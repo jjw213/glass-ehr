@@ -79,6 +79,9 @@ glassehr:
   # 본인·부서장 화면에 '한도 근접'으로 강조한다. 법정 수치가 아니라 회사 운영 설정이다(기본 240분 = 4시간).
   attendance:
     weekly-hours-warn-remain-minutes: ${WEEKLY_HOURS_WARN_REMAIN_MINUTES:240}
+  # 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 감사 기록용 회사 설정이다. 법인별 값은 회사 설정 화면에서 바꾼다.
+  appointment:
+    cancel-reason-required: ${APPOINTMENT_CANCEL_REASON_REQUIRED:1}
   # 로그인(#76). 비밀번호가 이 횟수만큼 연속으로 틀리면 lock-duration 동안 잠근다. 법정 수치가 아니라 운영 설정이다
   # (개인정보의 안전성 확보조치 기준은 '일정 횟수 이상 인증 실패 시 접근 제한'만 요구한다, docs/auth-design.md 8장).
   # demo-password 는 개발·시연용 데모 계정(DemoAccountSeeder) 비밀번호다. 운영에서는 비워 둔다.

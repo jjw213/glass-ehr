@@ -54,6 +54,11 @@ ALTER TABLE hr_appointment ADD CONSTRAINT ck_hr_appt_leave CHECK (
     OR (leave_start_date IS NOT NULL AND leave_end_date IS NOT NULL AND leave_end_date >= leave_start_date));
 COMMENT ON COLUMN hr_appointment.reason IS '발령 사유. 필수 여부는 발령코드별 사유 규칙(hr_appt_type_rule)을 서비스가 검사한다';
 
+-- 퇴직 발령의 퇴직사유(RETIREMENT_REASON 공통코드). 조건부 사유 규칙이 해고(DISMISSAL) 여부를 이 값의 처리방식으로 본다.
+-- 퇴직 처리방식 발령에만 둔다(서비스 검사). 참조 목록: com.glassehr.code.CodeReferences
+ALTER TABLE hr_appointment ADD (retire_reason_code VARCHAR2(30 CHAR));
+COMMENT ON COLUMN hr_appointment.retire_reason_code IS '퇴직 발령의 퇴직사유 코드(RETIREMENT_REASON). 다른 처리방식 발령은 NULL';
+
 -- 3) 발령코드별 사유 규칙. 행이 없으면 처리방식 기본값(com.glassehr.code.CodeSysTypes.AppointmentType)을 쓴다.
 --    코드를 지울 때 규칙 행도 함께 지운다(CommonCodeService). 그래서 common_code 로의 FK 는 두지 않는다.
 --    JPA 엔티티: com.glassehr.code.AppointmentTypeRule (ddl-auto: validate)

@@ -4,7 +4,7 @@ import com.glassehr.appointment.AppointmentDtos.AppointmentRequest;
 import com.glassehr.appointment.AppointmentDtos.AppointmentView;
 import com.glassehr.appointment.AppointmentDtos.LeavePeriodView;
 import com.glassehr.appointment.AppointmentService;
-import com.glassehr.appointment.AppointmentType;
+import com.glassehr.code.CodeSysTypes.AppointmentType;
 import com.glassehr.attendance.WorkPattern;
 import com.glassehr.attendance.WorkPatternDtos.AssignRequest;
 import com.glassehr.attendance.WorkPatternDtos.AssignmentView;
@@ -154,11 +154,11 @@ public class FamilyLeaveService {
         if (d.kind().isLeaveOfAbsence()) {
             // 법 제19조·제22조의2: 휴직 기간은 휴직(LEAVE) 발령으로 남긴다. 복직은 종료일 다음 날 예정(미확정)으로 만든다.
             AppointmentView leave = appointments.create(enterCd, empId,
-                    new AppointmentRequest(AppointmentType.LEAVE.code(),
+                    new AppointmentRequest(appointments.systemTypeCode(enterCd, AppointmentType.LEAVE),
                     d.startDate(), null, null, null, label + " 승인", d.startDate(), d.endDate()));
             appointments.confirm(enterCd, leave.apptId());
             AppointmentView ret = appointments.create(enterCd, empId,
-                    new AppointmentRequest(AppointmentType.RETURN.code(),
+                    new AppointmentRequest(appointments.systemTypeCode(enterCd, AppointmentType.RETURN),
                     next, null, null, null, label + " 종료 복직 예정", null, null));
             r.approveLeave(leave.apptId(), ret.apptId(), actor, now());
         } else {

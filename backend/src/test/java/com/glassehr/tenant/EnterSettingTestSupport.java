@@ -20,6 +20,7 @@ public final class EnterSettingTestSupport {
         m.put(EnterSettingKey.CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS, 30);
         m.put(EnterSettingKey.AGREEMENT_EXPIRY_ALERT_DAYS, 30);
         m.put(EnterSettingKey.WEEKLY_HOURS_WARN_REMAIN_MINUTES, 240);
+        m.put(EnterSettingKey.APPOINTMENT_CANCEL_REASON_REQUIRED, 1);
         m.putAll(values);
         // mock 저장소는 findEffective 에 Optional.empty() 를 돌려준다 = 법인 값 없음 → 기본값.
         return new EnterSettingService(mock(EnterSettingRepository.class), m, Clock.systemUTC());

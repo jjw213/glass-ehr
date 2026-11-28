@@ -50,17 +50,21 @@ public class CommonCodeService {
     private final CodeGroupRepository groups;
     private final CommonCodeRepository codes;
     private final CodeUsageRepository usages;
+    private final AppointmentTypeRules apptRules;
     private final Clock clock;
 
     @Autowired
-    public CommonCodeService(CodeGroupRepository groups, CommonCodeRepository codes, CodeUsageRepository usages) {
-        this(groups, codes, usages, Clock.system(SEOUL));
+    public CommonCodeService(CodeGroupRepository groups, CommonCodeRepository codes, CodeUsageRepository usages,
+            AppointmentTypeRules apptRules) {
+        this(groups, codes, usages, apptRules, Clock.system(SEOUL));
     }
 
-    CommonCodeService(CodeGroupRepository groups, CommonCodeRepository codes, CodeUsageRepository usages, Clock clock) {
+    CommonCodeService(CodeGroupRepository groups, CommonCodeRepository codes, CodeUsageRepository usages,
+            AppointmentTypeRules apptRules, Clock clock) {
         this.groups = groups;
         this.codes = codes;
         this.usages = usages;
+        this.apptRules = apptRules;
         this.clock = clock.withZone(SEOUL);
     }
 
@@ -77,10 +81,24 @@ public class CommonCodeService {
     public List<CodeListItem> listCodes(String enterCd, String groupCode, boolean includeInactive) {
         requireGroup(enterCd, groupCode);
         Map<String, Long> counts = usageCounts(enterCd, groupCode);
+        Map<String, AppointmentTypeRules.Effective> rules = CodeGroups.APPOINTMENT_TYPE.equals(groupCode)
+                ? apptRules.stored(enterCd) : null;
         return codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(enterCd, groupCode).stream()
                 .filter(c -> includeInactive || c.isActive())
-                .map(c -> CodeListItem.of(c, counts.getOrDefault(c.getCode(), 0L)))
+                .map(c -> CodeListItem.of(c, counts.getOrDefault(c.getCode(), 0L), ruleOf(rules, c)))
                 .toList();
+    }
+
+    /** 발령유형 코드의 사유 규칙(#142). stored 가 null 이면(다른 그룹) null. */
+    private static AppointmentTypeRules.Effective ruleOf(Map<String, AppointmentTypeRules.Effective> stored,
+            CommonCode c) {
+        return stored == null || !CodeGroups.APPOINTMENT_TYPE.equals(c.getGroupCode()) ? null
+                : AppointmentTypeRules.effective(stored, c);
+    }
+
+    /** 추가·수정 응답. 발령유형 코드는 사유 규칙을 붙인다(#142). */
+    private CodeView view(CommonCode c) {
+        return CodeView.of(c, CodeGroups.APPOINTMENT_TYPE.equals(c.getGroupCode()) ? apptRules.of(c) : null);
     }
 
     /** 코드별 참조 건수 합(참조 목록의 모든 테이블). 근태코드 목록도 쓴다(#143). */
@@ -108,6 +126,8 @@ public class CommonCodeService {
         for (CodeGroup g : groups.findByEnterCdAndGroupCodeIn(enterCd, wanted)) {
             found.put(g.getGroupCode(), g);
         }
+        Map<String, AppointmentTypeRules.Effective> rules = wanted.contains(CodeGroups.APPOINTMENT_TYPE)
+                ? apptRules.stored(enterCd) : null;
         Map<String, List<CodeView>> result = new LinkedHashMap<>();
         for (String g : wanted) {
             if (!found.containsKey(g)) {
@@ -118,7 +138,7 @@ public class CommonCodeService {
         for (CommonCode c : codes.findByEnterCdAndGroupCodeInAndActiveOrderByGroupCodeAscSortOrderAscCodeAsc(
                 enterCd, wanted, Boolean.TRUE)) {
             if (found.get(c.getGroupCode()).isActive()) {
-                result.get(c.getGroupCode()).add(CodeView.of(c));
+                result.get(c.getGroupCode()).add(CodeView.of(c, ruleOf(rules, c)));
             }
         }
         result.replaceAll((k, v) -> List.copyOf(v));
@@ -182,7 +202,7 @@ public class CommonCodeService {
         String sysType = requireSysType(groupCode, req.sysType());
         CommonCode c = new CommonCode(enterCd, groupCode, req.code(), req.name().strip(), blankToNull(req.description()),
                 req.sortOrder(), req.active(), sysType, now());
-        return CodeView.of(codes.saveAndFlush(c));
+        return view(codes.saveAndFlush(c));
     }
 
     @Transactional
@@ -198,9 +218,21 @@ public class CommonCodeService {
                 && usages.count(enterCd, CodeReferences.find(groupCode, "employment_contract").orElseThrow(), code) > 0) {
             throw CodeException.conflict("근로계약에서 사용 중인 고용형태는 처리방식을 바꿀 수 없어요");
         }
+        if (CodeGroups.APPOINTMENT_TYPE.equals(groupCode) && !Objects.equals(sysType, c.getProcessType())) {
+            // 발령 이력(휴직 기간·재직상태 계산)이 처리방식을 보므로, 쓰인 발령코드의 처리방식은 바꾸지 않는다(#142)
+            if (usages.count(enterCd, CodeReferences.find(groupCode, "hr_appointment").orElseThrow(), code) > 0) {
+                throw CodeException.conflict("발령에서 사용 중인 발령유형은 처리방식을 바꿀 수 없어요");
+            }
+            AppointmentTypeRules.Effective rule = apptRules.stored(enterCd).get(code);
+            if (rule != null && rule.reasonRule() == CodeSysTypes.ReasonRule.CONDITIONAL
+                    && !CodeSysTypes.AppointmentType.valueOf(sysType).allowsConditional()) {
+                throw CodeException.badRequest(
+                        "조건부 사유 규칙은 직급 변경·직책·퇴직 처리방식에만 쓸 수 있어요. 사유 규칙을 먼저 바꿔 주세요");
+            }
+        }
         c.change(req.name().strip(), blankToNull(req.description()), req.sortOrder(), req.active(), now());
         c.changeProcessType(sysType);
-        return CodeView.of(codes.saveAndFlush(c));
+        return view(codes.saveAndFlush(c));
     }
 
     /** 그룹의 처리방식 목록(#141). 처리방식이 없는 그룹은 빈 목록. 다른 법인·없는 그룹은 404. */
@@ -239,6 +271,9 @@ public class CommonCodeService {
         requireCodesEditableHere(enterCd, groupCode);
         CommonCode c = findCode(enterCd, groupCode, code);
         requireDeletable(enterCd, c);
+        if (CodeGroups.APPOINTMENT_TYPE.equals(groupCode)) {
+            apptRules.deleteFor(enterCd, code);
+        }
         codes.delete(c);
         codes.flush();
     }

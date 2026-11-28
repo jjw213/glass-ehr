@@ -51,7 +51,8 @@ public final class CodeReferences {
             CodeGroups.JOB_FAMILY, List.of(employee("job_family_code")),
             CodeGroups.EMPLOYMENT_TYPE, List.of(employee("employment_type_code"), CONTRACT),
             CodeGroups.WORK_LOCATION, List.of(employee("work_location_code")),
-            CodeGroups.RETIREMENT_REASON, List.of(employee("retire_reason_code"), RETIREMENT),
+            CodeGroups.RETIREMENT_REASON, List.of(employee("retire_reason_code"), RETIREMENT,
+                    appointment("retire_reason_code")),
             CodeGroups.APPOINTMENT_TYPE, List.of(appointment("appt_type_code")));
 
     private CodeReferences() {

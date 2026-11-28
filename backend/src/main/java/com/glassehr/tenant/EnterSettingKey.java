@@ -23,7 +23,13 @@ public enum EnterSettingKey {
     AGREEMENT_EXPIRY_ALERT_DAYS("glassehr.agreement.expiry-alert-days", "서면합의서 만료 예정 알림", "일", 0, 3650),
     /** 주 52시간 한도까지 남은 분이 이 값 이하면 '한도 근접'(#31). 한도 자체(제50조·제53조)는 legal_rate. */
     WEEKLY_HOURS_WARN_REMAIN_MINUTES("glassehr.attendance.weekly-hours-warn-remain-minutes", "주 52시간 근접 경고 기준",
-            "분", 0, 10_080);
+            "분", 0, 10_080),
+    /**
+     * 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 법령 요구가 아니라 감사 기록용 회사 설정이다(기본 1).
+     * 원 발령의 사유 규칙(근로기준법 제23조 제1항·제27조)과는 따로 본다.
+     */
+    APPOINTMENT_CANCEL_REASON_REQUIRED("glassehr.appointment.cancel-reason-required",
+            "취소 발령 사유 필수(1=필수, 0=선택)", "", 0, 1);
 
     final String property;
     final String label;

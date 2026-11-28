@@ -30,12 +30,19 @@ public final class CodeDtos {
     /**
      * @param system  기본 코드(삭제 불가, 처리방식 변경 불가)
      * @param sysType 처리방식(#141, {@link CodeSysTypes}). 처리방식이 없는 그룹은 null
+     * @param reasonRule 발령유형 코드의 사유 규칙(#142, REQUIRED·OPTIONAL·CONDITIONAL). 다른 그룹은 null
+     * @param lawRef     발령유형 코드의 사유란 근거 문구(#142). 없으면 null
      */
     public record CodeView(String groupCode, String code, String name, String description, int sortOrder, boolean active,
-            boolean system, String sysType) {
+            boolean system, String sysType, String reasonRule, String lawRef) {
         static CodeView of(CommonCode c) {
+            return of(c, null);
+        }
+
+        static CodeView of(CommonCode c, AppointmentTypeRules.Effective rule) {
             return new CodeView(c.getGroupCode(), c.getCode(), c.getCodeName(), c.getDescription(), c.getSortOrder(),
-                    c.isActive(), c.isSystem(), c.getProcessType());
+                    c.isActive(), c.isSystem(), c.getProcessType(), rule == null ? null : rule.reasonRule().name(),
+                    rule == null ? null : rule.lawRef());
         }
     }
 
@@ -44,12 +51,16 @@ public final class CodeDtos {
      *
      * @param inUse      어떤 테이블에서든 참조 중인지
      * @param usageCount 참조 건수 합(테이블별 행 수의 합)
+     * @param reasonRule 발령유형 코드의 사유 규칙(#142). 다른 그룹은 null
+     * @param lawRef     발령유형 코드의 사유란 근거 문구(#142). 없으면 null
      */
     public record CodeListItem(String groupCode, String code, String name, String description, int sortOrder,
-            boolean active, boolean system, String sysType, boolean inUse, long usageCount) {
-        static CodeListItem of(CommonCode c, long usageCount) {
+            boolean active, boolean system, String sysType, boolean inUse, long usageCount, String reasonRule,
+            String lawRef) {
+        static CodeListItem of(CommonCode c, long usageCount, AppointmentTypeRules.Effective rule) {
             return new CodeListItem(c.getGroupCode(), c.getCode(), c.getCodeName(), c.getDescription(),
-                    c.getSortOrder(), c.isActive(), c.isSystem(), c.getProcessType(), usageCount > 0, usageCount);
+                    c.getSortOrder(), c.isActive(), c.isSystem(), c.getProcessType(), usageCount > 0, usageCount,
+                    rule == null ? null : rule.reasonRule().name(), rule == null ? null : rule.lawRef());
         }
     }
 
