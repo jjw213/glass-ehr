@@ -38,6 +38,7 @@ class CommonCodeServiceTest {
 
     private CodeGroupRepository groups;
     private CommonCodeRepository codes;
+    private AppointmentTypeRuleRepository apptRuleRepo;
     private CodeUsageRepository usages;
     private CommonCodeService service;
 
@@ -48,7 +49,8 @@ class CommonCodeServiceTest {
         usages = mock(CodeUsageRepository.class);
         // UTC 00:00 = 서울 09:00 → 서울 기준 시각이 저장되는지 본다
         Clock clock = Clock.fixed(Instant.parse("2026-11-12T00:00:00Z"), ZoneId.of("UTC"));
-        service = new CommonCodeService(groups, codes, usages, clock);
+        apptRuleRepo = mock(AppointmentTypeRuleRepository.class);
+        service = new CommonCodeService(groups, codes, usages, new AppointmentTypeRules(apptRuleRepo, codes), clock);
         when(codes.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
     }
 

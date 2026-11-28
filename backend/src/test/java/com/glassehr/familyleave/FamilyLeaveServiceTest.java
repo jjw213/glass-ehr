@@ -78,6 +78,9 @@ class FamilyLeaveServiceTest {
         patterns = mock(WorkPatternRepository.class);
         workPatterns = mock(WorkPatternService.class);
         appointments = mock(AppointmentService.class);
+        // 자동 발령은 그 처리방식의 기본 코드를 쓴다(#142). 시드 기본 코드는 처리방식과 같은 이름이다
+        when(appointments.systemTypeCode(eq(ENTER), any())).thenAnswer(inv ->
+                inv.<com.glassehr.code.CodeSysTypes.AppointmentType>getArgument(1).name());
         rates = mock(LegalRateService.class);
         orgLock = mock(OrgWriteLock.class);
         Clock clock = Clock.fixed(Instant.parse("2027-01-10T01:00:00Z"), SEOUL);

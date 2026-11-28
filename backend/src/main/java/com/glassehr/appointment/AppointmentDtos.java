@@ -62,6 +62,15 @@ public final class AppointmentDtos {
                     leaveEndDate, confirmed, confirmedAt, createdAt, updatedAt, null, null, null);
         }
 
+        public AppointmentView(long apptId, String apptNo, String apptTypeCode, long empId,
+                LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
+                LocalDate leaveEndDate, boolean confirmed, LocalDateTime confirmedAt, LocalDateTime createdAt,
+                LocalDateTime updatedAt, Long cancelOfApptId, Long cancelledByApptId) {
+            this(apptId, apptNo, apptTypeCode, empId, effectiveDate, before, after, reason, leaveStartDate,
+                    leaveEndDate, confirmed, confirmedAt, createdAt, updatedAt, cancelOfApptId, cancelledByApptId,
+                    null);
+        }
+
         static AppointmentView of(HrAppointment a, Long cancelOfApptId, Long cancelledByApptId) {
             return new AppointmentView(a.getApptId(), a.getApptNo(), a.getApptTypeCode(), a.getEmpId(),
                     a.getEffectiveDate(), a.before(), a.after(), a.getReason(), a.getLeaveStartDate(),
