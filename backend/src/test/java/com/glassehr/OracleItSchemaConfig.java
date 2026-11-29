@@ -320,6 +320,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V050__common_code_sys_type.sql"))
                     .execute(dataSource);
         }
+        Integer manageEnter = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM app_permission WHERE perm_code = 'ENTER_COMPANY_MANAGE'", Integer.class);
+        if (manageEnter == null || manageEnter == 0) {
+            // #130: 법인 관리 권한(그룹 관리자)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V052__enter_company_manage.sql"))
+                    .execute(dataSource);
+        }
         Integer apptTypeRule = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'HR_APPT_TYPE_RULE'", Integer.class);
         if (apptTypeRule == null || apptTypeRule == 0) {

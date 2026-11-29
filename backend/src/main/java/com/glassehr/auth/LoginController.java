@@ -3,11 +3,13 @@ package com.glassehr.auth;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Map;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.session.FindByIndexNameSessionRepository;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -128,6 +130,20 @@ public class LoginController {
         session.setAttribute(AuthInterceptor.SESSION_CURRENT_ENTER_CD, target);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new SwitchResponse(target, user.homeEnterCd()));
+    }
+
+    public record SwitchTargetView(String enterCd, String enterName) {
+    }
+
+    /**
+     * 전환할 수 있는 법인 목록(#152, docs/saas-design.md 2.3). 세션 고객사의 사용 중 법인만 돌려준다.
+     * 고객사는 세션(주체 법인)에서만 정하고 요청으로 받지 않는다. ENTER_SWITCH 권한이 없으면 403.
+     */
+    @GetMapping("/api/auth/switch-enters")
+    @RequiresPermission(Permission.ENTER_SWITCH)
+    public ResponseEntity<List<SwitchTargetView>> switchTargets(AuthUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.switchTargets(user).stream()
+                .map(c -> new SwitchTargetView(c.getEnterCd(), c.getEnterName())).toList());
     }
 
     @PostMapping("/api/auth/logout")

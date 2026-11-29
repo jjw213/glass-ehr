@@ -3,6 +3,7 @@ package com.glassehr.tenant;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -40,6 +41,19 @@ public class EnterCompanyGate {
             return false;
         }
         return companies.existsByEnterCdAndActiveTrue(enterCd);
+    }
+
+    /**
+     * 그룹 관리자가 전환할 수 있는 법인: 같은 고객사의 법인 중 {@link #allows} 를 통과하는 것(#152, saas-design.md 2.3).
+     * 고객사가 바뀌는 전환은 어떤 역할에도 없다. 고객사가 없으면 빈 목록.
+     */
+    public List<EnterCompany> switchTargets(String tenantId) {
+        if (tenantId == null) {
+            return List.of();
+        }
+        return companies.findByTenantIdAndActiveTrueOrderBySortOrderAscEnterCdAsc(tenantId).stream()
+                .filter(c -> allows(c.getEnterCd()))
+                .toList();
     }
 
     /** 법인이 속한 고객사. 없는 법인이면 null. 고객사는 이 값(로그인 법인 → 고객사)으로만 정한다(saas-design.md 2.3). */
