@@ -59,8 +59,8 @@ describe('CodeManager', () => {
   it('코드그룹과 첫 그룹의 코드를 보인다', async () => {
     await mount();
     const tabs = [...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent);
-    // 기존 6개 그룹은 모두 시스템 그룹(V037)이라 '시스템' 표시가 붙는다
-    expect(tabs).toEqual(['직급 시스템JOB_GRADE', '직책 시스템JOB_TITLE', '직군 시스템JOB_FAMILY', '고용형태 시스템EMPLOYMENT_TYPE', '근무지 시스템WORK_LOCATION', '퇴직사유 시스템RETIREMENT_REASON']);
+    // 기존 7개 그룹은 모두 시스템 그룹(V037)이라 '시스템' 표시가 붙는다
+    expect(tabs).toEqual(['직급 시스템JOB_GRADE', '직책 시스템JOB_TITLE', '직군 시스템JOB_FAMILY', '고용형태 시스템EMPLOYMENT_TYPE', '근무지 시스템WORK_LOCATION', '퇴직사유 시스템RETIREMENT_REASON', '발령유형 시스템APPOINTMENT_TYPE']);
     expect([...host.querySelectorAll('tbody code')].map((c) => c.textContent)).toContain('STAFF');
     expect(button('직급 그룹 삭제').disabled).toBe(true);
     expect(button('직급 그룹 삭제').parentElement!.title).toBe('시스템 그룹이라 삭제할 수 없어요');
@@ -153,6 +153,40 @@ describe('CodeManager', () => {
     expect((await api.codes('EMPLOYMENT_TYPE', true)).find((c) => c.code === 'INTERN')?.sysType).toBe('FIXED_TERM');
     const row = [...host.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('code')?.textContent === 'INTERN')!;
     expect(row.textContent).toContain('기간제');
+  });
+
+  it('발령유형: 사유 규칙·근거 문구를 보이고, 새 발령코드에 규칙을 저장한다(#142)', async () => {
+    const { api } = await mount();
+    expect([...host.querySelectorAll('thead th')].map((t) => t.textContent)).not.toContain('사유 규칙');
+    await act(async () => { buttonByText(host, '발령유형').click(); });
+    await flush();
+    expect([...host.querySelectorAll('thead th')].map((t) => t.textContent)).toContain('사유 규칙');
+    const rowOf = (code: string) => [...host.querySelectorAll('tbody tr')].find((tr) => tr.querySelector('code')?.textContent === code)!;
+    expect(rowOf('TRANSFER').textContent).toContain('필수 · 근로기준법 제23조 제1항');
+    expect(rowOf('RETURN').textContent).toContain('선택');
+
+    await act(async () => { buttonByText(host, '코드 추가').click(); });
+    const inputs = host.querySelectorAll<HTMLInputElement>('.modal input.input');
+    await act(async () => { type(inputs[0], 'DEMOTION'); type(inputs[1], '강등'); });
+    const ruleSel = () => host.querySelector<HTMLSelectElement>('.modal select[aria-label="발령 사유 규칙"]')!;
+    await act(async () => { select(host.querySelector<HTMLSelectElement>('.modal select[aria-label="처리방식"]')!, 'RECORD_ONLY'); });
+    // 조건부 규칙은 직급 변경·직책·퇴직 처리방식에만 고를 수 있다
+    expect([...ruleSel().options].map((o) => o.value)).toEqual(['REQUIRED', 'OPTIONAL']);
+    await act(async () => { select(host.querySelector<HTMLSelectElement>('.modal select[aria-label="처리방식"]')!, 'GRADE_CHANGE'); });
+    expect(ruleSel().value).toBe('CONDITIONAL');   // 처리방식 기본값
+    expect(host.querySelector<HTMLInputElement>('.modal input[aria-label="근거 문구"]')!.value).toBe('근로기준법 제23조 제1항');
+    await act(async () => { select(ruleSel(), 'REQUIRED'); });
+    await submitModal();
+
+    const demotion = (await api.activeCodes(['APPOINTMENT_TYPE'])).APPOINTMENT_TYPE.find((c) => c.code === 'DEMOTION');
+    expect(demotion).toMatchObject({ sysType: 'GRADE_CHANGE', reasonRule: 'REQUIRED', lawRef: '근로기준법 제23조 제1항' });
+    expect(rowOf('DEMOTION').textContent).toContain('필수');
+
+    // 근거 문구를 비우면 표시하지 않는다
+    await act(async () => { button('강등 수정').click(); });
+    await act(async () => { type(host.querySelector<HTMLInputElement>('.modal input[aria-label="근거 문구"]')!, ''); });
+    await submitModal();
+    expect((await api.activeCodes(['APPOINTMENT_TYPE'])).APPOINTMENT_TYPE.find((c) => c.code === 'DEMOTION')?.lawRef).toBeNull();
   });
 
   it('처리방식: 있는 그룹만 열이 보이고, 기본 코드는 처리방식을 바꿀 수 없다', async () => {

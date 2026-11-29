@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuExternalLink,LuPencil, LuPlus, LuRefreshCw, LuShieldAlert, LuTrash2 } from 'react-icons/lu';
 import { Badge, Card, CardHead, Modal, PageHead, Toggle, cx } from '../components/ui';
 import {
-  codeApi, MAX_SORT_ORDER, validateCode, validateGroup,
-  type CodeApi, type CodeGroup, type CodeListItem, type SysType, type UsagePage, type UsageSummary,
+  codeApi, CODE_GROUP, CONDITIONAL_SYS_TYPES, MAX_SORT_ORDER, REASON_RULE_LABEL, validateCode, validateGroup,
+  type CodeApi, type CodeGroup, type CodeListItem, type ReasonRule, type SysType, type UsagePage, type UsageSummary,
 } from '../api/codes';
+import { APPT_DEFAULT_RULES } from '../data/codes';
 import { invalidateCodes } from '../hooks/useCodes';
 import { canManageCodes, NAV } from '../nav';
 import { useData, useStore } from '../state/store';
@@ -30,14 +31,24 @@ export function CodesPage() {
   return <CodeManager api={codeApi} toast={toast} />;
 }
 
-/** @property sysType 처리방식(#141). 처리방식이 없는 그룹·코드그룹 편집에서는 '' */
-interface Draft { key: string; name: string; description: string; sortOrder: string; active: boolean; sysType: string }
+/**
+ * @property sysType 처리방식(#141). 처리방식이 없는 그룹·코드그룹 편집에서는 ''
+ * @property reasonRule·lawRef 발령유형 그룹의 사유 규칙·근거 문구(#142). 근거: 근로기준법 제23조 제1항, 제27조. 다른 그룹은 쓰지 않는다
+ */
+interface Draft { key: string; name: string; description: string; sortOrder: string; active: boolean; sysType: string; reasonRule: ReasonRule; lawRef: string }
+
+/** 처리방식의 기본 사유 규칙(백엔드 CodeSysTypes.AppointmentType 과 같다) */
+const defaultRule = (sysType: string) => APPT_DEFAULT_RULES[sysType] ?? { reasonRule: 'OPTIONAL' as ReasonRule, lawRef: null };
+/** 조건부 규칙은 직급 변경·직책·퇴직 처리방식에만 쓸 수 있다 */
+const ruleChoices = (sysType: string): ReasonRule[] =>
+  (CONDITIONAL_SYS_TYPES.includes(sysType) ? ['REQUIRED', 'OPTIONAL', 'CONDITIONAL'] : ['REQUIRED', 'OPTIONAL']);
+const LAW_REF_MAX = 200;
 type Editing =
   | { kind: 'code'; mode: 'create' } | { kind: 'code'; mode: 'edit'; code: CodeListItem }
   | { kind: 'group'; mode: 'create' } | { kind: 'group'; mode: 'edit'; group: CodeGroup };
 type Deleting = { kind: 'code'; code: CodeListItem } | { kind: 'group'; group: CodeGroup };
 
-const emptyDraft = (next: number): Draft => ({ key: '', name: '', description: '', sortOrder: String(next), active: true, sysType: '' });
+const emptyDraft = (next: number): Draft => ({ key: '', name: '', description: '', sortOrder: String(next), active: true, sysType: '', reasonRule: 'OPTIONAL', lawRef: '' });
 const nextSort = (xs: { sortOrder: number }[]) => Math.min(MAX_SORT_ORDER, xs.reduce((m, c) => Math.max(m, c.sortOrder), 0) + 10);
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -102,6 +113,15 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
 
   const hasSysType = sysTypes.length > 0;
   const sysTypeLabel = (t: string | null) => sysTypes.find((s) => s.code === t)?.name ?? t ?? '—';
+  const isAppt = group === CODE_GROUP.APPOINTMENT_TYPE;
+  /** 처리방식을 바꾸면, 지금 규칙을 새 처리방식에 쓸 수 없거나 새 코드일 때 그 처리방식의 기본 규칙으로 바꾼다 */
+  const changeSysType = (sysType: string) => setDraft((d) => {
+    if (!isAppt) return { ...d, sysType };
+    const keep = editing?.mode === 'edit' && ruleChoices(sysType).includes(d.reasonRule);
+    if (keep) return { ...d, sysType };
+    const r = defaultRule(sysType);
+    return { ...d, sysType, reasonRule: r.reasonRule, lawRef: r.lawRef ?? '' };
+  });
 
   const current = groups?.find((g) => g.groupCode === group);
   const readOnly = !!current?.editPage;   // 다른 화면에서 편집하는 그룹
@@ -112,13 +132,16 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
 
   const openCreate = () => { setDraft(emptyDraft(nextSort(codes ?? []))); setFormError(null); setEditing({ kind: 'code', mode: 'create' }); };
   const openEdit = (c: CodeListItem) => {
-    setDraft({ key: c.code, name: c.name, description: c.description ?? '', sortOrder: String(c.sortOrder), active: c.active, sysType: c.sysType ?? '' });
+    setDraft({
+      key: c.code, name: c.name, description: c.description ?? '', sortOrder: String(c.sortOrder), active: c.active, sysType: c.sysType ?? '',
+      reasonRule: c.reasonRule ?? 'OPTIONAL', lawRef: c.lawRef ?? '',
+    });
     setFormError(null);
     setEditing({ kind: 'code', mode: 'edit', code: c });
   };
   const openGroupCreate = () => { setDraft(emptyDraft(nextSort(groups ?? []))); setFormError(null); setEditing({ kind: 'group', mode: 'create' }); };
   const openGroupEdit = (g: CodeGroup) => {
-    setDraft({ key: g.groupCode, name: g.name, description: g.description ?? '', sortOrder: String(g.sortOrder), active: g.active, sysType: '' });
+    setDraft({ ...emptyDraft(0), key: g.groupCode, name: g.name, description: g.description ?? '', sortOrder: String(g.sortOrder), active: g.active });
     setFormError(null);
     setEditing({ kind: 'group', mode: 'edit', group: g });
   };
@@ -139,9 +162,11 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
     const err = editing.kind === 'group'
       ? validateGroup(editing.mode === 'create' ? { ...input, groupCode: draft.key } : input)
       : validateCode(editing.mode === 'create' ? { ...input, code: draft.key } : input)
-        ?? (hasSysType && !draft.sysType ? '처리방식을 선택해 주세요' : null);
+        ?? (hasSysType && !draft.sysType ? '처리방식을 선택해 주세요' : null)
+        ?? (isAppt && draft.lawRef.trim().length > LAW_REF_MAX ? `근거 문구는 ${LAW_REF_MAX}자 이내로 써 주세요` : null);
     if (err) { setFormError(err); return; }
     const codeInput = { ...input, sysType: hasSysType ? draft.sysType : null };
+    const rule = { reasonRule: draft.reasonRule, lawRef: draft.lawRef.trim() || null };
     setSaving(true);
     try {
       if (editing.kind === 'group') {
@@ -159,10 +184,15 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
       } else if (group) {
         if (editing.mode === 'create') {
           await api.create(group, { ...codeInput, code: draft.key });
+          if (isAppt) await api.updateApptRule(draft.key, rule);
           saved(group, `코드 ${draft.key}를 추가했어요`);
         } else {
-          await api.update(group, editing.code.code, codeInput);
-          saved(group, `코드 ${editing.code.code}를 수정했어요`);
+          const code = editing.code.code;
+          // 조건부 규칙은 처리방식이 받쳐 줘야 해서, 조건부로 바꿀 때는 처리방식을 먼저, 아닐 때는 규칙을 먼저 저장한다
+          if (isAppt && rule.reasonRule !== 'CONDITIONAL') await api.updateApptRule(code, rule);
+          await api.update(group, code, codeInput);
+          if (isAppt && rule.reasonRule === 'CONDITIONAL') await api.updateApptRule(code, rule);
+          saved(group, `코드 ${code}를 수정했어요`);
         }
       }
       setEditing(null);
@@ -268,7 +298,7 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
           ) : (
             <table className="code-table">
               <thead>
-                <tr><th>순서</th><th>코드값</th><th>코드명</th>{hasSysType && <th>처리방식</th>}<th className="hide-sm">설명</th><th>사용 중</th><th>사용</th><th /></tr>
+                <tr><th>순서</th><th>코드값</th><th>코드명</th>{hasSysType && <th>처리방식</th>}{isAppt && <th>사유 규칙</th>}<th className="hide-sm">설명</th><th>사용 중</th><th>사용</th><th /></tr>
               </thead>
               <tbody>
                 {visible.map((c) => {
@@ -279,6 +309,12 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
                       <td><code>{c.code}</code></td>
                       <td>{c.name} {c.system && <Badge tone="blue">기본</Badge>} {!c.active && <Badge tone="amber">사용 중지</Badge>}</td>
                       {hasSysType && <td className="sm">{sysTypeLabel(c.sysType)}</td>}
+                      {isAppt && (
+                        <td className="sm">
+                          {c.reasonRule ? REASON_RULE_LABEL[c.reasonRule] : '—'}
+                          {c.lawRef && <span className="muted"> · {c.lawRef}</span>}
+                        </td>
+                      )}
                       <td className="hide-sm muted sm">{c.description}</td>
                       <td className="num">
                         {c.inUse
@@ -333,11 +369,27 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
               </span>
               <select className="input" aria-label="처리방식" value={draft.sysType}
                 disabled={editing.mode === 'edit' && editing.code.system}
-                onChange={(e) => setDraft({ ...draft, sysType: e.target.value })}>
+                onChange={(e) => changeSysType(e.target.value)}>
                 <option value="">선택해 주세요</option>
                 {sysTypes.map((t) => <option key={t.code} value={t.code}>{t.name} ({t.code})</option>)}
               </select>
             </label>
+          )}
+          {editing?.kind === 'code' && isAppt && (
+            <>
+              <label className="field">
+                <span className="field__label">발령 사유 규칙 (조건부: 직급 하향·직책 해제·해고 퇴직일 때만 필수)</span>
+                <select className="input" aria-label="발령 사유 규칙" value={draft.reasonRule}
+                  onChange={(e) => setDraft({ ...draft, reasonRule: e.target.value as ReasonRule })}>
+                  {ruleChoices(draft.sysType).map((r) => <option key={r} value={r}>{REASON_RULE_LABEL[r]}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label">근거 문구 (선택, 사유란 옆에 보여요. 예: 근로기준법 제23조 제1항)</span>
+                <input className="input" aria-label="근거 문구" value={draft.lawRef} maxLength={LAW_REF_MAX}
+                  onChange={(e) => setDraft({ ...draft, lawRef: e.target.value })} />
+              </label>
+            </>
           )}
           <label className="field">
             <span className="field__label">설명 (선택)</span>

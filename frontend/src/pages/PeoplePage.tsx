@@ -7,7 +7,7 @@ import {
   type Actor, type EmployeeApi, type EmployeeCreate, type EmployeeSummary, type EmployeeView, type EmpStatus, type FlatDept, type StatusFilter,
 } from '../api/employees';
 import { useCodes } from '../hooks/useCodes';
-import { appointmentApi, APPT_TYPE_LABEL, cancelLabel, type AppointmentApi, type AppointmentView, type Snapshot } from '../api/appointments';
+import { appointmentApi, cancelLabel, type AppointmentApi, type AppointmentView, type Snapshot } from '../api/appointments';
 import { httpEmployeeImportApi, type EmployeeImportApi, type ImportConfirmed } from '../api/employeeImport';
 import { EmployeeExportButton, EmployeeImportDialog } from '../components/EmployeeImport';
 import { canExportEmployees, canRegisterEmployee, canRevealRrn, canViewPersonal, HIDDEN, shownPersonal, type ViewerRole } from '../lib/privacy';
@@ -41,7 +41,8 @@ function useNames(api: CodeApi) {
   const type = useCodes(CODE_GROUP.EMPLOYMENT_TYPE, api);
   const location = useCodes(CODE_GROUP.WORK_LOCATION, api);
   const reason = useCodes(CODE_GROUP.RETIREMENT_REASON, api);
-  return { grade, title, family, type, location, reason };
+  const appt = useCodes(CODE_GROUP.APPOINTMENT_TYPE, api);
+  return { grade, title, family, type, location, reason, appt };
 }
 type Names = ReturnType<typeof useNames>;
 
@@ -336,17 +337,19 @@ function AssignmentTab({ emp, names, deptName, appointments }: { emp: EmployeeVi
   }, [appointments, emp.empId]);
 
   const describe = (s: Snapshot) => [deptName(s.deptId), names.grade.nameOf(s.jobGradeCode), names.title.nameOf(s.jobTitleCode)].filter(Boolean).join(' · ');
+  // 발령코드는 관리자가 더할 수 있어 처리방식(#142)으로 판단한다. 사용 안 함 코드는 목록에 없어 코드값으로 대신한다(시드 코드는 처리방식과 같은 이름)
+  const sysOf = (code: string) => names.appt.codes.find((c) => c.code === code)?.sysType ?? code;
   const rows: TimelineRow[] = (list ?? []).map((a) => ({
     key: `a${a.apptId}`, date: a.effectiveDate,
-    kind: `${APPT_TYPE_LABEL[a.apptTypeCode] ?? a.apptTypeCode}${a.cancelOfApptId !== null ? ' 취소' : ''}`,
-    tone: a.cancelOfApptId !== null || a.apptTypeCode === 'RETIREMENT' ? 'amber' : 'blue',
-    detail: [a.apptTypeCode === 'LEAVE' && a.leaveStartDate ? `${a.leaveStartDate} ~ ${a.leaveEndDate ?? ''}` : describe(a.after), a.reason].filter(Boolean).join(' · '),
+    kind: `${names.appt.nameOf(a.apptTypeCode)}${a.cancelOfApptId !== null ? ' 취소' : ''}`,
+    tone: a.cancelOfApptId !== null || sysOf(a.apptTypeCode) === 'RETIREMENT' ? 'amber' : 'blue',
+    detail: [sysOf(a.apptTypeCode) === 'LEAVE' && a.leaveStartDate ? `${a.leaveStartDate} ~ ${a.leaveEndDate ?? ''}` : describe(a.after), a.reason].filter(Boolean).join(' · '),
     state: a.cancelledByApptId !== null ? cancelLabel(list ?? [], a.cancelledByApptId) : a.confirmed ? undefined : '미확정',
   }));
-  if (list !== null && !list.some((a) => a.apptTypeCode === 'HIRE')) {
+  if (list !== null && !list.some((a) => sysOf(a.apptTypeCode) === 'HIRE')) {
     rows.push({ key: 'hire', date: emp.hireDate, kind: '입사', tone: 'blue', detail: [deptName(emp.currentDeptId), names.grade.nameOf(emp.jobGradeCode), names.title.nameOf(emp.jobTitleCode)].filter(Boolean).join(' · ') });
   }
-  if (list !== null && emp.retireDate && !list.some((a) => a.apptTypeCode === 'RETIREMENT' && a.confirmed && a.cancelledByApptId === null)) {
+  if (list !== null && emp.retireDate && !list.some((a) => sysOf(a.apptTypeCode) === 'RETIREMENT' && a.confirmed && a.cancelledByApptId === null)) {
     rows.push({ key: 'retire', date: emp.retireDate, kind: '퇴직', tone: 'amber', detail: names.reason.nameOf(emp.retireReasonCode) });
   }
   // 발령일 역순, 같은 날은 나중에 등록된 것이 위
