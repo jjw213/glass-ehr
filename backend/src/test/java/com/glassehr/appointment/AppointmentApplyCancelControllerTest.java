@@ -58,11 +58,12 @@ class AppointmentApplyCancelControllerTest {
     }
 
     @Test
-    void 취소_사유가_없으면_400() throws Exception {
+    void 취소_사유가_없으면_서비스가_법인_설정대로_400() throws Exception {
+        // #142: 취소 사유 필수 여부는 법인 설정 appointment.cancel_reason_required(기본 필수)를 서비스가 본다
+        when(service.cancel(eq("C001"), eq(7L), any())).thenThrow(AppointmentException.badRequest("발령 사유를 입력해 주세요"));
         mvc.perform(post("/api/appointments/7/cancel").contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\" \"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("발령 사유를 입력해 주세요(근로기준법 제23조)"));
-        verify(service, never()).cancel(any(), anyLong(), any());
+                .andExpect(jsonPath("$.error").value("발령 사유를 입력해 주세요"));
     }
 
     @Test

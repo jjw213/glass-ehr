@@ -32,7 +32,8 @@ class AppointmentSchemaScriptTest {
 
     @Test
     void 엔티티_컬럼이_DDL에_모두_있다() throws IOException {
-        String table = ddl();
+        // retire_reason_code 는 V053(#142)이 추가했다
+        String table = ddl() + "\n" + v053().replace("ADD (retire_reason_code", "ADD (\n    retire_reason_code");
         // enter_cd 는 V031(#118)이 추가했다(복합 FK 는 V035, #122).
         String v031 = new ClassPathResource("db/oracle/V031__enter_company_enter_cd.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
@@ -88,10 +89,35 @@ class AppointmentSchemaScriptTest {
             assertThat(m.group(1)).isEqualTo(CodeGroups.APPOINTMENT_TYPE);
             codes.add(m.group(2));
         }
-        assertThat(codes).containsExactlyElementsOf(
-                Arrays.stream(AppointmentType.values()).map(AppointmentType::code).toList());
+        assertThat(codes).containsExactlyElementsOf(ApptTypeTestCodes.SEED.keySet());
         assertThat(codes).containsExactly("HIRE", "TRANSFER", "PROMOTION", "TITLE_CHANGE", "LEAVE", "RETURN",
                 "RETIREMENT");
+    }
+
+    @Test
+    void V053은_시드_발령유형에_처리방식을_채우고_사유를_NULL_허용한다() throws IOException {
+        String v053 = v053();
+        // 시드 코드 → 처리방식(PROMOTION 은 GRADE_CHANGE), 그 밖의 코드는 기록만
+        ApptTypeTestCodes.SEED.forEach((code, seed) ->
+                assertThat(v053).as(code).contains("WHEN '" + code + "' THEN '" + seed[1] + "'"));
+        assertThat(v053).contains("ELSE 'RECORD_ONLY'");
+        for (com.glassehr.code.CodeSysTypes.AppointmentType t : com.glassehr.code.CodeSysTypes.AppointmentType.values()) {
+            assertThat(v053).as(t.name()).containsPattern("APPOINTMENT_TYPE' AND process_type IN \\([^)]*'" + t.name() + "'");
+        }
+        assertThat(v053).contains("MODIFY (reason NULL)");
+        assertThat(v053).contains("CHECK (reason IS NULL OR TRIM(reason) IS NOT NULL)");
+        // 휴직 기간 CHECK 는 코드값('LEAVE')에 묶지 않는다(서비스가 처리방식으로 검사)
+        assertThat(v053).contains("DROP CONSTRAINT ck_hr_appt_leave");
+        assertThat(v053.substring(v053.indexOf("ADD CONSTRAINT ck_hr_appt_leave"))).doesNotContain("appt_type_code");
+        for (com.glassehr.code.CodeSysTypes.ReasonRule r : com.glassehr.code.CodeSysTypes.ReasonRule.values()) {
+            assertThat(v053).containsPattern("reason_rule IN \\([^)]*'" + r.name() + "'");
+        }
+    }
+
+    private static String v053() throws IOException {
+        return new ClassPathResource("db/oracle/V053__appointment_type_sys_type.sql")
+                .getContentAsString(StandardCharsets.UTF_8)
+                .lines().map(l -> l.replaceFirst("--.*$", "")).collect(Collectors.joining("\n"));
     }
 
     @Test

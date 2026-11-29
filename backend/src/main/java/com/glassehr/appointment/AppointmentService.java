@@ -444,9 +444,9 @@ public class AppointmentService {
                         "발령일은 입사일(" + e.getHireDate() + ") 이후여야 해요"));
         EmpStatus afterStatus = afterStatus(type, before.status());
 
-        Long dept = pick(type, Field.DEPT, d.afterDeptId(), before.deptId());
-        String grade = pick(type, Field.GRADE, d.afterJobGradeCode(), before.jobGradeCode());
-        String title = pick(type, Field.TITLE, d.afterJobTitleCode(), before.jobTitleCode());
+        Long dept = pick(code, Field.DEPT, d.afterDeptId(), before.deptId());
+        String grade = pick(code, Field.GRADE, d.afterJobGradeCode(), before.jobGradeCode());
+        String title = pick(code, Field.TITLE, d.afterJobTitleCode(), before.jobTitleCode());
         switch (type) {
             case HIRE -> {
                 requirePresent(dept, "입사 발령은 소속 부서를 입력해 주세요");
@@ -582,12 +582,12 @@ public class AppointmentService {
     }
 
     /** 유형이 바꾸는 항목이면 보낸 값, 아니면 이전 값. 바꾸지 않는 항목을 다른 값으로 보내면 거부한다. */
-    private static <T> T pick(AppointmentType type, Field f, T sent, T before) {
-        if (type.changes(f)) {
+    private static <T> T pick(ApptCode code, Field f, T sent, T before) {
+        if (code.type().changes(f)) {
             return sent;
         }
         if (sent != null && !sent.equals(before)) {
-            throw AppointmentException.badRequest(type.label() + " 발령에서는 " + f.label() + "을(를) 바꿀 수 없어요");
+            throw AppointmentException.badRequest(code.code().getCodeName() + " 발령에서는 " + f.label() + "을(를) 바꿀 수 없어요");
         }
         return before;
     }
