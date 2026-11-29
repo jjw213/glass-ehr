@@ -15,6 +15,8 @@ export interface AuthMe {
 
 /** Spring GET /api/enter-companies (#118). 로그인 전에도 부를 수 있는 사용 중 법인 목록. */
 export interface EnterCompany { enterCd: string; enterName: string }
+/** Spring GET·POST /api/auth/tenant (#153). source: HOST 서브도메인(회사 코드 입력 없음)·SESSION 로그인 세션·CODE 회사 코드. */
+export interface TenantInfo { tenantName: string; source: 'HOST' | 'SESSION' | 'CODE' }
 
 /** 법인 전환 권한(서버 Permission.ENTER_SWITCH, GROUP_ADMIN 역할). */
 export const canSwitchEnter = (permissions: string[]) => permissions.includes('ENTER_SWITCH');
@@ -78,8 +80,14 @@ export const DEPT_COLORS = ['#f59e0b', '#60a5fa', '#4ade80', '#f472b6', '#a78bfa
 /** Everything the UI can ask of the backend. Two implementations: http.ts (real server) and mock.ts (in-browser demo). */
 export interface Api {
   readonly mode: 'http' | 'mock';
-  /** 로그인 화면 회사 선택(#120, 로그인 전 공개 API). */
+  /** 로그인 화면 회사 선택(#120, 로그인 전 공개 API). 고객사가 정해지지 않으면 400(#153). */
   enterCompanies(): Promise<EnterCompany[]>;
+  /** 이 요청의 고객사(#153, GET /api/auth/tenant). 서브도메인·로그인 세션·회사 코드로 정해지지 않았으면 null. */
+  currentTenant(): Promise<TenantInfo | null>;
+  /** 회사 코드 확인(#153). 없는 코드 404, 여러 번 틀리면 429, 서브도메인 주소면 400. */
+  enterTenantCode(code: string): Promise<TenantInfo>;
+  /** 회사 코드로 정한 고객사를 지운다(#153). */
+  clearTenant(): Promise<void>;
   login(enterCd: string, loginId: string, password: string): Promise<void>;
   /** 그룹 관리자 법인 전환(#120). 권한이 없으면 403, 없는·사용 안 함 법인이면 404. */
   switchEnter(enterCd: string): Promise<void>;

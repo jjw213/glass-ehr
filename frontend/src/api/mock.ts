@@ -9,7 +9,7 @@ import { toDepts, toSessionUser } from './bootstrap';
 import { messageError } from './messages';
 import {
   ApiError, type Api, type Approval, type AuthMe, type ChatMessage, type DashboardSummary, type EnterCompany, type LeaveRequest,
-  type MessageThread, type ThreadMember,
+  type MessageThread, type TenantInfo, type ThreadMember,
 } from './types';
 
 /** 데모 계정이 연결된 사원(인사팀 팀장 예시사원03). */
@@ -76,22 +76,42 @@ export const DEMO_COMPANIES: EnterCompany[] = [
 ];
 const DEMO_HOME_ENTER = DEMO_COMPANIES[0].enterCd;
 let currentEnter = DEMO_HOME_ENTER;
+/** 데모 고객사 회사 코드(#153, 가짜 값). */
+export const DEMO_TENANT_CODE = 'demo';
+const DEMO_TENANT_NAME = '글래스HR(예시)';
+/** 로그인 전 회사 코드로 정한 고객사(Spring 세션 속성 대신). null = 미식별 */
+let tenantSource: TenantInfo['source'] | null = null;
 
 export const mockApi: Api = {
   mode: 'mock',
-  async enterCompanies() { await wait(100); return clone(DEMO_COMPANIES); },
+  async enterCompanies() {
+    await wait(100);
+    // Spring 처럼 고객사가 정해지지 않으면 빈 목록이 아니라 400(#153).
+    if (!tenantSource) throw new ApiError(400, '회사 코드를 먼저 입력해 주세요');
+    return clone(DEMO_COMPANIES);
+  },
+  async currentTenant() { await wait(50); return tenantSource ? { tenantName: DEMO_TENANT_NAME, source: tenantSource } : null; },
+  async enterTenantCode(code) {
+    await wait(300);
+    if (code.trim().toLowerCase() !== DEMO_TENANT_CODE) throw new ApiError(404, '회사 코드를 확인해 주세요');
+    tenantSource = 'CODE';
+    return { tenantName: DEMO_TENANT_NAME, source: 'CODE' };
+  },
+  async clearTenant() { await wait(50); if (tenantSource === 'CODE') tenantSource = null; },
   async login(enterCd, loginId, password) {
     await wait(500);
+    if (!tenantSource) throw new ApiError(400, '회사 코드를 먼저 입력해 주세요');
     // Spring 처럼 회사가 다르면 아이디·비밀번호가 틀린 것과 같은 문구(#119).
     if (enterCd !== DEMO_HOME_ENTER || loginId.trim() !== 'hr' || password !== '1234') throw new ApiError(401, '아이디 또는 비밀번호가 맞지 않아요');
     currentEnter = DEMO_HOME_ENTER;
+    tenantSource = 'SESSION';
   },
   async switchEnter(enterCd) {
     await wait(200);
     if (!DEMO_COMPANIES.some((c) => c.enterCd === enterCd)) throw new ApiError(404, '회사를 찾을 수 없어요');
     currentEnter = enterCd;
   },
-  async logout() { await wait(100); currentEnter = DEMO_HOME_ENTER; },
+  async logout() { await wait(100); currentEnter = DEMO_HOME_ENTER; tenantSource = null; },
   async bootstrap() {
     await wait(200);
     // Spring 과 같은 모양(#77): 데모 계정 hr = 인사팀 예시사원(data/org.ts), 부서는 데모 조직 트리, 요약은 데모 숫자.
