@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import css from '../styles/global.css?raw';
-import { createMockCodeApi } from '../api/codes';
+import { createMockCodeApi, type CodeApi } from '../api/codes';
 import { createMockEmployeeApi } from '../api/employees';
 import { createMockAppointmentApi, type AppointmentApi } from '../api/appointments';
 import { ApiError } from '../api/types';
@@ -42,11 +42,11 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-  async function mount(role: ViewerRole = 'HR', appointments: AppointmentApi = createMockAppointmentApi()) {
+  async function mount(role: ViewerRole = 'HR', appointments: AppointmentApi = createMockAppointmentApi(), codes: CodeApi = createMockCodeApi()) {
     const api = createMockEmployeeApi({ employees: EMP_SEED, rrns: { 4: FAKE_RRN } });
     const toast = vi.fn();
     await act(async () => {
-      root.render(<EmployeeDirectory api={api} codes={createMockCodeApi()} viewer={{ id: `${role.toLowerCase()}-user`, role }} toast={toast} today={TODAY} appointments={appointments} />);
+      root.render(<EmployeeDirectory api={api} codes={codes} viewer={{ id: `${role.toLowerCase()}-user`, role }} toast={toast} today={TODAY} appointments={appointments} />);
     });
     await flush();
     return { api, toast };
@@ -139,6 +139,25 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     expect(items.some((t) => t.includes('정기 승진') && t.includes('취소 대기'))).toBe(true);
     // 발령 기능 이전 사원은 입사 발령이 없으므로 명부의 입사일로 채운다
     expect(items[items.length - 1]).toContain('입사');
+  });
+
+  it('휴직코드가 사용 중지되어도 발령에 저장된 휴직 기간을 표시한다', async () => {
+    const emp8 = EMP_SEED.find((e) => e.name === '예시사원08')!;
+    const appts = createMockAppointmentApi();
+    await appts.bulk([emp8.empId], {
+      apptTypeCode: 'LEAVE', effectiveDate: '2026-12-01', reason: '육아휴직',
+      afterDeptId: null, afterJobGradeCode: null, afterJobTitleCode: null,
+      leaveStartDate: '2026-12-01', leaveEndDate: '2027-05-31',
+    }, false);
+    const codes = createMockCodeApi();
+    const leave = (await codes.codes('APPOINTMENT_TYPE', true)).find((c) => c.code === 'LEAVE')!;
+    await codes.update('APPOINTMENT_TYPE', leave.code, { ...leave, active: false });
+
+    await mount('HR', appts, codes);
+    const card = await open('예시사원08');
+    await act(async () => { byText(card, '[role="tab"]', '발령 이력').click(); });
+    await flush();
+    expect(card.querySelector('.emp-timeline li')?.textContent).toContain('2026-12-01 ~ 2027-05-31');
   });
 
   it('발령 이력을 볼 수 없으면(다른 사람 이력, 403) 서버 문구를 보이고 명부 입사일만 남긴다', async () => {

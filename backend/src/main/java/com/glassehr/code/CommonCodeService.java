@@ -235,6 +235,15 @@ public class CommonCodeService {
         return view(codes.saveAndFlush(c));
     }
 
+    /** 발령유형의 사유 규칙과 코드 속성을 함께 저장하며, 어느 한쪽이 실패하면 모두 되돌린다. */
+    @Transactional
+    public CodeView updateAppointmentType(String enterCd, String code, CodeUpdateRequest req,
+            AppointmentTypeRules.UpdateRequest rule) {
+        // 새 규칙을 먼저 적용하면 처리방식 변경 검사는 새 규칙을 기준으로 하며, 뒤의 코드 수정 실패 시 트랜잭션이 되돌린다.
+        apptRules.update(enterCd, code, rule);
+        return update(enterCd, CodeGroups.APPOINTMENT_TYPE, code, req);
+    }
+
     /** 그룹의 처리방식 목록(#141). 처리방식이 없는 그룹은 빈 목록. 다른 법인·없는 그룹은 404. */
     public List<CodeSysTypes.SysType> sysTypes(String enterCd, String groupCode) {
         requireGroup(enterCd, groupCode);

@@ -343,7 +343,8 @@ function AssignmentTab({ emp, names, deptName, appointments }: { emp: EmployeeVi
     key: `a${a.apptId}`, date: a.effectiveDate,
     kind: `${names.appt.nameOf(a.apptTypeCode)}${a.cancelOfApptId !== null ? ' 취소' : ''}`,
     tone: a.cancelOfApptId !== null || sysOf(a.apptTypeCode) === 'RETIREMENT' ? 'amber' : 'blue',
-    detail: [sysOf(a.apptTypeCode) === 'LEAVE' && a.leaveStartDate ? `${a.leaveStartDate} ~ ${a.leaveEndDate ?? ''}` : describe(a.after), a.reason].filter(Boolean).join(' · '),
+    // 과거 휴직 코드가 사용 중지되어 활성 코드 목록에서 빠져도 발령에 저장된 휴직 기간은 유지한다.
+    detail: [a.leaveStartDate ? `${a.leaveStartDate} ~ ${a.leaveEndDate ?? ''}` : describe(a.after), a.reason].filter(Boolean).join(' · '),
     state: a.cancelledByApptId !== null ? cancelLabel(list ?? [], a.cancelledByApptId) : a.confirmed ? undefined : '미확정',
   }));
   if (list !== null && !list.some((a) => sysOf(a.apptTypeCode) === 'HIRE')) {

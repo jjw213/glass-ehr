@@ -89,6 +89,8 @@ export interface CodeApi {
   sysTypes(group: string): Promise<SysType[]>;
   create(group: string, input: CodeCreate): Promise<Code>;
   update(group: string, code: string, input: CodeUpdate): Promise<Code>;
+  /** 발령유형 코드 속성과 사유 규칙을 원자적으로 수정 */
+  updateAppointmentType(code: string, input: CodeUpdate, rule: ApptRuleUpdate): Promise<Code>;
   deleteCode(group: string, code: string): Promise<void>;
   usages(group: string, code: string): Promise<UsageSummary>;
   usageRows(group: string, code: string, table: string, page: number): Promise<UsagePage>;
@@ -109,6 +111,7 @@ export const httpCodeApi: CodeApi = {
   sysTypes: (group) => call('GET', `/code-groups/${enc(group)}/sys-types`),
   create: (group, input) => call('POST', `/code-groups/${enc(group)}/codes`, input),
   update: (group, code, input) => call('PUT', codePath(group, code), input),
+  updateAppointmentType: (code, input, rule) => call('PUT', `/code-groups/appointment-types/codes/${enc(code)}`, { code: input, rule }),
   deleteCode: (group, code) => call('DELETE', codePath(group, code)),
   usages: (group, code) => call('GET', `${codePath(group, code)}/usages`),
   usageRows: (group, code, table, page) => call('GET', `${codePath(group, code)}/usages?table=${enc(table)}&page=${page}`),
@@ -273,6 +276,21 @@ export function createMockCodeApi(opts: { usages?: MockUsages; rowsVisible?: boo
       }
       const next: Code = { ...cur, name: input.name.trim(), description: clean(input.description), sortOrder: input.sortOrder, active: input.active, sysType };
       codes = codes.map((c) => (c === cur ? next : c));
+      return withRule(next);
+    },
+    async updateAppointmentType(code, input, rule) {
+      const cur = requireCode('APPOINTMENT_TYPE', code);
+      check(validateCode(input));
+      check(checkSysType('APPOINTMENT_TYPE', input.sysType));
+      const sysType = clean(input.sysType ?? null);
+      if (cur.system && sysType !== cur.sysType) throw new ApiError(409, '기본 코드는 처리방식을 바꿀 수 없어요');
+      if (rule.reasonRule === 'CONDITIONAL' && !CONDITIONAL_SYS_TYPES.includes(sysType ?? '')) {
+        throw new ApiError(400, '조건부 사유 규칙은 직급 변경·직책·퇴직 처리방식에만 쓸 수 있어요');
+      }
+      if (rule.lawRef && rule.lawRef.length > 200) throw new ApiError(400, '근거 문구는 200자 이내로 써 주세요');
+      const next: Code = { ...cur, name: input.name.trim(), description: clean(input.description), sortOrder: input.sortOrder, active: input.active, sysType };
+      codes = codes.map((c) => (c === cur ? next : c));
+      apptRules.set(code, { reasonRule: rule.reasonRule, lawRef: clean(rule.lawRef) });
       return withRule(next);
     },
     async deleteCode(g, code) {

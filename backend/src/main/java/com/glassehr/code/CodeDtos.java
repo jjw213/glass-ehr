@@ -7,6 +7,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.Valid;
 import java.util.List;
 
 /** 공통코드 API 요청·응답 형식. 프론트 타입: frontend/src/api/codes.ts */
@@ -134,6 +135,12 @@ public final class CodeDtos {
             Boolean active,
             @Size(max = 30, message = "처리방식은 30자 이내로 써 주세요")
             String sysType) {
+    }
+
+    /** 발령유형 코드 속성과 사유 규칙을 한 트랜잭션에서 수정한다. */
+    public record AppointmentTypeCodeUpdateRequest(
+            @NotNull(message = "코드 수정 내용을 입력해 주세요") @Valid CodeUpdateRequest code,
+            @NotNull(message = "사유 규칙을 입력해 주세요") @Valid AppointmentTypeRules.UpdateRequest rule) {
     }
 
     /** 사용처 테이블 하나의 건수. */

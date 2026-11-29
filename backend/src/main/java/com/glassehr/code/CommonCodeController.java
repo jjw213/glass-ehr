@@ -4,6 +4,7 @@ import com.glassehr.code.CodeDtos.CodeCreateRequest;
 import com.glassehr.code.CodeDtos.CodeGroupView;
 import com.glassehr.code.CodeDtos.CodeListItem;
 import com.glassehr.code.CodeDtos.CodeUpdateRequest;
+import com.glassehr.code.CodeDtos.AppointmentTypeCodeUpdateRequest;
 import com.glassehr.code.CodeDtos.CodeView;
 import com.glassehr.code.CodeDtos.GroupCreateRequest;
 import com.glassehr.code.CodeDtos.GroupUpdateRequest;
@@ -130,6 +131,14 @@ public class CommonCodeController {
     public CodeView update(@PathVariable String groupCode, @PathVariable String code,
             @Valid @RequestBody CodeUpdateRequest req, AuthUser user) {
         return service.update(user.enterCd(), groupCode, code, req);
+    }
+
+    /** 발령유형 코드와 사유 규칙을 원자적으로 수정한다(#142). */
+    @PutMapping("/code-groups/appointment-types/codes/{code}")
+    @RequiresPermission(Permission.CODE_WRITE)
+    public CodeView updateAppointmentType(@PathVariable String code,
+            @Valid @RequestBody AppointmentTypeCodeUpdateRequest req, AuthUser user) {
+        return service.updateAppointmentType(user.enterCd(), code, req.code(), req.rule());
     }
 
     @DeleteMapping("/code-groups/{groupCode}/codes/{code}")

@@ -188,10 +188,8 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
           saved(group, `코드 ${draft.key}를 추가했어요`);
         } else {
           const code = editing.code.code;
-          // 조건부 규칙은 처리방식이 받쳐 줘야 해서, 조건부로 바꿀 때는 처리방식을 먼저, 아닐 때는 규칙을 먼저 저장한다
-          if (isAppt && rule.reasonRule !== 'CONDITIONAL') await api.updateApptRule(code, rule);
-          await api.update(group, code, codeInput);
-          if (isAppt && rule.reasonRule === 'CONDITIONAL') await api.updateApptRule(code, rule);
+          if (isAppt) await api.updateAppointmentType(code, codeInput, rule);
+          else await api.update(group, code, codeInput);
           saved(group, `코드 ${code}를 수정했어요`);
         }
       }
