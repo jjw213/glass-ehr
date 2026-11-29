@@ -52,8 +52,10 @@ class ControllerAuthCoverageTest {
         }
         assertThat(handlers).isGreaterThan(15);
         assertThat(missing).as("권한 표시가 없거나 둘 다 있는 메서드").isEmpty();
-        // 로그인 없이 부를 수 있는 API 는 헬스 체크, 로그인·로그아웃(#76), 로그인 화면 회사 목록(#118)뿐이다.
+        // 로그인 없이 부를 수 있는 API 는 헬스 체크, 로그인·로그아웃(#76), 로그인 화면 회사 목록(#118),
+        // 로그인 전 고객사 식별(회사 코드 확인·조회·지우기, #153)뿐이다.
         assertThat(publics).containsExactlyInAnyOrder("HealthController.health", "LoginController.login",
-                "LoginController.logout", "EnterCompanyController.list");
+                "LoginController.logout", "EnterCompanyController.list", "TenantCodeController.current",
+                "TenantCodeController.enterCode", "TenantCodeController.clear");
     }
 }

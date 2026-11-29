@@ -76,6 +76,20 @@ class LoginControllerTest {
                 .doesNotContain("D001").doesNotContain("T002");
     }
 
+    /**
+     * 실패한 로그인은 로그인 세션을 만들지 않는다. 회사 코드 확인으로 생긴 로그인 전 세션(#153)은 남을 수 있지만
+     * 그 안에 로그인 정보(아이디·법인·고객사)는 없어야 한다.
+     */
+    private static void assertNotLoggedIn(MockHttpServletRequest req) {
+        var s = req.getSession(false);
+        if (s == null) {
+            return;
+        }
+        assertThat(s.getAttribute(AuthInterceptor.SESSION_LOGIN_ID)).isNull();
+        assertThat(s.getAttribute(AuthInterceptor.SESSION_ENTER_CD)).isNull();
+        assertThat(s.getAttribute(AuthInterceptor.SESSION_TENANT_ID)).isNull();
+    }
+
     private static String body(String ent, String id, String pw) {
         return "{\"enterCd\":\"" + ent + "\",\"loginId\":\"" + id + "\",\"password\":\"" + pw + "\"}";
     }
@@ -152,7 +166,7 @@ class LoginControllerTest {
                 LoginService.Outcome.LOCKED, A, "hr1", null, LocalDateTime.of(2026, 11, 19, 9, 30)));
         var res = mvc.perform(login(body(A, "hr1", "bad2"))).andExpect(status().isLocked()).andReturn();
         assertThat(res.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).contains("09:30");
-        assertThat(res.getRequest().getSession(false)).isNull();
+        assertNotLoggedIn(res.getRequest());
     }
 
     @Test
@@ -161,7 +175,7 @@ class LoginControllerTest {
                 .thenReturn(new LoginService.Result(LoginService.Outcome.TENANT_UNAVAILABLE, A, "hr1", null, null));
         var res = mvc.perform(login(body(A, "hr1", "pw"))).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error").value(TenantUnavailableException.MESSAGE)).andReturn();
-        assertThat(res.getRequest().getSession(false)).isNull();
+        assertNotLoggedIn(res.getRequest());
     }
 
     @Test
@@ -170,7 +184,7 @@ class LoginControllerTest {
                 .thenReturn(new LoginService.Result(LoginService.Outcome.BAD_CREDENTIALS, "C999", "hr1", null, null));
         var res = mvc.perform(login(body("C999", "hr1", "pw"))).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error").value("아이디 또는 비밀번호가 맞지 않아요")).andReturn();
-        assertThat(res.getRequest().getSession(false)).isNull();
+        assertNotLoggedIn(res.getRequest());
     }
 
     @Test

@@ -76,8 +76,8 @@ export const DEMO_COMPANIES: EnterCompany[] = [
 ];
 const DEMO_HOME_ENTER = DEMO_COMPANIES[0].enterCd;
 let currentEnter = DEMO_HOME_ENTER;
-/** 데모 고객사 회사 코드(#153, 가짜 값). */
-export const DEMO_TENANT_CODE = 'demo';
+/** 데모 고객사 회사 코드(#153). V051 이 기존 고객사 T001 에 준 slug 와 같다. */
+export const DEMO_TENANT_CODE = 't001';
 const DEMO_TENANT_NAME = '글래스HR(예시)';
 /** 로그인 전 회사 코드로 정한 고객사(Spring 세션 속성 대신). null = 미식별 */
 let tenantSource: TenantInfo['source'] | null = null;
