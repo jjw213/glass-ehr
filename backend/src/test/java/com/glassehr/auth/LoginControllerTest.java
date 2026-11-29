@@ -12,6 +12,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.glassehr.tenant.TenantIdentifier;
+import com.glassehr.tenant.TenantRepository;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,10 +29,12 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 /** 로그인·로그아웃 API, 세션 식별(법인 포함, #119), CSRF 헤더, X-Actor-Id 프로필 제한(#76). 서비스는 mock. */
 @WebMvcTest(controllers = {LoginController.class, AuthController.class})
-@Import(TestAuthUsers.class)
+@Import({TestAuthUsers.class, TenantIdentifier.class})
 class LoginControllerTest {
 
     private static final String A = "C001";
+    /** 로그인 전에 회사 코드로 식별한 고객사(#153). */
+    private static final String TENANT = "T001";
 
     @Autowired
     private MockMvc mvc;
@@ -41,9 +45,35 @@ class LoginControllerTest {
     @MockitoBean
     private PrivacyLogService privacyLogs;
 
+    @MockitoBean
+    private TenantRepository tenants;
+
+    /** 회사 코드를 확인한(고객사 T001 이 세션에 있는) 로그인 요청. */
     private static MockHttpServletRequestBuilder login(String body) {
+        return anonymousLogin(body).sessionAttr(TenantIdentifier.SESSION_PRE_LOGIN_TENANT, TENANT);
+    }
+
+    private static MockHttpServletRequestBuilder anonymousLogin(String body) {
         return post("/api/auth/login").header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
                 .contentType(MediaType.APPLICATION_JSON).content(body);
+    }
+
+    @Test
+    void 고객사가_정해지지_않으면_로그인은_400이고_서비스를_부르지_않는다() throws Exception {
+        mvc.perform(anonymousLogin(body(A, "hr1", "pw"))).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("회사 코드를 먼저 입력해 주세요"));
+        verify(service, never()).login(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 다른_고객사_법인_코드는_식별된_고객사와_함께_서비스로_가고_일반_실패와_같은_401() throws Exception {
+        // 서비스는 고객사 T001 밖의 법인(D001)을 아이디 불일치와 같은 결과로 거부한다(LoginServiceTest).
+        when(service.login(eq(TENANT), eq("D001"), eq("hr1"), anyString(), any()))
+                .thenReturn(new LoginService.Result(LoginService.Outcome.BAD_CREDENTIALS, "D001", "hr1", null, null));
+        var res = mvc.perform(login(body("D001", "hr1", "pw"))).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("아이디 또는 비밀번호가 맞지 않아요")).andReturn();
+        assertThat(res.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8))
+                .doesNotContain("D001").doesNotContain("T002");
     }
 
     private static String body(String ent, String id, String pw) {
@@ -55,7 +85,7 @@ class LoginControllerTest {
     }
 
     private MockHttpSession loginAs(String id) throws Exception {
-        when(service.login(eq(A), eq(id), anyString(), any())).thenReturn(ok(A, id));
+        when(service.login(eq(TENANT), eq(A), eq(id), anyString(), any())).thenReturn(ok(A, id));
         return (MockHttpSession) mvc.perform(login(body(A, id, "pw")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.loginId").value(id))
                 .andExpect(jsonPath("$.enterCd").value(A))
@@ -96,7 +126,7 @@ class LoginControllerTest {
 
     @Test
     void 로그인하면_이전_세션을_버리고_새_세션을_만든다() throws Exception {
-        when(service.login(eq(A), eq("hr1"), anyString(), any())).thenReturn(ok(A, "hr1"));
+        when(service.login(eq(TENANT), eq(A), eq("hr1"), anyString(), any())).thenReturn(ok(A, "hr1"));
         MockHttpSession before = new MockHttpSession();
         var after = mvc.perform(login(body(A, "hr1", "pw")).session(before))
                 .andExpect(status().isOk()).andReturn().getRequest().getSession(false);
@@ -111,14 +141,14 @@ class LoginControllerTest {
         mvc.perform(login("{\"enterCd\":\"C001\",\"loginId\":\"hr1\"}")).andExpect(status().isBadRequest());
         mvc.perform(login("{\"loginId\":\"hr1\",\"password\":\"pw\"}")).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("회사를 선택해 주세요"));
-        verify(service, never()).login(any(), any(), any(), any());
+        verify(service, never()).login(any(), any(), any(), any(), any());
 
-        when(service.login(eq(A), eq("hr1"), eq("bad"), any()))
+        when(service.login(eq(TENANT), eq(A), eq("hr1"), eq("bad"), any()))
                 .thenReturn(new LoginService.Result(LoginService.Outcome.BAD_CREDENTIALS, A, "hr1", null, null));
         mvc.perform(login(body(A, "hr1", "bad"))).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error").value("아이디 또는 비밀번호가 맞지 않아요"));
 
-        when(service.login(eq(A), eq("hr1"), eq("bad2"), any())).thenReturn(new LoginService.Result(
+        when(service.login(eq(TENANT), eq(A), eq("hr1"), eq("bad2"), any())).thenReturn(new LoginService.Result(
                 LoginService.Outcome.LOCKED, A, "hr1", null, LocalDateTime.of(2026, 11, 19, 9, 30)));
         var res = mvc.perform(login(body(A, "hr1", "bad2"))).andExpect(status().isLocked()).andReturn();
         assertThat(res.getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8)).contains("09:30");
@@ -127,7 +157,7 @@ class LoginControllerTest {
 
     @Test
     void 고객사가_정지되면_안내_문구와_401이고_세션을_만들지_않는다() throws Exception {
-        when(service.login(eq(A), eq("hr1"), anyString(), any()))
+        when(service.login(eq(TENANT), eq(A), eq("hr1"), anyString(), any()))
                 .thenReturn(new LoginService.Result(LoginService.Outcome.TENANT_UNAVAILABLE, A, "hr1", null, null));
         var res = mvc.perform(login(body(A, "hr1", "pw"))).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error").value(TenantUnavailableException.MESSAGE)).andReturn();
@@ -136,7 +166,7 @@ class LoginControllerTest {
 
     @Test
     void 없는_법인은_아이디_불일치와_같은_401_응답() throws Exception {
-        when(service.login(eq("C999"), eq("hr1"), anyString(), any()))
+        when(service.login(eq(TENANT), eq("C999"), eq("hr1"), anyString(), any()))
                 .thenReturn(new LoginService.Result(LoginService.Outcome.BAD_CREDENTIALS, "C999", "hr1", null, null));
         var res = mvc.perform(login(body("C999", "hr1", "pw"))).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error").value("아이디 또는 비밀번호가 맞지 않아요")).andReturn();
@@ -147,7 +177,7 @@ class LoginControllerTest {
     void CSRF_헤더가_없으면_로그인_로그아웃_변경요청을_거부한다() throws Exception {
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                 .content(body(A, "hr1", "pw"))).andExpect(status().isForbidden());
-        verify(service, never()).login(any(), any(), any(), any());
+        verify(service, never()).login(any(), any(), any(), any(), any());
         MockHttpSession s = loginAs("hr1");
         mvc.perform(post("/api/auth/logout").session(s)).andExpect(status().isForbidden());
         assertThat(s.isInvalid()).isFalse();

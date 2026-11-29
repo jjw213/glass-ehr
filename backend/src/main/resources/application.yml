@@ -44,6 +44,9 @@ mybatis:
 
 server:
   port: ${PORT:8080}
+  # 신뢰 프록시(Caddy 등) 뒤에서만 native 로 둔다(#153). 켜면 X-Forwarded-For·X-Forwarded-Host 를 접속 IP·Host 로 쓴다
+  # (Tomcat 은 사설·루프백 주소 프록시만 믿는다). none 이면 두 헤더를 믿지 않는다.
+  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:none}
   servlet:
     session:
       # 마지막 요청 후 이 시간이 지나면 세션이 끝난다(운영 설정). 끝나면 API 가 401 을 주고 화면은 로그인으로 돌아간다.
@@ -86,3 +89,11 @@ glassehr:
     max-failed-attempts: ${AUTH_MAX_FAILED_ATTEMPTS:5}
     lock-duration: ${AUTH_LOCK_DURATION:30m}
     demo-password: ${DEMO_ACCOUNT_PASSWORD:}
+  # 로그인 전 고객사 식별(#153, docs/saas-design.md 2.3). base-domain 을 넣으면 {slug}.{base-domain} 주소로 고객사를 정하고,
+  # 비우면(기본) 로그인 화면에서 회사 코드를 입력한다. 회사 코드 확인은 같은 IP 가 code-check-max-failures 번 틀리면
+  # code-check-window 동안 막고, 응답은 code-check-min-duration 보다 빨리 나가지 않는다. 법정 수치가 아니라 운영 설정이다.
+  saas:
+    base-domain: ${SAAS_BASE_DOMAIN:}
+    code-check-max-failures: ${SAAS_CODE_CHECK_MAX_FAILURES:10}
+    code-check-window: ${SAAS_CODE_CHECK_WINDOW:10m}
+    code-check-min-duration: ${SAAS_CODE_CHECK_MIN_DURATION:300ms}
