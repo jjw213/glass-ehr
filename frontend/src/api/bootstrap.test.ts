@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { loadAppData, toDepts } from './bootstrap';
 import type { DeptNode, EmployeeSummary } from './employees';
-import type { AuthMe, Bootstrap, DashboardSummary, MessageThread } from './types';
+import { ApiError, type AuthMe, type Bootstrap, type DashboardSummary, type MessageThread } from './types';
 import { mockApi } from './mock';
 
 /** #77 로그인 직후 데이터: 사용자·부서·요약은 Spring, 나머지는 Node. 모두 가짜 값. */
@@ -71,6 +71,28 @@ describe('loadAppData', () => {
     const d = await loadAppData(get);
     expect(d.me).toMatchObject({ name: 'admin1', dept: '', role: 'ADMIN' });
     expect(get.mock.calls.map((c) => c[0])).not.toContain('/employees');
+  });
+
+  it('Node 세션이 없는 Spring 전용 계정(/bootstrap 401, #130)은 결재·휴가를 비우고 연다', async () => {
+    const base = fakeGet({ enterCd: 'C009', homeEnterCd: 'C009', loginId: 'newadmin', empId: null, roles: ['ADMIN'], permissions: ['EMP_READ_ALL'], managedDeptIds: [] });
+    const get = vi.fn(async (path: string) => {
+      if (path === '/bootstrap') throw new ApiError(401, '로그인이 필요해요');
+      return base(path);
+    }) as unknown as <T>(p: string) => Promise<T>;
+    const d = await loadAppData(get);
+    expect(d.approvals).toEqual([]);
+    expect(d.leaves).toEqual([]);
+    expect(d.legacyDepts).toEqual([]);
+    expect(d.me).toMatchObject({ loginId: 'newadmin', name: 'newadmin', annualLeave: 0, enterCd: 'C009' });
+  });
+
+  it('Node /bootstrap 의 401 외 실패는 그대로 알린다', async () => {
+    const base = fakeGet({ enterCd: 'C001', homeEnterCd: 'C001', loginId: 'hr1', empId: 7, roles: ['HR'], permissions: [], managedDeptIds: [] });
+    const get = vi.fn(async (path: string) => {
+      if (path === '/bootstrap') throw new ApiError(500, '서버 오류');
+      return base(path);
+    }) as unknown as <T>(p: string) => Promise<T>;
+    await expect(loadAppData(get)).rejects.toMatchObject({ status: 500 });
   });
 });
 
