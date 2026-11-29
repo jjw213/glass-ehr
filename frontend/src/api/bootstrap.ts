@@ -6,7 +6,7 @@
  */
 import { flattenDepts, seoulToday, type DeptNode, type EmployeeSummary, type OrgTree } from './employees';
 import {
-  canSeeDashboard, DEPT_COLORS, menuRole,
+  canSeeDashboard, canSwitchEnter, DEPT_COLORS, menuRole,
   type AppData, type AuthMe, type Bootstrap, type DashboardSummary, type Dept, type EnterCompany, type MessageThread,
   type SessionUser,
 } from './types';
@@ -39,17 +39,18 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, a
 
 export async function loadAppData(get: Get): Promise<AppData> {
   // 사원·부서·요약·메시지는 서버가 세션의 현재 법인(#120 전환 포함) 조건으로 거른다. 화면은 법인 코드를 보내지 않는다.
-  const [node, auth, tree, threads, companies] = await Promise.all([
+  const [node, auth, tree, threads] = await Promise.all([
     get<Bootstrap>('/bootstrap'),
     get<AuthMe>('/auth/me'),
     get<OrgTree>(`/org/tree?date=${encodeURIComponent(seoulToday())}`),
     get<MessageThread[]>('/threads'),
-    get<EnterCompany[]>('/enter-companies'),
   ]);
   // 사원 목록은 권한에 맞게 서버가 거른다(일반 사원은 본인만). 요약은 볼 권한이 있을 때만 부른다(없으면 403).
-  const [list, dashboard] = await Promise.all([
+  // 그룹 관리자의 전환 목록은 세션 고객사의 법인만 주는 /auth/switch-enters 에서 받는다(#152).
+  const [list, dashboard, companies] = await Promise.all([
     auth.empId == null ? Promise.resolve<EmployeeSummary[]>([]) : get<EmployeeSummary[]>('/employees'),
     canSeeDashboard(auth.permissions) ? get<DashboardSummary>('/dashboard/summary') : Promise.resolve(null),
+    get<EnterCompany[]>(canSwitchEnter(auth.permissions) ? '/auth/switch-enters' : '/enter-companies'),
   ]);
   const self = list.find((e) => e.empId === auth.empId);
   // Node 의 attendance·threads 는 쓰지 않는다. 출퇴근은 Spring /api/attendance/punches(#78), 메시지는 Spring /api/threads(#80).
