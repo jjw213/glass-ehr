@@ -49,6 +49,8 @@ class EnterSettingServiceTest {
         for (EnterSettingKey k : EnterSettingKey.values()) {
             m.put(k, 30);
         }
+        // 0/1 설정(#142 취소 발령 사유 필수)은 0~1 범위 기본값
+        m.put(EnterSettingKey.APPOINTMENT_CANCEL_REASON_REQUIRED, 1);
         return m;
     }
 

@@ -4,6 +4,7 @@ import com.glassehr.code.CodeDtos.CodeCreateRequest;
 import com.glassehr.code.CodeDtos.CodeGroupView;
 import com.glassehr.code.CodeDtos.CodeListItem;
 import com.glassehr.code.CodeDtos.CodeUpdateRequest;
+import com.glassehr.code.CodeDtos.AppointmentTypeCodeUpdateRequest;
 import com.glassehr.code.CodeDtos.CodeView;
 import com.glassehr.code.CodeDtos.GroupCreateRequest;
 import com.glassehr.code.CodeDtos.GroupUpdateRequest;
@@ -52,9 +53,22 @@ import org.springframework.web.bind.annotation.RestController;
 public class CommonCodeController {
 
     private final CommonCodeService service;
+    private final AppointmentTypeRules apptRules;
 
-    public CommonCodeController(CommonCodeService service) {
+    public CommonCodeController(CommonCodeService service, AppointmentTypeRules apptRules) {
         this.service = service;
+        this.apptRules = apptRules;
+    }
+
+    /**
+     * 발령유형 코드의 사유 규칙·근거 문구 수정(#142). 공통코드 관리 화면의 발령유형 그룹에서 쓴다.
+     * 세션 법인의 발령유형 코드만, 없으면 404.
+     */
+    @PutMapping("/appointment-type-rules/{code}")
+    @RequiresPermission(Permission.CODE_WRITE)
+    public AppointmentTypeRules.RuleView updateAppointmentTypeRule(@PathVariable String code,
+            @Valid @RequestBody AppointmentTypeRules.UpdateRequest req, AuthUser user) {
+        return apptRules.update(user.enterCd(), code, req);
     }
 
     @GetMapping("/codes")
@@ -117,6 +131,14 @@ public class CommonCodeController {
     public CodeView update(@PathVariable String groupCode, @PathVariable String code,
             @Valid @RequestBody CodeUpdateRequest req, AuthUser user) {
         return service.update(user.enterCd(), groupCode, code, req);
+    }
+
+    /** 발령유형 코드와 사유 규칙을 원자적으로 수정한다(#142). */
+    @PutMapping("/code-groups/appointment-types/codes/{code}")
+    @RequiresPermission(Permission.CODE_WRITE)
+    public CodeView updateAppointmentType(@PathVariable String code,
+            @Valid @RequestBody AppointmentTypeCodeUpdateRequest req, AuthUser user) {
+        return service.updateAppointmentType(user.enterCd(), code, req.code(), req.rule());
     }
 
     @DeleteMapping("/code-groups/{groupCode}/codes/{code}")

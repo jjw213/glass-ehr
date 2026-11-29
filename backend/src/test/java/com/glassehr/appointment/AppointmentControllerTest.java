@@ -75,14 +75,17 @@ class AppointmentControllerTest {
     }
 
     @Test
-    void 사유가_없거나_공백이면_400() throws Exception {
+    void 사유_필수_여부는_요청_검사가_아니라_서비스의_유형별_규칙이_정한다() throws Exception {
+        // #142: @NotBlank 를 지웠다. 필수인 유형(휴직 등)은 서비스가 400 을 낸다
+        when(service.create(eq("C001"), anyLong(), any()))
+                .thenThrow(AppointmentException.badRequest("발령 사유를 입력해 주세요(근로기준법 제23조 제1항)"));
         for (String reason : List.of("null", "\"\"", "\"  \"")) {
             mvc.perform(post("/api/employees/1/appointments").contentType(MediaType.APPLICATION_JSON)
                             .content(LEAVE_BODY.formatted(reason)))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.error").value("발령 사유를 입력해 주세요(근로기준법 제23조)"));
+                    .andExpect(jsonPath("$.error").value("발령 사유를 입력해 주세요(근로기준법 제23조 제1항)"));
         }
-        verify(service, never()).create(eq("C001"), anyLong(), any());
+        verify(service, org.mockito.Mockito.times(3)).create(eq("C001"), anyLong(), any());
     }
 
     @Test

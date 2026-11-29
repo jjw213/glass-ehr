@@ -18,6 +18,7 @@ import com.glassehr.code.CodeDtos.UsageSummary;
 import com.glassehr.code.CodeDtos.UsageTable;
 import com.glassehr.code.CodeDtos.CodeUpdateRequest;
 import com.glassehr.code.CodeDtos.CodeView;
+import com.glassehr.code.CodeSysTypes.ReasonRule;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -38,6 +39,7 @@ class CommonCodeServiceTest {
 
     private CodeGroupRepository groups;
     private CommonCodeRepository codes;
+    private AppointmentTypeRuleRepository apptRuleRepo;
     private CodeUsageRepository usages;
     private CommonCodeService service;
 
@@ -48,7 +50,8 @@ class CommonCodeServiceTest {
         usages = mock(CodeUsageRepository.class);
         // UTC 00:00 = 서울 09:00 → 서울 기준 시각이 저장되는지 본다
         Clock clock = Clock.fixed(Instant.parse("2026-11-12T00:00:00Z"), ZoneId.of("UTC"));
-        service = new CommonCodeService(groups, codes, usages, clock);
+        apptRuleRepo = mock(AppointmentTypeRuleRepository.class);
+        service = new CommonCodeService(groups, codes, usages, new AppointmentTypeRules(apptRuleRepo, codes), clock);
         when(codes.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
     }
 
@@ -404,6 +407,25 @@ class CommonCodeServiceTest {
                 });
         assertThat(own.getProcessType()).isEqualTo("REGULAR");
         verify(codes, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void 발령유형과_사유규칙을_함께_바꾸면_새_처리방식으로_조건부를_검증한다() {
+        when(groups.existsByEnterCdAndGroupCode(E, CodeGroups.APPOINTMENT_TYPE)).thenReturn(true);
+        CommonCode own = new CommonCode(E, CodeGroups.APPOINTMENT_TYPE, "CUSTOM", "사용자 발령", null, 40, true,
+                "RECORD_ONLY", T0);
+        when(codes.findByEnterCdAndGroupCodeAndCode(E, CodeGroups.APPOINTMENT_TYPE, "CUSTOM"))
+                .thenReturn(Optional.of(own));
+        when(apptRuleRepo.findByEnterCdAndCode(E, "CUSTOM")).thenReturn(Optional.empty());
+        when(apptRuleRepo.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        CodeView result = service.updateAppointmentType(E, "CUSTOM",
+                new CodeUpdateRequest("사용자 발령", null, 40, true, "GRADE_CHANGE"),
+                new AppointmentTypeRules.UpdateRequest(ReasonRule.CONDITIONAL, null));
+
+        assertThat(result.sysType()).isEqualTo("GRADE_CHANGE");
+        verify(apptRuleRepo).saveAndFlush(org.mockito.ArgumentMatchers.argThat(
+                rule -> rule.getReasonRule() == ReasonRule.CONDITIONAL));
     }
 
     @Test

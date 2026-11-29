@@ -5,10 +5,17 @@ import com.glassehr.appointment.AppointmentDtos.AppointmentView;
 import com.glassehr.appointment.AppointmentDtos.AssignmentView;
 import com.glassehr.appointment.AppointmentDtos.CancelRequest;
 import com.glassehr.appointment.AppointmentDtos.LeavePeriodView;
-import com.glassehr.appointment.AppointmentType.Field;
 import com.glassehr.appointment.HrAppointment.Content;
 import com.glassehr.appointment.HrAppointment.Snapshot;
+import com.glassehr.code.AppointmentTypeRules;
+import com.glassehr.code.AppointmentTypeRules.ApptCode;
 import com.glassehr.code.CodeGroups;
+import com.glassehr.code.CodeSysTypes;
+import com.glassehr.code.CodeSysTypes.AppointmentType;
+import com.glassehr.code.CodeSysTypes.AppointmentType.Field;
+import com.glassehr.code.CodeSysTypes.ReasonRule;
+import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingService;
 import com.glassehr.code.CommonCode;
 import com.glassehr.code.CommonCodeId;
 import com.glassehr.code.CommonCodeRepository;
@@ -38,8 +45,10 @@ import org.springframework.transaction.annotation.Transactional;
  * 인사발령 등록·수정(미확정만)·확정·삭제(미확정만)·조회. 설계: docs/hr-appointment-design.md.
  *
  * <ul>
+ *   <li>발령유형은 공통코드(APPOINTMENT_TYPE)이고, 바꿀 항목·재직상태 변화는 그 코드의 처리방식(sys_type)이 정한다(#142).</li>
  *   <li>근로기준법 제23조 제1항: 사용자는 정당한 이유 없이 해고, 휴직, 정직, 전직, 감봉, 그 밖의 징벌을 하지 못한다.
- *       그래서 모든 발령에 사유를 반드시 적게 한다(요청 검사 + DB NOT NULL·공백 금지).</li>
+ *       제27조: 해고 사유는 서면으로 통지한다. 사유 필수 여부는 발령코드별 사유 규칙({@link AppointmentTypeRules})으로
+ *       검사한다(필수·선택·조건부: 직급 하향, 직책 해제, 해고 퇴직). DB 는 "NULL 이거나 공백 아님"만 막는다(V053).</li>
  *   <li>남녀고용평등과 일·가정 양립 지원에 관한 법률 제19조(육아휴직): 휴직(LEAVE) 발령으로 등록하고 휴직 시작·종료 예정일을 받는다.
  *       휴직 기간 상한 같은 법정 수치 검사는 이 이슈 범위가 아니다(근태·휴직 이슈에서 legal_rate로 검사).</li>
  *   <li>이전 값은 등록·수정·확정 때마다 발령일 기준 확정 발령 이력({@link AppointmentHistory})으로 다시 채운다.</li>
@@ -64,17 +73,22 @@ public class AppointmentService {
     private final AppointmentNoGenerator apptNos;
     private final Clock clock;
     private final com.glassehr.org.OrgWriteLock orgLock;
+    private final AppointmentTypeRules apptTypes;
+    private final EnterSettingService settings;
 
     @Autowired
     public AppointmentService(HrAppointmentRepository appointments, HrAppointmentCancelRepository cancels,
             EmployeeRepository employees, CommonCodeRepository codes, OrgDeptRepository depts,
-            AppointmentNoGenerator apptNos, com.glassehr.org.OrgWriteLock orgLock) {
-        this(appointments, cancels, employees, codes, depts, apptNos, orgLock, Clock.system(SEOUL));
+            AppointmentNoGenerator apptNos, com.glassehr.org.OrgWriteLock orgLock, AppointmentTypeRules apptTypes,
+            EnterSettingService settings) {
+        this(appointments, cancels, employees, codes, depts, apptNos, orgLock, apptTypes, settings,
+                Clock.system(SEOUL));
     }
 
     AppointmentService(HrAppointmentRepository appointments, HrAppointmentCancelRepository cancels,
             EmployeeRepository employees, CommonCodeRepository codes, OrgDeptRepository depts,
-            AppointmentNoGenerator apptNos, com.glassehr.org.OrgWriteLock orgLock, Clock clock) {
+            AppointmentNoGenerator apptNos, com.glassehr.org.OrgWriteLock orgLock, AppointmentTypeRules apptTypes,
+            EnterSettingService settings, Clock clock) {
         this.appointments = appointments;
         this.cancels = cancels;
         this.employees = employees;
@@ -82,12 +96,20 @@ public class AppointmentService {
         this.depts = depts;
         this.apptNos = apptNos;
         this.orgLock = orgLock;
+        this.apptTypes = apptTypes;
+        this.settings = settings;
         this.clock = clock.withZone(SEOUL);
     }
 
     /** 요청 또는 저장된 발령에서 온, 이전 값을 채우기 전의 내용. */
     private record Draft(String typeCode, LocalDate effectiveDate, Long afterDeptId, String afterJobGradeCode,
-            String afterJobTitleCode, String reason, LocalDate leaveStartDate, LocalDate leaveEndDate) {
+            String afterJobTitleCode, String reason, LocalDate leaveStartDate, LocalDate leaveEndDate,
+            String retireReasonCode) {
+    }
+
+    /** 시스템이 자동으로 만드는 발령(가족돌봄 휴직 승인 등)에 쓸 그 처리방식의 기본 코드(#142). */
+    public String systemTypeCode(String enterCd, AppointmentType type) {
+        return apptTypes.systemCode(enterCd, type);
     }
 
     // ---------------------------------------------------------------- 조회
@@ -152,11 +174,12 @@ public class AppointmentService {
         Map<Long, Long> links = allLinks(enterCd);
         Map<Long, Employee> emps = employees.findByEnterCdAndEmpIdIn(enterCd, byEmp.keySet()).stream()
                 .collect(Collectors.toMap(Employee::getEmpId, x -> x));
+        Map<String, AppointmentType> types = apptTypes.typesOf(enterCd);
         List<LeavePeriodView> out = new ArrayList<>();
         byEmp.forEach((empId, list) -> {
             Employee e = emps.get(empId);
             if (e != null) {
-                new AppointmentHistory(e, list, links).leavePeriods(from, to).stream()
+                new AppointmentHistory(e, list, links, types).leavePeriods(from, to).stream()
                         .sorted(Comparator.comparing(AppointmentHistory.LeavePeriod::startDate))
                         .map(LeavePeriodView::of).forEach(out::add);
             }
@@ -169,8 +192,9 @@ public class AppointmentService {
         Map<Long, List<HrAppointment>> byEmp = appointments.findByEnterCdOrderByEffectiveDateAscApptIdAsc(enterCd)
                 .stream().collect(Collectors.groupingBy(HrAppointment::getEmpId));
         Map<Long, Long> links = allLinks(enterCd);
+        Map<String, AppointmentType> types = apptTypes.typesOf(enterCd);
         return employees.findByEnterCdOrderByEmpNoAsc(enterCd).stream()
-                .filter(e -> new AppointmentHistory(e, byEmp.getOrDefault(e.getEmpId(), List.of()), links)
+                .filter(e -> new AppointmentHistory(e, byEmp.getOrDefault(e.getEmpId(), List.of()), links, types)
                         .belongsToDeptOnOrAfter(deptId, date)).count();
     }
 
@@ -218,7 +242,7 @@ public class AppointmentService {
             HrAppointment original = loadForUpdate(enterCd, link.get().getOriginalApptId());
             c = cancelContent(e, original, a.getReason(), apptId);
         } else {
-            c = resolve(e, draftOf(a), apptId);
+            c = resolve(e, draftOf(e.getEnterCd(), a), apptId);
             HrAppointment last = history(e, apptId).last().orElse(null);
             if (last != null && last.getEffectiveDate().isAfter(c.effectiveDate())) {
                 throw AppointmentException.conflict("발령일(" + c.effectiveDate() + ")보다 뒤에 확정된 발령("
@@ -233,7 +257,8 @@ public class AppointmentService {
 
     /**
      * 취소 발령 등록(미확정). 확정된 발령을 되돌리는 새 발령으로, 원 발령과 연결한다(hr_appointment_cancel).
-     * 유형·발령일은 원 발령과 같고 이전·이후 값은 원 발령의 반대다. 사유 필수(근로기준법 제23조 제1항).
+     * 유형·발령일은 원 발령과 같고 이전·이후 값은 원 발령의 반대다. 사유 필수 여부는 법인 설정
+     * APPOINTMENT_CANCEL_REASON_REQUIRED(기본 필수, 감사 기록용, #142).
      * 이력의 마지막 발령만 취소할 수 있다(뒤 발령부터 차례로). 입사 발령은 취소 발령으로 되돌리지 않는다.
      * 확정하면({@link #confirm}) 원 발령과 취소 발령이 모두 이력 계산에서 빠진다.
      */
@@ -311,13 +336,18 @@ public class AppointmentService {
         List<HrAppointment> list = appointments
                 .findByEnterCdAndEmpIdOrderByEffectiveDateAscApptIdAsc(e.getEnterCd(), e.getEmpId()).stream()
                 .filter(a -> !a.getApptId().equals(excludeId)).toList();
-        return new AppointmentHistory(e, list, linksFor(e.getEnterCd(), list));
+        return new AppointmentHistory(e, list, linksFor(e.getEnterCd(), list), apptTypes.typesOf(e.getEnterCd()));
+    }
+
+    /** 저장된 발령의 처리방식. 발령에 쓰인 코드는 지울 수 없어(참조 검사) 항상 있다. */
+    private AppointmentType storedType(String enterCd, HrAppointment a) {
+        return apptTypes.find(enterCd, a.getApptTypeCode()).map(ApptCode::type)
+                .orElseThrow(() -> AppointmentException.conflict("알 수 없는 발령 유형이에요: " + a.getApptTypeCode()));
     }
 
     /** 취소 발령 내용. 원 발령이 이력의 마지막 발령이어야 한다. selfId 는 확정 중인 취소 발령. */
     private Content cancelContent(Employee e, HrAppointment original, String rawReason, Long selfId) {
-        AppointmentType type = AppointmentType.ofCode(original.getApptTypeCode())
-                .orElseThrow(() -> AppointmentException.conflict("알 수 없는 발령 유형이에요: " + original.getApptTypeCode()));
+        AppointmentType type = storedType(e.getEnterCd(), original);
         if (type == AppointmentType.HIRE) {
             throw AppointmentException.conflict("입사 발령은 취소 발령으로 되돌릴 수 없어요");
         }
@@ -330,13 +360,13 @@ public class AppointmentService {
             throw AppointmentException.conflict("뒤에 확정된 발령(" + last.getApptNo() + ", " + last.getEffectiveDate()
                     + ")이 있어요. 뒤 발령부터 취소해 주세요");
         }
-        String reason = rawReason == null ? "" : rawReason.strip();
-        if (reason.isEmpty()) {
-            // 근로기준법 제23조 제1항: 발령(취소 포함)에는 정당한 이유가 있어야 한다 → 사유 필수
-            throw AppointmentException.badRequest("발령 사유를 입력해 주세요(근로기준법 제23조)");
+        String reason = blankToNull(rawReason);
+        // 취소 사유는 법령 요구가 아니라 감사 기록용 회사 설정(#142). 기본 필수
+        if (reason == null && settings.valueToday(e.getEnterCd(), EnterSettingKey.APPOINTMENT_CANCEL_REASON_REQUIRED) == 1) {
+            throw AppointmentException.badRequest("발령 사유를 입력해 주세요");
         }
-        return new Content(type, original.getEffectiveDate(), original.after(), original.before(), reason,
-                original.getLeaveStartDate(), original.getLeaveEndDate());
+        return new Content(original.getApptTypeCode(), original.getEffectiveDate(), original.after(), original.before(),
+                reason, original.getLeaveStartDate(), original.getLeaveEndDate(), original.getRetireReasonCode());
     }
 
     private Map<Long, Long> linksFor(String enterCd, Collection<HrAppointment> list) {
@@ -385,18 +415,20 @@ public class AppointmentService {
 
     /** 유형별 규칙을 검사하고 이전·이후 값을 채운다. selfId 는 수정·확정 중인 발령(자기 자신은 비교에서 뺀다). */
     private Content resolve(Employee e, Draft d, Long selfId) {
-        AppointmentType type = requireType(e.getEnterCd(), d.typeCode());
+        ApptCode code = requireType(e.getEnterCd(), d.typeCode());
+        AppointmentType type = code.type();
         LocalDate date = d.effectiveDate();
         List<HrAppointment> others = appointments
                 .findByEnterCdAndEmpIdOrderByEffectiveDateAscApptIdAsc(e.getEnterCd(), e.getEmpId()).stream()
                 .filter(a -> !a.getApptId().equals(selfId)).toList();
-        AppointmentHistory history = new AppointmentHistory(e, others, linksFor(e.getEnterCd(), others));
+        Map<String, AppointmentType> types = apptTypes.typesOf(e.getEnterCd());
+        AppointmentHistory history = new AppointmentHistory(e, others, linksFor(e.getEnterCd(), others), types);
 
         if (type == AppointmentType.HIRE) {
             if (!date.equals(e.getHireDate())) {
                 throw AppointmentException.badRequest("입사 발령일은 입사일(" + e.getHireDate() + ")과 같아야 해요");
             }
-            if (others.stream().anyMatch(a -> AppointmentType.HIRE.code().equals(a.getApptTypeCode()))) {
+            if (others.stream().anyMatch(a -> types.get(a.getApptTypeCode()) == AppointmentType.HIRE)) {
                 throw AppointmentException.conflict("이 사원에게는 이미 입사 발령이 있어요");
             }
         } else if (date.isBefore(e.getHireDate())) {
@@ -412,20 +444,20 @@ public class AppointmentService {
                         "발령일은 입사일(" + e.getHireDate() + ") 이후여야 해요"));
         EmpStatus afterStatus = afterStatus(type, before.status());
 
-        Long dept = pick(type, Field.DEPT, d.afterDeptId(), before.deptId());
-        String grade = pick(type, Field.GRADE, d.afterJobGradeCode(), before.jobGradeCode());
-        String title = pick(type, Field.TITLE, d.afterJobTitleCode(), before.jobTitleCode());
+        Long dept = pick(code, Field.DEPT, d.afterDeptId(), before.deptId());
+        String grade = pick(code, Field.GRADE, d.afterJobGradeCode(), before.jobGradeCode());
+        String title = pick(code, Field.TITLE, d.afterJobTitleCode(), before.jobTitleCode());
         switch (type) {
             case HIRE -> {
                 requirePresent(dept, "입사 발령은 소속 부서를 입력해 주세요");
                 requirePresent(grade, "입사 발령은 직급을 입력해 주세요");
             }
             case TRANSFER -> {
-                requirePresent(dept, "전보 발령은 옮길 부서를 입력해 주세요");
+                requirePresent(dept, code.code().getCodeName() + " 발령은 옮길 부서를 입력해 주세요");
                 requireChanged(dept, before.deptId(), "옮길 부서가 지금 소속과 같아요");
             }
-            case PROMOTION -> {
-                requirePresent(grade, "승진 발령은 바뀔 직급을 입력해 주세요");
+            case GRADE_CHANGE -> {
+                requirePresent(grade, code.code().getCodeName() + " 발령은 바뀔 직급을 입력해 주세요");
                 requireChanged(grade, before.jobGradeCode(), "바뀔 직급이 지금 직급과 같아요");
             }
             // 이후 직책을 비우면 직책 해제
@@ -457,13 +489,56 @@ public class AppointmentService {
             throw AppointmentException.badRequest("휴직 시작·종료 예정일은 휴직 발령에만 입력해요");
         }
 
-        String reason = d.reason() == null ? "" : d.reason().strip();
-        if (reason.isEmpty()) {
-            // 근로기준법 제23조 제1항: 전직·휴직 등은 정당한 이유가 있어야 한다 → 사유 필수
-            throw AppointmentException.badRequest("발령 사유를 입력해 주세요(근로기준법 제23조)");
+        CommonCode retireReason = null;
+        if (type == AppointmentType.RETIREMENT) {
+            if (d.retireReasonCode() != null) {
+                retireReason = requireCode(e.getEnterCd(), CodeGroups.RETIREMENT_REASON, d.retireReasonCode(), "퇴직사유");
+            }
+        } else if (d.retireReasonCode() != null) {
+            throw AppointmentException.badRequest("퇴직사유는 퇴직 발령에만 입력해요");
         }
-        return new Content(type, date, before, new Snapshot(dept, grade, title, afterStatus), reason,
-                d.leaveStartDate(), d.leaveEndDate());
+
+        String reason = blankToNull(d.reason());
+        if (reason == null && reasonRequired(e.getEnterCd(), code, before, grade, title, retireReason)) {
+            throw AppointmentException.badRequest(code.rule().missingMessage());
+        }
+        return new Content(code.code().getCode(), date, before, new Snapshot(dept, grade, title, afterStatus), reason,
+                d.leaveStartDate(), d.leaveEndDate(), retireReason == null ? null : retireReason.getCode());
+    }
+
+    /**
+     * 발령코드별 사유 규칙(#142). 근로기준법 제23조 제1항: 해고·휴직·정직·전직·감봉·그 밖의 징벌에는 정당한 이유가 필요하고,
+     * 제27조: 해고는 사유를 서면으로 통지한다. 조건부(CONDITIONAL)는 징벌·해고에 해당할 수 있는 경우만 필수다.
+     * <ul>
+     *   <li>직급 변경: 하향(직급 공통코드 정렬 순서가 낮아짐)일 때</li>
+     *   <li>직책: 해제(이후 직책 비움)일 때</li>
+     *   <li>퇴직: 퇴직사유 처리방식이 해고(DISMISSAL)일 때. 퇴직사유를 모르면 필수로 본다(해고를 빠뜨리지 않게)</li>
+     * </ul>
+     */
+    private boolean reasonRequired(String enterCd, ApptCode code, Snapshot before, String grade, String title,
+            CommonCode retireReason) {
+        ReasonRule rule = code.rule().reasonRule();
+        if (rule != ReasonRule.CONDITIONAL) {
+            return rule == ReasonRule.REQUIRED;
+        }
+        return switch (code.type()) {
+            case GRADE_CHANGE -> sortOrder(enterCd, CodeGroups.JOB_GRADE, grade)
+                    < sortOrder(enterCd, CodeGroups.JOB_GRADE, before.jobGradeCode());
+            case TITLE_CHANGE -> title == null && before.jobTitleCode() != null;
+            case RETIREMENT -> retireReason == null
+                    || CodeSysTypes.RetirementReason.DISMISSAL.name().equals(retireReason.getProcessType());
+            // 조건부는 위 처리방식에만 저장된다(AppointmentTypeRules.update). 그 밖이면 필수로 본다
+            default -> true;
+        };
+    }
+
+    /** 직급 정렬 순서. 코드가 없으면(이전 직급 없음) 가장 낮은 값이라 하향이 되지 않는다. */
+    private int sortOrder(String enterCd, String group, String code) {
+        if (code == null) {
+            return Integer.MIN_VALUE;
+        }
+        return codes.findByEnterCdAndGroupCodeAndCode(enterCd, group, code).map(CommonCode::getSortOrder)
+                .orElse(Integer.MIN_VALUE);
     }
 
     private static EmpStatus afterStatus(AppointmentType type, EmpStatus before) {
@@ -485,7 +560,7 @@ public class AppointmentService {
                 requireNotRetired(before);
                 yield EmpStatus.RETIRED;
             }
-            case TRANSFER, PROMOTION, TITLE_CHANGE -> {
+            case TRANSFER, GRADE_CHANGE, TITLE_CHANGE, RECORD_ONLY -> {
                 requireNotRetired(before);
                 yield before;
             }
@@ -507,12 +582,12 @@ public class AppointmentService {
     }
 
     /** 유형이 바꾸는 항목이면 보낸 값, 아니면 이전 값. 바꾸지 않는 항목을 다른 값으로 보내면 거부한다. */
-    private static <T> T pick(AppointmentType type, Field f, T sent, T before) {
-        if (type.changes(f)) {
+    private static <T> T pick(ApptCode code, Field f, T sent, T before) {
+        if (code.type().changes(f)) {
             return sent;
         }
         if (sent != null && !sent.equals(before)) {
-            throw AppointmentException.badRequest(type.label() + " 발령에서는 " + f.label() + "을(를) 바꿀 수 없어요");
+            throw AppointmentException.badRequest(code.code().getCodeName() + " 발령에서는 " + f.label() + "을(를) 바꿀 수 없어요");
         }
         return before;
     }
@@ -529,24 +604,20 @@ public class AppointmentService {
         }
     }
 
-    /** 공통코드는 법인별(#121)이라 사원의 법인에서 찾는다. */
-    private AppointmentType requireType(String enterCd, String code) {
-        CommonCode c = codes.findByEnterCdAndGroupCodeAndCode(enterCd, CodeGroups.APPOINTMENT_TYPE, code)
-                .orElse(null);
-        AppointmentType t = AppointmentType.ofCode(code).orElse(null);
-        if (c == null || t == null) {
-            throw AppointmentException.badRequest("없는 발령 유형 코드예요: " + code);
-        }
-        if (!c.isActive()) {
+    /** 공통코드는 법인별(#121)이라 사원의 법인에서 찾는다. 처리방식·사유 규칙은 그 코드의 것(#142). */
+    private ApptCode requireType(String enterCd, String code) {
+        ApptCode c = apptTypes.find(enterCd, code)
+                .orElseThrow(() -> AppointmentException.badRequest("없는 발령 유형 코드예요: " + code));
+        if (!c.code().isActive()) {
             throw AppointmentException.badRequest("사용하지 않는 발령 유형 코드예요: " + code);
         }
-        return t;
+        return c;
     }
 
     /** null 은 허용(직책 없음). 값이 있으면 사용 중인 공통코드여야 한다. */
-    private void requireCode(String enterCd, String group, String code, String label) {
+    private CommonCode requireCode(String enterCd, String group, String code, String label) {
         if (code == null) {
-            return;
+            return null;
         }
         CommonCode c = codes.findByEnterCdAndGroupCodeAndCode(enterCd, group, code).orElse(null);
         if (c == null) {
@@ -555,6 +626,7 @@ public class AppointmentService {
         if (!c.isActive()) {
             throw AppointmentException.badRequest("사용하지 않는 " + label + " 코드예요: " + code);
         }
+        return c;
     }
 
     /**
@@ -584,19 +656,18 @@ public class AppointmentService {
     private static Draft draftOf(AppointmentRequest r) {
         return new Draft(r.apptTypeCode().strip(), r.effectiveDate(), r.afterDeptId(),
                 blankToNull(r.afterJobGradeCode()), blankToNull(r.afterJobTitleCode()), r.reason(),
-                r.leaveStartDate(), r.leaveEndDate());
+                r.leaveStartDate(), r.leaveEndDate(), blankToNull(r.retireReasonCode()));
     }
 
     /** 확정용: 저장된 발령에서 유형이 바꾸는 이후 값만 가져온다(나머지는 확정 시점의 이전 값으로 다시 채움). */
-    private static Draft draftOf(HrAppointment a) {
-        AppointmentType t = AppointmentType.ofCode(a.getApptTypeCode())
-                .orElseThrow(() -> AppointmentException.conflict("알 수 없는 발령 유형이에요: " + a.getApptTypeCode()));
+    private Draft draftOf(String enterCd, HrAppointment a) {
+        AppointmentType t = storedType(enterCd, a);
         Snapshot after = a.after();
         return new Draft(a.getApptTypeCode(), a.getEffectiveDate(),
                 t.changes(Field.DEPT) ? after.deptId() : null,
                 t.changes(Field.GRADE) ? after.jobGradeCode() : null,
                 t.changes(Field.TITLE) ? after.jobTitleCode() : null,
-                a.getReason(), a.getLeaveStartDate(), a.getLeaveEndDate());
+                a.getReason(), a.getLeaveStartDate(), a.getLeaveEndDate(), a.getRetireReasonCode());
     }
 
     // ---------------------------------------------------------------- 읽기·잠금 (모두 법인 조건, #124)

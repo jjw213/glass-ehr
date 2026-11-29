@@ -1,8 +1,10 @@
 package com.glassehr.code;
 
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 공통코드 처리방식(sys_type, #141). 로직은 코드값이 아니라 그 코드의 처리방식을 보고 판단한다.
@@ -74,11 +76,101 @@ public final class CodeSysTypes {
         }
     }
 
+    /** 발령 사유 규칙(#142). 발령코드마다 hr_appt_type_rule 에 두고, 행이 없으면 처리방식 기본값을 쓴다. */
+    public enum ReasonRule {
+        /** 사유 필수 */
+        REQUIRED,
+        /** 사유 선택 */
+        OPTIONAL,
+        /** 조건부: 직급 하향, 직책 해제, 해고(퇴직사유 처리방식 DISMISSAL) 퇴직일 때만 필수 */
+        CONDITIONAL
+    }
+
+    /**
+     * 발령유형 처리방식(#142). 처리방식마다 바꿀 수 있는 항목(소속·직급·직책)과 재직상태 변화가 정해진다.
+     * 사유 기본 규칙 근거: 근로기준법 제23조 제1항(해고·휴직·정직·전직·감봉·그 밖의 징벌에는 정당한 이유가 필요)과
+     * 제27조(해고사유 서면통지). 입사·승진·직책 임명·복직은 제23조 대상이 아니다. 설계: docs/hr-appointment-design.md.
+     */
+    public enum AppointmentType {
+        /** 입사. 첫 소속·직급(필수)·직책(선택). 이전 값 없음. */
+        HIRE("입사", EnumSet.allOf(Field.class), ReasonRule.OPTIONAL, null),
+        /** 전보(소속 부서 변경). 근로기준법 제23조 제1항 '전직' */
+        TRANSFER("전보", EnumSet.of(Field.DEPT), ReasonRule.REQUIRED, "근로기준법 제23조 제1항"),
+        /** 직급 변경(승진·강등). 하향이면 징벌에 해당할 수 있어 조건부 */
+        GRADE_CHANGE("직급 변경", EnumSet.of(Field.GRADE), ReasonRule.CONDITIONAL, "근로기준법 제23조 제1항"),
+        /** 직책 임명·변경·해제(이후 직책 비움 = 해제). 해제면 조건부 필수 */
+        TITLE_CHANGE("직책", EnumSet.of(Field.TITLE), ReasonRule.CONDITIONAL, "근로기준법 제23조 제1항"),
+        /** 휴직(남녀고용평등과 일·가정 양립 지원에 관한 법률 제19조 육아휴직 포함). 휴직 시작·종료 예정일 필수. */
+        LEAVE("휴직", EnumSet.noneOf(Field.class), ReasonRule.REQUIRED, "근로기준법 제23조 제1항"),
+        /** 복직: 휴직 중인 사원만. */
+        RETURN("복직", EnumSet.noneOf(Field.class), ReasonRule.OPTIONAL, null),
+        /** 퇴직(해고·사망 포함). 해고면 사유 필수(근로기준법 제23조 제1항, 제27조) */
+        RETIREMENT("퇴직", EnumSet.noneOf(Field.class), ReasonRule.CONDITIONAL, "근로기준법 제23조 제1항, 제27조"),
+        /** 기록만: 인사정보(소속·직급·직책·재직상태)를 바꾸지 않고 이력만 남긴다(예: 포상·견책). */
+        RECORD_ONLY("기록만", EnumSet.noneOf(Field.class), ReasonRule.OPTIONAL, null);
+
+        /** 발령이 바꿀 수 있는 소속 항목. */
+        public enum Field {
+            DEPT("소속"), GRADE("직급"), TITLE("직책");
+
+            private final String label;
+
+            Field(String label) {
+                this.label = label;
+            }
+
+            public String label() {
+                return label;
+            }
+        }
+
+        private final String label;
+        private final Set<Field> changes;
+        private final ReasonRule defaultRule;
+        private final String defaultLawRef;
+
+        AppointmentType(String label, Set<Field> changes, ReasonRule defaultRule, String defaultLawRef) {
+            this.label = label;
+            this.changes = changes;
+            this.defaultRule = defaultRule;
+            this.defaultLawRef = defaultLawRef;
+        }
+
+        public String label() {
+            return label;
+        }
+
+        public boolean changes(Field f) {
+            return changes.contains(f);
+        }
+
+        /** 발령코드에 규칙 행이 없을 때 쓰는 사유 규칙. */
+        public ReasonRule defaultRule() {
+            return defaultRule;
+        }
+
+        /** 발령코드에 규칙 행이 없을 때 사유란 옆에 보일 근거 문구. null 이면 표시하지 않는다. */
+        public String defaultLawRef() {
+            return defaultLawRef;
+        }
+
+        /** 조건부(CONDITIONAL) 규칙을 쓸 수 있는 처리방식(조건이 정해진 것만). */
+        public boolean allowsConditional() {
+            return this == GRADE_CHANGE || this == TITLE_CHANGE || this == RETIREMENT;
+        }
+
+        public static AppointmentType of(CommonCode c) {
+            return AppointmentType.valueOf(require(c, CodeGroups.APPOINTMENT_TYPE));
+        }
+    }
+
     /** 처리방식이 있는 그룹 → 처리방식 목록(화면 순서). 이 그룹의 코드는 처리방식이 꼭 있어야 한다. */
     private static final Map<String, List<SysType>> BY_GROUP = Map.of(
             CodeGroups.EMPLOYMENT_TYPE, Arrays.stream(EmploymentType.values())
                     .map(t -> new SysType(t.name(), t.label)).toList(),
             CodeGroups.RETIREMENT_REASON, Arrays.stream(RetirementReason.values())
+                    .map(t -> new SysType(t.name(), t.label)).toList(),
+            CodeGroups.APPOINTMENT_TYPE, Arrays.stream(AppointmentType.values())
                     .map(t -> new SysType(t.name(), t.label)).toList());
 
     private CodeSysTypes() {

@@ -36,11 +36,31 @@ describe('httpApi 로그인·로그아웃', () => {
     await expect(httpApi.login('C001', 'hr', 'x')).rejects.toMatchObject({ status: 423, message: '계정이 잠겼어요' });
   });
 
-  it('Node 로그인이 실패하면 Spring 세션을 로그아웃으로 되돌린다', async () => {
-    const fetchMock = vi.fn(async (url: string) => (url === '/api/login' ? json(401, { error: 'x' }) : json(url === '/api/auth/logout' ? 204 : 200)));
+  it('Node 로그인이 실패하면(401 외) Spring 세션을 로그아웃으로 되돌린다', async () => {
+    const fetchMock = vi.fn(async (url: string) => (url === '/api/login' ? json(500, { error: 'x' }) : json(url === '/api/auth/logout' ? 204 : 200)));
     vi.stubGlobal('fetch', fetchMock);
-    await expect(httpApi.login('C001', 'hr', 'pw')).rejects.toMatchObject({ status: 401 });
+    await expect(httpApi.login('C001', 'hr', 'pw')).rejects.toMatchObject({ status: 500 });
     expect((fetchMock.mock.calls as unknown as Call[]).map((c) => c[0])).toEqual(['/api/auth/login', '/api/login', '/api/auth/logout']);
+  });
+
+  it('Node 에 없는 Spring 전용 계정(새 법인 첫 관리자, #130)은 Node 401 이어도 Spring 세션으로 로그인한다', async () => {
+    const fetchMock = vi.fn(async (url: string) => (url === '/api/login' ? json(401, { error: 'x' }) : json(200)));
+    vi.stubGlobal('fetch', fetchMock);
+    const lost = vi.fn();
+    setUnauthorizedHandler(lost);
+    await expect(httpApi.login('C009', 'newadmin', 'pw-12345678')).resolves.toBeUndefined();
+    expect((fetchMock.mock.calls as unknown as Call[]).map((c) => c[0])).toEqual(['/api/auth/login', '/api/login']);
+    expect(lost).not.toHaveBeenCalled();
+  });
+
+  it('Node /bootstrap 의 401 은 세션 만료로 보지 않는다(Spring 만료는 /auth/me 가 알린다, #130)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(401, { error: 'x' })));
+    const lost = vi.fn();
+    setUnauthorizedHandler(lost);
+    await expect(call('GET', '/bootstrap')).rejects.toMatchObject({ status: 401 });
+    expect(lost).not.toHaveBeenCalled();
+    await expect(call('GET', '/auth/me')).rejects.toMatchObject({ status: 401 });
+    expect(lost).toHaveBeenCalledTimes(1);
   });
 
   it('회사 목록은 공개 API /api/enter-companies 에서 받는다(#120)', async () => {

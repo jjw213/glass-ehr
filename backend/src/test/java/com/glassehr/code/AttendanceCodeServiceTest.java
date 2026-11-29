@@ -52,7 +52,8 @@ class AttendanceCodeServiceTest {
         legalRates = mock(LegalRateService.class);
         // UTC 00:00 = 서울 09:00
         Clock clock = Clock.fixed(Instant.parse("2026-11-25T00:00:00Z"), ZoneId.of("UTC"));
-        CommonCodeService common = new CommonCodeService(groups, codes, usages, clock);
+        CommonCodeService common = new CommonCodeService(groups, codes, usages,
+                new AppointmentTypeRules(mock(AppointmentTypeRuleRepository.class), codes), clock);
         service = new AttendanceCodeService(common, codes, leaves, legalRates, clock);
         when(codes.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         when(leaves.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
