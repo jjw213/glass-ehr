@@ -105,6 +105,7 @@ describe('EnterCompanyManager', () => {
     const { api, toast } = await mount();
     expect(q('[aria-label="법인 목록"]').textContent).toContain('C002');
     await act(async () => { button('법인 추가').click(); });
+    expect(host.textContent).toContain('UTF-8 72바이트 이하');
     await fill(VALID);
     await submitModal();
     expect(toast).toHaveBeenCalledWith('새 법인(예시) 법인을 만들었어요');

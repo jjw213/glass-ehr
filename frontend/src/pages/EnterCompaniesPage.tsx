@@ -176,7 +176,7 @@ export function EnterCompanyManager({ api, toast, locked }: { api: EnterCompanyA
             <input className="input" aria-label="관리자 아이디" autoComplete="off" value={form.adminLoginId} onChange={set('adminLoginId')} />
           </label>
           <label className="field">
-            <span className="field__label">관리자 초기 비밀번호 (8자 이상)</span>
+            <span className="field__label">관리자 초기 비밀번호 (8자 이상, UTF-8 72바이트 이하)</span>
             <input className="input" type="password" aria-label="관리자 초기 비밀번호" autoComplete="new-password" value={form.adminPassword} onChange={set('adminPassword')} />
           </label>
           {formError && <p className="badge badge--red" role="alert">{formError}</p>}
