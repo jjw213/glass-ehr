@@ -63,6 +63,20 @@ class EnterCompanyAdminServiceTest {
     }
 
     @Test
+    void 초기_비밀번호는_BCrypt_한도인_UTF8_72바이트까지만_받는다() {
+        // 검증을 통과하면 다음 단계(원본 법인 확인)에서 404 — 원본을 등록하지 않았으므로.
+        assertThat(statusOf(req("C002", "법인", "0000000097", "C009", "a", "a".repeat(72))))
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(statusOf(req("C002", "법인", "0000000097", "C009", "a", "a".repeat(73))))
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(statusOf(req("C002", "법인", "0000000097", "C009", "a", "가".repeat(24))))
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(statusOf(req("C002", "법인", "0000000097", "C009", "a", "가".repeat(25))))
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
     void 원본이_세션_고객사_법인이_아니면_404() {
         // 다른 고객사 법인(T002 소속)은 tenant_id = T001 조건으로 찾히지 않는다.
         assertThat(statusOf(req("C002", "법인", "000-00-00097", "OTHER1", "a", "example-pass-1")))

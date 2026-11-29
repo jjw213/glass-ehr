@@ -2,6 +2,7 @@ package com.glassehr.tenant;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.LoginService;
+import java.nio.charset.StandardCharsets;
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -39,7 +40,8 @@ public class EnterCompanyAdminService {
     static final int MAX_NAME = 100;
     static final int MAX_LOGIN_ID = 50;
     static final int MIN_PASSWORD = 8;
-    static final int MAX_PASSWORD = 200;
+    /** BCrypt 입력 한도(바이트). */
+    static final int MAX_PASSWORD_BYTES = 72;
     static final String FIRST_ADMIN_ROLE = "ADMIN";
 
     private final JdbcTemplate jdbc;
@@ -123,9 +125,12 @@ public class EnterCompanyAdminService {
         if (loginId.isEmpty() || loginId.length() > MAX_LOGIN_ID) {
             throw new AdminException(HttpStatus.BAD_REQUEST, "관리자 아이디는 1~" + MAX_LOGIN_ID + "자로 입력해 주세요");
         }
-        if (password.length() < MIN_PASSWORD || password.length() > MAX_PASSWORD) {
-            throw new AdminException(HttpStatus.BAD_REQUEST,
-                    "관리자 초기 비밀번호는 " + MIN_PASSWORD + "~" + MAX_PASSWORD + "자로 입력해 주세요");
+        // BCrypt 는 앞 72바이트만 쓰고, Spring Security 6.3+ 는 그보다 길면 해시를 거부(IllegalArgumentException → 500)한다.
+        // 그래서 글자 수가 아니라 UTF-8 바이트로 상한을 둔다(한글은 글자당 3바이트).
+        if (password.length() < MIN_PASSWORD
+                || password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new AdminException(HttpStatus.BAD_REQUEST, "관리자 초기 비밀번호는 " + MIN_PASSWORD + "자 이상, "
+                    + MAX_PASSWORD_BYTES + "바이트(영문·숫자 " + MAX_PASSWORD_BYTES + "자, 한글 24자) 이하로 입력해 주세요");
         }
         // 원본은 같은 고객사 법인만. 다른 고객사 법인은 존재 여부도 드러내지 않는다(404).
         String source = req.sourceEnterCd() == null ? null : req.sourceEnterCd().strip();

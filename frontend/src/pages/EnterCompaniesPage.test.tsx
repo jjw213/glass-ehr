@@ -43,7 +43,12 @@ describe('validateNewCompany', () => {
     expect(validateNewCompany({ ...VALID, bizRegNo: '123456789' })).toContain('사업자등록번호');
     expect(validateNewCompany({ ...VALID, sourceEnterCd: '' })).toContain('원본 법인');
     expect(validateNewCompany({ ...VALID, adminLoginId: '' })).toContain('관리자 아이디');
-    expect(validateNewCompany({ ...VALID, adminPassword: '1234567' })).toContain('8~200자');
+    expect(validateNewCompany({ ...VALID, adminPassword: '1234567' })).toContain('8자 이상');
+    // BCrypt 한도: UTF-8 72바이트까지(한글은 글자당 3바이트)
+    expect(validateNewCompany({ ...VALID, adminPassword: 'a'.repeat(72) })).toBeNull();
+    expect(validateNewCompany({ ...VALID, adminPassword: 'a'.repeat(73) })).toContain('72바이트');
+    expect(validateNewCompany({ ...VALID, adminPassword: '가'.repeat(24) })).toBeNull();
+    expect(validateNewCompany({ ...VALID, adminPassword: '가'.repeat(25) })).toContain('72바이트');
   });
 });
 

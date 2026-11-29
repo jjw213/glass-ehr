@@ -21,9 +21,13 @@ export function csrfHeader(): Record<string, string> {
 let onUnauthorized: (() => void) | null = null;
 /** 세션이 끝나 API 가 401 을 주면 부를 함수(로그인 화면으로 돌아가기). 로그인 요청 자체의 401 은 부르지 않는다. */
 export function setUnauthorizedHandler(fn: (() => void) | null) { onUnauthorized = fn; }
-/** 로그인 요청이 아닌 API 가 401 을 주면 세션 만료로 보고 처리한다. */
+/**
+ * 로그인 요청이 아닌 API 가 401 을 주면 세션 만료로 보고 처리한다.
+ * Node /bootstrap 의 401 은 제외한다: 새 법인 첫 관리자처럼 Node 에 없는 Spring 전용 계정은 Node 세션이 없다(#130).
+ * Spring 세션 만료는 같이 부르는 /auth/me 의 401 로 알아챈다.
+ */
 export function notifyIfUnauthorized(status: number, path: string) {
-  if (status === 401 && path !== '/auth/login' && path !== '/login') onUnauthorized?.();
+  if (status === 401 && path !== '/auth/login' && path !== '/login' && path !== '/bootstrap') onUnauthorized?.();
 }
 
 /**
@@ -70,6 +74,9 @@ export const httpApi: Api = {
     try {
       await call('POST', '/login', { loginId, password });
     } catch (e) {
+      // Node 에 없는 계정(새 법인 첫 관리자 등 Spring 전용, #130)은 Node 가 401 을 준다. Spring 인증은 이미 통과했으므로
+      // Node 세션 없이 들어간다(Node 데이터인 결재·휴가 목록은 빈 채로, api/bootstrap.ts). 그 밖의 실패는 Spring 세션을 되돌린다.
+      if (e instanceof ApiError && e.status === 401) return;
       try { await call('POST', '/auth/logout'); } catch { /* 이미 끝남 */ }
       throw e;
     }

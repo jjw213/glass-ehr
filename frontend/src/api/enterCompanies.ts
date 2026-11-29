@@ -38,7 +38,10 @@ export function validateNewCompany(c: NewCompany): string | null {
   if (!c.sourceEnterCd) return '복사할 원본 법인을 골라 주세요';
   const id = c.adminLoginId.trim();
   if (id.length < 1 || id.length > 50) return '관리자 아이디는 1~50자로 입력해 주세요';
-  if (c.adminPassword.length < 8 || c.adminPassword.length > 200) return '관리자 초기 비밀번호는 8~200자로 입력해 주세요';
+  // BCrypt 는 72바이트까지만 받으므로 글자 수가 아니라 UTF-8 바이트로 상한을 둔다(서버와 같은 규칙).
+  if (c.adminPassword.length < 8 || new TextEncoder().encode(c.adminPassword).length > 72) {
+    return '관리자 초기 비밀번호는 8자 이상, 72바이트(영문·숫자 72자, 한글 24자) 이하로 입력해 주세요';
+  }
   return null;
 }
 

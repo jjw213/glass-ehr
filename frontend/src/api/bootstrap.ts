@@ -6,7 +6,7 @@
  */
 import { flattenDepts, seoulToday, type DeptNode, type EmployeeSummary, type OrgTree } from './employees';
 import {
-  canSeeDashboard, DEPT_COLORS, menuRole,
+  ApiError, canSeeDashboard, DEPT_COLORS, menuRole,
   type AppData, type AuthMe, type Bootstrap, type DashboardSummary, type Dept, type EnterCompany, type MessageThread,
   type SessionUser,
 } from './types';
@@ -40,7 +40,11 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, a
 export async function loadAppData(get: Get): Promise<AppData> {
   // 사원·부서·요약·메시지는 서버가 세션의 현재 법인(#120 전환 포함) 조건으로 거른다. 화면은 법인 코드를 보내지 않는다.
   const [node, auth, tree, threads, companies] = await Promise.all([
-    get<Bootstrap>('/bootstrap'),
+    // Node 세션이 없는 Spring 전용 계정(새 법인 첫 관리자 등, #130)은 401 → Node 데이터 없이 연다.
+    get<Bootstrap>('/bootstrap').catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 401) return null;
+      throw e;
+    }),
     get<AuthMe>('/auth/me'),
     get<OrgTree>(`/org/tree?date=${encodeURIComponent(seoulToday())}`),
     get<MessageThread[]>('/threads'),
@@ -54,12 +58,13 @@ export async function loadAppData(get: Get): Promise<AppData> {
   const self = list.find((e) => e.empId === auth.empId);
   // Node 의 attendance·threads 는 쓰지 않는다. 출퇴근은 Spring /api/attendance/punches(#78), 메시지는 Spring /api/threads(#80).
   // Node 의 payslips 도 쓰지 않는다. 급여명세서는 급여 모듈에서 새로 만든다(#81).
-  const { approvals, leaves } = node;
+  const approvals = node?.approvals ?? [];
+  const leaves = node?.leaves ?? [];
   return {
-    me: toSessionUser(auth, self, node.me.annualLeave, companies),
+    me: toSessionUser(auth, self, node?.me.annualLeave ?? 0, companies),
     depts: toDepts(tree.roots),
     // 결재는 아직 Node 의 hr·mgmt 같은 ID를 쓰므로 Spring 부서와 별도로 조회에 보존한다.
-    legacyDepts: node.depts,
+    legacyDepts: node?.depts ?? [],
     dashboard,
     approvals, leaves, payslips: null, threads, companies,
   };
