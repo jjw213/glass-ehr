@@ -78,6 +78,9 @@ class AuthBypassTest {
     private CommonCodeService codes;
 
     @MockitoBean
+    private com.glassehr.code.AppointmentTypeRules apptRules;
+
+    @MockitoBean
     private PrivacyLogService logs;
 
     private static EmployeeView view(long empId, long deptId) {
