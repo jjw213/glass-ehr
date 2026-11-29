@@ -98,6 +98,7 @@ class GroupSwitchTenantOracleTest {
 
     private Cookie login() throws Exception {
         return mvc.perform(post("/api/auth/login").header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
+                .sessionAttr(TenantIdentifier.SESSION_PRE_LOGIN_TENANT, "T001")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"enterCd\":\"" + A + "\",\"loginId\":\"" + id + "\",\"password\":\"" + PW + "\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);

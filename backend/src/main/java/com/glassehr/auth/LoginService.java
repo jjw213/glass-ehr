@@ -129,7 +129,7 @@ public class LoginService {
         }
         // 고객사 상태는 비밀번호가 맞은 뒤에만 알린다(모르는 사람에게 고객사 정지 여부를 드러내지 않게).
         // 정지·해지·체험 종료면 로그인을 거부하고 안내한다(#151, docs/saas-design.md 2.2). 실패 횟수는 건드리지 않는다.
-        String tenantId = companies.tenantOf(ent);
+        // tenantId 는 위에서 이 법인의 고객사와 같음을 확인했다.
         if (!companies.tenantUsable(tenantId)) {
             log(ent, id, Event.LOGIN_FAILURE, FailReason.TENANT_UNAVAILABLE, false, clientIp, now);
             return new Result(Outcome.TENANT_UNAVAILABLE, ent, id, null, null);

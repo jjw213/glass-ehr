@@ -80,6 +80,7 @@ class TenantLoginOracleTest {
 
     private ResultActions login(String password) throws Exception {
         return mvc.perform(post("/api/auth/login").header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
+                .sessionAttr(TenantIdentifier.SESSION_PRE_LOGIN_TENANT, tenant)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"enterCd\":\"" + ent + "\",\"loginId\":\"" + id + "\",\"password\":\"" + password + "\"}"));
     }
