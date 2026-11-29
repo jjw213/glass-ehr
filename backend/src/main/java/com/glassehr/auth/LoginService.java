@@ -2,11 +2,13 @@ package com.glassehr.auth;
 
 import com.glassehr.auth.LoginAccessLog.Event;
 import com.glassehr.auth.LoginAccessLog.FailReason;
+import com.glassehr.tenant.EnterCompany;
 import com.glassehr.tenant.EnterCompanyGate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -158,6 +160,12 @@ public class LoginService {
         logs.save(new LoginAccessLog(user.homeEnterCd(), user.loginId(), Event.ENTER_SWITCH, null, false, clientIp,
                 LocalDateTime.now(clock), target));
         return true;
+    }
+
+    /** 전환할 수 있는 법인 목록(#152). 세션 고객사의 법인만(다른 고객사 법인은 보이지 않음, saas-design.md 2.3). */
+    @Transactional(readOnly = true)
+    public List<EnterCompany> switchTargets(AuthUser user) {
+        return companies.switchTargets(user.tenantId());
     }
 
     private Result fail(String ent, String id, FailReason reason, String ip, LocalDateTime now) {

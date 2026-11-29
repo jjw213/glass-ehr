@@ -251,6 +251,24 @@ class LoginControllerTest {
                 .content("{\"enterCd\":\"C002\"}")).andExpect(status().isForbidden());
     }
 
+    /** #152: 전환 목록은 그룹 관리자만, 세션 사용자(고객사)를 서비스에 넘겨 받은 목록만 돌려준다. */
+    @Test
+    void 전환_목록은_그룹_관리자만_보고_세션_고객사_목록을_돌려준다() throws Exception {
+        MockHttpSession emp = loginAs("hr1");
+        mvc.perform(get("/api/auth/switch-enters").session(emp)).andExpect(status().isForbidden());
+        verify(service, never()).switchTargets(any());
+
+        MockHttpSession s = loginAs("group1");
+        com.glassehr.tenant.EnterCompany c2 = org.mockito.Mockito.mock(com.glassehr.tenant.EnterCompany.class);
+        when(c2.getEnterCd()).thenReturn("C002");
+        when(c2.getEnterName()).thenReturn("가짜법인B");
+        when(service.switchTargets(any())).thenReturn(java.util.List.of(c2));
+        mvc.perform(get("/api/auth/switch-enters").session(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].enterCd").value("C002")).andExpect(jsonPath("$[0].enterName").value("가짜법인B"));
+        verify(service).switchTargets(org.mockito.ArgumentMatchers.argThat(u -> "group1".equals(u.loginId())));
+    }
+
     @Test
     void 세션의_현재_법인을_조작해도_전환_권한이_없으면_401() throws Exception {
         MockHttpSession s = loginAs("hr1");

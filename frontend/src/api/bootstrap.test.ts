@@ -22,6 +22,7 @@ const SELF: EmployeeSummary = {
 };
 const SUMMARY: DashboardSummary = { today: '2099-03-02', headcount: 4, hiredThisMonth: 1, presentToday: 2, trend: [] };
 const COMPANIES = [{ enterCd: 'C001', enterName: '가짜법인A' }, { enterCd: 'C002', enterName: '가짜법인B' }];
+const SWITCH_TARGETS = [{ enterCd: 'C001', enterName: '가짜법인A' }, { enterCd: 'C002', enterName: '가짜법인B' }, { enterCd: 'C003', enterName: '가짜법인C' }];
 const THREADS: MessageThread[] = [{ id: 5, members: [{ empId: 8, name: '가짜상대', deptId: 3 }], preview: '안녕', lastSentAt: '2099-03-02T09:00:00', unread: 1 }];
 
 function fakeGet(auth: AuthMe) {
@@ -33,6 +34,8 @@ function fakeGet(auth: AuthMe) {
     if (path === '/dashboard/summary') return SUMMARY;
     if (path === '/threads') return THREADS;
     if (path === '/enter-companies') return COMPANIES;
+    // 전환 목록(#152)은 서버가 세션 고객사의 법인만 준다. 공개 목록과 구분하려고 다른 값을 돌려준다.
+    if (path === '/auth/switch-enters') return SWITCH_TARGETS;
     throw new Error('unexpected ' + path);
   }) as unknown as (<T>(p: string) => Promise<T>) & { mock: { calls: [string][] } };
 }
@@ -100,6 +103,19 @@ describe('현재 법인 (#120)', () => {
     expect(d.me).toMatchObject({ enterCd: 'C002', enterName: '가짜법인B', homeEnterCd: 'C001' });
     // 화면은 법인 코드를 쿼리로 보내지 않는다(서버 세션의 현재 법인)
     expect(get.mock.calls.map((c) => c[0]).some((p) => /enterCd|enter_cd/.test(p))).toBe(false);
+  });
+
+  it('그룹 관리자의 전환 목록은 같은 고객사 법인만 주는 /auth/switch-enters 에서 받는다(#152)', async () => {
+    const get = fakeGet({ enterCd: 'C001', homeEnterCd: 'C001', loginId: 'group1', empId: null, roles: ['GROUP_ADMIN'], permissions: ['ENTER_SWITCH'], managedDeptIds: [] });
+    const d = await loadAppData(get);
+    expect(d.companies).toEqual(SWITCH_TARGETS);
+    expect(get.mock.calls.map((c) => c[0])).not.toContain('/enter-companies');
+  });
+
+  it('전환 권한이 없으면 전환 목록 API 를 부르지 않는다(403 방지)', async () => {
+    const get = fakeGet({ enterCd: 'C001', homeEnterCd: 'C001', loginId: 'hr1', empId: 7, roles: ['HR'], permissions: ['EMP_READ_ALL'], managedDeptIds: [] });
+    await loadAppData(get);
+    expect(get.mock.calls.map((c) => c[0])).not.toContain('/auth/switch-enters');
   });
 
   it('사용 중 목록에 없는 법인이면 이름 대신 코드', async () => {
