@@ -120,7 +120,12 @@ public class AppointmentTypeRules {
     public RuleView update(String enterCd, String code, UpdateRequest req) {
         CommonCode c = codes.findByEnterCdAndGroupCodeAndCode(enterCd, CodeGroups.APPOINTMENT_TYPE, code)
                 .orElseThrow(() -> CodeException.codeNotFound(CodeGroups.APPOINTMENT_TYPE, code));
-        AppointmentType t = AppointmentType.of(c);
+        return update(enterCd, code, req, AppointmentType.of(c));
+    }
+
+    /** 코드 속성과 함께 바꿀 때 요청한 새 처리방식을 기준으로 규칙을 검증한다. */
+    @Transactional
+    RuleView update(String enterCd, String code, UpdateRequest req, AppointmentType t) {
         if (req.reasonRule() == ReasonRule.CONDITIONAL && !t.allowsConditional()) {
             throw CodeException.badRequest("조건부 사유 규칙은 직급 변경·직책·퇴직 처리방식에만 쓸 수 있어요");
         }

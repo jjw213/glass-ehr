@@ -240,7 +240,8 @@ public class CommonCodeService {
     public CodeView updateAppointmentType(String enterCd, String code, CodeUpdateRequest req,
             AppointmentTypeRules.UpdateRequest rule) {
         // 새 규칙을 먼저 적용하면 처리방식 변경 검사는 새 규칙을 기준으로 하며, 뒤의 코드 수정 실패 시 트랜잭션이 되돌린다.
-        apptRules.update(enterCd, code, rule);
+        String sysType = requireSysType(CodeGroups.APPOINTMENT_TYPE, req.sysType());
+        apptRules.update(enterCd, code, rule, CodeSysTypes.AppointmentType.valueOf(sysType));
         return update(enterCd, CodeGroups.APPOINTMENT_TYPE, code, req);
     }
 
