@@ -77,10 +77,10 @@ class AppointmentServiceTest {
         return e;
     }
 
+    private ApptTypeTestCodes fake;
+
     private void code(String group, String code, boolean active) {
-        CommonCode c = mock(CommonCode.class);
-        when(c.isActive()).thenReturn(active);
-        codeStore.put(new CommonCodeId("C001", group, code), c);
+        fake.code(group, code, active);
     }
 
     private void dept(long id, LocalDate from, LocalDate to) {
@@ -126,13 +126,11 @@ class AppointmentServiceTest {
         when(employees.findForUpdate(any(), anyLong())).thenAnswer(inv -> Optional.ofNullable(emps.get(inv.<Long>getArgument(1))));
 
         CommonCodeRepository codes = mock(CommonCodeRepository.class);
-        when(codes.findByEnterCdAndGroupCodeAndCode(any(), any(), any())).thenAnswer(inv -> Optional.ofNullable(codeStore.get(
-                new CommonCodeId(inv.<String>getArgument(0), inv.<String>getArgument(1), inv.<String>getArgument(2)))));
-        for (AppointmentType t : AppointmentType.values()) {
-            code(CodeGroups.APPOINTMENT_TYPE, t.code(), true);
-        }
-        code(CodeGroups.JOB_GRADE, "STAFF", true);
-        code(CodeGroups.JOB_GRADE, "MANAGER", true);
+        // 발령유형 시드 7개(처리방식 포함)는 가짜가 넣는다(#142)
+        fake = new ApptTypeTestCodes(codes, codeStore);
+        // 직급 정렬 순서: STAFF < MANAGER (MANAGER → STAFF 는 하향)
+        fake.code(CodeGroups.JOB_GRADE, "STAFF", 10);
+        fake.code(CodeGroups.JOB_GRADE, "MANAGER", 20);
         code(CodeGroups.JOB_GRADE, "OLD_GRADE", false);
         code(CodeGroups.JOB_TITLE, "MEMBER", true);
         code(CodeGroups.JOB_TITLE, "TEAM_LEADER", true);
@@ -152,7 +150,8 @@ class AppointmentServiceTest {
 
         // 취소 발령 연결은 AppointmentApplyCancelTest 에서 다룬다. 여기서는 비어 있음
         service = new AppointmentService(appointments, mock(HrAppointmentCancelRepository.class), employees, codes,
-                depts, apptNos, mock(com.glassehr.org.OrgWriteLock.class), CLOCK);
+                depts, apptNos, mock(com.glassehr.org.OrgWriteLock.class), fake.rules(codes),
+                ApptTypeTestCodes.settings(1), CLOCK);
         emp(1, null);
     }
 
@@ -336,6 +335,109 @@ class AppointmentServiceTest {
         // 퇴직일 전 날짜 발령은 된다
         assertThat(service.create("C001", 1, req("TRANSFER", D.minusDays(1), DEPT_B, null, null)).after().deptId())
                 .isEqualTo(DEPT_B);
+    }
+
+    // ---------------------------------------------------------------- 유형별 사유 규칙(#142)
+
+    /** 사유 없는 요청. */
+    private static AppointmentRequest bare(String type, LocalDate date, Long dept, String grade, String title) {
+        return new AppointmentRequest(type, date, dept, grade, title, null, null, null);
+    }
+
+    private static AppointmentRequest retire(String reasonCode, String reason) {
+        return new AppointmentRequest("RETIREMENT", D, null, null, null, reason, null, null, reasonCode);
+    }
+
+    @Test
+    void 승진_입사_복직은_사유_없이_등록_확정된다() {
+        AppointmentView hire = service.create("C001", 1, bare("HIRE", HIRE, DEPT_A, "STAFF", "MEMBER"));
+        assertThat(service.confirm("C001", hire.apptId()).reason()).isNull();
+
+        AppointmentView up = service.create("C001", 1, bare("PROMOTION", D, null, "MANAGER", null));
+        assertThat(service.confirm("C001", up.apptId()).after().jobGradeCode()).isEqualTo("MANAGER");
+
+        service.confirm("C001", service.create("C001", 1, leave(D.plusDays(1), D.plusDays(1), D.plusMonths(6))).apptId());
+        AppointmentView ret = service.create("C001", 1, bare("RETURN", D.plusMonths(6).plusDays(1), null, null, null));
+        assertThat(service.confirm("C001", ret.apptId()).after().status()).isEqualTo(EmpStatus.ACTIVE);
+    }
+
+    @Test
+    void 전보_휴직은_사유가_없으면_400이고_근거를_붙인다() {
+        assertStatus(() -> service.create("C001", 1, bare("TRANSFER", D, DEPT_B, null, null)), HttpStatus.BAD_REQUEST,
+                "발령 사유를 입력해 주세요(근로기준법 제23조 제1항)");
+        AppointmentRequest l = new AppointmentRequest("LEAVE", D, null, null, null, " ", D, D.plusMonths(1));
+        assertStatus(() -> service.create("C001", 1, l), HttpStatus.BAD_REQUEST, "발령 사유를 입력해 주세요");
+        verify(apptNos, never()).next(anyInt());
+    }
+
+    @Test
+    void 직급_하향과_직책_해제는_사유가_필요하고_상향과_직책_임명은_통과한다() {
+        fake.code(CodeGroups.JOB_GRADE, "JUNIOR", 5);
+        // STAFF(10) → JUNIOR(5): 하향
+        assertStatus(() -> service.create("C001", 1, bare("PROMOTION", D, null, "JUNIOR", null)), HttpStatus.BAD_REQUEST,
+                "발령 사유를 입력해 주세요");
+        assertThat(service.create("C001", 1, req("PROMOTION", D, null, "JUNIOR", null)).after().jobGradeCode())
+                .isEqualTo("JUNIOR");
+        // STAFF(10) → MANAGER(20): 상향
+        assertThat(service.create("C001", 1, bare("PROMOTION", D, null, "MANAGER", null)).reason()).isNull();
+        // MEMBER → 없음: 해제
+        assertStatus(() -> service.create("C001", 1, bare("TITLE_CHANGE", D, null, null, null)), HttpStatus.BAD_REQUEST,
+                "발령 사유를 입력해 주세요");
+        assertThat(service.create("C001", 1, bare("TITLE_CHANGE", D, null, null, "TEAM_LEADER")).after().jobTitleCode())
+                .isEqualTo("TEAM_LEADER");
+    }
+
+    @Test
+    void 해고_퇴직은_사유가_필요하고_자진_퇴사는_통과한다() {
+        fake.retireReason("DISMISSAL_DISCIPLINE", "DISMISSAL");
+        fake.retireReason("VOLUNTARY", "VOLUNTARY");
+        assertStatus(() -> service.create("C001", 1, retire("DISMISSAL_DISCIPLINE", null)), HttpStatus.BAD_REQUEST,
+                "발령 사유를 입력해 주세요(근로기준법 제23조 제1항, 제27조)");
+        // 퇴직사유를 모르면 해고를 빠뜨리지 않게 필수로 본다
+        assertStatus(() -> service.create("C001", 1, retire(null, null)), HttpStatus.BAD_REQUEST, "발령 사유를 입력해 주세요");
+        AppointmentView v = service.create("C001", 1, retire("VOLUNTARY", null));
+        assertThat(v.retireReasonCode()).isEqualTo("VOLUNTARY");
+        assertThat(v.after().status()).isEqualTo(EmpStatus.RETIRED);
+        assertThat(service.create("C001", 1, retire("DISMISSAL_DISCIPLINE", "취업규칙 제50조 위반")).reason())
+                .isEqualTo("취업규칙 제50조 위반");
+        // 퇴직사유는 퇴직 발령에만
+        assertStatus(() -> service.create("C001", 1, new AppointmentRequest("TRANSFER", D, DEPT_B, null, null, "r", null,
+                null, "VOLUNTARY")), HttpStatus.BAD_REQUEST, "퇴직 발령에만");
+    }
+
+    @Test
+    void 관리자가_추가한_강등_포상_코드를_바로_쓴다() {
+        fake.adminApptType("DEMOTION", "강등", "GRADE_CHANGE");
+        fake.rule("DEMOTION", com.glassehr.code.CodeSysTypes.ReasonRule.REQUIRED, "근로기준법 제23조 제1항");
+        fake.adminApptType("REWARD", "포상", "RECORD_ONLY");
+        fake.code(CodeGroups.JOB_GRADE, "JUNIOR", 5);
+
+        assertStatus(() -> service.create("C001", 1, bare("DEMOTION", D, null, "JUNIOR", null)), HttpStatus.BAD_REQUEST,
+                "발령 사유를 입력해 주세요(근로기준법 제23조 제1항)");
+        assertStatus(() -> service.create("C001", 1, req("DEMOTION", D, DEPT_B, "JUNIOR", null)), HttpStatus.BAD_REQUEST,
+                "강등 발령에서는 소속");
+        AppointmentView demo = service.confirm("C001", service.create("C001", 1,
+                req("DEMOTION", D, null, "JUNIOR", null)).apptId());
+        assertThat(demo.apptTypeCode()).isEqualTo("DEMOTION");
+        assertThat(demo.after().jobGradeCode()).isEqualTo("JUNIOR");
+
+        // 기록만: 사유 선택, 인사정보는 그대로
+        AppointmentView reward = service.confirm("C001", service.create("C001", 1,
+                bare("REWARD", D.plusDays(1), null, null, null)).apptId());
+        assertThat(reward.after()).isEqualTo(reward.before());
+        assertStatus(() -> service.create("C001", 1, req("REWARD", D.plusDays(2), DEPT_B, null, null)),
+                HttpStatus.BAD_REQUEST, "포상 발령에서는 소속");
+    }
+
+    @Test
+    void 규칙_행이_없으면_처리방식_기본값_선택으로_바꾸면_사유_없이_된다() {
+        fake.rule("TRANSFER", com.glassehr.code.CodeSysTypes.ReasonRule.OPTIONAL, null);
+        assertThat(service.create("C001", 1, bare("TRANSFER", D, DEPT_B, null, null)).reason()).isNull();
+        fake.rule("RETURN", com.glassehr.code.CodeSysTypes.ReasonRule.REQUIRED, null);
+        service.confirm("C001", service.create("C001", 1, leave(D.plusDays(1), D.plusDays(1), D.plusMonths(1))).apptId());
+        // 근거 문구가 없으면 괄호를 붙이지 않는다
+        assertThatThrownBy(() -> service.create("C001", 1, bare("RETURN", D.plusMonths(2), null, null, null)))
+                .hasMessage("발령 사유를 입력해 주세요");
     }
 
     // ---------------------------------------------------------------- 수정·확정·삭제

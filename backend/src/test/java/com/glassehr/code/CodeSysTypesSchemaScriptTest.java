@@ -36,9 +36,11 @@ class CodeSysTypesSchemaScriptTest {
     }
 
     @Test
-    void 처리방식이_있는_그룹은_고용형태와_퇴직사유뿐이다() {
+    void 처리방식이_있는_그룹은_고용형태와_퇴직사유와_발령유형뿐이다() {
         for (String g : CodeGroups.ALL) {
-            boolean expected = g.equals(CodeGroups.EMPLOYMENT_TYPE) || g.equals(CodeGroups.RETIREMENT_REASON);
+            // #142: 발령유형(APPOINTMENT_TYPE)도 처리방식(HIRE·TRANSFER·…·RECORD_ONLY)을 갖는다
+            boolean expected = g.equals(CodeGroups.EMPLOYMENT_TYPE) || g.equals(CodeGroups.RETIREMENT_REASON)
+                    || g.equals(CodeGroups.APPOINTMENT_TYPE);
             assertThat(CodeSysTypes.required(g)).as(g).isEqualTo(expected);
         }
         assertThat(CodeSysTypes.of("JOB_GRADE")).isEmpty();

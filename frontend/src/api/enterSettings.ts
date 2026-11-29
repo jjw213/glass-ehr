@@ -48,6 +48,7 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS', label: '기간제 사용기간 상한 알림', unit: '일', min: 0, max: 3650, defaultValue: 30 },
   { key: 'AGREEMENT_EXPIRY_ALERT_DAYS', label: '서면합의서 만료 예정 알림', unit: '일', min: 0, max: 3650, defaultValue: 30 },
   { key: 'WEEKLY_HOURS_WARN_REMAIN_MINUTES', label: '주 52시간 근접 경고 기준', unit: '분', min: 0, max: 10_080, defaultValue: 240 },
+  { key: 'APPOINTMENT_CANCEL_REASON_REQUIRED', label: '취소 발령 사유 필수(1=필수, 0=선택)', unit: '', min: 0, max: 1, defaultValue: 1 },
 ];
 
 /** 데모 모드·테스트용 메모리 구현. today 기준으로 오늘 값을 고른다. */

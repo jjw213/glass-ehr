@@ -121,10 +121,13 @@ class AppointmentAuthTest {
                         .content("{\"empIds\":[],\"confirm\":false,\"appointment\":" + ONE + "}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("발령할 사원을 선택해 주세요"));
+        verify(bulk, never()).createAll(eq("C001"), any());
+        // #142: 사유 필수 여부는 요청 검사가 아니라 서비스의 유형별 규칙(단건과 같은 규칙)이 정한다
+        when(bulk.createAll(eq("C001"), any()))
+                .thenThrow(AppointmentException.badRequest("발령 사유를 입력해 주세요(근로기준법 제23조 제1항)"));
         mvc.perform(as(post("/api/appointments/bulk"), "hr1").contentType(MediaType.APPLICATION_JSON)
                         .content(BULK.replace("조직 개편", " ")))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("발령 사유를 입력해 주세요(근로기준법 제23조)"));
-        verify(bulk, never()).createAll(eq("C001"), any());
+                .andExpect(jsonPath("$.error").value("발령 사유를 입력해 주세요(근로기준법 제23조 제1항)"));
     }
 }

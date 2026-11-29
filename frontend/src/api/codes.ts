@@ -3,7 +3,7 @@
  * 응답 형식은 backend CodeDtos 와 같다.
  */
 import { ATTENDANCE_CODE_GROUPS, ATTENDANCE_CODES } from '../data/attendanceCodes';
-import { CODE_GROUPS, CODES, DEMO_USAGES, SYS_TYPES } from '../data/codes';
+import { APPT_DEFAULT_RULES, CODE_GROUPS, CODES, DEMO_USAGES, SYS_TYPES } from '../data/codes';
 import { call } from './http';
 import { ApiError } from './types';
 
@@ -15,7 +15,20 @@ export const CODE_GROUP = {
   EMPLOYMENT_TYPE: 'EMPLOYMENT_TYPE',
   WORK_LOCATION: 'WORK_LOCATION',
   RETIREMENT_REASON: 'RETIREMENT_REASON',
+  APPOINTMENT_TYPE: 'APPOINTMENT_TYPE',
 } as const;
+
+/**
+ * 발령 사유 규칙(#142, 백엔드 CodeSysTypes.ReasonRule). CONDITIONAL 은 직급 하향·직책 해제·해고 퇴직일 때만 필수이고,
+ * 직급 변경·직책·퇴직 처리방식에만 쓸 수 있다.
+ */
+export type ReasonRule = 'REQUIRED' | 'OPTIONAL' | 'CONDITIONAL';
+export const REASON_RULE_LABEL: Record<ReasonRule, string> = {
+  REQUIRED: '필수', OPTIONAL: '선택', CONDITIONAL: '조건부(직급 하향·직책 해제·해고)',
+};
+export const CONDITIONAL_SYS_TYPES = ['GRADE_CHANGE', 'TITLE_CHANGE', 'RETIREMENT'];
+export interface ApptRuleUpdate { reasonRule: ReasonRule; lawRef: string | null }
+export interface ApptRuleView { code: string; sysType: string; reasonRule: ReasonRule; lawRef: string | null }
 
 /** 코드값·그룹코드 형식. 백엔드 CodeGroups.CODE_PATTERN, DB CHECK 와 같다. */
 export const CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,29}$/;
@@ -36,10 +49,14 @@ export interface CodeGroup {
 /**
  * @property system  기본 코드. 삭제 불가, 처리방식 변경 불가
  * @property sysType 처리방식(#141). 로직은 코드값이 아니라 이것을 본다. 처리방식이 없는 그룹은 null
+ * @property reasonRule 발령유형 코드의 사유 규칙(#142). 다른 그룹은 null(서버) 또는 없음
+ * @property lawRef     발령유형 코드의 사유란 근거 문구(#142). 없으면 표시하지 않는다
  */
 export interface Code {
   groupCode: string; code: string; name: string; description: string | null; sortOrder: number; active: boolean; system: boolean;
   sysType: string | null;
+  reasonRule?: ReasonRule | null;
+  lawRef?: string | null;
 }
 /** 관리 화면 코드 목록 한 줄. inUse: 어떤 테이블이든 참조 중, usageCount: 참조 건수 합 */
 export interface CodeListItem extends Code { inUse: boolean; usageCount: number }
@@ -72,9 +89,13 @@ export interface CodeApi {
   sysTypes(group: string): Promise<SysType[]>;
   create(group: string, input: CodeCreate): Promise<Code>;
   update(group: string, code: string, input: CodeUpdate): Promise<Code>;
+  /** 발령유형 코드 속성과 사유 규칙을 원자적으로 수정 */
+  updateAppointmentType(code: string, input: CodeUpdate, rule: ApptRuleUpdate): Promise<Code>;
   deleteCode(group: string, code: string): Promise<void>;
   usages(group: string, code: string): Promise<UsageSummary>;
   usageRows(group: string, code: string, table: string, page: number): Promise<UsagePage>;
+  /** 발령유형 코드의 사유 규칙·근거 문구 수정(#142, CODE_WRITE) */
+  updateApptRule(code: string, input: ApptRuleUpdate): Promise<ApptRuleView>;
 }
 
 const enc = encodeURIComponent;
@@ -90,9 +111,11 @@ export const httpCodeApi: CodeApi = {
   sysTypes: (group) => call('GET', `/code-groups/${enc(group)}/sys-types`),
   create: (group, input) => call('POST', `/code-groups/${enc(group)}/codes`, input),
   update: (group, code, input) => call('PUT', codePath(group, code), input),
+  updateAppointmentType: (code, input, rule) => call('PUT', `/code-groups/appointment-types/codes/${enc(code)}`, { code: input, rule }),
   deleteCode: (group, code) => call('DELETE', codePath(group, code)),
   usages: (group, code) => call('GET', `${codePath(group, code)}/usages`),
   usageRows: (group, code, table, page) => call('GET', `${codePath(group, code)}/usages?table=${enc(table)}&page=${page}`),
+  updateApptRule: (code, input) => call('PUT', `/appointment-type-rules/${enc(code)}`, input),
 };
 
 /** 입력 검사. 백엔드 CodeDtos 의 Bean Validation 과 같은 규칙(서버도 다시 검사한다). 문제가 없으면 null. */
@@ -164,14 +187,31 @@ export function createMockCodeApi(opts: { usages?: MockUsages; rowsVisible?: boo
   const tablesOf = (g: string, code: string): UsageTable[] =>
     (usageData[`${g}/${code}`] ?? []).filter((u) => u.rows.length > 0).map((u) => ({ table: u.table, label: u.label, count: u.rows.length }));
   const describe = (t: UsageTable[]) => t.map((u) => `${u.label} ${u.count}건`).join(', ');
+  /** 발령유형 규칙 행(백엔드 hr_appt_type_rule). 없으면 처리방식 기본값 */
+  const apptRules = new Map<string, ApptRuleUpdate>();
+  const withRule = <T extends Code>(c: T): T => {
+    if (c.groupCode !== 'APPOINTMENT_TYPE') return { ...c };
+    const r = apptRules.get(c.code) ?? APPT_DEFAULT_RULES[c.sysType ?? ''] ?? { reasonRule: 'OPTIONAL', lawRef: null };
+    return { ...c, reasonRule: r.reasonRule, lawRef: r.lawRef };
+  };
   return {
     async activeCodes(wanted) {
       const out: Record<string, Code[]> = {};
       for (const g of new Set(wanted)) {
         const group = requireGroup(g);
-        out[g] = group.active ? codes.filter((c) => c.groupCode === g && c.active).sort(bySort((c) => c.code)).map((c) => ({ ...c })) : [];
+        out[g] = group.active ? codes.filter((c) => c.groupCode === g && c.active).sort(bySort((c) => c.code)).map(withRule) : [];
       }
       return out;
+    },
+    async updateApptRule(code, input) {
+      const cur = requireCode('APPOINTMENT_TYPE', code);
+      if (input.reasonRule === 'CONDITIONAL' && !CONDITIONAL_SYS_TYPES.includes(cur.sysType ?? '')) {
+        throw new ApiError(400, '조건부 사유 규칙은 직급 변경·직책·퇴직 처리방식에만 쓸 수 있어요');
+      }
+      if (input.lawRef && input.lawRef.length > 200) throw new ApiError(400, '근거 문구는 200자 이내로 써 주세요');
+      const lawRef = clean(input.lawRef);
+      apptRules.set(code, { reasonRule: input.reasonRule, lawRef });
+      return { code, sysType: cur.sysType ?? '', reasonRule: input.reasonRule, lawRef };
     },
     async groups() { return structuredClone(groups).sort(bySort((g) => g.groupCode)); },
     async createGroup(input) {
@@ -204,7 +244,7 @@ export function createMockCodeApi(opts: { usages?: MockUsages; rowsVisible?: boo
       requireGroup(g);
       return codes.filter((c) => c.groupCode === g && (includeInactive || c.active)).sort(bySort((c) => c.code)).map((c) => {
         const usageCount = tablesOf(g, c.code).reduce((n, t) => n + t.count, 0);
-        return { ...c, inUse: usageCount > 0, usageCount };
+        return withRule({ ...c, inUse: usageCount > 0, usageCount });
       });
     },
     async sysTypes(g) {
@@ -221,7 +261,7 @@ export function createMockCodeApi(opts: { usages?: MockUsages; rowsVisible?: boo
         active: input.active, system: false, sysType: clean(input.sysType ?? null),
       };
       codes = [...codes, created];
-      return { ...created };
+      return withRule(created);
     },
     async update(g, code, input) {
       requireEditable(g);
@@ -230,9 +270,28 @@ export function createMockCodeApi(opts: { usages?: MockUsages; rowsVisible?: boo
       check(checkSysType(g, input.sysType));
       const sysType = clean(input.sysType ?? null);
       if (cur.system && sysType !== cur.sysType) throw new ApiError(409, '기본 코드는 처리방식을 바꿀 수 없어요');
+      if (g === 'APPOINTMENT_TYPE' && sysType !== cur.sysType && apptRules.get(code)?.reasonRule === 'CONDITIONAL'
+        && !CONDITIONAL_SYS_TYPES.includes(sysType ?? '')) {
+        throw new ApiError(400, '조건부 사유 규칙은 직급 변경·직책·퇴직 처리방식에만 쓸 수 있어요. 사유 규칙을 먼저 바꿔 주세요');
+      }
       const next: Code = { ...cur, name: input.name.trim(), description: clean(input.description), sortOrder: input.sortOrder, active: input.active, sysType };
       codes = codes.map((c) => (c === cur ? next : c));
-      return { ...next };
+      return withRule(next);
+    },
+    async updateAppointmentType(code, input, rule) {
+      const cur = requireCode('APPOINTMENT_TYPE', code);
+      check(validateCode(input));
+      check(checkSysType('APPOINTMENT_TYPE', input.sysType));
+      const sysType = clean(input.sysType ?? null);
+      if (cur.system && sysType !== cur.sysType) throw new ApiError(409, '기본 코드는 처리방식을 바꿀 수 없어요');
+      if (rule.reasonRule === 'CONDITIONAL' && !CONDITIONAL_SYS_TYPES.includes(sysType ?? '')) {
+        throw new ApiError(400, '조건부 사유 규칙은 직급 변경·직책·퇴직 처리방식에만 쓸 수 있어요');
+      }
+      if (rule.lawRef && rule.lawRef.length > 200) throw new ApiError(400, '근거 문구는 200자 이내로 써 주세요');
+      const next: Code = { ...cur, name: input.name.trim(), description: clean(input.description), sortOrder: input.sortOrder, active: input.active, sysType };
+      codes = codes.map((c) => (c === cur ? next : c));
+      apptRules.set(code, { reasonRule: rule.reasonRule, lawRef: clean(rule.lawRef) });
+      return withRule(next);
     },
     async deleteCode(g, code) {
       requireEditable(g);
@@ -241,6 +300,7 @@ export function createMockCodeApi(opts: { usages?: MockUsages; rowsVisible?: boo
       const used = tablesOf(g, code);
       if (used.length) throw new ApiError(409, `${IN_USE_MESSAGE} (${describe(used)})`);
       codes = codes.filter((c) => c !== cur);
+      if (g === 'APPOINTMENT_TYPE') apptRules.delete(code);
     },
     async usages(g, code) {
       requireCode(g, code);

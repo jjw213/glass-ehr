@@ -327,6 +327,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V052__enter_company_manage.sql"))
                     .execute(dataSource);
         }
+        Integer apptTypeRule = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'HR_APPT_TYPE_RULE'", Integer.class);
+        if (apptTypeRule == null || apptTypeRule == 0) {
+            // #142: 발령유형 처리방식과 발령코드별 사유 규칙
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V053__appointment_type_sys_type.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

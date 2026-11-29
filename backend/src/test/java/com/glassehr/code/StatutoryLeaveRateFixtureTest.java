@@ -118,7 +118,8 @@ class StatutoryLeaveRateFixtureTest {
                             && (r.effectiveTo() == null || asOf.isBefore(r.effectiveTo())))
                     .reduce((a, b) -> b.effectiveFrom().isAfter(a.effectiveFrom()) ? b : a);
         });
-        CommonCodeService common = new CommonCodeService(groups, codes, mock(CodeUsageRepository.class), clock);
+        CommonCodeService common = new CommonCodeService(groups, codes, mock(CodeUsageRepository.class),
+                new AppointmentTypeRules(mock(AppointmentTypeRuleRepository.class), codes), clock);
         return new AttendanceCodeService(common, codes, leaves, rates, clock);
     }
 

@@ -6,16 +6,23 @@ import { ApiError } from './types';
 
 import systemSql from '../../../backend/src/main/resources/db/oracle/V037__common_code_system_edit_page.sql?raw';
 import sysTypeSeedSql from '../../../backend/src/main/resources/db/oracle/V050__common_code_sys_type.sql?raw';
+import apptSeedSql from '../../../backend/src/main/resources/db/oracle/V014__hr_appointment.sql?raw';
+import apptSysTypeSql from '../../../backend/src/main/resources/db/oracle/V053__appointment_type_sys_type.sql?raw';
 
-/** V050 이 채우는 처리방식: 그룹 → (코드값 → 처리방식, 나머지) */
-const sysTypeSql = sysTypeSeedSql.split('\n').map((l) => l.replace(/--.*$/, '')).join('\n');
+const stripComments = (s: string) => s.split('\n').map((l) => l.replace(/--.*$/, '')).join('\n');
+/** V050(고용형태·퇴직사유)·V053(발령유형, #142) 이 채우는 처리방식: 그룹 → (코드값 → 처리방식, 나머지) */
+const sysTypeSql = stripComments(sysTypeSeedSql + '\n' + apptSysTypeSql);
 const sysTypeRules = new Map([...sysTypeSql.matchAll(/SET process_type = CASE code([^;]*?)ELSE '(\w+)' END\s+WHERE group_code = '(\w+)'/g)]
   .map((m) => [m[3], { cases: new Map([...m[1].matchAll(/WHEN '(\w+)' THEN '(\w+)'/g)].map((w) => [w[1], w[2]])), other: m[2] }]));
 const seedSysType = (group: string, code: string) => {
   const r = sysTypeRules.get(group);
   return r ? r.cases.get(code) ?? r.other : null;
 };
-const sql = seedSql.split('\n').map((l) => l.replace(/--.*$/, '')).join('\n');
+/** 공통코드 시드: V007 + 발령유형 그룹(V014) */
+const sql = stripComments(seedSql + '\n' + apptSeedSql);
+/** 뒤 마이그레이션이 바꾼 그룹 설명(V053) */
+const groupDescUpdates = new Map([...stripComments(apptSysTypeSql).matchAll(/UPDATE common_code_group\s+SET description = '([^']*)'\s+WHERE group_code = '(\w+)'/g)]
+  .map((m) => [m[2], m[1]]));
 const sysSql = systemSql.split('\n').map((l) => l.replace(/--.*$/, '')).join('\n');
 const quoted = (s: string) => [...s.matchAll(/'([^']*)'/g)].map((m) => m[1]);
 /** V037 이 system_yn='Y' 로 바꾸는 그룹·코드 */
@@ -25,7 +32,7 @@ const wholeSystemGroups = new Set([...codeUpdate.matchAll(/group_code = '(\w+)'(
 const systemCodes = new Set([...codeUpdate.matchAll(/group_code = '(\w+)'\s+AND code IN \(([^)]*)\)/g)]
   .flatMap((m) => quoted(m[2]).map((code) => `${m[1]}/${code}`)));
 const groupRows = [...sql.matchAll(/INSERT INTO common_code_group \([^)]*\) VALUES\s*\('([^']*)',\s*'([^']*)',\s*'([^']*)',\s*(\d+)\)/g)]
-  .map((m) => ({ groupCode: m[1], name: m[2], description: m[3], sortOrder: Number(m[4]) }));
+  .map((m) => ({ groupCode: m[1], name: m[2], description: groupDescUpdates.get(m[1]) ?? m[3], sortOrder: Number(m[4]) }));
 const codeRows = [...sql.matchAll(/INSERT INTO common_code \(([^)]*)\) VALUES\s*\(([^;]*)\);/g)].map((m) => {
   const cols = m[1].split(',').map((s) => s.trim());
   const vals = [...m[2].matchAll(/'([^']*)'|(\d+)/g)].map((v) => (v[1] !== undefined ? v[1] : Number(v[2])));

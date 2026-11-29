@@ -47,8 +47,11 @@ class CommonCodeControllerTest {
     @MockitoBean
     private CommonCodeService service;
 
+    @MockitoBean
+    private AppointmentTypeRules apptRules;
+
     private static CodeView view(String group, String code, String name, int sort, boolean active) {
-        return new CodeView(group, code, name, null, sort, active, false, null);
+        return new CodeView(group, code, name, null, sort, active, false, null, null, null);
     }
 
     @Test
@@ -94,7 +97,7 @@ class CommonCodeControllerTest {
     @Test
     void 관리화면은_사용중지_코드도_요청할_수_있다() throws Exception {
         when(service.listCodes("C001", "JOB_GRADE", true)).thenReturn(List.of(
-                new CodeListItem("JOB_GRADE", "OLD", "옛 직급", null, 1, false, false, null, true, 3)));
+                new CodeListItem("JOB_GRADE", "OLD", "옛 직급", null, 1, false, false, null, true, 3, null, null)));
         mvc.perform(get("/api/code-groups/JOB_GRADE/codes").param("includeInactive", "true"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].active").value(false))

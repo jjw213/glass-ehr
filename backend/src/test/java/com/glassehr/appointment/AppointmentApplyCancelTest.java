@@ -96,10 +96,10 @@ class AppointmentApplyCancelTest {
         return e;
     }
 
+    private ApptTypeTestCodes fake;
+
     private void code(String group, String code) {
-        CommonCode c = mock(CommonCode.class);
-        when(c.isActive()).thenReturn(true);
-        codeStore.put(new CommonCodeId("C001", group, code), c);
+        fake.code(group, code, true);
     }
 
     private void dept(long id) {
@@ -170,13 +170,10 @@ class AppointmentApplyCancelTest {
                 .map(emps::get).filter(e -> e != null).toList());
 
         codes = mock(CommonCodeRepository.class);
-        when(codes.findByEnterCdAndGroupCodeAndCode(any(), any(), any())).thenAnswer(inv -> Optional.ofNullable(codeStore.get(
-                new CommonCodeId(inv.<String>getArgument(0), inv.<String>getArgument(1), inv.<String>getArgument(2)))));
-        for (AppointmentType t : AppointmentType.values()) {
-            code(CodeGroups.APPOINTMENT_TYPE, t.code());
-        }
-        code(CodeGroups.JOB_GRADE, "STAFF");
-        code(CodeGroups.JOB_GRADE, "MANAGER");
+        // 발령유형 시드 7개(처리방식 포함)는 가짜가 넣는다(#142)
+        fake = new ApptTypeTestCodes(codes, codeStore);
+        fake.code(CodeGroups.JOB_GRADE, "STAFF", 10);
+        fake.code(CodeGroups.JOB_GRADE, "MANAGER", 20);
         code(CodeGroups.JOB_TITLE, "MEMBER");
         code(CodeGroups.JOB_TITLE, "TEAM_LEADER");
 
@@ -196,7 +193,8 @@ class AppointmentApplyCancelTest {
     }
 
     private AppointmentService serviceOn(Clock clock) {
-        return new AppointmentService(appointments, cancels, employees, codes, depts, apptNos, mock(com.glassehr.org.OrgWriteLock.class), clock);
+        return new AppointmentService(appointments, cancels, employees, codes, depts, apptNos,
+                mock(com.glassehr.org.OrgWriteLock.class), fake.rules(codes), ApptTypeTestCodes.settings(1), clock);
     }
 
     private List<HrAppointment> sorted() {
@@ -385,8 +383,18 @@ class AppointmentApplyCancelTest {
         assertStatus(() -> service.cancel("C001", hire, CANCEL), HttpStatus.CONFLICT, "입사 발령");
 
         long t = confirmed(req("TRANSFER", PAST, DEPT_B, null, null));
-        assertStatus(() -> service.cancel("C001", t, new CancelRequest("  ")), HttpStatus.BAD_REQUEST, "근로기준법 제23조");
+        assertStatus(() -> service.cancel("C001", t, new CancelRequest("  ")), HttpStatus.BAD_REQUEST, "발령 사유를 입력해 주세요");
         assertThat(links).isEmpty();
+    }
+
+    @Test
+    void 취소_사유는_법인_설정이_선택이면_없어도_된다() {
+        long t = confirmed(req("TRANSFER", PAST, DEPT_B, null, null));
+        service = new AppointmentService(appointments, cancels, employees, codes, depts, apptNos,
+                mock(com.glassehr.org.OrgWriteLock.class), fake.rules(codes), ApptTypeTestCodes.settings(0), CLOCK);
+        AppointmentView c = service.cancel("C001", t, new CancelRequest(null));
+        assertThat(c.reason()).isNull();
+        assertThat(c.cancelOfApptId()).isEqualTo(t);
     }
 
     @Test
