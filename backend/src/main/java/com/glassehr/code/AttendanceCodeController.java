@@ -2,7 +2,9 @@ package com.glassehr.code;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.code.AttendanceCodeDtos.AttendanceCodeCreateRequest;
 import com.glassehr.code.AttendanceCodeDtos.AttendanceCodeUpdateRequest;
 import com.glassehr.code.AttendanceCodeDtos.AttendanceCodeView;
@@ -32,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 조회는 로그인 사용자 모두, 쓰기는 공통코드와 같은 CODE_WRITE 권한. 세션의 현재 법인만 다룬다.
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance-codes")
 public class AttendanceCodeController {
 

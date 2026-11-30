@@ -2,6 +2,7 @@ package com.glassehr.tenant;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.tenant.EnterCompanyAdminService.ActiveRequest;
 import com.glassehr.tenant.EnterCompanyAdminService.AdminException;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 고객사는 세션에서만 꺼낸다(본문·쿼리로 받지 않음).
  */
 @RestController
+@RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api/admin/enter-companies")
 public class EnterCompanyAdminController {
 

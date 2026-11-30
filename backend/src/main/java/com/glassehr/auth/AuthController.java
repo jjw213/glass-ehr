@@ -1,5 +1,7 @@
 package com.glassehr.auth;
 
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -28,27 +30,32 @@ public class AuthController {
     static final int DEFAULT_DAYS = 30;
 
     private final PrivacyLogService logs;
+    private final TenantModuleResolver modules;
 
-    public AuthController(PrivacyLogService logs) {
+    public AuthController(PrivacyLogService logs, TenantModuleResolver modules) {
         this.logs = logs;
+        this.modules = modules;
     }
 
     /**
      * tenantId = 현재 고객사(#151, docs/saas-design.md 2.3), enterCd = 현재 법인, homeEnterCd = 로그인한 법인
-     * (docs/tenant-design.md 4.2).
+     * (docs/tenant-design.md 4.2). modules = 고객사가 켠 모듈(대메뉴, #154) — 화면이 꺼진 대메뉴를 숨긴다.
      */
     public record Me(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
-            List<String> roles, List<String> permissions, List<Long> managedDeptIds) {
+            List<String> roles, List<String> permissions, List<Long> managedDeptIds, List<String> modules) {
     }
 
+    /** 로그인 직후 화면 데이터의 사용자 부분. 인증 API 라 모듈이 없다(ControllerModuleCoverageTest 제외 목록). */
     @GetMapping("/api/auth/me")
     @RequiresPermission
     public Me me(AuthUser user) {
         return new Me(user.tenantId(), user.enterCd(), user.homeEnterCd(), user.loginId(), user.empId(), List.copyOf(user.roles()),
-                user.permissions().stream().map(Enum::name).sorted().toList(), List.copyOf(user.managedDeptIds()));
+                user.permissions().stream().map(Enum::name).sorted().toList(), List.copyOf(user.managedDeptIds()),
+                List.copyOf(modules.enabledModules(user.tenantId())));
     }
 
     @GetMapping("/api/admin/privacy-logs")
+    @RequiresModule(TenantModules.SYSTEM)
     @RequiresPermission(Permission.PRIVACY_LOG_READ)
     public ResponseEntity<PrivacyLogService.LogPage> privacyLogs(
             @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,

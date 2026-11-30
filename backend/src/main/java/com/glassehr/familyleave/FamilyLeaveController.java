@@ -2,7 +2,9 @@ package com.glassehr.familyleave;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.familyleave.FamilyLeaveDtos.BalanceView;
 import com.glassehr.familyleave.FamilyLeaveDtos.CreateRequest;
 import com.glassehr.familyleave.FamilyLeaveDtos.DecisionRequest;
@@ -33,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 권한(#19): 조회는 전체 사원 조회(관리자·인사·급여), 등록·승인·반려·취소는 사원 쓰기(관리자·인사).
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 public class FamilyLeaveController {
 
     private final FamilyLeaveService service;

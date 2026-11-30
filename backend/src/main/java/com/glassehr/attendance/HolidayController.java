@@ -6,7 +6,9 @@ import com.glassehr.attendance.HolidayDtos.ImportResult;
 import com.glassehr.attendance.HolidayDtos.SubstitutionRequest;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -35,6 +37,7 @@ import org.springframework.web.bind.annotation.RestController;
  * {@link Permission#EMP_WRITE}(관리자·인사). 등록자는 서버가 확인한 {@link AuthUser}에서 받는다.
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance")
 public class HolidayController {
 

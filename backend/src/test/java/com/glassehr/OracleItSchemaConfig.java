@@ -334,6 +334,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V053__appointment_type_sys_type.sql"))
                     .execute(dataSource);
         }
+        Integer tenantModule = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_MODULE'", Integer.class);
+        if (tenantModule == null || tenantModule == 0) {
+            // #154: 고객사별 모듈 구독
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V054__tenant_module.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
