@@ -19,8 +19,8 @@ function Root() {
     setPhase('login');
   }, []);
 
-  const logout = useCallback((replayIntro = false) => {
-    void signOut();
+  const logout = useCallback(async (replayIntro = false) => {
+    await signOut();
     toLogin(replayIntro);
   }, [signOut, toLogin]);
 
