@@ -51,6 +51,7 @@ class TenantLoginOracleTest {
     private JdbcTemplate jdbc;
 
     private String tenant;
+    private String slug;
     private String ent;
     private String id;
 
@@ -58,10 +59,11 @@ class TenantLoginOracleTest {
     void setUp() {
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
         tenant = "ZT" + suffix;
+        slug = "it-" + suffix.toLowerCase();
         ent = "ZE" + suffix;
         id = "itt-" + suffix.toLowerCase();
         jdbc.update("INSERT INTO tenant (tenant_id, tenant_name, slug, status) VALUES (?, 'IT 고객사(예시)', ?, 'ACTIVE')",
-                tenant, "it-" + suffix.toLowerCase());
+                tenant, slug);
         jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
                 + " VALUES (?, 'IT 고객사 법인(예시)', ?, 'Y', 0, ?)", ent, "97" + String.format("%08d",
                         (long) (Math.random() * 100_000_000L)), tenant);
@@ -79,8 +81,13 @@ class TenantLoginOracleTest {
     }
 
     private ResultActions login(String password) throws Exception {
+        Cookie preLoginSession = mvc.perform(post("/api/auth/tenant")
+                .header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + slug + "\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
+        assertThat(preLoginSession).isNotNull();
         return mvc.perform(post("/api/auth/login").header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
-                .sessionAttr(TenantIdentifier.SESSION_PRE_LOGIN_TENANT, tenant)
+                .cookie(preLoginSession)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"enterCd\":\"" + ent + "\",\"loginId\":\"" + id + "\",\"password\":\"" + password + "\"}"));
     }

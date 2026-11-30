@@ -7,7 +7,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.glassehr.tenant.TenantIdentifier;
 import jakarta.servlet.http.Cookie;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -95,11 +94,22 @@ class LoginOracleTest {
     }
 
     private ResultActions login(String ent, String password) throws Exception {
-        // 로그인 전 회사 코드로 정한 고객사(#153). 테스트 법인은 모두 T001 소속.
+        // Spring Session JDBC가 실제로 유지하는 회사 코드 확인 세션으로 로그인한다(#153).
+        Cookie preLoginSession = identifyTenant("T001");
         return mvc.perform(post("/api/auth/login").header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
-                .sessionAttr(TenantIdentifier.SESSION_PRE_LOGIN_TENANT, "T001")
+                .cookie(preLoginSession)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"enterCd\":\"" + ent + "\",\"loginId\":\"" + id + "\",\"password\":\"" + password + "\"}"));
+    }
+
+    private Cookie identifyTenant(String tenantId) throws Exception {
+        String slug = jdbc.queryForObject("SELECT slug FROM tenant WHERE tenant_id = ?", String.class, tenantId);
+        Cookie session = mvc.perform(post("/api/auth/tenant")
+                .header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + slug + "\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
+        assertThat(session).isNotNull();
+        return session;
     }
 
     private ResultActions login(String password) throws Exception {
@@ -264,7 +274,7 @@ class LoginOracleTest {
     void 없는_아이디도_접속기록에_남고_비밀번호는_남지_않는다() throws Exception {
         String ghost = id + "-x";
         mvc.perform(post("/api/auth/login").header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
-                .sessionAttr(TenantIdentifier.SESSION_PRE_LOGIN_TENANT, "T001")
+                .cookie(identifyTenant("T001"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"enterCd\":\"C001\",\"loginId\":\"" + ghost + "\",\"password\":\"" + PW + "\"}"))
                 .andExpect(status().isUnauthorized());

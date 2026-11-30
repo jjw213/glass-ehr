@@ -97,8 +97,14 @@ class GroupSwitchTenantOracleTest {
     }
 
     private Cookie login() throws Exception {
+        String slug = jdbc.queryForObject("SELECT slug FROM tenant WHERE tenant_id = 'T001'", String.class);
+        Cookie preLoginSession = mvc.perform(post("/api/auth/tenant")
+                .header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + slug + "\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
+        org.assertj.core.api.Assertions.assertThat(preLoginSession).isNotNull();
         return mvc.perform(post("/api/auth/login").header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
-                .sessionAttr(TenantIdentifier.SESSION_PRE_LOGIN_TENANT, "T001")
+                .cookie(preLoginSession)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"enterCd\":\"" + A + "\",\"loginId\":\"" + id + "\",\"password\":\"" + PW + "\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
