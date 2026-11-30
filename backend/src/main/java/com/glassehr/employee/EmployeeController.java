@@ -5,7 +5,9 @@ import com.glassehr.auth.Permission;
 import com.glassehr.auth.PrivacyAccessLog;
 import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.PrivacyAudit;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.employee.EmployeeDtos.EmployeeCreateRequest;
 import com.glassehr.employee.EmployeeDtos.EmployeeSummary;
 import com.glassehr.employee.EmployeeDtos.EmployeeUpdateRequest;
@@ -51,6 +53,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 모든 API는 세션의 현재 법인 사원만 다룬다. 다른 법인 사원 ID 는 404(#123, docs/tenant-design.md 5.2).
  */
 @RestController
+@RequiresModule(TenantModules.HR)
 @RequestMapping("/api/employees")
 public class EmployeeController {
 

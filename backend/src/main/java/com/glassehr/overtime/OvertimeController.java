@@ -2,7 +2,9 @@ package com.glassehr.overtime;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.overtime.OvertimeDtos.AuthRequest;
 import com.glassehr.overtime.OvertimeDtos.AuthView;
 import com.glassehr.overtime.OvertimeDtos.CreateRequest;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
  * </ul>
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 public class OvertimeController {
 
     private final OvertimeService service;

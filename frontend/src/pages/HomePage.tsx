@@ -6,6 +6,7 @@ import { PunchWidget } from '../components/PunchWidget';
 import { WeeklyHoursWidget } from '../components/WeeklyHoursWidget';
 import { useData, useStore } from '../state/store';
 import type { TrendPoint } from '../api';
+import { moduleEnabled } from '../nav';
 
 const PERIODS = ['7개월', '1년(분기)'] as const;
 type Period = (typeof PERIODS)[number];
@@ -51,6 +52,7 @@ export function HomePage() {
   const data = period === '7개월' || t.length !== 12 ? t.slice(-7) : quarters(t);
   const max = Math.max(0, ...data.map((d) => d.hire)) + 1;
   const pending = approvals.filter((a) => a.canDecide).slice(0, 3);
+  const attendanceEnabled = moduleEnabled('attendance', me.modules);
 
   return (
     <>
@@ -83,11 +85,13 @@ export function HomePage() {
       </div>
 
       {/* 출퇴근 위젯(#28): 내 오늘 출근 시각·근무 경과 시간, 출근·퇴근 버튼 */}
-      <div className="grid grid--home">
-        <PunchWidget i={5} onPunched={() => setWeeklyHoursRefreshKey((key) => key + 1)} />
-        {/* 주 52시간 위젯(#31): 내 이번 주 누적 근로시간 게이지, 부서장·인사는 부서별 표 */}
-        <WeeklyHoursWidget i={6} refreshKey={weeklyHoursRefreshKey} />
-      </div>
+      {attendanceEnabled && (
+        <div className="grid grid--home">
+          <PunchWidget i={5} onPunched={() => setWeeklyHoursRefreshKey((key) => key + 1)} />
+          {/* 주 52시간 위젯(#31): 내 이번 주 누적 근로시간 게이지, 부서장·인사는 부서별 표 */}
+          <WeeklyHoursWidget i={6} refreshKey={weeklyHoursRefreshKey} />
+        </div>
+      )}
 
       {db && <div className="grid grid--home">
         <Card i={5} className="span-2">

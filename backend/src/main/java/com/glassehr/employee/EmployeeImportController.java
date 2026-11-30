@@ -2,7 +2,9 @@ package com.glassehr.employee;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.employee.EmployeeImportService.Confirmed;
 import com.glassehr.employee.EmployeeImportService.Preview;
 import java.io.IOException;
@@ -30,6 +32,7 @@ import org.springframework.web.multipart.MultipartFile;
  * </ul>
  */
 @RestController
+@RequiresModule(TenantModules.HR)
 @RequestMapping("/api/employees/import")
 public class EmployeeImportController {
 

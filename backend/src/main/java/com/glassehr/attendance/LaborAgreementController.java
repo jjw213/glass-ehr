@@ -8,7 +8,9 @@ import com.glassehr.attendance.LaborAgreementDtos.ExpiringView;
 import com.glassehr.attendance.LaborAgreementDtos.TypeView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -52,6 +54,7 @@ import org.springframework.web.multipart.MultipartFile;
  * 근무유형(#25)과 같은 구분이다.
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance/agreements")
 public class LaborAgreementController {
 

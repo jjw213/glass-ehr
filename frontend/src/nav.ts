@@ -125,10 +125,20 @@ export interface NavGroup {
   items: NavItem[];
 }
 
-/** 역할별 대메뉴 → 중메뉴 묶음. 중메뉴마다 roles 를 적용하고, 볼 수 있는 중메뉴가 없는 대메뉴는 뺀다. */
-export const navGroupsFor = (role: Role, permissions: readonly string[] = []): NavGroup[] => {
+/**
+ * 고객사가 켠 모듈인지(#154, docs/saas-design.md 2.4). modules 가 없으면(데모·이전 서버) 모두 켠 것으로 본다.
+ * 화면 표시용이며 실제 차단은 서버 @RequiresModule 검사(403 "구독하지 않은 기능이에요")가 한다.
+ */
+export const moduleEnabled = (id: ModuleId, modules?: readonly string[]) => modules == null || modules.includes(id);
+
+/**
+ * 역할별 대메뉴 → 중메뉴 묶음. 중메뉴마다 roles 를 적용하고, 볼 수 있는 중메뉴가 없는 대메뉴와
+ * 고객사가 끈 대메뉴(#154)는 뺀다.
+ */
+export const navGroupsFor = (role: Role, permissions: readonly string[] = [], modules?: readonly string[]): NavGroup[] => {
   const items = navFor(role, permissions);
   return MODULES
+    .filter((module) => moduleEnabled(module.id, modules))
     .map((module) => ({ module, items: items.filter((n) => n.module === module.id) }))
     .filter((g) => g.items.length > 0);
 };

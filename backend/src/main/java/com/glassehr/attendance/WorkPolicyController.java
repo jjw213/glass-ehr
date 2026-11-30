@@ -5,7 +5,9 @@ import com.glassehr.attendance.WorkPolicyDtos.WorkPolicyRequest;
 import com.glassehr.attendance.WorkPolicyDtos.WorkPolicyView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -31,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 등록·수정·삭제는 근무유형과 같은 {@link Permission#EMP_WRITE}.
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance/work-policies")
 public class WorkPolicyController {
 

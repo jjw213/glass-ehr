@@ -2,7 +2,9 @@ package com.glassehr.contract;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.contract.ContractDtos.AlertRow;
 import com.glassehr.contract.ContractDtos.ContractRequest;
 import com.glassehr.contract.ContractDtos.ContractView;
@@ -39,6 +41,7 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>법인(#124)은 로그인 세션의 현재 법인으로만 정한다. 다른 법인 사원·계약 ID 는 404.
  */
 @RestController
+@RequiresModule(TenantModules.HR)
 public class ContractController {
 
     private final ContractService service;
