@@ -2,7 +2,9 @@ package com.glassehr.retirement;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.retirement.RetirementDtos.CertificateRequest;
 import com.glassehr.retirement.RetirementDtos.CertificateView;
 import com.glassehr.retirement.RetirementDtos.ChecklistTemplateItem;
@@ -38,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 권한(#19): 조회는 전체 사원 조회(관리자·인사·급여), 등록·발급·완료 표시는 사원 쓰기(관리자·인사).
  */
 @RestController
+@RequiresModule(TenantModules.HR)
 public class RetirementController {
 
     private final RetirementService service;

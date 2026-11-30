@@ -11,6 +11,8 @@ export type { ChatMessage, MessagePage, MessageThread, ThreadMember } from './me
 export interface AuthMe {
   enterCd: string; homeEnterCd: string;
   loginId: string; empId: number | null; roles: string[]; permissions: string[]; managedDeptIds: number[];
+  /** 고객사가 켠 모듈(대메뉴, #154). 없으면(이전 서버) 모두 켠 것으로 본다 */
+  modules?: string[];
 }
 
 /** Spring GET /api/enter-companies (#118). 로그인 전에도 부를 수 있는 사용 중 법인 목록. */
@@ -32,6 +34,8 @@ export interface SessionUser {
   enterCd: string; enterName: string;
   /** 로그인한(주체) 법인 코드 */
   homeEnterCd: string;
+  /** 고객사가 켠 모듈(대메뉴, #154). 없으면 모두 켠 것으로 본다. 꺼진 대메뉴는 숨기고 주소로 들어오면 안내 화면 */
+  modules?: string[];
   /** 연차 일수. 휴가 모듈을 Spring 으로 옮길 때까지 Node /api/bootstrap 값 */
   annualLeave: number;
 }

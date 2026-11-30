@@ -1,5 +1,6 @@
 package com.glassehr.auth;
 
+import com.glassehr.tenant.TenantModuleResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.slf4j.Logger;
@@ -26,11 +27,14 @@ public class AuthWebConfig implements WebMvcConfigurer {
 
     private final AuthUserResolver resolver;
     private final PrivacyAccessLogger privacyLog;
+    private final TenantModuleResolver modules;
     private final boolean acceptActorHeader;
 
-    public AuthWebConfig(AuthUserResolver resolver, PrivacyAccessLogger privacyLog, Environment env) {
+    public AuthWebConfig(AuthUserResolver resolver, PrivacyAccessLogger privacyLog, TenantModuleResolver modules,
+            Environment env) {
         this.resolver = resolver;
         this.privacyLog = privacyLog;
+        this.modules = modules;
         this.acceptActorHeader = env.acceptsProfiles(Profiles.of(ACTOR_HEADER_PROFILE));
         if (acceptActorHeader) {
             LOG.warn("test 프로필: X-Actor-Id 헤더로 사용자를 식별합니다. 운영에서 이 프로필을 켜지 마세요");
@@ -39,7 +43,7 @@ public class AuthWebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(new AuthInterceptor(resolver, privacyLog, acceptActorHeader)).addPathPatterns("/api/**");
+        registry.addInterceptor(new AuthInterceptor(resolver, privacyLog, modules, acceptActorHeader)).addPathPatterns("/api/**");
     }
 
     @Override

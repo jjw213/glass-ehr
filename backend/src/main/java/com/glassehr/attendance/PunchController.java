@@ -4,7 +4,9 @@ import com.glassehr.attendance.PunchDtos.PunchRequest;
 import com.glassehr.attendance.PunchDtos.PunchView;
 import com.glassehr.attendance.PunchDtos.TodayView;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 사원은 서버가 확인한 {@link AuthUser#empId()}로 정한다.
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance/punches")
 public class PunchController {
 

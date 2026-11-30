@@ -7,7 +7,9 @@ import com.glassehr.org.OrgDtos.DeptView;
 import com.glassehr.org.OrgDtos.OrgTree;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -34,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 모두 세션의 현재 법인 조직만 다룬다(#122). 다른 법인의 부서 ID 는 404, 다른 법인 부서를 상위부서로 지정하면 400.
  */
 @RestController
+@RequiresModule(TenantModules.HR)
 @RequestMapping("/api/org")
 public class OrgController {
 

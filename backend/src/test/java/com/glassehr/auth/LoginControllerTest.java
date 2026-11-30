@@ -170,21 +170,21 @@ class LoginControllerTest {
     void test_프로필이_아니면_X_Actor_Id_헤더를_무시한다() {
         MockHttpServletRequest req = new MockHttpServletRequest("GET", "/api/auth/me");
         req.addHeader(AuthInterceptor.ACTOR_ID_HEADER, "hr1");
-        assertThat(new AuthInterceptor(null, null, false).principalOf(req))
+        assertThat(new AuthInterceptor(null, null, null, false).principalOf(req))
                 .isEqualTo(new AuthInterceptor.Principal(null, null));
         // X-Actor-Enter 가 없으면 C001
-        assertThat(new AuthInterceptor(null, null, true).principalOf(req))
+        assertThat(new AuthInterceptor(null, null, null, true).principalOf(req))
                 .isEqualTo(new AuthInterceptor.Principal(A, "hr1"));
         req.addHeader(AuthInterceptor.ACTOR_ENTER_HEADER, "C002");
-        assertThat(new AuthInterceptor(null, null, true).principalOf(req))
+        assertThat(new AuthInterceptor(null, null, null, true).principalOf(req))
                 .isEqualTo(new AuthInterceptor.Principal("C002", "hr1"));
         var session = req.getSession(true);
         session.setAttribute(AuthInterceptor.SESSION_LOGIN_ID, "emp1");
         session.setAttribute(AuthInterceptor.SESSION_ENTER_CD, A);
         session.setAttribute(AuthInterceptor.SESSION_CURRENT_ENTER_CD, A);
-        assertThat(new AuthInterceptor(null, null, false).principalOf(req))
+        assertThat(new AuthInterceptor(null, null, null, false).principalOf(req))
                 .isEqualTo(new AuthInterceptor.Principal(A, "emp1"));
-        assertThat(new AuthInterceptor(null, null, true).principalOf(req))
+        assertThat(new AuthInterceptor(null, null, null, true).principalOf(req))
                 .isEqualTo(new AuthInterceptor.Principal(A, "emp1"));
     }
 

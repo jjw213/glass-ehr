@@ -2,6 +2,7 @@ package com.glassehr.tenant;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.tenant.EnterSettingService.SettingChange;
 import com.glassehr.tenant.EnterSettingService.SettingException;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 권한: 그 법인의 관리자·인사({@link Permission#EMP_WRITE}). 법인은 세션의 현재 법인만 쓴다(본문·쿼리로 받지 않음).
  */
 @RestController
+@RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api/enter-settings")
 public class EnterSettingController {
 

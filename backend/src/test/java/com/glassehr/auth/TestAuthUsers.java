@@ -6,8 +6,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -133,5 +137,37 @@ public class TestAuthUsers {
     @Bean
     PrivacyAccessLogger testPrivacyAccessLogger() {
         return mock(PrivacyAccessLogger.class);
+    }
+
+    @Bean
+    TestTenantModules testTenantModules() {
+        return new TestTenantModules();
+    }
+
+    /**
+     * WebMvc 테스트용 고객사 모듈 구독(#154). 기본은 모든 모듈이 켜져 있다(T001 과 같음). 테스트가 {@link #disable}로
+     * 끄고, 끝나면 {@link #reset}한다. 필수 모듈은 끌 수 없다(DbTenantModuleResolver 와 같은 규칙).
+     */
+    public static class TestTenantModules implements TenantModuleResolver {
+
+        private final Set<String> off = ConcurrentHashMap.newKeySet();
+
+        public void disable(String moduleId) {
+            if (TenantModules.isRequired(moduleId)) {
+                throw new IllegalArgumentException("필수 모듈은 끌 수 없어요: " + moduleId);
+            }
+            off.add(moduleId);
+        }
+
+        public void reset() {
+            off.clear();
+        }
+
+        @Override
+        public Set<String> enabledModules(String tenantId) {
+            Set<String> on = new LinkedHashSet<>(TenantModules.ALL);
+            on.removeAll(off);
+            return on;
+        }
     }
 }
