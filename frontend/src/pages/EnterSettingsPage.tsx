@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuPencil, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
 import { enterSettingApi, validateSetting, type EnterSetting, type EnterSettingApi, type SettingChange } from '../api/enterSettings';
-import { canManageEnterSettings } from '../nav';
+import {
+  tenantSettingApi, validateTenantSetting, type TenantSetting, type TenantSettingApi, type TenantSettings,
+} from '../api/tenantSettings';
+import { canManageEnterCompanies, canManageEnterSettings } from '../nav';
 import { useData, useStore } from '../state/store';
 
 /**
@@ -23,7 +26,10 @@ export function EnterSettingsPage() {
       </>
     );
   }
-  return <EnterSettingManager api={enterSettingApi} toast={toast} />;
+  return (
+    <EnterSettingManager api={enterSettingApi} toast={toast}
+      tenantApi={canManageEnterCompanies(me.permissions) ? tenantSettingApi : undefined} />
+  );
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -33,8 +39,85 @@ const todayText = () => {
   return p;
 };
 
-/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. */
-export function EnterSettingManager({ api, toast }: { api: EnterSettingApi; toast: (text: string) => void }) {
+/**
+ * 고객사 설정 묶음(#172). 그룹 관리자만 보인다(서버가 ENTER_COMPANY_MANAGE 로 다시 막는다).
+ * 적용 시작일 없이 저장 즉시 다음 로그인부터 쓴다.
+ */
+export function TenantSettingCard({ api, toast }: { api: TenantSettingApi; toast: (text: string) => void }) {
+  const [data, setData] = useState<TenantSettings | null>(null);
+  const [editing, setEditing] = useState<TenantSetting | null>(null);
+  const [value, setValue] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api.list().then((d) => { if (alive) setData(d); }, (e: unknown) => toast(errText(e, '고객사 설정을 불러오지 못했어요')));
+    return () => { alive = false; };
+  }, [api, toast]);
+
+  const close = useCallback(() => setEditing(null), []);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    const err = validateTenantSetting(editing, value);
+    if (err) { setFormError(err); return; }
+    setSaving(true);
+    try {
+      setData(await api.update(editing.key, Number(value)));
+      setEditing(null);
+      toast(`${editing.label}을(를) 저장했어요`);
+    } catch (ex) {
+      setFormError(errText(ex, '저장하지 못했어요'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card i={2}>
+      <CardHead title="고객사 설정" sub="고객사의 모든 법인에 같이 적용돼요. 저장하면 다음 로그인부터 써요" />
+      {data === null ? (
+        <p className="muted code-empty">불러오는 중…</p>
+      ) : (
+        <table className="code-table" aria-label="고객사 설정">
+          <thead><tr><th>설정</th><th>값</th><th className="hide-sm">범위</th><th /></tr></thead>
+          <tbody>
+            {data.settings.map((s) => (
+              <tr key={s.key}>
+                <td>{s.label}</td>
+                <td className="num">{s.value}{s.unit} {!s.custom && <Badge tone="blue">기본값</Badge>}</td>
+                <td className="hide-sm muted sm">{s.min}~{s.max}{s.unit}</td>
+                <td className="code-table__actions">
+                  <button className="btn btn--ghost icon-only" aria-label={`${s.label} 수정`}
+                    onClick={() => { setEditing(s); setValue(String(s.value)); setFormError(null); }}><LuPencil /></button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <Modal open={editing !== null} onClose={close} title={editing ? `${editing.label} 수정` : '설정 수정'}>
+        <form className="form" onSubmit={(e) => void submit(e)} noValidate>
+          <label className="field">
+            <span className="field__label">값 ({editing ? `${editing.min}~${editing.max}${editing.unit}, 기본값 ${editing.defaultValue}${editing.unit}` : ''})</span>
+            <input className="input" inputMode="numeric" aria-label="고객사 설정 값" value={value} onChange={(e) => setValue(e.target.value)} />
+          </label>
+          {formError && <p className="badge badge--red" role="alert">{formError}</p>}
+          <div className="form__actions">
+            <button type="button" className="btn btn--ghost" onClick={close}>취소</button>
+            <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+          </div>
+        </form>
+      </Modal>
+    </Card>
+  );
+}
+
+/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. tenantApi 가 있으면(그룹 관리자) 고객사 설정도 보인다. */
+export function EnterSettingManager({ api, toast, tenantApi }: {
+  api: EnterSettingApi; toast: (text: string) => void; tenantApi?: TenantSettingApi;
+}) {
   const [settings, setSettings] = useState<EnterSetting[] | null>(null);
   const [history, setHistory] = useState<SettingChange[] | null>(null);
   const [reload, setReload] = useState(0);
@@ -91,12 +174,14 @@ export function EnterSettingManager({ api, toast }: { api: EnterSettingApi; toas
         {settings === null ? (
           <p className="muted code-empty">불러오는 중…</p>
         ) : (
-          <table className="code-table">
+          // 묶음('규모', '운영 설정' #172)마다 표 하나.
+          [...new Set(settings.map((s) => s.group))].map((g) => (
+          <table className="code-table" key={g} aria-label={g}>
             <thead>
-              <tr><th>설정</th><th>오늘 값</th><th className="hide-sm">적용 시작일별 값</th><th /></tr>
+              <tr><th>{g}</th><th>오늘 값</th><th className="hide-sm">적용 시작일별 값</th><th /></tr>
             </thead>
             <tbody>
-              {settings.map((s) => (
+              {settings.filter((s) => s.group === g).map((s) => (
                 <tr key={s.key}>
                   <td>{s.label}</td>
                   <td className="num">
@@ -112,8 +197,11 @@ export function EnterSettingManager({ api, toast }: { api: EnterSettingApi; toas
               ))}
             </tbody>
           </table>
+          ))
         )}
       </Card>
+
+      {tenantApi && <TenantSettingCard api={tenantApi} toast={toast} />}
 
       <Card i={2}>
         <CardHead title="변경 이력" sub="최근 것부터" />
