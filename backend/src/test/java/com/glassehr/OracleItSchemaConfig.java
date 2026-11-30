@@ -334,6 +334,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V053__appointment_type_sys_type.sql"))
                     .execute(dataSource);
         }
+        Integer legalScope = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEGAL_SCOPE'", Integer.class);
+        if (legalScope == null || legalScope == 0) {
+            // #170: 규모별 법령 적용 기준표
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V055__legal_scope.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
