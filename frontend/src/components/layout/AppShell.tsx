@@ -25,6 +25,8 @@ import { ApprovalInboxPage } from '../../pages/ApprovalInboxPage';
 import { AttendanceCodesPage } from '../../pages/AttendanceCodesPage';
 import { EnterSettingsPage } from '../../pages/EnterSettingsPage';
 import { EnterCompaniesPage } from '../../pages/EnterCompaniesPage';
+import { ModuleOffPage } from '../../pages/ModuleOffPage';
+import { moduleEnabled, moduleOf } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
 
 const PAGES: Record<PageId, () => JSX.Element> = {
@@ -57,6 +59,9 @@ export function AppShell() {
   const { page, data } = useStore();
   const mobile = useIsMobile();
   const Page = PAGES[page];
+  // 고객사가 끈 대메뉴의 화면에 주소로 들어오면 안내 화면(#154). 데이터를 부르지 않게 화면 자체를 그리지 않는다.
+  const mod = moduleOf(page);
+  const off = !moduleEnabled(mod, data?.me.modules);
   // right after login everything waits for the scene change before rising in
   const [entering, setEntering] = useState(true);
   useEffect(() => { const t = setTimeout(() => setEntering(false), 2200); return () => clearTimeout(t); }, []);
@@ -66,7 +71,7 @@ export function AppShell() {
       {/* key → remount on page change, which replays the staggered rise animation.
           법인을 바꾸면(#120) 화면이 직접 부르는 API(출퇴근·사원 목록 등)도 새 법인으로 다시 불러오게 다시 그린다. */}
       <main key={`${data?.me.enterCd ?? ''}:${page}`} className="page">
-        <Page />
+        {off ? <ModuleOffPage module={mod} /> : <Page />}
       </main>
       <Toasts />
     </div>

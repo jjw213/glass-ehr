@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MODULES, NAV, navById, navFor, navGroupsFor, moduleOf } from './nav';
+import { MODULES, NAV, moduleEnabled, navById, navFor, navGroupsFor, moduleOf } from './nav';
 import { PAGE_IDS } from './state/store';
 import type { Role } from './api/types';
 
@@ -47,6 +47,16 @@ describe('대메뉴 → 중메뉴', () => {
     expect(hrSystem.items.map((n) => n.id)).toEqual(['codes', 'enterSettings']);
     const adminSystem = navGroupsFor('ADMIN').find((g) => g.module.id === 'system')!;
     expect(adminSystem.items.map((n) => n.id)).toEqual(['codes', 'enterSettings', 'privacyLogs']);
+  });
+
+  it('고객사가 끈 대메뉴는 숨기고, 목록이 없으면 모두 보인다(#154)', () => {
+    const on = ['home', 'hr', 'payroll', 'approval', 'messages', 'system', 'settings'];
+    const ids = navGroupsFor('HR', [], on).map((g) => g.module.id);
+    expect(ids).not.toContain('attendance');
+    expect(ids).toContain('hr');
+    expect(navGroupsFor('HR').map((g) => g.module.id)).toContain('attendance');
+    expect(moduleEnabled('attendance', on)).toBe(false);
+    expect(moduleEnabled('attendance', undefined)).toBe(true);
   });
 
   it('대메뉴 순서는 MODULES 순서를 따른다', () => {

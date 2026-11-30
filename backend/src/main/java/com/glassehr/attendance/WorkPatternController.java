@@ -6,7 +6,9 @@ import com.glassehr.attendance.WorkPatternDtos.WorkPatternRequest;
 import com.glassehr.attendance.WorkPatternDtos.WorkPatternView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -41,6 +43,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 근로계약(#17)과 같은 구분이다. 배정 요청자는 서버가 확인한 {@link AuthUser}에서 받는다.
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance")
 public class WorkPatternController {
 

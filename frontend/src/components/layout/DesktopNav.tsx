@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LuSlidersHorizontal, LuCalendarDays, LuMail, LuBell, LuSearch, LuLogOut } from 'react-icons/lu';
-import { NAV, navGroupsFor, type ModuleId, type NavGroup } from '../../nav';
+import { NAV, moduleEnabled, navGroupsFor, type ModuleId, type NavGroup } from '../../nav';
 import { useData, useStore } from '../../state/store';
 import { useSession } from '../../state/session';
 import { Avatar, cx } from '../ui';
@@ -18,7 +18,7 @@ export function DesktopNav() {
 
   const badgeFor = (id: string) => (id === 'approvals' ? pendingCount : id === 'messages' ? unreadCount : 0);
   const groupBadge = (g: NavGroup) => g.items.reduce((sum, n) => sum + badgeFor(n.id), 0);
-  const groups = navGroupsFor(me.role, me.permissions);
+  const groups = navGroupsFor(me.role, me.permissions, me.modules);
 
   // 바깥을 누르거나 Esc 를 누르면 중메뉴 목록을 닫는다
   useEffect(() => {
@@ -39,11 +39,13 @@ export function DesktopNav() {
       <header className="topbar">
         <div className="topbar__group">
           <button className="glass iconbtn" aria-label="필터" onClick={() => toast('대시보드 위젯 편집은 준비 중이에요')}><LuSlidersHorizontal /></button>
-          <button className="glass iconbtn" aria-label="근태 · 휴가" onClick={() => go('attendance')}><LuCalendarDays /></button>
+          {moduleEnabled('attendance', me.modules) && (
+            <button className="glass iconbtn" aria-label="근태 · 휴가" onClick={() => go('attendance')}><LuCalendarDays /></button>
+          )}
         </div>
 
         <nav className="topbar__pills" aria-label="주요 메뉴">
-          {NAV.filter((n) => n.top).map((n) => (
+          {NAV.filter((n) => n.top && moduleEnabled(n.module, me.modules)).map((n) => (
             <button key={n.id} className={cx('glass pill', page === n.id && 'active')} onClick={() => go(n.id)} aria-current={page === n.id ? 'page' : undefined}>
               <n.icon /> {n.short}
               {badgeFor(n.id) > 0 && <span className="pill__count">{badgeFor(n.id)}</span>}
