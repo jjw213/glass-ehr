@@ -89,13 +89,15 @@ public class LoginService {
      * 회사(법인) + 아이디 + 비밀번호 확인(#119). 실패 횟수·잠금은 (법인, 아이디) 행마다 따로 센다.
      * 없는 법인·사용 중지 법인·다법인 배포 잠금으로 막힌 법인은 그 법인에 없는 아이디와 같은 결과(UNKNOWN_USER)·같은
      * 처리 시간으로 거부해 법인 존재 여부를 드러내지 않는다(docs/tenant-design.md 4.1).
+     * 로그인 전에 식별한 고객사({@code tenantId}, #153)에 속하지 않는 법인도 같은 결과로 거부한다(다른 고객사 법인 코드로
+     * 로그인할 수 없고, 그 법인이 있는지도 알 수 없게, docs/saas-design.md 2.3).
      */
     @Transactional
-    public Result login(String enterCd, String loginId, String rawPassword, String clientIp) {
+    public Result login(String tenantId, String enterCd, String loginId, String rawPassword, String clientIp) {
         String ent = enterCd.strip();
         String id = loginId.strip();
         LocalDateTime now = LocalDateTime.now(clock);
-        if (!companies.allows(ent)) {
+        if (tenantId == null || !companies.allows(ent) || !tenantId.equals(companies.tenantOf(ent))) {
             ENCODER.matches(rawPassword, DUMMY_HASH);
             return fail(ent, id, FailReason.UNKNOWN_USER, clientIp, now);
         }
@@ -127,7 +129,7 @@ public class LoginService {
         }
         // 고객사 상태는 비밀번호가 맞은 뒤에만 알린다(모르는 사람에게 고객사 정지 여부를 드러내지 않게).
         // 정지·해지·체험 종료면 로그인을 거부하고 안내한다(#151, docs/saas-design.md 2.2). 실패 횟수는 건드리지 않는다.
-        String tenantId = companies.tenantOf(ent);
+        // tenantId 는 위에서 이 법인의 고객사와 같음을 확인했다.
         if (!companies.tenantUsable(tenantId)) {
             log(ent, id, Event.LOGIN_FAILURE, FailReason.TENANT_UNAVAILABLE, false, clientIp, now);
             return new Result(Outcome.TENANT_UNAVAILABLE, ent, id, null, null);

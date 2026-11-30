@@ -87,7 +87,14 @@ class TenantModuleOracleTest {
     }
 
     private Cookie login() throws Exception {
+        String slug = jdbc.queryForObject("SELECT slug FROM tenant WHERE tenant_id = ?", String.class, tenant);
+        Cookie preLoginSession = mvc.perform(post("/api/auth/tenant")
+                .header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + slug + "\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
+        assertThat(preLoginSession).isNotNull();
         return mvc.perform(post("/api/auth/login").header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE)
+                .cookie(preLoginSession)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"enterCd\":\"" + ent + "\",\"loginId\":\"" + id + "\",\"password\":\"" + PW + "\"}"))
                 .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);

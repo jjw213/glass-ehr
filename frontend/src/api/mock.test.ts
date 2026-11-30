@@ -1,7 +1,28 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { DEMO_COMPANIES, mockApi } from './mock';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { DEMO_COMPANIES, DEMO_TENANT_CODE, mockApi } from './mock';
 
+// 로그인 화면처럼 회사 코드로 고객사를 먼저 정한다(#153).
+beforeEach(async () => { await mockApi.enterTenantCode(DEMO_TENANT_CODE); });
 afterEach(async () => { await mockApi.logout(); });
+
+describe('mockApi 고객사 식별(#153)', () => {
+  it('회사 코드 전에는 법인 목록·로그인이 400, 틀린 코드는 404, 맞는 코드 뒤에는 목록을 준다', async () => {
+    await mockApi.clearTenant();
+    await expect(mockApi.enterCompanies()).rejects.toMatchObject({ status: 400 });
+    await expect(mockApi.login('C001', 'hr', '1234')).rejects.toMatchObject({ status: 400 });
+    expect(await mockApi.currentTenant()).toBeNull();
+    await expect(mockApi.enterTenantCode('nope')).rejects.toMatchObject({ status: 404 });
+    expect((await mockApi.enterTenantCode(DEMO_TENANT_CODE)).source).toBe('CODE');
+    await expect(mockApi.enterCompanies()).resolves.toEqual(DEMO_COMPANIES);
+  });
+
+  it('로그인 뒤에는 세션 고객사이고 로그아웃하면 다시 미식별', async () => {
+    await mockApi.login('C001', 'hr', '1234');
+    expect((await mockApi.currentTenant())?.source).toBe('SESSION');
+    await mockApi.logout();
+    expect(await mockApi.currentTenant()).toBeNull();
+  });
+});
 
 describe('mockApi.login (데모 계정)', () => {
   it('hr / 1234 로 로그인된다', async () => {

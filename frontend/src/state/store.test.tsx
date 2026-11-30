@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
 import { setExpectedEnter } from '../api/http';
-import { mockApi } from '../api/mock';
+import { DEMO_TENANT_CODE, mockApi } from '../api/mock';
 import { StoreProvider, useStore } from './store';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -37,6 +37,7 @@ describe('StoreProvider 법인 전환', () => {
   }
 
   it('서버 전환 뒤 재조회가 실패하면 이전 법인 화면을 막고 세션을 종료한다', async () => {
+    await mockApi.enterTenantCode(DEMO_TENANT_CODE);
     await mockApi.login('C001', 'hr', '1234');
     const initial = await mockApi.bootstrap();
     let rejectBootstrap: (reason: Error) => void = () => {};
@@ -74,6 +75,7 @@ describe('StoreProvider 법인 전환', () => {
       close() {}
     }
     vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
+    await mockApi.enterTenantCode(DEMO_TENANT_CODE);
     await mockApi.login('C001', 'hr', '1234');
     const initial = await mockApi.bootstrap();
     await mockApi.switchEnter('C002');
