@@ -4,15 +4,15 @@ import com.glassehr.auth.LoginAccessLog.Event;
 import com.glassehr.auth.LoginAccessLog.FailReason;
 import com.glassehr.tenant.EnterCompany;
 import com.glassehr.tenant.EnterCompanyGate;
+import com.glassehr.tenant.TenantSettingKey;
+import com.glassehr.tenant.TenantSettingService;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,7 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <ul>
  *   <li>비밀번호는 BCrypt 해시로만 비교한다. 원문은 저장·기록하지 않는다.</li>
- *   <li>틀린 비밀번호가 {@code glassehr.auth.max-failed-attempts}번 이어지면 {@code glassehr.auth.lock-duration} 동안 잠근다.
+ *   <li>틀린 비밀번호가 고객사 설정 '로그인 실패 허용 횟수'만큼 이어지면 '로그인 잠금 시간' 동안 잠근다(#172,
+ *       {@link TenantSettingService}, 고객사 값이 없으면 {@code glassehr.auth.*} 기본값).
  *       잠긴 동안은 맞는 비밀번호도 거부하고 횟수는 더 세지 않는다. 두 값은 법정 수치가 아니라 운영 설정이다.</li>
  *   <li>모든 시도(성공·실패)와 로그아웃을 login_access_log 에 남긴다. 없는 아이디도 남긴다.</li>
  * </ul>
@@ -56,27 +57,21 @@ public class LoginService {
     private final AppUserRepository users;
     private final LoginAccessLogRepository logs;
     private final EnterCompanyGate companies;
-    private final int maxFailures;
-    private final Duration lockFor;
+    private final TenantSettingService tenantSettings;
     private final Clock clock;
 
     @Autowired
     public LoginService(AppUserRepository users, LoginAccessLogRepository logs, EnterCompanyGate companies,
-            @Value("${glassehr.auth.max-failed-attempts:5}") int maxFailures,
-            @Value("${glassehr.auth.lock-duration:30m}") Duration lockFor) {
-        this(users, logs, companies, maxFailures, lockFor, Clock.system(SEOUL));
+            TenantSettingService tenantSettings) {
+        this(users, logs, companies, tenantSettings, Clock.system(SEOUL));
     }
 
-    LoginService(AppUserRepository users, LoginAccessLogRepository logs, EnterCompanyGate companies, int maxFailures,
-            Duration lockFor, Clock clock) {
-        if (maxFailures < 1 || lockFor.isNegative() || lockFor.isZero()) {
-            throw new IllegalArgumentException("glassehr.auth.max-failed-attempts 는 1 이상, lock-duration 은 0보다 커야 해요");
-        }
+    LoginService(AppUserRepository users, LoginAccessLogRepository logs, EnterCompanyGate companies,
+            TenantSettingService tenantSettings, Clock clock) {
         this.users = users;
         this.logs = logs;
         this.companies = companies;
-        this.maxFailures = maxFailures;
-        this.lockFor = lockFor;
+        this.tenantSettings = tenantSettings;
         this.clock = clock;
     }
 
@@ -119,7 +114,11 @@ public class LoginService {
             return fail(ent, id, FailReason.NO_PASSWORD, clientIp, now);
         }
         if (!ENCODER.matches(rawPassword, u.getPasswordHash())) {
-            boolean lockedNow = u.recordFailure(now, maxFailures, lockFor);
+            // #172: 실패 허용 횟수·잠금 시간은 로그인하려는 법인이 속한 고객사의 설정(없으면 서버 기본값).
+            String failTenant = companies.tenantOf(ent);
+            boolean lockedNow = u.recordFailure(now,
+                    tenantSettings.value(failTenant, TenantSettingKey.AUTH_MAX_FAILED_ATTEMPTS),
+                    tenantSettings.lockDuration(failTenant));
             users.save(u);
             log(ent, id, Event.LOGIN_FAILURE, FailReason.BAD_PASSWORD, lockedNow, clientIp, now);
             return lockedNow ? new Result(Outcome.LOCKED, ent, id, null, u.getLockedUntil())

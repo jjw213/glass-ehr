@@ -256,6 +256,27 @@ class LaborAgreementServiceTest {
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE));
     }
 
+    /** #172: 법인 설정(MB)이 서버 상한보다 작으면 법인 설정이 한도다. */
+    @Test
+    void 법인_첨부_크기_설정이_서버_상한보다_작으면_법인_값이_한도() {
+        long mb = 1024L * 1024L;
+        LaborAgreementService small = new LaborAgreementService(agreements, files, employees, sites, holidays,
+                EnterSettingTestSupport.defaults(Map.of(EnterSettingKey.AGREEMENT_MAX_FILE_MB, 1)), 3 * mb,
+                Clock.fixed(Instant.parse("2026-11-13T15:30:00Z"), ZoneId.of("UTC")));
+        when(agreements.findByEnterCdAndAgreementId(eq(ENTER), anyLong())).thenReturn(Optional.of(
+                agreement(1, AgreementType.SELECTIVE, TODAY, null, LaborAgreement.Scope.ALL, null)));
+        byte[] exact = new byte[(int) mb];
+        System.arraycopy(PDF, 0, exact, 0, 5);
+        assertThat(small.addFile(ENTER, 1, "a.pdf", exact, "hr1").fileSize()).isEqualTo(mb);
+        byte[] over = new byte[(int) mb + 1];
+        System.arraycopy(PDF, 0, over, 0, 5);
+        assertThatThrownBy(() -> small.addFile(ENTER, 1, "a.pdf", over, "hr1"))
+                .isInstanceOfSatisfying(AttendanceException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE);
+                    assertThat(e.getMessage()).contains("1MB");
+                });
+    }
+
     @Test
     void 없는_합의서에_첨부하면_404() {
         when(agreements.findByEnterCdAndAgreementId(ENTER, 7L)).thenReturn(Optional.empty());

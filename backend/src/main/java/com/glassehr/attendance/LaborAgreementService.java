@@ -163,9 +163,13 @@ public class LaborAgreementService {
         if (content == null || content.length == 0) {
             throw AttendanceException.badRequest("빈 파일은 올릴 수 없어요");
         }
-        if (content.length > maxFileBytes) {
+        // #172: 법인 설정(MB)과 서버 상한(glassehr.agreement.max-file-bytes) 중 작은 값. 법인 값은 저장할 때 서버 상한
+        // 이하로 검사하지만, 서버 상한을 나중에 낮추면 서버 상한이 이긴다.
+        long enterMb = settings.valueToday(enterCd, EnterSettingKey.AGREEMENT_MAX_FILE_MB);
+        long limit = Math.min(maxFileBytes, enterMb * 1024L * 1024L);
+        if (content.length > limit) {
             throw new AttendanceException(HttpStatus.PAYLOAD_TOO_LARGE,
-                    "첨부파일은 " + (maxFileBytes / (1024 * 1024)) + "MB 이하만 올릴 수 있어요", List.of());
+                    "첨부파일은 " + (limit / (1024 * 1024)) + "MB 이하만 올릴 수 있어요", List.of());
         }
         FileKind kind = FileKind.detect(content).orElseThrow(() -> new AttendanceException(
                 HttpStatus.UNSUPPORTED_MEDIA_TYPE, "합의서 첨부는 PDF·PNG·JPG 파일만 올릴 수 있어요", List.of()));
