@@ -112,7 +112,8 @@ class TenantModuleOracleTest {
 
         // 다시 켜면 이어서 쓴다(데이터는 지우지 않으므로 행만 바꾼다)
         jdbc.update("UPDATE tenant_module SET enabled = 'Y' WHERE tenant_id = ? AND module_id = 'attendance'", tenant);
-        mvc.perform(get("/api/attendance/weekly-hours/team").cookie(c)).andExpect(status().isOk());
+        // 가드 해제만 검증한다. 주간 근로시간은 별도 법령 기준값 시드에 의존하므로 이 구독 테스트에서 조회하지 않는다.
+        mvc.perform(get("/api/attendance-codes/WORK_TYPE").cookie(c)).andExpect(status().isOk());
     }
 
     @Test

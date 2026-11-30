@@ -124,6 +124,14 @@ describe('현재 법인 (#120)', () => {
     expect((await loadAppData(get)).me.modules).toEqual(modules);
   });
 
+  it('메시지 모듈을 구독하지 않으면 대화방 API를 부르지 않고 빈 목록으로 로그인한다(#154)', async () => {
+    const modules = ['home', 'hr', 'attendance', 'payroll', 'approval', 'system', 'settings'];
+    const get = fakeGet({ enterCd: 'C001', homeEnterCd: 'C001', loginId: 'hr1', empId: 7, roles: ['HR'], permissions: ['EMP_READ_ALL'], managedDeptIds: [], modules });
+    const d = await loadAppData(get);
+    expect(d.threads).toEqual([]);
+    expect(get.mock.calls.map((c) => c[0])).not.toContain('/threads');
+  });
+
   it('사용 중 목록에 없는 법인이면 이름 대신 코드', async () => {
     const get = fakeGet({ enterCd: 'C009', homeEnterCd: 'C009', loginId: 'x', empId: null, roles: [], permissions: [], managedDeptIds: [] });
     expect((await loadAppData(get)).me.enterName).toBe('C009');
