@@ -118,6 +118,12 @@ describe('현재 법인 (#120)', () => {
     expect(get.mock.calls.map((c) => c[0])).not.toContain('/auth/switch-enters');
   });
 
+  it('고객사가 켠 모듈 목록을 화면 사용자에 넘긴다(#154)', async () => {
+    const modules = ['home', 'hr', 'payroll', 'approval', 'messages', 'system', 'settings'];
+    const get = fakeGet({ enterCd: 'C001', homeEnterCd: 'C001', loginId: 'hr1', empId: 7, roles: ['HR'], permissions: ['EMP_READ_ALL'], managedDeptIds: [], modules });
+    expect((await loadAppData(get)).me.modules).toEqual(modules);
+  });
+
   it('사용 중 목록에 없는 법인이면 이름 대신 코드', async () => {
     const get = fakeGet({ enterCd: 'C009', homeEnterCd: 'C009', loginId: 'x', empId: null, roles: [], permissions: [], managedDeptIds: [] });
     expect((await loadAppData(get)).me.enterName).toBe('C009');
