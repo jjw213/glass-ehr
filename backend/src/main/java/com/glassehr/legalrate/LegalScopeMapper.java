@@ -13,4 +13,7 @@ public interface LegalScopeMapper {
     List<LegalScopeRow> findEffective(
             @Param("scopeKey") String scopeKey,
             @Param("asOfDate") LocalDate asOfDate);
+
+    /** 그 키의 가장 이른 적용시작일. 행이 없으면 null. */
+    LocalDate findFirstEffectiveFrom(@Param("scopeKey") String scopeKey);
 }

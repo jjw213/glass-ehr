@@ -31,4 +31,10 @@
        AND (effective_to IS NULL OR #{asOfDate, jdbcType=DATE} &lt; effective_to)
      ORDER BY effective_from
   </select>
+
+  <select id="findFirstEffectiveFrom" resultType="java.time.LocalDate">
+    SELECT MIN(effective_from)
+      FROM legal_scope
+     WHERE scope_key = #{scopeKey}
+  </select>
 </mapper>

@@ -31,6 +31,12 @@ class LegalScopeTest {
         public List<LegalScopeRow> findEffective(String scopeKey, LocalDate asOfDate) {
             return rows.stream().filter(r -> r.scopeKey().equals(scopeKey)).toList();
         }
+
+        @Override
+        public LocalDate findFirstEffectiveFrom(String scopeKey) {
+            return rows.stream().filter(r -> r.scopeKey().equals(scopeKey)).map(LegalScopeRow::effectiveFrom)
+                    .min(LocalDate::compareTo).orElse(null);
+        }
     }
 
     private AllRowsMapper mapper;
@@ -94,9 +100,20 @@ class LegalScopeTest {
     }
 
     @Test
-    void 첫_시행일_전날은_기준이_없어_거부한다() {
+    void 첫_시행일_전날은_미적용_당일은_적용() {
+        // legal-scope.csv 정답: 각 키 첫 시행일 전날은 N(예: PUBLIC_HOLIDAY_PAID 2019-12-31 300명).
         headcount(100);
-        assertThatThrownBy(() -> applies("2025-12-31"))
+        assertThat(applies("2025-12-31")).isFalse();
+        assertThat(applies("2026-01-01")).isTrue();
+    }
+
+    @Test
+    void 기준_사이에_빈_기간이_있으면_거부한다() {
+        headcount(100);
+        mapper.rows.clear();
+        mapper.rows.add(row(LegalScopeKey.ANNUAL_LEAVE, "2026-01-01", "2026-03-01", 30));
+        mapper.rows.add(row(LegalScopeKey.ANNUAL_LEAVE, "2026-04-01", null, 5));
+        assertThatThrownBy(() -> applies("2026-03-15"))
                 .isInstanceOf(LegalScopeException.class)
                 .satisfies(e -> assertThat(((LegalScopeException) e).reason())
                         .isEqualTo(LegalScopeException.Reason.NOT_FOUND));

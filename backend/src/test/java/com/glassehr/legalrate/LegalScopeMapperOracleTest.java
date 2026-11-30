@@ -61,6 +61,13 @@ class LegalScopeMapperOracleTest {
     }
 
     @Test
+    void 키의_첫_시행일() {
+        assertThat(mapper.findFirstEffectiveFrom(KEY)).isEqualTo(LocalDate.parse("2026-01-01"));
+        jdbc.update("DELETE FROM legal_scope WHERE scope_key = ?", KEY);
+        assertThat(mapper.findFirstEffectiveFrom(KEY)).isNull();
+    }
+
+    @Test
     void 하한_0명은_거부() {
         assertThatThrownBy(() -> insert("DATE '2027-01-01'", "NULL", 0))
                 .isInstanceOf(DataIntegrityViolationException.class);
