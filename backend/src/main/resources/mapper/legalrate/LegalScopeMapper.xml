@@ -32,7 +32,8 @@
      ORDER BY effective_from
   </select>
 
-  <select id="findFirstEffectiveFrom" resultType="java.time.LocalDate">
+  <!-- 같은 트랜잭션에서 JdbcTemplate로 기준표를 갱신한 뒤에도 MyBatis 로컬 캐시를 재사용하지 않는다. -->
+  <select id="findFirstEffectiveFrom" resultType="java.time.LocalDate" flushCache="true">
     SELECT MIN(effective_from)
       FROM legal_scope
      WHERE scope_key = #{scopeKey}
