@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 운영자 계정(#176, docs/saas-design.md 2장). 고객사·법인 사용자(app_user)와 따로 둔다.
@@ -121,9 +122,10 @@ public class OpsAccountService {
         return n != null && n > 0;
     }
 
-    private Optional<Account> find(String loginId) {
+    private Optional<Account> findForUpdate(String loginId) {
         List<Account> rows = jdbc.query("SELECT login_id, password_hash, totp_secret, last_totp_step,"
-                + " failed_login_count, locked_until FROM ops_account WHERE login_id = ? AND active_yn = 'Y'",
+                + " failed_login_count, locked_until FROM ops_account WHERE login_id = ? AND active_yn = 'Y'"
+                + " FOR UPDATE",
                 (rs, i) -> {
                     long last = rs.getLong("last_totp_step");
                     Long lastStep = rs.wasNull() ? null : last;
@@ -136,9 +138,11 @@ public class OpsAccountService {
     }
 
     /** 비밀번호 + TOTP 로그인. 성공·실패 모두 감사 기록을 남긴다. */
+    @Transactional
     public Result login(String loginId, String password, String totpCode, String clientIp) {
         String id = normalize(loginId);
-        Optional<Account> found = id.matches(LOGIN_ID_PATTERN) ? find(id) : Optional.empty();
+        // 자격 증명 확인부터 실패 횟수·잠금 저장까지 행 잠금을 유지해 동시 갱신 유실을 막는다.
+        Optional<Account> found = id.matches(LOGIN_ID_PATTERN) ? findForUpdate(id) : Optional.empty();
         if (found.isEmpty()) {
             ENCODER.matches(password == null ? "" : password, DUMMY_HASH);
             audit.record(id, null, OpsAudit.Action.LOGIN_FAIL, "없거나 사용 중지된 아이디", clientIp);

@@ -3,6 +3,7 @@ package com.glassehr.ops;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.core.MethodParameter;
 import org.springframework.web.bind.support.WebDataBinderFactory;
 import org.springframework.web.context.request.NativeWebRequest;
@@ -20,7 +21,7 @@ public class OpsWebConfig implements WebMvcConfigurer {
 
     private final OpsAccountService accounts;
 
-    public OpsWebConfig(OpsAccountService accounts) {
+    public OpsWebConfig(@Lazy OpsAccountService accounts) {
         this.accounts = accounts;
     }
 
