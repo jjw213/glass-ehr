@@ -22,6 +22,10 @@ export const STATUS_TONE: Record<RequestStatus, 'blue' | 'green' | 'red' | 'neut
 };
 export const REASON_MAX = 500;
 
+/** 보상 방식(#161, backend CompensationMethod). 가산수당(근로기준법 제56조)·보상휴가(제57조)·휴일대체(제55조 제2항 단서). */
+export type CompMethod = 'PREMIUM' | 'COMP_LEAVE' | 'HOLIDAY_SUBSTITUTION';
+export const COMP_METHOD_LABEL: Record<CompMethod, string> = { PREMIUM: '가산수당', COMP_LEAVE: '보상휴가', HOLIDAY_SUBSTITUTION: '휴일대체' };
+
 export interface OvertimeInput {
   workKind: WorkKind;
   /** 'YYYY-MM-DDTHH:mm' (Asia/Seoul) */
@@ -29,6 +33,8 @@ export interface OvertimeInput {
   endAt: string;
   breakMinutes: number;
   reason: string;
+  /** 비우면 법인 기본 방식. 사원 선택이 허용된 법인만 다른 방식을 보낼 수 있다(서버가 서면합의와 함께 검사). */
+  compMethod?: CompMethod;
 }
 
 export interface OvertimeRequestView {
@@ -45,6 +51,7 @@ export interface OvertimeRequestView {
   requestedAt: string;
   decidedAt: string | null;
   approvalId: number | null;
+  compMethod: CompMethod;
 }
 
 export interface PersonView { empId: number; name: string }
@@ -152,6 +159,7 @@ export function validateOvertime(i: OvertimeInput, nowLocal: string): string | n
 
 export const toOvertimeBody = (i: OvertimeInput) => ({
   workKind: i.workKind, startAt: i.startAt, endAt: i.endAt, breakMinutes: i.breakMinutes, reason: i.reason.trim(),
+  ...(i.compMethod ? { compMethod: i.compMethod } : {}),
 });
 
 /** 분 → "2시간 30분" */
@@ -197,7 +205,7 @@ export function createMockApis(me: PersonView = { empId: 1, name: '데모 사원
       const r: OvertimeRequestView = {
         requestId: seq++, empId: me.empId, workKind: input.workKind, workDate: input.startAt.slice(0, 10), startAt: input.startAt + ':00',
         endAt: input.endAt + ':00', breakMinutes: input.breakMinutes, plannedMinutes: plannedMinutes(input), reason: input.reason.trim(),
-        status: 'IN_PROGRESS', requestedAt: at, decidedAt: null, approvalId,
+        status: 'IN_PROGRESS', requestedAt: at, decidedAt: null, approvalId, compMethod: input.compMethod ?? 'PREMIUM',
       };
       requests.push(r);
       docs.push({
