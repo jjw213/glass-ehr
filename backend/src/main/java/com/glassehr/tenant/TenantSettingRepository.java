@@ -9,7 +9,7 @@ import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-/** 고객사 설정(tenant 의 설정 열, V055). 모든 쿼리는 tenant_id 조건을 건다. 열 이름은 {@link TenantSettingKey#column} 만 쓴다. */
+/** 고객사 설정(tenant 의 설정 열, V056). 모든 쿼리는 tenant_id 조건을 건다. 열 이름은 {@link TenantSettingKey#column} 만 쓴다. */
 @Repository
 public class TenantSettingRepository {
 

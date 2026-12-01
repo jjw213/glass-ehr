@@ -5,7 +5,7 @@ import java.util.Optional;
 
 /**
  * 고객사 설정 키(#172, docs/saas-design.md 3장: 로그인 잠금처럼 고객사 단위로 정하는 설정). 법정 수치가 아니라 운영 설정이다.
- * 값은 tenant 의 열({@link #column}, V055)에 두고, NULL 이면 서버 설정값(application.yml)을 기본값으로 쓴다.
+ * 값은 tenant 의 열({@link #column}, V056)에 두고, NULL 이면 서버 설정값(application.yml)을 기본값으로 쓴다.
  * 범위(min·max)는 입력 검증용 운영 한계이고 법령 기준이 아니다.
  */
 public enum TenantSettingKey {

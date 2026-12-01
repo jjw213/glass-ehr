@@ -9,7 +9,9 @@ import com.glassehr.appointment.AppointmentDtos.CancelRequest;
 import com.glassehr.appointment.AppointmentDtos.LeavePeriodView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import java.util.List;
@@ -45,6 +47,7 @@ import org.springframework.web.bind.annotation.RestController;
  * </ul>
  */
 @RestController
+@RequiresModule(TenantModules.HR)
 public class AppointmentController {
 
     private final AppointmentService service;

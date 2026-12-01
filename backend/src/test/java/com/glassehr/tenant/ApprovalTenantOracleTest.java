@@ -64,8 +64,8 @@ class ApprovalTenantOracleTest {
 
     @BeforeEach
     void 법인_B와_B의_결재_신청을_넣는다() {
-        jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
-                + " VALUES (?, 'IT 법인 라(예시)', '0000000094', 'Y', 0, 'T001')", B);
+        // 법인 B 는 다른 고객사(T002) 소속이다(#155 고객사가 달라도 법인 격리가 지켜지는지).
+        TenantIsolationTest.insertT002Company(jdbc, B, "IT 법인 라(예시)", "0000000094");
         jdbc.update("INSERT INTO biz_site (enter_cd, site_code, site_name) VALUES (?, 'S01', 'B 본사(예시)')", B);
         aEmp = insertEmployee(A, "S01-1903-941");
         bEmp = insertEmployee(B, "S01-1903-942");
@@ -216,7 +216,7 @@ class ApprovalTenantOracleTest {
     }
 
     private static AuthUser user(String enterCd, long empId) {
-        return new AuthUser("T001", enterCd, enterCd, "it-hr", empId, Set.of("HR"),
+        return new AuthUser(B.equals(enterCd) ? TenantIsolationTest.T002 : "T001", enterCd, enterCd, "it-hr", empId, Set.of("HR"),
                 Set.of(Permission.EMP_READ_ALL, Permission.EMP_WRITE), Set.of(), "127.0.0.1");
     }
 

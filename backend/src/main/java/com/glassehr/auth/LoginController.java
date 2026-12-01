@@ -1,5 +1,6 @@
 package com.glassehr.auth;
 
+import com.glassehr.tenant.TenantIdentifier;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.time.format.DateTimeFormatter;
@@ -20,7 +21,8 @@ import org.springframework.web.bind.annotation.RestController;
  * <ul>
  *   <li>POST /api/auth/login {enterCd, loginId, password} — 200 {enterCd, loginId}, 400 입력 없음,
  *       401 법인·아이디·비밀번호 불일치(없는 법인·사용 중지 법인도 같은 응답), 423 잠김,
- *       401 고객사 정지·해지·체험 종료(비밀번호가 맞을 때만 안내 문구, #151)</li>
+ *       401 고객사 정지·해지·체험 종료(비밀번호가 맞을 때만 안내 문구, #151),
+ *       400 고객사 미식별, 식별된 고객사 밖의 법인은 401(일반 로그인 실패와 같은 응답, #153)</li>
  *   <li>POST /api/auth/logout — 204. 세션이 없어도 204.</li>
  * </ul>
  * 둘 다 {@link PublicApi}지만 CSRF 헤더({@code X-Requested-With})는 AuthInterceptor 가 검사한다.
@@ -34,9 +36,11 @@ public class LoginController {
     private static final DateTimeFormatter HM = DateTimeFormatter.ofPattern("HH:mm");
 
     private final LoginService service;
+    private final TenantIdentifier tenants;
 
-    public LoginController(LoginService service) {
+    public LoginController(LoginService service, TenantIdentifier tenants) {
         this.service = service;
+        this.tenants = tenants;
     }
 
     /**
@@ -66,8 +70,14 @@ public class LoginController {
         if (body.loginId().strip().length() > MAX_LOGIN_ID || body.password().length() > MAX_PASSWORD) {
             return error(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호가 맞지 않아요");
         }
-        // 법인 코드 형식·존재·사용 여부는 서비스가 아이디 불일치와 같은 응답으로 거부한다.
-        LoginService.Result r = service.login(body.enterCd(), body.loginId(), body.password(), req.getRemoteAddr());
+        // 로그인 전에 서브도메인·회사 코드로 정한 고객사 안에서만 로그인한다(#153, docs/saas-design.md 2.3).
+        String tenantId = tenants.tenantIdOf(req);
+        if (tenantId == null) {
+            return error(HttpStatus.BAD_REQUEST, "회사 코드를 먼저 입력해 주세요");
+        }
+        // 법인 코드 형식·존재·사용 여부·고객사 소속은 서비스가 아이디 불일치와 같은 응답으로 거부한다.
+        LoginService.Result r = service.login(tenantId, body.enterCd(), body.loginId(), body.password(),
+                req.getRemoteAddr());
         switch (r.outcome()) {
             case LOCKED:
                 return error(HttpStatus.LOCKED, "로그인에 여러 번 실패해 계정이 잠겼어요. "

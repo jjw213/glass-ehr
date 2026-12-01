@@ -5,8 +5,11 @@ import { BuildText } from '../intro/BuildText';
 import { cx } from '../ui';
 import { usePrefersReducedMotion } from '../../hooks/useMediaQuery';
 import { useStore } from '../../state/store';
-import { api, SHOW_DEMO_HINT, type EnterCompany } from '../../api';
-import { initialEnter, readLastEnter, saveLastEnter } from '../../lib/lastEnter';
+import { DEMO_TENANT_CODE } from '../../api/mock';
+import { api, SHOW_DEMO_HINT, type EnterCompany, type TenantInfo } from '../../api';
+import {
+  clearLastTenantCode, initialEnter, readLastEnter, readLastTenantCode, saveLastEnter, saveLastTenantCode,
+} from '../../lib/lastEnter';
 
 interface Props {
   /** play the cursor-swarm build intro (first visit) */
@@ -23,7 +26,11 @@ export function LoginScreen({ intro, onLogin }: Props) {
   const reduced = usePrefersReducedMotion();
   const { login } = useStore();
 
+  const codeRef = useRef<HTMLInputElement>(null);
   const [built, setBuilt] = useState(!intro);
+  // 고객사(#153). undefined = 확인 중, null = 미식별(회사 코드 입력)
+  const [tenant, setTenant] = useState<TenantInfo | null | undefined>(undefined);
+  const [code, setCode] = useState('');
   // 회사 선택(#120). null = 목록을 아직 못 받음
   const [companies, setCompanies] = useState<EnterCompany[] | null>(null);
   const [enterCd, setEnterCd] = useState('');
@@ -52,11 +59,32 @@ export function LoginScreen({ intro, onLogin }: Props) {
   }, [intro, reduced]);
 
   useEffect(() => {
-    if (built) idRef.current?.focus({ preventScroll: true });
-  }, [built]);
+    if (!built || tenant === undefined) return;
+    (tenant ? idRef : codeRef).current?.focus({ preventScroll: true });
+  }, [built, tenant]);
 
-  // 사용 중 법인 목록(공개 API). 하나뿐이면 자동 선택하고 선택 칸을 숨긴다. 마지막 선택은 브라우저에 기억한다.
+  // 고객사 식별(#153): 서브도메인·로그인 세션으로 이미 정해졌으면 그 고객사, 아니면 마지막에 쓴 회사 코드를 자동으로 확인하고,
+  // 그것도 없거나 틀리면 회사 코드 입력 칸을 보인다.
   useEffect(() => {
+    let alive = true;
+    (async () => {
+      let found: TenantInfo | null = null;
+      try {
+        found = await api.currentTenant();
+        const last = readLastTenantCode();
+        if (!found && last) {
+          setCode(last);
+          found = await api.enterTenantCode(last).catch(() => null);
+        }
+      } catch { found = null; }
+      if (alive) setTenant(found);
+    })();
+    return () => { alive = false; };
+  }, []);
+
+  // 식별된 고객사의 사용 중 법인 목록(공개 API). 하나뿐이면 자동 선택하고 선택 칸을 숨긴다. 마지막 선택은 브라우저에 기억한다.
+  useEffect(() => {
+    if (!tenant) { setCompanies(null); return; }
     let alive = true;
     api.enterCompanies().then((list) => {
       if (!alive) return;
@@ -64,14 +92,41 @@ export function LoginScreen({ intro, onLogin }: Props) {
       setEnterCd(initialEnter(list, readLastEnter()));
     }).catch(() => { if (alive) setCompanies([]); });
     return () => { alive = false; };
-  }, []);
+  }, [tenant]);
 
   const skip = () => builderRef.current?.skip();
+
+  const confirmCode = async () => {
+    const value = code.trim();
+    if (!value) { fail('회사 코드를 입력해 주세요.'); return; }
+    setError('');
+    setLoading(true);
+    try {
+      const t = await api.enterTenantCode(value);
+      saveLastTenantCode(value);
+      setTenant(t);
+    } catch (err) {
+      fail(err instanceof Error ? err.message : '회사 코드를 확인해 주세요');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  /** 회사 코드 지우기: 기억한 코드와 이 브라우저 세션의 고객사를 지우고 입력 칸으로 돌아간다. */
+  const changeCode = async () => {
+    clearLastTenantCode();
+    setCode('');
+    setError('');
+    await api.clearTenant().catch(() => undefined);
+    setTenant(null);
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!built) { skip(); return; }
     if (loading) return;
+    if (tenant === undefined) return;
+    if (tenant === null) { await confirmCode(); return; }
     if (companies === null) { fail('회사 목록을 불러오고 있어요. 잠시 뒤 다시 눌러 주세요.'); return; }
     if (companies.length === 0) { fail('회사 목록을 불러올 수 없어요. 잠시 뒤 다시 시도해 주세요.'); return; }
     if (!enterCd) { fail('회사를 선택해 주세요.'); return; }
@@ -120,6 +175,24 @@ export function LoginScreen({ intro, onLogin }: Props) {
           <p className="muted"><BuildText text="인사 시스템에 로그인하세요" /></p>
         </div>
 
+        {tenant === null ? (
+          <label className="field">
+            <span className="field__label">회사 코드</span>
+            <span className="input-wrap" data-build="block">
+              <LuBuilding2 className="input-wrap__icon" />
+              <input ref={codeRef} aria-label="회사 코드" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="organization" autoCapitalize="none" spellCheck={false} placeholder="회사에서 받은 회사 코드" disabled={!built || loading} />
+            </span>
+          </label>
+        ) : <>
+        {tenant && (
+          <div className="login-card__row">
+            <span className="muted"><LuBuilding2 /> {tenant.tenantName}</span>
+            {tenant.source === 'CODE' && (
+              <button type="button" className="link" onClick={() => void changeCode()} disabled={loading}>회사 코드 지우기</button>
+            )}
+          </div>
+        )}
+
         {companies && companies.length > 1 && (
           <label className="field">
             <span className="field__label">회사</span>
@@ -152,6 +225,8 @@ export function LoginScreen({ intro, onLogin }: Props) {
           </span>
         </label>
 
+        </>}
+
         <div className="login-card__row">
           <label className="check" data-build="block">
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
@@ -163,10 +238,10 @@ export function LoginScreen({ intro, onLogin }: Props) {
         <p className={cx('login-card__error', error && 'show')} role="alert">{error}</p>
 
         <button className="btn btn--primary btn--block" data-build="block" disabled={loading}>
-          {loading ? <LuLoaderCircle className="spin" /> : <>로그인 <LuArrowRight /></>}
+          {loading ? <LuLoaderCircle className="spin" /> : <>{tenant === null ? '다음' : '로그인'} <LuArrowRight /></>}
         </button>
 
-        {SHOW_DEMO_HINT && <p className="login-card__hint muted sm"><BuildText text="데모 계정  ·  hr / 1234" /></p>}
+        {SHOW_DEMO_HINT && <p className="login-card__hint muted sm"><BuildText text={`데모 회사 코드 ${DEMO_TENANT_CODE}  ·  hr / 1234`} /></p>}
       </form>
 
       {!built && (

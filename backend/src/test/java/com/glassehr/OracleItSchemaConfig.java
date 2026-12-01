@@ -334,6 +334,26 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V053__appointment_type_sys_type.sql"))
                     .execute(dataSource);
         }
+        Integer tenantModule = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_MODULE'", Integer.class);
+        if (tenantModule == null || tenantModule == 0) {
+            // #154: 고객사별 모듈 구독
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V054__tenant_module.sql")).execute(dataSource);
+        }
+        Integer legalScope = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEGAL_SCOPE'", Integer.class);
+        if (legalScope == null || legalScope == 0) {
+            // #170: 규모별 법령 적용 기준표
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V055__legal_scope.sql"))
+                    .execute(dataSource);
+        }
+        Integer tenantAuth = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'TENANT'"
+                + " AND column_name = 'AUTH_MAX_FAILED_ATTEMPTS'", Integer.class);
+        if (tenantAuth == null || tenantAuth == 0) {
+            // #172: 고객사 설정(로그인 실패 잠금)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V056__tenant_auth_setting.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

@@ -2,6 +2,7 @@ package com.glassehr.tenant;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.tenant.EnterSettingService.SettingException;
 import com.glassehr.tenant.TenantSettingService.SettingsView;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 권한: 그룹 관리자만({@link Permission#ENTER_COMPANY_MANAGE}, 고객사 안 법인 관리와 같은 권한). 고객사는 세션의 현재
  * 고객사만 쓴다(본문·쿼리로 받지 않음) — 다른 고객사 설정은 읽거나 바꿀 길이 없다.
  */
+@RequiresModule(TenantModules.SYSTEM)
 @RestController
 @RequestMapping("/api/tenant-settings")
 public class TenantSettingController {

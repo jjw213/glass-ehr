@@ -12,7 +12,9 @@ import com.glassehr.code.CodeDtos.UsagePage;
 import com.glassehr.code.CodeDtos.UsageSummary;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.util.Arrays;
 import java.util.List;
@@ -49,6 +51,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 모두 세션의 현재 법인 코드만 다룬다(#121). 다른 법인의 그룹·코드는 404.
  */
 @RestController
+@RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api")
 public class CommonCodeController {
 

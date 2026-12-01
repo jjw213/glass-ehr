@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 고객사 설정(#172, docs/saas-design.md 3장). 로그인 실패 잠금처럼 고객사 단위로 정하는 운영 설정이다.
  * <ul>
- *   <li>고객사 값: tenant 의 설정 열(V055). NULL 이면 서버 설정값(application.yml) — 서버 값은 새 고객사의 기본값으로만 쓴다.</li>
+ *   <li>고객사 값: tenant 의 설정 열(V056). NULL 이면 서버 설정값(application.yml) — 서버 값은 새 고객사의 기본값으로만 쓴다.</li>
  *   <li>tenantId 는 늘 세션의 현재 고객사(또는 로그인하려는 법인의 고객사)다. 요청 본문·쿼리로 받지 않는다.</li>
  * </ul>
  * 적용시작일 이력은 두지 않는다: 로그인 잠금은 지난 날짜로 다시 계산하는 값이 아니고, 저장하는 즉시 다음 로그인부터 쓴다.

@@ -8,10 +8,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
 import com.glassehr.tenant.EnterCompany;
+import com.glassehr.tenant.TenantModuleResolver;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.util.ClassUtils;
 import org.springframework.web.servlet.HandlerMapping;
 
 /**
@@ -22,6 +25,7 @@ import org.springframework.web.servlet.HandlerMapping;
  *   <li>세션의 로그인 아이디로 사용자를 찾는다(#76). 없거나 사용 중지면 401(남은 세션도 끊는다).
  *       역할은 DB에서 읽고 {@code X-Actor-Role} 헤더는 무시한다.</li>
  *   <li>상태를 바꾸는 요청(GET·HEAD·OPTIONS 외)에 {@code X-Requested-With: XMLHttpRequest} 헤더가 없으면 403(CSRF).</li>
+ *   <li>{@link RequiresModule} 모듈을 세션 고객사가 구독하지 않았으면 403 "구독하지 않은 기능이에요"(#154).</li>
  *   <li>{@link RequiresPermission}이 없으면 403(빠뜨린 API가 열리지 않게).</li>
  *   <li>권한 중 하나도 없으면 403.</li>
  *   <li>{@link PrivacyAudit} 메서드에서 막히면 거부 로그를 남긴다.</li>
@@ -56,17 +60,33 @@ public class AuthInterceptor implements HandlerInterceptor {
     private static final String CSRF_REJECT = "요청 출처를 확인할 수 없어요. 화면을 새로 고친 뒤 다시 시도해 주세요";
     private static final String STALE_ENTER_REJECT = "다른 화면에서 회사가 바뀌었어요. 새로 고친 뒤 다시 시도해 주세요";
 
+    /** 구독하지 않은 모듈의 API(#154). */
+    static final String MODULE_REJECT = "구독하지 않은 기능이에요";
+
     private final AuthUserResolver resolver;
     private final PrivacyAccessLogger privacyLog;
+    private final TenantModuleResolver modules;
     private final boolean acceptActorHeader;
 
     /**
+     * @param modules           고객사가 켠 모듈(#154). {@link RequiresModule} API 를 고객사 구독으로 막는다
      * @param acceptActorHeader {@code X-Actor-Id} 헤더로 사용자를 믿을지. {@code test} 프로필에서만 true(AuthWebConfig).
      */
-    public AuthInterceptor(AuthUserResolver resolver, PrivacyAccessLogger privacyLog, boolean acceptActorHeader) {
+    public AuthInterceptor(AuthUserResolver resolver, PrivacyAccessLogger privacyLog, TenantModuleResolver modules,
+            boolean acceptActorHeader) {
         this.resolver = resolver;
         this.privacyLog = privacyLog;
+        this.modules = modules;
         this.acceptActorHeader = acceptActorHeader;
+    }
+
+    /** API 가 속한 모듈. 메서드에 있으면 그것, 없으면 컨트롤러 클래스의 것. 둘 다 없으면 null(공개·인증 API). */
+    static String moduleOf(HandlerMethod hm) {
+        RequiresModule m = hm.getMethodAnnotation(RequiresModule.class);
+        if (m == null) {
+            m = AnnotatedElementUtils.findMergedAnnotation(ClassUtils.getUserClass(hm.getBeanType()), RequiresModule.class);
+        }
+        return m == null ? null : m.value();
     }
 
     /** 요청한 주체(법인, 아이디). 둘 중 하나라도 없으면 그 값은 null. */
@@ -174,6 +194,15 @@ public class AuthInterceptor implements HandlerInterceptor {
         String expectedEnter = req.getHeader(EXPECTED_ENTER_HEADER);
         if (changesState(req) && expectedEnter != null && !expectedEnter.equals(user.enterCd())) {
             return reject(res, HttpStatus.CONFLICT, STALE_ENTER_REJECT);
+        }
+        // 고객사가 구독하지 않은 모듈의 API 는 서버에서 막는다(#154, docs/saas-design.md 2.4 — 메뉴만 숨기지 않는다).
+        String module = moduleOf(hm);
+        if (module != null && !modules.enabledModules(user.tenantId()).contains(module)) {
+            if (audit != null) {
+                privacyLog.log(user, targetEmpId(req), audit.item(), audit.action(), PrivacyAccessLog.Result.DENIED,
+                        req.getRequestURI());
+            }
+            return reject(res, HttpStatus.FORBIDDEN, MODULE_REJECT);
         }
         RequiresPermission rp = hm.getMethodAnnotation(RequiresPermission.class);
         boolean allowed = rp != null && (rp.value().length == 0 || user.hasAny(rp.value()));
