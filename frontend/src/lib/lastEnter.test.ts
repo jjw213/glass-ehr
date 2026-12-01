@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { initialEnter, readLastEnter, saveLastEnter } from './lastEnter';
+import {
+  clearLastTenantCode, initialEnter, readLastEnter, readLastTenantCode, saveLastEnter, saveLastTenantCode,
+} from './lastEnter';
 
 /** #120 로그인 화면 회사 선택: 하나면 자동 선택, 마지막 선택 기억 */
 const A = { enterCd: 'C001', enterName: '가짜법인A' };
@@ -45,5 +47,22 @@ describe('마지막 선택 기억', () => {
     vi.stubGlobal('localStorage', undefined);
     expect(() => saveLastEnter('C002')).not.toThrow();
     expect(readLastEnter()).toBeNull();
+  });
+});
+
+describe('마지막 회사 코드 기억(#153)', () => {
+  it('저장한 회사 코드를 다시 읽고, 지우면 없어진다', () => {
+    expect(readLastTenantCode()).toBeNull();
+    saveLastTenantCode('t001');
+    expect(readLastTenantCode()).toBe('t001');
+    clearLastTenantCode();
+    expect(readLastTenantCode()).toBeNull();
+  });
+
+  it('저장소를 못 쓰면 기억하지 않고 오류도 내지 않는다', () => {
+    vi.stubGlobal('localStorage', undefined);
+    expect(() => saveLastTenantCode('t001')).not.toThrow();
+    expect(() => clearLastTenantCode()).not.toThrow();
+    expect(readLastTenantCode()).toBeNull();
   });
 });

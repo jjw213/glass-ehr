@@ -1,5 +1,5 @@
 import { loadAppData } from './bootstrap';
-import { ApiError, type Api } from './types';
+import { ApiError, type Api, type TenantInfo } from './types';
 
 /**
  * Talks to the server under /api. In dev, Vite proxies /api → Node server (4000),
@@ -66,6 +66,10 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: s
 export const httpApi: Api = {
   mode: 'http',
   enterCompanies: () => call('GET', '/enter-companies'),
+  // 204(식별 전) → null
+  currentTenant: async () => (await call<TenantInfo | undefined>('GET', '/auth/tenant')) ?? null,
+  enterTenantCode: (code) => call('POST', '/auth/tenant', { code }),
+  clearTenant: () => call('DELETE', '/auth/tenant'),
   // 로그인은 Spring(/api/auth/login, 세션 쿠키)이 정한다(#76). 홈 화면 데이터(/api/bootstrap 등)가 아직 Node 서버라
   // 옮기는 동안만 같은 아이디·비밀번호로 Node 에도 로그인한다. Node 경로를 모두 옮기면 두 번째 호출을 지운다.
   login: async (enterCd, loginId, password) => {

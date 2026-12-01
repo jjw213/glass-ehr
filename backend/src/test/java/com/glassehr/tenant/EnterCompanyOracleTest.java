@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -67,11 +68,20 @@ class EnterCompanyOracleTest {
                 + " VALUES ('ZZIT1', 'IT 법인 가(예시)', '0000000091', 'Y', 0, 'T001')");
         jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
                 + " VALUES ('ZZIT2', 'IT 법인 나(예시)', '0000000092', 'N', 0, 'T001')");
+        // 다른 고객사의 사용 중 법인은 목록에 나오지 않는다(#153).
+        jdbc.update("INSERT INTO tenant (tenant_id, tenant_name, slug, status) VALUES ('ZZTN1', 'IT 다른 고객사(예시)',"
+                + " 'zz-it-other', 'ACTIVE')");
+        jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
+                + " VALUES ('ZZIT5', 'IT 다른 고객사 법인(예시)', '0000000095', 'Y', 0, 'ZZTN1')");
+        MockHttpServletRequest req = new MockHttpServletRequest();
+        req.getSession(true).setAttribute(TenantIdentifier.SESSION_PRE_LOGIN_TENANT, "T001");
 
-        List<EnterCompanyView> list = controller.list();
+        @SuppressWarnings("unchecked")
+        List<EnterCompanyView> list = (List<EnterCompanyView>) controller.list(req).getBody();
 
         assertThat(list).extracting(EnterCompanyView::enterCd).startsWith("ZZIT1").contains("C001")
-                .doesNotContain("ZZIT2");
+                .doesNotContain("ZZIT2", "ZZIT5");
+        assertThat(controller.list(new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(400);
         assertThat(list).filteredOn(v -> v.enterCd().equals("C001")).singleElement()
                 .satisfies(v -> assertThat(v.enterName()).isEqualTo("기본 법인(예시)"));
     }

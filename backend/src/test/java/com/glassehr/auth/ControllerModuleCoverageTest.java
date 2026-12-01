@@ -75,6 +75,8 @@ class ControllerModuleCoverageTest {
         // 제외 목록이 실제로 모듈이 없는 메서드와 같아야 한다(목록에 남은 이름이 없게).
         assertThat(withoutModule).containsExactlyInAnyOrder("HealthController.health", "LoginController.login",
                 "LoginController.logout", "EnterCompanyController.list", "AuthController.me",
-                "LoginController.switchEnter", "LoginController.switchTargets");
+                "LoginController.switchEnter", "LoginController.switchTargets",
+                // 로그인 전 회사 코드 입력·확인·지우기(#153) — 공개 API
+                "TenantCodeController.current", "TenantCodeController.enterCode", "TenantCodeController.clear");
     }
 }
