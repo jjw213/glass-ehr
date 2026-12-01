@@ -26,6 +26,9 @@ public final class EnterSettingTestSupport {
         m.put(EnterSettingKey.WEEKLY_HOURS_WARN_REMAIN_MINUTES, 240);
         m.put(EnterSettingKey.APPOINTMENT_CANCEL_REASON_REQUIRED, 1);
         m.put(EnterSettingKey.AGREEMENT_MAX_FILE_MB, 10);
+        m.put(EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, 0);
+        m.put(EnterSettingKey.OVERTIME_COMP_EMP_CHOICE, 0);
+        m.put(EnterSettingKey.COMP_LEAVE_VALID_DAYS, 365);
         m.putAll(values);
         // 기본 mock 저장소는 findEffective 에 Optional.empty() 를 돌려준다 = 법인 값 없음 → 기본값.
         return new EnterSettingService(repo, m, Clock.systemUTC());

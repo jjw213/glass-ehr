@@ -54,6 +54,9 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'WEEKLY_HOURS_WARN_REMAIN_MINUTES', label: '주 52시간 근접 경고 기준', group: '운영 설정', unit: '분', min: 0, max: 10_080, defaultValue: 240 },
   { key: 'APPOINTMENT_CANCEL_REASON_REQUIRED', label: '취소 발령 사유 필수(1=필수, 0=선택)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 1 },
   { key: 'AGREEMENT_MAX_FILE_MB', label: '서면합의서 첨부파일 최대 크기', group: '운영 설정', unit: 'MB', min: 1, max: 10, defaultValue: 10 },
+  { key: 'OVERTIME_COMP_DEFAULT_METHOD', label: '연장근로 기본 보상 방식(0=가산수당, 1=보상휴가)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
+  { key: 'OVERTIME_COMP_EMP_CHOICE', label: '사원 신청 시 보상 방식 선택(1=허용, 0=불가)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
+  { key: 'COMP_LEAVE_VALID_DAYS', label: '보상휴가 사용기한', group: '운영 설정', unit: '일', min: 1, max: 3650, defaultValue: 365 },
 ];
 
 /** 데모 모드·테스트용 메모리 구현. today 기준으로 오늘 값을 고른다. */

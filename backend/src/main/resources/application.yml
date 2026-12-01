@@ -82,6 +82,13 @@ glassehr:
   # 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 감사 기록용 회사 설정이다. 법인별 값은 회사 설정 화면에서 바꾼다.
   appointment:
     cancel-reason-required: ${APPOINTMENT_CANCEL_REASON_REQUIRED:1}
+  # 연장·야간·휴일근로 보상 방식(#161). 회사 운영 설정이며 법인별 값은 회사 설정 화면에서 바꾼다.
+  # comp-default-method: 0 = 가산수당(근로기준법 제56조), 1 = 보상휴가(제57조, 근로자대표 서면합의가 있어야 켤 수 있음).
+  # comp-emp-choice: 1 이면 사원이 신청할 때 보상 방식을 고를 수 있다. comp-leave-valid-days: 보상휴가 사용기한(근로일부터 일수).
+  overtime:
+    comp-default-method: ${OVERTIME_COMP_DEFAULT_METHOD:0}
+    comp-emp-choice: ${OVERTIME_COMP_EMP_CHOICE:0}
+    comp-leave-valid-days: ${COMP_LEAVE_VALID_DAYS:365}
   # 로그인(#76). 비밀번호가 이 횟수만큼 연속으로 틀리면 lock-duration 동안 잠근다. 법정 수치가 아니라 운영 설정이다
   # (개인정보의 안전성 확보조치 기준은 '일정 횟수 이상 인증 실패 시 접근 제한'만 요구한다, docs/auth-design.md 8장).
   # demo-password 는 개발·시연용 데모 계정(DemoAccountSeeder) 비밀번호다. 운영에서는 비워 둔다.

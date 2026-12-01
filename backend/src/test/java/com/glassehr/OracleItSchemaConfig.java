@@ -361,6 +361,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V057__enter_regular_headcount.sql"))
                     .execute(dataSource);
         }
+        Integer compLeave = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'COMP_LEAVE_GRANT'", Integer.class);
+        if (compLeave == null || compLeave == 0) {
+            // #161: 연장근로 보상 방식(가산수당·보상휴가·휴일대체)과 보상휴가 발생 내역
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V058__overtime_compensation.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

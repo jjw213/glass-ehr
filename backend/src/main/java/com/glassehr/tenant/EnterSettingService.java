@@ -56,7 +56,7 @@ public class EnterSettingService {
     public static class SettingException extends RuntimeException {
         private final HttpStatus status;
 
-        SettingException(HttpStatus status, String message) {
+        public SettingException(HttpStatus status, String message) {
             super(message);
             this.status = status;
         }
@@ -69,6 +69,13 @@ public class EnterSettingService {
     private final EnterSettingRepository repo;
     private final Map<EnterSettingKey, Integer> defaults;
     private final Clock clock;
+    /** 저장 전 법령 요건 검사(#161). 다른 모듈이 빈으로 등록한다. */
+    private List<EnterSettingValidator> validators = List.of();
+
+    @Autowired(required = false)
+    public void setValidators(List<EnterSettingValidator> validators) {
+        this.validators = List.copyOf(validators);
+    }
 
     @Autowired
     public EnterSettingService(EnterSettingRepository repo, Environment env) {
@@ -177,6 +184,9 @@ public class EnterSettingService {
                     key.label + "은(는) " + key.min + "~" + maxOf(key) + key.unit + " 사이 정수로 넣어 주세요");
         }
         int value = req.value().intValueExact();
+        for (EnterSettingValidator v : validators) {
+            v.validate(enterCd, key, req.effectiveFrom(), value);
+        }
         LocalDateTime now = LocalDateTime.now(clock);
         Optional<Integer> old = repo.lockValue(enterCd, key.name(), req.effectiveFrom());
         if (old.isEmpty()) {
