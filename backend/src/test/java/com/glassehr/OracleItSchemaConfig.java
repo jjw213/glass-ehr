@@ -340,6 +340,13 @@ public class OracleItSchemaConfig {
             // #154: 고객사별 모듈 구독
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V054__tenant_module.sql")).execute(dataSource);
         }
+        Integer legalScope = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEGAL_SCOPE'", Integer.class);
+        if (legalScope == null || legalScope == 0) {
+            // #170: 규모별 법령 적용 기준표
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V055__legal_scope.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

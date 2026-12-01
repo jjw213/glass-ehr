@@ -27,9 +27,10 @@ class TenantSchemaScriptTest {
 
     /**
      * 전체 공통(enter_cd 없음). tenant-design.md 3.1·3.3. tenant·tenant_module 은 법인보다 위인 고객사 단위다
-     * (saas-design.md 2장, #151·#154).
+     * (saas-design.md 2장, #151·#154). legal_scope(#170)는 legal_rate 와 같은 전체 공통 법령 기준.
      */
-    static final Set<String> COMMON = Set.of("legal_rate_item", "legal_rate", "app_role", "app_permission",
+    static final Set<String> COMMON = Set.of("legal_rate_item", "legal_rate", "legal_scope_item", "legal_scope",
+            "app_role", "app_permission",
             "app_role_permission", "spring_session", "spring_session_attributes", "enter_company", "tenant",
             "tenant_module");
 
