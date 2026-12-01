@@ -43,7 +43,9 @@ public class AuthWebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(new AuthInterceptor(resolver, privacyLog, modules, acceptActorHeader)).addPathPatterns("/api/**");
+        // 운영자 API(/api/ops/**)는 운영자 검사(OpsWebConfig)만 건다(#176). 고객사 세션으로 열리지 않는다.
+        registry.addInterceptor(new AuthInterceptor(resolver, privacyLog, modules, acceptActorHeader)).addPathPatterns("/api/**")
+                .excludePathPatterns(com.glassehr.ops.OpsWebConfig.OPS_PATH);
     }
 
     @Override

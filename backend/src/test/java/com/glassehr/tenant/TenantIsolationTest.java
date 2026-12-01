@@ -210,6 +210,14 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 고객사_세션으로는_운영자_콘솔의_고객사_목록을_볼_수_없다() throws Exception {
+        // #176: 운영자 API 는 고객사 밖이다. 그룹 관리자 세션으로도 다른 고객사 목록이 나오지 않는다(401).
+        String res = body(mvc.perform(get("/api/ops/tenants").cookie(session("T001", A, adminId)))
+                .andExpect(status().isUnauthorized()));
+        assertThat(res).doesNotContain(T002).doesNotContain(T002_NAME);
+    }
+
+    @Test
     void 다른_고객사_법인으로_전환_조회_수정하면_404() throws Exception {
         Cookie s = session("T001", A, adminId);
 

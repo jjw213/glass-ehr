@@ -38,6 +38,7 @@ class CodeReferencesSchemaScriptTest {
             "app_role_permission.perm_code", "app_user_role.role_code",
             // 고정 값 CHECK 로 거는 열거형(공통코드 아님)
             "rrn_access_log.purpose_code", "privacy_access_log.item_code", "privacy_access_log.action_code",
+            "ops_audit_log.action_code",
             "employment_contract.wage_unit_code",
             // 경력증명서 발급 당시 근로계약 임금 단위 복사본(근로기준법 제39조, employment_contract 와 같은 열거형)
             "employment_certificate.wage_unit_code", "retirement_case.notice_exempt_code",

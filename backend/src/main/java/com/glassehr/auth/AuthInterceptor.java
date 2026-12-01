@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
+import com.glassehr.ops.OpsApi;
 import com.glassehr.tenant.EnterCompany;
 import com.glassehr.tenant.TenantModuleResolver;
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -146,6 +147,10 @@ public class AuthInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest req, HttpServletResponse res, Object handler) throws IOException {
         if (!(handler instanceof HandlerMethod hm)) {
             return true; // 정적 자원·404 처리 등. 컨트롤러 메서드가 아니면 데이터를 돌려주지 않는다.
+        }
+        // 운영자 API 는 고객사 검사로 열지 않는다(#176). 경로를 /api/ops 밖에 잘못 붙여도 고객사 세션으로 못 부른다.
+        if (AnnotatedElementUtils.hasAnnotation(ClassUtils.getUserClass(hm.getBeanType()), OpsApi.class)) {
+            return reject(res, HttpStatus.UNAUTHORIZED, "로그인이 필요해요");
         }
         if (hm.hasMethodAnnotation(PublicApi.class)) {
             if (changesState(req) && !csrfHeaderOk(req)) {

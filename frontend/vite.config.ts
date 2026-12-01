@@ -14,6 +14,8 @@ export default defineConfig({
       '/api/employees': 'http://localhost:8080',
       // 권한(#19): 내 권한 조회와 관리자용 개인정보 조회 로그.
       '/api/auth': 'http://localhost:8080',
+      // 운영자 콘솔(#176): 운영자 로그인·고객사 목록·감사 기록.
+      '/api/ops': 'http://localhost:8080',
       // 로그인 화면 회사 선택·상단 법인 이름(#118·#120).
       '/api/enter-companies': 'http://localhost:8080',
       // 법인별 회사 설정(#131): 상시근로자 수·알림 일수 등.

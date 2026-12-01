@@ -368,6 +368,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V058__overtime_compensation.sql"))
                     .execute(dataSource);
         }
+        Integer opsAccount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'OPS_ACCOUNT'", Integer.class);
+        if (opsAccount == null || opsAccount == 0) {
+            // #176: 운영자 계정과 운영자 작업 감사 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V059__ops_account.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
