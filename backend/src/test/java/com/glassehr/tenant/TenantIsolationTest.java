@@ -133,6 +133,8 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM biz_site WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", other);
+        jdbc.update("UPDATE tenant SET auth_max_failed_attempts = NULL, auth_lock_minutes = NULL,"
+                + " settings_updated_by = NULL WHERE tenant_id = ?", T002);
         if (insertedT002) {
             jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ?", T002);
             jdbc.update("DELETE FROM tenant WHERE tenant_id = ?", T002);
@@ -253,5 +255,22 @@ class TenantIsolationTest {
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.error").value("구독하지 않은 기능이에요"));
         // T002 가 근태를 꺼도 T001 근태 API 는 그대로 쓴다.
         mvc.perform(get("/api/attendance/holidays").param("year", "2026").cookie(t1)).andExpect(status().isOk());
+    }
+
+    @Test
+    void 고객사_설정은_고객사마다_따로이고_세션_고객사만_바꾼다() throws Exception {
+        Cookie t1 = session("T001", A, adminId);
+        Cookie t2 = session(T002, other, otherId);
+        String before = body(mvc.perform(get("/api/tenant-settings").cookie(t1)).andExpect(status().isOk()));
+
+        mvc.perform(csrf(put("/api/tenant-settings/AUTH_MAX_FAILED_ATTEMPTS")).cookie(t2)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"value\":7}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/tenant-settings").cookie(t2)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.settings[?(@.key == 'AUTH_MAX_FAILED_ATTEMPTS')].value")
+                        .value(Matchers.hasItem(7)));
+        // T002 가 바꿔도 T001 설정은 그대로다.
+        assertThat(body(mvc.perform(get("/api/tenant-settings").cookie(t1)).andExpect(status().isOk())))
+                .isEqualTo(before);
     }
 }

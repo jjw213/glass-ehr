@@ -38,8 +38,8 @@ public class EnterSettingService {
      * 화면용 한 키. value·effectiveFrom 은 오늘 적용되는 값(effectiveFrom null = 기본값 사용).
      * entries 는 그 법인에 등록된 적용시작일별 값 전체(앞으로 적용될 값 포함).
      */
-    public record SettingView(String key, String label, String unit, int min, int max, int defaultValue, int value,
-            LocalDate effectiveFrom, List<SettingEntry> entries) {
+    public record SettingView(String key, String label, String group, String unit, int min, int max, int defaultValue,
+            int value, LocalDate effectiveFrom, List<SettingEntry> entries) {
     }
 
     public record SettingChange(long histId, String key, String label, LocalDate effectiveFrom, Integer oldValue,
@@ -89,9 +89,15 @@ public class EnterSettingService {
     private static Map<EnterSettingKey, Integer> defaultsFrom(Environment env) {
         Map<EnterSettingKey, Integer> m = new EnumMap<>(EnterSettingKey.class);
         for (EnterSettingKey k : EnterSettingKey.values()) {
-            m.put(k, env.getRequiredProperty(k.property, Integer.class));
+            long raw = env.getRequiredProperty(k.property, Long.class) / k.propertyScale;
+            m.put(k, raw > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) raw);
         }
         return m;
+    }
+
+    /** 법인 값의 최대값. 서버 상한이 있는 키(capByDefault)는 서버 값(기본값)과 키 최대값 중 작은 것. */
+    int maxOf(EnterSettingKey key) {
+        return key.capByDefault ? Math.min(key.max, defaultValue(key)) : key.max;
     }
 
     public LocalDate today() {
@@ -133,7 +139,7 @@ public class EnterSettingService {
             Optional<SettingEntry> current = entries.stream().filter(e -> !e.effectiveFrom().isAfter(today))
                     .reduce((a, b) -> b);
             int def = defaultValue(k);
-            out.add(new SettingView(k.name(), k.label, k.unit, k.min, k.max, def,
+            out.add(new SettingView(k.name(), k.label, k.group, k.unit, k.min, maxOf(k), def,
                     current.map(SettingEntry::value).orElse(def), current.map(SettingEntry::effectiveFrom).orElse(null),
                     entries));
         }
@@ -153,9 +159,9 @@ public class EnterSettingService {
         }
         if (req.value() == null || req.value().stripTrailingZeros().scale() > 0
                 || req.value().compareTo(BigDecimal.valueOf(key.min)) < 0
-                || req.value().compareTo(BigDecimal.valueOf(key.max)) > 0) {
+                || req.value().compareTo(BigDecimal.valueOf(maxOf(key))) > 0) {
             throw new SettingException(HttpStatus.BAD_REQUEST,
-                    key.label + "은(는) " + key.min + "~" + key.max + key.unit + " 사이 정수로 넣어 주세요");
+                    key.label + "은(는) " + key.min + "~" + maxOf(key) + key.unit + " 사이 정수로 넣어 주세요");
         }
         int value = req.value().intValueExact();
         LocalDateTime now = LocalDateTime.now(clock);

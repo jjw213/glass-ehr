@@ -7,13 +7,15 @@ import java.util.Optional;
  * 법인별 회사 설정 키(#131, docs/tenant-design.md 7장). 모두 법정 수치가 아니라 회사 운영 설정이다.
  * 법인에 값이 없으면 {@link #property} 의 application.yml 값을 기본값으로 쓴다(새 법인의 기본값).
  * 범위(min·max)는 입력 검증용 운영 한계이고 법령 기준이 아니다.
+ * 화면은 {@link #group} 으로 묶는다: '규모'(상시근로자 수)와 '운영 설정'(알림 일수·경고 기준 등, #172).
  */
 public enum EnterSettingKey {
     /**
      * 그 법인(사업)의 상시근로자 수(명). 규모별로 시행일이 다른 조문(근로기준법 제55조 제2항·부칙 등)은
      * legal_rate 의 적용 규모 하한과 이 값을 비교한다({@link com.glassehr.attendance.PublicHolidayPaidRule}).
      */
-    WORKPLACE_REGULAR_HEADCOUNT("glassehr.workplace.regular-headcount", "상시근로자 수", "명", 1, 1_000_000),
+    WORKPLACE_REGULAR_HEADCOUNT("glassehr.workplace.regular-headcount", "상시근로자 수", "명", 1, 1_000_000, "규모", 1,
+            false),
     /** 근로계약 만료 알림 일수(#17). */
     CONTRACT_EXPIRY_ALERT_DAYS("glassehr.contract.expiry-alert-days", "근로계약 만료 알림", "일", 0, 3650),
     /** 기간제 사용기간 상한 알림 일수(#17). 상한 자체(기간제법 제4조)는 legal_rate. */
@@ -29,20 +31,39 @@ public enum EnterSettingKey {
      * 원 발령의 사유 규칙(근로기준법 제23조 제1항·제27조)과는 따로 본다.
      */
     APPOINTMENT_CANCEL_REASON_REQUIRED("glassehr.appointment.cancel-reason-required",
-            "취소 발령 사유 필수(1=필수, 0=선택)", "", 0, 1);
+            "취소 발령 사유 필수(1=필수, 0=선택)", "", 0, 1),
+    /**
+     * 근로자대표 서면합의서 첨부파일 최대 크기(MB, #172). 서버 상한 glassehr.agreement.max-file-bytes 는 그대로 두고
+     * 법인 값은 그 이하만 받는다. 기본값 = 서버 상한(바이트 ÷ 1MB, 내림) = 이 법인 값의 최대값({@link #capByDefault}).
+     */
+    AGREEMENT_MAX_FILE_MB("glassehr.agreement.max-file-bytes", "서면합의서 첨부파일 최대 크기", "MB", 1, 1024, "운영 설정",
+            1024L * 1024L, true);
 
     final String property;
     final String label;
     final String unit;
     final int min;
     final int max;
+    final String group;
+    /** 서버 설정값을 이 값으로 나눠(내림) 기본값으로 쓴다(바이트 → MB). */
+    final long propertyScale;
+    /** true 면 서버 설정값(기본값)이 법인 값의 상한이다. */
+    final boolean capByDefault;
 
     EnterSettingKey(String property, String label, String unit, int min, int max) {
+        this(property, label, unit, min, max, "운영 설정", 1, false);
+    }
+
+    EnterSettingKey(String property, String label, String unit, int min, int max, String group, long propertyScale,
+            boolean capByDefault) {
         this.property = property;
         this.label = label;
         this.unit = unit;
         this.min = min;
         this.max = max;
+        this.group = group;
+        this.propertyScale = propertyScale;
+        this.capByDefault = capByDefault;
     }
 
     boolean inRange(long value) {

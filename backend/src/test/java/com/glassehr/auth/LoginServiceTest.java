@@ -13,12 +13,15 @@ import com.glassehr.auth.LoginAccessLog.Event;
 import com.glassehr.auth.LoginAccessLog.FailReason;
 import com.glassehr.auth.LoginService.Outcome;
 import com.glassehr.tenant.EnterCompanyGate;
+import com.glassehr.tenant.TenantSettingKey;
+import com.glassehr.tenant.TenantSettingRepository;
+import com.glassehr.tenant.TenantSettingService;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,6 +42,7 @@ class LoginServiceTest {
     private AppUserRepository users;
     private LoginAccessLogRepository logs;
     private EnterCompanyGate gate;
+    private TenantSettingRepository tenantSettings;
     private final List<LoginAccessLog> saved = new ArrayList<>();
     private AppUser user;
     private AppUser userB;
@@ -48,6 +52,9 @@ class LoginServiceTest {
         users = mock(AppUserRepository.class);
         logs = mock(LoginAccessLogRepository.class);
         gate = mock(EnterCompanyGate.class);
+        // 고객사 설정 값이 없으면 서버 기본값(여기서는 실패 3회·잠금 10분)을 쓴다(#172).
+        tenantSettings = mock(TenantSettingRepository.class);
+        when(tenantSettings.find(anyString(), any())).thenReturn(Optional.empty());
         when(gate.allows(A)).thenReturn(true);
         when(gate.allows(B)).thenReturn(true);
         // 두 법인 모두 이용 중인 고객사 T001 소속(#151).
@@ -69,8 +76,10 @@ class LoginServiceTest {
     }
 
     private LoginService at(LocalDateTime now) {
-        return new LoginService(users, logs, gate, 3, Duration.ofMinutes(10),
-                Clock.fixed(now.atZone(SEOUL).toInstant(), SEOUL));
+        Clock clock = Clock.fixed(now.atZone(SEOUL).toInstant(), SEOUL);
+        TenantSettingService settings = new TenantSettingService(tenantSettings,
+                Map.of(TenantSettingKey.AUTH_MAX_FAILED_ATTEMPTS, 3, TenantSettingKey.AUTH_LOCK_MINUTES, 10), clock);
+        return new LoginService(users, logs, gate, settings, clock);
     }
 
     private LoginAccessLog last() {
@@ -231,9 +240,29 @@ class LoginServiceTest {
 
     @Test
     void 잘못된_설정값은_거부한다() {
-        assertThatThrownBy(() -> new LoginService(users, logs, gate, 0, Duration.ofMinutes(1), Clock.systemUTC()))
-                .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new LoginService(users, logs, gate, 3, Duration.ZERO, Clock.systemUTC()))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new TenantSettingService(tenantSettings,
+                Map.of(TenantSettingKey.AUTH_MAX_FAILED_ATTEMPTS, 0, TenantSettingKey.AUTH_LOCK_MINUTES, 10),
+                Clock.systemUTC())).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new TenantSettingService(tenantSettings,
+                Map.of(TenantSettingKey.AUTH_MAX_FAILED_ATTEMPTS, 3, TenantSettingKey.AUTH_LOCK_MINUTES, 0),
+                Clock.systemUTC())).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 고객사_설정의_실패_허용_횟수와_잠금_시간을_쓴다() {
+        // 법인 B 는 다른 고객사 T002 소속이고 T002 는 5회·60분으로 정했다(#172). 법인 A(T001)는 기본값 3회·10분.
+        when(gate.tenantOf(B)).thenReturn("T002");
+        when(gate.tenantUsable("T002")).thenReturn(true);
+        when(tenantSettings.find("T002", TenantSettingKey.AUTH_MAX_FAILED_ATTEMPTS)).thenReturn(Optional.of(5));
+        when(tenantSettings.find("T002", TenantSettingKey.AUTH_LOCK_MINUTES)).thenReturn(Optional.of(60));
+        for (int i = 0; i < 3; i++) {
+            at(T0).login(T, A, "u1", "wrong", null);
+            at(T0).login("T002", B, "u1", "wrong", null);
+        }
+        assertThat(user.getLockedUntil()).isEqualTo(T0.plusMinutes(10));
+        assertThat(userB.getLockedUntil()).isNull();
+        at(T0).login("T002", B, "u1", "wrong", null);
+        assertThat(at(T0).login("T002", B, "u1", "wrong", null).outcome()).isEqualTo(Outcome.LOCKED);
+        assertThat(userB.getLockedUntil()).isEqualTo(T0.plusMinutes(60));
     }
 }

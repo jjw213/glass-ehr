@@ -13,12 +13,14 @@ import com.glassehr.legalrate.LegalRateRow;
 import com.glassehr.legalrate.LegalRateService;
 import com.glassehr.org.OrgDeptService;
 import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingRepository;
 import com.glassehr.tenant.EnterSettingTestSupport;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -47,6 +49,22 @@ class WeeklyHoursServiceTest {
         assertThat(limits.standardMinutes()).isEqualTo(600);
         assertThat(limits.overtimeMinutes()).isEqualTo(150);
         assertThat(limits.warnRemainMinutes()).isEqualTo(90);
+    }
+
+    /** #172: 경고 기준은 법인 설정이다. 법인 A 는 자기 값, 값이 없는 법인 B 는 서버 기본값(240분)을 쓴다. */
+    @Test
+    void 법인_A와_B는_서로_다른_주_52시간_근접_경고_기준을_쓴다() {
+        EnterSettingRepository repo = mock(EnterSettingRepository.class);
+        when(repo.findEffective("C001", "WEEKLY_HOURS_WARN_REMAIN_MINUTES", MON)).thenReturn(Optional.of(60));
+        when(repo.findEffective("C002", "WEEKLY_HOURS_WARN_REMAIN_MINUTES", MON)).thenReturn(Optional.empty());
+        WeeklyHoursService byEnter = new WeeklyHoursService(mock(WorkHoursService.class), rates,
+                mock(EmployeeRepository.class), mock(OrgDeptService.class),
+                EnterSettingTestSupport.withRepo(repo, Map.of()),
+                Clock.fixed(Instant.parse("2099-03-04T01:00:00Z"), WorkHoursService.SEOUL));
+        when(rates.getEffective(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS, MON)).thenReturn(row(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS, "10"));
+        when(rates.getEffective(LegalRateItem.WEEKLY_OVERTIME_LIMIT_HOURS, MON)).thenReturn(row(LegalRateItem.WEEKLY_OVERTIME_LIMIT_HOURS, "2.5"));
+        assertThat(byEnter.limits("C001", MON).warnRemainMinutes()).isEqualTo(60);
+        assertThat(byEnter.limits("C002", MON).warnRemainMinutes()).isEqualTo(240);
     }
 
     @Test

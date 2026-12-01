@@ -6,9 +6,12 @@ import { call } from './http';
 import { ApiError } from './types';
 
 export interface SettingEntry { effectiveFrom: string; value: number; updatedBy: string; updatedAt: string }
-/** value·effectiveFrom = 오늘 적용되는 값(effectiveFrom null = 기본값 사용). entries = 적용시작일별 값(앞으로 적용될 값 포함). */
+/**
+ * value·effectiveFrom = 오늘 적용되는 값(effectiveFrom null = 기본값 사용). entries = 적용시작일별 값(앞으로 적용될 값 포함).
+ * group = 화면 묶음('규모', '운영 설정' #172). max 는 서버 상한이 있는 키면 그 상한까지(예: 첨부파일 크기).
+ */
 export interface EnterSetting {
-  key: string; label: string; unit: string; min: number; max: number; defaultValue: number;
+  key: string; label: string; group: string; unit: string; min: number; max: number; defaultValue: number;
   value: number; effectiveFrom: string | null; entries: SettingEntry[];
 }
 /** oldValue null = 그 적용시작일에 새로 등록. */
@@ -43,12 +46,13 @@ export function validateSetting(s: Pick<EnterSetting, 'label' | 'unit' | 'min' |
 }
 
 const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
-  { key: 'WORKPLACE_REGULAR_HEADCOUNT', label: '상시근로자 수', unit: '명', min: 1, max: 1_000_000, defaultValue: 30 },
-  { key: 'CONTRACT_EXPIRY_ALERT_DAYS', label: '근로계약 만료 알림', unit: '일', min: 0, max: 3650, defaultValue: 30 },
-  { key: 'CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS', label: '기간제 사용기간 상한 알림', unit: '일', min: 0, max: 3650, defaultValue: 30 },
-  { key: 'AGREEMENT_EXPIRY_ALERT_DAYS', label: '서면합의서 만료 예정 알림', unit: '일', min: 0, max: 3650, defaultValue: 30 },
-  { key: 'WEEKLY_HOURS_WARN_REMAIN_MINUTES', label: '주 52시간 근접 경고 기준', unit: '분', min: 0, max: 10_080, defaultValue: 240 },
-  { key: 'APPOINTMENT_CANCEL_REASON_REQUIRED', label: '취소 발령 사유 필수(1=필수, 0=선택)', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'WORKPLACE_REGULAR_HEADCOUNT', label: '상시근로자 수', group: '규모', unit: '명', min: 1, max: 1_000_000, defaultValue: 30 },
+  { key: 'CONTRACT_EXPIRY_ALERT_DAYS', label: '근로계약 만료 알림', group: '운영 설정', unit: '일', min: 0, max: 3650, defaultValue: 30 },
+  { key: 'CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS', label: '기간제 사용기간 상한 알림', group: '운영 설정', unit: '일', min: 0, max: 3650, defaultValue: 30 },
+  { key: 'AGREEMENT_EXPIRY_ALERT_DAYS', label: '서면합의서 만료 예정 알림', group: '운영 설정', unit: '일', min: 0, max: 3650, defaultValue: 30 },
+  { key: 'WEEKLY_HOURS_WARN_REMAIN_MINUTES', label: '주 52시간 근접 경고 기준', group: '운영 설정', unit: '분', min: 0, max: 10_080, defaultValue: 240 },
+  { key: 'APPOINTMENT_CANCEL_REASON_REQUIRED', label: '취소 발령 사유 필수(1=필수, 0=선택)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'AGREEMENT_MAX_FILE_MB', label: '서면합의서 첨부파일 최대 크기', group: '운영 설정', unit: 'MB', min: 1, max: 10, defaultValue: 10 },
 ];
 
 /** 데모 모드·테스트용 메모리 구현. today 기준으로 오늘 값을 고른다. */

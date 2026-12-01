@@ -181,4 +181,25 @@ class TenantLoginOracleTest {
                 + "VALUES ('ZZNOT', '없는 고객사', '0000000082', 'ZZNONE')"))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
+
+    @Autowired
+    private TenantSettingService tenantSettings;
+
+    @Test
+    void 고객사_설정은_그_고객사에만_적용되고_다른_고객사는_기본값이다() {
+        // #172: 이 고객사만 실패 허용 3회·잠금 45분. 시드 고객사(법인 C001 소속)는 값이 없으면 서버 기본값.
+        String other = jdbc.queryForObject("SELECT tenant_id FROM enter_company WHERE enter_cd = 'C001'", String.class);
+        int otherBefore = tenantSettings.value(other, TenantSettingKey.AUTH_MAX_FAILED_ATTEMPTS);
+        tenantSettings.update(tenant, "AUTH_MAX_FAILED_ATTEMPTS", new TenantSettingService.UpdateRequest(
+                java.math.BigDecimal.valueOf(3)), "it-admin");
+        tenantSettings.update(tenant, "AUTH_LOCK_MINUTES", new TenantSettingService.UpdateRequest(
+                java.math.BigDecimal.valueOf(45)), "it-admin");
+        assertThat(tenantSettings.value(tenant, TenantSettingKey.AUTH_MAX_FAILED_ATTEMPTS)).isEqualTo(3);
+        assertThat(tenantSettings.lockDuration(tenant)).isEqualTo(java.time.Duration.ofMinutes(45));
+        assertThat(tenantSettings.value(other, TenantSettingKey.AUTH_MAX_FAILED_ATTEMPTS)).isEqualTo(otherBefore);
+        assertThat(tenantSettings.list(tenant).updatedBy()).isEqualTo("it-admin");
+        // DB 도 0 이하는 막는다.
+        assertThatThrownBy(() -> jdbc.update("UPDATE tenant SET auth_max_failed_attempts = 0 WHERE tenant_id = ?", tenant))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
 }

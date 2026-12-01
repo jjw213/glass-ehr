@@ -125,6 +125,36 @@ class EnterSettingServiceTest {
         verify(repo, never()).insert(anyString(), anyString(), any(), anyInt(), anyString(), any());
     }
 
+    /** #172: 첨부 크기는 서버 상한(기본값 30MB) 이하만 받고, 화면 최대값도 서버 상한이다. 묶음은 '운영 설정'. */
+    @Test
+    void 첨부_크기_법인_값은_서버_상한_이하만() {
+        assertThatThrownBy(() -> service.update(A, "AGREEMENT_MAX_FILE_MB", new UpdateRequest(D, BigDecimal.valueOf(31)),
+                "hr1")).isInstanceOfSatisfying(SettingException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.getMessage()).contains("1~30MB");
+                });
+        service.update(A, "AGREEMENT_MAX_FILE_MB", new UpdateRequest(D, BigDecimal.valueOf(30)), "hr1");
+        verify(repo).insert(eq(A), eq("AGREEMENT_MAX_FILE_MB"), eq(D), eq(30), eq("hr1"), any());
+        SettingView v = service.list(A).stream().filter(s -> s.key().equals("AGREEMENT_MAX_FILE_MB")).findFirst()
+                .orElseThrow();
+        assertThat(v.max()).isEqualTo(30);
+        assertThat(v.group()).isEqualTo("운영 설정");
+        assertThat(service.list(A).get(0).group()).isEqualTo("규모");
+    }
+
+    /** #172: 범위를 벗어난 경고 기준·알림 일수는 거부한다. */
+    @Test
+    void 운영_설정_범위_밖은_거부() {
+        for (String key : List.of("WEEKLY_HOURS_WARN_REMAIN_MINUTES", "CONTRACT_EXPIRY_ALERT_DAYS",
+                "AGREEMENT_EXPIRY_ALERT_DAYS", "CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS")) {
+            assertThatThrownBy(() -> service.update(A, key, new UpdateRequest(D, BigDecimal.valueOf(-1)), "hr1"))
+                    .isInstanceOf(SettingException.class);
+            assertThatThrownBy(() -> service.update(A, key, new UpdateRequest(D, BigDecimal.valueOf(10_081)), "hr1"))
+                    .isInstanceOf(SettingException.class);
+        }
+        verify(repo, never()).insert(anyString(), anyString(), any(), anyInt(), anyString(), any());
+    }
+
     /**
      * 근로기준법 제55조 제2항·부칙(규모별 시행일): legal_rate 적용 규모 하한과 그 법인의 그 날짜 상시근로자 수를 비교한다.
      * 하한 값은 임의의 가짜 값(법정 수치가 아님).

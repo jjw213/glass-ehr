@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockEnterSettingApi, httpEnterSettingApi, validateSetting } from '../api/enterSettings';
+import { createMockTenantSettingApi, httpTenantSettingApi } from '../api/tenantSettings';
 import { canManageEnterSettings, navGroupsFor } from '../nav';
 import { EnterSettingManager } from './EnterSettingsPage';
 
@@ -108,5 +109,50 @@ describe('EnterSettingManager', () => {
     await submitModal();
     expect(host.querySelector('[role="alert"]')!.textContent).toContain('사이 정수');
     expect(await api.history()).toEqual([]);
+  });
+
+  it('운영 설정 묶음이 따로 보이고, 고객사 설정은 tenantApi 가 있을 때(그룹 관리자)만 보인다', async () => {
+    await mount();
+    const ops = host.querySelector('[aria-label="운영 설정"]')!.textContent!;
+    expect(ops).toContain('주 52시간 근접 경고 기준');
+    expect(ops).toContain('서면합의서 첨부파일 최대 크기');
+    expect(host.querySelector('[aria-label="규모"]')!.textContent).not.toContain('근로계약 만료 알림');
+    expect(host.querySelector('[aria-label="고객사 설정"]')).toBeNull();
+  });
+
+  it('고객사 설정: 범위 밖 값은 거부하고 범위 안 값은 저장한다', async () => {
+    const tenantApi = createMockTenantSettingApi();
+    const toast = vi.fn();
+    await act(async () => {
+      root.render(<EnterSettingManager api={createMockEnterSettingApi(() => '2099-06-01')} toast={toast} tenantApi={tenantApi} />);
+    });
+    await flush();
+    await flush();
+    const table = () => host.querySelector('[aria-label="고객사 설정"]')!.textContent!;
+    expect(table()).toContain('5회');
+    expect(table()).toContain('기본값');
+    await act(async () => { button('로그인 실패 허용 횟수 수정').click(); });
+    const input = () => host.querySelector<HTMLInputElement>('[aria-label="고객사 설정 값"]')!;
+    await act(async () => { type(input(), '2'); });
+    await submitModal();
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('3~10회');
+    await act(async () => { type(input(), '7'); });
+    await submitModal();
+    expect(toast).toHaveBeenCalledWith('로그인 실패 허용 횟수을(를) 저장했어요');
+    expect(table()).toContain('7회');
+    expect((await tenantApi.list()).settings[0]).toMatchObject({ value: 7, custom: true });
+  });
+});
+
+describe('httpTenantSettingApi', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('고객사 코드를 보내지 않고 값만 보낸다', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await httpTenantSettingApi.update('AUTH_LOCK_MINUTES', 60);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/tenant-settings/AUTH_LOCK_MINUTES');
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(String(init.body))).toEqual({ value: 60 });
   });
 });
