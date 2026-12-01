@@ -166,11 +166,42 @@ class OvertimeCompensationServiceTest {
     void 승인_때_합의가_없어졌으면_승인을_되돌리고_가산수당_신청은_발생_내역이_없다() {
         OvertimeRequest r = request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(18, 0), DAY.atTime(20, 0));
         r.chooseCompensation(CompensationMethod.COMP_LEAVE, 5L);
-        assertThatThrownBy(() -> service.onApproved(ENTER, r, SITE)).isInstanceOf(ApprovalException.class);
+        org.mockito.Mockito.doThrow(new com.glassehr.attendance.AttendanceException(
+                        org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, "연결된 합의서가 유효하지 않아요", List.of()))
+                .when(guard).requireLinked(ENTER, 5L, AgreementType.COMPENSATORY_LEAVE, DAY, DAY, SITE);
+        assertThatThrownBy(() -> service.onApproved(ENTER, r, SITE))
+                .hasMessageContaining("연결된 합의서가 유효하지 않아요");
 
         OvertimeRequest premium = request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(18, 0), DAY.atTime(20, 0));
         assertThat(service.onApproved(ENTER, premium, SITE)).isNull();
         verify(grants, never()).save(any());
+    }
+
+    @Test
+    void 승인_때는_다른_합의서가_아니라_신청에_연결된_합의서를_검증한다() {
+        OvertimeRequest r = request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(18, 0), DAY.atTime(20, 0));
+        r.chooseCompensation(CompensationMethod.COMP_LEAVE, 5L);
+
+        service.onApproved(ENTER, r, SITE);
+
+        verify(guard).requireLinked(ENTER, 5L, AgreementType.COMPENSATORY_LEAVE, DAY, DAY, SITE);
+    }
+
+    @Test
+    void 같은_날_휴일근로를_나눠_승인해도_기준시간_초과분을_합산한다() {
+        OvertimeRequest prior = request(OvertimeRequest.Kind.HOLIDAY, DAY.atTime(9, 0), DAY.atTime(15, 0));
+        ReflectionTestUtils.setField(prior, "requestId", 10L);
+        ReflectionTestUtils.setField(prior, "status", OvertimeRequest.Status.APPROVED);
+        OvertimeRequest current = request(OvertimeRequest.Kind.HOLIDAY, DAY.atTime(15, 0), DAY.atTime(19, 0));
+        current.chooseCompensation(CompensationMethod.COMP_LEAVE, 5L);
+        ReflectionTestUtils.setField(current, "status", OvertimeRequest.Status.APPROVED);
+        when(requests.findByEnterCdAndEmpIdAndWorkDateAndWorkKindAndStatus(ENTER, 7L, DAY,
+                OvertimeRequest.Kind.HOLIDAY, OvertimeRequest.Status.APPROVED)).thenReturn(List.of(prior, current));
+
+        CompLeaveGrant grant = service.onApproved(ENTER, current, SITE);
+
+        // 앞선 6시간 뒤의 4시간 중 2시간은 기준시간 이내, 2시간은 초과 구간이다.
+        assertThat(grant.getGrantedMinutes()).isEqualTo(420);
     }
 
     @Test

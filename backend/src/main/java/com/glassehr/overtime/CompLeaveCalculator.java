@@ -29,6 +29,12 @@ final class CompLeaveCalculator {
 
     static int minutes(OvertimeRequest.Kind kind, LocalDateTime start, LocalDateTime end, int workMinutes,
             WorkHoursLegalRules.Applied applied) {
+        return minutes(kind, start, end, workMinutes, 0, applied);
+    }
+
+    /** 같은 근로일에 먼저 승인된 휴일근로분을 반영하여 현재 신청분에 적용할 구간을 정한다. */
+    static int minutes(OvertimeRequest.Kind kind, LocalDateTime start, LocalDateTime end, int workMinutes,
+            int priorHolidayMinutes, WorkHoursLegalRules.Applied applied) {
         if (workMinutes <= 0) {
             throw new IllegalArgumentException("근로시간은 0보다 커야 해요");
         }
@@ -40,7 +46,8 @@ final class CompLeaveCalculator {
         } else {
             // 근로기준법 제56조 제2항 제1호·제2호: 휴일근로 기준시간 이내·초과 가산
             int threshold = applied.rules().holidayThresholdMinutes();
-            int within = Math.min(workMinutes, threshold);
+            int remainingWithin = Math.max(0, threshold - priorHolidayMinutes);
+            int within = Math.min(workMinutes, remainingWithin);
             int excess = workMinutes - within;
             percentMinutes = BigDecimal.valueOf(within).multiply(HUNDRED.add(r.holiday()))
                     .add(BigDecimal.valueOf(excess).multiply(HUNDRED.add(r.holidayExcess())));

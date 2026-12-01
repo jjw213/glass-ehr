@@ -131,15 +131,19 @@ public class OvertimeCompensationService {
         }
         AgreementType type = m == CompensationMethod.COMP_LEAVE
                 ? AgreementType.COMPENSATORY_LEAVE : AgreementType.HOLIDAY_SUBSTITUTION;
-        LaborAgreementDtos.CheckResult c = guard.check(enterCd, type, r.getWorkDate(), r.getWorkDate(), siteCode);
-        if (!c.ok()) {
-            throw new ApprovalException(HttpStatus.UNPROCESSABLE_ENTITY, c.message());
-        }
+        guard.requireLinked(enterCd, r.getCompAgreementId(), type, r.getWorkDate(), r.getWorkDate(), siteCode);
         if (m != CompensationMethod.COMP_LEAVE || grants.existsByEnterCdAndRequestId(enterCd, r.getRequestId())) {
             return null;
         }
+        int priorHolidayMinutes = r.getWorkKind() == OvertimeRequest.Kind.HOLIDAY
+                ? requests.findByEnterCdAndEmpIdAndWorkDateAndWorkKindAndStatus(enterCd, r.getEmpId(),
+                        r.getWorkDate(), OvertimeRequest.Kind.HOLIDAY, OvertimeRequest.Status.APPROVED).stream()
+                        .filter(other -> !other.getRequestId().equals(r.getRequestId()))
+                        .mapToInt(OvertimeRequest::getPlannedMinutes)
+                        .sum()
+                : 0;
         int minutes = CompLeaveCalculator.minutes(r.getWorkKind(), r.getStartAt(), r.getEndAt(),
-                r.getPlannedMinutes(), legalRules.asOf(r.getWorkDate()));
+                r.getPlannedMinutes(), priorHolidayMinutes, legalRules.asOf(r.getWorkDate()));
         int validDays = settings.value(enterCd, EnterSettingKey.COMP_LEAVE_VALID_DAYS, r.getWorkDate());
         return grants.save(new CompLeaveGrant(r, minutes, r.getWorkDate().plusDays(validDays),
                 LocalDateTime.now(clock)));
