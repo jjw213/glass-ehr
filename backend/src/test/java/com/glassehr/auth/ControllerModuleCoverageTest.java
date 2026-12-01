@@ -47,6 +47,9 @@ class ControllerModuleCoverageTest {
         List<String> withoutModule = new ArrayList<>();
         int handlers = 0;
         for (Class<?> c : controllers()) {
+            if (c.isAnnotationPresent(com.glassehr.ops.OpsApi.class)) {
+                continue; // 운영자 API 는 고객사 구독과 무관하다(#176, OpsControllerCoverageTest)
+            }
             RequiresModule onClass = c.getAnnotation(RequiresModule.class);
             for (Method m : c.getDeclaredMethods()) {
                 if (!AnnotatedElementUtils.hasAnnotation(m, RequestMapping.class)) {

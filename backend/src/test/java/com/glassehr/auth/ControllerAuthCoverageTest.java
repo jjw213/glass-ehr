@@ -35,6 +35,9 @@ class ControllerAuthCoverageTest {
         List<String> publics = new ArrayList<>();
         int handlers = 0;
         for (Class<?> c : controllers()) {
+            if (c.isAnnotationPresent(com.glassehr.ops.OpsApi.class)) {
+                continue; // 운영자 API 는 고객사 권한 대신 운영자 검사를 쓴다(#176, OpsControllerCoverageTest)
+            }
             for (Method m : c.getDeclaredMethods()) {
                 if (!AnnotatedElementUtils.hasAnnotation(m, RequestMapping.class)) {
                     continue;
