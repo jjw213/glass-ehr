@@ -31,7 +31,7 @@ describe('법인 관리 메뉴', () => {
 
 const VALID: NewCompany = {
   enterCd: 'C003', enterName: '새 법인(예시)', bizRegNo: '000-00-00003', sourceEnterCd: 'C001',
-  adminLoginId: 'c3admin', adminPassword: 'password123',
+  adminLoginId: 'c3admin', adminPassword: 'password123', regularHeadcount: '30',
 };
 
 describe('validateNewCompany', () => {
@@ -49,6 +49,12 @@ describe('validateNewCompany', () => {
     expect(validateNewCompany({ ...VALID, adminPassword: 'a'.repeat(73) })).toContain('72바이트');
     expect(validateNewCompany({ ...VALID, adminPassword: '가'.repeat(24) })).toBeNull();
     expect(validateNewCompany({ ...VALID, adminPassword: '가'.repeat(25) })).toContain('72바이트');
+    // 상시근로자 수는 필수(서버 기본값 없음, #171): 1~1000000 정수
+    expect(validateNewCompany({ ...VALID, regularHeadcount: '' })).toContain('상시근로자 수');
+    expect(validateNewCompany({ ...VALID, regularHeadcount: '0' })).toContain('상시근로자 수');
+    expect(validateNewCompany({ ...VALID, regularHeadcount: '4.5' })).toContain('상시근로자 수');
+    expect(validateNewCompany({ ...VALID, regularHeadcount: '1000001' })).toContain('상시근로자 수');
+    expect(validateNewCompany({ ...VALID, regularHeadcount: '4' })).toBeNull();
   });
 });
 
@@ -62,7 +68,7 @@ describe('httpEnterCompanyAdminApi', () => {
     const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
     expect(calls[0][0]).toBe('/api/admin/enter-companies');
     expect(calls[0][1].method).toBe('POST');
-    expect(JSON.parse(String(calls[0][1].body))).toEqual(VALID);
+    expect(JSON.parse(String(calls[0][1].body))).toEqual({ ...VALID, regularHeadcount: 30 });
     expect(calls[1][0]).toBe('/api/admin/enter-companies/C003/active');
     expect(calls[1][1].method).toBe('PUT');
     expect(JSON.parse(String(calls[1][1].body))).toEqual({ active: false });
@@ -98,6 +104,7 @@ describe('EnterCompanyManager', () => {
       type(q<HTMLSelectElement>('[aria-label="원본 법인"]'), c.sourceEnterCd);
       type(q<HTMLInputElement>('[aria-label="관리자 아이디"]'), c.adminLoginId);
       type(q<HTMLInputElement>('[aria-label="관리자 초기 비밀번호"]'), c.adminPassword);
+      type(q<HTMLInputElement>('[aria-label="상시근로자 수"]'), c.regularHeadcount);
     });
   }
 

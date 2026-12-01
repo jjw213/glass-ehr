@@ -69,12 +69,12 @@ describe('EnterSettingManager', () => {
     await flush();
   };
 
-  it('기본값 표시 → 상시근로자 수 수정 → 오늘 값·이력 반영', async () => {
+  it('미등록 표시(상시근로자 수는 기본값 없음, #171) → 상시근로자 수 수정 → 오늘 값·이력 반영', async () => {
     const { api, toast } = await mount();
     const firstRow = () => host.querySelector('tbody tr')!.textContent!;
     expect(firstRow()).toContain('상시근로자 수');
-    expect(firstRow()).toContain('30명');
-    expect(firstRow()).toContain('기본값');
+    expect(firstRow()).toContain('미등록');
+    expect(firstRow()).not.toContain('기본값');
     expect(host.textContent).toContain('변경 이력이 없어요');
 
     await act(async () => { button('상시근로자 수 수정').click(); });
@@ -87,6 +87,7 @@ describe('EnterSettingManager', () => {
     expect(firstRow()).toContain('12명');
     expect(firstRow()).toContain('2099-03-01부터 12명');
     expect(firstRow()).not.toContain('기본값');
+    expect(firstRow()).not.toContain('미등록');
     expect(host.querySelector('[aria-label="변경 이력"]')!.textContent).toContain('새로 등록 12명');
     expect((await api.history())[0]).toMatchObject({ key: 'WORKPLACE_REGULAR_HEADCOUNT', oldValue: null, newValue: 12 });
   });
