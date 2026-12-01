@@ -40,8 +40,8 @@ class EnterSettingOracleTest {
 
     @BeforeEach
     void 법인_B와_B의_설정을_넣는다() {
-        jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
-                + " VALUES (?, 'IT 법인 가(예시)', '0000000094', 'Y', 0, 'T001')", B);
+        // 법인 B 는 다른 고객사(T002) 소속이다(#155 고객사가 달라도 법인 격리가 지켜지는지).
+        TenantIsolationTest.insertT002Company(jdbc, B, "IT 법인 가(예시)", "0000000094");
         service.update(B, KEY, new UpdateRequest(D, BigDecimal.valueOf(7)), "it-b");
     }
 

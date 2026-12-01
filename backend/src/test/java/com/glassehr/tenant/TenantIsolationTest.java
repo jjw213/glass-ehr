@@ -1,0 +1,257 @@
+package com.glassehr.tenant;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.glassehr.auth.AuthInterceptor;
+import com.glassehr.auth.LoginService;
+import jakarta.servlet.http.Cookie;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import org.hamcrest.Matchers;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+/**
+ * 고객사 격리 검사 묶음(#155, docs/saas-design.md 2장 2.6). 실행 조건: {@code ORACLE_IT=true}.
+ * 고객사 T001(V051, 법인 C001)과 T002(데모 시드 {@code seed/tenant_demo_seed.sql} 과 같은 값, 근태만 끔) 두 고객사로
+ * 로그인 전 공개 API·로그인·전환·조회·수정·모듈 구독이 다른 고객사에 새지 않는지 본다. 다른 고객사 자원은 404/401 이다.
+ * 기존 법인 격리 테스트({@code *TenantOracleTest})는 법인 B 를 {@link #insertT002Company}로 T002 에 넣어
+ * "고객사가 다른 법인"에서도 같은 격리가 지켜지는지 본다.
+ *
+ * <p><b>새 API 를 만들면 이 묶음에 한 줄씩 더한다</b>(다른 고객사 법인의 자원 ID·법인 코드로 부르면 404/401,
+ * 목록이면 다른 고객사 항목이 없음). 규칙: docs/saas-design.md 2.6.
+ *
+ * <p>T002 가 DB 에 없으면(CI 빈 DB) 시드와 같은 값으로 넣고 끝나면 지운다. 이미 있으면(데모 시드 적용 DB) 그대로 쓴다.
+ * 세션 저장은 별도 트랜잭션이라 롤백하지 않으므로 이 테스트가 만든 행은 직접 지운다.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@TestPropertySource(properties = "glassehr.tenant.multi-company-enabled=true")
+@EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
+class TenantIsolationTest {
+
+    /** 두 번째 고객사(데모 시드와 같은 값). */
+    static final String T002 = "T002";
+    private static final String T002_NAME = "예시고객사 B";
+    private static final String T002_SLUG = "demo-b";
+
+    private static final String PW = "it-only-pass-1";
+    private static final String COOKIE = "GHR_SESSION";
+    private static final String A = "C001";
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    private boolean insertedT002;
+    /** T001(C001) 그룹 관리자 */
+    private String adminId;
+    /** T002 법인과 그 사용자·사원(가짜) */
+    private String other;
+    private String otherName;
+    private String otherId;
+    private long otherEmp;
+
+    /**
+     * 데모 시드의 T002 고객사와 모듈 구독(근태만 끔)이 없으면 넣는다. 넣었으면 true.
+     * 트랜잭션 테스트에서 부르면 그 트랜잭션과 함께 롤백된다.
+     */
+    static boolean ensureT002(JdbcTemplate jdbc) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM tenant WHERE tenant_id = ?", Integer.class, T002);
+        if (n != null && n > 0) {
+            return false;
+        }
+        jdbc.update("INSERT INTO tenant (tenant_id, tenant_name, slug, status) VALUES (?, ?, ?, 'ACTIVE')",
+                T002, T002_NAME, T002_SLUG);
+        for (String m : TenantModules.ALL) {
+            jdbc.update("INSERT INTO tenant_module (tenant_id, module_id, enabled, started_at) VALUES (?, ?, ?, DATE '2026-01-01')",
+                    T002, m, TenantModules.ATTENDANCE.equals(m) ? "N" : "Y");
+        }
+        return true;
+    }
+
+    /** 법인 격리 테스트의 법인 B 를 다른 고객사(T002) 소속으로 넣는다. */
+    static void insertT002Company(JdbcTemplate jdbc, String enterCd, String enterName, String bizRegNo) {
+        ensureT002(jdbc);
+        jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
+                + " VALUES (?, ?, ?, 'Y', 0, ?)", enterCd, enterName, bizRegNo, T002);
+    }
+
+    @BeforeEach
+    void setUp() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+        adminId = "iti-a-" + suffix.toLowerCase();
+        otherId = "iti-b-" + suffix.toLowerCase();
+        other = "ZI" + suffix;
+        otherName = "IT 격리 고객사 법인 " + suffix + "(예시)";
+        insertedT002 = ensureT002(jdbc);
+        insertT002Company(jdbc, other, otherName, "94" + String.format("%08d", (long) (Math.random() * 100_000_000L)));
+        jdbc.update("INSERT INTO biz_site (enter_cd, site_code, site_name) VALUES (?, 'S01', 'B 본사(예시)')", other);
+        jdbc.update("INSERT INTO employee (enter_cd, emp_no, site_code, emp_name, gender, birth_date, address,"
+                + " job_description, hire_date, employment_type_code) VALUES (?, 'S01-1903-901', 'S01', '예시사원격리', 'M',"
+                + " DATE '1880-01-01', '가상시 예시구 샘플로 0', '시험', DATE '1903-01-01', 'REGULAR')", other);
+        otherEmp = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd = ?", Long.class, other);
+
+        insertUser(A, adminId, "ADMIN", "GROUP_ADMIN");
+        insertUser(other, otherId, "ADMIN", "GROUP_ADMIN");
+    }
+
+    private void insertUser(String enterCd, String loginId, String... roles) {
+        jdbc.update("INSERT INTO app_user (enter_cd, login_id, active_yn, password_hash, password_changed_at) "
+                + "VALUES (?, ?, 'Y', ?, SYSTIMESTAMP)", enterCd, loginId, LoginService.hash(PW));
+        for (String r : roles) {
+            jdbc.update("INSERT INTO app_user_role (enter_cd, login_id, role_code) VALUES (?, ?, ?)", enterCd, loginId, r);
+        }
+    }
+
+    @AfterEach
+    void tearDown() {
+        jdbc.update("DELETE FROM SPRING_SESSION WHERE PRINCIPAL_NAME IN (?, ?)", A + ":" + adminId, other + ":" + otherId);
+        jdbc.update("DELETE FROM privacy_access_log WHERE accessor_id IN (?, ?) OR enter_cd = ? OR accessor_enter_cd = ?",
+                adminId, otherId, other, other);
+        jdbc.update("DELETE FROM login_access_log WHERE login_id IN (?, ?)", adminId, otherId);
+        jdbc.update("DELETE FROM app_user_role WHERE login_id IN (?, ?)", adminId, otherId);
+        jdbc.update("DELETE FROM app_user WHERE login_id IN (?, ?)", adminId, otherId);
+        jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM biz_site WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", other);
+        if (insertedT002) {
+            jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ?", T002);
+            jdbc.update("DELETE FROM tenant WHERE tenant_id = ?", T002);
+        }
+    }
+
+    private String slugOf(String tenantId) {
+        return jdbc.queryForObject("SELECT slug FROM tenant WHERE tenant_id = ?", String.class, tenantId);
+    }
+
+    /** 회사 코드로 고객사를 정한 로그인 전 세션. */
+    private Cookie preLogin(String tenantId) throws Exception {
+        Cookie c = mvc.perform(csrf(post("/api/auth/tenant")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"code\":\"" + slugOf(tenantId) + "\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
+        assertThat(c).isNotNull();
+        return c;
+    }
+
+    private ResultActions login(String tenantId, String enterCd, String loginId) throws Exception {
+        return mvc.perform(csrf(post("/api/auth/login")).cookie(preLogin(tenantId)).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enterCd\":\"" + enterCd + "\",\"loginId\":\"" + loginId + "\",\"password\":\"" + PW + "\"}"));
+    }
+
+    private Cookie session(String tenantId, String enterCd, String loginId) throws Exception {
+        return login(tenantId, enterCd, loginId).andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
+    }
+
+    private static MockHttpServletRequestBuilder csrf(MockHttpServletRequestBuilder b) {
+        return b.header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE);
+    }
+
+    private static String body(ResultActions r) throws Exception {
+        return r.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void 로그인_전_공개_API는_다른_고객사_법인_이름과_코드를_보여주지_않는다() throws Exception {
+        String t1Name = jdbc.queryForObject("SELECT tenant_name FROM tenant WHERE tenant_id = 'T001'", String.class);
+        String t1 = body(mvc.perform(get("/api/enter-companies").cookie(preLogin("T001"))).andExpect(status().isOk()));
+        assertThat(t1).contains(A).doesNotContain(other).doesNotContain(otherName);
+
+        // 고객사는 세션에서만 정한다. 쿼리로 다른 고객사를 보내도 무시한다.
+        String t1Query = body(mvc.perform(get("/api/enter-companies").param("tenantId", T002).param("code", T002_SLUG)
+                .cookie(preLogin("T001"))).andExpect(status().isOk()));
+        assertThat(t1Query).doesNotContain(other).doesNotContain(otherName);
+
+        Cookie t2Session = preLogin(T002);
+        String t2 = body(mvc.perform(get("/api/enter-companies").cookie(t2Session)).andExpect(status().isOk()));
+        assertThat(t2).contains(other).contains(otherName).doesNotContain(A);
+        String t2Tenant = body(mvc.perform(get("/api/auth/tenant").cookie(t2Session)).andExpect(status().isOk()));
+        assertThat(t2Tenant).doesNotContain(t1Name).doesNotContain(A).doesNotContain(other);
+
+        // 고객사를 정하기 전에는 어떤 법인도 보여 주지 않는다.
+        String none = body(mvc.perform(get("/api/enter-companies")).andExpect(status().isBadRequest()));
+        assertThat(none).doesNotContain(A).doesNotContain(other).doesNotContain(otherName);
+        mvc.perform(get("/api/auth/tenant")).andExpect(status().isNoContent());
+    }
+
+    @Test
+    void 다른_고객사_법인으로는_로그인되지_않고_일반_실패와_같은_401() throws Exception {
+        login("T001", other, otherId).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("아이디 또는 비밀번호가 맞지 않아요"));
+        login(T002, A, adminId).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value("아이디 또는 비밀번호가 맞지 않아요"));
+        // 같은 계정이 자기 고객사로 들어오면 된다.
+        login(T002, other, otherId).andExpect(status().isOk()).andExpect(jsonPath("$.tenantId").value(T002));
+    }
+
+    @Test
+    void 다른_고객사_법인으로_전환_조회_수정하면_404() throws Exception {
+        Cookie s = session("T001", A, adminId);
+
+        // 전환: 목록에 없고, 직접 보내면 없는 법인과 같은 404.
+        mvc.perform(get("/api/auth/switch-enters").cookie(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].enterCd").value(Matchers.not(Matchers.hasItem(other))));
+        mvc.perform(csrf(post("/api/auth/switch-enter")).cookie(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enterCd\":\"" + other + "\"}")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/auth/me").cookie(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.tenantId").value("T001")).andExpect(jsonPath("$.enterCd").value(A));
+
+        // 조회·수정: 다른 고객사 법인의 사원 ID 로 부르면 404, 데이터는 그대로.
+        mvc.perform(get("/api/employees/" + otherEmp).cookie(s)).andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/employees/" + otherEmp + "/retire")).cookie(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"retireDate\":\"1903-02-01\",\"reasonCode\":\"RESIGNATION\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE emp_id = ? AND retire_date IS NULL",
+                Integer.class, otherEmp)).isEqualTo(1);
+        assertThat(body(mvc.perform(get("/api/employees").param("includeRetired", "true").cookie(s))
+                .andExpect(status().isOk()))).doesNotContain("예시사원격리");
+
+        // 법인 관리: 목록에 없고, 사용 중지 요청은 404, 법인은 그대로 사용 중.
+        mvc.perform(get("/api/admin/enter-companies").cookie(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].enterCd").value(Matchers.not(Matchers.hasItem(other))));
+        mvc.perform(csrf(put("/api/admin/enter-companies/" + other + "/active")).cookie(s)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"active\":false}")).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT use_yn FROM enter_company WHERE enter_cd = ?", String.class, other))
+                .isEqualTo("Y");
+
+        // 반대 방향: T002 그룹 관리자도 T001 법인으로 전환하지 못한다.
+        Cookie s2 = session(T002, other, otherId);
+        mvc.perform(csrf(post("/api/auth/switch-enter")).cookie(s2).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enterCd\":\"" + A + "\"}")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/admin/enter-companies").cookie(s2)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].enterCd").value(Matchers.not(Matchers.hasItem(A))));
+    }
+
+    @Test
+    void 모듈_구독은_고객사마다_따로이고_섞이지_않는다() throws Exception {
+        Cookie t1 = session("T001", A, adminId);
+        Cookie t2 = session(T002, other, otherId);
+
+        mvc.perform(get("/api/auth/me").cookie(t1)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.modules").value(Matchers.hasItem(TenantModules.ATTENDANCE)));
+        mvc.perform(get("/api/auth/me").cookie(t2)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.modules").value(Matchers.not(Matchers.hasItem(TenantModules.ATTENDANCE))));
+        mvc.perform(get("/api/attendance/holidays").param("year", "2026").cookie(t2))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.error").value("구독하지 않은 기능이에요"));
+        // T002 가 근태를 꺼도 T001 근태 API 는 그대로 쓴다.
+        mvc.perform(get("/api/attendance/holidays").param("year", "2026").cookie(t1)).andExpect(status().isOk());
+    }
+}
