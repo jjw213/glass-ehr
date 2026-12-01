@@ -12,7 +12,7 @@ public final class EnterSettingTestSupport {
     private EnterSettingTestSupport() {
     }
 
-    /** 주어진 키는 그 값, 나머지 키는 application.yml 기본값과 같은 값. */
+    /** 주어진 키는 그 값, 나머지 키는 application.yml 기본값과 같은 값. 상시근로자 수는 기본값이 없다(#171). */
     public static EnterSettingService defaults(Map<EnterSettingKey, Integer> values) {
         return withRepo(mock(EnterSettingRepository.class), values);
     }
@@ -20,7 +20,6 @@ public final class EnterSettingTestSupport {
     /** 법인 값은 주어진 (mock) 저장소에서 읽고, 없으면 기본값(#172: 법인마다 다른 값 테스트용). */
     public static EnterSettingService withRepo(EnterSettingRepository repo, Map<EnterSettingKey, Integer> values) {
         Map<EnterSettingKey, Integer> m = new EnumMap<>(EnterSettingKey.class);
-        m.put(EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, 30);
         m.put(EnterSettingKey.CONTRACT_EXPIRY_ALERT_DAYS, 30);
         m.put(EnterSettingKey.CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS, 30);
         m.put(EnterSettingKey.AGREEMENT_EXPIRY_ALERT_DAYS, 30);

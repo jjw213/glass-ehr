@@ -61,6 +61,18 @@ ALTER USER glass_ehr QUOTA UNLIMITED ON USERS;
 **③ 마이그레이션 적용.** 테이블은 `backend/src/main/resources/db/oracle/V###__*.sql`을 **번호 순서대로** 직접 실행해서 만듭니다.
 마이그레이션 도구(Flyway 등)는 아직 쓰지 않습니다. JPA도 테이블을 만들지 않습니다(`ddl-auto: validate`). 그래서 테이블이 하나라도 빠지면 백엔드가 시작되지 않습니다.
 
+V057을 적용할 때 기존 배포의 `WORKPLACE_REGULAR_HEADCOUNT`가 기본값 `30`이 아니었다면, V057보다 먼저 그 값을
+법인별 과거 기준 행으로 보존해야 합니다. 스키마 소유자 SQL*Plus/SQLcl 세션에서 아래처럼 기존 값을 인수로 넘긴 뒤
+평소 마이그레이션을 실행합니다. 이 사전 절차는 V057을 이미 적용한 DB에는 실행하지 않습니다.
+
+```bash
+sqlplus "$DB_USER/$DB_PASSWORD@$DB_URL" \
+  @backend/src/main/resources/db/oracle/pre_migration/preserve_regular_headcount_before_v057.sql 300
+```
+
+위 예시의 `300`을 실제 기존 `WORKPLACE_REGULAR_HEADCOUNT` 값으로 바꿉니다. 기본값 `30`을 사용한 배포는 이 단계를
+건너뛰면 V057이 같은 기준 행과 변경 이력을 만듭니다.
+
 ```bash
 # SQLcl 예시 (저장소 루트에서)
 for f in $(ls backend/src/main/resources/db/oracle/V*.sql | sort); do

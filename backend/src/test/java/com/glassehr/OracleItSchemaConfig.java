@@ -354,6 +354,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V056__tenant_auth_setting.sql"))
                     .execute(dataSource);
         }
+        Integer headcountRows = jdbc.queryForObject("SELECT COUNT(*) FROM enter_setting WHERE updated_by = 'V057'",
+                Integer.class);
+        if (headcountRows == null || headcountRows == 0) {
+            // #171: 기존 법인 상시근로자 수 30명(전역 기본값 제거)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V057__enter_regular_headcount.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

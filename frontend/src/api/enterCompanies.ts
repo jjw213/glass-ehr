@@ -6,8 +6,10 @@ import { call } from './http';
 import { ApiError } from './types';
 
 export interface AdminCompany { enterCd: string; enterName: string; bizRegNo: string; active: boolean; sortOrder: number }
+/** regularHeadcount: 상시근로자 수(필수, #171). 입력칸 글자 그대로 두고 보낼 때 정수로 바꾼다. 만든 날부터 적용된다. */
 export interface NewCompany {
   enterCd: string; enterName: string; bizRegNo: string; sourceEnterCd: string; adminLoginId: string; adminPassword: string;
+  regularHeadcount: string;
 }
 /** copied: 표 이름 → 복사한 행 수. skippedTemplates: 특정 사원을 결재자로 지정해 복사하지 않은 결재 양식(신청 종류). */
 export interface CreateCompanyResult {
@@ -22,7 +24,7 @@ export interface EnterCompanyAdminApi {
 
 export const httpEnterCompanyAdminApi: EnterCompanyAdminApi = {
   list: () => call('GET', '/admin/enter-companies'),
-  create: (input) => call('POST', '/admin/enter-companies', input),
+  create: (input) => call('POST', '/admin/enter-companies', { ...input, regularHeadcount: Number(input.regularHeadcount.trim()) }),
   setActive: (enterCd, active) => call('PUT', `/admin/enter-companies/${encodeURIComponent(enterCd)}/active`, { active }),
 };
 
@@ -41,6 +43,10 @@ export function validateNewCompany(c: NewCompany): string | null {
   // BCrypt 는 72바이트까지만 받으므로 글자 수가 아니라 UTF-8 바이트로 상한을 둔다(서버와 같은 규칙).
   if (c.adminPassword.length < 8 || new TextEncoder().encode(c.adminPassword).length > 72) {
     return '관리자 초기 비밀번호는 8자 이상, 72바이트(영문·숫자 72자, 한글 24자) 이하로 입력해 주세요';
+  }
+  const hc = c.regularHeadcount.trim();
+  if (!/^[0-9]+$/.test(hc) || Number(hc) < 1 || Number(hc) > 1_000_000) {
+    return '상시근로자 수는 1~1000000명 사이 정수로 입력해 주세요';
   }
   return null;
 }

@@ -12,10 +12,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.glassehr.attendance.PublicHolidayPaidRule;
-import com.glassehr.legalrate.LegalRateItem;
-import com.glassehr.legalrate.LegalRateRow;
-import com.glassehr.legalrate.LegalRateService;
-import com.glassehr.legalrate.LegalRateUnit;
+import com.glassehr.legalrate.LegalScope;
+import com.glassehr.legalrate.LegalScopeKey;
+import com.glassehr.legalrate.LegalScopeMapper;
+import com.glassehr.legalrate.LegalScopeRow;
 import com.glassehr.tenant.EnterSettingService.SettingException;
 import com.glassehr.tenant.EnterSettingService.SettingView;
 import com.glassehr.tenant.EnterSettingService.UpdateRequest;
@@ -47,7 +47,9 @@ class EnterSettingServiceTest {
     private static Map<EnterSettingKey, Integer> defaults() {
         Map<EnterSettingKey, Integer> m = new EnumMap<>(EnterSettingKey.class);
         for (EnterSettingKey k : EnterSettingKey.values()) {
-            m.put(k, 30);
+            if (k != EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT) {
+                m.put(k, 30);
+            }
         }
         // 0/1 설정(#142 취소 발령 사유 필수)은 0~1 범위 기본값
         m.put(EnterSettingKey.APPOINTMENT_CANCEL_REASON_REQUIRED, 1);
@@ -56,17 +58,35 @@ class EnterSettingServiceTest {
 
     @Test
     void 법인_값이_없으면_기본값_있으면_그_법인_값() {
+        when(repo.findEffective(A, "CONTRACT_EXPIRY_ALERT_DAYS", D)).thenReturn(Optional.of(12));
+        when(repo.findEffective(B, "CONTRACT_EXPIRY_ALERT_DAYS", D)).thenReturn(Optional.empty());
+        assertThat(service.value(A, EnterSettingKey.CONTRACT_EXPIRY_ALERT_DAYS, D)).isEqualTo(12);
+        assertThat(service.value(B, EnterSettingKey.CONTRACT_EXPIRY_ALERT_DAYS, D)).isEqualTo(30);
+    }
+
+    /** #171: 상시근로자 수는 서버 기본값이 없다. 법인 값이 없는 날짜면 예외(409)이고 기본값으로 판정하지 않는다. */
+    @Test
+    void 상시근로자_수는_법인_값이_없으면_예외() {
         when(repo.findEffective(A, "WORKPLACE_REGULAR_HEADCOUNT", D)).thenReturn(Optional.of(12));
         when(repo.findEffective(B, "WORKPLACE_REGULAR_HEADCOUNT", D)).thenReturn(Optional.empty());
         assertThat(service.value(A, EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, D)).isEqualTo(12);
-        assertThat(service.value(B, EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, D)).isEqualTo(30);
+        assertThatThrownBy(() -> service.value(B, EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, D))
+                .isInstanceOfSatisfying(EnterSettingMissingException.class, e -> {
+                    assertThat(e.key()).isEqualTo(EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT);
+                    assertThat(e.date()).isEqualTo(D);
+                    assertThat(e.getMessage()).contains("상시근로자 수");
+                });
     }
 
     @Test
-    void 기본값이_범위_밖이면_시작하지_않는다() {
+    void 기본값이_범위_밖이거나_기본값을_두지_않는_키에_주면_시작하지_않는다() {
         Map<EnterSettingKey, Integer> m = defaults();
-        m.put(EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, 0);
+        m.put(EnterSettingKey.CONTRACT_EXPIRY_ALERT_DAYS, -1);
         assertThatThrownBy(() -> new EnterSettingService(repo, m, clock)).isInstanceOf(IllegalArgumentException.class);
+        Map<EnterSettingKey, Integer> withHeadcount = defaults();
+        withHeadcount.put(EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, 30);
+        assertThatThrownBy(() -> new EnterSettingService(repo, withHeadcount, clock))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -84,9 +104,14 @@ class EnterSettingServiceTest {
         assertThat(hc.value()).isEqualTo(40);
         assertThat(hc.effectiveFrom()).isEqualTo(LocalDate.of(2099, 6, 1));
         assertThat(hc.entries()).hasSize(3);
+        assertThat(hc.defaultValue()).as("상시근로자 수는 기본값 없음(#171)").isNull();
         SettingView other = views.get(1);
         assertThat(other.value()).isEqualTo(30);
         assertThat(other.effectiveFrom()).isNull();
+        // 등록된 값이 없는 법인: 상시근로자 수는 미등록(null)으로 보인다.
+        SettingView none = service.list(B).get(0);
+        assertThat(none.value()).isNull();
+        assertThat(none.defaultValue()).isNull();
     }
 
     @Test
@@ -156,30 +181,35 @@ class EnterSettingServiceTest {
     }
 
     /**
-     * 근로기준법 제55조 제2항·부칙(규모별 시행일): legal_rate 적용 규모 하한과 그 법인의 그 날짜 상시근로자 수를 비교한다.
-     * 하한 값은 임의의 가짜 값(법정 수치가 아님).
+     * 근로기준법 제55조 제2항·부칙(규모별 시행일): legal_scope PUBLIC_HOLIDAY_PAID 적용 최소 상시근로자 수와
+     * 그 법인의 그 날짜 상시근로자 수를 비교한다(#171). 하한 값은 임의의 가짜 값(법정 수치가 아님).
      */
     @Test
     void 공휴일_유급_규모별_시행_판정은_법인_설정의_상시근로자_수를_쓴다() {
-        LegalRateService rates = mock(LegalRateService.class);
-        when(rates.getEffective(eq(LegalRateItem.PUBLIC_HOLIDAY_PAID_MIN_HEADCOUNT), any())).thenReturn(
-                new LegalRateRow(LegalRateItem.PUBLIC_HOLIDAY_PAID_MIN_HEADCOUNT.code(), D, null, BigDecimal.valueOf(25),
-                        LegalRateUnit.COUNT, "시험 부칙", null));
+        LegalScopeRow row = new LegalScopeRow(LegalScopeKey.PUBLIC_HOLIDAY_PAID.name(), D, null, 25, "시험법", "시험 부칙",
+                "시험 근거", "https://example.invalid/test");
+        LegalScopeMapper mapper = mock(LegalScopeMapper.class);
+        when(mapper.findFirstEffectiveFrom(LegalScopeKey.PUBLIC_HOLIDAY_PAID.name())).thenReturn(D);
+        when(mapper.findEffective(eq(LegalScopeKey.PUBLIC_HOLIDAY_PAID.name()), any())).thenReturn(List.of(row));
         LocalDate before = LocalDate.of(2099, 2, 28);
         LocalDate after = LocalDate.of(2099, 3, 1);
-        // 법인 A: 3월 1일부터 상시근로자 수 25명(그 전 10명). 법인 B: 값 없음 → 기본값 30명.
+        // 법인 A: 3월 1일부터 상시근로자 수 25명(그 전 10명). 법인 B: 값 없음.
         when(repo.findEffective(A, "WORKPLACE_REGULAR_HEADCOUNT", before)).thenReturn(Optional.of(10));
         when(repo.findEffective(A, "WORKPLACE_REGULAR_HEADCOUNT", after)).thenReturn(Optional.of(25));
         when(repo.findEffective(eq(B), eq("WORKPLACE_REGULAR_HEADCOUNT"), any())).thenReturn(Optional.empty());
-        PublicHolidayPaidRule rule = new PublicHolidayPaidRule(rates, service);
+        PublicHolidayPaidRule rule = new PublicHolidayPaidRule(new LegalScope(mapper, service));
 
         assertThat(rule.appliesOn(A, before)).isFalse();
         assertThat(rule.appliesOn(A, after)).isTrue();
-        assertThat(rule.appliesOn(B, before)).isTrue();
+        // 값 없는 법인은 기본값으로 판정하지 않는다(#171, 409).
+        assertThatThrownBy(() -> rule.appliesOn(B, before)).isInstanceOf(EnterSettingMissingException.class);
 
         // 같은 날짜라도 법인마다 판정이 다르다.
         when(repo.findEffective(B, "WORKPLACE_REGULAR_HEADCOUNT", before)).thenReturn(Optional.of(24));
         assertThat(rule.appliesOn(B, before)).isFalse();
-        assertThat(rule.appliesOn(A, after)).isTrue();
+        when(repo.findEffective(B, "WORKPLACE_REGULAR_HEADCOUNT", after)).thenReturn(Optional.of(30));
+        assertThat(rule.appliesOn(B, after)).isTrue();
+        // 첫 시행일 전이면 규모와 관계없이 적용하지 않는다.
+        assertThat(rule.appliesOn(A, D.minusDays(1))).isFalse();
     }
 }

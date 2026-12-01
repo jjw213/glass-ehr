@@ -45,19 +45,24 @@ public class EnterCompanyAdminService {
     static final String FIRST_ADMIN_ROLE = "ADMIN";
 
     private final JdbcTemplate jdbc;
+    private final EnterSettingService settings;
     private final Clock clock;
 
-    public EnterCompanyAdminService(JdbcTemplate jdbc) {
+    public EnterCompanyAdminService(JdbcTemplate jdbc, EnterSettingService settings) {
         this.jdbc = jdbc;
+        this.settings = settings;
         this.clock = Clock.system(ZoneId.of("Asia/Seoul"));
     }
 
     public record CompanyView(String enterCd, String enterName, String bizRegNo, boolean active, int sortOrder) {
     }
 
-    /** 새 법인 요청. 법인 코드는 만들 법인의 코드라 본문으로 받는다(세션 법인과 무관). */
+    /**
+     * 새 법인 요청. 법인 코드는 만들 법인의 코드라 본문으로 받는다(세션 법인과 무관).
+     * regularHeadcount: 상시근로자 수(필수, #171). 서버 기본값이 없어 만들 때 받고, 만든 날부터 적용한다.
+     */
     public record CreateRequest(String enterCd, String enterName, String bizRegNo, String sourceEnterCd,
-            String adminLoginId, String adminPassword) {
+            String adminLoginId, String adminPassword, Integer regularHeadcount) {
     }
 
     /** copied: 표 이름 → 복사한 행 수. 비밀번호는 돌려주지 않는다. */
@@ -132,6 +137,12 @@ public class EnterCompanyAdminService {
             throw new AdminException(HttpStatus.BAD_REQUEST, "관리자 초기 비밀번호는 " + MIN_PASSWORD + "자 이상, "
                     + MAX_PASSWORD_BYTES + "바이트(영문·숫자 " + MAX_PASSWORD_BYTES + "자, 한글 24자) 이하로 입력해 주세요");
         }
+        // 상시근로자 수는 규모별 법령 적용 판정에 쓰고 서버 기본값이 없다(#171). 값 없는 법인을 만들지 않는다.
+        EnterSettingKey headcountKey = EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT;
+        if (req.regularHeadcount() == null || !headcountKey.inRange(req.regularHeadcount())) {
+            throw new AdminException(HttpStatus.BAD_REQUEST, "상시근로자 수는 " + headcountKey.min + "~" + headcountKey.max
+                    + "명 사이 정수로 입력해 주세요");
+        }
         // 원본은 같은 고객사 법인만. 다른 고객사 법인은 존재 여부도 드러내지 않는다(404).
         String source = req.sourceEnterCd() == null ? null : req.sourceEnterCd().strip();
         if (find(user.tenantId(), source) == null) {
@@ -148,6 +159,9 @@ public class EnterCompanyAdminService {
         int sortOrder = (maxSort == null ? 0 : maxSort) + 10;
         jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
                 + " VALUES (?, ?, ?, 'Y', ?, ?)", enterCd, name, bizRegNo, sortOrder, user.tenantId());
+        // 상시근로자 수: 만든 날(서울)부터 적용, 변경 이력도 남긴다. 그 전 날짜가 필요하면 회사 설정에서 적용시작일을 당겨 등록한다.
+        settings.update(enterCd, headcountKey.name(), new EnterSettingService.UpdateRequest(LocalDate.now(clock),
+                java.math.BigDecimal.valueOf(req.regularHeadcount())), user.loginId());
 
         Map<String, Integer> copied = new LinkedHashMap<>();
         copied.put("common_code_group", jdbc.update("INSERT INTO common_code_group (enter_cd, group_code, group_name,"

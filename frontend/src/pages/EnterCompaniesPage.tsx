@@ -29,7 +29,7 @@ export function EnterCompaniesPage() {
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-const EMPTY: NewCompany = { enterCd: '', enterName: '', bizRegNo: '', sourceEnterCd: '', adminLoginId: '', adminPassword: '' };
+const EMPTY: NewCompany = { enterCd: '', enterName: '', bizRegNo: '', sourceEnterCd: '', adminLoginId: '', adminPassword: '', regularHeadcount: '' };
 
 /** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. locked = 사용 중지할 수 없는 법인(로그인·보고 있는 법인). */
 export function EnterCompanyManager({ api, toast, locked }: { api: EnterCompanyAdminApi; toast: (text: string) => void; locked: string[] }) {
@@ -178,6 +178,10 @@ export function EnterCompanyManager({ api, toast, locked }: { api: EnterCompanyA
           <label className="field">
             <span className="field__label">관리자 초기 비밀번호 (8자 이상, UTF-8 72바이트 이하)</span>
             <input className="input" type="password" aria-label="관리자 초기 비밀번호" autoComplete="new-password" value={form.adminPassword} onChange={set('adminPassword')} />
+          </label>
+          <label className="field">
+            <span className="field__label">상시근로자 수 (명, 만든 날부터 적용 — 규모별 법령 적용 판정에 써요)</span>
+            <input className="input" inputMode="numeric" aria-label="상시근로자 수" value={form.regularHeadcount} onChange={set('regularHeadcount')} />
           </label>
           {formError && <p className="badge badge--red" role="alert">{formError}</p>}
           <div className="form__actions">

@@ -42,6 +42,11 @@ class EnterSettingOracleTest {
     void 법인_B와_B의_설정을_넣는다() {
         // 법인 B 는 다른 고객사(T002) 소속이다(#155 고객사가 달라도 법인 격리가 지켜지는지).
         TenantIsolationTest.insertT002Company(jdbc, B, "IT 법인 가(예시)", "0000000094");
+        // V057은 테스트 도중 생성되는 법인에는 적용되지 않는다. 기본값 제거 후에도 적용일 전날의
+        // 격리 검증을 유지할 수 있도록 법인 B의 과거 기준값을 명시적으로 준비한다(#171).
+        jdbc.update("INSERT INTO enter_setting (enter_cd, setting_key, effective_from, setting_value, updated_by)"
+                        + " VALUES (?, ?, ?, ?, ?)",
+                B, KEY, java.sql.Date.valueOf(LocalDate.of(1900, 1, 1)), 30, "it-baseline");
         service.update(B, KEY, new UpdateRequest(D, BigDecimal.valueOf(7)), "it-b");
     }
 
@@ -50,7 +55,7 @@ class EnterSettingOracleTest {
         int aBefore = service.value(A, EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, D);
         assertThat(service.value(B, EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, D)).isEqualTo(7);
         assertThat(service.value(B, EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, D.minusDays(1)))
-                .as("적용시작일 전날은 기본값").isNotEqualTo(7);
+                .as("적용시작일 전날은 명시적으로 등록한 과거 값").isEqualTo(30);
 
         SettingView aView = service.list(A).stream().filter(v -> v.key().equals(KEY)).findFirst().orElseThrow();
         assertThat(aView.entries()).noneMatch(e -> e.effectiveFrom().equals(D) && e.value() == 7);

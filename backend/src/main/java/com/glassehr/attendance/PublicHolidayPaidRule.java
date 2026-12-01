@@ -1,10 +1,7 @@
 package com.glassehr.attendance;
 
-import com.glassehr.legalrate.LegalRateItem;
-import com.glassehr.legalrate.LegalRateRow;
-import com.glassehr.legalrate.LegalRateService;
-import com.glassehr.tenant.EnterSettingKey;
-import com.glassehr.tenant.EnterSettingService;
+import com.glassehr.legalrate.LegalScope;
+import com.glassehr.legalrate.LegalScopeKey;
 import java.time.LocalDate;
 import java.util.Objects;
 import org.springframework.stereotype.Component;
@@ -12,35 +9,24 @@ import org.springframework.stereotype.Component;
 /**
  * 근로기준법 제55조 제2항(관공서 공휴일을 유급휴일로 보장)이 그 날짜에 그 법인(사업)에 적용되는지 판정한다.
  *
- * <p>제55조 제2항은 부칙에 따라 상시근로자 수별로 시행일이 다르다. 적용 규모 하한은 법정 수치이므로
- * legal_rate {@link LegalRateItem#PUBLIC_HOLIDAY_PAID_MIN_HEADCOUNT}(적용일 기준)에서 읽고,
- * 그 법인의 그 날짜 상시근로자 수(법인 설정 {@link EnterSettingKey#WORKPLACE_REGULAR_HEADCOUNT}, #131)가 그 값 이상이면 적용한다.
- * 기준값이 없으면 {@link com.glassehr.legalrate.LegalRateException} — 기본값으로 유급 판정을 하지 않는다.
+ * <p>제55조 제2항은 법률 제15513호 부칙 제1조제4항에 따라 상시근로자 수별로 시행일이 다르다. 적용 최소 상시근로자 수와
+ * 시행일은 규모별 법령 적용 기준표 legal_scope {@link LegalScopeKey#PUBLIC_HOLIDAY_PAID}(#170)에서 읽고,
+ * 그 법인의 그 날짜 상시근로자 수(법인 설정, #131·#171)와 비교한다({@link LegalScope#applies}).
+ * 기준이 없으면 {@link com.glassehr.legalrate.LegalScopeException}, 상시근로자 수가 없으면
+ * {@link com.glassehr.tenant.EnterSettingMissingException} — 둘 다 409, 기본값으로 유급 판정을 하지 않는다.
  */
 @Component
 public class PublicHolidayPaidRule {
 
-    private final LegalRateService legalRates;
-    private final EnterSettingService settings;
+    private final LegalScope scope;
 
-    public PublicHolidayPaidRule(LegalRateService legalRates, EnterSettingService settings) {
-        this.legalRates = legalRates;
-        this.settings = settings;
+    public PublicHolidayPaidRule(LegalScope scope) {
+        this.scope = scope;
     }
 
     /** 근로기준법 제55조 제2항·부칙: 그 날짜에 그 법인에 공휴일 유급휴일 보장이 적용되면 true. */
     public boolean appliesOn(String enterCd, LocalDate date) {
         Objects.requireNonNull(date, "date");
-        LegalRateRow row = legalRates.getEffective(LegalRateItem.PUBLIC_HOLIDAY_PAID_MIN_HEADCOUNT, date);
-        int min;
-        try {
-            min = row.rateValue().intValueExact();
-        } catch (ArithmeticException e) {
-            throw new IllegalStateException("적용 규모 하한은 정수(명)여야 해요: " + row.itemCode() + " " + row.effectiveFrom());
-        }
-        if (min <= 0) {
-            throw new IllegalStateException("적용 규모 하한은 1 이상이어야 해요: " + row.itemCode() + " " + row.effectiveFrom());
-        }
-        return settings.value(enterCd, EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, date) >= min;
+        return scope.applies(LegalScopeKey.PUBLIC_HOLIDAY_PAID, enterCd, date);
     }
 }

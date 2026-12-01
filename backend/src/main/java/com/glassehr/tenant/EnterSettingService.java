@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
  * <ul>
  *   <li>법인 값: enter_setting 에서 적용시작일 <= 날짜 인 행 중 가장 늦은 것.</li>
  *   <li>법인 값이 없으면 application.yml({@link EnterSettingKey#property}) 값. 전역 값은 새 법인의 기본값으로만 쓴다.</li>
+ *   <li>기본값이 없는 키(상시근로자 수, #171)는 법인 값이 없으면 {@link EnterSettingMissingException}.</li>
  * </ul>
  * enterCd 는 늘 세션의 현재 법인(또는 계산 대상 행의 법인)이다. 요청 본문·쿼리로 받지 않는다.
  */
@@ -36,10 +37,11 @@ public class EnterSettingService {
 
     /**
      * 화면용 한 키. value·effectiveFrom 은 오늘 적용되는 값(effectiveFrom null = 기본값 사용).
+     * 기본값이 없는 키는 defaultValue null, 오늘 적용되는 법인 값도 없으면 value null(미등록).
      * entries 는 그 법인에 등록된 적용시작일별 값 전체(앞으로 적용될 값 포함).
      */
-    public record SettingView(String key, String label, String group, String unit, int min, int max, int defaultValue,
-            int value, LocalDate effectiveFrom, List<SettingEntry> entries) {
+    public record SettingView(String key, String label, String group, String unit, int min, int max,
+            Integer defaultValue, Integer value, LocalDate effectiveFrom, List<SettingEntry> entries) {
     }
 
     public record SettingChange(long histId, String key, String label, LocalDate effectiveFrom, Integer oldValue,
@@ -76,6 +78,9 @@ public class EnterSettingService {
     /** 테스트용: 기본값을 직접 준다. 빠진 키를 읽으면 IllegalStateException. */
     public EnterSettingService(EnterSettingRepository repo, Map<EnterSettingKey, Integer> defaults, Clock clock) {
         for (Map.Entry<EnterSettingKey, Integer> d : defaults.entrySet()) {
+            if (d.getKey().property == null) {
+                throw new IllegalArgumentException(d.getKey() + " 은(는) 기본값을 두지 않는 설정이에요");
+            }
             if (d.getValue() == null || !d.getKey().inRange(d.getValue())) {
                 throw new IllegalArgumentException(d.getKey().property + " 기본값은 " + d.getKey().min + "~"
                         + d.getKey().max + " 이어야 해요: " + d.getValue());
@@ -89,6 +94,9 @@ public class EnterSettingService {
     private static Map<EnterSettingKey, Integer> defaultsFrom(Environment env) {
         Map<EnterSettingKey, Integer> m = new EnumMap<>(EnterSettingKey.class);
         for (EnterSettingKey k : EnterSettingKey.values()) {
+            if (k.property == null) {
+                continue;
+            }
             long raw = env.getRequiredProperty(k.property, Long.class) / k.propertyScale;
             m.put(k, raw > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) raw);
         }
@@ -104,12 +112,17 @@ public class EnterSettingService {
         return LocalDate.now(clock);
     }
 
-    /** 그 법인에 그 날짜에 적용되는 값. 법인 값이 없으면 기본값. */
+    /** 그 법인에 그 날짜에 적용되는 값. 법인 값이 없으면 기본값, 기본값이 없는 키면 {@link EnterSettingMissingException}. */
     @Transactional(readOnly = true)
     public int value(String enterCd, EnterSettingKey key, LocalDate date) {
         Objects.requireNonNull(enterCd, "enterCd");
         Objects.requireNonNull(date, "date");
-        return repo.findEffective(enterCd, key.name(), date).orElseGet(() -> defaultValue(key));
+        return repo.findEffective(enterCd, key.name(), date).orElseGet(() -> {
+            if (key.property == null) {
+                throw new EnterSettingMissingException(key, date);
+            }
+            return defaultValue(key);
+        });
     }
 
     /** 오늘 적용되는 값. */
@@ -138,7 +151,7 @@ public class EnterSettingService {
             List<SettingEntry> entries = byKey.getOrDefault(k.name(), List.of());
             Optional<SettingEntry> current = entries.stream().filter(e -> !e.effectiveFrom().isAfter(today))
                     .reduce((a, b) -> b);
-            int def = defaultValue(k);
+            Integer def = k.property == null ? null : defaultValue(k);
             out.add(new SettingView(k.name(), k.label, k.group, k.unit, k.min, maxOf(k), def,
                     current.map(SettingEntry::value).orElse(def), current.map(SettingEntry::effectiveFrom).orElse(null),
                     entries));

@@ -11,7 +11,7 @@ import { useData, useStore } from '../state/store';
 /**
  * 시스템관리 > 회사 설정 (#131). 지금 로그인한 법인의 운영 설정(상시근로자 수·알림 일수·주 52시간 근접 기준)을
  * 적용 시작일별로 조회·수정하고 변경 이력을 본다. 인사담당자·관리자만(서버가 EMP_WRITE 로 다시 막는다).
- * 값이 없는 법인은 서버 기본값(application.yml)을 쓴다.
+ * 값이 없는 법인은 서버 기본값(application.yml)을 쓴다. 상시근로자 수는 기본값이 없어 '미등록'으로 보인다(#171).
  */
 export function EnterSettingsPage() {
   const { me } = useData();
@@ -137,7 +137,7 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
   }, [api, reload, fail]);
 
   const openEdit = (s: EnterSetting) => {
-    setEditing(s); setEffectiveFrom(todayText()); setValue(String(s.value)); setFormError(null);
+    setEditing(s); setEffectiveFrom(todayText()); setValue(s.value === null ? '' : String(s.value)); setFormError(null);
   };
   const close = useCallback(() => setEditing(null), []);
 
@@ -165,7 +165,7 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
     <>
       <PageHead
         title="회사 설정"
-        sub="지금 법인의 운영 설정이에요. 상시근로자 수는 규모별 시행 조문(legal_rate 적용 규모 하한)과 비교해요"
+        sub="지금 법인의 운영 설정이에요. 상시근로자 수는 규모별 법령 적용 기준(적용 최소 상시근로자 수)과 비교해요"
         right={<button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>}
       />
 
@@ -185,7 +185,9 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
                 <tr key={s.key}>
                   <td>{s.label}</td>
                   <td className="num">
-                    {s.value}{s.unit} {s.effectiveFrom === null && <Badge tone="blue">기본값</Badge>}
+                    {s.value === null
+                      ? <Badge tone="red">미등록</Badge>
+                      : <>{s.value}{s.unit} {s.effectiveFrom === null && <Badge tone="blue">기본값</Badge>}</>}
                   </td>
                   <td className="hide-sm muted sm">
                     {s.entries.length === 0 ? '—' : s.entries.map((e) => `${e.effectiveFrom}부터 ${e.value}${s.unit}`).join(' · ')}
@@ -236,7 +238,7 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
             <input className="input" type="date" aria-label="적용 시작일" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label">값 ({editing ? `${editing.min}~${editing.max}${editing.unit}, 기본값 ${editing.defaultValue}${editing.unit}` : ''})</span>
+            <span className="field__label">값 ({editing ? `${editing.min}~${editing.max}${editing.unit}, ${editing.defaultValue === null ? '기본값 없음' : `기본값 ${editing.defaultValue}${editing.unit}`}` : ''})</span>
             <input className="input" inputMode="numeric" aria-label="값" value={value} onChange={(e) => setValue(e.target.value)} />
           </label>
           {formError && <p className="badge badge--red" role="alert">{formError}</p>}
