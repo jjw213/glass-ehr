@@ -1,6 +1,7 @@
 package com.glassehr.overtime;
 
 import com.glassehr.approval.ApprovalCompletionHandler;
+import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.overtime.OvertimeDtos.RequestView;
 import java.time.Clock;
@@ -21,19 +22,21 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     private final OvertimeRequestRepository requests;
     private final EmployeeRepository employees;
     private final OvertimeLimitChecker limits;
+    private final OvertimeCompensationService compensation;
     private final Clock clock;
 
     @Autowired
     public OvertimeApprovalHandler(OvertimeRequestRepository requests, EmployeeRepository employees,
-            OvertimeLimitChecker limits) {
-        this(requests, employees, limits, Clock.system(ZoneId.of("Asia/Seoul")));
+            OvertimeLimitChecker limits, OvertimeCompensationService compensation) {
+        this(requests, employees, limits, compensation, Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     OvertimeApprovalHandler(OvertimeRequestRepository requests, EmployeeRepository employees,
-            OvertimeLimitChecker limits, Clock clock) {
+            OvertimeLimitChecker limits, OvertimeCompensationService compensation, Clock clock) {
         this.requests = requests;
         this.employees = employees;
         this.limits = limits;
+        this.compensation = compensation;
         this.clock = clock;
     }
 
@@ -59,10 +62,12 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     public void onApproved(String enterCd, long requestRef) {
         OvertimeRequest r = lock(enterCd, requestRef);
         // 같은 사원의 최종 승인들을 공통 사원 행 잠금으로 직렬화한 뒤 승인 합계를 조회한다.
-        employees.findForUpdate(enterCd, r.getEmpId())
+        Employee emp = employees.findForUpdate(enterCd, r.getEmpId())
                 .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + r.getEmpId()));
         limits.check(enterCd, r);
         r.decide(OvertimeRequest.Status.APPROVED, LocalDateTime.now(clock));
+        // #161: 보상휴가·휴일대체는 합의가 아직 유효한지 다시 보고(아니면 승인 되돌림), 보상휴가 발생 내역을 만든다.
+        compensation.onApproved(enterCd, r, emp.getSiteCode());
     }
 
     @Override
@@ -83,6 +88,6 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     private static RequestView view(OvertimeRequest r) {
         return new RequestView(r.getRequestId(), r.getEmpId(), r.getWorkKind(), r.getWorkDate(), r.getStartAt(),
                 r.getEndAt(), r.getBreakMinutes(), r.getPlannedMinutes(), r.getReason(), r.getStatus(),
-                r.getRequestedAt(), r.getDecidedAt(), null);
+                r.getRequestedAt(), r.getDecidedAt(), null, r.getCompMethod());
     }
 }

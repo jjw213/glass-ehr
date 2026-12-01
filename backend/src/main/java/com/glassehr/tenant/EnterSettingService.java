@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
@@ -69,12 +70,15 @@ public class EnterSettingService {
     private final EnterSettingRepository repo;
     private final Map<EnterSettingKey, Integer> defaults;
     private final Clock clock;
-    /** 저장 전 법령 요건 검사(#161). 다른 모듈이 빈으로 등록한다. */
-    private List<EnterSettingValidator> validators = List.of();
+    /**
+     * 저장 전 법령 요건 검사(#161). 다른 모듈이 빈으로 등록한다. 검사 빈이 이 서비스를 다시 쓰므로(LegalScope → 상시근로자 수)
+     * 순환 참조가 되지 않게 저장할 때 꺼낸다.
+     */
+    private ObjectProvider<EnterSettingValidator> validators;
 
-    @Autowired(required = false)
-    public void setValidators(List<EnterSettingValidator> validators) {
-        this.validators = List.copyOf(validators);
+    @Autowired
+    public void setValidators(ObjectProvider<EnterSettingValidator> validators) {
+        this.validators = validators;
     }
 
     @Autowired
@@ -184,8 +188,10 @@ public class EnterSettingService {
                     key.label + "은(는) " + key.min + "~" + maxOf(key) + key.unit + " 사이 정수로 넣어 주세요");
         }
         int value = req.value().intValueExact();
-        for (EnterSettingValidator v : validators) {
-            v.validate(enterCd, key, req.effectiveFrom(), value);
+        if (validators != null) {
+            for (EnterSettingValidator v : validators) {
+                v.validate(enterCd, key, req.effectiveFrom(), value);
+            }
         }
         LocalDateTime now = LocalDateTime.now(clock);
         Optional<Integer> old = repo.lockValue(enterCd, key.name(), req.effectiveFrom());

@@ -4,6 +4,7 @@ import com.glassehr.approval.ApprovalDoc;
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.approval.ApprovalService;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.overtime.OvertimeDtos.AuthRequest;
 import com.glassehr.overtime.OvertimeDtos.AuthView;
@@ -43,17 +44,21 @@ public class OvertimeService {
     private final ApprovalService approvals;
     private final EmployeeRepository employees;
     private final WorkPolicyService policies;
+    private final OvertimeCompensationService compensation;
     private final Clock clock;
 
     @Autowired
     public OvertimeService(OvertimeRequestRepository requests, SpecialOvertimeAuthRepository auths,
-            ApprovalService approvals, EmployeeRepository employees, WorkPolicyService policies) {
-        this(requests, auths, approvals, employees, policies, Clock.system(SEOUL));
+            ApprovalService approvals, EmployeeRepository employees, WorkPolicyService policies,
+            OvertimeCompensationService compensation) {
+        this(requests, auths, approvals, employees, policies, compensation, Clock.system(SEOUL));
     }
 
     OvertimeService(OvertimeRequestRepository requests, SpecialOvertimeAuthRepository auths,
-            ApprovalService approvals, EmployeeRepository employees, WorkPolicyService policies, Clock clock) {
+            ApprovalService approvals, EmployeeRepository employees, WorkPolicyService policies,
+            OvertimeCompensationService compensation, Clock clock) {
         this.policies = policies;
+        this.compensation = compensation;
         this.requests = requests;
         this.auths = auths;
         this.approvals = approvals;
@@ -82,14 +87,19 @@ public class OvertimeService {
         // 신청·결재는 로그인 세션의 현재 법인으로만 만들고, 같은 사원의 신청 합계 조회와 저장을
         // 직렬화해 동시 신청이 정책 한도를 우회하지 못하게 한다.
         String enterCd = user.enterCd();
-        employees.findForUpdate(enterCd, emp)
+        Employee employee = employees.findForUpdate(enterCd, emp)
                 .orElseThrow(() -> new ApprovalException(HttpStatus.NOT_FOUND, "사원을 찾을 수 없어요"));
         checkPolicy(enterCd, emp, req.workKind(), start.toLocalDate(), planned);
         if (!requests.findOverlapping(enterCd, emp, start, end, ACTIVE).isEmpty()) {
             throw new ApprovalException(HttpStatus.CONFLICT, "같은 시간대에 결재 중이거나 승인된 신청이 있어요");
         }
-        OvertimeRequest r = requests.saveAndFlush(
-                new OvertimeRequest(enterCd, emp, req.workKind(), start, end, breaks, req.reason().strip(), now));
+        // #161: 보상 방식(법인 기본값 또는 사원 선택). 보상휴가·휴일대체는 근로자대표 서면합의가 그 근로일에 유효해야 한다.
+        OvertimeCompensationService.Decision comp = compensation.decide(enterCd, employee.getSiteCode(),
+                req.workKind(), start.toLocalDate(), req.compMethod());
+        OvertimeRequest draft = new OvertimeRequest(enterCd, emp, req.workKind(), start, end, breaks,
+                req.reason().strip(), now);
+        draft.chooseCompensation(comp.method(), comp.agreementId());
+        OvertimeRequest r = requests.saveAndFlush(draft);
         String title = (r.getWorkKind() == OvertimeRequest.Kind.OVERTIME ? "연장근로" : "휴일근로") + " "
                 + r.getWorkDate() + " " + start.format(HM) + "~" + end.format(HM);
         long approvalId = approvals.submit(enterCd, OvertimeApprovalHandler.REQUEST_TYPE, r.getRequestId(), title,
@@ -196,7 +206,7 @@ public class OvertimeService {
     private static RequestView view(OvertimeRequest r, Long approvalId) {
         return new RequestView(r.getRequestId(), r.getEmpId(), r.getWorkKind(), r.getWorkDate(), r.getStartAt(),
                 r.getEndAt(), r.getBreakMinutes(), r.getPlannedMinutes(), r.getReason(), r.getStatus(),
-                r.getRequestedAt(), r.getDecidedAt(), approvalId);
+                r.getRequestedAt(), r.getDecidedAt(), approvalId, r.getCompMethod());
     }
 
     private static AuthView authView(SpecialOvertimeAuth a) {

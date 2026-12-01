@@ -1,0 +1,228 @@
+package com.glassehr.overtime;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.glassehr.approval.ApprovalException;
+import com.glassehr.attendance.AgreementType;
+import com.glassehr.attendance.LaborAgreementDtos.CheckResult;
+import com.glassehr.attendance.LaborAgreementGuard;
+import com.glassehr.attendance.WorkHoursCalculator;
+import com.glassehr.attendance.WorkHoursLegalRules;
+import com.glassehr.legalrate.LegalScope;
+import com.glassehr.legalrate.LegalScopeKey;
+import com.glassehr.overtime.OvertimeDtos.ExpiredCompLeaveView;
+import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingService;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+/** #161 연장근로 보상 방식: 합의 없는 법인은 보상휴가 불가, 2시간 연장 × 1.5 = 3시간, 기한 지난 미사용 목록. */
+class OvertimeCompensationServiceTest {
+
+    static final String ENTER = "C001";
+    static final String SITE = "S01";
+    static final LocalDate DAY = LocalDate.of(2099, 3, 10);
+    static final Clock CLOCK = Clock.fixed(Instant.parse("2099-03-10T01:00:00Z"), ZoneId.of("Asia/Seoul"));
+    /**
+     * legal_rate 시드(seed/legal_rate_hr_current.sql, 근로기준법 제56조)와 같은 값: 연장·야간·휴일 50%, 휴일 8시간 초과 100%,
+     * 기준시간 8시간, 야간 22시~06시. 계산기는 이 값을 legal_rate 에서 받아 쓴다.
+     */
+    static final WorkHoursLegalRules.Applied APPLIED = new WorkHoursLegalRules.Applied(
+            new WorkHoursCalculator.Rules(480, 2400, 480, 22 * 60, 6 * 60),
+            new WorkHoursLegalRules.Rates(BigDecimal.valueOf(50), BigDecimal.valueOf(50), BigDecimal.valueOf(50),
+                    BigDecimal.valueOf(100)));
+
+    EnterSettingService settings;
+    LaborAgreementGuard guard;
+    LegalScope scope;
+    WorkHoursLegalRules legalRules;
+    CompLeaveGrantRepository grants;
+    OvertimeRequestRepository requests;
+    OvertimeCompensationService service;
+
+    @BeforeEach
+    void setUp() {
+        settings = mock(EnterSettingService.class);
+        guard = mock(LaborAgreementGuard.class);
+        scope = mock(LegalScope.class);
+        legalRules = mock(WorkHoursLegalRules.class);
+        grants = mock(CompLeaveGrantRepository.class);
+        requests = mock(OvertimeRequestRepository.class);
+        service = new OvertimeCompensationService(settings, guard, scope, legalRules, grants, requests, CLOCK);
+        setting(EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, 0);
+        setting(EnterSettingKey.OVERTIME_COMP_EMP_CHOICE, 1);
+        setting(EnterSettingKey.COMP_LEAVE_VALID_DAYS, 90);
+        when(scope.applies(eq(LegalScopeKey.OVERTIME_PREMIUM), eq(ENTER), any())).thenReturn(true);
+        when(legalRules.asOf(any())).thenReturn(APPLIED);
+        when(grants.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        noAgreement(AgreementType.COMPENSATORY_LEAVE);
+        noAgreement(AgreementType.HOLIDAY_SUBSTITUTION);
+    }
+
+    void setting(EnterSettingKey key, int value) {
+        when(settings.value(eq(ENTER), eq(key), any())).thenReturn(value);
+    }
+
+    void noAgreement(AgreementType type) {
+        when(guard.check(eq(ENTER), eq(type), any(), any(), any()))
+                .thenReturn(new CheckResult(false, type, null, null, null, null, "서면합의가 없어요"));
+    }
+
+    void agreement(AgreementType type, long id) {
+        when(guard.check(eq(ENTER), eq(type), any(), any(), any()))
+                .thenReturn(new CheckResult(true, type, id, "합의서", DAY.minusYears(1), null, null));
+    }
+
+    static OvertimeRequest request(OvertimeRequest.Kind kind, LocalDateTime start, LocalDateTime end) {
+        OvertimeRequest r = new OvertimeRequest(ENTER, 7L, kind, start, end, 0, "사유", start.minusDays(1));
+        ReflectionTestUtils.setField(r, "requestId", 11L);
+        return r;
+    }
+
+    @Test
+    void 합의_없는_법인은_보상휴가를_고를_수_없다() {
+        assertThatThrownBy(() -> service.decide(ENTER, SITE, OvertimeRequest.Kind.OVERTIME, DAY,
+                CompensationMethod.COMP_LEAVE))
+                .isInstanceOf(ApprovalException.class)
+                .hasMessageContaining("서면합의");
+        // 휴일대체도 HOLIDAY_SUBSTITUTION 합의가 없으면 안 된다.
+        assertThatThrownBy(() -> service.decide(ENTER, SITE, OvertimeRequest.Kind.HOLIDAY, DAY,
+                CompensationMethod.HOLIDAY_SUBSTITUTION))
+                .isInstanceOf(ApprovalException.class);
+    }
+
+    @Test
+    void 기본_방식이_보상휴가여도_합의가_없는_날은_가산수당으로_돌아간다() {
+        setting(EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, 1);
+        assertThat(service.decide(ENTER, SITE, OvertimeRequest.Kind.OVERTIME, DAY, null).method())
+                .isEqualTo(CompensationMethod.PREMIUM);
+
+        agreement(AgreementType.COMPENSATORY_LEAVE, 5L);
+        OvertimeCompensationService.Decision d = service.decide(ENTER, SITE, OvertimeRequest.Kind.OVERTIME, DAY, null);
+        assertThat(d.method()).isEqualTo(CompensationMethod.COMP_LEAVE);
+        assertThat(d.agreementId()).isEqualTo(5L);
+    }
+
+    @Test
+    void 제56조_미적용_규모면_보상휴가를_고를_수_없다() {
+        agreement(AgreementType.COMPENSATORY_LEAVE, 5L);
+        when(scope.applies(eq(LegalScopeKey.OVERTIME_PREMIUM), eq(ENTER), any())).thenReturn(false);
+        assertThatThrownBy(() -> service.decide(ENTER, SITE, OvertimeRequest.Kind.OVERTIME, DAY,
+                CompensationMethod.COMP_LEAVE)).isInstanceOf(ApprovalException.class);
+    }
+
+    @Test
+    void 사원_선택이_막혀_있으면_기본과_다른_방식은_거부() {
+        agreement(AgreementType.COMPENSATORY_LEAVE, 5L);
+        setting(EnterSettingKey.OVERTIME_COMP_EMP_CHOICE, 0);
+        assertThatThrownBy(() -> service.decide(ENTER, SITE, OvertimeRequest.Kind.OVERTIME, DAY,
+                CompensationMethod.COMP_LEAVE)).isInstanceOf(ApprovalException.class)
+                .hasMessageContaining("직접 고를 수 없어요");
+        assertThat(service.decide(ENTER, SITE, OvertimeRequest.Kind.OVERTIME, DAY, CompensationMethod.PREMIUM))
+                .isEqualTo(OvertimeCompensationService.Decision.PREMIUM);
+    }
+
+    @Test
+    void 휴일대체는_휴일근로만() {
+        agreement(AgreementType.HOLIDAY_SUBSTITUTION, 6L);
+        assertThatThrownBy(() -> service.decide(ENTER, SITE, OvertimeRequest.Kind.OVERTIME, DAY,
+                CompensationMethod.HOLIDAY_SUBSTITUTION)).isInstanceOf(ApprovalException.class);
+        assertThat(service.decide(ENTER, SITE, OvertimeRequest.Kind.HOLIDAY, DAY,
+                CompensationMethod.HOLIDAY_SUBSTITUTION).agreementId()).isEqualTo(6L);
+    }
+
+    @Test
+    void 연장_2시간을_보상휴가로_승인하면_3시간이_발생한다() {
+        agreement(AgreementType.COMPENSATORY_LEAVE, 5L);
+        OvertimeRequest r = request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(18, 0), DAY.atTime(20, 0));
+        r.chooseCompensation(CompensationMethod.COMP_LEAVE, 5L);
+
+        CompLeaveGrant g = service.onApproved(ENTER, r, SITE);
+
+        assertThat(g.getWorkMinutes()).isEqualTo(120);
+        assertThat(g.getGrantedMinutes()).isEqualTo(180);
+        assertThat(g.getUsedMinutes()).isZero();
+        assertThat(g.getExpiresOn()).isEqualTo(DAY.plusDays(90));
+        assertThat(g.getAgreementId()).isEqualTo(5L);
+    }
+
+    @Test
+    void 승인_때_합의가_없어졌으면_승인을_되돌리고_가산수당_신청은_발생_내역이_없다() {
+        OvertimeRequest r = request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(18, 0), DAY.atTime(20, 0));
+        r.chooseCompensation(CompensationMethod.COMP_LEAVE, 5L);
+        assertThatThrownBy(() -> service.onApproved(ENTER, r, SITE)).isInstanceOf(ApprovalException.class);
+
+        OvertimeRequest premium = request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(18, 0), DAY.atTime(20, 0));
+        assertThat(service.onApproved(ENTER, premium, SITE)).isNull();
+        verify(grants, never()).save(any());
+    }
+
+    @Test
+    void 보상휴가_시간_계산_야간과_휴일_8시간_초과() {
+        // 연장 21시~23시: 120분 × 1.5 + 야간 60분 × 0.5 = 210분
+        assertThat(CompLeaveCalculator.minutes(OvertimeRequest.Kind.OVERTIME, DAY.atTime(21, 0), DAY.atTime(23, 0),
+                120, APPLIED)).isEqualTo(210);
+        // 휴일 10시간(09~19시, 휴게 없음 가정): 8시간 × 1.5 + 2시간 × 2.0 = 960분
+        assertThat(CompLeaveCalculator.minutes(OvertimeRequest.Kind.HOLIDAY, DAY.atTime(9, 0), DAY.atTime(19, 0),
+                600, APPLIED)).isEqualTo(960);
+        // 자정을 넘는 야간: 23시~다음 날 07시 중 야간은 23~06시 420분
+        assertThat(CompLeaveCalculator.nightMinutes(DAY.atTime(23, 0), DAY.plusDays(1).atTime(7, 0), 22 * 60, 6 * 60))
+                .isEqualTo(420);
+        // 1분 미만 끝수는 올림: 1분 × 1.5 = 1.5 → 2분
+        assertThat(CompLeaveCalculator.minutes(OvertimeRequest.Kind.OVERTIME, DAY.atTime(18, 0), DAY.atTime(18, 1),
+                1, APPLIED)).isEqualTo(2);
+    }
+
+    @Test
+    void 기한이_지난_미사용_보상휴가_목록() {
+        agreement(AgreementType.COMPENSATORY_LEAVE, 5L);
+        OvertimeRequest r = request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(18, 0), DAY.atTime(20, 0));
+        r.chooseCompensation(CompensationMethod.COMP_LEAVE, 5L);
+        CompLeaveGrant g = service.onApproved(ENTER, r, SITE);
+        ReflectionTestUtils.setField(g, "grantId", 3L);
+        ReflectionTestUtils.setField(g, "usedMinutes", 60);
+        LocalDate asOf = DAY.plusDays(91);
+        when(grants.findExpiredUnused(ENTER, asOf)).thenReturn(List.of(g));
+
+        List<ExpiredCompLeaveView> list = service.expiredUnused(ENTER, asOf);
+
+        assertThat(list).containsExactly(new ExpiredCompLeaveView(3L, 7L, 11L, DAY, 120, 180, 60, 120,
+                DAY.plusDays(90)));
+    }
+
+    @Test
+    void 보상휴가로_처리한_신청은_가산수당_계산_대상에서_빠진다() {
+        service.premiumPayable(ENTER, 7L, DAY, DAY);
+        verify(requests).findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodNotOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY, DAY, OvertimeRequest.Status.APPROVED, CompensationMethod.COMP_LEAVE);
+    }
+
+    @Test
+    void 합의_없이_기본_방식을_보상휴가로_저장할_수_없다() {
+        OvertimeCompSettingValidator v = new OvertimeCompSettingValidator(guard, scope);
+        assertThatThrownBy(() -> v.validate(ENTER, EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, DAY, 1))
+                .isInstanceOf(EnterSettingService.SettingException.class);
+        v.validate(ENTER, EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, DAY, 0);
+
+        agreement(AgreementType.COMPENSATORY_LEAVE, 5L);
+        v.validate(ENTER, EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, DAY, 1);
+        // 법인 전체 기본값이라 회사 전체(사업장 null) 기준으로 합의서를 본다.
+        verify(guard, times(2)).check(ENTER, AgreementType.COMPENSATORY_LEAVE, DAY, DAY, null);
+    }
+}

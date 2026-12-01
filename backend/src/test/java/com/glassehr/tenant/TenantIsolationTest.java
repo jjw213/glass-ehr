@@ -61,6 +61,9 @@ class TenantIsolationTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private com.glassehr.overtime.CompLeaveGrantRepository compLeaveGrants;
+
     private boolean insertedT002;
     /** T001(C001) 그룹 관리자 */
     private String adminId;
@@ -130,6 +133,8 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM login_access_log WHERE login_id IN (?, ?)", adminId, otherId);
         jdbc.update("DELETE FROM app_user_role WHERE login_id IN (?, ?)", adminId, otherId);
         jdbc.update("DELETE FROM app_user WHERE login_id IN (?, ?)", adminId, otherId);
+        jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM overtime_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM biz_site WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", other);
@@ -272,5 +277,29 @@ class TenantIsolationTest {
         // T002 가 바꿔도 T001 설정은 그대로다.
         assertThat(body(mvc.perform(get("/api/tenant-settings").cookie(t1)).andExpect(status().isOk())))
                 .isEqualTo(before);
+    }
+
+    @Test
+    void 기한_지난_보상휴가_목록에_다른_고객사_법인_내역이_없다() throws Exception {
+        // #161: T002 법인의 기한 지난 미사용 보상휴가(합의서 ID 는 FK 가 없어 임의 값)
+        jdbc.update("INSERT INTO overtime_request (enter_cd, emp_id, work_kind, work_date, start_at, end_at,"
+                + " break_minutes, planned_minutes, reason, status, requested_at, decided_at, comp_method,"
+                + " comp_agreement_id) VALUES (?, ?, 'OVERTIME', DATE '2026-01-05', TIMESTAMP '2026-01-05 18:00:00',"
+                + " TIMESTAMP '2026-01-05 20:00:00', 0, 120, '시험', 'APPROVED', SYSTIMESTAMP, SYSTIMESTAMP,"
+                + " 'COMP_LEAVE', 1)", other, otherEmp);
+        long req = jdbc.queryForObject("SELECT request_id FROM overtime_request WHERE enter_cd = ?", Long.class, other);
+        jdbc.update("INSERT INTO comp_leave_grant (enter_cd, emp_id, request_id, work_date, work_minutes,"
+                + " granted_minutes, expires_on, agreement_id) VALUES (?, ?, ?, DATE '2026-01-05', 120, 180,"
+                + " DATE '2026-02-05', 1)", other, otherEmp, req);
+        long grant = jdbc.queryForObject("SELECT grant_id FROM comp_leave_grant WHERE enter_cd = ?", Long.class, other);
+        // 저장소 질의가 그 법인의 기한 지난 미사용분을 찾는지 확인(기한 당일은 아직 안 지남).
+        assertThat(compLeaveGrants.findExpiredUnused(other, java.time.LocalDate.of(2026, 2, 6)))
+                .extracting(g -> g.getGrantId()).containsExactly(grant);
+        assertThat(compLeaveGrants.findExpiredUnused(other, java.time.LocalDate.of(2026, 2, 5))).isEmpty();
+
+        Cookie t1 = session("T001", A, adminId);
+        mvc.perform(get("/api/comp-leaves/expired").param("asOf", "2026-02-06").cookie(t1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.grantId == " + grant + ")]").isEmpty());
     }
 }
