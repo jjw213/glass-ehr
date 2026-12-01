@@ -6,16 +6,17 @@ import java.util.Optional;
 /**
  * 법인별 회사 설정 키(#131, docs/tenant-design.md 7장). 모두 법정 수치가 아니라 회사 운영 설정이다.
  * 법인에 값이 없으면 {@link #property} 의 application.yml 값을 기본값으로 쓴다(새 법인의 기본값).
+ * {@link #property} 가 null 인 키는 기본값이 없다: 법인 값이 없으면 {@link EnterSettingMissingException}(409).
  * 범위(min·max)는 입력 검증용 운영 한계이고 법령 기준이 아니다.
  * 화면은 {@link #group} 으로 묶는다: '규모'(상시근로자 수)와 '운영 설정'(알림 일수·경고 기준 등, #172).
  */
 public enum EnterSettingKey {
     /**
-     * 그 법인(사업)의 상시근로자 수(명). 규모별로 시행일이 다른 조문(근로기준법 제55조 제2항·부칙 등)은
-     * legal_rate 의 적용 규모 하한과 이 값을 비교한다({@link com.glassehr.attendance.PublicHolidayPaidRule}).
+     * 그 법인(사업)의 상시근로자 수(명). 규모별 법령 적용({@link com.glassehr.legalrate.LegalScope})이 legal_scope 의
+     * 적용 최소 상시근로자 수와 이 값을 비교한다. 서버 전역 기본값을 두지 않는다(#171): 기존 법인은 V057 이 30명으로 채웠고,
+     * 새 법인은 만들 때 입력해야 한다. 값이 없는 날짜의 규모별 판정은 409 로 막는다(기본값으로 판정하지 않음).
      */
-    WORKPLACE_REGULAR_HEADCOUNT("glassehr.workplace.regular-headcount", "상시근로자 수", "명", 1, 1_000_000, "규모", 1,
-            false),
+    WORKPLACE_REGULAR_HEADCOUNT(null, "상시근로자 수", "명", 1, 1_000_000, "규모", 1, false),
     /** 근로계약 만료 알림 일수(#17). */
     CONTRACT_EXPIRY_ALERT_DAYS("glassehr.contract.expiry-alert-days", "근로계약 만료 알림", "일", 0, 3650),
     /** 기간제 사용기간 상한 알림 일수(#17). 상한 자체(기간제법 제4조)는 legal_rate. */

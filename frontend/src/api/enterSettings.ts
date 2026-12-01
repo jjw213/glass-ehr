@@ -9,10 +9,11 @@ export interface SettingEntry { effectiveFrom: string; value: number; updatedBy:
 /**
  * value·effectiveFrom = 오늘 적용되는 값(effectiveFrom null = 기본값 사용). entries = 적용시작일별 값(앞으로 적용될 값 포함).
  * group = 화면 묶음('규모', '운영 설정' #172). max 는 서버 상한이 있는 키면 그 상한까지(예: 첨부파일 크기).
+ * 상시근로자 수는 기본값이 없다(#171): defaultValue null, 오늘 적용되는 값도 없으면 value null(미등록).
  */
 export interface EnterSetting {
-  key: string; label: string; group: string; unit: string; min: number; max: number; defaultValue: number;
-  value: number; effectiveFrom: string | null; entries: SettingEntry[];
+  key: string; label: string; group: string; unit: string; min: number; max: number; defaultValue: number | null;
+  value: number | null; effectiveFrom: string | null; entries: SettingEntry[];
 }
 /** oldValue null = 그 적용시작일에 새로 등록. */
 export interface SettingChange {
@@ -46,7 +47,7 @@ export function validateSetting(s: Pick<EnterSetting, 'label' | 'unit' | 'min' |
 }
 
 const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
-  { key: 'WORKPLACE_REGULAR_HEADCOUNT', label: '상시근로자 수', group: '규모', unit: '명', min: 1, max: 1_000_000, defaultValue: 30 },
+  { key: 'WORKPLACE_REGULAR_HEADCOUNT', label: '상시근로자 수', group: '규모', unit: '명', min: 1, max: 1_000_000, defaultValue: null },
   { key: 'CONTRACT_EXPIRY_ALERT_DAYS', label: '근로계약 만료 알림', group: '운영 설정', unit: '일', min: 0, max: 3650, defaultValue: 30 },
   { key: 'CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS', label: '기간제 사용기간 상한 알림', group: '운영 설정', unit: '일', min: 0, max: 3650, defaultValue: 30 },
   { key: 'AGREEMENT_EXPIRY_ALERT_DAYS', label: '서면합의서 만료 예정 알림', group: '운영 설정', unit: '일', min: 0, max: 3650, defaultValue: 30 },

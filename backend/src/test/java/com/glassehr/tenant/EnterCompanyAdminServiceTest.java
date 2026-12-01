@@ -26,12 +26,24 @@ import org.springframework.jdbc.core.RowMapper;
 class EnterCompanyAdminServiceTest {
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    private final EnterCompanyAdminService service = new EnterCompanyAdminService(jdbc);
+    private final EnterSettingService settings = mock(EnterSettingService.class);
+    private final EnterCompanyAdminService service = new EnterCompanyAdminService(jdbc, settings);
     private final AuthUser group = new AuthUser("T001", "C001", "C001", "group1", null, Set.of("GROUP_ADMIN"), Set.of(),
             Set.of(), "127.0.0.1");
 
     private static CreateRequest req(String cd, String name, String biz, String src, String id, String pw) {
-        return new CreateRequest(cd, name, biz, src, id, pw);
+        return new CreateRequest(cd, name, biz, src, id, pw, 30);
+    }
+
+    /** #171: 상시근로자 수는 서버 기본값이 없어 새 법인을 만들 때 필수(1~1,000,000 정수). 없으면 400, 아무것도 쓰지 않는다. */
+    @Test
+    void 상시근로자_수가_없거나_범위_밖이면_400() {
+        for (Integer bad : new Integer[] {null, 0, 1_000_001}) {
+            assertThat(statusOf(new CreateRequest("C002", "법인", "0000000097", "C001", "a", "example-pass-1", bad)))
+                    .isEqualTo(HttpStatus.BAD_REQUEST);
+        }
+        verify(jdbc, never()).update(anyString(), any(Object[].class));
+        org.mockito.Mockito.verifyNoInteractions(settings);
     }
 
     private HttpStatus statusOf(CreateRequest r) {

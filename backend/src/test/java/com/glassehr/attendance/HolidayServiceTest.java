@@ -12,15 +12,16 @@ import com.glassehr.attendance.HolidayDtos.CompanyHolidayRequest;
 import com.glassehr.attendance.HolidayDtos.HolidayView;
 import com.glassehr.attendance.HolidayDtos.ImportResult;
 import com.glassehr.attendance.HolidayDtos.SubstitutionRequest;
-import com.glassehr.legalrate.LegalRateException;
-import com.glassehr.legalrate.LegalRateItem;
-import com.glassehr.legalrate.LegalRateRow;
-import com.glassehr.legalrate.LegalRateService;
-import com.glassehr.legalrate.LegalRateUnit;
+import com.glassehr.legalrate.LegalScope;
+import com.glassehr.legalrate.LegalScopeException;
+import com.glassehr.legalrate.LegalScopeKey;
+import com.glassehr.legalrate.LegalScopeMapper;
+import com.glassehr.legalrate.LegalScopeRow;
 import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingMissingException;
+import com.glassehr.tenant.EnterSettingRepository;
 import com.glassehr.tenant.EnterSettingTestSupport;
 import java.lang.reflect.Field;
-import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -107,22 +108,31 @@ class HolidayServiceTest {
             return out;
         });
         Clock clock = Clock.fixed(NOW.atZone(SEOUL).toInstant(), SEOUL);
-        // 가짜 기준값(실제 법정 값 아님): 2098년에는 적용 규모 하한 50명, 2099년부터 20명. 2098년 전은 기준값 없음.
-        // 이 사업장 상시근로자 수는 30명으로 둔다.
-        LegalRateService rates = mock(LegalRateService.class);
-        when(rates.getEffective(org.mockito.ArgumentMatchers.eq(LegalRateItem.PUBLIC_HOLIDAY_PAID_MIN_HEADCOUNT), any()))
-                .thenAnswer(inv -> {
-                    LocalDate d = inv.getArgument(1);
-                    if (d.isBefore(PAID_FROM)) {
-                        throw mock(LegalRateException.class);
-                    }
-                    BigDecimal min = d.isBefore(PAID_FROM_SMALL) ? BigDecimal.valueOf(50) : BigDecimal.valueOf(20);
-                    return new LegalRateRow(LegalRateItem.PUBLIC_HOLIDAY_PAID_MIN_HEADCOUNT.code(), PAID_FROM, null, min,
-                            LegalRateUnit.COUNT, "시험 부칙", null);
-                });
-        service = new HolidayService(holidays, agreements, new PublicHolidayPaidRule(rates,
-                EnterSettingTestSupport.defaults(Map.of(EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT, 30))), clock);
+        // 가짜 legal_scope 기준(실제 법정 값 아님): 키의 첫 시행일은 2096-01-01, 2098년에는 적용 최소 50명,
+        // 2099년부터 20명. 2096-01-01~2097-12-31 은 기준 행이 없다(기간 공백 → LegalScopeException).
+        String key = LegalScopeKey.PUBLIC_HOLIDAY_PAID.name();
+        LegalScopeMapper scopes = mock(LegalScopeMapper.class);
+        when(scopes.findFirstEffectiveFrom(key)).thenReturn(LocalDate.of(2096, 1, 1));
+        when(scopes.findEffective(eq(key), any())).thenAnswer(inv -> {
+            LocalDate d = inv.getArgument(1);
+            if (d.isBefore(PAID_FROM)) {
+                return List.of();
+            }
+            int min = d.isBefore(PAID_FROM_SMALL) ? 50 : 20;
+            LocalDate from = d.isBefore(PAID_FROM_SMALL) ? PAID_FROM : PAID_FROM_SMALL;
+            LocalDate to = d.isBefore(PAID_FROM_SMALL) ? PAID_FROM_SMALL : null;
+            return List.of(new LegalScopeRow(key, from, to, min, "시험법", "시험 부칙", "시험 근거",
+                    "https://example.invalid/test"));
+        });
+        // 이 법인 상시근로자 수(법인 설정)는 headcount 필드 값. null 이면 미등록.
+        EnterSettingRepository settingRepo = mock(EnterSettingRepository.class);
+        when(settingRepo.findEffective(eq(ENTER), eq(EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT.name()), any()))
+                .thenAnswer(inv -> Optional.ofNullable(headcount));
+        service = new HolidayService(holidays, agreements, new PublicHolidayPaidRule(new LegalScope(scopes,
+                EnterSettingTestSupport.withRepo(settingRepo, Map.of()))), clock);
     }
+
+    private Integer headcount = 30;
 
     private Optional<Holiday> byId(Object id) {
         return rows.stream().filter(h -> h.getHolidayId().equals(id)).findFirst();
@@ -217,7 +227,24 @@ class HolidayServiceTest {
     @Test
     void 적용_규모_기준값이_없는_날짜가_있으면_유급으로_저장하지_않는다() {
         String csv = CSV + "2097-12-31,시험 기준값 없는 공휴일,법정공휴일,시험 규정 제1조,2099-01-01\n";
-        assertThatThrownBy(() -> service.importPublicHolidays(ENTER,csv, "hr1")).isInstanceOf(LegalRateException.class);
+        assertThatThrownBy(() -> service.importPublicHolidays(ENTER,csv, "hr1")).isInstanceOf(LegalScopeException.class);
+        assertThat(rows).isEmpty();
+    }
+
+    @Test
+    void 키의_첫_시행일_전_날짜는_시행_전이라_422() {
+        String csv = CSV + "2095-12-31,시험 첫 시행 전 공휴일,법정공휴일,시험 규정 제1조,2099-01-01\n";
+        assertThatThrownBy(() -> service.importPublicHolidays(ENTER, csv, "hr1"))
+                .satisfies(t -> assertThat(status(t)).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY));
+        assertThat(rows).isEmpty();
+    }
+
+    /** #171: 상시근로자 수가 등록되지 않은 법인은 기본값으로 판정하지 않고 막는다(409, AttendanceErrorHandler). */
+    @Test
+    void 상시근로자_수가_없는_법인은_유급_공휴일을_넣을_수_없다() {
+        headcount = null;
+        assertThatThrownBy(() -> service.importPublicHolidays(ENTER, CSV, "hr1"))
+                .isInstanceOf(EnterSettingMissingException.class);
         assertThat(rows).isEmpty();
     }
 

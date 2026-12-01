@@ -93,7 +93,7 @@ class EnterCompanyAdminOracleTest {
     }
 
     private CreateResult create(String cd, String biz, String source) {
-        return service.create(group, new CreateRequest(cd, "IT 새 법인(예시)", biz, source, "it.admin", PW));
+        return service.create(group, new CreateRequest(cd, "IT 새 법인(예시)", biz, source, "it.admin", PW, 4));
     }
 
     @Test
@@ -103,6 +103,10 @@ class EnterCompanyAdminOracleTest {
         assertThat(jdbc.queryForObject("SELECT tenant_id FROM enter_company WHERE enter_cd = ?", String.class, NEW))
                 .isEqualTo("T001");
         assertThat(r.company().bizRegNo()).isEqualTo("0000000193");
+        // #171: 상시근로자 수는 만든 날부터 적용되는 법인 값과 변경 이력으로 남는다.
+        assertThat(jdbc.queryForObject("SELECT setting_value FROM enter_setting WHERE enter_cd = ?"
+                + " AND setting_key = 'WORKPLACE_REGULAR_HEADCOUNT'", Integer.class, NEW)).isEqualTo(4);
+        assertThat(count("enter_setting_hist", NEW)).isEqualTo(1);
         assertThat(count("common_code_group", NEW)).isEqualTo(count("common_code_group", SRC));
         assertThat(count("common_code", NEW)).isEqualTo(count("common_code", SRC)).isPositive();
         assertThat(jdbc.queryForList("SELECT site_code FROM biz_site WHERE enter_cd = ?", String.class, NEW))
@@ -162,7 +166,8 @@ class EnterCompanyAdminOracleTest {
         TransactionTemplate inner = new TransactionTemplate(tx);
         inner.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         assertThatThrownBy(() -> inner.executeWithoutResult(s -> {
-            service.create(group, new CreateRequest("ZZIT4", "IT 실패 법인(예시)", "0000000194", "C001", "it.admin", PW));
+            service.create(group, new CreateRequest("ZZIT4", "IT 실패 법인(예시)", "0000000194", "C001", "it.admin", PW,
+                    30));
             throw new IllegalStateException("IT 강제 실패");
         })).isInstanceOf(IllegalStateException.class);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM enter_company WHERE enter_cd = 'ZZIT4'", Integer.class)).isZero();
