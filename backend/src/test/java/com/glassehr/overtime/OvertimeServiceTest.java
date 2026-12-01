@@ -50,6 +50,7 @@ class OvertimeServiceTest {
     ApprovalService approvals;
     EmployeeRepository employees;
     WorkPolicyService policies;
+    OvertimeCompensationService compensation;
     OvertimeService service;
     AuthUser me;
 
@@ -61,7 +62,10 @@ class OvertimeServiceTest {
         employees = mock(EmployeeRepository.class);
         policies = mock(WorkPolicyService.class);
         when(policies.forEmployee(any(), anyLong(), any())).thenReturn(WorkPolicyRules.SYSTEM_DEFAULT);
-        service = new OvertimeService(requests, auths, approvals, employees, policies, CLOCK);
+        compensation = mock(OvertimeCompensationService.class);
+        when(compensation.decide(any(), any(), any(), any(), any()))
+                .thenReturn(OvertimeCompensationService.Decision.PREMIUM);
+        service = new OvertimeService(requests, auths, approvals, employees, policies, compensation, CLOCK);
         me = mock(AuthUser.class);
         when(me.enterCd()).thenReturn(ENTER);
         when(me.empId()).thenReturn(EMP);
@@ -178,7 +182,8 @@ class OvertimeServiceTest {
     @Test
     void 결재_결과를_신청_상태에_반영하고_승인_전에_한도를_검사한다() {
         OvertimeLimitChecker limits = mock(OvertimeLimitChecker.class);
-        OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees, limits, CLOCK);
+        OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees, limits, compensation,
+                CLOCK);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, EVENING,
                 EVENING.plusHours(1), 0, "사유", EVENING.minusDays(1));
         when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(r));
@@ -201,7 +206,7 @@ class OvertimeServiceTest {
     @Test
     void 다른_법인_결재_결과는_신청을_바꾸지_않는다() {
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
-                mock(OvertimeLimitChecker.class), CLOCK);
+                mock(OvertimeLimitChecker.class), compensation, CLOCK);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, EVENING,
                 EVENING.plusHours(1), 0, "사유", EVENING.minusDays(1));
         when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(r));
@@ -212,7 +217,7 @@ class OvertimeServiceTest {
     @Test
     void 결재_상세에_원본_신청_내용을_제공한다() {
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
-                mock(OvertimeLimitChecker.class), CLOCK);
+                mock(OvertimeLimitChecker.class), compensation, CLOCK);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.HOLIDAY, EVENING,
                 EVENING.plusHours(3), 30, "긴급 점검", EVENING.minusDays(1));
         org.springframework.test.util.ReflectionTestUtils.setField(r, "requestId", 12L);

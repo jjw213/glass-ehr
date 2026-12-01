@@ -53,6 +53,9 @@ class EnterSettingServiceTest {
         }
         // 0/1 설정(#142 취소 발령 사유 필수)은 0~1 범위 기본값
         m.put(EnterSettingKey.APPOINTMENT_CANCEL_REASON_REQUIRED, 1);
+        // #161 연장근로 보상 방식(0=가산수당)·사원 선택(0=불가)도 0~1 범위
+        m.put(EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, 0);
+        m.put(EnterSettingKey.OVERTIME_COMP_EMP_CHOICE, 0);
         return m;
     }
 

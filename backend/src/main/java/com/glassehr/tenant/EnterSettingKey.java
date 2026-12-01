@@ -38,7 +38,17 @@ public enum EnterSettingKey {
      * 법인 값은 그 이하만 받는다. 기본값 = 서버 상한(바이트 ÷ 1MB, 내림) = 이 법인 값의 최대값({@link #capByDefault}).
      */
     AGREEMENT_MAX_FILE_MB("glassehr.agreement.max-file-bytes", "서면합의서 첨부파일 최대 크기", "MB", 1, 1024, "운영 설정",
-            1024L * 1024L, true);
+            1024L * 1024L, true),
+    /**
+     * 연장·야간·휴일근로 기본 보상 방식(#161, 0 = 가산수당, 1 = 보상휴가). 1 은 근로기준법 제57조에 따라
+     * 근로자대표와의 보상휴가 서면합의가 적용시작일에 유효해야 저장된다({@link EnterSettingValidator}).
+     */
+    OVERTIME_COMP_DEFAULT_METHOD("glassehr.overtime.comp-default-method", "연장근로 기본 보상 방식(0=가산수당, 1=보상휴가)",
+            "", 0, 1),
+    /** 사원이 연장·휴일근로를 신청할 때 보상 방식을 고를 수 있는지(#161, 1 = 허용, 0 = 법인 기본 방식만). */
+    OVERTIME_COMP_EMP_CHOICE("glassehr.overtime.comp-emp-choice", "사원 신청 시 보상 방식 선택(1=허용, 0=불가)", "", 0, 1),
+    /** 보상휴가 사용기한(#161, 근로일부터 일수). 법정 수치가 아니라 회사가 정한다. 기한이 지난 미사용분은 수당 지급 대상. */
+    COMP_LEAVE_VALID_DAYS("glassehr.overtime.comp-leave-valid-days", "보상휴가 사용기한", "일", 1, 3650);
 
     final String property;
     final String label;
