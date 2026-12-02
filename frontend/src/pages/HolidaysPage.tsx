@@ -13,7 +13,7 @@ import { useData, useStore } from '../state/store';
 export function HolidaysPage() {
   const { me } = useData();
   const { toast } = useStore();
-  return <HolidayCalendar api={holidayApi} toast={toast} canManage={canManageHolidays(me.role)} today={seoulToday()} />;
+  return <HolidayCalendar api={holidayApi} toast={toast} canManage={canManageHolidays(me.role, me.permissions)} today={seoulToday()} />;
 }
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];

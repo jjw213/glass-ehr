@@ -57,10 +57,22 @@ class AuthSchemaScriptTest {
         assertThat(v033.toUpperCase()).doesNotContain("DELETE ").doesNotContain("TRUNCATE ");
         TestAuthUsers.v011Matrix().forEach((role, ps) -> assertThat(ps.contains(Permission.ENTER_SWITCH))
                 .as(role).isEqualTo(role.equals(AuthUser.ROLE_GROUP_ADMIN)));
-        // V052(#130)가 법인 관리 권한을 더한다. 그룹 관리자 권한은 이 둘뿐이다.
+        // V052(#130)가 법인 관리 권한을, V063(#180)이 역할·권한 관리 권한을 더한다. 그룹 관리자 권한은 이 셋뿐이다.
         assertThat(TestAuthUsers.v011Matrix().get(AuthUser.ROLE_GROUP_ADMIN))
-                .containsExactlyInAnyOrder(Permission.ENTER_SWITCH, Permission.ENTER_COMPANY_MANAGE);
+                .containsExactlyInAnyOrder(Permission.ENTER_SWITCH, Permission.ENTER_COMPANY_MANAGE, Permission.ROLE_MANAGE);
     }
+
+    @Test
+    void V063은_역할_관리_권한을_그룹_관리자에게만_주고_기본_역할을_고객사마다_복사한다() throws IOException {
+        String v063 = new ClassPathResource("db/oracle/V063__tenant_role.sql").getContentAsString(StandardCharsets.UTF_8);
+        assertThat(v063).doesNotContain("{").doesNotContain("}");
+        assertThat(v063.toUpperCase()).doesNotContain("DELETE ").doesNotContain("TRUNCATE ");
+        assertThat(all(v063, "INSERT INTO app_role \\(role_code, role_name, sort_order\\) VALUES \\('([A-Z_]+)'")).isEmpty();
+        TestAuthUsers.v011Matrix().forEach((role, ps) -> assertThat(ps.contains(Permission.ROLE_MANAGE))
+                .as(role).isEqualTo(role.equals(AuthUser.ROLE_GROUP_ADMIN)));
+        // 그룹 관리자·자동 역할은 권한을 바꿀 수 없다(마지막 그룹 관리자가 스스로 잠그지 않게).
+        assertThat(v063).contains("CASE WHEN r.role_code IN ('GROUP_ADMIN', 'DEPT_HEAD', 'EMPLOYEE') THEN 'N' ELSE 'Y' END")
+                .contains("FROM tenant t CROSS JOIN app_role r").contains("FROM tenant t CROSS JOIN app_role_permission p");    }
 
     @Test
     void V052는_법인_관리_권한을_그룹_관리자에게만_준다() throws IOException {

@@ -18,7 +18,7 @@ import { useData, useStore } from '../state/store';
 export function CodesPage() {
   const { me } = useData();
   const { toast } = useStore();
-  if (!canManageCodes(me.role)) {
+  if (!canManageCodes(me.role, me.permissions)) {
     return (
       <>
         <PageHead title="공통코드 관리" />

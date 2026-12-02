@@ -18,7 +18,7 @@ import { useData } from '../state/store';
 export function FamilyLeavesPage() {
   const { me } = useData();
   const [patterns, setPatterns] = useState<WorkPattern[]>([]);
-  const allowed = canManageFamilyLeaves(me.role);
+  const allowed = canManageFamilyLeaves(me.role, me.permissions);
   useEffect(() => {
     if (!allowed) return;
     let alive = true;

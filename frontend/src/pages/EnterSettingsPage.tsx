@@ -16,7 +16,7 @@ import { useData, useStore } from '../state/store';
 export function EnterSettingsPage() {
   const { me } = useData();
   const { toast } = useStore();
-  if (!canManageEnterSettings(me.role)) {
+  if (!canManageEnterSettings(me.role, me.permissions)) {
     return (
       <>
         <PageHead title="회사 설정" />

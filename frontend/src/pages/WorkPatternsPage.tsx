@@ -13,7 +13,7 @@ import { useData, useStore } from '../state/store';
 export function WorkPatternsPage() {
   const { me } = useData();
   const { toast } = useStore();
-  if (!canManageWorkPatterns(me.role)) {
+  if (!canManageWorkPatterns(me.role, me.permissions)) {
     return (
       <>
         <PageHead title="근무유형 관리" />

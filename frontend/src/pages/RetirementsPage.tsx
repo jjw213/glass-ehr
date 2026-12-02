@@ -21,7 +21,7 @@ import { useData } from '../state/store';
 export function RetirementsPage() {
   const { me } = useData();
   const { codes } = useCodes(CODE_GROUP.RETIREMENT_REASON);
-  if (!canManageRetirements(me.role)) {
+  if (!canManageRetirements(me.role, me.permissions)) {
     return (
       <>
         <PageHead title="퇴직 처리" />

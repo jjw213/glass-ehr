@@ -20,7 +20,7 @@ import { useData } from '../state/store';
  */
 export function AppointmentsPage() {
   const { me } = useData();
-  if (!canManageAppointments(me.role)) {
+  if (!canManageAppointments(me.role, me.permissions)) {
     return (
       <>
         <PageHead title="인사발령" />

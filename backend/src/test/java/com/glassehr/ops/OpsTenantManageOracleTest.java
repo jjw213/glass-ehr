@@ -70,6 +70,7 @@ class OpsTenantManageOracleTest {
         userId = "it-opstu-" + suffix.toLowerCase();
         jdbc.update("INSERT INTO tenant (tenant_id, tenant_name, slug, status) VALUES (?, ?, ?, 'ACTIVE')",
                 tenant, "IT 운영 고객사 " + suffix + "(예시)", slug);
+        com.glassehr.auth.TenantRoleService.copyDefaults(jdbc, tenant);
         for (String m : TenantModules.ALL) {
             jdbc.update("INSERT INTO tenant_module (tenant_id, module_id, enabled, started_at)"
                     + " VALUES (?, ?, 'Y', DATE '2026-01-01')", tenant, m);
@@ -93,6 +94,8 @@ class OpsTenantManageOracleTest {
         jdbc.update("DELETE FROM app_user WHERE enter_cd = ?", enter);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", enter);
         jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ?", tenant);
+        jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ?", tenant);
+        jdbc.update("DELETE FROM tenant_role WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant WHERE tenant_id = ?", tenant);
     }
 

@@ -1,0 +1,108 @@
+package com.glassehr.auth;
+
+import com.glassehr.auth.TenantRoleService.Member;
+import com.glassehr.auth.TenantRoleService.MemberRequest;
+import com.glassehr.auth.TenantRoleService.RoleException;
+import com.glassehr.auth.TenantRoleService.RoleView;
+import com.glassehr.auth.TenantRoleService.RolesResponse;
+import com.glassehr.auth.TenantRoleService.SaveRequest;
+import com.glassehr.tenant.TenantModules;
+import java.util.List;
+import java.util.Map;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 고객사 역할·권한 관리 API(#180). 권한 {@link Permission#ROLE_MANAGE}(GROUP_ADMIN, V063). 고객사는 세션에서만 꺼낸다.
+ * <ul>
+ *   <li>GET /api/admin/roles — 세션 고객사의 역할(권한·사용 계정 수)과 고를 수 있는 권한 목록</li>
+ *   <li>POST /api/admin/roles — {roleName, permissions} 새 역할(201)</li>
+ *   <li>PUT /api/admin/roles/{roleCode} — {roleName, permissions} 이름·권한 수정(권한 수정 불가 역할은 409)</li>
+ *   <li>DELETE /api/admin/roles/{roleCode} — 기본 역할·사용 중 역할은 409</li>
+ *   <li>GET /api/admin/roles/{roleCode}/members — 사용처(고객사의 모든 법인 계정)</li>
+ *   <li>POST /api/admin/roles/{roleCode}/members — {loginId} 현재 법인 계정에 부여</li>
+ *   <li>DELETE /api/admin/roles/{roleCode}/members/{loginId} — 현재 법인 계정에서 회수(마지막 그룹 관리자는 409)</li>
+ * </ul>
+ * 다른 고객사의 역할 코드는 404.
+ */
+@RestController
+@RequiresModule(TenantModules.SYSTEM)
+@RequestMapping("/api/admin/roles")
+public class TenantRoleController {
+
+    private final TenantRoleService service;
+
+    public TenantRoleController(TenantRoleService service) {
+        this.service = service;
+    }
+
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @GetMapping
+    public RolesResponse list(AuthUser user) {
+        return service.list(user);
+    }
+
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @PostMapping
+    public ResponseEntity<RoleView> create(@RequestBody SaveRequest req, AuthUser user) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(service.create(user, req));
+    }
+
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @PutMapping("/{roleCode}")
+    public RoleView update(@PathVariable String roleCode, @RequestBody SaveRequest req, AuthUser user) {
+        return service.update(user, roleCode, req);
+    }
+
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @DeleteMapping("/{roleCode}")
+    public ResponseEntity<Void> delete(@PathVariable String roleCode, AuthUser user) {
+        service.delete(user, roleCode);
+        return ResponseEntity.noContent().build();
+    }
+
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @GetMapping("/{roleCode}/members")
+    public List<Member> members(@PathVariable String roleCode, AuthUser user) {
+        return service.members(user, roleCode);
+    }
+
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @PostMapping("/{roleCode}/members")
+    public List<Member> addMember(@PathVariable String roleCode, @RequestBody MemberRequest req, AuthUser user) {
+        return service.addMember(user, roleCode, req);
+    }
+
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @DeleteMapping("/{roleCode}/members/{loginId}")
+    public List<Member> removeMember(@PathVariable String roleCode, @PathVariable String loginId, AuthUser user) {
+        return service.removeMember(user, roleCode, loginId);
+    }
+
+    @ExceptionHandler(RoleException.class)
+    ResponseEntity<Map<String, String>> role(RoleException e) {
+        return ResponseEntity.status(e.status()).body(Map.of("error", e.getMessage()));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<Map<String, String>> unreadable(HttpMessageNotReadableException e) {
+        return ResponseEntity.badRequest().body(Map.of("error", "요청 형식이 올바르지 않아요"));
+    }
+
+    /** 같은 이름·코드를 동시에 만들면 UNIQUE·PK 충돌 — 트랜잭션은 되돌려진다. */
+    @ExceptionHandler(DuplicateKeyException.class)
+    ResponseEntity<Map<String, String>> conflict(DuplicateKeyException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "같은 이름의 역할이 이미 있어요. 다시 시도해 주세요"));
+    }
+}

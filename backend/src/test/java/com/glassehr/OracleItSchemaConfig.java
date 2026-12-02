@@ -397,6 +397,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V062__tenant_rrn_key.sql"))
                     .execute(dataSource);
         }
+        Integer tenantRole = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_ROLE'", Integer.class);
+        if (tenantRole == null || tenantRole == 0) {
+            // #180: 고객사별 역할·권한
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V063__tenant_role.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

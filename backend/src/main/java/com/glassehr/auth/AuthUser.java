@@ -89,6 +89,9 @@ public record AuthUser(String tenantId, String enterCd, String homeEnterCd, Stri
             r = RequestActor.Role.HR;
         } else if (roles.contains(ROLE_PAYROLL)) {
             r = RequestActor.Role.PAYROLL;
+        } else if (has(Permission.RRN_REVEAL)) {
+            // 사용자 정의 역할과 편집 가능한 기본 역할도 서비스의 기존 원문 조회 검사까지 통과시킨다.
+            r = RequestActor.Role.HR;
         } else if (roles.contains(ROLE_ADMIN)) {
             r = RequestActor.Role.ADMIN;
         } else {

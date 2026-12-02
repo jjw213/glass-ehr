@@ -16,7 +16,7 @@ import { useData } from '../state/store';
  */
 export function PrivacyLogsPage() {
   const { me } = useData();
-  if (!canReadPrivacyLogs(me.role)) {
+  if (!canReadPrivacyLogs(me.role, me.permissions)) {
     return (
       <>
         <PageHead title="개인정보 조회 로그" />

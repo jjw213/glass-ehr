@@ -26,3 +26,16 @@ INSERT INTO tenant_module (tenant_id, module_id, enabled, started_at) VALUES ('T
 INSERT INTO tenant_module (tenant_id, module_id, enabled, started_at) VALUES ('T002', 'messages', 'Y', DATE '2026-01-01');
 INSERT INTO tenant_module (tenant_id, module_id, enabled, started_at) VALUES ('T002', 'system', 'Y', DATE '2026-01-01');
 INSERT INTO tenant_module (tenant_id, module_id, enabled, started_at) VALUES ('T002', 'settings', 'Y', DATE '2026-01-01');
+
+-- T002 기본 역할(#180): V063 이후에 이 파일을 넣으면 공통 역할을 복사한다(TenantRoleService.copyDefaults 와 같은 규칙).
+-- V063 전에 넣었으면 V063 이 이미 복사했으므로 NOT EXISTS 로 건너뛴다.
+INSERT INTO tenant_role (tenant_id, role_code, role_name, sort_order, builtin_yn, perm_editable_yn)
+SELECT 'T002', r.role_code, r.role_name, r.sort_order, 'Y',
+       CASE WHEN r.role_code IN ('GROUP_ADMIN', 'DEPT_HEAD', 'EMPLOYEE') THEN 'N' ELSE 'Y' END
+  FROM app_role r
+ WHERE NOT EXISTS (SELECT 1 FROM tenant_role t WHERE t.tenant_id = 'T002' AND t.role_code = r.role_code);
+INSERT INTO tenant_role_permission (tenant_id, role_code, perm_code)
+SELECT 'T002', p.role_code, p.perm_code
+  FROM app_role_permission p
+ WHERE NOT EXISTS (SELECT 1 FROM tenant_role_permission t
+                    WHERE t.tenant_id = 'T002' AND t.role_code = p.role_code AND t.perm_code = p.perm_code);

@@ -61,6 +61,7 @@ class TenantModuleOracleTest {
         ent = "ZN" + suffix;
         jdbc.update("INSERT INTO tenant (tenant_id, tenant_name, slug, status) VALUES (?, 'IT 모듈 고객사(예시)', ?, 'ACTIVE')",
                 tenant, "itm-" + suffix.toLowerCase());
+        com.glassehr.auth.TenantRoleService.copyDefaults(jdbc, tenant);
         jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
                 + " VALUES (?, 'IT 모듈 고객사 법인(예시)', ?, 'Y', 0, ?)", ent,
                 "95" + String.format("%08d", (long) (Math.random() * 100_000_000L)), tenant);
@@ -83,6 +84,8 @@ class TenantModuleOracleTest {
         jdbc.update("DELETE FROM privacy_access_log WHERE enter_cd = ? OR accessor_enter_cd = ?", ent, ent);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", ent);
         jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ?", tenant);
+        jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ?", tenant);
+        jdbc.update("DELETE FROM tenant_role WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant WHERE tenant_id = ?", tenant);
     }
 
