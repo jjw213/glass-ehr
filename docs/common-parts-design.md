@@ -178,7 +178,7 @@
 
 - 금액과 수량 중 하나만 채운다(CHECK). 금액은 원 단위 정수, 시간은 분 단위 정수.
 - 같은 사원·월·항목에 여러 행이 있을 수 있다(출처별). 계산은 `ACTIVE` 행 합계를 쓴다.
-- 모듈 연계는 `PayrollInputWriter.put(enterCd, empId, payMonth, itemCode, value, sourceType, sourceRef, reason)` 하나로 한다. 같은 `(source_type, source_ref, item_code)`를 다시 넣으면 기존 행을 취소하고 새 행을 넣는다(재처리 멱등).
+- 모듈 연계는 `PayrollInputWriter.put(enterCd, empId, payMonth, itemCode, value, sourceType, sourceRef, reason)` 하나로 한다. 같은 `(enter_cd, emp_id, pay_month, source_type, source_ref, item_code)`를 다시 넣으면 기존 행을 취소하고 새 행을 넣는다(재처리 멱등). 따라서 여러 사원의 입력을 담은 한 파일이나 같은 원래 월을 참조하는 소급 입력도 사원·귀속월별 행을 서로 취소하지 않는다.
 
 ### 3.2 마감 후 수정 규칙
 
