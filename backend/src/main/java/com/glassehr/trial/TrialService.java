@@ -1,5 +1,6 @@
 package com.glassehr.trial;
 
+import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.LoginService;
 import com.glassehr.auth.TenantRoleService;
 import com.glassehr.ops.OpsAudit;
@@ -286,6 +287,9 @@ public class TrialService {
         }
         int headcount = TrialForm.BAND_HEADCOUNT.get((String) app.get("headcount_band"));
         enters.createInTenant(tenantId, by, enterCd, company, bizRegNo, sourceEnterCd, ADMIN_LOGIN_ID, hash, headcount);
+        // 새 고객사의 유일한 관리자가 역할·법인 관리를 이어 갈 수 있도록 최초 계정에는 그룹 관리자도 부여한다.
+        jdbc.update("INSERT INTO app_user_role (enter_cd, login_id, role_code) VALUES (?, ?, ?)", enterCd,
+                ADMIN_LOGIN_ID, AuthUser.ROLE_GROUP_ADMIN);
         demo.load(enterCd, now.toLocalDate());
         jdbc.update("UPDATE trial_application SET status = 'CREATED', tenant_id = ?, decided_by = ?, decided_at = ?,"
                 + " password_hash = NULL WHERE application_id = ?", tenantId, by, Timestamp.valueOf(now), id);

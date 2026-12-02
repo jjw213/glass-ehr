@@ -176,6 +176,9 @@ class TrialOracleTest {
         assertThat(tenantStatus(id)).isEqualTo("TRIAL");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM trial_application WHERE application_id = ? AND status = 'CREATED'"
                 + " AND password_hash IS NULL", Integer.class, id)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT role_code FROM app_user_role WHERE enter_cd = ? AND login_id = ?"
+                + " ORDER BY role_code", String.class, TrialService.enterCdOf(id), TrialService.ADMIN_LOGIN_ID))
+                .containsExactly("ADMIN", "GROUP_ADMIN");
 
         Cookie customer = trialLogin(id).andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
         mvc.perform(get("/api/auth/me").cookie(customer)).andExpect(status().isOk())
