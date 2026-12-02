@@ -154,14 +154,27 @@ public class EnterCompanyAdminService {
         if (dup != null && dup > 0) {
             throw new AdminException(HttpStatus.CONFLICT, "이미 쓰는 법인 코드나 사업자등록번호예요");
         }
+        return createInTenant(user.tenantId(), user.loginId(), enterCd, name, bizRegNo, source, loginId,
+                LoginService.hash(password), req.regularHeadcount());
+    }
+
+    /**
+     * 검사를 마친 값으로 고객사에 법인을 만들고 원본 법인의 기준 데이터를 복사한 뒤 첫 관리자(ADMIN) 계정을 만든다.
+     * 그룹 관리자의 법인 추가({@link #create})와 무료체험 고객사 생성(#178, 원본은 설정한 기준 법인)이 같이 쓴다.
+     * 호출하는 쪽 트랜잭션 안에서 돈다. 원본 법인이 있는지·코드가 겹치지 않는지는 호출하는 쪽이 확인한다.
+     */
+    @Transactional
+    public CreateResult createInTenant(String tenantId, String by, String enterCd, String name, String bizRegNo,
+            String source, String loginId, String passwordHash, int regularHeadcount) {
+        EnterSettingKey headcountKey = EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT;
         Integer maxSort = jdbc.queryForObject("SELECT NVL(MAX(sort_order), 0) FROM enter_company WHERE tenant_id = ?",
-                Integer.class, user.tenantId());
+                Integer.class, tenantId);
         int sortOrder = (maxSort == null ? 0 : maxSort) + 10;
         jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
-                + " VALUES (?, ?, ?, 'Y', ?, ?)", enterCd, name, bizRegNo, sortOrder, user.tenantId());
+                + " VALUES (?, ?, ?, 'Y', ?, ?)", enterCd, name, bizRegNo, sortOrder, tenantId);
         // 상시근로자 수: 만든 날(서울)부터 적용, 변경 이력도 남긴다. 그 전 날짜가 필요하면 회사 설정에서 적용시작일을 당겨 등록한다.
         settings.update(enterCd, headcountKey.name(), new EnterSettingService.UpdateRequest(LocalDate.now(clock),
-                java.math.BigDecimal.valueOf(req.regularHeadcount())), user.loginId());
+                java.math.BigDecimal.valueOf(regularHeadcount)), by);
 
         Map<String, Integer> copied = new LinkedHashMap<>();
         copied.put("common_code_group", jdbc.update("INSERT INTO common_code_group (enter_cd, group_code, group_name,"
@@ -188,15 +201,15 @@ public class EnterCompanyAdminService {
         copied.put("holiday", jdbc.update("INSERT INTO holiday (enter_cd, holiday_date, holiday_name, holiday_kind, paid_yn,"
                 + " source_ref, verified_date, note, created_by) SELECT ?, holiday_date, holiday_name, holiday_kind, paid_yn,"
                 + " source_ref, verified_date, note, ? FROM holiday WHERE enter_cd = ? AND holiday_kind <> 'REPLACEMENT'",
-                enterCd, user.loginId(), source));
+                enterCd, by, source));
 
         List<String> skipped = new ArrayList<>();
-        int templates = copyTemplates(source, enterCd, user.loginId(), skipped);
+        int templates = copyTemplates(source, enterCd, by, skipped);
         copied.put("approval_template", templates);
 
         LocalDateTime now = LocalDateTime.now(clock);
         jdbc.update("INSERT INTO app_user (enter_cd, login_id, emp_id, active_yn, password_hash, password_changed_at)"
-                + " VALUES (?, ?, NULL, 'Y', ?, ?)", enterCd, loginId, LoginService.hash(password), Timestamp.valueOf(now));
+                + " VALUES (?, ?, NULL, 'Y', ?, ?)", enterCd, loginId, passwordHash, Timestamp.valueOf(now));
         jdbc.update("INSERT INTO app_user_role (enter_cd, login_id, role_code) VALUES (?, ?, ?)", enterCd, loginId,
                 FIRST_ADMIN_ROLE);
         return new CreateResult(new CompanyView(enterCd, name, bizRegNo, true, sortOrder), copied, skipped, loginId);

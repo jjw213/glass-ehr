@@ -104,3 +104,20 @@ glassehr:
     code-check-max-failures: ${SAAS_CODE_CHECK_MAX_FAILURES:10}
     code-check-window: ${SAAS_CODE_CHECK_WINDOW:10m}
     code-check-min-duration: ${SAAS_CODE_CHECK_MIN_DURATION:300ms}
+  # 무료체험 신청(#178, docs/saas-design.md 2.2). 법정 수치가 아니라 운영 설정이다.
+  # approval-mode: MANUAL = 운영자 승인 후 생성(기본), AUTO = 신청 즉시 생성. days: 체험 기간(일).
+  # max-per-ip·max-per-email: limit-window 동안 받는 신청 수(CAPTCHA 대신 횟수 제한).
+  # source-enter-cd: 체험 법인에 기준 데이터(공통코드·사업장·근무유형·공휴일·결재 양식)를 복사할 법인.
+  # privacy-retention-days: 거절·체험 종료 뒤 담당자 개인정보를 지우기까지 일수(동의 화면 보유기간과 같게).
+  trial:
+    approval-mode: ${TRIAL_APPROVAL_MODE:MANUAL}
+    days: ${TRIAL_DAYS:14}
+    max-per-ip: ${TRIAL_MAX_PER_IP:3}
+    max-per-email: ${TRIAL_MAX_PER_EMAIL:3}
+    limit-window: ${TRIAL_LIMIT_WINDOW:24h}
+    source-enter-cd: ${TRIAL_SOURCE_ENTER_CD:C001}
+    privacy-retention-days: ${TRIAL_PRIVACY_RETENTION_DAYS:30}
+  # 운영자 알림(#178). 비우면 서버 로그에만 남긴다. 값은 .env 로만 넣고 커밋하지 않는다.
+  ops:
+    telegram-bot-token: ${OPS_TELEGRAM_BOT_TOKEN:}
+    telegram-chat-id: ${OPS_TELEGRAM_CHAT_ID:}
