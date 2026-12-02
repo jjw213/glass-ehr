@@ -2,24 +2,14 @@ package com.glassehr.employee;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 import com.glassehr.employee.RrnAccessLog.Purpose;
 import com.glassehr.employee.RrnAccessLog.Result;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -31,10 +21,8 @@ class RrnServiceTest {
     private static final String B = "C002";
     private static final Rrn R1 = Rrn.parse("000000-0000001");
     private static final Rrn R2 = Rrn.parse("000000-0000002");
-    private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-12T01:00:00Z"), ZoneId.of("Asia/Seoul"));
-
-    private final Map<Long, EmpRrn> store = new HashMap<>();
-    private final List<RrnAccessLog> logs = new ArrayList<>();
+    private Map<Long, EmpRrn> store;
+    private List<RrnAccessLog> logs;
     private RrnService service;
 
     private static RequestActor actor(RequestActor.Role role) {
@@ -43,32 +31,10 @@ class RrnServiceTest {
 
     @BeforeEach
     void setUp() {
-        EmpRrnRepository repo = mock(EmpRrnRepository.class);
-        when(repo.findByEnterCdAndEmpId(any(), anyLong())).thenAnswer(inv -> Optional
-                .ofNullable(store.get(inv.<Long>getArgument(1))).filter(r -> r.getEnterCd().equals(inv.getArgument(0))));
-        when(repo.saveAndFlush(any())).thenAnswer(inv -> {
-            EmpRrn r = inv.getArgument(0);
-            store.put(r.getEmpId(), r);
-            return r;
-        });
-        when(repo.existsByEnterCdAndRrnHash(any(), any())).thenAnswer(inv -> {
-            String ent = inv.getArgument(0);
-            byte[] h = inv.getArgument(1);
-            return store.values().stream().anyMatch(r -> r.getEnterCd().equals(ent) && Arrays.equals(r.getRrnHash(), h));
-        });
-        when(repo.existsByEnterCdAndRrnHashAndEmpIdNot(any(), any(), any())).thenAnswer(inv -> {
-            String ent = inv.getArgument(0);
-            byte[] h = inv.getArgument(1);
-            Long id = inv.getArgument(2);
-            return store.values().stream().anyMatch(r -> r.getEnterCd().equals(ent) && !r.getEmpId().equals(id)
-                    && Arrays.equals(r.getRrnHash(), h));
-        });
-        RrnAccessLogRepository logRepo = mock(RrnAccessLogRepository.class);
-        when(logRepo.save(any())).thenAnswer(inv -> {
-            logs.add(inv.getArgument(0));
-            return inv.getArgument(0);
-        });
-        service = new RrnService(repo, RrnCryptoTest.crypto(), new RrnAccessLogger(logRepo), CLOCK);
+        RrnFixture f = new RrnFixture(RrnCryptoTest.crypto());
+        store = f.store;
+        logs = f.logs;
+        service = f.service;
     }
 
     @Test
@@ -138,6 +104,18 @@ class RrnServiceTest {
         assertThat(first.getClientIp()).isEqualTo("127.0.0.1");
         assertThat(first.getAccessedAt()).isEqualTo(LocalDateTime.of(2026, 11, 12, 10, 0)); // 서울 기준
         assertThat(logs.get(1).getPurpose()).isEqualTo(Purpose.WITHHOLDING);
+    }
+
+    @Test
+    void 원문_조회는_행과_키를_읽기_전에_고객사를_잠그고_쓰기_트랜잭션을_쓴다() throws NoSuchMethodException {
+        RrnFixture fixture = new RrnFixture(RrnCryptoTest.crypto());
+        fixture.service.save(A, 1L, R1, actor(RequestActor.Role.HR));
+        fixture.keyStore.lockCount = 0;
+
+        assertThat(fixture.service.reveal(A, 1L, actor(RequestActor.Role.HR), Purpose.VIEW)).isEqualTo(R1);
+        assertThat(fixture.keyStore.lockCount).isEqualTo(1);
+        assertThat(RrnService.class.getMethod("reveal", String.class, long.class, RequestActor.class, Purpose.class)
+                .getAnnotation(org.springframework.transaction.annotation.Transactional.class).readOnly()).isFalse();
     }
 
     @Test
