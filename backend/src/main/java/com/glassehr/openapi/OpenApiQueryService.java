@@ -90,13 +90,14 @@ public class OpenApiQueryService {
         return page(jdbc.query("SELECT x.dept_id, x.dept_code, x.dept_name, x.parent_dept_id, x.sort_order, x.valid_from,"
                 + " x.valid_to, x.changed_at FROM ("
                 + "   SELECT d.dept_id, d.dept_code, h.dept_name, h.parent_dept_id, h.sort_order, d.valid_from, d.valid_to,"
-                + "          GREATEST(d.updated_at, MAX(h.created_at) OVER (PARTITION BY d.dept_id)) AS changed_at,"
+                + "          GREATEST(d.updated_at, h.created_at,"
+                + "            CASE WHEN h.valid_from <= ? THEN CAST(h.valid_from AS TIMESTAMP) ELSE h.created_at END) AS changed_at,"
                 + "          ROW_NUMBER() OVER (PARTITION BY d.dept_id ORDER BY CASE WHEN h.valid_from <= ? THEN 0 ELSE 1 END,"
                 + "            CASE WHEN h.valid_from <= ? THEN h.valid_from END DESC NULLS LAST, h.valid_from) AS rn"
                 + "     FROM org_dept d JOIN org_dept_hist h ON h.enter_cd = d.enter_cd AND h.dept_id = d.dept_id"
                 + "    WHERE d.enter_cd = ?) x WHERE x.rn = 1" + since
                 + " ORDER BY x.changed_at, x.dept_id OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", mapper,
-                withPage(withToday(args), page, size)), page, size);
+                withPage(withToday(args, 3), page, size)), page, size);
     }
 
     /**
@@ -154,10 +155,12 @@ public class OpenApiQueryService {
         return " AND " + column + " > ?";
     }
 
-    /** departments 의 오늘 날짜 자리(?)가 두 번이라 하나 더 넣는다. 순서: 오늘, 오늘, 법인, [since]. */
-    private static List<Object> withToday(List<Object> args) {
+    /** departments 의 오늘 날짜 자리를 SQL의 개수만큼 넣는다. */
+    private static List<Object> withToday(List<Object> args, int count) {
         List<Object> out = new ArrayList<>(args);
-        out.add(1, args.get(0));
+        for (int i = 1; i < count; i++) {
+            out.add(1, args.get(0));
+        }
         return out;
     }
 

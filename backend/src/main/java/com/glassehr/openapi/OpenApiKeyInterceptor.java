@@ -24,7 +24,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
  *   <li>{@link RequiresModule} 모듈을 키의 고객사가 끄면 → 403 "구독하지 않은 기능이에요"(docs/saas-design.md 2.4)</li>
  *   <li>키별 분당 호출 한도를 넘으면 → 429</li>
  * </ol>
- * 키를 찾은 요청은 성공·거부 모두 tenant_api_call_log 에 남긴다(afterCompletion). 읽기 전용이라 GET 만 받는다.
+ * 키를 찾은 요청은 성공·거부 모두 tenant_api_call_log 에 남긴다. 읽기 전용이라 GET 만 받는다.
  */
 public class OpenApiKeyInterceptor implements HandlerInterceptor {
 
@@ -65,7 +65,7 @@ public class OpenApiKeyInterceptor implements HandlerInterceptor {
                 LOG.info("Open API 키 확인 실패: {} {}", req.getRemoteAddr(), req.getRequestURI());
             }
             res.setHeader("WWW-Authenticate", "Bearer");
-            return reject(res, HttpStatus.UNAUTHORIZED, UNAUTHORIZED);
+            return rejectAndLog(req, res, HttpStatus.UNAUTHORIZED, UNAUTHORIZED);
         }
         ApiKeyPrincipal key = auth.principal();
         Pending pending = new Pending(key.keyId(), key.tenantId(), key.enterCd(), "OK");
@@ -73,17 +73,17 @@ public class OpenApiKeyInterceptor implements HandlerInterceptor {
         RequiresScope scope = hm.getMethodAnnotation(RequiresScope.class);
         if (scope == null || !key.scopes().contains(scope.value())) {
             req.setAttribute(LOG_ATTR, withResult(pending, "SCOPE_DENIED"));
-            return reject(res, HttpStatus.FORBIDDEN, SCOPE_REJECT);
+            return rejectAndLog(req, res, HttpStatus.FORBIDDEN, SCOPE_REJECT);
         }
         String module = moduleOf(hm);
         if (module == null || !modules.enabledModules(key.tenantId()).contains(module)) {
             req.setAttribute(LOG_ATTR, withResult(pending, "MODULE_OFF"));
-            return reject(res, HttpStatus.FORBIDDEN, MODULE_REJECT);
+            return rejectAndLog(req, res, HttpStatus.FORBIDDEN, MODULE_REJECT);
         }
         if (!limiter.tryAcquire(key.keyId(), key.rateLimitPerMin())) {
             req.setAttribute(LOG_ATTR, withResult(pending, "RATE_LIMITED"));
             res.setHeader("Retry-After", "60");
-            return reject(res, HttpStatus.TOO_MANY_REQUESTS, RATE_REJECT);
+            return rejectAndLog(req, res, HttpStatus.TOO_MANY_REQUESTS, RATE_REJECT);
         }
         req.setAttribute(ATTR, key);
         return true;
@@ -94,6 +94,21 @@ public class OpenApiKeyInterceptor implements HandlerInterceptor {
         if (!(req.getAttribute(LOG_ATTR) instanceof Pending p)) {
             return;
         }
+        log(req, res, p);
+    }
+
+    private boolean rejectAndLog(HttpServletRequest req, HttpServletResponse res, HttpStatus status, String message)
+            throws IOException {
+        reject(res, status, message);
+        if (req.getAttribute(LOG_ATTR) instanceof Pending p) {
+            // preHandle=false 이면 Spring MVC가 afterCompletion을 부르지 않으므로 거부 직전에 남긴다.
+            req.removeAttribute(LOG_ATTR);
+            log(req, res, p);
+        }
+        return false;
+    }
+
+    private void log(HttpServletRequest req, HttpServletResponse res, Pending p) {
         int status = res.getStatus();
         String result = p.result();
         if ("OK".equals(result) && status >= 400) {

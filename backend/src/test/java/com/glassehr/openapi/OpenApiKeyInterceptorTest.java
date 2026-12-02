@@ -63,8 +63,10 @@ class OpenApiKeyInterceptorTest {
             req.addHeader("Authorization", auth);
         }
         MockHttpServletResponse res = new MockHttpServletResponse();
-        interceptor.preHandle(req, res, handler(handlerName));
-        interceptor.afterCompletion(req, res, handler(handlerName), null);
+        HandlerMethod handler = handler(handlerName);
+        if (interceptor.preHandle(req, res, handler)) {
+            interceptor.afterCompletion(req, res, handler, null);
+        }
         return res;
     }
 
