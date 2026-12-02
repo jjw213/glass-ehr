@@ -7,6 +7,7 @@ import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -24,7 +25,8 @@ public class OpenApiDocConfig implements WebMvcConfigurer {
     private final TenantModuleResolver modules;
     private final ApiKeyRateLimiter limiter;
 
-    public OpenApiDocConfig(ApiKeyService keys, TenantModuleResolver modules, ApiKeyRateLimiter limiter) {
+    /** @Lazy: 웹 슬라이스 테스트(@WebMvcTest)에는 서비스 빈이 없으므로 실제 요청 때 찾는다(OpsWebConfig 와 같은 방식). */
+    public OpenApiDocConfig(@Lazy ApiKeyService keys, @Lazy TenantModuleResolver modules, @Lazy ApiKeyRateLimiter limiter) {
         this.keys = keys;
         this.modules = modules;
         this.limiter = limiter;

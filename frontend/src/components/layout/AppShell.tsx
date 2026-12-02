@@ -26,6 +26,7 @@ import { AttendanceCodesPage } from '../../pages/AttendanceCodesPage';
 import { EnterSettingsPage } from '../../pages/EnterSettingsPage';
 import { EnterCompaniesPage } from '../../pages/EnterCompaniesPage';
 import { TenantRolesPage } from '../../pages/TenantRolesPage';
+import { ApiKeysPage } from '../../pages/ApiKeysPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { moduleEnabled, moduleOf } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
@@ -56,6 +57,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   enterSettings: EnterSettingsPage,
   enterCompanies: EnterCompaniesPage,
   tenantRoles: TenantRolesPage,
+  apiKeys: ApiKeysPage,
 };
 
 /**

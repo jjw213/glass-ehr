@@ -112,8 +112,9 @@ public class ApiKeyService {
     @Transactional(readOnly = true)
     public KeysResponse list(AuthUser user) {
         LocalDateTime now = now();
-        List<KeyView> keys = jdbc.query("SELECT " + VIEW_COLUMNS + " FROM tenant_api_key WHERE tenant_id = ?"
-                + " ORDER BY created_at DESC, key_id DESC", (rs, i) -> view(rs, now), user.tenantId());
+        // 키는 발급한 법인에 묶이므로 목록·폐기·기록도 세션의 고객사·현재 법인 것만(다른 법인 키는 법인 전환 후 관리).
+        List<KeyView> keys = jdbc.query("SELECT " + VIEW_COLUMNS + " FROM tenant_api_key WHERE tenant_id = ? AND enter_cd = ?"
+                + " ORDER BY created_at DESC, key_id DESC", (rs, i) -> view(rs, now), user.tenantId(), user.enterCd());
         List<ScopeView> scopes = java.util.Arrays.stream(ApiKeyScope.values())
                 .map(s -> new ScopeView(s.name(), s.label(), s.module())).toList();
         return new KeysResponse(keys, scopes, MAX_VALID_DAYS, MAX_RATE_LIMIT);
@@ -162,32 +163,34 @@ public class ApiKeyService {
             return ps;
         }, holder);
         long keyId = holder.getKey().longValue();
-        return new IssuedKey(find(user.tenantId(), keyId).orElseThrow(), raw);
+        return new IssuedKey(find(user, keyId).orElseThrow(), raw);
     }
 
     @Transactional
     public KeyView revoke(AuthUser user, long keyId) {
-        KeyView key = find(user.tenantId(), keyId)
+        KeyView key = find(user, keyId)
                 .orElseThrow(() -> new ApiKeyException(HttpStatus.NOT_FOUND, "API 키를 찾을 수 없어요"));
         if (key.revokedAt() != null) {
             throw new ApiKeyException(HttpStatus.CONFLICT, "이미 폐기한 키예요");
         }
         jdbc.update("UPDATE tenant_api_key SET revoked_at = ?, revoked_by = ? WHERE key_id = ? AND tenant_id = ?"
-                + " AND revoked_at IS NULL", Timestamp.valueOf(now()), user.loginId(), keyId, user.tenantId());
-        return find(user.tenantId(), keyId).orElseThrow();
+                + " AND enter_cd = ? AND revoked_at IS NULL", Timestamp.valueOf(now()), user.loginId(), keyId,
+                user.tenantId(), user.enterCd());
+        return find(user, keyId).orElseThrow();
     }
 
-    /** 키별 최근 호출 기록(최신 100건). 다른 고객사 키는 404. */
+    /** 키별 최근 호출 기록(최신 100건). 다른 고객사·법인 키는 404. */
     @Transactional(readOnly = true)
     public List<CallLog> calls(AuthUser user, long keyId) {
-        if (find(user.tenantId(), keyId).isEmpty()) {
+        if (find(user, keyId).isEmpty()) {
             throw new ApiKeyException(HttpStatus.NOT_FOUND, "API 키를 찾을 수 없어요");
         }
         return jdbc.query("SELECT called_at, http_method, request_uri, status_code, result_code, row_count, client_ip"
-                + " FROM tenant_api_call_log WHERE key_id = ? AND tenant_id = ? ORDER BY log_id DESC"
+                + " FROM tenant_api_call_log WHERE key_id = ? AND tenant_id = ? AND enter_cd = ? ORDER BY log_id DESC"
                 + " FETCH FIRST 100 ROWS ONLY", (rs, i) -> new CallLog(rs.getTimestamp(1).toLocalDateTime(),
                         rs.getString(2), rs.getString(3), rs.getInt(4), rs.getString(5),
-                        (Integer) rs.getObject(6, Integer.class), rs.getString(7)), keyId, user.tenantId());
+                        (Integer) rs.getObject(6, Integer.class), rs.getString(7)), keyId, user.tenantId(),
+                user.enterCd());
     }
 
     /**
@@ -227,7 +230,8 @@ public class ApiKeyService {
                 || !companies.tenantUsable(r.tenantId())) {
             return new Authentication(null, r.keyId(), r.tenantId(), r.enterCd(), "TENANT_UNAVAILABLE");
         }
-        jdbc.update("UPDATE tenant_api_key SET last_used_at = ? WHERE key_id = ?", Timestamp.valueOf(now()), r.keyId());
+        jdbc.update("UPDATE tenant_api_key SET last_used_at = ? WHERE enter_cd = ? AND key_id = ?", Timestamp.valueOf(now()),
+                r.enterCd(), r.keyId());
         ApiKeyPrincipal p = new ApiKeyPrincipal(r.keyId(), r.tenantId(), r.enterCd(), ApiKeyScope.parse(r.scopes()),
                 r.limit());
         return new Authentication(p, r.keyId(), r.tenantId(), r.enterCd(), "OK");
@@ -243,10 +247,10 @@ public class ApiKeyService {
                 Timestamp.valueOf(now()));
     }
 
-    private Optional<KeyView> find(String tenantId, long keyId) {
+    private Optional<KeyView> find(AuthUser user, long keyId) {
         LocalDateTime now = now();
-        return jdbc.query("SELECT " + VIEW_COLUMNS + " FROM tenant_api_key WHERE tenant_id = ? AND key_id = ?",
-                (rs, i) -> view(rs, now), tenantId, keyId).stream().findFirst();
+        return jdbc.query("SELECT " + VIEW_COLUMNS + " FROM tenant_api_key WHERE tenant_id = ? AND enter_cd = ? AND key_id = ?",
+                (rs, i) -> view(rs, now), user.tenantId(), user.enterCd(), keyId).stream().findFirst();
     }
 
     private static KeyView view(java.sql.ResultSet rs, LocalDateTime now) throws java.sql.SQLException {
