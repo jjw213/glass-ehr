@@ -46,6 +46,23 @@ export interface OpsTenantDetail {
   modules: OpsModuleRow[];
 }
 
+/** 무료체험 신청 한 줄 (#178). 파기된 신청(purged)은 담당자 개인정보가 비어 있다. */
+export interface OpsTrialApplication {
+  applicationId: number;
+  companyName: string;
+  contactName: string | null;
+  email: string | null;
+  phone: string | null;
+  headcountBand: string;
+  status: 'PENDING' | 'CREATED' | 'REJECTED';
+  tenantId: string | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  rejectReason: string | null;
+  createdAt: string;
+  purged: boolean;
+}
+
 /** 운영자가 고를 수 있는 상태. 해지는 데이터 내보내기·파기 절차로만 한다. */
 export type SettableTenantStatus = Exclude<TenantStatus, 'TERMINATED'>;
 
@@ -59,6 +76,13 @@ export interface OpsApi {
   tenant(tenantId: string): Promise<OpsTenantDetail>;
   changeStatus(tenantId: string, status: SettableTenantStatus, reason: string, trialEndsAt: string | null): Promise<void>;
   setModule(tenantId: string, moduleId: string, enabled: boolean, startedAt: string | null, endsAt: string | null): Promise<OpsModuleRow>;
+  /** 무료체험 신청 목록·승인(체험 고객사 생성)·거절 (#178) */
+  trialApplications(): Promise<OpsTrialApplication[]>;
+  approveTrial(applicationId: number): Promise<{ tenantId: string; trialEndsAt: string }>;
+  rejectTrial(applicationId: number, reason: string): Promise<unknown>;
+  /** 데모 데이터가 남았는지·지우기 (#178, 정식 전환 때) */
+  demoData(tenantId: string): Promise<{ present: boolean }>;
+  clearDemo(tenantId: string): Promise<{ removedEmployees: number }>;
 }
 
 const enc = encodeURIComponent;
@@ -74,6 +98,15 @@ export const httpOpsApi: OpsApi = {
     call('PUT', `/ops/tenants/${enc(id)}/status`, { status, reason, trialEndsAt }),
   setModule: (id, moduleId, enabled, startedAt, endsAt) =>
     call('PUT', `/ops/tenants/${enc(id)}/modules/${enc(moduleId)}`, { enabled, startedAt, endsAt }),
+  trialApplications: () => call('GET', '/ops/trial-applications'),
+  approveTrial: (id) => call('POST', `/ops/trial-applications/${id}/approve`),
+  rejectTrial: (id, reason) => call('POST', `/ops/trial-applications/${id}/reject`, { reason }),
+  demoData: (id) => call('GET', `/ops/tenants/${enc(id)}/demo-data`),
+  clearDemo: (id) => call('DELETE', `/ops/tenants/${enc(id)}/demo-data`),
+};
+
+export const TRIAL_STATUS_LABEL: Record<OpsTrialApplication['status'], string> = {
+  PENDING: '승인 대기', CREATED: '체험 생성', REJECTED: '거절',
 };
 
 /** 상태 변경 입력 검사. 문제가 없으면 null. */
@@ -108,4 +141,6 @@ export const OPS_ACTION_LABEL: Record<string, string> = {
   ACCOUNT_CREATE: '계정 생성', LOGIN_SUCCESS: '로그인', LOGIN_FAIL: '로그인 실패', LOGOUT: '로그아웃',
   TENANT_LIST_VIEW: '고객사 목록 조회', AUDIT_LOG_VIEW: '감사 기록 조회',
   TENANT_DETAIL_VIEW: '고객사 상세 조회', TENANT_STATUS_CHANGE: '고객사 상태 변경', TENANT_MODULE_CHANGE: '모듈 변경',
+  TRIAL_LIST_VIEW: '체험 신청 조회', TRIAL_APPROVE: '체험 승인', TRIAL_REJECT: '체험 거절',
+  TRIAL_EXPIRE: '체험 만료 정지', TRIAL_DEMO_CLEAR: '데모 데이터 지우기',
 };
