@@ -34,6 +34,7 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, a
     enterName: companies.find((c) => c.enterCd === auth.enterCd)?.enterName ?? auth.enterCd,
     homeEnterCd: auth.homeEnterCd,
     modules: auth.modules,
+    trialEndsAt: auth.trialEndsAt,
     annualLeave,
   };
 }

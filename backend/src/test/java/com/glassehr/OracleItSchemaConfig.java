@@ -404,6 +404,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V063__tenant_role.sql"))
                     .execute(dataSource);
         }
+        Integer trial = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TRIAL_APPLICATION'", Integer.class);
+        if (trial == null || trial == 0) {
+            // #178: 무료체험 신청·데모 데이터 표시·운영자 감사 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V064__trial_signup.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

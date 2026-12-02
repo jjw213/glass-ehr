@@ -144,6 +144,13 @@ public class OpsTenantService {
         }
         jdbc.update("UPDATE tenant SET status = ?, trial_ends_at = ?, updated_at = SYSTIMESTAMP WHERE tenant_id = ?",
                 newStatus, trial == null ? null : Timestamp.valueOf(trial), tenantId);
+        if ("TRIAL".equals(old) && "SUSPENDED".equals(newStatus)) {
+            jdbc.update("UPDATE trial_application SET expired_at = ? WHERE tenant_id = ? AND status = 'CREATED'",
+                    Timestamp.valueOf(LocalDateTime.now(clock)), tenantId);
+        } else if ("TRIAL".equals(newStatus) || "ACTIVE".equals(newStatus)) {
+            jdbc.update("UPDATE trial_application SET expired_at = NULL WHERE tenant_id = ? AND status = 'CREATED'",
+                    tenantId);
+        }
         audit.record(user.loginId(), tenantId, OpsAudit.Action.TENANT_STATUS_CHANGE,
                 old + "→" + newStatus + (trial == null ? "" : "(체험 종료 " + trial.toLocalDate() + ")") + ": " + why,
                 clientIp);

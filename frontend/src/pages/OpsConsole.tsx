@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../api/types';
 import {
-  OPS_ACTION_LABEL, TENANT_STATUS_LABEL, validateOpsLogin, validateStatusChange,
-  type OpsApi, type OpsAuditEntry, type OpsTenantDetail, type OpsTenantRow, type SettableTenantStatus,
+  OPS_ACTION_LABEL, TENANT_STATUS_LABEL, TRIAL_STATUS_LABEL, validateOpsLogin, validateStatusChange,
+  type OpsApi, type OpsAuditEntry, type OpsTenantDetail, type OpsTenantRow, type OpsTrialApplication,
+  type SettableTenantStatus, type TenantStatus,
 } from '../api/ops';
 import { MODULES } from '../nav';
 
@@ -177,14 +178,148 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
           ))}
         </tbody>
       </table>
+      <DemoData api={api} tenantId={d.tenantId} status={d.status} onFail={onFail} />
     </section>
   );
 }
 
 const SETTABLE: SettableTenantStatus[] = ['ACTIVE', 'TRIAL', 'SUSPENDED'];
 
+/**
+ * 데모 데이터 지우기 (#178). 체험 고객사를 정식 전환(ACTIVE)한 뒤 예시 사원·조직·출퇴근을 정리한다.
+ * 데모 데이터가 남아 있을 때만 보인다.
+ */
+function DemoData({ api, tenantId, status, onFail }: {
+  api: OpsApi; tenantId: string; status: TenantStatus; onFail: (ex: unknown) => void;
+}) {
+  const [present, setPresent] = useState<boolean | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.demoData(tenantId).then((d) => setPresent(d.present), onFail); }, [api, tenantId, onFail]);
+  // 지운 뒤에도 결과 문구는 보인다
+  if (!present && !msg) return null;
+
+  const clear = async () => {
+    if (!window.confirm('데모 사원·조직·출퇴근 데이터를 지울까요? 되돌릴 수 없어요.')) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const r = await api.clearDemo(tenantId);
+      setMsg(`데모 사원 ${r.removedEmployees}명과 예시 조직을 지웠어요`);
+      setPresent(false);
+    } catch (ex) {
+      if (ex instanceof ApiError && ex.status === 401) { onFail(ex); return; }
+      setMsg(ex instanceof ApiError ? ex.message : '지우지 못했어요');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section aria-label="데모 데이터">
+      <h3>데모 데이터</h3>
+      {present && (
+        <p className="muted sm">
+          체험용 예시 사원·조직·출퇴근 기록이 남아 있어요.
+          {status === 'TRIAL' && ' 정식 전환(계약 중)으로 바꾼 뒤 지우는 것을 권해요.'}
+        </p>
+      )}
+      {msg && <p className="badge" role="status">{msg}</p>}
+      {present && <button className="btn btn--ghost" disabled={busy} onClick={() => void clear()}>데모 데이터 지우기</button>}
+    </section>
+  );
+}
+
+/** 무료체험 신청 목록 (#178): 승인하면 체험 고객사를 만들고, 거절은 사유 필수. */
+function TrialApplications({ api, onFail }: { api: OpsApi; onFail: (ex: unknown) => void }) {
+  const [rows, setRows] = useState<OpsTrialApplication[] | null>(null);
+  const [rejecting, setRejecting] = useState<number | null>(null);
+  const [reason, setReason] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => api.trialApplications().then(setRows, onFail), [api, onFail]);
+  useEffect(() => { void load(); }, [load]);
+
+  const run = async (work: () => Promise<string>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      setMsg(await work());
+      await load();
+    } catch (ex) {
+      if (ex instanceof ApiError && ex.status === 401) { onFail(ex); return; }
+      setMsg(ex instanceof ApiError ? ex.message : '처리하지 못했어요');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approve = (id: number) => run(async () => {
+    const r = await api.approveTrial(id);
+    return `체험 고객사 ${r.tenantId}를 만들었어요(종료 ${day(r.trialEndsAt)})`;
+  });
+
+  const reject = (e: FormEvent, id: number) => {
+    e.preventDefault();
+    const why = reason.trim();
+    if (!why || why.length > 150) { setMsg('거절 사유를 1~150자로 입력해 주세요'); return; }
+    void run(async () => {
+      await api.rejectTrial(id, why);
+      setRejecting(null);
+      setReason('');
+      return '신청을 거절했어요';
+    });
+  };
+
+  if (rows === null) return <p className="muted">불러오는 중…</p>;
+  return (
+    <section aria-label="무료체험 신청">
+      {msg && <p className="badge" role="status">{msg}</p>}
+      <table className="code-table" aria-label="무료체험 신청 목록">
+        <thead>
+          <tr><th>번호</th><th>회사</th><th>담당자</th><th>연락처</th><th>인원</th><th>상태</th><th>신청일</th><th /></tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.applicationId}>
+              <td>{r.applicationId}</td>
+              <td>{r.companyName}</td>
+              <td>{r.purged ? '(파기)' : r.contactName}</td>
+              <td>{r.purged ? '' : `${r.email ?? ''} ${r.phone ?? ''}`}</td>
+              <td>{r.headcountBand.replace('_PLUS', '+').replace('_', '~')}</td>
+              <td>
+                {TRIAL_STATUS_LABEL[r.status] ?? r.status}
+                {r.tenantId && <span className="muted sm"> {r.tenantId}</span>}
+                {r.rejectReason && <span className="muted sm"> ({r.rejectReason})</span>}
+              </td>
+              <td>{day(r.createdAt)}</td>
+              <td>
+                {r.status === 'PENDING' && (rejecting === r.applicationId ? (
+                  <form onSubmit={(e) => reject(e, r.applicationId)} aria-label={`신청 ${r.applicationId} 거절`}>
+                    <input className="input" aria-label="거절 사유" maxLength={150} value={reason}
+                      onChange={(e) => setReason(e.target.value)} />
+                    <button className="btn btn--ghost" type="submit" disabled={busy}>거절</button>
+                    <button className="btn btn--ghost" type="button" onClick={() => setRejecting(null)}>취소</button>
+                  </form>
+                ) : (
+                  <>
+                    <button className="btn" disabled={busy} onClick={() => void approve(r.applicationId)}>승인</button>
+                    <button className="btn btn--ghost" disabled={busy}
+                      onClick={() => { setRejecting(r.applicationId); setReason(''); }}>거절…</button>
+                  </>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 function OpsHome({ api, loginId, onLogout }: { api: OpsApi; loginId: string; onLogout: () => void }) {
-  const [tab, setTab] = useState<'tenants' | 'audit'>('tenants');
+  const [tab, setTab] = useState<'tenants' | 'trials' | 'audit'>('tenants');
   const [selected, setSelected] = useState<string | null>(null);
   const [tenants, setTenants] = useState<OpsTenantRow[] | null>(null);
   const [logs, setLogs] = useState<OpsAuditEntry[] | null>(null);
@@ -198,7 +333,7 @@ function OpsHome({ api, loginId, onLogout }: { api: OpsApi; loginId: string; onL
   useEffect(() => {
     setError(null);
     if (tab === 'tenants') { if (selected === null) api.tenants().then(setTenants, fail); }
-    else api.auditLogs().then(setLogs, fail);
+    else if (tab === 'audit') api.auditLogs().then(setLogs, fail);
   }, [api, tab, fail, selected]);
 
   const logout = async () => {
@@ -214,10 +349,13 @@ function OpsHome({ api, loginId, onLogout }: { api: OpsApi; loginId: string; onL
       </header>
       <nav role="tablist" aria-label="운영자 메뉴">
         <button role="tab" aria-selected={tab === 'tenants'} className="glass pill" onClick={() => setTab('tenants')}>고객사 목록</button>
+        <button role="tab" aria-selected={tab === 'trials'} className="glass pill" onClick={() => setTab('trials')}>무료체험 신청</button>
         <button role="tab" aria-selected={tab === 'audit'} className="glass pill" onClick={() => setTab('audit')}>감사 기록</button>
       </nav>
       {error && <p className="badge badge--red" role="alert">{error}</p>}
-      {tab === 'tenants' && selected !== null ? (
+      {tab === 'trials' ? (
+        <TrialApplications api={api} onFail={fail} />
+      ) : tab === 'tenants' && selected !== null ? (
         <TenantDetail api={api} tenantId={selected} onClose={() => setSelected(null)} onFail={fail} />
       ) : tab === 'tenants' ? (
         tenants === null ? <p className="muted">불러오는 중…</p> : (

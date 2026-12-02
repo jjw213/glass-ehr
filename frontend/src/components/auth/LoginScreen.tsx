@@ -242,6 +242,8 @@ export function LoginScreen({ intro, onLogin }: Props) {
         </button>
 
         {SHOW_DEMO_HINT && <p className="login-card__hint muted sm"><BuildText text={`데모 회사 코드 ${DEMO_TENANT_CODE}  ·  hr / 1234`} /></p>}
+        {/* 무료체험 신청(#178) */}
+        <p className="login-card__hint muted sm"><a className="link" href="/trial">회사 계정이 없나요? 무료체험 신청</a></p>
       </form>
 
       {!built && (

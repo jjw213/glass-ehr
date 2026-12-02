@@ -6,6 +6,8 @@ import { StoreProvider, useStore } from './state/store';
 import { SessionCtx } from './state/session';
 import { OpsApp } from './pages/OpsConsole';
 import { httpOpsApi, isOpsPath } from './api/ops';
+import { TrialSignup } from './pages/TrialSignup';
+import { applyTrial, isTrialPath } from './api/trial';
 
 type Phase = 'login' | 'app';
 
@@ -52,6 +54,8 @@ function Root() {
 export default function App() {
   // 운영자 콘솔(/ops)은 고객사 화면·세션과 따로다(#176). 고객사 저장소(StoreProvider)를 띄우지 않는다.
   if (isOpsPath(window.location.pathname)) return <OpsApp api={httpOpsApi} />;
+  // 무료체험 신청(/trial, #178)은 로그인 전 공개 화면이다. 고객사 저장소를 띄우지 않는다.
+  if (isTrialPath(window.location.pathname)) return <TrialSignup apply={applyTrial} />;
   return (
     <StoreProvider>
       <Root />
