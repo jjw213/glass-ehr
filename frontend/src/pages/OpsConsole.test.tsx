@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { httpOpsApi, isOpsPath, validateOpsLogin, type OpsApi } from '../api/ops';
+import { httpOpsApi, isOpsPath, validateOpsLogin, validateStatusChange, type OpsApi } from '../api/ops';
 import { ApiError } from '../api/types';
 import { OpsApp } from './OpsConsole';
 
@@ -32,6 +32,17 @@ function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> 
     auditLogs: vi.fn(async () => [
       { logId: 1, opsLoginId: 'ops1', tenantId: null, action: 'TENANT_LIST_VIEW', detail: '2건', clientIp: '127.0.0.1', occurredAt: '2026-12-02T10:00:00' },
     ]),
+    tenant: vi.fn(async (id: string) => ({
+      tenantId: id, tenantName: '예시고객사 A', slug: 'demo-a', status: 'ACTIVE' as const, trialEndsAt: null,
+      createdAt: '2026-01-01T00:00:00', employeeCount: 15, lastLoginAt: '2026-12-01T09:30:00',
+      enters: [{ enterCd: 'C001', enterName: '예시 법인(예시)', active: true, employeeCount: 15 }],
+      modules: [
+        { moduleId: 'hr', required: true, enabled: true, startedAt: '2026-01-01', endsAt: null },
+        { moduleId: 'attendance', required: false, enabled: true, startedAt: '2026-01-01', endsAt: null },
+      ],
+    })),
+    changeStatus: vi.fn(async () => undefined),
+    setModule: vi.fn(async () => ({ moduleId: 'attendance', required: false, enabled: false, startedAt: '2026-01-01', endsAt: null })),
   };
 }
 
@@ -102,6 +113,40 @@ describe('OpsApp', () => {
     expect(table.textContent).toContain('계약 중');
     expect(table.textContent).toContain('2026-12-31');
     expect(table.textContent).toContain('15');
+  });
+
+  it('고객사 상세: 사유 없이 상태를 바꾸지 않고, 사유를 넣으면 바꾸며, 필수 모듈은 끄기 버튼이 없다', async () => {
+    const api = fakeApi(true);
+    await mount(api);
+    await act(async () => { q<HTMLButtonElement>('[aria-label="예시고객사 A 상세"]').click(); });
+    await flush();
+    const detail = q('[aria-label="고객사 상세"]');
+    expect(detail.textContent).toContain('C001');
+    expect(detail.textContent).toContain('2026-12-01 09:30:00');
+
+    await act(async () => { q<HTMLFormElement>('[aria-label="상태 변경"]').requestSubmit(); });
+    expect(q('[role="status"]').textContent).toContain('사유');
+    expect(api.changeStatus).not.toHaveBeenCalled();
+
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="사유"]'), '요금 미납'); });
+    await act(async () => { q<HTMLFormElement>('[aria-label="상태 변경"]').requestSubmit(); });
+    await flush();
+    expect(api.changeStatus).toHaveBeenCalledWith('T001', 'SUSPENDED', '요금 미납', null);
+    expect(Array.from(q('[aria-label="상태 변경"] select').querySelectorAll('option')).map((o) => o.value))
+      .not.toContain('TERMINATED');
+
+    const rows = q('[aria-label="모듈 목록"]').querySelectorAll('tbody tr');
+    expect(rows[0].querySelector('button')).toBeNull();
+    await act(async () => { rows[1].querySelector('button')!.click(); });
+    await flush();
+    expect(api.setModule).toHaveBeenCalledWith('T001', 'attendance', false, '2026-01-01', null);
+  });
+
+  it('상태 변경 입력 검사', () => {
+    expect(validateStatusChange('TERMINATED', 'ACTIVE', '재계약', '')).toContain('해지');
+    expect(validateStatusChange('ACTIVE', 'TRIAL', '체험', '')).toContain('종료일');
+    expect(validateStatusChange('ACTIVE', 'ACTIVE', '그대로', '')).toContain('같은 상태');
+    expect(validateStatusChange('ACTIVE', 'SUSPENDED', '미납', '')).toBeNull();
   });
 
   it('감사 기록 탭과 로그아웃', async () => {
