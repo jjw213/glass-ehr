@@ -211,4 +211,16 @@ class DbAuthUserResolverTest {
         assertThat(u.toActor().actorId()).isEqualTo("both");
         assertThat(u.rolesText()).isEqualTo("ADMIN,EMPLOYEE,HR");
     }
+
+    @Test
+    void 사용자_정의_역할의_원문조회_권한도_요청자에_반영한다() {
+        when(users.find(A, "rrn-reader"))
+                .thenReturn(Optional.of(new AppUser(A, "rrn-reader", null, true, Set.of("CUSTOM_001"))));
+        when(rolePerms.findPermCodes(eq("T001"), anyCollection())).thenReturn(List.of("RRN_REVEAL"));
+
+        AuthUser u = resolver.resolve(A, "rrn-reader", null).orElseThrow();
+
+        assertThat(u.has(Permission.RRN_REVEAL)).isTrue();
+        assertThat(u.toActor().role()).isEqualTo(com.glassehr.employee.RequestActor.Role.HR);
+    }
 }

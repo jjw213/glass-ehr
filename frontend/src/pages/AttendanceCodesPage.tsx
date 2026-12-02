@@ -19,7 +19,7 @@ import { CodeUsageModal, codeDeleteBlock } from './CodesPage';
 export function AttendanceCodesPage() {
   const { me } = useData();
   const { toast } = useStore();
-  if (!canManageAttendanceCodes(me.role)) {
+  if (!canManageAttendanceCodes(me.role, me.permissions)) {
     return (
       <>
         <PageHead title="근태코드 관리" />

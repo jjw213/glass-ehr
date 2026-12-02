@@ -190,6 +190,8 @@ public class TenantRoleService {
     /** 현재 법인 계정에 역할을 준다. 이미 있으면 그대로. */
     @Transactional
     public List<Member> addMember(AuthUser user, String roleCode, MemberRequest req) {
+        // 삭제의 사용 여부 검사와 역할 부여가 엇갈리지 않도록 같은 고객사 행으로 직렬화한다.
+        lockTenant(user.tenantId());
         RoleView role = assignable(user, roleCode);
         String loginId = loginIdOf(user, req == null ? null : req.loginId());
         Integer has = jdbc.queryForObject("SELECT COUNT(*) FROM app_user_role WHERE enter_cd = ? AND login_id = ?"

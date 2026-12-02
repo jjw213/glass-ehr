@@ -24,6 +24,13 @@ describe('역할·권한 메뉴', () => {
     expect(items(['EMP_WRITE'])).not.toContain('tenantRoles');
   });
 
+  it('사용자 정의 역할도 서버 권한에 맞는 관리 메뉴를 볼 수 있다', () => {
+    expect(navGroupsFor('EMPLOYEE', ['CODE_WRITE']).flatMap((g) => g.items).map((n) => n.id))
+      .toEqual(expect.arrayContaining(['codes', 'attendanceCodes']));
+    expect(navGroupsFor('EMPLOYEE', ['EMP_WRITE']).flatMap((g) => g.items).map((n) => n.id))
+      .toEqual(expect.arrayContaining(['appointments', 'retirements', 'workPatterns']));
+  });
+
   it('역할 이름은 1~50자', () => {
     expect(validateRoleName('근태 담당')).toBeNull();
     expect(validateRoleName('  ')).toContain('1~50자');
@@ -111,5 +118,23 @@ describe('TenantRoleManager', () => {
     await click(button('demo 빼기'));
     expect(toast).toHaveBeenCalledWith('마지막 그룹 관리자는 뺄 수 없어요. 다른 계정에 먼저 주세요');
     expect(await api.members('GROUP_ADMIN')).toHaveLength(1);
+  });
+
+  it('다른 법인 계정의 역할 회수는 법인 전환 전까지 막는다', async () => {
+    const base = createMockTenantRoleApi();
+    const removeMember = vi.fn(base.removeMember);
+    const api = {
+      ...base,
+      members: async () => [{ enterCd: 'C002', enterName: '다른 가짜법인', loginId: 'same-id', active: true }],
+      removeMember,
+    };
+    await act(async () => { root.render(<TenantRoleManager api={api} toast={vi.fn()} currentEnterCd="C001" />); });
+    await flush();
+    await click(button('인사담당자 사용처'));
+    const remove = button('same-id 빼기');
+    expect(remove.disabled).toBe(true);
+    expect(remove.title).toContain('해당 법인으로 전환');
+    await click(remove);
+    expect(removeMember).not.toHaveBeenCalled();
   });
 });

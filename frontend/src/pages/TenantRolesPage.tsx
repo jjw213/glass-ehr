@@ -26,7 +26,7 @@ export function TenantRolesPage() {
       </>
     );
   }
-  return <TenantRoleManager api={tenantRoleApi} toast={toast} />;
+  return <TenantRoleManager api={tenantRoleApi} toast={toast} currentEnterCd={me.enterCd} />;
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -34,7 +34,7 @@ const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
 interface Editing { roleCode: string | null; roleName: string; permissions: string[]; permEditable: boolean }
 
 /** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. */
-export function TenantRoleManager({ api, toast }: { api: TenantRoleApi; toast: (text: string) => void }) {
+export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantRoleApi; toast: (text: string) => void; currentEnterCd?: string }) {
   const [data, setData] = useState<TenantRoles | null>(null);
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -207,6 +207,8 @@ export function TenantRoleManager({ api, toast }: { api: TenantRoleApi; toast: (
                       <td>{m.loginId}{!m.active && ' (사용 안 함)'}</td>
                       <td className="code-table__actions">
                         <button className="btn btn--ghost" aria-label={`${m.loginId} 빼기`}
+                          disabled={currentEnterCd !== undefined && m.enterCd !== currentEnterCd}
+                          title={currentEnterCd !== undefined && m.enterCd !== currentEnterCd ? '이 역할을 빼려면 해당 법인으로 전환해 주세요' : undefined}
                           onClick={() => void changeMember(() => api.removeMember(usage.role.roleCode, m.loginId), `${m.loginId} 계정에서 역할을 뺐어요`)}>
                           빼기
                         </button>

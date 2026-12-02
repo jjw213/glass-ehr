@@ -14,7 +14,7 @@ import { useData, useStore } from '../state/store';
 export function AgreementsPage() {
   const { me } = useData();
   const { toast } = useStore();
-  if (!canManageAgreements(me.role)) {
+  if (!canManageAgreements(me.role, me.permissions)) {
     return (
       <>
         <PageHead title="서면합의서 관리" />
