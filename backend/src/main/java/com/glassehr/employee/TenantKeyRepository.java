@@ -48,6 +48,12 @@ public class TenantKeyRepository {
                 + " ORDER BY tenant_id, key_version", MAPPER, currentMasterVersion);
     }
 
+    /** 한 고객사에서 현재 마스터 키로 다시 감쌀 파기 전 키. */
+    public List<Row> findNeedingRewrap(String tenantId, int currentMasterVersion) {
+        return jdbc.query("SELECT " + COLS + " FROM tenant_key WHERE tenant_id = ? AND status <> 'DESTROYED'"
+                + " AND master_version <> ? ORDER BY key_version", MAPPER, tenantId, currentMasterVersion);
+    }
+
     /** 고객사 ID 전체(기동 배치용). */
     public List<String> tenantIds() {
         return jdbc.queryForList("SELECT tenant_id FROM tenant ORDER BY tenant_id", String.class);

@@ -158,6 +158,12 @@ final class RrnFixture {
         }
 
         @Override
+        public List<Row> findNeedingRewrap(String tenantId, int currentMasterVersion) {
+            return rows.stream().filter(r -> r.tenantId().equals(tenantId) && !"DESTROYED".equals(r.status())
+                    && r.masterVersion() != currentMasterVersion).toList();
+        }
+
+        @Override
         public List<String> tenantIds() {
             return tenantStatus.keySet().stream().sorted().toList();
         }

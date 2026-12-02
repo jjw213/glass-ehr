@@ -152,12 +152,12 @@ public class RrnKeyMigration {
         if (!crypto.configured()) {
             return;
         }
-        int rewrapped = keys.rewrapAll();
-        if (rewrapped > 0) {
-            log.info("고객사 주민등록번호 키 {}개를 현재 마스터 키로 다시 감쌌어요", rewrapped);
-        }
         for (String tenantId : store.tenantIds()) {
             try {
+                Integer rewrapped = tx.execute(s -> keys.rewrap(tenantId));
+                if (rewrapped != null && rewrapped > 0) {
+                    log.info("고객사 {} 주민등록번호 키 {}개를 현재 마스터 키로 다시 감쌌어요", tenantId, rewrapped);
+                }
                 List<TenantKeyRepository.Row> all = store.findByTenant(tenantId);
                 if (all.stream().noneMatch(r -> TenantRrnKeys.ACTIVE.equals(r.status()))
                         && all.stream().anyMatch(r -> TenantRrnKeys.DESTROYED.equals(r.status()))) {

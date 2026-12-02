@@ -146,6 +146,20 @@ public class TenantRrnKeys {
         return n;
     }
 
+    /** 한 고객사의 키만 현재 마스터 키로 다시 감싼다. 호출자가 고객사별 트랜잭션을 경계로 삼는다. */
+    public int rewrap(String tenantId) {
+        store.lockTenant(tenantId);
+        int master = crypto.currentKeyVersion();
+        int n = 0;
+        for (TenantKeyRepository.Row r : store.findNeedingRewrap(tenantId, master)) {
+            DataKey k = unwrap(r);
+            store.rewrap(r.tenantId(), r.keyVersion(), crypto.wrap(k.dek(), context(k, "dek")).cipherText(),
+                    crypto.wrap(k.hmacKey(), context(k, "hmac")).cipherText(), master);
+            n++;
+        }
+        return n;
+    }
+
     private DataKey create(String tenantId, int version) {
         DataKey k = new DataKey(tenantId, version, crypto.newDataKey(), crypto.newDataKey());
         RrnCrypto.Sealed dek = crypto.wrap(k.dek(), context(k, "dek"));

@@ -186,6 +186,26 @@ class TenantRrnKeyTest {
     }
 
     @Test
+    void 한_고객사의_키_재감싸기가_실패해도_다른_고객사는_계속_이전한다() {
+        f.service.save("C001", 1L, R1, HR);
+        f.service.save("C002", 2L, R2, HR);
+        TenantKeyRepository.Row broken = f.keyStore.find("T001", 1).orElseThrow();
+        byte[] damaged = broken.wrappedDek().clone();
+        damaged[damaged.length - 1] ^= 1;
+        int index = f.keyStore.rows.indexOf(broken);
+        f.keyStore.rows.set(index, new TenantKeyRepository.Row(broken.tenantId(), broken.keyVersion(), damaged,
+                broken.wrappedHmac(), broken.masterVersion(), broken.status()));
+        RrnFixture rotated = f.withCrypto(new RrnCrypto(
+                "1:" + RrnCryptoTest.key(1) + ",2:" + RrnCryptoTest.key(2), "2", RrnCryptoTest.key(9)));
+
+        rotated.migration.migrateAll();
+
+        assertThat(f.keyStore.find("T001", 1).orElseThrow().masterVersion()).isEqualTo(1);
+        assertThat(f.keyStore.find("T002", 1).orElseThrow().masterVersion()).isEqualTo(2);
+        assertThat(reveal(rotated, "C002", 2L)).isEqualTo(R2);
+    }
+
+    @Test
     void 계약_종료_고객사만_키를_파기하고_파기하면_다시_풀_수_없다() {
         f.putLegacy("C001", 1L, R1);
         f.service.save("C001", 2L, R2, HR);
