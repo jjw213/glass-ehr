@@ -131,6 +131,7 @@ final class RrnFixture {
 
     /** tenant_key 메모리 가짜. ACTIVE 하나·(고객사, 버전) 유일을 DB 처럼 지킨다. */
     static final class FakeKeyStore extends TenantKeyRepository {
+        int lockCount;
         final List<Row> rows = new ArrayList<>();
         final Map<String, String> tenantStatus = new HashMap<>(Map.of("T001", "ACTIVE", "T002", "ACTIVE"));
         boolean failInsert;
@@ -174,6 +175,7 @@ final class RrnFixture {
         @Override
         public void lockTenant(String tenantId) {
             // 단위 테스트는 한 스레드에서 실행한다.
+            lockCount++;
         }
 
         @Override

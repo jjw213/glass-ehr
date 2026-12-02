@@ -99,12 +99,15 @@ public class RrnService {
      * 로그는 원문을 돌려주기 전에 커밋한다(로그를 못 남기면 원문도 주지 않음).
      * enterCd 는 세션의 현재 법인(로그의 대상 법인). 다른 법인 사원은 등록된 번호가 없는 것과 같은 404다(#123).
      */
+    @Transactional
     public Rrn reveal(String enterCd, long empId, RequestActor actor, RrnAccessLog.Purpose purpose) {
         LocalDateTime now = LocalDateTime.now(clock);
         if (!actor.canRevealRrn()) {
             accessLogger.log(enterCd, actor, empId, purpose, RrnAccessLog.Result.DENIED, now);
             throw EmployeeException.forbidden("주민등록번호 원문은 인사·급여 담당자만 볼 수 있어요");
         }
+        // 행과 키를 읽고 복호화하는 동안 재암호화 완료가 이전 키를 파기하지 못하게 한다.
+        keys.lockTenant(keys.tenantOf(enterCd));
         EmpRrn row = rrns.findByEnterCdAndEmpId(enterCd, empId).orElse(null);
         if (row == null) {
             accessLogger.log(enterCd, actor, empId, purpose, RrnAccessLog.Result.NOT_FOUND, now);

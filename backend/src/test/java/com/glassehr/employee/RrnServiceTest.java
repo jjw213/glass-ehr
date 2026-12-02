@@ -107,6 +107,18 @@ class RrnServiceTest {
     }
 
     @Test
+    void 원문_조회는_행과_키를_읽기_전에_고객사를_잠그고_쓰기_트랜잭션을_쓴다() throws NoSuchMethodException {
+        RrnFixture fixture = new RrnFixture(RrnCryptoTest.crypto());
+        fixture.service.save(A, 1L, R1, actor(RequestActor.Role.HR));
+        fixture.keyStore.lockCount = 0;
+
+        assertThat(fixture.service.reveal(A, 1L, actor(RequestActor.Role.HR), Purpose.VIEW)).isEqualTo(R1);
+        assertThat(fixture.keyStore.lockCount).isEqualTo(1);
+        assertThat(RrnService.class.getMethod("reveal", String.class, long.class, RequestActor.class, Purpose.class)
+                .getAnnotation(org.springframework.transaction.annotation.Transactional.class).readOnly()).isFalse();
+    }
+
+    @Test
     void 관리자_일반직원_역할없음은_거부되고_거부도_로그에_남는다() {
         service.save(A, 1L, R1, actor(RequestActor.Role.HR));
         for (RequestActor.Role role : new RequestActor.Role[] {RequestActor.Role.ADMIN, RequestActor.Role.EMPLOYEE, null}) {
