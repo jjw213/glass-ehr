@@ -375,6 +375,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V059__ops_account.sql"))
                     .execute(dataSource);
         }
+        Integer headcountCalcItem = jdbc.queryForObject("SELECT COUNT(*) FROM legal_rate_item"
+                + " WHERE item_code = 'REGULAR_HEADCOUNT_CALC_PERIOD_MONTHS'", Integer.class);
+        if (headcountCalcItem == null || headcountCalcItem == 0) {
+            // #173: 상시근로자 수 산정 legal_rate 항목과 단위 RATIO
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V060__regular_headcount_calc.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
