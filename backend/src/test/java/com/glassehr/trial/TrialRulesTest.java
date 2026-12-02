@@ -48,6 +48,8 @@ class TrialRulesTest {
                 .hasMessageContaining("연락처");
         assertThatThrownBy(form("a@example.com", "0200000000", "1_4", "it-only-pass-1", true, v)::validate)
                 .hasMessageContaining("구간");
+        assertThatThrownBy(form("a@example.com", "0200000000", "5_29", "it-only-pass-1", true, v)::validate)
+                .hasMessageContaining("구간");
         assertThatThrownBy(form("a@example.com", "0200000000", "30_99", "short", true, v)::validate)
                 .hasMessageContaining("비밀번호");
         // BCrypt 72바이트 한도: 한글 25자(75바이트)는 거부, 24자(72바이트)는 통과
@@ -61,7 +63,7 @@ class TrialRulesTest {
 
     @Test
     void 구간마다_상시근로자_수_설정값은_구간_하한이다() {
-        assertThat(TrialForm.BAND_HEADCOUNT).containsEntry("5_29", 5).containsEntry("30_99", 30)
+        assertThat(TrialForm.BAND_HEADCOUNT).containsEntry("30_99", 30).doesNotContainKey("5_29")
                 .containsEntry("100_299", 100).containsEntry("300_999", 300).containsEntry("1000_PLUS", 1000);
     }
 

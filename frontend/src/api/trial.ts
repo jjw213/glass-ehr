@@ -6,7 +6,6 @@ export const TRIAL_CONSENT_VERSION = '2026-12-02';
 
 /** 상시근로자 수 구간. 값은 서버 TrialForm.BAND_HEADCOUNT 키와 같다. */
 export const HEADCOUNT_BANDS: { value: string; label: string }[] = [
-  { value: '5_29', label: '5~29명' },
   { value: '30_99', label: '30~99명' },
   { value: '100_299', label: '100~299명' },
   { value: '300_999', label: '300~999명' },

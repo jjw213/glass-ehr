@@ -134,22 +134,7 @@ public class TrialService {
         } catch (TrialForm.InvalidException e) {
             throw new TrialException(400, e.getMessage());
         }
-        LocalDateTime now = LocalDateTime.now(clock);
-        Timestamp since = Timestamp.valueOf(now.minus(limitWindow));
-        Integer byIp = jdbc.queryForObject("SELECT COUNT(*) FROM trial_application WHERE client_ip = ? AND created_at > ?",
-                Integer.class, clientIp, since);
-        Integer byEmail = jdbc.queryForObject("SELECT COUNT(*) FROM trial_application WHERE LOWER(email) = ?"
-                + " AND created_at > ?", Integer.class, f.email(), since);
-        if ((byIp != null && byIp >= maxPerIp) || (byEmail != null && byEmail >= maxPerEmail)) {
-            throw new TrialException(429, "신청이 너무 많아요. 잠시 뒤 다시 시도해 주세요");
-        }
-        long id;
-        try {
-            id = insert(f, clientIp, now);
-        } catch (DuplicateKeyException e) {
-            // ux_trial_application_email: 같은 이메일로 처리 중·체험 중인 신청이 있다.
-            throw new TrialException(409, "이미 무료체험을 신청한 이메일이에요");
-        }
+        long id = tx.execute(status -> insertWithinLimits(f, clientIp, LocalDateTime.now(clock)));
         if (mode == ApprovalMode.AUTO) {
             try {
                 LocalDateTime ends = provision(id, OpsAudit.SYSTEM, clientIp);
@@ -164,6 +149,26 @@ public class TrialService {
         }
         notifier.send("[무료체험] 새 신청 " + id + "번(" + f.companyName() + ") 승인 대기 — 운영자 콘솔에서 확인해 주세요");
         return new ApplyResult(id, "PENDING", slugOf(id), enterCdOf(id), ADMIN_LOGIN_ID, null);
+    }
+
+    /** 여러 서버의 동시 신청도 한 트랜잭션씩 검사·삽입해서 IP/이메일 제한을 넘지 못하게 한다. */
+    private long insertWithinLimits(TrialForm f, String clientIp, LocalDateTime now) {
+        // 공개 신청은 빈도가 낮다. 테이블 잠금으로 Oracle 인스턴스 전체에서 검사와 사용량 반영을 직렬화한다.
+        jdbc.execute("LOCK TABLE trial_application IN EXCLUSIVE MODE");
+        Timestamp since = Timestamp.valueOf(now.minus(limitWindow));
+        Integer byIp = jdbc.queryForObject("SELECT COUNT(*) FROM trial_application WHERE client_ip = ? AND created_at > ?",
+                Integer.class, clientIp, since);
+        Integer byEmail = jdbc.queryForObject("SELECT COUNT(*) FROM trial_application WHERE LOWER(email) = ?"
+                + " AND created_at > ?", Integer.class, f.email(), since);
+        if ((byIp != null && byIp >= maxPerIp) || (byEmail != null && byEmail >= maxPerEmail)) {
+            throw new TrialException(429, "신청이 너무 많아요. 잠시 뒤 다시 시도해 주세요");
+        }
+        try {
+            return insert(f, clientIp, now);
+        } catch (DuplicateKeyException e) {
+            // ux_trial_application_email: 같은 이메일로 처리 중·체험 중인 신청이 있다.
+            throw new TrialException(409, "이미 무료체험을 신청한 이메일이에요");
+        }
     }
 
     private long insert(TrialForm f, String clientIp, LocalDateTime now) {

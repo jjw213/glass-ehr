@@ -39,7 +39,7 @@ CREATE TABLE trial_application (
     CONSTRAINT fk_trial_application_tenant FOREIGN KEY (tenant_id) REFERENCES tenant (tenant_id),
     CONSTRAINT ck_trial_application_status CHECK (status IN ('PENDING', 'CREATED', 'REJECTED')),
     CONSTRAINT ck_trial_application_created CHECK (status <> 'CREATED' OR tenant_id IS NOT NULL),
-    CONSTRAINT ck_trial_application_band CHECK (headcount_band IN ('5_29', '30_99', '100_299', '300_999', '1000_PLUS')),
+    CONSTRAINT ck_trial_application_band CHECK (headcount_band IN ('30_99', '100_299', '300_999', '1000_PLUS')),
     CONSTRAINT ck_trial_application_pi CHECK (purged_at IS NOT NULL
         OR (contact_name IS NOT NULL AND email IS NOT NULL AND phone IS NOT NULL)),
     CONSTRAINT ck_trial_application_name CHECK (LENGTH(TRIM(company_name)) > 0)

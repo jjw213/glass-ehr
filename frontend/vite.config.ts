@@ -16,6 +16,8 @@ export default defineConfig({
       '/api/auth': 'http://localhost:8080',
       // 운영자 콘솔(#176): 운영자 로그인·고객사 목록·감사 기록.
       '/api/ops': 'http://localhost:8080',
+      // 무료체험 공개 신청(#178)도 Spring 백엔드에서 처리한다.
+      '/api/trial-applications': 'http://localhost:8080',
       // 로그인 화면 회사 선택·상단 법인 이름(#118·#120).
       '/api/enter-companies': 'http://localhost:8080',
       // 법인별 회사 설정(#131): 상시근로자 수·알림 일수 등.

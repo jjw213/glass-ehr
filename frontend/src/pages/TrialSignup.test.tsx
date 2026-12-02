@@ -31,6 +31,7 @@ describe('무료체험 입력 검사·주소·남은 날', () => {
     expect(validateTrialForm({ ...OK, email: 'a@b' }, OK.password)).toContain('이메일');
     expect(validateTrialForm({ ...OK, phone: '010-12' }, OK.password)).toContain('연락처');
     expect(validateTrialForm({ ...OK, headcountBand: '1_4' }, OK.password)).toContain('구간');
+    expect(validateTrialForm({ ...OK, headcountBand: '5_29' }, OK.password)).toContain('구간');
     expect(validateTrialForm({ ...OK, password: 'short' }, 'short')).toContain('8자');
     expect(validateTrialForm(OK, 'different')).toContain('확인');
   });

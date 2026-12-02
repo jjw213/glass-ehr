@@ -33,7 +33,7 @@ public record TrialForm(String companyName, String contactName, String email, St
      * 체험 고객사가 회사 설정에서 실제 인원으로 고친다(화면 안내).
      */
     public static final Map<String, Integer> BAND_HEADCOUNT = Map.of(
-            "5_29", 5, "30_99", 30, "100_299", 100, "300_999", 300, "1000_PLUS", 1000);
+            "30_99", 30, "100_299", 100, "300_999", 300, "1000_PLUS", 1000);
 
     /** 입력 문제. 메시지는 화면에 그대로 보여 준다. */
     public static class InvalidException extends RuntimeException {
