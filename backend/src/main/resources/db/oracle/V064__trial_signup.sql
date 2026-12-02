@@ -51,7 +51,8 @@ CREATE INDEX ix_trial_application_ip ON trial_application (client_ip, created_at
 CREATE INDEX ix_trial_application_tenant ON trial_application (tenant_id);
 
 CREATE TABLE trial_demo_row (
-    enter_cd   VARCHAR2(10 CHAR)  NOT NULL,
+    enter_cd   VARCHAR2(10 CHAR)  NOT NULL
+        CONSTRAINT ck_trial_demo_row_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     row_kind   VARCHAR2(10 CHAR)  NOT NULL,
     row_id     NUMBER(12)         NOT NULL,
 

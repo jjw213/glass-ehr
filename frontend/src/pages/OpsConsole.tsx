@@ -196,7 +196,8 @@ function DemoData({ api, tenantId, status, onFail }: {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { api.demoData(tenantId).then((d) => setPresent(d.present), onFail); }, [api, tenantId, onFail]);
-  if (!present) return null;
+  // 지운 뒤에도 결과 문구는 보인다
+  if (!present && !msg) return null;
 
   const clear = async () => {
     if (!window.confirm('데모 사원·조직·출퇴근 데이터를 지울까요? 되돌릴 수 없어요.')) return;
@@ -217,12 +218,14 @@ function DemoData({ api, tenantId, status, onFail }: {
   return (
     <section aria-label="데모 데이터">
       <h3>데모 데이터</h3>
-      <p className="muted sm">
-        체험용 예시 사원·조직·출퇴근 기록이 남아 있어요.
-        {status === 'TRIAL' && ' 정식 전환(계약 중)으로 바꾼 뒤 지우는 것을 권해요.'}
-      </p>
+      {present && (
+        <p className="muted sm">
+          체험용 예시 사원·조직·출퇴근 기록이 남아 있어요.
+          {status === 'TRIAL' && ' 정식 전환(계약 중)으로 바꾼 뒤 지우는 것을 권해요.'}
+        </p>
+      )}
       {msg && <p className="badge" role="status">{msg}</p>}
-      <button className="btn btn--ghost" disabled={busy} onClick={() => void clear()}>데모 데이터 지우기</button>
+      {present && <button className="btn btn--ghost" disabled={busy} onClick={() => void clear()}>데모 데이터 지우기</button>}
     </section>
   );
 }

@@ -46,7 +46,9 @@ class TenantQueryScanTest {
             // 법인 → 고객사, 고객사 상태 조회(전체 공통 enter_company·tenant, #151)
             "EnterCompanyGate.java:companies.findById", "EnterCompanyGate.java:tenants.findById",
             // 로그인 전 식별된 고객사(서브도메인·세션에서 정한 ID)의 이름 표시(전체 공통 tenant, #153)
-            "TenantCodeController.java:tenants.findById");
+            "TenantCodeController.java:tenants.findById",
+            // 로그인한 사용자의 세션 고객사(서버가 정한 ID)의 체험 종료일 표시(전체 공통 tenant, #178)
+            "AuthController.java:repo.findById");
 
     /** 법인 조건 없는 리포지토리 메서드 허용 목록(이유). */
     private static final Set<String> ALLOWED_UNSCOPED = Set.of(

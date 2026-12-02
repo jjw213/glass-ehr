@@ -43,6 +43,18 @@ function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> 
     })),
     changeStatus: vi.fn(async () => undefined),
     setModule: vi.fn(async () => ({ moduleId: 'attendance', required: false, enabled: false, startedAt: '2026-01-01', endsAt: null })),
+    trialApplications: vi.fn(async () => [
+      { applicationId: 7, companyName: '체험회사(예시)', contactName: '홍길동(예시)', email: 'trial@example.com',
+        phone: '010-0000-0000', headcountBand: '30_99', status: 'PENDING' as const, tenantId: null, decidedBy: null,
+        decidedAt: null, rejectReason: null, createdAt: '2026-12-02T09:00:00', purged: false },
+      { applicationId: 6, companyName: '옛체험(예시)', contactName: null, email: null, phone: null,
+        headcountBand: '1000_PLUS', status: 'REJECTED' as const, tenantId: null, decidedBy: 'ops1',
+        decidedAt: '2026-11-01T09:00:00', rejectReason: '중복 신청', createdAt: '2026-11-01T08:00:00', purged: true },
+    ]),
+    approveTrial: vi.fn(async () => ({ tenantId: 'T010', trialEndsAt: '2026-12-16T23:59:59' })),
+    rejectTrial: vi.fn(async () => undefined),
+    demoData: vi.fn(async () => ({ present: true })),
+    clearDemo: vi.fn(async () => ({ removedEmployees: 5 })),
   };
 }
 
@@ -153,7 +165,7 @@ describe('OpsApp', () => {
     const api = fakeApi(true);
     await mount(api);
     const tabs = host.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-    await act(async () => { tabs[1].click(); });
+    await act(async () => { tabs[2].click(); });
     await flush();
     expect(q('[aria-label="감사 기록"]').textContent).toContain('고객사 목록 조회');
     const logout = Array.from(host.querySelectorAll('button')).find((b) => b.textContent === '로그아웃')!;
@@ -161,5 +173,55 @@ describe('OpsApp', () => {
     await flush();
     expect(api.logout).toHaveBeenCalled();
     expect(q('[aria-label="운영자 로그인"]')).not.toBeNull();
+  });
+
+  it('무료체험 신청: 파기된 신청은 개인정보를 비우고, 승인하면 체험 고객사를 만들며, 거절은 사유가 있어야 한다', async () => {
+    const api = fakeApi(true);
+    await mount(api);
+    await act(async () => { host.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1].click(); });
+    await flush();
+    const table = q('[aria-label="무료체험 신청 목록"]');
+    expect(table.textContent).toContain('체험회사(예시)');
+    expect(table.textContent).toContain('승인 대기');
+    expect(table.textContent).toContain('(파기)');
+    expect(table.textContent).toContain('1000+');
+    const rows = table.querySelectorAll('tbody tr');
+    expect(rows[1].querySelector('button')).toBeNull();
+
+    const approve = Array.from(rows[0].querySelectorAll('button')).find((b) => b.textContent === '승인')!;
+    await act(async () => { approve.click(); });
+    await flush();
+    expect(api.approveTrial).toHaveBeenCalledWith(7);
+    expect(q('[role="status"]').textContent).toContain('T010');
+
+    const rejectBtn = Array.from(q('[aria-label="무료체험 신청 목록"] tbody tr').querySelectorAll('button'))
+      .find((b) => b.textContent === '거절…')!;
+    await act(async () => { rejectBtn.click(); });
+    await act(async () => { q<HTMLFormElement>('[aria-label="신청 7 거절"]').requestSubmit(); });
+    expect(q('[role="status"]').textContent).toContain('거절 사유');
+    expect(api.rejectTrial).not.toHaveBeenCalled();
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="거절 사유"]'), '연락처 확인 불가'); });
+    await act(async () => { q<HTMLFormElement>('[aria-label="신청 7 거절"]').requestSubmit(); });
+    await flush();
+    expect(api.rejectTrial).toHaveBeenCalledWith(7, '연락처 확인 불가');
+  });
+
+  it('고객사 상세: 데모 데이터가 남아 있으면 지우기 버튼, 확인하면 지운다', async () => {
+    const api = fakeApi(true);
+    await mount(api);
+    await act(async () => { q<HTMLButtonElement>('[aria-label="예시고객사 A 상세"]').click(); });
+    await flush();
+    await flush();
+    expect(api.demoData).toHaveBeenCalledWith('T001');
+    const btn = () => Array.from(q('[aria-label="데모 데이터"]').querySelectorAll('button'))
+      .find((b) => b.textContent === '데모 데이터 지우기')!;
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    await act(async () => { btn().click(); });
+    expect(api.clearDemo).not.toHaveBeenCalled();
+    await act(async () => { btn().click(); });
+    await flush();
+    expect(api.clearDemo).toHaveBeenCalledWith('T001');
+    expect(host.textContent).toContain('데모 사원 5명');
+    confirm.mockRestore();
   });
 });
