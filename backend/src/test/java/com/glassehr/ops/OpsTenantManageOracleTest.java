@@ -1,0 +1,239 @@
+package com.glassehr.ops;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.glassehr.auth.AuthInterceptor;
+import com.glassehr.auth.LoginService;
+import com.glassehr.auth.TenantUnavailableException;
+import com.glassehr.tenant.TenantModules;
+import jakarta.servlet.http.Cookie;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+/**
+ * 운영자 콘솔 고객사 관리(#177) Oracle 통합 테스트. 실행 조건: {@code ORACLE_IT=true}.
+ * 시험용 고객사를 따로 만들어 상태 변경(정지 → 로그인 거부·남은 세션 끊김)·모듈 켜기/끄기·상세·감사 기록을 본다.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@TestPropertySource(properties = "glassehr.tenant.multi-company-enabled=true")
+@EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
+class OpsTenantManageOracleTest {
+
+    private static final String COOKIE = "GHR_SESSION";
+    private static final String OPS_PW = "it-only-ops-pass-1";
+    private static final String PW = "it-only-pass-1";
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private OpsAccountService accounts;
+
+    private String opsId;
+    private String secret;
+    private String tenant;
+    private String slug;
+    private String enter;
+    private String userId;
+
+    @BeforeEach
+    void setUp() {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
+        opsId = "it-opst-" + suffix.toLowerCase();
+        secret = accounts.create(opsId, OPS_PW).totpSecret();
+        tenant = "IT" + suffix;
+        slug = "it-opst-" + suffix.toLowerCase();
+        enter = "ZT" + suffix;
+        userId = "it-opstu-" + suffix.toLowerCase();
+        jdbc.update("INSERT INTO tenant (tenant_id, tenant_name, slug, status) VALUES (?, ?, ?, 'ACTIVE')",
+                tenant, "IT 운영 고객사 " + suffix + "(예시)", slug);
+        for (String m : TenantModules.ALL) {
+            jdbc.update("INSERT INTO tenant_module (tenant_id, module_id, enabled, started_at)"
+                    + " VALUES (?, ?, 'Y', DATE '2026-01-01')", tenant, m);
+        }
+        jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
+                + " VALUES (?, ?, ?, 'Y', 0, ?)", enter, "IT 운영 법인 " + suffix + "(예시)",
+                "93" + String.format("%08d", (long) (Math.random() * 100_000_000L)), tenant);
+        jdbc.update("INSERT INTO app_user (enter_cd, login_id, active_yn, password_hash, password_changed_at) "
+                + "VALUES (?, ?, 'Y', ?, SYSTIMESTAMP)", enter, userId, LoginService.hash(PW));
+        jdbc.update("INSERT INTO app_user_role (enter_cd, login_id, role_code) VALUES (?, ?, 'ADMIN')", enter, userId);
+    }
+
+    @AfterEach
+    void tearDown() {
+        jdbc.update("DELETE FROM SPRING_SESSION WHERE PRINCIPAL_NAME IN (?, ?)", "ops:" + opsId, enter + ":" + userId);
+        jdbc.update("DELETE FROM ops_audit_log WHERE ops_login_id = ?", opsId);
+        jdbc.update("DELETE FROM ops_account WHERE login_id = ?", opsId);
+        jdbc.update("DELETE FROM privacy_access_log WHERE accessor_id = ? OR enter_cd = ?", userId, enter);
+        jdbc.update("DELETE FROM login_access_log WHERE enter_cd = ?", enter);
+        jdbc.update("DELETE FROM app_user_role WHERE enter_cd = ?", enter);
+        jdbc.update("DELETE FROM app_user WHERE enter_cd = ?", enter);
+        jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", enter);
+        jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ?", tenant);
+        jdbc.update("DELETE FROM tenant WHERE tenant_id = ?", tenant);
+    }
+
+    private static MockHttpServletRequestBuilder csrf(MockHttpServletRequestBuilder b) {
+        return b.header(AuthInterceptor.CSRF_HEADER, AuthInterceptor.CSRF_HEADER_VALUE);
+    }
+
+    private Cookie opsSession() throws Exception {
+        String code = Totp.code(secret, Totp.stepOf(System.currentTimeMillis()));
+        Cookie c = mvc.perform(csrf(post("/api/ops/auth/login")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"loginId\":\"" + opsId + "\",\"password\":\"" + OPS_PW + "\",\"totpCode\":\"" + code + "\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
+        assertThat(c).isNotNull();
+        return c;
+    }
+
+    private ResultActions customerLogin() throws Exception {
+        Cookie pre = mvc.perform(csrf(post("/api/auth/tenant")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"code\":\"" + slug + "\"}")).andExpect(status().isOk()).andReturn().getResponse()
+                .getCookie(COOKIE);
+        return mvc.perform(csrf(post("/api/auth/login")).cookie(pre).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enterCd\":\"" + enter + "\",\"loginId\":\"" + userId + "\",\"password\":\"" + PW + "\"}"));
+    }
+
+    private ResultActions putStatus(Cookie ops, String json) throws Exception {
+        return mvc.perform(csrf(put("/api/ops/tenants/" + tenant + "/status")).cookie(ops)
+                .contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private ResultActions putModule(Cookie ops, String module, String json) throws Exception {
+        return mvc.perform(csrf(put("/api/ops/tenants/" + tenant + "/modules/" + module)).cookie(ops)
+                .contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private String tenantStatus() {
+        return jdbc.queryForObject("SELECT status FROM tenant WHERE tenant_id = ?", String.class, tenant);
+    }
+
+    private int audits(String action) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM ops_audit_log WHERE ops_login_id = ? AND tenant_id = ?"
+                + " AND action_code = ?", Integer.class, opsId, tenant, action);
+        return n == null ? 0 : n;
+    }
+
+    @Test
+    void 정지하면_로그인이_거부되고_남은_세션도_끊기며_다시_계약하면_로그인된다() throws Exception {
+        Cookie customer = customerLogin().andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
+        Cookie ops = opsSession();
+
+        // 사유 없으면 거부, 상태 그대로.
+        putStatus(ops, "{\"status\":\"SUSPENDED\",\"reason\":\" \"}").andExpect(status().isBadRequest());
+        assertThat(tenantStatus()).isEqualTo("ACTIVE");
+
+        putStatus(ops, "{\"status\":\"SUSPENDED\",\"reason\":\"요금 미납\"}").andExpect(status().isNoContent());
+        assertThat(tenantStatus()).isEqualTo("SUSPENDED");
+        assertThat(audits("TENANT_STATUS_CHANGE")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT detail FROM ops_audit_log WHERE ops_login_id = ? AND action_code"
+                + " = 'TENANT_STATUS_CHANGE'", String.class, opsId)).isEqualTo("ACTIVE→SUSPENDED: 요금 미납");
+
+        customerLogin().andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.error").value(TenantUnavailableException.MESSAGE));
+        mvc.perform(get("/api/auth/me").cookie(customer)).andExpect(status().isUnauthorized());
+
+        putStatus(ops, "{\"status\":\"ACTIVE\",\"reason\":\"입금 확인\"}").andExpect(status().isNoContent());
+        customerLogin().andExpect(status().isOk());
+    }
+
+    @Test
+    void 해지로는_바꿀_수_없고_해지된_고객사도_되돌릴_수_없다() throws Exception {
+        Cookie ops = opsSession();
+        putStatus(ops, "{\"status\":\"TERMINATED\",\"reason\":\"해지 요청\"}").andExpect(status().isBadRequest());
+        assertThat(tenantStatus()).isEqualTo("ACTIVE");
+
+        jdbc.update("UPDATE tenant SET status = 'TERMINATED' WHERE tenant_id = ?", tenant);
+        putStatus(ops, "{\"status\":\"ACTIVE\",\"reason\":\"재계약\"}").andExpect(status().isBadRequest());
+        assertThat(tenantStatus()).isEqualTo("TERMINATED");
+        assertThat(audits("TENANT_STATUS_CHANGE")).isZero();
+
+        mvc.perform(csrf(put("/api/ops/tenants/NOPE999/status")).cookie(ops).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"ACTIVE\",\"reason\":\"x\"}")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 무료체험은_미래_종료_시각이_필요하다() throws Exception {
+        Cookie ops = opsSession();
+        putStatus(ops, "{\"status\":\"TRIAL\",\"reason\":\"체험\"}").andExpect(status().isBadRequest());
+        putStatus(ops, "{\"status\":\"TRIAL\",\"reason\":\"체험\",\"trialEndsAt\":\"2000-01-01T00:00:00\"}")
+                .andExpect(status().isBadRequest());
+        String end = LocalDateTime.now().plusDays(14).withNano(0).toString();
+        putStatus(ops, "{\"status\":\"TRIAL\",\"reason\":\"체험\",\"trialEndsAt\":\"" + end + "\"}")
+                .andExpect(status().isNoContent());
+        assertThat(tenantStatus()).isEqualTo("TRIAL");
+        customerLogin().andExpect(status().isOk());
+        // TRIAL 이 아니게 바꾸면 체험 종료 시각은 지운다.
+        putStatus(ops, "{\"status\":\"ACTIVE\",\"reason\":\"계약\"}").andExpect(status().isNoContent());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant WHERE tenant_id = ? AND trial_ends_at IS NULL",
+                Integer.class, tenant)).isEqualTo(1);
+    }
+
+    @Test
+    void 모듈을_끄면_그_고객사_API가_막히고_필수_모듈은_끌_수_없다() throws Exception {
+        Cookie customer = customerLogin().andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
+        Cookie ops = opsSession();
+
+        putModule(ops, "hr", "{\"enabled\":false}").andExpect(status().isBadRequest());
+        putModule(ops, "hr", "{\"enabled\":true,\"endsAt\":\"2099-12-31\"}").andExpect(status().isBadRequest());
+        putModule(ops, "nope", "{\"enabled\":false}").andExpect(status().isNotFound());
+        putModule(ops, "payroll", "{\"enabled\":true,\"startedAt\":\"2026-02-01\",\"endsAt\":\"2026-01-01\"}")
+                .andExpect(status().isBadRequest());
+
+        putModule(ops, "attendance", "{\"enabled\":false}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
+        assertThat(audits("TENANT_MODULE_CHANGE")).isEqualTo(1);
+        mvc.perform(get("/api/auth/me").cookie(customer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.modules").value(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.hasItem("attendance"))));
+        // 다른 고객사(T001) 모듈은 그대로.
+        assertThat(jdbc.queryForObject("SELECT enabled FROM tenant_module WHERE tenant_id = 'T001'"
+                + " AND module_id = 'attendance'", String.class)).isEqualTo("Y");
+
+        // 다시 켜고 기간을 준다(끈 행은 지우지 않고 갱신).
+        String today = LocalDate.now().toString();
+        putModule(ops, "attendance", "{\"enabled\":true,\"startedAt\":\"" + today + "\",\"endsAt\":\"2099-12-31\"}")
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/auth/me").cookie(customer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.modules").value(org.hamcrest.Matchers.hasItem("attendance")));
+    }
+
+    @Test
+    void 고객사_상세에_법인_사원_수_최근_로그인_모듈이_나오고_조회도_기록된다() throws Exception {
+        customerLogin().andExpect(status().isOk());
+        Cookie ops = opsSession();
+        mvc.perform(get("/api/ops/tenants/" + tenant).cookie(ops)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.tenantId").value(tenant))
+                .andExpect(jsonPath("$.slug").value(slug))
+                .andExpect(jsonPath("$.enters[0].enterCd").value(enter))
+                .andExpect(jsonPath("$.employeeCount").value(0))
+                .andExpect(jsonPath("$.lastLoginAt").isNotEmpty())
+                .andExpect(jsonPath("$.modules.length()").value(TenantModules.ALL.size()))
+                .andExpect(jsonPath("$.modules[?(@.moduleId == 'hr')].required").value(true));
+        assertThat(audits("TENANT_DETAIL_VIEW")).isEqualTo(1);
+        mvc.perform(get("/api/ops/tenants/NOPE999").cookie(ops)).andExpect(status().isNotFound());
+    }
+}

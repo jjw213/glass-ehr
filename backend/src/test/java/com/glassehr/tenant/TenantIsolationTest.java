@@ -215,6 +215,19 @@ class TenantIsolationTest {
         String res = body(mvc.perform(get("/api/ops/tenants").cookie(session("T001", A, adminId)))
                 .andExpect(status().isUnauthorized()));
         assertThat(res).doesNotContain(T002).doesNotContain(T002_NAME);
+        // #177: 고객사 상세·상태 변경·모듈 변경도 고객사 세션으로는 401, 다른 고객사 상태·모듈은 그대로.
+        Cookie s = session("T001", A, adminId);
+        assertThat(body(mvc.perform(get("/api/ops/tenants/" + T002).cookie(s)).andExpect(status().isUnauthorized())))
+                .doesNotContain(T002_NAME);
+        mvc.perform(csrf(put("/api/ops/tenants/" + T002 + "/status")).cookie(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"SUSPENDED\",\"reason\":\"x\"}")).andExpect(status().isUnauthorized());
+        mvc.perform(csrf(put("/api/ops/tenants/" + T002 + "/modules/payroll")).cookie(s)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":false}"))
+                .andExpect(status().isUnauthorized());
+        assertThat(jdbc.queryForObject("SELECT status FROM tenant WHERE tenant_id = ?", String.class, T002))
+                .isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT enabled FROM tenant_module WHERE tenant_id = ? AND module_id = 'payroll'",
+                String.class, T002)).isEqualTo("Y");
     }
 
     @Test

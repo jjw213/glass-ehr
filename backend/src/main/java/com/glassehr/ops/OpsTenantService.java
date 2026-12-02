@@ -1,0 +1,205 @@
+package com.glassehr.ops;
+
+import com.glassehr.tenant.TenantModules;
+import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 운영자 콘솔의 고객사 관리(#177, docs/saas-design.md 2.2·2.4): 상세 조회, 상태 변경, 모듈 켜기/끄기.
+ * 운영자는 고객사 밖에 있으므로 고객사 ID 는 경로로 받는다(고객사 세션의 "세션에서만" 규칙은 고객사 사용자용).
+ * 바뀐 상태·모듈은 고객사 사용자의 다음 요청부터 적용된다(DbAuthUserResolver·DbTenantModuleResolver 가 요청마다 읽음).
+ */
+@Service
+public class OpsTenantService {
+
+    /** 운영자가 고를 수 있는 상태. TERMINATED(해지)는 데이터 내보내기·파기 절차로만 바꾼다(이슈 #177). */
+    static final Set<String> SETTABLE_STATUS = Set.of("TRIAL", "ACTIVE", "SUSPENDED");
+    static final int MAX_REASON = 150;
+
+    /** 잘못된 입력(400). */
+    public static class InvalidException extends RuntimeException {
+        public InvalidException(String msg) {
+            super(msg);
+        }
+    }
+
+    /** 없는 고객사·모듈(404). */
+    public static class NotFoundException extends RuntimeException {
+        public NotFoundException(String msg) {
+            super(msg);
+        }
+    }
+
+    public record EnterRow(String enterCd, String enterName, boolean active, long employeeCount) {
+    }
+
+    /** 모듈 한 줄. 행이 없는 선택 모듈은 꺼짐(enabled=false, 기간 없음). */
+    public record ModuleRow(String moduleId, boolean required, boolean enabled, LocalDate startedAt, LocalDate endsAt) {
+    }
+
+    public record Detail(String tenantId, String tenantName, String slug, String status, LocalDateTime trialEndsAt,
+            LocalDateTime createdAt, List<EnterRow> enters, long employeeCount, LocalDateTime lastLoginAt,
+            List<ModuleRow> modules) {
+    }
+
+    private final JdbcTemplate jdbc;
+    private final OpsAudit audit;
+    private final Clock clock;
+
+    public OpsTenantService(JdbcTemplate jdbc, OpsAudit audit) {
+        this.jdbc = jdbc;
+        this.audit = audit;
+        this.clock = Clock.system(ZoneId.of("Asia/Seoul"));
+    }
+
+    public Optional<Detail> detail(String tenantId) {
+        List<Map<String, Object>> t = jdbc.queryForList("SELECT tenant_id, tenant_name, slug, status, trial_ends_at,"
+                + " created_at FROM tenant WHERE tenant_id = ?", tenantId);
+        if (t.isEmpty()) {
+            return Optional.empty();
+        }
+        Map<String, Object> row = t.get(0);
+        List<EnterRow> enters = jdbc.query("SELECT c.enter_cd, c.enter_name, c.use_yn,"
+                + " (SELECT COUNT(*) FROM employee e WHERE e.enter_cd = c.enter_cd"
+                + "   AND NVL(e.emp_status, 'ACTIVE') <> 'RETIRED') AS emp_count"
+                + " FROM enter_company c WHERE c.tenant_id = ? ORDER BY c.sort_order, c.enter_cd",
+                (rs, i) -> new EnterRow(rs.getString("enter_cd"), rs.getString("enter_name"),
+                        "Y".equals(rs.getString("use_yn")), rs.getLong("emp_count")), tenantId);
+        Timestamp last = jdbc.queryForObject("SELECT MAX(l.occurred_at) FROM login_access_log l"
+                + " JOIN enter_company c ON c.enter_cd = l.enter_cd"
+                + " WHERE c.tenant_id = ? AND l.event_code = 'LOGIN_SUCCESS'", Timestamp.class, tenantId);
+        return Optional.of(new Detail((String) row.get("tenant_id"), (String) row.get("tenant_name"),
+                (String) row.get("slug"), (String) row.get("status"), time(row.get("trial_ends_at")),
+                time(row.get("created_at")), enters, enters.stream().mapToLong(EnterRow::employeeCount).sum(),
+                last == null ? null : last.toLocalDateTime(), modules(tenantId)));
+    }
+
+    /** {@link TenantModules#ALL} 순서의 모듈 목록. 필수 모듈은 행과 상관없이 늘 켜짐(DbTenantModuleResolver 와 같다). */
+    List<ModuleRow> modules(String tenantId) {
+        Map<String, ModuleRow> rows = new HashMap<>();
+        jdbc.query("SELECT module_id, enabled, started_at, ends_at FROM tenant_module WHERE tenant_id = ?", rs -> {
+            String id = rs.getString("module_id");
+            rows.put(id, new ModuleRow(id, TenantModules.isRequired(id), "Y".equals(rs.getString("enabled")),
+                    day(rs.getDate("started_at")), day(rs.getDate("ends_at"))));
+        }, tenantId);
+        return TenantModules.ALL.stream().map(id -> {
+            ModuleRow r = rows.get(id);
+            if (TenantModules.isRequired(id)) {
+                return new ModuleRow(id, true, true, r == null ? null : r.startedAt(), null);
+            }
+            return r != null ? r : new ModuleRow(id, false, false, null, null);
+        }).toList();
+    }
+
+    /**
+     * 상태 변경. 사유 필수, TERMINATED 로도·TERMINATED 에서도 바꾸지 않는다. TRIAL 은 체험 종료 시각(미래)이 필요하고
+     * TRIAL 이 아니면 체험 종료 시각을 지운다(V051 ck_tenant_trial).
+     */
+    @Transactional
+    public void changeStatus(String tenantId, String newStatus, LocalDateTime trialEndsAt, String reason,
+            OpsUser user, String clientIp) {
+        String why = reason == null ? "" : reason.strip();
+        if (why.isEmpty()) {
+            throw new InvalidException("상태를 바꾸는 사유를 입력해 주세요");
+        }
+        if (why.length() > MAX_REASON) {
+            throw new InvalidException("사유는 " + MAX_REASON + "자 이하로 입력해 주세요");
+        }
+        if ("TERMINATED".equals(newStatus)) {
+            throw new InvalidException("해지는 데이터 내보내기·파기 절차로만 할 수 있어요");
+        }
+        if (newStatus == null || !SETTABLE_STATUS.contains(newStatus)) {
+            throw new InvalidException("상태는 TRIAL·ACTIVE·SUSPENDED 중 하나여야 해요");
+        }
+        List<String> cur = jdbc.queryForList("SELECT status FROM tenant WHERE tenant_id = ? FOR UPDATE", String.class,
+                tenantId);
+        if (cur.isEmpty()) {
+            throw new NotFoundException("고객사를 찾을 수 없어요");
+        }
+        String old = cur.get(0);
+        if ("TERMINATED".equals(old)) {
+            throw new InvalidException("해지된 고객사는 상태를 바꿀 수 없어요");
+        }
+        LocalDateTime trial = null;
+        if ("TRIAL".equals(newStatus)) {
+            if (trialEndsAt == null || !trialEndsAt.isAfter(LocalDateTime.now(clock))) {
+                throw new InvalidException("무료체험은 지금 이후의 체험 종료 시각이 필요해요");
+            }
+            trial = trialEndsAt;
+        } else if (newStatus.equals(old)) {
+            throw new InvalidException("이미 같은 상태예요");
+        }
+        jdbc.update("UPDATE tenant SET status = ?, trial_ends_at = ?, updated_at = SYSTIMESTAMP WHERE tenant_id = ?",
+                newStatus, trial == null ? null : Timestamp.valueOf(trial), tenantId);
+        audit.record(user.loginId(), tenantId, OpsAudit.Action.TENANT_STATUS_CHANGE,
+                old + "→" + newStatus + (trial == null ? "" : "(체험 종료 " + trial.toLocalDate() + ")") + ": " + why,
+                clientIp);
+    }
+
+    /**
+     * 모듈 켜기/끄기와 기간. 필수 모듈은 끄거나 종료일을 둘 수 없다(V054 ck_tenant_module_required).
+     * 켤 때 시작일이 없으면 오늘(Asia/Seoul). 끈 행도 지우지 않는다(다시 켜면 데이터 그대로, 2.4).
+     */
+    @Transactional
+    public ModuleRow setModule(String tenantId, String moduleId, boolean enabled, LocalDate startedAt,
+            LocalDate endsAt, OpsUser user, String clientIp) {
+        if (!TenantModules.ALL.contains(moduleId)) {
+            throw new NotFoundException("없는 모듈이에요");
+        }
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM tenant WHERE tenant_id = ?", Integer.class, tenantId);
+        if (n == null || n == 0) {
+            throw new NotFoundException("고객사를 찾을 수 없어요");
+        }
+        if (TenantModules.isRequired(moduleId) && (!enabled || endsAt != null)) {
+            throw new InvalidException("필수 모듈은 끄거나 종료일을 둘 수 없어요");
+        }
+        LocalDate start = startedAt != null ? startedAt : LocalDate.now(clock);
+        if (endsAt != null && endsAt.isBefore(start)) {
+            throw new InvalidException("종료일은 시작일보다 앞설 수 없어요");
+        }
+        jdbc.update("MERGE INTO tenant_module m USING (SELECT ? AS tenant_id, ? AS module_id FROM dual) s"
+                + " ON (m.tenant_id = s.tenant_id AND m.module_id = s.module_id)"
+                + " WHEN MATCHED THEN UPDATE SET enabled = ?, started_at = ?, ends_at = ?, updated_at = SYSTIMESTAMP"
+                + " WHEN NOT MATCHED THEN INSERT (tenant_id, module_id, enabled, started_at, ends_at)"
+                + " VALUES (s.tenant_id, s.module_id, ?, ?, ?)",
+                tenantId, moduleId, yn(enabled), Date.valueOf(start), date(endsAt),
+                yn(enabled), Date.valueOf(start), date(endsAt));
+        audit.record(user.loginId(), tenantId, OpsAudit.Action.TENANT_MODULE_CHANGE,
+                moduleId + " " + (enabled ? "켬" : "끔") + " " + start + "~" + (endsAt == null ? "" : endsAt), clientIp);
+        return new ModuleRow(moduleId, TenantModules.isRequired(moduleId), enabled, start, endsAt);
+    }
+
+    private static String yn(boolean b) {
+        return b ? "Y" : "N";
+    }
+
+    private static Date date(LocalDate d) {
+        return d == null ? null : Date.valueOf(d);
+    }
+
+    private static LocalDate day(java.sql.Date d) {
+        return d == null ? null : d.toLocalDate();
+    }
+
+    private static LocalDateTime time(Object o) {
+        if (o instanceof Timestamp ts) {
+            return ts.toLocalDateTime();
+        }
+        if (o instanceof LocalDateTime ldt) {
+            return ldt;
+        }
+        return null;
+    }
+}
