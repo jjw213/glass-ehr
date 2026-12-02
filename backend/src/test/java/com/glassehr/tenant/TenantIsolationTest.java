@@ -84,6 +84,7 @@ class TenantIsolationTest {
         }
         jdbc.update("INSERT INTO tenant (tenant_id, tenant_name, slug, status) VALUES (?, ?, ?, 'ACTIVE')",
                 T002, T002_NAME, T002_SLUG);
+        com.glassehr.auth.TenantRoleService.copyDefaults(jdbc, T002);
         for (String m : TenantModules.ALL) {
             jdbc.update("INSERT INTO tenant_module (tenant_id, module_id, enabled, started_at) VALUES (?, ?, ?, DATE '2026-01-01')",
                     T002, m, TenantModules.ATTENDANCE.equals(m) ? "N" : "Y");
@@ -140,7 +141,14 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", other);
         jdbc.update("UPDATE tenant SET auth_max_failed_attempts = NULL, auth_lock_minutes = NULL,"
                 + " settings_updated_by = NULL WHERE tenant_id = ?", T002);
+        // 역할 격리 사례(#180)가 만든 T002 역할. 기본 역할은 남긴다.
+        jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ? AND role_code IN"
+                + " (SELECT role_code FROM tenant_role WHERE tenant_id = ? AND builtin_yn = 'N' AND role_name LIKE 'IT 격리 역할%')",
+                T002, T002);
+        jdbc.update("DELETE FROM tenant_role WHERE tenant_id = ? AND builtin_yn = 'N' AND role_name LIKE 'IT 격리 역할%'", T002);
         if (insertedT002) {
+            jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ?", T002);
+            jdbc.update("DELETE FROM tenant_role WHERE tenant_id = ?", T002);
             jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ?", T002);
             jdbc.update("DELETE FROM tenant WHERE tenant_id = ?", T002);
         }

@@ -15,7 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>부여 역할은 app_user_role 에서 읽는다. 요청 헤더의 역할(X-Actor-Role)은 쓰지 않는다.</li>
  *   <li>모든 사용자에게 EMPLOYEE(본인 정보)를 붙인다.</li>
  *   <li>연결된 사원이 오늘(Asia/Seoul) 조직도에서 부서장이면 DEPT_HEAD 를 붙이고, 맡은 부서와 모든 하위부서를 범위로 둔다.</li>
- *   <li>권한은 역할 권한의 합(app_role_permission). 코드에 없는 권한 코드는 무시한다(모르는 권한을 주지 않음).</li>
+ *   <li>권한은 역할 권한의 합. 역할 정의는 고객사별이라(#180, V063) 주체 법인이 속한 고객사의 tenant_role_permission 에서만
+ *       읽는다. 다른 고객사 역할 코드는 아무 권한도 주지 않는다. 코드에 없는 권한 코드는 무시한다(모르는 권한을 주지 않음).</li>
  * </ul>
  * 개인정보 보호법 제29조·개인정보의 안전성 확보조치 기준: 접근 권한을 업무에 필요한 최소 범위로 차등 부여한다.
  */
@@ -23,11 +24,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class DbAuthUserResolver implements AuthUserResolver {
 
     private final AppUserRepository users;
-    private final AppRolePermissionRepository rolePerms;
+    private final TenantRolePermissionRepository rolePerms;
     private final OrgDeptService org;
     private final EnterCompanyGate companies;
 
-    public DbAuthUserResolver(AppUserRepository users, AppRolePermissionRepository rolePerms, OrgDeptService org,
+    public DbAuthUserResolver(AppUserRepository users, TenantRolePermissionRepository rolePerms, OrgDeptService org,
             EnterCompanyGate companies) {
         this.users = users;
         this.rolePerms = rolePerms;
@@ -72,7 +73,7 @@ public class DbAuthUserResolver implements AuthUserResolver {
             }
         }
         Set<Permission> perms = EnumSet.noneOf(Permission.class);
-        for (String code : rolePerms.findPermCodes(roles)) {
+        for (String code : rolePerms.findPermCodes(tenantId, roles)) {
             try {
                 perms.add(Permission.valueOf(code));
             } catch (IllegalArgumentException ignored) {

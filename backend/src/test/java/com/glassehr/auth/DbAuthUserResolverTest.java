@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,7 +30,7 @@ class DbAuthUserResolverTest {
     private static final String A = "C001";
 
     private final AppUserRepository users = mock(AppUserRepository.class);
-    private final AppRolePermissionRepository rolePerms = mock(AppRolePermissionRepository.class);
+    private final TenantRolePermissionRepository rolePerms = mock(TenantRolePermissionRepository.class);
     private final OrgDeptService org = mock(OrgDeptService.class);
     private final EnterCompanyGate gate = mock(EnterCompanyGate.class);
     private final DbAuthUserResolver resolver = new DbAuthUserResolver(users, rolePerms, org, gate);
@@ -60,8 +61,9 @@ class DbAuthUserResolverTest {
         when(org.today()).thenReturn(TODAY);
         // 부서장 범위는 계정 법인(A)의 조직도에서만 계산한다(#122). 다른 법인 조직도는 부르지 않는다.
         when(org.tree(A, TODAY)).thenReturn(TREE);
-        when(rolePerms.findPermCodes(anyCollection())).thenAnswer(inv -> {
-            Collection<String> roles = inv.getArgument(0);
+        // 역할 권한은 고객사별(#180). T001 은 기본 역할(마이그레이션 원본과 같음)을 갖는다.
+        when(rolePerms.findPermCodes(eq("T001"), anyCollection())).thenAnswer(inv -> {
+            Collection<String> roles = inv.getArgument(1);
             List<String> out = new ArrayList<>();
             for (String r : roles) {
                 matrix.getOrDefault(r, Set.of()).forEach(p -> out.add(p.name()));
@@ -180,9 +182,23 @@ class DbAuthUserResolverTest {
     @Test
     void 모르는_권한_코드는_주지_않는다() {
         when(users.find(A, "hr")).thenReturn(Optional.of(new AppUser(A, "hr", null, true, Set.of("HR"))));
-        when(rolePerms.findPermCodes(anyCollection())).thenReturn(List.of("EMP_READ_ALL", "SUPER_POWER"));
+        when(rolePerms.findPermCodes(eq("T001"), anyCollection())).thenReturn(List.of("EMP_READ_ALL", "SUPER_POWER"));
         AuthUser u = resolver.resolve(A, "hr", null).orElseThrow();
         assertThat(u.permissions()).containsExactly(Permission.EMP_READ_ALL);
+    }
+
+    @Test
+    void 역할_권한은_주체_법인_고객사의_역할_정의에서만_읽는다() {
+        // 고객사 T002 의 법인 D001. T002 는 "ADMIN" 역할에 사원 조회만 남겼다(#180).
+        when(gate.allows("D001")).thenReturn(true);
+        when(gate.tenantOf("D001")).thenReturn("T002");
+        when(gate.tenantUsable("T002")).thenReturn(true);
+        when(users.find("D001", "adm")).thenReturn(Optional.of(new AppUser("D001", "adm", null, true, Set.of("ADMIN"))));
+        when(rolePerms.findPermCodes(eq("T002"), anyCollection())).thenReturn(List.of("EMP_READ_ALL"));
+        AuthUser u = resolver.resolve("D001", "adm", null).orElseThrow();
+        assertThat(u.tenantId()).isEqualTo("T002");
+        assertThat(u.permissions()).containsExactly(Permission.EMP_READ_ALL);
+        verify(rolePerms, never()).findPermCodes(eq("T001"), anyCollection());
     }
 
     @Test

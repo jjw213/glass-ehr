@@ -1,0 +1,311 @@
+package com.glassehr.auth;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 고객사별 역할·권한(#180, docs/saas-design.md 1장 T5). 테이블: V063 tenant_role·tenant_role_permission.
+ * <ul>
+ *   <li>권한 목록은 전체 공통·서버 고정({@link Permission}). 고객사는 역할을 만들고 권한을 고른다.</li>
+ *   <li>고객사는 세션(AuthUser.tenantId)에서만 꺼낸다. 다른 고객사 역할 코드는 없는 것과 같다(404).</li>
+ *   <li>기본 역할(공통 역할 복사본)은 지울 수 없다. 권한 수정 가능 여부는 역할별(perm_editable_yn, GROUP_ADMIN·자동 역할 불가).</li>
+ *   <li>사용 중인 역할은 지울 수 없다(사용처는 {@link #members}).</li>
+ *   <li>사용자 역할 부여·회수는 세션의 현재 법인 계정만 한다(다른 법인은 법인 전환 후). 자동 역할(DEPT_HEAD·EMPLOYEE)은 부여하지 않는다.</li>
+ *   <li>마지막(사용 중인 계정 기준) GROUP_ADMIN 은 회수할 수 없다 — 고객사가 역할·법인 관리를 영영 못 하게 되는 것을 막는다.</li>
+ * </ul>
+ */
+@Service
+public class TenantRoleService {
+
+    static final int MAX_NAME = 50;
+    static final String CUSTOM_PREFIX = "CUSTOM_";
+    /** 직접 부여하지 않고 계산되는 역할(V013 ck_app_user_role_assignable). */
+    static final Set<String> COMPUTED = Set.of(AuthUser.ROLE_DEPT_HEAD, AuthUser.ROLE_EMPLOYEE);
+
+    private final JdbcTemplate jdbc;
+
+    public TenantRoleService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** userCount: 이 역할을 부여받은 계정 수(고객사의 모든 법인). 자동 역할이면 null. */
+    public record RoleView(String roleCode, String roleName, boolean builtin, boolean permEditable, boolean computed,
+            List<String> permissions, Integer userCount) {
+    }
+
+    public record PermissionView(String permCode, String permName) {
+    }
+
+    public record RolesResponse(List<RoleView> roles, List<PermissionView> permissions) {
+    }
+
+    /** 역할 추가·수정 요청. permissions 가 null 이면(수정 때) 권한은 그대로 둔다. */
+    public record SaveRequest(String roleName, List<String> permissions) {
+    }
+
+    public record MemberRequest(String loginId) {
+    }
+
+    public record Member(String enterCd, String enterName, String loginId, boolean active) {
+    }
+
+    public static class RoleException extends RuntimeException {
+        private final HttpStatus status;
+
+        RoleException(HttpStatus status, String message) {
+            super(message);
+            this.status = status;
+        }
+
+        public HttpStatus status() {
+            return status;
+        }
+    }
+
+    /**
+     * 새 고객사에 공통 역할(app_role·app_role_permission)을 기본 역할로 복사한다(V063 과 같은 규칙).
+     * 고객사를 만드는 곳(운영자 콘솔 고객사 생성 — 후속 이슈)과 테스트가 쓴다.
+     */
+    public static void copyDefaults(JdbcTemplate jdbc, String tenantId) {
+        jdbc.update("INSERT INTO tenant_role (tenant_id, role_code, role_name, sort_order, builtin_yn, perm_editable_yn)"
+                + " SELECT ?, role_code, role_name, sort_order, 'Y',"
+                + " CASE WHEN role_code IN ('GROUP_ADMIN', 'DEPT_HEAD', 'EMPLOYEE') THEN 'N' ELSE 'Y' END FROM app_role",
+                tenantId);
+        jdbc.update("INSERT INTO tenant_role_permission (tenant_id, role_code, perm_code)"
+                + " SELECT ?, role_code, perm_code FROM app_role_permission", tenantId);
+    }
+
+    @Transactional(readOnly = true)
+    public RolesResponse list(AuthUser user) {
+        Map<String, List<String>> perms = new LinkedHashMap<>();
+        jdbc.query("SELECT role_code, perm_code FROM tenant_role_permission WHERE tenant_id = ? ORDER BY perm_code",
+                rs -> {
+                    perms.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(rs.getString(2));
+                }, user.tenantId());
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        jdbc.query("SELECT ur.role_code, COUNT(*) FROM app_user_role ur JOIN enter_company e ON e.enter_cd = ur.enter_cd"
+                + " WHERE e.tenant_id = ? GROUP BY ur.role_code", rs -> {
+                    counts.put(rs.getString(1), rs.getInt(2));
+                }, user.tenantId());
+        List<RoleView> roles = jdbc.query("SELECT role_code, role_name, builtin_yn, perm_editable_yn FROM tenant_role"
+                + " WHERE tenant_id = ? ORDER BY sort_order, role_code", (rs, i) -> {
+                    String code = rs.getString(1);
+                    boolean computed = COMPUTED.contains(code);
+                    return new RoleView(code, rs.getString(2), "Y".equals(rs.getString(3)), "Y".equals(rs.getString(4)),
+                            computed, perms.getOrDefault(code, List.of()), computed ? null : counts.getOrDefault(code, 0));
+                }, user.tenantId());
+        Set<String> known = new TreeSet<>();
+        Arrays.stream(Permission.values()).forEach(p -> known.add(p.name()));
+        List<PermissionView> all = jdbc.query("SELECT perm_code, perm_name FROM app_permission ORDER BY perm_code",
+                (rs, i) -> new PermissionView(rs.getString(1), rs.getString(2)));
+        // 서버 코드에 없는 권한은 고를 수 없게 한다.
+        return new RolesResponse(roles, all.stream().filter(p -> known.contains(p.permCode()))
+                .sorted(Comparator.comparingInt(p -> Permission.valueOf(p.permCode()).ordinal())).toList());
+    }
+
+    @Transactional
+    public RoleView create(AuthUser user, SaveRequest req) {
+        if (req == null) {
+            throw new RoleException(HttpStatus.BAD_REQUEST, "요청 본문이 없어요");
+        }
+        String name = name(req.roleName());
+        Set<String> perms = permissions(req.permissions() == null ? List.of() : req.permissions());
+        lockTenant(user.tenantId());
+        checkNameFree(user.tenantId(), name, null);
+        Integer next = jdbc.queryForObject("SELECT NVL(MAX(CASE WHEN REGEXP_LIKE(role_code, '^CUSTOM_[0-9]+$')"
+                + " THEN TO_NUMBER(SUBSTR(role_code, 8)) END), 0) + 1 FROM tenant_role WHERE tenant_id = ?",
+                Integer.class, user.tenantId());
+        Integer sort = jdbc.queryForObject("SELECT NVL(MAX(sort_order), 0) + 10 FROM tenant_role WHERE tenant_id = ?",
+                Integer.class, user.tenantId());
+        String code = CUSTOM_PREFIX + String.format("%03d", next == null ? 1 : next);
+        jdbc.update("INSERT INTO tenant_role (tenant_id, role_code, role_name, sort_order, builtin_yn, perm_editable_yn)"
+                + " VALUES (?, ?, ?, ?, 'N', 'Y')", user.tenantId(), code, name, sort == null ? 10 : sort);
+        insertPerms(user.tenantId(), code, perms);
+        return find(user, code);
+    }
+
+    @Transactional
+    public RoleView update(AuthUser user, String roleCode, SaveRequest req) {
+        if (req == null) {
+            throw new RoleException(HttpStatus.BAD_REQUEST, "요청 본문이 없어요");
+        }
+        RoleView role = find(user, roleCode);
+        String name = name(req.roleName());
+        lockTenant(user.tenantId());
+        checkNameFree(user.tenantId(), name, role.roleCode());
+        if (req.permissions() != null) {
+            Set<String> perms = permissions(req.permissions());
+            if (!perms.equals(new TreeSet<>(role.permissions()))) {
+                if (!role.permEditable()) {
+                    throw new RoleException(HttpStatus.CONFLICT, "이 역할은 권한을 바꿀 수 없어요");
+                }
+                jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ? AND role_code = ?",
+                        user.tenantId(), role.roleCode());
+                insertPerms(user.tenantId(), role.roleCode(), perms);
+            }
+        }
+        jdbc.update("UPDATE tenant_role SET role_name = ?, updated_at = SYSTIMESTAMP WHERE tenant_id = ? AND role_code = ?",
+                name, user.tenantId(), role.roleCode());
+        return find(user, role.roleCode());
+    }
+
+    @Transactional
+    public void delete(AuthUser user, String roleCode) {
+        RoleView role = find(user, roleCode);
+        if (role.builtin()) {
+            throw new RoleException(HttpStatus.CONFLICT, "기본 역할은 지울 수 없어요");
+        }
+        lockTenant(user.tenantId());
+        int used = countUsers(user.tenantId(), role.roleCode());
+        if (used > 0) {
+            throw new RoleException(HttpStatus.CONFLICT, "사용 중인 역할이에요(" + used + "명). 사용처에서 먼저 빼 주세요");
+        }
+        jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ? AND role_code = ?", user.tenantId(),
+                role.roleCode());
+        jdbc.update("DELETE FROM tenant_role WHERE tenant_id = ? AND role_code = ?", user.tenantId(), role.roleCode());
+    }
+
+    /** 사용처: 이 역할을 부여받은 계정(고객사의 모든 법인). */
+    @Transactional(readOnly = true)
+    public List<Member> members(AuthUser user, String roleCode) {
+        RoleView role = find(user, roleCode);
+        return jdbc.query("SELECT u.enter_cd, e.enter_name, u.login_id, u.active_yn FROM app_user_role ur"
+                + " JOIN app_user u ON u.enter_cd = ur.enter_cd AND u.login_id = ur.login_id"
+                + " JOIN enter_company e ON e.enter_cd = ur.enter_cd"
+                + " WHERE e.tenant_id = ? AND ur.role_code = ? ORDER BY e.sort_order, u.enter_cd, u.login_id",
+                (rs, i) -> new Member(rs.getString(1), rs.getString(2), rs.getString(3), "Y".equals(rs.getString(4))),
+                user.tenantId(), role.roleCode());
+    }
+
+    /** 현재 법인 계정에 역할을 준다. 이미 있으면 그대로. */
+    @Transactional
+    public List<Member> addMember(AuthUser user, String roleCode, MemberRequest req) {
+        RoleView role = assignable(user, roleCode);
+        String loginId = loginIdOf(user, req == null ? null : req.loginId());
+        Integer has = jdbc.queryForObject("SELECT COUNT(*) FROM app_user_role WHERE enter_cd = ? AND login_id = ?"
+                + " AND role_code = ?", Integer.class, user.enterCd(), loginId, role.roleCode());
+        if (has == null || has == 0) {
+            jdbc.update("INSERT INTO app_user_role (enter_cd, login_id, role_code) VALUES (?, ?, ?)", user.enterCd(),
+                    loginId, role.roleCode());
+        }
+        return members(user, role.roleCode());
+    }
+
+    /** 현재 법인 계정에서 역할을 뺀다. 마지막 GROUP_ADMIN 은 뺄 수 없다. */
+    @Transactional
+    public List<Member> removeMember(AuthUser user, String roleCode, String loginIdRaw) {
+        RoleView role = assignable(user, roleCode);
+        String loginId = loginIdOf(user, loginIdRaw);
+        // 동시에 두 그룹 관리자를 빼는 경우도 막도록 고객사 행을 잠그고 센다.
+        lockTenant(user.tenantId());
+        Integer has = jdbc.queryForObject("SELECT COUNT(*) FROM app_user_role WHERE enter_cd = ? AND login_id = ?"
+                + " AND role_code = ?", Integer.class, user.enterCd(), loginId, role.roleCode());
+        if (has == null || has == 0) {
+            throw new RoleException(HttpStatus.NOT_FOUND, "이 역할을 가진 계정이 아니에요");
+        }
+        if (AuthUser.ROLE_GROUP_ADMIN.equals(role.roleCode())) {
+            Integer others = jdbc.queryForObject("SELECT COUNT(*) FROM app_user_role ur"
+                    + " JOIN app_user u ON u.enter_cd = ur.enter_cd AND u.login_id = ur.login_id"
+                    + " JOIN enter_company e ON e.enter_cd = ur.enter_cd"
+                    + " WHERE e.tenant_id = ? AND ur.role_code = ? AND u.active_yn = 'Y'"
+                    + " AND NOT (ur.enter_cd = ? AND ur.login_id = ?)", Integer.class,
+                    user.tenantId(), AuthUser.ROLE_GROUP_ADMIN, user.enterCd(), loginId);
+            if (others == null || others == 0) {
+                throw new RoleException(HttpStatus.CONFLICT, "마지막 그룹 관리자는 뺄 수 없어요. 다른 계정에 먼저 주세요");
+            }
+        }
+        jdbc.update("DELETE FROM app_user_role WHERE enter_cd = ? AND login_id = ? AND role_code = ?", user.enterCd(),
+                loginId, role.roleCode());
+        return members(user, role.roleCode());
+    }
+
+    private RoleView find(AuthUser user, String roleCode) {
+        if (roleCode == null) {
+            throw new RoleException(HttpStatus.NOT_FOUND, "역할을 찾을 수 없어요");
+        }
+        return list(user).roles().stream().filter(r -> r.roleCode().equals(roleCode)).findFirst()
+                .orElseThrow(() -> new RoleException(HttpStatus.NOT_FOUND, "역할을 찾을 수 없어요"));
+    }
+
+    private RoleView assignable(AuthUser user, String roleCode) {
+        RoleView role = find(user, roleCode);
+        if (role.computed()) {
+            throw new RoleException(HttpStatus.BAD_REQUEST, "자동으로 붙는 역할은 직접 주거나 뺄 수 없어요");
+        }
+        return role;
+    }
+
+    /** 현재 법인의 계정만. 다른 법인·고객사 계정은 없는 것과 같다(404). */
+    private String loginIdOf(AuthUser user, String raw) {
+        String loginId = raw == null ? "" : raw.strip();
+        if (loginId.isEmpty()) {
+            throw new RoleException(HttpStatus.BAD_REQUEST, "아이디를 입력해 주세요");
+        }
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE enter_cd = ? AND login_id = ?",
+                Integer.class, user.enterCd(), loginId);
+        if (n == null || n == 0) {
+            throw new RoleException(HttpStatus.NOT_FOUND, "지금 법인에서 그 아이디를 찾을 수 없어요");
+        }
+        return loginId;
+    }
+
+    private int countUsers(String tenantId, String roleCode) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM app_user_role ur JOIN enter_company e"
+                + " ON e.enter_cd = ur.enter_cd WHERE e.tenant_id = ? AND ur.role_code = ?", Integer.class, tenantId,
+                roleCode);
+        return n == null ? 0 : n;
+    }
+
+    private void lockTenant(String tenantId) {
+        jdbc.queryForObject("SELECT tenant_id FROM tenant WHERE tenant_id = ? FOR UPDATE", String.class, tenantId);
+    }
+
+    private void checkNameFree(String tenantId, String name, String exceptCode) {
+        Integer n = exceptCode == null
+                ? jdbc.queryForObject("SELECT COUNT(*) FROM tenant_role WHERE tenant_id = ? AND role_name = ?",
+                        Integer.class, tenantId, name)
+                : jdbc.queryForObject("SELECT COUNT(*) FROM tenant_role WHERE tenant_id = ? AND role_name = ?"
+                        + " AND role_code <> ?", Integer.class, tenantId, name, exceptCode);
+        if (n != null && n > 0) {
+            throw new RoleException(HttpStatus.CONFLICT, "같은 이름의 역할이 이미 있어요");
+        }
+    }
+
+    private void insertPerms(String tenantId, String roleCode, Set<String> perms) {
+        for (String p : perms) {
+            jdbc.update("INSERT INTO tenant_role_permission (tenant_id, role_code, perm_code) VALUES (?, ?, ?)", tenantId,
+                    roleCode, p);
+        }
+    }
+
+    static String name(String raw) {
+        String name = raw == null ? "" : raw.strip();
+        if (name.isEmpty() || name.length() > MAX_NAME) {
+            throw new RoleException(HttpStatus.BAD_REQUEST, "역할 이름은 1~" + MAX_NAME + "자로 입력해 주세요");
+        }
+        return name;
+    }
+
+    /** 서버가 아는 권한 코드만 받는다. */
+    static Set<String> permissions(List<String> raw) {
+        Set<String> out = new TreeSet<>();
+        for (String p : raw) {
+            try {
+                out.add(Permission.valueOf(p == null ? "" : p).name());
+            } catch (IllegalArgumentException e) {
+                throw new RoleException(HttpStatus.BAD_REQUEST, "모르는 권한이에요: " + p);
+            }
+        }
+        return out;
+    }
+}

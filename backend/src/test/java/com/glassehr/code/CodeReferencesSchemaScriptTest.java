@@ -36,6 +36,8 @@ class CodeReferencesSchemaScriptTest {
             // 역할·권한(app_role·app_permission, 전 법인 공통)
             "app_role.role_code", "app_permission.perm_code", "app_role_permission.role_code",
             "app_role_permission.perm_code", "app_user_role.role_code",
+            // 고객사별 역할(V063, #180)
+            "tenant_role.role_code", "tenant_role_permission.role_code", "tenant_role_permission.perm_code",
             // 고정 값 CHECK 로 거는 열거형(공통코드 아님)
             "rrn_access_log.purpose_code", "privacy_access_log.item_code", "privacy_access_log.action_code",
             "ops_audit_log.action_code",
