@@ -411,6 +411,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V064__trial_signup.sql"))
                     .execute(dataSource);
         }
+        Integer apiKey = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_API_KEY'", Integer.class);
+        if (apiKey == null || apiKey == 0) {
+            // #203: 고객사 API 키·Open API 호출 기록·API 키 관리 권한
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V065__tenant_api_key.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

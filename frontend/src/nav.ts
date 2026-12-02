@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons';
-import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuInbox, LuBaby, LuCalendarCheck, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2 } from 'react-icons/lu';
+import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuInbox, LuBaby, LuCalendarCheck, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound } from 'react-icons/lu';
 import type { Role } from './api/types';
 import type { PageId } from './state/store';
 
@@ -67,6 +67,7 @@ export const NAV: NavItem[] = [
   { id: 'enterSettings', label: '회사 설정', short: '회사설정', icon: LuSlidersHorizontal, module: 'system', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   { id: 'enterCompanies', label: '법인 관리', short: '법인', icon: LuBuilding2, module: 'system', permission: 'ENTER_COMPANY_MANAGE' },
   { id: 'tenantRoles', label: '역할·권한', short: '역할', icon: LuShieldCheck, module: 'system', permission: 'ROLE_MANAGE' },
+  { id: 'apiKeys', label: 'API 키', short: 'API키', icon: LuKeyRound, module: 'system', permission: 'API_KEY_MANAGE' },
   { id: 'privacyLogs', label: '개인정보 조회 로그', short: '로그', icon: LuShieldCheck, module: 'system', roles: ['ADMIN'], permission: 'PRIVACY_LOG_READ' },
   { id: 'settings', label: '설정', short: '설정', icon: LuSettings, module: 'settings' },
 ];
@@ -84,6 +85,9 @@ export const canManageEnterCompanies = (permissions: readonly string[]) => permi
 
 /** 고객사 역할·권한을 관리하는 그룹 관리자(#180). 메뉴 표시용이며 실제 차단은 서버 ROLE_MANAGE 검사가 한다. */
 export const canManageRoles = (permissions: readonly string[]) => permissions.includes('ROLE_MANAGE');
+
+/** Open API 키를 발급·폐기하는 그룹 관리자(#203). 메뉴 표시용이며 실제 차단은 서버 API_KEY_MANAGE 검사가 한다. */
+export const canManageApiKeys = (permissions: readonly string[]) => permissions.includes('API_KEY_MANAGE');
 
 /** 공통코드를 관리하는 역할(인사담당자·관리자). */
 export const canManageCodes = (role: Role, permissions: readonly string[] = []) => navFor(role, permissions).some((n) => n.id === 'codes');

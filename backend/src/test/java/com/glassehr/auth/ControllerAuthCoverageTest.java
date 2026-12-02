@@ -43,6 +43,14 @@ class ControllerAuthCoverageTest {
                     continue;
                 }
                 handlers++;
+                if (c == com.glassehr.openapi.OpenApiV1Controller.class) {
+                    // Open API(#203)는 세션 권한 대신 API 키 범위(@RequiresScope, OpenApiKeyInterceptor)로 막는다
+                    if (!m.isAnnotationPresent(com.glassehr.openapi.RequiresScope.class)
+                            || !m.isAnnotationPresent(RequiresModule.class)) {
+                        missing.add(c.getSimpleName() + "." + m.getName());
+                    }
+                    continue;
+                }
                 boolean rp = m.isAnnotationPresent(RequiresPermission.class);
                 boolean pub = m.isAnnotationPresent(PublicApi.class);
                 if (rp == pub) {
