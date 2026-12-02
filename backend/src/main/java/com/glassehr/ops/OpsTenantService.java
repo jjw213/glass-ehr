@@ -3,6 +3,7 @@ package com.glassehr.ops;
 import com.glassehr.tenant.TenantModules;
 import java.sql.Date;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -169,13 +170,16 @@ public class OpsTenantService {
         if (endsAt != null && endsAt.isBefore(start)) {
             throw new InvalidException("종료일은 시작일보다 앞설 수 없어요");
         }
-        jdbc.update("MERGE INTO tenant_module m USING (SELECT ? AS tenant_id, ? AS module_id FROM dual) s"
+        String mergeSql = "MERGE INTO tenant_module m USING (SELECT ? AS tenant_id, ? AS module_id FROM dual) s"
                 + " ON (m.tenant_id = s.tenant_id AND m.module_id = s.module_id)"
                 + " WHEN MATCHED THEN UPDATE SET enabled = ?, started_at = ?, ends_at = ?, updated_at = SYSTIMESTAMP"
                 + " WHEN NOT MATCHED THEN INSERT (tenant_id, module_id, enabled, started_at, ends_at)"
-                + " VALUES (s.tenant_id, s.module_id, ?, ?, ?)",
-                tenantId, moduleId, yn(enabled), Date.valueOf(start), date(endsAt),
-                yn(enabled), Date.valueOf(start), date(endsAt));
+                + " VALUES (s.tenant_id, s.module_id, ?, ?, ?)";
+        jdbc.update(mergeSql,
+                new Object[] { tenantId, moduleId, yn(enabled), Date.valueOf(start), date(endsAt),
+                        yn(enabled), Date.valueOf(start), date(endsAt) },
+                new int[] { Types.VARCHAR, Types.VARCHAR, Types.CHAR, Types.DATE, Types.DATE,
+                        Types.CHAR, Types.DATE, Types.DATE });
         audit.record(user.loginId(), tenantId, OpsAudit.Action.TENANT_MODULE_CHANGE,
                 moduleId + " " + (enabled ? "켬" : "끔") + " " + start + "~" + (endsAt == null ? "" : endsAt), clientIp);
         return new ModuleRow(moduleId, TenantModules.isRequired(moduleId), enabled, start, endsAt);
