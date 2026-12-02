@@ -80,6 +80,8 @@ class ControllerModuleCoverageTest {
                 "LoginController.logout", "EnterCompanyController.list", "AuthController.me",
                 "LoginController.switchEnter", "LoginController.switchTargets",
                 // 로그인 전 회사 코드 입력·확인·지우기(#153) — 공개 API
-                "TenantCodeController.current", "TenantCodeController.enterCode", "TenantCodeController.clear");
+                "TenantCodeController.current", "TenantCodeController.enterCode", "TenantCodeController.clear",
+                // 로그인 전 무료체험 신청(#178) — 공개 API, 고객사가 아직 없다
+                "TrialController.apply");
     }
 }

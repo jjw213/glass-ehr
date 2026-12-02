@@ -247,6 +247,11 @@ class TenantIsolationTest {
         mvc.perform(get("/api/ops/tenants/" + T002 + "/rrn-key").cookie(s)).andExpect(status().isUnauthorized());
         mvc.perform(csrf(post("/api/ops/tenants/" + T002 + "/rrn-key/rotate")).cookie(s))
                 .andExpect(status().isUnauthorized());
+        // #178: 무료체험 신청 목록(담당자 개인정보)·승인·데모 데이터 지우기도 고객사 세션으로는 401.
+        mvc.perform(get("/api/ops/trial-applications").cookie(s)).andExpect(status().isUnauthorized());
+        mvc.perform(csrf(post("/api/ops/trial-applications/1/approve")).cookie(s)).andExpect(status().isUnauthorized());
+        mvc.perform(csrf(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(
+                "/api/ops/tenants/" + T002 + "/demo-data")).cookie(s)).andExpect(status().isUnauthorized());
     }
 
     @Test
