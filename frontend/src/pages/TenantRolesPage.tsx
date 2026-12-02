@@ -1,0 +1,238 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
+import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
+import {
+  tenantRoleApi, validateRoleName,
+  type RoleMember, type TenantRole, type TenantRoleApi, type TenantRoles,
+} from '../api/tenantRoles';
+import { canManageRoles } from '../nav';
+import { useData, useStore } from '../state/store';
+
+/**
+ * 시스템관리 > 역할·권한 (#180). 그룹 관리자가 고객사 역할을 만들고 이름·권한을 고른다.
+ * 기본 역할은 지울 수 없고, 권한 수정 불가 역할(그룹 관리자·자동 역할)은 체크를 막는다. 사용 중인 역할은 지울 수 없다(사용처 보기).
+ * 실제 차단은 서버 ROLE_MANAGE 검사가 한다.
+ */
+export function TenantRolesPage() {
+  const { me } = useData();
+  const { toast } = useStore();
+  if (!canManageRoles(me.permissions)) {
+    return (
+      <>
+        <PageHead title="역할·권한" />
+        <Card i={1}>
+          <CardHead title="그룹 관리자만 볼 수 있어요" sub="역할·권한은 그룹 관리자 계정으로 관리해요" right={<LuShieldAlert className="muted" />} />
+        </Card>
+      </>
+    );
+  }
+  return <TenantRoleManager api={tenantRoleApi} toast={toast} currentEnterCd={me.enterCd} />;
+}
+
+const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+
+interface Editing { roleCode: string | null; roleName: string; permissions: string[]; permEditable: boolean }
+
+/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. */
+export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantRoleApi; toast: (text: string) => void; currentEnterCd?: string }) {
+  const [data, setData] = useState<TenantRoles | null>(null);
+  const [reload, setReload] = useState(0);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [usage, setUsage] = useState<{ role: TenantRole; members: RoleMember[] } | null>(null);
+  const [newLogin, setNewLogin] = useState('');
+
+  const fail = useCallback((e: unknown) => toast(errText(e, '알 수 없는 오류가 발생했어요')), [toast]);
+
+  useEffect(() => {
+    let alive = true;
+    api.list().then((d) => { if (alive) setData(d); }, fail);
+    return () => { alive = false; };
+  }, [api, reload, fail]);
+
+  const permName = (code: string) => data?.permissions.find((p) => p.permCode === code)?.permName ?? code;
+  const close = useCallback(() => setEditing(null), []);
+  const closeUsage = useCallback(() => setUsage(null), []);
+
+  const openNew = () => { setEditing({ roleCode: null, roleName: '', permissions: [], permEditable: true }); setFormError(null); };
+  const openEdit = (r: TenantRole) => {
+    setEditing({ roleCode: r.roleCode, roleName: r.roleName, permissions: [...r.permissions], permEditable: r.permEditable });
+    setFormError(null);
+  };
+  const togglePerm = (code: string) => setEditing((e) => e && ({
+    ...e, permissions: e.permissions.includes(code) ? e.permissions.filter((p) => p !== code) : [...e.permissions, code],
+  }));
+
+  const submit = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!editing) return;
+    const err = validateRoleName(editing.roleName);
+    if (err) { setFormError(err); return; }
+    setSaving(true);
+    try {
+      const req = { roleName: editing.roleName.trim(), permissions: editing.permissions };
+      const r = editing.roleCode ? await api.update(editing.roleCode, req) : await api.create(req);
+      setEditing(null);
+      setReload((n) => n + 1);
+      toast(`${r.roleName} 역할을 ${editing.roleCode ? '저장' : '만들'}었어요`);
+    } catch (ex) {
+      setFormError(errText(ex, '저장하지 못했어요'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (r: TenantRole) => {
+    try {
+      await api.remove(r.roleCode);
+      setReload((n) => n + 1);
+      toast(`${r.roleName} 역할을 지웠어요`);
+    } catch (ex) {
+      fail(ex);
+    }
+  };
+
+  const openUsage = async (r: TenantRole) => {
+    try {
+      setNewLogin('');
+      setUsage({ role: r, members: await api.members(r.roleCode) });
+    } catch (ex) {
+      fail(ex);
+    }
+  };
+  const changeMember = async (op: () => Promise<RoleMember[]>, done: string) => {
+    if (!usage) return;
+    try {
+      const members = await op();
+      setUsage({ ...usage, members });
+      setNewLogin('');
+      setReload((n) => n + 1);
+      toast(done);
+    } catch (ex) {
+      fail(ex);
+    }
+  };
+
+  return (
+    <>
+      <PageHead
+        title="역할·권한"
+        sub="우리 고객사의 역할이에요. 권한 목록은 서비스가 정하고, 역할마다 권한을 골라요"
+        right={
+          <>
+            <button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>
+            <button className="glass pill" onClick={openNew} aria-label="역할 추가" disabled={data === null}><LuPlus /> 역할 추가</button>
+          </>
+        }
+      />
+
+      <Card i={1}>
+        <CardHead title="역할 목록" sub="기본 역할은 지울 수 없어요. 사용 중인 역할은 사용처에서 먼저 빼야 지울 수 있어요" />
+        {data === null ? (
+          <p className="muted code-empty">불러오는 중…</p>
+        ) : (
+          <table className="code-table" aria-label="역할 목록">
+            <thead>
+              <tr><th>역할</th><th className="hide-sm">권한</th><th>사용</th><th /></tr>
+            </thead>
+            <tbody>
+              {data.roles.map((r) => (
+                <tr key={r.roleCode}>
+                  <td>
+                    {r.roleName} {r.builtin && <Badge>기본</Badge>} {r.computed && <Badge tone="amber">자동</Badge>}
+                  </td>
+                  <td className="hide-sm sm">{r.permissions.length === 0 ? '—' : r.permissions.map(permName).join(', ')}</td>
+                  <td>{r.userCount === null ? '자동' : `${r.userCount}명`}</td>
+                  <td className="code-table__actions">
+                    <button className="btn btn--ghost" onClick={() => openEdit(r)} aria-label={`${r.roleName} 수정`}>수정</button>
+                    {!r.computed && (
+                      <button className="btn btn--ghost" onClick={() => void openUsage(r)} aria-label={`${r.roleName} 사용처`}>사용처</button>
+                    )}
+                    {!r.builtin && (
+                      <button
+                        className="btn btn--ghost"
+                        onClick={() => void remove(r)}
+                        disabled={(r.userCount ?? 0) > 0}
+                        title={(r.userCount ?? 0) > 0 ? '사용 중인 역할은 지울 수 없어요. 사용처에서 먼저 빼 주세요' : undefined}
+                        aria-label={`${r.roleName} 삭제`}
+                      >삭제</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+
+      <Modal open={editing !== null} onClose={close} title={editing?.roleCode ? '역할 수정' : '역할 추가'}>
+        {editing && (
+          <form className="form" onSubmit={(e) => void submit(e)} noValidate>
+            <label className="field">
+              <span className="field__label">역할 이름 (1~50자)</span>
+              <input className="input" aria-label="역할 이름" value={editing.roleName}
+                onChange={(e) => { const v = e.target.value; setEditing((x) => x && ({ ...x, roleName: v })); }} />
+            </label>
+            <fieldset className="field" aria-label="권한">
+              <span className="field__label">권한{!editing.permEditable && ' — 이 역할은 권한을 바꿀 수 없어요'}</span>
+              {(data?.permissions ?? []).map((p) => (
+                <label key={p.permCode} className="sm">
+                  <input type="checkbox" aria-label={`권한 ${p.permCode}`} checked={editing.permissions.includes(p.permCode)}
+                    disabled={!editing.permEditable} onChange={() => togglePerm(p.permCode)} /> {p.permName}
+                </label>
+              ))}
+            </fieldset>
+            {formError && <p className="badge badge--red" role="alert">{formError}</p>}
+            <div className="form__actions">
+              <button type="button" className="btn btn--ghost" onClick={close}>취소</button>
+              <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={usage !== null} onClose={closeUsage} title={usage ? `${usage.role.roleName} 사용처` : '사용처'}>
+        {usage && (
+          <>
+            {usage.members.length === 0 ? (
+              <p className="muted">이 역할을 가진 계정이 없어요</p>
+            ) : (
+              <table className="code-table" aria-label="사용처 목록">
+                <thead><tr><th>법인</th><th>아이디</th><th /></tr></thead>
+                <tbody>
+                  {usage.members.map((m) => (
+                    <tr key={`${m.enterCd}:${m.loginId}`}>
+                      <td>{m.enterName}</td>
+                      <td>{m.loginId}{!m.active && ' (사용 안 함)'}</td>
+                      <td className="code-table__actions">
+                        <button className="btn btn--ghost" aria-label={`${m.loginId} 빼기`}
+                          disabled={currentEnterCd !== undefined && m.enterCd !== currentEnterCd}
+                          title={currentEnterCd !== undefined && m.enterCd !== currentEnterCd ? '이 역할을 빼려면 해당 법인으로 전환해 주세요' : undefined}
+                          onClick={() => void changeMember(() => api.removeMember(usage.role.roleCode, m.loginId), `${m.loginId} 계정에서 역할을 뺐어요`)}>
+                          빼기
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <form className="form" onSubmit={(e) => {
+              e.preventDefault();
+              void changeMember(() => api.addMember(usage.role.roleCode, newLogin), `${newLogin.trim()} 계정에 역할을 줬어요`);
+            }}>
+              <label className="field">
+                <span className="field__label">지금 법인 계정에 주기 (아이디)</span>
+                <input className="input" aria-label="역할 줄 아이디" autoComplete="off" value={newLogin} onChange={(e) => setNewLogin(e.target.value)} />
+              </label>
+              <div className="form__actions">
+                <button type="submit" className="btn btn--primary" disabled={newLogin.trim() === ''}>주기</button>
+              </div>
+            </form>
+          </>
+        )}
+      </Modal>
+    </>
+  );
+}

@@ -8,6 +8,8 @@ public enum Permission {
     ENTER_SWITCH,
     /** 법인 관리(목록·추가·사용 중지) — 그룹 관리자(V052, #130) */
     ENTER_COMPANY_MANAGE,
+    /** 고객사 역할·권한 관리 — 그룹 관리자(V063, #180). GROUP_ADMIN 권한은 고객사가 바꿀 수 없다 */
+    ROLE_MANAGE,
     /** 전체 사원 조회 */
     EMP_READ_ALL,
     /** 자기 부서(하위 포함) 사원 조회 — 부서장 */

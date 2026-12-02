@@ -8,25 +8,25 @@ import jakarta.persistence.Table;
 import java.io.Serializable;
 import org.hibernate.annotations.Immutable;
 
-/** 역할별 권한(읽기 전용). 테이블: V013 app_role_permission. 바꾸려면 마이그레이션을 추가한다. */
+/**
+ * 고객사 역할별 권한(읽기 전용). 테이블: V063 tenant_role_permission(#180).
+ * 쓰기는 {@link TenantRoleService}(JdbcTemplate)가 한다.
+ */
 @Entity
 @Immutable
-@Table(name = "app_role_permission")
-public class AppRolePermission {
+@Table(name = "tenant_role_permission")
+public class TenantRolePermission {
 
     @Embeddable
-    public record Id(@Column(name = "role_code", nullable = false) String roleCode,
+    public record Id(@Column(name = "tenant_id", nullable = false) String tenantId,
+            @Column(name = "role_code", nullable = false) String roleCode,
             @Column(name = "perm_code", nullable = false) String permCode) implements Serializable {
     }
 
     @EmbeddedId
     private Id id;
 
-    protected AppRolePermission() {
-    }
-
-    AppRolePermission(String roleCode, String permCode) {
-        this.id = new Id(roleCode, permCode);
+    protected TenantRolePermission() {
     }
 
     public String getRoleCode() {

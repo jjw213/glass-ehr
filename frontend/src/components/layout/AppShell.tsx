@@ -25,6 +25,7 @@ import { ApprovalInboxPage } from '../../pages/ApprovalInboxPage';
 import { AttendanceCodesPage } from '../../pages/AttendanceCodesPage';
 import { EnterSettingsPage } from '../../pages/EnterSettingsPage';
 import { EnterCompaniesPage } from '../../pages/EnterCompaniesPage';
+import { TenantRolesPage } from '../../pages/TenantRolesPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { moduleEnabled, moduleOf } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
@@ -52,6 +53,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   attendanceCodes: AttendanceCodesPage,
   enterSettings: EnterSettingsPage,
   enterCompanies: EnterCompaniesPage,
+  tenantRoles: TenantRolesPage,
 };
 
 /** Desktop: top pill bar + floating dock (video 2). Mobile: glass sidebar (video 3). */
