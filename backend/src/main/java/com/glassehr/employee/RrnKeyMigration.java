@@ -74,26 +74,24 @@ public class RrnKeyMigration {
      * 지금 키로 옮겨야 하는 행을 모두 옮긴다(묶음마다 커밋). 실패한 행이 없으면 RETIRED 키를 파기한다.
      */
     public Progress reencrypt(String tenantId) {
-        TenantRrnKeys.DataKey current = tx.execute(s -> keys.current(tenantId));
         long after = 0;
         int failed = 0;
         while (true) {
             final long from = after;
-            BatchResult r = tx.execute(s -> batch(tenantId, current, from));
+            BatchResult r = tx.execute(s -> batch(tenantId, from));
             if (r == null || r.rows() == 0) {
                 break;
             }
             after = r.lastEmpId();
             failed += r.failed();
         }
-        Progress p = progress(tenantId, failed);
-        if (failed == 0 && p.pending() == 0) {
-            tx.executeWithoutResult(s -> store.destroy(tenantId, false));
-        }
-        return p;
+        final int failures = failed;
+        return tx.execute(s -> finish(tenantId, failures));
     }
 
-    private BatchResult batch(String tenantId, TenantRrnKeys.DataKey current, long after) {
+    private BatchResult batch(String tenantId, long after) {
+        store.lockTenant(tenantId);
+        TenantRrnKeys.DataKey current = keys.current(tenantId);
         List<EmpRrn> rows = rrns.findPendingForTenant(tenantId, current.version(), after, PageRequest.of(0, BATCH));
         List<EmpRrn> changed = new ArrayList<>();
         int failed = 0;
@@ -116,12 +114,26 @@ public class RrnKeyMigration {
         return new BatchResult(last, rows.size(), failed);
     }
 
+    private Progress finish(String tenantId, int failed) {
+        store.lockTenant(tenantId);
+        Progress p = progress(tenantId, failed);
+        if (failed == 0 && p.pending() == 0 && p.activeKeyVersion() != null) {
+            store.destroyRetiredBefore(tenantId, p.activeKeyVersion());
+        }
+        return p;
+    }
+
     /**
      * 계약 종료 고객사의 키를 파기한다(감싼 DEK·HMAC 키 삭제 = 암호학적 파기). 고객사 상태가 TERMINATED 여야 하고,
      * 마스터 키로 직접 암호화한 옛 행(SERVER)이 남아 있으면 키를 지워도 풀 수 있으므로 거부한다.
      * 보존 기간이 지났는지는 사람이 판단한다(saas-design.md 2.2 — 기간은 후속 이슈에서 조문 확인).
      */
     public void destroy(String tenantId) {
+        tx.executeWithoutResult(s -> destroyLocked(tenantId));
+    }
+
+    private void destroyLocked(String tenantId) {
+        store.lockTenant(tenantId);
         String status = store.tenantStatus(tenantId).orElseThrow(() -> new Conflict("고객사가 없어요"));
         if (!"TERMINATED".equals(status)) {
             throw new Conflict("계약 종료(TERMINATED) 고객사만 키를 파기할 수 있어요");
@@ -129,7 +141,7 @@ public class RrnKeyMigration {
         if (rrns.countServerScopedForTenant(tenantId) > 0) {
             throw new Conflict("서버 키로 암호화된 옛 주민등록번호가 남아 있어요. 재암호화를 먼저 끝내 주세요");
         }
-        tx.executeWithoutResult(s -> store.destroy(tenantId, true));
+        store.destroy(tenantId, true);
     }
 
     /**

@@ -172,6 +172,11 @@ final class RrnFixture {
         }
 
         @Override
+        public void lockTenant(String tenantId) {
+            // 단위 테스트는 한 스레드에서 실행한다.
+        }
+
+        @Override
         public void insertActive(String tenantId, int keyVersion, byte[] wrappedDek, byte[] wrappedHmac,
                 int masterVersion) {
             if (failInsert) {
@@ -201,6 +206,13 @@ final class RrnFixture {
         public int destroy(String tenantId, boolean activeToo) {
             return replace(r -> r.tenantId().equals(tenantId)
                     && (activeToo ? !"DESTROYED".equals(r.status()) : "RETIRED".equals(r.status())),
+                    r -> new Row(r.tenantId(), r.keyVersion(), null, null, null, "DESTROYED"));
+        }
+
+        @Override
+        public int destroyRetiredBefore(String tenantId, int activeVersion) {
+            return replace(r -> r.tenantId().equals(tenantId) && "RETIRED".equals(r.status())
+                            && r.keyVersion() < activeVersion,
                     r -> new Row(r.tenantId(), r.keyVersion(), null, null, null, "DESTROYED"));
         }
 

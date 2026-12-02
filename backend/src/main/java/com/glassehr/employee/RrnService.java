@@ -67,12 +67,15 @@ public class RrnService {
      */
     @Transactional
     public String save(String enterCd, long empId, Rrn rrn, RequestActor actor) {
+        String tenantId = keys.tenantOf(enterCd);
+        // 키를 얻은 뒤 커밋하기 전에 교체·파기되지 않도록 재암호화와 같은 고객사 잠금을 쓴다.
+        keys.lockTenant(tenantId);
         for (byte[] h : hashes(enterCd, rrn)) {
             if (rrns.existsByEnterCdAndRrnHashAndEmpIdNot(enterCd, h, empId)) {
                 throw EmployeeException.conflict("이미 다른 사원에게 등록된 주민등록번호예요");
             }
         }
-        TenantRrnKeys.DataKey key = keys.current(keys.tenantOf(enterCd));
+        TenantRrnKeys.DataKey key = keys.current(tenantId);
         RrnCrypto.Sealed sealed = new RrnCrypto.Sealed(crypto.seal(key.dek(), rrn, empId), key.version());
         byte[] hash = crypto.hash(key.hmacKey(), rrn);
         LocalDateTime now = LocalDateTime.now(clock);

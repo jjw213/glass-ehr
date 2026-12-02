@@ -65,6 +65,11 @@ public class TenantKeyRepository {
                 .findFirst();
     }
 
+    /** 키 교체·저장·재암호화를 고객사 단위로 직렬화한다. 호출 트랜잭션이 끝날 때까지 잠금을 유지한다. */
+    public void lockTenant(String tenantId) {
+        jdbc.queryForObject("SELECT tenant_id FROM tenant WHERE tenant_id = ? FOR UPDATE", String.class, tenantId);
+    }
+
     /** 새 ACTIVE 키. 같은 고객사에 ACTIVE 가 이미 있으면 ux_tenant_key_active 로 DuplicateKeyException. */
     public void insertActive(String tenantId, int keyVersion, byte[] wrappedDek, byte[] wrappedHmac, int masterVersion) {
         jdbc.update("INSERT INTO tenant_key (tenant_id, key_version, wrapped_dek, wrapped_hmac, master_version, status)"
@@ -88,5 +93,12 @@ public class TenantKeyRepository {
         return jdbc.update("UPDATE tenant_key SET status = 'DESTROYED', wrapped_dek = NULL, wrapped_hmac = NULL,"
                 + " master_version = NULL, destroyed_at = SYSTIMESTAMP WHERE tenant_id = ? AND status "
                 + (activeToo ? "<> 'DESTROYED'" : "= 'RETIRED'"), tenantId);
+    }
+
+    /** 특정 ACTIVE 버전보다 오래된 RETIRED 키만 파기한다. 이후 생긴 키는 절대 건드리지 않는다. */
+    public int destroyRetiredBefore(String tenantId, int activeVersion) {
+        return jdbc.update("UPDATE tenant_key SET status = 'DESTROYED', wrapped_dek = NULL, wrapped_hmac = NULL,"
+                + " master_version = NULL, destroyed_at = SYSTIMESTAMP WHERE tenant_id = ? AND status = 'RETIRED'"
+                + " AND key_version < ?", tenantId, activeVersion);
     }
 }

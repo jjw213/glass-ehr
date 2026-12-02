@@ -55,6 +55,11 @@ public class TenantRrnKeys {
         return tenantId;
     }
 
+    /** 주민등록번호 쓰기와 키 수명주기를 고객사 단위로 직렬화한다. */
+    public void lockTenant(String tenantId) {
+        store.lockTenant(tenantId);
+    }
+
     /** 새로 암호화할 때 쓰는 키. 없으면 만든다. 파기된 고객사면 만들지 않고 거부한다. */
     public DataKey current(String tenantId) {
         List<TenantKeyRepository.Row> all = store.findByTenant(tenantId);
@@ -113,6 +118,7 @@ public class TenantRrnKeys {
      */
     @Transactional
     public DataKey rotate(String tenantId) {
+        store.lockTenant(tenantId);
         List<TenantKeyRepository.Row> all = store.findByTenant(tenantId);
         if (all.stream().anyMatch(r -> DESTROYED.equals(r.status()))
                 && all.stream().noneMatch(r -> ACTIVE.equals(r.status()))) {
