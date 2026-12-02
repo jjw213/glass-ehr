@@ -65,7 +65,8 @@
 | `subject_ack_at` | 대상자가 로그인 팝업에서 확인한 시각 |
 | `client_ip` | 관리자 IP |
 
-- 진행 중 전환은 관리자당 하나: 함수 기반 유일 인덱스 `(CASE WHEN ended_at IS NULL THEN actor_login_id END)`.
+- 진행 중 전환은 관리자당 하나: 함수 기반 복합 유일 인덱스
+  `(CASE WHEN ended_at IS NULL THEN actor_enter_cd END, CASE WHEN ended_at IS NULL THEN actor_login_id END)`.
 - 행은 지우지 않는다. 바꿀 수 있는 열은 `ended_at`·`end_reason`·`notice_message_id`·`subject_ack_at`뿐이고 각각 `WHERE ... IS NULL` 조건부 UPDATE 한 번만
   한다(저장소 메서드 4개만 두고 엔티티는 나머지 열 `updatable = false`).
 - 30분은 저장소 주인이 정한 운영값(법정 수치 아님): `glassehr.support-login.max-minutes`(기본 30). 연장 없음.
