@@ -46,7 +46,8 @@ class LegalRateItemRegistrationTest {
             "db/oracle/V026__family_leave_request.sql",
             "db/oracle/V028__legal_rate_items_flexible_work.sql",
             "db/oracle/V042__legal_rate_items_statutory_leave.sql",
-            "db/oracle/V044__work_pattern_worker_type.sql");
+            "db/oracle/V044__work_pattern_worker_type.sql",
+            "db/oracle/V060__regular_headcount_calc.sql");
 
     /** #7 에서 등록한 인사·근태 항목 마이그레이션(V003·V005). */
     private static final List<String> HR_ATTENDANCE_ITEM_MIGRATIONS = ITEM_MIGRATIONS.subList(0, 2);
@@ -55,7 +56,8 @@ class LegalRateItemRegistrationTest {
     private static final List<String> UNIT_CHECK_MIGRATIONS = List.of(
             "db/oracle/V002__legal_rate_item_unit.sql",
             "db/oracle/V005__legal_rate_items_hr_attendance_ext.sql",
-            "db/oracle/V015__legal_rate_items_work_pattern.sql");
+            "db/oracle/V015__legal_rate_items_work_pattern.sql",
+            "db/oracle/V060__regular_headcount_calc.sql");
 
     private static Map<String, String[]> registeredItems() throws IOException {
         return registeredItems(ITEM_MIGRATIONS);
@@ -142,6 +144,16 @@ class LegalRateItemRegistrationTest {
         assertThat(items).containsOnlyKeys("SHORT_TIME_WORKER_WEEKLY_HOURS_THRESHOLD", "SHORT_TIME_WORKER_AVERAGE_WEEKS");
         assertThat(items.get("SHORT_TIME_WORKER_WEEKLY_HOURS_THRESHOLD")[1]).isEqualTo("HOURS");
         assertThat(items.get("SHORT_TIME_WORKER_AVERAGE_WEEKS")[1]).isEqualTo("WEEKS");
+    }
+
+    @Test
+    void 상시근로자_수_산정_항목이_조문과_함께_등록돼_있다() throws IOException {
+        // #173: 근로기준법 시행령 제7조의2. 값은 seed/legal_rate_scope.sql(법령 데이터 PR #194)로 넣는다.
+        Map<String, String[]> items = registeredItems(List.of("db/oracle/V060__regular_headcount_calc.sql"));
+        assertThat(items).containsOnlyKeys("REGULAR_HEADCOUNT_CALC_PERIOD_MONTHS", "REGULAR_HEADCOUNT_UNDER_DAYS_RATIO");
+        assertThat(items.get("REGULAR_HEADCOUNT_CALC_PERIOD_MONTHS")[1]).isEqualTo(LegalRateUnit.MONTHS);
+        assertThat(items.get("REGULAR_HEADCOUNT_UNDER_DAYS_RATIO")[1]).isEqualTo(LegalRateUnit.RATIO);
+        assertThat(items.get("REGULAR_HEADCOUNT_UNDER_DAYS_RATIO")[2]).contains("제7조의2 제2항");
     }
 
     @Test
