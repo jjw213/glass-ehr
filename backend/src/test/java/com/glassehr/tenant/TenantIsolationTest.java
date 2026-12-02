@@ -1,6 +1,7 @@
 package com.glassehr.tenant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -9,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.glassehr.auth.AuthInterceptor;
 import com.glassehr.auth.LoginService;
+import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -71,6 +73,8 @@ class TenantIsolationTest {
     private String other;
     private String otherName;
     private String otherId;
+    /** T002 법인의 역할 없는 계정(#180 고객사 역할 사례) */
+    private String thirdId;
     private long otherEmp;
 
     /**
@@ -104,6 +108,7 @@ class TenantIsolationTest {
         String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 6).toUpperCase();
         adminId = "iti-a-" + suffix.toLowerCase();
         otherId = "iti-b-" + suffix.toLowerCase();
+        thirdId = "iti-c-" + suffix.toLowerCase();
         other = "ZI" + suffix;
         otherName = "IT 격리 고객사 법인 " + suffix + "(예시)";
         insertedT002 = ensureT002(jdbc);
@@ -116,6 +121,7 @@ class TenantIsolationTest {
 
         insertUser(A, adminId, "ADMIN", "GROUP_ADMIN");
         insertUser(other, otherId, "ADMIN", "GROUP_ADMIN");
+        insertUser(other, thirdId);
     }
 
     private void insertUser(String enterCd, String loginId, String... roles) {
@@ -128,12 +134,13 @@ class TenantIsolationTest {
 
     @AfterEach
     void tearDown() {
-        jdbc.update("DELETE FROM SPRING_SESSION WHERE PRINCIPAL_NAME IN (?, ?)", A + ":" + adminId, other + ":" + otherId);
+        jdbc.update("DELETE FROM SPRING_SESSION WHERE PRINCIPAL_NAME IN (?, ?, ?)", A + ":" + adminId, other + ":" + otherId,
+                other + ":" + thirdId);
         jdbc.update("DELETE FROM privacy_access_log WHERE accessor_id IN (?, ?) OR enter_cd = ? OR accessor_enter_cd = ?",
                 adminId, otherId, other, other);
-        jdbc.update("DELETE FROM login_access_log WHERE login_id IN (?, ?)", adminId, otherId);
-        jdbc.update("DELETE FROM app_user_role WHERE login_id IN (?, ?)", adminId, otherId);
-        jdbc.update("DELETE FROM app_user WHERE login_id IN (?, ?)", adminId, otherId);
+        jdbc.update("DELETE FROM login_access_log WHERE login_id IN (?, ?, ?)", adminId, otherId, thirdId);
+        jdbc.update("DELETE FROM app_user_role WHERE login_id IN (?, ?, ?)", adminId, otherId, thirdId);
+        jdbc.update("DELETE FROM app_user WHERE login_id IN (?, ?, ?)", adminId, otherId, thirdId);
         jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM overtime_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
@@ -330,5 +337,38 @@ class TenantIsolationTest {
         mvc.perform(get("/api/comp-leaves/expired").param("asOf", "2026-02-06").cookie(t1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.grantId == " + grant + ")]").isEmpty());
+    }
+
+    @Test
+    void 고객사가_만든_역할은_다른_고객사에_안_보이고_그_권한대로_API를_허용_거부한다() throws Exception {
+        Cookie t1 = session("T001", A, adminId);
+        Cookie t2 = session(T002, other, otherId);
+        String roleName = "IT 격리 역할 " + thirdId;
+        String created = body(mvc.perform(csrf(post("/api/admin/roles")).cookie(t2).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"roleName\":\"" + roleName + "\",\"permissions\":[\"ROLE_MANAGE\"]}"))
+                .andExpect(status().isCreated()));
+        String code = JsonPath.read(created, "$.roleCode");
+
+        // T001 에는 T002 역할이 안 보이고, 같은 코드의 T001 역할이 없으면 404 다.
+        assertThat(body(mvc.perform(get("/api/admin/roles").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain(roleName);
+        Integer sameCode = jdbc.queryForObject("SELECT COUNT(*) FROM tenant_role WHERE tenant_id = 'T001' AND role_code = ?",
+                Integer.class, code);
+        if (sameCode != null && sameCode == 0) {
+            mvc.perform(get("/api/admin/roles/" + code + "/members").cookie(t1)).andExpect(status().isNotFound());
+            mvc.perform(csrf(put("/api/admin/roles/" + code)).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"roleName\":\"x\",\"permissions\":[]}")).andExpect(status().isNotFound());
+        }
+
+        // 역할이 없으면 거부, 새 역할(ROLE_MANAGE)을 받으면 허용, 역할 권한을 빼면 다시 거부.
+        mvc.perform(get("/api/admin/roles").cookie(session(T002, other, thirdId))).andExpect(status().isForbidden());
+        mvc.perform(csrf(post("/api/admin/roles/" + code + "/members")).cookie(t2).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"loginId\":\"" + thirdId + "\"}")).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/roles").cookie(session(T002, other, thirdId))).andExpect(status().isOk());
+        // 사용 중인 역할은 지울 수 없다.
+        mvc.perform(csrf(delete("/api/admin/roles/" + code)).cookie(t2)).andExpect(status().isConflict());
+        mvc.perform(csrf(put("/api/admin/roles/" + code)).cookie(t2).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"roleName\":\"" + roleName + "\",\"permissions\":[]}")).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/roles").cookie(session(T002, other, thirdId))).andExpect(status().isForbidden());
     }
 }

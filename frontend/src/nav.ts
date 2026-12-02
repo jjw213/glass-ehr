@@ -66,6 +66,7 @@ export const NAV: NavItem[] = [
   { id: 'codes', label: '공통코드 관리', short: '코드', icon: LuListTree, module: 'system', roles: ['HR', 'ADMIN'] },
   { id: 'enterSettings', label: '회사 설정', short: '회사설정', icon: LuSlidersHorizontal, module: 'system', roles: ['HR', 'ADMIN'] },
   { id: 'enterCompanies', label: '법인 관리', short: '법인', icon: LuBuilding2, module: 'system', permission: 'ENTER_COMPANY_MANAGE' },
+  { id: 'tenantRoles', label: '역할·권한', short: '역할', icon: LuShieldCheck, module: 'system', permission: 'ROLE_MANAGE' },
   { id: 'privacyLogs', label: '개인정보 조회 로그', short: '로그', icon: LuShieldCheck, module: 'system', roles: ['ADMIN'] },
   { id: 'settings', label: '설정', short: '설정', icon: LuSettings, module: 'settings' },
 ];
@@ -76,6 +77,9 @@ export const navFor = (role: Role, permissions: readonly string[] = []) =>
 
 /** 법인 관리(목록·추가·사용 중지)를 하는 그룹 관리자(#130). 메뉴 표시용이며 실제 차단은 서버 ENTER_COMPANY_MANAGE 검사가 한다. */
 export const canManageEnterCompanies = (permissions: readonly string[]) => permissions.includes('ENTER_COMPANY_MANAGE');
+
+/** 고객사 역할·권한을 관리하는 그룹 관리자(#180). 메뉴 표시용이며 실제 차단은 서버 ROLE_MANAGE 검사가 한다. */
+export const canManageRoles = (permissions: readonly string[]) => permissions.includes('ROLE_MANAGE');
 
 /** 공통코드를 관리하는 역할(인사담당자·관리자). */
 export const canManageCodes = (role: Role) => navFor(role).some((n) => n.id === 'codes');
