@@ -141,6 +141,10 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM login_access_log WHERE login_id IN (?, ?, ?)", adminId, otherId, thirdId);
         jdbc.update("DELETE FROM app_user_role WHERE login_id IN (?, ?, ?)", adminId, otherId, thirdId);
         jdbc.update("DELETE FROM app_user WHERE login_id IN (?, ?, ?)", adminId, otherId, thirdId);
+        // API 키 사례(#203)가 만든 키·호출 기록
+        jdbc.update("DELETE FROM tenant_api_call_log WHERE key_id IN (SELECT key_id FROM tenant_api_key"
+                + " WHERE created_by IN (?, ?))", adminId, otherId);
+        jdbc.update("DELETE FROM tenant_api_key WHERE created_by IN (?, ?)", adminId, otherId);
         jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM overtime_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
@@ -379,5 +383,82 @@ class TenantIsolationTest {
         mvc.perform(csrf(put("/api/admin/roles/" + code)).cookie(t2).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"roleName\":\"" + roleName + "\",\"permissions\":[]}")).andExpect(status().isOk());
         mvc.perform(get("/api/admin/roles").cookie(session(T002, other, thirdId))).andExpect(status().isForbidden());
+    }
+
+    private String issueKey(Cookie admin, String name, String scopes) throws Exception {
+        String expires = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).plusDays(30).toString();
+        return body(mvc.perform(csrf(post("/api/admin/api-keys")).cookie(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"" + name + "\",\"scopes\":[" + scopes + "],\"expiresOn\":\"" + expires + "\"}"))
+                .andExpect(status().isCreated()));
+    }
+
+    @Test
+    void API_키는_발급한_고객사_법인_데이터만_읽고_다른_고객사_키는_관리할_수_없다() throws Exception {
+        Cookie t1 = session("T001", A, adminId);
+        Cookie t2 = session(T002, other, otherId);
+        String issued = issueKey(t2, "IT 격리 키", "\"EMPLOYEE_READ\",\"ORG_READ\",\"ATTENDANCE_READ\"");
+        String raw = JsonPath.read(issued, "$.apiKey");
+        Integer keyId = JsonPath.read(issued, "$.key.keyId");
+        // 원문은 저장하지 않고 해시만 둔다.
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_api_key WHERE key_hash = ? OR key_prefix = ?",
+                Integer.class, raw, raw)).isZero();
+        assertThat(body(mvc.perform(get("/api/admin/api-keys").cookie(t2)).andExpect(status().isOk())))
+                .contains("IT 격리 키").doesNotContain(raw);
+
+        // T001 에는 T002 키가 안 보이고, 그 키 ID 로 폐기·기록 조회는 404(키는 그대로).
+        assertThat(body(mvc.perform(get("/api/admin/api-keys").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain("IT 격리 키");
+        mvc.perform(csrf(delete("/api/admin/api-keys/" + keyId)).cookie(t1)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/admin/api-keys/" + keyId + "/calls").cookie(t1)).andExpect(status().isNotFound());
+
+        // T002 키로는 T002 법인 사원만 나온다(C001 사원 없음). 쿼리로 법인을 보내도 무시한다.
+        String c001EmpNo = jdbc.queryForObject("SELECT MIN(emp_no) FROM employee WHERE enter_cd = ?", String.class, A);
+        String emps = body(mvc.perform(get("/open-api/v1/employees").param("enterCd", A).header("Authorization", "Bearer " + raw))
+                .andExpect(status().isOk()));
+        assertThat(emps).contains("S01-1903-901").contains("예시사원격리");
+        if (c001EmpNo != null && !c001EmpNo.equals("S01-1903-901")) {
+            assertThat(emps).doesNotContain(c001EmpNo);
+        }
+        // 개인정보 최소: 주소·생년월일·주민번호·연락처는 내주지 않는다.
+        assertThat(emps).doesNotContain("가상시 예시구").doesNotContain("1880-01-01").doesNotContain("address")
+                .doesNotContain("birth").doesNotContain("rrn").doesNotContain("phone").doesNotContain("email");
+        mvc.perform(get("/open-api/v1/departments").header("Authorization", "Bearer " + raw)).andExpect(status().isOk());
+        // 변경분: 미래 시각 뒤로 바뀐 사원은 없다.
+        mvc.perform(get("/open-api/v1/employees").param("updatedSince", "2999-01-01T00:00:00+09:00")
+                .header("Authorization", "Bearer " + raw)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", Matchers.hasSize(0)));
+        // T002 는 근태 모듈을 껐다 → 범위가 있어도 403.
+        mvc.perform(get("/open-api/v1/attendance/monthly").param("month", "2026-11").header("Authorization", "Bearer " + raw))
+                .andExpect(status().isForbidden());
+        // 호출 기록이 남는다(성공·거부).
+        String calls = body(mvc.perform(get("/api/admin/api-keys/" + keyId + "/calls").cookie(t2)).andExpect(status().isOk()));
+        assertThat(calls).contains("\"OK\"").contains("MODULE_OFF");
+
+        // 폐기한 키는 401.
+        mvc.perform(csrf(delete("/api/admin/api-keys/" + keyId)).cookie(t2)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REVOKED"));
+        mvc.perform(get("/open-api/v1/employees").header("Authorization", "Bearer " + raw))
+                .andExpect(status().isUnauthorized());
+        // 키 없이·틀린 키도 401.
+        mvc.perform(get("/open-api/v1/employees")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/open-api/v1/employees").header("Authorization", "Bearer " + raw.substring(0, raw.length() - 1) + "A"))
+                .andExpect(status().isUnauthorized());
+        // 세션 쿠키로는 Open API 를 못 부른다(키만 믿는다).
+        mvc.perform(get("/open-api/v1/employees").cookie(t2)).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void API_키_범위_밖_항목은_내주지_않는다() throws Exception {
+        Cookie t1 = session("T001", A, adminId);
+        String raw = JsonPath.read(issueKey(t1, "IT 범위 키", "\"ORG_READ\""), "$.apiKey");
+        mvc.perform(get("/open-api/v1/departments").header("Authorization", "Bearer " + raw)).andExpect(status().isOk());
+        mvc.perform(get("/open-api/v1/employees").header("Authorization", "Bearer " + raw))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.items").doesNotExist());
+        mvc.perform(get("/open-api/v1/attendance/monthly").param("month", "2026-11").header("Authorization", "Bearer " + raw))
+                .andExpect(status().isForbidden());
+        // 문서는 키 없이 볼 수 있고 Open API 경로만 들어간다.
+        String doc = body(mvc.perform(get("/open-api/v1/openapi.json")).andExpect(status().isOk()));
+        assertThat(doc).contains("/open-api/v1/employees").contains("/open-api/v1/attendance/monthly")
+                .doesNotContain("/api/admin");
     }
 }
