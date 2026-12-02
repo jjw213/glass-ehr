@@ -15,9 +15,10 @@ import org.springframework.stereotype.Service;
 @Service
 public class OpsAudit {
 
-    /** 감사 기록 작업 종류. V059 ck_ops_audit_action 과 같은 값. */
+    /** 감사 기록 작업 종류. V062 ck_ops_audit_action 과 같은 값(V059 + 주민등록번호 키 작업 #179). */
     public enum Action {
-        ACCOUNT_CREATE, LOGIN_SUCCESS, LOGIN_FAIL, LOGOUT, TENANT_LIST_VIEW, AUDIT_LOG_VIEW
+        ACCOUNT_CREATE, LOGIN_SUCCESS, LOGIN_FAIL, LOGOUT, TENANT_LIST_VIEW, AUDIT_LOG_VIEW,
+        RRN_KEY_VIEW, RRN_KEY_ROTATE, RRN_REENCRYPT, RRN_KEY_DESTROY
     }
 
     /** 조회 화면 한 줄. */

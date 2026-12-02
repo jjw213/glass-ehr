@@ -3,6 +3,8 @@ package com.glassehr.employee;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -26,17 +28,20 @@ public class RrnService {
 
     private final EmpRrnRepository rrns;
     private final RrnCrypto crypto;
+    private final TenantRrnKeys keys;
     private final RrnAccessLogger accessLogger;
     private final Clock clock;
 
     @Autowired
-    public RrnService(EmpRrnRepository rrns, RrnCrypto crypto, RrnAccessLogger accessLogger) {
-        this(rrns, crypto, accessLogger, Clock.system(SEOUL));
+    public RrnService(EmpRrnRepository rrns, RrnCrypto crypto, TenantRrnKeys keys, RrnAccessLogger accessLogger) {
+        this(rrns, crypto, keys, accessLogger, Clock.system(SEOUL));
     }
 
-    RrnService(EmpRrnRepository rrns, RrnCrypto crypto, RrnAccessLogger accessLogger, Clock clock) {
+    RrnService(EmpRrnRepository rrns, RrnCrypto crypto, TenantRrnKeys keys, RrnAccessLogger accessLogger,
+            Clock clock) {
         this.rrns = rrns;
         this.crypto = crypto;
+        this.keys = keys;
         this.accessLogger = accessLogger;
         this.clock = clock.withZone(SEOUL);
     }
@@ -47,20 +52,29 @@ public class RrnService {
      * (docs/tenant-design.md 3.2).
      */
     public boolean isRegistered(String enterCd, Rrn rrn) {
-        return rrns.existsByEnterCdAndRrnHash(enterCd, crypto.hash(rrn));
+        for (byte[] hash : hashes(enterCd, rrn)) {
+            if (rrns.existsByEnterCdAndRrnHash(enterCd, hash)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
      * 등록하거나 정정한다. enterCd 는 그 사원의 법인(호출자가 이 법인 사원인지 먼저 확인한다).
      * 같은 법인의 다른 사원에게 같은 번호가 있으면 409(누구인지는 알리지 않음).
+     * 고객사 지금 DEK 로 암호화하고 HMAC 도 고객사 키로 계산한다(#179).
      */
     @Transactional
     public String save(String enterCd, long empId, Rrn rrn, RequestActor actor) {
-        byte[] hash = crypto.hash(rrn);
-        if (rrns.existsByEnterCdAndRrnHashAndEmpIdNot(enterCd, hash, empId)) {
-            throw EmployeeException.conflict("이미 다른 사원에게 등록된 주민등록번호예요");
+        for (byte[] h : hashes(enterCd, rrn)) {
+            if (rrns.existsByEnterCdAndRrnHashAndEmpIdNot(enterCd, h, empId)) {
+                throw EmployeeException.conflict("이미 다른 사원에게 등록된 주민등록번호예요");
+            }
         }
-        RrnCrypto.Sealed sealed = crypto.encrypt(rrn, empId);
+        TenantRrnKeys.DataKey key = keys.current(keys.tenantOf(enterCd));
+        RrnCrypto.Sealed sealed = new RrnCrypto.Sealed(crypto.seal(key.dek(), rrn, empId), key.version());
+        byte[] hash = crypto.hash(key.hmacKey(), rrn);
         LocalDateTime now = LocalDateTime.now(clock);
         EmpRrn row = rrns.findByEnterCdAndEmpId(enterCd, empId).orElse(null);
         if (row == null) {
@@ -93,8 +107,21 @@ public class RrnService {
             accessLogger.log(enterCd, actor, empId, purpose, RrnAccessLog.Result.NOT_FOUND, now);
             throw new EmployeeException(org.springframework.http.HttpStatus.NOT_FOUND, "등록된 주민등록번호가 없어요");
         }
-        Rrn rrn = crypto.decrypt(row.getRrnEnc(), row.getKeyVersion(), empId);
+        Rrn rrn = keys.open(row);
         accessLogger.log(enterCd, actor, empId, purpose, RrnAccessLog.Result.SUCCESS, now);
         return rrn;
+    }
+
+    /**
+     * 이 번호의 HMAC 후보: 고객사 파기 전 키(ACTIVE·재암호화 중인 RETIRED)마다 하나 + 이전 안 된 SERVER 행용 서버 HMAC.
+     * 키 교체·이전 중에도 같은 번호를 두 번 등록하지 못하게 한다.
+     */
+    private List<byte[]> hashes(String enterCd, Rrn rrn) {
+        List<byte[]> hashes = new ArrayList<>();
+        for (TenantRrnKeys.DataKey k : keys.readable(keys.tenantOf(enterCd))) {
+            hashes.add(crypto.hash(k.hmacKey(), rrn));
+        }
+        hashes.add(crypto.hash(rrn));
+        return hashes;
     }
 }

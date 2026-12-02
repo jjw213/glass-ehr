@@ -382,6 +382,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V060__regular_headcount_calc.sql"))
                     .execute(dataSource);
         }
+        Integer tenantKey = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_KEY'", Integer.class);
+        if (tenantKey == null || tenantKey == 0) {
+            // #179: 고객사별 주민등록번호 키(봉투 암호화)와 emp_rrn.key_scope
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V062__tenant_rrn_key.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
