@@ -52,7 +52,7 @@ class OpsAuthInterceptorTest {
     }
 
     private OpsConsoleController console() {
-        return new OpsConsoleController(null, null);
+        return new OpsConsoleController(null, null, null);
     }
 
     @Test

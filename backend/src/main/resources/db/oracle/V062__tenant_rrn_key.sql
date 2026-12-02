@@ -10,7 +10,7 @@
 --      TENANT = 고객사 DEK 로 암호화(key_version = tenant_key.key_version). 기존 행은 SERVER 로 두고,
 --      서비스 기동 시 배치가 애플리케이션에서 복호화·재암호화해 TENANT 로 옮긴다(SQL 로 복호화하지 않는다).
 --      옮기지 못한 행은 SERVER 로 남아 이전 키로 계속 읽힌다.
---   3. ops_audit_log 작업 종류에 키 조회·교체·재암호화·파기를 더한다.
+--   3. ops_audit_log 작업 종류에 키 조회·교체·재암호화·파기를 더한다(V061 종류는 그대로 둔다).
 -- tenant_key 는 고객사 단위 테이블이라 enter_cd 가 없다(docs/saas-design.md 2.1, tenant_module 과 같음).
 
 CREATE TABLE tenant_key (
@@ -44,4 +44,5 @@ ALTER TABLE emp_rrn ADD (key_scope VARCHAR2(10 CHAR) DEFAULT 'SERVER' NOT NULL
 ALTER TABLE ops_audit_log DROP CONSTRAINT ck_ops_audit_action;
 ALTER TABLE ops_audit_log ADD CONSTRAINT ck_ops_audit_action CHECK (action_code IN
     ('ACCOUNT_CREATE', 'LOGIN_SUCCESS', 'LOGIN_FAIL', 'LOGOUT', 'TENANT_LIST_VIEW', 'AUDIT_LOG_VIEW',
+     'TENANT_DETAIL_VIEW', 'TENANT_STATUS_CHANGE', 'TENANT_MODULE_CHANGE',
      'RRN_KEY_VIEW', 'RRN_KEY_ROTATE', 'RRN_REENCRYPT', 'RRN_KEY_DESTROY'));

@@ -382,6 +382,14 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V060__regular_headcount_calc.sql"))
                     .execute(dataSource);
         }
+        Integer opsTenantManage = jdbc.queryForObject("SELECT COUNT(*) FROM user_constraints"
+                + " WHERE constraint_name = 'CK_OPS_AUDIT_ACTION'"
+                + " AND search_condition_vc LIKE '%TENANT_STATUS_CHANGE%'", Integer.class);
+        if (opsTenantManage == null || opsTenantManage == 0) {
+            // #177: 운영자 고객사 상세·상태 변경·모듈 변경 감사 기록 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V061__ops_tenant_manage.sql"))
+                    .execute(dataSource);
+        }
         Integer tenantKey = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_KEY'", Integer.class);
         if (tenantKey == null || tenantKey == 0) {

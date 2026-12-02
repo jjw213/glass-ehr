@@ -23,6 +23,32 @@ export interface OpsAuditEntry {
   occurredAt: string;
 }
 
+/** 고객사 모듈 한 줄 (#177). 필수 모듈은 늘 켜짐. 날짜는 YYYY-MM-DD. */
+export interface OpsModuleRow {
+  moduleId: string;
+  required: boolean;
+  enabled: boolean;
+  startedAt: string | null;
+  endsAt: string | null;
+}
+
+/** 고객사 상세 (#177). */
+export interface OpsTenantDetail {
+  tenantId: string;
+  tenantName: string;
+  slug: string;
+  status: TenantStatus;
+  trialEndsAt: string | null;
+  createdAt: string | null;
+  enters: { enterCd: string; enterName: string; active: boolean; employeeCount: number }[];
+  employeeCount: number;
+  lastLoginAt: string | null;
+  modules: OpsModuleRow[];
+}
+
+/** 운영자가 고를 수 있는 상태. 해지는 데이터 내보내기·파기 절차로만 한다. */
+export type SettableTenantStatus = Exclude<TenantStatus, 'TERMINATED'>;
+
 export interface OpsApi {
   /** 로그인한 운영자. 세션이 없으면 ApiError(401). */
   me(): Promise<{ loginId: string }>;
@@ -30,7 +56,12 @@ export interface OpsApi {
   logout(): Promise<void>;
   tenants(): Promise<OpsTenantRow[]>;
   auditLogs(): Promise<OpsAuditEntry[]>;
+  tenant(tenantId: string): Promise<OpsTenantDetail>;
+  changeStatus(tenantId: string, status: SettableTenantStatus, reason: string, trialEndsAt: string | null): Promise<void>;
+  setModule(tenantId: string, moduleId: string, enabled: boolean, startedAt: string | null, endsAt: string | null): Promise<OpsModuleRow>;
 }
+
+const enc = encodeURIComponent;
 
 export const httpOpsApi: OpsApi = {
   me: () => call('GET', '/ops/auth/me'),
@@ -38,7 +69,24 @@ export const httpOpsApi: OpsApi = {
   logout: () => call('POST', '/ops/auth/logout'),
   tenants: () => call('GET', '/ops/tenants'),
   auditLogs: () => call('GET', '/ops/audit-logs'),
+  tenant: (id) => call('GET', `/ops/tenants/${enc(id)}`),
+  changeStatus: (id, status, reason, trialEndsAt) =>
+    call('PUT', `/ops/tenants/${enc(id)}/status`, { status, reason, trialEndsAt }),
+  setModule: (id, moduleId, enabled, startedAt, endsAt) =>
+    call('PUT', `/ops/tenants/${enc(id)}/modules/${enc(moduleId)}`, { enabled, startedAt, endsAt }),
 };
+
+/** 상태 변경 입력 검사. 문제가 없으면 null. */
+export function validateStatusChange(
+  current: TenantStatus, next: SettableTenantStatus, reason: string, trialEndsAt: string,
+): string | null {
+  if (current === 'TERMINATED') return '해지된 고객사는 상태를 바꿀 수 없어요';
+  if (!reason.trim()) return '상태를 바꾸는 사유를 입력해 주세요';
+  if (reason.trim().length > 150) return '사유는 150자 이하로 입력해 주세요';
+  if (next === 'TRIAL' && !trialEndsAt) return '무료체험 종료일을 입력해 주세요';
+  if (next !== 'TRIAL' && next === current) return '이미 같은 상태예요';
+  return null;
+}
 
 /** 운영자 로그인 입력 검사. 문제가 없으면 null. TOTP 코드는 필수(6자리 숫자). */
 export function validateOpsLogin(loginId: string, password: string, totpCode: string): string | null {
@@ -59,4 +107,5 @@ export const TENANT_STATUS_LABEL: Record<TenantStatus, string> = {
 export const OPS_ACTION_LABEL: Record<string, string> = {
   ACCOUNT_CREATE: '계정 생성', LOGIN_SUCCESS: '로그인', LOGIN_FAIL: '로그인 실패', LOGOUT: '로그아웃',
   TENANT_LIST_VIEW: '고객사 목록 조회', AUDIT_LOG_VIEW: '감사 기록 조회',
+  TENANT_DETAIL_VIEW: '고객사 상세 조회', TENANT_STATUS_CHANGE: '고객사 상태 변경', TENANT_MODULE_CHANGE: '모듈 변경',
 };

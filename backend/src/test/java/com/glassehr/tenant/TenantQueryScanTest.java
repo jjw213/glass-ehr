@@ -51,7 +51,11 @@ class TenantQueryScanTest {
     /** 법인 조건 없는 리포지토리 메서드 허용 목록(이유). */
     private static final Set<String> ALLOWED_UNSCOPED = Set.of(
             // 발령 매일 반영: 모든 법인 사원 키를 읽어 법인별로 나눠 처리한다(AppointmentDailySync, tenant-design.md 8장).
-            "EmployeeRepository.findAllByOrderByEnterCdAscEmpIdAsc");
+            "EmployeeRepository.findAllByOrderByEnterCdAscEmpIdAsc",
+            // 고객사 주민등록번호 키 재암호화 배치·진행률·파기 검사(#179): 키가 고객사 단위라 그 고객사의 모든 법인 행을
+            // 고객사 ID(enter_company.tenant_id 하위 질의)로 읽는다. 고객사 ID 는 운영자 경로·기동 배치에서만 온다.
+            "EmpRrnRepository.findPendingForTenant", "EmpRrnRepository.countForTenant",
+            "EmpRrnRepository.countPendingForTenant", "EmpRrnRepository.countServerScopedForTenant");
 
     private static List<Path> javaSources() throws IOException {
         try (Stream<Path> s = Files.walk(MAIN)) {

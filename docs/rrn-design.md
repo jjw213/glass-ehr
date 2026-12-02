@@ -65,3 +65,20 @@
 - 마스킹 시 뒷자리 첫 자리(성별 숫자)까지 보일지, 뒷자리 7자리를 모두 가릴지
   — #14 구현은 더 보수적인 "뒷자리 7자리 모두 가림"(`000000-*******`)으로 했다. 바꾸려면 `docs/employee-design.md` 4장 참고
 - 퇴직자 주민등록번호 보존 기간과 파기 절차(관련 법령 보존 의무 확인 필요)
+
+## 7. 고객사별 키 — 봉투 암호화 (#179, saas-design.md 1장 T4)
+- 키 하나가 모든 고객사의 주민등록번호를 열지 않도록 **고객사마다** 데이터 키(DEK, AES-256)와 중복 검사용 HMAC 키를 따로 둔다.
+- 두 키는 서버 마스터 키(`RRN_ENC_KEYS`의 `RRN_CURRENT_KEY_VERSION` 버전)로 감싸(AES-256-GCM, AAD = `고객사:키버전:용도`) `tenant_key`(V062)에만 저장한다. 평문 키는 DB에 가지 않는다.
+- `emp_rrn.key_scope`: `TENANT` = 고객사 DEK로 암호화(`key_version` = `tenant_key.key_version`), `SERVER` = #179 이전 방식(마스터 키 직접, `key_version` = 마스터 키 버전).
+- 고객사 키가 없으면 처음 저장할 때 버전 1을 만든다. 다른 고객사 DEK로는 GCM 태그가 맞지 않아 풀리지 않는다.
+- 중복 검사는 고객사 파기 전 키(ACTIVE·RETIRED)마다의 HMAC과 서버 HMAC을 모두 대 본다(이전·교체 중 중복 등록 방지).
+
+| 작업 | 하는 일 | 방법 |
+|---|---|---|
+| 마스터 키 교체 | DEK·HMAC 키를 새 마스터 키로 **다시 감싸기만** 한다. 주민등록번호는 그대로 | 새 키를 `RRN_ENC_KEYS`에 더하고 현재 버전을 바꾼 뒤 재기동(기동 배치). 옛 마스터 키는 다시 감싸기가 끝날 때까지 남긴다 |
+| DEK 교체 | 지금 키를 RETIRED로, 새 버전 ACTIVE. 그 고객사 주민등록번호를 200행 묶음마다 커밋하며 재암호화. 다 옮기면 RETIRED 키 파기 | 운영자 `POST /api/ops/tenants/{id}/rrn-key/rotate`, 이어 하기 `.../reencrypt`, 진행률 `GET .../rrn-key`(전체·남은·실패 건수) |
+| 기존 데이터 이전 | 서비스 기동 시 1회 배치가 `SERVER` 행을 애플리케이션에서 복호화해 고객사 DEK로 옮긴다(SQL로 복호화하지 않음) | `glassehr.rrn.migrate-on-startup`(기본 true). 실패한 행은 `SERVER`로 남아 이전 키로 계속 읽힌다. 다음 기동 때 다시 시도 |
+| 계약 종료 파기 | 감싼 DEK·HMAC 키를 지운다(`DESTROYED`) = 암호학적 파기. 되돌릴 수 없다 | 운영자 `DELETE /api/ops/tenants/{id}/rrn-key`. 고객사 상태가 TERMINATED이고 `SERVER` 행이 없어야 한다(있으면 409) |
+
+- 운영자 키 작업은 `ops_audit_log`(RRN_KEY_VIEW·RRN_KEY_ROTATE·RRN_REENCRYPT·RRN_KEY_DESTROY)에 건수만 남기고 키 값·번호는 남기지 않는다.
+- 미결: 계약 종료 뒤 보존 기간(파기 시점)은 사람이 판단한다 — 법령 보존 의무 확인 후 후속 이슈(§6).

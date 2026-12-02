@@ -68,7 +68,7 @@ class TenantRrnKeyTest {
     void 같은_고객사의_법인은_같은_키를_쓰고_키는_처음_저장할_때_한_번만_만든다() {
         f.service.save("C001", 1L, R1, HR);
         f.service.save("C003", 3L, R2, HR);
-        assertThat(f.keyStore.findAll("T001")).singleElement()
+        assertThat(f.keyStore.findByTenant("T001")).singleElement()
                 .satisfies(r -> assertThat(r.status()).isEqualTo("ACTIVE"));
         assertThat(f.store.get(1L).getKeyVersion()).isEqualTo(1);
         assertThat(f.store.get(3L).getKeyVersion()).isEqualTo(1);
@@ -200,7 +200,7 @@ class TenantRrnKeyTest {
 
         f.migration.destroy("T001");
 
-        assertThat(f.keyStore.findAll("T001")).allSatisfy(r -> {
+        assertThat(f.keyStore.findByTenant("T001")).allSatisfy(r -> {
             assertThat(r.status()).isEqualTo("DESTROYED");
             assertThat(r.wrappedDek()).isNull();
             assertThat(r.wrappedHmac()).isNull();
@@ -208,7 +208,7 @@ class TenantRrnKeyTest {
         assertThatThrownBy(() -> reveal(f, "C001", 2L)).isInstanceOf(RrnCrypto.KeyNotConfiguredException.class);
         assertThatThrownBy(() -> f.keys.current("T001")).isInstanceOf(RrnCrypto.KeyNotConfiguredException.class);
         f.migration.migrateAll(); // 파기한 고객사에 새 키를 만들지 않는다
-        assertThat(f.keyStore.findAll("T001")).allSatisfy(r -> assertThat(r.status()).isEqualTo("DESTROYED"));
+        assertThat(f.keyStore.findByTenant("T001")).allSatisfy(r -> assertThat(r.status()).isEqualTo("DESTROYED"));
         // 다른 고객사는 그대로
         assertThat(reveal(f, "C002", 3L)).isEqualTo(R1);
     }

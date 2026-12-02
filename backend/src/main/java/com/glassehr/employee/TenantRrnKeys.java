@@ -57,7 +57,7 @@ public class TenantRrnKeys {
 
     /** 새로 암호화할 때 쓰는 키. 없으면 만든다. 파기된 고객사면 만들지 않고 거부한다. */
     public DataKey current(String tenantId) {
-        List<TenantKeyRepository.Row> all = store.findAll(tenantId);
+        List<TenantKeyRepository.Row> all = store.findByTenant(tenantId);
         Optional<TenantKeyRepository.Row> active = all.stream().filter(r -> ACTIVE.equals(r.status())).findFirst();
         if (active.isPresent()) {
             return unwrap(active.get());
@@ -70,14 +70,14 @@ public class TenantRrnKeys {
             return create(tenantId, next);
         } catch (DuplicateKeyException e) {
             // 동시에 다른 요청이 먼저 만들었다. 그 키를 쓴다.
-            return store.findAll(tenantId).stream().filter(r -> ACTIVE.equals(r.status())).findFirst()
+            return store.findByTenant(tenantId).stream().filter(r -> ACTIVE.equals(r.status())).findFirst()
                     .map(this::unwrap).orElseThrow(() -> e);
         }
     }
 
     /** 지금 쓰는 키 버전. 키가 없으면 빈 값. */
     public Optional<Integer> activeVersion(String tenantId) {
-        return store.findAll(tenantId).stream().filter(r -> ACTIVE.equals(r.status())).findFirst()
+        return store.findByTenant(tenantId).stream().filter(r -> ACTIVE.equals(r.status())).findFirst()
                 .map(TenantKeyRepository.Row::keyVersion);
     }
 
@@ -89,7 +89,7 @@ public class TenantRrnKeys {
     /** 파기 전 모든 키(ACTIVE·RETIRED). 재암호화 중에는 두 버전의 HMAC 으로 중복 검사를 해야 한다. */
     public List<DataKey> readable(String tenantId) {
         List<DataKey> keys = new ArrayList<>();
-        for (TenantKeyRepository.Row r : store.findAll(tenantId)) {
+        for (TenantKeyRepository.Row r : store.findByTenant(tenantId)) {
             if (!DESTROYED.equals(r.status())) {
                 keys.add(unwrap(r));
             }
@@ -113,7 +113,7 @@ public class TenantRrnKeys {
      */
     @Transactional
     public DataKey rotate(String tenantId) {
-        List<TenantKeyRepository.Row> all = store.findAll(tenantId);
+        List<TenantKeyRepository.Row> all = store.findByTenant(tenantId);
         if (all.stream().anyMatch(r -> DESTROYED.equals(r.status()))
                 && all.stream().noneMatch(r -> ACTIVE.equals(r.status()))) {
             throw new RrnCrypto.KeyNotConfiguredException("이 고객사의 주민등록번호 키는 파기되었어요");

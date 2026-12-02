@@ -32,7 +32,7 @@ public class TenantKeyRepository {
     }
 
     /** 그 고객사의 모든 키 버전(파기 포함), 새 버전부터. */
-    public List<Row> findAll(String tenantId) {
+    public List<Row> findByTenant(String tenantId) {
         return jdbc.query("SELECT " + COLS + " FROM tenant_key WHERE tenant_id = ? ORDER BY key_version DESC", MAPPER,
                 tenantId);
     }

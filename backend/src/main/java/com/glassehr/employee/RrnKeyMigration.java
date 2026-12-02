@@ -146,7 +146,7 @@ public class RrnKeyMigration {
         }
         for (String tenantId : store.tenantIds()) {
             try {
-                List<TenantKeyRepository.Row> all = store.findAll(tenantId);
+                List<TenantKeyRepository.Row> all = store.findByTenant(tenantId);
                 if (all.stream().noneMatch(r -> TenantRrnKeys.ACTIVE.equals(r.status()))
                         && all.stream().anyMatch(r -> TenantRrnKeys.DESTROYED.equals(r.status()))) {
                     continue; // 파기한 고객사는 새 키를 만들지 않는다

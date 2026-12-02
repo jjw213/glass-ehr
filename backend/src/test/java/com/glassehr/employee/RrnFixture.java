@@ -140,7 +140,7 @@ final class RrnFixture {
         }
 
         @Override
-        public List<Row> findAll(String tenantId) {
+        public List<Row> findByTenant(String tenantId) {
             return rows.stream().filter(r -> r.tenantId().equals(tenantId))
                     .sorted(Comparator.comparingInt(Row::keyVersion).reversed()).toList();
         }
