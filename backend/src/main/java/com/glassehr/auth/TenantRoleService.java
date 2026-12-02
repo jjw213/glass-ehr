@@ -139,9 +139,10 @@ public class TenantRoleService {
         if (req == null) {
             throw new RoleException(HttpStatus.BAD_REQUEST, "요청 본문이 없어요");
         }
-        RoleView role = find(user, roleCode);
         String name = name(req.roleName());
         lockTenant(user.tenantId());
+        // 잠금을 기다린 요청은 선행 요청이 커밋한 최신 권한을 기준으로 변경 여부를 판단해야 한다.
+        RoleView role = find(user, roleCode);
         checkNameFree(user.tenantId(), name, role.roleCode());
         if (req.permissions() != null) {
             Set<String> perms = permissions(req.permissions());
@@ -219,7 +220,7 @@ public class TenantRoleService {
             Integer others = jdbc.queryForObject("SELECT COUNT(*) FROM app_user_role ur"
                     + " JOIN app_user u ON u.enter_cd = ur.enter_cd AND u.login_id = ur.login_id"
                     + " JOIN enter_company e ON e.enter_cd = ur.enter_cd"
-                    + " WHERE e.tenant_id = ? AND ur.role_code = ? AND u.active_yn = 'Y'"
+                    + " WHERE e.tenant_id = ? AND ur.role_code = ? AND u.active_yn = 'Y' AND e.use_yn = 'Y'"
                     + " AND NOT (ur.enter_cd = ? AND ur.login_id = ?)", Integer.class,
                     user.tenantId(), AuthUser.ROLE_GROUP_ADMIN, user.enterCd(), loginId);
             if (others == null || others == 0) {
