@@ -30,11 +30,12 @@ class TenantSchemaScriptTest {
      * (saas-design.md 2장, #151·#154). legal_scope(#170)는 legal_rate 와 같은 전체 공통 법령 기준.
      * ops_account·ops_audit_log(#176)는 고객사 밖의 운영자(서비스 제공자) 계정과 그 감사 기록이다.
      * tenant_role·tenant_role_permission(#180)은 고객사 단위 역할 정의다.
+     * tenant_key(#179)는 고객사 단위 주민등록번호 키(고객사의 모든 법인이 같은 키를 쓴다).
      */
     static final Set<String> COMMON = Set.of("legal_rate_item", "legal_rate", "legal_scope_item", "legal_scope",
             "app_role", "app_permission",
             "app_role_permission", "spring_session", "spring_session_attributes", "enter_company", "tenant",
-            "tenant_module", "ops_account", "ops_audit_log", "tenant_role", "tenant_role_permission");
+            "tenant_module", "tenant_key", "ops_account", "ops_audit_log", "tenant_role", "tenant_role_permission");
 
     /** 법인별이지만 NULL 허용·FK 없음(없는 법인으로 시도한 로그인 실패도 남긴다, 3.2 ※※·4.4). */
     static final Set<String> NULLABLE_NO_FK = Set.of("login_access_log");

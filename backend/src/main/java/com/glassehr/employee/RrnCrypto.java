@@ -29,6 +29,9 @@ import org.springframework.stereotype.Component;
  *       {@code RRN_CURRENT_KEY_VERSION}(새로 암호화할 때 쓰는 버전), {@code RRN_HMAC_KEY}(base64, 32바이트 이상).
  *       옛 버전 키를 남겨 두면 그 버전으로 암호화된 레코드도 복호화된다(키 교체 대비).</li>
  *   <li>키가 없어도 애플리케이션은 뜬다. 주민등록번호를 저장·조회할 때 {@link KeyNotConfiguredException}.</li>
+ *   <li>#179 봉투 암호화: 위 키는 서버 마스터 키가 되어 고객사별 데이터 키(DEK·HMAC 키)를 감싸는 데 쓴다
+ *       ({@link #wrap}/{@link #unwrap}). 주민등록번호는 고객사 DEK 로 암호화한다({@link #seal}/{@link #open}).
+ *       마스터 키로 직접 암호화한 옛 행(SERVER)은 {@link #decrypt}·{@link #hash(Rrn)}로 계속 읽는다. 관리는 {@link TenantRrnKeys}.</li>
  * </ul>
  */
 @Component
@@ -118,52 +121,76 @@ public class RrnCrypto {
         }
     }
 
-    /** 현재 키 버전으로 암호화한다. */
+    /** 마스터 키 설정이 올바른가. 기동 배치가 키 없이 뜬 서버에서 일하지 않게 할 때 쓴다. */
+    public boolean configured() {
+        return configError == null;
+    }
+
+    /**
+     * 서버 마스터 키(현재 버전)로 직접 암호화한다. #179 이전 방식(emp_rrn.key_scope = SERVER)이며,
+     * 새 저장은 고객사 DEK({@link #seal})를 쓴다. 기존 데이터 이전 테스트에서 옛 행을 만들 때만 쓴다.
+     */
     public Sealed encrypt(Rrn rrn, long empId) {
         requireConfigured();
-        byte[] iv = new byte[IV_BYTES];
-        random.nextBytes(iv);
-        try {
-            Cipher c = Cipher.getInstance(TRANSFORM);
-            c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(encKeys.get(currentVersion), AES),
-                    new GCMParameterSpec(TAG_BITS, iv));
-            c.updateAAD(aad(empId));
-            byte[] ct = c.doFinal(rrn.plain().getBytes(StandardCharsets.US_ASCII));
-            return new Sealed(ByteBuffer.allocate(iv.length + ct.length).put(iv).put(ct).array(), currentVersion);
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("주민등록번호 암호화에 실패했어요", e);
-        }
+        return new Sealed(gcmEncrypt(encKeys.get(currentVersion), aad(empId), rrnBytes(rrn)), currentVersion);
     }
 
-    /** 저장된 키 버전의 키로 복호화한다. 키가 없거나 암호문·emp_id 가 맞지 않으면 예외. */
+    /** SERVER 행: 저장된 마스터 키 버전의 키로 복호화한다. 키가 없거나 암호문·emp_id 가 맞지 않으면 예외. */
     public Rrn decrypt(byte[] sealed, int keyVersion, long empId) {
-        requireConfigured();
-        byte[] key = encKeys.get(keyVersion);
-        if (key == null) {
-            throw new KeyNotConfiguredException("주민등록번호 키 버전 " + keyVersion + "의 키가 설정되지 않았어요");
-        }
-        if (sealed == null || sealed.length <= IV_BYTES) {
-            throw new IllegalStateException("주민등록번호 암호문이 올바르지 않아요");
-        }
-        try {
-            Cipher c = Cipher.getInstance(TRANSFORM);
-            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, AES),
-                    new GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES));
-            c.updateAAD(aad(empId));
-            byte[] pt = c.doFinal(sealed, IV_BYTES, sealed.length - IV_BYTES);
-            return Rrn.parse(new String(pt, StandardCharsets.US_ASCII));
-        } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("주민등록번호 복호화에 실패했어요(키 또는 암호문 불일치)", e);
-        }
+        return Rrn.parse(new String(gcmDecrypt(masterKey(keyVersion), aad(empId), sealed), StandardCharsets.US_ASCII));
     }
 
-    /** 중복 등록 검사용 HMAC-SHA256(32바이트). */
+    /** SERVER 행의 중복 검사용 HMAC-SHA256(32바이트, 서버 공용 HMAC 키). 새 저장은 {@link #hash(byte[], Rrn)}. */
     public byte[] hash(Rrn rrn) {
+        requireConfigured();
+        return hash(hmacKey, rrn);
+    }
+
+    /** 새 데이터 키(DEK·HMAC 키, 32바이트 무작위). */
+    public byte[] newDataKey() {
+        requireConfigured();
+        byte[] key = new byte[KEY_BYTES];
+        random.nextBytes(key);
+        return key;
+    }
+
+    /**
+     * 데이터 키를 현재 마스터 키로 감싼다(봉투 암호화). context 는 AAD 로 들어가 다른 고객사·버전·용도의 행으로 옮긴
+     * 감싼 키는 풀리지 않는다.
+     */
+    public Sealed wrap(byte[] dataKey, String context) {
+        requireConfigured();
+        return new Sealed(gcmEncrypt(encKeys.get(currentVersion), wrapAad(context), dataKey), currentVersion);
+    }
+
+    /** 감싼 데이터 키를 그때 쓴 마스터 키 버전으로 푼다. 마스터 키가 없거나 context 가 다르면 예외. */
+    public byte[] unwrap(byte[] wrapped, int masterVersion, String context) {
+        byte[] key = gcmDecrypt(masterKey(masterVersion), wrapAad(context), wrapped);
+        if (key.length != KEY_BYTES) {
+            throw new IllegalStateException("고객사 주민등록번호 키 길이가 올바르지 않아요");
+        }
+        return key;
+    }
+
+    /** TENANT 행: 고객사 DEK 로 암호화한다. 저장 형식은 SERVER 행과 같다(IV ‖ 암호문 ‖ 태그, AAD = emp_id). */
+    public byte[] seal(byte[] dek, Rrn rrn, long empId) {
+        requireConfigured();
+        return gcmEncrypt(dek, aad(empId), rrnBytes(rrn));
+    }
+
+    /** TENANT 행: 고객사 DEK 로 복호화한다. 다른 고객사 DEK 면 GCM 태그가 맞지 않아 예외. */
+    public Rrn open(byte[] dek, byte[] sealed, long empId) {
+        requireConfigured();
+        return Rrn.parse(new String(gcmDecrypt(dek, aad(empId), sealed), StandardCharsets.US_ASCII));
+    }
+
+    /** 주어진 HMAC 키로 중복 검사용 HMAC-SHA256(32바이트). */
+    public byte[] hash(byte[] key, Rrn rrn) {
         requireConfigured();
         try {
             Mac mac = Mac.getInstance(HMAC);
-            mac.init(new SecretKeySpec(hmacKey, HMAC));
-            return mac.doFinal(rrn.plain().getBytes(StandardCharsets.US_ASCII));
+            mac.init(new SecretKeySpec(key, HMAC));
+            return mac.doFinal(rrnBytes(rrn));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("주민등록번호 해시 계산에 실패했어요", e);
         }
@@ -172,6 +199,51 @@ public class RrnCrypto {
     public int currentKeyVersion() {
         requireConfigured();
         return currentVersion;
+    }
+
+    private byte[] masterKey(int version) {
+        requireConfigured();
+        byte[] key = encKeys.get(version);
+        if (key == null) {
+            throw new KeyNotConfiguredException("주민등록번호 키 버전 " + version + "의 키가 설정되지 않았어요");
+        }
+        return key;
+    }
+
+    private byte[] gcmEncrypt(byte[] key, byte[] aad, byte[] plain) {
+        byte[] iv = new byte[IV_BYTES];
+        random.nextBytes(iv);
+        try {
+            Cipher c = Cipher.getInstance(TRANSFORM);
+            c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, AES), new GCMParameterSpec(TAG_BITS, iv));
+            c.updateAAD(aad);
+            byte[] ct = c.doFinal(plain);
+            return ByteBuffer.allocate(iv.length + ct.length).put(iv).put(ct).array();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("주민등록번호 암호화에 실패했어요", e);
+        }
+    }
+
+    private static byte[] gcmDecrypt(byte[] key, byte[] aad, byte[] sealed) {
+        if (sealed == null || sealed.length <= IV_BYTES) {
+            throw new IllegalStateException("주민등록번호 암호문이 올바르지 않아요");
+        }
+        try {
+            Cipher c = Cipher.getInstance(TRANSFORM);
+            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, AES), new GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES));
+            c.updateAAD(aad);
+            return c.doFinal(sealed, IV_BYTES, sealed.length - IV_BYTES);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("주민등록번호 복호화에 실패했어요(키 또는 암호문 불일치)", e);
+        }
+    }
+
+    private static byte[] rrnBytes(Rrn rrn) {
+        return rrn.plain().getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static byte[] wrapAad(String context) {
+        return ("tenant_key:" + context).getBytes(StandardCharsets.UTF_8);
     }
 
     private static byte[] aad(long empId) {

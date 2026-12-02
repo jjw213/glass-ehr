@@ -34,6 +34,13 @@ public class EmpRrn {
     @Column(name = "key_version", nullable = false)
     private Integer keyVersion;
 
+    /**
+     * 어떤 키로 암호화했는가(#179, V062). SERVER = 서버 마스터 키 직접(옛 방식, key_version = 마스터 키 버전),
+     * TENANT = 고객사 DEK(key_version = tenant_key.key_version).
+     */
+    @Column(name = "key_scope", nullable = false)
+    private String keyScope;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -54,13 +61,24 @@ public class EmpRrn {
         replace(sealed, masked, hash, actorId, now);
     }
 
+    /** sealed 는 고객사 DEK 로 암호화한 값(key_version = 고객사 키 버전). */
     void replace(RrnCrypto.Sealed sealed, String masked, byte[] hash, String actorId, LocalDateTime now) {
-        this.rrnEnc = sealed.cipherText();
-        this.keyVersion = sealed.keyVersion();
+        reseal(sealed, hash);
         this.rrnMasked = masked;
-        this.rrnHash = hash;
         this.updatedBy = actorId;
         this.updatedAt = now;
+    }
+
+    /** 키 교체·기존 데이터 이전: 같은 번호를 고객사 DEK 로 다시 암호화한 값으로 바꾼다. 내용 변경이 아니라 수정자는 그대로 둔다. */
+    void reseal(RrnCrypto.Sealed sealed, byte[] hash) {
+        this.rrnEnc = sealed.cipherText();
+        this.keyVersion = sealed.keyVersion();
+        this.keyScope = TenantRrnKeys.SCOPE_TENANT;
+        this.rrnHash = hash;
+    }
+
+    public String getKeyScope() {
+        return keyScope;
     }
 
     public Long getEmpId() {
@@ -93,6 +111,7 @@ public class EmpRrn {
 
     @Override
     public String toString() {
-        return "EmpRrn[empId=" + empId + ", masked=" + rrnMasked + ", keyVersion=" + keyVersion + "]";
+        return "EmpRrn[empId=" + empId + ", masked=" + rrnMasked + ", keyScope=" + keyScope + ", keyVersion="
+                + keyVersion + "]";
     }
 }

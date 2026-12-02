@@ -243,6 +243,10 @@ class TenantIsolationTest {
                 .isEqualTo("ACTIVE");
         assertThat(jdbc.queryForObject("SELECT enabled FROM tenant_module WHERE tenant_id = ? AND module_id = 'payroll'",
                 String.class, T002)).isEqualTo("Y");
+        // #179: 다른 고객사의 주민등록번호 키 조회·교체도 고객사 세션으로는 401.
+        mvc.perform(get("/api/ops/tenants/" + T002 + "/rrn-key").cookie(s)).andExpect(status().isUnauthorized());
+        mvc.perform(csrf(post("/api/ops/tenants/" + T002 + "/rrn-key/rotate")).cookie(s))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
