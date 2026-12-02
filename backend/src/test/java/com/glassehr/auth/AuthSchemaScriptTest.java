@@ -57,9 +57,10 @@ class AuthSchemaScriptTest {
         assertThat(v033.toUpperCase()).doesNotContain("DELETE ").doesNotContain("TRUNCATE ");
         TestAuthUsers.v011Matrix().forEach((role, ps) -> assertThat(ps.contains(Permission.ENTER_SWITCH))
                 .as(role).isEqualTo(role.equals(AuthUser.ROLE_GROUP_ADMIN)));
-        // V052(#130)가 법인 관리 권한을, V063(#180)이 역할·권한 관리 권한을 더한다. 그룹 관리자 권한은 이 셋뿐이다.
+        // V052(#130)가 법인 관리 권한을, V063(#180)이 역할·권한 관리, V065(#203)가 API 키 관리 권한을 더한다.
         assertThat(TestAuthUsers.v011Matrix().get(AuthUser.ROLE_GROUP_ADMIN))
-                .containsExactlyInAnyOrder(Permission.ENTER_SWITCH, Permission.ENTER_COMPANY_MANAGE, Permission.ROLE_MANAGE);
+                .containsExactlyInAnyOrder(Permission.ENTER_SWITCH, Permission.ENTER_COMPANY_MANAGE, Permission.ROLE_MANAGE,
+                        Permission.API_KEY_MANAGE);
     }
 
     @Test
