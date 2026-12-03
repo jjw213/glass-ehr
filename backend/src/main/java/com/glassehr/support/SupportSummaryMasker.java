@@ -103,13 +103,24 @@ final class SupportSummaryMasker {
             return v.isEmpty() ? v : v.charAt(0) + "***@***";
         }
         if (has(n, ADDRESS)) {
-            String first = v.strip().split("\\s+", 2)[0];
-            return cut(maskIdLike(first)) + " ***";
+            String stripped = v.strip();
+            int separator = firstWhitespace(stripped);
+            // 공백 등으로 광역 주소와 상세 부분을 안전하게 나눌 수 없으면 원문 일부도 기록하지 않는다.
+            return separator < 0 ? "***" : cut(maskIdLike(stripped.substring(0, separator))) + " ***";
         }
         if (has(n, MONEY)) {
             return "***원";
         }
         return cut(maskIdLike(v));
+    }
+
+    private static int firstWhitespace(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isWhitespace(value.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static boolean has(String name, List<String> words) {

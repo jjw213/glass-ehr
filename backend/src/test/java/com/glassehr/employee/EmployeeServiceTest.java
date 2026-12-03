@@ -251,6 +251,15 @@ class EmployeeServiceTest {
     }
 
     @Test
+    void 지원_전환_수정_요약에는_저장되는_모든_기본정보가_포함된다() {
+        long id = service.create("C001", regular(), HR).empId();
+        Map<String, Object> fields = ReflectionTestUtils.invokeMethod(EmployeeService.class, "supportFields", store.get(id));
+
+        assertThat(fields).containsOnlyKeys("이름", "성별", "생년월일", "주소", "경력", "담당업무", "직군", "갱신일",
+                "계약시작일", "계약종료일", "고용형태", "주 소정근로시간(분)", "근무지", "고용 메모", "기타 메모");
+    }
+
+    @Test
     void 소속_직급_직책을_직접_바꾸는_경로가_없다() {
         Set<String> forbidden = Set.of("currentdeptid", "deptid", "jobgradecode", "jobtitlecode", "empno", "hiredate",
                 "sitecode", "retiredate", "recordretentionuntil");

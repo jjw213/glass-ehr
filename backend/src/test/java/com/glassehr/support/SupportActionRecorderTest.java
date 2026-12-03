@@ -165,6 +165,8 @@ class SupportActionRecorderTest {
         assertThat(big.toString()).endsWith(SupportSummaryMasker.OMITTED).doesNotContain("가".repeat(51));
         assertThat(SupportSummaryMasker.mask("기본급", 3_000_000)).isEqualTo("***원");
         assertThat(SupportSummaryMasker.mask("이메일", "abc@example.com")).isEqualTo("a***@***");
+        assertThat(SupportSummaryMasker.mask("주소", "가상시 예시구 샘플로 1")).isEqualTo("가상시 ***");
+        assertThat(SupportSummaryMasker.mask("주소", "가상시예시구샘플로1")).isEqualTo("***");
         assertThat(SupportSummaryMasker.mask("비밀번호", "pw")).isEqualTo(SupportSummaryMasker.CHANGED);
         assertThat(SupportSummaryMasker.mask("비고", "9001011234567")).doesNotContain("9001011234567");
     }

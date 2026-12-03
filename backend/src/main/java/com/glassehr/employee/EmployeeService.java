@@ -141,7 +141,10 @@ public class EmployeeService {
     private static Map<String, Object> supportFields(Employee e) {
         return SupportActionContext.fields("이름", e.getName(), "성별", e.getGender(), "생년월일", e.getBirthDate(),
                 "주소", e.getAddress(), "경력", e.getCareerHistory(), "담당업무", e.getJobDescription(),
-                "고용형태", e.getEmploymentTypeCode(), "근무지", e.getWorkLocationCode());
+                "직군", e.getJobFamilyCode(), "갱신일", e.getRenewalDate(), "계약시작일", e.getContractStartDate(),
+                "계약종료일", e.getContractEndDate(), "고용형태", e.getEmploymentTypeCode(),
+                "주 소정근로시간(분)", e.getWeeklyContractMinutes(), "근무지", e.getWorkLocationCode(),
+                "고용 메모", e.getEmploymentNote(), "기타 메모", e.getOtherNote());
     }
 
     /** 명부 기본정보 수정. 소속·직급·직책·사번·입사일·퇴직 정보는 바꾸지 않는다. */
