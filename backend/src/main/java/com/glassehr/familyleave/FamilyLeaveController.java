@@ -1,6 +1,7 @@
 package com.glassehr.familyleave;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
@@ -76,13 +77,16 @@ public class FamilyLeaveController {
         return service.get(user.enterCd(), reqId);
     }
 
+    // 승인·반려는 지원 전환 중 막는다(#197, docs/support-login-design.md 3.1).
     @RequiresPermission(Permission.EMP_WRITE)
+    @BlockedDuringSupport
     @PostMapping("/api/family-leaves/{reqId}/approve")
     public RequestView approve(@PathVariable long reqId, AuthUser user) {
         return service.approve(user.enterCd(), reqId, user.loginId());
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
+    @BlockedDuringSupport
     @PostMapping("/api/family-leaves/{reqId}/reject")
     public RequestView reject(@PathVariable long reqId, @Valid @RequestBody DecisionRequest req, AuthUser user) {
         return service.reject(user.enterCd(), reqId, req.note(), user.loginId());

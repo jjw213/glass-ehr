@@ -57,10 +57,26 @@ class AuthSchemaScriptTest {
         assertThat(v033.toUpperCase()).doesNotContain("DELETE ").doesNotContain("TRUNCATE ");
         TestAuthUsers.v011Matrix().forEach((role, ps) -> assertThat(ps.contains(Permission.ENTER_SWITCH))
                 .as(role).isEqualTo(role.equals(AuthUser.ROLE_GROUP_ADMIN)));
-        // V052(#130)가 법인 관리 권한을, V063(#180)이 역할·권한 관리, V065(#203)가 API 키 관리 권한을 더한다.
+        // V052(#130)가 법인 관리 권한을, V063(#180)이 역할·권한 관리, V065(#203)가 API 키 관리,
+        // V067(#197)이 사용자 지원 전환 권한을 더한다.
         assertThat(TestAuthUsers.v011Matrix().get(AuthUser.ROLE_GROUP_ADMIN))
                 .containsExactlyInAnyOrder(Permission.ENTER_SWITCH, Permission.ENTER_COMPANY_MANAGE, Permission.ROLE_MANAGE,
-                        Permission.API_KEY_MANAGE);
+                        Permission.API_KEY_MANAGE, Permission.USER_SUPPORT_LOGIN);
+    }
+
+    @Test
+    void V067은_지원_전환_권한을_관리자와_그룹_관리자에게만_주고_전환_세션은_지우지_않는다() throws IOException {
+        String v067 = new ClassPathResource("db/oracle/V067__support_login_session.sql").getContentAsString(StandardCharsets.UTF_8);
+        assertThat(v067).doesNotContain("{").doesNotContain("}");
+        assertThat(v067.toUpperCase()).doesNotContain("DELETE ").doesNotContain("TRUNCATE ");
+        assertThat(all(v067, "INSERT INTO app_role \\(role_code, role_name, sort_order\\) VALUES \\('([A-Z_]+)'")).isEmpty();
+        TestAuthUsers.v011Matrix().forEach((role, ps) -> assertThat(ps.contains(Permission.USER_SUPPORT_LOGIN))
+                .as(role).isEqualTo(role.equals(AuthUser.ROLE_ADMIN) || role.equals(AuthUser.ROLE_GROUP_ADMIN)));
+        // 기존 고객사의 같은 역할에도 준다(V063 규칙), 진행 중 전환은 관리자당 하나, 사유 5자 이상, 종료 방식 목록.
+        assertThat(v067).contains("FROM tenant_role WHERE role_code IN ('ADMIN', 'GROUP_ADMIN')")
+                .contains("CASE WHEN ended_at IS NULL THEN actor_login_id END")
+                .contains("CHECK (LENGTH(TRIM(reason)) >= 5)")
+                .contains("('MANUAL', 'EXPIRED', 'LOGOUT', 'ROLE_CHANGED', 'SESSION_LOST')");
     }
 
     @Test

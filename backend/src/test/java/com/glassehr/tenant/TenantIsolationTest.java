@@ -306,6 +306,15 @@ class TenantIsolationTest {
                 .content("{\"enterCd\":\"" + A + "\"}")).andExpect(status().isNotFound());
         mvc.perform(get("/api/admin/enter-companies").cookie(s2)).andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].enterCd").value(Matchers.not(Matchers.hasItem(A))));
+
+        // 지원 전환(#197): 다른 고객사 사용자로는 시작할 수 없고 없는 사용자와 같은 404, 후보 검색에도 없다.
+        mvc.perform(csrf(post("/api/support-login")).cookie(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"subjectLoginId\":\"" + thirdId + "\",\"reason\":\"고객사 격리 확인\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(body(mvc.perform(get("/api/support-login/candidates").param("q", "예시사원격리").cookie(s))
+                .andExpect(status().isOk()))).doesNotContain(thirdId).doesNotContain("예시사원격리");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM support_login_session WHERE subject_login_id = ?",
+                Integer.class, thirdId)).isZero();
     }
 
     @Test

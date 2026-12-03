@@ -47,10 +47,11 @@ public class AuthController {
      * tenantId = 현재 고객사(#151, docs/saas-design.md 2.3), enterCd = 현재 법인, homeEnterCd = 로그인한 법인
      * (docs/tenant-design.md 4.2). modules = 고객사가 켠 모듈(대메뉴, #154) — 화면이 꺼진 대메뉴를 숨긴다.
      * trialEndsAt = 무료체험(TRIAL) 고객사의 체험 종료 시각(#178, 화면 배너 안내). 체험이 아니면 null.
+     * support = 사용자 지원 전환 중이면 관리자·대상자 이름과 남은 시간(#197). 이때 나머지 값은 대상자 기준. 평소엔 null.
      */
     public record Me(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
             List<String> roles, List<String> permissions, List<Long> managedDeptIds, List<String> modules,
-            LocalDateTime trialEndsAt) {
+            LocalDateTime trialEndsAt, SupportContext.Status support) {
     }
 
     /** 로그인 직후 화면 데이터의 사용자 부분. 인증 API 라 모듈이 없다(ControllerModuleCoverageTest 제외 목록). */
@@ -59,7 +60,8 @@ public class AuthController {
     public Me me(AuthUser user) {
         return new Me(user.tenantId(), user.enterCd(), user.homeEnterCd(), user.loginId(), user.empId(), List.copyOf(user.roles()),
                 user.permissions().stream().map(Enum::name).sorted().toList(), List.copyOf(user.managedDeptIds()),
-                List.copyOf(modules.enabledModules(user.tenantId())), trialEndsAt(user.tenantId()));
+                List.copyOf(modules.enabledModules(user.tenantId())), trialEndsAt(user.tenantId()),
+                user.support() == null ? null : user.support().status(user.loginId(), LocalDateTime.now(SEOUL)));
     }
 
     /** 세션 고객사가 TRIAL 이면 체험 종료 시각. 고객사 저장소가 없는 화면 테스트 슬라이스에서는 null. */

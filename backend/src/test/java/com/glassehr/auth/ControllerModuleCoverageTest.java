@@ -28,7 +28,7 @@ class ControllerModuleCoverageTest {
      * </ul>
      */
     private static final List<String> AUTH_APIS = List.of("AuthController.me", "LoginController.switchEnter",
-            "LoginController.switchTargets");
+            "LoginController.switchTargets", "SupportLoginController.current", "SupportLoginController.end");
 
     private static List<Class<?>> controllers() throws ClassNotFoundException {
         ClassPathScanningCandidateComponentProvider scan = new ClassPathScanningCandidateComponentProvider(false);
@@ -82,6 +82,8 @@ class ControllerModuleCoverageTest {
                 // 로그인 전 회사 코드 입력·확인·지우기(#153) — 공개 API
                 "TenantCodeController.current", "TenantCodeController.enterCode", "TenantCodeController.clear",
                 // 로그인 전 무료체험 신청(#178) — 공개 API, 고객사가 아직 없다
-                "TrialController.apply");
+                "TrialController.apply",
+                // 지원 전환 상태·종료(#197) — 어느 모듈을 구독하든 전환을 끝낼 수 있어야 한다
+                "SupportLoginController.current", "SupportLoginController.end");
     }
 }
