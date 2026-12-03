@@ -31,13 +31,15 @@ public class AuthWebConfig implements WebMvcConfigurer {
     private final TenantModuleResolver modules;
     private final boolean acceptActorHeader;
     private final ObjectProvider<SupportSessionGate> support;
+    private final ObjectProvider<SupportActionSink> actions;
 
     public AuthWebConfig(AuthUserResolver resolver, PrivacyAccessLogger privacyLog, TenantModuleResolver modules,
-            Environment env, ObjectProvider<SupportSessionGate> support) {
+            Environment env, ObjectProvider<SupportSessionGate> support, ObjectProvider<SupportActionSink> actions) {
         this.resolver = resolver;
         this.privacyLog = privacyLog;
         this.modules = modules;
         this.support = support;
+        this.actions = actions;
         this.acceptActorHeader = env.acceptsProfiles(Profiles.of(ACTOR_HEADER_PROFILE));
         if (acceptActorHeader) {
             LOG.warn("test 프로필: X-Actor-Id 헤더로 사용자를 식별합니다. 운영에서 이 프로필을 켜지 마세요");
@@ -49,7 +51,7 @@ public class AuthWebConfig implements WebMvcConfigurer {
         // 운영자 API(/api/ops/**)는 운영자 검사(OpsWebConfig)만 건다(#176). 고객사 세션으로 열리지 않는다.
         // 지원 전환 검사(#197)는 화면 테스트 슬라이스에 없을 수 있다(그때는 전환 세션을 열지 않는다).
         registry.addInterceptor(new AuthInterceptor(resolver, privacyLog, modules, acceptActorHeader,
-                support.getIfAvailable())).addPathPatterns("/api/**")
+                support.getIfAvailable(), actions.getIfAvailable())).addPathPatterns("/api/**")
                 .excludePathPatterns(com.glassehr.ops.OpsWebConfig.OPS_PATH);
     }
 

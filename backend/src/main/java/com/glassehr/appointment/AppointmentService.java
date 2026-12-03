@@ -23,6 +23,7 @@ import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.org.OrgDept;
 import com.glassehr.org.OrgDeptRepository;
+import com.glassehr.support.SupportActionContext;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -219,9 +220,22 @@ public class AppointmentService {
             throw AppointmentException.conflict("취소 발령(" + a.getApptNo() + ")은 고칠 수 없어요. 지우고 다시 등록해 주세요");
         }
         Content c = resolve(e, draftOf(req), apptId);
+        Map<String, Object> before = supportFields(a);
         a.update(c, now());
         appointments.saveAndFlush(a);
+        // 지원 전환 중이면 변경 전후를 작업 기록에 남긴다(#198, 설계 4.2). 평소엔 아무것도 안 한다.
+        SupportActionContext.change("APPOINTMENT", apptId, before, supportFields(a));
         return view(a);
+    }
+
+    /** 지원 전환 작업 기록용 화면 표시명·값. */
+    private static Map<String, Object> supportFields(HrAppointment a) {
+        HrAppointment.Snapshot after = a.after();
+        return SupportActionContext.fields("발령종류", a.getApptTypeCode(), "발령일", a.getEffectiveDate(),
+                "발령 후 부서", after == null ? null : after.deptId(), "발령 후 직급", after == null ? null : after.jobGradeCode(),
+                "발령 후 직책", after == null ? null : after.jobTitleCode(), "발령 후 상태", a.getAfterEmpStatus(),
+                "사유", a.getReason(), "휴직 시작일", a.getLeaveStartDate(), "휴직 종료 예정일", a.getLeaveEndDate(),
+                "퇴직사유 코드", a.getRetireReasonCode());
     }
 
     /**
