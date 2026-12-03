@@ -32,12 +32,13 @@ class TenantSchemaScriptTest {
      * tenant_role·tenant_role_permission(#180)은 고객사 단위 역할 정의다.
      * tenant_key(#179)는 고객사 단위 주민등록번호 키(고객사의 모든 법인이 같은 키를 쓴다).
      * trial_application(#178)은 고객사가 생기기 전의 무료체험 신청서다(공개 신청·운영자 승인 경로만 쓴다).
+     * tenant_export·tenant_destruction_cert(#181)는 해지 고객사 전체의 내보내기 파일과 파기 확인서다(고객사 단위).
      */
     static final Set<String> COMMON = Set.of("legal_rate_item", "legal_rate", "legal_scope_item", "legal_scope",
             "app_role", "app_permission",
             "app_role_permission", "spring_session", "spring_session_attributes", "enter_company", "tenant",
             "tenant_module", "tenant_key", "ops_account", "ops_audit_log", "tenant_role", "tenant_role_permission",
-            "trial_application");
+            "trial_application", "tenant_export", "tenant_destruction_cert");
 
     /** 법인별이지만 NULL 허용·FK 없음(없는 법인으로 시도한 로그인 실패도 남긴다, 3.2 ※※·4.4). */
     static final Set<String> NULLABLE_NO_FK = Set.of("login_access_log");

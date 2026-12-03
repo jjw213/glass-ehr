@@ -256,6 +256,18 @@ class TenantIsolationTest {
         mvc.perform(csrf(post("/api/ops/trial-applications/1/approve")).cookie(s)).andExpect(status().isUnauthorized());
         mvc.perform(csrf(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete(
                 "/api/ops/tenants/" + T002 + "/demo-data")).cookie(s)).andExpect(status().isUnauthorized());
+        // #181: 다른 고객사의 해지·내보내기·해지 정보도 고객사 세션으로는 401, 상태는 그대로.
+        mvc.perform(get("/api/ops/tenants/" + T002 + "/termination").cookie(s)).andExpect(status().isUnauthorized());
+        mvc.perform(csrf(post("/api/ops/tenants/" + T002 + "/terminate")).cookie(s)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"x\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(csrf(post("/api/ops/tenants/" + T002 + "/exports")).cookie(s)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"includeRrn\":true}"))
+                .andExpect(status().isUnauthorized());
+        assertThat(jdbc.queryForObject("SELECT status FROM tenant WHERE tenant_id = ?", String.class, T002))
+                .isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_export WHERE tenant_id = ?", Integer.class, T002))
+                .isZero();
     }
 
     @Test
