@@ -99,6 +99,27 @@ public class SupportLoginSessionRepository {
                 supportId) == 1;
     }
 
+    /** 대상자 본인의 전환 기록(최근 순, 최대 limit 개, #199 내 계정 접속 기록). */
+    public List<Row> listBySubject(String enterCd, String subjectLoginId, int limit) {
+        return jdbc.query("SELECT " + COLS + " FROM support_login_session WHERE enter_cd = ? AND subject_login_id = ?"
+                + " ORDER BY started_at DESC, support_id DESC FETCH FIRST " + limit + " ROWS ONLY", MAPPER, enterCd,
+                subjectLoginId);
+    }
+
+    /**
+     * 법인의 전환 기록 중 시작 시각이 [from, to) 이고 조건(null 이면 조건 없음)에 맞는 것, 최근 순(최대 limit 개).
+     * 관리자 전체 조회(#199).
+     */
+    public List<Row> search(String enterCd, LocalDateTime from, LocalDateTime to, String actorLoginId,
+            String subjectLoginId, int limit) {
+        return jdbc.query("SELECT " + COLS + " FROM support_login_session WHERE enter_cd = ?"
+                + " AND started_at >= ? AND started_at < ?"
+                + " AND (? IS NULL OR actor_login_id = ?) AND (? IS NULL OR subject_login_id = ?)"
+                + " ORDER BY started_at DESC, support_id DESC FETCH FIRST " + limit + " ROWS ONLY", MAPPER, enterCd,
+                Timestamp.valueOf(from), Timestamp.valueOf(to), actorLoginId, actorLoginId, subjectLoginId,
+                subjectLoginId);
+    }
+
     /**
      * 법인의 사용 중·재직 사원 연결 계정 중 이름·사번에 검색어가 들어간 것(최대 limit 개, 이름 순).
      * 권한 조건은 서비스가 거른다.
