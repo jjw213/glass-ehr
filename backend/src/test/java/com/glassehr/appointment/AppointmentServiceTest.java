@@ -301,6 +301,25 @@ class AppointmentServiceTest {
     }
 
     @Test
+    void 지원_작업_요약은_휴직_기간과_퇴직사유를_포함한다() {
+        AppointmentView leave = service.create("C001", 1, leave(D, D, D.plusMonths(6)));
+        HrAppointment leaveEntity = store.get(leave.apptId());
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> leaveFields = ReflectionTestUtils.invokeMethod(AppointmentService.class,
+                "supportFields", leaveEntity);
+        assertThat(leaveFields).containsEntry("휴직 시작일", D)
+                .containsEntry("휴직 종료 예정일", D.plusMonths(6));
+
+        fake.retireReason("VOLUNTARY", "VOLUNTARY");
+        AppointmentView retirement = service.create("C001", 1, retire("VOLUNTARY", null));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> retirementFields = ReflectionTestUtils.invokeMethod(AppointmentService.class,
+                "supportFields", store.get(retirement.apptId()));
+        assertThat(retirementFields).containsEntry("퇴직사유 코드", "VOLUNTARY");
+    }
+
+    @Test
     void 휴직이_아닌_발령에_휴직일을_넣으면_거부한다() {
         AppointmentRequest r = new AppointmentRequest("TRANSFER", D, DEPT_B, null, null, "사유", D, D.plusDays(1));
         assertStatus(() -> service.create("C001", 1, r), HttpStatus.BAD_REQUEST, "휴직 발령에만");

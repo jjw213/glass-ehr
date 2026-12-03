@@ -39,8 +39,7 @@ public class PrivacyAccessLogger {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void log(AuthUser user, Long targetEmpId, PrivacyAccessLog.Item item, PrivacyAccessLog.Action action,
             PrivacyAccessLog.Result result, String requestPath) {
-        logs.save(new PrivacyAccessLog(user.enterCd(), user.homeEnterCd(), user.loginId(), user.rolesText(),
-                targetEmpId, item, action, result, user.clientIp(), requestPath, LocalDateTime.now(clock)));
+        logs.save(row(user, targetEmpId, item, action, result, requestPath, LocalDateTime.now(clock)));
     }
 
     /** 다운로드처럼 대상이 여럿이면 대상마다 한 행(같은 시각). */
@@ -49,9 +48,20 @@ public class PrivacyAccessLogger {
             PrivacyAccessLog.Action action, String requestPath) {
         LocalDateTime now = LocalDateTime.now(clock);
         for (Long id : targetEmpIds) {
-            logs.save(new PrivacyAccessLog(user.enterCd(), user.homeEnterCd(), user.loginId(), user.rolesText(), id,
-                    item, action, PrivacyAccessLog.Result.SUCCESS, user.clientIp(), requestPath, now));
+            logs.save(row(user, id, item, action, PrivacyAccessLog.Result.SUCCESS, requestPath, now));
         }
+    }
+
+    /**
+     * 사용자 지원 전환 중이면(#198, docs/support-login-design.md 4.3) accessor = 실제로 본 관리자, subject_login_id = 화면에
+     * 보인 대상자, support_id 를 채운다. 역할은 실제 적용된 대상자 역할이다. 호출처는 바꾸지 않는다.
+     */
+    private static PrivacyAccessLog row(AuthUser user, Long targetEmpId, PrivacyAccessLog.Item item,
+            PrivacyAccessLog.Action action, PrivacyAccessLog.Result result, String requestPath, LocalDateTime at) {
+        SupportContext s = user.support();
+        return new PrivacyAccessLog(user.enterCd(), user.homeEnterCd(), s == null ? user.loginId() : s.actorLoginId(),
+                user.rolesText(), targetEmpId, item, action, result, user.clientIp(), requestPath, at,
+                s == null ? null : s.supportId(), s == null ? null : user.loginId());
     }
 
     /**

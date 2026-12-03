@@ -32,10 +32,18 @@ public class PrivacyLogService {
         this.rrnLogs = rrnLogs;
     }
 
-    /** 로그 한 줄. source = PRIVACY(privacy_access_log) 또는 RRN(rrn_access_log). purpose 는 RRN 로그에만 있다. */
+    /**
+     * 로그 한 줄. source = PRIVACY(privacy_access_log) 또는 RRN(rrn_access_log). purpose 는 RRN 로그에만 있다.
+     * supportId 가 있으면 지원 전환 중 열람(#198): accessorId = 관리자, subjectLoginId = 대상자, note = "지원 전환 중(대상자 ○○)".
+     */
     public record LogRow(String source, LocalDateTime accessedAt, String accessorId, String accessorRoles,
             Long targetEmpId, String item, String action, String purpose, String result, String clientIp,
-            String requestPath) {
+            String requestPath, Long supportId, String subjectLoginId, String note) {
+    }
+
+    /** 지원 전환 중 열람 표시(docs/support-login-design.md 4.3). 평소엔 null. */
+    static String supportNote(Long supportId, String subjectLoginId) {
+        return supportId == null ? null : "지원 전환 중(대상자 " + subjectLoginId + ")";
     }
 
     public record LogPage(LocalDate from, LocalDate to, List<LogRow> rows, boolean truncated) {
@@ -59,12 +67,14 @@ public class PrivacyLogService {
         for (PrivacyAccessLog l : privacyLogs.search(enterCd, start, end, who, targetEmpId, page)) {
             rows.add(new LogRow("PRIVACY", l.getAccessedAt(), l.getAccessorId(), l.getAccessorRoles(),
                     l.getTargetEmpId(), l.getItem().name(), l.getAction().name(), null, l.getResult().name(),
-                    l.getClientIp(), l.getRequestPath()));
+                    l.getClientIp(), l.getRequestPath(), l.getSupportId(), l.getSubjectLoginId(),
+                    supportNote(l.getSupportId(), l.getSubjectLoginId())));
         }
         for (RrnAccessLog l : rrnLogs.search(enterCd, start, end, who, targetEmpId, page)) {
             rows.add(new LogRow("RRN", l.getAccessedAt(), l.getAccessorId(), l.getAccessorRole(), l.getEmpId(),
                     PrivacyAccessLog.Item.RRN.name(), PrivacyAccessLog.Action.VIEW.name(), l.getPurpose().name(),
-                    l.getResult().name(), l.getClientIp(), null));
+                    l.getResult().name(), l.getClientIp(), null, l.getSupportId(), l.getSubjectLoginId(),
+                    supportNote(l.getSupportId(), l.getSubjectLoginId())));
         }
         rows.sort(Comparator.comparing(LogRow::accessedAt).reversed());
         boolean truncated = rows.size() > MAX_ROWS;

@@ -15,6 +15,7 @@ import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.org.OrgDept;
 import com.glassehr.org.OrgDeptRepository;
 import com.glassehr.org.OrgWriteLock;
+import com.glassehr.support.SupportActionContext;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -22,6 +23,7 @@ import java.time.ZoneId;
 import com.glassehr.webhook.WebhookEvent;
 import com.glassehr.webhook.WebhookEventType;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -146,6 +148,16 @@ public class EmployeeService {
 
     // ---------------------------------------------------------------- 수정
 
+    /** 지원 전환 작업 기록용 화면 표시명·값(인적사항 수정이 바꾸는 항목). */
+    private static Map<String, Object> supportFields(Employee e) {
+        return SupportActionContext.fields("이름", e.getName(), "성별", e.getGender(), "생년월일", e.getBirthDate(),
+                "주소", e.getAddress(), "경력", e.getCareerHistory(), "담당업무", e.getJobDescription(),
+                "직군", e.getJobFamilyCode(), "갱신일", e.getRenewalDate(), "계약시작일", e.getContractStartDate(),
+                "계약종료일", e.getContractEndDate(), "고용형태", e.getEmploymentTypeCode(),
+                "주 소정근로시간(분)", e.getWeeklyContractMinutes(), "근무지", e.getWorkLocationCode(),
+                "고용 메모", e.getEmploymentNote(), "기타 메모", e.getOtherNote());
+    }
+
     /** 명부 기본정보 수정. 소속·직급·직책·사번·입사일·퇴직 정보는 바꾸지 않는다. */
     @Transactional
     public EmployeeView update(String enterCd, long empId, EmployeeUpdateRequest req) {
@@ -156,12 +168,15 @@ public class EmployeeService {
                 req.employmentNote(), req.otherNote());
         validate(e.getEnterCd(), info, e.getHireDate());
         List<String> changed = WebhookEvent.changedComponents(e.basicInfo(), info);
+        Map<String, Object> before = supportFields(e);
         e.updateBasicInfo(info, now());
         employees.saveAndFlush(e);
         if (!changed.isEmpty()) {
             // 웹훅 본문에는 바뀐 항목 이름만 넣는다(값은 Open API 로 조회, #204).
             events.publishEvent(new WebhookEvent(e.getEnterCd(), WebhookEventType.EMPLOYEE_UPDATED, empId, empId, changed));
         }
+        // 지원 전환 중이면 변경 전후를 작업 기록에 남긴다(#198, 설계 4.2 — 값은 기록할 때 마스킹). 평소엔 아무것도 안 한다.
+        SupportActionContext.change("EMPLOYEE", empId, before, supportFields(e));
         return EmployeeView.of(e, rrns.masked(enterCd, empId).orElse(null));
     }
 

@@ -80,10 +80,16 @@ public class AuthInterceptor implements HandlerInterceptor {
     private final TenantModuleResolver modules;
     private final boolean acceptActorHeader;
     private final SupportSessionGate support;
+    private final SupportActionSink actions;
 
     public AuthInterceptor(AuthUserResolver resolver, PrivacyAccessLogger privacyLog, TenantModuleResolver modules,
             boolean acceptActorHeader) {
-        this(resolver, privacyLog, modules, acceptActorHeader, null);
+        this(resolver, privacyLog, modules, acceptActorHeader, null, null);
+    }
+
+    public AuthInterceptor(AuthUserResolver resolver, PrivacyAccessLogger privacyLog, TenantModuleResolver modules,
+            boolean acceptActorHeader, SupportSessionGate support) {
+        this(resolver, privacyLog, modules, acceptActorHeader, support, null);
     }
 
     /**
@@ -91,14 +97,16 @@ public class AuthInterceptor implements HandlerInterceptor {
      * @param acceptActorHeader {@code X-Actor-Id} 헤더로 사용자를 믿을지. {@code test} 프로필에서만 true(AuthWebConfig).
      * @param support           지원 전환 세션 검사(#197). 없는 화면 테스트 슬라이스에서는 null — 그때 전환 표시가 있는
      *                          세션은 401 로 끊는다(전환을 확인할 수 없으면 관리자 권한으로 열지 않는다)
+     * @param actions           지원 전환 중 변경 요청 기록(#198). support 가 있으면 함께 있어야 한다
      */
     public AuthInterceptor(AuthUserResolver resolver, PrivacyAccessLogger privacyLog, TenantModuleResolver modules,
-            boolean acceptActorHeader, SupportSessionGate support) {
+            boolean acceptActorHeader, SupportSessionGate support, SupportActionSink actions) {
         this.resolver = resolver;
         this.privacyLog = privacyLog;
         this.modules = modules;
         this.acceptActorHeader = acceptActorHeader;
         this.support = support;
+        this.actions = actions;
     }
 
     /** 메서드나 컨트롤러 클래스에 {@link BlockedDuringSupport}가 있나. */
@@ -244,6 +252,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
         String expectedEnter = req.getHeader(EXPECTED_ENTER_HEADER);
         if (changesState(req) && expectedEnter != null && !expectedEnter.equals(user.enterCd())) {
+            recordRejected(user, req, HttpStatus.CONFLICT, false);
             return reject(res, HttpStatus.CONFLICT, STALE_ENTER_REJECT);
         }
         // 고객사가 구독하지 않은 모듈의 API 는 서버에서 막는다(#154, docs/saas-design.md 2.4 — 메뉴만 숨기지 않는다).
@@ -253,10 +262,12 @@ public class AuthInterceptor implements HandlerInterceptor {
                 privacyLog.log(user, targetEmpId(req), audit.item(), audit.action(), PrivacyAccessLog.Result.DENIED,
                         req.getRequestURI());
             }
+            recordRejected(user, req, HttpStatus.FORBIDDEN, false);
             return reject(res, HttpStatus.FORBIDDEN, MODULE_REJECT);
         }
         // 전환 중 막는 동작은 권한 검사 바로 앞 이 한 곳에서 막는다(설계 3.2). 화면 버튼 비활성화는 보조다.
         if (user.support() != null && blockedDuringSupport(hm)) {
+            recordRejected(user, req, HttpStatus.FORBIDDEN, true);
             return reject(res, HttpStatus.FORBIDDEN, SUPPORT_BLOCKED, SUPPORT_BLOCKED_MESSAGE);
         }
         RequiresPermission rp = hm.getMethodAnnotation(RequiresPermission.class);
@@ -266,10 +277,39 @@ public class AuthInterceptor implements HandlerInterceptor {
                 privacyLog.log(user, targetEmpId(req), audit.item(), audit.action(), PrivacyAccessLog.Result.DENIED,
                         req.getRequestURI());
             }
+            recordRejected(user, req, HttpStatus.FORBIDDEN, false);
             return reject(res, HttpStatus.FORBIDDEN, "이 기능을 쓸 권한이 없어요");
         }
         req.setAttribute(ATTR, user);
         return true;
+    }
+
+    /**
+     * 지원 전환 중 preHandle 에서 거부한 변경 요청을 거부 직전에 남긴다(#198, 설계 4.1). afterCompletion 은 preHandle 이
+     * true 를 돌려준 요청에만 불리므로 여기서 따로 남긴다. 전환이 아니거나 조회 요청이면 아무것도 안 한다.
+     */
+    private void recordRejected(AuthUser user, HttpServletRequest req, HttpStatus status, boolean blocked) {
+        if (user.support() != null && changesState(req) && actions != null) {
+            actions.record(user, req, status.value(), blocked);
+        }
+    }
+
+    /**
+     * 지원 전환 중 GET·HEAD·OPTIONS 를 뺀 요청은 끝난 뒤 결과와 함께 남긴다(#198, 설계 4.1). 서비스가 빠뜨릴 수 없게
+     * 이 한 곳에서 남긴다. 처리되지 않은 예외로 끝났는데 상태가 아직 성공이면 500 으로 본다.
+     * 기록 자체가 실패하면 Spring 이 예외를 로그로 남긴다(응답은 이미 나갔다).
+     */
+    @Override
+    public void afterCompletion(HttpServletRequest req, HttpServletResponse res, Object handler, Exception ex) {
+        if (actions == null || !changesState(req) || !(req.getAttribute(ATTR) instanceof AuthUser user)
+                || user.support() == null) {
+            return;
+        }
+        int status = res.getStatus();
+        if (ex != null && status < 400) {
+            status = HttpStatus.INTERNAL_SERVER_ERROR.value();
+        }
+        actions.record(user, req, status, false);
     }
 
     /** 경로 변수 empId(숫자일 때만). */
