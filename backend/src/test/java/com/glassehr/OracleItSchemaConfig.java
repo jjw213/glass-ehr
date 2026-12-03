@@ -432,6 +432,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V067__support_login_session.sql"))
                     .execute(dataSource);
         }
+        Integer webhook = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_WEBHOOK'", Integer.class);
+        if (webhook == null || webhook == 0) {
+            // #204: 고객사 웹훅과 전송 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V069__tenant_webhook.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
