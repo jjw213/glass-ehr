@@ -15,12 +15,13 @@ import org.springframework.stereotype.Service;
 @Service
 public class OpsAudit {
 
-    /** 감사 기록 작업 종류. V064 ck_ops_audit_action 과 같은 값(V062 + 무료체험 작업 #178). */
+    /** 감사 기록 작업 종류. V066 ck_ops_audit_action 과 같은 값(V064 + 해지·내보내기·파기 #181). */
     public enum Action {
         ACCOUNT_CREATE, LOGIN_SUCCESS, LOGIN_FAIL, LOGOUT, TENANT_LIST_VIEW, AUDIT_LOG_VIEW,
         TENANT_DETAIL_VIEW, TENANT_STATUS_CHANGE, TENANT_MODULE_CHANGE,
         RRN_KEY_VIEW, RRN_KEY_ROTATE, RRN_REENCRYPT, RRN_KEY_DESTROY,
-        TRIAL_LIST_VIEW, TRIAL_APPROVE, TRIAL_REJECT, TRIAL_EXPIRE, TRIAL_DEMO_CLEAR
+        TRIAL_LIST_VIEW, TRIAL_APPROVE, TRIAL_REJECT, TRIAL_EXPIRE, TRIAL_DEMO_CLEAR,
+        TENANT_TERMINATE, TENANT_TERMINATION_VIEW, TENANT_EXPORT_CREATE, TENANT_EXPORT_DOWNLOAD, TENANT_DESTROY
     }
 
     /** 사람이 아닌 서버 작업(체험 만료 등)의 감사 기록 주체. */
