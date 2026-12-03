@@ -234,7 +234,8 @@ public class AppointmentService {
         return SupportActionContext.fields("발령종류", a.getApptTypeCode(), "발령일", a.getEffectiveDate(),
                 "발령 후 부서", after == null ? null : after.deptId(), "발령 후 직급", after == null ? null : after.jobGradeCode(),
                 "발령 후 직책", after == null ? null : after.jobTitleCode(), "발령 후 상태", a.getAfterEmpStatus(),
-                "사유", a.getReason());
+                "사유", a.getReason(), "휴직 시작일", a.getLeaveStartDate(), "휴직 종료 예정일", a.getLeaveEndDate(),
+                "퇴직사유 코드", a.getRetireReasonCode());
     }
 
     /**

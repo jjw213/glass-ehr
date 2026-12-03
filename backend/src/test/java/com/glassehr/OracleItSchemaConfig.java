@@ -432,6 +432,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V067__support_login_session.sql"))
                     .execute(dataSource);
         }
+        Integer supportAction = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SUPPORT_LOGIN_ACTION'", Integer.class);
+        if (supportAction == null || supportAction == 0) {
+            // #198: 지원 전환 중 작업 기록과 개인정보 열람 관리자·대상자 정보
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V068__support_login_action.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
