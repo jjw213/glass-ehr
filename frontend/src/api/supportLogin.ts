@@ -74,8 +74,3 @@ export function formatRemaining(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
-
-/** 전환을 시작·종료한 뒤 화면 전체를 새로 불러온다(세션 사용자가 바뀌므로). 주소의 화면(#해시)은 홈으로. */
-export function reloadApp() {
-  window.location.assign(window.location.pathname);
-}

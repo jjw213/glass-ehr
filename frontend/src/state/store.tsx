@@ -16,6 +16,8 @@ interface Store {
   login: (enterCd: string, loginId: string, password: string) => Promise<void>;
   /** 그룹 관리자 법인 전환(#120). 바꾸면 화면 데이터를 모두 다시 받는다. 실패하면 false(오류는 토스트). */
   switchEnter: (enterCd: string) => Promise<boolean>;
+  /** 지원 전환 시작·종료 후 현재 세션의 사용자로 화면 데이터를 다시 받는다. */
+  refreshSession: () => Promise<boolean>;
   /** 법인 전환 중에는 기존 법인의 업무 화면을 숨긴다. */
   enterSwitching: boolean;
   signOut: () => Promise<void>;
@@ -174,6 +176,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, [sessionLost, toast]);
 
+  const refreshSession = useCallback(async () => {
+    setEnterSwitching(true);
+    setData(null);
+    try {
+      const boot = await api.bootstrap();
+      signedInRef.current = true;
+      setExpectedEnter(boot.me.enterCd);
+      setData(boot);
+      return true;
+    } catch {
+      signedInRef.current = false;
+      setExpectedEnter(null);
+      try { await api.logout(); } catch { /* 바뀐 세션을 폐기하는 최선의 시도 */ }
+      lostRef.current();
+      toast('지원 전환 화면을 불러오지 못해 로그아웃했어요. 다시 로그인해 주세요');
+      return false;
+    } finally {
+      setEnterSwitching(false);
+    }
+  }, [toast]);
+
   const signOut = useCallback(async () => {
     signedInRef.current = false;
     setExpectedEnter(null);
@@ -221,12 +244,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const dept = useCallback((id: string) => deptMap.get(id), [deptMap]);
 
   const value = useMemo<Store>(() => ({
-    data, login, switchEnter, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
+    data, login, switchEnter, refreshSession, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
     page, go, night, setNight, scene, setScene, toasts, toast,
     decide, addLeave, send, loadMessages, markRead, refreshThreads,
     pendingCount: data?.approvals.filter((a) => a.canDecide).length ?? 0,
     unreadCount: data?.threads.reduce((s, t) => s + t.unread, 0) ?? 0,
-  }), [data, login, switchEnter, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, decide, addLeave, send, loadMessages, markRead, refreshThreads]);
+  }), [data, login, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, decide, addLeave, send, loadMessages, markRead, refreshThreads]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

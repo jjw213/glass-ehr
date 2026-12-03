@@ -25,13 +25,15 @@ describe('StoreProvider 법인 전환', () => {
   });
 
   function Probe({ onLost }: { onLost: () => void }) {
-    const { data, enterSwitching, login, switchEnter, onSessionLost } = useStore();
+    const { data, enterSwitching, login, switchEnter, refreshSession, onSessionLost } = useStore();
     useEffect(() => onSessionLost(onLost), [onLost, onSessionLost]);
     return (
       <>
         <p>{data?.me.enterCd ?? 'blocked'}|{enterSwitching ? 'switching' : 'idle'}</p>
+        <output>{data?.me.loginId ?? 'none'}</output>
         <button onClick={() => void login('C001', 'hr', '1234')}>login</button>
         <button onClick={() => void switchEnter('C002')}>switch</button>
+        <button onClick={() => void refreshSession()}>refresh session</button>
       </>
     );
   }
@@ -94,5 +96,37 @@ describe('StoreProvider 법인 전환', () => {
     expect(host.querySelector('p')?.textContent).toBe('blocked|switching');
     await act(async () => { resolveBootstrap(switched); });
     expect(host.querySelector('p')?.textContent).toBe('C002|idle');
+  });
+
+  it('지원 전환 후 페이지를 이동하지 않고 바뀐 세션의 데이터를 다시 받는다', async () => {
+    await mockApi.enterTenantCode(DEMO_TENANT_CODE);
+    await mockApi.login('C001', 'hr', '1234');
+    const initial = await mockApi.bootstrap();
+    const switched = {
+      ...initial,
+      me: {
+        ...initial.me,
+        loginId: 'support-subject',
+        support: {
+          actorLoginId: 'hr', actorName: '가짜관리자', subjectLoginId: 'support-subject', subjectName: '가짜대상자',
+          expiresAt: '2099-03-02T10:00:00+09:00', remainingSeconds: 600,
+        },
+      },
+    };
+    let resolveBootstrap: (boot: typeof switched) => void = () => {};
+    vi.spyOn(api, 'login').mockResolvedValue();
+    vi.spyOn(api, 'bootstrap')
+      .mockResolvedValueOnce(initial)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveBootstrap = resolve; }));
+
+    await act(async () => { root.render(<StoreProvider><Probe onLost={vi.fn()} /></StoreProvider>); });
+    await act(async () => { host.querySelectorAll('button')[0].click(); });
+    await act(async () => { host.querySelectorAll('button')[2].click(); });
+    expect(host.querySelector('p')?.textContent).toBe('blocked|switching');
+
+    await act(async () => { resolveBootstrap(switched); });
+    expect(host.querySelector('p')?.textContent).toBe('C001|idle');
+    expect(host.querySelector('output')?.textContent).toBe('support-subject');
+    expect(api.bootstrap).toHaveBeenCalledTimes(2);
   });
 });

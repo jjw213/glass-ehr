@@ -14,7 +14,7 @@ const SCENES: { id: SceneId; name: string }[] = [
 ];
 
 export function SettingsPage() {
-  const { night, setNight, scene, setScene, toast, dept } = useStore();
+  const { night, setNight, scene, setScene, toast, dept, refreshSession } = useStore();
   const { me: ME } = useData();
   const { logout } = useSession();
   const [notiApproval, setNotiApproval] = useState(true);
@@ -56,7 +56,7 @@ export function SettingsPage() {
         </Card>
 
         <MyAccountAccess />
-        {canSupportLogin && <SupportLoginStart />}
+        {canSupportLogin && <SupportLoginStart onStarted={() => void refreshSession()} />}
 
         <Card i={3} className="span-3">
           <CardHead title="환경" />

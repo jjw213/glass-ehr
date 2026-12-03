@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { LuEye, LuLogOut } from 'react-icons/lu';
-import { formatRemaining, reloadApp, supportLoginApi, type SupportLoginApi, type SupportStatus } from '../api/supportLogin';
+import { formatRemaining, supportLoginApi, type SupportLoginApi, type SupportStatus } from '../api/supportLogin';
 
 /**
  * 지원 전환 중 화면 맨 위 띠(#199, docs/support-login-design.md 2.4). PC·모바일 모두 AppShell 이 그린다.
  * "○○님으로 보는 중", 남은 시간, 전환 종료 버튼. 남은 시간이 0이 되면 종료를 요청하고 관리자 화면으로 돌아간다
  * (서버도 만료를 직접 검사해 요청을 실행하지 않는다).
  */
-export function SupportBanner({ status, api = supportLoginApi, onEnded = reloadApp }: {
-  status: SupportStatus | null; api?: Pick<SupportLoginApi, 'end'>; onEnded?: () => void;
+export function SupportBanner({ status, api = supportLoginApi, onEnded }: {
+  status: SupportStatus | null; api?: Pick<SupportLoginApi, 'end'>; onEnded: () => void;
 }) {
   const [left, setLeft] = useState(status?.remainingSeconds ?? 0);
   const [busy, setBusy] = useState(false);

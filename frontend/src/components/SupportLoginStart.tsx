@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { LuSearch, LuUserCheck } from 'react-icons/lu';
 import {
-  MIN_REASON_LENGTH, reloadApp, supportLoginApi, type SupportCandidate, type SupportLoginApi,
+  MIN_REASON_LENGTH, supportLoginApi, type SupportCandidate, type SupportLoginApi,
 } from '../api/supportLogin';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 import { Card, CardHead } from './ui';
@@ -10,8 +10,8 @@ import { Card, CardHead } from './ui';
  * 사용자 지원 전환 시작(#199, 관리자 USER_SUPPORT_LOGIN). 사용자 검색 → 사유 입력 → 전환.
  * 후보는 서버가 권한이 관리자보다 좁은 같은 법인 사용자만 준다. 다른 고객사 사용자는 서버가 404로 막는다.
  */
-export function SupportLoginStart({ api = supportLoginApi, onStarted = reloadApp }: {
-  api?: Pick<SupportLoginApi, 'candidates' | 'start'>; onStarted?: () => void;
+export function SupportLoginStart({ api = supportLoginApi, onStarted }: {
+  api?: Pick<SupportLoginApi, 'candidates' | 'start'>; onStarted: () => void;
 }) {
   const blocked = useSupportBlocked();
   const [q, setQ] = useState('');
