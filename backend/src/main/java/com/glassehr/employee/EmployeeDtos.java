@@ -166,6 +166,20 @@ public final class EmployeeDtos {
             LocalDate retireDate, String retireReasonCode, String retireReasonDetail, LocalDate recordRetentionUntil,
             String otherNote, String rrnMasked, String workEmail) {
 
+        /** 회사 이메일 없이(#205 전 형식, 테스트). */
+        public EmployeeView(long empId, String empNo, String siteCode, String name, String gender,
+                LocalDate birthDate, String address, String careerHistory, String jobDescription, String jobFamilyCode,
+                LocalDate hireDate, LocalDate renewalDate, LocalDate contractStartDate, LocalDate contractEndDate,
+                String employmentTypeCode, Integer weeklyContractMinutes, String workLocationCode,
+                String employmentNote, Long currentDeptId, String jobGradeCode, String jobTitleCode,
+                LocalDate retireDate, String retireReasonCode, String retireReasonDetail,
+                LocalDate recordRetentionUntil, String otherNote, String rrnMasked) {
+            this(empId, empNo, siteCode, name, gender, birthDate, address, careerHistory, jobDescription,
+                    jobFamilyCode, hireDate, renewalDate, contractStartDate, contractEndDate, employmentTypeCode,
+                    weeklyContractMinutes, workLocationCode, employmentNote, currentDeptId, jobGradeCode, jobTitleCode,
+                    retireDate, retireReasonCode, retireReasonDetail, recordRetentionUntil, otherNote, rrnMasked, null);
+        }
+
         static EmployeeView of(Employee e, String rrnMasked) {
             return new EmployeeView(e.getEmpId(), e.getEmpNo(), e.getSiteCode(), e.getName(), e.getGender(),
                     e.getBirthDate(), e.getAddress(), e.getCareerHistory(), e.getJobDescription(), e.getJobFamilyCode(),
