@@ -18,6 +18,21 @@ interface Props {
   onLogin: () => void;
 }
 
+/** 서버 SSO 콜백이 돌려준 실패 코드(SsoController)를 안내 문장으로. 없으면 빈 문자열. */
+export function ssoErrorMessage(code: string | null): string {
+  switch (code) {
+    case null: case '': return '';
+    case 'SSO_NO_MATCH': return '회사 계정에 연결된 사원이 없어요. 인사 담당자에게 회사 이메일·사번 등록을 요청해 주세요.';
+    case 'SSO_STATE': return '로그인 요청이 만료됐어요. 다시 시도해 주세요.';
+    case 'SSO_DENIED': return '회사 계정 로그인을 취소했어요.';
+    case 'SSO_NOT_ENABLED': return '이 회사는 회사 계정 로그인을 쓰지 않아요.';
+    case 'LOCKED': return '계정이 잠겨 있어요. 잠시 뒤 다시 시도해 주세요.';
+    case 'TENANT_UNAVAILABLE': return '회사 이용이 중지된 상태예요. 담당자에게 문의해 주세요.';
+    case 'TENANT_REQUIRED': return '회사 코드를 먼저 입력해 주세요.';
+    default: return '회사 계정 로그인을 마치지 못했어요. 다시 시도해 주세요.';
+  }
+}
+
 export function LoginScreen({ intro, onLogin }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -38,7 +53,10 @@ export function LoginScreen({ intro, onLogin }: Props) {
   const [pw, setPw] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [remember, setRemember] = useState(true);
-  const [error, setError] = useState('');
+  // SSO 로그인 실패로 돌아왔으면(?sso_error=코드, #205) 안내를 보이고 주소에서 지운다.
+  const [error, setError] = useState(() => ssoErrorMessage(new URLSearchParams(window.location.search).get('sso_error')));
+  // SSO 강제 고객사에서 비상용 관리자가 비밀번호 칸을 연다(#205).
+  const [passwordMode, setPasswordMode] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const [loading, setLoading] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -94,7 +112,27 @@ export function LoginScreen({ intro, onLogin }: Props) {
     return () => { alive = false; };
   }, [tenant]);
 
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('sso_error')) return;
+    url.searchParams.delete('sso_error');
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }, []);
+
   const skip = () => builderRef.current?.skip();
+
+  // SSO 를 강제하는 고객사는 비밀번호 칸을 숨긴다(비상용 관리자는 링크로 연다).
+  const showPassword = !tenant?.ssoEnforced || passwordMode;
+
+  /** "회사 계정으로 로그인"(#205): 서버가 state·nonce·PKCE 를 세션에 두고 회사 계정 화면으로 보낸다. */
+  const startSso = () => {
+    if (!built) { skip(); return; }
+    if (companies === null || companies.length === 0) { fail('회사 목록을 불러오고 있어요. 잠시 뒤 다시 눌러 주세요.'); return; }
+    if (!enterCd) { fail('회사를 선택해 주세요.'); return; }
+    saveLastEnter(enterCd);
+    setLoading(true);
+    window.location.assign(`/api/auth/sso/start?enterCd=${encodeURIComponent(enterCd)}`);
+  };
 
   const confirmCode = async () => {
     const value = code.trim();
@@ -130,6 +168,7 @@ export function LoginScreen({ intro, onLogin }: Props) {
     if (companies === null) { fail('회사 목록을 불러오고 있어요. 잠시 뒤 다시 눌러 주세요.'); return; }
     if (companies.length === 0) { fail('회사 목록을 불러올 수 없어요. 잠시 뒤 다시 시도해 주세요.'); return; }
     if (!enterCd) { fail('회사를 선택해 주세요.'); return; }
+    if (!showPassword) { startSso(); return; }
     if (!id.trim() || !pw) { fail('아이디와 비밀번호를 입력해 주세요.'); return; }
     setError('');
     setLoading(true);
@@ -206,6 +245,7 @@ export function LoginScreen({ intro, onLogin }: Props) {
           </label>
         )}
 
+        {showPassword && <>
         <label className="field">
           <span className="field__label"><BuildText text="아이디" /></span>
           <span className="input-wrap" data-build="block">
@@ -224,6 +264,7 @@ export function LoginScreen({ intro, onLogin }: Props) {
             </button>
           </span>
         </label>
+        </>}
 
         </>}
 
@@ -237,9 +278,24 @@ export function LoginScreen({ intro, onLogin }: Props) {
 
         <p className={cx('login-card__error', error && 'show')} role="alert">{error}</p>
 
-        <button className="btn btn--primary btn--block" data-build="block" disabled={loading}>
-          {loading ? <LuLoaderCircle className="spin" /> : <>{tenant === null ? '다음' : '로그인'} <LuArrowRight /></>}
-        </button>
+        {showPassword && (
+          <button className="btn btn--primary btn--block" data-build="block" disabled={loading}>
+            {loading ? <LuLoaderCircle className="spin" /> : <>{tenant === null ? '다음' : '로그인'} <LuArrowRight /></>}
+          </button>
+        )}
+
+        {tenant?.ssoEnabled && (
+          <button type="button" className={cx('btn btn--block', !showPassword && 'btn--primary')} data-build="block" onClick={startSso} disabled={loading}>
+            {loading && !showPassword ? <LuLoaderCircle className="spin" /> : <>회사 계정으로 로그인 <LuArrowRight /></>}
+          </button>
+        )}
+        {tenant?.ssoEnforced && (
+          <p className="login-card__hint muted sm">
+            <button type="button" className="link" onClick={() => { setError(''); setPasswordMode((v) => !v); }} disabled={loading}>
+              {passwordMode ? '회사 계정 로그인으로 돌아가기' : '비상용 관리자 비밀번호 로그인'}
+            </button>
+          </p>
+        )}
 
         {SHOW_DEMO_HINT && <p className="login-card__hint muted sm"><BuildText text={`데모 회사 코드 ${DEMO_TENANT_CODE}  ·  hr / 1234`} /></p>}
         {/* 무료체험 신청(#178) */}

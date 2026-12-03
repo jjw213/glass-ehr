@@ -59,8 +59,26 @@ public final class EmployeeDtos {
             Long deptId,
             String jobGradeCode,
             String jobTitleCode,
-            Rrn rrn) {
+            Rrn rrn,
+            @Size(max = 254, message = "회사 이메일은 254자 이내로 써 주세요")
+            @Pattern(regexp = WORK_EMAIL, message = "회사 이메일 형식이 올바르지 않아요")
+            String workEmail) {
+
+        /** 회사 이메일 없이(#205 전 형식, 엑셀 일괄 등록·테스트). */
+        public EmployeeCreateRequest(String siteCode, String name, String gender, LocalDate birthDate, String address,
+                String careerHistory, String jobDescription, String jobFamilyCode, LocalDate hireDate,
+                LocalDate renewalDate, LocalDate contractStartDate, LocalDate contractEndDate,
+                String employmentTypeCode, Integer weeklyContractMinutes, String workLocationCode,
+                String employmentNote, String otherNote, Long deptId, String jobGradeCode, String jobTitleCode,
+                Rrn rrn) {
+            this(siteCode, name, gender, birthDate, address, careerHistory, jobDescription, jobFamilyCode, hireDate,
+                    renewalDate, contractStartDate, contractEndDate, employmentTypeCode, weeklyContractMinutes,
+                    workLocationCode, employmentNote, otherNote, deptId, jobGradeCode, jobTitleCode, rrn, null);
+        }
     }
+
+    /** 회사 이메일 형식(V071 ck_employee_work_email 과 같은 규칙, 대소문자는 서버가 소문자로 바꾼다). */
+    static final String WORK_EMAIL = "^\\s*[^@\\s]+@[^@\\s]+\\.[^@\\s]+\\s*$";
 
     /**
      * 기본정보 수정. 명부 기재사항 전체를 보낸다(바꾸지 않는 값도 그대로).
@@ -92,7 +110,20 @@ public final class EmployeeDtos {
             @Size(max = 1000, message = "고용 관련 메모는 1000자 이내로 써 주세요")
             String employmentNote,
             @Size(max = 1000, message = "기타 사항은 1000자 이내로 써 주세요")
-            String otherNote) {
+            String otherNote,
+            @Size(max = 254, message = "회사 이메일은 254자 이내로 써 주세요")
+            @Pattern(regexp = WORK_EMAIL, message = "회사 이메일 형식이 올바르지 않아요")
+            String workEmail) {
+
+        /** 회사 이메일 없이(#205 전 형식, 테스트). 회사 이메일은 비운다. */
+        public EmployeeUpdateRequest(String name, String gender, LocalDate birthDate, String address,
+                String careerHistory, String jobDescription, String jobFamilyCode, LocalDate renewalDate,
+                LocalDate contractStartDate, LocalDate contractEndDate, String employmentTypeCode,
+                Integer weeklyContractMinutes, String workLocationCode, String employmentNote, String otherNote) {
+            this(name, gender, birthDate, address, careerHistory, jobDescription, jobFamilyCode, renewalDate,
+                    contractStartDate, contractEndDate, employmentTypeCode, weeklyContractMinutes, workLocationCode,
+                    employmentNote, otherNote, null);
+        }
 
         /**
          * 모르는 필드는 거부한다. 전역 설정(FAIL_ON_UNKNOWN_PROPERTIES=false)은 모르는 필드를 조용히 버리므로,
@@ -133,7 +164,7 @@ public final class EmployeeDtos {
             String employmentTypeCode, Integer weeklyContractMinutes, String workLocationCode, String employmentNote,
             Long currentDeptId, String jobGradeCode, String jobTitleCode,
             LocalDate retireDate, String retireReasonCode, String retireReasonDetail, LocalDate recordRetentionUntil,
-            String otherNote, String rrnMasked) {
+            String otherNote, String rrnMasked, String workEmail) {
 
         static EmployeeView of(Employee e, String rrnMasked) {
             return new EmployeeView(e.getEmpId(), e.getEmpNo(), e.getSiteCode(), e.getName(), e.getGender(),
@@ -142,7 +173,7 @@ public final class EmployeeDtos {
                     e.getEmploymentTypeCode(), e.getWeeklyContractMinutes(), e.getWorkLocationCode(),
                     e.getEmploymentNote(), e.getCurrentDeptId(), e.getJobGradeCode(), e.getJobTitleCode(),
                     e.getRetireDate(), e.getRetireReasonCode(), e.getRetireReasonDetail(),
-                    e.getRecordRetentionUntil(), e.getOtherNote(), rrnMasked);
+                    e.getRecordRetentionUntil(), e.getOtherNote(), rrnMasked, e.getWorkEmail());
         }
 
         /**
@@ -154,7 +185,7 @@ public final class EmployeeDtos {
             return new EmployeeView(empId, empNo, siteCode, name, gender, null, maskAddress(address), null,
                     jobDescription, jobFamilyCode, hireDate, renewalDate, contractStartDate, contractEndDate,
                     employmentTypeCode, weeklyContractMinutes, workLocationCode, null, currentDeptId, jobGradeCode,
-                    jobTitleCode, retireDate, retireReasonCode, null, recordRetentionUntil, null, null);
+                    jobTitleCode, retireDate, retireReasonCode, null, recordRetentionUntil, null, null, workEmail);
         }
 
         static String maskAddress(String a) {

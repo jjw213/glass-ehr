@@ -90,12 +90,12 @@ export const mockApi: Api = {
     if (!tenantSource) throw new ApiError(400, '회사 코드를 먼저 입력해 주세요');
     return clone(DEMO_COMPANIES);
   },
-  async currentTenant() { await wait(50); return tenantSource ? { tenantName: DEMO_TENANT_NAME, source: tenantSource } : null; },
+  async currentTenant() { await wait(50); return tenantSource ? { tenantName: DEMO_TENANT_NAME, source: tenantSource, ssoEnabled: false, ssoEnforced: false } : null; },
   async enterTenantCode(code) {
     await wait(300);
     if (code.trim().toLowerCase() !== DEMO_TENANT_CODE) throw new ApiError(404, '회사 코드를 확인해 주세요');
     tenantSource = 'CODE';
-    return { tenantName: DEMO_TENANT_NAME, source: 'CODE' };
+    return { tenantName: DEMO_TENANT_NAME, source: 'CODE', ssoEnabled: false, ssoEnforced: false };
   },
   async clearTenant() { await wait(50); if (tenantSource === 'CODE') tenantSource = null; },
   async login(enterCd, loginId, password) {

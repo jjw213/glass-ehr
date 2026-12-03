@@ -22,8 +22,11 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import com.glassehr.webhook.WebhookEvent;
 import com.glassehr.webhook.WebhookEventType;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
@@ -105,6 +108,7 @@ public class EmployeeService {
                 req.contractEndDate(), req.employmentTypeCode(), req.weeklyContractMinutes(), req.workLocationCode(),
                 req.employmentNote(), req.otherNote());
         validate(enterCd, info, req.hireDate());
+        String workEmail = workEmail(enterCd, req.workEmail(), 0L);
         InitialAssignment first = new InitialAssignment(req.deptId(), blankToNull(req.jobGradeCode()),
                 blankToNull(req.jobTitleCode()));
         if (first.deptId() != null) {
@@ -116,7 +120,9 @@ public class EmployeeService {
         requireCode(enterCd, CodeGroups.JOB_TITLE, first.jobTitleCode(), "직책", false);
 
         String empNo = empNos.next(enterCd, req.siteCode(), req.hireDate());
-        Employee e = employees.saveAndFlush(new Employee(enterCd, empNo, req.siteCode(), req.hireDate(), info, first, now()));
+        Employee created = new Employee(enterCd, empNo, req.siteCode(), req.hireDate(), info, first, now());
+        created.changeWorkEmail(workEmail);
+        Employee e = employees.saveAndFlush(created);
         String masked = null;
         if (req.rrn() != null) {
             masked = rrns.save(enterCd, e.getEmpId(), req.rrn(), actor);
@@ -139,6 +145,7 @@ public class EmployeeService {
                 req.contractEndDate(), req.employmentTypeCode(), req.weeklyContractMinutes(), req.workLocationCode(),
                 req.employmentNote(), req.otherNote());
         validate(enterCd, info, req.hireDate());
+        workEmail(enterCd, req.workEmail(), 0L);
         if (req.deptId() != null) {
             requireDeptOpenOn(enterCd, req.deptId(), req.hireDate());
         }
@@ -155,7 +162,7 @@ public class EmployeeService {
                 "직군", e.getJobFamilyCode(), "갱신일", e.getRenewalDate(), "계약시작일", e.getContractStartDate(),
                 "계약종료일", e.getContractEndDate(), "고용형태", e.getEmploymentTypeCode(),
                 "주 소정근로시간(분)", e.getWeeklyContractMinutes(), "근무지", e.getWorkLocationCode(),
-                "고용 메모", e.getEmploymentNote(), "기타 메모", e.getOtherNote());
+                "고용 메모", e.getEmploymentNote(), "기타 메모", e.getOtherNote(), "회사 이메일", e.getWorkEmail());
     }
 
     /** 명부 기본정보 수정. 소속·직급·직책·사번·입사일·퇴직 정보는 바꾸지 않는다. */
@@ -167,9 +174,14 @@ public class EmployeeService {
                 req.contractEndDate(), req.employmentTypeCode(), req.weeklyContractMinutes(), req.workLocationCode(),
                 req.employmentNote(), req.otherNote());
         validate(e.getEnterCd(), info, e.getHireDate());
-        List<String> changed = WebhookEvent.changedComponents(e.basicInfo(), info);
+        String workEmail = workEmail(e.getEnterCd(), req.workEmail(), empId);
+        List<String> changed = new ArrayList<>(WebhookEvent.changedComponents(e.basicInfo(), info));
+        if (!Objects.equals(e.getWorkEmail(), workEmail)) {
+            changed.add("workEmail");
+        }
         Map<String, Object> before = supportFields(e);
         e.updateBasicInfo(info, now());
+        e.changeWorkEmail(workEmail);
         employees.saveAndFlush(e);
         if (!changed.isEmpty()) {
             // 웹훅 본문에는 바뀐 항목 이름만 넣는다(값은 Open API 로 조회, #204).
@@ -231,6 +243,24 @@ public class EmployeeService {
                 jobDescription.strip(), blankToNull(jobFamilyCode), renewalDate, contractStartDate, contractEndDate,
                 employmentTypeCode.strip(), weeklyContractMinutes, blankToNull(workLocationCode),
                 blankToNull(employmentNote), blankToNull(otherNote));
+    }
+
+    /**
+     * 회사 이메일 정리·검사(#205). 앞뒤 공백을 빼고 소문자로 바꾼다(SSO 이메일 매핑이 소문자로 비교). 같은 고객사의 다른 사원이
+     * 쓰고 있으면 409 — 고객사 안 유일(DB 는 법인 안 유일만 지킴, V071). 비어 있으면 null.
+     *
+     * @param empId 수정이면 그 사원(자기 자신은 제외), 등록이면 0
+     */
+    private String workEmail(String enterCd, String raw, long empId) {
+        String v = blankToNull(raw);
+        if (v == null) {
+            return null;
+        }
+        v = v.toLowerCase(Locale.ROOT);
+        if (employees.countWorkEmailInTenant(enterCd, v, empId) > 0) {
+            throw EmployeeException.conflict("같은 회사에서 이미 쓰는 회사 이메일이에요");
+        }
+        return v;
     }
 
     /** 날짜 순서·코드 존재·계약기간 검사. DB CHECK(V009)와 같은 규칙을 먼저 검사해 알기 쉬운 메시지를 준다. */
