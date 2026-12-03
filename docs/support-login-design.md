@@ -31,8 +31,9 @@
 - 비교 전에 **범위 권한 포함 규칙**을 적용한다: 관리자가 `EMP_READ_ALL`을 가지면 `EMP_READ_DEPT`·`EMP_READ_SELF`도 가진 것으로 본다.
   (안 그러면 관리자가 부서장·일반 사원보다 "낮지 않음"으로 나와 지원이 불가능해진다.) 이 표는 `SupportLoginPolicy` 한 곳에 둔다.
 - 허용 조건: `대상자 권한 ⊊ 관리자 권한(포함 규칙 적용 후)` — **진부분집합**. 같으면 거부(같은 등급끼리 서로 보지 않음).
-- 비교 결과는 시작 시점에 한 번만 본다. 전환 중 역할이 바뀌면 다음 요청부터 대상자 권한은 새 값으로 읽히지만(지금 `DbAuthUserResolver` 동작),
-  관리자 권한이 줄어 조건이 깨지면 그 요청에서 전환을 끝낸다(2.4의 `ROLE_CHANGED`).
+- 시작할 때 비교한 권한 목록은 기록용 스냅샷일 뿐이다. 전환 중에는 매 요청마다 `DbAuthUserResolver`로 관리자와 대상자의 현재 역할·권한을
+  다시 읽어 진부분집합 조건을 재검사한다. 관리자 권한 감소나 대상자 권한 상승으로 조건이 깨지면 요청 실행 전에 전환을 끝낸다
+  (2.4의 `ROLE_CHANGED`).
 
 ### 1.3 항상 금지하는 대상
 포함 관계와 상관없이 아래 대상은 거부한다(403 "지원 전환을 할 수 없는 계정이에요").
@@ -78,8 +79,10 @@
 `AuthInterceptor.preHandle`이 이 키를 보면:
 1. 행을 읽어 `ended_at IS NULL`이고 `expires_at > now`이며 관리자 로그인 아이디·고객사가 세션과 같은지 확인한다. 아니면 2.4로.
 2. 관리자 계정이 여전히 사용 가능하고 `USER_SUPPORT_LOGIN`을 가지는지 확인한다(아니면 `ROLE_CHANGED`로 종료).
-3. `AuthUser`를 **대상자**(`subject_login_id`, 대상자 법인)로 만든다. 권한 검사·데이터 범위는 대상자 기준이다.
-4. `AuthUser`에 새 구성요소 `SupportContext support`(supportId, actorLoginId, actorEmpId, actorName, expiresAt)를 붙인다. 평소엔 null.
+3. 관리자와 대상자의 현재 역할·권한을 모두 다시 읽어 1.2의 진부분집합 조건과 1.3의 항상 금지하는 대상 조건(금지 역할·권한,
+   자기 자신, 사용 중지·사원 미연결·퇴사)을 재검사한다. 하나라도 위반하면 `ROLE_CHANGED`로 종료하고 **현재 요청을 실행하지 않는다**.
+4. 재검사를 통과한 `AuthUser`를 **대상자**(`subject_login_id`, 대상자 법인)로 만든다. 권한 검사·데이터 범위는 대상자 기준이다.
+5. `AuthUser`에 새 구성요소 `SupportContext support`(supportId, actorLoginId, actorEmpId, actorName, expiresAt)를 붙인다. 평소엔 null.
    기존 생성자는 null을 넘기는 보조 생성자로 남겨 호출처를 바꾸지 않는다.
 
 관리자의 법인 전환(`switch-enter`)은 전환 중 막는다(3장 목록).
@@ -103,7 +106,7 @@
 | 30분 지남 — 요청 없음 | 예약 작업이 종료(6장) |
 | 로그아웃 | `LoginService.logout()`이 먼저 행 종료(`LOGOUT`)·알림 발송 후 기존대로 세션 무효화 |
 | 세션 유휴 만료·서버 재시작 | 세션은 사라지고 행은 남는다 → 예약 작업이 `expires_at` 지난 행을 `EXPIRED`로 종료 |
-| 관리자 권한 상실·계정 중지 | 인터셉터가 `ROLE_CHANGED`로 종료, 409 `SUPPORT_ENDED` |
+| 관리자 권한 상실·계정 중지, 대상자 권한 상승·금지 역할/권한 취득·계정 상태 변경 | 인터셉터가 현재 권한·역할과 금지 조건을 재검사해 `ROLE_CHANGED`로 종료하고 요청 실행 전 409 `SUPPORT_ENDED` |
 
 만료된 요청을 관리자 권한으로 대신 실행하지 않는다(대상자 화면에서 누른 동작이 관리자 이름으로 실행되는 일 방지).
 
@@ -123,7 +126,9 @@
 ### 3.2 서버에서 막는 방법 — 검사 한 곳
 - 새 어노테이션 `@BlockedDuringSupport`(메서드·클래스). `AuthInterceptor`가 `@RequiresPermission` 검사 **바로 앞에서** 한 번만 본다:
   `user.support() != null && 표시 있음` → 403 `{code:"SUPPORT_BLOCKED", message:"지원 전환 중에는 할 수 없는 작업이에요"}`.
-  막힌 시도도 작업 기록(4장)에 `result=BLOCKED`로 남긴다.
+  거부 직전에 공통 `SupportActionRecorder`를 호출해 막힌 시도를 `result=BLOCKED`, `http_status=403`으로 기록한 뒤 응답한다.
+  권한 검사에서 거부하는 변경 요청도 같은 기록기로 `result=FAILED`, `http_status=403`을 남긴 뒤 응답한다. 이 경로는
+  `preHandle()`이 `false`를 반환하면 해당 인터셉터의 `afterCompletion()`이 호출되지 않는 것에 의존하지 않는다.
 - 화면 버튼 비활성화·메뉴 숨김은 보조다(`/api/support-login/current` 결과로).
 
 ### 3.3 누락 검사 테스트
@@ -131,7 +136,8 @@
 - 테스트 안에 **막아야 할 API 목록**(HTTP 메서드 + 경로)을 둔다. 목록의 매핑이 `@BlockedDuringSupport` 없이 존재하면 실패.
 - 경로 규칙 검사: 매핑 경로가 `/approve`·`/reject`·`/withdraw`로 끝나거나 `password`·`credential`·`payroll`과 `confirm|close|finalize`를 함께 포함하거나
   `/api/threads`로 시작하면 표시가 있어야 한다(목록 갱신을 잊어도 걸리게). 예외(예: 운영자 `/api/ops/**`)는 테스트 안 예외 목록에 이유와 함께.
-- `AuthInterceptor` 단위 테스트: 전환 중 표시 API → 403, 평소 → 통과.
+- `AuthInterceptor` 단위 테스트: 전환 중 표시 API → 403, 평소 → 통과. 실제로 `preHandle()`에서 거부된 표시 API와 권한 없는 변경 API가
+  각각 `BLOCKED`와 `FAILED` 기록을 남기는지도 저장소 호출까지 검증한다.
 
 ## 4. 작업 기록
 
@@ -147,7 +153,8 @@
 | `change_summary` VARCHAR2(2000 CHAR) | 4.2 형식, 마스킹된 값만 |
 | `acted_at` | |
 
-- **GET·HEAD·OPTIONS를 뺀 모든 `/api` 요청**을 전환 중이면 기록한다. `AuthInterceptor.afterCompletion`(실패·예외 포함)에서 남겨 서비스가 빠뜨릴 수 없게 한다.
+- **GET·HEAD·OPTIONS를 뺀 모든 `/api` 요청**을 전환 중이면 기록한다. 인터셉터를 통과한 요청은 `AuthInterceptor.afterCompletion`(실패·예외 포함)에서
+  남기고, `preHandle()`에서 거부한 요청은 3.2의 거부 직전 공통 기록 경로에서 남겨 서비스가 빠뜨릴 수 없게 한다.
   화면 이동·일반 조회(GET)는 남기지 않는다. 기록은 `REQUIRES_NEW`(`PrivacyAccessLogger`와 같은 방식)라 본 작업이 롤백돼도 남는다.
 - 추가만: 엔티티 `@Immutable`·모든 열 `updatable = false`·삭제 API 없음(`privacy_access_log`와 같은 규칙).
 
@@ -198,8 +205,7 @@ EMPLOYEE#1023 부서: 인사팀 → 총무팀, 휴대전화: 010-****-**** → 0
 - 고객사가 메신저 모듈(`MESSAGES`)을 구독하지 않아도 이 알림은 넣는다(기록 성격). 그 고객사 화면에서는 6장 팝업과 계정 접속 기록으로 본다.
 
 ### 5.2 메시지 형식
-시작(대상자 접속 여부와 상관없이 **시작 즉시** 넣는다 — 실시간 채널이 없어 기존 폴링(`MessagesPage`)으로 접속 중인 대상자에게 바로 보인다.
-대상자 세션은 끊지 않는다):
+시작(대상자 접속 여부와 상관없이 **시작 즉시** 넣는다. 대상자 세션은 끊지 않는다):
 ```
 [지원 전환 시작] 김관리 관리자가 지원을 위해 내 계정 화면을 보기 시작했어요.
 시간: 2026-12-02 14:03 · 사유: 휴가 신청 오류 확인 요청
@@ -219,6 +225,14 @@ EMPLOYEE#1023 부서: 인사팀 → 총무팀, 휴대전화: 010-****-**** → 0
 - `GET /api/me/support-logins/unacknowledged` → 종료됐고 `subject_ack_at IS NULL`인 전환 목록. 로그인 직후 화면이 한 번 부르고 있으면 팝업.
 - `POST /api/me/support-logins/{id}/ack` → `subject_ack_at` 채움(본인 것만, 아니면 404). 팝업은 한 번 확인하면 다시 뜨지 않는다.
 - 메시지 읽음(`msg_read`)과는 별개로 센다(메신저를 안 쓰는 고객사도 보이게).
+
+접속 중인 대상자가 메시지 화면 밖에 있어도 시작 알림을 받도록 공통 셸에서도 별도 경로를 둔다.
+- `GET /api/me/support-logins/active`는 현재 로그인 사용자가 대상자인 진행 중 전환의 `supportId`, 관리자 이름, 시작 시각, 사유를 반환한다.
+  메신저 구독 여부와 무관하게 로그인한 사용자에게 허용하며 다른 대상자의 행은 반환하지 않는다.
+- `App.tsx`의 인증된 공통 셸이 모든 화면에서 4초마다 이 API를 폴링하고, 처음 본 `supportId`를 브라우저 세션 동안 기억해 시작 알림
+  토스트(또는 대화상자)를 한 번 표시한다. 따라서 인사·근태 등 어느 화면에 있든 시작 후 한 폴링 주기 안에 알림을 본다.
+- `MessagesPage`의 폴링은 메시지 목록 갱신용으로 그대로 두며 시작 알림 전달을 그 화면의 마운트 여부에 의존하지 않는다. 종료된 전환의
+  다음 로그인 재알림은 위 전역 폴링과 별개로 기존 `unacknowledged`/`ack` 흐름을 사용한다.
 
 ### 5.4 내 정보 > 계정 접속 기록
 - `GET /api/me/support-logins`(본인이 대상자인 전환 목록), `GET /api/me/support-logins/{id}`(작업 기록 상세: 4.1 행 + 4.3 열람 행, 마스킹된 요약만).
@@ -243,10 +257,10 @@ EMPLOYEE#1023 부서: 인사팀 → 총무팀, 휴대전화: 010-****-**** → 0
 
 | 이슈 | 바꿀 파일 | 테이블·마이그레이션 |
 |---|---|---|
-| 2. 권한·전환 시작/종료·막는 동작 | `auth/Permission.java`(`USER_SUPPORT_LOGIN`), `auth/AuthUser.java`(`SupportContext`), `auth/AuthInterceptor.java`(세션 키·대상자 해석·만료·`@BlockedDuringSupport`), 새 `auth/BlockedDuringSupport.java`, 새 패키지 `support/`(`SupportLoginController`·`SupportLoginService`·`SupportLoginPolicy`·`SupportLoginSession`·저장소), `auth/LoginService.java`(로그아웃 시 종료), `approval/ApprovalController.java`·`familyleave/FamilyLeaveController.java`·`message/MessageController.java`·`auth/LoginController.java`(표시), 테스트 `SupportBlockCoverageTest`·`SupportLoginPolicyTest`·`AuthSchemaScriptTest`·`TenantIsolationTest` | `support_login_session`, `app_permission`·`app_role_permission`·`tenant_role_permission` 시드 |
+| 2. 권한·전환 시작/종료·막는 동작 | `auth/Permission.java`(`USER_SUPPORT_LOGIN`), `auth/AuthUser.java`(`SupportContext`), `auth/AuthInterceptor.java`(세션 키·관리자와 대상자의 현재 권한·역할 재검사·대상자 해석·만료·`@BlockedDuringSupport`·거부 직전 기록), 새 `auth/BlockedDuringSupport.java`, 새 패키지 `support/`(`SupportLoginController`·`SupportLoginService`·`SupportLoginPolicy`·`SupportLoginSession`·저장소), `auth/LoginService.java`(로그아웃 시 종료), `approval/ApprovalController.java`·`familyleave/FamilyLeaveController.java`·`message/MessageController.java`·`auth/LoginController.java`(표시), 테스트 `SupportBlockCoverageTest`·`SupportLoginPolicyTest`·`AuthSchemaScriptTest`·`TenantIsolationTest` | `support_login_session`, `app_permission`·`app_role_permission`·`tenant_role_permission` 시드 |
 | 3. 작업 기록 | `auth/AuthInterceptor.java`(afterCompletion), 새 `support/SupportActionContext`·`SupportActionRecorder`·`SupportSummaryMasker`, `auth/PrivacyAccessLog.java`·`PrivacyAccessLogger.java`·`PrivacyLogService.java`, RRN 열람 로그 기록부, 사원·조직·근태·발령 저장 서비스(`change()` 호출) | `support_login_action`, `privacy_access_log`·`rrn_access_log`에 `support_id`·`subject_login_id` |
 | 4. 대상자 알림·자동 종료 | `message/MessageRepository.java`(`findOrCreateDirectThread`·시스템 메시지 넣기·`msg_kind` 조회), `message/MessageDtos.java`·`MessageService.java`(종류 내려주기, 보내기는 USER 고정), 새 `support/SupportLoginNotifier`·`SupportLoginExpiryJob`, 프론트 `api/messages.ts`·`pages/MessagesPage.tsx`(시스템 알림 카드) | `msg_message.msg_kind`·`ref_id`, `msg_direct_thread` |
-| 5. 화면 | 프론트 새 `components/SupportBanner.tsx`(상단 띠·종료 버튼·`SUPPORT_ENDED` 처리), 전환 시작 대화상자(사원 화면 `PeoplePage.tsx`에서), `pages/SettingsPage.tsx`(계정 접속 기록), 새 `pages/AccountAccessPage.tsx`(상세), 로그인 후 팝업(`App`), `pages/PrivacyLogsPage.tsx`(지원 전환 탭), `api/http.ts`(409 `SUPPORT_ENDED`·403 `SUPPORT_BLOCKED`), 백엔드 `GET/POST /api/me/support-logins/**` | `support_login_session.subject_ack_at`은 2번에서 만들어 둔다(5번은 마이그레이션 없음) |
+| 5. 화면 | 프론트 새 `components/SupportBanner.tsx`(상단 띠·종료 버튼·`SUPPORT_ENDED` 처리), 전환 시작 대화상자(사원 화면 `PeoplePage.tsx`에서), `pages/SettingsPage.tsx`(계정 접속 기록), 새 `pages/AccountAccessPage.tsx`(상세), 로그인 후 종료 팝업과 모든 화면의 진행 중 시작 알림 폴링(`App`), `pages/PrivacyLogsPage.tsx`(지원 전환 탭), `api/http.ts`(409 `SUPPORT_ENDED`·403 `SUPPORT_BLOCKED`), 백엔드 `GET/POST /api/me/support-logins/**`(진행 중인 본인 전환 조회 포함) | `support_login_session.subject_ack_at`은 2번에서 만들어 둔다(5번은 마이그레이션 없음) |
 
 ## 8. 후속 제안 (이번 범위 밖)
 - 다른 법인 사원 지원(법인을 넘는 메신저 방 필요).
