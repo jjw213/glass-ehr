@@ -89,7 +89,7 @@ public class MessageService {
         }
         LocalDateTime now = LocalDateTime.now(clock);
         long id = repo.insertMessage(user.enterCd(), threadId, me, body, now);
-        return new MessageView(id, me, true, body, now);
+        return new MessageView(id, me, true, body, now, MessageRepository.KIND_USER);
     }
 
     @Transactional
@@ -109,6 +109,6 @@ public class MessageService {
     }
 
     private static MessageView view(MessageRow r, long me) {
-        return new MessageView(r.messageId(), r.senderEmpId(), r.senderEmpId() == me, r.body(), r.sentAt());
+        return new MessageView(r.messageId(), r.senderEmpId(), r.senderEmpId() == me, r.body(), r.sentAt(), r.kind());
     }
 }
