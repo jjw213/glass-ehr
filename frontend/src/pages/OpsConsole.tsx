@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../api/types';
 import {
   OPS_ACTION_LABEL, TENANT_STATUS_LABEL, TRIAL_STATUS_LABEL, validateOpsLogin, validateStatusChange,
-  type OpsApi, type OpsAuditEntry, type OpsTenantDetail, type OpsTenantRow, type OpsTrialApplication,
+  type OpsApi, type OpsAuditEntry, type OpsExportCreated, type OpsTenantDetail, type OpsTenantRow,
+  type OpsTermination, type OpsTrialApplication,
   type SettableTenantStatus, type TenantStatus,
 } from '../api/ops';
 import { MODULES } from '../nav';
@@ -179,6 +180,130 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
         </tbody>
       </table>
       <DemoData api={api} tenantId={d.tenantId} status={d.status} onFail={onFail} />
+      <Termination api={api} tenantId={d.tenantId} onChanged={() => void load()} onFail={onFail} />
+    </section>
+  );
+}
+
+/**
+ * 계약 해지·데이터 내보내기·파기 확인서 (#181). 내보내기 암호와 1회용 링크는 만든 직후 한 번만 보여 준다
+ * (암호는 링크와 다른 경로로 고객사에 전달). 파기는 보관 기간이 지나고 고객사가 내려받은 뒤 매일 작업이 한다.
+ */
+function Termination({ api, tenantId, onChanged, onFail }: {
+  api: OpsApi; tenantId: string; onChanged: () => void; onFail: (ex: unknown) => void;
+}) {
+  const [t, setT] = useState<OpsTermination | null>(null);
+  const [reason, setReason] = useState('');
+  const [includeRrn, setIncludeRrn] = useState(false);
+  const [created, setCreated] = useState<OpsExportCreated | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api.termination(tenantId).then(setT, onFail), [api, tenantId, onFail]);
+  useEffect(() => { void load(); }, [load]);
+  if (t === null) return null;
+
+  const run = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await work();
+      await load();
+    } catch (ex) {
+      if (ex instanceof ApiError && ex.status === 401) { onFail(ex); return; }
+      setMsg(ex instanceof ApiError ? ex.message : '처리하지 못했어요');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const terminate = (e: FormEvent) => {
+    e.preventDefault();
+    if (!reason.trim()) { setMsg('해지 사유를 입력해 주세요'); return; }
+    if (!window.confirm('계약을 해지할까요? 고객사 사용자는 바로 쓸 수 없게 되고 되돌릴 수 없어요.')) return;
+    void run(async () => {
+      await api.terminate(tenantId, reason.trim());
+      setReason('');
+      setMsg('해지했어요');
+      onChanged();
+    });
+  };
+
+  const createExport = () => {
+    if (includeRrn && !window.confirm('주민등록번호를 풀어서 넣을까요? 이 선택은 감사 기록에 남아요.')) return;
+    void run(async () => setCreated(await api.createExport(tenantId, includeRrn)));
+  };
+
+  const c = t.certificate;
+  return (
+    <section aria-label="해지와 데이터 파기">
+      <h3>계약 해지 · 데이터 반환과 파기</h3>
+      {msg && <p className="badge" role="status">{msg}</p>}
+      {t.status !== 'TERMINATED' ? (
+        <form className="form" onSubmit={terminate} noValidate aria-label="계약 해지">
+          <label className="field">
+            <span className="field__label">해지 사유 (필수)</span>
+            <input className="input" aria-label="해지 사유" maxLength={150} value={reason}
+              onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <button className="btn btn--ghost" type="submit" disabled={busy}>계약 해지</button>
+        </form>
+      ) : (
+        <>
+          <p>
+            해지 {t.terminatedAt ? time(t.terminatedAt) : '-'} · 보관 {t.retentionDays}일
+            {' · '}파기 가능 {t.destroyAfter ? time(t.destroyAfter) : '-'}
+            {' · '}{t.destroyedAt ? `파기 ${time(t.destroyedAt)}`
+              : t.exportDownloaded ? '고객사 내려받음' : '고객사가 내려받아야 파기할 수 있어요(근로기준법 제42조 보존 서류)'}
+          </p>
+          {!t.destroyedAt && (
+            <div className="form">
+              <label className="field">
+                <input type="checkbox" aria-label="주민등록번호 포함" checked={includeRrn}
+                  onChange={(e) => setIncludeRrn(e.target.checked)} />
+                <span> 주민등록번호를 풀어서 넣기 (감사 기록에 남음)</span>
+              </label>
+              <button className="btn" disabled={busy} onClick={createExport}>내보내기 파일 만들기</button>
+            </div>
+          )}
+          {created && (
+            <div className="badge" role="status" aria-label="내보내기 링크">
+              <p>아래 링크와 암호는 지금 한 번만 보여요. 암호는 링크와 다른 경로로 전달하세요.</p>
+              <p>링크 (1회, {time(created.expiresAt)}까지): <code>{window.location.origin}{created.downloadPath}</code></p>
+              <p>암호: <code>{created.password}</code></p>
+            </div>
+          )}
+          {t.exports.length > 0 && (
+            <table className="code-table" aria-label="내보내기 기록">
+              <thead><tr><th>번호</th><th>만든 시각</th><th>주민번호</th><th>행·첨부</th><th>내려받음</th></tr></thead>
+              <tbody>
+                {t.exports.map((x) => (
+                  <tr key={x.exportId}>
+                    <td>{x.exportId}</td><td>{time(x.createdAt)} ({x.createdBy})</td>
+                    <td>{x.includeRrn ? '포함' : '미포함'}</td><td>{x.rowCount}행 · {x.attachCount}건</td>
+                    <td>{x.downloadedAt ? time(x.downloadedAt) : x.fileAvailable ? `대기 (${time(x.expiresAt)}까지)` : '만료'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+      {c && (
+        <section aria-label="파기 확인서">
+          <h4>파기 확인서</h4>
+          <p>
+            {c.tenantName} ({c.tenantId}) · 법인 {c.enterCds.join(', ') || '-'} · 파기 {time(c.destroyedAt)}
+            {' · '}총 {c.totalRows}건 · 주민번호 키 {c.keyDestroyed ? '파기' : '없음'} · 처리 {c.destroyedBy}
+          </p>
+          <table className="code-table" aria-label="테이블별 삭제 건수">
+            <thead><tr><th>테이블</th><th>건수</th></tr></thead>
+            <tbody>
+              {Object.entries(c.tableCounts).map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}
+            </tbody>
+          </table>
+          <p className="muted sm">{c.backupNotice}</p>
+        </section>
+      )}
     </section>
   );
 }

@@ -55,8 +55,40 @@ function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> 
     rejectTrial: vi.fn(async () => undefined),
     demoData: vi.fn(async () => ({ present: true })),
     clearDemo: vi.fn(async () => ({ removedEmployees: 5 })),
+    termination: vi.fn(async (id: string) => termination(id, terminated)),
+    terminate: vi.fn(async (id: string) => { terminated = true; return termination(id, true); }),
+    createExport: vi.fn(async () => ({
+      exportId: 3, downloadPath: '/api/ops/tenant-exports/tok123', password: 'Pw-only-once-23456789',
+      expiresAt: '2026-12-04T10:00:00', tableCount: 40, rowCount: 120, attachCount: 2, fileBytes: 5000,
+    })),
   };
 }
+
+let terminated = false;
+
+function termination(tenantId: string, done: boolean) {
+  return {
+    tenantId, status: done ? 'TERMINATED' as const : 'ACTIVE' as const,
+    terminatedAt: done ? '2026-12-03T10:00:00' : null, retentionDays: 30,
+    destroyAfter: done ? '2027-01-02T10:00:00' : null, exportDownloaded: false, destroyedAt: null,
+    exports: [], certificate: null,
+  };
+}
+
+const destroyed = {
+  tenantId: 'T001', status: 'TERMINATED' as const, terminatedAt: '2026-10-01T10:00:00', retentionDays: 30,
+  destroyAfter: '2026-10-31T10:00:00', exportDownloaded: true, destroyedAt: '2026-11-01T03:30:00',
+  exports: [{ exportId: 1, includeRrn: false, createdBy: 'ops1', createdAt: '2026-10-02T09:00:00',
+    expiresAt: '2026-10-03T09:00:00', downloadedAt: '2026-10-02T11:00:00', fileAvailable: false, tableCount: 40,
+    rowCount: 120, attachCount: 2, fileBytes: 5000 }],
+  certificate: {
+    certId: 1, tenantId: 'T001', tenantName: '예시고객사 A', terminatedAt: '2026-10-01T10:00:00',
+    destroyedAt: '2026-11-01T03:30:00', retentionDays: 30, exportId: 1, enterCds: ['C001'], totalRows: 120,
+    tableCounts: { employee: 15, enter_company: 1 }, keyDestroyed: true,
+    backupNotice: '파기 전에 만든 DB 백업에는 데이터가 남아 있을 수 있으며, 백업 보관기간이 지나면 백업과 함께 사라집니다.',
+    destroyedBy: 'system',
+  },
+};
 
 describe('운영자 콘솔 주소·입력 검사·API 경로', () => {
   it('/ops 와 그 아래만 운영자 콘솔이다', () => {
@@ -223,5 +255,56 @@ describe('OpsApp', () => {
     expect(api.clearDemo).toHaveBeenCalledWith('T001');
     expect(host.textContent).toContain('데모 사원 5명');
     confirm.mockRestore();
+  });
+
+  it('해지: 사유가 있어야 하고 확인 후 해지, 내보내기 링크·암호는 만든 직후 한 번 보이며 주민번호 포함은 확인을 거친다', async () => {
+    terminated = false;
+    const api = fakeApi(true);
+    await mount(api);
+    await act(async () => { q<HTMLButtonElement>('[aria-label="예시고객사 A 상세"]').click(); });
+    await flush();
+    await flush();
+    await act(async () => { q<HTMLFormElement>('[aria-label="계약 해지"]').requestSubmit(); });
+    expect(q('[aria-label="해지와 데이터 파기"]').textContent).toContain('해지 사유를 입력');
+    expect(api.terminate).not.toHaveBeenCalled();
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="해지 사유"]'), '계약 종료'); });
+    await act(async () => { q<HTMLFormElement>('[aria-label="계약 해지"]').requestSubmit(); });
+    await flush();
+    await flush();
+    expect(api.terminate).toHaveBeenCalledWith('T001', '계약 종료');
+    const section = () => q('[aria-label="해지와 데이터 파기"]');
+    expect(section().textContent).toContain('보관 30일');
+    expect(section().textContent).toContain('고객사가 내려받아야 파기할 수 있어요');
+
+    await act(async () => { q<HTMLInputElement>('[aria-label="주민등록번호 포함"]').click(); });
+    confirm.mockReturnValueOnce(false);
+    const make = () => Array.from(section().querySelectorAll('button')).find((b) => b.textContent === '내보내기 파일 만들기')!;
+    await act(async () => { make().click(); });
+    expect(api.createExport).not.toHaveBeenCalled();
+    await act(async () => { make().click(); });
+    await flush();
+    expect(api.createExport).toHaveBeenCalledWith('T001', true);
+    const link = q('[aria-label="내보내기 링크"]').textContent!;
+    expect(link).toContain('/api/ops/tenant-exports/tok123');
+    expect(link).toContain('Pw-only-once-23456789');
+    confirm.mockRestore();
+  });
+
+  it('파기된 고객사는 파기 확인서(테이블별 건수·백업 안내)를 보여 주고 내보내기 버튼이 없다', async () => {
+    const api = fakeApi(true);
+    api.termination = vi.fn(async () => destroyed);
+    await mount(api);
+    await act(async () => { q<HTMLButtonElement>('[aria-label="예시고객사 A 상세"]').click(); });
+    await flush();
+    await flush();
+    const cert = q('[aria-label="파기 확인서"]').textContent!;
+    expect(cert).toContain('총 120건');
+    expect(cert).toContain('employee');
+    expect(cert).toContain('백업 보관기간');
+    expect(cert).toContain('주민번호 키 파기');
+    expect(Array.from(q('[aria-label="해지와 데이터 파기"]').querySelectorAll('button'))
+      .some((b) => b.textContent === '내보내기 파일 만들기')).toBe(false);
   });
 });
