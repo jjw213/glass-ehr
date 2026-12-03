@@ -212,6 +212,10 @@ public class WebhookService {
         if ("PENDING".equals(d.status())) {
             throw new WebhookException(HttpStatus.CONFLICT, "아직 보내는 중인 전송이에요");
         }
+        WebhookEventType eventType = WebhookEventType.of(d.event()).orElseThrow();
+        if (!modules.enabledModules(user.tenantId()).contains(eventType.module())) {
+            throw new WebhookException(HttpStatus.CONFLICT, "현재 구독하지 않는 모듈의 이벤트는 다시 보낼 수 없어요");
+        }
         jdbc.update("UPDATE tenant_webhook_delivery SET delivery_status = 'PENDING', attempt_count = 0,"
                 + " next_attempt_at = ?, last_error = NULL WHERE enter_cd = ? AND delivery_id = ?",
                 Timestamp.valueOf(now()), user.enterCd(), deliveryId);
@@ -284,10 +288,11 @@ public class WebhookService {
                 Timestamp.valueOf(now));
         int sent = 0;
         for (Due d : due) {
+            LocalDateTime claimNow = now();
             // 다른 서버의 잡과 겹치지 않게 next_attempt_at 을 미뤄 잡는다(조건부 UPDATE 가 1행일 때만 내 것).
             int claimed = jdbc.update("UPDATE tenant_webhook_delivery SET next_attempt_at = ? WHERE enter_cd = ?"
                     + " AND delivery_id = ? AND delivery_status = 'PENDING' AND next_attempt_at <= ?",
-                    Timestamp.valueOf(now.plus(CLAIM_LEASE)), d.enterCd(), d.id(), Timestamp.valueOf(now));
+                    Timestamp.valueOf(claimNow.plus(CLAIM_LEASE)), d.enterCd(), d.id(), Timestamp.valueOf(claimNow));
             if (claimed == 1) {
                 send(d.enterCd(), d.id());
                 sent++;
@@ -297,14 +302,14 @@ public class WebhookService {
     }
 
     private void send(String enterCd, long deliveryId) {
-        record Row(String url, String secret, boolean disabled, String eventId, String type, String payload,
+        record Row(String tenantId, String url, String secret, boolean disabled, String eventId, String type, String payload,
                 int attempts) {
         }
-        Row r = jdbc.query("SELECT w.target_url, w.signing_secret, w.disabled_at, d.event_id, d.event_type, d.payload,"
+        Row r = jdbc.query("SELECT w.tenant_id, w.target_url, w.signing_secret, w.disabled_at, d.event_id, d.event_type, d.payload,"
                 + " d.attempt_count FROM tenant_webhook_delivery d JOIN tenant_webhook w ON w.enter_cd = d.enter_cd"
                 + " AND w.webhook_id = d.webhook_id WHERE d.enter_cd = ? AND d.delivery_id = ?",
-                (rs, i) -> new Row(rs.getString(1), rs.getString(2), rs.getTimestamp(3) != null, rs.getString(4),
-                        rs.getString(5), rs.getString(6), rs.getInt(7)), enterCd, deliveryId).stream().findFirst()
+                (rs, i) -> new Row(rs.getString(1), rs.getString(2), rs.getString(3), rs.getTimestamp(4) != null,
+                        rs.getString(5), rs.getString(6), rs.getString(7), rs.getInt(8)), enterCd, deliveryId).stream().findFirst()
                 .orElse(null);
         if (r == null) {
             return;
@@ -313,10 +318,15 @@ public class WebhookService {
             finish(enterCd, deliveryId, "FAILED", r.attempts(), null, "웹훅 해지");
             return;
         }
+        WebhookEventType eventType = WebhookEventType.of(r.type()).orElse(null);
+        if (eventType == null || !modules.enabledModules(r.tenantId()).contains(eventType.module())) {
+            finish(enterCd, deliveryId, "FAILED", r.attempts(), null, "모듈 구독 비활성");
+            return;
+        }
         Integer httpStatus = null;
         String error;
         try {
-            URI uri = guard.check(r.url());
+            WebhookUrlGuard.CheckedUrl uri = guard.checkForConnection(r.url());
             long epoch = clock.instant().getEpochSecond();
             Map<String, String> headers = Map.of(
                     "X-GlassHR-Event", r.type(),

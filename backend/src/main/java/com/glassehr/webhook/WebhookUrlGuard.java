@@ -32,6 +32,10 @@ public class WebhookUrlGuard {
 
     private final Resolver resolver;
 
+    /** 검사를 통과한 원래 URI와, 그 검사에서 확인한 실제 연결 주소. */
+    public record CheckedUrl(URI uri, InetAddress address) {
+    }
+
     public WebhookUrlGuard() {
         this(InetAddress::getAllByName);
     }
@@ -48,6 +52,11 @@ public class WebhookUrlGuard {
 
     /** 검사를 통과한 URI. 아니면 {@link RejectedUrlException}(사용자에게 보여 줄 문장). */
     public URI check(String url) {
+        return checkForConnection(url).uri();
+    }
+
+    /** DNS 재바인딩을 막도록 검사한 주소를 연결 시점까지 함께 돌려준다. */
+    public CheckedUrl checkForConnection(String url) {
         if (url == null || url.isBlank() || url.length() > MAX_URL) {
             throw new RejectedUrlException("주소는 1~" + MAX_URL + "자로 적어 주세요");
         }
@@ -88,7 +97,7 @@ public class WebhookUrlGuard {
                 throw new RejectedUrlException("내부(사설·루프백·메타데이터) 주소로는 보낼 수 없어요");
             }
         }
-        return uri;
+        return new CheckedUrl(uri, addresses[0]);
     }
 
     static boolean isInternal(InetAddress a) {

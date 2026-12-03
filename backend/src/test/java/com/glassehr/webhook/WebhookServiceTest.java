@@ -18,7 +18,6 @@ import com.glassehr.webhook.WebhookService.RegisterRequest;
 import com.glassehr.webhook.WebhookService.WebhookException;
 import java.io.IOException;
 import java.net.InetAddress;
-import java.net.URI;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -56,7 +55,7 @@ class WebhookServiceTest {
         }
         return new InetAddress[] {InetAddress.getByName(host)};
     });
-    private final WebhookService service = new WebhookService(jdbc, guard, transport, t -> Set.of(), 3,
+    private final WebhookService service = new WebhookService(jdbc, guard, transport, t -> Set.of("hr", "attendance"), 3,
             Duration.ofMinutes(1), Duration.ofMinutes(3), CLOCK);
     private final AuthUser admin = new AuthUser("T001", "C001", "C001", "admin", null, Set.of("GROUP_ADMIN"),
             Set.of(), Set.of(), "127.0.0.1");
@@ -131,12 +130,13 @@ class WebhookServiceTest {
                     when(rs.getString(1)).thenReturn("C001");
                     when(rs.getLong(2)).thenReturn(1L);
                 } else {
-                    when(rs.getString(1)).thenReturn(url);
-                    when(rs.getString(2)).thenReturn("whsec_test");
-                    when(rs.getString(4)).thenReturn("e-1");
-                    when(rs.getString(5)).thenReturn("employee.created");
-                    when(rs.getString(6)).thenReturn("{\"id\":\"e-1\"}");
-                    when(rs.getInt(7)).thenReturn(attempts);
+                    when(rs.getString(1)).thenReturn("T001");
+                    when(rs.getString(2)).thenReturn(url);
+                    when(rs.getString(3)).thenReturn("whsec_test");
+                    when(rs.getString(5)).thenReturn("e-1");
+                    when(rs.getString(6)).thenReturn("employee.created");
+                    when(rs.getString(7)).thenReturn("{\"id\":\"e-1\"}");
+                    when(rs.getInt(8)).thenReturn(attempts);
                 }
                 return List.of(m.mapRow(rs, 0));
             });
@@ -174,7 +174,7 @@ class WebhookServiceTest {
     @Test
     void 실패하면_지수_백오프로_다시_잡고_최대_횟수가_차면_FAILED() throws Exception {
         FakeDelivery d = new FakeDelivery();
-        when(transport.post(any(URI.class), anyMap(), anyString())).thenReturn(500).thenThrow(new IOException("x"))
+        when(transport.post(any(WebhookUrlGuard.CheckedUrl.class), anyMap(), anyString())).thenReturn(500).thenThrow(new IOException("x"))
                 .thenReturn(503);
 
         assertThat(service.dispatchDue()).isEqualTo(1);
@@ -193,20 +193,23 @@ class WebhookServiceTest {
         assertThat(d.errors).containsExactly("HTTP 500", "전송 실패: IOException", "HTTP 503");
         // 끝난 건은 다시 보내지 않는다.
         assertThat(service.dispatchDue()).isZero();
-        verify(transport, times(3)).post(any(URI.class), anyMap(), anyString());
+        verify(transport, times(3)).post(any(WebhookUrlGuard.CheckedUrl.class), anyMap(), anyString());
     }
 
     @Test
     void 성공하면_SUCCEEDED_서명_헤더를_붙인다() throws Exception {
         FakeDelivery d = new FakeDelivery();
         d.attempts = 1;
+        ArgumentCaptor<WebhookUrlGuard.CheckedUrl> target = ArgumentCaptor.forClass(WebhookUrlGuard.CheckedUrl.class);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, String>> headers = ArgumentCaptor.forClass(Map.class);
-        when(transport.post(any(URI.class), headers.capture(), anyString())).thenReturn(204);
+        when(transport.post(target.capture(), headers.capture(), anyString())).thenReturn(204);
 
         service.dispatchDue();
         assertThat(d.status).isEqualTo("SUCCEEDED");
         assertThat(d.attempts).isEqualTo(2);
+        assertThat(target.getValue().uri().getHost()).isEqualTo("hooks.example.com");
+        assertThat(target.getValue().address().getHostAddress()).isEqualTo("203.0.113.10");
         long epoch = CLOCK.instant().getEpochSecond();
         assertThat(headers.getValue()).containsEntry("X-GlassHR-Event", "employee.created")
                 .containsEntry("X-GlassHR-Delivery", "e-1");
@@ -221,6 +224,18 @@ class WebhookServiceTest {
         service.dispatchDue();
         assertThat(d.status).isEqualTo("PENDING");
         assertThat(d.errors.get(0)).startsWith("주소 거부");
-        verify(transport, never()).post(any(URI.class), anyMap(), eq("{\"id\":\"e-1\"}"));
+        verify(transport, never()).post(any(WebhookUrlGuard.CheckedUrl.class), anyMap(), eq("{\"id\":\"e-1\"}"));
+    }
+
+    @Test
+    void 전송_직전_모듈_구독이_꺼졌으면_HTTP를_보내지_않는다() throws Exception {
+        FakeDelivery d = new FakeDelivery();
+        WebhookService disabled = new WebhookService(jdbc, guard, transport, t -> Set.of(), 3,
+                Duration.ofMinutes(1), Duration.ofMinutes(3), CLOCK);
+
+        assertThat(disabled.dispatchDue()).isEqualTo(1);
+        assertThat(d.status).isEqualTo("FAILED");
+        assertThat(d.errors).containsExactly("모듈 구독 비활성");
+        verifyNoInteractions(transport);
     }
 }
