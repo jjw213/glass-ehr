@@ -1,5 +1,6 @@
 package com.glassehr.employee;
 
+import com.glassehr.sso.SsoSecretKeyMigration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,11 +19,13 @@ public class RrnKeyStartupMigration implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(RrnKeyStartupMigration.class);
 
     private final RrnKeyMigration migration;
+    private final SsoSecretKeyMigration ssoMigration;
     private final boolean enabled;
 
-    public RrnKeyStartupMigration(RrnKeyMigration migration,
+    public RrnKeyStartupMigration(RrnKeyMigration migration, SsoSecretKeyMigration ssoMigration,
             @Value("${glassehr.rrn.migrate-on-startup:true}") boolean enabled) {
         this.migration = migration;
+        this.ssoMigration = ssoMigration;
         this.enabled = enabled;
     }
 
@@ -33,6 +36,7 @@ public class RrnKeyStartupMigration implements ApplicationRunner {
         }
         try {
             migration.migrateAll();
+            ssoMigration.migrateAll();
         } catch (RuntimeException e) {
             log.warn("주민등록번호 키 이전을 하지 못했어요(다음 기동 때 다시 해요): {}", e.getClass().getSimpleName());
         }

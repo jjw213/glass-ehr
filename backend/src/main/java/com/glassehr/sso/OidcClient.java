@@ -5,6 +5,7 @@ import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.proc.BadJOSEException;
 import com.nimbusds.jose.util.DefaultResourceRetriever;
+import com.nimbusds.jose.util.ResourceRetriever;
 import com.nimbusds.jwt.JWT;
 import com.nimbusds.oauth2.sdk.AuthorizationCode;
 import com.nimbusds.oauth2.sdk.AuthorizationCodeGrant;
@@ -33,6 +34,8 @@ import com.nimbusds.openid.connect.sdk.claims.IDTokenClaimsSet;
 import com.nimbusds.openid.connect.sdk.op.OIDCProviderMetadata;
 import com.nimbusds.openid.connect.sdk.validators.IDTokenValidator;
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
@@ -40,8 +43,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import javax.net.ssl.SSLSocketFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -86,6 +91,7 @@ public class OidcClient {
     private final Clock clock;
     private final Map<String, Provider> cache = new ConcurrentHashMap<>();
 
+    @Autowired
     public OidcClient(WebhookUrlGuard guard, @Value("${glassehr.sso.allow-insecure-urls:false}") boolean allowInsecure) {
         this(guard, allowInsecure, Clock.systemUTC());
     }
@@ -150,9 +156,16 @@ public class OidcClient {
             }
             checkUrl(meta.getTokenEndpointURI().toString());
             checkUrl(meta.getJWKSetURI().toString());
+            ResourceRetriever jwks = url -> {
+                if (allowInsecure) {
+                    return new DefaultResourceRetriever(TIMEOUT_MS, TIMEOUT_MS, JWKS_SIZE_LIMIT).retrieveResource(url);
+                }
+                WebhookUrlGuard.CheckedUrl checked = checked(url.toString());
+                return new DefaultResourceRetriever(TIMEOUT_MS, TIMEOUT_MS, JWKS_SIZE_LIMIT, true,
+                        new PinnedSslSocketFactory(checked.address())).retrieveResource(url);
+            };
             IDTokenValidator validator = new IDTokenValidator(meta.getIssuer(), new ClientID(clientId),
-                    JWSAlgorithm.RS256, meta.getJWKSetURI().toURL(),
-                    new DefaultResourceRetriever(TIMEOUT_MS, TIMEOUT_MS, JWKS_SIZE_LIMIT));
+                    JWSAlgorithm.RS256, meta.getJWKSetURI().toURL(), jwks);
             return new Provider(meta, validator, clock.instant());
         } catch (IOException | ParseException | NullPointerException | IllegalArgumentException e) {
             // 발급자 응답 원문은 남기지 않는다(비밀값이 섞일 수 있음).
@@ -211,11 +224,76 @@ public class OidcClient {
         }
     }
 
-    private static HTTPResponse send(HTTPRequest req) throws IOException {
+    private HTTPResponse send(HTTPRequest req) throws IOException {
         req.setConnectTimeout(TIMEOUT_MS);
         req.setReadTimeout(TIMEOUT_MS);
         // 리디렉트는 따라가지 않는다(검사한 주소 밖으로 나가지 않게).
         req.setFollowRedirects(false);
+        if (!allowInsecure) {
+            WebhookUrlGuard.CheckedUrl checked = checked(req.getURI().toString());
+            req.setSSLSocketFactory(new PinnedSslSocketFactory(checked.address()));
+        }
         return req.send();
+    }
+
+    private WebhookUrlGuard.CheckedUrl checked(String url) {
+        try {
+            return guard.checkForConnection(url);
+        } catch (WebhookUrlGuard.RejectedUrlException e) {
+            throw new OidcException("SSO_BAD_URL", e.getMessage());
+        }
+    }
+
+    /** 원래 호스트명으로 TLS를 검증하되 실제 소켓은 URL 검사에서 확인한 주소에만 연결한다. */
+    private static final class PinnedSslSocketFactory extends SSLSocketFactory {
+        private final SSLSocketFactory delegate = (SSLSocketFactory) SSLSocketFactory.getDefault();
+        private final InetAddress address;
+
+        private PinnedSslSocketFactory(InetAddress address) {
+            this.address = address;
+        }
+
+        @Override
+        public String[] getDefaultCipherSuites() {
+            return delegate.getDefaultCipherSuites();
+        }
+
+        @Override
+        public String[] getSupportedCipherSuites() {
+            return delegate.getSupportedCipherSuites();
+        }
+
+        @Override
+        public Socket createSocket(String host, int port) throws IOException {
+            return delegate.createSocket(address, port);
+        }
+
+        @Override
+        public Socket createSocket(String host, int port, InetAddress local, int localPort) throws IOException {
+            return delegate.createSocket(address, port, local, localPort);
+        }
+
+        @Override
+        public Socket createSocket(InetAddress ignored, int port) throws IOException {
+            return delegate.createSocket(address, port);
+        }
+
+        @Override
+        public Socket createSocket(InetAddress ignored, int port, InetAddress local, int localPort)
+                throws IOException {
+            return delegate.createSocket(address, port, local, localPort);
+        }
+
+        @Override
+        public Socket createSocket(Socket socket, String host, int port, boolean autoClose)
+                throws IOException {
+            if (socket == null || !socket.isConnected() || !address.equals(socket.getInetAddress())) {
+                if (socket != null) {
+                    socket.close();
+                }
+                socket = new Socket(address, port);
+            }
+            return delegate.createSocket(socket, host, port, autoClose);
+        }
     }
 }

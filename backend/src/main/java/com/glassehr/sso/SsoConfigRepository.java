@@ -43,6 +43,21 @@ public class SsoConfigRepository {
                         rs.getString(11), rs.getString(12)), tenantId).stream().findFirst();
     }
 
+    /** 마스터 키 교체 때 client secret 을 현재 키로 다시 암호화할 설정 전체. */
+    public List<Stored> allConfigs() {
+        return jdbc.query("SELECT tenant_id, issuer, client_id, client_secret_enc, secret_key_version, match_by,"
+                + " emp_no_claim, allowed_domains, enabled_yn, enforced_yn, break_glass_enter_cd, break_glass_login_id"
+                + " FROM tenant_sso_config", (rs, i) -> new Stored(rs.getString(1), rs.getString(2), rs.getString(3),
+                        rs.getBytes(4), rs.getInt(5), MatchBy.valueOf(rs.getString(6)), rs.getString(7),
+                        splitDomains(rs.getString(8)), "Y".equals(rs.getString(9)), "Y".equals(rs.getString(10)),
+                        rs.getString(11), rs.getString(12)));
+    }
+
+    public void updateSecret(String tenantId, byte[] encrypted, int keyVersion) {
+        jdbc.update("UPDATE tenant_sso_config SET client_secret_enc = ?, secret_key_version = ?,"
+                + " updated_at = SYSTIMESTAMP WHERE tenant_id = ?", encrypted, keyVersion, tenantId);
+    }
+
     /** 있으면 바꾸고 없으면 넣는다. */
     public void save(Stored s, String updatedBy) {
         Object[] values = {s.issuer(), s.clientId(), s.secretEnc(), s.secretKeyVersion(), s.matchBy().name(),
