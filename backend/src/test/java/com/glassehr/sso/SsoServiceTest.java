@@ -104,7 +104,7 @@ class SsoServiceTest {
                 MatchBy.EMAIL, null, List.of("a.example"), true, true, null, null), "adm"))
                 .isInstanceOf(SsoService.SsoConfigException.class);
         // 비상용 계정이 이 고객사 그룹 관리자가 아님
-        when(configs.isActiveGroupAdmin("T001", "D001", "x")).thenReturn(false);
+        when(configs.isActiveGroupAdminWithPassword("T001", "D001", "x")).thenReturn(false);
         assertThatThrownBy(() -> service.save("T001", new SsoService.SaveRequest("https://idp.example", "c", "s",
                 MatchBy.EMAIL, null, List.of("a.example"), true, true, "D001", "x"), "adm"))
                 .isInstanceOf(SsoService.SsoConfigException.class);

@@ -76,12 +76,13 @@ public class SsoConfigRepository {
         }
     }
 
-    /** 비상용 계정이 그 고객사 법인의 사용 중인 GROUP_ADMIN 인가. */
-    public boolean isActiveGroupAdmin(String tenantId, String enterCd, String loginId) {
+    /** 비상용 계정이 그 고객사 법인의 비밀번호가 있는 사용 중 GROUP_ADMIN 인가. */
+    public boolean isActiveGroupAdminWithPassword(String tenantId, String enterCd, String loginId) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM app_user u"
                 + " JOIN enter_company c ON c.enter_cd = u.enter_cd"
                 + " JOIN app_user_role r ON r.enter_cd = u.enter_cd AND r.login_id = u.login_id"
                 + " WHERE c.tenant_id = ? AND u.enter_cd = ? AND u.login_id = ? AND u.active_yn = 'Y'"
+                + " AND u.password_hash IS NOT NULL"
                 + " AND r.role_code = 'GROUP_ADMIN'", Integer.class, tenantId, enterCd, loginId);
         return n != null && n > 0;
     }

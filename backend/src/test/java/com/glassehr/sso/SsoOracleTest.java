@@ -287,6 +287,11 @@ class SsoOracleTest {
         String wrongBg = emailConfig(false).replace("\"enforced\":false", "\"enforced\":true,\"breakGlassEnterCd\":\""
                 + entA + "\",\"breakGlassLoginId\":\"" + userA + "\"");
         assertThat(saveConfig(wrongBg).getResponse().getStatus()).isEqualTo(400);
+        // 비밀번호가 없으면 그룹 관리자여도 발급자 장애 때 비상 로그인을 할 수 없다
+        jdbc.update("UPDATE app_user SET password_hash = NULL WHERE enter_cd = ? AND login_id = ?", entA, adminA);
+        assertThat(saveConfig(emailConfig(true)).getResponse().getStatus()).isEqualTo(400);
+        jdbc.update("UPDATE app_user SET password_hash = ? WHERE enter_cd = ? AND login_id = ?",
+                LoginService.hash(PW), entA, adminA);
 
         assertThat(saveConfig(emailConfig(true)).getResponse().getStatus()).isEqualTo(200);
         MvcResult denied = passwordLogin(tenantA, entA, userA);
