@@ -36,7 +36,7 @@ const member = (empId: number): ThreadMember => {
   const e = DEMO_EMPLOYEES.find((x) => x.empId === empId);
   return { empId, name: e?.name ?? `사원${empId}`, deptId: e?.currentDeptId ?? null };
 };
-const view = (m: MockMsg): ChatMessage => ({ id: m.id, senderEmpId: m.sender, mine: m.sender === DEMO_SELF_EMP_ID, text: m.text, sentAt: m.sentAt });
+const view = (m: MockMsg): ChatMessage => ({ id: m.id, senderEmpId: m.sender, mine: m.sender === DEMO_SELF_EMP_ID, text: m.text, sentAt: m.sentAt, kind: 'USER' });
 /** Spring MessageService 처럼 참여자가 아니면 403. */
 const memberThread = (threadId: number) => {
   const t = DEMO_THREADS.find((x) => x.id === threadId);

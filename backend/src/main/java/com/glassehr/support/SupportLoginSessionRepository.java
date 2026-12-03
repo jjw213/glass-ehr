@@ -151,10 +151,11 @@ public class SupportLoginSessionRepository {
     }
 
     /** 전환 한 번의 민감정보 열람 성공(V068 privacy_access_log.support_id) 항목별 건수. support_id 는 전체에서 유일하다. */
-    public List<ActionCount> privacyCounts(long supportId) {
-        return jdbc.query("SELECT item_code, COUNT(*) AS n FROM privacy_access_log WHERE support_id = ? AND result = 'SUCCESS'"
-                + " GROUP BY item_code ORDER BY item_code",
-                (rs, i) -> new ActionCount(rs.getString("item_code"), null, rs.getInt("n")), supportId);
+    public List<ActionCount> privacyCounts(String enterCd, long supportId) {
+        // 전환 중 열람 로그의 enter_cd = 대상 법인(V032 4.4) = 전환 법인.
+        return jdbc.query("SELECT item_code, COUNT(*) AS n FROM privacy_access_log WHERE enter_cd = ? AND support_id = ?"
+                + " AND result = 'SUCCESS' GROUP BY item_code ORDER BY item_code",
+                (rs, i) -> new ActionCount(rs.getString("item_code"), null, rs.getInt("n")), enterCd, supportId);
     }
 
     /**

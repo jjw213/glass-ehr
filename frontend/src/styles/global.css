@@ -723,6 +723,9 @@ input[type='date'] { color-scheme: dark; }
 .bubble span { display: block; font-size: 10.5px; opacity: 0.65; margin-top: 3px; }
 .bubble.me { align-self: flex-end; background: linear-gradient(140deg, #4b8dff, #2563eb); border-bottom-right-radius: 6px; box-shadow: 0 6px 18px rgba(37, 99, 235, 0.3); }
 .bubble.them { align-self: flex-start; background: rgba(255, 255, 255, 0.16); border-bottom-left-radius: 6px; }
+.system-notice { align-self: stretch; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.08); font-size: 13.5px; line-height: 1.5; }
+.system-notice p { white-space: pre-line; margin: 4px 0 0; }
+.system-notice span { display: block; font-size: 10.5px; opacity: 0.65; margin-top: 4px; }
 .typing { display: flex; gap: 4px; padding: 14px 16px; }
 .typing i { width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: bounce 1s infinite; }
 .typing i:nth-child(2) { animation-delay: 0.15s; }

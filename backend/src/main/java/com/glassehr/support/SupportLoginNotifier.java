@@ -7,8 +7,10 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -90,7 +92,7 @@ public class SupportLoginNotifier {
         }
         Row row = sessions.find(enterCd, supportId).orElseThrow();
         long thread = messages.findOrCreateDirectThread(row.enterCd(), row.actorEmpId(), row.subjectEmpId());
-        String body = endBody(row, sessions.actionCounts(enterCd, supportId), sessions.privacyCounts(supportId));
+        String body = endBody(row, sessions.actionCounts(enterCd, supportId), sessions.privacyCounts(enterCd, supportId));
         long id = messages.insertSystemMessage(row.enterCd(), thread, row.actorEmpId(), body, row.endedAt(), KIND_END,
                 supportId);
         sessions.setNotice(enterCd, supportId, id);
@@ -122,14 +124,16 @@ public class SupportLoginNotifier {
                 default -> failed += a.count();
             }
         }
-        Map<String, Integer> views = new LinkedHashMap<>();
+        // 열람은 설계 5.2 예시대로 항목 이름만 적는다(예: "민감정보 열람 1건(인적사항)").
+        Set<String> views = new LinkedHashSet<>();
         int viewed = 0;
         for (ActionCount p : privacy) {
             viewed += p.count();
-            views.merge(ITEMS.getOrDefault(p.targetType(), "기타"), p.count(), Integer::sum);
+            views.add(ITEMS.getOrDefault(p.targetType(), "기타"));
         }
         StringBuilder done = new StringBuilder("데이터 변경 ").append(changed).append("건").append(detail(changes))
-                .append(", 민감정보 열람 ").append(viewed).append("건").append(detail(views));
+                .append(", 민감정보 열람 ").append(viewed).append("건")
+                .append(views.isEmpty() ? "" : "(" + String.join(", ", views) + ")");
         if (failed > 0) {
             done.append(", 실패한 요청 ").append(failed).append("건");
         }

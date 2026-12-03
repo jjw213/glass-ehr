@@ -23,7 +23,7 @@ describe('formatMessageTime', () => {
 
 describe('mergeMessages', () => {
   it('id 로 중복을 없애고 오래된 것부터 정렬한다', () => {
-    const m = (id: number) => ({ id, senderEmpId: 1, mine: true, text: String(id), sentAt: '2099-03-02T09:00:00' });
+    const m = (id: number) => ({ id, senderEmpId: 1, mine: true, text: String(id), sentAt: '2099-03-02T09:00:00', kind: 'USER' as const });
     expect(mergeMessages([m(2), m(3)], [m(1), m(3), m(4)]).map((x) => x.id)).toEqual([1, 2, 3, 4]);
   });
 });

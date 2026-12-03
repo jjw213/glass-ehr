@@ -5,7 +5,7 @@ import { useData, useStore } from '../state/store';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { seoulToday } from '../api/employees';
 import {
-  formatMessageTime, MAX_MESSAGE_LENGTH, mergeMessages, messageError, threadDept, threadTitle, type ChatMessage,
+  formatMessageTime, isSystemMessage, MAX_MESSAGE_LENGTH, mergeMessages, messageError, threadDept, threadTitle, type ChatMessage,
 } from '../api/messages';
 
 /** 사내 메시지(#80). 대화방 목록은 Spring /api/threads, 본문은 대화방을 열 때 페이지로 받는다. */
@@ -165,7 +165,14 @@ export function MessagesPage() {
             </div>
             <div className="chat__body" ref={bodyRef}>
               {hasMore && <button type="button" className="glass pill" onClick={() => void loadOlder()}>이전 메시지 보기</button>}
-              {msgs.map((m) => (
+              {msgs.map((m) => isSystemMessage(m) ? (
+                // #200 지원 전환 시스템 알림: 말풍선 대신 카드. 수정·삭제 메뉴가 없고, 이 방에서 답장하면 관리자에게 간다.
+                <div key={m.id} className="system-notice" role="note">
+                  <strong className="sm">시스템 · {sel.members.find((x) => x.empId === m.senderEmpId)?.name ?? '관리자'} 관리자 지원 전환</strong>
+                  <p>{m.text}</p>
+                  <span>{formatMessageTime(m.sentAt, today)} · 시스템 알림(수정·삭제 불가)</span>
+                </div>
+              ) : (
                 <div key={m.id} className={cx('bubble', m.mine ? 'me' : 'them')}>
                   {!m.mine && sel.members.length > 1 && <strong className="sm">{sel.members.find((x) => x.empId === m.senderEmpId)?.name}</strong>}
                   <p>{m.text}</p>

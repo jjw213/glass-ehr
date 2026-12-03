@@ -62,7 +62,7 @@ class SupportLoginNotifierTest {
         when(sessions.find("C001", 4821L)).thenReturn(Optional.of(ended));
         when(sessions.actionCounts("C001", 4821L)).thenReturn(List.of(new ActionCount("APPOINTMENT", "SUCCESS", 1),
                 new ActionCount("EMPLOYEE", "SUCCESS", 1), new ActionCount(null, "BLOCKED", 2)));
-        when(sessions.privacyCounts(4821L)).thenReturn(List.of(new ActionCount("EMP_PERSONAL", null, 1)));
+        when(sessions.privacyCounts("C001", 4821L)).thenReturn(List.of(new ActionCount("EMP_PERSONAL", null, 1)));
 
         assertThat(notifier.notifyEnd("C001", 4821L)).isTrue();
         verify(messages).insertSystemMessage("C001", 30L, 1L,
