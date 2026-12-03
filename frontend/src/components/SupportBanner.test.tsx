@@ -11,6 +11,12 @@ import { formatRemaining, type SupportDetail, type SupportSession, type SupportS
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
@@ -140,6 +146,33 @@ describe('내 계정 접속 기록(대상자)', () => {
     await flush();
     expect(host.querySelector('[role=alert]')?.textContent).toContain('404');
     expect(host.textContent).not.toContain('데이터 변경');
+  });
+
+  it('현재 열어 둔 전환보다 늦게 도착한 상세 응답은 무시한다', async () => {
+    const first = session({ supportId: 1, actorName: '첫 관리자' });
+    const second = session({ supportId: 2, actorName: '둘째 관리자' });
+    const firstResponse = deferred<SupportDetail>();
+    const secondResponse = deferred<SupportDetail>();
+    const myDetail = vi.fn((id: number) => id === 1 ? firstResponse.promise : secondResponse.promise);
+    await render(<MyAccountAccess api={{ mine: vi.fn().mockResolvedValue([first, second]), myDetail }} />);
+    await flush();
+    const detailButtons = [...host.querySelectorAll('button')].filter((b) => b.textContent?.includes('작업 기록'));
+    await act(async () => { detailButtons[0].click(); detailButtons[1].click(); });
+    await act(async () => { secondResponse.resolve(detail(second)); await secondResponse.promise; });
+    expect(host.querySelector('.support-detail')?.getAttribute('aria-label')).toBe('전환 2 작업 기록');
+    await act(async () => { firstResponse.resolve(detail(first)); await firstResponse.promise; });
+    expect(host.querySelector('.support-detail')?.getAttribute('aria-label')).toBe('전환 2 작업 기록');
+  });
+
+  it('상세 요청 중 닫은 전환의 응답은 다시 열지 않는다', async () => {
+    const s = session({});
+    const response = deferred<SupportDetail>();
+    await render(<MyAccountAccess api={{ mine: vi.fn().mockResolvedValue([s]), myDetail: vi.fn().mockReturnValue(response.promise) }} />);
+    await flush();
+    await act(async () => { button('작업 기록').click(); });
+    await act(async () => { button('작업 기록').click(); });
+    await act(async () => { response.resolve(detail(s)); await response.promise; });
+    expect(host.querySelector('.support-detail')).toBeNull();
   });
 
   it('전환 중에는 서버가 막으므로 부르지 않고 이유만 보인다', async () => {

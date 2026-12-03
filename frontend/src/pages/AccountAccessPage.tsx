@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { LuHistory, LuUserCheck } from 'react-icons/lu';
 import { Badge, Card, CardHead } from '../components/ui';
 import {
@@ -74,13 +74,20 @@ function SessionList({ rows, loadDetail, showSubject }: {
   const [open, setOpen] = useState<number | null>(null);
   const [detail, setDetail] = useState<SupportDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
 
   const toggle = async (id: number) => {
-    if (open === id) { setOpen(null); setDetail(null); return; }
+    const currentRequest = ++requestId.current;
+    if (open === id) { setOpen(null); setDetail(null); setError(null); return; }
     setOpen(id);
     setDetail(null);
     setError(null);
-    try { setDetail(await loadDetail(id)); } catch (e) { setError(e instanceof Error ? e.message : '작업 기록을 불러오지 못했어요'); }
+    try {
+      const nextDetail = await loadDetail(id);
+      if (requestId.current === currentRequest) setDetail(nextDetail);
+    } catch (e) {
+      if (requestId.current === currentRequest) setError(e instanceof Error ? e.message : '작업 기록을 불러오지 못했어요');
+    }
   };
 
   if (rows.length === 0) return <p className="muted code-empty">전환 기록이 없어요</p>;
