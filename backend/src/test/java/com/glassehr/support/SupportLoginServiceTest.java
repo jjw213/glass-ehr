@@ -155,7 +155,7 @@ class SupportLoginServiceTest {
 
     @Test
     void 만료_전에는_대상자로_바뀌고_남은_시간을_준다() {
-        when(sessions.find(77L)).thenReturn(Optional.of(openRow(T0.plusMinutes(30))));
+        when(sessions.find("C001", 77L)).thenReturn(Optional.of(openRow(T0.plusMinutes(30))));
         Optional<AuthUser> s = service(T0.plusMinutes(10)).subjectFor(actor, 77L, IP);
 
         assertThat(s).isPresent();
@@ -163,36 +163,36 @@ class SupportLoginServiceTest {
         assertThat(s.get().permissions()).containsExactly(Permission.EMP_READ_SELF);
         assertThat(s.get().support().actorLoginId()).isEqualTo("boss");
         assertThat(s.get().support().status("emp1", T0.plusMinutes(10)).remainingSeconds()).isEqualTo(20 * 60);
-        verify(sessions, never()).end(any(Long.class), anyString(), any());
+        verify(sessions, never()).end(anyString(), any(Long.class), anyString(), any());
     }
 
     @Test
     void 만료_시각이_되면_다음_요청에서_EXPIRED로_끝내고_관리자로_돌아간다() {
-        when(sessions.find(77L)).thenReturn(Optional.of(openRow(T0.plusMinutes(30))));
+        when(sessions.find("C001", 77L)).thenReturn(Optional.of(openRow(T0.plusMinutes(30))));
         LocalDateTime at = T0.plusMinutes(30);
 
         assertThat(service(at).subjectFor(actor, 77L, IP)).isEmpty();
-        verify(sessions).end(77L, SupportLoginService.END_EXPIRED, at);
+        verify(sessions).end("C001", 77L, SupportLoginService.END_EXPIRED, at);
     }
 
     @Test
     void 전환_중_대상자_권한이_올라가면_ROLE_CHANGED로_끝낸다() {
-        when(sessions.find(77L)).thenReturn(Optional.of(openRow(T0.plusMinutes(30))));
+        when(sessions.find("C001", 77L)).thenReturn(Optional.of(openRow(T0.plusMinutes(30))));
         when(resolver.resolve("C001", "emp1", "C001", IP)).thenReturn(Optional.of(user("T001", "emp1", 5L, Set.of("ADMIN"),
                 EnumSet.of(Permission.EMP_READ_SELF))));
         LocalDateTime at = T0.plusMinutes(5);
 
         assertThat(service(at).subjectFor(actor, 77L, IP)).isEmpty();
-        verify(sessions).end(77L, SupportLoginService.END_ROLE_CHANGED, at);
+        verify(sessions).end("C001", 77L, SupportLoginService.END_ROLE_CHANGED, at);
     }
 
     @Test
     void 다른_관리자의_전환_표시는_쓰지도_끝내지도_않는다() {
-        when(sessions.find(77L)).thenReturn(Optional.of(openRow(T0.plusMinutes(30))));
+        when(sessions.find("C001", 77L)).thenReturn(Optional.of(openRow(T0.plusMinutes(30))));
         AuthUser otherAdmin = user("T001", "boss2", 3L, Set.of("HR"), actor.permissions());
 
         assertThat(service(T0).subjectFor(otherAdmin, 77L, IP)).isEmpty();
-        verify(sessions, never()).end(any(Long.class), anyString(), any());
+        verify(sessions, never()).end(anyString(), any(Long.class), anyString(), any());
     }
 
     @Test

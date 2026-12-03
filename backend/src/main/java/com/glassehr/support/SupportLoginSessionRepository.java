@@ -86,15 +86,17 @@ public class SupportLoginSessionRepository {
         return id.longValue();
     }
 
-    public Optional<Row> find(long supportId) {
-        return jdbc.query("SELECT " + COLS + " FROM support_login_session WHERE support_id = ?", MAPPER, supportId).stream()
-                .findFirst();
+    /** 법인(전환 중 현재 법인 = 대상자 법인)의 전환 행. 다른 법인 행은 보이지 않는다. */
+    public Optional<Row> find(String enterCd, long supportId) {
+        return jdbc.query("SELECT " + COLS + " FROM support_login_session WHERE enter_cd = ? AND support_id = ?", MAPPER,
+                enterCd, supportId).stream().findFirst();
     }
 
     /** 진행 중이면 끝낸다. 이번 호출이 끝냈으면 true(여러 서버가 동시에 끝내도 한 번만 true, 설계 6장). */
-    public boolean end(long supportId, String endReason, LocalDateTime now) {
+    public boolean end(String enterCd, long supportId, String endReason, LocalDateTime now) {
         return jdbc.update("UPDATE support_login_session SET ended_at = ?, end_reason = ?"
-                + " WHERE support_id = ? AND ended_at IS NULL", Timestamp.valueOf(now), endReason, supportId) == 1;
+                + " WHERE enter_cd = ? AND support_id = ? AND ended_at IS NULL", Timestamp.valueOf(now), endReason, enterCd,
+                supportId) == 1;
     }
 
     /**

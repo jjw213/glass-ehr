@@ -167,8 +167,9 @@ public class LoginController {
         if (session != null) {
             // 지원 전환 중이면 먼저 전환을 끝낸다(LOGOUT, docs/support-login-design.md 2.4).
             SupportSessionGate gate = support.getIfAvailable();
-            if (gate != null && session.getAttribute(AuthInterceptor.SESSION_SUPPORT_ID) instanceof Long supportId) {
-                gate.end(supportId, "LOGOUT");
+            if (gate != null && session.getAttribute(AuthInterceptor.SESSION_SUPPORT_ID) instanceof Long supportId
+                    && session.getAttribute(AuthInterceptor.SESSION_CURRENT_ENTER_CD) instanceof String current) {
+                gate.end(current, supportId, "LOGOUT");
             }
             if (session.getAttribute(AuthInterceptor.SESSION_LOGIN_ID) instanceof String id) {
                 Object ent = session.getAttribute(AuthInterceptor.SESSION_ENTER_CD);

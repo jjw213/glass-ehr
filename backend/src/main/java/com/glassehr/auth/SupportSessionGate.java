@@ -16,6 +16,6 @@ public interface SupportSessionGate {
      */
     Optional<AuthUser> subjectFor(AuthUser actor, long supportId, String clientIp);
 
-    /** 로그아웃 등으로 전환을 끝낸다. 이미 끝났으면 아무것도 안 한다. */
-    void end(long supportId, String endReason);
+    /** 로그아웃 등으로 전환을 끝낸다. enterCd = 세션의 현재 법인(전환 행의 법인). 이미 끝났으면 아무것도 안 한다. */
+    void end(String enterCd, long supportId, String endReason);
 }

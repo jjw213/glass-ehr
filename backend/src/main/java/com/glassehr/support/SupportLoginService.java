@@ -134,7 +134,7 @@ public class SupportLoginService implements SupportSessionGate {
     @Override
     @Transactional
     public Optional<AuthUser> subjectFor(AuthUser actor, long supportId, String clientIp) {
-        Optional<Row> found = sessions.find(supportId);
+        Optional<Row> found = sessions.find(actor.enterCd(), supportId);
         if (found.isEmpty() || found.get().endedAt() != null) {
             return Optional.empty();
         }
@@ -146,7 +146,7 @@ public class SupportLoginService implements SupportSessionGate {
         }
         LocalDateTime now = now();
         if (!now.isBefore(row.expiresAt())) {
-            sessions.end(supportId, END_EXPIRED, now);
+            sessions.end(row.enterCd(), supportId, END_EXPIRED, now);
             return Optional.empty();
         }
         // 관리자와 대상자의 현재 역할·권한·계정 상태를 다시 읽어 시작 조건을 재검사한다(1.2, 2.2 3번).
@@ -154,7 +154,7 @@ public class SupportLoginService implements SupportSessionGate {
                 ? resolveSubject(row.enterCd(), row.subjectLoginId(), clientIp) : Optional.empty();
         if (subject.isEmpty() || subject.get().empId() == null || subject.get().empId() != row.subjectEmpId()
                 || SupportLoginPolicy.check(actor, subject.get(), retired(employeeOf(subject.get()))).isPresent()) {
-            sessions.end(supportId, END_ROLE_CHANGED, now);
+            sessions.end(row.enterCd(), supportId, END_ROLE_CHANGED, now);
             return Optional.empty();
         }
         return Optional.of(subject.get().withSupport(new SupportContext(supportId, row.actorLoginId(), row.actorEmpId(),
@@ -163,8 +163,8 @@ public class SupportLoginService implements SupportSessionGate {
 
     @Override
     @Transactional
-    public void end(long supportId, String endReason) {
-        sessions.end(supportId, endReason, now());
+    public void end(String enterCd, long supportId, String endReason) {
+        sessions.end(enterCd, supportId, endReason, now());
     }
 
     /** 1장 조건을 통과하는 대상자 검색(이름·사번, 최대 20명). */

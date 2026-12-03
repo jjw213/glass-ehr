@@ -38,7 +38,7 @@ CREATE TABLE support_login_session (
     subject_ack_at    TIMESTAMP(6),
     client_ip         VARCHAR2(45 CHAR),
 
-    CONSTRAINT pk_support_login_session PRIMARY KEY (support_id),
+    CONSTRAINT pk_support_login_session PRIMARY KEY (enter_cd, support_id),
     CONSTRAINT fk_support_login_tenant FOREIGN KEY (tenant_id) REFERENCES tenant (tenant_id),
     CONSTRAINT fk_support_login_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT ck_support_login_reason CHECK (LENGTH(TRIM(reason)) >= 5),

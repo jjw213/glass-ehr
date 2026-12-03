@@ -87,7 +87,7 @@ public class SupportLoginController {
     @RequiresPermission
     public ResponseEntity<Void> end(AuthUser user, HttpServletRequest req) {
         if (user.support() != null) {
-            service.end(user.support().supportId(), SupportLoginService.END_MANUAL);
+            service.end(user.enterCd(), user.support().supportId(), SupportLoginService.END_MANUAL);
             HttpSession session = req.getSession(false);
             if (session != null) {
                 session.removeAttribute(AuthInterceptor.SESSION_SUPPORT_ID);
