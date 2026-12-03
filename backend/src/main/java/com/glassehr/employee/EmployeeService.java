@@ -20,9 +20,12 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import com.glassehr.webhook.WebhookEvent;
+import com.glassehr.webhook.WebhookEventType;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,6 +54,13 @@ public class EmployeeService {
     private final RecordRetentionCalculator retention;
     private final OrgWriteLock orgLock;
     private final Clock clock;
+    /** 웹훅 이벤트(#204). 단위 테스트처럼 주입하지 않으면 보내지 않는다. */
+    private ApplicationEventPublisher events = e -> { };
+
+    @Autowired
+    void setEvents(ApplicationEventPublisher events) {
+        this.events = events;
+    }
 
     @Autowired
     public EmployeeService(EmployeeRepository employees, EmpNoGenerator empNos, CommonCodeRepository codes,
@@ -111,6 +121,7 @@ public class EmployeeService {
         if (req.rrn() != null) {
             masked = rrns.save(enterCd, e.getEmpId(), req.rrn(), actor);
         }
+        events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.EMPLOYEE_CREATED, e.getEmpId(), e.getEmpId()));
         return EmployeeView.of(e, masked);
     }
 
@@ -156,9 +167,14 @@ public class EmployeeService {
                 req.contractEndDate(), req.employmentTypeCode(), req.weeklyContractMinutes(), req.workLocationCode(),
                 req.employmentNote(), req.otherNote());
         validate(e.getEnterCd(), info, e.getHireDate());
+        List<String> changed = WebhookEvent.changedComponents(e.basicInfo(), info);
         Map<String, Object> before = supportFields(e);
         e.updateBasicInfo(info, now());
         employees.saveAndFlush(e);
+        if (!changed.isEmpty()) {
+            // 웹훅 본문에는 바뀐 항목 이름만 넣는다(값은 Open API 로 조회, #204).
+            events.publishEvent(new WebhookEvent(e.getEnterCd(), WebhookEventType.EMPLOYEE_UPDATED, empId, empId, changed));
+        }
         // 지원 전환 중이면 변경 전후를 작업 기록에 남긴다(#198, 설계 4.2 — 값은 기록할 때 마스킹). 평소엔 아무것도 안 한다.
         SupportActionContext.change("EMPLOYEE", empId, before, supportFields(e));
         return EmployeeView.of(e, rrns.masked(enterCd, empId).orElse(null));
@@ -191,6 +207,7 @@ public class EmployeeService {
         }
         e.retire(req.retireDate(), reason, blankToNull(req.reasonDetail()), until, now());
         employees.saveAndFlush(e);
+        events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.EMPLOYEE_RETIRED, empId, empId));
         return EmployeeView.of(e, rrns.masked(enterCd, empId).orElse(null));
     }
 

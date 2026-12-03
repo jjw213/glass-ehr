@@ -38,7 +38,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import com.glassehr.webhook.WebhookEvent;
+import com.glassehr.webhook.WebhookEventType;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -68,6 +71,13 @@ public class FamilyLeaveService {
     private final LegalRateService rates;
     private final OrgWriteLock orgLock;
     private final Clock clock;
+    /** 웹훅 이벤트(#204, 휴가 = 휴직·단축 신청). 단위 테스트처럼 주입하지 않으면 보내지 않는다. */
+    private ApplicationEventPublisher events = e -> { };
+
+    @Autowired
+    void setEvents(ApplicationEventPublisher events) {
+        this.events = events;
+    }
 
     @Autowired
     public FamilyLeaveService(FamilyLeaveRequestRepository requests, EmployeeRepository employees,
@@ -132,6 +142,7 @@ public class FamilyLeaveService {
                 d.childLabel(), d.childBirthDate(), d.familyRelation(), d.startDate(), d.endDate(), d.workPatternId(),
                 d.extension(), req.reason().strip(), warnings.isEmpty() ? null : String.join("\n", warnings), actor,
                 now()));
+        publish(saved, WebhookEventType.LEAVE_REQUESTED);
         return RequestView.of(saved);
     }
 
@@ -177,7 +188,9 @@ public class FamilyLeaveService {
                     new AssignRequest(before.patternId(), next, label + " 종료, 원래 근무유형"), actor);
             r.approveReduced(reduced.assignId(), restore.assignId(), actor, now());
         }
-        return RequestView.of(requests.saveAndFlush(r));
+        FamilyLeaveRequest approved = requests.saveAndFlush(r);
+        publish(approved, WebhookEventType.LEAVE_APPROVED);
+        return RequestView.of(approved);
     }
 
     @Transactional
@@ -188,7 +201,9 @@ public class FamilyLeaveService {
         }
         FamilyLeaveRequest r = lockRequested(enterCd, reqId, "반려할");
         r.decide(Status.REJECTED, actor, now(), n);
-        return RequestView.of(requests.saveAndFlush(r));
+        FamilyLeaveRequest rejected = requests.saveAndFlush(r);
+        publish(rejected, WebhookEventType.LEAVE_REJECTED);
+        return RequestView.of(rejected);
     }
 
     /** 승인 전 신청 취소. 승인된 신청은 인사발령 취소·근무유형 재배정으로 되돌린다(후속 이슈). */
@@ -196,7 +211,13 @@ public class FamilyLeaveService {
     public RequestView cancel(String enterCd, long reqId, String note, String actor) {
         FamilyLeaveRequest r = lockRequested(enterCd, reqId, "취소할");
         r.decide(Status.CANCELLED, actor, now(), blankToNull(note));
-        return RequestView.of(requests.saveAndFlush(r));
+        FamilyLeaveRequest cancelled = requests.saveAndFlush(r);
+        publish(cancelled, WebhookEventType.LEAVE_CANCELLED);
+        return RequestView.of(cancelled);
+    }
+
+    private void publish(FamilyLeaveRequest r, WebhookEventType type) {
+        events.publishEvent(WebhookEvent.of(r.getEnterCd(), type, r.getReqId(), r.getEmpId()));
     }
 
     // ---------------------------------------------------------------- 남은 기간

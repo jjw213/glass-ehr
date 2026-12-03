@@ -38,7 +38,10 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
+import com.glassehr.webhook.WebhookEvent;
+import com.glassehr.webhook.WebhookEventType;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -76,6 +79,13 @@ public class AppointmentService {
     private final com.glassehr.org.OrgWriteLock orgLock;
     private final AppointmentTypeRules apptTypes;
     private final EnterSettingService settings;
+    /** 웹훅 이벤트(#204). 단위 테스트처럼 주입하지 않으면 보내지 않는다. */
+    private ApplicationEventPublisher events = e -> { };
+
+    @Autowired
+    void setEvents(ApplicationEventPublisher events) {
+        this.events = events;
+    }
 
     @Autowired
     public AppointmentService(HrAppointmentRepository appointments, HrAppointmentCancelRepository cancels,
@@ -207,6 +217,7 @@ public class AppointmentService {
         Content c = resolve(e, draftOf(req), null);
         String apptNo = apptNos.next(today().getYear());
         HrAppointment a = appointments.saveAndFlush(new HrAppointment(e.getEnterCd(), apptNo, empId, c, now()));
+        events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.APPOINTMENT_CREATED, a.getApptId(), empId));
         return AppointmentView.of(a, null, null);
     }
 
@@ -223,6 +234,7 @@ public class AppointmentService {
         Map<String, Object> before = supportFields(a);
         a.update(c, now());
         appointments.saveAndFlush(a);
+        events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.APPOINTMENT_UPDATED, apptId, e.getEmpId()));
         // 지원 전환 중이면 변경 전후를 작업 기록에 남긴다(#198, 설계 4.2). 평소엔 아무것도 안 한다.
         SupportActionContext.change("APPOINTMENT", apptId, before, supportFields(a));
         return view(a);
@@ -266,6 +278,7 @@ public class AppointmentService {
         a.confirm(c, now());
         appointments.saveAndFlush(a);
         apply(e);
+        events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.APPOINTMENT_CONFIRMED, apptId, e.getEmpId()));
         return view(a);
     }
 
@@ -295,6 +308,8 @@ public class AppointmentService {
         LocalDateTime now = now();
         HrAppointment cancel = appointments.saveAndFlush(new HrAppointment(e.getEnterCd(), apptNo, empId, c, now));
         cancels.saveAndFlush(new HrAppointmentCancel(e.getEnterCd(), cancel.getApptId(), apptId, now));
+        events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.APPOINTMENT_CANCELLED, cancel.getApptId(),
+                empId));
         return AppointmentView.of(cancel, apptId, null);
     }
 

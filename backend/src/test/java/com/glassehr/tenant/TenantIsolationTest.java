@@ -145,6 +145,10 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM tenant_api_call_log WHERE key_id IN (SELECT key_id FROM tenant_api_key"
                 + " WHERE created_by IN (?, ?))", adminId, otherId);
         jdbc.update("DELETE FROM tenant_api_key WHERE created_by IN (?, ?)", adminId, otherId);
+        // 웹훅 사례(#204)가 만든 웹훅·전송 기록
+        jdbc.update("DELETE FROM tenant_webhook_delivery WHERE webhook_id IN (SELECT webhook_id FROM tenant_webhook"
+                + " WHERE created_by IN (?, ?))", adminId, otherId);
+        jdbc.update("DELETE FROM tenant_webhook WHERE created_by IN (?, ?)", adminId, otherId);
         jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM overtime_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
@@ -466,6 +470,61 @@ class TenantIsolationTest {
                 .andExpect(status().isUnauthorized());
         // 세션 쿠키로는 Open API 를 못 부른다(키만 믿는다).
         mvc.perform(get("/open-api/v1/employees").cookie(t2)).andExpect(status().isUnauthorized());
+    }
+
+    @Autowired
+    private org.springframework.context.ApplicationEventPublisher events;
+
+    @Test
+    void 웹훅은_등록한_고객사_법인_이벤트만_받고_다른_고객사는_관리할_수_없다() throws Exception {
+        Cookie t1 = session("T001", A, adminId);
+        Cookie t2 = session(T002, other, otherId);
+        // 내부 주소·http 는 등록 거부(SSRF 방지). 문서용 공개 주소(TEST-NET-3)는 DNS 없이 통과한다.
+        for (String bad : new String[] {"http://203.0.113.10/hook", "https://10.0.0.1/hook", "https://127.0.0.1/hook",
+                "https://169.254.169.254/latest", "https://localhost/hook"}) {
+            mvc.perform(csrf(post("/api/admin/webhooks")).cookie(t2).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"url\":\"" + bad + "\",\"events\":[\"employee.updated\"]}"))
+                    .andExpect(status().isBadRequest());
+        }
+        String registered = body(mvc.perform(csrf(post("/api/admin/webhooks")).cookie(t2)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"url\":\"https://203.0.113.10/it-hook\",\"events\":[\"employee.updated\",\"leave.requested\"]}"))
+                .andExpect(status().isCreated()));
+        String secret = JsonPath.read(registered, "$.secret");
+        Integer hookId = JsonPath.read(registered, "$.webhook.webhookId");
+        assertThat(secret).startsWith("whsec_");
+        assertThat(body(mvc.perform(get("/api/admin/webhooks").cookie(t2)).andExpect(status().isOk())))
+                .contains("it-hook").doesNotContain(secret);
+
+        // 이벤트: T002 법인 사원 수정 → 전송 기록 1건(본문에 이름·주소 값 없음). 근태가 꺼진 T002 에는 휴가 이벤트를 넣지 않는다.
+        events.publishEvent(new com.glassehr.webhook.WebhookEvent(other, com.glassehr.webhook.WebhookEventType.EMPLOYEE_UPDATED,
+                otherEmp, otherEmp, java.util.List.of("name", "address")));
+        events.publishEvent(com.glassehr.webhook.WebhookEvent.of(other, com.glassehr.webhook.WebhookEventType.LEAVE_REQUESTED,
+                1L, otherEmp));
+        // 다른 법인(C001) 이벤트는 T002 웹훅에 들어가지 않는다.
+        events.publishEvent(com.glassehr.webhook.WebhookEvent.of(A, com.glassehr.webhook.WebhookEventType.EMPLOYEE_UPDATED,
+                1L, 1L));
+        String deliveries = body(mvc.perform(get("/api/admin/webhooks/" + hookId + "/deliveries").cookie(t2))
+                .andExpect(status().isOk()).andExpect(jsonPath("$", Matchers.hasSize(1))));
+        assertThat(deliveries).contains("employee.updated").contains("changedFields").contains("address")
+                .doesNotContain("예시사원격리").doesNotContain("가상시 예시구");
+        Integer deliveryId = JsonPath.read(deliveries, "$[0].deliveryId");
+
+        // T001 에는 안 보이고, 그 ID 로 해지·기록·재전송은 404.
+        assertThat(body(mvc.perform(get("/api/admin/webhooks").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain("it-hook");
+        mvc.perform(get("/api/admin/webhooks/" + hookId + "/deliveries").cookie(t1)).andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/admin/webhooks/" + hookId + "/deliveries/" + deliveryId + "/resend")).cookie(t1))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(delete("/api/admin/webhooks/" + hookId)).cookie(t1)).andExpect(status().isNotFound());
+        // 역할 없는 같은 법인 계정은 403.
+        mvc.perform(get("/api/admin/webhooks").cookie(session(T002, other, thirdId))).andExpect(status().isForbidden());
+
+        // 해지하면 기다리던 전송은 FAILED.
+        mvc.perform(csrf(delete("/api/admin/webhooks/" + hookId)).cookie(t2)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DISABLED"));
+        assertThat(jdbc.queryForObject("SELECT delivery_status FROM tenant_webhook_delivery WHERE delivery_id = ?",
+                String.class, deliveryId)).isEqualTo("FAILED");
     }
 
     @Test

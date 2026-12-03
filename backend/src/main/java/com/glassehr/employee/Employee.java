@@ -169,6 +169,13 @@ public class Employee {
         return e;
     }
 
+    /** 지금 일반 기재사항(수정 전후 비교용, 웹훅 바뀐 항목 이름 #204). */
+    BasicInfo basicInfo() {
+        return new BasicInfo(name, gender, birthDate, address, careerHistory, jobDescription, jobFamilyCode,
+                renewalDate, contractStartDate, contractEndDate, employmentTypeCode, weeklyContractMinutes,
+                workLocationCode, employmentNote, otherNote);
+    }
+
     void updateBasicInfo(BasicInfo info, LocalDateTime now) {
         apply(info, now);
     }
