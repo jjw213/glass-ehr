@@ -135,6 +135,13 @@ public class EmployeeService {
 
     // ---------------------------------------------------------------- 수정
 
+    /** 지원 전환 작업 기록용 화면 표시명·값(인적사항 수정이 바꾸는 항목). */
+    private static Map<String, Object> supportFields(Employee e) {
+        return SupportActionContext.fields("이름", e.getName(), "성별", e.getGender(), "생년월일", e.getBirthDate(),
+                "주소", e.getAddress(), "경력", e.getCareerHistory(), "담당업무", e.getJobDescription(),
+                "고용형태", e.getEmploymentTypeCode(), "근무지", e.getWorkLocationCode());
+    }
+
     /** 명부 기본정보 수정. 소속·직급·직책·사번·입사일·퇴직 정보는 바꾸지 않는다. */
     @Transactional
     public EmployeeView update(String enterCd, long empId, EmployeeUpdateRequest req) {
@@ -144,8 +151,11 @@ public class EmployeeService {
                 req.contractEndDate(), req.employmentTypeCode(), req.weeklyContractMinutes(), req.workLocationCode(),
                 req.employmentNote(), req.otherNote());
         validate(e.getEnterCd(), info, e.getHireDate());
+        Map<String, Object> before = supportFields(e);
         e.updateBasicInfo(info, now());
         employees.saveAndFlush(e);
+        // 지원 전환 중이면 변경 전후를 작업 기록에 남긴다(#198, 설계 4.2 — 값은 기록할 때 마스킹). 평소엔 아무것도 안 한다.
+        SupportActionContext.change("EMPLOYEE", empId, before, supportFields(e));
         return EmployeeView.of(e, rrns.masked(enterCd, empId).orElse(null));
     }
 

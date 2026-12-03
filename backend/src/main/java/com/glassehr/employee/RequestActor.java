@@ -10,8 +10,17 @@ import java.util.Locale;
  *
  * @param homeEnterCd 요청한 사람의 주체 법인(로그인한 법인, AuthUser.homeEnterCd). 주민등록번호 조회 로그의
  *                    accessor_enter_cd 에 남긴다(docs/tenant-design.md 4.4). 대상 법인은 서비스 인자 enterCd 로 따로 받는다.
+ * @param supportId      사용자 지원 전환 중이면 support_login_session.support_id(#198). 평소엔 null.
+ *                       이때 actorId·role 은 대상자(subject) 기준이다
+ * @param supportActorId 지원 전환 중이면 실제로 요청한 관리자(actor) 로그인 아이디. 평소엔 null
  */
-public record RequestActor(String actorId, Role role, String clientIp, String homeEnterCd) {
+public record RequestActor(String actorId, Role role, String clientIp, String homeEnterCd, Long supportId,
+        String supportActorId) {
+
+    /** 지원 전환이 아닌 평소 요청자. */
+    public RequestActor(String actorId, Role role, String clientIp, String homeEnterCd) {
+        this(actorId, role, clientIp, homeEnterCd, null, null);
+    }
 
     public enum Role {
         ADMIN,

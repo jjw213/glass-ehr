@@ -73,13 +73,28 @@ public class RrnAccessLog {
     @Column(name = "result", nullable = false, updatable = false)
     private Result result;
 
+    /** 지원 전환 중 열람이면 전환 id(#198, docs/support-login-design.md 4.3). 평소엔 null. */
+    @Column(name = "support_id", updatable = false)
+    private Long supportId;
+
+    /** 지원 전환 중 열람이면 화면에 보인 대상자 아이디. 이때 accessorId 는 실제로 본 관리자. 평소엔 null. */
+    @Column(name = "subject_login_id", updatable = false)
+    private String subjectLoginId;
+
     protected RrnAccessLog() {
     }
 
     RrnAccessLog(String enterCd, RequestActor actor, long empId, Purpose purpose, Result result, LocalDateTime at) {
         this.enterCd = enterCd;
         this.accessorEnterCd = actor.homeEnterCd();
-        this.accessorId = actor.actorId();
+        // 개인정보 보호법 제29조·안전성 확보조치 기준(접속기록): 지원 전환 중이면 실제로 본 사람(관리자)과 대상자를 함께 남긴다.
+        if (actor.supportId() != null) {
+            this.accessorId = actor.supportActorId();
+            this.supportId = actor.supportId();
+            this.subjectLoginId = actor.actorId();
+        } else {
+            this.accessorId = actor.actorId();
+        }
         this.accessorRole = actor.role() == null ? null : actor.role().name();
         this.empId = empId;
         this.purpose = purpose;
@@ -122,5 +137,13 @@ public class RrnAccessLog {
 
     public Result getResult() {
         return result;
+    }
+
+    public Long getSupportId() {
+        return supportId;
+    }
+
+    public String getSubjectLoginId() {
+        return subjectLoginId;
     }
 }

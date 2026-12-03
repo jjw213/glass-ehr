@@ -87,12 +87,29 @@ public class PrivacyAccessLog {
     @Column(name = "accessed_at", nullable = false, updatable = false)
     private LocalDateTime accessedAt;
 
+    /** 지원 전환 중 열람이면 전환 id(#198, docs/support-login-design.md 4.3). 평소엔 null. */
+    @Column(name = "support_id", updatable = false)
+    private Long supportId;
+
+    /** 지원 전환 중 열람이면 화면에 보인 대상자 아이디. 이때 accessorId 는 실제로 본 관리자. 평소엔 null. */
+    @Column(name = "subject_login_id", updatable = false)
+    private String subjectLoginId;
+
     protected PrivacyAccessLog() {
     }
 
     PrivacyAccessLog(String enterCd, String accessorEnterCd, String accessorId, String accessorRoles,
             Long targetEmpId, Item item, Action action, Result result, String clientIp, String requestPath,
             LocalDateTime accessedAt) {
+        this(enterCd, accessorEnterCd, accessorId, accessorRoles, targetEmpId, item, action, result, clientIp,
+                requestPath, accessedAt, null, null);
+    }
+
+    PrivacyAccessLog(String enterCd, String accessorEnterCd, String accessorId, String accessorRoles,
+            Long targetEmpId, Item item, Action action, Result result, String clientIp, String requestPath,
+            LocalDateTime accessedAt, Long supportId, String subjectLoginId) {
+        this.supportId = supportId;
+        this.subjectLoginId = cut(subjectLoginId, 50);
         this.enterCd = enterCd;
         this.accessorEnterCd = accessorEnterCd;
         this.accessorId = cut(accessorId, 50);
@@ -156,5 +173,13 @@ public class PrivacyAccessLog {
 
     public LocalDateTime getAccessedAt() {
         return accessedAt;
+    }
+
+    public Long getSupportId() {
+        return supportId;
+    }
+
+    public String getSubjectLoginId() {
+        return subjectLoginId;
     }
 }

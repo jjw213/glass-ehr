@@ -135,7 +135,14 @@ public class OrgDeptService {
         DeptAttrs attrs = new DeptAttrs(req.name().strip(), req.parentDeptId(), req.headEmpId(), req.sortOrder());
         OrgDeptHist h = hists.saveAndFlush(new OrgDeptHist(enterCd, dept.getDeptId(), d, attrs, DeptChangeType.CREATE,
                 blankToNull(req.reason()), now));
+        SupportActionContext.change("DEPT", dept.getDeptId(), null, supportFields(attrs)); // #198 지원 전환 작업 기록
         return DeptView.of(dept, h);
+    }
+
+    /** 지원 전환 작업 기록용 화면 표시명·값. */
+    private static Map<String, Object> supportFields(DeptAttrs a) {
+        return SupportActionContext.fields("부서명", a.name(), "상위부서", a.parentDeptId(), "부서장", a.headEmpId(),
+                "정렬순서", a.sortOrder());
     }
 
     // ---------------------------------------------------------------- 변경
@@ -170,6 +177,8 @@ public class OrgDeptService {
         hists.saveAndFlush(latest);
         OrgDeptHist h = hists.saveAndFlush(new OrgDeptHist(enterCd, deptId, d, after, DeptChangeType.of(before, after),
                 blankToNull(req.reason()), now));
+        // 지원 전환 중이면 변경 전후를 작업 기록에 남긴다(#198, 설계 4.2). 평소엔 아무것도 안 한다.
+        SupportActionContext.change("DEPT", deptId, supportFields(before), supportFields(after));
         return DeptView.of(dept, h);
     }
 

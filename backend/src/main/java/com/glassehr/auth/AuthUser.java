@@ -109,6 +109,8 @@ public record AuthUser(String tenantId, String enterCd, String homeEnterCd, Stri
         } else {
             r = RequestActor.Role.EMPLOYEE;
         }
-        return new RequestActor(loginId, r, clientIp, homeEnterCd);
+        // 지원 전환 중이면 관리자·전환 id 를 함께 넘겨 주민등록번호 열람 로그에 남긴다(#198, 설계 4.3).
+        return support == null ? new RequestActor(loginId, r, clientIp, homeEnterCd)
+                : new RequestActor(loginId, r, clientIp, homeEnterCd, support.supportId(), support.actorLoginId());
     }
 }
