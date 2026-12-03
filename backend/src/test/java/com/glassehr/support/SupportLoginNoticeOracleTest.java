@@ -72,7 +72,6 @@ class SupportLoginNoticeOracleTest {
         subjectEmp = employee("예시대상자알림");
         jdbc.update("INSERT INTO app_user (enter_cd, login_id, active_yn, password_hash, password_changed_at, emp_id)"
                 + " VALUES (?, ?, 'Y', ?, SYSTIMESTAMP, ?)", C, subjectId, LoginService.hash("Example-pw-200!"), subjectEmp);
-        jdbc.update("INSERT INTO app_user_role (enter_cd, login_id, role_code) VALUES (?, ?, 'EMPLOYEE')", C, subjectId);
     }
 
     @AfterEach
@@ -89,7 +88,6 @@ class SupportLoginNoticeOracleTest {
         }
         jdbc.update("DELETE FROM support_login_action WHERE enter_cd = ? AND subject_login_id = ?", C, subjectId);
         jdbc.update("DELETE FROM support_login_session WHERE enter_cd = ? AND subject_login_id = ?", C, subjectId);
-        jdbc.update("DELETE FROM app_user_role WHERE enter_cd = ? AND login_id = ?", C, subjectId);
         jdbc.update("DELETE FROM app_user WHERE enter_cd = ? AND login_id = ?", C, subjectId);
     }
 
