@@ -101,8 +101,9 @@ class TenantTerminationOracleTest {
                 + " DATE '1880-01-01', '가상시 예시구 샘플로 0', '시험', DATE '1903-01-01', 'REGULAR')", enter,
                 "예시사원" + mark + suffix);
         jdbc.update("INSERT INTO worker_rep_agreement (enter_cd, agreement_kind, title, rep_type, signed_date,"
-                + " effective_from, document_ref, created_by) VALUES (?, 'HOLIDAY_SUBSTITUTION', ?, 'MAJORITY_REP',"
-                + " DATE '1904-01-01', DATE '1904-01-01', '가상 문서', 'it-hr')", enter, "IT 합의서 " + mark);
+                + " effective_from, document_ref, created_by, updated_by) VALUES (?, 'HOLIDAY_SUBSTITUTION', ?,"
+                + " 'MAJORITY_REP', DATE '1904-01-01', DATE '1904-01-01', '가상 문서', 'it-hr', 'it-hr')", enter,
+                "IT 합의서 " + mark);
         long agreement = jdbc.queryForObject("SELECT agreement_id FROM worker_rep_agreement WHERE enter_cd = ?",
                 Long.class, enter);
         byte[] content = ("첨부-" + mark + suffix).getBytes(StandardCharsets.UTF_8);

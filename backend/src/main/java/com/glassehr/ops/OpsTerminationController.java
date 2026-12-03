@@ -8,6 +8,7 @@ import java.util.function.Supplier;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -15,6 +16,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -59,6 +62,13 @@ public class OpsTerminationController {
             @RequestBody(required = false) ExportRequest body, OpsUser user, HttpServletRequest req) {
         boolean includeRrn = body != null && Boolean.TRUE.equals(body.includeRrn());
         return run(() -> service.createExport(tenantId, includeRrn, user, req.getRemoteAddr()));
+    }
+
+    /** 링크 미리보기의 HEAD 요청은 파일과 1회 사용 기록을 건드리지 않고 거절한다. */
+    @RequestMapping(path = "/api/ops/tenant-exports/{token}", method = RequestMethod.HEAD)
+    @PublicApi
+    public ResponseEntity<Void> rejectDownloadHead(@PathVariable String token) {
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).allow(HttpMethod.GET).build();
     }
 
     /** 1회용 내려받기 링크. 없는·이미 쓴·만료된 링크는 모두 같은 404. */
