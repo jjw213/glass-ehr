@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuRefreshCw, LuShieldAlert, LuShieldCheck } from 'react-icons/lu';
-import { Badge, Card, CardHead, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, PageHead, Segmented } from '../components/ui';
+import { SupportLoginLogViewer } from './AccountAccessPage';
 import { seoulToday } from '../api/employees';
 import {
   ACTION_LABEL, ITEM_LABEL, labelOf, privacyLogApi, PURPOSE_LABEL, RESULT_LABEL, validateQuery,
@@ -26,7 +27,26 @@ export function PrivacyLogsPage() {
       </>
     );
   }
-  return <PrivacyLogViewer api={privacyLogApi} today={seoulToday()} />;
+  return <PrivacyLogTabs />;
+}
+
+const TABS = ['개인정보 조회', '지원 전환'] as const;
+
+/** 개인정보 조회 로그와 지원 전환 기록(#199, 설계 5.4) 탭. 둘 다 PRIVACY_LOG_READ(서버가 검사). */
+function PrivacyLogTabs() {
+  const [tab, setTab] = useState<(typeof TABS)[number]>('개인정보 조회');
+  const today = seoulToday();
+  return (
+    <>
+      <Segmented options={TABS} value={tab} onChange={setTab} />
+      {tab === '지원 전환' ? (
+        <>
+          <PageHead title="지원 전환 기록" sub="관리자가 누구의 화면으로, 왜, 언제 전환해 무엇을 했는지 봐요" />
+          <SupportLoginLogViewer from={daysBefore(today, DEFAULT_DAYS)} to={today} />
+        </>
+      ) : <PrivacyLogViewer api={privacyLogApi} today={today} />}
+    </>
+  );
 }
 
 /** 30일 전 'YYYY-MM-DD'(서버 기본 조회 기간과 같음. 화면 기본값이지 법령 기준값이 아님). */

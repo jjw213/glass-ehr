@@ -35,7 +35,7 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, a
     homeEnterCd: auth.homeEnterCd,
     modules: auth.modules,
     trialEndsAt: auth.trialEndsAt,
-    support: auth.support ?? null,
+    support: auth.support,
     annualLeave,
   };
 }
@@ -53,7 +53,8 @@ export async function loadAppData(get: Get): Promise<AppData> {
   // 사원·부서·요약·메시지는 서버가 세션의 현재 법인(#120 전환 포함) 조건으로 거른다. 화면은 법인 코드를 보내지 않는다.
   const [tree, threads] = await Promise.all([
     get<OrgTree>(`/org/tree?date=${encodeURIComponent(seoulToday())}`),
-    auth.modules == null || auth.modules.includes('messages') ? get<MessageThread[]>('/threads') : Promise.resolve([]),
+    // 지원 전환 중에는 메신저 전체를 서버가 막는다(#197, 403) → 부르지 않는다.
+    !auth.support && (auth.modules == null || auth.modules.includes('messages')) ? get<MessageThread[]>('/threads') : Promise.resolve([]),
   ]);
   // 사원 목록은 권한에 맞게 서버가 거른다(일반 사원은 본인만). 요약은 볼 권한이 있을 때만 부른다(없으면 403).
   // 그룹 관리자의 전환 목록은 세션 고객사의 법인만 주는 /auth/switch-enters 에서 받는다(#152).
