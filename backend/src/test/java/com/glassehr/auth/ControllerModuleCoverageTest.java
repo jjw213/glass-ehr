@@ -83,6 +83,8 @@ class ControllerModuleCoverageTest {
                 "TenantCodeController.current", "TenantCodeController.enterCode", "TenantCodeController.clear",
                 // 로그인 전 무료체험 신청(#178) — 공개 API, 고객사가 아직 없다
                 "TrialController.apply",
+                // 로그인 전 SSO 시작·발급자 콜백(#205) — 공개 API, 아직 세션이 없다
+                "SsoController.start", "SsoController.callback",
                 // 지원 전환 상태·종료(#197) — 어느 모듈을 구독하든 전환을 끝낼 수 있어야 한다
                 "SupportLoginController.current", "SupportLoginController.end");
     }

@@ -39,8 +39,8 @@ CREATE TABLE tenant_sso_config (
 
     CONSTRAINT pk_tenant_sso_config PRIMARY KEY (tenant_id),
     CONSTRAINT fk_tenant_sso_config_tenant FOREIGN KEY (tenant_id) REFERENCES tenant (tenant_id),
-    CONSTRAINT fk_tenant_sso_config_bg FOREIGN KEY (break_glass_enter_cd, break_glass_login_id)
-        REFERENCES app_user (enter_cd, login_id),
+    -- 비상용 계정은 FK 를 걸지 않는다: 고객사 단위(전체 공통) 테이블이 법인별 app_user 를 참조하면 법인 경계가 깨진다
+    -- (TenantSchemaScriptTest). 저장할 때 SsoService 가 이 고객사의 사용 중인 GROUP_ADMIN 인지 검사한다.
     CONSTRAINT ck_tenant_sso_issuer CHECK (issuer LIKE 'http%://%'),
     CONSTRAINT ck_tenant_sso_match CHECK (match_by IN ('EMAIL', 'EMP_NO')),
     CONSTRAINT ck_tenant_sso_match_cfg CHECK ((match_by = 'EMAIL' AND allowed_domains IS NOT NULL)
