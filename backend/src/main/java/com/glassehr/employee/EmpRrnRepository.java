@@ -17,6 +17,9 @@ public interface EmpRrnRepository extends JpaRepository<EmpRrn, Long> {
 
     Optional<EmpRrn> findByEnterCdAndEmpId(String enterCd, Long empId);
 
+    /** 해지 고객사 내보내기(#181)에서 법인의 모든 행을 사원 ID 순으로 읽는다. */
+    List<EmpRrn> findByEnterCdOrderByEmpIdAsc(String enterCd);
+
     boolean existsByEnterCdAndRrnHash(String enterCd, byte[] rrnHash);
 
     boolean existsByEnterCdAndRrnHashAndEmpIdNot(String enterCd, byte[] rrnHash, Long empId);

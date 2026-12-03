@@ -418,6 +418,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V065__tenant_api_key.sql"))
                     .execute(dataSource);
         }
+        Integer tenantExport = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_EXPORT'", Integer.class);
+        if (tenantExport == null || tenantExport == 0) {
+            // #181: 계약 해지 고객사 내보내기·파기 확인서·운영자 감사 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V066__tenant_termination.sql"))
+                    .execute(dataSource);
+        }
         Integer supportLogin = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SUPPORT_LOGIN_SESSION'", Integer.class);
         if (supportLogin == null || supportLogin == 0) {

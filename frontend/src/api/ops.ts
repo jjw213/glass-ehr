@@ -83,6 +83,67 @@ export interface OpsApi {
   /** 데모 데이터가 남았는지·지우기 (#178, 정식 전환 때) */
   demoData(tenantId: string): Promise<{ present: boolean }>;
   clearDemo(tenantId: string): Promise<{ removedEmployees: number }>;
+  /** 계약 해지·데이터 내보내기·파기 확인서 (#181) */
+  termination(tenantId: string): Promise<OpsTermination>;
+  terminate(tenantId: string, reason: string): Promise<OpsTermination>;
+  createExport(tenantId: string, includeRrn: boolean): Promise<OpsExportCreated>;
+}
+
+/** 내보내기 파일 기록 (#181). 파일은 내려받거나 만료되면 지운다. */
+export interface OpsExportRow {
+  exportId: number;
+  includeRrn: boolean;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+  downloadedAt: string | null;
+  fileAvailable: boolean;
+  tableCount: number;
+  rowCount: number;
+  attachCount: number;
+  fileBytes: number;
+}
+
+/** 파기 확인서 (#181). tableCounts = 테이블별 삭제 행 수. */
+export interface OpsDestructionCert {
+  certId: number;
+  tenantId: string;
+  tenantName: string;
+  terminatedAt: string;
+  destroyedAt: string;
+  retentionDays: number;
+  exportId: number;
+  enterCds: string[];
+  totalRows: number;
+  tableCounts: Record<string, number>;
+  keyDestroyed: boolean;
+  backupNotice: string;
+  destroyedBy: string;
+}
+
+export interface OpsTermination {
+  tenantId: string;
+  status: TenantStatus;
+  terminatedAt: string | null;
+  retentionDays: number;
+  /** 파기할 수 있는 가장 이른 시각(해지 전이면 null) */
+  destroyAfter: string | null;
+  exportDownloaded: boolean;
+  destroyedAt: string | null;
+  exports: OpsExportRow[];
+  certificate: OpsDestructionCert | null;
+}
+
+/** 만든 내보내기. password·downloadPath 는 이 응답에서 한 번만 온다. */
+export interface OpsExportCreated {
+  exportId: number;
+  downloadPath: string;
+  password: string;
+  expiresAt: string;
+  tableCount: number;
+  rowCount: number;
+  attachCount: number;
+  fileBytes: number;
 }
 
 const enc = encodeURIComponent;
@@ -103,6 +164,9 @@ export const httpOpsApi: OpsApi = {
   rejectTrial: (id, reason) => call('POST', `/ops/trial-applications/${id}/reject`, { reason }),
   demoData: (id) => call('GET', `/ops/tenants/${enc(id)}/demo-data`),
   clearDemo: (id) => call('DELETE', `/ops/tenants/${enc(id)}/demo-data`),
+  termination: (id) => call('GET', `/ops/tenants/${enc(id)}/termination`),
+  terminate: (id, reason) => call('POST', `/ops/tenants/${enc(id)}/terminate`, { reason }),
+  createExport: (id, includeRrn) => call('POST', `/ops/tenants/${enc(id)}/exports`, { includeRrn }),
 };
 
 export const TRIAL_STATUS_LABEL: Record<OpsTrialApplication['status'], string> = {
@@ -143,4 +207,6 @@ export const OPS_ACTION_LABEL: Record<string, string> = {
   TENANT_DETAIL_VIEW: '고객사 상세 조회', TENANT_STATUS_CHANGE: '고객사 상태 변경', TENANT_MODULE_CHANGE: '모듈 변경',
   TRIAL_LIST_VIEW: '체험 신청 조회', TRIAL_APPROVE: '체험 승인', TRIAL_REJECT: '체험 거절',
   TRIAL_EXPIRE: '체험 만료 정지', TRIAL_DEMO_CLEAR: '데모 데이터 지우기',
+  TENANT_TERMINATE: '계약 해지', TENANT_TERMINATION_VIEW: '해지 정보 조회', TENANT_EXPORT_CREATE: '데이터 내보내기',
+  TENANT_EXPORT_DOWNLOAD: '내보내기 내려받음', TENANT_DESTROY: '데이터 파기',
 };
