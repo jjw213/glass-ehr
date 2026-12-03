@@ -102,7 +102,8 @@ class SupportBlockCoverageTest {
     void 경로_규칙에_걸리는_API는_모두_막는다() throws Exception {
         Set<String> missing = new TreeSet<>();
         for (Api a : apis()) {
-            String path = a.key().substring(a.key().indexOf(' ') + 1);
+            // 경로 변수 이름({loginId} 등)은 동작이 아니라 규칙에서 뺀다(역할 회수 API 가 로그인 정보 변경으로 걸리지 않게).
+            String path = a.key().substring(a.key().indexOf(' ') + 1).replaceAll("\\{[^}]*}", "{}");
             boolean rule = DECISION.matcher(path).matches() || CREDENTIAL.matcher(path).matches()
                     || PAYROLL_CONFIRM.matcher(path).matches() || path.startsWith("/api/threads");
             if (rule && !a.blocked()) {
