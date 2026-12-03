@@ -57,7 +57,7 @@ class MessageControllerTest {
     @Test
     void 메시지_목록은_페이지_인자를_넘긴다() throws Exception {
         when(service.messages(any(), eq(3L), eq(40L), eq(20)))
-                .thenReturn(new MessagePage(List.of(new MessageView(39, 5, true, "보냄", T)), true));
+                .thenReturn(new MessagePage(List.of(new MessageView(39, 5, true, "보냄", T, "USER")), true));
         mvc.perform(get("/api/threads/3/messages?beforeId=40&size=20").header("X-Actor-Id", "emp1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.messages[0].id").value(39))
@@ -68,7 +68,7 @@ class MessageControllerTest {
 
     @Test
     void 보내기는_201과_보낸_메시지() throws Exception {
-        when(service.send(any(), eq(3L), eq("안녕"))).thenReturn(new MessageView(41, 5, true, "안녕", T));
+        when(service.send(any(), eq(3L), eq("안녕"))).thenReturn(new MessageView(41, 5, true, "안녕", T, "USER"));
         mvc.perform(post("/api/threads/3/messages").header("X-Actor-Id", "emp1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"text\":\"안녕\"}"))
                 .andExpect(status().isCreated())

@@ -146,14 +146,16 @@ class MessageServiceTest {
     void 메시지_페이지는_오래된_것부터_다음_페이지_여부와_함께() {
         member(1);
         when(repo.messagesBefore(C, 1L, 50L, 3)).thenReturn(List.of(
-                new MessageRow(49, 7, "c", NOW), new MessageRow(48, 5, "b", NOW), new MessageRow(47, 7, "a", NOW)));
+                new MessageRow(49, 7, "c", NOW, "USER"), new MessageRow(48, 5, "b", NOW, "USER"),
+                new MessageRow(47, 7, "a", NOW, "USER")));
         var page = service.messages(ME, 1, 50L, 2);
         assertThat(page.hasMore()).isTrue();
         assertThat(page.messages()).extracting(MessageDtos.MessageView::id).containsExactly(48L, 49L);
         assertThat(page.messages()).extracting(MessageDtos.MessageView::mine).containsExactly(true, false);
 
         when(repo.messagesBefore(C, 1L, null, MessageService.DEFAULT_PAGE_SIZE + 1))
-                .thenReturn(List.of(new MessageRow(1, 7, "a", NOW)));
+                .thenReturn(List.of(new MessageRow(1, 7, "a", NOW, "SUPPORT_LOGIN_END")));
+        assertThat(service.messages(ME, 1, null, null).messages().get(0).kind()).isEqualTo("SUPPORT_LOGIN_END");
         assertThat(service.messages(ME, 1, null, null).hasMore()).isFalse();
     }
 
