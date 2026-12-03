@@ -23,7 +23,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/auth/login {enterCd, loginId, password} — 200 {enterCd, loginId}, 400 입력 없음,
  *       401 법인·아이디·비밀번호 불일치(없는 법인·사용 중지 법인도 같은 응답), 423 잠김,
  *       401 고객사 정지·해지·체험 종료(비밀번호가 맞을 때만 안내 문구, #151),
- *       400 고객사 미식별, 식별된 고객사 밖의 법인은 401(일반 로그인 실패와 같은 응답, #153)</li>
+ *       400 고객사 미식별, 식별된 고객사 밖의 법인은 401(일반 로그인 실패와 같은 응답, #153),
+ *       403 {code: SSO_REQUIRED} 고객사 SSO 강제 중(비상용 계정 제외, #205)</li>
  *   <li>POST /api/auth/logout — 204. 세션이 없어도 204.</li>
  * </ul>
  * 둘 다 {@link PublicApi}지만 CSRF 헤더({@code X-Requested-With})는 AuthInterceptor 가 검사한다.
@@ -89,8 +90,24 @@ public class LoginController {
                 return error(HttpStatus.UNAUTHORIZED, "아이디 또는 비밀번호가 맞지 않아요");
             case TENANT_UNAVAILABLE:
                 return error(HttpStatus.UNAUTHORIZED, TenantUnavailableException.MESSAGE);
+            case SSO_REQUIRED:
+                // #205: 고객사가 SSO 를 강제하면 "회사 계정으로 로그인"만 쓴다(비상용 계정 제외).
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error",
+                        "이 회사는 회사 계정으로만 로그인해요. '회사 계정으로 로그인'을 눌러 주세요", "code", "SSO_REQUIRED"));
             default:
                 break;
+        }
+        startSession(req, r);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new LoginResponse(r.tenantId(), r.enterCd(), r.loginId()));
+    }
+
+    /**
+     * 로그인 성공 뒤 세션을 만든다. 비밀번호 로그인과 SSO 로그인(#205)이 같이 쓴다. r 은 SUCCESS 결과여야 한다.
+     */
+    public static void startSession(HttpServletRequest req, LoginService.Result r) {
+        if (r.outcome() != LoginService.Outcome.SUCCESS) {
+            throw new IllegalArgumentException("로그인 성공 결과만 세션을 만들 수 있어요");
         }
         // 세션 고정 방지: 로그인 전 세션을 버리고 새 세션 ID 로 시작한다.
         HttpSession old = req.getSession(false);
@@ -108,8 +125,6 @@ public class LoginController {
         // 있을 수 있어 법인과 함께 적는다(한 법인 계정을 끊을 때 다른 법인 계정 세션까지 끊지 않게).
         session.setAttribute(FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME,
                 r.enterCd() + ":" + r.loginId());
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new LoginResponse(r.tenantId(), r.enterCd(), r.loginId()));
     }
 
     /** 전환할 법인. 법인 코드를 본문으로 받는 유일한 업무 API(docs/tenant-design.md 2장 예외). */

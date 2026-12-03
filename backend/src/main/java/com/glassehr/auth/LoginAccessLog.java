@@ -43,7 +43,17 @@ public class LoginAccessLog {
         INACTIVE,
         NO_PASSWORD,
         /** 고객사 정지·해지·체험 종료(V051, #151) */
-        TENANT_UNAVAILABLE
+        TENANT_UNAVAILABLE,
+        /** SSO 강제 중 비밀번호 로그인(비상용 계정 아님, V071 #205) */
+        SSO_REQUIRED,
+        /** ID 토큰은 맞지만 연결된 사원·계정이 없음(V071 #205) */
+        SSO_NO_MATCH
+    }
+
+    /** 로그인 방식(V071 ck_login_log_method). */
+    public enum AuthMethod {
+        PASSWORD,
+        SSO
     }
 
     @Id
@@ -78,6 +88,10 @@ public class LoginAccessLog {
     @Column(name = "client_ip", updatable = false)
     private String clientIp;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "auth_method", nullable = false, updatable = false)
+    private AuthMethod authMethod = AuthMethod.PASSWORD;
+
     @Column(name = "occurred_at", nullable = false, updatable = false)
     private LocalDateTime occurredAt;
 
@@ -99,6 +113,18 @@ public class LoginAccessLog {
         this.locked = locked;
         this.clientIp = cut(clientIp, 45);
         this.occurredAt = occurredAt;
+    }
+
+    /** SSO 로그인 시도 기록(#205). */
+    static LoginAccessLog sso(String enterCd, String loginId, Event event, FailReason failReason, String clientIp,
+            LocalDateTime occurredAt) {
+        LoginAccessLog l = new LoginAccessLog(enterCd, loginId, event, failReason, false, clientIp, occurredAt);
+        l.authMethod = AuthMethod.SSO;
+        return l;
+    }
+
+    public AuthMethod getAuthMethod() {
+        return authMethod;
     }
 
     private static String cut(String s, int max) {

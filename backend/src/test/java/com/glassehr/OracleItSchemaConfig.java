@@ -453,6 +453,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V070__support_login_notice.sql"))
                     .execute(dataSource);
         }
+        Integer sso = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_SSO_CONFIG'", Integer.class);
+        if (sso == null || sso == 0) {
+            // #205: 고객사 SSO(OIDC) 설정·사원 회사 이메일·로그인 방식 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V071__tenant_sso.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
