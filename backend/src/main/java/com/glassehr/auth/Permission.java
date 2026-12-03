@@ -12,6 +12,8 @@ public enum Permission {
     ROLE_MANAGE,
     /** 고객사 API 키 발급·폐기 — 그룹 관리자(V065, #203) */
     API_KEY_MANAGE,
+    /** 사용자 지원 전환 — 기본 관리자·그룹 관리자(V067, #197). docs/support-login-design.md 1장 */
+    USER_SUPPORT_LOGIN,
     /** 전체 사원 조회 */
     EMP_READ_ALL,
     /** 자기 부서(하위 포함) 사원 조회 — 부서장 */

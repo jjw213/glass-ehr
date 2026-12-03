@@ -19,9 +19,21 @@ import java.util.TreeSet;
  * @param permissions    역할 권한의 합
  * @param managedDeptIds 부서장으로 맡은 부서와 모든 하위부서(오늘 기준). 부서장이 아니면 빈 집합
  * @param clientIp       접속 IP(로그용)
+ * @param support        사용자 지원 전환 중이면 관리자 정보(#197). 이때 나머지 값은 모두 대상자 기준이다. 평소엔 null
  */
 public record AuthUser(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
-        Set<String> roles, Set<Permission> permissions, Set<Long> managedDeptIds, String clientIp) {
+        Set<String> roles, Set<Permission> permissions, Set<Long> managedDeptIds, String clientIp, SupportContext support) {
+
+    /** 지원 전환이 아닌 평소 사용자. */
+    public AuthUser(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
+            Set<String> roles, Set<Permission> permissions, Set<Long> managedDeptIds, String clientIp) {
+        this(tenantId, enterCd, homeEnterCd, loginId, empId, roles, permissions, managedDeptIds, clientIp, null);
+    }
+
+    /** 같은 사용자에 지원 전환 정보를 붙인 값. */
+    public AuthUser withSupport(SupportContext ctx) {
+        return new AuthUser(tenantId, enterCd, homeEnterCd, loginId, empId, roles, permissions, managedDeptIds, clientIp, ctx);
+    }
 
     public static final String ROLE_ADMIN = "ADMIN";
     public static final String ROLE_HR = "HR";

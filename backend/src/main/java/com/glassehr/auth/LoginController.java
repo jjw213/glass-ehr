@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpSession;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,10 +38,12 @@ public class LoginController {
 
     private final LoginService service;
     private final TenantIdentifier tenants;
+    private final ObjectProvider<SupportSessionGate> support;
 
-    public LoginController(LoginService service, TenantIdentifier tenants) {
+    public LoginController(LoginService service, TenantIdentifier tenants, ObjectProvider<SupportSessionGate> support) {
         this.service = service;
         this.tenants = tenants;
+        this.support = support;
     }
 
     /**
@@ -123,6 +126,7 @@ public class LoginController {
      */
     @PostMapping("/api/auth/switch-enter")
     @RequiresPermission(Permission.ENTER_SWITCH)
+    @BlockedDuringSupport
     public ResponseEntity<?> switchEnter(@RequestBody(required = false) SwitchRequest body, AuthUser user,
             HttpServletRequest req) {
         if (body == null || body.enterCd() == null || body.enterCd().isBlank()) {
@@ -161,6 +165,11 @@ public class LoginController {
     public ResponseEntity<Void> logout(HttpServletRequest req) {
         HttpSession session = req.getSession(false);
         if (session != null) {
+            // 지원 전환 중이면 먼저 전환을 끝낸다(LOGOUT, docs/support-login-design.md 2.4).
+            SupportSessionGate gate = support.getIfAvailable();
+            if (gate != null && session.getAttribute(AuthInterceptor.SESSION_SUPPORT_ID) instanceof Long supportId) {
+                gate.end(supportId, "LOGOUT");
+            }
             if (session.getAttribute(AuthInterceptor.SESSION_LOGIN_ID) instanceof String id) {
                 Object ent = session.getAttribute(AuthInterceptor.SESSION_ENTER_CD);
                 service.logout(ent instanceof String e ? e : null, id, req.getRemoteAddr());

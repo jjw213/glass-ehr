@@ -57,7 +57,18 @@ public class AuthInterceptor implements HandlerInterceptor {
     public static final String SESSION_CURRENT_ENTER_CD = "glassehr.auth.currentEnterCd";
     /** 세션의 현재 고객사(로그인한 법인의 고객사, 바뀌지 않음). docs/saas-design.md 2.3 */
     public static final String SESSION_TENANT_ID = "glassehr.auth.tenantId";
+    /**
+     * 사용자 지원 전환 중이면 support_login_session.support_id(#197, docs/support-login-design.md 2.2). 위 키들은 관리자 값
+     * 그대로 두고 이 키만 더한다. 있으면 요청 주체는 대상자가 된다.
+     */
+    public static final String SESSION_SUPPORT_ID = "glassehr.support.id";
     static final String ATTR = AuthUser.class.getName();
+    /** 전환 중 막는 동작(#197, 설계 3.2). */
+    static final String SUPPORT_BLOCKED = "SUPPORT_BLOCKED";
+    static final String SUPPORT_BLOCKED_MESSAGE = "지원 전환 중에는 할 수 없는 작업이에요";
+    /** 전환이 끝남(만료·권한 변경, 설계 2.4). 요청은 실행하지 않았다. 화면은 새로 고쳐 관리자 화면으로 돌아간다. */
+    static final String SUPPORT_ENDED = "SUPPORT_ENDED";
+    static final String SUPPORT_ENDED_MESSAGE = "지원 전환이 끝났어요. 화면을 새로 고치면 내 화면으로 돌아가요";
     private static final String CSRF_REJECT = "요청 출처를 확인할 수 없어요. 화면을 새로 고친 뒤 다시 시도해 주세요";
     private static final String STALE_ENTER_REJECT = "다른 화면에서 회사가 바뀌었어요. 새로 고친 뒤 다시 시도해 주세요";
 
@@ -68,17 +79,37 @@ public class AuthInterceptor implements HandlerInterceptor {
     private final PrivacyAccessLogger privacyLog;
     private final TenantModuleResolver modules;
     private final boolean acceptActorHeader;
+    private final SupportSessionGate support;
+
+    public AuthInterceptor(AuthUserResolver resolver, PrivacyAccessLogger privacyLog, TenantModuleResolver modules,
+            boolean acceptActorHeader) {
+        this(resolver, privacyLog, modules, acceptActorHeader, null);
+    }
 
     /**
      * @param modules           고객사가 켠 모듈(#154). {@link RequiresModule} API 를 고객사 구독으로 막는다
      * @param acceptActorHeader {@code X-Actor-Id} 헤더로 사용자를 믿을지. {@code test} 프로필에서만 true(AuthWebConfig).
+     * @param support           지원 전환 세션 검사(#197). 없는 화면 테스트 슬라이스에서는 null — 그때 전환 표시가 있는
+     *                          세션은 401 로 끊는다(전환을 확인할 수 없으면 관리자 권한으로 열지 않는다)
      */
     public AuthInterceptor(AuthUserResolver resolver, PrivacyAccessLogger privacyLog, TenantModuleResolver modules,
-            boolean acceptActorHeader) {
+            boolean acceptActorHeader, SupportSessionGate support) {
         this.resolver = resolver;
         this.privacyLog = privacyLog;
         this.modules = modules;
         this.acceptActorHeader = acceptActorHeader;
+        this.support = support;
+    }
+
+    /** 메서드나 컨트롤러 클래스에 {@link BlockedDuringSupport}가 있나. */
+    static boolean blockedDuringSupport(HandlerMethod hm) {
+        return hm.hasMethodAnnotation(BlockedDuringSupport.class)
+                || AnnotatedElementUtils.hasAnnotation(ClassUtils.getUserClass(hm.getBeanType()), BlockedDuringSupport.class);
+    }
+
+    private static Long sessionSupportId(HttpServletRequest req) {
+        HttpSession session = req.getSession(false);
+        return session != null && session.getAttribute(SESSION_SUPPORT_ID) instanceof Long id ? id : null;
     }
 
     /** API 가 속한 모듈. 메서드에 있으면 그것, 없으면 컨트롤러 클래스의 것. 둘 다 없으면 null(공개·인증 API). */
@@ -196,6 +227,21 @@ public class AuthInterceptor implements HandlerInterceptor {
             return reject(res, HttpStatus.FORBIDDEN, CSRF_REJECT);
         }
         AuthUser user = found.get();
+        // 사용자 지원 전환 중(#197, 설계 2.2·2.4): 관리자 본인은 위에서 확인했다. 전환을 재검사해 대상자로 바꾸고,
+        // 끝났으면(만료·권한 변경) 전환 표시를 지우고 요청을 실행하지 않는다. 다음 요청부터 관리자 본인 세션이다.
+        Long supportId = sessionSupportId(req);
+        if (supportId != null) {
+            if (support == null) {
+                req.getSession(false).invalidate();
+                return reject(res, HttpStatus.UNAUTHORIZED, "로그인이 필요해요");
+            }
+            Optional<AuthUser> subject = support.subjectFor(user, supportId, req.getRemoteAddr());
+            if (subject.isEmpty()) {
+                req.getSession(false).removeAttribute(SESSION_SUPPORT_ID);
+                return reject(res, HttpStatus.CONFLICT, SUPPORT_ENDED, SUPPORT_ENDED_MESSAGE);
+            }
+            user = subject.get();
+        }
         String expectedEnter = req.getHeader(EXPECTED_ENTER_HEADER);
         if (changesState(req) && expectedEnter != null && !expectedEnter.equals(user.enterCd())) {
             return reject(res, HttpStatus.CONFLICT, STALE_ENTER_REJECT);
@@ -208,6 +254,10 @@ public class AuthInterceptor implements HandlerInterceptor {
                         req.getRequestURI());
             }
             return reject(res, HttpStatus.FORBIDDEN, MODULE_REJECT);
+        }
+        // 전환 중 막는 동작은 권한 검사 바로 앞 이 한 곳에서 막는다(설계 3.2). 화면 버튼 비활성화는 보조다.
+        if (user.support() != null && blockedDuringSupport(hm)) {
+            return reject(res, HttpStatus.FORBIDDEN, SUPPORT_BLOCKED, SUPPORT_BLOCKED_MESSAGE);
         }
         RequiresPermission rp = hm.getMethodAnnotation(RequiresPermission.class);
         boolean allowed = rp != null && (rp.value().length == 0 || user.hasAny(rp.value()));
@@ -240,6 +290,15 @@ public class AuthInterceptor implements HandlerInterceptor {
         res.setCharacterEncoding(StandardCharsets.UTF_8.name());
         res.setContentType(MediaType.APPLICATION_JSON_VALUE);
         res.getWriter().write("{\"error\":\"" + msg + "\"}"); // msg 는 위의 고정 문구(따옴표 없음)
+        return false;
+    }
+
+    /** 화면이 구분해 처리할 코드를 함께 보낸다(code·msg 모두 위의 고정 문구). */
+    private static boolean reject(HttpServletResponse res, HttpStatus status, String code, String msg) throws IOException {
+        res.setStatus(status.value());
+        res.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        res.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        res.getWriter().write("{\"code\":\"" + code + "\",\"error\":\"" + msg + "\"}");
         return false;
     }
 }

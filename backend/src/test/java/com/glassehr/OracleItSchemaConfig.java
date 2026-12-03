@@ -418,6 +418,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V065__tenant_api_key.sql"))
                     .execute(dataSource);
         }
+        Integer supportLogin = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SUPPORT_LOGIN_SESSION'", Integer.class);
+        if (supportLogin == null || supportLogin == 0) {
+            // #197: 사용자 지원 전환 권한과 전환 세션
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V067__support_login_session.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
