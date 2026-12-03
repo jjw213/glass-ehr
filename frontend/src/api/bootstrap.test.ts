@@ -94,6 +94,21 @@ describe('loadAppData', () => {
     }) as unknown as <T>(p: string) => Promise<T>;
     await expect(loadAppData(get)).rejects.toMatchObject({ status: 500 });
   });
+
+  it('지원 전환 중에는 기존 Node 세션의 데이터를 불러오지 않는다', async () => {
+    const support = {
+      actorLoginId: 'admin1', actorName: '가짜관리자', subjectLoginId: 'emp1', subjectName: '가짜사원',
+      expiresAt: '2099-03-02T10:00:00+09:00', remainingSeconds: 600,
+    };
+    const get = fakeGet({
+      enterCd: 'C001', homeEnterCd: 'C001', loginId: 'emp1', empId: 7,
+      roles: ['EMPLOYEE'], permissions: ['EMP_READ_SELF'], managedDeptIds: [], support,
+    });
+    const d = await loadAppData(get);
+    expect(get.mock.calls.map((c) => c[0])).not.toContain('/bootstrap');
+    expect(d).toMatchObject({ approvals: [], leaves: [], legacyDepts: [] });
+    expect(d.me).toMatchObject({ annualLeave: 0, support });
+  });
 });
 
 describe('현재 법인 (#120)', () => {

@@ -42,14 +42,14 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, a
 
 export async function loadAppData(get: Get): Promise<AppData> {
   // 모듈별 API를 부르기 전에 구독 목록을 먼저 확인한다. 꺼진 모듈의 403 때문에 로그인 전체가 실패하면 안 된다(#154).
-  const [node, auth] = await Promise.all([
+  const auth = await get<AuthMe>('/auth/me');
+  const node = auth.support ? null : await (
     // Node 세션이 없는 Spring 전용 계정(새 법인 첫 관리자 등, #130)은 401 → Node 데이터 없이 연다.
     get<Bootstrap>('/bootstrap').catch((e: unknown) => {
       if (e instanceof ApiError && e.status === 401) return null;
       throw e;
-    }),
-    get<AuthMe>('/auth/me'),
-  ]);
+    })
+  );
   // 사원·부서·요약·메시지는 서버가 세션의 현재 법인(#120 전환 포함) 조건으로 거른다. 화면은 법인 코드를 보내지 않는다.
   const [tree, threads] = await Promise.all([
     get<OrgTree>(`/org/tree?date=${encodeURIComponent(seoulToday())}`),

@@ -187,10 +187,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [guard, toast]);
 
   const addLeave = useCallback(async (l: NewLeave) => {
+    if (data?.me.support) {
+      toast('지원 전환 중에는 휴가를 신청할 수 없어요');
+      return false;
+    }
     const r = await guard(() => api.addLeave(l));
     if (r) { patch(r); toast('휴가 신청이 결재로 올라갔어요'); }
     return !!r;
-  }, [guard, toast]);
+  }, [data?.me.support, guard, toast]);
 
   const refreshThreads = useCallback(async () => {
     const r = await guard(() => api.threads());
