@@ -45,7 +45,7 @@ public class SupportLoginHistoryService {
 
     /** 데이터 변경 요청 한 건(마스킹된 요약만). */
     public record ActionView(LocalDateTime actedAt, String httpMethod, String apiPattern, String targetType,
-            String targetId, String result, int httpStatus, String changeSummary) {
+            String targetId, String result, Integer httpStatus, String changeSummary) {
     }
 
     /** 민감정보 열람 한 건. source = PRIVACY 또는 RRN. */

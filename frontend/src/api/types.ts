@@ -1,5 +1,6 @@
 import type { Approval, Bootstrap, Dept, LeaveRequest, NewLeave, Payslip, Role } from '../../../shared/types';
 import type { ChatMessage, MessagePage, MessageThread } from './messages';
+import type { SupportStatus } from './supportLogin';
 
 export * from '../../../shared/types';
 export type { ChatMessage, MessagePage, MessageThread, ThreadMember } from './messages';
@@ -15,6 +16,8 @@ export interface AuthMe {
   modules?: string[];
   /** 무료체험(TRIAL) 고객사의 체험 종료 시각(서울, ISO, #178). 체험이 아니면 null */
   trialEndsAt?: string | null;
+  /** 지원 전환 중이면 관리자·대상자 이름과 남은 시간(#197). 이때 나머지 값은 대상자 기준. 평소엔 null */
+  support?: SupportStatus | null;
 }
 
 /** Spring GET /api/enter-companies (#118). 로그인 전에도 부를 수 있는 사용 중 법인 목록. */
@@ -42,6 +45,8 @@ export interface SessionUser {
   modules?: string[];
   /** 무료체험 종료 시각(#178). 체험 고객사만 값이 있고 화면 위 배너로 안내한다 */
   trialEndsAt?: string | null;
+  /** 지원 전환 중이면 상태(#199). 화면 위 띠와 막힌 버튼 비활성화에 쓴다 */
+  support?: SupportStatus | null;
   /** 연차 일수. 휴가 모듈을 Spring 으로 옮길 때까지 Node /api/bootstrap 값 */
   annualLeave: number;
 }
@@ -111,5 +116,6 @@ export interface Api {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  /** code: 서버가 화면 구분용으로 준 코드(예: SUPPORT_BLOCKED·SUPPORT_ENDED, #199). 없으면 undefined */
+  constructor(public status: number, message: string, public code?: string) { super(message); }
 }
