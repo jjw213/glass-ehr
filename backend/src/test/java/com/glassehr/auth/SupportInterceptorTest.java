@@ -94,6 +94,8 @@ class SupportInterceptorTest {
         when(gate.subjectFor(actor, 77L, IP)).thenReturn(Optional.of(subject));
         for (HandlerMethod h : new HandlerMethod[] {handler(ApprovalController.class, "approve"),
             handler(ApprovalController.class, "reject"), handler(MessageController.class, "threads"),
+            // #200: 관리자는 전환 중 대상자의 대화방·지원 전환 알림 메시지를 볼 수 없다(목록·메시지·읽음 모두 403)
+            handler(MessageController.class, "messages"), handler(MessageController.class, "read"),
             handler(MessageController.class, "send"), handler(LoginController.class, "switchEnter")}) {
             MockHttpServletResponse res = new MockHttpServletResponse();
             assertThat(interceptor.preHandle(request("POST"), res, h)).as(h.getMethod().getName()).isFalse();
