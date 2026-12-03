@@ -39,7 +39,12 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@TestPropertySource(properties = {"glassehr.tenant.multi-company-enabled=true", "glassehr.sso.allow-insecure-urls=true"})
+@TestPropertySource(properties = {
+        "glassehr.tenant.multi-company-enabled=true",
+        "glassehr.sso.allow-insecure-urls=true",
+        "glassehr.rrn.enc-keys=1:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+        "glassehr.rrn.current-key-version=1",
+        "glassehr.rrn.hmac-key=CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk="})
 @EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
 class SsoOracleTest {
 
