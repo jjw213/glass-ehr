@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -42,6 +43,7 @@ class SupportLoginServiceTest {
     private AuthUserResolver resolver;
     private SupportLoginSessionRepository sessions;
     private EmployeeRepository employees;
+    private SupportLoginNotifier notifier;
 
     /** 관리자: 지원 전환 + 전체 조회 + 사원 수정. */
     private final AuthUser actor = user("T001", "boss", 1L, Set.of("HR"),
@@ -55,7 +57,7 @@ class SupportLoginServiceTest {
 
     private SupportLoginService service(LocalDateTime now) {
         Clock clock = Clock.fixed(now.atZone(SEOUL).toInstant(), SEOUL);
-        return new SupportLoginService(resolver, sessions, employees, 30, clock);
+        return new SupportLoginService(resolver, sessions, employees, notifier, 30, clock);
     }
 
     private static Employee employee(String name) {
@@ -70,6 +72,7 @@ class SupportLoginServiceTest {
         resolver = mock(AuthUserResolver.class);
         sessions = mock(SupportLoginSessionRepository.class);
         employees = mock(EmployeeRepository.class);
+        notifier = mock(SupportLoginNotifier.class);
         when(resolver.resolve(eq("C001"), anyString(), eq("C001"), anyString())).thenReturn(Optional.empty());
         when(resolver.resolve("C001", "emp1", "C001", IP)).thenReturn(Optional.of(emp));
         Employee boss = employee("관리자예시");
@@ -197,7 +200,33 @@ class SupportLoginServiceTest {
 
     @Test
     void 운영값_분은_1_이상() {
-        assertThatThrownBy(() -> new SupportLoginService(resolver, sessions, employees, 0,
+        assertThatThrownBy(() -> new SupportLoginService(resolver, sessions, employees, notifier, 0,
                 Clock.fixed(Instant.EPOCH, SEOUL))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void 시작하면_같은_흐름에서_시작_알림을_넣는다() {
+        Row row = openRow(T0.plusMinutes(30));
+        when(sessions.find("C001", 77L)).thenReturn(Optional.of(row));
+        service(T0).start(actor, "emp1", "근태 화면 문의 확인", IP);
+        verify(notifier).notifyStart(row);
+    }
+
+    @Test
+    void 종료는_이번에_끝냈을_때만_종료_알림_한_번() {
+        when(sessions.end("C001", 77L, SupportLoginService.END_MANUAL, T0)).thenReturn(true, false);
+        SupportLoginService s = service(T0);
+        s.end("C001", 77L, SupportLoginService.END_MANUAL);
+        s.end("C001", 77L, SupportLoginService.END_MANUAL);
+        // 트랜잭션 밖(단위 테스트)이라 바로 부른다. 두 번째 종료는 이미 끝난 행이라 알리지 않는다.
+        verify(notifier, times(1)).notifyEnd("C001", 77L);
+    }
+
+    @Test
+    void 만료_종료도_알림_한_번_알림_실패는_종료를_되돌리지_않는다() {
+        when(sessions.end("C001", 77L, SupportLoginService.END_EXPIRED, T0.plusMinutes(31))).thenReturn(true);
+        when(notifier.notifyEnd("C001", 77L)).thenThrow(new IllegalStateException("방 생성 실패"));
+        assertThat(service(T0.plusMinutes(31)).expire("C001", 77L)).isTrue();
+        verify(notifier, times(1)).notifyEnd("C001", 77L);
     }
 }

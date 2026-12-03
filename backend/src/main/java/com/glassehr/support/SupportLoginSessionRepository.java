@@ -115,20 +115,25 @@ public class SupportLoginSessionRepository {
                 + " ORDER BY expires_at FETCH FIRST " + limit + " ROWS ONLY", KEY, Timestamp.valueOf(now));
     }
 
-    /** since 이후 끝났는데 종료 알림이 아직 없는 전환(알림 실패 재시도, 설계 6장). */
+    /**
+     * since 이후 끝났는데 종료 알림이 아직 없는 전환(알림 실패 재시도, 설계 6장).
+     * 관리자가 다른 법인 소속인 전환은 메신저 알림 대상이 아니라 뺀다(SupportLoginNotifier.directPossible).
+     */
     public List<Key> findUnnoticed(LocalDateTime since, int limit) {
         return jdbc.query("SELECT enter_cd, support_id FROM support_login_session WHERE ended_at IS NOT NULL"
-                + " AND notice_message_id IS NULL AND ended_at >= ? ORDER BY ended_at FETCH FIRST " + limit + " ROWS ONLY",
-                KEY, Timestamp.valueOf(since));
+                + " AND notice_message_id IS NULL AND actor_enter_cd = enter_cd AND ended_at >= ?"
+                + " ORDER BY ended_at FETCH FIRST " + limit + " ROWS ONLY", KEY, Timestamp.valueOf(since));
     }
 
     /**
      * 종료 알림을 넣을 차례인지 확인하며 행을 잠근다(같은 값으로 UPDATE). 끝났고 알림이 아직 없으면 true.
+     * 관리자가 다른 법인 소속이면 메신저 알림 대상이 아니라 false.
      * 다른 트랜잭션이 먼저 잡았으면 그 트랜잭션이 끝날 때까지 기다린 뒤 false(알림이 이미 들어갔으므로).
      */
     public boolean claimNotice(String enterCd, long supportId) {
         return jdbc.update("UPDATE support_login_session SET notice_message_id = NULL WHERE enter_cd = ? AND support_id = ?"
-                + " AND ended_at IS NOT NULL AND notice_message_id IS NULL", enterCd, supportId) == 1;
+                + " AND ended_at IS NOT NULL AND notice_message_id IS NULL AND actor_enter_cd = enter_cd", enterCd,
+                supportId) == 1;
     }
 
     /** 종료 알림 메시지 id 를 남긴다(한 번만). */

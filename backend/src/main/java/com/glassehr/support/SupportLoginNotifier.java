@@ -51,12 +51,30 @@ public class SupportLoginNotifier {
         this.sessions = sessions;
     }
 
-    /** 시작 알림. 전환 시작과 같은 트랜잭션(알림을 못 넣으면 시작도 하지 않는다, 5.2 "시작 즉시"). */
+    /**
+     * 시작 알림. 전환 시작과 같은 트랜잭션(알림을 못 넣으면 시작도 하지 않는다, 5.2 "시작 즉시").
+     *
+     * @return 넣었으면 true. 관리자가 다른 법인 소속이면(그룹 관리자의 법인 전환) 1:1 방을 만들 수 없어 넣지 않는다
+     *         ({@link #directPossible}).
+     */
     @Transactional(propagation = Propagation.MANDATORY)
-    public long notifyStart(Row row) {
+    public boolean notifyStart(Row row) {
+        if (!directPossible(row)) {
+            return false;
+        }
         long thread = messages.findOrCreateDirectThread(row.enterCd(), row.actorEmpId(), row.subjectEmpId());
-        return messages.insertSystemMessage(row.enterCd(), thread, row.actorEmpId(), startBody(row), row.startedAt(),
-                KIND_START, row.supportId());
+        messages.insertSystemMessage(row.enterCd(), thread, row.actorEmpId(), startBody(row), row.startedAt(), KIND_START,
+                row.supportId());
+        return true;
+    }
+
+    /**
+     * 관리자–대상자 1:1 대화방을 만들 수 있는가. 메신저 대화방·참여자는 법인 단위(V040 복합 FK)라 관리자 사원이
+     * 대상자 법인 소속일 때만 된다. 다른 법인 관리자의 전환은 메신저 알림 없이 계정 접속 기록·로그인 팝업(설계 5.3·5.4)으로만
+     * 알린다. {@link SupportLoginSessionRepository#claimNotice}·{@code findUnnoticed}도 같은 조건으로 거른다.
+     */
+    static boolean directPossible(Row row) {
+        return row.enterCd().equals(row.actorEnterCd());
     }
 
     /**

@@ -446,6 +446,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V069__tenant_webhook.sql"))
                     .execute(dataSource);
         }
+        Integer direct = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'MSG_DIRECT_THREAD'", Integer.class);
+        if (direct == null || direct == 0) {
+            // #200: 메신저 시스템 메시지 종류와 1:1 대화방
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V070__support_login_notice.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
