@@ -460,6 +460,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V071__tenant_sso.sql"))
                     .execute(dataSource);
         }
+        Integer importBatch = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'IMPORT_BATCH'", Integer.class);
+        if (importBatch == null || importBatch == 0) {
+            // #206: 데이터 가져오기 묶음·되돌리기
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V072__data_import_batch.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

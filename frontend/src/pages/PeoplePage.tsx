@@ -95,7 +95,8 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
   return (
     <>
       {canRegisterEmployee(viewer.role) && (
-        <EmployeeImportDialog api={importApi} open={importing} onClose={() => setImporting(false)} onDone={imported} />
+        <EmployeeImportDialog api={importApi} open={importing} onClose={() => setImporting(false)} onDone={imported}
+          onUndone={() => { setReload((n) => n + 1); toast('가져오기를 되돌렸어요'); }} />
       )}
       <PageHead
         title="인사정보"

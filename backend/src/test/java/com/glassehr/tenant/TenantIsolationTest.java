@@ -152,6 +152,9 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM support_login_session WHERE enter_cd = ?", other);
         // SSO 사례(#205)가 만든 설정
         jdbc.update("DELETE FROM tenant_sso_config WHERE updated_by IN (?, ?)", adminId, otherId);
+        // 데이터 가져오기 사례(#206)가 만든 묶음
+        jdbc.update("DELETE FROM import_batch_item WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM import_batch WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM overtime_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
@@ -564,6 +567,23 @@ class TenantIsolationTest {
         mvc.perform(get("/api/admin/sso").cookie(session(T002, other, thirdId))).andExpect(status().isForbidden());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_sso_config WHERE tenant_id = 'T001'", Integer.class))
                 .isZero();
+    }
+
+    @Test
+    void 가져오기_묶음은_세션_법인_것만_보이고_다른_고객사_묶음은_되돌릴_수_없다() throws Exception {
+        // #206: T002 법인의 가져오기 묶음(만든 건 없음)을 T001 관리자가 보거나 되돌리지 못한다(404, 그대로 APPLIED).
+        jdbc.update("INSERT INTO import_batch (enter_cd, target, file_name, row_count, status, created_by, created_at)"
+                + " VALUES (?, 'EMPLOYEE', 'it-isolation-b.csv', 0, 'APPLIED', ?, SYSTIMESTAMP)", other, otherId);
+        Long batchId = jdbc.queryForObject("SELECT MAX(batch_id) FROM import_batch WHERE enter_cd = ?", Long.class, other);
+        Cookie t1 = session("T001", A, adminId);
+        assertThat(body(mvc.perform(get("/api/employees/import/batches").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain("it-isolation-b.csv");
+        mvc.perform(csrf(post("/api/employees/import/batches/" + batchId + "/undo")).cookie(t1))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT status FROM import_batch WHERE batch_id = ?", String.class, batchId))
+                .isEqualTo("APPLIED");
+        assertThat(body(mvc.perform(get("/api/employees/import/batches").cookie(session(T002, other, otherId)))
+                .andExpect(status().isOk()))).contains("it-isolation-b.csv");
     }
 
     @Test

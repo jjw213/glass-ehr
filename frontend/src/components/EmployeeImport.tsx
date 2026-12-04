@@ -1,17 +1,20 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LuDownload, LuUpload } from 'react-icons/lu';
 import { Badge, Modal } from './ui';
-import { ImportRejected, saveFile, type DownloadedFile, type EmployeeImportApi, type ImportConfirmed, type ImportPreview } from '../api/employeeImport';
+import {
+  ImportRejected, saveFile, type DownloadedFile, type EmployeeImportApi, type ImportBatch, type ImportConfirmed, type ImportPreview,
+} from '../api/employeeImport';
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
 /**
  * 사원 엑셀(CSV) 일괄 등록 (#20): 양식 내려받기 → 파일 선택 → 미리보기(행별 오류) → 오류가 없을 때만 확정.
  * 확정할 때 서버가 같은 파일을 다시 검사하므로, 그 사이 바뀐 것이 있으면 다시 오류 목록을 보여 준다.
+ * 최근 가져오기 묶음을 보여 주고 묶음 단위로 되돌린다(#206).
  */
-export function EmployeeImportDialog({ api, open, onClose, onDone, save = saveFile }: {
+export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, save = saveFile, ask = (m) => window.confirm(m) }: {
   api: EmployeeImportApi; open: boolean; onClose: () => void; onDone: (r: ImportConfirmed) => void;
-  save?: (f: DownloadedFile) => void;
+  onUndone?: () => void; save?: (f: DownloadedFile) => void; ask?: (message: string) => boolean;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -52,12 +55,31 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, save = saveFi
     try {
       const r = await api.confirm(file);
       if (my === seq.current) reset();
+      void loadBatches();
       onDone(r);
     } catch (e) {
       if (my !== seq.current) return;
       if (e instanceof ImportRejected) setPreview(e.preview);
       setError(errText(e, '등록하지 못했어요'));
     }
+  });
+
+  // 최근 가져오기 묶음: 창을 열 때와 확정·되돌리기 뒤에 다시 읽는다.
+  const [batches, setBatches] = useState<ImportBatch[]>([]);
+  const loadBatches = useCallback(async () => {
+    try { setBatches(await api.batches()); } catch { setBatches([]); }
+  }, [api]);
+  useEffect(() => { if (open) void loadBatches(); }, [open, loadBatches]);
+
+  const undo = (b: ImportBatch) => run(async () => {
+    if (!ask(`${b.batchId}번 가져오기로 등록한 ${b.rowCount}명을 지울까요?`)) return;
+    try {
+      await api.undo(b.batchId);
+      onUndone?.();
+    } catch (e) {
+      setError(errText(e, '되돌리지 못했어요'));
+    }
+    await loadBatches();
   });
 
   const errorRows = preview?.rows.filter((r) => r.errors.length > 0) ?? [];
@@ -96,14 +118,12 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, save = saveFi
           )}
           {preview.rows.length > 0 && (
             <table className="emp-table import-table">
-              <thead><tr><th>행</th><th>성명</th><th>사업장</th><th>입사일</th><th>결과</th></tr></thead>
+              <thead><tr><th>행</th>{preview.shownColumns.map((c) => <th key={c}>{c}</th>)}<th>결과</th></tr></thead>
               <tbody>
                 {(errorRows.length > 0 ? errorRows : preview.rows).map((r) => (
                   <tr key={r.rowNo}>
                     <td className="num">{r.rowNo}</td>
-                    <td>{r.name ?? ''}</td>
-                    <td>{r.siteCode ?? ''}</td>
-                    <td className="num">{r.hireDate ?? ''}</td>
+                    {preview.shownColumns.map((c) => <td key={c}>{r.values[c] ?? ''}</td>)}
                     <td>
                       {r.errors.length === 0 ? <Badge tone="green">정상</Badge> : (
                         <ul className="import-errors">{r.errors.map((m) => <li key={m}>{m}</li>)}</ul>
@@ -114,6 +134,31 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, save = saveFi
               </tbody>
             </table>
           )}
+        </section>
+      )}
+
+      {batches.length > 0 && (
+        <section aria-label="최근 가져오기">
+          <h4>최근 가져오기</h4>
+          <p className="muted">가져온 사원을 묶음째 지워요. 가져온 뒤 계정·발령·근태 등이 생긴 사원이 있으면 되돌릴 수 없어요.</p>
+          <table className="emp-table import-table">
+            <thead><tr><th>번호</th><th>파일</th><th>건수</th><th>가져온 때</th><th>상태</th></tr></thead>
+            <tbody>
+              {batches.map((b) => (
+                <tr key={b.batchId}>
+                  <td className="num">{b.batchId}</td>
+                  <td>{b.fileName ?? ''}</td>
+                  <td className="num">{b.rowCount}</td>
+                  <td className="num">{b.createdAt.slice(0, 16).replace('T', ' ')} · {b.createdBy}</td>
+                  <td>
+                    {b.status === 'UNDONE' ? <Badge>되돌림</Badge> : (
+                      <button type="button" className="glass pill" disabled={busy} onClick={() => undo(b)}>되돌리기</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </section>
       )}
 
