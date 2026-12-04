@@ -3,13 +3,28 @@ import { LuArrowLeft, LuSend, LuPlus } from 'react-icons/lu';
 import { Card, PageHead, Avatar, cx } from '../components/ui';
 import { useData, useStore } from '../state/store';
 import { useIsMobile } from '../hooks/useMediaQuery';
+import { useSupportBlocked } from '../state/support';
 import { seoulToday } from '../api/employees';
 import {
   formatMessageTime, isSystemMessage, MAX_MESSAGE_LENGTH, mergeMessages, messageError, threadDept, threadTitle, type ChatMessage,
 } from '../api/messages';
 
-/** 사내 메시지(#80). 대화방 목록은 Spring /api/threads, 본문은 대화방을 열 때 페이지로 받는다. */
+/** 사내 메시지(#80). 지원 전환 중에는 메신저 전체를 서버가 막으므로(#197) 부르지 않고 이유만 보인다(#199). */
 export function MessagesPage() {
+  const blocked = useSupportBlocked();
+  if (blocked) {
+    return (
+      <>
+        <PageHead title="메시지" />
+        <Card i={1}><p className="muted" role="note">{blocked}</p></Card>
+      </>
+    );
+  }
+  return <MessagesView />;
+}
+
+/** 대화방 목록은 Spring /api/threads, 본문은 대화방을 열 때 페이지로 받는다. */
+function MessagesView() {
   const { send, loadMessages, markRead, refreshThreads, toast, dept } = useStore();
   const { threads } = useData();
   const mobile = useIsMobile();

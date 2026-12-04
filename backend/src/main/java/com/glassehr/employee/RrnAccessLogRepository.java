@@ -14,6 +14,9 @@ public interface RrnAccessLogRepository extends Repository<RrnAccessLog, Long> {
 
     List<RrnAccessLog> findByEnterCdAndEmpIdOrderByAccessedAtAsc(String enterCd, Long empId);
 
+    /** 지원 전환 한 번 동안의 주민번호 열람 기록(시간순, #199 계정 접속 기록). */
+    List<RrnAccessLog> findByEnterCdAndSupportIdOrderByAccessedAtAsc(String enterCd, Long supportId);
+
     /**
      * 대상 법인 enterCd 의 기간 [from, to) 로그 중 조건(빈 값이면 조건 없음)에 맞는 것, 최근 순. 개인정보 조회 로그 화면(#19)용.
      * 다른 법인 관리자가 이 법인 데이터를 본 기록도 대상 법인 기준이라 보인다(docs/tenant-design.md 4.4).

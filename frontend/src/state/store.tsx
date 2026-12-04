@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, type MessagePage, type NewLeave } from '../api';
-import { setExpectedEnter, setUnauthorizedHandler } from '../api/http';
+import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler, SUPPORT_ENDED } from '../api/http';
 
-const ENTER_SWITCH_CHANNEL = 'glass-ehr-enter-switch';
+const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
 export const shouldRestoreServerSession = (mode: 'http' | 'mock') => mode === 'http';
 
 export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'approvalInbox' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso';
@@ -19,6 +19,8 @@ interface Store {
   restoreSession: () => Promise<boolean>;
   /** 그룹 관리자 법인 전환(#120). 바꾸면 화면 데이터를 모두 다시 받는다. 실패하면 false(오류는 토스트). */
   switchEnter: (enterCd: string) => Promise<boolean>;
+  /** 지원 전환 시작·종료 후 현재 세션의 사용자로 화면 데이터를 다시 받는다. */
+  refreshSession: () => Promise<boolean>;
   /** 법인 전환 중에는 기존 법인의 업무 화면을 숨긴다. */
   enterSwitching: boolean;
   signOut: () => Promise<void>;
@@ -60,6 +62,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [enterSwitching, setEnterSwitching] = useState(false);
   const lostRef = useRef<() => void>(() => {});
   const tabIdRef = useRef(`${Date.now()}-${Math.random()}`);
+  const restoringSessionRef = useRef(false);
 
   const go = useCallback((p: PageId) => {
     setPage(p);
@@ -117,8 +120,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // 데모 API 는 브라우저 서버 세션이 없고 bootstrap 이 항상 샘플 데이터를 돌려준다. 자동 복원하면
     // 첫 방문과 로그아웃 새로고침에서 로그인·인트로를 건너뛰므로 HTTP 모드의 SSO 세션만 복원한다.
     if (!shouldRestoreServerSession(api.mode)) return false;
+    restoringSessionRef.current = true;
     try {
-      const boot = await api.bootstrap();
+      let boot: Bootstrap;
+      try {
+        boot = await api.bootstrap();
+      } catch (e) {
+        // 최초 /auth/me 가 전환 만료를 확인하면 서버는 관리자 세션으로 되돌린 뒤
+        // SUPPORT_ENDED 를 반환한다. 별도 새로고침 흐름에 맡기지 않고 복원 작업 안에서
+        // 관리자 세션 재조회를 기다려 Root 에 정확한 복원 결과를 돌려준다.
+        if (!(e instanceof ApiError && e.status === 409 && e.code === SUPPORT_ENDED)) throw e;
+        boot = await api.bootstrap();
+      }
       signedInRef.current = true;
       setExpectedEnter(boot.me.enterCd);
       setData(boot);
@@ -128,10 +141,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         toast(e instanceof Error ? e.message : '로그인 상태를 확인하지 못했어요');
       }
       return false;
+    } finally {
+      restoringSessionRef.current = false;
     }
   }, [toast]);
 
-  const reloadSwitchedEnter = useCallback(async () => {
+  const reloadChangedSession = useCallback(async () => {
     setEnterSwitching(true);
     setData(null);
     try {
@@ -143,7 +158,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setExpectedEnter(null);
       try { await api.logout(); } catch { /* 전환된 세션을 폐기하는 최선의 시도 */ }
       lostRef.current();
-      toast('다른 탭의 법인 전환을 반영하지 못해 로그아웃했어요. 다시 로그인해 주세요');
+      toast('다른 탭의 세션 변경을 반영하지 못해 로그아웃했어요. 다시 로그인해 주세요');
     } finally {
       setEnterSwitching(false);
     }
@@ -151,12 +166,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
-    const channel = new BroadcastChannel(ENTER_SWITCH_CHANNEL);
+    const channel = new BroadcastChannel(SESSION_CHANGE_CHANNEL);
     channel.onmessage = (event: MessageEvent<{ source?: string }>) => {
-      if (event.data?.source !== tabIdRef.current) void reloadSwitchedEnter();
+      if (signedInRef.current && event.data?.source !== tabIdRef.current) void reloadChangedSession();
     };
     return () => channel.close();
-  }, [reloadSwitchedEnter]);
+  }, [reloadChangedSession]);
+
+  const broadcastSessionChange = useCallback(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(SESSION_CHANGE_CHANNEL);
+    channel.postMessage({ source: tabIdRef.current });
+    channel.close();
+  }, []);
 
   const switchEnter = useCallback(async (enterCd: string) => {
     // 요청을 시작하는 순간부터 이전 법인 화면을 숨긴다. 서버 전환 뒤 bootstrap 이 실패하면
@@ -166,11 +188,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       await api.switchEnter(enterCd);
       switched = true;
-      if (typeof BroadcastChannel !== 'undefined') {
-        const channel = new BroadcastChannel(ENTER_SWITCH_CHANNEL);
-        channel.postMessage({ enterCd, source: tabIdRef.current });
-        channel.close();
-      }
+      broadcastSessionChange();
       setData(null);
       const boot = await api.bootstrap();
       setExpectedEnter(boot.me.enterCd);
@@ -193,7 +211,42 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       setEnterSwitching(false);
     }
-  }, [sessionLost, toast]);
+  }, [broadcastSessionChange, sessionLost, toast]);
+
+  const refreshSession = useCallback(async () => {
+    setEnterSwitching(true);
+    setData(null);
+    // 지원 전환은 브라우저의 모든 탭이 공유하는 Spring 세션을 바꾼다. 다른 탭도 즉시
+    // 기존 사용자 화면을 차단하고 바뀐 세션 데이터를 다시 받게 한다.
+    broadcastSessionChange();
+    try {
+      const boot = await api.bootstrap();
+      signedInRef.current = true;
+      setExpectedEnter(boot.me.enterCd);
+      setData(boot);
+      return true;
+    } catch {
+      signedInRef.current = false;
+      setExpectedEnter(null);
+      try { await api.logout(); } catch { /* 바뀐 세션을 폐기하는 최선의 시도 */ }
+      lostRef.current();
+      toast('지원 전환 화면을 불러오지 못해 로그아웃했어요. 다시 로그인해 주세요');
+      return false;
+    } finally {
+      setEnterSwitching(false);
+    }
+  }, [broadcastSessionChange, toast]);
+
+  useEffect(() => {
+    // 서버가 만료·권한 변경으로 지원 전환을 끝낸 경우에도 버튼으로 종료했을 때와 같은
+    // 재조회·탭 간 알림 흐름을 사용해, 다른 탭에 오래된 대상자 화면이 남지 않게 한다.
+    setSupportEndedHandler(() => {
+      // restoreSession 은 같은 응답을 자체적으로 재조회한다. 여기서도 refreshSession 을
+      // 시작하면 복원 결과와 화면 phase 가 서로 경합하므로 일반 API 요청에서만 처리한다.
+      if (!restoringSessionRef.current) void refreshSession();
+    });
+    return () => setSupportEndedHandler(null);
+  }, [refreshSession]);
 
   const signOut = useCallback(async () => {
     signedInRef.current = false;
@@ -208,10 +261,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [guard, toast]);
 
   const addLeave = useCallback(async (l: NewLeave) => {
+    if (data?.me.support) {
+      toast('지원 전환 중에는 휴가를 신청할 수 없어요');
+      return false;
+    }
     const r = await guard(() => api.addLeave(l));
     if (r) { patch(r); toast('휴가 신청이 결재로 올라갔어요'); }
     return !!r;
-  }, [guard, toast]);
+  }, [data?.me.support, guard, toast]);
 
   const refreshThreads = useCallback(async () => {
     const r = await guard(() => api.threads());
@@ -238,12 +295,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const dept = useCallback((id: string) => deptMap.get(id), [deptMap]);
 
   const value = useMemo<Store>(() => ({
-    data, login, restoreSession, switchEnter, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
+    data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
     page, go, night, setNight, scene, setScene, toasts, toast,
     decide, addLeave, send, loadMessages, markRead, refreshThreads,
     pendingCount: data?.approvals.filter((a) => a.canDecide).length ?? 0,
     unreadCount: data?.threads.reduce((s, t) => s + t.unread, 0) ?? 0,
-  }), [data, login, restoreSession, switchEnter, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, decide, addLeave, send, loadMessages, markRead, refreshThreads]);
+  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, decide, addLeave, send, loadMessages, markRead, refreshThreads]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -30,6 +30,15 @@ export function notifyIfUnauthorized(status: number, path: string) {
   if (status === 401 && path !== '/auth/login' && path !== '/login' && path !== '/bootstrap') onUnauthorized?.();
 }
 
+/** 지원 전환이 서버에서 끝났다(만료·권한 변경, docs/support-login-design.md 2.4). 요청은 실행되지 않았다. */
+export const SUPPORT_ENDED = 'SUPPORT_ENDED';
+/** 서버가 전환 중이라 막은 동작(403, 3.2). */
+export const SUPPORT_BLOCKED = 'SUPPORT_BLOCKED';
+const defaultSupportEndedHandler = () => window.location.assign(window.location.pathname);
+let onSupportEnded: () => void = defaultSupportEndedHandler;
+/** 409 SUPPORT_ENDED 를 받으면 부를 함수. 기본은 화면 전체를 다시 불러 관리자 본인 화면으로 돌아간다. */
+export function setSupportEndedHandler(fn: (() => void) | null) { onSupportEnded = fn ?? defaultSupportEndedHandler; }
+
 /**
  * body 가 문자열이면 JSON 으로 바꾸지 않고 그대로 보낸다(예: 공휴일 CSV — Content-Type 은 extraHeaders 로).
  * 204(본문 없음)는 undefined 를 돌려준다.
@@ -55,9 +64,15 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: s
   }
   if (!res.ok) {
     let msg = `요청에 실패했어요 (${res.status})`;
-    try { msg = ((await res.json()) as { error?: string }).error ?? msg; } catch { /* not JSON */ }
+    let code: string | undefined;
+    try {
+      const b = (await res.json()) as { error?: string; code?: string };
+      msg = b.error ?? msg;
+      code = b.code;
+    } catch { /* not JSON */ }
     notifyIfUnauthorized(res.status, path);
-    throw new ApiError(res.status, msg);
+    if (res.status === 409 && code === SUPPORT_ENDED) onSupportEnded();
+    throw new ApiError(res.status, msg, code);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;

@@ -149,6 +149,7 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM tenant_webhook_delivery WHERE webhook_id IN (SELECT webhook_id FROM tenant_webhook"
                 + " WHERE created_by IN (?, ?))", adminId, otherId);
         jdbc.update("DELETE FROM tenant_webhook WHERE created_by IN (?, ?)", adminId, otherId);
+        jdbc.update("DELETE FROM support_login_session WHERE enter_cd = ?", other);
         // SSO 사례(#205)가 만든 설정
         jdbc.update("DELETE FROM tenant_sso_config WHERE updated_by IN (?, ?)", adminId, otherId);
         jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
@@ -321,6 +322,18 @@ class TenantIsolationTest {
                 .andExpect(status().isOk()))).doesNotContain(thirdId).doesNotContain("예시사원격리");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM support_login_session WHERE subject_login_id = ?",
                 Integer.class, thirdId)).isZero();
+
+        // 지원 전환 기록 조회(#199): 다른 고객사 법인의 전환 기록은 전체 조회에 없고 상세는 404.
+        jdbc.update("INSERT INTO support_login_session (tenant_id, enter_cd, actor_login_id, actor_enter_cd, actor_emp_id,"
+                + " actor_name, subject_login_id, subject_emp_id, subject_name, actor_perms, subject_perms, reason,"
+                + " started_at, expires_at) VALUES (?, ?, ?, ?, ?, '예시관리자격리', ?, ?, '예시사원격리', 'EMP_READ_ALL',"
+                + " 'EMP_READ_SELF', '고객사 격리 확인', SYSTIMESTAMP, SYSTIMESTAMP + INTERVAL '30' MINUTE)", T002, other,
+                otherId, other, otherEmp, thirdId, otherEmp);
+        long otherSupport = jdbc.queryForObject("SELECT MAX(support_id) FROM support_login_session WHERE enter_cd = ?",
+                Long.class, other);
+        assertThat(body(mvc.perform(get("/api/admin/support-logins").cookie(s)).andExpect(status().isOk())))
+                .doesNotContain(thirdId).doesNotContain("예시관리자격리");
+        mvc.perform(get("/api/admin/support-logins/" + otherSupport).cookie(s)).andExpect(status().isNotFound());
     }
 
     @Test
