@@ -18,6 +18,7 @@ import com.glassehr.dataimport.ImportTarget.UndoItem;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.employee.RequestActor;
+import com.glassehr.org.OrgWriteLock;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import java.time.Clock;
@@ -86,23 +87,27 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
     private final AppointmentTypeRules apptTypes;
     private final CommonCodeRepository codes;
     private final Validator validator;
+    private final OrgWriteLock orgLock;
     private final JdbcTemplate jdbc;
     private final Clock clock;
 
     @Autowired
     public AppointmentImportTarget(AppointmentService appointments, EmployeeRepository employees,
-            AppointmentTypeRules apptTypes, CommonCodeRepository codes, Validator validator, JdbcTemplate jdbc) {
-        this(appointments, employees, apptTypes, codes, validator, jdbc, Clock.system(ZoneId.of("Asia/Seoul")));
+            AppointmentTypeRules apptTypes, CommonCodeRepository codes, Validator validator, OrgWriteLock orgLock,
+            JdbcTemplate jdbc) {
+        this(appointments, employees, apptTypes, codes, validator, orgLock, jdbc,
+                Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     AppointmentImportTarget(AppointmentService appointments, EmployeeRepository employees,
-            AppointmentTypeRules apptTypes, CommonCodeRepository codes, Validator validator, JdbcTemplate jdbc,
-            Clock clock) {
+            AppointmentTypeRules apptTypes, CommonCodeRepository codes, Validator validator, OrgWriteLock orgLock,
+            JdbcTemplate jdbc, Clock clock) {
         this.appointments = appointments;
         this.employees = employees;
         this.apptTypes = apptTypes;
         this.codes = codes;
         this.validator = validator;
+        this.orgLock = orgLock;
         this.jdbc = jdbc;
         this.clock = clock;
     }
@@ -120,6 +125,12 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
     @Override
     public List<ImportColumn> columns() {
         return COLUMNS;
+    }
+
+    /** 일반 발령 확정과 같은 순서로, 사원 행을 읽거나 잠그기 전에 조직 잠금을 잡는다. */
+    @Override
+    public void beforeConfirm() {
+        orgLock.acquire();
     }
 
     /** 한 사원의 검사 상태. state 가 null 이면 아직 발령 이력이 없다. broken 이면 앞 행 오류로 이어서 계산할 수 없다. */

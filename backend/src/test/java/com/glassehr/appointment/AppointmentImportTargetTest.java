@@ -34,6 +34,7 @@ import com.glassehr.dataimport.ImportTarget.UndoItem;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.employee.RequestActor;
+import com.glassehr.org.OrgWriteLock;
 import jakarta.validation.Validation;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -60,6 +61,7 @@ class AppointmentImportTargetTest {
     private AppointmentService appointments;
     private EmployeeRepository employees;
     private JdbcTemplate jdbc;
+    private OrgWriteLock orgLock;
     private AppointmentImportTarget target;
     private DataImportService svc;
 
@@ -68,6 +70,7 @@ class AppointmentImportTargetTest {
         appointments = mock(AppointmentService.class);
         employees = mock(EmployeeRepository.class);
         jdbc = mock(JdbcTemplate.class);
+        orgLock = mock(OrgWriteLock.class);
         CommonCodeRepository codes = mock(CommonCodeRepository.class);
         AppointmentTypeRules apptTypes = mock(AppointmentTypeRules.class);
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(anyString(), anyString())).thenReturn(List.of());
@@ -103,7 +106,7 @@ class AppointmentImportTargetTest {
         when(appointments.assignmentOn("C001", 2L, LocalDate.of(2022, 1, 1)))
                 .thenReturn(new AssignmentView(2L, LocalDate.of(2022, 1, 1), 20L, "STAFF", null, EmpStatus.ACTIVE));
         target = new AppointmentImportTarget(appointments, employees, apptTypes, codes,
-                Validation.buildDefaultValidatorFactory().getValidator(), jdbc,
+                Validation.buildDefaultValidatorFactory().getValidator(), orgLock, jdbc,
                 Clock.fixed(TODAY.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant(), ZoneId.of("Asia/Seoul")));
         svc = new DataImportService(mock(ImportBatchStore.class));
     }
@@ -164,7 +167,8 @@ class AppointmentImportTargetTest {
         Confirmed c = svc.confirm(target, "C001", f, "appt.csv", ACTOR);
         assertThat(c.created()).isEqualTo(2);
         assertThat(c.labels()).containsExactly("X0001 A-101", "X0001 A-102");
-        InOrder order = inOrder(appointments);
+        InOrder order = inOrder(orgLock, appointments);
+        order.verify(orgLock).acquire();
         order.verify(appointments).create(eq("C001"), eq(1L), eq(new AppointmentRequest("HIRE",
                 LocalDate.of(2020, 3, 2), 10L, "STAFF", null, null, null, null, null)));
         order.verify(appointments).confirm("C001", 101L);
