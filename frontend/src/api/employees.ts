@@ -22,6 +22,8 @@ export interface EmployeeView {
   currentDeptId: number | null; jobGradeCode: string | null; jobTitleCode: string | null;
   retireDate: string | null; retireReasonCode: string | null; retireReasonDetail: string | null; recordRetentionUntil: string | null;
   otherNote: string | null; rrnMasked: string | null;
+  /** 회사 이메일(소문자, 고객사 안 유일). SSO 이메일 매핑에 쓴다(#205). */
+  workEmail?: string | null;
 }
 
 /** 입사 등록(EmployeeCreateRequest). 사번은 서버가 채번한다. */
@@ -34,6 +36,8 @@ export interface EmployeeCreate {
   deptId: number | null; jobGradeCode: string | null; jobTitleCode: string | null;
   /** 선택. 응답·로그·화면 상태에 원문을 남기지 않는다. */
   rrn: string | null;
+  /** 선택. 회사 이메일(SSO 이메일 매핑, #205). */
+  workEmail?: string | null;
 }
 
 /** 조직 트리 노드(OrgDtos.DeptNode) */
@@ -146,6 +150,8 @@ export const MINUTES_PER_WEEK = 7 * 24 * 60;
 export const SITE_CODE_PATTERN = /^S[0-9][0-9]$/;
 const RRN_PATTERN = /^[0-9]{6}-?[0-9]{7}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+/** 백엔드 EmployeeDtos.WORK_EMAIL 과 같은 규칙. */
+export const WORK_EMAIL_PATTERN = /^\s*[^@\s]+@[^@\s]+\.[^@\s]+\s*$/;
 
 /** 백엔드 EmployeeCreateRequest Bean Validation 과 같은 규칙(서버도 다시 검사한다). 문제가 없으면 null. */
 export function validateEmployee(i: EmployeeCreate): string | null {
@@ -168,6 +174,10 @@ export function validateEmployee(i: EmployeeCreate): string | null {
   }
   if (i.employmentNote && i.employmentNote.length > 1000) return '고용 관련 메모는 1000자 이내로 써 주세요';
   if (i.otherNote && i.otherNote.length > 1000) return '기타 사항은 1000자 이내로 써 주세요';
+  if (i.workEmail && i.workEmail.trim()) {
+    if (i.workEmail.trim().length > 254) return '회사 이메일은 254자 이내로 써 주세요';
+    if (!WORK_EMAIL_PATTERN.test(i.workEmail)) return '회사 이메일 형식이 올바르지 않아요';
+  }
   if (i.rrn !== null && !RRN_PATTERN.test(i.rrn.trim())) return '주민등록번호 형식이 올바르지 않아요(숫자 6자리-숫자 7자리)';
   return null;
 }
@@ -183,7 +193,7 @@ export function toCreateBody(i: EmployeeCreate) {
     jobFamilyCode: blank(i.jobFamilyCode), workLocationCode: blank(i.workLocationCode),
     jobGradeCode: blank(i.jobGradeCode), jobTitleCode: blank(i.jobTitleCode),
     renewalDate: blank(i.renewalDate), contractStartDate: blank(i.contractStartDate), contractEndDate: blank(i.contractEndDate),
-    rrn: blank(i.rrn),
+    rrn: blank(i.rrn), workEmail: blank(i.workEmail ?? null)?.toLowerCase() ?? null,
   };
 }
 
@@ -246,6 +256,7 @@ export function createMockEmployeeApi(seed: { employees: EmployeeView[]; rrns?: 
         workLocationCode: body.workLocationCode, employmentNote: body.employmentNote, currentDeptId: body.deptId,
         jobGradeCode: body.jobGradeCode, jobTitleCode: body.jobTitleCode, retireDate: null, retireReasonCode: null,
         retireReasonDetail: null, recordRetentionUntil: null, otherNote: body.otherNote, rrnMasked: null,
+        workEmail: body.workEmail,
       };
       employees = [...employees, created];
       if (body.rrn) rrns.set(empId, body.rrn.includes('-') ? body.rrn : `${body.rrn.slice(0, 6)}-${body.rrn.slice(6)}`);

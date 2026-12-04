@@ -68,6 +68,12 @@
       <artifactId>zip4j</artifactId>
       <version>2.11.5</version>
     </dependency>
+    <!-- 고객사 SSO(OIDC, #205): 인가 요청·state·nonce·PKCE·토큰 교환·ID 토큰 서명/클레임 검증을 라이브러리로 한다(직접 구현 금지). -->
+    <dependency>
+      <groupId>com.nimbusds</groupId>
+      <artifactId>oauth2-oidc-sdk</artifactId>
+      <version>11.20.1</version>
+    </dependency>
     <dependency>
       <groupId>com.oracle.database.jdbc</groupId>
       <artifactId>ojdbc11</artifactId>

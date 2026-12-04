@@ -67,6 +67,8 @@ class ControllerAuthCoverageTest {
         // 로그인 전 고객사 식별(회사 코드 확인·조회·지우기, #153), 무료체험 신청(#178)뿐이다.
         assertThat(publics).containsExactlyInAnyOrder("HealthController.health", "LoginController.login",
                 "LoginController.logout", "EnterCompanyController.list", "TenantCodeController.current",
-                "TenantCodeController.enterCode", "TenantCodeController.clear", "TrialController.apply");
+                "TenantCodeController.enterCode", "TenantCodeController.clear", "TrialController.apply",
+                // 로그인 전 SSO 시작·발급자 콜백(#205) — 고객사는 로그인 전 식별·세션의 state 로만 정한다
+                "SsoController.start", "SsoController.callback");
     }
 }

@@ -44,7 +44,17 @@ public class LoginService {
         BAD_CREDENTIALS,
         LOCKED,
         /** 비밀번호는 맞지만 고객사가 정지·해지·체험 종료(#151, docs/saas-design.md 2.2) */
-        TENANT_UNAVAILABLE
+        TENANT_UNAVAILABLE,
+        /** 고객사가 SSO 를 강제해 비밀번호 로그인을 껐다(비상용 계정 제외, #205) */
+        SSO_REQUIRED
+    }
+
+    /**
+     * 비밀번호 로그인을 받아도 되는가(#205 SSO 강제). 고객사 SSO 설정이 구현한다. 단위 테스트처럼 주입하지 않으면 늘 허용.
+     */
+    @FunctionalInterface
+    public interface PasswordLoginPolicy {
+        boolean passwordAllowed(String tenantId, String enterCd, String loginId);
     }
 
     /**
@@ -59,6 +69,12 @@ public class LoginService {
     private final EnterCompanyGate companies;
     private final TenantSettingService tenantSettings;
     private final Clock clock;
+    private PasswordLoginPolicy passwordPolicy = (t, e, l) -> true;
+
+    @Autowired(required = false)
+    void setPasswordPolicy(PasswordLoginPolicy passwordPolicy) {
+        this.passwordPolicy = passwordPolicy;
+    }
 
     @Autowired
     public LoginService(AppUserRepository users, LoginAccessLogRepository logs, EnterCompanyGate companies,
@@ -95,6 +111,12 @@ public class LoginService {
         if (tenantId == null || !companies.allows(ent) || !tenantId.equals(companies.tenantOf(ent))) {
             ENCODER.matches(rawPassword, DUMMY_HASH);
             return fail(ent, id, FailReason.UNKNOWN_USER, clientIp, now);
+        }
+        // 고객사가 SSO 를 강제하면 비상용 계정 하나만 비밀번호로 들어온다(#205). 비밀번호를 비교하기 전에 거부해
+        // 꺼진 비밀번호 로그인으로 비밀번호를 맞혀 보거나 계정을 잠글 수 없게 한다. 강제 여부는 로그인 화면에 이미 보이는 정보다.
+        if (!passwordPolicy.passwordAllowed(tenantId, ent, id)) {
+            log(ent, id, Event.LOGIN_FAILURE, FailReason.SSO_REQUIRED, false, clientIp, now);
+            return new Result(Outcome.SSO_REQUIRED, ent, id, null, null);
         }
         // BCrypt 비교가 끝나고 실패 횟수를 저장할 때까지 행 잠금을 유지해 동시 실패 갱신 유실을 막는다.
         Optional<AppUser> found = users.findForUpdate(ent, id);
@@ -137,6 +159,48 @@ public class LoginService {
         users.save(u);
         log(ent, id, Event.LOGIN_SUCCESS, null, false, clientIp, now);
         return new Result(Outcome.SUCCESS, u.getEnterCd(), u.getLoginId(), tenantId, null);
+    }
+
+    /**
+     * SSO 로그인 마무리(#205). ID 토큰 검증과 사원 연결은 호출자(SsoService)가 끝냈고, 여기서는 그 사원의 계정이
+     * 이 고객사 법인에서 지금 로그인할 수 있는지(사용 중·잠기지 않음·고객사 이용 가능) 보고 접속기록을 남긴다.
+     * 비밀번호 실패 횟수는 건드리지 않는다(성공하면 비밀번호 로그인과 같이 0 으로 되돌린다).
+     *
+     * @param loginId 연결된 계정. null 이면 연결된 계정이 없다는 뜻이고 claim 을 아이디 자리에 남긴다
+     * @param claim   매핑에 쓴 ID 토큰 값(이메일·사번). 접속기록의 시도 아이디로만 쓴다
+     */
+    @Transactional
+    public Result ssoLogin(String tenantId, String enterCd, String loginId, String claim, String clientIp) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (tenantId == null || !companies.allows(enterCd) || !tenantId.equals(companies.tenantOf(enterCd))) {
+            return ssoFail(enterCd, claim, FailReason.SSO_NO_MATCH, clientIp, now);
+        }
+        Optional<AppUser> found = loginId == null ? Optional.empty() : users.findForUpdate(enterCd, loginId);
+        if (found.isEmpty()) {
+            return ssoFail(enterCd, claim, FailReason.SSO_NO_MATCH, clientIp, now);
+        }
+        AppUser u = found.get();
+        if (!u.isActive()) {
+            return ssoFail(enterCd, loginId, FailReason.INACTIVE, clientIp, now);
+        }
+        if (u.isLockedAt(now)) {
+            logs.save(LoginAccessLog.sso(enterCd, loginId, Event.LOGIN_FAILURE, FailReason.LOCKED, clientIp, now));
+            return new Result(Outcome.LOCKED, enterCd, loginId, null, u.getLockedUntil());
+        }
+        if (!companies.tenantUsable(tenantId)) {
+            logs.save(LoginAccessLog.sso(enterCd, loginId, Event.LOGIN_FAILURE, FailReason.TENANT_UNAVAILABLE,
+                    clientIp, now));
+            return new Result(Outcome.TENANT_UNAVAILABLE, enterCd, loginId, null, null);
+        }
+        u.recordSuccess();
+        users.save(u);
+        logs.save(LoginAccessLog.sso(enterCd, loginId, Event.LOGIN_SUCCESS, null, clientIp, now));
+        return new Result(Outcome.SUCCESS, u.getEnterCd(), u.getLoginId(), tenantId, null);
+    }
+
+    private Result ssoFail(String ent, String id, FailReason reason, String ip, LocalDateTime now) {
+        logs.save(LoginAccessLog.sso(ent, id == null ? "(sso)" : id, Event.LOGIN_FAILURE, reason, ip, now));
+        return new Result(Outcome.BAD_CREDENTIALS, ent, id, null, null);
     }
 
     @Transactional

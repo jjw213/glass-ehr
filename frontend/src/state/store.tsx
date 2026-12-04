@@ -3,9 +3,10 @@ import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, 
 import { setExpectedEnter, setUnauthorizedHandler } from '../api/http';
 
 const ENTER_SWITCH_CHANNEL = 'glass-ehr-enter-switch';
+export const shouldRestoreServerSession = (mode: 'http' | 'mock') => mode === 'http';
 
-export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'approvalInbox' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys';
-export const PAGE_IDS: PageId[] = ['home', 'attendance', 'flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'approvalInbox', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys'];
+export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'approvalInbox' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso';
+export const PAGE_IDS: PageId[] = ['home', 'attendance', 'flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'approvalInbox', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso'];
 export type SceneId = 'sunset' | 'dawn' | 'night';
 
 interface Toast { id: number; text: string }
@@ -14,6 +15,8 @@ interface Store {
   /* session & data (null until signed in) */
   data: Bootstrap | null;
   login: (enterCd: string, loginId: string, password: string) => Promise<void>;
+  /** 기존 서버 세션(예: SSO 콜백)을 앱 데이터로 복원한다. */
+  restoreSession: () => Promise<boolean>;
   /** 그룹 관리자 법인 전환(#120). 바꾸면 화면 데이터를 모두 다시 받는다. 실패하면 false(오류는 토스트). */
   switchEnter: (enterCd: string) => Promise<boolean>;
   /** 법인 전환 중에는 기존 법인의 업무 화면을 숨긴다. */
@@ -109,6 +112,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setExpectedEnter(boot.me.enterCd);
     setData(boot);
   }, []);
+
+  const restoreSession = useCallback(async () => {
+    // 데모 API 는 브라우저 서버 세션이 없고 bootstrap 이 항상 샘플 데이터를 돌려준다. 자동 복원하면
+    // 첫 방문과 로그아웃 새로고침에서 로그인·인트로를 건너뛰므로 HTTP 모드의 SSO 세션만 복원한다.
+    if (!shouldRestoreServerSession(api.mode)) return false;
+    try {
+      const boot = await api.bootstrap();
+      signedInRef.current = true;
+      setExpectedEnter(boot.me.enterCd);
+      setData(boot);
+      return true;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) {
+        toast(e instanceof Error ? e.message : '로그인 상태를 확인하지 못했어요');
+      }
+      return false;
+    }
+  }, [toast]);
 
   const reloadSwitchedEnter = useCallback(async () => {
     setEnterSwitching(true);
@@ -217,12 +238,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const dept = useCallback((id: string) => deptMap.get(id), [deptMap]);
 
   const value = useMemo<Store>(() => ({
-    data, login, switchEnter, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
+    data, login, restoreSession, switchEnter, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
     page, go, night, setNight, scene, setScene, toasts, toast,
     decide, addLeave, send, loadMessages, markRead, refreshThreads,
     pendingCount: data?.approvals.filter((a) => a.canDecide).length ?? 0,
     unreadCount: data?.threads.reduce((s, t) => s + t.unread, 0) ?? 0,
-  }), [data, login, switchEnter, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, decide, addLeave, send, loadMessages, markRead, refreshThreads]);
+  }), [data, login, restoreSession, switchEnter, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, decide, addLeave, send, loadMessages, markRead, refreshThreads]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

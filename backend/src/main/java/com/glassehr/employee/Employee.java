@@ -128,6 +128,10 @@ public class Employee {
     @Column(name = "other_note")
     private String otherNote;
 
+    // 회사 이메일(선택, 소문자, 고객사 안 유일 — V071 #205). SSO 이메일 매핑에 쓴다. 명부 기재사항이 아니라 BasicInfo 밖에 둔다.
+    @Column(name = "work_email")
+    private String workEmail;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -178,6 +182,15 @@ public class Employee {
 
     void updateBasicInfo(BasicInfo info, LocalDateTime now) {
         apply(info, now);
+    }
+
+    /** 회사 이메일. 호출자(EmployeeService)가 소문자·형식·고객사 안 유일을 검사한 값만 넘긴다. */
+    void changeWorkEmail(String workEmail) {
+        this.workEmail = workEmail;
+    }
+
+    public String getWorkEmail() {
+        return workEmail;
     }
 
     private void apply(BasicInfo i, LocalDateTime now) {

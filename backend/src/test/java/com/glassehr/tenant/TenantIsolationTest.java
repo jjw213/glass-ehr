@@ -149,6 +149,8 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM tenant_webhook_delivery WHERE webhook_id IN (SELECT webhook_id FROM tenant_webhook"
                 + " WHERE created_by IN (?, ?))", adminId, otherId);
         jdbc.update("DELETE FROM tenant_webhook WHERE created_by IN (?, ?)", adminId, otherId);
+        // SSO 사례(#205)가 만든 설정
+        jdbc.update("DELETE FROM tenant_sso_config WHERE updated_by IN (?, ?)", adminId, otherId);
         jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM overtime_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
@@ -525,6 +527,30 @@ class TenantIsolationTest {
                 .andExpect(jsonPath("$.status").value("DISABLED"));
         assertThat(jdbc.queryForObject("SELECT delivery_status FROM tenant_webhook_delivery WHERE delivery_id = ?",
                 String.class, deliveryId)).isEqualTo("FAILED");
+    }
+
+    @Test
+    void SSO_설정은_세션_고객사_것만_보이고_비상용_계정은_다른_고객사_계정을_받지_않는다() throws Exception {
+        // #205: T002 에 설정을 두고(암호문 자리는 아무 바이트) T001 관리자는 볼 수 없다.
+        jdbc.update("INSERT INTO tenant_sso_config (tenant_id, issuer, client_id, client_secret_enc, secret_key_version,"
+                + " match_by, allowed_domains, enabled_yn, updated_by) VALUES (?, 'https://idp.b.example', 'b-client',"
+                + " HEXTORAW('00'), 1, 'EMAIL', 'b.example', 'N', ?)", T002, otherId);
+        Cookie t1 = session("T001", A, adminId);
+        mvc.perform(get("/api/admin/sso").cookie(t1)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.config").value(Matchers.nullValue()));
+        mvc.perform(get("/api/admin/sso").cookie(session(T002, other, otherId))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.config.clientId").value("b-client"))
+                .andExpect(jsonPath("$.config.clientSecret").doesNotExist());
+        // T001 설정의 비상용 계정으로 T002 그룹 관리자를 넣으면 400(저장 안 됨).
+        mvc.perform(csrf(put("/api/admin/sso")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"issuer\":\"https://idp.a.example\",\"clientId\":\"a\",\"clientSecret\":\"s\","
+                        + "\"matchBy\":\"EMAIL\",\"allowedDomains\":[\"a.example\"],\"enabled\":false,\"enforced\":false,"
+                        + "\"breakGlassEnterCd\":\"" + other + "\",\"breakGlassLoginId\":\"" + otherId + "\"}"))
+                .andExpect(status().isBadRequest());
+        // 역할 없는 계정은 403.
+        mvc.perform(get("/api/admin/sso").cookie(session(T002, other, thirdId))).andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_sso_config WHERE tenant_id = 'T001'", Integer.class))
+                .isZero();
     }
 
     @Test
