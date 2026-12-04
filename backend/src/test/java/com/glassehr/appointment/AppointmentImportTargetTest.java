@@ -1,0 +1,271 @@
+package com.glassehr.appointment;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.glassehr.appointment.AppointmentDtos.AppointmentRequest;
+import com.glassehr.appointment.AppointmentDtos.AppointmentView;
+import com.glassehr.appointment.AppointmentDtos.AssignmentView;
+import com.glassehr.code.AppointmentTypeRules;
+import com.glassehr.code.AppointmentTypeRules.ApptCode;
+import com.glassehr.code.CodeGroups;
+import com.glassehr.code.CodeSysTypes.AppointmentType;
+import com.glassehr.code.CommonCode;
+import com.glassehr.code.CommonCodeRepository;
+import com.glassehr.dataimport.DataImportException;
+import com.glassehr.dataimport.DataImportService;
+import com.glassehr.dataimport.DataImportService.Confirmed;
+import com.glassehr.dataimport.DataImportService.NotConfirmableException;
+import com.glassehr.dataimport.DataImportService.Preview;
+import com.glassehr.dataimport.ImportBatchStore;
+import com.glassehr.dataimport.ImportCsv;
+import com.glassehr.dataimport.ImportTarget.Applied;
+import com.glassehr.employee.Employee;
+import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.employee.RequestActor;
+import jakarta.validation.Validation;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/**
+ * 과거 발령 이력 가져오기(#207)의 정상·오류 사례. 사번·날짜는 모두 명백한 가짜 값이다.
+ */
+class AppointmentImportTargetTest {
+
+    private static final String HEADER = new String(ImportCsv.template(AppointmentImportTarget.COLUMNS),
+            StandardCharsets.UTF_8).replace("﻿", "").lines().findFirst().orElseThrow();
+    private static final RequestActor ACTOR = new RequestActor("hr1", RequestActor.Role.HR, "127.0.0.1", "C001");
+    private static final LocalDate TODAY = LocalDate.of(2026, 12, 5);
+
+    private AppointmentService appointments;
+    private EmployeeRepository employees;
+    private JdbcTemplate jdbc;
+    private AppointmentImportTarget target;
+    private DataImportService svc;
+
+    @BeforeEach
+    void setUp() {
+        appointments = mock(AppointmentService.class);
+        employees = mock(EmployeeRepository.class);
+        jdbc = mock(JdbcTemplate.class);
+        CommonCodeRepository codes = mock(CommonCodeRepository.class);
+        AppointmentTypeRules apptTypes = mock(AppointmentTypeRules.class);
+        when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(anyString(), anyString())).thenReturn(List.of());
+        CommonCode hire = code("HIRE", "입사", true);
+        CommonCode grade = code("PROMO", "승진", true);
+        CommonCode transfer = code("MOVE", "전보", true);
+        CommonCode old = code("OLDX", "옛발령", false);
+        List<CommonCode> types = List.of(hire, grade, transfer, old);
+        List<CommonCode> grades = List.of(code("STAFF", "사원", true), code("SENIOR", "대리", true));
+        when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.APPOINTMENT_TYPE))
+                .thenReturn(types);
+        when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.JOB_GRADE))
+                .thenReturn(grades);
+        when(apptTypes.find("C001", "HIRE")).thenReturn(Optional.of(new ApptCode(hire, AppointmentType.HIRE, null)));
+        when(apptTypes.find("C001", "PROMO"))
+                .thenReturn(Optional.of(new ApptCode(grade, AppointmentType.GRADE_CHANGE, null)));
+        when(apptTypes.find("C001", "MOVE"))
+                .thenReturn(Optional.of(new ApptCode(transfer, AppointmentType.TRANSFER, null)));
+        when(apptTypes.find("C001", "OLDX"))
+                .thenReturn(Optional.of(new ApptCode(old, AppointmentType.RECORD_ONLY, null)));
+        when(employees.findByEnterCdAndEmpNo(anyString(), anyString())).thenReturn(Optional.empty());
+        // 발령 이력이 없는 사원: 입사 2020-03-02, 지금 10번 부서 대리, 재직
+        Employee e1 = employee(1L, "X0001", LocalDate.of(2020, 3, 2), 10L, "SENIOR", "ACTIVE");
+        when(employees.findByEnterCdAndEmpNo("C001", "X0001")).thenReturn(Optional.of(e1));
+        when(appointments.listByEmployee("C001", 1L)).thenReturn(List.of());
+        // 이미 확정 발령(2022-01-01)이 있는 사원
+        Employee e2 = employee(2L, "X0002", LocalDate.of(2019, 1, 2), 20L, "STAFF", "ACTIVE");
+        when(employees.findByEnterCdAndEmpNo("C001", "X0002")).thenReturn(Optional.of(e2));
+        AppointmentView confirmed = mock(AppointmentView.class);
+        when(confirmed.confirmed()).thenReturn(true);
+        when(confirmed.effectiveDate()).thenReturn(LocalDate.of(2022, 1, 1));
+        when(appointments.listByEmployee("C001", 2L)).thenReturn(List.of(confirmed));
+        when(appointments.assignmentOn("C001", 2L, LocalDate.of(2022, 1, 1)))
+                .thenReturn(new AssignmentView(2L, LocalDate.of(2022, 1, 1), 20L, "STAFF", null, EmpStatus.ACTIVE));
+        target = new AppointmentImportTarget(appointments, employees, apptTypes, codes,
+                Validation.buildDefaultValidatorFactory().getValidator(), jdbc,
+                Clock.fixed(TODAY.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant(), ZoneId.of("Asia/Seoul")));
+        svc = new DataImportService(mock(ImportBatchStore.class));
+    }
+
+    private static CommonCode code(String code, String name, boolean active) {
+        CommonCode c = mock(CommonCode.class);
+        when(c.getCode()).thenReturn(code);
+        when(c.getCodeName()).thenReturn(name);
+        when(c.isActive()).thenReturn(active);
+        return c;
+    }
+
+    private static Employee employee(long id, String no, LocalDate hire, Long dept, String grade, String status) {
+        Employee e = mock(Employee.class);
+        when(e.getEmpId()).thenReturn(id);
+        when(e.getEmpNo()).thenReturn(no);
+        when(e.getHireDate()).thenReturn(hire);
+        when(e.getCurrentDeptId()).thenReturn(dept);
+        when(e.getJobGradeCode()).thenReturn(grade);
+        when(e.getJobTitleCode()).thenReturn(null);
+        when(e.getEmpStatus()).thenReturn(status);
+        return e;
+    }
+
+    /** 양식 열 순서: 사번,발령유형,발령일,발령후부서ID,발령후직급,발령후직책,사유,휴직시작일,휴직종료예정일,퇴직사유 */
+    private static String row(String empNo, String type, String date, String dept, String grade, String reason) {
+        return String.join(",", empNo, type, date, dept, grade, "", reason, "", "", "");
+    }
+
+    private static byte[] file(String... rows) {
+        return ("﻿" + HEADER + "\r\n" + String.join("\r\n", rows) + "\r\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static AppointmentView view(long id, String no) {
+        AppointmentView v = mock(AppointmentView.class);
+        when(v.apptId()).thenReturn(id);
+        when(v.apptNo()).thenReturn(no);
+        return v;
+    }
+
+    private List<String> errors(Preview p, int index) {
+        return p.rows().get(index).errors();
+    }
+
+    @Test
+    void 입사부터_현재_정보까지_이어지는_발령은_파일_순서대로_등록하고_확정한다() {
+        AppointmentView a = view(101L, "A-101");
+        AppointmentView b = view(102L, "A-102");
+        when(appointments.create(eq("C001"), eq(1L), any())).thenReturn(a, b);
+        when(appointments.confirm("C001", 101L)).thenReturn(a);
+        when(appointments.confirm("C001", 102L)).thenReturn(b);
+        byte[] f = file(row("X0001", "입사", "2020-03-02", "10", "사원", ""),
+                row("X0001", "PROMO", "2023-01-01", "", "대리", "정기 승진"));
+
+        Preview p = svc.preview(target, "C001", f);
+        assertThat(p.confirmable()).as("%s", p.rows()).isTrue();
+
+        Confirmed c = svc.confirm(target, "C001", f, "appt.csv", ACTOR);
+        assertThat(c.created()).isEqualTo(2);
+        assertThat(c.labels()).containsExactly("X0001 A-101", "X0001 A-102");
+        InOrder order = inOrder(appointments);
+        order.verify(appointments).create(eq("C001"), eq(1L), eq(new AppointmentRequest("HIRE",
+                LocalDate.of(2020, 3, 2), 10L, "STAFF", null, null, null, null, null)));
+        order.verify(appointments).confirm("C001", 101L);
+        order.verify(appointments).create(eq("C001"), eq(1L), any());
+        order.verify(appointments).confirm("C001", 102L);
+    }
+
+    @Test
+    void 마지막_발령_결과가_사원_현재_정보와_다르면_마지막_행을_막는다() {
+        // 입사 때 사원(STAFF)으로 끝나지만 사원은 지금 대리(SENIOR)다.
+        byte[] f = file(row("X0001", "HIRE", "2020-03-02", "10", "STAFF", ""));
+        Preview p = svc.preview(target, "C001", f);
+        assertThat(p.confirmable()).isFalse();
+        assertThat(errors(p, 0)).singleElement().asString().contains("사원 현재 정보와 달라요").contains("직급")
+                .doesNotContain("소속");
+        assertThatThrownBy(() -> svc.confirm(target, "C001", f, "appt.csv", ACTOR))
+                .isInstanceOf(NotConfirmableException.class);
+        verify(appointments, never()).create(anyString(), anyLong(), any());
+    }
+
+    @Test
+    void 행별_오류_사례() {
+        Preview p = svc.preview(target, "C001", file(
+                row("X9999", "HIRE", "2020-03-02", "10", "STAFF", ""),          // 없는 사번
+                row("X0002", "PROMO", "2021-05-01", "", "SENIOR", "승진"),      // 기존 확정 발령보다 앞섬
+                row("X0002", "PROMO", "2027-01-01", "", "SENIOR", "승진"),      // 오늘 이후
+                row("X0001", "MOVE", "2021-01-01", "11", "", "조직 개편"),      // 이력 없는데 입사 발령 없음
+                row("X0001", "NOPE", "2021-01-01", "", "", ""),                 // 없는 발령유형 코드
+                row("X0001", "OLDX", "2021-01-01", "", "", "")));               // 쓰지 않는 발령유형
+        assertThat(p.confirmable()).isFalse();
+        assertThat(p.errorRows()).isEqualTo(6);
+        assertThat(errors(p, 0)).anyMatch(s -> s.contains("없는 사번"));
+        assertThat(errors(p, 1)).anyMatch(s -> s.contains("이미 확정된 발령(2022-01-01)"));
+        assertThat(errors(p, 2)).anyMatch(s -> s.contains("오늘 이후"));
+        assertThat(errors(p, 3)).anyMatch(s -> s.contains("입사 발령부터"));
+        assertThat(errors(p, 4)).anyMatch(s -> s.contains("없는 발령유형"));
+        assertThat(errors(p, 5)).anyMatch(s -> s.contains("사용하지 않는 발령유형"));
+    }
+
+    @Test
+    void 입사일과_다른_입사_발령과_발령일_역순은_오류다() {
+        Preview wrongHire = svc.preview(target, "C001", file(row("X0001", "HIRE", "2020-03-03", "10", "SENIOR", "")));
+        assertThat(errors(wrongHire, 0)).anyMatch(s -> s.contains("입사일(2020-03-02)과 같아야"));
+
+        Preview reversed = svc.preview(target, "C001", file(
+                row("X0002", "PROMO", "2024-01-01", "", "SENIOR", "승진"),
+                row("X0002", "PROMO", "2023-01-01", "", "STAFF", "강등")));
+        assertThat(errors(reversed, 1)).anyMatch(s -> s.contains("발령일 순서로"));
+    }
+
+    @Test
+    void 이미_이력이_있는_사원은_기존_확정_발령_뒤로_이어_쓸_수_있다() {
+        // X0002: 2022-01-01 기준 20번 부서 사원. 2024-01-01 승진 뒤 다시 강등해 지금 값(STAFF)과 같다.
+        Preview p = svc.preview(target, "C001", file(
+                row("X0002", "PROMO", "2024-01-01", "", "SENIOR", "승진"),
+                row("X0002", "PROMO", "2025-01-01", "", "STAFF", "강등")));
+        assertThat(p.confirmable()).as("%s", p.rows()).isTrue();
+    }
+
+    @Test
+    void 저장_중_발령_규칙_위반은_사번을_붙여_돌려준다() {
+        when(appointments.create(eq("C001"), eq(1L), any()))
+                .thenThrow(new AppointmentException(HttpStatus.BAD_REQUEST, "없는 부서예요"));
+        byte[] f = file(row("X0001", "HIRE", "2020-03-02", "10", "SENIOR", ""));
+        assertThatThrownBy(() -> svc.confirm(target, "C001", f, "appt.csv", ACTOR))
+                .isInstanceOfSatisfying(DataImportException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.getMessage()).contains("2행").contains("X0001").contains("없는 부서");
+                });
+    }
+
+    @Test
+    void 가져온_발령은_되돌리면_지우고_사원_현재_값을_다시_맞춘다() {
+        when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_appointment"), eq(Long.class), eq("C001"), eq(7L)))
+                .thenReturn(List.of(1L));
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM hr_appointment"), eq(Integer.class), eq("C001"),
+                eq(1L), eq(7L))).thenReturn(0);
+        target.undo("C001", 7L, "X0001 A-7");
+        verify(jdbc).update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", "C001", 7L);
+        verify(appointments).syncEmployee("C001", 1L);
+    }
+
+    @Test
+    void 가져온_뒤_다른_발령이_생기면_되돌리지_않는다() {
+        when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_appointment"), eq(Long.class), eq("C001"), eq(7L)))
+                .thenReturn(List.of(1L));
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM hr_appointment"), eq(Integer.class), eq("C001"),
+                eq(1L), eq(7L))).thenReturn(1);
+        assertThatThrownBy(() -> target.undo("C001", 7L, "X0001 A-7"))
+                .isInstanceOfSatisfying(DataImportException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(jdbc, never()).update(startsWith("DELETE"), any(Object[].class));
+        verify(appointments, never()).syncEmployee(anyString(), anyLong());
+    }
+
+    @Test
+    void 확정하면_사원_id를_가져온_기록에_남긴다() {
+        AppointmentView a = view(101L, "A-101");
+        when(appointments.create(eq("C001"), eq(1L), any())).thenReturn(a);
+        when(appointments.confirm("C001", 101L)).thenReturn(a);
+        AppointmentImportTarget.Item item = new AppointmentImportTarget.Item(1L, "X0001",
+                new AppointmentRequest("HIRE", LocalDate.of(2020, 3, 2), 10L, "SENIOR", null, null, null, null, null));
+        assertThat(target.apply("C001", item, ACTOR)).isEqualTo(new Applied(101L, "X0001 A-101", 1L));
+    }
+}
