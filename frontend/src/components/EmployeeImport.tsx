@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { LuDownload, LuUpload } from 'react-icons/lu';
 import { Badge, Modal } from './ui';
 import {
-  ImportRejected, saveFile, type DownloadedFile, type EmployeeImportApi, type ImportBatch, type ImportConfirmed, type ImportPreview,
+  ImportRejected, saveFile, type DownloadedFile, type EmployeeImportApi, type ImportApi, type ImportBatch, type ImportConfirmed, type ImportPreview,
 } from '../api/employeeImport';
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -12,9 +12,16 @@ const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
  * 확정할 때 서버가 같은 파일을 다시 검사하므로, 그 사이 바뀐 것이 있으면 다시 오류 목록을 보여 준다.
  * 최근 가져오기 묶음을 보여 주고 묶음 단위로 되돌린다(#206).
  */
-export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, save = saveFile, ask = (m) => window.confirm(m) }: {
-  api: EmployeeImportApi; open: boolean; onClose: () => void; onDone: (r: ImportConfirmed) => void;
-  onUndone?: () => void; save?: (f: DownloadedFile) => void; ask?: (message: string) => boolean;
+/** 대상별 화면 문구. 기본은 사원 일괄 등록. 발령 이력·근로계약 가져오기(#207)도 같은 창을 쓴다. */
+export interface ImportWording { title: string; unit: string; fileLabel: string; undoNote: string }
+export const EMPLOYEE_WORDING: ImportWording = {
+  title: '엑셀 일괄 등록', unit: '명', fileLabel: '일괄 등록 파일',
+  undoNote: '가져온 사원을 묶음째 지워요. 가져온 뒤 계정·발령·근태 등이 생긴 사원이 있으면 되돌릴 수 없어요.',
+};
+
+export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wording = EMPLOYEE_WORDING, save = saveFile, ask = (m) => window.confirm(m) }: {
+  api: ImportApi; open: boolean; onClose: () => void; onDone: (r: ImportConfirmed) => void;
+  onUndone?: () => void; wording?: ImportWording; save?: (f: DownloadedFile) => void; ask?: (message: string) => boolean;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -72,7 +79,7 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, sav
   useEffect(() => { if (open) void loadBatches(); }, [open, loadBatches]);
 
   const undo = (b: ImportBatch) => run(async () => {
-    if (!ask(`${b.batchId}번 가져오기로 등록한 ${b.rowCount}명을 지울까요?`)) return;
+    if (!ask(`${b.batchId}번 가져오기로 등록한 ${b.rowCount}${wording.unit}을 지울까요?`)) return;
     try {
       await api.undo(b.batchId);
       onUndone?.();
@@ -85,7 +92,7 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, sav
   const errorRows = preview?.rows.filter((r) => r.errors.length > 0) ?? [];
 
   return (
-    <Modal open={open} onClose={close} title="엑셀 일괄 등록">
+    <Modal open={open} onClose={close} title={wording.title}>
       <ol className="import-steps">
         <li>
           양식을 내려받아 엑셀에서 채운 뒤 <strong>CSV</strong>로 저장해 주세요. 머리글에 *가 붙은 열은 필수예요.
@@ -96,7 +103,7 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, sav
           <label className="glass pill">
             <LuUpload /> 파일 선택
             <input
-              type="file" accept=".csv,text/csv" hidden aria-label="일괄 등록 파일" disabled={busy}
+              type="file" accept=".csv,text/csv" hidden aria-label={wording.fileLabel} disabled={busy}
               onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void check(f); }}
             />
           </label>
@@ -140,7 +147,7 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, sav
       {batches.length > 0 && (
         <section aria-label="최근 가져오기">
           <h4>최근 가져오기</h4>
-          <p className="muted">가져온 사원을 묶음째 지워요. 가져온 뒤 계정·발령·근태 등이 생긴 사원이 있으면 되돌릴 수 없어요.</p>
+          <p className="muted">{wording.undoNote}</p>
           <table className="emp-table import-table">
             <thead><tr><th>번호</th><th>파일</th><th>건수</th><th>가져온 때</th><th>상태</th></tr></thead>
             <tbody>
@@ -165,7 +172,7 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, sav
       <div className="form__actions">
         <button type="button" className="glass pill" onClick={close}>닫기</button>
         <button type="button" className="btn btn--primary" onClick={confirm} disabled={busy || !preview?.confirmable}>
-          {preview?.confirmable ? `${preview.totalRows}명 등록` : '등록'}
+          {preview?.confirmable ? `${preview.totalRows}${wording.unit} 등록` : '등록'}
         </button>
       </div>
     </Modal>

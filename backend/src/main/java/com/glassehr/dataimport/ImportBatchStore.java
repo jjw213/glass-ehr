@@ -28,7 +28,22 @@ public class ImportBatchStore {
             String createdBy, LocalDateTime createdAt, String undoneBy, LocalDateTime undoneAt) {
     }
 
-    public record Item(int rowNo, long refId, String refLabel) {
+    /** empId: 그 건의 사원(V073, #207). V072 때 만든 사원 묶음 행은 마이그레이션이 ref_id 로 채웠다. */
+    public record Item(int rowNo, long refId, String refLabel, Long empId) {
+    }
+
+    /** 사원 화면 "가져온 기록"(#207). target: 대상 이름(EMPLOYEE·APPOINTMENT·CONTRACT), refId: 대상 행 id. */
+    public record ImportedRecord(String target, long batchId, long refId, String refLabel, String fileName,
+            String createdBy, LocalDateTime createdAt) {
+    }
+
+    /** 그 사원에 대해 가져온 건 중 되돌리지 않은 묶음의 것, 최근 묶음부터. 법인 조건을 건다(다른 법인 사원이면 빈 목록). */
+    List<ImportedRecord> byEmployee(String enterCd, long empId) {
+        return jdbc.query("SELECT b.target, b.batch_id, i.ref_id, i.ref_label, b.file_name, b.created_by, b.created_at"
+                + " FROM import_batch_item i JOIN import_batch b ON b.enter_cd = i.enter_cd AND b.batch_id = i.batch_id"
+                + " WHERE i.enter_cd = ? AND i.emp_id = ? AND b.status = 'APPLIED' ORDER BY b.batch_id DESC, i.seq",
+                (rs, n) -> new ImportedRecord(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getString(4),
+                        rs.getString(5), rs.getString(6), toLocal(rs.getTimestamp(7))), enterCd, empId);
     }
 
     long create(String enterCd, String target, String fileName, int rowCount, String actorId) {
@@ -52,10 +67,10 @@ public class ImportBatchStore {
         List<Object[]> args = new java.util.ArrayList<>();
         for (int i = 0; i < items.size(); i++) {
             Item it = items.get(i);
-            args.add(new Object[] {enterCd, batchId, i + 1, it.rowNo(), it.refId(), it.refLabel()});
+            args.add(new Object[] {enterCd, batchId, i + 1, it.rowNo(), it.refId(), it.refLabel(), it.empId()});
         }
-        jdbc.batchUpdate("INSERT INTO import_batch_item (enter_cd, batch_id, seq, row_no, ref_id, ref_label)"
-                + " VALUES (?, ?, ?, ?, ?, ?)", args);
+        jdbc.batchUpdate("INSERT INTO import_batch_item (enter_cd, batch_id, seq, row_no, ref_id, ref_label, emp_id)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?)", args);
     }
 
     /** 묶음 상태를 행 잠금과 함께 읽는다(같은 묶음을 동시에 두 번 되돌리지 않게). 다른 법인·대상이면 빈 값. */
@@ -66,9 +81,9 @@ public class ImportBatchStore {
 
     /** 나중에 만든 건부터(되돌리기 순서). */
     List<Item> items(String enterCd, long batchId) {
-        return jdbc.query("SELECT row_no, ref_id, ref_label FROM import_batch_item WHERE enter_cd = ? AND batch_id = ?"
-                + " ORDER BY seq DESC", (rs, i) -> new Item(rs.getInt(1), rs.getLong(2), rs.getString(3)),
-                enterCd, batchId);
+        return jdbc.query("SELECT row_no, ref_id, ref_label, emp_id FROM import_batch_item WHERE enter_cd = ?"
+                + " AND batch_id = ? ORDER BY seq DESC", (rs, i) -> new Item(rs.getInt(1), rs.getLong(2),
+                        rs.getString(3), rs.getObject(4) == null ? null : rs.getLong(4)), enterCd, batchId);
     }
 
     void markUndone(String enterCd, long batchId, String actorId) {

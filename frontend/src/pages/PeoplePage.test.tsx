@@ -99,10 +99,54 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     expect(names(host)).toHaveLength(EMP_SEED.length);
   });
 
-  it('인사기록카드는 인적사항·발령 이력·근로계약·근태 요약 탭을 가진다', async () => {
+  it('가져온 기록 탭은 데이터 가져오기로 옮긴 이 사원의 기록을 보여 준다 (#207)', async () => {
+    const load = vi.fn(async (empId: number) => (empId === 8 ? [
+      { target: 'CONTRACT', batchId: 3, refId: 21, refLabel: 'S01-2026 2026-01-01', fileName: 'contracts.csv', createdBy: 'hr-user', createdAt: '2026-11-10T09:30:00' },
+      { target: 'APPOINTMENT', batchId: 2, refId: 11, refLabel: 'S01-2026 A-7', fileName: 'appts.csv', createdBy: 'hr-user', createdAt: '2026-11-09T10:00:00' },
+    ] : []));
+    const api = createMockEmployeeApi({ employees: EMP_SEED });
+    await act(async () => {
+      root.render(<EmployeeDirectory api={api} codes={createMockCodeApi()} viewer={{ id: 'hr-user', role: 'HR' }} toast={vi.fn()} today={TODAY}
+        appointments={createMockAppointmentApi()} importedRecords={load} />);
+    });
+    await flush();
+    const card = await open('예시사원08');
+    await act(async () => { byText(card, '[role="tab"]', '가져온 기록').click(); });
+    await flush();
+    expect(load).toHaveBeenCalledWith(8);
+    const rows = [...card.querySelectorAll('tbody tr')].map((r) => r.textContent);
+    expect(rows[0]).toContain('근로계약');
+    expect(rows[0]).toContain('S01-2026 2026-01-01');
+    expect(rows[1]).toContain('발령 이력');
+    expect(rows[1]).toContain('2026-11-09 10:00 · hr-user');
+
+    await act(async () => { card.querySelector<HTMLButtonElement>('button[aria-label="닫기"]')!.click(); });
+    const other = await open('예시사원07');
+    await act(async () => { byText(other, '[role="tab"]', '가져온 기록').click(); });
+    await flush();
+    expect(other.textContent).toContain('데이터 가져오기로 옮긴 기록이 없어요');
+  });
+
+  it('가져온 기록 탭은 인사 담당이 아니면 잠겨 있고 불러오지 않는다 (#207)', async () => {
+    const load = vi.fn(async () => []);
+    const api = createMockEmployeeApi({ employees: EMP_SEED });
+    await act(async () => {
+      root.render(<EmployeeDirectory api={api} codes={createMockCodeApi()} viewer={{ id: 'emp-user', role: 'EMPLOYEE' }} toast={vi.fn()} today={TODAY}
+        appointments={createMockAppointmentApi()} importedRecords={load} />);
+    });
+    await flush();
+    const card = await open('예시사원08');
+    await act(async () => { byText(card, '[role="tab"]', '가져온 기록').click(); });
+    await flush();
+    expect(load).not.toHaveBeenCalled();
+    expect(card.querySelector('.emp-locked')).not.toBeNull();
+    expect(host.textContent).not.toContain('발령 이력 가져오기');
+  });
+
+  it('인사기록카드는 인적사항·발령 이력·근로계약·근태 요약·가져온 기록 탭을 가진다', async () => {
     await mount();
     const card = await open('예시사원08');
-    expect([...card.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['인적사항', '발령 이력', '근로계약', '근태 요약']);
+    expect([...card.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['인적사항', '발령 이력', '근로계약', '근태 요약', '가져온 기록']);
     expect(rowValue(card, '주소')).toBe('가상시 예시구 샘플로 8길 80');
 
     await act(async () => { byText(card, '[role="tab"]', '발령 이력').click(); });

@@ -34,12 +34,38 @@ public interface ImportTarget<T> {
      */
     void undo(String enterCd, long refId, String refLabel);
 
+    /**
+     * 묶음 전체를 지우기. 대상이 행별 후처리보다 묶음 단위 후처리를 해야 하면 재정의한다.
+     */
+    default void undoBatch(String enterCd, List<UndoItem> items) {
+        for (UndoItem item : items) {
+            try {
+                undo(enterCd, item.refId(), item.refLabel());
+            } catch (DataImportException e) {
+                throw new DataImportException(e.status(),
+                        item.rowNo() + "행(" + item.refLabel() + "): " + e.getMessage());
+            }
+        }
+    }
+
     interface Checker<T> {
         /** 오류는 row.error 로 넣는다. 오류가 있으면 반환값은 쓰지 않는다. */
         T check(ImportRow row);
+
+        /**
+         * 모든 행을 검사한 뒤 한 번 부른다. 여러 행을 함께 봐야 하는 검사(예: 한 사원의 마지막 발령 결과가 현재 정보와 같은지)는
+         * 앞서 받은 행에 row.error 로 오류를 넣는다(#207).
+         */
+        default void finish() {
+        }
     }
 
-    /** 저장한 한 건: 되돌리기에 쓸 id 와 사람이 알아볼 이름(사번 등, 고유식별정보 아님). */
-    record Applied(long refId, String label) {
+    /**
+     * 저장한 한 건: 되돌리기에 쓸 id, 사람이 알아볼 이름(사번 등, 고유식별정보 아님), 그 건의 사원(사원 화면 "가져온 기록", #207).
+     */
+    record Applied(long refId, String label, Long empId) {
+    }
+
+    record UndoItem(int rowNo, long refId, String refLabel) {
     }
 }

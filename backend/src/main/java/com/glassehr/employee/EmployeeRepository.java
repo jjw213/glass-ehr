@@ -47,6 +47,9 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long> {
 
     Optional<Employee> findByEnterCdAndEmpId(String enterCd, Long empId);
 
+    /** 사번으로 찾기(발령·근로계약 가져오기, #207). 사번은 법인 안에서 유일하다. */
+    Optional<Employee> findByEnterCdAndEmpNo(String enterCd, String empNo);
+
     List<Employee> findByEnterCdOrderByEmpNoAsc(String enterCd);
 
     List<Employee> findByEnterCdAndRetireDateIsNullOrderByEmpNoAsc(String enterCd);
