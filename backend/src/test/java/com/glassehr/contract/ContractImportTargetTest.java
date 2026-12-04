@@ -111,7 +111,7 @@ class ContractImportTargetTest {
         // 결과 mock 은 when(...) 밖에서 먼저 만든다(안에서 만들면 Mockito UnfinishedStubbing).
         ContractView first = view(11L, LocalDate.of(2020, 3, 2));
         ContractView second = view(12L, LocalDate.of(2021, 3, 2));
-        when(contracts.create(eq("C001"), eq(1L), any())).thenReturn(first, second);
+        when(contracts.createImport(eq("C001"), eq(1L), any(), any())).thenReturn(first, second);
         byte[] f = file(row("X0001", "기간제", "2020-02-20", "2020-03-02", "2021-03-01", "\"2,500,000\"", "월급", ""),
                 row("X0001", "REGULAR", "2021-02-25", "2021-03-02", "", "\"3,000,000\"", "MONTHLY", "2021-02-25"));
 
@@ -120,12 +120,12 @@ class ContractImportTargetTest {
 
         Confirmed c = svc.confirm(target, "C001", f, "contract.csv", ACTOR);
         assertThat(c.labels()).containsExactly("X0001 2020-03-02", "X0001 2021-03-02");
-        verify(contracts).create(eq("C001"), eq(1L), argThat(r -> "CONTRACT".equals(r.contractTypeCode())
+        verify(contracts).createImport(eq("C001"), eq(1L), argThat(r -> "CONTRACT".equals(r.contractTypeCode())
                 && Long.valueOf(2_500_000L).equals(r.wageAmount()) && "MONTHLY".equals(r.wageUnitCode())
                 && Integer.valueOf(2400).equals(r.weeklyContractMinutes())
-                && LocalDate.of(2021, 3, 1).equals(r.endDate())));
-        verify(contracts).create(eq("C001"), eq(1L), argThat(r -> "REGULAR".equals(r.contractTypeCode())
-                && Long.valueOf(3_000_000L).equals(r.wageAmount()) && r.endDate() == null));
+                && LocalDate.of(2021, 3, 1).equals(r.endDate())), any());
+        verify(contracts).createImport(eq("C001"), eq(1L), argThat(r -> "REGULAR".equals(r.contractTypeCode())
+                && Long.valueOf(3_000_000L).equals(r.wageAmount()) && r.endDate() == null), any());
         // 교부일은 둘째 계약만 기록한다.
         verify(contracts, times(1)).recordDelivery(anyString(), anyLong(), any());
         verify(contracts).recordDelivery("C001", 12L, new DeliveryRequest(LocalDate.of(2021, 2, 25)));

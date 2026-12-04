@@ -19,10 +19,12 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -92,6 +94,7 @@ public class ContractImportTarget implements ImportTarget<ContractImportTarget.I
     private final Validator validator;
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private final ThreadLocal<Set<Long>> createdInBatch = ThreadLocal.withInitial(HashSet::new);
 
     @Autowired
     public ContractImportTarget(ContractService contracts, EmployeeRepository employees, CommonCodeRepository codes,
@@ -205,7 +208,8 @@ public class ContractImportTarget implements ImportTarget<ContractImportTarget.I
     @Override
     public Applied apply(String enterCd, Item item, RequestActor actor) {
         try {
-            ContractView v = contracts.create(enterCd, item.empId(), item.request());
+            ContractView v = contracts.createImport(enterCd, item.empId(), item.request(), createdInBatch.get());
+            createdInBatch.get().add(v.contractId());
             if (item.deliveredDate() != null) {
                 contracts.recordDelivery(enterCd, v.contractId(), new DeliveryRequest(item.deliveredDate()));
             }
@@ -213,6 +217,11 @@ public class ContractImportTarget implements ImportTarget<ContractImportTarget.I
         } catch (ContractException e) {
             throw new DataImportException(e.status(), item.empNo() + ": " + e.getMessage());
         }
+    }
+
+    @Override
+    public void beforeConfirm() {
+        createdInBatch.get().clear();
     }
 
     /**

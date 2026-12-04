@@ -129,13 +129,12 @@ public class DataImportService {
         if (!"APPLIED".equals(status)) {
             throw new DataImportException(HttpStatus.CONFLICT, "이미 되돌린 가져오기예요");
         }
-        for (Item it : batches.items(enterCd, batchId)) {
-            try {
-                target.undo(enterCd, it.refId(), it.refLabel());
-            } catch (DataImportException e) {
-                throw new DataImportException(e.status(), it.rowNo() + "행(" + it.refLabel() + "): " + e.getMessage()
-                        + " (아무것도 되돌리지 않았어요)");
-            }
+        List<Item> items = batches.items(enterCd, batchId);
+        try {
+            target.undoBatch(enterCd, items.stream()
+                    .map(it -> new ImportTarget.UndoItem(it.rowNo(), it.refId(), it.refLabel())).toList());
+        } catch (DataImportException e) {
+            throw new DataImportException(e.status(), e.getMessage() + " (아무것도 되돌리지 않았어요)");
         }
         batches.markUndone(enterCd, batchId, actor.actorId());
         return batches.find(enterCd, target.key(), batchId).orElseThrow();

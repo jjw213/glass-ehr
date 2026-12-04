@@ -14,6 +14,7 @@ import com.glassehr.dataimport.ImportCodes;
 import com.glassehr.dataimport.ImportColumn;
 import com.glassehr.dataimport.ImportRow;
 import com.glassehr.dataimport.ImportTarget;
+import com.glassehr.dataimport.ImportTarget.UndoItem;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.employee.RequestActor;
@@ -315,5 +316,46 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
                     "가져온 뒤 이 발령에 취소 발령·휴직 신청 등이 연결돼 되돌릴 수 없어요");
         }
         appointments.syncEmployee(enterCd, empId);
+    }
+
+    /** 같은 사원의 가져온 발령을 모두 지운 뒤 현재 정보를 한 번만 다시 맞춘다. */
+    @Override
+    public void undoBatch(String enterCd, List<UndoItem> items) {
+        Map<Long, List<UndoItem>> byEmployee = new LinkedHashMap<>();
+        for (UndoItem item : items) {
+            List<Long> emp = jdbc.queryForList(
+                    "SELECT emp_id FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", Long.class,
+                    enterCd, item.refId());
+            if (emp.isEmpty()) {
+                throw undoError(item, "발령이 이미 없어요");
+            }
+            byEmployee.computeIfAbsent(emp.get(0), ignored -> new ArrayList<>()).add(item);
+        }
+        for (Map.Entry<Long, List<UndoItem>> entry : byEmployee.entrySet()) {
+            long empId = entry.getKey();
+            List<UndoItem> employeeItems = entry.getValue();
+            jdbc.queryForList("SELECT emp_id FROM employee WHERE enter_cd = ? AND emp_id = ? FOR UPDATE", Long.class,
+                    enterCd, empId);
+            long newestImportedId = employeeItems.stream().mapToLong(UndoItem::refId).max().orElseThrow();
+            Integer later = jdbc.queryForObject("SELECT COUNT(*) FROM hr_appointment WHERE enter_cd = ? AND emp_id = ?"
+                    + " AND appt_id > ?", Integer.class, enterCd, empId, newestImportedId);
+            if (later != null && later > 0) {
+                throw undoError(employeeItems.get(0), "가져온 뒤 이 사원에게 다른 발령이 등록돼 되돌릴 수 없어요");
+            }
+            try {
+                for (UndoItem item : employeeItems) {
+                    jdbc.update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", enterCd,
+                            item.refId());
+                }
+            } catch (DataIntegrityViolationException e) {
+                throw undoError(employeeItems.get(0), "가져온 뒤 이 발령에 취소 발령·휴직 신청 등이 연결돼 되돌릴 수 없어요");
+            }
+            appointments.syncEmployee(enterCd, empId);
+        }
+    }
+
+    private static DataImportException undoError(UndoItem item, String message) {
+        return new DataImportException(HttpStatus.CONFLICT,
+                item.rowNo() + "행(" + item.refLabel() + "): " + message);
     }
 }

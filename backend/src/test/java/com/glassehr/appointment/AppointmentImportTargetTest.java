@@ -30,6 +30,7 @@ import com.glassehr.dataimport.DataImportService.Preview;
 import com.glassehr.dataimport.ImportBatchStore;
 import com.glassehr.dataimport.ImportCsv;
 import com.glassehr.dataimport.ImportTarget.Applied;
+import com.glassehr.dataimport.ImportTarget.UndoItem;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.employee.RequestActor;
@@ -244,6 +245,22 @@ class AppointmentImportTargetTest {
         target.undo("C001", 7L, "X0001 A-7");
         verify(jdbc).update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", "C001", 7L);
         verify(appointments).syncEmployee("C001", 1L);
+    }
+
+    @Test
+    void 같은_사원의_가져온_발령은_모두_지운_뒤_현재_값을_한_번만_맞춘다() {
+        when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_appointment"), eq(Long.class), eq("C001"),
+                anyLong())).thenReturn(List.of(1L));
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM hr_appointment"), eq(Integer.class), eq("C001"),
+                eq(1L), eq(8L))).thenReturn(0);
+
+        target.undoBatch("C001", List.of(new UndoItem(3, 8L, "X0001 A-8"),
+                new UndoItem(2, 7L, "X0001 A-7")));
+
+        InOrder order = inOrder(jdbc, appointments);
+        order.verify(jdbc).update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", "C001", 8L);
+        order.verify(jdbc).update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", "C001", 7L);
+        order.verify(appointments).syncEmployee("C001", 1L);
     }
 
     @Test

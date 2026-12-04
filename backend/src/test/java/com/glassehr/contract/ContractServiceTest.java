@@ -236,6 +236,30 @@ class ContractServiceTest {
         assertThat(status(() -> service.create("C001", 1, req("REGULAR", LocalDate.of(2025, 3, 1), null)))).isEqualTo(409);
     }
 
+    @Test
+    void 가져오기_등록은_사원을_잠그고_기존_무기한_계약을_바꾸지_않는다() {
+        long first = service.create("C001", 1, req("REGULAR", HIRE, null)).contractId();
+        clearInvocations(employees);
+
+        assertThat(status(() -> service.createImport("C001", 1,
+                req("REGULAR", LocalDate.of(2025, 3, 1), null), java.util.Set.of()))).isEqualTo(409);
+
+        verify(employees).findForUpdate("C001", 1L);
+        assertThat(store.get(first).getEndDate()).isNull();
+        assertThat(store).hasSize(1);
+    }
+
+    @Test
+    void 가져오기_등록은_같은_묶음이_만든_무기한_계약만_끝낸다() {
+        long first = service.createImport("C001", 1, req("REGULAR", HIRE, null), java.util.Set.of()).contractId();
+
+        service.createImport("C001", 1, req("REGULAR", LocalDate.of(2025, 3, 1), null),
+                java.util.Set.of(first));
+
+        assertThat(store.get(first).getEndDate()).isEqualTo(LocalDate.of(2025, 2, 28));
+        assertThat(store).hasSize(2);
+    }
+
     // ---------------------------------------------------------------- 수정·교부
 
     @Test
