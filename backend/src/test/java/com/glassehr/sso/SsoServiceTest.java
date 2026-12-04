@@ -125,6 +125,19 @@ class SsoServiceTest {
     }
 
     @Test
+    void 비상용_계정의_법인이_로그인_불가능하면_강제_설정을_거부한다() {
+        when(configs.find("T001")).thenReturn(Optional.empty());
+        when(configs.isActiveGroupAdminWithPassword("T001", "D001", "bg-admin")).thenReturn(true);
+        when(companies.allows("D001")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.save("T001", new SsoService.SaveRequest("https://idp.example", "c", "s",
+                MatchBy.EMAIL, null, List.of("a.example"), true, true, "D001", "bg-admin"), "adm"))
+                .isInstanceOf(SsoService.SsoConfigException.class)
+                .hasMessage("비상용 계정의 법인은 로그인할 수 있는 사용 중 법인이어야 해요");
+        verify(configs, never()).save(any(), any());
+    }
+
+    @Test
     void 식별한_고객사_밖_법인이면_시작하지_않는다() {
         when(configs.find("T001")).thenReturn(Optional.of(stored(MatchBy.EMAIL, true, false)));
         when(companies.allows("D001")).thenReturn(true);

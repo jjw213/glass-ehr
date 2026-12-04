@@ -278,6 +278,9 @@ public class SsoService implements LoginService.PasswordLoginPolicy {
         if (bgEnter != null && !configs.isActiveGroupAdminWithPassword(tenantId, bgEnter, bgLogin)) {
             throw new SsoConfigException("비상용 계정은 비밀번호가 설정된 사용 중 그룹 관리자여야 해요");
         }
+        if (bgEnter != null && !companies.allows(bgEnter)) {
+            throw new SsoConfigException("비상용 계정의 법인은 로그인할 수 있는 사용 중 법인이어야 해요");
+        }
         old.ifPresent(o -> oidc.evict(o.issuer(), o.clientId()));
         if (r.enabled()) {
             try {
