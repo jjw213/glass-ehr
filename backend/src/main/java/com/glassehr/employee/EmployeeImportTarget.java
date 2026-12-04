@@ -175,7 +175,7 @@ public class EmployeeImportTarget implements ImportTarget<EmployeeCreateRequest>
     public Applied apply(String enterCd, EmployeeCreateRequest item, RequestActor actor) {
         try {
             EmployeeView v = employees.create(enterCd, item, actor);
-            return new Applied(v.empId(), v.empNo());
+            return new Applied(v.empId(), v.empNo(), v.empId());
         } catch (EmployeeException e) {
             throw new DataImportException(e.status(), e.getMessage());
         }

@@ -120,6 +120,21 @@ public class ContractService {
         return view(c);
     }
 
+    /**
+     * 근로계약 가져오기(#207) 사전 검사: {@link #create}와 같은 검사를 하되 저장하지 않는다. 이미 있는 계약과 기간이 겹치면
+     * 앞 계약을 끝내지 않고 거부한다 — 가져오기 되돌리기가 기존 계약의 종료일을 원래대로 돌릴 수 없으므로.
+     */
+    public void checkImport(String enterCd, long empId, ContractRequest req) {
+        Employee e = loadEmployee(enterCd, empId);
+        Terms t = terms(req);
+        validate(t, e);
+        for (EmploymentContract other : contracts.findByEnterCdAndEmpIdOrderByStartDateAsc(enterCd, empId)) {
+            if (other.overlaps(t.startDate(), t.endDate())) {
+                throw overlap(other);
+            }
+        }
+    }
+
     /** 서면 교부 전 계약만 고친다. 교부 뒤 변경은 새 계약으로 등록한다(교부한 서면과 기록이 달라지지 않게). */
     @Transactional
     public ContractView update(String enterCd, long contractId, ContractRequest req) {

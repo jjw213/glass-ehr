@@ -96,7 +96,7 @@ public class DataImportService {
             int rowNo = rows.get(i).rowNo();
             try {
                 ImportTarget.Applied a = target.apply(enterCd, p.items().get(i), actor);
-                items.add(new Item(rowNo, a.refId(), a.label()));
+                items.add(new Item(rowNo, a.refId(), a.label(), a.empId()));
             } catch (DataImportException e) {
                 // 검사 뒤 다른 변경과 엇갈린 경우. 예외가 트랜잭션 밖으로 나가므로 앞 행 저장도 모두 되돌린다.
                 throw new DataImportException(e.status(), rowNo + "행: " + e.getMessage()
@@ -106,6 +106,11 @@ public class DataImportService {
         long batchId = batches.create(enterCd, target.key(), fileName(fileName), items.size(), actor.actorId());
         batches.addItems(enterCd, batchId, items);
         return new Confirmed(batchId, items.size(), items.stream().map(Item::refLabel).toList());
+    }
+
+    /** 사원 화면 "가져온 기록"(#207): 이 법인에서 그 사원에 대해 가져온 건(되돌리지 않은 묶음만, 최근 것부터). */
+    public List<ImportBatchStore.ImportedRecord> importedRecords(String enterCd, long empId) {
+        return batches.byEmployee(enterCd, empId);
     }
 
     /** 이 법인·대상의 최근 가져오기 묶음. */
@@ -209,9 +214,8 @@ public class DataImportService {
 
         Set<Integer> mapped = new HashSet<>(index.values());
         ImportTarget.Checker<T> checker = target.checker(enterCd);
-        List<RowResult> results = new ArrayList<>();
+        List<ImportRow> checked = new ArrayList<>();
         List<T> items = new ArrayList<>();
-        int errorRows = 0;
         for (int r : dataRows) {
             List<String> cells = table.get(r);
             ImportRow row = new ImportRow(r + 1, cells, index);
@@ -222,7 +226,14 @@ public class DataImportService {
                     row.error((i + 1) + "번째 칸에 값이 있지만 머리글이 없어요. 쉼표가 들어간 값은 따옴표로 감싸 주세요");
                 }
             }
-            T item = checker.check(row);
+            items.add(checker.check(row));
+            checked.add(row);
+        }
+        // 여러 행을 함께 보는 검사(#207). 앞 행에 오류를 더할 수 있어 결과는 그 뒤에 만든다.
+        checker.finish();
+        List<RowResult> results = new ArrayList<>();
+        int errorRows = 0;
+        for (ImportRow row : checked) {
             if (!row.errors().isEmpty()) {
                 errorRows++;
             }
@@ -233,7 +244,6 @@ public class DataImportService {
                 }
             }
             results.add(new RowResult(row.rowNo(), values, List.copyOf(row.errors())));
-            items.add(item);
         }
         return new Parsed<>(new Preview(dataRows.size(), errorRows, errorRows == 0, fileErrors, shown, results),
                 items);

@@ -467,6 +467,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V072__data_import_batch.sql"))
                     .execute(dataSource);
         }
+        Integer importEmp = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'IMPORT_BATCH_ITEM' AND column_name = 'EMP_ID'", Integer.class);
+        if (importEmp == null || importEmp == 0) {
+            // #207: 가져온 건의 사원(사원 화면 "가져온 기록")
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V073__import_batch_item_emp.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

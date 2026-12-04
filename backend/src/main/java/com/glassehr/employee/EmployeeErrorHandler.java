@@ -15,7 +15,8 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 /**
  * 사원 API 오류를 {"error": "..."} 형식으로 돌려준다. 메시지에 요청 값(주민등록번호 등)을 되돌려 넣지 않는다.
  */
-@RestControllerAdvice(assignableTypes = {EmployeeController.class, EmployeeImportController.class})
+@RestControllerAdvice(assignableTypes = {EmployeeController.class, EmployeeImportController.class,
+        com.glassehr.dataimport.DataImportController.class})
 public class EmployeeErrorHandler {
 
     /** 일괄 등록 확정 거부: 422 + 행별 오류(미리보기와 같은 형식). */
