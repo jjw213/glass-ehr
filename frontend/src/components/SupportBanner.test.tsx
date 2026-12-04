@@ -198,4 +198,26 @@ describe('전체 전환 기록(관리자)', () => {
     await flush();
     expect(det).toHaveBeenCalledWith(3);
   });
+
+  it('조회 조건을 바꾸면 이전 상세와 진행 중인 상세 응답을 버린다', async () => {
+    const first = session({ supportId: 1, subjectName: '첫 대상자', subjectLoginId: 'emp1' });
+    const second = session({ supportId: 2, subjectName: '둘째 대상자', subjectLoginId: 'emp2' });
+    const staleDetail = deferred<SupportDetail>();
+    const search = vi.fn()
+      .mockResolvedValueOnce({ from: '2026-11-03', to: '2026-12-03', rows: [first], truncated: false })
+      .mockResolvedValueOnce({ from: '2026-11-03', to: '2026-12-03', rows: [second], truncated: false });
+    const det = vi.fn().mockReturnValue(staleDetail.promise);
+    await render(<SupportLoginLogViewer api={{ search, detail: det }} from="2026-11-03" to="2026-12-03" />);
+    await flush();
+    await act(async () => { button('작업 기록').click(); });
+
+    await act(async () => { type(host.querySelector('input[autocomplete="off"]:last-of-type') as HTMLInputElement, 'emp2'); });
+    await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await flush();
+
+    expect(host.textContent).toContain('둘째 대상자');
+    expect(host.querySelector('.support-detail')).toBeNull();
+    await act(async () => { staleDetail.resolve(detail(first)); await staleDetail.promise; });
+    expect(host.querySelector('.support-detail')).toBeNull();
+  });
 });

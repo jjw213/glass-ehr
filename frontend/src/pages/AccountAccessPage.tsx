@@ -186,7 +186,14 @@ export function SupportLoginLogViewer({ api = supportLoginApi, from, to }: {
       <Card i={2}>
         <CardHead title="전환 기록" sub={page ? `${page.rows.length}건${page.truncated ? ' (최근 일부만 표시)' : ''}` : undefined} />
         {error && <p className="badge badge--red" role="alert">{error}</p>}
-        {page && <SessionList rows={page.rows} loadDetail={(id) => api.detail(id)} showSubject />}
+        {page && (
+          <SessionList
+            key={`${query.from}|${query.to}|${query.actorLoginId}|${query.subjectLoginId}`}
+            rows={page.rows}
+            loadDetail={(id) => api.detail(id)}
+            showSubject
+          />
+        )}
       </Card>
     </>
   );
