@@ -165,7 +165,11 @@ class SsoOracleTest {
     private MvcResult saveConfig(String json) throws Exception {
         MvcResult login = passwordLogin(tenantA, entA, adminA);
         assertThat(login.getResponse().getStatus()).isEqualTo(200);
-        return mvc.perform(csrf(put("/api/admin/sso")).cookie(login.getResponse().getCookie(COOKIE))
+        return saveConfig(login.getResponse().getCookie(COOKIE), json);
+    }
+
+    private MvcResult saveConfig(Cookie session, String json) throws Exception {
+        return mvc.perform(csrf(put("/api/admin/sso")).cookie(session)
                 .contentType(MediaType.APPLICATION_JSON).content(json)).andReturn();
     }
 
@@ -288,8 +292,11 @@ class SsoOracleTest {
                 + entA + "\",\"breakGlassLoginId\":\"" + userA + "\"");
         assertThat(saveConfig(wrongBg).getResponse().getStatus()).isEqualTo(400);
         // 비밀번호가 없으면 그룹 관리자여도 발급자 장애 때 비상 로그인을 할 수 없다
+        MvcResult adminSession = passwordLogin(tenantA, entA, adminA);
+        assertThat(adminSession.getResponse().getStatus()).isEqualTo(200);
         jdbc.update("UPDATE app_user SET password_hash = NULL WHERE enter_cd = ? AND login_id = ?", entA, adminA);
-        assertThat(saveConfig(emailConfig(true)).getResponse().getStatus()).isEqualTo(400);
+        assertThat(saveConfig(adminSession.getResponse().getCookie(COOKIE), emailConfig(true)).getResponse().getStatus())
+                .isEqualTo(400);
         jdbc.update("UPDATE app_user SET password_hash = ? WHERE enter_cd = ? AND login_id = ?",
                 LoginService.hash(PW), entA, adminA);
 
