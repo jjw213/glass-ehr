@@ -34,9 +34,10 @@ export function notifyIfUnauthorized(status: number, path: string) {
 export const SUPPORT_ENDED = 'SUPPORT_ENDED';
 /** 서버가 전환 중이라 막은 동작(403, 3.2). */
 export const SUPPORT_BLOCKED = 'SUPPORT_BLOCKED';
-let onSupportEnded: () => void = () => window.location.assign(window.location.pathname);
+const defaultSupportEndedHandler = () => window.location.assign(window.location.pathname);
+let onSupportEnded: () => void = defaultSupportEndedHandler;
 /** 409 SUPPORT_ENDED 를 받으면 부를 함수. 기본은 화면 전체를 다시 불러 관리자 본인 화면으로 돌아간다. */
-export function setSupportEndedHandler(fn: () => void) { onSupportEnded = fn; }
+export function setSupportEndedHandler(fn: (() => void) | null) { onSupportEnded = fn ?? defaultSupportEndedHandler; }
 
 /**
  * body 가 문자열이면 JSON 으로 바꾸지 않고 그대로 보낸다(예: 공휴일 CSV — Content-Type 은 extraHeaders 로).

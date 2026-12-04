@@ -2,7 +2,7 @@ import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api';
-import { setExpectedEnter } from '../api/http';
+import { call, setExpectedEnter, SUPPORT_ENDED } from '../api/http';
 import { DEMO_TENANT_CODE, mockApi } from '../api/mock';
 import { shouldRestoreServerSession, StoreProvider, useStore } from './store';
 
@@ -142,5 +142,38 @@ describe('StoreProvider 법인 전환', () => {
     expect(host.querySelector('p')?.textContent).toBe('C001|idle');
     expect(host.querySelector('output')?.textContent).toBe('support-subject');
     expect(api.bootstrap).toHaveBeenCalledTimes(2);
+  });
+
+  it('서버가 지원 전환을 끝내면 다른 탭에 알리고 관리자 세션 데이터를 다시 받는다', async () => {
+    const posted: unknown[] = [];
+    class FakeBroadcastChannel {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      constructor(name: string) { expect(name).toBe('glass-ehr-session-change'); }
+      postMessage(message: unknown) { posted.push(message); }
+      close() {}
+    }
+    vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ error: '지원 전환이 종료됐어요', code: SUPPORT_ENDED }),
+      { status: 409, headers: { 'Content-Type': 'application/json' } },
+    )));
+    await mockApi.enterTenantCode(DEMO_TENANT_CODE);
+    await mockApi.login('C001', 'hr', '1234');
+    const initial = await mockApi.bootstrap();
+    const administrator = { ...initial, me: { ...initial.me, loginId: 'hr' } };
+    vi.spyOn(api, 'login').mockResolvedValue();
+    vi.spyOn(api, 'bootstrap').mockResolvedValueOnce(initial).mockResolvedValueOnce(administrator);
+
+    await act(async () => { root.render(<StoreProvider><Probe onLost={vi.fn()} /></StoreProvider>); });
+    await act(async () => { host.querySelectorAll('button')[0].click(); });
+
+    await act(async () => {
+      await expect(call('POST', '/attendance/punch', {})).rejects.toMatchObject({ status: 409, code: SUPPORT_ENDED });
+    });
+
+    expect(posted).toHaveLength(1);
+    expect(api.bootstrap).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('output')?.textContent).toBe('hr');
+    expect(host.querySelector('p')?.textContent).toBe('C001|idle');
   });
 });

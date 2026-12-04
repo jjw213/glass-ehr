@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, type MessagePage, type NewLeave } from '../api';
-import { setExpectedEnter, setUnauthorizedHandler } from '../api/http';
+import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler } from '../api/http';
 
 const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
 export const shouldRestoreServerSession = (mode: 'http' | 'mock') => mode === 'http';
@@ -223,6 +223,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setEnterSwitching(false);
     }
   }, [broadcastSessionChange, toast]);
+
+  useEffect(() => {
+    // 서버가 만료·권한 변경으로 지원 전환을 끝낸 경우에도 버튼으로 종료했을 때와 같은
+    // 재조회·탭 간 알림 흐름을 사용해, 다른 탭에 오래된 대상자 화면이 남지 않게 한다.
+    setSupportEndedHandler(() => { void refreshSession(); });
+    return () => setSupportEndedHandler(null);
+  }, [refreshSession]);
 
   const signOut = useCallback(async () => {
     signedInRef.current = false;
