@@ -219,10 +219,12 @@ public class SsoService implements LoginService.PasswordLoginPolicy {
         if (issuer == null || issuer.length() > 300) {
             throw new SsoConfigException("발급자 주소를 300자 이내로 입력해 주세요");
         }
-        try {
-            oidc.checkUrl(issuer);
-        } catch (OidcClient.OidcException e) {
-            throw new SsoConfigException(e.getMessage());
+        if (r.enabled()) {
+            try {
+                oidc.checkUrl(issuer);
+            } catch (OidcClient.OidcException e) {
+                throw new SsoConfigException(e.getMessage());
+            }
         }
         String clientId = trim(r.clientId());
         if (clientId == null || clientId.length() > 200) {

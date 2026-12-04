@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSession } from './state/session';
 
 const signOut = vi.fn<() => Promise<void>>();
+const restoreSession = vi.fn<() => Promise<boolean>>();
 
 vi.mock('./state/store', () => ({
   StoreProvider: ({ children }: { children: React.ReactNode }) => children,
@@ -13,6 +14,7 @@ vi.mock('./state/store', () => ({
     data: {},
     enterSwitching: false,
     signOut,
+    restoreSession,
     onSessionLost: () => () => undefined,
   }),
 }));
@@ -40,6 +42,8 @@ describe('App 로그아웃', () => {
     host = document.createElement('div');
     root = createRoot(host);
     signOut.mockReset();
+    restoreSession.mockReset();
+    restoreSession.mockResolvedValue(true);
   });
 
   afterEach(() => {
@@ -51,7 +55,6 @@ describe('App 로그아웃', () => {
     signOut.mockImplementation(() => new Promise((resolve) => { finishSignOut = resolve; }));
 
     await act(async () => { root.render(<App />); });
-    await act(async () => { host.querySelector('button')?.click(); });
     expect(host.textContent).toBe('logout');
 
     await act(async () => { host.querySelector('button')?.click(); });
@@ -60,5 +63,12 @@ describe('App 로그아웃', () => {
 
     await act(async () => { finishSignOut(); });
     expect(host.textContent).toBe('login');
+  });
+
+  it('기존 서버 세션을 복원해 로그인 화면 없이 앱을 연다', async () => {
+    await act(async () => { root.render(<App />); });
+
+    expect(restoreSession).toHaveBeenCalledOnce();
+    expect(host.textContent).toBe('logout');
   });
 });

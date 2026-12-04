@@ -112,6 +112,19 @@ class SsoServiceTest {
     }
 
     @Test
+    void SSO를_끄는_저장은_발급자_DNS를_검사하지_않는다() {
+        Stored old = stored(MatchBy.EMAIL, true, false);
+        when(configs.find("T001")).thenReturn(Optional.of(old));
+
+        service.save("T001", new SsoService.SaveRequest("https://unavailable.example", "c", null,
+                MatchBy.EMAIL, null, List.of("a.example"), false, false, null, null), "adm");
+
+        verify(oidc, never()).checkUrl(any());
+        verify(oidc, never()).provider(any(), any());
+        verify(configs).save(any(), any());
+    }
+
+    @Test
     void 식별한_고객사_밖_법인이면_시작하지_않는다() {
         when(configs.find("T001")).thenReturn(Optional.of(stored(MatchBy.EMAIL, true, false)));
         when(companies.allows("D001")).thenReturn(true);
