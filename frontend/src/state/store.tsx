@@ -3,6 +3,7 @@ import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, 
 import { setExpectedEnter, setUnauthorizedHandler } from '../api/http';
 
 const ENTER_SWITCH_CHANNEL = 'glass-ehr-enter-switch';
+export const shouldRestoreServerSession = (mode: 'http' | 'mock') => mode === 'http';
 
 export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'approvalInbox' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso';
 export const PAGE_IDS: PageId[] = ['home', 'attendance', 'flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'approvalInbox', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso'];
@@ -113,6 +114,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const restoreSession = useCallback(async () => {
+    // 데모 API 는 브라우저 서버 세션이 없고 bootstrap 이 항상 샘플 데이터를 돌려준다. 자동 복원하면
+    // 첫 방문과 로그아웃 새로고침에서 로그인·인트로를 건너뛰므로 HTTP 모드의 SSO 세션만 복원한다.
+    if (!shouldRestoreServerSession(api.mode)) return false;
     try {
       const boot = await api.bootstrap();
       signedInRef.current = true;

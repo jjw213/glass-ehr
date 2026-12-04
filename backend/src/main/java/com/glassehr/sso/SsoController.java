@@ -13,10 +13,13 @@ import com.glassehr.tenant.TenantModules;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.net.URI;
+import java.time.Duration;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -96,7 +99,9 @@ public class SsoController {
             switch (r.outcome()) {
                 case SUCCESS:
                     LoginController.startSession(req, r);
-                    return redirect(URI.create(afterLoginPath));
+                    // 비밀번호 로그인과 달리 SSO 는 레거시 Node 인증을 교체할 자격 증명이 없다. 이전 사용자의
+                    // ghr_session 이 남으면 Spring 사용자와 Node 결재·휴가 주체가 섞이므로 브라우저에서 폐기한다.
+                    return redirectAfterSso(URI.create(afterLoginPath));
                 case LOCKED:
                     return back("LOCKED");
                 case TENANT_UNAVAILABLE:
@@ -150,5 +155,12 @@ public class SsoController {
 
     private static ResponseEntity<Void> redirect(URI to) {
         return ResponseEntity.status(HttpStatus.FOUND).location(to).cacheControl(CacheControl.noStore()).build();
+    }
+
+    static ResponseEntity<Void> redirectAfterSso(URI to) {
+        ResponseCookie expiredLegacySession = ResponseCookie.from("ghr_session", "")
+                .path("/").httpOnly(true).sameSite("Lax").maxAge(Duration.ZERO).build();
+        return ResponseEntity.status(HttpStatus.FOUND).location(to).cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.SET_COOKIE, expiredLegacySession.toString()).build();
     }
 }
