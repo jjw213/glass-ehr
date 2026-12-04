@@ -9,11 +9,11 @@ import { httpOpsApi, isOpsPath } from './api/ops';
 import { TrialSignup } from './pages/TrialSignup';
 import { applyTrial, isTrialPath } from './api/trial';
 
-type Phase = 'login' | 'app';
+type Phase = 'loading' | 'login' | 'app';
 
 function Root() {
-  const { scene, night, data, enterSwitching, signOut, onSessionLost } = useStore();
-  const [phase, setPhase] = useState<Phase>('login');
+  const { scene, night, data, enterSwitching, restoreSession, signOut, onSessionLost } = useStore();
+  const [phase, setPhase] = useState<Phase>('loading');
   const [intro, setIntro] = useState(true);   // cursor intro only on first entry
   const [loginKey, setLoginKey] = useState(0);
 
@@ -29,6 +29,13 @@ function Root() {
   }, [signOut, toLogin]);
 
   useEffect(() => onSessionLost(() => toLogin(false)), [onSessionLost, toLogin]);
+  useEffect(() => {
+    let active = true;
+    void restoreSession().then((restored) => {
+      if (active) setPhase(restored ? 'app' : 'login');
+    });
+    return () => { active = false; };
+  }, [restoreSession]);
 
   const inApp = phase === 'app' && !!data;
 
@@ -36,7 +43,9 @@ function Root() {
     <SessionCtx.Provider value={{ logout }}>
       <div className={night ? 'theme night' : 'theme'}>
         <Scene mode={inApp ? 'app' : 'login'} variant={night ? 'night' : scene} />
-        {phase === 'app' && enterSwitching ? (
+        {phase === 'loading' ? (
+          <main role="status" aria-live="polite">로그인 상태를 확인하는 중이에요…</main>
+        ) : phase === 'app' && enterSwitching ? (
           <main role="status" aria-live="polite">법인 데이터를 불러오는 중이에요…</main>
         ) : inApp ? (
           <>

@@ -1,6 +1,7 @@
 package com.glassehr.tenant;
 
 import com.glassehr.auth.PublicApi;
+import com.glassehr.sso.SsoService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import java.time.Duration;
@@ -40,6 +41,13 @@ public class TenantCodeController {
     private final TenantIdentifier identifier;
     private final TenantCodeThrottle throttle;
     private final Duration minDuration;
+    /** 고객사 SSO 상태(#205). WebMvcTest 처럼 빈이 없으면 꺼진 것으로 본다. */
+    private SsoService ssoStatus;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSsoStatus(SsoService ssoStatus) {
+        this.ssoStatus = ssoStatus;
+    }
 
     public TenantCodeController(TenantRepository tenants, TenantIdentifier identifier, TenantCodeThrottle throttle,
             @Value("${glassehr.saas.code-check-min-duration:300ms}") Duration minDuration) {
@@ -52,14 +60,22 @@ public class TenantCodeController {
     public record CodeRequest(String code) {
     }
 
-    public record TenantView(String tenantName, TenantIdentifier.Source source) {
+    /** ssoEnabled·ssoEnforced: "회사 계정으로 로그인" 버튼과 비밀번호 칸 숨김(#205). 고객사가 정해진 뒤에만 알린다. */
+    public record TenantView(String tenantName, TenantIdentifier.Source source, boolean ssoEnabled,
+            boolean ssoEnforced) {
+    }
+
+    private TenantView view(Tenant t, TenantIdentifier.Source source) {
+        SsoService.PublicStatus sso = ssoStatus == null ? new SsoService.PublicStatus(false, false)
+                : ssoStatus.publicStatus(t.getTenantId());
+        return new TenantView(t.getTenantName(), source, sso.enabled(), sso.enforced());
     }
 
     @GetMapping("/api/auth/tenant")
     @PublicApi
     public ResponseEntity<TenantView> current(HttpServletRequest req) {
         Optional<TenantView> view = identifier.identify(req).flatMap(i -> tenants.findById(i.tenantId())
-                .map(t -> new TenantView(t.getTenantName(), i.source())));
+                .map(t -> view(t, i.source())));
         return view.map(v -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(v))
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }
@@ -88,7 +104,7 @@ public class TenantCodeController {
             Tenant t = found.get();
             req.getSession(true).setAttribute(TenantIdentifier.SESSION_PRE_LOGIN_TENANT, t.getTenantId());
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                    .body(new TenantView(t.getTenantName(), TenantIdentifier.Source.CODE));
+                    .body(view(t, TenantIdentifier.Source.CODE));
         } finally {
             padUntil(started);
         }

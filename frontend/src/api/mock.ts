@@ -36,7 +36,7 @@ const member = (empId: number): ThreadMember => {
   const e = DEMO_EMPLOYEES.find((x) => x.empId === empId);
   return { empId, name: e?.name ?? `사원${empId}`, deptId: e?.currentDeptId ?? null };
 };
-const view = (m: MockMsg): ChatMessage => ({ id: m.id, senderEmpId: m.sender, mine: m.sender === DEMO_SELF_EMP_ID, text: m.text, sentAt: m.sentAt });
+const view = (m: MockMsg): ChatMessage => ({ id: m.id, senderEmpId: m.sender, mine: m.sender === DEMO_SELF_EMP_ID, text: m.text, sentAt: m.sentAt, kind: 'USER' });
 /** Spring MessageService 처럼 참여자가 아니면 403. */
 const memberThread = (threadId: number) => {
   const t = DEMO_THREADS.find((x) => x.id === threadId);
@@ -90,12 +90,12 @@ export const mockApi: Api = {
     if (!tenantSource) throw new ApiError(400, '회사 코드를 먼저 입력해 주세요');
     return clone(DEMO_COMPANIES);
   },
-  async currentTenant() { await wait(50); return tenantSource ? { tenantName: DEMO_TENANT_NAME, source: tenantSource } : null; },
+  async currentTenant() { await wait(50); return tenantSource ? { tenantName: DEMO_TENANT_NAME, source: tenantSource, ssoEnabled: false, ssoEnforced: false } : null; },
   async enterTenantCode(code) {
     await wait(300);
     if (code.trim().toLowerCase() !== DEMO_TENANT_CODE) throw new ApiError(404, '회사 코드를 확인해 주세요');
     tenantSource = 'CODE';
-    return { tenantName: DEMO_TENANT_NAME, source: 'CODE' };
+    return { tenantName: DEMO_TENANT_NAME, source: 'CODE', ssoEnabled: false, ssoEnforced: false };
   },
   async clearTenant() { await wait(50); if (tenantSource === 'CODE') tenantSource = null; },
   async login(enterCd, loginId, password) {

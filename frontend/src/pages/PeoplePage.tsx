@@ -306,6 +306,7 @@ function PersonalTab({ emp, viewer, names, rrnPlain, rrnError, revealing, onReve
         ['생년월일', p.birthDate],
         ['주민등록번호', rrnCell],
         ['주소', p.address],
+        ['회사 이메일', emp.workEmail ?? ''],
         ['이력', p.careerHistory],
         ['종사 업무', canViewPersonal(viewer.role) ? emp.jobDescription : HIDDEN],
         ['직군', names.family.nameOf(emp.jobFamilyCode)],
@@ -398,13 +399,13 @@ interface Draft {
   siteCode: string; name: string; gender: '' | 'M' | 'F'; birthDate: string; address: string; careerHistory: string;
   jobDescription: string; jobFamilyCode: string; hireDate: string; contractStartDate: string; contractEndDate: string;
   employmentTypeCode: string; weeklyHours: string; weeklyMinutes: string; workLocationCode: string; employmentNote: string;
-  deptId: string; jobGradeCode: string; jobTitleCode: string; rrn: string;
+  deptId: string; jobGradeCode: string; jobTitleCode: string; rrn: string; workEmail: string;
 }
 
 const emptyDraft = (today: string): Draft => ({
   siteCode: 'S01', name: '', gender: '', birthDate: '', address: '', careerHistory: '', jobDescription: '', jobFamilyCode: '',
   hireDate: today, contractStartDate: '', contractEndDate: '', employmentTypeCode: '', weeklyHours: '', weeklyMinutes: '',
-  workLocationCode: '', employmentNote: '', deptId: '', jobGradeCode: '', jobTitleCode: '', rrn: '',
+  workLocationCode: '', employmentNote: '', deptId: '', jobGradeCode: '', jobTitleCode: '', rrn: '', workEmail: '',
 });
 
 /** 시간·분 입력을 분 단위 정수로. 둘 다 비면 null(미입력). */
@@ -434,6 +435,7 @@ function EmployeeCreateForm({ api, viewer, names, depts, today, onCreated, onCan
       employmentTypeCode: d.employmentTypeCode, weeklyContractMinutes: minutes, workLocationCode: d.workLocationCode || null,
       employmentNote: d.employmentNote || null, otherNote: null, deptId: d.deptId ? Number(d.deptId) : null,
       jobGradeCode: d.jobGradeCode || null, jobTitleCode: d.jobTitleCode || null, rrn: d.rrn.trim() || null,
+      workEmail: d.workEmail.trim() || null,
     };
     const err = validateEmployee(input);
     if (err) { setError(err); return; }
@@ -480,6 +482,7 @@ function EmployeeCreateForm({ api, viewer, names, depts, today, onCreated, onCan
         {text('주민등록번호 (선택)', 'rrn', { max: 14, type: 'password', placeholder: '000000-0000000' })}
       </div>
       {text('주소', 'address', { max: 300 })}
+      {text('회사 이메일 (선택, 회사 계정 로그인에 써요)', 'workEmail', { max: 254, type: 'email', placeholder: 'name@company.example' })}
       <div className="form__row">
         {text('사업장코드', 'siteCode', { max: 3, placeholder: 'S01' })}
         {text('입사일', 'hireDate', { type: 'date' })}

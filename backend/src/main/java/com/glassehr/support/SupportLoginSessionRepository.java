@@ -120,6 +120,69 @@ public class SupportLoginSessionRepository {
                 subjectLoginId);
     }
 
+    /** 전환 한 행을 가리키는 키. */
+    public record Key(String enterCd, long supportId) {
+    }
+
+    /** 작업 기록 건수(대상 종류·결과별). targetType 은 없을 수 있다. */
+    public record ActionCount(String targetType, String result, int count) {
+    }
+
+    private static final RowMapper<Key> KEY = (rs, i) -> new Key(rs.getString("enter_cd"), rs.getLong("support_id"));
+
+    /** 요청 없이 만료 시각이 지난 진행 중 전환(설계 6장 예약 작업). 모든 고객사. */
+    public List<Key> findExpiredOpen(LocalDateTime now, int limit) {
+        return jdbc.query("SELECT enter_cd, support_id FROM support_login_session WHERE ended_at IS NULL AND expires_at <= ?"
+                + " ORDER BY expires_at FETCH FIRST " + limit + " ROWS ONLY", KEY, Timestamp.valueOf(now));
+    }
+
+    /**
+     * since 이후 끝났는데 종료 알림이 아직 없는 전환(알림 실패 재시도, 설계 6장).
+     * 관리자가 다른 법인 소속인 전환은 메신저 알림 대상이 아니라 뺀다(SupportLoginNotifier.directPossible).
+     */
+    public List<Key> findUnnoticed(LocalDateTime since, int limit) {
+        return jdbc.query("SELECT enter_cd, support_id FROM support_login_session WHERE ended_at IS NOT NULL"
+                + " AND notice_message_id IS NULL AND actor_enter_cd = enter_cd AND ended_at >= ?"
+                + " ORDER BY ended_at FETCH FIRST " + limit + " ROWS ONLY", KEY, Timestamp.valueOf(since));
+    }
+
+    /**
+     * 종료 알림을 넣을 차례인지 확인하며 행을 잠근다(같은 값으로 UPDATE). 끝났고 알림이 아직 없으면 true.
+     * 관리자가 다른 법인 소속이면 메신저 알림 대상이 아니라 false.
+     * 다른 트랜잭션이 먼저 잡았으면 그 트랜잭션이 끝날 때까지 기다린 뒤 false(알림이 이미 들어갔으므로).
+     */
+    public boolean claimNotice(String enterCd, long supportId) {
+        return jdbc.update("UPDATE support_login_session SET notice_message_id = NULL WHERE enter_cd = ? AND support_id = ?"
+                + " AND ended_at IS NOT NULL AND notice_message_id IS NULL AND actor_enter_cd = enter_cd", enterCd,
+                supportId) == 1;
+    }
+
+    /** 종료 알림 메시지 id 를 남긴다(한 번만). */
+    public void setNotice(String enterCd, long supportId, long messageId) {
+        jdbc.update("UPDATE support_login_session SET notice_message_id = ? WHERE enter_cd = ? AND support_id = ?"
+                + " AND notice_message_id IS NULL", messageId, enterCd, supportId);
+    }
+
+    /** 전환 한 번의 작업 기록(V068 support_login_action) 건수. 값은 읽지 않는다. */
+    public List<ActionCount> actionCounts(String enterCd, long supportId) {
+        return jdbc.query("SELECT target_type, result, COUNT(*) AS n FROM support_login_action"
+                + " WHERE enter_cd = ? AND support_id = ? GROUP BY target_type, result ORDER BY target_type, result",
+                (rs, i) -> new ActionCount(rs.getString("target_type"), rs.getString("result"), rs.getInt("n")),
+                enterCd, supportId);
+    }
+
+    /** 전환 한 번의 민감정보 열람 성공(V068 두 열람 로그의 support_id) 항목별 건수. */
+    public List<ActionCount> privacyCounts(String enterCd, long supportId) {
+        // 전환 중 열람 로그의 enter_cd = 대상 법인(V032 4.4) = 전환 법인.
+        return jdbc.query("SELECT item_code, COUNT(*) AS n FROM ("
+                + " SELECT item_code FROM privacy_access_log WHERE enter_cd = ? AND support_id = ? AND result = 'SUCCESS'"
+                + " UNION ALL SELECT 'RRN' AS item_code FROM rrn_access_log"
+                + " WHERE enter_cd = ? AND support_id = ? AND result = 'SUCCESS')"
+                + " GROUP BY item_code ORDER BY item_code",
+                (rs, i) -> new ActionCount(rs.getString("item_code"), null, rs.getInt("n")), enterCd, supportId, enterCd,
+                supportId);
+    }
+
     /**
      * 법인의 사용 중·재직 사원 연결 계정 중 이름·사번에 검색어가 들어간 것(최대 limit 개, 이름 순).
      * 권한 조건은 서비스가 거른다.

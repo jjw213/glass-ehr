@@ -172,6 +172,20 @@ public class RrnCrypto {
         return key;
     }
 
+    /**
+     * 짧은 비밀값(고객사 SSO client secret 등, #205)을 현재 마스터 키로 암호화한다. context 는 AAD 로 들어가
+     * 다른 고객사·용도의 행으로 옮긴 값은 풀리지 않는다. 형식은 {@link #wrap} 과 같다(길이 제한만 없음).
+     */
+    public Sealed sealSecret(byte[] plain, String context) {
+        requireConfigured();
+        return new Sealed(gcmEncrypt(encKeys.get(currentVersion), wrapAad(context), plain), currentVersion);
+    }
+
+    /** {@link #sealSecret} 으로 암호화한 값을 그때 쓴 마스터 키 버전으로 푼다. 키가 없거나 context 가 다르면 예외. */
+    public byte[] openSecret(byte[] sealed, int masterVersion, String context) {
+        return gcmDecrypt(masterKey(masterVersion), wrapAad(context), sealed);
+    }
+
     /** TENANT 행: 고객사 DEK 로 암호화한다. 저장 형식은 SERVER 행과 같다(IV ‖ 암호문 ‖ 태그, AAD = emp_id). */
     public byte[] seal(byte[] dek, Rrn rrn, long empId) {
         requireConfigured();

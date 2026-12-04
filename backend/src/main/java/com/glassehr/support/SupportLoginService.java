@@ -15,12 +15,16 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 사용자 지원 전환 시작·재검사·종료(#197, docs/support-login-design.md 1·2장).
@@ -56,26 +60,30 @@ public class SupportLoginService implements SupportSessionGate {
     public record Candidate(String loginId, long empId, String empNo, String name) {
     }
 
+    private static final Logger log = LoggerFactory.getLogger(SupportLoginService.class);
+
     private final AuthUserResolver resolver;
     private final SupportLoginSessionRepository sessions;
     private final EmployeeRepository employees;
+    private final SupportLoginNotifier notifier;
     private final int maxMinutes;
     private final Clock clock;
 
     @Autowired
     public SupportLoginService(AuthUserResolver resolver, SupportLoginSessionRepository sessions, EmployeeRepository employees,
-            @Value("${glassehr.support-login.max-minutes:30}") int maxMinutes) {
-        this(resolver, sessions, employees, maxMinutes, Clock.system(SEOUL));
+            SupportLoginNotifier notifier, @Value("${glassehr.support-login.max-minutes:30}") int maxMinutes) {
+        this(resolver, sessions, employees, notifier, maxMinutes, Clock.system(SEOUL));
     }
 
     SupportLoginService(AuthUserResolver resolver, SupportLoginSessionRepository sessions, EmployeeRepository employees,
-            int maxMinutes, Clock clock) {
+            SupportLoginNotifier notifier, int maxMinutes, Clock clock) {
         if (maxMinutes < 1) {
             throw new IllegalArgumentException("glassehr.support-login.max-minutes 는 1 이상이어야 해요");
         }
         this.resolver = resolver;
         this.sessions = sessions;
         this.employees = employees;
+        this.notifier = notifier;
         this.maxMinutes = maxMinutes;
         this.clock = clock;
     }
@@ -128,6 +136,8 @@ public class SupportLoginService implements SupportSessionGate {
             // 다른 브라우저 세션에서 이미 전환 중(관리자당 진행 중 전환 하나, 2.1).
             throw new SupportLoginException(HttpStatus.CONFLICT, "이미 다른 사용자로 보는 중이에요");
         }
+        // 대상자 접속 여부와 상관없이 시작 즉시 1:1 대화방에 알린다(5.2). 같은 트랜잭션이라 못 넣으면 시작하지 않는다.
+        sessions.find(subject.enterCd(), id).ifPresent(notifier::notifyStart);
         return new Started(id, subject.loginId(), subjectName, expires);
     }
 
@@ -146,7 +156,7 @@ public class SupportLoginService implements SupportSessionGate {
         }
         LocalDateTime now = now();
         if (!now.isBefore(row.expiresAt())) {
-            sessions.end(row.enterCd(), supportId, END_EXPIRED, now);
+            endAndNotify(row.enterCd(), supportId, END_EXPIRED, now);
             return Optional.empty();
         }
         // 관리자와 대상자의 현재 역할·권한·계정 상태를 다시 읽어 시작 조건을 재검사한다(1.2, 2.2 3번).
@@ -154,7 +164,7 @@ public class SupportLoginService implements SupportSessionGate {
                 ? resolveSubject(row.enterCd(), row.subjectLoginId(), clientIp) : Optional.empty();
         if (subject.isEmpty() || subject.get().empId() == null || subject.get().empId() != row.subjectEmpId()
                 || SupportLoginPolicy.check(actor, subject.get(), retired(employeeOf(subject.get()))).isPresent()) {
-            sessions.end(row.enterCd(), supportId, END_ROLE_CHANGED, now);
+            endAndNotify(row.enterCd(), supportId, END_ROLE_CHANGED, now);
             return Optional.empty();
         }
         return Optional.of(subject.get().withSupport(new SupportContext(supportId, row.actorLoginId(), row.actorEmpId(),
@@ -164,7 +174,48 @@ public class SupportLoginService implements SupportSessionGate {
     @Override
     @Transactional
     public void end(String enterCd, long supportId, String endReason) {
-        sessions.end(enterCd, supportId, endReason, now());
+        endAndNotify(enterCd, supportId, endReason, now());
+    }
+
+    /** 요청 없이 만료된 전환을 끝낸다(6장 예약 작업). 이번에 끝냈으면 true. */
+    @Transactional
+    public boolean expire(String enterCd, long supportId) {
+        return endAndNotify(enterCd, supportId, END_EXPIRED, now());
+    }
+
+    /**
+     * 종료 알림이 빠진 전환에 다시 알린다(6장 — 알림 실패 재시도). 실패하면 기록만 남기고 다음 주기에 다시 한다.
+     *
+     * @return 이번에 넣었으면 true
+     */
+    public boolean retryNotice(String enterCd, long supportId) {
+        try {
+            return notifier.notifyEnd(enterCd, supportId);
+        } catch (RuntimeException e) {
+            log.warn("지원 전환 종료 알림 실패(support_id={}): {}: {}", supportId, e.getClass().getSimpleName(), e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 전환을 끝내고, 이번 호출이 끝냈을 때만(여러 서버·경로가 겹쳐도 한 번) 종료 알림을 보낸다(6장).
+     * 알림은 종료가 커밋된 뒤 새 트랜잭션에서 넣는다. 알림이 실패해도 종료는 유지되고, 예약 작업이 다시 시도한다.
+     */
+    private boolean endAndNotify(String enterCd, long supportId, String endReason, LocalDateTime now) {
+        if (!sessions.end(enterCd, supportId, endReason, now)) {
+            return false;
+        }
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    retryNotice(enterCd, supportId);
+                }
+            });
+        } else {
+            retryNotice(enterCd, supportId);
+        }
+        return true;
     }
 
     /** 1장 조건을 통과하는 대상자 검색(이름·사번, 최대 20명). */

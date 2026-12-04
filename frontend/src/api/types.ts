@@ -23,7 +23,8 @@ export interface AuthMe {
 /** Spring GET /api/enter-companies (#118). 로그인 전에도 부를 수 있는 사용 중 법인 목록. */
 export interface EnterCompany { enterCd: string; enterName: string }
 /** Spring GET·POST /api/auth/tenant (#153). source: HOST 서브도메인(회사 코드 입력 없음)·SESSION 로그인 세션·CODE 회사 코드. */
-export interface TenantInfo { tenantName: string; source: 'HOST' | 'SESSION' | 'CODE' }
+/** ssoEnabled: "회사 계정으로 로그인" 버튼, ssoEnforced: 비밀번호 로그인 꺼짐(비상용 관리자만, #205). */
+export interface TenantInfo { tenantName: string; source: 'HOST' | 'SESSION' | 'CODE'; ssoEnabled: boolean; ssoEnforced: boolean }
 
 /** 법인 전환 권한(서버 Permission.ENTER_SWITCH, GROUP_ADMIN 역할). */
 export const canSwitchEnter = (permissions: string[]) => permissions.includes('ENTER_SWITCH');

@@ -256,7 +256,9 @@ class EmployeeServiceTest {
         Map<String, Object> fields = ReflectionTestUtils.invokeMethod(EmployeeService.class, "supportFields", store.get(id));
 
         assertThat(fields).containsOnlyKeys("이름", "성별", "생년월일", "주소", "경력", "담당업무", "직군", "갱신일",
-                "계약시작일", "계약종료일", "고용형태", "주 소정근로시간(분)", "근무지", "고용 메모", "기타 메모");
+                "계약시작일", "계약종료일", "고용형태", "주 소정근로시간(분)", "근무지", "고용 메모", "기타 메모",
+                // 회사 이메일(#205)도 수정 API로 저장되는 기본정보다
+                "회사 이메일");
     }
 
     @Test
@@ -271,7 +273,8 @@ class EmployeeServiceTest {
         // 엔티티에 소속·직급·직책 setter/변경 메서드가 없다
         for (Method m : Employee.class.getDeclaredMethods()) {
             if (!Modifier.isStatic(m.getModifiers()) && m.getParameterCount() > 0) {
-                assertThat(m.getName()).as(m.toString()).isIn("updateBasicInfo", "retire", "apply");
+                // changeWorkEmail(#205): 회사 이메일만 바꾼다(소속·직급·직책과 무관)
+                assertThat(m.getName()).as(m.toString()).isIn("updateBasicInfo", "retire", "apply", "changeWorkEmail");
             }
         }
     }
