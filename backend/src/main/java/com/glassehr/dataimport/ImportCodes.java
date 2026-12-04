@@ -24,7 +24,7 @@ public final class ImportCodes {
 
     /**
      * 칸 값이 코드(대소문자 무시)면 그 코드, 아니면 이름이 같은 코드. 이름이 같은 코드가 여럿이면 사용 중인 것 하나만 받고,
-     * 그래도 여럿이면 오류. 빈 칸은 null.
+     * 그래도 여럿이면 오류(코드를 새로 만들지 않는다). 빈 칸은 null. 오류면 row 에 오류를 넣고 칸 값을 그대로 돌려준다.
      */
     public String resolve(ImportRow row, ImportColumn col, String group, String label) {
         String v = row.text(col);
@@ -52,6 +52,7 @@ public final class ImportCodes {
         } else {
             row.error("없는 " + label + " 코드예요: " + v);
         }
-        return null;
+        // 이 행은 이미 오류라 저장하지 않는다. 칸 값을 그대로 돌려줘 필수 칸 검사가 "선택해 주세요"를 한 번 더 붙이지 않게 한다.
+        return v;
     }
 }

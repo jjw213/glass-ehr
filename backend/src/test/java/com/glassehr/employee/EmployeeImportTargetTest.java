@@ -70,11 +70,14 @@ class EmployeeImportTargetTest {
         when(sites.findByEnterCdAndSiteCode("C001", "S01")).thenReturn(Optional.of(site));
         when(sites.findByEnterCdAndSiteCode("C001", "S99")).thenReturn(Optional.empty());
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(anyString(), anyString())).thenReturn(List.of());
+        // 코드 mock 은 when(...) 밖에서 먼저 만든다(안에서 만들면 Mockito UnfinishedStubbing).
+        List<CommonCode> types = List.of(code("REGULAR", "정규직", true), code("CONTRACT", "기간제", true));
+        List<CommonCode> grades = List.of(code("STAFF", "사원", true), code("OLD1", "대리", false),
+                code("ASSOC", "대리", true), code("X1", "중복", true), code("X2", "중복", true));
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.EMPLOYMENT_TYPE))
-                .thenReturn(List.of(code("REGULAR", "정규직", true), code("CONTRACT", "기간제", true)));
+                .thenReturn(types);
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.JOB_GRADE))
-                .thenReturn(List.of(code("STAFF", "사원", true), code("OLD1", "대리", false), code("ASSOC", "대리", true),
-                        code("X1", "중복", true), code("X2", "중복", true)));
+                .thenReturn(grades);
         target = new EmployeeImportTarget(employees, rrns, sites, codes,
                 Validation.buildDefaultValidatorFactory().getValidator(), orgLock, jdbc);
         svc = new DataImportService(mock(ImportBatchStore.class));
