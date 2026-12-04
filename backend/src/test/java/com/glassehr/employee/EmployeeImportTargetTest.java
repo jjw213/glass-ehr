@@ -3,6 +3,7 @@ package com.glassehr.employee;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -319,6 +320,7 @@ class EmployeeImportTargetTest {
 
     @Test
     void 되돌리기는_입사_등록이_만든_행만_지우고_다른_데이터가_생겼으면_409() {
+        when(jdbc.queryForList(anyString(), eq(Integer.class), eq("C001"), anyLong())).thenReturn(List.of(0));
         when(jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", "C001", 11L)).thenReturn(1);
         target.undo("C001", 11L, "S01-2026-001");
         verify(jdbc).update("DELETE FROM emp_rrn WHERE enter_cd = ? AND emp_id = ?", "C001", 11L);
@@ -333,6 +335,21 @@ class EmployeeImportTargetTest {
         assertThatThrownBy(() -> target.undo("C001", 13L, "S01-2026-003"))
                 .isInstanceOfSatisfying(DataImportException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void 보존기한이_남은_퇴직_사원이면_행을_잠근_뒤_되돌리기를_거부한다() {
+        when(jdbc.queryForList(anyString(), eq(Integer.class), eq("C001"), eq(11L))).thenReturn(List.of(1));
+
+        assertThatThrownBy(() -> target.undo("C001", 11L, "S01-2026-001"))
+                .isInstanceOfSatisfying(DataImportException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).contains("보존기한이 남은 퇴직 사원");
+                });
+        verify(jdbc).queryForList(org.mockito.ArgumentMatchers.contains("FOR UPDATE"), eq(Integer.class),
+                eq("C001"), eq(11L));
+        verify(jdbc, never()).update(eq("DELETE FROM emp_rrn WHERE enter_cd = ? AND emp_id = ?"), any(), any());
+        verify(jdbc, never()).update(eq("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?"), any(), any());
     }
 
     private static EmployeeView view(long empId, String empNo) {

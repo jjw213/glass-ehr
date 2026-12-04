@@ -190,6 +190,17 @@ public class EmployeeImportTarget implements ImportTarget<EmployeeCreateRequest>
     @Override
     public void undo(String enterCd, long empId, String empNo) {
         try {
+            List<Integer> retained = jdbc.queryForList("SELECT CASE WHEN retire_date IS NOT NULL"
+                    + " AND record_retention_until >= TRUNC(SYSDATE) THEN 1 ELSE 0 END"
+                    + " FROM employee WHERE enter_cd = ? AND emp_id = ? FOR UPDATE",
+                    Integer.class, enterCd, empId);
+            if (retained.isEmpty()) {
+                throw new DataImportException(HttpStatus.CONFLICT, "사원이 이미 없어요");
+            }
+            if (retained.get(0) == 1) {
+                throw new DataImportException(HttpStatus.CONFLICT,
+                        "보존기한이 남은 퇴직 사원이 포함되어 되돌릴 수 없어요");
+            }
             jdbc.update("DELETE FROM emp_rrn WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
             int n = jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
             if (n == 0) {
