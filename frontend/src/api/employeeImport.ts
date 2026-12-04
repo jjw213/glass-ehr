@@ -1,13 +1,22 @@
 /**
- * 사원 엑셀(CSV) 일괄 등록·목록 내려받기 (#20). 백엔드: EmployeeImportController, EmployeeController.export.
+ * 사원 엑셀(CSV) 일괄 등록·목록 내려받기 (#20), 가져오기 묶음 되돌리기 (#206). 백엔드: EmployeeImportController, EmployeeController.export.
  * 서버가 권한을 다시 검사하고(등록 = 관리자·인사, 내려받기 = 관리자·인사·급여), 내려받을 때 사원마다 다운로드 로그를 남긴다.
  */
 import { csrfHeader, notifyIfUnauthorized } from './http';
 import { ApiError } from './types';
 
-export interface ImportRow { rowNo: number; name: string | null; siteCode: string | null; hireDate: string | null; errors: string[] }
-export interface ImportPreview { totalRows: number; errorRows: number; confirmable: boolean; fileErrors: string[]; rows: ImportRow[] }
-export interface ImportConfirmed { created: number; empNos: string[] }
+/** 행 확인용 값은 서버가 정한 열(shownColumns)만 온다. 주민등록번호·주소 등은 오지 않는다. */
+export interface ImportRow { rowNo: number; values: Record<string, string | null>; errors: string[] }
+export interface ImportPreview {
+  totalRows: number; errorRows: number; confirmable: boolean; fileErrors: string[]; shownColumns: string[]; rows: ImportRow[];
+}
+/** labels: 등록한 사번(파일 행 순서). batchId: 되돌리기에 쓰는 가져오기 묶음 번호. */
+export interface ImportConfirmed { batchId: number; created: number; labels: string[] }
+/** 가져오기 묶음(#206). status: APPLIED(적용) | UNDONE(되돌림). */
+export interface ImportBatch {
+  batchId: number; target: string; fileName: string | null; rowCount: number; status: 'APPLIED' | 'UNDONE';
+  createdBy: string; createdAt: string; undoneBy: string | null; undoneAt: string | null;
+}
 
 /** 확정 거부(422). 서버가 다시 검사한 행별 오류를 함께 준다. */
 export class ImportRejected extends Error {
@@ -21,6 +30,8 @@ export interface EmployeeImportApi {
   exportList(includeRetired: boolean): Promise<DownloadedFile>;
   preview(file: File): Promise<ImportPreview>;
   confirm(file: File): Promise<ImportConfirmed>;
+  batches(): Promise<ImportBatch[]>;
+  undo(batchId: number): Promise<ImportBatch>;
 }
 
 const headers = csrfHeader;
@@ -68,6 +79,16 @@ export const httpEmployeeImportApi: EmployeeImportApi = {
   exportList: (includeRetired) => download(`/employees/export?includeRetired=${includeRetired}`, 'employees.csv'),
   preview: (file) => upload('/employees/import/preview', file),
   confirm: (file) => upload('/employees/import/confirm', file),
+  batches: async () => {
+    const res = await send('/employees/import/batches', { method: 'GET' });
+    if (!res.ok) return fail(res);
+    return res.json() as Promise<ImportBatch[]>;
+  },
+  undo: async (batchId) => {
+    const res = await send(`/employees/import/batches/${batchId}/undo`, { method: 'POST' });
+    if (!res.ok) return fail(res);
+    return res.json() as Promise<ImportBatch>;
+  },
 };
 
 /** 브라우저에서 파일 저장. 테스트에서는 바꿔 끼운다. */
