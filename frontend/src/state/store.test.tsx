@@ -75,7 +75,7 @@ describe('StoreProvider 법인 전환', () => {
     class FakeBroadcastChannel {
       onmessage: ((event: MessageEvent) => void) | null = null;
       constructor(name: string) {
-        expect(name).toBe('glass-ehr-enter-switch');
+        expect(name).toBe('glass-ehr-session-change');
         receive = () => this.onmessage?.(new MessageEvent('message', { data: { source: 'other-tab' } }));
       }
       postMessage() {}
@@ -104,6 +104,14 @@ describe('StoreProvider 법인 전환', () => {
   });
 
   it('지원 전환 후 페이지를 이동하지 않고 바뀐 세션의 데이터를 다시 받는다', async () => {
+    const posted: unknown[] = [];
+    class FakeBroadcastChannel {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      constructor(name: string) { expect(name).toBe('glass-ehr-session-change'); }
+      postMessage(message: unknown) { posted.push(message); }
+      close() {}
+    }
+    vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
     await mockApi.enterTenantCode(DEMO_TENANT_CODE);
     await mockApi.login('C001', 'hr', '1234');
     const initial = await mockApi.bootstrap();
@@ -128,6 +136,7 @@ describe('StoreProvider 법인 전환', () => {
     await act(async () => { host.querySelectorAll('button')[0].click(); });
     await act(async () => { host.querySelectorAll('button')[2].click(); });
     expect(host.querySelector('p')?.textContent).toBe('blocked|switching');
+    expect(posted).toHaveLength(1);
 
     await act(async () => { resolveBootstrap(switched); });
     expect(host.querySelector('p')?.textContent).toBe('C001|idle');
