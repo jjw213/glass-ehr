@@ -1,7 +1,7 @@
 import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { call, setExpectedEnter, SUPPORT_ENDED } from '../api/http';
 import { DEMO_TENANT_CODE, mockApi } from '../api/mock';
 import { shouldRestoreServerSession, StoreProvider, useStore } from './store';
@@ -25,7 +25,7 @@ describe('StoreProvider 법인 전환', () => {
   });
 
   function Probe({ onLost }: { onLost: () => void }) {
-    const { data, enterSwitching, login, switchEnter, refreshSession, onSessionLost } = useStore();
+    const { data, enterSwitching, login, restoreSession, switchEnter, refreshSession, onSessionLost } = useStore();
     useEffect(() => onSessionLost(onLost), [onLost, onSessionLost]);
     return (
       <>
@@ -34,6 +34,7 @@ describe('StoreProvider 법인 전환', () => {
         <button onClick={() => void login('C001', 'hr', '1234')}>login</button>
         <button onClick={() => void switchEnter('C002')}>switch</button>
         <button onClick={() => void refreshSession()}>refresh session</button>
+        <button onClick={() => void restoreSession()}>restore session</button>
       </>
     );
   }
@@ -172,6 +173,21 @@ describe('StoreProvider 법인 전환', () => {
     });
 
     expect(posted).toHaveLength(1);
+    expect(api.bootstrap).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('output')?.textContent).toBe('hr');
+    expect(host.querySelector('p')?.textContent).toBe('C001|idle');
+  });
+
+  it('세션 복원 중 지원 전환 종료 응답을 받으면 관리자 세션 재조회까지 기다린다', async () => {
+    await mockApi.enterTenantCode(DEMO_TENANT_CODE);
+    await mockApi.login('C001', 'hr', '1234');
+    const administrator = await mockApi.bootstrap();
+    const supportEnded = new ApiError(409, '지원 전환이 종료됐어요', SUPPORT_ENDED);
+    vi.spyOn(api, 'bootstrap').mockRejectedValueOnce(supportEnded).mockResolvedValueOnce(administrator);
+
+    await act(async () => { root.render(<StoreProvider><Probe onLost={vi.fn()} /></StoreProvider>); });
+    await act(async () => { host.querySelectorAll('button')[3].click(); });
+
     expect(api.bootstrap).toHaveBeenCalledTimes(2);
     expect(host.querySelector('output')?.textContent).toBe('hr');
     expect(host.querySelector('p')?.textContent).toBe('C001|idle');

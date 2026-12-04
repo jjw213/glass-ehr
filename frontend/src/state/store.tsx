@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, type MessagePage, type NewLeave } from '../api';
-import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler } from '../api/http';
+import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler, SUPPORT_ENDED } from '../api/http';
 
 const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
 export const shouldRestoreServerSession = (mode: 'http' | 'mock') => mode === 'http';
@@ -62,6 +62,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [enterSwitching, setEnterSwitching] = useState(false);
   const lostRef = useRef<() => void>(() => {});
   const tabIdRef = useRef(`${Date.now()}-${Math.random()}`);
+  const restoringSessionRef = useRef(false);
 
   const go = useCallback((p: PageId) => {
     setPage(p);
@@ -119,8 +120,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // 데모 API 는 브라우저 서버 세션이 없고 bootstrap 이 항상 샘플 데이터를 돌려준다. 자동 복원하면
     // 첫 방문과 로그아웃 새로고침에서 로그인·인트로를 건너뛰므로 HTTP 모드의 SSO 세션만 복원한다.
     if (!shouldRestoreServerSession(api.mode)) return false;
+    restoringSessionRef.current = true;
     try {
-      const boot = await api.bootstrap();
+      let boot: Bootstrap;
+      try {
+        boot = await api.bootstrap();
+      } catch (e) {
+        // 최초 /auth/me 가 전환 만료를 확인하면 서버는 관리자 세션으로 되돌린 뒤
+        // SUPPORT_ENDED 를 반환한다. 별도 새로고침 흐름에 맡기지 않고 복원 작업 안에서
+        // 관리자 세션 재조회를 기다려 Root 에 정확한 복원 결과를 돌려준다.
+        if (!(e instanceof ApiError && e.status === 409 && e.code === SUPPORT_ENDED)) throw e;
+        boot = await api.bootstrap();
+      }
       signedInRef.current = true;
       setExpectedEnter(boot.me.enterCd);
       setData(boot);
@@ -130,6 +141,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         toast(e instanceof Error ? e.message : '로그인 상태를 확인하지 못했어요');
       }
       return false;
+    } finally {
+      restoringSessionRef.current = false;
     }
   }, [toast]);
 
@@ -227,7 +240,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // 서버가 만료·권한 변경으로 지원 전환을 끝낸 경우에도 버튼으로 종료했을 때와 같은
     // 재조회·탭 간 알림 흐름을 사용해, 다른 탭에 오래된 대상자 화면이 남지 않게 한다.
-    setSupportEndedHandler(() => { void refreshSession(); });
+    setSupportEndedHandler(() => {
+      // restoreSession 은 같은 응답을 자체적으로 재조회한다. 여기서도 refreshSession 을
+      // 시작하면 복원 결과와 화면 phase 가 서로 경합하므로 일반 API 요청에서만 처리한다.
+      if (!restoringSessionRef.current) void refreshSession();
+    });
     return () => setSupportEndedHandler(null);
   }, [refreshSession]);
 
