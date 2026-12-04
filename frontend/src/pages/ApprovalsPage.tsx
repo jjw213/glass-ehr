@@ -4,6 +4,7 @@ import { Card, PageHead, Segmented, Badge, Avatar, cx, won } from '../components
 import type { Approval } from '../api';
 import { useData, useStore } from '../state/store';
 import { useIsMobile } from '../hooks/useMediaQuery';
+import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 
 const TABS = ['대기', '승인', '반려', '전체'] as const;
 type Tab = (typeof TABS)[number];
@@ -14,6 +15,8 @@ export function ApprovalsPage() {
   const { decide, pendingCount, dept } = useStore();
   const { approvals } = useData();
   const [busy, setBusy] = useState(false);
+  // 지원 전환 중 결재 승인·반려는 서버가 막는다(#197). 버튼은 보조로 끈다.
+  const blocked = useSupportBlocked();
   const act = async (id: string, a: 'approve' | 'reject') => { setBusy(true); await decide(id, a); setBusy(false); };
   const mobile = useIsMobile();
   const [tab, setTab] = useState<Tab>('대기');
@@ -82,8 +85,9 @@ export function ApprovalsPage() {
 
                 {sel.canDecide ? (
                   <div className="doc__actions">
-                    <button className="btn btn--ghost" disabled={busy} onClick={() => act(sel.id, 'reject')}><LuX /> 반려</button>
-                    <button className="btn btn--primary" disabled={busy} onClick={() => act(sel.id, 'approve')}><LuCheck /> 승인</button>
+                    <button className="btn btn--ghost" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => act(sel.id, 'reject')}><LuX /> 반려</button>
+                    <button className="btn btn--primary" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => act(sel.id, 'approve')}><LuCheck /> 승인</button>
+                    <SupportBlockedNote />
                   </div>
                 ) : sel.status === '대기' && (
                   <p className="muted sm doc__wait">다른 결재자의 차례예요</p>

@@ -25,10 +25,12 @@ class ControllerModuleCoverageTest {
      * <ul>
      *   <li>AuthController.me — 로그인 직후 사용자·권한·켜진 모듈</li>
      *   <li>LoginController.switchEnter·switchTargets — 그룹 관리자 법인 전환(#120·#152)</li>
+     *   <li>SupportLoginHistoryController.mine·myDetail — 내 계정 접속 기록(#199). 누가 내 계정으로 봤는지는 구독과 무관하게 본다</li>
      * </ul>
      */
     private static final List<String> AUTH_APIS = List.of("AuthController.me", "LoginController.switchEnter",
-            "LoginController.switchTargets", "SupportLoginController.current", "SupportLoginController.end");
+            "LoginController.switchTargets", "SupportLoginController.current", "SupportLoginController.end",
+            "SupportLoginHistoryController.mine", "SupportLoginHistoryController.myDetail");
 
     private static List<Class<?>> controllers() throws ClassNotFoundException {
         ClassPathScanningCandidateComponentProvider scan = new ClassPathScanningCandidateComponentProvider(false);
@@ -86,6 +88,8 @@ class ControllerModuleCoverageTest {
                 // 로그인 전 SSO 시작·발급자 콜백(#205) — 공개 API, 아직 세션이 없다
                 "SsoController.start", "SsoController.callback",
                 // 지원 전환 상태·종료(#197) — 어느 모듈을 구독하든 전환을 끝낼 수 있어야 한다
-                "SupportLoginController.current", "SupportLoginController.end");
+                "SupportLoginController.current", "SupportLoginController.end",
+                // 내 계정 접속 기록(#199) — 누가 내 계정으로 봤는지는 구독과 무관하게 본다
+                "SupportLoginHistoryController.mine", "SupportLoginHistoryController.myDetail");
     }
 }

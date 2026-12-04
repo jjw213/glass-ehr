@@ -9,6 +9,7 @@ import {
 import { duration, workPatternApi, type WorkPattern } from '../api/workPatterns';
 import { canManageFamilyLeaves } from '../nav';
 import { useData } from '../state/store';
+import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 
 /**
  * 육아휴직·육아기 근로시간 단축·가족돌봄휴직 (#37, 인사담당자·관리자). 서면 신청을 입력하고 승인·반려한다.
@@ -187,6 +188,8 @@ function PendingCard({ api, patterns, version, onDone }: {
     return () => { alive = false; };
   }, [api, version]);
 
+  // 지원 전환 중 승인·반려는 서버가 막는다(#197). 버튼은 보조로 끈다.
+  const blocked = useSupportBlocked();
   const act = async (r: FamilyLeave, kind: 'approve' | 'reject' | 'cancel') => {
     let note: string | null = null;
     if (kind === 'reject') {
@@ -222,8 +225,8 @@ function PendingCard({ api, patterns, version, onDone }: {
                 <td className="hide-sm">{r.familyRelation ?? r.childLabel}{r.workPatternId != null ? ` · ${patternName(r.workPatternId)}` : ''}</td>
                 <td>{r.warnings.length === 0 ? <Badge tone="green">없음</Badge> : r.warnings.map((w) => <p key={w} className="muted sm">{w}</p>)}</td>
                 <td>
-                  <button className="btn btn--primary" type="button" disabled={busy === r.reqId} onClick={() => void act(r, 'approve')}>승인</button>{' '}
-                  <button className="btn" type="button" disabled={busy === r.reqId} onClick={() => void act(r, 'reject')}>반려</button>{' '}
+                  <button className="btn btn--primary" type="button" disabled={busy === r.reqId || !!blocked} title={blocked ?? undefined} onClick={() => void act(r, 'approve')}>승인</button>{' '}
+                  <button className="btn" type="button" disabled={busy === r.reqId || !!blocked} title={blocked ?? undefined} onClick={() => void act(r, 'reject')}>반려</button>{' '}
                   <button className="btn" type="button" disabled={busy === r.reqId} onClick={() => void act(r, 'cancel')}>취소</button>
                 </td>
               </tr>
@@ -231,6 +234,7 @@ function PendingCard({ api, patterns, version, onDone }: {
           </tbody>
         </table>
       )}
+      <SupportBlockedNote />
     </Card>
   );
 }

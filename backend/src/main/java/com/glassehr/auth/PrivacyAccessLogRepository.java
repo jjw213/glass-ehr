@@ -12,6 +12,9 @@ public interface PrivacyAccessLogRepository extends Repository<PrivacyAccessLog,
 
     PrivacyAccessLog save(PrivacyAccessLog log);
 
+    /** 지원 전환 한 번 동안의 열람 기록(시간순, #199 계정 접속 기록). enterCd = 대상 법인. */
+    List<PrivacyAccessLog> findByEnterCdAndSupportIdOrderByAccessedAtAsc(String enterCd, Long supportId);
+
     /**
      * 대상 법인(enterCd)의 기간 [from, to) 안에서 조건(빈 값이면 조건 없음)에 맞는 로그, 최근 순.
      * 다른 법인 관리자가 이 법인 데이터를 본 기록도 대상 법인 기준이라 이 법인 조회에 나온다(tenant-design.md 4.4).

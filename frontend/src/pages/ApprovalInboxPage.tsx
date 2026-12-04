@@ -5,6 +5,7 @@ import {
   ACTION_LABEL, approvalApi, BOX_LABEL, hm, shortDateTime, STATUS_LABEL, STATUS_TONE, STEP_LABEL, WORK_KIND_LABEL,
   type ApprovalApi, type Box, type DocDetail, type DocSummary,
 } from '../api/overtime';
+import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 
 /**
  * 결재함 (#30 공통 결재 모듈, 모든 사원). 결재할 문서·처리한 문서·내가 올린 문서를 보고 승인·반려·회수한다.
@@ -81,6 +82,8 @@ function DocModal({ api, approvalId, onClose, onChanged }: { api: ApprovalApi; a
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 지원 전환 중 승인·반려·회수는 서버가 막는다(#197). 버튼은 보조로 끈다.
+  const blocked = useSupportBlocked();
 
   useEffect(() => {
     let alive = true;
@@ -143,10 +146,11 @@ function DocModal({ api, approvalId, onClose, onChanged }: { api: ApprovalApi; a
                 </label>
               )}
               <div className="toolbar">
-                {doc.canAct && <button className="glass pill" disabled={busy} onClick={() => void act(() => api.approve(approvalId, comment), '승인하지 못했어요')}>승인</button>}
-                {doc.canAct && <button className="glass pill" disabled={busy} onClick={reject}>반려</button>}
-                {doc.canWithdraw && <button className="glass pill" disabled={busy} onClick={() => void act(() => api.withdraw(approvalId), '회수하지 못했어요')}>회수</button>}
+                {doc.canAct && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => void act(() => api.approve(approvalId, comment), '승인하지 못했어요')}>승인</button>}
+                {doc.canAct && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={reject}>반려</button>}
+                {doc.canWithdraw && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => void act(() => api.withdraw(approvalId), '회수하지 못했어요')}>회수</button>}
               </div>
+              {(doc.canAct || doc.canWithdraw) && <SupportBlockedNote />}
             </>
           )}
           {error && <p className="badge badge--red" role="alert">{error}</p>}

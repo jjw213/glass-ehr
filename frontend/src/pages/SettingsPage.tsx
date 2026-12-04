@@ -3,6 +3,9 @@ import { LuLogOut, LuPlay, LuMoon, LuBell, LuMessageCircle, LuPalette } from 're
 import { Card, CardHead, PageHead, Toggle, Avatar, cx } from '../components/ui';
 import { useData, useStore, type SceneId } from '../state/store';
 import { useSession } from '../state/session';
+import { useSupport } from '../state/support';
+import { SupportLoginStart } from '../components/SupportLoginStart';
+import { MyAccountAccess } from './AccountAccessPage';
 
 const SCENES: { id: SceneId; name: string }[] = [
   { id: 'sunset', name: '노을' },
@@ -11,11 +14,14 @@ const SCENES: { id: SceneId; name: string }[] = [
 ];
 
 export function SettingsPage() {
-  const { night, setNight, scene, setScene, toast, dept } = useStore();
+  const { night, setNight, scene, setScene, toast, dept, refreshSession } = useStore();
   const { me: ME } = useData();
   const { logout } = useSession();
   const [notiApproval, setNotiApproval] = useState(true);
   const [notiMsg, setNotiMsg] = useState(true);
+  const support = useSupport();
+  // 사용자 지원 전환 시작(#199). 권한 검사·후보 거르기는 서버가 하고, 화면은 카드 표시만 정한다.
+  const canSupportLogin = !support && (ME.permissions ?? []).includes('USER_SUPPORT_LOGIN');
 
   return (
     <>
@@ -48,6 +54,9 @@ export function SettingsPage() {
             <button className="btn btn--primary" onClick={() => logout(false)}><LuLogOut /> 로그아웃</button>
           </div>
         </Card>
+
+        <MyAccountAccess />
+        {canSupportLogin && <SupportLoginStart onStarted={() => void refreshSession()} />}
 
         <Card i={3} className="span-3">
           <CardHead title="환경" />
