@@ -33,7 +33,8 @@ CREATE TABLE import_batch (
 CREATE INDEX ix_import_batch_target ON import_batch (enter_cd, target, batch_id);
 
 CREATE TABLE import_batch_item (
-    enter_cd  VARCHAR2(10 CHAR)  NOT NULL,
+    enter_cd  VARCHAR2(10 CHAR)  NOT NULL
+        CONSTRAINT ck_import_batch_item_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     batch_id  NUMBER(12)         NOT NULL,
     seq       NUMBER(6)          NOT NULL,
     row_no    NUMBER(7)          NOT NULL,
@@ -41,5 +42,6 @@ CREATE TABLE import_batch_item (
     ref_label VARCHAR2(100 CHAR),
 
     CONSTRAINT pk_import_batch_item PRIMARY KEY (enter_cd, batch_id, seq),
+    CONSTRAINT fk_import_batch_item_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_import_batch_item_batch FOREIGN KEY (enter_cd, batch_id) REFERENCES import_batch (enter_cd, batch_id)
 );
