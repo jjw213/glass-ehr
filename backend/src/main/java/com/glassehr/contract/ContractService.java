@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -118,6 +119,42 @@ public class ContractService {
         }
         EmploymentContract c = contracts.saveAndFlush(new EmploymentContract(e.getEnterCd(), empId, t, now));
         return view(c);
+    }
+
+    /**
+     * 근로계약 가져오기(#207) 사전 검사: {@link #create}와 같은 검사를 하되 저장하지 않는다. 이미 있는 계약과 기간이 겹치면
+     * 앞 계약을 끝내지 않고 거부한다 — 가져오기 되돌리기가 기존 계약의 종료일을 원래대로 돌릴 수 없으므로.
+     */
+    public void checkImport(String enterCd, long empId, ContractRequest req) {
+        Employee e = loadEmployee(enterCd, empId);
+        Terms t = terms(req);
+        validate(t, e);
+        for (EmploymentContract other : contracts.findByEnterCdAndEmpIdOrderByStartDateAsc(enterCd, empId)) {
+            if (other.overlaps(t.startDate(), t.endDate())) {
+                throw overlap(other);
+            }
+        }
+    }
+
+    /** 사원을 잠그고 기존 계약을 바꾸지 않는 가져오기 전용 등록. */
+    @Transactional
+    public ContractView createImport(String enterCd, long empId, ContractRequest req, Set<Long> importedContractIds) {
+        Employee e = lockEmployee(enterCd, empId);
+        Terms t = terms(req);
+        validate(t, e);
+        for (EmploymentContract other : contracts.findByEnterCdAndEmpIdOrderByStartDateAsc(enterCd, empId)) {
+            if (!other.overlaps(t.startDate(), t.endDate())) {
+                continue;
+            }
+            if (importedContractIds.contains(other.getContractId()) && other.getEndDate() == null
+                    && other.getStartDate().isBefore(t.startDate())) {
+                other.endBefore(t.startDate(), now());
+                contracts.saveAndFlush(other);
+                continue;
+            }
+            throw overlap(other);
+        }
+        return view(contracts.saveAndFlush(new EmploymentContract(e.getEnterCd(), empId, t, now())));
     }
 
     /** 서면 교부 전 계약만 고친다. 교부 뒤 변경은 새 계약으로 등록한다(교부한 서면과 기록이 달라지지 않게). */

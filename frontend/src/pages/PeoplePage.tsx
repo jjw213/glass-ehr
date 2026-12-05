@@ -8,8 +8,11 @@ import {
 } from '../api/employees';
 import { useCodes } from '../hooks/useCodes';
 import { appointmentApi, cancelLabel, type AppointmentApi, type AppointmentView, type Snapshot } from '../api/appointments';
-import { httpEmployeeImportApi, type EmployeeImportApi, type ImportConfirmed } from '../api/employeeImport';
-import { EmployeeExportButton, EmployeeImportDialog } from '../components/EmployeeImport';
+import {
+  fetchImportedRecords, httpEmployeeImportApi, httpRecordImportApis,
+  type EmployeeImportApi, type ImportApi, type ImportConfirmed, type ImportedRecord, type RecordImportKind,
+} from '../api/employeeImport';
+import { EmployeeExportButton, EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import { canExportEmployees, canRegisterEmployee, canRevealRrn, canViewPersonal, HIDDEN, shownPersonal, type ViewerRole } from '../lib/privacy';
 import { useData, useStore } from '../state/store';
 
@@ -46,9 +49,25 @@ function useNames(api: CodeApi) {
 }
 type Names = ReturnType<typeof useNames>;
 
+/** 발령 이력·근로계약 가져오기 창 문구 (#207). 확정 발령·계약으로 등록되며 되돌리면 그 묶음의 것만 지운다. */
+const RECORD_WORDING: Record<RecordImportKind, ImportWording> = {
+  appointments: {
+    title: '발령 이력 가져오기', unit: '건', fileLabel: '발령 이력 파일',
+    undoNote: '가져온 발령을 묶음째 지워요. 그 뒤 같은 사원에게 다른 발령이 생겼으면 되돌릴 수 없어요.',
+  },
+  contracts: {
+    title: '근로계약 가져오기', unit: '건', fileLabel: '근로계약 파일',
+    undoNote: '가져온 근로계약을 묶음째 지워요.',
+  },
+};
+
+/** "가져온 기록"의 대상 이름 */
+const IMPORT_TARGET_LABEL: Record<string, string> = { EMPLOYEE: '사원 등록', APPOINTMENT: '발령 이력', CONTRACT: '근로계약' };
+
 /** 화면 본문. 스토어 없이 api·viewer·toast 만 받아서 테스트할 수 있다. today 는 Asia/Seoul 'YYYY-MM-DD'. */
-export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp, importApi = httpEmployeeImportApi, appointments = appointmentApi }: {
+export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp, importApi = httpEmployeeImportApi, appointments = appointmentApi, recordImports = httpRecordImportApis, importedRecords = fetchImportedRecords }: {
   api: EmployeeApi; codes: CodeApi; viewer: Viewer; toast: (text: string) => void; today?: string; importApi?: EmployeeImportApi; appointments?: AppointmentApi;
+  recordImports?: Record<RecordImportKind, ImportApi>; importedRecords?: (empId: number) => Promise<ImportedRecord[]>;
 }) {
   const today = todayProp ?? seoulToday();
   const names = useNames(codes);
@@ -63,6 +82,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
   const [sel, setSel] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [recordImport, setRecordImport] = useState<RecordImportKind | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -98,6 +118,12 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
         <EmployeeImportDialog api={importApi} open={importing} onClose={() => setImporting(false)} onDone={imported}
           onUndone={() => { setReload((n) => n + 1); toast('가져오기를 되돌렸어요'); }} />
       )}
+      {canRegisterEmployee(viewer.role) && recordImport && (
+        <EmployeeImportDialog key={recordImport} api={recordImports[recordImport]} wording={RECORD_WORDING[recordImport]} open
+          onClose={() => setRecordImport(null)}
+          onDone={(r) => { setRecordImport(null); setReload((n) => n + 1); toast(`${r.created}건을 가져왔어요`); }}
+          onUndone={() => { setReload((n) => n + 1); toast('가져오기를 되돌렸어요'); }} />
+      )}
       <PageHead
         title="인사정보"
         sub={list ? `재직 ${total}명 · 검색 결과 ${shown.length}명` : '불러오는 중…'}
@@ -107,6 +133,12 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
             {canExportEmployees(viewer.role) && <EmployeeExportButton api={importApi} toast={toast} />}
             {canRegisterEmployee(viewer.role) && (
               <button className="glass pill" onClick={() => setImporting(true)}><LuUpload /> 엑셀 일괄 등록</button>
+            )}
+            {canRegisterEmployee(viewer.role) && (
+              <button className="glass pill" onClick={() => setRecordImport('appointments')}><LuUpload /> 발령 이력 가져오기</button>
+            )}
+            {canRegisterEmployee(viewer.role) && (
+              <button className="glass pill" onClick={() => setRecordImport('contracts')}><LuUpload /> 근로계약 가져오기</button>
             )}
             {canRegisterEmployee(viewer.role) && (
               <button className="btn btn--primary" onClick={() => setCreating(true)}><LuPlus /> 신규 등록</button>
@@ -173,7 +205,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
       </Card>
 
       {sel !== null && (
-        <EmployeeCard key={sel} api={api} appointments={appointments} empId={sel} viewer={viewer} names={names} deptName={deptName} today={today} onClose={() => setSel(null)} />
+        <EmployeeCard key={sel} api={api} appointments={appointments} importedRecords={importedRecords} empId={sel} viewer={viewer} names={names} deptName={deptName} today={today} onClose={() => setSel(null)} />
       )}
 
       <Modal open={creating} onClose={() => setCreating(false)} title="신규 사원 등록">
@@ -185,7 +217,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
 
 /* ---------------- 인사기록카드 ---------------- */
 
-const TABS = ['인적사항', '발령 이력', '근로계약', '근태 요약'] as const;
+const TABS = ['인적사항', '발령 이력', '근로계약', '근태 요약', '가져온 기록'] as const;
 type Tab = typeof TABS[number];
 
 /** 원문을 화면에 띄워 두는 시간(ms). 지나면 다시 가린다. */
@@ -193,8 +225,8 @@ const RRN_SHOW_MS = 30_000;
 
 const hm = (m: number | null) => (m === null ? '' : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}`);
 
-function EmployeeCard({ api, appointments, empId, viewer, names, deptName, today, onClose }: {
-  api: EmployeeApi; appointments: AppointmentApi; empId: number; viewer: Viewer; names: Names; deptName: (id: number | null) => string; today: string; onClose: () => void;
+function EmployeeCard({ api, appointments, importedRecords, empId, viewer, names, deptName, today, onClose }: {
+  api: EmployeeApi; appointments: AppointmentApi; importedRecords: (empId: number) => Promise<ImportedRecord[]>; empId: number; viewer: Viewer; names: Names; deptName: (id: number | null) => string; today: string; onClose: () => void;
 }) {
   const [emp, setEmp] = useState<EmployeeView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -262,6 +294,7 @@ function EmployeeCard({ api, appointments, empId, viewer, names, deptName, today
               {tab === '발령 이력' && <AssignmentTab emp={emp} names={names} deptName={deptName} appointments={appointments} />}
               {tab === '근로계약' && (personal ? <ContractTab emp={emp} names={names} /> : <Locked />)}
               {tab === '근태 요약' && (personal ? <AttendanceTab /> : <Locked />)}
+              {tab === '가져온 기록' && (personal ? <ImportedTab empId={emp.empId} load={importedRecords} /> : <Locked />)}
             </div>
           </>
         )}
@@ -387,6 +420,40 @@ function ContractTab({ emp, names }: { emp: EmployeeView; names: Names }) {
       ['퇴직 사유', emp.retireReasonCode ? [names.reason.nameOf(emp.retireReasonCode), emp.retireReasonDetail].filter(Boolean).join(' · ') : ''],
       ['명부 보존기한', emp.recordRetentionUntil ?? ''],
     ]} />
+  );
+}
+
+/** 데이터 가져오기로 옮긴 이 사원의 기록 (#207). 서버가 현재 법인·되돌리지 않은 묶음만 준다. */
+function ImportedTab({ empId, load }: { empId: number; load: (empId: number) => Promise<ImportedRecord[]> }) {
+  const [list, setList] = useState<ImportedRecord[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    load(empId).then((l) => { if (alive) setList(l); }, (e: unknown) => { if (alive) { setList([]); setError(errText(e, '가져온 기록을 불러오지 못했어요')); } });
+    return () => { alive = false; };
+  }, [load, empId]);
+
+  if (error) return <p className="badge badge--amber" role="alert">{error}</p>;
+  if (list === null) return <p className="muted code-empty">불러오는 중…</p>;
+  if (list.length === 0) return <p className="muted code-empty">데이터 가져오기로 옮긴 기록이 없어요.</p>;
+  return (
+    <>
+      <table className="emp-table import-table">
+        <thead><tr><th>대상</th><th>기록</th><th>파일</th><th>가져온 때</th></tr></thead>
+        <tbody>
+          {list.map((r) => (
+            <tr key={`${r.target}-${r.batchId}-${r.refId}`}>
+              <td><Badge tone="blue">{IMPORT_TARGET_LABEL[r.target] ?? r.target}</Badge></td>
+              <td>{r.refLabel}</td>
+              <td>{r.fileName ?? ''} <span className="muted">({r.batchId}번)</span></td>
+              <td className="num">{r.createdAt.slice(0, 16).replace('T', ' ')} · {r.createdBy}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted sm emp-note">되돌린 가져오기 묶음의 기록은 보이지 않아요.</p>
+    </>
   );
 }
 

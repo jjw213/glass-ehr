@@ -585,6 +585,14 @@ class TenantIsolationTest {
                 .isEqualTo("APPLIED");
         assertThat(body(mvc.perform(get("/api/employees/import/batches").cookie(session(T002, other, otherId)))
                 .andExpect(status().isOk()))).contains("it-isolation-b.csv");
+        // #207: 발령·근로계약 가져오기 묶음과 사원 화면 "가져온 기록"도 세션 법인 것만(다른 고객사 사원·묶음은 404).
+        mvc.perform(get("/api/employees/" + otherEmp + "/imported-records").cookie(t1)).andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/imports/appointments/batches/" + batchId + "/undo")).cookie(t1))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/imports/contracts/batches/" + batchId + "/undo")).cookie(t1))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT status FROM import_batch WHERE batch_id = ?", String.class, batchId))
+                .isEqualTo("APPLIED");
     }
 
     @Test

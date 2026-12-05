@@ -25,13 +25,25 @@ export class ImportRejected extends Error {
 
 export interface DownloadedFile { blob: Blob; filename: string }
 
-export interface EmployeeImportApi {
+/** 가져오기 한 대상(사원·발령 이력·근로계약)의 양식·미리보기·확정·묶음·되돌리기. */
+export interface ImportApi {
   template(): Promise<DownloadedFile>;
-  exportList(includeRetired: boolean): Promise<DownloadedFile>;
   preview(file: File): Promise<ImportPreview>;
   confirm(file: File): Promise<ImportConfirmed>;
   batches(): Promise<ImportBatch[]>;
   undo(batchId: number): Promise<ImportBatch>;
+}
+
+export interface EmployeeImportApi extends ImportApi {
+  exportList(includeRetired: boolean): Promise<DownloadedFile>;
+}
+
+/** 발령 이력·근로계약 가져오기 (#207). 백엔드: DataImportController /api/imports/{kind}. */
+export type RecordImportKind = 'appointments' | 'contracts';
+
+/** 사원 화면 "가져온 기록" (#207). target: EMPLOYEE | APPOINTMENT | CONTRACT. 되돌린 묶음은 오지 않는다. */
+export interface ImportedRecord {
+  target: string; batchId: number; refId: number; refLabel: string; fileName: string | null; createdBy: string; createdAt: string;
 }
 
 const headers = csrfHeader;
@@ -74,22 +86,34 @@ async function upload<T>(path: string, file: File): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+async function json<T>(path: string, method: 'GET' | 'POST'): Promise<T> {
+  const res = await send(path, { method });
+  if (!res.ok) return fail(res);
+  return res.json() as Promise<T>;
+}
+
+/** base 아래 template·preview·confirm·batches 주소를 쓰는 가져오기 API. */
+function importApiAt(base: string, templateName: string): ImportApi {
+  return {
+    template: () => download(`${base}/template`, templateName),
+    preview: (file) => upload(`${base}/preview`, file),
+    confirm: (file) => upload(`${base}/confirm`, file),
+    batches: () => json<ImportBatch[]>(`${base}/batches`, 'GET'),
+    undo: (batchId) => json<ImportBatch>(`${base}/batches/${batchId}/undo`, 'POST'),
+  };
+}
+
 export const httpEmployeeImportApi: EmployeeImportApi = {
-  template: () => download('/employees/import/template', 'employee-import-template.csv'),
+  ...importApiAt('/employees/import', 'employee-import-template.csv'),
   exportList: (includeRetired) => download(`/employees/export?includeRetired=${includeRetired}`, 'employees.csv'),
-  preview: (file) => upload('/employees/import/preview', file),
-  confirm: (file) => upload('/employees/import/confirm', file),
-  batches: async () => {
-    const res = await send('/employees/import/batches', { method: 'GET' });
-    if (!res.ok) return fail(res);
-    return res.json() as Promise<ImportBatch[]>;
-  },
-  undo: async (batchId) => {
-    const res = await send(`/employees/import/batches/${batchId}/undo`, { method: 'POST' });
-    if (!res.ok) return fail(res);
-    return res.json() as Promise<ImportBatch>;
-  },
 };
+
+export const httpRecordImportApis: Record<RecordImportKind, ImportApi> = {
+  appointments: importApiAt('/imports/appointments', 'appointment-import-template.csv'),
+  contracts: importApiAt('/imports/contracts', 'contract-import-template.csv'),
+};
+
+export const fetchImportedRecords = (empId: number) => json<ImportedRecord[]>(`/employees/${empId}/imported-records`, 'GET');
 
 /** 브라우저에서 파일 저장. 테스트에서는 바꿔 끼운다. */
 export function saveFile(f: DownloadedFile) {
