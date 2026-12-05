@@ -161,6 +161,17 @@ class FormulaTest {
     }
 
     @Test
+    void 계산_근거의_부분식에_괄호를_포함한_원문_범위를_남긴다() {
+        FormulaResult binary = Formula.compile("(1 + 2) * 3", Unit.ITEM).evaluate(NONE);
+        assertThat(binary.steps()).extracting(FormulaResult.Step::expression).containsExactly(
+                "(1 + 2)", "(1 + 2) * 3");
+
+        FormulaResult negate = Formula.compile("-(1 + 2)", Unit.ITEM).evaluate(NONE);
+        assertThat(negate.steps()).extracting(FormulaResult.Step::expression).containsExactly(
+                "(1 + 2)", "-(1 + 2)");
+    }
+
+    @Test
     void 변수_값을_못_구하면_0으로_대신하지_않고_실패한다() {
         Formula f = Formula.compile("WORKED_MIN / 60", Unit.ITEM);
         assertThatThrownBy(() -> f.evaluate(NONE))

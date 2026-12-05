@@ -1,6 +1,7 @@
 package com.glassehr.formula;
 
 import com.glassehr.formula.FormulaException.Code;
+import com.glassehr.formula.FormulaNode.Binary;
 import com.glassehr.formula.FormulaNode.Call;
 import com.glassehr.formula.FormulaNode.Compare;
 import com.glassehr.formula.FormulaNode.Cond;
@@ -111,10 +112,10 @@ final class FormulaParser {
                 throw error(Code.SYNTAX, "예상하지 못한 '" + t.text + "'", t);
             }
             case LPAREN -> {
-                next();
+                Token open = next();
                 Num inner = arith(depth + 1);
-                expect(Kind.RPAREN, "')'");
-                return inner;
+                Token close = expect(Kind.RPAREN, "')'");
+                return withRange(inner, open.start, close.end);
             }
             case IDENT -> {
                 next();
@@ -123,6 +124,17 @@ final class FormulaParser {
             case EOF -> throw error(Code.SYNTAX, "식이 끝났습니다. 값이 더 필요합니다", t);
             default -> throw error(Code.SYNTAX, "예상하지 못한 '" + t.text + "'", t);
         }
+    }
+
+    /** 괄호 자체는 계산 노드가 아니지만, 상위 식의 계산 근거에는 괄호를 포함한 원문 범위를 넘긴다. */
+    private Num withRange(Num node, int start, int end) {
+        return switch (node) {
+            case Literal n -> new Literal(n.value(), start, end);
+            case Variable n -> new Variable(n.name(), start, end);
+            case Negate n -> new Negate(n.operand(), start, end);
+            case Binary n -> new Binary(n.op(), n.left(), n.right(), start, end);
+            case Call n -> new Call(n.function(), n.condition(), n.args(), n.digits(), start, end);
+        };
     }
 
     private Num identifier(Token t, int depth) {
