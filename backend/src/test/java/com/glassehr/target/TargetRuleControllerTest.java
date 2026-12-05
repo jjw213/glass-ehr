@@ -87,4 +87,20 @@ class TargetRuleControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("없는 부서예요: D999"));
     }
+
+    @Test
+    void 조건_JSON의_알_수_없는_키는_중첩_단계마다_400() throws Exception {
+        String[] bodies = {
+                "{\"rule\":{\"version\":1,\"group\":[]}}",
+                "{\"rule\":{\"version\":1,\"groups\":[{\"rule\":[]}]}}",
+                "{\"rule\":{\"version\":1,\"groups\":[{\"rules\":[{\"field\":\"DEPT\",\"op\":\"IN\","
+                        + "\"values\":[\"D100\"],\"includesChildren\":true}]}]}}"
+        };
+
+        for (String body : bodies) {
+            mvc.perform(post("/api/target-rules/preview").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error").exists());
+        }
+    }
 }

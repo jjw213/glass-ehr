@@ -1,5 +1,6 @@
 package com.glassehr.target;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import java.util.List;
 
 /**
@@ -18,10 +19,20 @@ public record TargetRule(Integer version, List<Group> groups, List<Long> include
         exclude = exclude == null ? List.of() : List.copyOf(exclude);
     }
 
+    @JsonAnySetter
+    public void rejectUnknownProperty(String name, Object value) {
+        throw new TargetRuleException("알 수 없는 대상자 조건 항목이에요: " + name);
+    }
+
     /** 그룹 안 규칙은 모두 맞아야(AND) 그 그룹에 든다. */
     public record Group(List<Rule> rules) {
         public Group {
             rules = rules == null ? List.of() : List.copyOf(rules);
+        }
+
+        @JsonAnySetter
+        public void rejectUnknownProperty(String name, Object value) {
+            throw new TargetRuleException("알 수 없는 조건 묶음 항목이에요: " + name);
         }
     }
 
@@ -33,6 +44,11 @@ public record TargetRule(Integer version, List<Group> groups, List<Long> include
             Boolean includeChildren) {
         public Rule {
             values = values == null ? null : List.copyOf(values);
+        }
+
+        @JsonAnySetter
+        public void rejectUnknownProperty(String name, Object value) {
+            throw new TargetRuleException("알 수 없는 규칙 항목이에요: " + name);
         }
     }
 
