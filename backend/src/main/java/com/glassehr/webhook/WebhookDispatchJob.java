@@ -15,11 +15,14 @@ public class WebhookDispatchJob {
     private static final Logger log = LoggerFactory.getLogger(WebhookDispatchJob.class);
 
     private final WebhookService service;
+    private final SlackService slack;
 
-    public WebhookDispatchJob(WebhookService service) {
+    public WebhookDispatchJob(WebhookService service, SlackService slack) {
         this.service = service;
+        this.slack = slack;
     }
 
+    /** 웹훅과 슬랙 알림(#208)을 보낸다. 한쪽이 실패해도 다른 쪽은 보낸다. */
     @Scheduled(cron = "${glassehr.webhook.dispatch-cron:0 * * * * *}", zone = "Asia/Seoul")
     public void scheduled() {
         try {
@@ -29,6 +32,14 @@ public class WebhookDispatchJob {
             }
         } catch (RuntimeException e) {
             log.warn("웹훅 전송 잡 실패: {}: {}", e.getClass().getSimpleName(), e.getMessage());
+        }
+        try {
+            int sent = slack.dispatchDue();
+            if (sent > 0) {
+                log.info("슬랙 알림 전송 시도 {}건", sent);
+            }
+        } catch (RuntimeException e) {
+            log.warn("슬랙 알림 전송 실패: {}", e.getClass().getSimpleName());
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.glassehr.employee;
 
 import com.glassehr.sso.SsoSecretKeyMigration;
+import com.glassehr.webhook.SlackService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,12 +21,14 @@ public class RrnKeyStartupMigration implements ApplicationRunner {
 
     private final RrnKeyMigration migration;
     private final SsoSecretKeyMigration ssoMigration;
+    private final SlackService slack;
     private final boolean enabled;
 
-    public RrnKeyStartupMigration(RrnKeyMigration migration, SsoSecretKeyMigration ssoMigration,
+    public RrnKeyStartupMigration(RrnKeyMigration migration, SsoSecretKeyMigration ssoMigration, SlackService slack,
             @Value("${glassehr.rrn.migrate-on-startup:true}") boolean enabled) {
         this.migration = migration;
         this.ssoMigration = ssoMigration;
+        this.slack = slack;
         this.enabled = enabled;
     }
 
@@ -37,6 +40,8 @@ public class RrnKeyStartupMigration implements ApplicationRunner {
         try {
             migration.migrateAll();
             ssoMigration.migrateAll();
+            // #208 슬랙 Incoming Webhook 주소도 같은 마스터 키로 암호화해 두었다.
+            slack.migrateKeys();
         } catch (RuntimeException e) {
             log.warn("주민등록번호 키 이전을 하지 못했어요(다음 기동 때 다시 해요): {}", e.getClass().getSimpleName());
         }
