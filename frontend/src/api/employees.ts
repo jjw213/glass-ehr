@@ -102,7 +102,7 @@ export function matchesStatus(s: EmpStatus, f: StatusFilter) {
 
 /* ---------- 조직 ---------- */
 
-export interface FlatDept { deptId: number; name: string; depth: number; path: string; ancestors: number[] }
+export interface FlatDept { deptId: number; deptCode: string; name: string; depth: number; path: string; ancestors: number[] }
 
 /** 트리를 정렬 순서대로 펼친다. path 는 '개발본부 > 개발1팀' 형식. */
 export function flattenDepts(roots: DeptNode[]): FlatDept[] {
@@ -110,7 +110,7 @@ export function flattenDepts(roots: DeptNode[]): FlatDept[] {
   const walk = (nodes: DeptNode[], depth: number, names: string[], ancestors: number[]) => {
     for (const n of [...nodes].sort((a, b) => a.sortOrder - b.sortOrder || a.deptId - b.deptId)) {
       const path = [...names, n.name];
-      out.push({ deptId: n.deptId, name: n.name, depth, path: path.join(' > '), ancestors });
+      out.push({ deptId: n.deptId, deptCode: n.deptCode, name: n.name, depth, path: path.join(' > '), ancestors });
       walk(n.children, depth + 1, path, [...ancestors, n.deptId]);
     }
   };
