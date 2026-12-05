@@ -474,6 +474,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V073__import_batch_item_emp.sql"))
                     .execute(dataSource);
         }
+        Integer slack = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_SLACK_CONFIG'", Integer.class);
+        if (slack == null || slack == 0) {
+            // #208: 고객사 슬랙 알림 설정과 전송 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V074__tenant_slack.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
