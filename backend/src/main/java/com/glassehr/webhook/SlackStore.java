@@ -31,7 +31,8 @@ public class SlackStore {
     }
 
     /** 전송할 한 건과 그 고객사 설정. */
-    public record Pending(long deliveryId, String tenantId, String eventType, String text, int attempts, Config config) {
+    public record Pending(long deliveryId, String enterCd, String tenantId, String eventType, String text, int attempts,
+            Config config) {
     }
 
     public record DeliveryRow(long deliveryId, String event, String text, String status, int attempts,
@@ -94,46 +95,50 @@ public class SlackStore {
                 eventType, text, Timestamp.valueOf(now), Timestamp.valueOf(now));
     }
 
-    /** 보낼 때가 된 전송 ID(오래된 것부터 limit 건). */
-    public List<Long> due(LocalDateTime now, int limit) {
-        return jdbc.query("SELECT delivery_id FROM tenant_slack_delivery WHERE delivery_status = 'PENDING'"
+    /** 보낼 때가 된 전송(법인·ID). */
+    public record Due(String enterCd, long deliveryId) {
+    }
+
+    /** 보낼 때가 된 전송(오래된 것부터 limit 건). */
+    public List<Due> due(LocalDateTime now, int limit) {
+        return jdbc.query("SELECT enter_cd, delivery_id FROM tenant_slack_delivery WHERE delivery_status = 'PENDING'"
                 + " AND next_attempt_at <= ? ORDER BY next_attempt_at, delivery_id FETCH FIRST " + limit + " ROWS ONLY",
-                (rs, i) -> rs.getLong(1), Timestamp.valueOf(now));
+                (rs, i) -> new Due(rs.getString(1), rs.getLong(2)), Timestamp.valueOf(now));
     }
 
     /** 다른 서버의 잡과 겹치지 않게 next_attempt_at 을 미뤄 잡는다. 1행이면 내 것. */
-    public boolean claim(long deliveryId, LocalDateTime now, LocalDateTime leaseUntil) {
-        return jdbc.update("UPDATE tenant_slack_delivery SET next_attempt_at = ? WHERE delivery_id = ?"
-                + " AND delivery_status = 'PENDING' AND next_attempt_at <= ?", Timestamp.valueOf(leaseUntil), deliveryId,
-                Timestamp.valueOf(now)) == 1;
+    public boolean claim(Due d, LocalDateTime now, LocalDateTime leaseUntil) {
+        return jdbc.update("UPDATE tenant_slack_delivery SET next_attempt_at = ? WHERE enter_cd = ? AND delivery_id = ?"
+                + " AND delivery_status = 'PENDING' AND next_attempt_at <= ?", Timestamp.valueOf(leaseUntil),
+                d.enterCd(), d.deliveryId(), Timestamp.valueOf(now)) == 1;
     }
 
-    public Optional<Pending> pending(long deliveryId) {
-        return jdbc.query("SELECT d.delivery_id, d.tenant_id, d.event_type, d.message_text, d.attempt_count, c."
+    public Optional<Pending> pending(Due d) {
+        return jdbc.query("SELECT d.delivery_id, d.enter_cd, d.tenant_id, d.event_type, d.message_text, d.attempt_count, c."
                 + CONFIG_COLUMNS.replace(", ", ", c.") + " FROM tenant_slack_delivery d JOIN tenant_slack_config c"
-                + " ON c.tenant_id = d.tenant_id WHERE d.delivery_id = ?",
-                (rs, i) -> new Pending(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getInt(5),
-                        config(rs, 6)), deliveryId).stream().findFirst();
+                + " ON c.tenant_id = d.tenant_id WHERE d.enter_cd = ? AND d.delivery_id = ?",
+                (rs, i) -> new Pending(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
+                        rs.getInt(6), config(rs, 7)), d.enterCd(), d.deliveryId()).stream().findFirst();
     }
 
-    public void retry(long deliveryId, int attempts, LocalDateTime next, LocalDateTime now, Integer httpStatus,
-            String error) {
+    public void retry(Pending p, int attempts, LocalDateTime next, LocalDateTime now, Integer httpStatus, String error) {
         jdbc.update("UPDATE tenant_slack_delivery SET attempt_count = ?, next_attempt_at = ?, last_attempt_at = ?,"
-                + " last_http_status = ?, last_error = ? WHERE delivery_id = ?", attempts, Timestamp.valueOf(next),
-                Timestamp.valueOf(now), httpStatus, error, deliveryId);
+                + " last_http_status = ?, last_error = ? WHERE enter_cd = ? AND delivery_id = ?", attempts,
+                Timestamp.valueOf(next), Timestamp.valueOf(now), httpStatus, error, p.enterCd(), p.deliveryId());
     }
 
-    public void finish(long deliveryId, String status, int attempts, LocalDateTime now, Integer httpStatus, String error) {
+    public void finish(Pending p, String status, int attempts, LocalDateTime now, Integer httpStatus, String error) {
         jdbc.update("UPDATE tenant_slack_delivery SET delivery_status = ?, attempt_count = ?, next_attempt_at = NULL,"
-                + " last_attempt_at = ?, last_http_status = ?, last_error = ?, delivered_at = ? WHERE delivery_id = ?",
-                status, attempts, Timestamp.valueOf(now), httpStatus, error,
-                "SUCCEEDED".equals(status) ? Timestamp.valueOf(now) : null, deliveryId);
+                + " last_attempt_at = ?, last_http_status = ?, last_error = ?, delivered_at = ? WHERE enter_cd = ?"
+                + " AND delivery_id = ?", status, attempts, Timestamp.valueOf(now), httpStatus, error,
+                "SUCCEEDED".equals(status) ? Timestamp.valueOf(now) : null, p.enterCd(), p.deliveryId());
     }
 
-    /** 연동을 끄면 기다리던 전송을 보내지 않고 끝낸다. */
+    /** 연동을 끄면 그 고객사 모든 법인의 기다리던 전송을 보내지 않고 끝낸다. */
     public void failPending(String tenantId, String reason) {
         jdbc.update("UPDATE tenant_slack_delivery SET delivery_status = 'FAILED', next_attempt_at = NULL, last_error = ?"
-                + " WHERE tenant_id = ? AND delivery_status = 'PENDING'", reason, tenantId);
+                + " WHERE enter_cd IN (SELECT enter_cd FROM enter_company WHERE tenant_id = ?) AND tenant_id = ?"
+                + " AND delivery_status = 'PENDING'", reason, tenantId, tenantId);
     }
 
     /** 세션 고객사·현재 법인의 최근 전송 기록. */

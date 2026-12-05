@@ -152,6 +152,10 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM support_login_session WHERE enter_cd = ?", other);
         // SSO 사례(#205)가 만든 설정
         jdbc.update("DELETE FROM tenant_sso_config WHERE updated_by IN (?, ?)", adminId, otherId);
+        // 슬랙 알림 사례(#208)가 만든 설정·전송 기록
+        jdbc.update("DELETE FROM tenant_slack_delivery WHERE tenant_id IN (SELECT tenant_id FROM tenant_slack_config"
+                + " WHERE updated_by IN (?, ?))", adminId, otherId);
+        jdbc.update("DELETE FROM tenant_slack_config WHERE updated_by IN (?, ?)", adminId, otherId);
         // 데이터 가져오기 사례(#206)가 만든 묶음
         jdbc.update("DELETE FROM import_batch_item WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM import_batch WHERE enter_cd = ?", other);
@@ -567,6 +571,28 @@ class TenantIsolationTest {
         mvc.perform(get("/api/admin/sso").cookie(session(T002, other, thirdId))).andExpect(status().isForbidden());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_sso_config WHERE tenant_id = 'T001'", Integer.class))
                 .isZero();
+    }
+
+    @Test
+    void 슬랙_알림_설정은_세션_고객사_것만_보이고_다른_고객사_이벤트는_넣지_않는다() throws Exception {
+        // #208: T002 에 설정을 두고(암호문 자리는 아무 바이트) T001 관리자는 볼 수 없다. 주소는 응답에 없다.
+        jdbc.update("INSERT INTO tenant_slack_config (tenant_id, webhook_url_enc, url_key_version, events,"
+                + " sensitive_leave_label, enabled_yn, updated_by) VALUES (?, HEXTORAW('00'), 1,"
+                + " 'leave.requested', '개인 일정', 'Y', ?)", T002, otherId);
+        Cookie t1 = session("T001", A, adminId);
+        mvc.perform(get("/api/admin/slack").cookie(t1)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.config").value(Matchers.nullValue()));
+        mvc.perform(get("/api/admin/slack").cookie(session(T002, other, otherId))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.config.hasWebhookUrl").value(true))
+                .andExpect(jsonPath("$.config.sensitiveLeaveLabel").value("개인 일정"))
+                .andExpect(jsonPath("$.config.webhookUrl").doesNotExist());
+        // T001 법인(C001) 휴가 이벤트는 T002 슬랙 전송 기록에 들어가지 않는다.
+        events.publishEvent(com.glassehr.webhook.WebhookEvent.of(A, com.glassehr.webhook.WebhookEventType.LEAVE_REQUESTED,
+                1L, 1L));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_slack_delivery WHERE tenant_id = ?", Integer.class,
+                T002)).isZero();
+        // 역할 없는 계정은 403.
+        mvc.perform(get("/api/admin/slack").cookie(session(T002, other, thirdId))).andExpect(status().isForbidden());
     }
 
     @Test

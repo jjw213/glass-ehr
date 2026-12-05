@@ -220,10 +220,10 @@ public class SlackService {
     /** 보낼 때가 된 전송을 최대 BATCH 건 보낸다. 보낸 건수. 트랜잭션 없이 문장마다 커밋한다. */
     public int dispatchDue() {
         int sent = 0;
-        for (long id : store.due(now(), WebhookService.BATCH)) {
+        for (SlackStore.Due d : store.due(now(), WebhookService.BATCH)) {
             LocalDateTime claimNow = now();
-            if (store.claim(id, claimNow, claimNow.plus(WebhookService.CLAIM_LEASE))) {
-                store.pending(id).ifPresent(this::send);
+            if (store.claim(d, claimNow, claimNow.plus(WebhookService.CLAIM_LEASE))) {
+                store.pending(d).ifPresent(this::send);
                 sent++;
             }
         }
@@ -233,12 +233,12 @@ public class SlackService {
     private void send(Pending p) {
         Config c = p.config();
         if (!c.enabled()) {
-            store.finish(p.deliveryId(), "FAILED", p.attempts(), now(), null, "연동 꺼짐");
+            store.finish(p, "FAILED", p.attempts(), now(), null, "연동 꺼짐");
             return;
         }
         WebhookEventType type = WebhookEventType.of(p.eventType()).orElse(null);
         if (type == null || !modules.enabledModules(p.tenantId()).contains(type.module())) {
-            store.finish(p.deliveryId(), "FAILED", p.attempts(), now(), null, "모듈 구독 비활성");
+            store.finish(p, "FAILED", p.attempts(), now(), null, "모듈 구독 비활성");
             return;
         }
         Integer httpStatus = null;
@@ -249,7 +249,7 @@ public class SlackService {
             WebhookUrlGuard.CheckedUrl url = guard.checkForConnection(new String(plain, StandardCharsets.UTF_8));
             httpStatus = transport.post(url, Map.of(), body(p.text()));
             if (httpStatus >= 200 && httpStatus < 300) {
-                store.finish(p.deliveryId(), "SUCCEEDED", p.attempts() + 1, now(), httpStatus, null);
+                store.finish(p, "SUCCEEDED", p.attempts() + 1, now(), httpStatus, null);
                 return;
             }
             error = "HTTP " + httpStatus;
@@ -270,10 +270,10 @@ public class SlackService {
         int attempts = p.attempts() + 1;
         String err = error.length() <= WebhookService.MAX_ERROR ? error : error.substring(0, WebhookService.MAX_ERROR);
         if (attempts >= maxAttempts) {
-            store.finish(p.deliveryId(), "FAILED", attempts, now(), httpStatus, err);
+            store.finish(p, "FAILED", attempts, now(), httpStatus, err);
         } else {
             int shift = Math.min(attempts - 1, 10);
-            store.retry(p.deliveryId(), attempts, now().plus(backoffBase.multipliedBy(1L << shift)), now(), httpStatus, err);
+            store.retry(p, attempts, now().plus(backoffBase.multipliedBy(1L << shift)), now(), httpStatus, err);
         }
     }
 

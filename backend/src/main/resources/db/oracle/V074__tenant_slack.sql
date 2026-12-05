@@ -44,7 +44,8 @@ CREATE TABLE tenant_slack_delivery (
     created_at       TIMESTAMP(6)        DEFAULT SYSTIMESTAMP NOT NULL,
     delivered_at     TIMESTAMP(6),
 
-    CONSTRAINT pk_tenant_slack_delivery PRIMARY KEY (delivery_id),
+    CONSTRAINT pk_tenant_slack_delivery PRIMARY KEY (enter_cd, delivery_id),
+    CONSTRAINT uq_tenant_slack_delivery_id UNIQUE (delivery_id),
     CONSTRAINT fk_slack_delivery_config FOREIGN KEY (tenant_id) REFERENCES tenant_slack_config (tenant_id),
     CONSTRAINT fk_slack_delivery_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT ck_slack_delivery_status CHECK (delivery_status IN ('PENDING', 'SUCCEEDED', 'FAILED')),
