@@ -75,12 +75,44 @@ public class ApprovalService {
         return m;
     }
 
-    public List<RequestTypeView> requestTypes() {
-        return handlers.values().stream().map(h -> new RequestTypeView(h.requestType(), h.label())).toList();
+    /** 이 법인에서 결재선을 붙일 수 있는 유형. 접두사 핸들러(사용자 신청서)는 법인의 유형 목록으로 펼친다. */
+    public List<RequestTypeView> requestTypes(String enterCd) {
+        List<RequestTypeView> out = new java.util.ArrayList<>();
+        for (ApprovalCompletionHandler h : handlers.values()) {
+            if (h.prefixType()) {
+                out.addAll(h.requestTypes(enterCd));
+            } else {
+                out.add(new RequestTypeView(h.requestType(), h.label()));
+            }
+        }
+        return out;
     }
 
-    boolean isKnownType(String requestType) {
-        return handlers.containsKey(requestType);
+    boolean isKnownType(String enterCd, String requestType) {
+        if (requestType == null) {
+            return false;
+        }
+        ApprovalCompletionHandler h = find(requestType);
+        if (h == null) {
+            return false;
+        }
+        return !h.prefixType()
+                || h.requestTypes(enterCd).stream().anyMatch(v -> v.requestType().equals(requestType));
+    }
+
+    /** 정확히 같은 유형 핸들러, 없으면 접두사가 맞는 핸들러(사용자 신청서 "CUSTOM:<양식 키>", 4.3). */
+    private ApprovalCompletionHandler find(String requestType) {
+        ApprovalCompletionHandler h = handlers.get(requestType);
+        if (h != null && !h.prefixType()) {
+            return h;
+        }
+        for (ApprovalCompletionHandler p : handlers.values()) {
+            if (p.prefixType() && requestType.startsWith(p.requestType())
+                    && requestType.length() > p.requestType().length()) {
+                return p;
+            }
+        }
+        return null;
     }
 
     /**
@@ -206,7 +238,7 @@ public class ApprovalService {
     }
 
     private ApprovalCompletionHandler handler(String requestType) {
-        ApprovalCompletionHandler h = handlers.get(requestType);
+        ApprovalCompletionHandler h = requestType == null ? null : find(requestType);
         if (h == null) {
             throw ApprovalException.badRequest("알 수 없는 결재 신청 유형이에요: " + requestType);
         }
@@ -245,7 +277,7 @@ public class ApprovalService {
     }
 
     private DocSummary summary(ApprovalDoc d, Map<Long, String> names) {
-        ApprovalCompletionHandler h = handlers.get(d.getRequestType());
+        ApprovalCompletionHandler h = find(d.getRequestType());
         return new DocSummary(d.getApprovalId(), d.getRequestType(), h == null ? d.getRequestType() : h.label(),
                 d.getRequestRef(), d.getTitle(), person(d.getRequesterEmpId(), names), d.getStatus(),
                 d.getCurrentStepNo(), d.getSteps().size(), d.getSubmittedAt(), d.getCompletedAt());
@@ -279,7 +311,7 @@ public class ApprovalService {
         boolean canWithdraw = me != null && d.getStatus() == ApprovalDoc.Status.IN_PROGRESS
                 && d.getRequesterEmpId().equals(me)
                 && d.getSteps().stream().noneMatch(s -> s.getStepStatus() == ApprovalDocStep.Status.APPROVED);
-        ApprovalCompletionHandler h = handlers.get(d.getRequestType());
+        ApprovalCompletionHandler h = find(d.getRequestType());
         Object requestDetail = h == null ? null : h.requestDetail(d.getEnterCd(), d.getRequestRef());
         return new DocDetail(summary(d, names), requestDetail, steps, logViews, canAct, canWithdraw);
     }
