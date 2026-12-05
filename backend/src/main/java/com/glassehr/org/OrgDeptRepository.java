@@ -17,4 +17,6 @@ public interface OrgDeptRepository extends JpaRepository<OrgDept, Long> {
     List<OrgDept> findByEnterCdAndDeptIdIn(String enterCd, Collection<Long> deptIds);
 
     boolean existsByEnterCdAndDeptCode(String enterCd, String deptCode);
+
+    List<OrgDept> findByEnterCdAndDeptCodeIn(String enterCd, Collection<String> deptCodes);
 }

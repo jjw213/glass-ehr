@@ -13,6 +13,7 @@ import com.glassehr.auth.LoginService;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
 import org.hamcrest.Matchers;
 import org.junit.jupiter.api.AfterEach;
@@ -618,6 +619,19 @@ class TenantIsolationTest {
                 .andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT status FROM import_batch WHERE batch_id = ?", String.class, batchId))
                 .isEqualTo("APPLIED");
+    }
+
+    @Test
+    void 대상자_조건_미리보기는_세션_법인_사원만_보고_다른_법인_사원은_넣을_수_없다() throws Exception {
+        // #212: 조건 없는 미리보기에 다른 고객사 사원이 나오지 않고, 포함 목록에 넣으면 없는 사원(400).
+        Cookie t1 = session("T001", A, adminId);
+        String res = body(mvc.perform(csrf(post("/api/target-rules/preview")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"rule\":{\"version\":1},\"size\":200}"))
+                .andExpect(status().isOk()));
+        assertThat(JsonPath.<List<Integer>>read(res, "$.items[*].empId")).doesNotContain((int) otherEmp);
+        mvc.perform(csrf(post("/api/target-rules/preview")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rule\":{\"version\":1,\"include\":[" + otherEmp + "]}}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
