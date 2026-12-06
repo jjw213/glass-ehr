@@ -6,7 +6,7 @@ const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
 export const shouldRestoreServerSession = (mode: 'http' | 'mock') => mode === 'http';
 
 export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'approvalInbox' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso' | 'targetRules' | 'forms' | 'formRequests';
-export const PAGE_IDS: PageId[] = ['home', 'attendance', 'flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'approvalInbox', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso', 'targetRules'];
+export const PAGE_IDS: PageId[] = ['home', 'attendance', 'flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'approvalInbox', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso', 'targetRules', 'forms', 'formRequests'];
 export type SceneId = 'sunset' | 'dawn' | 'night';
 
 interface Toast { id: number; text: string }

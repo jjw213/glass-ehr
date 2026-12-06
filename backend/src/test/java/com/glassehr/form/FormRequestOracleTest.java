@@ -122,8 +122,9 @@ class FormRequestOracleTest {
         assertThat(approvals.inbox(as(approver))).extracting(DocSummary::approvalId).contains(approvalId);
         DocDetail detail = approvals.get(approvalId, as(approver));
         assertThat(detail.canAct()).isTrue();
-        assertThat(detail.summary().requestTypeLabel()).isEqualTo("경조사 신청(시험)");
+        assertThat(detail.summary().requestTypeLabel()).isEqualTo("신청서");
         assertThat(detail.requestDetail()).isInstanceOfSatisfying(RequestDetail.class, d -> {
+            assertThat(d.formName()).isEqualTo("경조사 신청(시험)");
             assertThat(d.fields()).extracting(Field::key).containsExactly("kind", "eventDate", "deceased", "memo");
             assertThat(d.values()).containsEntry("kind", "MARRIAGE_SELF");
         });
