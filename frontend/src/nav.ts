@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons';
-import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuInbox, LuBaby, LuCalendarCheck, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter } from 'react-icons/lu';
+import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuInbox, LuBaby, LuCalendarCheck, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList } from 'react-icons/lu';
 import type { Role } from './api/types';
 import type { PageId } from './state/store';
 
@@ -60,6 +60,8 @@ export const NAV: NavItem[] = [
   // 전자결재
   { id: 'approvals', label: '전자결재', short: '결재', icon: LuFileCheck, module: 'approval', top: true },
   { id: 'approvalInbox', label: '결재함', short: '결재함', icon: LuInbox, module: 'approval' },
+  { id: 'formRequests', label: '신청서', short: '신청서', icon: LuFilePen, module: 'approval' },
+  { id: 'forms', label: '신청서 양식 관리', short: '양식', icon: LuLayoutList, module: 'approval', roles: ['HR', 'ADMIN'], permission: 'CODE_WRITE' },
   // 단독 메뉴
   { id: 'messages', label: '메시지', short: '메시지', icon: LuMessageCircle, module: 'messages' },
   // 시스템관리
@@ -93,6 +95,9 @@ export const canManageApiKeys = (permissions: readonly string[]) => permissions.
 
 /** 대상자 조건 미리보기(#213). 서버 `POST /api/target-rules/preview` 와 같은 권한(EMP_READ_ALL·EMP_WRITE·CODE_WRITE 중 하나). */
 export const canPreviewTargets = (permissions: readonly string[]) => ['EMP_READ_ALL', 'EMP_WRITE', 'CODE_WRITE'].some((p) => permissions.includes(p));
+
+/** 신청서 양식 관리(#218). 서버 `/api/forms`·결재선 템플릿 API 와 같은 CODE_WRITE. 메뉴 표시용이며 실제 차단은 서버가 한다. */
+export const canManageForms = (permissions: readonly string[]) => permissions.includes('CODE_WRITE');
 
 /** 공통코드를 관리하는 역할(인사담당자·관리자). */
 export const canManageCodes = (role: Role, permissions: readonly string[] = []) => navFor(role, permissions).some((n) => n.id === 'codes');

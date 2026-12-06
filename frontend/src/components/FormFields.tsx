@@ -1,0 +1,120 @@
+import { useEffect, useId, useState } from 'react';
+import { codeApi as defaultCodeApi, type Code, type CodeApi } from '../api/codes';
+import { visibleFields, type FormField } from '../api/forms';
+import { won } from './ui';
+
+/**
+ * 신청서 칸 그리기(#218). 양식 칸 정의(docs/common-parts-design.md 4.1)에서 입력 화면을 자동으로 만든다.
+ * 관리자 미리보기와 사원 신청 화면이 같은 부품을 쓴다. 숨은 칸(showIf)은 그리지 않고, requiredIf 는 필수 표시만 바꾼다.
+ */
+export function FormFieldsInput({ fields, values, onChange, codeApi = defaultCodeApi, disabled }: {
+  fields: FormField[]; values: Record<string, unknown>; onChange: (next: Record<string, unknown>) => void;
+  codeApi?: CodeApi; disabled?: boolean;
+}) {
+  const [codes, setCodes] = useState<Record<string, Code[]>>({});
+  const groups = [...new Set(fields.filter((f) => f.type === 'SELECT' && !f.options?.length && f.codeGroup).map((f) => f.codeGroup!))].sort().join(',');
+  useEffect(() => {
+    if (!groups) return;
+    let alive = true;
+    codeApi.activeCodes(groups.split(',')).then((c) => { if (alive) setCodes(c); }, () => { if (alive) setCodes({}); });
+    return () => { alive = false; };
+  }, [codeApi, groups]);
+
+  const set = (key: string, v: unknown) => onChange({ ...values, [key]: v });
+  return (
+    <div className="form-fields">
+      {visibleFields(fields, values).map(({ field, required }) => (
+        <FieldInput key={field.key} field={field} required={required} value={values[field.key]} disabled={disabled}
+          choices={field.options?.length ? field.options : (codes[field.codeGroup ?? ''] ?? []).map((c) => ({ value: c.code, label: c.name }))}
+          onChange={(v) => set(field.key, v)} />
+      ))}
+    </div>
+  );
+}
+
+type Range = { from: string; to: string };
+const rangeOf = (v: unknown): Range => (v && typeof v === 'object' ? { from: '', to: '', ...(v as Partial<Range>) } : { from: '', to: '' });
+const intOrEmpty = (s: string) => (s === '' ? '' : Number.isSafeInteger(Number(s)) ? Number(s) : s);
+
+function FieldInput({ field, required, value, onChange, choices, disabled }: {
+  field: FormField; required: boolean; value: unknown; onChange: (v: unknown) => void;
+  choices: { value: string; label: string }[]; disabled?: boolean;
+}) {
+  const id = useId();
+  const label = <span className="field__label">{field.label}{required && <span aria-hidden="true"> *</span>}</span>;
+  const str = typeof value === 'string' || typeof value === 'number' ? String(value) : '';
+  const common = { id, className: 'input', disabled, required, 'aria-required': required };
+  if (field.type === 'CHECKBOX') {
+    return (
+      <label className="field" htmlFor={id}>
+        <input id={id} type="checkbox" disabled={disabled} checked={value === true} onChange={(e) => onChange(e.target.checked)} /> {field.label}{required && ' *'}
+      </label>
+    );
+  }
+  if (field.type === 'DATE_RANGE' || field.type === 'TIME_RANGE') {
+    const r = rangeOf(value);
+    const type = field.type === 'DATE_RANGE' ? 'date' : 'time';
+    return (
+      <fieldset className="field">
+        <legend className="field__label">{field.label}{required && ' *'}</legend>
+        <input className="input" type={type} aria-label={`${field.label} 시작`} disabled={disabled} value={r.from} onChange={(e) => onChange({ ...r, from: e.target.value })} />
+        {' ~ '}
+        <input className="input" type={type} aria-label={`${field.label} 끝`} disabled={disabled} value={r.to} onChange={(e) => onChange({ ...r, to: e.target.value })} />
+      </fieldset>
+    );
+  }
+  let control;
+  switch (field.type) {
+    case 'TEXTAREA':
+      control = <textarea {...common} rows={3} maxLength={field.maxLength ?? 2000} value={str} onChange={(e) => onChange(e.target.value)} />;
+      break;
+    case 'NUMBER':
+    case 'MONEY':
+      // 금액·숫자는 정수만 보낸다(서버도 정수만 받는다, 부동소수점 금액 금지).
+      control = <input {...common} type="number" step={1} min={field.min ?? (field.type === 'MONEY' ? 0 : undefined)} max={field.max ?? undefined}
+        value={str} onChange={(e) => onChange(intOrEmpty(e.target.value))} />;
+      break;
+    case 'DATE':
+      control = <input {...common} type="date" value={str} onChange={(e) => onChange(e.target.value)} />;
+      break;
+    case 'SELECT':
+      control = (
+        <select {...common} value={str} onChange={(e) => onChange(e.target.value)}>
+          <option value="">선택해 주세요</option>
+          {choices.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      );
+      break;
+    case 'EMPLOYEE':
+      control = <input {...common} type="number" step={1} placeholder="사원 ID" value={str} onChange={(e) => onChange(intOrEmpty(e.target.value))} />;
+      break;
+    default:
+      control = <input {...common} type="text" maxLength={field.maxLength ?? 200} value={str} onChange={(e) => onChange(e.target.value)} />;
+  }
+  return <label className="field" htmlFor={id}>{label}{control}</label>;
+}
+
+/** 값 하나를 읽기 좋게. 선택값은 고정 선택지 이름으로 바꾼다(공통코드는 코드 그대로). */
+export function formatFormValue(field: FormField, v: unknown): string {
+  if (v === undefined || v === null) return '';
+  if (field.type === 'CHECKBOX') return v === true ? '예' : '아니요';
+  if (field.type === 'MONEY' && typeof v === 'number') return won(v);
+  if (field.type === 'SELECT') return field.options?.find((o) => o.value === v)?.label ?? String(v);
+  if (typeof v === 'object') { const r = rangeOf(v); return `${r.from} ~ ${r.to}`; }
+  return String(v);
+}
+
+/** 제출된 신청서 보기(결재함·내 신청서). 칸은 신청서가 가리키는 버전의 것이다. */
+export function FormValuesView({ fields, values }: { fields: FormField[]; values: Record<string, unknown> }) {
+  const shown = fields.filter((f) => values[f.key] !== undefined);
+  if (!shown.length) return <p className="muted">입력한 값이 없어요</p>;
+  return (
+    <dl>
+      {shown.map((f) => (
+        <div key={f.key} style={{ display: 'contents' }}>
+          <dt>{f.label}</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{formatFormValue(f, values[f.key])}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

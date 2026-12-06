@@ -7,6 +7,7 @@
  *   한도를 넘으면 승인 자체가 되돌려지고 오류 메시지가 온다. 화면은 한도를 계산하지 않는다.
  */
 import { call } from './http';
+import type { FormRequestDetail } from './forms';
 
 export type WorkKind = 'OVERTIME' | 'HOLIDAY';
 export type RequestStatus = 'IN_PROGRESS' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
@@ -92,7 +93,8 @@ export interface LogView {
 
 export interface DocDetail {
   summary: DocSummary;
-  requestDetail: OvertimeRequestView | null;
+  /** 신청 유형별 상세. 연장근로(OVERTIME)는 OvertimeRequestView, 사용자 신청서(CUSTOM:*)는 FormRequestDetail(#218). */
+  requestDetail: OvertimeRequestView | FormRequestDetail | null;
   steps: StepView[];
   history: LogView[];
   canAct: boolean;

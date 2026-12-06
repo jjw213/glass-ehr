@@ -5,7 +5,15 @@ import {
   ACTION_LABEL, approvalApi, BOX_LABEL, hm, shortDateTime, STATUS_LABEL, STATUS_TONE, STEP_LABEL, WORK_KIND_LABEL,
   type ApprovalApi, type Box, type DocDetail, type DocSummary,
 } from '../api/overtime';
+import type { FormRequestDetail } from '../api/forms';
+import type { OvertimeRequestView } from '../api/overtime';
+import { FormValuesView } from '../components/FormFields';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
+
+/** 사용자 신청서(CUSTOM:양식 키)는 제출 당시 버전의 칸과 값으로 그린다(#218). */
+const isFormDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: FormRequestDetail } =>
+  doc.summary.requestType.startsWith('CUSTOM:') && !!doc.requestDetail && 'fields' in doc.requestDetail;
+const isOvertimeDetail = (d: OvertimeRequestView | FormRequestDetail): d is OvertimeRequestView => 'workKind' in d;
 
 /**
  * 결재함 (#30 공통 결재 모듈, 모든 사원). 결재할 문서·처리한 문서·내가 올린 문서를 보고 승인·반려·회수한다.
@@ -109,7 +117,13 @@ function DocModal({ api, approvalId, onClose, onChanged }: { api: ApprovalApi; a
         <div className="approval-doc">
           <p className="muted">{doc.summary.requestTypeLabel} · {doc.summary.requester.name} · 상신 {shortDateTime(doc.summary.submittedAt)}{' '}
             <Badge tone={STATUS_TONE[doc.summary.status]}>{STATUS_LABEL[doc.summary.status]}</Badge></p>
-          {doc.requestDetail && (
+          {isFormDetail(doc) && (
+            <section aria-label="신청 내용">
+              <h4>신청 내용 <span className="muted">({doc.requestDetail.formName} {doc.requestDetail.versionNo}번째 버전)</span></h4>
+              <FormValuesView fields={doc.requestDetail.fields} values={doc.requestDetail.values} />
+            </section>
+          )}
+          {doc.requestDetail && isOvertimeDetail(doc.requestDetail) && (
             <section aria-label="신청 내용">
               <h4>신청 내용</h4>
               <dl>
