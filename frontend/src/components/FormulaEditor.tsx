@@ -59,6 +59,7 @@ export function FormulaEditor({ api, value, onChange, unit = 'WON', extraVariabl
   const [runError, setRunError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const pendingCaret = useRef<number | null>(null);
+  const runSequence = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -69,6 +70,8 @@ export function FormulaEditor({ api, value, onChange, unit = 'WON', extraVariabl
 
   // 즉시 검증: 마지막 입력 뒤 debounceMs 지나면 한 번. 늦게 온 이전 응답은 버린다.
   useEffect(() => {
+    runSequence.current += 1;
+    setRunning(false);
     setResult(null);
     setRunError(null);
     if (!value.trim()) { setCheck({ state: 'idle' }); return; }
@@ -129,6 +132,7 @@ export function FormulaEditor({ api, value, onChange, unit = 'WON', extraVariabl
   const used = check.state === 'ok' ? check.variables : [];
   const missing = used.filter((v) => !NUMBER.test((sample[v.name] ?? '').trim()));
   const run = async () => {
+    const sequence = ++runSequence.current;
     setRunning(true);
     setRunError(null);
     setResult(null);
@@ -136,11 +140,11 @@ export function FormulaEditor({ api, value, onChange, unit = 'WON', extraVariabl
       const s: Record<string, string> = {};
       for (const v of used) s[v.name] = sample[v.name].trim();
       const r = await api.test({ formula: value, unit, sample: s });
-      setResult(r.result);
+      if (sequence === runSequence.current) setResult(r.result);
     } catch (e) {
-      setRunError(errText(e, '미리 계산하지 못했어요'));
+      if (sequence === runSequence.current) setRunError(errText(e, '미리 계산하지 못했어요'));
     } finally {
-      setRunning(false);
+      if (sequence === runSequence.current) setRunning(false);
     }
   };
 
@@ -187,7 +191,13 @@ export function FormulaEditor({ api, value, onChange, unit = 'WON', extraVariabl
               <label key={v.name} className="field">
                 <span className="field__label"><code>{v.name}</code>{v.unitLabel && ` (${v.unitLabel})`}</span>
                 <input className="input" inputMode="decimal" value={raw} aria-label={v.name}
-                  onChange={(e) => setSample((p) => ({ ...p, [v.name]: e.target.value }))} />
+                  onChange={(e) => {
+                    runSequence.current += 1;
+                    setRunning(false);
+                    setResult(null);
+                    setRunError(null);
+                    setSample((p) => ({ ...p, [v.name]: e.target.value }));
+                  }} />
                 {bad && <span className="formula-editor__error">숫자로 적어 주세요</span>}
               </label>
             );

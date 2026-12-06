@@ -134,4 +134,26 @@ describe('FormulaEditor (#215)', () => {
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('0으로 나누었습니다');
     expect(api.test).toHaveBeenLastCalledWith(expect.objectContaining({ unit: 'DAY' }));
   });
+
+  it('미리 계산 중 식이 바뀌면 이전 식의 응답을 표시하지 않는다', async () => {
+    let finishRun!: (result: Awaited<ReturnType<FormulaApi['test']>>) => void;
+    const api = fakeApi(async (req) => {
+      if (!req.sample) return okTest(req);
+      return new Promise((resolve) => { finishRun = resolve; });
+    });
+    await act(async () => root.render(<Harness api={api} initial="WORKED_MIN" />));
+    await flush();
+    await act(async () => typeInto(host.querySelector<HTMLInputElement>('input[aria-label="WORKED_MIN"]')!, '90'));
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === '미리 계산')!.click(); });
+
+    await act(async () => typeInto(area(), 'WORK_DAYS'));
+    await act(async () => finishRun({
+      variables: [WORKED],
+      result: { value: '15000', variables: { WORKED_MIN: '90' }, steps: [] },
+    }));
+    await flush();
+
+    expect(host.querySelector('.formula-editor__result')).toBeNull();
+    expect(host.textContent).not.toContain('15,000원');
+  });
 });
