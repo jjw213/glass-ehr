@@ -79,6 +79,16 @@ class FormSchemaTest {
     }
 
     @Test
+    void 빈_선택지의_공통코드_값을_조건에_사용할_수_있다() {
+        Field relation = new Field("relation", "관계", FieldType.SELECT, true, null, null, null, List.of(), "REL",
+                null, null);
+        Field detail = new Field("detail", "상세", FieldType.TEXT, false, null, null, null, null, null,
+                List.of(new Condition("relation", Op.IN, List.of("PARENT"))), null);
+
+        FormSchema.validateDefinition(List.of(relation, detail), "REL"::equals);
+    }
+
+    @Test
     void 선택_칸은_고정_선택지와_코드_그룹_중_하나만() {
         Field both = new Field("k", "가", FieldType.SELECT, false, null, null, null,
                 List.of(new Option("A", "에이")), "REL", null, null);

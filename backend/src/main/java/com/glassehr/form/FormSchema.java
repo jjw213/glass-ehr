@@ -233,7 +233,7 @@ public final class FormSchema {
                     }
                 }
             } else if (ref.type() == FieldType.SELECT) {
-                if (ref.options() != null) {
+                if (ref.options() != null && !ref.options().isEmpty()) {
                     Set<String> allowed = new HashSet<>();
                     ref.options().forEach(o -> allowed.add(o.value()));
                     for (String v : c.values()) {
