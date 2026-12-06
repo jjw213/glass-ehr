@@ -208,7 +208,7 @@ export function TargetRuleEditor({
     let alive = true;
     orgApi.tree(date).then((t) => { if (alive) setDepts(flattenDepts(t.roots)); }, () => { if (alive) setDepts([]); });
     orgApi.employees().then(
-      (l) => { if (alive) setEmployees(l.filter((e) => e.hireDate <= date && (e.retireDate === null || e.retireDate >= date))); },
+      (l) => { if (alive) setEmployees(l.filter((e) => e.hireDate <= date)); },
       () => { if (alive) setEmployees([]); },
     );
     return () => { alive = false; };

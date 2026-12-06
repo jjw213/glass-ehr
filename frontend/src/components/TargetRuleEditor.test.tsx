@@ -2,7 +2,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockCodeApi } from '../api/codes';
-import { createMockOrgApi } from '../api/org';
+import { createMockOrgApi, type OrgApi } from '../api/org';
 import { EMPTY_TARGET_RULE, type TargetPreview, type TargetRule, type TargetRuleApi } from '../api/targetRules';
 import { TargetRuleEditor } from './TargetRuleEditor';
 
@@ -28,14 +28,13 @@ describe('TargetRuleEditor', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-  async function mount(initial: TargetRule = EMPTY_TARGET_RULE, preview?: TargetRuleApi['preview']) {
+  async function mount(initial: TargetRule = EMPTY_TARGET_RULE, preview?: TargetRuleApi['preview'], orgApi: OrgApi = createMockOrgApi()) {
     const api: TargetRuleApi = {
       preview: vi.fn(preview ?? (async (_rule, date): Promise<TargetPreview> => ({
         date, count: 2, page: 0, size: 50,
         items: [{ empId: 1, empNo: 'E001', name: '예시사원01', deptId: 1, deptName: '대표이사실(예시)' }, { empId: 2, empNo: 'E002', name: '예시사원02', deptId: null, deptName: null }],
       }))),
     };
-    const orgApi = createMockOrgApi();
     const codeApi = createMockCodeApi();
     latest = initial;
     function Host() {
@@ -117,6 +116,20 @@ describe('TargetRuleEditor', () => {
     expect(latest).toMatchObject({ include: [], exclude: [1] });
     await click(host.querySelector<HTMLButtonElement>('button[aria-label^="항상 제외에서 예시사원01("]')!);
     expect(latest.exclude).toEqual([]);
+  });
+
+  it('개별 포함·제외 사원 목록에는 기준일 전에 퇴직한 사원도 보인다', async () => {
+    const orgApi = createMockOrgApi();
+    orgApi.employees = vi.fn(async () => [{
+      empId: 99, empNo: 'E099', name: '예시퇴직자', currentDeptId: null, jobGradeCode: null,
+      jobTitleCode: null, employmentTypeCode: 'REGULAR', hireDate: '2020-01-01', retireDate: '2025-12-31',
+    }]);
+    await mount(EMPTY_TARGET_RULE, undefined, orgApi);
+
+    const include = labelled<HTMLSelectElement>('항상 포함에 넣을 사원');
+    const exclude = labelled<HTMLSelectElement>('항상 제외에 넣을 사원');
+    expect([...include.options].some((o) => o.value === '99' && o.textContent === '예시퇴직자(E099)')).toBe(true);
+    expect([...exclude.options].some((o) => o.value === '99' && o.textContent === '예시퇴직자(E099)')).toBe(true);
   });
 
   it('미리보기는 기준일로 인원 수와 명단을 보이고, 형식 오류면 서버를 부르지 않는다', async () => {
