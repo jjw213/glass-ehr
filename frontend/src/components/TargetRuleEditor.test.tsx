@@ -98,6 +98,15 @@ describe('TargetRuleEditor', () => {
     expect(document.activeElement).toBe(button('조건 묶음 추가'));
   });
 
+  it('사업장 코드를 입력하는 동안 마지막 쉼표를 유지한다', async () => {
+    await mount({ version: 1, groups: [{ rules: [{ field: 'SITE', op: 'IN', values: [] }] }], include: [], exclude: [] });
+    const input = labelled<HTMLInputElement>('사업장 코드(쉼표로 구분)');
+    await act(async () => { type(input, 'S01,'); });
+    expect(input.value).toBe('S01,');
+    await act(async () => { type(input, 'S01,S02'); });
+    expect(latest.groups[0].rules[0].values).toEqual(['S01', 'S02']);
+  });
+
   it('개별 포함·제외는 한쪽에만 들어간다', async () => {
     await mount();
     await act(async () => { select(labelled<HTMLSelectElement>('항상 포함에 넣을 사원'), '1'); });
@@ -135,6 +144,18 @@ describe('TargetRuleEditor', () => {
     fail = true;
     await click(button('기준 대상자 미리보기'));
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('없는 사원이에요');
+  });
+
+  it('조건 변경 전에 시작한 미리보기 응답은 표시하지 않는다', async () => {
+    let resolvePreview!: (preview: TargetPreview) => void;
+    await mount(EMPTY_TARGET_RULE, () => new Promise((resolve) => { resolvePreview = resolve; }));
+    await click(button('기준 대상자 미리보기'));
+    await click(button('조건 묶음 추가'));
+    await act(async () => {
+      resolvePreview({ date: DATE, count: 9, page: 0, size: 50, items: null });
+    });
+    await flush();
+    expect(host.textContent).not.toContain('9명이 대상이에요');
   });
 
   it('키보드 접근성: 모든 조작은 기본 컨트롤이고 이름이 있다', async () => {

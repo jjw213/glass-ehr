@@ -62,6 +62,29 @@ function CodeChecklist({ group, codes, ...rest }: ChecklistProps & { group: stri
   return <Checklist {...rest} options={list.map((c) => ({ value: c.code, label: c.name }))} />;
 }
 
+function SiteCodeInput({ id, values, disabled, onChange }: {
+  id: string; values: string[]; disabled?: boolean; onChange: (values: string[]) => void;
+}) {
+  const [text, setText] = useState(values.join(','));
+
+  useEffect(() => {
+    const parsedText = text.split(',').map((x) => x.trim()).filter(Boolean).join(',');
+    if (parsedText !== values.join(',')) setText(values.join(','));
+  }, [values, text]);
+
+  return (
+    <div className="field">
+      <label className="field__label" htmlFor={id}>사업장 코드(쉼표로 구분)</label>
+      <input id={id} className="input" disabled={disabled} value={text} placeholder="S01,S02"
+        onChange={(e) => {
+          const next = e.target.value;
+          setText(next);
+          onChange(next.split(',').map((x) => x.trim()).filter(Boolean));
+        }} />
+    </div>
+  );
+}
+
 function RuleRow({ rule, index, groupIndex, depts, codes, disabled, onChange, onRemove, fieldRef }: {
   rule: TargetRuleItem; index: number; groupIndex: number; depts: FlatDept[]; codes: CodeApi; disabled?: boolean;
   onChange: (r: TargetRuleItem) => void; onRemove: () => void; fieldRef: (el: HTMLSelectElement | null) => void;
@@ -112,11 +135,8 @@ function RuleRow({ rule, index, groupIndex, depts, codes, disabled, onChange, on
         <button type="button" className="btn btn--ghost" aria-label={`${name} 지우기`} disabled={disabled} onClick={onRemove}>✕</button>
       </div>
       {rule.field === 'SITE' && (
-        <div className="field">
-          <label className="field__label" htmlFor={`${id}-text`}>사업장 코드(쉼표로 구분)</label>
-          <input id={`${id}-text`} className="input" disabled={disabled} value={values.join(',')} placeholder="S01,S02"
-            onChange={(e) => onChange({ ...rule, values: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} />
-        </div>
+        <SiteCodeInput id={`${id}-text`} values={values} disabled={disabled}
+          onChange={(next) => onChange({ ...rule, values: next })} />
       )}
       {codeGroup && <CodeChecklist group={codeGroup} codes={codes} {...list} />}
       {rule.field === 'EMP_STATUS' && (
@@ -182,6 +202,7 @@ export function TargetRuleEditor({
   const fieldRefs = useRef(new Map<string, HTMLSelectElement>());
   const addGroupRef = useRef<HTMLButtonElement>(null);
   const pendingFocus = useRef<string | null>(null);
+  const previewRequest = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -194,7 +215,12 @@ export function TargetRuleEditor({
   }, [orgApi, date]);
 
   // 조건·기준일이 바뀌면 이전 미리보기는 맞지 않으므로 지운다.
-  useEffect(() => { setPreview(null); }, [value, date]);
+  useEffect(() => {
+    previewRequest.current += 1;
+    setPreview(null);
+    setError(null);
+    setBusy(false);
+  }, [value, date]);
 
   useEffect(() => {
     const key = pendingFocus.current;
@@ -226,14 +252,16 @@ export function TargetRuleEditor({
   const runPreview = async () => {
     const msg = validateTargetRule(value);
     if (msg) { setError(msg); setPreview(null); return; }
+    const request = ++previewRequest.current;
     setBusy(true);
     setError(null);
     try {
-      setPreview(await api.preview(value, date));
+      const result = await api.preview(value, date);
+      if (request === previewRequest.current) setPreview(result);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '미리보기를 불러오지 못했어요');
+      if (request === previewRequest.current) setError(e instanceof Error ? e.message : '미리보기를 불러오지 못했어요');
     } finally {
-      setBusy(false);
+      if (request === previewRequest.current) setBusy(false);
     }
   };
 
