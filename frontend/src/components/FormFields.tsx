@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { codeApi as defaultCodeApi, type Code, type CodeApi } from '../api/codes';
-import { visibleFields, type FormField } from '../api/forms';
+import { normalizeFormValues, visibleFields, type FormField } from '../api/forms';
 import { won } from './ui';
 
 /**
@@ -20,11 +20,12 @@ export function FormFieldsInput({ fields, values, onChange, codeApi = defaultCod
     return () => { alive = false; };
   }, [codeApi, groups]);
 
-  const set = (key: string, v: unknown) => onChange({ ...values, [key]: v });
+  const normalized = normalizeFormValues(fields, values);
+  const set = (key: string, v: unknown) => onChange({ ...normalized, [key]: v });
   return (
     <div className="form-fields">
-      {visibleFields(fields, values).map(({ field, required }) => (
-        <FieldInput key={field.key} field={field} required={required} value={values[field.key]} disabled={disabled}
+      {visibleFields(fields, normalized).map(({ field, required }) => (
+        <FieldInput key={field.key} field={field} required={required} value={normalized[field.key]} disabled={disabled}
           choices={field.options?.length ? field.options : (codes[field.codeGroup ?? ''] ?? []).map((c) => ({ value: c.code, label: c.name }))}
           onChange={(v) => set(field.key, v)} />
       ))}

@@ -61,6 +61,22 @@ describe('칸 조건·검증(서버 FormSchema 와 같은 규칙)', () => {
     });
   });
 
+  it('체크하지 않은 체크박스도 false 조건을 평가하고 제출한다', () => {
+    const checkbox: FormField = { ...CONDOLENCE_FIELDS[1], key: 'agreed', label: '동의', type: 'CHECKBOX', required: false };
+    const reason: FormField = {
+      ...CONDOLENCE_FIELDS[2], key: 'reason', label: '미동의 사유', required: true,
+      showIf: [{ field: 'agreed', op: 'IN', values: ['false'] }], requiredIf: null,
+    };
+
+    expect(visibleFields([checkbox, reason], {}).map(({ field }) => field.key)).toEqual(['agreed', 'reason']);
+    expect(collectValues([checkbox, reason], {})).toEqual({
+      values: { agreed: false }, error: "'미동의 사유' 칸을 입력해 주세요",
+    });
+    expect(collectValues([checkbox, reason], { reason: '동의하지 않음' })).toEqual({
+      values: { agreed: false, reason: '동의하지 않음' }, error: null,
+    });
+  });
+
   it('게시 전 화면 검사: 빈 양식·키 형식·겹침·선택지 없음·뒤쪽 칸 조건', () => {
     const f = (p: Partial<FormField>): FormField => ({ ...CONDOLENCE_FIELDS[1], ...p });
     expect(checkFields([])).toBe('칸을 하나 이상 넣어 주세요');

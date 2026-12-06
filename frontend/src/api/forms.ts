@@ -98,13 +98,23 @@ export function matchesAll(conds: FormCondition[] | null, values: Record<string,
   });
 }
 
+/** 화면에서 체크 해제로 보이는 미입력 체크박스도 조건식과 제출에서는 false 로 취급한다. */
+export function normalizeFormValues(fields: FormField[], values: Record<string, unknown>): Record<string, unknown> {
+  const normalized = { ...values };
+  for (const field of fields) {
+    if (field.type === 'CHECKBOX' && normalized[field.key] === undefined) normalized[field.key] = false;
+  }
+  return normalized;
+}
+
 /** 지금 값으로 보이는 칸과 필수 여부. 숨은 칸은 서버가 값을 버리므로 화면도 보내지 않는다. */
 export function visibleFields(fields: FormField[], values: Record<string, unknown>): { field: FormField; required: boolean }[] {
+  const normalized = normalizeFormValues(fields, values);
   const shown: Record<string, unknown> = {};
   const out: { field: FormField; required: boolean }[] = [];
   for (const f of fields) {
     if (!matchesAll(f.showIf, shown)) continue;
-    if (values[f.key] !== undefined) shown[f.key] = values[f.key];
+    if (normalized[f.key] !== undefined) shown[f.key] = normalized[f.key];
     out.push({ field: f, required: f.required || (!!f.requiredIf?.length && matchesAll(f.requiredIf, shown)) });
   }
   return out;
@@ -123,9 +133,10 @@ const isPartialRange = (v: unknown) => {
 
 /** 제출 값(보이는 칸만, 빈 값은 뺀다)과 화면 검증 오류(첫 오류 하나). */
 export function collectValues(fields: FormField[], values: Record<string, unknown>): { values: Record<string, unknown>; error: string | null } {
+  const normalized = normalizeFormValues(fields, values);
   const out: Record<string, unknown> = {};
-  for (const { field, required } of visibleFields(fields, values)) {
-    const v = values[field.key];
+  for (const { field, required } of visibleFields(fields, normalized)) {
+    const v = normalized[field.key];
     if ((field.type === 'DATE_RANGE' || field.type === 'TIME_RANGE') && isPartialRange(v)) {
       return { values: out, error: `'${field.label}' 칸의 시작과 끝을 모두 입력해 주세요` };
     }
