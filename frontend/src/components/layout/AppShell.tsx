@@ -28,6 +28,7 @@ import { EnterCompaniesPage } from '../../pages/EnterCompaniesPage';
 import { TenantRolesPage } from '../../pages/TenantRolesPage';
 import { ApiKeysPage } from '../../pages/ApiKeysPage';
 import { SsoSettingsPage } from '../../pages/SsoSettingsPage';
+import { TargetRulePreviewPage } from '../../pages/TargetRulePreviewPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { moduleEnabled, moduleOf } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
@@ -62,6 +63,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   tenantRoles: TenantRolesPage,
   apiKeys: ApiKeysPage,
   sso: SsoSettingsPage,
+  targetRules: TargetRulePreviewPage,
 };
 
 /**
