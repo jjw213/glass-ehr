@@ -181,4 +181,15 @@ class FormServiceTest {
                 .isInstanceOf(ApprovalException.class)
                 .satisfies(e -> assertThat(((ApprovalException) e).status()).isEqualTo(HttpStatus.NOT_FOUND));
     }
+
+    @Test
+    void 사원과_연결되지_않은_계정도_다른_법인_양식은_404다() throws Exception {
+        AuthUser unlinked = new AuthUser("T001", "C001", "C001", "admin", null, Set.of("ADMIN"), Set.of(),
+                Set.of(), "ip");
+        when(store.form("C001", 2L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.submit(unlinked, new SubmitRequest(2L, values("{}"))))
+                .isInstanceOf(ApprovalException.class)
+                .satisfies(e -> assertThat(((ApprovalException) e).status()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
 }

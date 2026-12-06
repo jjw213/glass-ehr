@@ -176,12 +176,12 @@ public class FormService {
      */
     @Transactional
     public RequestDetail submit(AuthUser user, SubmitRequest req) {
-        long empId = requireEmp(user);
         String enterCd = user.enterCd();
         if (req.formId() == null) {
             throw bad("양식을 골라 주세요");
         }
         FormStore.FormDef f = requireForm(enterCd, req.formId());
+        long empId = requireEmp(user);
         if (!f.use()) {
             throw bad("사용하지 않는 양식이에요");
         }
