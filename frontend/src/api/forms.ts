@@ -113,11 +113,22 @@ export function visibleFields(fields: FormField[], values: Record<string, unknow
 const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || v === false
   || (typeof v === 'object' && v !== null && Object.values(v).some((x) => x === '' || x === undefined));
 
+const isPartialRange = (v: unknown) => {
+  if (typeof v !== 'object' || v === null) return false;
+  const range = v as { from?: unknown; to?: unknown };
+  const hasFrom = range.from !== undefined && range.from !== '';
+  const hasTo = range.to !== undefined && range.to !== '';
+  return hasFrom !== hasTo;
+};
+
 /** 제출 값(보이는 칸만, 빈 값은 뺀다)과 화면 검증 오류(첫 오류 하나). */
 export function collectValues(fields: FormField[], values: Record<string, unknown>): { values: Record<string, unknown>; error: string | null } {
   const out: Record<string, unknown> = {};
   for (const { field, required } of visibleFields(fields, values)) {
     const v = values[field.key];
+    if ((field.type === 'DATE_RANGE' || field.type === 'TIME_RANGE') && isPartialRange(v)) {
+      return { values: out, error: `'${field.label}' 칸의 시작과 끝을 모두 입력해 주세요` };
+    }
     if (isEmpty(v)) {
       if (required) return { values: out, error: `'${field.label}' 칸을 입력해 주세요` };
       if (field.type === 'CHECKBOX' && v === false) out[field.key] = false;

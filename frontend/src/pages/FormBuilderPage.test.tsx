@@ -45,6 +45,22 @@ describe('칸 조건·검증(서버 FormSchema 와 같은 규칙)', () => {
     expect(ok).toEqual({ values: { kind: 'MARRIAGE_SELF', eventDate: TODAY }, error: null });
   });
 
+  it('선택 기간은 양쪽이 모두 비었을 때만 빼고 한쪽만 입력하면 오류를 낸다', () => {
+    const dateRange = { ...CONDOLENCE_FIELDS[3], required: false };
+    const timeRange: FormField = { ...dateRange, key: 'time', label: '방문 시간', type: 'TIME_RANGE' };
+
+    expect(collectValues([dateRange], { leavePeriod: { from: '', to: '' } })).toEqual({ values: {}, error: null });
+    expect(collectValues([dateRange], { leavePeriod: { from: TODAY, to: '' } }).error)
+      .toBe("'휴가 희망 기간' 칸의 시작과 끝을 모두 입력해 주세요");
+    expect(collectValues([dateRange], { leavePeriod: { from: '', to: TODAY } }).error)
+      .toBe("'휴가 희망 기간' 칸의 시작과 끝을 모두 입력해 주세요");
+    expect(collectValues([timeRange], { time: { from: '09:00', to: '' } }).error)
+      .toBe("'방문 시간' 칸의 시작과 끝을 모두 입력해 주세요");
+    expect(collectValues([dateRange], { leavePeriod: { from: TODAY, to: TODAY } })).toEqual({
+      values: { leavePeriod: { from: TODAY, to: TODAY } }, error: null,
+    });
+  });
+
   it('게시 전 화면 검사: 빈 양식·키 형식·겹침·선택지 없음·뒤쪽 칸 조건', () => {
     const f = (p: Partial<FormField>): FormField => ({ ...CONDOLENCE_FIELDS[1], ...p });
     expect(checkFields([])).toBe('칸을 하나 이상 넣어 주세요');
