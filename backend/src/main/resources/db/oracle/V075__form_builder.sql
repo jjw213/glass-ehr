@@ -49,6 +49,7 @@ CREATE TABLE form_def_version (
     CONSTRAINT uq_form_ver_id UNIQUE (version_id),
     CONSTRAINT uq_form_ver_no UNIQUE (enter_cd, form_id, version_no),
     CONSTRAINT uq_form_ver_from UNIQUE (enter_cd, form_id, effective_from),
+    CONSTRAINT fk_form_ver_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_form_ver_form FOREIGN KEY (enter_cd, form_id) REFERENCES form_def (enter_cd, form_id),
     CONSTRAINT ck_form_ver_no CHECK (version_no >= 1),
     CONSTRAINT ck_form_ver_from CHECK (effective_from = TRUNC(effective_from)),
@@ -70,6 +71,7 @@ CREATE TABLE form_request (
 
     CONSTRAINT pk_form_request PRIMARY KEY (enter_cd, request_id),
     CONSTRAINT uq_form_req_id UNIQUE (request_id),
+    CONSTRAINT fk_form_req_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_form_req_form FOREIGN KEY (enter_cd, form_id) REFERENCES form_def (enter_cd, form_id),
     CONSTRAINT fk_form_req_version FOREIGN KEY (enter_cd, version_id) REFERENCES form_def_version (enter_cd, version_id),
     CONSTRAINT fk_form_req_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),
