@@ -123,3 +123,23 @@ INSERT INTO emp_no_seq (enter_cd, site_code, hire_year, last_seq) VALUES ('C001'
 INSERT INTO emp_no_seq (enter_cd, site_code, hire_year, last_seq) VALUES ('C001', 'S01', 2024, 4);
 INSERT INTO emp_no_seq (enter_cd, site_code, hire_year, last_seq) VALUES ('C001', 'S01', 2025, 3);
 INSERT INTO emp_no_seq (enter_cd, site_code, hire_year, last_seq) VALUES ('C001', 'S01', 2026, 3);
+
+-- 첫 신청서 양식 "경조사 신청"(#218, 설계 docs/common-parts-design.md 4장). V075 적용 후.
+-- 1차 연계는 '없음'(NONE): 경조휴가는 근태 코드 연계, 경조금은 복리후생 연계로 나중에 붙인다. 일수·금액 기준값은 넣지 않는다.
+-- 칸 JSON 은 frontend/src/api/forms.ts 의 CONDOLENCE_FIELDS 와 같다(FormSeedScriptTest 가 서버 검증 통과를 검사).
+INSERT INTO form_def (enter_cd, form_key, form_name, target_rule, use_yn, created_by, updated_by)
+    VALUES ('C001', 'CONDOLENCE', '경조사 신청', NULL, 'Y', 'seed', 'seed');
+INSERT INTO form_def_version (enter_cd, form_id, version_no, fields_json, link_type, effective_from, created_by)
+    SELECT 'C001', form_id, 1, TO_CLOB('[{"key":"kind","label":"경조 구분","type":"SELECT","required":true,"min":null,"max":null,"maxLength":null,"options":[{"value":"MARRIAGE_SELF","label":"본인 결혼"},{"value":"MARRIAGE_CHILD","label":"자녀 결혼"},{"value":"DEATH_SPOUSE","label":"배우자 사망"},{"value":"DEATH_PARENT","label":"부모·배우자 부모 사망"},{"value":"DEATH_CHILD","label":"자녀 사망"},{"value":"DEATH_SIBLING","label":"형제자매 사망"}],"codeGroup":null,"showIf":null,"requiredIf":null},')
+        || '{"key":"eventDate","label":"경조일","type":"DATE","required":true,"min":null,"max":null,"maxLength":null,"options":null,"codeGroup":null,"showIf":null,"requiredIf":null},'
+        || '{"key":"deceasedName","label":"고인 성명","type":"TEXT","required":false,"min":null,"max":null,"maxLength":50,"options":null,"codeGroup":null,"showIf":[{"field":"kind","op":"IN","values":["DEATH_SPOUSE","DEATH_PARENT","DEATH_CHILD","DEATH_SIBLING"]}],"requiredIf":[{"field":"kind","op":"IN","values":["DEATH_SPOUSE","DEATH_PARENT","DEATH_CHILD","DEATH_SIBLING"]}]},'
+        || '{"key":"leavePeriod","label":"휴가 희망 기간","type":"DATE_RANGE","required":false,"min":null,"max":null,"maxLength":null,"options":null,"codeGroup":null,"showIf":null,"requiredIf":null},'
+        || '{"key":"memo","label":"비고","type":"TEXTAREA","required":false,"min":null,"max":null,"maxLength":500,"options":null,"codeGroup":null,"showIf":null,"requiredIf":null}]',
+        'NONE', DATE '2026-01-01', 'seed'
+    FROM form_def WHERE enter_cd = 'C001' AND form_key = 'CONDOLENCE';
+-- 결재선: 소속 부서장 1단계(본인이 부서장이면 건너뜀)
+INSERT INTO approval_template (enter_cd, request_type, valid_from, valid_to, created_by)
+    VALUES ('C001', 'CUSTOM:CONDOLENCE', DATE '2026-01-01', NULL, 'seed');
+INSERT INTO approval_template_step (enter_cd, template_id, step_no, approver_kind, approver_ref, skip_if_self)
+    SELECT 'C001', template_id, 1, 'DEPT_HEAD', NULL, 'Y' FROM approval_template
+    WHERE enter_cd = 'C001' AND request_type = 'CUSTOM:CONDOLENCE';
