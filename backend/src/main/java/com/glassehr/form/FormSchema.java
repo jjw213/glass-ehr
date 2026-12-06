@@ -272,7 +272,7 @@ public final class FormSchema {
             Object v = parse(f, in.get(f.key()), lookup);
             boolean required = f.required() || (f.requiredIf() != null && !f.requiredIf().isEmpty()
                     && matchesAll(f.requiredIf(), out));
-            if (v == null) {
+            if (v == null || (required && f.type() == FieldType.CHECKBOX && Boolean.FALSE.equals(v))) {
                 if (required) {
                     throw new InvalidException("'" + f.label() + "' 칸을 입력해 주세요");
                 }
@@ -297,7 +297,7 @@ public final class FormSchema {
         return true;
     }
 
-    /** 값 하나를 읽는다. 비었으면 null(체크 칸은 체크 안 함 = 비었음). */
+    /** 값 하나를 읽는다. 비었으면 null(체크 칸의 false 는 조건 평가를 위해 보존). */
     private static Object parse(Field f, JsonNode n, Lookup lookup) {
         if (n == null || n.isNull() || (n.isTextual() && n.asText().isBlank())) {
             return null;
@@ -358,7 +358,7 @@ public final class FormSchema {
                     throw new InvalidException(label + "칸의 선택값이 올바르지 않아요");
                 }
                 String s = n.asText();
-                boolean ok = f.options() != null
+                boolean ok = f.options() != null && !f.options().isEmpty()
                         ? f.options().stream().anyMatch(o -> o.value().equals(s))
                         : lookup.codeExists(f.codeGroup(), s);
                 if (!ok) {
@@ -370,7 +370,7 @@ public final class FormSchema {
                 if (!n.isBoolean()) {
                     throw new InvalidException(label + "칸은 true·false 로 보내 주세요");
                 }
-                return n.asBoolean() ? Boolean.TRUE : null;
+                return n.asBoolean();
             }
             case EMPLOYEE -> {
                 if (!n.isIntegralNumber() || !n.canConvertToLong() || !lookup.employeeExists(n.asLong())) {

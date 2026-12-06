@@ -142,7 +142,7 @@ class FormSchemaTest {
 
     @Test
     void 공통코드_사원_체크_칸() throws Exception {
-        Field rel = new Field("rel", "관계", FieldType.SELECT, true, null, null, null, null, "REL", null, null);
+        Field rel = new Field("rel", "관계", FieldType.SELECT, true, null, null, null, List.of(), "REL", null, null);
         Field who = field("who", "대상자", FieldType.EMPLOYEE, false);
         Field agree = field("agree", "동의", FieldType.CHECKBOX, true);
         List<Field> f = List.of(rel, who, agree);
@@ -155,5 +155,19 @@ class FormSchemaTest {
         // 필수 체크 칸은 체크해야 한다.
         assertThatThrownBy(() -> FormSchema.validateValues(f, values("{\"rel\":\"PARENT\",\"agree\":false}"), LOOKUP))
                 .isInstanceOf(InvalidException.class).hasMessageContaining("동의");
+    }
+
+    @Test
+    void 체크하지_않은_값도_조건에서_평가한다() throws Exception {
+        Field agree = field("agree", "동의", FieldType.CHECKBOX, false);
+        Field reason = new Field("reason", "미동의 사유", FieldType.TEXT, false, null, null, null, null, null,
+                List.of(new Condition("agree", Op.IN, List.of("false"))),
+                List.of(new Condition("agree", Op.IN, List.of("false"))));
+        List<Field> f = List.of(agree, reason);
+
+        assertThatThrownBy(() -> FormSchema.validateValues(f, values("{\"agree\":false}"), LOOKUP))
+                .isInstanceOf(InvalidException.class).hasMessageContaining("미동의 사유");
+        assertThat(FormSchema.validateValues(f, values("{\"agree\":false,\"reason\":\"동의하지 않음\"}"), LOOKUP))
+                .containsEntry("agree", false).containsEntry("reason", "동의하지 않음");
     }
 }
