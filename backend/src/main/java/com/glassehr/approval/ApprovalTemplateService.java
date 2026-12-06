@@ -47,13 +47,13 @@ public class ApprovalTemplateService {
 
     @Transactional(readOnly = true)
     public List<TemplateView> list(String enterCd, String requestType) {
-        requireType(requestType);
+        requireType(enterCd, requestType);
         return templates.findByEnterCdAndRequestTypeOrderByValidFromDesc(enterCd, requestType).stream().map(TemplateView::of).toList();
     }
 
     @Transactional
     public TemplateView create(TemplateRequest req, AuthUser user) {
-        requireType(req.requestType());
+        requireType(user.enterCd(), req.requestType());
         LocalDate today = LocalDate.now(clock);
         if (req.validFrom().isBefore(today)) {
             throw ApprovalException.badRequest("적용 시작일은 오늘(" + today + ") 이후여야 해요");
@@ -113,8 +113,8 @@ public class ApprovalTemplateService {
         return new ApprovalTemplate.Step(no, kind, ref, s.skipIfSelf());
     }
 
-    private void requireType(String requestType) {
-        if (requestType == null || !approvals.isKnownType(requestType)) {
+    private void requireType(String enterCd, String requestType) {
+        if (requestType == null || !approvals.isKnownType(enterCd, requestType)) {
             throw ApprovalException.badRequest("알 수 없는 결재 신청 유형이에요: " + requestType);
         }
     }

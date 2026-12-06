@@ -481,6 +481,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V074__tenant_slack.sql"))
                     .execute(dataSource);
         }
+        Integer forms = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'FORM_DEF'", Integer.class);
+        if (forms == null || forms == 0) {
+            // #217: 신청서 양식·버전·신청서, 결재선 유형 CUSTOM:<양식 키>
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V075__form_builder.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
