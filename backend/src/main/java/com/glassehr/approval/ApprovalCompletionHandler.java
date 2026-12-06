@@ -14,6 +14,19 @@ public interface ApprovalCompletionHandler {
     /** 화면 표시 이름. */
     String label();
 
+    /**
+     * {@link #requestType()}를 접두사로 여러 유형을 맡으면 true. 사용자 신청서는 "CUSTOM:" + 양식 키 유형을
+     * 핸들러 하나가 맡는다(docs/common-parts-design.md 4.3·4.4).
+     */
+    default boolean prefixType() {
+        return false;
+    }
+
+    /** 접두사 핸들러가 이 법인에서 받는 유형과 이름(결재선 설정 목록). */
+    default java.util.List<ApprovalDtos.RequestTypeView> requestTypes(String enterCd) {
+        return java.util.List.of();
+    }
+
     /** 결재자가 검토할 원본 신청 내용. 원본이 없으면 {@code null}. */
     default Object requestDetail(String enterCd, long requestRef) {
         return null;

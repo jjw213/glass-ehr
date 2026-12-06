@@ -160,6 +160,9 @@ class TenantIsolationTest {
         // 데이터 가져오기 사례(#206)가 만든 묶음
         jdbc.update("DELETE FROM import_batch_item WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM import_batch WHERE enter_cd = ?", other);
+        // 신청서 양식 사례(#217)가 만든 양식
+        jdbc.update("DELETE FROM form_def_version WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM form_def WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM overtime_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
@@ -632,6 +635,28 @@ class TenantIsolationTest {
         mvc.perform(csrf(post("/api/target-rules/preview")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"rule\":{\"version\":1,\"include\":[" + otherEmp + "]}}"))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 신청서_양식은_세션_법인_것만_보이고_다른_고객사_양식은_404다() throws Exception {
+        // #217: T002 법인 양식을 T001 관리자가 목록에서 보지 못하고, 버전·수정·제출은 없는 양식(404).
+        jdbc.update("INSERT INTO form_def (enter_cd, form_key, form_name, created_by, updated_by)"
+                + " VALUES (?, 'ITOTHER', 'IT 다른 고객사 양식', ?, ?)", other, otherId, otherId);
+        Long formId = jdbc.queryForObject("SELECT form_id FROM form_def WHERE enter_cd = ? AND form_key = 'ITOTHER'",
+                Long.class, other);
+        Cookie t1 = session("T001", A, adminId);
+        assertThat(body(mvc.perform(get("/api/forms").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain("ITOTHER");
+        mvc.perform(get("/api/forms/" + formId + "/versions").cookie(t1)).andExpect(status().isNotFound());
+        mvc.perform(csrf(put("/api/forms/" + formId)).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"가로채기\"}")).andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/forms/" + formId + "/versions")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"effectiveFrom\":\"2099-01-01\",\"fields\":[{\"key\":\"a\",\"label\":\"가\",\"type\":\"TEXT\"}]}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/form-requests")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"formId\":" + formId + ",\"values\":{}}")).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT form_name FROM form_def WHERE form_id = ?", String.class, formId))
+                .isEqualTo("IT 다른 고객사 양식");
     }
 
     @Test

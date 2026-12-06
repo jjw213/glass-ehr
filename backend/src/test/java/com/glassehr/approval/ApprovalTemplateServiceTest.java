@@ -33,7 +33,7 @@ class ApprovalTemplateServiceTest {
 
     @BeforeEach
     void setUp() {
-        when(approvals.isKnownType("TEST")).thenReturn(true);
+        when(approvals.isKnownType("C001", "TEST")).thenReturn(true);
         when(templates.saveAndFlush(any())).thenAnswer(inv -> {
             ApprovalTemplate t = inv.getArgument(0);
             if (t.getTemplateId() == null) {
