@@ -1,0 +1,131 @@
+package com.glassehr.workperiod;
+
+import com.glassehr.auth.AuthUser;
+import com.glassehr.workperiod.WorkPeriodStore.HistRow;
+import java.time.YearMonth;
+import java.util.List;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 작업 기간 단계 진행·되돌리기(docs/common-parts-design.md 5.1·5.3). 법인은 세션 현재 법인만 쓴다.
+ * 같은 기간의 단계 변경은 work_period 행 잠금으로 줄 세우고, 요청의 현재 단계(from)가 다르면 409(먼저 바뀜).
+ */
+@Service
+public class WorkPeriodService {
+
+    static final int REASON_MAX = 500;
+
+    private final WorkPeriodStore store;
+
+    public WorkPeriodService(WorkPeriodStore store) {
+        this.store = store;
+    }
+
+    public record PeriodView(WorkPeriodKind kind, String kindLabel, YearMonth month, String stage,
+            List<String> stages, boolean locked, List<HistRow> history) {
+    }
+
+    public PeriodView view(AuthUser user, WorkPeriodKind kind, YearMonth month) {
+        if (!user.hasAny(kind.closePermission(), kind.revertPermission())) {
+            throw WorkPeriodException.forbidden(kind.label() + " 단계를 볼 권한이 없어요");
+        }
+        return view(user.enterCd(), kind, month);
+    }
+
+    private PeriodView view(String enterCd, WorkPeriodKind kind, YearMonth month) {
+        String stage = store.stage(enterCd, kind, month).orElse(kind.firstStage());
+        return new PeriodView(kind, kind.label(), month, stage, kind.stages(), kind.isLocked(stage),
+                store.history(enterCd, kind, month));
+    }
+
+    /**
+     * 화면에서 다음 단계로 진행. 급여 월 단계는 계산·확정·지급 처리(급여 모듈)만 바꾼다(설계 5.1: 계산 성공 시 버전 기록,
+     * 확정 시 버전 재검증) — 이 API 로는 바꾸지 않는다.
+     */
+    @Transactional
+    public PeriodView advance(AuthUser user, WorkPeriodKind kind, YearMonth month, String from) {
+        if (!user.has(kind.closePermission())) {
+            throw WorkPeriodException.forbidden(kind.label() + " 단계를 진행할 권한이 없어요");
+        }
+        if (kind == WorkPeriodKind.PAYROLL_MONTH) {
+            throw WorkPeriodException.conflict("급여 월 단계는 급여 계산·확정·지급 처리에서만 바뀌어요");
+        }
+        advance(user.enterCd(), kind, month, from, user.loginId(), user.empId());
+        return view(user.enterCd(), kind, month);
+    }
+
+    /**
+     * 한 단계 진행(모듈 내부용: 급여 계산·확정·지급이 부른다). 이력을 남기고 새 단계를 돌려준다.
+     * 급여 월은 그 월 근태 월이 CLOSED 여야 CALCULATED 로 갈 수 있다(설계 5.1).
+     */
+    @Transactional
+    public String advance(String enterCd, WorkPeriodKind kind, YearMonth month, String from, String actorLoginId,
+            Long actorEmpId) {
+        String current = store.lockStage(enterCd, kind, month, actorLoginId);
+        requireCurrent(kind, current, from);
+        int i = kind.indexOf(current);
+        if (i == kind.stages().size() - 1) {
+            throw WorkPeriodException.conflict(kind.label() + "은 이미 마지막 단계(" + current + ")예요");
+        }
+        String next = kind.stages().get(i + 1);
+        if (kind == WorkPeriodKind.PAYROLL_MONTH && "CALCULATED".equals(next)) {
+            String attendance = store.stage(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, month)
+                    .orElse(WorkPeriodKind.ATTENDANCE_MONTH.firstStage());
+            if (!"CLOSED".equals(attendance)) {
+                throw WorkPeriodException.conflict(month + " 근태 월이 마감(CLOSED)되어야 급여를 계산할 수 있어요");
+            }
+        }
+        store.changeStage(enterCd, kind, month, "ADVANCE", current, next, null, actorLoginId, actorEmpId);
+        return next;
+    }
+
+    /**
+     * 한 단계 되돌리기(설계 5.3). 종류별 되돌리기 권한, 사유 필수, 이력(감사 기록)에 누가·언제·사유를 남긴다.
+     * PAID 는 되돌리지 않고(다음 월 소급으로만), 근태 CLOSED 는 그 월 급여가 INPUT 단계일 때만 되돌린다.
+     */
+    @Transactional
+    public PeriodView revert(AuthUser user, WorkPeriodKind kind, YearMonth month, String from, String reason) {
+        if (!user.has(kind.revertPermission())) {
+            throw WorkPeriodException.forbidden(kind.label() + " 단계를 되돌릴 권한이 없어요");
+        }
+        String why = reason == null ? "" : reason.strip();
+        if (why.isEmpty()) {
+            throw WorkPeriodException.badRequest("되돌리는 사유를 적어 주세요");
+        }
+        if (why.length() > REASON_MAX) {
+            throw WorkPeriodException.badRequest("사유는 " + REASON_MAX + "자까지 적을 수 있어요");
+        }
+        String enterCd = user.enterCd();
+        String current = store.lockStage(enterCd, kind, month, user.loginId());
+        requireCurrent(kind, current, from);
+        int i = kind.indexOf(current);
+        if (i == 0) {
+            throw WorkPeriodException.conflict(kind.label() + "은 첫 단계(" + current + ")라 되돌릴 수 없어요");
+        }
+        if (kind == WorkPeriodKind.PAYROLL_MONTH && "PAID".equals(current)) {
+            throw WorkPeriodException.conflict("지급(PAID)된 급여 월은 되돌릴 수 없어요. 차이는 다음 월 소급으로 넣어 주세요");
+        }
+        if (kind == WorkPeriodKind.ATTENDANCE_MONTH && "CLOSED".equals(current)) {
+            // 급여 월 행도 잠가 급여 계산 진행과 엇갈리지 않게 한다(급여 진행은 근태 단계를 이 잠금 뒤에 읽는다).
+            String payroll = store.lockStage(enterCd, WorkPeriodKind.PAYROLL_MONTH, month, user.loginId());
+            if (!WorkPeriodKind.PAYROLL_MONTH.firstStage().equals(payroll)) {
+                throw WorkPeriodException.conflict(month + " 급여 월이 " + payroll
+                        + " 단계라 근태 마감을 되돌릴 수 없어요. 급여 월을 먼저 INPUT 으로 되돌려 주세요");
+            }
+        }
+        String prev = kind.stages().get(i - 1);
+        store.changeStage(enterCd, kind, month, "REVERT", current, prev, why, user.loginId(), user.empId());
+        return view(enterCd, kind, month);
+    }
+
+    private static void requireCurrent(WorkPeriodKind kind, String current, String from) {
+        if (from == null || from.isBlank()) {
+            throw WorkPeriodException.badRequest("현재 단계(from)를 보내 주세요");
+        }
+        if (!current.equals(from)) {
+            throw WorkPeriodException.conflict(kind.label() + " 단계가 이미 " + current
+                    + "(으)로 바뀌었어요. 새로 불러온 뒤 다시 시도해 주세요");
+        }
+    }
+}

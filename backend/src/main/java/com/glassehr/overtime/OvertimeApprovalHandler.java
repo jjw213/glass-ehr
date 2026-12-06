@@ -4,8 +4,11 @@ import com.glassehr.approval.ApprovalCompletionHandler;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.overtime.OvertimeDtos.RequestView;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.ZoneId;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -23,16 +26,19 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     private final EmployeeRepository employees;
     private final OvertimeLimitChecker limits;
     private final OvertimeCompensationService compensation;
+    private final WorkPeriodGuard periods;
     private final Clock clock;
 
     @Autowired
     public OvertimeApprovalHandler(OvertimeRequestRepository requests, EmployeeRepository employees,
-            OvertimeLimitChecker limits, OvertimeCompensationService compensation) {
-        this(requests, employees, limits, compensation, Clock.system(ZoneId.of("Asia/Seoul")));
+            OvertimeLimitChecker limits, OvertimeCompensationService compensation, WorkPeriodGuard periods) {
+        this(requests, employees, limits, compensation, periods, Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     OvertimeApprovalHandler(OvertimeRequestRepository requests, EmployeeRepository employees,
-            OvertimeLimitChecker limits, OvertimeCompensationService compensation, Clock clock) {
+            OvertimeLimitChecker limits, OvertimeCompensationService compensation, WorkPeriodGuard periods,
+            Clock clock) {
+        this.periods = periods;
         this.requests = requests;
         this.employees = employees;
         this.limits = limits;
@@ -61,6 +67,8 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     @Override
     public void onApproved(String enterCd, long requestRef) {
         OvertimeRequest r = lock(enterCd, requestRef);
+        // 근태 월이 마감(CLOSED)되면 그 월 근무일 대상 신청을 승인하지 않는다(docs/common-parts-design.md 5.2).
+        periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(r.getWorkDate()));
         // 같은 사원의 최종 승인들을 공통 사원 행 잠금으로 직렬화한 뒤 승인 합계를 조회한다.
         Employee emp = employees.findForUpdate(enterCd, r.getEmpId())
                 .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + r.getEmpId()));

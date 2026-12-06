@@ -7,9 +7,12 @@ import com.glassehr.employee.Employee;
 import com.glassehr.appointment.AppointmentService;
 import com.glassehr.appointment.EmpStatus;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,17 +39,21 @@ public class PunchService {
     private final EmployeeRepository employees;
     private final Clock clock;
     private final AppointmentService assignments;
+    private final WorkPeriodGuard periods;
 
     @Autowired
-    public PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments) {
-        this(punches, employees, assignments, Clock.system(PunchDtos.SEOUL));
+    public PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
+            WorkPeriodGuard periods) {
+        this(punches, employees, assignments, periods, Clock.system(PunchDtos.SEOUL));
     }
 
-    PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments, Clock clock) {
+    PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
+            WorkPeriodGuard periods, Clock clock) {
         this.punches = punches;
         this.employees = employees;
         this.clock = clock;
         this.assignments = assignments;
+        this.periods = periods;
     }
 
     /** 서버 시각(Asia/Seoul). DB TIMESTAMP(6)에 맞춰 마이크로초까지. */
@@ -65,6 +72,8 @@ public class PunchService {
         LocalDateTime now = now();
         LocalDate today = now.toLocalDate();
         requireEmployed(e, today);
+        // 근태 월이 마감(CLOSED)되면 그 월 출퇴근 기록을 더하지 않는다(docs/common-parts-design.md 5.2).
+        periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(today));
         // #59의 오늘 기준 이력을 사용한다. 매일 반영 배치 전에도 미래 퇴직 발령이 적용된다.
         if (assignments.assignmentOn(e.getEnterCd(), id, today).empStatus() == EmpStatus.RETIRED) {
             throw AttendanceException.conflict("퇴직 처리된 사원은 출퇴근을 기록할 수 없어요");
