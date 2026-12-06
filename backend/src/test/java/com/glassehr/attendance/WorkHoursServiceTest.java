@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -17,7 +18,11 @@ import com.glassehr.attendance.WorkHoursService.Shift;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.legalrate.LegalRateException;
+import com.glassehr.workperiod.WorkPeriodException;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
 import java.math.BigDecimal;
+import java.time.YearMonth;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -29,6 +34,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
 
 /** 원자료 모으기·근무 짝짓기·재계산 저장. 기준값은 테스트 입력(법령 정답 아님). 날짜는 가짜 값(2099-03-02 월요일). */
 class WorkHoursServiceTest {
@@ -48,6 +54,31 @@ class WorkHoursServiceTest {
     private EmployeeRepository employees;
     private WorkPolicyService policies;
     private WorkHoursService service;
+    private WorkPeriodGuard periodGuard;
+
+    @Test
+    void 근태_월이_마감되면_그_월_재계산을_거부하고_집계를_지우지_않는다() {
+        // docs/common-parts-design.md 5.2: 근태 CLOSED 면 그 월 일별 집계 수정 409.
+        doThrow(new WorkPeriodException(HttpStatus.CONFLICT, "마감"))
+                .when(periodGuard).requireOpen(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.of(2099, 3));
+        assertThatThrownBy(() -> service.recalculate(ENTER, EMP, MON, MON, "hr1"))
+                .isInstanceOf(WorkPeriodException.class);
+        verify(mapper, never()).deleteRange(any(), anyLong(), any(), any());
+        verify(mapper, never()).insert(any(), any());
+    }
+
+    @Test
+    void 주로_넓힌_날_중_마감된_앞_월의_집계는_그대로_둔다() {
+        // 2099-04-01(수) 재계산 → 주는 03-30~04-05. 3월이 마감이면 4월 행만 지우고 다시 넣는다.
+        when(periodGuard.isLocked(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.of(2099, 3))).thenReturn(true);
+        LocalDate apr1 = LocalDate.of(2099, 4, 1);
+        service.recalculate(ENTER, EMP, apr1, apr1, "hr1");
+        verify(mapper).deleteRange(ENTER, EMP, apr1, LocalDate.of(2099, 4, 5));
+        verify(mapper, times(1)).deleteRange(any(), anyLong(), any(), any());
+        ArgumentCaptor<DailyWorkSummaryRow> rows = ArgumentCaptor.forClass(DailyWorkSummaryRow.class);
+        verify(mapper, times(5)).insert(eq(ENTER), rows.capture());
+        assertThat(rows.getAllValues()).allMatch(r -> r.workDate().getMonthValue() == 4);
+    }
 
     /** 근무유형 PATTERN 에 정책을 재정의한다(#159). */
     private void policyIs(WorkPolicyRules.Policy p) {
@@ -164,8 +195,9 @@ class WorkHoursServiceTest {
         Clock clock = Clock.fixed(Instant.parse("2099-03-10T01:00:00Z"), WorkHoursService.SEOUL);
         policies = mock(WorkPolicyService.class);
         when(policies.resolved(ENTER)).thenReturn(WorkPolicyService.Resolved.NONE);
+        periodGuard = mock(WorkPeriodGuard.class);
         service = new WorkHoursService(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules,
-                employees, policies, clock);
+                employees, policies, periodGuard, clock);
         when(employees.findByEnterCdAndEmpId(ENTER, EMP)).thenReturn(Optional.of(mock(Employee.class)));
         when(assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(ENTER, EMP)).thenReturn(List.of(
                 new EmpWorkPattern(ENTER, EMP, PATTERN, LocalDate.of(2099, 1, 1), null, "hr1", LocalDateTime.now())));

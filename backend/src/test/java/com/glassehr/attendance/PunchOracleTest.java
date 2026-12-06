@@ -60,6 +60,9 @@ class PunchOracleTest {
     private AppointmentService assignments;
 
     @Autowired
+    private com.glassehr.workperiod.WorkPeriodGuard periodGuard;
+
+    @Autowired
     private EntityManager em;
 
     private long employee() {
@@ -100,7 +103,7 @@ class PunchOracleTest {
         try {
             TimeZone.setDefault(TimeZone.getTimeZone(ZoneOffset.UTC));
             Clock clock = Clock.fixed(at, PunchDtos.SEOUL);
-            PunchService fixed = new PunchService(punches, employeeRepository, assignments, clock);
+            PunchService fixed = new PunchService(punches, employeeRepository, assignments, periodGuard, clock);
             PunchView in = fixed.punch("C001", emp, "it-emp", new PunchRequest(AttendancePunch.Type.IN, null));
             em.flush();
 
