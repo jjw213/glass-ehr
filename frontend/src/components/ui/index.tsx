@@ -2,6 +2,8 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
 import { avatarText } from '../../lib/avatarText';
 
+export { DateField, TimeField, MonthField } from './DateFields';
+
 /** CSS custom properties helper: vars({ i: 2 }) → { '--i': 2 } */
 export const vars = (o: Record<string, string | number>) =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => ['--' + k, v])) as CSSProperties;

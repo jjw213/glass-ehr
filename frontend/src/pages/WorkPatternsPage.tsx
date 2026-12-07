@@ -165,7 +165,7 @@ export function WorkPatternManager({ api, toast }: { api: WorkPatternApi; toast:
                     )}
                   </td>
                   <td className="hide-sm muted sm">{dayTypesText(r.dayTypes)}</td>
-                  <td className="code-table__actions">
+                  <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost icon-only" onClick={() => openEdit(r)} aria-label={`${r.patternName} 수정`}><LuPencil /></button>
                   </td>
                 </tr>

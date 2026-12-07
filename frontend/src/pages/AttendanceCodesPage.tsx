@@ -200,7 +200,7 @@ export function AttendanceCodeManager({ api, usageApi, toast }: {
                         ? <button className="btn btn--ghost" onClick={() => setUsageTarget(c)} aria-label={`${c.name} 사용처`}>{c.usageCount}건</button>
                         : <span className="muted">—</span>}
                     </td>
-                    <td className="code-table__actions">
+                    <td className="code-table__actions btn-row">
                       <button className="btn btn--ghost icon-only" onClick={() => openEdit(c)} aria-label={`${c.name} 수정`}><LuPencil /></button>
                       <span title={block ?? undefined}>
                         <button className="btn btn--ghost icon-only" onClick={() => { setDeleteError(null); setDeleting(c); }} disabled={!!block} aria-label={`${c.name} 삭제`}><LuTrash2 /></button>
