@@ -7,6 +7,7 @@ import { WeeklyHoursWidget } from '../components/WeeklyHoursWidget';
 import { useData, useStore } from '../state/store';
 import type { TrendPoint } from '../api';
 import { moduleEnabled } from '../nav';
+import { greetingName } from '../lib/avatarText';
 
 const PERIODS = ['7개월', '1년(분기)'] as const;
 type Period = (typeof PERIODS)[number];
@@ -57,7 +58,7 @@ export function HomePage() {
   return (
     <>
       <PageHead
-        title={<>{greeting(new Date().getHours())}, {me.name.slice(1)}님</>}
+        title={<>{greeting(new Date().getHours())}, {greetingName(me.name)}님</>}
         sub="오늘 회사에서 일어나는 일을 한눈에 볼 수 있어요"
         right={
           <>
