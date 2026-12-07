@@ -7,6 +7,7 @@
  *   한도를 넘으면 승인 자체가 되돌려지고 오류 메시지가 온다. 화면은 한도를 계산하지 않는다.
  */
 import { call } from './http';
+import type { FormRequestDetail } from './forms';
 
 export type WorkKind = 'OVERTIME' | 'HOLIDAY';
 export type RequestStatus = 'IN_PROGRESS' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
@@ -92,7 +93,8 @@ export interface LogView {
 
 export interface DocDetail {
   summary: DocSummary;
-  requestDetail: OvertimeRequestView | null;
+  /** 신청 유형별 상세. 연장근로(OVERTIME)는 OvertimeRequestView, 사용자 신청서(CUSTOM:*)는 FormRequestDetail(#218). */
+  requestDetail: OvertimeRequestView | FormRequestDetail | null;
   steps: StepView[];
   history: LogView[];
   canAct: boolean;
@@ -193,7 +195,29 @@ export function createMockApis(me: PersonView = { empId: 1, name: '데모 사원
     d.canWithdraw = false;
     const r = requests.find((x) => x.approvalId === d.summary.approvalId);
     if (r) { r.status = status; r.decidedAt = at; }
+    if (d.requestDetail && 'formId' in d.requestDetail) {
+      d.requestDetail.status = status;
+      d.requestDetail.decidedAt = at;
+      formStatusListeners.get(d.summary.approvalId)?.(status, at);
+    }
     return structuredClone(d);
+  };
+  const formStatusListeners = new Map<number, (status: RequestStatus, decidedAt: string) => void>();
+  const registerFormRequest = (requestType: string, request: FormRequestDetail, onStatus: (status: RequestStatus, decidedAt: string) => void) => {
+    const approvalId = seq++;
+    formStatusListeners.set(approvalId, onStatus);
+    docs.push({
+      summary: {
+        approvalId, requestType, requestTypeLabel: '신청서', requestRef: request.requestId,
+        title: request.title, requester: me, status: 'IN_PROGRESS', currentStepNo: 1, stepCount: 1,
+        submittedAt: request.submittedAt, completedAt: null,
+      },
+      requestDetail: structuredClone(request),
+      steps: [{ stepNo: 1, approverKind: 'DEPT_HEAD', approverRef: null, status: 'WAITING', approvers: [me], actedBy: null, actedAt: null, comment: null }],
+      history: [{ actionId: seq++, stepNo: null, action: 'SUBMIT', actor: me, actedAt: request.submittedAt, comment: null }],
+      canAct: true,
+      canWithdraw: true,
+    });
   };
   const overtime: OvertimeApi = {
     mine: async () => structuredClone(requests).reverse(),
@@ -234,9 +258,10 @@ export function createMockApis(me: PersonView = { empId: 1, name: '데모 사원
     },
     withdraw: async (id) => finish(find(id), 'WITHDRAWN', 'WITHDRAW', null),
   };
-  return { overtime, approvals };
+  return { overtime, approvals, registerFormRequest };
 }
 
 const mock = import.meta.env.VITE_API === 'mock' ? createMockApis() : null;
 export const overtimeApi: OvertimeApi = mock ? mock.overtime : httpOvertimeApi;
 export const approvalApi: ApprovalApi = mock ? mock.approvals : httpApprovalApi;
+export const registerMockFormRequest = mock?.registerFormRequest;

@@ -48,6 +48,9 @@ export default defineConfig({
       '/api/threads': 'http://localhost:8080',
       // 계산식 편집기(#215): 변수 목록 조회·검증·시험 계산은 Spring에서 처리한다.
       '/api/formulas': 'http://localhost:8080',
+      // 신청서 양식·사원 신청(#218)도 Spring에서 처리한다.
+      '/api/forms': 'http://localhost:8080',
+      '/api/form-requests': 'http://localhost:8080',
       '/api': 'http://localhost:4000',
     },
     // ../shared (types shared with server/) lives outside frontend/

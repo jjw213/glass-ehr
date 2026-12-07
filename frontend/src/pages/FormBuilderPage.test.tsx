@@ -1,0 +1,188 @@
+// 전자결재 > 신청서 양식 관리·신청서 (#218)
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createMockCodeApi } from '../api/codes';
+import { collectValues, CONDOLENCE_FIELDS, createMockFormApi, visibleFields, type FormField } from '../api/forms';
+import { createMockOrgApi } from '../api/org';
+import { createMockApis } from '../api/overtime';
+import { createMockTargetRuleApi } from '../api/targetRules';
+import { canManageForms, navGroupsFor } from '../nav';
+import { checkFields, FormBuilder } from './FormBuilderPage';
+import { FormRequests } from './FormRequestsPage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const TODAY = '2026-12-07';
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+function setValue(el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, value: string) {
+  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+  el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+}
+
+describe('신청서 메뉴·권한', () => {
+  it('양식 관리는 CODE_WRITE(서버 /api/forms 와 같은 권한), 신청서는 모든 사원', () => {
+    expect(canManageForms(['CODE_WRITE'])).toBe(true);
+    expect(canManageForms(['EMP_WRITE'])).toBe(false);
+    const items = (role: 'HR' | 'ADMIN' | 'EMPLOYEE', perms: string[]) =>
+      navGroupsFor(role, perms).flatMap((g) => g.items.map((n) => n.id));
+    // 메뉴는 공통코드 관리와 같은 규칙(인사·관리자 또는 CODE_WRITE 받은 역할), 화면은 CODE_WRITE 로 막는다
+    expect(items('HR', ['CODE_WRITE'])).toContain('forms');
+    expect(items('EMPLOYEE', ['CODE_WRITE'])).toContain('forms');
+    expect(items('EMPLOYEE', [])).toContain('formRequests');
+    expect(items('EMPLOYEE', [])).not.toContain('forms');
+  });
+});
+
+describe('칸 조건·검증(서버 FormSchema 와 같은 규칙)', () => {
+  it('경조사 신청: 사망일 때만 고인 성명이 보이고 필수, 숨은 칸 값은 보내지 않는다', () => {
+    expect(visibleFields(CONDOLENCE_FIELDS, { kind: 'MARRIAGE_SELF' }).map((v) => v.field.key)).not.toContain('deceasedName');
+    const death = visibleFields(CONDOLENCE_FIELDS, { kind: 'DEATH_PARENT' }).find((v) => v.field.key === 'deceasedName');
+    expect(death?.required).toBe(true);
+    expect(collectValues(CONDOLENCE_FIELDS, { kind: 'DEATH_PARENT', eventDate: TODAY }).error).toBe("'고인 성명' 칸을 입력해 주세요");
+    const ok = collectValues(CONDOLENCE_FIELDS, { kind: 'MARRIAGE_SELF', eventDate: TODAY, deceasedName: '숨은 값' });
+    expect(ok).toEqual({ values: { kind: 'MARRIAGE_SELF', eventDate: TODAY }, error: null });
+  });
+
+  it('선택 기간은 양쪽이 모두 비었을 때만 빼고 한쪽만 입력하면 오류를 낸다', () => {
+    const dateRange = { ...CONDOLENCE_FIELDS[3], required: false };
+    const timeRange: FormField = { ...dateRange, key: 'time', label: '방문 시간', type: 'TIME_RANGE' };
+
+    expect(collectValues([dateRange], { leavePeriod: { from: '', to: '' } })).toEqual({ values: {}, error: null });
+    expect(collectValues([dateRange], { leavePeriod: { from: TODAY, to: '' } }).error)
+      .toBe("'휴가 희망 기간' 칸의 시작과 끝을 모두 입력해 주세요");
+    expect(collectValues([dateRange], { leavePeriod: { from: '', to: TODAY } }).error)
+      .toBe("'휴가 희망 기간' 칸의 시작과 끝을 모두 입력해 주세요");
+    expect(collectValues([timeRange], { time: { from: '09:00', to: '' } }).error)
+      .toBe("'방문 시간' 칸의 시작과 끝을 모두 입력해 주세요");
+    expect(collectValues([dateRange], { leavePeriod: { from: TODAY, to: TODAY } })).toEqual({
+      values: { leavePeriod: { from: TODAY, to: TODAY } }, error: null,
+    });
+  });
+
+  it('체크하지 않은 체크박스도 false 조건을 평가하고 제출한다', () => {
+    const checkbox: FormField = { ...CONDOLENCE_FIELDS[1], key: 'agreed', label: '동의', type: 'CHECKBOX', required: false };
+    const reason: FormField = {
+      ...CONDOLENCE_FIELDS[2], key: 'reason', label: '미동의 사유', required: true,
+      showIf: [{ field: 'agreed', op: 'IN', values: ['false'] }], requiredIf: null,
+    };
+
+    expect(visibleFields([checkbox, reason], {}).map(({ field }) => field.key)).toEqual(['agreed', 'reason']);
+    expect(collectValues([checkbox, reason], {})).toEqual({
+      values: { agreed: false }, error: "'미동의 사유' 칸을 입력해 주세요",
+    });
+    expect(collectValues([checkbox, reason], { reason: '동의하지 않음' })).toEqual({
+      values: { agreed: false, reason: '동의하지 않음' }, error: null,
+    });
+  });
+
+  it('게시 전 화면 검사: 빈 양식·키 형식·겹침·선택지 없음·뒤쪽 칸 조건', () => {
+    const f = (p: Partial<FormField>): FormField => ({ ...CONDOLENCE_FIELDS[1], ...p });
+    expect(checkFields([])).toBe('칸을 하나 이상 넣어 주세요');
+    expect(checkFields([f({ key: 'Bad' })])).toContain('영문 소문자로 시작');
+    expect(checkFields([f({ key: 'a' }), f({ key: 'a' })])).toContain('겹쳐요');
+    expect(checkFields([f({ key: 'a', type: 'SELECT', options: null, codeGroup: null })])).toContain('선택지나 공통코드 그룹');
+    expect(checkFields([f({ key: 'a', showIf: [{ field: 'b', op: 'IN', values: ['X'] }] }), f({ key: 'b' })])).toContain('앞쪽 칸만');
+    expect(checkFields(CONDOLENCE_FIELDS)).toBeNull();
+  });
+});
+
+describe('양식 빌더 → 사원 신청 화면', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+  const button = (text: string) => {
+    const b = Array.from(host.querySelectorAll('button')).find((x) => x.textContent?.trim().startsWith(text));
+    if (!b) throw new Error(`단추 없음: ${text}`);
+    return b;
+  };
+  const control = (label: string, scope: ParentNode = host) => {
+    const l = Array.from(scope.querySelectorAll('label.field')).find((x) => x.querySelector('.field__label')?.textContent?.startsWith(label));
+    const c = l?.querySelector('input, select, textarea') as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
+    if (!c) throw new Error(`칸 없음: ${label}`);
+    return c;
+  };
+  const fieldList = () => host.querySelector('[data-testid="field-list"]')!;
+
+  it('관리자가 칸을 놓아 게시하고 결재선을 연결하면 사원 신청서에 나타난다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    await act(async () => {
+      root.render(<FormBuilder api={api} codeApi={createMockCodeApi()} orgApi={createMockOrgApi()} targetApi={createMockTargetRuleApi()} today={TODAY} />);
+    });
+    await flush();
+    // 시드 양식은 지금 쓰는 버전의 칸을 보여 준다
+    expect(fieldList().querySelectorAll('li').length).toBe(CONDOLENCE_FIELDS.length);
+
+    await act(async () => { setValue(control('양식 키'), 'gift'); setValue(control('양식 이름'), '선물 신청'); });
+    await act(async () => { button('새 양식').click(); });
+    await flush();
+    expect(fieldList().textContent).toContain('여기에 칸을 끌어 놓으세요');
+
+    // 눌러서 추가 + 끌어 놓아 추가(맨 앞)
+    await act(async () => { button('+ 금액(원)').click(); });
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { getData: (t: string) => (t === 'application/x-glass-field-type' ? 'DATE' : '') } });
+    await act(async () => { fieldList().querySelector('li')!.dispatchEvent(drop); });
+    const labels = Array.from(fieldList().querySelectorAll('li')).map((li) => li.querySelector('button')!.textContent);
+    expect(labels[0]).toContain('날짜');
+    expect(labels[1]).toContain('금액(원)');
+    // 놓은 칸(날짜)이 골라져 있고, 칸 설정에서 이름을 바꾸면 미리보기에 바로 보인다
+    const props = host.querySelector('[aria-label="칸 설정"]')!;
+    await act(async () => { setValue(control('칸 이름', props), '기념일'); });
+    const preview = host.querySelector('[aria-label="미리보기"]')!;
+    expect(preview.textContent).toContain('기념일');
+    expect(preview.textContent).toContain('금액(원)');
+
+    await act(async () => { button('새 버전 게시').click(); });
+    await flush();
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(`1번째 버전을 ${TODAY}부터 쓰도록 게시했어요`);
+
+    await act(async () => { button('결재선 저장').click(); });
+    await flush();
+    expect(host.textContent).toContain(`${TODAY}부터 이 결재선으로 결재해요`);
+    expect((await api.templates('CUSTOM:GIFT'))[0].steps).toEqual([{ approverKind: 'DEPT_HEAD', approverRef: null, skipIfSelf: true }]);
+
+    const avail = await api.available();
+    expect(avail.find((f) => f.name === '선물 신청')?.fields.map((f) => f.label)).toEqual(['기념일', '금액(원)']);
+  });
+
+  it('사원은 칸 정의로 만든 화면에서 신청하고, 조건부 필수 칸을 안내받는다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    await act(async () => { root.render(<FormRequests api={api} codeApi={createMockCodeApi()} />); });
+    await flush();
+    expect(host.textContent).toContain('올린 신청서가 없어요');
+    expect(() => control('고인 성명')).toThrow();
+
+    await act(async () => { setValue(control('경조 구분'), 'DEATH_PARENT'); });
+    await act(async () => { setValue(control('경조일'), TODAY); });
+    expect(control('고인 성명').getAttribute('aria-required')).toBe('true');
+    await act(async () => { button('신청').click(); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("'고인 성명' 칸을 입력해 주세요");
+
+    await act(async () => { setValue(control('고인 성명'), '예시고인'); });
+    await act(async () => { button('신청').click(); });
+    await flush();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('경조사 신청을(를) 올렸어요');
+    expect(host.querySelector('.emp-table')?.textContent).toContain('결재 중');
+    const mine = await api.mine();
+    expect((await api.get(mine[0].requestId)).values).toEqual({ kind: 'DEATH_PARENT', eventDate: TODAY, deceasedName: '예시고인' });
+  });
+
+  it('데모 신청서를 결재함에 등록하고 결재 결과를 신청 상태에 반영한다', async () => {
+    const mockApprovals = createMockApis();
+    const api = createMockFormApi({ today: TODAY, registerApproval: mockApprovals.registerFormRequest });
+
+    const request = await api.submit(1, { kind: 'MARRIAGE_SELF', eventDate: TODAY });
+    const mine = await mockApprovals.approvals.list('mine');
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ requestRef: request.requestId, requestType: 'CUSTOM:CONDOLENCE', requestTypeLabel: '신청서', title: '경조사 신청' });
+
+    await mockApprovals.approvals.approve(mine[0].approvalId, '');
+    expect((await api.get(request.requestId)).status).toBe('APPROVED');
+    expect((await api.mine())[0].decidedAt).not.toBeNull();
+  });
+});
