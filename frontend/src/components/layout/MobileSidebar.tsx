@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { LuChevronRight, LuChevronLeft, LuChevronDown, LuSearch, LuSun, LuMoon, LuLogOut, LuCommand } from 'react-icons/lu';
+import { LuChevronRight, LuChevronLeft, LuChevronDown, LuSearch, LuSun, LuMoon, LuLogOut, LuCommand, LuMenu, LuBell } from 'react-icons/lu';
 import { moduleOf, navById, navGroupsFor, type ModuleId, type NavGroup, type NavItem } from '../../nav';
 
 const SettingsIcon = navById('settings').icon;
@@ -196,6 +196,18 @@ export function MobileSidebar() {
 
   return (
     <>
+      {/* ---------- 휴대폰(≤640px) 상단 띠(#260): 메뉴 버튼으로 덮개 메뉴를 열고, 법인·알림·아바타를 둔다. 레일은 CSS 로 숨긴다 ---------- */}
+      <header className="glass m-bar" aria-label="상단 메뉴">
+        <button className="m-bar__btn" onClick={() => openSheet()} aria-label="메뉴 열기" aria-expanded={open}><LuMenu /></button>
+        <EnterSwitcher className="m-bar__enter" />
+        <button className="m-bar__btn" onClick={() => go('approvals')} aria-label="알림">
+          <LuBell />{pendingCount > 0 && <span className="rail__badge">{pendingCount}</span>}
+        </button>
+        <button className="m-bar__me" onClick={() => openSheet()} aria-label="내 계정 메뉴">
+          <Avatar name={ME.name} dept={ME.dept} size={32} />
+        </button>
+      </header>
+
       {/* ---------- collapsed rail ---------- */}
       <aside className={cx('glass rail', open && 'rail--hidden')} aria-label="메뉴">
         <div className="rail__logo">
