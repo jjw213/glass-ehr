@@ -54,7 +54,7 @@ class CorrectionApprovalHandlerTest {
         assertThat(pending.getDecidedAt()).isEqualTo(LocalDateTime.of(2099, 3, 3, 10, 0));
         InOrder order = inOrder(corrections, workHours);
         order.verify(corrections).saveAndFlush(pending);
-        order.verify(workHours).recalculate(ENTER, 5L, DAY, DAY, "CORRECTION-77");
+        order.verify(workHours).recalculate(ENTER, 5L, DAY.minusDays(1), DAY, "CORRECTION-77");
     }
 
     @Test

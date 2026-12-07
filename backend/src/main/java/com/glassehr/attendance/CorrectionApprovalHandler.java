@@ -72,10 +72,11 @@ public class CorrectionApprovalHandler implements ApprovalCompletionHandler {
         lock(enterCd, requestRef).decide(AttendanceCorrection.Status.WITHDRAWN, now());
     }
 
-    /** 확정된 정정의 근무일 집계를 다시 계산한다(주 단위로 넓혀 계산). 계산자는 정정 번호로 남긴다. */
+    /** 확정된 정정의 전날부터 근무일 집계를 다시 계산한다(주 단위로 넓혀 계산). 계산자는 정정 번호로 남긴다. */
     static void recalculate(WorkHoursService workHours, AttendanceCorrection c) {
         try {
-            workHours.recalculate(c.getEnterCd(), c.getEmpId(), c.getWorkDate(), c.getWorkDate(),
+            // 정정 출근은 전날 자정 넘김 근무의 퇴근 경계도 바꾸므로 전날이 속한 주까지 갱신한다.
+            workHours.recalculate(c.getEnterCd(), c.getEmpId(), c.getWorkDate().minusDays(1), c.getWorkDate(),
                     "CORRECTION-" + c.getCorrectionId());
         } catch (LegalRateException e) {
             throw new ApprovalException(HttpStatus.CONFLICT, "법령 기준값(" + e.itemCode() + ", " + e.asOfDate()

@@ -169,7 +169,7 @@ class CorrectionServiceTest {
         assertThat(v.decidedAt()).isEqualTo(v.requestedAt());
         assertThat(v.approvalId()).isNull();
         verify(approvals, never()).submit(any(), any(), anyLong(), any(), anyLong());
-        verify(workHours).recalculate(ENTER, 5L, DAY, DAY, "CORRECTION-77");
+        verify(workHours).recalculate(ENTER, 5L, DAY.minusDays(1), DAY, "CORRECTION-77");
     }
 
     @Test

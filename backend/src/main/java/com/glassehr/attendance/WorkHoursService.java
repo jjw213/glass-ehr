@@ -261,7 +261,8 @@ public class WorkHoursService {
     static Shift pairShift(List<PunchRecord> sortedPunches, Map<LocalDate, CorrectedShift> corrected, LocalDate d) {
         CorrectedShift fixed = corrected.get(d);
         if (fixed != null) {
-            return new Shift(fixed.inAt(), fixed.outAt());
+            LocalDateTime limit = nextWorkStart(sortedPunches, corrected, d, fixed.inAt().plusHours(24));
+            return new Shift(fixed.inAt(), fixed.outAt().isAfter(limit) ? limit : fixed.outAt());
         }
         LocalDateTime start = null;
         for (PunchRecord p : sortedPunches) {
@@ -273,18 +274,7 @@ public class WorkHoursService {
         if (start == null) {
             return new Shift(null, null);
         }
-        LocalDateTime limit = start.plusHours(24);
-        for (PunchRecord p : sortedPunches) {
-            if (p.isIn() && p.workDate().isAfter(d) && !corrected.containsKey(p.workDate())
-                    && p.punchedAt().isBefore(limit)) {
-                limit = p.punchedAt();
-            }
-        }
-        for (CorrectedShift c : corrected.values()) {
-            if (c.workDate().isAfter(d) && c.inAt().isBefore(limit)) {
-                limit = c.inAt();
-            }
-        }
+        LocalDateTime limit = nextWorkStart(sortedPunches, corrected, d, start.plusHours(24));
         LocalDateTime end = null;
         for (PunchRecord p : sortedPunches) {
             if (p.isOut() && p.punchedAt().isAfter(start) && !p.punchedAt().isAfter(limit)) {
@@ -296,6 +286,23 @@ public class WorkHoursService {
             end = null;
         }
         return new Shift(start, end);
+    }
+
+    /** 다음 근무일의 정정 출근(없으면 원시 출근)을 현재 근무의 상한으로 삼는다. */
+    private static LocalDateTime nextWorkStart(List<PunchRecord> sortedPunches,
+            Map<LocalDate, CorrectedShift> corrected, LocalDate d, LocalDateTime limit) {
+        for (PunchRecord p : sortedPunches) {
+            if (p.isIn() && p.workDate().isAfter(d) && !corrected.containsKey(p.workDate())
+                    && p.punchedAt().isBefore(limit)) {
+                limit = p.punchedAt();
+            }
+        }
+        for (CorrectedShift c : corrected.values()) {
+            if (c.workDate().isAfter(d) && c.inAt().isBefore(limit)) {
+                limit = c.inAt();
+            }
+        }
+        return limit;
     }
 
     private Map<LocalDate, CorrectedShift> correctedShifts(String enterCd, long empId, LocalDate from, LocalDate to) {

@@ -341,6 +341,17 @@ class WorkHoursServiceTest {
     }
 
     @Test
+    void 정정_퇴근도_다음_근무일_출근을_넘지_않는다() {
+        List<PunchRecord> list = List.of(punch(AttendancePunch.Type.IN, MON.plusDays(1).atTime(9, 0)),
+                punch(AttendancePunch.Type.OUT, MON.plusDays(1).atTime(18, 0)));
+        Map<LocalDate, DailyWorkSummaryMapper.CorrectedShift> corrected = Map.of(MON,
+                new DailyWorkSummaryMapper.CorrectedShift(MON, MON.atTime(22, 0), MON.plusDays(1).atTime(10, 0)));
+
+        assertThat(WorkHoursService.pairShift(list, corrected, MON))
+                .isEqualTo(new Shift(MON.atTime(22, 0), MON.plusDays(1).atTime(9, 0)));
+    }
+
+    @Test
     void 출근_뒤_24시간을_넘은_퇴근은_짝짓지_않는다() {
         List<PunchRecord> list = List.of(punch(AttendancePunch.Type.IN, MON.atTime(9, 0)),
                 punch(AttendancePunch.Type.OUT, MON.plusDays(1).atTime(9, 1)));
