@@ -195,7 +195,7 @@ menu_perm_change_log             -- 변경 기록(추가만, 수정·삭제 API 
 | 작업 권한 | EMP_WRITE, ORG_WRITE, CODE_WRITE | **화면의 저장·삭제로 옮긴다.** 4~7번 이슈가 `@Screen` 을 단 메서드의 `@RequiresPermission` 값에서 빼고(값이 없으면 `@RequiresPermission()`), 서비스 안의 `has(EMP_WRITE)` 같은 검사는 `user.can(화면, 동작)` 으로 바꾼다. 초기값(3.5)이 같은 사람에게 같은 화면 저장·삭제를 주므로 동작은 같다 |
 
 - 작업 권한 코드는 DB(`app_permission`·`tenant_role_permission`)와 enum 에 남겨 두고(기존 시드·마이그레이션 호환), 9번 이슈에서 역할·권한 화면의 권한 목록에서 숨긴다. 코드 삭제는 후속.
-- 지원 전환(`@BlockedDuringSupport`), 모듈(`@RequiresModule`), CSRF 검사는 그대로이며 화면 검사와 별개다.
+- 지원 전환(`@BlockedDuringSupport`), 모듈(`@RequiresModule`), CSRF 검사는 그대로이며 화면 검사와 별개다. 다만 지원 전환 대상 제한은 화면 권한 도입에 맞춰 넓힌다. `SupportLoginPolicy.check()` 는 전환 주체와 대상자의 기존 `Permission` 집합뿐 아니라 **현재 법인에서 실제로 유효한 화면별 동작 권한**(`screen_id × VIEW/WRITE/DELETE`, 여러 역할의 합집합에서 숨긴 화면과 꺼진 모듈의 권한을 제외한 값)도 하나의 권한 집합으로 함께 비교한다. 대상자의 전체 권한은 주체 전체 권한의 진부분집합이어야 하므로, 대상자에게 주체에게 없는 화면 동작 권한이 하나라도 있거나 두 전체 집합이 같으면 전환을 거부한다. 이 검사는 전환 시작과 진행 중 재검사에 동일하게 적용해, 주체가 직접 할 수 없는 저장·삭제를 지원 전환으로 수행하지 못하게 한다.
 
 ## 5. 서버 검사·잠금 방지 (제안 5·6 확정)
 
@@ -235,7 +235,7 @@ menu_perm_change_log             -- 변경 기록(추가만, 수정·삭제 API 
 | 4 | 인사 API 적용 | `employee/EmployeeController`·`EmployeeImportController`, `dataimport/DataImportController`, `org/OrgController`, `appointment/AppointmentController`, `retirement/RetirementController`, `contract/ContractController`, `dashboard/DashboardController` |
 | 5 | 근태 API 적용 | `attendance/` 8개(FlexibleWork·Holiday·LaborAgreement·Punch·WeeklyHours·WorkHours·WorkPattern·WorkPolicy), `code/AttendanceCodeController`, `overtime/OvertimeController`, `familyleave/FamilyLeaveController` |
 | 6 | 결재·신청서·메시지 API 적용 | `approval/ApprovalController`, `form/FormController`, `message/MessageController` (급여명세서는 아직 서버 API 없음) |
-| 7 | 시스템관리·설정 API 적용, 기본 거부 켜기 | `code/CommonCodeController`, `tenant/` EnterCompanyAdmin·EnterCompany·EnterSetting·TenantSetting·TenantCode, `auth/TenantRoleController`·`AuthController`·`LoginController`(`@ScreenExempt`), `openapi/ApiKeyController`, `webhook/WebhookController`·`SlackController`, `sso/SsoController`, `support/` 2개, `target/TargetRuleController`, `formula/FormulaController`, `PENDING_CONTROLLERS` 삭제 |
+| 7 | 시스템관리·설정 API 적용, 지원 전환 권한 비교 확장, 기본 거부 켜기 | `code/CommonCodeController`, `tenant/` EnterCompanyAdmin·EnterCompany·EnterSetting·TenantSetting·TenantCode, `auth/TenantRoleController`·`AuthController`·`LoginController`(`@ScreenExempt`), `openapi/ApiKeyController`, `webhook/WebhookController`·`SlackController`, `sso/SsoController`, `support/SupportLoginPolicy`·`SupportLoginService`(현재 법인의 유효 화면별 동작 권한까지 진부분집합 비교)·`SupportLoginServiceTest`(시작·진행 중 재검사), `target/TargetRuleController`, `formula/FormulaController`, `PENDING_CONTROLLERS` 삭제 |
 | 8 | 메뉴 관리 화면·API | `menu/MenuAdminController`·`MenuAdminService`·`MenuChangeLogRepository`, 프론트 `nav.ts`(`menus` 추가)·`pages/MenusPage.tsx`·`api/menus.ts`(mock 포함)·`AppShell.tsx`, `ScreenCatalog`(`menus`), `TenantIsolationTest` 한 줄 |
 | 9 | 역할·권한 화면 넓히기·변경 기록 | `auth/TenantRoleController`·`TenantRoleService`(3.3 screen-perms, 5.2 잠금 방지, 기록), 프론트 `pages/TenantRolesPage.tsx`(역할 × 화면 조회·저장·삭제 표, 작업 권한 코드 숨김, 변경 기록 탭)·`api/tenantRoles.ts`, `TenantIsolationTest` 한 줄 |
 
