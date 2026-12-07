@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createMockCodeApi } from '../api/codes';
 import { collectValues, CONDOLENCE_FIELDS, createMockFormApi, visibleFields, type FormField } from '../api/forms';
 import { createMockOrgApi } from '../api/org';
+import { createMockApis } from '../api/overtime';
 import { createMockTargetRuleApi } from '../api/targetRules';
 import { canManageForms, navGroupsFor } from '../nav';
 import { checkFields, FormBuilder } from './FormBuilderPage';
@@ -169,5 +170,19 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     expect(host.querySelector('.emp-table')?.textContent).toContain('결재 중');
     const mine = await api.mine();
     expect((await api.get(mine[0].requestId)).values).toEqual({ kind: 'DEATH_PARENT', eventDate: TODAY, deceasedName: '예시고인' });
+  });
+
+  it('데모 신청서를 결재함에 등록하고 결재 결과를 신청 상태에 반영한다', async () => {
+    const mockApprovals = createMockApis();
+    const api = createMockFormApi({ today: TODAY, registerApproval: mockApprovals.registerFormRequest });
+
+    const request = await api.submit(1, { kind: 'MARRIAGE_SELF', eventDate: TODAY });
+    const mine = await mockApprovals.approvals.list('mine');
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ requestRef: request.requestId, requestType: 'CUSTOM:CONDOLENCE', requestTypeLabel: '신청서', title: '경조사 신청' });
+
+    await mockApprovals.approvals.approve(mine[0].approvalId, '');
+    expect((await api.get(request.requestId)).status).toBe('APPROVED');
+    expect((await api.mine())[0].decidedAt).not.toBeNull();
   });
 });

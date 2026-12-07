@@ -1,6 +1,7 @@
 import { call } from './http';
 import { EMPTY_TARGET_RULE, type TargetRule } from './targetRules';
 import { seoulToday } from '../lib/orgTree';
+import { registerMockFormRequest } from './overtime';
 
 /**
  * 신청서 양식 빌더 API(#217 서버, #218 화면, docs/common-parts-design.md 4장).
@@ -180,7 +181,11 @@ export const CONDOLENCE_FIELDS: FormField[] = [
 
 // ---- 메모리 구현(VITE_API=mock 데모·테스트). 서버처럼 버전은 고치지 않고 새로 만든다. ----
 
-export function createMockFormApi(opts: { today?: string; empId?: number } = {}): FormApi {
+export function createMockFormApi(opts: {
+  today?: string;
+  empId?: number;
+  registerApproval?: (requestType: string, request: FormRequestDetail, onStatus: (status: FormRequestStatus, decidedAt: string) => void) => void;
+} = {}): FormApi {
   const today = opts.today ?? seoulToday();
   const empId = opts.empId ?? 1;
   let seq = 100;
@@ -249,6 +254,10 @@ export function createMockFormApi(opts: { today?: string; empId?: number } = {})
         values: checked.values, empId, title: f.name, status: 'IN_PROGRESS', submittedAt: stamp(), decidedAt: null,
       };
       requests.push(r);
+      opts.registerApproval?.(f.requestType, structuredClone(r), (status, decidedAt) => {
+        r.status = status;
+        r.decidedAt = decidedAt;
+      });
       return structuredClone(r);
     },
     mine: async () => requests.map((r) => ({ requestId: r.requestId, formId: r.formId, title: r.title, status: r.status, submittedAt: r.submittedAt, decidedAt: r.decidedAt })).reverse(),
@@ -260,6 +269,8 @@ export function createMockFormApi(opts: { today?: string; empId?: number } = {})
   };
 }
 
-export const formApi: FormApi = import.meta.env.VITE_API === 'mock' ? createMockFormApi() : httpFormApi;
+export const formApi: FormApi = import.meta.env.VITE_API === 'mock'
+  ? createMockFormApi({ registerApproval: registerMockFormRequest })
+  : httpFormApi;
 
 export { EMPTY_TARGET_RULE };
