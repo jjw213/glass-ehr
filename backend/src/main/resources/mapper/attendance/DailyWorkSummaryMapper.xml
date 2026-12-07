@@ -89,4 +89,27 @@
        AND work_date &lt;= #{to, jdbcType=DATE}
      ORDER BY punched_at, punch_id
   </select>
+
+  <resultMap id="correctedShift" type="com.glassehr.attendance.DailyWorkSummaryMapper$CorrectedShift">
+    <constructor>
+      <arg column="work_date" javaType="java.time.LocalDate"/>
+      <arg column="in_at" javaType="java.time.LocalDateTime"/>
+      <arg column="out_at" javaType="java.time.LocalDateTime"/>
+    </constructor>
+  </resultMap>
+
+  <!-- #32: 근무일마다 가장 나중에 확정된 승인 정정 한 건 -->
+  <select id="findCorrectedShifts" resultMap="correctedShift">
+    SELECT work_date, in_at, out_at
+      FROM (SELECT work_date, in_at, out_at,
+                   ROW_NUMBER() OVER (PARTITION BY work_date ORDER BY decided_at DESC, correction_id DESC) AS rn
+              FROM attendance_correction
+             WHERE enter_cd = #{enterCd}
+               AND emp_id = #{empId}
+               AND status = 'APPROVED'
+               AND work_date &gt;= #{from, jdbcType=DATE}
+               AND work_date &lt;= #{to, jdbcType=DATE})
+     WHERE rn = 1
+     ORDER BY work_date
+  </select>
 </mapper>

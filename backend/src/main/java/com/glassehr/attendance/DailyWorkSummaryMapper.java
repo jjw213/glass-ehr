@@ -26,6 +26,17 @@ public interface DailyWorkSummaryMapper {
     List<PunchRecord> findPunches(@Param("enterCd") String enterCd, @Param("empId") long empId,
             @Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    /**
+     * 집계 원자료(#32): [from, to] 근무일마다 가장 나중에 확정된 승인 정정(attendance_correction, 읽기만)의 출근·퇴근.
+     * 정정이 있는 근무일은 원시 기록 대신 이 값을 그날 근무로 쓴다.
+     */
+    List<CorrectedShift> findCorrectedShifts(@Param("enterCd") String enterCd, @Param("empId") long empId,
+            @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /** 승인 정정으로 확정된 한 근무일의 출근·퇴근. */
+    record CorrectedShift(LocalDate workDate, java.time.LocalDateTime inAt, java.time.LocalDateTime outAt) {
+    }
+
     /** 출퇴근 기록 중 집계에 쓰는 값. type 은 {@link AttendancePunch.Type} 이름(IN/OUT). */
     record PunchRecord(String type, java.time.LocalDateTime punchedAt, LocalDate workDate) {
         boolean isIn() {
