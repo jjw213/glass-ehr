@@ -27,6 +27,8 @@ describe('휴대폰 반응형 틀 (#260)', () => {
     expect(css).toContain('.code-table th, .emp-table th, .weekly-table th { white-space: nowrap; }');
     expect(css).toContain('.code-table td, .emp-table td, .weekly-table td { word-break: keep-all; }');
     expect(css).toContain('.table-wrap { max-width: 100%; overflow-x: auto;');
+    expect(phone).toContain('.code-table:not(.table--cards), .weekly-table {');
+    expect(phone).toContain('display: block; max-width: 100%; overflow-x: auto;');
   });
 
   it('표 카드(.table--cards): 머리글 숨김, td[data-label] 칸 이름, 버튼 묶음은 맨 아래 줄', () => {
