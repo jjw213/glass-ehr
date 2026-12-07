@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuRefreshCw, LuSearch, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead, cx, vars } from '../components/ui';
+import { Badge, Card, CardHead, DateField, Modal, PageHead, cx, vars } from '../components/ui';
 import {
   APPT_STATUS_LABEL, appointmentApi, BULK_MAX, cancelLabel, reasonLabel, registerTypes, toAppointmentBody, typeFields, validateAppointment,
   type AppointmentApi, type AppointmentFilter, type AppointmentInput, type AppointmentView, type BulkResult, type Snapshot,
@@ -271,8 +271,9 @@ function RegisterCard({ api, employees, emps, types, grades, titles, retireReaso
   const allShown = shown.length > 0 && shown.every((e) => picked.includes(e.empId));
   const toggleAll = () => setPicked((p) => (allShown ? p.filter((id) => !shown.some((e) => e.empId === id)) : [...new Set([...p, ...shown.map((e) => e.empId)])]));
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.checkValidity()) { e.currentTarget.reportValidity(); return; }
     if (picked.length === 0) { setError('발령할 사원을 선택해 주세요'); return; }
     if (picked.length > BULK_MAX) { setError(`한 번에 ${BULK_MAX}명까지 발령할 수 있어요`); return; }
     const input: AppointmentInput = {
@@ -325,8 +326,7 @@ function RegisterCard({ api, employees, emps, types, grades, titles, retireReaso
         </label>
         <label className="field">
           <span className="field__label">발령일</span>
-          <input className="input" type="date" value={date} onChange={(e) => {
-            const next = e.target.value;
+          <DateField value={date} onChange={(next) => {
             setDate(next);
             setPicked((ids) => ids.filter((id) => {
               const employee = emps.find((item) => item.empId === id);

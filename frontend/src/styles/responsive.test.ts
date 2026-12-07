@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import css from './global.css?raw';
+
+/**
+ * #260 반응형 틀. jsdom 은 레이아웃을 계산하지 않아 가로 넘침을 직접 잴 수 없으므로,
+ * 넘침을 막는 공통 규칙이 제자리(휴대폰 ≤640px 블록·전역)에 있는지 검사한다.
+ */
+const block = (query: string) => {
+  const start = css.indexOf(`@media ${query} {`);
+  expect(start).toBeGreaterThan(-1);
+  // 다음 최상위 @media 전까지
+  const next = css.indexOf('\n@media', start + 1);
+  return css.slice(start, next === -1 ? undefined : next);
+};
+
+describe('휴대폰 반응형 틀 (#260)', () => {
+  const phone = block('(max-width: 640px)');
+
+  it('레일을 숨기고 상단 띠를 보이며 본문은 좌우 12px 전체 폭', () => {
+    expect(css).toMatch(/\.m-bar \{\s*display: none;/);
+    expect(phone).toContain('.rail, .rail-tip { display: none; }');
+    expect(phone).toContain('.m-bar { display: flex; }');
+    expect(phone).toMatch(/\.shell--mobile \.page \{\s*padding: calc\(72px \+ env\(safe-area-inset-top\)\) calc\(12px \+ env\(safe-area-inset-right\)\)/);
+  });
+
+  it('표: 머리글·짧은 값 줄바꿈 금지, 한글 단어 중간 꺾임 금지, 가로 스크롤 틀', () => {
+    expect(css).toContain('.code-table th, .emp-table th, .weekly-table th { white-space: nowrap; }');
+    expect(css).toContain('.code-table td, .emp-table td, .weekly-table td { word-break: keep-all; }');
+    expect(css).toContain('.table-wrap { max-width: 100%; overflow-x: auto;');
+    expect(phone).toContain('.code-table:not(.table--cards), .weekly-table {');
+    expect(phone).toContain('display: block; max-width: 100%; overflow-x: auto;');
+  });
+
+  it('표 카드(.table--cards): 머리글 숨김, td[data-label] 칸 이름, 버튼 묶음은 맨 아래 줄', () => {
+    expect(phone).toContain('.table--cards thead { display: none; }');
+    expect(phone).toContain(".table--cards td[data-label]::before { content: attr(data-label) ' ';");
+    expect(phone).toContain('.table--cards td.btn-row { display: flex; flex: 1 0 100%;');
+  });
+
+  it('탭은 줄바꿈 없이 칸 폭 안에서 같은 너비', () => {
+    expect(css).toContain('.seg button { white-space: nowrap; }');
+    expect(phone).toContain('.seg { max-width: 100%; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }');
+  });
+
+  it('카드·화면 머리: 넘치면 오른쪽 버튼을 아래 줄로', () => {
+    expect(phone).toContain('.card-head { flex-wrap: wrap; }');
+    expect(phone).toContain('.page-head > div:first-child { flex: 1 1 100%; min-width: 0; }');
+  });
+
+  it('입력·검색창이 카드 밖으로 나가지 않게', () => {
+    expect(css).toContain('fieldset { min-width: 0; }');
+    expect(css).toContain('.input { max-width: 100%; }');
+  });
+
+  it('641~899px 는 지금처럼 레일(데스크톱·태블릿 규칙은 그대로)', () => {
+    expect(block('(max-width: 899px)')).not.toContain('.m-bar');
+  });
+});

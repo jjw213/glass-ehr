@@ -61,6 +61,16 @@ describe('AttendanceCodeManager', () => {
     expect(codesShown()).toEqual(['BUSINESS_TRIP', 'OUTSIDE_WORK', 'REMOTE', 'EDUCATION']);
   });
 
+  it('휴대폰에서 행당 카드로 바뀌는 표(#260): 칸 이름은 data-label, 코드명이 주 칸', async () => {
+    await mount();
+    const table = host.querySelector('table')!;
+    expect(table.classList.contains('table--cards')).toBe(true);
+    const cells = [...table.querySelectorAll('tbody tr')][0].querySelectorAll('td');
+    expect([...cells].map((td) => td.getAttribute('data-label'))).toEqual(['순서', '코드값', null, '처리방식', null, '사용 중', null]);
+    expect(cells[2].classList.contains('table__main')).toBe(true);
+    expect(cells[6].classList.contains('btn-row')).toBe(true);
+  });
+
   it('리프레시 휴가(약정·유급·종일만·연간 5일) 추가 → 수정 → 삭제', async () => {
     const { api, toast } = await mount();
     await act(async () => { buttonByText(host, '코드 추가').click(); });

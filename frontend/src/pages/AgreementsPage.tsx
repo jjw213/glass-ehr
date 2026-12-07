@@ -193,7 +193,7 @@ export function AgreementManager({ api, toast, save }: {
                   <td className="hide-sm muted sm">{r.scopeType === 'ALL' ? '회사 전체' : `사업장 ${r.scopeSiteCode}`} · {r.targetDesc ?? '대상 미입력'}</td>
                   <td className="hide-sm muted sm">{repText(r)}</td>
                   <td><Badge tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge></td>
-                  <td className="code-table__actions">
+                  <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost icon-only" onClick={() => openDetail(r.agreementId)} aria-label={`${r.title} 첨부`}><LuPaperclip /></button>
                     <button className="btn btn--ghost icon-only" onClick={() => open({ mode: 'edit', row: r }, fromRow(r))} aria-label={`${r.title} 수정`}><LuPencil /></button>
                   </td>
