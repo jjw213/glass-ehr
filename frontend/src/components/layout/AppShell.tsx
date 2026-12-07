@@ -22,7 +22,22 @@ import { FamilyLeavesPage } from '../../pages/FamilyLeavesPage';
 import { AppointmentsPage } from '../../pages/AppointmentsPage';
 import { OvertimePage } from '../../pages/OvertimePage';
 import { ApprovalInboxPage } from '../../pages/ApprovalInboxPage';
+import { AttendanceCodesPage } from '../../pages/AttendanceCodesPage';
+import { EnterSettingsPage } from '../../pages/EnterSettingsPage';
+import { EnterCompaniesPage } from '../../pages/EnterCompaniesPage';
+import { TenantRolesPage } from '../../pages/TenantRolesPage';
+import { ApiKeysPage } from '../../pages/ApiKeysPage';
+import { SsoSettingsPage } from '../../pages/SsoSettingsPage';
+import { TargetRulePreviewPage } from '../../pages/TargetRulePreviewPage';
+import { FormBuilderPage } from '../../pages/FormBuilderPage';
+import { FormRequestsPage } from '../../pages/FormRequestsPage';
+import { ModuleOffPage } from '../../pages/ModuleOffPage';
+import { moduleEnabled, moduleOf } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
+import { trialDaysLeft } from '../../api/trial';
+import { seoulToday } from '../../lib/orgTree';
+import { SupportBanner } from '../SupportBanner';
+import { SupportCtx } from '../../state/support';
 
 const PAGES: Record<PageId, () => JSX.Element> = {
   home: HomePage,
@@ -44,24 +59,60 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   privacyLogs: PrivacyLogsPage,
   overtime: OvertimePage,
   approvalInbox: ApprovalInboxPage,
+  attendanceCodes: AttendanceCodesPage,
+  enterSettings: EnterSettingsPage,
+  enterCompanies: EnterCompaniesPage,
+  tenantRoles: TenantRolesPage,
+  apiKeys: ApiKeysPage,
+  sso: SsoSettingsPage,
+  targetRules: TargetRulePreviewPage,
+  forms: FormBuilderPage,
+  formRequests: FormRequestsPage,
 };
+
+/**
+ * 무료체험 안내 배너(#178). 이메일 발송 수단이 없어서 만료 7일·1일 전 안내를 화면으로 한다(운영자에게는 텔레그램).
+ * 체험 중에는 늘 종료일을 보이고, 7일 이내면 강조한다. 체험이 끝나면 고객사가 정지되어 로그인할 수 없다.
+ */
+export function TrialBanner({ trialEndsAt, today = seoulToday() }: { trialEndsAt: string | null; today?: string }) {
+  if (!trialEndsAt) return null;
+  const left = trialDaysLeft(trialEndsAt, today);
+  const end = trialEndsAt.slice(0, 10);
+  const soon = left <= 7;
+  return (
+    <p className={`badge${soon ? ' badge--red' : ''}`} role={soon ? 'alert' : 'status'} aria-label="무료체험 안내">
+      무료체험 중이에요 · {end}에 끝나요{left <= 1 ? (left <= 0 ? ' (오늘 종료)' : ' (내일 종료)') : soon ? ` (${left}일 남음)` : ''}.
+      {' '}계속 쓰려면 운영자에게 정식 전환을 요청해 주세요.
+    </p>
+  );
+}
 
 /** Desktop: top pill bar + floating dock (video 2). Mobile: glass sidebar (video 3). */
 export function AppShell() {
-  const { page } = useStore();
+  const { page, data, refreshSession } = useStore();
   const mobile = useIsMobile();
   const Page = PAGES[page];
+  // 고객사가 끈 대메뉴의 화면에 주소로 들어오면 안내 화면(#154). 데이터를 부르지 않게 화면 자체를 그리지 않는다.
+  const mod = moduleOf(page);
+  const off = !moduleEnabled(mod, data?.me.modules);
   // right after login everything waits for the scene change before rising in
   const [entering, setEntering] = useState(true);
   useEffect(() => { const t = setTimeout(() => setEntering(false), 2200); return () => clearTimeout(t); }, []);
+  const support = data?.me.support ?? null;
   return (
+    <SupportCtx.Provider value={support}>
     <div className={`shell ${mobile ? 'shell--mobile' : 'shell--desktop'}${entering ? ' entering' : ''}`}>
       {mobile ? <MobileSidebar /> : <DesktopNav />}
-      {/* key → remount on page change, which replays the staggered rise animation */}
-      <main key={page} className="page">
-        <Page />
+      {/* 지원 전환 중 띠(#199). 데스크톱·모바일(사이드바) 모두 화면 위에 보인다 */}
+      <SupportBanner status={support} onEnded={() => void refreshSession()} />
+      <TrialBanner trialEndsAt={data?.me.trialEndsAt ?? null} />
+      {/* key → remount on page change, which replays the staggered rise animation.
+          법인을 바꾸면(#120) 화면이 직접 부르는 API(출퇴근·사원 목록 등)도 새 법인으로 다시 불러오게 다시 그린다. */}
+      <main key={`${data?.me.enterCd ?? ''}:${page}`} className="page">
+        {off ? <ModuleOffPage module={mod} /> : <Page />}
       </main>
       <Toasts />
     </div>
+    </SupportCtx.Provider>
   );
 }

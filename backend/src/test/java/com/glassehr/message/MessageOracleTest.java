@@ -29,7 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 @EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
 class MessageOracleTest {
 
-    private static final RequestActor HR = new RequestActor("it-hr", RequestActor.Role.HR, "127.0.0.1");
+    private static final RequestActor HR = new RequestActor("it-hr", RequestActor.Role.HR, "127.0.0.1", "C001");
 
     @Autowired
     private MessageService service;
@@ -41,20 +41,20 @@ class MessageOracleTest {
     private JdbcTemplate jdbc;
 
     private long employee(String name) {
-        return employees.create(new EmployeeCreateRequest("S01", name, "F", LocalDate.of(1880, 1, 1),
+        return employees.create("C001", new EmployeeCreateRequest("S01", name, "F", LocalDate.of(1880, 1, 1),
                 "가상시 예시구 샘플로 0", null, "시험", null, LocalDate.of(1903, 1, 1), null, null, null, "REGULAR", 2400,
                 null, null, null, null, "STAFF", null, null), HR).empId();
     }
 
     private static AuthUser as(long empId) {
-        return new AuthUser("it-" + empId, empId, Set.of("EMPLOYEE"), Set.of(), Set.of(), "127.0.0.1");
+        return new AuthUser("T001", "C001", "C001", "it-" + empId, empId, Set.of("EMPLOYEE"), Set.of(), Set.of(), "127.0.0.1");
     }
 
     private long thread(long... members) {
-        jdbc.update("INSERT INTO msg_thread (created_at) VALUES (SYSTIMESTAMP)");
+        jdbc.update("INSERT INTO msg_thread (enter_cd, created_at) VALUES ('C001', SYSTIMESTAMP)");
         Long id = jdbc.queryForObject("SELECT MAX(thread_id) FROM msg_thread", Long.class);
         for (long m : members) {
-            jdbc.update("INSERT INTO msg_thread_member (thread_id, emp_id) VALUES (?, ?)", id, m);
+            jdbc.update("INSERT INTO msg_thread_member (enter_cd, thread_id, emp_id) VALUES ('C001', ?, ?)", id, m);
         }
         return id;
     }

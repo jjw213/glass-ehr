@@ -8,8 +8,8 @@ import { DEMO_EMPLOYEES } from '../data/org';
 import { toDepts, toSessionUser } from './bootstrap';
 import { messageError } from './messages';
 import {
-  ApiError, type Api, type Approval, type AuthMe, type ChatMessage, type DashboardSummary, type LeaveRequest,
-  type MessageThread, type ThreadMember,
+  ApiError, type Api, type Approval, type AuthMe, type ChatMessage, type DashboardSummary, type EnterCompany, type LeaveRequest,
+  type MessageThread, type TenantInfo, type ThreadMember,
 } from './types';
 
 /** 데모 계정이 연결된 사원(인사팀 팀장 예시사원03). */
@@ -36,7 +36,7 @@ const member = (empId: number): ThreadMember => {
   const e = DEMO_EMPLOYEES.find((x) => x.empId === empId);
   return { empId, name: e?.name ?? `사원${empId}`, deptId: e?.currentDeptId ?? null };
 };
-const view = (m: MockMsg): ChatMessage => ({ id: m.id, senderEmpId: m.sender, mine: m.sender === DEMO_SELF_EMP_ID, text: m.text, sentAt: m.sentAt });
+const view = (m: MockMsg): ChatMessage => ({ id: m.id, senderEmpId: m.sender, mine: m.sender === DEMO_SELF_EMP_ID, text: m.text, sentAt: m.sentAt, kind: 'USER' });
 /** Spring MessageService 처럼 참여자가 아니면 403. */
 const memberThread = (threadId: number) => {
   const t = DEMO_THREADS.find((x) => x.id === threadId);
@@ -69,18 +69,58 @@ function businessDays(from: string, to: string) {
 
 const REPLIES = ['확인했습니다 👍', '네, 반영해서 다시 공유드릴게요.', '감사합니다!', '오후에 잠깐 통화 가능하실까요?'];
 
+/** 데모 법인(가짜 이름). 데모 계정 hr 은 첫 법인 소속이고, 법인 전환 메뉴를 보여 주려고 그룹 관리자 역할도 준다(#120). */
+export const DEMO_COMPANIES: EnterCompany[] = [
+  { enterCd: 'C001', enterName: '글래스HR(예시)' },
+  { enterCd: 'C002', enterName: '글래스물류(예시)' },
+];
+const DEMO_HOME_ENTER = DEMO_COMPANIES[0].enterCd;
+let currentEnter = DEMO_HOME_ENTER;
+/** 데모 고객사 회사 코드(#153). V051 이 기존 고객사 T001 에 준 slug 와 같다. */
+export const DEMO_TENANT_CODE = 't001';
+const DEMO_TENANT_NAME = '글래스HR(예시)';
+/** 로그인 전 회사 코드로 정한 고객사(Spring 세션 속성 대신). null = 미식별 */
+let tenantSource: TenantInfo['source'] | null = null;
+
 export const mockApi: Api = {
   mode: 'mock',
-  async login(loginId, password) {
-    await wait(500);
-    if (loginId.trim() !== 'hr' || password !== '1234') throw new ApiError(401, '아이디 또는 비밀번호가 맞지 않아요');
+  async enterCompanies() {
+    await wait(100);
+    // Spring 처럼 고객사가 정해지지 않으면 빈 목록이 아니라 400(#153).
+    if (!tenantSource) throw new ApiError(400, '회사 코드를 먼저 입력해 주세요');
+    return clone(DEMO_COMPANIES);
   },
-  async logout() { await wait(100); },
+  async currentTenant() { await wait(50); return tenantSource ? { tenantName: DEMO_TENANT_NAME, source: tenantSource, ssoEnabled: false, ssoEnforced: false } : null; },
+  async enterTenantCode(code) {
+    await wait(300);
+    if (code.trim().toLowerCase() !== DEMO_TENANT_CODE) throw new ApiError(404, '회사 코드를 확인해 주세요');
+    tenantSource = 'CODE';
+    return { tenantName: DEMO_TENANT_NAME, source: 'CODE', ssoEnabled: false, ssoEnforced: false };
+  },
+  async clearTenant() { await wait(50); if (tenantSource === 'CODE') tenantSource = null; },
+  async login(enterCd, loginId, password) {
+    await wait(500);
+    if (!tenantSource) throw new ApiError(400, '회사 코드를 먼저 입력해 주세요');
+    // Spring 처럼 회사가 다르면 아이디·비밀번호가 틀린 것과 같은 문구(#119).
+    if (enterCd !== DEMO_HOME_ENTER || loginId.trim() !== 'hr' || password !== '1234') throw new ApiError(401, '아이디 또는 비밀번호가 맞지 않아요');
+    currentEnter = DEMO_HOME_ENTER;
+    tenantSource = 'SESSION';
+  },
+  async switchEnter(enterCd) {
+    await wait(200);
+    if (!DEMO_COMPANIES.some((c) => c.enterCd === enterCd)) throw new ApiError(404, '회사를 찾을 수 없어요');
+    currentEnter = enterCd;
+  },
+  async logout() { await wait(100); currentEnter = DEMO_HOME_ENTER; tenantSource = null; },
   async bootstrap() {
     await wait(200);
     // Spring 과 같은 모양(#77): 데모 계정 hr = 인사팀 예시사원(data/org.ts), 부서는 데모 조직 트리, 요약은 데모 숫자.
+    // 데모는 법인별 데이터를 따로 두지 않고 현재 법인 표시만 바꾼다.
     const self = DEMO_EMPLOYEES.find((e) => e.empId === DEMO_SELF_EMP_ID);
-    const auth: AuthMe = { loginId: ME.loginId, empId: DEMO_SELF_EMP_ID, roles: ['HR'], permissions: ['EMP_READ_ALL', 'EMP_WRITE'], managedDeptIds: [] };
+    const auth: AuthMe = {
+      enterCd: currentEnter, homeEnterCd: DEMO_HOME_ENTER,
+      loginId: ME.loginId, empId: DEMO_SELF_EMP_ID, roles: ['GROUP_ADMIN', 'HR'], permissions: ['EMP_READ_ALL', 'EMP_WRITE', 'ENTER_SWITCH', 'ENTER_COMPANY_MANAGE', 'ROLE_MANAGE', 'API_KEY_MANAGE'], managedDeptIds: [],
+    };
     const now = new Date();
     const dashboard: DashboardSummary = {
       today: ymd(now), headcount: DASHBOARD.headcount, hiredThisMonth: DASHBOARD.hiredThisMonth, presentToday: DASHBOARD.presentToday,
@@ -90,8 +130,9 @@ export const mockApi: Api = {
       }),
     };
     return {
-      me: toSessionUser(auth, self, ME.annualLeave), depts: toDepts(EMP_DEPT_TREE), legacyDepts: clone(DEPTS), dashboard,
+      me: toSessionUser(auth, self, ME.annualLeave, DEMO_COMPANIES), depts: toDepts(EMP_DEPT_TREE), legacyDepts: clone(DEPTS), dashboard,
       approvals: clone(approvals), leaves: clone(leaves), payslips: clone(PAYSLIPS), threads: listThreads(),
+      companies: clone(DEMO_COMPANIES),
     };
   },
   async addLeave(input) {

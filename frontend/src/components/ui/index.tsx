@@ -1,5 +1,8 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
+import { avatarText } from '../../lib/avatarText';
+
+export { DateField, TimeField, MonthField } from './DateFields';
 
 /** CSS custom properties helper: vars({ i: 2 }) → { '--i': 2 } */
 export const vars = (o: Record<string, string | number>) =>
@@ -44,13 +47,16 @@ export function PageHead({ title, sub, right }: { title: ReactNode; sub?: ReactN
 export function Avatar({ name, dept, size = 36, ring }: { name: string; dept?: string; size?: number; ring?: boolean }) {
   const store = useStore();
   const color = (dept && store.dept(dept)?.color) || '#ff7a2f';
+  const text = avatarText(name);
+  // 글자 수에 맞춰 크기 조정: 1글자는 크게, 2글자는 원 안에 한 줄로 들어가게
+  const fontSize = Math.round(size * (Array.from(text).length <= 1 ? 0.42 : 0.34));
   return (
     <span
       className={cx('avatar', ring && 'avatar--ring')}
-      style={{ width: size, height: size, fontSize: size * 0.36, background: `linear-gradient(140deg, ${color}, ${color}99)` }}
+      style={{ width: size, height: size, fontSize, background: `linear-gradient(140deg, ${color}, ${color}99)` }}
       aria-hidden
     >
-      {name.slice(1, 3)}
+      {text}
     </span>
   );
 }

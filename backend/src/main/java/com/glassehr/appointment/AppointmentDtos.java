@@ -18,7 +18,7 @@ public final class AppointmentDtos {
 
     /**
      * 등록·수정 요청. 이후 값은 발령 유형이 바꾸는 항목만 보낸다(그 밖의 항목은 이전 값을 그대로 옮긴다).
-     * 사유는 근로기준법 제23조 제1항(정당한 이유 없는 전직·휴직 등 금지)에 따라 반드시 적는다.
+     * 사유 필수 여부는 발령코드별 사유 규칙(#142)을 서비스가 검사한다. retireReasonCode 는 퇴직 처리방식 발령에만.
      */
     public record AppointmentRequest(
             @NotBlank(message = "발령 유형을 선택해 주세요")
@@ -30,16 +30,13 @@ public final class AppointmentDtos {
             String afterJobGradeCode,
             @Size(max = 30, message = "직책 코드는 30자 이내예요")
             String afterJobTitleCode,
-            @NotBlank(message = "발령 사유를 입력해 주세요(근로기준법 제23조)")
             @Size(max = 1000, message = "발령 사유는 1000자 이내로 써 주세요")
             String reason,
             LocalDate leaveStartDate,
             LocalDate leaveEndDate,
-            // 휴직 유형 공통코드(LEAVE_TYPE). 휴직 발령에만 필수(#115)
-            @Size(max = 30, message = "휴직 유형 코드는 30자 이내예요")
-            String leaveTypeCode) {
+            @Size(max = 30, message = "퇴직사유 코드는 30자 이내예요")
+            String retireReasonCode) {
 
-        /** 휴직 유형 없이 만드는 요청(휴직이 아닌 발령). */
         public AppointmentRequest(String apptTypeCode, LocalDate effectiveDate, Long afterDeptId,
                 String afterJobGradeCode, String afterJobTitleCode, String reason, LocalDate leaveStartDate,
                 LocalDate leaveEndDate) {
@@ -55,7 +52,15 @@ public final class AppointmentDtos {
     public record AppointmentView(long apptId, String apptNo, String apptTypeCode, long empId,
             LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
             LocalDate leaveEndDate, boolean confirmed, LocalDateTime confirmedAt, LocalDateTime createdAt,
-            LocalDateTime updatedAt, Long cancelOfApptId, Long cancelledByApptId, String leaveTypeCode) {
+            LocalDateTime updatedAt, Long cancelOfApptId, Long cancelledByApptId, String retireReasonCode) {
+
+        public AppointmentView(long apptId, String apptNo, String apptTypeCode, long empId,
+                LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
+                LocalDate leaveEndDate, boolean confirmed, LocalDateTime confirmedAt, LocalDateTime createdAt,
+                LocalDateTime updatedAt) {
+            this(apptId, apptNo, apptTypeCode, empId, effectiveDate, before, after, reason, leaveStartDate,
+                    leaveEndDate, confirmed, confirmedAt, createdAt, updatedAt, null, null, null);
+        }
 
         public AppointmentView(long apptId, String apptNo, String apptTypeCode, long empId,
                 LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
@@ -66,25 +71,16 @@ public final class AppointmentDtos {
                     null);
         }
 
-        public AppointmentView(long apptId, String apptNo, String apptTypeCode, long empId,
-                LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
-                LocalDate leaveEndDate, boolean confirmed, LocalDateTime confirmedAt, LocalDateTime createdAt,
-                LocalDateTime updatedAt) {
-            this(apptId, apptNo, apptTypeCode, empId, effectiveDate, before, after, reason, leaveStartDate,
-                    leaveEndDate, confirmed, confirmedAt, createdAt, updatedAt, null, null, null);
-        }
-
         static AppointmentView of(HrAppointment a, Long cancelOfApptId, Long cancelledByApptId) {
             return new AppointmentView(a.getApptId(), a.getApptNo(), a.getApptTypeCode(), a.getEmpId(),
                     a.getEffectiveDate(), a.before(), a.after(), a.getReason(), a.getLeaveStartDate(),
                     a.getLeaveEndDate(), a.isConfirmed(), a.getConfirmedAt(), a.getCreatedAt(), a.getUpdatedAt(),
-                    cancelOfApptId, cancelledByApptId, a.getLeaveTypeCode());
+                    cancelOfApptId, cancelledByApptId, a.getRetireReasonCode());
         }
     }
 
-    /** 취소 발령 등록 요청. 취소에도 사유를 반드시 적는다(근로기준법 제23조 제1항). */
+    /** 취소 발령 등록 요청. 사유 필수 여부는 법인 설정 APPOINTMENT_CANCEL_REASON_REQUIRED(기본 필수, 감사 기록용). */
     public record CancelRequest(
-            @NotBlank(message = "발령 사유를 입력해 주세요(근로기준법 제23조)")
             @Size(max = 1000, message = "발령 사유는 1000자 이내로 써 주세요")
             String reason) {
     }
@@ -118,19 +114,14 @@ public final class AppointmentDtos {
 
     /**
      * 휴직 기간(양끝 포함). {@code endDate}는 복직·퇴직 발령으로 앞당겨졌으면 그 발령일 전날, 아니면 종료 예정일.
-     * 근태(연차·육아휴직)가 쓴다. {@code leaveTypeCode}는 휴직 유형 공통코드(LEAVE_TYPE, #115).
+     * 근태(연차·육아휴직)가 쓴다.
      */
     public record LeavePeriodView(long empId, long leaveApptId, LocalDate startDate, LocalDate plannedEndDate,
-            LocalDate endDate, Long endedByApptId, String reason, String leaveTypeCode) {
-
-        public LeavePeriodView(long empId, long leaveApptId, LocalDate startDate, LocalDate plannedEndDate,
-                LocalDate endDate, Long endedByApptId, String reason) {
-            this(empId, leaveApptId, startDate, plannedEndDate, endDate, endedByApptId, reason, null);
-        }
+            LocalDate endDate, Long endedByApptId, String reason) {
 
         static LeavePeriodView of(AppointmentHistory.LeavePeriod p) {
             return new LeavePeriodView(p.empId(), p.leaveApptId(), p.startDate(), p.plannedEndDate(), p.endDate(),
-                    p.endedByApptId(), p.reason(), p.leaveTypeCode());
+                    p.endedByApptId(), p.reason());
         }
     }
 }

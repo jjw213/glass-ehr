@@ -10,21 +10,38 @@ import java.util.TreeSet;
 /**
  * 요청한 로그인 사용자. 역할·권한은 DB(app_user_role·app_role_permission)에서 읽는다(요청 헤더의 역할은 믿지 않음).
  *
- * @param loginId        로그인 ID
+ * @param tenantId       현재 고객사 = 주체 법인이 속한 고객사(#151, docs/saas-design.md 2.3). 현재 법인도 같은 고객사다
+ * @param enterCd        현재 법인. 모든 업무 조회·수정의 법인 조건은 이 값만 쓴다(docs/tenant-design.md 4.2)
+ * @param homeEnterCd    주체 법인 = 로그인한 법인. loginId·empId·역할은 이 법인의 계정 기준
+ * @param loginId        로그인 ID(주체 법인 안에서 유일)
  * @param empId          연결된 사원(없으면 null — 시스템 관리자 계정 등)
  * @param roles          역할 코드(부여 역할 + 자동 역할 DEPT_HEAD·EMPLOYEE)
  * @param permissions    역할 권한의 합
  * @param managedDeptIds 부서장으로 맡은 부서와 모든 하위부서(오늘 기준). 부서장이 아니면 빈 집합
  * @param clientIp       접속 IP(로그용)
+ * @param support        사용자 지원 전환 중이면 관리자 정보(#197). 이때 나머지 값은 모두 대상자 기준이다. 평소엔 null
  */
-public record AuthUser(String loginId, Long empId, Set<String> roles, Set<Permission> permissions,
-        Set<Long> managedDeptIds, String clientIp) {
+public record AuthUser(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
+        Set<String> roles, Set<Permission> permissions, Set<Long> managedDeptIds, String clientIp, SupportContext support) {
+
+    /** 지원 전환이 아닌 평소 사용자. */
+    public AuthUser(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
+            Set<String> roles, Set<Permission> permissions, Set<Long> managedDeptIds, String clientIp) {
+        this(tenantId, enterCd, homeEnterCd, loginId, empId, roles, permissions, managedDeptIds, clientIp, null);
+    }
+
+    /** 같은 사용자에 지원 전환 정보를 붙인 값. */
+    public AuthUser withSupport(SupportContext ctx) {
+        return new AuthUser(tenantId, enterCd, homeEnterCd, loginId, empId, roles, permissions, managedDeptIds, clientIp, ctx);
+    }
 
     public static final String ROLE_ADMIN = "ADMIN";
     public static final String ROLE_HR = "HR";
     public static final String ROLE_PAYROLL = "PAYROLL";
     public static final String ROLE_DEPT_HEAD = "DEPT_HEAD";
     public static final String ROLE_EMPLOYEE = "EMPLOYEE";
+    /** 그룹 관리자: 법인을 전환해 다른 법인 데이터를 본다(V033). */
+    public static final String ROLE_GROUP_ADMIN = "GROUP_ADMIN";
 
     public AuthUser {
         roles = Collections.unmodifiableSet(new TreeSet<>(roles));
@@ -84,11 +101,16 @@ public record AuthUser(String loginId, Long empId, Set<String> roles, Set<Permis
             r = RequestActor.Role.HR;
         } else if (roles.contains(ROLE_PAYROLL)) {
             r = RequestActor.Role.PAYROLL;
+        } else if (has(Permission.RRN_REVEAL)) {
+            // 사용자 정의 역할과 편집 가능한 기본 역할도 서비스의 기존 원문 조회 검사까지 통과시킨다.
+            r = RequestActor.Role.HR;
         } else if (roles.contains(ROLE_ADMIN)) {
             r = RequestActor.Role.ADMIN;
         } else {
             r = RequestActor.Role.EMPLOYEE;
         }
-        return new RequestActor(loginId, r, clientIp);
+        // 지원 전환 중이면 관리자·전환 id 를 함께 넘겨 주민등록번호 열람 로그에 남긴다(#198, 설계 4.3).
+        return support == null ? new RequestActor(loginId, r, clientIp, homeEnterCd)
+                : new RequestActor(loginId, r, clientIp, homeEnterCd, support.supportId(), support.actorLoginId());
     }
 }

@@ -1,0 +1,297 @@
+package com.glassehr.form;
+
+import com.glassehr.approval.ApprovalException;
+import com.glassehr.approval.ApprovalService;
+import com.glassehr.auth.AuthUser;
+import com.glassehr.code.CodeGroupRepository;
+import com.glassehr.code.CommonCode;
+import com.glassehr.code.CommonCodeRepository;
+import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.form.FormDtos.AvailableForm;
+import com.glassehr.form.FormDtos.CreateFormRequest;
+import com.glassehr.form.FormDtos.CreateVersionRequest;
+import com.glassehr.form.FormDtos.FormView;
+import com.glassehr.form.FormDtos.RequestDetail;
+import com.glassehr.form.FormDtos.RequestSummary;
+import com.glassehr.form.FormDtos.SubmitRequest;
+import com.glassehr.form.FormDtos.UpdateFormRequest;
+import com.glassehr.form.FormDtos.VersionView;
+import com.glassehr.form.FormSchema.Field;
+import com.glassehr.form.FormSchema.InvalidException;
+import com.glassehr.target.TargetEvaluator;
+import com.glassehr.target.TargetRule;
+import com.glassehr.target.TargetRuleException;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 신청서 양식 빌더(docs/common-parts-design.md 4장). 양식·버전 관리, 제출 검증, 결재 올리기.
+ * 법인은 세션에서만 꺼내고, 다른 법인 양식·신청서는 없는 것과 같이 404.
+ * 법정 처리가 붙는 신청(휴가 차감, 연장근로 한도·가산)은 사용자 양식으로 만들지 않고 기존 모듈 유형을 쓴다(4.4).
+ */
+@Service
+public class FormService {
+
+    static final Set<String> LINK_TYPES = Set.of("NONE");
+    private static final Pattern FORM_KEY = Pattern.compile("^[A-Z][A-Z0-9_]{0,19}$");
+
+    private final FormStore store;
+    private final FormRequestApprovalHandler handler;
+    private final ApprovalService approvals;
+    private final TargetEvaluator targets;
+    private final CodeGroupRepository codeGroups;
+    private final CommonCodeRepository codes;
+    private final EmployeeRepository employees;
+    private final Clock clock;
+
+    @Autowired
+    public FormService(FormStore store, FormRequestApprovalHandler handler, ApprovalService approvals,
+            TargetEvaluator targets, CodeGroupRepository codeGroups, CommonCodeRepository codes,
+            EmployeeRepository employees) {
+        this(store, handler, approvals, targets, codeGroups, codes, employees, Clock.system(ZoneId.of("Asia/Seoul")));
+    }
+
+    FormService(FormStore store, FormRequestApprovalHandler handler, ApprovalService approvals,
+            TargetEvaluator targets, CodeGroupRepository codeGroups, CommonCodeRepository codes,
+            EmployeeRepository employees, Clock clock) {
+        this.store = store;
+        this.handler = handler;
+        this.approvals = approvals;
+        this.targets = targets;
+        this.codeGroups = codeGroups;
+        this.codes = codes;
+        this.employees = employees;
+        this.clock = clock;
+    }
+
+    // ---------------------------------------------------------------- 양식 관리
+
+    @Transactional(readOnly = true)
+    public List<FormView> forms(AuthUser user) {
+        String enterCd = user.enterCd();
+        LocalDate today = LocalDate.now(clock);
+        return store.forms(enterCd).stream().map(f -> view(enterCd, f, today)).toList();
+    }
+
+    @Transactional
+    public FormView create(AuthUser user, CreateFormRequest req) {
+        String enterCd = user.enterCd();
+        String key = req.formKey() == null ? "" : req.formKey().strip();
+        if (!FORM_KEY.matcher(key).matches()) {
+            throw bad("양식 키는 영문 대문자로 시작하는 영문 대문자·숫자·밑줄 20자 이내로 정해 주세요");
+        }
+        String name = name(req.name());
+        if (store.formByKey(enterCd, key).isPresent()) {
+            throw new ApprovalException(HttpStatus.CONFLICT, "같은 양식 키가 이미 있어요: " + key);
+        }
+        long id = store.insertForm(enterCd, key, name, targetJson(enterCd, req.target()), user.loginId(),
+                LocalDateTime.now(clock));
+        return view(enterCd, requireForm(enterCd, id), LocalDate.now(clock));
+    }
+
+    @Transactional
+    public FormView update(AuthUser user, long formId, UpdateFormRequest req) {
+        String enterCd = user.enterCd();
+        FormStore.FormDef f = store.lockForm(enterCd, formId).orElseThrow(() -> notFound(formId));
+        boolean use = req.use() == null ? f.use() : req.use();
+        store.updateForm(enterCd, formId, name(req.name()), targetJson(enterCd, req.target()), use,
+                user.loginId(), LocalDateTime.now(clock));
+        return view(enterCd, requireForm(enterCd, formId), LocalDate.now(clock));
+    }
+
+    @Transactional(readOnly = true)
+    public List<VersionView> versions(AuthUser user, long formId) {
+        requireForm(user.enterCd(), formId);
+        return store.versions(user.enterCd(), formId).stream().map(VersionView::of).toList();
+    }
+
+    /**
+     * 새 버전을 만든다. 만든 버전은 칸·연계 설정 모두 고치지 않는다(4.5). 적용시작일은 오늘 이후,
+     * 날짜 d 에는 effective_from ≤ d 중 가장 늦은 버전을 쓴다(7.2).
+     */
+    @Transactional
+    public VersionView createVersion(AuthUser user, long formId, CreateVersionRequest req) {
+        String enterCd = user.enterCd();
+        store.lockForm(enterCd, formId).orElseThrow(() -> notFound(formId));
+        LocalDate today = LocalDate.now(clock);
+        if (req.effectiveFrom() == null || req.effectiveFrom().isBefore(today)) {
+            throw bad("적용 시작일은 오늘(" + today + ") 이후로 정해 주세요");
+        }
+        String linkType = req.linkType() == null ? "NONE" : req.linkType();
+        if (!LINK_TYPES.contains(linkType)) {
+            // 결정 필요 9: 급여 입력 원장 등 연계 대상이 아직 없어 1차는 '연계 없음'만 받는다.
+            throw bad("아직 지원하지 않는 연계 종류예요: " + linkType);
+        }
+        List<Field> fields = req.fields();
+        try {
+            FormSchema.validateDefinition(fields, g -> codeGroups.existsByEnterCdAndGroupCode(enterCd, g));
+        } catch (InvalidException e) {
+            throw bad(e.getMessage());
+        }
+        List<FormStore.Version> existing = store.versions(enterCd, formId);
+        if (existing.stream().anyMatch(v -> v.effectiveFrom().equals(req.effectiveFrom()))) {
+            throw new ApprovalException(HttpStatus.CONFLICT,
+                    req.effectiveFrom() + "에 시작하는 버전이 이미 있어요. 다른 날짜로 새 버전을 만들어 주세요");
+        }
+        int no = existing.stream().mapToInt(FormStore.Version::versionNo).max().orElse(0) + 1;
+        long id = store.insertVersion(enterCd, formId, no, FormSchema.toJson(fields), linkType, req.effectiveFrom(),
+                user.loginId(), LocalDateTime.now(clock));
+        return VersionView.of(store.version(enterCd, id).orElseThrow());
+    }
+
+    // ---------------------------------------------------------------- 신청
+
+    /** 오늘 쓸 수 있는 양식: 사용 중, 오늘 버전이 있고, 대상자 조건(기준일 = 신청일, 4.3)에 맞는 것. */
+    @Transactional(readOnly = true)
+    public List<AvailableForm> available(AuthUser user) {
+        long empId = requireEmp(user);
+        String enterCd = user.enterCd();
+        LocalDate today = LocalDate.now(clock);
+        List<AvailableForm> out = new ArrayList<>();
+        for (FormStore.FormDef f : store.forms(enterCd)) {
+            if (!f.use() || !isTarget(enterCd, f, empId, today)) {
+                continue;
+            }
+            store.versionOn(enterCd, f.formId(), today).ifPresent(v -> out.add(new AvailableForm(f.formId(), f.name(),
+                    FormDtos.CUSTOM_PREFIX + f.formKey(), v.versionId(), v.versionNo(),
+                    FormSchema.fieldsFromJson(v.fieldsJson()))));
+        }
+        return out;
+    }
+
+    /**
+     * 신청서를 제출한다. 오늘 버전의 칸 정의로 서버가 다시 검증하고(4.2), 버전 ID·입력값을 저장한 뒤
+     * "CUSTOM:" + 양식 키 결재선으로 결재를 올린다(4.3, request_ref = 신청서 ID).
+     */
+    @Transactional
+    public RequestDetail submit(AuthUser user, SubmitRequest req) {
+        String enterCd = user.enterCd();
+        if (req.formId() == null) {
+            throw bad("양식을 골라 주세요");
+        }
+        FormStore.FormDef f = requireForm(enterCd, req.formId());
+        long empId = requireEmp(user);
+        if (!f.use()) {
+            throw bad("사용하지 않는 양식이에요");
+        }
+        LocalDate today = LocalDate.now(clock);
+        if (!isTarget(enterCd, f, empId, today)) {
+            throw new ApprovalException(HttpStatus.FORBIDDEN, "이 양식을 쓸 수 있는 대상이 아니에요");
+        }
+        FormStore.Version v = store.versionOn(enterCd, f.formId(), today)
+                .orElseThrow(() -> ApprovalException.rejected("오늘 쓸 수 있는 양식 버전이 없어요"));
+        Map<String, Object> values;
+        try {
+            values = FormSchema.validateValues(FormSchema.fieldsFromJson(v.fieldsJson()), req.values(),
+                    lookup(enterCd));
+        } catch (InvalidException e) {
+            throw bad(e.getMessage());
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        long id = store.insertRequest(enterCd, f.formId(), v.versionId(), empId, f.name(), FormSchema.toJson(values),
+                now);
+        approvals.submit(enterCd, FormDtos.CUSTOM_PREFIX + f.formKey(), id, f.name(), empId);
+        return detail(enterCd, id);
+    }
+
+    @Transactional(readOnly = true)
+    public List<RequestSummary> mine(AuthUser user) {
+        return store.requestsOf(user.enterCd(), requireEmp(user)).stream().map(RequestSummary::of).toList();
+    }
+
+    /** 내 신청서 상세. 신청서가 가리키는 버전으로 보여 준다(4.5). 결재자는 결재 상세(requestDetail)로 본다. */
+    @Transactional(readOnly = true)
+    public RequestDetail get(AuthUser user, long requestId) {
+        long empId = requireEmp(user);
+        FormStore.Request r = store.request(user.enterCd(), requestId)
+                .filter(x -> x.empId() == empId)
+                .orElseThrow(() -> new ApprovalException(HttpStatus.NOT_FOUND,
+                        "신청서(" + requestId + ")를 찾을 수 없어요"));
+        return handler.detail(user.enterCd(), r);
+    }
+
+    // ---------------------------------------------------------------- 내부
+
+    private RequestDetail detail(String enterCd, long requestId) {
+        return handler.detail(enterCd, store.request(enterCd, requestId).orElseThrow());
+    }
+
+    private FormSchema.Lookup lookup(String enterCd) {
+        return new FormSchema.Lookup() {
+            @Override
+            public boolean codeExists(String group, String code) {
+                return codes.findByEnterCdAndGroupCodeAndCode(enterCd, group, code).map(CommonCode::isActive)
+                        .orElse(false);
+            }
+
+            @Override
+            public boolean employeeExists(long empId) {
+                return employees.findByEnterCdAndEmpId(enterCd, empId).isPresent();
+            }
+        };
+    }
+
+    private boolean isTarget(String enterCd, FormStore.FormDef f, long empId, LocalDate date) {
+        if (f.targetRule() == null) {
+            return true;
+        }
+        TargetRule rule = targets.fromJson(f.targetRule());
+        return targets.matches(enterCd, empId, rule, date);
+    }
+
+    private String targetJson(String enterCd, TargetRule rule) {
+        if (rule == null) {
+            return null;
+        }
+        try {
+            return targets.toJson(enterCd, rule);
+        } catch (TargetRuleException e) {
+            throw bad(e.getMessage());
+        }
+    }
+
+    private FormView view(String enterCd, FormStore.FormDef f, LocalDate today) {
+        VersionView current = store.versionOn(enterCd, f.formId(), today).map(VersionView::of).orElse(null);
+        TargetRule rule = f.targetRule() == null ? null : targets.fromJson(f.targetRule());
+        return new FormView(f.formId(), f.formKey(), FormDtos.CUSTOM_PREFIX + f.formKey(), f.name(), rule, f.use(),
+                current);
+    }
+
+    private FormStore.FormDef requireForm(String enterCd, long formId) {
+        return store.form(enterCd, formId).orElseThrow(() -> notFound(formId));
+    }
+
+    private static String name(String raw) {
+        String name = raw == null ? "" : raw.strip();
+        if (name.isEmpty() || name.length() > 100) {
+            throw bad("양식 이름을 100자 이내로 적어 주세요");
+        }
+        return name;
+    }
+
+    private static long requireEmp(AuthUser user) {
+        if (user.empId() == null) {
+            throw new ApprovalException(HttpStatus.FORBIDDEN, "사원과 연결된 계정만 신청할 수 있어요");
+        }
+        return user.empId();
+    }
+
+    private static ApprovalException notFound(long formId) {
+        return new ApprovalException(HttpStatus.NOT_FOUND, "양식(" + formId + ")을 찾을 수 없어요");
+    }
+
+    private static ApprovalException bad(String msg) {
+        return new ApprovalException(HttpStatus.BAD_REQUEST, msg);
+    }
+}

@@ -32,14 +32,14 @@ class DashboardServiceTest {
 
     @BeforeEach
     void setUp() {
-        when(employees.list(true)).thenReturn(List.of(
+        when(employees.list(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(true))).thenReturn(List.of(
                 emp(1, 10L, LocalDate.of(2099, 3, 1), null),          // 이번 달 입사, 부서장 범위
                 emp(2, 11L, LocalDate.of(2090, 1, 1), null),          // 하위부서, 오늘 출근
                 emp(3, 20L, LocalDate.of(2098, 4, 30), null),         // 다른 부서, 12개월 전 달(4월)
                 emp(4, 20L, LocalDate.of(2080, 1, 1), LocalDate.of(2099, 2, 28)), // 지난달 퇴직
                 emp(5, 10L, LocalDate.of(2098, 3, 31), null)));       // 12개월 범위 밖(13개월 전)
         // 퇴직자 4번의 출근 기록은 재직 인원 기준 오늘 출근에 넣지 않는다
-        when(punches.findEmpIdsByWorkDateAndType(TODAY, AttendancePunch.Type.IN)).thenReturn(List.of(2L, 3L, 4L));
+        when(punches.findEmpIdsByWorkDateAndType("C001", TODAY, AttendancePunch.Type.IN)).thenReturn(List.of(2L, 3L, 4L));
     }
 
     @Test

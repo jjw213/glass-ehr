@@ -24,7 +24,7 @@ const THREADS: MessageThread[] = [
   { id: 5, members: [{ empId: 8, name: '가짜상대', deptId: 3 }], preview: '두 번째', lastSentAt: '2099-03-02T09:01:00', unread: 1 },
   { id: 6, members: [{ empId: 9, name: '다른상대', deptId: null }], preview: '', lastSentAt: null, unread: 0 },
 ];
-const msg = (id: number, mine: boolean, text: string): ChatMessage => ({ id, senderEmpId: mine ? 1 : 8, mine, text, sentAt: '2099-03-02T09:00:00' });
+const msg = (id: number, mine: boolean, text: string): ChatMessage => ({ id, senderEmpId: mine ? 1 : 8, mine, text, sentAt: '2099-03-02T09:00:00', kind: 'USER' });
 
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 const deferred = <T,>() => {
@@ -39,7 +39,7 @@ describe('MessagesPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     data = {
-      me: { loginId: 'emp1', empId: 1, name: '가짜사원', dept: '', role: 'EMPLOYEE', roles: [], permissions: [], annualLeave: 15 },
+      me: { loginId: 'emp1', empId: 1, name: '가짜사원', dept: '', role: 'EMPLOYEE', roles: [], permissions: [], enterCd: 'C001', enterName: '가짜법인', homeEnterCd: 'C001', annualLeave: 15 }, companies: [],
       depts: [], legacyDepts: [], dashboard: null, approvals: [], leaves: [], payslips: [], threads: THREADS,
     };
     store.loadMessages.mockResolvedValue({ messages: [msg(10, false, '첫 번째'), msg(11, false, '두 번째')], hasMore: true });
@@ -58,6 +58,20 @@ describe('MessagesPage', () => {
     expect(text).toContain('첫 번째');
     expect(text).toContain('이전 메시지 보기');
     expect(store.markRead).toHaveBeenCalledWith(5);
+  });
+
+  it('#200 지원 전환 시스템 알림은 말풍선 대신 카드로 그리고, 그 방에서 보낸 답장은 그대로 보낸다', async () => {
+    store.loadMessages.mockResolvedValue({
+      messages: [{ ...msg(30, false, '[지원 전환 종료] 가짜상대 관리자가 내 계정 화면 보기를 마쳤어요.'), kind: 'SUPPORT_LOGIN_END' }],
+      hasMore: false,
+    });
+    act(() => root.render(<MessagesPage />));
+    await flush();
+    const card = host.querySelector('.system-notice');
+    expect(card?.textContent).toContain('시스템 · 가짜상대 관리자 지원 전환');
+    expect(card?.textContent).toContain('수정·삭제 불가');
+    expect(host.querySelectorAll('.bubble')).toHaveLength(0);
+    expect(card?.querySelector('button')).toBeNull();
   });
 
   it('이전 메시지는 첫 메시지 id 를 beforeId 로 받는다', async () => {

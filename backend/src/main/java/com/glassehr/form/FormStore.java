@@ -1,0 +1,195 @@
+package com.glassehr.form;
+
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Repository;
+
+/**
+ * 신청서 양식·버전·신청서 DB 접근(#217, V075 form_def·form_def_version·form_request).
+ * 모든 조회에 법인 조건을 건다. 법인은 부르는 쪽이 세션(또는 결재 문서)에서 꺼낸 값이다.
+ * 버전 행은 넣기만 하고 고치지 않는다(common-parts-design 4.5).
+ */
+@Repository
+public class FormStore {
+
+    private final JdbcTemplate jdbc;
+
+    public FormStore(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public record FormDef(long formId, String formKey, String name, String targetRule, boolean use,
+            LocalDateTime updatedAt) {
+    }
+
+    public record Version(long versionId, long formId, int versionNo, String fieldsJson, String linkType,
+            LocalDate effectiveFrom, String createdBy, LocalDateTime createdAt) {
+    }
+
+    public record Request(long requestId, long formId, long versionId, long empId, String title, String valuesJson,
+            String status, LocalDateTime submittedAt, LocalDateTime decidedAt) {
+    }
+
+    private static final String FORM_COLS = "form_id, form_key, form_name, target_rule, use_yn, updated_at";
+    private static final String VER_COLS = "version_id, form_id, version_no, fields_json, link_type, effective_from,"
+            + " created_by, created_at";
+    private static final String REQ_COLS = "request_id, form_id, version_id, emp_id, title, values_json, status,"
+            + " submitted_at, decided_at";
+
+    private static FormDef form(ResultSet rs, int i) throws SQLException {
+        return new FormDef(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                "Y".equals(rs.getString(5)), rs.getTimestamp(6).toLocalDateTime());
+    }
+
+    private static Version version(ResultSet rs, int i) throws SQLException {
+        return new Version(rs.getLong(1), rs.getLong(2), rs.getInt(3), rs.getString(4), rs.getString(5),
+                rs.getDate(6).toLocalDate(), rs.getString(7), rs.getTimestamp(8).toLocalDateTime());
+    }
+
+    private static Request request(ResultSet rs, int i) throws SQLException {
+        Timestamp decided = rs.getTimestamp(9);
+        return new Request(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getString(5),
+                rs.getString(6), rs.getString(7), rs.getTimestamp(8).toLocalDateTime(),
+                decided == null ? null : decided.toLocalDateTime());
+    }
+
+    // ---------------------------------------------------------------- 양식
+
+    public List<FormDef> forms(String enterCd) {
+        return jdbc.query("SELECT " + FORM_COLS + " FROM form_def WHERE enter_cd = ? ORDER BY form_name, form_id",
+                FormStore::form, enterCd);
+    }
+
+    public Optional<FormDef> form(String enterCd, long formId) {
+        return jdbc.query("SELECT " + FORM_COLS + " FROM form_def WHERE enter_cd = ? AND form_id = ?",
+                FormStore::form, enterCd, formId).stream().findFirst();
+    }
+
+    public Optional<FormDef> formByKey(String enterCd, String formKey) {
+        return jdbc.query("SELECT " + FORM_COLS + " FROM form_def WHERE enter_cd = ? AND form_key = ?",
+                FormStore::form, enterCd, formKey).stream().findFirst();
+    }
+
+    /** 양식 행을 잠근다(버전 번호를 매길 때 직렬화). */
+    public Optional<FormDef> lockForm(String enterCd, long formId) {
+        return jdbc.query("SELECT " + FORM_COLS + " FROM form_def WHERE enter_cd = ? AND form_id = ? FOR UPDATE",
+                FormStore::form, enterCd, formId).stream().findFirst();
+    }
+
+    public long insertForm(String enterCd, String formKey, String name, String targetRule, String by,
+            LocalDateTime now) {
+        KeyHolder kh = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement("INSERT INTO form_def (enter_cd, form_key, form_name,"
+                    + " target_rule, use_yn, created_by, created_at, updated_by, updated_at)"
+                    + " VALUES (?, ?, ?, ?, 'Y', ?, ?, ?, ?)", new String[] {"form_id"});
+            ps.setString(1, enterCd);
+            ps.setString(2, formKey);
+            ps.setString(3, name);
+            ps.setString(4, targetRule);
+            ps.setString(5, by);
+            ps.setTimestamp(6, Timestamp.valueOf(now));
+            ps.setString(7, by);
+            ps.setTimestamp(8, Timestamp.valueOf(now));
+            return ps;
+        }, kh);
+        return kh.getKey().longValue();
+    }
+
+    public void updateForm(String enterCd, long formId, String name, String targetRule, boolean use, String by,
+            LocalDateTime now) {
+        jdbc.update("UPDATE form_def SET form_name = ?, target_rule = ?, use_yn = ?, updated_by = ?, updated_at = ?"
+                + " WHERE enter_cd = ? AND form_id = ?", name, targetRule, use ? "Y" : "N", by,
+                Timestamp.valueOf(now), enterCd, formId);
+    }
+
+    // ---------------------------------------------------------------- 버전
+
+    public List<Version> versions(String enterCd, long formId) {
+        return jdbc.query("SELECT " + VER_COLS + " FROM form_def_version WHERE enter_cd = ? AND form_id = ?"
+                + " ORDER BY version_no DESC", FormStore::version, enterCd, formId);
+    }
+
+    public Optional<Version> version(String enterCd, long versionId) {
+        return jdbc.query("SELECT " + VER_COLS + " FROM form_def_version WHERE enter_cd = ? AND version_id = ?",
+                FormStore::version, enterCd, versionId).stream().findFirst();
+    }
+
+    /** 날짜 d 에 쓰는 버전 = effective_from ≤ d 중 가장 늦은 행(common-parts-design 7.2). */
+    public Optional<Version> versionOn(String enterCd, long formId, LocalDate date) {
+        return jdbc.query("SELECT " + VER_COLS + " FROM form_def_version WHERE enter_cd = ? AND form_id = ?"
+                + " AND effective_from <= ? ORDER BY effective_from DESC FETCH FIRST 1 ROWS ONLY",
+                FormStore::version, enterCd, formId, java.sql.Date.valueOf(date)).stream().findFirst();
+    }
+
+    public long insertVersion(String enterCd, long formId, int versionNo, String fieldsJson, String linkType,
+            LocalDate effectiveFrom, String by, LocalDateTime now) {
+        KeyHolder kh = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement("INSERT INTO form_def_version (enter_cd, form_id,"
+                    + " version_no, fields_json, link_type, effective_from, created_by, created_at)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", new String[] {"version_id"});
+            ps.setString(1, enterCd);
+            ps.setLong(2, formId);
+            ps.setInt(3, versionNo);
+            ps.setString(4, fieldsJson);
+            ps.setString(5, linkType);
+            ps.setDate(6, java.sql.Date.valueOf(effectiveFrom));
+            ps.setString(7, by);
+            ps.setTimestamp(8, Timestamp.valueOf(now));
+            return ps;
+        }, kh);
+        return kh.getKey().longValue();
+    }
+
+    // ---------------------------------------------------------------- 신청서
+
+    public long insertRequest(String enterCd, long formId, long versionId, long empId, String title,
+            String valuesJson, LocalDateTime now) {
+        KeyHolder kh = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement("INSERT INTO form_request (enter_cd, form_id, version_id,"
+                    + " emp_id, title, values_json, status, submitted_at) VALUES (?, ?, ?, ?, ?, ?, 'IN_PROGRESS', ?)",
+                    new String[] {"request_id"});
+            ps.setString(1, enterCd);
+            ps.setLong(2, formId);
+            ps.setLong(3, versionId);
+            ps.setLong(4, empId);
+            ps.setString(5, title);
+            ps.setString(6, valuesJson);
+            ps.setTimestamp(7, Timestamp.valueOf(now));
+            return ps;
+        }, kh);
+        return kh.getKey().longValue();
+    }
+
+    public Optional<Request> request(String enterCd, long requestId) {
+        return jdbc.query("SELECT " + REQ_COLS + " FROM form_request WHERE enter_cd = ? AND request_id = ?",
+                FormStore::request, enterCd, requestId).stream().findFirst();
+    }
+
+    public Optional<Request> lockRequest(String enterCd, long requestId) {
+        return jdbc.query("SELECT " + REQ_COLS + " FROM form_request WHERE enter_cd = ? AND request_id = ?"
+                + " FOR UPDATE", FormStore::request, enterCd, requestId).stream().findFirst();
+    }
+
+    public List<Request> requestsOf(String enterCd, long empId) {
+        return jdbc.query("SELECT " + REQ_COLS + " FROM form_request WHERE enter_cd = ? AND emp_id = ?"
+                + " ORDER BY request_id DESC FETCH FIRST 200 ROWS ONLY", FormStore::request, enterCd, empId);
+    }
+
+    /** 진행 중인 신청서만 결재 결과로 바꾼다. 바뀐 행 수. */
+    public int decide(String enterCd, long requestId, String status, LocalDateTime now) {
+        return jdbc.update("UPDATE form_request SET status = ?, decided_at = ? WHERE enter_cd = ? AND request_id = ?"
+                + " AND status = 'IN_PROGRESS'", status, Timestamp.valueOf(now), enterCd, requestId);
+    }
+}

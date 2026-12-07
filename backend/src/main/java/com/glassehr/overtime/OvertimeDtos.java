@@ -22,12 +22,25 @@ public final class OvertimeDtos {
             @NotNull(message = "종료 시각을 적어 주세요") LocalDateTime endAt,
             @Min(value = 0, message = "휴게시간은 0분 이상이어야 해요")
             @Max(value = 1440, message = "휴게시간이 너무 길어요") Integer breakMinutes,
-            @NotBlank(message = "사유를 적어 주세요") @Size(max = 500, message = "사유는 500자까지예요") String reason) {
+            @NotBlank(message = "사유를 적어 주세요") @Size(max = 500, message = "사유는 500자까지예요") String reason,
+            /** 보상 방식(#161). null 이면 법인 기본 방식. 다른 방식은 법인 설정이 사원 선택을 허용할 때만. */
+            CompensationMethod compMethod) {
+
+        public CreateRequest(OvertimeRequest.Kind workKind, LocalDateTime startAt, LocalDateTime endAt,
+                Integer breakMinutes, String reason) {
+            this(workKind, startAt, endAt, breakMinutes, reason, null);
+        }
     }
 
     public record RequestView(long requestId, long empId, OvertimeRequest.Kind workKind, LocalDate workDate,
             LocalDateTime startAt, LocalDateTime endAt, int breakMinutes, int plannedMinutes, String reason,
-            OvertimeRequest.Status status, LocalDateTime requestedAt, LocalDateTime decidedAt, Long approvalId) {
+            OvertimeRequest.Status status, LocalDateTime requestedAt, LocalDateTime decidedAt, Long approvalId,
+            CompensationMethod compMethod) {
+    }
+
+    /** 사용기한이 지난 미사용 보상휴가(#161). remainingMinutes 가 수당 지급 대상 시간이다. */
+    public record ExpiredCompLeaveView(long grantId, long empId, long requestId, LocalDate workDate, int workMinutes,
+            int grantedMinutes, int usedMinutes, int remainingMinutes, LocalDate expiresOn) {
     }
 
     public record AuthRequest(

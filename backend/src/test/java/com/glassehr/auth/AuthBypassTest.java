@@ -78,6 +78,9 @@ class AuthBypassTest {
     private CommonCodeService codes;
 
     @MockitoBean
+    private com.glassehr.code.AppointmentTypeRules apptRules;
+
+    @MockitoBean
     private PrivacyLogService logs;
 
     private static EmployeeView view(long empId, long deptId) {
@@ -103,15 +106,15 @@ class AuthBypassTest {
     @BeforeEach
     void setUp() {
         clearInvocations(privacyLog);
-        when(employees.list(anyBoolean())).thenReturn(List.of(
+        when(employees.list(any(), anyBoolean())).thenReturn(List.of(
                 summary(TestAuthUsers.EMP_EMP, OTHER_DEPT),
                 summary(TestAuthUsers.HEAD_EMP, TestAuthUsers.HEAD_DEPT),
                 summary(20, TestAuthUsers.HEAD_DEPT),
                 summary(21, TestAuthUsers.HEAD_SUB_DEPT),
                 summary(22, OTHER_DEPT),
                 summary(23, null)));
-        when(employees.get(anyLong())).thenAnswer(inv -> {
-            long id = inv.getArgument(0);
+        when(employees.get(any(), anyLong())).thenAnswer(inv -> {
+            long id = inv.getArgument(1);
             return switch ((int) id) {
                 case 5 -> view(5, OTHER_DEPT);
                 case 7 -> view(7, TestAuthUsers.HEAD_DEPT);
@@ -151,10 +154,10 @@ class AuthBypassTest {
     @Test
     void 개인정보_API를_로그인없이_부르면_거부_로그가_남는다() throws Exception {
         mvc.perform(as(get("/api/employees/22/rrn"), "nobody")).andExpect(status().isUnauthorized());
-        verify(privacyLog).logAnonymousDenied(eq("nobody"), any(), eq(22L), eq(Item.RRN), eq(Action.VIEW),
+        verify(privacyLog).logAnonymousDenied(eq("C001"), eq("nobody"), any(), eq(22L), eq(Item.RRN), eq(Action.VIEW),
                 eq("/api/employees/22/rrn"));
         mvc.perform(get("/api/employees/22")).andExpect(status().isUnauthorized());
-        verify(privacyLog).logAnonymousDenied(isNull(), any(), eq(22L), eq(Item.EMP_PERSONAL), eq(Action.VIEW),
+        verify(privacyLog).logAnonymousDenied(eq("C001"), isNull(), any(), eq(22L), eq(Item.EMP_PERSONAL), eq(Action.VIEW),
                 anyString());
     }
 
@@ -170,7 +173,7 @@ class AuthBypassTest {
             mvc.perform(as(get("/api/admin/privacy-logs"), "emp1").header("X-Actor-Role", fake))
                     .andExpect(status().isForbidden());
         }
-        verify(employees, never()).create(any(), any());
+        verify(employees, never()).create(any(), any(), any());
         verifyNoInteractions(rrns, logs);
     }
 
@@ -232,13 +235,13 @@ class AuthBypassTest {
         mvc.perform(as(put("/api/code-groups/JOB_GRADE/codes/STAFF"), "emp1").contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isForbidden());
-        verify(employees, never()).update(anyLong(), any());
-        verify(employees, never()).retire(anyLong(), any());
-        verify(org, never()).create(any());
-        verify(org, never()).change(anyLong(), any());
-        verify(org, never()).close(anyLong(), any());
-        verify(codes, never()).create(any(), any());
-        verify(codes, never()).update(any(), any(), any());
+        verify(employees, never()).update(any(), anyLong(), any());
+        verify(employees, never()).retire(any(), anyLong(), any());
+        verify(org, never()).create(any(), any());
+        verify(org, never()).change(any(), anyLong(), any());
+        verify(org, never()).close(any(), anyLong(), any());
+        verify(codes, never()).create(any(), any(), any());
+        verify(codes, never()).update(any(), any(), any(), any());
         verifyNoInteractions(rrns);
     }
 
@@ -306,7 +309,7 @@ class AuthBypassTest {
 
     @Test
     void 로그_화면은_관리자만() throws Exception {
-        when(logs.search(any(), any(), any(), any()))
+        when(logs.search(any(), any(), any(), any(), any()))
                 .thenReturn(new PrivacyLogService.LogPage(LocalDate.of(2026, 10, 14), LocalDate.of(2026, 11, 13),
                         List.of(), false));
         for (String u : new String[] {"hr1", "pay1", "emp1", "head1"}) {
@@ -316,7 +319,7 @@ class AuthBypassTest {
         mvc.perform(as(get("/api/admin/privacy-logs"), "admin1").param("from", "2026-10-14").param("to", "2026-11-13"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.truncated").value(false));
-        verify(logs).search(LocalDate.of(2026, 10, 14), LocalDate.of(2026, 11, 13), null, null);
+        verify(logs).search("C001", LocalDate.of(2026, 10, 14), LocalDate.of(2026, 11, 13), null, null);
     }
 
     @Test
@@ -328,7 +331,7 @@ class AuthBypassTest {
         mvc.perform(as(post("/api/code-groups/JOB_GRADE/codes"), "pay1").contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isForbidden());
-        verify(employees, never()).create(any(), any());
+        verify(employees, never()).create(any(), any(), any());
     }
 
     @Test

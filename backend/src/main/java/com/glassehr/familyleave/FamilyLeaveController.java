@@ -1,8 +1,11 @@
 package com.glassehr.familyleave;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.familyleave.FamilyLeaveDtos.BalanceView;
 import com.glassehr.familyleave.FamilyLeaveDtos.CreateRequest;
 import com.glassehr.familyleave.FamilyLeaveDtos.DecisionRequest;
@@ -33,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 권한(#19): 조회는 전체 사원 조회(관리자·인사·급여), 등록·승인·반려·취소는 사원 쓰기(관리자·인사).
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 public class FamilyLeaveController {
 
     private final FamilyLeaveService service;
@@ -45,50 +49,53 @@ public class FamilyLeaveController {
     @PostMapping("/api/employees/{empId}/family-leaves")
     @ResponseStatus(HttpStatus.CREATED)
     public RequestView create(@PathVariable long empId, @Valid @RequestBody CreateRequest req, AuthUser user) {
-        return service.create(empId, req, user.loginId());
+        return service.create(user.enterCd(), empId, req, user.loginId());
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping("/api/employees/{empId}/family-leaves")
-    public List<RequestView> listByEmployee(@PathVariable long empId) {
-        return service.listByEmployee(empId);
+    public List<RequestView> listByEmployee(@PathVariable long empId, AuthUser user) {
+        return service.listByEmployee(user.enterCd(), empId);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping("/api/employees/{empId}/family-leave-balance")
     public BalanceView balance(@PathVariable long empId,
-            @RequestParam(name = "asOf", required = false) LocalDate asOf) {
-        return service.balance(empId, asOf);
+            @RequestParam(name = "asOf", required = false) LocalDate asOf, AuthUser user) {
+        return service.balance(user.enterCd(), empId, asOf);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping("/api/family-leaves")
-    public List<RequestView> search(@RequestParam(name = "status", required = false) Status status) {
-        return service.search(status);
+    public List<RequestView> search(@RequestParam(name = "status", required = false) Status status, AuthUser user) {
+        return service.search(user.enterCd(), status);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping("/api/family-leaves/{reqId}")
-    public RequestView get(@PathVariable long reqId) {
-        return service.get(reqId);
+    public RequestView get(@PathVariable long reqId, AuthUser user) {
+        return service.get(user.enterCd(), reqId);
     }
 
+    // 승인·반려는 지원 전환 중 막는다(#197, docs/support-login-design.md 3.1).
     @RequiresPermission(Permission.EMP_WRITE)
+    @BlockedDuringSupport
     @PostMapping("/api/family-leaves/{reqId}/approve")
     public RequestView approve(@PathVariable long reqId, AuthUser user) {
-        return service.approve(reqId, user.loginId());
+        return service.approve(user.enterCd(), reqId, user.loginId());
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
+    @BlockedDuringSupport
     @PostMapping("/api/family-leaves/{reqId}/reject")
     public RequestView reject(@PathVariable long reqId, @Valid @RequestBody DecisionRequest req, AuthUser user) {
-        return service.reject(reqId, req.note(), user.loginId());
+        return service.reject(user.enterCd(), reqId, req.note(), user.loginId());
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
     @PostMapping("/api/family-leaves/{reqId}/cancel")
     public RequestView cancel(@PathVariable long reqId, @Valid @RequestBody(required = false) DecisionRequest req,
             AuthUser user) {
-        return service.cancel(reqId, req == null ? null : req.note(), user.loginId());
+        return service.cancel(user.enterCd(), reqId, req == null ? null : req.note(), user.loginId());
     }
 }

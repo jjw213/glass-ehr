@@ -1,9 +1,19 @@
 package com.glassehr.auth;
 
 /**
- * API 권한. V013 app_permission 코드와 같아야 한다(AuthSchemaScriptTest). 역할별 부여는 app_role_permission.
+ * API 권한. V013·V033 app_permission 코드와 같아야 한다(AuthSchemaScriptTest). 역할별 부여는 app_role_permission.
  */
 public enum Permission {
+    /** 법인 전환 — 그룹 관리자(V033, docs/tenant-design.md 4.3) */
+    ENTER_SWITCH,
+    /** 법인 관리(목록·추가·사용 중지) — 그룹 관리자(V052, #130) */
+    ENTER_COMPANY_MANAGE,
+    /** 고객사 역할·권한 관리 — 그룹 관리자(V063, #180). GROUP_ADMIN 권한은 고객사가 바꿀 수 없다 */
+    ROLE_MANAGE,
+    /** 고객사 API 키 발급·폐기 — 그룹 관리자(V065, #203) */
+    API_KEY_MANAGE,
+    /** 사용자 지원 전환 — 기본 관리자·그룹 관리자(V067, #197). docs/support-login-design.md 1장 */
+    USER_SUPPORT_LOGIN,
     /** 전체 사원 조회 */
     EMP_READ_ALL,
     /** 자기 부서(하위 포함) 사원 조회 — 부서장 */

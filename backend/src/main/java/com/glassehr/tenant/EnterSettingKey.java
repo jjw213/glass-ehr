@@ -1,0 +1,87 @@
+package com.glassehr.tenant;
+
+import java.util.Arrays;
+import java.util.Optional;
+
+/**
+ * 법인별 회사 설정 키(#131, docs/tenant-design.md 7장). 모두 법정 수치가 아니라 회사 운영 설정이다.
+ * 법인에 값이 없으면 {@link #property} 의 application.yml 값을 기본값으로 쓴다(새 법인의 기본값).
+ * {@link #property} 가 null 인 키는 기본값이 없다: 법인 값이 없으면 {@link EnterSettingMissingException}(409).
+ * 범위(min·max)는 입력 검증용 운영 한계이고 법령 기준이 아니다.
+ * 화면은 {@link #group} 으로 묶는다: '규모'(상시근로자 수)와 '운영 설정'(알림 일수·경고 기준 등, #172).
+ */
+public enum EnterSettingKey {
+    /**
+     * 그 법인(사업)의 상시근로자 수(명). 규모별 법령 적용({@link com.glassehr.legalrate.LegalScope})이 legal_scope 의
+     * 적용 최소 상시근로자 수와 이 값을 비교한다. 서버 전역 기본값을 두지 않는다(#171): 기존 법인은 V057 이 30명으로 채웠고,
+     * 새 법인은 만들 때 입력해야 한다. 값이 없는 날짜의 규모별 판정은 409 로 막는다(기본값으로 판정하지 않음).
+     */
+    WORKPLACE_REGULAR_HEADCOUNT(null, "상시근로자 수", "명", 1, 1_000_000, "규모", 1, false),
+    /** 근로계약 만료 알림 일수(#17). */
+    CONTRACT_EXPIRY_ALERT_DAYS("glassehr.contract.expiry-alert-days", "근로계약 만료 알림", "일", 0, 3650),
+    /** 기간제 사용기간 상한 알림 일수(#17). 상한 자체(기간제법 제4조)는 legal_rate. */
+    CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS("glassehr.contract.fixed-term-limit-alert-days", "기간제 사용기간 상한 알림",
+            "일", 0, 3650),
+    /** 근로자대표 서면합의서 만료 예정 알림 일수(#27). */
+    AGREEMENT_EXPIRY_ALERT_DAYS("glassehr.agreement.expiry-alert-days", "서면합의서 만료 예정 알림", "일", 0, 3650),
+    /** 주 52시간 한도까지 남은 분이 이 값 이하면 '한도 근접'(#31). 한도 자체(제50조·제53조)는 legal_rate. */
+    WEEKLY_HOURS_WARN_REMAIN_MINUTES("glassehr.attendance.weekly-hours-warn-remain-minutes", "주 52시간 근접 경고 기준",
+            "분", 0, 10_080),
+    /**
+     * 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 법령 요구가 아니라 감사 기록용 회사 설정이다(기본 1).
+     * 원 발령의 사유 규칙(근로기준법 제23조 제1항·제27조)과는 따로 본다.
+     */
+    APPOINTMENT_CANCEL_REASON_REQUIRED("glassehr.appointment.cancel-reason-required",
+            "취소 발령 사유 필수(1=필수, 0=선택)", "", 0, 1),
+    /**
+     * 근로자대표 서면합의서 첨부파일 최대 크기(MB, #172). 서버 상한 glassehr.agreement.max-file-bytes 는 그대로 두고
+     * 법인 값은 그 이하만 받는다. 기본값 = 서버 상한(바이트 ÷ 1MB, 내림) = 이 법인 값의 최대값({@link #capByDefault}).
+     */
+    AGREEMENT_MAX_FILE_MB("glassehr.agreement.max-file-bytes", "서면합의서 첨부파일 최대 크기", "MB", 1, 1024, "운영 설정",
+            1024L * 1024L, true),
+    /**
+     * 연장·야간·휴일근로 기본 보상 방식(#161, 0 = 가산수당, 1 = 보상휴가). 1 은 근로기준법 제57조에 따라
+     * 근로자대표와의 보상휴가 서면합의가 적용시작일에 유효해야 저장된다({@link EnterSettingValidator}).
+     */
+    OVERTIME_COMP_DEFAULT_METHOD("glassehr.overtime.comp-default-method", "연장근로 기본 보상 방식(0=가산수당, 1=보상휴가)",
+            "", 0, 1),
+    /** 사원이 연장·휴일근로를 신청할 때 보상 방식을 고를 수 있는지(#161, 1 = 허용, 0 = 법인 기본 방식만). */
+    OVERTIME_COMP_EMP_CHOICE("glassehr.overtime.comp-emp-choice", "사원 신청 시 보상 방식 선택(1=허용, 0=불가)", "", 0, 1),
+    /** 보상휴가 사용기한(#161, 근로일부터 일수). 법정 수치가 아니라 회사가 정한다. 기한이 지난 미사용분은 수당 지급 대상. */
+    COMP_LEAVE_VALID_DAYS("glassehr.overtime.comp-leave-valid-days", "보상휴가 사용기한", "일", 1, 3650);
+
+    final String property;
+    final String label;
+    final String unit;
+    final int min;
+    final int max;
+    final String group;
+    /** 서버 설정값을 이 값으로 나눠(내림) 기본값으로 쓴다(바이트 → MB). */
+    final long propertyScale;
+    /** true 면 서버 설정값(기본값)이 법인 값의 상한이다. */
+    final boolean capByDefault;
+
+    EnterSettingKey(String property, String label, String unit, int min, int max) {
+        this(property, label, unit, min, max, "운영 설정", 1, false);
+    }
+
+    EnterSettingKey(String property, String label, String unit, int min, int max, String group, long propertyScale,
+            boolean capByDefault) {
+        this.property = property;
+        this.label = label;
+        this.unit = unit;
+        this.min = min;
+        this.max = max;
+        this.group = group;
+        this.propertyScale = propertyScale;
+        this.capByDefault = capByDefault;
+    }
+
+    boolean inRange(long value) {
+        return value >= min && value <= max;
+    }
+
+    static Optional<EnterSettingKey> parse(String name) {
+        return Arrays.stream(values()).filter(k -> k.name().equals(name)).findFirst();
+    }
+}

@@ -2,7 +2,9 @@ package com.glassehr.dashboard;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -12,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 일반 사원은 본인 1명뿐이라 인원 집계를 주지 않는다(403, 화면은 요청하지 않고 카드를 숨긴다).
  */
 @RestController
+@RequiresModule(TenantModules.HOME)
 public class DashboardController {
 
     private final DashboardService service;

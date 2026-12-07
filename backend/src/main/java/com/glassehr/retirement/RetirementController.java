@@ -2,7 +2,9 @@ package com.glassehr.retirement;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.retirement.RetirementDtos.CertificateRequest;
 import com.glassehr.retirement.RetirementDtos.CertificateView;
 import com.glassehr.retirement.RetirementDtos.ChecklistTemplateItem;
@@ -38,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 권한(#19): 조회는 전체 사원 조회(관리자·인사·급여), 등록·발급·완료 표시는 사원 쓰기(관리자·인사).
  */
 @RestController
+@RequiresModule(TenantModules.HR)
 public class RetirementController {
 
     private final RetirementService service;
@@ -48,52 +51,53 @@ public class RetirementController {
 
     @RequiresPermission(Permission.EMP_WRITE)
     @GetMapping("/api/retirements/checklist-template")
-    public List<ChecklistTemplateItem> template(@RequestParam("reasonCode") String reasonCode) {
-        return service.template(reasonCode);
+    public List<ChecklistTemplateItem> template(@RequestParam("reasonCode") String reasonCode, AuthUser user) {
+        return service.template(user.enterCd(), reasonCode);
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
     @PostMapping("/api/retirements")
     @ResponseStatus(HttpStatus.CREATED)
     public RetirementView register(@Valid @RequestBody RetirementRequest req, AuthUser user) {
-        return service.register(req, user.loginId());
+        return service.register(user.enterCd(), req, user.loginId());
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping("/api/retirements/retention-expired")
-    public List<RetentionExpiredRow> retentionExpired(@RequestParam(name = "asOf", required = false) LocalDate asOf) {
-        return service.retentionExpired(asOf);
+    public List<RetentionExpiredRow> retentionExpired(@RequestParam(name = "asOf", required = false) LocalDate asOf,
+            AuthUser user) {
+        return service.retentionExpired(user.enterCd(), asOf);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping("/api/retirements/{empId}")
-    public RetirementView get(@PathVariable long empId) {
-        return service.get(empId);
+    public RetirementView get(@PathVariable long empId, AuthUser user) {
+        return service.get(user.enterCd(), empId);
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
     @PutMapping("/api/retirements/{empId}/checklist/{itemCode}")
     public RetirementView updateChecklist(@PathVariable long empId, @PathVariable String itemCode,
             @Valid @RequestBody ChecklistUpdateRequest req, AuthUser user) {
-        return service.updateChecklist(empId, itemCode, req, user.loginId());
+        return service.updateChecklist(user.enterCd(), empId, itemCode, req, user.loginId());
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
     @PostMapping("/api/employees/{empId}/employment-certificates")
     @ResponseStatus(HttpStatus.CREATED)
     public CertificateView issue(@PathVariable long empId, @Valid @RequestBody CertificateRequest req, AuthUser user) {
-        return service.issueCertificate(empId, req, user.loginId());
+        return service.issueCertificate(user.enterCd(), empId, req, user.loginId());
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping("/api/employees/{empId}/employment-certificates")
-    public List<CertificateView> certificates(@PathVariable long empId) {
-        return service.certificates(empId);
+    public List<CertificateView> certificates(@PathVariable long empId, AuthUser user) {
+        return service.certificates(user.enterCd(), empId);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping("/api/employment-certificates/{certId}")
-    public CertificateView certificate(@PathVariable long certId) {
-        return service.certificate(certId);
+    public CertificateView certificate(@PathVariable long certId, AuthUser user) {
+        return service.certificate(user.enterCd(), certId);
     }
 }

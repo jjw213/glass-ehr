@@ -39,20 +39,22 @@ public class WorkPatternService {
     private final EmpWorkPatternRepository assignments;
     private final EmployeeRepository employees;
     private final WorkPatternLegalLimits limits;
+    private final WorkerTypeService workerTypes;
     private final Clock clock;
 
     @Autowired
     public WorkPatternService(WorkPatternRepository patterns, EmpWorkPatternRepository assignments,
-            EmployeeRepository employees, WorkPatternLegalLimits limits) {
-        this(patterns, assignments, employees, limits, Clock.system(SEOUL));
+            EmployeeRepository employees, WorkPatternLegalLimits limits, WorkerTypeService workerTypes) {
+        this(patterns, assignments, employees, limits, workerTypes, Clock.system(SEOUL));
     }
 
     WorkPatternService(WorkPatternRepository patterns, EmpWorkPatternRepository assignments,
-            EmployeeRepository employees, WorkPatternLegalLimits limits, Clock clock) {
+            EmployeeRepository employees, WorkPatternLegalLimits limits, WorkerTypeService workerTypes, Clock clock) {
         this.patterns = patterns;
         this.assignments = assignments;
         this.employees = employees;
         this.limits = limits;
+        this.workerTypes = workerTypes;
         this.clock = clock;
     }
 
@@ -65,9 +67,9 @@ public class WorkPatternService {
     }
 
     @Transactional(readOnly = true)
-    public List<WorkPatternView> list() {
-        return patterns.findAllByOrderByPatternCodeAsc().stream()
-                .map(p -> WorkPatternView.of(p, assignments.existsByPatternId(p.getPatternId())))
+    public List<WorkPatternView> list(String enterCd) {
+        return patterns.findByEnterCdOrderByPatternCodeAsc(enterCd).stream()
+                .map(p -> WorkPatternView.of(p, assignments.existsByEnterCdAndPatternId(enterCd, p.getPatternId())))
                 .toList();
     }
 
@@ -78,55 +80,87 @@ public class WorkPatternService {
     }
 
     @Transactional
-    public WorkPatternView create(WorkPatternRequest req) {
-        if (patterns.existsByPatternCode(req.patternCode())) {
+    /** enterCd: 세션의 현재 법인. 근무유형 코드는 법인 안에서만 유일하다(#125). */
+    public WorkPatternView create(String enterCd, WorkPatternRequest req) {
+        if (patterns.existsByEnterCdAndPatternCode(enterCd, req.patternCode())) {
             throw AttendanceException.conflict("이미 있는 근무유형 코드예요: " + req.patternCode());
         }
         WorkPatternRules.Result r = requireValid(req.spec(), today());
-        WorkPattern p = new WorkPattern(req.patternCode(), req.patternName().strip(), req.spec(), r,
-                req.active() == null || req.active(), blankToNull(req.note()), now());
-        return WorkPatternView.of(patterns.save(p), false);
+        // 적용 근로자 유형: 1주 소정근로시간으로 계산(근로기준법 제2조 제1항 제9호, 제18조 제3항, #158)
+        WorkerType type = req.usesFullTimeBaseline() ? WorkerType.FULL_TIME
+                : workerTypes.classifyPattern(enterCd, null, r.weeklyContractMinutes(), today());
+        WorkPattern p = new WorkPattern(enterCd, req.patternCode(), req.patternName().strip(), req.spec(), r, type,
+                req.usesFullTimeBaseline(), req.active() == null || req.active(), blankToNull(req.note()), now());
+        WorkPattern saved = patterns.save(p);
+        if (saved.isFullTimeBaseline()) {
+            reclassifyPatterns(enterCd);
+        }
+        return WorkPatternView.of(saved, false);
     }
 
+    /** 다른 법인 근무유형은 404(존재 여부를 드러내지 않는다, #125). */
     @Transactional
-    public WorkPatternView update(long patternId, WorkPatternRequest req) {
-        WorkPattern p = patterns.findForUpdate(patternId)
+    public WorkPatternView update(String enterCd, long patternId, WorkPatternRequest req) {
+        WorkPattern p = patterns.findForUpdate(enterCd, patternId)
                 .orElseThrow(() -> AttendanceException.notFound("근무유형이 없어요: " + patternId));
         if (!p.getPatternCode().equals(req.patternCode())) {
             throw AttendanceException.badRequest("근무유형 코드는 바꿀 수 없어요");
         }
-        boolean assigned = assignments.existsByPatternId(patternId);
-        if (!p.spec().equals(req.spec())) {
+        boolean assigned = assignments.existsByEnterCdAndPatternId(enterCd, patternId);
+        boolean fullTimeBaseline = req.fullTimeBaseline() == null
+                ? p.isFullTimeBaseline() : req.usesFullTimeBaseline();
+        boolean specChanged = !p.spec().equals(req.spec());
+        if (specChanged) {
             if (assigned) {
                 throw AttendanceException.conflict(
                         "사원에게 배정된 근무유형은 시각·휴게·요일을 바꿀 수 없어요. 새 근무유형을 만들어 다시 배정해 주세요");
             }
-            p.applySpec(req.spec(), requireValid(req.spec(), today()));
+            WorkPatternRules.Result r = requireValid(req.spec(), today());
+            p.applySpec(req.spec(), r);
+        }
+        boolean baselineChanged = p.isFullTimeBaseline() != fullTimeBaseline;
+        if (specChanged || baselineChanged) {
+            p.changeWorkerType(fullTimeBaseline ? WorkerType.FULL_TIME
+                    : workerTypes.classifyPattern(enterCd, patternId, p.getWeeklyContractMinutes(), today()));
+        }
+        p.changeFullTimeBaseline(fullTimeBaseline);
+        if (baselineChanged) {
+            reclassifyPatterns(enterCd);
         }
         p.rename(req.patternName().strip(), req.active() == null || req.active(), blankToNull(req.note()), now());
         return WorkPatternView.of(p, assigned);
     }
 
+    /** 통상근로자 비교 기준이 바뀌면 같은 법인의 저장된 판정도 현재 기준으로 맞춘다. */
+    private void reclassifyPatterns(String enterCd) {
+        for (WorkPattern pattern : patterns.findByEnterCdOrderByPatternCodeAsc(enterCd)) {
+            pattern.changeWorkerType(pattern.isFullTimeBaseline() ? WorkerType.FULL_TIME
+                    : workerTypes.classifyPattern(enterCd, pattern.getPatternId(),
+                            pattern.getWeeklyContractMinutes(), today()));
+        }
+    }
+
     @Transactional(readOnly = true)
-    public List<AssignmentView> history(long empId) {
-        if (!employees.existsById(empId)) {
+    public List<AssignmentView> history(String enterCd, long empId) {
+        if (employees.findByEnterCdAndEmpId(enterCd, empId).isEmpty()) {
             throw AttendanceException.notFound("사원이 없어요: " + empId);
         }
-        return views(assignments.findByEmpIdOrderByValidFromAsc(empId));
+        return views(assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId));
     }
 
     /** 기준일에 적용되는 배정. 없으면 빈 값. */
     @Transactional(readOnly = true)
-    public Optional<AssignmentView> effective(long empId, LocalDate date) {
-        return history(empId).stream()
+    public Optional<AssignmentView> effective(String enterCd, long empId, LocalDate date) {
+        return history(enterCd, empId).stream()
                 .filter(a -> !a.validFrom().isAfter(date) && (a.validTo() == null || date.isBefore(a.validTo())))
                 .findFirst();
     }
 
     @Transactional
-    public AssignmentView assign(long empId, AssignRequest req, String actorId) {
+    /** 사원·근무유형 모두 enterCd 법인의 것만 인정한다. 다른 법인 ID 는 404(#125). */
+    public AssignmentView assign(String enterCd, long empId, AssignRequest req, String actorId) {
         Objects.requireNonNull(req.validFrom(), "validFrom");
-        Employee e = employees.findForUpdate(empId)
+        Employee e = employees.findForUpdate(enterCd, empId)
                 .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + empId));
         LocalDate from = req.validFrom();
         if (from.isBefore(e.getHireDate())) {
@@ -136,14 +170,14 @@ public class WorkPatternService {
         if (e.getRetireDate() != null && from.isAfter(e.getRetireDate())) {
             throw AttendanceException.badRequest("적용 시작일이 퇴직일(" + e.getRetireDate() + ") 뒤예요");
         }
-        WorkPattern p = patterns.findForUpdate(req.patternId())
+        WorkPattern p = patterns.findForUpdate(enterCd, req.patternId())
                 .orElseThrow(() -> AttendanceException.notFound("근무유형이 없어요: " + req.patternId()));
         if (!p.isActive()) {
             throw AttendanceException.badRequest("사용 중지된 근무유형은 배정할 수 없어요: " + p.getPatternCode());
         }
         requireValid(p.spec(), from);
 
-        List<EmpWorkPattern> rows = assignments.findByEmpIdOrderByValidFromAsc(empId);
+        List<EmpWorkPattern> rows = assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId);
         if (!rows.isEmpty()) {
             EmpWorkPattern last = rows.get(rows.size() - 1);
             if (!from.isAfter(last.getValidFrom())) {
@@ -154,7 +188,7 @@ public class WorkPatternService {
                 last.closeAt(from);
             }
         }
-        EmpWorkPattern saved = assignments.save(new EmpWorkPattern(empId, p.getPatternId(), from,
+        EmpWorkPattern saved = assignments.save(new EmpWorkPattern(enterCd, empId, p.getPatternId(), from,
                 blankToNull(req.reason()), actorId, now()));
         return view(saved, p);
     }
@@ -164,17 +198,17 @@ public class WorkPatternService {
      * 가족휴직 서비스가 직전 단축 종료 시 만든 복원 배정만 그 ID를 지정해 호출한다.
      */
     @Transactional
-    public AssignmentView replaceLatest(long empId, long assignId, AssignRequest req) {
+    public AssignmentView replaceLatest(String enterCd, long empId, long assignId, AssignRequest req) {
         Objects.requireNonNull(req.validFrom(), "validFrom");
-        Employee e = employees.findForUpdate(empId)
+        employees.findForUpdate(enterCd, empId)
                 .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + empId));
-        WorkPattern p = patterns.findForUpdate(req.patternId())
+        WorkPattern p = patterns.findForUpdate(enterCd, req.patternId())
                 .orElseThrow(() -> AttendanceException.notFound("근무유형이 없어요: " + req.patternId()));
         if (!p.isActive()) {
             throw AttendanceException.badRequest("사용 중지된 근무유형은 배정할 수 없어요: " + p.getPatternCode());
         }
         requireValid(p.spec(), req.validFrom());
-        List<EmpWorkPattern> rows = assignments.findByEmpIdOrderByValidFromAsc(empId);
+        List<EmpWorkPattern> rows = assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId);
         if (rows.isEmpty()) {
             throw AttendanceException.notFound("바꿀 근무유형 배정이 없어요: " + assignId);
         }
@@ -206,7 +240,7 @@ public class WorkPatternService {
     private List<AssignmentView> views(List<EmpWorkPattern> rows) {
         Map<Long, WorkPattern> cache = new HashMap<>();
         return rows.stream().map(a -> view(a, cache.computeIfAbsent(a.getPatternId(),
-                id -> patterns.findById(id).orElseThrow()))).toList();
+                id -> patterns.findByEnterCdAndPatternId(a.getEnterCd(), id).orElseThrow()))).toList();
     }
 
     private static AssignmentView view(EmpWorkPattern a, WorkPattern p) {

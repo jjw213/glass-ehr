@@ -34,6 +34,13 @@ public class HrAppointment {
     @Column(name = "appt_type_code", nullable = false)
     private String apptTypeCode;
 
+    /**
+     * 사원의 법인(#122). 이전·이후 부서 FK 가 (enter_cd, 부서) 복합이라 등록할 때 사원 법인을 넣는다.
+     * 키·DEFAULT 전환은 인사발령 법인 이슈에서 한다.
+     */
+    @Column(name = "enter_cd", nullable = false, updatable = false)
+    private String enterCd;
+
     @Column(name = "emp_id", nullable = false, updatable = false)
     private Long empId;
 
@@ -66,18 +73,19 @@ public class HrAppointment {
     @Column(name = "after_emp_status", nullable = false)
     private EmpStatus afterEmpStatus;
 
-    @Column(name = "reason", nullable = false)
+    /** 필수 여부는 발령코드별 사유 규칙(#142, V053). 값이 있으면 공백이 아니다. */
+    @Column(name = "reason")
     private String reason;
+
+    /** 퇴직 처리방식 발령의 퇴직사유 코드(RETIREMENT_REASON, #142). 다른 발령은 null. */
+    @Column(name = "retire_reason_code")
+    private String retireReasonCode;
 
     @Column(name = "leave_start_date")
     private LocalDate leaveStartDate;
 
     @Column(name = "leave_end_date")
     private LocalDate leaveEndDate;
-
-    /** 휴직 유형 공통코드(LEAVE_TYPE). 휴직 발령에만 있다(V031, #115). */
-    @Column(name = "leave_type_code")
-    private String leaveTypeCode;
 
     @Convert(converter = YnConverter.class)
     @Column(name = "confirmed_yn", nullable = false)
@@ -101,18 +109,16 @@ public class HrAppointment {
         static final Snapshot NONE = new Snapshot(null, null, null, null);
     }
 
-    /** 등록·수정 API가 정하는 내용(이전 값은 서비스가 사원 현재 값으로 채운다). */
-    public record Content(AppointmentType type, LocalDate effectiveDate, Snapshot before, Snapshot after,
-            String reason, LocalDate leaveStartDate, LocalDate leaveEndDate, String leaveTypeCode) {
-
-        /** 휴직이 아닌 발령(휴직 유형 없음). */
-        public Content(AppointmentType type, LocalDate effectiveDate, Snapshot before, Snapshot after,
-                String reason, LocalDate leaveStartDate, LocalDate leaveEndDate) {
-            this(type, effectiveDate, before, after, reason, leaveStartDate, leaveEndDate, null);
-        }
+    /**
+     * 등록·수정 API가 정하는 내용(이전 값은 서비스가 사원 현재 값으로 채운다).
+     * typeCode 는 발령코드(공통코드 APPOINTMENT_TYPE), 처리방식은 그 코드의 sys_type(#142).
+     */
+    public record Content(String typeCode, LocalDate effectiveDate, Snapshot before, Snapshot after,
+            String reason, LocalDate leaveStartDate, LocalDate leaveEndDate, String retireReasonCode) {
     }
 
-    HrAppointment(String apptNo, long empId, Content c, LocalDateTime now) {
+    HrAppointment(String enterCd, String apptNo, long empId, Content c, LocalDateTime now) {
+        this.enterCd = enterCd;
         this.apptNo = apptNo;
         this.empId = empId;
         this.confirmed = false;
@@ -140,7 +146,7 @@ public class HrAppointment {
     }
 
     private void apply(Content c, LocalDateTime now) {
-        this.apptTypeCode = c.type().code();
+        this.apptTypeCode = c.typeCode();
         this.effectiveDate = c.effectiveDate();
         this.beforeDeptId = c.before().deptId();
         this.beforeJobGradeCode = c.before().jobGradeCode();
@@ -153,8 +159,12 @@ public class HrAppointment {
         this.reason = c.reason();
         this.leaveStartDate = c.leaveStartDate();
         this.leaveEndDate = c.leaveEndDate();
-        this.leaveTypeCode = c.leaveTypeCode();
+        this.retireReasonCode = c.retireReasonCode();
         this.updatedAt = now;
+    }
+
+    public String getEnterCd() {
+        return enterCd;
     }
 
     public Snapshot before() {
@@ -193,16 +203,16 @@ public class HrAppointment {
         return reason;
     }
 
+    public String getRetireReasonCode() {
+        return retireReasonCode;
+    }
+
     public LocalDate getLeaveStartDate() {
         return leaveStartDate;
     }
 
     public LocalDate getLeaveEndDate() {
         return leaveEndDate;
-    }
-
-    public String getLeaveTypeCode() {
-        return leaveTypeCode;
     }
 
     public boolean isConfirmed() {

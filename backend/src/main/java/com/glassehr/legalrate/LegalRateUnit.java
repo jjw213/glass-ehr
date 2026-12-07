@@ -36,6 +36,9 @@ public final class LegalRateUnit {
     /** 분(휴게시간 등). V015 에서 추가. */
     public static final String MINUTES = "MINUTES";
 
+    /** 비율(조문 표기 "2분의 1" → 0.5). V060 에서 추가. */
+    public static final String RATIO = "RATIO";
+
     private LegalRateUnit() {
     }
 }
