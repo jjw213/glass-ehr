@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.glassehr.legalrate.LegalScopeMapper">
+
+  <resultMap id="legalScopeRow" type="com.glassehr.legalrate.LegalScopeRow">
+    <constructor>
+      <arg column="scope_key" javaType="java.lang.String"/>
+      <arg column="effective_from" javaType="java.time.LocalDate"/>
+      <arg column="effective_to" javaType="java.time.LocalDate"/>
+      <arg column="min_headcount" javaType="_int"/>
+      <arg column="law_name" javaType="java.lang.String"/>
+      <arg column="law_article" javaType="java.lang.String"/>
+      <arg column="legal_basis" javaType="java.lang.String"/>
+      <arg column="source_url" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+
+  <!-- 반개구간 [effective_from, effective_to): 시작일 포함, 종료일 제외 -->
+  <select id="findEffective" resultMap="legalScopeRow">
+    SELECT scope_key,
+           effective_from,
+           effective_to,
+           min_headcount,
+           law_name,
+           law_article,
+           legal_basis,
+           source_url
+      FROM legal_scope
+     WHERE scope_key = #{scopeKey}
+       AND effective_from &lt;= #{asOfDate, jdbcType=DATE}
+       AND (effective_to IS NULL OR #{asOfDate, jdbcType=DATE} &lt; effective_to)
+     ORDER BY effective_from
+  </select>
+
+  <!-- 같은 트랜잭션에서 JdbcTemplate로 기준표를 갱신한 뒤에도 MyBatis 로컬 캐시를 재사용하지 않는다. -->
+  <select id="findFirstEffectiveFrom" resultType="java.time.LocalDate" flushCache="true">
+    SELECT MIN(effective_from)
+      FROM legal_scope
+     WHERE scope_key = #{scopeKey}
+  </select>
+</mapper>

@@ -15,7 +15,7 @@ export function OrgPage() {
   const { me } = useData();
   const { toast } = useStore();
   const mobile = useIsMobile();
-  return <OrgChart api={orgApi} codes={codeApi} role={me.role} toast={toast} mobile={mobile} today={seoulToday()} />;
+  return <OrgChart api={orgApi} codes={codeApi} role={me.role} permissions={me.permissions} toast={toast} mobile={mobile} today={seoulToday()} />;
 }
 
 type Editing =
@@ -31,6 +31,7 @@ export interface OrgChartProps {
   api: OrgApi;
   codes: CodeApi;
   role: Role;
+  permissions?: readonly string[];
   toast: (text: string) => void;
   /** 모바일(글래스 사이드바 레이아웃): 한 열 세로 트리, 부서원 목록은 트리 아래 */
   mobile: boolean;
@@ -39,8 +40,8 @@ export interface OrgChartProps {
 }
 
 /** 화면 본문. 스토어 없이 api·role·toast 만 받아서 테스트할 수 있다. */
-export function OrgChart({ api, codes, role, toast, mobile, today }: OrgChartProps) {
-  const canManage = canManageOrg(role);
+export function OrgChart({ api, codes, role, permissions = [], toast, mobile, today }: OrgChartProps) {
+  const canManage = canManageOrg(role, permissions);
   const [date, setDate] = useState(today);
   const [tree, setTree] = useState<OrgTree | null>(null);
   const [employees, setEmployees] = useState<EmployeeSummary[] | null>(null);

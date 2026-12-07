@@ -7,7 +7,9 @@ import com.glassehr.attendance.FlexibleWorkService.PlanInput;
 import com.glassehr.attendance.FlexibleWorkService.Settlement;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -32,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
  * </ul>
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance/flex-work")
 public class FlexibleWorkController {
 
@@ -45,13 +48,13 @@ public class FlexibleWorkController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public AssignView assign(@RequestBody AssignRequest req, AuthUser user) {
-        return service.assign(req, user.loginId());
+        return service.assign(user.enterCd(), req, user.loginId());
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping
-    public List<AssignView> list(@RequestParam(required = false) Long empId) {
-        return service.list(empId);
+    public List<AssignView> list(@RequestParam(required = false) Long empId, AuthUser user) {
+        return service.list(user.enterCd(), empId);
     }
 
     @RequiresPermission

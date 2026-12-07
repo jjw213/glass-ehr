@@ -44,7 +44,10 @@ class LegalRateItemRegistrationTest {
             "db/oracle/V018__legal_rate_item_public_holiday_paid.sql",
             "db/oracle/V022__retirement_process.sql",
             "db/oracle/V026__family_leave_request.sql",
-            "db/oracle/V028__legal_rate_items_flexible_work.sql");
+            "db/oracle/V028__legal_rate_items_flexible_work.sql",
+            "db/oracle/V042__legal_rate_items_statutory_leave.sql",
+            "db/oracle/V044__work_pattern_worker_type.sql",
+            "db/oracle/V060__regular_headcount_calc.sql");
 
     /** #7 에서 등록한 인사·근태 항목 마이그레이션(V003·V005). */
     private static final List<String> HR_ATTENDANCE_ITEM_MIGRATIONS = ITEM_MIGRATIONS.subList(0, 2);
@@ -53,7 +56,8 @@ class LegalRateItemRegistrationTest {
     private static final List<String> UNIT_CHECK_MIGRATIONS = List.of(
             "db/oracle/V002__legal_rate_item_unit.sql",
             "db/oracle/V005__legal_rate_items_hr_attendance_ext.sql",
-            "db/oracle/V015__legal_rate_items_work_pattern.sql");
+            "db/oracle/V015__legal_rate_items_work_pattern.sql",
+            "db/oracle/V060__regular_headcount_calc.sql");
 
     private static Map<String, String[]> registeredItems() throws IOException {
         return registeredItems(ITEM_MIGRATIONS);
@@ -121,6 +125,35 @@ class LegalRateItemRegistrationTest {
                 "PREGNANCY_REDUCED_HOURS_PER_DAY",
                 "SPOUSE_MATERNITY_LEAVE_SPLIT_COUNT", "PARENTAL_LEAVE_SPLIT_COUNT");
         assertThat(items).hasSize(47);
+    }
+
+    @Test
+    void 근태코드_법정휴가_항목이_일_단위로_등록돼_있다() throws IOException {
+        // #143: 법정휴가 유급 일수·난임치료휴가 일수. 값은 법령 데이터 작업으로 넣는다(V042 에는 값 행 없음).
+        Map<String, String[]> items = registeredItems(List.of("db/oracle/V042__legal_rate_items_statutory_leave.sql"));
+        assertThat(items).containsOnlyKeys("MATERNITY_LEAVE_PAID_DAYS", "MATERNITY_LEAVE_MULTIPLE_PAID_DAYS",
+                "SPOUSE_MATERNITY_LEAVE_PAID_DAYS", "FAMILY_CARE_LEAVE_PAID_DAYS",
+                "INFERTILITY_TREATMENT_LEAVE_DAYS_PER_YEAR", "INFERTILITY_TREATMENT_LEAVE_PAID_DAYS");
+        items.values().forEach(v -> assertThat(v[1]).isEqualTo("DAYS"));
+    }
+
+    @Test
+    void 초단시간근로자_기준_항목이_등록돼_있다() throws IOException {
+        // #158: 근로기준법 제18조 제3항. 값은 seed/legal_rate_part_time.sql(법령 데이터 PR #163)로 넣는다.
+        Map<String, String[]> items = registeredItems(List.of("db/oracle/V044__work_pattern_worker_type.sql"));
+        assertThat(items).containsOnlyKeys("SHORT_TIME_WORKER_WEEKLY_HOURS_THRESHOLD", "SHORT_TIME_WORKER_AVERAGE_WEEKS");
+        assertThat(items.get("SHORT_TIME_WORKER_WEEKLY_HOURS_THRESHOLD")[1]).isEqualTo("HOURS");
+        assertThat(items.get("SHORT_TIME_WORKER_AVERAGE_WEEKS")[1]).isEqualTo("WEEKS");
+    }
+
+    @Test
+    void 상시근로자_수_산정_항목이_조문과_함께_등록돼_있다() throws IOException {
+        // #173: 근로기준법 시행령 제7조의2. 값은 seed/legal_rate_scope.sql(법령 데이터 PR #194)로 넣는다.
+        Map<String, String[]> items = registeredItems(List.of("db/oracle/V060__regular_headcount_calc.sql"));
+        assertThat(items).containsOnlyKeys("REGULAR_HEADCOUNT_CALC_PERIOD_MONTHS", "REGULAR_HEADCOUNT_UNDER_DAYS_RATIO");
+        assertThat(items.get("REGULAR_HEADCOUNT_CALC_PERIOD_MONTHS")[1]).isEqualTo(LegalRateUnit.MONTHS);
+        assertThat(items.get("REGULAR_HEADCOUNT_UNDER_DAYS_RATIO")[1]).isEqualTo(LegalRateUnit.RATIO);
+        assertThat(items.get("REGULAR_HEADCOUNT_UNDER_DAYS_RATIO")[2]).contains("제7조의2 제2항");
     }
 
     @Test

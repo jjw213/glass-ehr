@@ -1,5 +1,6 @@
 package com.glassehr.retirement;
 
+import com.glassehr.code.CodeSysTypes.RetirementReason;
 import com.glassehr.retirement.DismissalNoticeChecker.Exemption;
 import com.glassehr.retirement.DismissalNoticeChecker.NoticeCheck;
 import jakarta.persistence.Column;
@@ -26,11 +27,20 @@ public class RetirementCase {
     @Column(name = "case_id", nullable = false, updatable = false)
     private Long caseId;
 
+    /** 사원 법인(#124). PK 는 DB 에서 (enter_cd, case_id). case_id 는 전체에서 유일하므로 JPA 식별자는 그대로 둔다. */
+    @Column(name = "enter_cd", nullable = false, updatable = false)
+    private String enterCd;
+
     @Column(name = "emp_id", nullable = false, updatable = false)
     private Long empId;
 
     @Column(name = "retire_reason_code", nullable = false, updatable = false)
     private String retireReasonCode;
+
+    /** 등록 당시 퇴직사유 처리방식. 사용자 정의 코드도 DB 해고 제약을 동일하게 적용한다. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "retire_reason_type", nullable = false, updatable = false)
+    private RetirementReason retireReasonType;
 
     @Column(name = "retire_date", nullable = false, updatable = false)
     private LocalDate retireDate;
@@ -64,11 +74,14 @@ public class RetirementCase {
     protected RetirementCase() {
     }
 
-    RetirementCase(long empId, String retireReasonCode, LocalDate retireDate, LocalDate dismissalNoticeDate,
-            LocalDate writtenNoticeDate, Exemption noticeExempt, NoticeCheck noticeCheck, Integer noticeDays,
-            Integer noticeShortfallDays, String createdBy, LocalDateTime createdAt) {
+    RetirementCase(String enterCd, long empId, String retireReasonCode, RetirementReason retireReasonType,
+            LocalDate retireDate,
+            LocalDate dismissalNoticeDate, LocalDate writtenNoticeDate, Exemption noticeExempt, NoticeCheck noticeCheck,
+            Integer noticeDays, Integer noticeShortfallDays, String createdBy, LocalDateTime createdAt) {
+        this.enterCd = enterCd;
         this.empId = empId;
         this.retireReasonCode = retireReasonCode;
+        this.retireReasonType = retireReasonType;
         this.retireDate = retireDate;
         this.dismissalNoticeDate = dismissalNoticeDate;
         this.writtenNoticeDate = writtenNoticeDate;
@@ -82,6 +95,10 @@ public class RetirementCase {
 
     public Long getCaseId() {
         return caseId;
+    }
+
+    public String getEnterCd() {
+        return enterCd;
     }
 
     public Long getEmpId() {

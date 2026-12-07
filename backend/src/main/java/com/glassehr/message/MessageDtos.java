@@ -24,8 +24,11 @@ public final class MessageDtos {
     public record ThreadSummary(long id, List<Member> members, String preview, LocalDateTime lastSentAt, int unread) {
     }
 
-    /** 메시지 한 건. mine 은 내가 보낸 메시지인가. */
-    public record MessageView(long id, long senderEmpId, boolean mine, String text, LocalDateTime sentAt) {
+    /**
+     * 메시지 한 건. mine 은 내가 보낸 메시지인가.
+     * kind 는 USER 또는 시스템 알림 종류(SUPPORT_LOGIN_START·SUPPORT_LOGIN_END, #200). 시스템 알림은 수정·삭제할 수 없다.
+     */
+    public record MessageView(long id, long senderEmpId, boolean mine, String text, LocalDateTime sentAt, String kind) {
     }
 
     /**

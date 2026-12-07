@@ -1,5 +1,7 @@
 package com.glassehr.employee;
 
+import com.glassehr.dataimport.DataImportException;
+import com.glassehr.dataimport.DataImportService;
 import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -13,14 +15,21 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 /**
  * 사원 API 오류를 {"error": "..."} 형식으로 돌려준다. 메시지에 요청 값(주민등록번호 등)을 되돌려 넣지 않는다.
  */
-@RestControllerAdvice(assignableTypes = {EmployeeController.class, EmployeeImportController.class})
+@RestControllerAdvice(assignableTypes = {EmployeeController.class, EmployeeImportController.class,
+        com.glassehr.dataimport.DataImportController.class})
 public class EmployeeErrorHandler {
 
     /** 일괄 등록 확정 거부: 422 + 행별 오류(미리보기와 같은 형식). */
-    @ExceptionHandler(EmployeeImportService.NotConfirmableException.class)
-    ResponseEntity<Map<String, Object>> notConfirmable(EmployeeImportService.NotConfirmableException e) {
-        return ResponseEntity.status(EmployeeImportService.NOT_CONFIRMABLE)
+    @ExceptionHandler(DataImportService.NotConfirmableException.class)
+    ResponseEntity<Map<String, Object>> notConfirmable(DataImportService.NotConfirmableException e) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
                 .body(Map.of("error", e.getMessage(), "preview", e.preview()));
+    }
+
+    /** 확정 중 다른 변경과 엇갈림(행 번호 포함)·되돌리기 거부(없는 묶음 404, 이미 되돌림·다른 데이터가 생김 409). */
+    @ExceptionHandler(DataImportException.class)
+    ResponseEntity<Map<String, String>> dataImport(DataImportException e) {
+        return body(e.status(), e.getMessage());
     }
 
     /** 일괄 등록에서 파일(file) 칸을 빠뜨린 요청. */

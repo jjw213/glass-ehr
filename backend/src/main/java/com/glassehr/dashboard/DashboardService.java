@@ -57,14 +57,15 @@ public class DashboardService {
     public Summary summary(AuthUser user) {
         LocalDate today = LocalDate.now(clock.withZone(SEOUL));
         YearMonth thisMonth = YearMonth.from(today);
-        List<EmployeeSummary> visible = employees.list(true).stream()
+        List<EmployeeSummary> visible = employees.list(user.enterCd(), true).stream()
                 .filter(e -> user.canSeeEmployee(e.empId(), e.currentDeptId()))
                 .toList();
         List<EmployeeSummary> active = visible.stream().filter(e -> e.retireDate() == null).toList();
         long hired = active.stream()
                 .filter(e -> e.hireDate() != null && YearMonth.from(e.hireDate()).equals(thisMonth))
                 .count();
-        Set<Long> punchedIn = new HashSet<>(punches.findEmpIdsByWorkDateAndType(today, AttendancePunch.Type.IN));
+        Set<Long> punchedIn = new HashSet<>(punches.findEmpIdsByWorkDateAndType(user.enterCd(), today,
+AttendancePunch.Type.IN));
         long present = active.stream().filter(e -> punchedIn.contains(e.empId())).count();
 
         List<TrendPoint> trend = new ArrayList<>(TREND_MONTHS);

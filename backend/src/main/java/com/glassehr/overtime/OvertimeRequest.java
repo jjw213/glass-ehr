@@ -31,6 +31,10 @@ public class OvertimeRequest {
     @Column(name = "request_id", nullable = false, updatable = false)
     private Long requestId;
 
+    /** 신청자 법인(#127). 복합 FK (enter_cd, emp_id) 로 다른 법인 사원 신청을 만들 수 없다. */
+    @Column(name = "enter_cd", nullable = false, updatable = false)
+    private String enterCd;
+
     @Column(name = "emp_id", nullable = false, updatable = false)
     private Long empId;
 
@@ -66,11 +70,21 @@ public class OvertimeRequest {
     @Column(name = "decided_at")
     private LocalDateTime decidedAt;
 
+    /** 보상 방식(#161, V058). 신청 때 정하고 바꾸지 않는다. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "comp_method", nullable = false, updatable = false)
+    private CompensationMethod compMethod = CompensationMethod.PREMIUM;
+
+    /** 보상휴가·휴일대체의 근거 서면합의서. 가산수당이면 null. */
+    @Column(name = "comp_agreement_id", updatable = false)
+    private Long compAgreementId;
+
     protected OvertimeRequest() {
     }
 
-    OvertimeRequest(long empId, Kind workKind, LocalDateTime startAt, LocalDateTime endAt, int breakMinutes,
-            String reason, LocalDateTime requestedAt) {
+    OvertimeRequest(String enterCd, long empId, Kind workKind, LocalDateTime startAt, LocalDateTime endAt,
+            int breakMinutes, String reason, LocalDateTime requestedAt) {
+        this.enterCd = enterCd;
         this.empId = empId;
         this.workKind = workKind;
         this.workDate = startAt.toLocalDate();
@@ -86,6 +100,26 @@ public class OvertimeRequest {
     /** 예정 근로시간(분) = 종료 − 시작 − 휴게. V025 ck_overtime_request_minutes 와 같은 식. */
     static int plannedMinutes(LocalDateTime startAt, LocalDateTime endAt, int breakMinutes) {
         return Math.toIntExact(Duration.between(startAt, endAt).toMinutes()) - breakMinutes;
+    }
+
+    /** 저장 전에 보상 방식을 정한다. 가산수당이 아니면 근거 합의서가 있어야 한다(V058 ck_overtime_request_comp_agr). */
+    void chooseCompensation(CompensationMethod method, Long agreementId) {
+        if ((method == CompensationMethod.PREMIUM) != (agreementId == null)) {
+            throw new IllegalArgumentException("가산수당이 아닌 보상 방식은 근거 합의서가 있어야 해요");
+        }
+        if (method == CompensationMethod.HOLIDAY_SUBSTITUTION && workKind != Kind.HOLIDAY) {
+            throw new IllegalArgumentException("휴일대체는 휴일근로에만 쓸 수 있어요");
+        }
+        this.compMethod = method;
+        this.compAgreementId = agreementId;
+    }
+
+    public CompensationMethod getCompMethod() {
+        return compMethod;
+    }
+
+    public Long getCompAgreementId() {
+        return compAgreementId;
     }
 
     void decide(Status result, LocalDateTime now) {
@@ -129,6 +163,10 @@ public class OvertimeRequest {
 
     public Integer getPlannedMinutes() {
         return plannedMinutes;
+    }
+
+    public String getEnterCd() {
+        return enterCd;
     }
 
     public String getReason() {

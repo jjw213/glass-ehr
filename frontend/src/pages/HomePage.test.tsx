@@ -11,8 +11,8 @@ vi.mock('../state/store', () => ({
   useStore: () => ({ pendingCount: 0, go: vi.fn(), toast: vi.fn(), dept: () => undefined }),
   useData: () => data,
 }));
-vi.mock('../components/PunchWidget', () => ({ PunchWidget: () => null }));
-vi.mock('../components/WeeklyHoursWidget', () => ({ WeeklyHoursWidget: () => null }));
+vi.mock('../components/PunchWidget', () => ({ PunchWidget: () => <div data-testid="punch-widget" /> }));
+vi.mock('../components/WeeklyHoursWidget', () => ({ WeeklyHoursWidget: () => <div data-testid="weekly-hours-widget" /> }));
 
 const { HomePage } = await import('./HomePage');
 
@@ -23,7 +23,7 @@ const SUMMARY: DashboardSummary = {
 };
 
 const make = (dashboard: DashboardSummary | null): AppData => ({
-  me: { loginId: 'emp1', empId: 1, name: '가짜사원', dept: '', role: 'EMPLOYEE', roles: [], permissions: [], annualLeave: 15 },
+  me: { loginId: 'emp1', empId: 1, name: '가짜사원', dept: '', role: 'EMPLOYEE', roles: [], permissions: [], enterCd: 'C001', enterName: '가짜법인', homeEnterCd: 'C001', annualLeave: 15 }, companies: [],
   depts: [], legacyDepts: [], dashboard,
   approvals: [], leaves: [], payslips: [], threads: [],
 });
@@ -55,5 +55,13 @@ describe('HomePage', () => {
     expect(text).not.toContain('재직 인원');
     expect(text).not.toContain('입사 · 퇴사 추이');
     expect(text).toContain('내 결재 대기');
+  });
+
+  it('근태 모듈을 구독하지 않으면 홈의 근태 위젯을 마운트하지 않는다(#154)', () => {
+    data = make(SUMMARY);
+    data.me.modules = ['home', 'hr', 'payroll', 'approval', 'messages', 'system', 'settings'];
+    act(() => root.render(<HomePage />));
+    expect(host.querySelector('[data-testid="punch-widget"]')).toBeNull();
+    expect(host.querySelector('[data-testid="weekly-hours-widget"]')).toBeNull();
   });
 });

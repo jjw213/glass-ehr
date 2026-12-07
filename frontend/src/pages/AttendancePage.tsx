@@ -5,6 +5,7 @@ import { PunchWidget } from '../components/PunchWidget';
 import { WeeklyHoursWidget } from '../components/WeeklyHoursWidget';
 import type { NewLeave } from '../api';
 import { useData, useStore } from '../state/store';
+import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 
 const TYPES = ['연차', '반차', '병가', '경조사'] as const;
 
@@ -22,6 +23,7 @@ export function AttendancePage() {
   const { leaves, me } = useData();
   const [open, setOpen] = useState(false);
   const [weeklyRefreshKey, setWeeklyRefreshKey] = useState(0);
+  const blocked = useSupportBlocked();
   const LEAVE_TOTAL = me.annualLeave;
 
   const annual = leaves.filter((l) => l.type === '연차' || l.type === '반차');
@@ -35,7 +37,7 @@ export function AttendancePage() {
       <PageHead
         title="근태 · 휴가"
         sub="출퇴근 기록과 남은 연차를 확인하고 휴가를 신청하세요"
-        right={<button className="btn btn--primary" onClick={() => setOpen(true)}><LuPlus /> 휴가 신청</button>}
+        right={<div><button className="btn btn--primary" disabled={!!blocked} title={blocked ?? undefined} onClick={() => setOpen(true)}><LuPlus /> 휴가 신청</button><SupportBlockedNote /></div>}
       />
 
       <div className="grid grid--att">

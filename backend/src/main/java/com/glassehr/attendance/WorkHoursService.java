@@ -50,19 +50,23 @@ public class WorkHoursService {
     private final ApprovedOvertimeProvider overtimes;
     private final WorkHoursLegalRules legalRules;
     private final EmployeeRepository employees;
+    private final WorkPolicyService policies;
     private final Clock clock;
 
     @Autowired
     public WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
-            ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees) {
-        this(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules, employees, Clock.system(SEOUL));
+            ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
+            WorkPolicyService policies) {
+        this(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules, employees, policies,
+                Clock.system(SEOUL));
     }
 
     WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
-            Clock clock) {
+            WorkPolicyService policies, Clock clock) {
+        this.policies = policies;
         this.mapper = mapper;
         this.assignments = assignments;
         this.patterns = patterns;
@@ -75,9 +79,17 @@ public class WorkHoursService {
     }
 
     @Transactional(readOnly = true)
-    public List<DailyWorkSummaryRow> find(long empId, LocalDate from, LocalDate to) {
+    public List<DailyWorkSummaryRow> find(String enterCd, long empId, LocalDate from, LocalDate to) {
         checkRange(from, to);
-        return mapper.findRange(empId, from, to);
+        requireEmployee(enterCd, empId);
+        return mapper.findRange(enterCd, empId, from, to);
+    }
+
+    /** 세션 현재 법인 사원만. 다른 법인 사원은 존재 여부를 드러내지 않고 404(#125·#126). */
+    private void requireEmployee(String enterCd, long empId) {
+        if (employees.findByEnterCdAndEmpId(enterCd, empId).isEmpty()) {
+            throw AttendanceException.notFound("사원이 없어요: " + empId);
+        }
     }
 
     /**
@@ -85,65 +97,72 @@ public class WorkHoursService {
      * 기준값이 없으면 LegalRateException(409) — 아무 행도 바꾸지 않는다.
      */
     @Transactional
-    public List<DailyWorkSummaryRow> recalculate(long empId, LocalDate from, LocalDate to, String actor) {
+    public List<DailyWorkSummaryRow> recalculate(String enterCd, long empId, LocalDate from, LocalDate to,
+            String actor) {
         checkRange(from, to);
-        if (!employees.existsById(empId)) {
-            throw AttendanceException.notFound("사원이 없어요: " + empId);
-        }
+        // 휴일 달력·근무유형·출퇴근 기록·집계 행도 그 법인 것만 쓴다.
+        requireEmployee(enterCd, empId);
         LocalDate weekStart = from.with(DayOfWeek.MONDAY);
         LocalDate weekEnd = to.with(DayOfWeek.SUNDAY);
-        Set<LocalDate> holidayDates = holidays.holidayDates(weekStart, weekEnd.plusDays(2));
+        Set<LocalDate> holidayDates = holidays.holidayDates(enterCd, weekStart, weekEnd.plusDays(2));
         Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate = new HashMap<>();
-        List<DailyWorkSummaryRow> rows = compute(empId, weekStart, weekEnd, holidayDates, appliedByDate, actor);
-        mapper.deleteRange(empId, weekStart, weekEnd);
+        List<DailyWorkSummaryRow> rows = compute(enterCd, empId, weekStart, weekEnd, holidayDates, appliedByDate,
+                actor);
+        mapper.deleteRange(enterCd, empId, weekStart, weekEnd);
         for (DailyWorkSummaryRow row : rows) {
-            mapper.insert(row);
+            mapper.insert(enterCd, row);
         }
         return rows;
     }
 
-    /** 여러 사원의 같은 주 계산에 함께 쓰는 자료(휴일 달력·legal_rate 기준값). {@link #weekInputs}로 만든다. */
-    public record WeekInputs(LocalDate monday, Set<LocalDate> holidayDates,
+    /**
+     * 같은 법인 여러 사원의 같은 주 계산에 함께 쓰는 자료(휴일 달력·legal_rate 기준값). {@link #weekInputs}로 만든다.
+     * 휴일 달력은 법인마다 다르므로 enterCd 법인 사원에게만 쓴다(#125).
+     */
+    public record WeekInputs(String enterCd, LocalDate monday, Set<LocalDate> holidayDates,
             Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate) {
     }
 
-    /** {@code date}가 속한 주(월~일)의 공유 자료를 한 번 읽는다. 기준값이 없으면 LegalRateException(409). */
+    /** {@code date}가 속한 주(월~일)의 enterCd 법인 공유 자료를 한 번 읽는다. 기준값이 없으면 LegalRateException(409). */
     @Transactional(readOnly = true)
-    public WeekInputs weekInputs(LocalDate date) {
+    public WeekInputs weekInputs(String enterCd, LocalDate date) {
         LocalDate monday = date.with(DayOfWeek.MONDAY);
         Map<LocalDate, WorkHoursLegalRules.Applied> applied = new HashMap<>();
         for (int i = 0; i < 7; i++) {
             applied.put(monday.plusDays(i), legalRules.asOf(monday.plusDays(i)));
         }
-        return new WeekInputs(monday, holidays.holidayDates(monday, monday.plusDays(8)), Map.copyOf(applied));
+        return new WeekInputs(enterCd, monday, holidays.holidayDates(enterCd, monday, monday.plusDays(8)),
+                Map.copyOf(applied));
     }
 
     /**
      * 한 사원의 한 주를 저장하지 않고 계산한다(#31 주 52시간 모니터링 — 아직 재계산하지 않은 오늘까지의 기록도 반영).
-     * 계산 규칙은 {@link #recalculate}와 같다.
+     * 계산 규칙은 {@link #recalculate}와 같다. 사원은 week.enterCd() 법인 사원이어야 한다(호출하는 쪽이 확인).
      */
     @Transactional(readOnly = true)
     public List<DailyWorkSummaryRow> computeWeek(long empId, WeekInputs week) {
-        return compute(empId, week.monday(), week.monday().plusDays(6), week.holidayDates(),
+        return compute(week.enterCd(), empId, week.monday(), week.monday().plusDays(6), week.holidayDates(),
                 new HashMap<>(week.appliedByDate()), PREVIEW_ACTOR);
     }
 
     /** 저장하지 않는 계산 결과의 calculatedBy 값. */
     static final String PREVIEW_ACTOR = "PREVIEW";
 
-    private List<DailyWorkSummaryRow> compute(long empId, LocalDate weekStart, LocalDate weekEnd,
+    private List<DailyWorkSummaryRow> compute(String enterCd, long empId, LocalDate weekStart, LocalDate weekEnd,
             Set<LocalDate> holidayDates, Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate, String actor) {
         // 다음 근무일 첫 출근까지 봐야 마지막 날 야간 근무의 퇴근을 찾는다.
-        List<PunchRecord> punchList = mapper.findPunches(empId, weekStart, weekEnd.plusDays(2));
-        List<EmpWorkPattern> assignList = assignments.findByEmpIdOrderByValidFromAsc(empId);
+        List<PunchRecord> punchList = mapper.findPunches(enterCd, empId, weekStart, weekEnd.plusDays(2));
+        List<EmpWorkPattern> assignList = assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId);
         Map<Long, WorkPattern> patternById = new HashMap<>();
         for (EmpWorkPattern a : assignList) {
-            patternById.computeIfAbsent(a.getPatternId(), id -> patterns.findById(id).orElseThrow(
+            patternById.computeIfAbsent(a.getPatternId(), id -> patterns.findByEnterCdAndPatternId(enterCd, id).orElseThrow(
                     () -> new IllegalStateException("배정된 근무유형이 없어요: " + id)));
         }
         Map<LocalDate, Leave> leaveByDate = leaves.approvedLeaves(empId, weekStart, weekEnd);
-        Set<LocalDate> approvedOvertime = overtimes.approvedDates(empId, weekStart, weekEnd);
+        Set<LocalDate> approvedOvertime = overtimes.approvedDates(enterCd, empId, weekStart, weekEnd);
         LocalDateTime now = LocalDateTime.now(clock.withZone(SEOUL)).truncatedTo(ChronoUnit.MICROS);
+        // 근무 정책(#159): 근무유형 재정의 → 법인 기본 → 시스템 기본(정책 도입 전과 같은 결과).
+        WorkPolicyService.Resolved resolved = policies.resolved(enterCd);
 
         List<DailyWorkSummaryRow> rows = new ArrayList<>();
         for (LocalDate monday = weekStart; !monday.isAfter(weekEnd); monday = monday.plusWeeks(1)) {
@@ -157,22 +176,50 @@ public class WorkHoursService {
                     issues.add(ISSUE_NO_WORK_PATTERN);
                 }
                 DayKind kind = dayKind(pattern, holidayDates, d);
-                int contract = kind == DayKind.WORKDAY && pattern.isPresent()
-                        ? pattern.get().getDailyContractMinutes() : 0;
+                boolean scheduledDay = kind == DayKind.WORKDAY && pattern.isPresent();
+                int contract = scheduledDay ? pattern.get().getDailyContractMinutes() : 0;
+                WorkPolicyRules.Policy policy = resolved.forPattern(pattern.map(WorkPattern::getPatternId).orElse(null));
                 Shift shift = pairShift(punchList, d);
-                if (shift.start() != null && shift.end() == null) {
-                    issues.add(ISSUE_MISSING_OUT);
+                LocalDateTime schedStart = null;
+                LocalDateTime schedEnd = null;
+                if (scheduledDay) {
+                    WorkPatternRules.Spec spec = pattern.get().spec();
+                    schedStart = d.atStartOfDay().plusMinutes(spec.workStartMin());
+                    schedEnd = schedStart.plusMinutes(
+                            WorkPatternRules.spanMinutes(spec.workStartMin(), spec.workEndMin()));
                 }
-                List<Interval> work = shift.end() == null ? List.of() : List.of(new Interval(shift.start(), shift.end()));
+                // 정시 인정·이른 출근·퇴근 누락·계획 기준을 정책으로 적용한 집계 구간. 행의 출퇴근 시각은 원래 기록 그대로.
+                WorkPolicyRules.Recorded rec = WorkPolicyRules.record(policy, shift.start(), shift.end(), schedStart,
+                        schedEnd);
+                issues.addAll(rec.issues());
+                List<Interval> work = rec.end() == null ? List.of() : List.of(new Interval(rec.start(), rec.end()));
                 List<Interval> breaks = pattern.map(p -> scheduledBreaks(p.spec(), d)).orElse(List.of());
                 WorkHoursLegalRules.Applied applied = appliedByDate.computeIfAbsent(d, legalRules::asOf);
                 inputs.add(new DayInput(d, kind, contract, work, breaks, leaveByDate.get(d),
                         applied.rules()));
-                metas.add(new Meta(pattern.map(WorkPattern::getPatternId).orElse(null), shift, issues, applied));
+                metas.add(new Meta(pattern.map(WorkPattern::getPatternId).orElse(null), shift, issues, applied,
+                        policy));
             }
             List<DayResult> results = WorkHoursCalculator.calculateWeek(inputs);
+            int otWeek = 0;
+            int nightWeek = 0;
+            int holWeek = 0;
             for (int i = 0; i < results.size(); i++) {
-                DayResult r = results.get(i);
+                Meta meta = metas.get(i);
+                WorkPolicyRules.Policy policy = meta.policy();
+                // 인정 단위·올림/내림·법내 초과 구분. 휴일 기준시간(근로기준법 제56조 제2항)은 legal_rate 적용값.
+                DayResult r = WorkPolicyRules.recognizeDay(results.get(i), policy,
+                        meta.applied().rules().holidayThresholdMinutes());
+                int hol = r.holidayMinutes() + r.holidayExcessMinutes();
+                otWeek += r.overtimeMinutes();
+                nightWeek += r.nightMinutes();
+                holWeek += hol;
+                // 허용 방식 위반은 표시만 한다. 실제로 일한 시간은 줄이지 않는다(근로기준법 제43조).
+                addIfPresent(meta.issues(), WorkPolicyRules.allowanceIssue("OVERTIME", policy.overtime(),
+                        r.overtimeMinutes(), otWeek));
+                addIfPresent(meta.issues(), WorkPolicyRules.allowanceIssue("NIGHT", policy.night(),
+                        r.nightMinutes(), nightWeek));
+                addIfPresent(meta.issues(), WorkPolicyRules.allowanceIssue("HOLIDAY", policy.holiday(), hol, holWeek));
                 if (r.overtimeMinutes() + r.holidayMinutes() + r.holidayExcessMinutes() > 0
                         && !approvedOvertime.contains(r.workDate())) {
                     metas.get(i).issues().add(ISSUE_OVERTIME_NOT_APPROVED);
@@ -183,7 +230,14 @@ public class WorkHoursService {
         return rows;
     }
 
-    private record Meta(Long patternId, Shift shift, Set<String> issues, WorkHoursLegalRules.Applied applied) {
+    private record Meta(Long patternId, Shift shift, Set<String> issues, WorkHoursLegalRules.Applied applied,
+            WorkPolicyRules.Policy policy) {
+    }
+
+    private static void addIfPresent(Set<String> issues, String issue) {
+        if (issue != null) {
+            issues.add(issue);
+        }
     }
 
     /** 근무일 하루의 출근·퇴근. 퇴근을 못 찾으면 end = null. */
@@ -263,10 +317,16 @@ public class WorkHoursService {
         WorkHoursLegalRules.Rates rates = m.applied().rates();
         return new DailyWorkSummaryRow(empId, r.workDate(), r.dayKind().name(), m.patternId(), r.contractMinutes(),
                 r.leaveKind() == null ? null : r.leaveKind().name(), r.leaveMinutes(),
-                m.shift().start(), m.shift().end(), r.breakMinutes(), r.workedMinutes(), r.regularMinutes(),
-                r.extraMinutes(), r.overtimeMinutes(), r.nightMinutes(), r.holidayMinutes(), r.holidayExcessMinutes(),
+                m.shift().start(), m.shift().end(), r.breakMinutes(), r.workedMinutes(), recognizedMinutes(r),
+                r.regularMinutes(), r.extraMinutes(), r.overtimeMinutes(), r.nightMinutes(), r.holidayMinutes(),
+                r.holidayExcessMinutes(),
                 rates.overtime(), rates.night(), rates.holiday(), rates.holidayExcess(),
                 m.issues().isEmpty() ? null : String.join(",", m.issues()), actor, now);
+    }
+
+    private static int recognizedMinutes(DayResult r) {
+        return r.regularMinutes() + r.extraMinutes() + r.overtimeMinutes()
+                + r.holidayMinutes() + r.holidayExcessMinutes();
     }
 
     private static void checkRange(LocalDate from, LocalDate to) {

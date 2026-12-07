@@ -7,8 +7,11 @@ import com.glassehr.approval.ApprovalDtos.RequestTypeView;
 import com.glassehr.approval.ApprovalDtos.TemplateRequest;
 import com.glassehr.approval.ApprovalDtos.TemplateView;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -36,6 +39,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 결재선 설정은 {@link Permission#CODE_WRITE}(관리자·인사). 결재 올리기는 각 모듈 신청 API 가 한다.
  */
 @RestController
+@RequiresModule(TenantModules.APPROVAL)
 @RequestMapping("/api/approvals")
 public class ApprovalController {
 
@@ -49,8 +53,8 @@ public class ApprovalController {
 
     @RequiresPermission
     @GetMapping("/request-types")
-    public List<RequestTypeView> requestTypes() {
-        return service.requestTypes();
+    public List<RequestTypeView> requestTypes(AuthUser user) {
+        return service.requestTypes(user.enterCd());
     }
 
     @RequiresPermission
@@ -77,7 +81,9 @@ public class ApprovalController {
         return service.get(id, user);
     }
 
+    // 결재 승인·반려·회수는 대상자 본인의 결재 의사라 지원 전환 중 막는다(#197, docs/support-login-design.md 3.1).
     @RequiresPermission
+    @BlockedDuringSupport
     @PostMapping("/{id}/approve")
     public DocDetail approve(@PathVariable long id, @Valid @RequestBody(required = false) ActionRequest req,
             AuthUser user) {
@@ -85,12 +91,14 @@ public class ApprovalController {
     }
 
     @RequiresPermission
+    @BlockedDuringSupport
     @PostMapping("/{id}/reject")
     public DocDetail reject(@PathVariable long id, @Valid @RequestBody ActionRequest req, AuthUser user) {
         return service.reject(id, user, req.comment());
     }
 
     @RequiresPermission
+    @BlockedDuringSupport
     @PostMapping("/{id}/withdraw")
     public DocDetail withdraw(@PathVariable long id, AuthUser user) {
         return service.withdraw(id, user);
@@ -98,8 +106,8 @@ public class ApprovalController {
 
     @RequiresPermission(Permission.CODE_WRITE)
     @GetMapping("/templates")
-    public List<TemplateView> templates(@RequestParam String requestType) {
-        return templateService.list(requestType);
+    public List<TemplateView> templates(@RequestParam String requestType, AuthUser user) {
+        return templateService.list(user.enterCd(), requestType);
     }
 
     @RequiresPermission(Permission.CODE_WRITE)

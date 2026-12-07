@@ -3,7 +3,7 @@ dist
 .DS_Store
 *.local
 *.sqlite
-target/
+backend/target/
 .idea/
 *.iml
 

@@ -42,6 +42,14 @@ public class RrnAccessLog {
     @Column(name = "log_id", nullable = false, updatable = false)
     private Long logId;
 
+    /** 대상 법인 = 조회한 주민등록번호의 법인(요청자의 현재 법인). docs/tenant-design.md 4.4 */
+    @Column(name = "enter_cd", nullable = false, updatable = false)
+    private String enterCd;
+
+    /** 주체 법인 = 조회한 사람이 로그인한 법인. accessorId 는 이 법인의 login_id */
+    @Column(name = "accessor_enter_cd", nullable = false, updatable = false)
+    private String accessorEnterCd;
+
     @Column(name = "accessor_id", nullable = false, updatable = false)
     private String accessorId;
 
@@ -65,17 +73,42 @@ public class RrnAccessLog {
     @Column(name = "result", nullable = false, updatable = false)
     private Result result;
 
+    /** 지원 전환 중 열람이면 전환 id(#198, docs/support-login-design.md 4.3). 평소엔 null. */
+    @Column(name = "support_id", updatable = false)
+    private Long supportId;
+
+    /** 지원 전환 중 열람이면 화면에 보인 대상자 아이디. 이때 accessorId 는 실제로 본 관리자. 평소엔 null. */
+    @Column(name = "subject_login_id", updatable = false)
+    private String subjectLoginId;
+
     protected RrnAccessLog() {
     }
 
-    RrnAccessLog(RequestActor actor, long empId, Purpose purpose, Result result, LocalDateTime at) {
-        this.accessorId = actor.actorId();
+    RrnAccessLog(String enterCd, RequestActor actor, long empId, Purpose purpose, Result result, LocalDateTime at) {
+        this.enterCd = enterCd;
+        this.accessorEnterCd = actor.homeEnterCd();
+        // 개인정보 보호법 제29조·안전성 확보조치 기준(접속기록): 지원 전환 중이면 실제로 본 사람(관리자)과 대상자를 함께 남긴다.
+        if (actor.supportId() != null) {
+            this.accessorId = actor.supportActorId();
+            this.supportId = actor.supportId();
+            this.subjectLoginId = actor.actorId();
+        } else {
+            this.accessorId = actor.actorId();
+        }
         this.accessorRole = actor.role() == null ? null : actor.role().name();
         this.empId = empId;
         this.purpose = purpose;
         this.clientIp = actor.clientIp();
         this.result = result;
         this.accessedAt = at;
+    }
+
+    public String getEnterCd() {
+        return enterCd;
+    }
+
+    public String getAccessorEnterCd() {
+        return accessorEnterCd;
     }
 
     public String getAccessorId() {
@@ -104,5 +137,13 @@ public class RrnAccessLog {
 
     public Result getResult() {
         return result;
+    }
+
+    public Long getSupportId() {
+        return supportId;
+    }
+
+    public String getSubjectLoginId() {
+        return subjectLoginId;
     }
 }

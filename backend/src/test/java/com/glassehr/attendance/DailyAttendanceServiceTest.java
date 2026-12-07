@@ -23,6 +23,7 @@ import org.springframework.http.HttpStatus;
 /** 일별 출근·결근 판정(#114). 법정 수치를 쓰지 않는 분류 규칙 테스트. 날짜는 가짜 값(2099-03-02 월요일). */
 class DailyAttendanceServiceTest {
 
+    private static final String ENTER = "E01";
     private static final long EMP = 7L;
     private static final long PATTERN = 3L;
     private static final LocalDate MON = LocalDate.of(2099, 3, 2);
@@ -53,8 +54,8 @@ class DailyAttendanceServiceTest {
     }
 
     private Period judgeOne(DailyWorkSummaryRow r) {
-        when(mapper.findRange(EMP, r.workDate(), r.workDate())).thenReturn(List.of(r));
-        return service.judge(EMP, r.workDate(), r.workDate());
+        when(mapper.findRange(ENTER, EMP, r.workDate(), r.workDate())).thenReturn(List.of(r));
+        return service.judge(ENTER, EMP, r.workDate(), r.workDate());
     }
 
     @Test
@@ -116,9 +117,9 @@ class DailyAttendanceServiceTest {
         when(leaves.approvedLeaves(eq(EMP), any(), any())).thenReturn(Map.of(
                 MON, new Leave(LeaveKind.FULL_DAY, 480, true),
                 MON.plusDays(1), new Leave(LeaveKind.FULL_DAY, 480, false)));
-        when(mapper.findRange(EMP, MON, MON.plusDays(1)))
+        when(mapper.findRange(ENTER, EMP, MON, MON.plusDays(1)))
                 .thenReturn(List.of(workday(MON, null, null), workday(MON.plusDays(1), null, null)));
-        Period p = service.judge(EMP, MON, MON.plusDays(1));
+        Period p = service.judge(ENTER, EMP, MON, MON.plusDays(1));
         assertThat(p.days()).extracting(DailyAttendanceService.Day::status)
                 .containsExactly(DayStatus.PAID_LEAVE, DayStatus.UNPAID_LEAVE);
         assertThat(p.scheduledDays()).isEqualTo(2);
@@ -126,15 +127,30 @@ class DailyAttendanceServiceTest {
     }
 
     @Test
-    void 반차일에_출근_기록이_있으면_출근_없으면_휴가() {
+    void 반차일에_출근_기록이_있으면_출근_없으면_반일_결근() {
+        // 저장소 주인 결정(2026-11-23): 반차만 있고 출근 기록이 없으면 '반일 결근'으로 따로 판정, 출근율 반영은 #33.
         when(leaves.approvedLeaves(eq(EMP), any(), any())).thenReturn(Map.of(
                 MON, new Leave(LeaveKind.HALF_DAY_AM, 240, true),
-                MON.plusDays(1), new Leave(LeaveKind.HALF_DAY_PM, 240, true)));
-        when(mapper.findRange(EMP, MON, MON.plusDays(1)))
-                .thenReturn(List.of(workday(MON, 14, 18), workday(MON.plusDays(1), null, null)));
-        Period p = service.judge(EMP, MON, MON.plusDays(1));
+                MON.plusDays(1), new Leave(LeaveKind.HALF_DAY_PM, 240, true),
+                MON.plusDays(2), new Leave(LeaveKind.HALF_DAY_AM, 240, false)));
+        when(mapper.findRange(ENTER, EMP, MON, MON.plusDays(2))).thenReturn(List.of(workday(MON, 14, 18),
+                workday(MON.plusDays(1), null, null), workday(MON.plusDays(2), null, null)));
+        Period p = service.judge(ENTER, EMP, MON, MON.plusDays(2));
         assertThat(p.days()).extracting(DailyAttendanceService.Day::status)
-                .containsExactly(DayStatus.PRESENT, DayStatus.PAID_LEAVE);
+                .containsExactly(DayStatus.PRESENT, DayStatus.HALF_DAY_ABSENT, DayStatus.HALF_DAY_ABSENT);
+        assertThat(p.scheduledDays()).isEqualTo(3);
+        assertThat(p.absentDays()).isZero();
+        assertThat(p.halfDayAbsentDays()).isEqualTo(2);
+    }
+
+    @Test
+    void 휴무일의_반차는_휴무일() {
+        LocalDate sat = MON.plusDays(5);
+        when(leaves.approvedLeaves(eq(EMP), any(), any()))
+                .thenReturn(Map.of(sat, new Leave(LeaveKind.HALF_DAY_AM, 240, true)));
+        Period p = judgeOne(row(sat, "OFFDAY", PATTERN, null, null, null));
+        assertThat(p.days().get(0).status()).isEqualTo(DayStatus.OFF_DAY);
+        assertThat(p.halfDayAbsentDays()).isZero();
     }
 
     @Test
@@ -156,23 +172,24 @@ class DailyAttendanceServiceTest {
         week.add(row(MON.plusDays(4), "HOLIDAY", PATTERN, null, null, null)); // 평일 공휴일
         week.add(row(MON.plusDays(5), "OFFDAY", PATTERN, null, null, null));
         week.add(row(MON.plusDays(6), "HOLIDAY", PATTERN, null, null, null));
-        when(mapper.findRange(EMP, MON, MON.plusDays(6))).thenReturn(week);
+        when(mapper.findRange(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(week);
         when(leaves.approvedLeaves(eq(EMP), any(), any()))
                 .thenReturn(Map.of(MON.plusDays(3), new Leave(LeaveKind.FULL_DAY, 480, true)));
 
-        Period p = service.judge(EMP, MON, MON.plusDays(6));
+        Period p = service.judge(ENTER, EMP, MON, MON.plusDays(6));
 
         assertThat(p.days()).extracting(DailyAttendanceService.Day::status).containsExactly(
                 DayStatus.PRESENT, DayStatus.ABSENT, DayStatus.PRESENT, DayStatus.PAID_LEAVE,
                 DayStatus.HOLIDAY, DayStatus.OFF_DAY, DayStatus.HOLIDAY);
         assertThat(p.scheduledDays()).isEqualTo(4);
         assertThat(p.absentDays()).isEqualTo(1);
+        assertThat(p.halfDayAbsentDays()).isZero();
     }
 
     @Test
     void 집계가_없는_날이_있으면_409() {
-        when(mapper.findRange(EMP, MON, MON.plusDays(1))).thenReturn(List.of(workday(MON, 9, 18)));
-        assertThatThrownBy(() -> service.judge(EMP, MON, MON.plusDays(1)))
+        when(mapper.findRange(ENTER, EMP, MON, MON.plusDays(1))).thenReturn(List.of(workday(MON, 9, 18)));
+        assertThatThrownBy(() -> service.judge(ENTER, EMP, MON, MON.plusDays(1)))
                 .isInstanceOfSatisfying(AttendanceException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT))
                 .hasMessageContaining(MON.plusDays(1).toString());
@@ -186,11 +203,11 @@ class DailyAttendanceServiceTest {
         for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
             year.add(workday(d, 9, 18));
         }
-        when(mapper.findRange(EMP, from, to)).thenReturn(year);
-        assertThat(service.judge(EMP, from, to).days()).hasSize(366);
-        assertThatThrownBy(() -> service.judge(EMP, from, to.plusDays(1)))
+        when(mapper.findRange(ENTER, EMP, from, to)).thenReturn(year);
+        assertThat(service.judge(ENTER, EMP, from, to).days()).hasSize(366);
+        assertThatThrownBy(() -> service.judge(ENTER, EMP, from, to.plusDays(1)))
                 .isInstanceOf(AttendanceException.class);
-        assertThatThrownBy(() -> service.judge(EMP, MON, MON.minusDays(1)))
+        assertThatThrownBy(() -> service.judge(ENTER, EMP, MON, MON.minusDays(1)))
                 .isInstanceOf(AttendanceException.class);
     }
 }

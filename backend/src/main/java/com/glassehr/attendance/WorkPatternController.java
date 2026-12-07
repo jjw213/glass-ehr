@@ -6,7 +6,9 @@ import com.glassehr.attendance.WorkPatternDtos.WorkPatternRequest;
 import com.glassehr.attendance.WorkPatternDtos.WorkPatternView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -41,19 +43,37 @@ import org.springframework.web.bind.annotation.RestController;
  * 근로계약(#17)과 같은 구분이다. 배정 요청자는 서버가 확인한 {@link AuthUser}에서 받는다.
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance")
 public class WorkPatternController {
 
     private final WorkPatternService service;
+    private final WorkerTypeService workerTypes;
 
-    public WorkPatternController(WorkPatternService service) {
+    public WorkPatternController(WorkPatternService service, WorkerTypeService workerTypes) {
         this.service = service;
+        this.workerTypes = workerTypes;
+    }
+
+    /**
+     * 1주 소정근로시간(근로계약·근무유형)으로 근로자 유형과 주휴·연차 적용 안내(#158). 법인은 세션에서만 받는다.
+     * 기준값(legal_rate)이 그 날짜에 없거나 시간이 없으면 204.
+     */
+    @RequiresPermission
+    @GetMapping("/worker-type")
+    public ResponseEntity<WorkerTypeService.WorkerTypeView> workerType(
+            @RequestParam("weeklyMinutes") int weeklyMinutes,
+            @RequestParam(name = "date", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            AuthUser user) {
+        WorkerTypeService.WorkerTypeView v = workerTypes.describe(user.enterCd(), weeklyMinutes,
+                date != null ? date : service.today());
+        return v == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(v);
     }
 
     @RequiresPermission
     @GetMapping("/work-patterns")
-    public List<WorkPatternView> list() {
-        return service.list();
+    public List<WorkPatternView> list(AuthUser user) {
+        return service.list(user.enterCd());
     }
 
     @RequiresPermission
@@ -71,27 +91,29 @@ public class WorkPatternController {
     @RequiresPermission(Permission.EMP_WRITE)
     @PostMapping("/work-patterns")
     @ResponseStatus(HttpStatus.CREATED)
-    public WorkPatternView create(@Valid @RequestBody WorkPatternRequest req) {
-        return service.create(req);
+    public WorkPatternView create(@Valid @RequestBody WorkPatternRequest req, AuthUser user) {
+        return service.create(user.enterCd(), req);
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
     @PutMapping("/work-patterns/{patternId}")
-    public WorkPatternView update(@PathVariable long patternId, @Valid @RequestBody WorkPatternRequest req) {
-        return service.update(patternId, req);
+    public WorkPatternView update(@PathVariable long patternId, @Valid @RequestBody WorkPatternRequest req,
+            AuthUser user) {
+        return service.update(user.enterCd(), patternId, req);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping("/employees/{empId}/work-patterns")
-    public List<AssignmentView> history(@PathVariable long empId) {
-        return service.history(empId);
+    public List<AssignmentView> history(@PathVariable long empId, AuthUser user) {
+        return service.history(user.enterCd(), empId);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @GetMapping("/employees/{empId}/work-patterns/effective")
     public ResponseEntity<AssignmentView> effective(@PathVariable long empId,
-            @RequestParam(name = "date", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return service.effective(empId, date != null ? date : service.today())
+            @RequestParam(name = "date", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            AuthUser user) {
+        return service.effective(user.enterCd(), empId, date != null ? date : service.today())
                 .map(ResponseEntity::ok)
                 .orElseGet(() -> ResponseEntity.noContent().build());
     }
@@ -100,6 +122,6 @@ public class WorkPatternController {
     @PostMapping("/employees/{empId}/work-patterns")
     @ResponseStatus(HttpStatus.CREATED)
     public AssignmentView assign(@PathVariable long empId, @Valid @RequestBody AssignRequest req, AuthUser user) {
-        return service.assign(empId, req, user.loginId());
+        return service.assign(user.enterCd(), empId, req, user.loginId());
     }
 }

@@ -6,8 +6,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -24,6 +28,7 @@ import org.springframework.core.io.ClassPathResource;
  *   <li>hr1 — 인사담당(emp 100)</li>
  *   <li>pay1 — 급여담당(emp 101)</li>
  *   <li>admin1 — 관리자(사원 연결 없음)</li>
+ *   <li>group1 — 그룹 관리자 + 관리자(사원 연결 없음). C002 로 전환할 수 있다</li>
  *   <li>emp1 — 일반 사원(emp 5, 부서 30)</li>
  *   <li>head1 — 부서장(emp 7). 맡은 부서 10과 하위부서 11</li>
  *   <li>off1 — 사용 중지(찾을 수 없음과 같음)</li>
@@ -43,14 +48,30 @@ public class TestAuthUsers {
     private static final Pattern ROLE_PERM = Pattern.compile(
             "INSERT INTO app_role_permission \\(role_code, perm_code\\) VALUES \\('([A-Z_]+)', '([A-Z_]+)'\\);");
 
-    /** V013 의 역할 → 권한. */
-    public static Map<String, Set<Permission>> v011Matrix() {
-        String sql;
+    /**
+     * 역할·권한을 넣는 마이그레이션(V013, V033 GROUP_ADMIN, V052 법인 관리, V063 역할·권한 관리, V065 API 키 관리,
+     * V067 사용자 지원 전환).
+     */
+    public static final String[] ROLE_SCRIPTS = {"db/oracle/V013__auth_role_privacy_log.sql",
+        "db/oracle/V033__group_admin_enter_switch.sql", "db/oracle/V052__enter_company_manage.sql",
+        "db/oracle/V063__tenant_role.sql", "db/oracle/V065__tenant_api_key.sql", "db/oracle/V067__support_login_session.sql"};
+
+    /** 역할·권한 마이그레이션을 이어 붙인 SQL. */
+    public static String roleSql() {
+        StringBuilder sb = new StringBuilder();
         try {
-            sql = new ClassPathResource("db/oracle/V013__auth_role_privacy_log.sql").getContentAsString(StandardCharsets.UTF_8);
+            for (String s : ROLE_SCRIPTS) {
+                sb.append(new ClassPathResource(s).getContentAsString(StandardCharsets.UTF_8)).append('\n');
+            }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        return sb.toString();
+    }
+
+    /** V013·V033 의 역할 → 권한. */
+    public static Map<String, Set<Permission>> v011Matrix() {
+        String sql = roleSql();
         Map<String, Set<Permission>> m = new HashMap<>();
         Matcher x = ROLE_PERM.matcher(sql);
         while (x.find()) {
@@ -59,13 +80,40 @@ public class TestAuthUsers {
         return m;
     }
 
+    public static final String C001 = "C001";
+
     public static AuthUser user(String loginId, Long empId, Set<String> roles, Set<Long> managed, String ip) {
         Map<String, Set<Permission>> matrix = v011Matrix();
         Set<Permission> perms = EnumSet.noneOf(Permission.class);
         for (String r : roles) {
             perms.addAll(matrix.getOrDefault(r, Set.of()));
         }
-        return new AuthUser(loginId, empId, roles, perms, managed, ip);
+        return new AuthUser("T001", C001, C001, loginId, empId, roles, perms, managed, ip);
+    }
+
+    /** 전환 대상으로 쓸 수 있는 가짜 법인. */
+    public static final String C002 = "C002";
+
+    /** 테스트 계정은 모두 C001 법인. 다른 법인으로 찾으면 없음(#119). */
+    public static Optional<AuthUser> find(String enterCd, String loginId, String ip) {
+        return find(enterCd, loginId, enterCd, ip);
+    }
+
+    /**
+     * 현재 법인이 주체 법인과 다르면 ENTER_SWITCH 권한이 있고 C001·C002 일 때만 찾는다(DbAuthUserResolver 와 같은 규칙).
+     * 전환하면 부서장 범위는 비운다.
+     */
+    public static Optional<AuthUser> find(String enterCd, String loginId, String current, String ip) {
+        Optional<AuthUser> home = C001.equals(enterCd) ? find(loginId, ip) : Optional.empty();
+        if (home.isEmpty() || enterCd.equals(current)) {
+            return home;
+        }
+        AuthUser u = home.get();
+        if (!u.has(Permission.ENTER_SWITCH) || !(C001.equals(current) || C002.equals(current))) {
+            return Optional.empty();
+        }
+        return Optional.of(new AuthUser("T001", current, u.homeEnterCd(), u.loginId(), u.empId(), u.roles(), u.permissions(),
+                Set.of(), ip));
     }
 
     public static Optional<AuthUser> find(String loginId, String ip) {
@@ -76,6 +124,8 @@ public class TestAuthUsers {
             case "hr1" -> Optional.of(user("hr1", HR_EMP, Set.of("HR", "EMPLOYEE"), Set.of(), ip));
             case "pay1" -> Optional.of(user("pay1", PAY_EMP, Set.of("PAYROLL", "EMPLOYEE"), Set.of(), ip));
             case "admin1" -> Optional.of(user("admin1", null, Set.of("ADMIN", "EMPLOYEE"), Set.of(), ip));
+            case "group1" -> Optional.of(user("group1", null,
+                    Set.of(AuthUser.ROLE_GROUP_ADMIN, "ADMIN", "EMPLOYEE"), Set.of(), ip));
             case "emp1" -> Optional.of(user("emp1", EMP_EMP, Set.of("EMPLOYEE"), Set.of(), ip));
             case "head1" -> Optional.of(user("head1", HEAD_EMP, Set.of("DEPT_HEAD", "EMPLOYEE"),
                     Set.of(HEAD_DEPT, HEAD_SUB_DEPT), ip));
@@ -91,5 +141,37 @@ public class TestAuthUsers {
     @Bean
     PrivacyAccessLogger testPrivacyAccessLogger() {
         return mock(PrivacyAccessLogger.class);
+    }
+
+    @Bean
+    TestTenantModules testTenantModules() {
+        return new TestTenantModules();
+    }
+
+    /**
+     * WebMvc 테스트용 고객사 모듈 구독(#154). 기본은 모든 모듈이 켜져 있다(T001 과 같음). 테스트가 {@link #disable}로
+     * 끄고, 끝나면 {@link #reset}한다. 필수 모듈은 끌 수 없다(DbTenantModuleResolver 와 같은 규칙).
+     */
+    public static class TestTenantModules implements TenantModuleResolver {
+
+        private final Set<String> off = ConcurrentHashMap.newKeySet();
+
+        public void disable(String moduleId) {
+            if (TenantModules.isRequired(moduleId)) {
+                throw new IllegalArgumentException("필수 모듈은 끌 수 없어요: " + moduleId);
+            }
+            off.add(moduleId);
+        }
+
+        public void reset() {
+            off.clear();
+        }
+
+        @Override
+        public Set<String> enabledModules(String tenantId) {
+            Set<String> on = new LinkedHashSet<>(TenantModules.ALL);
+            on.removeAll(off);
+            return on;
+        }
     }
 }

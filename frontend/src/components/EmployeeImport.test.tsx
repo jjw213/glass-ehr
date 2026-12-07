@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { filenameOf, ImportRejected, type EmployeeImportApi, type ImportPreview } from '../api/employeeImport';
+import { filenameOf, ImportRejected, type EmployeeImportApi, type ImportBatch, type ImportPreview } from '../api/employeeImport';
 import { createMockCodeApi } from '../api/codes';
 import { createMockEmployeeApi } from '../api/employees';
 import { EMP_SEED } from '../data/employees';
@@ -15,19 +15,25 @@ const flush = () => act(async () => { for (let i = 0; i < 3; i++) await new Prom
 const byText = (host: ParentNode, sel: string, text: string) =>
   [...host.querySelectorAll<HTMLElement>(sel)].find((b) => b.textContent?.trim() === text);
 
+const COLS = ['사업장코드', '성명', '입사일'];
 const OK: ImportPreview = {
-  totalRows: 2, errorRows: 0, confirmable: true, fileErrors: [],
+  totalRows: 2, errorRows: 0, confirmable: true, fileErrors: [], shownColumns: COLS,
   rows: [
-    { rowNo: 2, name: '예시사원일', siteCode: 'S01', hireDate: '2026-03-02', errors: [] },
-    { rowNo: 3, name: '예시사원이', siteCode: 'S01', hireDate: '2026-03-02', errors: [] },
+    { rowNo: 2, values: { 사업장코드: 'S01', 성명: '예시사원일', 입사일: '2026-03-02' }, errors: [] },
+    { rowNo: 3, values: { 사업장코드: 'S01', 성명: '예시사원이', 입사일: '2026-03-02' }, errors: [] },
   ],
 };
 const BAD: ImportPreview = {
-  totalRows: 2, errorRows: 1, confirmable: false, fileErrors: [],
+  totalRows: 2, errorRows: 1, confirmable: false, fileErrors: [], shownColumns: COLS,
   rows: [
-    { rowNo: 2, name: '예시사원일', siteCode: 'S01', hireDate: '2026-03-02', errors: [] },
-    { rowNo: 3, name: '', siteCode: 'S99', hireDate: null, errors: ['사업장이 없어요: S99', '성명을 입력해 주세요'] },
+    { rowNo: 2, values: { 사업장코드: 'S01', 성명: '예시사원일', 입사일: '2026-03-02' }, errors: [] },
+    { rowNo: 3, values: { 사업장코드: 'S99', 성명: null, 입사일: null }, errors: ['사업장이 없어요: S99', '성명을 입력해 주세요'] },
   ],
+};
+const DONE = { batchId: 7, created: 2, labels: ['S01-2026-101', 'S01-2026-102'] };
+const BATCH: ImportBatch = {
+  batchId: 7, target: 'EMPLOYEE', fileName: 'employees.csv', rowCount: 2, status: 'APPLIED',
+  createdBy: 'hr1', createdAt: '2026-12-04T09:00:00', undoneBy: null, undoneAt: null,
 };
 
 function fakeApi(over: Partial<EmployeeImportApi> = {}): EmployeeImportApi {
@@ -35,7 +41,9 @@ function fakeApi(over: Partial<EmployeeImportApi> = {}): EmployeeImportApi {
     template: vi.fn(async () => ({ blob: new Blob(['x']), filename: 'employee-import-template.csv' })),
     exportList: vi.fn(async () => ({ blob: new Blob(['x']), filename: 'employees.csv' })),
     preview: vi.fn(async () => OK),
-    confirm: vi.fn(async () => ({ created: 2, empNos: ['S01-2026-101', 'S01-2026-102'] })),
+    confirm: vi.fn(async () => DONE),
+    batches: vi.fn(async () => []),
+    undo: vi.fn(async () => ({ ...BATCH, status: 'UNDONE' as const, undoneBy: 'hr1', undoneAt: '2026-12-04T10:00:00' })),
     ...over,
   };
 }
@@ -100,7 +108,57 @@ describe('EmployeeImportDialog (엑셀 일괄 등록)', () => {
     await act(async () => { confirmButton().click(); });
     await flush();
     expect(api.confirm).toHaveBeenCalledWith(file);
-    expect(onDone).toHaveBeenCalledWith({ created: 2, empNos: ['S01-2026-101', 'S01-2026-102'] });
+    expect(onDone).toHaveBeenCalledWith(DONE);
+    expect(api.batches).toHaveBeenCalledTimes(2);
+  });
+
+  it('미리보기 표는 서버가 정한 열만 보인다', async () => {
+    await mount(fakeApi());
+    await pick();
+    expect([...host.querySelectorAll('section[aria-label="미리보기"] thead th')].map((t) => t.textContent))
+      .toEqual(['행', '사업장코드', '성명', '입사일', '결과']);
+    expect(host.querySelector('section[aria-label="미리보기"] tbody tr')!.textContent).toContain('예시사원일');
+  });
+
+  it('최근 가져오기를 묶음째 되돌린다(확인을 거친다)', async () => {
+    let list: ImportBatch[] = [BATCH];
+    const api = fakeApi({
+      batches: vi.fn(async () => list),
+      undo: vi.fn(async () => { list = [{ ...BATCH, status: 'UNDONE' as const, undoneBy: 'hr1', undoneAt: '2026-12-04T10:00:00' }]; return list[0]; }),
+    });
+    const onUndone = vi.fn();
+    const ask = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    await act(async () => {
+      root.render(<EmployeeImportDialog api={api} open onClose={() => {}} onDone={vi.fn()} onUndone={onUndone} ask={ask} />);
+    });
+    await flush();
+    const section = () => host.querySelector('section[aria-label="최근 가져오기"]')!;
+    expect(section().textContent).toContain('employees.csv');
+    await act(async () => { byText(section(), 'button', '되돌리기')!.click(); });
+    await flush();
+    expect(api.undo).not.toHaveBeenCalled();
+    await act(async () => { byText(section(), 'button', '되돌리기')!.click(); });
+    await flush();
+    expect(api.undo).toHaveBeenCalledWith(7);
+    expect(onUndone).toHaveBeenCalled();
+    expect(byText(section(), 'button', '되돌리기')).toBeUndefined();
+    expect(section().textContent).toContain('되돌림');
+  });
+
+  it('되돌릴 수 없으면 서버 이유를 보인다', async () => {
+    const api = fakeApi({
+      batches: vi.fn(async () => [BATCH]),
+      undo: vi.fn(async () => { throw new Error('2행(S01-2026-101): 가져온 뒤 이 사원의 계정·발령·근태·결재 등 다른 데이터가 생겨 되돌릴 수 없어요 (아무것도 되돌리지 않았어요)'); }),
+    });
+    const onUndone = vi.fn();
+    await act(async () => {
+      root.render(<EmployeeImportDialog api={api} open onClose={() => {}} onDone={vi.fn()} onUndone={onUndone} ask={() => true} />);
+    });
+    await flush();
+    await act(async () => { byText(host, 'button', '되돌리기')!.click(); });
+    await flush();
+    expect(onUndone).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('아무것도 되돌리지 않았어요');
   });
 
   it('확정 때 서버가 다시 막으면 새 오류 목록을 보인다', async () => {
@@ -130,7 +188,7 @@ describe('EmployeeImportDialog (엑셀 일괄 등록)', () => {
   });
 
   it('파일 오류(머리글 등)를 보인다', async () => {
-    const api = fakeApi({ preview: vi.fn(async () => ({ totalRows: 0, errorRows: 0, confirmable: false, fileErrors: ['필수 열이 없어요: 성명'], rows: [] })) });
+    const api = fakeApi({ preview: vi.fn(async () => ({ totalRows: 0, errorRows: 0, confirmable: false, fileErrors: ['필수 열이 없어요: 성명'], shownColumns: COLS, rows: [] })) });
     await mount(api);
     await pick();
     expect(host.textContent).toContain('필수 열이 없어요: 성명');

@@ -17,7 +17,16 @@ export interface MessageThread {
   unread: number;
 }
 
-export interface ChatMessage { id: number; senderEmpId: number; mine: boolean; text: string; sentAt: string }
+/**
+ * 메시지 종류(#200). USER 가 아니면 지원 전환 시스템 알림이다(보낸 사람 = 전환한 관리자, 수정·삭제 불가).
+ * 대상자가 그 대화방에서 답장하면 관리자에게 간다.
+ */
+export type MessageKind = 'USER' | 'SUPPORT_LOGIN_START' | 'SUPPORT_LOGIN_END';
+
+export interface ChatMessage { id: number; senderEmpId: number; mine: boolean; text: string; sentAt: string; kind: MessageKind }
+
+/** 시스템 알림(말풍선 대신 카드로 그린다)인가. */
+export const isSystemMessage = (m: ChatMessage): boolean => m.kind !== 'USER';
 
 /** GET /api/threads/{id}/messages 한 페이지(오래된 것부터). hasMore 면 첫 메시지 id 를 beforeId 로 이전 페이지를 받는다. */
 export interface MessagePage { messages: ChatMessage[]; hasMore: boolean }

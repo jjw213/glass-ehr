@@ -8,25 +8,33 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
 
-/** 로그인 사용자 조회·로그인 상태(실패 횟수·잠금) 저장. 사용자 등록·역할 부여는 SQL·데모 계정 시드로만 한다(관리 화면은 후속 이슈). */
-public interface AppUserRepository extends Repository<AppUser, String> {
+/**
+ * 로그인 사용자 조회·로그인 상태(실패 횟수·잠금) 저장. 사용자 등록·역할 부여는 SQL·데모 계정 시드로만 한다(관리 화면은 후속 이슈).
+ * 모든 조회는 첫 인자로 법인(enter_cd)을 받는다(docs/tenant-design.md 5.2).
+ */
+public interface AppUserRepository extends Repository<AppUser, AppUser.Key> {
 
-    Optional<AppUser> findById(String loginId);
+    @Query("select u from AppUser u where u.enterCd = :enterCd and u.loginId = :loginId")
+    Optional<AppUser> find(@Param("enterCd") String enterCd, @Param("loginId") String loginId);
 
-    /** 그 역할을 부여받은 사용 중 계정의 사원 ID(결재자 찾기, #30). 부서장·일반 사원은 자동 역할이라 여기 없다. */
-    default List<Long> findActiveEmpIdsWithRole(String roleCode) {
-        return findEmpIdsWithRole(roleCode, true);
+    /**
+     * 그 법인에서 그 역할을 부여받은 사용 중 계정의 사원 ID(결재자 찾기, #30). 부서장·일반 사원은 자동 역할이라 여기 없다.
+     * 결재선에는 문서 법인 사원만 넣는다(#127).
+     */
+    default List<Long> findActiveEmpIdsWithRole(String enterCd, String roleCode) {
+        return findEmpIdsWithRole(enterCd, roleCode, true);
     }
 
     /** active_yn 은 변환기(YnConverter) 컬럼이라 리터럴 대신 매개변수로 비교한다. */
     @Query("select distinct u.empId from AppUser u join u.roles r "
-            + "where r = :role and u.active = :active and u.empId is not null")
-    List<Long> findEmpIdsWithRole(@Param("role") String roleCode, @Param("active") boolean active);
+            + "where u.enterCd = :enterCd and r = :role and u.active = :active and u.empId is not null")
+    List<Long> findEmpIdsWithRole(@Param("enterCd") String enterCd, @Param("role") String roleCode,
+            @Param("active") boolean active);
 
-    /** 로그인 실패 횟수와 잠금 판정을 같은 사용자에 대해 직렬화한다. */
+    /** 로그인 실패 횟수와 잠금 판정을 같은 사용자(법인·아이디)에 대해 직렬화한다. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select u from AppUser u where u.loginId = :loginId")
-    Optional<AppUser> findByIdForUpdate(@Param("loginId") String loginId);
+    @Query("select u from AppUser u where u.enterCd = :enterCd and u.loginId = :loginId")
+    Optional<AppUser> findForUpdate(@Param("enterCd") String enterCd, @Param("loginId") String loginId);
 
     AppUser save(AppUser user);
 }

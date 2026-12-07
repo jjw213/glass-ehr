@@ -25,7 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
 class WorkHoursOracleTest {
 
-    private static final RequestActor HR = new RequestActor("it-hr", RequestActor.Role.HR, "127.0.0.1");
+    private static final RequestActor HR = new RequestActor("it-hr", RequestActor.Role.HR, "127.0.0.1", "C001");
     private static final LocalDate D = LocalDate.of(2099, 3, 2);
 
     @Autowired
@@ -35,14 +35,20 @@ class WorkHoursOracleTest {
     private EmployeeService employees;
 
     private long employee() {
-        return employees.create(new EmployeeCreateRequest("S01", "예시사원IT", "F", LocalDate.of(1880, 1, 1),
+        return employees.create("C001", new EmployeeCreateRequest("S01", "예시사원IT", "F", LocalDate.of(1880, 1, 1),
                 "가상시 예시구 샘플로 0", null, "시험", null, LocalDate.of(1903, 1, 1), null, null, null, "REGULAR", 2400,
                 null, null, null, null, "STAFF", null, null), HR).empId();
     }
 
     private static DailyWorkSummaryRow row(long emp, LocalDate d, int worked, int regular, int overtime) {
+        return row(emp, d, worked, regular + overtime, regular, overtime);
+    }
+
+    /** 인정 시간(recognized)을 직접 지정한다. V048 이후 DB는 인정 시간 = 시간 분류 합계를 강제한다. */
+    private static DailyWorkSummaryRow row(long emp, LocalDate d, int worked, int recognized, int regular,
+            int overtime) {
         return new DailyWorkSummaryRow(emp, d, "WORKDAY", null, 480, "HALF_DAY_AM", 240,
-                d.atTime(22, 0), d.plusDays(1).atTime(7, 0), 60, worked, regular, 0, overtime, 420, 0, 0,
+                d.atTime(22, 0), d.plusDays(1).atTime(7, 0), 60, worked, recognized, regular, 0, overtime, 420, 0, 0,
                 new BigDecimal("11"), new BigDecimal("22.5"), new BigDecimal("33"), new BigDecimal("44"),
                 "MISSING_OUT", "it-hr", LocalDateTime.of(2099, 3, 10, 10, 0, 0, 123_456_000));
     }
@@ -52,24 +58,24 @@ class WorkHoursOracleTest {
         long emp = employee();
         DailyWorkSummaryRow a = row(emp, D, 480, 480, 0);
         DailyWorkSummaryRow b = row(emp, D.plusDays(1), 540, 480, 60);
-        mapper.insert(a);
-        mapper.insert(b);
-        assertThat(mapper.findRange(emp, D, D.plusDays(6)))
+        mapper.insert("C001", a);
+        mapper.insert("C001", b);
+        assertThat(mapper.findRange("C001", emp, D, D.plusDays(6)))
                 .usingRecursiveFieldByFieldElementComparatorIgnoringFields("overtimeRate", "nightRate", "holidayRate",
                         "holidayExcessRate")
                 .containsExactly(a, b);
-        assertThat(mapper.findRange(emp, D, D).get(0).nightRate()).isEqualByComparingTo("22.5");
-        assertThat(mapper.deleteRange(emp, D, D)).isEqualTo(1);
-        assertThat(mapper.findRange(emp, D, D.plusDays(6))).hasSize(1);
+        assertThat(mapper.findRange("C001", emp, D, D).get(0).nightRate()).isEqualByComparingTo("22.5");
+        assertThat(mapper.deleteRange("C001", emp, D, D)).isEqualTo(1);
+        assertThat(mapper.findRange("C001", emp, D, D.plusDays(6))).hasSize(1);
     }
 
     @Test
-    void 분류_합이_실근로와_다르거나_같은_날이_두_번이면_거부() {
+    void 분류_합이_인정시간과_다르거나_같은_날이_두_번이면_거부() {
         long emp = employee();
-        assertThatThrownBy(() -> mapper.insert(row(emp, D, 500, 480, 0)))
+        assertThatThrownBy(() -> mapper.insert("C001", row(emp, D, 500, 500, 480, 0)))
                 .isInstanceOf(DataIntegrityViolationException.class);
-        mapper.insert(row(emp, D, 480, 480, 0));
-        assertThatThrownBy(() -> mapper.insert(row(emp, D, 480, 480, 0)))
+        mapper.insert("C001", row(emp, D, 480, 480, 0));
+        assertThatThrownBy(() -> mapper.insert("C001", row(emp, D, 480, 480, 0)))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 }

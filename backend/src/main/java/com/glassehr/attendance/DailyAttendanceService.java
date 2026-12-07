@@ -25,7 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>휴일(주휴일·공휴일·회사휴일) → 휴일, 휴무일 → 휴무일. 그날 일했어도 소정근로일이 아니다(근로기준법 제55조).</li>
  *   <li>소정근로일에 승인된 종일 휴가 → 휴가(유급·무급)</li>
  *   <li>소정근로일에 출근 기록이 있음 → 출근. 지각·조퇴·퇴근 누락(MISSING_OUT)도 출근이다.</li>
- *   <li>소정근로일에 반차만 있고 출근 기록 없음 → 휴가(유급·무급)</li>
+ *   <li>소정근로일에 반차만 있고 출근 기록 없음 → 반일 결근(나머지 반일 미출근). 결근일 수에는 넣지 않고 따로 센다.
+ *       출근율에 어떻게 반영할지는 #33에서 정한다(저장소 주인 결정 2026-11-23).</li>
  *   <li>그 밖의 소정근로일(출근 기록도 승인된 휴가도 없음) → 결근</li>
  * </ol>
  */
@@ -45,6 +46,8 @@ public class DailyAttendanceService {
         PAID_LEAVE,
         /** 무급 휴가 */
         UNPAID_LEAVE,
+        /** 반일 결근: 소정근로일에 승인된 반차만 있고 출근 기록 없음. 출근율 반영은 #33에서 정한다. */
+        HALF_DAY_ABSENT,
         /** 휴일(주휴일·공휴일·대체공휴일·회사휴일) */
         HOLIDAY,
         /** 휴무일 */
@@ -54,7 +57,8 @@ public class DailyAttendanceService {
 
         /** 소정근로일에 나오는 판정인지. */
         public boolean scheduled() {
-            return this == PRESENT || this == ABSENT || this == PAID_LEAVE || this == UNPAID_LEAVE;
+            return this == PRESENT || this == ABSENT || this == PAID_LEAVE || this == UNPAID_LEAVE
+                    || this == HALF_DAY_ABSENT;
         }
     }
 
@@ -62,9 +66,12 @@ public class DailyAttendanceService {
     public record Day(LocalDate date, DayStatus status, String issues) {
     }
 
-    /** (사원, 기간) 판정 결과. days 는 날짜 순, 기간의 모든 날. */
+    /**
+     * (사원, 기간) 판정 결과. days 는 날짜 순, 기간의 모든 날. absentDays 는 종일 결근만,
+     * halfDayAbsentDays 는 반일 결근 날 수(둘 다 소정근로일 수에 들어 있다).
+     */
     public record Period(long empId, LocalDate from, LocalDate to, int scheduledDays, int absentDays,
-            List<Day> days) {
+            int halfDayAbsentDays, List<Day> days) {
     }
 
     private final DailyWorkSummaryMapper mapper;
@@ -77,17 +84,18 @@ public class DailyAttendanceService {
 
     /**
      * [from, to](양 끝 포함)를 날마다 판정한다. 그 기간의 일별 집계가 모두 저장돼 있어야 한다 — 빠진 날이 있으면 409
-     * (먼저 {@link WorkHoursService#recalculate}로 집계). 휴가는 지금 승인된 것을 읽는다.
+     * (먼저 {@link WorkHoursService#recalculate}로 집계). 휴가는 지금 승인된 것을 읽는다. 집계는 법인(enterCd) 조건으로 읽는다.
      */
     @Transactional(readOnly = true)
-    public Period judge(long empId, LocalDate from, LocalDate to) {
+    public Period judge(String enterCd, long empId, LocalDate from, LocalDate to) {
         checkRange(from, to);
-        Map<LocalDate, DailyWorkSummaryRow> rows = mapper.findRange(empId, from, to).stream()
+        Map<LocalDate, DailyWorkSummaryRow> rows = mapper.findRange(enterCd, empId, from, to).stream()
                 .collect(Collectors.toMap(DailyWorkSummaryRow::workDate, Function.identity()));
         Map<LocalDate, Leave> leaveByDate = leaves.approvedLeaves(empId, from, to);
         List<Day> days = new ArrayList<>();
         int scheduled = 0;
         int absent = 0;
+        int halfDayAbsent = 0;
         for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
             DailyWorkSummaryRow row = rows.get(d);
             if (row == null) {
@@ -100,9 +108,12 @@ public class DailyAttendanceService {
             if (status == DayStatus.ABSENT) {
                 absent++;
             }
+            if (status == DayStatus.HALF_DAY_ABSENT) {
+                halfDayAbsent++;
+            }
             days.add(new Day(d, status, row.issues()));
         }
-        return new Period(empId, from, to, scheduled, absent, List.copyOf(days));
+        return new Period(empId, from, to, scheduled, absent, halfDayAbsent, List.copyOf(days));
     }
 
     /** 한 날의 판정. 순서는 클래스 설명 참고. */
@@ -118,19 +129,16 @@ public class DailyAttendanceService {
             return DayStatus.OFF_DAY;
         }
         if (leave != null && leave.kind() == LeaveKind.FULL_DAY) {
-            return leaveStatus(leave);
+            return leave.paid() ? DayStatus.PAID_LEAVE : DayStatus.UNPAID_LEAVE;
         }
         if (row.workStart() != null) {
             return DayStatus.PRESENT;
         }
         if (leave != null) {
-            return leaveStatus(leave);
+            // 반차만 있고 출근 기록 없음: 나머지 반일을 나오지 않았다. 근로기준법 제60조 출근율에서 어떻게 셀지는 #33.
+            return DayStatus.HALF_DAY_ABSENT;
         }
         return DayStatus.ABSENT;
-    }
-
-    private static DayStatus leaveStatus(Leave leave) {
-        return leave.paid() ? DayStatus.PAID_LEAVE : DayStatus.UNPAID_LEAVE;
     }
 
     private static void checkRange(LocalDate from, LocalDate to) {

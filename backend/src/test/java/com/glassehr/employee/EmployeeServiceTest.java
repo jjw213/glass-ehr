@@ -43,7 +43,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 class EmployeeServiceTest {
 
     private static final LocalDate HIRE = LocalDate.of(2026, 3, 2);
-    private static final RequestActor HR = new RequestActor("hr1", RequestActor.Role.HR, "127.0.0.1");
+    private static final RequestActor HR = new RequestActor("hr1", RequestActor.Role.HR, "127.0.0.1", "C001");
 
     private final Map<Long, Employee> store = new HashMap<>();
     private final Map<CommonCodeId, CommonCode> codeStore = new HashMap<>();
@@ -58,9 +58,17 @@ class EmployeeServiceTest {
     private EmployeeService service;
 
     private void code(String group, String code, boolean active) {
+        code(group, code, active, null);
+    }
+
+    /** sysType: 처리방식(#141). 고용형태 코드는 처리방식이 있다 */
+    private void code(String group, String code, boolean active, String sysType) {
         CommonCode c = mock(CommonCode.class);
         when(c.isActive()).thenReturn(active);
-        codeStore.put(new CommonCodeId(group, code), c);
+        when(c.getGroupCode()).thenReturn(group);
+        when(c.getCode()).thenReturn(code);
+        when(c.getProcessType()).thenReturn(sysType);
+        codeStore.put(new CommonCodeId("C001", group, code), c);
     }
 
     private void dept(long id, LocalDate from, LocalDate to) {
@@ -75,9 +83,11 @@ class EmployeeServiceTest {
     @BeforeEach
     void setUp() {
         EmployeeRepository employees = mock(EmployeeRepository.class);
-        when(employees.findById(anyLong())).thenAnswer(inv -> Optional.ofNullable(store.get(inv.<Long>getArgument(0))));
-        when(employees.findForUpdate(anyLong()))
-                .thenAnswer(inv -> Optional.ofNullable(store.get(inv.<Long>getArgument(0))));
+        // 법인 조건(#123): 그 법인 사원만 찾는다
+        when(employees.findByEnterCdAndEmpId(any(), anyLong())).thenAnswer(inv -> Optional
+                .ofNullable(store.get(inv.<Long>getArgument(1))).filter(e -> e.getEnterCd().equals(inv.getArgument(0))));
+        when(employees.findForUpdate(any(), anyLong())).thenAnswer(inv -> Optional
+                .ofNullable(store.get(inv.<Long>getArgument(1))).filter(e -> e.getEnterCd().equals(inv.getArgument(0))));
         this.employees = employees;
         when(employees.saveAndFlush(any())).thenAnswer(inv -> {
             Employee e = inv.getArgument(0);
@@ -88,20 +98,25 @@ class EmployeeServiceTest {
             return e;
         });
         CommonCodeRepository codes = mock(CommonCodeRepository.class);
-        when(codes.findById(any())).thenAnswer(inv -> Optional.ofNullable(codeStore.get(inv.<CommonCodeId>getArgument(0))));
+        when(codes.findByEnterCdAndGroupCodeAndCode(any(), any(), any())).thenAnswer(inv -> Optional.ofNullable(codeStore.get(
+                new CommonCodeId(inv.<String>getArgument(0), inv.<String>getArgument(1), inv.<String>getArgument(2)))));
         OrgDeptRepository depts = mock(OrgDeptRepository.class);
-        when(depts.findById(anyLong())).thenAnswer(inv -> Optional.ofNullable(deptStore.get(inv.<Long>getArgument(0))));
+        // 부서는 모두 법인 C001 것이다. 다른 법인으로 찾으면 없다(#122).
+        when(depts.findByEnterCdAndDeptId(any(), anyLong())).thenAnswer(inv -> "C001".equals(inv.getArgument(0))
+                ? Optional.ofNullable(deptStore.get(inv.<Long>getArgument(1))) : Optional.empty());
 
         empNos = mock(EmpNoGenerator.class);
-        when(empNos.next(any(), any())).thenReturn("S01-2026-001");
+        when(empNos.next(any(), any(), any())).thenReturn("S01-2026-001");
         rrns = mock(RrnService.class);
-        when(rrns.masked(anyLong())).thenReturn(Optional.empty());
-        when(rrns.save(anyLong(), any(), any())).thenReturn("000000-*******");
+        when(rrns.masked(any(), anyLong())).thenReturn(Optional.empty());
+        when(rrns.save(any(), anyLong(), any(), any())).thenReturn("000000-*******");
         retention = mock(RecordRetentionCalculator.class);
 
-        code(CodeGroups.EMPLOYMENT_TYPE, "REGULAR", true);
-        code(CodeGroups.EMPLOYMENT_TYPE, "FIXED_TERM", true);
-        code(CodeGroups.EMPLOYMENT_TYPE, "OLD_TYPE", false);
+        code(CodeGroups.EMPLOYMENT_TYPE, "REGULAR", true, "REGULAR");
+        code(CodeGroups.EMPLOYMENT_TYPE, "FIXED_TERM", true, "FIXED_TERM");
+        code(CodeGroups.EMPLOYMENT_TYPE, "OLD_TYPE", false, "REGULAR");
+        // 관리자가 추가한 코드(#141): 코드값은 달라도 처리방식이 기간제면 기간제로 검사한다
+        code(CodeGroups.EMPLOYMENT_TYPE, "INTERN_CONTRACT", true, "FIXED_TERM_PART_TIME");
         code(CodeGroups.JOB_FAMILY, "ENGINEERING", true);
         code(CodeGroups.WORK_LOCATION, "HQ", true);
         code(CodeGroups.JOB_GRADE, "STAFF", true);
@@ -139,7 +154,7 @@ class EmployeeServiceTest {
 
     @Test
     void 등록하면_사번과_첫_소속_직급_직책이_저장된다() {
-        EmployeeView v = service.create(regular(), HR);
+        EmployeeView v = service.create("C001",regular(), HR);
         assertThat(v.empNo()).isEqualTo("S01-2026-001");
         assertThat(v.name()).isEqualTo("예시사원");
         assertThat(v.currentDeptId()).isEqualTo(10L);
@@ -148,69 +163,83 @@ class EmployeeServiceTest {
         assertThat(v.retireDate()).isNull();
         assertThat(v.recordRetentionUntil()).isNull();
         assertThat(v.rrnMasked()).isNull();
-        verify(empNos).next("S01", HIRE);
-        verify(rrns, never()).save(anyLong(), any(), any());
+        verify(empNos).next("C001", "S01", HIRE);
+        verify(rrns, never()).save(any(), anyLong(), any(), any());
     }
 
     @Test
     void 주민등록번호를_함께_보내면_암호화_저장하고_마스킹_값만_돌려준다() {
         Rrn rrn = Rrn.parse("000000-0000001");
-        EmployeeView v = service.create(create("REGULAR", null, null, 10L, rrn), HR);
-        verify(rrns).save(v.empId(), rrn, HR);
+        EmployeeView v = service.create("C001",create("REGULAR", null, null, 10L, rrn), HR);
+        verify(rrns).save("C001", v.empId(), rrn, HR);
         assertThat(v.rrnMasked()).isEqualTo("000000-*******");
         assertThat(v.toString()).doesNotContain("0000001");
     }
 
     @Test
     void 코드와_부서와_날짜를_검사한다() {
-        assertStatus(() -> service.create(create("NONE", null, null, 10L, null), HR), HttpStatus.BAD_REQUEST);
-        assertStatus(() -> service.create(create("OLD_TYPE", null, null, 10L, null), HR), HttpStatus.BAD_REQUEST);
-        assertStatus(() -> service.create(create("REGULAR", null, null, 99L, null), HR), HttpStatus.BAD_REQUEST);
-        assertStatus(() -> service.create(create("REGULAR", null, null, 11L, null), HR), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.create("C001",create("NONE", null, null, 10L, null), HR), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.create("C001",create("OLD_TYPE", null, null, 10L, null), HR), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.create("C001",create("REGULAR", null, null, 99L, null), HR), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.create("C001",create("REGULAR", null, null, 11L, null), HR), HttpStatus.BAD_REQUEST);
         // 기간제는 계약기간 필수, 종료일만 있으면 거부, 종료일이 시작일보다 앞이면 거부
-        assertStatus(() -> service.create(create("FIXED_TERM", null, null, 10L, null), HR), HttpStatus.BAD_REQUEST);
-        assertStatus(() -> service.create(create("REGULAR", null, HIRE, 10L, null), HR), HttpStatus.BAD_REQUEST);
-        assertStatus(() -> service.create(create("FIXED_TERM", HIRE, HIRE.minusDays(1), 10L, null), HR),
+        assertStatus(() -> service.create("C001",create("FIXED_TERM", null, null, 10L, null), HR), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.create("C001",create("INTERN_CONTRACT", null, null, 10L, null), HR), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.create("C001",create("REGULAR", null, HIRE, 10L, null), HR), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.create("C001",create("FIXED_TERM", HIRE, HIRE.minusDays(1), 10L, null), HR),
                 HttpStatus.BAD_REQUEST);
         assertThat(store).isEmpty();
-        verify(empNos, never()).next(any(), any());
+        verify(empNos, never()).next(any(), any(), any());
 
-        assertThat(service.create(create("FIXED_TERM", HIRE, HIRE.plusYears(1), 10L, null), HR).contractEndDate())
+        assertThat(service.create("C001",create("FIXED_TERM", HIRE, HIRE.plusYears(1), 10L, null), HR).contractEndDate())
                 .isEqualTo(HIRE.plusYears(1));
     }
 
     @Test
     void 폐지가_예정된_부서나_입사일에_없는_부서에는_입사_등록할_수_없다() {
         // 입사 등록은 기한 없는 배정이라, 폐지일이 입사일 뒤여도 폐지일 이후 재직자가 남으므로 거부한다
-        assertThatThrownBy(() -> service.create(create("REGULAR", null, null, 12L, null), HR))
+        assertThatThrownBy(() -> service.create("C001",create("REGULAR", null, null, 12L, null), HR))
                 .isInstanceOfSatisfying(EmployeeException.class, e -> {
                     assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
                     assertThat(e.getMessage()).contains("폐지");
                 });
-        assertStatus(() -> service.create(create("REGULAR", null, null, 13L, null), HR), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.create("C001",create("REGULAR", null, null, 13L, null), HR), HttpStatus.BAD_REQUEST);
         assertThat(store).isEmpty();
-        verify(empNos, never()).next(any(), any());
+        verify(empNos, never()).next(any(), any(), any());
     }
 
     @Test
     void 부서를_지정한_입사_등록은_조직_쓰기_잠금을_잡는다() {
-        service.create(regular(), HR);
+        service.create("C001",regular(), HR);
         verify(orgLock).acquire();
     }
 
     @Test
     void 수정과_퇴직은_사원_행을_잠가_읽는다() {
-        long id = service.create(regular(), HR).empId();
+        long id = service.create("C001",regular(), HR).empId();
         when(retention.retentionUntil(any())).thenReturn(LocalDate.of(2031, 10, 31));
-        service.update(id, update("새이름", "REGULAR"));
-        service.retire(id, new RetirementRequest(LocalDate.of(2026, 10, 31), "VOLUNTARY", null));
-        verify(employees, org.mockito.Mockito.times(2)).findForUpdate(id);
+        service.update("C001", id, update("새이름", "REGULAR"));
+        service.retire("C001", id, new RetirementRequest(LocalDate.of(2026, 10, 31), "VOLUNTARY", null));
+        verify(employees, org.mockito.Mockito.times(2)).findForUpdate("C001", id);
+    }
+
+    @Test
+    void 다른_법인_사원은_조회_수정_퇴직_모두_404() {
+        long id = service.create("C001", regular(), HR).empId();
+        when(retention.retentionUntil(any())).thenReturn(LocalDate.of(2031, 10, 31));
+        assertStatus(() -> service.get("C002", id), HttpStatus.NOT_FOUND);
+        assertStatus(() -> service.update("C002", id, update("x", "REGULAR")), HttpStatus.NOT_FOUND);
+        assertStatus(() -> service.retire("C002", id, new RetirementRequest(LocalDate.of(2026, 10, 31), "VOLUNTARY",
+                null)), HttpStatus.NOT_FOUND);
+        assertThat(service.list("C002", true)).isEmpty();
+        assertThat(store.get(id).getName()).isEqualTo("예시사원");
+        assertThat(store.get(id).isRetired()).isFalse();
     }
 
     @Test
     void 수정은_기본정보만_바꾸고_소속_직급_직책_사번_입사일은_그대로() {
-        long id = service.create(regular(), HR).empId();
-        EmployeeView v = service.update(id, update("새이름", "REGULAR"));
+        long id = service.create("C001",regular(), HR).empId();
+        EmployeeView v = service.update("C001", id, update("새이름", "REGULAR"));
         assertThat(v.name()).isEqualTo("새이름");
         assertThat(v.jobDescription()).isEqualTo("프론트엔드 개발");
         assertThat(v.weeklyContractMinutes()).isEqualTo(1200);
@@ -219,6 +248,17 @@ class EmployeeServiceTest {
         assertThat(v.jobTitleCode()).isEqualTo("MEMBER");
         assertThat(v.empNo()).isEqualTo("S01-2026-001");
         assertThat(v.hireDate()).isEqualTo(HIRE);
+    }
+
+    @Test
+    void 지원_전환_수정_요약에는_저장되는_모든_기본정보가_포함된다() {
+        long id = service.create("C001", regular(), HR).empId();
+        Map<String, Object> fields = ReflectionTestUtils.invokeMethod(EmployeeService.class, "supportFields", store.get(id));
+
+        assertThat(fields).containsOnlyKeys("이름", "성별", "생년월일", "주소", "경력", "담당업무", "직군", "갱신일",
+                "계약시작일", "계약종료일", "고용형태", "주 소정근로시간(분)", "근무지", "고용 메모", "기타 메모",
+                // 회사 이메일(#205)도 수정 API로 저장되는 기본정보다
+                "회사 이메일");
     }
 
     @Test
@@ -233,48 +273,49 @@ class EmployeeServiceTest {
         // 엔티티에 소속·직급·직책 setter/변경 메서드가 없다
         for (Method m : Employee.class.getDeclaredMethods()) {
             if (!Modifier.isStatic(m.getModifiers()) && m.getParameterCount() > 0) {
-                assertThat(m.getName()).as(m.toString()).isIn("updateBasicInfo", "retire", "apply");
+                // changeWorkEmail(#205): 회사 이메일만 바꾼다(소속·직급·직책과 무관)
+                assertThat(m.getName()).as(m.toString()).isIn("updateBasicInfo", "retire", "apply", "changeWorkEmail");
             }
         }
     }
 
     @Test
     void 수정할_사원이_없으면_404() {
-        assertStatus(() -> service.update(99L, update("x", "REGULAR")), HttpStatus.NOT_FOUND);
+        assertStatus(() -> service.update("C001", 99L, update("x", "REGULAR")), HttpStatus.NOT_FOUND);
     }
 
     @Test
     void 퇴직_처리는_사유와_보존기한을_함께_저장한다() {
-        long id = service.create(regular(), HR).empId();
+        long id = service.create("C001",regular(), HR).empId();
         LocalDate retire = LocalDate.of(2026, 10, 31);
         LocalDate until = LocalDate.of(2031, 10, 31); // 계산기 가짜 반환값(법령 값 아님)
         when(retention.retentionUntil(retire)).thenReturn(until);
 
-        EmployeeView v = service.retire(id, new RetirementRequest(retire, "VOLUNTARY", " 개인 사정 "));
+        EmployeeView v = service.retire("C001", id, new RetirementRequest(retire, "VOLUNTARY", " 개인 사정 "));
         assertThat(v.retireDate()).isEqualTo(retire);
         assertThat(v.retireReasonCode()).isEqualTo("VOLUNTARY");
         assertThat(v.retireReasonDetail()).isEqualTo("개인 사정");
         assertThat(v.recordRetentionUntil()).isEqualTo(until);
 
-        assertStatus(() -> service.retire(id, new RetirementRequest(retire, "VOLUNTARY", null)), HttpStatus.CONFLICT);
+        assertStatus(() -> service.retire("C001", id, new RetirementRequest(retire, "VOLUNTARY", null)), HttpStatus.CONFLICT);
     }
 
     @Test
     void 퇴직일_사유코드를_검사한다() {
-        long id = service.create(regular(), HR).empId();
-        assertStatus(() -> service.retire(id, new RetirementRequest(HIRE.minusDays(1), "VOLUNTARY", null)),
+        long id = service.create("C001",regular(), HR).empId();
+        assertStatus(() -> service.retire("C001", id, new RetirementRequest(HIRE.minusDays(1), "VOLUNTARY", null)),
                 HttpStatus.BAD_REQUEST);
-        assertStatus(() -> service.retire(id, new RetirementRequest(HIRE, "NOPE", null)), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.retire("C001", id, new RetirementRequest(HIRE, "NOPE", null)), HttpStatus.BAD_REQUEST);
         assertThat(store.get(id).isRetired()).isFalse();
     }
 
     @Test
     void 보존기간_기준값이_없으면_퇴직_처리를_거부한다() {
-        long id = service.create(regular(), HR).empId();
+        long id = service.create("C001",regular(), HR).empId();
         LegalRateException missing = mock(LegalRateException.class);
         when(missing.itemCode()).thenReturn("EMPLOYEE_RECORD_RETENTION_YEARS");
         when(retention.retentionUntil(any())).thenThrow(missing);
-        assertStatus(() -> service.retire(id, new RetirementRequest(HIRE.plusDays(10), "VOLUNTARY", null)),
+        assertStatus(() -> service.retire("C001", id, new RetirementRequest(HIRE.plusDays(10), "VOLUNTARY", null)),
                 HttpStatus.CONFLICT);
         assertThat(store.get(id).isRetired()).isFalse();
     }

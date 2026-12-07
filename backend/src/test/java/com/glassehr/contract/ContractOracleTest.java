@@ -28,7 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 class ContractOracleTest {
 
     private static final LocalDate D0 = LocalDate.of(1903, 1, 1);
-    private static final RequestActor HR = new RequestActor("it-hr", RequestActor.Role.HR, "127.0.0.1");
+    private static final RequestActor HR = new RequestActor("it-hr", RequestActor.Role.HR, "127.0.0.1", "C001");
 
     @Autowired
     private ContractService service;
@@ -40,7 +40,7 @@ class ContractOracleTest {
     private JdbcTemplate jdbc;
 
     private long employee() {
-        return employees.create(new EmployeeCreateRequest("S01", "예시사원IT", "F", LocalDate.of(1880, 1, 1),
+        return employees.create("C001", new EmployeeCreateRequest("S01", "예시사원IT", "F", LocalDate.of(1880, 1, 1),
                 "가상시 예시구 샘플로 0", null, "시험", null, D0, null, null, null, "REGULAR", 2400, null, null, null,
                 null, null, null, null), HR).empId();
     }
@@ -53,19 +53,19 @@ class ContractOracleTest {
     @Test
     void 저장_조회_교부가_된다() {
         long emp = employee();
-        ContractView v = service.create(emp, req("FIXED_TERM", D0, D0.plusMonths(6)));
-        service.recordDelivery(v.contractId(), new DeliveryRequest(D0));
-        assertThat(service.list(emp)).singleElement().satisfies(c -> {
+        ContractView v = service.create("C001", emp, req("FIXED_TERM", D0, D0.plusMonths(6)));
+        service.recordDelivery("C001", v.contractId(), new DeliveryRequest(D0));
+        assertThat(service.list("C001", emp)).singleElement().satisfies(c -> {
             assertThat(c.wageAmount()).isEqualTo(2_500_000L);
             assertThat(c.writtenDeliveredDate()).isEqualTo(D0);
         });
-        assertThat(service.undelivered()).noneMatch(r -> r.contractId() == v.contractId());
+        assertThat(service.undelivered("C001")).noneMatch(r -> r.contractId() == v.contractId());
     }
 
     @Test
     void DB는_종료일_없는_기간제와_체결일_전_교부일을_거부한다() {
         long emp = employee();
-        ContractView v = service.create(emp, req("FIXED_TERM", D0, D0.plusMonths(6)));
+        ContractView v = service.create("C001", emp, req("FIXED_TERM", D0, D0.plusMonths(6)));
         assertThatThrownBy(() -> jdbc.update("UPDATE employment_contract SET end_date = NULL WHERE contract_id = ?",
                 v.contractId())).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update(
