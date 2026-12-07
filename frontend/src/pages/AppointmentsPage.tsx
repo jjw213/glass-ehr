@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuRefreshCw, LuSearch, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead, cx, vars } from '../components/ui';
+import { Badge, Card, CardHead, DateField, Modal, PageHead, cx, vars } from '../components/ui';
 import {
   APPT_STATUS_LABEL, appointmentApi, BULK_MAX, cancelLabel, reasonLabel, registerTypes, toAppointmentBody, typeFields, validateAppointment,
   type AppointmentApi, type AppointmentFilter, type AppointmentInput, type AppointmentView, type BulkResult, type Snapshot,
@@ -325,8 +325,7 @@ function RegisterCard({ api, employees, emps, types, grades, titles, retireReaso
         </label>
         <label className="field">
           <span className="field__label">발령일</span>
-          <input className="input" type="date" value={date} onChange={(e) => {
-            const next = e.target.value;
+          <DateField value={date} onChange={(next) => {
             setDate(next);
             setPicked((ids) => ids.filter((id) => {
               const employee = emps.find((item) => item.empId === id);

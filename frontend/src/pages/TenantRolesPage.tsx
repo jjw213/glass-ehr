@@ -144,7 +144,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
                   </td>
                   <td className="hide-sm sm">{r.permissions.length === 0 ? '—' : r.permissions.map(permName).join(', ')}</td>
                   <td>{r.userCount === null ? '자동' : `${r.userCount}명`}</td>
-                  <td className="code-table__actions">
+                  <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost" onClick={() => openEdit(r)} aria-label={`${r.roleName} 수정`}>수정</button>
                     {!r.computed && (
                       <button className="btn btn--ghost" onClick={() => void openUsage(r)} aria-label={`${r.roleName} 사용처`}>사용처</button>
@@ -205,7 +205,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
                     <tr key={`${m.enterCd}:${m.loginId}`}>
                       <td>{m.enterName}</td>
                       <td>{m.loginId}{!m.active && ' (사용 안 함)'}</td>
-                      <td className="code-table__actions">
+                      <td className="code-table__actions btn-row">
                         <button className="btn btn--ghost" aria-label={`${m.loginId} 빼기`}
                           disabled={currentEnterCd !== undefined && m.enterCd !== currentEnterCd}
                           title={currentEnterCd !== undefined && m.enterCd !== currentEnterCd ? '이 역할을 빼려면 해당 법인으로 전환해 주세요' : undefined}

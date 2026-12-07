@@ -88,7 +88,7 @@ export function TenantSettingCard({ api, toast }: { api: TenantSettingApi; toast
                 <td>{s.label}</td>
                 <td className="num">{s.value}{s.unit} {!s.custom && <Badge tone="blue">기본값</Badge>}</td>
                 <td className="hide-sm muted sm">{s.min}~{s.max}{s.unit}</td>
-                <td className="code-table__actions">
+                <td className="code-table__actions btn-row">
                   <button className="btn btn--ghost icon-only" aria-label={`${s.label} 수정`}
                     onClick={() => { setEditing(s); setValue(String(s.value)); setFormError(null); }}><LuPencil /></button>
                 </td>
@@ -192,7 +192,7 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
                   <td className="hide-sm muted sm">
                     {s.entries.length === 0 ? '—' : s.entries.map((e) => `${e.effectiveFrom}부터 ${e.value}${s.unit}`).join(' · ')}
                   </td>
-                  <td className="code-table__actions">
+                  <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost icon-only" onClick={() => openEdit(s)} aria-label={`${s.label} 수정`}><LuPencil /></button>
                   </td>
                 </tr>

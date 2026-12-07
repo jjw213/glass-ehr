@@ -131,7 +131,7 @@ export function EnterCompanyManager({ api, toast, locked }: { api: EnterCompanyA
                     <td>{c.enterName}</td>
                     <td className="hide-sm">{c.bizRegNo}</td>
                     <td>{c.active ? <Badge tone="blue">사용 중</Badge> : <Badge>사용 중지</Badge>}</td>
-                    <td className="code-table__actions">
+                    <td className="code-table__actions btn-row">
                       <button
                         className="btn btn--ghost"
                         onClick={() => void toggle(c)}

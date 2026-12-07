@@ -244,7 +244,7 @@ export function HolidayCalendar({ api, toast, canManage, today }: { api: Holiday
                     {r.replaces && <>{dayText(r.replaces.date)} {r.replaces.name} 대신 · 서면합의: {r.agreementTitle ?? `#${r.agreementId}`}</>}
                     {!r.replacedBy && !r.replaces && (r.sourceRef ? `출처: ${r.sourceRef} (검증 ${r.verifiedDate})` : r.note ?? '')}
                   </td>
-                  <td className="code-table__actions">
+                  <td className="code-table__actions btn-row">
                     {canManage && canRemove(r) && (
                       <button className="btn btn--ghost icon-only" onClick={() => void remove(r)} aria-label={`${r.name} ${r.kind === 'REPLACEMENT' ? '대체 취소' : '삭제'}`}><LuTrash2 /></button>
                     )}

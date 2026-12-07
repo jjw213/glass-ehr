@@ -3,7 +3,9 @@ import { useStore } from '../../state/store';
 import { avatarText } from '../../lib/avatarText';
 
 /** CSS custom properties helper: vars({ i: 2 }) → { '--i': 2 } */
-export const vars = (o: Record<string, string | number>) =>
+export { DateField, TimeField, MonthField } from './DateFields';
+
+export const vars =(o: Record<string, string | number>) =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => ['--' + k, v])) as CSSProperties;
 
 export const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
