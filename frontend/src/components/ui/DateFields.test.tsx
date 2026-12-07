@@ -49,7 +49,7 @@ describe('값 형식 정규화', () => {
 describe('DateField', () => {
   let host: HTMLDivElement; let root: Root;
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
-  afterEach(() => { act(() => root.unmount()); host.remove(); });
+  afterEach(() => { vi.useRealTimers(); act(() => root.unmount()); host.remove(); });
 
   it('레이블과 연결되고, 달력에서 날짜를 고르면 YYYY-MM-DD 로 바꾸고 닫는다', async () => {
     const onChange = vi.fn();
@@ -95,9 +95,24 @@ describe('DateField', () => {
     expect(onChange).not.toHaveBeenCalled();
     expect(input(host).getAttribute('aria-invalid')).toBe('true');
     await act(async () => { input(host).dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
-    expect(input(host).value).toBe('2026-12-10');
+    expect(input(host).value).toBe('2026-12-01');
+    expect(input(host).checkValidity()).toBe(false);
     await act(async () => { type(input(host), '20261220'); });
     expect(onChange).toHaveBeenLastCalledWith('2026-12-20');
+    expect(input(host).checkValidity()).toBe(true);
+  });
+
+  it('서울 기준 오늘을 표시하고 오늘 버튼으로 선택한다', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-07T15:30:00Z'));
+    const onChange = vi.fn();
+    await act(async () => root.render(<Harness kind="date" initial="" onChange={onChange} />));
+    await act(async () => { openBtn(host).click(); });
+    expect(dialog()?.querySelector('[data-today="true"]')?.textContent).toBe('8');
+    const today = [...dialog()!.querySelectorAll('button')].find((button) => button.textContent === '오늘')!;
+    await act(async () => { today.click(); });
+    expect(onChange).toHaveBeenLastCalledWith('2026-12-08');
+    vi.useRealTimers();
   });
 
   it('빈 값: 입력이 비어 있고, 지우면 빈 문자열, 지우기 버튼도 빈 값', async () => {

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { DayPicker, type Matcher } from 'react-day-picker';
 import { ko } from 'react-day-picker/locale';
 import { LuCalendar, LuChevronLeft, LuChevronRight, LuClock } from 'react-icons/lu';
+import { seoulToday } from '../../lib/orgTree';
 
 /*
  * 날짜·시간·월 선택 부품(#259). 값은 브라우저 기본 입력과 같은 문자열이다.
@@ -79,6 +80,7 @@ function PickerField({ kind, accept, panel, ...p }: PickerFieldProps & {
 }) {
   const spec = SPEC[kind];
   const wrapRef = useRef<HTMLSpanElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   // 입력 중인 글자(형식이 다 맞기 전). null 이면 value 를 그대로 보여 준다.
@@ -128,6 +130,10 @@ function PickerField({ kind, accept, panel, ...p }: PickerFieldProps & {
   const text = draft ?? p.value;
   const invalid = draft !== null && draft.trim() !== '' && accept(draft) === null;
 
+  useEffect(() => {
+    inputRef.current?.setCustomValidity(invalid ? `${spec.title} 형식 또는 범위를 확인해 주세요.` : '');
+  }, [invalid, spec.title]);
+
   const onPanelKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(true); }
   };
@@ -135,6 +141,7 @@ function PickerField({ kind, accept, panel, ...p }: PickerFieldProps & {
   return (
     <span className={cls('picker', p.className)} ref={wrapRef}>
       <input
+        ref={inputRef}
         className="input picker__input"
         id={p.id}
         name={p.name}
@@ -155,7 +162,6 @@ function PickerField({ kind, accept, panel, ...p }: PickerFieldProps & {
           setDraft(null);
           if (v !== p.value) p.onChange(v);
         }}
-        onBlur={() => setDraft(null)}
         onKeyDown={(e) => { if (e.key === 'ArrowDown' && e.altKey) { e.preventDefault(); openPanel(); } }}
       />
       <button
@@ -203,12 +209,13 @@ export function DateField(props: PickerFieldProps) {
 function DatePanel({ value, min, max, required, commit }: PickerFieldProps & PanelApi) {
   const selected = toDate(value);
   const minDate = toDate(min), maxDate = toDate(max);
-  const today = ymdOf(new Date());
+  const today = seoulToday();
+  const todayDate = toDate(today)!;
   const [month, setMonth] = useState<Date>(() => {
     if (selected) return selected;
     if (minDate && today < ymdOf(minDate)) return minDate;
     if (maxDate && today > ymdOf(maxDate)) return maxDate;
-    return new Date();
+    return todayDate;
   });
   const disabled: Matcher[] = [];
   if (minDate) disabled.push({ before: minDate });
@@ -219,6 +226,7 @@ function DatePanel({ value, min, max, required, commit }: PickerFieldProps & Pan
         mode="single"
         required
         locale={ko}
+        today={todayDate}
         selected={selected}
         onSelect={(d: Date) => commit(ymdOf(d), true)}
         month={month}

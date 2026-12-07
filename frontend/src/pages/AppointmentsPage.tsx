@@ -271,8 +271,9 @@ function RegisterCard({ api, employees, emps, types, grades, titles, retireReaso
   const allShown = shown.length > 0 && shown.every((e) => picked.includes(e.empId));
   const toggleAll = () => setPicked((p) => (allShown ? p.filter((id) => !shown.some((e) => e.empId === id)) : [...new Set([...p, ...shown.map((e) => e.empId)])]));
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.checkValidity()) { e.currentTarget.reportValidity(); return; }
     if (picked.length === 0) { setError('발령할 사원을 선택해 주세요'); return; }
     if (picked.length > BULK_MAX) { setError(`한 번에 ${BULK_MAX}명까지 발령할 수 있어요`); return; }
     const input: AppointmentInput = {
