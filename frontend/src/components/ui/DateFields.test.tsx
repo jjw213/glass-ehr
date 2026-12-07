@@ -178,7 +178,18 @@ describe('TimeField', () => {
 describe('MonthField', () => {
   let host: HTMLDivElement; let root: Root;
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
-  afterEach(() => { act(() => root.unmount()); host.remove(); });
+  afterEach(() => { vi.useRealTimers(); act(() => root.unmount()); host.remove(); });
+
+  it('서울 기준 현재 월을 표시하고 빈 값의 초기 위치로 사용한다', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-31T15:30:00Z'));
+    await act(async () => root.render(<Harness kind="month" initial="" onChange={vi.fn()} />));
+    await act(async () => { openBtn(host).click(); });
+    expect(dialog()?.textContent).toContain('2027년');
+    expect(active().textContent).toBe('1월');
+    expect(active().getAttribute('aria-current')).toBe('date');
+    expect(active().classList.contains('today')).toBe(true);
+  });
 
   it('화살표로 해를 넘겨 다음 해 1월을 고른다', async () => {
     const onChange = vi.fn();

@@ -354,8 +354,7 @@ export function MonthField(props: PickerFieldProps) {
 }
 
 function MonthPanel({ value, min, max, commit }: PickerFieldProps & PanelApi) {
-  const now = new Date();
-  const thisMonth = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+  const thisMonth = seoulToday().slice(0, 7);
   const start = value || (min && thisMonth < min ? min : max && thisMonth > max ? max : thisMonth);
   const [cur, setCur] = useState({ y: Number(start.slice(0, 4)), m: Number(start.slice(5, 7)) });
   const [kbd, setKbd] = useState(true); // 처음 열 때와 키보드로 옮길 때만 초점을 옮긴다
