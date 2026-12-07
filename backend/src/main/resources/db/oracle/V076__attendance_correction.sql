@@ -1,4 +1,4 @@
--- V076 (#32): 근태 정정 요청과 변경 이력. 설계: docs/attendance-punch-design.md §10.
+-- V076 (#32): 근태 정정 요청과 변경 이력. 설계: docs/attendance-punch-design.md §6.
 --
 -- 규칙
 --   - 출퇴근 원시 기록(attendance_punch)은 고치지 않는다. 정정은 이 테이블에 행을 추가하고, 집계는 근무일마다
@@ -33,6 +33,8 @@ CREATE TABLE attendance_correction (
     decided_at     TIMESTAMP(6),
 
     CONSTRAINT pk_attendance_correction PRIMARY KEY (enter_cd, correction_id),
+    CONSTRAINT uq_att_corr_id UNIQUE (correction_id),
+    CONSTRAINT fk_att_corr_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_att_corr_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),
     CONSTRAINT ck_att_corr_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_att_corr_work_date CHECK (work_date = TRUNC(work_date) AND TRUNC(in_at) = work_date),

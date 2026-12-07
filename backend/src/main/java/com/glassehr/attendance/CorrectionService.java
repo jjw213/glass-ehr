@@ -21,7 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 근태 정정 요청과 변경 이력(#32, docs/attendance-punch-design.md §10).
+ * 근태 정정 요청과 변경 이력(#32, docs/attendance-punch-design.md §6).
  *
  * <ul>
  *   <li>원시 출퇴근 기록은 고치지 않고 정정 행을 따로 쌓는다(#22·#28 기록 정책). 근로기준법 제48조(임금대장)·
