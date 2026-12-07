@@ -1,5 +1,6 @@
 package com.glassehr.attendance;
 
+import com.glassehr.attendance.DailyWorkSummaryMapper.CorrectedShift;
 import com.glassehr.attendance.DailyWorkSummaryMapper.PunchRecord;
 import com.glassehr.attendance.WorkHoursCalculator.DayInput;
 import com.glassehr.attendance.WorkHoursCalculator.DayKind;
@@ -152,6 +153,7 @@ public class WorkHoursService {
             Set<LocalDate> holidayDates, Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate, String actor) {
         // 다음 근무일 첫 출근까지 봐야 마지막 날 야간 근무의 퇴근을 찾는다.
         List<PunchRecord> punchList = mapper.findPunches(enterCd, empId, weekStart, weekEnd.plusDays(2));
+        Map<LocalDate, CorrectedShift> corrected = correctedShifts(enterCd, empId, weekStart, weekEnd.plusDays(2));
         List<EmpWorkPattern> assignList = assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId);
         Map<Long, WorkPattern> patternById = new HashMap<>();
         for (EmpWorkPattern a : assignList) {
@@ -179,7 +181,7 @@ public class WorkHoursService {
                 boolean scheduledDay = kind == DayKind.WORKDAY && pattern.isPresent();
                 int contract = scheduledDay ? pattern.get().getDailyContractMinutes() : 0;
                 WorkPolicyRules.Policy policy = resolved.forPattern(pattern.map(WorkPattern::getPatternId).orElse(null));
-                Shift shift = pairShift(punchList, d);
+                Shift shift = pairShift(punchList, corrected, d);
                 LocalDateTime schedStart = null;
                 LocalDateTime schedEnd = null;
                 if (scheduledDay) {
@@ -249,6 +251,19 @@ public class WorkHoursService {
      * 끝은 시작 뒤의 마지막 퇴근으로, 다음 근무일의 첫 출근 전이고 시작부터 24시간 이내인 것(자정을 넘는 근무 포함).
      */
     static Shift pairShift(List<PunchRecord> sortedPunches, LocalDate d) {
+        return pairShift(sortedPunches, Map.of(), d);
+    }
+
+    /**
+     * 승인 정정(#32)이 있는 근무일은 정정한 출근·퇴근을 그대로 쓰고, 그날의 원시 출근은 다음 근무일 경계로도 쓰지 않는다
+     * (정정 출근이 대신한다). 원시 퇴근은 앞 근무일의 자정 넘긴 퇴근일 수 있어 그대로 둔다.
+     */
+    static Shift pairShift(List<PunchRecord> sortedPunches, Map<LocalDate, CorrectedShift> corrected, LocalDate d) {
+        CorrectedShift fixed = corrected.get(d);
+        if (fixed != null) {
+            LocalDateTime limit = nextWorkStart(sortedPunches, corrected, d, fixed.inAt().plusHours(24));
+            return new Shift(fixed.inAt(), fixed.outAt().isAfter(limit) ? limit : fixed.outAt());
+        }
         LocalDateTime start = null;
         for (PunchRecord p : sortedPunches) {
             if (p.isIn() && p.workDate().equals(d)) {
@@ -259,12 +274,7 @@ public class WorkHoursService {
         if (start == null) {
             return new Shift(null, null);
         }
-        LocalDateTime limit = start.plusHours(24);
-        for (PunchRecord p : sortedPunches) {
-            if (p.isIn() && p.workDate().isAfter(d) && p.punchedAt().isBefore(limit)) {
-                limit = p.punchedAt();
-            }
-        }
+        LocalDateTime limit = nextWorkStart(sortedPunches, corrected, d, start.plusHours(24));
         LocalDateTime end = null;
         for (PunchRecord p : sortedPunches) {
             if (p.isOut() && p.punchedAt().isAfter(start) && !p.punchedAt().isAfter(limit)) {
@@ -276,6 +286,38 @@ public class WorkHoursService {
             end = null;
         }
         return new Shift(start, end);
+    }
+
+    /** 다음 근무일의 정정 출근(없으면 원시 출근)을 현재 근무의 상한으로 삼는다. */
+    private static LocalDateTime nextWorkStart(List<PunchRecord> sortedPunches,
+            Map<LocalDate, CorrectedShift> corrected, LocalDate d, LocalDateTime limit) {
+        for (PunchRecord p : sortedPunches) {
+            if (p.isIn() && p.workDate().isAfter(d) && !corrected.containsKey(p.workDate())
+                    && p.punchedAt().isBefore(limit)) {
+                limit = p.punchedAt();
+            }
+        }
+        for (CorrectedShift c : corrected.values()) {
+            if (c.workDate().isAfter(d) && c.inAt().isBefore(limit)) {
+                limit = c.inAt();
+            }
+        }
+        return limit;
+    }
+
+    private Map<LocalDate, CorrectedShift> correctedShifts(String enterCd, long empId, LocalDate from, LocalDate to) {
+        Map<LocalDate, CorrectedShift> byDate = new HashMap<>();
+        for (CorrectedShift c : mapper.findCorrectedShifts(enterCd, empId, from, to)) {
+            byDate.put(c.workDate(), c);
+        }
+        return byDate;
+    }
+
+    /** 지금 집계가 근무일 d 에 쓰는 출근·퇴근(원시 기록 + 승인 정정, #32 정정 전 값 기록용). 저장하지 않는다. */
+    @Transactional(readOnly = true)
+    public Shift currentShift(String enterCd, long empId, LocalDate d) {
+        return pairShift(mapper.findPunches(enterCd, empId, d, d.plusDays(2)),
+                correctedShifts(enterCd, empId, d, d.plusDays(2)), d);
     }
 
     /** 근무유형의 휴게 한 구간을 근무일 시각으로. 휴게 시작이 시업보다 이르면 다음 날(야간조). */

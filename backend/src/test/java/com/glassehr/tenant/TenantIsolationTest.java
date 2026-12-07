@@ -660,6 +660,20 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 근태_정정은_다른_고객사_사원에게_직권으로_넣거나_이력을_볼_수_없다() throws Exception {
+        // #32: T001 관리자가 T002 법인 사원 번호로 직권 정정·이력 조회 → 없는 사원(404), 행이 생기지 않는다.
+        Cookie t1 = session("T001", A, adminId);
+        mvc.perform(csrf(post("/api/attendance/corrections/direct")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"empId\":" + otherEmp + ",\"workDate\":\"2020-03-02\",\"inAt\":\"2020-03-02T09:00:00\","
+                        + "\"outAt\":\"2020-03-02T18:00:00\",\"reason\":\"가로채기\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/attendance/corrections").cookie(t1).param("empId", String.valueOf(otherEmp))
+                .param("from", "2020-03-01").param("to", "2020-03-31")).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_correction WHERE emp_id = ?", Integer.class,
+                otherEmp)).isZero();
+    }
+
+    @Test
     void API_키_범위_밖_항목은_내주지_않는다() throws Exception {
         Cookie t1 = session("T001", A, adminId);
         String raw = JsonPath.read(issueKey(t1, "IT 범위 키", "\"ORG_READ\""), "$.apiKey");
