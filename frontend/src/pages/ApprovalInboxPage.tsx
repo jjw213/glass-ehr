@@ -7,13 +7,15 @@ import {
 } from '../api/overtime';
 import type { FormRequestDetail } from '../api/forms';
 import type { OvertimeRequestView } from '../api/overtime';
+import { proofUrl, UNIT_LABEL, type LeaveView } from '../api/leave';
 import { FormValuesView } from '../components/FormFields';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 
 /** 사용자 신청서(CUSTOM:양식 키)는 제출 당시 버전의 칸과 값으로 그린다(#218). */
 const isFormDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: FormRequestDetail } =>
   doc.summary.requestType.startsWith('CUSTOM:') && !!doc.requestDetail && 'fields' in doc.requestDetail;
-const isOvertimeDetail = (d: OvertimeRequestView | FormRequestDetail): d is OvertimeRequestView => 'workKind' in d;
+const isOvertimeDetail = (d: OvertimeRequestView | FormRequestDetail | LeaveView): d is OvertimeRequestView => 'workKind' in d;
+const isLeaveDetail = (d: OvertimeRequestView | FormRequestDetail | LeaveView): d is LeaveView => 'leaveTypeCode' in d;
 
 /**
  * 결재함 (#30 공통 결재 모듈, 모든 사원). 결재할 문서·처리한 문서·내가 올린 문서를 보고 승인·반려·회수한다.
@@ -132,6 +134,22 @@ function DocModal({ api, approvalId, onClose, onChanged }: { api: ApprovalApi; a
                 <dt>휴게 시간</dt><dd>{hm(doc.requestDetail.breakMinutes)}</dd>
                 <dt>신청 사유</dt><dd>{doc.requestDetail.reason}</dd>
               </dl>
+            </section>
+          )}
+          {doc.requestDetail && isLeaveDetail(doc.requestDetail) && (
+            <section aria-label="신청 내용">
+              <h4>신청 내용</h4>
+              <dl>
+                <dt>휴가 종류</dt><dd>{doc.requestDetail.leaveTypeName} ({UNIT_LABEL[doc.requestDetail.unit]}, {doc.requestDetail.paid ? '유급' : '무급'})</dd>
+                <dt>기간</dt><dd>{doc.requestDetail.startDate} ~ {doc.requestDetail.endDate} ({doc.requestDetail.days}일, 휴일 제외)</dd>
+                <dt>신청 사유</dt><dd>{doc.requestDetail.reason ?? '-'}</dd>
+                {doc.requestDetail.hasProof && (
+                  <><dt>증빙</dt><dd><a href={proofUrl(doc.requestDetail.requestId)}>{doc.requestDetail.proofFileName ?? '내려받기'}</a></dd></>
+                )}
+              </dl>
+              {doc.canAct && doc.requestDetail.processType === 'ANNUAL' && (
+                <p className="muted">연차는 근로자가 청구한 시기에 줘야 해요. 사업 운영에 막대한 지장이 있을 때만 반려(시기 변경)할 수 있고, 반려 사유가 기록돼요 (근로기준법 제60조 제5항).</p>
+              )}
             </section>
           )}
           <h4>결재선</h4>

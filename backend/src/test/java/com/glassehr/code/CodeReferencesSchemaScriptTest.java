@@ -108,6 +108,8 @@ class CodeReferencesSchemaScriptTest {
         // 휴직 유형(V078, #115)은 시드 비교용 ALL 밖의 그룹이라 따로 더한다
         Set<String> groups = new TreeSet<>(CodeGroups.ALL);
         groups.add(CodeGroups.LEAVE_OF_ABSENCE_TYPE);
+        // 휴가 종류(근태코드, #143)도 ALL 밖이다. 휴가 신청(V080, #34)이 참조한다
+        groups.add(CodeGroups.LEAVE_TYPE);
         assertThat(CodeReferences.BY_GROUP.keySet()).containsExactlyInAnyOrderElementsOf(groups);
         assertThat(CodeReferences.of(CodeGroups.JOB_GRADE)).extracting(CodeReferences.Ref::table)
                 .containsExactly("employee", "hr_appointment");

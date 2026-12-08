@@ -79,6 +79,8 @@ CREATE TABLE leave_request_day (
     days_den       NUMBER(15)         NOT NULL,
 
     CONSTRAINT pk_leave_request_day PRIMARY KEY (enter_cd, request_id, leave_date),
+    CONSTRAINT fk_leave_request_day_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_leave_request_day_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_leave_request_day_req FOREIGN KEY (enter_cd, request_id)
         REFERENCES leave_request (enter_cd, request_id),
     CONSTRAINT ck_leave_request_day_date CHECK (leave_date = TRUNC(leave_date)),
