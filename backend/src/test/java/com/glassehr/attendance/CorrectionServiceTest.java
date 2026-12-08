@@ -8,6 +8,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -19,10 +21,15 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.workperiod.WorkPeriodException;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
+import com.glassehr.workperiod.WorkPeriodStore;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
@@ -30,6 +37,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -72,7 +80,48 @@ class CorrectionServiceTest {
             return c;
         });
         when(approvals.submit(anyString(), anyString(), anyLong(), anyString(), anyLong())).thenReturn(300L);
-        service = new CorrectionService(corrections, employees, approvals, workHours, Clock.fixed(NOW, ZoneOffset.UTC));
+        periodStore = mock(WorkPeriodStore.class);
+        when(periodStore.stage(any(), any(), any())).thenReturn(Optional.empty());
+        when(periodStore.lockStage(any(), any(), any(), any())).thenReturn("OPEN");
+        service = new CorrectionService(corrections, employees, approvals, workHours, new WorkPeriodGuard(periodStore),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private WorkPeriodStore periodStore;
+
+    private void attendanceStage(String stage) {
+        when(periodStore.stage(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(DAY)))
+                .thenReturn(Optional.of(stage));
+        when(periodStore.lockStage(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(DAY), "work-period-guard"))
+                .thenReturn(stage);
+    }
+
+    @Test
+    void 근태_월_검토_단계면_사원_정정_신청은_409_직권_정정은_된다() {
+        // #219 설계 5.2: 근태 REVIEW 는 관리자 외 근태 정정 신청 마감.
+        attendanceStage("REVIEW");
+        assertThatThrownBy(() -> service.request(self,
+                new CreateRequest(DAY, DAY.atTime(9, 0), DAY.atTime(18, 0), "퇴근 누락")))
+                .isInstanceOfSatisfying(WorkPeriodException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(corrections, never()).saveAndFlush(any());
+        verify(approvals, never()).submit(any(), any(), anyLong(), any(), anyLong());
+
+        CorrectionView v = service.direct(hr,
+                new DirectRequest(5L, DAY, DAY.atTime(9, 0), DAY.atTime(18, 0), "단말기 고장"));
+        assertThat(v.status()).isEqualTo(AttendanceCorrection.Status.APPROVED);
+    }
+
+    @Test
+    void 근태_월이_마감되면_직권_정정도_409이고_기록이_바뀌지_않는다() {
+        // #219 설계 5.2: 근태 CLOSED 는 그 월 근태 기록·일별 집계 수정 잠금.
+        attendanceStage("CLOSED");
+        assertThatThrownBy(() -> service.direct(hr,
+                new DirectRequest(5L, DAY, DAY.atTime(9, 0), DAY.atTime(18, 0), "단말기 고장")))
+                .isInstanceOfSatisfying(WorkPeriodException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(corrections, never()).saveAndFlush(any());
+        verify(workHours, never()).recalculate(any(), anyLong(), any(), any(), any());
     }
 
     @Test
@@ -170,6 +219,16 @@ class CorrectionServiceTest {
         assertThat(v.approvalId()).isNull();
         verify(approvals, never()).submit(any(), any(), anyLong(), any(), anyLong());
         verify(workHours).recalculate(ENTER, 5L, DAY.minusDays(1), DAY, "CORRECTION-77");
+    }
+
+    @Test
+    void 직권_정정은_재계산_기간을_사원보다_먼저_잠근다() {
+        service.direct(hr, new DirectRequest(5L, DAY, DAY.atTime(9, 0), DAY.atTime(18, 0), "단말기 고장"));
+
+        InOrder order = inOrder(periodStore, employees);
+        order.verify(periodStore, times(2)).lockStage(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(DAY),
+                "work-period-guard");
+        order.verify(employees).findForUpdate(ENTER, 5L);
     }
 
     @Test

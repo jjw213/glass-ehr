@@ -12,10 +12,15 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.legalrate.LegalRateException;
+import com.glassehr.workperiod.WorkPeriodException;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
+import com.glassehr.workperiod.WorkPeriodStore;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,7 +49,50 @@ class CorrectionApprovalHandlerTest {
                 AttendanceCorrection.Origin.REQUEST, "user5", DAY.atTime(20, 0));
         ReflectionTestUtils.setField(pending, "correctionId", 77L);
         when(corrections.findForUpdate(ENTER, 77L)).thenReturn(Optional.of(pending));
-        handler = new CorrectionApprovalHandler(corrections, workHours, Clock.fixed(NOW, ZoneOffset.UTC));
+        periodStore = mock(WorkPeriodStore.class);
+        when(periodStore.stage(any(), any(), any())).thenReturn(Optional.empty());
+        when(periodStore.lockStage(any(), any(), any(), any())).thenReturn("OPEN");
+        handler = new CorrectionApprovalHandler(corrections, workHours, new WorkPeriodGuard(periodStore),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private WorkPeriodStore periodStore;
+
+    private void attendanceStage(YearMonth month, String stage) {
+        when(periodStore.stage(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, month)).thenReturn(Optional.of(stage));
+        when(periodStore.lockStage(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, month, "work-period-guard"))
+                .thenReturn(stage);
+    }
+
+    @Test
+    void 근태_월이_마감되면_그_월_정정_승인은_409이고_상태와_집계를_바꾸지_않는다() {
+        // #219 설계 5.2: 근태 CLOSED 는 그 월 근무일 대상 신청 승인 잠금.
+        attendanceStage(YearMonth.from(DAY), "CLOSED");
+        assertThatThrownBy(() -> handler.onApproved(ENTER, 77L))
+                .isInstanceOfSatisfying(WorkPeriodException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(pending.getStatus()).isEqualTo(AttendanceCorrection.Status.IN_PROGRESS);
+        verify(corrections, never()).saveAndFlush(any());
+        verify(workHours, never()).recalculate(any(), anyLong(), any(), any(), any());
+    }
+
+    @Test
+    void 검토_단계에서는_결재_진행_중인_정정을_승인할_수_있다() {
+        attendanceStage(YearMonth.from(DAY), "REVIEW");
+        handler.onApproved(ENTER, 77L);
+        assertThat(pending.getStatus()).isEqualTo(AttendanceCorrection.Status.APPROVED);
+    }
+
+    @Test
+    void 월_첫날_정정은_앞_월이_마감됐으면_그날부터만_다시_계산한다() {
+        LocalDate first = LocalDate.of(2099, 3, 1);
+        AttendanceCorrection c = new AttendanceCorrection(ENTER, 5L, first, null, null, first.atTime(9, 0),
+                first.atTime(18, 0), "누락", AttendanceCorrection.Origin.REQUEST, "user5", first.atTime(20, 0));
+        ReflectionTestUtils.setField(c, "correctionId", 79L);
+        when(corrections.findForUpdate(ENTER, 79L)).thenReturn(Optional.of(c));
+        attendanceStage(YearMonth.of(2099, 2), "CLOSED");
+        handler.onApproved(ENTER, 79L);
+        verify(workHours).recalculate(ENTER, 5L, first, first, "CORRECTION-79");
     }
 
     @Test

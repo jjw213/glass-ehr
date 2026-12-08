@@ -8,14 +8,18 @@ import com.glassehr.attendance.WorkHoursCalculator.DayResult;
 import com.glassehr.attendance.WorkHoursCalculator.Interval;
 import com.glassehr.attendance.WorkHoursCalculator.Leave;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -52,21 +56,23 @@ public class WorkHoursService {
     private final WorkHoursLegalRules legalRules;
     private final EmployeeRepository employees;
     private final WorkPolicyService policies;
+    private final WorkPeriodGuard periods;
     private final Clock clock;
 
     @Autowired
     public WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
-            WorkPolicyService policies) {
-        this(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules, employees, policies,
+            WorkPolicyService policies, WorkPeriodGuard periods) {
+        this(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules, employees, policies, periods,
                 Clock.system(SEOUL));
     }
 
     WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
-            WorkPolicyService policies, Clock clock) {
+            WorkPolicyService policies, WorkPeriodGuard periods, Clock clock) {
+        this.periods = periods;
         this.policies = policies;
         this.mapper = mapper;
         this.assignments = assignments;
@@ -103,13 +109,35 @@ public class WorkHoursService {
         checkRange(from, to);
         // 휴일 달력·근무유형·출퇴근 기록·집계 행도 그 법인 것만 쓴다.
         requireEmployee(enterCd, empId);
+        // 근태 월 마감(docs/common-parts-design.md 5.2): 요청한 날이 마감된 월에 있으면 409.
+        for (YearMonth m = YearMonth.from(from); !m.isAfter(YearMonth.from(to)); m = m.plusMonths(1)) {
+            periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, m);
+        }
         LocalDate weekStart = from.with(DayOfWeek.MONDAY);
         LocalDate weekEnd = to.with(DayOfWeek.SUNDAY);
         Set<LocalDate> holidayDates = holidays.holidayDates(enterCd, weekStart, weekEnd.plusDays(2));
         Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate = new HashMap<>();
         List<DailyWorkSummaryRow> rows = compute(enterCd, empId, weekStart, weekEnd, holidayDates, appliedByDate,
                 actor);
-        mapper.deleteRange(enterCd, empId, weekStart, weekEnd);
+        // 주 단위로 넓힌 날 중 마감된 월(앞뒤 월)의 행은 그대로 두고 열린 월의 행만 바꾼다.
+        Set<YearMonth> locked = new HashSet<>();
+        for (YearMonth m = YearMonth.from(weekStart); !m.isAfter(YearMonth.from(weekEnd)); m = m.plusMonths(1)) {
+            if (periods.isLocked(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, m)) {
+                locked.add(m);
+            }
+        }
+        if (locked.isEmpty()) {
+            mapper.deleteRange(enterCd, empId, weekStart, weekEnd);
+        } else {
+            for (YearMonth m = YearMonth.from(weekStart); !m.isAfter(YearMonth.from(weekEnd)); m = m.plusMonths(1)) {
+                if (!locked.contains(m)) {
+                    LocalDate s = m.atDay(1).isBefore(weekStart) ? weekStart : m.atDay(1);
+                    LocalDate e = m.atEndOfMonth().isAfter(weekEnd) ? weekEnd : m.atEndOfMonth();
+                    mapper.deleteRange(enterCd, empId, s, e);
+                }
+            }
+            rows = rows.stream().filter(r -> !locked.contains(YearMonth.from(r.workDate()))).toList();
+        }
         for (DailyWorkSummaryRow row : rows) {
             mapper.insert(enterCd, row);
         }

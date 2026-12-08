@@ -183,7 +183,7 @@ class OvertimeServiceTest {
     void 결재_결과를_신청_상태에_반영하고_승인_전에_한도를_검사한다() {
         OvertimeLimitChecker limits = mock(OvertimeLimitChecker.class);
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees, limits, compensation,
-                CLOCK);
+                mock(com.glassehr.workperiod.WorkPeriodGuard.class), CLOCK);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, EVENING,
                 EVENING.plusHours(1), 0, "사유", EVENING.minusDays(1));
         when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(r));
@@ -206,7 +206,7 @@ class OvertimeServiceTest {
     @Test
     void 다른_법인_결재_결과는_신청을_바꾸지_않는다() {
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
-                mock(OvertimeLimitChecker.class), compensation, CLOCK);
+                mock(OvertimeLimitChecker.class), compensation, mock(com.glassehr.workperiod.WorkPeriodGuard.class), CLOCK);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, EVENING,
                 EVENING.plusHours(1), 0, "사유", EVENING.minusDays(1));
         when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(r));
@@ -217,7 +217,7 @@ class OvertimeServiceTest {
     @Test
     void 결재_상세에_원본_신청_내용을_제공한다() {
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
-                mock(OvertimeLimitChecker.class), compensation, CLOCK);
+                mock(OvertimeLimitChecker.class), compensation, mock(com.glassehr.workperiod.WorkPeriodGuard.class), CLOCK);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.HOLIDAY, EVENING,
                 EVENING.plusHours(3), 30, "긴급 점검", EVENING.minusDays(1));
         org.springframework.test.util.ReflectionTestUtils.setField(r, "requestId", 12L);

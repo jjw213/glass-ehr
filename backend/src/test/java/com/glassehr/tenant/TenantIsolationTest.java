@@ -163,6 +163,10 @@ class TenantIsolationTest {
         // 신청서 양식 사례(#217)가 만든 양식
         jdbc.update("DELETE FROM form_def_version WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM form_def WHERE enter_cd = ?", other);
+        // 작업 흐름·마감 사례(#219)가 만든 기간·이력·수정 요청
+        jdbc.update("DELETE FROM work_period_correction WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM work_period_hist WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM work_period WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM overtime_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
@@ -657,6 +661,34 @@ class TenantIsolationTest {
                 .content("{\"formId\":" + formId + ",\"values\":{}}")).andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT form_name FROM form_def WHERE form_id = ?", String.class, formId))
                 .isEqualTo("IT 다른 고객사 양식");
+    }
+
+    @Test
+    void 작업_기간_단계와_마감_후_수정_요청은_세션_법인_것만_다룬다() throws Exception {
+        // #219: T002 법인의 근태 월 마감·수정 요청을 T001 관리자가 보거나 되돌리거나 처리할 수 없다.
+        jdbc.update("INSERT INTO work_period (enter_cd, period_kind, period_month, stage, updated_by)"
+                + " VALUES (?, 'ATTENDANCE_MONTH', '209811', 'CLOSED', ?)", other, otherId);
+        jdbc.update("INSERT INTO work_period_correction (enter_cd, period_kind, period_month, requester_emp_id,"
+                + " requester_login_id, content, status) VALUES (?, 'ATTENDANCE_MONTH', '209811', ?, ?, 'IT 다른 고객사 요청',"
+                + " 'APPROVED')", other, otherEmp, otherId);
+        Long corrId = jdbc.queryForObject("SELECT correction_id FROM work_period_correction WHERE enter_cd = ?",
+                Long.class, other);
+        Cookie t1 = session("T001", A, adminId);
+        mvc.perform(get("/api/work-periods/ATTENDANCE_MONTH/2098-11").cookie(t1)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.stage").value("OPEN"));
+        mvc.perform(csrf(post("/api/work-periods/ATTENDANCE_MONTH/2098-11/revert")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"from\":\"CLOSED\",\"reason\":\"가로채기\"}"))
+                .andExpect(status().isConflict());
+        assertThat(body(mvc.perform(get("/api/work-periods/corrections").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain("IT 다른 고객사 요청");
+        mvc.perform(csrf(post("/api/work-periods/corrections/" + corrId + "/resolve")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"resolution\":\"RETRO\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT stage FROM work_period WHERE enter_cd = ? AND period_month = '209811'",
+                String.class, other)).isEqualTo("CLOSED");
+        assertThat(jdbc.queryForObject("SELECT status FROM work_period_correction WHERE correction_id = ?",
+                String.class, corrId)).isEqualTo("APPROVED");
+        jdbc.update("DELETE FROM work_period WHERE enter_cd = ? AND period_month = '209811'", A);
     }
 
     @Test
