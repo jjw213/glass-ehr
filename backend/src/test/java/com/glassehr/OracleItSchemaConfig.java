@@ -509,6 +509,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V078__leave_of_absence_type.sql"))
                     .execute(dataSource);
         }
+        Integer annualLeaveLedger = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ANNUAL_LEAVE_LEDGER'", Integer.class);
+        if (annualLeaveLedger == null || annualLeaveLedger == 0) {
+            // #33: 연차 산정 기준 설정과 추가 전용 연차 원장
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V079__annual_leave_ledger.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
