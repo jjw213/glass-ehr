@@ -51,7 +51,7 @@ class AppointmentOracleTest {
     void 휴직_등록_확정_조회가_된다() {
         long emp = employee();
         AppointmentView v = service.create("C001", emp, new AppointmentRequest("LEAVE", D0.plusDays(10), null, null, null,
-                "육아휴직 신청", D0.plusDays(10), D0.plusMonths(6)));
+                "육아휴직 신청", D0.plusDays(10), D0.plusMonths(6), null, "PARENTAL_LEAVE"));
         assertThat(v.apptNo()).matches(AppointmentNoGenerator.APPT_NO_PATTERN);
         service.confirm("C001", v.apptId());
         assertThat(service.listByEmployee("C001", emp)).singleElement().satisfies(a -> {
@@ -59,6 +59,7 @@ class AppointmentOracleTest {
             assertThat(a.confirmedAt()).isNotNull();
             assertThat(a.after().status()).isEqualTo(EmpStatus.ON_LEAVE);
             assertThat(a.leaveEndDate()).isEqualTo(D0.plusMonths(6));
+            assertThat(a.leaveTypeCode()).isEqualTo("PARENTAL_LEAVE");
         });
     }
 
@@ -84,7 +85,7 @@ class AppointmentOracleTest {
     void DB는_빈_사유와_휴직일_없는_휴직과_확정일시_없는_확정을_거부한다() {
         long emp = employee();
         AppointmentView v = service.create("C001", emp, new AppointmentRequest("LEAVE", D0.plusDays(1), null, null, null,
-                "사유", D0.plusDays(1), D0.plusDays(2)));
+                "사유", D0.plusDays(1), D0.plusDays(2), null, "OTHER"));
         assertThatThrownBy(() -> jdbc.update("UPDATE hr_appointment SET reason = ' ' WHERE appt_id = ?", v.apptId()))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> jdbc.update("UPDATE hr_appointment SET leave_end_date = NULL WHERE appt_id = ?",
