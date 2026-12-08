@@ -65,15 +65,15 @@ public class PunchService {
     @Transactional
     public PunchView punch(String enterCd, Long empId, String loginId, PunchRequest req) {
         long id = requireEmployee(empId);
+        LocalDateTime now = now();
+        LocalDate today = now.toLocalDate();
+        // 근태 쓰기 경로는 기간 행 -> 사원 행 순서로 잠가 정정·연장근로 승인과의 교착을 피한다.
+        // 근태 월이 마감(CLOSED)되면 그 월 출퇴근 기록을 더하지 않는다(docs/common-parts-design.md 5.2).
+        periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(today));
         // 세션 현재 법인 사원만(#126). 그룹 관리자가 다른 법인으로 전환한 세션은 본인 사원이 없어 404.
         Employee e = employees.findForUpdate(enterCd, id)
                 .orElseThrow(() -> AttendanceException.notFound("사원을 찾을 수 없어요: " + id));
-        // 잠금을 잡은 뒤의 서버 시각으로 기록한다(먼저 온 요청보다 이른 시각이 저장되지 않게).
-        LocalDateTime now = now();
-        LocalDate today = now.toLocalDate();
         requireEmployed(e, today);
-        // 근태 월이 마감(CLOSED)되면 그 월 출퇴근 기록을 더하지 않는다(docs/common-parts-design.md 5.2).
-        periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(today));
         // #59의 오늘 기준 이력을 사용한다. 매일 반영 배치 전에도 미래 퇴직 발령이 적용된다.
         if (assignments.assignmentOn(e.getEnterCd(), id, today).empStatus() == EmpStatus.RETIRED) {
             throw AttendanceException.conflict("퇴직 처리된 사원은 출퇴근을 기록할 수 없어요");

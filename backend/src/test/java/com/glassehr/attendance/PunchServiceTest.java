@@ -134,9 +134,10 @@ class PunchServiceTest {
     }
 
     @Test
-    void 사원_행을_잠근_뒤_같은_날_기록을_읽는다() {
+    void 기간_행과_사원_행을_순서대로_잠근_뒤_같은_날_기록을_읽는다() {
         service.punch(ENTER, 5L, "emp1", new PunchRequest(Type.IN, null));
-        InOrder o = inOrder(employees, punches);
+        InOrder o = inOrder(periodGuard, employees, punches);
+        o.verify(periodGuard).requireOpen(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.of(2099, 3));
         o.verify(employees).findForUpdate(ENTER, 5L);
         o.verify(punches).findByEnterCdAndEmpIdAndWorkDateOrderByPunchedAtAscPunchIdAsc(ENTER, 5L, TODAY);
         o.verify(punches).save(any());
