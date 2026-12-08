@@ -67,11 +67,12 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
     static final ImportColumn REASON = col("사유", false, "전보·휴직 등 사유가 필요한 발령은 필수", "", false);
     static final ImportColumn LEAVE_START = col("휴직시작일", false, "YYYY-MM-DD. 휴직 발령만", "", false);
     static final ImportColumn LEAVE_END = col("휴직종료예정일", false, "YYYY-MM-DD. 휴직 발령만", "", false);
+    static final ImportColumn LEAVE_TYPE = col("휴직유형", false, "공통코드 휴직 유형의 코드 또는 이름. 휴직 발령은 필수", "", false);
     static final ImportColumn RETIRE_REASON = col("퇴직사유", false, "공통코드 퇴직사유의 코드 또는 이름. 퇴직 발령만", "",
             false);
 
     static final List<ImportColumn> COLUMNS = List.of(EMP_NO, TYPE, DATE, DEPT_ID, GRADE, TITLE, REASON, LEAVE_START,
-            LEAVE_END, RETIRE_REASON);
+            LEAVE_END, LEAVE_TYPE, RETIRE_REASON);
 
     private static ImportColumn col(String label, boolean required, String description, String example,
             boolean shown) {
@@ -162,7 +163,8 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
                         codeOf.resolve(row, GRADE, CodeGroups.JOB_GRADE, "직급"),
                         codeOf.resolve(row, TITLE, CodeGroups.JOB_TITLE, "직책"), row.text(REASON),
                         row.date(LEAVE_START), row.date(LEAVE_END),
-                        codeOf.resolve(row, RETIRE_REASON, CodeGroups.RETIREMENT_REASON, "퇴직사유"));
+                        codeOf.resolve(row, RETIRE_REASON, CodeGroups.RETIREMENT_REASON, "퇴직사유"),
+                        codeOf.resolve(row, LEAVE_TYPE, CodeGroups.LEAVE_OF_ABSENCE_TYPE, "휴직 유형"));
                 if (empNo == null) {
                     row.error("사번을 써 주세요");
                 }

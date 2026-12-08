@@ -23,6 +23,11 @@ export const SYS_TYPES: Record<string, SysType[]> = {
     { code: 'TITLE_CHANGE', name: '직책' }, { code: 'LEAVE', name: '휴직' }, { code: 'RETURN', name: '복직' },
     { code: 'RETIREMENT', name: '퇴직' }, { code: 'RECORD_ONLY', name: '기록만' },
   ],
+  // V078(#115)
+  LEAVE_OF_ABSENCE_TYPE: [
+    { code: 'WORK_INJURY', name: '업무상 재해 휴업' }, { code: 'PARENTAL_LEAVE', name: '육아휴직' },
+    { code: 'PERSONAL', name: '개인 사유 휴직' }, { code: 'OTHER', name: '그 밖의 휴직' },
+  ],
 };
 
 /**
@@ -146,4 +151,19 @@ export const CODES: Code[] = [
   c('APPOINTMENT_TYPE', 'LEAVE', '휴직', 50, '휴직 시작·종료 예정일을 함께 적는다. 남녀고용평등과 일·가정 양립 지원에 관한 법률 제19조 육아휴직 포함'),
   c('APPOINTMENT_TYPE', 'RETURN', '복직', 60, '휴직 중인 사원의 복직'),
   c('APPOINTMENT_TYPE', 'RETIREMENT', '퇴직', 70, '퇴직(해고·사망 포함) 발령'),
+];
+
+/**
+ * 휴직 유형 그룹·기본 코드(V078, #115). V007 비교 테스트 대상 밖이라 CODES 와 따로 두고 데모 코드 API 가 합친다.
+ * 연차 출근율의 출근 간주·소정근로일 제외는 서버 규칙 테이블(hr_leave_attendance_rule)이 정한다.
+ */
+export const LEAVE_OF_ABSENCE_GROUP: CodeGroup =
+  g('LEAVE_OF_ABSENCE_TYPE', '휴직 유형', '휴직 발령의 유형. 연차 출근율에서 출근 간주·소정근로일 제외 처리는 휴직 유형 규칙을 따른다', 90);
+const loa = (code: string, name: string, sortOrder: number, description: string): Code =>
+  ({ groupCode: 'LEAVE_OF_ABSENCE_TYPE', code, name, description, sortOrder, active: true, system: true, sysType: code });
+export const LEAVE_OF_ABSENCE_CODES: Code[] = [
+  loa('WORK_INJURY', '업무상 재해 휴업', 10, '업무상 부상·질병으로 휴업한 기간(근로기준법 제60조 제6항 제1호)'),
+  loa('PARENTAL_LEAVE', '육아휴직', 20, '남녀고용평등과 일·가정 양립 지원에 관한 법률 제19조(근로기준법 제60조 제6항 제3호)'),
+  loa('PERSONAL', '개인 사유 휴직', 30, '근로자 개인 사정으로 회사 승인을 받은 휴직'),
+  loa('OTHER', '그 밖의 휴직', 40, '가족돌봄휴직 등 위에 없는 휴직'),
 ];

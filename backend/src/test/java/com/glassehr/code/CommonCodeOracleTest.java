@@ -40,7 +40,9 @@ class CommonCodeOracleTest {
 
     @Test
     void 시드_그룹이_정렬순서대로_조회된다() {
-        List<String> allSeedGroups = Stream.concat(CodeGroups.ALL.stream(), CodeGroups.ATTENDANCE.stream()).toList();
+        // 휴직 유형(V078, #115)은 정렬순서 90 으로 맨 뒤
+        List<String> allSeedGroups = Stream.concat(Stream.concat(CodeGroups.ALL.stream(), CodeGroups.ATTENDANCE.stream()),
+                Stream.of(CodeGroups.LEAVE_OF_ABSENCE_TYPE)).toList();
         assertThat(service.listGroups(E)).extracting(CodeGroupView::groupCode).containsExactlyElementsOf(allSeedGroups);
     }
 

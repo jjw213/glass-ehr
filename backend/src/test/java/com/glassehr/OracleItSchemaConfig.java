@@ -502,6 +502,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V077__work_period.sql"))
                     .execute(dataSource);
         }
+        Integer leaveTypeCode = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'HR_APPOINTMENT' AND column_name = 'LEAVE_TYPE_CODE'", Integer.class);
+        if (leaveTypeCode == null || leaveTypeCode == 0) {
+            // #115: 휴직 유형과 연차 출근율 처리 규칙
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V078__leave_of_absence_type.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

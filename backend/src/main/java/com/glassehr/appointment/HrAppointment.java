@@ -87,6 +87,10 @@ public class HrAppointment {
     @Column(name = "leave_end_date")
     private LocalDate leaveEndDate;
 
+    /** 휴직 유형(공통코드 LEAVE_OF_ABSENCE_TYPE, #115, V078). 휴직 기간이 있는 발령에만 있다. */
+    @Column(name = "leave_type_code")
+    private String leaveTypeCode;
+
     @Convert(converter = YnConverter.class)
     @Column(name = "confirmed_yn", nullable = false)
     private boolean confirmed;
@@ -114,7 +118,13 @@ public class HrAppointment {
      * typeCode 는 발령코드(공통코드 APPOINTMENT_TYPE), 처리방식은 그 코드의 sys_type(#142).
      */
     public record Content(String typeCode, LocalDate effectiveDate, Snapshot before, Snapshot after,
-            String reason, LocalDate leaveStartDate, LocalDate leaveEndDate, String retireReasonCode) {
+            String reason, LocalDate leaveStartDate, LocalDate leaveEndDate, String retireReasonCode,
+            String leaveTypeCode) {
+
+        public Content(String typeCode, LocalDate effectiveDate, Snapshot before, Snapshot after, String reason,
+                LocalDate leaveStartDate, LocalDate leaveEndDate, String retireReasonCode) {
+            this(typeCode, effectiveDate, before, after, reason, leaveStartDate, leaveEndDate, retireReasonCode, null);
+        }
     }
 
     HrAppointment(String enterCd, String apptNo, long empId, Content c, LocalDateTime now) {
@@ -160,7 +170,12 @@ public class HrAppointment {
         this.leaveStartDate = c.leaveStartDate();
         this.leaveEndDate = c.leaveEndDate();
         this.retireReasonCode = c.retireReasonCode();
+        this.leaveTypeCode = c.leaveTypeCode();
         this.updatedAt = now;
+    }
+
+    public String getLeaveTypeCode() {
+        return leaveTypeCode;
     }
 
     public String getEnterCd() {

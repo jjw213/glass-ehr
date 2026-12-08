@@ -208,7 +208,8 @@ class AppointmentApplyCancelTest {
     }
 
     private static AppointmentRequest leave(LocalDate date, LocalDate start, LocalDate end) {
-        return new AppointmentRequest("LEAVE", date, null, null, null, "육아휴직 신청(남녀고용평등법 제19조)", start, end);
+        return new AppointmentRequest("LEAVE", date, null, null, null, "육아휴직 신청(남녀고용평등법 제19조)", start, end,
+                null, "PARENTAL_LEAVE");
     }
 
     private long confirmed(AppointmentRequest r) {
@@ -432,7 +433,7 @@ class AppointmentApplyCancelTest {
 
         List<LeavePeriodView> ps = service.leavePeriods("C001", 1, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31));
         assertThat(ps).containsExactly(new LeavePeriodView(1, l, s, LocalDate.of(2027, 2, 28),
-                LocalDate.of(2026, 8, 31), r, "육아휴직 신청(남녀고용평등법 제19조)"));
+                LocalDate.of(2026, 8, 31), r, "육아휴직 신청(남녀고용평등법 제19조)", "PARENTAL_LEAVE"));
         // 경계: 마지막 휴직일 하루만 겹쳐도 들어가고, 복직일부터는 빠진다
         assertThat(service.leavePeriods("C001", 1, LocalDate.of(2026, 8, 31), LocalDate.of(2026, 8, 31))).hasSize(1);
         assertThat(service.leavePeriods("C001", 1, LocalDate.of(2026, 9, 1), LocalDate.of(2026, 12, 31))).isEmpty();

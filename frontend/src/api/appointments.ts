@@ -45,6 +45,8 @@ export interface AppointmentView {
   before: Snapshot; after: Snapshot; reason: string | null; leaveStartDate: string | null; leaveEndDate: string | null;
   /** 퇴직 처리방식 발령의 퇴직사유 코드(RETIREMENT_REASON) */
   retireReasonCode?: string | null;
+  /** 휴직 기간이 있는 발령의 휴직 유형 코드(LEAVE_OF_ABSENCE_TYPE, #115) */
+  leaveTypeCode?: string | null;
   confirmed: boolean; confirmedAt: string | null; createdAt: string; updatedAt: string;
   /** 이 발령이 취소 발령이면 원 발령 ID */
   cancelOfApptId: number | null;
@@ -58,7 +60,12 @@ export interface AppointmentInput {
   reason: string; leaveStartDate: string | null; leaveEndDate: string | null;
   /** 퇴직 처리방식만. 해고(처리방식 DISMISSAL)면 조건부 사유 규칙이 사유를 요구한다 */
   retireReasonCode?: string | null;
+  /** 휴직 처리방식만. 휴직 유형(LEAVE_OF_ABSENCE_TYPE, #115) — 연차 출근율 처리를 가른다 */
+  leaveTypeCode?: string | null;
 }
+
+/** 휴직 유형 공통코드 그룹(V078, #115). 백엔드 CodeGroups.LEAVE_OF_ABSENCE_TYPE 와 같다. */
+export const LEAVE_OF_ABSENCE_TYPE = 'LEAVE_OF_ABSENCE_TYPE';
 
 export interface AppointmentFilter { confirmed: boolean | null; type: string; from: string; to: string; deptId: number | null }
 
@@ -101,6 +108,7 @@ export function validateAppointment(i: AppointmentInput, type: Code | undefined)
   if (type.sysType === 'TRANSFER' && i.afterDeptId === null) return '전보할 부서를 선택해 주세요';
   if (type.sysType === 'GRADE_CHANGE' && !i.afterJobGradeCode) return '발령 직급을 선택해 주세요';
   if (f.leave) {
+    if (!i.leaveTypeCode) return '휴직 발령은 휴직 유형을 선택해 주세요';
     if (!i.leaveStartDate || !i.leaveEndDate) return '휴직 발령은 휴직 시작일과 종료 예정일을 입력해 주세요';
     if (i.leaveStartDate < i.effectiveDate) return '휴직 시작일은 발령일 이후여야 해요';
     if (i.leaveEndDate < i.leaveStartDate) return '휴직 종료 예정일은 휴직 시작일 이후여야 해요';
@@ -121,6 +129,7 @@ export function toAppointmentBody(i: AppointmentInput, sysType: string | null | 
     leaveStartDate: f.leave ? i.leaveStartDate : null,
     leaveEndDate: f.leave ? i.leaveEndDate : null,
     retireReasonCode: f.retireReason ? i.retireReasonCode || null : null,
+    leaveTypeCode: f.leave ? i.leaveTypeCode || null : null,
   };
 }
 
@@ -136,7 +145,7 @@ export function searchQuery(f: AppointmentFilter) {
 }
 
 /** 빈 사유는 null 로 보낸다(DB CHECK: NULL 이거나 공백 아님). */
-const wire = (i: AppointmentInput) => ({ ...i, reason: i.reason.trim() || null, retireReasonCode: i.retireReasonCode || null });
+const wire = (i: AppointmentInput) => ({ ...i, reason: i.reason.trim() || null, retireReasonCode: i.retireReasonCode || null, leaveTypeCode: i.leaveTypeCode || null });
 
 /** 서버 API. bulk 의 input 은 화면이 toAppointmentBody 로 처리방식에 맞게 정리한 값이다. */
 export const httpAppointmentApi: AppointmentApi = {
@@ -180,6 +189,7 @@ export function createMockAppointmentApi(seed: AppointmentView[] = [], knownEmpI
       after: { deptId: b.afterDeptId, jobGradeCode: b.afterJobGradeCode, jobTitleCode: b.afterJobTitleCode, status: null },
       reason: b.reason.trim() || null, leaveStartDate: b.leaveStartDate, leaveEndDate: b.leaveEndDate, confirmed: false, confirmedAt: null,
       createdAt: now(), updatedAt: now(), cancelOfApptId: cancelOf, cancelledByApptId: null, retireReasonCode: b.retireReasonCode ?? null,
+      leaveTypeCode: b.leaveTypeCode ?? null,
     };
     rows.push(v);
     return v;
@@ -203,7 +213,7 @@ export function createMockAppointmentApi(seed: AppointmentView[] = [], knownEmpI
       const a = find(id);
       if (!a.confirmed) throw new ApiError(409, '미확정 발령은 취소 대신 삭제해 주세요');
       if (a.cancelledByApptId !== null) throw new ApiError(409, '이미 취소 발령이 있어요');
-      const c = make(a.empId, { apptTypeCode: a.apptTypeCode, effectiveDate: a.effectiveDate, afterDeptId: null, afterJobGradeCode: null, afterJobTitleCode: null, reason: reason ?? '', leaveStartDate: a.leaveStartDate, leaveEndDate: a.leaveEndDate }, a.apptId);
+      const c = make(a.empId, { apptTypeCode: a.apptTypeCode, effectiveDate: a.effectiveDate, afterDeptId: null, afterJobGradeCode: null, afterJobTitleCode: null, reason: reason ?? '', leaveStartDate: a.leaveStartDate, leaveEndDate: a.leaveEndDate, leaveTypeCode: a.leaveTypeCode ?? null }, a.apptId);
       a.cancelledByApptId = c.apptId;
       return structuredClone(c);
     },

@@ -24,6 +24,9 @@ public final class CodeGroups {
     /** 인사발령 유형(V014__hr_appointment.sql). 코드값은 com.glassehr.appointment.AppointmentType 과 같다. */
     public static final String APPOINTMENT_TYPE = "APPOINTMENT_TYPE";
 
+    /** 휴직 유형(V078, #115). 처리방식은 CodeSysTypes.LeaveOfAbsenceType. */
+    public static final String LEAVE_OF_ABSENCE_TYPE = "LEAVE_OF_ABSENCE_TYPE";
+
     /** 휴가 종류(V041, #143). 근태관리 > 근태코드 관리에서 편집한다(edit_page='attendanceCodes'). */
     public static final String LEAVE_TYPE = "LEAVE_TYPE";
     /** 근태 구분(V041, #143). 근무로 인정되는(근로시간에 넣는) 구분. 근태관리 > 근태코드 관리에서 편집한다. */

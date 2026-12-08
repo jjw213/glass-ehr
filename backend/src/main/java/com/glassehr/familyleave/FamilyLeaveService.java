@@ -5,6 +5,7 @@ import com.glassehr.appointment.AppointmentDtos.AppointmentView;
 import com.glassehr.appointment.AppointmentDtos.LeavePeriodView;
 import com.glassehr.appointment.AppointmentService;
 import com.glassehr.code.CodeSysTypes.AppointmentType;
+import com.glassehr.code.CodeSysTypes.LeaveOfAbsenceType;
 import com.glassehr.attendance.WorkPattern;
 import com.glassehr.attendance.WorkPatternDtos.AssignRequest;
 import com.glassehr.attendance.WorkPatternDtos.AssignmentView;
@@ -99,6 +100,14 @@ public class FamilyLeaveService {
         this.clock = clock.withZone(SEOUL);
     }
 
+    /**
+     * 자동 휴직 발령의 휴직 유형(#115, V078기본 코드). 육아휴직(법 제19조)은 PARENTAL_LEAVE,
+     * 가족돌봄휴직(법 제22조의2) 등 나머지는 OTHER.
+     */
+    static String leaveTypeCodeOf(Kind kind) {
+        return kind == Kind.PARENTAL_LEAVE ? LeaveOfAbsenceType.PARENTAL_LEAVE.name() : LeaveOfAbsenceType.OTHER.name();
+    }
+
     /** 신청 또는 저장된 신청에서 온, 다듬은 내용. */
     private record Draft(Kind kind, String childLabel, LocalDate childBirthDate, String familyRelation,
             LocalDate startDate, LocalDate endDate, Long workPatternId, boolean extension) {
@@ -166,7 +175,8 @@ public class FamilyLeaveService {
             // 법 제19조·제22조의2: 휴직 기간은 휴직(LEAVE) 발령으로 남긴다. 복직은 종료일 다음 날 예정(미확정)으로 만든다.
             AppointmentView leave = appointments.create(enterCd, empId,
                     new AppointmentRequest(appointments.systemTypeCode(enterCd, AppointmentType.LEAVE),
-                    d.startDate(), null, null, null, label + " 승인", d.startDate(), d.endDate()));
+                    d.startDate(), null, null, null, label + " 승인", d.startDate(), d.endDate(), null,
+                    leaveTypeCodeOf(d.kind())));
             appointments.confirm(enterCd, leave.apptId());
             AppointmentView ret = appointments.create(enterCd, empId,
                     new AppointmentRequest(appointments.systemTypeCode(enterCd, AppointmentType.RETURN),

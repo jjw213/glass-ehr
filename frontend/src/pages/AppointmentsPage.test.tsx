@@ -7,6 +7,7 @@ import {
   type AppointmentApi, type AppointmentInput,
 } from '../api/appointments';
 import { createMockCodeApi, type Code, type CodeApi, type ReasonRule } from '../api/codes';
+import { CODE_GROUPS, CODES, LEAVE_OF_ABSENCE_CODES, LEAVE_OF_ABSENCE_GROUP } from '../data/codes';
 import { createMockEmployeeApi, type DeptNode, type EmployeeApi } from '../api/employees';
 import { EMP_SEED } from '../data/employees';
 import { canManageAppointments, navFor } from '../nav';
@@ -33,7 +34,7 @@ const fieldOf = (form: HTMLElement, label: string) =>
 
 const base: AppointmentInput = {
   apptTypeCode: 'TRANSFER', effectiveDate: '2026-12-01', afterDeptId: 3, afterJobGradeCode: 'G9', afterJobTitleCode: 'T9',
-  reason: ' 조직 개편 ', leaveStartDate: '2026-12-01', leaveEndDate: '2026-12-31',
+  reason: ' 조직 개편 ', leaveStartDate: '2026-12-01', leaveEndDate: '2026-12-31', leaveTypeCode: 'PERSONAL',
 };
 const active = EMP_SEED.filter((e) => !e.retireDate || e.retireDate >= TODAY);
 
@@ -76,6 +77,8 @@ describe('발령 입력 검사·요청 본문', () => {
 
   it('휴직은 시작·종료 예정일이 필수이고 순서가 맞아야 한다', () => {
     const leave = { ...base, apptTypeCode: 'LEAVE' };
+    // #115 휴직 유형(연차 출근율 처리를 가른다)도 필수
+    expect(validateAppointment({ ...leave, leaveTypeCode: null }, LEAVE)).toBe('휴직 발령은 휴직 유형을 선택해 주세요');
     expect(validateAppointment({ ...leave, leaveEndDate: null }, LEAVE)).toBe('휴직 발령은 휴직 시작일과 종료 예정일을 입력해 주세요');
     expect(validateAppointment({ ...leave, leaveStartDate: '2026-11-30' }, LEAVE)).toBe('휴직 시작일은 발령일 이후여야 해요');
     expect(validateAppointment({ ...leave, leaveEndDate: '2026-11-30' }, LEAVE)).toBe('휴직 종료 예정일은 휴직 시작일 이후여야 해요');
@@ -85,8 +88,9 @@ describe('발령 입력 검사·요청 본문', () => {
   it('처리방식이 바꾸지 않는 항목은 비워서 보낸다', () => {
     expect(toAppointmentBody(base, 'TRANSFER')).toEqual({
       apptTypeCode: 'TRANSFER', effectiveDate: '2026-12-01', afterDeptId: 3, afterJobGradeCode: null, afterJobTitleCode: null,
-      reason: '조직 개편', leaveStartDate: null, leaveEndDate: null, retireReasonCode: null,
+      reason: '조직 개편', leaveStartDate: null, leaveEndDate: null, retireReasonCode: null, leaveTypeCode: null,
     });
+    expect(toAppointmentBody({ ...base, apptTypeCode: 'LEAVE' }, 'LEAVE').leaveTypeCode).toBe('PERSONAL');
     expect(toAppointmentBody({ ...base, apptTypeCode: 'TITLE_CHANGE', afterJobTitleCode: '' }, 'TITLE_CHANGE').afterJobTitleCode).toBeNull();
     expect(toAppointmentBody({ ...base, apptTypeCode: 'REWARD' }, 'RECORD_ONLY')).toMatchObject({ afterDeptId: null, afterJobGradeCode: null, leaveStartDate: null });
   });
@@ -163,11 +167,12 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     // b 만 실패시키는 가짜 서버(예: 휴직 중 사원 승진 불가 같은 서버 규칙)
     const api = createMockAppointmentApi([], active.filter((e) => e !== b).map((e) => e.empId));
     const bulk = vi.spyOn(api, 'bulk');
-    await mount(api);
+    await mount(api, undefined, createMockCodeApi({ groups: [...CODE_GROUPS, LEAVE_OF_ABSENCE_GROUP], codes: [...CODES, ...LEAVE_OF_ABSENCE_CODES] }));
 
     await pick(a.name);
     await pick(b.name);
     await act(async () => { choose(fieldOf(form(), '발령 유형'), 'LEAVE'); });
+    await act(async () => { choose(fieldOf(form(), '휴직 유형'), 'PARENTAL_LEAVE'); });
     await act(async () => {
       type(fieldOf(form(), '발령일'), '2026-12-01');
       type(fieldOf(form(), '휴직 시작일'), '2026-12-01');
@@ -178,7 +183,7 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     expect(byText(form(), 'button', '2명 일괄 발령')).toBeTruthy();
     await submit();
 
-    expect(bulk).toHaveBeenCalledWith([a.empId, b.empId], expect.objectContaining({ apptTypeCode: 'LEAVE', reason: '육아휴직 신청' }), true);
+    expect(bulk).toHaveBeenCalledWith([a.empId, b.empId], expect.objectContaining({ apptTypeCode: 'LEAVE', reason: '육아휴직 신청', leaveTypeCode: 'PARENTAL_LEAVE' }), true);
     const result = host.querySelector<HTMLElement>('[aria-label="발령 결과"]')!;
     expect(result.textContent).toContain('등록·확정 1명');
     expect(result.textContent).toContain('실패 1명');

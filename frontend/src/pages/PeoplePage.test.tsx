@@ -167,7 +167,7 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     const appts = createMockAppointmentApi();
     const base = { afterDeptId: null, afterJobGradeCode: null, afterJobTitleCode: null, leaveStartDate: null, leaveEndDate: null };
     const r = await appts.bulk([emp8.empId], { ...base, apptTypeCode: 'PROMOTION', effectiveDate: '2026-10-01', afterJobGradeCode: 'G3', reason: '정기 승진' }, true);
-    await appts.bulk([emp8.empId], { ...base, apptTypeCode: 'LEAVE', effectiveDate: '2026-12-01', reason: '육아휴직', leaveStartDate: '2026-12-01', leaveEndDate: '2027-05-31' }, false);
+    await appts.bulk([emp8.empId], { ...base, apptTypeCode: 'LEAVE', effectiveDate: '2026-12-01', reason: '육아휴직', leaveStartDate: '2026-12-01', leaveEndDate: '2027-05-31', leaveTypeCode: 'PARENTAL_LEAVE' }, false);
     await appts.cancel(r.items[0].appointment!.apptId, '승진 착오');
     const spy = vi.spyOn(appts, 'byEmployee');
     await mount('HR', appts);
@@ -191,7 +191,7 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     await appts.bulk([emp8.empId], {
       apptTypeCode: 'LEAVE', effectiveDate: '2026-12-01', reason: '육아휴직',
       afterDeptId: null, afterJobGradeCode: null, afterJobTitleCode: null,
-      leaveStartDate: '2026-12-01', leaveEndDate: '2027-05-31',
+      leaveStartDate: '2026-12-01', leaveEndDate: '2027-05-31', leaveTypeCode: 'PARENTAL_LEAVE',
     }, false);
     const codes = createMockCodeApi();
     const leave = (await codes.codes('APPOINTMENT_TYPE', true)).find((c) => c.code === 'LEAVE')!;

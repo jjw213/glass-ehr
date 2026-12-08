@@ -115,7 +115,7 @@ public class AppointmentService {
     /** 요청 또는 저장된 발령에서 온, 이전 값을 채우기 전의 내용. */
     private record Draft(String typeCode, LocalDate effectiveDate, Long afterDeptId, String afterJobGradeCode,
             String afterJobTitleCode, String reason, LocalDate leaveStartDate, LocalDate leaveEndDate,
-            String retireReasonCode) {
+            String retireReasonCode, String leaveTypeCode) {
     }
 
     /** 시스템이 자동으로 만드는 발령(가족돌봄 휴직 승인 등)에 쓸 그 처리방식의 기본 코드(#142). */
@@ -413,7 +413,8 @@ public class AppointmentService {
             throw AppointmentException.badRequest("발령 사유를 입력해 주세요");
         }
         return new Content(original.getApptTypeCode(), original.getEffectiveDate(), original.after(), original.before(),
-                reason, original.getLeaveStartDate(), original.getLeaveEndDate(), original.getRetireReasonCode());
+                reason, original.getLeaveStartDate(), original.getLeaveEndDate(), original.getRetireReasonCode(),
+                original.getLeaveTypeCode());
     }
 
     private Map<Long, Long> linksFor(String enterCd, Collection<HrAppointment> list) {
@@ -534,6 +535,8 @@ public class AppointmentService {
             }
         } else if (d.leaveStartDate() != null || d.leaveEndDate() != null) {
             throw AppointmentException.badRequest("휴직 시작·종료 예정일은 휴직 발령에만 입력해요");
+        } else if (d.leaveTypeCode() != null) {
+            throw AppointmentException.badRequest("휴직 유형은 휴직 발령에만 입력해요");
         }
 
         CommonCode retireReason = null;
@@ -549,8 +552,16 @@ public class AppointmentService {
         if (reason == null && reasonRequired(e.getEnterCd(), code, before, grade, title, retireReason)) {
             throw AppointmentException.badRequest(code.rule().missingMessage());
         }
+        // #115 휴직 유형(연차 출근율의 출근 간주·소정근로일 제외 구분, 근로기준법 제60조 제6항)
+        if (type == AppointmentType.LEAVE) {
+            if (d.leaveTypeCode() == null) {
+                throw AppointmentException.badRequest("휴직 발령은 휴직 유형을 선택해 주세요");
+            }
+            requireCode(e.getEnterCd(), CodeGroups.LEAVE_OF_ABSENCE_TYPE, d.leaveTypeCode(), "휴직 유형");
+        }
         return new Content(code.code().getCode(), date, before, new Snapshot(dept, grade, title, afterStatus), reason,
-                d.leaveStartDate(), d.leaveEndDate(), retireReason == null ? null : retireReason.getCode());
+                d.leaveStartDate(), d.leaveEndDate(), retireReason == null ? null : retireReason.getCode(),
+                d.leaveTypeCode());
     }
 
     /**
@@ -703,7 +714,8 @@ public class AppointmentService {
     private static Draft draftOf(AppointmentRequest r) {
         return new Draft(r.apptTypeCode().strip(), r.effectiveDate(), r.afterDeptId(),
                 blankToNull(r.afterJobGradeCode()), blankToNull(r.afterJobTitleCode()), r.reason(),
-                r.leaveStartDate(), r.leaveEndDate(), blankToNull(r.retireReasonCode()));
+                r.leaveStartDate(), r.leaveEndDate(), blankToNull(r.retireReasonCode()),
+                blankToNull(r.leaveTypeCode()));
     }
 
     /** 확정용: 저장된 발령에서 유형이 바꾸는 이후 값만 가져온다(나머지는 확정 시점의 이전 값으로 다시 채움). */
@@ -714,7 +726,8 @@ public class AppointmentService {
                 t.changes(Field.DEPT) ? after.deptId() : null,
                 t.changes(Field.GRADE) ? after.jobGradeCode() : null,
                 t.changes(Field.TITLE) ? after.jobTitleCode() : null,
-                a.getReason(), a.getLeaveStartDate(), a.getLeaveEndDate(), a.getRetireReasonCode());
+                a.getReason(), a.getLeaveStartDate(), a.getLeaveEndDate(), a.getRetireReasonCode(),
+                a.getLeaveTypeCode());
     }
 
     // ---------------------------------------------------------------- 읽기·잠금 (모두 법인 조건, #124)

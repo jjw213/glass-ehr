@@ -3,7 +3,7 @@
  * 응답 형식은 backend CodeDtos 와 같다.
  */
 import { ATTENDANCE_CODE_GROUPS, ATTENDANCE_CODES } from '../data/attendanceCodes';
-import { APPT_DEFAULT_RULES, CODE_GROUPS, CODES, DEMO_USAGES, SYS_TYPES } from '../data/codes';
+import { APPT_DEFAULT_RULES, CODE_GROUPS, CODES, DEMO_USAGES, LEAVE_OF_ABSENCE_CODES, LEAVE_OF_ABSENCE_GROUP, SYS_TYPES } from '../data/codes';
 import { call } from './http';
 import { ApiError } from './types';
 
@@ -321,8 +321,8 @@ export function createMockCodeApi(opts: { usages?: MockUsages; rowsVisible?: boo
 /** 데모는 근태코드 그룹(V041)도 보기 전용으로 보인다. 근태코드 관리 화면의 데모 수정은 여기 반영되지 않는다(따로 시드). */
 export const codeApi: CodeApi = import.meta.env.VITE_API === 'mock'
   ? createMockCodeApi({
-    groups: [...CODE_GROUPS, ...ATTENDANCE_CODE_GROUPS],
-    codes: [...CODES, ...ATTENDANCE_CODES.map(({ groupCode, code, name, description, sortOrder, active, system, processType }) =>
+    groups: [...CODE_GROUPS, LEAVE_OF_ABSENCE_GROUP, ...ATTENDANCE_CODE_GROUPS],
+    codes: [...CODES, ...LEAVE_OF_ABSENCE_CODES, ...ATTENDANCE_CODES.map(({ groupCode, code, name, description, sortOrder, active, system, processType }) =>
       ({ groupCode, code, name, description, sortOrder, active, system, sysType: processType }))],
   })
   : httpCodeApi;
