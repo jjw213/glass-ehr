@@ -87,7 +87,7 @@ export function FormBuilder({ api = defaultFormApi, codeApi, orgApi, targetApi, 
         <CardHead title="양식" />
         {error && <p className="badge badge--red" role="alert">{error}</p>}
         {forms === null ? <p className="muted">불러오는 중…</p> : (
-          <ul className="form-list">
+          <ul className="form-list btn-row">
             {forms.map((f) => (
               <li key={f.formId}>
                 <button type="button" className="glass pill" aria-pressed={f.formId === selected} onClick={() => setSelected(f.formId)}>
@@ -104,7 +104,9 @@ export function FormBuilder({ api = defaultFormApi, codeApi, orgApi, targetApi, 
           <label className="field"><span className="field__label">양식 이름</span>
             <input className="input" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
           </label>
-          <button type="button" className="glass pill" disabled={!formKey.trim() || !name.trim()} onClick={() => void create()}>새 양식</button>
+          <div className="btn-row">
+            <button type="button" className="glass pill" disabled={!formKey.trim() || !name.trim()} onClick={() => void create()}>새 양식</button>
+          </div>
         </div>
       </Card>
       {form && <FormEditor key={form.formId} form={form} api={api} codeApi={codeApi} orgApi={orgApi} targetApi={targetApi} today={today} onSaved={() => setReload((n) => n + 1)} />}
@@ -125,6 +127,8 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
   const [versions, setVersions] = useState<VersionView[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 끌고 있는 동안 놓을 자리(칸 번호, 맨 끝은 fields.length). 표시만 하고 동작은 onDrop 이 정한다. */
+  const [dropAt, setDropAt] = useState<number | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -165,9 +169,15 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
     setPicked(to > fromIdx ? to - 1 : to);
     return next;
   });
+  const onDragOver = (e: DragEvent, at: number) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (dropAt !== at) setDropAt(at);
+  };
   const onDrop = (e: DragEvent, at: number) => {
     e.preventDefault();
     e.stopPropagation();
+    setDropAt(null);
     const type = e.dataTransfer.getData(DND_TYPE) as FieldType;
     const idx = e.dataTransfer.getData(DND_INDEX);
     if (type && FIELD_TYPES.includes(type)) insertAt(at, emptyField(type, fields.map((f) => f.key)));
@@ -181,13 +191,17 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
     <>
       <Card i={2}>
         <CardHead title={`${form.name} — 설정`} sub={`결재 유형 ${form.requestType}`} />
-        <label className="field"><span className="field__label">양식 이름</span>
-          <input className="input" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label className="field"><input type="checkbox" checked={use} onChange={(e) => setUse(e.target.checked)} /> 사원에게 보이기(사용)</label>
-        <h4>사용 대상자(조건이 없으면 법인 전원, 신청일 기준)</h4>
-        <TargetRuleEditor value={target} onChange={setTarget} date={today} api={targetApi} orgApi={orgApi} codeApi={codeApi} />
-        <p><button type="button" className="glass pill" disabled={busy || !name.trim()} onClick={() => void saveSettings()}>설정 저장</button></p>
+        <div className="form-stack">
+          <label className="field"><span className="field__label">양식 이름</span>
+            <input className="input" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="check"><input type="checkbox" checked={use} onChange={(e) => setUse(e.target.checked)} /> 사원에게 보이기(사용)</label>
+          <h4 className="subhead">사용 대상자(조건이 없으면 법인 전원, 신청일 기준)</h4>
+          <TargetRuleEditor value={target} onChange={setTarget} date={today} api={targetApi} orgApi={orgApi} codeApi={codeApi} />
+          <div className="btn-row">
+            <button type="button" className="glass pill" disabled={busy || !name.trim()} onClick={() => void saveSettings()}>설정 저장</button>
+          </div>
+        </div>
       </Card>
 
       <Card i={3}>
@@ -204,26 +218,33 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
               </li>
             ))}
           </ul>
-          <ol className="form-builder__fields" aria-label="양식 칸" data-testid="field-list"
-            onDragOver={(e) => e.preventDefault()} onDrop={(e) => onDrop(e, fields.length)}>
-            {fields.length === 0 && <li className="muted">여기에 칸을 끌어 놓으세요</li>}
+          <ol className={dropAt === fields.length ? 'form-builder__fields is-drop-end' : 'form-builder__fields'} aria-label="양식 칸" data-testid="field-list"
+            onDragOver={(e) => onDragOver(e, fields.length)}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropAt(null); }}
+            onDrop={(e) => onDrop(e, fields.length)}>
+            {fields.length === 0 && <li className="form-builder__empty muted">여기에 칸을 끌어 놓으세요</li>}
             {fields.map((f, i) => (
               <li key={`${f.key}-${i}`} draggable data-index={i}
-                className={i === picked ? 'glass is-active' : 'glass'}
+                className={['glass form-builder__row', i === picked && 'is-active', dropAt === i && 'is-drop'].filter(Boolean).join(' ')}
                 onDragStart={(e) => { e.dataTransfer.setData(DND_INDEX, String(i)); e.dataTransfer.effectAllowed = 'move'; }}
-                onDragOver={(e) => e.preventDefault()} onDrop={(e) => onDrop(e, i)}>
-                <LuGripVertical aria-hidden="true" />{' '}
-                <button type="button" className="btn btn--ghost" onClick={() => setPicked(i)}>
-                  {f.label || '(이름 없음)'} <span className="muted">{FIELD_TYPE_LABEL[f.type]}{f.required ? ' · 필수' : ''}{f.showIf?.length ? ' · 조건부' : ''}</span>
+                onDragEnd={() => setDropAt(null)}
+                onDragOver={(e) => onDragOver(e, i)} onDrop={(e) => onDrop(e, i)}>
+                <LuGripVertical className="form-builder__grip" aria-hidden="true" />
+                <button type="button" className="form-builder__pick" aria-pressed={i === picked} onClick={() => setPicked(i)}>
+                  <span className="ellipsis">{f.label || '(이름 없음)'}</span> <span className="muted sm">{FIELD_TYPE_LABEL[f.type]}{f.required ? ' · 필수' : ''}{f.showIf?.length ? ' · 조건부' : ''}</span>
                 </button>
-                <button type="button" className="btn btn--ghost" aria-label={`${f.label} 위로`} disabled={i === 0} onClick={() => move(i, i - 1)}><LuArrowUp /></button>
-                <button type="button" className="btn btn--ghost" aria-label={`${f.label} 아래로`} disabled={i === fields.length - 1} onClick={() => move(i, i + 2)}><LuArrowDown /></button>
-                <button type="button" className="btn btn--ghost" aria-label={`${f.label} 삭제`} onClick={() => remove(i)}><LuTrash2 /></button>
+                <span className="btn-row">
+                  <button type="button" className="btn btn--ghost icon-only" aria-label={`${f.label} 위로`} disabled={i === 0} onClick={() => move(i, i - 1)}><LuArrowUp /></button>
+                  <button type="button" className="btn btn--ghost icon-only" aria-label={`${f.label} 아래로`} disabled={i === fields.length - 1} onClick={() => move(i, i + 2)}><LuArrowDown /></button>
+                  <button type="button" className="btn btn--ghost icon-only" aria-label={`${f.label} 삭제`} onClick={() => remove(i)}><LuTrash2 /></button>
+                </span>
               </li>
             ))}
           </ol>
+          {cur && picked !== null
+            ? <FieldProps field={cur} before={fields.slice(0, picked)} onChange={(p) => update(picked, p)} />
+            : <p className="form-builder__props muted">목록에서 칸을 고르면 여기서 설정해요</p>}
         </div>
-        {cur && picked !== null && <FieldProps field={cur} before={fields.slice(0, picked)} onChange={(p) => update(picked, p)} />}
       </Card>
 
       <Card i={4}>
@@ -240,7 +261,9 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
             <input className="input" type="date" min={today} value={from} onChange={(e) => { if (e.target.value) setFrom(e.target.value); }} />
           </label>
           <span className="muted">승인 후 연계: 없음</span>
-          <button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>
+          <div className="btn-row">
+            <button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>
+          </div>
         </div>
         {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
         <ul aria-label="버전">
@@ -269,16 +292,16 @@ function FieldProps({ field, before, onChange }: { field: FormField; before: For
   useEffect(() => setOpts(optionsText(field)), [field.key]); // eslint-disable-line react-hooks/exhaustive-deps -- 다른 칸을 고를 때만 다시 채운다
   return (
     <section className="form-builder__props" aria-label="칸 설정">
-      <h4>칸 설정 — {FIELD_TYPE_LABEL[field.type]}</h4>
+      <h4 className="subhead">칸 설정 — {FIELD_TYPE_LABEL[field.type]}</h4>
       <label className="field"><span className="field__label">칸 이름</span>
         <input className="input" maxLength={100} value={field.label} onChange={(e) => onChange({ label: e.target.value })} />
       </label>
       <label className="field"><span className="field__label">칸 키(영문, 양식 안에서 하나)</span>
         <input className="input" maxLength={30} value={field.key} onChange={(e) => onChange({ key: e.target.value })} />
       </label>
-      <label className="field"><input type="checkbox" checked={field.required} onChange={(e) => onChange({ required: e.target.checked })} /> 필수</label>
+      <label className="check"><input type="checkbox" checked={field.required} onChange={(e) => onChange({ required: e.target.checked })} /> 필수</label>
       {(field.type === 'NUMBER' || field.type === 'MONEY') && (
-        <div className="toolbar">
+        <div className="form-builder__pair">
           <label className="field"><span className="field__label">최소</span><input className="input" type="number" step={1} value={field.min ?? ''} onChange={(e) => onChange({ min: numOrNull(e.target.value) })} /></label>
           <label className="field"><span className="field__label">최대</span><input className="input" type="number" step={1} value={field.max ?? ''} onChange={(e) => onChange({ max: numOrNull(e.target.value) })} /></label>
         </div>
@@ -321,7 +344,7 @@ function ConditionInput({ title, value, before, onChange }: {
         {before.filter((f) => f.type === 'SELECT' || f.type === 'CHECKBOX').map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
       </select>
       {c && (value?.length ?? 0) === 1 && (choices.length ? choices.map((o) => (
-        <label key={o.value}><input type="checkbox" checked={c.values.includes(o.value)}
+        <label key={o.value} className="check"><input type="checkbox" checked={c.values.includes(o.value)}
           onChange={(e) => onChange([{ ...c, values: e.target.checked ? [...c.values, o.value] : c.values.filter((v) => v !== o.value) }])} /> {o.label}</label>
       )) : (
         <input className="input" aria-label={`${title} 값(쉼표로 구분)`} value={c.values.join(',')}
@@ -365,17 +388,21 @@ function ApprovalLine({ api, requestType, today }: { api: FormApi; requestType: 
               {(Object.keys(APPROVER_KIND_LABEL) as ApproverKind[]).map((k) => <option key={k} value={k}>{APPROVER_KIND_LABEL[k]}</option>)}
             </select>
             {needsRef(s.approverKind) && <input className="input" aria-label={`${i + 1}단계 결재자 값`} value={s.approverRef ?? ''} onChange={(e) => setStep(i, { approverRef: e.target.value })} />}
-            <label><input type="checkbox" checked={s.skipIfSelf} onChange={(e) => setStep(i, { skipIfSelf: e.target.checked })} /> 신청자 본인이면 건너뛰기</label>
+            <label className="check"><input type="checkbox" checked={s.skipIfSelf} onChange={(e) => setStep(i, { skipIfSelf: e.target.checked })} /> 신청자 본인이면 건너뛰기</label>
             {steps.length > 1 && <button type="button" className="btn btn--ghost" aria-label={`${i + 1}단계 삭제`} onClick={() => setSteps((l) => l.filter((_, j) => j !== i))}><LuTrash2 /></button>}
           </li>
         ))}
       </ol>
       <div className="toolbar">
-        <button type="button" className="btn btn--ghost" disabled={steps.length >= 10} onClick={() => setSteps((l) => [...l, { approverKind: 'DEPT_HEAD', approverRef: null, skipIfSelf: false }])}>단계 추가</button>
+        <div className="btn-row">
+          <button type="button" className="btn btn--ghost" disabled={steps.length >= 10} onClick={() => setSteps((l) => [...l, { approverKind: 'DEPT_HEAD', approverRef: null, skipIfSelf: false }])}>단계 추가</button>
+        </div>
         <label className="field"><span className="field__label">결재선 적용 시작일</span>
           <input className="input" type="date" min={today} value={from} onChange={(e) => { if (e.target.value) setFrom(e.target.value); }} />
         </label>
-        <button type="button" className="glass pill" onClick={() => void save()}>결재선 저장</button>
+        <div className="btn-row">
+          <button type="button" className="glass pill" onClick={() => void save()}>결재선 저장</button>
+        </div>
       </div>
       {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
     </Card>
