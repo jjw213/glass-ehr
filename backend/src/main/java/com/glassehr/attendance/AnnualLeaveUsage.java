@@ -56,8 +56,21 @@ public class AnnualLeaveUsage {
      */
     AnnualLeaveAllocator.Result recordUse(LeaveRequest r, LocalDateTime now) {
         String enterCd = r.getEnterCd();
-        AnnualLeaveAllocator.Result result = AnnualLeaveAllocator.allocate(ledgerPools(enterCd, r.getEmpId()),
-                daysOf(enterCd, r.getRequestId()));
+        List<Pool> pools = ledgerPools(enterCd, r.getEmpId());
+        AnnualLeaveAllocator.Result result = null;
+        for (LeaveRequest pending : requests.findByEnterCdAndEmpIdAndProcessTypeAndStatusOrderByRequestIdAsc(enterCd,
+                r.getEmpId(), LeaveRequest.ProcessType.ANNUAL, LeaveRequest.Status.IN_PROGRESS)) {
+            AnnualLeaveAllocator.Result allocated = AnnualLeaveAllocator.allocate(pools,
+                    daysOf(enterCd, pending.getRequestId()));
+            if (pending.getRequestId().equals(r.getRequestId())) {
+                result = allocated;
+                break;
+            }
+        }
+        // 승인 트랜잭션에서는 현재 신청이 결재 중 목록에 포함된다. 단위 테스트나 상태 변경 순서가 다른 호출도 안전하게 처리한다.
+        if (result == null) {
+            result = AnnualLeaveAllocator.allocate(pools, daysOf(enterCd, r.getRequestId()));
+        }
         if (!result.ok()) {
             return result;
         }

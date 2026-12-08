@@ -110,6 +110,27 @@ describe('휴가 신청 화면', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('이 휴가는 증빙 파일을 첨부해야 해요');
   });
 
+  it('증빙이 필요 없는 휴가로 바꾸면 이전에 첨부한 파일을 보내지 않는다', async () => {
+    const api = await render();
+    const create = vi.spyOn(api, 'create');
+    await act(async () => { choose(fieldOf(form(), '휴가 종류')!, 'CONDOLENCE'); });
+    const proofInput = fieldOf(form(), '증빙 파일')!;
+    const proof = new File(['proof'], '경조증빙.pdf', { type: 'application/pdf' });
+    Object.defineProperty(proofInput, 'files', { value: [proof], configurable: true });
+    await act(async () => { proofInput.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => {
+      choose(fieldOf(form(), '휴가 종류')!, 'ANNUAL');
+      type(fieldOf(form(), '시작일')!, '2099-03-12');
+      type(fieldOf(form(), '종료일')!, '2099-03-12');
+    });
+
+    await act(async () => { form().requestSubmit(); });
+    await flush();
+
+    expect(fieldOf(form(), '증빙 파일')).toBeNull();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ leaveTypeCode: 'ANNUAL', proof: null }));
+  });
+
   it('반차는 날짜 하나로 신청하고, 내 목록·캘린더·팀 현황에 결재 중으로 보인다', async () => {
     const api = await render();
     const create = vi.spyOn(api, 'create');

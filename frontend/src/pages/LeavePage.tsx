@@ -183,7 +183,7 @@ function RequestForm({ api, codes, onDone }: { api: LeaveApi; codes: AttendanceC
     setBusy(true);
     setError(null);
     try {
-      const proof = file ? { fileName: file.name, contentBase64: await fileToBase64(file) } : null;
+      const proof = proofRequired && file ? { fileName: file.name, contentBase64: await fileToBase64(file) } : null;
       const r = await api.create({ ...body, proof });
       setInput(EMPTY);
       setFile(null);

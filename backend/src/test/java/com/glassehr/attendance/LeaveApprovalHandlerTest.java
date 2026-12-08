@@ -104,6 +104,34 @@ class LeaveApprovalHandlerTest {
     }
 
     @Test
+    void 나중_신청을_먼저_승인해도_앞선_신청이_예약한_발생분을_보존한다() {
+        LeaveRequest current = request(LeaveRequest.ProcessType.ANNUAL, MON, MON, 1);
+        LeaveRequest earlier = new LeaveRequest(ENTER, 5L, "AL", LeaveRequest.ProcessType.ANNUAL, true,
+                LeaveRequest.Unit.DAY, LocalDate.of(2099, 2, 3), LocalDate.of(2099, 2, 3), 1, 1,
+                null, null, "user5", LocalDate.of(2099, 2, 1).atStartOfDay());
+        ReflectionTestUtils.setField(earlier, "requestId", 76L);
+        when(requests.findByEnterCdAndEmpIdAndProcessTypeAndStatusOrderByRequestIdAsc(ENTER, 5L,
+                LeaveRequest.ProcessType.ANNUAL, LeaveRequest.Status.IN_PROGRESS)).thenReturn(List.of(earlier, current));
+        when(ledger.findEntries(ENTER, 5L)).thenReturn(List.of(
+                new LedgerRow(1L, 5L, "ACCRUAL", "HIRE_DATE", "MONTHLY_FIRST_YEAR",
+                        LocalDate.of(2099, 1, 1), LocalDate.of(2099, 1, 1), 1, 1, LocalDate.of(2098, 1, 1),
+                        LocalDate.of(2098, 12, 31), LocalDate.of(2099, 12, 31), "test", null, "test", null),
+                new LedgerRow(2L, 5L, "ACCRUAL", "HIRE_DATE", "MONTHLY_FIRST_YEAR",
+                        LocalDate.of(2099, 3, 1), LocalDate.of(2099, 3, 1), 1, 1, LocalDate.of(2098, 1, 1),
+                        LocalDate.of(2098, 12, 31), LocalDate.of(2099, 12, 31), "test", null, "test", null)));
+        when(days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(ENTER, 76L)).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 76L, LocalDate.of(2099, 2, 3), LeaveKind.FULL_DAY, 480, 1, 1)));
+        when(days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(ENTER, 77L)).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 77L, MON, LeaveKind.FULL_DAY, 480, 1, 1)));
+
+        handler.onApproved(ENTER, 77L);
+
+        ArgumentCaptor<LedgerRow> row = ArgumentCaptor.forClass(LedgerRow.class);
+        verify(ledger).insert(eq(ENTER), row.capture());
+        assertThat(row.getValue().grantDate()).isEqualTo(LocalDate.of(2099, 3, 1));
+    }
+
+    @Test
     void 앞으로의_약정휴가_승인은_원장과_집계를_건드리지_않는다() {
         LeaveRequest r = request(LeaveRequest.ProcessType.COMPANY, MON.plusDays(7), MON.plusDays(7), 1);
         handler.onApproved(ENTER, 77L);
