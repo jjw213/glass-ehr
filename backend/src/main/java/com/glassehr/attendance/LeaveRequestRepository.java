@@ -34,6 +34,10 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, Long
             @Param("code") String code, @Param("statuses") Collection<LeaveRequest.Status> statuses,
             @Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    /** 한 사원의 처리방식·상태별 신청, 신청 순. 결재 중 연차가 잡아 둔 일수 계산용. */
+    List<LeaveRequest> findByEnterCdAndEmpIdAndProcessTypeAndStatusOrderByRequestIdAsc(String enterCd, long empId,
+            LeaveRequest.ProcessType processType, LeaveRequest.Status status);
+
     /** 한 사원의 신청 이력, 시작일 최근 먼저. */
     List<LeaveRequest> findByEnterCdAndEmpIdAndStartDateLessThanEqualAndEndDateGreaterThanEqualOrderByStartDateDescRequestIdDesc(
             String enterCd, long empId, LocalDate to, LocalDate from);

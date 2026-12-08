@@ -1,0 +1,64 @@
+package com.glassehr.attendance;
+
+import com.fasterxml.jackson.annotation.JsonFormat;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/** 휴가 신청 API(#34) 요청·응답. 일수는 분수(분자·분모)와 화면용 문자열(예: "1/2")을 함께 준다. */
+public final class LeaveDtos {
+
+    private LeaveDtos() {
+    }
+
+    /** 증빙 파일. 내용은 Base64. 형식은 파일 앞부분으로 판정한다(PDF·PNG·JPG). */
+    public record ProofUpload(@NotBlank @Size(max = 255) String fileName, @NotBlank String contentBase64) {
+    }
+
+    public record CreateRequest(
+            @NotBlank @Size(max = 30) String leaveTypeCode,
+            @NotNull LeaveRequest.Unit unit,
+            @NotNull @JsonFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
+            @NotNull @JsonFormat(pattern = "yyyy-MM-dd") LocalDate endDate,
+            @Size(max = 500) String reason,
+            @Valid ProofUpload proof) {
+    }
+
+    public record DayView(LocalDate date, String leaveKind, int leaveMinutes, String days) {
+    }
+
+    /** 휴가 신청 한 건. 반려 사유는 연차면 사용자의 시기변경권(근로기준법 제60조 제5항 단서) 행사 기록이다. */
+    public record LeaveView(long requestId, long empId, String leaveTypeCode, String leaveTypeName,
+            String processType, boolean paid, String unit, LocalDate startDate, LocalDate endDate, long daysNum,
+            long daysDen, String days, String reason, String status, String rejectReason, boolean hasProof,
+            String proofFileName, LocalDateTime requestedAt, LocalDateTime decidedAt, Long approvalId,
+            List<DayView> leaveDays) {
+    }
+
+    /** 연차 발생분 하나의 잔여. pending = 결재 중 신청이 잡아 둔 일수. */
+    public record AnnualGrantView(String accrualKind, LocalDate grantDate, LocalDate lastUsableDate, String accrued,
+            String used, String pending, String remaining, boolean usableToday) {
+    }
+
+    /** 약정·무급 휴가 종류별 올해 사용(승인+결재 중)과 연간 한도(없으면 null). */
+    public record TypeUsageView(String leaveTypeCode, String leaveTypeName, String processType, int year,
+            String used, String limit, String remaining) {
+    }
+
+    /** 잔여 조회. annualRemainingToday = 오늘 쓸 수 있는 발생분의 남은 일수 합(결재 중 차감 후). */
+    public record BalanceView(long empId, LocalDate asOf, String annualRemainingToday, List<AnnualGrantView> grants,
+            List<TypeUsageView> types) {
+    }
+
+    /** 팀 휴가 현황의 한 건(사유·증빙은 보이지 않는다). */
+    public record TeamLeaveView(long requestId, long empId, String empName, String leaveTypeName, String unit,
+            LocalDate startDate, LocalDate endDate, String status, List<LocalDate> leaveDates) {
+    }
+
+    public record TeamView(Long deptId, LocalDate from, LocalDate to, List<TeamLeaveView> leaves) {
+    }
+}
