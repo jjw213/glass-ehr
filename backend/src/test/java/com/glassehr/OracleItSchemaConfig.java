@@ -516,6 +516,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V079__annual_leave_ledger.sql"))
                     .execute(dataSource);
         }
+        Integer leaveRequest = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEAVE_REQUEST'", Integer.class);
+        if (leaveRequest == null || leaveRequest == 0) {
+            // #34: 휴가 신청과 휴가일
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V080__leave_request.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
