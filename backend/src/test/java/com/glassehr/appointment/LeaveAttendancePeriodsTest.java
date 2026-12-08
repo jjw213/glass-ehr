@@ -24,7 +24,7 @@ class LeaveAttendancePeriodsTest {
     private static final LocalDate Y2025_FROM = LocalDate.of(2025, 1, 1);
     private static final LocalDate Y2025_TO = LocalDate.of(2025, 12, 31);
 
-    // 규칙 값은 V077 hr_leave_attendance_rule 기본 행과 같은 모양의 테스트 데이터(테스트 대상은 규칙 연결이지 규칙 값이 아니다)
+    // 규칙 값은 V078 hr_leave_attendance_rule 기본 행과 같은 모양의 테스트 데이터(테스트 대상은 규칙 연결이지 규칙 값이 아니다)
     private static final Map<String, Rule> RULES = Map.of(
             "WORK_INJURY", new Rule("업무상 재해 휴업", "WORK_INJURY", Treatment.DEEMED_ATTENDANCE, "제1호"),
             "PARENTAL_LEAVE", new Rule("육아휴직", "PARENTAL_LEAVE", Treatment.DEEMED_ATTENDANCE, "제3호"),

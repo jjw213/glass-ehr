@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 휴직 발령의 휴직 기간(#59 {@link AppointmentService#leavePeriods})을 출근율 기간으로 공급한다(#115).
- * 휴직 유형 코드의 처리방식으로 법인별 규칙(hr_leave_attendance_rule, V077)을 찾아 출근 간주·소정근로일 제외를 정한다.
+ * 휴직 유형 코드의 처리방식으로 법인별 규칙(hr_leave_attendance_rule, V078)을 찾아 출근 간주·소정근로일 제외를 정한다.
  * 근로기준법 제60조 제6항 제1호(업무상 부상·질병 휴업)·제3호(육아휴직)는 출근 간주 — 값은 규칙 테이블에 있다.
  */
 @Component
@@ -74,7 +74,7 @@ class AppointmentLeavePeriodSource implements LeavePeriodSource {
         return leaves.stream().map(p -> {
             Rule r = byCode.get(p.leaveTypeCode());
             if (r == null) {
-                // V077 CHECK 로 휴직 발령에는 유형이 있다. 규칙이 없으면 조용히 결근 처리하지 않고 드러낸다.
+                // V078 CHECK 로 휴직 발령에는 유형이 있다. 규칙이 없으면 조용히 결근 처리하지 않고 드러낸다.
                 throw new IllegalStateException("휴직 유형 규칙이 없어요: " + enterCd + "/" + p.leaveTypeCode()
                         + " (발령 " + p.leaveApptId() + ")");
             }

@@ -101,7 +101,7 @@ public class FamilyLeaveService {
     }
 
     /**
-     * 자동 휴직 발령의 휴직 유형(#115, V077 기본 코드). 육아휴직(법 제19조)은 PARENTAL_LEAVE,
+     * 자동 휴직 발령의 휴직 유형(#115, V078기본 코드). 육아휴직(법 제19조)은 PARENTAL_LEAVE,
      * 가족돌봄휴직(법 제22조의2) 등 나머지는 OTHER.
      */
     static String leaveTypeCodeOf(Kind kind) {

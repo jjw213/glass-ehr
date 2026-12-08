@@ -533,11 +533,6 @@ public class AppointmentService {
             if (d.leaveEndDate().isBefore(d.leaveStartDate())) {
                 throw AppointmentException.badRequest("휴직 종료 예정일은 휴직 시작일 이후여야 해요");
             }
-            // #115 휴직 유형(연차 출근율의 출근 간주·소정근로일 제외 구분, 근로기준법 제60조 제6항)
-            if (d.leaveTypeCode() == null) {
-                throw AppointmentException.badRequest("휴직 발령은 휴직 유형을 선택해 주세요");
-            }
-            requireCode(e.getEnterCd(), CodeGroups.LEAVE_OF_ABSENCE_TYPE, d.leaveTypeCode(), "휴직 유형");
         } else if (d.leaveStartDate() != null || d.leaveEndDate() != null) {
             throw AppointmentException.badRequest("휴직 시작·종료 예정일은 휴직 발령에만 입력해요");
         } else if (d.leaveTypeCode() != null) {
@@ -556,6 +551,13 @@ public class AppointmentService {
         String reason = blankToNull(d.reason());
         if (reason == null && reasonRequired(e.getEnterCd(), code, before, grade, title, retireReason)) {
             throw AppointmentException.badRequest(code.rule().missingMessage());
+        }
+        // #115 휴직 유형(연차 출근율의 출근 간주·소정근로일 제외 구분, 근로기준법 제60조 제6항)
+        if (type == AppointmentType.LEAVE) {
+            if (d.leaveTypeCode() == null) {
+                throw AppointmentException.badRequest("휴직 발령은 휴직 유형을 선택해 주세요");
+            }
+            requireCode(e.getEnterCd(), CodeGroups.LEAVE_OF_ABSENCE_TYPE, d.leaveTypeCode(), "휴직 유형");
         }
         return new Content(code.code().getCode(), date, before, new Snapshot(dept, grade, title, afterStatus), reason,
                 d.leaveStartDate(), d.leaveEndDate(), retireReason == null ? null : retireReason.getCode(),

@@ -160,7 +160,21 @@ class AppointmentServiceTest {
     }
 
     private static AppointmentRequest leave(LocalDate date, LocalDate start, LocalDate end) {
-        return new AppointmentRequest("LEAVE", date, null, null, null, "육아휴직 신청(남녀고용평등법 제19조)", start, end);
+        return new AppointmentRequest("LEAVE", date, null, null, null, "육아휴직 신청(남녀고용평등법 제19조)", start, end,
+                null, "PARENTAL_LEAVE");
+    }
+
+    @Test
+    void 휴직_발령은_휴직_유형이_필요하고_다른_발령에는_넣을_수_없다() {
+        // #115 근로기준법 제60조 제6항: 휴직 유형으로 연차 출근율의 출근 간주·소정근로일 제외를 가른다
+        assertStatus(() -> service.create("C001", 1, new AppointmentRequest("LEAVE", D, null, null, null, "사유", D,
+                D.plusMonths(1))), HttpStatus.BAD_REQUEST, "휴직 유형을 선택해 주세요");
+        assertStatus(() -> service.create("C001", 1, new AppointmentRequest("LEAVE", D, null, null, null, "사유", D,
+                D.plusMonths(1), null, "NO_SUCH")), HttpStatus.BAD_REQUEST, "없는 휴직 유형 코드예요");
+        assertStatus(() -> service.create("C001", 1, new AppointmentRequest("TRANSFER", D, DEPT_B, null, null, "사유",
+                null, null, null, "WORK_INJURY")), HttpStatus.BAD_REQUEST, "휴직 유형은 휴직 발령에만 입력해요");
+        assertThat(service.create("C001", 1, new AppointmentRequest("LEAVE", D, null, null, null, "산재 요양", D,
+                D.plusMonths(1), null, "WORK_INJURY")).leaveTypeCode()).isEqualTo("WORK_INJURY");
     }
 
     private static void assertStatus(Runnable r, HttpStatus status, String messagePart) {

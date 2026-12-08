@@ -105,7 +105,10 @@ class CodeReferencesSchemaScriptTest {
 
     @Test
     void 참조_목록은_로직이_쓰는_그룹을_모두_다룬다() {
-        assertThat(CodeReferences.BY_GROUP.keySet()).containsExactlyInAnyOrderElementsOf(CodeGroups.ALL);
+        // 휴직 유형(V078, #115)은 시드 비교용 ALL 밖의 그룹이라 따로 더한다
+        Set<String> groups = new TreeSet<>(CodeGroups.ALL);
+        groups.add(CodeGroups.LEAVE_OF_ABSENCE_TYPE);
+        assertThat(CodeReferences.BY_GROUP.keySet()).containsExactlyInAnyOrderElementsOf(groups);
         assertThat(CodeReferences.of(CodeGroups.JOB_GRADE)).extracting(CodeReferences.Ref::table)
                 .containsExactly("employee", "hr_appointment");
         assertThat(CodeReferences.of("USER_MADE")).isEmpty();

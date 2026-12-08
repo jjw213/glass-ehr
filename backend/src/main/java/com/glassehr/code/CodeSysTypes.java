@@ -165,7 +165,7 @@ public final class CodeSysTypes {
     }
 
     /**
-     * 휴직 유형 처리방식(#115, V077). 기본 코드 4개의 코드값은 처리방식 이름과 같다.
+     * 휴직 유형 처리방식(#115, V078). 기본 코드 4개의 코드값은 처리방식 이름과 같다.
      * 연차 출근율의 출근 간주·소정근로일 제외 여부는 여기 두지 않고 법인별 규칙 테이블 hr_leave_attendance_rule 이 정한다.
      */
     public enum LeaveOfAbsenceType {

@@ -188,7 +188,7 @@ public class EnterCompanyAdminService {
                 + " legal_basis) SELECT ?, group_code, code, unit_day_yn, unit_half_day_yn, unit_hour_yn, paid_yn,"
                 + " proof_required_yn, annual_limit_days, gender_limit, legal_basis FROM attendance_leave_type"
                 + " WHERE enter_cd = ?", enterCd, source));
-        // 휴직 유형별 연차 출근율 처리 규칙(#115, V077)
+        // 휴직 유형별 연차 출근율 처리 규칙(#115, V078)
         copied.put("hr_leave_attendance_rule", jdbc.update("INSERT INTO hr_leave_attendance_rule (enter_cd, process_type,"
                 + " attendance_treatment, legal_basis) SELECT ?, process_type, attendance_treatment, legal_basis"
                 + " FROM hr_leave_attendance_rule WHERE enter_cd = ?", enterCd, source));

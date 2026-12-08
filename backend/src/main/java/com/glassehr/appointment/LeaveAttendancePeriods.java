@@ -19,7 +19,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class LeaveAttendancePeriods {
 
-    /** 출근율 처리. 값은 hr_leave_attendance_rule.attendance_treatment(V077)와 같다. */
+    /** 출근율 처리. 값은 hr_leave_attendance_rule.attendance_treatment(V078)와 같다. */
     public enum Treatment {
         /** 출근한 것으로 본다(근로기준법 제60조 제6항 각 호) */
         DEEMED_ATTENDANCE,

@@ -64,7 +64,7 @@ export interface AppointmentInput {
   leaveTypeCode?: string | null;
 }
 
-/** 휴직 유형 공통코드 그룹(V077, #115). 백엔드 CodeGroups.LEAVE_OF_ABSENCE_TYPE 와 같다. */
+/** 휴직 유형 공통코드 그룹(V078, #115). 백엔드 CodeGroups.LEAVE_OF_ABSENCE_TYPE 와 같다. */
 export const LEAVE_OF_ABSENCE_TYPE = 'LEAVE_OF_ABSENCE_TYPE';
 
 export interface AppointmentFilter { confirmed: boolean | null; type: string; from: string; to: string; deptId: number | null }

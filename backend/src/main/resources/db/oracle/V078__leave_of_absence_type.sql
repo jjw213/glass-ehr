@@ -1,4 +1,4 @@
--- V077 (#115): 휴직 유형 공통코드(LEAVE_OF_ABSENCE_TYPE)와 휴직 발령의 휴직 유형.
+-- V078 (#115): 휴직 유형 공통코드(LEAVE_OF_ABSENCE_TYPE)와 휴직 발령의 휴직 유형.
 --
 -- 근거: 근로기준법 제60조 제6항 — 연차 출근율을 셀 때 출근한 것으로 보는 기간(제1호 업무상 부상·질병 휴업,
 --       제2호 임신 중 여성의 휴가(출산전후휴가), 제3호 육아휴직). 각 호 구분은 tests/legal-fixtures/annual-leave.csv
@@ -34,7 +34,7 @@ COMMENT ON COLUMN hr_appointment.leave_type_code IS '휴직 유형 코드(LEAVE_
 
 -- 3) 그룹·기본 코드(모든 법인)
 INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order, system_yn)
-    SELECT enter_cd, 'LEAVE_OF_ABSENCE_TYPE', '휴직 유형', '휴직 발령의 유형. 연차 출근율에서 출근 간주·소정근로일 제외 처리는 휴직 유형 규칙을 따른다', 80, 'Y' FROM enter_company;
+    SELECT enter_cd, 'LEAVE_OF_ABSENCE_TYPE', '휴직 유형', '휴직 발령의 유형. 연차 출근율에서 출근 간주·소정근로일 제외 처리는 휴직 유형 규칙을 따른다', 90, 'Y' FROM enter_company;
 
 INSERT INTO common_code (enter_cd, group_code, code, code_name, description, sort_order, system_yn, process_type)
     SELECT enter_cd, 'LEAVE_OF_ABSENCE_TYPE', 'WORK_INJURY', '업무상 재해 휴업', '업무상 부상·질병으로 휴업한 기간(근로기준법 제60조 제6항 제1호)', 10, 'Y', 'WORK_INJURY' FROM enter_company;
@@ -72,6 +72,8 @@ CREATE TABLE hr_leave_attendance_rule (
     legal_basis           VARCHAR2(300 CHAR),
     CONSTRAINT pk_hr_leave_attendance_rule PRIMARY KEY (enter_cd, process_type),
     CONSTRAINT fk_hr_leave_attendance_rule_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_hr_leave_attendance_rule_enter
+        CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_hr_leave_attendance_rule_type CHECK (process_type IN ('WORK_INJURY', 'PARENTAL_LEAVE', 'PERSONAL', 'OTHER')),
     CONSTRAINT ck_hr_leave_attendance_rule_treat CHECK (attendance_treatment IN ('DEEMED_ATTENDANCE', 'EXCLUDED'))
 );

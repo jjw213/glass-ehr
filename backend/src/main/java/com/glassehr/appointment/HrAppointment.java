@@ -87,7 +87,7 @@ public class HrAppointment {
     @Column(name = "leave_end_date")
     private LocalDate leaveEndDate;
 
-    /** 휴직 유형(공통코드 LEAVE_OF_ABSENCE_TYPE, #115, V077). 휴직 기간이 있는 발령에만 있다. */
+    /** 휴직 유형(공통코드 LEAVE_OF_ABSENCE_TYPE, #115, V078). 휴직 기간이 있는 발령에만 있다. */
     @Column(name = "leave_type_code")
     private String leaveTypeCode;
 

@@ -17,6 +17,7 @@ import com.glassehr.tenant.EnterSettingService;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -59,6 +60,12 @@ final class ApptTypeTestCodes {
         for (Map.Entry<String, String[]> s : SEED.entrySet()) {
             put("C001", CodeGroups.APPOINTMENT_TYPE, s.getKey(), s.getValue()[0], s.getValue()[1], sort, true, true);
             sort += 10;
+        }
+        // 휴직 유형 기본 코드 4개(V078, #115): 코드값 = 처리방식
+        int loaSort = 10;
+        for (String t : List.of("WORK_INJURY", "PARENTAL_LEAVE", "PERSONAL", "OTHER")) {
+            put("C001", CodeGroups.LEAVE_OF_ABSENCE_TYPE, t, t, t, loaSort, true, true);
+            loaSort += 10;
         }
     }
 

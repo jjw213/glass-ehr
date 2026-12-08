@@ -34,6 +34,10 @@ class AppointmentSchemaScriptTest {
     void 엔티티_컬럼이_DDL에_모두_있다() throws IOException {
         // retire_reason_code 는 V053(#142)이 추가했다
         String table = ddl() + "\n" + v053().replace("ADD (retire_reason_code", "ADD (\n    retire_reason_code");
+        // leave_type_code 는 V078(#115)이 추가했다
+        String v078 = new ClassPathResource("db/oracle/V078__leave_of_absence_type.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        table += "\n" + v078.replace("ADD (leave_type_code", "ADD (\n    leave_type_code");
         // enter_cd 는 V031(#118)이 추가했다(복합 FK 는 V035, #122).
         String v031 = new ClassPathResource("db/oracle/V031__enter_company_enter_cd.sql")
                 .getContentAsString(StandardCharsets.UTF_8);

@@ -23,7 +23,7 @@ export const SYS_TYPES: Record<string, SysType[]> = {
     { code: 'TITLE_CHANGE', name: '직책' }, { code: 'LEAVE', name: '휴직' }, { code: 'RETURN', name: '복직' },
     { code: 'RETIREMENT', name: '퇴직' }, { code: 'RECORD_ONLY', name: '기록만' },
   ],
-  // V077(#115)
+  // V078(#115)
   LEAVE_OF_ABSENCE_TYPE: [
     { code: 'WORK_INJURY', name: '업무상 재해 휴업' }, { code: 'PARENTAL_LEAVE', name: '육아휴직' },
     { code: 'PERSONAL', name: '개인 사유 휴직' }, { code: 'OTHER', name: '그 밖의 휴직' },
@@ -154,11 +154,11 @@ export const CODES: Code[] = [
 ];
 
 /**
- * 휴직 유형 그룹·기본 코드(V077, #115). V007 비교 테스트 대상 밖이라 CODES 와 따로 두고 데모 코드 API 가 합친다.
+ * 휴직 유형 그룹·기본 코드(V078, #115). V007 비교 테스트 대상 밖이라 CODES 와 따로 두고 데모 코드 API 가 합친다.
  * 연차 출근율의 출근 간주·소정근로일 제외는 서버 규칙 테이블(hr_leave_attendance_rule)이 정한다.
  */
 export const LEAVE_OF_ABSENCE_GROUP: CodeGroup =
-  g('LEAVE_OF_ABSENCE_TYPE', '휴직 유형', '휴직 발령의 유형. 연차 출근율에서 출근 간주·소정근로일 제외 처리는 휴직 유형 규칙을 따른다', 80);
+  g('LEAVE_OF_ABSENCE_TYPE', '휴직 유형', '휴직 발령의 유형. 연차 출근율에서 출근 간주·소정근로일 제외 처리는 휴직 유형 규칙을 따른다', 90);
 const loa = (code: string, name: string, sortOrder: number, description: string): Code =>
   ({ groupCode: 'LEAVE_OF_ABSENCE_TYPE', code, name, description, sortOrder, active: true, system: true, sysType: code });
 export const LEAVE_OF_ABSENCE_CODES: Code[] = [
