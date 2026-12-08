@@ -64,10 +64,14 @@ describe('신청서 양식 빌더·대상자 조건 (#270)', () => {
   });
 
   it('칸 구성: 목록 점 없음, 데스크톱 3열, 휴대폰 한 열', () => {
+    const phoneBuilderStart = css.lastIndexOf('@media (max-width: 640px)');
+    const phoneBuilder = css.slice(phoneBuilderStart);
+
     expect(css).toMatch(/\.form-builder__palette \{ list-style: none;/);
     expect(css).toMatch(/\.form-builder__fields \{ list-style: none;/);
     expect(css).toMatch(/\.form-builder \{\s*display: grid; grid-template-columns: minmax\(140px, 180px\) minmax\(0, 1\.2fr\) minmax\(0, 1fr\);/);
-    expect(block('(max-width: 640px)')).toContain('.form-builder { grid-template-columns: minmax(0, 1fr); }');
+    expect(phoneBuilder).toContain('.form-builder { grid-template-columns: minmax(0, 1fr); }');
+    expect(phoneBuilderStart).toBeGreaterThan(css.indexOf('.form-builder {\n  display: grid;'));
     // 좁은 데스크톱 규칙은 휴대폰 한 열을 덮지 않도록 641px 부터
     expect(css).toContain('@media (min-width: 641px) and (max-width: 1180px) {');
   });

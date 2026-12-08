@@ -1204,10 +1204,6 @@ select.input option { color: #1a1a1a; }
   .scenes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .grid--settings .form__actions > .btn { flex: 1 1 0; min-width: 0; }
   .settings-list li { gap: 12px; }
-  /* 신청서 양식 빌더(#270): 팔레트·칸 목록·칸 설정을 한 열로 쌓고, 칸 종류 버튼은 가로로 감싼다 */
-  .form-builder { grid-template-columns: minmax(0, 1fr); }
-  .form-builder__palette { flex-direction: row; flex-wrap: wrap; }
-  .form-builder__palette .pill { width: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1301,4 +1297,10 @@ select.input option { color: #1a1a1a; }
 @media (min-width: 641px) and (max-width: 1180px) {
   .form-builder { grid-template-columns: minmax(140px, 180px) minmax(0, 1fr); }
   .form-builder__props { grid-column: 1 / -1; }
+}
+/* 휴대폰: 기본 빌더 규칙 뒤에서 팔레트·칸 목록·칸 설정을 한 열로 쌓고, 칸 종류 버튼은 가로로 감싼다 */
+@media (max-width: 640px) {
+  .form-builder { grid-template-columns: minmax(0, 1fr); }
+  .form-builder__palette { flex-direction: row; flex-wrap: wrap; }
+  .form-builder__palette .pill { width: auto; }
 }
