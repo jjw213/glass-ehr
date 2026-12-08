@@ -1,8 +1,8 @@
 package com.glassehr.employee;
 
 import com.glassehr.code.CodeGroups;
+import com.glassehr.code.CodeSysTypes.EmploymentType;
 import com.glassehr.code.CommonCode;
-import com.glassehr.code.CommonCodeId;
 import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.employee.Employee.BasicInfo;
 import com.glassehr.employee.Employee.InitialAssignment;
@@ -15,12 +15,20 @@ import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.org.OrgDept;
 import com.glassehr.org.OrgDeptRepository;
 import com.glassehr.org.OrgWriteLock;
+import com.glassehr.support.SupportActionContext;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import com.glassehr.webhook.WebhookEvent;
+import com.glassehr.webhook.WebhookEventType;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,9 +49,6 @@ public class EmployeeService {
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
-    /** 고용형태 코드 중 계약기간 종료일이 반드시 있어야 하는 것(기간제법 제2조 제1호: 기간의 정함이 있는 근로계약). */
-    static final String FIXED_TERM = "FIXED_TERM";
-
     private final EmployeeRepository employees;
     private final EmpNoGenerator empNos;
     private final CommonCodeRepository codes;
@@ -52,6 +57,13 @@ public class EmployeeService {
     private final RecordRetentionCalculator retention;
     private final OrgWriteLock orgLock;
     private final Clock clock;
+    /** 웹훅 이벤트(#204). 단위 테스트처럼 주입하지 않으면 보내지 않는다. */
+    private ApplicationEventPublisher events = e -> { };
+
+    @Autowired
+    void setEvents(ApplicationEventPublisher events) {
+        this.events = events;
+    }
 
     @Autowired
     public EmployeeService(EmployeeRepository employees, EmpNoGenerator empNos, CommonCodeRepository codes,
@@ -74,80 +86,110 @@ public class EmployeeService {
 
     // ---------------------------------------------------------------- 조회
 
-    public List<EmployeeSummary> list(boolean includeRetired) {
-        List<Employee> rows = includeRetired ? employees.findAllByOrderByEmpNoAsc()
-                : employees.findByRetireDateIsNullOrderByEmpNoAsc();
+    /** enterCd 는 세션의 현재 법인. 다른 법인 사원은 보이지 않는다(#123). */
+    public List<EmployeeSummary> list(String enterCd, boolean includeRetired) {
+        List<Employee> rows = includeRetired ? employees.findByEnterCdOrderByEmpNoAsc(enterCd)
+                : employees.findByEnterCdAndRetireDateIsNullOrderByEmpNoAsc(enterCd);
         return rows.stream().map(EmployeeSummary::of).toList();
     }
 
-    public EmployeeView get(long empId) {
-        Employee e = load(empId);
-        return EmployeeView.of(e, rrns.masked(empId).orElse(null));
+    public EmployeeView get(String enterCd, long empId) {
+        Employee e = load(enterCd, empId);
+        return EmployeeView.of(e, rrns.masked(enterCd, empId).orElse(null));
     }
 
     // ---------------------------------------------------------------- 등록
 
+    /** enterCd 는 로그인 세션의 현재 법인(AuthUser.enterCd). 사업장·공통코드·사번 순번을 이 법인 안에서 찾는다(#121). */
     @Transactional
-    public EmployeeView create(EmployeeCreateRequest req, RequestActor actor) {
+    public EmployeeView create(String enterCd, EmployeeCreateRequest req, RequestActor actor) {
         BasicInfo info = basicInfo(req.name(), req.gender(), req.birthDate(), req.address(), req.careerHistory(),
                 req.jobDescription(), req.jobFamilyCode(), req.renewalDate(), req.contractStartDate(),
                 req.contractEndDate(), req.employmentTypeCode(), req.weeklyContractMinutes(), req.workLocationCode(),
                 req.employmentNote(), req.otherNote());
-        validate(info, req.hireDate());
+        validate(enterCd, info, req.hireDate());
+        String workEmail = workEmail(enterCd, req.workEmail(), 0L);
         InitialAssignment first = new InitialAssignment(req.deptId(), blankToNull(req.jobGradeCode()),
                 blankToNull(req.jobTitleCode()));
         if (first.deptId() != null) {
             // 부서 폐지(OrgDeptService.close)와 같은 조직 쓰기 잠금을 잡아, 폐지 검사와 입사 등록이 엇갈려 둘 다 통과하지 않게 한다.
             orgLock.acquire();
-            requireDeptOpenOn(first.deptId(), req.hireDate());
+            requireDeptOpenOn(enterCd, first.deptId(), req.hireDate());
         }
-        requireCode(CodeGroups.JOB_GRADE, first.jobGradeCode(), "직급", false);
-        requireCode(CodeGroups.JOB_TITLE, first.jobTitleCode(), "직책", false);
+        requireCode(enterCd, CodeGroups.JOB_GRADE, first.jobGradeCode(), "직급", false);
+        requireCode(enterCd, CodeGroups.JOB_TITLE, first.jobTitleCode(), "직책", false);
 
-        String empNo = empNos.next(req.siteCode(), req.hireDate());
-        Employee e = employees.saveAndFlush(new Employee(empNo, req.siteCode(), req.hireDate(), info, first, now()));
+        String empNo = empNos.next(enterCd, req.siteCode(), req.hireDate());
+        Employee created = new Employee(enterCd, empNo, req.siteCode(), req.hireDate(), info, first, now());
+        created.changeWorkEmail(workEmail);
+        Employee e = employees.saveAndFlush(created);
         String masked = null;
         if (req.rrn() != null) {
-            masked = rrns.save(e.getEmpId(), req.rrn(), actor);
+            masked = rrns.save(enterCd, e.getEmpId(), req.rrn(), actor);
         }
+        events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.EMPLOYEE_CREATED, e.getEmpId(), e.getEmpId()));
         return EmployeeView.of(e, masked);
     }
 
     /**
      * 엑셀 일괄 등록 미리보기용: {@link #create}와 같은 검사(날짜 순서·공통코드·첫 소속 부서)를 저장 없이 한다.
-     * 실패하면 {@link EmployeeException}. 사업장·주민등록번호 중복은 {@link EmployeeImportService}가 따로 본다.
+     * 실패하면 {@link EmployeeException}. 사업장·주민등록번호 중복은 {@link EmployeeImportTarget}이 따로 본다.
      *
      * <p>호출자(미리보기)가 이 예외를 행 오류로 모으므로, 예외가 둘러싼 트랜잭션을 rollback-only 로 만들지 않게
      * {@code noRollbackFor}를 둔다. 없으면 미리보기 트랜잭션 종료 때 UnexpectedRollbackException(500)이 난다.
      */
     @Transactional(readOnly = true, noRollbackFor = EmployeeException.class)
-    public void checkCreate(EmployeeCreateRequest req) {
+    public void checkCreate(String enterCd, EmployeeCreateRequest req) {
         BasicInfo info = basicInfo(req.name(), req.gender(), req.birthDate(), req.address(), req.careerHistory(),
                 req.jobDescription(), req.jobFamilyCode(), req.renewalDate(), req.contractStartDate(),
                 req.contractEndDate(), req.employmentTypeCode(), req.weeklyContractMinutes(), req.workLocationCode(),
                 req.employmentNote(), req.otherNote());
-        validate(info, req.hireDate());
+        validate(enterCd, info, req.hireDate());
+        workEmail(enterCd, req.workEmail(), 0L);
         if (req.deptId() != null) {
-            requireDeptOpenOn(req.deptId(), req.hireDate());
+            requireDeptOpenOn(enterCd, req.deptId(), req.hireDate());
         }
-        requireCode(CodeGroups.JOB_GRADE, blankToNull(req.jobGradeCode()), "직급", false);
-        requireCode(CodeGroups.JOB_TITLE, blankToNull(req.jobTitleCode()), "직책", false);
+        requireCode(enterCd, CodeGroups.JOB_GRADE, blankToNull(req.jobGradeCode()), "직급", false);
+        requireCode(enterCd, CodeGroups.JOB_TITLE, blankToNull(req.jobTitleCode()), "직책", false);
     }
 
     // ---------------------------------------------------------------- 수정
 
+    /** 지원 전환 작업 기록용 화면 표시명·값(인적사항 수정이 바꾸는 항목). */
+    private static Map<String, Object> supportFields(Employee e) {
+        return SupportActionContext.fields("이름", e.getName(), "성별", e.getGender(), "생년월일", e.getBirthDate(),
+                "주소", e.getAddress(), "경력", e.getCareerHistory(), "담당업무", e.getJobDescription(),
+                "직군", e.getJobFamilyCode(), "갱신일", e.getRenewalDate(), "계약시작일", e.getContractStartDate(),
+                "계약종료일", e.getContractEndDate(), "고용형태", e.getEmploymentTypeCode(),
+                "주 소정근로시간(분)", e.getWeeklyContractMinutes(), "근무지", e.getWorkLocationCode(),
+                "고용 메모", e.getEmploymentNote(), "기타 메모", e.getOtherNote(), "회사 이메일", e.getWorkEmail());
+    }
+
     /** 명부 기본정보 수정. 소속·직급·직책·사번·입사일·퇴직 정보는 바꾸지 않는다. */
     @Transactional
-    public EmployeeView update(long empId, EmployeeUpdateRequest req) {
-        Employee e = loadForUpdate(empId);
+    public EmployeeView update(String enterCd, long empId, EmployeeUpdateRequest req) {
+        Employee e = loadForUpdate(enterCd, empId);
         BasicInfo info = basicInfo(req.name(), req.gender(), req.birthDate(), req.address(), req.careerHistory(),
                 req.jobDescription(), req.jobFamilyCode(), req.renewalDate(), req.contractStartDate(),
                 req.contractEndDate(), req.employmentTypeCode(), req.weeklyContractMinutes(), req.workLocationCode(),
                 req.employmentNote(), req.otherNote());
-        validate(info, e.getHireDate());
+        validate(e.getEnterCd(), info, e.getHireDate());
+        String workEmail = workEmail(e.getEnterCd(), req.workEmail(), empId);
+        List<String> changed = new ArrayList<>(WebhookEvent.changedComponents(e.basicInfo(), info));
+        if (!Objects.equals(e.getWorkEmail(), workEmail)) {
+            changed.add("workEmail");
+        }
+        Map<String, Object> before = supportFields(e);
         e.updateBasicInfo(info, now());
+        e.changeWorkEmail(workEmail);
         employees.saveAndFlush(e);
-        return EmployeeView.of(e, rrns.masked(empId).orElse(null));
+        if (!changed.isEmpty()) {
+            // 웹훅 본문에는 바뀐 항목 이름만 넣는다(값은 Open API 로 조회, #204).
+            events.publishEvent(new WebhookEvent(e.getEnterCd(), WebhookEventType.EMPLOYEE_UPDATED, empId, empId, changed));
+        }
+        // 지원 전환 중이면 변경 전후를 작업 기록에 남긴다(#198, 설계 4.2 — 값은 기록할 때 마스킹). 평소엔 아무것도 안 한다.
+        SupportActionContext.change("EMPLOYEE", empId, before, supportFields(e));
+        return EmployeeView.of(e, rrns.masked(enterCd, empId).orElse(null));
     }
 
     // ---------------------------------------------------------------- 퇴직
@@ -157,8 +199,8 @@ public class EmployeeService {
      * 근로기준법 제42조 보존기한을 계산해 저장한다. 한 번 퇴직 처리한 사원은 다시 처리하지 않는다(정정은 후속 이슈).
      */
     @Transactional
-    public EmployeeView retire(long empId, RetirementRequest req) {
-        Employee e = loadForUpdate(empId);
+    public EmployeeView retire(String enterCd, long empId, RetirementRequest req) {
+        Employee e = loadForUpdate(enterCd, empId);
         if (e.isRetired()) {
             throw EmployeeException.conflict("이미 퇴직 처리된 사원이에요(퇴직일 " + e.getRetireDate() + ")");
         }
@@ -166,7 +208,7 @@ public class EmployeeService {
             throw EmployeeException.badRequest("퇴직일은 입사일(" + e.getHireDate() + ") 이후여야 해요");
         }
         String reason = req.reasonCode().strip();
-        requireCode(CodeGroups.RETIREMENT_REASON, reason, "퇴직 사유", true);
+        requireCode(e.getEnterCd(), CodeGroups.RETIREMENT_REASON, reason, "퇴직 사유", true);
         LocalDate until;
         try {
             until = retention.retentionUntil(req.retireDate());
@@ -177,18 +219,20 @@ public class EmployeeService {
         }
         e.retire(req.retireDate(), reason, blankToNull(req.reasonDetail()), until, now());
         employees.saveAndFlush(e);
-        return EmployeeView.of(e, rrns.masked(empId).orElse(null));
+        events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.EMPLOYEE_RETIRED, empId, empId));
+        return EmployeeView.of(e, rrns.masked(enterCd, empId).orElse(null));
     }
 
     // ---------------------------------------------------------------- 검사
 
-    Employee load(long empId) {
-        return employees.findById(empId).orElseThrow(() -> EmployeeException.notFound(empId));
+    /** 그 법인 사원만. 다른 법인 사원 ID 는 없는 사원과 같은 404(존재 여부를 드러내지 않음, docs/tenant-design.md 5.2). */
+    Employee load(String enterCd, long empId) {
+        return employees.findByEnterCdAndEmpId(enterCd, empId).orElseThrow(() -> EmployeeException.notFound(empId));
     }
 
-    /** 쓰기용: 행을 잠가 읽는다(수정과 퇴직 처리가 서로의 결과를 덮어쓰지 않게). */
-    private Employee loadForUpdate(long empId) {
-        return employees.findForUpdate(empId).orElseThrow(() -> EmployeeException.notFound(empId));
+    /** 쓰기용: 행을 잠가 읽는다(수정과 퇴직 처리가 서로의 결과를 덮어쓰지 않게). 그 법인 사원만. */
+    private Employee loadForUpdate(String enterCd, long empId) {
+        return employees.findForUpdate(enterCd, empId).orElseThrow(() -> EmployeeException.notFound(empId));
     }
 
     private static BasicInfo basicInfo(String name, String gender, LocalDate birthDate, String address,
@@ -201,8 +245,26 @@ public class EmployeeService {
                 blankToNull(employmentNote), blankToNull(otherNote));
     }
 
+    /**
+     * 회사 이메일 정리·검사(#205). 앞뒤 공백을 빼고 소문자로 바꾼다(SSO 이메일 매핑이 소문자로 비교). 같은 고객사의 다른 사원이
+     * 쓰고 있으면 409 — 고객사 안 유일(DB 는 법인 안 유일만 지킴, V071). 비어 있으면 null.
+     *
+     * @param empId 수정이면 그 사원(자기 자신은 제외), 등록이면 0
+     */
+    private String workEmail(String enterCd, String raw, long empId) {
+        String v = blankToNull(raw);
+        if (v == null) {
+            return null;
+        }
+        v = v.toLowerCase(Locale.ROOT);
+        if (employees.countWorkEmailInTenant(enterCd, v, empId) > 0) {
+            throw EmployeeException.conflict("같은 회사에서 이미 쓰는 회사 이메일이에요");
+        }
+        return v;
+    }
+
     /** 날짜 순서·코드 존재·계약기간 검사. DB CHECK(V009)와 같은 규칙을 먼저 검사해 알기 쉬운 메시지를 준다. */
-    private void validate(BasicInfo i, LocalDate hireDate) {
+    private void validate(String enterCd, BasicInfo i, LocalDate hireDate) {
         if (!i.birthDate().isBefore(hireDate)) {
             throw EmployeeException.badRequest("생년월일은 입사일보다 앞이어야 해요");
         }
@@ -215,29 +277,31 @@ public class EmployeeService {
         if (i.contractEndDate() != null && i.contractEndDate().isBefore(i.contractStartDate())) {
             throw EmployeeException.badRequest("계약 종료일은 계약 시작일 이후여야 해요");
         }
-        requireCode(CodeGroups.EMPLOYMENT_TYPE, i.employmentTypeCode(), "고용형태", true);
-        if (FIXED_TERM.equals(i.employmentTypeCode()) && i.contractEndDate() == null) {
+        CommonCode type = requireCode(enterCd, CodeGroups.EMPLOYMENT_TYPE, i.employmentTypeCode(), "고용형태", true);
+        // 기간제법 제2조 제1호: 기간제근로자(처리방식 FIXED_TERM·FIXED_TERM_PART_TIME, #141)는 계약기간이 있어야 한다
+        if (EmploymentType.of(type).fixedTerm() && i.contractEndDate() == null) {
             throw EmployeeException.badRequest("기간제 근로자는 계약기간(시작일·종료일)을 입력해 주세요");
         }
-        requireCode(CodeGroups.JOB_FAMILY, i.jobFamilyCode(), "직군", false);
-        requireCode(CodeGroups.WORK_LOCATION, i.workLocationCode(), "근무지", false);
+        requireCode(enterCd, CodeGroups.JOB_FAMILY, i.jobFamilyCode(), "직군", false);
+        requireCode(enterCd, CodeGroups.WORK_LOCATION, i.workLocationCode(), "근무지", false);
     }
 
-    /** 사용 중인 공통코드인지. required=false 이면 null 을 허용한다. */
-    private void requireCode(String group, String code, String label, boolean required) {
+    /** 그 법인에서 사용 중인 공통코드인지. required=false 이면 null 을 허용한다. */
+    private CommonCode requireCode(String enterCd, String group, String code, String label, boolean required) {
         if (code == null) {
             if (required) {
                 throw EmployeeException.badRequest(label + "을(를) 선택해 주세요");
             }
-            return;
+            return null;
         }
-        CommonCode c = codes.findById(new CommonCodeId(group, code)).orElse(null);
+        CommonCode c = codes.findByEnterCdAndGroupCodeAndCode(enterCd, group, code).orElse(null);
         if (c == null) {
             throw EmployeeException.badRequest("없는 " + label + " 코드예요: " + code);
         }
         if (!c.isActive()) {
             throw EmployeeException.badRequest("사용하지 않는 " + label + " 코드예요: " + code);
         }
+        return c;
     }
 
     /**
@@ -245,8 +309,10 @@ public class EmployeeService {
      * 입사 등록은 소속 종료일·퇴직일 없이 기한 없는 배정을 만들므로, 폐지(예정) 부서에 넣으면 폐지일 뒤에도
      * 재직자가 남는다. 재직자가 있는 부서의 폐지를 거부하는 규칙(OrgDeptService.close)과 맞춘다.
      */
-    private void requireDeptOpenOn(long deptId, LocalDate d) {
-        OrgDept dept = depts.findById(deptId).orElseThrow(() -> EmployeeException.badRequest("부서가 없어요: " + deptId));
+    private void requireDeptOpenOn(String enterCd, long deptId, LocalDate d) {
+        // 같은 법인 부서만(#122). 다른 법인 부서는 없는 부서와 같게 거부한다.
+        OrgDept dept = depts.findByEnterCdAndDeptId(enterCd, deptId)
+                .orElseThrow(() -> EmployeeException.badRequest("부서가 없어요: " + deptId));
         if (dept.getValidFrom().isAfter(d)) {
             throw EmployeeException.badRequest("부서 " + dept.getDeptCode() + "는 입사일(" + d + ")에 존속하지 않아요");
         }

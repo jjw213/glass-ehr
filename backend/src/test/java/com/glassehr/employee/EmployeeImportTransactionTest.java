@@ -4,17 +4,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.glassehr.code.CodeGroups;
+import com.glassehr.code.CommonCode;
 import com.glassehr.code.CommonCodeRepository;
-import com.glassehr.employee.EmployeeImportService.Preview;
+import com.glassehr.dataimport.DataImportService;
+import com.glassehr.dataimport.DataImportService.Preview;
+import com.glassehr.dataimport.ImportBatchStore;
+import com.glassehr.dataimport.ImportCsv;
 import com.glassehr.org.OrgDeptRepository;
 import com.glassehr.org.OrgWriteLock;
 import jakarta.validation.Validation;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.junit.jupiter.SpringJUnitConfig;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -98,7 +105,14 @@ class EmployeeImportTransactionTest {
 
         @Bean
         CommonCodeRepository codes() {
-            return mock(CommonCodeRepository.class); // 모든 코드가 '없음' → checkCreate 가 EmployeeException
+            CommonCodeRepository codes = mock(CommonCodeRepository.class);
+            CommonCode regular = mock(CommonCode.class);
+            when(regular.getCode()).thenReturn("REGULAR");
+            when(regular.getCodeName()).thenReturn("정규직");
+            when(regular.isActive()).thenReturn(true);
+            when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.EMPLOYMENT_TYPE))
+                    .thenReturn(List.of(regular));
+            return codes;
         }
 
         @Bean
@@ -111,7 +125,7 @@ class EmployeeImportTransactionTest {
             BizSiteRepository sites = mock(BizSiteRepository.class);
             BizSite site = mock(BizSite.class);
             when(site.isActive()).thenReturn(true);
-            when(sites.findById("S01")).thenReturn(Optional.of(site));
+            when(sites.findByEnterCdAndSiteCode("C001", "S01")).thenReturn(Optional.of(site));
             return sites;
         }
 
@@ -123,32 +137,43 @@ class EmployeeImportTransactionTest {
         }
 
         @Bean
-        EmployeeImportService employeeImportService(EmployeeService employees, RrnService rrns,
-                BizSiteRepository sites) {
-            return new EmployeeImportService(employees, rrns, sites,
-                    Validation.buildDefaultValidatorFactory().getValidator(), mock(OrgWriteLock.class));
+        EmployeeImportTarget employeeImportTarget(EmployeeService employees, RrnService rrns, BizSiteRepository sites,
+                CommonCodeRepository codes) {
+            return new EmployeeImportTarget(employees, rrns, sites, codes,
+                    Validation.buildDefaultValidatorFactory().getValidator(), mock(OrgWriteLock.class),
+                    mock(JdbcTemplate.class));
+        }
+
+        @Bean
+        DataImportService dataImportService() {
+            return new DataImportService(mock(ImportBatchStore.class));
         }
     }
 
     @Autowired
-    private EmployeeImportService svc;
+    private DataImportService svc;
+
+    @Autowired
+    private EmployeeImportTarget target;
 
     @Autowired
     private PlatformTransactionManager txManager;
 
     @Test
     void 검사_실패_행이_있어도_미리보기는_행_오류를_돌려주고_트랜잭션은_정상_종료된다() {
-        String header = new String(EmployeeImportCsv.template(), StandardCharsets.UTF_8).replace("﻿", "").strip();
+        String header = new String(ImportCsv.template(EmployeeImportTarget.COLUMNS), StandardCharsets.UTF_8)
+                .replace("﻿", "").lines().findFirst().orElseThrow();
         // 사업장,성명,성별,생년월일,주소,이력,종사업무,직군,입사일,갱신일,계약시작,계약종료,고용형태,주소정,근무지,고용메모,기타,부서,직급,직책,주민
-        String row = "S01,예시사원일,F,1999-01-01,가상시 예시구 샘플로 1,,개발,,2026-03-02,,,,NOPE,2400,,,,,,,";
+        // 고용형태 코드는 가져오기 쪽 코드 확인을 통과하고(목록 조회), 부서 999 는 checkCreate 가 EmployeeException 으로 거부한다.
+        String row = "S01,예시사원일,F,1999-01-01,가상시 예시구 샘플로 1,,개발,,2026-03-02,,,,REGULAR,2400,,,,999,,,";
         RecordingTxManager tm = (RecordingTxManager) txManager;
         int commitsBefore = tm.commits;
 
-        Preview p = svc.preview((header + "\r\n" + row + "\r\n").getBytes(StandardCharsets.UTF_8));
+        Preview p = svc.preview(target, "C001", (header + "\r\n" + row + "\r\n").getBytes(StandardCharsets.UTF_8));
 
         assertThat(p.confirmable()).isFalse();
         assertThat(p.rows()).hasSize(1);
-        assertThat(p.rows().get(0).errors()).containsExactly("없는 고용형태 코드예요: NOPE");
+        assertThat(p.rows().get(0).errors()).hasSize(1);
         assertThat(tm.commits).isEqualTo(commitsBefore + 1);
         assertThat(tm.rollbacks).isZero();
     }

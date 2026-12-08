@@ -1,9 +1,15 @@
 package com.glassehr.auth;
 
+import com.glassehr.tenant.Tenant;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
+import com.glassehr.tenant.TenantRepository;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -28,33 +34,58 @@ public class AuthController {
     static final int DEFAULT_DAYS = 30;
 
     private final PrivacyLogService logs;
+    private final TenantModuleResolver modules;
+    private final ObjectProvider<TenantRepository> tenants;
 
-    public AuthController(PrivacyLogService logs) {
+    public AuthController(PrivacyLogService logs, TenantModuleResolver modules, ObjectProvider<TenantRepository> tenants) {
         this.logs = logs;
+        this.modules = modules;
+        this.tenants = tenants;
     }
 
-    public record Me(String loginId, Long empId, List<String> roles, List<String> permissions,
-            List<Long> managedDeptIds) {
+    /**
+     * tenantId = 현재 고객사(#151, docs/saas-design.md 2.3), enterCd = 현재 법인, homeEnterCd = 로그인한 법인
+     * (docs/tenant-design.md 4.2). modules = 고객사가 켠 모듈(대메뉴, #154) — 화면이 꺼진 대메뉴를 숨긴다.
+     * trialEndsAt = 무료체험(TRIAL) 고객사의 체험 종료 시각(#178, 화면 배너 안내). 체험이 아니면 null.
+     * support = 사용자 지원 전환 중이면 관리자·대상자 이름과 남은 시간(#197). 이때 나머지 값은 대상자 기준. 평소엔 null.
+     */
+    public record Me(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
+            List<String> roles, List<String> permissions, List<Long> managedDeptIds, List<String> modules,
+            LocalDateTime trialEndsAt, SupportContext.Status support) {
     }
 
+    /** 로그인 직후 화면 데이터의 사용자 부분. 인증 API 라 모듈이 없다(ControllerModuleCoverageTest 제외 목록). */
     @GetMapping("/api/auth/me")
     @RequiresPermission
     public Me me(AuthUser user) {
-        return new Me(user.loginId(), user.empId(), List.copyOf(user.roles()),
-                user.permissions().stream().map(Enum::name).sorted().toList(), List.copyOf(user.managedDeptIds()));
+        return new Me(user.tenantId(), user.enterCd(), user.homeEnterCd(), user.loginId(), user.empId(), List.copyOf(user.roles()),
+                user.permissions().stream().map(Enum::name).sorted().toList(), List.copyOf(user.managedDeptIds()),
+                List.copyOf(modules.enabledModules(user.tenantId())), trialEndsAt(user.tenantId()),
+                user.support() == null ? null : user.support().status(user.loginId(), LocalDateTime.now(SEOUL)));
+    }
+
+    /** 세션 고객사가 TRIAL 이면 체험 종료 시각. 고객사 저장소가 없는 화면 테스트 슬라이스에서는 null. */
+    private LocalDateTime trialEndsAt(String tenantId) {
+        TenantRepository repo = tenants.getIfAvailable();
+        if (repo == null || tenantId == null) {
+            return null;
+        }
+        return repo.findById(tenantId).filter(t -> t.getStatus() == Tenant.Status.TRIAL)
+                .map(Tenant::getTrialEndsAt).orElse(null);
     }
 
     @GetMapping("/api/admin/privacy-logs")
+    @RequiresModule(TenantModules.SYSTEM)
     @RequiresPermission(Permission.PRIVACY_LOG_READ)
     public ResponseEntity<PrivacyLogService.LogPage> privacyLogs(
             @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(name = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(name = "accessorId", required = false) String accessorId,
-            @RequestParam(name = "targetEmpId", required = false) Long targetEmpId) {
+            @RequestParam(name = "targetEmpId", required = false) Long targetEmpId, AuthUser user) {
         LocalDate end = to != null ? to : LocalDate.now(SEOUL);
         LocalDate start = from != null ? from : end.minusDays(DEFAULT_DAYS);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(logs.search(start, end, accessorId, targetEmpId));
+                .body(logs.search(user.enterCd(), start, end, accessorId, targetEmpId));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

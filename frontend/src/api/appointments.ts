@@ -1,27 +1,39 @@
 /**
  * 인사발령 API (#59 백엔드, #60 화면·일괄 발령). 백엔드: backend/ AppointmentController (Spring).
  * 응답 형식은 backend AppointmentDtos 와 같다. 날짜는 YYYY-MM-DD.
- * 사유는 근로기준법 제23조 제1항(정당한 이유 없는 전직·휴직 등 금지)에 따라 반드시 적는다. 실제 검사는 서버가 한다.
+ * 발령유형은 공통코드(APPOINTMENT_TYPE)이고, 입력 칸은 코드의 처리방식(sysType), 사유 필수 여부는 코드의 사유 규칙(#142)이 정한다.
+ * 사유 규칙 근거: 근로기준법 제23조 제1항(전직·휴직·징벌의 정당한 이유), 제27조(해고사유 서면통지). 실제 검사는 서버가 한다.
  */
+import { APPT_DEFAULT_RULES, CODES } from '../data/codes';
+import type { Code } from './codes';
 import { call } from './http';
 import { ApiError } from './types';
 
-/** 발령 유형. 코드값·이름은 백엔드 AppointmentType(공통코드 APPOINTMENT_TYPE)과 같다. */
-export type ApptType = 'HIRE' | 'TRANSFER' | 'PROMOTION' | 'TITLE_CHANGE' | 'LEAVE' | 'RETURN' | 'RETIREMENT';
-export const APPT_TYPE_LABEL: Record<ApptType, string> = {
-  HIRE: '입사', TRANSFER: '전보', PROMOTION: '승진', TITLE_CHANGE: '직책', LEAVE: '휴직', RETURN: '복직', RETIREMENT: '퇴직',
-};
-export const APPT_TYPES = Object.keys(APPT_TYPE_LABEL) as ApptType[];
-/** 화면에서 등록하는 유형. 입사 발령은 사원 등록 때 만들어진다. */
-export const REGISTER_TYPES: ApptType[] = ['TRANSFER', 'PROMOTION', 'TITLE_CHANGE', 'LEAVE', 'RETURN', 'RETIREMENT'];
+/** 발령유형 처리방식(백엔드 CodeSysTypes.AppointmentType). 발령코드는 관리자가 더할 수 있고 로직은 이 값을 본다. */
+export type ApptSysType = 'HIRE' | 'TRANSFER' | 'GRADE_CHANGE' | 'TITLE_CHANGE' | 'LEAVE' | 'RETURN' | 'RETIREMENT' | 'RECORD_ONLY';
 
-/** 유형마다 입력하는 이후 값(백엔드 AppointmentType.changes 와 같다). */
-export const typeFields = (t: ApptType | '') => ({
-  dept: t === 'TRANSFER' || t === 'HIRE',
-  grade: t === 'PROMOTION' || t === 'HIRE',
-  title: t === 'TITLE_CHANGE' || t === 'HIRE',
-  leave: t === 'LEAVE',
+/** 화면에서 등록하는 발령코드. 입사 처리방식 발령은 사원 등록 때 만들어진다. */
+export const registerTypes = (codes: Code[]) => codes.filter((c) => c.sysType !== 'HIRE');
+
+/** 처리방식마다 입력하는 이후 값(백엔드 CodeSysTypes.AppointmentType.changes 와 같다). */
+export const typeFields = (sysType: string | null | undefined) => ({
+  dept: sysType === 'TRANSFER' || sysType === 'HIRE',
+  grade: sysType === 'GRADE_CHANGE' || sysType === 'HIRE',
+  title: sysType === 'TITLE_CHANGE' || sysType === 'HIRE',
+  leave: sysType === 'LEAVE',
+  retireReason: sysType === 'RETIREMENT',
 });
+
+/** 사유가 필수인데 비었을 때의 문구(백엔드 AppointmentTypeRules.Effective.missingMessage 와 같다). */
+export const reasonMissingMessage = (t: Pick<Code, 'lawRef'> | undefined) => `발령 사유를 입력해 주세요${t?.lawRef ? `(${t.lawRef})` : ''}`;
+
+/** 사유란 이름. 필수면 '발령 사유 (근거)', 선택이면 '발령 사유 (선택)', 조건부면 언제 필수인지 적는다. */
+export function reasonLabel(t: Pick<Code, 'reasonRule' | 'lawRef'> | undefined): string {
+  const law = t?.lawRef ? `, ${t.lawRef}` : '';
+  if (t?.reasonRule === 'REQUIRED') return t.lawRef ? `발령 사유 (${t.lawRef})` : '발령 사유 (필수)';
+  if (t?.reasonRule === 'CONDITIONAL') return `발령 사유 (직급 하향·직책 해제·해고면 필수${law})`;
+  return '발령 사유 (선택)';
+}
 
 /** 재직상태(백엔드 appointment.EmpStatus). */
 export type ApptEmpStatus = 'ACTIVE' | 'ON_LEAVE' | 'RETIRED';
@@ -29,8 +41,12 @@ export const APPT_STATUS_LABEL: Record<ApptEmpStatus, string> = { ACTIVE: '재�
 export interface Snapshot { deptId: number | null; jobGradeCode: string | null; jobTitleCode: string | null; status: ApptEmpStatus | null }
 
 export interface AppointmentView {
-  apptId: number; apptNo: string; apptTypeCode: ApptType; empId: number; effectiveDate: string;
-  before: Snapshot; after: Snapshot; reason: string; leaveStartDate: string | null; leaveEndDate: string | null;
+  apptId: number; apptNo: string; apptTypeCode: string; empId: number; effectiveDate: string;
+  before: Snapshot; after: Snapshot; reason: string | null; leaveStartDate: string | null; leaveEndDate: string | null;
+  /** 퇴직 처리방식 발령의 퇴직사유 코드(RETIREMENT_REASON) */
+  retireReasonCode?: string | null;
+  /** 휴직 기간이 있는 발령의 휴직 유형 코드(LEAVE_OF_ABSENCE_TYPE, #115) */
+  leaveTypeCode?: string | null;
   confirmed: boolean; confirmedAt: string | null; createdAt: string; updatedAt: string;
   /** 이 발령이 취소 발령이면 원 발령 ID */
   cancelOfApptId: number | null;
@@ -39,12 +55,19 @@ export interface AppointmentView {
 }
 
 export interface AppointmentInput {
-  apptTypeCode: ApptType | ''; effectiveDate: string;
+  apptTypeCode: string; effectiveDate: string;
   afterDeptId: number | null; afterJobGradeCode: string | null; afterJobTitleCode: string | null;
   reason: string; leaveStartDate: string | null; leaveEndDate: string | null;
+  /** 퇴직 처리방식만. 해고(처리방식 DISMISSAL)면 조건부 사유 규칙이 사유를 요구한다 */
+  retireReasonCode?: string | null;
+  /** 휴직 처리방식만. 휴직 유형(LEAVE_OF_ABSENCE_TYPE, #115) — 연차 출근율 처리를 가른다 */
+  leaveTypeCode?: string | null;
 }
 
-export interface AppointmentFilter { confirmed: boolean | null; type: ApptType | ''; from: string; to: string; deptId: number | null }
+/** 휴직 유형 공통코드 그룹(V078, #115). 백엔드 CodeGroups.LEAVE_OF_ABSENCE_TYPE 와 같다. */
+export const LEAVE_OF_ABSENCE_TYPE = 'LEAVE_OF_ABSENCE_TYPE';
+
+export interface AppointmentFilter { confirmed: boolean | null; type: string; from: string; to: string; deptId: number | null }
 
 export interface BulkItemResult { empId: number; ok: boolean; appointment: AppointmentView | null; error: string | null }
 export interface BulkResult { succeeded: number; failed: number; items: BulkItemResult[] }
@@ -54,8 +77,8 @@ export interface AppointmentApi {
   /** 사원 발령 이력. 일반 사원은 본인 것·확정분만 온다(서버 검사). */
   byEmployee(empId: number): Promise<AppointmentView[]>;
   confirm(apptId: number): Promise<AppointmentView>;
-  /** 취소 발령(미확정)을 만든다. 확정해야 반영된다. */
-  cancel(apptId: number, reason: string): Promise<AppointmentView>;
+  /** 취소 발령(미확정)을 만든다. 확정해야 반영된다. 사유 필수 여부는 회사 설정(기본 필수)을 서버가 본다. */
+  cancel(apptId: number, reason: string | null): Promise<AppointmentView>;
   /** 미확정 발령 삭제 */
   remove(apptId: number): Promise<void>;
   /** 등록(한 명이어도 이것을 쓴다). confirm 이면 바로 확정. 실패한 사원만 되돌리고 사원별 결과를 준다. */
@@ -71,15 +94,21 @@ export const cancelLabel = (rows: AppointmentView[], cancelApptId: number) => {
 /** 일괄 발령 한 번의 최대 인원(백엔드 BulkAppointmentRequest @Size 와 같다). */
 export const BULK_MAX = 200;
 
-export function validateAppointment(i: AppointmentInput): string | null {
+/**
+ * 입력 검사. type 은 고른 발령코드(처리방식·사유 규칙). 사유는 규칙이 필수(REQUIRED)일 때만 여기서 막고,
+ * 조건부(직급 하향·직책 해제·해고 퇴직)는 이전 값이 필요해 서버가 판단한다.
+ */
+export function validateAppointment(i: AppointmentInput, type: Code | undefined): string | null {
   if (!i.apptTypeCode) return '발령 유형을 선택해 주세요';
+  if (!type) return `없는 발령 유형이에요: ${i.apptTypeCode}`;
   if (!i.effectiveDate) return '발령일을 입력해 주세요';
-  if (!i.reason.trim()) return '발령 사유를 입력해 주세요(근로기준법 제23조)';
+  if (type.reasonRule === 'REQUIRED' && !i.reason.trim()) return reasonMissingMessage(type);
   if (i.reason.trim().length > 1000) return '발령 사유는 1000자 이내로 써 주세요';
-  const f = typeFields(i.apptTypeCode);
-  if (i.apptTypeCode === 'TRANSFER' && i.afterDeptId === null) return '전보할 부서를 선택해 주세요';
-  if (i.apptTypeCode === 'PROMOTION' && !i.afterJobGradeCode) return '승진할 직급을 선택해 주세요';
+  const f = typeFields(type.sysType);
+  if (type.sysType === 'TRANSFER' && i.afterDeptId === null) return '전보할 부서를 선택해 주세요';
+  if (type.sysType === 'GRADE_CHANGE' && !i.afterJobGradeCode) return '발령 직급을 선택해 주세요';
   if (f.leave) {
+    if (!i.leaveTypeCode) return '휴직 발령은 휴직 유형을 선택해 주세요';
     if (!i.leaveStartDate || !i.leaveEndDate) return '휴직 발령은 휴직 시작일과 종료 예정일을 입력해 주세요';
     if (i.leaveStartDate < i.effectiveDate) return '휴직 시작일은 발령일 이후여야 해요';
     if (i.leaveEndDate < i.leaveStartDate) return '휴직 종료 예정일은 휴직 시작일 이후여야 해요';
@@ -87,9 +116,9 @@ export function validateAppointment(i: AppointmentInput): string | null {
   return null;
 }
 
-/** 유형이 바꾸지 않는 항목은 비워서 보낸다(서버가 이전 값을 옮긴다). */
-export function toAppointmentBody(i: AppointmentInput) {
-  const f = typeFields(i.apptTypeCode);
+/** 처리방식이 바꾸지 않는 항목은 비워서 보낸다(서버가 이전 값을 옮긴다). 빈 사유는 보낼 때 null 이 된다. */
+export function toAppointmentBody(i: AppointmentInput, sysType: string | null | undefined): AppointmentInput {
+  const f = typeFields(sysType);
   return {
     apptTypeCode: i.apptTypeCode,
     effectiveDate: i.effectiveDate,
@@ -99,6 +128,8 @@ export function toAppointmentBody(i: AppointmentInput) {
     reason: i.reason.trim(),
     leaveStartDate: f.leave ? i.leaveStartDate : null,
     leaveEndDate: f.leave ? i.leaveEndDate : null,
+    retireReasonCode: f.retireReason ? i.retireReasonCode || null : null,
+    leaveTypeCode: f.leave ? i.leaveTypeCode || null : null,
   };
 }
 
@@ -113,20 +144,29 @@ export function searchQuery(f: AppointmentFilter) {
   return s ? `?${s}` : '';
 }
 
+/** 빈 사유는 null 로 보낸다(DB CHECK: NULL 이거나 공백 아님). */
+const wire = (i: AppointmentInput) => ({ ...i, reason: i.reason.trim() || null, retireReasonCode: i.retireReasonCode || null, leaveTypeCode: i.leaveTypeCode || null });
+
+/** 서버 API. bulk 의 input 은 화면이 toAppointmentBody 로 처리방식에 맞게 정리한 값이다. */
 export const httpAppointmentApi: AppointmentApi = {
   search: (f) => call('GET', `/appointments${searchQuery(f)}`),
   byEmployee: (empId) => call('GET', `/employees/${empId}/appointments`),
   confirm: (apptId) => call('POST', `/appointments/${apptId}/confirm`),
-  cancel: (apptId, reason) => call('POST', `/appointments/${apptId}/cancel`, { reason }),
+  cancel: (apptId, reason) => call('POST', `/appointments/${apptId}/cancel`, { reason: reason?.trim() || null }),
   remove: async (apptId) => { await call('DELETE', `/appointments/${apptId}`); },
-  bulk: (empIds, input, confirm) => call('POST', '/appointments/bulk', { empIds, appointment: toAppointmentBody(input), confirm }),
+  bulk: (empIds, input, confirm) => call('POST', '/appointments/bulk', { empIds, appointment: wire(input), confirm }),
 };
+
+/** 데모 발령코드(시드 APPOINTMENT_TYPE + 처리방식 기본 사유 규칙) */
+const demoApptTypes = () => CODES.filter((c) => c.groupCode === 'APPOINTMENT_TYPE')
+  .map((c) => ({ ...c, ...(APPT_DEFAULT_RULES[c.sysType ?? ''] ?? { reasonRule: 'OPTIONAL', lawRef: null }) }));
 
 /**
  * 데모·테스트용 메모리 구현. 서버 규칙 중 화면 확인에 필요한 것만 흉내 낸다
- * (사원 존재, 취소 대상은 확정분만, 확정분 삭제 불가). 이후 값 계산·소속 반영은 하지 않는다.
+ * (사원 존재, 사유 필수 규칙(REQUIRED만), 취소 사유 필수(회사 설정 기본값), 취소 대상은 확정분만, 확정분 삭제 불가).
+ * 이후 값 계산·소속 반영·조건부 사유 판단은 하지 않는다. types 를 빼면 시드 발령코드를 쓴다.
  */
-export function createMockAppointmentApi(seed: AppointmentView[] = [], knownEmpIds?: number[]): AppointmentApi {
+export function createMockAppointmentApi(seed: AppointmentView[] = [], knownEmpIds?: number[], types: Code[] = demoApptTypes()): AppointmentApi {
   let rows = structuredClone(seed);
   let seq = rows.reduce((m, r) => Math.max(m, r.apptId), 0);
   const now = () => new Date().toISOString().slice(0, 19);
@@ -137,16 +177,19 @@ export function createMockAppointmentApi(seed: AppointmentView[] = [], knownEmpI
   };
   const make = (empId: number, input: AppointmentInput, cancelOf: number | null = null): AppointmentView => {
     if (knownEmpIds && !knownEmpIds.includes(empId)) throw new ApiError(404, `사원이 없어요: ${empId}`);
-    const err = cancelOf === null ? validateAppointment(input) : null;
+    const type = types.find((t) => t.code === input.apptTypeCode && t.active);
+    const err = cancelOf === null ? validateAppointment(input, type)
+      : !input.reason.trim() ? '발령 사유를 입력해 주세요' : null;   // 취소 사유: 회사 설정 기본값(필수)
     if (err) throw new ApiError(400, err);
-    const b = toAppointmentBody(input);
+    const b = cancelOf === null ? toAppointmentBody(input, type?.sysType) : input;
     const none: Snapshot = { deptId: null, jobGradeCode: null, jobTitleCode: null, status: null };
     const v: AppointmentView = {
-      apptId: ++seq, apptNo: `A-${String(seq).padStart(5, '0')}`, apptTypeCode: input.apptTypeCode as ApptType, empId,
+      apptId: ++seq, apptNo: `A-${String(seq).padStart(5, '0')}`, apptTypeCode: input.apptTypeCode, empId,
       effectiveDate: b.effectiveDate, before: none,
       after: { deptId: b.afterDeptId, jobGradeCode: b.afterJobGradeCode, jobTitleCode: b.afterJobTitleCode, status: null },
-      reason: b.reason, leaveStartDate: b.leaveStartDate, leaveEndDate: b.leaveEndDate, confirmed: false, confirmedAt: null,
-      createdAt: now(), updatedAt: now(), cancelOfApptId: cancelOf, cancelledByApptId: null,
+      reason: b.reason.trim() || null, leaveStartDate: b.leaveStartDate, leaveEndDate: b.leaveEndDate, confirmed: false, confirmedAt: null,
+      createdAt: now(), updatedAt: now(), cancelOfApptId: cancelOf, cancelledByApptId: null, retireReasonCode: b.retireReasonCode ?? null,
+      leaveTypeCode: b.leaveTypeCode ?? null,
     };
     rows.push(v);
     return v;
@@ -170,7 +213,7 @@ export function createMockAppointmentApi(seed: AppointmentView[] = [], knownEmpI
       const a = find(id);
       if (!a.confirmed) throw new ApiError(409, '미확정 발령은 취소 대신 삭제해 주세요');
       if (a.cancelledByApptId !== null) throw new ApiError(409, '이미 취소 발령이 있어요');
-      const c = make(a.empId, { apptTypeCode: a.apptTypeCode, effectiveDate: a.effectiveDate, afterDeptId: null, afterJobGradeCode: null, afterJobTitleCode: null, reason, leaveStartDate: a.leaveStartDate, leaveEndDate: a.leaveEndDate }, a.apptId);
+      const c = make(a.empId, { apptTypeCode: a.apptTypeCode, effectiveDate: a.effectiveDate, afterDeptId: null, afterJobGradeCode: null, afterJobTitleCode: null, reason: reason ?? '', leaveStartDate: a.leaveStartDate, leaveEndDate: a.leaveEndDate, leaveTypeCode: a.leaveTypeCode ?? null }, a.apptId);
       a.cancelledByApptId = c.apptId;
       return structuredClone(c);
     },

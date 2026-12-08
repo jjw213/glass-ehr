@@ -7,9 +7,12 @@ import {
   type Actor, type EmployeeApi, type EmployeeCreate, type EmployeeSummary, type EmployeeView, type EmpStatus, type FlatDept, type StatusFilter,
 } from '../api/employees';
 import { useCodes } from '../hooks/useCodes';
-import { appointmentApi, APPT_TYPE_LABEL, cancelLabel, type AppointmentApi, type AppointmentView, type Snapshot } from '../api/appointments';
-import { httpEmployeeImportApi, type EmployeeImportApi, type ImportConfirmed } from '../api/employeeImport';
-import { EmployeeExportButton, EmployeeImportDialog } from '../components/EmployeeImport';
+import { appointmentApi, cancelLabel, type AppointmentApi, type AppointmentView, type Snapshot } from '../api/appointments';
+import {
+  fetchImportedRecords, httpEmployeeImportApi, httpRecordImportApis,
+  type EmployeeImportApi, type ImportApi, type ImportConfirmed, type ImportedRecord, type RecordImportKind,
+} from '../api/employeeImport';
+import { EmployeeExportButton, EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import { canExportEmployees, canRegisterEmployee, canRevealRrn, canViewPersonal, HIDDEN, shownPersonal, type ViewerRole } from '../lib/privacy';
 import { useData, useStore } from '../state/store';
 
@@ -41,13 +44,30 @@ function useNames(api: CodeApi) {
   const type = useCodes(CODE_GROUP.EMPLOYMENT_TYPE, api);
   const location = useCodes(CODE_GROUP.WORK_LOCATION, api);
   const reason = useCodes(CODE_GROUP.RETIREMENT_REASON, api);
-  return { grade, title, family, type, location, reason };
+  const appt = useCodes(CODE_GROUP.APPOINTMENT_TYPE, api);
+  return { grade, title, family, type, location, reason, appt };
 }
 type Names = ReturnType<typeof useNames>;
 
+/** 발령 이력·근로계약 가져오기 창 문구 (#207). 확정 발령·계약으로 등록되며 되돌리면 그 묶음의 것만 지운다. */
+const RECORD_WORDING: Record<RecordImportKind, ImportWording> = {
+  appointments: {
+    title: '발령 이력 가져오기', unit: '건', fileLabel: '발령 이력 파일',
+    undoNote: '가져온 발령을 묶음째 지워요. 그 뒤 같은 사원에게 다른 발령이 생겼으면 되돌릴 수 없어요.',
+  },
+  contracts: {
+    title: '근로계약 가져오기', unit: '건', fileLabel: '근로계약 파일',
+    undoNote: '가져온 근로계약을 묶음째 지워요.',
+  },
+};
+
+/** "가져온 기록"의 대상 이름 */
+const IMPORT_TARGET_LABEL: Record<string, string> = { EMPLOYEE: '사원 등록', APPOINTMENT: '발령 이력', CONTRACT: '근로계약' };
+
 /** 화면 본문. 스토어 없이 api·viewer·toast 만 받아서 테스트할 수 있다. today 는 Asia/Seoul 'YYYY-MM-DD'. */
-export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp, importApi = httpEmployeeImportApi, appointments = appointmentApi }: {
+export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp, importApi = httpEmployeeImportApi, appointments = appointmentApi, recordImports = httpRecordImportApis, importedRecords = fetchImportedRecords }: {
   api: EmployeeApi; codes: CodeApi; viewer: Viewer; toast: (text: string) => void; today?: string; importApi?: EmployeeImportApi; appointments?: AppointmentApi;
+  recordImports?: Record<RecordImportKind, ImportApi>; importedRecords?: (empId: number) => Promise<ImportedRecord[]>;
 }) {
   const today = todayProp ?? seoulToday();
   const names = useNames(codes);
@@ -62,6 +82,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
   const [sel, setSel] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [recordImport, setRecordImport] = useState<RecordImportKind | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -94,7 +115,14 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
   return (
     <>
       {canRegisterEmployee(viewer.role) && (
-        <EmployeeImportDialog api={importApi} open={importing} onClose={() => setImporting(false)} onDone={imported} />
+        <EmployeeImportDialog api={importApi} open={importing} onClose={() => setImporting(false)} onDone={imported}
+          onUndone={() => { setReload((n) => n + 1); toast('가져오기를 되돌렸어요'); }} />
+      )}
+      {canRegisterEmployee(viewer.role) && recordImport && (
+        <EmployeeImportDialog key={recordImport} api={recordImports[recordImport]} wording={RECORD_WORDING[recordImport]} open
+          onClose={() => setRecordImport(null)}
+          onDone={(r) => { setRecordImport(null); setReload((n) => n + 1); toast(`${r.created}건을 가져왔어요`); }}
+          onUndone={() => { setReload((n) => n + 1); toast('가져오기를 되돌렸어요'); }} />
       )}
       <PageHead
         title="인사정보"
@@ -105,6 +133,12 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
             {canExportEmployees(viewer.role) && <EmployeeExportButton api={importApi} toast={toast} />}
             {canRegisterEmployee(viewer.role) && (
               <button className="glass pill" onClick={() => setImporting(true)}><LuUpload /> 엑셀 일괄 등록</button>
+            )}
+            {canRegisterEmployee(viewer.role) && (
+              <button className="glass pill" onClick={() => setRecordImport('appointments')}><LuUpload /> 발령 이력 가져오기</button>
+            )}
+            {canRegisterEmployee(viewer.role) && (
+              <button className="glass pill" onClick={() => setRecordImport('contracts')}><LuUpload /> 근로계약 가져오기</button>
             )}
             {canRegisterEmployee(viewer.role) && (
               <button className="btn btn--primary" onClick={() => setCreating(true)}><LuPlus /> 신규 등록</button>
@@ -171,7 +205,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
       </Card>
 
       {sel !== null && (
-        <EmployeeCard key={sel} api={api} appointments={appointments} empId={sel} viewer={viewer} names={names} deptName={deptName} today={today} onClose={() => setSel(null)} />
+        <EmployeeCard key={sel} api={api} appointments={appointments} importedRecords={importedRecords} empId={sel} viewer={viewer} names={names} deptName={deptName} today={today} onClose={() => setSel(null)} />
       )}
 
       <Modal open={creating} onClose={() => setCreating(false)} title="신규 사원 등록">
@@ -183,7 +217,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
 
 /* ---------------- 인사기록카드 ---------------- */
 
-const TABS = ['인적사항', '발령 이력', '근로계약', '근태 요약'] as const;
+const TABS = ['인적사항', '발령 이력', '근로계약', '근태 요약', '가져온 기록'] as const;
 type Tab = typeof TABS[number];
 
 /** 원문을 화면에 띄워 두는 시간(ms). 지나면 다시 가린다. */
@@ -191,8 +225,8 @@ const RRN_SHOW_MS = 30_000;
 
 const hm = (m: number | null) => (m === null ? '' : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}`);
 
-function EmployeeCard({ api, appointments, empId, viewer, names, deptName, today, onClose }: {
-  api: EmployeeApi; appointments: AppointmentApi; empId: number; viewer: Viewer; names: Names; deptName: (id: number | null) => string; today: string; onClose: () => void;
+function EmployeeCard({ api, appointments, importedRecords, empId, viewer, names, deptName, today, onClose }: {
+  api: EmployeeApi; appointments: AppointmentApi; importedRecords: (empId: number) => Promise<ImportedRecord[]>; empId: number; viewer: Viewer; names: Names; deptName: (id: number | null) => string; today: string; onClose: () => void;
 }) {
   const [emp, setEmp] = useState<EmployeeView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -260,6 +294,7 @@ function EmployeeCard({ api, appointments, empId, viewer, names, deptName, today
               {tab === '발령 이력' && <AssignmentTab emp={emp} names={names} deptName={deptName} appointments={appointments} />}
               {tab === '근로계약' && (personal ? <ContractTab emp={emp} names={names} /> : <Locked />)}
               {tab === '근태 요약' && (personal ? <AttendanceTab /> : <Locked />)}
+              {tab === '가져온 기록' && (personal ? <ImportedTab empId={emp.empId} load={importedRecords} /> : <Locked />)}
             </div>
           </>
         )}
@@ -305,6 +340,7 @@ function PersonalTab({ emp, viewer, names, rrnPlain, rrnError, revealing, onReve
         ['생년월일', p.birthDate],
         ['주민등록번호', rrnCell],
         ['주소', p.address],
+        ['회사 이메일', emp.workEmail ?? ''],
         ['이력', p.careerHistory],
         ['종사 업무', canViewPersonal(viewer.role) ? emp.jobDescription : HIDDEN],
         ['직군', names.family.nameOf(emp.jobFamilyCode)],
@@ -336,17 +372,20 @@ function AssignmentTab({ emp, names, deptName, appointments }: { emp: EmployeeVi
   }, [appointments, emp.empId]);
 
   const describe = (s: Snapshot) => [deptName(s.deptId), names.grade.nameOf(s.jobGradeCode), names.title.nameOf(s.jobTitleCode)].filter(Boolean).join(' · ');
+  // 발령코드는 관리자가 더할 수 있어 처리방식(#142)으로 판단한다. 사용 안 함 코드는 목록에 없어 코드값으로 대신한다(시드 코드는 처리방식과 같은 이름)
+  const sysOf = (code: string) => names.appt.codes.find((c) => c.code === code)?.sysType ?? code;
   const rows: TimelineRow[] = (list ?? []).map((a) => ({
     key: `a${a.apptId}`, date: a.effectiveDate,
-    kind: `${APPT_TYPE_LABEL[a.apptTypeCode] ?? a.apptTypeCode}${a.cancelOfApptId !== null ? ' 취소' : ''}`,
-    tone: a.cancelOfApptId !== null || a.apptTypeCode === 'RETIREMENT' ? 'amber' : 'blue',
-    detail: [a.apptTypeCode === 'LEAVE' && a.leaveStartDate ? `${a.leaveStartDate} ~ ${a.leaveEndDate ?? ''}` : describe(a.after), a.reason].filter(Boolean).join(' · '),
+    kind: `${names.appt.nameOf(a.apptTypeCode)}${a.cancelOfApptId !== null ? ' 취소' : ''}`,
+    tone: a.cancelOfApptId !== null || sysOf(a.apptTypeCode) === 'RETIREMENT' ? 'amber' : 'blue',
+    // 과거 휴직 코드가 사용 중지되어 활성 코드 목록에서 빠져도 발령에 저장된 휴직 기간은 유지한다.
+    detail: [a.leaveStartDate ? `${a.leaveStartDate} ~ ${a.leaveEndDate ?? ''}` : describe(a.after), a.reason].filter(Boolean).join(' · '),
     state: a.cancelledByApptId !== null ? cancelLabel(list ?? [], a.cancelledByApptId) : a.confirmed ? undefined : '미확정',
   }));
-  if (list !== null && !list.some((a) => a.apptTypeCode === 'HIRE')) {
+  if (list !== null && !list.some((a) => sysOf(a.apptTypeCode) === 'HIRE')) {
     rows.push({ key: 'hire', date: emp.hireDate, kind: '입사', tone: 'blue', detail: [deptName(emp.currentDeptId), names.grade.nameOf(emp.jobGradeCode), names.title.nameOf(emp.jobTitleCode)].filter(Boolean).join(' · ') });
   }
-  if (list !== null && emp.retireDate && !list.some((a) => a.apptTypeCode === 'RETIREMENT' && a.confirmed && a.cancelledByApptId === null)) {
+  if (list !== null && emp.retireDate && !list.some((a) => sysOf(a.apptTypeCode) === 'RETIREMENT' && a.confirmed && a.cancelledByApptId === null)) {
     rows.push({ key: 'retire', date: emp.retireDate, kind: '퇴직', tone: 'amber', detail: names.reason.nameOf(emp.retireReasonCode) });
   }
   // 발령일 역순, 같은 날은 나중에 등록된 것이 위
@@ -384,6 +423,40 @@ function ContractTab({ emp, names }: { emp: EmployeeView; names: Names }) {
   );
 }
 
+/** 데이터 가져오기로 옮긴 이 사원의 기록 (#207). 서버가 현재 법인·되돌리지 않은 묶음만 준다. */
+function ImportedTab({ empId, load }: { empId: number; load: (empId: number) => Promise<ImportedRecord[]> }) {
+  const [list, setList] = useState<ImportedRecord[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    load(empId).then((l) => { if (alive) setList(l); }, (e: unknown) => { if (alive) { setList([]); setError(errText(e, '가져온 기록을 불러오지 못했어요')); } });
+    return () => { alive = false; };
+  }, [load, empId]);
+
+  if (error) return <p className="badge badge--amber" role="alert">{error}</p>;
+  if (list === null) return <p className="muted code-empty">불러오는 중…</p>;
+  if (list.length === 0) return <p className="muted code-empty">데이터 가져오기로 옮긴 기록이 없어요.</p>;
+  return (
+    <>
+      <table className="emp-table import-table">
+        <thead><tr><th>대상</th><th>기록</th><th>파일</th><th>가져온 때</th></tr></thead>
+        <tbody>
+          {list.map((r) => (
+            <tr key={`${r.target}-${r.batchId}-${r.refId}`}>
+              <td><Badge tone="blue">{IMPORT_TARGET_LABEL[r.target] ?? r.target}</Badge></td>
+              <td>{r.refLabel}</td>
+              <td>{r.fileName ?? ''} <span className="muted">({r.batchId}번)</span></td>
+              <td className="num">{r.createdAt.slice(0, 16).replace('T', ' ')} · {r.createdBy}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted sm emp-note">되돌린 가져오기 묶음의 기록은 보이지 않아요.</p>
+    </>
+  );
+}
+
 function AttendanceTab() {
   return <p className="emp-locked muted">근태 모듈이 만들어지면 이번 달 근무시간·연장근로·연차 사용 현황을 여기에서 보여 줘요.</p>;
 }
@@ -394,13 +467,13 @@ interface Draft {
   siteCode: string; name: string; gender: '' | 'M' | 'F'; birthDate: string; address: string; careerHistory: string;
   jobDescription: string; jobFamilyCode: string; hireDate: string; contractStartDate: string; contractEndDate: string;
   employmentTypeCode: string; weeklyHours: string; weeklyMinutes: string; workLocationCode: string; employmentNote: string;
-  deptId: string; jobGradeCode: string; jobTitleCode: string; rrn: string;
+  deptId: string; jobGradeCode: string; jobTitleCode: string; rrn: string; workEmail: string;
 }
 
 const emptyDraft = (today: string): Draft => ({
   siteCode: 'S01', name: '', gender: '', birthDate: '', address: '', careerHistory: '', jobDescription: '', jobFamilyCode: '',
   hireDate: today, contractStartDate: '', contractEndDate: '', employmentTypeCode: '', weeklyHours: '', weeklyMinutes: '',
-  workLocationCode: '', employmentNote: '', deptId: '', jobGradeCode: '', jobTitleCode: '', rrn: '',
+  workLocationCode: '', employmentNote: '', deptId: '', jobGradeCode: '', jobTitleCode: '', rrn: '', workEmail: '',
 });
 
 /** 시간·분 입력을 분 단위 정수로. 둘 다 비면 null(미입력). */
@@ -430,6 +503,7 @@ function EmployeeCreateForm({ api, viewer, names, depts, today, onCreated, onCan
       employmentTypeCode: d.employmentTypeCode, weeklyContractMinutes: minutes, workLocationCode: d.workLocationCode || null,
       employmentNote: d.employmentNote || null, otherNote: null, deptId: d.deptId ? Number(d.deptId) : null,
       jobGradeCode: d.jobGradeCode || null, jobTitleCode: d.jobTitleCode || null, rrn: d.rrn.trim() || null,
+      workEmail: d.workEmail.trim() || null,
     };
     const err = validateEmployee(input);
     if (err) { setError(err); return; }
@@ -476,6 +550,7 @@ function EmployeeCreateForm({ api, viewer, names, depts, today, onCreated, onCan
         {text('주민등록번호 (선택)', 'rrn', { max: 14, type: 'password', placeholder: '000000-0000000' })}
       </div>
       {text('주소', 'address', { max: 300 })}
+      {text('회사 이메일 (선택, 회사 계정 로그인에 써요)', 'workEmail', { max: 254, type: 'email', placeholder: 'name@company.example' })}
       <div className="form__row">
         {text('사업장코드', 'siteCode', { max: 3, placeholder: 'S01' })}
         {text('입사일', 'hireDate', { type: 'date' })}

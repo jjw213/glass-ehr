@@ -7,7 +7,8 @@
 
 | 조문 | 구현 |
 |---|---|
-| 근로기준법 제23조 제1항 (정당한 이유 없이 해고, 휴직, 정직, 전직, 감봉, 그 밖의 징벌 금지) | 모든 발령에 사유 필수 (요청 `@NotBlank` + 서비스 검사 + DB `NOT NULL`·`LENGTH(TRIM(reason)) > 0`) |
+| 근로기준법 제23조 제1항 (정당한 이유 없이 해고, 휴직, 정직, 전직, 감봉, 그 밖의 징벌 금지) | ~~모든 발령에 사유 필수~~ → #142부터 발령코드별 사유 규칙(7장). DB는 "NULL 이거나 공백 아님"만 막는다(V053) |
+| 근로기준법 제27조 (해고사유 등의 서면통지) | 해고 처리방식 퇴직사유의 퇴직 발령은 사유 필수(7장, 조건부) |
 | 남녀고용평등과 일·가정 양립 지원에 관한 법률 제19조 (육아휴직) | 휴직(`LEAVE`) 발령으로 등록, 휴직 시작·종료 예정일 필수 |
 
 법정 수치(휴직 기간 상한 등)는 이번 범위에서 쓰지 않는다. 필요해지면 `legal_rate`에서 읽는다.
@@ -16,9 +17,11 @@
 - `hr_appointment`: 발령번호(`appt_no`, 유일), 유형, 대상 사원, 발령일, 이전/이후 값(소속·직급·직책·재직상태), 사유, 휴직 시작·종료 예정일, 확정 여부(`confirmed_yn`)·확정일시.
 - 발령번호: `AP-등록연도-6자리 순번`. 순번은 시퀀스 `hr_appointment_no_seq`에서 받아 연도와 상관없이 늘어난다. 롤백하면 빈 번호가 생길 수 있다.
 - 재직상태: `ACTIVE`(재직)·`ON_LEAVE`(휴직)·`RETIRED`(퇴직). 사원 테이블에는 아직 재직상태 컬럼이 없다.
-- 발령 유형 공통코드 `APPOINTMENT_TYPE`: HIRE(입사)·TRANSFER(전보)·PROMOTION(승진)·TITLE_CHANGE(직책)·LEAVE(휴직)·RETURN(복직)·RETIREMENT(퇴직). 로직이 코드값을 참조하므로 화면에서는 이름·정렬·사용 여부만 바꾼다.
+- 발령 유형 공통코드 `APPOINTMENT_TYPE`: HIRE(입사)·TRANSFER(전보)·PROMOTION(승진)·TITLE_CHANGE(직책)·LEAVE(휴직)·RETURN(복직)·RETIREMENT(퇴직). ~~로직이 코드값을 참조하므로 화면에서는 이름·정렬·사용 여부만 바꾼다.~~ #142부터 로직은 코드값이 아니라 처리방식을 보고, 관리자가 코드를 추가·삭제할 수 있다(7장).
 
 ## 3. 유형별 규칙 (AppointmentService)
+#142부터 이 표의 '유형'은 처리방식이다(`PROMOTION` 코드 → `GRADE_CHANGE` 처리방식). 처리방식 `RECORD_ONLY`(기록만)는 어떤 항목·재직상태도 바꾸지 않는다.
+
 | 유형 | 바꾸는 항목 | 재직상태 | 그 밖 |
 |---|---|---|---|
 | HIRE | 소속·직급(필수)·직책(선택) | → 재직 | 발령일 = 입사일. 사원마다 한 건. 이전 값 없음 |
@@ -78,3 +81,33 @@
 - 재직상태는 복직 발령이 있어야 재직으로 돌아온다(종료 예정일이 지나도 자동 복직하지 않음).
 - Java: `AppointmentService.leavePeriods(empId, from, to)`, `leavePeriods(from, to)`(전체 사원). API: `GET /api/employees/{empId}/leave-periods?from=&to=`, `GET /api/leave-periods?from=&to=`. 기간과 겹치는 휴직만 돌려준다.
 - 기준일 소속: `AppointmentService.assignmentOn(empId, date)`, API `GET /api/employees/{empId}/assignment?date=`.
+
+## 7. 발령코드 처리방식·사유 규칙 (#142, V053)
+근거: 근로기준법 제23조 제1항(해고·휴직·정직·전직·감봉·그 밖의 징벌에 정당한 이유 요구 — 사유를 적으라는 조항은 아님), 제27조(해고사유 서면통지). 입사·승진·직책 임명·복직은 제23조 대상이 아니다. 조문은 이슈 본문 기준이며 이 실행에서 law.go.kr 원문을 다시 확인하지 못했다.
+
+### 7.1 처리방식
+- 자바 enum `AppointmentType`(appointment 패키지)을 없애고, 발령코드(`APPOINTMENT_TYPE` 공통코드)의 처리방식 `common_code.process_type`을 본다. 처리방식 목록은 서버 고정 `CodeSysTypes.AppointmentType`: `HIRE`·`TRANSFER`·`GRADE_CHANGE`·`TITLE_CHANGE`·`LEAVE`·`RETURN`·`RETIREMENT`·`RECORD_ONLY`. DB CHECK `ck_common_code_process`도 같은 목록.
+- V053이 기존 코드를 채운다: 같은 이름의 처리방식, `PROMOTION` → `GRADE_CHANGE`, 그 밖(이전에 화면에서 추가했지만 발령에 못 쓰던 코드) → `RECORD_ONLY`.
+- 바꿀 수 있는 항목·재직상태 변화·휴직 기간 필수는 처리방식으로 정한다(3장 표). 휴직 기간 CHECK(`appt_type_code = 'LEAVE'` 고정)는 "둘 다 없거나 둘 다 있고 종료 ≥ 시작"으로 바꾸고, 휴직 처리방식인지는 서비스가 검사한다. 휴직 기간 조회(6.4)·취소·사원 반영도 처리방식으로 판단한다.
+- 시스템이 자동으로 만드는 발령(가족돌봄 휴직 승인의 휴직·복직 등)은 그 처리방식의 기본 코드(`system_yn='Y'`)를 쓴다. 기존 7개 코드가 기본 코드다. `RECORD_ONLY`는 자동 발령이 없어 기본 코드가 없다.
+- 관리자가 공통코드 화면에서 발령코드를 추가하면(처리방식 선택 필수) 바로 발령 등록에 쓸 수 있다. 발령에 쓰인 코드는 삭제 409(`CodeReferences`에 `hr_appointment.appt_type_code`·`retire_reason_code`), 기본 코드는 삭제 불가.
+
+### 7.2 사유 규칙
+- 테이블 `hr_appt_type_rule(enter_cd, code, reason_rule, law_ref)`. 행이 없으면 처리방식 기본값을 쓴다. 코드를 지우면 규칙 행도 지운다.
+
+| 처리방식 | 기본 규칙 | 기본 근거 문구 |
+|---|---|---|
+| HIRE·RETURN·RECORD_ONLY | OPTIONAL | 없음 |
+| TRANSFER·LEAVE | REQUIRED | 근로기준법 제23조 제1항 |
+| GRADE_CHANGE·TITLE_CHANGE | CONDITIONAL | 근로기준법 제23조 제1항 |
+| RETIREMENT | CONDITIONAL | 근로기준법 제23조 제1항, 제27조 |
+
+- `CONDITIONAL`: 직급 하향(직급 공통코드 `sort_order`가 이전보다 낮아짐), 직책 해제(이후 직책 비움), 퇴직 발령의 퇴직사유(`hr_appointment.retire_reason_code`, V053) 처리방식이 `DISMISSAL`일 때만 필수. 조건이 정해진 처리방식(GRADE_CHANGE·TITLE_CHANGE·RETIREMENT)에만 둘 수 있다.
+- 요청의 `@NotBlank`를 없애고 서비스가 단건·일괄 등록·수정·확정 때 같은 규칙으로 검사한다. 필수인데 비었을 때만 400 `발령 사유를 입력해 주세요` + (근거 문구가 있으면) `(근거)`.
+- 취소 발령 사유: 법인 설정 `APPOINTMENT_CANCEL_REASON_REQUIRED`(기본 1=필수, 감사 기록용. `glassehr.appointment.cancel-reason-required`).
+
+### 7.3 API·화면
+- 발령코드 목록(`GET /api/codes`, `/api/code-groups/APPOINTMENT_TYPE/codes`) 응답에 `sysType`·`reasonRule`·`lawRef`.
+- 규칙 수정: `PUT /api/appointment-type-rules/{code} {reasonRule, lawRef}`(`CODE_WRITE`, 세션 법인 코드만, 없으면 404).
+- 발령 화면: 고정 배열 `REGISTER_TYPES` 대신 사용 중인 발령코드 목록. 입력 칸은 처리방식으로 정하고, 사유 라벨은 필수면 "발령 사유 (근거)", 선택이면 "발령 사유 (선택)".
+- 공통코드 화면 발령유형 그룹: 사유 규칙·근거 문구 편집 칸.

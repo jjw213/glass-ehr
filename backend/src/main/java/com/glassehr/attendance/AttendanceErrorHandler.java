@@ -1,6 +1,9 @@
 package com.glassehr.attendance;
 
+import com.glassehr.approval.ApprovalException;
 import com.glassehr.legalrate.LegalRateException;
+import com.glassehr.legalrate.LegalScopeException;
+import com.glassehr.tenant.EnterSettingMissingException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,7 +18,8 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 /** 근태 API 오류를 {"error": "...", "violations": [...]} 형식으로 돌려준다. */
 @RestControllerAdvice(assignableTypes = {WorkPatternController.class, HolidayController.class,
-        LaborAgreementController.class, PunchController.class})
+        LaborAgreementController.class, PunchController.class, FlexibleWorkController.class,
+        CorrectionController.class})
 public class AttendanceErrorHandler {
 
     @ExceptionHandler(AttendanceException.class)
@@ -23,11 +27,30 @@ public class AttendanceErrorHandler {
         return body(e.status(), e.getMessage(), WorkPatternDtos.ViolationView.of(e.violations()));
     }
 
+    /** 정정 요청을 결재로 올릴 때·직권 정정 재계산 때의 오류(#32, 결재선 미설정 422 등). */
+    @ExceptionHandler(ApprovalException.class)
+    ResponseEntity<Map<String, Object>> approval(ApprovalException e) {
+        return body(e.status(), e.getMessage(), List.of());
+    }
+
     /** 법령 기준값이 아직 입력되지 않았거나 겹치면 저장할 수 없다(기본값으로 검사하지 않음). */
     @ExceptionHandler(LegalRateException.class)
     ResponseEntity<Map<String, Object>> legalRate(LegalRateException e) {
         return body(HttpStatus.CONFLICT, "법령 기준값(" + e.itemCode() + ", " + e.asOfDate()
                 + " 적용)을 찾지 못해 검사할 수 없어요. 관리자에게 기준값 입력을 요청해 주세요", List.of());
+    }
+
+    /** 규모별 법령 적용 기준(legal_scope)이 없거나 겹치면 판정할 수 없다(기본값으로 판정하지 않음, #171). */
+    @ExceptionHandler(LegalScopeException.class)
+    ResponseEntity<Map<String, Object>> legalScope(LegalScopeException e) {
+        return body(HttpStatus.CONFLICT, "규모별 법령 적용 기준(" + e.key() + ", " + e.asOfDate()
+                + " 적용)을 찾지 못해 판정할 수 없어요. 관리자에게 기준 입력을 요청해 주세요", List.of());
+    }
+
+    /** 법인 상시근로자 수가 그 날짜에 등록되어 있지 않으면 규모별 판정을 하지 않는다(#171). */
+    @ExceptionHandler(EnterSettingMissingException.class)
+    ResponseEntity<Map<String, Object>> settingMissing(EnterSettingMissingException e) {
+        return body(HttpStatus.CONFLICT, e.getMessage(), List.of());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

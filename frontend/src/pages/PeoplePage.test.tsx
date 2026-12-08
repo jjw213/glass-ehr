@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import css from '../styles/global.css?raw';
-import { createMockCodeApi } from '../api/codes';
+import { createMockCodeApi, type CodeApi } from '../api/codes';
 import { createMockEmployeeApi } from '../api/employees';
 import { createMockAppointmentApi, type AppointmentApi } from '../api/appointments';
 import { ApiError } from '../api/types';
@@ -42,11 +42,11 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-  async function mount(role: ViewerRole = 'HR', appointments: AppointmentApi = createMockAppointmentApi()) {
+  async function mount(role: ViewerRole = 'HR', appointments: AppointmentApi = createMockAppointmentApi(), codes: CodeApi = createMockCodeApi()) {
     const api = createMockEmployeeApi({ employees: EMP_SEED, rrns: { 4: FAKE_RRN } });
     const toast = vi.fn();
     await act(async () => {
-      root.render(<EmployeeDirectory api={api} codes={createMockCodeApi()} viewer={{ id: `${role.toLowerCase()}-user`, role }} toast={toast} today={TODAY} appointments={appointments} />);
+      root.render(<EmployeeDirectory api={api} codes={codes} viewer={{ id: `${role.toLowerCase()}-user`, role }} toast={toast} today={TODAY} appointments={appointments} />);
     });
     await flush();
     return { api, toast };
@@ -99,10 +99,54 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     expect(names(host)).toHaveLength(EMP_SEED.length);
   });
 
-  it('인사기록카드는 인적사항·발령 이력·근로계약·근태 요약 탭을 가진다', async () => {
+  it('가져온 기록 탭은 데이터 가져오기로 옮긴 이 사원의 기록을 보여 준다 (#207)', async () => {
+    const load = vi.fn(async (empId: number) => (empId === 8 ? [
+      { target: 'CONTRACT', batchId: 3, refId: 21, refLabel: 'S01-2026 2026-01-01', fileName: 'contracts.csv', createdBy: 'hr-user', createdAt: '2026-11-10T09:30:00' },
+      { target: 'APPOINTMENT', batchId: 2, refId: 11, refLabel: 'S01-2026 A-7', fileName: 'appts.csv', createdBy: 'hr-user', createdAt: '2026-11-09T10:00:00' },
+    ] : []));
+    const api = createMockEmployeeApi({ employees: EMP_SEED });
+    await act(async () => {
+      root.render(<EmployeeDirectory api={api} codes={createMockCodeApi()} viewer={{ id: 'hr-user', role: 'HR' }} toast={vi.fn()} today={TODAY}
+        appointments={createMockAppointmentApi()} importedRecords={load} />);
+    });
+    await flush();
+    const card = await open('예시사원08');
+    await act(async () => { byText(card, '[role="tab"]', '가져온 기록').click(); });
+    await flush();
+    expect(load).toHaveBeenCalledWith(8);
+    const rows = [...card.querySelectorAll('tbody tr')].map((r) => r.textContent);
+    expect(rows[0]).toContain('근로계약');
+    expect(rows[0]).toContain('S01-2026 2026-01-01');
+    expect(rows[1]).toContain('발령 이력');
+    expect(rows[1]).toContain('2026-11-09 10:00 · hr-user');
+
+    await act(async () => { card.querySelector<HTMLButtonElement>('button[aria-label="닫기"]')!.click(); });
+    const other = await open('예시사원07');
+    await act(async () => { byText(other, '[role="tab"]', '가져온 기록').click(); });
+    await flush();
+    expect(other.textContent).toContain('데이터 가져오기로 옮긴 기록이 없어요');
+  });
+
+  it('가져온 기록 탭은 인사 담당이 아니면 잠겨 있고 불러오지 않는다 (#207)', async () => {
+    const load = vi.fn(async () => []);
+    const api = createMockEmployeeApi({ employees: EMP_SEED });
+    await act(async () => {
+      root.render(<EmployeeDirectory api={api} codes={createMockCodeApi()} viewer={{ id: 'emp-user', role: 'EMPLOYEE' }} toast={vi.fn()} today={TODAY}
+        appointments={createMockAppointmentApi()} importedRecords={load} />);
+    });
+    await flush();
+    const card = await open('예시사원08');
+    await act(async () => { byText(card, '[role="tab"]', '가져온 기록').click(); });
+    await flush();
+    expect(load).not.toHaveBeenCalled();
+    expect(card.querySelector('.emp-locked')).not.toBeNull();
+    expect(host.textContent).not.toContain('발령 이력 가져오기');
+  });
+
+  it('인사기록카드는 인적사항·발령 이력·근로계약·근태 요약·가져온 기록 탭을 가진다', async () => {
     await mount();
     const card = await open('예시사원08');
-    expect([...card.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['인적사항', '발령 이력', '근로계약', '근태 요약']);
+    expect([...card.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['인적사항', '발령 이력', '근로계약', '근태 요약', '가져온 기록']);
     expect(rowValue(card, '주소')).toBe('가상시 예시구 샘플로 8길 80');
 
     await act(async () => { byText(card, '[role="tab"]', '발령 이력').click(); });
@@ -123,7 +167,7 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     const appts = createMockAppointmentApi();
     const base = { afterDeptId: null, afterJobGradeCode: null, afterJobTitleCode: null, leaveStartDate: null, leaveEndDate: null };
     const r = await appts.bulk([emp8.empId], { ...base, apptTypeCode: 'PROMOTION', effectiveDate: '2026-10-01', afterJobGradeCode: 'G3', reason: '정기 승진' }, true);
-    await appts.bulk([emp8.empId], { ...base, apptTypeCode: 'LEAVE', effectiveDate: '2026-12-01', reason: '육아휴직', leaveStartDate: '2026-12-01', leaveEndDate: '2027-05-31' }, false);
+    await appts.bulk([emp8.empId], { ...base, apptTypeCode: 'LEAVE', effectiveDate: '2026-12-01', reason: '육아휴직', leaveStartDate: '2026-12-01', leaveEndDate: '2027-05-31', leaveTypeCode: 'PARENTAL_LEAVE' }, false);
     await appts.cancel(r.items[0].appointment!.apptId, '승진 착오');
     const spy = vi.spyOn(appts, 'byEmployee');
     await mount('HR', appts);
@@ -139,6 +183,25 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     expect(items.some((t) => t.includes('정기 승진') && t.includes('취소 대기'))).toBe(true);
     // 발령 기능 이전 사원은 입사 발령이 없으므로 명부의 입사일로 채운다
     expect(items[items.length - 1]).toContain('입사');
+  });
+
+  it('휴직코드가 사용 중지되어도 발령에 저장된 휴직 기간을 표시한다', async () => {
+    const emp8 = EMP_SEED.find((e) => e.name === '예시사원08')!;
+    const appts = createMockAppointmentApi();
+    await appts.bulk([emp8.empId], {
+      apptTypeCode: 'LEAVE', effectiveDate: '2026-12-01', reason: '육아휴직',
+      afterDeptId: null, afterJobGradeCode: null, afterJobTitleCode: null,
+      leaveStartDate: '2026-12-01', leaveEndDate: '2027-05-31', leaveTypeCode: 'PARENTAL_LEAVE',
+    }, false);
+    const codes = createMockCodeApi();
+    const leave = (await codes.codes('APPOINTMENT_TYPE', true)).find((c) => c.code === 'LEAVE')!;
+    await codes.update('APPOINTMENT_TYPE', leave.code, { ...leave, active: false });
+
+    await mount('HR', appts, codes);
+    const card = await open('예시사원08');
+    await act(async () => { byText(card, '[role="tab"]', '발령 이력').click(); });
+    await flush();
+    expect(card.querySelector('.emp-timeline li')?.textContent).toContain('2026-12-01 ~ 2027-05-31');
   });
 
   it('발령 이력을 볼 수 없으면(다른 사람 이력, 403) 서버 문구를 보이고 명부 입사일만 남긴다', async () => {

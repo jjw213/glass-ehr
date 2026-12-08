@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuRefreshCw, LuSearch, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead, cx, vars } from '../components/ui';
+import { Badge, Card, CardHead, DateField, Modal, PageHead, cx, vars } from '../components/ui';
 import {
-  APPT_STATUS_LABEL, APPT_TYPE_LABEL, APPT_TYPES, appointmentApi, BULK_MAX, cancelLabel, REGISTER_TYPES, typeFields, validateAppointment,
-  type AppointmentApi, type AppointmentFilter, type AppointmentInput, type AppointmentView, type ApptType, type BulkResult, type Snapshot,
+  APPT_STATUS_LABEL, appointmentApi, BULK_MAX, cancelLabel, LEAVE_OF_ABSENCE_TYPE, reasonLabel, registerTypes, toAppointmentBody, typeFields, validateAppointment,
+  type AppointmentApi, type AppointmentFilter, type AppointmentInput, type AppointmentView, type BulkResult, type Snapshot,
 } from '../api/appointments';
-import { codeApi, CODE_GROUP, type CodeApi } from '../api/codes';
+import { codeApi, CODE_GROUP, type Code, type CodeApi } from '../api/codes';
 import { employeeApi, flattenDepts, seoulToday, type EmployeeApi, type EmployeeSummary, type FlatDept } from '../api/employees';
 import { useCodes } from '../hooks/useCodes';
 import { isEmployedOn } from '../lib/orgTree';
@@ -14,12 +14,13 @@ import { useData } from '../state/store';
 
 /**
  * 인사발령 (#60, 인사담당자·관리자). 발령 목록(유형·기간·부서·확정 여부)·등록·확정·취소와 여러 사원 일괄 발령.
- * 사유는 근로기준법 제23조 제1항(정당한 이유 없는 전직·휴직 등 금지)에 따라 필수다.
+ * 발령유형은 공통코드(APPOINTMENT_TYPE)이고, 입력 칸은 코드의 처리방식, 사유 필수 여부는 코드의 사유 규칙이 정한다(#142).
+ * 사유 규칙 근거: 근로기준법 제23조 제1항(전직·휴직·징벌의 정당한 이유), 제27조(해고사유 서면통지). 조건부 규칙은 서버가 판단한다.
  * 화면은 메뉴만 숨기고, 실제 차단은 서버(EMP_WRITE·EMP_READ_ALL)가 한다. 일반 사원은 인사기록카드에서 본인 확정 이력만 본다.
  */
 export function AppointmentsPage() {
   const { me } = useData();
-  if (!canManageAppointments(me.role)) {
+  if (!canManageAppointments(me.role, me.permissions)) {
     return (
       <>
         <PageHead title="인사발령" />
@@ -43,6 +44,9 @@ const CONFIRMED_FILTERS: Array<{ id: ConfirmedFilter; label: string; value: bool
 export function AppointmentWorkspace({ api, employees, codes, today }: { api: AppointmentApi; employees: EmployeeApi; codes: CodeApi; today: string }) {
   const grade = useCodes(CODE_GROUP.JOB_GRADE, codes);
   const title = useCodes(CODE_GROUP.JOB_TITLE, codes);
+  const appt = useCodes(CODE_GROUP.APPOINTMENT_TYPE, codes);
+  const retire = useCodes(CODE_GROUP.RETIREMENT_REASON, codes);
+  const leaveType = useCodes(LEAVE_OF_ABSENCE_TYPE, codes);
   const [emps, setEmps] = useState<EmployeeSummary[]>([]);
   const [depts, setDepts] = useState<FlatDept[]>([]);
   const [baseError, setBaseError] = useState<string | null>(null);
@@ -65,23 +69,27 @@ export function AppointmentWorkspace({ api, employees, codes, today }: { api: Ap
   const describe = useCallback((s: Snapshot) => [deptName(s.deptId), grade.nameOf(s.jobGradeCode), title.nameOf(s.jobTitleCode), s.status ? APPT_STATUS_LABEL[s.status] : '']
     .filter(Boolean).join(' · '), [deptName, grade, title]);
   const [reload, setReload] = useState(0);
+  const registerable = useMemo(() => registerTypes(appt.codes), [appt.codes]);
 
   return (
     <>
       <PageHead title="인사발령" sub="발령을 등록하고 확정해야 사원 정보에 반영돼요. 확정된 발령은 취소 발령으로 되돌려요" />
       {baseError && <p className="badge badge--red" role="alert">{baseError}</p>}
-      <RegisterCard api={api} employees={employees} emps={emps} grades={grade.codes} titles={title.codes} today={today} empName={empName} onDone={() => setReload((n) => n + 1)} />
-      <ListCard api={api} depts={depts} empName={empName} describe={describe} reload={reload} onChanged={() => setReload((n) => n + 1)} />
+      {appt.error && <p className="badge badge--red" role="alert">{appt.error}</p>}
+      <RegisterCard api={api} employees={employees} emps={emps} types={registerable} grades={grade.codes} titles={title.codes} retireReasons={retire.codes}
+        leaveTypes={leaveType.codes} today={today} empName={empName} onDone={() => setReload((n) => n + 1)} />
+      <ListCard api={api} depts={depts} types={appt.codes} typeName={appt.nameOf} leaveTypeName={leaveType.nameOf} empName={empName} describe={describe} reload={reload} onChanged={() => setReload((n) => n + 1)} />
     </>
   );
 }
 
 // ---------------------------------------------------------------- 목록·확정·취소
 
-function ListCard({ api, depts, empName, describe, reload, onChanged }: {
-  api: AppointmentApi; depts: FlatDept[]; empName: (id: number) => string; describe: (s: Snapshot) => string; reload: number; onChanged: () => void;
+function ListCard({ api, depts, types, typeName, leaveTypeName, empName, describe, reload, onChanged }: {
+  api: AppointmentApi; depts: FlatDept[]; types: Code[]; typeName: (code: string) => string; leaveTypeName: (code: string | null | undefined) => string;
+  empName: (id: number) => string; describe: (s: Snapshot) => string; reload: number; onChanged: () => void;
 }) {
-  const [type, setType] = useState<ApptType | ''>('');
+  const [type, setType] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [deptId, setDeptId] = useState<number | null>(null);
@@ -115,9 +123,9 @@ function ListCard({ api, depts, empName, describe, reload, onChanged }: {
         <button className="glass pill" onClick={() => setRefresh((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /></button>
       } />
       <div className="toolbar appt-filters" role="search" aria-label="발령 검색">
-        <select className="input" value={type} onChange={(e) => setType(e.target.value as ApptType | '')} aria-label="발령 유형">
+        <select className="input" value={type} onChange={(e) => setType(e.target.value)} aria-label="발령 유형">
           <option value="">전체 유형</option>
-          {APPT_TYPES.map((t) => <option key={t} value={t}>{APPT_TYPE_LABEL[t]}</option>)}
+          {types.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
         </select>
         <input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="발령일 시작" />
         <input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="발령일 끝" />
@@ -147,10 +155,10 @@ function ListCard({ api, depts, empName, describe, reload, onChanged }: {
                 <td className="num emp-table__no">{a.effectiveDate}</td>
                 <td className="emp-table__name"><strong>{empName(a.empId)}</strong></td>
                 <td className="emp-table__grade">
-                  <Badge tone={a.cancelOfApptId !== null ? 'amber' : 'blue'}>{APPT_TYPE_LABEL[a.apptTypeCode] ?? a.apptTypeCode}{a.cancelOfApptId !== null ? ' 취소' : ''}</Badge>
+                  <Badge tone={a.cancelOfApptId !== null ? 'amber' : 'blue'}>{typeName(a.apptTypeCode)}{a.cancelOfApptId !== null ? ' 취소' : ''}</Badge>
                 </td>
                 <td className="hide-sm"><code>{a.apptNo}</code></td>
-                <td className="emp-table__dept">{describe(a.after)}{a.leaveStartDate ? ` (${a.leaveStartDate} ~ ${a.leaveEndDate ?? ''})` : ''}</td>
+                <td className="emp-table__dept">{describe(a.after)}{a.leaveStartDate ? ` (${[leaveTypeName(a.leaveTypeCode), `${a.leaveStartDate} ~ ${a.leaveEndDate ?? ''}`].filter(Boolean).join(' ')})` : ''}</td>
                 <td className="hide-sm">{a.reason}</td>
                 <td className="emp-table__status">
                   {a.cancelledByApptId !== null
@@ -175,7 +183,7 @@ function ListCard({ api, depts, empName, describe, reload, onChanged }: {
       )}
       <Modal open={cancelling !== null} onClose={() => setCancelling(null)} title="취소 발령 등록">
         {cancelling && (
-          <CancelForm appt={cancelling} empName={empName} onCancel={() => setCancelling(null)} onSubmit={async (reason) => {
+          <CancelForm appt={cancelling} empName={empName} typeName={typeName} onCancel={() => setCancelling(null)} onSubmit={async (reason) => {
             const target = cancelling;
             setCancelling(null);
             await act(target.apptId, () => api.cancel(target.apptId, reason), '취소 발령을 등록하지 못했어요');
@@ -186,22 +194,23 @@ function ListCard({ api, depts, empName, describe, reload, onChanged }: {
   );
 }
 
-function CancelForm({ appt, empName, onSubmit, onCancel }: { appt: AppointmentView; empName: (id: number) => string; onSubmit: (reason: string) => Promise<void>; onCancel: () => void }) {
+/** 취소 사유 필수 여부는 법령이 아니라 회사 설정(appointment.cancel_reason_required, 기본 필수, 감사 기록용)이라 서버가 검사한다. */
+function CancelForm({ appt, empName, typeName, onSubmit, onCancel }: {
+  appt: AppointmentView; empName: (id: number) => string; typeName: (code: string) => string; onSubmit: (reason: string) => Promise<void>; onCancel: () => void;
+}) {
   const [reason, setReason] = useState('');
-  const [error, setError] = useState<string | null>(null);
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!reason.trim()) { setError('취소 사유를 입력해 주세요(근로기준법 제23조)'); return; }
     void onSubmit(reason.trim());
   };
   return (
     <form className="form" onSubmit={submit} noValidate aria-label="취소 발령">
-      <p className="muted sm">{empName(appt.empId)} · {appt.effectiveDate} {APPT_TYPE_LABEL[appt.apptTypeCode]} 발령(<code>{appt.apptNo}</code>)을 되돌리는 취소 발령을 만들어요. 취소 발령을 확정해야 반영돼요.</p>
+      <p className="muted sm">{empName(appt.empId)} · {appt.effectiveDate} {typeName(appt.apptTypeCode)} 발령(<code>{appt.apptNo}</code>)을 되돌리는 취소 발령을 만들어요. 취소 발령을 확정해야 반영돼요.</p>
       <label className="field">
         <span className="field__label">취소 사유</span>
         <textarea className="input" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} rows={3} />
       </label>
-      {error && <p className="badge badge--red" role="alert">{error}</p>}
+      <p className="muted sm">회사 설정에 따라 취소 사유가 필수일 수 있어요(감사 기록용).</p>
       <div className="form__actions">
         <button type="button" className="glass pill" onClick={onCancel}>닫기</button>
         <button type="submit" className="btn btn--primary">취소 발령 등록</button>
@@ -214,13 +223,14 @@ function CancelForm({ appt, empName, onSubmit, onCancel }: { appt: AppointmentVi
 
 interface CodeOption { code: string; name: string }
 
-function RegisterCard({ api, employees, emps, grades, titles, today, empName, onDone }: {
-  api: AppointmentApi; employees: EmployeeApi; emps: EmployeeSummary[]; grades: CodeOption[]; titles: CodeOption[]; today: string;
-  empName: (id: number) => string; onDone: () => void;
+function RegisterCard({ api, employees, emps, types, grades, titles, retireReasons, leaveTypes, today, empName, onDone }: {
+  api: AppointmentApi; employees: EmployeeApi; emps: EmployeeSummary[]; types: Code[]; grades: CodeOption[]; titles: CodeOption[]; retireReasons: CodeOption[];
+  leaveTypes: CodeOption[];
+  today: string; empName: (id: number) => string; onDone: () => void;
 }) {
   const [q, setQ] = useState('');
   const [picked, setPicked] = useState<number[]>([]);
-  const [type, setType] = useState<ApptType | ''>('');
+  const [type, setType] = useState('');
   const [date, setDate] = useState(today);
   const [depts, setDepts] = useState<FlatDept[]>([]);
   const [deptError, setDeptError] = useState<string | null>(null);
@@ -229,13 +239,16 @@ function RegisterCard({ api, employees, emps, grades, titles, today, empName, on
   const [titleCode, setTitleCode] = useState('');
   const [leaveStart, setLeaveStart] = useState('');
   const [leaveEnd, setLeaveEnd] = useState('');
+  const [leaveTypeCode, setLeaveTypeCode] = useState('');
+  const [retireReason, setRetireReason] = useState('');
   const [reason, setReason] = useState('');
   const [confirmNow, setConfirmNow] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // 결과 표시는 제출할 때의 '바로 확정' 값으로 한다(제출 뒤 체크를 바꿔도 결과 문구가 바뀌지 않게)
   const [result, setResult] = useState<{ r: BulkResult; confirmed: boolean } | null>(null);
-  const f = typeFields(type);
+  const selected = types.find((t) => t.code === type);
+  const f = typeFields(selected?.sysType);
 
   useEffect(() => {
     let alive = true;
@@ -261,21 +274,23 @@ function RegisterCard({ api, employees, emps, grades, titles, today, empName, on
   const allShown = shown.length > 0 && shown.every((e) => picked.includes(e.empId));
   const toggleAll = () => setPicked((p) => (allShown ? p.filter((id) => !shown.some((e) => e.empId === id)) : [...new Set([...p, ...shown.map((e) => e.empId)])]));
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.checkValidity()) { e.currentTarget.reportValidity(); return; }
     if (picked.length === 0) { setError('발령할 사원을 선택해 주세요'); return; }
     if (picked.length > BULK_MAX) { setError(`한 번에 ${BULK_MAX}명까지 발령할 수 있어요`); return; }
     const input: AppointmentInput = {
       apptTypeCode: type, effectiveDate: date, afterDeptId: dept ? Number(dept) : null,
       afterJobGradeCode: gradeCode || null, afterJobTitleCode: titleCode || null, reason,
-      leaveStartDate: leaveStart || null, leaveEndDate: leaveEnd || null,
+      leaveStartDate: leaveStart || null, leaveEndDate: leaveEnd || null, retireReasonCode: retireReason || null,
+      leaveTypeCode: leaveTypeCode || null,
     };
-    const err = validateAppointment(input);
+    const err = validateAppointment(input, selected);
     if (err) { setError(err); return; }
     setBusy(true);
     setError(null);
     try {
-      const r = await api.bulk(picked, input, confirmNow);
+      const r = await api.bulk(picked, toAppointmentBody(input, selected?.sysType), confirmNow);
       setResult({ r, confirmed: confirmNow });
       // 성공한 사원은 선택을 풀고, 실패한 사원만 남겨 바로 다시 시도할 수 있게 한다
       setPicked(r.items.filter((i) => !i.ok).map((i) => i.empId));
@@ -308,15 +323,14 @@ function RegisterCard({ api, employees, emps, grades, titles, today, empName, on
         </fieldset>
         <label className="field">
           <span className="field__label">발령 유형</span>
-          <select className="input" value={type} onChange={(e) => setType(e.target.value as ApptType | '')}>
+          <select className="input" value={type} onChange={(e) => setType(e.target.value)}>
             <option value="">선택</option>
-            {REGISTER_TYPES.map((t) => <option key={t} value={t}>{APPT_TYPE_LABEL[t]}</option>)}
+            {types.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
           </select>
         </label>
         <label className="field">
           <span className="field__label">발령일</span>
-          <input className="input" type="date" value={date} onChange={(e) => {
-            const next = e.target.value;
+          <DateField value={date} onChange={(next) => {
             setDate(next);
             setPicked((ids) => ids.filter((id) => {
               const employee = emps.find((item) => item.empId === id);
@@ -356,6 +370,13 @@ function RegisterCard({ api, employees, emps, grades, titles, today, empName, on
         {f.leave && (
           <>
             <label className="field">
+              <span className="field__label">휴직 유형</span>
+              <select className="input" value={leaveTypeCode} onChange={(e) => setLeaveTypeCode(e.target.value)}>
+                <option value="">선택</option>
+                {leaveTypes.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+              </select>
+            </label>
+            <label className="field">
               <span className="field__label">휴직 시작일</span>
               <input className="input" type="date" value={leaveStart} onChange={(e) => setLeaveStart(e.target.value)} />
             </label>
@@ -365,8 +386,17 @@ function RegisterCard({ api, employees, emps, grades, titles, today, empName, on
             </label>
           </>
         )}
+        {f.retireReason && (
+          <label className="field">
+            <span className="field__label">퇴직사유</span>
+            <select className="input" value={retireReason} onChange={(e) => setRetireReason(e.target.value)}>
+              <option value="">선택</option>
+              {retireReasons.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+            </select>
+          </label>
+        )}
         <label className="field">
-          <span className="field__label">발령 사유 (근로기준법 제23조)</span>
+          <span className="field__label">{reasonLabel(selected)}</span>
           <textarea className="input" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} rows={2} />
         </label>
         <label className="appt-pick__all"><input type="checkbox" checked={confirmNow} onChange={(e) => setConfirmNow(e.target.checked)} /> 등록하면서 바로 확정</label>

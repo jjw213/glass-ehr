@@ -1,9 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, type Bootstrap, type Dept, type NewLeave } from '../api';
-import { setActorId } from '../api/http';
+import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, type MessagePage, type NewLeave } from '../api';
+import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler, SUPPORT_ENDED } from '../api/http';
 
-export type PageId = 'home' | 'attendance' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs';
-export const PAGE_IDS: PageId[] = ['home', 'attendance', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs'];
+const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
+export const shouldRestoreServerSession = (mode: 'http' | 'mock') => mode === 'http';
+
+export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'approvalInbox' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso' | 'targetRules' | 'forms' | 'formRequests';
+export const PAGE_IDS: PageId[] = ['home', 'attendance', 'flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'approvalInbox', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso', 'targetRules', 'forms', 'formRequests'];
 export type SceneId = 'sunset' | 'dawn' | 'night';
 
 interface Toast { id: number; text: string }
@@ -11,7 +14,15 @@ interface Toast { id: number; text: string }
 interface Store {
   /* session & data (null until signed in) */
   data: Bootstrap | null;
-  login: (loginId: string, password: string) => Promise<void>;
+  login: (enterCd: string, loginId: string, password: string) => Promise<void>;
+  /** 기존 서버 세션(예: SSO 콜백)을 앱 데이터로 복원한다. */
+  restoreSession: () => Promise<boolean>;
+  /** 그룹 관리자 법인 전환(#120). 바꾸면 화면 데이터를 모두 다시 받는다. 실패하면 false(오류는 토스트). */
+  switchEnter: (enterCd: string) => Promise<boolean>;
+  /** 지원 전환 시작·종료 후 현재 세션의 사용자로 화면 데이터를 다시 받는다. */
+  refreshSession: () => Promise<boolean>;
+  /** 법인 전환 중에는 기존 법인의 업무 화면을 숨긴다. */
+  enterSwitching: boolean;
   signOut: () => Promise<void>;
   /** called when the server says the session is gone */
   onSessionLost: (fn: () => void) => void;
@@ -21,15 +32,15 @@ interface Store {
   page: PageId; go: (p: PageId) => void;
   night: boolean; setNight: (v: boolean) => void;
   scene: SceneId; setScene: (s: SceneId) => void;
-  orgDept: string | null; setOrgDept: (d: string | null) => void;
   toasts: Toast[]; toast: (text: string) => void;
 
   /* actions → server */
   decide: (id: string, action: 'approve' | 'reject') => Promise<void>;
   addLeave: (l: NewLeave) => Promise<boolean>;
-  toggleClock: () => Promise<void>;
-  send: (threadId: string, text: string) => Promise<void>;
-  markRead: (threadId: string) => void;
+  /** 메시지(#80). 보내면 대화방 목록도 다시 받는다. 실패하면 undefined(오류는 토스트). */
+  send: (threadId: number, text: string) => Promise<ChatMessage | undefined>;
+  loadMessages: (threadId: number, beforeId?: number) => Promise<MessagePage | undefined>;
+  markRead: (threadId: number) => void;
   refreshThreads: () => Promise<void>;
 
   pendingCount: number; unreadCount: number;
@@ -47,9 +58,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [page, setPage] = useState<PageId>(readHash);
   const [night, setNight] = useState(false);
   const [scene, setScene] = useState<SceneId>('sunset');
-  const [orgDept, setOrgDept] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [enterSwitching, setEnterSwitching] = useState(false);
   const lostRef = useRef<() => void>(() => {});
+  const tabIdRef = useRef(`${Date.now()}-${Math.random()}`);
+  const restoringSessionRef = useRef(false);
 
   const go = useCallback((p: PageId) => {
     setPage(p);
@@ -69,30 +82,176 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2800);
   }, []);
 
+  /** 세션이 끝났을 때(어느 API 든 401) 한 번만 로그인 화면으로 돌아간다(#76). */
+  const signedInRef = useRef(false);
+  const sessionLost = useCallback(() => {
+    if (!signedInRef.current) return;
+    signedInRef.current = false;
+    setExpectedEnter(null);
+    setData(null); lostRef.current(); toast('세션이 만료됐어요. 다시 로그인해 주세요');
+  }, [toast]);
+  useEffect(() => {
+    setUnauthorizedHandler(sessionLost);
+    return () => setUnauthorizedHandler(null);
+  }, [sessionLost]);
+
   /** run a server call; on 401 drop back to login, otherwise show the error */
   const guard = useCallback(async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
     try { return await fn(); }
     catch (e) {
-      if (e instanceof ApiError && e.status === 401) { setActorId(null); setData(null); lostRef.current(); toast('세션이 만료됐어요. 다시 로그인해 주세요'); }
+      if (e instanceof ApiError && e.status === 401) sessionLost();
       else toast(e instanceof Error ? e.message : '알 수 없는 오류가 발생했어요');
       return undefined;
     }
-  }, [toast]);
+  }, [toast, sessionLost]);
 
   const patch = (p: Partial<Bootstrap>) => setData((d) => (d ? { ...d, ...p } : d));
 
-  const login = useCallback(async (loginId: string, password: string) => {
-    await api.login(loginId, password);   // throws ApiError on bad credentials
+  const login = useCallback(async (enterCd: string, loginId: string, password: string) => {
+    await api.login(enterCd, loginId, password);   // throws ApiError on bad credentials
     const boot = await api.bootstrap();
-    // Spring 백엔드 요청에 로그인 아이디를 싣는다(#19). 화면이 그려지기 전에 정해 둬야 첫 요청부터 실린다.
-    // 역할·권한은 서버가 DB에서 읽으므로 화면 값은 메뉴 표시에만 쓴다.
-    setActorId(boot.me.loginId);
+    // 사용자는 서버가 세션 쿠키로 식별한다(#76). 역할·권한은 서버가 DB에서 읽으므로 화면 값은 메뉴 표시에만 쓴다.
+    signedInRef.current = true;
+    setExpectedEnter(boot.me.enterCd);
     setData(boot);
   }, []);
 
+  const restoreSession = useCallback(async () => {
+    // 데모 API 는 브라우저 서버 세션이 없고 bootstrap 이 항상 샘플 데이터를 돌려준다. 자동 복원하면
+    // 첫 방문과 로그아웃 새로고침에서 로그인·인트로를 건너뛰므로 HTTP 모드의 SSO 세션만 복원한다.
+    if (!shouldRestoreServerSession(api.mode)) return false;
+    restoringSessionRef.current = true;
+    try {
+      let boot: Bootstrap;
+      try {
+        boot = await api.bootstrap();
+      } catch (e) {
+        // 최초 /auth/me 가 전환 만료를 확인하면 서버는 관리자 세션으로 되돌린 뒤
+        // SUPPORT_ENDED 를 반환한다. 별도 새로고침 흐름에 맡기지 않고 복원 작업 안에서
+        // 관리자 세션 재조회를 기다려 Root 에 정확한 복원 결과를 돌려준다.
+        if (!(e instanceof ApiError && e.status === 409 && e.code === SUPPORT_ENDED)) throw e;
+        boot = await api.bootstrap();
+      }
+      signedInRef.current = true;
+      setExpectedEnter(boot.me.enterCd);
+      setData(boot);
+      return true;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) {
+        toast(e instanceof Error ? e.message : '로그인 상태를 확인하지 못했어요');
+      }
+      return false;
+    } finally {
+      restoringSessionRef.current = false;
+    }
+  }, [toast]);
+
+  const reloadChangedSession = useCallback(async () => {
+    setEnterSwitching(true);
+    setData(null);
+    try {
+      const boot = await api.bootstrap();
+      setExpectedEnter(boot.me.enterCd);
+      setData(boot);
+    } catch {
+      signedInRef.current = false;
+      setExpectedEnter(null);
+      try { await api.logout(); } catch { /* 전환된 세션을 폐기하는 최선의 시도 */ }
+      lostRef.current();
+      toast('다른 탭의 세션 변경을 반영하지 못해 로그아웃했어요. 다시 로그인해 주세요');
+    } finally {
+      setEnterSwitching(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(SESSION_CHANGE_CHANNEL);
+    channel.onmessage = (event: MessageEvent<{ source?: string }>) => {
+      if (signedInRef.current && event.data?.source !== tabIdRef.current) void reloadChangedSession();
+    };
+    return () => channel.close();
+  }, [reloadChangedSession]);
+
+  const broadcastSessionChange = useCallback(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(SESSION_CHANGE_CHANNEL);
+    channel.postMessage({ source: tabIdRef.current });
+    channel.close();
+  }, []);
+
+  const switchEnter = useCallback(async (enterCd: string) => {
+    // 요청을 시작하는 순간부터 이전 법인 화면을 숨긴다. 서버 전환 뒤 bootstrap 이 실패하면
+    // 화면과 세션의 법인이 달라지므로 세션을 끝내고 다시 로그인하게 한다.
+    setEnterSwitching(true);
+    let switched = false;
+    try {
+      await api.switchEnter(enterCd);
+      switched = true;
+      broadcastSessionChange();
+      setData(null);
+      const boot = await api.bootstrap();
+      setExpectedEnter(boot.me.enterCd);
+      setData(boot);
+      toast(`${boot.me.enterName}(으)로 바꿨어요`);
+      return true;
+    } catch (e) {
+      if (!switched) {
+        if (e instanceof ApiError && e.status === 401) sessionLost();
+        else toast(e instanceof Error ? e.message : '알 수 없는 오류가 발생했어요');
+      } else {
+        signedInRef.current = false;
+        setExpectedEnter(null);
+        try { await api.logout(); } catch { /* 전환된 세션을 폐기하는 최선의 시도 */ }
+        setData(null);
+        lostRef.current();
+        toast('법인 전환 데이터를 불러오지 못해 로그아웃했어요. 다시 로그인해 주세요');
+      }
+      return false;
+    } finally {
+      setEnterSwitching(false);
+    }
+  }, [broadcastSessionChange, sessionLost, toast]);
+
+  const refreshSession = useCallback(async () => {
+    setEnterSwitching(true);
+    setData(null);
+    // 지원 전환은 브라우저의 모든 탭이 공유하는 Spring 세션을 바꾼다. 다른 탭도 즉시
+    // 기존 사용자 화면을 차단하고 바뀐 세션 데이터를 다시 받게 한다.
+    broadcastSessionChange();
+    try {
+      const boot = await api.bootstrap();
+      signedInRef.current = true;
+      setExpectedEnter(boot.me.enterCd);
+      setData(boot);
+      return true;
+    } catch {
+      signedInRef.current = false;
+      setExpectedEnter(null);
+      try { await api.logout(); } catch { /* 바뀐 세션을 폐기하는 최선의 시도 */ }
+      lostRef.current();
+      toast('지원 전환 화면을 불러오지 못해 로그아웃했어요. 다시 로그인해 주세요');
+      return false;
+    } finally {
+      setEnterSwitching(false);
+    }
+  }, [broadcastSessionChange, toast]);
+
+  useEffect(() => {
+    // 서버가 만료·권한 변경으로 지원 전환을 끝낸 경우에도 버튼으로 종료했을 때와 같은
+    // 재조회·탭 간 알림 흐름을 사용해, 다른 탭에 오래된 대상자 화면이 남지 않게 한다.
+    setSupportEndedHandler(() => {
+      // restoreSession 은 같은 응답을 자체적으로 재조회한다. 여기서도 refreshSession 을
+      // 시작하면 복원 결과와 화면 phase 가 서로 경합하므로 일반 API 요청에서만 처리한다.
+      if (!restoringSessionRef.current) void refreshSession();
+    });
+    return () => setSupportEndedHandler(null);
+  }, [refreshSession]);
+
   const signOut = useCallback(async () => {
+    signedInRef.current = false;
+    setExpectedEnter(null);
     try { await api.logout(); } catch { /* already gone */ }
-    setActorId(null);
     setData(null);
   }, []);
 
@@ -102,44 +261,46 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [guard, toast]);
 
   const addLeave = useCallback(async (l: NewLeave) => {
+    if (data?.me.support) {
+      toast('지원 전환 중에는 휴가를 신청할 수 없어요');
+      return false;
+    }
     const r = await guard(() => api.addLeave(l));
     if (r) { patch(r); toast('휴가 신청이 결재로 올라갔어요'); }
     return !!r;
-  }, [guard, toast]);
-
-  const toggleClock = useCallback(async () => {
-    const was = data?.attendance;
-    const r = await guard(() => api.toggleClock());
-    if (!r) return;
-    patch({ attendance: r });
-    toast(!was?.clockIn ? '출근 처리됐어요' : was.clockOut ? '퇴근을 취소했어요' : '퇴근 처리됐어요. 수고하셨어요!');
-  }, [data?.attendance, guard, toast]);
-
-  const send = useCallback(async (threadId: string, text: string) => {
-    const r = await guard(() => api.send(threadId, text));
-    if (r) patch({ threads: r });
-  }, [guard]);
-
-  const markRead = useCallback((threadId: string) => {
-    setData((d) => (d ? { ...d, threads: d.threads.map((t) => (t.id === threadId ? { ...t, unread: 0 } : t)) } : d));
-    void guard(() => api.markRead(threadId));
-  }, [guard]);
+  }, [data?.me.support, guard, toast]);
 
   const refreshThreads = useCallback(async () => {
     const r = await guard(() => api.threads());
     if (r) patch({ threads: r });
   }, [guard]);
 
-  const deptMap = useMemo(() => new Map((data?.depts ?? []).map((d) => [d.id, d])), [data?.depts]);
+  const send = useCallback(async (threadId: number, text: string) => {
+    const r = await guard(() => api.send(threadId, text));
+    if (r) await refreshThreads();
+    return r;
+  }, [guard, refreshThreads]);
+
+  const loadMessages = useCallback((threadId: number, beforeId?: number) => guard(() => api.messages(threadId, beforeId)), [guard]);
+
+  const markRead = useCallback((threadId: number) => {
+    setData((d) => (d ? { ...d, threads: d.threads.map((t) => (t.id === threadId ? { ...t, unread: 0 } : t)) } : d));
+    void guard(() => api.markRead(threadId));
+  }, [guard]);
+
+  const deptMap = useMemo(() => new Map([
+    ...(data?.legacyDepts ?? []).map((d) => [d.id, d] as const),
+    ...(data?.depts ?? []).map((d) => [d.id, d] as const),
+  ]), [data?.depts, data?.legacyDepts]);
   const dept = useCallback((id: string) => deptMap.get(id), [deptMap]);
 
   const value = useMemo<Store>(() => ({
-    data, login, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
-    page, go, night, setNight, scene, setScene, orgDept, setOrgDept, toasts, toast,
-    decide, addLeave, toggleClock, send, markRead, refreshThreads,
+    data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
+    page, go, night, setNight, scene, setScene, toasts, toast,
+    decide, addLeave, send, loadMessages, markRead, refreshThreads,
     pendingCount: data?.approvals.filter((a) => a.canDecide).length ?? 0,
     unreadCount: data?.threads.reduce((s, t) => s + t.unread, 0) ?? 0,
-  }), [data, login, signOut, dept, page, go, night, scene, orgDept, toasts, toast, decide, addLeave, toggleClock, send, markRead, refreshThreads]);
+  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, decide, addLeave, send, loadMessages, markRead, refreshThreads]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

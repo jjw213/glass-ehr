@@ -132,7 +132,22 @@ public class OracleItSchemaConfig {
         Integer dailySummary = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_DAILY_SUMMARY'", Integer.class);
         if (dailySummary == null || dailySummary == 0) {
-            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V023__attendance_daily_summary.sql"))
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V023__attendance_daily_summary.sql"),
+                    new ClassPathResource("db/oracle/V048__daily_summary_recognized_minutes.sql"))
+                    .execute(dataSource);
+        }
+        Integer approval = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'APPROVAL_DOC'", Integer.class);
+        if (approval == null || approval == 0) {
+            // #30: 공통 결재(템플릿·문서·스냅샷·처리 이력)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V024__approval.sql"))
+                    .execute(dataSource);
+        }
+        Integer overtime = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'OVERTIME_REQUEST'", Integer.class);
+        if (overtime == null || overtime == 0) {
+            // #30: 연장·휴일근로 신청, 특별연장근로 인가 정보
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V025__overtime_request.sql"))
                     .execute(dataSource);
         }
         Integer familyLeave = jdbc.queryForObject(
@@ -140,6 +155,358 @@ public class OracleItSchemaConfig {
         if (familyLeave == null || familyLeave == 0) {
             // #37: 육아휴직·단축·가족돌봄 legal_rate 항목 8개 + 신청 테이블
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V026__family_leave_request.sql"))
+                    .execute(dataSource);
+        }
+        Integer loginLog = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LOGIN_ACCESS_LOG'", Integer.class);
+        if (loginLog == null || loginLog == 0) {
+            // #76: app_user 비밀번호·잠금 열, 로그인 접속기록, Spring Session 테이블
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V027__app_user_login_session.sql"))
+                    .execute(dataSource);
+        }
+        Integer flexItems = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM legal_rate_item WHERE item_code = 'FLEX_SHORT_UNIT_PERIOD_MAX_WEEKS'",
+                Integer.class);
+        if (flexItems == null || flexItems == 0) {
+            // #38: 탄력적·선택적 근로시간제 legal_rate 항목 12개
+            new ResourceDatabasePopulator(
+                    new ClassPathResource("db/oracle/V028__legal_rate_items_flexible_work.sql")).execute(dataSource);
+        }
+        Integer flexPlan = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'FLEX_WORK_PLAN'", Integer.class);
+        if (flexPlan == null || flexPlan == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V029__flex_work_assign.sql"))
+                    .execute(dataSource);
+        }
+        Integer message = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'MSG_THREAD'", Integer.class);
+        if (message == null || message == 0) {
+            // #80: 사내 메시지 대화방·참여자·메시지·읽음
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V030__message_thread.sql"))
+                    .execute(dataSource);
+        }
+        Integer enterCompany = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ENTER_COMPANY'", Integer.class);
+        if (enterCompany == null || enterCompany == 0) {
+            // #118: 법인 마스터 + 법인별 테이블 enter_cd
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V031__enter_company_enter_cd.sql"))
+                    .execute(dataSource);
+        }
+        Integer accessorEnter = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'PRIVACY_ACCESS_LOG' AND column_name = 'ACCESSOR_ENTER_CD'", Integer.class);
+        if (accessorEnter == null || accessorEnter == 0) {
+            // #119: app_user·app_user_role 키에 법인, 개인정보 조회 로그 주체 법인
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V032__app_user_enter_cd.sql"))
+                    .execute(dataSource);
+        }
+        Integer targetEnter = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'LOGIN_ACCESS_LOG' AND column_name = 'TARGET_ENTER_CD'", Integer.class);
+        if (targetEnter == null || targetEnter == 0) {
+            // #120: GROUP_ADMIN 역할·ENTER_SWITCH 권한, 법인 전환 접속기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V033__group_admin_enter_switch.sql"))
+                    .execute(dataSource);
+        }
+        Integer siteKeyCols = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_cons_columns WHERE constraint_name = 'PK_BIZ_SITE'", Integer.class);
+        if (siteKeyCols == null || siteKeyCols < 2) {
+            // #121: 공통코드·사업장·사번 채번 키에 법인
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V034__code_site_enter_cd.sql"))
+                    .execute(dataSource);
+        }
+        Integer deptKeyCols = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_cons_columns WHERE constraint_name = 'PK_ORG_DEPT'", Integer.class);
+        if (deptKeyCols == null || deptKeyCols < 2) {
+            // #122: 부서·조직 이력 키와 부서 참조 FK 에 법인
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V035__org_dept_enter_cd.sql"))
+                    .execute(dataSource);
+        }
+        Integer rrnLogAccessorEnter = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'RRN_ACCESS_LOG' AND column_name = 'ACCESSOR_ENTER_CD'", Integer.class);
+        if (rrnLogAccessorEnter == null || rrnLogAccessorEnter == 0) {
+            // #123: 사원·주민등록번호 키와 사원 참조 FK 에 법인
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V036__employee_enter_cd.sql"))
+                    .execute(dataSource);
+        }
+        Integer codeSystemCols = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'COMMON_CODE_GROUP' AND column_name = 'SYSTEM_YN'", Integer.class);
+        if (codeSystemCols == null || codeSystemCols == 0) {
+            // #140: 시스템 그룹·기본 코드 표시, 다른 화면 편집 그룹
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V037__common_code_system_edit_page.sql"))
+                    .execute(dataSource);
+        }
+        Integer patternKeyCols = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_cons_columns WHERE constraint_name = 'PK_WORK_PATTERN'", Integer.class);
+        if (patternKeyCols == null || patternKeyCols < 2) {
+            // #125: 근무유형·배정·휴일·서면합의·첨부 키와 참조 FK 에 법인
+            new ResourceDatabasePopulator(
+                    new ClassPathResource("db/oracle/V039__work_pattern_holiday_agreement_enter_cd.sql"))
+                    .execute(dataSource);
+        }
+        Integer msgKeyCols = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_cons_columns WHERE constraint_name = 'PK_MSG_THREAD'", Integer.class);
+        if (msgKeyCols == null || msgKeyCols < 2) {
+            // #128: 사내 메시지 키와 메시지 FK 에 법인
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V040__message_enter_cd.sql"))
+                    .execute(dataSource);
+        }
+        Integer leaveTypeTables = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_LEAVE_TYPE'", Integer.class);
+        if (leaveTypeTables == null || leaveTypeTables == 0) {
+            // #143: 근태코드 그룹·처리방식(common_code.process_type)·기본 코드, 휴가 종류 상세 설정
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V041__attendance_code.sql"))
+                    .execute(dataSource);
+        }
+        Integer statutoryLeaveItems = jdbc.queryForObject("SELECT COUNT(*) FROM legal_rate_item"
+                + " WHERE item_code = 'MATERNITY_LEAVE_PAID_DAYS'", Integer.class);
+        if (statutoryLeaveItems == null || statutoryLeaveItems == 0) {
+            // #143: 법정휴가 유급 일수·난임치료휴가 legal_rate_item 항목
+            new ResourceDatabasePopulator(
+                    new ClassPathResource("db/oracle/V042__legal_rate_items_statutory_leave.sql")).execute(dataSource);
+        }
+        Integer punchKeyCols = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_cons_columns WHERE constraint_name = 'PK_ATTENDANCE_PUNCH'", Integer.class);
+        if (punchKeyCols == null || punchKeyCols < 2) {
+            // #126: 출퇴근·일별 집계·유연근무 배정·계획 키와 계획 FK 에 법인
+            new ResourceDatabasePopulator(
+                    new ClassPathResource("db/oracle/V043__attendance_record_flex_enter_cd.sql"))
+                    .execute(dataSource);
+        }
+        Integer workerTypeCol = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'WORK_PATTERN' AND column_name = 'WORKER_TYPE_CODE'", Integer.class);
+        if (workerTypeCol == null || workerTypeCol == 0) {
+            // #158: 초단시간근로자 기준 legal_rate 항목, 근무유형 적용 근로자 유형
+            new ResourceDatabasePopulator(
+                    new ClassPathResource("db/oracle/V044__work_pattern_worker_type.sql")).execute(dataSource);
+        }
+        Integer fullTimeBaselineCol = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'WORK_PATTERN' AND column_name = 'FULL_TIME_BASELINE_YN'", Integer.class);
+        if (fullTimeBaselineCol == null || fullTimeBaselineCol == 0) {
+            // #158: 통상근로자 비교 기준을 계산된 근로자 유형과 분리
+            new ResourceDatabasePopulator(
+                    new ClassPathResource("db/oracle/V045__work_pattern_full_time_baseline.sql")).execute(dataSource);
+        }
+        Integer workPolicy = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'WORK_POLICY'", Integer.class);
+        if (workPolicy == null || workPolicy == 0) {
+            // #159: 근무 정책(기록·인정 규칙)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V047__work_policy.sql"))
+                    .execute(dataSource);
+        }
+        Integer approvalDocKeyCols = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_cons_columns WHERE constraint_name = 'PK_APPROVAL_DOC'", Integer.class);
+        if (approvalDocKeyCols == null || approvalDocKeyCols < 2) {
+            // #127: 결재·연장근로·특별연장근로 인가·가족돌봄휴직 키와 내부 FK 에 법인
+            new ResourceDatabasePopulator(
+                    new ClassPathResource("db/oracle/V046__approval_overtime_family_leave_enter_cd.sql"))
+                    .execute(dataSource);
+        }
+        Integer tenantTable = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT'", Integer.class);
+        if (tenantTable == null || tenantTable == 0) {
+            // #151: 고객사 마스터와 법인 소속
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V051__tenant.sql")).execute(dataSource);
+        }
+        Integer enterSettingTables = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ENTER_SETTING'", Integer.class);
+        if (enterSettingTables == null || enterSettingTables == 0) {
+            // #131: 법인별 회사 설정과 변경 이력
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V049__enter_setting.sql"))
+                    .execute(dataSource);
+        }
+        Integer employmentSysTypes = jdbc.queryForObject("SELECT COUNT(*) FROM common_code"
+                + " WHERE group_code = 'EMPLOYMENT_TYPE' AND process_type IS NOT NULL", Integer.class);
+        if (employmentSysTypes == null || employmentSysTypes == 0) {
+            // #141: 고용형태·퇴직사유 처리방식(common_code.process_type)과 CHECK
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V050__common_code_sys_type.sql"))
+                    .execute(dataSource);
+        }
+        Integer manageEnter = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM app_permission WHERE perm_code = 'ENTER_COMPANY_MANAGE'", Integer.class);
+        if (manageEnter == null || manageEnter == 0) {
+            // #130: 법인 관리 권한(그룹 관리자)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V052__enter_company_manage.sql"))
+                    .execute(dataSource);
+        }
+        Integer apptTypeRule = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'HR_APPT_TYPE_RULE'", Integer.class);
+        if (apptTypeRule == null || apptTypeRule == 0) {
+            // #142: 발령유형 처리방식과 발령코드별 사유 규칙
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V053__appointment_type_sys_type.sql"))
+                    .execute(dataSource);
+        }
+        Integer tenantModule = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_MODULE'", Integer.class);
+        if (tenantModule == null || tenantModule == 0) {
+            // #154: 고객사별 모듈 구독
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V054__tenant_module.sql")).execute(dataSource);
+        }
+        Integer legalScope = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEGAL_SCOPE'", Integer.class);
+        if (legalScope == null || legalScope == 0) {
+            // #170: 규모별 법령 적용 기준표
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V055__legal_scope.sql"))
+                    .execute(dataSource);
+        }
+        Integer tenantAuth = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'TENANT'"
+                + " AND column_name = 'AUTH_MAX_FAILED_ATTEMPTS'", Integer.class);
+        if (tenantAuth == null || tenantAuth == 0) {
+            // #172: 고객사 설정(로그인 실패 잠금)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V056__tenant_auth_setting.sql"))
+                    .execute(dataSource);
+        }
+        Integer headcountRows = jdbc.queryForObject("SELECT COUNT(*) FROM enter_setting WHERE updated_by = 'V057'",
+                Integer.class);
+        if (headcountRows == null || headcountRows == 0) {
+            // #171: 기존 법인 상시근로자 수 30명(전역 기본값 제거)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V057__enter_regular_headcount.sql"))
+                    .execute(dataSource);
+        }
+        Integer compLeave = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'COMP_LEAVE_GRANT'", Integer.class);
+        if (compLeave == null || compLeave == 0) {
+            // #161: 연장근로 보상 방식(가산수당·보상휴가·휴일대체)과 보상휴가 발생 내역
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V058__overtime_compensation.sql"))
+                    .execute(dataSource);
+        }
+        Integer opsAccount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'OPS_ACCOUNT'", Integer.class);
+        if (opsAccount == null || opsAccount == 0) {
+            // #176: 운영자 계정과 운영자 작업 감사 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V059__ops_account.sql"))
+                    .execute(dataSource);
+        }
+        Integer headcountCalcItem = jdbc.queryForObject("SELECT COUNT(*) FROM legal_rate_item"
+                + " WHERE item_code = 'REGULAR_HEADCOUNT_CALC_PERIOD_MONTHS'", Integer.class);
+        if (headcountCalcItem == null || headcountCalcItem == 0) {
+            // #173: 상시근로자 수 산정 legal_rate 항목과 단위 RATIO
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V060__regular_headcount_calc.sql"))
+                    .execute(dataSource);
+        }
+        Integer opsTenantManage = jdbc.queryForObject("SELECT COUNT(*) FROM user_constraints"
+                + " WHERE constraint_name = 'CK_OPS_AUDIT_ACTION'"
+                + " AND search_condition_vc LIKE '%TENANT_STATUS_CHANGE%'", Integer.class);
+        if (opsTenantManage == null || opsTenantManage == 0) {
+            // #177: 운영자 고객사 상세·상태 변경·모듈 변경 감사 기록 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V061__ops_tenant_manage.sql"))
+                    .execute(dataSource);
+        }
+        Integer tenantKey = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_KEY'", Integer.class);
+        if (tenantKey == null || tenantKey == 0) {
+            // #179: 고객사별 주민등록번호 키(봉투 암호화)와 emp_rrn.key_scope
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V062__tenant_rrn_key.sql"))
+                    .execute(dataSource);
+        }
+        Integer tenantRole = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_ROLE'", Integer.class);
+        if (tenantRole == null || tenantRole == 0) {
+            // #180: 고객사별 역할·권한
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V063__tenant_role.sql"))
+                    .execute(dataSource);
+        }
+        Integer trial = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TRIAL_APPLICATION'", Integer.class);
+        if (trial == null || trial == 0) {
+            // #178: 무료체험 신청·데모 데이터 표시·운영자 감사 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V064__trial_signup.sql"))
+                    .execute(dataSource);
+        }
+        Integer apiKey = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_API_KEY'", Integer.class);
+        if (apiKey == null || apiKey == 0) {
+            // #203: 고객사 API 키·Open API 호출 기록·API 키 관리 권한
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V065__tenant_api_key.sql"))
+                    .execute(dataSource);
+        }
+        Integer tenantExport = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_EXPORT'", Integer.class);
+        if (tenantExport == null || tenantExport == 0) {
+            // #181: 계약 해지 고객사 내보내기·파기 확인서·운영자 감사 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V066__tenant_termination.sql"))
+                    .execute(dataSource);
+        }
+        Integer supportLogin = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SUPPORT_LOGIN_SESSION'", Integer.class);
+        if (supportLogin == null || supportLogin == 0) {
+            // #197: 사용자 지원 전환 권한과 전환 세션
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V067__support_login_session.sql"))
+                    .execute(dataSource);
+        }
+        Integer supportAction = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SUPPORT_LOGIN_ACTION'", Integer.class);
+        if (supportAction == null || supportAction == 0) {
+            // #198: 지원 전환 중 작업 기록과 개인정보 열람 관리자·대상자 정보
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V068__support_login_action.sql"))
+                    .execute(dataSource);
+        }
+        Integer webhook = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_WEBHOOK'", Integer.class);
+        if (webhook == null || webhook == 0) {
+            // #204: 고객사 웹훅과 전송 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V069__tenant_webhook.sql"))
+                    .execute(dataSource);
+        }
+        Integer direct = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'MSG_DIRECT_THREAD'", Integer.class);
+        if (direct == null || direct == 0) {
+            // #200: 메신저 시스템 메시지 종류와 1:1 대화방
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V070__support_login_notice.sql"))
+                    .execute(dataSource);
+        }
+        Integer sso = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_SSO_CONFIG'", Integer.class);
+        if (sso == null || sso == 0) {
+            // #205: 고객사 SSO(OIDC) 설정·사원 회사 이메일·로그인 방식 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V071__tenant_sso.sql"))
+                    .execute(dataSource);
+        }
+        Integer importBatch = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'IMPORT_BATCH'", Integer.class);
+        if (importBatch == null || importBatch == 0) {
+            // #206: 데이터 가져오기 묶음·되돌리기
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V072__data_import_batch.sql"))
+                    .execute(dataSource);
+        }
+        Integer importEmp = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'IMPORT_BATCH_ITEM' AND column_name = 'EMP_ID'", Integer.class);
+        if (importEmp == null || importEmp == 0) {
+            // #207: 가져온 건의 사원(사원 화면 "가져온 기록")
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V073__import_batch_item_emp.sql"))
+                    .execute(dataSource);
+        }
+        Integer slack = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_SLACK_CONFIG'", Integer.class);
+        if (slack == null || slack == 0) {
+            // #208: 고객사 슬랙 알림 설정과 전송 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V074__tenant_slack.sql"))
+                    .execute(dataSource);
+        }
+        Integer forms = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'FORM_DEF'", Integer.class);
+        if (forms == null || forms == 0) {
+            // #217: 신청서 양식·버전·신청서, 결재선 유형 CUSTOM:<양식 키>
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V075__form_builder.sql"))
+                    .execute(dataSource);
+        }
+        Integer correction = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_CORRECTION'", Integer.class);
+        if (correction == null || correction == 0) {
+            // #32: 근태 정정 요청과 변경 이력
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V076__attendance_correction.sql"))
+                    .execute(dataSource);
+        }
+        Integer workPeriod = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'WORK_PERIOD'", Integer.class);
+        if (workPeriod == null || workPeriod == 0) {
+            // #219: 작업 흐름·마감(단계·이력·마감 후 수정 요청)과 권한 4개
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V077__work_period.sql"))
+                    .execute(dataSource);
+        }
+        Integer leaveTypeCode = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'HR_APPOINTMENT' AND column_name = 'LEAVE_TYPE_CODE'", Integer.class);
+        if (leaveTypeCode == null || leaveTypeCode == 0) {
+            // #115: 휴직 유형과 연차 출근율 처리 규칙
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V078__leave_of_absence_type.sql"))
                     .execute(dataSource);
         }
         return new Applied();

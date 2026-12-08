@@ -22,6 +22,8 @@ export interface EmployeeView {
   currentDeptId: number | null; jobGradeCode: string | null; jobTitleCode: string | null;
   retireDate: string | null; retireReasonCode: string | null; retireReasonDetail: string | null; recordRetentionUntil: string | null;
   otherNote: string | null; rrnMasked: string | null;
+  /** 회사 이메일(소문자, 고객사 안 유일). SSO 이메일 매핑에 쓴다(#205). */
+  workEmail?: string | null;
 }
 
 /** 입사 등록(EmployeeCreateRequest). 사번은 서버가 채번한다. */
@@ -34,6 +36,8 @@ export interface EmployeeCreate {
   deptId: number | null; jobGradeCode: string | null; jobTitleCode: string | null;
   /** 선택. 응답·로그·화면 상태에 원문을 남기지 않는다. */
   rrn: string | null;
+  /** 선택. 회사 이메일(SSO 이메일 매핑, #205). */
+  workEmail?: string | null;
 }
 
 /** 조직 트리 노드(OrgDtos.DeptNode) */
@@ -46,7 +50,7 @@ export interface OrgTree { baseDate: string; roots: DeptNode[] }
 /** 원문 조회 목적(RrnAccessLog.Purpose) */
 export type RrnPurpose = 'VIEW' | 'SOCIAL_INSURANCE' | 'WITHHOLDING';
 
-/** 요청자. 백엔드는 인증 이슈 전까지 X-Actor-Id·X-Actor-Role 헤더로 받는다(docs/employee-design.md 5장). */
+/** 요청자(화면 표시·데모 모드용). 서버로 헤더를 보내지 않는다(#76: 로그인 세션으로 식별). */
 export interface Actor { id: string; role: string }
 
 export interface EmployeeApi {
@@ -58,14 +62,13 @@ export interface EmployeeApi {
   orgTree(date: string): Promise<OrgTree>;
 }
 
-const actorHeaders = (a: Actor) => ({ 'X-Actor-Id': a.id, 'X-Actor-Role': a.role });
-
+// 서버는 로그인 세션으로 요청자를 찾고 역할은 DB에서 읽는다(#76). actor 는 데모 모드(mock)의 조회 로그에만 쓴다.
 export const httpEmployeeApi: EmployeeApi = {
   list: (includeRetired) => call('GET', `/employees?includeRetired=${includeRetired}`),
   get: (empId) => call('GET', `/employees/${empId}`),
-  create: (input, actor) => call('POST', '/employees', toCreateBody(input), actorHeaders(actor)),
-  revealRrn: async (empId, purpose, actor) =>
-    (await call<{ empId: number; rrn: string }>('GET', `/employees/${empId}/rrn?purpose=${purpose}`, undefined, actorHeaders(actor))).rrn,
+  create: (input) => call('POST', '/employees', toCreateBody(input)),
+  revealRrn: async (empId, purpose) =>
+    (await call<{ empId: number; rrn: string }>('GET', `/employees/${empId}/rrn?purpose=${purpose}`)).rrn,
   orgTree: (date) => call('GET', `/org/tree?date=${encodeURIComponent(date)}`),
 };
 
@@ -99,7 +102,7 @@ export function matchesStatus(s: EmpStatus, f: StatusFilter) {
 
 /* ---------- 조직 ---------- */
 
-export interface FlatDept { deptId: number; name: string; depth: number; path: string; ancestors: number[] }
+export interface FlatDept { deptId: number; deptCode: string; name: string; depth: number; path: string; ancestors: number[] }
 
 /** 트리를 정렬 순서대로 펼친다. path 는 '개발본부 > 개발1팀' 형식. */
 export function flattenDepts(roots: DeptNode[]): FlatDept[] {
@@ -107,7 +110,7 @@ export function flattenDepts(roots: DeptNode[]): FlatDept[] {
   const walk = (nodes: DeptNode[], depth: number, names: string[], ancestors: number[]) => {
     for (const n of [...nodes].sort((a, b) => a.sortOrder - b.sortOrder || a.deptId - b.deptId)) {
       const path = [...names, n.name];
-      out.push({ deptId: n.deptId, name: n.name, depth, path: path.join(' > '), ancestors });
+      out.push({ deptId: n.deptId, deptCode: n.deptCode, name: n.name, depth, path: path.join(' > '), ancestors });
       walk(n.children, depth + 1, path, [...ancestors, n.deptId]);
     }
   };
@@ -147,6 +150,8 @@ export const MINUTES_PER_WEEK = 7 * 24 * 60;
 export const SITE_CODE_PATTERN = /^S[0-9][0-9]$/;
 const RRN_PATTERN = /^[0-9]{6}-?[0-9]{7}$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+/** 백엔드 EmployeeDtos.WORK_EMAIL 과 같은 규칙. */
+export const WORK_EMAIL_PATTERN = /^\s*[^@\s]+@[^@\s]+\.[^@\s]+\s*$/;
 
 /** 백엔드 EmployeeCreateRequest Bean Validation 과 같은 규칙(서버도 다시 검사한다). 문제가 없으면 null. */
 export function validateEmployee(i: EmployeeCreate): string | null {
@@ -169,6 +174,10 @@ export function validateEmployee(i: EmployeeCreate): string | null {
   }
   if (i.employmentNote && i.employmentNote.length > 1000) return '고용 관련 메모는 1000자 이내로 써 주세요';
   if (i.otherNote && i.otherNote.length > 1000) return '기타 사항은 1000자 이내로 써 주세요';
+  if (i.workEmail && i.workEmail.trim()) {
+    if (i.workEmail.trim().length > 254) return '회사 이메일은 254자 이내로 써 주세요';
+    if (!WORK_EMAIL_PATTERN.test(i.workEmail)) return '회사 이메일 형식이 올바르지 않아요';
+  }
   if (i.rrn !== null && !RRN_PATTERN.test(i.rrn.trim())) return '주민등록번호 형식이 올바르지 않아요(숫자 6자리-숫자 7자리)';
   return null;
 }
@@ -184,7 +193,7 @@ export function toCreateBody(i: EmployeeCreate) {
     jobFamilyCode: blank(i.jobFamilyCode), workLocationCode: blank(i.workLocationCode),
     jobGradeCode: blank(i.jobGradeCode), jobTitleCode: blank(i.jobTitleCode),
     renewalDate: blank(i.renewalDate), contractStartDate: blank(i.contractStartDate), contractEndDate: blank(i.contractEndDate),
-    rrn: blank(i.rrn),
+    rrn: blank(i.rrn), workEmail: blank(i.workEmail ?? null)?.toLowerCase() ?? null,
   };
 }
 
@@ -247,6 +256,7 @@ export function createMockEmployeeApi(seed: { employees: EmployeeView[]; rrns?: 
         workLocationCode: body.workLocationCode, employmentNote: body.employmentNote, currentDeptId: body.deptId,
         jobGradeCode: body.jobGradeCode, jobTitleCode: body.jobTitleCode, retireDate: null, retireReasonCode: null,
         retireReasonDetail: null, recordRetentionUntil: null, otherNote: body.otherNote, rrnMasked: null,
+        workEmail: body.workEmail,
       };
       employees = [...employees, created];
       if (body.rrn) rrns.set(empId, body.rrn.includes('-') ? body.rrn : `${body.rrn.slice(0, 6)}-${body.rrn.slice(6)}`);

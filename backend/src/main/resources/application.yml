@@ -32,6 +32,10 @@ spring:
     deserialization:
       # 금액·분 단위 정수 필드에 소수(2500000.5)가 오면 잘라 내지 않고 400 으로 거부한다(AGENTS.md: 금액은 원 단위 정수).
       accept-float-as-int: false
+  # 로그인 세션(#75 결정, #76 구현). 세션은 Oracle SPRING_SESSION 테이블(V027)에 저장한다. 테이블은 앱이 만들지 않는다.
+  session:
+    jdbc:
+      initialize-schema: never
 
 mybatis:
   mapper-locations: classpath:mapper/**/*.xml
@@ -40,19 +44,35 @@ mybatis:
 
 server:
   port: ${PORT:8080}
+  # 신뢰 프록시(Caddy 등) 뒤에서만 native 로 둔다(#153). 켜면 X-Forwarded-For·X-Forwarded-Host 를 접속 IP·Host 로 쓴다
+  # (Tomcat 은 사설·루프백 주소 프록시만 믿는다). none 이면 두 헤더를 믿지 않는다.
+  forward-headers-strategy: ${SERVER_FORWARD_HEADERS_STRATEGY:none}
+  servlet:
+    session:
+      # 마지막 요청 후 이 시간이 지나면 세션이 끝난다(운영 설정). 끝나면 API 가 401 을 주고 화면은 로그인으로 돌아간다.
+      timeout: ${SESSION_IDLE_TIMEOUT:30m}
+      cookie:
+        name: GHR_SESSION
+        http-only: true
+        same-site: lax
+        # HTTPS 로 서비스하는 운영에서는 true 로 둔다(.env SESSION_COOKIE_SECURE=true).
+        secure: ${SESSION_COOKIE_SECURE:false}
 
 # 주민등록번호 컬럼 암호화 키(docs/rrn-design.md). 값은 .env·비밀 저장소로만 넣는다. 비어 있으면 주민등록번호 저장·조회가 거부된다.
+# Open API 문서 자동 생성(#203). 고객사 Open API(/open-api/**)만 문서에 넣고, 내부 화면 API(/api/**)는 넣지 않는다.
+springdoc:
+  api-docs:
+    path: /open-api/v1/openapi.json
+  paths-to-match: /open-api/**
+
 glassehr:
   rrn:
     enc-keys: ${RRN_ENC_KEYS:}
     current-key-version: ${RRN_CURRENT_KEY_VERSION:}
     hmac-key: ${RRN_HMAC_KEY:}
+  # 상시근로자 수는 서버 전역 값을 두지 않는다(#171). 법인마다 회사 설정(enter_setting)에 적용시작일과 함께 넣는다.
   # 근로계약 알림 기간(일). 법정 수치가 아니라 회사 운영 설정이다(이슈 #17 완료 기준 "계약 만료 30일 전").
   # 기간제 사용기간 상한 자체(기간제법 제4조)는 legal_rate FIXED_TERM_MAX_USE_YEARS 에서 읽는다.
-  # 이 사업장의 상시근로자 수(명). 법정 수치가 아니라 회사 설정이다(AGENTS.md: 상시근로자 30인 이상 사업장 대상).
-  # 규모별 시행일이 다른 조문(근로기준법 제55조 제2항 등)은 legal_rate 의 적용 규모 하한과 이 값을 비교한다.
-  workplace:
-    regular-headcount: ${WORKPLACE_REGULAR_HEADCOUNT:30}
   contract:
     expiry-alert-days: ${CONTRACT_EXPIRY_ALERT_DAYS:30}
     fixed-term-limit-alert-days: ${CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS:30}
@@ -65,3 +85,45 @@ glassehr:
   # 본인·부서장 화면에 '한도 근접'으로 강조한다. 법정 수치가 아니라 회사 운영 설정이다(기본 240분 = 4시간).
   attendance:
     weekly-hours-warn-remain-minutes: ${WEEKLY_HOURS_WARN_REMAIN_MINUTES:240}
+  # 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 감사 기록용 회사 설정이다. 법인별 값은 회사 설정 화면에서 바꾼다.
+  appointment:
+    cancel-reason-required: ${APPOINTMENT_CANCEL_REASON_REQUIRED:1}
+  # 연장·야간·휴일근로 보상 방식(#161). 회사 운영 설정이며 법인별 값은 회사 설정 화면에서 바꾼다.
+  # comp-default-method: 0 = 가산수당(근로기준법 제56조), 1 = 보상휴가(제57조, 근로자대표 서면합의가 있어야 켤 수 있음).
+  # comp-emp-choice: 1 이면 사원이 신청할 때 보상 방식을 고를 수 있다. comp-leave-valid-days: 보상휴가 사용기한(근로일부터 일수).
+  overtime:
+    comp-default-method: ${OVERTIME_COMP_DEFAULT_METHOD:0}
+    comp-emp-choice: ${OVERTIME_COMP_EMP_CHOICE:0}
+    comp-leave-valid-days: ${COMP_LEAVE_VALID_DAYS:365}
+  # 로그인(#76). 비밀번호가 이 횟수만큼 연속으로 틀리면 lock-duration 동안 잠근다. 법정 수치가 아니라 운영 설정이다
+  # (개인정보의 안전성 확보조치 기준은 '일정 횟수 이상 인증 실패 시 접근 제한'만 요구한다, docs/auth-design.md 8장).
+  # demo-password 는 개발·시연용 데모 계정(DemoAccountSeeder) 비밀번호다. 운영에서는 비워 둔다.
+  auth:
+    max-failed-attempts: ${AUTH_MAX_FAILED_ATTEMPTS:5}
+    lock-duration: ${AUTH_LOCK_DURATION:30m}
+    demo-password: ${DEMO_ACCOUNT_PASSWORD:}
+  # 로그인 전 고객사 식별(#153, docs/saas-design.md 2.3). base-domain 을 넣으면 {slug}.{base-domain} 주소로 고객사를 정하고,
+  # 비우면(기본) 로그인 화면에서 회사 코드를 입력한다. 회사 코드 확인은 같은 IP 가 code-check-max-failures 번 틀리면
+  # code-check-window 동안 막고, 응답은 code-check-min-duration 보다 빨리 나가지 않는다. 법정 수치가 아니라 운영 설정이다.
+  saas:
+    base-domain: ${SAAS_BASE_DOMAIN:}
+    code-check-max-failures: ${SAAS_CODE_CHECK_MAX_FAILURES:10}
+    code-check-window: ${SAAS_CODE_CHECK_WINDOW:10m}
+    code-check-min-duration: ${SAAS_CODE_CHECK_MIN_DURATION:300ms}
+  # 무료체험 신청(#178, docs/saas-design.md 2.2). 법정 수치가 아니라 운영 설정이다.
+  # approval-mode: MANUAL = 운영자 승인 후 생성(기본), AUTO = 신청 즉시 생성. days: 체험 기간(일).
+  # max-per-ip·max-per-email: limit-window 동안 받는 신청 수(CAPTCHA 대신 횟수 제한).
+  # source-enter-cd: 체험 법인에 기준 데이터(공통코드·사업장·근무유형·공휴일·결재 양식)를 복사할 법인.
+  # privacy-retention-days: 거절·체험 종료 뒤 담당자 개인정보를 지우기까지 일수(동의 화면 보유기간과 같게).
+  trial:
+    approval-mode: ${TRIAL_APPROVAL_MODE:MANUAL}
+    days: ${TRIAL_DAYS:14}
+    max-per-ip: ${TRIAL_MAX_PER_IP:3}
+    max-per-email: ${TRIAL_MAX_PER_EMAIL:3}
+    limit-window: ${TRIAL_LIMIT_WINDOW:24h}
+    source-enter-cd: ${TRIAL_SOURCE_ENTER_CD:C001}
+    privacy-retention-days: ${TRIAL_PRIVACY_RETENTION_DAYS:30}
+  # 운영자 알림(#178). 비우면 서버 로그에만 남긴다. 값은 .env 로만 넣고 커밋하지 않는다.
+  ops:
+    telegram-bot-token: ${OPS_TELEGRAM_BOT_TOKEN:}
+    telegram-chat-id: ${OPS_TELEGRAM_CHAT_ID:}

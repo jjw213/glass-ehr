@@ -1,6 +1,7 @@
 package com.glassehr.appointment;
 
 import com.glassehr.appointment.HrAppointment.Snapshot;
+import com.glassehr.code.CodeSysTypes.AppointmentType;
 import com.glassehr.employee.Employee;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -37,7 +38,7 @@ final class AppointmentHistory {
      * 아니면 종료 예정일. {@code endedByApptId}는 휴직을 끝낸 복직·퇴직 발령(없으면 null).
      */
     record LeavePeriod(long empId, long leaveApptId, LocalDate startDate, LocalDate plannedEndDate, LocalDate endDate,
-            Long endedByApptId, String reason) {
+            Long endedByApptId, String reason, String leaveTypeCode) {
 
         boolean overlaps(LocalDate from, LocalDate to) {
             return !endDate.isBefore(from) && !startDate.isAfter(to);
@@ -49,13 +50,18 @@ final class AppointmentHistory {
     private final List<HrAppointment> confirmed;
     /** 이력(취소 발령과 취소된 원 발령 제외), 순서대로. */
     private final List<HrAppointment> active;
+    /** 발령코드 → 처리방식(#142). 휴직·복직·퇴직은 코드값이 아니라 처리방식으로 본다. */
+    private final Map<String, AppointmentType> types;
 
     /**
      * @param appointments 이 사원의 발령(미확정 포함, 순서 무관)
      * @param cancelLinks  취소 발령 ID → 원 발령 ID (이 사원 것만 들어 있지 않아도 된다)
+     * @param types        그 법인의 발령코드 → 처리방식
      */
-    AppointmentHistory(Employee employee, Collection<HrAppointment> appointments, Map<Long, Long> cancelLinks) {
+    AppointmentHistory(Employee employee, Collection<HrAppointment> appointments, Map<Long, Long> cancelLinks,
+            Map<String, AppointmentType> types) {
         this.employee = employee;
+        this.types = types;
         this.confirmed = appointments.stream().filter(HrAppointment::isConfirmed).sorted(ORDER).toList();
         Set<Long> cancelIds = appointments.stream().map(HrAppointment::getApptId)
                 .filter(cancelLinks::containsKey).collect(Collectors.toSet());
@@ -119,15 +125,15 @@ final class AppointmentHistory {
         List<LeavePeriod> out = new ArrayList<>();
         for (int i = 0; i < active.size(); i++) {
             HrAppointment leave = active.get(i);
-            if (!AppointmentType.LEAVE.code().equals(leave.getApptTypeCode())) {
+            if (typeOf(leave) != AppointmentType.LEAVE) {
                 continue;
             }
             LocalDate end = leave.getLeaveEndDate();
             Long endedBy = null;
             for (int j = i + 1; j < active.size(); j++) {
                 HrAppointment next = active.get(j);
-                if (AppointmentType.RETURN.code().equals(next.getApptTypeCode())
-                        || AppointmentType.RETIREMENT.code().equals(next.getApptTypeCode())) {
+                AppointmentType nextType = typeOf(next);
+                if (nextType == AppointmentType.RETURN || nextType == AppointmentType.RETIREMENT) {
                     LocalDate dayBefore = next.getEffectiveDate().minusDays(1);
                     if (!dayBefore.isAfter(end)) {
                         end = dayBefore;
@@ -140,11 +146,16 @@ final class AppointmentHistory {
                 continue;
             }
             LeavePeriod p = new LeavePeriod(Objects.requireNonNull(leave.getEmpId()), leave.getApptId(),
-                    leave.getLeaveStartDate(), leave.getLeaveEndDate(), end, endedBy, leave.getReason());
+                    leave.getLeaveStartDate(), leave.getLeaveEndDate(), end, endedBy, leave.getReason(), leave.getLeaveTypeCode());
             if (p.overlaps(from, to)) {
                 out.add(p);
             }
         }
         return out;
+    }
+
+    /** 발령의 처리방식. 코드가 목록에 없으면(삭제는 참조 중이면 막힌다) null. */
+    private AppointmentType typeOf(HrAppointment a) {
+        return types.get(a.getApptTypeCode());
     }
 }

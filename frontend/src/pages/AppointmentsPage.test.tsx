@@ -3,10 +3,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import css from '../styles/global.css?raw';
 import {
-  createMockAppointmentApi, searchQuery, toAppointmentBody, validateAppointment,
+  createMockAppointmentApi, reasonLabel, searchQuery, toAppointmentBody, validateAppointment,
   type AppointmentApi, type AppointmentInput,
 } from '../api/appointments';
-import { createMockCodeApi } from '../api/codes';
+import { createMockCodeApi, type Code, type CodeApi, type ReasonRule } from '../api/codes';
+import { CODE_GROUPS, CODES, LEAVE_OF_ABSENCE_CODES, LEAVE_OF_ABSENCE_GROUP } from '../data/codes';
 import { createMockEmployeeApi, type DeptNode, type EmployeeApi } from '../api/employees';
 import { EMP_SEED } from '../data/employees';
 import { canManageAppointments, navFor } from '../nav';
@@ -33,7 +34,7 @@ const fieldOf = (form: HTMLElement, label: string) =>
 
 const base: AppointmentInput = {
   apptTypeCode: 'TRANSFER', effectiveDate: '2026-12-01', afterDeptId: 3, afterJobGradeCode: 'G9', afterJobTitleCode: 'T9',
-  reason: ' 조직 개편 ', leaveStartDate: '2026-12-01', leaveEndDate: '2026-12-31',
+  reason: ' 조직 개편 ', leaveStartDate: '2026-12-01', leaveEndDate: '2026-12-31', leaveTypeCode: 'PERSONAL',
 };
 const active = EMP_SEED.filter((e) => !e.retireDate || e.retireDate >= TODAY);
 
@@ -46,29 +47,52 @@ describe('인사발령 메뉴 권한', () => {
   });
 });
 
+const LAW = '근로기준법 제23조 제1항';
+const codeOf = (code: string, sysType: string, reasonRule: ReasonRule, lawRef: string | null = null): Code => ({
+  groupCode: 'APPOINTMENT_TYPE', code, name: code, description: null, sortOrder: 0, active: true, system: false, sysType, reasonRule, lawRef,
+});
+const TRANSFER = codeOf('TRANSFER', 'TRANSFER', 'REQUIRED', LAW);
+const PROMOTION = codeOf('PROMOTION', 'GRADE_CHANGE', 'CONDITIONAL', LAW);
+const RETURN = codeOf('RETURN', 'RETURN', 'OPTIONAL');
+const LEAVE = codeOf('LEAVE', 'LEAVE', 'REQUIRED', LAW);
+
 describe('발령 입력 검사·요청 본문', () => {
-  it('사유는 필수다(근로기준법 제23조)', () => {
-    expect(validateAppointment({ ...base, reason: '  ' })).toBe('발령 사유를 입력해 주세요(근로기준법 제23조)');
-    expect(validateAppointment({ ...base, apptTypeCode: '' })).toBe('발령 유형을 선택해 주세요');
-    expect(validateAppointment({ ...base, afterDeptId: null })).toBe('전보할 부서를 선택해 주세요');
-    expect(validateAppointment({ ...base, apptTypeCode: 'PROMOTION', afterJobGradeCode: null })).toBe('승진할 직급을 선택해 주세요');
-    expect(validateAppointment(base)).toBeNull();
+  it('사유는 규칙이 필수일 때만 막고, 근거 문구를 붙인다(#142)', () => {
+    expect(validateAppointment({ ...base, reason: '  ' }, TRANSFER)).toBe(`발령 사유를 입력해 주세요(${LAW})`);
+    expect(validateAppointment({ ...base, reason: '  ' }, codeOf('X', 'TRANSFER', 'REQUIRED'))).toBe('발령 사유를 입력해 주세요');
+    expect(validateAppointment({ ...base, apptTypeCode: 'RETURN', reason: '' }, RETURN)).toBeNull();
+    // 조건부(직급 하향 등)는 이전 직급이 필요해 서버가 판단한다
+    expect(validateAppointment({ ...base, apptTypeCode: 'PROMOTION', reason: '' }, PROMOTION)).toBeNull();
+    expect(validateAppointment({ ...base, apptTypeCode: '' }, undefined)).toBe('발령 유형을 선택해 주세요');
+    expect(validateAppointment({ ...base, afterDeptId: null }, TRANSFER)).toBe('전보할 부서를 선택해 주세요');
+    expect(validateAppointment({ ...base, apptTypeCode: 'PROMOTION', afterJobGradeCode: null }, PROMOTION)).toBe('발령 직급을 선택해 주세요');
+    expect(validateAppointment(base, TRANSFER)).toBeNull();
+  });
+
+  it('사유란 이름은 규칙을 따른다', () => {
+    expect(reasonLabel(TRANSFER)).toBe(`발령 사유 (${LAW})`);
+    expect(reasonLabel(RETURN)).toBe('발령 사유 (선택)');
+    expect(reasonLabel(codeOf('X', 'TRANSFER', 'REQUIRED'))).toBe('발령 사유 (필수)');
   });
 
   it('휴직은 시작·종료 예정일이 필수이고 순서가 맞아야 한다', () => {
-    const leave = { ...base, apptTypeCode: 'LEAVE' as const };
-    expect(validateAppointment({ ...leave, leaveEndDate: null })).toBe('휴직 발령은 휴직 시작일과 종료 예정일을 입력해 주세요');
-    expect(validateAppointment({ ...leave, leaveStartDate: '2026-11-30' })).toBe('휴직 시작일은 발령일 이후여야 해요');
-    expect(validateAppointment({ ...leave, leaveEndDate: '2026-11-30' })).toBe('휴직 종료 예정일은 휴직 시작일 이후여야 해요');
-    expect(validateAppointment(leave)).toBeNull();
+    const leave = { ...base, apptTypeCode: 'LEAVE' };
+    // #115 휴직 유형(연차 출근율 처리를 가른다)도 필수
+    expect(validateAppointment({ ...leave, leaveTypeCode: null }, LEAVE)).toBe('휴직 발령은 휴직 유형을 선택해 주세요');
+    expect(validateAppointment({ ...leave, leaveEndDate: null }, LEAVE)).toBe('휴직 발령은 휴직 시작일과 종료 예정일을 입력해 주세요');
+    expect(validateAppointment({ ...leave, leaveStartDate: '2026-11-30' }, LEAVE)).toBe('휴직 시작일은 발령일 이후여야 해요');
+    expect(validateAppointment({ ...leave, leaveEndDate: '2026-11-30' }, LEAVE)).toBe('휴직 종료 예정일은 휴직 시작일 이후여야 해요');
+    expect(validateAppointment(leave, LEAVE)).toBeNull();
   });
 
-  it('유형이 바꾸지 않는 항목은 비워서 보낸다', () => {
-    expect(toAppointmentBody(base)).toEqual({
+  it('처리방식이 바꾸지 않는 항목은 비워서 보낸다', () => {
+    expect(toAppointmentBody(base, 'TRANSFER')).toEqual({
       apptTypeCode: 'TRANSFER', effectiveDate: '2026-12-01', afterDeptId: 3, afterJobGradeCode: null, afterJobTitleCode: null,
-      reason: '조직 개편', leaveStartDate: null, leaveEndDate: null,
+      reason: '조직 개편', leaveStartDate: null, leaveEndDate: null, retireReasonCode: null, leaveTypeCode: null,
     });
-    expect(toAppointmentBody({ ...base, apptTypeCode: 'TITLE_CHANGE', afterJobTitleCode: '' }).afterJobTitleCode).toBeNull();
+    expect(toAppointmentBody({ ...base, apptTypeCode: 'LEAVE' }, 'LEAVE').leaveTypeCode).toBe('PERSONAL');
+    expect(toAppointmentBody({ ...base, apptTypeCode: 'TITLE_CHANGE', afterJobTitleCode: '' }, 'TITLE_CHANGE').afterJobTitleCode).toBeNull();
+    expect(toAppointmentBody({ ...base, apptTypeCode: 'REWARD' }, 'RECORD_ONLY')).toMatchObject({ afterDeptId: null, afterJobGradeCode: null, leaveStartDate: null });
   });
 
   it('목록 조회는 입력한 조건만 쿼리에 담는다', () => {
@@ -84,9 +108,9 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-  async function mount(api: AppointmentApi, employees: EmployeeApi = createMockEmployeeApi({ employees: EMP_SEED })) {
+  async function mount(api: AppointmentApi, employees: EmployeeApi = createMockEmployeeApi({ employees: EMP_SEED }), codes: CodeApi = createMockCodeApi()) {
     await act(async () => {
-      root.render(<AppointmentWorkspace api={api} employees={employees} codes={createMockCodeApi()} today={TODAY} />);
+      root.render(<AppointmentWorkspace api={api} employees={employees} codes={codes} today={TODAY} />);
     });
     await flush();
   }
@@ -143,22 +167,23 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     // b 만 실패시키는 가짜 서버(예: 휴직 중 사원 승진 불가 같은 서버 규칙)
     const api = createMockAppointmentApi([], active.filter((e) => e !== b).map((e) => e.empId));
     const bulk = vi.spyOn(api, 'bulk');
-    await mount(api);
+    await mount(api, undefined, createMockCodeApi({ groups: [...CODE_GROUPS, LEAVE_OF_ABSENCE_GROUP], codes: [...CODES, ...LEAVE_OF_ABSENCE_CODES] }));
 
     await pick(a.name);
     await pick(b.name);
     await act(async () => { choose(fieldOf(form(), '발령 유형'), 'LEAVE'); });
+    await act(async () => { choose(fieldOf(form(), '휴직 유형'), 'PARENTAL_LEAVE'); });
     await act(async () => {
       type(fieldOf(form(), '발령일'), '2026-12-01');
       type(fieldOf(form(), '휴직 시작일'), '2026-12-01');
       type(fieldOf(form(), '휴직 종료 예정일'), '2027-05-31');
-      type(fieldOf(form(), '발령 사유 (근로기준법 제23조)'), '육아휴직 신청');
+      type(fieldOf(form(), `발령 사유 (${LAW})`), '육아휴직 신청');
       byText(form(), 'label', '등록하면서 바로 확정').querySelector('input')!.click();
     });
     expect(byText(form(), 'button', '2명 일괄 발령')).toBeTruthy();
     await submit();
 
-    expect(bulk).toHaveBeenCalledWith([a.empId, b.empId], expect.objectContaining({ apptTypeCode: 'LEAVE', reason: '육아휴직 신청' }), true);
+    expect(bulk).toHaveBeenCalledWith([a.empId, b.empId], expect.objectContaining({ apptTypeCode: 'LEAVE', reason: '육아휴직 신청', leaveTypeCode: 'PARENTAL_LEAVE' }), true);
     const result = host.querySelector<HTMLElement>('[aria-label="발령 결과"]')!;
     expect(result.textContent).toContain('등록·확정 1명');
     expect(result.textContent).toContain('실패 1명');
@@ -175,17 +200,61 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     expect(rowsText()[0]).toContain('2026-12-01 ~ 2027-05-31');
   });
 
-  it('사원을 고르지 않거나 사유가 없으면 서버에 보내지 않는다', async () => {
+  it('발령일을 잘못 편집한 상태에서는 이전 날짜로 제출하지 않는다', async () => {
+    const api = createMockAppointmentApi();
+    const bulk = vi.spyOn(api, 'bulk');
+    await mount(api);
+    await pick(active[0].name);
+    await act(async () => {
+      choose(fieldOf(form(), '발령 유형'), 'RETURN');
+      type(fieldOf(form(), '발령일'), '2026-02-30');
+    });
+
+    await submit();
+
+    expect(fieldOf(form(), '발령일').checkValidity()).toBe(false);
+    expect(bulk).not.toHaveBeenCalled();
+  });
+
+  it('사원을 고르지 않거나 필수 사유가 없으면 서버에 보내지 않고, 사유 선택 유형은 사유 없이 보낸다', async () => {
     const api = createMockAppointmentApi();
     const bulk = vi.spyOn(api, 'bulk');
     await mount(api);
     await submit();
     expect(form().querySelector('[role="alert"]')?.textContent).toBe('발령할 사원을 선택해 주세요');
     await pick(active[0].name);
-    await act(async () => { choose(fieldOf(form(), '발령 유형'), 'RETURN'); });
+    await act(async () => { choose(fieldOf(form(), '발령 유형'), 'TRANSFER'); });
     await submit();
-    expect(form().querySelector('[role="alert"]')?.textContent).toBe('발령 사유를 입력해 주세요(근로기준법 제23조)');
+    expect(form().querySelector('[role="alert"]')?.textContent).toBe(`발령 사유를 입력해 주세요(${LAW})`);
     expect(bulk).not.toHaveBeenCalled();
+
+    await act(async () => { choose(fieldOf(form(), '발령 유형'), 'RETURN'); });
+    expect(byText(form(), '.field__label', '발령 사유 (선택)')).toBeTruthy();
+    await submit();
+    expect(bulk).toHaveBeenCalledWith([active[0].empId], expect.objectContaining({ apptTypeCode: 'RETURN', reason: '' }), false);
+    expect(host.querySelector('[aria-label="발령 결과"]')?.textContent).toContain('등록 1명');
+  });
+
+  it('관리자가 추가한 발령코드를 바로 등록에 쓰고, 입력 칸은 처리방식이 정한다(#142)', async () => {
+    const codes = createMockCodeApi();
+    const common = { description: null, sortOrder: 80, active: true };
+    await codes.create('APPOINTMENT_TYPE', { ...common, code: 'DEMOTION', name: '강등', sysType: 'GRADE_CHANGE' });
+    await codes.updateApptRule('DEMOTION', { reasonRule: 'REQUIRED', lawRef: LAW });
+    await codes.create('APPOINTMENT_TYPE', { ...common, code: 'REWARD', name: '포상', sysType: 'RECORD_ONLY' });
+    await mount(createMockAppointmentApi(), undefined, codes);
+
+    const options = [...fieldOf(form(), '발령 유형').querySelectorAll('option')].map((o) => o.textContent);
+    expect(options).toEqual(expect.arrayContaining(['강등', '포상']));
+    expect(options).not.toContain('입사');   // 입사 처리방식은 사원 등록 때 만든다
+
+    await act(async () => { choose(fieldOf(form(), '발령 유형'), 'DEMOTION'); });
+    expect(byText(form(), '.field__label', '발령 직급')).toBeTruthy();
+    expect(byText(form(), '.field__label', `발령 사유 (${LAW})`)).toBeTruthy();
+
+    await act(async () => { choose(fieldOf(form(), '발령 유형'), 'REWARD'); });
+    expect(byText(form(), '.field__label', '발령 직급')).toBeUndefined();
+    expect(byText(form(), '.field__label', '발령 부서')).toBeUndefined();
+    expect(byText(form(), '.field__label', '발령 사유 (선택)')).toBeTruthy();
   });
 
   it('미확정 발령을 확정하고, 확정 발령은 사유를 적어 취소 발령을 만든다', async () => {
@@ -198,10 +267,14 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     await flush();
     expect(rowsText()[0]).toContain('확정');
 
+    // 취소 사유 필수 여부는 회사 설정(기본 필수)이라 서버가 거부한다
+    await act(async () => { byText(host, '.appt-actions button', '취소 발령').click(); });
+    await act(async () => { document.querySelector<HTMLFormElement>('form[aria-label="취소 발령"]')!.requestSubmit(); });
+    await flush();
+    expect(host.querySelector('.emp-list [role="alert"]')?.textContent).toBe('발령 사유를 입력해 주세요');
+
     await act(async () => { byText(host, '.appt-actions button', '취소 발령').click(); });
     const dialog = document.querySelector<HTMLFormElement>('form[aria-label="취소 발령"]')!;
-    await act(async () => { dialog.requestSubmit(); });
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('취소 사유를 입력해 주세요(근로기준법 제23조)');
     await act(async () => { type(fieldOf(dialog, '취소 사유'), '복직일 착오'); });
     await act(async () => { dialog.requestSubmit(); });
     await flush();

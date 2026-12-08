@@ -114,10 +114,10 @@ class EmployeeSchemaScriptTest {
     }
 
     private static final Pattern SEED_ROW = Pattern.compile(
-            "SELECT '(S\\d\\d-\\d{4}-\\d{3})', '(S\\d\\d)', '([^']+)', '([MF])', DATE '([\\d-]+)', '([^']+)', "
+            "SELECT enter_cd, '(S\\d\\d-\\d{4}-\\d{3})', '(S\\d\\d)', '([^']+)', '([MF])', DATE '([\\d-]+)', '([^']+)', "
                     + "(?:NULL|'[^']*'), '[^']+', '([A-Z_]+)', DATE '([\\d-]+)', (NULL|DATE '[\\d-]+'), "
                     + "(NULL|DATE '[\\d-]+'), '([A-Z_]+)', (\\d+), '([A-Z_]+)', dept_id, '([A-Z_]+)', '([A-Z_]+)' "
-                    + "FROM org_dept WHERE dept_code = '([A-Z0-9_]+)';");
+                    + "FROM org_dept WHERE enter_cd = 'C001' AND dept_code ='([A-Z0-9_]+)';");
 
     private static List<SeedEmp> seedEmployees() throws IOException {
         String sql = seed();
@@ -165,7 +165,7 @@ class EmployeeSchemaScriptTest {
             byGroup.computeIfAbsent(m.group(1), k -> new HashSet<>()).add(m.group(2));
         }
         Set<String> depts = new HashSet<>();
-        Matcher d = Pattern.compile("INSERT INTO org_dept \\(dept_code, valid_from\\) VALUES \\('([A-Z0-9_]+)'").matcher(seed());
+        Matcher d = Pattern.compile("INSERT INTO org_dept \\(enter_cd, dept_code, valid_from\\) VALUES \\('C001', '([A-Z0-9_]+)'").matcher(seed());
         while (d.find()) {
             depts.add(d.group(1));
         }
@@ -177,7 +177,8 @@ class EmployeeSchemaScriptTest {
             assertThat(byGroup.get("JOB_TITLE")).as(e.empNo()).contains(e.title());
             assertThat(depts).as(e.empNo()).contains(e.deptCode());
             assertThat(e.minutes()).isPositive();
-            if (e.type().equals(EmployeeService.FIXED_TERM)) {
+            // 시드 고용형태 FIXED_TERM 코드의 처리방식은 FIXED_TERM(V050, #141)
+            if (e.type().equals("FIXED_TERM")) {
                 assertThat(e.cEnd()).as(e.empNo()).isNotEqualTo("NULL");
             }
         }
@@ -191,7 +192,9 @@ class EmployeeSchemaScriptTest {
             expected.merge(p[0] + "/" + Integer.parseInt(p[1]), Integer.parseInt(p[2]), Math::max);
         }
         Map<String, Integer> actual = new HashMap<>();
-        Matcher m = Pattern.compile("INSERT INTO emp_no_seq \\(site_code, hire_year, last_seq\\) VALUES \\('(S\\d\\d)', (\\d{4}), (\\d+)\\);")
+        // V034(#121): 채번은 법인별. 시드는 초기 법인 C001 것만 넣는다.
+        Matcher m = Pattern.compile("INSERT INTO emp_no_seq \\(enter_cd, site_code, hire_year, last_seq\\) "
+                + "VALUES \\('C001', '(S\\d\\d)', (\\d{4}), (\\d+)\\);")
                 .matcher(seed());
         while (m.find()) {
             actual.put(m.group(1) + "/" + m.group(2), Integer.parseInt(m.group(3)));

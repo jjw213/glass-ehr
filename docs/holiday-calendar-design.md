@@ -14,7 +14,7 @@
 - 휴일근로 가산(제56조 제2항)은 근태 집계 이슈에서 다룬다.
 - 제55조 제2항은 사업장 규모별로 시행일이 다르다(부칙). 그래서 공휴일 자료 불러오기는 행마다 `PublicHolidayPaidRule`로 적용 여부를 먼저 본다.
   - legal_rate `PUBLIC_HOLIDAY_PAID_MIN_HEADCOUNT`(V018, 단위 COUNT): 그 날짜에 제55조 제2항이 적용되는 상시근로자 수 하한(명).
-  - 이 사업장 상시근로자 수는 회사 설정 `glassehr.workplace.regular-headcount`(기본 30, AGENTS.md 대상 사업장)다. 설정값 ≥ 하한이면 적용.
+  - 이 사업장 상시근로자 수는 법인 설정 `WORKPLACE_REGULAR_HEADCOUNT`(적용시작일별, 서버 기본값 없음 — #171)다. 판정은 legal_scope `PUBLIC_HOLIDAY_PAID` 와 `LegalScope.applies` 로 한다(#170·#171). 값이 없으면 409.
   - 기준값이 없으면 409(기준값 없음), 시행 전 날짜가 하나라도 있으면 422로 **전체를 거부**한다. 기본값으로 유급 판정하지 않는다.
   - 시행 전 날을 쉬게 했다면 회사휴일로 등록한다.
   - 값은 law.go.kr 부칙 원문을 확인해 시드(`legal_rate_*.sql`)로 넣는다. 들어오기 전에는 공휴일 자료를 불러올 수 없다.
