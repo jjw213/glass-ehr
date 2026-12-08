@@ -46,6 +46,7 @@ CREATE TABLE work_period (
     updated_at    TIMESTAMP(6)      DEFAULT SYSTIMESTAMP NOT NULL,
 
     CONSTRAINT pk_work_period PRIMARY KEY (enter_cd, period_kind, period_month),
+    CONSTRAINT ck_work_period_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_work_period_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd)
 );
 
@@ -64,6 +65,8 @@ CREATE TABLE work_period_hist (
     acted_at        TIMESTAMP(6)      DEFAULT SYSTIMESTAMP NOT NULL,
 
     CONSTRAINT pk_work_period_hist PRIMARY KEY (enter_cd, hist_id),
+    CONSTRAINT ck_work_period_hist_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_work_period_hist_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_work_period_hist_period FOREIGN KEY (enter_cd, period_kind, period_month)
         REFERENCES work_period (enter_cd, period_kind, period_month),
     CONSTRAINT ck_work_period_hist_reason CHECK (action <> 'REVERT' OR reason IS NOT NULL)
@@ -93,6 +96,7 @@ CREATE TABLE work_period_correction (
     resolved_at         TIMESTAMP(6),
 
     CONSTRAINT pk_work_period_correction PRIMARY KEY (enter_cd, correction_id),
+    CONSTRAINT ck_work_period_corr_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_work_period_corr_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_work_period_corr_emp FOREIGN KEY (enter_cd, requester_emp_id) REFERENCES employee (enter_cd, emp_id),
     CONSTRAINT ck_work_period_corr_resolved CHECK ((status = 'RESOLVED' AND resolution IS NOT NULL)

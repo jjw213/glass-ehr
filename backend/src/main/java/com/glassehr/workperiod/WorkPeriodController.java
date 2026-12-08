@@ -4,7 +4,9 @@ import com.glassehr.approval.ApprovalException;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.PeriodCorrectionService.Resolution;
 import com.glassehr.workperiod.WorkPeriodService.PeriodView;
 import com.glassehr.workperiod.WorkPeriodStore.CorrectionRow;
@@ -26,8 +28,10 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 작업 흐름·마감 API(#219, docs/common-parts-design.md 5장). 종류는 경로({@link WorkPeriodKind} 이름), 월은 YYYY-MM.
  * 법인은 세션에서만 꺼낸다. 종류별 권한은 서비스가 다시 본다(근태·급여 권한이 다름).
+ * 모듈은 근태: 설계 5장의 첫 사용처가 근태 월 마감이고, 급여 월 계산도 그 월 근태 마감이 먼저다(5.1).
  */
 @RestController
+@RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/work-periods")
 public class WorkPeriodController {
 
