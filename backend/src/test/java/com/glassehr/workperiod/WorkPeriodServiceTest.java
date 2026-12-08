@@ -6,17 +6,20 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 
 /** 작업 기간 단계 진행·되돌리기·잠금(docs/common-parts-design.md 5.1~5.3). 법인·사용자는 가짜 값. */
@@ -82,6 +85,27 @@ class WorkPeriodServiceTest {
         guard.requireOpen(ENTER, ATT, MONTH);
 
         verify(store).lockStage(ENTER, ATT, MONTH, "work-period-guard");
+    }
+
+    @Test
+    void 월초_재계산은_전월과_당월을_순서대로_잠근다() {
+        LocalDate first = LocalDate.of(2099, 3, 1);
+        when(store.lockStage(ENTER, ATT, YearMonth.of(2099, 2), "work-period-guard")).thenReturn("OPEN");
+        when(store.lockStage(ENTER, ATT, YearMonth.of(2099, 3), "work-period-guard")).thenReturn("OPEN");
+
+        assertThat(guard.lockAttendanceRecalculation(ENTER, first)).isEqualTo(first.minusDays(1));
+
+        InOrder order = inOrder(store);
+        order.verify(store).lockStage(ENTER, ATT, YearMonth.of(2099, 2), "work-period-guard");
+        order.verify(store).lockStage(ENTER, ATT, YearMonth.of(2099, 3), "work-period-guard");
+    }
+
+    @Test
+    void 전월이_마감됐으면_월초_재계산을_당월부터_시작한다() {
+        LocalDate first = LocalDate.of(2099, 3, 1);
+        when(store.lockStage(ENTER, ATT, YearMonth.of(2099, 2), "work-period-guard")).thenReturn("CLOSED");
+
+        assertThat(guard.lockAttendanceRecalculation(ENTER, first)).isEqualTo(first);
     }
 
     @Test

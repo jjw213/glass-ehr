@@ -8,6 +8,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -35,6 +37,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -216,6 +219,16 @@ class CorrectionServiceTest {
         assertThat(v.approvalId()).isNull();
         verify(approvals, never()).submit(any(), any(), anyLong(), any(), anyLong());
         verify(workHours).recalculate(ENTER, 5L, DAY.minusDays(1), DAY, "CORRECTION-77");
+    }
+
+    @Test
+    void 직권_정정은_재계산_기간을_사원보다_먼저_잠근다() {
+        service.direct(hr, new DirectRequest(5L, DAY, DAY.atTime(9, 0), DAY.atTime(18, 0), "단말기 고장"));
+
+        InOrder order = inOrder(periodStore, employees);
+        order.verify(periodStore, times(2)).lockStage(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(DAY),
+                "work-period-guard");
+        order.verify(employees).findForUpdate(ENTER, 5L);
     }
 
     @Test

@@ -5,11 +5,9 @@ import com.glassehr.approval.ApprovalException;
 import com.glassehr.attendance.CorrectionDtos.CorrectionView;
 import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.workperiod.WorkPeriodGuard;
-import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -66,11 +64,11 @@ public class CorrectionApprovalHandler implements ApprovalCompletionHandler {
         AttendanceCorrection c = lock(enterCd, requestRef);
         // 근태 월이 마감(CLOSED)되면 그 월 근무일 대상 정정을 승인하지 않는다(docs/common-parts-design.md 5.2).
         // 검토(REVIEW) 단계에서는 결재 진행 중인 건 처리를 허용한다.
-        periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(c.getWorkDate()));
+        LocalDate recalculateFrom = periods.lockAttendanceRecalculation(enterCd, c.getWorkDate());
         c.decide(AttendanceCorrection.Status.APPROVED, now());
         // 집계 SQL(MyBatis)이 승인 상태를 보도록 먼저 DB에 쓴다.
         corrections.saveAndFlush(c);
-        recalculate(workHours, periods, c);
+        recalculate(workHours, c, recalculateFrom);
     }
 
     @Override
@@ -84,14 +82,8 @@ public class CorrectionApprovalHandler implements ApprovalCompletionHandler {
     }
 
     /** 확정된 정정의 전날부터 근무일 집계를 다시 계산한다(주 단위로 넓혀 계산). 계산자는 정정 번호로 남긴다. */
-    static void recalculate(WorkHoursService workHours, WorkPeriodGuard periods, AttendanceCorrection c) {
+    static void recalculate(WorkHoursService workHours, AttendanceCorrection c, LocalDate from) {
         try {
-            // 정정 출근은 전날 자정 넘김 근무의 퇴근 경계도 바꾸므로 전날이 속한 주까지 갱신한다.
-            // 단, 전날이 마감된 앞 월이면 그 월은 건드리지 않는다(설계 5.2, 재계산은 마감 월 행을 그대로 둔다).
-            LocalDate from = c.getWorkDate().minusDays(1);
-            if (periods.isLocked(c.getEnterCd(), WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(from))) {
-                from = c.getWorkDate();
-            }
             workHours.recalculate(c.getEnterCd(), c.getEmpId(), from, c.getWorkDate(),
                     "CORRECTION-" + c.getCorrectionId());
         } catch (LegalRateException e) {

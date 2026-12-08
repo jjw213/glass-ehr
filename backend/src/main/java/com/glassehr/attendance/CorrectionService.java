@@ -86,9 +86,11 @@ public class CorrectionService {
     /** 인사담당 직권 정정. 결재 없이 확정하고 그 주 집계를 다시 계산한다. */
     @Transactional
     public CorrectionView direct(AuthUser user, DirectRequest req) {
+        // 재계산 대상 기간을 월순으로 모두 잠근 다음 사원 행을 잠가 다른 월 정정과의 교착을 피한다.
+        LocalDate recalculateFrom = periods.lockAttendanceRecalculation(user.enterCd(), req.workDate());
         AttendanceCorrection c = save(user, req.empId(), req.workDate(), req.inAt(), req.outAt(), req.reason(),
                 AttendanceCorrection.Origin.HR_DIRECT);
-        CorrectionApprovalHandler.recalculate(workHours, periods, c);
+        CorrectionApprovalHandler.recalculate(workHours, c, recalculateFrom);
         return CorrectionView.of(c, null);
     }
 

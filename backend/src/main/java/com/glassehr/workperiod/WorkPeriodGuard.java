@@ -1,6 +1,9 @@
 package com.glassehr.workperiod;
 
 import java.time.YearMonth;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import org.springframework.stereotype.Component;
 
 /**
@@ -38,6 +41,54 @@ public class WorkPeriodGuard {
             throw WorkPeriodException.locked(month + " " + kind.label() + "이 마감되어 바꿀 수 없어요."
                     + " 마감 후 수정 요청을 내 주세요");
         }
+    }
+
+    /**
+     * 출퇴근 잠금 대기 중 월 경계를 넘는 경우에 대비해 현재 월과 다음 월을 월순으로 미리 잠근다.
+     * 반환값에는 마감된 월만 들어 있다.
+     */
+    public Set<YearMonth> lockPunchWindow(String enterCd, YearMonth month) {
+        Set<YearMonth> locked = new HashSet<>();
+        for (YearMonth candidate : List.of(month, month.plusMonths(1))) {
+            if (WorkPeriodKind.ATTENDANCE_MONTH.isLocked(
+                    store.lockStage(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, candidate, LOCK_ACTOR))) {
+                locked.add(candidate);
+            }
+        }
+        return Set.copyOf(locked);
+    }
+
+    /**
+     * 정정으로 다시 계산할 전날 월과 근무일 월을 월순으로 잠근다. 근무일 월은 열려 있어야 하며,
+     * 전날 월이 마감됐으면 재계산 시작일을 근무일로 좁힌다.
+     */
+    public java.time.LocalDate lockAttendanceRecalculation(String enterCd, java.time.LocalDate workDate) {
+        java.time.LocalDate previousDate = workDate.minusDays(1);
+        YearMonth previous = YearMonth.from(previousDate);
+        YearMonth current = YearMonth.from(workDate);
+        boolean previousLocked = false;
+        for (YearMonth candidate : previous.equals(current) ? List.of(current) : List.of(previous, current)) {
+            boolean locked = WorkPeriodKind.ATTENDANCE_MONTH.isLocked(
+                    store.lockStage(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, candidate, LOCK_ACTOR));
+            if (candidate.equals(previous)) {
+                previousLocked = locked;
+            }
+            if (candidate.equals(current) && locked) {
+                throw locked(current, WorkPeriodKind.ATTENDANCE_MONTH);
+            }
+        }
+        return previousLocked ? workDate : previousDate;
+    }
+
+    public void requirePunchMonthOpen(YearMonth month, Set<YearMonth> lockedMonths) {
+        if (lockedMonths.contains(month)) {
+            throw locked(month, WorkPeriodKind.ATTENDANCE_MONTH);
+        }
+    }
+
+    private static WorkPeriodException locked(YearMonth month, WorkPeriodKind kind) {
+        return WorkPeriodException.locked(month + " " + kind.label() + "이 마감되어 바꿀 수 없어요."
+                + " 마감 후 수정 요청을 내 주세요");
     }
 
     /**
