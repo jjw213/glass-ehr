@@ -42,6 +42,10 @@ class WorkPeriodServiceTest {
         guard = new WorkPeriodGuard(store);
         when(store.history(any(), any(), any())).thenReturn(List.of());
         when(store.stage(any(), any(), any())).thenReturn(Optional.empty());
+        when(store.lockStage(any(), any(), any(), anyString())).thenAnswer(invocation -> {
+            WorkPeriodKind kind = invocation.getArgument(1);
+            return kind.firstStage();
+        });
     }
 
     private static HttpStatus status(Throwable e) {
@@ -57,9 +61,9 @@ class WorkPeriodServiceTest {
 
     @Test
     void 잠긴_단계면_requireOpen이_409로_거부한다() {
-        when(store.stage(ENTER, ATT, MONTH)).thenReturn(Optional.of("REVIEW"));
+        when(store.lockStage(ENTER, ATT, MONTH, "work-period-guard")).thenReturn("REVIEW");
         guard.requireOpen(ENTER, ATT, MONTH);
-        when(store.stage(ENTER, ATT, MONTH)).thenReturn(Optional.of("CLOSED"));
+        when(store.lockStage(ENTER, ATT, MONTH, "work-period-guard")).thenReturn("CLOSED");
         assertThatThrownBy(() -> guard.requireOpen(ENTER, ATT, MONTH))
                 .isInstanceOf(WorkPeriodException.class)
                 .satisfies(e -> assertThat(status(e)).isEqualTo(HttpStatus.CONFLICT));
@@ -71,6 +75,13 @@ class WorkPeriodServiceTest {
         assertThat(guard.isLocked(ENTER, PAY, MONTH)).isTrue();
         when(store.stage(ENTER, PAY, MONTH)).thenReturn(Optional.of("PAID"));
         assertThat(guard.isLocked(ENTER, PAY, MONTH)).isTrue();
+    }
+
+    @Test
+    void 저장_전_검사는_단계_변경과_같은_기간_행을_잠근다() {
+        guard.requireOpen(ENTER, ATT, MONTH);
+
+        verify(store).lockStage(ENTER, ATT, MONTH, "work-period-guard");
     }
 
     @Test

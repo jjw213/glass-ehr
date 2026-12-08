@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class WorkPeriodGuard {
 
+    private static final String LOCK_ACTOR = "work-period-guard";
+
     private final WorkPeriodStore store;
 
     public WorkPeriodGuard(WorkPeriodStore store) {
@@ -31,7 +33,8 @@ public class WorkPeriodGuard {
 
     /** 그 월이 잠겼으면 409. */
     public void requireOpen(String enterCd, WorkPeriodKind kind, YearMonth month) {
-        if (isLocked(enterCd, kind, month)) {
+        // 쓰기 트랜잭션이 끝날 때까지 단계 변경과 같은 기간 행 잠금을 유지한다.
+        if (kind.isLocked(store.lockStage(enterCd, kind, month, LOCK_ACTOR))) {
             throw WorkPeriodException.locked(month + " " + kind.label() + "이 마감되어 바꿀 수 없어요."
                     + " 마감 후 수정 요청을 내 주세요");
         }
@@ -41,7 +44,9 @@ public class WorkPeriodGuard {
      * 그 월이 {@code stage} 단계 이상이면 409. 근태 REVIEW(검토)부터 관리자 외 근태 정정 신청을 마감할 때 쓴다(설계 5.2).
      */
     public void requireBefore(String enterCd, WorkPeriodKind kind, YearMonth month, String stage, String message) {
-        if (kind.indexOf(stage(enterCd, kind, month)) >= kind.indexOf(stage)) {
+        // 검사 뒤 저장하기 전에 단계가 바뀌지 않도록 단계 변경과 같은 행을 잠근다.
+        String current = store.lockStage(enterCd, kind, month, LOCK_ACTOR);
+        if (kind.indexOf(current) >= kind.indexOf(stage)) {
             throw WorkPeriodException.locked(message);
         }
     }

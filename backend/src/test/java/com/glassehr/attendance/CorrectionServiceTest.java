@@ -79,6 +79,7 @@ class CorrectionServiceTest {
         when(approvals.submit(anyString(), anyString(), anyLong(), anyString(), anyLong())).thenReturn(300L);
         periodStore = mock(WorkPeriodStore.class);
         when(periodStore.stage(any(), any(), any())).thenReturn(Optional.empty());
+        when(periodStore.lockStage(any(), any(), any(), any())).thenReturn("OPEN");
         service = new CorrectionService(corrections, employees, approvals, workHours, new WorkPeriodGuard(periodStore),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
@@ -88,6 +89,8 @@ class CorrectionServiceTest {
     private void attendanceStage(String stage) {
         when(periodStore.stage(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(DAY)))
                 .thenReturn(Optional.of(stage));
+        when(periodStore.lockStage(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(DAY), "work-period-guard"))
+                .thenReturn(stage);
     }
 
     @Test

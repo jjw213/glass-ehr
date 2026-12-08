@@ -51,6 +51,7 @@ class CorrectionApprovalHandlerTest {
         when(corrections.findForUpdate(ENTER, 77L)).thenReturn(Optional.of(pending));
         periodStore = mock(WorkPeriodStore.class);
         when(periodStore.stage(any(), any(), any())).thenReturn(Optional.empty());
+        when(periodStore.lockStage(any(), any(), any(), any())).thenReturn("OPEN");
         handler = new CorrectionApprovalHandler(corrections, workHours, new WorkPeriodGuard(periodStore),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
@@ -59,6 +60,8 @@ class CorrectionApprovalHandlerTest {
 
     private void attendanceStage(YearMonth month, String stage) {
         when(periodStore.stage(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, month)).thenReturn(Optional.of(stage));
+        when(periodStore.lockStage(ENTER, WorkPeriodKind.ATTENDANCE_MONTH, month, "work-period-guard"))
+                .thenReturn(stage);
     }
 
     @Test
