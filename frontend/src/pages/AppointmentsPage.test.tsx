@@ -195,6 +195,22 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     expect(rowsText()[0]).toContain('2026-12-01 ~ 2027-05-31');
   });
 
+  it('발령일을 잘못 편집한 상태에서는 이전 날짜로 제출하지 않는다', async () => {
+    const api = createMockAppointmentApi();
+    const bulk = vi.spyOn(api, 'bulk');
+    await mount(api);
+    await pick(active[0].name);
+    await act(async () => {
+      choose(fieldOf(form(), '발령 유형'), 'RETURN');
+      type(fieldOf(form(), '발령일'), '2026-02-30');
+    });
+
+    await submit();
+
+    expect(fieldOf(form(), '발령일').checkValidity()).toBe(false);
+    expect(bulk).not.toHaveBeenCalled();
+  });
+
   it('사원을 고르지 않거나 필수 사유가 없으면 서버에 보내지 않고, 사유 선택 유형은 사유 없이 보낸다', async () => {
     const api = createMockAppointmentApi();
     const bulk = vi.spyOn(api, 'bulk');

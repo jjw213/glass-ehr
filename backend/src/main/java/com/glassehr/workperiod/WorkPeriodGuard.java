@@ -36,4 +36,13 @@ public class WorkPeriodGuard {
                     + " 마감 후 수정 요청을 내 주세요");
         }
     }
+
+    /**
+     * 그 월이 {@code stage} 단계 이상이면 409. 근태 REVIEW(검토)부터 관리자 외 근태 정정 신청을 마감할 때 쓴다(설계 5.2).
+     */
+    public void requireBefore(String enterCd, WorkPeriodKind kind, YearMonth month, String stage, String message) {
+        if (kind.indexOf(stage(enterCd, kind, month)) >= kind.indexOf(stage)) {
+            throw WorkPeriodException.locked(message);
+        }
+    }
 }

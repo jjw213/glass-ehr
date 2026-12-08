@@ -262,7 +262,7 @@ class WorkHoursServiceTest {
     @Test
     void 승인된_반차를_입력으로_넣는다() {
         when(leaves.approvedLeaves(anyLong(), any(), any())).thenReturn(
-                Map.of(MON, new WorkHoursCalculator.Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_AM, 240)));
+                Map.of(MON, new WorkHoursCalculator.Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_AM, 240, true)));
         DailyWorkSummaryRow r = service.recalculate(ENTER,EMP, MON, MON, "hr1").get(0);
         assertThat(r.leaveKind()).isEqualTo("HALF_DAY_AM");
         assertThat(r.leaveMinutes()).isEqualTo(240);
@@ -343,6 +343,44 @@ class WorkHoursServiceTest {
                 punch(AttendancePunch.Type.OUT, MON.plusDays(1).atTime(18, 0)));
         assertThat(WorkHoursService.pairShift(list, MON)).isEqualTo(new Shift(MON.atTime(9, 0), MON.atTime(18, 10)));
         assertThat(WorkHoursService.pairShift(list, MON.plusDays(1)).end()).isEqualTo(MON.plusDays(1).atTime(18, 0));
+    }
+
+    @Test
+    void 승인_정정이_있는_근무일은_원시_기록_대신_정정_시각을_쓴다() {
+        // #32: 월요일 퇴근 누락 → 정정 09:00~18:00. 화요일 원시 기록은 그대로.
+        List<PunchRecord> list = List.of(punch(AttendancePunch.Type.IN, MON.atTime(9, 3)),
+                punch(AttendancePunch.Type.IN, MON.plusDays(1).atTime(9, 0)),
+                punch(AttendancePunch.Type.OUT, MON.plusDays(1).atTime(18, 0)));
+        Map<LocalDate, DailyWorkSummaryMapper.CorrectedShift> corrected = Map.of(MON,
+                new DailyWorkSummaryMapper.CorrectedShift(MON, MON.atTime(9, 0), MON.atTime(18, 0)));
+        assertThat(WorkHoursService.pairShift(list, corrected, MON))
+                .isEqualTo(new Shift(MON.atTime(9, 0), MON.atTime(18, 0)));
+        assertThat(WorkHoursService.pairShift(list, corrected, MON.plusDays(1)))
+                .isEqualTo(new Shift(MON.plusDays(1).atTime(9, 0), MON.plusDays(1).atTime(18, 0)));
+    }
+
+    @Test
+    void 다음_근무일_정정_출근이_앞_근무일_퇴근의_경계가_된다() {
+        // 월 22:00 출근(원시), 화 출근을 06:00 으로 정정 → 월 근무의 퇴근은 화 06:00 전 것만.
+        List<PunchRecord> list = List.of(punch(AttendancePunch.Type.IN, MON.atTime(22, 0)),
+                punch(AttendancePunch.Type.OUT, MON.plusDays(1).atTime(5, 0)),
+                punch(AttendancePunch.Type.OUT, MON.plusDays(1).atTime(7, 0)),
+                punch(AttendancePunch.Type.IN, MON.plusDays(1).atTime(9, 0)));
+        Map<LocalDate, DailyWorkSummaryMapper.CorrectedShift> corrected = Map.of(MON.plusDays(1),
+                new DailyWorkSummaryMapper.CorrectedShift(MON.plusDays(1), MON.plusDays(1).atTime(6, 0),
+                        MON.plusDays(1).atTime(15, 0)));
+        assertThat(WorkHoursService.pairShift(list, corrected, MON).end()).isEqualTo(MON.plusDays(1).atTime(5, 0));
+    }
+
+    @Test
+    void 정정_퇴근도_다음_근무일_출근을_넘지_않는다() {
+        List<PunchRecord> list = List.of(punch(AttendancePunch.Type.IN, MON.plusDays(1).atTime(9, 0)),
+                punch(AttendancePunch.Type.OUT, MON.plusDays(1).atTime(18, 0)));
+        Map<LocalDate, DailyWorkSummaryMapper.CorrectedShift> corrected = Map.of(MON,
+                new DailyWorkSummaryMapper.CorrectedShift(MON, MON.atTime(22, 0), MON.plusDays(1).atTime(10, 0)));
+
+        assertThat(WorkHoursService.pairShift(list, corrected, MON))
+                .isEqualTo(new Shift(MON.atTime(22, 0), MON.plusDays(1).atTime(9, 0)));
     }
 
     @Test

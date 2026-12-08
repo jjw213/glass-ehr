@@ -132,19 +132,19 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
         {data === null ? (
           <p className="muted code-empty">불러오는 중…</p>
         ) : (
-          <table className="code-table" aria-label="역할 목록">
+          <table className="code-table table--cards" aria-label="역할 목록">
             <thead>
               <tr><th>역할</th><th className="hide-sm">권한</th><th>사용</th><th /></tr>
             </thead>
             <tbody>
               {data.roles.map((r) => (
                 <tr key={r.roleCode}>
-                  <td>
+                  <td className="table__main">
                     {r.roleName} {r.builtin && <Badge>기본</Badge>} {r.computed && <Badge tone="amber">자동</Badge>}
                   </td>
                   <td className="hide-sm sm">{r.permissions.length === 0 ? '—' : r.permissions.map(permName).join(', ')}</td>
-                  <td>{r.userCount === null ? '자동' : `${r.userCount}명`}</td>
-                  <td className="code-table__actions">
+                  <td className="nowrap" data-label="사용">{r.userCount === null ? '자동' : `${r.userCount}명`}</td>
+                  <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost" onClick={() => openEdit(r)} aria-label={`${r.roleName} 수정`}>수정</button>
                     {!r.computed && (
                       <button className="btn btn--ghost" onClick={() => void openUsage(r)} aria-label={`${r.roleName} 사용처`}>사용처</button>
@@ -198,6 +198,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
             {usage.members.length === 0 ? (
               <p className="muted">이 역할을 가진 계정이 없어요</p>
             ) : (
+              <div className="table-wrap">
               <table className="code-table" aria-label="사용처 목록">
                 <thead><tr><th>법인</th><th>아이디</th><th /></tr></thead>
                 <tbody>
@@ -205,7 +206,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
                     <tr key={`${m.enterCd}:${m.loginId}`}>
                       <td>{m.enterName}</td>
                       <td>{m.loginId}{!m.active && ' (사용 안 함)'}</td>
-                      <td className="code-table__actions">
+                      <td className="code-table__actions btn-row">
                         <button className="btn btn--ghost" aria-label={`${m.loginId} 빼기`}
                           disabled={currentEnterCd !== undefined && m.enterCd !== currentEnterCd}
                           title={currentEnterCd !== undefined && m.enterCd !== currentEnterCd ? '이 역할을 빼려면 해당 법인으로 전환해 주세요' : undefined}
@@ -217,6 +218,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
             <form className="form" onSubmit={(e) => {
               e.preventDefault();

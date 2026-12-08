@@ -18,7 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Oracle 실DB에서 V076 작업 기간·이력(감사 기록) 제약과 잠금을 검증한다. 실행 조건: {@code ORACLE_IT=true}.
+ * Oracle 실DB에서 V077 작업 기간·이력(감사 기록) 제약과 잠금을 검증한다. 실행 조건: {@code ORACLE_IT=true}.
  * 귀속월은 가짜 값(2099년)이며 각 테스트는 롤백한다.
  */
 @SpringBootTest

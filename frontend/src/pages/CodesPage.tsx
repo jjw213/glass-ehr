@@ -266,7 +266,7 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
             title={current ? current.name : '코드'}
             sub={current?.description ?? undefined}
             right={current && (
-              <div className="code-head-actions">
+              <div className="code-head-actions btn-row">
                 {!readOnly && <button className="btn btn--ghost icon-only" onClick={() => openGroupEdit(current)} aria-label={`${current.name} 그룹 수정`}><LuPencil /></button>}
                 <span title={groupBlock ?? undefined}>
                   <button className="btn btn--ghost icon-only" onClick={() => askDelete({ kind: 'group', group: current })} disabled={!!groupBlock || codes === null} aria-label={`${current.name} 그룹 삭제`}><LuTrash2 /></button>
@@ -324,7 +324,7 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
                           ? <span className="muted sm">{c.active ? '사용' : '사용 안 함'}</span>
                           : <Toggle checked={c.active} onChange={(v) => void toggleActive(c, v)} label={`${c.name} 사용`} />}
                       </td>
-                      <td className="code-table__actions">
+                      <td className="code-table__actions btn-row">
                         {!readOnly && <>
                           <button className="btn btn--ghost icon-only" onClick={() => openEdit(c)} aria-label={`${c.name} 수정`}><LuPencil /></button>
                           <span title={block ?? undefined}>

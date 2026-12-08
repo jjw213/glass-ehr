@@ -170,7 +170,7 @@ export function AttendanceCodeManager({ api, usageApi, toast }: {
         ) : codes.length === 0 ? (
           <p className="muted code-empty">등록된 코드가 없어요</p>
         ) : (
-          <table className="code-table">
+          <table className="code-table table--cards">
             <thead>
               <tr><th>순서</th><th>코드값</th><th>코드명</th><th>처리방식</th>{isLeave && <th className="hide-sm">설정</th>}<th>사용 중</th><th /></tr>
             </thead>
@@ -179,10 +179,10 @@ export function AttendanceCodeManager({ api, usageApi, toast }: {
                 const block = codeDeleteBlock(c);
                 return (
                   <tr key={c.code} className={cx(!c.active && 'off')}>
-                    <td className="num">{c.sortOrder}</td>
-                    <td><code>{c.code}</code></td>
-                    <td>{c.name} {c.system && <Badge tone="blue">기본</Badge>} {!c.active && <Badge tone="amber">사용 중지</Badge>}</td>
-                    <td>{processLabel(group, c.processType)}</td>
+                    <td className="num" data-label="순서">{c.sortOrder}</td>
+                    <td data-label="코드값"><code>{c.code}</code></td>
+                    <td className="table__main">{c.name} {c.system && <Badge tone="blue">기본</Badge>} {!c.active && <Badge tone="amber">사용 중지</Badge>}</td>
+                    <td data-label="처리방식">{processLabel(group, c.processType)}</td>
                     {isLeave && (
                       <td className="hide-sm muted sm">
                         {c.leave && [
@@ -195,12 +195,12 @@ export function AttendanceCodeManager({ api, usageApi, toast }: {
                         {c.leave && c.leave.legalValues.length > 0 && <><br />{c.leave.legalValues.map(legalText).join(' · ')}</>}
                       </td>
                     )}
-                    <td className="num">
+                    <td className="num" data-label="사용 중">
                       {c.inUse
                         ? <button className="btn btn--ghost" onClick={() => setUsageTarget(c)} aria-label={`${c.name} 사용처`}>{c.usageCount}건</button>
                         : <span className="muted">—</span>}
                     </td>
-                    <td className="code-table__actions">
+                    <td className="code-table__actions btn-row">
                       <button className="btn btn--ghost icon-only" onClick={() => openEdit(c)} aria-label={`${c.name} 수정`}><LuPencil /></button>
                       <span title={block ?? undefined}>
                         <button className="btn btn--ghost icon-only" onClick={() => { setDeleteError(null); setDeleting(c); }} disabled={!!block} aria-label={`${c.name} 삭제`}><LuTrash2 /></button>

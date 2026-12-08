@@ -145,7 +145,7 @@ export function ApiKeyManager({ api, toast, today = seoulToday() }: { api: ApiKe
                   <td className="hide-sm sm">{k.scopes.map(scopeLabel).join(', ')} · 분당 {k.rateLimitPerMin}회</td>
                   <td className="hide-sm sm">{when(k.expiresAt)} · 마지막 사용 {when(k.lastUsedAt)}</td>
                   <td><Badge tone={STATUS[k.status].tone}>{STATUS[k.status].text}</Badge></td>
-                  <td className="code-table__actions">
+                  <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost" onClick={() => void openCalls(k)} aria-label={`${k.name} 호출 기록`}>기록</button>
                     {k.status !== 'REVOKED' && (
                       <button className="btn btn--ghost" onClick={() => void revoke(k)} aria-label={`${k.name} 폐기`}>폐기</button>

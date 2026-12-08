@@ -488,6 +488,20 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V075__form_builder.sql"))
                     .execute(dataSource);
         }
+        Integer correction = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_CORRECTION'", Integer.class);
+        if (correction == null || correction == 0) {
+            // #32: 근태 정정 요청과 변경 이력
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V076__attendance_correction.sql"))
+                    .execute(dataSource);
+        }
+        Integer workPeriod = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'WORK_PERIOD'", Integer.class);
+        if (workPeriod == null || workPeriod == 0) {
+            // #219: 작업 흐름·마감(단계·이력·마감 후 수정 요청)과 권한 4개
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V077__work_period.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

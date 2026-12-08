@@ -34,12 +34,12 @@ public enum Permission {
     CODE_WRITE,
     /** 개인정보 조회 로그 보기 */
     PRIVACY_LOG_READ,
-    /** 근태 월 마감 단계 진행·마감 후 수정 요청 처리 — 관리자·인사(V076, #219). docs/common-parts-design.md 5장 */
+    /** 근태 월 마감 단계 진행·마감 후 수정 요청 처리 — 관리자·인사(V077, #219). docs/common-parts-design.md 5장 */
     ATTENDANCE_CLOSE,
-    /** 근태 월 마감 되돌리기(사유 필수) — 관리자(V076, #219) */
+    /** 근태 월 마감 되돌리기(사유 필수) — 관리자(V077, #219) */
     ATTENDANCE_CLOSE_REVERT,
-    /** 급여 월 단계 진행·마감 후 수정 요청 처리 — 관리자·급여(V076, #219) */
+    /** 급여 월 단계 진행·마감 후 수정 요청 처리 — 관리자·급여(V077, #219) */
     PAYROLL_CLOSE,
-    /** 급여 월 단계 되돌리기(사유 필수) — 관리자(V076, #219) */
+    /** 급여 월 단계 되돌리기(사유 필수) — 관리자(V077, #219) */
     PAYROLL_CLOSE_REVERT
 }
