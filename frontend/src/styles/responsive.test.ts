@@ -56,3 +56,19 @@ describe('휴대폰 반응형 틀 (#260)', () => {
     expect(block('(max-width: 899px)')).not.toContain('.m-bar');
   });
 });
+
+describe('신청서 양식 빌더·대상자 조건 (#270)', () => {
+  it('대상자 조건 fieldset 의 legend 는 한 줄, 버튼은 내용 너비', () => {
+    expect(css).toMatch(/\.target-group > legend, \.target-emps > legend \{\s*white-space: nowrap;[^}]*inline-size: max-content; max-inline-size: 100%;/);
+    expect(css).toContain('.target-editor > .btn, .target-preview > .btn { justify-self: start; }');
+  });
+
+  it('칸 구성: 목록 점 없음, 데스크톱 3열, 휴대폰 한 열', () => {
+    expect(css).toMatch(/\.form-builder__palette \{ list-style: none;/);
+    expect(css).toMatch(/\.form-builder__fields \{ list-style: none;/);
+    expect(css).toMatch(/\.form-builder \{\s*display: grid; grid-template-columns: minmax\(140px, 180px\) minmax\(0, 1\.2fr\) minmax\(0, 1fr\);/);
+    expect(block('(max-width: 640px)')).toContain('.form-builder { grid-template-columns: minmax(0, 1fr); }');
+    // 좁은 데스크톱 규칙은 휴대폰 한 열을 덮지 않도록 641px 부터
+    expect(css).toContain('@media (min-width: 641px) and (max-width: 1180px) {');
+  });
+});
