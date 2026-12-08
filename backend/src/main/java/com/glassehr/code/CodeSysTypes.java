@@ -164,8 +164,33 @@ public final class CodeSysTypes {
         }
     }
 
+    /**
+     * 휴직 유형 처리방식(#115, V077). 기본 코드 4개의 코드값은 처리방식 이름과 같다.
+     * 연차 출근율의 출근 간주·소정근로일 제외 여부는 여기 두지 않고 법인별 규칙 테이블 hr_leave_attendance_rule 이 정한다.
+     */
+    public enum LeaveOfAbsenceType {
+        /** 업무상 부상·질병 휴업(근로기준법 제60조 제6항 제1호) */
+        WORK_INJURY("업무상 재해 휴업"),
+        /** 육아휴직(남녀고용평등과 일·가정 양립 지원에 관한 법률 제19조, 근로기준법 제60조 제6항 제3호) */
+        PARENTAL_LEAVE("육아휴직"),
+        PERSONAL("개인 사유 휴직"),
+        OTHER("그 밖의 휴직");
+
+        private final String label;
+
+        LeaveOfAbsenceType(String label) {
+            this.label = label;
+        }
+
+        public static LeaveOfAbsenceType of(CommonCode c) {
+            return LeaveOfAbsenceType.valueOf(require(c, CodeGroups.LEAVE_OF_ABSENCE_TYPE));
+        }
+    }
+
     /** 처리방식이 있는 그룹 → 처리방식 목록(화면 순서). 이 그룹의 코드는 처리방식이 꼭 있어야 한다. */
     private static final Map<String, List<SysType>> BY_GROUP = Map.of(
+            CodeGroups.LEAVE_OF_ABSENCE_TYPE, Arrays.stream(LeaveOfAbsenceType.values())
+                    .map(t -> new SysType(t.name(), t.label)).toList(),
             CodeGroups.EMPLOYMENT_TYPE, Arrays.stream(EmploymentType.values())
                     .map(t -> new SysType(t.name(), t.label)).toList(),
             CodeGroups.RETIREMENT_REASON, Arrays.stream(RetirementReason.values())

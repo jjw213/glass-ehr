@@ -7,7 +7,8 @@
 -- 1. 휴직 유형 그룹: 처리방식(process_type)은 서버 고정 4종(com.glassehr.code.CodeSysTypes.LeaveOfAbsenceType).
 --    WORK_INJURY(업무상 재해 휴업)·PARENTAL_LEAVE(육아휴직)·PERSONAL(개인 사유 휴직)·OTHER(그 밖의 휴직).
 --    관리자는 같은 처리방식의 코드를 더 만들 수 있다. 기본 코드 4개는 system_yn='Y'(가족돌봄·육아휴직 승인의 자동 발령이 쓴다).
---    출근 간주·소정근로일 제외 여부는 코드에 두지 않고 V078 의 법인별 규칙 테이블이 정한다.
+--    출근 간주·소정근로일 제외 여부는 프로그램 코드에 두지 않고 법인별 규칙 테이블 hr_leave_attendance_rule 이
+--    처리방식마다 정한다(아래 5). 관리자가 만든 코드는 같은 처리방식의 규칙을 따른다.
 -- 2. hr_appointment.leave_type_code: 휴직 기간이 있는 발령(휴직 처리방식, 그 취소 발령 포함)에만 값이 있다.
 -- 3. 기존 휴직 발령: 육아휴직 신청(family_leave_request.leave_kind = 'PARENTAL_LEAVE')이 만든 휴직 발령과 그 취소 발령은
 --    PARENTAL_LEAVE, 나머지(가족돌봄휴직·직접 등록한 휴직)는 사유를 알 수 없어 OTHER 로 채운다. 담당자가 확인해 새 발령으로 고친다.
@@ -58,3 +59,29 @@ UPDATE hr_appointment a
 ALTER TABLE hr_appointment ADD CONSTRAINT ck_hr_appt_leave_type CHECK (
     (leave_start_date IS NULL AND leave_type_code IS NULL)
     OR (leave_start_date IS NOT NULL AND leave_type_code IS NOT NULL));
+
+-- 5) 휴직 유형 처리방식별 연차 출근율 처리 규칙(법인별)
+--   attendance_treatment  DEEMED_ATTENDANCE  출근한 것으로 본다(근로기준법 제60조 제6항 각 호)
+--                         EXCLUDED           소정근로일에서 뺀다(근로제공 의무가 정지된 기간, 고용노동부 연차 출근율 행정해석)
+--   legal_basis           근거 문구
+-- 출산전후휴가(제60조 제6항 제2호)는 휴직이 아니라 휴가라서 #36 이 같은 조회 인터페이스(LeavePeriodSource)로 공급한다.
+CREATE TABLE hr_leave_attendance_rule (
+    enter_cd              VARCHAR2(10 CHAR)   NOT NULL,
+    process_type          VARCHAR2(30 CHAR)   NOT NULL,
+    attendance_treatment  VARCHAR2(30 CHAR)   NOT NULL,
+    legal_basis           VARCHAR2(300 CHAR),
+    CONSTRAINT pk_hr_leave_attendance_rule PRIMARY KEY (enter_cd, process_type),
+    CONSTRAINT fk_hr_leave_attendance_rule_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_hr_leave_attendance_rule_type CHECK (process_type IN ('WORK_INJURY', 'PARENTAL_LEAVE', 'PERSONAL', 'OTHER')),
+    CONSTRAINT ck_hr_leave_attendance_rule_treat CHECK (attendance_treatment IN ('DEEMED_ATTENDANCE', 'EXCLUDED'))
+);
+COMMENT ON TABLE hr_leave_attendance_rule IS '휴직 유형 처리방식별 연차 출근율 처리(출근 간주/소정근로일 제외, #115)';
+
+INSERT INTO hr_leave_attendance_rule (enter_cd, process_type, attendance_treatment, legal_basis)
+    SELECT enter_cd, 'WORK_INJURY', 'DEEMED_ATTENDANCE', '근로기준법 제60조 제6항 제1호' FROM enter_company;
+INSERT INTO hr_leave_attendance_rule (enter_cd, process_type, attendance_treatment, legal_basis)
+    SELECT enter_cd, 'PARENTAL_LEAVE', 'DEEMED_ATTENDANCE', '근로기준법 제60조 제6항 제3호' FROM enter_company;
+INSERT INTO hr_leave_attendance_rule (enter_cd, process_type, attendance_treatment, legal_basis)
+    SELECT enter_cd, 'PERSONAL', 'EXCLUDED', '근로제공 의무가 정지된 기간(고용노동부 행정해석)' FROM enter_company;
+INSERT INTO hr_leave_attendance_rule (enter_cd, process_type, attendance_treatment, legal_basis)
+    SELECT enter_cd, 'OTHER', 'EXCLUDED', '근로제공 의무가 정지된 기간(고용노동부 행정해석)' FROM enter_company;

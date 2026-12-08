@@ -35,13 +35,22 @@ public final class AppointmentDtos {
             LocalDate leaveStartDate,
             LocalDate leaveEndDate,
             @Size(max = 30, message = "퇴직사유 코드는 30자 이내예요")
-            String retireReasonCode) {
+            String retireReasonCode,
+            @Size(max = 30, message = "휴직 유형 코드는 30자 이내예요")
+            String leaveTypeCode) {
 
         public AppointmentRequest(String apptTypeCode, LocalDate effectiveDate, Long afterDeptId,
                 String afterJobGradeCode, String afterJobTitleCode, String reason, LocalDate leaveStartDate,
                 LocalDate leaveEndDate) {
             this(apptTypeCode, effectiveDate, afterDeptId, afterJobGradeCode, afterJobTitleCode, reason,
-                    leaveStartDate, leaveEndDate, null);
+                    leaveStartDate, leaveEndDate, null, null);
+        }
+
+        public AppointmentRequest(String apptTypeCode, LocalDate effectiveDate, Long afterDeptId,
+                String afterJobGradeCode, String afterJobTitleCode, String reason, LocalDate leaveStartDate,
+                LocalDate leaveEndDate, String retireReasonCode) {
+            this(apptTypeCode, effectiveDate, afterDeptId, afterJobGradeCode, afterJobTitleCode, reason,
+                    leaveStartDate, leaveEndDate, retireReasonCode, null);
         }
     }
 
@@ -52,7 +61,17 @@ public final class AppointmentDtos {
     public record AppointmentView(long apptId, String apptNo, String apptTypeCode, long empId,
             LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
             LocalDate leaveEndDate, boolean confirmed, LocalDateTime confirmedAt, LocalDateTime createdAt,
-            LocalDateTime updatedAt, Long cancelOfApptId, Long cancelledByApptId, String retireReasonCode) {
+            LocalDateTime updatedAt, Long cancelOfApptId, Long cancelledByApptId, String retireReasonCode,
+            String leaveTypeCode) {
+
+        public AppointmentView(long apptId, String apptNo, String apptTypeCode, long empId,
+                LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
+                LocalDate leaveEndDate, boolean confirmed, LocalDateTime confirmedAt, LocalDateTime createdAt,
+                LocalDateTime updatedAt, Long cancelOfApptId, Long cancelledByApptId, String retireReasonCode) {
+            this(apptId, apptNo, apptTypeCode, empId, effectiveDate, before, after, reason, leaveStartDate,
+                    leaveEndDate, confirmed, confirmedAt, createdAt, updatedAt, cancelOfApptId, cancelledByApptId,
+                    retireReasonCode, null);
+        }
 
         public AppointmentView(long apptId, String apptNo, String apptTypeCode, long empId,
                 LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
@@ -75,7 +94,7 @@ public final class AppointmentDtos {
             return new AppointmentView(a.getApptId(), a.getApptNo(), a.getApptTypeCode(), a.getEmpId(),
                     a.getEffectiveDate(), a.before(), a.after(), a.getReason(), a.getLeaveStartDate(),
                     a.getLeaveEndDate(), a.isConfirmed(), a.getConfirmedAt(), a.getCreatedAt(), a.getUpdatedAt(),
-                    cancelOfApptId, cancelledByApptId, a.getRetireReasonCode());
+                    cancelOfApptId, cancelledByApptId, a.getRetireReasonCode(), a.getLeaveTypeCode());
         }
     }
 
@@ -117,11 +136,16 @@ public final class AppointmentDtos {
      * 근태(연차·육아휴직)가 쓴다.
      */
     public record LeavePeriodView(long empId, long leaveApptId, LocalDate startDate, LocalDate plannedEndDate,
-            LocalDate endDate, Long endedByApptId, String reason) {
+            LocalDate endDate, Long endedByApptId, String reason, String leaveTypeCode) {
+
+        public LeavePeriodView(long empId, long leaveApptId, LocalDate startDate, LocalDate plannedEndDate,
+                LocalDate endDate, Long endedByApptId, String reason) {
+            this(empId, leaveApptId, startDate, plannedEndDate, endDate, endedByApptId, reason, null);
+        }
 
         static LeavePeriodView of(AppointmentHistory.LeavePeriod p) {
             return new LeavePeriodView(p.empId(), p.leaveApptId(), p.startDate(), p.plannedEndDate(), p.endDate(),
-                    p.endedByApptId(), p.reason());
+                    p.endedByApptId(), p.reason(), p.leaveTypeCode());
         }
     }
 }
