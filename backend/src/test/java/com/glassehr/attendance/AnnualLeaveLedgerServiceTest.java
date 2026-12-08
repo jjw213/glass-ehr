@@ -161,6 +161,21 @@ class AnnualLeaveLedgerServiceTest {
     }
 
     @Test
+    void 같은_날의_최초_1년_월_단위분과_회계연도_비례분을_모두_넣는다() {
+        employee(LocalDate.of(2024, 7, 1), null);
+        when(mapper.findSetting(eq(C), any())).thenReturn(new BasisSetting("FISCAL_YEAR", "0101"));
+        attendance(Set.of(LocalDate.of(2024, 6, 3), LocalDate.of(2024, 7, 2)), List.of());
+
+        AnnualLeaveLedgerService.Outcome o = service.sync(C, EMP, LocalDate.of(2025, 1, 2));
+
+        assertThat(o.accruals()).isEqualTo(7);
+        assertThat(o.conflicts()).isEmpty();
+        assertThat(inserted(7)).filteredOn(r -> r.grantDate().equals(LocalDate.of(2025, 1, 1)))
+                .extracting(LedgerRow::accrualKind)
+                .containsExactlyInAnyOrder("MONTHLY_FIRST_YEAR", "PRORATED");
+    }
+
+    @Test
     void 사용_기간이_지난_발생분은_남은_일수로_소멸한다() {
         employee(LocalDate.of(2025, 1, 1), null);
         attendance(Set.of(LocalDate.of(2025, 6, 2)), List.of());

@@ -133,9 +133,9 @@ public class AnnualLeaveLedgerService {
         }
         List<String> conflicts = new ArrayList<>();
         Map<String, LedgerRow> computedByKey = new HashMap<>();
-        Map<LocalDate, LedgerRow> accruedByGrantDate = new HashMap<>();
+        Map<LocalDate, List<LedgerRow>> accruedByGrantDate = new HashMap<>();
         computed.forEach(r -> computedByKey.put(key(r), r));
-        accrued.values().forEach(r -> accruedByGrantDate.put(r.grantDate(), r));
+        accrued.values().forEach(r -> accruedByGrantDate.computeIfAbsent(r.grantDate(), ignored -> new ArrayList<>()).add(r));
         for (LedgerRow existing : accrued.values()) {
             if (!computedByKey.containsKey(key(existing))) {
                 conflicts.add(existing.accrualKind() + " " + existing.grantDate()
@@ -146,7 +146,10 @@ public class AnnualLeaveLedgerService {
         for (LedgerRow c : computed) {
             LedgerRow existing = accrued.get(key(c));
             if (existing == null) {
-                LedgerRow sameDate = accruedByGrantDate.get(c.grantDate());
+                LedgerRow sameDate = accruedByGrantDate.getOrDefault(c.grantDate(), List.of()).stream()
+                        .filter(r -> !canCoexistOnSameDate(r.accrualKind(), c.accrualKind()))
+                        .findFirst()
+                        .orElse(null);
                 if (sameDate != null) {
                     conflicts.add(c.grantDate() + ": 원장 발생 종류 " + sameDate.accrualKind()
                             + ", 재계산 발생 종류 " + c.accrualKind());
@@ -154,7 +157,7 @@ public class AnnualLeaveLedgerService {
                 }
                 mapper.insert(enterCd, c);
                 accrued.put(key(c), c);
-                accruedByGrantDate.put(c.grantDate(), c);
+                accruedByGrantDate.computeIfAbsent(c.grantDate(), ignored -> new ArrayList<>()).add(c);
                 added++;
             } else if (!days(existing).equals(days(c))) {
                 conflicts.add(c.accrualKind() + " " + c.grantDate() + ": 원장 " + fmt(days(existing)) + "일, 재계산 "
@@ -195,6 +198,11 @@ public class AnnualLeaveLedgerService {
             settlements++;
         }
         return new Outcome("DONE", added, expirations, settlements, List.copyOf(conflicts), List.of());
+    }
+
+    private static boolean canCoexistOnSameDate(String firstKind, String secondKind) {
+        return ("MONTHLY_FIRST_YEAR".equals(firstKind) && "PRORATED".equals(secondKind))
+                || ("PRORATED".equals(firstKind) && "MONTHLY_FIRST_YEAR".equals(secondKind));
     }
 
     private static Outcome unresolved(String reason) {
