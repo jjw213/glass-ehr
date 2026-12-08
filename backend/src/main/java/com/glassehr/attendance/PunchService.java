@@ -7,11 +7,14 @@ import com.glassehr.employee.Employee;
 import com.glassehr.appointment.AppointmentService;
 import com.glassehr.appointment.EmpStatus;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.workperiod.WorkPeriodGuard;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -36,17 +39,21 @@ public class PunchService {
     private final EmployeeRepository employees;
     private final Clock clock;
     private final AppointmentService assignments;
+    private final WorkPeriodGuard periods;
 
     @Autowired
-    public PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments) {
-        this(punches, employees, assignments, Clock.system(PunchDtos.SEOUL));
+    public PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
+            WorkPeriodGuard periods) {
+        this(punches, employees, assignments, periods, Clock.system(PunchDtos.SEOUL));
     }
 
-    PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments, Clock clock) {
+    PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
+            WorkPeriodGuard periods, Clock clock) {
         this.punches = punches;
         this.employees = employees;
         this.clock = clock;
         this.assignments = assignments;
+        this.periods = periods;
     }
 
     /** 서버 시각(Asia/Seoul). DB TIMESTAMP(6)에 맞춰 마이크로초까지. */
@@ -58,12 +65,17 @@ public class PunchService {
     @Transactional
     public PunchView punch(String enterCd, Long empId, String loginId, PunchRequest req) {
         long id = requireEmployee(empId);
+        YearMonth observedMonth = YearMonth.from(now());
+        // 근태 쓰기 경로는 기간 행 -> 사원 행 순서로 잠가 정정·연장근로 승인과의 교착을 피한다.
+        // 잠금 대기 중 월 경계를 넘을 수 있으므로 다음 달까지 월순으로 잠근다.
+        Set<YearMonth> lockedMonths = periods.lockPunchWindow(enterCd, observedMonth);
         // 세션 현재 법인 사원만(#126). 그룹 관리자가 다른 법인으로 전환한 세션은 본인 사원이 없어 404.
         Employee e = employees.findForUpdate(enterCd, id)
                 .orElseThrow(() -> AttendanceException.notFound("사원을 찾을 수 없어요: " + id));
-        // 잠금을 잡은 뒤의 서버 시각으로 기록한다(먼저 온 요청보다 이른 시각이 저장되지 않게).
+        // 실제 기록 시각은 사원 잠금 뒤 확정해 동시 요청의 저장 순서와 시각 순서를 일치시킨다.
         LocalDateTime now = now();
         LocalDate today = now.toLocalDate();
+        periods.requirePunchMonthOpen(YearMonth.from(today), lockedMonths);
         requireEmployed(e, today);
         // #59의 오늘 기준 이력을 사용한다. 매일 반영 배치 전에도 미래 퇴직 발령이 적용된다.
         if (assignments.assignmentOn(e.getEnterCd(), id, today).empStatus() == EmpStatus.RETIRED) {

@@ -3,6 +3,7 @@ package com.glassehr.attendance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -25,12 +26,18 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import com.glassehr.workperiod.WorkPeriodException;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -51,6 +58,20 @@ class PunchServiceTest {
     private AppointmentService assignments;
     private final List<AttendancePunch> stored = new ArrayList<>();
     private PunchService service;
+    private final WorkPeriodGuard periodGuard = mock(WorkPeriodGuard.class);
+
+    @Test
+    void 근태_월이_마감되면_그_월_출퇴근을_기록하지_않는다() {
+        // docs/common-parts-design.md 5.2: 근태 CLOSED 면 그 월 출퇴근 기록 수정 409.
+        when(periodGuard.lockPunchWindow(ENTER, YearMonth.of(2099, 3)))
+                .thenReturn(Set.of(YearMonth.of(2099, 3)));
+        doThrow(new WorkPeriodException(HttpStatus.CONFLICT, "마감"))
+                .when(periodGuard).requirePunchMonthOpen(YearMonth.of(2099, 3), Set.of(YearMonth.of(2099, 3)));
+        assertThatThrownBy(() -> service.punch(ENTER, 5L, "emp1", new PunchRequest(Type.IN, null)))
+                .isInstanceOf(WorkPeriodException.class)
+                .satisfies(e -> assertThat(((WorkPeriodException) e).status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(punches, never()).save(any());
+    }
 
     @BeforeEach
     void setUp() {
@@ -74,7 +95,7 @@ class PunchServiceTest {
             stored.add(p);
             return p;
         });
-        service = new PunchService(punches, employees, assignments, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new PunchService(punches, employees, assignments, periodGuard, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -96,7 +117,7 @@ class PunchServiceTest {
     @Test
     void 자정_직전_UTC_시각도_서울_날짜로_근무일을_정한다() {
         // 2099-03-01T15:30Z = 2099-03-02 00:30 KST
-        service = new PunchService(punches, employees, assignments, Clock.fixed(Instant.parse("2099-03-01T15:30:00Z"), ZoneOffset.UTC));
+        service = new PunchService(punches, employees, assignments, periodGuard, Clock.fixed(Instant.parse("2099-03-01T15:30:00Z"), ZoneOffset.UTC));
         assertThat(service.punch(ENTER, 5L, "emp1", new PunchRequest(Type.IN, null)).workDate()).isEqualTo(TODAY);
     }
 
@@ -117,12 +138,44 @@ class PunchServiceTest {
     }
 
     @Test
-    void 사원_행을_잠근_뒤_같은_날_기록을_읽는다() {
+    void 기간_행과_사원_행을_순서대로_잠근_뒤_같은_날_기록을_읽는다() {
         service.punch(ENTER, 5L, "emp1", new PunchRequest(Type.IN, null));
-        InOrder o = inOrder(employees, punches);
+        InOrder o = inOrder(periodGuard, employees, punches);
+        o.verify(periodGuard).lockPunchWindow(ENTER, YearMonth.of(2099, 3));
         o.verify(employees).findForUpdate(ENTER, 5L);
+        o.verify(periodGuard).requirePunchMonthOpen(YearMonth.of(2099, 3), Set.of());
         o.verify(punches).findByEnterCdAndEmpIdAndWorkDateOrderByPunchedAtAscPunchIdAsc(ENTER, 5L, TODAY);
         o.verify(punches).save(any());
+    }
+
+    @Test
+    void 잠금_대기_중_월이_바뀌면_실제_기록_월의_마감을_검사한다() {
+        Clock crossingMonth = new Clock() {
+            private int calls;
+
+            @Override
+            public ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return calls++ == 0 ? Instant.parse("2099-02-28T23:59:59Z")
+                        : Instant.parse("2099-03-01T00:00:01Z");
+            }
+        };
+        service = new PunchService(punches, employees, assignments, periodGuard, crossingMonth);
+        when(periodGuard.lockPunchWindow(ENTER, YearMonth.of(2099, 2)))
+                .thenReturn(Set.of(YearMonth.of(2099, 3)));
+        PunchView saved = service.punch(ENTER, 5L, "emp1", new PunchRequest(Type.IN, null));
+
+        assertThat(saved.workDate()).isEqualTo(LocalDate.of(2099, 3, 1));
+        verify(periodGuard).requirePunchMonthOpen(YearMonth.of(2099, 3), Set.of(YearMonth.of(2099, 3)));
     }
 
     @Test
