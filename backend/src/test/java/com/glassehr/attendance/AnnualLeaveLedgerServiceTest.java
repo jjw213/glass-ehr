@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -120,6 +121,43 @@ class AnnualLeaveLedgerServiceTest {
         assertThat(o.accruals()).isZero();
         assertThat(o.conflicts()).singleElement().asString().contains("원장 1일, 재계산 2일");
         verify(mapper, never()).insert(any(), any());
+    }
+
+    @Test
+    void 과거_정정으로_사라진_발생은_원장과의_충돌로_알린다() {
+        employee(LocalDate.of(2025, 1, 1), null);
+        Set<LocalDate> scheduled = Set.of(LocalDate.of(2025, 1, 2));
+        when(source.load(eq(C), anyLong(), any(), any())).thenReturn(new AnnualLeaveAttendanceSource.Input(
+                new Attendance(scheduled, scheduled, List.of()), List.of(), Set.of()));
+        when(mapper.findEntries(C, EMP)).thenReturn(List.of(new LedgerRow(1L, EMP, "ACCRUAL", "HIRE_DATE",
+                "MONTHLY_FIRST_YEAR", LocalDate.of(2025, 2, 1), LocalDate.of(2025, 2, 1), 2, 1,
+                LocalDate.of(2025, 1, 1), LocalDate.of(2025, 1, 31), LocalDate.of(2025, 12, 31), "x", null, "t", null)));
+
+        AnnualLeaveLedgerService.Outcome o = service.sync(C, EMP, LocalDate.of(2025, 2, 2));
+
+        assertThat(o.conflicts()).singleElement().asString().contains("원장에만 있고 재계산에서는 발생하지 않아요");
+        verify(mapper, never()).insert(any(), any());
+    }
+
+    @Test
+    void 같은_발생일의_종류가_바뀌면_새_발생을_중복해_넣지_않는다() {
+        employee(LocalDate.of(2025, 1, 1), null);
+        Set<LocalDate> scheduled = Set.of(LocalDate.of(2025, 1, 2), LocalDate.of(2025, 2, 2),
+                LocalDate.of(2025, 3, 2), LocalDate.of(2025, 4, 2), LocalDate.of(2025, 5, 2));
+        when(source.load(eq(C), anyLong(), any(), any())).thenReturn(new AnnualLeaveAttendanceSource.Input(
+                new Attendance(scheduled, Set.of(LocalDate.of(2025, 1, 2), LocalDate.of(2025, 2, 2)), List.of()),
+                List.of(), Set.of()));
+        when(mapper.findEntries(C, EMP)).thenReturn(List.of(new LedgerRow(1L, EMP, "ACCRUAL", "HIRE_DATE",
+                "ANNUAL", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 1), 10, 1,
+                LocalDate.of(2025, 1, 1), LocalDate.of(2025, 12, 31), LocalDate.of(2026, 12, 31), "x", null, "t", null)));
+
+        AnnualLeaveLedgerService.Outcome o = service.sync(C, EMP, LocalDate.of(2026, 1, 2));
+
+        assertThat(o.conflicts()).anySatisfy(c -> assertThat(c).contains("원장 발생 종류 ANNUAL", "재계산 발생 종류 MONTHLY_LOW_ATTENDANCE"));
+        ArgumentCaptor<LedgerRow> rows = ArgumentCaptor.forClass(LedgerRow.class);
+        verify(mapper, atLeastOnce()).insert(eq(C), rows.capture());
+        assertThat(rows.getAllValues()).filteredOn(r -> r.entryType().equals("ACCRUAL"))
+                .noneSatisfy(r -> assertThat(r.grantDate()).isEqualTo(LocalDate.of(2026, 1, 1)));
     }
 
     @Test

@@ -132,12 +132,29 @@ public class AnnualLeaveLedgerService {
             }
         }
         List<String> conflicts = new ArrayList<>();
+        Map<String, LedgerRow> computedByKey = new HashMap<>();
+        Map<LocalDate, LedgerRow> accruedByGrantDate = new HashMap<>();
+        computed.forEach(r -> computedByKey.put(key(r), r));
+        accrued.values().forEach(r -> accruedByGrantDate.put(r.grantDate(), r));
+        for (LedgerRow existing : accrued.values()) {
+            if (!computedByKey.containsKey(key(existing))) {
+                conflicts.add(existing.accrualKind() + " " + existing.grantDate()
+                        + ": 원장에만 있고 재계산에서는 발생하지 않아요");
+            }
+        }
         int added = 0;
         for (LedgerRow c : computed) {
             LedgerRow existing = accrued.get(key(c));
             if (existing == null) {
+                LedgerRow sameDate = accruedByGrantDate.get(c.grantDate());
+                if (sameDate != null) {
+                    conflicts.add(c.grantDate() + ": 원장 발생 종류 " + sameDate.accrualKind()
+                            + ", 재계산 발생 종류 " + c.accrualKind());
+                    continue;
+                }
                 mapper.insert(enterCd, c);
                 accrued.put(key(c), c);
+                accruedByGrantDate.put(c.grantDate(), c);
                 added++;
             } else if (!days(existing).equals(days(c))) {
                 conflicts.add(c.accrualKind() + " " + c.grantDate() + ": 원장 " + fmt(days(existing)) + "일, 재계산 "

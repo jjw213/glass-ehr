@@ -6,14 +6,14 @@
   <resultMap id="row" type="com.glassehr.attendance.AnnualLeaveLedgerMapper$LedgerRow">
     <constructor>
       <arg column="entry_id" javaType="java.lang.Long"/>
-      <arg column="emp_id" javaType="long"/>
+      <arg column="emp_id" javaType="_long"/>
       <arg column="entry_type" javaType="java.lang.String"/>
       <arg column="leave_basis" javaType="java.lang.String"/>
       <arg column="accrual_kind" javaType="java.lang.String"/>
       <arg column="grant_date" javaType="java.time.LocalDate"/>
       <arg column="entry_date" javaType="java.time.LocalDate"/>
-      <arg column="days_num" javaType="long"/>
-      <arg column="days_den" javaType="long"/>
+      <arg column="days_num" javaType="_long"/>
+      <arg column="days_den" javaType="_long"/>
       <arg column="period_from" javaType="java.time.LocalDate"/>
       <arg column="period_to" javaType="java.time.LocalDate"/>
       <arg column="last_usable_date" javaType="java.time.LocalDate"/>
