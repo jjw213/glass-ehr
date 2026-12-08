@@ -77,18 +77,27 @@ class AppointmentImportTargetTest {
         CommonCode hire = code("HIRE", "입사", true);
         CommonCode grade = code("PROMO", "승진", true);
         CommonCode transfer = code("MOVE", "전보", true);
+        CommonCode leave = code("LEAVE", "휴직", true);
+        CommonCode returning = code("RETURN", "복직", true);
         CommonCode old = code("OLDX", "옛발령", false);
-        List<CommonCode> types = List.of(hire, grade, transfer, old);
+        List<CommonCode> types = List.of(hire, grade, transfer, leave, returning, old);
         List<CommonCode> grades = List.of(code("STAFF", "사원", true), code("SENIOR", "대리", true));
+        List<CommonCode> leaveTypes = List.of(code("WORK_INJURY", "업무상 재해 휴업", true));
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.APPOINTMENT_TYPE))
                 .thenReturn(types);
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.JOB_GRADE))
                 .thenReturn(grades);
+        when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.LEAVE_OF_ABSENCE_TYPE))
+                .thenReturn(leaveTypes);
         when(apptTypes.find("C001", "HIRE")).thenReturn(Optional.of(new ApptCode(hire, AppointmentType.HIRE, null)));
         when(apptTypes.find("C001", "PROMO"))
                 .thenReturn(Optional.of(new ApptCode(grade, AppointmentType.GRADE_CHANGE, null)));
         when(apptTypes.find("C001", "MOVE"))
                 .thenReturn(Optional.of(new ApptCode(transfer, AppointmentType.TRANSFER, null)));
+        when(apptTypes.find("C001", "LEAVE"))
+                .thenReturn(Optional.of(new ApptCode(leave, AppointmentType.LEAVE, null)));
+        when(apptTypes.find("C001", "RETURN"))
+                .thenReturn(Optional.of(new ApptCode(returning, AppointmentType.RETURN, null)));
         when(apptTypes.find("C001", "OLDX"))
                 .thenReturn(Optional.of(new ApptCode(old, AppointmentType.RECORD_ONLY, null)));
         when(employees.findByEnterCdAndEmpNo(anyString(), anyString())).thenReturn(Optional.empty());
@@ -131,9 +140,13 @@ class AppointmentImportTargetTest {
         return e;
     }
 
-    /** 양식 열 순서: 사번,발령유형,발령일,발령후부서ID,발령후직급,발령후직책,사유,휴직시작일,휴직종료예정일,퇴직사유 */
+    /** 양식 열 순서: 사번,발령유형,발령일,발령후부서ID,발령후직급,발령후직책,사유,휴직시작일,휴직종료예정일,휴직유형,퇴직사유 */
     private static String row(String empNo, String type, String date, String dept, String grade, String reason) {
-        return String.join(",", empNo, type, date, dept, grade, "", reason, "", "", "");
+        return String.join(",", empNo, type, date, dept, grade, "", reason, "", "", "", "");
+    }
+
+    private static String leaveRow(String empNo, String date, String start, String end, String leaveType) {
+        return String.join(",", empNo, "LEAVE", date, "", "", "", "휴직", start, end, leaveType, "");
     }
 
     private static byte[] file(String... rows) {
@@ -174,6 +187,26 @@ class AppointmentImportTargetTest {
         order.verify(appointments).confirm("C001", 101L);
         order.verify(appointments).create(eq("C001"), eq(1L), any());
         order.verify(appointments).confirm("C001", 102L);
+    }
+
+    @Test
+    void 휴직_유형을_코드나_이름으로_해석해_과거_휴직_발령에_전달한다() {
+        AppointmentView leave = view(201L, "A-201");
+        AppointmentView returning = view(202L, "A-202");
+        when(appointments.create(eq("C001"), eq(2L), any())).thenReturn(leave, returning);
+        when(appointments.confirm("C001", 201L)).thenReturn(leave);
+        when(appointments.confirm("C001", 202L)).thenReturn(returning);
+        byte[] f = file(
+                leaveRow("X0002", "2023-01-01", "2023-01-02", "2023-06-30", "업무상 재해 휴업"),
+                row("X0002", "RETURN", "2023-07-01", "", "", "복직"));
+
+        Preview p = svc.preview(target, "C001", f);
+        assertThat(p.confirmable()).as("%s", p.rows()).isTrue();
+        svc.confirm(target, "C001", f, "appt.csv", ACTOR);
+
+        verify(appointments).create("C001", 2L, new AppointmentRequest("LEAVE", LocalDate.of(2023, 1, 1),
+                null, null, null, "휴직", LocalDate.of(2023, 1, 2), LocalDate.of(2023, 6, 30), null,
+                "WORK_INJURY"));
     }
 
     @Test

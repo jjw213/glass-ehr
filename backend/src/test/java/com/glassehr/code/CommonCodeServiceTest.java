@@ -410,6 +410,24 @@ class CommonCodeServiceTest {
     }
 
     @Test
+    void 발령에서_사용_중인_휴직_유형은_처리방식을_바꿀_수_없다() {
+        String group = CodeGroups.LEAVE_OF_ABSENCE_TYPE;
+        when(groups.existsByEnterCdAndGroupCode(E, group)).thenReturn(true);
+        CommonCode own = new CommonCode(E, group, "CUSTOM", "사내 휴직", null, 50, true, "PERSONAL", T0);
+        when(codes.findByEnterCdAndGroupCodeAndCode(E, group, "CUSTOM")).thenReturn(Optional.of(own));
+        when(usages.count(E, ref(group, "hr_appointment"), "CUSTOM")).thenReturn(1L);
+
+        assertThatThrownBy(() -> service.update(E, group, "CUSTOM",
+                new CodeUpdateRequest("사내 휴직", null, 50, true, "WORK_INJURY")))
+                .isInstanceOfSatisfying(CodeException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).contains("발령에서 사용 중").contains("처리방식");
+                });
+        assertThat(own.getProcessType()).isEqualTo("PERSONAL");
+        verify(codes, never()).saveAndFlush(any());
+    }
+
+    @Test
     void 발령유형과_사유규칙을_함께_바꾸면_새_처리방식으로_조건부를_검증한다() {
         when(groups.existsByEnterCdAndGroupCode(E, CodeGroups.APPOINTMENT_TYPE)).thenReturn(true);
         CommonCode own = new CommonCode(E, CodeGroups.APPOINTMENT_TYPE, "CUSTOM", "사용자 발령", null, 40, true,

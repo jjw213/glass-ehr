@@ -230,6 +230,12 @@ public class CommonCodeService {
                         "조건부 사유 규칙은 직급 변경·직책·퇴직 처리방식에만 쓸 수 있어요. 사유 규칙을 먼저 바꿔 주세요");
             }
         }
+        if (CodeGroups.LEAVE_OF_ABSENCE_TYPE.equals(groupCode)
+                && !Objects.equals(sysType, c.getProcessType())
+                && usages.count(enterCd, CodeReferences.find(groupCode, "hr_appointment").orElseThrow(), code) > 0) {
+            // 확정된 휴직 기간의 연차 출근율 처리가 소급해 바뀌지 않게 이력이 참조하는 규칙은 고정한다(#115).
+            throw CodeException.conflict("발령에서 사용 중인 휴직 유형은 처리방식을 바꿀 수 없어요");
+        }
         c.change(req.name().strip(), blankToNull(req.description()), req.sortOrder(), req.active(), now());
         c.changeProcessType(sysType);
         return view(codes.saveAndFlush(c));
