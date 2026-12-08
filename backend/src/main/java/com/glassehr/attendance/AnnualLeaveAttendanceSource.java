@@ -1,0 +1,93 @@
+package com.glassehr.attendance;
+
+import com.glassehr.appointment.LeaveAttendancePeriods;
+import com.glassehr.attendance.AnnualLeaveRules.Attendance;
+import com.glassehr.attendance.AnnualLeaveRules.DateRange;
+import com.glassehr.attendance.DailyAttendanceService.Day;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import org.springframework.stereotype.Component;
+
+/**
+ * 연차 출근율 입력(근로기준법 제60조 제1항·제2항·제6항)을 모은다. 일별 판정(#114 {@link DailyAttendanceService})으로
+ * 소정근로일·결근일을, 휴직 기간(#115 {@link LeaveAttendancePeriods})으로 출근 간주 기간을 만든다.
+ *
+ * <p>값을 추정하지 않는다. 출근율에 어떻게 넣을지 법령 근거(fixture)가 아직 없는 날·기간이 있으면
+ * {@link Input#unresolved()}에 사유를 남기고 그 사원은 원장에 쓰지 않는다:
+ * 근무유형 미배정일(소정근로일을 알 수 없음), 유급·무급 휴가일과 반일 결근(출근·결근·제외 중 어느 것인지),
+ * 소정근로일 제외 휴직(제외 후 비례 부여 여부).
+ */
+@Component
+public class AnnualLeaveAttendanceSource {
+
+    /** 출산전후휴가 기간(제60조 제6항 제2호) 공급자(#36)가 아직 없다. 붙으면 이 표시를 지운다. */
+    static final String MATERNITY_INPUT_UNLINKED = "MATERNITY_INPUT_UNLINKED";
+
+    private final DailyAttendanceService daily;
+    private final LeaveAttendancePeriods leavePeriods;
+
+    public AnnualLeaveAttendanceSource(DailyAttendanceService daily, LeaveAttendancePeriods leavePeriods) {
+        this.daily = daily;
+        this.leavePeriods = leavePeriods;
+    }
+
+    /**
+     * @param attendance 출근율 판단 자료
+     * @param unresolved 처리할 수 없는 날·기간 사유(비어 있어야 계산에 쓴다)
+     * @param inputNotes 연결되지 않은 입력 표시(값은 비워 두고 표시만 남긴다)
+     */
+    public record Input(Attendance attendance, List<String> unresolved, Set<String> inputNotes) {
+    }
+
+    /** [from, to](양 끝 포함)의 입력. to 가 from 보다 앞이면 빈 자료. */
+    public Input load(String enterCd, long empId, LocalDate from, LocalDate to) {
+        if (to.isBefore(from)) {
+            return new Input(new Attendance(Set.of(), Set.of(), List.of()), List.of(), Set.of(MATERNITY_INPUT_UNLINKED));
+        }
+        List<Day> days = new ArrayList<>();
+        for (LocalDate s = from; !s.isAfter(to); s = s.plusDays(DailyAttendanceService.MAX_RANGE_DAYS)) {
+            LocalDate e = s.plusDays(DailyAttendanceService.MAX_RANGE_DAYS - 1L);
+            days.addAll(daily.judge(enterCd, empId, s, e.isAfter(to) ? to : e).days());
+        }
+        return build(days, leavePeriods.periods(enterCd, empId, from, to));
+    }
+
+    /** 날별 판정과 휴직 기간을 출근율 자료로 바꾼다. */
+    static Input build(List<Day> days, List<LeaveAttendancePeriods.Period> periods) {
+        Set<LocalDate> scheduled = new HashSet<>();
+        Set<LocalDate> absent = new HashSet<>();
+        Set<String> unresolved = new LinkedHashSet<>();
+        for (Day d : days) {
+            switch (d.status()) {
+                case PRESENT -> scheduled.add(d.date());
+                case ABSENT -> {
+                    scheduled.add(d.date());
+                    absent.add(d.date());
+                }
+                case HOLIDAY, OFF_DAY -> {
+                    // 근로기준법 제55조 휴일·휴무일은 소정근로일이 아니다.
+                }
+                case NOT_SCHEDULED -> unresolved.add("근무유형 미배정일이 있어 소정근로일을 알 수 없어요: " + d.date());
+                case PAID_LEAVE, UNPAID_LEAVE, HALF_DAY_ABSENT ->
+                        unresolved.add("출근율 처리 기준이 없는 날이에요(" + d.status() + "): " + d.date());
+            }
+        }
+        List<DateRange> deemed = new ArrayList<>();
+        for (LeaveAttendancePeriods.Period p : periods) {
+            if (p.treatment() == LeaveAttendancePeriods.Treatment.DEEMED_ATTENDANCE) {
+                // 제60조 제6항: 출근한 것으로 본다(휴직 유형 규칙 hr_leave_attendance_rule 의 근거 문구 참고).
+                deemed.add(new DateRange(p.startDate(), p.endDate()));
+            } else {
+                unresolved.add("소정근로일 제외 휴직의 연차 처리 기준이 없어요(" + p.typeCode() + "): "
+                        + p.startDate() + "~" + p.endDate());
+            }
+        }
+        // 출근 간주 기간의 날은 결근 판정이어도 출근으로 센다(Attendance#absentIn). 휴가 판정 날은 위에서 이미 보류된다.
+        return new Input(new Attendance(scheduled, absent, deemed), List.copyOf(unresolved),
+                Set.of(MATERNITY_INPUT_UNLINKED));
+    }
+}

@@ -85,4 +85,14 @@ AnnualLeaveSettlement           // 퇴직 시 두 방식 비교 → 차이 일�
   - 퇴직 정산 `settlement`: 차이 = 입사일 기준 − 회계연도 기준. 양수만 추가 정산, 음수는 차감하지 않는다(근로기준과-5802, 1350 상담 1000306110).
   - **미확정**: 제4항 가산 연수에 입사 회계연도 일부를 1년으로 세는지 원문이 없다(seed-sources §#33 회계연도). 두 해석의 일수가 다른 발생분은 `UnresolvedIncrementException`으로 멈춘다(법정 값으로 입사 3번째 회계연도 발생분부터 해당).
   - `AnnualLeaveFiscalYearFixtureTest`: `annual-leave-fiscal-year.csv` 7건 모두 일치. 월 단위분은 전체 내역이라 재직자 행은 기준일과 최초 1년 마지막 날 중 늦은 날까지 계산한다.
-- 남은 것(선행 필요): 회사별 산정 방식 설정 테이블(§2), 연차 원장(발생/사용/소멸)과 매일 발생 배치. 배치에는 일별 결근 판정(현재 `attendance_daily_summary`에 결근 열 없음), 제60조 제6항 사유별 기간(업무상 재해 휴업·출산전후휴가·육아휴직 — 발령 `LEAVE`에 유형 없음, 출산전후휴가·산재 휴업 기록 없음), 연차 사용(휴가 신청) 기록이 먼저 있어야 한다.
+- (2026-11-20 당시 남은 것: 산정 방식 설정·원장·매일 배치 — §9에서 구현)
+
+## 9. 원장과 매일 배치 (#33, 2026-12-08)
+- V079 `annual_leave_basis_setting`(§2, 법인별 유효기간, 행 없으면 `HIRE_DATE`. 설정 화면·API는 후속)과 `annual_leave_ledger`(추가만: `ACCRUAL`·`USE`·`EXPIRE`·`SETTLEMENT`, 일수는 분수 `days_num/days_den`, `USE`를 뺀 행은 사원·종류·방식·발생 종류·발생일마다 한 건).
+- `AnnualLeaveDailyBatch`(매일 00:30 서울, `glassehr.annual-leave.batch-cron`/`-enabled`) → 사원마다 `AnnualLeaveLedgerService.sync(법인, 사원, 오늘)`:
+  - 입력 `AnnualLeaveAttendanceSource`: #114 `DailyAttendanceService.judge`(366일씩)로 소정근로일(출근·결근)·결근일, #115 `LeaveAttendancePeriods`의 출근 간주 기간(제6항). 자료는 입사일(회계연도 기준은 입사 회계연도 시작일)부터 어제(퇴직자는 퇴직일)까지.
+  - 원장에 없는 발생을 넣는다. 이미 있는 발생과 재계산 일수가 다르면 고치지 않고 경고(정정 절차는 후속).
+  - 소멸(제7항): 마지막 사용일 다음 날, 일수 = 발생 − 그 발생분 `USE`. 마지막 사용일 전에 퇴직하면 소멸로 적지 않는다(미사용 연차 정산은 급여).
+  - 회계연도 기준 퇴직자: 퇴직일 다음 날 이후 한 번 `SETTLEMENT`(부족분, 음수는 0, 비고에 두 방식 총일수·차이).
+- **값을 추정하지 않는다**(보류 = 원장에 쓰지 않고 로그): 근무유형 미배정일, 유급·무급 휴가일·반일 결근(`HALF_DAY_ABSENT`)의 출근율 처리, 소정근로일 제외 휴직(`EXCLUDED`)의 처리(제외 후 비례 부여 여부), 산정 방식 전환(§6), 일별 집계가 없는 날(409, 입사 회계연도의 입사 전 날 포함). 법령 정답 fixture가 오면 채운다.
+- 입력 미연결 표시(`input_note`): `USAGE_INPUT_UNLINKED`(연차 사용 #34 — `ApprovedLeaveProvider`가 기본 구현), `MATERNITY_INPUT_UNLINKED`(출산전후휴가 #36 — `LeavePeriodSource` 공급원 없음).

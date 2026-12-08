@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.glassehr.attendance.AnnualLeaveLedgerMapper">
+
+  <!-- 순서는 LedgerRow 레코드 구성요소 순서와 같다 -->
+  <resultMap id="row" type="com.glassehr.attendance.AnnualLeaveLedgerMapper$LedgerRow">
+    <constructor>
+      <arg column="entry_id" javaType="java.lang.Long"/>
+      <arg column="emp_id" javaType="long"/>
+      <arg column="entry_type" javaType="java.lang.String"/>
+      <arg column="leave_basis" javaType="java.lang.String"/>
+      <arg column="accrual_kind" javaType="java.lang.String"/>
+      <arg column="grant_date" javaType="java.time.LocalDate"/>
+      <arg column="entry_date" javaType="java.time.LocalDate"/>
+      <arg column="days_num" javaType="long"/>
+      <arg column="days_den" javaType="long"/>
+      <arg column="period_from" javaType="java.time.LocalDate"/>
+      <arg column="period_to" javaType="java.time.LocalDate"/>
+      <arg column="last_usable_date" javaType="java.time.LocalDate"/>
+      <arg column="legal_basis" javaType="java.lang.String"/>
+      <arg column="input_note" javaType="java.lang.String"/>
+      <arg column="created_by" javaType="java.lang.String"/>
+      <arg column="created_at" javaType="java.time.LocalDateTime"/>
+    </constructor>
+  </resultMap>
+
+  <select id="findEntries" resultMap="row">
+    SELECT entry_id, emp_id, entry_type, leave_basis, accrual_kind, grant_date, entry_date, days_num, days_den,
+           period_from, period_to, last_usable_date, legal_basis, input_note, created_by, created_at
+      FROM annual_leave_ledger
+     WHERE enter_cd = #{enterCd}
+       AND emp_id = #{empId}
+     ORDER BY grant_date, entry_id
+  </select>
+
+  <insert id="insert">
+    INSERT INTO annual_leave_ledger (
+        enter_cd, emp_id, entry_type, leave_basis, accrual_kind, grant_date, entry_date, days_num, days_den,
+        period_from, period_to, last_usable_date, legal_basis, input_note, created_by, created_at)
+    VALUES (
+        #{enterCd}, #{row.empId}, #{row.entryType}, #{row.leaveBasis}, #{row.accrualKind, jdbcType=VARCHAR},
+        #{row.grantDate, jdbcType=DATE}, #{row.entryDate, jdbcType=DATE}, #{row.daysNum}, #{row.daysDen},
+        #{row.periodFrom, jdbcType=DATE}, #{row.periodTo, jdbcType=DATE}, #{row.lastUsableDate, jdbcType=DATE},
+        #{row.legalBasis}, #{row.inputNote, jdbcType=VARCHAR}, #{row.createdBy}, #{row.createdAt, jdbcType=TIMESTAMP})
+  </insert>
+
+  <resultMap id="setting" type="com.glassehr.attendance.AnnualLeaveLedgerMapper$BasisSetting">
+    <constructor>
+      <arg column="leave_basis" javaType="java.lang.String"/>
+      <arg column="fiscal_year_start_mmdd" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+
+  <select id="findSetting" resultMap="setting">
+    SELECT leave_basis, fiscal_year_start_mmdd
+      FROM annual_leave_basis_setting
+     WHERE enter_cd = #{enterCd}
+       AND valid_from &lt;= #{date, jdbcType=DATE}
+       AND (valid_to IS NULL OR valid_to &gt; #{date, jdbcType=DATE})
+     ORDER BY valid_from DESC, setting_id DESC
+     FETCH FIRST 1 ROWS ONLY
+  </select>
+</mapper>
