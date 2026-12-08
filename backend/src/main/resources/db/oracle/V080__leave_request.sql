@@ -59,9 +59,11 @@ CREATE TABLE leave_request (
     CONSTRAINT ck_leave_request_decided CHECK ((status = 'IN_PROGRESS' AND decided_at IS NULL)
         OR (status <> 'IN_PROGRESS' AND decided_at IS NOT NULL)),
     CONSTRAINT ck_leave_request_reject CHECK (status <> 'REJECTED' OR TRIM(reject_reason) IS NOT NULL),
-    CONSTRAINT ck_leave_request_proof CHECK ((proof_content IS NULL AND proof_file_name IS NULL
+    -- Oracle CHECK 제약은 LOB 열을 참조할 수 없다. BLOB 본문의 존재 여부는 신청 서비스가 검증하고,
+    -- DB 제약은 증빙 메타데이터가 전부 없거나 전부 유효한지만 보장한다.
+    CONSTRAINT ck_leave_request_proof CHECK ((proof_file_name IS NULL
             AND proof_content_type IS NULL AND proof_sha256 IS NULL)
-        OR (proof_content IS NOT NULL AND proof_file_name IS NOT NULL AND proof_content_type IS NOT NULL
+        OR (proof_file_name IS NOT NULL AND proof_content_type IS NOT NULL
             AND REGEXP_LIKE(proof_sha256, '^[0-9a-f]+$', 'c') AND LENGTH(proof_sha256) = 64))
 );
 COMMENT ON TABLE leave_request IS '휴가 신청(연차·회사 약정휴가·무급휴가, 근로기준법 제60조 제5항, #34)';
