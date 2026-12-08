@@ -188,7 +188,7 @@ public class WorkHoursService {
             patternById.computeIfAbsent(a.getPatternId(), id -> patterns.findByEnterCdAndPatternId(enterCd, id).orElseThrow(
                     () -> new IllegalStateException("배정된 근무유형이 없어요: " + id)));
         }
-        Map<LocalDate, Leave> leaveByDate = leaves.approvedLeaves(empId, weekStart, weekEnd);
+        Map<LocalDate, Leave> leaveByDate = leaves.approvedLeaves(enterCd, empId, weekStart, weekEnd);
         Set<LocalDate> approvedOvertime = overtimes.approvedDates(enterCd, empId, weekStart, weekEnd);
         LocalDateTime now = LocalDateTime.now(clock.withZone(SEOUL)).truncatedTo(ChronoUnit.MICROS);
         // 근무 정책(#159): 근무유형 재정의 → 법인 기본 → 시스템 기본(정책 도입 전과 같은 결과).
@@ -346,6 +346,33 @@ public class WorkHoursService {
     public Shift currentShift(String enterCd, long empId, LocalDate d) {
         return pairShift(mapper.findPunches(enterCd, empId, d, d.plusDays(2)),
                 correctedShifts(enterCd, empId, d, d.plusDays(2)), d);
+    }
+
+    /**
+     * 날마다의 근무일 구분과 소정근로 분(휴가 신청 #34가 휴가일·휴가 분을 정할 때 쓴다). 집계와 같은 규칙
+     * ({@link #dayKind})이다. patternAssigned 가 false 면 근무유형 미배정일(소정근로 분을 모른다).
+     */
+    public record ScheduledDay(LocalDate date, DayKind kind, boolean patternAssigned, int contractMinutes) {
+    }
+
+    /** [from, to](양 끝 포함) 날마다 {@link ScheduledDay}. 사원은 enterCd 법인 사원이어야 한다(호출하는 쪽이 확인). */
+    @Transactional(readOnly = true)
+    public List<ScheduledDay> scheduledDays(String enterCd, long empId, LocalDate from, LocalDate to) {
+        Set<LocalDate> holidayDates = holidays.holidayDates(enterCd, from, to.plusDays(1));
+        List<EmpWorkPattern> assignList = assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId);
+        Map<Long, WorkPattern> patternById = new HashMap<>();
+        for (EmpWorkPattern a : assignList) {
+            patternById.computeIfAbsent(a.getPatternId(), id -> patterns.findByEnterCdAndPatternId(enterCd, id)
+                    .orElseThrow(() -> new IllegalStateException("배정된 근무유형이 없어요: " + id)));
+        }
+        List<ScheduledDay> days = new ArrayList<>();
+        for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+            Optional<WorkPattern> pattern = patternOn(assignList, patternById, d);
+            DayKind kind = dayKind(pattern, holidayDates, d);
+            int contract = kind == DayKind.WORKDAY && pattern.isPresent() ? pattern.get().getDailyContractMinutes() : 0;
+            days.add(new ScheduledDay(d, kind, pattern.isPresent(), contract));
+        }
+        return days;
     }
 
     /** 근무유형의 휴게 한 구간을 근무일 시각으로. 휴게 시작이 시업보다 이르면 다음 날(야간조). */
