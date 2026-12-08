@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { LuRefreshCw, LuSearch, LuShieldAlert } from 'react-icons/lu';
 import { Badge, Card, CardHead, DateField, Modal, PageHead, cx, vars } from '../components/ui';
 import {
-  APPT_STATUS_LABEL, appointmentApi, BULK_MAX, cancelLabel, reasonLabel, registerTypes, toAppointmentBody, typeFields, validateAppointment,
+  APPT_STATUS_LABEL, appointmentApi, BULK_MAX, cancelLabel, LEAVE_OF_ABSENCE_TYPE, reasonLabel, registerTypes, toAppointmentBody, typeFields, validateAppointment,
   type AppointmentApi, type AppointmentFilter, type AppointmentInput, type AppointmentView, type BulkResult, type Snapshot,
 } from '../api/appointments';
 import { codeApi, CODE_GROUP, type Code, type CodeApi } from '../api/codes';
@@ -46,6 +46,7 @@ export function AppointmentWorkspace({ api, employees, codes, today }: { api: Ap
   const title = useCodes(CODE_GROUP.JOB_TITLE, codes);
   const appt = useCodes(CODE_GROUP.APPOINTMENT_TYPE, codes);
   const retire = useCodes(CODE_GROUP.RETIREMENT_REASON, codes);
+  const leaveType = useCodes(LEAVE_OF_ABSENCE_TYPE, codes);
   const [emps, setEmps] = useState<EmployeeSummary[]>([]);
   const [depts, setDepts] = useState<FlatDept[]>([]);
   const [baseError, setBaseError] = useState<string | null>(null);
@@ -76,16 +77,16 @@ export function AppointmentWorkspace({ api, employees, codes, today }: { api: Ap
       {baseError && <p className="badge badge--red" role="alert">{baseError}</p>}
       {appt.error && <p className="badge badge--red" role="alert">{appt.error}</p>}
       <RegisterCard api={api} employees={employees} emps={emps} types={registerable} grades={grade.codes} titles={title.codes} retireReasons={retire.codes}
-        today={today} empName={empName} onDone={() => setReload((n) => n + 1)} />
-      <ListCard api={api} depts={depts} types={appt.codes} typeName={appt.nameOf} empName={empName} describe={describe} reload={reload} onChanged={() => setReload((n) => n + 1)} />
+        leaveTypes={leaveType.codes} today={today} empName={empName} onDone={() => setReload((n) => n + 1)} />
+      <ListCard api={api} depts={depts} types={appt.codes} typeName={appt.nameOf} leaveTypeName={leaveType.nameOf} empName={empName} describe={describe} reload={reload} onChanged={() => setReload((n) => n + 1)} />
     </>
   );
 }
 
 // ---------------------------------------------------------------- 목록·확정·취소
 
-function ListCard({ api, depts, types, typeName, empName, describe, reload, onChanged }: {
-  api: AppointmentApi; depts: FlatDept[]; types: Code[]; typeName: (code: string) => string;
+function ListCard({ api, depts, types, typeName, leaveTypeName, empName, describe, reload, onChanged }: {
+  api: AppointmentApi; depts: FlatDept[]; types: Code[]; typeName: (code: string) => string; leaveTypeName: (code: string | null | undefined) => string;
   empName: (id: number) => string; describe: (s: Snapshot) => string; reload: number; onChanged: () => void;
 }) {
   const [type, setType] = useState('');
@@ -157,7 +158,7 @@ function ListCard({ api, depts, types, typeName, empName, describe, reload, onCh
                   <Badge tone={a.cancelOfApptId !== null ? 'amber' : 'blue'}>{typeName(a.apptTypeCode)}{a.cancelOfApptId !== null ? ' 취소' : ''}</Badge>
                 </td>
                 <td className="hide-sm"><code>{a.apptNo}</code></td>
-                <td className="emp-table__dept">{describe(a.after)}{a.leaveStartDate ? ` (${a.leaveStartDate} ~ ${a.leaveEndDate ?? ''})` : ''}</td>
+                <td className="emp-table__dept">{describe(a.after)}{a.leaveStartDate ? ` (${[leaveTypeName(a.leaveTypeCode), `${a.leaveStartDate} ~ ${a.leaveEndDate ?? ''}`].filter(Boolean).join(' ')})` : ''}</td>
                 <td className="hide-sm">{a.reason}</td>
                 <td className="emp-table__status">
                   {a.cancelledByApptId !== null
@@ -222,8 +223,9 @@ function CancelForm({ appt, empName, typeName, onSubmit, onCancel }: {
 
 interface CodeOption { code: string; name: string }
 
-function RegisterCard({ api, employees, emps, types, grades, titles, retireReasons, today, empName, onDone }: {
+function RegisterCard({ api, employees, emps, types, grades, titles, retireReasons, leaveTypes, today, empName, onDone }: {
   api: AppointmentApi; employees: EmployeeApi; emps: EmployeeSummary[]; types: Code[]; grades: CodeOption[]; titles: CodeOption[]; retireReasons: CodeOption[];
+  leaveTypes: CodeOption[];
   today: string; empName: (id: number) => string; onDone: () => void;
 }) {
   const [q, setQ] = useState('');
@@ -237,6 +239,7 @@ function RegisterCard({ api, employees, emps, types, grades, titles, retireReaso
   const [titleCode, setTitleCode] = useState('');
   const [leaveStart, setLeaveStart] = useState('');
   const [leaveEnd, setLeaveEnd] = useState('');
+  const [leaveTypeCode, setLeaveTypeCode] = useState('');
   const [retireReason, setRetireReason] = useState('');
   const [reason, setReason] = useState('');
   const [confirmNow, setConfirmNow] = useState(false);
@@ -280,6 +283,7 @@ function RegisterCard({ api, employees, emps, types, grades, titles, retireReaso
       apptTypeCode: type, effectiveDate: date, afterDeptId: dept ? Number(dept) : null,
       afterJobGradeCode: gradeCode || null, afterJobTitleCode: titleCode || null, reason,
       leaveStartDate: leaveStart || null, leaveEndDate: leaveEnd || null, retireReasonCode: retireReason || null,
+      leaveTypeCode: leaveTypeCode || null,
     };
     const err = validateAppointment(input, selected);
     if (err) { setError(err); return; }
@@ -365,6 +369,13 @@ function RegisterCard({ api, employees, emps, types, grades, titles, retireReaso
         )}
         {f.leave && (
           <>
+            <label className="field">
+              <span className="field__label">휴직 유형</span>
+              <select className="input" value={leaveTypeCode} onChange={(e) => setLeaveTypeCode(e.target.value)}>
+                <option value="">선택</option>
+                {leaveTypes.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+              </select>
+            </label>
             <label className="field">
               <span className="field__label">휴직 시작일</span>
               <input className="input" type="date" value={leaveStart} onChange={(e) => setLeaveStart(e.target.value)} />

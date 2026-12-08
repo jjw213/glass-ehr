@@ -100,16 +100,15 @@ public class FamilyLeaveService {
         this.clock = clock.withZone(SEOUL);
     }
 
-    /** 신청 또는 저장된 신청에서 온, 다듬은 내용. */
     /**
      * 자동 휴직 발령의 휴직 유형(#115, V077 기본 코드). 육아휴직(법 제19조)은 PARENTAL_LEAVE,
      * 가족돌봄휴직(법 제22조의2) 등 나머지는 OTHER.
      */
     static String leaveTypeCodeOf(Kind kind) {
-        return kind.name().equals(LeaveOfAbsenceType.PARENTAL_LEAVE.name())
-                ? LeaveOfAbsenceType.PARENTAL_LEAVE.name() : LeaveOfAbsenceType.OTHER.name();
+        return kind == Kind.PARENTAL_LEAVE ? LeaveOfAbsenceType.PARENTAL_LEAVE.name() : LeaveOfAbsenceType.OTHER.name();
     }
 
+    /** 신청 또는 저장된 신청에서 온, 다듬은 내용. */
     private record Draft(Kind kind, String childLabel, LocalDate childBirthDate, String familyRelation,
             LocalDate startDate, LocalDate endDate, Long workPatternId, boolean extension) {
 

@@ -53,7 +53,8 @@ public final class CodeReferences {
             CodeGroups.WORK_LOCATION, List.of(employee("work_location_code")),
             CodeGroups.RETIREMENT_REASON, List.of(employee("retire_reason_code"), RETIREMENT,
                     appointment("retire_reason_code")),
-            CodeGroups.APPOINTMENT_TYPE, List.of(appointment("appt_type_code")));
+            CodeGroups.APPOINTMENT_TYPE, List.of(appointment("appt_type_code")),
+            CodeGroups.LEAVE_OF_ABSENCE_TYPE, List.of(appointment("leave_type_code")));
 
     private CodeReferences() {
     }
