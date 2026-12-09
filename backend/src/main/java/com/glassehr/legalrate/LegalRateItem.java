@@ -163,7 +163,21 @@ public enum LegalRateItem {
 
     // 근로기준법 제11조 제3항, 시행령 제7조의2 제1항·제2항: 상시근로자 수 산정 기간과 미달 일수 비율 (V060, #173)
     REGULAR_HEADCOUNT_CALC_PERIOD_MONTHS(LegalRateUnit.MONTHS),
-    REGULAR_HEADCOUNT_UNDER_DAYS_RATIO(LegalRateUnit.RATIO);
+    REGULAR_HEADCOUNT_UNDER_DAYS_RATIO(LegalRateUnit.RATIO),
+
+    // 근로기준법 제61조 제1항(제60조 제1항·제2항·제4항 휴가): 1차 촉구 기준 개월·통지 가능 일수, 근로자 회신 일수,
+    // 2차 지정 통보 기준 개월 (V081, #35)
+    ANNUAL_LEAVE_PROMO_1ST_BEFORE_MONTHS(LegalRateUnit.MONTHS),
+    ANNUAL_LEAVE_PROMO_1ST_WINDOW_DAYS(LegalRateUnit.DAYS),
+    ANNUAL_LEAVE_PROMO_EMPLOYEE_REPLY_DAYS(LegalRateUnit.DAYS),
+    ANNUAL_LEAVE_PROMO_2ND_BEFORE_MONTHS(LegalRateUnit.MONTHS),
+    // 근로기준법 제61조 제2항(1년 미만 근로자의 제60조 제2항 휴가, 법률 제17185호 부칙 제2조: 2020-03-31 이후 발생분)
+    // 본문·각 호 단서(촉구 후 발생한 휴가) (V081, #35)
+    ANNUAL_LEAVE_PROMO_U1Y_1ST_BEFORE_MONTHS(LegalRateUnit.MONTHS),
+    ANNUAL_LEAVE_PROMO_U1Y_1ST_LATE_BEFORE_MONTHS(LegalRateUnit.MONTHS),
+    ANNUAL_LEAVE_PROMO_U1Y_1ST_LATE_WINDOW_DAYS(LegalRateUnit.DAYS),
+    ANNUAL_LEAVE_PROMO_U1Y_2ND_BEFORE_MONTHS(LegalRateUnit.MONTHS),
+    ANNUAL_LEAVE_PROMO_U1Y_2ND_LATE_BEFORE_DAYS(LegalRateUnit.DAYS);
 
     private final String unit;
 

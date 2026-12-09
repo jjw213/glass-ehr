@@ -48,6 +48,7 @@ class LegalRateItemRegistrationTest {
             "db/oracle/V042__legal_rate_items_statutory_leave.sql",
             "db/oracle/V044__work_pattern_worker_type.sql",
             "db/oracle/V060__regular_headcount_calc.sql",
+            "db/oracle/V081__annual_leave_promotion.sql",
             "db/oracle/V082__statutory_leave_request.sql");
 
     /** #7 에서 등록한 인사·근태 항목 마이그레이션(V003·V005). */
@@ -136,6 +137,18 @@ class LegalRateItemRegistrationTest {
                 "SPOUSE_MATERNITY_LEAVE_PAID_DAYS", "FAMILY_CARE_LEAVE_PAID_DAYS",
                 "INFERTILITY_TREATMENT_LEAVE_DAYS_PER_YEAR", "INFERTILITY_TREATMENT_LEAVE_PAID_DAYS");
         items.values().forEach(v -> assertThat(v[1]).isEqualTo("DAYS"));
+    }
+
+    @Test
+    void 연차_사용촉진_기준_항목이_등록돼_있다() throws IOException {
+        // #35: 근로기준법 제61조. 값은 seed/legal_rate_annual_leave_promotion.sql(법령 데이터 PR #276)로 넣는다.
+        Map<String, String[]> items = registeredItems(List.of("db/oracle/V081__annual_leave_promotion.sql"));
+        assertThat(items).containsOnlyKeys("ANNUAL_LEAVE_PROMO_1ST_BEFORE_MONTHS", "ANNUAL_LEAVE_PROMO_1ST_WINDOW_DAYS",
+                "ANNUAL_LEAVE_PROMO_EMPLOYEE_REPLY_DAYS", "ANNUAL_LEAVE_PROMO_2ND_BEFORE_MONTHS",
+                "ANNUAL_LEAVE_PROMO_U1Y_1ST_BEFORE_MONTHS", "ANNUAL_LEAVE_PROMO_U1Y_1ST_LATE_BEFORE_MONTHS",
+                "ANNUAL_LEAVE_PROMO_U1Y_1ST_LATE_WINDOW_DAYS", "ANNUAL_LEAVE_PROMO_U1Y_2ND_BEFORE_MONTHS",
+                "ANNUAL_LEAVE_PROMO_U1Y_2ND_LATE_BEFORE_DAYS");
+        items.forEach((code, v) -> assertThat(v[1]).as(code).isEqualTo(code.endsWith("MONTHS") ? "MONTHS" : "DAYS"));
     }
 
     @Test
