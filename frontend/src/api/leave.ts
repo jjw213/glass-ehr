@@ -28,14 +28,39 @@ export interface LeaveInput {
   endDate: string;
   reason: string;
   proof?: ProofUpload | null;
+  /** 출산 정보(출산전후휴가·배우자 출산휴가만, #36). 임신·출산 민감정보라 신청자·결재자·인사담당만 본다. */
+  birth?: BirthInput | null;
 }
 
-export interface LeaveDayView { date: string; leaveKind: 'FULL_DAY' | 'HALF_DAY_AM' | 'HALF_DAY_PM'; leaveMinutes: number; days: string }
+/** 출산전후휴가 산전 분할 사유(근로기준법 시행령 제43조 제1항). NONE = 법정 사유 없음(회사 승인 필요). */
+export type SplitReason = 'MISCARRIAGE_HISTORY' | 'AGE_40_OR_OVER' | 'MISCARRIAGE_RISK_DIAGNOSIS' | 'NONE';
+export const SPLIT_REASON_LABEL: Record<SplitReason, string> = {
+  MISCARRIAGE_HISTORY: '유산·사산 경험',
+  AGE_40_OR_OVER: '청구 당시 만 40세 이상',
+  MISCARRIAGE_RISK_DIAGNOSIS: '유산·사산 위험 진단서 제출',
+  NONE: '법정 사유 없음',
+};
+export interface BirthInput {
+  dueDate: string | null;
+  birthDate: string | null;
+  multipleBirth: boolean | null;
+  premature: boolean | null;
+  prenatalSplitReason: SplitReason | null;
+}
+/** 출산 정보를 받는 법정휴가 코드(V041). */
+export const MATERNITY = 'MATERNITY';
+export const SPOUSE_MATERNITY = 'SPOUSE_MATERNITY';
+/** 이 화면에서 신청하는 법정휴가 코드(#36). */
+export const STATUTORY_LEAVE_CODES = new Set([MATERNITY, SPOUSE_MATERNITY, 'MENSTRUAL', 'FAMILY_CARE']);
+
+/** paid = 그날 유급 여부(법정휴가는 법정 유급 일수까지만 유급) */
+export interface LeaveDayView { date: string; leaveKind: 'FULL_DAY' | 'HALF_DAY_AM' | 'HALF_DAY_PM'; leaveMinutes: number; days: string; paid?: boolean }
 export interface LeaveView {
   requestId: number; empId: number; leaveTypeCode: string; leaveTypeName: string; processType: string; paid: boolean;
   unit: LeaveUnit; startDate: string; endDate: string; daysNum: number; daysDen: number; days: string; reason: string | null;
   status: LeaveStatus; rejectReason: string | null; hasProof: boolean; proofFileName: string | null;
   requestedAt: string; decidedAt: string | null; approvalId: number | null; leaveDays: LeaveDayView[];
+  birth?: BirthInput | null;
 }
 export interface AnnualGrantView {
   accrualKind: string; grantDate: string; lastUsableDate: string; accrued: string; used: string; pending: string;
@@ -64,7 +89,7 @@ export interface LeaveApi {
 const q = encodeURIComponent;
 export const httpLeaveApi: LeaveApi = {
   create: (input) => call('POST', '/attendance/leaves', {
-    ...input, reason: input.reason.trim() || null, proof: input.proof ?? null,
+    ...input, reason: input.reason.trim() || null, proof: input.proof ?? null, birth: input.birth ?? null,
   }),
   list: (empId, from, to) => call('GET', `/attendance/leaves?empId=${empId}&from=${q(from)}&to=${q(to)}`),
   balance: (empId) => call('GET', `/attendance/leaves/balance?empId=${empId}`),
@@ -83,6 +108,9 @@ export function validateLeave(input: LeaveInput): string | null {
   if (input.endDate < input.startDate) return '종료일이 시작일보다 빠를 수 없어요';
   if (input.unit !== 'DAY' && input.startDate !== input.endDate) return '반차는 하루만 신청할 수 있어요';
   if (input.reason.length > LEAVE_REASON_MAX) return `사유는 ${LEAVE_REASON_MAX}자까지 쓸 수 있어요`;
+  if (input.leaveTypeCode === MATERNITY && !input.birth?.dueDate) return '출산예정일을 입력해 주세요';
+  if (input.leaveTypeCode === MATERNITY && input.birth?.premature && !input.birth.birthDate) return '미숙아 출산은 실제 출산일을 입력해 주세요';
+  if (input.leaveTypeCode === SPOUSE_MATERNITY && !input.birth?.dueDate && !input.birth?.birthDate) return '배우자의 출산일이나 출산예정일을 입력해 주세요';
   return null;
 }
 

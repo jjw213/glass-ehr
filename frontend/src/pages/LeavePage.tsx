@@ -4,8 +4,9 @@ import { Badge, Card, CardHead, PageHead } from '../components/ui';
 import { attendanceCodeApi, processLabel, type AttendanceCode, type AttendanceCodeApi } from '../api/attendanceCodes';
 import {
   addMonths, calendarCells, fileToBase64, LEAVE_REASON_MAX, LEAVE_STATUS_LABEL, LEAVE_STATUS_TONE, leaveApi, monthRange, proofUrl,
-  seoulToday, UNIT_LABEL, validateLeave,
-  type BalanceView, type LeaveApi, type LeaveInput, type LeaveStatus, type LeaveUnit, type LeaveView, type TeamView,
+  MATERNITY, seoulToday, SPLIT_REASON_LABEL, SPOUSE_MATERNITY, STATUTORY_LEAVE_CODES, UNIT_LABEL, validateLeave,
+  type BalanceView, type BirthInput, type LeaveApi, type LeaveInput, type LeaveStatus, type LeaveUnit, type LeaveView,
+  type SplitReason, type TeamView,
 } from '../api/leave';
 import { useData } from '../state/store';
 
@@ -45,7 +46,8 @@ export function LeaveWorkspace({ api, codeApi, empId, today }: { api: LeaveApi; 
   useEffect(() => {
     let alive = true;
     codeApi.list('LEAVE_TYPE').then((l) => {
-      if (alive) setCodes(l.filter((c) => c.active && REQUESTABLE_PROCESS_TYPES.has(c.processType)));
+      if (alive) setCodes(l.filter((c) => c.active && (REQUESTABLE_PROCESS_TYPES.has(c.processType)
+        || (c.processType === 'STATUTORY' && STATUTORY_LEAVE_CODES.has(c.code)))));
     }, (e: unknown) => {
       if (alive) setError(errorOf(e, '휴가 종류를 불러오지 못했어요'));
     });
@@ -161,6 +163,45 @@ const unitsOf = (c: AttendanceCode | undefined): LeaveUnit[] => {
 };
 
 const EMPTY: LeaveInput = { leaveTypeCode: '', unit: 'DAY', startDate: '', endDate: '', reason: '', proof: null };
+const EMPTY_BIRTH: BirthInput = { dueDate: null, birthDate: null, multipleBirth: null, premature: null, prenatalSplitReason: null };
+
+/** 출산 정보 입력(출산전후휴가·배우자 출산휴가, #36). 일수·산후 최소 일수·기한 판정은 서버가 법령 기준값으로 한다. */
+function BirthFields({ code, birth, onChange }: { code: string; birth: BirthInput; onChange: (b: BirthInput) => void }) {
+  const set = <K extends keyof BirthInput>(k: K, v: BirthInput[K]) => onChange({ ...birth, [k]: v });
+  const maternity = code === MATERNITY;
+  return (
+    <>
+      <label className="field">
+        <span className="field__label">출산예정일</span>
+        <input className="input" type="date" value={birth.dueDate ?? ''} onChange={(e) => set('dueDate', e.target.value || null)} />
+      </label>
+      <label className="field">
+        <span className="field__label">실제 출산일</span>
+        <input className="input" type="date" value={birth.birthDate ?? ''} onChange={(e) => set('birthDate', e.target.value || null)} />
+      </label>
+      {maternity && (
+        <>
+          <label className="field">
+            <span className="field__label">다태아</span>
+            <input type="checkbox" checked={!!birth.multipleBirth} onChange={(e) => set('multipleBirth', e.target.checked)} />
+          </label>
+          <label className="field">
+            <span className="field__label">미숙아 출산</span>
+            <input type="checkbox" checked={!!birth.premature} onChange={(e) => set('premature', e.target.checked)} />
+          </label>
+          <label className="field ot-form__wide">
+            <span className="field__label">출산 전 분할 사유</span>
+            <select className="input" value={birth.prenatalSplitReason ?? ''}
+              onChange={(e) => set('prenatalSplitReason', (e.target.value || null) as SplitReason | null)}>
+              <option value="">분할하지 않음</option>
+              {(Object.keys(SPLIT_REASON_LABEL) as SplitReason[]).map((k) => <option key={k} value={k}>{SPLIT_REASON_LABEL[k]}</option>)}
+            </select>
+          </label>
+        </>
+      )}
+    </>
+  );
+}
 
 function RequestForm({ api, codes, onDone }: { api: LeaveApi; codes: AttendanceCode[]; onDone: () => void }) {
   const [input, setInput] = useState<LeaveInput>(EMPTY);
@@ -174,12 +215,16 @@ function RequestForm({ api, codes, onDone }: { api: LeaveApi; codes: AttendanceC
   const unit = units.includes(input.unit) ? input.unit : units[0] ?? 'DAY';
   const half = unit !== 'DAY';
   const proofRequired = !!code?.leave?.proofRequired;
+  const birthNeeded = input.leaveTypeCode === MATERNITY || input.leaveTypeCode === SPOUSE_MATERNITY;
   const set = <K extends keyof LeaveInput>(k: K, v: LeaveInput[K]) => setInput((p) => ({ ...p, [k]: v }));
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setNotice(null);
-    const body: LeaveInput = { ...input, unit, endDate: half ? input.startDate : input.endDate };
+    const birth = birthNeeded ? (input.leaveTypeCode === MATERNITY
+      ? { ...EMPTY_BIRTH, ...input.birth, multipleBirth: !!input.birth?.multipleBirth, premature: !!input.birth?.premature }
+      : { ...EMPTY_BIRTH, dueDate: input.birth?.dueDate ?? null, birthDate: input.birth?.birthDate ?? null }) : null;
+    const body: LeaveInput = { ...input, unit, endDate: half ? input.startDate : input.endDate, birth };
     const err = validateLeave(body) ?? (units.length === 0 ? '이 휴가 종류는 일·반차 단위 신청을 받지 않아요' : null)
       ?? (proofRequired && !file ? '이 휴가는 증빙 파일을 첨부해야 해요' : null);
     if (err) { setError(err); return; }
@@ -226,6 +271,9 @@ function RequestForm({ api, codes, onDone }: { api: LeaveApi; codes: AttendanceC
             <span className="field__label">종료일</span>
             <input className="input" type="date" value={input.endDate} onChange={(e) => set('endDate', e.target.value)} />
           </label>
+        )}
+        {birthNeeded && (
+          <BirthFields code={input.leaveTypeCode} birth={input.birth ?? EMPTY_BIRTH} onChange={(b) => set('birth', b)} />
         )}
         <label className="field ot-form__wide">
           <span className="field__label">사유</span>
