@@ -523,6 +523,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V080__leave_request.sql"))
                     .execute(dataSource);
         }
+        Integer leaveDueDate = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'LEAVE_REQUEST' AND column_name = 'DUE_DATE'", Integer.class);
+        if (leaveDueDate == null || leaveDueDate == 0) {
+            // #36: 법정휴가 신청(출산 정보·휴가일별 유급)과 배우자 출산휴가 산전 시작 항목
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V082__statutory_leave_request.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
