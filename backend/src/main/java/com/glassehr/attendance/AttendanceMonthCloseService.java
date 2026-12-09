@@ -92,6 +92,7 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         LocalDate monthStart = month.atDay(1);
         LocalDate monthEnd = month.atEndOfMonth();
         TreeSet<Long> targets = new TreeSet<>();
+        Map<Long, EmploymentPeriod> employmentPeriods = new LinkedHashMap<>();
         for (Employee e : employees.findByEnterCdOrderByEmpNoAsc(enterCd)) {
             LocalDate s = e.getHireDate() == null || e.getHireDate().isBefore(monthStart) ? monthStart : e.getHireDate();
             LocalDate t = e.getRetireDate() == null || e.getRetireDate().isAfter(monthEnd) ? monthEnd : e.getRetireDate();
@@ -105,6 +106,7 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
                         + " 적용)을 찾지 못해 근태를 다시 집계할 수 없어요. 기준값 입력 후 마감해 주세요");
             }
             targets.add(e.getEmpId());
+            employmentPeriods.put(e.getEmpId(), new EmploymentPeriod(s, t));
         }
         Checklist check = checklist(enterCd, month);
         if (check.blocking() > 0) {
@@ -114,7 +116,10 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         Map<Long, List<DailyWorkSummaryRow>> byEmp = new LinkedHashMap<>();
         targets.forEach(id -> byEmp.put(id, new ArrayList<>()));
         for (DailyWorkSummaryRow r : mapper.findMonthRows(enterCd, monthStart, monthEnd)) {
-            byEmp.computeIfAbsent(r.empId(), k -> new ArrayList<>()).add(r);
+            EmploymentPeriod period = employmentPeriods.get(r.empId());
+            if (period != null && period.includes(r.workDate())) {
+                byEmp.get(r.empId()).add(r);
+            }
         }
         String m = month(month);
         int seq = mapper.maxCloseSeq(enterCd, m) + 1;
@@ -141,6 +146,12 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
 
     static String month(YearMonth m) {
         return m.format(MONTH);
+    }
+
+    private record EmploymentPeriod(LocalDate from, LocalDate to) {
+        boolean includes(LocalDate date) {
+            return !date.isBefore(from) && !date.isAfter(to);
+        }
     }
 
     private static WorkPeriodException conflict(String message) {

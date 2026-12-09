@@ -22,6 +22,7 @@ import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -30,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
+import org.springframework.core.io.ClassPathResource;
 
 class AttendanceMonthCloseServiceTest {
 
@@ -84,6 +86,13 @@ class AttendanceMonthCloseServiceTest {
     }
 
     @Test
+    void 종업_시각으로_보완한_퇴근_누락은_SQL에서_해결된_항목으로_조회한다() throws Exception {
+        String xml = new ClassPathResource("mapper/attendance/AttendanceMonthCloseMapper.xml")
+                .getContentAsString(StandardCharsets.UTF_8);
+        assertThat(xml).contains("LIKE '%,OUT_SET_TO_SCHEDULE,%'");
+    }
+
+    @Test
     void 마감이_아닌_진행이나_급여_월은_아무것도_하지_않는다() {
         service.beforeAdvance(ENTER, ATT, NOV, "OPEN", "REVIEW", "hr1", 1L);
         service.beforeAdvance(ENTER, WorkPeriodKind.PAYROLL_MONTH, NOV, "INPUT", "CALCULATED", "hr1", 1L);
@@ -101,7 +110,10 @@ class AttendanceMonthCloseServiceTest {
                 .thenReturn(List.of(whole, hiredMid, retiredMid, retiredBefore, hiredAfter));
         when(mapper.findMonthRows(ENTER, FROM, TO)).thenReturn(List.of(
                 MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 60, 0, 0, 0),
-                MonthlyAttendanceTotalsTest.row(3, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 30, 0, 0)));
+                MonthlyAttendanceTotalsTest.row(2, "2026-11-15", "WORKDAY", 0, 480, 0, 0, 0, 0, 0),
+                MonthlyAttendanceTotalsTest.row(3, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 30, 0, 0),
+                MonthlyAttendanceTotalsTest.row(3, "2026-11-11", "WORKDAY", 0, 480, 0, 0, 0, 0, 0),
+                MonthlyAttendanceTotalsTest.row(4, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 0, 0, 0)));
         when(mapper.maxCloseSeq(ENTER, "202611")).thenReturn(1);
 
         service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);

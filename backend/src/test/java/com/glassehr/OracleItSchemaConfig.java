@@ -530,6 +530,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V082__statutory_leave_request.sql"))
                     .execute(dataSource);
         }
+        Integer attendanceMonthClose = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_MONTH_CLOSE'", Integer.class);
+        if (attendanceMonthClose == null || attendanceMonthClose == 0) {
+            // #39: 월 근태 마감별 머리와 사원별 확정 합계
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V083__attendance_month_close.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

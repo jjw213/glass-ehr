@@ -67,7 +67,9 @@
 
   <select id="missingOuts" resultMap="checkItem">
     SELECT 'MISSING_OUT' AS kind, NULL AS ref_id, s.emp_id, e.emp_no, e.emp_name, s.work_date,
-           CASE WHEN s.work_end IS NULL THEN 0 ELSE 1 END AS resolved
+           CASE WHEN s.work_end IS NOT NULL
+                  OR (',' || s.issues || ',') LIKE '%,OUT_SET_TO_SCHEDULE,%'
+                THEN 1 ELSE 0 END AS resolved
       FROM attendance_daily_summary s
       JOIN employee e ON e.enter_cd = s.enter_cd AND e.emp_id = s.emp_id
      WHERE s.enter_cd = #{enterCd}
