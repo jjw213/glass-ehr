@@ -138,10 +138,24 @@ class AttendanceMonthCloseServiceTest {
         when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(one));
         when(mapper.missingOuts(ENTER, FROM, TO)).thenReturn(List.of(item("MISSING_OUT", false)));
         assertThatThrownBy(() -> service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L))
-                .isInstanceOfSatisfying(WorkPeriodException.class,
-                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+                .isInstanceOfSatisfying(WorkPeriodException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    // 롤백되면 점검 목록에 남지 않으므로 거부 응답에 처리할 사원·날짜를 담는다.
+                    assertThat(e.getMessage()).contains("E0001 가짜 사원 2026-11-05 퇴근 누락");
+                });
         verify(workHours).recalculate(ENTER, 1L, FROM, TO, "hr1");
         verify(mapper, never()).insertHead(any(), any(), anyInt(), anyInt(), any(), any());
+    }
+
+    @Test
+    void 거부_응답의_항목은_해결된_것을_빼고_10건까지만_적는다() {
+        List<CheckItem> items = new java.util.ArrayList<>();
+        items.add(item("MISSING_OUT", true));
+        for (int i = 0; i < 12; i++) {
+            items.add(item("CORRECTION", false));
+        }
+        String text = AttendanceMonthCloseService.describe(items);
+        assertThat(text).contains("결재 중 정정").doesNotContain("퇴근 누락").endsWith(" 외 2건");
     }
 
     @Test

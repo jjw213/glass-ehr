@@ -110,8 +110,9 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         }
         Checklist check = checklist(enterCd, month);
         if (check.blocking() > 0) {
-            throw conflict("마감 전 처리할 항목이 " + check.blocking()
-                    + "건 있어요(결재 중 정정·휴가, 퇴근 누락). 점검 목록을 확인해 주세요");
+            // 다시 집계하며 처음 발견한 퇴근 누락은 이 예외로 트랜잭션이 롤백되면 저장된 점검 목록에 남지 않는다.
+            // 그래서 거부 응답에 처리할 사원·날짜를 직접 담는다(#39 리뷰).
+            throw conflict("마감 전 처리할 항목이 " + check.blocking() + "건 있어요: " + describe(check.items()));
         }
         Map<Long, List<DailyWorkSummaryRow>> byEmp = new LinkedHashMap<>();
         targets.forEach(id -> byEmp.put(id, new ArrayList<>()));
@@ -142,6 +143,31 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         CloseHead last = heads.get(heads.size() - 1);
         return new Confirmed(month, last.closeSeq(), last.closedAt(),
                 mapper.closedEmps(enterCd, month(month), last.closeSeq(), empId));
+    }
+
+    static final int MAX_LISTED = 10;
+
+    /** 막는 항목을 "사번 이름 날짜 종류" 로 최대 {@value #MAX_LISTED}건까지 적는다. */
+    static String describe(List<CheckItem> items) {
+        List<CheckItem> open = items.stream().filter(i -> !i.resolved()).toList();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(open.size(), MAX_LISTED); i++) {
+            CheckItem it = open.get(i);
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(it.empNo()).append(' ').append(it.empName()).append(' ').append(it.workDate()).append(' ')
+                    .append(switch (it.kind()) {
+                        case "CORRECTION" -> "결재 중 정정";
+                        case "LEAVE" -> "결재 중 휴가";
+                        case "MISSING_OUT" -> "퇴근 누락";
+                        default -> it.kind();
+                    });
+        }
+        if (open.size() > MAX_LISTED) {
+            sb.append(" 외 ").append(open.size() - MAX_LISTED).append("건");
+        }
+        return sb.toString();
     }
 
     static String month(YearMonth m) {
