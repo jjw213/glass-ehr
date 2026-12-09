@@ -1,0 +1,268 @@
+package com.glassehr.attendance;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.glassehr.attendance.AnnualLeaveAllocator.Pool;
+import com.glassehr.attendance.AnnualLeaveFiscalYear.LeaveDays;
+import com.glassehr.attendance.AnnualLeavePromotionDtos.DeliveryMethod;
+import com.glassehr.attendance.AnnualLeavePromotionDtos.NoticeView;
+import com.glassehr.attendance.AnnualLeavePromotionDtos.PlanRequest;
+import com.glassehr.attendance.AnnualLeavePromotionDtos.ReceiptRequest;
+import com.glassehr.attendance.AnnualLeavePromotionDtos.SendRequest;
+import com.glassehr.attendance.AnnualLeavePromotionDtos.Stage;
+import com.glassehr.attendance.AnnualLeavePromotionDtos.TargetView;
+import com.glassehr.attendance.AnnualLeavePromotionMapper.NoticeRow;
+import com.glassehr.attendance.AnnualLeavePromotionRules.Rates;
+import com.glassehr.attendance.AnnualLeavePromotionRules.Track;
+import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.TestAuthUsers;
+import com.glassehr.employee.Employee;
+import com.glassehr.employee.EmployeeRepository;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+/**
+ * 연차 사용 촉진 통지 서비스. 날짜·사원은 가짜 값(2099년). 기한 계산의 법정 정답은 AnnualLeavePromotionFixtureTest
+ * (tests/legal-fixtures)에서 검증하고, 여기서는 고정 기준값 스텁으로 발송·수신·제출·미통지 판정 흐름만 본다.
+ */
+class AnnualLeavePromotionServiceTest {
+
+    private static final String C = "C001";
+    private static final long EMP = TestAuthUsers.EMP_EMP;
+    /** 스텁 기준값(흐름 테스트용, 법정 정답 아님). */
+    private static final Rates STUB = new Rates(6, 10, 10, 2, null);
+    private static final LocalDate USE_END = LocalDate.of(2099, 12, 31);
+
+    private final AnnualLeavePromotionMapper mapper = mock(AnnualLeavePromotionMapper.class);
+    private final AnnualLeavePromotionLegalRates rates = mock(AnnualLeavePromotionLegalRates.class);
+    private final AnnualLeaveUsage usage = mock(AnnualLeaveUsage.class);
+    private final EmployeeRepository employees = mock(EmployeeRepository.class);
+    private final Employee employee = mock(Employee.class);
+
+    private final AuthUser hr = TestAuthUsers.user("hr1", TestAuthUsers.HR_EMP, Set.of("HR", "EMPLOYEE"), Set.of(),
+            "127.0.0.1");
+    private final AuthUser self = TestAuthUsers.user("emp1", EMP, Set.of("EMPLOYEE"), Set.of(), "127.0.0.1");
+
+    @BeforeEach
+    void setUp() {
+        when(employee.getEmpId()).thenReturn(EMP);
+        when(employee.getEmpNo()).thenReturn("E0005");
+        when(employee.getName()).thenReturn("가짜사원");
+        when(employees.findByEnterCdAndEmpId(C, EMP)).thenReturn(Optional.of(employee));
+        when(employees.findForUpdate(C, EMP)).thenReturn(Optional.of(employee));
+        when(employees.findByEnterCdAndRetireDateIsNullOrderByEmpNoAsc(C)).thenReturn(List.of(employee));
+        when(usage.ledgerPools(C, EMP)).thenAnswer(inv -> List.of(new Pool("HIRE_DATE", "ANNUAL",
+                LocalDate.of(2099, 1, 1), USE_END, LeaveDays.of(15), LeaveDays.of(3))));
+        when(rates.trackOf(any(), any(), any())).thenReturn(Optional.of(Track.ONE_YEAR_OR_MORE));
+        when(rates.scheduleOf(eq(Track.ONE_YEAR_OR_MORE), any(), any())).thenAnswer(inv -> Optional.of(
+                AnnualLeavePromotionRules.schedule(Track.ONE_YEAR_OR_MORE, inv.getArgument(2), STUB)));
+        when(mapper.findDates(any(), anyLong())).thenReturn(List.of());
+    }
+
+    private AnnualLeavePromotionService at(int month, int day) {
+        Clock clock = Clock.fixed(LocalDate.of(2099, month, day).atTime(9, 0).atZone(ZoneId.of("Asia/Seoul"))
+                .toInstant(), ZoneId.of("Asia/Seoul"));
+        return new AnnualLeavePromotionService(mapper, rates, usage, employees, clock);
+    }
+
+    private static NoticeRow first(String method, LocalDateTime receivedAt, LocalDate replyDeadline,
+            LocalDateTime planAt) {
+        return new NoticeRow(7L, EMP, "ONE_YEAR_OR_MORE", USE_END, "FIRST", 12, 1, LocalDate.of(2099, 7, 1),
+                LocalDate.of(2099, 7, 10), "1차", method, LocalDateTime.of(2099, 7, 2, 9, 0), "hr1", receivedAt,
+                receivedAt == null ? null : "hr1", replyDeadline, planAt);
+    }
+
+    @Test
+    void 일차_촉구는_통지_가능_기간_안에_미사용_일수와_함께_남긴다() {
+        AnnualLeavePromotionService svc = at(7, 5);
+        ArgumentCaptor<NoticeRow> row = ArgumentCaptor.forClass(NoticeRow.class);
+        when(mapper.findOne(C, EMP, "ONE_YEAR_OR_MORE", USE_END, "FIRST"))
+                .thenAnswer(inv -> Optional.of(first("ELECTRONIC", null, null, null)));
+
+        NoticeView v = svc.send(hr, new SendRequest(EMP, Track.ONE_YEAR_OR_MORE, USE_END, Stage.FIRST,
+                DeliveryMethod.ELECTRONIC, null));
+
+        verify(mapper).insert(eq(C), row.capture());
+        NoticeRow saved = row.getValue();
+        assertThat(saved.stage()).isEqualTo("FIRST");
+        assertThat(saved.unusedDaysNum()).isEqualTo(12);
+        assertThat(saved.deadlineFrom()).isEqualTo(LocalDate.of(2099, 7, 1));
+        assertThat(saved.deadlineTo()).isEqualTo(LocalDate.of(2099, 7, 10));
+        assertThat(saved.noticeText()).contains("12일").contains("근로기준법 제61조").contains("2099-10-31");
+        assertThat(saved.sentBy()).isEqualTo("hr1");
+        assertThat(v.noticeId()).isEqualTo(7L);
+    }
+
+    @Test
+    void 일차_촉구_기간_밖이면_보내지_않는다() {
+        assertThatThrownBy(() -> at(6, 30).send(hr, new SendRequest(EMP, Track.ONE_YEAR_OR_MORE, USE_END,
+                Stage.FIRST, DeliveryMethod.PAPER, null))).isInstanceOf(AttendanceException.class)
+                .hasMessageContaining("2099-07-01");
+        assertThatThrownBy(() -> at(7, 11).send(hr, new SendRequest(EMP, Track.ONE_YEAR_OR_MORE, USE_END,
+                Stage.FIRST, DeliveryMethod.PAPER, null))).isInstanceOf(AttendanceException.class);
+        verify(mapper, never()).insert(any(), any());
+    }
+
+    @Test
+    void 일반_사원은_통지를_보낼_수_없다() {
+        assertThatThrownBy(() -> at(7, 5).send(self, new SendRequest(EMP, Track.ONE_YEAR_OR_MORE, USE_END,
+                Stage.FIRST, DeliveryMethod.PAPER, null))).isInstanceOf(AttendanceException.class)
+                .hasMessageContaining("권한");
+    }
+
+    @Test
+    void 일차_기한이_지났는데_통지가_없으면_미통지자_목록에_나온다() {
+        when(mapper.findFrom(C, LocalDate.of(2099, 7, 11))).thenReturn(List.of());
+        List<TargetView> overdue = at(7, 11).targets(hr, true);
+        assertThat(overdue).hasSize(1);
+        assertThat(overdue.get(0).overdue()).isEqualTo(AnnualLeavePromotionService.FIRST_NOT_SENT);
+        assertThat(overdue.get(0).unusedDays()).isEqualTo("12");
+
+        when(mapper.findFrom(C, LocalDate.of(2099, 7, 10))).thenReturn(List.of());
+        assertThat(at(7, 10).targets(hr, true)).isEmpty();
+        assertThat(at(7, 10).targets(hr, false)).hasSize(1);
+    }
+
+    @Test
+    void 회신_기한이_지나도_제출이_없고_이차_기한이_지나면_이차_미통보로_나온다() {
+        when(mapper.findFrom(C, LocalDate.of(2099, 11, 1))).thenReturn(List.of(
+                first("PAPER", LocalDateTime.of(2099, 7, 2, 0, 0), LocalDate.of(2099, 7, 12), null)));
+        List<TargetView> overdue = at(11, 1).targets(hr, true);
+        assertThat(overdue).singleElement().satisfies(t -> {
+            assertThat(t.overdue()).isEqualTo(AnnualLeavePromotionService.SECOND_NOT_SENT);
+            assertThat(t.secondRequired()).isTrue();
+        });
+
+        when(mapper.findFrom(C, LocalDate.of(2099, 11, 1))).thenReturn(List.of(first("PAPER",
+                LocalDateTime.of(2099, 7, 2, 0, 0), LocalDate.of(2099, 7, 12), LocalDateTime.of(2099, 7, 5, 0, 0))));
+        assertThat(at(11, 1).targets(hr, true)).isEmpty();
+    }
+
+    @Test
+    void 서면_통지는_인사담당이_수령일을_기록하고_회신_기한은_받은_날_다음_날부터_센다() {
+        when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("PAPER", null, null, null)));
+        when(mapper.markReceived(eq(C), eq(7L), any(), eq("hr1"), any())).thenReturn(1);
+        when(mapper.findById(C, 7L)).thenReturn(Optional.of(first("PAPER", LocalDateTime.of(2099, 7, 3, 0, 0),
+                LocalDate.of(2099, 7, 13), null)));
+
+        at(7, 5).receive(hr, 7L, new ReceiptRequest(LocalDate.of(2099, 7, 3)));
+
+        // 민법 제157조: 받은 날 불산입 → 7-3 수령, 10일(스텁) → 7-13 만료
+        verify(mapper).markReceived(C, 7L, LocalDateTime.of(2099, 7, 3, 0, 0), "hr1", LocalDate.of(2099, 7, 13));
+    }
+
+    @Test
+    void 서면_수령일은_필수이고_발송일_전이나_미래일_수_없다() {
+        when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("PAPER", null, null, null)));
+        AnnualLeavePromotionService svc = at(7, 5);
+        assertThatThrownBy(() -> svc.receive(hr, 7L, null)).isInstanceOf(AttendanceException.class);
+        assertThatThrownBy(() -> svc.receive(hr, 7L, new ReceiptRequest(LocalDate.of(2099, 7, 1))))
+                .isInstanceOf(AttendanceException.class);
+        assertThatThrownBy(() -> svc.receive(hr, 7L, new ReceiptRequest(LocalDate.of(2099, 7, 6))))
+                .isInstanceOf(AttendanceException.class);
+    }
+
+    @Test
+    void 전자_통지는_본인만_수신_확인한다() {
+        when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC", null, null, null)));
+        assertThatThrownBy(() -> at(7, 5).receive(hr, 7L, null)).isInstanceOf(AttendanceException.class)
+                .hasMessageContaining("본인");
+
+        when(mapper.markReceived(eq(C), eq(7L), any(), eq("emp1"), any())).thenReturn(1);
+        when(mapper.findById(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC", null, null, null)));
+        at(7, 5).receive(self, 7L, null);
+        verify(mapper).markReceived(C, 7L, LocalDateTime.of(2099, 7, 5, 9, 0), "emp1", LocalDate.of(2099, 7, 15));
+    }
+
+    @Test
+    void 사원은_회신_기한_안에_미사용_일수_이내로_사용_시기를_제출한다() {
+        when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC",
+                LocalDateTime.of(2099, 7, 3, 9, 0), LocalDate.of(2099, 7, 13), null)));
+        when(mapper.markPlanSubmitted(eq(C), eq(7L), any())).thenReturn(1);
+        when(mapper.findById(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC", null, null, null)));
+
+        at(7, 13).submitPlan(self, 7L, new PlanRequest(List.of(LocalDate.of(2099, 8, 2), LocalDate.of(2099, 8, 1))));
+
+        verify(mapper).insertDate(C, 7L, LocalDate.of(2099, 8, 1));
+        verify(mapper).insertDate(C, 7L, LocalDate.of(2099, 8, 2));
+        assertThatThrownBy(() -> at(7, 14).submitPlan(self, 7L, new PlanRequest(List.of(LocalDate.of(2099, 8, 1)))))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("기한");
+        assertThatThrownBy(() -> at(7, 13).submitPlan(hr, 7L, new PlanRequest(List.of(LocalDate.of(2099, 8, 1)))))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("본인");
+    }
+
+    @Test
+    void 사용_시기_날짜는_사용기간_안_중복_없이_미사용_일수_올림_이내() {
+        LocalDate today = LocalDate.of(2099, 7, 5);
+        LeaveDays half = new LeaveDays(3, 2);
+        assertThat(AnnualLeavePromotionService.checkDates(List.of(LocalDate.of(2099, 8, 2), LocalDate.of(2099, 8, 1)),
+                today, USE_END, half)).containsExactly(LocalDate.of(2099, 8, 1), LocalDate.of(2099, 8, 2));
+        assertThatThrownBy(() -> AnnualLeavePromotionService.checkDates(List.of(LocalDate.of(2099, 8, 1),
+                LocalDate.of(2099, 8, 2), LocalDate.of(2099, 8, 3)), today, USE_END, half))
+                .isInstanceOf(AttendanceException.class);
+        assertThatThrownBy(() -> AnnualLeavePromotionService.checkDates(List.of(LocalDate.of(2100, 1, 1)), today,
+                USE_END, half)).isInstanceOf(AttendanceException.class);
+        assertThatThrownBy(() -> AnnualLeavePromotionService.checkDates(List.of(LocalDate.of(2099, 7, 4)), today,
+                USE_END, half)).isInstanceOf(AttendanceException.class);
+        assertThatThrownBy(() -> AnnualLeavePromotionService.checkDates(List.of(LocalDate.of(2099, 8, 1),
+                LocalDate.of(2099, 8, 1)), today, USE_END, half)).isInstanceOf(AttendanceException.class);
+    }
+
+    @Test
+    void 이차_지정_통보는_회신_기한이_지나고_제출이_없을_때만_보낸다() {
+        SendRequest req = new SendRequest(EMP, Track.ONE_YEAR_OR_MORE, USE_END, Stage.SECOND, DeliveryMethod.PAPER,
+                List.of(LocalDate.of(2099, 9, 1)));
+        when(mapper.findOne(C, EMP, "ONE_YEAR_OR_MORE", USE_END, "FIRST")).thenReturn(Optional.of(
+                first("PAPER", LocalDateTime.of(2099, 7, 3, 0, 0), LocalDate.of(2099, 7, 13), null)));
+        assertThatThrownBy(() -> at(7, 13).send(hr, req)).isInstanceOf(AttendanceException.class)
+                .hasMessageContaining("2099-07-13");
+        assertThatThrownBy(() -> at(11, 1).send(hr, req)).isInstanceOf(AttendanceException.class)
+                .hasMessageContaining("2099-10-31");
+
+        NoticeRow second = new NoticeRow(8L, EMP, "ONE_YEAR_OR_MORE", USE_END, "SECOND", 12, 1, null,
+                LocalDate.of(2099, 10, 31), "2차", "PAPER", LocalDateTime.of(2099, 7, 14, 9, 0), "hr1", null, null,
+                null, null);
+        when(mapper.findOne(C, EMP, "ONE_YEAR_OR_MORE", USE_END, "SECOND")).thenReturn(Optional.of(second));
+        ArgumentCaptor<NoticeRow> row = ArgumentCaptor.forClass(NoticeRow.class);
+        at(7, 14).send(hr, req);
+        verify(mapper).insert(eq(C), row.capture());
+        assertThat(row.getValue().deadlineFrom()).isNull();
+        assertThat(row.getValue().deadlineTo()).isEqualTo(LocalDate.of(2099, 10, 31));
+        assertThat(row.getValue().noticeText()).contains("2099-09-01");
+        verify(mapper).insertDate(C, 8L, LocalDate.of(2099, 9, 1));
+    }
+
+    @Test
+    void 사원이_사용_시기를_제출했으면_이차_통보를_보내지_않는다() {
+        when(mapper.findOne(C, EMP, "ONE_YEAR_OR_MORE", USE_END, "FIRST")).thenReturn(Optional.of(first("PAPER",
+                LocalDateTime.of(2099, 7, 3, 0, 0), LocalDate.of(2099, 7, 13), LocalDateTime.of(2099, 7, 5, 0, 0))));
+        assertThatThrownBy(() -> at(7, 14).send(hr, new SendRequest(EMP, Track.ONE_YEAR_OR_MORE, USE_END,
+                Stage.SECOND, DeliveryMethod.PAPER, List.of(LocalDate.of(2099, 9, 1)))))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("제출");
+    }
+
+    @Test
+    void 다른_사원의_촉진_현황은_전체_조회_권한이_있어야_본다() {
+        AuthUser other = TestAuthUsers.user("emp9", 9L, Set.of("EMPLOYEE"), Set.of(), "127.0.0.1");
+        assertThatThrownBy(() -> at(7, 5).forEmployee(other, EMP)).isInstanceOf(AttendanceException.class);
+        when(mapper.findByEmp(C, EMP)).thenReturn(List.of());
+        assertThat(at(7, 5).forEmployee(self, EMP)).singleElement()
+                .satisfies(t -> assertThat(t.firstNoticeTo()).isEqualTo(LocalDate.of(2099, 7, 10)));
+    }
+}

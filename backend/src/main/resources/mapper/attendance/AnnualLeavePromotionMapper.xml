@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.glassehr.attendance.AnnualLeavePromotionMapper">
+
+  <!-- 순서는 NoticeRow 레코드 구성요소 순서와 같다 -->
+  <resultMap id="row" type="com.glassehr.attendance.AnnualLeavePromotionMapper$NoticeRow">
+    <constructor>
+      <arg column="notice_id" javaType="java.lang.Long"/>
+      <arg column="emp_id" javaType="_long"/>
+      <arg column="track" javaType="java.lang.String"/>
+      <arg column="use_end_date" javaType="java.time.LocalDate"/>
+      <arg column="stage" javaType="java.lang.String"/>
+      <arg column="unused_days_num" javaType="_long"/>
+      <arg column="unused_days_den" javaType="_long"/>
+      <arg column="deadline_from" javaType="java.time.LocalDate"/>
+      <arg column="deadline_to" javaType="java.time.LocalDate"/>
+      <arg column="notice_text" javaType="java.lang.String"/>
+      <arg column="delivery_method" javaType="java.lang.String"/>
+      <arg column="sent_at" javaType="java.time.LocalDateTime"/>
+      <arg column="sent_by" javaType="java.lang.String"/>
+      <arg column="received_at" javaType="java.time.LocalDateTime"/>
+      <arg column="receipt_recorded_by" javaType="java.lang.String"/>
+      <arg column="reply_deadline" javaType="java.time.LocalDate"/>
+      <arg column="plan_submitted_at" javaType="java.time.LocalDateTime"/>
+    </constructor>
+  </resultMap>
+
+  <sql id="cols">
+    notice_id, emp_id, track, use_end_date, stage, unused_days_num, unused_days_den, deadline_from, deadline_to,
+    notice_text, delivery_method, sent_at, sent_by, received_at, receipt_recorded_by, reply_deadline, plan_submitted_at
+  </sql>
+
+  <select id="findByEmp" resultMap="row">
+    SELECT <include refid="cols"/>
+      FROM annual_leave_promo_notice
+     WHERE enter_cd = #{enterCd}
+       AND emp_id = #{empId}
+     ORDER BY use_end_date, track, stage
+  </select>
+
+  <select id="findFrom" resultMap="row">
+    SELECT <include refid="cols"/>
+      FROM annual_leave_promo_notice
+     WHERE enter_cd = #{enterCd}
+       AND use_end_date &gt;= #{from, jdbcType=DATE}
+     ORDER BY emp_id, use_end_date, track, stage
+  </select>
+
+  <select id="findById" resultMap="row">
+    SELECT <include refid="cols"/>
+      FROM annual_leave_promo_notice
+     WHERE enter_cd = #{enterCd}
+       AND notice_id = #{noticeId}
+  </select>
+
+  <select id="findByIdForUpdate" resultMap="row">
+    SELECT <include refid="cols"/>
+      FROM annual_leave_promo_notice
+     WHERE enter_cd = #{enterCd}
+       AND notice_id = #{noticeId}
+       FOR UPDATE
+  </select>
+
+  <select id="findOne" resultMap="row">
+    SELECT <include refid="cols"/>
+      FROM annual_leave_promo_notice
+     WHERE enter_cd = #{enterCd}
+       AND emp_id = #{empId}
+       AND track = #{track}
+       AND use_end_date = #{useEndDate, jdbcType=DATE}
+       AND stage = #{stage}
+  </select>
+
+  <insert id="insert">
+    INSERT INTO annual_leave_promo_notice (
+        enter_cd, emp_id, track, use_end_date, stage, unused_days_num, unused_days_den, deadline_from, deadline_to,
+        notice_text, delivery_method, sent_at, sent_by)
+    VALUES (
+        #{enterCd}, #{row.empId}, #{row.track}, #{row.useEndDate, jdbcType=DATE}, #{row.stage},
+        #{row.unusedDaysNum}, #{row.unusedDaysDen}, #{row.deadlineFrom, jdbcType=DATE},
+        #{row.deadlineTo, jdbcType=DATE}, #{row.noticeText}, #{row.deliveryMethod},
+        #{row.sentAt, jdbcType=TIMESTAMP}, #{row.sentBy})
+  </insert>
+
+  <update id="markReceived">
+    UPDATE annual_leave_promo_notice
+       SET received_at = #{receivedAt, jdbcType=TIMESTAMP},
+           receipt_recorded_by = #{recordedBy},
+           reply_deadline = #{replyDeadline, jdbcType=DATE}
+     WHERE enter_cd = #{enterCd}
+       AND notice_id = #{noticeId}
+       AND received_at IS NULL
+  </update>
+
+  <update id="markPlanSubmitted">
+    UPDATE annual_leave_promo_notice
+       SET plan_submitted_at = #{submittedAt, jdbcType=TIMESTAMP}
+     WHERE enter_cd = #{enterCd}
+       AND notice_id = #{noticeId}
+       AND plan_submitted_at IS NULL
+  </update>
+
+  <insert id="insertDate">
+    INSERT INTO annual_leave_promo_date (enter_cd, notice_id, use_date)
+    VALUES (#{enterCd}, #{noticeId}, #{useDate, jdbcType=DATE})
+  </insert>
+
+  <select id="findDates" resultType="java.time.LocalDate">
+    SELECT use_date
+      FROM annual_leave_promo_date
+     WHERE enter_cd = #{enterCd}
+       AND notice_id = #{noticeId}
+     ORDER BY use_date
+  </select>
+</mapper>
