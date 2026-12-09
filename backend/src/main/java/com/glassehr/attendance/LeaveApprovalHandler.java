@@ -93,14 +93,16 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
         LocalDateTime now = now();
         LocalDate today = now.toLocalDate();
         LocalDate recalcTo = r.getEndDate().isAfter(today) ? today : r.getEndDate();
+        // 근태 월이 마감되면 그 월 휴가를 승인하지 않는다(근태 정정과 같은 규칙). 미래 휴가일도 신청 기간의
+        // 모든 월을 월순으로 잠가 검사하고, 다시 계산만 오늘까지로 제한한다.
         LocalDate recalcFrom = null;
+        YearMonth firstUnchecked = YearMonth.from(r.getStartDate());
         if (!r.getStartDate().isAfter(today)) {
-            // 근태 월이 마감되면 그 월 휴가를 승인하지 않는다(근태 정정과 같은 규칙). 월순으로 잠근다.
             recalcFrom = periods.lockAttendanceRecalculation(enterCd, r.getStartDate());
-            for (YearMonth m = YearMonth.from(r.getStartDate()).plusMonths(1); !m.isAfter(YearMonth.from(recalcTo));
-                    m = m.plusMonths(1)) {
-                periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, m);
-            }
+            firstUnchecked = firstUnchecked.plusMonths(1);
+        }
+        for (YearMonth m = firstUnchecked; !m.isAfter(YearMonth.from(r.getEndDate())); m = m.plusMonths(1)) {
+            periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, m);
         }
         if (r.getProcessType() == LeaveRequest.ProcessType.ANNUAL) {
             // 같은 사원의 원장 쓰기를 사원 행 잠금으로 줄 세운다(신청 서비스와 같은 잠금).

@@ -20,11 +20,14 @@ import com.glassehr.attendance.WorkHoursCalculator.LeaveKind;
 import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
 import com.glassehr.workperiod.WorkPeriodStore;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
@@ -47,6 +50,7 @@ class LeaveApprovalHandlerTest {
     private ApprovalDocRepository docs;
     private WorkHoursService workHours;
     private LeaveApprovalHandler handler;
+    private WorkPeriodStore store;
 
     @BeforeEach
     void setUp() {
@@ -57,7 +61,7 @@ class LeaveApprovalHandlerTest {
         workHours = mock(WorkHoursService.class);
         EmployeeRepository employees = mock(EmployeeRepository.class);
         when(employees.findForUpdate(ENTER, 5L)).thenReturn(Optional.of(mock(Employee.class)));
-        WorkPeriodStore store = mock(WorkPeriodStore.class);
+        store = mock(WorkPeriodStore.class);
         when(store.stage(any(), any(), any())).thenReturn(Optional.empty());
         when(store.lockStage(any(), any(), any(), any())).thenReturn("OPEN");
         handler = new LeaveApprovalHandler(requests, days, new AnnualLeaveUsage(ledger, requests, days), employees,
@@ -138,6 +142,18 @@ class LeaveApprovalHandlerTest {
         verify(ledger, never()).insert(anyString(), any());
         verify(workHours, never()).recalculate(anyString(), anyLong(), any(), any(), anyString());
         assertThat(r.getStatus()).isEqualTo(LeaveRequest.Status.APPROVED);
+    }
+
+    @Test
+    void 미래_휴가도_근태_월이_마감되면_승인하지_않는다() {
+        when(store.lockStage(eq(ENTER), eq(WorkPeriodKind.ATTENDANCE_MONTH), eq(YearMonth.of(2099, 4)), any()))
+                .thenReturn("CLOSED");
+        LeaveRequest r = request(LeaveRequest.ProcessType.ANNUAL, LocalDate.of(2099, 3, 31),
+                LocalDate.of(2099, 4, 1), 2);
+        assertThatThrownBy(() -> handler.onApproved(ENTER, 77L)).isInstanceOf(WorkPeriodException.class);
+        verify(ledger, never()).insert(anyString(), any());
+        verify(workHours, never()).recalculate(anyString(), anyLong(), any(), any(), anyString());
+        assertThat(r.getStatus()).isEqualTo(LeaveRequest.Status.IN_PROGRESS);
     }
 
     @Test

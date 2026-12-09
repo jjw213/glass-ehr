@@ -26,7 +26,7 @@ CREATE TABLE leave_request (
     emp_id              NUMBER(10)          NOT NULL,
     leave_type_code     VARCHAR2(30 CHAR)   NOT NULL,
     process_type        VARCHAR2(20 CHAR)   NOT NULL,
-    paid_yn             CHAR(1 CHAR)        NOT NULL,
+    paid_yn             VARCHAR2(1 CHAR)    NOT NULL,
     leave_unit          VARCHAR2(10 CHAR)   NOT NULL,
     start_date          DATE                NOT NULL,
     end_date            DATE                NOT NULL,
