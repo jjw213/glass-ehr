@@ -32,5 +32,13 @@
 ## 화면
 - 근태관리 > **휴가**(`leave`): 잔여 카드, 신청 폼, 내 휴가 캘린더(월), 팀 휴가 현황(월).
 
+## 법정휴가(#36)
+같은 `leave_request`로 처리방식 `STATUTORY` 4종(`MATERNITY` 출산전후휴가, `SPOUSE_MATERNITY` 배우자 출산휴가, `MENSTRUAL` 생리휴가, `FAMILY_CARE` 가족돌봄휴가)을 받는다. 순수 규칙은 `StatutoryLeaveRules`, 수치는 모두 `StatutoryLeaveLegalRates`가 적용일 기준 `legal_rate`에서 읽는다. 정답은 `tests/legal-fixtures/maternity-leave.csv`·`spouse-maternity-leave.csv`·`menstrual-leave.csv`·`family-care-leave-day.csv`(`StatutoryLeaveFixtureTest`).
+- 출산전후휴가(근로기준법 제74조 제1항·제2항, 시행령 제43조): 출산예정일 필수(미숙아는 실제 출산일도). 총일수·산후 최소 일수(다태아·미숙아 구분)·산전 분할 사유를 검사하고, 유급 일수(제74조 제4항)를 넘는 날은 `leave_request_day.paid_yn = 'N'`.
+- 배우자 출산휴가(남녀고용평등법 제18조의2): 소정근로일 일수 한도, 출산일부터 청구 기한, 나누어 쓰는 횟수, 2026-09-18부터 출산예정일 전 사용 시작일(`SPOUSE_MATERNITY_LEAVE_PRENATAL_START_DAYS`, V082·시드 `legal_rate_spouse_leave_prenatal.sql`). 같은 출산의 결재 중·승인 신청을 합산한다.
+- 생리휴가(근로기준법 제73조): 여성만, 월 한도, 일 단위. 가족돌봄휴가(제22조의2): 달력 연도 한도, 일 단위, 가족돌봄휴직(`FamilyLeaveService`)과 합친 연간 한도.
+- 출산 정보(`due_date`·`birth_date`·다태아·미숙아·분할 사유)는 신청자·결재 문서 관련자·`EMP_READ_ALL`만 본다. 팀 현황은 법정휴가 종류명을 '휴가'로 가린다.
+- 연차 출근율: 승인된 법정휴가 기간은 `AnnualLeaveAttendanceSource`에서 출근 간주 기간이다(근로기준법 제60조 제6항 제2호, `annual-leave.csv`). 무급 법정휴가일도 소정근로일·출근으로 센다.
+
 ## 후속 제안
 - 승인된 휴가 취소, 시간 단위 연차, 연차 선사용 정책, 옛 Node 휴가 결재 화면 정리.

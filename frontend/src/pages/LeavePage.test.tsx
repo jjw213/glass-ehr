@@ -57,6 +57,17 @@ describe('휴가 신청 입력·달력 계산', () => {
     expect(validateLeave(base)).toBeNull();
   });
 
+  it('출산전후휴가·배우자 출산휴가는 출산 정보를 요구한다 (#36)', () => {
+    const birth = { dueDate: null, birthDate: null, multipleBirth: false, premature: false, prenatalSplitReason: null };
+    const mat = { ...base, leaveTypeCode: 'MATERNITY' };
+    expect(validateLeave({ ...mat, birth })).toBe('출산예정일을 입력해 주세요');
+    expect(validateLeave({ ...mat, birth: { ...birth, dueDate: '2099-05-01', premature: true } })).toBe('미숙아 출산은 실제 출산일을 입력해 주세요');
+    expect(validateLeave({ ...mat, birth: { ...birth, dueDate: '2099-05-01' } })).toBeNull();
+    const spouse = { ...base, leaveTypeCode: 'SPOUSE_MATERNITY' };
+    expect(validateLeave({ ...spouse, birth: null })).toBe('배우자의 출산일이나 출산예정일을 입력해 주세요');
+    expect(validateLeave({ ...spouse, birth: { ...birth, birthDate: '2099-03-01' } })).toBeNull();
+  });
+
   it('달 범위·이동·달력 칸은 윤년과 연말을 맞게 센다', () => {
     expect(monthRange('2096-02')).toEqual({ from: '2096-02-01', to: '2096-02-29' });
     expect(monthRange('2099-02').to).toBe('2099-02-28');
@@ -86,10 +97,10 @@ describe('휴가 신청 화면', () => {
   }
   const form = () => host.querySelector<HTMLFormElement>('form')!;
 
-  it('사용 중이고 신청 가능한 휴가 종류만 고를 수 있고, 반차는 설정된 종류에만 나온다', async () => {
+  it('사용 중이고 신청 가능한 휴가 종류(법정 모성보호·가족돌봄 휴가 포함, #36)만 고를 수 있고, 반차는 설정된 종류에만 나온다', async () => {
     await render();
     const typeSel = fieldOf(form(), '휴가 종류')!;
-    expect([...typeSel.options].map((o) => o.textContent)).toEqual(['선택', '연차', '경조휴가']);
+    expect([...typeSel.options].map((o) => o.textContent)).toEqual(['선택', '연차', '경조휴가', '출산전후휴가']);
     await act(async () => { choose(typeSel, 'ANNUAL'); });
     expect([...fieldOf(form(), '단위')!.options].map((o) => o.value)).toEqual(['DAY', 'HALF_AM', 'HALF_PM']);
     await act(async () => { choose(fieldOf(form(), '휴가 종류')!, 'CONDOLENCE'); });
@@ -130,6 +141,43 @@ describe('휴가 신청 화면', () => {
 
     expect(fieldOf(form(), '증빙 파일')).toBeNull();
     expect(create).toHaveBeenCalledWith(expect.objectContaining({ leaveTypeCode: 'ANNUAL', proof: null }));
+  });
+
+  it('출산전후휴가는 출산 정보를 입력받아 함께 보내고, 다른 휴가는 출산 정보를 보내지 않는다 (#36)', async () => {
+    const api = await render();
+    const create = vi.spyOn(api, 'create');
+    await act(async () => { choose(fieldOf(form(), '휴가 종류')!, 'MATERNITY'); });
+    expect(fieldOf(form(), '출산예정일')).not.toBeNull();
+    expect(fieldOf(form(), '출산 전 분할 사유')).not.toBeNull();
+    await act(async () => {
+      type(fieldOf(form(), '시작일')!, '2099-03-12');
+      type(fieldOf(form(), '종료일')!, '2099-03-13');
+    });
+    const proofInput = fieldOf(form(), '증빙 파일')!;
+    Object.defineProperty(proofInput, 'files', { value: [new File(['p'], '진단서.pdf', { type: 'application/pdf' })], configurable: true });
+    await act(async () => { proofInput.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { form().requestSubmit(); });
+    expect(create).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('출산예정일을 입력해 주세요');
+
+    await act(async () => { type(fieldOf(form(), '출산예정일')!, '2099-05-01'); });
+    await act(async () => { form().requestSubmit(); });
+    await flush();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      leaveTypeCode: 'MATERNITY',
+      birth: { dueDate: '2099-05-01', birthDate: null, multipleBirth: false, premature: false, prenatalSplitReason: null },
+    }));
+
+    create.mockClear();
+    await act(async () => { choose(fieldOf(form(), '휴가 종류')!, 'ANNUAL'); });
+    expect(fieldOf(form(), '출산예정일')).toBeNull();
+    await act(async () => {
+      type(fieldOf(form(), '시작일')!, '2099-03-16');
+      type(fieldOf(form(), '종료일')!, '2099-03-16');
+    });
+    await act(async () => { form().requestSubmit(); });
+    await flush();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ leaveTypeCode: 'ANNUAL', birth: null }));
   });
 
   it('반차는 날짜 하나로 신청하고, 내 목록·캘린더·팀 현황에 결재 중으로 보인다', async () => {
