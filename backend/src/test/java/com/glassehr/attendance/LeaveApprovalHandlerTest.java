@@ -101,6 +101,31 @@ class LeaveApprovalHandlerTest {
         assertThat(day61.isPaid()).isFalse();
     }
 
+    @Test
+    void 앞선_출산전후휴가를_승인할_때_후속_구간은_선행_일수에서_제외한다() {
+        LeaveRequest current = new LeaveRequest(ENTER, 5L, LeaveService.MATERNITY,
+                LeaveRequest.ProcessType.STATUTORY, true, LeaveRequest.Unit.DAY, MON, MON.plusDays(9), 10, 1,
+                null, null, "user5", MON.atStartOfDay());
+        current.setBirthInfo(new LeaveRequest.BirthInfo(MON.plusDays(20), null, false, false, null));
+        ReflectionTestUtils.setField(current, "requestId", 77L);
+        LeaveRequest later = new LeaveRequest(ENTER, 5L, LeaveService.MATERNITY,
+                LeaveRequest.ProcessType.STATUTORY, true, LeaveRequest.Unit.DAY, MON.plusDays(10), MON.plusDays(89),
+                80, 1, null, null, "user5", MON.atStartOfDay());
+        later.setBirthInfo(new LeaveRequest.BirthInfo(MON.plusDays(20), null, false, false, null));
+        ReflectionTestUtils.setField(later, "requestId", 78L);
+        when(requests.findForUpdate(ENTER, 77L)).thenReturn(Optional.of(current));
+        when(statutoryRates.maternityPaidDays(MON.plusDays(20), false)).thenReturn(60);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq(LeaveService.MATERNITY), any(), any(), any()))
+                .thenReturn(List.of(current, later));
+        LeaveRequestDay day10 = new LeaveRequestDay(ENTER, 77L, MON.plusDays(9), LeaveKind.FULL_DAY, 480, 1, 1,
+                false);
+        when(days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(ENTER, 77L)).thenReturn(List.of(day10));
+
+        handler.onApproved(ENTER, 77L);
+
+        assertThat(day10.isPaid()).isTrue();
+    }
+
     private LeaveRequest request(LeaveRequest.ProcessType process, LocalDate from, LocalDate to, long num) {
         LeaveRequest r = new LeaveRequest(ENTER, 5L, "AL", process, true, LeaveRequest.Unit.DAY, from, to, num, 1,
                 null, null, "user5", MON.atStartOfDay());

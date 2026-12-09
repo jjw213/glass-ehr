@@ -154,6 +154,7 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
         long priorDays = sameBirth.stream()
                 .filter(r -> !r.getRequestId().equals(current.getRequestId()))
                 .filter(r -> current.getDueDate().equals(r.getDueDate()))
+                .filter(r -> r.getEndDate().isBefore(current.getStartDate()))
                 .mapToLong(r -> ChronoUnit.DAYS.between(r.getStartDate(), r.getEndDate()) + 1)
                 .sum();
         for (LeaveRequestDay day : days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(
