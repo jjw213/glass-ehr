@@ -146,6 +146,9 @@ public class LeaveRequest {
         this.prenatalSplitReason = info.prenatalSplitReason();
     }
 
+    public LocalDate getDueDate() { return dueDate; }
+    public LocalDate getBirthDate() { return birthDate; }
+
     /** 출산 정보. 없으면 null. */
     public BirthInfo getBirthInfo() {
         if (dueDate == null && birthDate == null) {

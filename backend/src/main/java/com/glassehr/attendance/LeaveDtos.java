@@ -25,18 +25,40 @@ public final class LeaveDtos {
             @NotNull @JsonFormat(pattern = "yyyy-MM-dd") LocalDate startDate,
             @NotNull @JsonFormat(pattern = "yyyy-MM-dd") LocalDate endDate,
             @Size(max = 500) String reason,
-            @Valid ProofUpload proof) {
+            @Valid ProofUpload proof,
+            BirthInput birth) {
+
+        public CreateRequest(String leaveTypeCode, LeaveRequest.Unit unit, LocalDate startDate, LocalDate endDate,
+                String reason, ProofUpload proof) {
+            this(leaveTypeCode, unit, startDate, endDate, reason, proof, null);
+        }
     }
 
-    public record DayView(LocalDate date, String leaveKind, int leaveMinutes, String days) {
+    /**
+     * 출산 정보(출산전후휴가·배우자 출산휴가, #36). 임신·출산 민감정보라 신청자·결재자·전체 조회 권한자만 본다.
+     * multipleBirth·premature·prenatalSplitReason 은 출산전후휴가만 쓴다.
+     */
+    public record BirthInput(
+            @JsonFormat(pattern = "yyyy-MM-dd") LocalDate dueDate,
+            @JsonFormat(pattern = "yyyy-MM-dd") LocalDate birthDate,
+            Boolean multipleBirth,
+            Boolean premature,
+            LeaveRequest.SplitReason prenatalSplitReason) {
     }
 
-    /** 휴가 신청 한 건. 반려 사유는 연차면 사용자의 시기변경권(근로기준법 제60조 제5항 단서) 행사 기록이다. */
+    /** paid = 그날 유급 여부(법정휴가는 legal_rate 유급 일수까지만 유급). */
+    public record DayView(LocalDate date, String leaveKind, int leaveMinutes, String days, boolean paid) {
+    }
+
+    /**
+     * 휴가 신청 한 건. 반려 사유는 연차면 사용자의 시기변경권(근로기준법 제60조 제5항 단서) 행사 기록이다.
+     * birth = 출산 정보(법정휴가만, 없으면 null). 신청자·결재자·전체 조회 권한자에게만 주는 응답이다.
+     */
     public record LeaveView(long requestId, long empId, String leaveTypeCode, String leaveTypeName,
             String processType, boolean paid, String unit, LocalDate startDate, LocalDate endDate, long daysNum,
             long daysDen, String days, String reason, String status, String rejectReason, boolean hasProof,
             String proofFileName, LocalDateTime requestedAt, LocalDateTime decidedAt, Long approvalId,
-            List<DayView> leaveDays) {
+            List<DayView> leaveDays, LeaveRequest.BirthInfo birth) {
     }
 
     /** 연차 발생분 하나의 잔여. pending = 결재 중 신청이 잡아 둔 일수. */

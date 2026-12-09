@@ -492,6 +492,14 @@ public class FamilyLeaveService {
         return out;
     }
 
+    /**
+     * 그해(1월 1일~12월 31일) 승인된 가족돌봄휴직의 실제 사용 일수. 가족돌봄휴가(근태 #36)의 휴직 합산 한도
+     * (법 제22조의2 제4항 제2호: 가족돌봄휴가 기간은 가족돌봄휴직 기간에 포함) 검사에 쓴다.
+     */
+    public int familyCareLeaveOfAbsenceDays(String enterCd, long empId, int year) {
+        return familyCareDays(approved(enterCd, empId, null), year);
+    }
+
     private int familyCareDays(List<FamilyLeaveRequest> approved, int year) {
         return approved.stream().filter(r -> r.getKind() == Kind.FAMILY_CARE_LEAVE)
                 .map(this::actualLeave).flatMap(Optional::stream)

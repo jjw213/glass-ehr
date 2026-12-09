@@ -24,6 +24,7 @@ import com.glassehr.code.CommonCode;
 import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.familyleave.FamilyLeaveService;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.math.BigDecimal;
@@ -34,6 +35,7 @@ import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -41,6 +43,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,6 +69,20 @@ public class LeaveService {
     /** 증빙 파일 최대 크기(운영 보호용). */
     static final int MAX_PROOF_BYTES = 10 * 1024 * 1024;
 
+    /** 출산전후휴가 한 신청의 최대 달력 일수(운영 보호용, 법정 수치 아님. 법정 총일수는 legal_rate 로 검사). */
+    static final int MAX_STATUTORY_SPAN_DAYS = 366;
+
+    /** 법정휴가 근태코드(V041 LEAVE_TYPE, 처리방식 STATUTORY) 중 이 화면이 받는 것(#36). */
+    static final String MATERNITY = "MATERNITY";
+    static final String SPOUSE_MATERNITY = "SPOUSE_MATERNITY";
+    static final String MENSTRUAL = "MENSTRUAL";
+    static final String FAMILY_CARE = "FAMILY_CARE";
+    private static final Set<String> STATUTORY_CODES = Set.of(MATERNITY, SPOUSE_MATERNITY, MENSTRUAL, FAMILY_CARE);
+    /** 팀 현황에서 법정휴가 종류 대신 보이는 이름. */
+    static final String STATUTORY_MASKED_NAME = "휴가";
+    /** 같은 출산의 이전 신청을 찾는 범위(운영 보호용). */
+    private static final int SAME_BIRTH_SEARCH_YEARS = 2;
+
     private static final Set<LeaveRequest.Status> ACTIVE = Set.of(LeaveRequest.Status.IN_PROGRESS,
             LeaveRequest.Status.APPROVED);
 
@@ -78,19 +95,25 @@ public class LeaveService {
     private final AnnualLeaveUsage annual;
     private final ApprovalService approvals;
     private final WorkPeriodGuard periods;
+    private final StatutoryLeaveLegalRates statutoryRates;
+    private final FamilyLeaveService familyLeave;
     private final Clock clock;
 
     @Autowired
     public LeaveService(LeaveRequestRepository requests, LeaveRequestDayRepository days,
             EmployeeRepository employees, CommonCodeRepository codes, AttendanceLeaveTypeRepository leaveTypes,
-            WorkHoursService workHours, AnnualLeaveUsage annual, ApprovalService approvals, WorkPeriodGuard periods) {
-        this(requests, days, employees, codes, leaveTypes, workHours, annual, approvals, periods,
-                Clock.system(PunchDtos.SEOUL));
+            WorkHoursService workHours, AnnualLeaveUsage annual, ApprovalService approvals, WorkPeriodGuard periods,
+            StatutoryLeaveLegalRates statutoryRates, @Lazy FamilyLeaveService familyLeave) {
+        this(requests, days, employees, codes, leaveTypes, workHours, annual, approvals, periods, statutoryRates,
+                familyLeave, Clock.system(PunchDtos.SEOUL));
     }
 
     LeaveService(LeaveRequestRepository requests, LeaveRequestDayRepository days, EmployeeRepository employees,
             CommonCodeRepository codes, AttendanceLeaveTypeRepository leaveTypes, WorkHoursService workHours,
-            AnnualLeaveUsage annual, ApprovalService approvals, WorkPeriodGuard periods, Clock clock) {
+            AnnualLeaveUsage annual, ApprovalService approvals, WorkPeriodGuard periods,
+            StatutoryLeaveLegalRates statutoryRates, FamilyLeaveService familyLeave, Clock clock) {
+        this.statutoryRates = statutoryRates;
+        this.familyLeave = familyLeave;
         this.requests = requests;
         this.days = days;
         this.employees = employees;
@@ -116,7 +139,8 @@ public class LeaveService {
         if (end.isBefore(start)) {
             throw AttendanceException.badRequest("종료일은 시작일과 같거나 뒤여야 해요");
         }
-        if (ChronoUnit.DAYS.between(start, end) >= MAX_REQUEST_DAYS) {
+        // 출산전후휴가는 연속한 달력일로 쓰는 휴가라 일수 상한을 legal_rate 총일수로 검사한다(checkMaternity).
+        if (!MATERNITY.equals(req.leaveTypeCode()) && ChronoUnit.DAYS.between(start, end) >= MAX_REQUEST_DAYS) {
             throw AttendanceException.badRequest("한 번에 " + MAX_REQUEST_DAYS + "일 이내로 신청해 주세요");
         }
         boolean half = req.unit() != LeaveRequest.Unit.DAY;
@@ -135,6 +159,15 @@ public class LeaveService {
         if (half ? !setting.isUnitHalfDay() : !setting.isUnitDay()) {
             throw AttendanceException.badRequest(code.getCodeName() + "은(는) " + (half ? "반차" : "종일")
                     + " 단위로 쓸 수 없어요");
+        }
+        if (process == LeaveRequest.ProcessType.STATUTORY && !STATUTORY_CODES.contains(code.getCode())) {
+            throw AttendanceException.badRequest(code.getCodeName() + "은(는) 이 화면에서 신청하지 않아요");
+        }
+        if (MATERNITY.equals(code.getCode()) && ChronoUnit.DAYS.between(start, end) >= MAX_STATUTORY_SPAN_DAYS) {
+            throw AttendanceException.badRequest("한 번에 " + MAX_STATUTORY_SPAN_DAYS + "일 이내로 신청해 주세요");
+        }
+        if (req.birth() != null && !MATERNITY.equals(code.getCode()) && !SPOUSE_MATERNITY.equals(code.getCode())) {
+            throw AttendanceException.badRequest("출산 정보는 출산전후휴가·배우자 출산휴가에만 넣어요");
         }
         boolean paid = paid(process, setting, code);
         LeaveRequest.Proof proof = proof(req.proof());
@@ -170,18 +203,46 @@ public class LeaveService {
             }
         }
         LeaveDays total = planned.stream().map(PlannedDay::days).reduce(LeaveDays.ZERO, LeaveDays::plus);
+        List<Boolean> paidDays;
+        LeaveRequest.BirthInfo birth = null;
         if (process == LeaveRequest.ProcessType.ANNUAL) {
             checkAnnual(enterCd, empId, planned);
-        } else if (setting.getAnnualLimitDays() != null) {
-            checkLimit(enterCd, empId, code, setting.getAnnualLimitDays(), planned);
+            paidDays = Collections.nCopies(planned.size(), paid);
+        } else if (process == LeaveRequest.ProcessType.STATUTORY) {
+            // 근로기준법 제73조(여성 근로자의 청구)·제74조(임신 중의 여성): 대상 성별은 휴가 종류 설정(gender_limit).
+            if (setting.getGenderLimit() != null && !setting.getGenderLimit().equals(e.getGender())) {
+                throw AttendanceException.badRequest(code.getCodeName() + "은(는) 신청 대상 근로자가 아니에요("
+                        + setting.getLegalBasis() + ")");
+            }
+            Statutory st = switch (code.getCode()) {
+                case MATERNITY -> checkMaternity(enterCd, empId, req.birth(), start, end, planned);
+                case SPOUSE_MATERNITY -> checkSpouse(enterCd, empId, req.birth(), start, end, planned);
+                case MENSTRUAL -> checkMenstrual(enterCd, empId, e, setting, planned);
+                default -> checkFamilyCare(enterCd, empId, setting, start, planned);
+            };
+            paidDays = st.paidDays();
+            birth = st.birth();
+            paid = paidDays.contains(Boolean.TRUE);
+        } else {
+            if (setting.getAnnualLimitDays() != null) {
+                checkLimit(enterCd, empId, code, setting.getAnnualLimitDays(), planned);
+            }
+            paidDays = Collections.nCopies(planned.size(), paid);
         }
 
-        LeaveRequest saved = requests.saveAndFlush(new LeaveRequest(enterCd, empId, code.getCode(), process, paid,
-                req.unit(), start, end, total.numerator(), total.denominator(), reason, proof, user.loginId(), now()));
-        List<LeaveRequestDay> savedDays = days.saveAllAndFlush(planned.stream()
-                .map(p -> new LeaveRequestDay(enterCd, saved.getRequestId(), p.date(), p.kind(), p.minutes(),
-                        p.days().numerator(), p.days().denominator()))
-                .toList());
+        LeaveRequest draft = new LeaveRequest(enterCd, empId, code.getCode(), process, paid,
+                req.unit(), start, end, total.numerator(), total.denominator(), reason, proof, user.loginId(), now());
+        if (birth != null) {
+            draft.setBirthInfo(birth);
+        }
+        LeaveRequest saved = requests.saveAndFlush(draft);
+        List<LeaveRequestDay> toSave = new ArrayList<>();
+        for (int i = 0; i < planned.size(); i++) {
+            PlannedDay p = planned.get(i);
+            toSave.add(new LeaveRequestDay(enterCd, saved.getRequestId(), p.date(), p.kind(), p.minutes(),
+                    p.days().numerator(), p.days().denominator(), paidDays.get(i)));
+        }
+        List<LeaveRequestDay> savedDays = days.saveAllAndFlush(toSave);
         String title = code.getCodeName() + " " + start + (start.equals(end) ? "" : "~" + end)
                 + (half ? " " + unitLabel(req.unit()) : "") + " (" + total + "일)";
         long approvalId = approvals.submit(enterCd, LeaveApprovalHandler.REQUEST_TYPE, saved.getRequestId(), title,
@@ -287,10 +348,13 @@ public class LeaveService {
             }
         }
         Map<String, String> typeNames = new HashMap<>();
+        // 법정휴가 종류(출산전후휴가·생리휴가 등)는 임신·출산·건강 민감정보라 본인과 전체 조회 권한자에게만 이름을 보인다(#36).
         List<TeamLeaveView> rows = found.stream()
                 .filter(r -> datesById.containsKey(r.getRequestId()))
                 .map(r -> new TeamLeaveView(r.getRequestId(), r.getEmpId(), names.get(r.getEmpId()),
-                        typeName(enterCd, r.getLeaveTypeCode(), typeNames), r.getLeaveUnit().name(),
+                        r.getProcessType() == LeaveRequest.ProcessType.STATUTORY && !user.isSelf(r.getEmpId())
+                                && !user.has(Permission.EMP_READ_ALL) ? STATUTORY_MASKED_NAME
+                                : typeName(enterCd, r.getLeaveTypeCode(), typeNames), r.getLeaveUnit().name(),
                         r.getStartDate(), r.getEndDate(), r.getStatus().name(),
                         List.copyOf(datesById.get(r.getRequestId()))))
                 .toList();
@@ -369,9 +433,204 @@ public class LeaveService {
         }
     }
 
+    // ------------------------------------------------------------------ 법정휴가(#36)
+
+    /** 법정휴가 검사 결과: 휴가일별 유급 여부(planned 순서)와 저장할 출산 정보. */
+    private record Statutory(List<Boolean> paidDays, LeaveRequest.BirthInfo birth) {
+    }
+
+    /**
+     * 출산전후휴가. 근로기준법 제74조 제1항(총일수·출산 후 최소 일수, legal_rate), 제2항·시행령 제43조(산전 분할 사유),
+     * 제4항(최초 유급 일수, legal_rate). 일수는 연속한 달력일이고 같은 출산예정일의 결재 중·승인 신청과 합산한다.
+     * 기준값은 실제 출산일(출산 전이면 출산예정일) 기준(tests/legal-fixtures/maternity-leave.csv).
+     */
+    private Statutory checkMaternity(String enterCd, long empId, LeaveDtos.BirthInput in, LocalDate start,
+            LocalDate end, List<PlannedDay> planned) {
+        if (in == null || in.dueDate() == null) {
+            throw AttendanceException.badRequest("출산전후휴가는 출산예정일을 넣어야 해요");
+        }
+        boolean multiple = Boolean.TRUE.equals(in.multipleBirth());
+        boolean premature = Boolean.TRUE.equals(in.premature());
+        if (premature && in.birthDate() == null) {
+            throw AttendanceException.badRequest("미숙아 출산전후휴가는 실제 출산일을 넣어야 해요");
+        }
+        LocalDate base = in.birthDate() != null ? in.birthDate() : in.dueDate();
+        long priorDays = 0;
+        long priorPrenatal = 0;
+        long priorPostnatal = 0;
+        for (LeaveRequest r : sameBirth(enterCd, empId, MATERNITY, in)) {
+            priorDays += ChronoUnit.DAYS.between(r.getStartDate(), r.getEndDate()) + 1;
+            priorPrenatal += daysOnOrBefore(r.getStartDate(), r.getEndDate(), base);
+            priorPostnatal += daysAfter(r.getStartDate(), r.getEndDate(), base);
+        }
+        long postnatal = priorPostnatal + daysAfter(start, end, base);
+        StatutoryLeaveRules.MaternityResult r = StatutoryLeaveRules.maternity(statutoryRates.maternity(base), multiple,
+                premature, in.prenatalSplitReason(), (int) postnatal);
+        long after = priorDays + ChronoUnit.DAYS.between(start, end) + 1;
+        if (after > r.totalDays()) {
+            throw AttendanceException.conflict("출산전후휴가는 출산 전후를 통틀어 " + r.totalDays()
+                    + "일이에요(근로기준법 제74조 제1항). 결재 중·승인 포함 " + after + "일");
+        }
+        long prenatal = priorPrenatal + daysOnOrBefore(start, end, base);
+        if (prenatal > r.totalDays() - r.postnatalMinDays()) {
+            throw AttendanceException.conflict("출산 후 휴가가 " + r.postnatalMinDays()
+                    + "일 이상 남도록 출산 전에는 " + (r.totalDays() - r.postnatalMinDays())
+                    + "일까지만 쓸 수 있어요(근로기준법 제74조 제1항)");
+        }
+        if (!end.isBefore(base)) {
+            if (!r.postnatalSatisfied()) {
+                throw AttendanceException.conflict("출산 후 휴가기간이 " + r.postnatalMinDays() + "일 이상이어야 해요"
+                        + "(근로기준법 제74조 제1항). 지금 " + postnatal + "일");
+            }
+        } else if (in.prenatalSplitReason() == null) {
+            throw AttendanceException.badRequest("출산 전에 나누어 쓰려면 분할 사유를 골라 주세요"
+                    + "(근로기준법 제74조 제2항, 시행령 제43조 제1항)");
+        }
+        int paidLimit = statutoryRates.maternityPaidDays(base, multiple);
+        final long before = priorDays;
+        List<Boolean> paid = planned.stream()
+                .map(p -> before + ChronoUnit.DAYS.between(start, p.date()) < paidLimit).toList();
+        return new Statutory(paid, new LeaveRequest.BirthInfo(in.dueDate(), in.birthDate(), multiple, premature,
+                in.prenatalSplitReason()));
+    }
+
+    /**
+     * 배우자 출산휴가. 남녀고용평등법 제18조의2 제1항(휴가 일수·유급 일수), 제3항(청구 기한·출산 전 사용 시작),
+     * 제4항(분할 횟수). 수치는 모두 legal_rate(사용 시작일 기준), 정답은 tests/legal-fixtures/spouse-maternity-leave.csv.
+     */
+    private Statutory checkSpouse(String enterCd, long empId, LeaveDtos.BirthInput in, LocalDate start,
+            LocalDate end, List<PlannedDay> planned) {
+        if (in == null || (in.dueDate() == null && in.birthDate() == null)) {
+            throw AttendanceException.badRequest("배우자 출산휴가는 배우자의 출산일이나 출산예정일을 넣어야 해요");
+        }
+        if (in.multipleBirth() != null || in.premature() != null || in.prenatalSplitReason() != null) {
+            throw AttendanceException.badRequest("배우자 출산휴가에는 출산일·출산예정일만 넣어요");
+        }
+        StatutoryLeaveRules.SpouseRates rates = statutoryRates.spouse(start);
+        List<LeaveRequest> prior = sameBirth(enterCd, empId, SPOUSE_MATERNITY, in);
+        LeaveDays used = prior.stream().map(r -> new LeaveDays(r.getDaysNum(), r.getDaysDen()))
+                .reduce(LeaveDays.ZERO, LeaveDays::plus);
+        LeaveDays requested = planned.stream().map(PlannedDay::days).reduce(LeaveDays.ZERO, LeaveDays::plus);
+        StatutoryLeaveRules.SpouseCheck c = StatutoryLeaveRules.spouse(rates, in.dueDate(), in.birthDate(), start,
+                end, used, prior.size(), requested);
+        String msg = switch (c) {
+            case OK -> null;
+            case NO_BIRTH_INFO -> "배우자의 출산일이나 출산예정일을 넣어야 해요";
+            case PRENATAL_NOT_ALLOWED -> start + " 기준으로는 출산 전에 배우자 출산휴가를 쓸 수 없어요"
+                    + "(남녀고용평등법 제18조의2 제3항). 출산일을 넣어 주세요";
+            case PRENATAL_TOO_EARLY -> "출산 전에는 출산예정일 " + rates.prenatalStartDays()
+                    + "일 전부터 쓸 수 있어요(남녀고용평등법 제18조의2 제3항)";
+            case CLAIM_EXPIRED -> "배우자 출산휴가는 출산한 날부터 " + rates.claimDays()
+                    + "일 안에 써야 해요(남녀고용평등법 제18조의2 제3항)";
+            case SPLIT_EXCEEDED -> "배우자 출산휴가는 " + rates.splitCount()
+                    + "회까지 나누어 쓸 수 있어요(남녀고용평등법 제18조의2 제4항)";
+            case DAYS_EXCEEDED -> "배우자 출산휴가는 " + rates.days() + "일이에요(남녀고용평등법 제18조의2 제1항). 결재 중·승인 포함 "
+                    + used.plus(requested) + "일";
+        };
+        if (msg != null) {
+            throw AttendanceException.conflict(msg);
+        }
+        LeaveDays paidLimit = LeaveDays.of(statutoryRates.spousePaidDays(start));
+        return new Statutory(cumulativePaid(used, planned, paidLimit),
+                new LeaveRequest.BirthInfo(in.dueDate(), in.birthDate(), null, null, null));
+    }
+
+    /** 생리휴가. 근로기준법 제73조: 여성 근로자가 청구하면 월 일수(legal_rate)만큼. 법정 유급 규정이 없어 유급은 회사 설정. */
+    private Statutory checkMenstrual(String enterCd, long empId, Employee e, AttendanceLeaveType setting,
+            List<PlannedDay> planned) {
+        Map<YearMonth, LeaveDays> byMonth = new TreeMap<>();
+        planned.forEach(p -> byMonth.merge(YearMonth.from(p.date()), p.days(), LeaveDays::plus));
+        for (Map.Entry<YearMonth, LeaveDays> m : byMonth.entrySet()) {
+            int limit = statutoryRates.menstrualDaysPerMonth(m.getKey().atDay(1));
+            LeaveDays used = usedInRange(enterCd, empId, MENSTRUAL, m.getKey().atDay(1), m.getKey().atEndOfMonth());
+            verdict(StatutoryLeaveRules.menstrual(limit, "F".equals(e.getGender()), used, m.getValue()), "생리휴가",
+                    m.getKey() + " 월 " + limit + "일", "근로기준법 제73조");
+        }
+        return new Statutory(Collections.nCopies(planned.size(), Boolean.TRUE.equals(setting.getPaid())), null);
+    }
+
+    /**
+     * 가족돌봄휴가. 남녀고용평등법 제22조의2 제2항·제4항 제2호: 연간 일수(legal_rate), 일 단위, 가족돌봄휴직과 합쳐 연간
+     * 휴직 일수(legal_rate) 이내. 연간은 1월 1일~12월 31일. 유급 일수는 legal_rate(미등록이면 0), 회사 설정이 유급이면 유급.
+     */
+    private Statutory checkFamilyCare(String enterCd, long empId, AttendanceLeaveType setting, LocalDate start,
+            List<PlannedDay> planned) {
+        Map<Integer, LeaveDays> byYear = new TreeMap<>();
+        planned.forEach(p -> byYear.merge(p.date().getYear(), p.days(), LeaveDays::plus));
+        Map<Integer, LeaveDays> usedByYear = new HashMap<>();
+        for (Map.Entry<Integer, LeaveDays> y : byYear.entrySet()) {
+            LocalDate on = y.getKey() == start.getYear() ? start : LocalDate.of(y.getKey(), 1, 1);
+            int limit = statutoryRates.familyCareDaysPerYear(on);
+            int combined = statutoryRates.familyCareLeaveOfAbsenceDaysPerYear(on);
+            LeaveDays used = usedInYear(enterCd, empId, FAMILY_CARE, y.getKey());
+            usedByYear.put(y.getKey(), used);
+            int leaveOfAbsence = familyLeave.familyCareLeaveOfAbsenceDays(enterCd, empId, y.getKey());
+            verdict(StatutoryLeaveRules.familyCare(limit, combined, used, leaveOfAbsence, y.getValue()), "가족돌봄휴가",
+                    y.getKey() + "년 " + limit + "일(가족돌봄휴직과 합쳐 " + combined + "일)", "남녀고용평등법 제22조의2 제4항");
+        }
+        if (Boolean.TRUE.equals(setting.getPaid())) {
+            return new Statutory(Collections.nCopies(planned.size(), true), null);
+        }
+        List<Boolean> paid = new ArrayList<>();
+        Map<Integer, LeaveDays> running = new HashMap<>(usedByYear);
+        for (PlannedDay p : planned) {
+            int year = p.date().getYear();
+            LeaveDays after = running.get(year).plus(p.days());
+            running.put(year, after);
+            paid.add(after.minus(LeaveDays.of(statutoryRates.familyCarePaidDays(p.date()))).signum() <= 0);
+        }
+        return new Statutory(paid, null);
+    }
+
+    private static void verdict(StatutoryLeaveRules.Verdict v, String name, String limit, String basis) {
+        switch (v) {
+            case OK -> {
+            }
+            case NOT_ELIGIBLE -> throw AttendanceException.badRequest(name + " 신청 대상 근로자가 아니에요(" + basis + ")");
+            case LIMIT_EXCEEDED, COMBINED_LIMIT_EXCEEDED -> throw AttendanceException.conflict(
+                    name + " 한도(" + limit + ")를 넘어요. 결재 중·승인 포함(" + basis + ")");
+            case NOT_WHOLE_DAY -> throw AttendanceException.badRequest(name + "는 하루 단위로 써요(" + basis + ")");
+        }
+    }
+
+    /** 이전 사용 일수 + 날마다 누적이 유급 한도 이내인 날만 유급. */
+    private static List<Boolean> cumulativePaid(LeaveDays used, List<PlannedDay> planned, LeaveDays limit) {
+        List<Boolean> out = new ArrayList<>();
+        LeaveDays running = used;
+        for (PlannedDay p : planned) {
+            running = running.plus(p.days());
+            out.add(running.minus(limit).signum() <= 0);
+        }
+        return out;
+    }
+
+    /** 같은 출산(출산일이 같거나 출산예정일이 같은)의 결재 중·승인 신청. */
+    private List<LeaveRequest> sameBirth(String enterCd, long empId, String code, LeaveDtos.BirthInput in) {
+        LocalDate ref = in.birthDate() != null ? in.birthDate() : in.dueDate();
+        return requests.findByTypeOverlapping(enterCd, empId, code, ACTIVE, ref.minusYears(SAME_BIRTH_SEARCH_YEARS),
+                        ref.plusYears(SAME_BIRTH_SEARCH_YEARS)).stream()
+                .filter(r -> (in.birthDate() != null && in.birthDate().equals(r.getBirthDate()))
+                        || (in.dueDate() != null && in.dueDate().equals(r.getDueDate())))
+                .toList();
+    }
+
+    /** [s, e] 중 base 이전·당일 달력일 수(출산 전 휴가, 출산일은 산전에 센다: 산후는 다음 날부터). */
+    private static long daysOnOrBefore(LocalDate s, LocalDate e, LocalDate base) {
+        LocalDate last = e.isAfter(base) ? base : e;
+        return last.isBefore(s) ? 0 : ChronoUnit.DAYS.between(s, last) + 1;
+    }
+
+    /** [s, e] 중 base 다음 날부터의 달력일 수(StatutoryLeaveRules.postnatalDays 와 같은 기준). */
+    private static long daysAfter(LocalDate s, LocalDate e, LocalDate base) {
+        LocalDate first = s.isAfter(base) ? s : base.plusDays(1);
+        return e.isBefore(first) ? 0 : ChronoUnit.DAYS.between(first, e) + 1;
+    }
+
     private LeaveDays usedInYear(String enterCd, long empId, String code, int year) {
-        LocalDate from = LocalDate.of(year, 1, 1);
-        LocalDate to = LocalDate.of(year, 12, 31);
+        return usedInRange(enterCd, empId, code, LocalDate.of(year, 1, 1), LocalDate.of(year, 12, 31));
+    }
+
+    private LeaveDays usedInRange(String enterCd, long empId, String code, LocalDate from, LocalDate to) {
         List<LeaveRequest> found = requests.findByTypeOverlapping(enterCd, empId, code, ACTIVE, from, to);
         if (found.isEmpty()) {
             return LeaveDays.ZERO;
@@ -390,17 +649,17 @@ public class LeaveService {
 
     private static LeaveRequest.ProcessType processType(CommonCode code) {
         String p = code.getProcessType();
-        if ("ANNUAL".equals(p) || "COMPANY".equals(p) || "UNPAID".equals(p)) {
+        if ("ANNUAL".equals(p) || "STATUTORY".equals(p) || "COMPANY".equals(p) || "UNPAID".equals(p)) {
             return LeaveRequest.ProcessType.valueOf(p);
         }
-        throw AttendanceException.badRequest(code.getCodeName() + "은(는) 이 화면에서 신청하지 않아요(법정휴가는 각 신청 화면)");
+        throw AttendanceException.badRequest(code.getCodeName() + "은(는) 이 화면에서 신청하지 않아요");
     }
 
-    /** 연차는 유급휴가(근로기준법 제60조 제1항). 약정휴가는 설정, 무급휴가는 무급. */
+    /** 연차는 유급휴가(근로기준법 제60조 제1항). 약정휴가는 설정, 무급휴가는 무급. 법정휴가는 날마다 따로 정한다. */
     private static boolean paid(LeaveRequest.ProcessType process, AttendanceLeaveType setting, CommonCode code) {
         return switch (process) {
             case ANNUAL -> true;
-            case UNPAID -> false;
+            case UNPAID, STATUTORY -> false;
             case COMPANY -> {
                 if (setting.getPaid() == null) {
                     throw AttendanceException.conflict(code.getCodeName() + "의 유급 여부가 설정되지 않았어요");
@@ -469,7 +728,8 @@ public class LeaveService {
                 r.getRejectReason(), r.hasProof(), r.getProofFileName(), r.getRequestedAt(), r.getDecidedAt(),
                 approvalId,
                 leaveDays.stream().map(d -> new DayView(d.getLeaveDate(), d.getLeaveKind().name(), d.getLeaveMinutes(),
-                        new LeaveDays(d.getDaysNum(), d.getDaysDen()).toString())).toList());
+                        new LeaveDays(d.getDaysNum(), d.getDaysDen()).toString(), d.isPaid())).toList(),
+                r.getBirthInfo());
     }
 
     private static String unitLabel(LeaveRequest.Unit unit) {

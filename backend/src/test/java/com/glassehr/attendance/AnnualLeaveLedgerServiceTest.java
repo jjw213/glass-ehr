@@ -66,7 +66,7 @@ class AnnualLeaveLedgerServiceTest {
     private void attendance(Set<LocalDate> scheduled, List<String> unresolved) {
         when(source.load(eq(C), anyLong(), any(), any())).thenReturn(new AnnualLeaveAttendanceSource.Input(
                 new Attendance(scheduled, Set.of(), List.of()), unresolved,
-                Set.of(AnnualLeaveAttendanceSource.MATERNITY_INPUT_UNLINKED)));
+                Set.of("MATERNITY_INPUT_UNLINKED")));
     }
 
     private List<LedgerRow> inserted(int times) {

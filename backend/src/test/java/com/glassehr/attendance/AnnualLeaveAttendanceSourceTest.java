@@ -30,7 +30,21 @@ class AnnualLeaveAttendanceSourceTest {
         assertThat(in.unresolved()).isEmpty();
         assertThat(in.attendance().scheduledWorkDays()).containsExactlyInAnyOrder(D1, D2);
         assertThat(in.attendance().absentDays()).containsExactly(D2);
-        assertThat(in.inputNotes()).containsExactly(AnnualLeaveAttendanceSource.MATERNITY_INPUT_UNLINKED);
+        assertThat(in.inputNotes()).isEmpty(); // 출산전후휴가 기간 공급(#36)이 연결되어 표시가 없다.
+    }
+
+    @Test
+    void 승인된_법정휴가_기간은_출근_간주이고_무급일도_보류하지_않는다() {
+        // tests/legal-fixtures/annual-leave.csv 출산전후휴가_출근간주·생리휴가_사용월_개근·가족돌봄휴가_사용월_개근
+        AnnualLeaveAttendanceSource.Input in = AnnualLeaveAttendanceSource.build(List.of(
+                new Day(D1, DayStatus.UNPAID_LEAVE, null), new Day(D2, DayStatus.PAID_LEAVE, null),
+                new Day(D3, DayStatus.UNPAID_LEAVE, null)), List.of(), List.of(new DateRange(D1, D2)));
+
+        assertThat(in.unresolved()).hasSize(1);
+        assertThat(in.unresolved().get(0)).contains(D3.toString());
+        assertThat(in.attendance().scheduledWorkDays()).containsExactlyInAnyOrder(D1, D2);
+        assertThat(in.attendance().deemedAttendance()).containsExactly(new DateRange(D1, D2));
+        assertThat(in.attendance().absentIn(new DateRange(D1, D2))).isZero();
     }
 
     @Test

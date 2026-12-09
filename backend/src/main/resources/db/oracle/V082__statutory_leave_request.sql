@@ -13,7 +13,8 @@
 -- 3. leave_request_day.paid_yn: 휴가일별 유급 여부. 법정휴가는 유급 일수(legal_rate)를 넘는 날이 무급이라 신청 단위가
 --    아니라 날마다 둔다(근로기준법 제74조제4항 최초 60일·다태아 75일, 남녀고용평등법 제18조의2제1항).
 --    기존 행은 신청의 paid_yn 을 복사한다.
--- 정규식에 중괄호를 쓰지 않는다(V006).
+-- 정규식에 중괄호를 쓰지 않는다(V006). 값이 넷인 IN 목록은 항목 등록 형식과 헷갈리므로 나눠 쓴다
+-- (LegalRateItemRegistrationTest 가 이 파일의 ('코드', '이름', '단위', '근거')를 항목으로 읽는다).
 -- JPA 엔티티: com.glassehr.attendance.LeaveRequest, LeaveRequestDay (ddl-auto: validate)
 
 INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis) VALUES
@@ -22,7 +23,7 @@ INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis) VALUES
 
 ALTER TABLE leave_request DROP CONSTRAINT ck_leave_request_process;
 ALTER TABLE leave_request ADD CONSTRAINT ck_leave_request_process
-    CHECK (process_type IN ('ANNUAL', 'STATUTORY', 'COMPANY', 'UNPAID'));
+    CHECK (process_type = 'STATUTORY' OR process_type IN ('ANNUAL', 'COMPANY', 'UNPAID'));
 
 ALTER TABLE leave_request ADD (
     due_date               DATE,
@@ -42,8 +43,8 @@ ALTER TABLE leave_request ADD CONSTRAINT ck_leave_request_birth_yn
         AND (premature_yn IS NULL OR premature_yn IN ('Y', 'N'))
         AND (premature_yn IS NULL OR premature_yn = 'N' OR birth_date IS NOT NULL));
 ALTER TABLE leave_request ADD CONSTRAINT ck_leave_request_split_reason
-    CHECK (prenatal_split_reason IS NULL OR prenatal_split_reason IN
-        ('MISCARRIAGE_HISTORY', 'AGE_40_OR_OVER', 'MISCARRIAGE_RISK_DIAGNOSIS', 'NONE'));
+    CHECK (prenatal_split_reason IS NULL OR prenatal_split_reason = 'NONE' OR prenatal_split_reason IN
+        ('MISCARRIAGE_HISTORY', 'AGE_40_OR_OVER', 'MISCARRIAGE_RISK_DIAGNOSIS'));
 COMMENT ON COLUMN leave_request.due_date IS '출산예정일(법정휴가, 민감정보)';
 COMMENT ON COLUMN leave_request.birth_date IS '실제 출산일(법정휴가, 민감정보)';
 
