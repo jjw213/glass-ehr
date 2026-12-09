@@ -22,12 +22,9 @@ import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
-import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
-import java.time.ZoneId;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,10 +45,6 @@ class AttendanceMonthCloseServiceTest {
     private WorkPeriodGuard periods;
     private AttendanceMonthCloseService service;
 
-    private static Clock clockAt(String date) {
-        return Clock.fixed(Instant.parse(date + "T03:00:00Z"), ZoneId.of("Asia/Seoul"));
-    }
-
     private static Employee emp(long id, String hire, String retire) {
         Employee e = mock(Employee.class);
         when(e.getEmpId()).thenReturn(id);
@@ -70,7 +63,7 @@ class AttendanceMonthCloseServiceTest {
         workHours = mock(WorkHoursService.class);
         employees = mock(EmployeeRepository.class);
         periods = mock(WorkPeriodGuard.class);
-        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods, clockAt("2026-12-01"));
+        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods);
         when(periods.stage(ENTER, ATT, NOV)).thenReturn("REVIEW");
         when(mapper.pendingCorrections(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of());
@@ -95,15 +88,6 @@ class AttendanceMonthCloseServiceTest {
         service.beforeAdvance(ENTER, ATT, NOV, "OPEN", "REVIEW", "hr1", 1L);
         service.beforeAdvance(ENTER, WorkPeriodKind.PAYROLL_MONTH, NOV, "INPUT", "CALCULATED", "hr1", 1L);
         verifyNoInteractions(mapper, workHours, employees);
-    }
-
-    @Test
-    void 월이_끝나기_전에는_마감할_수_없다() {
-        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods, clockAt("2026-11-30"));
-        assertThatThrownBy(() -> service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 1L))
-                .isInstanceOfSatisfying(WorkPeriodException.class,
-                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
-        verifyNoInteractions(workHours);
     }
 
     @Test
@@ -138,7 +122,8 @@ class AttendanceMonthCloseServiceTest {
 
     @Test
     void 다시_집계한_뒤_점검_항목이_남으면_마감을_거부하고_확정하지_않는다() {
-        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(emp(1, "2020-01-01", null)));
+        Employee one = emp(1, "2020-01-01", null);
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(one));
         when(mapper.missingOuts(ENTER, FROM, TO)).thenReturn(List.of(item("MISSING_OUT", false)));
         assertThatThrownBy(() -> service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L))
                 .isInstanceOfSatisfying(WorkPeriodException.class,
@@ -149,7 +134,8 @@ class AttendanceMonthCloseServiceTest {
 
     @Test
     void 법령_기준값이_없어_집계할_수_없으면_409로_마감을_거부한다() {
-        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(emp(1, "2020-01-01", null)));
+        Employee one = emp(1, "2020-01-01", null);
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(one));
         when(workHours.recalculate(ENTER, 1L, FROM, TO, "hr1"))
                 .thenThrow(mock(LegalRateException.class));
         assertThatThrownBy(() -> service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L))

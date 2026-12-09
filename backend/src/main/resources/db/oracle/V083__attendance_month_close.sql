@@ -42,6 +42,8 @@ CREATE TABLE attendance_month_close_emp (
     holiday_excess_minutes  NUMBER(7)         NOT NULL,
 
     CONSTRAINT pk_att_month_close_emp PRIMARY KEY (enter_cd, period_month, close_seq, emp_id),
+    CONSTRAINT ck_att_month_close_emp_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_att_month_close_emp_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_att_month_close_emp_head FOREIGN KEY (enter_cd, period_month, close_seq)
         REFERENCES attendance_month_close (enter_cd, period_month, close_seq),
     CONSTRAINT fk_att_month_close_emp_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),

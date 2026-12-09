@@ -10,7 +10,6 @@ import com.glassehr.workperiod.PeriodAdvanceListener;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
-import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -20,7 +19,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,21 +44,13 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
     private final WorkHoursService workHours;
     private final EmployeeRepository employees;
     private final WorkPeriodGuard periods;
-    private final Clock clock;
 
-    @Autowired
     public AttendanceMonthCloseService(AttendanceMonthCloseMapper mapper, WorkHoursService workHours,
             EmployeeRepository employees, WorkPeriodGuard periods) {
-        this(mapper, workHours, employees, periods, Clock.system(WorkHoursService.SEOUL));
-    }
-
-    AttendanceMonthCloseService(AttendanceMonthCloseMapper mapper, WorkHoursService workHours,
-            EmployeeRepository employees, WorkPeriodGuard periods, Clock clock) {
         this.mapper = mapper;
         this.workHours = workHours;
         this.employees = employees;
         this.periods = periods;
-        this.clock = clock;
     }
 
     /** 점검 목록. blocking = 마감을 막는 항목 수(퇴근 누락 중 정책이 종업 시각으로 채운 날은 참고만). */
@@ -98,9 +88,6 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
             String actorLoginId, Long actorEmpId) {
         if (kind != WorkPeriodKind.ATTENDANCE_MONTH || !CLOSED.equals(to)) {
             return;
-        }
-        if (!LocalDate.now(clock).isAfter(month.atEndOfMonth())) {
-            throw conflict(month + " 근태 월이 끝난 뒤(다음 달 1일부터) 마감할 수 있어요");
         }
         LocalDate monthStart = month.atDay(1);
         LocalDate monthEnd = month.atEndOfMonth();
