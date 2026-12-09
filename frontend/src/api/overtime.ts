@@ -196,7 +196,7 @@ export function createMockApis(me: PersonView = { empId: 1, name: '데모 사원
     d.canWithdraw = false;
     const r = requests.find((x) => x.approvalId === d.summary.approvalId);
     if (r) { r.status = status; r.decidedAt = at; }
-    if (d.requestDetail && 'formId' in d.requestDetail) {
+    if (d.requestDetail && ('formId' in d.requestDetail || 'leaveTypeCode' in d.requestDetail)) {
       d.requestDetail.status = status;
       d.requestDetail.decidedAt = at;
       formStatusListeners.get(d.summary.approvalId)?.(status, at);
@@ -219,6 +219,25 @@ export function createMockApis(me: PersonView = { empId: 1, name: '데모 사원
       canAct: true,
       canWithdraw: true,
     });
+  };
+  /** 데모 휴가 신청(#79)을 결재함에 올린다. 돌려준 결재 ID를 신청에 적고, 승인·반려·회수는 onStatus 로 신청에 반영한다. */
+  const registerLeave = (request: LeaveView, onStatus: (status: RequestStatus, decidedAt: string) => void) => {
+    const approvalId = seq++;
+    formStatusListeners.set(approvalId, onStatus);
+    const detail: LeaveView = { ...structuredClone(request), approvalId };
+    docs.push({
+      summary: {
+        approvalId, requestType: 'LEAVE', requestTypeLabel: '휴가', requestRef: request.requestId,
+        title: `${request.leaveTypeName} ${request.startDate}${request.endDate !== request.startDate ? ` ~ ${request.endDate}` : ''} (${request.days}일)`,
+        requester: me, status: 'IN_PROGRESS', currentStepNo: 1, stepCount: 1, submittedAt: request.requestedAt, completedAt: null,
+      },
+      requestDetail: detail,
+      steps: [{ stepNo: 1, approverKind: 'DEPT_HEAD', approverRef: null, status: 'WAITING', approvers: [me], actedBy: null, actedAt: null, comment: null }],
+      history: [{ actionId: seq++, stepNo: null, action: 'SUBMIT', actor: me, actedAt: request.requestedAt, comment: null }],
+      canAct: true,
+      canWithdraw: true,
+    });
+    return approvalId;
   };
   const overtime: OvertimeApi = {
     mine: async () => structuredClone(requests).reverse(),
@@ -259,10 +278,11 @@ export function createMockApis(me: PersonView = { empId: 1, name: '데모 사원
     },
     withdraw: async (id) => finish(find(id), 'WITHDRAWN', 'WITHDRAW', null),
   };
-  return { overtime, approvals, registerFormRequest };
+  return { overtime, approvals, registerFormRequest, registerLeave };
 }
 
 const mock = import.meta.env.VITE_API === 'mock' ? createMockApis() : null;
 export const overtimeApi: OvertimeApi = mock ? mock.overtime : httpOvertimeApi;
 export const approvalApi: ApprovalApi = mock ? mock.approvals : httpApprovalApi;
 export const registerMockFormRequest = mock?.registerFormRequest;
+export const registerMockLeave = mock?.registerLeave;

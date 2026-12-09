@@ -1,16 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { loadAppData, toDepts } from './bootstrap';
 import type { DeptNode, EmployeeSummary } from './employees';
-import { ApiError, type AuthMe, type Bootstrap, type DashboardSummary, type MessageThread } from './types';
+import type { AuthMe, DashboardSummary, MessageThread } from './types';
 import { mockApi } from './mock';
 
-/** #77 로그인 직후 데이터: 사용자·부서·요약은 Spring, 나머지는 Node. 모두 가짜 값. */
-const node = (dept: string) => ({
-  me: { id: 'E1', loginId: 'x', name: 'Node이름', dept, position: 'p', role: 'HR', email: 'e@example.invalid', annualLeave: 15 },
-  depts: [{ id: 'node-dept', name: 'Node부서', color: '#000', desc: '', lead: '' }],
-  employees: [], dashboard: { headcount: 999 },
-  approvals: [], leaves: [], attendance: { clockIn: null, clockOut: null, week: [] }, payslips: [], threads: [],
-}) as unknown as Bootstrap;
+/** #77·#79 로그인 직후 데이터: 모두 Spring. Node /bootstrap 은 부르지 않는다(부르면 fakeGet 이 실패). 모두 가짜 값. */
 
 const node2 = (deptId: number, name: string, children: DeptNode[] = [], sortOrder = 10): DeptNode => ({
   deptId, deptCode: `D${deptId}`, name, parentDeptId: null, headEmpId: null, sortOrder, validFrom: '2099-01-01', validTo: null, children,
@@ -27,7 +21,6 @@ const THREADS: MessageThread[] = [{ id: 5, members: [{ empId: 8, name: '가짜�
 
 function fakeGet(auth: AuthMe) {
   return vi.fn(async (path: string): Promise<unknown> => {
-    if (path === '/bootstrap') return node('hr');
     if (path === '/auth/me') return auth;
     if (path.startsWith('/org/tree?date=')) return TREE;
     if (path === '/employees') return [SELF];
@@ -45,12 +38,11 @@ describe('loadAppData', () => {
     const get = fakeGet({ enterCd: 'C001', homeEnterCd: 'C001', loginId: 'hr1', empId: 7, roles: ['HR'], permissions: ['EMP_READ_ALL'], managedDeptIds: [] });
     const d = await loadAppData(get);
     expect(d.me).toEqual({
-      loginId: 'hr1', empId: 7, name: '가짜사원', dept: '3', role: 'HR', roles: ['HR'], permissions: ['EMP_READ_ALL'], annualLeave: 15,
+      loginId: 'hr1', empId: 7, name: '가짜사원', dept: '3', role: 'HR', roles: ['HR'], permissions: ['EMP_READ_ALL'],
       enterCd: 'C001', enterName: '가짜법인A', homeEnterCd: 'C001',
     });
     expect(d.companies).toEqual(COMPANIES);
     expect(d.depts.map((x) => [x.id, x.name])).toEqual([['1', '대표실(예시)'], ['2', '본부(예시)'], ['3', '팀(예시)']]);
-    expect(d.legacyDepts).toEqual([{ id: 'node-dept', name: 'Node부서', color: '#000', desc: '', lead: '' }]);
     expect(d.dashboard).toEqual(SUMMARY);
     expect(d).not.toHaveProperty('employees');
     // 메시지 대화방은 Spring /api/threads(#80). Node bootstrap 의 threads 는 버린다.
@@ -73,29 +65,18 @@ describe('loadAppData', () => {
     expect(get.mock.calls.map((c) => c[0])).not.toContain('/employees');
   });
 
-  it('Node 세션이 없는 Spring 전용 계정(/bootstrap 401, #130)은 결재·휴가를 비우고 연다', async () => {
-    const base = fakeGet({ enterCd: 'C009', homeEnterCd: 'C009', loginId: 'newadmin', empId: null, roles: ['ADMIN'], permissions: ['EMP_READ_ALL'], managedDeptIds: [] });
-    const get = vi.fn(async (path: string) => {
-      if (path === '/bootstrap') throw new ApiError(401, '로그인이 필요해요');
-      return base(path);
-    }) as unknown as <T>(p: string) => Promise<T>;
+  it('Node /bootstrap 을 부르지 않고 결재·휴가·연차 일수를 로그인 데이터에 담지 않는다(#79, 화면이 Spring API 를 직접 부름)', async () => {
+    const get = fakeGet({ enterCd: 'C009', homeEnterCd: 'C009', loginId: 'newadmin', empId: null, roles: ['ADMIN'], permissions: ['EMP_READ_ALL'], managedDeptIds: [] });
     const d = await loadAppData(get);
-    expect(d.approvals).toEqual([]);
-    expect(d.leaves).toEqual([]);
-    expect(d.legacyDepts).toEqual([]);
-    expect(d.me).toMatchObject({ loginId: 'newadmin', name: 'newadmin', annualLeave: 0, enterCd: 'C009' });
+    expect(get.mock.calls.map((c) => c[0])).not.toContain('/bootstrap');
+    expect(d).not.toHaveProperty('approvals');
+    expect(d).not.toHaveProperty('leaves');
+    expect(d).not.toHaveProperty('legacyDepts');
+    expect(d.me).not.toHaveProperty('annualLeave');
+    expect(d.me).toMatchObject({ loginId: 'newadmin', name: 'newadmin', enterCd: 'C009' });
   });
 
-  it('Node /bootstrap 의 401 외 실패는 그대로 알린다', async () => {
-    const base = fakeGet({ enterCd: 'C001', homeEnterCd: 'C001', loginId: 'hr1', empId: 7, roles: ['HR'], permissions: [], managedDeptIds: [] });
-    const get = vi.fn(async (path: string) => {
-      if (path === '/bootstrap') throw new ApiError(500, '서버 오류');
-      return base(path);
-    }) as unknown as <T>(p: string) => Promise<T>;
-    await expect(loadAppData(get)).rejects.toMatchObject({ status: 500 });
-  });
-
-  it('지원 전환 중에는 기존 Node 세션의 데이터를 불러오지 않는다', async () => {
+  it('지원 전환 중에도 Node 세션의 데이터를 불러오지 않는다', async () => {
     const support = {
       actorLoginId: 'admin1', actorName: '가짜관리자', subjectLoginId: 'emp1', subjectName: '가짜사원',
       expiresAt: '2099-03-02T10:00:00+09:00', remainingSeconds: 600,
@@ -106,8 +87,7 @@ describe('loadAppData', () => {
     });
     const d = await loadAppData(get);
     expect(get.mock.calls.map((c) => c[0])).not.toContain('/bootstrap');
-    expect(d).toMatchObject({ approvals: [], leaves: [], legacyDepts: [] });
-    expect(d.me).toMatchObject({ annualLeave: 0, support });
+    expect(d.me).toMatchObject({ support });
   });
 });
 
@@ -165,7 +145,6 @@ describe('mockApi.bootstrap (데모)', () => {
     expect(d.me.empId).toBe(3);
     expect(d.me.role).toBe('HR');
     expect(d.depts.some((x) => x.id === d.me.dept)).toBe(true);
-    expect(d.legacyDepts.some((x) => x.id === d.approvals[0].dept)).toBe(true);
     expect(d.threads[0].members.length).toBeGreaterThan(0);
     expect(d.depts.some((x) => x.id === String(d.threads[0].members[0].deptId))).toBe(true);
     expect(d.dashboard?.trend).toHaveLength(12);

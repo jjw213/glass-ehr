@@ -8,6 +8,7 @@ import { useData, useStore } from '../state/store';
 import type { TrendPoint } from '../api';
 import { moduleEnabled } from '../nav';
 import { greetingName } from '../lib/avatarText';
+import { shortDateTime } from '../api/overtime';
 
 const PERIODS = ['7개월', '1년(분기)'] as const;
 type Period = (typeof PERIODS)[number];
@@ -30,8 +31,8 @@ function greeting(h: number) {
 interface Stat { label: string; value: string; change: string; up: boolean; icon: IconType; color: string; spark: number[] }
 
 export function HomePage() {
-  const { pendingCount, go, toast } = useStore();
-  const { me, dashboard: db, approvals } = useData();
+  const { pendingCount, pendingApprovals, go, toast } = useStore();
+  const { me, dashboard: db } = useData();
   const [period, setPeriod] = useState<Period>('7개월');
   const [weeklyHoursRefreshKey, setWeeklyHoursRefreshKey] = useState(0);
   // 인원 요약(#77)은 Spring /api/dashboard/summary. 볼 권한(전체·부서장)이 없으면 null 이라 인원 카드·추이를 숨긴다.
@@ -52,7 +53,8 @@ export function HomePage() {
 
   const data = period === '7개월' || t.length !== 12 ? t.slice(-7) : quarters(t);
   const max = Math.max(0, ...data.map((d) => d.hire)) + 1;
-  const pending = approvals.filter((a) => a.canDecide).slice(0, 3);
+  // 결재 대기는 Spring 결재함의 내 차례 문서(#79, store.pendingApprovals)
+  const pending = pendingApprovals.slice(0, 3);
   const attendanceEnabled = moduleEnabled('attendance', me.modules);
 
   return (
@@ -121,11 +123,11 @@ export function HomePage() {
           <CardHead title="결재 대기" sub={`${pendingCount}건이 기다리고 있어요`} right={<button className="link" onClick={() => go('approvals')}>전체 보기 →</button>} />
           <ul className="list">
             {pending.map((a) => (
-              <li key={a.id} className="list__row" onClick={() => go('approvals')}>
-                <Avatar name={a.requester} dept={a.dept} size={34} />
+              <li key={a.approvalId} className="list__row" onClick={() => go('approvals')}>
+                <Avatar name={a.requester.name} size={34} />
                 <div className="grow">
                   <strong>{a.title}</strong>
-                  <span className="muted sm">{a.requester} · {a.kind} · {a.date}</span>
+                  <span className="muted sm">{a.requester.name} · {a.requestTypeLabel} · {shortDateTime(a.submittedAt)}</span>
                 </div>
                 <Badge tone="amber">대기</Badge>
               </li>

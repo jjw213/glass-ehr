@@ -27,7 +27,7 @@ describe('대메뉴 → 중메뉴', () => {
     expect(moduleOf('familyLeaves')).toBe('attendance');
     expect(moduleOf('attendance')).toBe('attendance');
     expect(moduleOf('appointments')).toBe('hr');
-    expect(moduleOf('approvalInbox')).toBe('approval');
+    expect(moduleOf('approvals')).toBe('approval');
   });
 
   it('중메뉴마다 역할 권한을 적용한다', () => {

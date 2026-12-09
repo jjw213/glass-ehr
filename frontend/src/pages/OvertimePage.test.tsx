@@ -56,7 +56,7 @@ describe('연장·휴일근로 신청 입력 검사', () => {
 
   it('신청·결재함 메뉴는 모든 사원에게 보인다', () => {
     for (const role of ['EMPLOYEE', 'HR', 'ADMIN'] as const) {
-      expect(navFor(role).map((n) => n.id)).toEqual(expect.arrayContaining(['overtime', 'approvalInbox']));
+      expect(navFor(role).map((n) => n.id)).toEqual(expect.arrayContaining(['overtime', 'approvals']));
     }
   });
 });
