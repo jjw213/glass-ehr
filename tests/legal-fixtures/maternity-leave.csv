@@ -1,0 +1,13 @@
+사례,출산예정일,실제출산일,태아구분,미숙아요건충족,산전분할사유,계획한_산후연속일수,법정기본총일수,산후최소일수,산후기간충족,산전분할보장의무,출처,검증일
+윤일_단태아_하루부족,2024-02-29,2024-02-29,단태아,N,,44,90,45,N,,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all,2026-12-09
+조기출산_산후45일,2024-03-07,2024-02-29,단태아,N,,45,90,45,Y,,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all,2026-12-09
+지연출산_실제출산후44일,2026-06-01,2026-06-08,단태아,N,,44,90,45,N,,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all https://www.moel.go.kr/minwon/fastcounsel/fastcounselView.do?inetDcssMngId=202610291257438760965,2026-12-09
+다태아_시행전날,2014-07-07,2014-06-30,다태아,N,,45,90,45,Y,,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all 법률 제12325호 부칙 제2조,2026-12-09
+다태아_시행일_하루부족,2014-06-30,2014-07-01,다태아,N,,59,120,60,N,,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all 법률 제12325호 부칙 제2조,2026-12-09
+다태아_산후60일,2014-07-02,2014-07-02,다태아,N,,60,120,60,Y,,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all,2026-12-09
+미숙아_시행전날,2025-04-01,2025-02-22,단태아,Y,,45,90,45,Y,,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all 법률 제20520호 부칙 제7조,2026-12-09
+미숙아_시행일,2025-04-01,2025-02-23,단태아,Y,,45,100,45,Y,,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all 법률 제20520호 부칙 제7조,2026-12-09
+산전분할_유산경험,2026-06-01,2026-06-01,단태아,N,유산경험,45,90,45,Y,Y,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all · 근로기준법 시행령 제43조제1항제1호~제3호 https://www.law.go.kr/LSW/lsRvsDocListP.do?lsId=003058,2026-12-09
+산전분할_청구시만40세,2026-06-01,2026-06-01,단태아,N,청구시만40세,45,90,45,Y,Y,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all · 근로기준법 시행령 제43조제1항제1호~제3호 https://www.law.go.kr/LSW/lsRvsDocListP.do?lsId=003058,2026-12-09
+산전분할_유산위험진단서제출,2026-06-01,2026-06-01,단태아,N,유산위험진단서제출,45,90,45,Y,Y,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all · 근로기준법 시행령 제43조제1항제1호~제3호 https://www.law.go.kr/LSW/lsRvsDocListP.do?lsId=003058,2026-12-09
+산전분할_법정사유없음,2026-06-01,2026-06-01,단태아,N,법정사유없음,45,90,45,Y,N,근로기준법 제74조제1항·제2항 https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all · 근로기준법 시행령 제43조제1항제1호~제3호 https://www.law.go.kr/LSW/lsRvsDocListP.do?lsId=003058,2026-12-09

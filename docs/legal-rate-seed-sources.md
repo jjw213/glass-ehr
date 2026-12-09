@@ -553,3 +553,19 @@ Maven·실제 Oracle 시드 실행 결과는 PR 및 #18 댓글에 커밋·실행
 - [고용노동부 1350, 1년 이상·미만 근로자의 촉진 절차](https://1350.moel.go.kr/rtmview.do?id=1000305421)
 - [고용노동부 임금근로시간정책팀-489, 회계연도 기준 부여](https://www.law.go.kr/%EC%A4%91%EC%95%99%EB%B6%80%EC%B2%981%EC%B0%A8%ED%95%B4%EC%84%9D/(%EC%9E%84%EA%B8%88%EA%B7%BC%EB%A1%9C%EC%8B%9C%EA%B0%84%EC%A0%95%EC%B1%85%ED%8C%80-489))
 - [고용노동부 1350, 회계연도 12월 31일 만료분 기한 예시](https://1350.moel.go.kr/rtmview.do?id=1000316923)
+
+### #36 법정휴가 신청·연차 출근율 정답 (2026-12-09 확인)
+
+| 파일 | 입력과 기대값의 의미 | 근거 |
+| --- | --- | --- |
+| `maternity-leave.csv` | 실제 출산일을 기준으로 단태아는 90일·산후 45일, 2014-07-01 이후 다태아는 120일·산후 60일이다. 2025-02-23 이후 법정 미숙아 요건을 충족한 단태아는 100일이다. 산후 일수는 실제 출산 다음 날부터 연속한 달력일이다. 지연 출산으로 예정했던 산후 기간이 부족하면 산후 최소 기간을 확보해야 한다. | [근로기준법 제74조제1항·제2항, 개정 부칙](https://law.go.kr/LSW/lsRvsDocListP.do?lsId=001872&lsRvsGubun=all) |
+| `spouse-maternity-leave.csv` | 휴가 일수는 소정근로일로, 사용기한은 달력일로 센다. 3회 분할은 최대 4구간이다. 기간 경계 사례의 120일째는 평일이고 출산일 다음 날부터 센다. 각 행의 종전 사용 구간은 새 신청과 떨어져 있다. | [남녀고용평등법 제18조의2제1항·제3항·제4항, 법률 제20521호 부칙 제2조](https://www.law.go.kr/LSW/lsRvsDocListP.do?lsId=000130&lsRvsGubun=all) · [고용노동부 사용기한 해석](https://www.moel.go.kr/minwon/fastcounsel/fastcounselView.do?inetDcssMngId=202611160110599070328) |
+| `menstrual-leave.csv` | 여성 근로자가 생리휴가를 청구하고 해당 월에 사용하지 않은 경우 월 1일이다. 월말과 다음 달 첫 근로일을 별도 사례로 둔다. | [근로기준법 제73조](https://www.law.go.kr/법령/근로기준법/제73조) · [고용노동부 해석](https://www.moel.go.kr/minwon/fastcounsel/fastcounselView.do?inetDcssMngId=202612030255344100221) |
+| `family-care-leave-day.csv` | 대상 가족·사유가 충족되고 별도 연장 고시나 유리한 약정이 없는 사례다. 연간 10일, 일 단위이며 돌봄휴직과 합계 90일이다. 연도 경계 사례는 회사가 1월 1일을 기산일로 정했고 해당 신청일은 근로일이다. | [남녀고용평등법 제22조의2제2항·제4항제1호·제2호](https://www.law.go.kr/LSW/lsRvsDocListP.do?lsId=000130&lsRvsGubun=all) · [고용노동부 기산일 해석](https://www.moel.go.kr/minwon/fastcounsel/fastcounselView.do?inetDcssMngId=202611161057253350965) |
+| `annual-leave.csv` | 배우자 출산휴가·생리휴가·가족돌봄휴가로 일하지 않은 소정근로일을 출근으로 취급한다. 같은 날을 미출근 입력과 출근간주기간에 모두 넣어 해당 월 개근으로 1일이 발생하는지 검증한다. | [근로기준법 제60조제2항](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1027161139) · [고용노동부 출근율 해석](https://www.moel.go.kr/minwon/fastcounsel/fastcounselView.do?inetDcssMngId=202612070350424200867) |
+
+산전 분할 청구 사유는 유산·사산 경험, 청구 당시 만 40세 이상, 유산·사산 위험을 밝힌 의료기관 진단서 제출이다. CSV의 빈 분할 칸은 분할을 신청하지 않은 사례이고, N은 해당 사유에 따른 법정 보장 의무가 없다는 뜻이다. [근로기준법 시행령 제43조제1항제1호~제3호](https://www.law.go.kr/LSW/lsRvsDocListP.do?lsId=003058)
+
+`SPOUSE_MATERNITY_LEAVE_PRENATAL_START_DAYS`는 2026-09-18부터 출산예정일 50일 전 사용을 허용하는 기준이다. 시행 전 값은 미등록이다. #36 구현에서 DAYS 항목을 등록한 뒤 신청용 시드 `seed/legal_rate_spouse_leave_prenatal.sql`을 한 번 실행한다. #143 근태코드 화면용 시드는 별도로 적용한다. [남녀고용평등법 제18조의2제3항, 법률 제21476호 부칙 제1조](https://www.law.go.kr/LSW/lsRvsDocListP.do?lsId=000130&lsRvsGubun=all)
+
+생리휴가 반일 사례는 소정근로시간 8시간 중 4시간을 따로 청구하고 분할 약정이 없는 경우다. 제73조의 일 단위 부여 기준에 따른 기대값으로, 근로일 전체가 4시간인 단시간 근로자가 그날 하루를 청구하면 1일 사용이다. [고용노동부 해석, 근기 68207-1204](https://www.moel.go.kr/minwon/fastcounsel/fastcounselView.do?inetDcssMngId=202503210947512410138)
