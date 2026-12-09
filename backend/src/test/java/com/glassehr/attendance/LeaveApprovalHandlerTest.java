@@ -51,6 +51,7 @@ class LeaveApprovalHandlerTest {
     private WorkHoursService workHours;
     private LeaveApprovalHandler handler;
     private WorkPeriodStore store;
+    private StatutoryLeaveLegalRates statutoryRates;
 
     @BeforeEach
     void setUp() {
@@ -59,6 +60,7 @@ class LeaveApprovalHandlerTest {
         ledger = mock(AnnualLeaveLedgerMapper.class);
         docs = mock(ApprovalDocRepository.class);
         workHours = mock(WorkHoursService.class);
+        statutoryRates = mock(StatutoryLeaveLegalRates.class);
         EmployeeRepository employees = mock(EmployeeRepository.class);
         when(employees.findForUpdate(ENTER, 5L)).thenReturn(Optional.of(mock(Employee.class)));
         store = mock(WorkPeriodStore.class);
@@ -66,10 +68,37 @@ class LeaveApprovalHandlerTest {
         when(store.lockStage(any(), any(), any(), any())).thenReturn("OPEN");
         handler = new LeaveApprovalHandler(requests, days, new AnnualLeaveUsage(ledger, requests, days), employees,
                 mock(CommonCodeRepository.class), docs, workHours, new WorkPeriodGuard(store),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                statutoryRates, Clock.fixed(NOW, ZoneOffset.UTC));
         when(ledger.findEntries(ENTER, 5L)).thenReturn(List.of(new LedgerRow(1L, 5L, "ACCRUAL", "HIRE_DATE", "ANNUAL",
                 LocalDate.of(2099, 1, 1), LocalDate.of(2099, 1, 1), 1, 1, LocalDate.of(2098, 1, 1),
                 LocalDate.of(2098, 12, 31), LocalDate.of(2099, 12, 31), "test", null, "test", null)));
+    }
+
+    @Test
+    void 선행_신청이_반려된_뒤_출산전후휴가_승인_시_유급_구간을_다시_배분한다() {
+        LeaveRequest current = new LeaveRequest(ENTER, 5L, LeaveService.MATERNITY,
+                LeaveRequest.ProcessType.STATUTORY, true, LeaveRequest.Unit.DAY, MON, MON.plusDays(79), 80, 1,
+                null, null, "user5", MON.atStartOfDay());
+        current.setBirthInfo(new LeaveRequest.BirthInfo(MON.plusDays(20), null, false, false, null));
+        ReflectionTestUtils.setField(current, "requestId", 77L);
+        when(requests.findForUpdate(ENTER, 77L)).thenReturn(Optional.of(current));
+        when(statutoryRates.maternityPaidDays(MON.plusDays(20), false)).thenReturn(60);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq(LeaveService.MATERNITY), any(), any(), any()))
+                .thenReturn(List.of(current));
+        LeaveRequestDay day50 = new LeaveRequestDay(ENTER, 77L, MON.plusDays(49), LeaveKind.FULL_DAY, 480, 1, 1,
+                false);
+        LeaveRequestDay day60 = new LeaveRequestDay(ENTER, 77L, MON.plusDays(59), LeaveKind.FULL_DAY, 480, 1, 1,
+                false);
+        LeaveRequestDay day61 = new LeaveRequestDay(ENTER, 77L, MON.plusDays(60), LeaveKind.FULL_DAY, 480, 1, 1,
+                false);
+        when(days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(ENTER, 77L))
+                .thenReturn(List.of(day50, day60, day61));
+
+        handler.onApproved(ENTER, 77L);
+
+        assertThat(day50.isPaid()).isTrue();
+        assertThat(day60.isPaid()).isTrue();
+        assertThat(day61.isPaid()).isFalse();
     }
 
     private LeaveRequest request(LeaveRequest.ProcessType process, LocalDate from, LocalDate to, long num) {

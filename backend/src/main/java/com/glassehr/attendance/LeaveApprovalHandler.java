@@ -17,6 +17,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -46,18 +48,22 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
     private final ApprovalDocRepository docs;
     private final WorkHoursService workHours;
     private final WorkPeriodGuard periods;
+    private final StatutoryLeaveLegalRates statutoryRates;
     private final Clock clock;
 
     @Autowired
     public LeaveApprovalHandler(LeaveRequestRepository requests, LeaveRequestDayRepository days,
             AnnualLeaveUsage annual, EmployeeRepository employees, CommonCodeRepository codes,
-            ApprovalDocRepository docs, WorkHoursService workHours, WorkPeriodGuard periods) {
-        this(requests, days, annual, employees, codes, docs, workHours, periods, Clock.system(PunchDtos.SEOUL));
+            ApprovalDocRepository docs, WorkHoursService workHours, WorkPeriodGuard periods,
+            StatutoryLeaveLegalRates statutoryRates) {
+        this(requests, days, annual, employees, codes, docs, workHours, periods, statutoryRates,
+                Clock.system(PunchDtos.SEOUL));
     }
 
     LeaveApprovalHandler(LeaveRequestRepository requests, LeaveRequestDayRepository days, AnnualLeaveUsage annual,
             EmployeeRepository employees, CommonCodeRepository codes, ApprovalDocRepository docs,
-            WorkHoursService workHours, WorkPeriodGuard periods, Clock clock) {
+            WorkHoursService workHours, WorkPeriodGuard periods, StatutoryLeaveLegalRates statutoryRates,
+            Clock clock) {
         this.requests = requests;
         this.days = days;
         this.annual = annual;
@@ -66,6 +72,7 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
         this.docs = docs;
         this.workHours = workHours;
         this.periods = periods;
+        this.statutoryRates = statutoryRates;
         this.clock = clock;
     }
 
@@ -115,6 +122,7 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
                         + result.shortDate() + "에 " + result.shortage() + "일 모자라요");
             }
         }
+        redistributeMaternityPaidDays(r);
         r.decide(LeaveRequest.Status.APPROVED, null, now);
         // 집계 SQL·휴가 공급원이 승인 상태를 보도록 먼저 DB에 쓴다.
         requests.saveAndFlush(r);
@@ -126,6 +134,31 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
                 throw new ApprovalException(HttpStatus.CONFLICT, "법령 기준값(" + e.itemCode() + ", " + e.asOfDate()
                         + " 적용)을 찾지 못해 근로시간을 다시 계산할 수 없어요. 관리자에게 기준값 입력을 요청해 주세요");
             }
+        }
+    }
+
+    /**
+     * 근로기준법 제74조 제4항: 출산전후휴가 최초 유급 일수(legal_rate)를 현재 유효한 신청에 배분한다.
+     * 선행 신청이 반려·회수된 뒤에도 승인하는 신청의 유급 구간이 비어 있지 않게 확정한다.
+     */
+    private void redistributeMaternityPaidDays(LeaveRequest current) {
+        if (!LeaveService.MATERNITY.equals(current.getLeaveTypeCode())) {
+            return;
+        }
+        LocalDate base = current.getBirthDate() != null ? current.getBirthDate() : current.getDueDate();
+        LeaveRequest.BirthInfo birth = current.getBirthInfo();
+        int paidLimit = statutoryRates.maternityPaidDays(base, Boolean.TRUE.equals(birth.multipleBirth()));
+        Set<LeaveRequest.Status> active = Set.of(LeaveRequest.Status.IN_PROGRESS, LeaveRequest.Status.APPROVED);
+        List<LeaveRequest> sameBirth = requests.findByTypeOverlapping(current.getEnterCd(), current.getEmpId(),
+                LeaveService.MATERNITY, active, base.minusYears(2), base.plusYears(2));
+        long priorDays = sameBirth.stream()
+                .filter(r -> !r.getRequestId().equals(current.getRequestId()))
+                .filter(r -> current.getDueDate().equals(r.getDueDate()))
+                .mapToLong(r -> ChronoUnit.DAYS.between(r.getStartDate(), r.getEndDate()) + 1)
+                .sum();
+        for (LeaveRequestDay day : days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(
+                current.getEnterCd(), current.getRequestId())) {
+            day.setPaid(priorDays + ChronoUnit.DAYS.between(current.getStartDate(), day.getLeaveDate()) < paidLimit);
         }
     }
 

@@ -16,7 +16,7 @@ import java.util.Objects;
 
 /**
  * 휴가 신청의 휴가일 하루(#34, V080 leave_request_day). 기간 중 소정근로일만 행이 있다(휴일·휴무일은 휴가일이 아니다).
- * 만든 뒤 바뀌지 않는다.
+ * 유급 여부는 출산전후휴가 승인 시 현재 유효한 선행 신청을 기준으로 다시 배분할 수 있다.
  */
 @Entity
 @Table(name = "leave_request_day")
@@ -51,7 +51,7 @@ public class LeaveRequestDay {
 
     /** 그날 유급 여부(V082). 법정휴가는 legal_rate 유급 일수까지만 유급이라 날마다 둔다(#36). */
     @Convert(converter = YnConverter.class)
-    @Column(name = "paid_yn", nullable = false, updatable = false)
+    @Column(name = "paid_yn", nullable = false)
     private Boolean paid;
 
     protected LeaveRequestDay() {
@@ -83,6 +83,8 @@ public class LeaveRequestDay {
     public long getDaysNum() { return daysNum; }
     public long getDaysDen() { return daysDen; }
     public boolean isPaid() { return Boolean.TRUE.equals(paid); }
+
+    void setPaid(boolean paid) { this.paid = paid; }
 
     public static class Key implements Serializable {
         private String enterCd;
