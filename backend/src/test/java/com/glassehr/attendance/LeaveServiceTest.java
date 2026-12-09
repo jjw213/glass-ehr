@@ -240,6 +240,21 @@ class LeaveServiceTest {
     }
 
     @Test
+    void 개정_시행_전에_종전_청구기한이_끝난_출산에는_새_기한을_적용하지_않는다() {
+        statutoryType("SPOUSE_MATERNITY", "배우자 출산휴가", null, null);
+        LocalDate birth = LocalDate.of(2024, 11, 1);
+        LocalDate revisedFrom = LocalDate.of(2025, 2, 23);
+        LocalDate start = revisedFrom.plusDays(1);
+        when(rates.spouse(birth)).thenReturn(new StatutoryLeaveRules.SpouseRates(10, 90, 1, null));
+        when(rates.spouse(start)).thenReturn(new StatutoryLeaveRules.SpouseRates(20, 120, 3, null));
+        when(rates.spouseClaimDaysEffectiveFrom(start)).thenReturn(revisedFrom);
+
+        assertThatThrownBy(() -> service.request(self, birthReq("SPOUSE_MATERNITY", start, start,
+                new BirthInput(null, birth, null, null, null))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+    }
+
+    @Test
     void 생리휴가는_월_한도와_여성_대상을_검사하고_무급이다() {
         statutoryType("MENSTRUAL", "생리휴가", "F", false);
         when(rates.menstrualDaysPerMonth(any())).thenReturn(1);

@@ -122,6 +122,15 @@ class StatutoryLeaveFixtureTest {
         assertThat(check == SpouseCheck.OK).as(name + " " + check).isEqualTo(yn(c.get(9)));
     }
 
+    @Test
+    void 예정일만_입력하면_예정일이_지난_산후_휴가를_신청할_수_없다() {
+        LocalDate due = LocalDate.of(2026, 11, 1);
+        StatutoryLeaveRules.SpouseRates r = new StatutoryLeaveRules.SpouseRates(20, 120, 3, 50);
+
+        assertThat(StatutoryLeaveRules.spouse(r, due, null, due.plusDays(1), due.plusDays(1),
+                LeaveDays.ZERO, 0, LeaveDays.of(1))).isEqualTo(SpouseCheck.ACTUAL_BIRTH_REQUIRED);
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("menstrualRows")
     void 생리휴가_법정_부여_의무가_fixture와_같다(String name, List<String> c) {

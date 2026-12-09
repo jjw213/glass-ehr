@@ -80,6 +80,8 @@ public final class StatutoryLeaveRules {
         PRENATAL_NOT_ALLOWED,
         /** 출산예정일 전 허용 일수보다 이르다 */
         PRENATAL_TOO_EARLY,
+        /** 예정일이 지난 산후 사용인데 실제 출산일이 없다 */
+        ACTUAL_BIRTH_REQUIRED,
         /** 출산일부터 청구 기한이 지났다 */
         CLAIM_EXPIRED,
         /** 나누어 쓸 수 있는 횟수를 넘었다 */
@@ -109,6 +111,9 @@ public final class StatutoryLeaveRules {
             }
             if (ChronoUnit.DAYS.between(start, dueDate) > r.prenatalStartDays()) {
                 return SpouseCheck.PRENATAL_TOO_EARLY;
+            }
+            if (end.isAfter(dueDate)) {
+                return SpouseCheck.ACTUAL_BIRTH_REQUIRED;
             }
         }
         if (birthDate != null && ChronoUnit.DAYS.between(birthDate, end) > r.claimDays()) {

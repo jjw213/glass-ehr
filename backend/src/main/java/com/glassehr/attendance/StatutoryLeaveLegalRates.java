@@ -47,6 +47,11 @@ public class StatutoryLeaveLegalRates {
                 optional(LegalRateItem.SPOUSE_MATERNITY_LEAVE_PRENATAL_START_DAYS, date));
     }
 
+    /** 조회일에 적용되는 배우자 출산휴가 청구·사용기한 기준의 시행일. 부칙 적용 대상을 판정할 때 사용한다. */
+    public LocalDate spouseClaimDaysEffectiveFrom(LocalDate date) {
+        return legalRates.getEffective(LegalRateItem.SPOUSE_MATERNITY_LEAVE_CLAIM_DAYS, date).effectiveFrom();
+    }
+
     /** 남녀고용평등법 제18조의2 제1항: 배우자 출산휴가 유급 일수. */
     public int spousePaidDays(LocalDate date) {
         return whole(LegalRateItem.SPOUSE_MATERNITY_LEAVE_PAID_DAYS, date);

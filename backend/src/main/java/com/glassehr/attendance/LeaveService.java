@@ -507,6 +507,17 @@ public class LeaveService {
             throw AttendanceException.badRequest("배우자 출산휴가에는 출산일·출산예정일만 넣어요");
         }
         StatutoryLeaveRules.SpouseRates rates = statutoryRates.spouse(start);
+        if (in.birthDate() != null) {
+            StatutoryLeaveRules.SpouseRates birthRates = statutoryRates.spouse(in.birthDate());
+            if (birthRates.claimDays() < rates.claimDays()) {
+                LocalDate revisedFrom = statutoryRates.spouseClaimDaysEffectiveFrom(start);
+                // 법률 제20521호 부칙 제2조: 시행 당시 종전 청구기한이 남은 경우에만 개정 규정을 적용한다.
+                if (ChronoUnit.DAYS.between(in.birthDate(), revisedFrom) > birthRates.claimDays()) {
+                    throw AttendanceException.conflict("배우자 출산휴가는 출산 당시 청구기한인 "
+                            + birthRates.claimDays() + "일이 개정 시행 전에 지났어요(법률 제20521호 부칙 제2조)");
+                }
+            }
+        }
         List<LeaveRequest> prior = sameBirth(enterCd, empId, SPOUSE_MATERNITY, in, rates.claimDays());
         LeaveDays used = prior.stream().map(r -> new LeaveDays(r.getDaysNum(), r.getDaysDen()))
                 .reduce(LeaveDays.ZERO, LeaveDays::plus);
@@ -520,6 +531,8 @@ public class LeaveService {
                     + "(남녀고용평등법 제18조의2 제3항). 출산일을 넣어 주세요";
             case PRENATAL_TOO_EARLY -> "출산 전에는 출산예정일 " + rates.prenatalStartDays()
                     + "일 전부터 쓸 수 있어요(남녀고용평등법 제18조의2 제3항)";
+            case ACTUAL_BIRTH_REQUIRED -> "출산예정일이 지난 휴가에는 실제 출산일을 넣어 주세요"
+                    + "(남녀고용평등법 제18조의2 제3항)";
             case CLAIM_EXPIRED -> "배우자 출산휴가는 출산한 날부터 " + rates.claimDays()
                     + "일 안에 써야 해요(남녀고용평등법 제18조의2 제3항)";
             case SPLIT_EXCEEDED -> "배우자 출산휴가는 " + rates.splitCount()
