@@ -56,6 +56,8 @@ class AnnualLeavePromotionServiceTest {
     private final AnnualLeaveUsage usage = mock(AnnualLeaveUsage.class);
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
     private final WorkHoursService workHours = mock(WorkHoursService.class);
+    private final LeaveRequestRepository leaveRequests = mock(LeaveRequestRepository.class);
+    private final LeaveRequestDayRepository leaveRequestDays = mock(LeaveRequestDayRepository.class);
     private final Employee employee = mock(Employee.class);
 
     private final AuthUser hr = TestAuthUsers.user("hr1", TestAuthUsers.HR_EMP, Set.of("HR", "EMPLOYEE"), Set.of(),
@@ -86,7 +88,8 @@ class AnnualLeavePromotionServiceTest {
     private AnnualLeavePromotionService at(int month, int day) {
         Clock clock = Clock.fixed(LocalDate.of(2099, month, day).atTime(9, 0).atZone(ZoneId.of("Asia/Seoul"))
                 .toInstant(), ZoneId.of("Asia/Seoul"));
-        return new AnnualLeavePromotionService(mapper, rates, usage, employees, workHours, clock);
+        return new AnnualLeavePromotionService(mapper, rates, usage, employees, workHours, leaveRequests,
+                leaveRequestDays, clock);
     }
 
     private static NoticeRow first(String method, LocalDateTime receivedAt, LocalDate replyDeadline,
@@ -248,6 +251,24 @@ class AnnualLeavePromotionServiceTest {
 
         verify(mapper).markPlanSubmitted(eq(C), eq(7L), any());
         verify(mapper).insertDate(C, 7L, LocalDate.of(2099, 8, 10));
+    }
+
+    @Test
+    void 기존_휴가와_겹치는_날짜는_미사용분의_사용_시기로_제출할_수_없다() {
+        when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC",
+                LocalDateTime.of(2099, 7, 3, 9, 0), LocalDate.of(2099, 7, 13), null)));
+        LeaveRequest existing = mock(LeaveRequest.class);
+        when(existing.getRequestId()).thenReturn(11L);
+        List<LocalDate> dates = LocalDate.of(2099, 8, 1).datesUntil(LocalDate.of(2099, 8, 13)).toList();
+        when(leaveRequests.findOverlapping(eq(C), eq(List.of(EMP)), any(), eq(LocalDate.of(2099, 8, 1)),
+                eq(LocalDate.of(2099, 8, 12)))).thenReturn(List.of(existing));
+        when(leaveRequestDays.findDays(C, List.of(11L), LocalDate.of(2099, 8, 1), LocalDate.of(2099, 8, 12)))
+                .thenReturn(List.of(new LeaveRequestDay(C, 11L, LocalDate.of(2099, 8, 1),
+                        WorkHoursCalculator.LeaveKind.FULL_DAY, 480, 1, 1)));
+
+        assertThatThrownBy(() -> at(7, 13).submitPlan(self, 7L, new PlanRequest(dates)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("결재 중이거나 승인된 휴가");
+        verify(mapper, never()).markPlanSubmitted(any(), anyLong(), any());
     }
 
     @Test

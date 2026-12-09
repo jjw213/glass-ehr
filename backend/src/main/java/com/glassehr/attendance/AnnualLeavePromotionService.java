@@ -26,6 +26,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -58,21 +59,28 @@ public class AnnualLeavePromotionService {
     private final AnnualLeaveUsage annual;
     private final EmployeeRepository employees;
     private final WorkHoursService workHours;
+    private final LeaveRequestRepository leaveRequests;
+    private final LeaveRequestDayRepository leaveRequestDays;
     private final Clock clock;
 
     @Autowired
     public AnnualLeavePromotionService(AnnualLeavePromotionMapper notices, AnnualLeavePromotionLegalRates rates,
-            AnnualLeaveUsage annual, EmployeeRepository employees, WorkHoursService workHours) {
-        this(notices, rates, annual, employees, workHours, Clock.system(PunchDtos.SEOUL));
+            AnnualLeaveUsage annual, EmployeeRepository employees, WorkHoursService workHours,
+            LeaveRequestRepository leaveRequests, LeaveRequestDayRepository leaveRequestDays) {
+        this(notices, rates, annual, employees, workHours, leaveRequests, leaveRequestDays,
+                Clock.system(PunchDtos.SEOUL));
     }
 
     AnnualLeavePromotionService(AnnualLeavePromotionMapper notices, AnnualLeavePromotionLegalRates rates,
-            AnnualLeaveUsage annual, EmployeeRepository employees, WorkHoursService workHours, Clock clock) {
+            AnnualLeaveUsage annual, EmployeeRepository employees, WorkHoursService workHours,
+            LeaveRequestRepository leaveRequests, LeaveRequestDayRepository leaveRequestDays, Clock clock) {
         this.notices = notices;
         this.rates = rates;
         this.annual = annual;
         this.employees = employees;
         this.workHours = workHours;
+        this.leaveRequests = leaveRequests;
+        this.leaveRequestDays = leaveRequestDays;
         this.clock = clock;
     }
 
@@ -164,6 +172,7 @@ public class AnnualLeavePromotionService {
             }
             dates = checkDates(req.useDates(), today, b.useEndDate(), b.unused());
             checkWorkdays(enterCd, empId, dates);
+            checkExistingLeave(enterCd, empId, dates);
             row = new NoticeRow(null, empId, b.track().name(), b.useEndDate(), Stage.SECOND.name(),
                     b.unused().numerator(), b.unused().denominator(), null, s.secondNoticeDeadline(),
                     secondText(e, b, dates), req.deliveryMethod().name(), now, user.loginId(), null, null, null, null);
@@ -245,6 +254,7 @@ public class AnnualLeavePromotionService {
         LeaveDays currentUnused = batchOf(enterCd, n, today).unused();
         List<LocalDate> dates = checkDates(req.useDates(), today, n.useEndDate(), currentUnused);
         checkWorkdays(enterCd, n.empId(), dates);
+        checkExistingLeave(enterCd, n.empId(), dates);
         LocalDateTime now = LocalDateTime.now(clock.withZone(PunchDtos.SEOUL));
         if (notices.markPlanSubmitted(enterCd, noticeId, now) == 0) {
             throw AttendanceException.conflict("이미 사용 시기를 제출했어요");
@@ -351,6 +361,23 @@ public class AnnualLeavePromotionService {
             }
             if (day.kind() != DayKind.WORKDAY) {
                 throw AttendanceException.badRequest(date + "은 소정근로일이 아니어서 연차 사용 시기로 정할 수 없어요");
+            }
+        }
+    }
+
+    /** 결재 중이거나 승인된 기존 휴가일은 미사용 연차의 새 사용 시기로 중복 인정하지 않는다. */
+    private void checkExistingLeave(String enterCd, long empId, List<LocalDate> dates) {
+        List<LeaveRequest> overlapping = leaveRequests.findOverlapping(enterCd, List.of(empId),
+                Set.of(LeaveRequest.Status.IN_PROGRESS, LeaveRequest.Status.APPROVED), dates.getFirst(),
+                dates.getLast());
+        if (overlapping.isEmpty()) {
+            return;
+        }
+        Set<LocalDate> submitted = Set.copyOf(dates);
+        for (LeaveRequestDay day : leaveRequestDays.findDays(enterCd,
+                overlapping.stream().map(LeaveRequest::getRequestId).toList(), dates.getFirst(), dates.getLast())) {
+            if (submitted.contains(day.getLeaveDate())) {
+                throw AttendanceException.conflict(day.getLeaveDate() + "에 결재 중이거나 승인된 휴가가 있어요");
             }
         }
     }
