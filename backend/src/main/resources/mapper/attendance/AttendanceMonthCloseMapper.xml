@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.glassehr.attendance.AttendanceMonthCloseMapper">
+
+  <!-- 순서는 CheckItem 레코드 구성요소 순서와 같다 -->
+  <resultMap id="checkItem" type="com.glassehr.attendance.AttendanceMonthCloseMapper$CheckItem">
+    <constructor>
+      <arg column="kind" javaType="java.lang.String"/>
+      <arg column="ref_id" javaType="java.lang.Long"/>
+      <arg column="emp_id" javaType="java.lang.Long"/>
+      <arg column="emp_no" javaType="java.lang.String"/>
+      <arg column="emp_name" javaType="java.lang.String"/>
+      <arg column="work_date" javaType="java.time.LocalDate"/>
+      <arg column="resolved" javaType="_boolean"/>
+    </constructor>
+  </resultMap>
+
+  <resultMap id="head" type="com.glassehr.attendance.AttendanceMonthCloseMapper$CloseHead">
+    <constructor>
+      <arg column="close_seq" javaType="_int"/>
+      <arg column="emp_count" javaType="_int"/>
+      <arg column="closed_by" javaType="java.lang.String"/>
+      <arg column="closed_emp_id" javaType="java.lang.Long"/>
+      <arg column="closed_at" javaType="java.time.LocalDateTime"/>
+    </constructor>
+  </resultMap>
+
+  <resultMap id="closedEmp" type="com.glassehr.attendance.AttendanceMonthCloseMapper$ClosedEmp">
+    <constructor>
+      <arg column="emp_id" javaType="java.lang.Long"/>
+      <arg column="emp_no" javaType="java.lang.String"/>
+      <arg column="emp_name" javaType="java.lang.String"/>
+      <arg column="scheduled_days" javaType="_int"/>
+      <arg column="worked_days" javaType="_int"/>
+      <arg column="leave_minutes" javaType="_int"/>
+      <arg column="recognized_minutes" javaType="_int"/>
+      <arg column="regular_minutes" javaType="_int"/>
+      <arg column="extra_minutes" javaType="_int"/>
+      <arg column="overtime_minutes" javaType="_int"/>
+      <arg column="night_minutes" javaType="_int"/>
+      <arg column="holiday_minutes" javaType="_int"/>
+      <arg column="holiday_excess_minutes" javaType="_int"/>
+    </constructor>
+  </resultMap>
+
+  <select id="pendingCorrections" resultMap="checkItem">
+    SELECT 'CORRECTION' AS kind, c.correction_id AS ref_id, c.emp_id, e.emp_no, e.emp_name, c.work_date, 0 AS resolved
+      FROM attendance_correction c
+      JOIN employee e ON e.enter_cd = c.enter_cd AND e.emp_id = c.emp_id
+     WHERE c.enter_cd = #{enterCd}
+       AND c.status = 'IN_PROGRESS'
+       AND c.work_date &gt;= #{from, jdbcType=DATE}
+       AND c.work_date &lt;= #{to, jdbcType=DATE}
+     ORDER BY e.emp_no, c.work_date
+  </select>
+
+  <select id="pendingLeaves" resultMap="checkItem">
+    SELECT 'LEAVE' AS kind, r.request_id AS ref_id, r.emp_id, e.emp_no, e.emp_name, r.start_date AS work_date, 0 AS resolved
+      FROM leave_request r
+      JOIN employee e ON e.enter_cd = r.enter_cd AND e.emp_id = r.emp_id
+     WHERE r.enter_cd = #{enterCd}
+       AND r.status = 'IN_PROGRESS'
+       AND r.start_date &lt;= #{to, jdbcType=DATE}
+       AND r.end_date &gt;= #{from, jdbcType=DATE}
+     ORDER BY e.emp_no, r.start_date
+  </select>
+
+  <select id="missingOuts" resultMap="checkItem">
+    SELECT 'MISSING_OUT' AS kind, NULL AS ref_id, s.emp_id, e.emp_no, e.emp_name, s.work_date,
+           CASE WHEN s.work_end IS NOT NULL
+                  OR (',' || s.issues || ',') LIKE '%,OUT_SET_TO_SCHEDULE,%'
+                THEN 1 ELSE 0 END AS resolved
+      FROM attendance_daily_summary s
+      JOIN employee e ON e.enter_cd = s.enter_cd AND e.emp_id = s.emp_id
+     WHERE s.enter_cd = #{enterCd}
+       AND s.work_date &gt;= #{from, jdbcType=DATE}
+       AND s.work_date &lt;= #{to, jdbcType=DATE}
+       AND (',' || s.issues || ',') LIKE '%,MISSING_OUT,%'
+     ORDER BY e.emp_no, s.work_date
+  </select>
+
+  <select id="findMonthRows" resultMap="com.glassehr.attendance.DailyWorkSummaryMapper.row">
+    SELECT emp_id, work_date, day_kind, pattern_id, contract_minutes, leave_kind, leave_minutes,
+           work_start, work_end, break_minutes, worked_minutes, recognized_minutes, regular_minutes, extra_minutes, overtime_minutes,
+           night_minutes, holiday_minutes, holiday_excess_minutes,
+           overtime_rate, night_rate, holiday_rate, holiday_excess_rate,
+           issues, calculated_by, calculated_at
+      FROM attendance_daily_summary
+     WHERE enter_cd = #{enterCd}
+       AND work_date &gt;= #{from, jdbcType=DATE}
+       AND work_date &lt;= #{to, jdbcType=DATE}
+     ORDER BY emp_id, work_date
+  </select>
+
+  <select id="maxCloseSeq" resultType="_int">
+    SELECT NVL(MAX(close_seq), 0) FROM attendance_month_close WHERE enter_cd = #{enterCd} AND period_month = #{month}
+  </select>
+
+  <insert id="insertHead">
+    INSERT INTO attendance_month_close (enter_cd, period_month, close_seq, emp_count, closed_by, closed_emp_id)
+    VALUES (#{enterCd}, #{month}, #{seq}, #{empCount}, #{closedBy}, #{closedEmpId, jdbcType=NUMERIC})
+  </insert>
+
+  <insert id="insertEmp">
+    INSERT INTO attendance_month_close_emp (
+        enter_cd, period_month, close_seq, emp_id, scheduled_days, worked_days, leave_minutes, recognized_minutes,
+        regular_minutes, extra_minutes, overtime_minutes, night_minutes, holiday_minutes, holiday_excess_minutes)
+    VALUES (
+        #{enterCd}, #{month}, #{seq}, #{t.empId}, #{t.scheduledDays}, #{t.workedDays}, #{t.leaveMinutes},
+        #{t.recognizedMinutes}, #{t.regularMinutes}, #{t.extraMinutes}, #{t.overtimeMinutes}, #{t.nightMinutes},
+        #{t.holidayMinutes}, #{t.holidayExcessMinutes})
+  </insert>
+
+  <select id="heads" resultMap="head">
+    SELECT close_seq, emp_count, closed_by, closed_emp_id, closed_at
+      FROM attendance_month_close
+     WHERE enter_cd = #{enterCd} AND period_month = #{month}
+     ORDER BY close_seq
+  </select>
+
+  <select id="closedEmps" resultMap="closedEmp">
+    SELECT c.emp_id, e.emp_no, e.emp_name, c.scheduled_days, c.worked_days, c.leave_minutes, c.recognized_minutes,
+           c.regular_minutes, c.extra_minutes, c.overtime_minutes, c.night_minutes, c.holiday_minutes, c.holiday_excess_minutes
+      FROM attendance_month_close_emp c
+      JOIN employee e ON e.enter_cd = c.enter_cd AND e.emp_id = c.emp_id
+     WHERE c.enter_cd = #{enterCd}
+       AND c.period_month = #{month}
+       AND c.close_seq = #{seq}
+       <if test="empId != null">AND c.emp_id = #{empId}</if>
+     ORDER BY e.emp_no
+  </select>
+</mapper>

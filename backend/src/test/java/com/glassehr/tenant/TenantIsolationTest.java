@@ -164,6 +164,8 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM form_def_version WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM form_def WHERE enter_cd = ?", other);
         // 작업 흐름·마감 사례(#219)가 만든 기간·이력·수정 요청
+        jdbc.update("DELETE FROM attendance_month_close_emp WHERE enter_cd = ?", other); // 월 근태 마감 확정본(#39)
+        jdbc.update("DELETE FROM attendance_month_close WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM work_period_correction WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM work_period_hist WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM work_period WHERE enter_cd = ?", other);

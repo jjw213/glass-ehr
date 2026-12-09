@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.workperiod.WorkPeriodStore.HistRow;
 import java.time.YearMonth;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,9 +18,16 @@ public class WorkPeriodService {
     static final int REASON_MAX = 500;
 
     private final WorkPeriodStore store;
+    private final List<PeriodAdvanceListener> listeners;
 
     public WorkPeriodService(WorkPeriodStore store) {
+        this(store, List.of());
+    }
+
+    @Autowired
+    public WorkPeriodService(WorkPeriodStore store, List<PeriodAdvanceListener> listeners) {
         this.store = store;
+        this.listeners = List.copyOf(listeners);
     }
 
     public record PeriodView(WorkPeriodKind kind, String kindLabel, YearMonth month, String stage,
@@ -75,6 +83,9 @@ public class WorkPeriodService {
             if (!"CLOSED".equals(attendance)) {
                 throw WorkPeriodException.conflict(month + " 근태 월이 마감(CLOSED)되어야 급여를 계산할 수 있어요");
             }
+        }
+        for (PeriodAdvanceListener l : listeners) {
+            l.beforeAdvance(enterCd, kind, month, current, next, actorLoginId, actorEmpId);
         }
         store.changeStage(enterCd, kind, month, "ADVANCE", current, next, null, actorLoginId, actorEmpId);
         return next;

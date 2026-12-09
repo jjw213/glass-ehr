@@ -26,7 +26,11 @@ import org.springframework.transaction.annotation.Transactional;
 @EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
 class WorkPeriodOracleTest {
 
-    private static final String ENTER = "C001";
+    /**
+     * 사원이 없는 가짜 법인. C001 에는 사원이 있어 근태 마감(#39)이 2099년 법령 기준값으로 다시 집계하려 하는데,
+     * 이 테스트는 잠금·이력만 본다(기준값 시드는 통합 테스트 DB에 넣지 않는다).
+     */
+    private static final String ENTER = "ZZWP1";
     private static final YearMonth MONTH = YearMonth.of(2099, 7);
     private static final AuthUser HR = new AuthUser("T001", ENTER, ENTER, "it-hr", null, Set.of("ADMIN"),
             Set.of(Permission.ATTENDANCE_CLOSE, Permission.ATTENDANCE_CLOSE_REVERT), Set.of(), "127.0.0.1");
@@ -39,6 +43,12 @@ class WorkPeriodOracleTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @org.junit.jupiter.api.BeforeEach
+    void company() {
+        jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
+                + " VALUES (?, 'IT 작업기간 법인(예시)', '0000000197', 'Y', 0, 'T001')", ENTER);
+    }
 
     @Test
     void 마감하면_잠기고_되돌리기는_사유와_수행자를_이력에_남긴다() {
