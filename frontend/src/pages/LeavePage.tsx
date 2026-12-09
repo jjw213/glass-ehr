@@ -28,6 +28,7 @@ export function LeavePage() {
 
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const SHOWN: LeaveStatus[] = ['IN_PROGRESS', 'APPROVED'];
+const REQUESTABLE_PROCESS_TYPES = new Set(['ANNUAL', 'COMPANY', 'UNPAID']);
 const DOW = ['일', '월', '화', '수', '목', '금', '토'];
 
 /** 화면 본문. today 는 Asia/Seoul 'YYYY-MM-DD'(테스트에서 고정). */
@@ -43,7 +44,9 @@ export function LeaveWorkspace({ api, codeApi, empId, today }: { api: LeaveApi; 
 
   useEffect(() => {
     let alive = true;
-    codeApi.list('LEAVE_TYPE').then((l) => { if (alive) setCodes(l.filter((c) => c.active)); }, (e: unknown) => {
+    codeApi.list('LEAVE_TYPE').then((l) => {
+      if (alive) setCodes(l.filter((c) => c.active && REQUESTABLE_PROCESS_TYPES.has(c.processType)));
+    }, (e: unknown) => {
       if (alive) setError(errorOf(e, '휴가 종류를 불러오지 못했어요'));
     });
     return () => { alive = false; };

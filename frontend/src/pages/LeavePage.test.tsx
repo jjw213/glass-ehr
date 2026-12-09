@@ -35,6 +35,7 @@ const leaveCode = (code: string, name: string, processType: string, over: Partia
 const CODES: AttendanceCode[] = [
   leaveCode('ANNUAL', '연차', 'ANNUAL', { unitHalfDay: true }),
   leaveCode('CONDOLENCE', '경조휴가', 'COMPANY', { proofRequired: true, annualLimitDays: 5 }),
+  leaveCode('MATERNITY', '출산전후휴가', 'STATUTORY', { proofRequired: true }),
   { ...leaveCode('OLD', '폐지된 휴가', 'COMPANY'), active: false },
 ];
 const codeApi: AttendanceCodeApi = {
@@ -85,7 +86,7 @@ describe('휴가 신청 화면', () => {
   }
   const form = () => host.querySelector<HTMLFormElement>('form')!;
 
-  it('근태코드의 사용 중인 휴가 종류만 고를 수 있고, 반차는 설정된 종류에만 나온다', async () => {
+  it('사용 중이고 신청 가능한 휴가 종류만 고를 수 있고, 반차는 설정된 종류에만 나온다', async () => {
     await render();
     const typeSel = fieldOf(form(), '휴가 종류')!;
     expect([...typeSel.options].map((o) => o.textContent)).toEqual(['선택', '연차', '경조휴가']);
