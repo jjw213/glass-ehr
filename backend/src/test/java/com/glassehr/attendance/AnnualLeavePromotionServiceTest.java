@@ -158,7 +158,7 @@ class AnnualLeavePromotionServiceTest {
     void 서면_통지는_인사담당이_수령일을_기록하고_회신_기한은_받은_날_다음_날부터_센다() {
         when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("PAPER", null, null, null)));
         when(mapper.markReceived(eq(C), eq(7L), any(), eq("hr1"), any())).thenReturn(1);
-        when(mapper.findById(C, 7L)).thenReturn(Optional.of(first("PAPER", LocalDateTime.of(2099, 7, 3, 0, 0),
+        when(mapper.findNotice(C, 7L)).thenReturn(Optional.of(first("PAPER", LocalDateTime.of(2099, 7, 3, 0, 0),
                 LocalDate.of(2099, 7, 13), null)));
 
         at(7, 5).receive(hr, 7L, new ReceiptRequest(LocalDate.of(2099, 7, 3)));
@@ -185,7 +185,7 @@ class AnnualLeavePromotionServiceTest {
                 .hasMessageContaining("본인");
 
         when(mapper.markReceived(eq(C), eq(7L), any(), eq("emp1"), any())).thenReturn(1);
-        when(mapper.findById(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC", null, null, null)));
+        when(mapper.findNotice(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC", null, null, null)));
         at(7, 5).receive(self, 7L, null);
         verify(mapper).markReceived(C, 7L, LocalDateTime.of(2099, 7, 5, 9, 0), "emp1", LocalDate.of(2099, 7, 15));
     }
@@ -195,7 +195,7 @@ class AnnualLeavePromotionServiceTest {
         when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC",
                 LocalDateTime.of(2099, 7, 3, 9, 0), LocalDate.of(2099, 7, 13), null)));
         when(mapper.markPlanSubmitted(eq(C), eq(7L), any())).thenReturn(1);
-        when(mapper.findById(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC", null, null, null)));
+        when(mapper.findNotice(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC", null, null, null)));
 
         at(7, 13).submitPlan(self, 7L, new PlanRequest(List.of(LocalDate.of(2099, 8, 2), LocalDate.of(2099, 8, 1))));
 

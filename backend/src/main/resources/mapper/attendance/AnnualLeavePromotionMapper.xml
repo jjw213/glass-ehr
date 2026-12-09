@@ -46,7 +46,7 @@
      ORDER BY emp_id, use_end_date, track, stage
   </select>
 
-  <select id="findById" resultMap="row">
+  <select id="findNotice" resultMap="row">
     SELECT <include refid="cols"/>
       FROM annual_leave_promo_notice
      WHERE enter_cd = #{enterCd}

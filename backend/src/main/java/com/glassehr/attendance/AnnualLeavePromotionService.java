@@ -211,7 +211,7 @@ public class AnnualLeavePromotionService {
         if (notices.markReceived(enterCd, noticeId, receivedAt, user.loginId(), replyDeadline) == 0) {
             throw AttendanceException.conflict("이미 수신 확인한 통지예요");
         }
-        return view(enterCd, notices.findById(enterCd, noticeId).orElseThrow());
+        return view(enterCd, notices.findNotice(enterCd, noticeId).orElseThrow());
     }
 
     /** 사원이 1차 촉구에 대해 미사용 연차의 사용 시기를 제출한다(근로기준법 제61조 제1항 제1호). */
@@ -245,7 +245,7 @@ public class AnnualLeavePromotionService {
         for (LocalDate d : dates) {
             notices.insertDate(enterCd, noticeId, d);
         }
-        return view(enterCd, notices.findById(enterCd, noticeId).orElseThrow());
+        return view(enterCd, notices.findNotice(enterCd, noticeId).orElseThrow());
     }
 
     /** 원장 발생분을 촉진 묶음으로. 사용기간이 오늘 전에 끝났거나 촉진 대상이 아닌 발생분(부칙 제2조)은 뺀다. */

@@ -20,7 +20,7 @@ public interface AnnualLeavePromotionMapper {
     /** 사용기간 마지막 날이 from 이후인 법인 전체 통지(대상·미통지자 목록용). */
     List<NoticeRow> findFrom(@Param("enterCd") String enterCd, @Param("from") LocalDate from);
 
-    Optional<NoticeRow> findById(@Param("enterCd") String enterCd, @Param("noticeId") long noticeId);
+    Optional<NoticeRow> findNotice(@Param("enterCd") String enterCd, @Param("noticeId") long noticeId);
 
     /** 행 잠금(수신 확인·사용 시기 제출 동시 처리 방지). */
     Optional<NoticeRow> findByIdForUpdate(@Param("enterCd") String enterCd, @Param("noticeId") long noticeId);
