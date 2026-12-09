@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -38,6 +39,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 /**
  * 연차 사용 촉진 통지 서비스. 날짜·사원은 가짜 값(2099년). 기한 계산의 법정 정답은 AnnualLeavePromotionFixtureTest
@@ -249,6 +251,9 @@ class AnnualLeavePromotionServiceTest {
 
         at(7, 13).submitPlan(self, 7L, new PlanRequest(currentUnusedDates));
 
+        InOrder lockBeforeBalanceRead = inOrder(employees, usage);
+        lockBeforeBalanceRead.verify(employees).findForUpdate(C, EMP);
+        lockBeforeBalanceRead.verify(usage).ledgerPools(C, EMP);
         verify(mapper).markPlanSubmitted(eq(C), eq(7L), any());
         verify(mapper).insertDate(C, 7L, LocalDate.of(2099, 8, 10));
     }
