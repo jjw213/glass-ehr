@@ -203,7 +203,7 @@ class WorkHoursServiceTest {
                 new EmpWorkPattern(ENTER, EMP, PATTERN, LocalDate.of(2099, 1, 1), null, "hr1", LocalDateTime.now())));
         when(patterns.findByEnterCdAndPatternId(ENTER, PATTERN)).thenReturn(Optional.of(dayPattern()));
         when(holidays.holidayDates(eq(ENTER), any(), any())).thenReturn(Set.of());
-        when(leaves.approvedLeaves(anyLong(), any(), any())).thenReturn(Map.of());
+        when(leaves.approvedLeaves(any(), anyLong(), any(), any())).thenReturn(Map.of());
         when(legalRules.asOf(any())).thenReturn(APPLIED);
     }
 
@@ -261,7 +261,7 @@ class WorkHoursServiceTest {
 
     @Test
     void 승인된_반차를_입력으로_넣는다() {
-        when(leaves.approvedLeaves(anyLong(), any(), any())).thenReturn(
+        when(leaves.approvedLeaves(any(), anyLong(), any(), any())).thenReturn(
                 Map.of(MON, new WorkHoursCalculator.Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_AM, 240, true)));
         DailyWorkSummaryRow r = service.recalculate(ENTER,EMP, MON, MON, "hr1").get(0);
         assertThat(r.leaveKind()).isEqualTo("HALF_DAY_AM");

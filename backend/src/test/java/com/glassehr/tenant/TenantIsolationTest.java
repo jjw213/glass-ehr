@@ -169,6 +169,9 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM work_period WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM overtime_request WHERE enter_cd = ?", other);
+        // 휴가 신청 사례(#34)가 만든 신청·휴가일
+        jdbc.update("DELETE FROM leave_request_day WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM leave_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM biz_site WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", other);
@@ -703,6 +706,16 @@ class TenantIsolationTest {
                 .param("from", "2020-03-01").param("to", "2020-03-31")).andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_correction WHERE emp_id = ?", Integer.class,
                 otherEmp)).isZero();
+    }
+
+    @Test
+    void 휴가_신청은_다른_고객사_사원의_캘린더와_잔여를_볼_수_없다() throws Exception {
+        // #34: T001 관리자가 T002 법인 사원 번호로 휴가 캘린더·잔여 조회 → 없는 사원(404).
+        Cookie t1 = session("T001", A, adminId);
+        mvc.perform(get("/api/attendance/leaves").cookie(t1).param("empId", String.valueOf(otherEmp))
+                .param("from", "2020-03-01").param("to", "2020-03-31")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/attendance/leaves/balance").cookie(t1).param("empId", String.valueOf(otherEmp)))
+                .andExpect(status().isNotFound());
     }
 
     @Test

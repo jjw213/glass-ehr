@@ -959,6 +959,16 @@ select.input option { color: #1a1a1a; }
 .ot-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .ot-form__wide { grid-column: 1 / -1; }
 .ot-form__foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+
+/* 휴가 신청·캘린더 (#34) */
+.leave-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; font-size: 13px; }
+.leave-cal__dow { text-align: center; font-weight: 600; opacity: .7; }
+.leave-cal__cell { min-height: 56px; padding: 4px; border-radius: 8px; background: rgba(255, 255, 255, .06); display: flex; flex-direction: column; gap: 2px; }
+.leave-cal__cell--empty { background: transparent; }
+.leave-cal__cell--today { outline: 1px solid currentColor; }
+.leave-cal__item { font-size: 11px; border-radius: 6px; padding: 1px 4px; background: rgba(80, 140, 255, .25); }
+.leave-cal__item--APPROVED { background: rgba(60, 190, 120, .3); }
+.leave-month { display: flex; align-items: center; gap: 8px; }
 .approval-doc { display: flex; flex-direction: column; gap: 10px; }
 .approval-doc h4 { margin: 6px 0 0; font-size: 14px; }
 .approval-steps, .approval-history { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }

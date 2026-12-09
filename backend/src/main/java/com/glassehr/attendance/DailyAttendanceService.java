@@ -91,7 +91,7 @@ public class DailyAttendanceService {
         checkRange(from, to);
         Map<LocalDate, DailyWorkSummaryRow> rows = mapper.findRange(enterCd, empId, from, to).stream()
                 .collect(Collectors.toMap(DailyWorkSummaryRow::workDate, Function.identity()));
-        Map<LocalDate, Leave> leaveByDate = leaves.approvedLeaves(empId, from, to);
+        Map<LocalDate, Leave> leaveByDate = leaves.approvedLeaves(enterCd, empId, from, to);
         List<Day> days = new ArrayList<>();
         int scheduled = 0;
         int absent = 0;

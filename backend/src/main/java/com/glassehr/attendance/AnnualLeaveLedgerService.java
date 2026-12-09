@@ -72,7 +72,8 @@ public class AnnualLeaveLedgerService {
     /** 오늘(today) 기준으로 한 사원의 원장을 맞춘다. 사원마다 트랜잭션 하나. */
     @Transactional
     public Outcome sync(String enterCd, long empId, LocalDate today) {
-        Employee emp = employees.findByEnterCdAndEmpId(enterCd, empId)
+        // 휴가 승인과 같은 사원 행을 잠가 USE와 발생·소멸 원장 쓰기를 직렬화한다.
+        Employee emp = employees.findForUpdate(enterCd, empId)
                 .orElseThrow(() -> new IllegalArgumentException("사원이 없어요: " + empId));
         LocalDate hire = emp.getHireDate();
         LocalDate lastWork = emp.getRetireDate();

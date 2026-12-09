@@ -54,7 +54,9 @@ public final class CodeReferences {
             CodeGroups.RETIREMENT_REASON, List.of(employee("retire_reason_code"), RETIREMENT,
                     appointment("retire_reason_code")),
             CodeGroups.APPOINTMENT_TYPE, List.of(appointment("appt_type_code")),
-            CodeGroups.LEAVE_OF_ABSENCE_TYPE, List.of(appointment("leave_type_code")));
+            CodeGroups.LEAVE_OF_ABSENCE_TYPE, List.of(appointment("leave_type_code")),
+            CodeGroups.LEAVE_TYPE, List.of(new Ref("leave_request", "휴가 신청", List.of("leave_type_code"),
+                    "start_date", "휴가 시작일")));
 
     private CodeReferences() {
     }

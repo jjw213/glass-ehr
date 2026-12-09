@@ -9,6 +9,6 @@ import java.util.Map;
  */
 public interface ApprovedLeaveProvider {
 
-    /** [from, to] 기간(양 끝 포함)에 승인된 휴가. 날짜마다 하나. */
-    Map<LocalDate, WorkHoursCalculator.Leave> approvedLeaves(long empId, LocalDate from, LocalDate to);
+    /** enterCd 법인 사원의 [from, to] 기간(양 끝 포함)에 승인된 휴가. 날짜마다 하나. */
+    Map<LocalDate, WorkHoursCalculator.Leave> approvedLeaves(String enterCd, long empId, LocalDate from, LocalDate to);
 }

@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -28,6 +29,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 /**
  * 연차 원장 반영 구조 검사. 기준값은 법정 값과 다른 시험용 값(기본 10일, 월 2일)이라 법령 정답이 아니다.
@@ -51,7 +53,7 @@ class AnnualLeaveLedgerServiceTest {
     void setUp() {
         service = new AnnualLeaveLedgerService(mapper, employees, source, rates, new NoApprovedLeaveProvider(),
                 Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneId.of("Asia/Seoul")));
-        when(employees.findByEnterCdAndEmpId(C, EMP)).thenReturn(Optional.of(emp));
+        when(employees.findForUpdate(C, EMP)).thenReturn(Optional.of(emp));
         when(rates.asOf(any())).thenReturn(TEST_RATES);
         when(mapper.findEntries(C, EMP)).thenReturn(List.of());
     }
@@ -71,6 +73,19 @@ class AnnualLeaveLedgerServiceTest {
         ArgumentCaptor<LedgerRow> rows = ArgumentCaptor.forClass(LedgerRow.class);
         verify(mapper, times(times)).insert(eq(C), rows.capture());
         return rows.getAllValues();
+    }
+
+    @Test
+    void 원장을_읽기_전에_승인과_같은_사원_행을_잠근다() {
+        employee(LocalDate.of(2025, 1, 1), null);
+        attendance(Set.of(), List.of());
+
+        service.sync(C, EMP, LocalDate.of(2025, 1, 1));
+
+        InOrder order = inOrder(employees, mapper);
+        order.verify(employees).findForUpdate(C, EMP);
+        order.verify(mapper).findEntries(C, EMP);
+        verify(employees, never()).findByEnterCdAndEmpId(C, EMP);
     }
 
     @Test

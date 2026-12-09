@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>값을 추정하지 않는다. 출근율에 어떻게 넣을지 법령 근거(fixture)가 아직 없는 날·기간이 있으면
  * {@link Input#unresolved()}에 사유를 남기고 그 사원은 원장에 쓰지 않는다:
- * 근무유형 미배정일(소정근로일을 알 수 없음), 유급·무급 휴가일과 반일 결근(출근·결근·제외 중 어느 것인지),
+ * 근무유형 미배정일(소정근로일을 알 수 없음), 무급 휴가일과 반일 결근(출근·결근·제외 중 어느 것인지),
  * 소정근로일 제외 휴직(제외 후 비례 부여 여부).
  */
 @Component
@@ -68,11 +68,15 @@ public class AnnualLeaveAttendanceSource {
                     scheduled.add(d.date());
                     absent.add(d.date());
                 }
+                case PAID_LEAVE -> {
+                    // 근로기준법 제60조의 연차 유급휴가를 포함한 승인 유급휴가일은 소정근로일이지만 결근일은 아니다.
+                    scheduled.add(d.date());
+                }
                 case HOLIDAY, OFF_DAY -> {
                     // 근로기준법 제55조 휴일·휴무일은 소정근로일이 아니다.
                 }
                 case NOT_SCHEDULED -> unresolved.add("근무유형 미배정일이 있어 소정근로일을 알 수 없어요: " + d.date());
-                case PAID_LEAVE, UNPAID_LEAVE, HALF_DAY_ABSENT ->
+                case UNPAID_LEAVE, HALF_DAY_ABSENT ->
                         unresolved.add("출근율 처리 기준이 없는 날이에요(" + d.status() + "): " + d.date());
             }
         }
@@ -86,7 +90,7 @@ public class AnnualLeaveAttendanceSource {
                         + p.startDate() + "~" + p.endDate());
             }
         }
-        // 출근 간주 기간의 날은 결근 판정이어도 출근으로 센다(Attendance#absentIn). 휴가 판정 날은 위에서 이미 보류된다.
+        // 출근 간주 기간의 날은 결근 판정이어도 출근으로 센다(Attendance#absentIn).
         return new Input(new Attendance(scheduled, absent, deemed), List.copyOf(unresolved),
                 Set.of(MATERNITY_INPUT_UNLINKED));
     }

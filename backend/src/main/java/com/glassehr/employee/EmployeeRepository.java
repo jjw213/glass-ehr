@@ -54,6 +54,9 @@ public interface EmployeeRepository extends JpaRepository<Employee, Long> {
 
     List<Employee> findByEnterCdAndRetireDateIsNullOrderByEmpNoAsc(String enterCd);
 
+    /** 한 부서의 사원(퇴직자 포함), 사번 순. 팀 휴가 현황(#34)이 기간으로 걸러 쓴다. */
+    List<Employee> findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(String enterCd, Long currentDeptId);
+
     /**
      * 사원 행 잠금(SELECT ... FOR UPDATE). 수정·퇴직 처리는 이것으로 읽어 같은 사원의 쓰기를 직렬화한다.
      * 잠그지 않으면 퇴직 처리 전에 읽은 수정 요청이 나중에 전체 행을 덮어써 퇴직일·사유·보존기한을 지울 수 있다.

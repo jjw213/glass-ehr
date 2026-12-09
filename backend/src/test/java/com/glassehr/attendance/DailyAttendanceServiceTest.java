@@ -37,7 +37,7 @@ class DailyAttendanceServiceTest {
         mapper = mock(DailyWorkSummaryMapper.class);
         leaves = mock(ApprovedLeaveProvider.class);
         service = new DailyAttendanceService(mapper, leaves);
-        when(leaves.approvedLeaves(eq(EMP), any(), any())).thenReturn(Map.of());
+        when(leaves.approvedLeaves(any(), eq(EMP), any(), any())).thenReturn(Map.of());
     }
 
     /** 집계 행. start/end 는 그날 출근·퇴근 시각(시), null 이면 기록 없음. */
@@ -114,7 +114,7 @@ class DailyAttendanceServiceTest {
 
     @Test
     void 승인된_종일_휴가는_유급_무급으로_나누고_결근이_아니다() {
-        when(leaves.approvedLeaves(eq(EMP), any(), any())).thenReturn(Map.of(
+        when(leaves.approvedLeaves(any(), eq(EMP), any(), any())).thenReturn(Map.of(
                 MON, new Leave(LeaveKind.FULL_DAY, 480, true),
                 MON.plusDays(1), new Leave(LeaveKind.FULL_DAY, 480, false)));
         when(mapper.findRange(ENTER, EMP, MON, MON.plusDays(1)))
@@ -129,7 +129,7 @@ class DailyAttendanceServiceTest {
     @Test
     void 반차일에_출근_기록이_있으면_출근_없으면_반일_결근() {
         // 저장소 주인 결정(2026-11-23): 반차만 있고 출근 기록이 없으면 '반일 결근'으로 따로 판정, 출근율 반영은 #33.
-        when(leaves.approvedLeaves(eq(EMP), any(), any())).thenReturn(Map.of(
+        when(leaves.approvedLeaves(any(), eq(EMP), any(), any())).thenReturn(Map.of(
                 MON, new Leave(LeaveKind.HALF_DAY_AM, 240, true),
                 MON.plusDays(1), new Leave(LeaveKind.HALF_DAY_PM, 240, true),
                 MON.plusDays(2), new Leave(LeaveKind.HALF_DAY_AM, 240, false)));
@@ -146,7 +146,7 @@ class DailyAttendanceServiceTest {
     @Test
     void 휴무일의_반차는_휴무일() {
         LocalDate sat = MON.plusDays(5);
-        when(leaves.approvedLeaves(eq(EMP), any(), any()))
+        when(leaves.approvedLeaves(any(), eq(EMP), any(), any()))
                 .thenReturn(Map.of(sat, new Leave(LeaveKind.HALF_DAY_AM, 240, true)));
         Period p = judgeOne(row(sat, "OFFDAY", PATTERN, null, null, null));
         assertThat(p.days().get(0).status()).isEqualTo(DayStatus.OFF_DAY);
@@ -156,7 +156,7 @@ class DailyAttendanceServiceTest {
     @Test
     void 휴일에_걸친_휴가는_휴일() {
         LocalDate sun = MON.plusDays(6);
-        when(leaves.approvedLeaves(eq(EMP), any(), any()))
+        when(leaves.approvedLeaves(any(), eq(EMP), any(), any()))
                 .thenReturn(Map.of(sun, new Leave(LeaveKind.FULL_DAY, 0, true)));
         Period p = judgeOne(row(sun, "HOLIDAY", PATTERN, null, null, null));
         assertThat(p.days().get(0).status()).isEqualTo(DayStatus.HOLIDAY);
@@ -173,7 +173,7 @@ class DailyAttendanceServiceTest {
         week.add(row(MON.plusDays(5), "OFFDAY", PATTERN, null, null, null));
         week.add(row(MON.plusDays(6), "HOLIDAY", PATTERN, null, null, null));
         when(mapper.findRange(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(week);
-        when(leaves.approvedLeaves(eq(EMP), any(), any()))
+        when(leaves.approvedLeaves(any(), eq(EMP), any(), any()))
                 .thenReturn(Map.of(MON.plusDays(3), new Leave(LeaveKind.FULL_DAY, 480, true)));
 
         Period p = service.judge(ENTER, EMP, MON, MON.plusDays(6));
