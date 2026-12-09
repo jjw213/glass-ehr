@@ -1,0 +1,192 @@
+package com.glassehr.attendance;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import com.glassehr.attendance.AttendanceMonthCloseMapper.CheckItem;
+import com.glassehr.attendance.AttendanceMonthCloseMapper.CloseHead;
+import com.glassehr.attendance.AttendanceMonthCloseMapper.ClosedEmp;
+import com.glassehr.employee.Employee;
+import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.legalrate.LegalRateException;
+import com.glassehr.workperiod.WorkPeriodException;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
+
+class AttendanceMonthCloseServiceTest {
+
+    private static final String ENTER = "E01";
+    private static final YearMonth NOV = YearMonth.of(2026, 11);
+    private static final WorkPeriodKind ATT = WorkPeriodKind.ATTENDANCE_MONTH;
+    private static final LocalDate FROM = NOV.atDay(1);
+    private static final LocalDate TO = NOV.atEndOfMonth();
+
+    private AttendanceMonthCloseMapper mapper;
+    private WorkHoursService workHours;
+    private EmployeeRepository employees;
+    private WorkPeriodGuard periods;
+    private AttendanceMonthCloseService service;
+
+    private static Clock clockAt(String date) {
+        return Clock.fixed(Instant.parse(date + "T03:00:00Z"), ZoneId.of("Asia/Seoul"));
+    }
+
+    private static Employee emp(long id, String hire, String retire) {
+        Employee e = mock(Employee.class);
+        when(e.getEmpId()).thenReturn(id);
+        when(e.getHireDate()).thenReturn(hire == null ? null : LocalDate.parse(hire));
+        when(e.getRetireDate()).thenReturn(retire == null ? null : LocalDate.parse(retire));
+        return e;
+    }
+
+    private static CheckItem item(String kind, boolean resolved) {
+        return new CheckItem(kind, 1L, 1L, "E0001", "가짜 사원", LocalDate.of(2026, 11, 5), resolved);
+    }
+
+    @BeforeEach
+    void setUp() {
+        mapper = mock(AttendanceMonthCloseMapper.class);
+        workHours = mock(WorkHoursService.class);
+        employees = mock(EmployeeRepository.class);
+        periods = mock(WorkPeriodGuard.class);
+        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods, clockAt("2026-12-01"));
+        when(periods.stage(ENTER, ATT, NOV)).thenReturn("REVIEW");
+        when(mapper.pendingCorrections(ENTER, FROM, TO)).thenReturn(List.of());
+        when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of());
+        when(mapper.missingOuts(ENTER, FROM, TO)).thenReturn(List.of());
+    }
+
+    @Test
+    void 점검_목록은_결재_중_정정_휴가와_퇴근_누락을_모으고_채워진_퇴근_누락은_막지_않는다() {
+        when(mapper.pendingCorrections(ENTER, FROM, TO)).thenReturn(List.of(item("CORRECTION", false)));
+        when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of(item("LEAVE", false)));
+        when(mapper.missingOuts(ENTER, FROM, TO))
+                .thenReturn(List.of(item("MISSING_OUT", false), item("MISSING_OUT", true)));
+        AttendanceMonthCloseService.Checklist c = service.checklist(ENTER, NOV);
+        assertThat(c.items()).extracting(CheckItem::kind)
+                .containsExactly("CORRECTION", "LEAVE", "MISSING_OUT", "MISSING_OUT");
+        assertThat(c.blocking()).isEqualTo(3);
+        assertThat(c.stage()).isEqualTo("REVIEW");
+    }
+
+    @Test
+    void 마감이_아닌_진행이나_급여_월은_아무것도_하지_않는다() {
+        service.beforeAdvance(ENTER, ATT, NOV, "OPEN", "REVIEW", "hr1", 1L);
+        service.beforeAdvance(ENTER, WorkPeriodKind.PAYROLL_MONTH, NOV, "INPUT", "CALCULATED", "hr1", 1L);
+        verifyNoInteractions(mapper, workHours, employees);
+    }
+
+    @Test
+    void 월이_끝나기_전에는_마감할_수_없다() {
+        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods, clockAt("2026-11-30"));
+        assertThatThrownBy(() -> service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 1L))
+                .isInstanceOfSatisfying(WorkPeriodException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verifyNoInteractions(workHours);
+    }
+
+    @Test
+    void 마감하면_재직_기간만_다시_집계하고_사원별_합계를_새_번호로_확정한다() {
+        Employee whole = emp(1, "2020-01-01", null);
+        Employee hiredMid = emp(2, "2026-11-16", null);
+        Employee retiredMid = emp(3, "2019-03-01", "2026-11-10");
+        Employee retiredBefore = emp(4, "2019-03-01", "2026-10-31");
+        Employee hiredAfter = emp(5, "2026-12-01", null);
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER))
+                .thenReturn(List.of(whole, hiredMid, retiredMid, retiredBefore, hiredAfter));
+        when(mapper.findMonthRows(ENTER, FROM, TO)).thenReturn(List.of(
+                MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 60, 0, 0, 0),
+                MonthlyAttendanceTotalsTest.row(3, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 30, 0, 0)));
+        when(mapper.maxCloseSeq(ENTER, "202611")).thenReturn(1);
+
+        service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
+
+        verify(workHours).recalculate(ENTER, 1L, FROM, TO, "hr1");
+        verify(workHours).recalculate(ENTER, 2L, LocalDate.of(2026, 11, 16), TO, "hr1");
+        verify(workHours).recalculate(ENTER, 3L, FROM, LocalDate.of(2026, 11, 10), "hr1");
+        verify(workHours, never()).recalculate(eq(ENTER), eq(4L), any(), any(), anyString());
+        verify(workHours, never()).recalculate(eq(ENTER), eq(5L), any(), any(), anyString());
+        verify(mapper).insertHead(ENTER, "202611", 2, 3, "hr1", 9L);
+        ArgumentCaptor<MonthlyAttendanceTotals> totals = ArgumentCaptor.forClass(MonthlyAttendanceTotals.class);
+        verify(mapper, org.mockito.Mockito.times(3)).insertEmp(eq(ENTER), eq("202611"), eq(2), totals.capture());
+        assertThat(totals.getAllValues()).containsExactly(
+                new MonthlyAttendanceTotals(1, 1, 1, 0, 540, 480, 0, 60, 0, 0, 0),
+                new MonthlyAttendanceTotals(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+                new MonthlyAttendanceTotals(3, 1, 1, 0, 480, 480, 0, 0, 30, 0, 0));
+    }
+
+    @Test
+    void 다시_집계한_뒤_점검_항목이_남으면_마감을_거부하고_확정하지_않는다() {
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(emp(1, "2020-01-01", null)));
+        when(mapper.missingOuts(ENTER, FROM, TO)).thenReturn(List.of(item("MISSING_OUT", false)));
+        assertThatThrownBy(() -> service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L))
+                .isInstanceOfSatisfying(WorkPeriodException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(workHours).recalculate(ENTER, 1L, FROM, TO, "hr1");
+        verify(mapper, never()).insertHead(any(), any(), anyInt(), anyInt(), any(), any());
+    }
+
+    @Test
+    void 법령_기준값이_없어_집계할_수_없으면_409로_마감을_거부한다() {
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(emp(1, "2020-01-01", null)));
+        when(workHours.recalculate(ENTER, 1L, FROM, TO, "hr1"))
+                .thenThrow(mock(LegalRateException.class));
+        assertThatThrownBy(() -> service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L))
+                .isInstanceOfSatisfying(WorkPeriodException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(mapper, never()).insertHead(any(), any(), anyInt(), anyInt(), any(), any());
+    }
+
+    @Test
+    void 급여_조회는_마감된_월의_마지막_확정본만_돌려준다() {
+        when(periods.stage(ENTER, ATT, NOV)).thenReturn("CLOSED");
+        LocalDateTime at = LocalDateTime.of(2026, 12, 2, 9, 0);
+        when(mapper.heads(ENTER, "202611")).thenReturn(List.of(new CloseHead(1, 3, "hr1", 9L, at.minusDays(1)),
+                new CloseHead(2, 3, "hr1", 9L, at)));
+        ClosedEmp e = new ClosedEmp(1L, "E0001", "가짜 사원", 20, 20, 0, 9600, 9600, 0, 0, 0, 0, 0);
+        when(mapper.closedEmps(ENTER, "202611", 2, null)).thenReturn(List.of(e));
+
+        AttendanceMonthCloseService.Confirmed c = service.confirmed(ENTER, NOV, null);
+
+        assertThat(c.closeSeq()).isEqualTo(2);
+        assertThat(c.closedAt()).isEqualTo(at);
+        assertThat(c.employees()).containsExactly(e);
+    }
+
+    @Test
+    void 마감_전이나_해제된_월은_급여_조회를_거부한다() {
+        for (String stage : List.of("OPEN", "REVIEW")) {
+            when(periods.stage(ENTER, ATT, NOV)).thenReturn(stage);
+            assertThatThrownBy(() -> service.confirmed(ENTER, NOV, null))
+                    .isInstanceOfSatisfying(WorkPeriodException.class,
+                            e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        }
+        verify(mapper, never()).closedEmps(any(), any(), anyInt(), any());
+        when(periods.stage(ENTER, ATT, NOV)).thenReturn("CLOSED");
+        when(mapper.heads(ENTER, "202611")).thenReturn(List.of());
+        assertThatThrownBy(() -> service.confirmed(ENTER, NOV, 1L)).isInstanceOf(WorkPeriodException.class);
+        verify(mapper, never()).closedEmps(any(), any(), anyInt(), any());
+        verify(workHours, never()).recalculate(any(), anyLong(), any(), any(), any());
+    }
+}
