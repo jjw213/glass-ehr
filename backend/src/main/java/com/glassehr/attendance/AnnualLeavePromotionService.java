@@ -13,6 +13,7 @@ import com.glassehr.attendance.AnnualLeavePromotionMapper.NoticeRow;
 import com.glassehr.attendance.AnnualLeavePromotionRules.Schedule;
 import com.glassehr.attendance.AnnualLeavePromotionRules.Track;
 import com.glassehr.attendance.AnnualLeavePromotionRules.WorkerType;
+import com.glassehr.attendance.WorkHoursCalculator.DayKind;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.employee.Employee;
@@ -56,20 +57,22 @@ public class AnnualLeavePromotionService {
     private final AnnualLeavePromotionLegalRates rates;
     private final AnnualLeaveUsage annual;
     private final EmployeeRepository employees;
+    private final WorkHoursService workHours;
     private final Clock clock;
 
     @Autowired
     public AnnualLeavePromotionService(AnnualLeavePromotionMapper notices, AnnualLeavePromotionLegalRates rates,
-            AnnualLeaveUsage annual, EmployeeRepository employees) {
-        this(notices, rates, annual, employees, Clock.system(PunchDtos.SEOUL));
+            AnnualLeaveUsage annual, EmployeeRepository employees, WorkHoursService workHours) {
+        this(notices, rates, annual, employees, workHours, Clock.system(PunchDtos.SEOUL));
     }
 
     AnnualLeavePromotionService(AnnualLeavePromotionMapper notices, AnnualLeavePromotionLegalRates rates,
-            AnnualLeaveUsage annual, EmployeeRepository employees, Clock clock) {
+            AnnualLeaveUsage annual, EmployeeRepository employees, WorkHoursService workHours, Clock clock) {
         this.notices = notices;
         this.rates = rates;
         this.annual = annual;
         this.employees = employees;
+        this.workHours = workHours;
         this.clock = clock;
     }
 
@@ -160,6 +163,7 @@ public class AnnualLeavePromotionService {
                 throw AttendanceException.badRequest("2차 지정 통보 기한(" + s.secondNoticeDeadline() + ")이 지났어요");
             }
             dates = checkDates(req.useDates(), today, b.useEndDate(), b.unused());
+            checkWorkdays(enterCd, empId, dates);
             row = new NoticeRow(null, empId, b.track().name(), b.useEndDate(), Stage.SECOND.name(),
                     b.unused().numerator(), b.unused().denominator(), null, s.secondNoticeDeadline(),
                     secondText(e, b, dates), req.deliveryMethod().name(), now, user.loginId(), null, null, null, null);
@@ -238,6 +242,7 @@ public class AnnualLeavePromotionService {
         }
         List<LocalDate> dates = checkDates(req.useDates(), today, n.useEndDate(),
                 new LeaveDays(n.unusedDaysNum(), n.unusedDaysDen()));
+        checkWorkdays(enterCd, n.empId(), dates);
         LocalDateTime now = LocalDateTime.now(clock.withZone(PunchDtos.SEOUL));
         if (notices.markPlanSubmitted(enterCd, noticeId, now) == 0) {
             throw AttendanceException.conflict("이미 사용 시기를 제출했어요");
@@ -295,8 +300,8 @@ public class AnnualLeavePromotionService {
             }
             Schedule s = b.schedule();
             // 제61조 제1항 제2호: 회신 기한까지 제출이 없으면 2차 지정 통보가 필요하다.
-            boolean secondRequired = first != null && first.planSubmittedAt() == null && first.replyDeadline() != null
-                    && today.isAfter(first.replyDeadline());
+            boolean secondRequired = b.unused().signum() > 0 && first != null && first.planSubmittedAt() == null
+                    && first.replyDeadline() != null && today.isAfter(first.replyDeadline());
             String overdue = null;
             if (first == null && today.isAfter(s.firstNoticeTo())) {
                 overdue = FIRST_NOT_SENT;
@@ -311,7 +316,7 @@ public class AnnualLeavePromotionService {
         return out;
     }
 
-    /** 사용 시기 날짜 검사: 중복 없이 오늘~사용기간 마지막 날, 미사용 일수(올림) 이내. */
+    /** 사용 시기 날짜 검사: 중복 없이 오늘~사용기간 마지막 날, 미사용 일수 전부(일 단위 올림). */
     static List<LocalDate> checkDates(List<LocalDate> raw, LocalDate today, LocalDate useEnd, LeaveDays unused) {
         if (raw == null || raw.isEmpty()) {
             throw AttendanceException.badRequest("사용 시기(날짜)를 하나 이상 정해 주세요");
@@ -326,10 +331,26 @@ public class AnnualLeavePromotionService {
             }
         }
         long maxDays = Math.floorDiv(unused.numerator() + unused.denominator() - 1, unused.denominator());
-        if (set.size() > maxDays) {
-            throw AttendanceException.badRequest("미사용 일수(" + unused + "일)보다 많은 날을 정했어요");
+        if (set.size() != maxDays) {
+            throw AttendanceException.badRequest("미사용 연차 " + unused + "일의 사용 시기를 모두 정해 주세요(" + maxDays + "일)");
         }
         return List.copyOf(set);
+    }
+
+    /** 실제 휴가 신청과 동일하게 근무유형이 배정된 소정근로일만 사용 시기로 인정한다. */
+    private void checkWorkdays(String enterCd, long empId, List<LocalDate> dates) {
+        Map<LocalDate, WorkHoursService.ScheduledDay> schedule = new HashMap<>();
+        workHours.scheduledDays(enterCd, empId, dates.getFirst(), dates.getLast())
+                .forEach(d -> schedule.put(d.date(), d));
+        for (LocalDate date : dates) {
+            WorkHoursService.ScheduledDay day = schedule.get(date);
+            if (day == null || !day.patternAssigned()) {
+                throw AttendanceException.conflict(date + "에 배정된 근무유형이 없어 사용 시기를 정할 수 없어요");
+            }
+            if (day.kind() != DayKind.WORKDAY) {
+                throw AttendanceException.badRequest(date + "은 소정근로일이 아니어서 연차 사용 시기로 정할 수 없어요");
+            }
+        }
     }
 
     /** 통지의 촉진 묶음(기준값은 그 묶음 첫 발생일 기준). 사용기간이 이미 끝났으면 처리하지 않는다. */

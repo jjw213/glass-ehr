@@ -22,6 +22,8 @@ import com.glassehr.attendance.AnnualLeavePromotionDtos.TargetView;
 import com.glassehr.attendance.AnnualLeavePromotionMapper.NoticeRow;
 import com.glassehr.attendance.AnnualLeavePromotionRules.Rates;
 import com.glassehr.attendance.AnnualLeavePromotionRules.Track;
+import com.glassehr.attendance.WorkHoursCalculator.DayKind;
+import com.glassehr.attendance.WorkHoursService.ScheduledDay;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.TestAuthUsers;
 import com.glassehr.employee.Employee;
@@ -53,6 +55,7 @@ class AnnualLeavePromotionServiceTest {
     private final AnnualLeavePromotionLegalRates rates = mock(AnnualLeavePromotionLegalRates.class);
     private final AnnualLeaveUsage usage = mock(AnnualLeaveUsage.class);
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
+    private final WorkHoursService workHours = mock(WorkHoursService.class);
     private final Employee employee = mock(Employee.class);
 
     private final AuthUser hr = TestAuthUsers.user("hr1", TestAuthUsers.HR_EMP, Set.of("HR", "EMPLOYEE"), Set.of(),
@@ -73,12 +76,17 @@ class AnnualLeavePromotionServiceTest {
         when(rates.scheduleOf(eq(Track.ONE_YEAR_OR_MORE), any(), any())).thenAnswer(inv -> Optional.of(
                 AnnualLeavePromotionRules.schedule(Track.ONE_YEAR_OR_MORE, inv.getArgument(2), STUB)));
         when(mapper.findDates(any(), anyLong())).thenReturn(List.of());
+        when(workHours.scheduledDays(eq(C), eq(EMP), any(), any())).thenAnswer(inv -> {
+            LocalDate from = inv.getArgument(2);
+            LocalDate to = inv.getArgument(3);
+            return from.datesUntil(to.plusDays(1)).map(d -> new ScheduledDay(d, DayKind.WORKDAY, true, 480)).toList();
+        });
     }
 
     private AnnualLeavePromotionService at(int month, int day) {
         Clock clock = Clock.fixed(LocalDate.of(2099, month, day).atTime(9, 0).atZone(ZoneId.of("Asia/Seoul"))
                 .toInstant(), ZoneId.of("Asia/Seoul"));
-        return new AnnualLeavePromotionService(mapper, rates, usage, employees, clock);
+        return new AnnualLeavePromotionService(mapper, rates, usage, employees, workHours, clock);
     }
 
     private static NoticeRow first(String method, LocalDateTime receivedAt, LocalDate replyDeadline,
@@ -155,6 +163,20 @@ class AnnualLeavePromotionServiceTest {
     }
 
     @Test
+    void 미사용_연차가_없으면_이차_통보_필요나_기한_초과로_보지_않는다() {
+        when(usage.ledgerPools(C, EMP)).thenReturn(List.of(new Pool("HIRE_DATE", "ANNUAL",
+                LocalDate.of(2099, 1, 1), USE_END, LeaveDays.of(15), LeaveDays.of(15))));
+        when(mapper.findFrom(C, LocalDate.of(2099, 11, 1))).thenReturn(List.of(
+                first("PAPER", LocalDateTime.of(2099, 7, 2, 0, 0), LocalDate.of(2099, 7, 12), null)));
+
+        assertThat(at(11, 1).targets(hr, true)).isEmpty();
+        assertThat(at(11, 1).targets(hr, false)).singleElement().satisfies(t -> {
+            assertThat(t.secondRequired()).isFalse();
+            assertThat(t.overdue()).isNull();
+        });
+    }
+
+    @Test
     void 서면_통지는_인사담당이_수령일을_기록하고_회신_기한은_받은_날_다음_날부터_센다() {
         when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("PAPER", null, null, null)));
         when(mapper.markReceived(eq(C), eq(7L), any(), eq("hr1"), any())).thenReturn(1);
@@ -197,7 +219,11 @@ class AnnualLeavePromotionServiceTest {
         when(mapper.markPlanSubmitted(eq(C), eq(7L), any())).thenReturn(1);
         when(mapper.findNotice(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC", null, null, null)));
 
-        at(7, 13).submitPlan(self, 7L, new PlanRequest(List.of(LocalDate.of(2099, 8, 2), LocalDate.of(2099, 8, 1))));
+        at(7, 13).submitPlan(self, 7L, new PlanRequest(List.of(LocalDate.of(2099, 8, 2), LocalDate.of(2099, 8, 1),
+                LocalDate.of(2099, 8, 3), LocalDate.of(2099, 8, 4), LocalDate.of(2099, 8, 5),
+                LocalDate.of(2099, 8, 6), LocalDate.of(2099, 8, 7), LocalDate.of(2099, 8, 8),
+                LocalDate.of(2099, 8, 9), LocalDate.of(2099, 8, 10), LocalDate.of(2099, 8, 11),
+                LocalDate.of(2099, 8, 12))));
 
         verify(mapper).insertDate(C, 7L, LocalDate.of(2099, 8, 1));
         verify(mapper).insertDate(C, 7L, LocalDate.of(2099, 8, 2));
@@ -208,7 +234,7 @@ class AnnualLeavePromotionServiceTest {
     }
 
     @Test
-    void 사용_시기_날짜는_사용기간_안_중복_없이_미사용_일수_올림_이내() {
+    void 사용_시기_날짜는_사용기간_안_중복_없이_미사용_일수_전부를_정한다() {
         LocalDate today = LocalDate.of(2099, 7, 5);
         LeaveDays half = new LeaveDays(3, 2);
         assertThat(AnnualLeavePromotionService.checkDates(List.of(LocalDate.of(2099, 8, 2), LocalDate.of(2099, 8, 1)),
@@ -216,6 +242,8 @@ class AnnualLeavePromotionServiceTest {
         assertThatThrownBy(() -> AnnualLeavePromotionService.checkDates(List.of(LocalDate.of(2099, 8, 1),
                 LocalDate.of(2099, 8, 2), LocalDate.of(2099, 8, 3)), today, USE_END, half))
                 .isInstanceOf(AttendanceException.class);
+        assertThatThrownBy(() -> AnnualLeavePromotionService.checkDates(List.of(LocalDate.of(2099, 8, 1)), today,
+                USE_END, half)).isInstanceOf(AttendanceException.class).hasMessageContaining("모두");
         assertThatThrownBy(() -> AnnualLeavePromotionService.checkDates(List.of(LocalDate.of(2100, 1, 1)), today,
                 USE_END, half)).isInstanceOf(AttendanceException.class);
         assertThatThrownBy(() -> AnnualLeavePromotionService.checkDates(List.of(LocalDate.of(2099, 7, 4)), today,
@@ -225,9 +253,27 @@ class AnnualLeavePromotionServiceTest {
     }
 
     @Test
+    void 사용_시기는_근무유형이_배정된_소정근로일이어야_한다() {
+        when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC",
+                LocalDateTime.of(2099, 7, 3, 9, 0), LocalDate.of(2099, 7, 13), null)));
+        when(workHours.scheduledDays(eq(C), eq(EMP), any(), any())).thenAnswer(inv -> {
+            LocalDate from = inv.getArgument(2);
+            LocalDate to = inv.getArgument(3);
+            return from.datesUntil(to.plusDays(1)).map(d -> new ScheduledDay(d,
+                    d.equals(LocalDate.of(2099, 8, 12)) ? DayKind.HOLIDAY : DayKind.WORKDAY, true, 480)).toList();
+        });
+        List<LocalDate> dates = LocalDate.of(2099, 8, 1).datesUntil(LocalDate.of(2099, 8, 13)).toList();
+
+        assertThatThrownBy(() -> at(7, 13).submitPlan(self, 7L, new PlanRequest(dates)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("소정근로일");
+        verify(mapper, never()).markPlanSubmitted(any(), anyLong(), any());
+    }
+
+    @Test
     void 이차_지정_통보는_회신_기한이_지나고_제출이_없을_때만_보낸다() {
+        List<LocalDate> useDates = LocalDate.of(2099, 9, 1).datesUntil(LocalDate.of(2099, 9, 13)).toList();
         SendRequest req = new SendRequest(EMP, Track.ONE_YEAR_OR_MORE, USE_END, Stage.SECOND, DeliveryMethod.PAPER,
-                List.of(LocalDate.of(2099, 9, 1)));
+                useDates);
         when(mapper.findOne(C, EMP, "ONE_YEAR_OR_MORE", USE_END, "FIRST")).thenReturn(Optional.of(
                 first("PAPER", LocalDateTime.of(2099, 7, 3, 0, 0), LocalDate.of(2099, 7, 13), null)));
         assertThatThrownBy(() -> at(7, 13).send(hr, req)).isInstanceOf(AttendanceException.class)
