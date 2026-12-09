@@ -523,6 +523,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V080__leave_request.sql"))
                     .execute(dataSource);
         }
+        Integer annualLeavePromotion = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ANNUAL_LEAVE_PROMO_NOTICE'", Integer.class);
+        if (annualLeavePromotion == null || annualLeavePromotion == 0) {
+            // #35: 연차 사용 촉진 통지와 사용 시기
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V081__annual_leave_promotion.sql"))
+                    .execute(dataSource);
+        }
         Integer leaveDueDate = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
                 + " WHERE table_name = 'LEAVE_REQUEST' AND column_name = 'DUE_DATE'", Integer.class);
         if (leaveDueDate == null || leaveDueDate == 0) {
