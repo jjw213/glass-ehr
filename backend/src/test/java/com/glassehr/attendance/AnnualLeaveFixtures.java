@@ -88,7 +88,19 @@ final class AnnualLeaveFixtures {
     }
 
     static List<LegalRateRow> seedRows() throws IOException {
-        String sql = Files.readString(repoFile(SEED), StandardCharsets.UTF_8);
+        return seedRows(SEED);
+    }
+
+    /** 시드 SQL 파일들(저장소 루트 기준 경로)의 insert_period 행. */
+    static List<LegalRateRow> seedRows(String... seeds) throws IOException {
+        List<LegalRateRow> rows = new ArrayList<>();
+        for (String seed : seeds) {
+            rows.addAll(parseSeed(Files.readString(repoFile(seed), StandardCharsets.UTF_8)));
+        }
+        return rows;
+    }
+
+    private static List<LegalRateRow> parseSeed(String sql) {
         Matcher m = SEED_ROW.matcher(sql);
         List<LegalRateRow> rows = new ArrayList<>();
         while (m.find()) {

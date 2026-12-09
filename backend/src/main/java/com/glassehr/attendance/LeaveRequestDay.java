@@ -1,7 +1,9 @@
 package com.glassehr.attendance;
 
 import com.glassehr.attendance.WorkHoursCalculator.LeaveKind;
+import com.glassehr.code.YnConverter;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -47,11 +49,16 @@ public class LeaveRequestDay {
     @Column(name = "days_den", nullable = false, updatable = false)
     private Long daysDen;
 
+    /** 그날 유급 여부(V082). 법정휴가는 legal_rate 유급 일수까지만 유급이라 날마다 둔다(#36). */
+    @Convert(converter = YnConverter.class)
+    @Column(name = "paid_yn", nullable = false, updatable = false)
+    private Boolean paid;
+
     protected LeaveRequestDay() {
     }
 
     public LeaveRequestDay(String enterCd, long requestId, LocalDate leaveDate, LeaveKind leaveKind, int leaveMinutes,
-            long daysNum, long daysDen) {
+            long daysNum, long daysDen, boolean paid) {
         this.enterCd = enterCd;
         this.requestId = requestId;
         this.leaveDate = leaveDate;
@@ -59,6 +66,13 @@ public class LeaveRequestDay {
         this.leaveMinutes = leaveMinutes;
         this.daysNum = daysNum;
         this.daysDen = daysDen;
+        this.paid = paid;
+    }
+
+    /** 유급 휴가일(테스트 편의). */
+    LeaveRequestDay(String enterCd, long requestId, LocalDate leaveDate, LeaveKind leaveKind, int leaveMinutes,
+            long daysNum, long daysDen) {
+        this(enterCd, requestId, leaveDate, leaveKind, leaveMinutes, daysNum, daysDen, true);
     }
 
     public String getEnterCd() { return enterCd; }
@@ -68,6 +82,7 @@ public class LeaveRequestDay {
     public int getLeaveMinutes() { return leaveMinutes; }
     public long getDaysNum() { return daysNum; }
     public long getDaysDen() { return daysDen; }
+    public boolean isPaid() { return Boolean.TRUE.equals(paid); }
 
     public static class Key implements Serializable {
         private String enterCd;
