@@ -38,7 +38,7 @@ public class LeaveRequestLeaveProvider implements ApprovedLeaveProvider {
                 .collect(Collectors.toMap(LeaveRequest::getRequestId, Function.identity()));
         Map<LocalDate, Leave> result = new HashMap<>();
         for (LeaveRequestDay d : days.findDays(enterCd, byId.keySet(), from, to)) {
-            Leave leave = new Leave(d.getLeaveKind(), d.getLeaveMinutes(), byId.get(d.getRequestId()).isPaid());
+            Leave leave = new Leave(d.getLeaveKind(), d.getLeaveMinutes(), d.isPaid()); // 그날 유급 여부(V082, 법정휴가는 날마다 다름)
             // 같은 날 결재 중·승인 휴가는 신청 때 하나만 받는다(LeaveService, 사원 행 잠금).
             result.putIfAbsent(d.getLeaveDate(), leave);
         }

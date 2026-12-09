@@ -48,7 +48,8 @@ class LegalRateItemRegistrationTest {
             "db/oracle/V042__legal_rate_items_statutory_leave.sql",
             "db/oracle/V044__work_pattern_worker_type.sql",
             "db/oracle/V060__regular_headcount_calc.sql",
-            "db/oracle/V081__annual_leave_promotion.sql");
+            "db/oracle/V081__annual_leave_promotion.sql",
+            "db/oracle/V082__statutory_leave_request.sql");
 
     /** #7 에서 등록한 인사·근태 항목 마이그레이션(V003·V005). */
     private static final List<String> HR_ATTENDANCE_ITEM_MIGRATIONS = ITEM_MIGRATIONS.subList(0, 2);

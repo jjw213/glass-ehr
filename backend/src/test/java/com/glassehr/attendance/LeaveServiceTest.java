@@ -14,7 +14,10 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.approval.ApprovalService;
 import com.glassehr.attendance.AnnualLeaveLedgerMapper.LedgerRow;
+import com.glassehr.attendance.LeaveDtos.BirthInput;
 import com.glassehr.attendance.LeaveDtos.CreateRequest;
+import com.glassehr.attendance.StatutoryLeaveRules.MaternityRates;
+import com.glassehr.familyleave.FamilyLeaveService;
 import com.glassehr.attendance.LeaveDtos.LeaveView;
 import com.glassehr.attendance.LeaveDtos.ProofUpload;
 import com.glassehr.attendance.WorkHoursCalculator.DayKind;
@@ -63,6 +66,9 @@ class LeaveServiceTest {
     private AnnualLeaveLedgerMapper ledger;
     private ApprovalService approvals;
     private LeaveService service;
+    private StatutoryLeaveLegalRates rates;
+    private FamilyLeaveService familyLeave;
+    private Employee emp;
     private final List<LeaveRequestDay> savedDays = new ArrayList<>();
 
     private final AuthUser self = new AuthUser("T001", ENTER, ENTER, "user5", 5L, Set.of(),
@@ -97,9 +103,13 @@ class LeaveServiceTest {
         WorkPeriodStore store = mock(WorkPeriodStore.class);
         when(store.stage(any(), any(), any())).thenReturn(Optional.empty());
         when(store.lockStage(any(), any(), any(), any())).thenReturn("OPEN");
+        rates = mock(StatutoryLeaveLegalRates.class);
+        familyLeave = mock(FamilyLeaveService.class);
+        this.emp = emp;
+        when(emp.getGender()).thenReturn("F");
         service = new LeaveService(requests, days, employees, codes, leaveTypes, workHours,
-                new AnnualLeaveUsage(ledger, requests, days), approvals, new WorkPeriodGuard(store),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                new AnnualLeaveUsage(ledger, requests, days), approvals, new WorkPeriodGuard(store), rates,
+                familyLeave, Clock.fixed(NOW, ZoneOffset.UTC));
         leaveType("AL", "연차", "ANNUAL", null, false, null);
         leaveType("FAM", "경조사", "COMPANY", true, false, new BigDecimal("2"));
         leaveType("SICK", "병가", "UNPAID", false, true, null);
@@ -120,6 +130,189 @@ class LeaveServiceTest {
             }
             return list;
         });
+    }
+
+    // ------------------------------------------------------------------ 법정휴가(#36)
+    // 기준값은 시험 값이다(법정 정답은 StatutoryLeaveFixtureTest 가 tests/legal-fixtures 로 대조한다).
+
+    private void statutoryType(String code, String name, String gender, Boolean paid) {
+        leaveType(code, name, "STATUTORY", paid, false, null);
+        AttendanceLeaveType t = leaveTypes.findByEnterCdAndCode(ENTER, code).orElseThrow();
+        when(t.isUnitHalfDay()).thenReturn(false);
+        when(t.getGenderLimit()).thenReturn(gender);
+        when(t.getLegalBasis()).thenReturn("근거");
+    }
+
+    private static CreateRequest birthReq(String code, LocalDate from, LocalDate to, BirthInput birth) {
+        return new CreateRequest(code, LeaveRequest.Unit.DAY, from, to, null, null, birth);
+    }
+
+    private void maternitySetup() {
+        statutoryType("MATERNITY", "출산전후휴가", "F", null);
+        when(rates.maternity(any())).thenReturn(new MaternityRates(90, 45, 120, 60, 100));
+        when(rates.maternityPaidDays(any(), eq(false))).thenReturn(60);
+    }
+
+    @Test
+    void 출산전후휴가는_달력일로_신청하고_유급_일수_뒤는_무급이다() {
+        maternitySetup();
+        LocalDate due = MON.plusDays(11);
+        LeaveView v = service.request(self, birthReq("MATERNITY", MON, MON.plusDays(89),
+                new BirthInput(due, null, null, null, null)));
+
+        assertThat(v.processType()).isEqualTo("STATUTORY");
+        assertThat(v.birth().dueDate()).isEqualTo(due);
+        assertThat(savedDays).isNotEmpty();
+        assertThat(savedDays).allSatisfy(d -> assertThat(d.isPaid())
+                .isEqualTo(d.getLeaveDate().isBefore(MON.plusDays(60))));
+        assertThat(savedDays).anyMatch(d -> !d.isPaid());
+    }
+
+    @Test
+    void 출산전후휴가는_출산_후_최소_일수와_분할_사유와_대상을_검사한다() {
+        maternitySetup();
+        LocalDate due = MON.plusDays(11);
+        // 출산(예정)일을 지나 끝나는데 산후 일수가 모자람
+        assertThatThrownBy(() -> service.request(self, birthReq("MATERNITY", MON, MON.plusDays(40),
+                new BirthInput(due, null, null, null, null))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+        // 출산 전에만 쓰는데 분할 사유가 없음
+        assertThatThrownBy(() -> service.request(self, birthReq("MATERNITY", MON, MON.plusDays(3),
+                new BirthInput(due, null, null, null, null))))
+                .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
+        // 출산 전 사용이 산후 최소 일수를 침범
+        assertThatThrownBy(() -> service.request(self, birthReq("MATERNITY", MON, MON.plusDays(60),
+                new BirthInput(MON.plusDays(60), null, null, null, LeaveRequest.SplitReason.AGE_40_OR_OVER))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+        // 출산예정일 없음
+        assertThatThrownBy(() -> service.request(self, req("MATERNITY", LeaveRequest.Unit.DAY, MON, MON)))
+                .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
+        // 대상 성별 아님
+        when(emp.getGender()).thenReturn("M");
+        assertThatThrownBy(() -> service.request(self, birthReq("MATERNITY", MON, MON.plusDays(89),
+                new BirthInput(due, null, null, null, null))))
+                .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void 배우자_출산휴가는_같은_출산의_사용일수를_합산하고_유급_일수까지만_유급이다() {
+        statutoryType("SPOUSE_MATERNITY", "배우자 출산휴가", null, null);
+        when(rates.spouse(any())).thenReturn(new StatutoryLeaveRules.SpouseRates(20, 120, 3, null));
+        when(rates.spousePaidDays(any())).thenReturn(20);
+        LocalDate birth = MON.minusDays(4);
+        LeaveRequest prior = mock(LeaveRequest.class);
+        when(prior.getBirthDate()).thenReturn(birth);
+        when(prior.getDaysNum()).thenReturn(18L);
+        when(prior.getDaysDen()).thenReturn(1L);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("SPOUSE_MATERNITY"), anyCollection(), any(), any()))
+                .thenReturn(List.of(prior));
+
+        assertThatThrownBy(() -> service.request(self, birthReq("SPOUSE_MATERNITY", MON, MON.plusDays(4),
+                new BirthInput(null, birth, null, null, null))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+
+        LeaveView v = service.request(self, birthReq("SPOUSE_MATERNITY", MON, MON.plusDays(1),
+                new BirthInput(null, birth, null, null, null)));
+        assertThat(v.birth().birthDate()).isEqualTo(birth);
+        assertThat(savedDays).hasSize(2).allMatch(LeaveRequestDay::isPaid);
+        // 출산 정보 없으면 거부
+        assertThatThrownBy(() -> service.request(self, req("SPOUSE_MATERNITY", LeaveRequest.Unit.DAY, MON, MON)))
+                .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void 예정일로_쓴_배우자_출산휴가는_실제_출산일_신청에도_합산한다() {
+        statutoryType("SPOUSE_MATERNITY", "배우자 출산휴가", null, null);
+        when(rates.spouse(any())).thenReturn(new StatutoryLeaveRules.SpouseRates(20, 120, 3, 50));
+        when(rates.spousePaidDays(any())).thenReturn(20);
+        LocalDate due = MON.minusDays(2);
+        LocalDate birth = due.minusDays(3);
+        LeaveRequest prior = mock(LeaveRequest.class);
+        when(prior.getDueDate()).thenReturn(due);
+        when(prior.getDaysNum()).thenReturn(20L);
+        when(prior.getDaysDen()).thenReturn(1L);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("SPOUSE_MATERNITY"), anyCollection(), any(), any()))
+                .thenReturn(List.of(prior));
+
+        assertThatThrownBy(() -> service.request(self, birthReq("SPOUSE_MATERNITY", MON, MON,
+                new BirthInput(null, birth, null, null, null))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void 개정_시행_전에_종전_청구기한이_끝난_출산에는_새_기한을_적용하지_않는다() {
+        statutoryType("SPOUSE_MATERNITY", "배우자 출산휴가", null, null);
+        LocalDate birth = LocalDate.of(2024, 11, 1);
+        LocalDate revisedFrom = LocalDate.of(2025, 2, 23);
+        LocalDate start = revisedFrom.plusDays(1);
+        when(rates.spouse(birth)).thenReturn(new StatutoryLeaveRules.SpouseRates(10, 90, 1, null));
+        when(rates.spouse(start)).thenReturn(new StatutoryLeaveRules.SpouseRates(20, 120, 3, null));
+        when(rates.spouseClaimDaysEffectiveFrom(start)).thenReturn(revisedFrom);
+
+        assertThatThrownBy(() -> service.request(self, birthReq("SPOUSE_MATERNITY", start, start,
+                new BirthInput(null, birth, null, null, null))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void 생리휴가는_월_한도와_여성_대상을_검사하고_무급이다() {
+        statutoryType("MENSTRUAL", "생리휴가", "F", false);
+        when(rates.menstrualDaysPerMonth(any())).thenReturn(1);
+
+        service.request(self, req("MENSTRUAL", LeaveRequest.Unit.DAY, MON, MON));
+        assertThat(savedDays).hasSize(1).noneMatch(LeaveRequestDay::isPaid);
+
+        LeaveRequest prior = mock(LeaveRequest.class);
+        when(prior.getRequestId()).thenReturn(41L);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("MENSTRUAL"), anyCollection(), any(), any()))
+                .thenReturn(List.of(prior));
+        when(days.findDays(eq(ENTER), eq(List.of(41L)), any(), any())).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 41L, MON.plusDays(1), LeaveKind.FULL_DAY, 480, 1, 1)));
+        assertThatThrownBy(() -> service.request(self, req("MENSTRUAL", LeaveRequest.Unit.DAY, MON.plusDays(3),
+                MON.plusDays(3)))).satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+        // 출산 정보는 받지 않는다
+        assertThatThrownBy(() -> service.request(self, birthReq("MENSTRUAL", MON, MON,
+                new BirthInput(MON, null, null, null, null)))).satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void 가족돌봄휴가는_가족돌봄휴직과_합친_연간_한도를_넘지_못한다() {
+        statutoryType("FAMILY_CARE", "가족돌봄휴가", null, null);
+        when(rates.familyCareDaysPerYear(any())).thenReturn(10);
+        when(rates.familyCareLeaveOfAbsenceDaysPerYear(any())).thenReturn(90);
+        when(rates.familyCarePaidDays(any())).thenReturn(0);
+        when(familyLeave.familyCareLeaveOfAbsenceDays(ENTER, 5L, 2099)).thenReturn(89);
+
+        assertThatThrownBy(() -> service.request(self, req("FAMILY_CARE", LeaveRequest.Unit.DAY, MON,
+                MON.plusDays(1)))).satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+
+        when(familyLeave.familyCareLeaveOfAbsenceDays(ENTER, 5L, 2099)).thenReturn(0);
+        service.request(self, req("FAMILY_CARE", LeaveRequest.Unit.DAY, MON, MON.plusDays(1)));
+        assertThat(savedDays).hasSize(2).noneMatch(LeaveRequestDay::isPaid);
+    }
+
+    @Test
+    void 팀_현황에서_다른_사원의_법정휴가_종류는_가린다() {
+        statutoryType("MENSTRUAL", "생리휴가", "F", false);
+        Employee other = mock(Employee.class);
+        when(other.getEmpId()).thenReturn(6L);
+        when(other.getName()).thenReturn("가짜사원");
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, 10L)).thenReturn(List.of(other));
+        LeaveRequest r = mock(LeaveRequest.class);
+        when(r.getRequestId()).thenReturn(60L);
+        when(r.getEmpId()).thenReturn(6L);
+        when(r.getLeaveTypeCode()).thenReturn("MENSTRUAL");
+        when(r.getProcessType()).thenReturn(LeaveRequest.ProcessType.STATUTORY);
+        when(r.getLeaveUnit()).thenReturn(LeaveRequest.Unit.DAY);
+        when(r.getStatus()).thenReturn(LeaveRequest.Status.APPROVED);
+        when(r.getStartDate()).thenReturn(MON);
+        when(r.getEndDate()).thenReturn(MON);
+        when(requests.findOverlapping(eq(ENTER), anyCollection(), anyCollection(), any(), any())).thenReturn(List.of(r));
+        when(days.findDays(eq(ENTER), eq(List.of(60L)), any(), any())).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 60L, MON, LeaveKind.FULL_DAY, 480, 1, 1)));
+
+        assertThat(service.team(self, null, MON, MON).leaves()).singleElement()
+                .satisfies(t -> assertThat(t.leaveTypeName()).isEqualTo(LeaveService.STATUTORY_MASKED_NAME));
     }
 
     private void leaveType(String code, String name, String process, Boolean paid, boolean proof, BigDecimal limit) {

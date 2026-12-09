@@ -24,8 +24,16 @@ import java.time.LocalDateTime;
 @Table(name = "leave_request")
 public class LeaveRequest {
 
-    /** 휴가 종류 처리방식 중 이 화면이 받는 것. V080 ck_leave_request_process. */
-    public enum ProcessType { ANNUAL, COMPANY, UNPAID }
+    /** 휴가 종류 처리방식. V082 ck_leave_request_process(법정휴가 STATUTORY 는 #36). */
+    public enum ProcessType { ANNUAL, STATUTORY, COMPANY, UNPAID }
+
+    /** 출산전후휴가 산전 분할 사유(근로기준법 시행령 제43조제1항제1호~제3호). NONE = 법정 사유 없음. V082. */
+    public enum SplitReason { MISCARRIAGE_HISTORY, AGE_40_OR_OVER, MISCARRIAGE_RISK_DIAGNOSIS, NONE }
+
+    /** 출산 정보(임신·출산 민감정보, #36). 신청자·결재자·전체 조회 권한자만 본다. */
+    public record BirthInfo(LocalDate dueDate, LocalDate birthDate, Boolean multipleBirth, Boolean premature,
+            SplitReason prenatalSplitReason) {
+    }
 
     /** V080 ck_leave_request_unit. */
     public enum Unit { DAY, HALF_AM, HALF_PM }
@@ -105,7 +113,48 @@ public class LeaveRequest {
     @Column(name = "decided_at")
     private LocalDateTime decidedAt;
 
+    @Column(name = "due_date", updatable = false)
+    private LocalDate dueDate;
+
+    @Column(name = "birth_date", updatable = false)
+    private LocalDate birthDate;
+
+    @Convert(converter = YnConverter.class)
+    @Column(name = "multiple_birth_yn", updatable = false)
+    private Boolean multipleBirth;
+
+    @Convert(converter = YnConverter.class)
+    @Column(name = "premature_yn", updatable = false)
+    private Boolean premature;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "prenatal_split_reason", updatable = false)
+    private SplitReason prenatalSplitReason;
+
     protected LeaveRequest() {
+    }
+
+    /** 법정휴가(출산전후휴가·배우자 출산휴가)의 출산 정보. 저장 전에만 넣는다. */
+    void setBirthInfo(BirthInfo info) {
+        if (requestId != null || processType != ProcessType.STATUTORY) {
+            throw new IllegalStateException("출산 정보는 저장 전 법정휴가에만 넣어요");
+        }
+        this.dueDate = info.dueDate();
+        this.birthDate = info.birthDate();
+        this.multipleBirth = info.multipleBirth();
+        this.premature = info.premature();
+        this.prenatalSplitReason = info.prenatalSplitReason();
+    }
+
+    public LocalDate getDueDate() { return dueDate; }
+    public LocalDate getBirthDate() { return birthDate; }
+
+    /** 출산 정보. 없으면 null. */
+    public BirthInfo getBirthInfo() {
+        if (dueDate == null && birthDate == null) {
+            return null;
+        }
+        return new BirthInfo(dueDate, birthDate, multipleBirth, premature, prenatalSplitReason);
     }
 
     /** 결재 중으로 만든다. 일수는 분수(daysNum / daysDen). */

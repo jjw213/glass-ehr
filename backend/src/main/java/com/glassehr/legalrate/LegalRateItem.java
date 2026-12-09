@@ -77,6 +77,8 @@ public enum LegalRateItem {
     SPOUSE_MATERNITY_LEAVE_DAYS(LegalRateUnit.DAYS),
     SPOUSE_MATERNITY_LEAVE_CLAIM_DAYS(LegalRateUnit.DAYS),
     SPOUSE_MATERNITY_LEAVE_SPLIT_COUNT(LegalRateUnit.COUNT), // V005
+    // 같은 조 제3항: 출산 전 사용 시작(출산예정일 전 일수) (V082, #36)
+    SPOUSE_MATERNITY_LEAVE_PRENATAL_START_DAYS(LegalRateUnit.DAYS),
 
     // 같은 법 제19조: 육아휴직 (분할 사용은 제19조의4 제1항)
     PARENTAL_LEAVE_MAX_MONTHS(LegalRateUnit.MONTHS),

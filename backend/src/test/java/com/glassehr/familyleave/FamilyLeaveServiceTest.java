@@ -16,6 +16,7 @@ import com.glassehr.appointment.AppointmentDtos.AppointmentRequest;
 import com.glassehr.appointment.AppointmentDtos.AppointmentView;
 import com.glassehr.appointment.AppointmentDtos.LeavePeriodView;
 import com.glassehr.appointment.AppointmentService;
+import com.glassehr.attendance.FamilyCareLeaveUsage;
 import com.glassehr.attendance.WorkPattern;
 import com.glassehr.attendance.WorkPatternDtos.AssignRequest;
 import com.glassehr.attendance.WorkPatternDtos.AssignmentView;
@@ -66,6 +67,7 @@ class FamilyLeaveServiceTest {
     private AppointmentService appointments;
     private LegalRateService rates;
     private OrgWriteLock orgLock;
+    private FamilyCareLeaveUsage familyCareLeaveUsage;
     private FamilyLeaveService service;
     private final List<FamilyLeaveRequest> store = new ArrayList<>();
     private final AtomicLong ids = new AtomicLong(1);
@@ -83,8 +85,10 @@ class FamilyLeaveServiceTest {
                 inv.<com.glassehr.code.CodeSysTypes.AppointmentType>getArgument(1).name());
         rates = mock(LegalRateService.class);
         orgLock = mock(OrgWriteLock.class);
+        familyCareLeaveUsage = mock(FamilyCareLeaveUsage.class);
         Clock clock = Clock.fixed(Instant.parse("2027-01-10T01:00:00Z"), SEOUL);
-        service = new FamilyLeaveService(requests, employees, patterns, workPatterns, appointments, rates, orgLock, clock);
+        service = new FamilyLeaveService(requests, employees, patterns, workPatterns, appointments, rates, orgLock,
+                familyCareLeaveUsage, clock);
 
         Employee e = mock(Employee.class);
         when(e.getEmpId()).thenReturn(1L);
@@ -441,6 +445,16 @@ class FamilyLeaveServiceTest {
         assertStatus(t, HttpStatus.CONFLICT);
         // 연도를 넘으면 해마다 나누어 센다: 2027년 12월 11일 + 2028년 10일
         service.create(ENTER, 1L, care(LocalDate.of(2027, 12, 21), LocalDate.of(2028, 1, 10)), "hr1");
+    }
+
+    @Test
+    void 가족돌봄휴직은_결재중이거나_승인된_가족돌봄휴가를_연간_한도에_합산한다() {
+        when(familyCareLeaveUsage.activeDaysInYear(ENTER, 1L, 2027)).thenReturn(10);
+
+        Throwable t = org.assertj.core.api.Assertions.catchThrowable(() -> service.create(ENTER, 1L,
+                care(START, START.plusDays(40)), "hr1"));
+
+        assertStatus(t, HttpStatus.CONFLICT);
     }
 
     // ---------------------------------------------------------------- 남은 기간
