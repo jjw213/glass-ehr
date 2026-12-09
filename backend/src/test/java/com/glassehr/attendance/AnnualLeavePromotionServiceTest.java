@@ -234,6 +234,23 @@ class AnnualLeavePromotionServiceTest {
     }
 
     @Test
+    void 사원_회신은_통지_후_사용분을_뺀_현재_미사용_일수를_기준으로_검사한다() {
+        when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC",
+                LocalDateTime.of(2099, 7, 3, 9, 0), LocalDate.of(2099, 7, 13), null)));
+        when(usage.ledgerPools(C, EMP)).thenReturn(List.of(new Pool("HIRE_DATE", "ANNUAL",
+                LocalDate.of(2099, 1, 1), USE_END, LeaveDays.of(15), LeaveDays.of(5))));
+        when(mapper.markPlanSubmitted(eq(C), eq(7L), any())).thenReturn(1);
+        when(mapper.findNotice(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC", null, null, null)));
+        List<LocalDate> currentUnusedDates = LocalDate.of(2099, 8, 1)
+                .datesUntil(LocalDate.of(2099, 8, 11)).toList();
+
+        at(7, 13).submitPlan(self, 7L, new PlanRequest(currentUnusedDates));
+
+        verify(mapper).markPlanSubmitted(eq(C), eq(7L), any());
+        verify(mapper).insertDate(C, 7L, LocalDate.of(2099, 8, 10));
+    }
+
+    @Test
     void 사용_시기_날짜는_사용기간_안_중복_없이_미사용_일수_전부를_정한다() {
         LocalDate today = LocalDate.of(2099, 7, 5);
         LeaveDays half = new LeaveDays(3, 2);

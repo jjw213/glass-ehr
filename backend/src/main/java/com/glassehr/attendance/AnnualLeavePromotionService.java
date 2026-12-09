@@ -240,8 +240,10 @@ public class AnnualLeavePromotionService {
         if (today.isAfter(n.replyDeadline())) {
             throw AttendanceException.conflict("사용 시기 제출 기한(" + n.replyDeadline() + ")이 지났어요");
         }
-        List<LocalDate> dates = checkDates(req.useDates(), today, n.useEndDate(),
-                new LeaveDays(n.unusedDaysNum(), n.unusedDaysDen()));
+        // 발송 당시 미사용 일수는 통지 이력으로 보존하되, 회신 후 이미 사용한 연차를 다시 지정하지 않도록
+        // 제출 시점 원장의 현재 미사용 일수를 기준으로 사용 시기를 검사한다.
+        LeaveDays currentUnused = batchOf(enterCd, n, today).unused();
+        List<LocalDate> dates = checkDates(req.useDates(), today, n.useEndDate(), currentUnused);
         checkWorkdays(enterCd, n.empId(), dates);
         LocalDateTime now = LocalDateTime.now(clock.withZone(PunchDtos.SEOUL));
         if (notices.markPlanSubmitted(enterCd, noticeId, now) == 0) {
