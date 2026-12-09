@@ -45,14 +45,24 @@ class AnnualLeaveAttendanceSourceTest {
     }
 
     @Test
+    void 승인된_유급휴가는_소정근로일이지만_결근일은_아니다() {
+        AnnualLeaveAttendanceSource.Input in = AnnualLeaveAttendanceSource.build(
+                List.of(new Day(D1, DayStatus.PAID_LEAVE, null)), List.of());
+
+        assertThat(in.unresolved()).isEmpty();
+        assertThat(in.attendance().scheduledWorkDays()).containsExactly(D1);
+        assertThat(in.attendance().absentDays()).isEmpty();
+    }
+
+    @Test
     void 처리_기준이_없는_날과_제외_휴직은_보류_사유로_남긴다() {
         AnnualLeaveAttendanceSource.Input in = AnnualLeaveAttendanceSource.build(List.of(
                 new Day(D1, DayStatus.HALF_DAY_ABSENT, null), new Day(D2, DayStatus.PAID_LEAVE, null),
                 new Day(D3, DayStatus.UNPAID_LEAVE, null), new Day(D3.plusDays(1), DayStatus.NOT_SCHEDULED, null)),
                 List.of(period("PERSONAL", LeaveAttendancePeriods.Treatment.EXCLUDED)));
 
-        assertThat(in.unresolved()).hasSize(5);
+        assertThat(in.unresolved()).hasSize(4);
         assertThat(in.unresolved().get(0)).contains("HALF_DAY_ABSENT");
-        assertThat(in.unresolved().get(4)).contains("소정근로일 제외 휴직").contains("PERSONAL");
+        assertThat(in.unresolved().get(3)).contains("소정근로일 제외 휴직").contains("PERSONAL");
     }
 }
