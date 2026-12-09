@@ -458,7 +458,7 @@ public class LeaveService {
         long priorDays = 0;
         long priorPrenatal = 0;
         long priorPostnatal = 0;
-        for (LeaveRequest r : sameBirth(enterCd, empId, MATERNITY, in)) {
+        for (LeaveRequest r : sameBirth(enterCd, empId, MATERNITY, in, -1)) {
             priorDays += ChronoUnit.DAYS.between(r.getStartDate(), r.getEndDate()) + 1;
             priorPrenatal += daysOnOrBefore(r.getStartDate(), r.getEndDate(), base);
             priorPostnatal += daysAfter(r.getStartDate(), r.getEndDate(), base);
@@ -507,7 +507,7 @@ public class LeaveService {
             throw AttendanceException.badRequest("배우자 출산휴가에는 출산일·출산예정일만 넣어요");
         }
         StatutoryLeaveRules.SpouseRates rates = statutoryRates.spouse(start);
-        List<LeaveRequest> prior = sameBirth(enterCd, empId, SPOUSE_MATERNITY, in);
+        List<LeaveRequest> prior = sameBirth(enterCd, empId, SPOUSE_MATERNITY, in, rates.claimDays());
         LeaveDays used = prior.stream().map(r -> new LeaveDays(r.getDaysNum(), r.getDaysDen()))
                 .reduce(LeaveDays.ZERO, LeaveDays::plus);
         LeaveDays requested = planned.stream().map(PlannedDay::days).reduce(LeaveDays.ZERO, LeaveDays::plus);
@@ -605,13 +605,22 @@ public class LeaveService {
     }
 
     /** 같은 출산(출산일이 같거나 출산예정일이 같은)의 결재 중·승인 신청. */
-    private List<LeaveRequest> sameBirth(String enterCd, long empId, String code, LeaveDtos.BirthInput in) {
+    private List<LeaveRequest> sameBirth(String enterCd, long empId, String code, LeaveDtos.BirthInput in,
+            int claimDays) {
         LocalDate ref = in.birthDate() != null ? in.birthDate() : in.dueDate();
         return requests.findByTypeOverlapping(enterCd, empId, code, ACTIVE, ref.minusYears(SAME_BIRTH_SEARCH_YEARS),
                         ref.plusYears(SAME_BIRTH_SEARCH_YEARS)).stream()
                 .filter(r -> (in.birthDate() != null && in.birthDate().equals(r.getBirthDate()))
-                        || (in.dueDate() != null && in.dueDate().equals(r.getDueDate())))
+                        || (in.dueDate() != null && in.dueDate().equals(r.getDueDate()))
+                        // 예정일로 먼저 쓴 뒤 실제 출산일을 넣어 신청해도 같은 출산의 누적 한도를 유지한다.
+                        || sameExpectedAndActualBirth(in.birthDate(), r.getDueDate(), claimDays)
+                        || sameExpectedAndActualBirth(r.getBirthDate(), in.dueDate(), claimDays))
                 .toList();
+    }
+
+    private static boolean sameExpectedAndActualBirth(LocalDate birthDate, LocalDate dueDate, int claimDays) {
+        return claimDays >= 0 && birthDate != null && dueDate != null
+                && Math.abs(ChronoUnit.DAYS.between(dueDate, birthDate)) <= claimDays;
     }
 
     /** [s, e] 중 base 이전·당일 달력일 수(출산 전 휴가, 출산일은 산전에 센다: 산후는 다음 날부터). */

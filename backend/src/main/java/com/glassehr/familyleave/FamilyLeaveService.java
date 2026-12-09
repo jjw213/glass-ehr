@@ -11,6 +11,7 @@ import com.glassehr.attendance.WorkPatternDtos.AssignRequest;
 import com.glassehr.attendance.WorkPatternDtos.AssignmentView;
 import com.glassehr.attendance.WorkPatternRepository;
 import com.glassehr.attendance.WorkPatternService;
+import com.glassehr.attendance.FamilyCareLeaveUsage;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.familyleave.FamilyLeaveDtos.BalanceView;
@@ -71,6 +72,7 @@ public class FamilyLeaveService {
     private final AppointmentService appointments;
     private final LegalRateService rates;
     private final OrgWriteLock orgLock;
+    private final FamilyCareLeaveUsage familyCareLeaveUsage;
     private final Clock clock;
     /** 웹훅 이벤트(#204, 휴가 = 휴직·단축 신청). 단위 테스트처럼 주입하지 않으면 보내지 않는다. */
     private ApplicationEventPublisher events = e -> { };
@@ -83,13 +85,14 @@ public class FamilyLeaveService {
     @Autowired
     public FamilyLeaveService(FamilyLeaveRequestRepository requests, EmployeeRepository employees,
             WorkPatternRepository patterns, WorkPatternService workPatterns, AppointmentService appointments,
-            LegalRateService rates, OrgWriteLock orgLock) {
-        this(requests, employees, patterns, workPatterns, appointments, rates, orgLock, Clock.system(SEOUL));
+            LegalRateService rates, OrgWriteLock orgLock, FamilyCareLeaveUsage familyCareLeaveUsage) {
+        this(requests, employees, patterns, workPatterns, appointments, rates, orgLock, familyCareLeaveUsage,
+                Clock.system(SEOUL));
     }
 
     FamilyLeaveService(FamilyLeaveRequestRepository requests, EmployeeRepository employees,
             WorkPatternRepository patterns, WorkPatternService workPatterns, AppointmentService appointments,
-            LegalRateService rates, OrgWriteLock orgLock, Clock clock) {
+            LegalRateService rates, OrgWriteLock orgLock, FamilyCareLeaveUsage familyCareLeaveUsage, Clock clock) {
         this.requests = requests;
         this.employees = employees;
         this.patterns = patterns;
@@ -97,6 +100,7 @@ public class FamilyLeaveService {
         this.appointments = appointments;
         this.rates = rates;
         this.orgLock = orgLock;
+        this.familyCareLeaveUsage = familyCareLeaveUsage;
         this.clock = clock.withZone(SEOUL);
     }
 
@@ -263,11 +267,14 @@ public class FamilyLeaveService {
 
         int year = date.getYear();
         Optional<Integer> careLimit = opt(LegalRateItem.FAMILY_CARE_LEAVE_OF_ABSENCE_DAYS_PER_YEAR, date, notes);
-        int careUsed = familyCareDays(approved, year);
+        int careLeaveDays = familyCareLeaveUsage.activeDaysInYear(enterCd, empId, year);
+        int careUsed = familyCareDays(approved, year) + careLeaveDays;
         YearUsage care = new YearUsage(year, careLimit.orElse(null), careUsed,
                 careLimit.map(l -> Math.max(0, l - careUsed)).orElse(null));
-        // 법 제22조의2 제4항 제3호: 가족돌봄휴가 기간은 가족돌봄휴직 기간에 포함된다. 휴가 사용 기록은 아직 없다.
-        notes.add("가족돌봄휴가 사용일은 휴가 기능이 생기면 가족돌봄휴직 연간 한도에 함께 셉니다");
+        // 법 제22조의2 제4항 제3호: 가족돌봄휴가 기간은 가족돌봄휴직 기간에 포함된다.
+        if (careLeaveDays > 0) {
+            notes.add("가족돌봄휴가 " + careLeaveDays + "일을 가족돌봄휴직 연간 한도에 함께 셌어요");
+        }
         return new BalanceView(empId, date, children, care, notes.stream().distinct().toList());
     }
 
@@ -339,7 +346,7 @@ public class FamilyLeaveService {
         switch (d.kind()) {
             case PARENTAL_LEAVE -> checkParental(d, approved);
             case CHILDCARE_REDUCED_HOURS -> checkReduced(e, d, approved);
-            case FAMILY_CARE_LEAVE -> checkFamilyCare(d, approved);
+            case FAMILY_CARE_LEAVE -> checkFamilyCare(e, d, approved);
         }
     }
 
@@ -411,7 +418,7 @@ public class FamilyLeaveService {
         }
     }
 
-    private void checkFamilyCare(Draft d, List<FamilyLeaveRequest> approved) {
+    private void checkFamilyCare(Employee e, Draft d, List<FamilyLeaveRequest> approved) {
         // 법 제22조의2 제4항 제1호: 휴직 1회 최소 일수
         int unit = req(LegalRateItem.FAMILY_CARE_LEAVE_MIN_UNIT_DAYS, d.startDate());
         int days = (int) ChronoUnit.DAYS.between(d.startDate(), d.endDate()) + 1;
@@ -422,7 +429,9 @@ public class FamilyLeaveService {
         for (int year = d.startDate().getYear(); year <= d.endDate().getYear(); year++) {
             LocalDate on = year == d.startDate().getYear() ? d.startDate() : LocalDate.of(year, 1, 1);
             int limit = req(LegalRateItem.FAMILY_CARE_LEAVE_OF_ABSENCE_DAYS_PER_YEAR, on);
-            int total = familyCareDays(approved, year) + FamilyLeavePeriods.daysInYear(d.startDate(), d.endDate(), year);
+            int careLeaveDays = familyCareLeaveUsage.activeDaysInYear(e.getEnterCd(), e.getEmpId(), year);
+            int total = familyCareDays(approved, year) + careLeaveDays
+                    + FamilyLeavePeriods.daysInYear(d.startDate(), d.endDate(), year);
             if (total > limit) {
                 throw FamilyLeaveException.conflict(year + "년 가족돌봄휴직이 " + limit + "일을 넘어요(법 제22조의2 제4항 제1호). 합계 "
                         + total + "일");

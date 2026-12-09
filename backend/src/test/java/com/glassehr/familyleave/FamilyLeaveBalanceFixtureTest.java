@@ -13,6 +13,7 @@ import com.glassehr.appointment.AppointmentDtos.AppointmentRequest;
 import com.glassehr.appointment.AppointmentDtos.AppointmentView;
 import com.glassehr.appointment.AppointmentDtos.LeavePeriodView;
 import com.glassehr.appointment.AppointmentService;
+import com.glassehr.attendance.FamilyCareLeaveUsage;
 import com.glassehr.attendance.WorkPattern;
 import com.glassehr.attendance.WorkPatternDtos.AssignRequest;
 import com.glassehr.attendance.WorkPatternDtos.AssignmentView;
@@ -209,7 +210,7 @@ class FamilyLeaveBalanceFixtureTest {
 
         Clock clock = Clock.fixed(Instant.parse("2026-11-19T01:00:00Z"), ZoneId.of("Asia/Seoul"));
         return new FamilyLeaveService(requests, employees, patterns, workPatterns, appointments, rates,
-                mock(OrgWriteLock.class), clock);
+                mock(OrgWriteLock.class), mock(FamilyCareLeaveUsage.class), clock);
     }
 
     private static WorkPattern pattern(String code, int weeklyMinutes) {

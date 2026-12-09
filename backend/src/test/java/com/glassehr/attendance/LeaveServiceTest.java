@@ -221,6 +221,25 @@ class LeaveServiceTest {
     }
 
     @Test
+    void 예정일로_쓴_배우자_출산휴가는_실제_출산일_신청에도_합산한다() {
+        statutoryType("SPOUSE_MATERNITY", "배우자 출산휴가", null, null);
+        when(rates.spouse(any())).thenReturn(new StatutoryLeaveRules.SpouseRates(20, 120, 3, 50));
+        when(rates.spousePaidDays(any())).thenReturn(20);
+        LocalDate due = MON.minusDays(2);
+        LocalDate birth = due.minusDays(3);
+        LeaveRequest prior = mock(LeaveRequest.class);
+        when(prior.getDueDate()).thenReturn(due);
+        when(prior.getDaysNum()).thenReturn(20L);
+        when(prior.getDaysDen()).thenReturn(1L);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("SPOUSE_MATERNITY"), anyCollection(), any(), any()))
+                .thenReturn(List.of(prior));
+
+        assertThatThrownBy(() -> service.request(self, birthReq("SPOUSE_MATERNITY", MON, MON,
+                new BirthInput(null, birth, null, null, null))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+    }
+
+    @Test
     void 생리휴가는_월_한도와_여성_대상을_검사하고_무급이다() {
         statutoryType("MENSTRUAL", "생리휴가", "F", false);
         when(rates.menstrualDaysPerMonth(any())).thenReturn(1);

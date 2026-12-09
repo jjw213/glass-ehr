@@ -36,6 +36,7 @@ import org.springframework.stereotype.Component;
 public class LeaveApprovalHandler implements ApprovalCompletionHandler {
 
     public static final String REQUEST_TYPE = "LEAVE";
+    private static final int RECALCULATION_CHUNK_DAYS = 93;
 
     private final LeaveRequestRepository requests;
     private final LeaveRequestDayRepository days;
@@ -119,11 +120,20 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
         requests.saveAndFlush(r);
         if (recalcFrom != null) {
             try {
-                workHours.recalculate(enterCd, r.getEmpId(), recalcFrom, recalcTo, "LEAVE-" + r.getRequestId());
+                recalculateInChunks(enterCd, r.getEmpId(), recalcFrom, recalcTo,
+                        "LEAVE-" + r.getRequestId());
             } catch (LegalRateException e) {
                 throw new ApprovalException(HttpStatus.CONFLICT, "법령 기준값(" + e.itemCode() + ", " + e.asOfDate()
                         + " 적용)을 찾지 못해 근로시간을 다시 계산할 수 없어요. 관리자에게 기준값 입력을 요청해 주세요");
             }
+        }
+    }
+
+    /** WorkHoursService의 한 번 호출 상한을 지키면서 장기 법정휴가의 지난 기간 전체를 다시 계산한다. */
+    private void recalculateInChunks(String enterCd, long empId, LocalDate from, LocalDate to, String actor) {
+        for (LocalDate chunkFrom = from; !chunkFrom.isAfter(to); chunkFrom = chunkFrom.plusDays(RECALCULATION_CHUNK_DAYS)) {
+            LocalDate chunkTo = chunkFrom.plusDays(RECALCULATION_CHUNK_DAYS - 1L);
+            workHours.recalculate(enterCd, empId, chunkFrom, chunkTo.isAfter(to) ? to : chunkTo, actor);
         }
     }
 

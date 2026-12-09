@@ -97,6 +97,17 @@ class LeaveApprovalHandlerTest {
     }
 
     @Test
+    void 장기_법정휴가의_지난_기간은_93일씩_나누어_다시_계산한다() {
+        LocalDate from = LocalDate.of(2098, 11, 1);
+        request(LeaveRequest.ProcessType.STATUTORY, from, MON, 132);
+
+        handler.onApproved(ENTER, 77L);
+
+        verify(workHours).recalculate(ENTER, 5L, from.minusDays(1), LocalDate.of(2099, 1, 31), "LEAVE-77");
+        verify(workHours).recalculate(ENTER, 5L, LocalDate.of(2099, 2, 1), MON, "LEAVE-77");
+    }
+
+    @Test
     void 연차가_모자라면_승인을_409로_되돌린다() {
         LeaveRequest r = request(LeaveRequest.ProcessType.ANNUAL, MON.plusDays(7), MON.plusDays(8), 2);
         when(days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(ENTER, 77L)).thenReturn(List.of(
