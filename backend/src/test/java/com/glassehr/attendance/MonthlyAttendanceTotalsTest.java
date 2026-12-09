@@ -12,7 +12,12 @@ class MonthlyAttendanceTotalsTest {
 
     static DailyWorkSummaryRow row(long empId, String date, String dayKind, Integer leave, int regular, int extra,
             int overtime, int night, int holiday, int holidayExcess) {
-        return new DailyWorkSummaryRow(empId, LocalDate.parse(date), dayKind, null, 480, null, leave, null, null, 0,
+        return row(empId, date, dayKind, 1L, leave, regular, extra, overtime, night, holiday, holidayExcess);
+    }
+
+    private static DailyWorkSummaryRow row(long empId, String date, String dayKind, Long patternId, Integer leave,
+            int regular, int extra, int overtime, int night, int holiday, int holidayExcess) {
+        return new DailyWorkSummaryRow(empId, LocalDate.parse(date), dayKind, patternId, 480, null, leave, null, null, 0,
                 regular + extra + overtime + holiday + holidayExcess, regular, extra, overtime, night, holiday,
                 holidayExcess, null, null, null, null, null, "T", null);
     }
@@ -36,6 +41,13 @@ class MonthlyAttendanceTotalsTest {
                 .isEqualTo(new MonthlyAttendanceTotals(7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
         assertThat(MonthlyAttendanceTotals.sum(7, List.of(row(7, "2026-11-02", "WORKDAY", null, 0, 0, 0, 0, 0, 0)))
                 .leaveMinutes()).isZero();
+    }
+
+    @Test
+    void 근무유형_미배정일은_소정근로일수에서_제외한다() {
+        DailyWorkSummaryRow unassigned = row(7, "2026-11-02", "WORKDAY", null, 0, 0, 0, 0, 0, 0, 0);
+
+        assertThat(MonthlyAttendanceTotals.sum(7, List.of(unassigned)).scheduledDays()).isZero();
     }
 
     @Test

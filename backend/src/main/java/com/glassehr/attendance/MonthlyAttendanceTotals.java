@@ -32,7 +32,7 @@ public record MonthlyAttendanceTotals(long empId, int scheduledDays, int workedD
             if (r.empId() == null || r.empId() != empId) {
                 throw new IllegalArgumentException("다른 사원의 집계 행이에요: " + r.empId());
             }
-            if (WORKDAY.equals(r.dayKind())) {
+            if (r.patternId() != null && WORKDAY.equals(r.dayKind())) {
                 scheduled++;
             }
             int dayRegular = n(r.regularMinutes());
