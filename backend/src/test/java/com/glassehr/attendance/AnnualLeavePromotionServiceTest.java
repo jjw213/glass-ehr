@@ -272,6 +272,19 @@ class AnnualLeavePromotionServiceTest {
     }
 
     @Test
+    void 다른_촉진_묶음에서_정한_날짜는_사용_시기로_다시_제출할_수_없다() {
+        when(mapper.findByIdForUpdate(C, 7L)).thenReturn(Optional.of(first("ELECTRONIC",
+                LocalDateTime.of(2099, 7, 3, 9, 0), LocalDate.of(2099, 7, 13), null)));
+        List<LocalDate> dates = LocalDate.of(2099, 8, 1).datesUntil(LocalDate.of(2099, 8, 13)).toList();
+        when(mapper.findPlannedDates(C, EMP, LocalDate.of(2099, 8, 1), LocalDate.of(2099, 8, 12)))
+                .thenReturn(List.of(LocalDate.of(2099, 8, 2)));
+
+        assertThatThrownBy(() -> at(7, 13).submitPlan(self, 7L, new PlanRequest(dates)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("다른 연차 사용촉진 계획");
+        verify(mapper, never()).markPlanSubmitted(any(), anyLong(), any());
+    }
+
+    @Test
     void 사용_시기_날짜는_사용기간_안_중복_없이_미사용_일수_전부를_정한다() {
         LocalDate today = LocalDate.of(2099, 7, 5);
         LeaveDays half = new LeaveDays(3, 2);

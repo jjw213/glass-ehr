@@ -94,6 +94,24 @@ describe('LeavePromotionWorkspace', () => {
     expect(host.textContent).not.toContain('촉진 대상 · 미통지자');
   });
 
+  it('인사담당은 사원이 제출한 사용 시기를 상세 조회한다', async () => {
+    const submitted = notice({ planSubmittedAt: '2099-07-05T09:00:00+09:00' });
+    const api = createMockLeavePromotionApi([target({ overdue: null, firstNotice: submitted })]);
+    const forEmployee = vi.spyOn(api, 'forEmployee').mockResolvedValue([
+      target({ overdue: null, firstNotice: { ...submitted, useDates: ['2099-08-01', '2099-08-02'] } }),
+    ]);
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite />));
+    await flush();
+
+    click('전체 대상');
+    await flush();
+    click('날짜 보기');
+    await flush();
+
+    expect(forEmployee).toHaveBeenCalledWith(5);
+    expect(host.textContent).toContain('사용 시기 2099-08-01, 2099-08-02');
+  });
+
   it('사원은 전자 통지를 수신 확인하고 사용 시기를 제출한다', async () => {
     const api = createMockLeavePromotionApi([target({ overdue: null, firstNotice: notice() })]);
     const submit = vi.spyOn(api, 'submitPlan');

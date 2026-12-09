@@ -173,6 +173,7 @@ public class AnnualLeavePromotionService {
             dates = checkDates(req.useDates(), today, b.useEndDate(), b.unused());
             checkWorkdays(enterCd, empId, dates);
             checkExistingLeave(enterCd, empId, dates);
+            checkExistingPlan(enterCd, empId, dates);
             row = new NoticeRow(null, empId, b.track().name(), b.useEndDate(), Stage.SECOND.name(),
                     b.unused().numerator(), b.unused().denominator(), null, s.secondNoticeDeadline(),
                     secondText(e, b, dates), req.deliveryMethod().name(), now, user.loginId(), null, null, null, null);
@@ -255,6 +256,7 @@ public class AnnualLeavePromotionService {
         List<LocalDate> dates = checkDates(req.useDates(), today, n.useEndDate(), currentUnused);
         checkWorkdays(enterCd, n.empId(), dates);
         checkExistingLeave(enterCd, n.empId(), dates);
+        checkExistingPlan(enterCd, n.empId(), dates);
         LocalDateTime now = LocalDateTime.now(clock.withZone(PunchDtos.SEOUL));
         if (notices.markPlanSubmitted(enterCd, noticeId, now) == 0) {
             throw AttendanceException.conflict("이미 사용 시기를 제출했어요");
@@ -378,6 +380,16 @@ public class AnnualLeavePromotionService {
                 overlapping.stream().map(LeaveRequest::getRequestId).toList(), dates.getFirst(), dates.getLast())) {
             if (submitted.contains(day.getLeaveDate())) {
                 throw AttendanceException.conflict(day.getLeaveDate() + "에 결재 중이거나 승인된 휴가가 있어요");
+            }
+        }
+    }
+
+    /** 다른 촉진 묶음에서 제출 완료했거나 회사가 지정한 날짜를 다시 사용 시기로 정하지 않는다. */
+    private void checkExistingPlan(String enterCd, long empId, List<LocalDate> dates) {
+        Set<LocalDate> submitted = Set.copyOf(dates);
+        for (LocalDate date : notices.findPlannedDates(enterCd, empId, dates.getFirst(), dates.getLast())) {
+            if (submitted.contains(date)) {
+                throw AttendanceException.conflict(date + "은 다른 연차 사용촉진 계획에서 이미 정한 사용 시기예요");
             }
         }
     }

@@ -112,4 +112,17 @@
        AND notice_id = #{noticeId}
      ORDER BY use_date
   </select>
+
+  <select id="findPlannedDates" resultType="java.time.LocalDate">
+    SELECT DISTINCT d.use_date
+      FROM annual_leave_promo_date d
+      JOIN annual_leave_promo_notice n
+        ON n.enter_cd = d.enter_cd
+       AND n.notice_id = d.notice_id
+     WHERE n.enter_cd = #{enterCd}
+       AND n.emp_id = #{empId}
+       AND d.use_date BETWEEN #{from, jdbcType=DATE} AND #{to, jdbcType=DATE}
+       AND (n.stage = 'SECOND' OR n.plan_submitted_at IS NOT NULL)
+     ORDER BY d.use_date
+  </select>
 </mapper>

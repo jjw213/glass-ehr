@@ -44,6 +44,10 @@ public interface AnnualLeavePromotionMapper {
 
     List<LocalDate> findDates(@Param("enterCd") String enterCd, @Param("noticeId") long noticeId);
 
+    /** 사원의 제출 완료 계획 및 2차 지정에 저장된 사용 시기. */
+    List<LocalDate> findPlannedDates(@Param("enterCd") String enterCd, @Param("empId") long empId,
+            @Param("from") LocalDate from, @Param("to") LocalDate to);
+
     /**
      * 통지 한 건. 미사용 일수 = unusedDaysNum / unusedDaysDen(발송 당시).
      *

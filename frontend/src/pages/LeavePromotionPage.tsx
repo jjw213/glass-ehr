@@ -130,6 +130,22 @@ function HrTargets({ api, canWrite, version, onDone }: {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const showDates = async (target: PromotionTarget) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const details = await api.forEmployee(target.empId);
+      const detail = details.find((t) => t.track === target.track && t.useEndDate === target.useEndDate);
+      if (!detail) throw new Error('사원의 사용 시기 상세를 찾지 못했어요');
+      setRows((current) => current?.map((t) => t.empId === target.empId && t.track === target.track
+        && t.useEndDate === target.useEndDate ? detail : t) ?? current);
+    } catch (ex) {
+      setError(errorOf(ex, '사용 시기를 불러오지 못했어요'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useEffect(() => {
     let alive = true;
     api.targets(view === VIEWS[0])
@@ -174,6 +190,7 @@ function HrTargets({ api, canWrite, version, onDone }: {
         {label} {n.sentAt.slice(0, 10)} {METHOD_LABEL[n.deliveryMethod]}
         {n.receivedAt ? ` · 수신 ${n.receivedAt.slice(0, 10)}` : ' · 수신 전'}
         {n.planSubmittedAt ? ' · 사용 시기 제출' : ''}
+        {n.useDates.length > 0 && ` · 사용 시기 ${n.useDates.join(', ')}`}
         {canWrite && n.receivedAt == null && n.deliveryMethod === 'PAPER' && (
           <> <button className="btn" type="button" disabled={busy} onClick={() => recordPaper(n)}>수령일 기록</button></>
         )}
@@ -210,6 +227,10 @@ function HrTargets({ api, canWrite, version, onDone }: {
                   {status(t.secondNotice, '2차')}
                 </td>
                 <td>
+                  {(t.firstNotice?.planSubmittedAt || t.secondNotice)
+                    && !(t.firstNotice?.useDates.length || t.secondNotice?.useDates.length) && (
+                    <button className="btn" type="button" disabled={busy} onClick={() => void showDates(t)}>날짜 보기</button>
+                  )}
                   {canWrite && !t.firstNotice && (
                     <button className="btn btn--primary" type="button" disabled={busy} onClick={() => sendFirst(t)}>1차 촉구</button>
                   )}
