@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.glassehr.attendance.LeaveGrantMapper">
+
+  <sql id="ruleCols">
+    rule_id, leave_type_code, rule_name, grant_cycle, period_start_mmdd, period_end_mmdd, validity_type,
+    validity_months, target_rule, carry_over_yn, carry_over_limit_days, valid_from, valid_to, use_yn
+  </sql>
+
+  <select id="findRules" resultType="com.glassehr.attendance.LeaveGrantMapper$RuleRow">
+    SELECT <include refid="ruleCols"/>
+      FROM leave_grant_rule
+     WHERE enter_cd = #{enterCd}
+     ORDER BY leave_type_code, rule_id
+  </select>
+
+  <select id="findRule" resultType="com.glassehr.attendance.LeaveGrantMapper$RuleRow">
+    SELECT <include refid="ruleCols"/>
+      FROM leave_grant_rule
+     WHERE enter_cd = #{enterCd}
+       AND rule_id = #{ruleId}
+  </select>
+
+  <select id="findSteps" resultType="com.glassehr.attendance.LeaveGrantMapper$StepRow">
+    SELECT rule_id, min_service_months, days
+      FROM leave_grant_rule_step
+     WHERE enter_cd = #{enterCd}
+     ORDER BY rule_id, min_service_months
+  </select>
+
+  <insert id="insertRule" useGeneratedKeys="true" keyProperty="row.ruleId" keyColumn="rule_id">
+    INSERT INTO leave_grant_rule (
+        enter_cd, leave_type_code, rule_name, grant_cycle, period_start_mmdd, period_end_mmdd, validity_type,
+        validity_months, target_rule, carry_over_yn, carry_over_limit_days, valid_from, valid_to, use_yn,
+        created_by, created_at)
+    VALUES (
+        #{enterCd}, #{row.leaveTypeCode}, #{row.ruleName}, #{row.grantCycle}, #{row.periodStartMmdd, jdbcType=VARCHAR},
+        #{row.periodEndMmdd, jdbcType=VARCHAR}, #{row.validityType}, #{row.validityMonths, jdbcType=NUMERIC},
+        #{row.targetRule, jdbcType=CLOB}, #{row.carryOverYn}, #{row.carryOverLimitDays, jdbcType=NUMERIC},
+        #{row.validFrom, jdbcType=DATE}, #{row.validTo, jdbcType=DATE}, #{row.useYn}, #{row.actor},
+        #{row.at, jdbcType=TIMESTAMP})
+  </insert>
+
+  <update id="updateRule">
+    UPDATE leave_grant_rule
+       SET rule_name = #{row.ruleName},
+           grant_cycle = #{row.grantCycle},
+           period_start_mmdd = #{row.periodStartMmdd, jdbcType=VARCHAR},
+           period_end_mmdd = #{row.periodEndMmdd, jdbcType=VARCHAR},
+           validity_type = #{row.validityType},
+           validity_months = #{row.validityMonths, jdbcType=NUMERIC},
+           target_rule = #{row.targetRule, jdbcType=CLOB},
+           carry_over_yn = #{row.carryOverYn},
+           carry_over_limit_days = #{row.carryOverLimitDays, jdbcType=NUMERIC},
+           valid_from = #{row.validFrom, jdbcType=DATE},
+           valid_to = #{row.validTo, jdbcType=DATE},
+           use_yn = #{row.useYn},
+           updated_by = #{row.actor},
+           updated_at = #{row.at, jdbcType=TIMESTAMP}
+     WHERE enter_cd = #{enterCd}
+       AND rule_id = #{row.ruleId}
+  </update>
+
+  <delete id="deleteSteps">
+    DELETE FROM leave_grant_rule_step WHERE enter_cd = #{enterCd} AND rule_id = #{ruleId}
+  </delete>
+
+  <insert id="insertStep">
+    INSERT INTO leave_grant_rule_step (enter_cd, rule_id, min_service_months, days)
+    VALUES (#{enterCd}, #{ruleId}, #{step.minServiceMonths}, #{step.days})
+  </insert>
+
+  <select id="isManaged" resultType="boolean">
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM leave_grant_rule
+                              WHERE enter_cd = #{enterCd} AND leave_type_code = #{leaveTypeCode})
+                  OR EXISTS (SELECT 1 FROM leave_ledger
+                              WHERE enter_cd = #{enterCd} AND leave_type_code = #{leaveTypeCode})
+                THEN 1 ELSE 0 END
+      FROM dual
+  </select>
+
+  <sql id="entryCols">
+    entry_id, emp_id, leave_type_code, entry_type, source, grant_key, grant_id, rule_id, request_id, entry_date,
+    days_num, days_den, valid_from, valid_to, memo, created_by, created_at
+  </sql>
+
+  <select id="findEntries" resultType="com.glassehr.attendance.LeaveGrantMapper$EntryRow">
+    SELECT <include refid="entryCols"/>
+      FROM leave_ledger
+     WHERE enter_cd = #{enterCd}
+       AND emp_id = #{empId}
+       <if test="leaveTypeCode != null">AND leave_type_code = #{leaveTypeCode}</if>
+     ORDER BY entry_date, entry_id
+  </select>
+
+  <select id="findEntry" resultType="com.glassehr.attendance.LeaveGrantMapper$EntryRow">
+    SELECT <include refid="entryCols"/>
+      FROM leave_ledger
+     WHERE enter_cd = #{enterCd}
+       AND entry_id = #{entryId}
+  </select>
+
+  <insert id="insertEntry" useGeneratedKeys="true" keyProperty="row.entryId" keyColumn="entry_id">
+    INSERT INTO leave_ledger (
+        enter_cd, emp_id, leave_type_code, entry_type, source, grant_key, grant_id, rule_id, request_id, entry_date,
+        days_num, days_den, valid_from, valid_to, memo, created_by, created_at)
+    VALUES (
+        #{enterCd}, #{row.empId}, #{row.leaveTypeCode}, #{row.entryType}, #{row.source},
+        #{row.grantKey, jdbcType=VARCHAR}, #{row.grantId, jdbcType=NUMERIC}, #{row.ruleId, jdbcType=NUMERIC},
+        #{row.requestId, jdbcType=NUMERIC}, #{row.entryDate, jdbcType=DATE}, #{row.daysNum}, #{row.daysDen},
+        #{row.validFrom, jdbcType=DATE}, #{row.validTo, jdbcType=DATE}, #{row.memo, jdbcType=VARCHAR},
+        #{row.createdBy}, #{row.createdAt, jdbcType=TIMESTAMP})
+  </insert>
+</mapper>

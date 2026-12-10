@@ -109,7 +109,7 @@ class LeaveServiceTest {
         when(emp.getGender()).thenReturn("F");
         service = new LeaveService(requests, days, employees, codes, leaveTypes, workHours,
                 new AnnualLeaveUsage(ledger, requests, days), approvals, new WorkPeriodGuard(store), rates,
-                familyLeave, Clock.fixed(NOW, ZoneOffset.UTC));
+                familyLeave, mock(LeaveGrantService.class), Clock.fixed(NOW, ZoneOffset.UTC));
         leaveType("AL", "연차", "ANNUAL", null, false, null);
         leaveType("FAM", "경조사", "COMPANY", true, false, new BigDecimal("2"));
         leaveType("SICK", "병가", "UNPAID", false, true, null);

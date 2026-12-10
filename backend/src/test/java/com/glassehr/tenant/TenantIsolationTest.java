@@ -312,6 +312,8 @@ class TenantIsolationTest {
 
         // 조회·수정: 다른 고객사 법인의 사원 ID 로 부르면 404, 데이터는 그대로.
         mvc.perform(get("/api/employees/" + otherEmp).cookie(s)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/attendance/leave-ledger").param("empId", String.valueOf(otherEmp)).cookie(s))
+                .andExpect(status().isNotFound()); // #160 휴가 원장
         mvc.perform(csrf(post("/api/employees/" + otherEmp + "/retire")).cookie(s).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"retireDate\":\"1903-02-01\",\"reasonCode\":\"RESIGNATION\"}"))
                 .andExpect(status().isNotFound());

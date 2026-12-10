@@ -21,6 +21,10 @@ public interface AnnualLeaveLedgerMapper {
     /** 기준일에 유효한 법인 산정 방식 설정(없으면 null = 입사일 기준). */
     BasisSetting findSetting(@Param("enterCd") String enterCd, @Param("date") LocalDate date);
 
+    /** 기간 중 처음 유효해지는 산정 방식 설정. 기간 시작일에 설정이 없을 때만 사용한다. */
+    EffectiveBasisSetting findFirstSetting(@Param("enterCd") String enterCd, @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
     /**
      * 원장 한 행. 일수 = daysNum / daysDen.
      *
@@ -36,5 +40,8 @@ public interface AnnualLeaveLedgerMapper {
 
     /** 산정 방식 설정. fiscalYearStartMmdd 는 FISCAL_YEAR 일 때만(MMDD). */
     record BasisSetting(String leaveBasis, String fiscalYearStartMmdd) {
+    }
+
+    record EffectiveBasisSetting(LocalDate validFrom, String leaveBasis, String fiscalYearStartMmdd) {
     }
 }
