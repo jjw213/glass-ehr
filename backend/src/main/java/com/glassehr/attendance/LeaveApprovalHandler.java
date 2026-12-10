@@ -49,21 +49,23 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
     private final WorkHoursService workHours;
     private final WorkPeriodGuard periods;
     private final StatutoryLeaveLegalRates statutoryRates;
+    private final LeaveGrantService grants;
     private final Clock clock;
 
     @Autowired
     public LeaveApprovalHandler(LeaveRequestRepository requests, LeaveRequestDayRepository days,
             AnnualLeaveUsage annual, EmployeeRepository employees, CommonCodeRepository codes,
             ApprovalDocRepository docs, WorkHoursService workHours, WorkPeriodGuard periods,
-            StatutoryLeaveLegalRates statutoryRates) {
-        this(requests, days, annual, employees, codes, docs, workHours, periods, statutoryRates,
+            StatutoryLeaveLegalRates statutoryRates, LeaveGrantService grants) {
+        this(requests, days, annual, employees, codes, docs, workHours, periods, statutoryRates, grants,
                 Clock.system(PunchDtos.SEOUL));
     }
 
     LeaveApprovalHandler(LeaveRequestRepository requests, LeaveRequestDayRepository days, AnnualLeaveUsage annual,
             EmployeeRepository employees, CommonCodeRepository codes, ApprovalDocRepository docs,
             WorkHoursService workHours, WorkPeriodGuard periods, StatutoryLeaveLegalRates statutoryRates,
-            Clock clock) {
+            LeaveGrantService grants, Clock clock) {
+        this.grants = grants;
         this.requests = requests;
         this.days = days;
         this.annual = annual;
@@ -119,6 +121,17 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
             AnnualLeaveAllocator.Result result = annual.recordUse(r, now);
             if (!result.ok()) {
                 throw new ApprovalException(HttpStatus.CONFLICT, "연차 잔여일수가 부족해 승인할 수 없어요: "
+                        + result.shortDate() + "에 " + result.shortage() + "일 모자라요");
+            }
+        } else if ((r.getProcessType() == LeaveRequest.ProcessType.COMPANY
+                || r.getProcessType() == LeaveRequest.ProcessType.UNPAID)
+                && grants.managed(enterCd, r.getLeaveTypeCode())) {
+            // 발생 규칙·부여가 있는 회사 휴가는 회사 휴가 원장(#160)에 USE 행을 남긴다(모자라면 409로 승인을 되돌린다).
+            employees.findForUpdate(enterCd, r.getEmpId())
+                    .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + r.getEmpId()));
+            AnnualLeaveAllocator.Result result = grants.recordUse(r, now);
+            if (!result.ok()) {
+                throw new ApprovalException(HttpStatus.CONFLICT, "휴가 잔여일수가 부족해 승인할 수 없어요: "
                         + result.shortDate() + "에 " + result.shortage() + "일 모자라요");
             }
         }
