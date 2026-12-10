@@ -167,6 +167,7 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM attendance_month_close_emp WHERE enter_cd = ?", other); // 월 근태 마감 확정본(#39)
         jdbc.update("DELETE FROM attendance_month_close WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM work_period_correction WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM work_period_schedule WHERE enter_cd = ?", other); // 마감 기간 일정(#220)
         jdbc.update("DELETE FROM work_period_hist WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM work_period WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM payroll_input WHERE enter_cd = ?", other); // 급여 입력 원장(#216)
