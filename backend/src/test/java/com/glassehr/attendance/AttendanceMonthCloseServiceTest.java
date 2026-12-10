@@ -19,6 +19,9 @@ import com.glassehr.attendance.AttendanceMonthCloseMapper.ClosedEmp;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.legalrate.LegalRateException;
+import com.glassehr.payroll.PayrollInputItem;
+import com.glassehr.payroll.PayrollInputSource;
+import com.glassehr.payroll.PayrollInputWriter;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
@@ -45,6 +48,7 @@ class AttendanceMonthCloseServiceTest {
     private WorkHoursService workHours;
     private EmployeeRepository employees;
     private WorkPeriodGuard periods;
+    private PayrollInputWriter payrollInputs;
     private AttendanceMonthCloseService service;
 
     private static Employee emp(long id, String hire, String retire) {
@@ -65,7 +69,8 @@ class AttendanceMonthCloseServiceTest {
         workHours = mock(WorkHoursService.class);
         employees = mock(EmployeeRepository.class);
         periods = mock(WorkPeriodGuard.class);
-        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods);
+        payrollInputs = mock(PayrollInputWriter.class);
+        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods, payrollInputs);
         when(periods.stage(ENTER, ATT, NOV)).thenReturn("REVIEW");
         when(mapper.pendingCorrections(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of());
@@ -130,6 +135,13 @@ class AttendanceMonthCloseServiceTest {
                 new MonthlyAttendanceTotals(1, 1, 1, 0, 540, 480, 0, 60, 0, 0, 0),
                 new MonthlyAttendanceTotals(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
                 new MonthlyAttendanceTotals(3, 1, 1, 0, 480, 480, 0, 0, 30, 0, 0));
+        // 확정한 연장·야간·휴일 분을 같은 귀속월 급여 입력 원장에 근태 월을 출처로 넣는다(#216).
+        verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.OVERTIME_MIN, 60, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
+        verify(payrollInputs).put(ENTER, 3L, NOV, PayrollInputItem.NIGHT_MIN, 30, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
+        verify(payrollInputs).put(ENTER, 2L, NOV, PayrollInputItem.OVERTIME_MIN, 0, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
     }
 
     @Test

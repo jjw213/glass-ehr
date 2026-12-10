@@ -1,0 +1,158 @@
+package com.glassehr.payroll;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.glassehr.payroll.PayrollInputStore.Row;
+import com.glassehr.payroll.PayrollInputWriter.Outcome;
+import com.glassehr.payroll.PayrollInputWriter.Result;
+import com.glassehr.workperiod.WorkPeriodException;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
+import com.glassehr.workperiod.WorkPeriodStore;
+import java.time.YearMonth;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+
+class PayrollInputWriterTest {
+
+    private static final String ENTER = "E01";
+    private static final YearMonth NOV = YearMonth.of(2026, 11);
+    private static final WorkPeriodKind PAY = WorkPeriodKind.PAYROLL_MONTH;
+    private static final PayrollInputItem OT = PayrollInputItem.OVERTIME_MIN;
+    private static final PayrollInputSource ATT = PayrollInputSource.ATTENDANCE;
+
+    private PayrollInputStore store;
+    private WorkPeriodGuard guard;
+    private WorkPeriodStore periodStore;
+    private PayrollInputWriter writer;
+
+    private static Row row(long id, long minutes, String source, String ref, String reason) {
+        return new Row(id, 1L, "202611", "OVERTIME_MIN", null, minutes, "MINUTE", source, ref, reason, "ACTIVE", "hr1",
+                null, null, null, null);
+    }
+
+    @BeforeEach
+    void setUp() {
+        store = mock(PayrollInputStore.class);
+        guard = mock(WorkPeriodGuard.class);
+        periodStore = mock(WorkPeriodStore.class);
+        writer = new PayrollInputWriter(store, guard, periodStore);
+        when(periodStore.lockStage(eq(ENTER), eq(PAY), any(), anyString())).thenReturn("INPUT");
+        when(store.findActive(any(), anyLong(), any(), any(), any(), any())).thenReturn(Optional.empty());
+    }
+
+    @Test
+    void 처음_넣으면_출처와_근거를_담아_한_행을_넣는다() {
+        when(store.insert(ENTER, 1L, NOV, OT, 120, ATT, "202611", "근태 월 마감 202611", "hr1")).thenReturn(10L);
+        Result r = writer.put(ENTER, 1L, NOV, OT, 120, ATT, " 202611 ", "근태 월 마감 202611", "hr1");
+        assertThat(r).isEqualTo(new Result(Outcome.INSERTED, 10L));
+        verify(guard).requireOpen(ENTER, PAY, NOV);
+    }
+
+    @Test
+    void 같은_출처를_같은_값으로_다시_넣으면_중복_적재하지_않는다() {
+        when(store.findActive(ENTER, 1L, NOV, ATT, "202611", "OVERTIME_MIN"))
+                .thenReturn(Optional.of(row(10L, 120, "ATTENDANCE", "202611", "근태 월 마감 202611")));
+        Result r = writer.put(ENTER, 1L, NOV, OT, 120, ATT, "202611", "근태 월 마감 202611", "hr1");
+        assertThat(r).isEqualTo(new Result(Outcome.UNCHANGED, 10L));
+        verify(store, never()).insert(any(), anyLong(), any(), any(), anyLong(), any(), any(), any(), any());
+        verify(store, never()).cancel(any(), anyLong(), any(), any());
+    }
+
+    @Test
+    void 같은_출처를_다른_값으로_다시_넣으면_앞_행을_취소하고_새_행을_넣는다() {
+        when(store.findActive(ENTER, 1L, NOV, ATT, "202611", "OVERTIME_MIN"))
+                .thenReturn(Optional.of(row(10L, 120, "ATTENDANCE", "202611", "근태 월 마감 202611")));
+        when(store.insert(ENTER, 1L, NOV, OT, 180, ATT, "202611", "근태 월 마감 202611", "hr1")).thenReturn(11L);
+        Result r = writer.put(ENTER, 1L, NOV, OT, 180, ATT, "202611", "근태 월 마감 202611", "hr1");
+        assertThat(r).isEqualTo(new Result(Outcome.REPLACED, 11L));
+        verify(store).cancel(ENTER, 10L, "hr1", PayrollInputWriter.REPLACED);
+    }
+
+    @Test
+    void 값이_0이면_앞_행만_취소하고_없으면_아무것도_하지_않는다() {
+        assertThat(writer.put(ENTER, 1L, NOV, OT, 0, ATT, "202611", null, "hr1"))
+                .isEqualTo(new Result(Outcome.NOTHING, null));
+        when(store.findActive(ENTER, 1L, NOV, ATT, "202611", "OVERTIME_MIN"))
+                .thenReturn(Optional.of(row(10L, 120, "ATTENDANCE", "202611", null)));
+        assertThat(writer.put(ENTER, 1L, NOV, OT, 0, ATT, "202611", null, "hr1"))
+                .isEqualTo(new Result(Outcome.CANCELLED, 10L));
+        verify(store).cancel(ENTER, 10L, "hr1", PayrollInputWriter.REPLACED);
+        verify(store, never()).insert(any(), anyLong(), any(), any(), anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 마감된_귀속월에는_넣지도_바꾸지도_못하고_409() {
+        doThrow(new WorkPeriodException(HttpStatus.CONFLICT, "2026-11 급여 월이 마감되어 바꿀 수 없어요"))
+                .when(guard).requireOpen(ENTER, PAY, NOV);
+        when(store.findActive(ENTER, 1L, NOV, ATT, "202611", "OVERTIME_MIN"))
+                .thenReturn(Optional.of(row(10L, 120, "ATTENDANCE", "202611", null)));
+        assertThatThrownBy(() -> writer.put(ENTER, 1L, NOV, OT, 180, ATT, "202611", null, "hr1"))
+                .isInstanceOfSatisfying(WorkPeriodException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(store, never()).cancel(any(), anyLong(), any(), any());
+        verify(store, never()).insert(any(), anyLong(), any(), any(), anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 마감된_귀속월_행은_취소도_409() {
+        when(store.find(ENTER, 10L)).thenReturn(Optional.of(row(10L, 120, "MANUAL", "202611", "수기")));
+        doThrow(new WorkPeriodException(HttpStatus.CONFLICT, "마감")).when(guard).requireOpen(ENTER, PAY, NOV);
+        assertThatThrownBy(() -> writer.cancel(ENTER, 10L, "잘못 넣음", "hr1"))
+                .isInstanceOf(WorkPeriodException.class);
+        verify(store, never()).cancel(any(), anyLong(), any(), any());
+    }
+
+    @Test
+    void 취소는_사유가_필요하고_다른_법인_행이면_404() {
+        assertThatThrownBy(() -> writer.cancel(ENTER, 10L, " ", "hr1"))
+                .isInstanceOfSatisfying(PayrollInputException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        when(store.find(ENTER, 99L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> writer.cancel(ENTER, 99L, "잘못 넣음", "hr1"))
+                .isInstanceOfSatisfying(PayrollInputException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void 열린_월의_행을_취소하면_누가_왜_취소했는지_남긴다() {
+        Row r = row(10L, 120, "MANUAL", "202611", "수기");
+        when(store.find(ENTER, 10L)).thenReturn(Optional.of(r));
+        when(store.cancel(ENTER, 10L, "hr1", "잘못 넣음")).thenReturn(1);
+        writer.cancel(ENTER, 10L, " 잘못 넣음 ", "hr1");
+        verify(guard).requireOpen(ENTER, PAY, NOV);
+        verify(store).cancel(ENTER, 10L, "hr1", "잘못 넣음");
+    }
+
+    @Test
+    void 수기_파일은_근거가_필요하고_음수는_수기에서만() {
+        assertThatThrownBy(() -> writer.put(ENTER, 1L, NOV, OT, 60, PayrollInputSource.MANUAL, "202611", " ", "hr1"))
+                .isInstanceOf(PayrollInputException.class);
+        assertThatThrownBy(() -> writer.put(ENTER, 1L, NOV, OT, -60, ATT, "202611", "근태", "hr1"))
+                .isInstanceOf(PayrollInputException.class);
+        assertThatThrownBy(() -> writer.put(ENTER, 1L, NOV, OT, 60, ATT, " ", "근태", "hr1"))
+                .isInstanceOf(PayrollInputException.class);
+        verify(guard, never()).requireOpen(any(), any(), any());
+    }
+
+    @Test
+    void 계산까지_한_월의_원장이_바뀌면_입력_단계로_되돌리고_이력을_남긴다() {
+        when(periodStore.lockStage(eq(ENTER), eq(PAY), eq(NOV), anyString())).thenReturn("CALCULATED");
+        when(store.insert(any(), anyLong(), any(), any(), anyLong(), any(), any(), any(), any())).thenReturn(10L);
+        writer.put(ENTER, 1L, NOV, OT, 60, ATT, "202611", "근태", "hr1");
+        verify(periodStore).changeStage(ENTER, PAY, NOV, "REVERT", "CALCULATED", "INPUT",
+                PayrollInputWriter.INVALIDATED, "hr1", null);
+    }
+}
