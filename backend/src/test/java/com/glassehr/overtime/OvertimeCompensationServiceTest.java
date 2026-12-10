@@ -486,6 +486,24 @@ class OvertimeCompensationServiceTest {
     }
 
     @Test
+    void 휴일_인정_단위_보정이_초과분으로_옮겨_가면_음수_차감으로_보존한다() {
+        // 휴일 9:00~17:07(휴게 없음) 487분: 실제 이내 480·초과 7, 15분 올림 인정으로 집계 행은 480·15.
+        // 9:00~9:05 갈음 → 남은 실제 475·7(482분)은 인정 495분, 이내 475·초과 20. 차감은 이내 5·초과 -5.
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.HOLIDAY, DAY.atTime(9, 0), DAY.atTime(9, 5))));
+        WorkHoursCalculator.Interval work = new WorkHoursCalculator.Interval(DAY.atTime(9, 0), DAY.atTime(17, 7));
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "HOLIDAY", DAY.atTime(9, 0), DAY.atTime(17, 7), 0, 480, 15));
+        Map<LocalDate, WorkHoursService.WorkSpan> spans =
+                Map.of(DAY, span(work, List.of(), UNIT15_UP, WorkHoursCalculator.DayKind.HOLIDAY, 0, 480, 7));
+
+        assertThat(service.compLeavePayrollDeductions(ENTER, 7L, DAY, DAY, rows, spans))
+                .containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 0, 5, -5));
+    }
+
+    @Test
     void 합의_없이_기본_방식을_보상휴가로_저장할_수_없다() {
         OvertimeCompSettingValidator v = new OvertimeCompSettingValidator(guard, scope);
         assertThatThrownBy(() -> v.validate(ENTER, EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, DAY, 1))

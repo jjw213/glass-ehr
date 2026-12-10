@@ -178,6 +178,19 @@ class AttendanceMonthCloseServiceTest {
     }
 
     @Test
+    void 휴일_인정_단위_보정이_초과분으로_옮겨_간_음수_차감은_초과분_지급에_더한다() {
+        // 집계 480·15에서 이내 5분 갈음, 인정 보정 5분이 초과분으로 옮겨 감(#216 리뷰): 남은 지급 대상 475·20.
+        MonthlyAttendanceTotals actual = AttendanceMonthCloseService.deductCompLeave(
+                new MonthlyAttendanceTotals(1, 0, 1, 0, 495, 0, 0, 0, 0, 480, 15),
+                Map.of(LocalDate.of(2026, 11, 1),
+                        MonthlyAttendanceTotalsTest.row(1, "2026-11-01", "HOLIDAY", 0, 0, 0, 0, 0, 480, 15)),
+                List.of(new PayrollDeduction(LocalDate.of(2026, 11, 1), 0, 0, 5, -5)));
+
+        assertThat(actual.holidayMinutes()).isEqualTo(475);
+        assertThat(actual.holidayExcessMinutes()).isEqualTo(20);
+    }
+
+    @Test
     void 보상휴가_차감은_그_날_실제_집계시간을_넘지_않고_다른_날_지급분을_줄이지_않는다() {
         // 1일 240분 보상휴가 신청이 남아도 1일 실연장은 0분, 2일 지급 대상 연장 120분은 그대로 급여에 넣는다(#216 리뷰).
         MonthlyAttendanceTotals actual = AttendanceMonthCloseService.deductCompLeave(

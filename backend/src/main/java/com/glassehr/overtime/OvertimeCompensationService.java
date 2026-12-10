@@ -42,7 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OvertimeCompensationService {
 
-    /** 보상휴가로 갈음한 제56조 수당 항목별 근로시간(분). */
+    /** 보상휴가로 갈음한 제56조 수당 항목별 근로시간(분). 휴일 이내·초과는 인정 단위 보정이 옮겨 가면 한쪽이 음수일 수 있다. */
     public record PayrollDeduction(LocalDate workDate, int overtimeMinutes, int nightMinutes,
             int holidayMinutes, int holidayExcessMinutes) {
     }
@@ -307,9 +307,11 @@ public class OvertimeCompensationService {
             restExcess = Math.max(0, keptTotal - threshold);
         }
         int restWithin = keptTotal - restExcess;
+        // 인정 단위 보정이 이내↔초과 사이로 옮겨 가면 한쪽 차이는 음수가 된다(예: 15분 올림, 487분 중 앞 5분 갈음 →
+        // 원래 480·15, 남은 475·20). 음수를 0으로 자르면 남은 지급 대상이 줄어드므로 휴일 두 항목은 차이를 그대로 넘긴다.
         return new PayrollDeduction(d, Math.max(0, overtime), Math.max(0, night),
-                Math.max(0, full.holidayMinutes() - restWithin),
-                Math.max(0, full.holidayExcessMinutes() - restExcess));
+                full.holidayMinutes() - restWithin,
+                full.holidayExcessMinutes() - restExcess);
     }
 
     private static int clamp(int v, int max) {
