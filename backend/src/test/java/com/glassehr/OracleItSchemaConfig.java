@@ -565,6 +565,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V086__work_period_schedule.sql"))
                     .execute(dataSource);
         }
+        Integer documentTemplate = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'DOC_TEMPLATE'", Integer.class);
+        if (documentTemplate == null || documentTemplate == 0) {
+            // #221: 문서 양식·버전과 발급 PDF 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V087__document_template.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
