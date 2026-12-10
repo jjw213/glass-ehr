@@ -80,6 +80,29 @@ describe('AttendanceStatusPage (#40)', () => {
     expect(teamMonth).toHaveBeenLastCalledWith(11, expect.stringMatching(/^\d{4}-\d{2}$/));
   });
 
+  it('팀 월간 표: 반차일의 휴가와 실제 근무·연장 시간을 함께 표시한다', async () => {
+    data.me.permissions = ['EMP_READ_DEPT'];
+    const api = createMockAttendanceStatusApi();
+    const teamMonth = api.teamMonth.bind(api);
+    vi.spyOn(api, 'teamMonth').mockImplementation(async (deptId, month) => {
+      const result = await teamMonth(deptId, month);
+      result.employees[1].days[2] = {
+        ...result.employees[1].days[2],
+        workedMinutes: 240,
+        overtimeMinutes: 30,
+      };
+      return result;
+    });
+
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '팀 현황').click());
+    await flush();
+
+    const halfDayCell = host.querySelectorAll('.att-month tbody tr')[1].querySelectorAll('td')[2];
+    expect(halfDayCell.textContent).toContain('4:00 (0:30)');
+    expect(halfDayCell.textContent).toContain('연차');
+  });
+
   it('엑셀 내려받기: 서버 파일을 저장하고(서버가 다운로드 로그를 남김), 거절되면 오류를 알린다', async () => {
     data.me.permissions = ['EMP_READ_ALL'];
     const api = createMockAttendanceStatusApi();

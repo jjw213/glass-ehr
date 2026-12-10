@@ -242,9 +242,8 @@ function TeamStatus({ api, save }: { api: AttendanceStatusApi; save: (f: Downloa
                     <th scope="row" className="att-month__name">{e.name}</th>
                     {e.days.map((d) => (
                       <td key={d.date} className={cx('num', d.dayKind !== 'WORKDAY' && d.dayKind && 'off')} title={`${e.name} ${d.date}`}>
-                        {d.leaveName ? <span className={cx('att-cal__leave', d.leavePending && 'pending')}>{d.leaveName}</span>
-                          : d.workedMinutes ? <>{hm(d.workedMinutes)}{d.overtimeMinutes ? <span className="att-cal__ot"> ({hm(d.overtimeMinutes)})</span> : null}</>
-                          : null}
+                        {d.workedMinutes ? <>{hm(d.workedMinutes)}{d.overtimeMinutes ? <span className="att-cal__ot"> ({hm(d.overtimeMinutes)})</span> : null}</> : null}
+                        {d.leaveName ? <span className={cx('att-cal__leave', d.leavePending && 'pending')}>{d.leaveName}</span> : null}
                         {d.missingOut && <span className="att-month__warn" aria-label="퇴근 기록 없음">!</span>}
                       </td>
                     ))}
