@@ -210,17 +210,8 @@ public class WorkHoursService {
                 int contract = scheduledDay ? pattern.get().getDailyContractMinutes() : 0;
                 WorkPolicyRules.Policy policy = resolved.forPattern(pattern.map(WorkPattern::getPatternId).orElse(null));
                 Shift shift = pairShift(punchList, corrected, d);
-                LocalDateTime schedStart = null;
-                LocalDateTime schedEnd = null;
-                if (scheduledDay) {
-                    WorkPatternRules.Spec spec = pattern.get().spec();
-                    schedStart = d.atStartOfDay().plusMinutes(spec.workStartMin());
-                    schedEnd = schedStart.plusMinutes(
-                            WorkPatternRules.spanMinutes(spec.workStartMin(), spec.workEndMin()));
-                }
                 // 정시 인정·이른 출근·퇴근 누락·계획 기준을 정책으로 적용한 집계 구간. 행의 출퇴근 시각은 원래 기록 그대로.
-                WorkPolicyRules.Recorded rec = WorkPolicyRules.record(policy, shift.start(), shift.end(), schedStart,
-                        schedEnd);
+                WorkPolicyRules.Recorded rec = recorded(policy, shift, pattern, scheduledDay, d);
                 issues.addAll(rec.issues());
                 List<Interval> work = rec.end() == null ? List.of() : List.of(new Interval(rec.start(), rec.end()));
                 List<Interval> breaks = pattern.map(p -> scheduledBreaks(p.spec(), d)).orElse(List.of());
@@ -258,6 +249,19 @@ public class WorkHoursService {
             }
         }
         return rows;
+    }
+
+    /** 근무일 d 의 출퇴근에 근무 정책을 적용한 집계 구간. 소정근로일이면 근무유형 시업·종업을 정책 기준으로 넘긴다. */
+    private static WorkPolicyRules.Recorded recorded(WorkPolicyRules.Policy policy, Shift shift,
+            Optional<WorkPattern> pattern, boolean scheduledDay, LocalDate d) {
+        LocalDateTime schedStart = null;
+        LocalDateTime schedEnd = null;
+        if (scheduledDay) {
+            WorkPatternRules.Spec spec = pattern.get().spec();
+            schedStart = d.atStartOfDay().plusMinutes(spec.workStartMin());
+            schedEnd = schedStart.plusMinutes(WorkPatternRules.spanMinutes(spec.workStartMin(), spec.workEndMin()));
+        }
+        return WorkPolicyRules.record(policy, shift.start(), shift.end(), schedStart, schedEnd);
     }
 
     private record Meta(Long patternId, Shift shift, Set<String> issues, WorkHoursLegalRules.Applied applied,
@@ -376,22 +380,39 @@ public class WorkHoursService {
     }
 
     /**
-     * [from, to](양 끝 포함) 날마다 근태 집계({@link #recalculate})가 실근로에서 뺀 휴게 구간(배정 근무유형 기준).
-     * 근무유형이 없는 날은 빈 목록. 사원은 enterCd 법인 사원이어야 한다(호출하는 쪽이 확인).
+     * 근태 집계가 근무일 하루에 실근로로 본 구간. work 는 출퇴근에 근무 정책(퇴근 누락의 종업 시각 인정 등)을 적용한
+     * 구간이고 자정을 넘긴 계속근로도 출근일에 붙는다. 구간을 정하지 못한 날은 null. breaks 는 그 날 뺀 휴게 구간.
+     */
+    public record WorkSpan(Interval work, List<Interval> breaks) {
+    }
+
+    /**
+     * [from, to](양 끝 포함) 근무일마다 {@link #recalculate}와 같은 규칙(출퇴근 짝짓기·승인 정정·근무 정책·근무유형 휴게)으로
+     * 정한 {@link WorkSpan}. 저장하지 않는다. 사원은 enterCd 법인 사원이어야 한다(호출하는 쪽이 확인).
      */
     @Transactional(readOnly = true)
-    public Map<LocalDate, List<Interval>> breaksByDate(String enterCd, long empId, LocalDate from, LocalDate to) {
+    public Map<LocalDate, WorkSpan> workSpansByDate(String enterCd, long empId, LocalDate from, LocalDate to) {
+        // 마지막 날 야간 근무의 퇴근과 다음 근무일 첫 출근까지 본다(compute 와 같은 범위).
+        List<PunchRecord> punchList = mapper.findPunches(enterCd, empId, from, to.plusDays(2));
+        Map<LocalDate, CorrectedShift> corrected = correctedShifts(enterCd, empId, from, to.plusDays(2));
+        Set<LocalDate> holidayDates = holidays.holidayDates(enterCd, from, to.plusDays(1));
         List<EmpWorkPattern> assignList = assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId);
         Map<Long, WorkPattern> patternById = new HashMap<>();
         for (EmpWorkPattern a : assignList) {
             patternById.computeIfAbsent(a.getPatternId(), id -> patterns.findByEnterCdAndPatternId(enterCd, id)
                     .orElseThrow(() -> new IllegalStateException("배정된 근무유형이 없어요: " + id)));
         }
-        Map<LocalDate, List<Interval>> out = new HashMap<>();
+        WorkPolicyService.Resolved resolved = policies.resolved(enterCd);
+        Map<LocalDate, WorkSpan> out = new HashMap<>();
         for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
             LocalDate day = d;
-            out.put(d, patternOn(assignList, patternById, d).map(p -> scheduledBreaks(p.spec(), day))
-                    .orElse(List.of()));
+            Optional<WorkPattern> pattern = patternOn(assignList, patternById, d);
+            boolean scheduledDay = dayKind(pattern, holidayDates, d) == DayKind.WORKDAY && pattern.isPresent();
+            WorkPolicyRules.Policy policy = resolved.forPattern(pattern.map(WorkPattern::getPatternId).orElse(null));
+            WorkPolicyRules.Recorded rec = recorded(policy, pairShift(punchList, corrected, d), pattern, scheduledDay,
+                    d);
+            Interval work = rec.end() == null ? null : new Interval(rec.start(), rec.end());
+            out.put(d, new WorkSpan(work, pattern.map(p -> scheduledBreaks(p.spec(), day)).orElse(List.of())));
         }
         return out;
     }
