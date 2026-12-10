@@ -124,12 +124,6 @@ class AttendanceMonthCloseServiceTest {
                 MonthlyAttendanceTotalsTest.row(3, "2026-11-11", "WORKDAY", 0, 480, 0, 0, 0, 0, 0),
                 MonthlyAttendanceTotalsTest.row(4, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 0, 0, 0)));
         when(mapper.maxCloseSeq(ENTER, "202611")).thenReturn(1);
-        OvertimeRequest premium1 = mock(OvertimeRequest.class);
-        when(premium1.getWorkDate()).thenReturn(LocalDate.of(2026, 11, 2));
-        when(compensations.premiumPayable(ENTER, 1L, FROM, TO)).thenReturn(List.of(premium1));
-        OvertimeRequest premium3 = mock(OvertimeRequest.class);
-        when(premium3.getWorkDate()).thenReturn(LocalDate.of(2026, 11, 2));
-        when(compensations.premiumPayable(ENTER, 3L, FROM, TO)).thenReturn(List.of(premium3));
 
         service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
 
@@ -151,6 +145,23 @@ class AttendanceMonthCloseServiceTest {
         verify(payrollInputs).put(ENTER, 3L, NOV, PayrollInputItem.NIGHT_MIN, 30, PayrollInputSource.ATTENDANCE,
                 "202611", "근태 월 마감 202611", "hr1");
         verify(payrollInputs).put(ENTER, 2L, NOV, PayrollInputItem.OVERTIME_MIN, 0, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
+    }
+
+    @Test
+    void 승인_신청이_없는_야간근로는_급여에_유지하고_보상휴가로_대체한_날만_제외한다() {
+        Employee one = emp(1, "2020-01-01", null);
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(one));
+        when(mapper.findMonthRows(ENTER, FROM, TO)).thenReturn(List.of(
+                MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 60, 0, 0),
+                MonthlyAttendanceTotalsTest.row(1, "2026-11-03", "WORKDAY", 0, 480, 0, 0, 30, 0, 0)));
+        OvertimeRequest compLeave = mock(OvertimeRequest.class);
+        when(compLeave.getWorkDate()).thenReturn(LocalDate.of(2026, 11, 3));
+        when(compensations.compLeaveReplaced(ENTER, 1L, FROM, TO)).thenReturn(List.of(compLeave));
+
+        service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
+
+        verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.NIGHT_MIN, 60, PayrollInputSource.ATTENDANCE,
                 "202611", "근태 월 마감 202611", "hr1");
     }
 

@@ -179,4 +179,11 @@ public class OvertimeCompensationService {
         return requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodNotOrderByWorkDateAscStartAtAsc(
                 enterCd, empId, from, to, OvertimeRequest.Status.APPROVED, CompensationMethod.COMP_LEAVE);
     }
+
+    /** [from, to] 근로일 중 제57조 보상휴가로 제56조 임금 지급을 갈음한 승인 신청. */
+    @Transactional(readOnly = true)
+    public List<OvertimeRequest> compLeaveReplaced(String enterCd, long empId, LocalDate from, LocalDate to) {
+        return requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                enterCd, empId, from, to, OvertimeRequest.Status.APPROVED, CompensationMethod.COMP_LEAVE);
+    }
 }

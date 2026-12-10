@@ -148,10 +148,10 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         byEmp.forEach((empId, rows) -> {
             MonthlyAttendanceTotals t = MonthlyAttendanceTotals.sum(empId, rows);
             mapper.insertEmp(enterCd, m, seq, t);
-            Set<LocalDate> payableDates = compensations.premiumPayable(enterCd, empId, monthStart, monthEnd).stream()
+            Set<LocalDate> compLeaveDates = compensations.compLeaveReplaced(enterCd, empId, monthStart, monthEnd).stream()
                     .map(r -> r.getWorkDate()).collect(Collectors.toSet());
             MonthlyAttendanceTotals payable = MonthlyAttendanceTotals.sum(empId,
-                    rows.stream().filter(r -> payableDates.contains(r.workDate())).toList());
+                    rows.stream().filter(r -> !compLeaveDates.contains(r.workDate())).toList());
             toPayrollInput(enterCd, month, payable, actorLoginId);
         });
     }

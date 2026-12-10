@@ -245,6 +245,14 @@ class OvertimeCompensationServiceTest {
     }
 
     @Test
+    void 보상휴가로_대체한_승인_신청을_조회한다() {
+        service.compLeaveReplaced(ENTER, 7L, DAY, DAY);
+
+        verify(requests).findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY, DAY, OvertimeRequest.Status.APPROVED, CompensationMethod.COMP_LEAVE);
+    }
+
+    @Test
     void 합의_없이_기본_방식을_보상휴가로_저장할_수_없다() {
         OvertimeCompSettingValidator v = new OvertimeCompSettingValidator(guard, scope);
         assertThatThrownBy(() -> v.validate(ENTER, EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, DAY, 1))
