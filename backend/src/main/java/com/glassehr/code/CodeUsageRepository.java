@@ -52,6 +52,13 @@ public class CodeUsageRepository {
 
     /** 참조 행 목록(일자 최근 순). */
     public List<UsageRow> rows(String enterCd, Ref ref, String code, int offset, int limit) {
+        if (!ref.employeeScoped()) {
+            String sql = "SELECT CAST(NULL AS VARCHAR2(50)) AS emp_no, CAST(NULL AS VARCHAR2(100)) AS emp_name, t."
+                    + ref.dateColumn() + " AS d FROM " + ref.table() + " t WHERE t.enter_cd = :e AND " + matches(ref)
+                    + " ORDER BY d DESC NULLS LAST, ROWIDTOCHAR(t.ROWID)"
+                    + " OFFSET :o ROWS FETCH NEXT :n ROWS ONLY";
+            return queryRows(sql, enterCd, code, offset, limit);
+        }
         String from = ref.isEmployeeTable()
                 ? "employee t"
                 : ref.table() + " t JOIN employee emp ON emp.enter_cd = t.enter_cd AND emp.emp_id = t.emp_id";
@@ -60,6 +67,10 @@ public class CodeUsageRepository {
                 + " WHERE t.enter_cd = :e AND " + matches(ref)
                 + " ORDER BY d DESC NULLS LAST, " + who + ".emp_no, ROWIDTOCHAR(t.ROWID)"
                 + " OFFSET :o ROWS FETCH NEXT :n ROWS ONLY";
+        return queryRows(sql, enterCd, code, offset, limit);
+    }
+
+    private List<UsageRow> queryRows(String sql, String enterCd, String code, int offset, int limit) {
         MapSqlParameterSource p = params(enterCd, code).addValue("o", offset).addValue("n", limit);
         return jdbc.query(sql, p, (rs, i) -> {
             Date d = rs.getDate("d");

@@ -634,10 +634,10 @@ public class LeaveGrantService {
     @Transactional(readOnly = true)
     public LedgerView ledger(AuthUser user, long empId) {
         String enterCd = user.enterCd();
+        employees.findByEnterCdAndEmpId(enterCd, empId).orElseThrow(() -> AttendanceException.notFound("사원이 없어요"));
         if (!user.has(Permission.LEAVE_GRANT_MANAGE) && !user.isSelf(empId)) {
             throw new AttendanceException(HttpStatus.FORBIDDEN, "다른 사원의 휴가 원장은 볼 수 없어요", List.of());
         }
-        employees.findByEnterCdAndEmpId(enterCd, empId).orElseThrow(() -> AttendanceException.notFound("사원이 없어요"));
         List<EntryRow> entries = mapper.findEntries(enterCd, empId, null);
         List<GrantBalance> grants = balances(entries).values().stream()
                 .map(b -> new GrantBalance(b.grant.entryId, b.grant.leaveTypeCode, b.grant.validFrom, b.grant.validTo,
