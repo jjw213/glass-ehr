@@ -1,0 +1,443 @@
+package com.glassehr.attendance;
+
+import com.glassehr.attendance.DailyWorkSummaryMapper.EmpPunch;
+import com.glassehr.attendance.DailyWorkSummaryMapper.PunchRecord;
+import com.glassehr.attendance.LeaveDtos.LeaveView;
+import com.glassehr.attendance.LeaveDtos.TeamLeaveView;
+import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.Permission;
+import com.glassehr.employee.Employee;
+import com.glassehr.employee.EmployeeCsv;
+import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.org.OrgDeptService;
+import com.glassehr.org.OrgDtos.DeptNode;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 근태 현황(#40). 저장된 일별 집계(attendance_daily_summary)·출퇴근 기록·휴가 신청을 읽어 보여 주기만 한다(계산·저장 없음).
+ * <ul>
+ *   <li>개인 월간 캘린더: 로그인 사원 본인의 날마다 근무구분·출퇴근·근무/연장/야간/휴일 분·휴가</li>
+ *   <li>팀 현황: 한 부서의 오늘 상태(근무 중·퇴근·휴가·미출근·휴무)와 월간 표. 전체 조회 권한은 모든 부서,
+ *       부서장은 맡은 부서·하위부서만. 법정휴가 종류명은 {@link LeaveService#team}이 가린다(#36)</li>
+ * </ul>
+ */
+@Service
+public class AttendanceStatusService {
+
+    /** Oracle IN 목록 한도(1000)보다 작게 나눠 조회한다. */
+    private static final int IN_CHUNK = 500;
+    private static final String APPROVED = LeaveRequest.Status.APPROVED.name();
+    private static final String IN_PROGRESS = LeaveRequest.Status.IN_PROGRESS.name();
+    private static final DateTimeFormatter HM = DateTimeFormatter.ofPattern("HH:mm");
+
+    private final DailyWorkSummaryMapper mapper;
+    private final WorkHoursService workHours;
+    private final LeaveService leaves;
+    private final EmployeeRepository employees;
+    private final OrgDeptService org;
+    private final Clock clock;
+
+    @Autowired
+    public AttendanceStatusService(DailyWorkSummaryMapper mapper, WorkHoursService workHours, LeaveService leaves,
+            EmployeeRepository employees, OrgDeptService org) {
+        this(mapper, workHours, leaves, employees, org, Clock.system(WorkHoursService.SEOUL));
+    }
+
+    AttendanceStatusService(DailyWorkSummaryMapper mapper, WorkHoursService workHours, LeaveService leaves,
+            EmployeeRepository employees, OrgDeptService org, Clock clock) {
+        this.mapper = mapper;
+        this.workHours = workHours;
+        this.leaves = leaves;
+        this.employees = employees;
+        this.org = org;
+        this.clock = clock.withZone(WorkHoursService.SEOUL);
+    }
+
+    /** 그날 휴가 하나. status = IN_PROGRESS(결재 중)·APPROVED. */
+    public record LeaveMark(String typeName, String unit, String status) {
+    }
+
+    /**
+     * 캘린더 하루. calculated = 일별 집계가 있는지(없으면 분 값은 null). firstIn/lastOut 은 원시 출퇴근 기록(정정 전).
+     */
+    public record CalendarDay(LocalDate date, String dayKind, LocalDateTime firstIn, LocalDateTime lastOut,
+            boolean calculated, Integer workedMinutes, Integer overtimeMinutes, Integer nightMinutes,
+            Integer holidayMinutes, Integer leaveMinutes, String issues, List<LeaveMark> leaves) {
+    }
+
+    /** 월 합계. leaveDays = 승인 휴가가 있는 날 수(반차 포함). */
+    public record Totals(int workedMinutes, int overtimeMinutes, int nightMinutes, int holidayMinutes,
+            int leaveDays) {
+    }
+
+    public record MyMonth(YearMonth month, long empId, String empName, List<CalendarDay> days, Totals totals) {
+    }
+
+    public record DeptOption(long deptId, String name) {
+    }
+
+    /** 오늘 상태. 휴가는 출퇴근 기록이 없을 때만(반차 후 출근하면 근무 중·퇴근). */
+    public enum TodayStatus { WORKING, DONE, LEAVE, NOT_IN, OFF }
+
+    public record EmpToday(long empId, String empNo, String name, TodayStatus status, LocalDateTime firstIn,
+            LocalDateTime lastOut, String leaveName) {
+    }
+
+    public record TeamToday(LocalDate date, Long deptId, String deptName, List<DeptOption> depts,
+            Map<TodayStatus, Integer> counts, List<EmpToday> employees) {
+    }
+
+    /** 팀 월간 표 한 칸. leaveName 은 가린 이름일 수 있다. missingOut = 출근만 있고 퇴근 기록이 없음. */
+    public record TeamDay(LocalDate date, String dayKind, Integer workedMinutes, Integer overtimeMinutes,
+            String leaveName, boolean leavePending, LocalDateTime firstIn, LocalDateTime lastOut,
+            boolean missingOut) {
+    }
+
+    public record EmpMonth(long empId, String empNo, String name, List<TeamDay> days, Totals totals) {
+    }
+
+    public record TeamMonth(YearMonth month, Long deptId, String deptName, List<DeptOption> depts,
+            List<EmpMonth> employees) {
+    }
+
+    /** 내보낸 파일과 로그 대상. */
+    public record Export(String fileName, String csv, List<Long> empIds) {
+    }
+
+    // ---------------------------------------------------------------- 개인
+
+    /** 로그인 사원 본인의 월간 캘린더. 사원과 연결되지 않은 계정은 403. */
+    @Transactional(readOnly = true)
+    public MyMonth myMonth(AuthUser user, YearMonth month) {
+        if (user.empId() == null) {
+            throw new AttendanceException(HttpStatus.FORBIDDEN, "사원과 연결된 계정만 볼 수 있어요", List.of());
+        }
+        String enterCd = user.enterCd();
+        long empId = user.empId();
+        Employee e = employees.findByEnterCdAndEmpId(enterCd, empId)
+                .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + empId));
+        LocalDate from = month.atDay(1);
+        LocalDate to = month.atEndOfMonth();
+
+        Map<LocalDate, String> kinds = new HashMap<>();
+        for (WorkHoursService.ScheduledDay d : workHours.scheduledDays(enterCd, empId, from, to)) {
+            kinds.put(d.date(), d.kind().name());
+        }
+        Map<LocalDate, DailyWorkSummaryRow> sums = new HashMap<>();
+        for (DailyWorkSummaryRow r : mapper.findRange(enterCd, empId, from, to)) {
+            sums.put(r.workDate(), r);
+        }
+        Map<LocalDate, WorkHoursService.Shift> inOut = shifts(
+                mapper.findPunches(enterCd, empId, from, to.plusDays(1)), from, to);
+        Map<LocalDate, List<LeaveMark>> marks = new HashMap<>();
+        for (LeaveView v : leaves.list(user, empId, from, to)) {
+            if (!APPROVED.equals(v.status()) && !IN_PROGRESS.equals(v.status())) {
+                continue;
+            }
+            for (LeaveDtos.DayView d : v.leaveDays()) {
+                if (!d.date().isBefore(from) && !d.date().isAfter(to)) {
+                    marks.computeIfAbsent(d.date(), k -> new ArrayList<>())
+                            .add(new LeaveMark(v.leaveTypeName(), v.unit(), v.status()));
+                }
+            }
+        }
+
+        List<CalendarDay> days = new ArrayList<>();
+        for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+            DailyWorkSummaryRow s = sums.get(d);
+            WorkHoursService.Shift io = inOut.get(d);
+            String kind = s != null ? s.dayKind() : kinds.get(d);
+            days.add(new CalendarDay(d, kind, io == null ? null : io.start(), io == null ? null : io.end(), s != null,
+                    s == null ? null : s.workedMinutes(), s == null ? null : s.overtimeMinutes(),
+                    s == null ? null : s.nightMinutes(), s == null ? null : holidayMinutes(s),
+                    s == null ? null : s.leaveMinutes(), s == null ? null : s.issues(),
+                    marks.getOrDefault(d, List.of())));
+        }
+        int leaveDays = (int) days.stream()
+                .filter(c -> c.leaves().stream().anyMatch(m -> APPROVED.equals(m.status()))).count();
+        Totals totals = new Totals(sum(sums.values(), DailyWorkSummaryRow::workedMinutes),
+                sum(sums.values(), DailyWorkSummaryRow::overtimeMinutes),
+                sum(sums.values(), DailyWorkSummaryRow::nightMinutes),
+                sum(sums.values(), AttendanceStatusService::holidayMinutes), leaveDays);
+        return new MyMonth(month, empId, e.getName(), days, totals);
+    }
+
+    // ---------------------------------------------------------------- 팀
+
+    /** 한 부서의 오늘(서울 기준) 상태. deptId 가 없으면 볼 수 있는 부서 중 본인 부서, 없으면 첫 부서. */
+    @Transactional(readOnly = true)
+    public TeamToday teamToday(AuthUser user, Long deptIdParam) {
+        LocalDate today = LocalDate.now(clock);
+        Scope scope = scope(user, deptIdParam, today);
+        List<Employee> members = members(user.enterCd(), scope.deptId(), today, today);
+        Map<Long, LocalDateTime[]> inOut = new HashMap<>();
+        Map<Long, String> lastTypes = new HashMap<>();
+        for (EmpPunch p : punches(user.enterCd(), ids(members), today, today)) {
+            track(inOut, p.empId(), "IN".equals(p.type()), "OUT".equals(p.type()), p.punchedAt());
+            lastTypes.put(p.empId(), p.type());
+        }
+        Map<Long, TeamLeaveView> leaveToday = new HashMap<>();
+        if (!members.isEmpty()) {
+            for (TeamLeaveView l : leaves.team(user, scope.deptId(), today, today).leaves()) {
+                if (APPROVED.equals(l.status()) && l.leaveDates().contains(today)) {
+                    leaveToday.putIfAbsent(l.empId(), l);
+                }
+            }
+        }
+        Map<TodayStatus, Integer> counts = new EnumMap<>(TodayStatus.class);
+        for (TodayStatus s : TodayStatus.values()) {
+            counts.put(s, 0);
+        }
+        List<EmpToday> rows = new ArrayList<>();
+        for (Employee e : members) {
+            LocalDateTime[] io = inOut.get(e.getEmpId());
+            TeamLeaveView leave = leaveToday.get(e.getEmpId());
+            TodayStatus st;
+            if ("IN".equals(lastTypes.get(e.getEmpId())) && io != null && io[0] != null) {
+                st = TodayStatus.WORKING;
+            } else if ("OUT".equals(lastTypes.get(e.getEmpId())) && io != null && io[1] != null) {
+                st = TodayStatus.DONE;
+            } else if (leave != null) {
+                st = TodayStatus.LEAVE;
+            } else if (isWorkday(user.enterCd(), e.getEmpId(), today)) {
+                st = TodayStatus.NOT_IN;
+            } else {
+                st = TodayStatus.OFF;
+            }
+            counts.merge(st, 1, Integer::sum);
+            rows.add(new EmpToday(e.getEmpId(), e.getEmpNo(), e.getName(), st, io == null ? null : io[0],
+                    io == null ? null : io[1], leave == null ? null : leave.leaveTypeName()));
+        }
+        return new TeamToday(today, scope.deptId(), scope.deptName(), scope.options(), counts, rows);
+    }
+
+    /** 한 부서의 월간 표. 그달에 재직한 사원만. */
+    @Transactional(readOnly = true)
+    public TeamMonth teamMonth(AuthUser user, Long deptIdParam, YearMonth month) {
+        LocalDate today = LocalDate.now(clock);
+        Scope scope = scope(user, deptIdParam, today);
+        LocalDate from = month.atDay(1);
+        LocalDate to = month.atEndOfMonth();
+        List<Employee> members = members(user.enterCd(), scope.deptId(), from, to);
+        List<Long> ids = ids(members);
+
+        Map<Long, Map<LocalDate, DailyWorkSummaryRow>> sums = new HashMap<>();
+        for (List<Long> chunk : chunks(ids)) {
+            for (DailyWorkSummaryRow r : mapper.findRangeForEmps(user.enterCd(), chunk, from, to)) {
+                sums.computeIfAbsent(r.empId(), k -> new HashMap<>()).put(r.workDate(), r);
+            }
+        }
+        Map<Long, List<PunchRecord>> punchMap = new HashMap<>();
+        for (EmpPunch p : punches(user.enterCd(), ids, from, to.plusDays(1))) {
+            punchMap.computeIfAbsent(p.empId(), k -> new ArrayList<>())
+                    .add(new PunchRecord(p.type(), p.punchedAt(), p.workDate()));
+        }
+        Map<Long, Map<LocalDate, TeamLeaveView>> leaveMap = new HashMap<>();
+        if (!members.isEmpty()) {
+            for (TeamLeaveView l : leaves.team(user, scope.deptId(), from, to).leaves()) {
+                Map<LocalDate, TeamLeaveView> byDate = leaveMap.computeIfAbsent(l.empId(), k -> new HashMap<>());
+                for (LocalDate d : l.leaveDates()) {
+                    // 같은 날 승인 휴가를 결재 중 휴가보다 앞에 보인다.
+                    byDate.merge(d, l, (a, b) -> APPROVED.equals(a.status()) ? a : b);
+                }
+            }
+        }
+
+        List<EmpMonth> rows = new ArrayList<>();
+        for (Employee e : members) {
+            Map<LocalDate, DailyWorkSummaryRow> es = sums.getOrDefault(e.getEmpId(), Map.of());
+            Map<LocalDate, WorkHoursService.Shift> eio = shifts(
+                    punchMap.getOrDefault(e.getEmpId(), List.of()), from, to);
+            Map<LocalDate, TeamLeaveView> el = leaveMap.getOrDefault(e.getEmpId(), Map.of());
+            List<TeamDay> days = new ArrayList<>();
+            int leaveDays = 0;
+            for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+                DailyWorkSummaryRow s = es.get(d);
+                WorkHoursService.Shift io = eio.get(d);
+                TeamLeaveView l = el.get(d);
+                boolean approved = l != null && APPROVED.equals(l.status());
+                if (approved) {
+                    leaveDays++;
+                }
+                // 오늘은 아직 근무 중일 수 있어 퇴근 누락으로 보지 않는다.
+                boolean missingOut = io != null && io.start() != null && io.end() == null && d.isBefore(today);
+                days.add(new TeamDay(d, s == null ? null : s.dayKind(), s == null ? null : s.workedMinutes(),
+                        s == null ? null : s.overtimeMinutes(), l == null ? null : l.leaveTypeName(),
+                        l != null && !approved, io == null ? null : io.start(), io == null ? null : io.end(), missingOut));
+            }
+            rows.add(new EmpMonth(e.getEmpId(), e.getEmpNo(), e.getName(), days,
+                    new Totals(sum(es.values(), DailyWorkSummaryRow::workedMinutes),
+                            sum(es.values(), DailyWorkSummaryRow::overtimeMinutes),
+                            sum(es.values(), DailyWorkSummaryRow::nightMinutes),
+                            sum(es.values(), AttendanceStatusService::holidayMinutes), leaveDays)));
+        }
+        return new TeamMonth(month, scope.deptId(), scope.deptName(), scope.options(), rows);
+    }
+
+    /**
+     * 팀 월간 표 CSV(엑셀에서 열리게 UTF-8 BOM). 사원·날짜마다 한 줄. 화면과 같은 범위·같은 휴가 가림을 쓴다.
+     * 개인정보 다운로드 로그는 컨트롤러가 대상 사원마다 남긴다.
+     */
+    @Transactional(readOnly = true)
+    public Export exportTeamMonth(AuthUser user, Long deptIdParam, YearMonth month) {
+        TeamMonth t = teamMonth(user, deptIdParam, month);
+        StringBuilder sb = new StringBuilder("﻿");
+        sb.append("사번,성명,일자,근무구분,출근,퇴근,근무(분),연장(분),휴가,퇴근누락\r\n");
+        for (EmpMonth e : t.employees()) {
+            for (TeamDay d : e.days()) {
+                sb.append(EmployeeCsv.cell(e.empNo())).append(',')
+                        .append(EmployeeCsv.cell(e.name())).append(',')
+                        .append(d.date()).append(',')
+                        .append(EmployeeCsv.cell(d.dayKind())).append(',')
+                        .append(d.firstIn() == null ? "" : d.firstIn().format(HM)).append(',')
+                        .append(d.lastOut() == null ? "" : d.lastOut().format(HM)).append(',')
+                        .append(d.workedMinutes() == null ? "" : d.workedMinutes()).append(',')
+                        .append(d.overtimeMinutes() == null ? "" : d.overtimeMinutes()).append(',')
+                        .append(EmployeeCsv.cell(d.leaveName() == null ? null
+                                : d.leavePending() ? d.leaveName() + "(결재 중)" : d.leaveName())).append(',')
+                        .append(d.missingOut() ? "Y" : "")
+                        .append("\r\n");
+            }
+        }
+        String file = "attendance-" + month + "-" + t.deptId() + ".csv";
+        return new Export(file, sb.toString(), t.employees().stream().map(EmpMonth::empId).toList());
+    }
+
+    // ---------------------------------------------------------------- 내부
+
+    private record Scope(Long deptId, String deptName, List<DeptOption> options) {
+    }
+
+    /**
+     * 볼 수 있는 부서: 전체 조회 권한이면 오늘 조직도의 모든 부서, 부서장 범위 권한이면 맡은 부서·하위부서.
+     * 고른 부서가 범위 밖이면 403. 볼 부서가 하나도 없으면 403.
+     */
+    private Scope scope(AuthUser user, Long deptIdParam, LocalDate today) {
+        Map<Long, String> names = new LinkedHashMap<>();
+        collect(org.tree(user.enterCd(), today).roots(), names);
+        List<DeptOption> options = new ArrayList<>();
+        boolean all = user.has(Permission.EMP_READ_ALL);
+        boolean dept = user.has(Permission.EMP_READ_DEPT);
+        for (Map.Entry<Long, String> en : names.entrySet()) {
+            if (all || (dept && user.managedDeptIds().contains(en.getKey()))) {
+                options.add(new DeptOption(en.getKey(), en.getValue()));
+            }
+        }
+        if (options.isEmpty()) {
+            throw new AttendanceException(HttpStatus.FORBIDDEN, "근태 현황을 볼 수 있는 부서가 없어요", List.of());
+        }
+        Long chosen = deptIdParam;
+        if (chosen == null) {
+            Long own = user.empId() == null ? null
+                    : employees.findByEnterCdAndEmpId(user.enterCd(), user.empId())
+                            .map(Employee::getCurrentDeptId).orElse(null);
+            chosen = options.stream().anyMatch(o -> Objects.equals(o.deptId(), own)) ? own
+                    : options.get(0).deptId();
+        }
+        Long target = chosen;
+        DeptOption hit = options.stream().filter(o -> o.deptId() == target).findFirst()
+                .orElseThrow(() -> new AttendanceException(HttpStatus.FORBIDDEN,
+                        "이 부서의 근태 현황을 볼 권한이 없어요", List.of()));
+        return new Scope(hit.deptId(), hit.name(), options);
+    }
+
+    private static void collect(List<DeptNode> nodes, Map<Long, String> out) {
+        for (DeptNode n : nodes) {
+            out.put(n.deptId(), n.name());
+            collect(n.children(), out);
+        }
+    }
+
+    /** 그 부서 현재 소속 중 [from, to]에 재직한 사원(입사일 ≤ to, 퇴직일 ≥ from), 사번 순. */
+    private List<Employee> members(String enterCd, long deptId, LocalDate from, LocalDate to) {
+        return employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(enterCd, deptId).stream()
+                .filter(e -> (e.getHireDate() == null || !e.getHireDate().isAfter(to))
+                        && (e.getRetireDate() == null || !e.getRetireDate().isBefore(from)))
+                .toList();
+    }
+
+    private boolean isWorkday(String enterCd, long empId, LocalDate d) {
+        return workHours.scheduledDays(enterCd, empId, d, d).stream()
+                .anyMatch(s -> s.kind() == WorkHoursCalculator.DayKind.WORKDAY);
+    }
+
+    private List<EmpPunch> punches(String enterCd, List<Long> ids, LocalDate from, LocalDate to) {
+        List<EmpPunch> out = new ArrayList<>();
+        for (List<Long> chunk : chunks(ids)) {
+            out.addAll(mapper.findPunchesForEmps(enterCd, chunk, from, to));
+        }
+        return out;
+    }
+
+    private static List<Long> ids(List<Employee> members) {
+        return members.stream().map(Employee::getEmpId).toList();
+    }
+
+    private static List<List<Long>> chunks(List<Long> ids) {
+        List<List<Long>> out = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i += IN_CHUNK) {
+            out.add(ids.subList(i, Math.min(ids.size(), i + IN_CHUNK)));
+        }
+        return out;
+    }
+
+    /** 첫 출근·마지막 퇴근을 모은다. 기록은 시각 순으로 들어온다. */
+    private static <K> void track(Map<K, LocalDateTime[]> out, K key, boolean in, boolean outPunch,
+            LocalDateTime at) {
+        LocalDateTime[] io = out.computeIfAbsent(key, k -> new LocalDateTime[2]);
+        if (in && io[0] == null) {
+            io[0] = at;
+        }
+        if (outPunch) {
+            io[1] = at;
+        }
+    }
+
+    private static int sum(java.util.Collection<DailyWorkSummaryRow> rows,
+            java.util.function.Function<DailyWorkSummaryRow, Integer> f) {
+        int total = 0;
+        for (DailyWorkSummaryRow r : rows) {
+            Integer v = f.apply(r);
+            if (v != null) {
+                total += v;
+            }
+        }
+        return total;
+    }
+
+    private static int holidayMinutes(DailyWorkSummaryRow row) {
+        return value(row.holidayMinutes()) + value(row.holidayExcessMinutes());
+    }
+
+    private static int value(Integer minutes) {
+        return minutes == null ? 0 : minutes;
+    }
+
+    /** 집계와 같은 규칙으로 자정을 넘긴 퇴근을 출근한 근무일에 연결한다. */
+    private static Map<LocalDate, WorkHoursService.Shift> shifts(List<PunchRecord> punches, LocalDate from,
+            LocalDate to) {
+        Map<LocalDate, WorkHoursService.Shift> out = new HashMap<>();
+        for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+            WorkHoursService.Shift shift = WorkHoursService.pairShift(punches, d);
+            if (shift.start() != null) {
+                out.put(d, shift);
+            }
+        }
+        return out;
+    }
+}

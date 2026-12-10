@@ -4,7 +4,7 @@ import com.glassehr.employee.EmployeeDtos.EmployeeSummary;
 import java.util.List;
 
 /** 사원 목록 CSV(엑셀에서 한글이 깨지지 않게 UTF-8 BOM). 주소·생년월일·주민등록번호는 넣지 않는다. */
-final class EmployeeCsv {
+public final class EmployeeCsv {
 
     static final String HEADER = "사번,성명,소속부서ID,직급,직책,고용형태,입사일,퇴직일";
 
@@ -32,7 +32,7 @@ final class EmployeeCsv {
      * 한 칸. 쉼표·따옴표·줄바꿈이 있으면 따옴표로 감싼다. =,+,-,@ 로 시작하면 스프레드시트 수식으로 실행되지 않게
      * 앞에 작은따옴표를 붙인다(CSV 수식 주입 방지).
      */
-    static String cell(String v) {
+    public static String cell(String v) {
         if (v == null) {
             return "";
         }

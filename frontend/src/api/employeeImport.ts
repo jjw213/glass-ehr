@@ -72,7 +72,7 @@ export function filenameOf(disposition: string | null, fallback: string) {
   return m ? decodeURIComponent(m[1]) : fallback;
 }
 
-async function download(path: string, fallback: string): Promise<DownloadedFile> {
+export async function download(path: string, fallback: string): Promise<DownloadedFile> {
   const res = await send(path, { method: 'GET' });
   if (!res.ok) return fail(res);
   return { blob: await res.blob(), filename: filenameOf(res.headers.get('Content-Disposition'), fallback) };
