@@ -544,6 +544,20 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V083__attendance_month_close.sql"))
                     .execute(dataSource);
         }
+        Integer leaveGrantRule = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEAVE_GRANT_RULE'", Integer.class);
+        if (leaveGrantRule == null || leaveGrantRule == 0) {
+            // #160: 회사 휴가 발생 규칙과 추가 전용 휴가 원장
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V084__leave_grant_rule.sql"))
+                    .execute(dataSource);
+        }
+        Integer payrollInput = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAYROLL_INPUT'", Integer.class);
+        if (payrollInput == null || payrollInput == 0) {
+            // #216: 급여 입력 원장
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V085__payroll_input.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

@@ -6,6 +6,11 @@ import com.glassehr.attendance.AttendanceMonthCloseMapper.ClosedEmp;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.legalrate.LegalRateException;
+import com.glassehr.payroll.PayrollInputItem;
+import com.glassehr.payroll.PayrollInputSource;
+import com.glassehr.payroll.PayrollInputWriter;
+import com.glassehr.overtime.OvertimeCompensationService;
+import com.glassehr.overtime.OvertimeCompensationService.PayrollDeduction;
 import com.glassehr.workperiod.PeriodAdvanceListener;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
@@ -28,7 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <ol>
  *   <li>그 월에 재직한 사원의 일별 집계를 다시 계산하고(원자료가 바뀌었을 수 있다),</li>
  *   <li>점검 목록(결재 중 정정·휴가, 퇴근 시각이 비어 있는 퇴근 누락)이 남아 있으면 마감을 거부하고,</li>
- *   <li>사원별 시간 분류 합계를 확정 테이블(V083)에 새 마감 번호로 넣는다.</li>
+ *   <li>사원별 시간 분류 합계를 확정 테이블(V083)에 새 마감 번호로 넣고,</li>
+ *   <li>연장·야간·휴일(8시간 이내·초과) 분을 같은 귀속월 급여 입력 원장(#216, 출처 ATTENDANCE, 출처 ID = 근태 월)에 넣는다.
+ *       다시 마감하면 같은 출처라 앞 값을 취소하고 바꾼다(0분이면 취소만). 급여 월이 마감됐으면 근태 마감도 409.</li>
  * </ol>
  * 확정 데이터는 근로기준법 제48조 제1항·같은 법 시행령 제27조(임금대장 기재사항)를 급여 모듈이 적는 데 쓴다.
  * 마감 해제(CLOSED → REVIEW)는 #219 되돌리기(ATTENDANCE_CLOSE_REVERT, 기본 관리자만, 사유·이력 필수)를 그대로 쓰고,
@@ -44,13 +51,18 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
     private final WorkHoursService workHours;
     private final EmployeeRepository employees;
     private final WorkPeriodGuard periods;
+    private final PayrollInputWriter payrollInputs;
+    private final OvertimeCompensationService compensations;
 
     public AttendanceMonthCloseService(AttendanceMonthCloseMapper mapper, WorkHoursService workHours,
-            EmployeeRepository employees, WorkPeriodGuard periods) {
+            EmployeeRepository employees, WorkPeriodGuard periods, PayrollInputWriter payrollInputs,
+            OvertimeCompensationService compensations) {
         this.mapper = mapper;
         this.workHours = workHours;
         this.employees = employees;
         this.periods = periods;
+        this.payrollInputs = payrollInputs;
+        this.compensations = compensations;
     }
 
     /** 점검 목록. blocking = 마감을 막는 항목 수(퇴근 누락 중 정책이 종업 시각으로 채운 날은 참고만). */
@@ -124,8 +136,77 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         }
         String m = month(month);
         int seq = mapper.maxCloseSeq(enterCd, m) + 1;
+        List<CloseHead> previousHeads = mapper.heads(enterCd, m);
         mapper.insertHead(enterCd, m, seq, byEmp.size(), actorLoginId, actorEmpId);
-        byEmp.forEach((empId, rows) -> mapper.insertEmp(enterCd, m, seq, MonthlyAttendanceTotals.sum(empId, rows)));
+        if (!previousHeads.isEmpty()) {
+            CloseHead previous = previousHeads.get(previousHeads.size() - 1);
+            mapper.closedEmps(enterCd, m, previous.closeSeq(), null).stream()
+                    .filter(e -> !byEmp.containsKey(e.empId()))
+                    .forEach(e -> cancelPayrollInput(enterCd, month, e.empId(), actorLoginId));
+        }
+        byEmp.forEach((empId, rows) -> {
+            MonthlyAttendanceTotals t = MonthlyAttendanceTotals.sum(empId, rows);
+            mapper.insertEmp(enterCd, m, seq, t);
+            Map<LocalDate, DailyWorkSummaryRow> byDate = new LinkedHashMap<>();
+            rows.forEach(r -> byDate.put(r.workDate(), r));
+            MonthlyAttendanceTotals payable = deductCompLeave(t, byDate,
+                    compensations.compLeavePayrollDeductions(enterCd, empId, monthStart, monthEnd, byDate,
+                            workHours.workSpansByDate(enterCd, empId, monthStart, monthEnd)));
+            toPayrollInput(enterCd, month, payable, actorLoginId);
+        });
+    }
+
+    /**
+     * 확정 근태는 유지하고 보상휴가로 갈음한 구간만 수당 입력에서 뺀다. 차감은 신청한 날의 실제 집계 시간을
+     * 넘지 않게 날짜별로 자른 뒤 더하므로 다른 날의 지급 대상 시간은 줄지 않는다.
+     */
+    static MonthlyAttendanceTotals deductCompLeave(MonthlyAttendanceTotals totals,
+            Map<LocalDate, DailyWorkSummaryRow> byDate, List<PayrollDeduction> deductions) {
+        Map<LocalDate, int[]> perDay = new LinkedHashMap<>();
+        for (PayrollDeduction d : deductions) {
+            int[] sum = perDay.computeIfAbsent(d.workDate(), k -> new int[4]);
+            sum[0] += d.overtimeMinutes();
+            sum[1] += d.nightMinutes();
+            sum[2] += d.holidayMinutes();
+            sum[3] += d.holidayExcessMinutes();
+        }
+        int[] cut = new int[4];
+        perDay.forEach((date, sum) -> {
+            DailyWorkSummaryRow day = byDate.get(date);
+            if (day == null) {
+                return; // 그 날 집계된 근로가 없으면 뺄 것도 없다
+            }
+            cut[0] += Math.min(sum[0], n(day.overtimeMinutes()));
+            cut[1] += Math.min(sum[1], n(day.nightMinutes()));
+            cut[2] += Math.min(sum[2], n(day.holidayMinutes()));
+            cut[3] += Math.min(sum[3], n(day.holidayExcessMinutes()));
+        });
+        return new MonthlyAttendanceTotals(totals.empId(), totals.scheduledDays(), totals.workedDays(),
+                totals.leaveMinutes(), totals.recognizedMinutes(), totals.regularMinutes(), totals.extraMinutes(),
+                Math.max(0, totals.overtimeMinutes() - cut[0]), Math.max(0, totals.nightMinutes() - cut[1]),
+                Math.max(0, totals.holidayMinutes() - cut[2]), Math.max(0, totals.holidayExcessMinutes() - cut[3]));
+    }
+
+    private static int n(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    /** 급여 입력 원장에 근태 확정 시간을 넣는다(가산 구분: 근로기준법 제56조 제1항 연장, 제2항 휴일, 제3항 야간). */
+    private void toPayrollInput(String enterCd, YearMonth month, MonthlyAttendanceTotals t, String actor) {
+        put(enterCd, month, t.empId(), PayrollInputItem.OVERTIME_MIN, t.overtimeMinutes(), actor);
+        put(enterCd, month, t.empId(), PayrollInputItem.NIGHT_MIN, t.nightMinutes(), actor);
+        put(enterCd, month, t.empId(), PayrollInputItem.HOLIDAY_MIN, t.holidayMinutes(), actor);
+        put(enterCd, month, t.empId(), PayrollInputItem.HOLIDAY_EXCESS_MIN, t.holidayExcessMinutes(), actor);
+    }
+
+    private void cancelPayrollInput(String enterCd, YearMonth month, long empId, String actor) {
+        toPayrollInput(enterCd, month, new MonthlyAttendanceTotals(empId, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), actor);
+    }
+
+    private void put(String enterCd, YearMonth month, long empId, PayrollInputItem item, int minutes, String actor) {
+        String ref = month(month);
+        payrollInputs.put(enterCd, empId, month, item, minutes, PayrollInputSource.ATTENDANCE, ref,
+                "근태 월 마감 " + ref, actor);
     }
 
     /**

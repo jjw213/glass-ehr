@@ -177,6 +177,7 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM work_period_correction WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM work_period_hist WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM work_period WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM payroll_input WHERE enter_cd = ?", other); // 급여 입력 원장(#216)
         jdbc.update("DELETE FROM comp_leave_grant WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM overtime_request WHERE enter_cd = ?", other);
         // 휴가 신청 사례(#34)가 만든 신청·휴가일
@@ -319,6 +320,8 @@ class TenantIsolationTest {
 
         // 조회·수정: 다른 고객사 법인의 사원 ID 로 부르면 404, 데이터는 그대로.
         mvc.perform(get("/api/employees/" + otherEmp).cookie(s)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/attendance/leave-ledger").param("empId", String.valueOf(otherEmp)).cookie(s))
+                .andExpect(status().isNotFound()); // #160 휴가 원장
         mvc.perform(csrf(post("/api/employees/" + otherEmp + "/retire")).cookie(s).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"retireDate\":\"1903-02-01\",\"reasonCode\":\"RESIGNATION\"}"))
                 .andExpect(status().isNotFound());
@@ -756,6 +759,30 @@ class TenantIsolationTest {
                 String.class, other)).isEqualTo("CLOSED");
         assertThat(jdbc.queryForObject("SELECT status FROM work_period_correction WHERE correction_id = ?",
                 String.class, corrId)).isEqualTo("APPROVED");
+        jdbc.update("DELETE FROM work_period WHERE enter_cd = ? AND period_month = '209811'", A);
+    }
+
+    @Test
+    void 급여_입력_원장은_세션_법인_것만_보이고_다른_고객사_행과_사원은_다룰_수_없다() throws Exception {
+        // #216: T002 법인의 원장 행을 T001 관리자가 보거나 취소하거나, T002 사원에게 수기 입력할 수 없다.
+        jdbc.update("INSERT INTO payroll_input (enter_cd, emp_id, pay_month, item_code, quantity, unit, source_type,"
+                + " source_ref, reason, created_by) VALUES (?, ?, '209811', 'OVERTIME_MIN', 60, 'MINUTE', 'MANUAL',"
+                + " '209811', 'IT 다른 고객사 원장', ?)", other, otherEmp, otherId);
+        Long inputId = jdbc.queryForObject("SELECT input_id FROM payroll_input WHERE enter_cd = ?", Long.class, other);
+        Cookie t1 = session("T001", A, adminId);
+        assertThat(body(mvc.perform(get("/api/payroll-inputs/2098-11").param("includeCancelled", "true").cookie(t1))
+                .andExpect(status().isOk()))).doesNotContain("IT 다른 고객사 원장");
+        mvc.perform(csrf(post("/api/payroll-inputs/" + inputId + "/cancel")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"가로채기\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/payroll-inputs")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"empId\":" + otherEmp + ",\"payMonth\":\"2098-11\",\"itemCode\":\"OVERTIME_MIN\","
+                        + "\"value\":60,\"reason\":\"가로채기\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT status FROM payroll_input WHERE input_id = ?", String.class, inputId))
+                .isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payroll_input WHERE emp_id = ?", Integer.class, otherEmp))
+                .isEqualTo(1);
         jdbc.update("DELETE FROM work_period WHERE enter_cd = ? AND period_month = '209811'", A);
     }
 

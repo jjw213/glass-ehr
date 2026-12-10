@@ -37,6 +37,11 @@ public interface OvertimeRequestRepository extends JpaRepository<OvertimeRequest
             String enterCd, long empId, LocalDate from, LocalDate to, OvertimeRequest.Status status,
             CompensationMethod compMethod);
 
+    /** [from, to] 근로일의 승인 신청 중 해당 보상 방식인 신청. */
+    List<OvertimeRequest> findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+            String enterCd, long empId, LocalDate from, LocalDate to, OvertimeRequest.Status status,
+            CompensationMethod compMethod);
+
     /** 시간이 겹치는 결재 중·승인 신청(같은 시간대 중복 신청 막기). */
     @Query("select r from OvertimeRequest r where r.enterCd = :enterCd and r.empId = :empId"
             + " and r.status in :statuses and r.startAt < :endAt and r.endAt > :startAt")

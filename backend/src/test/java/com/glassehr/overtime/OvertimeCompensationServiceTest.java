@@ -12,10 +12,13 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.attendance.AgreementType;
+import com.glassehr.attendance.DailyWorkSummaryRow;
 import com.glassehr.attendance.LaborAgreementDtos.CheckResult;
 import com.glassehr.attendance.LaborAgreementGuard;
 import com.glassehr.attendance.WorkHoursCalculator;
 import com.glassehr.attendance.WorkHoursLegalRules;
+import com.glassehr.attendance.WorkHoursService;
+import com.glassehr.attendance.WorkPolicyRules;
 import com.glassehr.legalrate.LegalScope;
 import com.glassehr.legalrate.LegalScopeKey;
 import com.glassehr.overtime.OvertimeDtos.ExpiredCompLeaveView;
@@ -27,7 +30,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -242,6 +247,296 @@ class OvertimeCompensationServiceTest {
         service.premiumPayable(ENTER, 7L, DAY, DAY);
         verify(requests).findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodNotOrderByWorkDateAscStartAtAsc(
                 ENTER, 7L, DAY, DAY, OvertimeRequest.Status.APPROVED, CompensationMethod.COMP_LEAVE);
+    }
+
+    @Test
+    void 보상휴가로_대체한_승인_신청을_조회한다() {
+        service.compLeaveReplaced(ENTER, 7L, DAY, DAY);
+
+        verify(requests).findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY, DAY, OvertimeRequest.Status.APPROVED, CompensationMethod.COMP_LEAVE);
+    }
+
+    /** 근태 집계 한 행. overtime·holiday·excess 는 WorkHoursCalculator 가 그 날 분류한 분 수. */
+    static DailyWorkSummaryRow actual(LocalDate date, String kind, LocalDateTime start, LocalDateTime end,
+            int overtime, int holiday, int excess) {
+        return new DailyWorkSummaryRow(7L, date, kind, 1L, 480, null, 0, start, end, 0, 0, 0, 0, overtime, 0,
+                holiday, excess, null, null, null, null, null, "T", null);
+    }
+
+    /**
+     * 근태 집계 행의 출퇴근을 그대로 집계 구간으로 쓰는 WorkSpan 목록. 인정 정책은 시스템 기본(1분 단위)이라 행의 분이
+     * 그대로 인정 전 분류다. 야간은 구간에서 센다(테스트 휴게는 야간이 아님).
+     */
+    static Map<LocalDate, WorkHoursService.WorkSpan> spans(Map<LocalDate, DailyWorkSummaryRow> rows,
+            WorkHoursCalculator.Interval... breaks) {
+        Map<LocalDate, WorkHoursService.WorkSpan> out = new HashMap<>();
+        rows.forEach((d, r) -> {
+            WorkHoursCalculator.Interval work = r.workEnd() == null ? null
+                    : new WorkHoursCalculator.Interval(r.workStart(), r.workEnd());
+            out.put(d, span(work, List.of(breaks), WorkPolicyRules.SYSTEM_DEFAULT,
+                    WorkHoursCalculator.DayKind.valueOf(r.dayKind()), r.overtimeMinutes(), r.holidayMinutes(),
+                    r.holidayExcessMinutes()));
+        });
+        return out;
+    }
+
+    /** 근무 구간과 인정 전 분류(연장·휴일 이내·휴일 초과 분)로 만든 WorkSpan. 실근로·야간은 구간에서 센다. */
+    static WorkHoursService.WorkSpan span(WorkHoursCalculator.Interval work, List<WorkHoursCalculator.Interval> breaks,
+            WorkPolicyRules.Policy policy, WorkHoursCalculator.DayKind kind, int overtime, int holiday, int excess) {
+        int worked = 0;
+        int night = 0;
+        if (work != null) {
+            worked = (int) java.time.Duration.between(work.start(), work.end()).toMinutes();
+            for (WorkHoursCalculator.Interval b : breaks) {
+                worked -= (int) java.time.Duration.between(b.start(), b.end()).toMinutes();
+            }
+            night = CompLeaveCalculator.nightMinutes(work.start(), work.end(), 22 * 60, 6 * 60);
+        }
+        WorkHoursCalculator.DayResult raw = new WorkHoursCalculator.DayResult(DAY, kind, 480, null, 0, 0, worked,
+                0, 0, overtime, night, holiday, excess);
+        return new WorkHoursService.WorkSpan(work, breaks, raw, policy, 480);
+    }
+
+    @Test
+    void 보상휴가_신청_구간과_실제_근로가_겹친_시간만_차감한다() {
+        LocalDate d1 = DAY;
+        LocalDate d2 = DAY.plusDays(1);
+        LocalDate d3 = DAY.plusDays(2);
+        // 1일: 18~22시 240분 신청했지만 18시에 퇴근(실연장 없음). 2일: 18~22시 신청, 20시 퇴근(120분만 겹침).
+        // 3일: 21~23시 신청, 그대로 근로(연장 120분, 야간 60분).
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, d1.minusDays(1), d3.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, d1.atTime(18, 0), d1.atTime(22, 0)),
+                request(OvertimeRequest.Kind.OVERTIME, d2.atTime(18, 0), d2.atTime(22, 0)),
+                request(OvertimeRequest.Kind.OVERTIME, d3.atTime(21, 0), d3.atTime(23, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows = Map.of(
+                d1, actual(d1, "WORKDAY", d1.atTime(9, 0), d1.atTime(18, 0), 60, 0, 0),
+                d2, actual(d2, "WORKDAY", d2.atTime(9, 0), d2.atTime(20, 0), 180, 0, 0),
+                d3, actual(d3, "WORKDAY", d3.atTime(9, 0), d3.atTime(23, 0), 360, 0, 0));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, d1,
+                d3, rows, spans(rows));
+
+        assertThat(list).containsExactly(
+                new OvertimeCompensationService.PayrollDeduction(d2, 120, 0, 0, 0),
+                new OvertimeCompensationService.PayrollDeduction(d3, 120, 60, 0, 0));
+    }
+
+    @Test
+    void 휴일근로_보상휴가는_그_날_실제로_먼저_한_근로를_기준시간에서_뺀다() {
+        // 9~17시 근로 후 17~19시 보상휴가 신청: 기준 8시간(480분)을 이미 채워 120분 모두 초과분.
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.HOLIDAY, DAY.atTime(17, 0), DAY.atTime(19, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "HOLIDAY", DAY.atTime(9, 0), DAY.atTime(19, 0), 0, 480, 120));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, rows, spans(rows));
+
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 0, 0, 120));
+    }
+
+    @Test
+    void 휴일근로_보상휴가는_휴게시간을_뺀_실근로로_기준시간_이내와_초과를_나눈다() {
+        // 9~19시 근로, 12~13시 휴게: 집계는 기준 이내 480분·초과 60분. 17~19시 신청은 60분씩 해당한다.
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.HOLIDAY, DAY.atTime(17, 0), DAY.atTime(19, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "HOLIDAY", DAY.atTime(9, 0), DAY.atTime(19, 0), 0, 480, 60));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, rows, spans(rows, new WorkHoursCalculator.Interval(DAY.atTime(12, 0), DAY.atTime(13, 0))));
+
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 0, 60, 60));
+    }
+
+    @Test
+    void 기준시간_이내로_분류된_신청_구간은_연장수당에서_빼지_않는다() {
+        // 실제 13~23시 근로(휴게 없음), 연장은 21~23시 120분. 18~20시 신청 구간은 기준시간 이내 근로.
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(18, 0), DAY.atTime(20, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "WORKDAY", DAY.atTime(13, 0), DAY.atTime(23, 0), 120, 0, 0));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, rows, spans(rows));
+
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 0, 0, 0));
+    }
+
+    @Test
+    void 신청_구간이_연장근로에_일부만_걸치면_걸친_분만_뺀다() {
+        // 실제 9~20시 근로, 12~13시 휴게: 실근로 600분, 연장 120분(18~20시). 17~19시 신청 중 18~19시 60분만 연장.
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(17, 0), DAY.atTime(19, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "WORKDAY", DAY.atTime(9, 0), DAY.atTime(20, 0), 120, 0, 0));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, rows, spans(rows, new WorkHoursCalculator.Interval(DAY.atTime(12, 0), DAY.atTime(13, 0))));
+
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 60, 0, 0, 0));
+    }
+
+    @Test
+    void 자정_넘긴_야간근무의_다음_날_신청은_출근일_행에서_뺀다() {
+        // 월말(DAY 를 마감 범위 끝으로) 21시~다음 날 08시 근로, 다음 날 05~08시 보상휴가 신청(근로일은 다음 날로 저장).
+        // 근태 집계는 이 근로를 출근일 행에 붙인다: 연장 180분(05~08시), 그 중 05~06시는 야간.
+        LocalDate next = DAY.plusDays(1);
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), next, OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, next.atTime(5, 0), next.atTime(8, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "WORKDAY", DAY.atTime(21, 0), next.atTime(8, 0), 180, 0, 0));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, rows, spans(rows));
+
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 180, 60, 0, 0));
+    }
+
+    @Test
+    void 휴일에_시작한_야간근무의_다음_날_연장_신청은_휴일근로_초과분에서_뺀다() {
+        // 휴일 21시~다음 날(평일) 08시 660분: 근태 집계는 출근일 휴일근로로 분류(이내 480분, 초과 180분 05~08시).
+        // 다음 날 06~08시를 연장(OVERTIME)으로 신청해도 실제 분류인 휴일 기준 초과분 120분을 뺀다.
+        LocalDate next = DAY.plusDays(1);
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), next, OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, next.atTime(6, 0), next.atTime(8, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "HOLIDAY", DAY.atTime(21, 0), next.atTime(8, 0), 0, 480, 180));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, rows, spans(rows));
+
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 0, 0, 120));
+    }
+
+    @Test
+    void 평일에_시작한_야간근무의_다음_날_휴일_신청은_연장에서_뺀다() {
+        // 평일 21시~다음 날(휴일) 08시: 근태 집계는 출근일 평일 근로로 분류(연장 180분 05~08시).
+        // 다음 날 06~08시를 휴일(HOLIDAY)로 신청해도 실제 분류인 연장 120분을 뺀다.
+        LocalDate next = DAY.plusDays(1);
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), next, OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.HOLIDAY, next.atTime(6, 0), next.atTime(8, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "WORKDAY", DAY.atTime(21, 0), next.atTime(8, 0), 180, 0, 0));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, rows, spans(rows));
+
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 120, 0, 0, 0));
+    }
+
+    @Test
+    void 퇴근_누락을_정책으로_인정한_구간도_보상휴가를_뺀다() {
+        // 22시 출근, 퇴근 누락. 정책(SCHEDULED_END)이 종업 07시로 인정해 집계: 연장 60분(06~07시). 행의 퇴근은 null.
+        LocalDate next = DAY.plusDays(1);
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, next.atTime(5, 0), next.atTime(7, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "WORKDAY", DAY.atTime(22, 0), null, 60, 0, 0));
+        Map<LocalDate, WorkHoursService.WorkSpan> spans = Map.of(DAY, span(
+                new WorkHoursCalculator.Interval(DAY.atTime(22, 0), next.atTime(7, 0)), List.of(),
+                WorkPolicyRules.SYSTEM_DEFAULT, WorkHoursCalculator.DayKind.WORKDAY, 60, 0, 0));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, rows, spans);
+
+        // 신청 120분 중 기준 초과로 분류된 06~07시 60분만 연장, 겹친 실근로 중 05~06시 60분은 야간.
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 60, 60, 0, 0));
+    }
+
+    /** 15분 단위 올림 인정 정책. */
+    static final WorkPolicyRules.Policy UNIT15_UP = new WorkPolicyRules.Policy(WorkPolicyRules.Allowance.UNLIMITED,
+            WorkPolicyRules.Allowance.UNLIMITED, WorkPolicyRules.Allowance.UNLIMITED, true, 15, 0,
+            WorkPolicyRules.Rounding.UP, 0, 0, true, WorkPolicyRules.MissingOut.IN_ONLY, true);
+
+    @Test
+    void 인정_단위로_올림한_연장에서_기준시간_이내_신청_구간을_빼지_않는다() {
+        // 9~18:07 근로, 12~13시 휴게: 실제 연장 7분(18:00~18:07), 15분 올림 인정으로 집계 행은 15분.
+        // 17:55~18:00 신청은 기준시간 이내라 연장수당에서 빼지 않는다.
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(17, 55), DAY.atTime(18, 0))));
+        WorkHoursCalculator.Interval work = new WorkHoursCalculator.Interval(DAY.atTime(9, 0), DAY.atTime(18, 7));
+        List<WorkHoursCalculator.Interval> breaks =
+                List.of(new WorkHoursCalculator.Interval(DAY.atTime(12, 0), DAY.atTime(13, 0)));
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "WORKDAY", DAY.atTime(9, 0), DAY.atTime(18, 7), 15, 0, 0));
+        Map<LocalDate, WorkHoursService.WorkSpan> spans =
+                Map.of(DAY, span(work, breaks, UNIT15_UP, WorkHoursCalculator.DayKind.WORKDAY, 7, 0, 0));
+
+        assertThat(service.compLeavePayrollDeductions(ENTER, 7L, DAY, DAY, rows, spans))
+                .containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 0, 0, 0));
+    }
+
+    @Test
+    void 실제_연장을_모두_보상휴가로_갈음하면_인정_단위로_올린_연장도_모두_뺀다() {
+        // 같은 근로에서 18:00~18:07 신청: 실제 연장 7분을 모두 갈음 → 남은 실제 연장 0분이라 인정 15분 모두 차감.
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(18, 0), DAY.atTime(18, 7))));
+        WorkHoursCalculator.Interval work = new WorkHoursCalculator.Interval(DAY.atTime(9, 0), DAY.atTime(18, 7));
+        List<WorkHoursCalculator.Interval> breaks =
+                List.of(new WorkHoursCalculator.Interval(DAY.atTime(12, 0), DAY.atTime(13, 0)));
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "WORKDAY", DAY.atTime(9, 0), DAY.atTime(18, 7), 15, 0, 0));
+        Map<LocalDate, WorkHoursService.WorkSpan> spans =
+                Map.of(DAY, span(work, breaks, UNIT15_UP, WorkHoursCalculator.DayKind.WORKDAY, 7, 0, 0));
+
+        assertThat(service.compLeavePayrollDeductions(ENTER, 7L, DAY, DAY, rows, spans))
+                .containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 15, 0, 0, 0));
+    }
+
+    @Test
+    void 휴일근로_앞부분을_갈음해도_남은_근로의_기준시간_초과_분류는_유지한다() {
+        // 휴일 9~19시(휴게 없음) 600분: 이내 480분·초과 120분. 9~11시 신청은 기준 이내 120분만 갈음한다.
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.HOLIDAY, DAY.atTime(9, 0), DAY.atTime(11, 0))));
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "HOLIDAY", DAY.atTime(9, 0), DAY.atTime(19, 0), 0, 480, 120));
+
+        assertThat(service.compLeavePayrollDeductions(ENTER, 7L, DAY, DAY, rows, spans(rows)))
+                .containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 0, 120, 0));
+    }
+
+    @Test
+    void 휴일_인정_단위_보정이_초과분으로_옮겨_가면_음수_차감으로_보존한다() {
+        // 휴일 9:00~17:07(휴게 없음) 487분: 실제 이내 480·초과 7, 15분 올림 인정으로 집계 행은 480·15.
+        // 9:00~9:05 갈음 → 남은 실제 475·7(482분)은 인정 495분, 이내 475·초과 20. 차감은 이내 5·초과 -5.
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.HOLIDAY, DAY.atTime(9, 0), DAY.atTime(9, 5))));
+        WorkHoursCalculator.Interval work = new WorkHoursCalculator.Interval(DAY.atTime(9, 0), DAY.atTime(17, 7));
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "HOLIDAY", DAY.atTime(9, 0), DAY.atTime(17, 7), 0, 480, 15));
+        Map<LocalDate, WorkHoursService.WorkSpan> spans =
+                Map.of(DAY, span(work, List.of(), UNIT15_UP, WorkHoursCalculator.DayKind.HOLIDAY, 0, 480, 7));
+
+        assertThat(service.compLeavePayrollDeductions(ENTER, 7L, DAY, DAY, rows, spans))
+                .containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 0, 5, -5));
     }
 
     @Test

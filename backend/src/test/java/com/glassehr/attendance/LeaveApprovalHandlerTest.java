@@ -68,7 +68,7 @@ class LeaveApprovalHandlerTest {
         when(store.lockStage(any(), any(), any(), any())).thenReturn("OPEN");
         handler = new LeaveApprovalHandler(requests, days, new AnnualLeaveUsage(ledger, requests, days), employees,
                 mock(CommonCodeRepository.class), docs, workHours, new WorkPeriodGuard(store),
-                statutoryRates, Clock.fixed(NOW, ZoneOffset.UTC));
+                statutoryRates, mock(LeaveGrantService.class), Clock.fixed(NOW, ZoneOffset.UTC));
         when(ledger.findEntries(ENTER, 5L)).thenReturn(List.of(new LedgerRow(1L, 5L, "ACCRUAL", "HIRE_DATE", "ANNUAL",
                 LocalDate.of(2099, 1, 1), LocalDate.of(2099, 1, 1), 1, 1, LocalDate.of(2098, 1, 1),
                 LocalDate.of(2098, 12, 31), LocalDate.of(2099, 12, 31), "test", null, "test", null)));
