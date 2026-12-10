@@ -34,6 +34,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OvertimeCompensationService {
 
+    /** 보상휴가로 갈음한 제56조 수당 항목별 근로시간(분). */
+    public record PayrollDeduction(LocalDate workDate, int overtimeMinutes, int nightMinutes,
+            int holidayMinutes, int holidayExcessMinutes) {
+    }
+
     /** 결정된 보상 방식과 근거 합의서(가산수당이면 null). */
     public record Decision(CompensationMethod method, Long agreementId) {
         static final Decision PREMIUM = new Decision(CompensationMethod.PREMIUM, null);
@@ -185,5 +190,29 @@ public class OvertimeCompensationService {
     public List<OvertimeRequest> compLeaveReplaced(String enterCd, long empId, LocalDate from, LocalDate to) {
         return requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
                 enterCd, empId, from, to, OvertimeRequest.Status.APPROVED, CompensationMethod.COMP_LEAVE);
+    }
+
+    /**
+     * 급여 원장에서 뺄 보상휴가 대체 구간을 제56조 수당 항목별로 나눈다. 같은 날의 다른 신청이나 미신청
+     * 실근로는 건드리지 않는다.
+     */
+    @Transactional(readOnly = true)
+    public List<PayrollDeduction> compLeavePayrollDeductions(String enterCd, long empId, LocalDate from,
+            LocalDate to) {
+        return compLeaveReplaced(enterCd, empId, from, to).stream().map(r -> {
+            WorkHoursLegalRules.Applied applied = legalRules.asOf(r.getWorkDate());
+            int work = r.getPlannedMinutes();
+            int night = Math.min(work, CompLeaveCalculator.nightMinutes(r.getStartAt(), r.getEndAt(),
+                    applied.rules().nightStartMinute(), applied.rules().nightEndMinute()));
+            if (r.getWorkKind() == OvertimeRequest.Kind.OVERTIME) {
+                return new PayrollDeduction(r.getWorkDate(), work, night, 0, 0);
+            }
+            int prior = requests.findByEnterCdAndEmpIdAndWorkDateAndWorkKindAndStatus(enterCd, empId,
+                    r.getWorkDate(), OvertimeRequest.Kind.HOLIDAY, OvertimeRequest.Status.APPROVED).stream()
+                    .filter(other -> other.getStartAt().isBefore(r.getStartAt()))
+                    .mapToInt(OvertimeRequest::getPlannedMinutes).sum();
+            int within = Math.min(work, Math.max(0, applied.rules().holidayThresholdMinutes() - prior));
+            return new PayrollDeduction(r.getWorkDate(), 0, night, within, work - within);
+        }).toList();
     }
 }

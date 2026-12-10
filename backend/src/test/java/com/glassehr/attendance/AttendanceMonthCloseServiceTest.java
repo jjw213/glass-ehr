@@ -23,7 +23,7 @@ import com.glassehr.payroll.PayrollInputItem;
 import com.glassehr.payroll.PayrollInputSource;
 import com.glassehr.payroll.PayrollInputWriter;
 import com.glassehr.overtime.OvertimeCompensationService;
-import com.glassehr.overtime.OvertimeRequest;
+import com.glassehr.overtime.OvertimeCompensationService.PayrollDeduction;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
@@ -149,20 +149,29 @@ class AttendanceMonthCloseServiceTest {
     }
 
     @Test
-    void 승인_신청이_없는_야간근로는_급여에_유지하고_보상휴가로_대체한_날만_제외한다() {
+    void 보상휴가로_대체한_구간만_빼고_같은_날의_나머지_근로는_급여에_유지한다() {
         Employee one = emp(1, "2020-01-01", null);
         when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(one));
         when(mapper.findMonthRows(ENTER, FROM, TO)).thenReturn(List.of(
                 MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 60, 0, 0),
                 MonthlyAttendanceTotalsTest.row(1, "2026-11-03", "WORKDAY", 0, 480, 0, 0, 30, 0, 0)));
-        OvertimeRequest compLeave = mock(OvertimeRequest.class);
-        when(compLeave.getWorkDate()).thenReturn(LocalDate.of(2026, 11, 3));
-        when(compensations.compLeaveReplaced(ENTER, 1L, FROM, TO)).thenReturn(List.of(compLeave));
+        when(compensations.compLeavePayrollDeductions(ENTER, 1L, FROM, TO)).thenReturn(List.of(
+                new PayrollDeduction(LocalDate.of(2026, 11, 3), 0, 10, 0, 0)));
 
         service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
 
-        verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.NIGHT_MIN, 60, PayrollInputSource.ATTENDANCE,
+        verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.NIGHT_MIN, 80, PayrollInputSource.ATTENDANCE,
                 "202611", "근태 월 마감 202611", "hr1");
+    }
+
+    @Test
+    void 같은_날_일부_휴일근로만_보상휴가이면_나머지_휴일근로는_급여에_유지한다() {
+        MonthlyAttendanceTotals actual = AttendanceMonthCloseService.deductCompLeave(
+                new MonthlyAttendanceTotals(1, 0, 1, 0, 480, 0, 0, 0, 0, 480, 0),
+                List.of(new PayrollDeduction(LocalDate.of(2026, 11, 1), 0, 0, 240, 0)));
+
+        assertThat(actual.holidayMinutes()).isEqualTo(240);
+        assertThat(actual.holidayExcessMinutes()).isZero();
     }
 
     @Test

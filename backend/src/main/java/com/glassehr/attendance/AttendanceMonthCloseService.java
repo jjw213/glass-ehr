@@ -10,6 +10,7 @@ import com.glassehr.payroll.PayrollInputItem;
 import com.glassehr.payroll.PayrollInputSource;
 import com.glassehr.payroll.PayrollInputWriter;
 import com.glassehr.overtime.OvertimeCompensationService;
+import com.glassehr.overtime.OvertimeCompensationService.PayrollDeduction;
 import com.glassehr.workperiod.PeriodAdvanceListener;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
@@ -23,8 +24,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
-import java.util.Set;
-import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -148,12 +147,25 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         byEmp.forEach((empId, rows) -> {
             MonthlyAttendanceTotals t = MonthlyAttendanceTotals.sum(empId, rows);
             mapper.insertEmp(enterCd, m, seq, t);
-            Set<LocalDate> compLeaveDates = compensations.compLeaveReplaced(enterCd, empId, monthStart, monthEnd).stream()
-                    .map(r -> r.getWorkDate()).collect(Collectors.toSet());
-            MonthlyAttendanceTotals payable = MonthlyAttendanceTotals.sum(empId,
-                    rows.stream().filter(r -> !compLeaveDates.contains(r.workDate())).toList());
+            MonthlyAttendanceTotals payable = deductCompLeave(t,
+                    compensations.compLeavePayrollDeductions(enterCd, empId, monthStart, monthEnd));
             toPayrollInput(enterCd, month, payable, actorLoginId);
         });
+    }
+
+    /** 확정 근태는 유지하고 보상휴가로 갈음한 실제 신청 구간만 수당 입력에서 뺀다. */
+    static MonthlyAttendanceTotals deductCompLeave(MonthlyAttendanceTotals totals, List<PayrollDeduction> deductions) {
+        int overtime = Math.max(0, totals.overtimeMinutes()
+                - deductions.stream().mapToInt(PayrollDeduction::overtimeMinutes).sum());
+        int night = Math.max(0, totals.nightMinutes()
+                - deductions.stream().mapToInt(PayrollDeduction::nightMinutes).sum());
+        int holiday = Math.max(0, totals.holidayMinutes()
+                - deductions.stream().mapToInt(PayrollDeduction::holidayMinutes).sum());
+        int holidayExcess = Math.max(0, totals.holidayExcessMinutes()
+                - deductions.stream().mapToInt(PayrollDeduction::holidayExcessMinutes).sum());
+        return new MonthlyAttendanceTotals(totals.empId(), totals.scheduledDays(), totals.workedDays(),
+                totals.leaveMinutes(), totals.recognizedMinutes(), totals.regularMinutes(), totals.extraMinutes(),
+                overtime, night, holiday, holidayExcess);
     }
 
     /** 급여 입력 원장에 근태 확정 시간을 넣는다(가산 구분: 근로기준법 제56조 제1항 연장, 제2항 휴일, 제3항 야간). */
