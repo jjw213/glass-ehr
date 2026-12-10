@@ -36,7 +36,7 @@ export type TodayStatus = 'WORKING' | 'DONE' | 'LEAVE' | 'NOT_IN' | 'OFF';
 
 export interface EmpToday { empId: number; empNo: string; name: string; status: TodayStatus; firstIn: string | null; lastOut: string | null; leaveName: string | null }
 
-export interface TeamToday { date: string; deptId: number; deptName: string; depts: DeptOption[]; counts: Record<TodayStatus, number>; employees: EmpToday[] }
+export interface TeamToday { date: string; deptId: number | null; deptName: string | null; depts: DeptOption[]; counts: Record<TodayStatus, number>; employees: EmpToday[] }
 
 export interface TeamDay {
   date: string;
@@ -52,7 +52,7 @@ export interface TeamDay {
 
 export interface EmpMonth { empId: number; empNo: string; name: string; days: TeamDay[]; totals: Totals }
 
-export interface TeamMonth { month: string; deptId: number; deptName: string; depts: DeptOption[]; employees: EmpMonth[] }
+export interface TeamMonth { month: string; deptId: number | null; deptName: string | null; depts: DeptOption[]; employees: EmpMonth[] }
 
 export interface AttendanceStatusApi {
   mine(month: string): Promise<MyMonth>;

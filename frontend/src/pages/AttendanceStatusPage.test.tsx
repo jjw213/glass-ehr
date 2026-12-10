@@ -1,0 +1,120 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppData } from '../api';
+import { createMockAttendanceStatusApi } from '../api/attendanceStatus';
+import css from '../styles/global.css?raw';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** #40 근태 현황 화면. 사람·시각은 모두 가짜 값(2099년). */
+const data: AppData = {
+  me: { loginId: 'emp1', empId: 1, name: '가짜사원', dept: '', role: 'EMPLOYEE', roles: [], permissions: [], enterCd: 'C001', enterName: '가짜법인', homeEnterCd: 'C001' }, companies: [],
+  depts: [], dashboard: null, payslips: [], threads: [],
+};
+const toast = vi.fn();
+vi.mock('../state/store', () => ({ useStore: () => ({ toast, go: vi.fn() }), useData: () => data }));
+
+const { AttendanceStatusPage } = await import('./AttendanceStatusPage');
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const button = (host: HTMLElement, text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!;
+
+describe('AttendanceStatusPage (#40)', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
+    data.me.permissions = []; toast.mockClear();
+  });
+  afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+  it('개인 캘린더: 일별 근무시간·연장·휴가를 표시하고 날짜를 누르면 상세를 보여 준다', async () => {
+    const api = createMockAttendanceStatusApi();
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await flush();
+    const day2 = host.querySelector<HTMLButtonElement>('[aria-label^="2099-03-02"]')!;
+    expect(day2.textContent).toContain('9:00');
+    expect(day2.textContent).toContain('+1:00');
+    expect(host.querySelector('[aria-label^="2099-03-03"]')?.textContent).toContain('연차');
+    expect(host.querySelector('.att-totals')?.textContent).toContain('1일');
+    // 팀 권한이 없으면 팀 탭이 없다
+    expect(host.querySelector('[role=tablist]')).toBeNull();
+
+    await act(async () => day2.click());
+    const detail = host.querySelector('[aria-label="일별 상세"]')!;
+    expect(host.textContent).toContain('2099-03-02 상세');
+    expect(detail.textContent).toContain('출근08:55');
+    expect(detail.textContent).toContain('퇴근19:05');
+    expect(detail.textContent).toContain('연장근로1:00');
+    expect(day2.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('개인 캘린더 조회가 실패하면 오류를 보여 준다', async () => {
+    const api = createMockAttendanceStatusApi();
+    vi.spyOn(api, 'mine').mockRejectedValueOnce(new Error('사원과 연결된 계정만 볼 수 있어요'));
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await flush();
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('사원과 연결된 계정만 볼 수 있어요');
+  });
+
+  it('팀 현황: 오늘 상태 요약과 월간 표를 보여 주고, 부서를 바꾸면 그 부서로 다시 읽는다', async () => {
+    data.me.permissions = ['EMP_READ_DEPT'];
+    const api = createMockAttendanceStatusApi();
+    const teamMonth = vi.spyOn(api, 'teamMonth');
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '팀 현황').click());
+    await flush();
+    const summary = host.querySelector('[aria-label="오늘 상태 요약"]')!;
+    expect(summary.textContent).toContain('근무 중1');
+    expect(summary.textContent).toContain('휴가1');
+    expect(summary.textContent).toContain('미출근1');
+    expect(host.textContent).toContain('가상직원C');
+    const table = host.querySelector('.att-month')!;
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(table.textContent).toContain('9:00 (1:00)');
+    expect(table.textContent).toContain('연차');
+
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="부서"]')!;
+    await act(async () => { select.value = '11'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await flush();
+    expect(teamMonth).toHaveBeenLastCalledWith(11, expect.stringMatching(/^\d{4}-\d{2}$/));
+  });
+
+  it('엑셀 내려받기: 서버 파일을 저장하고(서버가 다운로드 로그를 남김), 거절되면 오류를 알린다', async () => {
+    data.me.permissions = ['EMP_READ_ALL'];
+    const api = createMockAttendanceStatusApi();
+    const save = vi.fn();
+    await act(async () => root.render(<AttendanceStatusPage api={api} save={save} />));
+    await act(async () => button(host, '팀 현황').click());
+    await flush();
+    await act(async () => button(host, '내려받기').click());
+    await flush();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][0].filename).toMatch(/^attendance-\d{4}-\d{2}\.csv$/);
+    expect(toast).toHaveBeenLastCalledWith('내려받았어요. 내려받기 기록이 남아요');
+
+    vi.spyOn(api, 'exportTeamMonth').mockRejectedValueOnce(new Error('권한이 없어요'));
+    await act(async () => button(host, '내려받기').click());
+    await flush();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenLastCalledWith('권한이 없어요');
+  });
+
+  it('팀 조회가 403이면 오류를 보여 준다', async () => {
+    data.me.permissions = ['EMP_READ_DEPT'];
+    const api = createMockAttendanceStatusApi();
+    vi.spyOn(api, 'teamToday').mockRejectedValueOnce(new Error('맡은 부서가 없어요'));
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '팀 현황').click());
+    await flush();
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('맡은 부서가 없어요');
+  });
+
+  it('모바일 레이아웃: 한 열 캘린더·작은 칸, 월간 표는 가로 스크롤과 이름 열 고정', () => {
+    const mobile = css.slice(css.indexOf('@media (max-width: 899px) {'));
+    expect(mobile).toContain('.grid--att-status { grid-template-columns: minmax(0, 1fr); }');
+    expect(mobile).toContain('.att-cal__day { min-height: 52px;');
+    expect(css).toContain('.att-month__name { position: sticky; left: 0;');
+    expect(css).toContain('.table-wrap { max-width: 100%; overflow-x: auto;');
+  });
+});
