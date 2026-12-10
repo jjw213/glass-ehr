@@ -130,7 +130,8 @@ public class WorkPeriodScheduleService {
         int refused = 0;
         for (ScheduleRow s : store.autoSchedules(WorkPeriodKind.ATTENDANCE_MONTH)) {
             String tenantId = companies.tenantOf(s.enterCd());
-            if (!modules.enabledModules(tenantId).contains(TenantModules.ATTENDANCE)) {
+            if (!companies.tenantUsable(tenantId)
+                    || !modules.enabledModules(tenantId).contains(TenantModules.ATTENDANCE)) {
                 continue;
             }
             String stage = store.stage(s.enterCd(), s.kind(), month).orElse(s.kind().firstStage());
