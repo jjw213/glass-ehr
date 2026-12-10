@@ -3,6 +3,7 @@ package com.glassehr.tenant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -163,6 +164,13 @@ class TenantIsolationTest {
         // 신청서 양식 사례(#217)가 만든 양식
         jdbc.update("DELETE FROM form_def_version WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM form_def WHERE enter_cd = ?", other);
+        // 문서 양식 사례(#221)가 만든 양식·버전·발급(T001 쪽은 'IT 내 양식'만)
+        jdbc.update("DELETE FROM doc_issue WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM doc_template_version WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM doc_template WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM doc_template_version WHERE enter_cd = ? AND template_id IN (SELECT template_id"
+                + " FROM doc_template WHERE enter_cd = ? AND template_name = 'IT 내 양식')", A, A);
+        jdbc.update("DELETE FROM doc_template WHERE enter_cd = ? AND template_name = 'IT 내 양식'", A);
         // 작업 흐름·마감 사례(#219)가 만든 기간·이력·수정 요청
         jdbc.update("DELETE FROM attendance_month_close_emp WHERE enter_cd = ?", other); // 월 근태 마감 확정본(#39)
         jdbc.update("DELETE FROM attendance_month_close WHERE enter_cd = ?", other);
@@ -666,6 +674,61 @@ class TenantIsolationTest {
                 .content("{\"formId\":" + formId + ",\"values\":{}}")).andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT form_name FROM form_def WHERE form_id = ?", String.class, formId))
                 .isEqualTo("IT 다른 고객사 양식");
+    }
+
+    @Test
+    void 문서_양식과_발급_문서는_세션_법인_것만_보이고_다른_고객사_것은_404다() throws Exception {
+        // #221: T002 법인 문서 양식·발급본을 T001 관리자가 보거나 고치거나 내려받을 수 없고, T002 사원으로 발급할 수 없다.
+        String body = "<p>{{document.no}} {{employee.name}} {{enter.name}}</p>";
+        jdbc.update("INSERT INTO doc_template (enter_cd, doc_kind, template_name, created_by, updated_by)"
+                + " VALUES (?, 'EMPLOYMENT_CERT', 'IT 다른 고객사 문서', ?, ?)", other, otherId, otherId);
+        Long otherTpl = jdbc.queryForObject("SELECT template_id FROM doc_template WHERE enter_cd = ?"
+                + " AND template_name = 'IT 다른 고객사 문서'", Long.class, other);
+        jdbc.update("INSERT INTO doc_template_version (enter_cd, template_id, version_no, body_html, effective_from,"
+                + " created_by) VALUES (?, ?, 1, ?, DATE '2000-01-01', ?)", other, otherTpl, body, otherId);
+        Long otherVer = jdbc.queryForObject("SELECT version_id FROM doc_template_version WHERE enter_cd = ?"
+                + " AND template_id = ?", Long.class, other, otherTpl);
+        byte[] otherPdf = "%PDF-it-other".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        jdbc.update("INSERT INTO doc_issue (enter_cd, doc_no, template_id, version_id, doc_kind, emp_id, pdf_content,"
+                + " pdf_sha256, issued_by, issued_at) VALUES (?, 'DOC-IT-OTHER', ?, ?, 'EMPLOYMENT_CERT', ?, ?, ?, ?,"
+                + " SYSTIMESTAMP)", other, otherTpl, otherVer, otherEmp, otherPdf,
+                java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(otherPdf)),
+                otherId);
+        Long otherIssue = jdbc.queryForObject("SELECT issue_id FROM doc_issue WHERE enter_cd = ? AND doc_no = 'DOC-IT-OTHER'",
+                Long.class, other);
+        Cookie t1 = session("T001", A, adminId);
+        assertThat(body(mvc.perform(get("/api/document-templates").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain("IT 다른 고객사 문서");
+        mvc.perform(get("/api/document-templates/" + otherTpl + "/versions").cookie(t1)).andExpect(status().isNotFound());
+        mvc.perform(csrf(put("/api/document-templates/" + otherTpl)).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"가로채기\"}")).andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/document-templates/" + otherTpl + "/versions")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"effectiveFrom\":\"2099-01-01\",\"bodyHtml\":\"" + body + "\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/document-templates/" + otherTpl + "/issues")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"empId\":" + otherEmp + "}"))
+                .andExpect(status().isNotFound());
+        // 자기 법인 양식이라도 다른 고객사 사원으로는 발급하지 못한다.
+        String mine = body(mvc.perform(csrf(post("/api/document-templates")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"kind\":\"EMPLOYMENT_CERT\",\"name\":\"IT 내 양식\"}")).andExpect(status().isCreated()));
+        long myTpl = ((Number) JsonPath.read(mine, "$.templateId")).longValue();
+        mvc.perform(csrf(post("/api/document-templates/" + myTpl + "/versions")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"effectiveFrom\":\"2000-01-01\",\"bodyHtml\":\"" + body + "\"}"))
+                .andExpect(status().isCreated());
+        mvc.perform(csrf(post("/api/document-templates/" + myTpl + "/issues")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"empId\":" + otherEmp + "}"))
+                .andExpect(status().isNotFound());
+        assertThat(body(mvc.perform(get("/api/document-issues").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain("DOC-IT-OTHER");
+        mvc.perform(get("/api/document-issues/" + otherIssue + "/pdf").cookie(t1)).andExpect(status().isNotFound());
+        mvc.perform(csrf(multipart("/api/document-issues/verify").file(
+                new org.springframework.mock.web.MockMultipartFile("file", "x.pdf", "application/pdf", otherPdf)))
+                .cookie(t1)).andExpect(status().isOk()).andExpect(jsonPath("$.valid").value(false));
+        assertThat(jdbc.queryForObject("SELECT template_name FROM doc_template WHERE template_id = ?", String.class,
+                otherTpl)).isEqualTo("IT 다른 고객사 문서");
     }
 
     @Test
