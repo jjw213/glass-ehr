@@ -154,10 +154,11 @@ describe('StoreProvider 법인 전환', () => {
       close() {}
     }
     vi.stubGlobal('BroadcastChannel', FakeBroadcastChannel);
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
-      JSON.stringify({ error: '지원 전환이 종료됐어요', code: SUPPORT_ENDED }),
-      { status: 409, headers: { 'Content-Type': 'application/json' } },
-    )));
+    // 결재 대기(#79)는 로그인 뒤 GET /api/approvals/inbox 를 부르므로 빈 목록을 주고, 지원 종료 응답은 punch 에만 준다.
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/api/attendance/punch'
+      ? new Response(JSON.stringify({ error: '지원 전환이 종료됐어요', code: SUPPORT_ENDED }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } })
+      : new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }))));
     await mockApi.enterTenantCode(DEMO_TENANT_CODE);
     await mockApi.login('C001', 'hr', '1234');
     const initial = await mockApi.bootstrap();

@@ -36,14 +36,15 @@ export default defineConfig({
       // 인사발령(#59·#60)도 Spring. /api/employees/{id}/appointments 는 위 /api/employees 규칙을 탄다.
       '/api/appointments': 'http://localhost:8080',
       // 홈 대시보드 요약(#77). 로그인 직후 사용자·부서는 위 /api/auth·/api/org·/api/employees 를 쓰고,
-      // Node /api/me·/api/depts·/api/dashboard 는 더 부르지 않는다. /api/bootstrap 은 아직 옮기지 않은 결재·휴가 등만 쓴다.
+      // Node /api/me·/api/depts·/api/dashboard·/api/bootstrap 은 더 부르지 않는다(#79에서 bootstrap 도 끊음).
       '/api/dashboard': 'http://localhost:8080',
-      // 연장·휴일근로 신청·특별연장근로 인가(#30)와 공통 결재함(Spring /api/approvals). 옛 전자결재 화면의 Node
-      // /api/approvals(목록·'A-…' 문서 처리)와 겹치지 않도록 결재함 경로와 숫자 문서 번호만 Spring으로 보낸다.
+      // 연장·휴일근로 신청·특별연장근로 인가(#30).
       '/api/overtime-requests': 'http://localhost:8080',
       '/api/special-overtime-auths': 'http://localhost:8080',
-      '^/api/approvals/(inbox|processed|mine|request-types|templates)(/|\\?|$)': 'http://localhost:8080',
-      '^/api/approvals/\\d+(/|$)': 'http://localhost:8080',
+      // 휴가 신청·결재(#79): 전자결재 화면은 Spring 공통 결재함, 휴가는 Spring /api/attendance/leaves 를 쓴다.
+      // Node /api/leaves·/api/approvals(·/:id/approve·reject)는 더 부르지 않으므로 두 경로 모두 Spring 으로 보낸다.
+      '/api/leaves': 'http://localhost:8080',
+      '/api/approvals': 'http://localhost:8080',
       // 사내 메시지(#80): 대화방 목록·메시지 페이지·보내기·읽음. Node /api/threads 는 더 부르지 않는다.
       '/api/threads': 'http://localhost:8080',
       // 계산식 편집기(#215): 변수 목록 조회·검증·시험 계산은 Spring에서 처리한다.
