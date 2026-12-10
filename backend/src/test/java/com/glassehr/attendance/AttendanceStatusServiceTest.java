@@ -96,7 +96,7 @@ class AttendanceStatusServiceTest {
         LocalDate d2 = LocalDate.of(2099, 3, 2);
         when(mapper.findRange(ENTER, 1L, MARCH.atDay(1), MARCH.atEndOfMonth()))
                 .thenReturn(List.of(summary(1L, d2, 540, 60)));
-        when(mapper.findPunches(ENTER, 1L, MARCH.atDay(1), MARCH.atEndOfMonth())).thenReturn(List.of(
+        when(mapper.findPunches(ENTER, 1L, MARCH.atDay(1), MARCH.atEndOfMonth().plusDays(1))).thenReturn(List.of(
                 new PunchRecord("IN", d2.atTime(8, 55), d2), new PunchRecord("OUT", d2.atTime(19, 5), d2)));
         LocalDate d3 = LocalDate.of(2099, 3, 3);
         LeaveDtos.LeaveView leave = new LeaveDtos.LeaveView(5L, 1L, "ANNUAL", "연차", "ANNUAL", true, "DAY", d3, d3,
@@ -186,6 +186,23 @@ class AttendanceStatusServiceTest {
     }
 
     @Test
+    void 오늘_퇴근_후_다시_출근하면_마지막_기록에_따라_근무중이다() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        Employee one = emp(1L, "E1", DEPT, LocalDate.of(2099, 1, 1), null);
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, DEPT)).thenReturn(List.of(one));
+        when(mapper.findPunchesForEmps(ENTER, List.of(1L), TODAY, TODAY)).thenReturn(List.of(
+                new EmpPunch(1L, "IN", TODAY.atTime(9, 0), TODAY),
+                new EmpPunch(1L, "OUT", TODAY.atTime(12, 0), TODAY),
+                new EmpPunch(1L, "IN", TODAY.atTime(13, 0), TODAY)));
+        when(leaves.team(hr, DEPT, TODAY, TODAY)).thenReturn(new TeamView(DEPT, TODAY, TODAY, List.of()));
+
+        AttendanceStatusService.TeamToday t = service.teamToday(hr, DEPT);
+
+        assertThat(t.employees().get(0).status()).isEqualTo(TodayStatus.WORKING);
+        assertThat(t.counts()).containsEntry(TodayStatus.WORKING, 1).containsEntry(TodayStatus.DONE, 0);
+    }
+
+    @Test
     void 월간_표와_CSV는_같은_값이고_퇴근_누락과_결재_중_휴가를_표시한다() {
         AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
         LocalDate hire = LocalDate.of(2099, 1, 1);
@@ -196,7 +213,7 @@ class AttendanceStatusServiceTest {
         LocalDate from = MARCH.atDay(1);
         LocalDate to = MARCH.atEndOfMonth();
         when(mapper.findRangeForEmps(ENTER, List.of(1L), from, to)).thenReturn(List.of(summary(1L, d2, 600, 120)));
-        when(mapper.findPunchesForEmps(ENTER, List.of(1L), from, to)).thenReturn(List.of(
+        when(mapper.findPunchesForEmps(ENTER, List.of(1L), from, to.plusDays(1))).thenReturn(List.of(
                 new EmpPunch(1L, "IN", d2.atTime(9, 0), d2), new EmpPunch(1L, "OUT", d2.atTime(20, 0), d2),
                 new EmpPunch(1L, "IN", d3.atTime(9, 0), d3)));
         LocalDate d10 = LocalDate.of(2099, 3, 10);
@@ -221,5 +238,49 @@ class AttendanceStatusServiceTest {
         assertThat(x.csv().split("\r\n")).hasSize(1 + 31);
         assertThat(x.empIds()).containsExactly(1L);
         assertThat(x.fileName()).isEqualTo("attendance-2099-03-11.csv");
+    }
+
+    @Test
+    void 자정을_넘긴_퇴근은_출근일에_연결하고_다음_날_퇴근_누락으로_보지_않는다() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        Employee one = emp(1L, "E1", SUB, LocalDate.of(2099, 1, 1), null);
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, SUB)).thenReturn(List.of(one));
+        LocalDate from = MARCH.atDay(1);
+        LocalDate to = MARCH.atEndOfMonth();
+        LocalDate last = MARCH.atEndOfMonth();
+        when(mapper.findPunchesForEmps(ENTER, List.of(1L), from, to.plusDays(1))).thenReturn(List.of(
+                new EmpPunch(1L, "IN", last.atTime(22, 0), last),
+                new EmpPunch(1L, "OUT", last.plusDays(1).atTime(7, 0), last.plusDays(1))));
+        when(leaves.team(hr, SUB, from, to)).thenReturn(new TeamView(SUB, from, to, List.of()));
+
+        AttendanceStatusService.TeamDay day = service.teamMonth(hr, SUB, MARCH).employees().get(0).days().get(30);
+
+        assertThat(day.firstIn()).isEqualTo(last.atTime(22, 0));
+        assertThat(day.lastOut()).isEqualTo(last.plusDays(1).atTime(7, 0));
+        assertThat(day.missingOut()).isFalse();
+    }
+
+    @Test
+    void 휴일근로는_기준시간과_초과시간을_합산한다() {
+        AuthUser me = user(1L, Set.of(Permission.EMP_READ_SELF), Set.of());
+        Employee one = emp(1L, "E1", DEPT, LocalDate.of(2099, 1, 1), null);
+        when(employees.findByEnterCdAndEmpId(ENTER, 1L)).thenReturn(Optional.of(one));
+        LocalDate d2 = LocalDate.of(2099, 3, 2);
+        DailyWorkSummaryRow row = summary(1L, d2, 600, 0);
+        row = new DailyWorkSummaryRow(row.empId(), row.workDate(), row.dayKind(), row.patternId(),
+                row.contractMinutes(), row.leaveKind(), row.leaveMinutes(), row.workStart(), row.workEnd(),
+                row.breakMinutes(), row.workedMinutes(), row.recognizedMinutes(), row.regularMinutes(),
+                row.extraMinutes(), row.overtimeMinutes(), row.nightMinutes(), 480, 120, row.overtimeRate(),
+                row.nightRate(), row.holidayRate(), row.holidayExcessRate(), row.issues(), row.calculatedBy(),
+                row.calculatedAt());
+        when(mapper.findRange(ENTER, 1L, MARCH.atDay(1), MARCH.atEndOfMonth())).thenReturn(List.of(row));
+        when(mapper.findPunches(ENTER, 1L, MARCH.atDay(1), MARCH.atEndOfMonth().plusDays(1)))
+                .thenReturn(List.of());
+        when(leaves.list(me, 1L, MARCH.atDay(1), MARCH.atEndOfMonth())).thenReturn(List.of());
+
+        AttendanceStatusService.MyMonth month = service.myMonth(me, MARCH);
+
+        assertThat(month.days().get(1).holidayMinutes()).isEqualTo(600);
+        assertThat(month.totals().holidayMinutes()).isEqualTo(600);
     }
 }

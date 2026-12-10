@@ -142,10 +142,8 @@ public class AttendanceStatusService {
         for (DailyWorkSummaryRow r : mapper.findRange(enterCd, empId, from, to)) {
             sums.put(r.workDate(), r);
         }
-        Map<LocalDate, LocalDateTime[]> inOut = new HashMap<>();
-        for (PunchRecord p : mapper.findPunches(enterCd, empId, from, to)) {
-            track(inOut, p.workDate(), p.isIn(), p.isOut(), p.punchedAt());
-        }
+        Map<LocalDate, WorkHoursService.Shift> inOut = shifts(
+                mapper.findPunches(enterCd, empId, from, to.plusDays(1)), from, to);
         Map<LocalDate, List<LeaveMark>> marks = new HashMap<>();
         for (LeaveView v : leaves.list(user, empId, from, to)) {
             if (!APPROVED.equals(v.status()) && !IN_PROGRESS.equals(v.status())) {
@@ -162,11 +160,11 @@ public class AttendanceStatusService {
         List<CalendarDay> days = new ArrayList<>();
         for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
             DailyWorkSummaryRow s = sums.get(d);
-            LocalDateTime[] io = inOut.get(d);
+            WorkHoursService.Shift io = inOut.get(d);
             String kind = s != null ? s.dayKind() : kinds.get(d);
-            days.add(new CalendarDay(d, kind, io == null ? null : io[0], io == null ? null : io[1], s != null,
+            days.add(new CalendarDay(d, kind, io == null ? null : io.start(), io == null ? null : io.end(), s != null,
                     s == null ? null : s.workedMinutes(), s == null ? null : s.overtimeMinutes(),
-                    s == null ? null : s.nightMinutes(), s == null ? null : s.holidayMinutes(),
+                    s == null ? null : s.nightMinutes(), s == null ? null : holidayMinutes(s),
                     s == null ? null : s.leaveMinutes(), s == null ? null : s.issues(),
                     marks.getOrDefault(d, List.of())));
         }
@@ -175,7 +173,7 @@ public class AttendanceStatusService {
         Totals totals = new Totals(sum(sums.values(), DailyWorkSummaryRow::workedMinutes),
                 sum(sums.values(), DailyWorkSummaryRow::overtimeMinutes),
                 sum(sums.values(), DailyWorkSummaryRow::nightMinutes),
-                sum(sums.values(), DailyWorkSummaryRow::holidayMinutes), leaveDays);
+                sum(sums.values(), AttendanceStatusService::holidayMinutes), leaveDays);
         return new MyMonth(month, empId, e.getName(), days, totals);
     }
 
@@ -188,8 +186,10 @@ public class AttendanceStatusService {
         Scope scope = scope(user, deptIdParam, today);
         List<Employee> members = members(user.enterCd(), scope.deptId(), today, today);
         Map<Long, LocalDateTime[]> inOut = new HashMap<>();
+        Map<Long, String> lastTypes = new HashMap<>();
         for (EmpPunch p : punches(user.enterCd(), ids(members), today, today)) {
             track(inOut, p.empId(), "IN".equals(p.type()), "OUT".equals(p.type()), p.punchedAt());
+            lastTypes.put(p.empId(), p.type());
         }
         Map<Long, TeamLeaveView> leaveToday = new HashMap<>();
         if (!members.isEmpty()) {
@@ -208,10 +208,10 @@ public class AttendanceStatusService {
             LocalDateTime[] io = inOut.get(e.getEmpId());
             TeamLeaveView leave = leaveToday.get(e.getEmpId());
             TodayStatus st;
-            if (io != null && io[1] != null) {
-                st = TodayStatus.DONE;
-            } else if (io != null && io[0] != null) {
+            if ("IN".equals(lastTypes.get(e.getEmpId())) && io != null && io[0] != null) {
                 st = TodayStatus.WORKING;
+            } else if ("OUT".equals(lastTypes.get(e.getEmpId())) && io != null && io[1] != null) {
+                st = TodayStatus.DONE;
             } else if (leave != null) {
                 st = TodayStatus.LEAVE;
             } else if (isWorkday(user.enterCd(), e.getEmpId(), today)) {
@@ -242,10 +242,10 @@ public class AttendanceStatusService {
                 sums.computeIfAbsent(r.empId(), k -> new HashMap<>()).put(r.workDate(), r);
             }
         }
-        Map<Long, Map<LocalDate, LocalDateTime[]>> inOut = new HashMap<>();
-        for (EmpPunch p : punches(user.enterCd(), ids, from, to)) {
-            track(inOut.computeIfAbsent(p.empId(), k -> new HashMap<>()), p.workDate(), "IN".equals(p.type()),
-                    "OUT".equals(p.type()), p.punchedAt());
+        Map<Long, List<PunchRecord>> punchMap = new HashMap<>();
+        for (EmpPunch p : punches(user.enterCd(), ids, from, to.plusDays(1))) {
+            punchMap.computeIfAbsent(p.empId(), k -> new ArrayList<>())
+                    .add(new PunchRecord(p.type(), p.punchedAt(), p.workDate()));
         }
         Map<Long, Map<LocalDate, TeamLeaveView>> leaveMap = new HashMap<>();
         if (!members.isEmpty()) {
@@ -261,29 +261,30 @@ public class AttendanceStatusService {
         List<EmpMonth> rows = new ArrayList<>();
         for (Employee e : members) {
             Map<LocalDate, DailyWorkSummaryRow> es = sums.getOrDefault(e.getEmpId(), Map.of());
-            Map<LocalDate, LocalDateTime[]> eio = inOut.getOrDefault(e.getEmpId(), Map.of());
+            Map<LocalDate, WorkHoursService.Shift> eio = shifts(
+                    punchMap.getOrDefault(e.getEmpId(), List.of()), from, to);
             Map<LocalDate, TeamLeaveView> el = leaveMap.getOrDefault(e.getEmpId(), Map.of());
             List<TeamDay> days = new ArrayList<>();
             int leaveDays = 0;
             for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
                 DailyWorkSummaryRow s = es.get(d);
-                LocalDateTime[] io = eio.get(d);
+                WorkHoursService.Shift io = eio.get(d);
                 TeamLeaveView l = el.get(d);
                 boolean approved = l != null && APPROVED.equals(l.status());
                 if (approved) {
                     leaveDays++;
                 }
                 // 오늘은 아직 근무 중일 수 있어 퇴근 누락으로 보지 않는다.
-                boolean missingOut = io != null && io[0] != null && io[1] == null && d.isBefore(today);
+                boolean missingOut = io != null && io.start() != null && io.end() == null && d.isBefore(today);
                 days.add(new TeamDay(d, s == null ? null : s.dayKind(), s == null ? null : s.workedMinutes(),
                         s == null ? null : s.overtimeMinutes(), l == null ? null : l.leaveTypeName(),
-                        l != null && !approved, io == null ? null : io[0], io == null ? null : io[1], missingOut));
+                        l != null && !approved, io == null ? null : io.start(), io == null ? null : io.end(), missingOut));
             }
             rows.add(new EmpMonth(e.getEmpId(), e.getEmpNo(), e.getName(), days,
                     new Totals(sum(es.values(), DailyWorkSummaryRow::workedMinutes),
                             sum(es.values(), DailyWorkSummaryRow::overtimeMinutes),
                             sum(es.values(), DailyWorkSummaryRow::nightMinutes),
-                            sum(es.values(), DailyWorkSummaryRow::holidayMinutes), leaveDays)));
+                            sum(es.values(), AttendanceStatusService::holidayMinutes), leaveDays)));
         }
         return new TeamMonth(month, scope.deptId(), scope.deptName(), scope.options(), rows);
     }
@@ -417,5 +418,26 @@ public class AttendanceStatusService {
             }
         }
         return total;
+    }
+
+    private static int holidayMinutes(DailyWorkSummaryRow row) {
+        return value(row.holidayMinutes()) + value(row.holidayExcessMinutes());
+    }
+
+    private static int value(Integer minutes) {
+        return minutes == null ? 0 : minutes;
+    }
+
+    /** 집계와 같은 규칙으로 자정을 넘긴 퇴근을 출근한 근무일에 연결한다. */
+    private static Map<LocalDate, WorkHoursService.Shift> shifts(List<PunchRecord> punches, LocalDate from,
+            LocalDate to) {
+        Map<LocalDate, WorkHoursService.Shift> out = new HashMap<>();
+        for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+            WorkHoursService.Shift shift = WorkHoursService.pairShift(punches, d);
+            if (shift.start() != null) {
+                out.put(d, shift);
+            }
+        }
+        return out;
     }
 }
