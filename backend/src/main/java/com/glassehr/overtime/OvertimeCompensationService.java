@@ -8,6 +8,7 @@ import com.glassehr.attendance.LaborAgreementGuard;
 import com.glassehr.attendance.WorkHoursCalculator;
 import com.glassehr.attendance.WorkHoursLegalRules;
 import com.glassehr.attendance.WorkHoursService;
+import com.glassehr.attendance.WorkPolicyRules;
 import com.glassehr.legalrate.LegalScope;
 import com.glassehr.legalrate.LegalScopeKey;
 import com.glassehr.overtime.OvertimeDtos.ExpiredCompLeaveView;
@@ -21,6 +22,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -209,11 +211,15 @@ public class OvertimeCompensationService {
      * <p>
      * 근태 집계는 그 날의 연장·휴일 기준시간 초과를 분 수로만 남긴다. 기준시간(1일·1주, 휴일 기준시간)은 먼저 한 근로부터
      * 채우므로 그 분 수는 그 날 마지막 실근로에 해당한다. 그래서 신청 구간 뒤의 실근로를 뺀 나머지만큼만 초과분으로 나눈다.
+     * 이 구간 계산은 인정 단위·올림/내림을 적용하기 전 실제 분({@code span.raw()})으로 한다. 집계 행의 분은 인정 정책으로
+     * 보정된 값이라 실근로 구간 길이로 쓸 수 없다. 날마다 갈음한 실제 분을 모은 뒤, 집계 행(인정 정책 적용) 값에서
+     * 남은 실제 분에 같은 인정 정책을 적용한 값을 뺀 차이를 차감으로 낸다.
      */
     @Transactional(readOnly = true)
     public List<PayrollDeduction> compLeavePayrollDeductions(String enterCd, long empId, LocalDate from,
             LocalDate to, Map<LocalDate, DailyWorkSummaryRow> actual, Map<LocalDate, WorkHoursService.WorkSpan> spans) {
-        List<PayrollDeduction> out = new ArrayList<>();
+        // 날짜별로 보상휴가가 갈음한 인정 전 실제 분: [연장, 야간, 휴일 기준 이내, 휴일 기준 초과]
+        Map<LocalDate, int[]> replaced = new TreeMap<>();
         for (OvertimeRequest r : compLeaveReplaced(enterCd, empId, from.minusDays(1), to.plusDays(1))) {
             int left = r.getPlannedMinutes();
             // 한 근무는 출근일 다음 날 자정까지만 이어지므로(WorkHoursService.pairShift) 신청 시작 전날부터 보면 된다.
@@ -222,9 +228,8 @@ public class OvertimeCompensationService {
                 if (d.isBefore(from) || d.isAfter(to)) {
                     continue;
                 }
-                DailyWorkSummaryRow day = actual.get(d);
                 WorkHoursService.WorkSpan span = spans.get(d);
-                if (day == null || span == null || span.work() == null) {
+                if (actual.get(d) == null || span == null || span.work() == null || span.raw() == null) {
                     continue; // 그 날 실근로가 없으면 갈음할 수당도 없다
                 }
                 LocalDateTime workStart = span.work().start();
@@ -250,27 +255,65 @@ public class OvertimeCompensationService {
                             applied.rules().nightEndMinute());
                 }
                 night = Math.min(work, night);
+                WorkHoursCalculator.DayResult raw = span.raw();
+                int[] sum = replaced.computeIfAbsent(d, k -> new int[4]);
+                sum[1] += night;
                 if (r.getWorkKind() == OvertimeRequest.Kind.OVERTIME) {
                     // 근로기준법 제50조·제56조 제1항: 근태 집계가 1일·1주 기준시간을 넘겨 연장으로 분류한 분 중 신청 구간에 든
                     // 것만 제57조 보상휴가로 갈음한다. 기준시간 이내로 분류된 신청 구간은 연장 가산 대상이 아니므로 빼지 않는다.
-                    int overtime = clamp(n(day.overtimeMinutes()) - after, work);
-                    out.add(new PayrollDeduction(d, overtime, night, 0, 0));
+                    sum[0] += clamp(rawOvertime(raw, span.policy()) - after, work);
                     continue;
                 }
-                // 근로기준법 제56조 제2항 제1호·제2호: 휴일 기준시간을 넘는 분(집계의 holidayExcess)은 그 날 마지막 실근로
-                int excess = clamp(n(day.holidayExcessMinutes()) - after, work);
-                out.add(new PayrollDeduction(d, 0, night, work - excess, excess));
+                // 근로기준법 제56조 제2항 제1호·제2호: 휴일 기준시간을 넘는 분(holidayExcess)은 그 날 마지막 실근로
+                int excess = clamp(raw.holidayExcessMinutes() - after, work);
+                sum[2] += work - excess;
+                sum[3] += excess;
             }
         }
+        List<PayrollDeduction> out = new ArrayList<>();
+        replaced.forEach((d, cut) -> out.add(recognizedCut(d, spans.get(d), cut)));
         return out;
+    }
+
+    /** 집계 행의 연장 분류(인정 전). 법내 초과를 따로 두지 않는 정책이면 집계가 법내 초과도 연장에 합친다(recognizeDay). */
+    private static int rawOvertime(WorkHoursCalculator.DayResult raw, WorkPolicyRules.Policy p) {
+        return raw.overtimeMinutes() + (p.separateStatutoryExtra() ? 0 : raw.extraMinutes());
+    }
+
+    /**
+     * 갈음한 실제 분(cut)을 급여 입력에서 뺄 인정 분으로 바꾼다. 집계 행 값(인정 전 전체에 인정 정책 적용)에서 남은 실제
+     * 분에 같은 인정 정책을 적용한 값을 뺀다. 남은 휴일근로는 원래 분류(기준 이내·초과)를 유지한다(근로기준법 제56조 제2항).
+     */
+    private static PayrollDeduction recognizedCut(LocalDate d, WorkHoursService.WorkSpan span, int[] cut) {
+        WorkHoursCalculator.DayResult raw = span.raw();
+        WorkPolicyRules.Policy p = span.policy();
+        int worked = raw.workedMinutes();
+        int threshold = span.holidayThresholdMinutes();
+        WorkHoursCalculator.DayResult full = WorkPolicyRules.recognizeDay(raw, p, threshold);
+
+        int overtime = full.overtimeMinutes() - WorkPolicyRules.recognize(rawOvertime(raw, p) - cut[0], p);
+        // 야간은 실근로를 넘지 않게 인정한다(recognizeDay 와 같은 규칙).
+        int night = full.nightMinutes()
+                - Math.min(WorkPolicyRules.recognize(raw.nightMinutes() - cut[1], p), worked);
+
+        int keptWithin = Math.max(0, raw.holidayMinutes() - cut[2]);
+        int keptExcess = Math.max(0, raw.holidayExcessMinutes() - cut[3]);
+        int keptTotal = WorkPolicyRules.recognize(keptWithin + keptExcess, p);
+        int restExcess;
+        if (keptExcess > 0) {
+            // 남은 초과분이 있으면 남은 기준 이내 실제 분은 그대로 이내, 인정 단위 보정은 마지막 근로(초과분)에 붙는다.
+            restExcess = Math.max(0, keptTotal - keptWithin);
+        } else {
+            restExcess = Math.max(0, keptTotal - threshold);
+        }
+        int restWithin = keptTotal - restExcess;
+        return new PayrollDeduction(d, Math.max(0, overtime), Math.max(0, night),
+                Math.max(0, full.holidayMinutes() - restWithin),
+                Math.max(0, full.holidayExcessMinutes() - restExcess));
     }
 
     private static int clamp(int v, int max) {
         return Math.max(0, Math.min(max, v));
-    }
-
-    private static int n(Integer v) {
-        return v == null ? 0 : v;
     }
 
     /** [s, e)에서 휴게 구간을 뺀 실근로 구간. */

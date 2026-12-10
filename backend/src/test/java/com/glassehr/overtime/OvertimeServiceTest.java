@@ -204,6 +204,44 @@ class OvertimeServiceTest {
     }
 
     @Test
+    void 월초_보상휴가_신청은_전월_근무에_귀속될_수_있어_전월이_마감되면_승인하지_않는다() {
+        // 1월 31일 21시~2월 1일 08시 근무 중 2월 1일 06~08시 보상휴가 신청. 1월이 마감되면 1월 수당을 뺄 수 없다.
+        com.glassehr.workperiod.WorkPeriodGuard periods = mock(com.glassehr.workperiod.WorkPeriodGuard.class);
+        OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
+                mock(OvertimeLimitChecker.class), compensation, periods, CLOCK);
+        LocalDateTime start = LocalDateTime.of(2099, 2, 1, 6, 0);
+        OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, start,
+                start.plusHours(2), 0, "사유", start.minusDays(1));
+        r.chooseCompensation(CompensationMethod.COMP_LEAVE, 5L);
+        when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(r));
+        doThrow(new ApprovalException(HttpStatus.CONFLICT, "마감")).when(periods).requireOpen(ENTER,
+                com.glassehr.workperiod.WorkPeriodKind.ATTENDANCE_MONTH, java.time.YearMonth.of(2099, 1));
+
+        assertThatThrownBy(() -> handler.onApproved(ENTER, 11L)).isInstanceOf(ApprovalException.class);
+        assertThat(r.getStatus()).isEqualTo(OvertimeRequest.Status.IN_PROGRESS);
+        verify(compensation, never()).onApproved(any(), any(), any());
+    }
+
+    @Test
+    void 월초_가산수당_신청은_전월_마감을_보지_않는다() {
+        com.glassehr.workperiod.WorkPeriodGuard periods = mock(com.glassehr.workperiod.WorkPeriodGuard.class);
+        OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
+                mock(OvertimeLimitChecker.class), compensation, periods, CLOCK);
+        LocalDateTime start = LocalDateTime.of(2099, 2, 1, 6, 0);
+        OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, start,
+                start.plusHours(2), 0, "사유", start.minusDays(1));
+        when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(r));
+        com.glassehr.employee.Employee emp = mock(com.glassehr.employee.Employee.class);
+        when(emp.getEnterCd()).thenReturn(ENTER);
+        when(employees.findForUpdate(ENTER, EMP)).thenReturn(Optional.of(emp));
+        doThrow(new ApprovalException(HttpStatus.CONFLICT, "마감")).when(periods).requireOpen(ENTER,
+                com.glassehr.workperiod.WorkPeriodKind.ATTENDANCE_MONTH, java.time.YearMonth.of(2099, 1));
+
+        handler.onApproved(ENTER, 11L);
+        assertThat(r.getStatus()).isEqualTo(OvertimeRequest.Status.APPROVED);
+    }
+
+    @Test
     void 다른_법인_결재_결과는_신청을_바꾸지_않는다() {
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
                 mock(OvertimeLimitChecker.class), compensation, mock(com.glassehr.workperiod.WorkPeriodGuard.class), CLOCK);

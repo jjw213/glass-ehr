@@ -69,6 +69,16 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
         OvertimeRequest r = lock(enterCd, requestRef);
         // 근태 월이 마감(CLOSED)되면 그 월 근무일 대상 신청을 승인하지 않는다(docs/common-parts-design.md 5.2).
         periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(r.getWorkDate()));
+        if (r.getCompMethod() == CompensationMethod.COMP_LEAVE) {
+            // 보상휴가(근로기준법 제57조)는 급여 입력에서 신청 구간과 겹친 근무일(자정을 넘긴 전날 출근 근무 포함) 수당을
+            // 뺀다(OvertimeCompensationService.compLeavePayrollDeductions). 그 근무일이 이미 마감된 월이면 원장에 반영되지
+            // 않아 보상휴가와 수당이 겹치므로, 귀속될 수 있는 모든 월이 열려 있어야 승인한다.
+            YearMonth last = YearMonth.from(r.getEndAt().toLocalDate());
+            for (YearMonth m = YearMonth.from(r.getStartAt().toLocalDate().minusDays(1)); !m.isAfter(last);
+                    m = m.plusMonths(1)) {
+                periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, m);
+            }
+        }
         // 같은 사원의 최종 승인들을 공통 사원 행 잠금으로 직렬화한 뒤 승인 합계를 조회한다.
         Employee emp = employees.findForUpdate(enterCd, r.getEmpId())
                 .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + r.getEmpId()));
