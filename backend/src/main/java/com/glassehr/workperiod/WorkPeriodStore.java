@@ -156,6 +156,53 @@ public class WorkPeriodStore {
                 + " AND status = 'APPROVED'", resolution, note, actor, enterCd, id);
     }
 
+    /** 법인별 기간 일정(V086 work_period_schedule). */
+    public record ScheduleRow(String enterCd, WorkPeriodKind kind, int reviewDay, int closeDay, boolean autoAdvance,
+            String updatedBy, LocalDateTime updatedAt) {
+    }
+
+    private static final String SCHEDULE_SELECT = "SELECT enter_cd, period_kind, review_day, close_day, auto_advance,"
+            + " updated_by, updated_at FROM work_period_schedule";
+
+    private static ScheduleRow schedule(ResultSet rs, int i) throws SQLException {
+        return new ScheduleRow(rs.getString(1), WorkPeriodKind.valueOf(rs.getString(2)), rs.getInt(3), rs.getInt(4),
+                "Y".equals(rs.getString(5)), rs.getString(6), time(rs.getTimestamp(7)));
+    }
+
+    public Optional<ScheduleRow> schedule(String enterCd, WorkPeriodKind kind) {
+        return jdbc.query(SCHEDULE_SELECT + " WHERE enter_cd = ? AND period_kind = ?", WorkPeriodStore::schedule,
+                enterCd, kind.name()).stream().findFirst();
+    }
+
+    /** 자동 진행이 켜진 일정(모든 법인, 배치용). */
+    public List<ScheduleRow> autoSchedules(WorkPeriodKind kind) {
+        return jdbc.query(SCHEDULE_SELECT + " WHERE period_kind = ? AND auto_advance = 'Y' ORDER BY enter_cd",
+                WorkPeriodStore::schedule, kind.name());
+    }
+
+    public void saveSchedule(String enterCd, WorkPeriodKind kind, int reviewDay, int closeDay, boolean autoAdvance,
+            String actor) {
+        String auto = autoAdvance ? "Y" : "N";
+        try {
+            jdbc.update("MERGE INTO work_period_schedule t USING (SELECT ? enter_cd, ? period_kind FROM dual) s"
+                    + " ON (t.enter_cd = s.enter_cd AND t.period_kind = s.period_kind)"
+                    + " WHEN MATCHED THEN UPDATE SET review_day = ?, close_day = ?, auto_advance = ?, updated_by = ?,"
+                    + " updated_at = SYSTIMESTAMP"
+                    + " WHEN NOT MATCHED THEN INSERT (enter_cd, period_kind, review_day, close_day, auto_advance,"
+                    + " updated_by) VALUES (s.enter_cd, s.period_kind, ?, ?, ?, ?)",
+                    enterCd, kind.name(), reviewDay, closeDay, auto, actor, reviewDay, closeDay, auto, actor);
+        } catch (DuplicateKeyException e) {
+            // 동시에 다른 요청이 먼저 만들었다. 그 행을 이 값으로 바꾼다.
+            jdbc.update("UPDATE work_period_schedule SET review_day = ?, close_day = ?, auto_advance = ?,"
+                    + " updated_by = ?, updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND period_kind = ?",
+                    reviewDay, closeDay, auto, actor, enterCd, kind.name());
+        }
+    }
+
+    public void deleteSchedule(String enterCd, WorkPeriodKind kind) {
+        jdbc.update("DELETE FROM work_period_schedule WHERE enter_cd = ? AND period_kind = ?", enterCd, kind.name());
+    }
+
     private static Long nullableLong(ResultSet rs, int col) throws SQLException {
         long v = rs.getLong(col);
         return rs.wasNull() ? null : v;

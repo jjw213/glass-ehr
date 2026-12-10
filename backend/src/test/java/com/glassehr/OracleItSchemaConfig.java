@@ -558,6 +558,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V085__payroll_input.sql"))
                     .execute(dataSource);
         }
+        Integer workPeriodSchedule = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'WORK_PERIOD_SCHEDULE'", Integer.class);
+        if (workPeriodSchedule == null || workPeriodSchedule == 0) {
+            // #220: 법인별 근태 마감 일정(검토 시작일·마감일)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V086__work_period_schedule.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
