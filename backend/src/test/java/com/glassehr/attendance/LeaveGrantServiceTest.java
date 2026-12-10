@@ -47,6 +47,7 @@ class LeaveGrantServiceTest {
     private FakeMapper mapper;
     private EmployeeRepository employees;
     private CommonCodeRepository codes;
+    private AnnualLeaveLedgerMapper annualLeave;
     private LeaveGrantService service;
     private final AuthUser admin = new AuthUser("T001", ENTER, ENTER, "hr1", 1L, Set.of(),
             Set.of(Permission.LEAVE_GRANT_MANAGE), Set.of(), "127.0.0.1");
@@ -68,7 +69,8 @@ class LeaveGrantServiceTest {
         code("REFRESH", "COMPANY");
         code("SUMMER", "COMPANY");
         code("ANNUAL", "ANNUAL");
-        service = new LeaveGrantService(mapper, mock(AnnualLeaveLedgerMapper.class), employees, codes,
+        annualLeave = mock(AnnualLeaveLedgerMapper.class);
+        service = new LeaveGrantService(mapper, annualLeave, employees, codes,
                 mock(TargetEvaluator.class), mock(LeaveRequestRepository.class), mock(AnnualLeaveUsage.class),
                 Clock.fixed(Instant.parse("2026-12-10T00:00:00Z"), ZoneOffset.UTC));
     }
@@ -115,6 +117,22 @@ class LeaveGrantServiceTest {
         assertThat(g.daysDen).isEqualTo(1);
         assertThat(g.validFrom).isEqualTo(LocalDate.of(2026, 3, 15));
         assertThat(g.validTo).isEqualTo(LocalDate.of(2027, 3, 14));
+    }
+
+    @Test
+    void 회계연도_발생은_각_발생연도_당시의_설정을_사용한다() {
+        RuleRequest fiscal = new RuleRequest("REFRESH", "회계연도 휴가", Cycle.FISCAL_YEAR, null, null,
+                Validity.YEAR_END, null, null, false, null, LocalDate.of(2025, 1, 1), null, true,
+                List.of(new StepView(0, BigDecimal.ONE)));
+        service.create(admin, fiscal);
+        when(annualLeave.findSetting(ENTER, LocalDate.of(2025, 1, 1)))
+                .thenReturn(new AnnualLeaveLedgerMapper.BasisSetting("FISCAL_YEAR", "0101"));
+        when(annualLeave.findSetting(ENTER, LocalDate.of(2026, 1, 1)))
+                .thenReturn(new AnnualLeaveLedgerMapper.BasisSetting("FISCAL_YEAR", "0401"));
+
+        assertThat(service.sync(ENTER, EMP, LocalDate.of(2026, 4, 1)).granted()).isEqualTo(2);
+        assertThat(entries("GRANT")).extracting(r -> r.validFrom)
+                .containsExactly(LocalDate.of(2025, 1, 1), LocalDate.of(2026, 4, 1));
     }
 
     @Test

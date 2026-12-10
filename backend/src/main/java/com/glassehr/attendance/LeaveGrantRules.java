@@ -8,6 +8,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.IntFunction;
 
 /**
  * 회사 휴가 발생 규칙 계산(#160, V084 leave_grant_rule). 순수 함수: DB·시계를 쓰지 않는다.
@@ -93,6 +94,16 @@ final class LeaveGrantRules {
      * @param retireDate  퇴직일(재직 중이면 null)
      */
     static List<Grant> due(Rule r, LocalDate hireDate, LocalDate retireDate, MonthDay fiscalStart, LocalDate today) {
+        return due(r, hireDate, retireDate, ignored -> fiscalStart, today);
+    }
+
+    /**
+     * 회계연도 시작일 이력이 있는 경우 연도별 설정으로 발생 목록을 계산한다.
+     *
+     * @param fiscalStartByYear 발생 연도의 첫날에 유효한 회계연도 시작 월일
+     */
+    static List<Grant> due(Rule r, LocalDate hireDate, LocalDate retireDate,
+            IntFunction<MonthDay> fiscalStartByYear, LocalDate today) {
         LocalDate last = today;
         if (r.validTo() != null && r.validTo().isBefore(last)) {
             last = r.validTo();
@@ -117,8 +128,8 @@ final class LeaveGrantRules {
                 }
             }
             case FISCAL_YEAR, PERIOD -> {
-                MonthDay md = r.cycle() == Cycle.PERIOD ? r.periodStart() : fiscalStart;
                 for (int y = first.getYear(); y <= last.getYear(); y++) {
+                    MonthDay md = r.cycle() == Cycle.PERIOD ? r.periodStart() : fiscalStartByYear.apply(y);
                     LocalDate d = md.atYear(y);
                     if (!d.isAfter(last)) {
                         add(out, r, d, serviceMonths(hireDate, d), first);
