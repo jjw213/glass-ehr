@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.glassehr.attendance.AnnualLeaveFiscalYear.LeaveDays;
 import com.glassehr.attendance.LeaveGrantMapper.EntryRow;
 import com.glassehr.attendance.LeaveGrantMapper.RuleRow;
 import com.glassehr.attendance.LeaveGrantMapper.StepRow;
@@ -48,6 +49,8 @@ class LeaveGrantServiceTest {
     private EmployeeRepository employees;
     private CommonCodeRepository codes;
     private AnnualLeaveLedgerMapper annualLeave;
+    private LeaveRequestRepository requests;
+    private AnnualLeaveUsage usage;
     private LeaveGrantService service;
     private final AuthUser admin = new AuthUser("T001", ENTER, ENTER, "hr1", 1L, Set.of(),
             Set.of(Permission.LEAVE_GRANT_MANAGE), Set.of(), "127.0.0.1");
@@ -70,8 +73,10 @@ class LeaveGrantServiceTest {
         code("SUMMER", "COMPANY");
         code("ANNUAL", "ANNUAL");
         annualLeave = mock(AnnualLeaveLedgerMapper.class);
+        requests = mock(LeaveRequestRepository.class);
+        usage = mock(AnnualLeaveUsage.class);
         service = new LeaveGrantService(mapper, annualLeave, employees, codes,
-                mock(TargetEvaluator.class), mock(LeaveRequestRepository.class), mock(AnnualLeaveUsage.class),
+                mock(TargetEvaluator.class), requests, usage,
                 Clock.fixed(Instant.parse("2026-12-10T00:00:00Z"), ZoneOffset.UTC));
     }
 
@@ -194,6 +199,69 @@ class LeaveGrantServiceTest {
         assertThat(c.daysNum).isEqualTo(1);
         assertThat(c.validFrom).isEqualTo(LocalDate.of(2026, 9, 1));
         assertThat(c.validTo).isEqualTo(LocalDate.of(2027, 8, 31));
+    }
+
+    /** 결재 중인 SUMMER 신청 하나(휴가일 days). */
+    private LeaveRequest pendingSummer(long requestId, LocalDate... dates) {
+        LeaveRequest r = mock(LeaveRequest.class);
+        when(r.getRequestId()).thenReturn(requestId);
+        when(r.getEnterCd()).thenReturn(ENTER);
+        when(r.getEmpId()).thenReturn(EMP);
+        when(r.getLeaveTypeCode()).thenReturn("SUMMER");
+        when(usage.daysOf(ENTER, requestId)).thenReturn(java.util.Arrays.stream(dates)
+                .map(d -> new AnnualLeaveAllocator.Day(d, new LeaveDays(1, 1))).toList());
+        when(requests.findByEnterCdAndEmpIdAndProcessTypeAndStatusOrderByRequestIdAsc(ENTER, EMP,
+                LeaveRequest.ProcessType.COMPANY, LeaveRequest.Status.IN_PROGRESS)).thenReturn(List.of(r));
+        return r;
+    }
+
+    @Test
+    void 유효기간_안의_날로_낸_신청은_소멸_뒤에_승인해도_원래_발생분에서_쓴다() {
+        service.create(admin, summer(false));
+        service.sync(ENTER, EMP, LocalDate.of(2026, 7, 1));
+        LeaveRequest r = pendingSummer(1L, LocalDate.of(2026, 8, 31));
+
+        service.sync(ENTER, EMP, LocalDate.of(2026, 9, 1));
+        assertThat(entries("EXPIRE").get(0).daysNum).isEqualTo(2); // 결재 중 1일은 남겨 둔다.
+
+        assertThat(service.recordUse(r, java.time.LocalDateTime.of(2026, 9, 1, 10, 0)).ok()).isTrue();
+        EntryRow use = entries("USE").get(0);
+        assertThat(use.grantId).isEqualTo(entries("GRANT").get(0).entryId);
+        assertThat(use.entryDate).isEqualTo(LocalDate.of(2026, 8, 31));
+
+        when(requests.findByEnterCdAndEmpIdAndProcessTypeAndStatusOrderByRequestIdAsc(ENTER, EMP,
+                LeaveRequest.ProcessType.COMPANY, LeaveRequest.Status.IN_PROGRESS)).thenReturn(List.of());
+        service.sync(ENTER, EMP, LocalDate.of(2026, 9, 2));
+        assertThat(entries("ADJUST")).isEmpty();
+        assertThat(service.pools(ENTER, EMP, "SUMMER")).isEmpty();
+    }
+
+    @Test
+    void 소멸_때_남겨_둔_몫이_반려로_풀리면_추가_소멸하고_이월_한도까지_이월한다() {
+        service.create(admin, summer(true)); // 이월 한도 1일
+        service.sync(ENTER, EMP, LocalDate.of(2026, 7, 1));
+        pendingSummer(1L, LocalDate.of(2026, 8, 27), LocalDate.of(2026, 8, 28), LocalDate.of(2026, 8, 31));
+
+        LeaveGrantService.SyncResult first = service.sync(ENTER, EMP, LocalDate.of(2026, 9, 1));
+        assertThat(entries("EXPIRE").get(0).daysNum).isZero();
+        assertThat(first.carried()).isZero();
+        // 신청일이 유효기간 밖이면 남겨 둔 몫을 못 쓴다.
+        assertThat(AnnualLeaveAllocator.allocate(service.pools(ENTER, EMP, "SUMMER"),
+                List.of(new AnnualLeaveAllocator.Day(LocalDate.of(2026, 9, 2), new LeaveDays(1, 1)))).ok()).isFalse();
+
+        when(requests.findByEnterCdAndEmpIdAndProcessTypeAndStatusOrderByRequestIdAsc(ENTER, EMP,
+                LeaveRequest.ProcessType.COMPANY, LeaveRequest.Status.IN_PROGRESS)).thenReturn(List.of()); // 반려
+        LeaveGrantService.SyncResult second = service.sync(ENTER, EMP, LocalDate.of(2026, 9, 3));
+        assertThat(second.carried()).isEqualTo(1);
+        EntryRow adj = entries("ADJUST").get(0);
+        assertThat(adj.daysNum).isEqualTo(-3);
+        assertThat(adj.entryDate).isEqualTo(LocalDate.of(2026, 9, 3));
+        EntryRow c = entries("GRANT").stream().filter(x -> "CARRY".equals(x.source)).findFirst().orElseThrow();
+        assertThat(c.daysNum).isEqualTo(1);
+        assertThat(c.validFrom).isEqualTo(LocalDate.of(2026, 9, 1));
+        // 다시 돌려도 그대로.
+        assertThat(service.sync(ENTER, EMP, LocalDate.of(2026, 9, 3)).carried()).isZero();
+        assertThat(entries("ADJUST")).hasSize(1);
     }
 
     @Test

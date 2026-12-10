@@ -29,6 +29,7 @@ import java.time.LocalDateTime;
 import java.time.MonthDay;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -411,6 +412,10 @@ public class LeaveGrantService {
      * 유효기간 끝이 지난 발생분을 소멸시킨다(소멸일 = 끝 다음 날, 일수 = 남은 일수). 규칙 발생분이고 규칙이 이월을 허용하면
      * 남은 일수를 한도까지 이월분(CARRY)으로 한 번 다시 준다. 이월분 유효기간은 원래 끝 다음 날 ~ 끝 + 1년.
      *
+     * <p>유효기간 안의 날로 낸 신청이 아직 결재 중이면 그 몫은 소멸시키지 않고 남겨 둔다(늦게 승인돼도 원래 휴가일에 쓸 수
+     * 있게). 나중에 그 신청이 승인되지 않아 남겨 둔 몫이 풀리면 그날 추가로 소멸(ADJUST -)시키고, 이월 한도가 남았으면
+     * 그만큼 이월분에 더한다.
+     *
      * @return [소멸 건수, 이월 건수]
      */
     private int[] expire(String enterCd, long empId, LocalDate today, Map<Long, RuleRow> rules) {
@@ -419,26 +424,39 @@ public class LeaveGrantService {
         for (int round = 0; round < MAX_EXPIRE_ROUNDS; round++) {
             List<EntryRow> entries = mapper.findEntries(enterCd, empId, null);
             Map<Long, Balance> balances = balances(entries);
+            Map<String, Map<Long, LeaveDays>> reservedByType = new HashMap<>();
             boolean changed = false;
             for (Balance b : balances.values()) {
-                if (b.expired || !b.grant.validTo.isBefore(today)) {
+                if (!b.grant.validTo.isBefore(today) || (b.expired && b.usable().signum() <= 0)) {
                     continue;
                 }
-                LeaveDays left = b.remaining().signum() > 0 ? b.remaining() : LeaveDays.ZERO;
+                LeaveDays held = reservedByType
+                        .computeIfAbsent(b.grant.leaveTypeCode, t -> reserved(enterCd, empId, balances.values(), t))
+                        .getOrDefault(b.grant.entryId, LeaveDays.ZERO);
+                LeaveDays left = b.usable().minus(held);
+                if (left.signum() < 0) {
+                    left = LeaveDays.ZERO;
+                }
+                if (b.expired && left.signum() == 0) {
+                    continue; // 남겨 둔 몫이 아직 결재 중이다.
+                }
                 LocalDate day = b.grant.validTo.plusDays(1);
-                EntryRow x = entry(empId, b.grant.leaveTypeCode, "EXPIRE", "BATCH", b.grant.entryId, day, left,
-                        null, "BATCH");
-                x.ruleId = b.grant.ruleId;
-                mapper.insertEntry(enterCd, x);
-                expired++;
+                if (!b.expired) {
+                    EntryRow x = entry(empId, b.grant.leaveTypeCode, "EXPIRE", "BATCH", b.grant.entryId, day, left,
+                            null, "BATCH");
+                    x.ruleId = b.grant.ruleId;
+                    mapper.insertEntry(enterCd, x);
+                    expired++;
+                } else {
+                    EntryRow x = entry(empId, b.grant.leaveTypeCode, "ADJUST", "BATCH", b.grant.entryId, today,
+                            LeaveDays.ZERO.minus(left), "소멸(소멸 때 결재 중이던 신청이 승인되지 않은 몫)", "BATCH");
+                    x.ruleId = b.grant.ruleId;
+                    mapper.insertEntry(enterCd, x);
+                }
                 changed = true;
                 RuleRow rule = b.grant.ruleId == null ? null : rules.get(b.grant.ruleId);
-                if (rule != null && "RULE".equals(b.grant.source) && "Y".equals(rule.carryOverYn) && left.signum() > 0) {
-                    LeaveDays limit = LeaveGrantRules.halfDays(rule.carryOverLimitDays);
-                    LeaveDays carry = left.minus(limit).signum() > 0 ? limit : left;
-                    insertGrant(enterCd, empId, b.grant.leaveTypeCode, "CARRY", "C" + b.grant.entryId, rule.ruleId,
-                            day, carry, day, b.grant.validTo.plusYears(1), "이월(" + b.grant.entryDate + " 발생분)",
-                            "BATCH");
+                if (rule != null && "RULE".equals(b.grant.source) && "Y".equals(rule.carryOverYn) && left.signum() > 0
+                        && carry(enterCd, empId, b, rule, left, day, balances.values())) {
                     carried++;
                 }
             }
@@ -449,6 +467,45 @@ public class LeaveGrantService {
         return new int[] {expired, carried};
     }
 
+    /** 소멸된 남은 일수를 이월 한도 안에서 이월분에 넣는다. 이월분이 이미 있으면 한도까지 더한다. */
+    private boolean carry(String enterCd, long empId, Balance b, RuleRow rule, LeaveDays left, LocalDate day,
+            Collection<Balance> balances) {
+        LeaveDays limit = LeaveGrantRules.halfDays(rule.carryOverLimitDays);
+        String key = "C" + b.grant.entryId;
+        Balance existing = balances.stream().filter(c -> key.equals(c.grant.grantKey)).findFirst().orElse(null);
+        LeaveDays room = existing == null ? limit : limit.minus(existing.granted());
+        LeaveDays carry = left.minus(room).signum() > 0 ? room : left;
+        if (carry.signum() <= 0) {
+            return false;
+        }
+        if (existing == null) {
+            insertGrant(enterCd, empId, b.grant.leaveTypeCode, "CARRY", key, rule.ruleId, day, carry, day,
+                    b.grant.validTo.plusYears(1), "이월(" + b.grant.entryDate + " 발생분)", "BATCH");
+            return true;
+        }
+        if (existing.expired) {
+            return false;
+        }
+        EntryRow x = entry(empId, b.grant.leaveTypeCode, "ADJUST", "BATCH", existing.grant.entryId, today(), carry,
+                "이월 추가(" + b.grant.entryDate + " 발생분, 결재 중이던 몫)", "BATCH");
+        x.ruleId = rule.ruleId;
+        mapper.insertEntry(enterCd, x);
+        return true;
+    }
+
+    /** 결재 중 신청(신청 순)이 발생분마다 잡아 둔 일수. */
+    private Map<Long, LeaveDays> reserved(String enterCd, long empId, Collection<Balance> balances, String type) {
+        Map<Long, LeaveDays> out = new HashMap<>();
+        List<Pool> pools = pools(balances, type);
+        for (LeaveRequest r : pending(enterCd, empId, type)) {
+            for (AnnualLeaveAllocator.Use u : AnnualLeaveAllocator.allocate(pools,
+                    annual.daysOf(enterCd, r.getRequestId())).uses()) {
+                out.merge(Long.parseLong(u.pool().accrualKind), u.days(), LeaveDays::plus);
+            }
+        }
+        return out;
+    }
+
     // ------------------------------------------------------------------ 사용(휴가 신청·승인)
 
     /** 원장으로 관리하는 휴가 종류인가(규칙이나 원장 행이 있다). 아니면 휴가 신청은 근태코드 연간 한도만 본다. */
@@ -456,14 +513,23 @@ public class LeaveGrantService {
         return mapper.isManaged(enterCd, leaveTypeCode);
     }
 
-    /** 원장 발생분(소멸된 것 빼고). Pool 의 accrualKind = 발생 행 ID. */
+    /**
+     * 원장 발생분. Pool 의 accrualKind = 발생 행 ID. 소멸된 발생분은 소멸 때 결재 중 신청 몫으로 남겨 둔 일수만 넣는다
+     * (유효기간 안의 날에만 쓸 수 있다).
+     */
     List<Pool> pools(String enterCd, long empId, String leaveTypeCode) {
+        return pools(balances(mapper.findEntries(enterCd, empId, leaveTypeCode)).values(), leaveTypeCode);
+    }
+
+    private static List<Pool> pools(Collection<Balance> balances, String leaveTypeCode) {
         List<Pool> pools = new ArrayList<>();
-        for (Balance b : balances(mapper.findEntries(enterCd, empId, leaveTypeCode)).values()) {
-            if (!b.expired) {
-                pools.add(new Pool(leaveTypeCode, String.valueOf(b.grant.entryId), b.grant.validFrom,
-                        b.grant.validTo, b.granted(), b.used));
+        for (Balance b : balances) {
+            if (!leaveTypeCode.equals(b.grant.leaveTypeCode) || (b.expired && b.usable().signum() <= 0)) {
+                continue;
             }
+            LeaveDays cap = b.expired ? b.granted().minus(b.expiredDays) : b.granted();
+            pools.add(new Pool(leaveTypeCode, String.valueOf(b.grant.entryId), b.grant.validFrom, b.grant.validTo,
+                    cap, b.used));
         }
         return pools;
     }
@@ -697,6 +763,7 @@ public class LeaveGrantService {
         final EntryRow grant;
         LeaveDays adjusted = LeaveDays.ZERO;
         LeaveDays used = LeaveDays.ZERO;
+        LeaveDays expiredDays = LeaveDays.ZERO;
         boolean expired;
 
         Balance(EntryRow grant) {
@@ -709,6 +776,11 @@ public class LeaveGrantService {
 
         LeaveDays remaining() {
             return granted().minus(used);
+        }
+
+        /** 아직 쓸 수 있는 일수. 소멸된 발생분은 소멸 때 결재 중 신청 몫으로 남겨 둔 일수. */
+        LeaveDays usable() {
+            return expired ? remaining().minus(expiredDays) : remaining();
         }
     }
 
@@ -729,7 +801,10 @@ public class LeaveGrantService {
             switch (r.entryType) {
                 case "USE" -> b.used = b.used.plus(d);
                 case "ADJUST" -> b.adjusted = b.adjusted.plus(d);
-                case "EXPIRE" -> b.expired = true;
+                case "EXPIRE" -> {
+                    b.expired = true;
+                    b.expiredDays = b.expiredDays.plus(d);
+                }
                 default -> { /* GRANT */ }
             }
         }
