@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.attendance.AgreementType;
+import com.glassehr.attendance.DailyWorkSummaryRow;
 import com.glassehr.attendance.LaborAgreementDtos.CheckResult;
 import com.glassehr.attendance.LaborAgreementGuard;
 import com.glassehr.attendance.WorkHoursCalculator;
@@ -28,6 +29,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -250,6 +252,48 @@ class OvertimeCompensationServiceTest {
 
         verify(requests).findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
                 ENTER, 7L, DAY, DAY, OvertimeRequest.Status.APPROVED, CompensationMethod.COMP_LEAVE);
+    }
+
+    static DailyWorkSummaryRow actual(LocalDate date, LocalDateTime start, LocalDateTime end) {
+        return new DailyWorkSummaryRow(7L, date, "WORKDAY", 1L, 480, null, 0, start, end, 0, 0, 0, 0, 0, 0, 0, 0,
+                null, null, null, null, null, "T", null);
+    }
+
+    @Test
+    void 보상휴가_신청_구간과_실제_근로가_겹친_시간만_차감한다() {
+        LocalDate d1 = DAY;
+        LocalDate d2 = DAY.plusDays(1);
+        LocalDate d3 = DAY.plusDays(2);
+        // 1일: 18~22시 240분 신청했지만 18시에 퇴근(실연장 없음). 2일: 18~22시 신청, 20시 퇴근(120분만 겹침).
+        // 3일: 21~23시 신청, 그대로 근로(연장 120분, 야간 60분).
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, d1, d3, OvertimeRequest.Status.APPROVED, CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, d1.atTime(18, 0), d1.atTime(22, 0)),
+                request(OvertimeRequest.Kind.OVERTIME, d2.atTime(18, 0), d2.atTime(22, 0)),
+                request(OvertimeRequest.Kind.OVERTIME, d3.atTime(21, 0), d3.atTime(23, 0))));
+
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, d1,
+                d3, Map.of(
+                        d1, actual(d1, d1.atTime(9, 0), d1.atTime(18, 0)),
+                        d2, actual(d2, d2.atTime(9, 0), d2.atTime(20, 0)),
+                        d3, actual(d3, d3.atTime(9, 0), d3.atTime(23, 0))));
+
+        assertThat(list).containsExactly(
+                new OvertimeCompensationService.PayrollDeduction(d2, 120, 0, 0, 0),
+                new OvertimeCompensationService.PayrollDeduction(d3, 120, 60, 0, 0));
+    }
+
+    @Test
+    void 휴일근로_보상휴가는_그_날_실제로_먼저_한_근로를_기준시간에서_뺀다() {
+        // 9~17시 근로 후 17~19시 보상휴가 신청: 기준 8시간(480분)을 이미 채워 120분 모두 초과분.
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY, DAY, OvertimeRequest.Status.APPROVED, CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.HOLIDAY, DAY.atTime(17, 0), DAY.atTime(19, 0))));
+
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, Map.of(DAY, actual(DAY, DAY.atTime(9, 0), DAY.atTime(19, 0))));
+
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 0, 0, 120));
     }
 
     @Test

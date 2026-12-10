@@ -147,25 +147,47 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         byEmp.forEach((empId, rows) -> {
             MonthlyAttendanceTotals t = MonthlyAttendanceTotals.sum(empId, rows);
             mapper.insertEmp(enterCd, m, seq, t);
-            MonthlyAttendanceTotals payable = deductCompLeave(t,
-                    compensations.compLeavePayrollDeductions(enterCd, empId, monthStart, monthEnd));
+            Map<LocalDate, DailyWorkSummaryRow> byDate = new LinkedHashMap<>();
+            rows.forEach(r -> byDate.put(r.workDate(), r));
+            MonthlyAttendanceTotals payable = deductCompLeave(t, byDate,
+                    compensations.compLeavePayrollDeductions(enterCd, empId, monthStart, monthEnd, byDate));
             toPayrollInput(enterCd, month, payable, actorLoginId);
         });
     }
 
-    /** 확정 근태는 유지하고 보상휴가로 갈음한 실제 신청 구간만 수당 입력에서 뺀다. */
-    static MonthlyAttendanceTotals deductCompLeave(MonthlyAttendanceTotals totals, List<PayrollDeduction> deductions) {
-        int overtime = Math.max(0, totals.overtimeMinutes()
-                - deductions.stream().mapToInt(PayrollDeduction::overtimeMinutes).sum());
-        int night = Math.max(0, totals.nightMinutes()
-                - deductions.stream().mapToInt(PayrollDeduction::nightMinutes).sum());
-        int holiday = Math.max(0, totals.holidayMinutes()
-                - deductions.stream().mapToInt(PayrollDeduction::holidayMinutes).sum());
-        int holidayExcess = Math.max(0, totals.holidayExcessMinutes()
-                - deductions.stream().mapToInt(PayrollDeduction::holidayExcessMinutes).sum());
+    /**
+     * 확정 근태는 유지하고 보상휴가로 갈음한 구간만 수당 입력에서 뺀다. 차감은 신청한 날의 실제 집계 시간을
+     * 넘지 않게 날짜별로 자른 뒤 더하므로 다른 날의 지급 대상 시간은 줄지 않는다.
+     */
+    static MonthlyAttendanceTotals deductCompLeave(MonthlyAttendanceTotals totals,
+            Map<LocalDate, DailyWorkSummaryRow> byDate, List<PayrollDeduction> deductions) {
+        Map<LocalDate, int[]> perDay = new LinkedHashMap<>();
+        for (PayrollDeduction d : deductions) {
+            int[] sum = perDay.computeIfAbsent(d.workDate(), k -> new int[4]);
+            sum[0] += d.overtimeMinutes();
+            sum[1] += d.nightMinutes();
+            sum[2] += d.holidayMinutes();
+            sum[3] += d.holidayExcessMinutes();
+        }
+        int[] cut = new int[4];
+        perDay.forEach((date, sum) -> {
+            DailyWorkSummaryRow day = byDate.get(date);
+            if (day == null) {
+                return; // 그 날 집계된 근로가 없으면 뺄 것도 없다
+            }
+            cut[0] += Math.min(sum[0], n(day.overtimeMinutes()));
+            cut[1] += Math.min(sum[1], n(day.nightMinutes()));
+            cut[2] += Math.min(sum[2], n(day.holidayMinutes()));
+            cut[3] += Math.min(sum[3], n(day.holidayExcessMinutes()));
+        });
         return new MonthlyAttendanceTotals(totals.empId(), totals.scheduledDays(), totals.workedDays(),
                 totals.leaveMinutes(), totals.recognizedMinutes(), totals.regularMinutes(), totals.extraMinutes(),
-                overtime, night, holiday, holidayExcess);
+                Math.max(0, totals.overtimeMinutes() - cut[0]), Math.max(0, totals.nightMinutes() - cut[1]),
+                Math.max(0, totals.holidayMinutes() - cut[2]), Math.max(0, totals.holidayExcessMinutes() - cut[3]));
+    }
+
+    private static int n(Integer v) {
+        return v == null ? 0 : v;
     }
 
     /** 급여 입력 원장에 근태 확정 시간을 넣는다(가산 구분: 근로기준법 제56조 제1항 연장, 제2항 휴일, 제3항 야간). */

@@ -2,6 +2,7 @@ package com.glassehr.overtime;
 
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.attendance.AgreementType;
+import com.glassehr.attendance.DailyWorkSummaryRow;
 import com.glassehr.attendance.LaborAgreementDtos;
 import com.glassehr.attendance.LaborAgreementGuard;
 import com.glassehr.attendance.WorkHoursLegalRules;
@@ -11,10 +12,13 @@ import com.glassehr.overtime.OvertimeDtos.ExpiredCompLeaveView;
 import com.glassehr.tenant.EnterSettingKey;
 import com.glassehr.tenant.EnterSettingService;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -193,26 +197,39 @@ public class OvertimeCompensationService {
     }
 
     /**
-     * 급여 원장에서 뺄 보상휴가 대체 구간을 제56조 수당 항목별로 나눈다. 같은 날의 다른 신청이나 미신청
-     * 실근로는 건드리지 않는다.
+     * 급여 원장에서 뺄 보상휴가 대체 구간을 제56조 수당 항목별로 나눈다. 승인된 신청 구간 중 그 날 실제
+     * 출퇴근 구간({@code actual}의 workStart~workEnd)과 겹친 시간만 대체된 근로로 본다. 실제로 근로하지 않은
+     * 예정 시간이나 같은 날의 다른 신청·미신청 실근로는 건드리지 않는다.
      */
     @Transactional(readOnly = true)
     public List<PayrollDeduction> compLeavePayrollDeductions(String enterCd, long empId, LocalDate from,
-            LocalDate to) {
-        return compLeaveReplaced(enterCd, empId, from, to).stream().map(r -> {
+            LocalDate to, Map<LocalDate, DailyWorkSummaryRow> actual) {
+        List<PayrollDeduction> out = new ArrayList<>();
+        for (OvertimeRequest r : compLeaveReplaced(enterCd, empId, from, to)) {
+            DailyWorkSummaryRow day = actual.get(r.getWorkDate());
+            if (day == null || day.workStart() == null || day.workEnd() == null) {
+                continue; // 그 날 실근로가 없으면 갈음할 수당도 없다
+            }
+            LocalDateTime s = r.getStartAt().isAfter(day.workStart()) ? r.getStartAt() : day.workStart();
+            LocalDateTime e = r.getEndAt().isBefore(day.workEnd()) ? r.getEndAt() : day.workEnd();
+            if (!e.isAfter(s)) {
+                continue; // 신청 구간에 실제로 근로하지 않음
+            }
             WorkHoursLegalRules.Applied applied = legalRules.asOf(r.getWorkDate());
-            int work = r.getPlannedMinutes();
-            int night = Math.min(work, CompLeaveCalculator.nightMinutes(r.getStartAt(), r.getEndAt(),
+            int work = Math.min(r.getPlannedMinutes(), Math.toIntExact(Duration.between(s, e).toMinutes()));
+            // 근로기준법 제56조 제3항: 실제로 겹친 구간 중 야간 시각만 야간 가산 대상
+            int night = Math.min(work, CompLeaveCalculator.nightMinutes(s, e,
                     applied.rules().nightStartMinute(), applied.rules().nightEndMinute()));
             if (r.getWorkKind() == OvertimeRequest.Kind.OVERTIME) {
-                return new PayrollDeduction(r.getWorkDate(), work, night, 0, 0);
+                // 근로기준법 제56조 제1항 연장근로 가산을 제57조 보상휴가로 갈음
+                out.add(new PayrollDeduction(r.getWorkDate(), work, night, 0, 0));
+                continue;
             }
-            int prior = requests.findByEnterCdAndEmpIdAndWorkDateAndWorkKindAndStatus(enterCd, empId,
-                    r.getWorkDate(), OvertimeRequest.Kind.HOLIDAY, OvertimeRequest.Status.APPROVED).stream()
-                    .filter(other -> other.getStartAt().isBefore(r.getStartAt()))
-                    .mapToInt(OvertimeRequest::getPlannedMinutes).sum();
+            // 근로기준법 제56조 제2항 제1호·제2호: 그 날 실제로 먼저 한 휴일근로를 기준시간에서 뺀다
+            int prior = Math.max(0, Math.toIntExact(Duration.between(day.workStart(), s).toMinutes()));
             int within = Math.min(work, Math.max(0, applied.rules().holidayThresholdMinutes() - prior));
-            return new PayrollDeduction(r.getWorkDate(), 0, night, within, work - within);
-        }).toList();
+            out.add(new PayrollDeduction(r.getWorkDate(), 0, night, within, work - within));
+        }
+        return out;
     }
 }

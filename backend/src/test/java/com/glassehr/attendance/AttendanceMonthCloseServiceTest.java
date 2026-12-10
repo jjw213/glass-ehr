@@ -32,6 +32,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -155,7 +156,7 @@ class AttendanceMonthCloseServiceTest {
         when(mapper.findMonthRows(ENTER, FROM, TO)).thenReturn(List.of(
                 MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 60, 0, 0),
                 MonthlyAttendanceTotalsTest.row(1, "2026-11-03", "WORKDAY", 0, 480, 0, 0, 30, 0, 0)));
-        when(compensations.compLeavePayrollDeductions(ENTER, 1L, FROM, TO)).thenReturn(List.of(
+        when(compensations.compLeavePayrollDeductions(eq(ENTER), eq(1L), eq(FROM), eq(TO), any())).thenReturn(List.of(
                 new PayrollDeduction(LocalDate.of(2026, 11, 3), 0, 10, 0, 0)));
 
         service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
@@ -168,10 +169,26 @@ class AttendanceMonthCloseServiceTest {
     void 같은_날_일부_휴일근로만_보상휴가이면_나머지_휴일근로는_급여에_유지한다() {
         MonthlyAttendanceTotals actual = AttendanceMonthCloseService.deductCompLeave(
                 new MonthlyAttendanceTotals(1, 0, 1, 0, 480, 0, 0, 0, 0, 480, 0),
+                Map.of(LocalDate.of(2026, 11, 1),
+                        MonthlyAttendanceTotalsTest.row(1, "2026-11-01", "HOLIDAY", 0, 0, 0, 0, 0, 480, 0)),
                 List.of(new PayrollDeduction(LocalDate.of(2026, 11, 1), 0, 0, 240, 0)));
 
         assertThat(actual.holidayMinutes()).isEqualTo(240);
         assertThat(actual.holidayExcessMinutes()).isZero();
+    }
+
+    @Test
+    void 보상휴가_차감은_그_날_실제_집계시간을_넘지_않고_다른_날_지급분을_줄이지_않는다() {
+        // 1일 240분 보상휴가 신청이 남아도 1일 실연장은 0분, 2일 지급 대상 연장 120분은 그대로 급여에 넣는다(#216 리뷰).
+        MonthlyAttendanceTotals actual = AttendanceMonthCloseService.deductCompLeave(
+                new MonthlyAttendanceTotals(1, 2, 2, 0, 1080, 960, 0, 120, 0, 0, 0),
+                Map.of(LocalDate.of(2026, 11, 2),
+                        MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 0, 0, 0),
+                        LocalDate.of(2026, 11, 3),
+                        MonthlyAttendanceTotalsTest.row(1, "2026-11-03", "WORKDAY", 0, 480, 0, 120, 0, 0, 0)),
+                List.of(new PayrollDeduction(LocalDate.of(2026, 11, 2), 240, 0, 0, 0)));
+
+        assertThat(actual.overtimeMinutes()).isEqualTo(120);
     }
 
     @Test
