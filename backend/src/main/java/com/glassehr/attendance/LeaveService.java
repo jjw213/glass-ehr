@@ -97,21 +97,25 @@ public class LeaveService {
     private final WorkPeriodGuard periods;
     private final StatutoryLeaveLegalRates statutoryRates;
     private final FamilyLeaveService familyLeave;
+    private final LeaveGrantService grants;
     private final Clock clock;
 
     @Autowired
     public LeaveService(LeaveRequestRepository requests, LeaveRequestDayRepository days,
             EmployeeRepository employees, CommonCodeRepository codes, AttendanceLeaveTypeRepository leaveTypes,
             WorkHoursService workHours, AnnualLeaveUsage annual, ApprovalService approvals, WorkPeriodGuard periods,
-            StatutoryLeaveLegalRates statutoryRates, @Lazy FamilyLeaveService familyLeave) {
+            StatutoryLeaveLegalRates statutoryRates, @Lazy FamilyLeaveService familyLeave,
+            LeaveGrantService grants) {
         this(requests, days, employees, codes, leaveTypes, workHours, annual, approvals, periods, statutoryRates,
-                familyLeave, Clock.system(PunchDtos.SEOUL));
+                familyLeave, grants, Clock.system(PunchDtos.SEOUL));
     }
 
     LeaveService(LeaveRequestRepository requests, LeaveRequestDayRepository days, EmployeeRepository employees,
             CommonCodeRepository codes, AttendanceLeaveTypeRepository leaveTypes, WorkHoursService workHours,
             AnnualLeaveUsage annual, ApprovalService approvals, WorkPeriodGuard periods,
-            StatutoryLeaveLegalRates statutoryRates, FamilyLeaveService familyLeave, Clock clock) {
+            StatutoryLeaveLegalRates statutoryRates, FamilyLeaveService familyLeave, LeaveGrantService grants,
+            Clock clock) {
+        this.grants = grants;
         this.statutoryRates = statutoryRates;
         this.familyLeave = familyLeave;
         this.requests = requests;
@@ -226,6 +230,10 @@ public class LeaveService {
         } else {
             if (setting.getAnnualLimitDays() != null) {
                 checkLimit(enterCd, empId, code, setting.getAnnualLimitDays(), planned);
+            }
+            // 발생 규칙·부여가 있는 회사 휴가는 회사 휴가 원장 잔여도 본다(#160). 승인 때 원장에 사용을 남긴다.
+            if (grants.managed(enterCd, code.getCode())) {
+                grants.check(enterCd, empId, code, planned.stream().map(p -> new Day(p.date(), p.days())).toList());
             }
             paidDays = Collections.nCopies(planned.size(), paid);
         }

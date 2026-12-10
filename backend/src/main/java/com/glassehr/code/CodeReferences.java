@@ -20,8 +20,14 @@ public final class CodeReferences {
      * @param columns     코드값을 담는 컬럼(하나라도 같으면 참조)
      * @param dateColumn  사용처 행 목록에 보일 일자 컬럼
      * @param dateLabel   일자 컬럼 화면 이름
+     * @param employeeScoped 사원과 연결된 사용처인지 여부
      */
-    public record Ref(String table, String label, List<String> columns, String dateColumn, String dateLabel) {
+    public record Ref(String table, String label, List<String> columns, String dateColumn, String dateLabel,
+            boolean employeeScoped) {
+        public Ref(String table, String label, List<String> columns, String dateColumn, String dateLabel) {
+            this(table, label, columns, dateColumn, dateLabel, true);
+        }
+
         /** 사원 테이블 자신이면 사원 조인 없이 사번·이름을 읽는다. 나머지는 emp_id 로 사원을 조인한다. */
         public boolean isEmployeeTable() {
             return "employee".equals(table);
@@ -56,7 +62,10 @@ public final class CodeReferences {
             CodeGroups.APPOINTMENT_TYPE, List.of(appointment("appt_type_code")),
             CodeGroups.LEAVE_OF_ABSENCE_TYPE, List.of(appointment("leave_type_code")),
             CodeGroups.LEAVE_TYPE, List.of(new Ref("leave_request", "휴가 신청", List.of("leave_type_code"),
-                    "start_date", "휴가 시작일")));
+                    "start_date", "휴가 시작일"),
+                    new Ref("leave_ledger", "휴가 원장", List.of("leave_type_code"), "entry_date", "원장 일자"),
+                    new Ref("leave_grant_rule", "휴가 발생 규칙", List.of("leave_type_code"),
+                            "valid_from", "적용 시작일", false)));
 
     private CodeReferences() {
     }

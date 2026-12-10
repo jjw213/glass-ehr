@@ -60,4 +60,15 @@
      ORDER BY valid_from DESC, setting_id DESC
      FETCH FIRST 1 ROWS ONLY
   </select>
+
+  <select id="findFirstSetting" resultType="com.glassehr.attendance.AnnualLeaveLedgerMapper$EffectiveBasisSetting">
+    SELECT valid_from AS "validFrom", leave_basis AS "leaveBasis",
+           fiscal_year_start_mmdd AS "fiscalYearStartMmdd"
+      FROM annual_leave_basis_setting
+     WHERE enter_cd = #{enterCd}
+       AND valid_from &gt;= #{from, jdbcType=DATE}
+       AND valid_from &lt;= #{to, jdbcType=DATE}
+     ORDER BY valid_from, setting_id
+     FETCH FIRST 1 ROWS ONLY
+  </select>
 </mapper>

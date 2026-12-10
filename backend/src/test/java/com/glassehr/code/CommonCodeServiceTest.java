@@ -125,6 +125,20 @@ class CommonCodeServiceTest {
     }
 
     @Test
+    void 발생_전_규칙이_참조하는_휴가_코드도_삭제할_수_없다() {
+        CommonCode c = code(CodeGroups.LEAVE_TYPE, "REFRESH", 1, true);
+        codeExists(CodeGroups.LEAVE_TYPE, c);
+        when(usages.count(E, ref(CodeGroups.LEAVE_TYPE, "leave_grant_rule"), "REFRESH")).thenReturn(1L);
+
+        assertThatThrownBy(() -> service.deleteCode(E, CodeGroups.LEAVE_TYPE, "REFRESH"))
+                .isInstanceOfSatisfying(CodeException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).contains("휴가 발생 규칙 1건");
+                });
+        verify(codes, never()).delete(any());
+    }
+
+    @Test
     void 기본_코드_삭제는_409() {
         CommonCode c = code("EMPLOYMENT_TYPE", "FIXED_TERM", 1, true).markSystem();
         codeExists("EMPLOYMENT_TYPE", c);
