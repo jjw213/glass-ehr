@@ -9,6 +9,7 @@ import {
   type SplitReason, type TeamView,
 } from '../api/leave';
 import { useData } from '../state/store';
+import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 
 /**
  * 휴가 신청·잔여 조회·개인 캘린더·팀 휴가 현황 (#34, 모든 사원).
@@ -210,6 +211,8 @@ function RequestForm({ api, codes, onDone }: { api: LeaveApi; codes: AttendanceC
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 지원 전환 중 휴가 신청은 서버가 막는다(#197). 버튼도 비활성화해 전환 세션에서 신청하지 않도록 안내한다.
+  const blocked = useSupportBlocked();
   const code = codes.find((c) => c.code === input.leaveTypeCode);
   const units = unitsOf(code);
   const unit = units.includes(input.unit) ? input.unit : units[0] ?? 'DAY';
@@ -220,6 +223,7 @@ function RequestForm({ api, codes, onDone }: { api: LeaveApi; codes: AttendanceC
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (blocked) return;
     setNotice(null);
     const birth = birthNeeded ? (input.leaveTypeCode === MATERNITY
       ? { ...EMPTY_BIRTH, ...input.birth, multipleBirth: !!input.birth?.multipleBirth, premature: !!input.birth?.premature }
@@ -287,9 +291,10 @@ function RequestForm({ api, codes, onDone }: { api: LeaveApi; codes: AttendanceC
         )}
         <div className="ot-form__foot ot-form__wide">
           <span className="muted">{code ? describe(code) : ''}</span>
-          <button className="glass pill" type="submit" disabled={busy}>{busy ? '신청 중…' : '신청'}</button>
+          <button className="glass pill" type="submit" disabled={busy || !!blocked} title={blocked ?? undefined}>{busy ? '신청 중…' : '신청'}</button>
         </div>
       </form>
+      <SupportBlockedNote />
       {error && <p className="badge badge--red" role="alert">{error}</p>}
       {notice && <p className="badge badge--green" role="status">{notice}</p>}
     </Card>
