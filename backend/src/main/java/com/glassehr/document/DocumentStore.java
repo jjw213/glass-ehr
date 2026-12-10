@@ -15,7 +15,7 @@ import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
 /**
- * 문서 양식·버전·발급 기록 DB 접근(#221, V086 doc_template·doc_template_version·doc_issue).
+ * 문서 양식·버전·발급 기록 DB 접근(#221, V087 doc_template·doc_template_version·doc_issue).
  * 모든 조회에 법인 조건을 건다. 법인은 부르는 쪽이 세션에서 꺼낸 값이다.
  * 버전·발급 행은 넣기만 하고 고치지 않는다(common-parts-design 6.3·7.2).
  */
