@@ -1,15 +1,19 @@
 package com.glassehr.overtime;
 
 import com.glassehr.approval.ApprovalCompletionHandler;
+import com.glassehr.attendance.WorkHoursService;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.overtime.OvertimeDtos.RequestView;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -27,18 +31,21 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     private final OvertimeLimitChecker limits;
     private final OvertimeCompensationService compensation;
     private final WorkPeriodGuard periods;
+    private final WorkHoursService workHours;
     private final Clock clock;
 
     @Autowired
     public OvertimeApprovalHandler(OvertimeRequestRepository requests, EmployeeRepository employees,
-            OvertimeLimitChecker limits, OvertimeCompensationService compensation, WorkPeriodGuard periods) {
-        this(requests, employees, limits, compensation, periods, Clock.system(ZoneId.of("Asia/Seoul")));
+            OvertimeLimitChecker limits, OvertimeCompensationService compensation, WorkPeriodGuard periods,
+            WorkHoursService workHours) {
+        this(requests, employees, limits, compensation, periods, workHours, Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     OvertimeApprovalHandler(OvertimeRequestRepository requests, EmployeeRepository employees,
             OvertimeLimitChecker limits, OvertimeCompensationService compensation, WorkPeriodGuard periods,
-            Clock clock) {
+            WorkHoursService workHours, Clock clock) {
         this.periods = periods;
+        this.workHours = workHours;
         this.requests = requests;
         this.employees = employees;
         this.limits = limits;
@@ -68,7 +75,28 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     public void onApproved(String enterCd, long requestRef) {
         OvertimeRequest r = lock(enterCd, requestRef);
         // 근태 월이 마감(CLOSED)되면 그 월 근무일 대상 신청을 승인하지 않는다(docs/common-parts-design.md 5.2).
-        periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(r.getWorkDate()));
+        SortedSet<YearMonth> affectedMonths = new TreeSet<>();
+        affectedMonths.add(YearMonth.from(r.getWorkDate()));
+        if (r.getCompMethod() == CompensationMethod.COMP_LEAVE) {
+            // 보상휴가(근로기준법 제57조)는 급여 입력에서 신청 구간과 겹친 근무일(자정을 넘긴 전날 출근 근무 포함) 수당을
+            // 뺀다(OvertimeCompensationService.compLeavePayrollDeductions). 그 근무일이 이미 마감된 월이면 원장에 반영되지
+            // 않아 보상휴가와 수당이 겹치므로, 귀속될 수 있는 모든 월이 열려 있어야 승인한다.
+            YearMonth first = YearMonth.from(r.getStartAt().toLocalDate());
+            YearMonth last = YearMonth.from(r.getEndAt().toLocalDate());
+            for (YearMonth m = first; !m.isAfter(last); m = m.plusMonths(1)) {
+                affectedMonths.add(m);
+            }
+            // 신청 시작 전날이 전월이면 그 날 근무가 신청 구간과 실제로 겹칠 때만 전월 원장에 귀속되므로 그때만 전월을 본다.
+            // 전월 근무와 무관한 월초 신청까지 막으면 당월 승인을 위해 전월 마감을 풀어야 한다.
+            LocalDate prev = r.getStartAt().toLocalDate().minusDays(1);
+            if (YearMonth.from(prev).isBefore(first) && overlapsWork(enterCd, r, prev)) {
+                affectedMonths.add(YearMonth.from(prev));
+            }
+        }
+        // 근태 정정 경로와 같은 월순으로 잠가 서로 전월·당월 잠금을 반대로 기다리는 교착상태를 피한다.
+        for (YearMonth month : affectedMonths) {
+            periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, month);
+        }
         // 같은 사원의 최종 승인들을 공통 사원 행 잠금으로 직렬화한 뒤 승인 합계를 조회한다.
         Employee emp = employees.findForUpdate(enterCd, r.getEmpId())
                 .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + r.getEmpId()));
@@ -86,6 +114,15 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     @Override
     public void onWithdrawn(String enterCd, long requestRef) {
         lock(enterCd, requestRef).decide(OvertimeRequest.Status.WITHDRAWN, LocalDateTime.now(clock));
+    }
+
+    /** 근태 집계가 근무일 d 에 실근로로 본 구간(자정 넘긴 계속근로 포함)이 신청 구간과 겹치는지. 차감 귀속과 같은 기준이다. */
+    private boolean overlapsWork(String enterCd, OvertimeRequest r, LocalDate d) {
+        WorkHoursService.WorkSpan span = workHours.workSpansByDate(enterCd, r.getEmpId(), d, d).get(d);
+        if (span == null || span.work() == null) {
+            return false;
+        }
+        return span.work().start().isBefore(r.getEndAt()) && r.getStartAt().isBefore(span.work().end());
     }
 
     private OvertimeRequest lock(String enterCd, long id) {

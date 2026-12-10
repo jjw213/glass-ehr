@@ -19,6 +19,11 @@ import com.glassehr.attendance.AttendanceMonthCloseMapper.ClosedEmp;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.legalrate.LegalRateException;
+import com.glassehr.payroll.PayrollInputItem;
+import com.glassehr.payroll.PayrollInputSource;
+import com.glassehr.payroll.PayrollInputWriter;
+import com.glassehr.overtime.OvertimeCompensationService;
+import com.glassehr.overtime.OvertimeCompensationService.PayrollDeduction;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
@@ -27,6 +32,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -45,6 +51,8 @@ class AttendanceMonthCloseServiceTest {
     private WorkHoursService workHours;
     private EmployeeRepository employees;
     private WorkPeriodGuard periods;
+    private PayrollInputWriter payrollInputs;
+    private OvertimeCompensationService compensations;
     private AttendanceMonthCloseService service;
 
     private static Employee emp(long id, String hire, String retire) {
@@ -65,7 +73,9 @@ class AttendanceMonthCloseServiceTest {
         workHours = mock(WorkHoursService.class);
         employees = mock(EmployeeRepository.class);
         periods = mock(WorkPeriodGuard.class);
-        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods);
+        payrollInputs = mock(PayrollInputWriter.class);
+        compensations = mock(OvertimeCompensationService.class);
+        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods, payrollInputs, compensations);
         when(periods.stage(ENTER, ATT, NOV)).thenReturn("REVIEW");
         when(mapper.pendingCorrections(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of());
@@ -130,6 +140,68 @@ class AttendanceMonthCloseServiceTest {
                 new MonthlyAttendanceTotals(1, 1, 1, 0, 540, 480, 0, 60, 0, 0, 0),
                 new MonthlyAttendanceTotals(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
                 new MonthlyAttendanceTotals(3, 1, 1, 0, 480, 480, 0, 0, 30, 0, 0));
+        // 확정한 연장·야간·휴일 분을 같은 귀속월 급여 입력 원장에 근태 월을 출처로 넣는다(#216).
+        verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.OVERTIME_MIN, 60, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
+        verify(payrollInputs).put(ENTER, 3L, NOV, PayrollInputItem.NIGHT_MIN, 30, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
+        verify(payrollInputs).put(ENTER, 2L, NOV, PayrollInputItem.OVERTIME_MIN, 0, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
+    }
+
+    @Test
+    void 보상휴가로_대체한_구간만_빼고_같은_날의_나머지_근로는_급여에_유지한다() {
+        Employee one = emp(1, "2020-01-01", null);
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(one));
+        when(mapper.findMonthRows(ENTER, FROM, TO)).thenReturn(List.of(
+                MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 60, 0, 0),
+                MonthlyAttendanceTotalsTest.row(1, "2026-11-03", "WORKDAY", 0, 480, 0, 0, 30, 0, 0)));
+        when(compensations.compLeavePayrollDeductions(eq(ENTER), eq(1L), eq(FROM), eq(TO), any(), any())).thenReturn(List.of(
+                new PayrollDeduction(LocalDate.of(2026, 11, 3), 0, 10, 0, 0)));
+
+        service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
+
+        verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.NIGHT_MIN, 80, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
+    }
+
+    @Test
+    void 같은_날_일부_휴일근로만_보상휴가이면_나머지_휴일근로는_급여에_유지한다() {
+        MonthlyAttendanceTotals actual = AttendanceMonthCloseService.deductCompLeave(
+                new MonthlyAttendanceTotals(1, 0, 1, 0, 480, 0, 0, 0, 0, 480, 0),
+                Map.of(LocalDate.of(2026, 11, 1),
+                        MonthlyAttendanceTotalsTest.row(1, "2026-11-01", "HOLIDAY", 0, 0, 0, 0, 0, 480, 0)),
+                List.of(new PayrollDeduction(LocalDate.of(2026, 11, 1), 0, 0, 240, 0)));
+
+        assertThat(actual.holidayMinutes()).isEqualTo(240);
+        assertThat(actual.holidayExcessMinutes()).isZero();
+    }
+
+    @Test
+    void 휴일_인정_단위_보정이_초과분으로_옮겨_간_음수_차감은_초과분_지급에_더한다() {
+        // 집계 480·15에서 이내 5분 갈음, 인정 보정 5분이 초과분으로 옮겨 감(#216 리뷰): 남은 지급 대상 475·20.
+        MonthlyAttendanceTotals actual = AttendanceMonthCloseService.deductCompLeave(
+                new MonthlyAttendanceTotals(1, 0, 1, 0, 495, 0, 0, 0, 0, 480, 15),
+                Map.of(LocalDate.of(2026, 11, 1),
+                        MonthlyAttendanceTotalsTest.row(1, "2026-11-01", "HOLIDAY", 0, 0, 0, 0, 0, 480, 15)),
+                List.of(new PayrollDeduction(LocalDate.of(2026, 11, 1), 0, 0, 5, -5)));
+
+        assertThat(actual.holidayMinutes()).isEqualTo(475);
+        assertThat(actual.holidayExcessMinutes()).isEqualTo(20);
+    }
+
+    @Test
+    void 보상휴가_차감은_그_날_실제_집계시간을_넘지_않고_다른_날_지급분을_줄이지_않는다() {
+        // 1일 240분 보상휴가 신청이 남아도 1일 실연장은 0분, 2일 지급 대상 연장 120분은 그대로 급여에 넣는다(#216 리뷰).
+        MonthlyAttendanceTotals actual = AttendanceMonthCloseService.deductCompLeave(
+                new MonthlyAttendanceTotals(1, 2, 2, 0, 1080, 960, 0, 120, 0, 0, 0),
+                Map.of(LocalDate.of(2026, 11, 2),
+                        MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 0, 0, 0),
+                        LocalDate.of(2026, 11, 3),
+                        MonthlyAttendanceTotalsTest.row(1, "2026-11-03", "WORKDAY", 0, 480, 0, 120, 0, 0, 0)),
+                List.of(new PayrollDeduction(LocalDate.of(2026, 11, 2), 240, 0, 0, 0)));
+
+        assertThat(actual.overtimeMinutes()).isEqualTo(120);
     }
 
     @Test

@@ -551,6 +551,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V084__leave_grant_rule.sql"))
                     .execute(dataSource);
         }
+        Integer payrollInput = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAYROLL_INPUT'", Integer.class);
+        if (payrollInput == null || payrollInput == 0) {
+            // #216: 급여 입력 원장
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V085__payroll_input.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

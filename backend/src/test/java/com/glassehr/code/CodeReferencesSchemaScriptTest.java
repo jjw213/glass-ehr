@@ -41,6 +41,8 @@ class CodeReferencesSchemaScriptTest {
             // 고정 값 CHECK 로 거는 열거형(공통코드 아님)
             "rrn_access_log.purpose_code", "privacy_access_log.item_code", "privacy_access_log.action_code",
             "ops_audit_log.action_code",
+            // 급여 입력 원장 항목(V085, #216): 서버 열거형(PayrollInputItem, 계산식 변수 이름과 같음)
+            "payroll_input.item_code",
             // Open API 호출 기록(V065, #203): HTTP 상태 숫자와 고정 결과 열거형(CHECK)
             "tenant_api_call_log.status_code", "tenant_api_call_log.result_code",
             "employment_contract.wage_unit_code",

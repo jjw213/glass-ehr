@@ -1,0 +1,117 @@
+package com.glassehr.payroll;
+
+import com.glassehr.payroll.PayrollInputStore.Row;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
+import com.glassehr.workperiod.WorkPeriodStore;
+import java.time.YearMonth;
+import java.util.Objects;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 급여 입력 원장 쓰기 한 곳(#216, docs/common-parts-design.md 3장). 모듈은 {@link #put}만 부른다.
+ * <ul>
+ *   <li>같은 (법인, 사원, 귀속월, 출처 종류, 출처 ID, 항목)을 다시 넣으면 기존 ACTIVE 행을 취소하고 새 행을 넣는다(재처리 멱등).
+ *       값·근거가 같으면 아무것도 바꾸지 않는다. 값이 0이면 기존 행만 취소한다.</li>
+ *   <li>귀속 급여 월이 마감(CONFIRMED 이후)됐으면 추가·취소 모두 409(3.2, {@link WorkPeriodGuard#requireOpen}).
+ *       마감 뒤 차이는 다음 귀속월에 소급 행(MANUAL, source_ref = 원래 월)으로 넣는다.</li>
+ *   <li>급여 월이 CALCULATED 인데 원장이 바뀌면 같은 트랜잭션에서 INPUT 으로 되돌리고 이력에 사유를 남긴다(5.1 계산 무효화).</li>
+ * </ul>
+ */
+@Service
+public class PayrollInputWriter {
+
+    static final int REF_MAX = 100;
+    static final int REASON_MAX = 500;
+    static final String REPLACED = "같은 출처를 다시 넣어 바꿈";
+    static final String INVALIDATED = "급여 입력 원장이 바뀌어 계산 결과를 무효화";
+
+    private final PayrollInputStore store;
+    private final WorkPeriodGuard periods;
+    private final WorkPeriodStore periodStore;
+
+    public PayrollInputWriter(PayrollInputStore store, WorkPeriodGuard periods, WorkPeriodStore periodStore) {
+        this.store = store;
+        this.periods = periods;
+        this.periodStore = periodStore;
+    }
+
+    public enum Outcome { INSERTED, REPLACED, UNCHANGED, CANCELLED, NOTHING }
+
+    public record Result(Outcome outcome, Long inputId) {
+    }
+
+    /**
+     * 원장에 값을 넣는다. value 는 항목이 금액이면 원 정수, 수량이면 단위(분·일·건) 정수.
+     * 음수는 수기(MANUAL) 소급 조정에서만 받는다.
+     */
+    @Transactional
+    public Result put(String enterCd, long empId, YearMonth payMonth, PayrollInputItem item, long value,
+            PayrollInputSource source, String sourceRef, String reason, String actor) {
+        String ref = sourceRef == null ? "" : sourceRef.strip();
+        if (ref.isEmpty() || ref.length() > REF_MAX) {
+            throw PayrollInputException.badRequest("출처 ID는 1~" + REF_MAX + "자여야 해요");
+        }
+        String why = reason == null || reason.isBlank() ? null : reason.strip();
+        if (source.reasonRequired() && why == null) {
+            throw PayrollInputException.badRequest("수기·파일 입력은 근거를 적어 주세요");
+        }
+        if (why != null && why.length() > REASON_MAX) {
+            throw PayrollInputException.badRequest("근거는 " + REASON_MAX + "자까지 적을 수 있어요");
+        }
+        if (value < 0 && source != PayrollInputSource.MANUAL) {
+            throw PayrollInputException.badRequest("음수 값은 수기 소급 조정에서만 넣을 수 있어요");
+        }
+        // 마감된 귀속월이면 409. 급여 월 행을 잠가 단계 변경·같은 월 다른 쓰기와 줄 세운다.
+        periods.requireOpen(enterCd, WorkPeriodKind.PAYROLL_MONTH, payMonth);
+        Optional<Row> existing = store.findActive(enterCd, empId, payMonth, source, ref, item.name());
+        if (existing.isPresent() && existing.get().value() == value && Objects.equals(existing.get().reason(), why)) {
+            return new Result(Outcome.UNCHANGED, existing.get().inputId());
+        }
+        if (existing.isEmpty() && value == 0) {
+            return new Result(Outcome.NOTHING, null);
+        }
+        existing.ifPresent(r -> store.cancel(enterCd, r.inputId(), actor, REPLACED));
+        Result result;
+        if (value == 0) {
+            result = new Result(Outcome.CANCELLED, existing.get().inputId());
+        } else {
+            long id = store.insert(enterCd, empId, payMonth, item, value, source, ref, why, actor);
+            result = new Result(existing.isPresent() ? Outcome.REPLACED : Outcome.INSERTED, id);
+        }
+        invalidateCalculation(enterCd, payMonth, actor);
+        return result;
+    }
+
+    /** 행 하나를 취소한다(사유 필수). 마감된 귀속월이면 409, 다른 법인 행이면 404. */
+    @Transactional
+    public Row cancel(String enterCd, long inputId, String reason, String actor) {
+        String why = reason == null ? "" : reason.strip();
+        if (why.isEmpty()) {
+            throw PayrollInputException.badRequest("취소 사유를 적어 주세요");
+        }
+        if (why.length() > REASON_MAX) {
+            throw PayrollInputException.badRequest("사유는 " + REASON_MAX + "자까지 적을 수 있어요");
+        }
+        Row row = store.find(enterCd, inputId)
+                .orElseThrow(() -> PayrollInputException.notFound("급여 입력 행을 찾을 수 없어요"));
+        YearMonth month = YearMonth.parse(row.payMonth().substring(0, 4) + "-" + row.payMonth().substring(4));
+        periods.requireOpen(enterCd, WorkPeriodKind.PAYROLL_MONTH, month);
+        if (store.cancel(enterCd, inputId, actor, why) == 0) {
+            throw PayrollInputException.conflict("이미 취소된 행이에요");
+        }
+        invalidateCalculation(enterCd, month, actor);
+        return store.find(enterCd, inputId).orElseThrow();
+    }
+
+    /** 설계 5.1: CALCULATED 단계에서 원장이 바뀌면 INPUT 으로 되돌린다(계산 결과는 확정·지급에 쓸 수 없게). */
+    private void invalidateCalculation(String enterCd, YearMonth month, String actor) {
+        String stage = periodStore.lockStage(enterCd, WorkPeriodKind.PAYROLL_MONTH, month, actor);
+        if ("CALCULATED".equals(stage)) {
+            periodStore.changeStage(enterCd, WorkPeriodKind.PAYROLL_MONTH, month, "REVERT", stage,
+                    WorkPeriodKind.PAYROLL_MONTH.firstStage(), INVALIDATED, actor, null);
+        }
+    }
+}
