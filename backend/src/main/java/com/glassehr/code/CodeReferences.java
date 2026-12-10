@@ -56,7 +56,8 @@ public final class CodeReferences {
             CodeGroups.APPOINTMENT_TYPE, List.of(appointment("appt_type_code")),
             CodeGroups.LEAVE_OF_ABSENCE_TYPE, List.of(appointment("leave_type_code")),
             CodeGroups.LEAVE_TYPE, List.of(new Ref("leave_request", "휴가 신청", List.of("leave_type_code"),
-                    "start_date", "휴가 시작일")));
+                    "start_date", "휴가 시작일"),
+                    new Ref("leave_ledger", "휴가 원장", List.of("leave_type_code"), "entry_date", "원장 일자")));
 
     private CodeReferences() {
     }

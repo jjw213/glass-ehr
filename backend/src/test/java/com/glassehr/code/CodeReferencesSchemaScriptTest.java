@@ -47,7 +47,9 @@ class CodeReferencesSchemaScriptTest {
             // 경력증명서 발급 당시 근로계약 임금 단위 복사본(근로기준법 제39조, employment_contract 와 같은 열거형)
             "employment_certificate.wage_unit_code", "retirement_case.notice_exempt_code",
             "retirement_checklist_item.item_code", "login_access_log.event_code",
-            "work_pattern.pattern_code", "flex_work_assign.job_code");
+            "work_pattern.pattern_code", "flex_work_assign.job_code",
+            // 휴가 발생 규칙(V084, #160): 사원 행이 아닌 휴가 종류 자신의 설정(attendance_leave_type 과 같은 이유). 사원 사용처는 leave_ledger
+            "leave_grant_rule.leave_type_code");
 
     private static final Pattern CREATE = Pattern.compile("(?is)^\\s*CREATE TABLE\\s+\"?(\\w+)\"?\\s*\\((.*)$");
     private static final Pattern ALTER_ADD = Pattern.compile("(?is)^\\s*ALTER TABLE\\s+(\\w+)\\s+ADD\\b(.*)$");

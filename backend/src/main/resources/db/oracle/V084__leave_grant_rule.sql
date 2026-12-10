@@ -82,6 +82,8 @@ CREATE TABLE leave_grant_rule_step (
     CONSTRAINT pk_leave_grant_rule_step PRIMARY KEY (enter_cd, rule_id, min_service_months),
     CONSTRAINT fk_leave_grant_rule_step_rule FOREIGN KEY (enter_cd, rule_id)
         REFERENCES leave_grant_rule (enter_cd, rule_id) ON DELETE CASCADE,
+    CONSTRAINT fk_leave_grant_rule_step_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_leave_grant_rule_step_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_leave_grant_rule_step CHECK (min_service_months >= 0 AND days >= 0 AND MOD(days * 2, 1) = 0)
 );
 COMMENT ON TABLE leave_grant_rule_step IS '휴가 발생 규칙의 근속월수 구간별 일수(#160)';
