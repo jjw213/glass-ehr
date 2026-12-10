@@ -11,7 +11,7 @@
 | 2026-11-09 | 백엔드는 Spring Boot (IntelliJ로 작업) | 국내 HR·ERP에서 가장 흔한 스택 / #1 |
 | 2026-11-10 | Java 21 + JPA(인사·조직 CRUD) + MyBatis(근태·급여 집계·기준값 적용시작일 조회) 혼용. 빌드는 Maven, 코드는 `backend/`, 드라이버 ojdbc11. 스키마는 JPA가 만들지 않음(`ddl-auto: validate`) | 집계 SQL·기준값 조회는 SQL 직접 제어가 필요 / #1 |
 | 2026-11-10 | CI backend 잡은 `docs/ci-backend-job.md` 내용을 사람이 `.github/workflows/ci.yml`에 붙여 넣음 (보호 경로) | #1 |
-| 2026-11-10 | 기존 `server/`(Node API)는 새 백엔드로 이전될 때까지 유지. 신규 백엔드 기능은 `backend/`에만 추가 | #1 |
+| 2026-11-10 | 기존 `server/`(Node API)는 새 백엔드로 이전될 때까지 유지. 신규 백엔드 기능은 `backend/`에만 추가 | #1 → 이전 완료 후 `server/`·`shared/` 삭제, 개발 서버 `/api` → 8080 하나, Node `HR_` 테이블은 `db/oracle/cleanup/drop_hr_legacy.sql`로 사람이 백업 후 삭제(#82) |
 | 2026-11-11 | `legal_rate` 요율은 고시 표기와 같은 퍼센트 숫자로 저장(`unit = 'PERCENT'`), 계산 시 비율로 변환. 시드 값은 사람이 원문 URL·수치 목록을 주면 에이전트가 작성하고 사람이 검수 | #3 |
 | 2026-11-11 | 조직 변경 이력은 유효기간 방식. 부서마다 시작일·종료일(`[valid_from, valid_to)`, 종료 NULL=현재)을 두어 과거 어느 날짜의 조직도도 조회. 부서 정체성(`dept_id` 불변)과 시점별 속성(이름·상위부서)을 나누고, 통폐합·분할은 계보 테이블로 연결. 상세는 `docs/org-history-design.md` | 인사발령·근태 집계와 기준일을 맞추기 쉬움 / #8 |
 | 2026-11-11 | 사번은 `사업장코드-입사연도-순번` 형식(예: `S01-2026-001`). 순번은 사업장·입사연도별로 001부터 부여하고, 사번에 개인정보를 넣지 않음. 내부 참조는 불변 `emp_id`로 함. 전보·재입사 시 처리 등 미결 사항은 `docs/employee-number-design.md` | 사업장이 여러 곳일 때를 대비 / #9 |

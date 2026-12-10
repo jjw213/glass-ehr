@@ -3,28 +3,22 @@
 React + TypeScript 화면과 **Spring Boot(Java 21) + Oracle** 백엔드로 된 인사 시스템입니다.
 대상은 상시근로자 30인 이상 사업장이고, 법령 기준값은 코드가 아니라 DB(`legal_rate`)에서 읽습니다.
 
-> **이전 중:** 처음 만든 Node API 서버(`server/`)를 Spring 백엔드(`backend/`)로 옮기고 있습니다.
-> 새 기능은 `backend/`에만 추가하고(`docs/DECISIONS.md` 2026-11-10), 아직 옮기지 않은 기능(로그인, 출퇴근 버튼, 휴가·결재, 급여명세서, 메시지)은 Node 서버가 처리합니다.
+처음 만든 Node API 서버(`server/`)는 기능을 모두 Spring으로 옮긴 뒤 삭제했습니다(#82). 개발할 때 띄우는 서버는 Spring 하나입니다.
 
 ```
 glass-ehr/
 ├─ backend/    API 서버 (Spring Boot 3.5, Java 21, Maven, JPA + MyBatis, Oracle)
 ├─ frontend/   화면 (React 19 + Vite, 테스트는 Vitest)
-├─ server/     예전 API 서버 (Node.js + TypeScript) — 이전이 끝나면 삭제
-├─ shared/     화면과 Node 서버가 같이 쓰는 데이터 타입 (types.ts)
 ├─ docs/       명세(SPEC)·결정 기록(DECISIONS)·진행 기록(PROGRESS)·기능별 설계 문서
 ├─ tests/legal-fixtures/  법령 정답 데이터 (보호 경로, 사람 승인으로만 변경)
 └─ scripts/    보조 스크립트 (법령 시드 검사 등)
 ```
 
 ```
-브라우저 ──▶ Vite(5173) ──┬─ /api/codes, /api/org, /api/employees, /api/auth, /api/admin,
-                          │  /api/attendance/(work-patterns|employees|holidays|agreements)
-                          │      ──▶ Spring 백엔드(8080) ──(JPA·MyBatis, ojdbc11)──▶ Oracle
-                          └─ 나머지 /api ──▶ Node 서버(4000) ──(oracledb)──▶ Oracle (HR_ 테이블)
+브라우저 ──▶ Vite(5173) ── /api ──▶ Spring 백엔드(8080) ──(JPA·MyBatis, ojdbc11)──▶ Oracle
 ```
 
-어느 경로를 Spring으로 보낼지는 `frontend/vite.config.ts`의 `proxy`에 있습니다. Spring에 새 API를 만들면 화면에서 쓰기 전에 여기에도 경로를 추가합니다. 예를 들어 `/api/appointments`(인사발령)와 `/api/contracts`(근로계약)는 아직 등록되어 있지 않습니다.
+개발 서버의 전달 규칙은 `frontend/vite.config.ts`의 `proxy` 하나(`/api` → 8080)입니다. Spring에 새 API를 만들어도 따로 등록할 필요가 없습니다.
 
 ---
 
@@ -34,7 +28,7 @@ glass-ehr/
 |---|---|---|
 | Java (JDK) | **21** | 백엔드 (`backend/pom.xml`의 `java.version`) |
 | Maven | 3.9 이상 | 백엔드 빌드 (`mvnw`는 없음) |
-| Node.js | 22.13 이상 (화면만 다룰 때는 20.19 이상) | 화면, Node 서버 |
+| Node.js | 20.19 이상 | 화면(Vite) |
 | Oracle | 23ai Free 권장 (CI도 `gvenzl/oracle-free:23-slim` 사용) | DB |
 
 IntelliJ에서는 `backend/pom.xml`을 Maven 프로젝트로 열면 됩니다.
@@ -106,20 +100,14 @@ mvn spring-boot:run
 - 주민등록번호를 저장·조회하려면 `.env`에 `RRN_ENC_KEYS`, `RRN_CURRENT_KEY_VERSION`, `RRN_HMAC_KEY`를 넣습니다. 비어 있으면 그 기능만 거부됩니다. 키 만드는 법은 `.env.example`과 `docs/rrn-design.md`에 있습니다.
 - 확인: `curl http://localhost:8080/api/health`
 
-**Node 서버 (예전 API, http://localhost:4000)**: 로그인·출퇴근 버튼·휴가·결재·급여명세서·메시지에 필요합니다. 설정은 아래 [6장](#6-예전-node-서버-server)을 보세요.
-
-```bash
-cd server && npm install && npm run dev
-```
-
 **화면 (http://localhost:5173)**
 
 ```bash
-cd frontend && npm install && npm run dev      # /api는 vite.config.ts 규칙에 따라 8080 / 4000으로 전달
-cd frontend && npm run dev:demo                # 서버 없이 브라우저 안의 샘플 데이터로 보기
+cd frontend && npm install && npm run dev      # /api는 모두 Spring(8080)으로 전달
+cd frontend && npm run dev:demo                # 서버 없이 브라우저 안의 샘플 데이터로 보기 (로그인 hr / 1234)
 ```
 
-로그인: `hr` / `1234` (Node 서버 샘플 데이터). Spring 백엔드는 요청 헤더 `X-Actor-Id`의 아이디로 사용자를 찾습니다. 역할과 권한은 헤더가 아니라 DB(`app_user_role`, `app_role_permission`)에서 읽습니다.
+로그인은 Spring `/api/auth/login`(세션 쿠키 `GHR_SESSION`, `docs/auth-design.md` 8장)입니다. 계정은 `app_user`에 있습니다. 역할과 권한은 DB(`app_user_role`, `app_role_permission`)에서 읽습니다.
 
 ## 4. 테스트
 
@@ -128,7 +116,6 @@ cd frontend && npm run dev:demo                # 서버 없이 브라우저 안�
 | `backend/` | `mvn test` | 단위 테스트, 스키마 스크립트 정적 검사, 법령 fixture 테스트 (DB 없이) |
 | `backend/` | `ORACLE_IT=true DB_URL=... DB_USER=... DB_PASSWORD=... mvn verify` | Oracle 통합 테스트(`*OracleTest`) 포함. 빈 DB에도 필요한 마이그레이션을 테스트가 직접 적용합니다 |
 | `frontend/` | `npm run lint` · `npm run typecheck` · `npm test` · `npm run build` | ESLint, `tsc --noEmit`, Vitest(`src/**/*.test.ts(x)`), 빌드 |
-| `server/` | `npm test` | Node API 테스트 (내장 SQLite) |
 
 CI(`.github/workflows/ci.yml`)는 PR마다 프론트엔드 잡과 백엔드 잡(Oracle 23 Free 컨테이너 + `ORACLE_IT=true mvn -B verify`)을 돌립니다. 둘 다 통과해야 main에 머지할 수 있습니다.
 
@@ -149,7 +136,7 @@ backend/src/main/
 └─ resources/
    ├─ application.yml
    ├─ mapper/       MyBatis XML
-   └─ db/oracle/    V###__*.sql 마이그레이션, seed/, grants/
+   └─ db/oracle/    V###__*.sql 마이그레이션, seed/, grants/, pre_migration/, cleanup/(사람이 직접 실행)
 ```
 
 - **JPA**는 인사·조직 CRUD에, **MyBatis**는 근태·급여 집계와 기준값(적용시작일) 조회에 씁니다(`docs/DECISIONS.md` 2026-11-10).
@@ -173,41 +160,24 @@ backend/src/main/
 | `/api/attendance/holidays` · `/import` · `/company` · `/substitutions` | 휴일 달력, 공휴일 CSV 불러오기, 회사휴일, 휴일 대체 |
 | `/api/attendance/agreements` | 근로자대표 서면합의 |
 
-## 6. 예전 Node 서버 (`server/`)
+## 6. 예전 Node 서버 테이블 정리 (`HR_`)
 
-Spring으로 옮기기 전까지 아래 기능을 맡습니다. 테이블은 `HR_`로 시작하고 Spring 쪽 테이블과 별개입니다.
-
-| 메서드 | 경로 | 내용 |
-|---|---|---|
-| POST | `/api/login` · `/api/logout` | 로그인 / 로그아웃 (HttpOnly 쿠키 세션) |
-| GET | `/api/bootstrap` | 로그인 직후 화면에 필요한 데이터 |
-| POST | `/api/attendance/toggle` | 출근 → 퇴근 → 퇴근 취소 |
-| POST | `/api/leaves`, `/api/approvals/:id/approve` · `/reject` | 휴가 신청과 결재 |
-| GET | `/api/payslips` | 본인 급여명세서 |
-| GET · POST | `/api/threads` … | 메시지 |
-
-**설정과 테이블 만들기**
+Node 서버(`server/`)는 #82에서 삭제했습니다. 로그인·출퇴근·휴가·결재·메시지는 Spring이 맡고, 급여명세서는 급여 모듈 전까지 '준비 중'입니다.
+Node 서버가 만든 `HR_` 테이블 13개(`HR_DEPTS`, `HR_EMPLOYEES`, `HR_SESSIONS` …)는 Spring이 쓰지 않습니다. 예전에 `db:init`을 실행한 DB에는 남아 있을 수 있으니,
+**백업한 뒤** 스키마 소유자로 아래 스크립트를 직접 실행해 지웁니다. 마이그레이션이 아니어서 자동으로 실행되지 않습니다.
 
 ```bash
-cd server
-cp .env.example .env     # ORACLE_USER, ORACLE_PASSWORD, ORACLE_CONNECT_STRING(예: localhost:1521/FREEPDB1)
-npm install
-npm run db:init                  # HR_ 테이블 13개 + 샘플 데이터 (직원 24명 등)
-npm run db:init -- --schema-only # 샘플 없이 테이블만
+sqlplus "$DB_USER/$DB_PASSWORD@$DB_URL" @backend/src/main/resources/db/oracle/cleanup/drop_hr_legacy.sql
 ```
 
-> ⚠️ `db:init`은 `HR_`로 시작하는 테이블을 **지우고 다시 만듭니다.** 실제 데이터를 넣은 뒤에는 실행하지 마세요.
-
-- Oracle 사용자는 `server/sql/create-user.sql`로 만듭니다.
-- 드라이버는 `oracledb` Thin 모드라 Instant Client가 필요 없습니다.
-- 배포 모드(`npm start`)에서는 `frontend/dist`를 함께 서비스합니다. 다른 폴더를 쓰려면 `STATIC_DIR`로 바꿉니다.
-- 다른 직원 계정(`sy.park`, `dy.lee`, `he.choi` …)의 초기 비밀번호는 `.env`의 `SEED_PASSWORD`입니다.
+- 스크립트 맨 위 주석에 백업(`expdp`) 예시가 있습니다.
+- Spring에도 소문자 `hr_`로 시작하는 테이블(`hr_appointment` 등)이 있습니다. `HR_%` 패턴으로 지우지 말고 이 스크립트의 13개만 지웁니다.
 
 ## 7. 화면 구조
 
 ```
 frontend/src/
-├─ api/          서버 호출 (http.ts, X-Actor-Id 헤더) + 서버 없는 데모용 (mock.ts)
+├─ api/          서버 호출 (http.ts, 세션 쿠키) + 서버 없는 데모용 (mock.ts)
 ├─ state/        로그인 상태와 데이터
 ├─ lib/          커서 인트로 엔진 등
 ├─ components/   배경, 로그인·인트로, 레이아웃(PC 메뉴·모바일 사이드바), 공통 UI, 사원 CSV 등록
@@ -230,8 +200,9 @@ frontend/src/
 
 ## 9. 실서비스 전에 할 일
 
-- [ ] Node 서버 기능(로그인·출퇴근·휴가·결재·급여명세서·메시지)을 Spring으로 옮기고 `server/`를 삭제합니다.
-- [ ] Spring에 로그인·세션(또는 토큰)을 붙입니다. 지금은 `X-Actor-Id` 헤더로 사용자를 찾기 때문에 개발용으로만 써야 합니다.
+- [x] Node 서버 기능(로그인·출퇴근·휴가·결재·메시지)을 Spring으로 옮기고 `server/`를 삭제합니다(#78~#82). 급여명세서는 급여 모듈 전까지 '준비 중'(#81).
+- [ ] 예전 Node `HR_` 테이블이 남은 DB는 백업 후 `db/oracle/cleanup/drop_hr_legacy.sql`로 지웁니다(6장).
+- [x] Spring에 로그인·세션을 붙입니다(#76, 세션 쿠키 `GHR_SESSION`, `docs/auth-design.md` 8장).
 - [ ] 마이그레이션 적용 방식을 정합니다(Flyway 도입 또는 배포 스크립트). 앱 계정과 스키마 소유 계정을 나누고 `grants/`를 적용합니다.
 - [ ] 배포 방식을 정합니다. Spring jar(`mvn package`)와 화면 빌드(`frontend/dist`)를 어디서 서비스할지 결정합니다.
 - [ ] HTTPS를 적용합니다(Nginx·Caddy 등).

@@ -2,8 +2,7 @@ import { loadAppData } from './bootstrap';
 import { ApiError, type Api, type TenantInfo } from './types';
 
 /**
- * Talks to the server under /api. In dev, Vite proxies /api → Node server (4000),
- * except the Spring backend paths listed in vite.config.ts (공통코드 → 8080).
+ * Talks to the server under /api. In dev, Vite proxies all of /api → Spring backend (8080, vite.config.ts).
  *
  * 사용자는 로그인 세션 쿠키(GHR_SESSION, HttpOnly·SameSite=Lax)로 식별한다(#76, docs/auth-design.md 8장).
  * 화면은 X-Actor-Id 를 보내지 않는다. 상태를 바꾸는 요청의 CSRF 검사용으로 모든 요청에 아래 헤더를 붙인다.
@@ -23,11 +22,9 @@ let onUnauthorized: (() => void) | null = null;
 export function setUnauthorizedHandler(fn: (() => void) | null) { onUnauthorized = fn; }
 /**
  * 로그인 요청이 아닌 API 가 401 을 주면 세션 만료로 보고 처리한다.
- * Node /bootstrap 의 401 은 제외한다: 새 법인 첫 관리자처럼 Node 에 없는 Spring 전용 계정은 Node 세션이 없다(#130).
- * Spring 세션 만료는 같이 부르는 /auth/me 의 401 로 알아챈다.
  */
 export function notifyIfUnauthorized(status: number, path: string) {
-  if (status === 401 && path !== '/auth/login' && path !== '/login' && path !== '/bootstrap') onUnauthorized?.();
+  if (status === 401 && path !== '/auth/login') onUnauthorized?.();
 }
 
 /** 지원 전환이 서버에서 끝났다(만료·권한 변경, docs/support-login-design.md 2.4). 요청은 실행되지 않았다. */
@@ -85,27 +82,11 @@ export const httpApi: Api = {
   currentTenant: async () => (await call<TenantInfo | undefined>('GET', '/auth/tenant')) ?? null,
   enterTenantCode: (code) => call('POST', '/auth/tenant', { code }),
   clearTenant: () => call('DELETE', '/auth/tenant'),
-  // 로그인은 Spring(/api/auth/login, 세션 쿠키)이 정한다(#76). 홈 화면 데이터(/api/bootstrap 등)가 아직 Node 서버라
-  // 옮기는 동안만 같은 아이디·비밀번호로 Node 에도 로그인한다. Node 경로를 모두 옮기면 두 번째 호출을 지운다.
-  login: async (enterCd, loginId, password) => {
-    // 로그인 화면에서 고른 회사(#120). 법인은 로그인 본문과 그룹 관리자 전환 API 에서만 보낸다(docs/tenant-design.md 2장).
-    await call('POST', '/auth/login', { enterCd, loginId, password });
-    try {
-      await call('POST', '/login', { loginId, password });
-    } catch (e) {
-      // Node 에 없는 계정(새 법인 첫 관리자 등 Spring 전용, #130)은 Node 가 401 을 준다. Spring 인증은 이미 통과했으므로
-      // Node 세션 없이 들어간다(Node 데이터인 결재·휴가 목록은 빈 채로, api/bootstrap.ts). 그 밖의 실패는 Spring 세션을 되돌린다.
-      if (e instanceof ApiError && e.status === 401) return;
-      try { await call('POST', '/auth/logout'); } catch { /* 이미 끝남 */ }
-      throw e;
-    }
-  },
+  // 로그인은 Spring(/api/auth/login, 세션 쿠키)만 쓴다(#76·#82: Node 서버 삭제).
+  // 로그인 화면에서 고른 회사(#120). 법인은 로그인 본문과 그룹 관리자 전환 API 에서만 보낸다(docs/tenant-design.md 2장).
+  login: async (enterCd, loginId, password) => { await call('POST', '/auth/login', { enterCd, loginId, password }); },
   switchEnter: async (enterCd) => { await call('POST', '/auth/switch-enter', { enterCd }); },
-  logout: async () => {
-    const results = await Promise.allSettled([call('POST', '/auth/logout'), call('POST', '/logout')]);
-    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
-    if (failed) throw failed.reason;
-  },
+  logout: async () => { await call('POST', '/auth/logout'); },
   // 사용자·부서·홈 요약은 Spring(#77, api/bootstrap.ts). 휴가·결재는 api/leave.ts·api/overtime.ts 가 Spring 을 부른다(#79).
   bootstrap: () => loadAppData((path) => call('GET', path)),
   // 메시지(#80)는 Spring.

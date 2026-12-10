@@ -8,20 +8,19 @@ const json = (status: number, body: unknown = {}) => new Response(status === 204
 afterEach(() => { setUnauthorizedHandler(null); setExpectedEnter(null); vi.unstubAllGlobals(); });
 
 describe('httpApi 로그인·로그아웃', () => {
-  it('Spring /api/auth/login 으로 로그인하고, 옮기는 동안 Node /api/login 에도 로그인한다', async () => {
+  it('Spring /api/auth/login 으로만 로그인한다(#82: Node /api/login 은 부르지 않는다)', async () => {
     const fetchMock = vi.fn(async () => json(200, { loginId: 'hr' }));
     vi.stubGlobal('fetch', fetchMock);
     await httpApi.login('C002', 'hr', 'pw-12345678');
     const calls = fetchMock.mock.calls as unknown as Call[];
-    expect(calls.map((c) => c[0])).toEqual(['/api/auth/login', '/api/login']);
+    expect(calls.map((c) => c[0])).toEqual(['/api/auth/login']);
     expect(calls[0][1].method).toBe('POST');
     // 로그인 화면에서 고른 회사를 보낸다(#120)
     expect(JSON.parse(String(calls[0][1].body))).toEqual({ enterCd: 'C002', loginId: 'hr', password: 'pw-12345678' });
-    expect(JSON.parse(String(calls[1][1].body))).toEqual({ loginId: 'hr', password: 'pw-12345678' });
     expect(calls[0][1].headers).toMatchObject({ 'X-Requested-With': 'XMLHttpRequest' });
   });
 
-  it('Spring 이 거부하면(401) Node 로는 보내지 않고, 세션 만료 처리도 하지 않는다', async () => {
+  it('Spring 이 거부하면(401) 세션 만료 처리를 하지 않는다', async () => {
     const fetchMock = vi.fn(async () => json(401, { error: '아이디 또는 비밀번호가 맞지 않아요' }));
     vi.stubGlobal('fetch', fetchMock);
     const lost = vi.fn();
@@ -36,28 +35,28 @@ describe('httpApi 로그인·로그아웃', () => {
     await expect(httpApi.login('C001', 'hr', 'x')).rejects.toMatchObject({ status: 423, message: '계정이 잠겼어요' });
   });
 
-  it('Node 로그인이 실패하면(401 외) Spring 세션을 로그아웃으로 되돌린다', async () => {
-    const fetchMock = vi.fn(async (url: string) => (url === '/api/login' ? json(500, { error: 'x' }) : json(url === '/api/auth/logout' ? 204 : 200)));
+  it('Spring 로그인 실패(500)는 그대로 알리고 다른 서버로 다시 보내지 않는다', async () => {
+    const fetchMock = vi.fn(async () => json(500, { error: 'x' }));
     vi.stubGlobal('fetch', fetchMock);
     await expect(httpApi.login('C001', 'hr', 'pw')).rejects.toMatchObject({ status: 500 });
-    expect((fetchMock.mock.calls as unknown as Call[]).map((c) => c[0])).toEqual(['/api/auth/login', '/api/login', '/api/auth/logout']);
+    expect((fetchMock.mock.calls as unknown as Call[]).map((c) => c[0])).toEqual(['/api/auth/login']);
   });
 
-  it('Node 에 없는 Spring 전용 계정(새 법인 첫 관리자, #130)은 Node 401 이어도 Spring 세션으로 로그인한다', async () => {
-    const fetchMock = vi.fn(async (url: string) => (url === '/api/login' ? json(401, { error: 'x' }) : json(200)));
+  it('Spring 전용 계정(새 법인 첫 관리자, #130)도 Spring 로그인만으로 들어간다', async () => {
+    const fetchMock = vi.fn(async () => json(200));
     vi.stubGlobal('fetch', fetchMock);
     const lost = vi.fn();
     setUnauthorizedHandler(lost);
     await expect(httpApi.login('C009', 'newadmin', 'pw-12345678')).resolves.toBeUndefined();
-    expect((fetchMock.mock.calls as unknown as Call[]).map((c) => c[0])).toEqual(['/api/auth/login', '/api/login']);
+    expect((fetchMock.mock.calls as unknown as Call[]).map((c) => c[0])).toEqual(['/api/auth/login']);
     expect(lost).not.toHaveBeenCalled();
   });
 
-  it('Node /bootstrap 의 401 은 세션 만료로 보지 않는다(Spring 만료는 /auth/me 가 알린다, #130)', async () => {
+  it('로그인 요청 외 API 의 401 은 세션 만료로 처리한다(Node 예외 경로 없음, #82)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(401, { error: 'x' })));
     const lost = vi.fn();
     setUnauthorizedHandler(lost);
-    await expect(call('GET', '/bootstrap')).rejects.toMatchObject({ status: 401 });
+    await expect(call('POST', '/auth/login', {})).rejects.toMatchObject({ status: 401 });
     expect(lost).not.toHaveBeenCalled();
     await expect(call('GET', '/auth/me')).rejects.toMatchObject({ status: 401 });
     expect(lost).toHaveBeenCalledTimes(1);
@@ -87,11 +86,11 @@ describe('httpApi 로그인·로그아웃', () => {
     expect(lost).not.toHaveBeenCalled();
   });
 
-  it('로그아웃은 Spring·Node 세션을 모두 끝낸다', async () => {
+  it('로그아웃은 Spring 세션만 끝낸다(#82: Node /api/logout 은 부르지 않는다)', async () => {
     const fetchMock = vi.fn(async () => json(204));
     vi.stubGlobal('fetch', fetchMock);
     await httpApi.logout();
-    expect((fetchMock.mock.calls as unknown as Call[]).map((c) => c[0]).sort()).toEqual(['/api/auth/logout', '/api/logout']);
+    expect((fetchMock.mock.calls as unknown as Call[]).map((c) => c[0])).toEqual(['/api/auth/logout']);
   });
 });
 

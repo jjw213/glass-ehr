@@ -2,7 +2,7 @@
  * In-browser fake backend with the same interface as the real server.
  * Used when VITE_API=mock (the shareable demo). Data resets on reload.
  */
-import { DASHBOARD, DEMO_THREADS, ME, PAYSLIPS } from '../data/mock';
+import { DASHBOARD, DEMO_LOGIN_ID, DEMO_THREADS, PAYSLIPS } from '../data/mock';
 import { EMP_DEPT_TREE } from '../data/employees';
 import { DEMO_EMPLOYEES } from '../data/org';
 import { toDepts, toSessionUser } from './bootstrap';
@@ -109,7 +109,7 @@ export const mockApi: Api = {
     const self = DEMO_EMPLOYEES.find((e) => e.empId === DEMO_SELF_EMP_ID);
     const auth: AuthMe = {
       enterCd: currentEnter, homeEnterCd: DEMO_HOME_ENTER,
-      loginId: ME.loginId, empId: DEMO_SELF_EMP_ID, roles: ['GROUP_ADMIN', 'HR'], permissions: ['EMP_READ_ALL', 'EMP_WRITE', 'ENTER_SWITCH', 'ENTER_COMPANY_MANAGE', 'ROLE_MANAGE', 'API_KEY_MANAGE'], managedDeptIds: [],
+      loginId: DEMO_LOGIN_ID, empId: DEMO_SELF_EMP_ID, roles: ['GROUP_ADMIN', 'HR'], permissions: ['EMP_READ_ALL', 'EMP_WRITE', 'ENTER_SWITCH', 'ENTER_COMPANY_MANAGE', 'ROLE_MANAGE', 'API_KEY_MANAGE'], managedDeptIds: [],
     };
     const now = new Date();
     const dashboard: DashboardSummary = {
