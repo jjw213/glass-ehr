@@ -258,7 +258,9 @@ public class OvertimeCompensationService {
                 WorkHoursCalculator.DayResult raw = span.raw();
                 int[] sum = replaced.computeIfAbsent(d, k -> new int[4]);
                 sum[1] += night;
-                if (r.getWorkKind() == OvertimeRequest.Kind.OVERTIME) {
+                // 차감 항목은 신청 종류가 아니라 교집합이 귀속된 근무일의 실제 분류로 정한다. 자정을 넘긴 계속근로는 출근일
+                // 분류를 따르므로(WorkHoursCalculator) 휴일에 시작해 평일 새벽까지 이어진 근로를 연장으로 신청해도 휴일근로다.
+                if (raw.dayKind() != WorkHoursCalculator.DayKind.HOLIDAY) {
                     // 근로기준법 제50조·제56조 제1항: 근태 집계가 1일·1주 기준시간을 넘겨 연장으로 분류한 분 중 신청 구간에 든
                     // 것만 제57조 보상휴가로 갈음한다. 기준시간 이내로 분류된 신청 구간은 연장 가산 대상이 아니므로 빼지 않는다.
                     sum[0] += clamp(rawOvertime(raw, span.policy()) - after, work);

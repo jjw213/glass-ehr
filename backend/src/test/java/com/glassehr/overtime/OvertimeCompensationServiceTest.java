@@ -407,6 +407,42 @@ class OvertimeCompensationServiceTest {
     }
 
     @Test
+    void 휴일에_시작한_야간근무의_다음_날_연장_신청은_휴일근로_초과분에서_뺀다() {
+        // 휴일 21시~다음 날(평일) 08시 660분: 근태 집계는 출근일 휴일근로로 분류(이내 480분, 초과 180분 05~08시).
+        // 다음 날 06~08시를 연장(OVERTIME)으로 신청해도 실제 분류인 휴일 기준 초과분 120분을 뺀다.
+        LocalDate next = DAY.plusDays(1);
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), next, OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, next.atTime(6, 0), next.atTime(8, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "HOLIDAY", DAY.atTime(21, 0), next.atTime(8, 0), 0, 480, 180));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, rows, spans(rows));
+
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 0, 0, 120));
+    }
+
+    @Test
+    void 평일에_시작한_야간근무의_다음_날_휴일_신청은_연장에서_뺀다() {
+        // 평일 21시~다음 날(휴일) 08시: 근태 집계는 출근일 평일 근로로 분류(연장 180분 05~08시).
+        // 다음 날 06~08시를 휴일(HOLIDAY)로 신청해도 실제 분류인 연장 120분을 뺀다.
+        LocalDate next = DAY.plusDays(1);
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), next, OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.HOLIDAY, next.atTime(6, 0), next.atTime(8, 0))));
+
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "WORKDAY", DAY.atTime(21, 0), next.atTime(8, 0), 180, 0, 0));
+        List<OvertimeCompensationService.PayrollDeduction> list = service.compLeavePayrollDeductions(ENTER, 7L, DAY,
+                DAY, rows, spans(rows));
+
+        assertThat(list).containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 120, 0, 0, 0));
+    }
+
+    @Test
     void 퇴근_누락을_정책으로_인정한_구간도_보상휴가를_뺀다() {
         // 22시 출근, 퇴근 누락. 정책(SCHEDULED_END)이 종업 07시로 인정해 집계: 연장 60분(06~07시). 행의 퇴근은 null.
         LocalDate next = DAY.plusDays(1);
