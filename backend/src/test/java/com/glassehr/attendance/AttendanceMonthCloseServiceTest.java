@@ -156,7 +156,7 @@ class AttendanceMonthCloseServiceTest {
         when(mapper.findMonthRows(ENTER, FROM, TO)).thenReturn(List.of(
                 MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 60, 0, 0),
                 MonthlyAttendanceTotalsTest.row(1, "2026-11-03", "WORKDAY", 0, 480, 0, 0, 30, 0, 0)));
-        when(compensations.compLeavePayrollDeductions(eq(ENTER), eq(1L), eq(FROM), eq(TO), any())).thenReturn(List.of(
+        when(compensations.compLeavePayrollDeductions(eq(ENTER), eq(1L), eq(FROM), eq(TO), any(), any())).thenReturn(List.of(
                 new PayrollDeduction(LocalDate.of(2026, 11, 3), 0, 10, 0, 0)));
 
         service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);

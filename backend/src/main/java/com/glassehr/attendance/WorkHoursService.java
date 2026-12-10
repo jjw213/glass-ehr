@@ -375,6 +375,27 @@ public class WorkHoursService {
         return days;
     }
 
+    /**
+     * [from, to](양 끝 포함) 날마다 근태 집계({@link #recalculate})가 실근로에서 뺀 휴게 구간(배정 근무유형 기준).
+     * 근무유형이 없는 날은 빈 목록. 사원은 enterCd 법인 사원이어야 한다(호출하는 쪽이 확인).
+     */
+    @Transactional(readOnly = true)
+    public Map<LocalDate, List<Interval>> breaksByDate(String enterCd, long empId, LocalDate from, LocalDate to) {
+        List<EmpWorkPattern> assignList = assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId);
+        Map<Long, WorkPattern> patternById = new HashMap<>();
+        for (EmpWorkPattern a : assignList) {
+            patternById.computeIfAbsent(a.getPatternId(), id -> patterns.findByEnterCdAndPatternId(enterCd, id)
+                    .orElseThrow(() -> new IllegalStateException("배정된 근무유형이 없어요: " + id)));
+        }
+        Map<LocalDate, List<Interval>> out = new HashMap<>();
+        for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+            LocalDate day = d;
+            out.put(d, patternOn(assignList, patternById, d).map(p -> scheduledBreaks(p.spec(), day))
+                    .orElse(List.of()));
+        }
+        return out;
+    }
+
     /** 근무유형의 휴게 한 구간을 근무일 시각으로. 휴게 시작이 시업보다 이르면 다음 날(야간조). */
     static List<Interval> scheduledBreaks(WorkPatternRules.Spec spec, LocalDate d) {
         if (spec.breakMinutes() == 0 || spec.breakStartMin() == null) {

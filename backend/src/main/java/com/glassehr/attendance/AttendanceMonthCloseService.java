@@ -150,7 +150,8 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
             Map<LocalDate, DailyWorkSummaryRow> byDate = new LinkedHashMap<>();
             rows.forEach(r -> byDate.put(r.workDate(), r));
             MonthlyAttendanceTotals payable = deductCompLeave(t, byDate,
-                    compensations.compLeavePayrollDeductions(enterCd, empId, monthStart, monthEnd, byDate));
+                    compensations.compLeavePayrollDeductions(enterCd, empId, monthStart, monthEnd, byDate,
+                            workHours.breaksByDate(enterCd, empId, monthStart, monthEnd)));
             toPayrollInput(enterCd, month, payable, actorLoginId);
         });
     }

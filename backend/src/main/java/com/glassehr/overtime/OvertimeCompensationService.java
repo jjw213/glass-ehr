@@ -5,6 +5,7 @@ import com.glassehr.attendance.AgreementType;
 import com.glassehr.attendance.DailyWorkSummaryRow;
 import com.glassehr.attendance.LaborAgreementDtos;
 import com.glassehr.attendance.LaborAgreementGuard;
+import com.glassehr.attendance.WorkHoursCalculator;
 import com.glassehr.attendance.WorkHoursLegalRules;
 import com.glassehr.legalrate.LegalScope;
 import com.glassehr.legalrate.LegalScopeKey;
@@ -198,12 +199,16 @@ public class OvertimeCompensationService {
 
     /**
      * 급여 원장에서 뺄 보상휴가 대체 구간을 제56조 수당 항목별로 나눈다. 승인된 신청 구간 중 그 날 실제
-     * 출퇴근 구간({@code actual}의 workStart~workEnd)과 겹친 시간만 대체된 근로로 본다. 실제로 근로하지 않은
-     * 예정 시간이나 같은 날의 다른 신청·미신청 실근로는 건드리지 않는다.
+     * 출퇴근 구간({@code actual}의 workStart~workEnd)과 겹치고 휴게({@code breaks}, 근태 집계와 같은 근무유형 휴게)가
+     * 아닌 실근로만 대체된 근로로 본다. 실제로 근로하지 않은 예정 시간이나 같은 날의 다른 신청·미신청 실근로는 건드리지 않는다.
+     * <p>
+     * 근태 집계는 그 날의 연장·휴일 기준시간 초과를 분 수로만 남긴다. 기준시간(1일·1주, 휴일 기준시간)은 먼저 한 근로부터
+     * 채우므로 그 분 수는 그 날 마지막 실근로에 해당한다. 그래서 신청 구간 뒤의 실근로를 뺀 나머지만큼만 초과분으로 나눈다.
      */
     @Transactional(readOnly = true)
     public List<PayrollDeduction> compLeavePayrollDeductions(String enterCd, long empId, LocalDate from,
-            LocalDate to, Map<LocalDate, DailyWorkSummaryRow> actual) {
+            LocalDate to, Map<LocalDate, DailyWorkSummaryRow> actual,
+            Map<LocalDate, List<WorkHoursCalculator.Interval>> breaks) {
         List<PayrollDeduction> out = new ArrayList<>();
         for (OvertimeRequest r : compLeaveReplaced(enterCd, empId, from, to)) {
             DailyWorkSummaryRow day = actual.get(r.getWorkDate());
@@ -215,21 +220,73 @@ public class OvertimeCompensationService {
             if (!e.isAfter(s)) {
                 continue; // 신청 구간에 실제로 근로하지 않음
             }
+            List<WorkHoursCalculator.Interval> dayBreaks = breaks.getOrDefault(r.getWorkDate(), List.of());
+            List<LocalDateTime[]> worked = minusBreaks(s, e, dayBreaks);
+            int work = Math.min(r.getPlannedMinutes(), total(worked));
+            if (work == 0) {
+                continue; // 신청 구간이 모두 휴게
+            }
+            // 신청 구간 뒤(퇴근까지)의 실근로. 기준시간 초과분은 이 뒤 근로부터 채워진다.
+            int after = e.isBefore(day.workEnd()) ? total(minusBreaks(e, day.workEnd(), dayBreaks)) : 0;
             WorkHoursLegalRules.Applied applied = legalRules.asOf(r.getWorkDate());
-            int work = Math.min(r.getPlannedMinutes(), Math.toIntExact(Duration.between(s, e).toMinutes()));
-            // 근로기준법 제56조 제3항: 실제로 겹친 구간 중 야간 시각만 야간 가산 대상
-            int night = Math.min(work, CompLeaveCalculator.nightMinutes(s, e,
-                    applied.rules().nightStartMinute(), applied.rules().nightEndMinute()));
+            // 근로기준법 제56조 제3항: 실제로 겹친 실근로 중 야간 시각만 야간 가산 대상
+            int night = 0;
+            for (LocalDateTime[] w : worked) {
+                night += CompLeaveCalculator.nightMinutes(w[0], w[1], applied.rules().nightStartMinute(),
+                        applied.rules().nightEndMinute());
+            }
+            night = Math.min(work, night);
             if (r.getWorkKind() == OvertimeRequest.Kind.OVERTIME) {
-                // 근로기준법 제56조 제1항 연장근로 가산을 제57조 보상휴가로 갈음
-                out.add(new PayrollDeduction(r.getWorkDate(), work, night, 0, 0));
+                // 근로기준법 제50조·제56조 제1항: 근태 집계가 1일·1주 기준시간을 넘겨 연장으로 분류한 분 중 신청 구간에 든 것만
+                // 제57조 보상휴가로 갈음한다. 기준시간 이내로 분류된 신청 구간은 연장 가산 대상이 아니므로 빼지 않는다.
+                int overtime = clamp(n(day.overtimeMinutes()) - after, work);
+                out.add(new PayrollDeduction(r.getWorkDate(), overtime, night, 0, 0));
                 continue;
             }
-            // 근로기준법 제56조 제2항 제1호·제2호: 그 날 실제로 먼저 한 휴일근로를 기준시간에서 뺀다
-            int prior = Math.max(0, Math.toIntExact(Duration.between(day.workStart(), s).toMinutes()));
-            int within = Math.min(work, Math.max(0, applied.rules().holidayThresholdMinutes() - prior));
-            out.add(new PayrollDeduction(r.getWorkDate(), 0, night, within, work - within));
+            // 근로기준법 제56조 제2항 제1호·제2호: 휴일 기준시간을 넘는 분(집계의 holidayExcess)은 그 날 마지막 실근로
+            int excess = clamp(n(day.holidayExcessMinutes()) - after, work);
+            out.add(new PayrollDeduction(r.getWorkDate(), 0, night, work - excess, excess));
         }
         return out;
+    }
+
+    private static int clamp(int v, int max) {
+        return Math.max(0, Math.min(max, v));
+    }
+
+    private static int n(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    /** [s, e)에서 휴게 구간을 뺀 실근로 구간. */
+    private static List<LocalDateTime[]> minusBreaks(LocalDateTime s, LocalDateTime e,
+            List<WorkHoursCalculator.Interval> breaks) {
+        List<LocalDateTime[]> cur = new ArrayList<>();
+        cur.add(new LocalDateTime[] {s, e});
+        for (WorkHoursCalculator.Interval b : breaks) {
+            List<LocalDateTime[]> next = new ArrayList<>();
+            for (LocalDateTime[] w : cur) {
+                if (!b.end().isAfter(w[0]) || !b.start().isBefore(w[1])) {
+                    next.add(w);
+                    continue;
+                }
+                if (b.start().isAfter(w[0])) {
+                    next.add(new LocalDateTime[] {w[0], b.start()});
+                }
+                if (b.end().isBefore(w[1])) {
+                    next.add(new LocalDateTime[] {b.end(), w[1]});
+                }
+            }
+            cur = next;
+        }
+        return cur;
+    }
+
+    private static int total(List<LocalDateTime[]> intervals) {
+        long t = 0;
+        for (LocalDateTime[] w : intervals) {
+            t += Duration.between(w[0], w[1]).toMinutes();
+        }
+        return Math.toIntExact(t);
     }
 }
