@@ -14,7 +14,14 @@ import com.glassehr.attendance.WorkPatternDtos.AssignRequest;
 import com.glassehr.attendance.WorkPatternDtos.AssignmentView;
 import com.glassehr.attendance.WorkPatternDtos.WorkPatternRequest;
 import com.glassehr.attendance.WorkPatternDtos.WorkPatternView;
+import com.glassehr.code.CodeDtos.UsagePage;
+import com.glassehr.code.CodeDtos.UsageSummary;
+import com.glassehr.code.CodeDtos.UsageTable;
+import com.glassehr.code.CodeReferences;
+import com.glassehr.code.CodeUsageRepository;
 import com.glassehr.employee.Employee;
+import com.glassehr.setting.SettingReferences;
+import com.glassehr.setting.SettingUsageService;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.legalrate.LegalRateException;
 import java.lang.reflect.Field;
@@ -64,8 +71,12 @@ class WorkPatternServiceTest {
         workerTypes = mock(WorkerTypeService.class);
         when(workerTypes.classifyPattern(any(), any(), any(Integer.class), any())).thenReturn(WorkerType.PART_TIME);
         Clock clock = Clock.fixed(TODAY.atTime(9, 0).atZone(SEOUL).toInstant(), SEOUL);
-        service = new WorkPatternService(patterns, assignments, employees, limits, workerTypes, clock);
+        codeUsages = mock(CodeUsageRepository.class);
+        service = new WorkPatternService(patterns, assignments, employees, limits, workerTypes,
+                new SettingUsageService(codeUsages), clock);
     }
+
+    private CodeUsageRepository codeUsages;
 
     private WorkerTypeService workerTypes;
 
@@ -359,7 +370,87 @@ class WorkPatternServiceTest {
     @Test
     void 오늘은_서울_기준() {
         Clock utcLate = Clock.fixed(Instant.parse("2026-11-12T15:30:00Z"), ZoneId.of("UTC"));
-        WorkPatternService s = new WorkPatternService(patterns, assignments, employees, limits, workerTypes, utcLate);
+        WorkPatternService s = new WorkPatternService(patterns, assignments, employees, limits, workerTypes,
+                new SettingUsageService(codeUsages), utcLate);
         assertThat(s.today()).isEqualTo(LocalDate.of(2026, 11, 13));
+    }
+
+    // ---- 설정 대상 공통 규칙(#223, docs/common-parts-design.md 7.1·7.3)
+
+    private static CodeReferences.Ref settingRef(String table) {
+        return SettingReferences.find(SettingReferences.WORK_PATTERN, table).orElseThrow();
+    }
+
+    @Test
+    void 참조_없는_근무유형은_물리_삭제한다() {
+        WorkPattern p = pattern(7, true);
+        when(patterns.findForUpdate(ENTER, 7)).thenReturn(Optional.of(p));
+
+        service.delete(ENTER, 7);
+
+        verify(patterns).delete(p);
+    }
+
+    @Test
+    void 배정·집계·정책이_참조하는_근무유형_삭제는_409이고_사용처_건수를_알려준다() {
+        WorkPattern p = pattern(7, true);
+        when(patterns.findForUpdate(ENTER, 7)).thenReturn(Optional.of(p));
+        when(codeUsages.count(ENTER, settingRef("emp_work_pattern"), "7")).thenReturn(3L);
+        when(codeUsages.count(ENTER, settingRef("attendance_daily_summary"), "7")).thenReturn(40L);
+        when(codeUsages.count(ENTER, settingRef("work_policy"), "7")).thenReturn(1L);
+
+        assertThatThrownBy(() -> service.delete(ENTER, 7))
+                .isInstanceOfSatisfying(AttendanceException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).isEqualTo("사용 중이라 삭제할 수 없어요. 사용 안 함으로 바꿔 주세요"
+                            + " (사원 근무유형 배정 3건, 일별 근로시간 집계 40건, 근무 정책 1건)");
+                });
+        verify(patterns, never()).delete(any());
+    }
+
+    @Test
+    void 다른_법인_근무유형_삭제와_사용처는_404() {
+        when(patterns.findForUpdate(ENTER, 99)).thenReturn(Optional.empty());
+        when(patterns.findByEnterCdAndPatternId(ENTER, 99L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.delete(ENTER, 99))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThatThrownBy(() -> service.usages(ENTER, 99, true))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void 사용처는_테이블별_건수와_행_목록을_공통코드와_같은_모양으로_준다() {
+        WorkPattern p = pattern(7, true);
+        when(patterns.findByEnterCdAndPatternId(ENTER, 7L)).thenReturn(Optional.of(p));
+        when(codeUsages.count(ENTER, settingRef("emp_work_pattern"), "7")).thenReturn(2L);
+        when(codeUsages.rows(ENTER, settingRef("emp_work_pattern"), "7", 0, SettingUsageService.PAGE_SIZE))
+                .thenReturn(List.of(new CodeUsageRepository.UsageRow("E001", "가짜사원", TODAY)));
+
+        UsageSummary s = service.usages(ENTER, 7, false);
+        assertThat(s.total()).isEqualTo(2);
+        assertThat(s.tables()).extracting(UsageTable::label).containsExactly("사원 근무유형 배정");
+        assertThat(s.rowsVisible()).isFalse();
+
+        UsagePage page = service.usageRows(ENTER, 7, "emp_work_pattern", 0);
+        assertThat(page.rows()).extracting(CodeUsageRepository.UsageRow::empNo).containsExactly("E001");
+        assertThatThrownBy(() -> service.usageRows(ENTER, 7, "employee", 0))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void 사용_안_함으로_숨긴_근무유형은_새로_배정할_수_없다() {
+        Employee e = mock(Employee.class);
+        when(e.getHireDate()).thenReturn(LocalDate.of(2020, 1, 1));
+        when(employees.findForUpdate(ENTER, 1L)).thenReturn(Optional.of(e));
+        when(patterns.findForUpdate(ENTER, 7)).thenReturn(Optional.of(pattern(7, false)));
+
+        assertThatThrownBy(() -> service.assign(ENTER, 1L, new AssignRequest(7L, TODAY, null), "admin"))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThat(saved).isEmpty();
     }
 }

@@ -61,6 +61,11 @@
        AND rule_id = #{row.ruleId}
   </update>
 
+  <!-- 규칙 삭제(#223). 구간표는 FK ON DELETE CASCADE 로 함께 지워진다. 원장 참조 검사는 서비스가 먼저 한다 -->
+  <delete id="deleteRule">
+    DELETE FROM leave_grant_rule WHERE enter_cd = #{enterCd} AND rule_id = #{ruleId}
+  </delete>
+
   <delete id="deleteSteps">
     DELETE FROM leave_grant_rule_step WHERE enter_cd = #{enterCd} AND rule_id = #{ruleId}
   </delete>

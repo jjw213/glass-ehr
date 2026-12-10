@@ -14,6 +14,8 @@ import com.glassehr.auth.RequiresPermission;
 import com.glassehr.tenant.TenantModules;
 import java.io.IOException;
 import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -28,6 +31,7 @@ import org.springframework.web.multipart.MultipartFile;
  * 휴가 발생 규칙·회사 휴가 원장 API(#160). 법인은 세션에서만 꺼낸다.
  * <ul>
  *   <li>GET·POST /api/attendance/leave-grant-rules, PUT /{ruleId} — 규칙 목록·추가·수정(LEAVE_GRANT_MANAGE)</li>
+ *   <li>DELETE /api/attendance/leave-grant-rules/{ruleId} — 원장에 쓰이지 않은 규칙만 삭제, GET /{ruleId}/usages — 사용처(#223)</li>
  *   <li>POST /api/attendance/leave-ledger/grants — 수동 부여, POST .../grants/import — CSV 일괄 부여,
  *       POST .../grants/{grantId}/adjust — 조정(LEAVE_GRANT_MANAGE)</li>
  *   <li>GET /api/attendance/leave-ledger?empId= — 원장(관리자 또는 본인)</li>
@@ -60,6 +64,25 @@ public class LeaveGrantController {
     @PutMapping("/leave-grant-rules/{ruleId}")
     public RuleView update(@PathVariable long ruleId, @RequestBody RuleRequest req, AuthUser user) {
         return service.update(user, ruleId, req);
+    }
+
+    /** 원장에 쓰이지 않은 규칙만 삭제(204), 쓰인 규칙은 409 + 사용처 건수(#223). */
+    @RequiresPermission(Permission.LEAVE_GRANT_MANAGE)
+    @DeleteMapping("/leave-grant-rules/{ruleId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable long ruleId, AuthUser user) {
+        service.deleteRule(user, ruleId);
+    }
+
+    /** table 이 없으면 테이블별 건수, 있으면 그 테이블의 행 목록(EMP_READ_ALL 필요). 공통코드 사용처와 같은 모양. */
+    @RequiresPermission(Permission.LEAVE_GRANT_MANAGE)
+    @GetMapping("/leave-grant-rules/{ruleId}/usages")
+    public Object usages(@PathVariable long ruleId, @RequestParam(name = "table", required = false) String table,
+            @RequestParam(name = "page", defaultValue = "0") int page, AuthUser user) {
+        if (table == null || table.isBlank()) {
+            return service.ruleUsages(user, ruleId);
+        }
+        return service.ruleUsageRows(user, ruleId, table, page);
     }
 
     @RequiresPermission(Permission.LEAVE_GRANT_MANAGE)

@@ -112,6 +112,12 @@ public class FormStore {
                 Timestamp.valueOf(now), enterCd, formId);
     }
 
+    /** 양식과 그 버전을 지운다(#223). 신청서가 참조하는지는 서비스가 먼저 본다(FK 도 막는다). */
+    public void deleteForm(String enterCd, long formId) {
+        jdbc.update("DELETE FROM form_def_version WHERE enter_cd = ? AND form_id = ?", enterCd, formId);
+        jdbc.update("DELETE FROM form_def WHERE enter_cd = ? AND form_id = ?", enterCd, formId);
+    }
+
     // ---------------------------------------------------------------- 버전
 
     public List<Version> versions(String enterCd, long formId) {

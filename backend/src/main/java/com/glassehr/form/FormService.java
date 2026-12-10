@@ -3,6 +3,9 @@ package com.glassehr.form;
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.approval.ApprovalService;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.Permission;
+import com.glassehr.code.CodeDtos.UsagePage;
+import com.glassehr.code.CodeDtos.UsageSummary;
 import com.glassehr.code.CodeGroupRepository;
 import com.glassehr.code.CommonCode;
 import com.glassehr.code.CommonCodeRepository;
@@ -18,6 +21,8 @@ import com.glassehr.form.FormDtos.UpdateFormRequest;
 import com.glassehr.form.FormDtos.VersionView;
 import com.glassehr.form.FormSchema.Field;
 import com.glassehr.form.FormSchema.InvalidException;
+import com.glassehr.setting.SettingReferences;
+import com.glassehr.setting.SettingUsageService;
 import com.glassehr.target.TargetEvaluator;
 import com.glassehr.target.TargetRule;
 import com.glassehr.target.TargetRuleException;
@@ -53,18 +58,21 @@ public class FormService {
     private final CodeGroupRepository codeGroups;
     private final CommonCodeRepository codes;
     private final EmployeeRepository employees;
+    private final SettingUsageService usages;
     private final Clock clock;
 
     @Autowired
     public FormService(FormStore store, FormRequestApprovalHandler handler, ApprovalService approvals,
             TargetEvaluator targets, CodeGroupRepository codeGroups, CommonCodeRepository codes,
-            EmployeeRepository employees) {
-        this(store, handler, approvals, targets, codeGroups, codes, employees, Clock.system(ZoneId.of("Asia/Seoul")));
+            EmployeeRepository employees, SettingUsageService usages) {
+        this(store, handler, approvals, targets, codeGroups, codes, employees, usages,
+                Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     FormService(FormStore store, FormRequestApprovalHandler handler, ApprovalService approvals,
             TargetEvaluator targets, CodeGroupRepository codeGroups, CommonCodeRepository codes,
-            EmployeeRepository employees, Clock clock) {
+            EmployeeRepository employees, SettingUsageService usages, Clock clock) {
+        this.usages = usages;
         this.store = store;
         this.handler = handler;
         this.approvals = approvals;
@@ -108,6 +116,43 @@ public class FormService {
         store.updateForm(enterCd, formId, name(req.name()), targetJson(enterCd, req.target()), use,
                 user.loginId(), LocalDateTime.now(clock));
         return view(enterCd, requireForm(enterCd, formId), LocalDate.now(clock));
+    }
+
+    /**
+     * 양식 삭제(docs/common-parts-design.md 7.1, #223). 제출된 신청서가 없을 때만 양식·버전을 지운다.
+     * 신청서가 있으면 409 + 건수 — 사용 안 함으로 바꾸면 새 신청에서만 빠지고 지난 신청서는 그대로 보인다.
+     */
+    @Transactional
+    public void delete(AuthUser user, long formId) {
+        String enterCd = user.enterCd();
+        store.lockForm(enterCd, formId).orElseThrow(() -> notFound(formId));
+        usages.inUseMessage(enterCd, SettingReferences.FORM, formId).ifPresent(m -> {
+            throw new ApprovalException(HttpStatus.CONFLICT, m);
+        });
+        store.deleteForm(enterCd, formId);
+    }
+
+    /** 사용처 요약(테이블별 건수). 다른 법인 양식은 404. */
+    @Transactional(readOnly = true)
+    public UsageSummary usages(AuthUser user, long formId) {
+        requireForm(user.enterCd(), formId);
+        return usages.summary(user.enterCd(), SettingReferences.FORM, formId, user.has(Permission.EMP_READ_ALL));
+    }
+
+    /** 사용처 행 목록(사번·이름). 사원 조회 권한(EMP_READ_ALL)이 있어야 한다. */
+    @Transactional(readOnly = true)
+    public UsagePage usageRows(AuthUser user, long formId, String table, int page) {
+        requireForm(user.enterCd(), formId);
+        if (!user.has(Permission.EMP_READ_ALL)) {
+            throw new ApprovalException(HttpStatus.FORBIDDEN,
+                    "사용처 사원 목록은 전체 사원 조회 권한이 있어야 볼 수 있어요. 건수만 볼 수 있어요");
+        }
+        try {
+            return usages.rows(user.enterCd(), SettingReferences.FORM, formId, table, page)
+                    .orElseThrow(() -> bad("양식을 참조하지 않는 테이블이에요: " + table));
+        } catch (IllegalArgumentException e) {
+            throw bad(e.getMessage());
+        }
     }
 
     @Transactional(readOnly = true)

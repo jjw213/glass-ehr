@@ -26,6 +26,8 @@ public interface LeaveGrantMapper {
 
     int updateRule(@Param("enterCd") String enterCd, @Param("row") RuleRow row);
 
+    int deleteRule(@Param("enterCd") String enterCd, @Param("ruleId") long ruleId);
+
     int deleteSteps(@Param("enterCd") String enterCd, @Param("ruleId") long ruleId);
 
     int insertStep(@Param("enterCd") String enterCd, @Param("ruleId") long ruleId, @Param("step") StepRow step);

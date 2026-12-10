@@ -17,6 +17,7 @@ import java.util.Map;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,6 +35,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/attendance/work-patterns/check — 저장 없이 법정 기준 검사(화면 미리보기)</li>
  *   <li>POST /api/attendance/work-patterns — 근무유형 등록(위반 시 422)</li>
  *   <li>PUT  /api/attendance/work-patterns/{id} — 근무유형 수정(배정된 유형은 이름·사용 여부·비고만)</li>
+ *   <li>DELETE /api/attendance/work-patterns/{id} — 참조 없을 때만 삭제, 쓰이면 409(#223)</li>
+ *   <li>GET  /api/attendance/work-patterns/{id}/usages?table=&amp;page= — 사용처(#223)</li>
  *   <li>GET  /api/attendance/employees/{empId}/work-patterns — 사원 배정 이력</li>
  *   <li>GET  /api/attendance/employees/{empId}/work-patterns/effective?date= — 기준일 배정</li>
  *   <li>POST /api/attendance/employees/{empId}/work-patterns — 배정 추가(적용 시작일부터)</li>
@@ -100,6 +103,31 @@ public class WorkPatternController {
     public WorkPatternView update(@PathVariable long patternId, @Valid @RequestBody WorkPatternRequest req,
             AuthUser user) {
         return service.update(user.enterCd(), patternId, req);
+    }
+
+    /** 참조 없는 근무유형만 삭제(204), 쓰인 유형은 409 + 사용처 건수(#223). */
+    @RequiresPermission(Permission.EMP_WRITE)
+    @DeleteMapping("/work-patterns/{patternId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable long patternId, AuthUser user) {
+        service.delete(user.enterCd(), patternId);
+    }
+
+    /** table 이 없으면 테이블별 건수, 있으면 그 테이블의 행 목록(EMP_READ_ALL 필요). 공통코드 사용처와 같은 모양. */
+    @RequiresPermission(Permission.EMP_WRITE)
+    @GetMapping("/work-patterns/{patternId}/usages")
+    public Object usages(@PathVariable long patternId,
+            @RequestParam(name = "table", required = false) String table,
+            @RequestParam(name = "page", defaultValue = "0") int page, AuthUser user) {
+        boolean rowsVisible = user.has(Permission.EMP_READ_ALL);
+        if (table == null || table.isBlank()) {
+            return service.usages(user.enterCd(), patternId, rowsVisible);
+        }
+        if (!rowsVisible) {
+            throw new AttendanceException(HttpStatus.FORBIDDEN,
+                    "사용처 사원 목록은 전체 사원 조회 권한이 있어야 볼 수 있어요. 건수만 볼 수 있어요", List.of());
+        }
+        return service.usageRows(user.enterCd(), patternId, table, page);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
