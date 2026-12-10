@@ -72,6 +72,43 @@
      ORDER BY work_date
   </select>
 
+  <!-- #40 팀 근태 현황: 여러 사원의 [from, to] 집계 행. empIds 는 호출하는 쪽이 1000개 이하로 나눈다 -->
+  <select id="findRangeForEmps" resultMap="row">
+    SELECT emp_id, work_date, day_kind, pattern_id, contract_minutes, leave_kind, leave_minutes,
+           work_start, work_end, break_minutes, worked_minutes, recognized_minutes, regular_minutes, extra_minutes, overtime_minutes,
+           night_minutes, holiday_minutes, holiday_excess_minutes,
+           overtime_rate, night_rate, holiday_rate, holiday_excess_rate,
+           issues, calculated_by, calculated_at
+      FROM attendance_daily_summary
+     WHERE enter_cd = #{enterCd}
+       AND emp_id IN
+       <foreach collection="empIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+       AND work_date &gt;= #{from, jdbcType=DATE}
+       AND work_date &lt;= #{to, jdbcType=DATE}
+     ORDER BY emp_id, work_date
+  </select>
+
+  <resultMap id="empPunch" type="com.glassehr.attendance.DailyWorkSummaryMapper$EmpPunch">
+    <constructor>
+      <arg column="emp_id" javaType="java.lang.Long"/>
+      <arg column="punch_type" javaType="java.lang.String"/>
+      <arg column="punched_at" javaType="java.time.LocalDateTime"/>
+      <arg column="work_date" javaType="java.time.LocalDate"/>
+    </constructor>
+  </resultMap>
+
+  <!-- #40 팀 근태 현황: 여러 사원의 [from, to] 근무일 출퇴근 기록(읽기만). empIds 는 1000개 이하 -->
+  <select id="findPunchesForEmps" resultMap="empPunch">
+    SELECT emp_id, punch_type, punched_at, work_date
+      FROM attendance_punch
+     WHERE enter_cd = #{enterCd}
+       AND emp_id IN
+       <foreach collection="empIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+       AND work_date &gt;= #{from, jdbcType=DATE}
+       AND work_date &lt;= #{to, jdbcType=DATE}
+     ORDER BY emp_id, punched_at, punch_id
+  </select>
+
   <resultMap id="punch" type="com.glassehr.attendance.DailyWorkSummaryMapper$PunchRecord">
     <constructor>
       <arg column="punch_type" javaType="java.lang.String"/>

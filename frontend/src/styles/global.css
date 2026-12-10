@@ -560,6 +560,39 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .grid--stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .grid--home { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid--att { grid-template-columns: 1.15fr 1fr 1fr; }
+/* 근태 현황(#40): 개인 월간 캘린더 + 일별 상세, 팀 오늘 요약 + 월간 표 */
+.grid--att-status { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; }
+.grid--att-team { grid-template-columns: minmax(0, 1fr); }
+.month-nav { display: inline-flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.att-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.att-cal__wd { text-align: center; font-size: 12px; color: var(--text-2); padding-bottom: 4px; }
+.att-cal__day {
+  min-height: 72px; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px;
+  border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.04);
+  color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; min-width: 0; overflow: hidden;
+}
+.att-cal__day.off { opacity: 0.6; }
+.att-cal__day.on { border-color: rgba(255, 255, 255, 0.6); background: rgba(255, 255, 255, 0.14); }
+.att-cal__day.warn { box-shadow: inset 0 -2px 0 #f5b041; }
+.att-cal__n { font-weight: 600; font-size: 13px; }
+.att-cal__h { font-variant-numeric: tabular-nums; }
+.att-cal__ot { color: #f5b041; font-variant-numeric: tabular-nums; }
+.att-cal__leave { padding: 0 6px; border-radius: 6px; background: rgba(120, 180, 255, 0.25); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.att-cal__leave.pending { background: transparent; border: 1px dashed rgba(120, 180, 255, 0.6); }
+.att-totals, .att-detail { display: grid; gap: 8px; margin: 14px 0 0; }
+.att-totals { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.att-totals div, .att-detail div { display: flex; flex-direction: column; gap: 2px; }
+.att-detail div { flex-direction: row; justify-content: space-between; }
+.att-totals dt, .att-detail dt { font-size: 12px; color: var(--text-2); }
+.att-totals dd, .att-detail dd { margin: 0; font-variant-numeric: tabular-nums; }
+.att-today { list-style: none; padding: 0; margin: 0 0 12px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.att-today li { display: flex; flex-direction: column; align-items: center; padding: 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); }
+.att-today strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.att-month { font-size: 12px; }
+.att-month th, .att-month td { white-space: nowrap; padding: 6px 4px; text-align: center; }
+.att-month .off { opacity: 0.6; }
+.att-month__name { position: sticky; left: 0; z-index: 1; background: rgba(30, 30, 40, 0.85); text-align: left; }
+.att-month__warn { color: #f5b041; font-weight: 700; margin-left: 2px; }
 .grid--pay { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid--people { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
 .grid--org { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1119,6 +1152,12 @@ select.input option { color: #1a1a1a; }
   .weekly-table td { padding: 0; border: 0; }
   .weekly-table td:first-child { flex-basis: 100%; }
   .weekly-table td:not(:first-child)::before { content: attr(data-label) ' '; opacity: 0.6; font-size: 12px; }
+  /* 근태 현황(#40): 캘린더·상세는 한 열, 칸은 작게(시간만), 요약 숫자는 3칸씩 */
+  .grid--att-status { grid-template-columns: minmax(0, 1fr); }
+  .att-cal { gap: 2px; }
+  .att-cal__day { min-height: 52px; padding: 4px 3px; font-size: 10.5px; }
+  .att-cal__day .att-cal__ot { display: none; }
+  .att-totals, .att-today { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   /* 사원 목록은 모바일에서 한 사람당 카드 한 장 */
   .emp-table thead { display: none; }
   .emp-table, .emp-table tbody { display: block; }

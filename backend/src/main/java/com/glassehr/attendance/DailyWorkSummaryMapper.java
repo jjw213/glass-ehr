@@ -33,6 +33,20 @@ public interface DailyWorkSummaryMapper {
     List<CorrectedShift> findCorrectedShifts(@Param("enterCd") String enterCd, @Param("empId") long empId,
             @Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    /** 여러 사원(1000명 이하)의 [from, to] 집계 행, 사원·날짜 순(#40 팀 근태 현황). */
+    List<DailyWorkSummaryRow> findRangeForEmps(@Param("enterCd") String enterCd,
+            @Param("empIds") java.util.Collection<Long> empIds, @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
+    /** 여러 사원(1000명 이하)의 [from, to] 근무일 출퇴근 기록, 사원·시각 순(#40 팀 근태 현황). */
+    List<EmpPunch> findPunchesForEmps(@Param("enterCd") String enterCd,
+            @Param("empIds") java.util.Collection<Long> empIds, @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
+    /** 사원 ID 가 붙은 출퇴근 기록. type 은 IN/OUT. */
+    record EmpPunch(Long empId, String type, java.time.LocalDateTime punchedAt, LocalDate workDate) {
+    }
+
     /** 승인 정정으로 확정된 한 근무일의 출근·퇴근. */
     record CorrectedShift(LocalDate workDate, java.time.LocalDateTime inAt, java.time.LocalDateTime outAt) {
     }

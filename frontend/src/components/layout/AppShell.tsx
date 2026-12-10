@@ -5,6 +5,7 @@ import { DesktopNav } from './DesktopNav';
 import { MobileSidebar } from './MobileSidebar';
 import { HomePage } from '../../pages/HomePage';
 import { AttendancePage } from '../../pages/AttendancePage';
+import { AttendanceStatusPage } from '../../pages/AttendanceStatusPage';
 import { FlexWorkPage } from '../../pages/FlexWorkPage';
 import { PayrollPage } from '../../pages/PayrollPage';
 import { MessagesPage } from '../../pages/MessagesPage';
@@ -43,6 +44,7 @@ import { SupportCtx } from '../../state/support';
 const PAGES: Record<PageId, () => JSX.Element> = {
   home: HomePage,
   attendance: AttendancePage,
+  attendanceStatus: () => <AttendanceStatusPage />,
   flexWork: FlexWorkPage,
   payroll: PayrollPage,
   approvals: ApprovalInboxPage,
