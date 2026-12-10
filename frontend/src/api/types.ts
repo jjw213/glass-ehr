@@ -1,4 +1,4 @@
-import type { Approval, Bootstrap, Dept, LeaveRequest, NewLeave, Payslip, Role } from '../../../shared/types';
+import type { Dept, Payslip, Role } from '../../../shared/types';
 import type { ChatMessage, MessagePage, MessageThread } from './messages';
 import type { SupportStatus } from './supportLogin';
 
@@ -48,8 +48,6 @@ export interface SessionUser {
   trialEndsAt?: string | null;
   /** 지원 전환 중이면 상태(#199). 화면 위 띠와 막힌 버튼 비활성화에 쓴다 */
   support?: SupportStatus | null;
-  /** 연차 일수. 휴가 모듈을 Spring 으로 옮길 때까지 Node /api/bootstrap 값 */
-  annualLeave: number;
 }
 
 /** Spring GET /api/dashboard/summary (#77). 사원 조회 범위(전체·부서장 맡은 부서) 안의 집계. */
@@ -60,16 +58,15 @@ export interface DashboardSummary {
 }
 
 /**
- * 로그인 직후 화면 데이터(#77). 사용자·부서·홈 요약·메시지 대화방(#80)은 Spring, 나머지는 아직 Node 서버(옮기는 이슈에서 바꾼다).
- * 출퇴근은 Node attendance 대신 화면이 Spring 출퇴근 API(api/punches.ts)를 직접 부른다(#78).
+ * 로그인 직후 화면 데이터(#77). 사용자·부서·홈 요약·메시지 대화방(#80)은 모두 Spring 이고 Node /api/bootstrap 은 부르지 않는다.
+ * 출퇴근은 화면이 Spring 출퇴근 API(api/punches.ts)를 직접 부른다(#78).
+ * 휴가·결재(#79)는 화면이 Spring 휴가 API(api/leave.ts)와 공통 결재함(api/overtime.ts approvalApi)을 직접 부른다.
  * dashboard 는 요약을 볼 권한(EMP_READ_ALL·EMP_READ_DEPT)이 없으면 null — 화면이 인원 카드를 숨긴다.
  * payslips 는 급여 모듈 전까지 null(#81) — 급여 화면이 '준비 중'을 보여 준다. 데모 모드만 샘플 명세를 넣는다.
  */
-export interface AppData extends Omit<Bootstrap, 'me' | 'depts' | 'employees' | 'dashboard' | 'attendance' | 'threads' | 'payslips'> {
+export interface AppData {
   me: SessionUser;
   depts: Dept[];
-  /** Node 에 남은 결재의 기존 부서 ID를 이름으로 표시하기 위한 임시 조회 목록. */
-  legacyDepts: Dept[];
   dashboard: DashboardSummary | null;
   /** Spring GET /api/threads. 메시지 본문은 화면이 대화방을 열 때 페이지로 받는다. */
   threads: MessageThread[];
@@ -107,8 +104,6 @@ export interface Api {
   switchEnter(enterCd: string): Promise<void>;
   logout(): Promise<void>;
   bootstrap(): Promise<AppData>;
-  addLeave(input: NewLeave): Promise<{ leaves: LeaveRequest[]; approvals: Approval[] }>;
-  decide(id: string, action: 'approve' | 'reject'): Promise<{ approvals: Approval[]; leaves: LeaveRequest[] }>;
   /** 메시지(#80, Spring /api/threads). 참여자가 아닌 대화방은 403. */
   threads(): Promise<MessageThread[]>;
   messages(threadId: number, beforeId?: number): Promise<MessagePage>;

@@ -8,6 +8,7 @@
  * - 일수는 서버가 분수 문자열("1", "0.5", "3/8")로 준다.
  */
 import { call } from './http';
+import { registerMockLeave } from './overtime';
 
 export type LeaveUnit = 'DAY' | 'HALF_AM' | 'HALF_PM';
 export type LeaveStatus = 'IN_PROGRESS' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
@@ -159,7 +160,11 @@ export function fileToBase64(file: File): Promise<string> {
  * 브라우저 안의 가짜 백엔드(VITE_API=mock). 잔여·일수 계산은 서버가 하므로 화면 확인용으로 단순하게 흉내만 낸다.
  * 일수는 주말을 빼고 세며 법정 공휴일·근무유형은 보지 않는다(실서버는 휴일 달력·근무유형으로 판정).
  */
-export function createMockLeaveApi(me: { empId: number; name: string } = { empId: 1, name: '데모 사원' }): LeaveApi {
+export function createMockLeaveApi(
+  me: { empId: number; name: string } = { empId: 1, name: '데모 사원' },
+  /** 데모 결재함(api/overtime.ts)에 올리는 함수(#79). 없으면 결재 없이 결재 중으로만 남는다. */
+  registerApproval?: (request: LeaveView, onStatus: (status: LeaveStatus, decidedAt: string) => void) => number,
+): LeaveApi {
   const rows: LeaveView[] = [];
   let seq = 1;
   const weekdays = (from: string, to: string) => {
@@ -183,6 +188,9 @@ export function createMockLeaveApi(me: { empId: number; name: string } = { empId
         rejectReason: null, hasProof: !!input.proof, proofFileName: input.proof?.fileName ?? null, requestedAt: `${seoulToday()}T09:00:00`,
         decidedAt: null, approvalId: seq++, leaveDays: dates.map((date) => ({ date, leaveKind: input.unit === 'HALF_AM' ? 'HALF_DAY_AM' : input.unit === 'HALF_PM' ? 'HALF_DAY_PM' : 'FULL_DAY', leaveMinutes: half ? 240 : 480, days: half ? '0.5' : '1' })),
       };
+      if (registerApproval) {
+        r.approvalId = registerApproval(r, (status, decidedAt) => { r.status = status; r.decidedAt = decidedAt; });
+      }
       rows.push(r);
       return structuredClone(r);
     },
@@ -202,4 +210,4 @@ export function createMockLeaveApi(me: { empId: number; name: string } = { empId
   };
 }
 
-export const leaveApi: LeaveApi = import.meta.env.VITE_API === 'mock' ? createMockLeaveApi() : httpLeaveApi;
+export const leaveApi: LeaveApi = import.meta.env.VITE_API === 'mock' ? createMockLeaveApi(undefined, registerMockLeave) : httpLeaveApi;

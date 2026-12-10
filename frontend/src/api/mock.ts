@@ -2,13 +2,13 @@
  * In-browser fake backend with the same interface as the real server.
  * Used when VITE_API=mock (the shareable demo). Data resets on reload.
  */
-import { APPROVALS, DASHBOARD, DEMO_THREADS, DEPTS, LEAVES, ME, PAYSLIPS } from '../data/mock';
+import { DASHBOARD, DEMO_THREADS, ME, PAYSLIPS } from '../data/mock';
 import { EMP_DEPT_TREE } from '../data/employees';
 import { DEMO_EMPLOYEES } from '../data/org';
 import { toDepts, toSessionUser } from './bootstrap';
 import { messageError } from './messages';
 import {
-  ApiError, type Api, type Approval, type AuthMe, type ChatMessage, type DashboardSummary, type EnterCompany, type LeaveRequest,
+  ApiError, type Api, type AuthMe, type ChatMessage, type DashboardSummary, type EnterCompany,
   type MessageThread, type TenantInfo, type ThreadMember,
 } from './types';
 
@@ -19,8 +19,6 @@ const ymd = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
 const wait = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 const clone = <T,>(x: T): T => structuredClone(x);
 
-let approvals: Approval[] = clone(APPROVALS);
-let leaves: LeaveRequest[] = clone(LEAVES);
 /** 서울 지역 시각 'YYYY-MM-DDTHH:mm:ss'(Spring 응답과 같은 모양). */
 const seoulDateTime = (d: Date) => d.toLocaleString('sv-SE', { timeZone: 'Asia/Seoul', hourCycle: 'h23' }).replace(' ', 'T');
 
@@ -58,14 +56,6 @@ const listThreads = (): MessageThread[] => DEMO_THREADS
   })
   .sort((a, b) => (b.lastSentAt ?? '').localeCompare(a.lastSentAt ?? '') || b.id - a.id);
 const PAGE_SIZE = 50;
-
-function businessDays(from: string, to: string) {
-  const a = new Date(from), b = new Date(to);
-  if (isNaN(+a) || isNaN(+b) || b < a) return 0;
-  let n = 0;
-  for (const d = new Date(a); d <= b; d.setDate(d.getDate() + 1)) if (d.getDay() % 6 !== 0) n++;
-  return n;
-}
 
 const REPLIES = ['확인했습니다 👍', '네, 반영해서 다시 공유드릴게요.', '감사합니다!', '오후에 잠깐 통화 가능하실까요?'];
 
@@ -130,34 +120,11 @@ export const mockApi: Api = {
       }),
     };
     return {
-      me: toSessionUser(auth, self, ME.annualLeave, DEMO_COMPANIES), depts: toDepts(EMP_DEPT_TREE), legacyDepts: clone(DEPTS), dashboard,
-      approvals: clone(approvals), leaves: clone(leaves), payslips: clone(PAYSLIPS), threads: listThreads(),
+      // 휴가·결재(#79)는 데모도 api/leave.ts·api/overtime.ts 의 mock 을 쓴다.
+      me: toSessionUser(auth, self, DEMO_COMPANIES), depts: toDepts(EMP_DEPT_TREE), dashboard,
+      payslips: clone(PAYSLIPS), threads: listThreads(),
       companies: clone(DEMO_COMPANIES),
     };
-  },
-  async addLeave(input) {
-    await wait();
-    const to = input.type === '반차' ? input.from : input.to;
-    const days = input.type === '반차' ? 0.5 : businessDays(input.from, to);
-    if (days <= 0) throw new ApiError(400, '평일이 포함되지 않았어요');
-    const id = 'L' + Date.now();
-    leaves = [{ id, type: input.type, from: input.from, to, days, reason: input.reason || '개인 사유', status: '대기' }, ...leaves];
-    approvals = [{
-      id: 'A-' + id, kind: '휴가', title: `${input.type} 사용 신청`, requester: ME.name, dept: ME.dept,
-      date: `${String(new Date().getMonth() + 1).padStart(2, '0')}.${String(new Date().getDate()).padStart(2, '0')}`,
-      amount: null, body: `${input.from} ~ ${to} (${days}일)\n사유: ${input.reason || '개인 사유'}`,
-      line: [{ name: '박서연', status: 'WAIT' }], status: '대기', canDecide: false,
-    }, ...approvals];
-    return { leaves: clone(leaves), approvals: clone(approvals) };
-  },
-  async decide(id, action) {
-    await wait();
-    approvals = approvals.map((a) => {
-      if (a.id !== id) return a;
-      const status = action === 'approve' ? '승인' as const : '반려' as const;
-      return { ...a, status, canDecide: false, line: a.line.map((s) => (s.status === 'WAIT' ? { ...s, status: action === 'approve' ? 'APPROVED' as const : 'REJECTED' as const } : s)) };
-    });
-    return { approvals: clone(approvals), leaves: clone(leaves) };
   },
   async threads() { await wait(80); return listThreads(); },
   async messages(threadId, beforeId) {

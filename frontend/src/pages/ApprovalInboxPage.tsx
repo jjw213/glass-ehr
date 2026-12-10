@@ -10,6 +10,7 @@ import type { OvertimeRequestView } from '../api/overtime';
 import { proofUrl, UNIT_LABEL, type LeaveView } from '../api/leave';
 import { FormValuesView } from '../components/FormFields';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
+import { useStore } from '../state/store';
 
 /** 사용자 신청서(CUSTOM:양식 키)는 제출 당시 버전의 칸과 값으로 그린다(#218). */
 const isFormDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: FormRequestDetail } =>
@@ -23,14 +24,21 @@ const isLeaveDetail = (d: OvertimeRequestView | FormRequestDetail | LeaveView): 
  * 연장·휴일근로 신청은 마지막 승인 때 서버가 1주 연장근로 한도(근로기준법 제53조 제1항)를 검사해, 넘으면 승인되지 않고 오류가 보인다.
  */
 export function ApprovalInboxPage() {
-  return <ApprovalInbox api={approvalApi} />;
+  const { refreshApprovals } = useStore();
+  return <ApprovalInbox api={approvalApi} onChanged={refreshApprovals} />;
 }
+
+/**
+ * 옛 Node 전자결재 화면에 있던 결재 종류 중 Spring 에 아직 없는 것(#79). 목록에서 숨기고 '준비 중'으로만 알린다.
+ * 휴가·연장근로·근태 정정·신청서 등 Spring 결재 종류는 서버가 주는 문서 그대로 보인다.
+ */
+export const PREPARING_KINDS = ['지출', '출장', '채용', '교육'] as const;
 
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const BOXES = Object.values(BOX_LABEL);
 const boxOf = (label: string) => (Object.keys(BOX_LABEL) as Box[]).find((b) => BOX_LABEL[b] === label)!;
 
-export function ApprovalInbox({ api }: { api: ApprovalApi }) {
+export function ApprovalInbox({ api, onChanged }: { api: ApprovalApi; onChanged?: () => void }) {
   const [box, setBox] = useState<Box>('inbox');
   const [rows, setRows] = useState<DocSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +56,8 @@ export function ApprovalInbox({ api }: { api: ApprovalApi }) {
 
   return (
     <>
-      <PageHead title="결재함" sub="결재선 순서대로 한 단계씩 승인해요. 회수는 첫 승인 전까지만 할 수 있어요" />
+      <PageHead title="전자결재" sub="결재선 순서대로 한 단계씩 승인해요. 회수는 첫 승인 전까지만 할 수 있어요" />
+      <p className="muted sm" role="note">{PREPARING_KINDS.join('·')} 결재는 준비 중이에요</p>
       <Card i={1} className="emp-list">
         <CardHead title={BOX_LABEL[box]} right={
           <div className="toolbar">
@@ -81,7 +90,7 @@ export function ApprovalInbox({ api }: { api: ApprovalApi }) {
         )}
       </Card>
       {openId !== null && (
-        <DocModal api={api} approvalId={openId} onClose={() => setOpenId(null)} onChanged={() => setReload((n) => n + 1)} />
+        <DocModal api={api} approvalId={openId} onClose={() => setOpenId(null)} onChanged={() => { setReload((n) => n + 1); onChanged?.(); }} />
       )}
     </>
   );

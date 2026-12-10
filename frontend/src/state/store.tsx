@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, type MessagePage, type NewLeave } from '../api';
+import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, type MessagePage } from '../api';
 import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler, SUPPORT_ENDED } from '../api/http';
+import { approvalApi, type DocSummary } from '../api/overtime';
+import { moduleEnabled } from '../nav';
 
 const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
 export const shouldRestoreServerSession = (mode: 'http' | 'mock') => mode === 'http';
 
-export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'leaves' | 'leavePromotion' | 'approvalInbox' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso' | 'targetRules' | 'forms' | 'formRequests';
-export const PAGE_IDS: PageId[] = ['home', 'attendance', 'flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'leaves', 'leavePromotion', 'approvalInbox', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso', 'targetRules', 'forms', 'formRequests'];
+export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'leaves' | 'leavePromotion' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso' | 'targetRules' | 'forms' | 'formRequests';
+export const PAGE_IDS: PageId[] = ['home', 'attendance', 'flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'leaves', 'leavePromotion', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso', 'targetRules', 'forms', 'formRequests'];
 export type SceneId = 'sunset' | 'dawn' | 'night';
 
 interface Toast { id: number; text: string }
@@ -35,14 +37,16 @@ interface Store {
   toasts: Toast[]; toast: (text: string) => void;
 
   /* actions → server */
-  decide: (id: string, action: 'approve' | 'reject') => Promise<void>;
-  addLeave: (l: NewLeave) => Promise<boolean>;
   /** 메시지(#80). 보내면 대화방 목록도 다시 받는다. 실패하면 undefined(오류는 토스트). */
   send: (threadId: number, text: string) => Promise<ChatMessage | undefined>;
   loadMessages: (threadId: number, beforeId?: number) => Promise<MessagePage | undefined>;
   markRead: (threadId: number) => void;
   refreshThreads: () => Promise<void>;
 
+  /** 내 차례 결재 문서(#79, Spring 결재함 inbox). pendingCount = 그 개수 */
+  pendingApprovals: DocSummary[];
+  /** 결재를 처리한 뒤 대기 목록을 다시 받는다. */
+  refreshApprovals: () => void;
   pendingCount: number; unreadCount: number;
 }
 
@@ -255,20 +259,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setData(null);
   }, []);
 
-  const decide = useCallback(async (id: string, action: 'approve' | 'reject') => {
-    const r = await guard(() => api.decide(id, action));
-    if (r) { patch(r); toast(action === 'approve' ? '결재를 승인했어요' : '결재를 반려했어요'); }
-  }, [guard, toast]);
-
-  const addLeave = useCallback(async (l: NewLeave) => {
-    if (data?.me.support) {
-      toast('지원 전환 중에는 휴가를 신청할 수 없어요');
-      return false;
-    }
-    const r = await guard(() => api.addLeave(l));
-    if (r) { patch(r); toast('휴가 신청이 결재로 올라갔어요'); }
-    return !!r;
-  }, [data?.me.support, guard, toast]);
+  // 결재 대기(#79): Spring 공통 결재함(GET /api/approvals/inbox)의 내 차례 문서. 화면을 옮길 때마다 다시 받아
+  // 결재함에서 승인·반려한 결과가 배지·홈 카드에 반영된다. 결재 모듈이 꺼졌으면 부르지 않는다(403 방지).
+  const [pendingApprovals, setPendingApprovals] = useState<DocSummary[]>([]);
+  const [approvalReload, setApprovalReload] = useState(0);
+  const refreshApprovals = useCallback(() => setApprovalReload((n) => n + 1), []);
+  const sessionMe = data?.me;
+  useEffect(() => {
+    if (!sessionMe || !moduleEnabled('approval', sessionMe.modules)) { setPendingApprovals([]); return; }
+    let alive = true;
+    approvalApi.list('inbox').then((l) => { if (alive) setPendingApprovals(l); }, () => { if (alive) setPendingApprovals([]); });
+    return () => { alive = false; };
+  }, [sessionMe, page, approvalReload]);
 
   const refreshThreads = useCallback(async () => {
     const r = await guard(() => api.threads());
@@ -288,19 +290,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void guard(() => api.markRead(threadId));
   }, [guard]);
 
-  const deptMap = useMemo(() => new Map([
-    ...(data?.legacyDepts ?? []).map((d) => [d.id, d] as const),
-    ...(data?.depts ?? []).map((d) => [d.id, d] as const),
-  ]), [data?.depts, data?.legacyDepts]);
+  const deptMap = useMemo(() => new Map((data?.depts ?? []).map((d) => [d.id, d] as const)), [data?.depts]);
   const dept = useCallback((id: string) => deptMap.get(id), [deptMap]);
 
   const value = useMemo<Store>(() => ({
     data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
     page, go, night, setNight, scene, setScene, toasts, toast,
-    decide, addLeave, send, loadMessages, markRead, refreshThreads,
-    pendingCount: data?.approvals.filter((a) => a.canDecide).length ?? 0,
+    send, loadMessages, markRead, refreshThreads,
+    pendingApprovals, refreshApprovals,
+    pendingCount: pendingApprovals.length,
     unreadCount: data?.threads.reduce((s, t) => s + t.unread, 0) ?? 0,
-  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, decide, addLeave, send, loadMessages, markRead, refreshThreads]);
+  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

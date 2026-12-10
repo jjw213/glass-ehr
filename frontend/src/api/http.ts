@@ -106,10 +106,8 @@ export const httpApi: Api = {
     const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
     if (failed) throw failed.reason;
   },
-  // 사용자·부서·홈 요약은 Spring, 나머지는 아직 Node /api/bootstrap(#77, api/bootstrap.ts)
+  // 사용자·부서·홈 요약은 Spring(#77, api/bootstrap.ts). 휴가·결재는 api/leave.ts·api/overtime.ts 가 Spring 을 부른다(#79).
   bootstrap: () => loadAppData((path) => call('GET', path)),
-  addLeave: (input) => call('POST', '/leaves', input),
-  decide: (id, action) => call('POST', `/approvals/${encodeURIComponent(id)}/${action}`),
   // 메시지(#80)는 Spring.
   threads: () => call('GET', '/threads'),
   messages: (threadId, beforeId) => call('GET', `/threads/${threadId}/messages${beforeId != null ? `?beforeId=${beforeId}` : ''}`),

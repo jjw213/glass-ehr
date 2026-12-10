@@ -1,13 +1,12 @@
 /**
  * 로그인 직후 화면 데이터(#77). 사용자(/api/auth/me + 사원 목록의 본인 행)·부서(/api/org/tree)·홈 요약(/api/dashboard/summary)·
- * 메시지 대화방(/api/threads, #80)은 Spring 에서 받고, 아직 옮기지 않은 결재·휴가·근태 토글·급여명세는 Node /api/bootstrap 에서 받는다.
+ * 메시지 대화방(/api/threads, #80)은 Spring 에서 받는다. Node /api/bootstrap 은 더 부르지 않는다(결재·휴가는 #79에서 Spring 으로 옮김).
  * 급여명세는 급여 모듈 전까지 쓰지 않는다(#81: payslips=null → 급여 화면 '준비 중').
- * Node 응답의 me·depts·employees·dashboard·threads·payslips 는 쓰지 않는다(연차 일수만 휴가 모듈을 옮길 때까지 Node 값을 쓴다).
  */
 import { flattenDepts, seoulToday, type DeptNode, type EmployeeSummary, type OrgTree } from './employees';
 import {
-  ApiError, canSeeDashboard, canSwitchEnter, DEPT_COLORS, menuRole,
-  type AppData, type AuthMe, type Bootstrap, type DashboardSummary, type Dept, type EnterCompany, type MessageThread,
+  canSeeDashboard, canSwitchEnter, DEPT_COLORS, menuRole,
+  type AppData, type AuthMe, type DashboardSummary, type Dept, type EnterCompany, type MessageThread,
   type SessionUser,
 } from './types';
 
@@ -24,7 +23,7 @@ export function toDepts(roots: DeptNode[]): Dept[] {
  * 로그인 사용자. 사원과 연결되지 않은 계정(관리자 등)이거나 목록에 본인이 없으면 이름 대신 로그인 아이디.
  * 법인 이름은 사용 중 법인 목록에서 찾고, 없으면 코드를 보여 준다(#120).
  */
-export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, annualLeave: number, companies: EnterCompany[] = []): SessionUser {
+export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, companies: EnterCompany[] = []): SessionUser {
   return {
     loginId: auth.loginId, empId: auth.empId,
     name: self?.name ?? auth.loginId,
@@ -36,20 +35,12 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, a
     modules: auth.modules,
     trialEndsAt: auth.trialEndsAt,
     support: auth.support,
-    annualLeave,
   };
 }
 
 export async function loadAppData(get: Get): Promise<AppData> {
   // 모듈별 API를 부르기 전에 구독 목록을 먼저 확인한다. 꺼진 모듈의 403 때문에 로그인 전체가 실패하면 안 된다(#154).
   const auth = await get<AuthMe>('/auth/me');
-  const node = auth.support ? null : await (
-    // Node 세션이 없는 Spring 전용 계정(새 법인 첫 관리자 등, #130)은 401 → Node 데이터 없이 연다.
-    get<Bootstrap>('/bootstrap').catch((e: unknown) => {
-      if (e instanceof ApiError && e.status === 401) return null;
-      throw e;
-    })
-  );
   // 사원·부서·요약·메시지는 서버가 세션의 현재 법인(#120 전환 포함) 조건으로 거른다. 화면은 법인 코드를 보내지 않는다.
   const [tree, threads] = await Promise.all([
     get<OrgTree>(`/org/tree?date=${encodeURIComponent(seoulToday())}`),
@@ -64,16 +55,11 @@ export async function loadAppData(get: Get): Promise<AppData> {
     get<EnterCompany[]>(canSwitchEnter(auth.permissions) ? '/auth/switch-enters' : '/enter-companies'),
   ]);
   const self = list.find((e) => e.empId === auth.empId);
-  // Node 의 attendance·threads 는 쓰지 않는다. 출퇴근은 Spring /api/attendance/punches(#78), 메시지는 Spring /api/threads(#80).
-  // Node 의 payslips 도 쓰지 않는다. 급여명세서는 급여 모듈에서 새로 만든다(#81).
-  const approvals = node?.approvals ?? [];
-  const leaves = node?.leaves ?? [];
+  // 급여명세서는 급여 모듈에서 새로 만든다(#81). 휴가·결재는 화면이 Spring API를 직접 부른다(#79).
   return {
-    me: toSessionUser(auth, self, node?.me.annualLeave ?? 0, companies),
+    me: toSessionUser(auth, self, companies),
     depts: toDepts(tree.roots),
-    // 결재는 아직 Node 의 hr·mgmt 같은 ID를 쓰므로 Spring 부서와 별도로 조회에 보존한다.
-    legacyDepts: node?.depts ?? [],
     dashboard,
-    approvals, leaves, payslips: null, threads, companies,
+    payslips: null, threads, companies,
   };
 }

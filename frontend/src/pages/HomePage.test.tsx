@@ -2,13 +2,15 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppData, DashboardSummary } from '../api';
+import type { DocSummary } from '../api/overtime';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** #77 홈: Spring 요약이 있으면 인원 카드·추이, 없으면(권한 없음) 숨김. 휴가·일정·공지는 Spring 기능이 없어 숨김. */
 let data: AppData;
+let pending: DocSummary[] = [];
 vi.mock('../state/store', () => ({
-  useStore: () => ({ pendingCount: 0, go: vi.fn(), toast: vi.fn(), dept: () => undefined }),
+  useStore: () => ({ pendingCount: pending.length, pendingApprovals: pending, go: vi.fn(), toast: vi.fn(), dept: () => undefined }),
   useData: () => data,
 }));
 vi.mock('../components/PunchWidget', () => ({ PunchWidget: () => <div data-testid="punch-widget" /> }));
@@ -23,9 +25,9 @@ const SUMMARY: DashboardSummary = {
 };
 
 const make = (dashboard: DashboardSummary | null): AppData => ({
-  me: { loginId: 'emp1', empId: 1, name: '가짜사원', dept: '', role: 'EMPLOYEE', roles: [], permissions: [], enterCd: 'C001', enterName: '가짜법인', homeEnterCd: 'C001', annualLeave: 15 }, companies: [],
-  depts: [], legacyDepts: [], dashboard,
-  approvals: [], leaves: [], payslips: [], threads: [],
+  me: { loginId: 'emp1', empId: 1, name: '가짜사원', dept: '', role: 'EMPLOYEE', roles: [], permissions: [], enterCd: 'C001', enterName: '가짜법인', homeEnterCd: 'C001' }, companies: [],
+  depts: [], dashboard,
+  payslips: [], threads: [],
 });
 
 describe('HomePage', () => {
@@ -63,5 +65,20 @@ describe('HomePage', () => {
     act(() => root.render(<HomePage />));
     expect(host.querySelector('[data-testid="punch-widget"]')).toBeNull();
     expect(host.querySelector('[data-testid="weekly-hours-widget"]')).toBeNull();
+  });
+
+  it('결재 대기는 Spring 결재함의 내 차례 문서를 보여 준다(#79)', () => {
+    data = make(null);
+    pending = [{
+      approvalId: 11, requestType: 'LEAVE', requestTypeLabel: '휴가', requestRef: 3, title: '연차 2099-03-05 (1일)',
+      requester: { empId: 8, name: '가짜신청자' }, status: 'IN_PROGRESS', currentStepNo: 1, stepCount: 1,
+      submittedAt: '2099-03-02T09:00:00', completedAt: null,
+    }];
+    act(() => root.render(<HomePage />));
+    const text = host.textContent ?? '';
+    expect(text).toContain('1건이 기다리고 있어요');
+    expect(text).toContain('연차 2099-03-05 (1일)');
+    expect(text).toContain('가짜신청자 · 휴가');
+    pending = [];
   });
 });

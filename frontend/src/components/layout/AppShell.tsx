@@ -7,7 +7,6 @@ import { HomePage } from '../../pages/HomePage';
 import { AttendancePage } from '../../pages/AttendancePage';
 import { FlexWorkPage } from '../../pages/FlexWorkPage';
 import { PayrollPage } from '../../pages/PayrollPage';
-import { ApprovalsPage } from '../../pages/ApprovalsPage';
 import { MessagesPage } from '../../pages/MessagesPage';
 import { PeoplePage } from '../../pages/PeoplePage';
 import { OrgPage } from '../../pages/OrgPage';
@@ -46,7 +45,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   attendance: AttendancePage,
   flexWork: FlexWorkPage,
   payroll: PayrollPage,
-  approvals: ApprovalsPage,
+  approvals: ApprovalInboxPage,
   messages: MessagesPage,
   people: PeoplePage,
   org: OrgPage,
@@ -62,7 +61,6 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   overtime: OvertimePage,
   leaves: LeavePage,
   leavePromotion: LeavePromotionPage,
-  approvalInbox: ApprovalInboxPage,
   attendanceCodes: AttendanceCodesPage,
   enterSettings: EnterSettingsPage,
   enterCompanies: EnterCompaniesPage,

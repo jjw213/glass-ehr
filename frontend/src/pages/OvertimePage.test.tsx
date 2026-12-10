@@ -56,7 +56,7 @@ describe('연장·휴일근로 신청 입력 검사', () => {
 
   it('신청·결재함 메뉴는 모든 사원에게 보인다', () => {
     for (const role of ['EMPLOYEE', 'HR', 'ADMIN'] as const) {
-      expect(navFor(role).map((n) => n.id)).toEqual(expect.arrayContaining(['overtime', 'approvalInbox']));
+      expect(navFor(role).map((n) => n.id)).toEqual(expect.arrayContaining(['overtime', 'approvals']));
     }
   });
 });
@@ -132,6 +132,21 @@ describe('신청 화면과 결재함', () => {
     expect(byText(modal(), 'button', '승인')).toBeUndefined();
     expect((await apis.overtime.mine())[0].status).toBe('APPROVED');
     expect(await apis.approvals.list('inbox')).toHaveLength(0);
+  });
+
+  it('전자결재 화면은 Spring 에 없는 옛 결재 종류(지출·출장·채용·교육)를 준비 중으로만 알리고, 승인하면 onChanged 를 부른다(#79)', async () => {
+    const apis = createMockApis();
+    await apis.overtime.create({ ...base, startAt: '2099-03-10T19:00' });
+    const onChanged = vi.fn();
+    await act(async () => { root.render(<ApprovalInbox api={apis.approvals} onChanged={onChanged} />); });
+    await flush();
+    expect(host.querySelector('[role="note"]')?.textContent).toBe('지출·출장·채용·교육 결재는 준비 중이에요');
+    expect(host.querySelector('h1, h2')?.textContent).toContain('전자결재');
+    await act(async () => { host.querySelector<HTMLElement>('tbody tr')!.click(); });
+    await flush();
+    await act(async () => { byText(modal(), 'button', '승인').click(); });
+    await flush();
+    expect(onChanged).toHaveBeenCalled();
   });
 
   it('반려는 사유가 있어야 하고, 한도 초과 같은 승인 오류는 문서 창에 보인다', async () => {

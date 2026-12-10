@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttendanceCode, AttendanceCodeApi } from '../api/attendanceCodes';
 import { addMonths, calendarCells, createMockLeaveApi, monthRange, validateLeave, type LeaveInput } from '../api/leave';
 import { navFor } from '../nav';
+import type { SupportStatus } from '../api/supportLogin';
+import { SupportCtx, SUPPORT_BLOCKED_REASON } from '../state/support';
 import { LeaveWorkspace } from './LeavePage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,6 +45,10 @@ const codeApi: AttendanceCodeApi = {
   create: async () => { throw new Error('unused'); },
   update: async () => { throw new Error('unused'); },
   remove: async () => { throw new Error('unused'); },
+};
+const support: SupportStatus = {
+  actorLoginId: 'admin1', actorName: '가짜관리자', subjectLoginId: 'emp1', subjectName: '가짜사원',
+  expiresAt: '2099-03-10T10:00:00+09:00', remainingSeconds: 600,
 };
 
 describe('휴가 신청 입력·달력 계산', () => {
@@ -96,6 +102,26 @@ describe('휴가 신청 화면', () => {
     return api;
   }
   const form = () => host.querySelector<HTMLFormElement>('form')!;
+
+  it('지원 전환 중에는 새 Spring 휴가 신청 경로에서도 신청을 막고 이유를 보여 준다', async () => {
+    const api = createMockLeaveApi();
+    const create = vi.spyOn(api, 'create');
+    await act(async () => {
+      root.render(
+        <SupportCtx.Provider value={support}>
+          <LeaveWorkspace api={api} codeApi={codeApi} empId={1} today={TODAY} />
+        </SupportCtx.Provider>,
+      );
+    });
+    await flush();
+
+    const submit = byText(form(), 'button', '신청') as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    expect(submit.title).toBe(SUPPORT_BLOCKED_REASON);
+    expect(host.querySelector('[role="note"]')?.textContent).toBe(SUPPORT_BLOCKED_REASON);
+    await act(async () => { form().requestSubmit(); });
+    expect(create).not.toHaveBeenCalled();
+  });
 
   it('사용 중이고 신청 가능한 휴가 종류(법정 모성보호·가족돌봄 휴가 포함, #36)만 고를 수 있고, 반차는 설정된 종류에만 나온다', async () => {
     await render();
