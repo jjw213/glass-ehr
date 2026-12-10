@@ -175,6 +175,7 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM attendance_month_close_emp WHERE enter_cd = ?", other); // 월 근태 마감 확정본(#39)
         jdbc.update("DELETE FROM attendance_month_close WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM work_period_correction WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM work_period_schedule WHERE enter_cd = ?", other); // 마감 기간 일정(#220)
         jdbc.update("DELETE FROM work_period_hist WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM work_period WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM payroll_input WHERE enter_cd = ?", other); // 급여 입력 원장(#216)
@@ -760,6 +761,20 @@ class TenantIsolationTest {
         assertThat(jdbc.queryForObject("SELECT status FROM work_period_correction WHERE correction_id = ?",
                 String.class, corrId)).isEqualTo("APPROVED");
         jdbc.update("DELETE FROM work_period WHERE enter_cd = ? AND period_month = '209811'", A);
+        // #220: 마감 기간 일정도 세션 법인 것만 보고 바꾼다.
+        jdbc.update("INSERT INTO work_period_schedule (enter_cd, period_kind, review_day, close_day, auto_advance,"
+                + " updated_by) VALUES (?, 'ATTENDANCE_MONTH', 2, 9, 'Y', ?)", other, otherId);
+        jdbc.update("DELETE FROM work_period_schedule WHERE enter_cd = ?", A);
+        mvc.perform(get("/api/work-periods/ATTENDANCE_MONTH/schedule").cookie(t1)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.configured").value(false));
+        mvc.perform(csrf(put("/api/work-periods/ATTENDANCE_MONTH/schedule")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reviewDay\":1,\"closeDay\":5}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.closeDay").value(5));
+        assertThat(jdbc.queryForObject("SELECT close_day FROM work_period_schedule WHERE enter_cd = ?",
+                Integer.class, other)).isEqualTo(9);
+        assertThat(jdbc.queryForObject("SELECT close_day FROM work_period_schedule WHERE enter_cd = ?",
+                Integer.class, A)).isEqualTo(5);
+        jdbc.update("DELETE FROM work_period_schedule WHERE enter_cd IN (?, ?)", A, other);
     }
 
     @Test
