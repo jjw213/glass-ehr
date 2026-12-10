@@ -191,7 +191,26 @@ public final class DocTemplateEngine {
                 throw new TemplateException("꼭 넣어야 하는 필드가 빠졌어요: {{" + req + "}}");
             }
         }
-        checkXhtml(render(nodes, sampleData(spec), Map.of(), null));
+        Map<String, Object> sample = sampleData(spec);
+        checkXhtml(render(nodes, sample, Map.of(), null));
+        checkXhtml(render(nodes, Map.of(), Map.of(), null));
+        checkBlockXhtml(nodes, sample);
+    }
+
+    /** 블록이 통째로 빠져도 XHTML 태그가 블록 경계를 가로지르지 않게 각 블록을 독립 조각으로 검사한다. */
+    private static void checkBlockXhtml(List<Node> nodes, Map<String, ?> sample) {
+        for (Node node : nodes) {
+            List<Node> children = switch (node) {
+                case If i -> i.children();
+                case Each e -> e.children();
+                default -> null;
+            };
+            if (children != null) {
+                checkXhtml(render(children, sample, Map.of(), sample));
+                checkXhtml(render(children, Map.of(), Map.of(), Map.of()));
+                checkBlockXhtml(children, sample);
+            }
+        }
     }
 
     private static void checkFields(List<Node> nodes, FieldSpec spec, String inList, Set<String> topLevel) {

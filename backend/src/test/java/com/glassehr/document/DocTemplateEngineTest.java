@@ -104,6 +104,18 @@ class DocTemplateEngineTest {
     }
 
     @Test
+    void 조건이나_반복_블록과_XHTML_태그가_교차하면_거부한다() {
+        assertThatThrownBy(() -> DocTemplateEngine.validate("<p>{{#if employee.retireDate}}<b>{{/if}}"
+                + "{{employee.name}} {{enter.name}}</b></p>", SPEC))
+                .isInstanceOf(TemplateException.class).hasMessageContaining("XHTML");
+        assertThatThrownBy(() -> DocTemplateEngine.validate("<table>{{#each payslip.items}}<tr>"
+                + "{{/each}}<td>{{employee.name}} {{enter.name}}</td></tr></table>", SPEC))
+                .isInstanceOf(TemplateException.class).hasMessageContaining("XHTML");
+        DocTemplateEngine.validate("<p>{{#if employee.retireDate}}<b>{{employee.retireDate}}</b>{{/if}}"
+                + "{{employee.name}} {{enter.name}}</p>", SPEC);
+    }
+
+    @Test
     void 스크립트와_외부_자원은_거부하고_data_이미지는_받는다() {
         String ok = "{{employee.name}}{{enter.name}}";
         for (String bad : List.of("<script>alert(1)</script>", "<img src=\"http://evil/x.png\"/>",
@@ -146,5 +158,11 @@ class DocTemplateEngineTest {
         try (PDDocument doc = Loader.loadPDF(pdf)) {
             assertThat(new PDFTextStripper().getText(doc)).contains("A");
         }
+    }
+
+    @Test
+    void 한글_글꼴이_없으면_한글_PDF를_만들지_않는다() {
+        assertThatThrownBy(() -> new DocPdfRenderer("").render("증명서", "<p>홍길동</p>"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("한글 글꼴");
     }
 }

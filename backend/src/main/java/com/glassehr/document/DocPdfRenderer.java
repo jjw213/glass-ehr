@@ -21,7 +21,7 @@ import org.springframework.stereotype.Component;
  * 치환된 양식 본문(XHTML 조각) → PDF(common-parts-design 6.3). openhtmltopdf(PDFBox) 를 쓴다.
  * <ul>
  *   <li>한글 글꼴: 클래스패스 {@code fonts/*.ttf} 와 설정 {@code glass.document.font-dir} 폴더의 TTF 를 글꼴 이름 GlassDoc 로 넣는다.
- *       글꼴이 없으면 한글이 빈 칸·# 로 나오므로 시작할 때 경고를 남긴다.</li>
+ *       글꼴이 없으면 한글이 빈 칸·# 로 나오므로 한글이 든 문서의 변환을 거부한다.</li>
  *   <li>외부 자원: data: 주소 말고는 읽지 않는다(양식 검사에서 막고, 변환기에서도 한 번 더 막는다 — 서버 요청 위조 방지).</li>
  * </ul>
  */
@@ -54,6 +54,10 @@ public class DocPdfRenderer {
 
     /** body: {@link DocTemplateEngine#render} 결과. title: PDF 문서 제목(이스케이프 전 값). */
     public byte[] render(String title, String body) {
+        if (fonts.isEmpty() && containsKorean(body)) {
+            throw new IllegalStateException(
+                    "문서 PDF 한글 글꼴(TTF)이 없어요. classpath:fonts/*.ttf 또는 glass.document.font-dir 에 넣어 주세요");
+        }
         String html = "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"/><title>"
                 + DocTemplateEngine.escape(title) + "</title><style>" + STYLE + "</style></head><body>"
                 + body + "</body></html>";
@@ -72,6 +76,15 @@ public class DocPdfRenderer {
         } catch (IOException e) {
             throw new UncheckedIOException("PDF 를 만들지 못했어요", e);
         }
+    }
+
+    private static boolean containsKorean(String value) {
+        if (value == null) {
+            return false;
+        }
+        return value.codePoints().anyMatch(c -> (c >= 0x1100 && c <= 0x11ff)
+                || (c >= 0x3130 && c <= 0x318f) || (c >= 0xa960 && c <= 0xa97f)
+                || (c >= 0xac00 && c <= 0xd7af) || (c >= 0xd7b0 && c <= 0xd7ff));
     }
 
     private static List<byte[]> loadFonts(String fontDir) {
