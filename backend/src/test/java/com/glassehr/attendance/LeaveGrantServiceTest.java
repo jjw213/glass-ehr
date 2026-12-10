@@ -136,6 +136,21 @@ class LeaveGrantServiceTest {
     }
 
     @Test
+    void 연중에_처음_적용된_회계연도_설정도_그해_발생일에_사용한다() {
+        RuleRequest fiscal = new RuleRequest("REFRESH", "회계연도 휴가", Cycle.FISCAL_YEAR, null, null,
+                Validity.YEAR_END, null, null, false, null, LocalDate.of(2026, 4, 1), null, true,
+                List.of(new StepView(0, BigDecimal.ONE)));
+        service.create(admin, fiscal);
+        LocalDate effectiveFrom = LocalDate.of(2026, 4, 1);
+        when(annualLeave.findFirstSetting(ENTER, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31)))
+                .thenReturn(new AnnualLeaveLedgerMapper.EffectiveBasisSetting(effectiveFrom, "FISCAL_YEAR", "0401"));
+
+        assertThat(service.sync(ENTER, EMP, effectiveFrom).granted()).isEqualTo(1);
+        assertThat(entries("GRANT")).extracting(r -> r.validFrom).containsExactly(effectiveFrom);
+        assertThat(service.sync(ENTER, EMP, effectiveFrom).granted()).isZero();
+    }
+
+    @Test
     void 리프레시는_유효기간_다음_날_남은_일수로_소멸한다() {
         service.create(admin, refresh());
         service.sync(ENTER, EMP, LocalDate.of(2026, 3, 15));

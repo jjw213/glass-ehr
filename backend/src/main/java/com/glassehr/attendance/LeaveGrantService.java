@@ -353,7 +353,7 @@ public class LeaveGrantService {
                 }
                 Rule rule = rule(row, steps.getOrDefault(row.ruleId, List.of()));
                 for (Grant g : LeaveGrantRules.due(rule, e.getHireDate(), e.getRetireDate(),
-                        year -> fiscalStart(enterCd, LocalDate.of(year, 1, 1)), today)) {
+                        year -> fiscalStart(enterCd, year), today)) {
                     if (keys.contains(g.key()) || !isTarget(enterCd, empId, row, g.grantDate(), targetCache)) {
                         continue;
                     }
@@ -379,11 +379,21 @@ public class LeaveGrantService {
     }
 
     /** FISCAL_YEAR 주기의 시작 월일: 연차 산정 설정이 회계연도면 그 시작 월일, 아니면 1월 1일. */
-    private MonthDay fiscalStart(String enterCd, LocalDate date) {
-        AnnualLeaveLedgerMapper.BasisSetting s = basis.findSetting(enterCd, date);
+    private MonthDay fiscalStart(String enterCd, int year) {
+        LocalDate firstDay = LocalDate.of(year, 1, 1);
+        AnnualLeaveLedgerMapper.BasisSetting s = basis.findSetting(enterCd, firstDay);
         if (s != null && AnnualLeaveLedgerService.FISCAL_YEAR.equals(s.leaveBasis())
                 && s.fiscalYearStartMmdd() != null) {
             return monthDay(s.fiscalYearStartMmdd());
+        }
+        AnnualLeaveLedgerMapper.EffectiveBasisSetting first = basis.findFirstSetting(enterCd, firstDay,
+                LocalDate.of(year, 12, 31));
+        if (first != null && AnnualLeaveLedgerService.FISCAL_YEAR.equals(first.leaveBasis())
+                && first.fiscalYearStartMmdd() != null) {
+            MonthDay start = monthDay(first.fiscalYearStartMmdd());
+            if (!start.atYear(year).isBefore(first.validFrom())) {
+                return start;
+            }
         }
         return MonthDay.of(1, 1);
     }
