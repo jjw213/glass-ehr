@@ -162,6 +162,13 @@ public class OvertimeCompensationService {
                 .toList();
     }
 
+    /** 기한 경과분의 귀속월 중복 검사를 하기 전에 발생 내역 공통 행을 잠근다. */
+    @Transactional
+    public void lockGrant(String enterCd, long grantId) {
+        grants.findForUpdate(enterCd, grantId)
+                .orElseThrow(() -> new IllegalArgumentException("보상휴가 발생 내역을 찾을 수 없어요: " + grantId));
+    }
+
     /**
      * [from, to] 근로일의 가산수당 계산 대상 승인 신청. 보상휴가(제57조: 임금 지급을 갈음)로 처리한 신청은 빠진다.
      * 휴일대체 신청은 남긴다: 대체된 날은 휴일근로 가산이 붙지 않지만 연장·야간 가산(제56조 제1항·제3항)은 여전히 볼 수 있어

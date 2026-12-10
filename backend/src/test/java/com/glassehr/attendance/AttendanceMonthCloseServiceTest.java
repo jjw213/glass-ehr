@@ -22,6 +22,8 @@ import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.payroll.PayrollInputItem;
 import com.glassehr.payroll.PayrollInputSource;
 import com.glassehr.payroll.PayrollInputWriter;
+import com.glassehr.overtime.OvertimeCompensationService;
+import com.glassehr.overtime.OvertimeRequest;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
@@ -49,6 +51,7 @@ class AttendanceMonthCloseServiceTest {
     private EmployeeRepository employees;
     private WorkPeriodGuard periods;
     private PayrollInputWriter payrollInputs;
+    private OvertimeCompensationService compensations;
     private AttendanceMonthCloseService service;
 
     private static Employee emp(long id, String hire, String retire) {
@@ -70,7 +73,8 @@ class AttendanceMonthCloseServiceTest {
         employees = mock(EmployeeRepository.class);
         periods = mock(WorkPeriodGuard.class);
         payrollInputs = mock(PayrollInputWriter.class);
-        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods, payrollInputs);
+        compensations = mock(OvertimeCompensationService.class);
+        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods, payrollInputs, compensations);
         when(periods.stage(ENTER, ATT, NOV)).thenReturn("REVIEW");
         when(mapper.pendingCorrections(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of());
@@ -120,6 +124,12 @@ class AttendanceMonthCloseServiceTest {
                 MonthlyAttendanceTotalsTest.row(3, "2026-11-11", "WORKDAY", 0, 480, 0, 0, 0, 0, 0),
                 MonthlyAttendanceTotalsTest.row(4, "2026-11-02", "WORKDAY", 0, 480, 0, 0, 0, 0, 0)));
         when(mapper.maxCloseSeq(ENTER, "202611")).thenReturn(1);
+        OvertimeRequest premium1 = mock(OvertimeRequest.class);
+        when(premium1.getWorkDate()).thenReturn(LocalDate.of(2026, 11, 2));
+        when(compensations.premiumPayable(ENTER, 1L, FROM, TO)).thenReturn(List.of(premium1));
+        OvertimeRequest premium3 = mock(OvertimeRequest.class);
+        when(premium3.getWorkDate()).thenReturn(LocalDate.of(2026, 11, 2));
+        when(compensations.premiumPayable(ENTER, 3L, FROM, TO)).thenReturn(List.of(premium3));
 
         service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
 

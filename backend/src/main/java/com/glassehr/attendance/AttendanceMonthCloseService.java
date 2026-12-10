@@ -9,6 +9,7 @@ import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.payroll.PayrollInputItem;
 import com.glassehr.payroll.PayrollInputSource;
 import com.glassehr.payroll.PayrollInputWriter;
+import com.glassehr.overtime.OvertimeCompensationService;
 import com.glassehr.workperiod.PeriodAdvanceListener;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
@@ -22,6 +23,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,14 +53,17 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
     private final EmployeeRepository employees;
     private final WorkPeriodGuard periods;
     private final PayrollInputWriter payrollInputs;
+    private final OvertimeCompensationService compensations;
 
     public AttendanceMonthCloseService(AttendanceMonthCloseMapper mapper, WorkHoursService workHours,
-            EmployeeRepository employees, WorkPeriodGuard periods, PayrollInputWriter payrollInputs) {
+            EmployeeRepository employees, WorkPeriodGuard periods, PayrollInputWriter payrollInputs,
+            OvertimeCompensationService compensations) {
         this.mapper = mapper;
         this.workHours = workHours;
         this.employees = employees;
         this.periods = periods;
         this.payrollInputs = payrollInputs;
+        this.compensations = compensations;
     }
 
     /** 점검 목록. blocking = 마감을 막는 항목 수(퇴근 누락 중 정책이 종업 시각으로 채운 날은 참고만). */
@@ -131,11 +137,22 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         }
         String m = month(month);
         int seq = mapper.maxCloseSeq(enterCd, m) + 1;
+        List<CloseHead> previousHeads = mapper.heads(enterCd, m);
         mapper.insertHead(enterCd, m, seq, byEmp.size(), actorLoginId, actorEmpId);
+        if (!previousHeads.isEmpty()) {
+            CloseHead previous = previousHeads.get(previousHeads.size() - 1);
+            mapper.closedEmps(enterCd, m, previous.closeSeq(), null).stream()
+                    .filter(e -> !byEmp.containsKey(e.empId()))
+                    .forEach(e -> cancelPayrollInput(enterCd, month, e.empId(), actorLoginId));
+        }
         byEmp.forEach((empId, rows) -> {
             MonthlyAttendanceTotals t = MonthlyAttendanceTotals.sum(empId, rows);
             mapper.insertEmp(enterCd, m, seq, t);
-            toPayrollInput(enterCd, month, t, actorLoginId);
+            Set<LocalDate> payableDates = compensations.premiumPayable(enterCd, empId, monthStart, monthEnd).stream()
+                    .map(r -> r.getWorkDate()).collect(Collectors.toSet());
+            MonthlyAttendanceTotals payable = MonthlyAttendanceTotals.sum(empId,
+                    rows.stream().filter(r -> payableDates.contains(r.workDate())).toList());
+            toPayrollInput(enterCd, month, payable, actorLoginId);
         });
     }
 
@@ -145,6 +162,10 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         put(enterCd, month, t.empId(), PayrollInputItem.NIGHT_MIN, t.nightMinutes(), actor);
         put(enterCd, month, t.empId(), PayrollInputItem.HOLIDAY_MIN, t.holidayMinutes(), actor);
         put(enterCd, month, t.empId(), PayrollInputItem.HOLIDAY_EXCESS_MIN, t.holidayExcessMinutes(), actor);
+    }
+
+    private void cancelPayrollInput(String enterCd, YearMonth month, long empId, String actor) {
+        toPayrollInput(enterCd, month, new MonthlyAttendanceTotals(empId, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), actor);
     }
 
     private void put(String enterCd, YearMonth month, long empId, PayrollInputItem item, int minutes, String actor) {

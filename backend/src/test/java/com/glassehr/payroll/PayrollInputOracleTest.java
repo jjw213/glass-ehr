@@ -101,8 +101,8 @@ class PayrollInputOracleTest {
     void 급여_월이_확정되면_원장_추가와_취소를_409로_거부하고_다음_달_조정_행은_넣을_수_있다() {
         long id = writer.put(ENTER, empId, MONTH, PayrollInputItem.NIGHT_MIN, 60, PayrollInputSource.ATTENDANCE,
                 "209907", "근태 월 마감 209907", "it-hr").inputId();
-        jdbc.update("INSERT INTO work_period (enter_cd, period_kind, period_month, stage, updated_by)"
-                + " VALUES (?, 'PAYROLL_MONTH', '209907', 'CONFIRMED', 'it-hr')", ENTER);
+        jdbc.update("UPDATE work_period SET stage = 'CONFIRMED', updated_by = 'it-hr'"
+                + " WHERE enter_cd = ? AND period_kind = 'PAYROLL_MONTH' AND period_month = '209907'", ENTER);
 
         assertThatThrownBy(() -> writer.put(ENTER, empId, MONTH, PayrollInputItem.NIGHT_MIN, 90,
                 PayrollInputSource.ATTENDANCE, "209907", "근태 월 마감 209907", "it-hr"))

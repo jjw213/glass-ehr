@@ -109,6 +109,8 @@ class PayrollInputServiceTest {
         assertThat(r.asOf()).isEqualTo(NOV.atEndOfMonth());
         assertThat(r.outcomes()).containsEntry(Outcome.INSERTED, 1);
         assertThat(r.skippedPosted()).isEqualTo(1);
+        verify(compLeaves).lockGrant(ENTER, 100L);
+        verify(compLeaves).lockGrant(ENTER, 101L);
         verify(writer, never()).put(any(), eq(8L), any(), any(), anyLong(), any(), any(), any(), any());
     }
 

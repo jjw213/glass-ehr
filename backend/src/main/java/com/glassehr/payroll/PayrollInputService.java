@@ -114,6 +114,8 @@ public class PayrollInputService {
         int skipped = 0;
         for (ExpiredCompLeaveView g : compLeaves.expiredUnused(enterCd, asOf)) {
             String ref = Long.toString(g.grantId());
+            // 발생 내역 행은 귀속월과 무관한 공통 잠금이다. 잠근 뒤 검사해야 서로 다른 월의 동시 수집도 직렬화된다.
+            compLeaves.lockGrant(enterCd, g.grantId());
             if (store.activeInOtherMonth(enterCd, g.empId(), month, PayrollInputSource.COMP_LEAVE, ref,
                     PayrollInputItem.COMP_LEAVE_EXPIRED_MIN.name())) {
                 skipped++;
