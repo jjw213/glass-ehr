@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -13,6 +14,9 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.tenant.EnterCompanyGate;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.WorkPeriodScheduleService.RunResult;
 import com.glassehr.workperiod.WorkPeriodScheduleService.ScheduleRequest;
 import com.glassehr.workperiod.WorkPeriodScheduleService.ScheduleView;
@@ -36,6 +40,8 @@ class WorkPeriodScheduleServiceTest {
 
     private WorkPeriodStore store;
     private WorkPeriodService periods;
+    private EnterCompanyGate companies;
+    private TenantModuleResolver modules;
     private WorkPeriodScheduleService service;
 
     private static AuthUser user(Permission... perms) {
@@ -54,7 +60,12 @@ class WorkPeriodScheduleServiceTest {
     void setUp() {
         store = mock(WorkPeriodStore.class);
         periods = mock(WorkPeriodService.class);
-        service = new WorkPeriodScheduleService(store, periods);
+        companies = mock(EnterCompanyGate.class);
+        modules = mock(TenantModuleResolver.class);
+        service = new WorkPeriodScheduleService(store, periods, companies, modules);
+        when(companies.tenantOf(ENTER)).thenReturn("T001");
+        when(companies.tenantOf(OTHER)).thenReturn("T002");
+        when(modules.enabledModules(any())).thenReturn(Set.of(TenantModules.ATTENDANCE));
         when(store.stage(any(), any(), any())).thenReturn(Optional.empty());
     }
 
@@ -112,6 +123,20 @@ class WorkPeriodScheduleServiceTest {
         RunResult r = service.runDue(LocalDate.of(2026, 12, 2));
         assertThat(r.advanced()).isZero();
         verify(periods, never()).advance(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 근태_모듈_구독이_끝난_고객사의_일정은_진행하지_않는다() {
+        when(store.autoSchedules(ATT)).thenReturn(List.of(row(ENTER, 1, 1), row(OTHER, 1, 1)));
+        when(modules.enabledModules("T001")).thenReturn(Set.of());
+        when(periods.advance(OTHER, ATT, NOV, "OPEN", WorkPeriodScheduleService.ACTOR, null)).thenReturn("REVIEW");
+
+        RunResult r = service.runDue(LocalDate.of(2026, 12, 9));
+
+        assertThat(r.advanced()).isEqualTo(2);
+        verify(periods, never()).advance(eq(ENTER), any(), any(), any(), any(), any());
+        verify(periods).advance(OTHER, ATT, NOV, "OPEN", WorkPeriodScheduleService.ACTOR, null);
+        verify(periods).advance(OTHER, ATT, NOV, "REVIEW", WorkPeriodScheduleService.ACTOR, null);
     }
 
     @Test

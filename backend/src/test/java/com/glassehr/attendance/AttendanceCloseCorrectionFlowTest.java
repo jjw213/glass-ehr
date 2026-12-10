@@ -20,6 +20,9 @@ import com.glassehr.overtime.OvertimeCompensationService;
 import com.glassehr.payroll.PayrollInputItem;
 import com.glassehr.payroll.PayrollInputSource;
 import com.glassehr.payroll.PayrollInputWriter;
+import com.glassehr.tenant.EnterCompanyGate;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.PeriodCorrectionService;
 import com.glassehr.workperiod.PeriodCorrectionService.Resolution;
 import com.glassehr.workperiod.WorkPeriodException;
@@ -125,7 +128,11 @@ class AttendanceCloseCorrectionFlowTest {
                 payrollInputs, mock(OvertimeCompensationService.class));
         periods = new WorkPeriodService(store, List.of(close));
         corrections = new PeriodCorrectionService(store, guard, approvals);
-        schedules = new WorkPeriodScheduleService(store, periods);
+        EnterCompanyGate companies = mock(EnterCompanyGate.class);
+        TenantModuleResolver modules = mock(TenantModuleResolver.class);
+        when(companies.tenantOf(ENTER)).thenReturn("T001");
+        when(modules.enabledModules("T001")).thenReturn(Set.of(TenantModules.ATTENDANCE));
+        schedules = new WorkPeriodScheduleService(store, periods, companies, modules);
     }
 
     @Test

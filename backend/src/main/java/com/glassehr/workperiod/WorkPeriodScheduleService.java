@@ -1,6 +1,9 @@
 package com.glassehr.workperiod;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.tenant.EnterCompanyGate;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.WorkPeriodStore.ScheduleRow;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -32,10 +35,15 @@ public class WorkPeriodScheduleService {
 
     private final WorkPeriodStore store;
     private final WorkPeriodService periods;
+    private final EnterCompanyGate companies;
+    private final TenantModuleResolver modules;
 
-    public WorkPeriodScheduleService(WorkPeriodStore store, WorkPeriodService periods) {
+    public WorkPeriodScheduleService(WorkPeriodStore store, WorkPeriodService periods, EnterCompanyGate companies,
+            TenantModuleResolver modules) {
         this.store = store;
         this.periods = periods;
+        this.companies = companies;
+        this.modules = modules;
     }
 
     /** 일정과, month 가 있으면 그 귀속월의 기한 날짜. 일정이 없으면 configured=false(담당자가 직접 진행). */
@@ -121,6 +129,10 @@ public class WorkPeriodScheduleService {
         int advanced = 0;
         int refused = 0;
         for (ScheduleRow s : store.autoSchedules(WorkPeriodKind.ATTENDANCE_MONTH)) {
+            String tenantId = companies.tenantOf(s.enterCd());
+            if (!modules.enabledModules(tenantId).contains(TenantModules.ATTENDANCE)) {
+                continue;
+            }
             String stage = store.stage(s.enterCd(), s.kind(), month).orElse(s.kind().firstStage());
             try {
                 if ("OPEN".equals(stage) && !today.isBefore(reviewFrom(s, month))) {
