@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -224,6 +225,31 @@ class OvertimeServiceTest {
         assertThatThrownBy(() -> handler.onApproved(ENTER, 11L)).isInstanceOf(ApprovalException.class);
         assertThat(r.getStatus()).isEqualTo(OvertimeRequest.Status.IN_PROGRESS);
         verify(compensation, never()).onApproved(any(), any(), any());
+    }
+
+    @Test
+    void 월초_보상휴가_승인은_영향받는_근태_월을_월순으로_잠근다() {
+        com.glassehr.workperiod.WorkPeriodGuard periods = mock(com.glassehr.workperiod.WorkPeriodGuard.class);
+        WorkHoursService workHours = spanOn(LocalDate.of(2099, 1, 31),
+                LocalDateTime.of(2099, 1, 31, 21, 0), LocalDateTime.of(2099, 2, 1, 8, 0));
+        OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
+                mock(OvertimeLimitChecker.class), compensation, periods, workHours, CLOCK);
+        LocalDateTime start = LocalDateTime.of(2099, 2, 1, 6, 0);
+        OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, start,
+                start.plusHours(2), 0, "사유", start.minusDays(1));
+        r.chooseCompensation(CompensationMethod.COMP_LEAVE, 5L);
+        when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(r));
+        com.glassehr.employee.Employee emp = mock(com.glassehr.employee.Employee.class);
+        when(emp.getEnterCd()).thenReturn(ENTER);
+        when(employees.findForUpdate(ENTER, EMP)).thenReturn(Optional.of(emp));
+
+        handler.onApproved(ENTER, 11L);
+
+        var order = inOrder(periods);
+        order.verify(periods).requireOpen(ENTER, com.glassehr.workperiod.WorkPeriodKind.ATTENDANCE_MONTH,
+                java.time.YearMonth.of(2099, 1));
+        order.verify(periods).requireOpen(ENTER, com.glassehr.workperiod.WorkPeriodKind.ATTENDANCE_MONTH,
+                java.time.YearMonth.of(2099, 2));
     }
 
     @Test

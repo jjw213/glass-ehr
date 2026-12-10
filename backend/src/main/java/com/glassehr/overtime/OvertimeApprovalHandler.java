@@ -12,6 +12,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
@@ -73,7 +75,8 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     public void onApproved(String enterCd, long requestRef) {
         OvertimeRequest r = lock(enterCd, requestRef);
         // 근태 월이 마감(CLOSED)되면 그 월 근무일 대상 신청을 승인하지 않는다(docs/common-parts-design.md 5.2).
-        periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(r.getWorkDate()));
+        SortedSet<YearMonth> affectedMonths = new TreeSet<>();
+        affectedMonths.add(YearMonth.from(r.getWorkDate()));
         if (r.getCompMethod() == CompensationMethod.COMP_LEAVE) {
             // 보상휴가(근로기준법 제57조)는 급여 입력에서 신청 구간과 겹친 근무일(자정을 넘긴 전날 출근 근무 포함) 수당을
             // 뺀다(OvertimeCompensationService.compLeavePayrollDeductions). 그 근무일이 이미 마감된 월이면 원장에 반영되지
@@ -81,14 +84,18 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
             YearMonth first = YearMonth.from(r.getStartAt().toLocalDate());
             YearMonth last = YearMonth.from(r.getEndAt().toLocalDate());
             for (YearMonth m = first; !m.isAfter(last); m = m.plusMonths(1)) {
-                periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, m);
+                affectedMonths.add(m);
             }
             // 신청 시작 전날이 전월이면 그 날 근무가 신청 구간과 실제로 겹칠 때만 전월 원장에 귀속되므로 그때만 전월을 본다.
             // 전월 근무와 무관한 월초 신청까지 막으면 당월 승인을 위해 전월 마감을 풀어야 한다.
             LocalDate prev = r.getStartAt().toLocalDate().minusDays(1);
             if (YearMonth.from(prev).isBefore(first) && overlapsWork(enterCd, r, prev)) {
-                periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(prev));
+                affectedMonths.add(YearMonth.from(prev));
             }
+        }
+        // 근태 정정 경로와 같은 월순으로 잠가 서로 전월·당월 잠금을 반대로 기다리는 교착상태를 피한다.
+        for (YearMonth month : affectedMonths) {
+            periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, month);
         }
         // 같은 사원의 최종 승인들을 공통 사원 행 잠금으로 직렬화한 뒤 승인 합계를 조회한다.
         Employee emp = employees.findForUpdate(enterCd, r.getEmpId())
