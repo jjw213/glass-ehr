@@ -1,0 +1,74 @@
+package com.glassehr.payroll;
+
+import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.BlockedDuringSupport;
+import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
+import com.glassehr.auth.RequiresPermission;
+import com.glassehr.payroll.PayrollInputService.CancelRequest;
+import com.glassehr.payroll.PayrollInputService.CollectResult;
+import com.glassehr.payroll.PayrollInputService.ManualRequest;
+import com.glassehr.payroll.PayrollInputStore.Row;
+import com.glassehr.tenant.TenantModules;
+import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 급여 입력 원장 API(#216, docs/common-parts-design.md 3장). 월은 YYYY-MM, 법인은 세션에서만. 급여 월 단계를 다루는
+ * 급여 담당 권한(PAYROLL_CLOSE: 관리자·급여)으로 읽고 쓴다.
+ * <ul>
+ *   <li>GET  /api/payroll-inputs/{month}?empId&amp;includeCancelled — 귀속월 원장(출처·근거·취소 이력)</li>
+ *   <li>POST /api/payroll-inputs — 수기 입력·소급 조정(마감된 귀속월이면 409)</li>
+ *   <li>POST /api/payroll-inputs/{id}/cancel — 취소(사유 필수, 마감된 귀속월이면 409)</li>
+ *   <li>POST /api/payroll-inputs/{month}/comp-leave-expired — 보상휴가 기한 경과 미사용분 반영</li>
+ * </ul>
+ * 근태 연장·야간·휴일 분은 근태 월 마감(REVIEW → CLOSED) 때 자동으로 들어간다.
+ */
+@RestController
+@RequiresModule(TenantModules.PAYROLL)
+@RequestMapping("/api/payroll-inputs")
+public class PayrollInputController {
+
+    private final PayrollInputService service;
+
+    public PayrollInputController(PayrollInputService service) {
+        this.service = service;
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/{month}")
+    public List<Row> list(@PathVariable String month, @RequestParam(required = false) Long empId,
+            @RequestParam(defaultValue = "false") boolean includeCancelled, AuthUser user) {
+        return service.list(user, PayrollInputService.month(month), empId, includeCancelled);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public Row manual(@RequestBody ManualRequest req, AuthUser user) {
+        return service.manual(user, req);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PostMapping("/{id:[0-9]+}/cancel")
+    public Row cancel(@PathVariable long id, @RequestBody(required = false) CancelRequest req, AuthUser user) {
+        return service.cancel(user, id, req);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PostMapping("/{month}/comp-leave-expired")
+    public CollectResult collectCompLeave(@PathVariable String month, AuthUser user) {
+        return service.collectExpiredCompLeave(user, PayrollInputService.month(month));
+    }
+}

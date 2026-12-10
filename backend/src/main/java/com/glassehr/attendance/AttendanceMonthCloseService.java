@@ -6,6 +6,9 @@ import com.glassehr.attendance.AttendanceMonthCloseMapper.ClosedEmp;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.legalrate.LegalRateException;
+import com.glassehr.payroll.PayrollInputItem;
+import com.glassehr.payroll.PayrollInputSource;
+import com.glassehr.payroll.PayrollInputWriter;
 import com.glassehr.workperiod.PeriodAdvanceListener;
 import com.glassehr.workperiod.WorkPeriodException;
 import com.glassehr.workperiod.WorkPeriodGuard;
@@ -28,7 +31,9 @@ import org.springframework.transaction.annotation.Transactional;
  * <ol>
  *   <li>그 월에 재직한 사원의 일별 집계를 다시 계산하고(원자료가 바뀌었을 수 있다),</li>
  *   <li>점검 목록(결재 중 정정·휴가, 퇴근 시각이 비어 있는 퇴근 누락)이 남아 있으면 마감을 거부하고,</li>
- *   <li>사원별 시간 분류 합계를 확정 테이블(V083)에 새 마감 번호로 넣는다.</li>
+ *   <li>사원별 시간 분류 합계를 확정 테이블(V083)에 새 마감 번호로 넣고,</li>
+ *   <li>연장·야간·휴일(8시간 이내·초과) 분을 같은 귀속월 급여 입력 원장(#216, 출처 ATTENDANCE, 출처 ID = 근태 월)에 넣는다.
+ *       다시 마감하면 같은 출처라 앞 값을 취소하고 바꾼다(0분이면 취소만). 급여 월이 마감됐으면 근태 마감도 409.</li>
  * </ol>
  * 확정 데이터는 근로기준법 제48조 제1항·같은 법 시행령 제27조(임금대장 기재사항)를 급여 모듈이 적는 데 쓴다.
  * 마감 해제(CLOSED → REVIEW)는 #219 되돌리기(ATTENDANCE_CLOSE_REVERT, 기본 관리자만, 사유·이력 필수)를 그대로 쓰고,
@@ -44,13 +49,15 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
     private final WorkHoursService workHours;
     private final EmployeeRepository employees;
     private final WorkPeriodGuard periods;
+    private final PayrollInputWriter payrollInputs;
 
     public AttendanceMonthCloseService(AttendanceMonthCloseMapper mapper, WorkHoursService workHours,
-            EmployeeRepository employees, WorkPeriodGuard periods) {
+            EmployeeRepository employees, WorkPeriodGuard periods, PayrollInputWriter payrollInputs) {
         this.mapper = mapper;
         this.workHours = workHours;
         this.employees = employees;
         this.periods = periods;
+        this.payrollInputs = payrollInputs;
     }
 
     /** 점검 목록. blocking = 마감을 막는 항목 수(퇴근 누락 중 정책이 종업 시각으로 채운 날은 참고만). */
@@ -125,7 +132,25 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         String m = month(month);
         int seq = mapper.maxCloseSeq(enterCd, m) + 1;
         mapper.insertHead(enterCd, m, seq, byEmp.size(), actorLoginId, actorEmpId);
-        byEmp.forEach((empId, rows) -> mapper.insertEmp(enterCd, m, seq, MonthlyAttendanceTotals.sum(empId, rows)));
+        byEmp.forEach((empId, rows) -> {
+            MonthlyAttendanceTotals t = MonthlyAttendanceTotals.sum(empId, rows);
+            mapper.insertEmp(enterCd, m, seq, t);
+            toPayrollInput(enterCd, month, t, actorLoginId);
+        });
+    }
+
+    /** 급여 입력 원장에 근태 확정 시간을 넣는다(가산 구분: 근로기준법 제56조 제1항 연장, 제2항 휴일, 제3항 야간). */
+    private void toPayrollInput(String enterCd, YearMonth month, MonthlyAttendanceTotals t, String actor) {
+        put(enterCd, month, t.empId(), PayrollInputItem.OVERTIME_MIN, t.overtimeMinutes(), actor);
+        put(enterCd, month, t.empId(), PayrollInputItem.NIGHT_MIN, t.nightMinutes(), actor);
+        put(enterCd, month, t.empId(), PayrollInputItem.HOLIDAY_MIN, t.holidayMinutes(), actor);
+        put(enterCd, month, t.empId(), PayrollInputItem.HOLIDAY_EXCESS_MIN, t.holidayExcessMinutes(), actor);
+    }
+
+    private void put(String enterCd, YearMonth month, long empId, PayrollInputItem item, int minutes, String actor) {
+        String ref = month(month);
+        payrollInputs.put(enterCd, empId, month, item, minutes, PayrollInputSource.ATTENDANCE, ref,
+                "근태 월 마감 " + ref, actor);
     }
 
     /**
