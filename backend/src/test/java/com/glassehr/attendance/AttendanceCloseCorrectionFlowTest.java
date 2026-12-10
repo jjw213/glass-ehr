@@ -130,6 +130,7 @@ class AttendanceCloseCorrectionFlowTest {
         corrections = new PeriodCorrectionService(store, guard, approvals);
         EnterCompanyGate companies = mock(EnterCompanyGate.class);
         TenantModuleResolver modules = mock(TenantModuleResolver.class);
+        when(companies.allows(ENTER)).thenReturn(true);
         when(companies.tenantOf(ENTER)).thenReturn("T001");
         when(companies.tenantUsable("T001")).thenReturn(true);
         when(modules.enabledModules("T001")).thenReturn(Set.of(TenantModules.ATTENDANCE));

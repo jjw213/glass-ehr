@@ -63,6 +63,7 @@ class WorkPeriodScheduleServiceTest {
         companies = mock(EnterCompanyGate.class);
         modules = mock(TenantModuleResolver.class);
         service = new WorkPeriodScheduleService(store, periods, companies, modules);
+        when(companies.allows(any())).thenReturn(true);
         when(companies.tenantOf(ENTER)).thenReturn("T001");
         when(companies.tenantOf(OTHER)).thenReturn("T002");
         when(companies.tenantUsable(any())).thenReturn(true);
@@ -151,6 +152,21 @@ class WorkPeriodScheduleServiceTest {
         assertThat(r.advanced()).isEqualTo(2);
         verify(periods, never()).advance(eq(ENTER), any(), any(), any(), any(), any());
         verify(modules, never()).enabledModules("T001");
+        verify(periods).advance(OTHER, ATT, NOV, "OPEN", WorkPeriodScheduleService.ACTOR, null);
+        verify(periods).advance(OTHER, ATT, NOV, "REVIEW", WorkPeriodScheduleService.ACTOR, null);
+    }
+
+    @Test
+    void 사용_중지된_법인의_일정은_진행하지_않는다() {
+        when(store.autoSchedules(ATT)).thenReturn(List.of(row(ENTER, 1, 1), row(OTHER, 1, 1)));
+        when(companies.allows(ENTER)).thenReturn(false);
+        when(periods.advance(OTHER, ATT, NOV, "OPEN", WorkPeriodScheduleService.ACTOR, null)).thenReturn("REVIEW");
+
+        RunResult r = service.runDue(LocalDate.of(2026, 12, 9));
+
+        assertThat(r.advanced()).isEqualTo(2);
+        verify(companies, never()).tenantOf(ENTER);
+        verify(periods, never()).advance(eq(ENTER), any(), any(), any(), any(), any());
         verify(periods).advance(OTHER, ATT, NOV, "OPEN", WorkPeriodScheduleService.ACTOR, null);
         verify(periods).advance(OTHER, ATT, NOV, "REVIEW", WorkPeriodScheduleService.ACTOR, null);
     }

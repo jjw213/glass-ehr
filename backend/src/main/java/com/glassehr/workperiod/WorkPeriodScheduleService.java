@@ -129,6 +129,9 @@ public class WorkPeriodScheduleService {
         int advanced = 0;
         int refused = 0;
         for (ScheduleRow s : store.autoSchedules(WorkPeriodKind.ATTENDANCE_MONTH)) {
+            if (!companies.allows(s.enterCd())) {
+                continue;
+            }
             String tenantId = companies.tenantOf(s.enterCd());
             if (!companies.tenantUsable(tenantId)
                     || !modules.enabledModules(tenantId).contains(TenantModules.ATTENDANCE)) {
