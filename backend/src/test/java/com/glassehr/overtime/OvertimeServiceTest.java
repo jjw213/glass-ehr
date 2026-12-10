@@ -13,6 +13,8 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.approval.ApprovalService;
+import com.glassehr.attendance.WorkHoursCalculator;
+import com.glassehr.attendance.WorkHoursService;
 import com.glassehr.attendance.WorkPolicyRules;
 import com.glassehr.attendance.WorkPolicyService;
 import com.glassehr.auth.AuthUser;
@@ -183,7 +185,7 @@ class OvertimeServiceTest {
     void 결재_결과를_신청_상태에_반영하고_승인_전에_한도를_검사한다() {
         OvertimeLimitChecker limits = mock(OvertimeLimitChecker.class);
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees, limits, compensation,
-                mock(com.glassehr.workperiod.WorkPeriodGuard.class), CLOCK);
+                mock(com.glassehr.workperiod.WorkPeriodGuard.class), mock(WorkHoursService.class), CLOCK);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, EVENING,
                 EVENING.plusHours(1), 0, "사유", EVENING.minusDays(1));
         when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(r));
@@ -207,8 +209,10 @@ class OvertimeServiceTest {
     void 월초_보상휴가_신청은_전월_근무에_귀속될_수_있어_전월이_마감되면_승인하지_않는다() {
         // 1월 31일 21시~2월 1일 08시 근무 중 2월 1일 06~08시 보상휴가 신청. 1월이 마감되면 1월 수당을 뺄 수 없다.
         com.glassehr.workperiod.WorkPeriodGuard periods = mock(com.glassehr.workperiod.WorkPeriodGuard.class);
+        WorkHoursService workHours = spanOn(LocalDate.of(2099, 1, 31),
+                LocalDateTime.of(2099, 1, 31, 21, 0), LocalDateTime.of(2099, 2, 1, 8, 0));
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
-                mock(OvertimeLimitChecker.class), compensation, periods, CLOCK);
+                mock(OvertimeLimitChecker.class), compensation, periods, workHours, CLOCK);
         LocalDateTime start = LocalDateTime.of(2099, 2, 1, 6, 0);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, start,
                 start.plusHours(2), 0, "사유", start.minusDays(1));
@@ -223,10 +227,43 @@ class OvertimeServiceTest {
     }
 
     @Test
+    void 전월_근무와_겹치지_않는_월초_보상휴가_신청은_전월이_마감돼도_승인한다() {
+        // 2월 1일 09~20시 주간근무 중 18~20시 보상휴가 신청. 1월 31일 근무(09~18시)와 겹치지 않아 1월 원장과 무관하다.
+        com.glassehr.workperiod.WorkPeriodGuard periods = mock(com.glassehr.workperiod.WorkPeriodGuard.class);
+        WorkHoursService workHours = spanOn(LocalDate.of(2099, 1, 31),
+                LocalDateTime.of(2099, 1, 31, 9, 0), LocalDateTime.of(2099, 1, 31, 18, 0));
+        OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
+                mock(OvertimeLimitChecker.class), compensation, periods, workHours, CLOCK);
+        LocalDateTime start = LocalDateTime.of(2099, 2, 1, 18, 0);
+        OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, start,
+                start.plusHours(2), 0, "사유", start.minusDays(1));
+        r.chooseCompensation(CompensationMethod.COMP_LEAVE, 5L);
+        when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(r));
+        com.glassehr.employee.Employee emp = mock(com.glassehr.employee.Employee.class);
+        when(emp.getEnterCd()).thenReturn(ENTER);
+        when(employees.findForUpdate(ENTER, EMP)).thenReturn(Optional.of(emp));
+        doThrow(new ApprovalException(HttpStatus.CONFLICT, "마감")).when(periods).requireOpen(ENTER,
+                com.glassehr.workperiod.WorkPeriodKind.ATTENDANCE_MONTH, java.time.YearMonth.of(2099, 1));
+
+        handler.onApproved(ENTER, 11L);
+        assertThat(r.getStatus()).isEqualTo(OvertimeRequest.Status.APPROVED);
+        verify(periods, never()).requireOpen(ENTER, com.glassehr.workperiod.WorkPeriodKind.ATTENDANCE_MONTH,
+                java.time.YearMonth.of(2099, 1));
+    }
+
+    /** 근무일 d 의 실근로 구간을 [s, e)로 돌려주는 근태 집계. */
+    private static WorkHoursService spanOn(LocalDate d, LocalDateTime s, LocalDateTime e) {
+        WorkHoursService workHours = mock(WorkHoursService.class);
+        when(workHours.workSpansByDate(ENTER, EMP, d, d)).thenReturn(java.util.Map.of(d,
+                new WorkHoursService.WorkSpan(new WorkHoursCalculator.Interval(s, e), List.of(), null, null, 0)));
+        return workHours;
+    }
+
+    @Test
     void 월초_가산수당_신청은_전월_마감을_보지_않는다() {
         com.glassehr.workperiod.WorkPeriodGuard periods = mock(com.glassehr.workperiod.WorkPeriodGuard.class);
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
-                mock(OvertimeLimitChecker.class), compensation, periods, CLOCK);
+                mock(OvertimeLimitChecker.class), compensation, periods, mock(WorkHoursService.class), CLOCK);
         LocalDateTime start = LocalDateTime.of(2099, 2, 1, 6, 0);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, start,
                 start.plusHours(2), 0, "사유", start.minusDays(1));
@@ -244,7 +281,8 @@ class OvertimeServiceTest {
     @Test
     void 다른_법인_결재_결과는_신청을_바꾸지_않는다() {
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
-                mock(OvertimeLimitChecker.class), compensation, mock(com.glassehr.workperiod.WorkPeriodGuard.class), CLOCK);
+                mock(OvertimeLimitChecker.class), compensation, mock(com.glassehr.workperiod.WorkPeriodGuard.class),
+                mock(WorkHoursService.class), CLOCK);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, EVENING,
                 EVENING.plusHours(1), 0, "사유", EVENING.minusDays(1));
         when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(r));
@@ -255,7 +293,8 @@ class OvertimeServiceTest {
     @Test
     void 결재_상세에_원본_신청_내용을_제공한다() {
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
-                mock(OvertimeLimitChecker.class), compensation, mock(com.glassehr.workperiod.WorkPeriodGuard.class), CLOCK);
+                mock(OvertimeLimitChecker.class), compensation, mock(com.glassehr.workperiod.WorkPeriodGuard.class),
+                mock(WorkHoursService.class), CLOCK);
         OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.HOLIDAY, EVENING,
                 EVENING.plusHours(3), 30, "긴급 점검", EVENING.minusDays(1));
         org.springframework.test.util.ReflectionTestUtils.setField(r, "requestId", 12L);
