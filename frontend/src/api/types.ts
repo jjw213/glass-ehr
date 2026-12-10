@@ -1,9 +1,17 @@
-import type { Dept, Payslip, Role } from '../../../shared/types';
 import type { ChatMessage, MessagePage, MessageThread } from './messages';
 import type { SupportStatus } from './supportLogin';
 
-export * from '../../../shared/types';
 export type { ChatMessage, MessagePage, MessageThread, ThreadMember } from './messages';
+
+/** 화면 메뉴용 역할(menuRole). 실제 권한 검사는 서버가 한다. */
+export type Role = 'EMPLOYEE' | 'HR' | 'ADMIN';
+/** 화면 부서 목록 한 줄(Spring 조직 트리를 펼친 것, api/bootstrap.ts toDepts). */
+export interface Dept { id: string; name: string; color: string; desc: string; lead: string }
+/** 홈 입·퇴사 추이 한 점. m = 'N월' */
+export interface TrendPoint { m: string; hire: number; leave: number }
+/** 급여명세서 한 줄·한 달(급여 모듈 전까지 데모 모드만 값이 있다, #81). 금액은 원 정수. */
+export interface PayLine { label: string; amount: number }
+export interface Payslip { month: string; payMonth: string; payDate: string; earnings: PayLine[]; deductions: PayLine[] }
 
 /**
  * Spring GET /api/auth/me (#19·#76). enterCd = 현재 법인, homeEnterCd = 로그인한(주체) 법인(#119).
