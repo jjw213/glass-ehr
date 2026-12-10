@@ -187,6 +187,7 @@ class LeaveGrantServiceTest {
         assertThat(entries("EXPIRE").get(0).entryDate).isEqualTo(LocalDate.of(2026, 9, 1));
         assertThat(entries("EXPIRE").get(0).daysNum).isEqualTo(3);
         assertThat(service.ledger(admin, EMP).grants().get(0).expired()).isTrue();
+        assertThat(service.ledger(admin, EMP).grants().get(0).remaining()).isEqualTo("0");
     }
 
     @Test
@@ -223,6 +224,7 @@ class LeaveGrantServiceTest {
 
         service.sync(ENTER, EMP, LocalDate.of(2026, 9, 1));
         assertThat(entries("EXPIRE").get(0).daysNum).isEqualTo(2); // 결재 중 1일은 남겨 둔다.
+        assertThat(service.ledger(admin, EMP).grants().get(0).remaining()).isEqualTo("1"); // 소멸 2일 제외
 
         assertThat(service.recordUse(r, java.time.LocalDateTime.of(2026, 9, 1, 10, 0)).ok()).isTrue();
         EntryRow use = entries("USE").get(0);

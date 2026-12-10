@@ -123,7 +123,7 @@ public class LeaveGrantService {
             String memo, String createdBy) {
     }
 
-    /** 발생분 하나의 현재 상태. remaining 은 결재 중 신청을 빼기 전. */
+    /** 발생분 하나의 현재 상태. remaining 은 소멸분을 빼고 결재 중 신청을 빼기 전. */
     public record GrantBalance(long grantId, String leaveTypeCode, LocalDate validFrom, LocalDate validTo,
             String granted, String used, String remaining, boolean expired) {
     }
@@ -717,7 +717,7 @@ public class LeaveGrantService {
         List<EntryRow> entries = mapper.findEntries(enterCd, empId, null);
         List<GrantBalance> grants = balances(entries).values().stream()
                 .map(b -> new GrantBalance(b.grant.entryId, b.grant.leaveTypeCode, b.grant.validFrom, b.grant.validTo,
-                        b.granted().toString(), b.used.toString(), b.remaining().toString(), b.expired))
+                        b.granted().toString(), b.used.toString(), b.usable().toString(), b.expired))
                 .toList();
         return new LedgerView(empId, grants, entries.stream().map(LeaveGrantService::view).toList());
     }
