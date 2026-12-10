@@ -74,6 +74,12 @@
       <artifactId>oauth2-oidc-sdk</artifactId>
       <version>11.20.1</version>
     </dependency>
+    <!-- 문서 양식 HTML → PDF(#221, docs/common-parts-design.md 6.3). openhtmltopdf(LGPL-2.1, 수정 없이 라이브러리로만 사용)·PDFBox(Apache-2.0). -->
+    <dependency>
+      <groupId>io.github.openhtmltopdf</groupId>
+      <artifactId>openhtmltopdf-pdfbox</artifactId>
+      <version>1.1.22</version>
+    </dependency>
     <dependency>
       <groupId>com.oracle.database.jdbc</groupId>
       <artifactId>ojdbc11</artifactId>
