@@ -8,10 +8,20 @@
 --   연속 일수는 회사 운영 설정이고 법정 수치가 아니다. 법정휴가의 법정 일수는 legal_rate 에서 따로 검사한다.
 ALTER TABLE attendance_leave_type ADD (
     display_name          VARCHAR2(50 CHAR),
-    hide_reason_yn        VARCHAR2(1 CHAR) DEFAULT 'Y' NOT NULL,
-    unit_quarter_day_yn   VARCHAR2(1 CHAR) DEFAULT 'N' NOT NULL,
+    hide_reason_yn        VARCHAR2(1 CHAR) DEFAULT 'Y',
+    unit_quarter_day_yn   VARCHAR2(1 CHAR) DEFAULT 'N',
     min_consecutive_days  NUMBER(4, 1),
     max_consecutive_days  NUMBER(4, 1)
+);
+
+-- 운영 테이블에 DEFAULT와 NOT NULL 열을 한 번에 추가하면 기존 행 검증 단계에서 Oracle이
+-- 마이그레이션을 거부할 수 있다. 기존 행을 먼저 채운 뒤 NOT NULL을 적용한다.
+UPDATE attendance_leave_type
+   SET hide_reason_yn = COALESCE(hide_reason_yn, 'Y'),
+       unit_quarter_day_yn = COALESCE(unit_quarter_day_yn, 'N');
+ALTER TABLE attendance_leave_type MODIFY (
+    hide_reason_yn NOT NULL,
+    unit_quarter_day_yn NOT NULL
 );
 
 ALTER TABLE attendance_leave_type ADD CONSTRAINT ck_att_leave_type_yn2
