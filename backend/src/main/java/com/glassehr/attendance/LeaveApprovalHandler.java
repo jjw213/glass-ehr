@@ -20,6 +20,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -50,22 +51,24 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
     private final WorkPeriodGuard periods;
     private final StatutoryLeaveLegalRates statutoryRates;
     private final LeaveGrantService grants;
+    private final LeaveService leaveService;
     private final Clock clock;
 
     @Autowired
     public LeaveApprovalHandler(LeaveRequestRepository requests, LeaveRequestDayRepository days,
             AnnualLeaveUsage annual, EmployeeRepository employees, CommonCodeRepository codes,
             ApprovalDocRepository docs, WorkHoursService workHours, WorkPeriodGuard periods,
-            StatutoryLeaveLegalRates statutoryRates, LeaveGrantService grants) {
-        this(requests, days, annual, employees, codes, docs, workHours, periods, statutoryRates, grants,
+            StatutoryLeaveLegalRates statutoryRates, LeaveGrantService grants, @Lazy LeaveService leaveService) {
+        this(requests, days, annual, employees, codes, docs, workHours, periods, statutoryRates, grants, leaveService,
                 Clock.system(PunchDtos.SEOUL));
     }
 
     LeaveApprovalHandler(LeaveRequestRepository requests, LeaveRequestDayRepository days, AnnualLeaveUsage annual,
             EmployeeRepository employees, CommonCodeRepository codes, ApprovalDocRepository docs,
             WorkHoursService workHours, WorkPeriodGuard periods, StatutoryLeaveLegalRates statutoryRates,
-            LeaveGrantService grants, Clock clock) {
+            LeaveGrantService grants, LeaveService leaveService, Clock clock) {
         this.grants = grants;
+        this.leaveService = leaveService;
         this.requests = requests;
         this.days = days;
         this.annual = annual;
@@ -100,6 +103,7 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
     @Override
     public void onApproved(String enterCd, long requestRef) {
         LeaveRequest r = lock(enterCd, requestRef);
+        validateConsecutive(r);
         LocalDateTime now = now();
         LocalDate today = now.toLocalDate();
         LocalDate recalcTo = r.getEndDate().isAfter(today) ? today : r.getEndDate();
@@ -193,12 +197,34 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
                         .filter(c -> c != null && !c.isBlank())
                         .findFirst())
                 .orElseThrow(() -> new ApprovalException(HttpStatus.BAD_REQUEST, "반려 사유를 적어 주세요"));
-        lock(enterCd, requestRef).decide(LeaveRequest.Status.REJECTED, comment, now());
+        LeaveRequest r = lock(enterCd, requestRef);
+        r.decide(LeaveRequest.Status.REJECTED, comment, now());
+        requests.saveAndFlush(r);
+        validateAfterRemoval(r);
     }
 
     @Override
     public void onWithdrawn(String enterCd, long requestRef) {
-        lock(enterCd, requestRef).decide(LeaveRequest.Status.WITHDRAWN, null, now());
+        LeaveRequest r = lock(enterCd, requestRef);
+        r.decide(LeaveRequest.Status.WITHDRAWN, null, now());
+        requests.saveAndFlush(r);
+        validateAfterRemoval(r);
+    }
+
+    private void validateConsecutive(LeaveRequest request) {
+        try {
+            leaveService.checkConsecutive(request);
+        } catch (AttendanceException e) {
+            throw new ApprovalException(HttpStatus.CONFLICT, e.getMessage());
+        }
+    }
+
+    private void validateAfterRemoval(LeaveRequest request) {
+        try {
+            leaveService.checkConsecutiveAfterRemoval(request);
+        } catch (AttendanceException e) {
+            throw new ApprovalException(HttpStatus.CONFLICT, e.getMessage());
+        }
     }
 
     private LocalDateTime now() {

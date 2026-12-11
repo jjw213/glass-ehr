@@ -207,7 +207,8 @@ public class LeaveService {
             }
         }
         LeaveDays total = planned.stream().map(PlannedDay::days).reduce(LeaveDays.ZERO, LeaveDays::plus);
-        checkConsecutive(enterCd, empId, code, setting, planned, total);
+        checkConsecutive(enterCd, empId, code, setting, planned.getFirst().date(), planned.getLast().date(), total,
+                null);
         List<Boolean> paidDays;
         LeaveRequest.BirthInfo birth = null;
         if (process == LeaveRequest.ProcessType.ANNUAL) {
@@ -393,19 +394,45 @@ public class LeaveService {
      * 휴가 종류별 최소·최대 연속 사용 일수(V091, 회사 운영 설정이며 법정 수치가 아니다). 같은 종류의 결재 중·승인 신청과
      * 사이에 소정근로일이 없이 이어지면(주말·휴일만 끼면) 한 번의 연속 사용으로 합쳐 센다. 일수는 휴가일(소정근로일) 기준.
      */
+    void checkConsecutive(LeaveRequest request) {
+        CommonCode code = codes.findByEnterCdAndGroupCodeAndCode(request.getEnterCd(), CodeGroups.LEAVE_TYPE,
+                request.getLeaveTypeCode()).orElseThrow(() -> new IllegalStateException("휴가 종류가 없어요: "
+                        + request.getLeaveTypeCode()));
+        AttendanceLeaveType setting = leaveTypes.findByEnterCdAndCode(request.getEnterCd(), request.getLeaveTypeCode())
+                .orElseThrow(() -> new IllegalStateException("휴가 종류 상세 설정이 없어요: "
+                        + request.getLeaveTypeCode()));
+        List<LeaveRequestDay> requestDays = days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(request.getEnterCd(),
+                request.getRequestId());
+        if (requestDays.isEmpty()) {
+            return;
+        }
+        checkConsecutive(request.getEnterCd(), request.getEmpId(), code, setting,
+                requestDays.getFirst().getLeaveDate(), requestDays.getLast().getLeaveDate(),
+                new LeaveDays(request.getDaysNum(), request.getDaysDen()), request.getRequestId());
+    }
+
+    /** 상태 변경으로 빠지는 신청과 이어져 있던 활성 신청도 최소 연속 일수를 계속 충족해야 한다. */
+    void checkConsecutiveAfterRemoval(LeaveRequest removed) {
+        List<LeaveRequest> affected = requests.findByTypeOverlapping(removed.getEnterCd(), removed.getEmpId(),
+                removed.getLeaveTypeCode(), ACTIVE, removed.getStartDate().minusDays(MAX_QUERY_DAYS),
+                removed.getEndDate().plusDays(MAX_QUERY_DAYS));
+        affected.forEach(this::checkConsecutive);
+    }
+
     private void checkConsecutive(String enterCd, long empId, CommonCode code, AttendanceLeaveType setting,
-            List<PlannedDay> planned, LeaveDays requested) {
+            LocalDate requestedFirst, LocalDate requestedLast, LeaveDays requested, Long excludedRequestId) {
         BigDecimal min = setting.getMinConsecutiveDays();
         BigDecimal max = setting.getMaxConsecutiveDays();
         if (min == null && max == null) {
             return;
         }
-        LocalDate requestedFirst = planned.getFirst().date();
-        LocalDate requestedLast = planned.getLast().date();
         LeaveDays run = requested;
         LocalDate first = requestedFirst;
         LocalDate last = requestedLast;
         Set<Long> included = new HashSet<>();
+        if (excludedRequestId != null) {
+            included.add(excludedRequestId);
+        }
         boolean grown = true;
         while (grown) {
             grown = false;

@@ -52,6 +52,7 @@ class LeaveApprovalHandlerTest {
     private LeaveApprovalHandler handler;
     private WorkPeriodStore store;
     private StatutoryLeaveLegalRates statutoryRates;
+    private LeaveService leaveService;
 
     @BeforeEach
     void setUp() {
@@ -61,6 +62,7 @@ class LeaveApprovalHandlerTest {
         docs = mock(ApprovalDocRepository.class);
         workHours = mock(WorkHoursService.class);
         statutoryRates = mock(StatutoryLeaveLegalRates.class);
+        leaveService = mock(LeaveService.class);
         EmployeeRepository employees = mock(EmployeeRepository.class);
         when(employees.findForUpdate(ENTER, 5L)).thenReturn(Optional.of(mock(Employee.class)));
         store = mock(WorkPeriodStore.class);
@@ -68,7 +70,7 @@ class LeaveApprovalHandlerTest {
         when(store.lockStage(any(), any(), any(), any())).thenReturn("OPEN");
         handler = new LeaveApprovalHandler(requests, days, new AnnualLeaveUsage(ledger, requests, days), employees,
                 mock(CommonCodeRepository.class), docs, workHours, new WorkPeriodGuard(store),
-                statutoryRates, mock(LeaveGrantService.class), Clock.fixed(NOW, ZoneOffset.UTC));
+                statutoryRates, mock(LeaveGrantService.class), leaveService, Clock.fixed(NOW, ZoneOffset.UTC));
         when(ledger.findEntries(ENTER, 5L)).thenReturn(List.of(new LedgerRow(1L, 5L, "ACCRUAL", "HIRE_DATE", "ANNUAL",
                 LocalDate.of(2099, 1, 1), LocalDate.of(2099, 1, 1), 1, 1, LocalDate.of(2098, 1, 1),
                 LocalDate.of(2098, 12, 31), LocalDate.of(2099, 12, 31), "test", null, "test", null)));
@@ -147,6 +149,7 @@ class LeaveApprovalHandlerTest {
         assertThat(row.getValue().entryDate()).isEqualTo(MON);
         assertThat(row.getValue().createdBy()).isEqualTo("LEAVE-77");
         assertThat(r.getStatus()).isEqualTo(LeaveRequest.Status.APPROVED);
+        verify(leaveService).checkConsecutive(r);
         verify(workHours).recalculate(ENTER, 5L, MON.minusDays(1), MON, "LEAVE-77");
     }
 
@@ -234,6 +237,7 @@ class LeaveApprovalHandlerTest {
         handler.onRejected(ENTER, 77L);
         assertThat(r.getStatus()).isEqualTo(LeaveRequest.Status.REJECTED);
         assertThat(r.getRejectReason()).isEqualTo("결산 기간이라 다음 주로 바꿔 주세요");
+        verify(leaveService).checkConsecutiveAfterRemoval(r);
     }
 
     @Test
@@ -245,5 +249,18 @@ class LeaveApprovalHandlerTest {
         assertThat(r.getStatus()).isEqualTo(LeaveRequest.Status.IN_PROGRESS);
         handler.onWithdrawn(ENTER, 77L);
         assertThat(r.getStatus()).isEqualTo(LeaveRequest.Status.WITHDRAWN);
+        verify(leaveService).checkConsecutiveAfterRemoval(r);
+    }
+
+    @Test
+    void 승인할_때_최소_연속_사용_일수를_다시_검사한다() {
+        LeaveRequest r = request(LeaveRequest.ProcessType.COMPANY, MON, MON, 1);
+        org.mockito.Mockito.doThrow(AttendanceException.badRequest("2일 이상 이어서 써야 해요"))
+                .when(leaveService).checkConsecutive(r);
+
+        assertThatThrownBy(() -> handler.onApproved(ENTER, 77L))
+                .isInstanceOf(ApprovalException.class)
+                .hasMessageContaining("2일 이상");
+        assertThat(r.getStatus()).isEqualTo(LeaveRequest.Status.IN_PROGRESS);
     }
 }
