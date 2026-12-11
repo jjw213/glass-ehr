@@ -100,6 +100,33 @@ class SupportLoginNoticeOracleTest {
         return new AuthUser("T001", C, C, loginId, empId, Set.of("EMPLOYEE"), Set.of(), Set.of(), IP);
     }
 
+    private String empNo(long empId) {
+        return jdbc.queryForObject("SELECT emp_no FROM employee WHERE enter_cd = ? AND emp_id = ?", String.class, C, empId);
+    }
+
+    @Test
+    void 검색은_계정_없는_사원과_퇴직자를_이유별로_세고_후보에_넣지_않는다() {
+        long noAccount = employee("예시무계정검색");
+        long retired = employee("예시퇴직검색");
+        jdbc.update("UPDATE employee SET emp_status = 'RETIRED' WHERE enter_cd = ? AND emp_id = ?", C, retired);
+        jdbc.update("INSERT INTO app_user (enter_cd, login_id, active_yn, password_hash, password_changed_at, emp_id)"
+                + " VALUES (?, ?, 'Y', ?, SYSTIMESTAMP, ?)", C, subjectId + "r", LoginService.hash("Example-pw-200!"), retired);
+        try {
+            SupportLoginService.CandidateResult a = support.candidates(actor(), empNo(noAccount), IP);
+            assertThat(a.candidates()).noneMatch(c -> c.empId() == noAccount);
+            assertThat(a.excluded()).anyMatch(x -> x.reason().equals("NO_ACCOUNT") && x.count() >= 1);
+
+            SupportLoginService.CandidateResult r = support.candidates(actor(), empNo(retired), IP);
+            assertThat(r.candidates()).noneMatch(c -> c.empId() == retired);
+            assertThat(r.excluded()).anyMatch(x -> x.reason().equals("RETIRED") && x.count() >= 1);
+
+            SupportLoginService.CandidateResult s = support.candidates(actor(), empNo(subjectEmp), IP);
+            assertThat(s.candidates()).anyMatch(c -> c.loginId().equals(subjectId));
+        } finally {
+            jdbc.update("DELETE FROM app_user WHERE enter_cd = ? AND login_id = ?", C, subjectId + "r");
+        }
+    }
+
     private int notices(long supportId, String kind) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM msg_message WHERE enter_cd = ? AND ref_id = ? AND msg_kind = ?",
                 Integer.class, C, supportId, kind);

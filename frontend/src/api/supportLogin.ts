@@ -14,6 +14,13 @@ export interface SupportStatus {
 /** GET /api/support-login/candidates: 전환할 수 있는 사용자(권한이 관리자보다 좁은 같은 법인 사용자). */
 export interface SupportCandidate { loginId: string; empId: number; empNo: string; name: string }
 
+/** 이름·사번은 맞았지만 빠진 사원 수(이유별). 빠진 사람의 이름·아이디는 서버가 주지 않는다(#243). */
+export interface SupportExcluded { reason: 'NOT_LOWER' | 'FORBIDDEN_TARGET' | 'NO_ACCOUNT' | 'RETIRED'; label: string; count: number }
+export interface SupportCandidateResult { candidates: SupportCandidate[]; excluded: SupportExcluded[] }
+
+/** GET /api/support-login/eligibility: 관리자 본인이 전환할 수 있는지. 안 되면 이유와 다음 할 일. */
+export interface SupportEligibility { eligible: boolean; reason: string | null; nextStep: string | null }
+
 /** 전환 한 번. endedAt 이 null 이면 진행 중. endReason: MANUAL·EXPIRED·LOGOUT·ROLE_CHANGED. */
 export interface SupportSession {
   supportId: number; actorLoginId: string; actorName: string; subjectLoginId: string; subjectName: string;
@@ -36,7 +43,8 @@ export interface SupportSessionPage { from: string; to: string; rows: SupportSes
 export interface SupportSearchQuery { from: string; to: string; actorLoginId: string; subjectLoginId: string }
 
 export interface SupportLoginApi {
-  candidates(q: string): Promise<SupportCandidate[]>;
+  eligibility(): Promise<SupportEligibility>;
+  candidates(q: string): Promise<SupportCandidateResult>;
   start(subjectLoginId: string, reason: string): Promise<void>;
   end(): Promise<void>;
   /** 내가 대상자인 전환 목록·상세(로그인만, 남의 것은 404). */
@@ -51,6 +59,7 @@ export interface SupportLoginApi {
 export const MIN_REASON_LENGTH = 5;
 
 export const supportLoginApi: SupportLoginApi = {
+  eligibility: () => call('GET', '/support-login/eligibility'),
   candidates: (q) => call('GET', `/support-login/candidates?q=${encodeURIComponent(q)}`),
   start: async (subjectLoginId, reason) => { await call('POST', '/support-login', { subjectLoginId, reason }); },
   end: () => call('POST', '/support-login/end'),
