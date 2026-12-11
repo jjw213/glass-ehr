@@ -392,6 +392,22 @@ class WorkPatternServiceTest {
     }
 
     @Test
+    void 통상근로자_비교_기준을_삭제하면_삭제를_반영한_기준으로_나머지를_재판정한다() {
+        WorkPattern baseline = pattern(7, true);
+        baseline.changeFullTimeBaseline(true);
+        WorkPattern existing = pattern(8, true);
+        when(patterns.findForUpdate(ENTER, 7)).thenReturn(Optional.of(baseline));
+        when(patterns.findByEnterCdOrderByPatternCodeAsc(ENTER)).thenReturn(List.of(existing));
+
+        service.delete(ENTER, 7);
+
+        verify(patterns).delete(baseline);
+        verify(patterns).flush();
+        verify(workerTypes).classifyPattern(ENTER, 8L, 1800, TODAY);
+        assertThat(existing.getWorkerType()).isEqualTo(WorkerType.PART_TIME);
+    }
+
+    @Test
     void 배정_집계_정책이_참조하는_근무유형_삭제는_409이고_사용처_건수를_알려준다() {
         WorkPattern p = pattern(7, true);
         when(patterns.findForUpdate(ENTER, 7)).thenReturn(Optional.of(p));

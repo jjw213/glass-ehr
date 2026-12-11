@@ -150,7 +150,13 @@ public class WorkPatternService {
         usages.inUseMessage(enterCd, SettingReferences.WORK_PATTERN, patternId).ifPresent(m -> {
             throw AttendanceException.conflict(m);
         });
+        boolean baselineDeleted = p.isFullTimeBaseline();
         patterns.delete(p);
+        if (baselineDeleted) {
+            // 삭제된 기준이 WorkerTypeService의 기준 조회에서 제외된 뒤 나머지 유형을 다시 판정한다.
+            patterns.flush();
+            reclassifyPatterns(enterCd);
+        }
     }
 
     /** 사용처 요약(테이블별 건수). 다른 법인 근무유형은 404. */
