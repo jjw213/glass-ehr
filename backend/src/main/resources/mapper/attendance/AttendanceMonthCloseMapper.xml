@@ -98,6 +98,8 @@
      WHERE s.enter_cd = #{enterCd}
        AND s.work_date &gt;= #{from, jdbcType=DATE}
        AND s.work_date &lt;= #{to, jdbcType=DATE}
+       AND e.hire_date &lt;= s.work_date
+       AND (e.retire_date IS NULL OR e.retire_date &gt;= s.work_date)
        AND (',' || s.issues || ',') LIKE '%,MISSING_PUNCH_REVIEW,%'
      ORDER BY e.emp_no, s.work_date
   </select>

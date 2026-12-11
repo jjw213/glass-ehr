@@ -109,6 +109,17 @@ class AttendanceMonthCloseServiceTest {
     }
 
     @Test
+    void 미타각_확인_점검은_재직_기간의_집계만_조회한다() throws Exception {
+        String xml = new ClassPathResource("mapper/attendance/AttendanceMonthCloseMapper.xml")
+                .getContentAsString(StandardCharsets.UTF_8);
+        String query = xml.substring(xml.indexOf("<select id=\"missingPunchReviews\""),
+                xml.indexOf("</select>", xml.indexOf("<select id=\"missingPunchReviews\"")));
+        assertThat(query)
+                .contains("e.hire_date &lt;= s.work_date")
+                .contains("e.retire_date IS NULL OR e.retire_date &gt;= s.work_date");
+    }
+
+    @Test
     void 마감이_아닌_진행이나_급여_월은_아무것도_하지_않는다() {
         service.beforeAdvance(ENTER, ATT, NOV, "OPEN", "REVIEW", "hr1", 1L);
         service.beforeAdvance(ENTER, WorkPeriodKind.PAYROLL_MONTH, NOV, "INPUT", "CALCULATED", "hr1", 1L);
