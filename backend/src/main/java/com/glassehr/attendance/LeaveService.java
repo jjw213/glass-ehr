@@ -411,12 +411,38 @@ public class LeaveService {
                 new LeaveDays(request.getDaysNum(), request.getDaysDen()), request.getRequestId());
     }
 
-    /** 상태 변경으로 빠지는 신청과 이어져 있던 활성 신청도 최소 연속 일수를 계속 충족해야 한다. */
+    /** 상태 변경으로 빠지는 신청과 직접 이어져 있던 활성 구간만 최소 연속 일수를 계속 충족해야 한다. */
     void checkConsecutiveAfterRemoval(LeaveRequest removed) {
+        List<LeaveRequestDay> removedDays = days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(removed.getEnterCd(),
+                removed.getRequestId());
+        if (removedDays.isEmpty()) {
+            return;
+        }
+        LocalDate removedFirst = removedDays.getFirst().getLeaveDate();
+        LocalDate removedLast = removedDays.getLast().getLeaveDate();
         List<LeaveRequest> affected = requests.findByTypeOverlapping(removed.getEnterCd(), removed.getEmpId(),
                 removed.getLeaveTypeCode(), ACTIVE, removed.getStartDate().minusDays(MAX_QUERY_DAYS),
                 removed.getEndDate().plusDays(MAX_QUERY_DAYS));
-        affected.forEach(this::checkConsecutive);
+        if (affected.isEmpty()) {
+            return;
+        }
+        Map<Long, List<LocalDate>> leaveDates = days.findDays(removed.getEnterCd(),
+                affected.stream().map(LeaveRequest::getRequestId).toList(),
+                removedFirst.minusDays(MAX_QUERY_DAYS), removedLast.plusDays(MAX_QUERY_DAYS)).stream()
+                .collect(Collectors.groupingBy(LeaveRequestDay::getRequestId,
+                        Collectors.mapping(LeaveRequestDay::getLeaveDate, Collectors.toList())));
+        affected.stream().filter(r -> {
+            List<LocalDate> actual = leaveDates.get(r.getRequestId());
+            if (actual == null || actual.isEmpty()) {
+                return false;
+            }
+            LocalDate first = actual.getFirst();
+            LocalDate last = actual.getLast();
+            return last.isBefore(removedFirst) && noWorkdayBetween(removed.getEnterCd(), removed.getEmpId(),
+                    last.plusDays(1), removedFirst.minusDays(1))
+                    || first.isAfter(removedLast) && noWorkdayBetween(removed.getEnterCd(), removed.getEmpId(),
+                            removedLast.plusDays(1), first.minusDays(1));
+        }).forEach(this::checkConsecutive);
     }
 
     private void checkConsecutive(String enterCd, long empId, CommonCode code, AttendanceLeaveType setting,

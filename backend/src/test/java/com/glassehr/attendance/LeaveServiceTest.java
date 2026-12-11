@@ -446,6 +446,33 @@ class LeaveServiceTest {
         service.request(self, req("FAM", LeaveRequest.Unit.DAY, MON, MON.plusDays(1)));
     }
 
+    @Test
+    void 제거_대상과_이어지지_않은_과거_신청은_재검증하지_않는다() {
+        LeaveRequest removed = mock(LeaveRequest.class);
+        when(removed.getRequestId()).thenReturn(90L);
+        when(removed.getEnterCd()).thenReturn(ENTER);
+        when(removed.getEmpId()).thenReturn(5L);
+        when(removed.getLeaveTypeCode()).thenReturn("FAM");
+        when(removed.getStartDate()).thenReturn(MON);
+        when(removed.getEndDate()).thenReturn(MON.plusDays(1));
+        when(days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(ENTER, 90L)).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 90L, MON, LeaveKind.FULL_DAY, 480, 1, 1),
+                new LeaveRequestDay(ENTER, 90L, MON.plusDays(1), LeaveKind.FULL_DAY, 480, 1, 1)));
+
+        LeaveRequest isolated = mock(LeaveRequest.class);
+        when(isolated.getRequestId()).thenReturn(91L);
+        when(isolated.getDaysNum()).thenReturn(1L);
+        when(isolated.getDaysDen()).thenReturn(1L);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("FAM"), anyCollection(), any(), any()))
+                .thenReturn(List.of(isolated));
+        when(days.findDays(eq(ENTER), anyCollection(), any(), any())).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 91L, MON.minusMonths(1), LeaveKind.FULL_DAY, 480, 1, 1)));
+
+        service.checkConsecutiveAfterRemoval(removed);
+
+        verify(codes, never()).findByEnterCdAndGroupCodeAndCode(ENTER, CodeGroups.LEAVE_TYPE, "FAM");
+    }
+
     /** 같은 부서 다른 사원(6)의 생리휴가(표시 이름 '휴가', 사유 '복통'). */
     private LeaveRequest teamLeaveOfOther() {
         statutoryType("MENSTRUAL", "생리휴가", "F", false);
