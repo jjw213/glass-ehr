@@ -43,6 +43,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
@@ -206,7 +207,7 @@ public class LeaveService {
             }
         }
         LeaveDays total = planned.stream().map(PlannedDay::days).reduce(LeaveDays.ZERO, LeaveDays::plus);
-        checkConsecutive(enterCd, empId, code, setting, start, end, total);
+        checkConsecutive(enterCd, empId, code, setting, planned, total);
         List<Boolean> paidDays;
         LeaveRequest.BirthInfo birth = null;
         if (process == LeaveRequest.ProcessType.ANNUAL) {
@@ -393,29 +394,42 @@ public class LeaveService {
      * 사이에 소정근로일이 없이 이어지면(주말·휴일만 끼면) 한 번의 연속 사용으로 합쳐 센다. 일수는 휴가일(소정근로일) 기준.
      */
     private void checkConsecutive(String enterCd, long empId, CommonCode code, AttendanceLeaveType setting,
-            LocalDate start, LocalDate end, LeaveDays requested) {
+            List<PlannedDay> planned, LeaveDays requested) {
         BigDecimal min = setting.getMinConsecutiveDays();
         BigDecimal max = setting.getMaxConsecutiveDays();
         if (min == null && max == null) {
             return;
         }
+        LocalDate requestedFirst = planned.getFirst().date();
+        LocalDate requestedLast = planned.getLast().date();
         List<LeaveRequest> near = requests.findByTypeOverlapping(enterCd, empId, code.getCode(), ACTIVE,
-                start.minusDays(MAX_QUERY_DAYS), end.plusDays(MAX_QUERY_DAYS));
+                requestedFirst.minusDays(MAX_QUERY_DAYS), requestedLast.plusDays(MAX_QUERY_DAYS));
+        Map<Long, List<LocalDate>> leaveDates = near.isEmpty() ? Map.of() : days.findDays(enterCd,
+                near.stream().map(LeaveRequest::getRequestId).toList(),
+                requestedFirst.minusDays(MAX_QUERY_DAYS), requestedLast.plusDays(MAX_QUERY_DAYS)).stream()
+                .collect(Collectors.groupingBy(LeaveRequestDay::getRequestId,
+                        Collectors.mapping(LeaveRequestDay::getLeaveDate, Collectors.toList())));
         LeaveDays run = requested;
-        LocalDate first = start;
-        LocalDate last = end;
+        LocalDate first = requestedFirst;
+        LocalDate last = requestedLast;
         boolean grown = true;
         while (grown) {
             grown = false;
             for (LeaveRequest r : near) {
-                boolean before = r.getEndDate().isBefore(first) && noWorkdayBetween(enterCd, empId,
-                        r.getEndDate().plusDays(1), first.minusDays(1));
-                boolean after = r.getStartDate().isAfter(last) && noWorkdayBetween(enterCd, empId,
-                        last.plusDays(1), r.getStartDate().minusDays(1));
+                List<LocalDate> actual = leaveDates.get(r.getRequestId());
+                if (actual == null || actual.isEmpty()) {
+                    continue;
+                }
+                LocalDate priorFirst = actual.getFirst();
+                LocalDate priorLast = actual.getLast();
+                boolean before = priorLast.isBefore(first) && noWorkdayBetween(enterCd, empId,
+                        priorLast.plusDays(1), first.minusDays(1));
+                boolean after = priorFirst.isAfter(last) && noWorkdayBetween(enterCd, empId,
+                        last.plusDays(1), priorFirst.minusDays(1));
                 if (before || after) {
                     run = run.plus(new LeaveDays(r.getDaysNum(), r.getDaysDen()));
-                    first = before ? r.getStartDate() : first;
-                    last = after ? r.getEndDate() : last;
+                    first = before ? priorFirst : first;
+                    last = after ? priorLast : last;
                     grown = true;
                 }
             }

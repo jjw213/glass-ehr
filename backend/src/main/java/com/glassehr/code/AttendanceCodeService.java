@@ -248,8 +248,9 @@ public class AttendanceCodeService {
         if (d == null) {
             throw CodeException.badRequest("휴가 상세 설정을 입력해 주세요");
         }
-        if (!d.unitDay() && !d.unitHalfDay() && !Boolean.TRUE.equals(d.unitQuarterDay()) && !d.unitHour()) {
-            throw CodeException.badRequest("사용 단위를 하나 이상 골라 주세요");
+        // 반반차는 설정만 저장하고 신청은 후속 구현이므로, 현재 신청 가능한 단위를 하나 이상 남겨 둔다.
+        if (!d.unitDay() && !d.unitHalfDay() && !d.unitHour()) {
+            throw CodeException.badRequest("현재 신청 가능한 종일·반차·시간 단위를 하나 이상 골라 주세요");
         }
         if (d.minConsecutiveDays() != null && d.maxConsecutiveDays() != null
                 && d.minConsecutiveDays().compareTo(d.maxConsecutiveDays()) > 0) {

@@ -358,10 +358,36 @@ class LeaveServiceTest {
         when(prior.getDaysDen()).thenReturn(1L);
         when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("SICK"), anyCollection(), any(), any()))
                 .thenReturn(List.of(prior));
+        when(days.findDays(eq(ENTER), anyCollection(), any(), any())).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 0L, MON.minusDays(4), LeaveKind.FULL_DAY, 480, 1, 1),
+                new LeaveRequestDay(ENTER, 0L, MON.minusDays(3), LeaveKind.FULL_DAY, 480, 1, 1)));
         assertThatThrownBy(() -> service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON.plusDays(1))))
                 .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
         // 하루는 3일이라 된다
         service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON));
+    }
+
+    @Test
+    void 휴일에만_신청_기간이_겹쳐도_실제_휴가일이_이어지면_합산한다() {
+        AttendanceLeaveType sick = leaveTypes.findByEnterCdAndCode(ENTER, "SICK").orElseThrow();
+        when(sick.getMaxConsecutiveDays()).thenReturn(new BigDecimal("5"));
+        when(sick.isProofRequired()).thenReturn(false);
+        LeaveRequest prior = mock(LeaveRequest.class);
+        when(prior.getRequestId()).thenReturn(81L);
+        when(prior.getStartDate()).thenReturn(MON.minusDays(7));
+        when(prior.getEndDate()).thenReturn(MON.minusDays(1));
+        when(prior.getDaysNum()).thenReturn(5L);
+        when(prior.getDaysDen()).thenReturn(1L);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("SICK"), anyCollection(), any(), any()))
+                .thenReturn(List.of(prior));
+        when(days.findDays(eq(ENTER), anyCollection(), any(), any())).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 81L, MON.minusDays(3), LeaveKind.FULL_DAY, 480, 1, 1)));
+
+        // 기존 신청은 일요일까지, 새 신청은 토요일부터지만 실제 휴가일은 금요일 뒤 월·화요일로 이어진다.
+        assertThatThrownBy(() -> service.request(self,
+                req("SICK", LeaveRequest.Unit.DAY, MON.minusDays(2), MON.plusDays(1))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT))
+                .hasMessageContaining("이어진 신청 포함 7일");
     }
 
     @Test

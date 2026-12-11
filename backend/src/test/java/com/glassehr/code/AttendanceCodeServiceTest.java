@@ -248,7 +248,7 @@ class AttendanceCodeServiceTest {
         when(leaves.findByEnterCdAndCode(E, "FAMILY_CARE")).thenReturn(Optional.of(detail("FAMILY_CARE", null, null)));
 
         var ok = new AttendanceCodeUpdateRequest("가족돌봄휴가", null, 50, true, "STATUTORY",
-                new LeaveDetailRequest(false, false, false, null, false, null, true, "  휴가  ", false,
+                new LeaveDetailRequest(true, false, false, null, false, null, true, "  휴가  ", false,
                         new BigDecimal("1"), new BigDecimal("5")));
         AttendanceCodeView v = service.update(E, LEAVE, "FAMILY_CARE", ok);
         assertThat(v.leave().unitQuarterDay()).isTrue();
@@ -269,6 +269,20 @@ class AttendanceCodeServiceTest {
         assertThatThrownBy(() -> service.update(E, LEAVE, "FAMILY_CARE", minOverMax))
                 .isInstanceOfSatisfying(CodeException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void 반반차만_허용하는_휴가_설정은_거부한다() {
+        when(codes.findByEnterCdAndGroupCodeAndCode(E, LEAVE, "FAMILY_CARE"))
+                .thenReturn(Optional.of(stored("FAMILY_CARE", "STATUTORY", true)));
+        when(leaves.findByEnterCdAndCode(E, "FAMILY_CARE")).thenReturn(Optional.of(detail("FAMILY_CARE", null, null)));
+        var quarterOnly = new AttendanceCodeUpdateRequest("가족돌봄휴가", null, 50, true, "STATUTORY",
+                new LeaveDetailRequest(false, false, false, null, false, null, true, null, null, null, null));
+
+        assertThatThrownBy(() -> service.update(E, LEAVE, "FAMILY_CARE", quarterOnly))
+                .isInstanceOfSatisfying(CodeException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("종일·반차·시간 단위");
     }
 
     @Test
