@@ -46,12 +46,18 @@ export interface TargetPreviewItem { empId: number; empNo: string; name: string;
 /** items 는 전체 사원 조회 권한이 없으면 null(인원만). */
 export interface TargetPreview { date: string; count: number; page: number; size: number; items: TargetPreviewItem[] | null }
 
+/** 사업장 선택지(GET /api/target-rules/sites, 사용 중인 사업장만). */
+export interface SiteOption { code: string; name: string }
+
 export interface TargetRuleApi {
   preview(rule: TargetRule, date: string, page?: number, size?: number): Promise<TargetPreview>;
+  /** 없으면 사업장 목록 없이 이미 고른 코드만 보인다(테스트용 가짜 API). */
+  sites?(): Promise<SiteOption[]>;
 }
 
 export const httpTargetRuleApi: TargetRuleApi = {
   preview: (rule, date, page = 0, size = 50) => call('POST', '/target-rules/preview', { rule, date, page, size }),
+  sites: () => call('GET', '/target-rules/sites'),
 };
 
 /** 서버 검증(TargetEvaluator.validateShape)과 같은 형식 검사. 문제가 없으면 null. 법인 데이터 검사는 서버가 한다. */
@@ -98,6 +104,9 @@ export function createMockTargetRuleApi(): TargetRuleApi {
     return r.op === 'IN' ? hit : !hit;
   };
   return {
+    async sites() {
+      return [{ code: 'S01', name: '본사(예시)' }, { code: 'S02', name: '지사(예시)' }];
+    },
     async preview(rule, date, page = 0, size = 50) {
       const matched = DEMO_EMPLOYEES.filter((e) => !rule.exclude.includes(e.empId) && (
         rule.include.includes(e.empId)

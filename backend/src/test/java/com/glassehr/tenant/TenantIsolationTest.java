@@ -656,6 +656,9 @@ class TenantIsolationTest {
         mvc.perform(csrf(post("/api/target-rules/preview")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"rule\":{\"version\":1,\"include\":[" + otherEmp + "]}}"))
                 .andExpect(status().isBadRequest());
+        // 사업장 선택지도 세션 법인 것만(다른 고객사 사업장 이름이 나오지 않음)
+        assertThat(body(mvc.perform(get("/api/target-rules/sites").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain("B 본사(예시)");
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.glassehr.employee;
 
 import jakarta.persistence.LockModeType;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -16,6 +17,9 @@ public interface BizSiteRepository extends JpaRepository<BizSite, BizSite.Key> {
     Optional<BizSite> findByEnterCdAndSiteCode(String enterCd, String siteCode);
 
     boolean existsByEnterCdAndSiteCode(String enterCd, String siteCode);
+
+    /** 법인의 사용 중인 사업장(코드순). 대상자 조건 편집 화면의 사업장 목록. */
+    List<BizSite> findByEnterCdAndActiveTrueOrderBySiteCode(String enterCd);
 
     /**
      * 사업장 행 잠금(SELECT ... FOR UPDATE). 채번 전에 잡아, 그해 첫 입사자를 동시에 등록할 때

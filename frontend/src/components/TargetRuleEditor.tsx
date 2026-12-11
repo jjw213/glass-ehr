@@ -12,7 +12,7 @@ import { flattenDepts, type FlatDept } from '../api/employees';
 import { orgApi as defaultOrgApi, type EmployeeSummary, type OrgApi } from '../api/org';
 import {
   EMP_STATUS_LABEL, TARGET_CODE_GROUP, TARGET_FIELD_LABEL, TARGET_FIELDS, TENURE_UNIT_LABEL, targetRuleApi as defaultTargetApi,
-  validateTargetRule, type TargetField, type TargetPreview, type TargetRule, type TargetRuleApi, type TargetRuleItem, type TenureUnit,
+  validateTargetRule, type SiteOption, type TargetField, type TargetPreview, type TargetRule, type TargetRuleApi, type TargetRuleItem, type TenureUnit,
 } from '../api/targetRules';
 import { useCodes } from '../hooks/useCodes';
 
@@ -62,31 +62,17 @@ function CodeChecklist({ group, codes, ...rest }: ChecklistProps & { group: stri
   return <Checklist {...rest} options={list.map((c) => ({ value: c.code, label: c.name }))} />;
 }
 
-function SiteCodeInput({ id, values, disabled, onChange }: {
-  id: string; values: string[]; disabled?: boolean; onChange: (values: string[]) => void;
-}) {
-  const [text, setText] = useState(values.join(','));
-
-  useEffect(() => {
-    const parsedText = text.split(',').map((x) => x.trim()).filter(Boolean).join(',');
-    if (parsedText !== values.join(',')) setText(values.join(','));
-  }, [values, text]);
-
-  return (
-    <div className="field">
-      <label className="field__label" htmlFor={id}>사업장 코드(쉼표로 구분)</label>
-      <input id={id} className="input" disabled={disabled} value={text} placeholder="S01,S02"
-        onChange={(e) => {
-          const next = e.target.value;
-          setText(next);
-          onChange(next.split(',').map((x) => x.trim()).filter(Boolean));
-        }} />
-    </div>
-  );
+/** 사업장 선택(목록에서 고름). 목록에 없는 코드(사용 중지 등)가 이미 들어 있으면 그대로 보여 줘서 뺄 수 있게 한다. */
+function siteOptions(sites: SiteOption[], values: string[]): Option[] {
+  const known = new Set(sites.map((x) => x.code));
+  return [
+    ...sites.map((x) => ({ value: x.code, label: `${x.name} (${x.code})` })),
+    ...values.filter((v) => !known.has(v)).map((v) => ({ value: v, label: `${v} (목록에 없음)` })),
+  ];
 }
 
-function RuleRow({ rule, index, groupIndex, depts, codes, disabled, onChange, onRemove, fieldRef }: {
-  rule: TargetRuleItem; index: number; groupIndex: number; depts: FlatDept[]; codes: CodeApi; disabled?: boolean;
+function RuleRow({ rule, index, groupIndex, depts, sites, codes, disabled, onChange, onRemove, fieldRef }: {
+  rule: TargetRuleItem; index: number; groupIndex: number; depts: FlatDept[]; sites: SiteOption[]; codes: CodeApi; disabled?: boolean;
   onChange: (r: TargetRuleItem) => void; onRemove: () => void; fieldRef: (el: HTMLSelectElement | null) => void;
 }) {
   const id = useId();
@@ -134,10 +120,7 @@ function RuleRow({ rule, index, groupIndex, depts, codes, disabled, onChange, on
         )}
         <button type="button" className="btn btn--ghost" aria-label={`${name} 지우기`} disabled={disabled} onClick={onRemove}>✕</button>
       </div>
-      {rule.field === 'SITE' && (
-        <SiteCodeInput id={`${id}-text`} values={values} disabled={disabled}
-          onChange={(next) => onChange({ ...rule, values: next })} />
-      )}
+      {rule.field === 'SITE' && <Checklist {...list} options={siteOptions(sites, values)} />}
       {codeGroup && <CodeChecklist group={codeGroup} codes={codes} {...list} />}
       {rule.field === 'EMP_STATUS' && (
         <Checklist {...list} options={Object.entries(EMP_STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
@@ -195,6 +178,7 @@ export function TargetRuleEditor({
   value, onChange, date, api = defaultTargetApi, orgApi = defaultOrgApi, codeApi = defaultCodeApi, disabled,
 }: TargetRuleEditorProps) {
   const [depts, setDepts] = useState<FlatDept[]>([]);
+  const [sites, setSites] = useState<SiteOption[]>([]);
   const [employees, setEmployees] = useState<EmployeeSummary[]>([]);
   const [preview, setPreview] = useState<TargetPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -213,6 +197,12 @@ export function TargetRuleEditor({
     );
     return () => { alive = false; };
   }, [orgApi, date]);
+
+  useEffect(() => {
+    let alive = true;
+    api.sites?.().then((l) => { if (alive) setSites(l); }, () => { if (alive) setSites([]); });
+    return () => { alive = false; };
+  }, [api]);
 
   // 조건·기준일이 바뀌면 이전 미리보기는 맞지 않으므로 지운다.
   useEffect(() => {
@@ -274,7 +264,7 @@ export function TargetRuleEditor({
           <p className="muted">이 묶음의 조건을 모두 만족하는 사원</p>
           <ol className="target-group__rules">
             {g.rules.map((r, ri) => (
-              <RuleRow key={ri} rule={r} index={ri} groupIndex={gi} depts={depts} codes={codeApi} disabled={disabled}
+              <RuleRow key={ri} rule={r} index={ri} groupIndex={gi} depts={depts} sites={sites} codes={codeApi} disabled={disabled}
                 fieldRef={(el) => { const k = `${gi}-${ri}`; if (el) fieldRefs.current.set(k, el); else fieldRefs.current.delete(k); }}
                 onChange={(nr) => updateRule(gi, ri, nr)} onRemove={() => removeRule(gi, ri)} />
             ))}
