@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
@@ -49,6 +50,7 @@ public class DocPdfRenderer {
 
     private final List<DocFont> fonts;
 
+    @Autowired   // 생성자가 둘이라 스프링이 쓸 것을 지정(테스트용 생성자는 package-private)
     public DocPdfRenderer(@Value("${glass.document.font-dir:}") String fontDir) {
         this(loadFonts(fontDir));
     }
