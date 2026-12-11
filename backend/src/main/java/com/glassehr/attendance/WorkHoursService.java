@@ -302,11 +302,7 @@ public class WorkHoursService {
                     for (ApprovedOvertimeProvider.ApprovedWork w : approvedWork.getOrDefault(d, List.of())) {
                         if (w.endAt().isAfter(w.startAt())) {
                             work.add(new Interval(w.startAt(), w.endAt()));
-                            if (w.breakMinutes() > 0) {
-                                // 신청의 휴게 분은 위치가 없어 신청 구간 앞쪽에 둔다(구간 길이 안에서만).
-                                LocalDateTime breakEnd = w.startAt().plusMinutes(w.breakMinutes());
-                                breaks.add(new Interval(w.startAt(), breakEnd.isAfter(w.endAt()) ? w.endAt() : breakEnd));
-                            }
+                            breaks.addAll(requestBreaks(w, breaks));
                         }
                     }
                 } else {
@@ -326,6 +322,57 @@ public class WorkHoursService {
                         policy, recordPolicy == null ? null : recordPolicy.recordMode().name()));
             }
             out.add(new WeekCalc(inputs, metas, WorkHoursCalculator.calculateWeek(inputs)));
+        }
+        return out;
+    }
+
+    /**
+     * 승인된 연장·휴일근로 신청의 휴게 분을 둘 구간. 신청의 휴게 분은 신청 구간 전체의 휴게라서(#30 예정분 = 구간 − 휴게),
+     * 신청 구간 안에 이미 있는 휴게(근무유형 휴게·앞선 신청의 휴게)를 먼저 그 분으로 치고, 모자란 분만 신청 구간 앞쪽의
+     * 휴게가 아닌 시각에 둔다. 같은 휴게를 두 번 빼지 않기 위함이다(#285, 회사 운영 설정 — 법정 수치 없음).
+     */
+    static List<Interval> requestBreaks(ApprovedOvertimeProvider.ApprovedWork w, List<Interval> existing) {
+        List<Interval> inside = new ArrayList<>();
+        for (Interval b : existing) {
+            LocalDateTime s = b.start().isAfter(w.startAt()) ? b.start() : w.startAt();
+            LocalDateTime e = b.end().isBefore(w.endAt()) ? b.end() : w.endAt();
+            if (e.isAfter(s)) {
+                inside.add(new Interval(s, e));
+            }
+        }
+        inside.sort(java.util.Comparator.comparing(Interval::start));
+        // 신청 구간 안의 기존 휴게(겹침은 한 번만) 분
+        long remaining = w.breakMinutes();
+        LocalDateTime covered = w.startAt();
+        for (Interval b : inside) {
+            if (b.end().isAfter(covered)) {
+                LocalDateTime from = b.start().isAfter(covered) ? b.start() : covered;
+                remaining -= java.time.Duration.between(from, b.end()).toMinutes();
+                covered = b.end();
+            }
+        }
+        // 모자란 분을 앞쪽의 휴게가 아닌 틈에 채운다.
+        List<Interval> out = new ArrayList<>();
+        LocalDateTime cursor = w.startAt();
+        List<Interval> gaps = new ArrayList<>();
+        for (Interval b : inside) {
+            if (b.start().isAfter(cursor)) {
+                gaps.add(new Interval(cursor, b.start()));
+            }
+            if (b.end().isAfter(cursor)) {
+                cursor = b.end();
+            }
+        }
+        if (w.endAt().isAfter(cursor)) {
+            gaps.add(new Interval(cursor, w.endAt()));
+        }
+        for (Interval g : gaps) {
+            if (remaining <= 0) {
+                break;
+            }
+            long take = Math.min(remaining, java.time.Duration.between(g.start(), g.end()).toMinutes());
+            out.add(new Interval(g.start(), g.start().plusMinutes(take)));
+            remaining -= take;
         }
         return out;
     }

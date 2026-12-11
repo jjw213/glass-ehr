@@ -134,6 +134,38 @@ class WorkHoursServiceTest {
         assertThat(w.issues()).isNull();
     }
 
+    @Test
+    void 간주_정책에서_휴일근로_신청의_휴게는_구간_안의_근무유형_휴게와_중복_공제하지_않는다() {
+        recordPolicyIs(d -> SCHEDULE);
+        LocalDate sun = MON.plusDays(6);
+        when(overtimes.approvedWork(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(List.of(
+                new ApprovedOvertimeProvider.ApprovedWork(sun, sun.atTime(9, 0), sun.atTime(18, 0), 60)));
+        when(overtimes.approvedDates(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(Set.of(sun));
+        DailyWorkSummaryRow r = service.recalculate(ENTER, EMP, sun, sun, "hr1").get(6);
+        // 09:00~18:00 540분 − 휴게 60분(근무유형 휴게 12:00~13:00 으로 충당) = 480분
+        assertThat(r.workedMinutes()).isEqualTo(480);
+        assertThat(r.breakMinutes()).isEqualTo(60);
+        assertThat(r.holidayMinutes()).isEqualTo(480);
+    }
+
+    @Test
+    void 신청_휴게는_구간_안의_기존_휴게를_먼저_치고_모자란_분만_앞쪽_틈에_둔다() {
+        LocalDate d = MON;
+        ApprovedOvertimeProvider.ApprovedWork w =
+                new ApprovedOvertimeProvider.ApprovedWork(d, d.atTime(9, 0), d.atTime(18, 0), 90);
+        List<WorkHoursCalculator.Interval> existing = List.of(
+                new WorkHoursCalculator.Interval(d.atTime(8, 30), d.atTime(9, 30)),
+                new WorkHoursCalculator.Interval(d.atTime(12, 0), d.atTime(13, 0)));
+        // 구간 안 기존 휴게 30 + 60 = 90분이라 더 둘 게 없다
+        assertThat(WorkHoursService.requestBreaks(w, existing)).isEmpty();
+        ApprovedOvertimeProvider.ApprovedWork longer =
+                new ApprovedOvertimeProvider.ApprovedWork(d, d.atTime(9, 0), d.atTime(18, 0), 120);
+        assertThat(WorkHoursService.requestBreaks(longer, existing)).containsExactly(
+                new WorkHoursCalculator.Interval(d.atTime(9, 30), d.atTime(10, 0)));
+        assertThat(WorkHoursService.requestBreaks(longer, List.of())).containsExactly(
+                new WorkHoursCalculator.Interval(d.atTime(9, 0), d.atTime(11, 0)));
+    }
+
     private static AttendanceExceptionRequest approvedException(LocalDate d, AttendanceExceptionRequest.Kind kind,
             Integer minutes) {
         AttendanceExceptionRequest r = new AttendanceExceptionRequest(ENTER, EMP, d, kind, minutes, "사유",
