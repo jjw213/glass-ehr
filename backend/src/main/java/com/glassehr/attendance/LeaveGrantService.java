@@ -13,12 +13,16 @@ import com.glassehr.attendance.LeaveGrantRules.Step;
 import com.glassehr.attendance.LeaveGrantRules.Validity;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.code.CodeDtos.UsagePage;
+import com.glassehr.code.CodeDtos.UsageSummary;
 import com.glassehr.code.CodeGroups;
 import com.glassehr.code.CommonCode;
 import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.dataimport.ImportCsv;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.setting.SettingReferences;
+import com.glassehr.setting.SettingUsageService;
 import com.glassehr.target.TargetEvaluator;
 import com.glassehr.target.TargetRule;
 import com.glassehr.target.TargetRuleException;
@@ -69,18 +73,20 @@ public class LeaveGrantService {
     private final TargetEvaluator targets;
     private final LeaveRequestRepository requests;
     private final AnnualLeaveUsage annual;
+    private final SettingUsageService usages;
     private final Clock clock;
 
     @Autowired
     public LeaveGrantService(LeaveGrantMapper mapper, AnnualLeaveLedgerMapper basis, EmployeeRepository employees,
             CommonCodeRepository codes, TargetEvaluator targets, LeaveRequestRepository requests,
-            AnnualLeaveUsage annual) {
-        this(mapper, basis, employees, codes, targets, requests, annual, Clock.system(PunchDtos.SEOUL));
+            AnnualLeaveUsage annual, SettingUsageService usages) {
+        this(mapper, basis, employees, codes, targets, requests, annual, usages, Clock.system(PunchDtos.SEOUL));
     }
 
     LeaveGrantService(LeaveGrantMapper mapper, AnnualLeaveLedgerMapper basis, EmployeeRepository employees,
             CommonCodeRepository codes, TargetEvaluator targets, LeaveRequestRepository requests,
-            AnnualLeaveUsage annual, Clock clock) {
+            AnnualLeaveUsage annual, SettingUsageService usages, Clock clock) {
+        this.usages = usages;
         this.mapper = mapper;
         this.basis = basis;
         this.employees = employees;
@@ -178,6 +184,52 @@ public class LeaveGrantService {
         mapper.deleteSteps(enterCd, ruleId);
         writeSteps(enterCd, ruleId, req.steps());
         return view(mapper.findRule(enterCd, ruleId), stepsByRule(enterCd).get(ruleId));
+    }
+
+    /**
+     * 규칙 삭제(docs/common-parts-design.md 7.1, #223). 원장에 이 규칙으로 생긴 행이 없을 때만 지운다.
+     * 원장 행이 있으면 409 + 건수 — 사용 안 함으로 바꾸면 새 발생에서만 빠지고 지난 발생분은 그대로 남는다.
+     */
+    @Transactional
+    public void deleteRule(AuthUser user, long ruleId) {
+        String enterCd = user.enterCd();
+        if (mapper.findRuleForUpdate(enterCd, ruleId) == null) {
+            throw AttendanceException.notFound("휴가 발생 규칙이 없어요");
+        }
+        usages.inUseMessage(enterCd, SettingReferences.LEAVE_GRANT_RULE, ruleId).ifPresent(m -> {
+            throw AttendanceException.conflict(m);
+        });
+        mapper.deleteRule(enterCd, ruleId);
+    }
+
+    /** 사용처 요약(테이블별 건수). 다른 법인 규칙은 404. */
+    @Transactional(readOnly = true)
+    public UsageSummary ruleUsages(AuthUser user, long ruleId) {
+        requireRule(user.enterCd(), ruleId);
+        return usages.summary(user.enterCd(), SettingReferences.LEAVE_GRANT_RULE, ruleId,
+                user.has(Permission.EMP_READ_ALL));
+    }
+
+    /** 사용처 행 목록(사번·이름). 사원 조회 권한(EMP_READ_ALL)이 있어야 한다. */
+    @Transactional(readOnly = true)
+    public UsagePage ruleUsageRows(AuthUser user, long ruleId, String table, int page) {
+        requireRule(user.enterCd(), ruleId);
+        if (!user.has(Permission.EMP_READ_ALL)) {
+            throw new AttendanceException(HttpStatus.FORBIDDEN,
+                    "사용처 사원 목록은 전체 사원 조회 권한이 있어야 볼 수 있어요. 건수만 볼 수 있어요", List.of());
+        }
+        try {
+            return usages.rows(user.enterCd(), SettingReferences.LEAVE_GRANT_RULE, ruleId, table, page)
+                    .orElseThrow(() -> AttendanceException.badRequest("휴가 발생 규칙을 참조하지 않는 테이블이에요: " + table));
+        } catch (IllegalArgumentException e) {
+            throw AttendanceException.badRequest(e.getMessage());
+        }
+    }
+
+    private void requireRule(String enterCd, long ruleId) {
+        if (mapper.findRule(enterCd, ruleId) == null) {
+            throw AttendanceException.notFound("휴가 발생 규칙이 없어요");
+        }
     }
 
     private RuleRow toRow(String enterCd, RuleRequest req, CommonCode code) {
@@ -338,7 +390,8 @@ public class LeaveGrantService {
         Employee e = employees.findForUpdate(enterCd, empId)
                 .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + empId));
         Map<Long, RuleRow> rules = new HashMap<>();
-        mapper.findRules(enterCd).forEach(r -> rules.put(r.ruleId, r));
+        // 규칙 삭제도 같은 행 잠금을 잡으므로 사용처 확인과 원장 발생 사이에 규칙이 사라지지 않는다.
+        mapper.findRulesForUpdate(enterCd).forEach(r -> rules.put(r.ruleId, r));
         Map<Long, List<StepView>> steps = stepsByRule(enterCd);
         Set<String> keys = new HashSet<>();
         for (EntryRow r : mapper.findEntries(enterCd, empId, null)) {

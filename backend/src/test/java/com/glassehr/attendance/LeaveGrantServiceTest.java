@@ -19,10 +19,13 @@ import com.glassehr.attendance.LeaveGrantService.StepView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.code.CodeGroups;
+import com.glassehr.code.CodeUsageRepository;
 import com.glassehr.code.CommonCode;
 import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.setting.SettingReferences;
+import com.glassehr.setting.SettingUsageService;
 import com.glassehr.target.TargetEvaluator;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -52,6 +55,7 @@ class LeaveGrantServiceTest {
     private LeaveRequestRepository requests;
     private AnnualLeaveUsage usage;
     private LeaveGrantService service;
+    private final CodeUsageRepository codeUsages = mock(CodeUsageRepository.class);
     private final AuthUser admin = new AuthUser("T001", ENTER, ENTER, "hr1", 1L, Set.of(),
             Set.of(Permission.LEAVE_GRANT_MANAGE), Set.of(), "127.0.0.1");
 
@@ -76,7 +80,7 @@ class LeaveGrantServiceTest {
         requests = mock(LeaveRequestRepository.class);
         usage = mock(AnnualLeaveUsage.class);
         service = new LeaveGrantService(mapper, annualLeave, employees, codes,
-                mock(TargetEvaluator.class), requests, usage,
+                mock(TargetEvaluator.class), requests, usage, new SettingUsageService(codeUsages),
                 Clock.fixed(Instant.parse("2026-12-10T00:00:00Z"), ZoneOffset.UTC));
     }
 
@@ -329,12 +333,59 @@ class LeaveGrantServiceTest {
                 .satisfies(t -> assertThat(status(t)).isEqualTo(HttpStatus.FORBIDDEN));
     }
 
+    // ---- 설정 대상 공통 규칙(#223, docs/common-parts-design.md 7.1·7.3)
+
+    @Test
+    void 원장_행이_없는_규칙은_물리_삭제한다() {
+        long id = service.create(admin, refresh()).ruleId();
+        service.deleteRule(admin, id);
+        assertThat(mapper.rules).isEmpty();
+        assertThat(mapper.lockedRuleIds).containsExactly(id);
+    }
+
+    @Test
+    void 원장이_참조하는_규칙_삭제는_409이고_건수를_알려준다() {
+        long id = service.create(admin, refresh()).ruleId();
+        var ref = SettingReferences.find(SettingReferences.LEAVE_GRANT_RULE, "leave_ledger").orElseThrow();
+        when(codeUsages.count(ENTER, ref, Long.toString(id))).thenReturn(4L);
+
+        assertThatThrownBy(() -> service.deleteRule(admin, id)).satisfies(t -> {
+            assertThat(status(t)).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(t.getMessage()).isEqualTo("사용 중이라 삭제할 수 없어요. 사용 안 함으로 바꿔 주세요 (휴가 원장 4건)");
+        });
+        assertThat(mapper.rules).hasSize(1);
+        assertThat(service.ruleUsages(admin, id).total()).isEqualTo(4);
+        assertThatThrownBy(() -> service.ruleUsageRows(admin, id, "leave_ledger", 0))
+                .satisfies(t -> assertThat(status(t)).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test
+    void 없는_규칙_삭제와_사용처는_404() {
+        assertThatThrownBy(() -> service.deleteRule(admin, 999))
+                .satisfies(t -> assertThat(status(t)).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThatThrownBy(() -> service.ruleUsages(admin, 999))
+                .satisfies(t -> assertThat(status(t)).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void 사용_안_함으로_숨긴_규칙은_새로_발생하지_않는다() {
+        RuleRequest r = refresh();
+        service.create(admin, new RuleRequest(r.leaveTypeCode(), r.ruleName(), r.grantCycle(), r.periodStart(),
+                r.periodEnd(), r.validityType(), r.validityMonths(), r.target(), r.carryOver(),
+                r.carryOverLimitDays(), r.validFrom(), r.validTo(), false, r.steps()));
+        assertThat(service.sync(ENTER, EMP, LocalDate.of(2026, 3, 15)).granted()).isZero();
+        assertThat(entries("GRANT")).isEmpty();
+        assertThat(mapper.rulesForUpdateCalls).isEqualTo(1);
+    }
+
     /** 메모리 원장. 법인 조건을 지킨다. */
     static final class FakeMapper implements LeaveGrantMapper {
         final List<RuleRow> rules = new ArrayList<>();
         final List<StepRow> steps = new ArrayList<>();
         final List<EntryRow> entries = new ArrayList<>();
         long seq = 100;
+        final List<Long> lockedRuleIds = new ArrayList<>();
+        int rulesForUpdateCalls;
 
         @Override
         public List<RuleRow> findRules(String enterCd) {
@@ -344,6 +395,18 @@ class LeaveGrantServiceTest {
         @Override
         public RuleRow findRule(String enterCd, long ruleId) {
             return rules.stream().filter(r -> r.ruleId == ruleId).findFirst().orElse(null);
+        }
+
+        @Override
+        public RuleRow findRuleForUpdate(String enterCd, long ruleId) {
+            lockedRuleIds.add(ruleId);
+            return findRule(enterCd, ruleId);
+        }
+
+        @Override
+        public List<RuleRow> findRulesForUpdate(String enterCd) {
+            rulesForUpdateCalls++;
+            return findRules(enterCd);
         }
 
         @Override
@@ -364,6 +427,12 @@ class LeaveGrantServiceTest {
             rules.removeIf(r -> r.ruleId.equals(row.ruleId));
             rules.add(row);
             return 1;
+        }
+
+        @Override
+        public int deleteRule(String enterCd, long ruleId) {
+            steps.removeIf(s -> s.ruleId == ruleId);
+            return rules.removeIf(r -> r.ruleId == ruleId) ? 1 : 0;
         }
 
         @Override

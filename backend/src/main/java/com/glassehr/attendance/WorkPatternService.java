@@ -5,7 +5,11 @@ import com.glassehr.attendance.WorkPatternDtos.AssignmentView;
 import com.glassehr.attendance.WorkPatternDtos.WorkPatternRequest;
 import com.glassehr.attendance.WorkPatternDtos.WorkPatternView;
 import com.glassehr.employee.Employee;
+import com.glassehr.code.CodeDtos.UsagePage;
+import com.glassehr.code.CodeDtos.UsageSummary;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.setting.SettingReferences;
+import com.glassehr.setting.SettingUsageService;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -40,21 +44,25 @@ public class WorkPatternService {
     private final EmployeeRepository employees;
     private final WorkPatternLegalLimits limits;
     private final WorkerTypeService workerTypes;
+    private final SettingUsageService usages;
     private final Clock clock;
 
     @Autowired
     public WorkPatternService(WorkPatternRepository patterns, EmpWorkPatternRepository assignments,
-            EmployeeRepository employees, WorkPatternLegalLimits limits, WorkerTypeService workerTypes) {
-        this(patterns, assignments, employees, limits, workerTypes, Clock.system(SEOUL));
+            EmployeeRepository employees, WorkPatternLegalLimits limits, WorkerTypeService workerTypes,
+            SettingUsageService usages) {
+        this(patterns, assignments, employees, limits, workerTypes, usages, Clock.system(SEOUL));
     }
 
     WorkPatternService(WorkPatternRepository patterns, EmpWorkPatternRepository assignments,
-            EmployeeRepository employees, WorkPatternLegalLimits limits, WorkerTypeService workerTypes, Clock clock) {
+            EmployeeRepository employees, WorkPatternLegalLimits limits, WorkerTypeService workerTypes,
+            SettingUsageService usages, Clock clock) {
         this.patterns = patterns;
         this.assignments = assignments;
         this.employees = employees;
         this.limits = limits;
         this.workerTypes = workerTypes;
+        this.usages = usages;
         this.clock = clock;
     }
 
@@ -129,6 +137,50 @@ public class WorkPatternService {
         }
         p.rename(req.patternName().strip(), req.active() == null || req.active(), blankToNull(req.note()), now());
         return WorkPatternView.of(p, assigned);
+    }
+
+    /**
+     * 근무유형 삭제(docs/common-parts-design.md 7.1, #223). 어디서도 참조하지 않을 때만 지우고, 배정·집계·
+     * 단축 신청·근무 정책이 참조하면 409 + 사용처 건수. 사용 안 함으로 바꾸면 새 배정에서만 빠진다.
+     */
+    @Transactional
+    public void delete(String enterCd, long patternId) {
+        WorkPattern p = patterns.findForUpdate(enterCd, patternId)
+                .orElseThrow(() -> AttendanceException.notFound("근무유형이 없어요: " + patternId));
+        usages.inUseMessage(enterCd, SettingReferences.WORK_PATTERN, patternId).ifPresent(m -> {
+            throw AttendanceException.conflict(m);
+        });
+        boolean baselineDeleted = p.isFullTimeBaseline();
+        patterns.delete(p);
+        if (baselineDeleted) {
+            // 삭제된 기준이 WorkerTypeService의 기준 조회에서 제외된 뒤 나머지 유형을 다시 판정한다.
+            patterns.flush();
+            reclassifyPatterns(enterCd);
+        }
+    }
+
+    /** 사용처 요약(테이블별 건수). 다른 법인 근무유형은 404. */
+    @Transactional(readOnly = true)
+    public UsageSummary usages(String enterCd, long patternId, boolean rowsVisible) {
+        requirePattern(enterCd, patternId);
+        return usages.summary(enterCd, SettingReferences.WORK_PATTERN, patternId, rowsVisible);
+    }
+
+    /** 사용처 행 목록. 호출하는 쪽이 사원 조회 권한(EMP_READ_ALL)을 확인한다. */
+    @Transactional(readOnly = true)
+    public UsagePage usageRows(String enterCd, long patternId, String table, int page) {
+        requirePattern(enterCd, patternId);
+        try {
+            return usages.rows(enterCd, SettingReferences.WORK_PATTERN, patternId, table, page)
+                    .orElseThrow(() -> AttendanceException.badRequest("근무유형을 참조하지 않는 테이블이에요: " + table));
+        } catch (IllegalArgumentException e) {
+            throw AttendanceException.badRequest(e.getMessage());
+        }
+    }
+
+    private void requirePattern(String enterCd, long patternId) {
+        patterns.findByEnterCdAndPatternId(enterCd, patternId)
+                .orElseThrow(() -> AttendanceException.notFound("근무유형이 없어요: " + patternId));
     }
 
     /** 통상근로자 비교 기준이 바뀌면 같은 법인의 저장된 판정도 현재 기준으로 맞춘다. */

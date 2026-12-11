@@ -18,6 +18,7 @@ import com.glassehr.approval.ApprovalException;
 import com.glassehr.approval.ApprovalService;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.code.CodeGroupRepository;
+import com.glassehr.code.CodeUsageRepository;
 import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.form.FormDtos.CreateVersionRequest;
@@ -25,6 +26,8 @@ import com.glassehr.form.FormDtos.RequestDetail;
 import com.glassehr.form.FormDtos.SubmitRequest;
 import com.glassehr.form.FormSchema.Field;
 import com.glassehr.form.FormSchema.FieldType;
+import com.glassehr.setting.SettingReferences;
+import com.glassehr.setting.SettingUsageService;
 import com.glassehr.target.TargetEvaluator;
 import java.time.Clock;
 import java.time.Instant;
@@ -55,9 +58,11 @@ class FormServiceTest {
     final ApprovalService approvals = mock(ApprovalService.class);
     final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     final CodeGroupRepository groups = mock(CodeGroupRepository.class);
+    final CodeUsageRepository codeUsages = mock(CodeUsageRepository.class);
     final FormRequestApprovalHandler handler = new FormRequestApprovalHandler(store, events, CLOCK);
     final FormService service = new FormService(store, handler, approvals, mock(TargetEvaluator.class), groups,
-            mock(CommonCodeRepository.class), mock(EmployeeRepository.class), CLOCK);
+            mock(CommonCodeRepository.class), mock(EmployeeRepository.class), new SettingUsageService(codeUsages),
+            CLOCK);
     final AuthUser emp = new AuthUser("T001", "C001", "C001", "u5", 5L, Set.of("EMPLOYEE"), Set.of(), Set.of(), "ip");
     final AuthUser admin = new AuthUser("T001", "C001", "C001", "hr1", 1L, Set.of("HR"), Set.of(), Set.of(), "ip");
 
@@ -191,5 +196,51 @@ class FormServiceTest {
         assertThatThrownBy(() -> service.submit(unlinked, new SubmitRequest(2L, values("{}"))))
                 .isInstanceOf(ApprovalException.class)
                 .satisfies(e -> assertThat(((ApprovalException) e).status()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    // ---- 설정 대상 공통 규칙(#223, docs/common-parts-design.md 7.1·7.3)
+
+    @Test
+    void 신청서가_없는_양식은_물리_삭제한다() {
+        service.delete(admin, 1L);
+        verify(store).deleteForm("C001", 1L);
+    }
+
+    @Test
+    void 신청서가_참조하는_양식_삭제는_409이고_건수를_알려준다() {
+        var ref = SettingReferences.find(SettingReferences.FORM, "form_request").orElseThrow();
+        when(codeUsages.count("C001", ref, "1")).thenReturn(2L);
+
+        assertThatThrownBy(() -> service.delete(admin, 1L)).isInstanceOf(ApprovalException.class)
+                .satisfies(e -> {
+                    assertThat(((ApprovalException) e).status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).isEqualTo(
+                            "사용 중이라 삭제할 수 없어요. 사용 안 함으로 바꿔 주세요 (신청서 2건)");
+                });
+        verify(store, never()).deleteForm(any(), anyLong());
+        assertThat(service.usages(admin, 1L).total()).isEqualTo(2);
+        assertThatThrownBy(() -> service.usageRows(admin, 1L, "form_request", 0))
+                .isInstanceOf(ApprovalException.class)
+                .satisfies(e -> assertThat(((ApprovalException) e).status()).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test
+    void 다른_법인_양식_삭제는_404() {
+        when(store.lockForm("C001", 2L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.delete(admin, 2L)).isInstanceOf(ApprovalException.class)
+                .satisfies(e -> assertThat(((ApprovalException) e).status()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void 사용_안_함으로_숨긴_양식은_새로_신청할_수_없다() throws Exception {
+        FormStore.FormDef hidden = new FormStore.FormDef(1, "GIFT", "경조금 신청", null, false, NOW);
+        when(store.form("C001", 1L)).thenReturn(Optional.of(hidden));
+        when(store.forms("C001")).thenReturn(List.of(hidden));
+
+        assertThat(service.available(emp)).isEmpty();
+        assertThatThrownBy(() -> service.submit(emp, new SubmitRequest(1L, values("{\"reason\":\"결혼\"}"))))
+                .isInstanceOf(ApprovalException.class)
+                .satisfies(e -> assertThat(((ApprovalException) e).status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        assertThat(saved.get()).isNull();
     }
 }

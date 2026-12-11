@@ -19,12 +19,20 @@ public interface LeaveGrantMapper {
 
     RuleRow findRule(@Param("enterCd") String enterCd, @Param("ruleId") long ruleId);
 
+    /** 삭제와 원장 발생을 직렬화하기 위한 규칙 행 잠금. */
+    RuleRow findRuleForUpdate(@Param("enterCd") String enterCd, @Param("ruleId") long ruleId);
+
+    /** 배치가 참조할 법인의 규칙을 잠근다. */
+    List<RuleRow> findRulesForUpdate(@Param("enterCd") String enterCd);
+
     List<StepRow> findSteps(@Param("enterCd") String enterCd);
 
     /** 넣은 뒤 row.ruleId 가 채워진다(XML useGeneratedKeys). */
     int insertRule(@Param("enterCd") String enterCd, @Param("row") RuleRow row);
 
     int updateRule(@Param("enterCd") String enterCd, @Param("row") RuleRow row);
+
+    int deleteRule(@Param("enterCd") String enterCd, @Param("ruleId") long ruleId);
 
     int deleteSteps(@Param("enterCd") String enterCd, @Param("ruleId") long ruleId);
 
