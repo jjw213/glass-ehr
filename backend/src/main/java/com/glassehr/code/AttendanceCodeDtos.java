@@ -38,7 +38,8 @@ public final class AttendanceCodeDtos {
      */
     public record LeaveDetail(boolean unitDay, boolean unitHalfDay, boolean unitHour, Boolean paid,
             boolean proofRequired, BigDecimal annualLimitDays, String genderLimit, String legalBasis,
-            List<LegalValue> legalValues) {
+            List<LegalValue> legalValues, boolean unitQuarterDay, String displayName, boolean hideReason,
+            BigDecimal minConsecutiveDays, BigDecimal maxConsecutiveDays) {
     }
 
     /**
@@ -61,7 +62,28 @@ public final class AttendanceCodeDtos {
             @DecimalMin(value = "0.5", message = "연간 한도는 0.5일 이상이어야 해요")
             @DecimalMax(value = "366", message = "연간 한도는 366일 이하여야 해요")
             @Digits(integer = 3, fraction = 1, message = "연간 한도는 소수 첫째 자리까지 써 주세요")
-            BigDecimal annualLimitDays) {
+            BigDecimal annualLimitDays,
+            /* 반반차(2시간) 허용. null = 허용 안 함. */
+            Boolean unitQuarterDay,
+            /* 팀원에게 보일 이름. 비우면 실제 이름(#162). */
+            @Size(max = 50, message = "표시 이름은 50자 이내로 써 주세요")
+            String displayName,
+            /* 신청 사유를 결재선 밖 사람에게 숨김. null = 숨김. */
+            Boolean hideReason,
+            @DecimalMin(value = "0.5", message = "최소 연속 사용 일수는 0.5일 이상이어야 해요")
+            @DecimalMax(value = "366", message = "최소 연속 사용 일수는 366일 이하여야 해요")
+            @Digits(integer = 3, fraction = 1, message = "최소 연속 사용 일수는 소수 첫째 자리까지 써 주세요")
+            BigDecimal minConsecutiveDays,
+            @DecimalMin(value = "0.5", message = "최대 연속 사용 일수는 0.5일 이상이어야 해요")
+            @DecimalMax(value = "366", message = "최대 연속 사용 일수는 366일 이하여야 해요")
+            @Digits(integer = 3, fraction = 1, message = "최대 연속 사용 일수는 소수 첫째 자리까지 써 주세요")
+            BigDecimal maxConsecutiveDays) {
+
+        /** #162 이전 입력(반반차·표시 이름·사유 숨김·연속 일수 없음). */
+        public LeaveDetailRequest(Boolean unitDay, Boolean unitHalfDay, Boolean unitHour, Boolean paid,
+                Boolean proofRequired, BigDecimal annualLimitDays) {
+            this(unitDay, unitHalfDay, unitHour, paid, proofRequired, annualLimitDays, null, null, null, null, null);
+        }
     }
 
     /** 근태코드 추가. 코드값은 한 번 정하면 바꿀 수 없다. 휴가 종류는 leave 가 꼭 있어야 한다. */

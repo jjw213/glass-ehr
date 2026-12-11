@@ -185,8 +185,10 @@ public class EnterCompanyAdminService {
                 + " sort_order, use_yn, system_yn, process_type FROM common_code WHERE enter_cd = ?", enterCd, source));
         copied.put("attendance_leave_type", jdbc.update("INSERT INTO attendance_leave_type (enter_cd, group_code, code,"
                 + " unit_day_yn, unit_half_day_yn, unit_hour_yn, paid_yn, proof_required_yn, annual_limit_days, gender_limit,"
-                + " legal_basis) SELECT ?, group_code, code, unit_day_yn, unit_half_day_yn, unit_hour_yn, paid_yn,"
-                + " proof_required_yn, annual_limit_days, gender_limit, legal_basis FROM attendance_leave_type"
+                + " legal_basis, unit_quarter_day_yn, display_name, hide_reason_yn, min_consecutive_days,"
+                + " max_consecutive_days) SELECT ?, group_code, code, unit_day_yn, unit_half_day_yn, unit_hour_yn, paid_yn,"
+                + " proof_required_yn, annual_limit_days, gender_limit, legal_basis, unit_quarter_day_yn, display_name,"
+                + " hide_reason_yn, min_consecutive_days, max_consecutive_days FROM attendance_leave_type"
                 + " WHERE enter_cd = ?", enterCd, source));
         // 휴직 유형별 연차 출근율 처리 규칙(#115, V078)
         copied.put("hr_leave_attendance_rule", jdbc.update("INSERT INTO hr_leave_attendance_rule (enter_cd, process_type,"

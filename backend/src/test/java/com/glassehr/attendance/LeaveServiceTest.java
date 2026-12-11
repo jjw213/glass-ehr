@@ -12,6 +12,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.glassehr.approval.ApprovalDoc;
 import com.glassehr.approval.ApprovalService;
 import com.glassehr.attendance.AnnualLeaveLedgerMapper.LedgerRow;
 import com.glassehr.attendance.LeaveDtos.BirthInput;
@@ -292,8 +293,93 @@ class LeaveServiceTest {
     }
 
     @Test
-    void 팀_현황에서_다른_사원의_법정휴가_종류는_가린다() {
+    void 팀_현황에서_다른_사원의_법정휴가_종류와_사유는_가린다() {
+        LeaveRequest r = teamLeaveOfOther();
+
+        assertThat(service.team(self, null, MON, MON).leaves()).singleElement().satisfies(t -> {
+            assertThat(t.leaveTypeName()).isEqualTo("휴가");
+            assertThat(t.reason()).isNull();
+        });
+        // 응답 어디에도 실제 이름·사유가 없다
+        assertThat(service.team(self, null, MON, MON).toString()).doesNotContain("생리휴가", "복통");
+        assertThat(r.getReason()).isEqualTo("복통");
+    }
+
+    @Test
+    void 팀_현황에서_그_신청의_결재자는_실제_이름과_사유를_본다() {
+        LeaveRequest r = teamLeaveOfOther();
+        ApprovalDoc doc = mock(ApprovalDoc.class);
+        when(doc.involves(5L)).thenReturn(true);
+        when(approvals.findByRequest(ENTER, LeaveApprovalHandler.REQUEST_TYPE, 60L)).thenReturn(doc);
+
+        assertThat(service.team(self, null, MON, MON).leaves()).singleElement().satisfies(t -> {
+            assertThat(t.leaveTypeName()).isEqualTo("생리휴가");
+            assertThat(t.reason()).isEqualTo(r.getReason());
+        });
+    }
+
+    @Test
+    void 사유_숨김을_끈_종류는_팀원에게_사유를_보인다() {
+        teamLeaveOfOther();
+        AttendanceLeaveType t = leaveTypes.findByEnterCdAndCode(ENTER, "MENSTRUAL").orElseThrow();
+        when(t.isHideReason()).thenReturn(false);
+        when(t.getDisplayName()).thenReturn(null);
+        when(t.publicName(anyString())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(service.team(self, null, MON, MON).leaves()).singleElement().satisfies(v -> {
+            assertThat(v.leaveTypeName()).isEqualTo("생리휴가");
+            assertThat(v.reason()).isEqualTo("복통");
+        });
+    }
+
+    @Test
+    void 최대_연속_사용_일수를_넘는_신청은_거부한다() {
+        AttendanceLeaveType sick = leaveTypes.findByEnterCdAndCode(ENTER, "SICK").orElseThrow();
+        when(sick.getMaxConsecutiveDays()).thenReturn(new BigDecimal("3"));
+        when(sick.isProofRequired()).thenReturn(false);
+        // 월~금(수요일 공휴일) = 휴가일 4일 > 3일
+        assertThatThrownBy(() -> service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON.plusDays(4))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT))
+                .hasMessageContaining("3일까지");
+        // 3일 이내는 된다
+        service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON.plusDays(3)));
+    }
+
+    @Test
+    void 주말만_끼고_이어진_같은_종류_신청은_합쳐서_연속_일수를_센다() {
+        AttendanceLeaveType sick = leaveTypes.findByEnterCdAndCode(ENTER, "SICK").orElseThrow();
+        when(sick.getMaxConsecutiveDays()).thenReturn(new BigDecimal("3"));
+        when(sick.isProofRequired()).thenReturn(false);
+        // 지난주 목·금 2일 승인 → 이번 주 월·화 2일은 주말만 끼어 이어지므로 4일
+        LeaveRequest prior = mock(LeaveRequest.class);
+        when(prior.getStartDate()).thenReturn(MON.minusDays(4));
+        when(prior.getEndDate()).thenReturn(MON.minusDays(3));
+        when(prior.getDaysNum()).thenReturn(2L);
+        when(prior.getDaysDen()).thenReturn(1L);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("SICK"), anyCollection(), any(), any()))
+                .thenReturn(List.of(prior));
+        assertThatThrownBy(() -> service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON.plusDays(1))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+        // 하루는 3일이라 된다
+        service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON));
+    }
+
+    @Test
+    void 최소_연속_사용_일수보다_짧은_신청은_거부한다() {
+        AttendanceLeaveType fam = leaveTypes.findByEnterCdAndCode(ENTER, "FAM").orElseThrow();
+        when(fam.getMinConsecutiveDays()).thenReturn(new BigDecimal("2"));
+        assertThatThrownBy(() -> service.request(self, req("FAM", LeaveRequest.Unit.DAY, MON, MON)))
+                .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("2일 이상");
+        service.request(self, req("FAM", LeaveRequest.Unit.DAY, MON, MON.plusDays(1)));
+    }
+
+    /** 같은 부서 다른 사원(6)의 생리휴가(표시 이름 '휴가', 사유 '복통'). */
+    private LeaveRequest teamLeaveOfOther() {
         statutoryType("MENSTRUAL", "생리휴가", "F", false);
+        AttendanceLeaveType t = leaveTypes.findByEnterCdAndCode(ENTER, "MENSTRUAL").orElseThrow();
+        when(t.getDisplayName()).thenReturn("휴가");
+        when(t.publicName(anyString())).thenReturn("휴가");
         Employee other = mock(Employee.class);
         when(other.getEmpId()).thenReturn(6L);
         when(other.getName()).thenReturn("가짜사원");
@@ -307,12 +393,12 @@ class LeaveServiceTest {
         when(r.getStatus()).thenReturn(LeaveRequest.Status.APPROVED);
         when(r.getStartDate()).thenReturn(MON);
         when(r.getEndDate()).thenReturn(MON);
+        when(r.getEnterCd()).thenReturn(ENTER);
+        when(r.getReason()).thenReturn("복통");
         when(requests.findOverlapping(eq(ENTER), anyCollection(), anyCollection(), any(), any())).thenReturn(List.of(r));
         when(days.findDays(eq(ENTER), eq(List.of(60L)), any(), any())).thenReturn(List.of(
                 new LeaveRequestDay(ENTER, 60L, MON, LeaveKind.FULL_DAY, 480, 1, 1)));
-
-        assertThat(service.team(self, null, MON, MON).leaves()).singleElement()
-                .satisfies(t -> assertThat(t.leaveTypeName()).isEqualTo(LeaveService.STATUTORY_MASKED_NAME));
+        return r;
     }
 
     private void leaveType(String code, String name, String process, Boolean paid, boolean proof, BigDecimal limit) {
@@ -328,6 +414,8 @@ class LeaveServiceTest {
         when(t.getPaid()).thenReturn(paid);
         when(t.isProofRequired()).thenReturn(proof);
         when(t.getAnnualLimitDays()).thenReturn(limit);
+        when(t.isHideReason()).thenReturn(true);
+        when(t.publicName(anyString())).thenAnswer(inv -> inv.getArgument(0));
         when(leaveTypes.findByEnterCdAndCode(ENTER, code)).thenReturn(Optional.of(t));
     }
 
