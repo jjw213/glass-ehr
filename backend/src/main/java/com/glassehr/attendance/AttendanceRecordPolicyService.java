@@ -2,6 +2,7 @@ package com.glassehr.attendance;
 
 import com.glassehr.attendance.AttendanceRecordPolicyStore.VersionRow;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.target.TargetEvaluator;
 import com.glassehr.target.TargetRule;
@@ -13,9 +14,16 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +52,10 @@ public class AttendanceRecordPolicyService {
 
     static final int MAX_GRACE_MINUTES = 240;
     static final int MAX_PRIORITY = 9999;
+    /** 겹침 명단에 보여 줄 최대 인원(정책마다). */
+    static final int SHADOW_LIMIT = 50;
+    /** 저장 전 미리보기의 새 정책 ID 자리(같은 우선순위면 가장 나중에 만든 정책으로 본다). */
+    static final long NEW_POLICY_ID = Long.MAX_VALUE;
 
     private final AttendanceRecordPolicyStore store;
     private final TargetEvaluator targets;
@@ -94,6 +106,27 @@ public class AttendanceRecordPolicyService {
 
     /** 사원의 기준일 적용 정책. defaultPolicy = 어느 정책에도 안 걸려 기본 정책을 씀. */
     public record Applied(long empId, LocalDate date, long policyId, boolean defaultPolicy, VersionView version) {
+    }
+
+    /** 겹친 사원: 이 정책 조건에도 걸리지만 실제로는 policyId(앞선 정책)를 받는다. */
+    public record CoveragePerson(long empId, String empNo, String name, long policyId, String policyName) {
+    }
+
+    /**
+     * 정책 하나의 기준일 인원(재직 사원 기준). matched = 대상 조건에 걸리는 수, applied = 실제로 이 정책을 받는 수,
+     * shadowedCount = 조건엔 걸리지만 우선순위가 앞선 정책을 받는 수, shadowed = 그중 앞 {@value #SHADOW_LIMIT}명.
+     * 기본 정책은 matched = 재직 사원 전체, applied = 어느 정책에도 안 걸린 사원. policyId 가 null 이면 저장 전 새 정책.
+     */
+    public record PolicyCoverage(Long policyId, String name, boolean defaultPolicy, Integer priority, boolean draft,
+            int matched, int applied, int shadowedCount, List<CoveragePerson> shadowed) {
+    }
+
+    /** uncovered = 기본 정책이 없어 어떤 정책도 받지 못하는 재직 사원 수. warnings = 저장 전 내용의 문제(같은 우선순위 등). */
+    public record Coverage(LocalDate date, int employees, int uncovered, List<PolicyCoverage> policies, List<String> warnings) {
+    }
+
+    /** 미리보기 요청. policyId = 바꾸려는 정책(새 정책이면 null), draft = 저장할 내용(없으면 지금 정책 그대로). */
+    public record CoverageRequest(LocalDate date, Long policyId, PolicyRequest draft) {
     }
 
     // ------------------------------------------------------------------ 조회
@@ -152,6 +185,137 @@ public class AttendanceRecordPolicyService {
         return new Applied(empId, d, fallback.policyId(), true, view(fallback));
     }
 
+    /**
+     * 기준일 정책별 인원과 겹침. 판정 순서는 {@link #resolve}와 같다(우선순위 작은 값 먼저, 같으면 정책 ID, 처음 걸린 정책 하나).
+     * draft 가 있으면 저장하지 않고 그 내용으로 바꿔 계산한다(저장 전 미리보기). 기준일이 없으면 draft 시작일과 오늘 중 늦은 날.
+     */
+    @Transactional(readOnly = true)
+    public Coverage coverage(String enterCd, CoverageRequest req) {
+        LocalDate today = LocalDate.now(clock);
+        CoverageRequest r = req == null ? new CoverageRequest(null, null, null) : req;
+        VersionRow draft = null;
+        List<String> warnings = new ArrayList<>();
+        if (r.draft() != null) {
+            boolean isDefault = r.policyId() != null && store.isDefault(enterCd, r.policyId())
+                    .orElseThrow(() -> AttendanceException.notFound("정책을 찾을 수 없어요"));
+            draft = withId(validate(enterCd, r.draft(), isDefault), r.policyId() == null ? NEW_POLICY_ID : r.policyId(),
+                    null);
+            priorityConflict(enterCd, r.policyId(), draft).ifPresent(warnings::add);
+        }
+        LocalDate d = r.date() != null ? r.date()
+                : draft != null && draft.effectiveFrom().isAfter(today) ? draft.effectiveFrom() : today;
+
+        List<VersionRow> candidates = new ArrayList<>();
+        VersionRow fallback = null;
+        for (List<VersionRow> rows : byPolicy(store.versions(enterCd)).values()) {
+            if (draft != null && rows.get(0).policyId() == draft.policyId()) {
+                continue;
+            }
+            VersionRow at = at(rows, d);
+            if (at == null || !at.active()) {
+                continue;
+            }
+            if (at.defaultPolicy()) {
+                fallback = at;
+            } else {
+                candidates.add(at);
+            }
+        }
+        if (draft != null && draft.active()) {
+            if (draft.defaultPolicy()) {
+                fallback = draft;
+            } else {
+                candidates.add(draft);
+            }
+        }
+        candidates.sort(Comparator.comparing(VersionRow::priority, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparingLong(VersionRow::policyId));
+
+        Set<Long> population = new LinkedHashSet<>(targets.targets(enterCd, ALL_ACTIVE_EMPLOYEES, d));
+        Map<Long, VersionRow> assigned = new HashMap<>();
+        Map<VersionRow, int[]> counts = new LinkedHashMap<>();     // [matched, applied, shadowed]
+        Map<VersionRow, List<Long>> shadowIds = new HashMap<>();
+        for (VersionRow v : candidates) {
+            TargetRule rule = v.targetRule() == null ? ALL_ACTIVE_EMPLOYEES : targets.fromJson(v.targetRule());
+            int[] c = new int[3];
+            List<Long> shadow = new ArrayList<>();
+            for (Long id : targets.targets(enterCd, rule, d)) {
+                if (!population.contains(id)) {
+                    continue;
+                }
+                c[0]++;
+                if (assigned.containsKey(id)) {
+                    c[2]++;
+                    if (shadow.size() < SHADOW_LIMIT) {
+                        shadow.add(id);
+                    }
+                } else {
+                    assigned.put(id, v);
+                    c[1]++;
+                }
+            }
+            counts.put(v, c);
+            shadowIds.put(v, shadow);
+        }
+
+        Set<Long> nameIds = shadowIds.values().stream().flatMap(List::stream).collect(Collectors.toSet());
+        Map<Long, Employee> people = nameIds.isEmpty() ? Map.of()
+                : employees.findByEnterCdAndEmpIdIn(enterCd, nameIds).stream()
+                        .collect(Collectors.toMap(Employee::getEmpId, Function.identity(), (a, b) -> a));
+        List<PolicyCoverage> out = new ArrayList<>();
+        for (VersionRow v : candidates) {
+            int[] c = counts.get(v);
+            List<CoveragePerson> shadowed = shadowIds.get(v).stream().map(id -> {
+                Employee e = people.get(id);
+                VersionRow got = assigned.get(id);
+                return new CoveragePerson(id, e == null ? null : e.getEmpNo(), e == null ? null : e.getName(),
+                        got.policyId() == NEW_POLICY_ID ? 0 : got.policyId(), got.name());
+            }).toList();
+            out.add(new PolicyCoverage(v.policyId() == NEW_POLICY_ID ? null : v.policyId(), v.name(), false,
+                    v.priority(), v == draft, c[0], c[1], c[2], shadowed));
+        }
+        int rest = population.size() - assigned.size();
+        if (fallback != null) {
+            out.add(new PolicyCoverage(fallback.policyId(), fallback.name(), true, null, fallback == draft,
+                    population.size(), rest, 0, List.of()));
+        }
+        return new Coverage(d, population.size(), fallback == null ? rest : 0, out, warnings);
+    }
+
+    /**
+     * 같은 우선순위를 쓰는 다른 사용 중 정책(적용 시작일 기준 그날 적용 행, 그 뒤 변경 행 포함)이 있으면 안내 문구.
+     * 같은 우선순위면 판정이 정책 ID 순이라는 보이지 않는 규칙으로 갈리므로 저장을 막는다.
+     */
+    private Optional<String> priorityConflict(String enterCd, Long policyId, VersionRow row) {
+        if (row.defaultPolicy() || !row.active() || row.priority() == null) {
+            return Optional.empty();
+        }
+        for (List<VersionRow> rows : byPolicy(store.versions(enterCd)).values()) {
+            if (policyId != null && rows.get(0).policyId() == policyId) {
+                continue;
+            }
+            List<VersionRow> check = new ArrayList<>();
+            VersionRow at = at(rows, row.effectiveFrom());
+            if (at != null) {
+                check.add(at);
+            }
+            rows.stream().filter(x -> x.effectiveFrom().isAfter(row.effectiveFrom())).forEach(check::add);
+            for (VersionRow x : check) {
+                if (x.active() && !x.defaultPolicy() && Objects.equals(x.priority(), row.priority())) {
+                    return Optional.of("우선순위 " + row.priority() + "은(는) '" + x.name() + "' 정책(" + x.effectiveFrom()
+                            + " 적용분)이 이미 쓰고 있어요. 다른 숫자를 골라 주세요");
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    private void requireUniquePriority(String enterCd, Long policyId, VersionRow row) {
+        priorityConflict(enterCd, policyId, row).ifPresent(m -> {
+            throw AttendanceException.badRequest(m);
+        });
+    }
+
     // ------------------------------------------------------------------ 저장
 
     /** 기본이 아닌 새 정책. */
@@ -160,6 +324,7 @@ public class AttendanceRecordPolicyService {
         String enterCd = user.enterCd();
         periods.lockAttendancePolicyBoundary(enterCd);
         VersionRow row = validate(enterCd, req, false);
+        requireUniquePriority(enterCd, null, row);
         long id = store.insertPolicy(enterCd, user.loginId());
         store.insertVersion(enterCd, withId(row, id, user.loginId()));
         return find(enterCd, id);
@@ -174,6 +339,7 @@ public class AttendanceRecordPolicyService {
         periods.lockAttendancePolicyBoundary(enterCd);
         store.lock(enterCd, policyId);
         VersionRow row = validate(enterCd, req, isDefault);
+        requireUniquePriority(enterCd, policyId, row);
         if (store.hasVersion(enterCd, policyId, row.effectiveFrom())) {
             throw AttendanceException.conflict(row.effectiveFrom() + " 부터 적용하는 변경이 이미 있어요");
         }

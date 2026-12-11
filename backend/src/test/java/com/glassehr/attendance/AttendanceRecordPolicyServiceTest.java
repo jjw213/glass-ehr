@@ -14,6 +14,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.glassehr.attendance.AttendanceRecordPolicyService.Applied;
+import com.glassehr.attendance.AttendanceRecordPolicyService.Coverage;
+import com.glassehr.attendance.AttendanceRecordPolicyService.CoverageRequest;
+import com.glassehr.attendance.AttendanceRecordPolicyService.PolicyCoverage;
 import com.glassehr.attendance.AttendanceRecordPolicyService.MissingPunch;
 import com.glassehr.attendance.AttendanceRecordPolicyService.PolicyRequest;
 import com.glassehr.attendance.AttendanceRecordPolicyService.RecordMode;
@@ -210,6 +213,89 @@ class AttendanceRecordPolicyServiceTest {
         service.change(hr, 1L, new PolicyRequest("기본 정책", null, null, RecordMode.SCHEDULE, null, null, null, null, null,
                 true, null, from, null));
         verify(store).insertVersion(eq(ENTER), any());
+    }
+
+    private void coverageFixture() {
+        rows.add(row(1, true, OLD, "기본 정책", null, null, "SCHEDULE", true));
+        rows.add(row(2, false, OLD, "공장", 10, "B", "PUNCH", true));
+        rows.add(row(3, false, OLD, "본사", 20, "A", "SCHEDULE", true));
+        when(targets.targets(ENTER, allActiveEmployees, TODAY)).thenReturn(List.of(1L, 2L, 3L, 4L));
+        when(targets.targets(ENTER, ruleB, TODAY)).thenReturn(List.of(1L, 2L));
+        when(targets.targets(ENTER, ruleA, TODAY)).thenReturn(List.of(2L, 3L, 9L)); // 9 = 재직자 아님(명시 포함 퇴직자)
+        Employee e2 = mock(Employee.class);
+        when(e2.getEmpId()).thenReturn(2L);
+        when(e2.getEmpNo()).thenReturn("E002");
+        when(e2.getName()).thenReturn("예시사원02");
+        when(employees.findByEnterCdAndEmpIdIn(eq(ENTER), any())).thenReturn(List.of(e2));
+    }
+
+    @Test
+    void 겹침_인원은_앞선_정책이_가져가고_명단에_어디로_갔는지_보인다() {
+        coverageFixture();
+
+        Coverage c = service.coverage(ENTER, null);
+
+        assertThat(c.employees()).isEqualTo(4);
+        assertThat(c.uncovered()).isZero();
+        assertThat(c.policies()).extracting(PolicyCoverage::policyId).containsExactly(2L, 3L, 1L);
+        PolicyCoverage factory = c.policies().get(0);
+        assertThat(factory.matched()).isEqualTo(2);
+        assertThat(factory.applied()).isEqualTo(2);
+        assertThat(factory.shadowedCount()).isZero();
+        PolicyCoverage office = c.policies().get(1);
+        assertThat(office.matched()).isEqualTo(2);      // 퇴직자 9는 세지 않음
+        assertThat(office.applied()).isEqualTo(1);
+        assertThat(office.shadowedCount()).isEqualTo(1);
+        assertThat(office.shadowed().get(0).empNo()).isEqualTo("E002");
+        assertThat(office.shadowed().get(0).policyId()).isEqualTo(2L);
+        assertThat(office.shadowed().get(0).policyName()).isEqualTo("공장");
+        PolicyCoverage def = c.policies().get(2);
+        assertThat(def.defaultPolicy()).isTrue();
+        assertThat(def.applied()).isEqualTo(1);         // 4번만 어느 정책에도 안 걸림
+    }
+
+    @Test
+    void 저장_전_미리보기는_새_정책을_넣어_계산하고_같은_우선순위는_경고한다() {
+        coverageFixture();
+        PolicyRequest everyone = new PolicyRequest("전원 간주", 5, null, RecordMode.SCHEDULE, null, null, null, null, null,
+                null, null, TODAY, null);
+
+        Coverage c = service.coverage(ENTER, new CoverageRequest(null, null, everyone));
+
+        assertThat(c.warnings()).isEmpty();
+        PolicyCoverage draft = c.policies().get(0);
+        assertThat(draft.draft()).isTrue();
+        assertThat(draft.policyId()).isNull();
+        assertThat(draft.applied()).isEqualTo(4);
+        assertThat(c.policies().get(1).shadowedCount()).isEqualTo(2);
+        verify(store, never()).insertVersion(anyString(), any());
+
+        PolicyRequest same = new PolicyRequest("전원 간주", 10, null, RecordMode.SCHEDULE, null, null, null, null, null,
+                null, null, TODAY, null);
+        assertThat(service.coverage(ENTER, new CoverageRequest(null, null, same)).warnings())
+                .singleElement().asString().contains("공장");
+    }
+
+    @Test
+    void 같은_우선순위는_저장_거부_사용_안_하는_정책과_자기_자신은_괜찮다() {
+        rows.add(row(1, true, OLD, "기본 정책", null, null, "SCHEDULE", true));
+        rows.add(row(2, false, OLD, "공장", 10, "B", "PUNCH", true));
+        rows.add(row(3, false, OLD, "예전", 30, null, "PUNCH", false));
+        LocalDate from = LocalDate.of(2027, 1, 1);
+        assertThatThrownBy(() -> service.create(hr, new PolicyRequest("본사", 10, null, RecordMode.SCHEDULE, null, null,
+                null, null, null, null, null, from, null)))
+                .isInstanceOfSatisfying(AttendanceException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.getMessage()).contains("공장");
+                });
+        verify(store, never()).insertPolicy(anyString(), anyString());
+
+        when(store.insertPolicy(ENTER, "hr1")).thenReturn(5L);
+        service.create(hr, new PolicyRequest("본사", 30, null, RecordMode.SCHEDULE, null, null, null, null, null, null,
+                null, from, null));
+        when(store.isDefault(ENTER, 2L)).thenReturn(Optional.of(false));
+        service.change(hr, 2L, new PolicyRequest("공장", 10, null, RecordMode.SCHEDULE, null, null, null, null, null, null,
+                null, LocalDate.of(2027, 2, 1), null));
     }
 
     private static void assertBad(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {

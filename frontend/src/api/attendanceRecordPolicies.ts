@@ -30,11 +30,27 @@ export interface RecordPolicy { policyId: number; defaultPolicy: boolean; curren
 export interface RecordPolicyList { today: string; minEffectiveFrom: string | null; policies: RecordPolicy[] }
 export interface AppliedPolicy { empId: number; date: string; policyId: number; defaultPolicy: boolean; version: PolicyVersion }
 
+/** 겹친 사원: 이 정책 조건에도 걸리지만 앞선 정책(policyId, 저장 전 새 정책이면 0)을 받는다. */
+export interface CoveragePerson { empId: number; empNo: string | null; name: string | null; policyId: number; policyName: string }
+/**
+ * 정책 하나의 기준일 인원(재직 사원). matched = 조건에 걸리는 수, applied = 실제로 받는 수,
+ * shadowedCount = 조건엔 걸리지만 앞선 정책을 받는 수(shadowed 는 앞 50명). policyId null = 저장 전 새 정책.
+ */
+export interface PolicyCoverage {
+  policyId: number | null; name: string; defaultPolicy: boolean; priority: number | null; draft: boolean;
+  matched: number; applied: number; shadowedCount: number; shadowed: CoveragePerson[];
+}
+/** uncovered = 기본 정책이 없어 정책을 못 받는 재직 사원 수, warnings = 저장 전 내용의 문제(같은 우선순위 등). */
+export interface PolicyCoverageResult { date: string; employees: number; uncovered: number; policies: PolicyCoverage[]; warnings: string[] }
+export interface CoverageRequest { date?: string; policyId?: number | null; draft?: PolicyRequest }
+
 export interface RecordPolicyApi {
   list(): Promise<RecordPolicyList>;
   create(req: PolicyRequest): Promise<RecordPolicy>;
   change(policyId: number, req: PolicyRequest): Promise<RecordPolicy>;
   applied(empId: number, date?: string): Promise<AppliedPolicy>;
+  /** 정책별 인원·겹침. draft 가 있으면 저장하지 않고 그 내용으로 계산(미리보기). 없으면 화면에서 인원을 숨긴다. */
+  coverage?(req?: CoverageRequest): Promise<PolicyCoverageResult>;
 }
 
 export const httpRecordPolicyApi: RecordPolicyApi = {
@@ -42,6 +58,7 @@ export const httpRecordPolicyApi: RecordPolicyApi = {
   create: (req) => call('POST', '/attendance/record-policies', req),
   change: (id, req) => call('POST', `/attendance/record-policies/${id}/versions`, req),
   applied: (empId, date) => call('GET', `/attendance/record-policies/applied?empId=${empId}${date ? `&date=${date}` : ''}`),
+  coverage: (req) => call('POST', '/attendance/record-policies/coverage', req ?? {}),
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
