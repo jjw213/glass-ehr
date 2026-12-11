@@ -37,8 +37,9 @@ CREATE TABLE attendance_record_policy_log (
     created_by     VARCHAR2(50 CHAR)   NOT NULL,
     created_at     TIMESTAMP(6)        DEFAULT SYSTIMESTAMP NOT NULL,
 
-    CONSTRAINT pk_att_record_policy_log PRIMARY KEY (log_id),
+    CONSTRAINT pk_att_record_policy_log PRIMARY KEY (enter_cd, log_id),
     CONSTRAINT fk_att_record_policy_log_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_att_record_policy_log_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_att_record_policy_log_act CHECK (action IN ('END', 'DELETE')),
     CONSTRAINT ck_att_record_policy_log_yn CHECK (default_yn IN ('Y', 'N'))
 );
