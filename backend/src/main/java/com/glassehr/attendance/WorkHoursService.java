@@ -326,7 +326,7 @@ public class WorkHoursService {
                     }
                 }
                 work = excludeClaimedWork(work, claimedWork);
-                claimedWork.addAll(work);
+                claimedWork.addAll(actualWork(work, breaks));
                 WorkHoursLegalRules.Applied applied = appliedByDate.computeIfAbsent(d, legalRules::asOf);
                 inputs.add(new DayInput(d, kind, contract, work, breaks, leave, applied.rules()));
                 metas.add(new Meta(pattern.map(WorkPattern::getPatternId).orElse(null), shift, issues, applied,
@@ -335,6 +335,14 @@ public class WorkHoursService {
             out.add(new WeekCalc(inputs, metas, WorkHoursCalculator.calculateWeek(inputs)));
         }
         return out;
+    }
+
+    /**
+     * 그날 실제로 일한 구간(근로 구간 − 휴게). 다음 날짜에서 빼는 "선점 구간"은 이것만 쓴다 — 앞 날짜의 휴게 시각까지
+     * 선점하면 근무유형이 야간조→주간조로 바뀌어 일정이 겹칠 때 다음 날 실제 근로가 사라진다(#285 리뷰).
+     */
+    static List<Interval> actualWork(List<Interval> work, List<Interval> breaks) {
+        return excludeClaimedWork(work, breaks);
     }
 
     /** 앞 날짜에 이미 귀속된 절대 시각 구간을 현재 날짜의 근로 구간에서 뺀다. */

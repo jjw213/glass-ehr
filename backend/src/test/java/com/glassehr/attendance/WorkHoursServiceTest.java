@@ -165,6 +165,29 @@ class WorkHoursServiceTest {
     }
 
     @Test
+    void 다음_날짜에서는_앞_날짜의_휴게를_뺀_실근로_구간만_뺀다() {
+        // 월 22:00~화 07:00(휴게 05:00~06:00) 야간조 다음 화 05:00~14:00(휴게 10:00~11:00) 주간조: 실제 겹친 근로는 06:00~07:00 뿐.
+        LocalDate tue = MON.plusDays(1);
+        WorkHoursCalculator.Interval monWork = new WorkHoursCalculator.Interval(MON.atTime(22, 0), tue.atTime(7, 0));
+        List<WorkHoursCalculator.Interval> monBreaks = List.of(
+                new WorkHoursCalculator.Interval(tue.atTime(5, 0), tue.atTime(6, 0)));
+        List<WorkHoursCalculator.Interval> claimed = WorkHoursService.actualWork(List.of(monWork), monBreaks);
+
+        List<WorkHoursCalculator.Interval> tueWork = WorkHoursService.excludeClaimedWork(
+                List.of(new WorkHoursCalculator.Interval(tue.atTime(5, 0), tue.atTime(14, 0))), claimed);
+        List<WorkHoursCalculator.Interval> tueActual = WorkHoursService.actualWork(tueWork,
+                List.of(new WorkHoursCalculator.Interval(tue.atTime(10, 0), tue.atTime(11, 0))));
+
+        java.util.function.ToLongFunction<List<WorkHoursCalculator.Interval>> minutes = l -> l.stream()
+                .mapToLong(i -> java.time.Duration.between(i.start(), i.end()).toMinutes()).sum();
+        assertThat(minutes.applyAsLong(claimed)).isEqualTo(480);
+        assertThat(tueWork).containsExactly(
+                new WorkHoursCalculator.Interval(tue.atTime(5, 0), tue.atTime(6, 0)),
+                new WorkHoursCalculator.Interval(tue.atTime(7, 0), tue.atTime(14, 0)));
+        assertThat(minutes.applyAsLong(claimed) + minutes.applyAsLong(tueActual)).isEqualTo(900);
+    }
+
+    @Test
     void 간주_정책에서_휴일근로_신청의_휴게는_구간_안의_근무유형_휴게와_중복_공제하지_않는다() {
         recordPolicyIs(d -> SCHEDULE);
         LocalDate sun = MON.plusDays(6);
