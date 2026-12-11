@@ -261,6 +261,13 @@ describe('휴가 신청 화면', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('잔여 연차(11.5일)보다 많이 신청할 수 없어요');
   });
 
+  it('잔여 연차 조회가 실패하면 오류를 보여 준다', async () => {
+    const api = createMockLeaveApi();
+    vi.spyOn(api, 'balance').mockRejectedValueOnce(new Error('잔여 연차 조회 권한이 없어요'));
+    await render(api);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('잔여 연차 조회 권한이 없어요');
+  });
+
   it('팀 현황 권한이 없으면 메시지만 보인다', async () => {
     const api = createMockLeaveApi();
     vi.spyOn(api, 'team').mockRejectedValue(new Error('부서를 정해 주세요'));

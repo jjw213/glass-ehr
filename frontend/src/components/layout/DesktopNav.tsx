@@ -40,7 +40,7 @@ export function DesktopNav() {
         <div className="topbar__group">
           <button className="glass iconbtn" aria-label="필터" onClick={() => toast('대시보드 위젯 편집은 준비 중이에요')}><LuSlidersHorizontal /></button>
           {moduleEnabled('attendance', me.modules) && (
-            <button className="glass iconbtn" aria-label="근태 · 휴가" onClick={() => go('attendance')}><LuCalendarDays /></button>
+            <button className="glass iconbtn" aria-label="오늘 근무" onClick={() => go('attendance')}><LuCalendarDays /></button>
           )}
         </div>
 
