@@ -1,5 +1,5 @@
 /**
- * 데모(VITE_API=mock)용 근태코드 시드(#143). 백엔드 V041__attendance_code.sql 과 같게 유지한다
+ * 데모(VITE_API=mock)용 근태코드 시드(#143). 백엔드 V041__attendance_code.sql·V091(#162 표시 이름) 과 같게 유지한다
  * (src/api/attendanceCodes.test.ts 가 SQL 파일과 비교한다).
  * 법정 기준값(legal_rate)은 데모에 두지 않는다(값은 서버 기준값 테이블에서만 읽는다). 데모 화면은 '기준값 미등록'으로 보인다.
  */
@@ -36,6 +36,9 @@ const leave = (
   leave: {
     unitDay: true, unitHalfDay: d.halfDay ?? false, unitHour: false, paid: d.paid, proofRequired: d.proof,
     annualLimitDays: null, genderLimit: d.gender ?? null, legalBasis: d.basis ?? null, legalValues: system ? LEGAL[code] ?? [] : [],
+    // V091(#162): 법정휴가(임신·출산·건강·가족 돌봄)와 병가는 팀원에게 '휴가'로 보인다. 사유는 결재선 밖에 숨김.
+    unitQuarterDay: false, displayName: processType === 'STATUTORY' || code === 'SICK' ? '휴가' : null, hideReason: true,
+    minConsecutiveDays: null, maxConsecutiveDays: null,
   },
 });
 const att = (code: string, name: string, sortOrder: number): AttendanceCode => ({

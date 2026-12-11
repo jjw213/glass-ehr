@@ -37,16 +37,24 @@ export interface LegalValue { itemCode: string; label: string; value: number | n
  * 휴가 종류 상세 설정.
  * @property paid null = 법정휴가(유급 기간은 legalValues)
  * @property annualLimitDays null = 한도 없음
+ * @property unitQuarterDay 반반차(2시간) 허용(#162)
+ * @property displayName 팀원(본인·결재선·인사담당자 밖)에게 보일 이름. null = 실제 이름(#162)
+ * @property hideReason 신청 사유를 결재선 밖 사람에게 숨김(#162)
+ * @property minConsecutiveDays·maxConsecutiveDays 한 번(이어진 신청 포함)에 쓰는 휴가일 수 제한. null = 제한 없음.
+ *   회사 운영 설정이고 법정 수치가 아니다(법정 일수는 legalValues)
  */
 export interface LeaveDetail {
   unitDay: boolean; unitHalfDay: boolean; unitHour: boolean; paid: boolean | null; proofRequired: boolean;
   annualLimitDays: number | null; genderLimit: 'F' | 'M' | null; legalBasis: string | null; legalValues: LegalValue[];
+  unitQuarterDay: boolean; displayName: string | null; hideReason: boolean;
+  minConsecutiveDays: number | null; maxConsecutiveDays: number | null;
 }
 export interface AttendanceCode {
   groupCode: string; code: string; name: string; description: string | null; sortOrder: number; active: boolean;
   system: boolean; processType: string; inUse: boolean; usageCount: number; leave: LeaveDetail | null;
 }
-export type LeaveDetailInput = Pick<LeaveDetail, 'unitDay' | 'unitHalfDay' | 'unitHour' | 'paid' | 'proofRequired' | 'annualLimitDays'>;
+export type LeaveDetailInput = Pick<LeaveDetail, 'unitDay' | 'unitHalfDay' | 'unitHour' | 'paid' | 'proofRequired' | 'annualLimitDays'
+  | 'unitQuarterDay' | 'displayName' | 'hideReason' | 'minConsecutiveDays' | 'maxConsecutiveDays'>;
 export interface AttendanceCodeUpdate {
   name: string; description: string | null; sortOrder: number; active: boolean; processType: string; leave: LeaveDetailInput | null;
 }
@@ -69,20 +77,32 @@ export const httpAttendanceCodeApi: AttendanceCodeApi = {
 
 /** 휴가 상세 설정 입력 검사. 백엔드 LeaveDetailRequest·AttendanceCodeService 와 같은 규칙(서버도 다시 검사한다). */
 export function validateLeave(processType: string, d: LeaveDetailInput, system: boolean): string | null {
-  if (!d.unitDay && !d.unitHalfDay && !d.unitHour) return '사용 단위를 하나 이상 골라 주세요';
+  if (!d.unitDay && !d.unitHalfDay && !d.unitQuarterDay && !d.unitHour) return '사용 단위를 하나 이상 골라 주세요';
+  if ((d.displayName?.trim().length ?? 0) > 50) return '표시 이름은 50자 이내로 써 주세요';
+  const days = (n: number | null, label: string) => {
+    if (n === null) return null;
+    if (!Number.isFinite(n) || n < 0.5) return `${label}는 0.5일 이상이어야 해요`;
+    if (n > 366) return `${label}는 366일 이하여야 해요`;
+    if (Math.round(n * 10) !== n * 10) return `${label}는 소수 첫째 자리까지 써 주세요`;
+    return null;
+  };
+  const consec = days(d.minConsecutiveDays, '최소 연속 사용 일수') ?? days(d.maxConsecutiveDays, '최대 연속 사용 일수');
+  if (consec) return consec;
+  if (d.minConsecutiveDays !== null && d.maxConsecutiveDays !== null && d.minConsecutiveDays > d.maxConsecutiveDays) {
+    return '최소 연속 사용 일수는 최대 연속 사용 일수보다 클 수 없어요';
+  }
   if (system) return null;   // 기본 코드의 유급 여부·한도는 바꾸지 않는다
   if (d.paid === null) return '유급 여부를 정해 주세요';
   if (processType === 'UNPAID' && d.paid) return '무급휴가는 유급으로 둘 수 없어요';
-  const n = d.annualLimitDays;
-  if (n !== null) {
-    if (!Number.isFinite(n) || n < 0.5) return '연간 한도는 0.5일 이상이어야 해요';
-    if (n > 366) return '연간 한도는 366일 이하여야 해요';
-    if (Math.round(n * 10) !== n * 10) return '연간 한도는 소수 첫째 자리까지 써 주세요';
-  }
-  return null;
+  return days(d.annualLimitDays, '연간 한도');
 }
 
 const clean = (s: string | null) => (s && s.trim() ? s.trim() : null);
+/** 표시 이름·사유 숨김·반반차·연속 일수(#162). 기본 코드도 회사가 정한다(백엔드 AttendanceCodeService.applyUsage). */
+const usage = (d: LeaveDetailInput) => ({
+  unitQuarterDay: d.unitQuarterDay, displayName: clean(d.displayName), hideReason: d.hideReason,
+  minConsecutiveDays: d.minConsecutiveDays, maxConsecutiveDays: d.maxConsecutiveDays,
+});
 
 /** 브라우저 안의 가짜 백엔드. 새로 고치면 시드로 돌아간다. usages 는 `그룹/코드` → 사용처 테이블(공통코드 데모와 같은 키). */
 export function createMockAttendanceCodeApi(opts: { usages?: Record<string, UsageTable[]> } = {}): AttendanceCodeApi {
@@ -113,9 +133,9 @@ export function createMockAttendanceCodeApi(opts: { usages?: Record<string, Usag
     const d = input.leave;
     if (system && cur) {
       if (d.paid !== cur.paid || d.annualLimitDays !== cur.annualLimitDays) throw new ApiError(409, '법정휴가·연차의 유급 여부와 일수는 법령 기준값을 따라요. 바꿀 수 없어요');
-      return { ...cur, unitDay: d.unitDay, unitHalfDay: d.unitHalfDay, unitHour: d.unitHour, proofRequired: d.proofRequired };
+      return { ...cur, ...usage(d), unitDay: d.unitDay, unitHalfDay: d.unitHalfDay, unitHour: d.unitHour, proofRequired: d.proofRequired };
     }
-    return { ...d, genderLimit: cur?.genderLimit ?? null, legalBasis: cur?.legalBasis ?? null, legalValues: cur?.legalValues ?? [] };
+    return { ...d, ...usage(d), genderLimit: cur?.genderLimit ?? null, legalBasis: cur?.legalBasis ?? null, legalValues: cur?.legalValues ?? [] };
   };
   return {
     async list(g) {
