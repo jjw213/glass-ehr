@@ -103,10 +103,6 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
     @Override
     public void onApproved(String enterCd, long requestRef) {
         LeaveRequest r = lock(enterCd, requestRef);
-        // 같은 사원의 신청·승인·반려·회수와 연속 사용 일수 검사, 원장 쓰기를 사원 행 잠금으로 줄 세운다
-        // (신청 서비스와 같은 잠금). 잠금 순서는 신청 행 → 사원 행으로 통일한다.
-        lockEmployee(r);
-        validateConsecutive(r);
         LocalDateTime now = now();
         LocalDate today = now.toLocalDate();
         LocalDate recalcTo = r.getEndDate().isAfter(today) ? today : r.getEndDate();
@@ -121,6 +117,10 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
         for (YearMonth m = firstUnchecked; !m.isAfter(YearMonth.from(r.getEndDate())); m = m.plusMonths(1)) {
             periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, m);
         }
+        // 신청 경로와 같게 근태 월 행을 먼저 잠그고 사원 행을 잠가, 같은 사원의 신청·승인이
+        // 월 행과 사원 행을 서로 반대 순서로 기다리는 교착 상태를 막는다. 신청 행은 승인 대상을 고정하기 위해 가장 먼저 잠근다.
+        lockEmployee(r);
+        validateConsecutive(r);
         if (r.getProcessType() == LeaveRequest.ProcessType.ANNUAL) {
             AnnualLeaveAllocator.Result result = annual.recordUse(r, now);
             if (!result.ok()) {

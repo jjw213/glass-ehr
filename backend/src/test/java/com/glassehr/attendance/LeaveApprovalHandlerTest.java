@@ -267,6 +267,21 @@ class LeaveApprovalHandlerTest {
     }
 
     @Test
+    void 승인은_근태_월_행을_사원_행보다_먼저_잠근다() {
+        // 신청이 근태 월 → 사원 순서로 잠그므로 승인도 같은 순서를 지켜 교착 상태를 막는다.
+        LeaveRequest r = request(LeaveRequest.ProcessType.COMPANY, MON, MON, 1);
+
+        handler.onApproved(ENTER, 77L);
+
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(requests, store, employees, leaveService);
+        order.verify(requests).findForUpdate(ENTER, 77L);
+        order.verify(store).lockStage(eq(ENTER), eq(WorkPeriodKind.ATTENDANCE_MONTH),
+                eq(YearMonth.from(MON)), any());
+        order.verify(employees).findForUpdate(ENTER, 5L);
+        order.verify(leaveService).checkConsecutive(r);
+    }
+
+    @Test
     void 반려_회수는_사원_행을_잠근_뒤_연속_사용_일수를_다시_검사한다() {
         // 같은 사원의 양끝 신청을 동시에 회수해 가운데 1일만 남는 경쟁을 막으려면 재검증 전에 사원 단위로 줄 세운다.
         LeaveRequest r = request(LeaveRequest.ProcessType.COMPANY, MON, MON, 1);
