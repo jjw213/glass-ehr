@@ -76,9 +76,17 @@ public final class LeaveDtos {
             List<TypeUsageView> types) {
     }
 
-    /** 팀 휴가 현황의 한 건(사유·증빙은 보이지 않는다). */
+    /**
+     * 팀 휴가 현황의 한 건. 증빙은 보이지 않는다(#162): leaveTypeName 은 본인·결재선·인사담당자에게는 실제 이름, 다른 팀원에게는
+     * 종류별 '팀원에게 보일 이름'. reason 은 본인·결재선·인사담당자이거나 사유 숨김이 꺼진 종류일 때만 있고 그 밖은 null.
+     */
     public record TeamLeaveView(long requestId, long empId, String empName, String leaveTypeName, String unit,
-            LocalDate startDate, LocalDate endDate, String status, List<LocalDate> leaveDates) {
+            LocalDate startDate, LocalDate endDate, String status, List<LocalDate> leaveDates, String reason) {
+
+        public TeamLeaveView(long requestId, long empId, String empName, String leaveTypeName, String unit,
+                LocalDate startDate, LocalDate endDate, String status, List<LocalDate> leaveDates) {
+            this(requestId, empId, empName, leaveTypeName, unit, startDate, endDate, status, leaveDates, null);
+        }
     }
 
     public record TeamView(Long deptId, LocalDate from, LocalDate to, List<TeamLeaveView> leaves) {
