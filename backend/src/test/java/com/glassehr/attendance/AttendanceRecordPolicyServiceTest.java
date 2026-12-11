@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -35,6 +36,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 
 /** 근태 실적 기준 정책(#284): 우선순위·대상 조건으로 직원별 적용 정책, 마감 달 이전 시작일 거부, 새 행으로 변경. */
@@ -151,6 +153,19 @@ class AttendanceRecordPolicyServiceTest {
         service.create(hr, req(LocalDate.of(2026, 12, 1), RecordMode.PUNCH, MissingPunch.NEEDS_REVIEW));
         verify(store).insertVersion(eq(ENTER), any());
         assertThat(service.list(ENTER).minEffectiveFrom()).isEqualTo(LocalDate.of(2026, 12, 1));
+    }
+
+    @Test
+    void 정책_저장은_근태_마감과_공통_잠금을_잡은_뒤_마감일을_검사한다() {
+        when(store.insertPolicy(ENTER, "hr1")).thenReturn(5L);
+
+        service.create(hr, req(LocalDate.of(2027, 1, 1), RecordMode.SCHEDULE, null));
+
+        InOrder order = inOrder(periods, store);
+        order.verify(periods).lockAttendancePolicyBoundary(ENTER);
+        order.verify(periods).latestLocked(ENTER, WorkPeriodKind.ATTENDANCE_MONTH);
+        order.verify(store).insertPolicy(ENTER, "hr1");
+        order.verify(store).insertVersion(eq(ENTER), any());
     }
 
     @Test

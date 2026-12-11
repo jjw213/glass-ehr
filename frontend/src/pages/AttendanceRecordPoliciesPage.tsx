@@ -117,7 +117,6 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
     try { setApplied(await api.applied(id, date || undefined)); } catch (ex) { setApplied(null); fail(ex); }
   };
 
-  const nameOf = (id: number) => data?.policies.find((p) => p.policyId === id)?.versions.at(-1)?.name ?? `#${id}`;
   const history = (data?.policies ?? []).flatMap((p) => p.versions.map((v) => ({ p, v })))
     .sort((a, b) => (b.v.createdAt ?? '').localeCompare(a.v.createdAt ?? ''));
   const f = editing?.form;
@@ -174,7 +173,7 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
         </form>
         {applied && (
           <p role="status">
-            {applied.date} 사원 {applied.empId}: <b>{nameOf(applied.policyId)}</b>{applied.defaultPolicy && ' (어느 정책에도 안 걸려 기본 정책)'} — {summary(applied.version)}
+            {applied.date} 사원 {applied.empId}: <b>{applied.version.name}</b>{applied.defaultPolicy && ' (어느 정책에도 안 걸려 기본 정책)'} — {summary(applied.version)}
           </p>
         )}
       </Card>

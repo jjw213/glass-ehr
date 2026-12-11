@@ -158,6 +158,7 @@ public class AttendanceRecordPolicyService {
     @Transactional
     public PolicyView create(AuthUser user, PolicyRequest req) {
         String enterCd = user.enterCd();
+        periods.lockAttendancePolicyBoundary(enterCd);
         VersionRow row = validate(enterCd, req, false);
         long id = store.insertPolicy(enterCd, user.loginId());
         store.insertVersion(enterCd, withId(row, id, user.loginId()));
@@ -170,6 +171,7 @@ public class AttendanceRecordPolicyService {
         String enterCd = user.enterCd();
         boolean isDefault = store.isDefault(enterCd, policyId)
                 .orElseThrow(() -> AttendanceException.notFound("정책을 찾을 수 없어요"));
+        periods.lockAttendancePolicyBoundary(enterCd);
         store.lock(enterCd, policyId);
         VersionRow row = validate(enterCd, req, isDefault);
         if (store.hasVersion(enterCd, policyId, row.effectiveFrom())) {

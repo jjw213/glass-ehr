@@ -104,4 +104,22 @@ describe('RecordPolicyManager', () => {
     expect(toast).toHaveBeenCalledWith('사무직 정책을 저장했어요');
     expect(host.querySelector('table[aria-label="정책"]')!.textContent).toContain('사무직');
   });
+
+  it('직원별 적용 결과에는 기준일에 적용된 버전의 정책명을 표시한다', async () => {
+    const api = createMockRecordPolicyApi(() => '2026-12-11');
+    const policy = await api.create(req({ name: '과거 정책명', effectiveFrom: '2026-01-01' }));
+    await api.change(policy.policyId, req({ name: '미래 정책명', effectiveFrom: '2027-01-01' }));
+    const toast = vi.fn();
+    await act(async () => { root.render(<RecordPolicyManager api={api} toast={toast} />); });
+    await flush();
+
+    const q = (label: string) => host.querySelector(`[aria-label="${label}"]`) as HTMLInputElement;
+    await act(async () => { type(q('사원 ID'), '7'); type(q('기준일'), '2026-06-01'); });
+    await act(async () => { (q('사원 ID').closest('form') as HTMLFormElement).requestSubmit(); });
+    await flush();
+
+    const result = host.querySelector('[role="status"]')!.textContent;
+    expect(result).toContain('과거 정책명');
+    expect(result).not.toContain('미래 정책명');
+  });
 });

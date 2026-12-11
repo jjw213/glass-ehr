@@ -46,6 +46,14 @@ public class WorkPeriodStore {
         return m.format(MONTH);
     }
 
+    /**
+     * 근태 마감과 마감일에 의존하는 정책 저장이 공유하는 법인 단위 잠금.
+     * 마감 월 행은 아직 없을 수도 있으므로 항상 존재하는 법인 행을 잠근다.
+     */
+    public void lockAttendancePolicyBoundary(String enterCd) {
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE", String.class, enterCd);
+    }
+
     /** 저장된 단계. 행이 없으면 빈 값(= 첫 단계). 잠그지 않는다. */
     public Optional<String> stage(String enterCd, WorkPeriodKind kind, YearMonth m) {
         return jdbc.queryForList("SELECT stage FROM work_period WHERE enter_cd = ? AND period_kind = ? AND period_month = ?",
