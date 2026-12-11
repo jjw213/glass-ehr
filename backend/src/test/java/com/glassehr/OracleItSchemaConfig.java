@@ -579,6 +579,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V088__tenant_module_option.sql"))
                     .execute(dataSource);
         }
+        Integer attendanceRecordPolicy = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_RECORD_POLICY'", Integer.class);
+        if (attendanceRecordPolicy == null || attendanceRecordPolicy == 0) {
+            // #284: 법인별 근태 실적 기준 정책
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V089__attendance_record_policy.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

@@ -46,6 +46,14 @@ public class WorkPeriodStore {
         return m.format(MONTH);
     }
 
+    /**
+     * 근태 마감과 마감일에 의존하는 정책 저장이 공유하는 법인 단위 잠금.
+     * 마감 월 행은 아직 없을 수도 있으므로 항상 존재하는 법인 행을 잠근다.
+     */
+    public void lockAttendancePolicyBoundary(String enterCd) {
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE", String.class, enterCd);
+    }
+
     /** 저장된 단계. 행이 없으면 빈 값(= 첫 단계). 잠그지 않는다. */
     public Optional<String> stage(String enterCd, WorkPeriodKind kind, YearMonth m) {
         return jdbc.queryForList("SELECT stage FROM work_period WHERE enter_cd = ? AND period_kind = ? AND period_month = ?",
@@ -75,6 +83,17 @@ public class WorkPeriodStore {
         jdbc.update("INSERT INTO work_period_hist (enter_cd, period_kind, period_month, action, from_stage, to_stage,"
                 + " reason, actor_login_id, actor_emp_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, kind.name(),
                 month(m), action, from, to, reason, actorLoginId, actorEmpId);
+    }
+
+    /** 잠긴 단계({@link WorkPeriodKind#isLocked})인 가장 늦은 월. 없으면 빈 값. 잠그지 않는다. */
+    public Optional<YearMonth> latestLocked(String enterCd, WorkPeriodKind kind) {
+        List<String> locked = kind.stages().subList(kind.indexOf(kind.lockStage()), kind.stages().size());
+        String in = String.join(", ", java.util.Collections.nCopies(locked.size(), "?"));
+        List<Object> args = new ArrayList<>(List.of(enterCd, kind.name()));
+        args.addAll(locked);
+        String max = jdbc.queryForObject("SELECT MAX(period_month) FROM work_period WHERE enter_cd = ?"
+                + " AND period_kind = ? AND stage IN (" + in + ")", String.class, args.toArray());
+        return Optional.ofNullable(max).map(v -> YearMonth.parse(v, MONTH));
     }
 
     public List<HistRow> history(String enterCd, WorkPeriodKind kind, YearMonth m) {

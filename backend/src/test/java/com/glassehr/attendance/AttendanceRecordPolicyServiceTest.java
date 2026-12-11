@@ -1,0 +1,219 @@
+package com.glassehr.attendance;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.glassehr.attendance.AttendanceRecordPolicyService.Applied;
+import com.glassehr.attendance.AttendanceRecordPolicyService.MissingPunch;
+import com.glassehr.attendance.AttendanceRecordPolicyService.PolicyRequest;
+import com.glassehr.attendance.AttendanceRecordPolicyService.RecordMode;
+import com.glassehr.attendance.AttendanceRecordPolicyStore.VersionRow;
+import com.glassehr.auth.AuthUser;
+import com.glassehr.employee.Employee;
+import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.target.TargetEvaluator;
+import com.glassehr.target.TargetRule;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.http.HttpStatus;
+
+/** 근태 실적 기준 정책(#284): 우선순위·대상 조건으로 직원별 적용 정책, 마감 달 이전 시작일 거부, 새 행으로 변경. */
+class AttendanceRecordPolicyServiceTest {
+
+    private static final String ENTER = "C001";
+    private static final LocalDate TODAY = LocalDate.of(2026, 12, 11);
+    private static final LocalDate OLD = LocalDate.of(2000, 1, 1);
+
+    private final AttendanceRecordPolicyStore store = mock(AttendanceRecordPolicyStore.class);
+    private final TargetEvaluator targets = mock(TargetEvaluator.class);
+    private final WorkPeriodGuard periods = mock(WorkPeriodGuard.class);
+    private final EmployeeRepository employees = mock(EmployeeRepository.class);
+    private final AttendanceRecordPolicyService service = new AttendanceRecordPolicyService(store, targets, periods,
+            employees, Clock.fixed(TODAY.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant(), ZoneId.of("Asia/Seoul")));
+    private final AuthUser hr = new AuthUser("T001", ENTER, ENTER, "hr1", 1L, Set.of("HR"), Set.of(), Set.of(),
+            "127.0.0.1");
+    private final List<VersionRow> rows = new ArrayList<>();
+    private final TargetRule ruleA = new TargetRule(1, List.of(), List.of(101L), List.of());
+    private final TargetRule ruleB = new TargetRule(1, List.of(), List.of(102L), List.of());
+    private final TargetRule allActiveEmployees = new TargetRule(1, List.of(), List.of(), List.of());
+
+    @BeforeEach
+    void setUp() {
+        when(store.versions(ENTER)).thenReturn(rows);
+        // 저장한 행은 다음 조회에 보인다(저장 후 화면 응답을 다시 읽으므로)
+        doAnswer(inv -> rows.add(inv.getArgument(1))).when(store).insertVersion(eq(ENTER), any());
+        when(employees.findByEnterCdAndEmpId(eq(ENTER), any())).thenReturn(Optional.of(mock(Employee.class)));
+        when(periods.latestLocked(ENTER, WorkPeriodKind.ATTENDANCE_MONTH)).thenReturn(Optional.empty());
+        when(targets.fromJson("A")).thenReturn(ruleA);
+        when(targets.fromJson("B")).thenReturn(ruleB);
+        when(targets.matches(eq(ENTER), anyLong(), eq(allActiveEmployees), any(LocalDate.class))).thenReturn(true);
+    }
+
+    private static VersionRow row(long id, boolean def, LocalDate from, String name, Integer prio, String target,
+            String mode, boolean active) {
+        return new VersionRow(id, def, from, name, prio, target, mode, "PUNCH".equals(mode) ? "ABSENT" : null, false, 0,
+                false, 0, false, active, null, "hr1", LocalDateTime.of(2026, 1, 1, 0, 0));
+    }
+
+    private static PolicyRequest req(LocalDate from, RecordMode mode, MissingPunch missing) {
+        return new PolicyRequest("현장직", 1, null, mode, missing, null, null, null, null, null, null, from, null);
+    }
+
+    @Test
+    void 우선순위가_앞선_정책부터_대상_조건을_보고_안_걸리면_기본_정책() {
+        rows.add(row(1, true, OLD, "기본 정책", null, null, "SCHEDULE", true));
+        rows.add(row(2, false, OLD, "본사", 20, "A", "SCHEDULE", true));
+        rows.add(row(3, false, OLD, "공장", 10, "B", "PUNCH", true));
+        when(targets.matches(ENTER, 7L, ruleA, TODAY)).thenReturn(true);
+        when(targets.matches(ENTER, 7L, ruleB, TODAY)).thenReturn(true);
+        when(targets.matches(ENTER, 8L, ruleA, TODAY)).thenReturn(true);
+
+        Applied both = service.resolve(ENTER, 7L, TODAY);
+        assertThat(both.policyId()).isEqualTo(3); // 두 정책에 걸리면 우선순위 10 이 20 보다 먼저
+        assertThat(both.version().recordMode()).isEqualTo(RecordMode.PUNCH);
+        assertThat(both.defaultPolicy()).isFalse();
+        assertThat(service.resolve(ENTER, 8L, TODAY).policyId()).isEqualTo(2);
+        Applied none = service.resolve(ENTER, 9L, TODAY);
+        assertThat(none.policyId()).isEqualTo(1);
+        assertThat(none.defaultPolicy()).isTrue();
+    }
+
+    @Test
+    void 기준일에_적용되는_행으로_보고_끈_정책은_건너뛴다() {
+        rows.add(row(1, true, OLD, "기본 정책", null, null, "PUNCH", true));
+        rows.add(row(1, true, LocalDate.of(2027, 1, 1), "기본 정책", null, null, "SCHEDULE", true));
+        rows.add(row(2, false, OLD, "전체", 1, null, "PUNCH", true));
+        rows.add(row(2, false, LocalDate.of(2026, 12, 1), "전체", 1, null, "PUNCH", false));
+        rows.add(row(3, false, LocalDate.of(2027, 1, 1), "새 정책", 5, null, "PUNCH", true));
+
+        Applied before = service.resolve(ENTER, 7L, LocalDate.of(2026, 11, 30));
+        assertThat(before.policyId()).isEqualTo(2); // 대상 조건 없음 = 모든 재직 사원
+        Applied off = service.resolve(ENTER, 7L, LocalDate.of(2026, 12, 31));
+        assertThat(off.policyId()).isEqualTo(1);
+        assertThat(off.version().recordMode()).isEqualTo(RecordMode.PUNCH);
+        Applied next = service.resolve(ENTER, 7L, LocalDate.of(2027, 1, 1));
+        assertThat(next.policyId()).isEqualTo(3); // 시작 전 정책은 시작일부터
+    }
+
+    @Test
+    void 대상_조건이_없는_정책은_퇴직자를_명시한_후순위_정책을_가로채지_않는다() {
+        LocalDate afterRetirement = LocalDate.of(2026, 11, 30);
+        rows.add(row(1, true, OLD, "기본 정책", null, null, "SCHEDULE", true));
+        rows.add(row(2, false, OLD, "모든 재직 사원", 1, null, "PUNCH", true));
+        rows.add(row(3, false, OLD, "퇴직자 명시 포함", 2, "A", "SCHEDULE", true));
+        when(targets.matches(ENTER, 7L, allActiveEmployees, afterRetirement)).thenReturn(false);
+        when(targets.matches(ENTER, 7L, ruleA, afterRetirement)).thenReturn(true);
+
+        Applied applied = service.resolve(ENTER, 7L, afterRetirement);
+
+        assertThat(applied.policyId()).isEqualTo(3);
+        verify(targets).matches(ENTER, 7L, allActiveEmployees, afterRetirement);
+    }
+
+    @Test
+    void 다른_법인_사원은_404() {
+        when(employees.findByEnterCdAndEmpId(ENTER, 99L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.resolve(ENTER, 99L, TODAY)).isInstanceOfSatisfying(AttendanceException.class,
+                e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void 적용_시작일은_마감된_달_이전이면_거부() {
+        when(periods.latestLocked(ENTER, WorkPeriodKind.ATTENDANCE_MONTH)).thenReturn(Optional.of(YearMonth.of(2026, 11)));
+        assertThatThrownBy(() -> service.create(hr, req(LocalDate.of(2026, 11, 30), RecordMode.PUNCH, MissingPunch.ABSENT)))
+                .isInstanceOfSatisfying(AttendanceException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(e.getMessage()).contains("2026-12-01");
+                });
+        verify(store, never()).insertPolicy(anyString(), anyString());
+
+        when(store.insertPolicy(ENTER, "hr1")).thenReturn(5L);
+        service.create(hr, req(LocalDate.of(2026, 12, 1), RecordMode.PUNCH, MissingPunch.NEEDS_REVIEW));
+        verify(store).insertVersion(eq(ENTER), any());
+        assertThat(service.list(ENTER).minEffectiveFrom()).isEqualTo(LocalDate.of(2026, 12, 1));
+    }
+
+    @Test
+    void 정책_저장은_근태_마감과_공통_잠금을_잡은_뒤_마감일을_검사한다() {
+        when(store.insertPolicy(ENTER, "hr1")).thenReturn(5L);
+
+        service.create(hr, req(LocalDate.of(2027, 1, 1), RecordMode.SCHEDULE, null));
+
+        InOrder order = inOrder(periods, store);
+        order.verify(periods).lockAttendancePolicyBoundary(ENTER);
+        order.verify(periods).latestLocked(ENTER, WorkPeriodKind.ATTENDANCE_MONTH);
+        order.verify(store).insertPolicy(ENTER, "hr1");
+        order.verify(store).insertVersion(eq(ENTER), any());
+    }
+
+    @Test
+    void 변경은_새_행으로_남기고_같은_시작일은_409() {
+        when(store.isDefault(ENTER, 2L)).thenReturn(Optional.of(false));
+        LocalDate from = LocalDate.of(2027, 1, 1);
+        service.change(hr, 2L, new PolicyRequest("현장직", 3, null, RecordMode.PUNCH, MissingPunch.DEEM_PRESENT, true, 10,
+                true, 5, true, true, from, "지각 판정 시작"));
+        verify(store).insertVersion(eq(ENTER), eq(new VersionRow(2L, false, from, "현장직", 3, null, "PUNCH",
+                "DEEM_PRESENT", true, 10, true, 5, true, true, "지각 판정 시작", "hr1",
+                TODAY.atStartOfDay())));
+
+        when(store.hasVersion(ENTER, 2L, from)).thenReturn(true);
+        assertThatThrownBy(() -> service.change(hr, 2L, req(from, RecordMode.SCHEDULE, null)))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        when(store.isDefault(ENTER, 404L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.change(hr, 404L, req(from, RecordMode.SCHEDULE, null)))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
+    void 입력_검사() {
+        LocalDate from = LocalDate.of(2027, 1, 1);
+        // 타각 정책은 미타각 처리 필수
+        assertBad(() -> service.create(hr, req(from, RecordMode.PUNCH, null)));
+        // 간주 정책에는 미타각 처리·지각 자동 판정 없음
+        assertBad(() -> service.create(hr, req(from, RecordMode.SCHEDULE, MissingPunch.ABSENT)));
+        assertBad(() -> service.create(hr, new PolicyRequest("간주", 1, null, RecordMode.SCHEDULE, null, true, 10, null,
+                null, null, null, from, null)));
+        // 허용 분 범위, 우선순위 필수
+        assertBad(() -> service.create(hr, new PolicyRequest("타각", 1, null, RecordMode.PUNCH, MissingPunch.ABSENT, true,
+                241, null, null, null, null, from, null)));
+        assertBad(() -> service.create(hr, new PolicyRequest("타각", null, null, RecordMode.PUNCH, MissingPunch.ABSENT,
+                null, null, null, null, null, null, from, null)));
+        // 기본 정책은 대상·우선순위 없이, 끌 수 없음
+        when(store.isDefault(ENTER, 1L)).thenReturn(Optional.of(true));
+        assertBad(() -> service.change(hr, 1L, req(from, RecordMode.SCHEDULE, null)));
+        assertBad(() -> service.change(hr, 1L, new PolicyRequest("기본 정책", null, null, RecordMode.SCHEDULE, null, null,
+                null, null, null, null, false, from, null)));
+        service.change(hr, 1L, new PolicyRequest("기본 정책", null, null, RecordMode.SCHEDULE, null, null, null, null, null,
+                true, null, from, null));
+        verify(store).insertVersion(eq(ENTER), any());
+    }
+
+    private static void assertBad(org.assertj.core.api.ThrowableAssert.ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(AttendanceException.class,
+                e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+}

@@ -109,7 +109,7 @@ export const mockApi: Api = {
     const self = DEMO_EMPLOYEES.find((e) => e.empId === DEMO_SELF_EMP_ID);
     const auth: AuthMe = {
       enterCd: currentEnter, homeEnterCd: DEMO_HOME_ENTER,
-      loginId: DEMO_LOGIN_ID, empId: DEMO_SELF_EMP_ID, roles: ['GROUP_ADMIN', 'HR'], permissions: ['EMP_READ_ALL', 'EMP_WRITE', 'ENTER_SWITCH', 'ENTER_COMPANY_MANAGE', 'ROLE_MANAGE', 'API_KEY_MANAGE'], managedDeptIds: [],
+      loginId: DEMO_LOGIN_ID, empId: DEMO_SELF_EMP_ID, roles: ['GROUP_ADMIN', 'HR'], permissions: ['EMP_READ_ALL', 'EMP_WRITE', 'ENTER_SWITCH', 'ENTER_COMPANY_MANAGE', 'ROLE_MANAGE', 'API_KEY_MANAGE', 'ATTENDANCE_RECORD_POLICY_ADMIN'], managedDeptIds: [],
     };
     const now = new Date();
     const dashboard: DashboardSummary = {

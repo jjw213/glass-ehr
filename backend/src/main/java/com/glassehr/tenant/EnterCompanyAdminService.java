@@ -206,6 +206,14 @@ public class EnterCompanyAdminService {
                 + " source_ref, verified_date, note, created_by) SELECT ?, holiday_date, holiday_name, holiday_kind, paid_yn,"
                 + " source_ref, verified_date, note, ? FROM holiday WHERE enter_cd = ? AND holiday_kind <> 'REPLACEMENT'",
                 enterCd, by, source));
+        // 근태 실적 기준(#284, V089): 복사하지 않고 새 법인 기본값인 간주(SCHEDULE) 기본 정책 하나를 만든다.
+        // 기존 법인은 V089 가 지금 동작(타각·미타각 결근)으로 넣었다.
+        jdbc.update("INSERT INTO attendance_record_policy (enter_cd, default_yn, created_by) VALUES (?, 'Y', ?)",
+                enterCd, by);
+        copied.put("attendance_record_policy", jdbc.update("INSERT INTO attendance_record_policy_ver (enter_cd,"
+                + " policy_id, effective_from, policy_name, record_mode, change_reason, created_by)"
+                + " SELECT enter_cd, policy_id, DATE '2000-01-01', '기본 정책', 'SCHEDULE', '새 법인 기본값(간주)', ?"
+                + " FROM attendance_record_policy WHERE enter_cd = ? AND default_yn = 'Y'", by, enterCd));
 
         List<String> skipped = new ArrayList<>();
         int templates = copyTemplates(source, enterCd, by, skipped);

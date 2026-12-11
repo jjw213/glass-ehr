@@ -34,6 +34,16 @@ public class WorkPeriodGuard {
         return kind.isLocked(stage(enterCd, kind, month));
     }
 
+    /** 잠긴(마감된) 가장 늦은 월. 없으면 빈 값. */
+    public java.util.Optional<YearMonth> latestLocked(String enterCd, WorkPeriodKind kind) {
+        return store.latestLocked(enterCd, kind);
+    }
+
+    /** 근태 정책의 적용 시작일 검사부터 저장까지 근태 마감과 직렬화한다. */
+    public void lockAttendancePolicyBoundary(String enterCd) {
+        store.lockAttendancePolicyBoundary(enterCd);
+    }
+
     /** 그 월이 잠겼으면 409. */
     public void requireOpen(String enterCd, WorkPeriodKind kind, YearMonth month) {
         // 쓰기 트랜잭션이 끝날 때까지 단계 변경과 같은 기간 행 잠금을 유지한다.

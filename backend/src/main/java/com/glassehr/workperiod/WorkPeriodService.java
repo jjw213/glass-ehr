@@ -70,6 +70,10 @@ public class WorkPeriodService {
     @Transactional
     public String advance(String enterCd, WorkPeriodKind kind, YearMonth month, String from, String actorLoginId,
             Long actorEmpId) {
+        if (kind == WorkPeriodKind.ATTENDANCE_MONTH) {
+            // 마감일 제한을 검사하는 근태 정책 저장과 법인 단위로 직렬화한다.
+            store.lockAttendancePolicyBoundary(enterCd);
+        }
         String current = store.lockStage(enterCd, kind, month, actorLoginId);
         requireCurrent(kind, current, from);
         int i = kind.indexOf(current);
