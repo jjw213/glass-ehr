@@ -8,7 +8,7 @@ import {
   type OpsTermination, type OpsTrialApplication,
   type SettableTenantStatus, type TenantStatus,
 } from '../api/ops';
-import { MODULES } from '../nav';
+import { MODULES, MODULE_OPTIONS } from '../nav';
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '-');
 const time = (iso: string) => iso.slice(0, 19).replace('T', ' ');
@@ -63,6 +63,7 @@ function OpsLogin({ api, onLogin }: { api: OpsApi; onLogin: (id: string) => void
 }
 
 const MODULE_LABEL: Record<string, string> = Object.fromEntries(MODULES.map((m) => [m.id, m.label]));
+const OPTION_LABEL: Record<string, string> = Object.fromEntries(MODULE_OPTIONS.map((o) => [o.key, o.label]));
 
 /** 고객사 상세 (#177): 법인·사원 수·최근 로그인, 상태 변경(사유 필수), 모듈 켜기/끄기. */
 function TenantDetail({ api, tenantId, onClose, onFail }: {
@@ -174,6 +175,34 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
                     {m.enabled ? '끄기' : '켜기'}
                   </button>
                 )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h3>모듈 옵션</h3>
+      <table className="code-table" aria-label="모듈 옵션 목록">
+        <thead><tr><th>옵션</th><th>모듈</th><th>상태</th><th>기간</th><th /></tr></thead>
+        <tbody>
+          {d.options.map((o) => (
+            <tr key={o.optionKey}>
+              <td>{OPTION_LABEL[o.optionKey] ?? o.optionKey}</td>
+              <td>{MODULE_LABEL[o.moduleId] ?? o.moduleId}</td>
+              <td>
+                {o.enabled ? '켜짐' : '꺼짐'}
+                {o.enabled && !d.modules.some((m) => m.moduleId === o.moduleId && m.enabled) && (
+                  <span className="muted sm"> (모듈이 꺼져 있어 쓰지 못함)</span>
+                )}
+              </td>
+              <td>{o.startedAt ?? '-'} ~ {o.endsAt ?? ''}</td>
+              <td>
+                <button className="btn btn--ghost" disabled={busy}
+                  onClick={() => void run(() => api.setOption(d.tenantId, o.optionKey, !o.enabled,
+                    o.enabled ? o.startedAt : null, o.enabled ? o.endsAt : null),
+                  o.enabled ? '옵션을 껐어요' : '옵션을 켰어요')}>
+                  {o.enabled ? '끄기' : '켜기'}
+                </button>
               </td>
             </tr>
           ))}

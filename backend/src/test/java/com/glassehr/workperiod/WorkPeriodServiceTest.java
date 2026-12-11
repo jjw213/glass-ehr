@@ -113,6 +113,9 @@ class WorkPeriodServiceTest {
         when(store.lockStage(ENTER, ATT, MONTH, "hr1")).thenReturn("OPEN");
         service.advance(user(Permission.ATTENDANCE_CLOSE), ATT, MONTH, "OPEN");
         verify(store).changeStage(ENTER, ATT, MONTH, "ADVANCE", "OPEN", "REVIEW", null, "hr1", 100L);
+        InOrder order = inOrder(store);
+        order.verify(store).lockAttendancePolicyBoundary(ENTER);
+        order.verify(store).lockStage(ENTER, ATT, MONTH, "hr1");
     }
 
     @Test

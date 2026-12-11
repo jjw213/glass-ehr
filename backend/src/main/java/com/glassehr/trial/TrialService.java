@@ -6,6 +6,7 @@ import com.glassehr.auth.TenantRoleService;
 import com.glassehr.ops.OpsAudit;
 import com.glassehr.ops.OpsNotifier;
 import com.glassehr.tenant.EnterCompanyAdminService;
+import com.glassehr.tenant.TenantModuleOptions;
 import com.glassehr.tenant.TenantModules;
 import java.sql.Date;
 import java.sql.PreparedStatement;
@@ -284,6 +285,11 @@ public class TrialService {
         for (String m : TenantModules.ALL) {
             jdbc.update("INSERT INTO tenant_module (tenant_id, module_id, enabled, started_at) VALUES (?, ?, 'Y', ?)",
                     tenantId, m, today);
+        }
+        // 체험 고객사는 모듈 하위 옵션도 모두 켠다(#283).
+        for (String o : TenantModuleOptions.ALL) {
+            jdbc.update("INSERT INTO tenant_module_option (tenant_id, option_key, enabled, started_at) VALUES (?, ?, 'Y', ?)",
+                    tenantId, o, today);
         }
         int headcount = TrialForm.BAND_HEADCOUNT.get((String) app.get("headcount_band"));
         enters.createInTenant(tenantId, by, enterCd, company, bizRegNo, sourceEnterCd, ADMIN_LOGIN_ID, hash, headcount);

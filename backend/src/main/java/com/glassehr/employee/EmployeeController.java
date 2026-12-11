@@ -69,12 +69,14 @@ public class EmployeeController {
 
     private List<EmployeeSummary> visible(AuthUser user, boolean includeRetired) {
         return service.list(user.enterCd(), includeRetired).stream()
-                .filter(e -> user.canSeeEmployee(e.empId(), e.currentDeptId()))
+                .filter(e -> user.has(Permission.ATTENDANCE_RECORD_POLICY_ADMIN)
+                        || user.canSeeEmployee(e.empId(), e.currentDeptId()))
                 .toList();
     }
 
     @GetMapping
-    @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_DEPT, Permission.EMP_READ_SELF})
+    @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_DEPT, Permission.EMP_READ_SELF,
+            Permission.ATTENDANCE_RECORD_POLICY_ADMIN})
     public List<EmployeeSummary> list(@RequestParam(name = "includeRetired", defaultValue = "false") boolean includeRetired,
             AuthUser user) {
         return visible(user, includeRetired);

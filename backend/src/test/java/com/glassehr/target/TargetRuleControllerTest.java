@@ -70,6 +70,17 @@ class TargetRuleControllerTest {
     }
 
     @Test
+    void 근태_실적_기준_담당자는_명단까지_미리본다() throws Exception {
+        when(org.today()).thenReturn(D);
+        when(evaluator.preview(eq("C001"), any(TargetRule.class), eq(D), eq(0), eq(50), eq(true)))
+                .thenReturn(new TargetPreview(D, 0, 0, 50, List.of()));
+
+        mvc.perform(post("/api/target-rules/preview").header("X-Actor-Id", "record1")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"rule\":{\"version\":1}}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void 모르는_항목_연산과_잘못된_조건은_400() throws Exception {
         mvc.perform(post("/api/target-rules/preview").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"rule\":{\"version\":1,\"groups\":[{\"rules\":[{\"field\":\"SALARY\",\"op\":\"IN\","

@@ -51,7 +51,7 @@ public class AuthController {
      */
     public record Me(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
             List<String> roles, List<String> permissions, List<Long> managedDeptIds, List<String> modules,
-            LocalDateTime trialEndsAt, SupportContext.Status support) {
+            List<String> options, LocalDateTime trialEndsAt, SupportContext.Status support) {
     }
 
     /** 로그인 직후 화면 데이터의 사용자 부분. 인증 API 라 모듈이 없다(ControllerModuleCoverageTest 제외 목록). */
@@ -60,7 +60,8 @@ public class AuthController {
     public Me me(AuthUser user) {
         return new Me(user.tenantId(), user.enterCd(), user.homeEnterCd(), user.loginId(), user.empId(), List.copyOf(user.roles()),
                 user.permissions().stream().map(Enum::name).sorted().toList(), List.copyOf(user.managedDeptIds()),
-                List.copyOf(modules.enabledModules(user.tenantId())), trialEndsAt(user.tenantId()),
+                List.copyOf(modules.enabledModules(user.tenantId())), List.copyOf(modules.enabledOptions(user.tenantId())),
+                trialEndsAt(user.tenantId()),
                 user.support() == null ? null : user.support().status(user.loginId(), LocalDateTime.now(SEOUL)));
     }
 

@@ -558,6 +558,34 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V085__payroll_input.sql"))
                     .execute(dataSource);
         }
+        Integer workPeriodSchedule = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'WORK_PERIOD_SCHEDULE'", Integer.class);
+        if (workPeriodSchedule == null || workPeriodSchedule == 0) {
+            // #220: 법인별 근태 마감 일정(검토 시작일·마감일)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V086__work_period_schedule.sql"))
+                    .execute(dataSource);
+        }
+        Integer documentTemplate = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'DOC_TEMPLATE'", Integer.class);
+        if (documentTemplate == null || documentTemplate == 0) {
+            // #221: 문서 양식·버전과 발급 PDF 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V087__document_template.sql"))
+                    .execute(dataSource);
+        }
+        Integer tenantModuleOption = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_MODULE_OPTION'", Integer.class);
+        if (tenantModuleOption == null || tenantModuleOption == 0) {
+            // #283: 고객사별 모듈 하위 옵션
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V088__tenant_module_option.sql"))
+                    .execute(dataSource);
+        }
+        Integer attendanceRecordPolicy = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_RECORD_POLICY'", Integer.class);
+        if (attendanceRecordPolicy == null || attendanceRecordPolicy == 0) {
+            // #284: 법인별 근태 실적 기준 정책
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V089__attendance_record_policy.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

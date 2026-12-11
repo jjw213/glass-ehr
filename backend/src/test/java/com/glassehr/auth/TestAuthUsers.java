@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
+import com.glassehr.tenant.TenantModuleOptions;
 import com.glassehr.tenant.TenantModuleResolver;
 import com.glassehr.tenant.TenantModules;
 import java.util.HashMap;
@@ -55,7 +56,8 @@ public class TestAuthUsers {
     public static final String[] ROLE_SCRIPTS = {"db/oracle/V013__auth_role_privacy_log.sql",
         "db/oracle/V033__group_admin_enter_switch.sql", "db/oracle/V052__enter_company_manage.sql",
         "db/oracle/V063__tenant_role.sql", "db/oracle/V065__tenant_api_key.sql", "db/oracle/V067__support_login_session.sql",
-        "db/oracle/V077__work_period.sql", "db/oracle/V084__leave_grant_rule.sql"};
+        "db/oracle/V077__work_period.sql", "db/oracle/V084__leave_grant_rule.sql",
+        "db/oracle/V089__attendance_record_policy.sql"};
 
     /** 역할·권한 마이그레이션을 이어 붙인 SQL. */
     public static String roleSql() {
@@ -130,6 +132,8 @@ public class TestAuthUsers {
             case "emp1" -> Optional.of(user("emp1", EMP_EMP, Set.of("EMPLOYEE"), Set.of(), ip));
             case "head1" -> Optional.of(user("head1", HEAD_EMP, Set.of("DEPT_HEAD", "EMPLOYEE"),
                     Set.of(HEAD_DEPT, HEAD_SUB_DEPT), ip));
+            case "record1" -> Optional.of(new AuthUser("T001", C001, C001, "record1", null, Set.of("RECORD_ADMIN"),
+                    Set.of(Permission.ATTENDANCE_RECORD_POLICY_ADMIN), Set.of(), ip));
             default -> Optional.empty();
         };
     }
@@ -156,6 +160,7 @@ public class TestAuthUsers {
     public static class TestTenantModules implements TenantModuleResolver {
 
         private final Set<String> off = ConcurrentHashMap.newKeySet();
+        private final Set<String> optionsOff = ConcurrentHashMap.newKeySet();
 
         public void disable(String moduleId) {
             if (TenantModules.isRequired(moduleId)) {
@@ -164,8 +169,26 @@ public class TestAuthUsers {
             off.add(moduleId);
         }
 
+        /** 모듈 하위 옵션 끄기(#283). 기본은 모든 옵션이 켜져 있다. */
+        public void disableOption(String optionKey) {
+            optionsOff.add(optionKey);
+        }
+
         public void reset() {
             off.clear();
+            optionsOff.clear();
+        }
+
+        /** 켜진 옵션. 부모 모듈이 꺼지면 빠진다(DbTenantModuleResolver 와 같은 규칙). */
+        @Override
+        public Set<String> enabledOptions(String tenantId) {
+            Set<String> on = new LinkedHashSet<>();
+            for (String o : TenantModuleOptions.ALL) {
+                if (!optionsOff.contains(o) && !off.contains(TenantModuleOptions.moduleOf(o))) {
+                    on.add(o);
+                }
+            }
+            return on;
         }
 
         @Override

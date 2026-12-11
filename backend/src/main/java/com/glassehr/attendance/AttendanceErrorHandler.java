@@ -20,7 +20,8 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 @RestControllerAdvice(assignableTypes = {WorkPatternController.class, HolidayController.class,
         LaborAgreementController.class, PunchController.class, FlexibleWorkController.class,
         CorrectionController.class, LeaveController.class, AttendanceMonthCloseController.class,
-        AnnualLeavePromotionController.class, LeaveGrantController.class})
+        AnnualLeavePromotionController.class, LeaveGrantController.class,
+        AttendanceRecordPolicyController.class})
 public class AttendanceErrorHandler {
 
     @ExceptionHandler(AttendanceException.class)

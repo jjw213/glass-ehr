@@ -129,6 +129,15 @@ public class AuthInterceptor implements HandlerInterceptor {
         return m == null ? null : m.value();
     }
 
+    /** API 가 속한 모듈 하위 옵션(#283). 메서드에 있으면 그것, 없으면 컨트롤러 클래스의 것. 없으면 null. */
+    static String optionOf(HandlerMethod hm) {
+        RequiresModuleOption o = hm.getMethodAnnotation(RequiresModuleOption.class);
+        if (o == null) {
+            o = AnnotatedElementUtils.findMergedAnnotation(ClassUtils.getUserClass(hm.getBeanType()), RequiresModuleOption.class);
+        }
+        return o == null ? null : o.value();
+    }
+
     /** 요청한 주체(법인, 아이디). 둘 중 하나라도 없으면 그 값은 null. */
     record Principal(String enterCd, String loginId) {
     }
@@ -256,8 +265,11 @@ public class AuthInterceptor implements HandlerInterceptor {
             return reject(res, HttpStatus.CONFLICT, STALE_ENTER_REJECT);
         }
         // 고객사가 구독하지 않은 모듈의 API 는 서버에서 막는다(#154, docs/saas-design.md 2.4 — 메뉴만 숨기지 않는다).
+        // 모듈 하위 옵션(#283)도 같은 응답으로 막는다. 옵션 목록은 부모 모듈이 꺼지면 이미 빠져 있다.
         String module = moduleOf(hm);
-        if (module != null && !modules.enabledModules(user.tenantId()).contains(module)) {
+        String option = optionOf(hm);
+        if ((module != null && !modules.enabledModules(user.tenantId()).contains(module))
+                || (option != null && !modules.enabledOptions(user.tenantId()).contains(option))) {
             if (audit != null) {
                 privacyLog.log(user, targetEmpId(req), audit.item(), audit.action(), PrivacyAccessLog.Result.DENIED,
                         req.getRequestURI());

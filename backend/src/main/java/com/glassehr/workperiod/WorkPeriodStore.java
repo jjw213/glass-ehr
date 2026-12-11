@@ -46,6 +46,14 @@ public class WorkPeriodStore {
         return m.format(MONTH);
     }
 
+    /**
+     * 근태 마감과 마감일에 의존하는 정책 저장이 공유하는 법인 단위 잠금.
+     * 마감 월 행은 아직 없을 수도 있으므로 항상 존재하는 법인 행을 잠근다.
+     */
+    public void lockAttendancePolicyBoundary(String enterCd) {
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE", String.class, enterCd);
+    }
+
     /** 저장된 단계. 행이 없으면 빈 값(= 첫 단계). 잠그지 않는다. */
     public Optional<String> stage(String enterCd, WorkPeriodKind kind, YearMonth m) {
         return jdbc.queryForList("SELECT stage FROM work_period WHERE enter_cd = ? AND period_kind = ? AND period_month = ?",
@@ -75,6 +83,17 @@ public class WorkPeriodStore {
         jdbc.update("INSERT INTO work_period_hist (enter_cd, period_kind, period_month, action, from_stage, to_stage,"
                 + " reason, actor_login_id, actor_emp_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, kind.name(),
                 month(m), action, from, to, reason, actorLoginId, actorEmpId);
+    }
+
+    /** 잠긴 단계({@link WorkPeriodKind#isLocked})인 가장 늦은 월. 없으면 빈 값. 잠그지 않는다. */
+    public Optional<YearMonth> latestLocked(String enterCd, WorkPeriodKind kind) {
+        List<String> locked = kind.stages().subList(kind.indexOf(kind.lockStage()), kind.stages().size());
+        String in = String.join(", ", java.util.Collections.nCopies(locked.size(), "?"));
+        List<Object> args = new ArrayList<>(List.of(enterCd, kind.name()));
+        args.addAll(locked);
+        String max = jdbc.queryForObject("SELECT MAX(period_month) FROM work_period WHERE enter_cd = ?"
+                + " AND period_kind = ? AND stage IN (" + in + ")", String.class, args.toArray());
+        return Optional.ofNullable(max).map(v -> YearMonth.parse(v, MONTH));
     }
 
     public List<HistRow> history(String enterCd, WorkPeriodKind kind, YearMonth m) {
@@ -154,6 +173,53 @@ public class WorkPeriodStore {
         return jdbc.update("UPDATE work_period_correction SET status = 'RESOLVED', resolution = ?, resolve_note = ?,"
                 + " resolved_by = ?, resolved_at = SYSTIMESTAMP WHERE enter_cd = ? AND correction_id = ?"
                 + " AND status = 'APPROVED'", resolution, note, actor, enterCd, id);
+    }
+
+    /** 법인별 기간 일정(V086 work_period_schedule). */
+    public record ScheduleRow(String enterCd, WorkPeriodKind kind, int reviewDay, int closeDay, boolean autoAdvance,
+            String updatedBy, LocalDateTime updatedAt) {
+    }
+
+    private static final String SCHEDULE_SELECT = "SELECT enter_cd, period_kind, review_day, close_day, auto_advance,"
+            + " updated_by, updated_at FROM work_period_schedule";
+
+    private static ScheduleRow schedule(ResultSet rs, int i) throws SQLException {
+        return new ScheduleRow(rs.getString(1), WorkPeriodKind.valueOf(rs.getString(2)), rs.getInt(3), rs.getInt(4),
+                "Y".equals(rs.getString(5)), rs.getString(6), time(rs.getTimestamp(7)));
+    }
+
+    public Optional<ScheduleRow> schedule(String enterCd, WorkPeriodKind kind) {
+        return jdbc.query(SCHEDULE_SELECT + " WHERE enter_cd = ? AND period_kind = ?", WorkPeriodStore::schedule,
+                enterCd, kind.name()).stream().findFirst();
+    }
+
+    /** 자동 진행이 켜진 일정(모든 법인, 배치용). */
+    public List<ScheduleRow> autoSchedules(WorkPeriodKind kind) {
+        return jdbc.query(SCHEDULE_SELECT + " WHERE period_kind = ? AND auto_advance = 'Y' ORDER BY enter_cd",
+                WorkPeriodStore::schedule, kind.name());
+    }
+
+    public void saveSchedule(String enterCd, WorkPeriodKind kind, int reviewDay, int closeDay, boolean autoAdvance,
+            String actor) {
+        String auto = autoAdvance ? "Y" : "N";
+        try {
+            jdbc.update("MERGE INTO work_period_schedule t USING (SELECT ? enter_cd, ? period_kind FROM dual) s"
+                    + " ON (t.enter_cd = s.enter_cd AND t.period_kind = s.period_kind)"
+                    + " WHEN MATCHED THEN UPDATE SET review_day = ?, close_day = ?, auto_advance = ?, updated_by = ?,"
+                    + " updated_at = SYSTIMESTAMP"
+                    + " WHEN NOT MATCHED THEN INSERT (enter_cd, period_kind, review_day, close_day, auto_advance,"
+                    + " updated_by) VALUES (s.enter_cd, s.period_kind, ?, ?, ?, ?)",
+                    enterCd, kind.name(), reviewDay, closeDay, auto, actor, reviewDay, closeDay, auto, actor);
+        } catch (DuplicateKeyException e) {
+            // 동시에 다른 요청이 먼저 만들었다. 그 행을 이 값으로 바꾼다.
+            jdbc.update("UPDATE work_period_schedule SET review_day = ?, close_day = ?, auto_advance = ?,"
+                    + " updated_by = ?, updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND period_kind = ?",
+                    reviewDay, closeDay, auto, actor, enterCd, kind.name());
+        }
+    }
+
+    public void deleteSchedule(String enterCd, WorkPeriodKind kind) {
+        jdbc.update("DELETE FROM work_period_schedule WHERE enter_cd = ? AND period_kind = ?", enterCd, kind.name());
     }
 
     private static Long nullableLong(ResultSet rs, int col) throws SQLException {

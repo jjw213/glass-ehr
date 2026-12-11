@@ -22,6 +22,8 @@ export interface AuthMe {
   loginId: string; empId: number | null; roles: string[]; permissions: string[]; managedDeptIds: number[];
   /** 고객사가 켠 모듈(대메뉴, #154). 없으면(이전 서버) 모두 켠 것으로 본다 */
   modules?: string[];
+  /** 고객사가 켠 모듈 하위 옵션(#283). 부모 모듈이 꺼진 옵션은 빠진다. 없으면(이전 서버) 부모 모듈만 본다 */
+  options?: string[];
   /** 무료체험(TRIAL) 고객사의 체험 종료 시각(서울, ISO, #178). 체험이 아니면 null */
   trialEndsAt?: string | null;
   /** 지원 전환 중이면 관리자·대상자 이름과 남은 시간(#197). 이때 나머지 값은 대상자 기준. 평소엔 null */
@@ -52,6 +54,8 @@ export interface SessionUser {
   homeEnterCd: string;
   /** 고객사가 켠 모듈(대메뉴, #154). 없으면 모두 켠 것으로 본다. 꺼진 대메뉴는 숨기고 주소로 들어오면 안내 화면 */
   modules?: string[];
+  /** 고객사가 켠 모듈 하위 옵션(#283). 옵션 전용 메뉴·설정은 nav.ts optionEnabled 로 숨긴다 */
+  options?: string[];
   /** 무료체험 종료 시각(#178). 체험 고객사만 값이 있고 화면 위 배너로 안내한다 */
   trialEndsAt?: string | null;
   /** 지원 전환 중이면 상태(#199). 화면 위 띠와 막힌 버튼 비활성화에 쓴다 */

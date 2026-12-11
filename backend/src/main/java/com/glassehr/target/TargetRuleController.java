@@ -43,11 +43,13 @@ public class TargetRuleController {
     }
 
     @PostMapping("/preview")
-    @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.CODE_WRITE})
+    @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.CODE_WRITE,
+            Permission.ATTENDANCE_RECORD_POLICY_ADMIN})
     public TargetPreview preview(@Valid @RequestBody PreviewRequest req, AuthUser user) {
         LocalDate date = req.date() != null ? req.date() : org.today();
         int page = req.page() != null ? req.page() : 0;
         int size = req.size() != null ? req.size() : 50;
-        return evaluator.preview(user.enterCd(), req.rule(), date, page, size, user.has(Permission.EMP_READ_ALL));
+        boolean maySeeNames = user.hasAny(Permission.EMP_READ_ALL, Permission.ATTENDANCE_RECORD_POLICY_ADMIN);
+        return evaluator.preview(user.enterCd(), req.rule(), date, page, size, maySeeNames);
     }
 }
