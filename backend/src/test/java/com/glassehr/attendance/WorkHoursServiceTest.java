@@ -106,6 +106,21 @@ class WorkHoursServiceTest {
     }
 
     @Test
+    void 간주_정책은_퇴직일_이후의_근로를_집계하지_않는다() {
+        recordPolicyIs(d -> SCHEDULE);
+        Employee employee = employees.findByEnterCdAndEmpId(ENTER, EMP).orElseThrow();
+        when(employee.getHireDate()).thenReturn(LocalDate.of(2099, 1, 1));
+        when(employee.getRetireDate()).thenReturn(MON.plusDays(2));
+
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+
+        assertThat(rows.subList(0, 3)).extracting(DailyWorkSummaryRow::workedMinutes)
+                .containsExactly(480, 480, 480);
+        assertThat(rows.subList(3, 7)).extracting(DailyWorkSummaryRow::workedMinutes)
+                .containsExactly(0, 0, 0, 0);
+    }
+
+    @Test
     void 간주_정책은_출퇴근_기록과_관계없이_근무일정대로이고_종일_휴가와_반차를_뺀다() {
         recordPolicyIs(d -> SCHEDULE);
         LocalDate wed = MON.plusDays(2);
@@ -439,7 +454,9 @@ class WorkHoursServiceTest {
         exceptions = mock(AttendanceExceptionRequestRepository.class);
         service = new WorkHoursService(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules,
                 employees, policies, periodGuard, recordPolicies, exceptions, clock);
-        when(employees.findByEnterCdAndEmpId(ENTER, EMP)).thenReturn(Optional.of(mock(Employee.class)));
+        Employee employee = mock(Employee.class);
+        when(employee.getHireDate()).thenReturn(LocalDate.of(2099, 1, 1));
+        when(employees.findByEnterCdAndEmpId(ENTER, EMP)).thenReturn(Optional.of(employee));
         when(assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(ENTER, EMP)).thenReturn(List.of(
                 new EmpWorkPattern(ENTER, EMP, PATTERN, LocalDate.of(2099, 1, 1), null, "hr1", LocalDateTime.now())));
         when(patterns.findByEnterCdAndPatternId(ENTER, PATTERN)).thenReturn(Optional.of(dayPattern()));

@@ -7,6 +7,7 @@ import com.glassehr.attendance.WorkHoursCalculator.DayKind;
 import com.glassehr.attendance.WorkHoursCalculator.DayResult;
 import com.glassehr.attendance.WorkHoursCalculator.Interval;
 import com.glassehr.attendance.WorkHoursCalculator.Leave;
+import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
@@ -243,6 +244,8 @@ public class WorkHoursService {
     /** [weekStart, weekEnd] 주마다 출퇴근 짝짓기·승인 정정·근무 정책·근무유형 휴게로 입력을 만들어 분류한다(저장 안 함). */
     private List<WeekCalc> calculateWeeks(String enterCd, long empId, LocalDate weekStart, LocalDate weekEnd,
             Set<LocalDate> holidayDates, Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate) {
+        Employee employee = employees.findByEnterCdAndEmpId(enterCd, empId)
+                .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + empId));
         // 다음 근무일 첫 출근까지 봐야 마지막 날 야간 근무의 퇴근을 찾는다.
         List<PunchRecord> punchList = mapper.findPunches(enterCd, empId, weekStart, weekEnd.plusDays(2));
         Map<LocalDate, CorrectedShift> corrected = correctedShifts(enterCd, empId, weekStart, weekEnd.plusDays(2));
@@ -297,12 +300,15 @@ public class WorkHoursService {
                     // 간주(#285): 출퇴근 기록과 관계없이 근무일정의 소정근로시간대로 일한 것으로 본다. 휴일·휴무일·
                     // 종일 휴가는 근무일정 구간이 없다. 승인된 근태 예외 신청(결근·지각·조퇴)으로 근무일정 구간을 빼고,
                     // 승인된 연장·휴일근로 신청(#30)의 시각 구간을 실근로로 더한다.
-                    Interval scheduled = deemed == null ? null
+                    boolean employed = !d.isBefore(employee.getHireDate())
+                            && (employee.getRetireDate() == null || !d.isAfter(employee.getRetireDate()));
+                    Interval scheduled = !employed || deemed == null ? null
                             : applyExceptions(deemed, approvedExceptions.getOrDefault(d, List.of()), issues);
                     if (scheduled != null) {
                         work.add(scheduled);
                     }
-                    for (ApprovedOvertimeProvider.ApprovedWork w : approvedWork.getOrDefault(d, List.of())) {
+                    for (ApprovedOvertimeProvider.ApprovedWork w : employed
+                            ? approvedWork.getOrDefault(d, List.of()) : List.<ApprovedOvertimeProvider.ApprovedWork>of()) {
                         if (w.endAt().isAfter(w.startAt())) {
                             work.add(new Interval(w.startAt(), w.endAt()));
                             breaks.addAll(requestBreaks(w, breaks));
