@@ -162,7 +162,25 @@ class DocTemplateEngineTest {
 
     @Test
     void 한글_글꼴이_없으면_한글_PDF를_만들지_않는다() {
-        assertThatThrownBy(() -> new DocPdfRenderer("").render("증명서", "<p>홍길동</p>"))
+        assertThatThrownBy(() -> new DocPdfRenderer(List.of()).render("증명서", "<p>홍길동</p>"))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("한글 글꼴");
+    }
+
+    @Test
+    void 저장소_나눔고딕으로_한글_PDF를_만든다() throws Exception {
+        DocPdfRenderer renderer = new DocPdfRenderer("");
+        assertThat(renderer.hasFont()).isTrue();
+        byte[] pdf = renderer.render("재직증명서", "<h1>재직증명서</h1><p>홍길동 <b>인사팀</b></p>");
+        try (PDDocument doc = Loader.loadPDF(pdf)) {
+            assertThat(new PDFTextStripper().getText(doc)).contains("재직증명서").contains("홍길동").contains("인사팀");
+        }
+    }
+
+    @Test
+    void 글꼴_굵기는_파일_이름으로_정한다() {
+        assertThat(DocPdfRenderer.weightOf("NanumGothic-Regular.ttf")).isEqualTo(400);
+        assertThat(DocPdfRenderer.weightOf("NanumGothic-Bold.ttf")).isEqualTo(700);
+        assertThat(DocPdfRenderer.weightOf("NanumGothic-ExtraBold.ttf")).isEqualTo(800);
+        assertThat(DocPdfRenderer.weightOf("Foo_Light.ttf")).isEqualTo(300);
     }
 }
