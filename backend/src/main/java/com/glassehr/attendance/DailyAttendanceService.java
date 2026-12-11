@@ -24,7 +24,9 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>근무유형 미배정일 → 소정근로일 아님(소정근로일을 알 수 없음, NO_WORK_PATTERN 표시 그대로)</li>
  *   <li>휴일(주휴일·공휴일·회사휴일) → 휴일, 휴무일 → 휴무일. 그날 일했어도 소정근로일이 아니다(근로기준법 제55조).</li>
  *   <li>소정근로일에 승인된 종일 휴가 → 휴가(유급·무급)</li>
+ *   <li>그날 적용 정책이 간주(행 recordMode SCHEDULE, #285) → 출근</li>
  *   <li>소정근로일에 출근 기록이 있음 → 출근. 지각·조퇴·퇴근 누락(MISSING_OUT)도 출근이다.</li>
+ *   <li>타각 정책 미타각 처리(#285): 출근 간주 → 출근, 확인 필요 → 확인 필요(결근 아님). 결근 처리는 아래 순서대로.</li>
  *   <li>소정근로일에 반차만 있고 출근 기록 없음 → 반일 결근(나머지 반일 미출근). 결근일 수에는 넣지 않고 따로 센다.
  *       출근율에 어떻게 반영할지는 #33에서 정한다(저장소 주인 결정 2026-11-23).</li>
  *   <li>그 밖의 소정근로일(출근 기록도 승인된 휴가도 없음) → 결근</li>
@@ -53,12 +55,17 @@ public class DailyAttendanceService {
         /** 휴무일 */
         OFF_DAY,
         /** 소정근로일 아님(근무유형 미배정일) */
-        NOT_SCHEDULED;
+        NOT_SCHEDULED,
+        /**
+         * 확인 필요(#285): 타각 정책의 미타각 처리가 '확인 필요'인 날 출근 기록이 없음. 결근으로 세지 않고
+         * 확인 목록(needsReviewDays)에 올린다. 담당자가 정정(#32)·휴가 등으로 처리하면 재계산 뒤 판정이 바뀐다.
+         */
+        NEEDS_REVIEW;
 
         /** 소정근로일에 나오는 판정인지. */
         public boolean scheduled() {
             return this == PRESENT || this == ABSENT || this == PAID_LEAVE || this == UNPAID_LEAVE
-                    || this == HALF_DAY_ABSENT;
+                    || this == HALF_DAY_ABSENT || this == NEEDS_REVIEW;
         }
     }
 
@@ -72,6 +79,11 @@ public class DailyAttendanceService {
      */
     public record Period(long empId, LocalDate from, LocalDate to, int scheduledDays, int absentDays,
             int halfDayAbsentDays, List<Day> days) {
+
+        /** 확인 목록(#285): 결근으로 세지 않은 미타각 확인 필요 날짜. */
+        public List<LocalDate> needsReviewDays() {
+            return days.stream().filter(d -> d.status() == DayStatus.NEEDS_REVIEW).map(Day::date).toList();
+        }
     }
 
     private final DailyWorkSummaryMapper mapper;
@@ -131,14 +143,30 @@ public class DailyAttendanceService {
         if (leave != null && leave.kind() == LeaveKind.FULL_DAY) {
             return leave.paid() ? DayStatus.PAID_LEAVE : DayStatus.UNPAID_LEAVE;
         }
+        if (AttendanceRecordPolicyService.RecordMode.SCHEDULE.name().equals(row.recordMode())) {
+            // 적용 정책이 간주(#285): 근무일정대로 출근한 것으로 본다(출퇴근 기록과 관계없음). 반차 날도 나머지 반일 출근.
+            return DayStatus.PRESENT;
+        }
         if (row.workStart() != null) {
             return DayStatus.PRESENT;
+        }
+        if (hasIssue(row, WorkHoursService.ISSUE_MISSING_PUNCH_DEEMED)) {
+            // 타각 정책 미타각 '출근 간주'(#285)
+            return DayStatus.PRESENT;
+        }
+        if (hasIssue(row, WorkHoursService.ISSUE_MISSING_PUNCH_REVIEW)) {
+            // 타각 정책 미타각 '확인 필요'(#285): 결근으로 세지 않는다
+            return DayStatus.NEEDS_REVIEW;
         }
         if (leave != null) {
             // 반차만 있고 출근 기록 없음: 나머지 반일을 나오지 않았다. 근로기준법 제60조 출근율에서 어떻게 셀지는 #33.
             return DayStatus.HALF_DAY_ABSENT;
         }
         return DayStatus.ABSENT;
+    }
+
+    private static boolean hasIssue(DailyWorkSummaryRow row, String issue) {
+        return row.issues() != null && List.of(row.issues().split(",")).contains(issue);
     }
 
     private static void checkRange(LocalDate from, LocalDate to) {

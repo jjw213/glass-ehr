@@ -13,6 +13,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,7 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>사원 한 명의 기준일 적용 정책: 기본이 아닌 사용 중 정책을 우선순위(작은 값 먼저, 같으면 정책 ID) 순으로 보고
  *       대상자 조건에 처음 걸리는 정책, 어디에도 안 걸리면 기본 정책.</li>
  * </ul>
- * 설정 저장·조회까지다. 일별 실적 판정 반영은 다음 이슈(일별 근무 실적 생성). 법령 수치 없음(회사 운영 설정).
+ * 일별 근무 실적(#285 {@link WorkHoursService})이 {@link #versionsByDate}로 날짜별 적용 내용을 읽는다.
+ * 법령 수치 없음(회사 운영 설정).
  */
 @Service
 public class AttendanceRecordPolicyService {
@@ -125,9 +127,40 @@ public class AttendanceRecordPolicyService {
             throw AttendanceException.notFound("사원을 찾을 수 없어요");
         }
         LocalDate d = date == null ? LocalDate.now(clock) : date;
+        VersionRow v = pick(enterCd, empId, d, byPolicy(store.versions(enterCd)));
+        if (v == null) {
+            throw AttendanceException.conflict(d + " 에 적용되는 기본 정책이 없어요");
+        }
+        return new Applied(empId, d, v.policyId(), v.defaultPolicy(), view(v));
+    }
+
+    /**
+     * 일별 근무 실적(#285)이 쓰는 사원의 [from, to](양 끝 포함) 날짜별 적용 정책 내용. 정책 행은 한 번만 읽고
+     * 대상자 조건은 날마다 본다(같은 달 안에서 정책이 바뀌어도 날짜별로 맞게). 그날 적용되는 정책이 없으면(기본 정책도
+     * 시작 전) 그 날은 넣지 않는다 — 집계는 #285 이전과 같은 타각 판정을 쓴다. 사원은 enterCd 법인 사원이어야 한다
+     * (호출하는 쪽이 확인).
+     */
+    @Transactional(readOnly = true)
+    public Map<LocalDate, VersionView> versionsByDate(String enterCd, long empId, LocalDate from, LocalDate to) {
+        Map<Long, List<VersionRow>> policies = byPolicy(store.versions(enterCd));
+        Map<LocalDate, VersionView> out = new HashMap<>();
+        if (policies.isEmpty()) {
+            return out;
+        }
+        for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+            VersionRow v = pick(enterCd, empId, d, policies);
+            if (v != null) {
+                out.put(d, view(v));
+            }
+        }
+        return out;
+    }
+
+    /** 기준일 d 에 사원에게 적용되는 정책 행. 기본 정책도 없으면 null. 순서는 클래스 설명 참고. */
+    private VersionRow pick(String enterCd, long empId, LocalDate d, Map<Long, List<VersionRow>> policies) {
         List<VersionRow> candidates = new ArrayList<>();
         VersionRow fallback = null;
-        for (List<VersionRow> rows : byPolicy(store.versions(enterCd)).values()) {
+        for (List<VersionRow> rows : policies.values()) {
             VersionRow at = at(rows, d);
             if (at == null || !at.active()) {
                 continue;
@@ -143,13 +176,10 @@ public class AttendanceRecordPolicyService {
         for (VersionRow v : candidates) {
             TargetRule rule = v.targetRule() == null ? ALL_ACTIVE_EMPLOYEES : targets.fromJson(v.targetRule());
             if (targets.matches(enterCd, empId, rule, d)) {
-                return new Applied(empId, d, v.policyId(), false, view(v));
+                return v;
             }
         }
-        if (fallback == null) {
-            throw AttendanceException.conflict(d + " 에 적용되는 기본 정책이 없어요");
-        }
-        return new Applied(empId, d, fallback.policyId(), true, view(fallback));
+        return fallback;
     }
 
     // ------------------------------------------------------------------ 저장
