@@ -112,6 +112,28 @@ describe('AttendanceCodeManager', () => {
     expect(legal).toContain('유급 일수');
     expect(legal).toContain('기준값 미등록');
   });
+
+  it('법정휴가도 팀원 표시 이름·연속 사용 일수는 고친다, 최소 > 최대면 저장 안 함 (#162)', async () => {
+    const { api } = await mount();
+    const row = [...host.querySelectorAll('tbody tr')].find((tr) => tr.textContent?.includes('난임치료휴가'))!;
+    expect(row.textContent).toContain("팀원에게 '휴가'");
+    expect(row.textContent).toContain('사유 숨김');
+    await act(async () => { button('난임치료휴가 수정').click(); });
+    const field = (label: string) => host.querySelector<HTMLInputElement>(`.modal [aria-label="${label}"]`)!;
+    expect(field('팀원에게 보일 이름').value).toBe('휴가');
+    await act(async () => {
+      type(field('팀원에게 보일 이름'), '개인 휴가');
+      type(field('최소 연속 사용 일수'), '3');
+      type(field('최대 연속 사용 일수'), '2');
+    });
+    await submitModal();
+    expect(host.querySelector('.modal [role="alert"]')!.textContent).toBe('최소 연속 사용 일수는 최대 연속 사용 일수보다 클 수 없어요');
+    await act(async () => { type(field('최소 연속 사용 일수'), '1'); });
+    await submitModal();
+    const saved = (await api.list('LEAVE_TYPE')).find((c) => c.code === 'INFERTILITY_TREATMENT')!.leave!;
+    expect(saved).toMatchObject({ displayName: '개인 휴가', minConsecutiveDays: 1, maxConsecutiveDays: 2, hideReason: true });
+    expect(host.textContent).toContain('연속 1~2일');
+  });
 });
 
 describe('공통코드 화면의 근태코드 그룹', () => {

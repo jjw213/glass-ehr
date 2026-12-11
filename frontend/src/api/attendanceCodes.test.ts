@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import v041 from '../../../backend/src/main/resources/db/oracle/V041__attendance_code.sql?raw';
+import v091 from '../../../backend/src/main/resources/db/oracle/V091__leave_type_privacy_consecutive.sql?raw';
 import { ATTENDANCE_CODE_GROUPS, ATTENDANCE_CODES } from '../data/attendanceCodes';
 import { createMockAttendanceCodeApi, PROCESS_TYPES, validateLeave, type AttendanceCodeCreate } from './attendanceCodes';
 import { createMockCodeApi } from './codes';
@@ -45,9 +46,20 @@ describe('데모 근태코드는 백엔드 V041 과 같다', () => {
           unitDay: yn(d.unit_day_yn), unitHalfDay: yn(d.unit_half_day_yn), unitHour: yn(d.unit_hour_yn), paid: yn(d.paid_yn),
           proofRequired: yn(d.proof_required_yn), annualLimitDays: d.annual_limit_days, genderLimit: d.gender_limit, legalBasis: d.legal_basis,
           legalValues: undefined,
+          // V091 기본값: 새 열은 DEFAULT, 표시 이름은 아래 UPDATE 규칙(법정휴가·병가 → '휴가')
+          unitQuarterDay: false, hideReason: true, minConsecutiveDays: null, maxConsecutiveDays: null,
+          displayName: c.process_type === 'STATUTORY' || c.code === 'SICK' ? '휴가' : null,
         } : null,
       };
     }));
+  });
+
+  it('V091 기본값 규칙(데모가 따르는 것)', () => {
+    const v = v091.replace(/--.*$/gm, '');
+    expect(v).toMatch(/hide_reason_yn\s+VARCHAR2\(1 CHAR\) DEFAULT 'Y' NOT NULL/);
+    expect(v).toMatch(/unit_quarter_day_yn\s+VARCHAR2\(1 CHAR\) DEFAULT 'N' NOT NULL/);
+    expect(v).toMatch(/SET display_name = '휴가'\s+WHERE t\.code = 'SICK'/);
+    expect(v).toMatch(/c\.process_type = 'STATUTORY'/);
   });
 
   it('처리방식 목록은 DB CHECK 와 같다', () => {
@@ -61,7 +73,10 @@ describe('데모 근태코드는 백엔드 V041 과 같다', () => {
 
 const refresh: AttendanceCodeCreate = {
   code: 'REFRESH', name: '리프레시 휴가', description: null, sortOrder: 140, active: true, processType: 'COMPANY',
-  leave: { unitDay: true, unitHalfDay: false, unitHour: false, paid: true, proofRequired: false, annualLimitDays: 5 },
+  leave: {
+    unitDay: true, unitHalfDay: false, unitHour: false, paid: true, proofRequired: false, annualLimitDays: 5,
+    unitQuarterDay: false, displayName: null, hideReason: true, minConsecutiveDays: null, maxConsecutiveDays: null,
+  },
 };
 const status = async (p: Promise<unknown>) => { try { await p; return 0; } catch (e) { return (e as ApiError).status; } };
 
@@ -76,6 +91,20 @@ describe('validateLeave', () => {
     expect(validateLeave('COMPANY', { ...d, annualLimitDays: 367 }, false)).not.toBeNull();
     expect(validateLeave('COMPANY', { ...d, annualLimitDays: 1.25 }, false)).not.toBeNull();
     expect(validateLeave('COMPANY', { ...d, annualLimitDays: null }, false)).toBeNull();
+  });
+  it('반반차만 골라도 된다', () => expect(validateLeave('COMPANY', { ...d, unitDay: false, unitQuarterDay: true }, false)).toBeNull());
+  it('연속 사용 일수 0.5~366, 최소 ≤ 최대 (기본 코드도 검사)', () => {
+    expect(validateLeave('COMPANY', { ...d, minConsecutiveDays: 1, maxConsecutiveDays: 3 }, false)).toBeNull();
+    expect(validateLeave('COMPANY', { ...d, minConsecutiveDays: 3, maxConsecutiveDays: 3 }, false)).toBeNull();
+    expect(validateLeave('COMPANY', { ...d, minConsecutiveDays: 4, maxConsecutiveDays: 3 }, false)).not.toBeNull();
+    expect(validateLeave('STATUTORY', { ...d, paid: null, minConsecutiveDays: 4, maxConsecutiveDays: 3 }, true)).not.toBeNull();
+    expect(validateLeave('COMPANY', { ...d, maxConsecutiveDays: 0.4 }, false)).not.toBeNull();
+    expect(validateLeave('COMPANY', { ...d, maxConsecutiveDays: 367 }, false)).not.toBeNull();
+    expect(validateLeave('COMPANY', { ...d, minConsecutiveDays: 1.25 }, false)).not.toBeNull();
+  });
+  it('표시 이름 50자 이내', () => {
+    expect(validateLeave('COMPANY', { ...d, displayName: '가'.repeat(50) }, false)).toBeNull();
+    expect(validateLeave('COMPANY', { ...d, displayName: '가'.repeat(51) }, false)).not.toBeNull();
   });
 });
 
@@ -96,11 +125,26 @@ describe('createMockAttendanceCodeApi', () => {
     expect(await status(api.remove('LEAVE_TYPE', 'MATERNITY'))).toBe(409);
     const m = (await api.list('LEAVE_TYPE')).find((c) => c.code === 'MATERNITY')!;
     const base = { name: m.name, description: m.description, sortOrder: m.sortOrder, active: m.active, processType: m.processType };
-    const leave = { unitDay: true, unitHalfDay: false, unitHour: false, paid: m.leave!.paid, proofRequired: true, annualLimitDays: null };
+    const leave = {
+      unitDay: true, unitHalfDay: false, unitHour: false, paid: m.leave!.paid, proofRequired: true, annualLimitDays: null,
+      unitQuarterDay: false, displayName: '휴가', hideReason: true, minConsecutiveDays: null, maxConsecutiveDays: null,
+    };
     expect(await status(api.update('LEAVE_TYPE', 'MATERNITY', { ...base, leave: { ...leave, annualLimitDays: 100 } }))).toBe(409);
     expect(await status(api.update('LEAVE_TYPE', 'MATERNITY', { ...base, processType: 'COMPANY', leave }))).toBe(409);
     const ok = await api.update('LEAVE_TYPE', 'MATERNITY', { ...base, active: false, leave: { ...leave, proofRequired: false } });
     expect(ok).toMatchObject({ active: false, leave: { proofRequired: false, genderLimit: 'F' } });
+  });
+
+  it('기본 코드도 표시 이름·사유 숨김·반반차·연속 일수는 바꿀 수 있다 (#162)', async () => {
+    const api = createMockAttendanceCodeApi();
+    const m = (await api.list('LEAVE_TYPE')).find((c) => c.code === 'MENSTRUAL')!;
+    expect(m.leave).toMatchObject({ displayName: '휴가', hideReason: true });
+    const input = { ...m.leave! };
+    const ok = await api.update('LEAVE_TYPE', 'MENSTRUAL', {
+      name: m.name, description: m.description, sortOrder: m.sortOrder, active: m.active, processType: m.processType,
+      leave: { ...input, displayName: '  ', hideReason: false, unitQuarterDay: true, maxConsecutiveDays: 1 },
+    });
+    expect(ok.leave).toMatchObject({ displayName: null, hideReason: false, unitQuarterDay: true, maxConsecutiveDays: 1, genderLimit: 'F' });
   });
 
   it('사용 중이면 409', async () => {
