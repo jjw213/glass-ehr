@@ -392,7 +392,7 @@ class WorkPatternServiceTest {
     }
 
     @Test
-    void 배정·집계·정책이_참조하는_근무유형_삭제는_409이고_사용처_건수를_알려준다() {
+    void 배정_집계_정책이_참조하는_근무유형_삭제는_409이고_사용처_건수를_알려준다() {
         WorkPattern p = pattern(7, true);
         when(patterns.findForUpdate(ENTER, 7)).thenReturn(Optional.of(p));
         when(codeUsages.count(ENTER, settingRef("emp_work_pattern"), "7")).thenReturn(3L);
