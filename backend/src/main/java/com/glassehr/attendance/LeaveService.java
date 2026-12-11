@@ -402,20 +402,25 @@ public class LeaveService {
         }
         LocalDate requestedFirst = planned.getFirst().date();
         LocalDate requestedLast = planned.getLast().date();
-        List<LeaveRequest> near = requests.findByTypeOverlapping(enterCd, empId, code.getCode(), ACTIVE,
-                requestedFirst.minusDays(MAX_QUERY_DAYS), requestedLast.plusDays(MAX_QUERY_DAYS));
-        Map<Long, List<LocalDate>> leaveDates = near.isEmpty() ? Map.of() : days.findDays(enterCd,
-                near.stream().map(LeaveRequest::getRequestId).toList(),
-                requestedFirst.minusDays(MAX_QUERY_DAYS), requestedLast.plusDays(MAX_QUERY_DAYS)).stream()
-                .collect(Collectors.groupingBy(LeaveRequestDay::getRequestId,
-                        Collectors.mapping(LeaveRequestDay::getLeaveDate, Collectors.toList())));
         LeaveDays run = requested;
         LocalDate first = requestedFirst;
         LocalDate last = requestedLast;
+        Set<Long> included = new HashSet<>();
         boolean grown = true;
         while (grown) {
             grown = false;
+            LocalDate queryFrom = first.minusDays(MAX_QUERY_DAYS);
+            LocalDate queryTo = last.plusDays(MAX_QUERY_DAYS);
+            List<LeaveRequest> near = requests.findByTypeOverlapping(enterCd, empId, code.getCode(), ACTIVE,
+                    queryFrom, queryTo);
+            Map<Long, List<LocalDate>> leaveDates = near.isEmpty() ? Map.of() : days.findDays(enterCd,
+                    near.stream().map(LeaveRequest::getRequestId).toList(), queryFrom, queryTo).stream()
+                    .collect(Collectors.groupingBy(LeaveRequestDay::getRequestId,
+                            Collectors.mapping(LeaveRequestDay::getLeaveDate, Collectors.toList())));
             for (LeaveRequest r : near) {
+                if (included.contains(r.getRequestId())) {
+                    continue;
+                }
                 List<LocalDate> actual = leaveDates.get(r.getRequestId());
                 if (actual == null || actual.isEmpty()) {
                     continue;
@@ -428,6 +433,7 @@ public class LeaveService {
                         last.plusDays(1), priorFirst.minusDays(1));
                 if (before || after) {
                     run = run.plus(new LeaveDays(r.getDaysNum(), r.getDaysDen()));
+                    included.add(r.getRequestId());
                     first = before ? priorFirst : first;
                     last = after ? priorLast : last;
                     grown = true;

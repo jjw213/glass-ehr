@@ -42,6 +42,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -388,6 +389,51 @@ class LeaveServiceTest {
                 req("SICK", LeaveRequest.Unit.DAY, MON.minusDays(2), MON.plusDays(1))))
                 .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT))
                 .hasMessageContaining("이어진 신청 포함 7일");
+    }
+
+    @Test
+    void 연속_구간이_조회_범위_밖으로_늘어나면_기존_신청을_추가로_조회한다() {
+        AttendanceLeaveType sick = leaveTypes.findByEnterCdAndCode(ENTER, "SICK").orElseThrow();
+        when(sick.getMaxConsecutiveDays()).thenReturn(new BigDecimal("100"));
+        when(sick.isProofRequired()).thenReturn(false);
+        List<LeaveRequest> prior = new ArrayList<>();
+        List<LeaveRequestDay> priorDays = new ArrayList<>();
+        for (int week = 1; week <= 20; week++) {
+            long id = 100L + week;
+            LocalDate monday = MON.minusWeeks(week);
+            LeaveRequest request = mock(LeaveRequest.class);
+            when(request.getRequestId()).thenReturn(id);
+            when(request.getStartDate()).thenReturn(monday);
+            when(request.getEndDate()).thenReturn(monday.plusDays(4));
+            when(request.getDaysNum()).thenReturn(5L);
+            when(request.getDaysDen()).thenReturn(1L);
+            prior.add(request);
+            for (int day = 0; day < 5; day++) {
+                priorDays.add(new LeaveRequestDay(ENTER, id, monday.plusDays(day), LeaveKind.FULL_DAY, 480, 1, 1));
+            }
+        }
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("SICK"), anyCollection(), any(), any()))
+                .thenAnswer(inv -> {
+                    LocalDate from = inv.getArgument(4);
+                    LocalDate to = inv.getArgument(5);
+                    return prior.stream()
+                            .filter(r -> !r.getEndDate().isBefore(from) && !r.getStartDate().isAfter(to))
+                            .toList();
+                });
+        when(days.findDays(eq(ENTER), anyCollection(), any(), any())).thenAnswer(inv -> {
+            @SuppressWarnings("unchecked")
+            Set<Long> ids = new HashSet<>((java.util.Collection<Long>) inv.getArgument(1));
+            LocalDate from = inv.getArgument(2);
+            LocalDate to = inv.getArgument(3);
+            return priorDays.stream()
+                    .filter(d -> ids.contains(d.getRequestId()) && !d.getLeaveDate().isBefore(from)
+                            && !d.getLeaveDate().isAfter(to))
+                    .toList();
+        });
+
+        assertThatThrownBy(() -> service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON)))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT))
+                .hasMessageContaining("이어진 신청 포함 101일");
     }
 
     @Test
