@@ -22,7 +22,10 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.glassehr.support.SupportLoginSessionRepository.CandidateRow;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +56,14 @@ class SupportLoginServiceTest {
 
     private static AuthUser user(String tenant, String loginId, Long empId, Set<String> roles, Set<Permission> perms) {
         return new AuthUser(tenant, "C001", "C001", loginId, empId, roles, perms, Set.of(), IP);
+    }
+
+    private static CandidateRow row(String loginId, long empId, String empNo, String name) {
+        return new CandidateRow(loginId, empId, empNo, name, false);
+    }
+
+    private static CandidateRow row(String loginId, long empId, String empNo, String name, boolean retired) {
+        return new CandidateRow(loginId, empId, empNo, name, retired);
     }
 
     private SupportLoginService service(LocalDateTime now) {
@@ -228,5 +239,78 @@ class SupportLoginServiceTest {
         when(notifier.notifyEnd("C001", 77L)).thenThrow(new IllegalStateException("방 생성 실패"));
         assertThat(service(T0.plusMinutes(31)).expire("C001", 77L)).isTrue();
         verify(notifier, times(1)).notifyEnd("C001", 77L);
+    }
+
+    @Test
+    void 사원_미연결_관리자는_자격_없음_이유와_다음_할_일을_받고_검색은_403() {
+        AuthUser noEmp = user("T001", "admin", null, Set.of("ADMIN"), actor.permissions());
+        SupportLoginService.Eligibility e = service(T0).eligibility(noEmp);
+
+        assertThat(e.eligible()).isFalse();
+        assertThat(e.reason()).isEqualTo("사원과 연결된 계정만 지원 전환을 할 수 있어요");
+        assertThat(e.nextStep()).contains("관리자 계정에 사원을 연결하려면");
+        assertThatThrownBy(() -> service(T0).candidates(noEmp, "사원", IP)).isInstanceOf(SupportLoginException.class)
+                .hasMessage("사원과 연결된 계정만 지원 전환을 할 수 있어요");
+        verify(sessions, never()).searchCandidates(anyString(), anyString(), any(Integer.class));
+    }
+
+    @Test
+    void 다른_법인으로_전환한_관리자는_자격_없음() {
+        AuthUser switched = new AuthUser("T001", "C002", "C001", "boss", 1L, Set.of("HR"), actor.permissions(), Set.of(), IP);
+        SupportLoginService.Eligibility e = service(T0).eligibility(switched);
+        assertThat(e.eligible()).isFalse();
+        assertThat(e.reason()).isEqualTo("로그인한 회사의 사용자로만 지원 전환을 할 수 있어요");
+        assertThat(service(T0).eligibility(actor)).isEqualTo(new SupportLoginService.Eligibility(true, null, null));
+    }
+
+    @Test
+    void 검색에서_빠진_사원은_이유별_인원수만_돌려주고_이름_아이디는_없다() throws Exception {
+        // 관리자에게 없는 권한(법인 전환)이 있어 진부분집합이 아님 → 권한이 같거나 넓음
+        AuthUser peer = user("T001", "peer1", 3L, Set.of("HR"), EnumSet.of(Permission.EMP_READ_ALL, Permission.ENTER_SWITCH));
+        AuthUser admin = user("T001", "admin9", 9L, Set.of("ADMIN"), EnumSet.of(Permission.EMP_READ_SELF));
+        when(resolver.resolve("C001", "peer1", "C001", IP)).thenReturn(Optional.of(peer));
+        when(resolver.resolve("C001", "admin9", "C001", IP)).thenReturn(Optional.of(admin));
+        when(resolver.resolve("C001", "boss", "C001", IP)).thenReturn(Optional.of(actor));
+        when(sessions.searchCandidates("C001", "예시", SupportLoginService.CANDIDATE_SCAN)).thenReturn(List.of(
+                row("emp1", 5L, "E005", "사원예시"),
+                row("peer1", 3L, "E003", "동급예시"),
+                row("peer1b", 4L, "E004", "동급둘예시"),
+                row(null, 6L, "E006", "무계정예시"),
+                row(null, 7L, "E007", "무계정둘예시"),
+                row(null, 10L, "E010", "무계정셋예시"),
+                row("old1", 8L, "E008", "퇴직예시", true),
+                row("admin9", 9L, "E009", "관리자둘예시"),
+                row("boss", 1L, "E001", "관리자예시")));
+        AuthUser peer2 = user("T001", "peer1b", 4L, Set.of("HR"),
+                EnumSet.of(Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.ENTER_SWITCH));
+        when(resolver.resolve("C001", "peer1b", "C001", IP)).thenReturn(Optional.of(peer2));
+
+        SupportLoginService.CandidateResult r = service(T0).candidates(actor, "예시", IP);
+
+        assertThat(r.candidates()).extracting(SupportLoginService.Candidate::loginId).containsExactly("emp1");
+        assertThat(r.excluded()).containsExactly(
+                new SupportLoginService.Excluded("NOT_LOWER", "권한이 같거나 넓어서", 2),
+                new SupportLoginService.Excluded("FORBIDDEN_TARGET", "본인·관리자 등 전환할 수 없는 계정이라서", 2),
+                new SupportLoginService.Excluded("NO_ACCOUNT", "로그인 계정이 없어서", 3),
+                new SupportLoginService.Excluded("RETIRED", "퇴직해서", 1));
+        // 빠진 사람의 개인정보(이름·사번·아이디·사원 ID)는 응답에 없다.
+        String json = new ObjectMapper().writeValueAsString(r);
+        assertThat(json).contains("사원예시");
+        for (String leak : List.of("동급", "무계정", "퇴직예시", "관리자예시", "관리자둘예시", "peer1", "old1", "admin9", "boss", "E003", "E006",
+                "E008", "E009")) {
+            assertThat(json).doesNotContain(leak);
+        }
+    }
+
+    @Test
+    void 계정이_여럿인_사원은_하나라도_후보면_빠진_사람으로_세지_않는다() {
+        when(resolver.resolve("C001", "emp1old", "C001", IP)).thenReturn(Optional.of(
+                user("T001", "emp1old", 5L, Set.of("HR"), actor.permissions())));
+        when(sessions.searchCandidates("C001", "사원", SupportLoginService.CANDIDATE_SCAN)).thenReturn(List.of(
+                row("emp1", 5L, "E005", "사원예시"), row("emp1old", 5L, "E005", "사원예시")));
+
+        SupportLoginService.CandidateResult r = service(T0).candidates(actor, "사원", IP);
+        assertThat(r.candidates()).hasSize(1);
+        assertThat(r.excluded()).isEmpty();
     }
 }

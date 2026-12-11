@@ -26,7 +26,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 사용자 지원 전환 API(#197, docs/support-login-design.md 2.3).
  * <ul>
- *   <li>GET  /api/support-login/candidates?q= — 전환할 수 있는 대상자 검색(USER_SUPPORT_LOGIN)</li>
+ *   <li>GET  /api/support-login/eligibility — 관리자 본인이 전환할 수 있는지와 이유(#243)</li>
+ *   <li>GET  /api/support-login/candidates?q= — 전환할 수 있는 대상자 검색과 이유별 제외 인원(USER_SUPPORT_LOGIN)</li>
  *   <li>POST /api/support-login {subjectLoginId, reason} — 시작(USER_SUPPORT_LOGIN). 세션 ID 를 다시 발급한다</li>
  *   <li>GET  /api/support-login/current — 띠 표시용 전환 상태, 전환 중이 아니면 204</li>
  *   <li>POST /api/support-login/end — 종료(MANUAL). 전환 중이 아니면 204</li>
@@ -50,9 +51,18 @@ public class SupportLoginController {
     @RequiresModule(TenantModules.SYSTEM)
     @RequiresPermission(Permission.USER_SUPPORT_LOGIN)
     @BlockedDuringSupport
-    public ResponseEntity<List<SupportLoginService.Candidate>> candidates(@RequestParam(name = "q", required = false) String q,
+    public ResponseEntity<SupportLoginService.CandidateResult> candidates(@RequestParam(name = "q", required = false) String q,
             AuthUser user, HttpServletRequest req) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.candidates(user, q, req.getRemoteAddr()));
+    }
+
+    /** 검색 전 자격 확인(#243): 관리자 본인이 전환을 시작할 수 있는지와 안 되는 이유·다음 할 일. */
+    @GetMapping("/eligibility")
+    @RequiresModule(TenantModules.SYSTEM)
+    @RequiresPermission(Permission.USER_SUPPORT_LOGIN)
+    @BlockedDuringSupport
+    public ResponseEntity<SupportLoginService.Eligibility> eligibility(AuthUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.eligibility(user));
     }
 
     @PostMapping
