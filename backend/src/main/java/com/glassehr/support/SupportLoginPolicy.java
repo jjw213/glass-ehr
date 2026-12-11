@@ -52,14 +52,12 @@ public final class SupportLoginPolicy {
      * @return 거부하면 이유, 허용하면 빈 값
      */
     public static Optional<Denial> check(AuthUser actor, AuthUser subject, boolean subjectRetired) {
-        if (!actor.has(Permission.USER_SUPPORT_LOGIN)) {
-            return Optional.of(Denial.ACTOR_NOT_ALLOWED);
-        }
-        if (actor.empId() == null) {
-            return Optional.of(Denial.ACTOR_NO_EMP);
+        Optional<Denial> self = checkActor(actor);
+        if (self.isPresent()) {
+            return self;
         }
         // 1차는 관리자 사원과 대상자 사원이 같은 법인일 때만(메신저 방이 법인 단위, 1.4).
-        if (!actor.enterCd().equals(actor.homeEnterCd()) || !actor.homeEnterCd().equals(subject.homeEnterCd())) {
+        if (!actor.homeEnterCd().equals(subject.homeEnterCd())) {
             return Optional.of(Denial.ACTOR_SWITCHED_ENTER);
         }
         if (actor.loginId().equals(subject.loginId()) || subject.empId() == null || subjectRetired
@@ -76,6 +74,34 @@ public final class SupportLoginPolicy {
             return Optional.of(Denial.NOT_LOWER);
         }
         return Optional.empty();
+    }
+
+    /**
+     * 대상자와 상관없이 관리자 본인이 전환을 시작할 수 있는지(#243 검색 전 자격 확인). {@link #check} 의 앞부분과 같다.
+     *
+     * @return 거부하면 이유(ACTOR_* 중 하나), 허용하면 빈 값
+     */
+    public static Optional<Denial> checkActor(AuthUser actor) {
+        if (!actor.has(Permission.USER_SUPPORT_LOGIN)) {
+            return Optional.of(Denial.ACTOR_NOT_ALLOWED);
+        }
+        if (actor.empId() == null) {
+            return Optional.of(Denial.ACTOR_NO_EMP);
+        }
+        if (!actor.enterCd().equals(actor.homeEnterCd())) {
+            return Optional.of(Denial.ACTOR_SWITCHED_ENTER);
+        }
+        return Optional.empty();
+    }
+
+    /** 관리자 자격 거부 때 화면에 함께 보일 다음 할 일 한 줄(#243). 대상자 거부 이유는 null. */
+    public static String nextStep(Denial d) {
+        return switch (d) {
+            case ACTOR_NOT_ALLOWED -> "권한 관리에서 내 역할에 '사용자 지원 전환' 권한이 있는지 확인해 주세요";
+            case ACTOR_NO_EMP -> "관리자 계정에 사원을 연결하려면 운영 담당자에게 이 계정의 사원 연결을 요청해 주세요";
+            case ACTOR_SWITCHED_ENTER -> "법인 전환을 내 소속 법인으로 되돌린 뒤 다시 열어 주세요";
+            case FORBIDDEN_TARGET, NOT_LOWER -> null;
+        };
     }
 
     /** 거부 이유의 화면 문구. */

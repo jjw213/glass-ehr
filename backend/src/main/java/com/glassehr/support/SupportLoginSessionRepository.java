@@ -28,8 +28,8 @@ public class SupportLoginSessionRepository {
             String subjectPerms, String reason, LocalDateTime startedAt, LocalDateTime expiresAt, String clientIp) {
     }
 
-    /** 대상자 후보(이름·사번 검색). */
-    public record CandidateRow(String loginId, long empId, String empNo, String name) {
+    /** 대상자 후보(이름·사번 검색). loginId 는 사용 중 계정이 없으면 null. */
+    public record CandidateRow(String loginId, long empId, String empNo, String name, boolean retired) {
     }
 
     private static final String COLS = "support_id, tenant_id, enter_cd, actor_login_id, actor_enter_cd, actor_emp_id,"
@@ -184,17 +184,18 @@ public class SupportLoginSessionRepository {
     }
 
     /**
-     * 법인의 사용 중·재직 사원 연결 계정 중 이름·사번에 검색어가 들어간 것(최대 limit 개, 이름 순).
+     * 법인의 사원 중 이름·사번에 검색어가 들어간 것과 그 사원의 사용 중 로그인 계정(최대 limit 행, 이름 순).
+     * 계정이 없는 사원(loginId null)·퇴사자도 돌려줘서 서비스가 빠진 사람을 이유별로 셀 수 있게 한다(#243).
      * 권한 조건은 서비스가 거른다.
      */
     public List<CandidateRow> searchCandidates(String enterCd, String q, int limit) {
         String like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
-        return jdbc.query("SELECT u.login_id, e.emp_id, e.emp_no, e.emp_name FROM app_user u"
-                + " JOIN employee e ON e.enter_cd = u.enter_cd AND e.emp_id = u.emp_id"
-                + " WHERE u.enter_cd = ? AND u.active_yn = 'Y' AND e.emp_status <> 'RETIRED'"
+        return jdbc.query("SELECT u.login_id, e.emp_id, e.emp_no, e.emp_name, e.emp_status FROM employee e"
+                + " LEFT JOIN app_user u ON u.enter_cd = e.enter_cd AND u.emp_id = e.emp_id AND u.active_yn = 'Y'"
+                + " WHERE e.enter_cd = ?"
                 + " AND (e.emp_name LIKE ? ESCAPE '\\' OR e.emp_no LIKE ? ESCAPE '\\')"
-                + " ORDER BY e.emp_name, e.emp_no FETCH FIRST " + limit + " ROWS ONLY",
+                + " ORDER BY e.emp_name, e.emp_no, u.login_id FETCH FIRST " + limit + " ROWS ONLY",
                 (rs, i) -> new CandidateRow(rs.getString("login_id"), rs.getLong("emp_id"), rs.getString("emp_no"),
-                        rs.getString("emp_name")), enterCd, like, like);
+                        rs.getString("emp_name"), "RETIRED".equals(rs.getString("emp_status"))), enterCd, like, like);
     }
 }
