@@ -213,6 +213,20 @@ class AttendanceRecordPolicyServiceTest {
     }
 
     @Test
+    void 기본_정책_변경은_이전_기본_정책의_종료일보다_앞설_수_없다() {
+        LocalDate previousEnd = LocalDate.of(2026, 12, 10);
+        rows.add(ended(row(1, true, OLD, "이전 기본 정책", null, null, "SCHEDULE", true), previousEnd));
+        rows.add(row(2, true, TODAY, "새 기본 정책", null, null, "SCHEDULE", true));
+        when(store.isDefault(ENTER, 2L)).thenReturn(Optional.of(true));
+
+        PolicyRequest backdated = new PolicyRequest("새 기본 정책", null, null, RecordMode.SCHEDULE, null, null, null,
+                null, null, null, null, LocalDate.of(2026, 12, 1), null);
+
+        assertBad(() -> service.change(hr, 2L, backdated));
+        verify(store, never()).insertVersion(eq(ENTER), any());
+    }
+
+    @Test
     void 입력_검사() {
         LocalDate from = LocalDate.of(2027, 1, 1);
         // 타각 정책은 미타각 처리 필수

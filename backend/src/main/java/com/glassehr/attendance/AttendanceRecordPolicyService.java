@@ -419,15 +419,21 @@ public class AttendanceRecordPolicyService {
             throw AttendanceException.conflict("기본 정책이 이미 있어요");
         }
         VersionRow row = validate(enterCd, req, true);
-        Optional<LocalDate> lastEnd = all.stream().filter(VersionRow::defaultPolicy).map(v -> v.end().effectiveTo())
-                .max(Comparator.naturalOrder());
+        requireAfterPreviousDefaultEnd(all, null, row);
+        long id = store.insertPolicy(enterCd, true, user.loginId());
+        store.insertVersion(enterCd, withId(row, id, user.loginId()));
+        return find(enterCd, id);
+    }
+
+    private void requireAfterPreviousDefaultEnd(List<VersionRow> all, Long policyId, VersionRow row) {
+        Optional<LocalDate> lastEnd = all.stream()
+                .filter(v -> v.defaultPolicy() && v.end() != null)
+                .filter(v -> policyId == null || v.policyId() != policyId)
+                .map(v -> v.end().effectiveTo()).max(Comparator.naturalOrder());
         if (lastEnd.isPresent() && row.effectiveFrom().isBefore(lastEnd.get())) {
             throw AttendanceException.badRequest("적용 시작일은 이전 기본 정책의 종료일(" + lastEnd.get()
                     + ") 이후로 골라 주세요");
         }
-        long id = store.insertPolicy(enterCd, true, user.loginId());
-        store.insertVersion(enterCd, withId(row, id, user.loginId()));
-        return find(enterCd, id);
     }
 
     /**
@@ -527,6 +533,9 @@ public class AttendanceRecordPolicyService {
             throw AttendanceException.conflict("종료된 정책은 바꿀 수 없어요");
         }
         VersionRow row = validate(enterCd, req, isDefault);
+        if (isDefault) {
+            requireAfterPreviousDefaultEnd(store.versions(enterCd), policyId, row);
+        }
         requireUniquePriority(enterCd, policyId, row);
         if (store.hasVersion(enterCd, policyId, row.effectiveFrom())) {
             throw AttendanceException.conflict(row.effectiveFrom() + " 부터 적용하는 변경이 이미 있어요");
