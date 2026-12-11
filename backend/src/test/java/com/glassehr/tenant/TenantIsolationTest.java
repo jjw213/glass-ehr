@@ -184,6 +184,10 @@ class TenantIsolationTest {
         // 휴가 신청 사례(#34)가 만든 신청·휴가일
         jdbc.update("DELETE FROM leave_request_day WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM leave_request WHERE enter_cd = ?", other);
+        // 근태 실적 기준 정책 사례(#310)가 만든 정책
+        jdbc.update("DELETE FROM attendance_record_policy_log WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM attendance_record_policy_ver WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM attendance_record_policy WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM biz_site WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", other);
@@ -328,6 +332,24 @@ class TenantIsolationTest {
                 .andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE emp_id = ? AND retire_date IS NULL",
                 Integer.class, otherEmp)).isEqualTo(1);
+        // #310 근태 실적 기준 정책 종료·삭제·점검: 다른 고객사 법인 정책이면 404, 정책은 그대로.
+        jdbc.update("INSERT INTO attendance_record_policy (enter_cd, default_yn, created_by) VALUES (?, 'N', 'it')", other);
+        long otherPolicy = jdbc.queryForObject("SELECT MAX(policy_id) FROM attendance_record_policy WHERE enter_cd = ?",
+                Long.class, other);
+        jdbc.update("INSERT INTO attendance_record_policy_ver (enter_cd, policy_id, effective_from, policy_name,"
+                + " priority, record_mode, created_by) VALUES (?, ?, DATE '2999-01-01', 'IT 정책', 1, 'SCHEDULE', 'it')",
+                other, otherPolicy);
+        mvc.perform(csrf(delete("/api/attendance/record-policies/" + otherPolicy)).cookie(s))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/attendance/record-policies/" + otherPolicy + "/end")).cookie(s)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"effectiveTo\":\"2999-02-01\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/attendance/record-policies/" + otherPolicy + "/end-check").cookie(s))
+                .andExpect(status().isNotFound());
+        assertThat(body(mvc.perform(get("/api/attendance/record-policies/uncovered").cookie(s))
+                .andExpect(status().isOk()))).doesNotContain("예시사원격리");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record_policy WHERE policy_id = ?"
+                + " AND effective_to IS NULL", Integer.class, otherPolicy)).isEqualTo(1);
         assertThat(body(mvc.perform(get("/api/employees").param("includeRetired", "true").cookie(s))
                 .andExpect(status().isOk()))).doesNotContain("예시사원격리");
 

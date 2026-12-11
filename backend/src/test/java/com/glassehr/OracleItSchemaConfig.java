@@ -586,6 +586,21 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V089__attendance_record_policy.sql"))
                     .execute(dataSource);
         }
+        Integer attendanceRecordPolicyLog = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_RECORD_POLICY_LOG'", Integer.class);
+        if (attendanceRecordPolicyLog == null || attendanceRecordPolicyLog == 0) {
+            // #310: 근태 실적 기준 정책 종료·삭제
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V090__attendance_record_policy_end.sql"))
+                    .execute(dataSource);
+        }
+        Integer dailySummaryRecordMode = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'ATTENDANCE_DAILY_SUMMARY'"
+                        + " AND column_name = 'RECORD_MODE'", Integer.class);
+        if (dailySummaryRecordMode == null || dailySummaryRecordMode == 0) {
+            // #285: 일별 실적 방식(간주/타각)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V092__daily_summary_record_mode.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

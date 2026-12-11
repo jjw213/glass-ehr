@@ -621,6 +621,8 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .badge--red { background: rgba(248, 113, 113, 0.24); color: #fecaca; }
 .badge--amber { background: rgba(251, 191, 36, 0.22); color: #fde68a; }
 .badge--blue { background: rgba(96, 165, 250, 0.24); color: #c7dcff; }
+.record-shadow { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; }
+.record-preview { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 /* 문단으로 쓰는 안내 배지(p.badge, role=note 등)는 긴 문장이 줄바꿈되게. nowrap 이면 가로 스크롤이 생겼다 */
 p.badge { display: block; height: auto; min-height: 22px; padding: 6px 11px; border-radius: 12px; white-space: normal; line-height: 1.5; overflow-wrap: anywhere; }
 

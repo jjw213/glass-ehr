@@ -18,7 +18,7 @@ class WorkHoursSchemaScriptTest {
                 .getContentAsString(StandardCharsets.UTF_8) + "\n"
                 + new ClassPathResource("db/oracle/V048__daily_summary_recognized_minutes.sql")
                 .getContentAsString(StandardCharsets.UTF_8) + "\n"
-                + new ClassPathResource("db/oracle/V090__daily_summary_record_mode.sql")
+                + new ClassPathResource("db/oracle/V092__daily_summary_record_mode.sql")
                 .getContentAsString(StandardCharsets.UTF_8))
                 .lines().map(l -> l.replaceFirst("--.*$", "")).collect(Collectors.joining("\n"));
     }
