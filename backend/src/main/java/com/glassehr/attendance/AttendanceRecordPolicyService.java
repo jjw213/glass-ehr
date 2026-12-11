@@ -2,6 +2,8 @@ package com.glassehr.attendance;
 
 import com.glassehr.attendance.AttendanceRecordPolicyStore.PolicyEnd;
 import com.glassehr.attendance.AttendanceRecordPolicyStore.VersionRow;
+import com.glassehr.appointment.AppointmentDtos.AssignmentView;
+import com.glassehr.appointment.AppointmentService;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
@@ -68,21 +70,24 @@ public class AttendanceRecordPolicyService {
     private final WorkPeriodGuard periods;
     private final EmployeeRepository employees;
     private final OrgDeptHistRepository depts;
+    private final AppointmentService appointments;
     private final Clock clock;
 
     @Autowired
     public AttendanceRecordPolicyService(AttendanceRecordPolicyStore store, TargetEvaluator targets,
-            WorkPeriodGuard periods, EmployeeRepository employees, OrgDeptHistRepository depts) {
-        this(store, targets, periods, employees, depts, Clock.system(PunchDtos.SEOUL));
+            WorkPeriodGuard periods, EmployeeRepository employees, OrgDeptHistRepository depts,
+            AppointmentService appointments) {
+        this(store, targets, periods, employees, depts, appointments, Clock.system(PunchDtos.SEOUL));
     }
 
     AttendanceRecordPolicyService(AttendanceRecordPolicyStore store, TargetEvaluator targets, WorkPeriodGuard periods,
-            EmployeeRepository employees, OrgDeptHistRepository depts, Clock clock) {
+            EmployeeRepository employees, OrgDeptHistRepository depts, AppointmentService appointments, Clock clock) {
         this.store = store;
         this.targets = targets;
         this.periods = periods;
         this.employees = employees;
         this.depts = depts;
+        this.appointments = appointments;
         this.clock = clock;
     }
 
@@ -164,8 +169,8 @@ public class AttendanceRecordPolicyService {
     public record Coverage(LocalDate date, int employees, int uncovered, List<PolicyCoverage> policies, List<String> warnings) {
     }
 
-    /** 미리보기 요청. policyId = 바꾸려는 정책(새 정책이면 null), draft = 저장할 내용(없으면 지금 정책 그대로). */
-    public record CoverageRequest(LocalDate date, Long policyId, PolicyRequest draft) {
+    /** 미리보기 요청. policyId = 바꾸려는 정책(새 정책이면 null), defaultPolicy = 새 기본 정책 여부. */
+    public record CoverageRequest(LocalDate date, Long policyId, Boolean defaultPolicy, PolicyRequest draft) {
     }
 
     // ------------------------------------------------------------------ 조회
@@ -260,12 +265,13 @@ public class AttendanceRecordPolicyService {
     @Transactional(readOnly = true)
     public Coverage coverage(String enterCd, CoverageRequest req) {
         LocalDate today = LocalDate.now(clock);
-        CoverageRequest r = req == null ? new CoverageRequest(null, null, null) : req;
+        CoverageRequest r = req == null ? new CoverageRequest(null, null, null, null) : req;
         VersionRow draft = null;
         List<String> warnings = new ArrayList<>();
         if (r.draft() != null) {
-            boolean isDefault = r.policyId() != null && store.isDefault(enterCd, r.policyId())
-                    .orElseThrow(() -> AttendanceException.notFound("정책을 찾을 수 없어요"));
+            boolean isDefault = r.policyId() == null ? Boolean.TRUE.equals(r.defaultPolicy())
+                    : store.isDefault(enterCd, r.policyId())
+                            .orElseThrow(() -> AttendanceException.notFound("정책을 찾을 수 없어요"));
             draft = withId(validate(enterCd, r.draft(), isDefault), r.policyId() == null ? NEW_POLICY_ID : r.policyId(),
                     null);
             priorityConflict(enterCd, r.policyId(), draft).ifPresent(warnings::add);
@@ -676,8 +682,10 @@ public class AttendanceRecordPolicyService {
                 .limit(SHADOW_LIMIT).toList();
         Map<Long, String> deptNames = depts.findEffectiveOn(enterCd, d).stream()
                 .collect(Collectors.toMap(OrgDeptHist::getDeptId, OrgDeptHist::getDeptName, (a, b) -> a));
+        Map<Long, AssignmentView> assignments = appointments.assignmentsOn(enterCd, d);
         List<UncoveredPerson> people = found.stream().map(e -> new UncoveredPerson(e.getEmpId(), e.getEmpNo(),
-                e.getName(), e.getCurrentDeptId() == null ? null : deptNames.get(e.getCurrentDeptId()))).toList();
+                e.getName(), Optional.ofNullable(assignments.get(e.getEmpId())).map(AssignmentView::deptId)
+                        .map(deptNames::get).orElse(null))).toList();
         return new Uncovered(d, ids.size(), people);
     }
 

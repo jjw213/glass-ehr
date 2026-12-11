@@ -163,7 +163,11 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
     setPreviewing(true);
     setFormError(null);
     try {
-      setPreview(await api.coverage({ policyId: editing.policy?.policyId ?? null, draft: form }));
+      setPreview(await api.coverage({
+        policyId: editing.policy?.policyId ?? null,
+        defaultPolicy: editing.policy?.defaultPolicy ?? editing.asDefault,
+        draft: form,
+      }));
     } catch (ex) {
       setFormError(errText(ex, '미리보기를 불러오지 못했어요'));
     } finally {

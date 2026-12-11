@@ -28,6 +28,8 @@ import com.glassehr.attendance.AttendanceRecordPolicyService.Uncovered;
 import com.glassehr.attendance.AttendanceRecordPolicyStore.PolicyEnd;
 import com.glassehr.attendance.AttendanceRecordPolicyStore.VersionRow;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.appointment.AppointmentDtos.AssignmentView;
+import com.glassehr.appointment.AppointmentService;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.org.OrgDeptHist;
@@ -62,8 +64,10 @@ class AttendanceRecordPolicyServiceTest {
     private final WorkPeriodGuard periods = mock(WorkPeriodGuard.class);
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
     private final OrgDeptHistRepository depts = mock(OrgDeptHistRepository.class);
+    private final AppointmentService appointments = mock(AppointmentService.class);
     private final AttendanceRecordPolicyService service = new AttendanceRecordPolicyService(store, targets, periods,
-            employees, depts, Clock.fixed(TODAY.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant(), ZoneId.of("Asia/Seoul")));
+            employees, depts, appointments,
+            Clock.fixed(TODAY.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant(), ZoneId.of("Asia/Seoul")));
     private final AuthUser hr = new AuthUser("T001", ENTER, ENTER, "hr1", 1L, Set.of("HR"), Set.of(), Set.of(),
             "127.0.0.1");
     private final List<VersionRow> rows = new ArrayList<>();
@@ -277,7 +281,7 @@ class AttendanceRecordPolicyServiceTest {
         PolicyRequest everyone = new PolicyRequest("전원 간주", 5, null, RecordMode.SCHEDULE, null, null, null, null, null,
                 null, null, TODAY, null);
 
-        Coverage c = service.coverage(ENTER, new CoverageRequest(null, null, everyone));
+        Coverage c = service.coverage(ENTER, new CoverageRequest(null, null, false, everyone));
 
         assertThat(c.warnings()).isEmpty();
         PolicyCoverage draft = c.policies().get(0);
@@ -289,8 +293,20 @@ class AttendanceRecordPolicyServiceTest {
 
         PolicyRequest same = new PolicyRequest("전원 간주", 10, null, RecordMode.SCHEDULE, null, null, null, null, null,
                 null, null, TODAY, null);
-        assertThat(service.coverage(ENTER, new CoverageRequest(null, null, same)).warnings())
+        assertThat(service.coverage(ENTER, new CoverageRequest(null, null, false, same)).warnings())
                 .singleElement().asString().contains("공장");
+    }
+
+    @Test
+    void 새_기본_정책_미리보기는_우선순위_없이_검증한다() {
+        coverageFixture();
+        PolicyRequest draft = new PolicyRequest("새 기본 정책", null, null, RecordMode.SCHEDULE, null, null, null, null,
+                null, null, null, TODAY, null);
+
+        Coverage c = service.coverage(ENTER, new CoverageRequest(null, null, true, draft));
+
+        assertThat(c.policies()).filteredOn(PolicyCoverage::draft).singleElement()
+                .satisfies(p -> assertThat(p.defaultPolicy()).isTrue());
     }
 
     @Test
@@ -398,8 +414,9 @@ class AttendanceRecordPolicyServiceTest {
         when(e3.getEmpId()).thenReturn(3L);
         when(e3.getEmpNo()).thenReturn("E003");
         when(e3.getName()).thenReturn("예시사원03");
-        when(e3.getCurrentDeptId()).thenReturn(10L);
         when(employees.findByEnterCdAndEmpIdIn(ENTER, List.of(3L))).thenReturn(List.of(e3));
+        when(appointments.assignmentsOn(ENTER, NEXT)).thenReturn(java.util.Map.of(3L,
+                new AssignmentView(3L, NEXT, 10L, null, null, null)));
         OrgDeptHist dept = mock(OrgDeptHist.class);
         when(dept.getDeptId()).thenReturn(10L);
         when(dept.getDeptName()).thenReturn("예시본부");

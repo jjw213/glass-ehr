@@ -55,7 +55,7 @@ export interface PolicyCoverage {
 }
 /** uncovered = 기본 정책이 없어 정책을 못 받는 재직 사원 수, warnings = 저장 전 내용의 문제(같은 우선순위 등). */
 export interface PolicyCoverageResult { date: string; employees: number; uncovered: number; policies: PolicyCoverage[]; warnings: string[] }
-export interface CoverageRequest { date?: string; policyId?: number | null; draft?: PolicyRequest }
+export interface CoverageRequest { date?: string; policyId?: number | null; defaultPolicy?: boolean; draft?: PolicyRequest }
 
 export interface RecordPolicyApi {
   list(): Promise<RecordPolicyList>;

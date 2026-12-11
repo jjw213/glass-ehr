@@ -155,7 +155,9 @@ describe('RecordPolicyManager', () => {
     const previewBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('저장 전 적용 인원 미리보기'))!;
     await act(async () => { previewBtn.click(); });
     await flush();
-    expect(coverage).toHaveBeenLastCalledWith(expect.objectContaining({ policyId: null, draft: expect.objectContaining({ name: '본사' }) }));
+    expect(coverage).toHaveBeenLastCalledWith(expect.objectContaining({
+      policyId: null, defaultPolicy: false, draft: expect.objectContaining({ name: '본사' }),
+    }));
     const status = document.querySelector('.record-preview [role="status"]')!.textContent;
     expect(status).toContain('이미 쓰고 있어요');
     expect(status).toContain('1명');
@@ -209,11 +211,17 @@ describe('RecordPolicyManager', () => {
     const api = createMockRecordPolicyApi(() => '2026-12-11');
     const list = async () => ({ ...(await api.list()), hasDefault: false });
     const uncovered = async () => ({ date: '2026-12-11', count: 2, people: [{ empId: 3, empNo: 'E003', name: '예시사원03', deptName: null }] });
-    await act(async () => { root.render(<RecordPolicyManager api={{ ...api, list, uncovered }} toast={vi.fn()} />); });
+    const coverage = vi.fn(async () => ({
+      date: '2026-12-11', employees: 0, uncovered: 0, policies: [], warnings: [],
+    }));
+    await act(async () => { root.render(<RecordPolicyManager api={{ ...api, list, uncovered, coverage }} toast={vi.fn()} />); });
     await flush();
     expect(host.textContent).toContain('정책이 없는 사원 2명');
     expect(host.querySelector('[aria-label="정책이 없는 사원"]')!.textContent).toContain('E003 예시사원03');
-    expect(btn('기본 정책 만들기')).toBeTruthy();
+    await act(async () => { btn('기본 정책 만들기').click(); });
+    await act(async () => { btn('저장 전 적용 인원 미리보기').click(); });
+    await flush();
+    expect(coverage).toHaveBeenLastCalledWith(expect.objectContaining({ policyId: null, defaultPolicy: true }));
   });
 });
 
