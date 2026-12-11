@@ -593,6 +593,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V090__attendance_record_policy_end.sql"))
                     .execute(dataSource);
         }
+        Integer leaveTypeDisplayName = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'ATTENDANCE_LEAVE_TYPE' AND column_name = 'DISPLAY_NAME'", Integer.class);
+        if (leaveTypeDisplayName == null || leaveTypeDisplayName == 0) {
+            // #162: 휴가 종류별 표시 이름·사유 공개 범위·반반차·연속 사용 일수
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V091__leave_type_privacy_consecutive.sql"))
+                    .execute(dataSource);
+        }
         Integer dailySummaryRecordMode = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'ATTENDANCE_DAILY_SUMMARY'"
                         + " AND column_name = 'RECORD_MODE'", Integer.class);

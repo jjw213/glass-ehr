@@ -137,6 +137,7 @@ public class AttendanceCodeService {
             detail = new AttendanceLeaveType(enterCd, req.code(), now);
             detail.change(d.unitDay(), d.unitHalfDay(), d.unitHour(), d.paid(), d.proofRequired(),
                     d.annualLimitDays(), now);
+            applyUsage(detail, d, now);
             detail = leaves.saveAndFlush(detail);
         } else if (req.leave() != null) {
             throw CodeException.badRequest("근태 구분에는 휴가 상세 설정을 두지 않아요");
@@ -172,10 +173,12 @@ public class AttendanceCodeService {
                 }
                 detail.change(d.unitDay(), d.unitHalfDay(), d.unitHour(), detail.getPaid(), d.proofRequired(),
                         detail.getAnnualLimitDays(), now);
+                applyUsage(detail, d, now);
             } else {
                 LeaveDetailRequest d = requireLeaveDetail(req.processType(), req.leave());
                 detail.change(d.unitDay(), d.unitHalfDay(), d.unitHour(), d.paid(), d.proofRequired(),
                         d.annualLimitDays(), now);
+                applyUsage(detail, d, now);
             }
             detail = leaves.saveAndFlush(detail);
         } else if (req.leave() != null) {
@@ -210,7 +213,8 @@ public class AttendanceCodeService {
         LeaveDetail leave = d == null ? null
                 : new LeaveDetail(d.isUnitDay(), d.isUnitHalfDay(), d.isUnitHour(), d.getPaid(), d.isProofRequired(),
                         d.getAnnualLimitDays(), d.getGenderLimit(), d.getLegalBasis(),
-                        c.isSystem() ? legalValues(c.getCode(), today) : List.of());
+                        c.isSystem() ? legalValues(c.getCode(), today) : List.of(), d.isUnitQuarterDay(),
+                        d.getDisplayName(), d.isHideReason(), d.getMinConsecutiveDays(), d.getMaxConsecutiveDays());
         return new AttendanceCodeView(c.getGroupCode(), c.getCode(), c.getCodeName(), c.getDescription(),
                 c.getSortOrder(), c.isActive(), c.isSystem(), c.getProcessType(), usageCount > 0, usageCount, leave);
     }
@@ -244,10 +248,24 @@ public class AttendanceCodeService {
         if (d == null) {
             throw CodeException.badRequest("휴가 상세 설정을 입력해 주세요");
         }
+        // 반반차는 설정만 저장하고 신청은 후속 구현이므로, 현재 신청 가능한 단위를 하나 이상 남겨 둔다.
         if (!d.unitDay() && !d.unitHalfDay() && !d.unitHour()) {
-            throw CodeException.badRequest("사용 단위를 하나 이상 골라 주세요");
+            throw CodeException.badRequest("현재 신청 가능한 종일·반차·시간 단위를 하나 이상 골라 주세요");
+        }
+        if (d.minConsecutiveDays() != null && d.maxConsecutiveDays() != null
+                && d.minConsecutiveDays().compareTo(d.maxConsecutiveDays()) > 0) {
+            throw CodeException.badRequest("최소 연속 사용 일수는 최대 연속 사용 일수보다 클 수 없어요");
         }
         return d;
+    }
+
+    /**
+     * 표시 이름·사유 숨김·반반차·연속 사용 일수(#162). 기본 코드(법정휴가)도 회사가 정한다. 연속 일수는 회사 운영 설정이고
+     * 법정휴가의 법정 일수(legal_rate) 검사와 별도로 함께 적용된다.
+     */
+    private static void applyUsage(AttendanceLeaveType detail, LeaveDetailRequest d, LocalDateTime now) {
+        detail.changeUsage(Boolean.TRUE.equals(d.unitQuarterDay()), blankToNull(d.displayName()),
+                !Boolean.FALSE.equals(d.hideReason()), d.minConsecutiveDays(), d.maxConsecutiveDays(), now);
     }
 
     /** 약정·무급휴가 상세 설정. 유급 여부는 꼭 정하고, 무급휴가는 유급일 수 없다. */

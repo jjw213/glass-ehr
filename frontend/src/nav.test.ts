@@ -40,7 +40,7 @@ describe('NAV', () => {
 });
 
 describe('대메뉴 → 중메뉴', () => {
-  it('같은 모듈끼리 묶는다 (예: 육아휴직과 근태 · 휴가는 근태관리)', () => {
+  it('같은 모듈끼리 묶는다 (예: 육아휴직과 오늘 근무는 근태관리)', () => {
     expect(moduleOf('familyLeaves')).toBe('attendance');
     expect(moduleOf('attendance')).toBe('attendance');
     expect(moduleOf('appointments')).toBe('hr');

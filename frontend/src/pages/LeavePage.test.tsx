@@ -31,7 +31,8 @@ const leaveCode = (code: string, name: string, processType: string, over: Partia
   groupCode: 'LEAVE_TYPE', code, name, description: null, sortOrder: 1, active: true, system: false, processType, inUse: false, usageCount: 0,
   leave: {
     unitDay: true, unitHalfDay: false, unitHour: false, paid: true, proofRequired: false, annualLimitDays: null, genderLimit: null,
-    legalBasis: null, legalValues: [], ...over,
+    legalBasis: null, legalValues: [], unitQuarterDay: false, displayName: null, hideReason: true, minConsecutiveDays: null,
+    maxConsecutiveDays: null, ...over,
   },
 });
 const CODES: AttendanceCode[] = [
@@ -258,6 +259,13 @@ describe('휴가 신청 화면', () => {
     await act(async () => { form().requestSubmit(); });
     await flush();
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('잔여 연차(11.5일)보다 많이 신청할 수 없어요');
+  });
+
+  it('잔여 연차 조회가 실패하면 오류를 보여 준다', async () => {
+    const api = createMockLeaveApi();
+    vi.spyOn(api, 'balance').mockRejectedValueOnce(new Error('잔여 연차 조회 권한이 없어요'));
+    await render(api);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('잔여 연차 조회 권한이 없어요');
   });
 
   it('팀 현황 권한이 없으면 메시지만 보인다', async () => {

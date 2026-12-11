@@ -54,26 +54,18 @@ describe('AttendancePage 휴가 (#79)', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); go.mockClear(); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-  it('잔여 연차는 Spring 잔여 계산값을 그대로 보여 주고 Node 샘플 숫자는 쓰지 않는다', async () => {
-    const balance = vi.spyOn(leaveApi, 'balance').mockResolvedValueOnce({ empId: 1, asOf: '2099-03-02', annualRemainingToday: '7.5', grants: [], types: [] });
+  it('잔여 연차는 휴가 신청 화면에서만 보여 주고 이 화면에서는 부르지 않는다', async () => {
+    const balance = vi.spyOn(leaveApi, 'balance');
     await act(async () => root.render(<AttendancePage />));
     await flush();
-    expect(balance).toHaveBeenCalledWith(1);
-    expect(host.querySelector('[aria-label="오늘 쓸 수 있는 연차"]')?.textContent).toBe('7.5일 남음');
-    expect(host.textContent).toContain('2099-03-02 기준');
-    expect(host.textContent).not.toContain('결재 올리기');
+    expect(balance).not.toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="오늘 쓸 수 있는 연차"]')).toBeNull();
+    expect(host.querySelector('h1, .page-head')?.textContent).toContain('오늘 근무');
   });
 
   it('휴가 신청 버튼은 Spring 휴가 신청 화면으로 보낸다', async () => {
     await act(async () => root.render(<AttendancePage />));
     await act(async () => host.querySelector<HTMLButtonElement>('.page-head button')!.click());
     expect(go).toHaveBeenCalledWith('leaves');
-  });
-
-  it('잔여 조회가 실패하면 오류를 보여 준다', async () => {
-    vi.spyOn(leaveApi, 'balance').mockRejectedValueOnce(new Error('잔여 연차 조회 권한이 없어요'));
-    await act(async () => root.render(<AttendancePage />));
-    await flush();
-    expect(host.querySelector('[role=alert]')?.textContent).toBe('잔여 연차 조회 권한이 없어요');
   });
 });

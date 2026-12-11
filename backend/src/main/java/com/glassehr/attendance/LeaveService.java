@@ -40,8 +40,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
@@ -78,8 +80,6 @@ public class LeaveService {
     static final String MENSTRUAL = "MENSTRUAL";
     static final String FAMILY_CARE = "FAMILY_CARE";
     private static final Set<String> STATUTORY_CODES = Set.of(MATERNITY, SPOUSE_MATERNITY, MENSTRUAL, FAMILY_CARE);
-    /** 팀 현황에서 법정휴가 종류 대신 보이는 이름. */
-    static final String STATUTORY_MASKED_NAME = "휴가";
     /** 같은 출산의 이전 신청을 찾는 범위(운영 보호용). */
     private static final int SAME_BIRTH_SEARCH_YEARS = 2;
 
@@ -207,6 +207,8 @@ public class LeaveService {
             }
         }
         LeaveDays total = planned.stream().map(PlannedDay::days).reduce(LeaveDays.ZERO, LeaveDays::plus);
+        checkConsecutive(enterCd, empId, code, setting, planned.getFirst().date(), planned.getLast().date(), total,
+                null);
         List<Boolean> paidDays;
         LeaveRequest.BirthInfo birth = null;
         if (process == LeaveRequest.ProcessType.ANNUAL) {
@@ -356,17 +358,161 @@ public class LeaveService {
             }
         }
         Map<String, String> typeNames = new HashMap<>();
-        // 법정휴가 종류(출산전후휴가·생리휴가 등)는 임신·출산·건강 민감정보라 본인과 전체 조회 권한자에게만 이름을 보인다(#36).
+        Map<String, Optional<AttendanceLeaveType>> settings = new HashMap<>();
+        // 휴가 종류 이름·사유는 본인·그 결재 문서의 결재선·인사담당자(전체 조회 권한)만 실제 값을 본다. 다른 팀원에게는
+        // 종류별 '팀원에게 보일 이름'(V091 display_name, 법정휴가·병가 기본 '휴가')을, 사유는 숨김 설정이 꺼진 종류만 보인다(#162).
         List<TeamLeaveView> rows = found.stream()
                 .filter(r -> datesById.containsKey(r.getRequestId()))
-                .map(r -> new TeamLeaveView(r.getRequestId(), r.getEmpId(), names.get(r.getEmpId()),
-                        r.getProcessType() == LeaveRequest.ProcessType.STATUTORY && !user.isSelf(r.getEmpId())
-                                && !user.has(Permission.EMP_READ_ALL) ? STATUTORY_MASKED_NAME
-                                : typeName(enterCd, r.getLeaveTypeCode(), typeNames), r.getLeaveUnit().name(),
-                        r.getStartDate(), r.getEndDate(), r.getStatus().name(),
-                        List.copyOf(datesById.get(r.getRequestId()))))
+                .map(r -> {
+                    Optional<AttendanceLeaveType> s = settings.computeIfAbsent(r.getLeaveTypeCode(),
+                            c -> leaveTypes.findByEnterCdAndCode(enterCd, c));
+                    String actual = typeName(enterCd, r.getLeaveTypeCode(), typeNames);
+                    boolean privileged = canSeeDetails(user, r);
+                    String name = privileged ? actual : s.map(t -> t.publicName(actual)).orElse(actual);
+                    boolean showReason = privileged || s.map(t -> !t.isHideReason()).orElse(false);
+                    return new TeamLeaveView(r.getRequestId(), r.getEmpId(), names.get(r.getEmpId()), name,
+                            r.getLeaveUnit().name(), r.getStartDate(), r.getEndDate(), r.getStatus().name(),
+                            List.copyOf(datesById.get(r.getRequestId())), showReason ? r.getReason() : null);
+                })
                 .toList();
         return new TeamView(deptId, from, to, rows);
+    }
+
+    /** 실제 휴가 이름·사유를 볼 수 있는 사람: 신청자 본인, 인사담당자(전체 조회 권한), 그 결재 문서의 결재선. */
+    private boolean canSeeDetails(AuthUser user, LeaveRequest r) {
+        if (user.isSelf(r.getEmpId()) || user.has(Permission.EMP_READ_ALL)) {
+            return true;
+        }
+        if (user.empId() == null) {
+            return false;
+        }
+        ApprovalDoc doc = approvals.findByRequest(r.getEnterCd(), LeaveApprovalHandler.REQUEST_TYPE, r.getRequestId());
+        return doc != null && doc.involves(user.empId());
+    }
+
+    /**
+     * 휴가 종류별 최소·최대 연속 사용 일수(V091, 회사 운영 설정이며 법정 수치가 아니다). 같은 종류의 결재 중·승인 신청과
+     * 사이에 소정근로일이 없이 이어지면(주말·휴일만 끼면) 한 번의 연속 사용으로 합쳐 센다. 일수는 휴가일(소정근로일) 기준.
+     */
+    void checkConsecutive(LeaveRequest request) {
+        CommonCode code = codes.findByEnterCdAndGroupCodeAndCode(request.getEnterCd(), CodeGroups.LEAVE_TYPE,
+                request.getLeaveTypeCode()).orElseThrow(() -> new IllegalStateException("휴가 종류가 없어요: "
+                        + request.getLeaveTypeCode()));
+        AttendanceLeaveType setting = leaveTypes.findByEnterCdAndCode(request.getEnterCd(), request.getLeaveTypeCode())
+                .orElseThrow(() -> new IllegalStateException("휴가 종류 상세 설정이 없어요: "
+                        + request.getLeaveTypeCode()));
+        List<LeaveRequestDay> requestDays = days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(request.getEnterCd(),
+                request.getRequestId());
+        if (requestDays.isEmpty()) {
+            return;
+        }
+        checkConsecutive(request.getEnterCd(), request.getEmpId(), code, setting,
+                requestDays.getFirst().getLeaveDate(), requestDays.getLast().getLeaveDate(),
+                new LeaveDays(request.getDaysNum(), request.getDaysDen()), request.getRequestId());
+    }
+
+    /** 상태 변경으로 빠지는 신청과 직접 이어져 있던 활성 구간만 최소 연속 일수를 계속 충족해야 한다. */
+    void checkConsecutiveAfterRemoval(LeaveRequest removed) {
+        List<LeaveRequestDay> removedDays = days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(removed.getEnterCd(),
+                removed.getRequestId());
+        if (removedDays.isEmpty()) {
+            return;
+        }
+        LocalDate removedFirst = removedDays.getFirst().getLeaveDate();
+        LocalDate removedLast = removedDays.getLast().getLeaveDate();
+        List<LeaveRequest> affected = requests.findByTypeOverlapping(removed.getEnterCd(), removed.getEmpId(),
+                removed.getLeaveTypeCode(), ACTIVE, removed.getStartDate().minusDays(MAX_QUERY_DAYS),
+                removed.getEndDate().plusDays(MAX_QUERY_DAYS));
+        if (affected.isEmpty()) {
+            return;
+        }
+        Map<Long, List<LocalDate>> leaveDates = days.findDays(removed.getEnterCd(),
+                affected.stream().map(LeaveRequest::getRequestId).toList(),
+                removedFirst.minusDays(MAX_QUERY_DAYS), removedLast.plusDays(MAX_QUERY_DAYS)).stream()
+                .collect(Collectors.groupingBy(LeaveRequestDay::getRequestId,
+                        Collectors.mapping(LeaveRequestDay::getLeaveDate, Collectors.toList())));
+        affected.stream().filter(r -> {
+            List<LocalDate> actual = leaveDates.get(r.getRequestId());
+            if (actual == null || actual.isEmpty()) {
+                return false;
+            }
+            LocalDate first = actual.getFirst();
+            LocalDate last = actual.getLast();
+            return last.isBefore(removedFirst) && noWorkdayBetween(removed.getEnterCd(), removed.getEmpId(),
+                    last.plusDays(1), removedFirst.minusDays(1))
+                    || first.isAfter(removedLast) && noWorkdayBetween(removed.getEnterCd(), removed.getEmpId(),
+                            removedLast.plusDays(1), first.minusDays(1));
+        }).forEach(this::checkConsecutive);
+    }
+
+    private void checkConsecutive(String enterCd, long empId, CommonCode code, AttendanceLeaveType setting,
+            LocalDate requestedFirst, LocalDate requestedLast, LeaveDays requested, Long excludedRequestId) {
+        BigDecimal min = setting.getMinConsecutiveDays();
+        BigDecimal max = setting.getMaxConsecutiveDays();
+        if (min == null && max == null) {
+            return;
+        }
+        LeaveDays run = requested;
+        LocalDate first = requestedFirst;
+        LocalDate last = requestedLast;
+        Set<Long> included = new HashSet<>();
+        if (excludedRequestId != null) {
+            included.add(excludedRequestId);
+        }
+        boolean grown = true;
+        while (grown) {
+            grown = false;
+            LocalDate queryFrom = first.minusDays(MAX_QUERY_DAYS);
+            LocalDate queryTo = last.plusDays(MAX_QUERY_DAYS);
+            List<LeaveRequest> near = requests.findByTypeOverlapping(enterCd, empId, code.getCode(), ACTIVE,
+                    queryFrom, queryTo);
+            Map<Long, List<LocalDate>> leaveDates = near.isEmpty() ? Map.of() : days.findDays(enterCd,
+                    near.stream().map(LeaveRequest::getRequestId).toList(), queryFrom, queryTo).stream()
+                    .collect(Collectors.groupingBy(LeaveRequestDay::getRequestId,
+                            Collectors.mapping(LeaveRequestDay::getLeaveDate, Collectors.toList())));
+            for (LeaveRequest r : near) {
+                if (included.contains(r.getRequestId())) {
+                    continue;
+                }
+                List<LocalDate> actual = leaveDates.get(r.getRequestId());
+                if (actual == null || actual.isEmpty()) {
+                    continue;
+                }
+                LocalDate priorFirst = actual.getFirst();
+                LocalDate priorLast = actual.getLast();
+                boolean before = priorLast.isBefore(first) && noWorkdayBetween(enterCd, empId,
+                        priorLast.plusDays(1), first.minusDays(1));
+                boolean after = priorFirst.isAfter(last) && noWorkdayBetween(enterCd, empId,
+                        last.plusDays(1), priorFirst.minusDays(1));
+                if (before || after) {
+                    run = run.plus(new LeaveDays(r.getDaysNum(), r.getDaysDen()));
+                    included.add(r.getRequestId());
+                    first = before ? priorFirst : first;
+                    last = after ? priorLast : last;
+                    grown = true;
+                }
+            }
+        }
+        if (max != null && run.minus(fromDecimal(max)).signum() > 0) {
+            throw AttendanceException.conflict(code.getCodeName() + "은(는) 한 번에 " + max.stripTrailingZeros()
+                    .toPlainString() + "일까지 이어서 쓸 수 있어요. 이어진 신청 포함 " + run + "일(" + first + "~" + last + ")");
+        }
+        if (min != null && run.minus(fromDecimal(min)).signum() < 0) {
+            throw AttendanceException.badRequest(code.getCodeName() + "은(는) 한 번에 " + min.stripTrailingZeros()
+                    .toPlainString() + "일 이상 이어서 써야 해요. 이어진 신청 포함 " + run + "일");
+        }
+    }
+
+    /** [from, to] 사이에 소정근로일이 없는가(빈 구간이면 true). 근무유형이 없는 날은 이어지지 않은 것으로 본다. */
+    private boolean noWorkdayBetween(String enterCd, long empId, LocalDate from, LocalDate to) {
+        if (to.isBefore(from)) {
+            return true;
+        }
+        if (ChronoUnit.DAYS.between(from, to) >= MAX_REQUEST_DAYS) {
+            return false;
+        }
+        return workHours.scheduledDays(enterCd, empId, from, to).stream()
+                .allMatch(s -> s.patternAssigned() && s.kind() != DayKind.WORKDAY);
     }
 
     /** 증빙 파일. 신청자 본인, 전체 조회 권한자, 그 결재 문서의 결재자만. 다른 법인 신청은 404. */
