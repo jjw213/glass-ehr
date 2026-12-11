@@ -77,6 +77,17 @@ public class WorkPeriodStore {
                 month(m), action, from, to, reason, actorLoginId, actorEmpId);
     }
 
+    /** 잠긴 단계({@link WorkPeriodKind#isLocked})인 가장 늦은 월. 없으면 빈 값. 잠그지 않는다. */
+    public Optional<YearMonth> latestLocked(String enterCd, WorkPeriodKind kind) {
+        List<String> locked = kind.stages().subList(kind.indexOf(kind.lockStage()), kind.stages().size());
+        String in = String.join(", ", java.util.Collections.nCopies(locked.size(), "?"));
+        List<Object> args = new ArrayList<>(List.of(enterCd, kind.name()));
+        args.addAll(locked);
+        String max = jdbc.queryForObject("SELECT MAX(period_month) FROM work_period WHERE enter_cd = ?"
+                + " AND period_kind = ? AND stage IN (" + in + ")", String.class, args.toArray());
+        return Optional.ofNullable(max).map(v -> YearMonth.parse(v, MONTH));
+    }
+
     public List<HistRow> history(String enterCd, WorkPeriodKind kind, YearMonth m) {
         return jdbc.query("SELECT hist_id, action, from_stage, to_stage, reason, actor_login_id, actor_emp_id, acted_at"
                 + " FROM work_period_hist WHERE enter_cd = ? AND period_kind = ? AND period_month = ? ORDER BY hist_id",

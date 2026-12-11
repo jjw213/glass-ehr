@@ -1,0 +1,67 @@
+package com.glassehr.attendance;
+
+import com.glassehr.attendance.AttendanceRecordPolicyService.Applied;
+import com.glassehr.attendance.AttendanceRecordPolicyService.PolicyList;
+import com.glassehr.attendance.AttendanceRecordPolicyService.PolicyRequest;
+import com.glassehr.attendance.AttendanceRecordPolicyService.PolicyView;
+import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.Permission;
+import com.glassehr.auth.RequiresModule;
+import com.glassehr.auth.RequiresPermission;
+import com.glassehr.tenant.TenantModules;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * 근태 실적 기준 정책 API(#284). 시스템관리 근태 담당자 전용(ATTENDANCE_RECORD_POLICY_MANAGE). 법인은 세션에서만 꺼낸다.
+ * <ul>
+ *   <li>GET  /api/attendance/record-policies — 정책 목록(오늘 적용 내용·변경 이력)·고를 수 있는 가장 이른 적용 시작일</li>
+ *   <li>POST /api/attendance/record-policies — 새 정책</li>
+ *   <li>POST /api/attendance/record-policies/{policyId}/versions — 변경(새 적용 시작일 행)</li>
+ *   <li>GET  /api/attendance/record-policies/applied?empId=&amp;date= — 사원의 기준일 적용 정책</li>
+ * </ul>
+ */
+@RestController
+@RequiresModule(TenantModules.ATTENDANCE)
+@RequestMapping("/api/attendance/record-policies")
+public class AttendanceRecordPolicyController {
+
+    private final AttendanceRecordPolicyService service;
+
+    public AttendanceRecordPolicyController(AttendanceRecordPolicyService service) {
+        this.service = service;
+    }
+
+    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_MANAGE)
+    @GetMapping
+    public PolicyList list(AuthUser user) {
+        return service.list(user.enterCd());
+    }
+
+    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_MANAGE)
+    @PostMapping
+    public PolicyView create(@RequestBody PolicyRequest req, AuthUser user) {
+        return service.create(user, req);
+    }
+
+    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_MANAGE)
+    @PostMapping("/{policyId}/versions")
+    public PolicyView change(@PathVariable long policyId, @RequestBody PolicyRequest req, AuthUser user) {
+        return service.change(user, policyId, req);
+    }
+
+    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_MANAGE)
+    @GetMapping("/applied")
+    public Applied applied(@RequestParam long empId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            AuthUser user) {
+        return service.resolve(user.enterCd(), empId, date);
+    }
+}

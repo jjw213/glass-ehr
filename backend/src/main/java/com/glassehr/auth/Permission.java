@@ -43,5 +43,7 @@ public enum Permission {
     /** 급여 월 단계 되돌리기(사유 필수) — 관리자(V077, #219) */
     PAYROLL_CLOSE_REVERT,
     /** 휴가 발생 규칙 관리·수동/일괄 부여·조정 — 관리자·인사(V084, #160) */
-    LEAVE_GRANT_MANAGE
+    LEAVE_GRANT_MANAGE,
+    /** 근태 실적 기준(간주·타각 정책) 관리 — 관리자·인사(V089, #284) */
+    ATTENDANCE_RECORD_POLICY_MANAGE
 }
