@@ -122,12 +122,14 @@ class TenantIsolationTest {
                 + " DATE '1880-01-01', '가상시 예시구 샘플로 0', '시험', DATE '1903-01-01', 'REGULAR')", other);
         otherEmp = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd = ?", Long.class, other);
 
+        // 사번은 DB 형식(S##-YYYY-###, 앞 3자리 = 사업장)을 지켜야 한다. 1903년 순번 100~899 중 하나(법인 B 의 901 과 겹치지 않음).
+        String adminEmpNo = "S01-1903-" + (100 + Math.floorMod(suffix.hashCode(), 800));
         jdbc.update("INSERT INTO employee (enter_cd, emp_no, site_code, emp_name, gender, birth_date, address,"
                 + " job_description, hire_date, employment_type_code) VALUES (?, ?, 'S01', '예시관리자격리', 'M',"
                 + " DATE '1880-01-01', '가상시 예시구 샘플로 0', '시험', DATE '1903-01-01', 'REGULAR')",
-                A, "ITI-" + suffix);
+                A, adminEmpNo);
         adminEmp = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd = ? AND emp_no = ?", Long.class,
-                A, "ITI-" + suffix);
+                A, adminEmpNo);
         insertUser(A, adminId, adminEmp, "ADMIN", "GROUP_ADMIN");
         insertUser(other, otherId, "ADMIN", "GROUP_ADMIN");
         insertUser(other, thirdId);
