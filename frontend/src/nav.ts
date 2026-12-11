@@ -63,7 +63,7 @@ export const NAV: NavItem[] = [
   { id: 'appointments', label: '인사발령', short: '발령', icon: LuArrowLeftRight, module: 'hr', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   { id: 'retirements', label: '퇴직 처리', short: '퇴직', icon: LuDoorOpen, module: 'hr', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   // 근태관리
-  { id: 'attendance', label: '근태 · 휴가', short: '근태', icon: LuClock, module: 'attendance', top: true },
+  { id: 'attendance', label: '오늘 근무', short: '근태', icon: LuClock, module: 'attendance', top: true },
   { id: 'attendanceStatus', label: '근태 현황', short: '근태현황', icon: LuCalendarRange, module: 'attendance' },
   { id: 'leaves', label: '휴가 신청', short: '휴가', icon: LuPlane, module: 'attendance' },
   { id: 'leavePromotion', label: '연차 사용 촉진', short: '연차촉진', icon: LuBellRing, module: 'attendance' },
