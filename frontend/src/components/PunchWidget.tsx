@@ -7,8 +7,10 @@ import { elapsedMinutes, formatElapsed, punchApi as defaultApi, seoulTime, type 
  * 대시보드 출퇴근 위젯 (#28). 오늘 출근 시각과 근무 경과 시간을 보여 주고 출근·퇴근 버튼으로 기록한다.
  * 기록 시각은 서버 시각이다. 경과 시간은 조회 때 받은 serverNow 로 단말 시계 차이를 보정해 센다.
  * 중복 출근·출근 없는 퇴근도 서버가 저장하고 안내 문구(checkMessage)를 돌려주므로 그대로 보여 준다.
+ * 웹 출퇴근 버튼은 #285 부터 숨긴다(showButtons 기본 false, 기록 API 는 유지). 근태 실적은 근태 실적 기준 정책
+ * (간주/타각)으로 만들고, 타각 정책 + 휴대폰 GPS 사용 직원의 휴대폰 화면 버튼은 후속 이슈에서 켠다.
  */
-export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched }: { api?: PunchApi; now?: () => number; i?: number; onPunched?: () => void }) {
+export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched, showButtons = false }: { api?: PunchApi; now?: () => number; i?: number; onPunched?: () => void; showButtons?: boolean }) {
   const [today, setToday] = useState<PunchToday | null>(null);
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -88,14 +90,16 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
       )}
       {notice && <p className="sm" role="status">{notice}</p>}
       {/* 퇴근 취소(#78): 원시 기록은 추가만 하고(#28 결정) 마지막 퇴근이 퇴근 시각이므로, 지우는 대신 다시 퇴근을 누른다. */}
-      {today?.lastOutAt && !today.working && (
+      {showButtons && today?.lastOutAt && !today.working && (
         <p className="muted sm" aria-label="퇴근 취소 안내">퇴근을 잘못 눌렀다면 일을 마칠 때 퇴근을 다시 누르세요. 마지막 퇴근이 퇴근 시각이 돼요.</p>
       )}
-      <div className="punch-widget__actions">
-        <button className={cx('btn', today?.working ? 'btn--ghost' : 'btn--primary')} disabled={busy || !today} onClick={() => void punch('IN')}>출근</button>
-        <button className={cx('btn', today?.working ? 'btn--primary' : 'btn--ghost')} disabled={busy || !today} onClick={() => void punch('OUT')}>퇴근</button>
-      </div>
-      <p className="muted sm">경과 시간은 첫 출근부터의 시간(휴게 미공제)이에요. 남긴 기록은 고칠 수 없고, 정정 기능은 따로 준비 중이에요.</p>
+      {showButtons && (
+        <div className="punch-widget__actions">
+          <button className={cx('btn', today?.working ? 'btn--ghost' : 'btn--primary')} disabled={busy || !today} onClick={() => void punch('IN')}>출근</button>
+          <button className={cx('btn', today?.working ? 'btn--primary' : 'btn--ghost')} disabled={busy || !today} onClick={() => void punch('OUT')}>퇴근</button>
+        </div>
+      )}
+      <p className="muted sm">경과 시간은 첫 출근부터의 시간(휴게 미공제)이에요.{showButtons && ' 남긴 기록은 고칠 수 없고, 정정 기능은 따로 준비 중이에요.'}</p>
     </Card>
   );
 }

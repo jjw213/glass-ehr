@@ -58,7 +58,7 @@ describe('대시보드 출퇴근 위젯', () => {
   it('출근하면 오늘 출근 시각과 경과 시간을 보여 준다', async () => {
     let now = T0;
     const api = createMockPunchApi(() => now);
-    await act(async () => root.render(<PunchWidget api={api} now={() => now} />));
+    await act(async () => root.render(<PunchWidget showButtons api={api} now={() => now} />));
     await flush();
     expect(byLabel(host, '오늘 출근 시각')).toBe('—');
     expect(host.textContent).toContain('출근 전');
@@ -68,7 +68,7 @@ describe('대시보드 출퇴근 위젯', () => {
     expect(host.textContent).toContain('근무 중');
     expect(host.querySelector('[role="status"]')?.textContent).toContain('출근 09:00 기록했어요');
     now += 125 * 60000;
-    await act(async () => root.render(<PunchWidget api={api} now={() => now} />));
+    await act(async () => root.render(<PunchWidget showButtons api={api} now={() => now} />));
     await flush();
     expect(byLabel(host, '근무 경과 시간')).toBe('2시간 5분');
   });
@@ -76,7 +76,7 @@ describe('대시보드 출퇴근 위젯', () => {
   it('출근 → 퇴근 → 퇴근 취소(다시 퇴근) 흐름을 Spring 응답 상태로 보여 준다 (#78)', async () => {
     let now = T0;
     const api = createMockPunchApi(() => now);
-    await act(async () => root.render(<PunchWidget api={api} now={() => now} />));
+    await act(async () => root.render(<PunchWidget showButtons api={api} now={() => now} />));
     await flush();
     expect(host.textContent).toContain('출근 전');
     await act(async () => buttonByText(host, '출근').click());
@@ -105,14 +105,14 @@ describe('대시보드 출퇴근 위젯', () => {
     const api: PunchApi = { today: () => server.today(), punch: (t) => server.punch(t) };
     // 단말은 서버보다 3시간 빠르다.
     const device = () => T0 + 3 * 3600_000;
-    await act(async () => root.render(<PunchWidget api={api} now={device} />));
+    await act(async () => root.render(<PunchWidget showButtons api={api} now={device} />));
     await flush();
     expect(byLabel(host, '근무 경과 시간')).toBe('0분');
   });
 
   it('출근 없이 퇴근하면 서버 안내 문구를 보여 준다', async () => {
     const api = createMockPunchApi(() => T0);
-    await act(async () => root.render(<PunchWidget api={api} now={() => T0} />));
+    await act(async () => root.render(<PunchWidget showButtons api={api} now={() => T0} />));
     await flush();
     await act(async () => buttonByText(host, '퇴근').click());
     await flush();
@@ -122,7 +122,7 @@ describe('대시보드 출퇴근 위젯', () => {
   it('출퇴근 저장 후 주간 현황 갱신 콜백을 호출한다', async () => {
     const api = createMockPunchApi(() => T0);
     const onPunched = vi.fn();
-    await act(async () => root.render(<PunchWidget api={api} now={() => T0} onPunched={onPunched} />));
+    await act(async () => root.render(<PunchWidget showButtons api={api} now={() => T0} onPunched={onPunched} />));
     await flush();
     await act(async () => buttonByText(host, '출근').click());
     await flush();
@@ -135,7 +135,7 @@ describe('대시보드 출퇴근 위젯', () => {
     const api = createMockPunchApi(() => ms);
     await api.punch('IN');
     const now = () => ms;
-    await act(async () => root.render(<PunchWidget api={api} now={now} />));
+    await act(async () => root.render(<PunchWidget showButtons api={api} now={now} />));
     expect(host.textContent).toContain('2099-03-02');
     expect(host.textContent).toContain('근무 중');
     ms += 30_000;
@@ -147,9 +147,20 @@ describe('대시보드 출퇴근 위젯', () => {
 
   it('불러오기에 실패하면 오류와 다시 불러오기를 보여 주고 버튼을 잠근다', async () => {
     const api: PunchApi = { today: () => Promise.reject(new Error('사원과 연결된 계정만 출퇴근을 기록할 수 있어요')), punch: () => Promise.reject(new Error('x')) };
-    await act(async () => root.render(<PunchWidget api={api} />));
+    await act(async () => root.render(<PunchWidget showButtons api={api} />));
     await flush();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('사원과 연결된 계정만');
     expect(buttonByText(host, '출근').disabled).toBe(true);
+  });
+
+  it('기본(웹 화면)은 출근·퇴근 버튼을 숨기고 기록 현황만 보여 준다 (#285)', async () => {
+    const server = createMockPunchApi(() => T0);
+    await server.punch('IN');
+    await act(async () => root.render(<PunchWidget api={server} now={() => T0} />));
+    await flush();
+    expect(byLabel(host, '오늘 출근 시각')).toBe('09:00');
+    const labels = Array.from(host.querySelectorAll('button')).map((b) => b.textContent);
+    expect(labels).not.toContain('출근');
+    expect(labels).not.toContain('퇴근');
   });
 });

@@ -34,15 +34,15 @@ describe('AttendancePage 출퇴근 (#78)', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-  it('Spring 출퇴근 응답으로 상태를 보여 주고, 기록하면 주간 근로시간을 다시 읽는다', async () => {
+  it('Spring 출퇴근 응답으로 상태를 보여 주고, 웹 출근·퇴근 버튼은 숨긴다 (#285)', async () => {
+    // #285: 웹 출퇴근 버튼은 화면에서 숨긴다(기록 API 는 유지). 기록 뒤 주간 갱신 콜백은 PunchWidget 테스트가 본다.
     await act(async () => root.render(<AttendancePage />));
     await flush();
     expect(host.textContent).toContain('출근 전');
     expect(host.querySelector('[data-testid="weekly"]')?.textContent).toBe('0');
-    await act(async () => button(host, '출근').click());
-    await flush();
-    expect(host.textContent).toContain('근무 중');
-    expect(host.querySelector('[data-testid="weekly"]')?.textContent).toBe('1');
+    expect(button(host, '출근')).toBeUndefined();
+    expect(button(host, '퇴근')).toBeUndefined();
+    await punchApi.punch('IN');
     expect((await punchApi.today()).punches.map((p) => p.type)).toEqual(['IN']);
   });
 
