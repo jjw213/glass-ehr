@@ -71,6 +71,7 @@ class TenantIsolationTest {
     private boolean insertedT002;
     /** T001(C001) 그룹 관리자 */
     private String adminId;
+    private long adminEmp;
     /** T002 법인과 그 사용자·사원(가짜) */
     private String other;
     private String otherName;
@@ -121,14 +122,24 @@ class TenantIsolationTest {
                 + " DATE '1880-01-01', '가상시 예시구 샘플로 0', '시험', DATE '1903-01-01', 'REGULAR')", other);
         otherEmp = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd = ?", Long.class, other);
 
-        insertUser(A, adminId, "ADMIN", "GROUP_ADMIN");
+        jdbc.update("INSERT INTO employee (enter_cd, emp_no, site_code, emp_name, gender, birth_date, address,"
+                + " job_description, hire_date, employment_type_code) VALUES (?, ?, 'S01', '예시관리자격리', 'M',"
+                + " DATE '1880-01-01', '가상시 예시구 샘플로 0', '시험', DATE '1903-01-01', 'REGULAR')",
+                A, "ITI-" + suffix);
+        adminEmp = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd = ? AND emp_no = ?", Long.class,
+                A, "ITI-" + suffix);
+        insertUser(A, adminId, adminEmp, "ADMIN", "GROUP_ADMIN");
         insertUser(other, otherId, "ADMIN", "GROUP_ADMIN");
         insertUser(other, thirdId);
     }
 
     private void insertUser(String enterCd, String loginId, String... roles) {
-        jdbc.update("INSERT INTO app_user (enter_cd, login_id, active_yn, password_hash, password_changed_at) "
-                + "VALUES (?, ?, 'Y', ?, SYSTIMESTAMP)", enterCd, loginId, LoginService.hash(PW));
+        insertUser(enterCd, loginId, null, roles);
+    }
+
+    private void insertUser(String enterCd, String loginId, Long empId, String... roles) {
+        jdbc.update("INSERT INTO app_user (enter_cd, login_id, active_yn, password_hash, password_changed_at, emp_id) "
+                + "VALUES (?, ?, 'Y', ?, SYSTIMESTAMP, ?)", enterCd, loginId, LoginService.hash(PW), empId);
         for (String r : roles) {
             jdbc.update("INSERT INTO app_user_role (enter_cd, login_id, role_code) VALUES (?, ?, ?)", enterCd, loginId, r);
         }
@@ -143,6 +154,7 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM login_access_log WHERE login_id IN (?, ?, ?)", adminId, otherId, thirdId);
         jdbc.update("DELETE FROM app_user_role WHERE login_id IN (?, ?, ?)", adminId, otherId, thirdId);
         jdbc.update("DELETE FROM app_user WHERE login_id IN (?, ?, ?)", adminId, otherId, thirdId);
+        jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", A, adminEmp);
         // API 키 사례(#203)가 만든 키·호출 기록
         jdbc.update("DELETE FROM tenant_api_call_log WHERE key_id IN (SELECT key_id FROM tenant_api_key"
                 + " WHERE created_by IN (?, ?))", adminId, otherId);
