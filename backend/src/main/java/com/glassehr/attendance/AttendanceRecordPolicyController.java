@@ -1,6 +1,8 @@
 package com.glassehr.attendance;
 
 import com.glassehr.attendance.AttendanceRecordPolicyService.Applied;
+import com.glassehr.attendance.AttendanceRecordPolicyService.Coverage;
+import com.glassehr.attendance.AttendanceRecordPolicyService.CoverageRequest;
 import com.glassehr.attendance.AttendanceRecordPolicyService.PolicyList;
 import com.glassehr.attendance.AttendanceRecordPolicyService.PolicyRequest;
 import com.glassehr.attendance.AttendanceRecordPolicyService.PolicyView;
@@ -26,6 +28,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/attendance/record-policies — 새 정책</li>
  *   <li>POST /api/attendance/record-policies/{policyId}/versions — 변경(새 적용 시작일 행)</li>
  *   <li>GET  /api/attendance/record-policies/applied?empId=&amp;date= — 사원의 기준일 적용 정책</li>
+ *   <li>POST /api/attendance/record-policies/coverage — 정책별 인원·겹침(본문 draft 가 있으면 저장 전 미리보기)</li>
  * </ul>
  */
 @RestController
@@ -55,6 +58,12 @@ public class AttendanceRecordPolicyController {
     @PostMapping("/{policyId}/versions")
     public PolicyView change(@PathVariable long policyId, @RequestBody PolicyRequest req, AuthUser user) {
         return service.change(user, policyId, req);
+    }
+
+    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_ADMIN)
+    @PostMapping("/coverage")
+    public Coverage coverage(@RequestBody(required = false) CoverageRequest req, AuthUser user) {
+        return service.coverage(user.enterCd(), req);
     }
 
     @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_ADMIN)

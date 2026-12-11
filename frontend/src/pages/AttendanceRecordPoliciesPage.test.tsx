@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  SCHEDULE_NOTICE, createMockRecordPolicyApi, httpRecordPolicyApi, validatePolicy, type PolicyRequest,
+  SCHEDULE_NOTICE, createMockRecordPolicyApi, httpRecordPolicyApi, validatePolicy, type PolicyCoverageResult, type PolicyRequest,
 } from '../api/attendanceRecordPolicies';
 import { canManageRecordPolicies, navGroupsFor } from '../nav';
 import { RecordPolicyManager } from './AttendanceRecordPoliciesPage';
@@ -122,4 +122,45 @@ describe('RecordPolicyManager', () => {
     expect(result).toContain('과거 정책명');
     expect(result).not.toContain('미래 정책명');
   });
+  it('정책별 적용 인원과 겹치는 사원을 보이고, 저장 전 미리보기로 바뀔 인원을 보여 준다', async () => {
+    const api = createMockRecordPolicyApi(() => '2026-12-11');
+    const factory = await api.create(req({ name: '공장', priority: 10, effectiveFrom: '2026-01-01' }));
+    const now: PolicyCoverageResult = {
+      date: '2026-12-11', employees: 4, uncovered: 0, warnings: [],
+      policies: [
+        { policyId: factory.policyId, name: '공장', defaultPolicy: false, priority: 10, draft: false, matched: 2, applied: 2, shadowedCount: 0, shadowed: [] },
+        { policyId: 1, name: '기본 정책', defaultPolicy: true, priority: null, draft: false, matched: 4, applied: 2, shadowedCount: 0, shadowed: [] },
+      ],
+    };
+    const draft: PolicyCoverageResult = {
+      ...now, warnings: ['우선순위 10은(는) \'공장\' 정책이 이미 쓰고 있어요'],
+      policies: [
+        { policyId: factory.policyId, name: '공장', defaultPolicy: false, priority: 10, draft: false, matched: 2, applied: 2, shadowedCount: 0, shadowed: [] },
+        { policyId: null, name: '본사', defaultPolicy: false, priority: 10, draft: true, matched: 3, applied: 1, shadowedCount: 2,
+          shadowed: [{ empId: 2, empNo: 'E002', name: '예시사원02', policyId: factory.policyId, policyName: '공장' }] },
+        { policyId: 1, name: '기본 정책', defaultPolicy: true, priority: null, draft: false, matched: 4, applied: 1, shadowedCount: 0, shadowed: [] },
+      ],
+    };
+    const coverage = vi.fn(async (r?: { draft?: PolicyRequest }) => (r?.draft ? draft : now));
+    const toast = vi.fn();
+    await act(async () => { root.render(<RecordPolicyManager api={{ ...api, coverage }} toast={toast} />); });
+    await flush();
+    expect(host.querySelector('table[aria-label="정책"]')!.textContent).toContain('2명');
+    expect(host.textContent).toContain('겹치는 사원이 없어요');
+
+    const newBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('새 정책'))!;
+    await act(async () => { newBtn.click(); });
+    const q = (label: string) => document.querySelector(`[aria-label="${label}"]`) as HTMLInputElement;
+    await act(async () => { type(q('정책명'), '본사'); });
+    const previewBtn = [...document.querySelectorAll('button')].find((b) => b.textContent?.includes('저장 전 적용 인원 미리보기'))!;
+    await act(async () => { previewBtn.click(); });
+    await flush();
+    expect(coverage).toHaveBeenLastCalledWith(expect.objectContaining({ policyId: null, draft: expect.objectContaining({ name: '본사' }) }));
+    const status = document.querySelector('.record-preview [role="status"]')!.textContent;
+    expect(status).toContain('이미 쓰고 있어요');
+    expect(status).toContain('1명');
+    expect(status).toContain('기본 정책 2명 → 1명');
+    expect(status).toContain('예시사원02(E002) → 공장');
+  });
 });
+

@@ -51,6 +51,19 @@ class AttendanceRecordPolicyControllerTest {
     }
 
     @Test
+    void 정책별_인원과_겹침_미리보기() throws Exception {
+        when(service.coverage(any(), any())).thenReturn(new AttendanceRecordPolicyService.Coverage(
+                LocalDate.of(2026, 12, 11), 3, 0, List.of(), List.of("우선순위 10은(는) 이미 쓰고 있어요")));
+        mvc.perform(post("/api/attendance/record-policies/coverage").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"draft\":null}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.employees").value(3))
+                .andExpect(jsonPath("$.warnings[0]").exists());
+        mvc.perform(post("/api/attendance/record-policies/coverage").header("X-Actor-Id", "emp1")
+                .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void 권한_없는_사용자는_403() throws Exception {
         mvc.perform(get("/api/attendance/record-policies").header("X-Actor-Id", "emp1"))
                 .andExpect(status().isForbidden());

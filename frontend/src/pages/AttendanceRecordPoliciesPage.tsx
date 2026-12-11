@@ -4,8 +4,8 @@ import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import {
   MISSING_PUNCH_LABEL, RECORD_MODE_LABEL, SCHEDULE_NOTICE, recordPolicyApi, validatePolicy,
-  type AppliedPolicy, type MissingPunch, type PolicyRequest, type PolicyVersion, type RecordMode, type RecordPolicy,
-  type RecordPolicyApi, type RecordPolicyList,
+  type AppliedPolicy, type MissingPunch, type PolicyCoverageResult, type PolicyRequest, type PolicyVersion, type RecordMode,
+  type RecordPolicy, type RecordPolicyApi, type RecordPolicyList,
 } from '../api/attendanceRecordPolicies';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
 import { canManageRecordPolicies } from '../nav';
@@ -50,6 +50,26 @@ const fromVersion = (v: PolicyVersion, from: string): PolicyRequest => ({
 
 const latest = (p: RecordPolicy) => p.current ?? p.versions[p.versions.length - 1];
 
+const personText = (x: { name: string | null; empNo: string | null; empId: number }) =>
+  x.name ? `${x.name}(${x.empNo ?? x.empId})` : `사원 ${x.empId}`;
+
+/** 정책별 "조건엔 걸리지만 앞선 정책을 받는 사원" 목록. */
+function ShadowList({ coverage }: { coverage: PolicyCoverageResult }) {
+  const hit = coverage.policies.filter((p) => p.shadowedCount > 0);
+  if (hit.length === 0) return <p className="muted sm">겹치는 사원이 없어요. 모든 사원이 조건에 걸리는 정책 하나만 받아요.</p>;
+  return (
+    <ul className="record-shadow">
+      {hit.map((p) => (
+        <li key={p.policyId ?? 'draft'}>
+          <b>{p.name}</b> 조건에도 걸리지만 우선순위가 앞선 정책을 받는 사원 {p.shadowedCount}명
+          <span className="muted sm"> — {p.shadowed.map((x) => `${personText(x)} → ${x.policyName}`).join(', ')}
+            {p.shadowedCount > p.shadowed.length ? ` 외 ${p.shadowedCount - p.shadowed.length}명` : ''}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function summary(v: PolicyVersion) {
   if (v.recordMode === 'SCHEDULE') return RECORD_MODE_LABEL.SCHEDULE;
   const parts = [RECORD_MODE_LABEL.PUNCH, `미타각 ${v.missingPunch ? MISSING_PUNCH_LABEL[v.missingPunch] : '—'}`];
@@ -67,12 +87,16 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
   const [empId, setEmpId] = useState('');
   const [date, setDate] = useState(todayText());
   const [applied, setApplied] = useState<AppliedPolicy | null>(null);
+  const [coverage, setCoverage] = useState<PolicyCoverageResult | null>(null);
+  const [preview, setPreview] = useState<PolicyCoverageResult | null>(null);
+  const [previewing, setPreviewing] = useState(false);
 
   const fail = useCallback((e: unknown) => toast(errText(e, '알 수 없는 오류가 발생했어요')), [toast]);
 
   useEffect(() => {
     let alive = true;
     api.list().then((d) => { if (alive) setData(d); }, fail);
+    api.coverage?.().then((c) => { if (alive) setCoverage(c); }, () => { if (alive) setCoverage(null); });
     return () => { alive = false; };
   }, [api, reload, fail]);
 
@@ -80,10 +104,29 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
     const t = data?.today ?? todayText();
     return data?.minEffectiveFrom && data.minEffectiveFrom > t ? data.minEffectiveFrom : t;
   };
-  const openNew = () => { setEditing({ policy: null, form: blank(firstDay()) }); setFormError(null); };
-  const openEdit = (p: RecordPolicy) => { setEditing({ policy: p, form: fromVersion(latest(p), firstDay()) }); setFormError(null); };
+  const openNew = () => { setEditing({ policy: null, form: blank(firstDay()) }); setFormError(null); setPreview(null); };
+  const openEdit = (p: RecordPolicy) => { setEditing({ policy: p, form: fromVersion(latest(p), firstDay()) }); setFormError(null); setPreview(null); };
   const close = useCallback(() => setEditing(null), []);
-  const set = (patch: Partial<PolicyRequest>) => setEditing((e) => (e ? { ...e, form: { ...e.form, ...patch } } : e));
+  // 내용을 바꾸면 이전 미리보기는 맞지 않으므로 지운다
+  const set = (patch: Partial<PolicyRequest>) => { setPreview(null); setEditing((e) => (e ? { ...e, form: { ...e.form, ...patch } } : e)); };
+  const appliedNow = (policyId: number | null) => coverage?.policies.find((p) => p.policyId === policyId)?.applied;
+
+  const runPreview = async () => {
+    if (!editing || !api.coverage) return;
+    const isDef = editing.policy?.defaultPolicy ?? false;
+    const form = { ...editing.form, changeReason: editing.form.changeReason?.trim() || null };
+    const err = validatePolicy(form, isDef, data?.minEffectiveFrom ?? null);
+    if (err) { setFormError(err); return; }
+    setPreviewing(true);
+    setFormError(null);
+    try {
+      setPreview(await api.coverage({ policyId: editing.policy?.policyId ?? null, draft: form }));
+    } catch (ex) {
+      setFormError(errText(ex, '미리보기를 불러오지 못했어요'));
+    } finally {
+      setPreviewing(false);
+    }
+  };
 
   const setMode = (m: RecordMode) => set(m === 'SCHEDULE'
     ? { recordMode: m, missingPunch: null, lateAuto: false, lateGraceMinutes: 0, earlyLeaveAuto: false, earlyLeaveGraceMinutes: 0 }
@@ -140,7 +183,7 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
         ) : (
           <table className="code-table" aria-label="정책">
             <thead>
-              <tr><th>우선순위</th><th>정책명</th><th>실적 방식</th><th className="hide-sm">휴대폰 GPS 타각</th><th className="hide-sm">적용 시작일</th><th /></tr>
+              <tr><th>우선순위</th><th>정책명</th><th>실적 방식</th>{coverage && <th className="num">적용 인원</th>}<th className="hide-sm">휴대폰 GPS 타각</th><th className="hide-sm">적용 시작일</th><th /></tr>
             </thead>
             <tbody>
               {data.policies.map((p) => {
@@ -151,6 +194,13 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
                     <td>{v.name} {!v.active && <Badge tone="red">사용 안 함</Badge>} {p.current === null && <Badge>시작 전</Badge>}
                       {!p.defaultPolicy && <span className="muted sm"> {v.target ? '· 대상 조건 있음' : '· 모든 재직 사원'}</span>}</td>
                     <td className="sm">{summary(v)}</td>
+                    {coverage && (() => {
+                      const c = coverage.policies.find((x) => x.policyId === p.policyId);
+                      return (
+                        <td className="num">{c ? `${c.applied}명` : '—'}
+                          {c && c.shadowedCount > 0 && <> <Badge tone="amber">겹침 {c.shadowedCount}명</Badge></>}</td>
+                      );
+                    })()}
                     <td className="hide-sm">{v.mobileGps ? '사용' : '안 씀'}</td>
                     <td className="hide-sm">{v.effectiveFrom}</td>
                     <td className="code-table__actions btn-row">
@@ -163,6 +213,14 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
           </table>
         )}
       </Card>
+
+      {coverage && (
+        <Card i={2}>
+          <CardHead title="겹치는 사원" sub={`${coverage.date} 기준 재직 ${coverage.employees}명. 두 정책 이상에 걸리면 우선순위가 앞선 정책 하나만 받아요`} />
+          {coverage.uncovered > 0 && <p className="badge badge--red" role="alert">어떤 정책도 받지 못하는 사원이 {coverage.uncovered}명 있어요</p>}
+          <ShadowList coverage={coverage} />
+        </Card>
+      )}
 
       <Card i={2}>
         <CardHead title="직원별 적용 정책 확인" sub="기준일에 그 사원에게 적용되는 정책을 보여 줘요" />
@@ -275,6 +333,29 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
               <span className="field__label">변경 사유 (선택)</span>
               <input className="input" aria-label="변경 사유" value={f.changeReason ?? ''} onChange={(e) => set({ changeReason: e.target.value })} />
             </label>
+            {api.coverage && (
+              <div className="record-preview">
+                <button type="button" className="btn btn--ghost" disabled={previewing} onClick={() => void runPreview()}>
+                  {previewing ? '계산 중…' : '저장 전 적용 인원 미리보기'}
+                </button>
+                {preview && (() => {
+                  const mine = preview.policies.find((p) => p.draft);
+                  const changed = preview.policies.filter((p) => !p.draft && appliedNow(p.policyId) !== undefined && appliedNow(p.policyId) !== p.applied);
+                  return (
+                    <div role="status">
+                      {preview.warnings.map((w) => <p key={w} className="badge badge--amber" role="note">{w}</p>)}
+                      {mine
+                        ? <p>{preview.date} 기준 이 정책을 받는 사원 <b>{mine.applied}명</b> (조건에 걸리는 사원 {mine.matched}명)</p>
+                        : <p className="muted sm">이 내용이면 {preview.date}에 이 정책을 쓰지 않아요</p>}
+                      {changed.length > 0 && (
+                        <p className="sm">다른 정책 인원 변화: {changed.map((p) => `${p.name} ${appliedNow(p.policyId)}명 → ${p.applied}명`).join(', ')}</p>
+                      )}
+                      <ShadowList coverage={{ ...preview, policies: preview.policies.filter((p) => p.draft) }} />
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <div className="form__actions">
               <button type="button" className="btn btn--ghost" onClick={close}>취소</button>
