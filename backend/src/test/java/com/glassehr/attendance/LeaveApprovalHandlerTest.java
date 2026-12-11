@@ -53,6 +53,7 @@ class LeaveApprovalHandlerTest {
     private WorkPeriodStore store;
     private StatutoryLeaveLegalRates statutoryRates;
     private LeaveService leaveService;
+    private EmployeeRepository employees;
 
     @BeforeEach
     void setUp() {
@@ -63,7 +64,7 @@ class LeaveApprovalHandlerTest {
         workHours = mock(WorkHoursService.class);
         statutoryRates = mock(StatutoryLeaveLegalRates.class);
         leaveService = mock(LeaveService.class);
-        EmployeeRepository employees = mock(EmployeeRepository.class);
+        employees = mock(EmployeeRepository.class);
         when(employees.findForUpdate(ENTER, 5L)).thenReturn(Optional.of(mock(Employee.class)));
         store = mock(WorkPeriodStore.class);
         when(store.stage(any(), any(), any())).thenReturn(Optional.empty());
@@ -262,5 +263,17 @@ class LeaveApprovalHandlerTest {
                 .isInstanceOf(ApprovalException.class)
                 .hasMessageContaining("2일 이상");
         assertThat(r.getStatus()).isEqualTo(LeaveRequest.Status.IN_PROGRESS);
+        verify(employees).findForUpdate(ENTER, 5L);
+    }
+
+    @Test
+    void 반려_회수는_사원_행을_잠근_뒤_연속_사용_일수를_다시_검사한다() {
+        // 같은 사원의 양끝 신청을 동시에 회수해 가운데 1일만 남는 경쟁을 막으려면 재검증 전에 사원 단위로 줄 세운다.
+        LeaveRequest r = request(LeaveRequest.ProcessType.COMPANY, MON, MON, 1);
+        handler.onWithdrawn(ENTER, 77L);
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(requests, employees, leaveService);
+        order.verify(requests).findForUpdate(ENTER, 77L);
+        order.verify(employees).findForUpdate(ENTER, 5L);
+        order.verify(leaveService).checkConsecutiveAfterRemoval(r);
     }
 }
