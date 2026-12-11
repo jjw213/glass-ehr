@@ -20,6 +20,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -50,22 +51,24 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
     private final WorkPeriodGuard periods;
     private final StatutoryLeaveLegalRates statutoryRates;
     private final LeaveGrantService grants;
+    private final LeaveService leaveService;
     private final Clock clock;
 
     @Autowired
     public LeaveApprovalHandler(LeaveRequestRepository requests, LeaveRequestDayRepository days,
             AnnualLeaveUsage annual, EmployeeRepository employees, CommonCodeRepository codes,
             ApprovalDocRepository docs, WorkHoursService workHours, WorkPeriodGuard periods,
-            StatutoryLeaveLegalRates statutoryRates, LeaveGrantService grants) {
-        this(requests, days, annual, employees, codes, docs, workHours, periods, statutoryRates, grants,
+            StatutoryLeaveLegalRates statutoryRates, LeaveGrantService grants, @Lazy LeaveService leaveService) {
+        this(requests, days, annual, employees, codes, docs, workHours, periods, statutoryRates, grants, leaveService,
                 Clock.system(PunchDtos.SEOUL));
     }
 
     LeaveApprovalHandler(LeaveRequestRepository requests, LeaveRequestDayRepository days, AnnualLeaveUsage annual,
             EmployeeRepository employees, CommonCodeRepository codes, ApprovalDocRepository docs,
             WorkHoursService workHours, WorkPeriodGuard periods, StatutoryLeaveLegalRates statutoryRates,
-            LeaveGrantService grants, Clock clock) {
+            LeaveGrantService grants, LeaveService leaveService, Clock clock) {
         this.grants = grants;
+        this.leaveService = leaveService;
         this.requests = requests;
         this.days = days;
         this.annual = annual;
@@ -114,10 +117,11 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
         for (YearMonth m = firstUnchecked; !m.isAfter(YearMonth.from(r.getEndDate())); m = m.plusMonths(1)) {
             periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, m);
         }
+        // 신청 경로와 같게 근태 월 행을 먼저 잠그고 사원 행을 잠가, 같은 사원의 신청·승인이
+        // 월 행과 사원 행을 서로 반대 순서로 기다리는 교착 상태를 막는다. 신청 행은 승인 대상을 고정하기 위해 가장 먼저 잠근다.
+        lockEmployee(r);
+        validateConsecutive(r);
         if (r.getProcessType() == LeaveRequest.ProcessType.ANNUAL) {
-            // 같은 사원의 원장 쓰기를 사원 행 잠금으로 줄 세운다(신청 서비스와 같은 잠금).
-            employees.findForUpdate(enterCd, r.getEmpId())
-                    .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + r.getEmpId()));
             AnnualLeaveAllocator.Result result = annual.recordUse(r, now);
             if (!result.ok()) {
                 throw new ApprovalException(HttpStatus.CONFLICT, "연차 잔여일수가 부족해 승인할 수 없어요: "
@@ -127,8 +131,6 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
                 || r.getProcessType() == LeaveRequest.ProcessType.UNPAID)
                 && grants.managed(enterCd, r.getLeaveTypeCode())) {
             // 발생 규칙·부여가 있는 회사 휴가는 회사 휴가 원장(#160)에 USE 행을 남긴다(모자라면 409로 승인을 되돌린다).
-            employees.findForUpdate(enterCd, r.getEmpId())
-                    .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + r.getEmpId()));
             AnnualLeaveAllocator.Result result = grants.recordUse(r, now);
             if (!result.ok()) {
                 throw new ApprovalException(HttpStatus.CONFLICT, "휴가 잔여일수가 부족해 승인할 수 없어요: "
@@ -193,16 +195,47 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
                         .filter(c -> c != null && !c.isBlank())
                         .findFirst())
                 .orElseThrow(() -> new ApprovalException(HttpStatus.BAD_REQUEST, "반려 사유를 적어 주세요"));
-        lock(enterCd, requestRef).decide(LeaveRequest.Status.REJECTED, comment, now());
+        LeaveRequest r = lock(enterCd, requestRef);
+        // 같은 사원의 다른 신청을 동시에 반려·회수해도 서로를 활성으로 읽고 연속 일수 검사를 함께 통과하지 않게
+        // 사원 행 잠금으로 상태 변경과 재검증을 줄 세운다.
+        lockEmployee(r);
+        r.decide(LeaveRequest.Status.REJECTED, comment, now());
+        requests.saveAndFlush(r);
+        validateAfterRemoval(r);
     }
 
     @Override
     public void onWithdrawn(String enterCd, long requestRef) {
-        lock(enterCd, requestRef).decide(LeaveRequest.Status.WITHDRAWN, null, now());
+        LeaveRequest r = lock(enterCd, requestRef);
+        lockEmployee(r); // 반려와 같은 이유로 사원 단위로 줄 세운다.
+        r.decide(LeaveRequest.Status.WITHDRAWN, null, now());
+        requests.saveAndFlush(r);
+        validateAfterRemoval(r);
+    }
+
+    private void validateConsecutive(LeaveRequest request) {
+        try {
+            leaveService.checkConsecutive(request);
+        } catch (AttendanceException e) {
+            throw new ApprovalException(HttpStatus.CONFLICT, e.getMessage());
+        }
+    }
+
+    private void validateAfterRemoval(LeaveRequest request) {
+        try {
+            leaveService.checkConsecutiveAfterRemoval(request);
+        } catch (AttendanceException e) {
+            throw new ApprovalException(HttpStatus.CONFLICT, e.getMessage());
+        }
     }
 
     private LocalDateTime now() {
         return LocalDateTime.now(clock.withZone(PunchDtos.SEOUL)).truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private void lockEmployee(LeaveRequest r) {
+        employees.findForUpdate(r.getEnterCd(), r.getEmpId())
+                .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + r.getEmpId()));
     }
 
     private LeaveRequest lock(String enterCd, long id) {

@@ -34,7 +34,8 @@ export function AttendanceCodesPage() {
 
 interface Draft {
   code: string; name: string; description: string; sortOrder: string; active: boolean; processType: string;
-  unitDay: boolean; unitHalfDay: boolean; unitHour: boolean; paid: boolean | null; proofRequired: boolean; annualLimit: string;
+  unitDay: boolean; unitHalfDay: boolean; unitQuarterDay: boolean; unitHour: boolean; paid: boolean | null; proofRequired: boolean;
+  annualLimit: string; displayName: string; hideReason: boolean; minConsecutive: string; maxConsecutive: string;
 }
 type Editing = { mode: 'create' } | { mode: 'edit'; code: AttendanceCode };
 
@@ -44,21 +45,33 @@ const nextSort = (xs: { sortOrder: number }[]) => Math.min(MAX_SORT_ORDER, xs.re
 const emptyDraft = (group: AttendanceGroup, sortOrder: number): Draft => ({
   code: '', name: '', description: '', sortOrder: String(sortOrder), active: true,
   processType: group === 'LEAVE_TYPE' ? 'COMPANY' : PROCESS_TYPES.ATTENDANCE_TYPE[0].value,
-  unitDay: true, unitHalfDay: false, unitHour: false, paid: true, proofRequired: false, annualLimit: '',
+  unitDay: true, unitHalfDay: false, unitQuarterDay: false, unitHour: false, paid: true, proofRequired: false, annualLimit: '',
+  displayName: '', hideReason: true, minConsecutive: '', maxConsecutive: '',
 });
+const numText = (n: number | null | undefined) => (n == null ? '' : String(n));
 const draftOf = (c: AttendanceCode): Draft => ({
   code: c.code, name: c.name, description: c.description ?? '', sortOrder: String(c.sortOrder), active: c.active, processType: c.processType,
-  unitDay: c.leave?.unitDay ?? true, unitHalfDay: c.leave?.unitHalfDay ?? false, unitHour: c.leave?.unitHour ?? false,
-  paid: c.leave?.paid ?? null, proofRequired: c.leave?.proofRequired ?? false,
-  annualLimit: c.leave?.annualLimitDays == null ? '' : String(c.leave.annualLimitDays),
+  unitDay: c.leave?.unitDay ?? true, unitHalfDay: c.leave?.unitHalfDay ?? false, unitQuarterDay: c.leave?.unitQuarterDay ?? false,
+  unitHour: c.leave?.unitHour ?? false, paid: c.leave?.paid ?? null, proofRequired: c.leave?.proofRequired ?? false,
+  annualLimit: numText(c.leave?.annualLimitDays), displayName: c.leave?.displayName ?? '', hideReason: c.leave?.hideReason ?? true,
+  minConsecutive: numText(c.leave?.minConsecutiveDays), maxConsecutive: numText(c.leave?.maxConsecutiveDays),
 });
+const numOrNull = (s: string) => (s.trim() === '' ? null : Number(s));
+const decimalOnly = (s: string) => s.replace(/[^0-9.]/g, '');
 
 /** 사용 단위. 연차 차감량: 종일 1일, 반차 0.5일, 시간 단위 1/소정근로시간(차감 계산은 휴가 신청에서 한다). */
-const UNITS: { key: 'unitDay' | 'unitHalfDay' | 'unitHour'; label: string; hint: string }[] = [
+const UNITS: { key: 'unitDay' | 'unitHalfDay' | 'unitQuarterDay' | 'unitHour'; label: string; hint: string }[] = [
   { key: 'unitDay', label: '종일', hint: '연차 1일 차감' },
   { key: 'unitHalfDay', label: '오전·오후 반차', hint: '연차 0.5일 차감' },
+  { key: 'unitQuarterDay', label: '반반차', hint: '2시간 단위' },
   { key: 'unitHour', label: '시간 단위', hint: '1시간 = 연차 1/소정근로시간일 차감' },
 ];
+const consecText = (d: LeaveDetail) => {
+  const { minConsecutiveDays: lo, maxConsecutiveDays: hi } = d;
+  if (lo === null && hi === null) return null;
+  if (lo !== null && hi !== null) return lo === hi ? `연속 ${lo}일` : `연속 ${lo}~${hi}일`;
+  return lo !== null ? `연속 ${lo}일 이상` : `연속 ${hi}일 이하`;
+};
 
 const paidText = (d: LeaveDetail) => (d.paid === null ? '법정 기준' : d.paid ? '유급' : '무급');
 const legalText = (v: LegalValue) => (v.value === null
@@ -103,8 +116,10 @@ export function AttendanceCodeManager({ api, usageApi, toast }: {
     if (!editing) return;
     const sortOrder = draft.sortOrder.trim() === '' ? NaN : Number(draft.sortOrder);
     const leave: LeaveDetailInput | null = isLeave ? {
-      unitDay: draft.unitDay, unitHalfDay: draft.unitHalfDay, unitHour: draft.unitHour, paid: draft.paid, proofRequired: draft.proofRequired,
-      annualLimitDays: draft.annualLimit.trim() === '' ? null : Number(draft.annualLimit),
+      unitDay: draft.unitDay, unitHalfDay: draft.unitHalfDay, unitQuarterDay: draft.unitQuarterDay, unitHour: draft.unitHour,
+      paid: draft.paid, proofRequired: draft.proofRequired, annualLimitDays: numOrNull(draft.annualLimit),
+      displayName: draft.displayName.trim() || null, hideReason: draft.hideReason,
+      minConsecutiveDays: numOrNull(draft.minConsecutive), maxConsecutiveDays: numOrNull(draft.maxConsecutive),
     } : null;
     const input = { name: draft.name, description: draft.description.trim() || null, sortOrder, active: draft.active, processType: draft.processType, leave };
     const err = validateCode(editing.mode === 'create' ? { ...input, code: draft.code } : input)
@@ -191,6 +206,9 @@ export function AttendanceCodeManager({ api, usageApi, toast }: {
                           c.leave.proofRequired ? '증빙 필요' : null,
                           c.leave.annualLimitDays !== null ? `연간 ${c.leave.annualLimitDays}일` : null,
                           c.leave.genderLimit === 'F' ? '여성' : c.leave.genderLimit === 'M' ? '남성' : null,
+                          consecText(c.leave),
+                          c.leave.displayName ? `팀원에게 '${c.leave.displayName}'` : null,
+                          c.leave.hideReason ? '사유 숨김' : null,
                         ].filter(Boolean).join(' · ')}
                         {c.leave && c.leave.legalValues.length > 0 && <><br />{c.leave.legalValues.map(legalText).join(' · ')}</>}
                       </td>
@@ -254,6 +272,32 @@ export function AttendanceCodeManager({ api, usageApi, toast }: {
                   </li>
                 </ul>
               </div>
+              <div className="form__row">
+                <label className="field">
+                  <span className="field__label">최소 연속 사용 일수 (비우면 제한 없음)</span>
+                  <input className="input" inputMode="decimal" aria-label="최소 연속 사용 일수" value={draft.minConsecutive}
+                    onChange={(e) => setDraft({ ...draft, minConsecutive: decimalOnly(e.target.value) })} />
+                </label>
+                <label className="field">
+                  <span className="field__label">최대 연속 사용 일수 (비우면 제한 없음)</span>
+                  <input className="input" inputMode="decimal" aria-label="최대 연속 사용 일수" value={draft.maxConsecutive}
+                    onChange={(e) => setDraft({ ...draft, maxConsecutive: decimalOnly(e.target.value) })} />
+                </label>
+              </div>
+              <div className="field">
+                <span className="field__label">팀원 공개 범위 (본인·결재자·인사담당자는 실제 이름과 사유를 봐요)</span>
+                <label className="field">
+                  <span className="field__label">팀원에게 보일 이름 (비우면 실제 이름)</span>
+                  <input className="input" aria-label="팀원에게 보일 이름" value={draft.displayName} maxLength={50} placeholder="예: 휴가"
+                    onChange={(e) => setDraft({ ...draft, displayName: e.target.value })} />
+                </label>
+                <ul className="settings-list">
+                  <li>
+                    <div className="grow"><strong>사유 숨김</strong> <span className="muted sm">결재선 밖 사람에게 신청 사유를 보이지 않아요</span></div>
+                    <Toggle checked={draft.hideReason} onChange={(v) => setDraft({ ...draft, hideReason: v })} label="사유 숨김" />
+                  </li>
+                </ul>
+              </div>
               {editingSystem ? (
                 <div className="field">
                   <span className="field__label">유급·일수 (법령 기준값, 이 화면에서 바꿀 수 없어요)</span>
@@ -276,7 +320,7 @@ export function AttendanceCodeManager({ api, usageApi, toast }: {
                   <label className="field">
                     <span className="field__label">연간 한도 일수 (비우면 한도 없음)</span>
                     <input className="input" inputMode="decimal" aria-label="연간 한도 일수" value={draft.annualLimit}
-                      onChange={(e) => setDraft({ ...draft, annualLimit: e.target.value.replace(/[^0-9.]/g, '') })} />
+                      onChange={(e) => setDraft({ ...draft, annualLimit: decimalOnly(e.target.value) })} />
                   </label>
                 </div>
               )}

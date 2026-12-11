@@ -242,6 +242,50 @@ class AttendanceCodeServiceTest {
     }
 
     @Test
+    void 표시_이름_사유_숨김_반반차_연속_사용_일수를_고친다() {
+        when(codes.findByEnterCdAndGroupCodeAndCode(E, LEAVE, "FAMILY_CARE"))
+                .thenReturn(Optional.of(stored("FAMILY_CARE", "STATUTORY", true)));
+        when(leaves.findByEnterCdAndCode(E, "FAMILY_CARE")).thenReturn(Optional.of(detail("FAMILY_CARE", null, null)));
+
+        var ok = new AttendanceCodeUpdateRequest("가족돌봄휴가", null, 50, true, "STATUTORY",
+                new LeaveDetailRequest(true, false, false, null, false, null, true, "  휴가  ", false,
+                        new BigDecimal("1"), new BigDecimal("5")));
+        AttendanceCodeView v = service.update(E, LEAVE, "FAMILY_CARE", ok);
+        assertThat(v.leave().unitQuarterDay()).isTrue();
+        assertThat(v.leave().displayName()).isEqualTo("휴가");
+        assertThat(v.leave().hideReason()).isFalse();
+        assertThat(v.leave().minConsecutiveDays()).isEqualByComparingTo("1");
+        assertThat(v.leave().maxConsecutiveDays()).isEqualByComparingTo("5");
+
+        var blank = new AttendanceCodeUpdateRequest("가족돌봄휴가", null, 50, true, "STATUTORY",
+                new LeaveDetailRequest(true, false, false, null, false, null, null, " ", null, null, null));
+        v = service.update(E, LEAVE, "FAMILY_CARE", blank);
+        assertThat(v.leave().displayName()).isNull();
+        assertThat(v.leave().hideReason()).isTrue();
+
+        var minOverMax = new AttendanceCodeUpdateRequest("가족돌봄휴가", null, 50, true, "STATUTORY",
+                new LeaveDetailRequest(true, false, false, null, false, null, null, null, null,
+                        new BigDecimal("5"), new BigDecimal("2")));
+        assertThatThrownBy(() -> service.update(E, LEAVE, "FAMILY_CARE", minOverMax))
+                .isInstanceOfSatisfying(CodeException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void 반반차만_허용하는_휴가_설정은_거부한다() {
+        when(codes.findByEnterCdAndGroupCodeAndCode(E, LEAVE, "FAMILY_CARE"))
+                .thenReturn(Optional.of(stored("FAMILY_CARE", "STATUTORY", true)));
+        when(leaves.findByEnterCdAndCode(E, "FAMILY_CARE")).thenReturn(Optional.of(detail("FAMILY_CARE", null, null)));
+        var quarterOnly = new AttendanceCodeUpdateRequest("가족돌봄휴가", null, 50, true, "STATUTORY",
+                new LeaveDetailRequest(false, false, false, null, false, null, true, null, null, null, null));
+
+        assertThatThrownBy(() -> service.update(E, LEAVE, "FAMILY_CARE", quarterOnly))
+                .isInstanceOfSatisfying(CodeException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("종일·반차·시간 단위");
+    }
+
+    @Test
     void 법정휴가는_조회일_기준_법정_기준값을_보이고_없으면_값이_비어_있다() {
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(E, LEAVE))
                 .thenReturn(List.of(stored("FAMILY_CARE", "STATUTORY", true), stored("REFRESH", "COMPANY", false)));
