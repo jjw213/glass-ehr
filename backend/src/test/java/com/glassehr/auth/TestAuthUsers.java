@@ -56,7 +56,8 @@ public class TestAuthUsers {
     public static final String[] ROLE_SCRIPTS = {"db/oracle/V013__auth_role_privacy_log.sql",
         "db/oracle/V033__group_admin_enter_switch.sql", "db/oracle/V052__enter_company_manage.sql",
         "db/oracle/V063__tenant_role.sql", "db/oracle/V065__tenant_api_key.sql", "db/oracle/V067__support_login_session.sql",
-        "db/oracle/V077__work_period.sql", "db/oracle/V084__leave_grant_rule.sql"};
+        "db/oracle/V077__work_period.sql", "db/oracle/V084__leave_grant_rule.sql",
+        "db/oracle/V089__attendance_record_policy.sql"};
 
     /** 역할·권한 마이그레이션을 이어 붙인 SQL. */
     public static String roleSql() {

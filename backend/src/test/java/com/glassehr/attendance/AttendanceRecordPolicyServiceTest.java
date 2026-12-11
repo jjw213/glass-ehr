@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -57,6 +58,8 @@ class AttendanceRecordPolicyServiceTest {
     @BeforeEach
     void setUp() {
         when(store.versions(ENTER)).thenReturn(rows);
+        // 저장한 행은 다음 조회에 보인다(저장 후 화면 응답을 다시 읽으므로)
+        doAnswer(inv -> rows.add(inv.getArgument(1))).when(store).insertVersion(eq(ENTER), any());
         when(employees.findByEnterCdAndEmpId(eq(ENTER), any())).thenReturn(Optional.of(mock(Employee.class)));
         when(periods.latestLocked(ENTER, WorkPeriodKind.ATTENDANCE_MONTH)).thenReturn(Optional.empty());
         when(targets.fromJson("A")).thenReturn(ruleA);

@@ -14,7 +14,7 @@
 --      mobile_gps_yn 휴대폰 브라우저 GPS 타각 사용(웹(PC) GPS 는 쓰지 않는다)
 --      적용 시작일이 마감된 근태 월 이전이면 안 된다(서비스 검사, 마이그레이션의 기존 법인 행은 예외).
 --   4. 기존 법인(데모 포함)은 지금 동작("출근 기록 없는 소정근로일 = 결근", #114)을 유지하도록 기본 정책을 타각·결근으로 넣는다.
---      새 법인은 서비스가 처음 조회할 때 간주 기본 정책을 만든다.
+--      새 법인은 법인 생성(EnterCompanyAdminService.createInTenant) 때 간주(SCHEDULE) 기본 정책을 만든다.
 -- 법령 수치 없음(회사 운영 설정). 변경 기록: 내용 행의 created_by·created_at·change_reason (추가만).
 
 INSERT INTO app_permission (perm_code, perm_name) VALUES ('ATTENDANCE_RECORD_POLICY_MANAGE', '근태 실적 기준 관리');
