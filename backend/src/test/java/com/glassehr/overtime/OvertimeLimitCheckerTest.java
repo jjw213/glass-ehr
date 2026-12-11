@@ -85,6 +85,16 @@ class OvertimeLimitCheckerTest {
                 LocalDateTime.now());
     }
 
+    static DailyWorkSummaryRow deemedActual(LocalDate d, int worked) {
+        DailyWorkSummaryRow row = actual(d, "WORKDAY", worked);
+        return new DailyWorkSummaryRow(row.empId(), row.workDate(), row.dayKind(), row.patternId(),
+                row.contractMinutes(), row.leaveKind(), row.leaveMinutes(), row.workStart(), row.workEnd(),
+                row.breakMinutes(), row.workedMinutes(), row.recognizedMinutes(), row.regularMinutes(),
+                row.extraMinutes(), row.overtimeMinutes(), row.nightMinutes(), row.holidayMinutes(),
+                row.holidayExcessMinutes(), row.overtimeRate(), row.nightRate(), row.holidayRate(),
+                row.holidayExcessRate(), row.issues(), row.calculatedBy(), row.calculatedAt(), "SCHEDULE");
+    }
+
     private void approved(OvertimeRequest... rs) {
         when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(ENTER, EMP, MON, MON.plusDays(6),
                 List.of(OvertimeRequest.Status.APPROVED))).thenReturn(List.of(rs));
@@ -128,6 +138,15 @@ class OvertimeLimitCheckerTest {
                 .isEqualTo(180);
         assertThat(OvertimeLimitChecker.weekWorked(MON, Map.of(MON, 10), Map.of(MON, 30, MON.plusDays(7), 99)))
                 .isEqualTo(40);
+    }
+
+    @Test
+    void 시각_없는_간주_실적은_연장_신청이_반영됐다고_보지_않는다() {
+        when(summaries.findRange(ENTER, EMP, MON.minusDays(1), MON.plusDays(6)))
+                .thenReturn(List.of(deemedActual(MON, 120)));
+
+        assertThat(checker.check(ENTER, req(1, OvertimeRequest.Kind.OVERTIME, MON, 30)).weeklyWorkedMinutes())
+                .isEqualTo(150);
     }
 
     @Test

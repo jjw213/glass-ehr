@@ -118,13 +118,14 @@ public class OvertimeLimitChecker {
     int unreflectedMinutes(OvertimeRequest request, List<DailyWorkSummaryRow> rows) {
         int reflected = 0;
         boolean hasTimedActual = false;
-        boolean hasUntimedActualOnRequestDate = false;
+        boolean hasLegacyUntimedActualOnRequestDate = false;
         for (DailyWorkSummaryRow row : rows) {
             LocalDateTime start = row.workStart();
             LocalDateTime end = row.workEnd();
             if (start == null || end == null) {
                 if (row.workDate().equals(request.getWorkDate())) {
-                    hasUntimedActualOnRequestDate = true;
+                    // 간주 실적은 시각을 저장하지 않아도 승인 신청 구간의 반영 여부를 뜻하지 않는다.
+                    hasLegacyUntimedActualOnRequestDate = !"SCHEDULE".equals(row.recordMode());
                 }
                 continue;
             }
@@ -153,7 +154,7 @@ public class OvertimeLimitChecker {
             }
         }
         // 과거 집계나 법령 fixture처럼 구간 없이 일 합계만 있는 실적은 기존처럼 그날 예정분을 대체한다.
-        if (hasUntimedActualOnRequestDate && !hasTimedActual) {
+        if (hasLegacyUntimedActualOnRequestDate && !hasTimedActual) {
             return 0;
         }
         return Math.max(0, request.getPlannedMinutes() - Math.min(request.getPlannedMinutes(), reflected));

@@ -36,6 +36,10 @@ public interface AttendanceMonthCloseMapper {
     List<CheckItem> pendingLeaves(@Param("enterCd") String enterCd, @Param("from") LocalDate from,
             @Param("to") LocalDate to);
 
+    /** [from, to] 근무일의 결재 중(IN_PROGRESS) 근태 예외 신청. */
+    List<CheckItem> pendingExceptions(@Param("enterCd") String enterCd, @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
     /** [from, to] 일별 집계 중 퇴근 누락(MISSING_OUT) 날. resolved = 집계 퇴근 시각이 채워졌는지(정책이 종업 시각으로 채움). */
     List<CheckItem> missingOuts(@Param("enterCd") String enterCd, @Param("from") LocalDate from,
             @Param("to") LocalDate to);

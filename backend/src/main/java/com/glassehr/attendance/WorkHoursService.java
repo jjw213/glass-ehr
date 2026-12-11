@@ -567,8 +567,16 @@ public class WorkHoursService {
      * raw 는 근무 정책의 인정 단위·올림/내림을 적용하기 전 분류(실제 분), policy·holidayThresholdMinutes 는 집계 행에
      * 쓴 인정 정책과 휴일 기준시간이다. 저장된 집계 행은 {@code WorkPolicyRules.recognizeDay(raw, policy, threshold)}다.
      */
-    public record WorkSpan(Interval work, List<Interval> breaks, DayResult raw, WorkPolicyRules.Policy policy,
+    public record WorkSpan(List<Interval> works, List<Interval> breaks, DayResult raw, WorkPolicyRules.Policy policy,
             int holidayThresholdMinutes) {
+        public WorkSpan(Interval work, List<Interval> breaks, DayResult raw, WorkPolicyRules.Policy policy,
+                int holidayThresholdMinutes) {
+            this(work == null ? List.of() : List.of(work), breaks, raw, policy, holidayThresholdMinutes);
+        }
+
+        public Interval work() {
+            return works.isEmpty() ? null : works.get(0);
+        }
     }
 
     /**
@@ -590,7 +598,7 @@ public class WorkHoursService {
                     continue;
                 }
                 Meta meta = week.metas().get(i);
-                out.put(in.workDate(), new WorkSpan(in.work().isEmpty() ? null : in.work().get(0), in.breaks(),
+                out.put(in.workDate(), new WorkSpan(List.copyOf(in.work()), in.breaks(),
                         week.raw().get(i), meta.policy(), meta.applied().rules().holidayThresholdMinutes()));
             }
         }

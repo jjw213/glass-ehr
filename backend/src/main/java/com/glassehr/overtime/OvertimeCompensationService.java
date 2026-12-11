@@ -229,24 +229,30 @@ public class OvertimeCompensationService {
                     continue;
                 }
                 WorkHoursService.WorkSpan span = spans.get(d);
-                if (actual.get(d) == null || span == null || span.work() == null || span.raw() == null) {
+                if (actual.get(d) == null || span == null || span.works().isEmpty() || span.raw() == null) {
                     continue; // 그 날 실근로가 없으면 갈음할 수당도 없다
                 }
-                LocalDateTime workStart = span.work().start();
-                LocalDateTime workEnd = span.work().end();
-                LocalDateTime s = r.getStartAt().isAfter(workStart) ? r.getStartAt() : workStart;
-                LocalDateTime e = r.getEndAt().isBefore(workEnd) ? r.getEndAt() : workEnd;
-                if (!e.isAfter(s)) {
-                    continue; // 신청 구간에 이 근무로 실제 근로하지 않음
+                List<LocalDateTime[]> worked = new ArrayList<>();
+                for (WorkHoursCalculator.Interval interval : span.works()) {
+                    LocalDateTime s = r.getStartAt().isAfter(interval.start()) ? r.getStartAt() : interval.start();
+                    LocalDateTime e = r.getEndAt().isBefore(interval.end()) ? r.getEndAt() : interval.end();
+                    if (e.isAfter(s)) {
+                        worked.addAll(minusBreaks(s, e, span.breaks()));
+                    }
                 }
-                List<LocalDateTime[]> worked = minusBreaks(s, e, span.breaks());
                 int work = Math.min(left, total(worked));
                 if (work == 0) {
                     continue; // 신청 구간이 모두 휴게
                 }
                 left -= work;
                 // 신청 구간 뒤(퇴근까지)의 실근로. 기준시간 초과분은 이 뒤 근로부터 채워진다.
-                int after = e.isBefore(workEnd) ? total(minusBreaks(e, workEnd, span.breaks())) : 0;
+                int after = 0;
+                for (WorkHoursCalculator.Interval interval : span.works()) {
+                    LocalDateTime s = r.getEndAt().isAfter(interval.start()) ? r.getEndAt() : interval.start();
+                    if (interval.end().isAfter(s)) {
+                        after += total(minusBreaks(s, interval.end(), span.breaks()));
+                    }
+                }
                 WorkHoursLegalRules.Applied applied = legalRules.asOf(d);
                 // 근로기준법 제56조 제3항: 실제로 겹친 실근로 중 야간 시각만 야간 가산 대상
                 int night = 0;
