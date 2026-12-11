@@ -249,6 +249,22 @@ class WorkHoursServiceTest {
     }
 
     @Test
+    void 타각_정책_미타각_출근_간주는_퇴직일_이후의_근로를_집계하지_않는다() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.DEEM_PRESENT));
+        Employee employee = employees.findByEnterCdAndEmpId(ENTER, EMP).orElseThrow();
+        when(employee.getRetireDate()).thenReturn(MON.plusDays(2));
+
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+
+        assertThat(rows.subList(0, 3)).extracting(DailyWorkSummaryRow::workedMinutes)
+                .containsExactly(480, 480, 480);
+        assertThat(rows.subList(3, 7)).extracting(DailyWorkSummaryRow::workedMinutes)
+                .containsExactly(0, 0, 0, 0);
+        assertThat(rows.subList(3, 7)).extracting(DailyWorkSummaryRow::issues)
+                .containsOnlyNulls();
+    }
+
+    @Test
     void 타각_정책_미타각_확인_필요면_0분과_확인_표시() {
         recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.NEEDS_REVIEW));
         List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");

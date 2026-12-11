@@ -296,12 +296,12 @@ public class WorkHoursService {
                 Interval deemed = scheduledDay ? deemedWork(pattern.get().spec(), d, breaks, leave) : null;
                 AttendanceRecordPolicyService.VersionView recordPolicy = recordPolicyByDate.get(d);
                 List<Interval> work = new ArrayList<>();
+                boolean employed = !d.isBefore(employee.getHireDate())
+                        && (employee.getRetireDate() == null || !d.isAfter(employee.getRetireDate()));
                 if (recordPolicy != null && recordPolicy.recordMode() == AttendanceRecordPolicyService.RecordMode.SCHEDULE) {
                     // 간주(#285): 출퇴근 기록과 관계없이 근무일정의 소정근로시간대로 일한 것으로 본다. 휴일·휴무일·
                     // 종일 휴가는 근무일정 구간이 없다. 승인된 근태 예외 신청(결근·지각·조퇴)으로 근무일정 구간을 빼고,
                     // 승인된 연장·휴일근로 신청(#30)의 시각 구간을 실근로로 더한다.
-                    boolean employed = !d.isBefore(employee.getHireDate())
-                            && (employee.getRetireDate() == null || !d.isAfter(employee.getRetireDate()));
                     Interval scheduled = !employed || deemed == null ? null
                             : applyExceptions(deemed, approvedExceptions.getOrDefault(d, List.of()), issues);
                     if (scheduled != null) {
@@ -321,7 +321,7 @@ public class WorkHoursService {
                     if (rec.end() != null) {
                         work.add(new Interval(rec.start(), rec.end()));
                     }
-                    if (recordPolicy != null && deemed != null) {
+                    if (recordPolicy != null && deemed != null && employed) {
                         punchPolicy(recordPolicy, shift, deemed, work, issues);
                     }
                 }
