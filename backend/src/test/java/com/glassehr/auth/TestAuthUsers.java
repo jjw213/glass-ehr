@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
+import com.glassehr.tenant.TenantModuleOptions;
 import com.glassehr.tenant.TenantModuleResolver;
 import com.glassehr.tenant.TenantModules;
 import java.util.HashMap;
@@ -156,6 +157,7 @@ public class TestAuthUsers {
     public static class TestTenantModules implements TenantModuleResolver {
 
         private final Set<String> off = ConcurrentHashMap.newKeySet();
+        private final Set<String> optionsOff = ConcurrentHashMap.newKeySet();
 
         public void disable(String moduleId) {
             if (TenantModules.isRequired(moduleId)) {
@@ -164,8 +166,26 @@ public class TestAuthUsers {
             off.add(moduleId);
         }
 
+        /** 모듈 하위 옵션 끄기(#283). 기본은 모든 옵션이 켜져 있다. */
+        public void disableOption(String optionKey) {
+            optionsOff.add(optionKey);
+        }
+
         public void reset() {
             off.clear();
+            optionsOff.clear();
+        }
+
+        /** 켜진 옵션. 부모 모듈이 꺼지면 빠진다(DbTenantModuleResolver 와 같은 규칙). */
+        @Override
+        public Set<String> enabledOptions(String tenantId) {
+            Set<String> on = new LinkedHashSet<>();
+            for (String o : TenantModuleOptions.ALL) {
+                if (!optionsOff.contains(o) && !off.contains(TenantModuleOptions.moduleOf(o))) {
+                    on.add(o);
+                }
+            }
+            return on;
         }
 
         @Override

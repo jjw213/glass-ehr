@@ -35,11 +35,12 @@ class TenantSchemaScriptTest {
      * tenant_export·tenant_destruction_cert(#181)는 해지 고객사 전체의 내보내기 파일과 파기 확인서다(고객사 단위).
      * tenant_sso_config(#205)는 고객사당 하나인 SSO(OIDC) 설정이다(고객사의 모든 법인이 같은 발급자를 쓴다).
      * tenant_slack_config(#208)는 고객사당 하나인 슬랙 알림 설정이다(전송 기록 tenant_slack_delivery 는 법인별).
+     * tenant_module_option(#283)은 tenant_module 아래 고객사 단위 옵션 구독이다.
      */
     static final Set<String> COMMON = Set.of("legal_rate_item", "legal_rate", "legal_scope_item", "legal_scope",
             "app_role", "app_permission",
             "app_role_permission", "spring_session", "spring_session_attributes", "enter_company", "tenant",
-            "tenant_module", "tenant_key", "ops_account", "ops_audit_log", "tenant_role", "tenant_role_permission",
+            "tenant_module", "tenant_module_option", "tenant_key", "ops_account", "ops_audit_log", "tenant_role", "tenant_role_permission",
             "trial_application", "tenant_export", "tenant_destruction_cert", "tenant_sso_config",
             "tenant_slack_config");
 

@@ -33,6 +33,7 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, c
     enterName: companies.find((c) => c.enterCd === auth.enterCd)?.enterName ?? auth.enterCd,
     homeEnterCd: auth.homeEnterCd,
     modules: auth.modules,
+    options: auth.options,
     trialEndsAt: auth.trialEndsAt,
     support: auth.support,
   };

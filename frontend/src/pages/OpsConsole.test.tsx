@@ -40,9 +40,13 @@ function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> 
         { moduleId: 'hr', required: true, enabled: true, startedAt: '2026-01-01', endsAt: null },
         { moduleId: 'attendance', required: false, enabled: true, startedAt: '2026-01-01', endsAt: null },
       ],
+      options: [
+        { optionKey: 'attendance.demo_option', moduleId: 'attendance', enabled: false, startedAt: null, endsAt: null },
+      ],
     })),
     changeStatus: vi.fn(async () => undefined),
     setModule: vi.fn(async () => ({ moduleId: 'attendance', required: false, enabled: false, startedAt: '2026-01-01', endsAt: null })),
+    setOption: vi.fn(async () => ({ optionKey: 'attendance.demo_option', moduleId: 'attendance', enabled: true, startedAt: '2026-12-11', endsAt: null })),
     trialApplications: vi.fn(async () => [
       { applicationId: 7, companyName: '체험회사(예시)', contactName: '홍길동(예시)', email: 'trial@example.com',
         phone: '010-0000-0000', headcountBand: '30_99', status: 'PENDING' as const, tenantId: null, decidedBy: null,
@@ -184,6 +188,13 @@ describe('OpsApp', () => {
     await act(async () => { rows[1].querySelector('button')!.click(); });
     await flush();
     expect(api.setModule).toHaveBeenCalledWith('T001', 'attendance', false, '2026-01-01', null);
+
+    // 모듈 하위 옵션(#283): 꺼진 옵션을 켜면 시작일은 서버가 오늘로 정한다
+    const options = q('[aria-label="모듈 옵션 목록"]').querySelectorAll('tbody tr');
+    expect(options[0].textContent).toContain('근태관리');
+    await act(async () => { options[0].querySelector('button')!.click(); });
+    await flush();
+    expect(api.setOption).toHaveBeenCalledWith('T001', 'attendance.demo_option', true, null, null);
   });
 
   it('상태 변경 입력 검사', () => {

@@ -44,6 +44,17 @@ export interface OpsTenantDetail {
   employeeCount: number;
   lastLoginAt: string | null;
   modules: OpsModuleRow[];
+  /** 모듈 하위 옵션 (#283). 부모 모듈이 꺼져 있으면 켜져 있어도 쓰지 못한다 */
+  options: OpsOptionRow[];
+}
+
+/** 모듈 하위 옵션 한 줄 (#283). moduleId = 부모 모듈. 행이 없으면 꺼짐(기간 없음). */
+export interface OpsOptionRow {
+  optionKey: string;
+  moduleId: string;
+  enabled: boolean;
+  startedAt: string | null;
+  endsAt: string | null;
 }
 
 /** 무료체험 신청 한 줄 (#178). 파기된 신청(purged)은 담당자 개인정보가 비어 있다. */
@@ -76,6 +87,7 @@ export interface OpsApi {
   tenant(tenantId: string): Promise<OpsTenantDetail>;
   changeStatus(tenantId: string, status: SettableTenantStatus, reason: string, trialEndsAt: string | null): Promise<void>;
   setModule(tenantId: string, moduleId: string, enabled: boolean, startedAt: string | null, endsAt: string | null): Promise<OpsModuleRow>;
+  setOption(tenantId: string, optionKey: string, enabled: boolean, startedAt: string | null, endsAt: string | null): Promise<OpsOptionRow>;
   /** 무료체험 신청 목록·승인(체험 고객사 생성)·거절 (#178) */
   trialApplications(): Promise<OpsTrialApplication[]>;
   approveTrial(applicationId: number): Promise<{ tenantId: string; trialEndsAt: string }>;
@@ -159,6 +171,8 @@ export const httpOpsApi: OpsApi = {
     call('PUT', `/ops/tenants/${enc(id)}/status`, { status, reason, trialEndsAt }),
   setModule: (id, moduleId, enabled, startedAt, endsAt) =>
     call('PUT', `/ops/tenants/${enc(id)}/modules/${enc(moduleId)}`, { enabled, startedAt, endsAt }),
+  setOption: (id, optionKey, enabled, startedAt, endsAt) =>
+    call('PUT', `/ops/tenants/${enc(id)}/options/${enc(optionKey)}`, { enabled, startedAt, endsAt }),
   trialApplications: () => call('GET', '/ops/trial-applications'),
   approveTrial: (id) => call('POST', `/ops/trial-applications/${id}/approve`),
   rejectTrial: (id, reason) => call('POST', `/ops/trial-applications/${id}/reject`, { reason }),

@@ -1,5 +1,6 @@
 package com.glassehr.ops;
 
+import com.glassehr.tenant.TenantModuleOptions;
 import com.glassehr.tenant.TenantModules;
 import java.sql.Date;
 import java.sql.Timestamp;
@@ -50,9 +51,13 @@ public class OpsTenantService {
     public record ModuleRow(String moduleId, boolean required, boolean enabled, LocalDate startedAt, LocalDate endsAt) {
     }
 
+    /** 모듈 하위 옵션 한 줄(#283). moduleId = 부모 모듈. 행이 없으면 꺼짐(기간 없음). 부모 모듈이 꺼지면 켜져 있어도 쓰지 못한다. */
+    public record OptionRow(String optionKey, String moduleId, boolean enabled, LocalDate startedAt, LocalDate endsAt) {
+    }
+
     public record Detail(String tenantId, String tenantName, String slug, String status, LocalDateTime trialEndsAt,
             LocalDateTime createdAt, List<EnterRow> enters, long employeeCount, LocalDateTime lastLoginAt,
-            List<ModuleRow> modules) {
+            List<ModuleRow> modules, List<OptionRow> options) {
     }
 
     private final JdbcTemplate jdbc;
@@ -84,7 +89,55 @@ public class OpsTenantService {
         return Optional.of(new Detail((String) row.get("tenant_id"), (String) row.get("tenant_name"),
                 (String) row.get("slug"), (String) row.get("status"), time(row.get("trial_ends_at")),
                 time(row.get("created_at")), enters, enters.stream().mapToLong(EnterRow::employeeCount).sum(),
-                last == null ? null : last.toLocalDateTime(), modules(tenantId)));
+                last == null ? null : last.toLocalDateTime(), modules(tenantId), options(tenantId)));
+    }
+
+    /** {@link TenantModuleOptions#ALL} 순서의 옵션 목록(#283). */
+    List<OptionRow> options(String tenantId) {
+        Map<String, OptionRow> rows = new HashMap<>();
+        jdbc.query("SELECT option_key, enabled, started_at, ends_at FROM tenant_module_option WHERE tenant_id = ?", rs -> {
+            String key = rs.getString("option_key");
+            rows.put(key, new OptionRow(key, TenantModuleOptions.moduleOf(key), "Y".equals(rs.getString("enabled")),
+                    day(rs.getDate("started_at")), day(rs.getDate("ends_at"))));
+        }, tenantId);
+        return TenantModuleOptions.ALL.stream()
+                .map(k -> rows.getOrDefault(k, new OptionRow(k, TenantModuleOptions.moduleOf(k), false, null, null)))
+                .toList();
+    }
+
+    /**
+     * 옵션 켜기/끄기와 기간(#283). 켤 때 시작일이 없으면 오늘(Asia/Seoul). 끈 행도 지우지 않는다.
+     * 부모 모듈 구독은 따로 본다(옵션만 켜도 부모 모듈이 꺼져 있으면 쓰지 못한다, DbTenantModuleResolver).
+     * 감사 기록은 모듈 변경(TENANT_MODULE_CHANGE)과 같은 종류로 남기고 detail 에 옵션 키를 적는다.
+     */
+    @Transactional
+    public OptionRow setOption(String tenantId, String optionKey, boolean enabled, LocalDate startedAt,
+            LocalDate endsAt, OpsUser user, String clientIp) {
+        if (!TenantModuleOptions.ALL.contains(optionKey)) {
+            throw new NotFoundException("없는 옵션이에요");
+        }
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM tenant WHERE tenant_id = ?", Integer.class, tenantId);
+        if (n == null || n == 0) {
+            throw new NotFoundException("고객사를 찾을 수 없어요");
+        }
+        LocalDate start = startedAt != null ? startedAt : LocalDate.now(clock);
+        if (endsAt != null && endsAt.isBefore(start)) {
+            throw new InvalidException("종료일은 시작일보다 앞설 수 없어요");
+        }
+        String mergeSql = "MERGE INTO tenant_module_option m USING (SELECT ? AS tenant_id, ? AS option_key FROM dual) s"
+                + " ON (m.tenant_id = s.tenant_id AND m.option_key = s.option_key)"
+                + " WHEN MATCHED THEN UPDATE SET enabled = ?, started_at = ?, ends_at = ?, updated_at = SYSTIMESTAMP"
+                + " WHEN NOT MATCHED THEN INSERT (tenant_id, option_key, enabled, started_at, ends_at)"
+                + " VALUES (s.tenant_id, s.option_key, ?, ?, ?)";
+        jdbc.update(mergeSql,
+                new Object[] { tenantId, optionKey, yn(enabled), Date.valueOf(start), date(endsAt),
+                        yn(enabled), Date.valueOf(start), date(endsAt) },
+                new int[] { Types.VARCHAR, Types.VARCHAR, Types.CHAR, Types.DATE, Types.DATE,
+                        Types.CHAR, Types.DATE, Types.DATE });
+        audit.record(user.loginId(), tenantId, OpsAudit.Action.TENANT_MODULE_CHANGE,
+                "옵션 " + optionKey + " " + (enabled ? "켬" : "끔") + " " + start + "~" + (endsAt == null ? "" : endsAt),
+                clientIp);
+        return new OptionRow(optionKey, TenantModuleOptions.moduleOf(optionKey), enabled, start, endsAt);
     }
 
     /** {@link TenantModules#ALL} 순서의 모듈 목록. 필수 모듈은 행과 상관없이 늘 켜짐(DbTenantModuleResolver 와 같다). */

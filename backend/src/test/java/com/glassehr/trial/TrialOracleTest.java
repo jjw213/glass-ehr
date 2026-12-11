@@ -183,7 +183,15 @@ class TrialOracleTest {
         Cookie customer = trialLogin(id).andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
         mvc.perform(get("/api/auth/me").cookie(customer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.tenantId").value(TrialService.tenantIdOf(id)))
-                .andExpect(jsonPath("$.trialEndsAt").isNotEmpty());
+                .andExpect(jsonPath("$.trialEndsAt").isNotEmpty())
+                // 체험 고객사는 모든 모듈과 모듈 하위 옵션이 켜져 있다(#154, #283).
+                .andExpect(jsonPath("$.modules").value(org.hamcrest.Matchers.contains(
+                        com.glassehr.tenant.TenantModules.ALL.toArray())))
+                .andExpect(jsonPath("$.options").value(org.hamcrest.Matchers.contains(
+                        com.glassehr.tenant.TenantModuleOptions.ALL.toArray())));
+        assertThat(jdbc.queryForList("SELECT option_key FROM tenant_module_option WHERE tenant_id = ? AND enabled = 'Y'"
+                + " AND ends_at IS NULL ORDER BY option_key", String.class, TrialService.tenantIdOf(id)))
+                .containsExactlyInAnyOrderElementsOf(com.glassehr.tenant.TenantModuleOptions.ALL);
         mvc.perform(get("/api/employees").cookie(customer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(7))
                 .andExpect(jsonPath("$[0].name").value(org.hamcrest.Matchers.startsWith("예시사원")));

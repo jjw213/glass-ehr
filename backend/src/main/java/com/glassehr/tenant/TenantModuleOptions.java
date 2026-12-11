@@ -1,0 +1,29 @@
+package com.glassehr.tenant;
+
+import java.util.List;
+
+/**
+ * 모듈(대메뉴) 아래 하위 옵션 목록(#283). 키는 {@code 부모모듈.옵션} 형식이고 부모 모듈은 점 앞부분이다.
+ * 값은 프론트 {@code frontend/src/nav.ts} 의 {@code MODULE_OPTIONS} 와 V088 {@code ck_tenant_module_option_key} 와 같다
+ * (TenantModuleOptionsTest 가 셋이 같은지 본다). 부모 모듈이 꺼지면 옵션도 꺼진 것으로 본다(DbTenantModuleResolver).
+ */
+public final class TenantModuleOptions {
+
+    /** 구조 시험용 옵션(화면 노출 없음). 첫 판매 옵션 attendance.mobile_app 은 앱 출시 때 더한다. */
+    public static final String ATTENDANCE_DEMO_OPTION = "attendance.demo_option";
+
+    /** 모든 옵션. */
+    public static final List<String> ALL = List.of(ATTENDANCE_DEMO_OPTION);
+
+    private TenantModuleOptions() {
+    }
+
+    /** 옵션이 속한 부모 모듈({@link TenantModules} 값). */
+    public static String moduleOf(String optionKey) {
+        int dot = optionKey.indexOf('.');
+        if (dot <= 0) {
+            throw new IllegalArgumentException("옵션 키는 '모듈.옵션' 형식이어야 해요: " + optionKey);
+        }
+        return optionKey.substring(0, dot);
+    }
+}

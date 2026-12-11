@@ -45,4 +45,33 @@ public class DbTenantModuleResolver implements TenantModuleResolver {
         }
         return out;
     }
+
+    @Override
+    public Set<String> enabledOptions(String tenantId) {
+        return enabledOptions(tenantId, LocalDate.now(SEOUL));
+    }
+
+    /**
+     * 그날 켜진 옵션(#283). tenant_module_option(V088) 행이 enabled 'Y' 이고 기간 안이며, 부모 모듈도 그날 켜져 있어야 한다
+     * (부모 모듈이 꺼지거나 기간이 끝나면 옵션도 꺼진 것).
+     */
+    public Set<String> enabledOptions(String tenantId, LocalDate date) {
+        if (tenantId == null) {
+            return Set.of();
+        }
+        Date d = Date.valueOf(date);
+        Set<String> rows = new HashSet<>(jdbc.queryForList("SELECT option_key FROM tenant_module_option WHERE tenant_id = ?"
+                + " AND enabled = 'Y' AND started_at <= ? AND (ends_at IS NULL OR ends_at >= ?)", String.class, tenantId, d, d));
+        if (rows.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> parents = enabledModules(tenantId, date);
+        Set<String> out = new LinkedHashSet<>();
+        for (String o : TenantModuleOptions.ALL) {
+            if (rows.contains(o) && parents.contains(TenantModuleOptions.moduleOf(o))) {
+                out.add(o);
+            }
+        }
+        return out;
+    }
 }
