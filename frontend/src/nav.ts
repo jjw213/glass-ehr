@@ -23,6 +23,22 @@ export const MODULES: NavModule[] = [
   { id: 'settings', label: '설정', icon: LuSettings },
 ];
 
+/**
+ * 모듈(대메뉴) 아래 하위 옵션 키(#283). '부모모듈.옵션' 형식이고 서버 TenantModuleOptions·V088 CHECK 와 같다
+ * (TenantModuleOptionsTest). attendance.demo_option 은 구조 시험용이라 화면에 노출하지 않는다.
+ */
+export type ModuleOptionKey = 'attendance.demo_option';
+
+export interface NavModuleOption {
+  key: ModuleOptionKey;
+  module: ModuleId;
+  label: string;
+}
+
+export const MODULE_OPTIONS: NavModuleOption[] = [
+  { key: 'attendance.demo_option', module: 'attendance', label: '시험용 옵션(화면 노출 없음)' },
+];
+
 export interface NavItem {
   id: PageId;
   label: string;
@@ -155,6 +171,15 @@ export interface NavGroup {
  * 화면 표시용이며 실제 차단은 서버 @RequiresModule 검사(403 "구독하지 않은 기능이에요")가 한다.
  */
 export const moduleEnabled = (id: ModuleId, modules?: readonly string[]) => modules == null || modules.includes(id);
+
+/**
+ * 고객사가 켠 모듈 하위 옵션인지(#283). 옵션 전용 메뉴·설정은 이것으로 숨긴다. options 가 없으면(데모·이전 서버)
+ * 부모 모듈만 본다. 서버 options 는 부모 모듈이 꺼지면 이미 빠져 있고, 실제 차단은 서버 @RequiresModuleOption(403)이 한다.
+ */
+export const optionEnabled = (key: ModuleOptionKey, options?: readonly string[], modules?: readonly string[]) => {
+  const parent = MODULE_OPTIONS.find((o) => o.key === key)?.module;
+  return parent != null && moduleEnabled(parent, modules) && (options == null || options.includes(key));
+};
 
 /**
  * 역할별 대메뉴 → 중메뉴 묶음. 중메뉴마다 roles 를 적용하고, 볼 수 있는 중메뉴가 없는 대메뉴와

@@ -113,6 +113,23 @@ public class OpsConsoleController {
         }
     }
 
+    /** 모듈 하위 옵션 켜기/끄기·기간(#283). 요청 형식은 모듈과 같다. 없는 옵션·고객사는 404. */
+    @PutMapping("/api/ops/tenants/{tenantId}/options/{optionKey}")
+    public ResponseEntity<?> setOption(@PathVariable String tenantId, @PathVariable String optionKey,
+            @RequestBody(required = false) ModuleRequest body, OpsUser user, HttpServletRequest req) {
+        if (body == null || body.enabled() == null) {
+            return error(HttpStatus.BAD_REQUEST, "켜기·끄기를 골라 주세요");
+        }
+        try {
+            return ResponseEntity.ok(tenants.setOption(tenantId, optionKey, body.enabled(), body.startedAt(),
+                    body.endsAt(), user, req.getRemoteAddr()));
+        } catch (OpsTenantService.NotFoundException e) {
+            return error(HttpStatus.NOT_FOUND, e.getMessage());
+        } catch (OpsTenantService.InvalidException e) {
+            return error(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+    }
+
     private static ResponseEntity<Map<String, String>> error(HttpStatus status, String msg) {
         return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(Map.of("error", msg));
     }

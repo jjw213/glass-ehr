@@ -1,9 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { MODULES, NAV, moduleEnabled, navById, navFor, navGroupsFor, moduleOf } from './nav';
+import { MODULES, MODULE_OPTIONS, NAV, moduleEnabled, navById, navFor, navGroupsFor, moduleOf, optionEnabled } from './nav';
 import { PAGE_IDS } from './state/store';
 import type { Role } from './api/types';
 
 const ROLES: Role[] = ['EMPLOYEE', 'HR', 'ADMIN'];
+
+describe('모듈 하위 옵션 (#283)', () => {
+  it('옵션 키는 부모 모듈.옵션 형식이고 부모 모듈은 MODULES 에 있다', () => {
+    for (const o of MODULE_OPTIONS) {
+      expect(o.key.startsWith(`${o.module}.`)).toBe(true);
+      expect(MODULES.map((m) => m.id)).toContain(o.module);
+    }
+  });
+
+  it('켜진 옵션만 보이고 부모 모듈이 꺼지면 숨긴다', () => {
+    expect(optionEnabled('attendance.demo_option', ['attendance.demo_option'], ['home', 'attendance'])).toBe(true);
+    expect(optionEnabled('attendance.demo_option', [], ['home', 'attendance'])).toBe(false);
+    expect(optionEnabled('attendance.demo_option', ['attendance.demo_option'], ['home'])).toBe(false);
+    // 데모·이전 서버(목록 없음)는 부모 모듈만 본다
+    expect(optionEnabled('attendance.demo_option')).toBe(true);
+  });
+});
 
 describe('NAV', () => {
   it('메뉴 id가 겹치지 않는다', () => {
