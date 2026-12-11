@@ -232,8 +232,9 @@ public class OvertimeCompensationService {
                 if (actual.get(d) == null || span == null || span.works().isEmpty() || span.raw() == null) {
                     continue; // 그 날 실근로가 없으면 갈음할 수당도 없다
                 }
+                List<WorkHoursCalculator.Interval> works = union(span.works());
                 List<LocalDateTime[]> worked = new ArrayList<>();
-                for (WorkHoursCalculator.Interval interval : span.works()) {
+                for (WorkHoursCalculator.Interval interval : works) {
                     LocalDateTime s = r.getStartAt().isAfter(interval.start()) ? r.getStartAt() : interval.start();
                     LocalDateTime e = r.getEndAt().isBefore(interval.end()) ? r.getEndAt() : interval.end();
                     if (e.isAfter(s)) {
@@ -247,7 +248,7 @@ public class OvertimeCompensationService {
                 left -= work;
                 // 신청 구간 뒤(퇴근까지)의 실근로. 기준시간 초과분은 이 뒤 근로부터 채워진다.
                 int after = 0;
-                for (WorkHoursCalculator.Interval interval : span.works()) {
+                for (WorkHoursCalculator.Interval interval : works) {
                     LocalDateTime s = r.getEndAt().isAfter(interval.start()) ? r.getEndAt() : interval.start();
                     if (interval.end().isAfter(s)) {
                         after += total(minusBreaks(s, interval.end(), span.breaks()));
@@ -324,6 +325,24 @@ public class OvertimeCompensationService {
 
     private static int clamp(int v, int max) {
         return Math.max(0, Math.min(max, v));
+    }
+
+    /** 겹치거나 맞닿은 실근로 구간을 합쳐 같은 시간을 두 번 세지 않는다. */
+    private static List<WorkHoursCalculator.Interval> union(List<WorkHoursCalculator.Interval> intervals) {
+        List<WorkHoursCalculator.Interval> sorted = new ArrayList<>(intervals);
+        sorted.sort(java.util.Comparator.comparing(WorkHoursCalculator.Interval::start));
+        List<WorkHoursCalculator.Interval> out = new ArrayList<>();
+        for (WorkHoursCalculator.Interval interval : sorted) {
+            if (out.isEmpty() || interval.start().isAfter(out.get(out.size() - 1).end())) {
+                out.add(interval);
+                continue;
+            }
+            WorkHoursCalculator.Interval previous = out.get(out.size() - 1);
+            if (interval.end().isAfter(previous.end())) {
+                out.set(out.size() - 1, new WorkHoursCalculator.Interval(previous.start(), interval.end()));
+            }
+        }
+        return out;
     }
 
     /** [s, e)에서 휴게 구간을 뺀 실근로 구간. */
