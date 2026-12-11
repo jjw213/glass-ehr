@@ -24,7 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>근무유형 미배정일 → 소정근로일 아님(소정근로일을 알 수 없음, NO_WORK_PATTERN 표시 그대로)</li>
  *   <li>휴일(주휴일·공휴일·회사휴일) → 휴일, 휴무일 → 휴무일. 그날 일했어도 소정근로일이 아니다(근로기준법 제55조).</li>
  *   <li>소정근로일에 승인된 종일 휴가 → 휴가(유급·무급)</li>
- *   <li>그날 적용 정책이 간주(행 recordMode SCHEDULE, #285) → 출근</li>
+ *   <li>그날 적용 정책이 간주(행 recordMode SCHEDULE, #285) → 출근. 승인된 결근 신청(EXCEPTION_ABSENT)이 있으면 결근
+ *       (반차 날이면 반일 결근)</li>
  *   <li>소정근로일에 출근 기록이 있음 → 출근. 지각·조퇴·퇴근 누락(MISSING_OUT)도 출근이다.</li>
  *   <li>타각 정책 미타각 처리(#285): 출근 간주 → 출근, 확인 필요 → 확인 필요(결근 아님). 결근 처리는 아래 순서대로.</li>
  *   <li>소정근로일에 반차만 있고 출근 기록 없음 → 반일 결근(나머지 반일 미출근). 결근일 수에는 넣지 않고 따로 센다.
@@ -145,6 +146,10 @@ public class DailyAttendanceService {
         }
         if (AttendanceRecordPolicyService.RecordMode.SCHEDULE.name().equals(row.recordMode())) {
             // 적용 정책이 간주(#285): 근무일정대로 출근한 것으로 본다(출퇴근 기록과 관계없음). 반차 날도 나머지 반일 출근.
+            // 승인된 결근 신청이 있으면 결근(반차 날이면 반일 결근). 지각·조퇴 신청은 출근이다(위 타각과 같은 기준).
+            if (hasIssue(row, WorkHoursService.ISSUE_EXCEPTION_ABSENT)) {
+                return leave != null ? DayStatus.HALF_DAY_ABSENT : DayStatus.ABSENT;
+            }
             return DayStatus.PRESENT;
         }
         if (row.workStart() != null) {

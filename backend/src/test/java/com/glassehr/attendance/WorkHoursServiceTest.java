@@ -56,6 +56,7 @@ class WorkHoursServiceTest {
     private WorkHoursService service;
     private WorkPeriodGuard periodGuard;
     private AttendanceRecordPolicyService recordPolicies;
+    private AttendanceExceptionRequestRepository exceptions;
 
     // --- 일별 근무 실적(#285): 근태 실적 기준 정책별 ---
 
@@ -130,6 +131,49 @@ class WorkHoursServiceTest {
         DailyWorkSummaryRow w = service.recalculate(ENTER, EMP, wed, wed, "hr1").get(2);
         assertThat(w.workedMinutes()).isEqualTo(600);
         assertThat(w.overtimeMinutes()).isEqualTo(120);
+        assertThat(w.issues()).isNull();
+    }
+
+    private static AttendanceExceptionRequest approvedException(LocalDate d, AttendanceExceptionRequest.Kind kind,
+            Integer minutes) {
+        AttendanceExceptionRequest r = new AttendanceExceptionRequest(ENTER, EMP, d, kind, minutes, "사유",
+                d.atStartOfDay());
+        r.decide(AttendanceExceptionRequest.Status.APPROVED, d.atStartOfDay());
+        return r;
+    }
+
+    @Test
+    void 간주_정책에서_승인된_결근_지각_조퇴_신청을_근무일정에서_뺀다() {
+        recordPolicyIs(d -> SCHEDULE);
+        LocalDate tue = MON.plusDays(1);
+        LocalDate wed = MON.plusDays(2);
+        when(exceptions.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(ENTER, EMP, MON, MON.plusDays(6),
+                List.of(AttendanceExceptionRequest.Status.APPROVED))).thenReturn(List.of(
+                        approvedException(MON, AttendanceExceptionRequest.Kind.ABSENT, null),
+                        approvedException(tue, AttendanceExceptionRequest.Kind.LATE, 30),
+                        approvedException(wed, AttendanceExceptionRequest.Kind.LATE, 60),
+                        approvedException(wed, AttendanceExceptionRequest.Kind.EARLY_LEAVE, 120)));
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+        assertThat(rows.get(0).workedMinutes()).isZero();
+        assertThat(rows.get(0).issues()).isEqualTo(WorkHoursService.ISSUE_EXCEPTION_ABSENT);
+        // 09:30~18:00, 휴게 60분 → 450분
+        assertThat(rows.get(1).workedMinutes()).isEqualTo(450);
+        assertThat(rows.get(1).issues()).isEqualTo(WorkHoursService.ISSUE_LATE);
+        // 10:00~16:00, 휴게 60분 → 300분
+        assertThat(rows.get(2).workedMinutes()).isEqualTo(300);
+        assertThat(rows.get(2).issues()).contains(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
+        assertThat(rows.get(3).workedMinutes()).isEqualTo(480);
+    }
+
+    @Test
+    void 타각_정책인_날은_승인된_예외_신청을_반영하지_않는다() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        LocalDate wed = MON.plusDays(2);
+        punchesAre(punch(AttendancePunch.Type.IN, wed.atTime(9, 0)), punch(AttendancePunch.Type.OUT, wed.atTime(18, 0)));
+        when(exceptions.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(any(), anyLong(), any(), any(), any()))
+                .thenReturn(List.of(approvedException(wed, AttendanceExceptionRequest.Kind.ABSENT, null)));
+        DailyWorkSummaryRow w = service.recalculate(ENTER, EMP, wed, wed, "hr1").get(2);
+        assertThat(w.workedMinutes()).isEqualTo(480);
         assertThat(w.issues()).isNull();
     }
 
@@ -345,8 +389,9 @@ class WorkHoursServiceTest {
         when(policies.resolved(ENTER)).thenReturn(WorkPolicyService.Resolved.NONE);
         periodGuard = mock(WorkPeriodGuard.class);
         recordPolicies = mock(AttendanceRecordPolicyService.class);
+        exceptions = mock(AttendanceExceptionRequestRepository.class);
         service = new WorkHoursService(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules,
-                employees, policies, periodGuard, recordPolicies, clock);
+                employees, policies, periodGuard, recordPolicies, exceptions, clock);
         when(employees.findByEnterCdAndEmpId(ENTER, EMP)).thenReturn(Optional.of(mock(Employee.class)));
         when(assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(ENTER, EMP)).thenReturn(List.of(
                 new EmpWorkPattern(ENTER, EMP, PATTERN, LocalDate.of(2099, 1, 1), null, "hr1", LocalDateTime.now())));

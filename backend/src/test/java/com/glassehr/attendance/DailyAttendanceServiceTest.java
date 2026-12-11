@@ -83,6 +83,26 @@ class DailyAttendanceServiceTest {
     }
 
     @Test
+    void 간주_정책에서_승인된_결근_신청은_결근_지각_조퇴_신청은_출근() {
+        Period absent = judgeOne(modeRow(MON, "SCHEDULE", WorkHoursService.ISSUE_EXCEPTION_ABSENT));
+        assertThat(absent.days().get(0).status()).isEqualTo(DayStatus.ABSENT);
+        assertThat(absent.absentDays()).isEqualTo(1);
+        Period late = judgeOne(modeRow(MON, "SCHEDULE",
+                WorkHoursService.ISSUE_LATE + "," + WorkHoursService.ISSUE_EARLY_LEAVE));
+        assertThat(late.days().get(0).status()).isEqualTo(DayStatus.PRESENT);
+        assertThat(late.absentDays()).isZero();
+    }
+
+    @Test
+    void 간주_정책_반차_날_승인된_결근_신청은_반일_결근() {
+        when(leaves.approvedLeaves(ENTER, EMP, MON, MON)).thenReturn(
+                Map.of(MON, new WorkHoursCalculator.Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_AM, 240, true)));
+        Period p = judgeOne(modeRow(MON, "SCHEDULE", WorkHoursService.ISSUE_EXCEPTION_ABSENT));
+        assertThat(p.days().get(0).status()).isEqualTo(DayStatus.HALF_DAY_ABSENT);
+        assertThat(p.halfDayAbsentDays()).isEqualTo(1);
+    }
+
+    @Test
     void 간주_정책이어도_승인된_종일_휴가는_휴가() {
         when(leaves.approvedLeaves(ENTER, EMP, MON, MON)).thenReturn(
                 Map.of(MON, new WorkHoursCalculator.Leave(WorkHoursCalculator.LeaveKind.FULL_DAY, 480, false)));
