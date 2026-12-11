@@ -56,8 +56,12 @@ describe('데모 근태코드는 백엔드 V041 과 같다', () => {
 
   it('V091 기본값 규칙(데모가 따르는 것)', () => {
     const v = v091.replace(/--.*$/gm, '');
-    expect(v).toMatch(/hide_reason_yn\s+VARCHAR2\(1 CHAR\) DEFAULT 'Y' NOT NULL/);
-    expect(v).toMatch(/unit_quarter_day_yn\s+VARCHAR2\(1 CHAR\) DEFAULT 'N' NOT NULL/);
+    // 기존 행을 채운 뒤 NOT NULL 을 거는 2단계 방식이어도 기본값·NOT NULL 은 같아야 한다.
+    expect(v).toMatch(/hide_reason_yn\s+VARCHAR2\(1 CHAR\) DEFAULT 'Y'/);
+    expect(v).toMatch(/unit_quarter_day_yn\s+VARCHAR2\(1 CHAR\) DEFAULT 'N'/);
+    expect(v).toMatch(/hide_reason_yn = COALESCE\(hide_reason_yn, 'Y'\)/);
+    expect(v).toMatch(/unit_quarter_day_yn = COALESCE\(unit_quarter_day_yn, 'N'\)/);
+    expect(v).toMatch(/MODIFY \(\s*hide_reason_yn NOT NULL,\s*unit_quarter_day_yn NOT NULL\s*\)/);
     expect(v).toMatch(/SET display_name = '휴가'\s+WHERE t\.code = 'SICK'/);
     expect(v).toMatch(/c\.process_type = 'STATUTORY'/);
   });
