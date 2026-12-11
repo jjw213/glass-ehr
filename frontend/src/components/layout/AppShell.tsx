@@ -33,6 +33,7 @@ import { SsoSettingsPage } from '../../pages/SsoSettingsPage';
 import { TargetRulePreviewPage } from '../../pages/TargetRulePreviewPage';
 import { FormBuilderPage } from '../../pages/FormBuilderPage';
 import { FormRequestsPage } from '../../pages/FormRequestsPage';
+import { AttendanceRecordPoliciesPage } from '../../pages/AttendanceRecordPoliciesPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { moduleEnabled, moduleOf } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
@@ -72,6 +73,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   targetRules: TargetRulePreviewPage,
   forms: FormBuilderPage,
   formRequests: FormRequestsPage,
+  attendanceRecordPolicies: AttendanceRecordPoliciesPage,
 };
 
 /**
