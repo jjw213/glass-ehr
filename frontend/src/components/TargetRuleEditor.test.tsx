@@ -30,6 +30,7 @@ describe('TargetRuleEditor', () => {
 
   async function mount(initial: TargetRule = EMPTY_TARGET_RULE, preview?: TargetRuleApi['preview'], orgApi: OrgApi = createMockOrgApi()) {
     const api: TargetRuleApi = {
+      sites: async () => [{ code: 'S01', name: '본사(예시)' }, { code: 'S02', name: '지사(예시)' }],
       preview: vi.fn(preview ?? (async (_rule, date): Promise<TargetPreview> => ({
         date, count: 2, page: 0, size: 50,
         items: [{ empId: 1, empNo: 'E001', name: '예시사원01', deptId: 1, deptName: '대표이사실(예시)' }, { empId: 2, empNo: 'E002', name: '예시사원02', deptId: null, deptName: null }],
@@ -97,13 +98,12 @@ describe('TargetRuleEditor', () => {
     expect(document.activeElement).toBe(button('조건 묶음 추가'));
   });
 
-  it('사업장 코드를 입력하는 동안 마지막 쉼표를 유지한다', async () => {
-    await mount({ version: 1, groups: [{ rules: [{ field: 'SITE', op: 'IN', values: [] }] }], include: [], exclude: [] });
-    const input = labelled<HTMLInputElement>('사업장 코드(쉼표로 구분)');
-    await act(async () => { type(input, 'S01,'); });
-    expect(input.value).toBe('S01,');
-    await act(async () => { type(input, 'S01,S02'); });
-    expect(latest.groups[0].rules[0].values).toEqual(['S01', 'S02']);
+  it('사업장은 목록에서 고르고, 목록에 없는 기존 코드도 뺄 수 있다', async () => {
+    await mount({ version: 1, groups: [{ rules: [{ field: 'SITE', op: 'IN', values: ['S99'] }] }], include: [], exclude: [] });
+    await act(async () => { checkbox('본사(예시) (S01)').click(); });
+    expect(latest.groups[0].rules[0].values).toEqual(['S99', 'S01']);
+    await act(async () => { checkbox('S99 (목록에 없음)').click(); });
+    expect(latest.groups[0].rules[0].values).toEqual(['S01']);
   });
 
   it('개별 포함·제외는 한쪽에만 들어간다', async () => {

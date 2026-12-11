@@ -3,13 +3,17 @@ package com.glassehr.target;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.glassehr.auth.TestAuth;
+import com.glassehr.employee.BizSite;
+import com.glassehr.employee.BizSiteRepository;
 import com.glassehr.org.OrgDeptService;
 import com.glassehr.target.TargetEvaluator.TargetPreview;
 import java.time.LocalDate;
@@ -37,6 +41,27 @@ class TargetRuleControllerTest {
 
     @MockitoBean
     private OrgDeptService org;
+
+    @MockitoBean
+    private BizSiteRepository sites;
+
+    @Test
+    void 사업장_목록은_세션_법인의_사용_중인_사업장() throws Exception {
+        BizSite s = mock(BizSite.class);
+        when(s.getSiteCode()).thenReturn("S01");
+        when(s.getSiteName()).thenReturn("가짜본사");
+        when(sites.findByEnterCdAndActiveTrueOrderBySiteCode("C001")).thenReturn(List.of(s));
+        mvc.perform(get("/api/target-rules/sites"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].code").value("S01"))
+                .andExpect(jsonPath("$[0].name").value("가짜본사"));
+    }
+
+    @Test
+    void 일반_사원은_사업장_목록을_못_본다() throws Exception {
+        mvc.perform(get("/api/target-rules/sites").header("X-Actor-Id", "emp1"))
+                .andExpect(status().isForbidden());
+    }
 
     @Test
     void 인사담당은_명단까지_본다() throws Exception {
