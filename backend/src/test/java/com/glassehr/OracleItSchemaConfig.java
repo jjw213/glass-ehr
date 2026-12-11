@@ -601,6 +601,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V092__daily_summary_record_mode.sql"))
                     .execute(dataSource);
         }
+        Integer attendanceExceptionRequest = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_EXCEPTION_REQUEST'", Integer.class);
+        if (attendanceExceptionRequest == null || attendanceExceptionRequest == 0) {
+            // #285: 근태 예외 신청(결근·지각·조퇴)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V093__attendance_exception_request.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
