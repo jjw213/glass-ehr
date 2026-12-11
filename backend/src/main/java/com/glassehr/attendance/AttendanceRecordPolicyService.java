@@ -1,9 +1,14 @@
 package com.glassehr.attendance;
 
+import com.glassehr.attendance.AttendanceRecordPolicyStore.PolicyEnd;
 import com.glassehr.attendance.AttendanceRecordPolicyStore.VersionRow;
+import com.glassehr.appointment.AppointmentDtos.AssignmentView;
+import com.glassehr.appointment.AppointmentService;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.org.OrgDeptHist;
+import com.glassehr.org.OrgDeptHistRepository;
 import com.glassehr.target.TargetEvaluator;
 import com.glassehr.target.TargetRule;
 import com.glassehr.target.TargetRuleException;
@@ -34,7 +39,10 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>정책 내용은 고치지 않고 새 적용 시작일 행으로 남긴다(행 = 변경 기록: 누가·언제·사유).</li>
  *   <li>적용 시작일은 마감된 근태 월 이전으로 둘 수 없다(마감된 달의 판정 기준이 바뀌지 않게).</li>
  *   <li>사원 한 명의 기준일 적용 정책: 기본이 아닌 사용 중 정책을 우선순위(작은 값 먼저, 같으면 정책 ID) 순으로 보고
- *       대상자 조건에 처음 걸리는 정책, 어디에도 안 걸리면 기본 정책.</li>
+ *       대상자 조건에 처음 걸리는 정책, 어디에도 안 걸리면 기본 정책. 기본 정책도 없으면 "적용 정책 없음".</li>
+ *   <li>정책 끝내기(#310): 이미 적용된 적이 있는 정책은 적용 종료일(그날부터 적용 안 함)로 끝내고, 아직 적용 전인
+ *       정책은 완전히 지운다(종료·삭제 기록은 attendance_record_policy_log). 기본 정책은 다른 정책이 있고
+ *       남은 정책들이 모든 재직 사원을 받을 때만 끝낼 수 있다.</li>
  * </ul>
  * 설정 저장·조회까지다. 일별 실적 판정 반영은 다음 이슈(일별 근무 실적 생성). 법령 수치 없음(회사 운영 설정).
  */
@@ -61,20 +69,25 @@ public class AttendanceRecordPolicyService {
     private final TargetEvaluator targets;
     private final WorkPeriodGuard periods;
     private final EmployeeRepository employees;
+    private final OrgDeptHistRepository depts;
+    private final AppointmentService appointments;
     private final Clock clock;
 
     @Autowired
     public AttendanceRecordPolicyService(AttendanceRecordPolicyStore store, TargetEvaluator targets,
-            WorkPeriodGuard periods, EmployeeRepository employees) {
-        this(store, targets, periods, employees, Clock.system(PunchDtos.SEOUL));
+            WorkPeriodGuard periods, EmployeeRepository employees, OrgDeptHistRepository depts,
+            AppointmentService appointments) {
+        this(store, targets, periods, employees, depts, appointments, Clock.system(PunchDtos.SEOUL));
     }
 
     AttendanceRecordPolicyService(AttendanceRecordPolicyStore store, TargetEvaluator targets, WorkPeriodGuard periods,
-            EmployeeRepository employees, Clock clock) {
+            EmployeeRepository employees, OrgDeptHistRepository depts, AppointmentService appointments, Clock clock) {
         this.store = store;
         this.targets = targets;
         this.periods = periods;
         this.employees = employees;
+        this.depts = depts;
+        this.appointments = appointments;
         this.clock = clock;
     }
 
@@ -96,16 +109,47 @@ public class AttendanceRecordPolicyService {
             String createdBy, LocalDateTime createdAt) {
     }
 
-    /** current = 오늘 적용 중인 행(아직 시작 전이면 null), versions = 적용 시작일 순 전체 이력. */
-    public record PolicyView(long policyId, boolean defaultPolicy, VersionView current, List<VersionView> versions) {
+    /**
+     * current = 오늘 적용 중인 행(아직 시작 전이거나 종료됐으면 null), versions = 적용 시작일 순 전체 이력.
+     * applied = 이미 적용된 적이 있음(가장 이른 적용 시작일 <= 오늘) — 끝낼 때 "종료", 아니면 "삭제".
+     * effectiveTo = 적용 종료일(이 날부터 적용 안 함, null = 계속)과 종료 사유·처리자·처리 시각.
+     */
+    public record PolicyView(long policyId, boolean defaultPolicy, boolean applied, LocalDate effectiveTo,
+            String endReason, String endedBy, LocalDateTime endedAt, VersionView current, List<VersionView> versions) {
     }
 
-    /** minEffectiveFrom = 지금 고를 수 있는 가장 이른 적용 시작일(마감된 근태 월 다음 달 1일, 마감 없으면 null). */
-    public record PolicyList(LocalDate today, LocalDate minEffectiveFrom, List<PolicyView> policies) {
+    /**
+     * minEffectiveFrom = 지금 고를 수 있는 가장 이른 적용 시작일·종료일(마감된 근태 월 다음 달 1일, 마감 없으면 null).
+     * hasDefault = 끝나지 않은 기본 정책이 있음(없으면 화면에 "기본 정책 만들기").
+     */
+    public record PolicyList(LocalDate today, LocalDate minEffectiveFrom, boolean hasDefault, List<PolicyView> policies) {
     }
 
-    /** 사원의 기준일 적용 정책. defaultPolicy = 어느 정책에도 안 걸려 기본 정책을 씀. */
-    public record Applied(long empId, LocalDate date, long policyId, boolean defaultPolicy, VersionView version) {
+    /**
+     * 사원의 기준일 적용 정책. defaultPolicy = 어느 정책에도 안 걸려 기본 정책을 씀.
+     * policyId·version 이 null 이면 적용 정책 없음(기본 정책이 없는 법인에서 어느 정책에도 안 걸림, #310).
+     */
+    public record Applied(long empId, LocalDate date, Long policyId, boolean defaultPolicy, VersionView version) {
+    }
+
+    /** 정책 종료 요청. effectiveTo = 이 날부터 적용 안 함. */
+    public record EndRequest(LocalDate effectiveTo, String reason) {
+    }
+
+    /** 정책이 없는 사원 한 명(사번·이름·소속). */
+    public record UncoveredPerson(long empId, String empNo, String name, String deptName) {
+    }
+
+    /** 기준일에 어느 정책도 받지 못하는 재직 사원. people = 사번 순 앞 {@value #SHADOW_LIMIT}명, count = 총 인원. */
+    public record Uncovered(LocalDate date, int count, List<UncoveredPerson> people) {
+    }
+
+    /**
+     * 정책 종료·삭제 전 점검. uncovered = 이 정책을 빼면 기준일에 어느 정책도 받지 못하는 재직 사원.
+     * allowed = false 면 message 가 막는 이유(기본 정책: 다른 정책이 없거나 안 걸리는 사원이 있음).
+     */
+    public record EndCheck(LocalDate date, long policyId, boolean defaultPolicy, boolean allowed, String message,
+            Uncovered uncovered) {
     }
 
     /** 겹친 사원: 이 정책 조건에도 걸리지만 실제로는 policyId(앞선 정책)를 받는다. */
@@ -125,8 +169,8 @@ public class AttendanceRecordPolicyService {
     public record Coverage(LocalDate date, int employees, int uncovered, List<PolicyCoverage> policies, List<String> warnings) {
     }
 
-    /** 미리보기 요청. policyId = 바꾸려는 정책(새 정책이면 null), draft = 저장할 내용(없으면 지금 정책 그대로). */
-    public record CoverageRequest(LocalDate date, Long policyId, PolicyRequest draft) {
+    /** 미리보기 요청. policyId = 바꾸려는 정책(새 정책이면 null), defaultPolicy = 새 기본 정책 여부. */
+    public record CoverageRequest(LocalDate date, Long policyId, Boolean defaultPolicy, PolicyRequest draft) {
     }
 
     // ------------------------------------------------------------------ 조회
@@ -135,16 +179,22 @@ public class AttendanceRecordPolicyService {
     public PolicyList list(String enterCd) {
         LocalDate today = LocalDate.now(clock);
         List<PolicyView> out = new ArrayList<>();
+        boolean hasDefault = false;
         for (List<VersionRow> rows : byPolicy(store.versions(enterCd)).values()) {
+            VersionRow first = rows.get(0);
             VersionRow at = at(rows, today);
-            out.add(new PolicyView(rows.get(0).policyId(), rows.get(0).defaultPolicy(), at == null ? null : view(at),
-                    rows.stream().map(this::view).toList()));
+            PolicyEnd end = first.end();
+            hasDefault |= first.defaultPolicy() && end == null;
+            out.add(new PolicyView(first.policyId(), first.defaultPolicy(), !first.effectiveFrom().isAfter(today),
+                    end == null ? null : end.effectiveTo(), end == null ? null : end.reason(),
+                    end == null ? null : end.endedBy(), end == null ? null : end.endedAt(),
+                    at == null ? null : view(at), rows.stream().map(this::view).toList()));
         }
         // 화면 순서: 기본 정책 맨 끝, 나머지는 오늘(없으면 첫 행) 우선순위 순
         out.sort(Comparator.comparing(PolicyView::defaultPolicy)
                 .thenComparing(p -> sortPriority(p), Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(PolicyView::policyId));
-        return new PolicyList(today, minEffectiveFrom(enterCd), out);
+        return new PolicyList(today, minEffectiveFrom(enterCd), hasDefault, out);
     }
 
     private static Integer sortPriority(PolicyView p) {
@@ -180,9 +230,32 @@ public class AttendanceRecordPolicyService {
             }
         }
         if (fallback == null) {
-            throw AttendanceException.conflict(d + " 에 적용되는 기본 정책이 없어요");
+            // 기본 정책이 없는 법인(#310): 적용 정책 없음. 일별 실적에서의 처리는 #285 에서 정한다.
+            return new Applied(empId, d, null, false, null);
         }
         return new Applied(empId, d, fallback.policyId(), true, view(fallback));
+    }
+
+    /** 기준일(없으면 오늘)에 어느 정책도 받지 못하는 재직 사원(기본 정책이 없는 법인에서만 생긴다). */
+    @Transactional(readOnly = true)
+    public Uncovered uncovered(String enterCd, LocalDate date) {
+        LocalDate d = date == null ? LocalDate.now(clock) : date;
+        return uncoveredView(enterCd, d, uncoveredIds(enterCd, d, null));
+    }
+
+    /**
+     * 정책 종료·삭제 전 점검. 기준일: date, 없으면 이미 적용된 정책은 오늘·아직 적용 전인 정책은 처음 적용 시작일
+     * (삭제하면 그날부터 빠지므로). 다른 법인 정책은 404.
+     */
+    @Transactional(readOnly = true)
+    public EndCheck endCheck(String enterCd, long policyId, LocalDate date) {
+        List<VersionRow> rows = policyRows(enterCd, policyId);
+        VersionRow first = rows.get(0);
+        LocalDate today = LocalDate.now(clock);
+        LocalDate d = date != null ? date : first.effectiveFrom().isAfter(today) ? first.effectiveFrom() : today;
+        Optional<String> block = first.defaultPolicy() ? defaultEndBlock(enterCd, policyId, d) : Optional.empty();
+        return new EndCheck(d, policyId, first.defaultPolicy(), block.isEmpty(), block.orElse(null),
+                uncoveredView(enterCd, d, uncoveredIds(enterCd, d, policyId)));
     }
 
     /**
@@ -192,12 +265,13 @@ public class AttendanceRecordPolicyService {
     @Transactional(readOnly = true)
     public Coverage coverage(String enterCd, CoverageRequest req) {
         LocalDate today = LocalDate.now(clock);
-        CoverageRequest r = req == null ? new CoverageRequest(null, null, null) : req;
+        CoverageRequest r = req == null ? new CoverageRequest(null, null, null, null) : req;
         VersionRow draft = null;
         List<String> warnings = new ArrayList<>();
         if (r.draft() != null) {
-            boolean isDefault = r.policyId() != null && store.isDefault(enterCd, r.policyId())
-                    .orElseThrow(() -> AttendanceException.notFound("정책을 찾을 수 없어요"));
+            boolean isDefault = r.policyId() == null ? Boolean.TRUE.equals(r.defaultPolicy())
+                    : store.isDefault(enterCd, r.policyId())
+                            .orElseThrow(() -> AttendanceException.notFound("정책을 찾을 수 없어요"));
             draft = withId(validate(enterCd, r.draft(), isDefault), r.policyId() == null ? NEW_POLICY_ID : r.policyId(),
                     null);
             priorityConflict(enterCd, r.policyId(), draft).ifPresent(warnings::add);
@@ -299,7 +373,9 @@ public class AttendanceRecordPolicyService {
             if (at != null) {
                 check.add(at);
             }
-            rows.stream().filter(x -> x.effectiveFrom().isAfter(row.effectiveFrom())).forEach(check::add);
+            rows.stream().filter(x -> x.effectiveFrom().isAfter(row.effectiveFrom()))
+                    .filter(x -> x.end() == null || x.effectiveFrom().isBefore(x.end().effectiveTo()))
+                    .forEach(check::add);
             for (VersionRow x : check) {
                 if (x.active() && !x.defaultPolicy() && Objects.equals(x.priority(), row.priority())) {
                     return Optional.of("우선순위 " + row.priority() + "은(는) '" + x.name() + "' 정책(" + x.effectiveFrom()
@@ -325,12 +401,126 @@ public class AttendanceRecordPolicyService {
         periods.lockAttendancePolicyBoundary(enterCd);
         VersionRow row = validate(enterCd, req, false);
         requireUniquePriority(enterCd, null, row);
-        long id = store.insertPolicy(enterCd, user.loginId());
+        long id = store.insertPolicy(enterCd, false, user.loginId());
         store.insertVersion(enterCd, withId(row, id, user.loginId()));
         return find(enterCd, id);
     }
 
-    /** 기존 정책의 변경: 새 적용 시작일 행. 같은 시작일 행이 이미 있으면 409. */
+    /**
+     * 기본 정책 만들기(#310, 대상 조건 없음). 끝나지 않은 기본 정책이 없을 때만. 앞서 종료된 기본 정책이 있으면
+     * 그 종료일부터 시작해야 한다(두 기본 정책이 같은 날 겹치지 않게).
+     */
+    @Transactional
+    public PolicyView createDefault(AuthUser user, PolicyRequest req) {
+        String enterCd = user.enterCd();
+        periods.lockAttendancePolicyBoundary(enterCd);
+        List<VersionRow> all = store.versions(enterCd);
+        if (all.stream().anyMatch(v -> v.defaultPolicy() && v.end() == null)) {
+            throw AttendanceException.conflict("기본 정책이 이미 있어요");
+        }
+        VersionRow row = validate(enterCd, req, true);
+        requireAfterPreviousDefaultEnd(all, null, row);
+        long id = store.insertPolicy(enterCd, true, user.loginId());
+        store.insertVersion(enterCd, withId(row, id, user.loginId()));
+        return find(enterCd, id);
+    }
+
+    private void requireAfterPreviousDefaultEnd(List<VersionRow> all, Long policyId, VersionRow row) {
+        Optional<LocalDate> lastEnd = all.stream()
+                .filter(v -> v.defaultPolicy() && v.end() != null)
+                .filter(v -> policyId == null || v.policyId() != policyId)
+                .map(v -> v.end().effectiveTo()).max(Comparator.naturalOrder());
+        if (lastEnd.isPresent() && row.effectiveFrom().isBefore(lastEnd.get())) {
+            throw AttendanceException.badRequest("적용 시작일은 이전 기본 정책의 종료일(" + lastEnd.get()
+                    + ") 이후로 골라 주세요");
+        }
+    }
+
+    /**
+     * 이미 적용된 적이 있는 정책 종료(#310): effectiveTo 부터 적용 안 함, 과거 내용 행은 그대로.
+     * 종료일은 마감된 근태 월 이전 불가(400)·처음 적용 시작일 뒤. 아직 적용 전이거나 이미 종료됐으면 409.
+     * 기본 정책은 다른 정책이 있고 종료일에 남은 정책들이 모든 재직 사원을 받을 때만(아니면 409).
+     */
+    @Transactional
+    public PolicyView end(AuthUser user, long policyId, EndRequest req) {
+        String enterCd = user.enterCd();
+        policyRows(enterCd, policyId);
+        periods.lockAttendancePolicyBoundary(enterCd);
+        store.lock(enterCd, policyId);
+        List<VersionRow> rows = policyRows(enterCd, policyId);
+        VersionRow first = rows.get(0);
+        if (first.end() != null) {
+            throw AttendanceException.conflict("이미 " + first.end().effectiveTo() + " 부터 종료된 정책이에요");
+        }
+        if (first.effectiveFrom().isAfter(LocalDate.now(clock))) {
+            throw AttendanceException.conflict("아직 적용 전인 정책은 종료하지 않고 삭제해요");
+        }
+        LocalDate to = req == null ? null : req.effectiveTo();
+        if (to == null) {
+            throw AttendanceException.badRequest("종료일을 골라 주세요");
+        }
+        LocalDate min = minEffectiveFrom(enterCd);
+        if (min != null && to.isBefore(min)) {
+            throw AttendanceException.badRequest("종료일은 마감된 근태 월 이전으로 둘 수 없어요. " + min + " 이후로 골라 주세요");
+        }
+        if (!to.isAfter(first.effectiveFrom())) {
+            throw AttendanceException.badRequest("종료일은 처음 적용 시작일(" + first.effectiveFrom() + ") 뒤로 골라 주세요");
+        }
+        String reason = reason(req.reason());
+        if (first.defaultPolicy()) {
+            defaultEndBlock(enterCd, policyId, to).ifPresent(m -> {
+                throw AttendanceException.conflict(m);
+            });
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (store.end(enterCd, policyId, new PolicyEnd(to, reason, user.loginId(), now)) == 0) {
+            throw AttendanceException.conflict("이미 종료된 정책이에요");
+        }
+        store.insertLog(enterCd, policyId, "END", rows.get(rows.size() - 1).name(), first.defaultPolicy(), to, reason,
+                user.loginId(), now);
+        return find(enterCd, policyId);
+    }
+
+    /**
+     * 아직 한 번도 적용되지 않은 정책(모든 내용 행의 적용 시작일 > 오늘) 완전 삭제(#310). 삭제 사실은 기록에 남긴다.
+     * 이미 적용된 적이 있으면 409(종료로 끝낸다). 기본 정책은 처음 적용 시작일 기준으로 {@link #end}와 같은 점검.
+     */
+    @Transactional
+    public void delete(AuthUser user, long policyId) {
+        String enterCd = user.enterCd();
+        policyRows(enterCd, policyId);
+        periods.lockAttendancePolicyBoundary(enterCd);
+        store.lock(enterCd, policyId);
+        List<VersionRow> rows = policyRows(enterCd, policyId);
+        VersionRow first = rows.get(0);
+        if (!first.effectiveFrom().isAfter(LocalDate.now(clock))) {
+            throw AttendanceException.conflict("이미 적용된 적이 있는 정책은 지울 수 없어요. 종료일을 정해 끝내 주세요");
+        }
+        if (first.defaultPolicy()) {
+            defaultEndBlock(enterCd, policyId, first.effectiveFrom()).ifPresent(m -> {
+                throw AttendanceException.conflict(m);
+            });
+        }
+        store.insertLog(enterCd, policyId, "DELETE", rows.get(rows.size() - 1).name(), first.defaultPolicy(), null,
+                null, user.loginId(), LocalDateTime.now(clock));
+        store.delete(enterCd, policyId);
+    }
+
+    /** 기본 정책을 date 부터 빼면 안 되는 이유. 다른 정책이 없거나, 남은 정책 어디에도 안 걸리는 재직 사원이 있음. */
+    private Optional<String> defaultEndBlock(String enterCd, long policyId, LocalDate date) {
+        boolean others = byPolicy(store.versions(enterCd)).values().stream().map(r -> r.get(0))
+                .anyMatch(p -> p.policyId() != policyId
+                        && (p.end() == null || p.end().effectiveTo().isAfter(date)));
+        if (!others) {
+            return Optional.of("정책이 하나뿐이라 기본 정책을 지울 수 없어요. 다른 정책을 먼저 만들어 주세요");
+        }
+        int n = uncoveredIds(enterCd, date, policyId).size();
+        return n == 0 ? Optional.empty()
+                : Optional.of(date + " 기준으로 남은 정책 어디에도 안 걸리는 재직 사원이 " + n
+                        + "명 있어 기본 정책을 지울 수 없어요. 그 사원들이 걸리는 정책을 먼저 만들어 주세요");
+    }
+
+    /** 기존 정책의 변경: 새 적용 시작일 행. 같은 시작일 행이 이미 있으면 409. 종료된 정책도 409. */
     @Transactional
     public PolicyView change(AuthUser user, long policyId, PolicyRequest req) {
         String enterCd = user.enterCd();
@@ -338,7 +528,14 @@ public class AttendanceRecordPolicyService {
                 .orElseThrow(() -> AttendanceException.notFound("정책을 찾을 수 없어요"));
         periods.lockAttendancePolicyBoundary(enterCd);
         store.lock(enterCd, policyId);
+        List<VersionRow> existing = byPolicy(store.versions(enterCd)).get(policyId);
+        if (existing != null && existing.get(0).end() != null) {
+            throw AttendanceException.conflict("종료된 정책은 바꿀 수 없어요");
+        }
         VersionRow row = validate(enterCd, req, isDefault);
+        if (isDefault) {
+            requireAfterPreviousDefaultEnd(store.versions(enterCd), policyId, row);
+        }
         requireUniquePriority(enterCd, policyId, row);
         if (store.hasVersion(enterCd, policyId, row.effectiveFrom())) {
             throw AttendanceException.conflict(row.effectiveFrom() + " 부터 적용하는 변경이 이미 있어요");
@@ -411,13 +608,18 @@ public class AttendanceRecordPolicyService {
                 }
             }
         }
-        String reason = req.changeReason() == null || req.changeReason().isBlank() ? null : req.changeReason().trim();
+        String reason = reason(req.changeReason());
+        return new VersionRow(0, isDefault, req.effectiveFrom(), name, priority, targetJson, req.recordMode().name(),
+                punch ? req.missingPunch().name() : null, lateAuto, lateGrace, earlyAuto, earlyGrace,
+                Boolean.TRUE.equals(req.mobileGps()), active, reason, null, null, null);
+    }
+
+    private static String reason(String raw) {
+        String reason = raw == null || raw.isBlank() ? null : raw.trim();
         if (reason != null && reason.length() > 300) {
             throw AttendanceException.badRequest("변경 사유는 300자까지 적을 수 있어요");
         }
-        return new VersionRow(0, isDefault, req.effectiveFrom(), name, priority, targetJson, req.recordMode().name(),
-                punch ? req.missingPunch().name() : null, lateAuto, lateGrace, earlyAuto, earlyGrace,
-                Boolean.TRUE.equals(req.mobileGps()), active, reason, null, null);
+        return reason;
     }
 
     private static int grace(boolean auto, Integer minutes, String label) {
@@ -434,10 +636,67 @@ public class AttendanceRecordPolicyService {
     private VersionRow withId(VersionRow r, long policyId, String by) {
         return new VersionRow(policyId, r.defaultPolicy(), r.effectiveFrom(), r.name(), r.priority(), r.targetRule(),
                 r.recordMode(), r.missingPunch(), r.lateAuto(), r.lateGraceMinutes(), r.earlyLeaveAuto(),
-                r.earlyLeaveGraceMinutes(), r.mobileGps(), r.active(), r.changeReason(), by, LocalDateTime.now(clock));
+                r.earlyLeaveGraceMinutes(), r.mobileGps(), r.active(), r.changeReason(), by, LocalDateTime.now(clock),
+                null);
     }
 
     // ------------------------------------------------------------------ 내부
+
+    /** 정책 하나의 내용 행(적용 시작일 순). 없거나 다른 법인 정책이면 404. */
+    private List<VersionRow> policyRows(String enterCd, long policyId) {
+        List<VersionRow> rows = byPolicy(store.versions(enterCd)).get(policyId);
+        if (rows == null || rows.isEmpty()) {
+            throw AttendanceException.notFound("정책을 찾을 수 없어요");
+        }
+        return rows;
+    }
+
+    /**
+     * 기준일에 어느 정책도 받지 못하는 재직 사원 ID(exclude 정책은 없는 것으로 본다). 그날 적용되는 기본 정책이
+     * 남아 있으면 모두 받으므로 빈 목록.
+     */
+    private List<Long> uncoveredIds(String enterCd, LocalDate d, Long exclude) {
+        List<VersionRow> candidates = new ArrayList<>();
+        for (List<VersionRow> rows : byPolicy(store.versions(enterCd)).values()) {
+            if (exclude != null && rows.get(0).policyId() == exclude) {
+                continue;
+            }
+            VersionRow at = at(rows, d);
+            if (at == null || !at.active()) {
+                continue;
+            }
+            if (at.defaultPolicy()) {
+                return List.of();
+            }
+            candidates.add(at);
+        }
+        Set<Long> rest = new LinkedHashSet<>(targets.targets(enterCd, ALL_ACTIVE_EMPLOYEES, d));
+        for (VersionRow v : candidates) {
+            if (rest.isEmpty()) {
+                break;
+            }
+            TargetRule rule = v.targetRule() == null ? ALL_ACTIVE_EMPLOYEES : targets.fromJson(v.targetRule());
+            targets.targets(enterCd, rule, d).forEach(rest::remove);
+        }
+        return new ArrayList<>(rest);
+    }
+
+    /** 사번 순 앞 {@value #SHADOW_LIMIT}명(사번·이름·기준일 소속)과 총 인원. */
+    private Uncovered uncoveredView(String enterCd, LocalDate d, List<Long> ids) {
+        if (ids.isEmpty()) {
+            return new Uncovered(d, 0, List.of());
+        }
+        List<Employee> found = employees.findByEnterCdAndEmpIdIn(enterCd, ids).stream()
+                .sorted(Comparator.comparing(Employee::getEmpNo, Comparator.nullsLast(Comparator.naturalOrder())))
+                .limit(SHADOW_LIMIT).toList();
+        Map<Long, String> deptNames = depts.findEffectiveOn(enterCd, d).stream()
+                .collect(Collectors.toMap(OrgDeptHist::getDeptId, OrgDeptHist::getDeptName, (a, b) -> a));
+        Map<Long, AssignmentView> assignments = appointments.assignmentsOn(enterCd, d);
+        List<UncoveredPerson> people = found.stream().map(e -> new UncoveredPerson(e.getEmpId(), e.getEmpNo(),
+                e.getName(), Optional.ofNullable(assignments.get(e.getEmpId())).map(AssignmentView::deptId)
+                        .map(deptNames::get).orElse(null))).toList();
+        return new Uncovered(d, ids.size(), people);
+    }
 
     private static Map<Long, List<VersionRow>> byPolicy(List<VersionRow> rows) {
         Map<Long, List<VersionRow>> out = new LinkedHashMap<>();
@@ -448,10 +707,16 @@ public class AttendanceRecordPolicyService {
         return out;
     }
 
-    /** 적용 시작일 순 행 중 기준일에 적용되는 행(시작일 <= 기준일인 가장 늦은 행). 없으면 null. */
+    /**
+     * 적용 시작일 순 행 중 기준일에 적용되는 행(시작일 <= 기준일인 가장 늦은 행). 없거나 정책 종료일 이후면 null
+     * (#310: 종료일부터 적용 안 함, 그 전 날짜는 그대로 적용).
+     */
     static VersionRow at(List<VersionRow> sorted, LocalDate date) {
         VersionRow found = null;
         for (VersionRow r : sorted) {
+            if (r.end() != null && !date.isBefore(r.end().effectiveTo())) {
+                return null;
+            }
             if (!r.effectiveFrom().isAfter(date)) {
                 found = r;
             }

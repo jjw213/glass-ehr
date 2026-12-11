@@ -24,11 +24,24 @@ export interface PolicyRequest {
 export interface PolicyVersion extends Omit<PolicyRequest, 'changeReason'> {
   changeReason: string | null; createdBy: string; createdAt: string | null;
 }
-/** current = 오늘 적용 중인 내용(시작 전이면 null), versions = 적용 시작일 순 이력(변경 기록). */
-export interface RecordPolicy { policyId: number; defaultPolicy: boolean; current: PolicyVersion | null; versions: PolicyVersion[] }
-/** minEffectiveFrom = 고를 수 있는 가장 이른 적용 시작일(마감된 근태 월 다음 달 1일, 마감 없으면 null). */
-export interface RecordPolicyList { today: string; minEffectiveFrom: string | null; policies: RecordPolicy[] }
-export interface AppliedPolicy { empId: number; date: string; policyId: number; defaultPolicy: boolean; version: PolicyVersion }
+/**
+ * current = 오늘 적용 중인 내용(시작 전·종료 후면 null), versions = 적용 시작일 순 이력(변경 기록).
+ * applied = 이미 적용된 적 있음(끝낼 때 "종료", 아니면 "삭제", #310). effectiveTo = 이 날부터 적용 안 함(null = 계속).
+ */
+export interface RecordPolicy {
+  policyId: number; defaultPolicy: boolean; applied: boolean; effectiveTo: string | null; endReason: string | null;
+  endedBy: string | null; endedAt: string | null; current: PolicyVersion | null; versions: PolicyVersion[];
+}
+/** minEffectiveFrom = 고를 수 있는 가장 이른 적용 시작일·종료일. hasDefault = 끝나지 않은 기본 정책이 있음. */
+export interface RecordPolicyList { today: string; minEffectiveFrom: string | null; hasDefault: boolean; policies: RecordPolicy[] }
+/** policyId·version 이 null 이면 적용 정책 없음(기본 정책이 없는 법인에서 어느 정책에도 안 걸림). */
+export interface AppliedPolicy { empId: number; date: string; policyId: number | null; defaultPolicy: boolean; version: PolicyVersion | null }
+
+/** 정책이 없는 사원(사번·이름·소속). people 은 사번 순 앞 50명, count 는 총 인원. */
+export interface UncoveredPerson { empId: number; empNo: string | null; name: string | null; deptName: string | null }
+export interface UncoveredResult { date: string; count: number; people: UncoveredPerson[] }
+/** 종료·삭제 전 점검. allowed = false 면 message 가 막는 이유, uncovered = 이 정책을 빼면 정책이 없는 사원. */
+export interface EndCheck { date: string; policyId: number; defaultPolicy: boolean; allowed: boolean; message: string | null; uncovered: UncoveredResult }
 
 /** 겹친 사원: 이 정책 조건에도 걸리지만 앞선 정책(policyId, 저장 전 새 정책이면 0)을 받는다. */
 export interface CoveragePerson { empId: number; empNo: string | null; name: string | null; policyId: number; policyName: string }
@@ -42,7 +55,7 @@ export interface PolicyCoverage {
 }
 /** uncovered = 기본 정책이 없어 정책을 못 받는 재직 사원 수, warnings = 저장 전 내용의 문제(같은 우선순위 등). */
 export interface PolicyCoverageResult { date: string; employees: number; uncovered: number; policies: PolicyCoverage[]; warnings: string[] }
-export interface CoverageRequest { date?: string; policyId?: number | null; draft?: PolicyRequest }
+export interface CoverageRequest { date?: string; policyId?: number | null; defaultPolicy?: boolean; draft?: PolicyRequest }
 
 export interface RecordPolicyApi {
   list(): Promise<RecordPolicyList>;
@@ -51,6 +64,16 @@ export interface RecordPolicyApi {
   applied(empId: number, date?: string): Promise<AppliedPolicy>;
   /** 정책별 인원·겹침. draft 가 있으면 저장하지 않고 그 내용으로 계산(미리보기). 없으면 화면에서 인원을 숨긴다. */
   coverage?(req?: CoverageRequest): Promise<PolicyCoverageResult>;
+  /** 기본 정책 만들기(끝나지 않은 기본 정책이 없을 때, #310). */
+  createDefault(req: PolicyRequest): Promise<RecordPolicy>;
+  /** 이미 적용된 정책 종료: effectiveTo 부터 적용 안 함. */
+  end(policyId: number, effectiveTo: string, reason: string | null): Promise<RecordPolicy>;
+  /** 아직 적용 전인 정책 삭제(적용된 적 있으면 409). */
+  remove(policyId: number): Promise<void>;
+  /** 종료·삭제 전 점검(date 없으면 적용된 정책은 오늘, 적용 전 정책은 처음 적용 시작일). */
+  endCheck(policyId: number, date?: string): Promise<EndCheck>;
+  /** 기준일에 어느 정책도 받지 못하는 재직 사원. 없으면 화면에서 경고를 숨긴다. */
+  uncovered?(date?: string): Promise<UncoveredResult>;
 }
 
 export const httpRecordPolicyApi: RecordPolicyApi = {
@@ -59,6 +82,11 @@ export const httpRecordPolicyApi: RecordPolicyApi = {
   change: (id, req) => call('POST', `/attendance/record-policies/${id}/versions`, req),
   applied: (empId, date) => call('GET', `/attendance/record-policies/applied?empId=${empId}${date ? `&date=${date}` : ''}`),
   coverage: (req) => call('POST', '/attendance/record-policies/coverage', req ?? {}),
+  createDefault: (req) => call('POST', '/attendance/record-policies/default', req),
+  end: (id, effectiveTo, reason) => call('POST', `/attendance/record-policies/${id}/end`, { effectiveTo, reason }),
+  remove: (id) => call('DELETE', `/attendance/record-policies/${id}`),
+  endCheck: (id, date) => call('GET', `/attendance/record-policies/${id}/end-check${date ? `?date=${date}` : ''}`),
+  uncovered: (date) => call('GET', `/attendance/record-policies/uncovered${date ? `?date=${date}` : ''}`),
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -89,16 +117,36 @@ export function validatePolicy(r: PolicyRequest, isDefault: boolean, minEffectiv
 /** 데모 모드·테스트용 메모리 구현. 대상 조건은 평가하지 않는다(조건 없는 정책만 걸린다). */
 export function createMockRecordPolicyApi(today: () => string = () => new Date().toISOString().slice(0, 10),
   minEffectiveFrom: string | null = null): RecordPolicyApi {
-  const versions = new Map<number, { defaultPolicy: boolean; rows: PolicyVersion[] }>();
+  const versions = new Map<number, { defaultPolicy: boolean; rows: PolicyVersion[]; effectiveTo: string | null; endReason: string | null }>();
   // 기존 법인(데모)은 지금 동작(타각·미타각 결근)을 유지한다(V089).
-  versions.set(1, { defaultPolicy: true, rows: [{ name: '기본 정책', priority: null, target: null, recordMode: 'PUNCH', missingPunch: 'ABSENT',
+  versions.set(1, { defaultPolicy: true, effectiveTo: null, endReason: null, rows: [{ name: '기본 정책', priority: null, target: null, recordMode: 'PUNCH', missingPunch: 'ABSENT',
     lateAuto: false, lateGraceMinutes: 0, earlyLeaveAuto: false, earlyLeaveGraceMinutes: 0, mobileGps: false, active: true,
     effectiveFrom: '2000-01-01', changeReason: '기존 동작 유지(V089)', createdBy: 'V089', createdAt: null }] });
   let seq = 1;
-  const at = (rows: PolicyVersion[], d: string) => rows.filter((v) => v.effectiveFrom <= d).pop() ?? null;
+  const atRows = (rows: PolicyVersion[], d: string) => rows.filter((v) => v.effectiveFrom <= d).pop() ?? null;
+  const atPolicy = (id: number, d: string) => {
+    const p = versions.get(id)!;
+    return p.effectiveTo !== null && d >= p.effectiveTo ? null : atRows(p.rows, d);
+  };
   const view = (id: number): RecordPolicy => {
     const p = versions.get(id)!;
-    return { policyId: id, defaultPolicy: p.defaultPolicy, current: at(p.rows, today()), versions: [...p.rows] };
+    return { policyId: id, defaultPolicy: p.defaultPolicy, applied: (p.rows[0]?.effectiveFrom ?? '9999') <= today(), effectiveTo: p.effectiveTo,
+      endReason: p.endReason, endedBy: p.effectiveTo ? 'demo' : null, endedAt: null, current: atPolicy(id, today()), versions: [...p.rows] };
+  };
+  const find = (id: number) => {
+    const p = versions.get(id);
+    if (!p) throw new ApiError(404, '정책을 찾을 수 없어요');
+    return p;
+  };
+  // 메모리 구현은 대상 조건을 평가하지 않으므로, 조건 없는 사용 중 정책이 남아 있을 때만 모두가 걸린다고 본다.
+  const check = (id: number, d: string): EndCheck => {
+    const p = find(id);
+    const others = [...versions.entries()].filter(([oid, o]) => oid !== id && (o.effectiveTo === null || o.effectiveTo > d));
+    const everyone = others.some(([oid]) => { const v = atPolicy(oid, d); return v !== null && v.active && v.target === null; });
+    const message = !p.defaultPolicy ? null
+      : others.length === 0 ? '정책이 하나뿐이라 기본 정책을 지울 수 없어요. 다른 정책을 먼저 만들어 주세요'
+        : everyone ? null : `${d} 기준으로 남은 정책 어디에도 안 걸리는 재직 사원이 있어 기본 정책을 지울 수 없어요`;
+    return { date: d, policyId: id, defaultPolicy: p.defaultPolicy, allowed: message === null, message, uncovered: { date: d, count: 0, people: [] } };
   };
   const save = (id: number, req: PolicyRequest) => {
     const p = versions.get(id)!;
@@ -109,26 +157,62 @@ export function createMockRecordPolicyApi(today: () => string = () => new Date()
     p.rows.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
     return view(id);
   };
+  const hasDefault = () => [...versions.values()].some((p) => p.defaultPolicy && p.effectiveTo === null);
   return {
-    list: async () => ({ today: today(), minEffectiveFrom, policies: [...versions.keys()].map(view) }),
+    list: async () => ({ today: today(), minEffectiveFrom, hasDefault: hasDefault(), policies: [...versions.keys()].map(view) }),
     create: async (req) => {
       const err = validatePolicy(req, false, minEffectiveFrom);
       if (err) throw new ApiError(400, err);
       const id = ++seq;
-      versions.set(id, { defaultPolicy: false, rows: [] });
+      versions.set(id, { defaultPolicy: false, rows: [], effectiveTo: null, endReason: null });
+      return save(id, req);
+    },
+    createDefault: async (req) => {
+      if (hasDefault()) throw new ApiError(409, '기본 정책이 이미 있어요');
+      const err = validatePolicy(req, true, minEffectiveFrom);
+      if (err) throw new ApiError(400, err);
+      const lastEnd = [...versions.values()].filter((p) => p.defaultPolicy).map((p) => p.effectiveTo!).sort().pop();
+      if (lastEnd && req.effectiveFrom < lastEnd) throw new ApiError(400, `적용 시작일은 이전 기본 정책의 종료일(${lastEnd}) 이후로 골라 주세요`);
+      const id = ++seq;
+      versions.set(id, { defaultPolicy: true, rows: [], effectiveTo: null, endReason: null });
       return save(id, req);
     },
     change: async (id, req) => {
-      if (!versions.has(id)) throw new ApiError(404, '정책을 찾을 수 없어요');
+      if (find(id).effectiveTo) throw new ApiError(409, '종료된 정책은 바꿀 수 없어요');
       return save(id, req);
     },
+    end: async (id, effectiveTo, reason) => {
+      const p = find(id);
+      if (p.effectiveTo) throw new ApiError(409, `이미 ${p.effectiveTo} 부터 종료된 정책이에요`);
+      if (!view(id).applied) throw new ApiError(409, '아직 적용 전인 정책은 종료하지 않고 삭제해요');
+      if (!DATE.test(effectiveTo)) throw new ApiError(400, '종료일을 골라 주세요');
+      if (minEffectiveFrom && effectiveTo < minEffectiveFrom) throw new ApiError(400, `종료일은 마감된 근태 월 이전으로 둘 수 없어요. ${minEffectiveFrom} 이후로 골라 주세요`);
+      if (effectiveTo <= p.rows[0].effectiveFrom) throw new ApiError(400, `종료일은 처음 적용 시작일(${p.rows[0].effectiveFrom}) 뒤로 골라 주세요`);
+      const c = check(id, effectiveTo);
+      if (!c.allowed) throw new ApiError(409, c.message ?? '종료할 수 없어요');
+      p.effectiveTo = effectiveTo;
+      p.endReason = reason?.trim() || null;
+      return view(id);
+    },
+    remove: async (id) => {
+      const p = find(id);
+      if (view(id).applied) throw new ApiError(409, '이미 적용된 적이 있는 정책은 지울 수 없어요. 종료일을 정해 끝내 주세요');
+      const c = check(id, p.rows[0].effectiveFrom);
+      if (!c.allowed) throw new ApiError(409, c.message ?? '지울 수 없어요');
+      versions.delete(id);
+    },
+    endCheck: async (id, date) => {
+      const p = find(id);
+      return check(id, date ?? (view(id).applied ? today() : p.rows[0].effectiveFrom));
+    },
+    uncovered: async (date) => ({ date: date ?? today(), count: 0, people: [] }),
     applied: async (empId, date) => {
       const d = date ?? today();
-      const cands = [...versions.entries()].map(([id, p]) => ({ id, p, v: at(p.rows, d) }))
+      const cands = [...versions.entries()].map(([id, p]) => ({ id, p, v: atPolicy(id, d) }))
         .filter((c) => c.v && c.v.active);
       const hit = cands.filter((c) => !c.p.defaultPolicy && c.v!.target === null)
         .sort((a, b) => (a.v!.priority ?? 0) - (b.v!.priority ?? 0) || a.id - b.id)[0] ?? cands.find((c) => c.p.defaultPolicy);
-      if (!hit) throw new ApiError(409, `${d} 에 적용되는 기본 정책이 없어요`);
+      if (!hit) return { empId, date: d, policyId: null, defaultPolicy: false, version: null };
       return { empId, date: d, policyId: hit.id, defaultPolicy: hit.p.defaultPolicy, version: hit.v! };
     },
   };

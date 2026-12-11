@@ -4,8 +4,8 @@ import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import {
   MISSING_PUNCH_LABEL, RECORD_MODE_LABEL, SCHEDULE_NOTICE, recordPolicyApi, validatePolicy,
-  type AppliedPolicy, type MissingPunch, type PolicyCoverageResult, type PolicyRequest, type PolicyVersion, type RecordMode,
-  type RecordPolicy, type RecordPolicyApi, type RecordPolicyList,
+  type AppliedPolicy, type EndCheck, type MissingPunch, type PolicyCoverageResult, type PolicyRequest, type PolicyVersion, type RecordMode,
+  type RecordPolicy, type RecordPolicyApi, type RecordPolicyList, type UncoveredResult,
 } from '../api/attendanceRecordPolicies';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
 import { canManageRecordPolicies } from '../nav';
@@ -35,7 +35,20 @@ export function AttendanceRecordPoliciesPage() {
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const todayText = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
-interface Editing { policy: RecordPolicy | null; form: PolicyRequest }
+/** asDefault = 기본 정책 만들기(#310, 대상 조건·우선순위 없음). */
+interface Editing { policy: RecordPolicy | null; asDefault: boolean; form: PolicyRequest }
+/** 끝내기 창: 적용된 정책은 종료(종료일), 적용 전 정책은 삭제. check = 막힌 점검 결과(안 걸리는 사원 명단). */
+interface Ending { policy: RecordPolicy; date: string; reason: string; check: EndCheck | null; error: string | null }
+
+/** 정책이 없는 사원 명단(사번·이름·소속, 앞 50명 + 총 인원). */
+function UncoveredList({ u }: { u: UncoveredResult }) {
+  return (
+    <ul className="record-shadow" aria-label="정책이 없는 사원">
+      {u.people.map((x) => <li key={x.empId}>{x.empNo ?? x.empId} {x.name ?? ''} <span className="muted sm">{x.deptName ?? '소속 없음'}</span></li>)}
+      {u.count > u.people.length && <li className="muted sm">외 {u.count - u.people.length}명</li>}
+    </ul>
+  );
+}
 
 const blank = (from: string): PolicyRequest => ({
   name: '', priority: 10, target: null, recordMode: 'SCHEDULE', missingPunch: null, lateAuto: false, lateGraceMinutes: 0,
@@ -90,6 +103,8 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
   const [coverage, setCoverage] = useState<PolicyCoverageResult | null>(null);
   const [preview, setPreview] = useState<PolicyCoverageResult | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [uncovered, setUncovered] = useState<UncoveredResult | null>(null);
+  const [ending, setEnding] = useState<Ending | null>(null);
 
   const fail = useCallback((e: unknown) => toast(errText(e, '알 수 없는 오류가 발생했어요')), [toast]);
 
@@ -97,6 +112,7 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
     let alive = true;
     api.list().then((d) => { if (alive) setData(d); }, fail);
     api.coverage?.().then((c) => { if (alive) setCoverage(c); }, () => { if (alive) setCoverage(null); });
+    api.uncovered?.().then((u) => { if (alive) setUncovered(u); }, () => { if (alive) setUncovered(null); });
     return () => { alive = false; };
   }, [api, reload, fail]);
 
@@ -104,8 +120,35 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
     const t = data?.today ?? todayText();
     return data?.minEffectiveFrom && data.minEffectiveFrom > t ? data.minEffectiveFrom : t;
   };
-  const openNew = () => { setEditing({ policy: null, form: blank(firstDay()) }); setFormError(null); setPreview(null); };
-  const openEdit = (p: RecordPolicy) => { setEditing({ policy: p, form: fromVersion(latest(p), firstDay()) }); setFormError(null); setPreview(null); };
+  const openNew = () => { setEditing({ policy: null, asDefault: false, form: blank(firstDay()) }); setFormError(null); setPreview(null); };
+  const openNewDefault = () => {
+    setEditing({ policy: null, asDefault: true, form: { ...blank(firstDay()), name: '기본 정책', priority: null } });
+    setFormError(null); setPreview(null);
+  };
+  const openEdit = (p: RecordPolicy) => { setEditing({ policy: p, asDefault: false, form: fromVersion(latest(p), firstDay()) }); setFormError(null); setPreview(null); };
+  const openEnd = (p: RecordPolicy) => setEnding({ policy: p, date: firstDay(), reason: '', check: null, error: null });
+
+  /** 끝내기: 먼저 점검하고, 막히면 이유와 안 걸리는 사원 명단을 보여 준다. */
+  const confirmEnd = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!ending) return;
+    const { policy, date: to, reason } = ending;
+    const name = latest(policy).name;
+    setSaving(true);
+    try {
+      const check = await api.endCheck(policy.policyId, policy.applied ? to : undefined);
+      if (!check.allowed) { setEnding({ ...ending, check, error: check.message }); return; }
+      if (policy.applied) await api.end(policy.policyId, to, reason.trim() || null);
+      else await api.remove(policy.policyId);
+      setEnding(null);
+      setReload((n) => n + 1);
+      toast(policy.applied ? `${name} 정책을 ${to} 부터 종료했어요` : `${name} 정책을 삭제했어요`);
+    } catch (ex) {
+      setEnding({ ...ending, check: null, error: errText(ex, '끝내지 못했어요') });
+    } finally {
+      setSaving(false);
+    }
+  };
   const close = useCallback(() => setEditing(null), []);
   // 내용을 바꾸면 이전 미리보기는 맞지 않으므로 지운다
   const set = (patch: Partial<PolicyRequest>) => { setPreview(null); setEditing((e) => (e ? { ...e, form: { ...e.form, ...patch } } : e)); };
@@ -113,14 +156,18 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
 
   const runPreview = async () => {
     if (!editing || !api.coverage) return;
-    const isDef = editing.policy?.defaultPolicy ?? false;
+    const isDef = editing.policy?.defaultPolicy ?? editing.asDefault;
     const form = { ...editing.form, changeReason: editing.form.changeReason?.trim() || null };
     const err = validatePolicy(form, isDef, data?.minEffectiveFrom ?? null);
     if (err) { setFormError(err); return; }
     setPreviewing(true);
     setFormError(null);
     try {
-      setPreview(await api.coverage({ policyId: editing.policy?.policyId ?? null, draft: form }));
+      setPreview(await api.coverage({
+        policyId: editing.policy?.policyId ?? null,
+        defaultPolicy: editing.policy?.defaultPolicy ?? editing.asDefault,
+        draft: form,
+      }));
     } catch (ex) {
       setFormError(errText(ex, '미리보기를 불러오지 못했어요'));
     } finally {
@@ -135,13 +182,14 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!editing) return;
-    const isDefault = editing.policy?.defaultPolicy ?? false;
+    const isDefault = editing.policy?.defaultPolicy ?? editing.asDefault;
     const form = { ...editing.form, changeReason: editing.form.changeReason?.trim() || null };
     const err = validatePolicy(form, isDefault, data?.minEffectiveFrom ?? null);
     if (err) { setFormError(err); return; }
     setSaving(true);
     try {
       if (editing.policy) await api.change(editing.policy.policyId, form);
+      else if (editing.asDefault) await api.createDefault(form);
       else await api.create(form);
       setEditing(null);
       setReload((n) => n + 1);
@@ -163,7 +211,7 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
   const history = (data?.policies ?? []).flatMap((p) => p.versions.map((v) => ({ p, v })))
     .sort((a, b) => (b.v.createdAt ?? '').localeCompare(a.v.createdAt ?? ''));
   const f = editing?.form;
-  const isDefault = editing?.policy?.defaultPolicy ?? false;
+  const isDefault = editing?.policy?.defaultPolicy ?? editing?.asDefault ?? false;
 
   return (
     <>
@@ -172,9 +220,18 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
         sub="일별 근무 실적을 근무일정(간주)으로 만들지 출퇴근 기록(타각)으로 만들지 정해요. 위 정책부터 대상 조건을 보고, 어디에도 안 걸리면 기본 정책을 써요"
         right={<div className="btn-row">
           <button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>
+          {data && !data.hasDefault && <button className="btn btn--ghost" onClick={openNewDefault}><LuPlus /> 기본 정책 만들기</button>}
           <button className="btn btn--primary" onClick={openNew}><LuPlus /> 새 정책</button>
         </div>}
       />
+
+      {uncovered && uncovered.count > 0 && (
+        <Card i={1}>
+          <CardHead title={`정책이 없는 사원 ${uncovered.count}명`} sub={`${uncovered.date} 기준 어느 정책에도 안 걸리는 재직 사원이에요. 기본 정책을 만들거나 이 사원들이 걸리는 정책을 추가해 주세요`} />
+          <p className="badge badge--red" role="alert">정책이 없는 사원 {uncovered.count}명</p>
+          <UncoveredList u={uncovered} />
+        </Card>
+      )}
 
       <Card i={1}>
         <CardHead title="정책" sub={data?.minEffectiveFrom ? `근태 마감이 끝난 달이 있어 적용 시작일은 ${data.minEffectiveFrom} 이후로만 고를 수 있어요` : '변경은 고치지 않고 새 적용 시작일로 남아요'} />
@@ -191,7 +248,8 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
                 return (
                   <tr key={p.policyId}>
                     <td className="num">{p.defaultPolicy ? <Badge tone="blue">기본</Badge> : v.priority}</td>
-                    <td>{v.name} {!v.active && <Badge tone="red">사용 안 함</Badge>} {p.current === null && <Badge>시작 전</Badge>}
+                    <td>{v.name} {!v.active && <Badge tone="red">사용 안 함</Badge>}
+                      {p.effectiveTo ? <Badge tone="amber">{p.effectiveTo} 부터 종료</Badge> : p.current === null && <Badge>시작 전</Badge>}
                       {!p.defaultPolicy && <span className="muted sm"> {v.target ? '· 대상 조건 있음' : '· 모든 재직 사원'}</span>}</td>
                     <td className="sm">{summary(v)}</td>
                     {coverage && (() => {
@@ -204,7 +262,12 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
                     <td className="hide-sm">{v.mobileGps ? '사용' : '안 씀'}</td>
                     <td className="hide-sm">{v.effectiveFrom}</td>
                     <td className="code-table__actions btn-row">
-                      <button className="btn btn--ghost icon-only" onClick={() => openEdit(p)} aria-label={`${v.name} 변경`}><LuPencil /></button>
+                      {!p.effectiveTo && <>
+                        <button className="btn btn--ghost icon-only" onClick={() => openEdit(p)} aria-label={`${v.name} 변경`}><LuPencil /></button>
+                        <button className="btn btn--ghost" onClick={() => openEnd(p)} aria-label={`${v.name} ${p.applied ? '종료' : '삭제'}`}>
+                          {p.applied ? '종료' : '삭제'}
+                        </button>
+                      </>}
                     </td>
                   </tr>
                 );
@@ -231,7 +294,9 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
         </form>
         {applied && (
           <p role="status">
-            {applied.date} 사원 {applied.empId}: <b>{applied.version.name}</b>{applied.defaultPolicy && ' (어느 정책에도 안 걸려 기본 정책)'} — {summary(applied.version)}
+            {applied.version
+              ? <>{applied.date} 사원 {applied.empId}: <b>{applied.version.name}</b>{applied.defaultPolicy && ' (어느 정책에도 안 걸려 기본 정책)'} — {summary(applied.version)}</>
+              : <>{applied.date} 사원 {applied.empId}: <b>적용 정책 없음</b> (어느 정책에도 안 걸리고 기본 정책도 없어요)</>}
           </p>
         )}
       </Card>
@@ -258,7 +323,38 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
         )}
       </Card>
 
-      <Modal open={editing !== null} onClose={close} title={editing?.policy ? '정책 변경(새 적용 시작일)' : '새 정책'}>
+      <Modal open={ending !== null} onClose={() => setEnding(null)} title={ending?.policy.applied ? '정책 종료' : '정책 삭제'}>
+        {ending && (
+          <form className="form" onSubmit={(e) => void confirmEnd(e)} noValidate>
+            <p className="sm">
+              {ending.policy.applied
+                ? `${latest(ending.policy).name} 정책은 이미 적용된 적이 있어 지우지 않고 종료일부터 적용을 멈춰요. 그 전 기록과 판정은 그대로예요.`
+                : `${latest(ending.policy).name} 정책은 아직 적용 전이라 완전히 지워요. 삭제 사실은 기록에 남아요.`}
+            </p>
+            {ending.policy.applied && (
+              <>
+                <label className="field">
+                  <span className="field__label">종료일 (이 날부터 적용 안 함{data?.minEffectiveFrom ? `, ${data.minEffectiveFrom} 이후` : ''})</span>
+                  <input className="input" type="date" aria-label="종료일" min={data?.minEffectiveFrom ?? undefined} value={ending.date}
+                    onChange={(e) => setEnding({ ...ending, date: e.target.value, check: null, error: null })} />
+                </label>
+                <label className="field">
+                  <span className="field__label">종료 사유 (선택)</span>
+                  <input className="input" aria-label="종료 사유" value={ending.reason} onChange={(e) => setEnding({ ...ending, reason: e.target.value })} />
+                </label>
+              </>
+            )}
+            {ending.error && <p className="badge badge--red" role="alert">{ending.error}</p>}
+            {ending.check && ending.check.uncovered.count > 0 && <UncoveredList u={ending.check.uncovered} />}
+            <div className="form__actions">
+              <button type="button" className="btn btn--ghost" onClick={() => setEnding(null)}>취소</button>
+              <button type="submit" className="btn btn--primary" disabled={saving}>{ending.policy.applied ? '종료' : '삭제'}</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={editing !== null} onClose={close} title={editing?.policy ? '정책 변경(새 적용 시작일)' : editing?.asDefault ? '기본 정책 만들기' : '새 정책'}>
         {f && (
           <form className="form" onSubmit={(e) => void submit(e)} noValidate>
             <label className="field">
