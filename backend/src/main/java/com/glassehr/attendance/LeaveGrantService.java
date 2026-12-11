@@ -193,7 +193,9 @@ public class LeaveGrantService {
     @Transactional
     public void deleteRule(AuthUser user, long ruleId) {
         String enterCd = user.enterCd();
-        requireRule(enterCd, ruleId);
+        if (mapper.findRuleForUpdate(enterCd, ruleId) == null) {
+            throw AttendanceException.notFound("휴가 발생 규칙이 없어요");
+        }
         usages.inUseMessage(enterCd, SettingReferences.LEAVE_GRANT_RULE, ruleId).ifPresent(m -> {
             throw AttendanceException.conflict(m);
         });
@@ -388,7 +390,8 @@ public class LeaveGrantService {
         Employee e = employees.findForUpdate(enterCd, empId)
                 .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + empId));
         Map<Long, RuleRow> rules = new HashMap<>();
-        mapper.findRules(enterCd).forEach(r -> rules.put(r.ruleId, r));
+        // 규칙 삭제도 같은 행 잠금을 잡으므로 사용처 확인과 원장 발생 사이에 규칙이 사라지지 않는다.
+        mapper.findRulesForUpdate(enterCd).forEach(r -> rules.put(r.ruleId, r));
         Map<Long, List<StepView>> steps = stepsByRule(enterCd);
         Set<String> keys = new HashSet<>();
         for (EntryRow r : mapper.findEntries(enterCd, empId, null)) {

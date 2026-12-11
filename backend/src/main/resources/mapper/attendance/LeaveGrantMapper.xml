@@ -21,6 +21,22 @@
        AND rule_id = #{ruleId}
   </select>
 
+  <select id="findRuleForUpdate" resultType="com.glassehr.attendance.LeaveGrantMapper$RuleRow">
+    SELECT <include refid="ruleCols"/>
+      FROM leave_grant_rule
+     WHERE enter_cd = #{enterCd}
+       AND rule_id = #{ruleId}
+       FOR UPDATE
+  </select>
+
+  <select id="findRulesForUpdate" resultType="com.glassehr.attendance.LeaveGrantMapper$RuleRow">
+    SELECT <include refid="ruleCols"/>
+      FROM leave_grant_rule
+     WHERE enter_cd = #{enterCd}
+     ORDER BY leave_type_code, rule_id
+     FOR UPDATE
+  </select>
+
   <select id="findSteps" resultType="com.glassehr.attendance.LeaveGrantMapper$StepRow">
     SELECT rule_id, min_service_months, days
       FROM leave_grant_rule_step

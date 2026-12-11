@@ -340,6 +340,7 @@ class LeaveGrantServiceTest {
         long id = service.create(admin, refresh()).ruleId();
         service.deleteRule(admin, id);
         assertThat(mapper.rules).isEmpty();
+        assertThat(mapper.lockedRuleIds).containsExactly(id);
     }
 
     @Test
@@ -374,6 +375,7 @@ class LeaveGrantServiceTest {
                 r.carryOverLimitDays(), r.validFrom(), r.validTo(), false, r.steps()));
         assertThat(service.sync(ENTER, EMP, LocalDate.of(2026, 3, 15)).granted()).isZero();
         assertThat(entries("GRANT")).isEmpty();
+        assertThat(mapper.rulesForUpdateCalls).isEqualTo(1);
     }
 
     /** 메모리 원장. 법인 조건을 지킨다. */
@@ -382,6 +384,8 @@ class LeaveGrantServiceTest {
         final List<StepRow> steps = new ArrayList<>();
         final List<EntryRow> entries = new ArrayList<>();
         long seq = 100;
+        final List<Long> lockedRuleIds = new ArrayList<>();
+        int rulesForUpdateCalls;
 
         @Override
         public List<RuleRow> findRules(String enterCd) {
@@ -391,6 +395,18 @@ class LeaveGrantServiceTest {
         @Override
         public RuleRow findRule(String enterCd, long ruleId) {
             return rules.stream().filter(r -> r.ruleId == ruleId).findFirst().orElse(null);
+        }
+
+        @Override
+        public RuleRow findRuleForUpdate(String enterCd, long ruleId) {
+            lockedRuleIds.add(ruleId);
+            return findRule(enterCd, ruleId);
+        }
+
+        @Override
+        public List<RuleRow> findRulesForUpdate(String enterCd) {
+            rulesForUpdateCalls++;
+            return findRules(enterCd);
         }
 
         @Override
