@@ -269,6 +269,9 @@ public class WorkHoursService {
         }
 
         List<WeekCalc> out = new ArrayList<>();
+        // 날짜별 계산기는 각 행 안에서만 구간을 합치므로, 전날부터 이어진 근로와 다음 날 근무가 겹치면
+        // 같은 시각이 두 번 집계된다. 먼저 귀속된 날의 구간을 유지하고 뒤 날짜의 중복 구간을 제거한다.
+        List<Interval> claimedWork = new ArrayList<>();
         for (LocalDate monday = weekStart; !monday.isAfter(weekEnd); monday = monday.plusWeeks(1)) {
             List<DayInput> inputs = new ArrayList<>(7);
             List<Meta> metas = new ArrayList<>(7);
@@ -316,12 +319,40 @@ public class WorkHoursService {
                         punchPolicy(recordPolicy, shift, deemed, work, issues);
                     }
                 }
+                work = excludeClaimedWork(work, claimedWork);
+                claimedWork.addAll(work);
                 WorkHoursLegalRules.Applied applied = appliedByDate.computeIfAbsent(d, legalRules::asOf);
                 inputs.add(new DayInput(d, kind, contract, work, breaks, leave, applied.rules()));
                 metas.add(new Meta(pattern.map(WorkPattern::getPatternId).orElse(null), shift, issues, applied,
                         policy, recordPolicy == null ? null : recordPolicy.recordMode().name()));
             }
             out.add(new WeekCalc(inputs, metas, WorkHoursCalculator.calculateWeek(inputs)));
+        }
+        return out;
+    }
+
+    /** 앞 날짜에 이미 귀속된 절대 시각 구간을 현재 날짜의 근로 구간에서 뺀다. */
+    static List<Interval> excludeClaimedWork(List<Interval> work, List<Interval> claimed) {
+        List<Interval> out = new ArrayList<>();
+        for (Interval source : work) {
+            List<Interval> remains = new ArrayList<>(List.of(source));
+            for (Interval used : claimed) {
+                List<Interval> next = new ArrayList<>();
+                for (Interval r : remains) {
+                    if (!used.end().isAfter(r.start()) || !used.start().isBefore(r.end())) {
+                        next.add(r);
+                        continue;
+                    }
+                    if (used.start().isAfter(r.start())) {
+                        next.add(new Interval(r.start(), used.start().isBefore(r.end()) ? used.start() : r.end()));
+                    }
+                    if (used.end().isBefore(r.end())) {
+                        next.add(new Interval(used.end().isAfter(r.start()) ? used.end() : r.start(), r.end()));
+                    }
+                }
+                remains = next;
+            }
+            out.addAll(remains);
         }
         return out;
     }

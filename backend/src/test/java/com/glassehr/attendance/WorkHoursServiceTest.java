@@ -135,6 +135,21 @@ class WorkHoursServiceTest {
     }
 
     @Test
+    void 자정을_넘긴_승인근로와_다음_날_일정의_겹친_시각은_한_번만_집계한다() {
+        recordPolicyIs(d -> SCHEDULE);
+        LocalDate tue = MON.plusDays(1);
+        when(overtimes.approvedWork(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(List.of(
+                new ApprovedOvertimeProvider.ApprovedWork(MON, MON.atTime(22, 0), tue.atTime(10, 0), 0)));
+        when(overtimes.approvedDates(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(Set.of(MON));
+
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, tue, "hr1");
+
+        assertThat(rows.get(0).workedMinutes()).isEqualTo(1200); // 일정 480분 + 신청 720분
+        assertThat(rows.get(1).workedMinutes()).isEqualTo(420); // 09:00~10:00 중복을 제외한 일정
+        assertThat(rows.get(0).workedMinutes() + rows.get(1).workedMinutes()).isEqualTo(1620);
+    }
+
+    @Test
     void 간주_정책에서_휴일근로_신청의_휴게는_구간_안의_근무유형_휴게와_중복_공제하지_않는다() {
         recordPolicyIs(d -> SCHEDULE);
         LocalDate sun = MON.plusDays(6);

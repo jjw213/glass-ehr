@@ -44,6 +44,10 @@ public interface AttendanceMonthCloseMapper {
     List<CheckItem> missingOuts(@Param("enterCd") String enterCd, @Param("from") LocalDate from,
             @Param("to") LocalDate to);
 
+    /** [from, to] 일별 집계 중 미타각 확인 필요(MISSING_PUNCH_REVIEW) 날. */
+    List<CheckItem> missingPunchReviews(@Param("enterCd") String enterCd, @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
     /** 그 법인 [from, to] 일별 집계 행 전부(사원·날짜 순). */
     List<DailyWorkSummaryRow> findMonthRows(@Param("enterCd") String enterCd, @Param("from") LocalDate from,
             @Param("to") LocalDate to);

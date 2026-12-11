@@ -90,6 +90,18 @@
      ORDER BY e.emp_no, s.work_date
   </select>
 
+  <select id="missingPunchReviews" resultMap="checkItem">
+    SELECT 'MISSING_PUNCH_REVIEW' AS kind, NULL AS ref_id, s.emp_id, e.emp_no, e.emp_name, s.work_date,
+           0 AS resolved
+      FROM attendance_daily_summary s
+      JOIN employee e ON e.enter_cd = s.enter_cd AND e.emp_id = s.emp_id
+     WHERE s.enter_cd = #{enterCd}
+       AND s.work_date &gt;= #{from, jdbcType=DATE}
+       AND s.work_date &lt;= #{to, jdbcType=DATE}
+       AND (',' || s.issues || ',') LIKE '%,MISSING_PUNCH_REVIEW,%'
+     ORDER BY e.emp_no, s.work_date
+  </select>
+
   <select id="findMonthRows" resultMap="com.glassehr.attendance.DailyWorkSummaryMapper.row">
     SELECT emp_id, work_date, day_kind, pattern_id, contract_minutes, leave_kind, leave_minutes,
            work_start, work_end, break_minutes, worked_minutes, recognized_minutes, regular_minutes, extra_minutes, overtime_minutes,

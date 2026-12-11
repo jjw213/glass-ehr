@@ -81,6 +81,7 @@ class AttendanceMonthCloseServiceTest {
         when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.pendingExceptions(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.missingOuts(ENTER, FROM, TO)).thenReturn(List.of());
+        when(mapper.missingPunchReviews(ENTER, FROM, TO)).thenReturn(List.of());
     }
 
     @Test
@@ -90,10 +91,13 @@ class AttendanceMonthCloseServiceTest {
         when(mapper.pendingExceptions(ENTER, FROM, TO)).thenReturn(List.of(item("EXCEPTION", false)));
         when(mapper.missingOuts(ENTER, FROM, TO))
                 .thenReturn(List.of(item("MISSING_OUT", false), item("MISSING_OUT", true)));
+        when(mapper.missingPunchReviews(ENTER, FROM, TO))
+                .thenReturn(List.of(item("MISSING_PUNCH_REVIEW", false)));
         AttendanceMonthCloseService.Checklist c = service.checklist(ENTER, NOV);
         assertThat(c.items()).extracting(CheckItem::kind)
-                .containsExactly("CORRECTION", "LEAVE", "EXCEPTION", "MISSING_OUT", "MISSING_OUT");
-        assertThat(c.blocking()).isEqualTo(4);
+                .containsExactly("CORRECTION", "LEAVE", "EXCEPTION", "MISSING_OUT", "MISSING_OUT",
+                        "MISSING_PUNCH_REVIEW");
+        assertThat(c.blocking()).isEqualTo(5);
         assertThat(c.stage()).isEqualTo("REVIEW");
     }
 

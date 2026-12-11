@@ -91,6 +91,7 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         items.addAll(mapper.pendingLeaves(enterCd, from, to));
         items.addAll(mapper.pendingExceptions(enterCd, from, to));
         items.addAll(mapper.missingOuts(enterCd, from, to));
+        items.addAll(mapper.missingPunchReviews(enterCd, from, to));
         int blocking = (int) items.stream().filter(i -> !i.resolved()).count();
         return new Checklist(month, periods.stage(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, month), List.copyOf(items),
                 blocking);
