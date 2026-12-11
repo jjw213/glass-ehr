@@ -150,6 +150,27 @@ class OvertimeLimitCheckerTest {
     }
 
     @Test
+    void 간주_실적에_이미_포함된_승인_연장은_새_신청을_검사할_때_중복하지_않는다() {
+        when(legalRates.getEffective(eq(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS), any(LocalDate.class)))
+                .thenReturn(rate("WEEKLY_STANDARD_WORK_HOURS", 40));
+        when(legalRates.getEffective(eq(LegalRateItem.WEEKLY_OVERTIME_LIMIT_HOURS), any(LocalDate.class)))
+                .thenReturn(rate("WEEKLY_OVERTIME_LIMIT_HOURS", 12));
+        OvertimeRequest reflected = req(1, OvertimeRequest.Kind.OVERTIME, MON, 360);
+        approved(reflected);
+        when(summaries.findRange(ENTER, EMP, MON.minusDays(1), MON.plusDays(6))).thenReturn(List.of(
+                deemedActual(MON, 840),
+                deemedActual(MON.plusDays(1), 480),
+                deemedActual(MON.plusDays(2), 480),
+                deemedActual(MON.plusDays(3), 480),
+                deemedActual(MON.plusDays(4), 480)));
+
+        OvertimeLimitChecker.Result result = checker.check(ENTER,
+                req(2, OvertimeRequest.Kind.OVERTIME, MON.plusDays(1), 120));
+
+        assertThat(result.weeklyWorkedMinutes()).isEqualTo(2_880);
+    }
+
+    @Test
     void 실적과_겹친_신청분에서_근무유형의_휴게시간은_반영분으로_차감하지_않는다() {
         when(legalRates.getEffective(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS, MON))
                 .thenReturn(rate("WEEKLY_STANDARD_WORK_HOURS", 10));

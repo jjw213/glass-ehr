@@ -87,9 +87,12 @@ public class OvertimeLimitChecker {
         Map<LocalDate, Integer> planned = new HashMap<>();
         List<OvertimeRequest> approved = requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(enterCd, target.getEmpId(),
                 monday, sunday, List.of(OvertimeRequest.Status.APPROVED));
+        Map<LocalDate, Integer> deemedReflected = deemedReflectedMinutes(actualRows);
         for (OvertimeRequest r : approved) {
             if (!r.getRequestId().equals(target.getRequestId())) {
-                planned.merge(r.getWorkDate(), unreflectedMinutes(r, actualRows), Integer::sum);
+                int reflected = Math.min(r.getPlannedMinutes(), deemedReflected.getOrDefault(r.getWorkDate(), 0));
+                deemedReflected.computeIfPresent(r.getWorkDate(), (date, remaining) -> remaining - reflected);
+                planned.merge(r.getWorkDate(), Math.max(0, unreflectedMinutes(r, actualRows) - reflected), Integer::sum);
             }
         }
         planned.merge(target.getWorkDate(),
@@ -102,6 +105,21 @@ public class OvertimeLimitChecker {
                     + "를 넘어요(근로기준법 제53조 제1항, 휴일근로 포함). 신청을 반려하거나 시간을 줄여 다시 신청해 주세요");
         }
         return result;
+    }
+
+    /** 시각 없는 간주 실적 중 소정근로시간을 넘어서 이미 반영된 승인 연장근로 분. */
+    private static Map<LocalDate, Integer> deemedReflectedMinutes(List<DailyWorkSummaryRow> rows) {
+        Map<LocalDate, Integer> reflected = new HashMap<>();
+        for (DailyWorkSummaryRow row : rows) {
+            if (!"SCHEDULE".equals(row.recordMode()) || row.workedMinutes() == null) {
+                continue;
+            }
+            int contract = row.contractMinutes() == null ? 0 : row.contractMinutes();
+            int leave = row.leaveMinutes() == null ? 0 : row.leaveMinutes();
+            int scheduled = Math.max(0, contract - leave);
+            reflected.merge(row.workDate(), Math.max(0, row.workedMinutes() - scheduled), Integer::sum);
+        }
+        return reflected;
     }
 
     /** 날마다 실적과 아직 실적 근무 구간에 반영되지 않은 승인 예정분을 더한다. 주 밖의 날은 무시. */
