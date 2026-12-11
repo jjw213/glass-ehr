@@ -88,7 +88,7 @@ export const NAV: NavItem[] = [
   { id: 'enterSettings', label: '회사 설정', short: '회사설정', icon: LuSlidersHorizontal, module: 'system', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   { id: 'enterCompanies', label: '법인 관리', short: '법인', icon: LuBuilding2, module: 'system', permission: 'ENTER_COMPANY_MANAGE' },
   { id: 'tenantRoles', label: '역할·권한', short: '역할', icon: LuShieldCheck, module: 'system', permission: 'ROLE_MANAGE' },
-  { id: 'attendanceRecordPolicies', label: '근태 실적 기준', short: '실적기준', icon: LuClipboardCheck, module: 'system', permission: 'ATTENDANCE_RECORD_POLICY_MANAGE' },
+  { id: 'attendanceRecordPolicies', label: '근태 실적 기준', short: '실적기준', icon: LuClipboardCheck, module: 'system', permission: 'ATTENDANCE_RECORD_POLICY_ADMIN' },
   { id: 'targetRules', label: '대상자 조건 미리보기', short: '대상자', icon: LuFilter, module: 'system', permission: 'EMP_WRITE' },
   { id: 'apiKeys', label: 'API 키', short: 'API키', icon: LuKeyRound, module: 'system', permission: 'API_KEY_MANAGE' },
   { id: 'sso', label: '회사 계정 로그인(SSO)', short: 'SSO', icon: LuLogIn, module: 'system', permission: 'ENTER_COMPANY_MANAGE' },
@@ -112,8 +112,8 @@ export const canManageRoles = (permissions: readonly string[]) => permissions.in
 
 /** Open API 키를 발급·폐기하는 그룹 관리자(#203). 메뉴 표시용이며 실제 차단은 서버 API_KEY_MANAGE 검사가 한다. */
 export const canManageApiKeys = (permissions: readonly string[]) => permissions.includes('API_KEY_MANAGE');
-/** 근태 실적 기준(간주·타각 정책) 담당자(#284). 메뉴 표시용이며 실제 차단은 서버 ATTENDANCE_RECORD_POLICY_MANAGE 검사가 한다. */
-export const canManageRecordPolicies = (permissions: readonly string[]) => permissions.includes('ATTENDANCE_RECORD_POLICY_MANAGE');
+/** 근태 실적 기준(간주·타각 정책) 담당자(#284). 메뉴 표시용이며 실제 차단은 서버 ATTENDANCE_RECORD_POLICY_ADMIN 검사가 한다. */
+export const canManageRecordPolicies = (permissions: readonly string[]) => permissions.includes('ATTENDANCE_RECORD_POLICY_ADMIN');
 
 /** 대상자 조건 미리보기(#213). 서버 `POST /api/target-rules/preview` 와 같은 권한(EMP_READ_ALL·EMP_WRITE·CODE_WRITE 중 하나). */
 export const canPreviewTargets = (permissions: readonly string[]) => ['EMP_READ_ALL', 'EMP_WRITE', 'CODE_WRITE'].some((p) => permissions.includes(p));

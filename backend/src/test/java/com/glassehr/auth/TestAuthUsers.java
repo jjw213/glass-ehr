@@ -132,6 +132,8 @@ public class TestAuthUsers {
             case "emp1" -> Optional.of(user("emp1", EMP_EMP, Set.of("EMPLOYEE"), Set.of(), ip));
             case "head1" -> Optional.of(user("head1", HEAD_EMP, Set.of("DEPT_HEAD", "EMPLOYEE"),
                     Set.of(HEAD_DEPT, HEAD_SUB_DEPT), ip));
+            case "record1" -> Optional.of(new AuthUser("T001", C001, C001, "record1", null, Set.of("RECORD_ADMIN"),
+                    Set.of(Permission.ATTENDANCE_RECORD_POLICY_ADMIN), Set.of(), ip));
             default -> Optional.empty();
         };
     }

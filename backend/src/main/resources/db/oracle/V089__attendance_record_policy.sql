@@ -1,7 +1,7 @@
 -- V089 (#284): 근태 실적 기준 정책(시스템관리 > 근태 실적 기준). 설정 저장·조회까지. 판정 반영은 다음 이슈(일별 근무 실적 생성).
 --
 -- 이 마이그레이션이 하는 일
---   1. 권한 ATTENDANCE_RECORD_POLICY_MANAGE(근태 실적 기준 관리) — ADMIN·HR (V077 규칙: 기본 역할 원본과 기존 고객사 역할에 함께)
+--   1. 권한 ATTENDANCE_RECORD_POLICY_ADMIN(근태 실적 기준 관리) — ADMIN·HR (V077 규칙: 기본 역할 원본과 기존 고객사 역할에 함께)
 --   2. attendance_record_policy: 법인의 정책 하나(정체성). 법인마다 기본 정책(default_yn = 'Y') 하나.
 --      어느 정책에도 안 걸리는 사원은 기본 정책을 쓴다.
 --   3. attendance_record_policy_ver: 정책 내용. 변경은 고치지 않고 새 행(적용 시작일)으로 남긴다.
@@ -17,11 +17,11 @@
 --      새 법인은 법인 생성(EnterCompanyAdminService.createInTenant) 때 간주(SCHEDULE) 기본 정책을 만든다.
 -- 법령 수치 없음(회사 운영 설정). 변경 기록: 내용 행의 created_by·created_at·change_reason (추가만).
 
-INSERT INTO app_permission (perm_code, perm_name) VALUES ('ATTENDANCE_RECORD_POLICY_MANAGE', '근태 실적 기준 관리');
-INSERT INTO app_role_permission (role_code, perm_code) VALUES ('ADMIN', 'ATTENDANCE_RECORD_POLICY_MANAGE');
-INSERT INTO app_role_permission (role_code, perm_code) VALUES ('HR', 'ATTENDANCE_RECORD_POLICY_MANAGE');
+INSERT INTO app_permission (perm_code, perm_name) VALUES ('ATTENDANCE_RECORD_POLICY_ADMIN', '근태 실적 기준 관리');
+INSERT INTO app_role_permission (role_code, perm_code) VALUES ('ADMIN', 'ATTENDANCE_RECORD_POLICY_ADMIN');
+INSERT INTO app_role_permission (role_code, perm_code) VALUES ('HR', 'ATTENDANCE_RECORD_POLICY_ADMIN');
 INSERT INTO tenant_role_permission (tenant_id, role_code, perm_code)
-SELECT tenant_id, role_code, 'ATTENDANCE_RECORD_POLICY_MANAGE' FROM tenant_role WHERE role_code IN ('ADMIN', 'HR');
+SELECT tenant_id, role_code, 'ATTENDANCE_RECORD_POLICY_ADMIN' FROM tenant_role WHERE role_code IN ('ADMIN', 'HR');
 
 CREATE TABLE attendance_record_policy (
     enter_cd     VARCHAR2(10 CHAR)  NOT NULL,

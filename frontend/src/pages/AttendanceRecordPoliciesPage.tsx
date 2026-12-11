@@ -12,7 +12,7 @@ import { canManageRecordPolicies } from '../nav';
 import { useData, useStore } from '../state/store';
 
 /**
- * 시스템관리 > 근태 실적 기준 (#284). 근태 담당자(ATTENDANCE_RECORD_POLICY_MANAGE)만. 서버가 다시 막는다(403).
+ * 시스템관리 > 근태 실적 기준 (#284). 근태 담당자(ATTENDANCE_RECORD_POLICY_ADMIN)만. 서버가 다시 막는다(403).
  * 법인별 정책 여러 개(우선순위·적용 대상·간주/타각)와 기본 정책 하나. 변경은 새 적용 시작일 행으로 남는다.
  * 설정 저장·조회까지이고 일별 실적 판정 반영은 다음 이슈다.
  */

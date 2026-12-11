@@ -135,6 +135,16 @@ class EmployeeControllerTest {
     }
 
     @Test
+    void 근태_실적_기준_담당자는_전체_사원을_선택할_수_있다() throws Exception {
+        when(service.list("C001", false)).thenReturn(List.of(
+                new EmployeeSummary(1, "S01-2026-001", "예시사원", 10L, "STAFF", "MEMBER", "REGULAR", HIRE, null)));
+
+        mvc.perform(get("/api/employees").header("X-Actor-Id", "record1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].empNo").value("S01-2026-001"));
+    }
+
+    @Test
     void 퇴직_처리() throws Exception {
         when(service.retire(eq("C001"), eq(1L), any())).thenReturn(view(null));
         mvc.perform(post("/api/employees/1/retire").contentType(MediaType.APPLICATION_JSON)

@@ -23,10 +23,10 @@ const req = (p: Partial<PolicyRequest> = {}): PolicyRequest => ({
 
 describe('근태 실적 기준 메뉴', () => {
   it('전용 권한이 있을 때만 시스템관리 아래에 보인다', () => {
-    expect(canManageRecordPolicies(['ATTENDANCE_RECORD_POLICY_MANAGE'])).toBe(true);
+    expect(canManageRecordPolicies(['ATTENDANCE_RECORD_POLICY_ADMIN'])).toBe(true);
     expect(canManageRecordPolicies(['EMP_WRITE'])).toBe(false);
     const items = (perms: string[]) => navGroupsFor('ADMIN', perms).find((g) => g.module.id === 'system')?.items.map((n) => n.id) ?? [];
-    expect(items(['ATTENDANCE_RECORD_POLICY_MANAGE'])).toContain('attendanceRecordPolicies');
+    expect(items(['ATTENDANCE_RECORD_POLICY_ADMIN'])).toContain('attendanceRecordPolicies');
     expect(items(['EMP_WRITE'])).not.toContain('attendanceRecordPolicies');
   });
 });

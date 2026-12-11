@@ -20,7 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 근태 실적 기준 정책 API(#284). 시스템관리 근태 담당자 전용(ATTENDANCE_RECORD_POLICY_MANAGE). 법인은 세션에서만 꺼낸다.
+ * 근태 실적 기준 정책 API(#284). 시스템관리 근태 담당자 전용(ATTENDANCE_RECORD_POLICY_ADMIN). 법인은 세션에서만 꺼낸다.
  * <ul>
  *   <li>GET  /api/attendance/record-policies — 정책 목록(오늘 적용 내용·변경 이력)·고를 수 있는 가장 이른 적용 시작일</li>
  *   <li>POST /api/attendance/record-policies — 새 정책</li>
@@ -39,25 +39,25 @@ public class AttendanceRecordPolicyController {
         this.service = service;
     }
 
-    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_MANAGE)
+    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_ADMIN)
     @GetMapping
     public PolicyList list(AuthUser user) {
         return service.list(user.enterCd());
     }
 
-    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_MANAGE)
+    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_ADMIN)
     @PostMapping
     public PolicyView create(@RequestBody PolicyRequest req, AuthUser user) {
         return service.create(user, req);
     }
 
-    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_MANAGE)
+    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_ADMIN)
     @PostMapping("/{policyId}/versions")
     public PolicyView change(@PathVariable long policyId, @RequestBody PolicyRequest req, AuthUser user) {
         return service.change(user, policyId, req);
     }
 
-    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_MANAGE)
+    @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_ADMIN)
     @GetMapping("/applied")
     public Applied applied(@RequestParam long empId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
