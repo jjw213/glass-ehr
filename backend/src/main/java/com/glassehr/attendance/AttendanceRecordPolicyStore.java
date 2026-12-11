@@ -27,18 +27,26 @@ public class AttendanceRecordPolicyStore {
         this.jdbc = jdbc;
     }
 
-    /** 내용 행 하나. targetRule 은 저장 JSON(NULL = 모든 재직 사원). */
+    /**
+     * 내용 행 하나. targetRule 은 저장 JSON(NULL = 모든 재직 사원).
+     * end = 정책의 적용 종료(#310, 정책 단위라 같은 정책의 모든 행에 같은 값). null 이면 계속 적용.
+     */
     public record VersionRow(long policyId, boolean defaultPolicy, LocalDate effectiveFrom, String name, Integer priority,
             String targetRule, String recordMode, String missingPunch, boolean lateAuto, int lateGraceMinutes,
             boolean earlyLeaveAuto, int earlyLeaveGraceMinutes, boolean mobileGps, boolean active,
-            String changeReason, String createdBy, LocalDateTime createdAt) {
+            String changeReason, String createdBy, LocalDateTime createdAt, PolicyEnd end) {
+    }
+
+    /** 정책 종료(#310, V090). effectiveTo 부터 적용 안 함. */
+    public record PolicyEnd(LocalDate effectiveTo, String reason, String endedBy, LocalDateTime endedAt) {
     }
 
     /** 법인의 모든 정책 내용 행(정책 ID·적용 시작일 순). */
     public List<VersionRow> versions(String enterCd) {
         return jdbc.query("SELECT p.policy_id, p.default_yn, v.effective_from, v.policy_name, v.priority, v.target_rule,"
                 + " v.record_mode, v.missing_punch, v.late_auto_yn, v.late_grace_minutes, v.early_leave_auto_yn,"
-                + " v.early_leave_grace_minutes, v.mobile_gps_yn, v.use_yn, v.change_reason, v.created_by, v.created_at"
+                + " v.early_leave_grace_minutes, v.mobile_gps_yn, v.use_yn, v.change_reason, v.created_by, v.created_at,"
+                + " p.effective_to, p.end_reason, p.ended_by, p.ended_at"
                 + " FROM attendance_record_policy p JOIN attendance_record_policy_ver v"
                 + " ON v.enter_cd = p.enter_cd AND v.policy_id = p.policy_id"
                 + " WHERE p.enter_cd = ? ORDER BY p.policy_id, v.effective_from",
@@ -63,17 +71,41 @@ public class AttendanceRecordPolicyStore {
         return n != null && n > 0;
     }
 
-    /** 기본이 아닌 정책을 만든다. 새 정책 ID. */
-    public long insertPolicy(String enterCd, String by) {
+    /** 정책을 만든다(기본 정책은 끝나지 않은 기본 정책이 없을 때만, V090 유니크 색인). 새 정책 ID. */
+    public long insertPolicy(String enterCd, boolean defaultPolicy, String by) {
         KeyHolder key = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("INSERT INTO attendance_record_policy (enter_cd, default_yn,"
-                    + " created_by) VALUES (?, 'N', ?)", new String[] {"policy_id"});
+                    + " created_by) VALUES (?, ?, ?)", new String[] {"policy_id"});
             ps.setString(1, enterCd);
-            ps.setString(2, by);
+            ps.setString(2, yn(defaultPolicy));
+            ps.setString(3, by);
             return ps;
         }, key);
         return key.getKey().longValue();
+    }
+
+    /** 정책을 종료한다(#310). 이미 종료된 정책이면 바뀐 행 0. */
+    public int end(String enterCd, long policyId, PolicyEnd end) {
+        return jdbc.update("UPDATE attendance_record_policy SET effective_to = ?, end_reason = ?, ended_by = ?,"
+                + " ended_at = ? WHERE enter_cd = ? AND policy_id = ? AND effective_to IS NULL",
+                Date.valueOf(end.effectiveTo()), end.reason(), end.endedBy(), Timestamp.valueOf(end.endedAt()),
+                enterCd, policyId);
+    }
+
+    /** 아직 적용 전인 정책을 내용 행과 함께 지운다(#310). */
+    public void delete(String enterCd, long policyId) {
+        jdbc.update("DELETE FROM attendance_record_policy_ver WHERE enter_cd = ? AND policy_id = ?", enterCd, policyId);
+        jdbc.update("DELETE FROM attendance_record_policy WHERE enter_cd = ? AND policy_id = ?", enterCd, policyId);
+    }
+
+    /** 종료·삭제 기록(#310, 추가만). action = END / DELETE. */
+    public void insertLog(String enterCd, long policyId, String action, String name, boolean defaultPolicy,
+            LocalDate effectiveTo, String reason, String by, LocalDateTime at) {
+        jdbc.update("INSERT INTO attendance_record_policy_log (enter_cd, policy_id, action, policy_name, default_yn,"
+                + " effective_to, reason, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, policyId,
+                action, name, yn(defaultPolicy), effectiveTo == null ? null : Date.valueOf(effectiveTo), reason, by,
+                Timestamp.valueOf(at));
     }
 
     public void insertVersion(String enterCd, VersionRow v) {
@@ -94,9 +126,13 @@ public class AttendanceRecordPolicyStore {
     private static VersionRow row(ResultSet rs, int i) throws SQLException {
         int prio = rs.getInt(5);
         Integer priority = rs.wasNull() ? null : prio;
+        Date to = rs.getDate(18);
+        Timestamp endedAt = rs.getTimestamp(21);
+        PolicyEnd end = to == null ? null : new PolicyEnd(to.toLocalDate(), rs.getString(19), rs.getString(20),
+                endedAt == null ? null : endedAt.toLocalDateTime());
         return new VersionRow(rs.getLong(1), "Y".equals(rs.getString(2)), rs.getDate(3).toLocalDate(), rs.getString(4),
                 priority, rs.getString(6), rs.getString(7), rs.getString(8), "Y".equals(rs.getString(9)), rs.getInt(10),
                 "Y".equals(rs.getString(11)), rs.getInt(12), "Y".equals(rs.getString(13)), "Y".equals(rs.getString(14)),
-                rs.getString(15), rs.getString(16), rs.getTimestamp(17).toLocalDateTime());
+                rs.getString(15), rs.getString(16), rs.getTimestamp(17).toLocalDateTime(), end);
     }
 }
