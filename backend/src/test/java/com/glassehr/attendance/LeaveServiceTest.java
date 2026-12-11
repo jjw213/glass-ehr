@@ -12,6 +12,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.glassehr.approval.ApprovalDoc;
 import com.glassehr.approval.ApprovalService;
 import com.glassehr.attendance.AnnualLeaveLedgerMapper.LedgerRow;
 import com.glassehr.attendance.LeaveDtos.BirthInput;
@@ -41,6 +42,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -292,8 +294,191 @@ class LeaveServiceTest {
     }
 
     @Test
-    void 팀_현황에서_다른_사원의_법정휴가_종류는_가린다() {
+    void 팀_현황에서_다른_사원의_법정휴가_종류와_사유는_가린다() {
+        LeaveRequest r = teamLeaveOfOther();
+
+        assertThat(service.team(self, null, MON, MON).leaves()).singleElement().satisfies(t -> {
+            assertThat(t.leaveTypeName()).isEqualTo("휴가");
+            assertThat(t.reason()).isNull();
+        });
+        // 응답 어디에도 실제 이름·사유가 없다
+        assertThat(service.team(self, null, MON, MON).toString()).doesNotContain("생리휴가", "복통");
+        assertThat(r.getReason()).isEqualTo("복통");
+    }
+
+    @Test
+    void 팀_현황에서_그_신청의_결재자는_실제_이름과_사유를_본다() {
+        LeaveRequest r = teamLeaveOfOther();
+        ApprovalDoc doc = mock(ApprovalDoc.class);
+        when(doc.involves(5L)).thenReturn(true);
+        when(approvals.findByRequest(ENTER, LeaveApprovalHandler.REQUEST_TYPE, 60L)).thenReturn(doc);
+
+        assertThat(service.team(self, null, MON, MON).leaves()).singleElement().satisfies(t -> {
+            assertThat(t.leaveTypeName()).isEqualTo("생리휴가");
+            assertThat(t.reason()).isEqualTo(r.getReason());
+        });
+    }
+
+    @Test
+    void 사유_숨김을_끈_종류는_팀원에게_사유를_보인다() {
+        teamLeaveOfOther();
+        AttendanceLeaveType t = leaveTypes.findByEnterCdAndCode(ENTER, "MENSTRUAL").orElseThrow();
+        when(t.isHideReason()).thenReturn(false);
+        when(t.getDisplayName()).thenReturn(null);
+        when(t.publicName(anyString())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(service.team(self, null, MON, MON).leaves()).singleElement().satisfies(v -> {
+            assertThat(v.leaveTypeName()).isEqualTo("생리휴가");
+            assertThat(v.reason()).isEqualTo("복통");
+        });
+    }
+
+    @Test
+    void 최대_연속_사용_일수를_넘는_신청은_거부한다() {
+        AttendanceLeaveType sick = leaveTypes.findByEnterCdAndCode(ENTER, "SICK").orElseThrow();
+        when(sick.getMaxConsecutiveDays()).thenReturn(new BigDecimal("3"));
+        when(sick.isProofRequired()).thenReturn(false);
+        // 월~금(수요일 공휴일) = 휴가일 4일 > 3일
+        assertThatThrownBy(() -> service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON.plusDays(4))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT))
+                .hasMessageContaining("3일까지");
+        // 3일 이내는 된다
+        service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON.plusDays(3)));
+    }
+
+    @Test
+    void 주말만_끼고_이어진_같은_종류_신청은_합쳐서_연속_일수를_센다() {
+        AttendanceLeaveType sick = leaveTypes.findByEnterCdAndCode(ENTER, "SICK").orElseThrow();
+        when(sick.getMaxConsecutiveDays()).thenReturn(new BigDecimal("3"));
+        when(sick.isProofRequired()).thenReturn(false);
+        // 지난주 목·금 2일 승인 → 이번 주 월·화 2일은 주말만 끼어 이어지므로 4일
+        LeaveRequest prior = mock(LeaveRequest.class);
+        when(prior.getStartDate()).thenReturn(MON.minusDays(4));
+        when(prior.getEndDate()).thenReturn(MON.minusDays(3));
+        when(prior.getDaysNum()).thenReturn(2L);
+        when(prior.getDaysDen()).thenReturn(1L);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("SICK"), anyCollection(), any(), any()))
+                .thenReturn(List.of(prior));
+        when(days.findDays(eq(ENTER), anyCollection(), any(), any())).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 0L, MON.minusDays(4), LeaveKind.FULL_DAY, 480, 1, 1),
+                new LeaveRequestDay(ENTER, 0L, MON.minusDays(3), LeaveKind.FULL_DAY, 480, 1, 1)));
+        assertThatThrownBy(() -> service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON.plusDays(1))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+        // 하루는 3일이라 된다
+        service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON));
+    }
+
+    @Test
+    void 휴일에만_신청_기간이_겹쳐도_실제_휴가일이_이어지면_합산한다() {
+        AttendanceLeaveType sick = leaveTypes.findByEnterCdAndCode(ENTER, "SICK").orElseThrow();
+        when(sick.getMaxConsecutiveDays()).thenReturn(new BigDecimal("5"));
+        when(sick.isProofRequired()).thenReturn(false);
+        LeaveRequest prior = mock(LeaveRequest.class);
+        when(prior.getRequestId()).thenReturn(81L);
+        when(prior.getStartDate()).thenReturn(MON.minusDays(7));
+        when(prior.getEndDate()).thenReturn(MON.minusDays(1));
+        when(prior.getDaysNum()).thenReturn(5L);
+        when(prior.getDaysDen()).thenReturn(1L);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("SICK"), anyCollection(), any(), any()))
+                .thenReturn(List.of(prior));
+        when(days.findDays(eq(ENTER), anyCollection(), any(), any())).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 81L, MON.minusDays(3), LeaveKind.FULL_DAY, 480, 1, 1)));
+
+        // 기존 신청은 일요일까지, 새 신청은 토요일부터지만 실제 휴가일은 금요일 뒤 월·화요일로 이어진다.
+        assertThatThrownBy(() -> service.request(self,
+                req("SICK", LeaveRequest.Unit.DAY, MON.minusDays(2), MON.plusDays(1))))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT))
+                .hasMessageContaining("이어진 신청 포함 7일");
+    }
+
+    @Test
+    void 연속_구간이_조회_범위_밖으로_늘어나면_기존_신청을_추가로_조회한다() {
+        AttendanceLeaveType sick = leaveTypes.findByEnterCdAndCode(ENTER, "SICK").orElseThrow();
+        when(sick.getMaxConsecutiveDays()).thenReturn(new BigDecimal("100"));
+        when(sick.isProofRequired()).thenReturn(false);
+        List<LeaveRequest> prior = new ArrayList<>();
+        List<LeaveRequestDay> priorDays = new ArrayList<>();
+        for (int week = 1; week <= 20; week++) {
+            long id = 100L + week;
+            LocalDate monday = MON.minusWeeks(week);
+            LeaveRequest request = mock(LeaveRequest.class);
+            when(request.getRequestId()).thenReturn(id);
+            when(request.getStartDate()).thenReturn(monday);
+            when(request.getEndDate()).thenReturn(monday.plusDays(4));
+            when(request.getDaysNum()).thenReturn(5L);
+            when(request.getDaysDen()).thenReturn(1L);
+            prior.add(request);
+            for (int day = 0; day < 5; day++) {
+                priorDays.add(new LeaveRequestDay(ENTER, id, monday.plusDays(day), LeaveKind.FULL_DAY, 480, 1, 1));
+            }
+        }
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("SICK"), anyCollection(), any(), any()))
+                .thenAnswer(inv -> {
+                    LocalDate from = inv.getArgument(4);
+                    LocalDate to = inv.getArgument(5);
+                    return prior.stream()
+                            .filter(r -> !r.getEndDate().isBefore(from) && !r.getStartDate().isAfter(to))
+                            .toList();
+                });
+        when(days.findDays(eq(ENTER), anyCollection(), any(), any())).thenAnswer(inv -> {
+            @SuppressWarnings("unchecked")
+            Set<Long> ids = new HashSet<>((java.util.Collection<Long>) inv.getArgument(1));
+            LocalDate from = inv.getArgument(2);
+            LocalDate to = inv.getArgument(3);
+            return priorDays.stream()
+                    .filter(d -> ids.contains(d.getRequestId()) && !d.getLeaveDate().isBefore(from)
+                            && !d.getLeaveDate().isAfter(to))
+                    .toList();
+        });
+
+        assertThatThrownBy(() -> service.request(self, req("SICK", LeaveRequest.Unit.DAY, MON, MON)))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT))
+                .hasMessageContaining("이어진 신청 포함 101일");
+    }
+
+    @Test
+    void 최소_연속_사용_일수보다_짧은_신청은_거부한다() {
+        AttendanceLeaveType fam = leaveTypes.findByEnterCdAndCode(ENTER, "FAM").orElseThrow();
+        when(fam.getMinConsecutiveDays()).thenReturn(new BigDecimal("2"));
+        assertThatThrownBy(() -> service.request(self, req("FAM", LeaveRequest.Unit.DAY, MON, MON)))
+                .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("2일 이상");
+        service.request(self, req("FAM", LeaveRequest.Unit.DAY, MON, MON.plusDays(1)));
+    }
+
+    @Test
+    void 제거_대상과_이어지지_않은_과거_신청은_재검증하지_않는다() {
+        LeaveRequest removed = mock(LeaveRequest.class);
+        when(removed.getRequestId()).thenReturn(90L);
+        when(removed.getEnterCd()).thenReturn(ENTER);
+        when(removed.getEmpId()).thenReturn(5L);
+        when(removed.getLeaveTypeCode()).thenReturn("FAM");
+        when(removed.getStartDate()).thenReturn(MON);
+        when(removed.getEndDate()).thenReturn(MON.plusDays(1));
+        when(days.findByEnterCdAndRequestIdOrderByLeaveDateAsc(ENTER, 90L)).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 90L, MON, LeaveKind.FULL_DAY, 480, 1, 1),
+                new LeaveRequestDay(ENTER, 90L, MON.plusDays(1), LeaveKind.FULL_DAY, 480, 1, 1)));
+
+        LeaveRequest isolated = mock(LeaveRequest.class);
+        when(isolated.getRequestId()).thenReturn(91L);
+        when(isolated.getDaysNum()).thenReturn(1L);
+        when(isolated.getDaysDen()).thenReturn(1L);
+        when(requests.findByTypeOverlapping(eq(ENTER), eq(5L), eq("FAM"), anyCollection(), any(), any()))
+                .thenReturn(List.of(isolated));
+        when(days.findDays(eq(ENTER), anyCollection(), any(), any())).thenReturn(List.of(
+                new LeaveRequestDay(ENTER, 91L, MON.minusMonths(1), LeaveKind.FULL_DAY, 480, 1, 1)));
+
+        service.checkConsecutiveAfterRemoval(removed);
+
+        verify(codes, never()).findByEnterCdAndGroupCodeAndCode(ENTER, CodeGroups.LEAVE_TYPE, "FAM");
+    }
+
+    /** 같은 부서 다른 사원(6)의 생리휴가(표시 이름 '휴가', 사유 '복통'). */
+    private LeaveRequest teamLeaveOfOther() {
         statutoryType("MENSTRUAL", "생리휴가", "F", false);
+        AttendanceLeaveType t = leaveTypes.findByEnterCdAndCode(ENTER, "MENSTRUAL").orElseThrow();
+        when(t.getDisplayName()).thenReturn("휴가");
+        when(t.publicName(anyString())).thenReturn("휴가");
         Employee other = mock(Employee.class);
         when(other.getEmpId()).thenReturn(6L);
         when(other.getName()).thenReturn("가짜사원");
@@ -307,12 +492,12 @@ class LeaveServiceTest {
         when(r.getStatus()).thenReturn(LeaveRequest.Status.APPROVED);
         when(r.getStartDate()).thenReturn(MON);
         when(r.getEndDate()).thenReturn(MON);
+        when(r.getEnterCd()).thenReturn(ENTER);
+        when(r.getReason()).thenReturn("복통");
         when(requests.findOverlapping(eq(ENTER), anyCollection(), anyCollection(), any(), any())).thenReturn(List.of(r));
         when(days.findDays(eq(ENTER), eq(List.of(60L)), any(), any())).thenReturn(List.of(
                 new LeaveRequestDay(ENTER, 60L, MON, LeaveKind.FULL_DAY, 480, 1, 1)));
-
-        assertThat(service.team(self, null, MON, MON).leaves()).singleElement()
-                .satisfies(t -> assertThat(t.leaveTypeName()).isEqualTo(LeaveService.STATUTORY_MASKED_NAME));
+        return r;
     }
 
     private void leaveType(String code, String name, String process, Boolean paid, boolean proof, BigDecimal limit) {
@@ -328,6 +513,8 @@ class LeaveServiceTest {
         when(t.getPaid()).thenReturn(paid);
         when(t.isProofRequired()).thenReturn(proof);
         when(t.getAnnualLimitDays()).thenReturn(limit);
+        when(t.isHideReason()).thenReturn(true);
+        when(t.publicName(anyString())).thenAnswer(inv -> inv.getArgument(0));
         when(leaveTypes.findByEnterCdAndCode(ENTER, code)).thenReturn(Optional.of(t));
     }
 
