@@ -138,12 +138,18 @@ public class OvertimeLimitChecker {
         boolean hasTimedActual = false;
         boolean hasLegacyUntimedActualOnRequestDate = false;
         for (DailyWorkSummaryRow row : rows) {
+            if ("SCHEDULE".equals(row.recordMode())) {
+                // 간주(#285) 실적은 원시 출퇴근이 아니라 근무일정 + 승인 신청으로 집계한다. 행의 출퇴근 시각은 원래
+                // 기록일 뿐 집계 구간이 아니므로 반영 근거로 쓰지 않는다. 승인 신청 반영분은 deemedReflectedMinutes 가 센다.
+                continue;
+            }
             LocalDateTime start = row.workStart();
             LocalDateTime end = row.workEnd();
             if (start == null || end == null) {
-                if (row.workDate().equals(request.getWorkDate())) {
-                    // 간주 실적은 시각을 저장하지 않아도 승인 신청 구간의 반영 여부를 뜻하지 않는다.
-                    hasLegacyUntimedActualOnRequestDate = !"SCHEDULE".equals(row.recordMode());
+                if (row.recordMode() == null && row.workDate().equals(request.getWorkDate())) {
+                    // 기록 방식 정책 전(recordMode 없음)의 구간 없는 일 합계 실적만 그날 예정분을 대체한다.
+                    // 타각 미타각 출근 간주 행은 근무일정 구간만 채웠으므로 신청 구간 반영 여부를 뜻하지 않는다.
+                    hasLegacyUntimedActualOnRequestDate = true;
                 }
                 continue;
             }
