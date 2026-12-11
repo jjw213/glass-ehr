@@ -3,6 +3,7 @@ package com.glassehr.attendance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -54,6 +55,7 @@ class AttendanceRecordPolicyServiceTest {
     private final List<VersionRow> rows = new ArrayList<>();
     private final TargetRule ruleA = new TargetRule(1, List.of(), List.of(101L), List.of());
     private final TargetRule ruleB = new TargetRule(1, List.of(), List.of(102L), List.of());
+    private final TargetRule allActiveEmployees = new TargetRule(1, List.of(), List.of(), List.of());
 
     @BeforeEach
     void setUp() {
@@ -64,6 +66,7 @@ class AttendanceRecordPolicyServiceTest {
         when(periods.latestLocked(ENTER, WorkPeriodKind.ATTENDANCE_MONTH)).thenReturn(Optional.empty());
         when(targets.fromJson("A")).thenReturn(ruleA);
         when(targets.fromJson("B")).thenReturn(ruleB);
+        when(targets.matches(eq(ENTER), anyLong(), eq(allActiveEmployees), any(LocalDate.class))).thenReturn(true);
     }
 
     private static VersionRow row(long id, boolean def, LocalDate from, String name, Integer prio, String target,
@@ -110,6 +113,21 @@ class AttendanceRecordPolicyServiceTest {
         assertThat(off.version().recordMode()).isEqualTo(RecordMode.PUNCH);
         Applied next = service.resolve(ENTER, 7L, LocalDate.of(2027, 1, 1));
         assertThat(next.policyId()).isEqualTo(3); // 시작 전 정책은 시작일부터
+    }
+
+    @Test
+    void 대상_조건이_없는_정책은_퇴직자를_명시한_후순위_정책을_가로채지_않는다() {
+        LocalDate afterRetirement = LocalDate.of(2026, 11, 30);
+        rows.add(row(1, true, OLD, "기본 정책", null, null, "SCHEDULE", true));
+        rows.add(row(2, false, OLD, "모든 재직 사원", 1, null, "PUNCH", true));
+        rows.add(row(3, false, OLD, "퇴직자 명시 포함", 2, "A", "SCHEDULE", true));
+        when(targets.matches(ENTER, 7L, allActiveEmployees, afterRetirement)).thenReturn(false);
+        when(targets.matches(ENTER, 7L, ruleA, afterRetirement)).thenReturn(true);
+
+        Applied applied = service.resolve(ENTER, 7L, afterRetirement);
+
+        assertThat(applied.policyId()).isEqualTo(3);
+        verify(targets).matches(ENTER, 7L, allActiveEmployees, afterRetirement);
     }
 
     @Test

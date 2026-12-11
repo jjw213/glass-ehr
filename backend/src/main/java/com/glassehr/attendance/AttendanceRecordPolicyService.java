@@ -33,6 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class AttendanceRecordPolicyService {
 
+    private static final TargetRule ALL_ACTIVE_EMPLOYEES =
+            new TargetRule(TargetRule.VERSION, List.of(), List.of(), List.of());
+
     /** 실적 방식: SCHEDULE 근무일정에서 만든다(간주) / PUNCH 출퇴근 기록에서 만든다(타각). */
     public enum RecordMode { SCHEDULE, PUNCH }
 
@@ -138,7 +141,8 @@ public class AttendanceRecordPolicyService {
         candidates.sort(Comparator.comparing(VersionRow::priority, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparingLong(VersionRow::policyId));
         for (VersionRow v : candidates) {
-            if (v.targetRule() == null || targets.matches(enterCd, empId, targets.fromJson(v.targetRule()), d)) {
+            TargetRule rule = v.targetRule() == null ? ALL_ACTIVE_EMPLOYEES : targets.fromJson(v.targetRule());
+            if (targets.matches(enterCd, empId, rule, d)) {
                 return new Applied(empId, d, v.policyId(), false, view(v));
             }
         }
