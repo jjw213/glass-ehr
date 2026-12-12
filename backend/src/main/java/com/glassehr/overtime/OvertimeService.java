@@ -77,6 +77,10 @@ public class OvertimeService {
         if (!end.isAfter(start)) {
             throw bad("종료 시각은 시작 시각보다 뒤여야 해요");
         }
+        // 일별 근로시간 계산기는 근무일 0시부터 다음 날 24시까지의 구간만 처리한다.
+        if (end.isAfter(start.toLocalDate().plusDays(2).atStartOfDay())) {
+            throw bad("종료 시각은 시작일의 다음 날 24시 이내여야 해요");
+        }
         if (start.isBefore(now)) {
             throw bad("사전 신청이라 이미 시작한 시간은 신청할 수 없어요");
         }

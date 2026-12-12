@@ -143,6 +143,16 @@ class OvertimeServiceTest {
     }
 
     @Test
+    void 일별_계산기_범위를_넘는_신청은_거부한다() {
+        LocalDateTime limit = EVENING.toLocalDate().plusDays(2).atStartOfDay();
+        assertThat(service.create(create(EVENING, limit, 0), me).plannedMinutes()).isPositive();
+        assertThatThrownBy(() -> service.create(create(EVENING, limit.plusMinutes(1), 0), me))
+                .isInstanceOfSatisfying(ApprovalException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("다음 날 24시");
+    }
+
+    @Test
     void 같은_시간대에_진행_중이거나_승인된_신청이_있으면_409() {
         when(requests.findOverlapping(eq(ENTER), eq(EMP), any(), any(), any()))
                 .thenReturn(List.of(mock(OvertimeRequest.class)));

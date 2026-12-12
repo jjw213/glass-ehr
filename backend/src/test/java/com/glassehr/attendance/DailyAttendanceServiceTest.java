@@ -68,6 +68,67 @@ class DailyAttendanceServiceTest {
         assertThat(early.scheduledDays()).isEqualTo(1);
     }
 
+    /** 실적 방식(#285)을 적은 소정근로일 행. */
+    private static DailyWorkSummaryRow modeRow(LocalDate d, String recordMode, String issues) {
+        return new DailyWorkSummaryRow(EMP, d, "WORKDAY", PATTERN, 480, null, 0, null, null, 0, 0, 0, 0, 0, 0, 0, 0,
+                0, null, null, null, null, issues, "hr1", d.atTime(23, 0), recordMode);
+    }
+
+    @Test
+    void 간주_정책_날은_출근_기록이_없어도_출근이고_결근이_0() {
+        Period p = judgeOne(modeRow(MON, "SCHEDULE", null));
+        assertThat(p.days().get(0).status()).isEqualTo(DayStatus.PRESENT);
+        assertThat(p.absentDays()).isZero();
+        assertThat(p.scheduledDays()).isEqualTo(1);
+    }
+
+    @Test
+    void 간주_정책에서_승인된_결근_신청은_결근_지각_조퇴_신청은_출근() {
+        Period absent = judgeOne(modeRow(MON, "SCHEDULE", WorkHoursService.ISSUE_EXCEPTION_ABSENT));
+        assertThat(absent.days().get(0).status()).isEqualTo(DayStatus.ABSENT);
+        assertThat(absent.absentDays()).isEqualTo(1);
+        Period late = judgeOne(modeRow(MON, "SCHEDULE",
+                WorkHoursService.ISSUE_LATE + "," + WorkHoursService.ISSUE_EARLY_LEAVE));
+        assertThat(late.days().get(0).status()).isEqualTo(DayStatus.PRESENT);
+        assertThat(late.absentDays()).isZero();
+    }
+
+    @Test
+    void 간주_정책_반차_날_승인된_결근_신청은_반일_결근() {
+        when(leaves.approvedLeaves(ENTER, EMP, MON, MON)).thenReturn(
+                Map.of(MON, new WorkHoursCalculator.Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_AM, 240, true)));
+        Period p = judgeOne(modeRow(MON, "SCHEDULE", WorkHoursService.ISSUE_EXCEPTION_ABSENT));
+        assertThat(p.days().get(0).status()).isEqualTo(DayStatus.HALF_DAY_ABSENT);
+        assertThat(p.halfDayAbsentDays()).isEqualTo(1);
+    }
+
+    @Test
+    void 간주_정책이어도_승인된_종일_휴가는_휴가() {
+        when(leaves.approvedLeaves(ENTER, EMP, MON, MON)).thenReturn(
+                Map.of(MON, new WorkHoursCalculator.Leave(WorkHoursCalculator.LeaveKind.FULL_DAY, 480, false)));
+        Period p = judgeOne(modeRow(MON, "SCHEDULE", null));
+        assertThat(p.days().get(0).status()).isEqualTo(DayStatus.UNPAID_LEAVE);
+    }
+
+    @Test
+    void 타각_정책_미타각_확인_필요는_결근으로_세지_않고_확인_목록에_올린다() {
+        Period p = judgeOne(modeRow(MON, "PUNCH", WorkHoursService.ISSUE_MISSING_PUNCH_REVIEW));
+        assertThat(p.days().get(0).status()).isEqualTo(DayStatus.NEEDS_REVIEW);
+        assertThat(p.absentDays()).isZero();
+        assertThat(p.scheduledDays()).isEqualTo(1);
+        assertThat(p.needsReviewDays()).containsExactly(MON);
+    }
+
+    @Test
+    void 타각_정책_미타각_출근_간주는_출근_결근_처리는_결근() {
+        assertThat(judgeOne(modeRow(MON, "PUNCH", WorkHoursService.ISSUE_MISSING_PUNCH_DEEMED)).days().get(0).status())
+                .isEqualTo(DayStatus.PRESENT);
+        Period absent = judgeOne(modeRow(MON, "PUNCH", null));
+        assertThat(absent.days().get(0).status()).isEqualTo(DayStatus.ABSENT);
+        assertThat(absent.absentDays()).isEqualTo(1);
+        assertThat(absent.needsReviewDays()).isEmpty();
+    }
+
     @Test
     void 출근_기록도_휴가도_없는_소정근로일은_결근() {
         Period p = judgeOne(workday(MON, null, null));

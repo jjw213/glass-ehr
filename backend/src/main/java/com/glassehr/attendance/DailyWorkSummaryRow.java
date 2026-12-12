@@ -33,7 +33,22 @@ public record DailyWorkSummaryRow(
         BigDecimal holidayExcessRate,
         String issues,
         String calculatedBy,
-        LocalDateTime calculatedAt) {
+        LocalDateTime calculatedAt,
+        String recordMode) {
+
+    /** 실적 방식(recordMode, V090 #285: SCHEDULE 간주/PUNCH 타각) 도입 전 호출부와 테스트 자료: null = 타각과 같게 판정. */
+    public DailyWorkSummaryRow(Long empId, LocalDate workDate, String dayKind, Long patternId,
+            Integer contractMinutes, String leaveKind, Integer leaveMinutes, LocalDateTime workStart,
+            LocalDateTime workEnd, Integer breakMinutes, Integer workedMinutes, Integer recognizedMinutes,
+            Integer regularMinutes, Integer extraMinutes, Integer overtimeMinutes, Integer nightMinutes,
+            Integer holidayMinutes, Integer holidayExcessMinutes, BigDecimal overtimeRate, BigDecimal nightRate,
+            BigDecimal holidayRate, BigDecimal holidayExcessRate, String issues, String calculatedBy,
+            LocalDateTime calculatedAt) {
+        this(empId, workDate, dayKind, patternId, contractMinutes, leaveKind, leaveMinutes, workStart, workEnd,
+                breakMinutes, workedMinutes, recognizedMinutes, regularMinutes, extraMinutes, overtimeMinutes,
+                nightMinutes, holidayMinutes, holidayExcessMinutes, overtimeRate, nightRate, holidayRate,
+                holidayExcessRate, issues, calculatedBy, calculatedAt, null);
+    }
 
     /** 정책 인정 단위 도입 전 호출부와 테스트 자료는 시간 분류 합계로 인정 시간을 채운다. */
     public DailyWorkSummaryRow(Long empId, LocalDate workDate, String dayKind, Long patternId,

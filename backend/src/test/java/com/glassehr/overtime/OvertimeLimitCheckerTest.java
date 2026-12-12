@@ -85,6 +85,19 @@ class OvertimeLimitCheckerTest {
                 LocalDateTime.now());
     }
 
+    static DailyWorkSummaryRow deemedActual(LocalDate d, int worked) {
+        return withMode(actual(d, "WORKDAY", worked), "SCHEDULE");
+    }
+
+    static DailyWorkSummaryRow withMode(DailyWorkSummaryRow row, String recordMode) {
+        return new DailyWorkSummaryRow(row.empId(), row.workDate(), row.dayKind(), row.patternId(),
+                row.contractMinutes(), row.leaveKind(), row.leaveMinutes(), row.workStart(), row.workEnd(),
+                row.breakMinutes(), row.workedMinutes(), row.recognizedMinutes(), row.regularMinutes(),
+                row.extraMinutes(), row.overtimeMinutes(), row.nightMinutes(), row.holidayMinutes(),
+                row.holidayExcessMinutes(), row.overtimeRate(), row.nightRate(), row.holidayRate(),
+                row.holidayExcessRate(), row.issues(), row.calculatedBy(), row.calculatedAt(), recordMode);
+    }
+
     private void approved(OvertimeRequest... rs) {
         when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(ENTER, EMP, MON, MON.plusDays(6),
                 List.of(OvertimeRequest.Status.APPROVED))).thenReturn(List.of(rs));
@@ -128,6 +141,64 @@ class OvertimeLimitCheckerTest {
                 .isEqualTo(180);
         assertThat(OvertimeLimitChecker.weekWorked(MON, Map.of(MON, 10), Map.of(MON, 30, MON.plusDays(7), 99)))
                 .isEqualTo(40);
+    }
+
+    @Test
+    void 시각_없는_간주_실적은_연장_신청이_반영됐다고_보지_않는다() {
+        when(summaries.findRange(ENTER, EMP, MON.minusDays(1), MON.plusDays(6)))
+                .thenReturn(List.of(deemedActual(MON, 120)));
+
+        assertThat(checker.check(ENTER, req(1, OvertimeRequest.Kind.OVERTIME, MON, 30)).weeklyWorkedMinutes())
+                .isEqualTo(150);
+    }
+
+    @Test
+    void 타각_미타각_출근_간주_행은_시각이_없어도_연장_신청이_반영됐다고_보지_않는다() {
+        when(summaries.findRange(ENTER, EMP, MON.minusDays(1), MON.plusDays(6)))
+                .thenReturn(List.of(withMode(actual(MON, "WORKDAY", 120), "PUNCH")));
+
+        assertThat(checker.check(ENTER, req(1, OvertimeRequest.Kind.OVERTIME, MON, 30)).weeklyWorkedMinutes())
+                .isEqualTo(150);
+    }
+
+    @Test
+    void 기록_방식_정책_전의_시각_없는_일_합계_실적은_그날_예정분을_대체한다() {
+        when(summaries.findRange(ENTER, EMP, MON.minusDays(1), MON.plusDays(6)))
+                .thenReturn(List.of(actual(MON, "WORKDAY", 120)));
+
+        assertThat(checker.check(ENTER, req(1, OvertimeRequest.Kind.OVERTIME, MON, 30)).weeklyWorkedMinutes())
+                .isEqualTo(120);
+    }
+
+    @Test
+    void 간주_실적의_원시_출퇴근_시각은_연장_신청_반영_근거로_쓰지_않는다() {
+        // 간주 행에 원래 출퇴근 기록(신청 구간을 덮음)이 남아 있어도 집계는 일정 기준이라 신청분은 아직 반영 전이다.
+        when(summaries.findRange(ENTER, EMP, MON.minusDays(1), MON.plusDays(6))).thenReturn(List.of(
+                withMode(actual(MON, "WORKDAY", 120, MON.atStartOfDay(), MON.atTime(5, 0)), "SCHEDULE")));
+
+        assertThat(checker.check(ENTER, req(1, OvertimeRequest.Kind.OVERTIME, MON, 30)).weeklyWorkedMinutes())
+                .isEqualTo(150);
+    }
+
+    @Test
+    void 간주_실적에_이미_포함된_승인_연장은_새_신청을_검사할_때_중복하지_않는다() {
+        when(legalRates.getEffective(eq(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS), any(LocalDate.class)))
+                .thenReturn(rate("WEEKLY_STANDARD_WORK_HOURS", 40));
+        when(legalRates.getEffective(eq(LegalRateItem.WEEKLY_OVERTIME_LIMIT_HOURS), any(LocalDate.class)))
+                .thenReturn(rate("WEEKLY_OVERTIME_LIMIT_HOURS", 12));
+        OvertimeRequest reflected = req(1, OvertimeRequest.Kind.OVERTIME, MON, 360);
+        approved(reflected);
+        when(summaries.findRange(ENTER, EMP, MON.minusDays(1), MON.plusDays(6))).thenReturn(List.of(
+                deemedActual(MON, 840),
+                deemedActual(MON.plusDays(1), 480),
+                deemedActual(MON.plusDays(2), 480),
+                deemedActual(MON.plusDays(3), 480),
+                deemedActual(MON.plusDays(4), 480)));
+
+        OvertimeLimitChecker.Result result = checker.check(ENTER,
+                req(2, OvertimeRequest.Kind.OVERTIME, MON.plusDays(1), 120));
+
+        assertThat(result.weeklyWorkedMinutes()).isEqualTo(2_880);
     }
 
     @Test

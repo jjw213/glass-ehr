@@ -68,6 +68,7 @@ export const NAV: NavItem[] = [
   { id: 'leaves', label: '휴가 신청', short: '휴가', icon: LuPlane, module: 'attendance' },
   { id: 'leavePromotion', label: '연차 사용 촉진', short: '연차촉진', icon: LuBellRing, module: 'attendance' },
   { id: 'overtime', label: '연장·휴일근로 신청', short: '연장근로', icon: LuTimer, module: 'attendance' },
+  { id: 'attendanceExceptions', label: '근태 예외 신청', short: '근태예외', icon: LuFilePen, module: 'attendance' },
   { id: 'flexWork', label: '근무계획', short: '근무계획', icon: LuCalendarCheck, module: 'attendance' },
   { id: 'holidays', label: '휴일 달력', short: '휴일', icon: LuCalendarDays, module: 'attendance' },
   { id: 'familyLeaves', label: '육아·가족돌봄 휴직', short: '육아휴직', icon: LuBaby, module: 'attendance', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },

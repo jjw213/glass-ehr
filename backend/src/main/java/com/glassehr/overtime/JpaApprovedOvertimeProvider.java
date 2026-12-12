@@ -24,4 +24,13 @@ public class JpaApprovedOvertimeProvider implements ApprovedOvertimeProvider {
                 .map(OvertimeRequest::getWorkDate)
                 .collect(Collectors.toSet());
     }
+
+    @Override
+    public List<ApprovedWork> approvedWork(String enterCd, long empId, LocalDate from, LocalDate to) {
+        return requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(enterCd, empId, from, to,
+                        List.of(OvertimeRequest.Status.APPROVED)).stream()
+                .map(r -> new ApprovedWork(r.getWorkDate(), r.getStartAt(), r.getEndAt(),
+                        r.getBreakMinutes() == null ? 0 : r.getBreakMinutes()))
+                .toList();
+    }
 }

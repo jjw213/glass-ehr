@@ -7,6 +7,7 @@ import com.glassehr.attendance.WorkHoursCalculator.DayKind;
 import com.glassehr.attendance.WorkHoursCalculator.DayResult;
 import com.glassehr.attendance.WorkHoursCalculator.Interval;
 import com.glassehr.attendance.WorkHoursCalculator.Leave;
+import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
@@ -34,6 +35,10 @@ import org.springframework.transaction.annotation.Transactional;
  * {@link WorkHoursCalculator}로 계산하고 attendance_daily_summary(V023)에 다시 쓴다. 설계: docs/work-hours-design.md
  *
  * <p>1주 연장(근로기준법 제50조 제1항)이 주 전체에 걸리므로, 요청 기간을 월요일~일요일로 넓혀 계산·저장한다.
+ *
+ * <p>일별 근무 실적(#285): 날마다 그날 적용되는 근태 실적 기준 정책({@link AttendanceRecordPolicyService#versionsByDate})
+ * 으로 실근로 구간을 만든다. 간주(SCHEDULE)는 근무일정 + 승인된 연장·휴일근로 신청, 타각(PUNCH)은 출퇴근 기록 + 정책의
+ * 미타각 처리·지각·조퇴 표시. 정책이 없는 날은 #285 이전과 같다. 쓴 방식은 행의 recordMode 에 남긴다.
  */
 @Service
 public class WorkHoursService {
@@ -56,22 +61,40 @@ public class WorkHoursService {
     private final WorkHoursLegalRules legalRules;
     private final EmployeeRepository employees;
     private final WorkPolicyService policies;
+    /** 타각 정책·미타각 '출근 간주'(#285): 출근 기록 없는 소정근로일을 근무일정대로 일한 것으로 채움. */
+    static final String ISSUE_MISSING_PUNCH_DEEMED = "MISSING_PUNCH_DEEMED";
+    /** 타각 정책·미타각 '확인 필요'(#285): 출근 기록 없는 소정근로일. 결근으로 세지 않고 확인 목록에 올린다. */
+    static final String ISSUE_MISSING_PUNCH_REVIEW = "MISSING_PUNCH_REVIEW";
+    /** 타각 정책 지각 자동 판정(#285): 첫 출근이 그날 시업(반차면 반차 뒤 시업) + 허용 분보다 늦음. */
+    static final String ISSUE_LATE = "LATE";
+    /** 타각 정책 조퇴 자동 판정(#285): 마지막 퇴근이 그날 종업(반차면 반차 앞 종업) − 허용 분보다 이름. */
+    static final String ISSUE_EARLY_LEAVE = "EARLY_LEAVE";
+
     private final WorkPeriodGuard periods;
+    private final AttendanceRecordPolicyService recordPolicies;
+    private final AttendanceExceptionRequestRepository exceptions;
     private final Clock clock;
+
+    /** 간주 실적의 승인된 결근 신청(#285): 그날 근무일정 구간을 빼고 일별 판정이 결근으로 본다. */
+    static final String ISSUE_EXCEPTION_ABSENT = "EXCEPTION_ABSENT";
 
     @Autowired
     public WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
-            WorkPolicyService policies, WorkPeriodGuard periods) {
+            WorkPolicyService policies, WorkPeriodGuard periods, AttendanceRecordPolicyService recordPolicies,
+            AttendanceExceptionRequestRepository exceptions) {
         this(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules, employees, policies, periods,
-                Clock.system(SEOUL));
+                recordPolicies, exceptions, Clock.system(SEOUL));
     }
 
     WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
-            WorkPolicyService policies, WorkPeriodGuard periods, Clock clock) {
+            WorkPolicyService policies, WorkPeriodGuard periods, AttendanceRecordPolicyService recordPolicies,
+            AttendanceExceptionRequestRepository exceptions, Clock clock) {
+        this.recordPolicies = recordPolicies;
+        this.exceptions = exceptions;
         this.periods = periods;
         this.policies = policies;
         this.mapper = mapper;
@@ -221,6 +244,8 @@ public class WorkHoursService {
     /** [weekStart, weekEnd] 주마다 출퇴근 짝짓기·승인 정정·근무 정책·근무유형 휴게로 입력을 만들어 분류한다(저장 안 함). */
     private List<WeekCalc> calculateWeeks(String enterCd, long empId, LocalDate weekStart, LocalDate weekEnd,
             Set<LocalDate> holidayDates, Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate) {
+        Employee employee = employees.findByEnterCdAndEmpId(enterCd, empId)
+                .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + empId));
         // 다음 근무일 첫 출근까지 봐야 마지막 날 야간 근무의 퇴근을 찾는다.
         List<PunchRecord> punchList = mapper.findPunches(enterCd, empId, weekStart, weekEnd.plusDays(2));
         Map<LocalDate, CorrectedShift> corrected = correctedShifts(enterCd, empId, weekStart, weekEnd.plusDays(2));
@@ -233,8 +258,23 @@ public class WorkHoursService {
         Map<LocalDate, Leave> leaveByDate = leaves.approvedLeaves(enterCd, empId, weekStart, weekEnd);
         // 근무 정책(#159): 근무유형 재정의 → 법인 기본 → 시스템 기본(정책 도입 전과 같은 결과).
         WorkPolicyService.Resolved resolved = policies.resolved(enterCd);
+        // 근태 실적 기준(#284·#285): 날짜마다 그날 적용 정책의 실적 방식. 없는 날은 #285 이전과 같은 타각 판정.
+        Map<LocalDate, AttendanceRecordPolicyService.VersionView> recordPolicyByDate =
+                recordPolicies.versionsByDate(enterCd, empId, weekStart, weekEnd);
+        Map<LocalDate, List<ApprovedOvertimeProvider.ApprovedWork>> approvedWork = new HashMap<>();
+        for (ApprovedOvertimeProvider.ApprovedWork w : overtimes.approvedWork(enterCd, empId, weekStart, weekEnd)) {
+            approvedWork.computeIfAbsent(w.workDate(), k -> new ArrayList<>()).add(w);
+        }
+        Map<LocalDate, List<AttendanceExceptionRequest>> approvedExceptions = new HashMap<>();
+        for (AttendanceExceptionRequest x : exceptions.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(enterCd,
+                empId, weekStart, weekEnd, List.of(AttendanceExceptionRequest.Status.APPROVED))) {
+            approvedExceptions.computeIfAbsent(x.getWorkDate(), k -> new ArrayList<>()).add(x);
+        }
 
         List<WeekCalc> out = new ArrayList<>();
+        // 날짜별 계산기는 각 행 안에서만 구간을 합치므로, 전날부터 이어진 근로와 다음 날 근무가 겹치면
+        // 같은 시각이 두 번 집계된다. 먼저 귀속된 날의 구간을 유지하고 뒤 날짜의 중복 구간을 제거한다.
+        List<Interval> claimedWork = new ArrayList<>();
         for (LocalDate monday = weekStart; !monday.isAfter(weekEnd); monday = monday.plusWeeks(1)) {
             List<DayInput> inputs = new ArrayList<>(7);
             List<Meta> metas = new ArrayList<>(7);
@@ -250,18 +290,134 @@ public class WorkHoursService {
                 int contract = scheduledDay ? pattern.get().getDailyContractMinutes() : 0;
                 WorkPolicyRules.Policy policy = resolved.forPattern(pattern.map(WorkPattern::getPatternId).orElse(null));
                 Shift shift = pairShift(punchList, corrected, d);
-                // 정시 인정·이른 출근·퇴근 누락·계획 기준을 정책으로 적용한 집계 구간. 행의 출퇴근 시각은 원래 기록 그대로.
-                WorkPolicyRules.Recorded rec = recorded(policy, shift, pattern, scheduledDay, d);
-                issues.addAll(rec.issues());
-                List<Interval> work = rec.end() == null ? List.of() : List.of(new Interval(rec.start(), rec.end()));
-                List<Interval> breaks = pattern.map(p -> scheduledBreaks(p.spec(), d)).orElse(List.of());
+                List<Interval> breaks = new ArrayList<>(pattern.map(p -> scheduledBreaks(p.spec(), d)).orElse(List.of()));
+                Leave leave = leaveByDate.get(d);
+                // 소정근로일에 근무일정대로 일한 구간(승인된 반차 부분을 뺌). 종일 휴가면 null.
+                Interval deemed = scheduledDay ? deemedWork(pattern.get().spec(), d, breaks, leave) : null;
+                AttendanceRecordPolicyService.VersionView recordPolicy = recordPolicyByDate.get(d);
+                List<Interval> work = new ArrayList<>();
+                boolean employed = !d.isBefore(employee.getHireDate())
+                        && (employee.getRetireDate() == null || !d.isAfter(employee.getRetireDate()));
+                if (recordPolicy != null && recordPolicy.recordMode() == AttendanceRecordPolicyService.RecordMode.SCHEDULE) {
+                    // 간주(#285): 출퇴근 기록과 관계없이 근무일정의 소정근로시간대로 일한 것으로 본다. 휴일·휴무일·
+                    // 종일 휴가는 근무일정 구간이 없다. 승인된 근태 예외 신청(결근·지각·조퇴)으로 근무일정 구간을 빼고,
+                    // 승인된 연장·휴일근로 신청(#30)의 시각 구간을 실근로로 더한다.
+                    Interval scheduled = !employed || deemed == null ? null
+                            : applyExceptions(deemed, approvedExceptions.getOrDefault(d, List.of()), issues);
+                    if (scheduled != null) {
+                        work.add(scheduled);
+                    }
+                    for (ApprovedOvertimeProvider.ApprovedWork w : employed
+                            ? approvedWork.getOrDefault(d, List.of()) : List.<ApprovedOvertimeProvider.ApprovedWork>of()) {
+                        if (w.endAt().isAfter(w.startAt())) {
+                            work.add(new Interval(w.startAt(), w.endAt()));
+                            breaks.addAll(requestBreaks(w, breaks));
+                        }
+                    }
+                } else {
+                    // 타각: 정시 인정·이른 출근·퇴근 누락·계획 기준을 정책으로 적용한 집계 구간. 행의 출퇴근 시각은 원래 기록 그대로.
+                    WorkPolicyRules.Recorded rec = recorded(policy, shift, pattern, scheduledDay, d);
+                    issues.addAll(rec.issues());
+                    if (rec.end() != null) {
+                        work.add(new Interval(rec.start(), rec.end()));
+                    }
+                    if (recordPolicy != null && deemed != null && employed) {
+                        punchPolicy(recordPolicy, shift, deemed, work, issues);
+                    }
+                }
+                work = excludeClaimedWork(work, claimedWork);
+                claimedWork.addAll(actualWork(work, breaks));
                 WorkHoursLegalRules.Applied applied = appliedByDate.computeIfAbsent(d, legalRules::asOf);
-                inputs.add(new DayInput(d, kind, contract, work, breaks, leaveByDate.get(d),
-                        applied.rules()));
+                inputs.add(new DayInput(d, kind, contract, work, breaks, leave, applied.rules()));
                 metas.add(new Meta(pattern.map(WorkPattern::getPatternId).orElse(null), shift, issues, applied,
-                        policy));
+                        policy, recordPolicy == null ? null : recordPolicy.recordMode().name()));
             }
             out.add(new WeekCalc(inputs, metas, WorkHoursCalculator.calculateWeek(inputs)));
+        }
+        return out;
+    }
+
+    /**
+     * 그날 실제로 일한 구간(근로 구간 − 휴게). 다음 날짜에서 빼는 "선점 구간"은 이것만 쓴다 — 앞 날짜의 휴게 시각까지
+     * 선점하면 근무유형이 야간조→주간조로 바뀌어 일정이 겹칠 때 다음 날 실제 근로가 사라진다(#285 리뷰).
+     */
+    static List<Interval> actualWork(List<Interval> work, List<Interval> breaks) {
+        return excludeClaimedWork(work, breaks);
+    }
+
+    /** 앞 날짜에 이미 귀속된 절대 시각 구간을 현재 날짜의 근로 구간에서 뺀다. */
+    static List<Interval> excludeClaimedWork(List<Interval> work, List<Interval> claimed) {
+        List<Interval> out = new ArrayList<>();
+        for (Interval source : work) {
+            List<Interval> remains = new ArrayList<>(List.of(source));
+            for (Interval used : claimed) {
+                List<Interval> next = new ArrayList<>();
+                for (Interval r : remains) {
+                    if (!used.end().isAfter(r.start()) || !used.start().isBefore(r.end())) {
+                        next.add(r);
+                        continue;
+                    }
+                    if (used.start().isAfter(r.start())) {
+                        next.add(new Interval(r.start(), used.start().isBefore(r.end()) ? used.start() : r.end()));
+                    }
+                    if (used.end().isBefore(r.end())) {
+                        next.add(new Interval(used.end().isAfter(r.start()) ? used.end() : r.start(), r.end()));
+                    }
+                }
+                remains = next;
+            }
+            out.addAll(remains);
+        }
+        return out;
+    }
+
+    /**
+     * 승인된 연장·휴일근로 신청의 휴게 분을 둘 구간. 신청의 휴게 분은 신청 구간 전체의 휴게라서(#30 예정분 = 구간 − 휴게),
+     * 신청 구간 안에 이미 있는 휴게(근무유형 휴게·앞선 신청의 휴게)를 먼저 그 분으로 치고, 모자란 분만 신청 구간 앞쪽의
+     * 휴게가 아닌 시각에 둔다. 같은 휴게를 두 번 빼지 않기 위함이다(#285, 회사 운영 설정 — 법정 수치 없음).
+     */
+    static List<Interval> requestBreaks(ApprovedOvertimeProvider.ApprovedWork w, List<Interval> existing) {
+        List<Interval> inside = new ArrayList<>();
+        for (Interval b : existing) {
+            LocalDateTime s = b.start().isAfter(w.startAt()) ? b.start() : w.startAt();
+            LocalDateTime e = b.end().isBefore(w.endAt()) ? b.end() : w.endAt();
+            if (e.isAfter(s)) {
+                inside.add(new Interval(s, e));
+            }
+        }
+        inside.sort(java.util.Comparator.comparing(Interval::start));
+        // 신청 구간 안의 기존 휴게(겹침은 한 번만) 분
+        long remaining = w.breakMinutes();
+        LocalDateTime covered = w.startAt();
+        for (Interval b : inside) {
+            if (b.end().isAfter(covered)) {
+                LocalDateTime from = b.start().isAfter(covered) ? b.start() : covered;
+                remaining -= java.time.Duration.between(from, b.end()).toMinutes();
+                covered = b.end();
+            }
+        }
+        // 모자란 분을 앞쪽의 휴게가 아닌 틈에 채운다.
+        List<Interval> out = new ArrayList<>();
+        LocalDateTime cursor = w.startAt();
+        List<Interval> gaps = new ArrayList<>();
+        for (Interval b : inside) {
+            if (b.start().isAfter(cursor)) {
+                gaps.add(new Interval(cursor, b.start()));
+            }
+            if (b.end().isAfter(cursor)) {
+                cursor = b.end();
+            }
+        }
+        if (w.endAt().isAfter(cursor)) {
+            gaps.add(new Interval(cursor, w.endAt()));
+        }
+        for (Interval g : gaps) {
+            if (remaining <= 0) {
+                break;
+            }
+            long take = Math.min(remaining, java.time.Duration.between(g.start(), g.end()).toMinutes());
+            out.add(new Interval(g.start(), g.start().plusMinutes(take)));
+            remaining -= take;
         }
         return out;
     }
@@ -280,7 +436,110 @@ public class WorkHoursService {
     }
 
     private record Meta(Long patternId, Shift shift, Set<String> issues, WorkHoursLegalRules.Applied applied,
-            WorkPolicyRules.Policy policy) {
+            WorkPolicyRules.Policy policy, String recordMode) {
+    }
+
+    /**
+     * 근무일 d 의 근무일정 구간(근무유형 시업~종업). 승인된 반차(#34)는 휴게가 아닌 분으로 반차 분만큼 앞(오전 반차)이나
+     * 뒤(오후 반차)에서 빼고, 뺀 뒤 경계에 걸친 휴게는 넘긴다. 종일 휴가거나 남는 구간이 없으면 null.
+     * 간주 실적과 타각 정책의 미타각 출근 간주·지각·조퇴 기준으로 쓴다(#285, 회사 운영 설정 — 법정 수치 없음).
+     */
+    static Interval deemedWork(WorkPatternRules.Spec spec, LocalDate d, List<Interval> breaks, Leave leave) {
+        LocalDateTime s = d.atStartOfDay().plusMinutes(spec.workStartMin());
+        LocalDateTime e = s.plusMinutes(WorkPatternRules.spanMinutes(spec.workStartMin(), spec.workEndMin()));
+        if (leave != null) {
+            if (leave.kind() == WorkHoursCalculator.LeaveKind.FULL_DAY) {
+                return null;
+            }
+            boolean am = leave.kind() == WorkHoursCalculator.LeaveKind.HALF_DAY_AM;
+            int remove = leave.minutes();
+            while (remove > 0 && s.isBefore(e)) {
+                if (am) {
+                    if (!inBreak(s, breaks)) {
+                        remove--;
+                    }
+                    s = s.plusMinutes(1);
+                } else {
+                    e = e.minusMinutes(1);
+                    if (!inBreak(e, breaks)) {
+                        remove--;
+                    }
+                }
+            }
+            while (s.isBefore(e) && am && inBreak(s, breaks)) {
+                s = s.plusMinutes(1);
+            }
+            while (s.isBefore(e) && !am && inBreak(e.minusMinutes(1), breaks)) {
+                e = e.minusMinutes(1);
+            }
+        }
+        return s.isBefore(e) ? new Interval(s, e) : null;
+    }
+
+    /**
+     * 간주 실적(#285)에 승인된 근태 예외 신청을 반영한다. 결근은 근무일정 구간을 모두 빼고 {@link #ISSUE_EXCEPTION_ABSENT},
+     * 지각은 시업을 신청 분만큼 늦추고 {@link #ISSUE_LATE}, 조퇴는 종업을 신청 분만큼 당기고 {@link #ISSUE_EARLY_LEAVE}를
+     * 남긴다. 분은 시각 기준으로 옮기고, 옮긴 구간에 걸친 휴게는 집계가 뺀다(회사 운영 신청 — 법정 수치 없음).
+     * 남는 구간이 없으면 null.
+     */
+    static Interval applyExceptions(Interval deemed, List<AttendanceExceptionRequest> approved, Set<String> issues) {
+        LocalDateTime s = deemed.start();
+        LocalDateTime e = deemed.end();
+        for (AttendanceExceptionRequest x : approved) {
+            switch (x.getKind()) {
+                case ABSENT -> {
+                    issues.add(ISSUE_EXCEPTION_ABSENT);
+                    return null;
+                }
+                case LATE -> {
+                    s = s.plusMinutes(x.getMinutes());
+                    issues.add(ISSUE_LATE);
+                }
+                case EARLY_LEAVE -> {
+                    e = e.minusMinutes(x.getMinutes());
+                    issues.add(ISSUE_EARLY_LEAVE);
+                }
+            }
+        }
+        return s.isBefore(e) ? new Interval(s, e) : null;
+    }
+
+    private static boolean inBreak(LocalDateTime t, List<Interval> breaks) {
+        for (Interval b : breaks) {
+            if (!t.isBefore(b.start()) && t.isBefore(b.end())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 타각 정책(#284) 규칙을 소정근로일(종일 휴가 아님)에 적용한다. deemed = 그날 근무일정 구간.
+     * <ul>
+     *   <li>출근 기록이 없으면 미타각 처리: 출근 간주는 근무일정 구간을 실근로로 채우고 표시, 확인 필요는 표시만
+     *       (일별 판정이 결근으로 세지 않고 확인 목록에 올린다), 결근은 #285 이전과 같다(표시 없음).</li>
+     *   <li>지각·조퇴 자동 판정을 켰으면 첫 출근·마지막 퇴근을 근무일정 구간과 허용 분으로 비교해 표시한다.
+     *       실근로 시간은 바꾸지 않는다(실제로 일한 시간 그대로).</li>
+     * </ul>
+     */
+    static void punchPolicy(AttendanceRecordPolicyService.VersionView p, Shift shift, Interval deemed,
+            List<Interval> work, Set<String> issues) {
+        if (shift.start() == null) {
+            if (p.missingPunch() == AttendanceRecordPolicyService.MissingPunch.DEEM_PRESENT) {
+                work.add(deemed);
+                issues.add(ISSUE_MISSING_PUNCH_DEEMED);
+            } else if (p.missingPunch() == AttendanceRecordPolicyService.MissingPunch.NEEDS_REVIEW) {
+                issues.add(ISSUE_MISSING_PUNCH_REVIEW);
+            }
+            return;
+        }
+        if (p.lateAuto() && shift.start().isAfter(deemed.start().plusMinutes(p.lateGraceMinutes()))) {
+            issues.add(ISSUE_LATE);
+        }
+        if (p.earlyLeaveAuto() && shift.end() != null
+                && shift.end().isBefore(deemed.end().minusMinutes(p.earlyLeaveGraceMinutes()))) {
+            issues.add(ISSUE_EARLY_LEAVE);
+        }
     }
 
     private static void addIfPresent(Set<String> issues, String issue) {
@@ -400,8 +659,16 @@ public class WorkHoursService {
      * raw 는 근무 정책의 인정 단위·올림/내림을 적용하기 전 분류(실제 분), policy·holidayThresholdMinutes 는 집계 행에
      * 쓴 인정 정책과 휴일 기준시간이다. 저장된 집계 행은 {@code WorkPolicyRules.recognizeDay(raw, policy, threshold)}다.
      */
-    public record WorkSpan(Interval work, List<Interval> breaks, DayResult raw, WorkPolicyRules.Policy policy,
+    public record WorkSpan(List<Interval> works, List<Interval> breaks, DayResult raw, WorkPolicyRules.Policy policy,
             int holidayThresholdMinutes) {
+        public WorkSpan(Interval work, List<Interval> breaks, DayResult raw, WorkPolicyRules.Policy policy,
+                int holidayThresholdMinutes) {
+            this(work == null ? List.of() : List.of(work), breaks, raw, policy, holidayThresholdMinutes);
+        }
+
+        public Interval work() {
+            return works.isEmpty() ? null : works.get(0);
+        }
     }
 
     /**
@@ -423,7 +690,7 @@ public class WorkHoursService {
                     continue;
                 }
                 Meta meta = week.metas().get(i);
-                out.put(in.workDate(), new WorkSpan(in.work().isEmpty() ? null : in.work().get(0), in.breaks(),
+                out.put(in.workDate(), new WorkSpan(List.copyOf(in.work()), in.breaks(),
                         week.raw().get(i), meta.policy(), meta.applied().rules().holidayThresholdMinutes()));
             }
         }
@@ -473,7 +740,7 @@ public class WorkHoursService {
                 r.regularMinutes(), r.extraMinutes(), r.overtimeMinutes(), r.nightMinutes(), r.holidayMinutes(),
                 r.holidayExcessMinutes(),
                 rates.overtime(), rates.night(), rates.holiday(), rates.holidayExcess(),
-                m.issues().isEmpty() ? null : String.join(",", m.issues()), actor, now);
+                m.issues().isEmpty() ? null : String.join(",", m.issues()), actor, now, m.recordMode());
     }
 
     private static int recognizedMinutes(DayResult r) {

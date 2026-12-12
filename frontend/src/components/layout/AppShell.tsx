@@ -34,6 +34,7 @@ import { TargetRulePreviewPage } from '../../pages/TargetRulePreviewPage';
 import { FormBuilderPage } from '../../pages/FormBuilderPage';
 import { FormRequestsPage } from '../../pages/FormRequestsPage';
 import { AttendanceRecordPoliciesPage } from '../../pages/AttendanceRecordPoliciesPage';
+import { AttendanceExceptionsPage } from '../../pages/AttendanceExceptionsPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { moduleEnabled, moduleOf } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
@@ -62,6 +63,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   appointments: AppointmentsPage,
   privacyLogs: PrivacyLogsPage,
   overtime: OvertimePage,
+  attendanceExceptions: AttendanceExceptionsPage,
   leaves: LeavePage,
   leavePromotion: LeavePromotionPage,
   attendanceCodes: AttendanceCodesPage,
