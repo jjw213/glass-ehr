@@ -163,6 +163,22 @@ describe('PayrollInputLedger', () => {
     expect(button(listRows(host)[0] as HTMLElement, '취소')).toBeUndefined();
   });
 
+  it('귀속월을 바꾸면 이전 원장과 취소 대상을 지우고 새 원장을 기다린다', async () => {
+    const api = await render();
+    await act(async () => button(listRows(host)[0] as HTMLElement, '취소').click());
+    expect(host.querySelector('form[aria-label="원장 값 취소"]')).not.toBeNull();
+
+    let resolveList: (rows: Awaited<ReturnType<typeof api.list>>) => void = () => undefined;
+    vi.spyOn(api, 'list').mockImplementationOnce(() => new Promise((resolve) => { resolveList = resolve; }));
+    await act(async () => setValue(host.querySelector<HTMLInputElement>('[aria-label="귀속월"]')!, '2099-04'));
+
+    expect(host.querySelector('form[aria-label="원장 값 취소"]')).toBeNull();
+    expect(listRows(host)).toHaveLength(0);
+    expect(host.textContent).toContain('불러오는 중이에요');
+    await act(async () => resolveList([]));
+    expect(host.textContent).toContain('이 달 원장에 들어온 값이 없어요');
+  });
+
   it('급여 월이 확정 이후면 입력·취소·반영 버튼을 끄고 이유를 보여 준다', async () => {
     await render(createMockPayrollInputApi({ payrollStage: 'CONFIRMED', attendanceStage: 'CLOSED' }));
     expect(host.querySelector('[role=note]')?.textContent).toContain('급여가 확정된 달이라 입력·취소할 수 없어요');

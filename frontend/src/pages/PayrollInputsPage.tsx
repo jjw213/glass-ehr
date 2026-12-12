@@ -107,8 +107,6 @@ export function PayrollInputLedger({ api, toast, initialMonth }: { api: PayrollI
     return () => { alive = false; };
   }, [api, month, reload]);
 
-  useEffect(() => { setCollected(null); }, [month]);
-
   const empName = useCallback((id: number) => {
     const e = emps.find((x) => x.empId === id);
     return e ? `${e.name}(${e.empNo})` : `사원 ${id}`;
@@ -142,6 +140,17 @@ export function PayrollInputLedger({ api, toast, initialMonth }: { api: PayrollI
   };
 
   const openForm = () => { setForm(blankForm()); setFormError(null); };
+
+  const changeMonth = (nextMonth: string) => {
+    if (!nextMonth || nextMonth === month) return;
+    setRows(null);
+    setLoadError(null);
+    setCancelling(null);
+    setCancelReason('');
+    setCancelError(null);
+    setCollected(null);
+    setMonth(nextMonth);
+  };
 
   const submitManual = async (e: FormEvent) => {
     e.preventDefault();
@@ -203,7 +212,7 @@ export function PayrollInputLedger({ api, toast, initialMonth }: { api: PayrollI
       <PageHead
         title="급여 입력 원장"
         sub="근태 마감 자동분·수기 입력·소급 조정을 귀속월별로 확인해요"
-        right={<label className="field"><span className="field__label">귀속월</span><MonthField value={month} onChange={(v) => v && setMonth(v)} aria-label="귀속월" /></label>}
+        right={<label className="field"><span className="field__label">귀속월</span><MonthField value={month} onChange={changeMonth} aria-label="귀속월" /></label>}
       />
 
       <Card i={1}>
