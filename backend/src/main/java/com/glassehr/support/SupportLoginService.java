@@ -13,8 +13,13 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,6 +63,34 @@ public class SupportLoginService implements SupportSessionGate {
 
     /** 대상자 후보. */
     public record Candidate(String loginId, long empId, String empNo, String name) {
+    }
+
+    /** 이름·사번은 맞았지만 빠진 사원 수(이유별). 빠진 사람의 이름·아이디는 담지 않는다(#243). */
+    public record Excluded(String reason, String label, int count) {
+    }
+
+    /** 검색 결과: 후보와 이유별 제외 인원. */
+    public record CandidateResult(List<Candidate> candidates, List<Excluded> excluded) {
+    }
+
+    /** 관리자 본인의 전환 자격(#243). 안 되면 reason·nextStep 이 있다. */
+    public record Eligibility(boolean eligible, String reason, String nextStep) {
+    }
+
+    static final String EX_NOT_LOWER = "NOT_LOWER";
+    static final String EX_FORBIDDEN = "FORBIDDEN_TARGET";
+    static final String EX_NO_ACCOUNT = "NO_ACCOUNT";
+    static final String EX_RETIRED = "RETIRED";
+    /** 제외 이유 → 화면 문구(뒤에 "N명 제외"가 붙는다). 순서가 응답 순서다. */
+    static final Map<String, String> EXCLUDED_LABELS;
+
+    static {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put(EX_NOT_LOWER, "권한이 같거나 넓어서");
+        m.put(EX_FORBIDDEN, "본인·관리자 등 전환할 수 없는 계정이라서");
+        m.put(EX_NO_ACCOUNT, "로그인 계정이 없어서");
+        m.put(EX_RETIRED, "퇴직해서");
+        EXCLUDED_LABELS = Collections.unmodifiableMap(m);
     }
 
     private static final Logger log = LoggerFactory.getLogger(SupportLoginService.class);
@@ -218,25 +251,63 @@ public class SupportLoginService implements SupportSessionGate {
         return true;
     }
 
-    /** 1장 조건을 통과하는 대상자 검색(이름·사번, 최대 20명). */
+    /** 관리자 본인이 전환을 시작할 수 있는지(#243). 안 되면 이유 문구와 다음 할 일 한 줄. */
+    public Eligibility eligibility(AuthUser actor) {
+        return SupportLoginPolicy.checkActor(actor)
+                .map(d -> new Eligibility(false, SupportLoginPolicy.message(d), SupportLoginPolicy.nextStep(d)))
+                .orElse(new Eligibility(true, null, null));
+    }
+
+    /**
+     * 1장 조건을 통과하는 대상자 검색(이름·사번, 최대 20명). 이름·사번은 맞았지만 빠진 사원은 이유별 <b>인원수만</b>
+     * 돌려준다(#243, 이름·아이디 없음). 관리자 본인이 자격이 없으면 모두 빠지므로 검색하지 않고 그 이유로 403.
+     */
     @Transactional(readOnly = true)
-    public List<Candidate> candidates(AuthUser actor, String q, String clientIp) {
+    public CandidateResult candidates(AuthUser actor, String q, String clientIp) {
+        Optional<SupportLoginPolicy.Denial> self = SupportLoginPolicy.checkActor(actor);
+        if (self.isPresent()) {
+            throw new SupportLoginException(HttpStatus.FORBIDDEN, SupportLoginPolicy.message(self.get()));
+        }
         String query = q == null ? "" : q.strip();
         if (query.isEmpty()) {
             throw new SupportLoginException(HttpStatus.BAD_REQUEST, "이름이나 사번을 입력해 주세요");
         }
         List<Candidate> out = new ArrayList<>();
+        Map<String, Set<Long>> skipped = new LinkedHashMap<>();
+        EXCLUDED_LABELS.keySet().forEach(k -> skipped.put(k, new HashSet<>()));
         for (var c : sessions.searchCandidates(actor.enterCd(), query, CANDIDATE_SCAN)) {
-            Optional<AuthUser> s = resolveSubject(actor.enterCd(), c.loginId(), clientIp);
-            // 검색 SQL 이 재직·사원 연결을 이미 걸렀다.
-            if (s.isPresent() && SupportLoginPolicy.check(actor, s.get(), false).isEmpty()) {
-                out.add(new Candidate(c.loginId(), c.empId(), c.empNo(), c.name()));
-                if (out.size() >= MAX_CANDIDATES) {
-                    break;
-                }
+            if (out.size() >= MAX_CANDIDATES) {
+                break;
             }
+            String why;
+            if (c.retired()) {
+                why = EX_RETIRED;
+            } else if (c.loginId() == null) {
+                why = EX_NO_ACCOUNT;
+            } else {
+                Optional<AuthUser> s = resolveSubject(actor.enterCd(), c.loginId(), clientIp);
+                // 퇴사는 검색 행에서 이미 걸렀다.
+                Optional<SupportLoginPolicy.Denial> d = s.isEmpty() ? Optional.of(SupportLoginPolicy.Denial.FORBIDDEN_TARGET)
+                        : SupportLoginPolicy.check(actor, s.get(), false);
+                if (d.isEmpty()) {
+                    out.add(new Candidate(c.loginId(), c.empId(), c.empNo(), c.name()));
+                    continue;
+                }
+                why = d.get() == SupportLoginPolicy.Denial.NOT_LOWER ? EX_NOT_LOWER : EX_FORBIDDEN;
+            }
+            skipped.get(why).add(c.empId());
         }
-        return out;
+        // 계정이 여럿인 사원은 하나라도 후보면 빠진 사람으로 세지 않는다.
+        Set<Long> picked = new HashSet<>();
+        out.forEach(c -> picked.add(c.empId()));
+        List<Excluded> excluded = new ArrayList<>();
+        skipped.forEach((k, emps) -> {
+            emps.removeAll(picked);
+            if (!emps.isEmpty()) {
+                excluded.add(new Excluded(k, EXCLUDED_LABELS.get(k), emps.size()));
+            }
+        });
+        return new CandidateResult(out, excluded);
     }
 
     private Optional<AuthUser> resolveSubject(String enterCd, String loginId, String clientIp) {

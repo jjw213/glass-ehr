@@ -36,7 +36,8 @@ class SupportBlockCoverageTest {
             "GET /api/threads", "GET /api/threads/{threadId}/messages", "POST /api/threads/{threadId}/messages",
             "POST /api/threads/{threadId}/read",
             // 법인 전환, 다시 전환 금지
-            "POST /api/auth/switch-enter", "POST /api/support-login", "GET /api/support-login/candidates");
+            "POST /api/auth/switch-enter", "POST /api/support-login", "GET /api/support-login/candidates",
+            "GET /api/support-login/eligibility");
 
     /** 승인·반려·회수(결재 의사). */
     private static final Pattern DECISION = Pattern.compile(".*/(approve|reject|withdraw)$");

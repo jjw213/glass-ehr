@@ -88,11 +88,52 @@ describe('지원 전환 상단 띠', () => {
 });
 
 describe('전환 시작(관리자)', () => {
+  const ELIGIBLE = () => vi.fn().mockResolvedValue({ eligible: true, reason: null, nextStep: null });
+  const submit = async (text: string) => {
+    type(host.querySelector('form input') as HTMLInputElement, text);
+    await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await flush();
+  };
+
+  it('사원 미연결 관리자는 이유와 다음 할 일을 보고 검색이 막힌다', async () => {
+    const eligibility = vi.fn().mockResolvedValue({
+      eligible: false, reason: '사원과 연결된 계정만 지원 전환을 할 수 있어요',
+      nextStep: '관리자 계정에 사원을 연결하려면 운영 담당자에게 이 계정의 사원 연결을 요청해 주세요',
+    });
+    const candidates = vi.fn();
+    await render(<SupportLoginStart api={{ eligibility, candidates, start: vi.fn() }} onStarted={vi.fn()} />);
+    await flush();
+    const note = host.querySelector('[role=status]')!;
+    expect(note.textContent).toContain('사원과 연결된 계정만 지원 전환을 할 수 있어요');
+    expect(note.textContent).toContain('관리자 계정에 사원을 연결하려면');
+    expect((host.querySelector('form input') as HTMLInputElement).disabled).toBe(true);
+    await submit('박');
+    expect(button('검색').disabled).toBe(true);
+    expect(button('검색').title).toBe('사원과 연결된 계정만 지원 전환을 할 수 있어요');
+    expect(candidates).not.toHaveBeenCalled();
+  });
+
+  it('검색에서 빠진 사람을 이유별 인원수로 보인다', async () => {
+    const candidates = vi.fn().mockResolvedValue({ candidates: [], excluded: [
+      { reason: 'NOT_LOWER', label: '권한이 같거나 넓어서', count: 2 },
+      { reason: 'NO_ACCOUNT', label: '로그인 계정이 없어서', count: 3 },
+      { reason: 'RETIRED', label: '퇴직해서', count: 1 },
+    ] });
+    await render(<SupportLoginStart api={{ eligibility: ELIGIBLE(), candidates, start: vi.fn() }} onStarted={vi.fn()} />);
+    await flush();
+    expect(host.querySelector('[role=status]')).toBeNull();
+    await submit('박');
+    expect(host.textContent).toContain('전환할 수 있는 사용자가 없어요');
+    const lines = [...host.querySelectorAll('[aria-label="검색에서 빠진 사람"] li')].map((li) => li.textContent);
+    expect(lines).toEqual(['권한이 같거나 넓어서 2명 제외', '로그인 계정이 없어서 3명 제외', '퇴직해서 1명 제외']);
+  });
+
   it('사용자 검색 → 선택 → 사유 입력 → 전환', async () => {
-    const candidates = vi.fn().mockResolvedValue([{ loginId: 'emp1', empId: 4, empNo: 'E004', name: '박사원' }]);
+    const candidates = vi.fn().mockResolvedValue({ candidates: [{ loginId: 'emp1', empId: 4, empNo: 'E004', name: '박사원' }], excluded: [] });
     const start = vi.fn().mockResolvedValue(undefined);
     const onStarted = vi.fn();
-    await render(<SupportLoginStart api={{ candidates, start }} onStarted={onStarted} />);
+    await render(<SupportLoginStart api={{ eligibility: ELIGIBLE(), candidates, start }} onStarted={onStarted} />);
+    await flush();
     type(host.querySelector('form input') as HTMLInputElement, '박');
     await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     await flush();
@@ -110,7 +151,9 @@ describe('전환 시작(관리자)', () => {
   });
 
   it('전환 중에는 버튼을 끄고 이유를 보인다', async () => {
-    await render(<SupportLoginStart api={{ candidates: vi.fn(), start: vi.fn() }} onStarted={vi.fn()} />, STATUS);
+    const eligibility = vi.fn();
+    await render(<SupportLoginStart api={{ eligibility, candidates: vi.fn(), start: vi.fn() }} onStarted={vi.fn()} />, STATUS);
+    expect(eligibility).not.toHaveBeenCalled();
     expect(button('검색').disabled).toBe(true);
     expect(button('검색').title).toBe(SUPPORT_BLOCKED_REASON);
     expect(button('전환').disabled).toBe(true);

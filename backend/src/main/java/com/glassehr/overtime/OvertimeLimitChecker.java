@@ -87,9 +87,12 @@ public class OvertimeLimitChecker {
         Map<LocalDate, Integer> planned = new HashMap<>();
         List<OvertimeRequest> approved = requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(enterCd, target.getEmpId(),
                 monday, sunday, List.of(OvertimeRequest.Status.APPROVED));
+        Map<LocalDate, Integer> deemedReflected = deemedReflectedMinutes(actualRows);
         for (OvertimeRequest r : approved) {
             if (!r.getRequestId().equals(target.getRequestId())) {
-                planned.merge(r.getWorkDate(), unreflectedMinutes(r, actualRows), Integer::sum);
+                int reflected = Math.min(r.getPlannedMinutes(), deemedReflected.getOrDefault(r.getWorkDate(), 0));
+                deemedReflected.computeIfPresent(r.getWorkDate(), (date, remaining) -> remaining - reflected);
+                planned.merge(r.getWorkDate(), Math.max(0, unreflectedMinutes(r, actualRows) - reflected), Integer::sum);
             }
         }
         planned.merge(target.getWorkDate(),
@@ -102,6 +105,21 @@ public class OvertimeLimitChecker {
                     + "를 넘어요(근로기준법 제53조 제1항, 휴일근로 포함). 신청을 반려하거나 시간을 줄여 다시 신청해 주세요");
         }
         return result;
+    }
+
+    /** 시각 없는 간주 실적 중 소정근로시간을 넘어서 이미 반영된 승인 연장근로 분. */
+    private static Map<LocalDate, Integer> deemedReflectedMinutes(List<DailyWorkSummaryRow> rows) {
+        Map<LocalDate, Integer> reflected = new HashMap<>();
+        for (DailyWorkSummaryRow row : rows) {
+            if (!"SCHEDULE".equals(row.recordMode()) || row.workedMinutes() == null) {
+                continue;
+            }
+            int contract = row.contractMinutes() == null ? 0 : row.contractMinutes();
+            int leave = row.leaveMinutes() == null ? 0 : row.leaveMinutes();
+            int scheduled = Math.max(0, contract - leave);
+            reflected.merge(row.workDate(), Math.max(0, row.workedMinutes() - scheduled), Integer::sum);
+        }
+        return reflected;
     }
 
     /** 날마다 실적과 아직 실적 근무 구간에 반영되지 않은 승인 예정분을 더한다. 주 밖의 날은 무시. */
@@ -118,13 +136,20 @@ public class OvertimeLimitChecker {
     int unreflectedMinutes(OvertimeRequest request, List<DailyWorkSummaryRow> rows) {
         int reflected = 0;
         boolean hasTimedActual = false;
-        boolean hasUntimedActualOnRequestDate = false;
+        boolean hasLegacyUntimedActualOnRequestDate = false;
         for (DailyWorkSummaryRow row : rows) {
+            if ("SCHEDULE".equals(row.recordMode())) {
+                // 간주(#285) 실적은 원시 출퇴근이 아니라 근무일정 + 승인 신청으로 집계한다. 행의 출퇴근 시각은 원래
+                // 기록일 뿐 집계 구간이 아니므로 반영 근거로 쓰지 않는다. 승인 신청 반영분은 deemedReflectedMinutes 가 센다.
+                continue;
+            }
             LocalDateTime start = row.workStart();
             LocalDateTime end = row.workEnd();
             if (start == null || end == null) {
-                if (row.workDate().equals(request.getWorkDate())) {
-                    hasUntimedActualOnRequestDate = true;
+                if (row.recordMode() == null && row.workDate().equals(request.getWorkDate())) {
+                    // 기록 방식 정책 전(recordMode 없음)의 구간 없는 일 합계 실적만 그날 예정분을 대체한다.
+                    // 타각 미타각 출근 간주 행은 근무일정 구간만 채웠으므로 신청 구간 반영 여부를 뜻하지 않는다.
+                    hasLegacyUntimedActualOnRequestDate = true;
                 }
                 continue;
             }
@@ -153,7 +178,7 @@ public class OvertimeLimitChecker {
             }
         }
         // 과거 집계나 법령 fixture처럼 구간 없이 일 합계만 있는 실적은 기존처럼 그날 예정분을 대체한다.
-        if (hasUntimedActualOnRequestDate && !hasTimedActual) {
+        if (hasLegacyUntimedActualOnRequestDate && !hasTimedActual) {
             return 0;
         }
         return Math.max(0, request.getPlannedMinutes() - Math.min(request.getPlannedMinutes(), reflected));

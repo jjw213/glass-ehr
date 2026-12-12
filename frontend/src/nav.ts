@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons';
-import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck } from 'react-icons/lu';
+import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen } from 'react-icons/lu';
 import type { Role } from './api/types';
 import type { PageId } from './state/store';
 
@@ -68,6 +68,7 @@ export const NAV: NavItem[] = [
   { id: 'leaves', label: '휴가 신청', short: '휴가', icon: LuPlane, module: 'attendance' },
   { id: 'leavePromotion', label: '연차 사용 촉진', short: '연차촉진', icon: LuBellRing, module: 'attendance' },
   { id: 'overtime', label: '연장·휴일근로 신청', short: '연장근로', icon: LuTimer, module: 'attendance' },
+  { id: 'attendanceExceptions', label: '근태 예외 신청', short: '근태예외', icon: LuFilePen, module: 'attendance' },
   { id: 'flexWork', label: '근무계획', short: '근무계획', icon: LuCalendarCheck, module: 'attendance' },
   { id: 'holidays', label: '휴일 달력', short: '휴일', icon: LuCalendarDays, module: 'attendance' },
   { id: 'familyLeaves', label: '육아·가족돌봄 휴직', short: '육아휴직', icon: LuBaby, module: 'attendance', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
@@ -76,6 +77,7 @@ export const NAV: NavItem[] = [
   { id: 'attendanceCodes', label: '근태코드 관리', short: '근태코드', icon: LuListTree, module: 'attendance', roles: ['HR', 'ADMIN'], permission: 'CODE_WRITE' },
   // 급여관리
   { id: 'payroll', label: '급여명세서', short: '급여', icon: LuWallet, module: 'payroll', top: true },
+  { id: 'payrollInputs', label: '급여 입력 원장', short: '입력원장', icon: LuNotebookPen, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 전자결재
   // 전자결재 = Spring 공통 결재함(#79). 옛 Node 결재 화면과 따로 있던 '결재함' 메뉴를 하나로 합쳤다.
   { id: 'approvals', label: '전자결재', short: '결재', icon: LuFileCheck, module: 'approval', top: true },
@@ -114,6 +116,9 @@ export const canManageRoles = (permissions: readonly string[]) => permissions.in
 export const canManageApiKeys = (permissions: readonly string[]) => permissions.includes('API_KEY_MANAGE');
 /** 근태 실적 기준(간주·타각 정책) 담당자(#284). 메뉴 표시용이며 실제 차단은 서버 ATTENDANCE_RECORD_POLICY_ADMIN 검사가 한다. */
 export const canManageRecordPolicies = (permissions: readonly string[]) => permissions.includes('ATTENDANCE_RECORD_POLICY_ADMIN');
+
+/** 급여 입력 원장(#302). 서버 `/api/payroll-inputs` 와 같은 PAYROLL_CLOSE. 메뉴 표시용이며 실제 차단은 서버가 한다. */
+export const canManagePayrollInputs = (permissions: readonly string[]) => permissions.includes('PAYROLL_CLOSE');
 
 /** 대상자 조건 미리보기(#213). 서버 `POST /api/target-rules/preview` 와 같은 권한(EMP_READ_ALL·EMP_WRITE·CODE_WRITE 중 하나). */
 export const canPreviewTargets = (permissions: readonly string[]) => ['EMP_READ_ALL', 'EMP_WRITE', 'CODE_WRITE'].some((p) => permissions.includes(p));

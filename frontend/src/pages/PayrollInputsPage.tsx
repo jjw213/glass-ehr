@@ -1,0 +1,382 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
+import { Badge, Card, CardHead, Modal, MonthField, PageHead, Segmented, cx } from '../components/ui';
+import {
+  INPUT_ITEMS, REASON_MAX, SOURCE_LABEL, STAGE_LABEL, UNIT_LABEL, dashMonth, itemLabel, payrollInputApi, sourceKind, validateManual, valueText,
+  type CollectResult, type ManualForm, type PayrollInputApi, type PayrollInputRow, type PeriodView, type SourceKind,
+} from '../api/payrollInputs';
+import type { EmployeeSummary } from '../api/employees';
+import { seoulToday } from '../api/employees';
+import { canManagePayrollInputs } from '../nav';
+import { useData, useStore } from '../state/store';
+
+/**
+ * 급여관리 > 급여 입력 원장 (#302). 서버 `/api/payroll-inputs`(#216)와 같은 PAYROLL_CLOSE 권한. 서버가 다시 막는다(403).
+ * 근태 마감 자동분·수기·소급 조정·보상휴가 기한 경과분을 귀속월별로 보고, 수기 입력·취소를 한다.
+ * 급여 월이 확정(CONFIRMED) 이후면 서버가 409 로 막으므로 화면도 같은 기준(locked)으로 버튼을 끈다.
+ */
+export function PayrollInputsPage() {
+  const { me } = useData();
+  const { toast } = useStore();
+  if (!canManagePayrollInputs(me.permissions)) {
+    return (
+      <>
+        <PageHead title="급여 입력 원장" />
+        <Card i={1}>
+          <CardHead title="급여 담당자만 볼 수 있어요" sub="급여 마감 권한이 있는 계정으로 관리해요" right={<LuShieldAlert className="muted" />} />
+        </Card>
+      </>
+    );
+  }
+  return <PayrollInputLedger api={payrollInputApi} toast={toast} />;
+}
+
+const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+const VIEWS = ['목록', '사원별 합계'] as const;
+type View = typeof VIEWS[number];
+const LOCK_REASON = '급여가 확정된 달이라 입력·취소할 수 없어요. 바꾸려면 급여 단계를 확정 전으로 되돌려야 해요.';
+const OUTCOME_LABEL: Record<string, string> = { INSERTED: '새로 넣음', REPLACED: '값 바뀜', UNCHANGED: '그대로', CANCELLED: '취소' };
+const AUTO_NOTICE: Partial<Record<SourceKind, string>> = {
+  ATTENDANCE: '근태 마감에서 자동으로 들어온 값이에요. 취소해도 근태를 되돌려 다시 마감하면 다시 계산돼요.',
+  COMP_LEAVE: '보상휴가 기한 경과분 반영으로 들어온 값이에요. 반영 버튼을 다시 누르면 다시 들어올 수 있어요.',
+};
+
+const blankForm = (): ManualForm => ({ empId: '', itemCode: INPUT_ITEMS[0].code, retro: false, originalMonth: '', amount: '', quantity: '', reason: '' });
+
+/** 'YYYY-MM' 의 한 달 전 */
+const prevMonth = (m: string) => {
+  const [y, mo] = m.split('-').map(Number);
+  return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
+};
+
+function StageLine({ p, label }: { p: PeriodView | null | 'error'; label: string }) {
+  if (p === null) return <p className="muted sm">{label} 단계를 불러오는 중이에요…</p>;
+  if (p === 'error') return <p className="muted sm">{label} 단계를 확인할 수 없어요(권한이나 모듈 설정을 확인해 주세요)</p>;
+  return (
+    <p className="sm" aria-label={`${label} 단계`}>
+      <span className="muted">{label} </span>
+      {p.stages.map((s, i) => (
+        <span key={s}>
+          {i > 0 && <span className="muted"> → </span>}
+          {s === p.stage ? <Badge tone={p.locked ? 'amber' : 'blue'}>{STAGE_LABEL[s] ?? s}</Badge> : <span className="muted">{STAGE_LABEL[s] ?? s}</span>}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+export function PayrollInputLedger({ api, toast, initialMonth }: { api: PayrollInputApi; toast: (text: string) => void; initialMonth?: string }) {
+  const [month, setMonth] = useState(initialMonth ?? seoulToday().slice(0, 7));
+  const [showCancelled, setShowCancelled] = useState(false);
+  const [rows, setRows] = useState<PayrollInputRow[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [payroll, setPayroll] = useState<PeriodView | null | 'error'>(null);
+  const [attendance, setAttendance] = useState<PeriodView | null | 'error'>(null);
+  const [emps, setEmps] = useState<EmployeeSummary[]>([]);
+  const [reload, setReload] = useState(0);
+  const [view, setView] = useState<View>('목록');
+  const [fEmp, setFEmp] = useState('');
+  const [fItem, setFItem] = useState('');
+  const [fSource, setFSource] = useState('');
+  const [form, setForm] = useState<ManualForm | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<PayrollInputRow | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [collected, setCollected] = useState<CollectResult | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api.employees().then((e) => { if (alive) setEmps(e); }, () => { if (alive) setEmps([]); });
+    return () => { alive = false; };
+  }, [api]);
+
+  useEffect(() => {
+    let alive = true;
+    setLoadError(null);
+    api.list(month, showCancelled).then((r) => { if (alive) setRows(r); }, (e) => { if (alive) { setRows([]); setLoadError(errText(e, '원장을 불러오지 못했어요')); } });
+    return () => { alive = false; };
+  }, [api, month, showCancelled, reload]);
+
+  useEffect(() => {
+    let alive = true;
+    setPayroll(null); setAttendance(null);
+    api.period('PAYROLL_MONTH', month).then((p) => { if (alive) setPayroll(p); }, () => { if (alive) setPayroll('error'); });
+    api.period('ATTENDANCE_MONTH', month).then((p) => { if (alive) setAttendance(p); }, () => { if (alive) setAttendance('error'); });
+    return () => { alive = false; };
+  }, [api, month, reload]);
+
+  const empName = useCallback((id: number) => {
+    const e = emps.find((x) => x.empId === id);
+    return e ? `${e.name}(${e.empNo})` : `사원 ${id}`;
+  }, [emps]);
+
+  const locked = payroll !== null && payroll !== 'error' && payroll.locked;
+
+  const filtered = useMemo(() => (rows ?? []).filter((r) =>
+    (!fEmp || String(r.empId) === fEmp) && (!fItem || r.itemCode === fItem) && (!fSource || sourceKind(r) === fSource)), [rows, fEmp, fItem, fSource]);
+
+  const empOptions = useMemo(() => [...new Set((rows ?? []).map((r) => r.empId))].sort((a, b) => a - b), [rows]);
+
+  /** 사원별·항목별 합계(유효 행만). 항목 단위가 같은 값끼리 더한다. */
+  const totals = useMemo(() => {
+    const m = new Map<number, Map<string, { amount: number | null; quantity: number | null; unit: string | null }>>();
+    for (const r of filtered) {
+      if (r.status !== 'ACTIVE') continue;
+      const byItem = m.get(r.empId) ?? new Map();
+      const t = byItem.get(r.itemCode) ?? { amount: r.amount == null ? null : 0, quantity: r.quantity == null ? null : 0, unit: r.unit };
+      if (r.amount != null) t.amount = (t.amount ?? 0) + r.amount;
+      if (r.quantity != null) t.quantity = (t.quantity ?? 0) + r.quantity;
+      byItem.set(r.itemCode, t);
+      m.set(r.empId, byItem);
+    }
+    return [...m.entries()].sort((a, b) => a[0] - b[0]);
+  }, [filtered]);
+
+  const fail = (e: unknown, fallback: string) => {
+    toast(errText(e, fallback));
+    setReload((n) => n + 1);
+  };
+
+  const openForm = () => { setForm(blankForm()); setFormError(null); };
+
+  const changeMonth = (nextMonth: string) => {
+    if (!nextMonth || nextMonth === month) return;
+    setRows(null);
+    setLoadError(null);
+    setCancelling(null);
+    setCancelReason('');
+    setCancelError(null);
+    setCollected(null);
+    setMonth(nextMonth);
+  };
+
+  const submitManual = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!form) return;
+    const req = validateManual(form, month);
+    if (typeof req === 'string') { setFormError(req); return; }
+    setBusy(true);
+    try {
+      await api.manual(req);
+      setForm(null);
+      toast('원장에 넣었어요');
+      setReload((n) => n + 1);
+    } catch (err) {
+      setFormError(errText(err, '넣지 못했어요'));
+    } finally { setBusy(false); }
+  };
+
+  const openCancel = (r: PayrollInputRow) => { setCancelling(r); setCancelReason(''); setCancelError(null); };
+
+  const submitCancel = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!cancelling) return;
+    const reason = cancelReason.trim();
+    if (!reason) { setCancelError('취소 사유를 적어 주세요'); return; }
+    if (reason.length > REASON_MAX) { setCancelError(`사유는 ${REASON_MAX}자까지 적을 수 있어요`); return; }
+    setBusy(true);
+    try {
+      await api.cancel(cancelling.inputId, reason);
+      setCancelling(null);
+      toast('취소했어요');
+      setReload((n) => n + 1);
+    } catch (err) {
+      setCancelError(errText(err, '취소하지 못했어요'));
+    } finally { setBusy(false); }
+  };
+
+  const collect = async () => {
+    setBusy(true);
+    try {
+      const r = await api.collectCompLeave(month);
+      setCollected(r);
+      setReload((n) => n + 1);
+    } catch (err) {
+      fail(err, '보상휴가 기한 경과분을 반영하지 못했어요');
+    } finally { setBusy(false); }
+  };
+
+  const collectText = (r: CollectResult) => {
+    const parts = Object.entries(OUTCOME_LABEL).filter(([k]) => (r.outcomes[k] ?? 0) > 0).map(([k, l]) => `${l} ${r.outcomes[k]}건`);
+    if (r.skippedPosted > 0) parts.push(`다른 달에 이미 반영 ${r.skippedPosted}건`);
+    return `보상휴가 기한 경과분 반영(기준일 ${r.asOf}): ${parts.length ? parts.join(' · ') : '반영할 건이 없어요'}`;
+  };
+
+  const set = (patch: Partial<ManualForm>) => setForm((f) => (f ? { ...f, ...patch } : f));
+  const formItem = form ? INPUT_ITEMS.find((i) => i.code === form.itemCode) : undefined;
+
+  return (
+    <>
+      <PageHead
+        title="급여 입력 원장"
+        sub="근태 마감 자동분·수기 입력·소급 조정을 귀속월별로 확인해요"
+        right={<label className="field"><span className="field__label">귀속월</span><MonthField value={month} onChange={changeMonth} aria-label="귀속월" /></label>}
+      />
+
+      <Card i={1}>
+        <CardHead
+          title={`${month} 처리 단계`}
+          right={
+            <div className="btn-row">
+              <button type="button" className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로고침"><LuRefreshCw /></button>
+              <button type="button" className="glass pill" disabled={locked || busy} onClick={() => void collect()}>보상휴가 기한 경과분 반영</button>
+              <button type="button" className="btn btn--primary" disabled={locked || busy} onClick={openForm}><LuPlus /> 수기 입력</button>
+            </div>
+          }
+        />
+        <StageLine p={payroll} label="급여" />
+        <StageLine p={attendance} label="근태" />
+        {attendance !== null && attendance !== 'error' && (
+          <p className="sm">{attendance.stage === 'CLOSED'
+            ? <Badge tone="green">근태 마감됨</Badge>
+            : <><Badge tone="amber">근태 마감 전</Badge> <span className="muted">근태를 마감하면 연장·야간·휴일근로 분이 자동으로 들어와요</span></>}</p>
+        )}
+        {locked && <p className="badge badge--amber" role="note">{LOCK_REASON}</p>}
+        {collected && <p className="sm" role="status">{collectText(collected)}</p>}
+      </Card>
+
+      <Card i={2}>
+        <CardHead title="원장" sub={rows ? `${filtered.length}건` : '불러오는 중…'} right={<Segmented small options={VIEWS} value={view} onChange={setView} />} />
+        <div className="toolbar btn-row" role="group" aria-label="필터">
+          <select className="input" aria-label="사원 필터" value={fEmp} onChange={(e) => setFEmp(e.target.value)}>
+            <option value="">사원 전체</option>
+            {empOptions.map((id) => <option key={id} value={String(id)}>{empName(id)}</option>)}
+          </select>
+          <select className="input" aria-label="항목 필터" value={fItem} onChange={(e) => setFItem(e.target.value)}>
+            <option value="">항목 전체</option>
+            {INPUT_ITEMS.map((i) => <option key={i.code} value={i.code}>{i.label}</option>)}
+          </select>
+          <select className="input" aria-label="출처 필터" value={fSource} onChange={(e) => setFSource(e.target.value)}>
+            <option value="">출처 전체</option>
+            {(Object.keys(SOURCE_LABEL) as SourceKind[]).map((k) => <option key={k} value={k}>{SOURCE_LABEL[k]}</option>)}
+          </select>
+          {view === '목록' && (
+            <label className="sm"><input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} /> 취소 건 보기</label>
+          )}
+        </div>
+        {loadError && <p className="badge badge--red" role="alert">{loadError}</p>}
+
+        {view === '목록' ? (
+          filtered.length === 0 ? <p className="muted code-empty">{rows ? '이 달 원장에 들어온 값이 없어요' : '불러오는 중이에요…'}</p> : (
+            <div className="table-wrap">
+              <table className="code-table table--cards" aria-label="원장 목록">
+                <thead><tr><th>사원</th><th>항목</th><th>값</th><th>출처</th><th>근거</th><th>상태</th><th /></tr></thead>
+                <tbody>
+                  {filtered.map((r) => {
+                    const kind = sourceKind(r);
+                    return (
+                      <tr key={r.inputId} className={cx(r.status === 'CANCELLED' && 'off')}>
+                        <td className="table__main">{empName(r.empId)}</td>
+                        <td data-label="항목">{itemLabel(r.itemCode)}</td>
+                        <td data-label="값" className="num">{valueText(r)}</td>
+                        <td data-label="출처">{SOURCE_LABEL[kind]}{kind === 'RETRO' && <span className="muted sm"> ({dashMonth(r.sourceRef)}분)</span>}</td>
+                        <td data-label="근거">{r.reason ?? '—'}</td>
+                        <td data-label="상태">
+                          {r.status === 'ACTIVE' ? <Badge tone="green">유효</Badge> : <Badge>취소</Badge>}
+                          {r.status === 'CANCELLED' && r.cancelReason && <span className="muted sm"> {r.cancelReason}</span>}
+                        </td>
+                        <td className="btn-row code-table__actions">
+                          {r.status === 'ACTIVE' && (
+                            <button type="button" className="glass pill" disabled={locked || busy} title={locked ? LOCK_REASON : undefined} onClick={() => openCancel(r)}>취소</button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : (
+          totals.length === 0 ? <p className="muted code-empty">합계를 낼 유효한 값이 없어요</p> : (
+            <div className="table-wrap">
+              <table className="code-table table--cards" aria-label="사원별 합계">
+                <thead><tr><th>사원</th><th>항목</th><th>합계</th></tr></thead>
+                <tbody>
+                  {totals.flatMap(([empId, byItem]) => [...byItem.entries()].map(([code, t]) => (
+                    <tr key={`${empId}-${code}`}>
+                      <td className="table__main">{empName(empId)}</td>
+                      <td data-label="항목">{itemLabel(code)}</td>
+                      <td data-label="합계" className="num">{valueText(t)}</td>
+                    </tr>
+                  )))}
+                </tbody>
+              </table>
+            </div>
+          )
+        )}
+      </Card>
+
+      <Modal open={form !== null} onClose={() => setForm(null)} title="수기 입력">
+        {form && (
+          <form className="form" onSubmit={(e) => void submitManual(e)} noValidate aria-label="수기 입력">
+            <label className="field">
+              <span className="field__label">사원</span>
+              {emps.length > 0 ? (
+                <select className="input" value={form.empId} onChange={(e) => set({ empId: e.target.value })}>
+                  <option value="">사원 고르기</option>
+                  {emps.map((x) => <option key={x.empId} value={String(x.empId)}>{x.name}({x.empNo})</option>)}
+                </select>
+              ) : (
+                <input className="input" inputMode="numeric" placeholder="사원 ID" value={form.empId} onChange={(e) => set({ empId: e.target.value })} />
+              )}
+            </label>
+            <label className="field">
+              <span className="field__label">항목</span>
+              <select className="input" value={form.itemCode} onChange={(e) => set({ itemCode: e.target.value })}>
+                {INPUT_ITEMS.map((i) => <option key={i.code} value={i.code}>{i.label}</option>)}
+              </select>
+            </label>
+            <label className="sm">
+              <input type="checkbox" checked={form.retro} onChange={(e) => set({ retro: e.target.checked, originalMonth: e.target.checked ? prevMonth(month) : '' })} /> 앞 달 소급 조정
+            </label>
+            {form.retro && (
+              <label className="field">
+                <span className="field__label">원래 월</span>
+                <MonthField value={form.originalMonth} max={prevMonth(month)} onChange={(v) => set({ originalMonth: v })} aria-label="원래 월" />
+              </label>
+            )}
+            <label className="field">
+              <span className="field__label">금액(원)</span>
+              <input className="input" inputMode="numeric" value={form.amount} onChange={(e) => set({ amount: e.target.value })} />
+            </label>
+            <label className="field">
+              <span className="field__label">수량{formItem?.unit ? `(${UNIT_LABEL[formItem.unit] ?? formItem.unit})` : ''}</span>
+              <input className="input" inputMode="numeric" value={form.quantity} onChange={(e) => set({ quantity: e.target.value })} />
+            </label>
+            <p className="muted sm">금액과 수량 중 항목에 맞는 하나만 입력해요. 같은 사원·항목·월의 수기 값이 있으면 새 값으로 바뀌어요.{form.retro ? ' 소급 조정은 음수(차감)도 넣을 수 있어요.' : ''}</p>
+            <label className="field">
+              <span className="field__label">근거</span>
+              <textarea className="input" rows={3} maxLength={REASON_MAX} value={form.reason} onChange={(e) => set({ reason: e.target.value })} />
+            </label>
+            {formError && <p className="badge badge--red" role="alert">{formError}</p>}
+            <div className="form__actions">
+              <button type="button" className="glass pill" onClick={() => setForm(null)}>닫기</button>
+              <button type="submit" className="btn btn--primary" disabled={busy}>넣기</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={cancelling !== null} onClose={() => setCancelling(null)} title="원장 값 취소">
+        {cancelling && (
+          <form className="form" onSubmit={(e) => void submitCancel(e)} noValidate aria-label="원장 값 취소">
+            <p className="sm">{empName(cancelling.empId)} · {itemLabel(cancelling.itemCode)} {valueText(cancelling)} ({SOURCE_LABEL[sourceKind(cancelling)]})을 취소할까요?</p>
+            {AUTO_NOTICE[sourceKind(cancelling)] && <p className="muted sm" role="note">{AUTO_NOTICE[sourceKind(cancelling)]}</p>}
+            <label className="field">
+              <span className="field__label">취소 사유</span>
+              <textarea className="input" rows={3} maxLength={REASON_MAX} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+            </label>
+            {cancelError && <p className="badge badge--red" role="alert">{cancelError}</p>}
+            <div className="form__actions">
+              <button type="button" className="glass pill" onClick={() => setCancelling(null)}>닫기</button>
+              <button type="submit" className="btn btn--primary" disabled={busy}>취소하기</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+    </>
+  );
+}

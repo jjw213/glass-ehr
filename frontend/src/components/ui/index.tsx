@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
 import { avatarText } from '../../lib/avatarText';
 
@@ -102,19 +102,71 @@ export function Sparkline({ data, color = '#fff', height = 34 }: { data: number[
 }
 
 /* ---------- Modal / sheet ---------- */
+/** 아래로 끌어 닫는 기준: 이만큼 내리거나(px) 빠르게 내리면(px/ms, 짧게 튕기기) 닫는다. */
+const SHEET_CLOSE_PX = 100;
+const SHEET_FLICK_SPEED = 0.6;
+const SHEET_FLICK_MIN_PX = 24;
+
 export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const grabRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; y: number; t: number; dy: number } | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
+  useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
+
+  /*
+   * 휴대폰 아래 시트: 위쪽 손잡이·제목 줄을 아래로 끌면 시트가 따라 내려오고, 충분히 내리거나 빠르게 튕기면 닫힌다.
+   * 덜 내리면 제자리로 돌아간다. 손잡이는 좁은 화면에서만 보이므로(CSS) 데스크탑 창에는 영향이 없다.
+   */
+  const setPanel = (transform: string, transition: string) => {
+    const el = panelRef.current;
+    if (!el) return;
+    el.style.transition = transition;
+    el.style.transform = transform;
+  };
+  const onDragStart = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (closeTimer.current) return;
+    // 넓은 화면(가운데 창)에서는 손잡이가 숨겨져 있고, 그때는 제목을 끌어도 아무 일도 하지 않는다.
+    if (!grabRef.current || getComputedStyle(grabRef.current).display === 'none') return;
+    drag.current = { id: e.pointerId, y: e.clientY, t: performance.now(), dy: 0 };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setPanel('translateY(0px)', 'none');
+  };
+  const onDragMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    d.dy = Math.max(0, e.clientY - d.y);
+    setPanel(`translateY(${d.dy}px)`, 'none');
+  };
+  const onDragEnd = (e: ReactPointerEvent<HTMLElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    drag.current = null;
+    const elapsed = Math.max(1, performance.now() - d.t);
+    const flick = d.dy >= SHEET_FLICK_MIN_PX && d.dy / elapsed >= SHEET_FLICK_SPEED;
+    if (e.type !== 'pointercancel' && (d.dy >= SHEET_CLOSE_PX || flick)) {
+      setPanel('translateY(100%)', 'transform 0.2s ease-in');
+      closeTimer.current = setTimeout(() => { closeTimer.current = null; onClose(); }, 200);
+    } else {
+      setPanel('translateY(0px)', 'transform 0.2s ease-out');
+    }
+  };
+  const dragHandlers = { onPointerDown: onDragStart, onPointerMove: onDragMove, onPointerUp: onDragEnd, onPointerCancel: onDragEnd };
+
   if (!open) return null;
   return (
     <div className="modal" onClick={onClose}>
-      <div className="glass modal__panel" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
-        <div className="modal__grab" />
-        <h3 className="modal__title">{title}</h3>
+      <div ref={panelRef} className="glass modal__panel" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <div ref={grabRef} className="modal__grab" data-testid="modal-grab" aria-hidden {...dragHandlers} />
+        <h3 className="modal__title" {...dragHandlers}>{title}</h3>
         {children}
       </div>
     </div>

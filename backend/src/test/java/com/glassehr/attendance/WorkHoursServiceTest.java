@@ -55,6 +55,299 @@ class WorkHoursServiceTest {
     private WorkPolicyService policies;
     private WorkHoursService service;
     private WorkPeriodGuard periodGuard;
+    private AttendanceRecordPolicyService recordPolicies;
+    private AttendanceExceptionRequestRepository exceptions;
+
+    // --- 일별 근무 실적(#285): 근태 실적 기준 정책별 ---
+
+    private static AttendanceRecordPolicyService.VersionView recordPolicy(AttendanceRecordPolicyService.RecordMode mode,
+            AttendanceRecordPolicyService.MissingPunch missing, boolean late, int lateGrace, boolean early,
+            int earlyGrace) {
+        return new AttendanceRecordPolicyService.VersionView(LocalDate.of(2099, 1, 1), "정책", null, null, mode,
+                missing, late, lateGrace, early, earlyGrace, false, true, null, "hr1", null);
+    }
+
+    private static final AttendanceRecordPolicyService.VersionView SCHEDULE = recordPolicy(
+            AttendanceRecordPolicyService.RecordMode.SCHEDULE, null, false, 0, false, 0);
+
+    private static AttendanceRecordPolicyService.VersionView punchPolicy(AttendanceRecordPolicyService.MissingPunch m) {
+        return recordPolicy(AttendanceRecordPolicyService.RecordMode.PUNCH, m, false, 0, false, 0);
+    }
+
+    /** 날짜별 적용 정책. fn 이 null 을 주는 날은 정책 없음. */
+    private void recordPolicyIs(java.util.function.Function<LocalDate, AttendanceRecordPolicyService.VersionView> fn) {
+        when(recordPolicies.versionsByDate(eq(ENTER), eq(EMP), any(), any())).thenAnswer(inv -> {
+            Map<LocalDate, AttendanceRecordPolicyService.VersionView> m = new java.util.HashMap<>();
+            LocalDate to = inv.getArgument(3);
+            for (LocalDate d = inv.getArgument(2); !d.isAfter(to); d = d.plusDays(1)) {
+                AttendanceRecordPolicyService.VersionView v = fn.apply(d);
+                if (v != null) {
+                    m.put(d, v);
+                }
+            }
+            return m;
+        });
+    }
+
+    @Test
+    void 간주_정책이면_출근_기록_없이도_소정근로시간을_일한_것으로_본다() {
+        recordPolicyIs(d -> SCHEDULE);
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+        DailyWorkSummaryRow wed = rows.get(2);
+        assertThat(wed.workedMinutes()).isEqualTo(480);
+        assertThat(wed.regularMinutes()).isEqualTo(480);
+        assertThat(wed.breakMinutes()).isEqualTo(60);
+        assertThat(wed.workStart()).isNull();
+        assertThat(wed.issues()).isNull();
+        assertThat(wed.recordMode()).isEqualTo("SCHEDULE");
+        // 휴무일·주휴일은 근무일정 구간이 없다
+        assertThat(rows.get(5).workedMinutes()).isZero();
+        assertThat(rows.get(6).workedMinutes()).isZero();
+    }
+
+    @Test
+    void 간주_정책은_퇴직일_이후의_근로를_집계하지_않는다() {
+        recordPolicyIs(d -> SCHEDULE);
+        Employee employee = employees.findByEnterCdAndEmpId(ENTER, EMP).orElseThrow();
+        when(employee.getHireDate()).thenReturn(LocalDate.of(2099, 1, 1));
+        when(employee.getRetireDate()).thenReturn(MON.plusDays(2));
+
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+
+        assertThat(rows.subList(0, 3)).extracting(DailyWorkSummaryRow::workedMinutes)
+                .containsExactly(480, 480, 480);
+        assertThat(rows.subList(3, 7)).extracting(DailyWorkSummaryRow::workedMinutes)
+                .containsExactly(0, 0, 0, 0);
+    }
+
+    @Test
+    void 간주_정책은_출퇴근_기록과_관계없이_근무일정대로이고_종일_휴가와_반차를_뺀다() {
+        recordPolicyIs(d -> SCHEDULE);
+        LocalDate wed = MON.plusDays(2);
+        punchesAre(punch(AttendancePunch.Type.IN, wed.atTime(7, 0)), punch(AttendancePunch.Type.OUT, wed.atTime(22, 0)));
+        when(leaves.approvedLeaves(any(), anyLong(), any(), any())).thenReturn(Map.of(
+                MON, new WorkHoursCalculator.Leave(WorkHoursCalculator.LeaveKind.FULL_DAY, 480, true),
+                MON.plusDays(1), new WorkHoursCalculator.Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_AM, 240, true)));
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+        assertThat(rows.get(2).workedMinutes()).isEqualTo(480);
+        assertThat(rows.get(2).overtimeMinutes()).isZero();
+        assertThat(rows.get(0).workedMinutes()).isZero();
+        // 오전 반차 240분(휴게 아닌 분): 09:00~12:00 180분 + 13:00~14:00 60분을 빼고 14:00~18:00 240분
+        assertThat(rows.get(1).workedMinutes()).isEqualTo(240);
+    }
+
+    @Test
+    void 간주_정책에서_승인된_연장근로_신청은_집계에_들어간다() {
+        recordPolicyIs(d -> SCHEDULE);
+        LocalDate wed = MON.plusDays(2);
+        when(overtimes.approvedWork(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(List.of(
+                new ApprovedOvertimeProvider.ApprovedWork(wed, wed.atTime(18, 0), wed.atTime(20, 30), 30)));
+        when(overtimes.approvedDates(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(Set.of(wed));
+        DailyWorkSummaryRow w = service.recalculate(ENTER, EMP, wed, wed, "hr1").get(2);
+        assertThat(w.workedMinutes()).isEqualTo(600);
+        assertThat(w.overtimeMinutes()).isEqualTo(120);
+        assertThat(w.issues()).isNull();
+    }
+
+    @Test
+    void 자정을_넘긴_승인근로와_다음_날_일정의_겹친_시각은_한_번만_집계한다() {
+        recordPolicyIs(d -> SCHEDULE);
+        LocalDate tue = MON.plusDays(1);
+        when(overtimes.approvedWork(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(List.of(
+                new ApprovedOvertimeProvider.ApprovedWork(MON, MON.atTime(22, 0), tue.atTime(10, 0), 0)));
+        when(overtimes.approvedDates(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(Set.of(MON));
+
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, tue, "hr1");
+
+        assertThat(rows.get(0).workedMinutes()).isEqualTo(1200); // 일정 480분 + 신청 720분
+        assertThat(rows.get(1).workedMinutes()).isEqualTo(420); // 09:00~10:00 중복을 제외한 일정
+        assertThat(rows.get(0).workedMinutes() + rows.get(1).workedMinutes()).isEqualTo(1620);
+    }
+
+    @Test
+    void 다음_날짜에서는_앞_날짜의_휴게를_뺀_실근로_구간만_뺀다() {
+        // 월 22:00~화 07:00(휴게 05:00~06:00) 야간조 다음 화 05:00~14:00(휴게 10:00~11:00) 주간조: 실제 겹친 근로는 06:00~07:00 뿐.
+        LocalDate tue = MON.plusDays(1);
+        WorkHoursCalculator.Interval monWork = new WorkHoursCalculator.Interval(MON.atTime(22, 0), tue.atTime(7, 0));
+        List<WorkHoursCalculator.Interval> monBreaks = List.of(
+                new WorkHoursCalculator.Interval(tue.atTime(5, 0), tue.atTime(6, 0)));
+        List<WorkHoursCalculator.Interval> claimed = WorkHoursService.actualWork(List.of(monWork), monBreaks);
+
+        List<WorkHoursCalculator.Interval> tueWork = WorkHoursService.excludeClaimedWork(
+                List.of(new WorkHoursCalculator.Interval(tue.atTime(5, 0), tue.atTime(14, 0))), claimed);
+        List<WorkHoursCalculator.Interval> tueActual = WorkHoursService.actualWork(tueWork,
+                List.of(new WorkHoursCalculator.Interval(tue.atTime(10, 0), tue.atTime(11, 0))));
+
+        java.util.function.ToLongFunction<List<WorkHoursCalculator.Interval>> minutes = l -> l.stream()
+                .mapToLong(i -> java.time.Duration.between(i.start(), i.end()).toMinutes()).sum();
+        assertThat(minutes.applyAsLong(claimed)).isEqualTo(480);
+        assertThat(tueWork).containsExactly(
+                new WorkHoursCalculator.Interval(tue.atTime(5, 0), tue.atTime(6, 0)),
+                new WorkHoursCalculator.Interval(tue.atTime(7, 0), tue.atTime(14, 0)));
+        assertThat(minutes.applyAsLong(claimed) + minutes.applyAsLong(tueActual)).isEqualTo(900);
+    }
+
+    @Test
+    void 간주_정책에서_휴일근로_신청의_휴게는_구간_안의_근무유형_휴게와_중복_공제하지_않는다() {
+        recordPolicyIs(d -> SCHEDULE);
+        LocalDate sun = MON.plusDays(6);
+        when(overtimes.approvedWork(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(List.of(
+                new ApprovedOvertimeProvider.ApprovedWork(sun, sun.atTime(9, 0), sun.atTime(18, 0), 60)));
+        when(overtimes.approvedDates(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(Set.of(sun));
+        DailyWorkSummaryRow r = service.recalculate(ENTER, EMP, sun, sun, "hr1").get(6);
+        // 09:00~18:00 540분 − 휴게 60분(근무유형 휴게 12:00~13:00 으로 충당) = 480분
+        assertThat(r.workedMinutes()).isEqualTo(480);
+        assertThat(r.breakMinutes()).isEqualTo(60);
+        assertThat(r.holidayMinutes()).isEqualTo(480);
+    }
+
+    @Test
+    void 신청_휴게는_구간_안의_기존_휴게를_먼저_치고_모자란_분만_앞쪽_틈에_둔다() {
+        LocalDate d = MON;
+        ApprovedOvertimeProvider.ApprovedWork w =
+                new ApprovedOvertimeProvider.ApprovedWork(d, d.atTime(9, 0), d.atTime(18, 0), 90);
+        List<WorkHoursCalculator.Interval> existing = List.of(
+                new WorkHoursCalculator.Interval(d.atTime(8, 30), d.atTime(9, 30)),
+                new WorkHoursCalculator.Interval(d.atTime(12, 0), d.atTime(13, 0)));
+        // 구간 안 기존 휴게 30 + 60 = 90분이라 더 둘 게 없다
+        assertThat(WorkHoursService.requestBreaks(w, existing)).isEmpty();
+        ApprovedOvertimeProvider.ApprovedWork longer =
+                new ApprovedOvertimeProvider.ApprovedWork(d, d.atTime(9, 0), d.atTime(18, 0), 120);
+        assertThat(WorkHoursService.requestBreaks(longer, existing)).containsExactly(
+                new WorkHoursCalculator.Interval(d.atTime(9, 30), d.atTime(10, 0)));
+        assertThat(WorkHoursService.requestBreaks(longer, List.of())).containsExactly(
+                new WorkHoursCalculator.Interval(d.atTime(9, 0), d.atTime(11, 0)));
+    }
+
+    private static AttendanceExceptionRequest approvedException(LocalDate d, AttendanceExceptionRequest.Kind kind,
+            Integer minutes) {
+        AttendanceExceptionRequest r = new AttendanceExceptionRequest(ENTER, EMP, d, kind, minutes, "사유",
+                d.atStartOfDay());
+        r.decide(AttendanceExceptionRequest.Status.APPROVED, d.atStartOfDay());
+        return r;
+    }
+
+    @Test
+    void 간주_정책에서_승인된_결근_지각_조퇴_신청을_근무일정에서_뺀다() {
+        recordPolicyIs(d -> SCHEDULE);
+        LocalDate tue = MON.plusDays(1);
+        LocalDate wed = MON.plusDays(2);
+        when(exceptions.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(ENTER, EMP, MON, MON.plusDays(6),
+                List.of(AttendanceExceptionRequest.Status.APPROVED))).thenReturn(List.of(
+                        approvedException(MON, AttendanceExceptionRequest.Kind.ABSENT, null),
+                        approvedException(tue, AttendanceExceptionRequest.Kind.LATE, 30),
+                        approvedException(wed, AttendanceExceptionRequest.Kind.LATE, 60),
+                        approvedException(wed, AttendanceExceptionRequest.Kind.EARLY_LEAVE, 120)));
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+        assertThat(rows.get(0).workedMinutes()).isZero();
+        assertThat(rows.get(0).issues()).isEqualTo(WorkHoursService.ISSUE_EXCEPTION_ABSENT);
+        // 09:30~18:00, 휴게 60분 → 450분
+        assertThat(rows.get(1).workedMinutes()).isEqualTo(450);
+        assertThat(rows.get(1).issues()).isEqualTo(WorkHoursService.ISSUE_LATE);
+        // 10:00~16:00, 휴게 60분 → 300분
+        assertThat(rows.get(2).workedMinutes()).isEqualTo(300);
+        assertThat(rows.get(2).issues()).contains(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
+        assertThat(rows.get(3).workedMinutes()).isEqualTo(480);
+    }
+
+    @Test
+    void 타각_정책인_날은_승인된_예외_신청을_반영하지_않는다() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        LocalDate wed = MON.plusDays(2);
+        punchesAre(punch(AttendancePunch.Type.IN, wed.atTime(9, 0)), punch(AttendancePunch.Type.OUT, wed.atTime(18, 0)));
+        when(exceptions.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(any(), anyLong(), any(), any(), any()))
+                .thenReturn(List.of(approvedException(wed, AttendanceExceptionRequest.Kind.ABSENT, null)));
+        DailyWorkSummaryRow w = service.recalculate(ENTER, EMP, wed, wed, "hr1").get(2);
+        assertThat(w.workedMinutes()).isEqualTo(480);
+        assertThat(w.issues()).isNull();
+    }
+
+    @Test
+    void 타각_정책_미타각_출근_간주면_근무일정대로_채우고_표시한다() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.DEEM_PRESENT));
+        DailyWorkSummaryRow w = service.recalculate(ENTER, EMP, MON, MON, "hr1").get(2);
+        assertThat(w.workedMinutes()).isEqualTo(480);
+        assertThat(w.issues()).isEqualTo(WorkHoursService.ISSUE_MISSING_PUNCH_DEEMED);
+        assertThat(w.recordMode()).isEqualTo("PUNCH");
+    }
+
+    @Test
+    void 타각_정책_미타각_출근_간주는_퇴직일_이후의_근로를_집계하지_않는다() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.DEEM_PRESENT));
+        Employee employee = employees.findByEnterCdAndEmpId(ENTER, EMP).orElseThrow();
+        when(employee.getRetireDate()).thenReturn(MON.plusDays(2));
+
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+
+        assertThat(rows.subList(0, 3)).extracting(DailyWorkSummaryRow::workedMinutes)
+                .containsExactly(480, 480, 480);
+        assertThat(rows.subList(3, 7)).extracting(DailyWorkSummaryRow::workedMinutes)
+                .containsExactly(0, 0, 0, 0);
+        assertThat(rows.subList(3, 7)).extracting(DailyWorkSummaryRow::issues)
+                .containsOnlyNulls();
+    }
+
+    @Test
+    void 타각_정책_미타각_확인_필요면_0분과_확인_표시() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.NEEDS_REVIEW));
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+        assertThat(rows.get(2).workedMinutes()).isZero();
+        assertThat(rows.get(2).issues()).isEqualTo(WorkHoursService.ISSUE_MISSING_PUNCH_REVIEW);
+        // 휴무일·주휴일에는 미타각 처리를 하지 않는다
+        assertThat(rows.get(5).issues()).isNull();
+        assertThat(rows.get(6).issues()).isNull();
+    }
+
+    @Test
+    void 타각_정책_미타각_결근이면_0분이고_표시가_없다() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        DailyWorkSummaryRow w = service.recalculate(ENTER, EMP, MON, MON, "hr1").get(2);
+        assertThat(w.workedMinutes()).isZero();
+        assertThat(w.issues()).isNull();
+    }
+
+    @Test
+    void 타각_정책_지각_조퇴_자동_판정은_허용_분을_넘으면_표시하고_실근로는_그대로() {
+        recordPolicyIs(d -> recordPolicy(AttendanceRecordPolicyService.RecordMode.PUNCH,
+                AttendanceRecordPolicyService.MissingPunch.ABSENT, true, 10, true, 5));
+        LocalDate wed = MON.plusDays(2);
+        LocalDate thu = MON.plusDays(3);
+        punchesAre(punch(AttendancePunch.Type.IN, wed.atTime(9, 11)), punch(AttendancePunch.Type.OUT, wed.atTime(17, 54)),
+                punch(AttendancePunch.Type.IN, thu.atTime(9, 10)), punch(AttendancePunch.Type.OUT, thu.atTime(17, 55)));
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, wed, wed, "hr1");
+        assertThat(rows.get(2).issues()).isEqualTo("LATE,EARLY_LEAVE");
+        assertThat(rows.get(2).workedMinutes()).isEqualTo(463);
+        assertThat(rows.get(3).issues()).isNull();
+    }
+
+    @Test
+    void 같은_달_안에서_정책이_바뀌면_날짜별로_그날_방식으로_계산한다() {
+        LocalDate wed = MON.plusDays(2);
+        recordPolicyIs(d -> d.isBefore(wed) ? SCHEDULE
+                : punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+        assertThat(rows.get(1).workedMinutes()).isEqualTo(480);
+        assertThat(rows.get(1).recordMode()).isEqualTo("SCHEDULE");
+        assertThat(rows.get(2).workedMinutes()).isZero();
+        assertThat(rows.get(2).recordMode()).isEqualTo("PUNCH");
+    }
+
+    @Test
+    void 기존_법인_타각_결근_정책은_정책_도입_전과_같은_결과() {
+        // V089 가 기존 법인에 만든 기본 정책(PUNCH·미타각 결근·지각 조퇴 판정 끔)은 #285 이전 결과를 바꾸지 않는다.
+        LocalDate wed = MON.plusDays(2);
+        punchesAre(punch(AttendancePunch.Type.IN, MON.atTime(8, 0)), punch(AttendancePunch.Type.OUT, MON.atTime(23, 0)),
+                punch(AttendancePunch.Type.IN, wed.atTime(9, 30)));
+        List<DailyWorkSummaryRow> before = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        List<DailyWorkSummaryRow> after = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+        assertThat(after).hasSameSizeAs(before);
+        for (int i = 0; i < before.size(); i++) {
+            assertThat(after.get(i)).usingRecursiveComparison().ignoringFields("recordMode").isEqualTo(before.get(i));
+            assertThat(after.get(i).recordMode()).isEqualTo("PUNCH");
+            assertThat(before.get(i).recordMode()).isNull();
+        }
+    }
 
     @Test
     void 근태_월이_마감되면_그_월_재계산을_거부하고_집계를_지우지_않는다() {
@@ -196,9 +489,13 @@ class WorkHoursServiceTest {
         policies = mock(WorkPolicyService.class);
         when(policies.resolved(ENTER)).thenReturn(WorkPolicyService.Resolved.NONE);
         periodGuard = mock(WorkPeriodGuard.class);
+        recordPolicies = mock(AttendanceRecordPolicyService.class);
+        exceptions = mock(AttendanceExceptionRequestRepository.class);
         service = new WorkHoursService(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules,
-                employees, policies, periodGuard, clock);
-        when(employees.findByEnterCdAndEmpId(ENTER, EMP)).thenReturn(Optional.of(mock(Employee.class)));
+                employees, policies, periodGuard, recordPolicies, exceptions, clock);
+        Employee employee = mock(Employee.class);
+        when(employee.getHireDate()).thenReturn(LocalDate.of(2099, 1, 1));
+        when(employees.findByEnterCdAndEmpId(ENTER, EMP)).thenReturn(Optional.of(employee));
         when(assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(ENTER, EMP)).thenReturn(List.of(
                 new EmpWorkPattern(ENTER, EMP, PATTERN, LocalDate.of(2099, 1, 1), null, "hr1", LocalDateTime.now())));
         when(patterns.findByEnterCdAndPatternId(ENTER, PATTERN)).thenReturn(Optional.of(dayPattern()));
