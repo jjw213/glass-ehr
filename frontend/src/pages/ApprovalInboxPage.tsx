@@ -8,6 +8,7 @@ import {
 import type { FormRequestDetail } from '../api/forms';
 import type { OvertimeRequestView } from '../api/overtime';
 import { proofUrl, UNIT_LABEL, type LeaveView } from '../api/leave';
+import { EXCEPTION_KIND_LABEL, type ExceptionView } from '../api/attendanceExceptions';
 import { FormValuesView } from '../components/FormFields';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 import { useStore } from '../state/store';
@@ -15,8 +16,12 @@ import { useStore } from '../state/store';
 /** 사용자 신청서(CUSTOM:양식 키)는 제출 당시 버전의 칸과 값으로 그린다(#218). */
 const isFormDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: FormRequestDetail } =>
   doc.summary.requestType.startsWith('CUSTOM:') && !!doc.requestDetail && 'fields' in doc.requestDetail;
-const isOvertimeDetail = (d: OvertimeRequestView | FormRequestDetail | LeaveView): d is OvertimeRequestView => 'workKind' in d;
-const isLeaveDetail = (d: OvertimeRequestView | FormRequestDetail | LeaveView): d is LeaveView => 'leaveTypeCode' in d;
+type Detail = NonNullable<DocDetail['requestDetail']>;
+const isOvertimeDetail = (d: Detail): d is OvertimeRequestView => 'workKind' in d;
+const isLeaveDetail = (d: Detail): d is LeaveView => 'leaveTypeCode' in d;
+/** 근태 예외 신청(결근·지각·조퇴, #285). */
+const isExceptionDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: ExceptionView } =>
+  doc.summary.requestType === 'ATTENDANCE_EXCEPTION' && !!doc.requestDetail && 'kind' in doc.requestDetail;
 
 /**
  * 결재함 (#30 공통 결재 모듈, 모든 사원). 결재할 문서·처리한 문서·내가 올린 문서를 보고 승인·반려·회수한다.
@@ -141,6 +146,17 @@ function DocModal({ api, approvalId, onClose, onChanged }: { api: ApprovalApi; a
                 <dt>근로 구분</dt><dd>{WORK_KIND_LABEL[doc.requestDetail.workKind]}</dd>
                 <dt>예정 시간</dt><dd>{shortDateTime(doc.requestDetail.startAt)}–{shortDateTime(doc.requestDetail.endAt)} ({hm(doc.requestDetail.plannedMinutes)})</dd>
                 <dt>휴게 시간</dt><dd>{hm(doc.requestDetail.breakMinutes)}</dd>
+                <dt>신청 사유</dt><dd>{doc.requestDetail.reason}</dd>
+              </dl>
+            </section>
+          )}
+          {isExceptionDetail(doc) && (
+            <section aria-label="신청 내용">
+              <h4>신청 내용</h4>
+              <dl>
+                <dt>구분</dt><dd>{EXCEPTION_KIND_LABEL[doc.requestDetail.kind]}</dd>
+                <dt>근무일</dt><dd>{doc.requestDetail.workDate}</dd>
+                {doc.requestDetail.minutes !== null && <><dt>시간</dt><dd>{doc.requestDetail.minutes}분</dd></>}
                 <dt>신청 사유</dt><dd>{doc.requestDetail.reason}</dd>
               </dl>
             </section>

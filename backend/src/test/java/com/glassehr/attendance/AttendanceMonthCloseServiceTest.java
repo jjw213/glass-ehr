@@ -79,19 +79,25 @@ class AttendanceMonthCloseServiceTest {
         when(periods.stage(ENTER, ATT, NOV)).thenReturn("REVIEW");
         when(mapper.pendingCorrections(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of());
+        when(mapper.pendingExceptions(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.missingOuts(ENTER, FROM, TO)).thenReturn(List.of());
+        when(mapper.missingPunchReviews(ENTER, FROM, TO)).thenReturn(List.of());
     }
 
     @Test
     void 점검_목록은_결재_중_정정_휴가와_퇴근_누락을_모으고_채워진_퇴근_누락은_막지_않는다() {
         when(mapper.pendingCorrections(ENTER, FROM, TO)).thenReturn(List.of(item("CORRECTION", false)));
         when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of(item("LEAVE", false)));
+        when(mapper.pendingExceptions(ENTER, FROM, TO)).thenReturn(List.of(item("EXCEPTION", false)));
         when(mapper.missingOuts(ENTER, FROM, TO))
                 .thenReturn(List.of(item("MISSING_OUT", false), item("MISSING_OUT", true)));
+        when(mapper.missingPunchReviews(ENTER, FROM, TO))
+                .thenReturn(List.of(item("MISSING_PUNCH_REVIEW", false)));
         AttendanceMonthCloseService.Checklist c = service.checklist(ENTER, NOV);
         assertThat(c.items()).extracting(CheckItem::kind)
-                .containsExactly("CORRECTION", "LEAVE", "MISSING_OUT", "MISSING_OUT");
-        assertThat(c.blocking()).isEqualTo(3);
+                .containsExactly("CORRECTION", "LEAVE", "EXCEPTION", "MISSING_OUT", "MISSING_OUT",
+                        "MISSING_PUNCH_REVIEW");
+        assertThat(c.blocking()).isEqualTo(5);
         assertThat(c.stage()).isEqualTo("REVIEW");
     }
 
@@ -100,6 +106,17 @@ class AttendanceMonthCloseServiceTest {
         String xml = new ClassPathResource("mapper/attendance/AttendanceMonthCloseMapper.xml")
                 .getContentAsString(StandardCharsets.UTF_8);
         assertThat(xml).contains("LIKE '%,OUT_SET_TO_SCHEDULE,%'");
+    }
+
+    @Test
+    void 미타각_확인_점검은_재직_기간의_집계만_조회한다() throws Exception {
+        String xml = new ClassPathResource("mapper/attendance/AttendanceMonthCloseMapper.xml")
+                .getContentAsString(StandardCharsets.UTF_8);
+        String query = xml.substring(xml.indexOf("<select id=\"missingPunchReviews\""),
+                xml.indexOf("</select>", xml.indexOf("<select id=\"missingPunchReviews\"")));
+        assertThat(query)
+                .contains("e.hire_date &lt;= s.work_date")
+                .contains("e.retire_date IS NULL OR e.retire_date &gt;= s.work_date");
     }
 
     @Test

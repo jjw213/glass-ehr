@@ -98,6 +98,9 @@ public class AnnualLeaveAttendanceSource {
                 }
                 case HALF_DAY_ABSENT ->
                         unresolved.add("출근율 처리 기준이 없는 날이에요(" + d.status() + "): " + d.date());
+                case NEEDS_REVIEW ->
+                        // #285 미타각 확인 필요: 결근으로 세지도, 출근으로 단정하지도 않는다(담당자 확인 뒤 재계산).
+                        unresolved.add("출근 기록 확인이 필요한 날이 있어요: " + d.date());
             }
         }
         List<DateRange> deemed = new ArrayList<>(statutory);

@@ -121,6 +121,7 @@ class AttendanceCloseCorrectionFlowTest {
         when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(e));
         when(mapper.pendingCorrections(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of());
+        when(mapper.pendingExceptions(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.missingOuts(ENTER, FROM, TO)).thenReturn(List.of());
 
         guard = new WorkPeriodGuard(store);

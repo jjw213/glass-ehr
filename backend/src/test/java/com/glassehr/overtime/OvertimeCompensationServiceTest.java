@@ -325,6 +325,33 @@ class OvertimeCompensationServiceTest {
     }
 
     @Test
+    void 겹치는_근로_구간은_합친_뒤_보상휴가의_야간을_차감한다() {
+        LocalDate next = DAY.plusDays(1);
+        when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
+                ENTER, 7L, DAY.minusDays(1), DAY.plusDays(1), OvertimeRequest.Status.APPROVED,
+                CompensationMethod.COMP_LEAVE)).thenReturn(List.of(
+                request(OvertimeRequest.Kind.OVERTIME, DAY.atTime(21, 0), DAY.atTime(23, 0))));
+
+        WorkHoursCalculator.Interval scheduled = new WorkHoursCalculator.Interval(
+                DAY.atTime(14, 0), DAY.atTime(23, 0));
+        WorkHoursCalculator.Interval compLeave = new WorkHoursCalculator.Interval(
+                DAY.atTime(21, 0), DAY.atTime(23, 0));
+        WorkHoursCalculator.Interval premium = new WorkHoursCalculator.Interval(
+                DAY.atTime(23, 0), next.atTime(1, 0));
+        List<WorkHoursCalculator.Interval> breaks =
+                List.of(new WorkHoursCalculator.Interval(DAY.atTime(18, 0), DAY.atTime(19, 0)));
+        WorkHoursCalculator.DayResult raw = new WorkHoursCalculator.DayResult(DAY,
+                WorkHoursCalculator.DayKind.WORKDAY, 480, null, 0, 0, 600, 0, 0, 120, 180, 0, 0);
+        WorkHoursService.WorkSpan span = new WorkHoursService.WorkSpan(
+                List.of(scheduled, compLeave, premium), breaks, raw, WorkPolicyRules.SYSTEM_DEFAULT, 480);
+        Map<LocalDate, DailyWorkSummaryRow> rows =
+                Map.of(DAY, actual(DAY, "WORKDAY", DAY.atTime(14, 0), next.atTime(1, 0), 120, 0, 0));
+
+        assertThat(service.compLeavePayrollDeductions(ENTER, 7L, DAY, DAY, rows, Map.of(DAY, span)))
+                .containsExactly(new OvertimeCompensationService.PayrollDeduction(DAY, 0, 60, 0, 0));
+    }
+
+    @Test
     void 휴일근로_보상휴가는_그_날_실제로_먼저_한_근로를_기준시간에서_뺀다() {
         // 9~17시 근로 후 17~19시 보상휴가 신청: 기준 8시간(480분)을 이미 채워 120분 모두 초과분.
         when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusAndCompMethodOrderByWorkDateAscStartAtAsc(
