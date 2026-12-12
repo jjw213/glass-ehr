@@ -7,8 +7,8 @@ import { moduleEnabled } from '../nav';
 const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
 export const shouldRestoreServerSession = (mode: 'http' | 'mock') => mode === 'http';
 
-export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'leaves' | 'leavePromotion' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso' | 'targetRules' | 'forms' | 'formRequests' | 'attendanceStatus' | 'attendanceRecordPolicies' | 'attendanceExceptions' | 'payrollInputs';
-export const PAGE_IDS: PageId[] = ['home', 'attendance', 'attendanceStatus','flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'leaves', 'leavePromotion', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso', 'targetRules', 'forms', 'formRequests', 'attendanceRecordPolicies', 'attendanceExceptions', 'payrollInputs'];
+export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'leaves' | 'leavePromotion' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso' | 'targetRules' | 'forms' | 'formRequests' | 'attendanceStatus' | 'attendanceRecordPolicies' | 'attendanceExceptions' | 'payrollInputs' | 'attendanceClosing';
+export const PAGE_IDS: PageId[] = ['home', 'attendance', 'attendanceStatus','flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'leaves', 'leavePromotion', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso', 'targetRules', 'forms', 'formRequests', 'attendanceRecordPolicies', 'attendanceExceptions', 'payrollInputs', 'attendanceClosing'];
 export type SceneId = 'sunset' | 'dawn' | 'night';
 
 interface Toast { id: number; text: string }
@@ -52,8 +52,9 @@ interface Store {
 
 const Ctx = createContext<Store | null>(null);
 
+/** 해시 `#화면?값=…` 에서 화면만 본다. `?` 뒤는 화면이 직접 읽는다(예: 근태 마감 탭·월, #301). */
 const readHash = (): PageId => {
-  const h = window.location.hash.slice(1) as PageId;
+  const h = window.location.hash.slice(1).split('?')[0] as PageId;
   return PAGE_IDS.includes(h) ? h : 'home';
 };
 
