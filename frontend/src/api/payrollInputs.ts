@@ -1,0 +1,185 @@
+/**
+ * 급여 입력 원장 API (#216 서버, #302 화면). 백엔드: PayrollInputController(`/api/payroll-inputs`, PAYROLL_CLOSE),
+ * 단계는 WorkPeriodController(`/api/work-periods/{kind}/{month}`). 법인은 세션의 현재 법인(요청에 넣지 않는다).
+ * 법령 수치 없음 — 원장은 근태 마감·수기 입력 값을 모아 둘 뿐이고, 계산은 급여 계산이 한다.
+ */
+import { call } from './http';
+import { ApiError } from './types';
+import { httpEmployeeApi, type EmployeeSummary } from './employees';
+
+/** 원장 행 출처(서버 PayrollInputSource). 수기 행의 sourceRef 는 원래 귀속월(YYYYMM) — 귀속월과 다르면 소급 조정. */
+export type InputSource = 'ATTENDANCE' | 'COMP_LEAVE' | 'REQUEST' | 'WELFARE' | 'MANUAL' | 'FILE';
+export type InputStatus = 'ACTIVE' | 'CANCELLED';
+
+/** payMonth 는 YYYYMM. 금액 항목이면 amount(원), 수량 항목이면 quantity + unit. */
+export interface PayrollInputRow {
+  inputId: number; empId: number; payMonth: string; itemCode: string; amount: number | null; quantity: number | null;
+  unit: string | null; sourceType: InputSource; sourceRef: string; reason: string | null; status: InputStatus;
+  createdBy: string; createdAt: string | null; cancelledBy: string | null; cancelledAt: string | null; cancelReason: string | null;
+}
+
+/** originalMonth 가 있으면 그 달에 대한 소급 조정(귀속월보다 앞). value 는 항목 단위 정수(금액이면 원). */
+export interface ManualRequest { empId: number; payMonth: string; itemCode: string; value: number; originalMonth: string | null; reason: string }
+
+/** outcomes 키: INSERTED·REPLACED·UNCHANGED·CANCELLED·NOTHING(0건이면 키가 없다). skippedPosted = 다른 귀속월에 이미 들어간 건. */
+export interface CollectResult { month: string; asOf: string; outcomes: Partial<Record<string, number>>; skippedPosted: number }
+
+export type PeriodKind = 'ATTENDANCE_MONTH' | 'PAYROLL_MONTH';
+/** locked = 그 단계부터 바꿀 수 없음(급여는 CONFIRMED 이상, 근태는 CLOSED). */
+export interface PeriodView { kind: PeriodKind; kindLabel: string; month: string; stage: string; stages: string[]; locked: boolean }
+
+/**
+ * 원장 항목(서버 PayrollInputItem 과 같은 목록·단위). 항목 목록 API 가 없어 여기 둔다. unit 이 null 이면 금액(원) 항목.
+ * 급여 항목 관리가 생기면 서버 목록으로 바꾼다.
+ */
+export const INPUT_ITEMS: { code: string; label: string; unit: string | null }[] = [
+  { code: 'OVERTIME_MIN', label: '연장근로', unit: 'MINUTE' },
+  { code: 'NIGHT_MIN', label: '야간근로', unit: 'MINUTE' },
+  { code: 'HOLIDAY_MIN', label: '휴일근로(8시간 이내)', unit: 'MINUTE' },
+  { code: 'HOLIDAY_EXCESS_MIN', label: '휴일근로(8시간 초과)', unit: 'MINUTE' },
+  { code: 'COMP_LEAVE_EXPIRED_MIN', label: '보상휴가 기한 경과 미사용', unit: 'MINUTE' },
+];
+export const itemLabel = (code: string) => INPUT_ITEMS.find((i) => i.code === code)?.label ?? code;
+export const UNIT_LABEL: Record<string, string> = { MINUTE: '분', DAY: '일', COUNT: '건' };
+
+/** 화면의 출처 구분. 수기 중 원래 월이 귀속월과 다르면 소급 조정. */
+export type SourceKind = 'ATTENDANCE' | 'MANUAL' | 'RETRO' | 'COMP_LEAVE' | 'OTHER';
+export const SOURCE_LABEL: Record<SourceKind, string> = {
+  ATTENDANCE: '근태 마감 자동', MANUAL: '수기', RETRO: '소급 조정', COMP_LEAVE: '보상휴가 기한 경과', OTHER: '기타',
+};
+export function sourceKind(r: Pick<PayrollInputRow, 'sourceType' | 'sourceRef' | 'payMonth'>): SourceKind {
+  if (r.sourceType === 'MANUAL') return r.sourceRef !== r.payMonth ? 'RETRO' : 'MANUAL';
+  if (r.sourceType === 'ATTENDANCE' || r.sourceType === 'COMP_LEAVE') return r.sourceType;
+  return 'OTHER';
+}
+/** 'YYYYMM' → 'YYYY-MM' */
+export const dashMonth = (m: string) => (m.length === 6 ? `${m.slice(0, 4)}-${m.slice(4)}` : m);
+
+export const STAGE_LABEL: Record<string, string> = {
+  INPUT: '입력', CALCULATED: '계산', CONFIRMED: '확정', PAID: '지급', OPEN: '진행', REVIEW: '검토', CLOSED: '마감',
+};
+
+/** 행 값 표시: 금액은 원, 수량은 단위. */
+export function valueText(r: Pick<PayrollInputRow, 'amount' | 'quantity' | 'unit'>) {
+  if (r.amount != null) return `${r.amount.toLocaleString('ko-KR')}원`;
+  return `${(r.quantity ?? 0).toLocaleString('ko-KR')}${r.unit ? UNIT_LABEL[r.unit] ?? r.unit : ''}`;
+}
+
+export const REASON_MAX = 500;
+
+/** 수기 입력 창 값. 금액·수량은 입력 문자열 그대로(하나만 채운다). */
+export interface ManualForm { empId: string; itemCode: string; retro: boolean; originalMonth: string; amount: string; quantity: string; reason: string }
+
+/**
+ * 수기 입력 검사(서버 PayrollInputService·Writer 와 같은 기준). 금액과 수량 중 하나만, 항목 단위에 맞는 칸, 정수,
+ * 음수는 소급 조정만, 소급 원래 월은 귀속월보다 앞, 근거 필수(500자). 통과하면 요청, 아니면 오류 문구.
+ */
+export function validateManual(f: ManualForm, payMonth: string): ManualRequest | string {
+  const empId = Number(f.empId);
+  if (!f.empId.trim() || !Number.isInteger(empId) || empId <= 0) return '사원을 골라 주세요';
+  const item = INPUT_ITEMS.find((i) => i.code === f.itemCode);
+  if (!item) return '항목을 골라 주세요';
+  const amount = f.amount.trim(), quantity = f.quantity.trim();
+  if ((amount === '') === (quantity === '')) return '금액과 수량 중 하나만 입력해 주세요';
+  if (item.unit == null && quantity !== '') return `${item.label}은 금액(원)으로 입력해요`;
+  if (item.unit != null && amount !== '') return `${item.label}은 수량(${UNIT_LABEL[item.unit] ?? item.unit})으로 입력해요`;
+  const raw = amount || quantity;
+  if (!/^-?\d+$/.test(raw)) return '값은 정수로 입력해 주세요';
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) return '값이 너무 커요';
+  if (value === 0) return '0은 넣을 수 없어요. 잘못 들어간 행은 취소해 주세요';
+  let originalMonth: string | null = null;
+  if (f.retro) {
+    if (!/^\d{4}-\d{2}$/.test(f.originalMonth)) return '소급 조정할 원래 월을 골라 주세요';
+    if (f.originalMonth >= payMonth) return '소급 조정의 원래 월은 귀속월보다 앞이어야 해요';
+    originalMonth = f.originalMonth;
+  } else if (value < 0) {
+    return '음수 값은 앞 달 소급 조정에서만 넣을 수 있어요';
+  }
+  const reason = f.reason.trim();
+  if (!reason) return '근거를 적어 주세요';
+  if (reason.length > REASON_MAX) return `근거는 ${REASON_MAX}자까지 적을 수 있어요`;
+  return { empId, payMonth, itemCode: item.code, value, originalMonth, reason };
+}
+
+export interface PayrollInputApi {
+  list(month: string, includeCancelled: boolean): Promise<PayrollInputRow[]>;
+  manual(req: ManualRequest): Promise<PayrollInputRow>;
+  cancel(inputId: number, reason: string): Promise<PayrollInputRow>;
+  collectCompLeave(month: string): Promise<CollectResult>;
+  period(kind: PeriodKind, month: string): Promise<PeriodView>;
+  /** 이름 표시·사원 고르기용. 사원 조회 권한이 없으면 실패할 수 있다(화면은 사원 ID 로 대신 보여 준다). */
+  employees(): Promise<EmployeeSummary[]>;
+}
+
+export const httpPayrollInputApi: PayrollInputApi = {
+  list: (month, includeCancelled) => call('GET', `/payroll-inputs/${month}?includeCancelled=${includeCancelled}`),
+  manual: (req) => call('POST', '/payroll-inputs', req),
+  cancel: (inputId, reason) => call('POST', `/payroll-inputs/${inputId}/cancel`, { reason }),
+  collectCompLeave: (month) => call('POST', `/payroll-inputs/${month}/comp-leave-expired`),
+  period: (kind, month) => call('GET', `/work-periods/${kind}/${month}`),
+  employees: () => httpEmployeeApi.list(true),
+};
+
+/** 데모·테스트용. 가짜 사원(2099년)과 근태 마감 자동 행 두 건으로 시작한다. */
+export function createMockPayrollInputApi(opts: { payrollStage?: string; attendanceStage?: string } = {}): PayrollInputApi {
+  let seq = 3;
+  const payrollStages = ['INPUT', 'CALCULATED', 'CONFIRMED', 'PAID'];
+  const stage = opts.payrollStage ?? 'INPUT';
+  const row = (p: Partial<PayrollInputRow>): PayrollInputRow => ({
+    inputId: 0, empId: 1, payMonth: '209903', itemCode: 'OVERTIME_MIN', amount: null, quantity: 0, unit: 'MINUTE',
+    sourceType: 'ATTENDANCE', sourceRef: '209903', reason: null, status: 'ACTIVE', createdBy: 'system', createdAt: '2099-04-03T09:00:00',
+    cancelledBy: null, cancelledAt: null, cancelReason: null, ...p,
+  });
+  const rows: PayrollInputRow[] = [
+    row({ inputId: 1, empId: 1, itemCode: 'OVERTIME_MIN', quantity: 180 }),
+    row({ inputId: 2, empId: 2, itemCode: 'NIGHT_MIN', quantity: 60 }),
+  ];
+  const locked = () => payrollStages.indexOf(stage) >= 2;
+  const ym = (m: string) => m.replace('-', '');
+  return {
+    async list(month, includeCancelled) {
+      return structuredClone(rows.filter((r) => r.payMonth === ym(month) && (includeCancelled || r.status === 'ACTIVE')));
+    },
+    async manual(req) {
+      if (locked()) throw new ApiError(409, '급여 월이 마감되어 바꿀 수 없어요. 마감 후 수정 요청을 내 주세요');
+      const ref = ym(req.originalMonth ?? req.payMonth);
+      rows.filter((r) => r.status === 'ACTIVE' && r.empId === req.empId && r.payMonth === ym(req.payMonth) && r.sourceType === 'MANUAL'
+        && r.sourceRef === ref && r.itemCode === req.itemCode).forEach((r) => { r.status = 'CANCELLED'; r.cancelReason = '같은 출처 새 값으로 교체'; });
+      const item = INPUT_ITEMS.find((i) => i.code === req.itemCode);
+      const r = row({
+        inputId: seq++, empId: req.empId, payMonth: ym(req.payMonth), itemCode: req.itemCode,
+        amount: item?.unit == null ? req.value : null, quantity: item?.unit == null ? null : req.value, unit: item?.unit ?? null,
+        sourceType: 'MANUAL', sourceRef: ref, reason: req.reason, createdBy: 'demo',
+      });
+      rows.push(r);
+      return structuredClone(r);
+    },
+    async cancel(inputId, reason) {
+      if (locked()) throw new ApiError(409, '급여 월이 마감되어 바꿀 수 없어요. 마감 후 수정 요청을 내 주세요');
+      const r = rows.find((x) => x.inputId === inputId);
+      if (!r) throw new ApiError(404, '취소할 행을 찾을 수 없어요');
+      if (r.status === 'CANCELLED') throw new ApiError(409, '이미 취소된 행이에요');
+      Object.assign(r, { status: 'CANCELLED', cancelReason: reason, cancelledBy: 'demo', cancelledAt: '2099-04-05T10:00:00' });
+      return structuredClone(r);
+    },
+    async collectCompLeave(month) {
+      return { month, asOf: `${month}-28`, outcomes: {}, skippedPosted: 0 };
+    },
+    async period(kind, month) {
+      if (kind === 'PAYROLL_MONTH') {
+        return { kind, kindLabel: '급여 월', month, stage, stages: payrollStages, locked: locked() };
+      }
+      const a = opts.attendanceStage ?? 'CLOSED';
+      return { kind, kindLabel: '근태 월', month, stage: a, stages: ['OPEN', 'REVIEW', 'CLOSED'], locked: a === 'CLOSED' };
+    },
+    async employees() {
+      return [
+        { empId: 1, empNo: 'E0001', name: '가짜사원A', currentDeptId: null, jobGradeCode: null, jobTitleCode: null, employmentTypeCode: 'REGULAR', hireDate: '2099-01-01', retireDate: null },
+        { empId: 2, empNo: 'E0002', name: '가짜사원B', currentDeptId: null, jobGradeCode: null, jobTitleCode: null, employmentTypeCode: 'REGULAR', hireDate: '2099-01-01', retireDate: null },
+      ];
+    },
+  };
+}
+
+export const payrollInputApi: PayrollInputApi = import.meta.env.VITE_API === 'mock' ? createMockPayrollInputApi() : httpPayrollInputApi;
