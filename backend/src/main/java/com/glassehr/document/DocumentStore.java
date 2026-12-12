@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -40,9 +42,18 @@ public class DocumentStore {
             String empNo, String empName, String purpose, String sha256, String issuedBy, LocalDateTime issuedAt) {
     }
 
-    /** 재직증명서 치환 값. deptName 은 기준일 소속 부서 이름(없으면 null). */
+    /**
+     * 재직·경력증명서 치환 값. deptName 은 기준일 소속 부서 이름(없으면 null),
+     * position 은 직급·직책 이름을 ' / ' 로 이은 값(둘 다 없으면 null), jobType 은 근로자 명부의 업무 종류.
+     */
     public record EmployeeFacts(long empId, String empNo, String name, String deptName, LocalDate hireDate,
-            LocalDate retireDate, String enterName) {
+            LocalDate retireDate, String enterName, String position, String jobType) {
+
+        /** 직위·업무 종류 없이(재직증명서 기본 값만). */
+        public EmployeeFacts(long empId, String empNo, String name, String deptName, LocalDate hireDate,
+                LocalDate retireDate, String enterName) {
+            this(empId, empNo, name, deptName, hireDate, retireDate, enterName, null, null);
+        }
     }
 
     private static final String TPL_COLS = "template_id, doc_kind, template_name, use_yn, updated_at";
@@ -158,14 +169,41 @@ public class DocumentStore {
                 + " (SELECT h.dept_name FROM org_dept_hist h WHERE h.enter_cd = e.enter_cd AND h.dept_id = e.current_dept_id"
                 + "   AND h.valid_from <= ? AND (h.valid_to IS NULL OR ? < h.valid_to)"
                 + "   ORDER BY h.valid_from DESC FETCH FIRST 1 ROWS ONLY),"
-                + " e.hire_date, e.retire_date, c.enter_name"
+                + " e.hire_date, e.retire_date, c.enter_name,"
+                + " (SELECT g.code_name FROM common_code g WHERE g.enter_cd = e.enter_cd AND g.group_code = 'JOB_GRADE'"
+                + "   AND g.code = e.job_grade_code),"
+                + " (SELECT t.code_name FROM common_code t WHERE t.enter_cd = e.enter_cd AND t.group_code = 'JOB_TITLE'"
+                + "   AND t.code = e.job_title_code),"
+                + " e.job_description"
                 + " FROM employee e JOIN enter_company c ON c.enter_cd = e.enter_cd"
                 + " WHERE e.enter_cd = ? AND e.emp_id = ?",
                 (rs, i) -> {
                     Date retire = rs.getDate(6);
+                    String position = Stream.of(rs.getString(8), rs.getString(9))
+                            .filter(v -> v != null && !v.isBlank()).collect(Collectors.joining(" / "));
                     return new EmployeeFacts(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                            rs.getDate(5).toLocalDate(), retire == null ? null : retire.toLocalDate(), rs.getString(7));
+                            rs.getDate(5).toLocalDate(), retire == null ? null : retire.toLocalDate(), rs.getString(7),
+                            position.isEmpty() ? null : position, rs.getString(10));
                 }, Date.valueOf(asOf), Date.valueOf(asOf), enterCd, empId).stream().findFirst();
+    }
+
+    /** 기본 양식 자동 생성 전 법인 행을 잠근다. 같은 법인의 첫 발급이 동시에 일어나도 기본 양식이 둘 생기지 않게 한다. */
+    public void lockEnter(String enterCd) {
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE", String.class, enterCd);
+    }
+
+    /** 그 종류의 사용 중 양식 중 가장 먼저 만든 것(발급에 쓰는 양식, #222). */
+    public Optional<Long> activeTemplateId(String enterCd, String kind) {
+        return jdbc.queryForList("SELECT template_id FROM doc_template WHERE enter_cd = ? AND doc_kind = ?"
+                + " AND use_yn = 'Y' ORDER BY template_id FETCH FIRST 1 ROWS ONLY", Long.class, enterCd, kind)
+                .stream().findFirst();
+    }
+
+    /** 그 종류의 양식이 하나라도 있는지(사용 안 함 포함). 모두 사용 안 함이면 기본 양식을 다시 만들지 않는다. */
+    public boolean templateOfKindExists(String enterCd, String kind) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM doc_template WHERE enter_cd = ? AND doc_kind = ?",
+                Integer.class, enterCd, kind);
+        return n != null && n > 0;
     }
 
     // ---------------------------------------------------------------- 발급

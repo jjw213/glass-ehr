@@ -10,6 +10,7 @@ import com.glassehr.auth.RequiresPermission;
 import com.glassehr.document.DocumentDtos.IssueRequest;
 import com.glassehr.document.DocumentDtos.IssueView;
 import com.glassehr.document.DocumentDtos.KindView;
+import com.glassehr.document.DocumentDtos.SelfIssueRequest;
 import com.glassehr.document.DocumentDtos.TemplateCreateRequest;
 import com.glassehr.document.DocumentDtos.TemplateUpdateRequest;
 import com.glassehr.document.DocumentDtos.TemplateView;
@@ -46,6 +47,8 @@ import org.springframework.web.multipart.MultipartFile;
  *   <li>POST /api/document-templates/{id}/issues — 발급(PDF·문서 번호·SHA-256 보관)</li>
  *   <li>GET /api/document-issues?empId= — 발급 기록, GET /api/document-issues/{id}/pdf — 내려받기(개인정보 조회 로그)</li>
  *   <li>POST /api/document-issues/verify — 올린 PDF 진위 확인(SHA-256)</li>
+ *   <li>POST·GET /api/document-issues/mine, GET /api/document-issues/mine/{id}/pdf — 사원 셀프 발급(재직·경력증명서,
+ *       용도 선택)·내 발급 기록·내려받기(#222). 로그인한 사원 본인 것만.</li>
  * </ul>
  * 권한: 양식 관리 CODE_WRITE(신청서 양식과 같음), 발급 EMP_WRITE(사용증명서 발급과 같음), 조회·내려받기·진위 확인 EMP_READ_ALL.
  */
@@ -128,6 +131,52 @@ public class DocumentController {
         }
         privacyLog.log(user, d.issue().empId(), PrivacyAccessLog.Item.EMP_PERSONAL, PrivacyAccessLog.Action.DOWNLOAD,
                 PrivacyAccessLog.Result.SUCCESS, http.getRequestURI());
+        return pdf(d);
+    }
+
+    // ---------------------------------------------------------------- 사원 셀프 발급(#222)
+
+    /** 내 재직·경력증명서 신청 → 바로 발급. 사원은 세션 계정에 연결된 사원(요청으로 받지 않는다). */
+    @RequiresPermission
+    @PostMapping("/api/document-issues/mine")
+    @ResponseStatus(HttpStatus.CREATED)
+    public IssueView selfIssue(@Valid @RequestBody SelfIssueRequest req, AuthUser user) {
+        return service.selfIssue(user.enterCd(), requireEmp(user), req, user.loginId());
+    }
+
+    @RequiresPermission
+    @GetMapping("/api/document-issues/mine")
+    public List<IssueView> myIssues(AuthUser user) {
+        return service.myIssues(user.enterCd(), requireEmp(user));
+    }
+
+    /** 내 문서 내려받기. 다른 사원 문서는 404. 본인 조회도 개인정보 조회 로그를 남긴다(6.3). */
+    @RequiresPermission
+    @PrivacyAudit(item = PrivacyAccessLog.Item.EMP_PERSONAL, action = PrivacyAccessLog.Action.DOWNLOAD)
+    @GetMapping("/api/document-issues/mine/{issueId}/pdf")
+    public ResponseEntity<byte[]> myDownload(@PathVariable long issueId, AuthUser user, HttpServletRequest http) {
+        long empId = requireEmp(user);
+        DocumentService.Download d;
+        try {
+            d = service.myDownload(user.enterCd(), empId, issueId);
+        } catch (DocumentException e) {
+            privacyLog.log(user, null, PrivacyAccessLog.Item.EMP_PERSONAL, PrivacyAccessLog.Action.DOWNLOAD,
+                    PrivacyAccessLog.Result.NOT_FOUND, http.getRequestURI());
+            throw e;
+        }
+        privacyLog.log(user, empId, PrivacyAccessLog.Item.EMP_PERSONAL, PrivacyAccessLog.Action.DOWNLOAD,
+                PrivacyAccessLog.Result.SUCCESS, http.getRequestURI());
+        return pdf(d);
+    }
+
+    private static long requireEmp(AuthUser user) {
+        if (user.empId() == null) {
+            throw new DocumentException(HttpStatus.FORBIDDEN, "사원과 연결된 계정만 증명서를 발급받을 수 있어요");
+        }
+        return user.empId();
+    }
+
+    private static ResponseEntity<byte[]> pdf(DocumentService.Download d) {
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION,

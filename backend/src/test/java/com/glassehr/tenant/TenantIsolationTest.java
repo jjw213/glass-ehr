@@ -767,6 +767,10 @@ class TenantIsolationTest {
         assertThat(body(mvc.perform(get("/api/document-issues").cookie(t1)).andExpect(status().isOk())))
                 .doesNotContain("DOC-IT-OTHER");
         mvc.perform(get("/api/document-issues/" + otherIssue + "/pdf").cookie(t1)).andExpect(status().isNotFound());
+        // #222 셀프 발급: 내 발급 기록·내려받기에도 다른 고객사 문서는 없다.
+        assertThat(body(mvc.perform(get("/api/document-issues/mine").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain("DOC-IT-OTHER");
+        mvc.perform(get("/api/document-issues/mine/" + otherIssue + "/pdf").cookie(t1)).andExpect(status().isNotFound());
         mvc.perform(csrf(multipart("/api/document-issues/verify").file(
                 new org.springframework.mock.web.MockMultipartFile("file", "x.pdf", "application/pdf", otherPdf)))
                 .cookie(t1)).andExpect(status().isOk()).andExpect(jsonPath("$.valid").value(false));

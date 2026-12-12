@@ -68,6 +68,13 @@ public class EmploymentCertificate {
     @Column(name = "issued_at", nullable = false, updatable = false)
     private LocalDateTime issuedAt;
 
+    /** 문서 양식 엔진 발급 기록(V094, #222). V094 전 기록은 null(PDF 없음). */
+    @Column(name = "doc_issue_id", updatable = false)
+    private Long docIssueId;
+
+    @Column(name = "doc_no", updatable = false)
+    private String docNo;
+
     protected EmploymentCertificate() {
     }
 
@@ -77,7 +84,9 @@ public class EmploymentCertificate {
     }
 
     EmploymentCertificate(String enterCd, long empId, LocalDate requestedOn, String requestedItems, String purpose,
-            Content c, String issuedBy, LocalDateTime issuedAt) {
+            Content c, Long docIssueId, String docNo, String issuedBy, LocalDateTime issuedAt) {
+        this.docIssueId = docIssueId;
+        this.docNo = docNo;
         this.enterCd = enterCd;
         this.empId = empId;
         this.requestedOn = requestedOn;
@@ -153,5 +162,13 @@ public class EmploymentCertificate {
 
     public LocalDateTime getIssuedAt() {
         return issuedAt;
+    }
+
+    public Long getDocIssueId() {
+        return docIssueId;
+    }
+
+    public String getDocNo() {
+        return docNo;
     }
 }

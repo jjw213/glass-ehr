@@ -5,6 +5,7 @@ import com.glassehr.document.DocTemplateEngine.TemplateException;
 import com.glassehr.document.DocumentDtos.IssueRequest;
 import com.glassehr.document.DocumentDtos.IssueView;
 import com.glassehr.document.DocumentDtos.KindView;
+import com.glassehr.document.DocumentDtos.SelfIssueRequest;
 import com.glassehr.document.DocumentDtos.TemplateCreateRequest;
 import com.glassehr.document.DocumentDtos.TemplateUpdateRequest;
 import com.glassehr.document.DocumentDtos.TemplateView;
@@ -43,6 +44,8 @@ public class DocumentService {
 
     private static final DateTimeFormatter NO_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final char[] NO_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".toCharArray();
+    /** 자동으로 만드는 기본 양식 버전의 적용시작일(과거 어느 날 발급해도 적용되게). */
+    static final LocalDate DEFAULT_FROM = LocalDate.of(1900, 1, 1);
 
     private final DocumentStore store;
     private final DocPdfRenderer pdf;
@@ -124,16 +127,81 @@ public class DocumentService {
         if (!t.use()) {
             throw DocumentException.conflict("사용 안 함으로 바꾼 양식이라 발급할 수 없어요");
         }
-        DocKind kind = kindOf(t);
+        return issueWith(enterCd, t, req.empId(), req.purpose(), Map.of(), actor, now());
+    }
+
+    /**
+     * 사원 셀프 발급(#222). 사원 ID 는 세션 계정에 연결된 사원만 받는다(요청으로 받지 않는다).
+     * 셀프 발급 종류(재직·경력증명서)만, 재직증명서는 오늘 재직 중인 사원만. 양식은 그 종류의 사용 중 양식,
+     * 법인에 그 종류 양식이 아직 없으면 기본 양식을 만들어 쓴다.
+     */
+    @Transactional
+    public IssueView selfIssue(String enterCd, long empId, SelfIssueRequest req, String actor) {
+        DocKind kind = DocKind.parse(req.kind());
+        if (kind == null || !kind.selfIssue()) {
+            throw DocumentException.badRequest("직접 발급할 수 없는 문서 종류예요: " + req.kind());
+        }
         LocalDateTime at = now();
+        DocumentStore.EmployeeFacts emp = store.employeeFacts(enterCd, empId, at.toLocalDate())
+                .orElseThrow(() -> DocumentException.notFound("사원이 없어요: " + empId));
+        if (kind == DocKind.EMPLOYMENT_CERT && emp.retireDate() != null && emp.retireDate().isBefore(at.toLocalDate())) {
+            throw DocumentException.conflict("퇴직한 사원은 재직증명서를 발급할 수 없어요. 경력증명서를 골라 주세요");
+        }
+        return issueWith(enterCd, activeTemplate(enterCd, kind, actor, at), empId, req.purpose(), Map.of(), actor, at);
+    }
+
+    /**
+     * 사용증명서(근로기준법 제39조) PDF 발급. 퇴직 처리의 사용증명서 발급({@code RetirementService#issueCertificate})이
+     * 같은 트랜잭션에서 부른다. rows 는 근로자가 요구한 기재 항목만(제39조 제2항) 담아 넘긴다.
+     */
+    @Transactional
+    public IssueView issueUseCertificate(String enterCd, long empId, LocalDate requestedOn, List<CertRow> rows,
+            String purpose, String actor) {
+        LocalDateTime at = now();
+        List<Map<String, Object>> list = rows.stream()
+                .<Map<String, Object>>map(r -> Map.of("label", r.label(), "value", r.value() == null ? "" : r.value()))
+                .toList();
+        return issueWith(enterCd, activeTemplate(enterCd, DocKind.USE_CERT, actor, at), empId, purpose,
+                Map.of("cert.requestedOn", requestedOn, "cert.rows", list), actor, at);
+    }
+
+    /** 사용증명서 기재 항목 한 줄(항목 이름·값). */
+    public record CertRow(String label, String value) {
+    }
+
+    /**
+     * 그 종류의 사용 중 양식. 법인에 그 종류 양식이 하나도 없으면 기본 양식('기본 …', 적용시작일 1900-01-01)을 만든다.
+     * 고객사가 양식을 모두 사용 안 함으로 바꿨으면 409(기본 양식을 몰래 되살리지 않는다).
+     */
+    private DocumentStore.Template activeTemplate(String enterCd, DocKind kind, String actor, LocalDateTime at) {
+        Long id = store.activeTemplateId(enterCd, kind.name()).orElse(null);
+        if (id == null) {
+            store.lockEnter(enterCd);
+            id = store.activeTemplateId(enterCd, kind.name()).orElse(null);
+        }
+        if (id == null) {
+            if (store.templateOfKindExists(enterCd, kind.name())) {
+                throw DocumentException.conflict(kind.label() + " 양식이 모두 사용 안 함이에요. 문서 양식 화면에서 하나를 사용으로 바꿔 주세요");
+            }
+            id = store.insertTemplate(enterCd, kind.name(), "기본 " + kind.label(), actor, at);
+            store.insertVersion(enterCd, id, kind.defaultBody(), DEFAULT_FROM, actor, at);
+        }
+        return load(enterCd, id);
+    }
+
+    private IssueView issueWith(String enterCd, DocumentStore.Template t, long empId, String rawPurpose,
+            Map<String, Object> extra, String actor, LocalDateTime at) {
+        DocKind kind = kindOf(t);
+        long templateId = t.templateId();
         LocalDate today = at.toLocalDate();
         DocumentStore.Version v = store.versionAt(enterCd, templateId, today)
                 .orElseThrow(() -> DocumentException.conflict("오늘 적용되는 양식 버전이 없어요"));
-        DocumentStore.EmployeeFacts emp = store.employeeFacts(enterCd, req.empId(), today)
-                .orElseThrow(() -> DocumentException.notFound("사원이 없어요: " + req.empId()));
-        String purpose = req.purpose() == null || req.purpose().isBlank() ? null : req.purpose().strip();
+        DocumentStore.EmployeeFacts emp = store.employeeFacts(enterCd, empId, today)
+                .orElseThrow(() -> DocumentException.notFound("사원이 없어요: " + empId));
+        String purpose = rawPurpose == null || rawPurpose.isBlank() ? null : rawPurpose.strip();
         String docNo = "DOC-" + NO_DATE.format(today) + "-" + randomSuffix();
         Map<String, Object> data = data(kind, emp, docNo, today, purpose);
+        data.putAll(extra);
         byte[] bytes;
         try {
             bytes = pdf.render(kind.label() + " " + docNo, DocTemplateEngine.render(v.bodyHtml(), data, Map.of()));
@@ -150,17 +218,30 @@ public class DocumentService {
     private static Map<String, Object> data(DocKind kind, DocumentStore.EmployeeFacts emp, String docNo,
             LocalDate today, String purpose) {
         Map<String, Object> d = new HashMap<>();
+        d.put("employee.name", emp.name());
+        d.put("employee.empNo", emp.empNo());
+        d.put("enter.name", emp.enterName());
+        d.put("document.no", docNo);
+        d.put("document.issueDate", today);
+        d.put("document.purpose", purpose);
         switch (kind) {
             case EMPLOYMENT_CERT -> {
-                d.put("employee.name", emp.name());
-                d.put("employee.empNo", emp.empNo());
                 d.put("employee.deptName", emp.deptName());
+                d.put("employee.position", emp.position());
                 d.put("employee.hireDate", emp.hireDate());
                 d.put("employee.retireDate", emp.retireDate());
-                d.put("enter.name", emp.enterName());
-                d.put("document.no", docNo);
-                d.put("document.issueDate", today);
-                d.put("document.purpose", purpose);
+            }
+            case CAREER_CERT -> {
+                d.put("employee.deptName", emp.deptName());
+                d.put("employee.position", emp.position());
+                d.put("employee.jobType", emp.jobType());
+                d.put("employee.hireDate", emp.hireDate());
+                // 오늘 이후 퇴직 예정이거나 재직 중이면 근무 기간 끝을 '현재'로 적는다
+                d.put("employee.retireDate", emp.retireDate() != null && !emp.retireDate().isAfter(today)
+                        ? emp.retireDate() : "현재");
+            }
+            case USE_CERT -> {
+                // 기재 항목(cert.rows)·청구일은 부르는 쪽이 넘긴다(근로기준법 제39조 제2항: 요구한 사항만)
             }
         }
         return d;
@@ -168,6 +249,20 @@ public class DocumentService {
 
     public List<IssueView> issues(String enterCd, Long empId) {
         return store.issues(enterCd, empId).stream().map(DocumentService::view).toList();
+    }
+
+    /** 내 발급 기록(셀프 발급과 인사 담당자 발급 모두). */
+    public List<IssueView> myIssues(String enterCd, long empId) {
+        return issues(enterCd, empId);
+    }
+
+    /** 내 문서 내려받기. 다른 사원·다른 법인 문서는 404(존재 여부를 드러내지 않음). */
+    public Download myDownload(String enterCd, long empId, long issueId) {
+        Download d = download(enterCd, issueId);
+        if (d.issue().empId() != empId) {
+            throw DocumentException.notFound("발급 문서가 없어요: " + issueId);
+        }
+        return d;
     }
 
     /** 내려받기용 발급 기록과 PDF. 다른 법인이면 404. */
