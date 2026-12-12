@@ -42,9 +42,11 @@ function StageLine({ p, label }: { p: PeriodDetail | null | 'error'; label: stri
 
 interface MonthRow { month: string; attendance: PeriodDetail | 'error'; payroll: PeriodDetail | 'error' }
 
-export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMonth, today }: {
+export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMonth, today, onShowSummary }: {
   api: AttendanceCloseApi; toast: (text: string) => void; permissions: readonly string[];
   month: string; onMonth: (m: string) => void; today: string;
+  /** 근무 집계 탭(#314)으로 같은 달을 골라 넘어간다. 그 탭 권한이 없으면 없다. */
+  onShowSummary?: () => void;
 }) {
   const canAdvance = canAdvanceAttendanceClose(permissions);
   const canRevert = canRevertAttendanceClose(permissions);
@@ -185,7 +187,10 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
         <p className="sm"><span className="muted">급여 </span><StageLine p={pay} label="급여" /></p>
         {canRevert && revertBlock && stage && stage !== 'OPEN' && <p className="muted sm" role="note">되돌리기: {revertBlock}</p>}
         {rejected && <p className="badge badge--red" role="alert">{rejected}</p>}
-        <p className="sm muted">근무 집계는 근무 집계 화면에서 보고 다시 계산해요. 마감할 때 서버가 재직 사원 집계를 한 번 더 계산해요.</p>
+        <p className="sm muted">
+          근무 집계는 근무 집계 탭에서 보고 다시 계산해요. 마감할 때 서버가 재직 사원 집계를 한 번 더 계산해요.
+          {onShowSummary && <> <button type="button" className="btn" onClick={onShowSummary}>근무 집계 보기 · 다시 계산</button></>}
+        </p>
       </Card>
 
       <Card i={3}>
