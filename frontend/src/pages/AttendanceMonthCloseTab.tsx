@@ -92,8 +92,9 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
     if (stage === 'OPEN') return '첫 단계(진행)라 되돌릴 수 없어요';
     if (stage === 'CLOSED') {
       if (pay === null) return '급여 단계를 확인하는 중이에요';
-      if (pay === 'error') return '같은 달 급여 단계를 확인할 수 없어요';
-      if (pay.stage !== 'INPUT') return `같은 달 급여가 ${stageText(pay.stage)} 단계라 되돌릴 수 없어요. 급여를 입력 단계로 먼저 되돌려 주세요`;
+      // 급여 조회 권한이 없어도 서버는 근태 되돌리기 권한으로 급여 단계를 검사한다.
+      // 조회에 성공했을 때만 미리 막고, 조회할 수 없으면 revert API가 최종 판단하게 둔다.
+      if (pay !== 'error' && pay.stage !== 'INPUT') return `같은 달 급여가 ${stageText(pay.stage)} 단계라 되돌릴 수 없어요. 급여를 입력 단계로 먼저 되돌려 주세요`;
     }
     return null;
   })();

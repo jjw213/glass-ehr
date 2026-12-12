@@ -173,6 +173,17 @@ describe('월 마감 탭', () => {
     expect(host.querySelector('[aria-label="근태 단계"] .badge')?.textContent).toBe('검토');
   });
 
+  it('급여 조회 권한이 없어도 서버가 근태 되돌리기 가능 여부를 판단하게 한다', async () => {
+    const api = createMockAttendanceCloseApi({ stage: 'CLOSED' });
+    const period = api.period.bind(api);
+    vi.spyOn(api, 'period').mockImplementation((kind, targetMonth) => (
+      kind === 'PAYROLL_MONTH' ? Promise.reject(new Error('권한이 없습니다')) : period(kind, targetMonth)
+    ));
+    await render(api, ['ATTENDANCE_CLOSE_REVERT']);
+    expect(button(host, '되돌리기').disabled).toBe(false);
+    expect(host.querySelector('[role=note]')).toBeNull();
+  });
+
   it('권한에 따라 버튼을 숨긴다: 되돌리기는 REVERT 만, 진행·수정 요청·일정 저장은 CLOSE 만', async () => {
     await render(createMockAttendanceCloseApi({ stage: 'REVIEW' }), ['ATTENDANCE_CLOSE']);
     expect(button(host, '다음 단계로')).toBeTruthy();
