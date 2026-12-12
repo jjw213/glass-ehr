@@ -21,7 +21,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
         LaborAgreementController.class, PunchController.class, FlexibleWorkController.class,
         CorrectionController.class, LeaveController.class, AttendanceMonthCloseController.class,
         AnnualLeavePromotionController.class, LeaveGrantController.class,
-        AttendanceRecordPolicyController.class})
+        AttendanceRecordPolicyController.class, WorkHoursController.class})
 public class AttendanceErrorHandler {
 
     @ExceptionHandler(AttendanceException.class)

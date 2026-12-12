@@ -341,6 +341,10 @@ class TenantIsolationTest {
         mvc.perform(get("/api/employees/" + otherEmp).cookie(s)).andExpect(status().isNotFound());
         mvc.perform(get("/api/attendance/leave-ledger").param("empId", String.valueOf(otherEmp)).cookie(s))
                 .andExpect(status().isNotFound()); // #160 휴가 원장
+        mvc.perform(csrf(post("/api/attendance/daily-summaries/recalculate-bulk")).cookie(s)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"target\":\"SELECTED\",\"empIds\":[" + otherEmp + "],\"from\":\"2099-03-01\",\"to\":\"2099-03-31\"}"))
+                .andExpect(status().isNotFound()); // #314 근무 집계 일괄 재계산
         mvc.perform(csrf(post("/api/employees/" + otherEmp + "/retire")).cookie(s).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"retireDate\":\"1903-02-01\",\"reasonCode\":\"RESIGNATION\"}"))
                 .andExpect(status().isNotFound());
