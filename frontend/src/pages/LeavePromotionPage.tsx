@@ -192,7 +192,7 @@ function HrTargets({ api, canWrite, version, onDone }: {
         {n.planSubmittedAt ? ' · 사용 시기 제출' : ''}
         {n.useDates.length > 0 && ` · 사용 시기 ${n.useDates.join(', ')}`}
         {canWrite && n.receivedAt == null && n.deliveryMethod === 'PAPER' && (
-          <> <button className="btn" type="button" disabled={busy} onClick={() => recordPaper(n)}>수령일 기록</button></>
+          <> <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => recordPaper(n)}>수령일 기록</button></>
         )}
       </p>
     );
@@ -229,7 +229,7 @@ function HrTargets({ api, canWrite, version, onDone }: {
                 <td>
                   {(t.firstNotice?.planSubmittedAt || t.secondNotice)
                     && !(t.firstNotice?.useDates.length || t.secondNotice?.useDates.length) && (
-                    <button className="btn" type="button" disabled={busy} onClick={() => void showDates(t)}>날짜 보기</button>
+                    <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => void showDates(t)}>날짜 보기</button>
                   )}
                   {canWrite && !t.firstNotice && (
                     <button className="btn btn--primary" type="button" disabled={busy} onClick={() => sendFirst(t)}>1차 촉구</button>

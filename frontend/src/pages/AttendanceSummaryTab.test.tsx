@@ -77,6 +77,22 @@ describe('근무 집계 탭 화면', () => {
     expect(days.textContent).toContain('2099-04-01 09:00');
   });
 
+  it('사원별 합계를 10명씩 보여 주고 페이지를 옮겨도 선택을 유지한다', async () => {
+    const employees = Array.from({ length: 12 }, (_, i) => ({ ...EMP_A, empId: i + 1, name: `예시사원 ${i + 1}` }));
+    const api = createMockDailySummaryApi({ employees });
+    const recalculate = vi.spyOn(api, 'recalculateBulk');
+    await render(api, ['EMP_READ_ALL', 'EMP_WRITE']);
+    const table = host.querySelector('[aria-label="사원별 근무 합계"]')!;
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(10);
+    await click(table.querySelector('[aria-label="예시사원 1 고르기"]')!);
+    await click(button(host, '다음'));
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(2);
+    await click(table.querySelector('[aria-label="예시사원 12 고르기"]')!);
+    await click(button(host, '선택한 사원'));
+    await click(button(host, '다시 계산'));
+    expect(recalculate.mock.calls[0][0].empIds).toEqual([1, 12]);
+  });
+
   it('부서·하위 포함·사원 검색으로 다시 조회한다', async () => {
     const api = createMockDailySummaryApi({ employees: [EMP_A, EMP_B] });
     const spy = vi.spyOn(api, 'board');

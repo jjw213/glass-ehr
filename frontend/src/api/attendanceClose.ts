@@ -6,6 +6,8 @@
  * 법인은 세션의 현재 법인(요청에 넣지 않는다). 법령 수치 없음 — 마감은 이미 계산된 집계를 확정할 뿐이다.
  */
 import { call } from './http';
+import { seoulToday } from './employees';
+import { demoWorkSummaries } from '../data/demoWorkSummaries';
 import { ApiError } from './types';
 import type { PeriodKind, PeriodView } from './payrollInputs';
 
@@ -113,15 +115,22 @@ export const httpAttendanceCloseApi: AttendanceCloseApi = {
  * 데모·테스트용. 사람은 모두 가짜(2099년). stage 는 근태 월 단계, payrollStage 는 같은 월 급여 단계,
  * blockers 는 마감 때 남아 있는 점검 항목(있으면 마감 거부 409).
  */
-export function createMockAttendanceCloseApi(opts: { stage?: string; payrollStage?: string; blockers?: CheckItem[] } = {}): AttendanceCloseApi {
+export function createMockAttendanceCloseApi(opts: { stage?: string; payrollStage?: string; blockers?: CheckItem[]; demoToday?: string } = {}): AttendanceCloseApi {
   const stages = ['OPEN', 'REVIEW', 'CLOSED'];
   const payrollStages = ['INPUT', 'CALCULATED', 'CONFIRMED', 'PAID'];
   const state = new Map<string, string>();
-  const stageOf = (m: string) => state.get(m) ?? (m === '2099-03' ? opts.stage ?? 'OPEN' : 'CLOSED');
+  const isDemoMonth = (m: string) => !!opts.demoToday && m.slice(0, 4) === opts.demoToday.slice(0, 4);
+  const stageOf = (m: string) => state.get(m) ?? (m === '2099-03' ? opts.stage ?? 'OPEN' : isDemoMonth(m) ? 'OPEN' : 'CLOSED');
   const payroll = opts.payrollStage ?? 'INPUT';
   const history: HistRow[] = [{ histId: 1, action: 'ADVANCE', fromStage: 'OPEN', toStage: 'REVIEW', reason: null, actorLoginId: 'demo-hr', actorEmpId: 1, actedAt: '2099-04-02T09:00:00' }];
   const items: CheckItem[] = structuredClone(opts.blockers ?? []);
-  const closes: CloseRow[] = [];
+  const closes = new Map<string, CloseRow[]>();
+  const histories = new Map<string, HistRow[]>([['2099-03', history]]);
+  const appendHistory = (month: string, row: Omit<HistRow, 'histId'>) => {
+    const rows = histories.get(month) ?? [];
+    histories.set(month, [...rows, { ...row, histId: rows.length + 1 }]);
+  };
+  const actedAt = (fallback: string) => opts.demoToday ? `${opts.demoToday}T09:00:00` : fallback;
   let schedule: ScheduleView = { kind: ATTENDANCE_MONTH, configured: false, reviewDay: null, closeDay: null, autoAdvance: true, updatedBy: null, updatedAt: null, month: null, reviewFrom: null, closeOn: null };
   const corrections: CorrectionRow[] = [
     { correctionId: 11, kind: ATTENDANCE_MONTH, month: '2099-02', requesterEmpId: 2, requesterName: '가짜사원B', requesterLoginId: 'fake-b', content: '2월 10일 연장근로 누락', status: 'APPROVED', requestedAt: '2099-03-05T10:00:00', decidedAt: '2099-03-06T10:00:00', resolution: null, resolveNote: null, resolvedBy: null, resolvedAt: null },
@@ -129,12 +138,21 @@ export function createMockAttendanceCloseApi(opts: { stage?: string; payrollStag
   ];
   const view = (kind: PeriodKind, month: string): PeriodDetail => kind === 'PAYROLL_MONTH'
     ? { kind, kindLabel: '급여 월', month, stage: payroll, stages: payrollStages, locked: payrollStages.indexOf(payroll) >= 2, history: [] }
-    : { kind, kindLabel: '근태 월', month, stage: stageOf(month), stages, locked: stageOf(month) === 'CLOSED', history: month === '2099-03' ? structuredClone(history) : [] };
+    : { kind, kindLabel: '근태 월', month, stage: stageOf(month), stages, locked: stageOf(month) === 'CLOSED', history: structuredClone(histories.get(month) ?? []) };
   const set = (m: string, s: string) => { state.set(m, s); };
   const emp = (empId: number, empNo: string, empName: string, overtime: number): ClosedEmp => ({
     empId, empNo, empName, scheduledDays: 20, workedDays: 20, leaveMinutes: 0, recognizedMinutes: 9600 + overtime, regularMinutes: 9600,
     extraMinutes: overtime, overtimeMinutes: overtime, nightMinutes: 60, holidayMinutes: 0, holidayExcessMinutes: 0,
   });
+  const employeesFor = (month: string): ClosedEmp[] => {
+    if (!opts.demoToday || !isDemoMonth(month)) return [emp(1, 'E0001', '가짜사원A', 180), emp(2, 'E0002', '가짜사원B', 90)];
+    return demoWorkSummaries(`${month}-01`, `${month}-31`, opts.demoToday).map(({ empId, empNo, name, days, totals }) => ({
+      empId, empNo, empName: name, scheduledDays: days.filter((day) => (day.contractMinutes ?? 0) > 0).length,
+      workedDays: days.filter((day) => (day.workedMinutes ?? 0) > 0).length, leaveMinutes: 0, recognizedMinutes: totals.workedMinutes,
+      regularMinutes: totals.workedMinutes - totals.overtimeMinutes, extraMinutes: 0, overtimeMinutes: totals.overtimeMinutes,
+      nightMinutes: 0, holidayMinutes: 0, holidayExcessMinutes: 0,
+    }));
+  };
   return {
     async period(kind, month) { return view(kind, month); },
     async advance(month, from) {
@@ -147,8 +165,12 @@ export function createMockAttendanceCloseApi(opts: { stage?: string; payrollStag
         throw new ApiError(409, `마감 전 처리할 항목이 ${open.length}건 있어요: ${open.map((x) => `${x.empNo} ${x.empName} ${x.workDate} ${CHECK_KIND_LABEL[x.kind] ?? x.kind}`).join(', ')}`);
       }
       set(month, stages[i + 1]);
-      history.push({ histId: history.length + 1, action: 'ADVANCE', fromStage: cur, toStage: stages[i + 1], reason: null, actorLoginId: 'demo-hr', actorEmpId: 1, actedAt: '2099-04-05T09:00:00' });
-      if (stages[i + 1] === 'CLOSED') closes.push({ closeSeq: closes.length + 1, empCount: 2, closedBy: 'demo-hr', closedEmpId: 1, closedAt: '2099-04-05T09:00:00' });
+      appendHistory(month, { action: 'ADVANCE', fromStage: cur, toStage: stages[i + 1], reason: null, actorLoginId: 'demo-hr', actorEmpId: 1, actedAt: actedAt('2099-04-05T09:00:00') });
+      if (stages[i + 1] === 'CLOSED') {
+        const rows = closes.get(month) ?? [];
+        closes.set(month, [...rows, { closeSeq: rows.length + 1, empCount: employeesFor(month).length, closedBy: 'demo-hr',
+          closedEmpId: 1, closedAt: actedAt('2099-04-05T09:00:00') }]);
+      }
       return view(ATTENDANCE_MONTH, month);
     },
     async revert(month, from, reason) {
@@ -158,15 +180,16 @@ export function createMockAttendanceCloseApi(opts: { stage?: string; payrollStag
       if (!reason.trim()) throw new ApiError(400, '되돌리는 사유를 적어 주세요');
       const prev = stages[stages.indexOf(cur) - 1];
       set(month, prev);
-      history.push({ histId: history.length + 1, action: 'REVERT', fromStage: cur, toStage: prev, reason, actorLoginId: 'demo-admin', actorEmpId: 1, actedAt: '2099-04-06T09:00:00' });
+      appendHistory(month, { action: 'REVERT', fromStage: cur, toStage: prev, reason, actorLoginId: 'demo-admin', actorEmpId: 1, actedAt: actedAt('2099-04-06T09:00:00') });
       return view(ATTENDANCE_MONTH, month);
     },
     async closeView(month) {
-      return { checklist: { month, stage: stageOf(month), items: structuredClone(items), blocking: items.some((x) => !x.resolved) }, closes: structuredClone(closes) };
+      return { checklist: { month, stage: stageOf(month), items: structuredClone(items), blocking: items.some((x) => !x.resolved) }, closes: structuredClone(closes.get(month) ?? []) };
     },
     async confirmed(month) {
       if (stageOf(month) !== 'CLOSED') throw new ApiError(409, '마감된 달만 확정본이 있어요');
-      return { month, closeSeq: Math.max(1, closes.length), closedAt: '2099-04-05T09:00:00', employees: [emp(1, 'E0001', '가짜사원A', 180), emp(2, 'E0002', '가짜사원B', 90)] };
+      const latest = closes.get(month)?.at(-1);
+      return { month, closeSeq: latest?.closeSeq ?? 1, closedAt: latest?.closedAt ?? '2099-04-05T09:00:00', employees: employeesFor(month) };
     },
     async corrections(status) { return structuredClone(corrections.filter((c) => !status || c.status === status)); },
     async resolve(id, resolution, note) {
@@ -188,4 +211,4 @@ export function createMockAttendanceCloseApi(opts: { stage?: string; payrollStag
   };
 }
 
-export const attendanceCloseApi: AttendanceCloseApi = import.meta.env.VITE_API === 'mock' ? createMockAttendanceCloseApi() : httpAttendanceCloseApi;
+export const attendanceCloseApi: AttendanceCloseApi = import.meta.env.VITE_API === 'mock' ? createMockAttendanceCloseApi({ demoToday: seoulToday() }) : httpAttendanceCloseApi;
