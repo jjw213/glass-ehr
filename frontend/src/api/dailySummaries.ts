@@ -8,6 +8,9 @@
  * 법인은 세션의 현재 법인(요청에 넣지 않는다). 법령 수치 없음 — 이미 있는 집계 계산을 다시 부를 뿐이다.
  */
 import { call } from './http';
+import { seoulToday } from './employees';
+import { attendanceCloseApi, ATTENDANCE_MONTH } from './attendanceClose';
+import { demoSummaryDepartments, demoWorkSummaries } from '../data/demoWorkSummaries';
 import { download, type DownloadedFile } from './employeeImport';
 
 export interface DeptOption { deptId: number; name: string; parentId: number | null }
@@ -99,4 +102,38 @@ export function createMockDailySummaryApi(opts: { lockedMonths?: string[]; emplo
   };
 }
 
-export const dailySummaryApi: DailySummaryApi = import.meta.env.VITE_API === 'mock' ? createMockDailySummaryApi() : httpDailySummaryApi;
+export function createDemoDailySummaryApi(today = seoulToday()): DailySummaryApi {
+  async function lockedMonths(from: string, to: string) {
+    const periods = await Promise.all(monthsBetween(from, to).map((month) => attendanceCloseApi.period(ATTENDANCE_MONTH, month)));
+    return periods.filter((period) => period.locked).map((period) => period.month);
+  }
+  async function board(q: BoardQuery): Promise<Board> {
+    const deptIds = new Set([q.deptId]);
+    if (q.includeSub) {
+      for (const parentId of deptIds) {
+        if (parentId !== null) demoSummaryDepartments.filter((dept) => dept.parentId === parentId).forEach((dept) => deptIds.add(dept.deptId));
+      }
+    }
+    const needle = q.q.trim().toLowerCase();
+    const employees = demoWorkSummaries(q.from, q.to, today).filter((emp) =>
+      (q.deptId === null || deptIds.has(emp.deptId)) &&
+      (emp.empNo.toLowerCase().includes(needle) || emp.name.toLowerCase().includes(needle)));
+    return { from: q.from, to: q.to, depts: demoSummaryDepartments, employees, lockedMonths: await lockedMonths(q.from, q.to) };
+  }
+  return {
+    board,
+    async exportBoard(q) {
+      const { employees } = await board(q);
+      const rows = employees.flatMap((emp) => emp.days.map((day) =>
+        [emp.empNo, emp.name, day.date, day.contractMinutes, day.workedMinutes, day.overtimeMinutes].join(',')));
+      return { blob: new Blob(['﻿사번,성명,날짜,소정근로(분),실근로(분),연장근로(분)\r\n', rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }),
+        filename: `work-summary-${q.from}_${q.to}.csv` };
+    },
+    async recalculateBulk(req) {
+      const result = await board({ from: req.from, to: req.to, deptId: null, includeSub: false, q: '' });
+      return createMockDailySummaryApi({ employees: result.employees, lockedMonths: result.lockedMonths }).recalculateBulk(req);
+    },
+  };
+}
+
+export const dailySummaryApi: DailySummaryApi = import.meta.env.VITE_API === 'mock' ? createDemoDailySummaryApi() : httpDailySummaryApi;

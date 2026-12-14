@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { LuDownload, LuRefreshCw } from 'react-icons/lu';
+import { LuDownload, LuRefreshCw, LuSearch } from 'react-icons/lu';
 import { Badge, Card, CardHead, DateField, Segmented } from '../components/ui';
 import { minutesText } from '../api/attendanceClose';
 import { saveFile } from '../api/employeeImport';
@@ -16,6 +16,7 @@ import { canRecalculateWorkSummary } from '../nav';
  * - 기간이 모두 마감된 달이면 다시 계산 버튼을 끄고 이유를 보여 준다. 일부만 마감이면 서버가 그 달을 건너뛰고 알려 준다.
  */
 const TARGET_LABEL: Record<BulkTarget, string> = { ALL: '전체(법인 재직 사원)', SELECTED: '선택한 사원' };
+const PAGE_SIZE = 10;
 const TARGETS: BulkTarget[] = ['ALL', 'SELECTED'];
 const mins = (m: number | null) => (m === null ? '—' : minutesText(m));
 const at = (t: string | null) => (t ? t.replace('T', ' ').slice(0, 16) : '—');
@@ -35,6 +36,7 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [pagination, setPagination] = useState<{ query: BoardQuery; page: number } | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [target, setTarget] = useState<BulkTarget>('ALL');
@@ -64,6 +66,14 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
     ?? (allLocked ? `${locked.map(monthText).join('·')} 근태가 마감돼 다시 계산할 수 없어요. 월 마감 탭에서 되돌린 뒤 다시 계산해요.` : null)
     ?? (target === 'SELECTED' && selected.size === 0 ? '표에서 다시 계산할 사원을 골라 주세요' : null);
   const employees = board?.employees ?? [];
+  const pageCount = Math.max(1, Math.ceil(employees.length / PAGE_SIZE));
+  const page = Math.min(pagination?.query === query ? pagination.page : 1, pageCount);
+  const pageStart = (page - 1) * PAGE_SIZE;
+  const visibleEmployees = employees.slice(pageStart, pageStart + PAGE_SIZE);
+  const changePage = (nextPage: number) => {
+    setPagination({ query, page: nextPage });
+    setOpen(null);
+  };
 
   const toggle = (id: number) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const toggleAll = () => setSelected((s) => (s.size === employees.length ? new Set() : new Set(employees.map((e) => e.empId))));
@@ -97,7 +107,7 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
         <CardHead
           title="근무 집계"
           sub="저장된 일별 집계를 사원별로 봐요"
-          right={<button type="button" className="btn" onClick={() => void exportFile()} disabled={!!rangeError || exporting}><LuDownload /> 엑셀 내려받기</button>}
+          right={<button type="button" className="btn btn--ghost" onClick={() => void exportFile()} disabled={!!rangeError || exporting}><LuDownload /> 엑셀 내려받기</button>}
         />
         <form className="form" onSubmit={submitSearch} aria-label="근무 집계 조건">
           <div className="form__row">
@@ -107,16 +117,22 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
           <div className="form__row">
             <label className="field">
               <span className="field__label">부서</span>
-              <select value={deptId ?? ''} onChange={(e) => setDeptId(e.target.value ? Number(e.target.value) : null)}>
+              <select className="input" aria-label="부서" value={deptId ?? ''} onChange={(e) => setDeptId(e.target.value ? Number(e.target.value) : null)}>
                 <option value="">전체 부서</option>
                 {(board?.depts ?? []).map((d) => <option key={d.deptId} value={d.deptId}>{d.name}</option>)}
               </select>
             </label>
-            <label className="field"><span className="field__label">사원 검색</span><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="사번·이름" /></label>
+            <label className="field">
+              <span className="field__label">사원 검색</span>
+              <span className="attendance-employee-search">
+                <LuSearch aria-hidden="true" />
+                <input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="사번·이름" />
+              </span>
+            </label>
           </div>
           <div className="btn-row">
             <label className="check"><input type="checkbox" checked={includeSub} onChange={(e) => setIncludeSub(e.target.checked)} /> 하위 부서 포함</label>
-            <button type="submit" className="btn">찾기</button>
+            <button type="submit" className="btn btn--primary">찾기</button>
           </div>
         </form>
         {rangeError && <p className="badge badge--red" role="alert">{rangeError}</p>}
@@ -127,16 +143,18 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
       {canRecalc && (
         <Card i={3}>
           <CardHead title="다시 계산" sub="출퇴근·휴가·근무유형이 바뀐 뒤 집계를 새로 계산해요" />
-          <Segmented options={TARGETS.map((t) => TARGET_LABEL[t])} value={TARGET_LABEL[target]} onChange={(l) => setTarget(TARGETS.find((t) => TARGET_LABEL[t] === l)!)} small />
-          <p className="sm">
-            {target === 'ALL' ? `${from} ~ ${to}에 재직한 법인 사원 모두` : `고른 사원 ${selected.size}명`}을 다시 계산해요.
-            {!allLocked && locked.length > 0 && <> 마감된 {locked.map(monthText).join('·')}은 건너뛰어요.</>}
-          </p>
-          <button type="button" className="btn btn--primary" onClick={() => void recalc()} disabled={!!blockReason || running}>
-            <LuRefreshCw /> {running ? '계산하는 중…' : '다시 계산'}
-          </button>
-          {blockReason && <p className="muted sm" role="note">{blockReason}</p>}
-          {result && <BulkResultView r={result} />}
+          <div className="form attendance-recalculate">
+            <Segmented options={TARGETS.map((t) => TARGET_LABEL[t])} value={TARGET_LABEL[target]} onChange={(l) => setTarget(TARGETS.find((t) => TARGET_LABEL[t] === l)!)} small />
+            <p className="sm">
+              {target === 'ALL' ? `${from} ~ ${to}에 재직한 법인 사원 모두` : `고른 사원 ${selected.size}명`}을 다시 계산해요.
+              {!allLocked && locked.length > 0 && <> 마감된 {locked.map(monthText).join('·')}은 건너뛰어요.</>}
+            </p>
+            <button type="button" className="btn btn--primary" onClick={() => void recalc()} disabled={!!blockReason || running}>
+              <LuRefreshCw /> {running ? '계산하는 중…' : '다시 계산'}
+            </button>
+            {blockReason && <p className="muted sm" role="note">{blockReason}</p>}
+            {result && <BulkResultView r={result} />}
+          </div>
         </Card>
       )}
 
@@ -144,38 +162,49 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
         <CardHead title="사원별 합계" sub={board ? `${employees.length}명 · ${from} ~ ${to}` : '불러오는 중…'} />
         {board && employees.length === 0 && <p className="muted sm">조건에 맞는 사원이 없어요</p>}
         {employees.length > 0 && (
-          <div className="table-wrap">
-            <table className="code-table table--cards" aria-label="사원별 근무 합계">
-              <thead>
-                <tr>
-                  {canRecalc && <th><input type="checkbox" aria-label="모두 고르기" checked={selected.size === employees.length} onChange={toggleAll} /></th>}
-                  <th>사번</th><th>이름</th><th>부서</th><th className="num">일수</th><th className="num">소정</th><th className="num">실근로</th>
-                  <th className="num">연장</th><th className="num">야간</th><th className="num">휴일</th><th />
-                </tr>
-              </thead>
-              <tbody>
-                {employees.map((e) => (
-                  <tr key={e.empId}>
-                    {canRecalc && <td data-label="고르기"><input type="checkbox" aria-label={`${e.name} 고르기`} checked={selected.has(e.empId)} onChange={() => toggle(e.empId)} /></td>}
-                    <td data-label="사번">{e.empNo}</td>
-                    <td data-label="이름" className="table__main">{e.name}</td>
-                    <td data-label="부서">{e.deptName ?? '—'}</td>
-                    <td data-label="일수" className="num">{e.totals.days}</td>
-                    <td data-label="소정" className="num">{mins(e.totals.contractMinutes)}</td>
-                    <td data-label="실근로" className="num">{mins(e.totals.workedMinutes)}</td>
-                    <td data-label="연장" className="num">{mins(e.totals.overtimeMinutes)}</td>
-                    <td data-label="야간" className="num">{mins(e.totals.nightMinutes)}</td>
-                    <td data-label="휴일" className="num">{mins(e.totals.holidayMinutes)}</td>
-                    <td><button type="button" className="btn" onClick={() => setOpen(open === e.empId ? null : e.empId)}>{open === e.empId ? '날짜 닫기' : '날짜 보기'}</button></td>
+          <>
+            <div className="table-wrap">
+              <table className="code-table table--cards" aria-label="사원별 근무 합계">
+                <thead>
+                  <tr>
+                    {canRecalc && <th><input type="checkbox" aria-label="모두 고르기" title="검색 결과의 사원 전체 선택" checked={selected.size === employees.length} onChange={toggleAll} /></th>}
+                    <th>사번</th><th>이름</th><th>부서</th><th className="num">일수</th><th className="num">소정</th><th className="num">실근로</th>
+                    <th className="num">연장</th><th className="num">야간</th><th className="num">휴일</th><th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {visibleEmployees.map((e) => (
+                    <tr key={e.empId}>
+                      {canRecalc && <td data-label="고르기"><input type="checkbox" aria-label={`${e.name} 고르기`} checked={selected.has(e.empId)} onChange={() => toggle(e.empId)} /></td>}
+                      <td data-label="사번">{e.empNo}</td>
+                      <td data-label="이름" className="table__main">{e.name}</td>
+                      <td data-label="부서">{e.deptName ?? '—'}</td>
+                      <td data-label="일수" className="num">{e.totals.days}</td>
+                      <td data-label="소정" className="num">{mins(e.totals.contractMinutes)}</td>
+                      <td data-label="실근로" className="num">{mins(e.totals.workedMinutes)}</td>
+                      <td data-label="연장" className="num">{mins(e.totals.overtimeMinutes)}</td>
+                      <td data-label="야간" className="num">{mins(e.totals.nightMinutes)}</td>
+                      <td data-label="휴일" className="num">{mins(e.totals.holidayMinutes)}</td>
+                      <td><button type="button" className="btn btn--ghost" onClick={() => setOpen(open === e.empId ? null : e.empId)}>{open === e.empId ? '날짜 닫기' : '날짜 보기'}</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {pageCount > 1 && (
+              <nav className="attendance-summary-pagination" aria-label="사원별 합계 페이지">
+                <span className="sm muted" aria-live="polite">{pageStart + 1}–{pageStart + visibleEmployees.length}명 / 총 {employees.length}명</span>
+                <div className="btn-row">
+                  <button type="button" className="btn btn--ghost" disabled={page === 1} onClick={() => changePage(page - 1)}>이전</button>
+                  <button type="button" className="btn btn--ghost" disabled={page === pageCount} onClick={() => changePage(page + 1)}>다음</button>
+                </div>
+              </nav>
+            )}
+          </>
         )}
       </Card>
 
-      {open !== null && employees.some((e) => e.empId === open) && <DaysCard emp={employees.find((e) => e.empId === open)!} />}
+      {open !== null && visibleEmployees.some((e) => e.empId === open) && <DaysCard emp={visibleEmployees.find((e) => e.empId === open)!} />}
     </>
   );
 }

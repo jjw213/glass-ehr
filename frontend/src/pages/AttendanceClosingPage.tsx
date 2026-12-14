@@ -82,7 +82,9 @@ export function AttendanceClosing({ permissions, toast, today = seoulToday() }: 
         right={<label className="field"><span className="field__label">귀속월</span><MonthField value={month} onChange={changeMonth} aria-label="귀속월" /></label>}
       />
       {tabs.length > 1 && (
-        <Segmented options={tabs.map((t) => t.label)} value={current.label} onChange={(l) => choose(tabs.find((t) => t.label === l)!.id)} />
+        <div className="attendance-closing-tabs">
+          <Segmented options={tabs.map((t) => t.label)} value={current.label} onChange={(l) => choose(tabs.find((t) => t.label === l)!.id)} />
+        </div>
       )}
       {current.render({ permissions, month, onMonth: changeMonth, today, toast, goTab: (t) => (tabs.some((x) => x.id === t) ? () => choose(t) : undefined) })}
     </>
