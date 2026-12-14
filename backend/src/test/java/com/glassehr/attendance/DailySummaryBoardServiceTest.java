@@ -70,6 +70,7 @@ class DailySummaryBoardServiceTest {
         b = emp(2, "E0002", "가짜사원B", 11, LocalDate.of(2099, 3, 16), null);
         retired = emp(3, "E0003", "가짜사원C", 12, LocalDate.of(2090, 1, 1), LocalDate.of(2099, 2, 28));
         when(employees.findByEnterCdOrderByEmpNoAsc(C)).thenReturn(List.of(a, b, retired));
+        when(org.today()).thenReturn(APR30);
         DeptNode child = dept(11, "가짜개발1팀", 10L, List.of());
         when(org.tree(eq(C), any())).thenReturn(new OrgTree(MAR31,
                 List.of(dept(10, "가짜개발본부", null, List.of(child)), dept(12, "가짜영업팀", null, List.of()))));
@@ -126,6 +127,25 @@ class DailySummaryBoardServiceTest {
                 .extracting(DailySummaryBoardService.EmpBoard::empId).containsExactly(2L);
         assertThat(service.board(C, MAR1, MAR31, null, true, "E0001").employees())
                 .extracting(DailySummaryBoardService.EmpBoard::empId).containsExactly(1L);
+    }
+
+    @Test
+    void 과거_기간도_현재_소속과_현재_조직도를_같은_기준으로_조회한다() {
+        Employee transferred = emp(4, "E0004", "가짜사원D", 13,
+                LocalDate.of(2090, 1, 1), null);
+        when(employees.findByEnterCdOrderByEmpNoAsc(C)).thenReturn(List.of(transferred));
+        when(org.tree(C, MAR31)).thenReturn(new OrgTree(MAR31,
+                List.of(dept(10, "가짜개발본부", null, List.of()))));
+        when(org.tree(C, APR30)).thenReturn(new OrgTree(APR30,
+                List.of(dept(10, "가짜개발본부", null, List.of()),
+                        dept(13, "가짜신설팀", null, List.of()))));
+
+        DailySummaryBoardService.Board board = service.board(C, MAR1, MAR31, 13L, false, null);
+
+        assertThat(board.depts()).extracting(DailySummaryBoardService.DeptOption::deptId)
+                .containsExactly(10L, 13L);
+        assertThat(board.employees()).extracting(DailySummaryBoardService.EmpBoard::deptName)
+                .containsExactly("가짜신설팀");
     }
 
     @Test

@@ -101,7 +101,8 @@ public class DailySummaryBoardService {
         checkRange(from, to);
         Map<Long, DeptOption> depts = new LinkedHashMap<>();
         Map<Long, List<Long>> children = new HashMap<>();
-        collect(org.tree(enterCd, to).roots(), null, depts, children);
+        // 사원 필터가 current_dept_id를 사용하므로 조직 트리도 같은 현재 기준으로 조회한다.
+        collect(org.tree(enterCd, org.today()).roots(), null, depts, children);
         Set<Long> deptFilter = null;
         if (deptId != null) {
             // 다른 법인 부서나 없는 부서는 드러내지 않고 404(#125).
