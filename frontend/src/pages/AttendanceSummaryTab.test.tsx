@@ -170,7 +170,10 @@ describe('근태 마감 탭 페이지', () => {
   });
 
   it('월 마감 탭의 "근무 집계 보기"는 같은 달의 근무 집계 탭으로 넘어간다', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ from: '2099-02-01', to: '2099-02-28', depts: [], lockedMonths: [], employees: [] }), { status: 200 })));
+    // 근무 집계 URL만 정상 응답, 월 마감 API는 오류로 돌려 그 탭의 오류 표시 경로를 탄다.
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('/daily-summaries/')
+      ? new Response(JSON.stringify({ from: '2099-02-01', to: '2099-02-28', depts: [], lockedMonths: [], employees: [] }), { status: 200 })
+      : new Response(JSON.stringify({ message: '테스트' }), { status: 500 }))));
     window.location.hash = 'attendanceClosing?tab=close&month=2099-02';
     await act(async () => root.render(<AttendanceClosing permissions={['EMP_READ_ALL', 'ATTENDANCE_CLOSE']} toast={() => {}} today="2099-04-10" />));
     await flush();
