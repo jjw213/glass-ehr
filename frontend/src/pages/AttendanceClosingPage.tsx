@@ -3,24 +3,34 @@ import { LuShieldAlert } from 'react-icons/lu';
 import { Card, CardHead, MonthField, PageHead, Segmented } from '../components/ui';
 import { attendanceCloseApi } from '../api/attendanceClose';
 import { seoulToday } from '../api/employees';
-import { canViewAttendanceClose } from '../nav';
+import { dailySummaryApi } from '../api/dailySummaries';
+import { canViewAttendanceClose, canViewWorkSummary } from '../nav';
 import { useData, useStore } from '../state/store';
 import { AttendanceMonthCloseTab } from './AttendanceMonthCloseTab';
+import { AttendanceSummaryTab } from './AttendanceSummaryTab';
 
 /**
  * 근태관리 > 근태 마감 (#301, 저장소 주인 결정 2026-12-11). 한 메뉴 안에 탭을 두고 주소로 고른다:
  * `#attendanceClosing?tab=summary|close&month=YYYY-MM`. 탭 내용은 탭마다 따로 둔 컴포넌트가 그린다.
- * 근무 집계 탭(첫 탭)은 근무 집계 화면 이슈가 TABS 맨 앞에 넣는다. 권한 없는 탭은 숨기고, 볼 탭이 없으면 메뉴도 숨긴다(nav.ts).
+ * 근무 집계 탭(첫 탭, #314)은 EMP_READ_ALL, 월 마감 탭은 근태 마감 권한. 권한 없는 탭은 숨기고, 볼 탭이 없으면 메뉴도 숨긴다(nav.ts).
  */
 export type ClosingTab = 'summary' | 'close';
 
-interface TabProps { permissions: readonly string[]; month: string; onMonth: (m: string) => void; today: string; toast: (text: string) => void }
+interface TabProps {
+  permissions: readonly string[]; month: string; onMonth: (m: string) => void; today: string; toast: (text: string) => void;
+  /** 볼 수 있는 다른 탭으로 같은 달을 골라 넘어간다(권한 없는 탭이면 undefined) */
+  goTab: (t: ClosingTab) => (() => void) | undefined;
+}
 interface TabDef { id: ClosingTab; label: string; allowed: (permissions: readonly string[]) => boolean; render: (p: TabProps) => JSX.Element }
 
 const TABS: TabDef[] = [
   {
+    id: 'summary', label: '근무 집계', allowed: canViewWorkSummary,
+    render: (p) => <AttendanceSummaryTab api={dailySummaryApi} toast={p.toast} permissions={p.permissions} month={p.month} />,
+  },
+  {
     id: 'close', label: '월 마감', allowed: canViewAttendanceClose,
-    render: (p) => <AttendanceMonthCloseTab api={attendanceCloseApi} toast={p.toast} permissions={p.permissions} month={p.month} onMonth={p.onMonth} today={p.today} />,
+    render: (p) => <AttendanceMonthCloseTab api={attendanceCloseApi} toast={p.toast} permissions={p.permissions} month={p.month} onMonth={p.onMonth} today={p.today} onShowSummary={p.goTab('summary')} />,
   },
 ];
 
@@ -74,7 +84,7 @@ export function AttendanceClosing({ permissions, toast, today = seoulToday() }: 
       {tabs.length > 1 && (
         <Segmented options={tabs.map((t) => t.label)} value={current.label} onChange={(l) => choose(tabs.find((t) => t.label === l)!.id)} />
       )}
-      {current.render({ permissions, month, onMonth: changeMonth, today, toast })}
+      {current.render({ permissions, month, onMonth: changeMonth, today, toast, goTab: (t) => (tabs.some((x) => x.id === t) ? () => choose(t) : undefined) })}
     </>
   );
 }
