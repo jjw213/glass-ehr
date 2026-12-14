@@ -35,6 +35,9 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>팀 현황: 한 부서의 오늘 상태(근무 중·퇴근·휴가·미출근·휴무)와 월간 표. 전체 조회 권한은 모든 부서,
  *       부서장은 맡은 부서·하위부서만. 법정휴가 종류명은 {@link LeaveService#team}이 가린다(#36)</li>
  * </ul>
+ * 그날 적용 실적 방식이 간주(SCHEDULE, #285)면 출퇴근 기록과 관계없이 근무한 것으로 본다({@link DailyAttendanceService}와
+ * 같은 기준): 오늘 상태는 기록이 없어도 근무 중(승인된 결근 신청이 있으면 미출근), 월간 표는 퇴근 누락을 표시하지 않는다.
+ * 실적 방식은 저장된 일별 집계 행의 값을 먼저 쓰고, 집계가 없는 날만 적용 정책({@link AttendanceRecordPolicyService})에서 읽는다.
  */
 @Service
 public class AttendanceStatusService {
@@ -50,21 +53,24 @@ public class AttendanceStatusService {
     private final LeaveService leaves;
     private final EmployeeRepository employees;
     private final OrgDeptService org;
+    private final AttendanceRecordPolicyService recordPolicies;
     private final Clock clock;
 
     @Autowired
     public AttendanceStatusService(DailyWorkSummaryMapper mapper, WorkHoursService workHours, LeaveService leaves,
-            EmployeeRepository employees, OrgDeptService org) {
-        this(mapper, workHours, leaves, employees, org, Clock.system(WorkHoursService.SEOUL));
+            EmployeeRepository employees, OrgDeptService org, AttendanceRecordPolicyService recordPolicies) {
+        this(mapper, workHours, leaves, employees, org, recordPolicies, Clock.system(WorkHoursService.SEOUL));
     }
 
     AttendanceStatusService(DailyWorkSummaryMapper mapper, WorkHoursService workHours, LeaveService leaves,
-            EmployeeRepository employees, OrgDeptService org, Clock clock) {
+            EmployeeRepository employees, OrgDeptService org, AttendanceRecordPolicyService recordPolicies,
+            Clock clock) {
         this.mapper = mapper;
         this.workHours = workHours;
         this.leaves = leaves;
         this.employees = employees;
         this.org = org;
+        this.recordPolicies = recordPolicies;
         this.clock = clock.withZone(WorkHoursService.SEOUL);
     }
 
@@ -199,6 +205,12 @@ public class AttendanceStatusService {
                 }
             }
         }
+        Map<Long, DailyWorkSummaryRow> todayRows = new HashMap<>();
+        for (List<Long> chunk : chunks(ids(members))) {
+            for (DailyWorkSummaryRow r : mapper.findRangeForEmps(user.enterCd(), chunk, today, today)) {
+                todayRows.put(r.empId(), r);
+            }
+        }
         Map<TodayStatus, Integer> counts = new EnumMap<>(TodayStatus.class);
         for (TodayStatus s : TodayStatus.values()) {
             counts.put(s, 0);
@@ -215,7 +227,10 @@ public class AttendanceStatusService {
             } else if (leave != null) {
                 st = TodayStatus.LEAVE;
             } else if (isWorkday(user.enterCd(), e.getEmpId(), today)) {
-                st = TodayStatus.NOT_IN;
+                DailyWorkSummaryRow row = todayRows.get(e.getEmpId());
+                boolean absentRequest = row != null && hasIssue(row, WorkHoursService.ISSUE_EXCEPTION_ABSENT);
+                st = deemed(user.enterCd(), e.getEmpId(), today, row) && !absentRequest
+                        ? TodayStatus.WORKING : TodayStatus.NOT_IN;
             } else {
                 st = TodayStatus.OFF;
             }
@@ -275,7 +290,9 @@ public class AttendanceStatusService {
                     leaveDays++;
                 }
                 // 오늘은 아직 근무 중일 수 있어 퇴근 누락으로 보지 않는다.
-                boolean missingOut = io != null && io.start() != null && io.end() == null && d.isBefore(today);
+                // 간주(#285) 날은 퇴근 기록이 없어도 근무일정대로 인정하므로 누락으로 보지 않는다.
+                boolean missingOut = io != null && io.start() != null && io.end() == null && d.isBefore(today)
+                        && !deemed(user.enterCd(), e.getEmpId(), d, s);
                 days.add(new TeamDay(d, s == null ? null : s.dayKind(), s == null ? null : s.workedMinutes(),
                         s == null ? null : s.overtimeMinutes(), l == null ? null : l.leaveTypeName(),
                         l != null && !approved, io == null ? null : io.start(), io == null ? null : io.end(), missingOut));
@@ -369,6 +386,22 @@ public class AttendanceStatusService {
                 .filter(e -> (e.getHireDate() == null || !e.getHireDate().isAfter(to))
                         && (e.getRetireDate() == null || !e.getRetireDate().isBefore(from)))
                 .toList();
+    }
+
+    /** 그날 실적 방식이 간주(SCHEDULE)인지. 저장된 집계 행이 있으면 그 값, 없으면 적용 정책. */
+    private boolean deemed(String enterCd, long empId, LocalDate d, DailyWorkSummaryRow row) {
+        String mode;
+        if (row != null) {
+            mode = row.recordMode();
+        } else {
+            AttendanceRecordPolicyService.VersionView v = recordPolicies.versionsByDate(enterCd, empId, d, d).get(d);
+            mode = v == null || v.recordMode() == null ? null : v.recordMode().name();
+        }
+        return AttendanceRecordPolicyService.RecordMode.SCHEDULE.name().equals(mode);
+    }
+
+    private static boolean hasIssue(DailyWorkSummaryRow row, String issue) {
+        return row.issues() != null && List.of(row.issues().split(",")).contains(issue);
     }
 
     private boolean isWorkday(String enterCd, long empId, LocalDate d) {
