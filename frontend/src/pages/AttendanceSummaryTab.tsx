@@ -11,7 +11,9 @@ import { canRecalculateWorkSummary } from '../nav';
 
 /**
  * 근태관리 > 근태 마감 > 근무 집계 탭 (#314). 저장된 일별 집계를 기간·부서(하위 포함)·사원 검색으로 보고, 엑셀(CSV)로 내려받고,
- * 법인 재직 사원 전체나 고른 사원들을 다시 계산한다.
+ * 법인 재직 사원 전체나 선택한 사원들을 계산한다.
+ * - 조회 결과에 저장된 집계가 없으면 '계산하기', 있으면 '다시 계산'과 마지막 계산 시각을 보여 준다.
+ * - 표의 선택 체크박스는 '선택한 사원' 모드에서만 보인다.
  * - 조회·내려받기는 EMP_READ_ALL(탭 자체 권한), 다시 계산은 EMP_WRITE 만 보인다(서버가 다시 막는다).
  * - 기간이 모두 마감된 달이면 다시 계산 버튼을 끄고 이유를 보여 준다. 일부만 마감이면 서버가 그 달을 건너뛰고 알려 준다.
  */
@@ -63,9 +65,14 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
   const locked = board?.lockedMonths ?? [];
   const allLocked = months.length > 0 && months.every((m) => locked.includes(m));
   const blockReason = rangeError
-    ?? (allLocked ? `${locked.map(monthText).join('·')} 근태가 마감돼 다시 계산할 수 없어요. 월 마감 탭에서 되돌린 뒤 다시 계산해요.` : null)
-    ?? (target === 'SELECTED' && selected.size === 0 ? '표에서 다시 계산할 사원을 골라 주세요' : null);
+    ?? (allLocked ? `${locked.map(monthText).join('·')} 근태가 마감돼 계산할 수 없어요. 월 마감 탭에서 되돌린 뒤 계산해요.` : null)
+    ?? (target === 'SELECTED' && selected.size === 0 ? '표에서 계산할 사원을 선택해 주세요' : null);
   const employees = board?.employees ?? [];
+  // 조회 결과 안에서 가장 최근 계산 시각. 없으면 이 기간은 아직 계산한 적이 없다.
+  const lastCalculatedAt = employees.reduce<string | null>(
+    (latest, e) => e.days.reduce((l, d) => (d.calculatedAt && (!l || d.calculatedAt > l) ? d.calculatedAt : l), latest), null);
+  const verb = lastCalculatedAt ? '다시 계산' : '계산하기';
+  const picking = canRecalc && target === 'SELECTED';
   const pageCount = Math.max(1, Math.ceil(employees.length / PAGE_SIZE));
   const page = Math.min(pagination?.query === query ? pagination.page : 1, pageCount);
   const pageStart = (page - 1) * PAGE_SIZE;
@@ -86,10 +93,10 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
     try {
       const r = await api.recalculateBulk({ target, empIds: target === 'SELECTED' ? [...selected] : [], from, to });
       setResult(r);
-      toast(`다시 계산했어요: 처리 ${r.processed}명 · 실패 ${r.failed}명 · 건너뜀 ${r.skipped}명`);
+      toast(`계산했어요: 처리 ${r.processed}명 · 실패 ${r.failed}명 · 건너뜀 ${r.skipped}명`);
       setReload((n) => n + 1);
     } catch (e) {
-      toast(errText(e, '다시 계산하지 못했어요'));
+      toast(errText(e, '계산하지 못했어요'));
     } finally {
       setRunning(false);
     }
@@ -142,15 +149,16 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
 
       {canRecalc && (
         <Card i={3}>
-          <CardHead title="다시 계산" sub="출퇴근·휴가·근무유형이 바뀐 뒤 집계를 새로 계산해요" />
+          <CardHead title="집계 계산" sub="출퇴근·휴가·근무유형이 바뀐 뒤 집계를 새로 계산해요" />
           <div className="form attendance-recalculate">
             <Segmented options={TARGETS.map((t) => TARGET_LABEL[t])} value={TARGET_LABEL[target]} onChange={(l) => setTarget(TARGETS.find((t) => TARGET_LABEL[t] === l)!)} small />
             <p className="sm">
-              {target === 'ALL' ? `${from} ~ ${to}에 재직한 법인 사원 모두` : `고른 사원 ${selected.size}명`}을 다시 계산해요.
+              {target === 'ALL' ? `${from} ~ ${to}에 재직한 법인 사원 모두` : `선택한 사원 ${selected.size}명`}을 계산해요.
               {!allLocked && locked.length > 0 && <> 마감된 {locked.map(monthText).join('·')}은 건너뛰어요.</>}
             </p>
+            <p className="sm muted">{lastCalculatedAt ? `마지막 계산: ${at(lastCalculatedAt)}` : '이 기간은 아직 계산한 적이 없어요'}</p>
             <button type="button" className="btn btn--primary" onClick={() => void recalc()} disabled={!!blockReason || running}>
-              <LuRefreshCw /> {running ? '계산하는 중…' : '다시 계산'}
+              <LuRefreshCw /> {running ? '계산하는 중…' : target === 'SELECTED' ? `선택한 ${selected.size}명 ${verb === '계산하기' ? '계산' : verb}` : verb}
             </button>
             {blockReason && <p className="muted sm" role="note">{blockReason}</p>}
             {result && <BulkResultView r={result} />}
@@ -167,7 +175,7 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
               <table className="code-table table--cards" aria-label="사원별 근무 합계">
                 <thead>
                   <tr>
-                    {canRecalc && <th><input type="checkbox" aria-label="모두 고르기" title="검색 결과의 사원 전체 선택" checked={selected.size === employees.length} onChange={toggleAll} /></th>}
+                    {picking && <th><input type="checkbox" aria-label="모두 선택" title="검색 결과의 사원 전체 선택" checked={selected.size === employees.length} onChange={toggleAll} /></th>}
                     <th>사번</th><th>이름</th><th>부서</th><th className="num">일수</th><th className="num">소정</th><th className="num">실근로</th>
                     <th className="num">연장</th><th className="num">야간</th><th className="num">휴일</th><th />
                   </tr>
@@ -175,7 +183,7 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
                 <tbody>
                   {visibleEmployees.map((e) => (
                     <tr key={e.empId}>
-                      {canRecalc && <td data-label="고르기"><input type="checkbox" aria-label={`${e.name} 고르기`} checked={selected.has(e.empId)} onChange={() => toggle(e.empId)} /></td>}
+                      {picking && <td data-label="선택"><input type="checkbox" aria-label={`${e.name} 선택`} checked={selected.has(e.empId)} onChange={() => toggle(e.empId)} /></td>}
                       <td data-label="사번">{e.empNo}</td>
                       <td data-label="이름" className="table__main">{e.name}</td>
                       <td data-label="부서">{e.deptName ?? '—'}</td>
@@ -211,7 +219,7 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
 
 function BulkResultView({ r }: { r: BulkResult }) {
   return (
-    <div role="status" aria-label="다시 계산 결과">
+    <div role="status" aria-label="계산 결과">
       <p className="sm">
         대상 {r.targets}명 · <Badge tone="green">처리 {r.processed}명</Badge> <Badge tone={r.failed ? 'red' : 'neutral'}>실패 {r.failed}명</Badge>{' '}
         <Badge tone={r.skipped ? 'amber' : 'neutral'}>건너뜀 {r.skipped}명</Badge>

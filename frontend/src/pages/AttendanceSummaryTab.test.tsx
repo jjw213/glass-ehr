@@ -70,7 +70,7 @@ describe('근무 집계 탭 화면', () => {
     expect(table.textContent).toContain('가짜사원A');
     expect(table.textContent).toContain('9시간');
     expect(table.textContent).toContain('1시간');
-    expect(host.textContent).not.toContain('다시 계산'); // EMP_WRITE 없으면 다시 계산 카드 없음
+    expect(host.textContent).not.toContain('집계 계산'); // EMP_WRITE 없으면 계산 카드 없음
     await click(button(host, '날짜 보기'));
     const days = host.querySelector('[aria-label="가짜사원A 날짜별 집계"]')!;
     expect(days.textContent).toContain('2099-03-02');
@@ -84,12 +84,12 @@ describe('근무 집계 탭 화면', () => {
     await render(api, ['EMP_READ_ALL', 'EMP_WRITE']);
     const table = host.querySelector('[aria-label="사원별 근무 합계"]')!;
     expect(table.querySelectorAll('tbody tr')).toHaveLength(10);
-    await click(table.querySelector('[aria-label="예시사원 1 고르기"]')!);
+    await click(button(host, '선택한 사원'));
+    await click(table.querySelector('[aria-label="예시사원 1 선택"]')!);
     await click(button(host, '다음'));
     expect(table.querySelectorAll('tbody tr')).toHaveLength(2);
-    await click(table.querySelector('[aria-label="예시사원 12 고르기"]')!);
-    await click(button(host, '선택한 사원'));
-    await click(button(host, '다시 계산'));
+    await click(table.querySelector('[aria-label="예시사원 12 선택"]')!);
+    await click(button(host, '선택한 2명 다시 계산'));
     expect(recalculate.mock.calls[0][0].empIds).toEqual([1, 12]);
   });
 
@@ -129,7 +129,7 @@ describe('근무 집계 탭 화면', () => {
     await click(button(host, '다시 계산'));
     await flush();
     expect(api.recalculateBulk).toHaveBeenCalledWith({ target: 'ALL', empIds: [], from: '2099-03-01', to: '2099-03-31' });
-    const res = host.querySelector('[aria-label="다시 계산 결과"]')!;
+    const res = host.querySelector('[aria-label="계산 결과"]')!;
     expect(res.textContent).toContain('처리 1명');
     expect(res.textContent).toContain('실패 1명');
     expect(res.textContent).toContain('건너뜀 1명');
@@ -142,12 +142,13 @@ describe('근무 집계 탭 화면', () => {
     const api = createMockDailySummaryApi({ employees: [EMP_A, EMP_B] });
     const spy = vi.spyOn(api, 'recalculateBulk');
     await render(api, ['EMP_READ_ALL', 'EMP_WRITE']);
+    expect(host.querySelector('[aria-label="가짜사원B 선택"]')).toBeNull(); // 전체 모드에서는 선택 칸이 없다
     await click(button(host, '선택한 사원'));
-    expect(button(host, '다시 계산').disabled).toBe(true);
-    expect(host.textContent).toContain('다시 계산할 사원을 골라 주세요');
-    await click(host.querySelector('[aria-label="가짜사원B 고르기"]')!);
-    expect(button(host, '다시 계산').disabled).toBe(false);
-    await click(button(host, '다시 계산'));
+    expect(button(host, '선택한 0명 다시 계산').disabled).toBe(true);
+    expect(host.textContent).toContain('계산할 사원을 선택해 주세요');
+    await click(host.querySelector('[aria-label="가짜사원B 선택"]')!);
+    expect(button(host, '선택한 1명 다시 계산').disabled).toBe(false);
+    await click(button(host, '선택한 1명 다시 계산'));
     await flush();
     expect(spy).toHaveBeenCalledWith({ target: 'SELECTED', empIds: [2], from: '2099-03-01', to: '2099-03-31' });
   });
@@ -156,11 +157,22 @@ describe('근무 집계 탭 화면', () => {
     const api = createMockDailySummaryApi({ lockedMonths: ['2099-03'] });
     const spy = vi.spyOn(api, 'recalculateBulk');
     await render(api, ['EMP_READ_ALL', 'EMP_WRITE']);
-    const btn = button(host, '다시 계산');
+    const btn = button(host, '계산하기');
     expect(btn.disabled).toBe(true);
-    expect(host.textContent).toContain('2099년 3월 근태가 마감돼 다시 계산할 수 없어요');
+    expect(host.textContent).toContain('2099년 3월 근태가 마감돼 계산할 수 없어요');
     await click(btn);
     expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('저장된 집계가 없으면 "계산하기", 있으면 "다시 계산"과 마지막 계산 시각을 보여 준다', async () => {
+    await render(createMockDailySummaryApi({ employees: [EMP_B] }), ['EMP_READ_ALL', 'EMP_WRITE']);
+    expect(button(host, '계산하기')).toBeTruthy();
+    expect(host.textContent).toContain('이 기간은 아직 계산한 적이 없어요');
+    act(() => root.unmount());
+    root = createRoot(host);
+    await render(createMockDailySummaryApi({ employees: [EMP_A, EMP_B] }), ['EMP_READ_ALL', 'EMP_WRITE']);
+    expect(button(host, '다시 계산')).toBeTruthy();
+    expect(host.textContent).toContain('마지막 계산: 2099-04-01 09:00');
   });
 
   it('조회가 403 이면 문구를 보여 준다', async () => {
