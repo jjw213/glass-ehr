@@ -132,6 +132,9 @@ public class DailySummaryBoardService {
             int night = 0;
             int holiday = 0;
             for (DailyWorkSummaryRow r : rows.getOrDefault(e.getEmpId(), List.of())) {
+                if (!employedOn(e, r.workDate())) {
+                    continue;
+                }
                 int hol = n(r.holidayMinutes()) + n(r.holidayExcessMinutes());
                 days.add(new Day(r.workDate(), r.dayKind(), r.contractMinutes(), r.workedMinutes(),
                         r.overtimeMinutes(), r.nightMinutes(), hol, r.leaveKind(), r.issues(), r.calculatedAt()));
@@ -301,6 +304,11 @@ public class DailySummaryBoardService {
                 .filter(e -> (e.getHireDate() == null || !e.getHireDate().isAfter(to))
                         && (e.getRetireDate() == null || !e.getRetireDate().isBefore(from)))
                 .toList();
+    }
+
+    private static boolean employedOn(Employee employee, LocalDate date) {
+        return (employee.getHireDate() == null || !date.isBefore(employee.getHireDate()))
+                && (employee.getRetireDate() == null || !date.isAfter(employee.getRetireDate()));
     }
 
     private Map<Long, List<DailyWorkSummaryRow>> rowsByEmp(String enterCd, List<Employee> targets, LocalDate from,

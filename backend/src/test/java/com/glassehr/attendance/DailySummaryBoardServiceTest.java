@@ -98,6 +98,25 @@ class DailySummaryBoardServiceTest {
     }
 
     @Test
+    void 재직_기간_밖의_저장된_집계는_화면과_CSV에서_제외한다() {
+        Employee midMonthRetired = emp(4, "E0004", "가짜사원D", 10,
+                LocalDate.of(2090, 1, 1), LocalDate.of(2099, 3, 15));
+        when(employees.findByEnterCdOrderByEmpNoAsc(C)).thenReturn(List.of(midMonthRetired));
+        when(mapper.findRangeForEmps(eq(C), any(), eq(MAR1), eq(MAR31))).thenReturn(List.of(
+                row(4, LocalDate.of(2099, 3, 15), 480, 0, 0, 0),
+                row(4, LocalDate.of(2099, 3, 16), 480, 0, 0, 0)));
+
+        DailySummaryBoardService.EmpBoard employee = service.board(C, MAR1, MAR31, null, true, null)
+                .employees().get(0);
+        assertThat(employee.days()).extracting(DailySummaryBoardService.Day::date)
+                .containsExactly(LocalDate.of(2099, 3, 15));
+        assertThat(employee.totals()).isEqualTo(new DailySummaryBoardService.Totals(480, 480, 0, 30, 0, 1));
+
+        DailySummaryBoardService.Export export = service.export(C, MAR1, MAR31, null, true, null);
+        assertThat(export.csv()).contains("2099-03-15").doesNotContain("2099-03-16");
+    }
+
+    @Test
     void 부서는_하위_포함을_고를_수_있고_사번_이름으로_찾는다() {
         assertThat(service.board(C, MAR1, MAR31, 10L, true, null).employees())
                 .extracting(DailySummaryBoardService.EmpBoard::empId).containsExactly(1L, 2L);
