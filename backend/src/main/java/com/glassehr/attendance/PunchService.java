@@ -2,6 +2,7 @@ package com.glassehr.attendance;
 
 import com.glassehr.attendance.PunchDtos.PunchRequest;
 import com.glassehr.attendance.PunchDtos.PunchView;
+import com.glassehr.attendance.PunchDtos.RetryView;
 import com.glassehr.attendance.PunchDtos.TodayView;
 import com.glassehr.employee.Employee;
 import com.glassehr.appointment.AppointmentService;
@@ -29,8 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>기록 시각은 서버 시각(Asia/Seoul)이다. 단말 시각은 참고로만 저장한다(단말 시계 조작 방지, #22 결정).</li>
  *   <li>중복 출근·출근 없는 퇴근은 막지 않고 저장하며 판정을 남긴다({@link PunchRules}).</li>
  *   <li>본인 기록만 남긴다. 사원은 서버가 확인한 로그인 사용자의 사원 ID로 정한다(요청 본문으로 받지 않음).</li>
+ *   <li>휴대폰 GPS 출퇴근(#73): 위치 판정은 {@link MobileGpsService}. 기록에는 판정·거리·정확도만, 좌표 원문은 별도 테이블.</li>
  * </ul>
- * 위치 확인(GPS)·동의 이력은 설계 §7 미결 사항이 정해진 뒤 별도 이슈에서 붙인다.
  */
 @Service
 public class PunchService {
@@ -40,20 +41,32 @@ public class PunchService {
     private final Clock clock;
     private final AppointmentService assignments;
     private final WorkPeriodGuard periods;
+    /** null 이면 휴대폰 GPS 판정 없이 웹 기록만(#28 단위 테스트용 생성자). */
+    private final MobileGpsService gps;
+
+    /** 기록 결과: punch(저장됨, 201) 또는 retry(정확도 미달로 저장하지 않고 재측정 안내, 202). */
+    public record Outcome(PunchView punch, RetryView retry) {
+    }
 
     @Autowired
     public PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
-            WorkPeriodGuard periods) {
-        this(punches, employees, assignments, periods, Clock.system(PunchDtos.SEOUL));
+            WorkPeriodGuard periods, MobileGpsService gps) {
+        this(punches, employees, assignments, periods, gps, Clock.system(PunchDtos.SEOUL));
     }
 
     PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
             WorkPeriodGuard periods, Clock clock) {
+        this(punches, employees, assignments, periods, null, clock);
+    }
+
+    PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
+            WorkPeriodGuard periods, MobileGpsService gps, Clock clock) {
         this.punches = punches;
         this.employees = employees;
         this.clock = clock;
         this.assignments = assignments;
         this.periods = periods;
+        this.gps = gps;
     }
 
     /** 서버 시각(Asia/Seoul). DB TIMESTAMP(6)에 맞춰 마이크로초까지. */
@@ -61,9 +74,19 @@ public class PunchService {
         return LocalDateTime.now(clock.withZone(PunchDtos.SEOUL)).truncatedTo(ChronoUnit.MICROS);
     }
 
-    /** 출근·퇴근 한 건 추가. 같은 사원의 기록은 사원 행 잠금으로 줄 세워 판정이 엇갈리지 않게 한다. */
+    /** 출근·퇴근 한 건 추가(웹 기록). 재측정 안내가 나오면 예외 대신 {@link #record}를 쓴다. */
     @Transactional
     public PunchView punch(String enterCd, Long empId, String loginId, PunchRequest req) {
+        Outcome o = record(enterCd, empId, loginId, req);
+        if (o.punch() == null) {
+            throw AttendanceException.conflict(o.retry().message());
+        }
+        return o.punch();
+    }
+
+    /** 출근·퇴근 한 건 추가. 같은 사원의 기록은 사원 행 잠금으로 줄 세워 판정이 엇갈리지 않게 한다. */
+    @Transactional
+    public Outcome record(String enterCd, Long empId, String loginId, PunchRequest req) {
         long id = requireEmployee(empId);
         YearMonth observedMonth = YearMonth.from(now());
         // 근태 쓰기 경로는 기간 행 -> 사원 행 순서로 잠가 정정·연장근로 승인과의 교착을 피한다.
@@ -81,14 +104,23 @@ public class PunchService {
         if (assignments.assignmentOn(e.getEnterCd(), id, today).empStatus() == EmpStatus.RETIRED) {
             throw AttendanceException.conflict("퇴직 처리된 사원은 출퇴근을 기록할 수 없어요");
         }
+        MobileGpsService.Decision d = gps == null ? MobileGpsService.Decision.web() : gps.decide(enterCd, e, today, req);
+        if (d.retry() != null) {
+            return new Outcome(null, d.retry());
+        }
         List<AttendancePunch> sameDay = punches.findByEnterCdAndEmpIdAndWorkDateOrderByPunchedAtAscPunchIdAsc(enterCd,
                 id, today);
         AttendancePunch.Check check = PunchRules.check(sameDay, req.type());
         LocalDateTime client = req.clientTime() == null ? null
                 : req.clientTime().atZoneSameInstant(PunchDtos.SEOUL).toLocalDateTime().truncatedTo(ChronoUnit.MICROS);
-        AttendancePunch saved = punches.save(new AttendancePunch(enterCd, id, req.type(), now, client, check,
-                AttendancePunch.Source.WEB, loginId));
-        return PunchView.of(saved);
+        AttendancePunch p = d.geo() == null
+                ? new AttendancePunch(enterCd, id, req.type(), now, client, check, d.source(), loginId)
+                : new AttendancePunch(enterCd, id, req.type(), now, client, check, d.source(), loginId, d.geo());
+        AttendancePunch saved = punches.save(p);
+        if (gps != null) {
+            gps.keepLocation(enterCd, saved.getPunchId(), d, today);
+        }
+        return new Outcome(PunchView.of(saved), null);
     }
 
     /** 오늘(서버 날짜) 내 기록과 요약. 세션 현재 법인 기록만 본다(#126). */
@@ -99,9 +131,12 @@ public class PunchService {
         List<AttendancePunch> list = punches.findByEnterCdAndEmpIdAndWorkDateOrderByPunchedAtAscPunchIdAsc(enterCd, id,
                 now.toLocalDate());
         PunchRules.Summary s = PunchRules.summarize(list, now);
+        PunchDtos.MobileGpsView mobile = gps == null
+                ? new PunchDtos.MobileGpsView(false, false, MobileGpsService.CONSENT_VERSION, null, true)
+                : gps.status(enterCd, id, now.toLocalDate());
         return new TodayView(PunchDtos.seoul(now), now.toLocalDate(), PunchDtos.seoul(s.firstInAt()),
                 PunchDtos.seoul(s.lastOutAt()), s.working(), s.elapsedMinutes(),
-                list.stream().map(PunchView::of).toList());
+                list.stream().map(PunchView::of).toList(), mobile);
     }
 
     private static long requireEmployee(Long empId) {

@@ -637,10 +637,8 @@ public class AttendanceRecordPolicyService {
             throw AttendanceException.badRequest("실적 방식(간주·타각)을 골라 주세요");
         }
         boolean punch = req.recordMode() == RecordMode.PUNCH;
+        // 간주 정책에 켜 둔 값은 저장하되 쓰이지 않는다(VersionView.mobileGpsPunch 가 타각 정책만 본다)
         boolean mobileGps = Boolean.TRUE.equals(req.mobileGps());
-        if (mobileGps && !punch) {
-            throw AttendanceException.badRequest("휴대폰 GPS 타각은 타각 정책에서만 쓸 수 있어요");
-        }
         // #73 사람 답변(2026-12-12): 반경 밖 허용 여부·정확도 기준은 정책마다 고른다(기본: 허용, 100m).
         boolean gpsOutsideAllowed = req.gpsOutsideAllowed() == null || req.gpsOutsideAllowed();
         int gpsAccuracyLimit = req.gpsAccuracyLimitM() == null ? DEFAULT_GPS_ACCURACY_LIMIT_M : req.gpsAccuracyLimitM();

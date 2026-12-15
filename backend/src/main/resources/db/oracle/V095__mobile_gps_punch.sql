@@ -46,6 +46,8 @@ CREATE TABLE attendance_punch_location (
     purge_after  DATE              NOT NULL,
 
     CONSTRAINT pk_att_punch_location PRIMARY KEY (enter_cd, punch_id),
+    CONSTRAINT fk_att_punch_location_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_att_punch_location_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_att_punch_location_punch FOREIGN KEY (enter_cd, punch_id)
         REFERENCES attendance_punch (enter_cd, punch_id),
     CONSTRAINT ck_att_punch_location_lat CHECK (latitude BETWEEN -90 AND 90),
@@ -69,6 +71,8 @@ CREATE TABLE work_site_geofence (
     created_at   TIMESTAMP(6)       DEFAULT SYSTIMESTAMP NOT NULL,
 
     CONSTRAINT pk_work_site_geofence PRIMARY KEY (enter_cd, geofence_id),
+    CONSTRAINT fk_work_site_geofence_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_work_site_geofence_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT uq_work_site_geofence_from UNIQUE (enter_cd, site_code, valid_from),
     CONSTRAINT fk_work_site_geofence_site FOREIGN KEY (enter_cd, site_code) REFERENCES biz_site (enter_cd, site_code),
     CONSTRAINT ck_work_site_geofence_lat CHECK (latitude BETWEEN -90 AND 90),
@@ -89,6 +93,8 @@ CREATE TABLE location_consent (
     ip               VARCHAR2(45 CHAR),
 
     CONSTRAINT pk_location_consent PRIMARY KEY (enter_cd, consent_id),
+    CONSTRAINT fk_location_consent_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_location_consent_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_location_consent_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),
     CONSTRAINT ck_location_consent_action CHECK (action IN ('AGREE', 'WITHDRAW'))
 );
@@ -104,6 +110,7 @@ CREATE TABLE location_retention_setting (
 
     CONSTRAINT pk_location_retention_setting PRIMARY KEY (enter_cd),
     CONSTRAINT fk_location_retention_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_location_retention_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_location_retention_values CHECK (coord_retention_days BETWEEN 1 AND 3650
         AND consent_retention_years BETWEEN 1 AND 20)
 );
