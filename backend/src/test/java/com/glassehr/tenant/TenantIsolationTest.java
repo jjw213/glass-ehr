@@ -345,6 +345,21 @@ class TenantIsolationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"SELECTED\",\"empIds\":[" + otherEmp + "],\"from\":\"2099-03-01\",\"to\":\"2099-03-31\"}"))
                 .andExpect(status().isNotFound()); // #314 근무 집계 일괄 재계산
+        // #292 가족·학력·자격: 다른 고객사 법인 사원의 기록에 붙으면 404, 기록은 생기지 않는다.
+        mvc.perform(get("/api/employees/" + otherEmp + "/family-records").cookie(s))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/employees/" + otherEmp + "/educations").cookie(s))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/employees/" + otherEmp + "/licenses").cookie(s))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/employees/" + otherEmp + "/record-changes").cookie(s))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/employees/" + otherEmp + "/licenses")).cookie(s)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"licenseTypeCode\":\"LICENSE_TYPE\",\"licenseName\":\"IT 자격\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hr_license WHERE emp_id = ?", Integer.class, otherEmp))
+                .isZero();
         mvc.perform(csrf(post("/api/employees/" + otherEmp + "/retire")).cookie(s).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"retireDate\":\"1903-02-01\",\"reasonCode\":\"RESIGNATION\"}"))
                 .andExpect(status().isNotFound());

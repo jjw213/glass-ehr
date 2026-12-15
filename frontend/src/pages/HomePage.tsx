@@ -4,6 +4,7 @@ import type { IconType } from 'react-icons';
 import { Card, CardHead, PageHead, Segmented, Sparkline, Badge, Avatar, vars, cx } from '../components/ui';
 import { PunchWidget } from '../components/PunchWidget';
 import { WeeklyHoursWidget } from '../components/WeeklyHoursWidget';
+import { LicenseExpiryWidget } from '../components/LicenseExpiryWidget';
 import { useData, useStore } from '../state/store';
 import type { TrendPoint } from '../api';
 import { moduleEnabled } from '../nav';
@@ -95,6 +96,11 @@ export function HomePage() {
           <WeeklyHoursWidget i={6} refreshKey={weeklyHoursRefreshKey} />
         </div>
       )}
+
+      {/* 자격 만료 위젯(#292): 30일 안에 만료되는 자격. 인사 권한이 없으면 위젯이 스스로 숨긴다. */}
+      <div className="grid grid--home">
+        <LicenseExpiryWidget i={7} />
+      </div>
 
       {db && <div className="grid grid--home">
         <Card i={5} className="span-2">

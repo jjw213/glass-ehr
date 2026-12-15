@@ -13,6 +13,7 @@ import {
   type EmployeeImportApi, type ImportApi, type ImportConfirmed, type ImportedRecord, type RecordImportKind,
 } from '../api/employeeImport';
 import { EmployeeExportButton, EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
+import { expiryLabel, expiryTone } from '../components/LicenseExpiryWidget';
 import { canExportEmployees, canRegisterEmployee, canRevealRrn, canViewPersonal, canWriteHrRecord, HIDDEN, shownPersonal, type ViewerRole } from '../lib/privacy';
 import {
   CHANGE_KIND_LABEL, hrRecordApi, RECORD_KIND_LABEL,
@@ -52,6 +53,16 @@ function useNames(api: CodeApi) {
   return { grade, title, family, type, location, reason, appt };
 }
 type Names = ReturnType<typeof useNames>;
+
+/** 가족·학력·자격 코드(#292, V094 공통코드 그룹). 세 탭의 입력 양식이 같이 쓴다. */
+function useRecordCodes(api: CodeApi) {
+  const relation = useCodes(CODE_GROUP.FAMILY_RELATION, api);
+  const schoolType = useCodes(CODE_GROUP.SCHOOL_TYPE, api);
+  const graduationType = useCodes(CODE_GROUP.GRADUATION_TYPE, api);
+  const licenseType = useCodes(CODE_GROUP.LICENSE_TYPE, api);
+  return { relation, schoolType, graduationType, licenseType };
+}
+type RecordCodes = ReturnType<typeof useRecordCodes>;
 
 /** 발령 이력·근로계약 가져오기 창 문구 (#207). 확정 발령·계약으로 등록되며 되돌리면 그 묶음의 것만 지운다. */
 const RECORD_WORDING: Record<RecordImportKind, ImportWording> = {
@@ -463,6 +474,322 @@ function ImportedTab({ empId, load }: { empId: number; load: (empId: number) => 
       </table>
       <p className="muted sm emp-note">되돌린 가져오기 묶음의 기록은 보이지 않아요.</p>
     </>
+  );
+}
+
+/* ---- 가족·학력·자격 (#292) ---- */
+
+interface RecCol<T> { key: string; label: string; cell: (r: T) => ReactNode }
+
+/** 양식은 빈 칸을 '' 로 두고 저장할 때 null 로 바꾼다(백엔드 HrRecordDtos 는 null 을 받는다). */
+type FamilyDraft = Omit<FamilyInput, 'birthDate' | 'note'> & { birthDate: string; note: string };
+type EducationDraft = Omit<EducationInput, 'major' | 'enterYm' | 'gradYm' | 'graduateTypeCode' | 'note'>
+  & { major: string; enterYm: string; gradYm: string; graduateTypeCode: string; note: string };
+type LicenseDraft = Omit<LicenseInput, 'issuer' | 'acquiredDate' | 'expiryDate' | 'licenseNo'> & { issuer: string; acquiredDate: string; expiryDate: string; licenseNo: string };
+
+/**
+ * 가족·학력·자격 탭의 공통 틀(#292). 목록을 읽고, 쓰기 권한이 있으면 추가·수정·삭제 버튼을 단다.
+ * 권한 판정은 서버가 기준이고 여기서는 버튼만 숨긴다(권한 없으면 서버가 403). 세 탭이 목록·저장·삭제 확인을 다시 쓰지 않게 모았다.
+ */
+function RecordPanel<T extends { empId: number }, I>({
+  empId, kind, canWrite, load, create, update, remove, idOf, cols, empty, initialDraft, toDraft, validate, renderForm,
+}: {
+  empId: number; kind: string; canWrite: boolean;
+  load: (empId: number) => Promise<T[]>; create: (empId: number, input: I) => Promise<T>;
+  update: (id: number, input: I) => Promise<T>; remove: (id: number) => Promise<void>;
+  idOf: (r: T) => number; cols: Array<RecCol<T>>; empty: string;
+  /** 추가 양식의 처음 값. toDraft 는 저장된 한 건을 양식으로 되돌린다. */
+  initialDraft: I; toDraft: (r: T) => I;
+  validate: (d: I) => string | null;
+  renderForm: (f: { draft: I; patch: (p: Partial<I>) => void; submit: () => void; saving: boolean; error: string | null; cancel: () => void }) => ReactNode;
+}) {
+  const [rows, setRows] = useState<T[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editId, setEditId] = useState<number | null>(null);
+  const [draft, setDraft] = useState<I | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    load(empId).then((l) => { if (alive) setRows(l); },
+      (e: unknown) => { if (alive) { setRows([]); setError(errText(e, `${kind} 목록을 불러오지 못했어요`)); } });
+    return () => { alive = false; };
+  }, [load, empId, kind]);
+
+  const patch = (p: Partial<I>) => setDraft((d) => (d === null ? d : { ...d, ...p }));
+  const cancel = () => { setFormOpen(false); setDraft(null); setFormError(null); };
+  const open = (r: T | null) => {
+    setEditId(r === null ? null : idOf(r));
+    setDraft(r === null ? initialDraft : toDraft(r));
+    setFormError(null);
+    setFormOpen(true);
+  };
+
+  const submit = async () => {
+    if (draft === null) return;
+    const msg = validate(draft);
+    if (msg) { setFormError(msg); return; }
+    setSaving(true); setFormError(null);
+    try {
+      if (editId === null) await create(empId, draft); else await update(editId, draft);
+      setRows(await load(empId));
+      cancel();
+    } catch (e) { setFormError(errText(e, `${kind}을(를) 저장하지 못했어요`)); } finally { setSaving(false); }
+  };
+
+  const del = async (r: T) => {
+    if (!window.confirm(`${kind} 기록을 지울까요? 되돌릴 수 없어요`)) return;
+    try {
+      await remove(idOf(r));
+      setRows(await load(empId));
+    } catch (e) { setError(errText(e, `${kind}을(를) 지우지 못했어요`)); }
+  };
+
+  if (error) return <p className="badge badge--amber" role="alert">{error}</p>;
+  if (rows === null) return <p className="muted code-empty">불러오는 중…</p>;
+  return (
+    <>
+      {canWrite && !formOpen && <p><button type="button" className="btn btn--primary" onClick={() => open(null)}><LuPlus /> {kind} 추가</button></p>}
+      {rows.length === 0 ? (
+        <p className="muted code-empty">{empty}</p>
+      ) : (
+        <table className="emp-table">
+          <thead><tr>{cols.map((c) => <th key={c.key}>{c.label}</th>)}{canWrite && <th aria-label="관리" />}</tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={idOf(r)}>
+                {cols.map((c) => <td key={c.key}>{c.cell(r)}</td>)}
+                {canWrite && (
+                  <td className="num">
+                    <button type="button" className="link" onClick={() => open(r)}>수정</button>
+                    <button type="button" className="link" onClick={() => void del(r)}>삭제</button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {formOpen && draft !== null && renderForm({
+        draft, patch, submit: () => void submit(), saving, error: formError, cancel,
+      })}
+    </>
+  );
+}
+
+/** 저장할 때 '' 을 null 로 바꾼다(백엔드 검증과 같은 자리). */
+const blankToNull = (s: string) => s.trim() === '' ? null : s.trim();
+
+/** 한 줄 입력 칸. maxLength 는 백엔드 @Size 값과 같은 자리에서 막는다. */
+function TextField({ label, value, onChange, max, type = 'text', hint }: {
+  label: string; value: string; onChange: (v: string) => void; max?: number; type?: string; hint?: string;
+}) {
+  return (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      <input className="input" type={type} maxLength={max} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)} />
+      {hint && <span className="muted sm">{hint}</span>}
+    </label>
+  );
+}
+
+/** 공통코드 고르기 칸. 코드는 관리자가 코드 관리에서 더한다(#292). */
+function PickField({ label, value, onChange, options, emptyLabel = '선택' }: {
+  label: string; value: string; onChange: (v: string) => void; options: Array<{ value: string; label: string }>; emptyLabel?: string;
+}) {
+  return (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      <select className="input" value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{emptyLabel}</option>
+        {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </label>
+  );
+}
+
+/** yes/no 고르기 칸. */
+function YesNoField({ label, value, onChange, yes, no }: { label: string; value: boolean; onChange: (v: boolean) => void; yes: string; no: string }) {
+  return (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      <select className="input" value={value ? 'y' : 'n'} onChange={(e) => onChange(e.target.value === 'y')}>
+        <option value="n">{no}</option><option value="y">{yes}</option>
+      </select>
+    </label>
+  );
+}
+
+/** 두 날짜('YYYY-MM-DD')의 차이. 날짜만 있어도 시각대 기준이 흐트러지지 않게 UTC 로 붙인다. */
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+
+const FAMILY_BLANK: FamilyDraft = { relationCode: '', name: '', birthDate: '', live: false, support: false, note: '' };
+
+function FamilyTab({ empId, hrRecords, codes, canWrite }: { empId: number; hrRecords: HrRecordApi; codes: RecordCodes; canWrite: boolean }) {
+  const toInput = (d: FamilyDraft): FamilyInput => ({
+    relationCode: d.relationCode, name: d.name.trim(), birthDate: blankToNull(d.birthDate), live: d.live, support: d.support, note: blankToNull(d.note),
+  });
+  return (
+    <RecordPanel<FamilyView, FamilyDraft>
+      empId={empId} kind="가족" canWrite={canWrite}
+      load={hrRecords.listFamily} create={(e, d) => hrRecords.createFamily(e, toInput(d))}
+      update={(id, d) => hrRecords.updateFamily(id, toInput(d))} remove={hrRecords.removeFamily}
+      idOf={(r) => r.familyId} empty="등록한 가족이 없어요."
+      initialDraft={FAMILY_BLANK} toDraft={(r) => ({ ...r, birthDate: r.birthDate ?? '', note: r.note ?? '' })}
+      validate={(d) => (d.relationCode === '' ? '관계 코드는 비울 수 없어요' : d.name.trim() === '' ? '이름은 비울 수 없어요' : null)}
+      cols={[
+        { key: 'rel', label: '관계', cell: (r) => r.relationName ?? r.relationCode },
+        { key: 'name', label: '이름', cell: (r) => r.name },
+        { key: 'birth', label: '생년월일', cell: (r) => r.birthDate ?? '' },
+        { key: 'live', label: '동거', cell: (r) => <Badge tone={r.live ? 'green' : 'neutral'}>{r.live ? '동거' : '별도'}</Badge> },
+        { key: 'support', label: '부양', cell: (r) => <Badge tone={r.support ? 'blue' : 'neutral'}>{r.support ? '부양' : '미부양'}</Badge> },
+        { key: 'note', label: '비고', cell: (r) => r.note ?? '' },
+      ]}
+      renderForm={({ draft: d, patch, submit, saving, error, cancel }) => (
+        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+          <p className="muted sm">가족 기록에는 주민등록번호를 받지 않아요(#292). 관계 코드는 코드 관리에서 더합니다.</p>
+          <div className="form__row">
+            <PickField label="관계" value={d.relationCode} onChange={(v) => patch({ relationCode: v })}
+              options={codes.relation.codes.map((c) => ({ value: c.code, label: c.name }))} />
+            <TextField label="이름" value={d.name} max={50} onChange={(v) => patch({ name: v })} />
+          </div>
+          <div className="form__row">
+            <TextField label="생년월일" type="date" value={d.birthDate} onChange={(v) => patch({ birthDate: v })} />
+            <YesNoField label="동거 여부" value={d.live} onChange={(v) => patch({ live: v })} yes="동거" no="별도" />
+            <YesNoField label="부양 여부" value={d.support} onChange={(v) => patch({ support: v })} yes="부양" no="미부양" />
+          </div>
+          <TextField label="비고" value={d.note} max={500} onChange={(v) => patch({ note: v })} />
+          {error && <p className="badge badge--red" role="alert">{error}</p>}
+          <div className="form__actions">
+            <button type="button" className="btn btn--ghost" onClick={cancel}>취소</button>
+            <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+          </div>
+        </form>
+      )}
+    />
+  );
+}
+
+const EDUCATION_BLANK: EducationDraft = { schoolTypeCode: '', schoolName: '', major: '', enterYm: '', gradYm: '', graduateTypeCode: '', note: '' };
+
+function EducationTab({ empId, hrRecords, codes, canWrite }: { empId: number; hrRecords: HrRecordApi; codes: RecordCodes; canWrite: boolean }) {
+  /** enterYm·gradYm 은 그 달 1일 날짜로 보낸다(백엔드 EducationInput). */
+  const ymToDate = (ym: string) => (ym === '' ? null : `${ym}-01`);
+  const dateToYm = (d: string | null) => d?.slice(0, 7) ?? '';
+  const toInput = (d: EducationDraft): EducationInput => ({
+    schoolTypeCode: d.schoolTypeCode, schoolName: d.schoolName.trim(), major: blankToNull(d.major),
+    enterYm: ymToDate(d.enterYm), gradYm: ymToDate(d.gradYm), graduateTypeCode: blankToNull(d.graduateTypeCode), note: blankToNull(d.note),
+  });
+  return (
+    <RecordPanel<EducationView, EducationDraft>
+      empId={empId} kind="학력" canWrite={canWrite}
+      load={hrRecords.listEducation} create={(e, d) => hrRecords.createEducation(e, toInput(d))}
+      update={(id, d) => hrRecords.updateEducation(id, toInput(d))} remove={hrRecords.removeEducation}
+      idOf={(r) => r.educationId} empty="등록한 학력이 없어요."
+      initialDraft={EDUCATION_BLANK}
+      toDraft={(r) => ({
+        schoolTypeCode: r.schoolTypeCode, schoolName: r.schoolName, major: r.major ?? '',
+        enterYm: dateToYm(r.enterYm), gradYm: dateToYm(r.gradYm), graduateTypeCode: r.graduateTypeCode ?? '', note: r.note ?? '',
+      })}
+      validate={(d) => (d.schoolTypeCode === '' ? '학교 종류 코드는 비울 수 없어요'
+        : d.schoolName.trim() === '' ? '학교명은 비울 수 없어요'
+          : d.enterYm !== '' && d.gradYm !== '' && d.gradYm < d.enterYm ? '졸업 연월이 입학 연월보다 빠를 수 없어요' : null)}
+      cols={[
+        { key: 'type', label: '학교 구분', cell: (r) => r.schoolTypeName ?? r.schoolTypeCode },
+        { key: 'name', label: '학교명', cell: (r) => r.schoolName },
+        { key: 'major', label: '전공', cell: (r) => r.major ?? '' },
+        { key: 'period', label: '재학 기간', cell: (r) => `${r.enterYm?.slice(0, 7) ?? ''} ~ ${r.gradYm?.slice(0, 7) ?? ''}` },
+        { key: 'grad', label: '졸업 구분', cell: (r) => r.graduateTypeName ?? r.graduateTypeCode ?? '' },
+      ]}
+      renderForm={({ draft: d, patch, submit, saving, error, cancel }) => (
+        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+          <div className="form__row">
+            <PickField label="학교 종류" value={d.schoolTypeCode} onChange={(v) => patch({ schoolTypeCode: v })}
+              options={codes.schoolType.codes.map((c) => ({ value: c.code, label: c.name }))} />
+            <TextField label="학교명" value={d.schoolName} max={100} onChange={(v) => patch({ schoolName: v })} />
+          </div>
+          <div className="form__row">
+            <TextField label="전공" value={d.major} max={100} onChange={(v) => patch({ major: v })} />
+            <TextField label="입학 연월" type="month" value={d.enterYm} onChange={(v) => patch({ enterYm: v })} />
+            <TextField label="졸업 연월" type="month" value={d.gradYm} onChange={(v) => patch({ gradYm: v })} />
+          </div>
+          <div className="form__row">
+            <PickField label="졸업 구분" value={d.graduateTypeCode} onChange={(v) => patch({ graduateTypeCode: v })}
+              options={codes.graduationType.codes.map((c) => ({ value: c.code, label: c.name }))} />
+            <TextField label="비고" value={d.note} max={500} onChange={(v) => patch({ note: v })} />
+          </div>
+          {error && <p className="badge badge--red" role="alert">{error}</p>}
+          <div className="form__actions">
+            <button type="button" className="btn btn--ghost" onClick={cancel}>취소</button>
+            <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+          </div>
+        </form>
+      )}
+    />
+  );
+}
+
+const LICENSE_BLANK: LicenseDraft = { licenseTypeCode: '', licenseName: '', issuer: '', acquiredDate: '', expiryDate: '', licenseNo: '' };
+
+function LicenseTab({ empId, hrRecords, codes, canWrite, today }: {
+  empId: number; hrRecords: HrRecordApi; codes: RecordCodes; canWrite: boolean; today: string;
+}) {
+  const toInput = (d: LicenseDraft): LicenseInput => ({
+    licenseTypeCode: d.licenseTypeCode, licenseName: d.licenseName.trim(), issuer: blankToNull(d.issuer),
+    acquiredDate: blankToNull(d.acquiredDate), expiryDate: blankToNull(d.expiryDate), licenseNo: blankToNull(d.licenseNo),
+  });
+  return (
+    <RecordPanel<LicenseView, LicenseDraft>
+      empId={empId} kind="자격" canWrite={canWrite}
+      load={hrRecords.listLicense} create={(e, d) => hrRecords.createLicense(e, toInput(d))}
+      update={(id, d) => hrRecords.updateLicense(id, toInput(d))} remove={hrRecords.removeLicense}
+      idOf={(r) => r.licenseId} empty="등록한 자격이 없어요."
+      initialDraft={LICENSE_BLANK}
+      toDraft={(r) => ({
+        licenseTypeCode: r.licenseTypeCode, licenseName: r.licenseName, issuer: r.issuer ?? '',
+        acquiredDate: r.acquiredDate ?? '', expiryDate: r.expiryDate ?? '', licenseNo: r.licenseNo ?? '',
+      })}
+      validate={(d) => (d.licenseTypeCode === '' ? '자격 종류 코드는 비울 수 없어요'
+        : d.licenseName.trim() === '' ? '자격명은 비울 수 없어요'
+          : d.acquiredDate !== '' && d.expiryDate !== '' && d.expiryDate < d.acquiredDate ? '만료일이 취득일보다 빠를 수 없어요' : null)}
+      cols={[
+        { key: 'type', label: '자격 종류', cell: (r) => r.licenseTypeName ?? r.licenseTypeCode },
+        { key: 'name', label: '자격명', cell: (r) => r.licenseName },
+        { key: 'issuer', label: '발급기관', cell: (r) => r.issuer ?? '' },
+        { key: 'acquired', label: '취득일', cell: (r) => r.acquiredDate ?? '' },
+        {
+          key: 'expiry', label: '만료일', cell: (r) => {
+            if (r.expiryDate === null) return '';
+            const left = daysBetween(today, r.expiryDate);
+            return <Badge tone={expiryTone(left)}>{r.expiryDate} {expiryLabel(left)}</Badge>;
+          },
+        },
+        { key: 'no', label: '자격증 번호', cell: (r) => r.licenseNo ?? '' },
+      ]}
+      renderForm={({ draft: d, patch, submit, saving, error, cancel }) => (
+        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+          <div className="form__row">
+            <PickField label="자격 종류" value={d.licenseTypeCode} onChange={(v) => patch({ licenseTypeCode: v })}
+              options={codes.licenseType.codes.map((c) => ({ value: c.code, label: c.name }))} />
+            <TextField label="자격명" value={d.licenseName} max={100} onChange={(v) => patch({ licenseName: v })} />
+          </div>
+          <div className="form__row">
+            <TextField label="발급기관" value={d.issuer} max={100} onChange={(v) => patch({ issuer: v })} />
+            <TextField label="취득일" type="date" value={d.acquiredDate} onChange={(v) => patch({ acquiredDate: v })} />
+            <TextField label="만료일" type="date" value={d.expiryDate} onChange={(v) => patch({ expiryDate: v })} />
+          </div>
+          <TextField label="자격증 번호" value={d.licenseNo} max={50} onChange={(v) => patch({ licenseNo: v })} />
+          {error && <p className="badge badge--red" role="alert">{error}</p>}
+          <div className="form__actions">
+            <button type="button" className="btn btn--ghost" onClick={cancel}>취소</button>
+            <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
+          </div>
+        </form>
+      )}
+    />
   );
 }
 
