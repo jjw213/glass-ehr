@@ -27,8 +27,23 @@ public class AttendancePunch {
     /** 기록 당시 판정(막지 않고 저장, 관리자 확인 대상). V021 ck_punch_check 와 같다. null 은 정상. */
     public enum Check { DUPLICATE_IN, OUT_WITHOUT_IN }
 
-    /** 기록 경로. V021 ck_punch_source 와 같다. 관리자 대리 입력은 정정 이슈에서 추가한다. */
-    public enum Source { WEB }
+    /**
+     * 기록 경로. V095 ck_punch_source 와 같다. WEB = 기존 웹 버튼, MOBILE_WEB = 휴대폰 브라우저 GPS(#73),
+     * IOS·ANDROID = 나중의 앱(API 칸만 두고 지금은 받지 않는다). 관리자 대리 입력은 정정 이슈에서 추가한다.
+     */
+    public enum Source { WEB, MOBILE_WEB, IOS, ANDROID }
+
+    /**
+     * 휴대폰 GPS 판정(#73, V095 ck_punch_geo_status). WEB 기록은 null.
+     * INSIDE 반경 안 / OUTSIDE 반경 밖 / UNCERTAIN 정확도 기준 미달(재측정 후에도) / NO_CONSENT 위치 동의 없음
+     * / UNAVAILABLE 권한 거부·측정 실패 / NO_SITE 사업장 좌표 미등록. INSIDE 밖은 모두 관리자 확인 대상.
+     */
+    public enum GeoStatus { INSIDE, OUTSIDE, UNCERTAIN, NO_CONSENT, UNAVAILABLE, NO_SITE }
+
+    /** 위치 판정 결과(좌표 원문은 담지 않는다 — 좌표는 attendance_punch_location 에만). */
+    public record Geo(String siteCode, GeoStatus status, Integer distanceM, Integer accuracyM,
+            LocalDateTime measuredAt, boolean mocked) {
+    }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -69,7 +84,38 @@ public class AttendancePunch {
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    @Column(name = "site_code", updatable = false)
+    private String siteCode;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "geo_status", updatable = false)
+    private GeoStatus geoStatus;
+
+    @Column(name = "distance_m", updatable = false)
+    private Integer distanceM;
+
+    @Column(name = "accuracy_m", updatable = false)
+    private Integer accuracyM;
+
+    @Column(name = "measured_at", updatable = false)
+    private LocalDateTime measuredAt;
+
+    @Column(name = "mocked_yn", nullable = false, updatable = false)
+    private String mockedYn = "N";
+
     protected AttendancePunch() {
+    }
+
+    /** 휴대폰 GPS 기록(#73). geo 는 판정 결과만(좌표 원문 제외). */
+    public AttendancePunch(String enterCd, long empId, Type type, LocalDateTime serverNow, LocalDateTime clientTime,
+            Check check, Source source, String createdBy, Geo geo) {
+        this(enterCd, empId, type, serverNow, clientTime, check, source, createdBy);
+        this.siteCode = geo.siteCode();
+        this.geoStatus = geo.status();
+        this.distanceM = geo.distanceM();
+        this.accuracyM = geo.accuracyM();
+        this.measuredAt = geo.measuredAt();
+        this.mockedYn = geo.mocked() ? "Y" : "N";
     }
 
     public AttendancePunch(String enterCd, long empId, Type type, LocalDateTime serverNow, LocalDateTime clientTime,
@@ -96,4 +142,10 @@ public class AttendancePunch {
     public Check getCheck() { return check; }
     public Source getSource() { return source; }
     public String getCreatedBy() { return createdBy; }
+    public String getSiteCode() { return siteCode; }
+    public GeoStatus getGeoStatus() { return geoStatus; }
+    public Integer getDistanceM() { return distanceM; }
+    public Integer getAccuracyM() { return accuracyM; }
+    public LocalDateTime getMeasuredAt() { return measuredAt; }
+    public boolean isMocked() { return "Y".equals(mockedYn); }
 }

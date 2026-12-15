@@ -61,6 +61,13 @@ public class AttendanceRecordPolicyService {
 
     static final int MAX_GRACE_MINUTES = 240;
     static final int MAX_PRIORITY = 9999;
+    /**
+     * 휴대폰 GPS 정확도 기준(m) 기본값과 허용 범위(#73 사람 답변 2026-12-12: 정책마다 고름, 기본 100m).
+     * 회사 운영 설정이며 법정 기준값이 아니다. V095 gps_accuracy_limit_m DEFAULT·CHECK 와 같다.
+     */
+    static final int DEFAULT_GPS_ACCURACY_LIMIT_M = 100;
+    static final int MIN_GPS_ACCURACY_LIMIT_M = 10;
+    static final int MAX_GPS_ACCURACY_LIMIT_M = 1000;
     /** 겹침 명단에 보여 줄 최대 인원(정책마다). */
     static final int SHADOW_LIMIT = 50;
     /** 저장 전 미리보기의 새 정책 ID 자리(같은 우선순위면 가장 나중에 만든 정책으로 본다). */
@@ -101,13 +108,39 @@ public class AttendanceRecordPolicyService {
     public record PolicyRequest(String name, Integer priority, TargetRule target, RecordMode recordMode,
             MissingPunch missingPunch, Boolean lateAuto, Integer lateGraceMinutes, Boolean earlyLeaveAuto,
             Integer earlyLeaveGraceMinutes, Boolean mobileGps, Boolean active, LocalDate effectiveFrom,
-            String changeReason) {
+            String changeReason, Boolean gpsOutsideAllowed, Integer gpsAccuracyLimitM) {
+
+        /** 휴대폰 GPS 세부 설정(#73) 없이 — 기본값(반경 밖 허용, 정확도 기준 기본값)으로 저장한다. */
+        public PolicyRequest(String name, Integer priority, TargetRule target, RecordMode recordMode,
+                MissingPunch missingPunch, Boolean lateAuto, Integer lateGraceMinutes, Boolean earlyLeaveAuto,
+                Integer earlyLeaveGraceMinutes, Boolean mobileGps, Boolean active, LocalDate effectiveFrom,
+                String changeReason) {
+            this(name, priority, target, recordMode, missingPunch, lateAuto, lateGraceMinutes, earlyLeaveAuto,
+                    earlyLeaveGraceMinutes, mobileGps, active, effectiveFrom, changeReason, null, null);
+        }
     }
 
+    /**
+     * gpsOutsideAllowed·gpsAccuracyLimitM(#73): 휴대폰 GPS 타각의 반경 밖 기록 허용 여부와 정확도 기준(m).
+     */
     public record VersionView(LocalDate effectiveFrom, String name, Integer priority, TargetRule target,
             RecordMode recordMode, MissingPunch missingPunch, boolean lateAuto, int lateGraceMinutes,
             boolean earlyLeaveAuto, int earlyLeaveGraceMinutes, boolean mobileGps, boolean active, String changeReason,
-            String createdBy, LocalDateTime createdAt) {
+            String createdBy, LocalDateTime createdAt, boolean gpsOutsideAllowed, int gpsAccuracyLimitM) {
+
+        public VersionView(LocalDate effectiveFrom, String name, Integer priority, TargetRule target,
+                RecordMode recordMode, MissingPunch missingPunch, boolean lateAuto, int lateGraceMinutes,
+                boolean earlyLeaveAuto, int earlyLeaveGraceMinutes, boolean mobileGps, boolean active,
+                String changeReason, String createdBy, LocalDateTime createdAt) {
+            this(effectiveFrom, name, priority, target, recordMode, missingPunch, lateAuto, lateGraceMinutes,
+                    earlyLeaveAuto, earlyLeaveGraceMinutes, mobileGps, active, changeReason, createdBy, createdAt,
+                    true, DEFAULT_GPS_ACCURACY_LIMIT_M);
+        }
+
+        /** 휴대폰 브라우저 GPS 타각을 쓰는 정책인지(#73): 사용 중 + 타각 정책 + 휴대폰 GPS 사용. */
+        public boolean mobileGpsPunch() {
+            return active && mobileGps && recordMode == RecordMode.PUNCH;
+        }
     }
 
     /**
@@ -604,6 +637,17 @@ public class AttendanceRecordPolicyService {
             throw AttendanceException.badRequest("실적 방식(간주·타각)을 골라 주세요");
         }
         boolean punch = req.recordMode() == RecordMode.PUNCH;
+        boolean mobileGps = Boolean.TRUE.equals(req.mobileGps());
+        if (mobileGps && !punch) {
+            throw AttendanceException.badRequest("휴대폰 GPS 타각은 타각 정책에서만 쓸 수 있어요");
+        }
+        // #73 사람 답변(2026-12-12): 반경 밖 허용 여부·정확도 기준은 정책마다 고른다(기본: 허용, 100m).
+        boolean gpsOutsideAllowed = req.gpsOutsideAllowed() == null || req.gpsOutsideAllowed();
+        int gpsAccuracyLimit = req.gpsAccuracyLimitM() == null ? DEFAULT_GPS_ACCURACY_LIMIT_M : req.gpsAccuracyLimitM();
+        if (gpsAccuracyLimit < MIN_GPS_ACCURACY_LIMIT_M || gpsAccuracyLimit > MAX_GPS_ACCURACY_LIMIT_M) {
+            throw AttendanceException.badRequest("정확도 기준은 " + MIN_GPS_ACCURACY_LIMIT_M + "~"
+                    + MAX_GPS_ACCURACY_LIMIT_M + "m 로 적어 주세요");
+        }
         boolean lateAuto = Boolean.TRUE.equals(req.lateAuto());
         boolean earlyAuto = Boolean.TRUE.equals(req.earlyLeaveAuto());
         if (punch && req.missingPunch() == null) {
@@ -640,7 +684,7 @@ public class AttendanceRecordPolicyService {
         String reason = reason(req.changeReason());
         return new VersionRow(0, isDefault, req.effectiveFrom(), name, priority, targetJson, req.recordMode().name(),
                 punch ? req.missingPunch().name() : null, lateAuto, lateGrace, earlyAuto, earlyGrace,
-                Boolean.TRUE.equals(req.mobileGps()), active, reason, null, null, null);
+                mobileGps, active, reason, null, null, null, gpsOutsideAllowed, gpsAccuracyLimit);
     }
 
     private static String reason(String raw) {
@@ -666,7 +710,7 @@ public class AttendanceRecordPolicyService {
         return new VersionRow(policyId, r.defaultPolicy(), r.effectiveFrom(), r.name(), r.priority(), r.targetRule(),
                 r.recordMode(), r.missingPunch(), r.lateAuto(), r.lateGraceMinutes(), r.earlyLeaveAuto(),
                 r.earlyLeaveGraceMinutes(), r.mobileGps(), r.active(), r.changeReason(), by, LocalDateTime.now(clock),
-                null);
+                null, r.gpsOutsideAllowed(), r.gpsAccuracyLimitM());
     }
 
     // ------------------------------------------------------------------ 내부
@@ -758,6 +802,6 @@ public class AttendanceRecordPolicyService {
                 r.targetRule() == null ? null : targets.fromJson(r.targetRule()), RecordMode.valueOf(r.recordMode()),
                 r.missingPunch() == null ? null : MissingPunch.valueOf(r.missingPunch()), r.lateAuto(),
                 r.lateGraceMinutes(), r.earlyLeaveAuto(), r.earlyLeaveGraceMinutes(), r.mobileGps(), r.active(),
-                r.changeReason(), r.createdBy(), r.createdAt());
+                r.changeReason(), r.createdBy(), r.createdAt(), r.gpsOutsideAllowed(), r.gpsAccuracyLimitM());
     }
 }
