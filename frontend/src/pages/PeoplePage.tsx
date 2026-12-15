@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { LuSearch, LuX, LuPlus, LuRefreshCw, LuEye, LuEyeOff, LuLock, LuIdCard, LuUpload } from 'react-icons/lu';
 import { Badge, Card, Modal, PageHead, cx, vars } from '../components/ui';
-import { codeApi, CODE_GROUP, type CodeApi } from '../api/codes';
+import { codeApi, CODE_GROUP, type Code, type CodeApi } from '../api/codes';
 import {
   employeeApi, filterEmployees, flattenDepts, seoulToday, statusOf, STATUS_LABEL, validateEmployee, MINUTES_PER_WEEK,
   type Actor, type EmployeeApi, type EmployeeCreate, type EmployeeSummary, type EmployeeView, type EmpStatus, type FlatDept, type StatusFilter,
@@ -13,7 +13,11 @@ import {
   type EmployeeImportApi, type ImportApi, type ImportConfirmed, type ImportedRecord, type RecordImportKind,
 } from '../api/employeeImport';
 import { EmployeeExportButton, EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
-import { canExportEmployees, canRegisterEmployee, canRevealRrn, canViewPersonal, HIDDEN, shownPersonal, type ViewerRole } from '../lib/privacy';
+import { canExportEmployees, canRegisterEmployee, canRevealRrn, canViewPersonal, canWriteHrRecord, HIDDEN, shownPersonal, type ViewerRole } from '../lib/privacy';
+import {
+  CHANGE_KIND_LABEL, hrRecordApi, RECORD_KIND_LABEL,
+  type EducationInput, type EducationView, type FamilyInput, type FamilyView, type HrRecordApi, type LicenseInput, type LicenseView, type RecordChangeView,
+} from '../api/hrRecords';
 import { useData, useStore } from '../state/store';
 
 /** 인사정보 = 사원 목록 + 인사기록카드 + 신규 등록 (#15). 데이터는 Spring 백엔드 /api/employees·/api/org. */
@@ -65,9 +69,9 @@ const RECORD_WORDING: Record<RecordImportKind, ImportWording> = {
 const IMPORT_TARGET_LABEL: Record<string, string> = { EMPLOYEE: '사원 등록', APPOINTMENT: '발령 이력', CONTRACT: '근로계약' };
 
 /** 화면 본문. 스토어 없이 api·viewer·toast 만 받아서 테스트할 수 있다. today 는 Asia/Seoul 'YYYY-MM-DD'. */
-export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp, importApi = httpEmployeeImportApi, appointments = appointmentApi, recordImports = httpRecordImportApis, importedRecords = fetchImportedRecords }: {
+export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp, importApi = httpEmployeeImportApi, appointments = appointmentApi, recordImports = httpRecordImportApis, importedRecords = fetchImportedRecords, hrRecords = hrRecordApi }: {
   api: EmployeeApi; codes: CodeApi; viewer: Viewer; toast: (text: string) => void; today?: string; importApi?: EmployeeImportApi; appointments?: AppointmentApi;
-  recordImports?: Record<RecordImportKind, ImportApi>; importedRecords?: (empId: number) => Promise<ImportedRecord[]>;
+  recordImports?: Record<RecordImportKind, ImportApi>; importedRecords?: (empId: number) => Promise<ImportedRecord[]>; hrRecords?: HrRecordApi;
 }) {
   const today = todayProp ?? seoulToday();
   const names = useNames(codes);
@@ -205,7 +209,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
       </Card>
 
       {sel !== null && (
-        <EmployeeCard key={sel} api={api} appointments={appointments} importedRecords={importedRecords} empId={sel} viewer={viewer} names={names} deptName={deptName} today={today} onClose={() => setSel(null)} />
+        <EmployeeCard key={sel} api={api} appointments={appointments} importedRecords={importedRecords} hrRecords={hrRecords} codes={codes} empId={sel} viewer={viewer} names={names} deptName={deptName} today={today} onClose={() => setSel(null)} />
       )}
 
       <Modal open={creating} onClose={() => setCreating(false)} title="신규 사원 등록">
@@ -217,7 +221,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
 
 /* ---------------- 인사기록카드 ---------------- */
 
-const TABS = ['인적사항', '발령 이력', '근로계약', '근태 요약', '가져온 기록'] as const;
+const TABS = ['인적사항', '가족', '학력', '자격', '발령 이력', '근로계약', '근태 요약', '가져온 기록'] as const;
 type Tab = typeof TABS[number];
 
 /** 원문을 화면에 띄워 두는 시간(ms). 지나면 다시 가린다. */
@@ -225,9 +229,11 @@ const RRN_SHOW_MS = 30_000;
 
 const hm = (m: number | null) => (m === null ? '' : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}`);
 
-function EmployeeCard({ api, appointments, importedRecords, empId, viewer, names, deptName, today, onClose }: {
-  api: EmployeeApi; appointments: AppointmentApi; importedRecords: (empId: number) => Promise<ImportedRecord[]>; empId: number; viewer: Viewer; names: Names; deptName: (id: number | null) => string; today: string; onClose: () => void;
+function EmployeeCard({ api, appointments, importedRecords, hrRecords, codes, empId, viewer, names, deptName, today, onClose }: {
+  api: EmployeeApi; appointments: AppointmentApi; importedRecords: (empId: number) => Promise<ImportedRecord[]>; hrRecords: HrRecordApi; codes: CodeApi; empId: number; viewer: Viewer; names: Names; deptName: (id: number | null) => string; today: string; onClose: () => void;
 }) {
+  const recCodes = useRecordCodes(codes);
+  const canWrite = canWriteHrRecord(viewer.role);
   const [emp, setEmp] = useState<EmployeeView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('인적사항');
@@ -291,6 +297,9 @@ function EmployeeCard({ api, appointments, importedRecords, empId, viewer, names
 
             <div role="tabpanel" aria-label={tab} className="emp-panel">
               {tab === '인적사항' && <PersonalTab emp={emp} viewer={viewer} names={names} rrnPlain={rrnPlain} rrnError={rrnError} revealing={revealing} onReveal={() => void reveal()} onHide={() => setRrnPlain(null)} />}
+              {tab === '가족' && <FamilyTab empId={emp.empId} hrRecords={hrRecords} codes={recCodes} canWrite={canWrite} />}
+              {tab === '학력' && <EducationTab empId={emp.empId} hrRecords={hrRecords} codes={recCodes} canWrite={canWrite} />}
+              {tab === '자격' && <LicenseTab empId={emp.empId} hrRecords={hrRecords} codes={recCodes} canWrite={canWrite} today={today} />}
               {tab === '발령 이력' && <AssignmentTab emp={emp} names={names} deptName={deptName} appointments={appointments} />}
               {tab === '근로계약' && (personal ? <ContractTab emp={emp} names={names} /> : <Locked />)}
               {tab === '근태 요약' && (personal ? <AttendanceTab /> : <Locked />)}
