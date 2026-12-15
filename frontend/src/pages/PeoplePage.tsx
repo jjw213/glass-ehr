@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { LuSearch, LuX, LuPlus, LuRefreshCw, LuEye, LuEyeOff, LuLock, LuIdCard, LuUpload } from 'react-icons/lu';
 import { Badge, Card, Modal, PageHead, cx, vars } from '../components/ui';
-import { codeApi, CODE_GROUP, type Code, type CodeApi } from '../api/codes';
+import { codeApi, CODE_GROUP, type CodeApi } from '../api/codes';
 import {
   employeeApi, filterEmployees, flattenDepts, seoulToday, statusOf, STATUS_LABEL, validateEmployee, MINUTES_PER_WEEK,
   type Actor, type EmployeeApi, type EmployeeCreate, type EmployeeSummary, type EmployeeView, type EmpStatus, type FlatDept, type StatusFilter,
@@ -16,8 +16,8 @@ import { EmployeeExportButton, EmployeeImportDialog, type ImportWording } from '
 import { expiryLabel, expiryTone } from '../components/LicenseExpiryWidget';
 import { canExportEmployees, canRegisterEmployee, canRevealRrn, canViewPersonal, canWriteHrRecord, HIDDEN, shownPersonal, type ViewerRole } from '../lib/privacy';
 import {
-  CHANGE_KIND_LABEL, hrRecordApi, RECORD_KIND_LABEL,
-  type EducationInput, type EducationView, type FamilyInput, type FamilyView, type HrRecordApi, type LicenseInput, type LicenseView, type RecordChangeView,
+  hrRecordApi,
+  type EducationInput, type EducationView, type FamilyInput, type FamilyView, type HrRecordApi, type LicenseInput, type LicenseView,
 } from '../api/hrRecords';
 import { useData, useStore } from '../state/store';
 

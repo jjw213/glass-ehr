@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.glassehr.auth.TestAuth;
+import com.glassehr.auth.TestAuthUsers;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +36,7 @@ class HrRecordControllerTest {
     private HrRecordService service;
 
     @Test
-    void 인사담당은 남의 가족·학력·자격 목록을 본다() throws Exception {
+    void 인사담당은_남의_가족_학력_자격_목록을_본다() throws Exception {
         when(service.listFamily(anyString(), anyLong())).thenReturn(List.of());
         when(service.listEducation(anyString(), anyLong())).thenReturn(List.of());
         when(service.listLicense(anyString(), anyLong())).thenReturn(List.of());

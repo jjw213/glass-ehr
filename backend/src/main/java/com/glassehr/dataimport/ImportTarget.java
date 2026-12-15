@@ -64,6 +64,12 @@ public interface ImportTarget<T> {
      * 저장한 한 건: 되돌리기에 쓸 id, 사람이 알아볼 이름(사번 등, 고유식별정보 아님), 그 건의 사원(사원 화면 "가져온 기록", #207).
      */
     record Applied(long refId, String label, Long empId) {
+        public Applied {
+            // import_batch_item.ref_label은 VARCHAR2(100 CHAR). 원본 이름은 그대로 둔다.
+            if (label != null && label.codePointCount(0, label.length()) > 100) {
+                label = label.substring(0, label.offsetByCodePoints(0, 100));
+            }
+        }
     }
 
     record UndoItem(int rowNo, long refId, String refLabel) {

@@ -108,35 +108,35 @@ const demoName = (n: number) => `예시사원${String(n).padStart(2, '0')}`;
  * 데모 사원 3명에게 가족·학력·자격 몇 건을 넣어 두고, 자격 1건은 30일 안에 만료되게 만들어 만료 앞 목록을 보여 준다.
  */
 export function createMockHrRecordApi(): HrRecordApi {
-  const family: FamilyView[] = [
+  let family: FamilyView[] = [
     { familyId: 1, empId: 1, relationCode: 'SPOUSE', relationName: '배우자', name: '예시 가족01', birthDate: '1972-05-05', live: true, support: true, note: null },
     { familyId: 2, empId: 1, relationCode: 'CHILD', relationName: '자녀', name: '예시 가족02', birthDate: '2010-03-03', live: true, support: true, note: null },
     { familyId: 3, empId: 3, relationCode: 'MOTHER', relationName: '모', name: '예시 가족03', birthDate: '1960-01-01', live: false, support: false, note: '비고 예시' },
     { familyId: 4, empId: 8, relationCode: 'FATHER', relationName: '부', name: '예시 가족04', birthDate: '1965-07-07', live: false, support: true, note: null },
   ];
-  const education: EducationView[] = [
+  let education: EducationView[] = [
     { educationId: 1, empId: 1, schoolTypeCode: 'UNIVERSITY', schoolTypeName: '대학교', schoolName: '예시대학교(가상)', major: '경영학', enterYm: '1989-03-01', gradYm: '1993-02-01', graduateTypeCode: 'GRADUATED', graduateTypeName: '졸업', note: null },
     { educationId: 2, empId: 3, schoolTypeCode: 'HIGH', schoolTypeName: '고등학교', schoolName: '예시고등학교(가상)', major: null, enterYm: '2001-03-01', gradYm: '2004-02-01', graduateTypeCode: 'GRADUATED', graduateTypeName: '졸업', note: null },
     { educationId: 3, empId: 8, schoolTypeCode: 'UNIVERSITY', schoolTypeName: '대학교', schoolName: '예시대학교(가상)', major: '컴퓨터공학', enterYm: '2017-03-01', gradYm: '2021-02-01', graduateTypeCode: 'GRADUATED', graduateTypeName: '졸업', note: null },
   ];
-  const license: LicenseView[] = [
+  let license: LicenseView[] = [
     { licenseId: 1, empId: 8, licenseTypeCode: 'NATIONAL_TECHNICAL', licenseTypeName: '국가기술자격', licenseName: '예시기사(가상)', issuer: '예시 발급기관(가상)', acquiredDate: '2021-08-01', expiryDate: shiftDays(20), licenseNo: 'EXAMPLE-0001' },
     { licenseId: 2, empId: 6, licenseTypeCode: 'LICENSE', licenseTypeName: '면허', licenseName: '예시운전면허(가상)', issuer: '예시 관할청(가상)', acquiredDate: '2019-01-01', expiryDate: null, licenseNo: null },
     { licenseId: 3, empId: 3, licenseTypeCode: 'LANGUAGE', licenseTypeName: '어학', licenseName: '예시어학자격(가상)', issuer: '예시 발급기관(가상)', acquiredDate: '2015-05-05', expiryDate: shiftDays(-5), licenseNo: null },
   ];
   let logId = 0;
-  const log: RecordChangeView[] = [
-    { logId: ++logId, recordKind: 'FAMILY', changeKind: 'CREATE', recordId: 1, changedAt: `${shiftDays(-30)}T09:00:00`, changedBy: 'demo-hr', detail: '가족 추가: 예시 가족01 (배우자)' },
-    { logId: ++logId, recordKind: 'LICENSE', changeKind: 'UPDATE', recordId: 1, changedAt: `${shiftDays(-3)}T10:30:00`, changedBy: 'demo-hr', detail: '자격 수정: 만료일' },
+  const log: (RecordChangeView & { empId: number })[] = [
+    { empId: 1, logId: ++logId, recordKind: 'FAMILY', changeKind: 'CREATE', recordId: 1, changedAt: `${shiftDays(-30)}T09:00:00`, changedBy: 'demo-hr', detail: '가족 추가: 예시 가족01 (배우자)' },
+    { empId: 8, logId: ++logId, recordKind: 'LICENSE', changeKind: 'UPDATE', recordId: 1, changedAt: `${shiftDays(-3)}T10:30:00`, changedBy: 'demo-hr', detail: '자격 수정: 만료일' },
   ];
   /** idKey(familyId·educationId·licenseId)로 한 건을 찾는다. 없으면 404. */
-  const find = <T extends Record<string, unknown>>(rows: T[], idKey: 'familyId' | 'educationId' | 'licenseId', id: number): T => {
+  const find = <K extends string, T extends Record<K, number>>(rows: T[], idKey: K, id: number): T => {
     const row = rows.find((x) => x[idKey] === id);
     if (!row) throw new ApiError(404, '기록이 없어요');
     return row;
   };
   const addLog = (empId: number, recordKind: RecordChangeView['recordKind'], changeKind: RecordChangeView['changeKind'], recordId: number | null, detail: string) => {
-    log.push({ logId: ++logId, recordKind, changeKind, recordId, changedAt: `${seoulToday()}T12:00:00`, changedBy: 'demo-hr', detail });
+    log.push({ empId, logId: ++logId, recordKind, changeKind, recordId, changedAt: `${seoulToday()}T12:00:00`, changedBy: 'demo-hr', detail });
   };
   return {
     listFamily: async (empId) => structuredClone(family.filter((f) => f.empId === empId)),
@@ -193,7 +193,8 @@ export function createMockHrRecordApi(): HrRecordApi {
       license = license.filter((x) => x !== l);
       addLog(l.empId, 'LICENSE', 'DELETE', id, `자격 삭제: ${l.licenseName}`);
     },
-    listChanges: async () => structuredClone([...log].reverse()),
+    listChanges: async (empId) => log.flatMap(({ empId: owner, ...change }) =>
+      owner === empId ? [change] : []).reverse(),
     expiringLicenses: async (days) => license
       .filter((l) => l.expiryDate !== null && l.expiryDate <= shiftDays(days))
       .map((l) => ({

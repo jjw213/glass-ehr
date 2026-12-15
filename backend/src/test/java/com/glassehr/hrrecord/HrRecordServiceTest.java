@@ -47,7 +47,10 @@ class HrRecordServiceTest {
     private final Map<Long, HrRecordChangeLog> logStore = new HashMap<>();
     private final Map<Long, Employee> emps = new HashMap<>();
     private final Map<CommonCodeId, CommonCode> codeStore = new HashMap<>();
-    private long nextId = 1;
+    private long nextFamilyId = 1;
+    private long nextEducationId = 1;
+    private long nextLicenseId = 1;
+    private long nextLogId = 1;
 
     private HrRecordService service;
 
@@ -90,7 +93,7 @@ class HrRecordServiceTest {
         when(families.saveAndFlush(any())).thenAnswer(inv -> {
             HrFamily f = inv.getArgument(0);
             if (f.getFamilyId() == null) {
-                ReflectionTestUtils.setField(f, "familyId", nextId++);
+                ReflectionTestUtils.setField(f, "familyId", nextFamilyId++);
             }
             familyStore.put(f.getFamilyId(), f);
             return f;
@@ -114,7 +117,7 @@ class HrRecordServiceTest {
         when(educations.saveAndFlush(any())).thenAnswer(inv -> {
             HrEducation e = inv.getArgument(0);
             if (e.getEducationId() == null) {
-                ReflectionTestUtils.setField(e, "educationId", nextId++);
+                ReflectionTestUtils.setField(e, "educationId", nextEducationId++);
             }
             educationStore.put(e.getEducationId(), e);
             return e;
@@ -145,7 +148,7 @@ class HrRecordServiceTest {
         when(licenses.saveAndFlush(any())).thenAnswer(inv -> {
             HrLicense l = inv.getArgument(0);
             if (l.getLicenseId() == null) {
-                ReflectionTestUtils.setField(l, "licenseId", nextId++);
+                ReflectionTestUtils.setField(l, "licenseId", nextLicenseId++);
             }
             licenseStore.put(l.getLicenseId(), l);
             return l;
@@ -164,7 +167,7 @@ class HrRecordServiceTest {
         when(changeLogs.saveAndFlush(any())).thenAnswer(inv -> {
             HrRecordChangeLog l = inv.getArgument(0);
             if (l.getLogId() == null) {
-                ReflectionTestUtils.setField(l, "logId", nextId++);
+                ReflectionTestUtils.setField(l, "logId", nextLogId++);
             }
             logStore.put(l.getLogId(), l);
             return l;
@@ -290,6 +293,33 @@ class HrRecordServiceTest {
                 .isEqualTo(400);
         assertThat(familyStore).isEmpty();
         assertThat(logStore).isEmpty();
+    }
+
+    @Test
+    void 비활성_코드도_기존_기록에는_이름을_보이고_새_입력은_거부한다() {
+        var family = family("CHILD", "예시", true, false);
+        var education = education("UNIVERSITY", "예시대", null, null, "GRADUATED");
+        var license = license("NATIONAL_TECHNICAL", "예시자격", null, LocalDate.of(2026, 12, 1));
+        service.createFamily("C001", 1, family, "hr1");
+        service.createEducation("C001", 1, education, "hr1");
+        service.createLicense("C001", 1, license, "hr1");
+
+        code(CodeGroups.FAMILY_RELATION, "CHILD", false);
+        code(CodeGroups.SCHOOL_TYPE, "UNIVERSITY", false);
+        code(CodeGroups.GRADUATION_TYPE, "GRADUATED", false);
+        code(CodeGroups.LICENSE_TYPE, "NATIONAL_TECHNICAL", false);
+
+        assertThat(service.listFamily("C001", 1).get(0).relationName()).isEqualTo("CHILD 이름");
+        var school = service.listEducation("C001", 1).get(0);
+        assertThat(school.schoolTypeName()).isEqualTo("UNIVERSITY 이름");
+        assertThat(school.graduateTypeName()).isEqualTo("GRADUATED 이름");
+        assertThat(service.listLicense("C001", 1).get(0).licenseTypeName()).isEqualTo("NATIONAL_TECHNICAL 이름");
+        assertThat(service.expiringLicenses("C001", LocalDate.of(2026, 11, 12), 30).get(0).licenseTypeName())
+                .isEqualTo("NATIONAL_TECHNICAL 이름");
+
+        assertThat(status(() -> service.createFamily("C001", 1, family, "hr1"))).isEqualTo(400);
+        assertThat(status(() -> service.createEducation("C001", 1, education, "hr1"))).isEqualTo(400);
+        assertThat(status(() -> service.createLicense("C001", 1, license, "hr1"))).isEqualTo(400);
     }
 
     // ── 학력 ──

@@ -63,7 +63,7 @@ public class HrRecordService {
         loadEmployee(enterCd, empId);
         List<HrRecordDtos.FamilyView> views = new ArrayList<>();
         for (HrFamily f : families.findByEnterCdAndEmpIdOrderByFamilyIdAsc(enterCd, empId)) {
-            views.add(HrRecordDtos.FamilyView.of(f, requireCode(enterCd, CodeGroups.FAMILY_RELATION,
+            views.add(HrRecordDtos.FamilyView.of(f, lookupCode(enterCd, CodeGroups.FAMILY_RELATION,
                     f.getRelationCode(), "가족 관계").getCodeName()));
         }
         return views;
@@ -77,7 +77,7 @@ public class HrRecordService {
         HrFamily saved = families.saveAndFlush(new HrFamily(e.getEnterCd(), empId, t, now()));
         appendLog(enterCd, empId, HrRecordChangeLog.Kind.FAMILY, saved.getFamilyId(),
                 HrRecordChangeLog.Change.CREATE, actorId, "추가: " + familySummary(t));
-        return HrRecordDtos.FamilyView.of(saved, requireCode(enterCd, CodeGroups.FAMILY_RELATION,
+        return HrRecordDtos.FamilyView.of(saved, lookupCode(enterCd, CodeGroups.FAMILY_RELATION,
                 saved.getRelationCode(), "가족 관계").getCodeName());
     }
 
@@ -91,7 +91,7 @@ public class HrRecordService {
         f.update(t, now());
         appendLog(enterCd, f.getEmpId(), HrRecordChangeLog.Kind.FAMILY, familyId,
                 HrRecordChangeLog.Change.UPDATE, actorId, "수정: " + familyDiff(before, t));
-        return HrRecordDtos.FamilyView.of(f, requireCode(enterCd, CodeGroups.FAMILY_RELATION,
+        return HrRecordDtos.FamilyView.of(f, lookupCode(enterCd, CodeGroups.FAMILY_RELATION,
                 f.getRelationCode(), "가족 관계").getCodeName());
     }
 
@@ -112,7 +112,7 @@ public class HrRecordService {
         List<HrRecordDtos.EducationView> views = new ArrayList<>();
         for (HrEducation e : educations.findByEnterCdAndEmpIdOrderByEnterYmAscEducationIdAsc(enterCd, empId)) {
             views.add(HrRecordDtos.EducationView.of(e,
-                    requireCode(enterCd, CodeGroups.SCHOOL_TYPE, e.getSchoolTypeCode(), "학교 종류").getCodeName(),
+                    lookupCode(enterCd, CodeGroups.SCHOOL_TYPE, e.getSchoolTypeCode(), "학교 종류").getCodeName(),
                     optionalCodeName(enterCd, CodeGroups.GRADUATION_TYPE, e.getGraduateTypeCode(), "졸업 구분")));
         }
         return views;
@@ -127,7 +127,7 @@ public class HrRecordService {
         appendLog(enterCd, empId, HrRecordChangeLog.Kind.EDUCATION, saved.getEducationId(),
                 HrRecordChangeLog.Change.CREATE, actorId, "추가: " + educationSummary(t));
         return HrRecordDtos.EducationView.of(saved,
-                requireCode(enterCd, CodeGroups.SCHOOL_TYPE, saved.getSchoolTypeCode(), "학교 종류").getCodeName(),
+                lookupCode(enterCd, CodeGroups.SCHOOL_TYPE, saved.getSchoolTypeCode(), "학교 종류").getCodeName(),
                 optionalCodeName(enterCd, CodeGroups.GRADUATION_TYPE, saved.getGraduateTypeCode(), "졸업 구분"));
     }
 
@@ -142,7 +142,7 @@ public class HrRecordService {
         appendLog(enterCd, e.getEmpId(), HrRecordChangeLog.Kind.EDUCATION, educationId,
                 HrRecordChangeLog.Change.UPDATE, actorId, "수정: " + educationDiff(before, t));
         return HrRecordDtos.EducationView.of(e,
-                requireCode(enterCd, CodeGroups.SCHOOL_TYPE, e.getSchoolTypeCode(), "학교 종류").getCodeName(),
+                lookupCode(enterCd, CodeGroups.SCHOOL_TYPE, e.getSchoolTypeCode(), "학교 종류").getCodeName(),
                 optionalCodeName(enterCd, CodeGroups.GRADUATION_TYPE, e.getGraduateTypeCode(), "졸업 구분"));
     }
 
@@ -162,7 +162,7 @@ public class HrRecordService {
         loadEmployee(enterCd, empId);
         List<HrRecordDtos.LicenseView> views = new ArrayList<>();
         for (HrLicense l : licenses.findByEnterCdAndEmpIdOrderByExpiryDateAscLicenseIdAsc(enterCd, empId)) {
-            views.add(HrRecordDtos.LicenseView.of(l, requireCode(enterCd, CodeGroups.LICENSE_TYPE,
+            views.add(HrRecordDtos.LicenseView.of(l, lookupCode(enterCd, CodeGroups.LICENSE_TYPE,
                     l.getLicenseTypeCode(), "자격 종류").getCodeName()));
         }
         return views;
@@ -176,7 +176,7 @@ public class HrRecordService {
         HrLicense saved = licenses.saveAndFlush(new HrLicense(e.getEnterCd(), empId, t, now()));
         appendLog(enterCd, empId, HrRecordChangeLog.Kind.LICENSE, saved.getLicenseId(),
                 HrRecordChangeLog.Change.CREATE, actorId, "추가: " + licenseSummary(t));
-        return HrRecordDtos.LicenseView.of(saved, requireCode(enterCd, CodeGroups.LICENSE_TYPE,
+        return HrRecordDtos.LicenseView.of(saved, lookupCode(enterCd, CodeGroups.LICENSE_TYPE,
                 saved.getLicenseTypeCode(), "자격 종류").getCodeName());
     }
 
@@ -190,7 +190,7 @@ public class HrRecordService {
         l.update(t, now());
         appendLog(enterCd, l.getEmpId(), HrRecordChangeLog.Kind.LICENSE, licenseId,
                 HrRecordChangeLog.Change.UPDATE, actorId, "수정: " + licenseDiff(before, t));
-        return HrRecordDtos.LicenseView.of(l, requireCode(enterCd, CodeGroups.LICENSE_TYPE,
+        return HrRecordDtos.LicenseView.of(l, lookupCode(enterCd, CodeGroups.LICENSE_TYPE,
                 l.getLicenseTypeCode(), "자격 종류").getCodeName());
     }
 
@@ -226,7 +226,7 @@ public class HrRecordService {
             }
             views.add(new HrRecordDtos.ExpiringLicenseView(l.getLicenseId(), l.getEmpId(), e.getEmpNo(),
                     e.getName(), l.getLicenseTypeCode(),
-                    requireCode(enterCd, CodeGroups.LICENSE_TYPE, l.getLicenseTypeCode(), "자격 종류").getCodeName(),
+                    lookupCode(enterCd, CodeGroups.LICENSE_TYPE, l.getLicenseTypeCode(), "자격 종류").getCodeName(),
                     l.getLicenseName(), l.getExpiryDate(), ChronoUnit.DAYS.between(today, l.getExpiryDate())));
         }
         return views;
@@ -268,15 +268,19 @@ public class HrRecordService {
         return LocalDateTime.now(clock);
     }
 
-    private CommonCode requireCode(String enterCd, String group, String code, String label) {
+    private CommonCode lookupCode(String enterCd, String group, String code, String label) {
         CommonCode c = codes.findByEnterCdAndGroupCodeAndCode(enterCd, group, code).orElse(null);
         if (c == null) {
             throw HrRecordException.badRequest("없는 " + label + " 코드예요: " + code);
         }
+        return c;
+    }
+
+    private void requireActiveCode(String enterCd, String group, String code, String label) {
+        CommonCode c = lookupCode(enterCd, group, code, label);
         if (!c.isActive()) {
             throw HrRecordException.badRequest("사용하지 않는 " + label + " 코드예요: " + code);
         }
-        return c;
     }
 
     /** 선택 코드는 비면 그냥 건너뛴다. 값이 있으면 필수 코드와 같은 검사를 한다. */
@@ -284,19 +288,19 @@ public class HrRecordService {
         if (code == null || code.isBlank()) {
             return null;
         }
-        return requireCode(enterCd, group, code, label).getCodeName();
+        return lookupCode(enterCd, group, code, label).getCodeName();
     }
 
     private HrFamily.Terms familyTerms(String enterCd, HrRecordDtos.FamilyRequest req) {
-        requireCode(enterCd, CodeGroups.FAMILY_RELATION, req.relationCode(), "가족 관계");
+        requireActiveCode(enterCd, CodeGroups.FAMILY_RELATION, req.relationCode(), "가족 관계");
         return new HrFamily.Terms(req.relationCode(), req.name().trim(), req.birthDate(),
                 Boolean.TRUE.equals(req.live()), Boolean.TRUE.equals(req.support()), blankToNull(req.note()));
     }
 
     private HrEducation.Terms educationTerms(String enterCd, HrRecordDtos.EducationRequest req) {
-        requireCode(enterCd, CodeGroups.SCHOOL_TYPE, req.schoolTypeCode(), "학교 종류");
+        requireActiveCode(enterCd, CodeGroups.SCHOOL_TYPE, req.schoolTypeCode(), "학교 종류");
         if (req.graduateTypeCode() != null && !req.graduateTypeCode().isBlank()) {
-            requireCode(enterCd, CodeGroups.GRADUATION_TYPE, req.graduateTypeCode(), "졸업 구분");
+            requireActiveCode(enterCd, CodeGroups.GRADUATION_TYPE, req.graduateTypeCode(), "졸업 구분");
         }
         LocalDate enterYm = HrEducation.atFirstOfMonth(req.enterYm());
         LocalDate gradYm = HrEducation.atFirstOfMonth(req.gradYm());
@@ -308,7 +312,7 @@ public class HrRecordService {
     }
 
     private HrLicense.Terms licenseTerms(String enterCd, HrRecordDtos.LicenseRequest req) {
-        requireCode(enterCd, CodeGroups.LICENSE_TYPE, req.licenseTypeCode(), "자격 종류");
+        requireActiveCode(enterCd, CodeGroups.LICENSE_TYPE, req.licenseTypeCode(), "자격 종류");
         if (req.acquiredDate() != null && req.expiryDate() != null && req.expiryDate().isBefore(req.acquiredDate())) {
             throw HrRecordException.badRequest("만료일은 취득일보다 빠를 수 없어요");
         }

@@ -70,13 +70,13 @@ class HrRecordImportTargetTest {
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(anyString(), anyString()))
                 .thenReturn(List.of());
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.FAMILY_RELATION))
-                .thenReturn(List.of(code("SPOUSE", "배우자"), code("CHILD", "자식")));
+                .thenAnswer(inv -> List.of(code("SPOUSE", "배우자"), code("CHILD", "자식")));
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.SCHOOL_TYPE))
-                .thenReturn(List.of(code("UNIVERSITY", "대학교"), code("HIGH_SCHOOL", "고등학교")));
+                .thenAnswer(inv -> List.of(code("UNIVERSITY", "대학교"), code("HIGH_SCHOOL", "고등학교")));
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.GRADUATION_TYPE))
-                .thenReturn(List.of(code("GRADUATED", "졸업")));
+                .thenAnswer(inv -> List.of(code("GRADUATED", "졸업")));
         when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.LICENSE_TYPE))
-                .thenReturn(List.of(code("NATIONAL_TECHNICAL", "국가기술자격")));
+                .thenAnswer(inv -> List.of(code("NATIONAL_TECHNICAL", "국가기술자격")));
         Employee e = mock(Employee.class);
         when(e.getEmpId()).thenReturn(1L);
         when(e.getEmpNo()).thenReturn("X0001");
@@ -212,6 +212,23 @@ class HrRecordImportTargetTest {
         Preview p = svc.preview(education, "C001", csv(EDUCATION_HEADER,
                 row("X0001", "UNIVERSITY", "가짜대학교", "", "2015-03", "2019-02", "", "")));
         assertThat(p.rows().get(0).errors()).containsExactly("졸업 연월은 입학 연월보다 빠를 수 없어요");
+    }
+
+    @Test
+    void 긴_학교명과_자격명은_사번을_포함한_표시명만_100자로_줄인다() {
+        String name = "가".repeat(93) + "🎓학교";
+        String expected = "X0001 " + "가".repeat(93) + "🎓";
+        EducationView school = mock(EducationView.class);
+        when(school.schoolName()).thenReturn(name);
+        when(service.createEducation(eq("C001"), eq(1L), any(), any())).thenReturn(school);
+        LicenseView cert = mock(LicenseView.class);
+        when(cert.licenseName()).thenReturn(name);
+        when(service.createLicense(eq("C001"), eq(1L), any(), any())).thenReturn(cert);
+
+        var edu = new EducationImportTarget.Item(1L, "X0001", mock(EducationRequest.class));
+        var lic = new LicenseImportTarget.Item(1L, "X0001", mock(LicenseRequest.class));
+        assertThat(education.apply("C001", edu, ACTOR).label()).isEqualTo(expected);
+        assertThat(license.apply("C001", lic, ACTOR).label()).isEqualTo(expected);
     }
 
     // ── 자격 ──
