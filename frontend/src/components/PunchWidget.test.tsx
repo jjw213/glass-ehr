@@ -153,6 +153,89 @@ describe('대시보드 출퇴근 위젯', () => {
     expect(buttonByText(host, '출근').disabled).toBe(true);
   });
 
+  const GPS = { enabled: true, consented: false, consentVersion: 'v1', accuracyLimitM: 100, outsideAllowed: true };
+  const LOC = { latitude: 37.5, longitude: 127.0, accuracy: 20, measuredAt: '2099-03-02T00:00:00Z' };
+  const labels = () => Array.from(host.querySelectorAll('button')).map((b) => b.textContent);
+
+  it('휴대폰 GPS 정책이 아니면 휴대폰 화면에도 버튼이 없다 (#73)', async () => {
+    const api = createMockPunchApi(() => T0);
+    await act(async () => root.render(<PunchWidget api={api} now={() => T0} phone />));
+    await flush();
+    expect(labels()).not.toContain('출근');
+  });
+
+  it('휴대폰 GPS 정책이어도 PC 화면에는 버튼 없이 안내만 보인다 (#73)', async () => {
+    const api = createMockPunchApi(() => T0, { ...GPS, consented: true });
+    const locate = vi.fn();
+    await act(async () => root.render(<PunchWidget api={api} now={() => T0} phone={false} showButtons locate={locate} />));
+    await flush();
+    expect(labels()).not.toContain('출근');
+    expect(host.querySelector('[aria-label="휴대폰 출퇴근 안내"]')).not.toBeNull();
+    expect(locate).not.toHaveBeenCalled();
+  });
+
+  it('동의 전에는 위치를 요청하지 않고 위치 없이 기록한다 (#73)', async () => {
+    const api = createMockPunchApi(() => T0, { ...GPS });
+    const locate = vi.fn(async () => ({ location: LOC, error: null }));
+    await act(async () => root.render(<PunchWidget api={api} now={() => T0} phone locate={locate} />));
+    await flush();
+    expect(host.querySelector('[aria-label="위치정보 수집 동의"]')?.textContent).toContain('위도·경도·정확도·측정 시각');
+    await act(async () => buttonByText(host, '출근').click());
+    await flush();
+    expect(locate).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('동의하지 않아');
+    expect((await api.today()).punches[0].geoStatus).toBe('NO_CONSENT');
+  });
+
+  it('동의하면 위치를 재서 보내고, 철회하면 다시 요청하지 않는다 (#73)', async () => {
+    let now = T0;
+    const api = createMockPunchApi(() => now, { ...GPS });
+    const locate = vi.fn(async () => ({ location: LOC, error: null }));
+    await act(async () => root.render(<PunchWidget api={api} now={() => now} phone locate={locate} />));
+    await flush();
+    await act(async () => buttonByText(host, '동의').click());
+    await flush();
+    await act(async () => buttonByText(host, '출근').click());
+    await flush();
+    expect(locate).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('출근 09:00 기록했어요');
+    await act(async () => buttonByText(host, '위치정보 동의 철회').click());
+    await flush();
+    now += 60_000;
+    await act(async () => buttonByText(host, '퇴근').click());
+    await flush();
+    expect(locate).toHaveBeenCalledOnce();
+    const c = await api.consent!();
+    expect(c.history.map((h) => h.action)).toEqual(['WITHDRAW', 'AGREE']);
+    expect((await api.today()).punches.map((p) => p.geoStatus)).toEqual(['INSIDE', 'NO_CONSENT']);
+  });
+
+  it('위치 권한이 거부되면 UNAVAILABLE 로 기록한다 (#73)', async () => {
+    const api = createMockPunchApi(() => T0, { ...GPS, consented: true });
+    const locate = vi.fn(async () => ({ location: null, error: 'PERMISSION_DENIED' }));
+    await act(async () => root.render(<PunchWidget api={api} now={() => T0} phone locate={locate} />));
+    await flush();
+    await act(async () => buttonByText(host, '출근').click());
+    await flush();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('위치를 받지 못해');
+  });
+
+  it('정확도가 기준보다 나쁘면 재측정을 안내하고, 다시 재면 기록한다 (#73)', async () => {
+    const api = createMockPunchApi(() => T0, { ...GPS, consented: true });
+    const locate = vi.fn(async () => ({ location: { ...LOC, accuracy: 350 }, error: null }));
+    await act(async () => root.render(<PunchWidget api={api} now={() => T0} phone locate={locate} />));
+    await flush();
+    await act(async () => buttonByText(host, '출근').click());
+    await flush();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('다시 측정');
+    expect((await api.today()).punches).toHaveLength(0);
+    await act(async () => buttonByText(host, '다시 측정해서 기록').click());
+    await flush();
+    expect(locate).toHaveBeenCalledTimes(2);
+    expect((await api.today()).punches[0].geoStatus).toBe('UNCERTAIN');
+    expect(labels()).not.toContain('다시 측정해서 기록');
+  });
+
   it('기본(웹 화면)은 출근·퇴근 버튼을 숨기고 기록 현황만 보여 준다 (#285)', async () => {
     const server = createMockPunchApi(() => T0);
     await server.punch('IN');
