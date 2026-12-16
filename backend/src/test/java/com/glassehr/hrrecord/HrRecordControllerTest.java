@@ -2,12 +2,19 @@ package com.glassehr.hrrecord;
 
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.glassehr.auth.PrivacyAccessLog.Action;
+import com.glassehr.auth.PrivacyAccessLog.Item;
+import com.glassehr.auth.PrivacyAccessLog.Result;
+import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.TestAuth;
 import com.glassehr.auth.TestAuthUsers;
 import java.util.List;
@@ -34,6 +41,31 @@ class HrRecordControllerTest {
 
     @MockitoBean
     private HrRecordService service;
+
+    @MockitoBean
+    private PrivacyAccessLogger privacyLog;
+
+    @Test
+    void 사원별_조회_결과와_접근자를_기록한다() throws Exception {
+        for (String resource : List.of("family-records", "educations", "licenses", "record-changes")) {
+            String path = "/api/employees/" + OTHER_EMP + "/" + resource;
+            mvc.perform(get(path)).andExpect(status().isOk());
+            verify(privacyLog).log(argThat(user -> user.loginId().equals("hr1")), eq(OTHER_EMP),
+                    eq(Item.EMP_PERSONAL), eq(Action.VIEW), eq(Result.SUCCESS), eq(path));
+            mvc.perform(get(path).header("X-Actor-Id", "emp1")).andExpect(status().isForbidden());
+            verify(privacyLog).log(argThat(user -> user.loginId().equals("emp1")), eq(OTHER_EMP),
+                    eq(Item.EMP_PERSONAL), eq(Action.VIEW), eq(Result.DENIED), eq(path));
+        }
+    }
+
+    @Test
+    void 대상_사원이_없으면_조회_실패를_기록한다() throws Exception {
+        when(service.listChanges(anyString(), eq(OTHER_EMP))).thenThrow(HrRecordException.notFound("사원이 없어요"));
+        String path = "/api/employees/" + OTHER_EMP + "/record-changes";
+        mvc.perform(get(path)).andExpect(status().isNotFound());
+        verify(privacyLog).log(argThat(user -> user.loginId().equals("hr1")), eq(OTHER_EMP),
+                eq(Item.EMP_PERSONAL), eq(Action.VIEW), eq(Result.NOT_FOUND), eq(path));
+    }
 
     @Test
     void 인사담당은_남의_가족_학력_자격_목록을_본다() throws Exception {
@@ -70,6 +102,21 @@ class HrRecordControllerTest {
         mvc.perform(get("/api/licenses/expiring").param("days", "30")).andExpect(status().isOk());
         mvc.perform(get("/api/licenses/expiring").param("days", "30").header("X-Actor-Id", "emp1"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void 만료_자격은_사원별로_한번씩_기록하고_권한_거부도_기록한다() throws Exception {
+        String path = "/api/licenses/expiring";
+        var row = new HrRecordDtos.ExpiringLicenseView(1L, OTHER_EMP, "TEST", "테스트", "T", "종류", "자격",
+                java.time.LocalDate.of(2026, 12, 31), 1L);
+        when(service.expiringLicenses(anyString(), org.mockito.ArgumentMatchers.any(), eq(30)))
+                .thenReturn(List.of(row, row));
+        mvc.perform(get(path)).andExpect(status().isOk());
+        verify(privacyLog).logEach(argThat(user -> user.loginId().equals("hr1")), eq(List.of(OTHER_EMP)),
+                eq(Item.EMP_PERSONAL), eq(Action.VIEW), eq(path));
+        mvc.perform(get(path).header("X-Actor-Id", "emp1")).andExpect(status().isForbidden());
+        verify(privacyLog).log(argThat(user -> user.loginId().equals("emp1")), isNull(),
+                eq(Item.EMP_PERSONAL), eq(Action.VIEW), eq(Result.DENIED), eq(path));
     }
 
     @Test

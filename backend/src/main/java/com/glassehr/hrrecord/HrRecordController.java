@@ -2,6 +2,11 @@ package com.glassehr.hrrecord;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.PrivacyAccessLog.Action;
+import com.glassehr.auth.PrivacyAccessLog.Item;
+import com.glassehr.auth.PrivacyAccessLog.Result;
+import com.glassehr.auth.PrivacyAccessLogger;
+import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.hrrecord.HrRecordDtos.ChangeView;
@@ -13,10 +18,13 @@ import com.glassehr.hrrecord.HrRecordDtos.FamilyView;
 import com.glassehr.hrrecord.HrRecordDtos.LicenseRequest;
 import com.glassehr.hrrecord.HrRecordDtos.LicenseView;
 import com.glassehr.tenant.TenantModules;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.function.Supplier;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -57,17 +65,20 @@ public class HrRecordController {
 
     private final HrRecordService service;
 
-    public HrRecordController(HrRecordService service) {
+    private final PrivacyAccessLogger privacyLog;
+
+    public HrRecordController(HrRecordService service, PrivacyAccessLogger privacyLog) {
+        this.privacyLog = privacyLog;
         this.service = service;
     }
 
     // ── 가족 ──
 
     @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_SELF})
+    @PrivacyAudit(item = Item.EMP_PERSONAL, action = Action.VIEW)
     @GetMapping("/api/employees/{empId}/family-records")
-    public List<FamilyView> listFamily(@PathVariable long empId, AuthUser user) {
-        requireReadAccess(user, empId);
-        return service.listFamily(user.enterCd(), empId);
+    public List<FamilyView> listFamily(@PathVariable long empId, AuthUser user, HttpServletRequest http) {
+        return read(user, empId, http.getRequestURI(), () -> service.listFamily(user.enterCd(), empId));
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
@@ -92,10 +103,10 @@ public class HrRecordController {
     // ── 학력 ──
 
     @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_SELF})
+    @PrivacyAudit(item = Item.EMP_PERSONAL, action = Action.VIEW)
     @GetMapping("/api/employees/{empId}/educations")
-    public List<EducationView> listEducation(@PathVariable long empId, AuthUser user) {
-        requireReadAccess(user, empId);
-        return service.listEducation(user.enterCd(), empId);
+    public List<EducationView> listEducation(@PathVariable long empId, AuthUser user, HttpServletRequest http) {
+        return read(user, empId, http.getRequestURI(), () -> service.listEducation(user.enterCd(), empId));
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
@@ -121,10 +132,10 @@ public class HrRecordController {
     // ── 자격 ──
 
     @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_SELF})
+    @PrivacyAudit(item = Item.EMP_PERSONAL, action = Action.VIEW)
     @GetMapping("/api/employees/{empId}/licenses")
-    public List<LicenseView> listLicense(@PathVariable long empId, AuthUser user) {
-        requireReadAccess(user, empId);
-        return service.listLicense(user.enterCd(), empId);
+    public List<LicenseView> listLicense(@PathVariable long empId, AuthUser user, HttpServletRequest http) {
+        return read(user, empId, http.getRequestURI(), () -> service.listLicense(user.enterCd(), empId));
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
@@ -150,25 +161,42 @@ public class HrRecordController {
     // ── 변경 이력 · 만료 앞 자격 ──
 
     @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_SELF})
+    @PrivacyAudit(item = Item.EMP_PERSONAL, action = Action.VIEW)
     @GetMapping("/api/employees/{empId}/record-changes")
-    public List<ChangeView> listChanges(@PathVariable long empId, AuthUser user) {
-        requireReadAccess(user, empId);
-        return service.listChanges(user.enterCd(), empId);
+    public List<ChangeView> listChanges(@PathVariable long empId, AuthUser user, HttpServletRequest http) {
+        return read(user, empId, http.getRequestURI(), () -> service.listChanges(user.enterCd(), empId));
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @PrivacyAudit(item = Item.EMP_PERSONAL, action = Action.VIEW)
     @GetMapping("/api/licenses/expiring")
-    public List<ExpiringLicenseView> expiringLicenses(@RequestParam(defaultValue = "30") int days, AuthUser user) {
+    public List<ExpiringLicenseView> expiringLicenses(@RequestParam(defaultValue = "30") int days, AuthUser user,
+            HttpServletRequest http) {
         if (days < 0 || days > 365) {
             throw HrRecordException.badRequest("일수는 0~365 사이예요");
         }
-        return service.expiringLicenses(user.enterCd(), LocalDate.now(ZONE_SEOUL), days);
+        var rows = service.expiringLicenses(user.enterCd(), LocalDate.now(ZONE_SEOUL), days);
+        privacyLog.logEach(user, rows.stream().map(ExpiringLicenseView::empId).distinct().toList(),
+                Item.EMP_PERSONAL, Action.VIEW, http.getRequestURI());
+        return rows;
     }
 
     /** EMP_READ_ALL 이 아니면 본인 기록만. 남의 empId 로 부르면 403. */
-    private static void requireReadAccess(AuthUser user, long empId) {
+    private <T> List<T> read(AuthUser user, long empId, String path, Supplier<List<T>> query) {
         if (!user.has(Permission.EMP_READ_ALL) && !user.isSelf(empId)) {
+            privacyLog.log(user, empId, Item.EMP_PERSONAL, Action.VIEW, Result.DENIED, path);
             throw HrRecordException.forbidden("본인 기록만 볼 수 있어요");
         }
+        List<T> rows;
+        try {
+            rows = query.get();
+        } catch (HrRecordException ex) {
+            if (ex.status() == HttpStatus.NOT_FOUND) {
+                privacyLog.log(user, empId, Item.EMP_PERSONAL, Action.VIEW, Result.NOT_FOUND, path);
+            }
+            throw ex;
+        }
+        privacyLog.log(user, empId, Item.EMP_PERSONAL, Action.VIEW, Result.SUCCESS, path);
+        return rows;
     }
 }
