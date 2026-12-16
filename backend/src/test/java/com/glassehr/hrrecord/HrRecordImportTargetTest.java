@@ -287,15 +287,28 @@ class HrRecordImportTargetTest {
     void 가져온_가족_기록은_되돌리면_지운다() {
         when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_family"), eq(Long.class), eq("C001"), eq(11L)))
                 .thenReturn(List.of(1L));
-        family.undo("C001", 11L, "X0001 가짜배우자");
+        family.undo("C001", 11L, "X0001 가짜배우자", ACTOR);
         verify(jdbc).update("DELETE FROM hr_family WHERE enter_cd = ? AND family_id = ?", "C001", 11L);
+        verify(service).logImportUndo("C001", 1L, HrRecordChangeLog.Kind.FAMILY, 11L, "hr1", "X0001 가짜배우자");
+    }
+
+    @Test
+    void 학력과_자격_되돌리기는_각_삭제_이력에_작업자를_남긴다() {
+        when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_education"), eq(Long.class), eq("C001"), eq(21L)))
+                .thenReturn(List.of(2L));
+        when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_license"), eq(Long.class), eq("C001"), eq(31L)))
+                .thenReturn(List.of(3L));
+        education.undo("C001", 21L, "가짜대학교", ACTOR);
+        license.undo("C001", 31L, "가짜기능장", ACTOR);
+        verify(service).logImportUndo("C001", 2L, HrRecordChangeLog.Kind.EDUCATION, 21L, "hr1", "가짜대학교");
+        verify(service).logImportUndo("C001", 3L, HrRecordChangeLog.Kind.LICENSE, 31L, "hr1", "가짜기능장");
     }
 
     @Test
     void 가져온_학력_기록이_이미_없으면_되돌리지_않는다() {
         when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_education"), eq(Long.class), eq("C001"), eq(21L)))
                 .thenReturn(List.of());
-        assertThatThrownBy(() -> education.undo("C001", 21L, "X0001 가짜대학교"))
+        assertThatThrownBy(() -> education.undo("C001", 21L, "X0001 가짜대학교", ACTOR))
                 .isInstanceOfSatisfying(DataImportException.class, e -> {
                     assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.getMessage()).contains("이미 없어요");
@@ -309,7 +322,7 @@ class HrRecordImportTargetTest {
                 .thenReturn(List.of(1L));
         doThrow(new DataIntegrityViolationException("fk"))
                 .when(jdbc).update(startsWith("DELETE FROM hr_license"), any(Object[].class));
-        assertThatThrownBy(() -> license.undo("C001", 31L, "X0001 가짜기능장"))
+        assertThatThrownBy(() -> license.undo("C001", 31L, "X0001 가짜기능장", ACTOR))
                 .isInstanceOfSatisfying(DataImportException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
     }

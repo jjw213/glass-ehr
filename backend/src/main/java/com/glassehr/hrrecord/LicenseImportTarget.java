@@ -127,8 +127,8 @@ public class LicenseImportTarget implements ImportTarget<LicenseImportTarget.Ite
     }
 
     @Override
-    public void undo(String enterCd, long licenseId, String label) {
-        List<Long> emp = jdbc.queryForList("SELECT emp_id FROM hr_license WHERE enter_cd = ? AND license_id = ?",
+    public void undo(String enterCd, long licenseId, String label, RequestActor actor) {
+        List<Long> emp = jdbc.queryForList("SELECT emp_id FROM hr_license WHERE enter_cd = ? AND license_id = ? FOR UPDATE",
                 Long.class, enterCd, licenseId);
         if (emp.isEmpty()) {
             throw new DataImportException(HttpStatus.CONFLICT, "자격 기록이 이미 없어요");
@@ -138,5 +138,7 @@ public class LicenseImportTarget implements ImportTarget<LicenseImportTarget.Ite
         } catch (DataIntegrityViolationException e) {
             throw new DataImportException(HttpStatus.CONFLICT, "가져온 뒤 이 자격 기록을 쓰는 데이터가 생겨 되돌릴 수 없어요");
         }
+        service.logImportUndo(enterCd, emp.get(0), HrRecordChangeLog.Kind.LICENSE, licenseId,
+                actor.actorId(), label);
     }
 }

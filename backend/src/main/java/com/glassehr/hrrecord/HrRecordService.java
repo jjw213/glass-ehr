@@ -320,6 +320,12 @@ public class HrRecordService {
                 req.acquiredDate(), req.expiryDate(), blankToNull(req.licenseNo()));
     }
 
+    @Transactional
+    public void logImportUndo(String enterCd, long empId, HrRecordChangeLog.Kind kind, long recordId,
+            String actorId, String label) {
+        appendLog(enterCd, empId, kind, recordId, HrRecordChangeLog.Change.DELETE, actorId, "가져오기 되돌리기로 삭제: " + label);
+    }
+
     private void appendLog(String enterCd, long empId, HrRecordChangeLog.Kind kind, Long recordId,
             HrRecordChangeLog.Change change, String actorId, String detail) {
         String truncated = detail.length() > 2000 ? detail.substring(0, 2000) : detail;

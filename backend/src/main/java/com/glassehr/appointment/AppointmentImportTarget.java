@@ -307,7 +307,7 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
      * 취소 발령·가족돌봄 휴직 신청이 이 발령을 가리키면 409 로 거부한다. 지운 뒤 사원 현재 값을 이력으로 다시 맞춘다.
      */
     @Override
-    public void undo(String enterCd, long apptId, String label) {
+    public void undo(String enterCd, long apptId, String label, RequestActor actor) {
         List<Long> emp = jdbc.queryForList("SELECT emp_id FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?",
                 Long.class, enterCd, apptId);
         if (emp.isEmpty()) {
@@ -333,7 +333,7 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
 
     /** 같은 사원의 가져온 발령을 모두 지운 뒤 현재 정보를 한 번만 다시 맞춘다. */
     @Override
-    public void undoBatch(String enterCd, List<UndoItem> items) {
+    public void undoBatch(String enterCd, List<UndoItem> items, RequestActor actor) {
         Map<Long, List<UndoItem>> byEmployee = new LinkedHashMap<>();
         for (UndoItem item : items) {
             List<Long> emp = jdbc.queryForList(

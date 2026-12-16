@@ -140,8 +140,8 @@ public class FamilyImportTarget implements ImportTarget<FamilyImportTarget.Item>
     }
 
     @Override
-    public void undo(String enterCd, long familyId, String label) {
-        List<Long> emp = jdbc.queryForList("SELECT emp_id FROM hr_family WHERE enter_cd = ? AND family_id = ?",
+    public void undo(String enterCd, long familyId, String label, RequestActor actor) {
+        List<Long> emp = jdbc.queryForList("SELECT emp_id FROM hr_family WHERE enter_cd = ? AND family_id = ? FOR UPDATE",
                 Long.class, enterCd, familyId);
         if (emp.isEmpty()) {
             throw new DataImportException(HttpStatus.CONFLICT, "가족 기록이 이미 없어요");
@@ -151,5 +151,7 @@ public class FamilyImportTarget implements ImportTarget<FamilyImportTarget.Item>
         } catch (DataIntegrityViolationException e) {
             throw new DataImportException(HttpStatus.CONFLICT, "가져온 뒤 이 가족 기록을 쓰는 데이터가 생겨 되돌릴 수 없어요");
         }
+        service.logImportUndo(enterCd, emp.get(0), HrRecordChangeLog.Kind.FAMILY, familyId,
+                actor.actorId(), label);
     }
 }

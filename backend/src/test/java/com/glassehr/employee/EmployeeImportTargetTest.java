@@ -322,17 +322,17 @@ class EmployeeImportTargetTest {
     void 되돌리기는_입사_등록이_만든_행만_지우고_다른_데이터가_생겼으면_409() {
         when(jdbc.queryForList(anyString(), eq(Integer.class), eq("C001"), anyLong())).thenReturn(List.of(0));
         when(jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", "C001", 11L)).thenReturn(1);
-        target.undo("C001", 11L, "S01-2026-001");
+        target.undo("C001", 11L, "S01-2026-001", ACTOR);
         verify(jdbc).update("DELETE FROM emp_rrn WHERE enter_cd = ? AND emp_id = ?", "C001", 11L);
 
         when(jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", "C001", 12L))
                 .thenThrow(new DataIntegrityViolationException("fk"));
-        assertThatThrownBy(() -> target.undo("C001", 12L, "S01-2026-002"))
+        assertThatThrownBy(() -> target.undo("C001", 12L, "S01-2026-002", ACTOR))
                 .isInstanceOfSatisfying(DataImportException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
 
         when(jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", "C001", 13L)).thenReturn(0);
-        assertThatThrownBy(() -> target.undo("C001", 13L, "S01-2026-003"))
+        assertThatThrownBy(() -> target.undo("C001", 13L, "S01-2026-003", ACTOR))
                 .isInstanceOfSatisfying(DataImportException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
     }
@@ -341,7 +341,7 @@ class EmployeeImportTargetTest {
     void 보존기한이_남은_퇴직_사원이면_행을_잠근_뒤_되돌리기를_거부한다() {
         when(jdbc.queryForList(anyString(), eq(Integer.class), eq("C001"), eq(11L))).thenReturn(List.of(1));
 
-        assertThatThrownBy(() -> target.undo("C001", 11L, "S01-2026-001"))
+        assertThatThrownBy(() -> target.undo("C001", 11L, "S01-2026-001", ACTOR))
                 .isInstanceOfSatisfying(DataImportException.class, e -> {
                     assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.getMessage()).contains("보존기한이 남은 퇴직 사원");

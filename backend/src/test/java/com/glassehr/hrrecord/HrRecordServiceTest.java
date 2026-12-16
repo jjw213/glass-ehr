@@ -426,6 +426,18 @@ class HrRecordServiceTest {
     // ── 변경 이력 조회 ──
 
     @Test
+    void 가져오기_되돌리기_이력에는_삭제한_사람과_시각과_사유가_남는다() {
+        service.logImportUndo("C001", 1L, HrRecordChangeLog.Kind.FAMILY, 11L, "hr2", "가짜가족");
+        ChangeView view = service.listChanges("C001", 1L).get(0);
+        assertThat(view.changeKind()).isEqualTo("DELETE");
+        assertThat(view.recordKind()).isEqualTo("FAMILY");
+        assertThat(view.recordId()).isEqualTo(11L);
+        assertThat(view.changedBy()).isEqualTo("hr2");
+        assertThat(view.changedAt()).isNotNull();
+        assertThat(view.detail()).contains("가져오기 되돌리기", "가짜가족");
+    }
+
+    @Test
     void 변경_이력은_최신_순으로_보여준다() {
         service.createFamily("C001", 1, family("SPOUSE", "배우자", true, false), "hr1");
         service.createFamily("C001", 1, family("CHILD", "자식", true, true), "hr1");

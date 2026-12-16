@@ -230,7 +230,7 @@ public class ContractImportTarget implements ImportTarget<ContractImportTarget.I
      * 가져온 뒤 그 사원에게 새 계약이 등록됐으면(새 계약이 이 계약을 끝냈을 수 있음) 409 로 거부한다.
      */
     @Override
-    public void undo(String enterCd, long contractId, String label) {
+    public void undo(String enterCd, long contractId, String label, RequestActor actor) {
         List<Long> emp = jdbc.queryForList("SELECT emp_id FROM employment_contract WHERE enter_cd = ?"
                 + " AND contract_id = ?", Long.class, enterCd, contractId);
         if (emp.isEmpty()) {

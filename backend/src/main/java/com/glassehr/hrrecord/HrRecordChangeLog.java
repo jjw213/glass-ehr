@@ -2,6 +2,8 @@ package com.glassehr.hrrecord;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -50,12 +52,14 @@ public class HrRecordChangeLog {
     @Column(name = "emp_id", nullable = false, updatable = false)
     private Long empId;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "record_kind", nullable = false, length = 12)
     private Kind recordKind;
 
     @Column(name = "record_id")
     private Long recordId;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "change_kind", nullable = false, length = 10)
     private Change changeKind;
 

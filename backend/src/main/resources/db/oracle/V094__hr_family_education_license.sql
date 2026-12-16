@@ -140,8 +140,8 @@ COMMENT ON COLUMN hr_record_change_log.change_kind IS 'CREATE 추가 / UPDATE �
 COMMENT ON COLUMN hr_record_change_log.detail IS '바뀐 내용 요약(값이 바뀌지 않은 항목은 적지 않는다)';
 
 -- 가족 관계 공통코드(#292). 인사기록카드의 가족 기록에 쓰는 관계.
-INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order)
-    SELECT enter_cd, 'FAMILY_RELATION', '가족 관계', '인사기록카드 가족 정보의 관계. 관리자가 코드를 추가·삭제할 수 있다', 80 FROM enter_company;
+INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order, system_yn)
+    SELECT enter_cd, 'FAMILY_RELATION', '가족 관계', '인사기록카드 가족 정보의 관계. 관리자가 코드를 추가·삭제할 수 있다', 80, 'Y' FROM enter_company;
 
 INSERT INTO common_code (enter_cd, group_code, code, code_name, description, sort_order)
     SELECT enter_cd, 'FAMILY_RELATION', 'SPOUSE', '배우자', '법률혼 배우자', 10 FROM enter_company;
@@ -159,8 +159,8 @@ INSERT INTO common_code (enter_cd, group_code, code, code_name, description, sor
     SELECT enter_cd, 'FAMILY_RELATION', 'OTHER', '기타', '위 구분에 없는 관계. 비고에 적는다', 70 FROM enter_company;
 
 -- 학교 구분 공통코드(#292).
-INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order)
-    SELECT enter_cd, 'SCHOOL_TYPE', '학교 구분', '학력 정보의 학교 종류. 관리자가 코드를 추가·삭제할 수 있다', 81 FROM enter_company;
+INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order, system_yn)
+    SELECT enter_cd, 'SCHOOL_TYPE', '학교 구분', '학력 정보의 학교 종류. 관리자가 코드를 추가·삭제할 수 있다', 81, 'Y' FROM enter_company;
 
 INSERT INTO common_code (enter_cd, group_code, code, code_name, description, sort_order)
     SELECT enter_cd, 'SCHOOL_TYPE', 'ELEMENTARY', '초등학교', NULL, 10 FROM enter_company;
@@ -180,8 +180,8 @@ INSERT INTO common_code (enter_cd, group_code, code, code_name, description, sor
     SELECT enter_cd, 'SCHOOL_TYPE', 'OTHER', '기타', '위 구분에 없는 학교', 80 FROM enter_company;
 
 -- 졸업 구분 공통코드(#292).
-INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order)
-    SELECT enter_cd, 'GRADUATION_TYPE', '졸업 구분', '학력 정보의 졸업(수료) 여부 구분. 관리자가 코드를 추가·삭제할 수 있다', 82 FROM enter_company;
+INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order, system_yn)
+    SELECT enter_cd, 'GRADUATION_TYPE', '졸업 구분', '학력 정보의 졸업(수료) 여부 구분. 관리자가 코드를 추가·삭제할 수 있다', 82, 'Y' FROM enter_company;
 
 INSERT INTO common_code (enter_cd, group_code, code, code_name, description, sort_order)
     SELECT enter_cd, 'GRADUATION_TYPE', 'GRADUATED', '졸업', NULL, 10 FROM enter_company;
@@ -195,8 +195,8 @@ INSERT INTO common_code (enter_cd, group_code, code, code_name, description, sor
     SELECT enter_cd, 'GRADUATION_TYPE', 'OTHER', '기타', '위 구분에 없는 경우', 50 FROM enter_company;
 
 -- 자격 종류 공통코드(#292). 자격 이름은 hr_license.license_name 에 따로 적는다.
-INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order)
-    SELECT enter_cd, 'LICENSE_TYPE', '자격 종류', '자격·면허 정보의 대분류. 관리자가 코드를 추가·삭제할 수 있다', 83 FROM enter_company;
+INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order, system_yn)
+    SELECT enter_cd, 'LICENSE_TYPE', '자격 종류', '자격·면허 정보의 대분류. 관리자가 코드를 추가·삭제할 수 있다', 83, 'Y' FROM enter_company;
 
 INSERT INTO common_code (enter_cd, group_code, code, code_name, description, sort_order)
     SELECT enter_cd, 'LICENSE_TYPE', 'NATIONAL_TECHNICAL', '국가기술자격', '기사·산업기사·기능장 등', 10 FROM enter_company;

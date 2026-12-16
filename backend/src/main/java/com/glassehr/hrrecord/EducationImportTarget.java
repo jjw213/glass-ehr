@@ -155,8 +155,8 @@ public class EducationImportTarget implements ImportTarget<EducationImportTarget
     }
 
     @Override
-    public void undo(String enterCd, long educationId, String label) {
-        List<Long> emp = jdbc.queryForList("SELECT emp_id FROM hr_education WHERE enter_cd = ? AND education_id = ?",
+    public void undo(String enterCd, long educationId, String label, RequestActor actor) {
+        List<Long> emp = jdbc.queryForList("SELECT emp_id FROM hr_education WHERE enter_cd = ? AND education_id = ? FOR UPDATE",
                 Long.class, enterCd, educationId);
         if (emp.isEmpty()) {
             throw new DataImportException(HttpStatus.CONFLICT, "학력 기록이 이미 없어요");
@@ -166,5 +166,7 @@ public class EducationImportTarget implements ImportTarget<EducationImportTarget
         } catch (DataIntegrityViolationException e) {
             throw new DataImportException(HttpStatus.CONFLICT, "가져온 뒤 이 학력 기록을 쓰는 데이터가 생겨 되돌릴 수 없어요");
         }
+        service.logImportUndo(enterCd, emp.get(0), HrRecordChangeLog.Kind.EDUCATION, educationId,
+                actor.actorId(), label);
     }
 }
