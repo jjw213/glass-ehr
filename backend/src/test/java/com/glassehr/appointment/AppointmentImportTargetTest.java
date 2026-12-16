@@ -279,7 +279,7 @@ class AppointmentImportTargetTest {
                 .thenReturn(List.of(1L));
         when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM hr_appointment"), eq(Integer.class), eq("C001"),
                 eq(1L), eq(7L))).thenReturn(0);
-        target.undo("C001", 7L, "X0001 A-7");
+        target.undo("C001", 7L, "X0001 A-7", ACTOR);
         verify(jdbc).update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", "C001", 7L);
         verify(appointments).syncEmployee("C001", 1L);
     }
@@ -292,7 +292,7 @@ class AppointmentImportTargetTest {
                 eq(1L), eq(8L))).thenReturn(0);
 
         target.undoBatch("C001", List.of(new UndoItem(3, 8L, "X0001 A-8"),
-                new UndoItem(2, 7L, "X0001 A-7")));
+                new UndoItem(2, 7L, "X0001 A-7")), ACTOR);
 
         InOrder order = inOrder(jdbc, appointments);
         order.verify(jdbc).update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", "C001", 8L);
@@ -306,7 +306,7 @@ class AppointmentImportTargetTest {
                 .thenReturn(List.of(1L));
         when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM hr_appointment"), eq(Integer.class), eq("C001"),
                 eq(1L), eq(7L))).thenReturn(1);
-        assertThatThrownBy(() -> target.undo("C001", 7L, "X0001 A-7"))
+        assertThatThrownBy(() -> target.undo("C001", 7L, "X0001 A-7", ACTOR))
                 .isInstanceOfSatisfying(DataImportException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
         verify(jdbc, never()).update(startsWith("DELETE"), any(Object[].class));

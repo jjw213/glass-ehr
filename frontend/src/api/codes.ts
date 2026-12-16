@@ -4,6 +4,7 @@
  */
 import { ATTENDANCE_CODE_GROUPS, ATTENDANCE_CODES } from '../data/attendanceCodes';
 import { APPT_DEFAULT_RULES, CODE_GROUPS, CODES, DEMO_USAGES, LEAVE_OF_ABSENCE_CODES, LEAVE_OF_ABSENCE_GROUP, SYS_TYPES } from '../data/codes';
+import { HR_RECORD_CODES, HR_RECORD_GROUPS } from '../data/hrRecordCodes';
 import { call } from './http';
 import { ApiError } from './types';
 
@@ -16,6 +17,11 @@ export const CODE_GROUP = {
   WORK_LOCATION: 'WORK_LOCATION',
   RETIREMENT_REASON: 'RETIREMENT_REASON',
   APPOINTMENT_TYPE: 'APPOINTMENT_TYPE',
+  /** 인사기록카드 가족·학력·자격 (#292, 백엔드 CodeGroups). */
+  FAMILY_RELATION: 'FAMILY_RELATION',
+  SCHOOL_TYPE: 'SCHOOL_TYPE',
+  GRADUATION_TYPE: 'GRADUATION_TYPE',
+  LICENSE_TYPE: 'LICENSE_TYPE',
 } as const;
 
 /**
@@ -321,8 +327,8 @@ export function createMockCodeApi(opts: { usages?: MockUsages; rowsVisible?: boo
 /** 데모는 근태코드 그룹(V041)도 보기 전용으로 보인다. 근태코드 관리 화면의 데모 수정은 여기 반영되지 않는다(따로 시드). */
 export const codeApi: CodeApi = import.meta.env.VITE_API === 'mock'
   ? createMockCodeApi({
-    groups: [...CODE_GROUPS, LEAVE_OF_ABSENCE_GROUP, ...ATTENDANCE_CODE_GROUPS],
-    codes: [...CODES, ...LEAVE_OF_ABSENCE_CODES, ...ATTENDANCE_CODES.map(({ groupCode, code, name, description, sortOrder, active, system, processType }) =>
+    groups: [...CODE_GROUPS, LEAVE_OF_ABSENCE_GROUP, ...ATTENDANCE_CODE_GROUPS, ...HR_RECORD_GROUPS],
+    codes: [...CODES, ...LEAVE_OF_ABSENCE_CODES, ...HR_RECORD_CODES, ...ATTENDANCE_CODES.map(({ groupCode, code, name, description, sortOrder, active, system, processType }) =>
       ({ groupCode, code, name, description, sortOrder, active, system, sysType: processType }))],
   })
   : httpCodeApi;

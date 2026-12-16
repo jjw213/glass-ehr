@@ -17,10 +17,11 @@ import org.springframework.core.io.ClassPathResource;
 /** 공통코드 DDL(V006)·시드(V007)의 정적 검사. DB 없이 돈다. 실제 적용은 {@link CommonCodeOracleTest}. */
 class CommonCodeSeedScriptTest {
 
+    private static final String SEED_SOURCE = "(?: VALUES\\s*\\(|\\s+SELECT enter_cd,\\s*)";
     private static final Pattern GROUP_INSERT = Pattern.compile(
-            "INSERT INTO common_code_group \\([^)]*\\) VALUES\\s*\\('([^']*)',\\s*'([^']*)'");
+            "INSERT INTO common_code_group \\([^)]*\\)" + SEED_SOURCE + "'([^']*)',\\s*'([^']*)'");
     private static final Pattern CODE_INSERT = Pattern.compile(
-            "INSERT INTO common_code \\([^)]*\\) VALUES\\s*\\('([^']*)',\\s*'([^']*)',\\s*'([^']*)'");
+            "INSERT INTO common_code \\([^)]*\\)" + SEED_SOURCE + "'([^']*)',\\s*'([^']*)',\\s*'([^']*)'");
 
     private record Row(String group, String code, String name) {
     }
@@ -30,9 +31,10 @@ class CommonCodeSeedScriptTest {
                 .lines().map(l -> l.replaceFirst("--.*$", "")).collect(Collectors.joining("\n"));
     }
 
-    /** 공통코드 그룹·코드를 넣는 마이그레이션(적용 순서). V014는 발령 유형(#58). */
+    /** 공통코드 그룹·코드를 넣는 마이그레이션(적용 순서). V014는 발령 유형(#58), V094는 가족·학력·자격(#292). */
     private static final List<String> SEED_FILES = List.of(
-            "db/oracle/V007__common_code_seed.sql", "db/oracle/V014__hr_appointment.sql");
+            "db/oracle/V007__common_code_seed.sql", "db/oracle/V014__hr_appointment.sql",
+            "db/oracle/V094__hr_family_education_license.sql");
 
     /** 시드 파일들의 INSERT 문만 이어 붙인다(V014의 CREATE 문은 빼고). */
     private static String seedSql() throws IOException {
@@ -61,6 +63,15 @@ class CommonCodeSeedScriptTest {
             out.add(new Row(m.group(1), m.group(2), m.group(3)));
         }
         return out;
+    }
+
+    @Test
+    void 인사기록_시드는_모든_법인에_그룹과_코드를_넣는다() throws IOException {
+        String text = sql("db/oracle/V094__hr_family_education_license.sql");
+        var inserts = Pattern.compile("INSERT INTO common_code(?:_group)? [^;]+;")
+                .matcher(text).results().map(m -> m.group()).toList();
+        assertThat(inserts).hasSize(29).allSatisfy(statement -> assertThat(statement)
+                .containsPattern("\\(enter_cd, group_code, [^)]*\\)\\s+SELECT enter_cd, .* FROM enter_company;"));
     }
 
     @Test

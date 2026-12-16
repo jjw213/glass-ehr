@@ -25,6 +25,8 @@ export const canRevealRrn = (r: ViewerRole) => RRN_REVEAL.has(r);
 export const canRegisterEmployee = (r: ViewerRole) => REGISTER.has(r);
 /** 사원 목록 내려받기(서버 권한 EMP_EXPORT: 관리자·인사·급여) */
 export const canExportEmployees = (r: ViewerRole) => HR_STAFF.has(r);
+/** 가족·학력·자격 기록 등록·수정·삭제 버튼 (#292). 서버 권한 EMP_WRITE(HR·관리자)와 같게 맞춘다. */
+export const canWriteHrRecord = (r: ViewerRole) => REGISTER.has(r);
 
 export const HIDDEN = '비공개';
 

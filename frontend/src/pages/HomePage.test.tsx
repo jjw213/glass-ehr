@@ -15,6 +15,7 @@ vi.mock('../state/store', () => ({
 }));
 vi.mock('../components/PunchWidget', () => ({ PunchWidget: () => <div data-testid="punch-widget" /> }));
 vi.mock('../components/WeeklyHoursWidget', () => ({ WeeklyHoursWidget: () => <div data-testid="weekly-hours-widget" /> }));
+vi.mock('../components/LicenseExpiryWidget', () => ({ LicenseExpiryWidget: () => <div data-testid="license-expiry-widget" /> }));
 
 const { HomePage } = await import('./HomePage');
 

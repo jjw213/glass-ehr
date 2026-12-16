@@ -132,7 +132,7 @@ public class DataImportService {
         List<Item> items = batches.items(enterCd, batchId);
         try {
             target.undoBatch(enterCd, items.stream()
-                    .map(it -> new ImportTarget.UndoItem(it.rowNo(), it.refId(), it.refLabel())).toList());
+                    .map(it -> new ImportTarget.UndoItem(it.rowNo(), it.refId(), it.refLabel())).toList(), actor);
         } catch (DataImportException e) {
             throw new DataImportException(e.status(), e.getMessage() + " (아무것도 되돌리지 않았어요)");
         }
