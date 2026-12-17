@@ -131,7 +131,9 @@ public class PunchService {
         List<AttendancePunch> list = punches.findByEnterCdAndEmpIdAndWorkDateOrderByPunchedAtAscPunchIdAsc(enterCd, id,
                 now.toLocalDate());
         PunchRules.Summary s = PunchRules.summarize(list, now);
+        // 다른 법인 사원은 빈 오늘 기록을 유지한다. 기록이 있으면 fk_punch_emp가 법인 소속을 보장한다.
         PunchDtos.MobileGpsView mobile = gps == null
+                || (list.isEmpty() && employees.findByEnterCdAndEmpId(enterCd, id).isEmpty())
                 ? new PunchDtos.MobileGpsView(false, false, MobileGpsService.CONSENT_VERSION, null, true)
                 : gps.status(enterCd, id, now.toLocalDate());
         return new TodayView(PunchDtos.seoul(now), now.toLocalDate(), PunchDtos.seoul(s.firstInAt()),

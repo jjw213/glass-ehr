@@ -174,6 +174,41 @@ describe('대시보드 출퇴근 위젯', () => {
     expect(locate).not.toHaveBeenCalled();
   });
 
+  it('철회 후 오늘 조회가 실패해도 위치 없이 기록한다', async () => {
+    const api = createMockPunchApi(() => T0, { ...GPS, consented: true });
+    const locate = vi.fn();
+    const mobile = vi.spyOn(api, 'punchMobile');
+    await act(async () => root.render(<PunchWidget api={api} now={() => T0} phone locate={locate} />));
+    vi.spyOn(api, 'today').mockRejectedValueOnce(new Error('조회 실패'));
+    await act(async () => buttonByText(host, '위치정보 동의 철회').click());
+    expect(host.textContent).toContain('조회 실패');
+    await act(async () => buttonByText(host, '출근').click());
+    expect(locate).not.toHaveBeenCalled();
+    expect(mobile).toHaveBeenCalledWith(expect.objectContaining({ location: null, locationError: 'NO_CONSENT' }));
+  });
+
+  it('동의서 조회 중과 실패 시 동의를 막고 위치 없이 출근하거나 문안을 다시 받을 수 있다', async () => {
+    const api = createMockPunchApi(() => T0, { ...GPS });
+    const locate = vi.fn();
+    let fail!: () => void;
+    api.consent = vi.fn(api.consent!).mockImplementationOnce(() => new Promise((_, reject) => {
+      fail = () => reject(new Error('조회 실패'));
+    }));
+    const save = vi.spyOn(api, 'setConsent');
+    await act(async () => root.render(<PunchWidget api={api} now={() => T0} phone locate={locate} />));
+    expect(buttonByText(host, '동의').disabled).toBe(true);
+    await act(async () => fail());
+    expect(buttonByText(host, '동의').disabled).toBe(true);
+    await act(async () => buttonByText(host, '동의').click());
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => buttonByText(host, '출근').click());
+    expect(locate).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('동의하지 않아');
+    await act(async () => buttonByText(host, '동의서 다시 불러오기').click());
+    expect(host.textContent).toContain('위도·경도·정확도·측정 시각');
+    expect(buttonByText(host, '동의').disabled).toBe(false);
+  });
+
   it('동의 전에는 위치를 요청하지 않고 위치 없이 기록한다 (#73)', async () => {
     const api = createMockPunchApi(() => T0, { ...GPS });
     const locate = vi.fn(async () => ({ location: LOC, error: null }));

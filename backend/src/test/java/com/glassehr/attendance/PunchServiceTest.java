@@ -61,6 +61,17 @@ class PunchServiceTest {
     private final WorkPeriodGuard periodGuard = mock(WorkPeriodGuard.class);
 
     @Test
+    void 다른_법인_사원의_오늘_기록은_비어_있고_GPS_정책을_조회하지_않는다() {
+        MobileGpsService gps = mock(MobileGpsService.class);
+        service = new PunchService(punches, employees, assignments, periodGuard, gps, Clock.fixed(NOW, ZoneOffset.UTC));
+        TodayView result = service.today("C002", 5L);
+        assertThat(result.punches()).isEmpty();
+        assertThat(result.mobileGps().enabled()).isFalse();
+        assertThat(result.mobileGps().consented()).isFalse();
+        verify(gps, never()).status("C002", 5L, TODAY);
+    }
+
+    @Test
     void 근태_월이_마감되면_그_월_출퇴근을_기록하지_않는다() {
         // docs/common-parts-design.md 5.2: 근태 CLOSED 면 그 월 출퇴근 기록 수정 409.
         when(periodGuard.lockPunchWindow(ENTER, YearMonth.of(2099, 3)))
