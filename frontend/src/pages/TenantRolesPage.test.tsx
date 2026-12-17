@@ -8,6 +8,9 @@ import { TenantRoleManager } from './TenantRolesPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const media = vi.hoisted(() => ({ mobile: false }));
+vi.mock('../hooks/useMediaQuery', () => ({ useIsMobile: () => media.mobile }));
+
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 function type(el: HTMLInputElement, value: string) {
@@ -54,6 +57,16 @@ describe('httpTenantRoleApi', () => {
     ]);
     expect(JSON.parse(String(calls[0][1].body))).toEqual({ roleName: '근태 담당', permissions: ['EMP_READ_ALL'] });
     expect(JSON.parse(String(calls[2][1].body))).toEqual({ loginId: 'hr01' });
+  });
+
+  it('사번별 권한 목록 — 빈 조건은 보내지 않는다', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ rows: [], total: 0, page: 0, size: 50 }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await httpTenantRoleApi.users({ q: '김', role: '', perm: 'ROLE_MANAGE', sort: 'permCount', desc: true, page: 1, size: 50 });
+    await httpTenantRoleApi.users({});
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls[0][0]).toBe('/api/admin/roles/users?q=%EA%B9%80&perm=ROLE_MANAGE&sort=permCount&desc=true&page=1&size=50');
+    expect(calls[1][0]).toBe('/api/admin/roles/users');
   });
 });
 
@@ -136,5 +149,81 @@ describe('TenantRoleManager', () => {
     expect(remove.title).toContain('해당 법인으로 전환');
     await click(remove);
     expect(removeMember).not.toHaveBeenCalled();
+  });
+
+  describe('사번별 권한 목록 시트', () => {
+    afterEach(() => { media.mobile = false; });
+    const sheet = () => q('[aria-label="사번별 권한 목록"]');
+    const ids = () => [...sheet().querySelectorAll('tbody tr > td:nth-child(4)')].map((td) => td.textContent?.trim());
+    const select = async (label: string, value: string) => {
+      const el = q<HTMLSelectElement>(`[aria-label="${label}"]`);
+      await act(async () => { el.value = value; el.dispatchEvent(new Event('change', { bubbles: true })); });
+      await flush();
+      await flush();
+    };
+
+    it('검색·권한 필터·정렬', async () => {
+      await mount();
+      expect(ids()).toEqual(['demo', 'hr01', 'admin01']);
+      await act(async () => { type(q<HTMLInputElement>('[aria-label="사번별 검색"]'), 'e0002'); });
+      await flush();
+      await flush();
+      expect(ids()).toEqual(['hr01']);
+      await act(async () => { type(q<HTMLInputElement>('[aria-label="사번별 검색"]'), ''); });
+      await flush();
+      await select('권한 필터', 'ROLE_MANAGE');
+      expect(ids()).toEqual(['demo']);
+      await select('권한 필터', '');
+      await select('정렬', 'permCount:asc');
+      expect(ids()).toEqual(['admin01', 'hr01', 'demo']);
+      expect(q('[aria-label="사번별 합계"]').textContent).toContain('총 3명');
+    });
+
+    it('위 역할 표에서 역할을 고르면 시트가 그 역할로 걸러진다', async () => {
+      await mount();
+      await click(button('인사담당자 사번 보기'));
+      expect(q<HTMLSelectElement>('[aria-label="역할 필터"]').value).toBe('HR');
+      expect(ids()).toEqual(['demo', 'hr01']);
+    });
+
+    it('행을 펼치면 권한 이름과 출처 역할이 보이고, 행에서 역할을 주면 시트가 갱신된다', async () => {
+      const { api, toast } = await mount();
+      await click(button('demo 권한 펼치기'));
+      const perms = q('[aria-label="demo 권한 목록"]').textContent ?? '';
+      expect(perms).toContain('EMP_READ_ALL');
+      expect(perms).toContain('전체 사원 조회');
+      expect(perms).toContain('인사담당자');
+      expect(perms).toContain('ROLE_MANAGE');
+      expect(perms).toContain('그룹 관리자');
+
+      await click(button('admin01 권한 펼치기'));
+      expect(q('[aria-label="admin01 권한 목록"]').textContent).not.toContain('ROLE_MANAGE');
+      await select('admin01 줄 역할', 'GROUP_ADMIN');
+      await click(button('admin01 역할 주기'));
+      expect(toast).toHaveBeenCalledWith('admin01 계정에 그룹 관리자 역할을 줬어요');
+      expect(await api.members('GROUP_ADMIN')).toHaveLength(2);
+      expect(q('[aria-label="admin01 권한 목록"]').textContent).toContain('ROLE_MANAGE');
+      // 위 역할 표의 사용 수도 다시 읽는다.
+      const adminRow = [...q('[aria-label="역할 목록"]').querySelectorAll('tbody tr')].find((tr) => tr.textContent?.includes('그룹 관리자'));
+      expect(adminRow?.textContent).toContain('2명');
+    });
+
+    it('행에서 마지막 그룹 관리자를 빼면 서버 안내를 그대로 보여 준다', async () => {
+      const { api, toast } = await mount();
+      await click(button('demo 권한 펼치기'));
+      await click(button('demo 그룹 관리자 빼기'));
+      expect(toast).toHaveBeenCalledWith('마지막 그룹 관리자는 뺄 수 없어요. 다른 계정에 먼저 주세요');
+      expect(await api.members('GROUP_ADMIN')).toHaveLength(1);
+      // 자동 역할(직원)은 뺄 수 없다.
+      expect(host.querySelector('[aria-label="demo 직원 빼기"]')).toBeNull();
+    });
+
+    it('휴대폰 화면에서는 표 대신 카드 목록', async () => {
+      media.mobile = true;
+      await mount();
+      expect(sheet().tagName).toBe('UL');
+      expect(sheet().querySelectorAll('li')).toHaveLength(3);
+      expect(sheet().textContent).toContain('가짜 인사');
+    });
   });
 });

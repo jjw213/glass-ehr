@@ -15,7 +15,19 @@ export interface TenantRoles { roles: TenantRole[]; permissions: PermissionOptio
 export interface RoleMember { enterCd: string; enterName: string; loginId: string; active: boolean }
 export interface SaveRole { roleName: string; permissions: string[] }
 
+/** 사번별 권한 목록(#253). fromRoles: 이 권한을 준 역할 코드. */
+export interface UserPermission { permCode: string; permName: string; fromRoles: string[] }
+/** 현재 법인 계정 한 행. 개인정보는 사번·이름·부서까지만. 사원 연결이 없는 계정은 null. roles 는 자동 역할 포함. */
+export interface RoleUser {
+  loginId: string; empNo: string | null; empName: string | null; deptName: string | null; active: boolean;
+  roles: string[]; permissions: UserPermission[];
+}
+export interface RoleUserPage { rows: RoleUser[]; total: number; page: number; size: number }
+export type RoleUserSort = 'empNo' | 'name' | 'permCount';
+export interface RoleUserQuery { q?: string; role?: string; perm?: string; sort?: RoleUserSort; desc?: boolean; page?: number; size?: number }
+
 export interface TenantRoleApi {
+  users(query: RoleUserQuery): Promise<RoleUserPage>;
   list(): Promise<TenantRoles>;
   create(req: SaveRole): Promise<TenantRole>;
   update(roleCode: string, req: SaveRole): Promise<TenantRole>;
@@ -29,6 +41,14 @@ const path = (code: string) => `/admin/roles/${encodeURIComponent(code)}`;
 
 export const httpTenantRoleApi: TenantRoleApi = {
   list: () => call('GET', '/admin/roles'),
+  users: (query) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== '' && v !== false) p.set(k, String(v));
+    }
+    const qs = p.toString();
+    return call('GET', `/admin/roles/users${qs ? `?${qs}` : ''}`);
+  },
   create: (req) => call('POST', '/admin/roles', req),
   update: (code, req) => call('PUT', path(code), req),
   remove: (code) => call('DELETE', path(code)),
@@ -60,7 +80,23 @@ export function createMockTenantRoleApi(enterCd = 'C001', enterName = '가짜법
     role('HR', '인사담당자', true, true, ['EMP_READ_ALL', 'EMP_WRITE']),
     role('EMPLOYEE', '직원', true, false, []),
   ];
-  const users = new Set(['demo', 'hr01', 'admin01']);
+  const accounts: Omit<RoleUser, 'roles' | 'permissions'>[] = [
+    { loginId: 'demo', empNo: 'E0001', empName: '데모 관리자', deptName: '경영지원팀', active: true },
+    { loginId: 'hr01', empNo: 'E0002', empName: '가짜 인사', deptName: '인사팀', active: true },
+    { loginId: 'admin01', empNo: null, empName: null, deptName: null, active: true },
+  ];
+  const users = new Set(accounts.map((a) => a.loginId));
+  /** 서버 TenantRoleService.row 와 같은 규칙: EMPLOYEE 는 모두에게, 권한은 역할 권한의 합(출처 역할 표 순서). */
+  const userRow = (a: (typeof accounts)[number]): RoleUser => {
+    const held = new Set(['EMPLOYEE', ...assigned.filter((x) => x.loginId === a.loginId).map((x) => x.roleCode)]);
+    const mine = roles.filter((r) => held.has(r.roleCode));
+    return {
+      ...a,
+      roles: mine.map((r) => r.roleCode),
+      permissions: permissions.filter((p) => mine.some((r) => r.permissions.includes(p.permCode)))
+        .map((p) => ({ ...p, fromRoles: mine.filter((r) => r.permissions.includes(p.permCode)).map((r) => r.roleCode) })),
+    };
+  };
   const assigned: { roleCode: string; loginId: string }[] = [
     { roleCode: 'GROUP_ADMIN', loginId: 'demo' }, { roleCode: 'HR', loginId: 'demo' }, { roleCode: 'HR', loginId: 'hr01' },
   ];
@@ -81,6 +117,26 @@ export function createMockTenantRoleApi(enterCd = 'C001', enterName = '가짜법
   };
   return {
     list: async () => ({ roles: roles.map(view), permissions }),
+    users: async ({ q = '', role, perm, sort = 'empNo', desc = false, page = 0, size = 50 }) => {
+      const needle = q.trim().toLowerCase();
+      const has = (v: string | null) => v !== null && v.toLowerCase().includes(needle);
+      const key = (r: RoleUser): string | number | null =>
+        sort === 'permCount' ? r.permissions.length : sort === 'name' ? r.empName : r.empNo;
+      const hit = accounts.map(userRow)
+        .filter((r) => !needle || has(r.empName) || has(r.empNo) || has(r.loginId))
+        .filter((r) => !role || r.roles.includes(role))
+        .filter((r) => !perm || r.permissions.some((p) => p.permCode === perm))
+        .sort((a, b) => {
+          const x = key(a);
+          const y = key(b);
+          let c = 0;
+          if (x === null || y === null) c = x === y ? 0 : x === null ? 1 : -1;
+          else c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+          if (desc && x !== null && y !== null) c = -c;
+          return c !== 0 ? c : a.loginId.localeCompare(b.loginId);
+        });
+      return { rows: hit.slice(page * size, page * size + size), total: hit.length, page, size };
+    },
     create: async (req) => {
       check(req);
       const r = role(`CUSTOM_${String(++seq).padStart(3, '0')}`, req.roleName.trim(), false, true, [...new Set(req.permissions)]);
