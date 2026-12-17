@@ -29,6 +29,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,11 +50,12 @@ class AttendanceStatusServiceTest {
     private final LeaveService leaves = mock(LeaveService.class);
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
     private final OrgDeptService org = mock(OrgDeptService.class);
+    private final AttendanceRecordPolicyService recordPolicies = mock(AttendanceRecordPolicyService.class);
     private AttendanceStatusService service;
 
     @BeforeEach
     void setUp() {
-        service = new AttendanceStatusService(mapper, workHours, leaves, employees, org,
+        service = new AttendanceStatusService(mapper, workHours, leaves, employees, org, recordPolicies,
                 Clock.fixed(Instant.parse("2099-03-04T01:00:00Z"), WorkHoursService.SEOUL));
         DeptNode sub = new DeptNode(SUB, "D11", "가짜1팀", DEPT, null, 1, TODAY, null, List.of());
         DeptNode dept = new DeptNode(DEPT, "D10", "가짜본부", null, 1L, 1, TODAY, null, List.of(sub));
@@ -86,6 +88,63 @@ class AttendanceStatusServiceTest {
         return new DailyWorkSummaryRow(empId, d, "WORKDAY", 1L, 480, null, 0, d.atTime(9, 0), d.atTime(18, 0), 60,
                 worked, worked, worked - overtime, 0, overtime, 0, 0, 0, null, null, null, null, null, "sys",
                 d.atTime(23, 0));
+    }
+
+    /** 실적 방식·표시를 바꾼 집계 행(#285 recordMode). */
+    private static DailyWorkSummaryRow withMode(DailyWorkSummaryRow r, String mode, String issues) {
+        return new DailyWorkSummaryRow(r.empId(), r.workDate(), r.dayKind(), r.patternId(), r.contractMinutes(),
+                r.leaveKind(), r.leaveMinutes(), r.workStart(), r.workEnd(), r.breakMinutes(), r.workedMinutes(),
+                r.recognizedMinutes(), r.regularMinutes(), r.extraMinutes(), r.overtimeMinutes(), r.nightMinutes(),
+                r.holidayMinutes(), r.holidayExcessMinutes(), r.overtimeRate(), r.nightRate(), r.holidayRate(),
+                r.holidayExcessRate(), issues, r.calculatedBy(), r.calculatedAt(), mode);
+    }
+
+    private static AttendanceRecordPolicyService.VersionView scheduleVersion() {
+        return new AttendanceRecordPolicyService.VersionView(LocalDate.of(2099, 1, 1), "가짜 간주 정책", 1, null,
+                AttendanceRecordPolicyService.RecordMode.SCHEDULE, null, false, 0, false, 0, false, true, null,
+                "sys", null);
+    }
+
+    @Test
+    void 간주_정책이면_출퇴근_기록이_없어도_오늘은_근무중이고_결근_신청이_있으면_미출근() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        LocalDate hire = LocalDate.of(2099, 1, 1);
+        List<Employee> team = List.of(
+                emp(1L, "E1", DEPT, hire, null), emp(2L, "E2", DEPT, hire, null), emp(3L, "E3", DEPT, hire, null));
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, DEPT)).thenReturn(team);
+        when(leaves.team(hr, DEPT, TODAY, TODAY)).thenReturn(new TeamView(DEPT, TODAY, TODAY, List.of()));
+        // 1: 집계 없음 + 적용 정책 간주 / 2: 집계 행이 간주인데 승인된 결근 신청 / 3: 정책 없음(타각과 같게)
+        when(recordPolicies.versionsByDate(ENTER, 1L, TODAY, TODAY)).thenReturn(Map.of(TODAY, scheduleVersion()));
+        when(mapper.findRangeForEmps(ENTER, List.of(1L, 2L, 3L), TODAY, TODAY)).thenReturn(List.of(
+                withMode(summary(2L, TODAY, 0, 0), "SCHEDULE", WorkHoursService.ISSUE_EXCEPTION_ABSENT)));
+
+        AttendanceStatusService.TeamToday t = service.teamToday(hr, DEPT);
+
+        assertThat(t.employees()).extracting(AttendanceStatusService.EmpToday::status).containsExactly(
+                TodayStatus.WORKING, TodayStatus.NOT_IN, TodayStatus.NOT_IN);
+    }
+
+    @Test
+    void 간주_날은_월간_표에서_퇴근_누락으로_보지_않는다() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        Employee one = emp(1L, "E1", SUB, LocalDate.of(2099, 1, 1), null);
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, SUB)).thenReturn(List.of(one));
+        LocalDate from = MARCH.atDay(1);
+        LocalDate to = MARCH.atEndOfMonth();
+        LocalDate d2 = LocalDate.of(2099, 3, 2);
+        LocalDate d3 = LocalDate.of(2099, 3, 3);
+        // 2일: 간주로 저장된 집계 / 3일: 집계 없음 + 적용 정책 간주
+        when(mapper.findRangeForEmps(ENTER, List.of(1L), from, to))
+                .thenReturn(List.of(withMode(summary(1L, d2, 480, 0), "SCHEDULE", null)));
+        when(recordPolicies.versionsByDate(ENTER, 1L, d3, d3)).thenReturn(Map.of(d3, scheduleVersion()));
+        when(mapper.findPunchesForEmps(ENTER, List.of(1L), from, to.plusDays(1))).thenReturn(List.of(
+                new EmpPunch(1L, "IN", d2.atTime(9, 0), d2), new EmpPunch(1L, "IN", d3.atTime(9, 0), d3)));
+        when(leaves.team(hr, SUB, from, to)).thenReturn(new TeamView(SUB, from, to, List.of()));
+
+        List<AttendanceStatusService.TeamDay> days = service.teamMonth(hr, SUB, MARCH).employees().get(0).days();
+
+        assertThat(days.get(1).missingOut()).isFalse();
+        assertThat(days.get(2).missingOut()).isFalse();
     }
 
     @Test

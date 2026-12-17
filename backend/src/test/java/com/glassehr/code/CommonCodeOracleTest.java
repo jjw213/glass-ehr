@@ -8,7 +8,6 @@ import com.glassehr.code.CodeDtos.CodeGroupView;
 import com.glassehr.code.CodeDtos.CodeUpdateRequest;
 import com.glassehr.code.CodeDtos.CodeView;
 import java.util.List;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,9 +39,12 @@ class CommonCodeOracleTest {
 
     @Test
     void 시드_그룹이_정렬순서대로_조회된다() {
-        // 휴직 유형(V078, #115)은 정렬순서 90 으로 맨 뒤
-        List<String> allSeedGroups = Stream.concat(Stream.concat(CodeGroups.ALL.stream(), CodeGroups.ATTENDANCE.stream()),
-                Stream.of(CodeGroups.LEAVE_OF_ABSENCE_TYPE)).toList();
+        // sort_order 기준으로 근태 다음에 인사기록(80~83), 휴직 유형(90)이 온다.
+        List<String> allSeedGroups = List.of(CodeGroups.JOB_GRADE, CodeGroups.JOB_TITLE, CodeGroups.JOB_FAMILY,
+                CodeGroups.EMPLOYMENT_TYPE, CodeGroups.WORK_LOCATION, CodeGroups.RETIREMENT_REASON,
+                CodeGroups.APPOINTMENT_TYPE, CodeGroups.LEAVE_TYPE, CodeGroups.ATTENDANCE_TYPE,
+                CodeGroups.FAMILY_RELATION, CodeGroups.SCHOOL_TYPE, CodeGroups.GRADUATION_TYPE,
+                CodeGroups.LICENSE_TYPE, CodeGroups.LEAVE_OF_ABSENCE_TYPE);
         assertThat(service.listGroups(E)).extracting(CodeGroupView::groupCode).containsExactlyElementsOf(allSeedGroups);
     }
 

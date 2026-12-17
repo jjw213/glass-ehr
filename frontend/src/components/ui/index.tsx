@@ -75,10 +75,8 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
 }
 
 export function Segmented<T extends string>({ options, value, onChange, small }: { options: readonly T[]; value: T; onChange: (v: T) => void; small?: boolean }) {
-  const idx = Math.max(0, options.indexOf(value));
   return (
-    <div className={cx('seg', small && 'seg--sm')} style={vars({ n: options.length, idx })} role="tablist">
-      <span className="seg__thumb" />
+    <div className={cx('seg', small && 'seg--sm')} style={vars({ n: options.length })} role="tablist">
       {options.map((o) => (
         <button key={o} type="button" role="tab" aria-selected={o === value} className={cx(o === value && 'on')} onClick={() => onChange(o)}>
           {o}

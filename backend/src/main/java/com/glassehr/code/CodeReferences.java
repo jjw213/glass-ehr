@@ -49,23 +49,32 @@ public final class CodeReferences {
             "retire_date", "퇴직일");
 
     /** 그룹별 참조. 화면에서 만든 사용자 그룹은 참조하는 테이블이 없다. */
-    static final Map<String, List<Ref>> BY_GROUP = Map.of(
-            CodeGroups.JOB_GRADE, List.of(employee("job_grade_code"),
-                    appointment("before_job_grade_code", "after_job_grade_code")),
-            CodeGroups.JOB_TITLE, List.of(employee("job_title_code"),
-                    appointment("before_job_title_code", "after_job_title_code")),
-            CodeGroups.JOB_FAMILY, List.of(employee("job_family_code")),
-            CodeGroups.EMPLOYMENT_TYPE, List.of(employee("employment_type_code"), CONTRACT),
-            CodeGroups.WORK_LOCATION, List.of(employee("work_location_code")),
-            CodeGroups.RETIREMENT_REASON, List.of(employee("retire_reason_code"), RETIREMENT,
-                    appointment("retire_reason_code")),
-            CodeGroups.APPOINTMENT_TYPE, List.of(appointment("appt_type_code")),
-            CodeGroups.LEAVE_OF_ABSENCE_TYPE, List.of(appointment("leave_type_code")),
-            CodeGroups.LEAVE_TYPE, List.of(new Ref("leave_request", "휴가 신청", List.of("leave_type_code"),
+    static final Map<String, List<Ref>> BY_GROUP = Map.ofEntries(
+            Map.entry(CodeGroups.JOB_GRADE, List.of(employee("job_grade_code"),
+                    appointment("before_job_grade_code", "after_job_grade_code"))),
+            Map.entry(CodeGroups.JOB_TITLE, List.of(employee("job_title_code"),
+                    appointment("before_job_title_code", "after_job_title_code"))),
+            Map.entry(CodeGroups.JOB_FAMILY, List.of(employee("job_family_code"))),
+            Map.entry(CodeGroups.EMPLOYMENT_TYPE, List.of(employee("employment_type_code"), CONTRACT)),
+            Map.entry(CodeGroups.WORK_LOCATION, List.of(employee("work_location_code"))),
+            Map.entry(CodeGroups.RETIREMENT_REASON, List.of(employee("retire_reason_code"), RETIREMENT,
+                    appointment("retire_reason_code"))),
+            Map.entry(CodeGroups.APPOINTMENT_TYPE, List.of(appointment("appt_type_code"))),
+            Map.entry(CodeGroups.LEAVE_OF_ABSENCE_TYPE, List.of(appointment("leave_type_code"))),
+            Map.entry(CodeGroups.LEAVE_TYPE, List.of(new Ref("leave_request", "휴가 신청", List.of("leave_type_code"),
                     "start_date", "휴가 시작일"),
                     new Ref("leave_ledger", "휴가 원장", List.of("leave_type_code"), "entry_date", "원장 일자"),
                     new Ref("leave_grant_rule", "휴가 발생 규칙", List.of("leave_type_code"),
-                            "valid_from", "적용 시작일", false)));
+                            "valid_from", "적용 시작일", false))),
+            Map.entry(CodeGroups.FAMILY_RELATION,
+                    List.of(new Ref("hr_family", "가족 정보", List.of("relation_code"), "birth_date", "생년월일"))),
+            Map.entry(CodeGroups.SCHOOL_TYPE, List.of(new Ref("hr_education", "학력 정보", List.of("school_type_code"),
+                    "enter_ym", "입학 연월"))),
+            Map.entry(CodeGroups.GRADUATION_TYPE,
+                    List.of(new Ref("hr_education", "학력 정보", List.of("graduate_type_code"), "grad_ym",
+                            "졸업 연월"))),
+            Map.entry(CodeGroups.LICENSE_TYPE,
+                    List.of(new Ref("hr_license", "자격 정보", List.of("license_type_code"), "acquired_date", "취득일"))));
 
     private CodeReferences() {
     }

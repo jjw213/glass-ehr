@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons';
-import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen } from 'react-icons/lu';
+import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuChartColumn } from 'react-icons/lu';
 import type { Role } from './api/types';
 import type { PageId } from './state/store';
 
@@ -50,9 +50,16 @@ export interface NavItem {
   top?: boolean;
   /** only these roles see the menu (unset = everyone) */
   roles?: Role[];
-  /** 이 서버 권한이 있는 사용자만 메뉴를 본다(roles 와 함께 적용). 예: 그룹 관리자 ENTER_COMPANY_MANAGE */
-  permission?: string;
+  /** 이 서버 권한이 있는 사용자만 메뉴를 본다(roles 와 함께 적용). 예: 그룹 관리자 ENTER_COMPANY_MANAGE. 배열이면 그중 하나 */
+  permission?: string | readonly string[];
 }
+
+const hasPermission = (need: string | readonly string[], permissions: readonly string[]) =>
+  typeof need === 'string' ? permissions.includes(need) : need.some((p) => permissions.includes(p));
+
+const ATTENDANCE_CLOSE_VIEW = ['ATTENDANCE_CLOSE', 'ATTENDANCE_CLOSE_REVERT'] as const;
+/** 근태 마감 메뉴: 근무 집계 탭(EMP_READ_ALL, #314)이나 월 마감 탭(#301) 중 하나라도 볼 수 있으면 보인다. */
+const ATTENDANCE_CLOSING_MENU = [...ATTENDANCE_CLOSE_VIEW, 'EMP_READ_ALL'] as const;
 
 /** Single source of truth for desktop top bar, desktop dock and mobile sidebar. 같은 대메뉴 안에서는 이 순서대로 보인다. */
 export const NAV: NavItem[] = [
@@ -62,6 +69,8 @@ export const NAV: NavItem[] = [
   { id: 'org', label: '조직도', short: '조직', icon: LuNetwork, module: 'hr' },
   { id: 'appointments', label: '인사발령', short: '발령', icon: LuArrowLeftRight, module: 'hr', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   { id: 'retirements', label: '퇴직 처리', short: '퇴직', icon: LuDoorOpen, module: 'hr', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
+  // 기본 인원현황(#293): 인사담당(EMP_READ_ALL, 법인 전체)·부서장(EMP_READ_DEPT, 맡은 부서·하위). 범위 검사는 서버가 한다.
+  { id: 'hrStats', label: '인원현황', short: '인원', icon: LuChartColumn, module: 'hr', permission: ['EMP_READ_ALL', 'EMP_READ_DEPT'] },
   // 근태관리
   { id: 'attendance', label: '오늘 근무', short: '근태', icon: LuClock, module: 'attendance', top: true },
   { id: 'attendanceStatus', label: '근태 현황', short: '근태현황', icon: LuCalendarRange, module: 'attendance' },
@@ -74,6 +83,8 @@ export const NAV: NavItem[] = [
   { id: 'familyLeaves', label: '육아·가족돌봄 휴직', short: '육아휴직', icon: LuBaby, module: 'attendance', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   { id: 'workPatterns', label: '근무유형 관리', short: '근무유형', icon: LuCalendarClock, module: 'attendance', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   { id: 'agreements', label: '서면합의서 관리', short: '합의서', icon: LuSignature, module: 'attendance', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
+  // 근태 마감(#301·#314): 탭(근무 집계·월 마감) 중 하나라도 볼 수 있으면 보인다.
+  { id: 'attendanceClosing', label: '근태 마감', short: '근태마감', icon: LuLock, module: 'attendance', permission: ATTENDANCE_CLOSING_MENU },
   { id: 'attendanceCodes', label: '근태코드 관리', short: '근태코드', icon: LuListTree, module: 'attendance', roles: ['HR', 'ADMIN'], permission: 'CODE_WRITE' },
   // 급여관리
   { id: 'payroll', label: '급여명세서', short: '급여', icon: LuWallet, module: 'payroll', top: true },
@@ -101,9 +112,9 @@ export const NAV: NavItem[] = [
 /** Menus the signed-in role (and server permissions) may see. */
 export const navFor = (role: Role, permissions: readonly string[] = []) =>
   NAV.filter((n) => {
-    const permittedCustomRole = Boolean(n.roles && n.permission && permissions.includes(n.permission));
+    const permittedCustomRole = Boolean(n.roles && n.permission && hasPermission(n.permission, permissions));
     return (!n.roles || n.roles.includes(role) || permittedCustomRole)
-      && (!n.permission || n.roles || permissions.includes(n.permission));
+      && (!n.permission || n.roles || hasPermission(n.permission, permissions));
   });
 
 /** 법인 관리(목록·추가·사용 중지)를 하는 그룹 관리자(#130). 메뉴 표시용이며 실제 차단은 서버 ENTER_COMPANY_MANAGE 검사가 한다. */
@@ -119,6 +130,17 @@ export const canManageRecordPolicies = (permissions: readonly string[]) => permi
 
 /** 급여 입력 원장(#302). 서버 `/api/payroll-inputs` 와 같은 PAYROLL_CLOSE. 메뉴 표시용이며 실제 차단은 서버가 한다. */
 export const canManagePayrollInputs = (permissions: readonly string[]) => permissions.includes('PAYROLL_CLOSE');
+
+/**
+ * 근태 월 마감 탭(#301). 서버 `GET /api/attendance/month-close/{월}` 와 같이 ATTENDANCE_CLOSE·ATTENDANCE_CLOSE_REVERT 중 하나면 본다.
+ * 다음 단계로·일정 저장·수정 요청 처리는 ATTENDANCE_CLOSE, 되돌리기는 ATTENDANCE_CLOSE_REVERT. 실제 차단은 서버가 한다.
+ */
+export const canViewAttendanceClose = (permissions: readonly string[]) => hasPermission(ATTENDANCE_CLOSE_VIEW, permissions);
+export const canAdvanceAttendanceClose = (permissions: readonly string[]) => permissions.includes('ATTENDANCE_CLOSE');
+export const canRevertAttendanceClose = (permissions: readonly string[]) => permissions.includes('ATTENDANCE_CLOSE_REVERT');
+/** 근무 집계 탭(#314). 서버 `/api/attendance/daily-summaries` 조회와 같은 EMP_READ_ALL, 다시 계산은 EMP_WRITE. 실제 차단은 서버가 한다. */
+export const canViewWorkSummary = (permissions: readonly string[]) => permissions.includes('EMP_READ_ALL');
+export const canRecalculateWorkSummary = (permissions: readonly string[]) => permissions.includes('EMP_WRITE');
 
 /** 대상자 조건 미리보기(#213). 서버 `POST /api/target-rules/preview` 와 같은 권한(EMP_READ_ALL·EMP_WRITE·CODE_WRITE 중 하나). */
 export const canPreviewTargets = (permissions: readonly string[]) => ['EMP_READ_ALL', 'EMP_WRITE', 'CODE_WRITE'].some((p) => permissions.includes(p));

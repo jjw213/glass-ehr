@@ -82,6 +82,7 @@ SQL Developer에서는 파일을 하나씩 열어 **스크립트 실행(F5)** �
 |---|---|
 | `legal_rate_hr_current.sql`, `legal_rate_fixed_term.sql`, `legal_rate_work_pattern.sql` | 법령 기준값. 출처는 `docs/legal-rate-seed-sources.md` |
 | `employee_demo_seed.sql` | 개발·시연용 가짜 부서·사원 (운영 DB에는 넣지 않음) |
+| `attendance_demo_seed.sql` | 개발 Oracle DB의 예시사원에 올해 가짜 출퇴근 추가. 마이그레이션과 사원 시드 적용 후 실행하고, 근태 마감의 근무 집계에서 기간을 골라 다시 계산 |
 | `legal_rate_seed.TODO.sql` | 아직 실행 대상이 아님 (원문 확인 전 TODO) |
 
 앱 접속 계정을 스키마 소유 계정과 따로 둘 때는 `db/oracle/grants/legal_rate_grants.sql`을 DBA가 실행합니다(`docs/legal-rate-design.md` 3절).
@@ -104,7 +105,7 @@ mvn spring-boot:run
 
 ```bash
 cd frontend && npm install && npm run dev      # /api는 모두 Spring(8080)으로 전달
-cd frontend && npm run dev:demo                # 서버 없이 브라우저 안의 샘플 데이터로 보기 (로그인 hr / 1234)
+cd frontend && npm run dev:demo                # 서버 없이 브라우저 안의 샘플 데이터로 보기 (회사 코드 t001, C001 선택, 로그인 hr / 1234)
 ```
 
 로그인은 Spring `/api/auth/login`(세션 쿠키 `GHR_SESSION`, `docs/auth-design.md` 8장)입니다. 계정은 `app_user`에 있습니다. 역할과 권한은 DB(`app_user_role`, `app_role_permission`)에서 읽습니다.

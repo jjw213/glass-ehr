@@ -188,7 +188,7 @@ public class EmployeeImportTarget implements ImportTarget<EmployeeCreateRequest>
      * 사번 순번(emp_no_seq)은 되돌리지 않는다 — 지운 사번을 다른 사원에게 다시 주지 않기 위해서다.
      */
     @Override
-    public void undo(String enterCd, long empId, String empNo) {
+    public void undo(String enterCd, long empId, String empNo, RequestActor actor) {
         try {
             List<Integer> retained = jdbc.queryForList("SELECT CASE WHEN retire_date IS NOT NULL"
                     + " AND record_retention_until >= TRUNC(SYSDATE) THEN 1 ELSE 0 END"

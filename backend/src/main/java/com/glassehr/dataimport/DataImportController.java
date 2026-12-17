@@ -35,7 +35,7 @@ import org.springframework.web.multipart.MultipartFile;
  * 대상 이름(kind)으로 나눠 쓴다. 쓰기는 사원 등록 권한(EMP_WRITE), 가져온 기록 조회는 사원 전체 조회(EMP_READ_ALL).
  * 법인은 세션에서만 꺼낸다(요청으로 받지 않는다). 다른 법인(다른 고객사 포함) 묶음·사원은 404.
  * <ul>
- *   <li>GET  /api/imports/{kind}/template — kind: appointments | contracts</li>
+ *   <li>GET  /api/imports/{kind}/template — kind: appointments | contracts | family | education | license</li>
  *   <li>POST /api/imports/{kind}/preview · /confirm — multipart {@code file}</li>
  *   <li>GET  /api/imports/{kind}/batches · POST /api/imports/{kind}/batches/{batchId}/undo</li>
  *   <li>GET  /api/employees/{empId}/imported-records — 그 사원에 대해 가져온 사원·발령·근로계약 기록(되돌린 묶음 제외)</li>
@@ -46,7 +46,12 @@ import org.springframework.web.multipart.MultipartFile;
 public class DataImportController {
 
     /** 주소의 kind → 대상 key. 사원은 기존 주소(/api/employees/import)를 쓴다. */
-    private static final Map<String, String> KINDS = Map.of("appointments", "APPOINTMENT", "contracts", "CONTRACT");
+    private static final Map<String, String> KINDS = Map.ofEntries(
+            Map.entry("appointments", "APPOINTMENT"),
+            Map.entry("contracts", "CONTRACT"),
+            Map.entry("family", "FAMILY"),
+            Map.entry("education", "EDUCATION"),
+            Map.entry("license", "LICENSE"));
 
     private final DataImportService imports;
     private final Map<String, ImportTarget<?>> targets;

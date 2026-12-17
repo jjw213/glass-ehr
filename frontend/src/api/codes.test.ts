@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import seedSql from '../../../backend/src/main/resources/db/oracle/V007__common_code_seed.sql?raw';
+import recordSql from '../../../backend/src/main/resources/db/oracle/V094__hr_family_education_license.sql?raw';
+import { HR_RECORD_CODES, HR_RECORD_GROUPS } from '../data/hrRecordCodes';
 import { CODE_GROUPS, CODES } from '../data/codes';
 import { CODE_GROUP, createMockCodeApi, validateCode } from './codes';
 import { ApiError } from './types';
@@ -44,11 +46,24 @@ const codeRows = [...sql.matchAll(/INSERT INTO common_code \(([^)]*)\) VALUES\s*
   };
 });
 
+const recordSeeds = [...stripComments(recordSql).matchAll(
+  /INSERT INTO (common_code_group|common_code) \(enter_cd, group_code, [^)]*\)\s+SELECT enter_cd, ([^;]+) FROM enter_company;/g,
+)];
+const recordGroups = recordSeeds.filter((m) => m[1] === 'common_code_group').map((m) => quoted(m[2]));
+const recordCodes = recordSeeds.filter((m) => m[1] === 'common_code').map((m) => quoted(m[2]));
+
+it('V094는 모든 법인에 인사기록 그룹과 코드를 넣는다', () => {
+  expect(recordGroups).toHaveLength(4);
+  expect(recordCodes).toHaveLength(25);
+  expect(recordGroups.map(([group, name]) => [group, name])).toEqual(HR_RECORD_GROUPS.map((g) => [g.groupCode, g.name]));
+  expect(recordCodes.map(([group, code, name]) => [group, code, name])).toEqual(HR_RECORD_CODES.map((c) => [c.groupCode, c.code, c.name]));
+});
+
 describe('데모 시드는 백엔드 시드(V007)와 같다', () => {
   it('그룹', () => {
     expect(groupRows.length).toBeGreaterThan(0);
     expect(CODE_GROUPS.map(({ groupCode, name, description, sortOrder }) => ({ groupCode, name, description, sortOrder }))).toEqual(groupRows);
-    expect(Object.values(CODE_GROUP)).toEqual(groupRows.map((g) => g.groupCode));
+    expect(Object.values(CODE_GROUP)).toEqual([...groupRows.map((g) => g.groupCode), ...recordGroups.map(([group]) => group)]);
     expect(CODE_GROUPS.map((g) => g.system)).toEqual(groupRows.map((g) => systemGroups.has(g.groupCode)));
   });
 

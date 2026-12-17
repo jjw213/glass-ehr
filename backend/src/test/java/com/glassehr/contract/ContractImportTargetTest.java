@@ -179,7 +179,7 @@ class ContractImportTargetTest {
                 eq(11L))).thenReturn(List.of(1L));
         when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM employment_contract"), eq(Integer.class),
                 eq("C001"), eq(1L), eq(11L))).thenReturn(0);
-        target.undo("C001", 11L, "X0001 2020-03-02");
+        target.undo("C001", 11L, "X0001 2020-03-02", ACTOR);
         verify(jdbc).update("DELETE FROM employment_contract WHERE enter_cd = ? AND contract_id = ?", "C001", 11L);
     }
 
@@ -189,7 +189,7 @@ class ContractImportTargetTest {
                 eq(11L))).thenReturn(List.of(1L));
         when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM employment_contract"), eq(Integer.class),
                 eq("C001"), eq(1L), eq(11L))).thenReturn(1);
-        assertThatThrownBy(() -> target.undo("C001", 11L, "X0001 2020-03-02"))
+        assertThatThrownBy(() -> target.undo("C001", 11L, "X0001 2020-03-02", ACTOR))
                 .isInstanceOfSatisfying(DataImportException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
         verify(jdbc, never()).update(startsWith("DELETE"), any(Object[].class));
