@@ -68,7 +68,7 @@ public class EmploymentCertificate {
     @Column(name = "issued_at", nullable = false, updatable = false)
     private LocalDateTime issuedAt;
 
-    /** 문서 양식 엔진 발급 기록(V094, #222). V094 전 기록은 null(PDF 없음). */
+    /** 문서 양식 엔진 발급 기록(V096, #222). V096 전 기록은 null(PDF 없음). */
     @Column(name = "doc_issue_id", updatable = false)
     private Long docIssueId;
 
