@@ -210,6 +210,13 @@ public class AppointmentService {
         return out;
     }
 
+    /** 확정·미취소 발령 이력에서 사원별 입사일 소속을 한 번에 구한다. */
+    public Map<Long, Long> departmentsAtHire(String enterCd) {
+        Map<Long, Long> out = new HashMap<>();
+        histories(enterCd).forEach((id, history) -> out.put(id, history.departmentAtHire()));
+        return out;
+    }
+
     public record Retirement(LocalDate date, String reasonCode) {
     }
 

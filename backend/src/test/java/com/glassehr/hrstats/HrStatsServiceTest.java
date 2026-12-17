@@ -262,6 +262,32 @@ class HrStatsServiceTest {
     }
 
     @Test
+    void 같은_달에_전보하면_입사는_입사일_부서에_월말_인원은_전보한_부서에_집계한다() {
+        YearMonth feb = YearMonth.of(2025, 2);
+        emp(1, "E001", feb.atDay(1), null, DEPT_OTHER, "S1", "M", "REGULAR", null);
+        appt(1, "HIRE", feb.atDay(1), null, DEPT_ROOT, EmpStatus.ACTIVE);
+        appt(1, "TRANSFER", feb.atDay(20), DEPT_ROOT, DEPT_OTHER, EmpStatus.ACTIVE);
+
+        assertThat(service.trends(hrUser(), feb, feb, DEPT_ROOT, false).months())
+                .containsExactly(new MonthRow("2025-02", 0, 1, 0, 1));
+        assertThat(service.trends(hrUser(), feb, feb, DEPT_OTHER, false).months())
+                .containsExactly(new MonthRow("2025-02", 1, 0, 0, 0));
+        assertThat(service.exportTrends(hrUser(), feb, feb, DEPT_ROOT, false).csv()).contains("2025-02,0,1,0,1");
+    }
+
+    @Test
+    void 조직도가_비어도_다른_법인_부서는_404() {
+        YearMonth month = YearMonth.of(2099, 3);
+        when(org.tree(anyString(), any())).thenReturn(new OrgTree(month.atEndOfMonth(), List.of()));
+        assertThatThrownBy(() -> service.headcount(hrUser(), month.atDay(1), deptFilter(999L, true)))
+                .isInstanceOfSatisfying(HrStatsException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThatThrownBy(() -> service.trends(hrUser(), month, month, 999L, true))
+                .isInstanceOfSatisfying(HrStatsException.class,
+                        ex -> assertThat(ex.status()).isEqualTo(HttpStatus.NOT_FOUND));
+    }
+
+    @Test
     void 전보_후_별도_퇴직하면_퇴직일_다음날부터_기준일과_월말_인원에서_제외한다() {
         YearMonth feb = YearMonth.of(2025, 2);
         LocalDate retire = feb.atDay(15);

@@ -87,6 +87,10 @@ final class AppointmentHistory {
         return active.isEmpty() ? Optional.empty() : Optional.of(active.get(active.size() - 1));
     }
 
+    Long departmentAtHire() {
+        return stateOn(employee.getHireDate()).orElseThrow().deptId();
+    }
+
     /** 기준일 값. 입사일 전이면 빈 값. */
     Optional<Snapshot> stateOn(LocalDate date) {
         if (date.isBefore(employee.getHireDate())) {

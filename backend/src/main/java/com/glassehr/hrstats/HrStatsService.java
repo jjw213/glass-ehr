@@ -142,6 +142,8 @@ public class HrStatsService {
         }
         Scope endScope = scope(user, deptId, includeSub, to.atEndOfMonth());
         List<Employee> emps = employees.findByEnterCdOrderByEmpNoAsc(user.enterCd());
+        Map<Long, Long> hireDepts = endScope.targetDeptIds() == null
+                ? Map.of() : appointments.departmentsAtHire(user.enterCd());
         Map<Long, Retirement> retirements = appointments.confirmedRetirements(user.enterCd());
         List<MonthRow> months = new ArrayList<>();
         Map<String, Long> reasonCounts = new TreeMap<>();
@@ -159,13 +161,14 @@ public class HrStatsService {
             long hires = 0;
             long rets = 0;
             for (Employee e : emps) {
+                LocalDate hire = e.getHireDate();
+                if (hire != null && !hire.isBefore(m.atDay(1)) && !hire.isAfter(monthEnd)
+                        && inScope(scope, hireDepts.get(e.getEmpId()))) {
+                    hires++;
+                }
                 AssignmentView s = states.get(e.getEmpId());
                 if (s == null || !inScope(scope, s.deptId())) {
                     continue; // 입사일 전이거나 보는 범위 밖
-                }
-                LocalDate hire = e.getHireDate();
-                if (hire != null && !hire.isBefore(m.atDay(1)) && !hire.isAfter(monthEnd)) {
-                    hires++;
                 }
                 Retirement appointment = retirements.get(e.getEmpId());
                 LocalDate retire = appointment == null ? e.getRetireDate() : appointment.date();
@@ -241,8 +244,11 @@ public class HrStatsService {
         if (!all && !deptHead) {
             throw HrStatsException.forbidden("인원현황을 볼 권한이 없어요");
         }
-        if (allowMissingDept && !names.containsKey(deptId)) {
-            return new Scope(Set.of(), List.of(), names);
+        if (deptId != null && !names.containsKey(deptId)) {
+            if (allowMissingDept) {
+                return new Scope(Set.of(), List.of(), names);
+            }
+            throw HrStatsException.notFound("그 부서는 없어요");
         }
         List<DeptOption> options = names.entrySet().stream()
                 .filter(en -> all || user.managedDeptIds().contains(en.getKey()))
@@ -255,9 +261,6 @@ public class HrStatsService {
         if (deptId == null) {
             target = all ? null : new LinkedHashSet<>(user.managedDeptIds());
         } else {
-            if (!names.containsKey(deptId)) {
-                throw HrStatsException.notFound("그 부서는 없어요");
-            }
             if (!all && !user.managedDeptIds().contains(deptId)) {
                 throw HrStatsException.forbidden("이 부서의 인원현황을 볼 권한이 없어요");
             }
