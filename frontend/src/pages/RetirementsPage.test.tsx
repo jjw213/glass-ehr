@@ -195,4 +195,32 @@ describe('퇴직 처리 화면', () => {
     expect(host.textContent).toContain('사원');
     expect(host.textContent).not.toContain('사용 기간');
   });
+
+  it('문서 양식 엔진으로 발급한 사용증명서는 문서 번호와 보관된 PDF 내려받기를 보인다(#222)', async () => {
+    const api = fakeApi();
+    api.issueCertificate.mockResolvedValue(cert({ docIssueId: 41, docNo: 'DOC-20261116-ABCD2345' }));
+    const file = { blob: new Blob(['%PDF']), filename: '사용증명서.pdf' };
+    const docs = { selfIssue: vi.fn(), myIssues: vi.fn(), myPdf: vi.fn(), issuePdf: vi.fn(async () => file) };
+    const saveFile = vi.fn();
+    act(() => root.render(<RetirementWorkspace api={api} reasons={reasons} today="2026-11-16" docs={docs} saveFile={saveFile} />));
+    await flush();
+    const form = host.querySelector('form[aria-label="사용증명서 발급"]') as HTMLFormElement;
+    act(() => type(form.querySelector('input') as HTMLInputElement, '1'));
+    act(() => (form.querySelector('fieldset input[type="checkbox"]') as HTMLInputElement).click());
+    act(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await flush();
+    const article = host.querySelector('article[aria-label="사용증명서"]') as HTMLElement;
+    expect(article.textContent).toContain('문서 번호 DOC-20261116-ABCD2345');
+    const btn = [...article.querySelectorAll('button')].find((b) => b.textContent?.includes('PDF 내려받기')) as HTMLButtonElement;
+    act(() => btn.click());
+    await flush();
+    expect(docs.issuePdf).toHaveBeenCalledWith(41);
+    expect(saveFile).toHaveBeenCalledWith(file);
+  });
+
+  it('엔진 전에 발급한 기록은 PDF 내려받기 버튼이 없다', () => {
+    act(() => root.render(<CertificatePrint cert={cert({})} onPdf={vi.fn()} />));
+    expect(host.textContent).not.toContain('PDF 내려받기');
+    expect(host.textContent).not.toContain('문서 번호');
+  });
 });

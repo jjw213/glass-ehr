@@ -68,6 +68,8 @@ export interface Certificate {
   certId: number; empId: number; empNo: string; requestedOn: string; items: CertificateItem[]; purpose: string | null;
   empName: string; useFrom: string | null; useTo: string | null; jobType: string | null; positionText: string | null;
   wageAmount: number | null; wageUnitCode: string | null; retireReason: string | null; issuedBy: string; issuedAt: string;
+  /** 문서 양식 엔진 발급 기록(PDF·문서 번호, #222). 엔진 전에 발급한 기록은 null. */
+  docIssueId?: number | null; docNo?: string | null;
 }
 
 export interface RetirementApi {

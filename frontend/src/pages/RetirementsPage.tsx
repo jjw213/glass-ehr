@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { LuPrinter, LuShieldAlert } from 'react-icons/lu';
+import { LuDownload, LuPrinter, LuShieldAlert } from 'react-icons/lu';
 import { Badge, Card, CardHead, PageHead } from '../components/ui';
 import { seoulToday } from '../api/agreements';
+import { documentApi, type DocumentApi } from '../api/documents';
+import { saveFile as defaultSaveFile, type DownloadedFile } from '../api/employeeImport';
 import { CODE_GROUP } from '../api/codes';
 import {
   CERT_ITEM_LABEL, CERT_ITEMS, DISMISSAL_SYS_TYPE, EXEMPT_LABEL, NOTICE_LABEL, retirementApi, toRetirementBody, validateRetirement,
@@ -40,7 +42,9 @@ export interface Reason { code: string; name: string; sysType: string | null }
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
 /** 화면 본문. 스토어 없이 api 만 받아서 테스트할 수 있다. */
-export function RetirementWorkspace({ api, reasons, today }: { api: RetirementApi; reasons: Reason[]; today: string }) {
+export function RetirementWorkspace({ api, reasons, today, docs = documentApi, saveFile = defaultSaveFile }: {
+  api: RetirementApi; reasons: Reason[]; today: string; docs?: DocumentApi; saveFile?: (f: DownloadedFile) => void;
+}) {
   const [current, setCurrent] = useState<Retirement | null>(null);
   const reasonName = (code: string) => reasons.find((r) => r.code === code)?.name ?? code;
   return (
@@ -48,7 +52,7 @@ export function RetirementWorkspace({ api, reasons, today }: { api: RetirementAp
       <PageHead title="퇴직 처리" sub="퇴직 기록·체크리스트·사용증명서·서류 보존기한을 관리해요. 퇴직금은 급여 모듈에서 계산해요" />
       <RegisterCard api={api} reasons={reasons} today={today} onDone={setCurrent} />
       <CaseCard api={api} current={current} onChange={setCurrent} reasonName={reasonName} />
-      <CertificateCard api={api} today={today} />
+      <CertificateCard api={api} today={today} docs={docs} saveFile={saveFile} />
       <RetentionCard api={api} today={today} reasonName={reasonName} />
     </>
   );
@@ -222,7 +226,9 @@ function CaseCard({ api, current, onChange, reasonName }: {
 
 // ---------------------------------------------------------------- 사용증명서
 
-function CertificateCard({ api, today }: { api: RetirementApi; today: string }) {
+function CertificateCard({ api, today, docs, saveFile }: {
+  api: RetirementApi; today: string; docs: DocumentApi; saveFile: (f: DownloadedFile) => void;
+}) {
   const [empId, setEmpId] = useState('');
   const [requestedOn, setRequestedOn] = useState(today);
   const [items, setItems] = useState<CertificateItem[]>([]);
@@ -231,6 +237,13 @@ function CertificateCard({ api, today }: { api: RetirementApi; today: string }) 
   const [error, setError] = useState<string | null>(null);
 
   const flip = (k: CertificateItem) => setItems((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
+  const pdf = async (docIssueId: number) => {
+    try {
+      saveFile(await docs.issuePdf(docIssueId));
+    } catch (ex) {
+      setError(errorOf(ex, 'PDF를 내려받지 못했어요'));
+    }
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -270,13 +283,16 @@ function CertificateCard({ api, today }: { api: RetirementApi; today: string }) 
         <button className="btn btn--primary" type="submit">발급</button>
       </form>
       {error && <p className="badge badge--red" role="alert">{error}</p>}
-      {cert && <CertificatePrint cert={cert} />}
+      {cert && <CertificatePrint cert={cert} onPdf={pdf} />}
     </Card>
   );
 }
 
-/** 인쇄 화면. 브라우저 인쇄에서 'PDF로 저장'을 고르면 PDF가 된다. 요구하지 않은 항목은 줄 자체를 그리지 않는다. */
-export function CertificatePrint({ cert }: { cert: Certificate }) {
+/**
+ * 인쇄 화면. 요구하지 않은 항목은 줄 자체를 그리지 않는다. 문서 양식 엔진으로 발급한 것(#222)은 문서 번호와
+ * 서버가 보관한 PDF 내려받기를 보인다(내려받기는 개인정보 조회 로그 대상).
+ */
+export function CertificatePrint({ cert, onPdf }: { cert: Certificate; onPdf?: (docIssueId: number) => void }) {
   const has = (k: CertificateItem) => cert.items.includes(k);
   return (
     <article className="certificate" aria-label="사용증명서">
@@ -295,7 +311,10 @@ export function CertificatePrint({ cert }: { cert: Certificate }) {
         </tbody>
       </table>
       <p>위 사실을 증명합니다.</p>
-      <p className="muted sm">발급번호 {cert.certId} · 청구일 {cert.requestedOn} · 발급 {cert.issuedAt.slice(0, 10)} ({cert.issuedBy})</p>
+      <p className="muted sm">발급번호 {cert.certId}{cert.docNo ? ` · 문서 번호 ${cert.docNo}` : ''} · 청구일 {cert.requestedOn} · 발급 {cert.issuedAt.slice(0, 10)} ({cert.issuedBy})</p>
+      {cert.docIssueId != null && onPdf && (
+        <button className="btn btn--primary no-print" type="button" onClick={() => onPdf(cert.docIssueId as number)}><LuDownload /> PDF 내려받기</button>
+      )}
       <button className="btn no-print" type="button" onClick={() => window.print()}><LuPrinter /> 인쇄 · PDF 저장</button>
     </article>
   );
