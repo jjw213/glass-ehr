@@ -31,6 +31,8 @@ class CodeReferencesSchemaScriptTest {
             "work_pattern.worker_type_code",
             "org_dept.dept_code", "biz_site.site_code", "emp_no_seq.site_code", "employee.site_code",
             "worker_rep_agreement.scope_site_code",
+            // 휴대폰 GPS 출퇴근 판정에 쓴 사업장·사업장 기준점(V095, #73): 사업장 키
+            "attendance_punch.site_code", "work_site_geofence.site_code",
             // 법령 기준값 항목(legal_rate_item, 전 법인 공통)
             "legal_rate_item.item_code", "legal_rate.item_code",
             // 역할·권한(app_role·app_permission, 전 법인 공통)

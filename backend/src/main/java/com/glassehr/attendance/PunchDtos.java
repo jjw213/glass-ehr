@@ -24,16 +24,59 @@ public final class PunchDtos {
      * @param clientTime 단말 시각(선택, 참고용으로만 저장 — 기록 시각은 서버 시각)
      */
     public record PunchRequest(@NotNull(message = "출근(IN)인지 퇴근(OUT)인지 보내 주세요") AttendancePunch.Type type,
-            OffsetDateTime clientTime) {
+            OffsetDateTime clientTime, AttendancePunch.Source source, Location location, Boolean mocked,
+            String locationError, Boolean retried) {
+
+        /** 기존 웹 버튼(#28) 요청: 위치 없이 WEB 으로 기록. */
+        public PunchRequest(AttendancePunch.Type type, OffsetDateTime clientTime) {
+            this(type, clientTime, null, null, null, null, null);
+        }
     }
 
+    /**
+     * 휴대폰 GPS 측정값(#73). 화면은 위도·경도·정확도·측정 시각만 보낸다. 반경 판정은 서버가 한다.
+     * 동의가 없으면 화면은 위치를 요청하지 않고 이 값을 보내지 않는다(보내도 서버가 버린다).
+     *
+     * @param accuracy   단말이 보고한 정확도(m, 68% 신뢰 반경)
+     * @param measuredAt 단말 측정 시각(참고용)
+     */
+    public record Location(Double latitude, Double longitude, Double accuracy, OffsetDateTime measuredAt) {
+    }
+
+    /**
+     * geoStatus·distanceM·accuracyM: 휴대폰 GPS 판정(#73). 웹 기록은 null. geoMessage 는 관리자 확인 대상일 때 안내.
+     */
     public record PunchView(long punchId, AttendancePunch.Type type, OffsetDateTime punchedAt, LocalDate workDate,
-            AttendancePunch.Check check, String checkMessage) {
+            AttendancePunch.Check check, String checkMessage, AttendancePunch.Source source,
+            AttendancePunch.GeoStatus geoStatus, Integer distanceM, Integer accuracyM, String geoMessage) {
 
         static PunchView of(AttendancePunch p) {
             return new PunchView(p.getPunchId(), p.getType(), seoul(p.getPunchedAt()), p.getWorkDate(), p.getCheck(),
-                    PunchRules.message(p.getCheck()));
+                    PunchRules.message(p.getCheck()), p.getSource(), p.getGeoStatus(), p.getDistanceM(),
+                    p.getAccuracyM(), MobileGpsService.message(p.getGeoStatus()));
         }
+
+        /** 웹 기록(위치 판정 없음). */
+        public PunchView(long punchId, AttendancePunch.Type type, OffsetDateTime punchedAt, LocalDate workDate,
+                AttendancePunch.Check check, String checkMessage) {
+            this(punchId, type, punchedAt, workDate, check, checkMessage, AttendancePunch.Source.WEB, null, null, null,
+                    null);
+        }
+    }
+
+    /**
+     * 정확도가 기준보다 나빠 기록하지 않고 재측정을 안내한다(#73, HTTP 202). 다시 잴 때 retried=true 로 보내면
+     * 그때도 나쁘면 UNCERTAIN 으로 기록한다.
+     */
+    public record RetryView(boolean retry, int accuracyM, int limitM, String message) {
+    }
+
+    /**
+     * 휴대폰 GPS 출퇴근 상태(#73). enabled = 오늘 적용 정책이 타각 + 휴대폰 GPS 사용. consented = 현재 문안에 동의함
+     * (화면은 동의했을 때만 위치를 요청한다). 이 정책인 사원은 휴대폰 화면에서만 출퇴근 버튼을 본다.
+     */
+    public record MobileGpsView(boolean enabled, boolean consented, String consentVersion, Integer accuracyLimitM,
+            boolean outsideAllowed) {
     }
 
     /**
@@ -42,6 +85,14 @@ public final class PunchDtos {
      * @param elapsedMinutes 첫 출근부터 serverNow(근무 중) 또는 마지막 퇴근까지의 분. 표시용(휴게 미공제, 근로시간 산정값 아님)
      */
     public record TodayView(OffsetDateTime serverNow, LocalDate workDate, OffsetDateTime firstInAt,
-            OffsetDateTime lastOutAt, boolean working, Long elapsedMinutes, List<PunchView> punches) {
+            OffsetDateTime lastOutAt, boolean working, Long elapsedMinutes, List<PunchView> punches,
+            MobileGpsView mobileGps) {
+
+        /** 휴대폰 GPS 를 쓰지 않는 사원. */
+        public TodayView(OffsetDateTime serverNow, LocalDate workDate, OffsetDateTime firstInAt,
+                OffsetDateTime lastOutAt, boolean working, Long elapsedMinutes, List<PunchView> punches) {
+            this(serverNow, workDate, firstInAt, lastOutAt, working, elapsedMinutes, punches,
+                    new MobileGpsView(false, false, MobileGpsService.CONSENT_VERSION, null, true));
+        }
     }
 }

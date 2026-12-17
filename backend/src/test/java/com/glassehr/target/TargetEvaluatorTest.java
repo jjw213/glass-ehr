@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.glassehr.appointment.AppointmentDtos.AssignmentView;
@@ -50,6 +52,7 @@ class TargetEvaluatorTest {
     private static final String E = "C001";
     private static final LocalDate D = LocalDate.of(2026, 12, 31);
 
+    private AppointmentService appointments;
     private EmployeeRepository employees;
     private OrgDeptRepository depts;
     private CommonCodeRepository codes;
@@ -60,7 +63,7 @@ class TargetEvaluatorTest {
 
     @BeforeEach
     void setUp() {
-        AppointmentService appointments = mock(AppointmentService.class);
+        appointments = mock(AppointmentService.class);
         employees = mock(EmployeeRepository.class);
         depts = mock(OrgDeptRepository.class);
         OrgDeptHistRepository hists = mock(OrgDeptHistRepository.class);
@@ -73,6 +76,11 @@ class TargetEvaluatorTest {
         emp(4, "2018-01-01", "REGULAR", "OFFICE", 100L, EmpStatus.RETIRED);
         emp(5, "2027-01-01", "REGULAR", "OFFICE", null, null);
 
+        for (Employee employee : all) {
+            long id = employee.getEmpId();
+            when(employees.findByEnterCdAndEmpId(E, id)).thenReturn(java.util.Optional.of(employee));
+            when(appointments.assignmentOn(E, id, D)).thenReturn(states.get(id));
+        }
         when(appointments.assignmentsOn(E, D)).thenReturn(states);
         when(employees.findByEnterCdOrderByEmpNoAsc(E)).thenReturn(all);
         when(employees.findByEnterCdAndEmpIdIn(eq(E), anyCollection())).thenAnswer(inv -> {
@@ -147,6 +155,19 @@ class TargetEvaluatorTest {
         assertThat(evaluator.targets(E, r, D)).containsExactly(2L, 3L);
         assertThat(evaluator.matches(E, 2L, r, D)).isTrue();
         assertThat(evaluator.matches(E, 1L, r, D)).isFalse();
+    }
+
+    @Test
+    void 단건_평가는_법인_전체를_조회하지_않는다() {
+        TargetRule rule = new TargetRule(1, List.of(group(in(TargetField.EMP_STATUS, "ON_LEAVE"))),
+                List.of(5L), List.of());
+        assertThat(evaluator.matches(E, 3L, rule, D)).isTrue();
+        assertThat(evaluator.matches(E, 5L, rule, D)).isFalse();
+        assertThat(evaluator.matches(E, 99L, rule, D)).isFalse();
+        verify(appointments).assignmentOn(E, 3L, D);
+        verify(appointments, never()).assignmentOn(E, 5L, D);
+        verify(appointments, never()).assignmentsOn(E, D);
+        verify(employees, never()).findByEnterCdOrderByEmpNoAsc(E);
     }
 
     @Test
