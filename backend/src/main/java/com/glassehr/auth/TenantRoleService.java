@@ -1,10 +1,15 @@
 package com.glassehr.auth;
 
+import com.glassehr.org.OrgDeptService;
+import com.glassehr.org.OrgDtos.DeptNode;
+import com.glassehr.org.OrgDtos.OrgTree;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -32,10 +37,38 @@ public class TenantRoleService {
     /** 직접 부여하지 않고 계산되는 역할(V013 ck_app_user_role_assignable). */
     static final Set<String> COMPUTED = Set.of(AuthUser.ROLE_DEPT_HEAD, AuthUser.ROLE_EMPLOYEE);
 
-    private final JdbcTemplate jdbc;
+    static final int DEFAULT_PAGE_SIZE = 50;
+    static final int MAX_PAGE_SIZE = 200;
 
-    public TenantRoleService(JdbcTemplate jdbc) {
+    private final JdbcTemplate jdbc;
+    private final OrgDeptService org;
+
+    public TenantRoleService(JdbcTemplate jdbc, OrgDeptService org) {
         this.jdbc = jdbc;
+        this.org = org;
+    }
+
+    /** 사번별 권한 목록의 권한 한 줄. fromRoles: 이 권한을 준 역할 코드(역할 표 순서). */
+    public record UserPermission(String permCode, String permName, List<String> fromRoles) {
+    }
+
+    /**
+     * 사번별 권한 목록 한 행(#253). 개인정보는 사번·이름·부서까지만. 사원이 연결되지 않은 계정은 사번·이름·부서가 null.
+     * roles 는 자동 역할(EMPLOYEE·DEPT_HEAD)을 포함한 실제 역할(역할 표 순서).
+     */
+    public record UserRow(String loginId, String empNo, String empName, String deptName, boolean active,
+            List<String> roles, List<UserPermission> permissions) {
+    }
+
+    public record UserPage(List<UserRow> rows, int total, int page, int size) {
+    }
+
+    /** 검색·필터·정렬·페이지 조건. sort: empNo|name|permCount, desc 면 내림차순. page 는 0부터. */
+    public record UserQuery(String q, String role, String perm, String sort, boolean desc, int page, int size) {
+    }
+
+    /** 계정 원본(현재 법인의 app_user + 연결 사원). */
+    record Account(String loginId, boolean active, Long empId, String empNo, String empName, Long deptId) {
     }
 
     /** userCount: 이 역할을 부여받은 계정 수(고객사의 모든 법인). 자동 역할이면 null. */
@@ -186,6 +219,108 @@ public class TenantRoleService {
                 + " WHERE e.tenant_id = ? AND ur.role_code = ? ORDER BY e.sort_order, u.enter_cd, u.login_id",
                 (rs, i) -> new Member(rs.getString(1), rs.getString(2), rs.getString(3), "Y".equals(rs.getString(4))),
                 user.tenantId(), role.roleCode());
+    }
+
+    /**
+     * 사번별 권한 목록(#253): 세션의 현재 법인 계정만. 실제 역할·권한은 {@link EffectiveRoles}(로그인 해석과 같은 규칙)로
+     * 계산하고, 부서장 여부는 그 법인의 오늘 조직도에서 본다. 역할 권한은 세션 고객사의 역할 정의에서만 읽는다.
+     */
+    @Transactional(readOnly = true)
+    public UserPage users(AuthUser user, UserQuery query) {
+        RolesResponse defs = list(user);
+        List<Account> accounts = jdbc.query("SELECT u.login_id, u.active_yn, u.emp_id, e.emp_no, e.emp_name,"
+                + " e.current_dept_id FROM app_user u"
+                + " LEFT JOIN employee e ON e.enter_cd = u.enter_cd AND e.emp_id = u.emp_id"
+                + " WHERE u.enter_cd = ?", (rs, i) -> new Account(rs.getString(1), "Y".equals(rs.getString(2)),
+                        longOrNull(rs, 3), rs.getString(4), rs.getString(5), longOrNull(rs, 6)), user.enterCd());
+        Map<String, List<String>> grants = new HashMap<>();
+        jdbc.query("SELECT login_id, role_code FROM app_user_role WHERE enter_cd = ?",
+                rs -> {
+                    grants.computeIfAbsent(rs.getString(1), k -> new ArrayList<>()).add(rs.getString(2));
+                }, user.enterCd());
+        OrgTree tree = org.tree(user.enterCd(), org.today());
+        Map<Long, String> deptNames = new HashMap<>();
+        collectNames(tree.roots(), deptNames);
+        List<UserRow> rows = new ArrayList<>();
+        for (Account a : accounts) {
+            boolean head = a.empId() != null && !DeptScope.managedBy(tree, a.empId()).isEmpty();
+            rows.add(row(a, grants.getOrDefault(a.loginId(), List.of()), head,
+                    a.deptId() == null ? null : deptNames.get(a.deptId()), defs));
+        }
+        return page(rows, query);
+    }
+
+    /** 한 계정의 실제 역할·권한과 권한별 출처 역할. 역할·권한 순서는 역할 표·권한 목록 순서. */
+    static UserRow row(Account a, List<String> granted, boolean deptHead, String deptName, RolesResponse defs) {
+        Set<String> effective = EffectiveRoles.roles(granted, deptHead);
+        List<String> roles = new ArrayList<>();
+        Map<String, List<String>> sources = new HashMap<>();
+        for (RoleView r : defs.roles()) {
+            if (!effective.contains(r.roleCode())) {
+                continue;
+            }
+            roles.add(r.roleCode());
+            for (String p : r.permissions()) {
+                sources.computeIfAbsent(p, k -> new ArrayList<>()).add(r.roleCode());
+            }
+        }
+        // 고객사 역할 정의에 없는 역할 코드는 아무 권한도 주지 않지만 화면에서 보이도록 뒤에 붙인다.
+        effective.stream().filter(c -> !roles.contains(c)).sorted().forEach(roles::add);
+        Set<Permission> perms = EffectiveRoles.permissions(sources.keySet());
+        List<UserPermission> out = new ArrayList<>();
+        for (PermissionView p : defs.permissions()) {
+            if (perms.contains(Permission.valueOf(p.permCode()))) {
+                out.add(new UserPermission(p.permCode(), p.permName(), List.copyOf(sources.get(p.permCode()))));
+            }
+        }
+        return new UserRow(a.loginId(), a.empNo(), a.empName(), deptName, a.active(), List.copyOf(roles), List.copyOf(out));
+    }
+
+    /** 검색(이름·사번·아이디, 대소문자 무시)·역할·권한 필터·정렬 후 페이지를 자른다. */
+    static UserPage page(List<UserRow> all, UserQuery q) {
+        String needle = q.q() == null ? "" : q.q().strip().toLowerCase(Locale.ROOT);
+        String role = blankToNull(q.role());
+        String perm = blankToNull(q.perm());
+        Comparator<UserRow> byLogin = Comparator.comparing(UserRow::loginId);
+        Comparator<String> text = Comparator.nullsLast(Comparator.naturalOrder());
+        Comparator<UserRow> order = switch (q.sort() == null ? "empNo" : q.sort()) {
+            case "name" -> Comparator.comparing(UserRow::empName, text);
+            case "permCount" -> Comparator.comparingInt(r -> r.permissions().size());
+            default -> Comparator.comparing(UserRow::empNo, text);
+        };
+        if (q.desc()) {
+            order = order.reversed();
+        }
+        List<UserRow> hit = all.stream()
+                .filter(r -> needle.isEmpty() || contains(r.empName(), needle) || contains(r.empNo(), needle)
+                        || contains(r.loginId(), needle))
+                .filter(r -> role == null || r.roles().contains(role))
+                .filter(r -> perm == null || r.permissions().stream().anyMatch(p -> p.permCode().equals(perm)))
+                .sorted(order.thenComparing(byLogin)).toList();
+        int size = q.size() <= 0 ? DEFAULT_PAGE_SIZE : Math.min(q.size(), MAX_PAGE_SIZE);
+        int page = Math.max(q.page(), 0);
+        int from = Math.min(page * size, hit.size());
+        return new UserPage(hit.subList(from, Math.min(from + size, hit.size())), hit.size(), page, size);
+    }
+
+    private static boolean contains(String value, String needle) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.strip();
+    }
+
+    private static Long longOrNull(java.sql.ResultSet rs, int col) throws java.sql.SQLException {
+        long v = rs.getLong(col);
+        return rs.wasNull() ? null : v;
+    }
+
+    private static void collectNames(List<DeptNode> nodes, Map<Long, String> out) {
+        for (DeptNode n : nodes) {
+            out.put(n.deptId(), n.name());
+            collectNames(n.children(), out);
+        }
     }
 
     /** 현재 법인 계정에 역할을 준다. 이미 있으면 그대로. */

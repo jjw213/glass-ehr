@@ -6,6 +6,8 @@ import com.glassehr.auth.TenantRoleService.RoleException;
 import com.glassehr.auth.TenantRoleService.RoleView;
 import com.glassehr.auth.TenantRoleService.RolesResponse;
 import com.glassehr.auth.TenantRoleService.SaveRequest;
+import com.glassehr.auth.TenantRoleService.UserPage;
+import com.glassehr.auth.TenantRoleService.UserQuery;
 import com.glassehr.tenant.TenantModules;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +23,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -30,6 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/admin/roles — {roleName, permissions} 새 역할(201)</li>
  *   <li>PUT /api/admin/roles/{roleCode} — {roleName, permissions} 이름·권한 수정(권한 수정 불가 역할은 409)</li>
  *   <li>DELETE /api/admin/roles/{roleCode} — 기본 역할·사용 중 역할은 409</li>
+ *   <li>GET /api/admin/roles/users — 사번별 권한 목록(현재 법인 계정, 검색·역할·권한 필터·정렬·페이지, #253)</li>
  *   <li>GET /api/admin/roles/{roleCode}/members — 사용처(고객사의 모든 법인 계정)</li>
  *   <li>POST /api/admin/roles/{roleCode}/members — {loginId} 현재 법인 계정에 부여</li>
  *   <li>DELETE /api/admin/roles/{roleCode}/members/{loginId} — 현재 법인 계정에서 회수(마지막 그룹 관리자는 409)</li>
@@ -70,6 +74,16 @@ public class TenantRoleController {
     public ResponseEntity<Void> delete(@PathVariable String roleCode, AuthUser user) {
         service.delete(user, roleCode);
         return ResponseEntity.noContent().build();
+    }
+
+    /** 사번별 권한 목록(#253). 현재 법인 계정만. sort: empNo|name|permCount. */
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @GetMapping("/users")
+    public UserPage users(@RequestParam(required = false) String q, @RequestParam(required = false) String role,
+            @RequestParam(required = false) String perm, @RequestParam(defaultValue = "empNo") String sort,
+            @RequestParam(defaultValue = "false") boolean desc, @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size, AuthUser user) {
+        return service.users(user, new UserQuery(q, role, perm, sort, desc, page, size));
     }
 
     @RequiresPermission(Permission.ROLE_MANAGE)

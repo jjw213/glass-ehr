@@ -6,6 +6,7 @@ import {
   type RoleMember, type TenantRole, type TenantRoleApi, type TenantRoles,
 } from '../api/tenantRoles';
 import { canManageRoles } from '../nav';
+import { RoleUserSheet } from './RoleUserSheet';
 import { useData, useStore } from '../state/store';
 
 /**
@@ -42,6 +43,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
   const [saving, setSaving] = useState(false);
   const [usage, setUsage] = useState<{ role: TenantRole; members: RoleMember[] } | null>(null);
   const [newLogin, setNewLogin] = useState('');
+  const [sheetRole, setSheetRole] = useState('');
 
   const fail = useCallback((e: unknown) => toast(errText(e, '알 수 없는 오류가 발생했어요')), [toast]);
 
@@ -145,6 +147,8 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
                   <td className="hide-sm sm">{r.permissions.length === 0 ? '—' : r.permissions.map(permName).join(', ')}</td>
                   <td className="nowrap" data-label="사용">{r.userCount === null ? '자동' : `${r.userCount}명`}</td>
                   <td className="code-table__actions btn-row">
+                    <button className="btn btn--ghost" onClick={() => setSheetRole(r.roleCode)} aria-label={`${r.roleName} 사번 보기`}
+                      aria-pressed={sheetRole === r.roleCode}>사번 보기</button>
                     <button className="btn btn--ghost" onClick={() => openEdit(r)} aria-label={`${r.roleName} 수정`}>수정</button>
                     {!r.computed && (
                       <button className="btn btn--ghost" onClick={() => void openUsage(r)} aria-label={`${r.roleName} 사용처`}>사용처</button>
@@ -165,6 +169,11 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
           </table>
         )}
       </Card>
+
+      {data !== null && (
+        <RoleUserSheet api={api} defs={data} role={sheetRole} onRoleChange={setSheetRole}
+          onChanged={() => setReload((n) => n + 1)} reloadKey={reload} toast={toast} />
+      )}
 
       <Modal open={editing !== null} onClose={close} title={editing?.roleCode ? '역할 수정' : '역할 추가'}>
         {editing && (
