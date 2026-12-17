@@ -615,6 +615,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V093__attendance_exception_request.sql"))
                     .execute(dataSource);
         }
+        Integer hrFamily = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'HR_FAMILY'",
+                Integer.class);
+        if (hrFamily == null || hrFamily == 0) {
+            // #292: 인사기록카드 가족·학력·자격
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V094__hr_family_education_license.sql"))
+                    .execute(dataSource);
+        }
         Integer mobileGpsPunch = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'WORK_SITE_GEOFENCE'", Integer.class);
         if (mobileGpsPunch == null || mobileGpsPunch == 0) {

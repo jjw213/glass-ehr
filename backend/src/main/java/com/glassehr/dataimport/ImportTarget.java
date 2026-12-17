@@ -32,15 +32,15 @@ public interface ImportTarget<T> {
      * 저장한 한 건을 지운다(되돌리기). 가져온 뒤 다른 데이터가 그 건을 쓰고 있으면 {@link DataImportException}(409)을
      * 던져 묶음 전체를 되돌리지 않게 한다.
      */
-    void undo(String enterCd, long refId, String refLabel);
+    void undo(String enterCd, long refId, String refLabel, RequestActor actor);
 
     /**
      * 묶음 전체를 지우기. 대상이 행별 후처리보다 묶음 단위 후처리를 해야 하면 재정의한다.
      */
-    default void undoBatch(String enterCd, List<UndoItem> items) {
+    default void undoBatch(String enterCd, List<UndoItem> items, RequestActor actor) {
         for (UndoItem item : items) {
             try {
-                undo(enterCd, item.refId(), item.refLabel());
+                undo(enterCd, item.refId(), item.refLabel(), actor);
             } catch (DataImportException e) {
                 throw new DataImportException(e.status(),
                         item.rowNo() + "행(" + item.refLabel() + "): " + e.getMessage());
@@ -64,6 +64,12 @@ public interface ImportTarget<T> {
      * 저장한 한 건: 되돌리기에 쓸 id, 사람이 알아볼 이름(사번 등, 고유식별정보 아님), 그 건의 사원(사원 화면 "가져온 기록", #207).
      */
     record Applied(long refId, String label, Long empId) {
+        public Applied {
+            // import_batch_item.ref_label은 VARCHAR2(100 CHAR). 원본 이름은 그대로 둔다.
+            if (label != null && label.codePointCount(0, label.length()) > 100) {
+                label = label.substring(0, label.offsetByCodePoints(0, 100));
+            }
+        }
     }
 
     record UndoItem(int rowNo, long refId, String refLabel) {

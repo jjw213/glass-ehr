@@ -110,8 +110,8 @@ class AttendanceStatusServiceTest {
         AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
         LocalDate hire = LocalDate.of(2099, 1, 1);
         // 사원 목(mock)은 when(...) 밖에서 먼저 만든다(중첩 스텁 금지)
-        List<Employee> team = List.of(emp(1L, "E1", DEPT, hire, null), emp(2L, "E2", DEPT, hire, null),
-                emp(3L, "E3", DEPT, hire, null));
+        List<Employee> team = List.of(
+                emp(1L, "E1", DEPT, hire, null), emp(2L, "E2", DEPT, hire, null), emp(3L, "E3", DEPT, hire, null));
         when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, DEPT)).thenReturn(team);
         when(leaves.team(hr, DEPT, TODAY, TODAY)).thenReturn(new TeamView(DEPT, TODAY, TODAY, List.of()));
         // 1: 집계 없음 + 적용 정책 간주 / 2: 집계 행이 간주인데 승인된 결근 신청 / 3: 정책 없음(타각과 같게)

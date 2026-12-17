@@ -38,6 +38,7 @@ import { WorkSiteGeofencesPage } from '../../pages/WorkSiteGeofencesPage';
 import { PayrollInputsPage } from '../../pages/PayrollInputsPage';
 import { AttendanceExceptionsPage } from '../../pages/AttendanceExceptionsPage';
 import { AttendanceClosingPage } from '../../pages/AttendanceClosingPage';
+import { HrStatsPage } from '../../pages/HrStatsPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { moduleEnabled, moduleOf } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
@@ -82,6 +83,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   workSiteGeofences: WorkSiteGeofencesPage,
   payrollInputs: PayrollInputsPage,
   attendanceClosing: AttendanceClosingPage,
+  hrStats: () => <HrStatsPage />,
 };
 
 /**

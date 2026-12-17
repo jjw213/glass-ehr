@@ -8,6 +8,7 @@ import { createMockAppointmentApi, type AppointmentApi } from '../api/appointmen
 import { ApiError } from '../api/types';
 import { EMP_SEED } from '../data/employees';
 import type { ViewerRole } from '../lib/privacy';
+import { createMockHrRecordApi } from '../api/hrRecords';
 import { EmployeeDirectory } from './PeoplePage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,7 +47,7 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     const api = createMockEmployeeApi({ employees: EMP_SEED, rrns: { 4: FAKE_RRN } });
     const toast = vi.fn();
     await act(async () => {
-      root.render(<EmployeeDirectory api={api} codes={codes} viewer={{ id: `${role.toLowerCase()}-user`, role }} toast={toast} today={TODAY} appointments={appointments} />);
+      root.render(<EmployeeDirectory api={api} codes={codes} viewer={{ id: `${role.toLowerCase()}-user`, role }} toast={toast} today={TODAY} appointments={appointments} hrRecords={createMockHrRecordApi()} />);
     });
     await flush();
     return { api, toast };
@@ -143,11 +144,16 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     expect(host.textContent).not.toContain('발령 이력 가져오기');
   });
 
-  it('인사기록카드는 인적사항·발령 이력·근로계약·근태 요약·가져온 기록 탭을 가진다', async () => {
+  it('인사기록카드는 기존 탭과 가족·학력·자격 탭을 제공한다 (#292)', async () => {
     await mount();
     const card = await open('예시사원08');
-    expect([...card.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['인적사항', '발령 이력', '근로계약', '근태 요약', '가져온 기록']);
+    expect([...card.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['인적사항', '가족', '학력', '자격', '발령 이력', '근로계약', '근태 요약', '가져온 기록']);
     expect(rowValue(card, '주소')).toBe('가상시 예시구 샘플로 8길 80');
+
+    for (const kind of ['가족', '학력', '자격']) {
+      await act(async () => { byText(card, '[role="tab"]', kind).click(); });
+      expect(card.querySelector('[role="tabpanel"]')?.textContent).toContain(`${kind} 추가`);
+    }
 
     await act(async () => { byText(card, '[role="tab"]', '발령 이력').click(); });
     expect(card.querySelector('.emp-timeline')?.textContent).toContain('입사');

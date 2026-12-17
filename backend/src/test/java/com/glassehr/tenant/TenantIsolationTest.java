@@ -202,6 +202,7 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM attendance_record_policy_log WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM attendance_record_policy_ver WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM attendance_record_policy WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM org_dept WHERE enter_cd = ?", other); // 기본 인원현황 사례(#293)가 만든 부서
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM biz_site WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", other);
@@ -345,6 +346,21 @@ class TenantIsolationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"SELECTED\",\"empIds\":[" + otherEmp + "],\"from\":\"2099-03-01\",\"to\":\"2099-03-31\"}"))
                 .andExpect(status().isNotFound()); // #314 근무 집계 일괄 재계산
+        // #292 가족·학력·자격: 다른 고객사 법인 사원의 기록에 붙으면 404, 기록은 생기지 않는다.
+        mvc.perform(get("/api/employees/" + otherEmp + "/family-records").cookie(s))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/employees/" + otherEmp + "/educations").cookie(s))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/employees/" + otherEmp + "/licenses").cookie(s))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/employees/" + otherEmp + "/record-changes").cookie(s))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/employees/" + otherEmp + "/licenses")).cookie(s)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"licenseTypeCode\":\"LICENSE_TYPE\",\"licenseName\":\"IT 자격\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hr_license WHERE emp_id = ?", Integer.class, otherEmp))
+                .isZero();
         mvc.perform(csrf(post("/api/employees/" + otherEmp + "/retire")).cookie(s).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"retireDate\":\"1903-02-01\",\"reasonCode\":\"RESIGNATION\"}"))
                 .andExpect(status().isNotFound());
@@ -370,6 +386,15 @@ class TenantIsolationTest {
                 + " AND effective_to IS NULL", Integer.class, otherPolicy)).isEqualTo(1);
         assertThat(body(mvc.perform(get("/api/employees").param("includeRetired", "true").cookie(s))
                 .andExpect(status().isOk()))).doesNotContain("예시사원격리");
+        // #293 기본 인원현황: 다른 고객사 법인의 부서 ID 로 부르면 404(세션 법인의 조직 트리에 없는 부서).
+        jdbc.update("INSERT INTO org_dept (enter_cd, dept_code, valid_from, created_at, updated_at)"
+                + " VALUES (?, 'ITIX_293', DATE '2000-01-01', SYSTIMESTAMP, SYSTIMESTAMP)", other);
+        long otherDept = jdbc.queryForObject("SELECT dept_id FROM org_dept WHERE enter_cd = ? AND dept_code = 'ITIX_293'",
+                Long.class, other);
+        mvc.perform(get("/api/hr-stats/headcount").param("asOf", "2099-03-01")
+                .param("deptId", String.valueOf(otherDept)).cookie(s)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/hr-stats/trends").param("from", "2099-01").param("to", "2099-03")
+                .param("deptId", String.valueOf(otherDept)).cookie(s)).andExpect(status().isNotFound());
 
         // 법인 관리: 목록에 없고, 사용 중지 요청은 404, 법인은 그대로 사용 중.
         mvc.perform(get("/api/admin/enter-companies").cookie(s)).andExpect(status().isOk())
