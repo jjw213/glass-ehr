@@ -233,6 +233,9 @@ public final class DocTemplateEngine {
                     if (!spec.lists().containsKey(e.path())) {
                         throw new TemplateException("이 문서 종류에 없는 반복 표예요: {{#each " + e.path() + "}}");
                     }
+                    if (inList == null) {
+                        topLevel.add(e.path()); // 반복 표도 필수로 둘 수 있다(사용증명서 cert.rows, #222)
+                    }
                     checkFields(e.children(), spec, e.path(), new LinkedHashSet<>());
                 }
                 case If i -> {

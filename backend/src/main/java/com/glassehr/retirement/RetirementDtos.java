@@ -85,10 +85,22 @@ public final class RetirementDtos {
             String purpose) {
     }
 
-    /** 요구하지 않은 항목 값은 null. */
+    /**
+     * 요구하지 않은 항목 값은 null. docIssueId·docNo 는 문서 양식 엔진 발급 기록(PDF 내려받기
+     * GET /api/document-issues/{docIssueId}/pdf, #222). 엔진 전 기록은 null.
+     */
     public record CertificateView(long certId, long empId, String empNo, LocalDate requestedOn,
             List<CertificateItem> items, String purpose, String empName, LocalDate useFrom, LocalDate useTo,
             String jobType, String positionText, Long wageAmount, String wageUnitCode, String retireReason,
-            String issuedBy, LocalDateTime issuedAt) {
+            String issuedBy, LocalDateTime issuedAt, Long docIssueId, String docNo) {
+
+        /** 문서 발급 기록 없이(엔진 전 기록). */
+        public CertificateView(long certId, long empId, String empNo, LocalDate requestedOn,
+                List<CertificateItem> items, String purpose, String empName, LocalDate useFrom, LocalDate useTo,
+                String jobType, String positionText, Long wageAmount, String wageUnitCode, String retireReason,
+                String issuedBy, LocalDateTime issuedAt) {
+            this(certId, empId, empNo, requestedOn, items, purpose, empName, useFrom, useTo, jobType, positionText,
+                    wageAmount, wageUnitCode, retireReason, issuedBy, issuedAt, null, null);
+        }
     }
 }

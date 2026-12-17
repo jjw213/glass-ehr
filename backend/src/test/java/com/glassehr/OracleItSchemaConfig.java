@@ -629,6 +629,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V095__mobile_gps_punch.sql"))
                     .execute(dataSource);
         }
+        Integer certDocIssue = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'EMPLOYMENT_CERTIFICATE' AND column_name = 'DOC_ISSUE_ID'", Integer.class);
+        if (certDocIssue == null || certDocIssue == 0) {
+            // #222: 사용증명서 발급 기록에 문서 양식 엔진 발급 ID·문서 번호
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V096__employment_certificate_doc_issue.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
