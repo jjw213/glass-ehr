@@ -87,11 +87,11 @@ public class HrStatsService {
         List<Row> rows = new ArrayList<>();
         for (AssignmentView s : states.values()) {
             // 그날 기준 퇴직자는 인원현황에서 뺀다(휴직자는 세고 따로 표시)
-            if (s.empStatus() == EmpStatus.RETIRED || !inScope(scope, s.deptId())) {
+            if (!inScope(scope, s.deptId())) {
                 continue;
             }
             Employee e = emps.get(s.empId());
-            if (e != null && matches(e, s, f)) {
+            if (e != null && countedOn(e, s, asOf) && matches(e, s, f)) {
                 rows.add(new Row(s, e));
             }
         }
@@ -173,7 +173,7 @@ public class HrStatsService {
                     rets++;
                     reasonCounts.merge(retireReasonKey(e, appointment), 1L, Long::sum);
                 }
-                if (s.empStatus() != EmpStatus.RETIRED) {
+                if (countedOn(e, s, monthEnd)) {
                     head++;
                 }
             }
@@ -294,6 +294,12 @@ public class HrStatsService {
             }
         }
         return out;
+    }
+
+    // 발령 상태에 반영되지 않은 별도 퇴직은 사원 퇴직일 다음 날부터 제외한다.
+    private static boolean countedOn(Employee e, AssignmentView s, LocalDate date) {
+        LocalDate retireDate = e.getRetireDate();
+        return s.empStatus() != EmpStatus.RETIRED && (retireDate == null || !retireDate.isBefore(date));
     }
 
     private static boolean matches(Employee e, AssignmentView s, HeadcountFilter f) {

@@ -388,8 +388,8 @@ class TenantIsolationTest {
                 .andExpect(status().isOk()))).doesNotContain("예시사원격리");
         // #293 기본 인원현황: 다른 고객사 법인의 부서 ID 로 부르면 404(세션 법인의 조직 트리에 없는 부서).
         jdbc.update("INSERT INTO org_dept (enter_cd, dept_code, valid_from, created_at, updated_at)"
-                + " VALUES (?, 'ITIX-293', DATE '2000-01-01', SYSTIMESTAMP, SYSTIMESTAMP)", other);
-        long otherDept = jdbc.queryForObject("SELECT dept_id FROM org_dept WHERE enter_cd = ? AND dept_code = 'ITIX-293'",
+                + " VALUES (?, 'ITIX_293', DATE '2000-01-01', SYSTIMESTAMP, SYSTIMESTAMP)", other);
+        long otherDept = jdbc.queryForObject("SELECT dept_id FROM org_dept WHERE enter_cd = ? AND dept_code = 'ITIX_293'",
                 Long.class, other);
         mvc.perform(get("/api/hr-stats/headcount").param("asOf", "2099-03-01")
                 .param("deptId", String.valueOf(otherDept)).cookie(s)).andExpect(status().isNotFound());

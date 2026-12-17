@@ -262,6 +262,19 @@ class HrStatsServiceTest {
     }
 
     @Test
+    void 전보_후_별도_퇴직하면_퇴직일_다음날부터_기준일과_월말_인원에서_제외한다() {
+        YearMonth feb = YearMonth.of(2025, 2);
+        LocalDate retire = feb.atDay(15);
+        emp(1, "E001", HIRE, retire, DEPT_OTHER, "S1", "M", "REGULAR", "VOLUNTARY");
+        appt(1, "TRANSFER", feb.minusMonths(1).atDay(10), DEPT_ROOT, DEPT_OTHER, EmpStatus.ACTIVE);
+
+        assertThat(service.headcount(hrUser(), retire, noFilter()).total()).isEqualTo(1);
+        assertThat(service.headcount(hrUser(), retire.plusDays(1), noFilter()).total()).isZero();
+        assertThat(service.trends(hrUser(), feb.minusMonths(1), feb, null, true).months())
+                .containsExactly(new MonthRow("2025-01", 1, 0, 0, 0), new MonthRow("2025-02", 0, 0, 1, -1));
+    }
+
+    @Test
     void 확정_미취소_퇴직발령은_사원_퇴직일과_중복없이_발령월에_센다() {
         YearMonth feb = YearMonth.of(2025, 2);
         emp(1, "E001", HIRE, null, DEPT_ROOT, "S1", "M", "REGULAR", null);
