@@ -140,8 +140,7 @@ public class HrStatsService {
         if (ChronoUnit.MONTHS.between(from, to) + 1 > MAX_TREND_MONTHS) {
             throw HrStatsException.badRequest("추이 기간은 최대 " + MAX_TREND_MONTHS + "개월이에요");
         }
-        LocalDate lastDay = to.atEndOfMonth();
-        Scope scope = scope(user, deptId, includeSub, lastDay);
+        Scope endScope = scope(user, deptId, includeSub, to.atEndOfMonth());
         List<Employee> emps = employees.findByEnterCdOrderByEmpNoAsc(user.enterCd());
         Map<Long, Retirement> retirements = appointments.confirmedRetirements(user.enterCd());
         List<MonthRow> months = new ArrayList<>();
@@ -150,6 +149,11 @@ public class HrStatsService {
         long periodRetirements = 0;
         for (YearMonth m = from; !m.isAfter(to); m = m.plusMonths(1)) {
             LocalDate monthEnd = m.atEndOfMonth();
+            Scope scope = endScope;
+            if (deptId != null && includeSub && !m.equals(to)) {
+                // 종료 월에 검증한 부서가 신설되기 전이면 해당 월은 집계 대상이 없다.
+                scope = scope(user, deptId, true, monthEnd, true);
+            }
             Map<Long, AssignmentView> states = appointments.assignmentsOn(user.enterCd(), monthEnd);
             long head = 0;
             long hires = 0;
@@ -223,6 +227,11 @@ public class HrStatsService {
      * 부서장 범위 권한이면 맡은 부서·하위부서. 고른 부서에 없으면 404(다른 법인 격리), 범위 밖이면 403.
      */
     private Scope scope(AuthUser user, Long deptId, boolean includeSub, LocalDate treeDate) {
+        return scope(user, deptId, includeSub, treeDate, false);
+    }
+
+    private Scope scope(AuthUser user, Long deptId, boolean includeSub, LocalDate treeDate,
+            boolean allowMissingDept) {
         OrgTree tree = org.tree(user.enterCd(), treeDate);
         Map<Long, String> names = new LinkedHashMap<>();
         Map<Long, List<Long>> children = new HashMap<>();
@@ -231,6 +240,9 @@ public class HrStatsService {
         boolean deptHead = user.has(Permission.EMP_READ_DEPT);
         if (!all && !deptHead) {
             throw HrStatsException.forbidden("인원현황을 볼 권한이 없어요");
+        }
+        if (allowMissingDept && !names.containsKey(deptId)) {
+            return new Scope(Set.of(), List.of(), names);
         }
         List<DeptOption> options = names.entrySet().stream()
                 .filter(en -> all || user.managedDeptIds().contains(en.getKey()))

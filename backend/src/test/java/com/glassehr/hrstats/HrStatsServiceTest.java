@@ -235,6 +235,33 @@ class HrStatsServiceTest {
     }
 
     @Test
+    void 조직개편_전후_각_월말의_하위부서와_현재_관리권한을_적용한다() {
+        YearMonth feb = YearMonth.of(2025, 2);
+        YearMonth mar = feb.plusMonths(1);
+        DeptNode root = new DeptNode(DEPT_ROOT, "D10", "본부", null, 50L, 10, HIRE, null, List.of());
+        DeptNode sub = new DeptNode(DEPT_SUB, "D11", "1팀", DEPT_OTHER, null, 10, mar.atDay(1), null, List.of());
+        DeptNode other = new DeptNode(DEPT_OTHER, "D20", "2팀", null, null, 20, HIRE, null, List.of(sub));
+        when(org.tree(ENTER, mar.atEndOfMonth())).thenReturn(new OrgTree(mar.atEndOfMonth(), List.of(root, other)));
+        emp(1, "E001", HIRE, null, DEPT_ROOT, "S1", "M", "REGULAR", null);
+        emp(2, "E002", feb.atDay(1), null, DEPT_SUB, "S1", "F", "REGULAR", null);
+        emp(3, "E003", HIRE, feb.atDay(15), DEPT_SUB, "S1", "M", "REGULAR", "VOLUNTARY");
+
+        TrendsView view = service.trends(hrUser(), feb, mar, DEPT_ROOT, true);
+        assertThat(view.months()).containsExactly(new MonthRow("2025-02", 2, 1, 1, 0),
+                new MonthRow("2025-03", 1, 0, 0, 0));
+        assertThat(view.months().getFirst()).isEqualTo(
+                service.trends(hrUser(), feb, feb, DEPT_ROOT, true).months().getFirst());
+        assertThat(view.averageHeadcount()).isEqualTo(1.5);
+        assertThat(view.turnoverRatePercent()).isEqualTo(66.7);
+        assertThat(service.exportTrends(hrUser(), feb, mar, DEPT_ROOT, true).csv()).contains("2025-02,2,1,1,0");
+
+        AuthUser head = new AuthUser("T1", ENTER, ENTER, "head2", 1L, Set.of(AuthUser.ROLE_DEPT_HEAD),
+                EnumSet.of(Permission.EMP_READ_DEPT), Set.of(DEPT_ROOT), "127.0.0.1");
+        assertThat(service.trends(head, feb, mar, DEPT_ROOT, true).months().getFirst())
+                .isEqualTo(new MonthRow("2025-02", 1, 0, 0, 0));
+    }
+
+    @Test
     void 확정_미취소_퇴직발령은_사원_퇴직일과_중복없이_발령월에_센다() {
         YearMonth feb = YearMonth.of(2025, 2);
         emp(1, "E001", HIRE, null, DEPT_ROOT, "S1", "M", "REGULAR", null);
