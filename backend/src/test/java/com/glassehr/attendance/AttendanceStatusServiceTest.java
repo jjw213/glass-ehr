@@ -109,6 +109,7 @@ class AttendanceStatusServiceTest {
     void 간주_정책이면_출퇴근_기록이_없어도_오늘은_근무중이고_결근_신청이_있으면_미출근() {
         AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
         LocalDate hire = LocalDate.of(2099, 1, 1);
+        // 사원 목(mock)은 when(...) 밖에서 먼저 만든다(중첩 스텁 금지)
         List<Employee> team = List.of(
                 emp(1L, "E1", DEPT, hire, null), emp(2L, "E2", DEPT, hire, null), emp(3L, "E3", DEPT, hire, null));
         when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, DEPT)).thenReturn(team);

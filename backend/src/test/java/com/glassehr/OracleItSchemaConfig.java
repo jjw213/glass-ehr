@@ -622,6 +622,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V094__hr_family_education_license.sql"))
                     .execute(dataSource);
         }
+        Integer mobileGpsPunch = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'WORK_SITE_GEOFENCE'", Integer.class);
+        if (mobileGpsPunch == null || mobileGpsPunch == 0) {
+            // #73: 휴대폰 GPS 출퇴근·위치정보 동의·사업장 좌표
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V095__mobile_gps_punch.sql"))
+                    .execute(dataSource);
+        }
         Integer certDocIssue = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
                 + "WHERE table_name = 'EMPLOYMENT_CERTIFICATE' AND column_name = 'DOC_ISSUE_ID'", Integer.class);
         if (certDocIssue == null || certDocIssue == 0) {

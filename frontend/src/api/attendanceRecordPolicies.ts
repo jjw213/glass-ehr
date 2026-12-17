@@ -20,7 +20,13 @@ export interface PolicyRequest {
   name: string; priority: number | null; target: TargetRule | null; recordMode: RecordMode; missingPunch: MissingPunch | null;
   lateAuto: boolean; lateGraceMinutes: number; earlyLeaveAuto: boolean; earlyLeaveGraceMinutes: number; mobileGps: boolean;
   active: boolean; effectiveFrom: string; changeReason: string | null;
+  /** 휴대폰 GPS 타각(#73): 사업장 반경 밖 기록 허용(기본 허용)과 정확도 기준(m, 기본 100). 없으면 서버 기본값. */
+  gpsOutsideAllowed?: boolean; gpsAccuracyLimitM?: number;
 }
+/** 휴대폰 GPS 정확도 기준 기본값·범위(m). backend AttendanceRecordPolicyService 와 같다(회사 운영 설정). */
+export const GPS_ACCURACY_DEFAULT_M = 100;
+export const GPS_ACCURACY_MIN_M = 10;
+export const GPS_ACCURACY_MAX_M = 1000;
 export interface PolicyVersion extends Omit<PolicyRequest, 'changeReason'> {
   changeReason: string | null; createdBy: string; createdAt: string | null;
 }
@@ -103,6 +109,10 @@ export function validatePolicy(r: PolicyRequest, isDefault: boolean, minEffectiv
   if (!punch && (r.missingPunch || r.lateAuto || r.earlyLeaveAuto)) return '간주 정책에는 미타각 처리·지각·조퇴 자동 판정을 쓸 수 없어요';
   for (const [on, m, label] of [[r.lateAuto, r.lateGraceMinutes, '지각'], [r.earlyLeaveAuto, r.earlyLeaveGraceMinutes, '조퇴']] as const) {
     if (on && (!Number.isInteger(m) || m < 0 || m > 240)) return `${label} 허용 분은 0~240분으로 적어 주세요`;
+  }
+  const acc = r.gpsAccuracyLimitM;
+  if (acc !== undefined && (!Number.isInteger(acc) || acc < GPS_ACCURACY_MIN_M || acc > GPS_ACCURACY_MAX_M)) {
+    return `정확도 기준은 ${GPS_ACCURACY_MIN_M}~${GPS_ACCURACY_MAX_M}m 로 적어 주세요`;
   }
   if (isDefault) {
     if (r.priority !== null || r.target !== null) return '기본 정책에는 우선순위·적용 대상을 두지 않아요';

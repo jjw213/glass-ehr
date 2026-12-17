@@ -241,7 +241,18 @@ public class TargetEvaluator {
 
     /** 사원 한 명이 기준일에 대상인지. */
     public boolean matches(String enterCd, long empId, TargetRule rule, LocalDate date) {
-        return targets(enterCd, rule, date).contains(empId);
+        validateShape(rule);
+        Objects.requireNonNull(date, "date");
+        if (rule.exclude().contains(empId)) {
+            return false;
+        }
+        Employee employee = employees.findByEnterCdAndEmpId(enterCd, empId).orElse(null);
+        if (employee == null || date.isBefore(employee.getHireDate())) {
+            return false;
+        }
+        return rule.include().contains(empId)
+                || matchesGroups(rule, employee, appointments.assignmentOn(enterCd, empId, date),
+                        date, resolveDepts(enterCd, rule, date));
     }
 
     /** 평가 결과(미리보기용 속성 포함). 사번 순. */

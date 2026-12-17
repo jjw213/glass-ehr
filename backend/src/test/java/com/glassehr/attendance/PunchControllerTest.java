@@ -83,6 +83,30 @@ class PunchControllerTest {
     }
 
     @Test
+    void 휴대폰_GPS_기록은_201_또는_재측정_안내_202() throws Exception {
+        String body = "{\"type\":\"IN\",\"source\":\"MOBILE_WEB\",\"location\":{\"latitude\":37.5,\"longitude\":127.0,"
+                + "\"accuracy\":350.5,\"measuredAt\":\"2099-03-02T09:00:00+09:00\"},\"mocked\":false}";
+        when(service.record(eq(TestAuthUsers.C001), eq(TestAuthUsers.EMP_EMP), eq("emp1"), any())).thenReturn(
+                new PunchService.Outcome(null, new PunchDtos.RetryView(true, 351, 100, "다시 측정해 주세요")));
+        mvc.perform(post("/api/attendance/punches").header("X-Actor-Id", "emp1")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.retry").value(true))
+                .andExpect(jsonPath("$.limitM").value(100));
+        when(service.record(eq(TestAuthUsers.C001), eq(TestAuthUsers.EMP_EMP), eq("emp1"), any())).thenReturn(
+                new PunchService.Outcome(new PunchView(2, AttendancePunch.Type.IN, AT, LocalDate.of(2099, 3, 2), null,
+                        null, AttendancePunch.Source.MOBILE_WEB, AttendancePunch.GeoStatus.UNCERTAIN, null, 351, "확인"),
+                        null));
+        mvc.perform(post("/api/attendance/punches").header("X-Actor-Id", "emp1")
+                        .contentType(MediaType.APPLICATION_JSON).content(body.replace("\"mocked\":false",
+                                "\"mocked\":false,\"retried\":true")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.geoStatus").value("UNCERTAIN"))
+                .andExpect(jsonPath("$.latitude").doesNotExist());
+        verify(service, never()).punch(any(), any(), any(), any());
+    }
+
+    @Test
     void 오늘_요약() throws Exception {
         when(service.today(TestAuthUsers.C001, TestAuthUsers.EMP_EMP)).thenReturn(new TodayView(AT, LocalDate.of(2099, 3, 2),
                 AT.minusMinutes(90), null, true, 90L, List.of()));

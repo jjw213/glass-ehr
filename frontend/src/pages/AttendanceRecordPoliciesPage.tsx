@@ -3,6 +3,7 @@ import { LuPencil, LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import {
+  GPS_ACCURACY_DEFAULT_M, GPS_ACCURACY_MAX_M, GPS_ACCURACY_MIN_M,
   MISSING_PUNCH_LABEL, RECORD_MODE_LABEL, SCHEDULE_NOTICE, recordPolicyApi, validatePolicy,
   type AppliedPolicy, type EndCheck, type MissingPunch, type PolicyCoverageResult, type PolicyRequest, type PolicyVersion, type RecordMode,
   type RecordPolicy, type RecordPolicyApi, type RecordPolicyList, type UncoveredResult,
@@ -59,6 +60,7 @@ const fromVersion = (v: PolicyVersion, from: string): PolicyRequest => ({
   name: v.name, priority: v.priority, target: v.target, recordMode: v.recordMode, missingPunch: v.missingPunch, lateAuto: v.lateAuto,
   lateGraceMinutes: v.lateGraceMinutes, earlyLeaveAuto: v.earlyLeaveAuto, earlyLeaveGraceMinutes: v.earlyLeaveGraceMinutes,
   mobileGps: v.mobileGps, active: v.active, effectiveFrom: from, changeReason: null,
+  gpsOutsideAllowed: v.gpsOutsideAllowed, gpsAccuracyLimitM: v.gpsAccuracyLimitM,
 });
 
 const latest = (p: RecordPolicy) => p.current ?? p.versions[p.versions.length - 1];
@@ -414,6 +416,22 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
               <input type="checkbox" aria-label="휴대폰 GPS 타각 사용" checked={f.mobileGps} onChange={(e) => set({ mobileGps: e.target.checked })} />
               <span className="field__label">휴대폰 브라우저 GPS 타각 사용 (웹(PC) GPS 는 쓰지 않아요)</span>
             </label>
+            {f.mobileGps && f.recordMode === 'PUNCH' && (
+              <>
+                <label className="field">
+                  <input type="checkbox" aria-label="사업장 반경 밖 기록 허용" checked={f.gpsOutsideAllowed ?? true}
+                    onChange={(e) => set({ gpsOutsideAllowed: e.target.checked })} />
+                  <span className="field__label">사업장 반경 밖 기록 허용 (허용하면 기록하고 관리자 확인 대상으로 둬요)</span>
+                </label>
+                <label className="field">
+                  <span className="field__label">위치 정확도 기준(m, {GPS_ACCURACY_MIN_M}~{GPS_ACCURACY_MAX_M}) — 이보다 나쁘면 다시 측정을 안내해요</span>
+                  <input className="input" inputMode="numeric" aria-label="위치 정확도 기준" value={f.gpsAccuracyLimitM ?? GPS_ACCURACY_DEFAULT_M}
+                    onChange={(e) => set({ gpsAccuracyLimitM: Number(e.target.value) })} />
+                </label>
+                <p className="muted sm">사업장 좌표·반경은 시스템관리 › 사업장 좌표·반경에서 정해요.</p>
+              </>
+            )}
+            {f.mobileGps && f.recordMode !== 'PUNCH' && <p className="muted sm">휴대폰 GPS 타각은 타각 정책에서만 쓰여요.</p>}
             {!isDefault && (
               <label className="field">
                 <input type="checkbox" aria-label="사용" checked={f.active} onChange={(e) => set({ active: e.target.checked })} />

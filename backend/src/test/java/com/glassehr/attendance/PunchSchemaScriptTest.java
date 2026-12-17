@@ -30,7 +30,18 @@ class PunchSchemaScriptTest {
     void 종류_판정_경로는_DB와_enum이_같다() throws IOException {
         assertThat(sql()).contains("punch_type IN (" + quotedList(AttendancePunch.Type.values()) + ")")
                 .contains("punch_check IN (" + quotedList(AttendancePunch.Check.values()) + ")")
-                .contains("source IN (" + quotedList(AttendancePunch.Source.values()) + ")");
+                .contains("source IN ('WEB')");
+    }
+
+    /** #73: 기록 경로는 V095 에서 넓혔다(MOBILE_WEB, 앱용 IOS·ANDROID). GPS 판정 값도 enum 과 같아야 한다. */
+    @Test
+    void V095_기록경로_GPS판정은_DB와_enum이_같다() throws IOException {
+        String v095 = new ClassPathResource("db/oracle/V095__mobile_gps_punch.sql")
+                .getContentAsString(StandardCharsets.UTF_8).lines().map(l -> l.replaceFirst("--.*$", ""))
+                .collect(Collectors.joining("\n"));
+        assertThat(v095).doesNotContain("{").doesNotContain("}")
+                .contains("source IN (" + quotedList(AttendancePunch.Source.values()) + ")")
+                .contains("geo_status IN (" + quotedList(AttendancePunch.GeoStatus.values()) + ")");
     }
 
     @Test
