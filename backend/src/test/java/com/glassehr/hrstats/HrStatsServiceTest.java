@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.appointment.EmpStatus;
 import com.glassehr.appointment.HrAppointment;
+import com.glassehr.appointment.HrAppointmentCancel;
 import com.glassehr.appointment.HrAppointmentCancelRepository;
 import com.glassehr.appointment.HrAppointmentRepository;
 import com.glassehr.appointment.AppointmentNoGenerator;
@@ -69,6 +70,7 @@ class HrStatsServiceTest {
     private long nextApptId = 1;
 
     private HrAppointmentRepository appointments;
+    private final HrAppointmentCancelRepository cancels = mock(HrAppointmentCancelRepository.class);
     private EmployeeRepository employees;
     private CommonCodeRepository codes;
     private OrgDeptService org;
@@ -109,7 +111,7 @@ class HrStatsServiceTest {
         OrgDeptRepository depts = mock(OrgDeptRepository.class);
         AppointmentNoGenerator apptNos = mock(AppointmentNoGenerator.class);
         AppointmentService appointmentService = new AppointmentService(appointments,
-                mock(HrAppointmentCancelRepository.class), employees, codes, depts, apptNos,
+                cancels, employees, codes, depts, apptNos,
                 mock(OrgWriteLock.class), new AppointmentTypeRules(mock(AppointmentTypeRuleRepository.class), codes),
                 mock(EnterSettingService.class));
 
@@ -216,6 +218,48 @@ class HrStatsServiceTest {
     }
 
     // ---------------------------------------------------------------- 테스트
+
+    @Test
+    void 과거_하위부서도_현재_관리범위로_제한한다() {
+        AuthUser head = new AuthUser("T1", ENTER, ENTER, "head2", 1L, Set.of(AuthUser.ROLE_DEPT_HEAD),
+                EnumSet.of(Permission.EMP_READ_DEPT), Set.of(DEPT_ROOT), "127.0.0.1");
+        emp(1, "E001", HIRE, null, DEPT_ROOT, "S1", "M", "REGULAR", null);
+        emp(2, "E002", HIRE, null, DEPT_SUB, "S1", "F", "REGULAR", null);
+        YearMonth month = YearMonth.of(2025, 2);
+        HeadcountFilter filter = deptFilter(DEPT_ROOT, true);
+        assertThat(service.headcount(head, month.atEndOfMonth(), filter).byDept())
+                .containsExactly(new DeptCount(DEPT_ROOT, "본부", 1));
+        assertThat(service.headcount(hrUser(), month.atEndOfMonth(), filter).total()).isEqualTo(2);
+        assertThat(service.exportHeadcount(head, month.atEndOfMonth(), filter).csv()).doesNotContain("1팀");
+        assertThat(service.exportTrends(head, month, month, DEPT_ROOT, true).csv()).contains("2025-02,1,0,0,0");
+    }
+
+    @Test
+    void 확정_미취소_퇴직발령은_사원_퇴직일과_중복없이_발령월에_센다() {
+        YearMonth feb = YearMonth.of(2025, 2);
+        emp(1, "E001", HIRE, null, DEPT_ROOT, "S1", "M", "REGULAR", null);
+        emp(2, "E002", HIRE, feb.plusMonths(1).atDay(1), DEPT_ROOT, "S1", "F", "REGULAR", "VOLUNTARY");
+        emp(3, "E003", HIRE, null, DEPT_ROOT, "S1", "M", "REGULAR", null);
+        emp(4, "E004", HIRE, null, DEPT_ROOT, "S1", "F", "REGULAR", null);
+        HrAppointment first = appt(1, "RETIREMENT", feb.atDay(1), DEPT_ROOT, DEPT_ROOT, EmpStatus.RETIRED);
+        ReflectionTestUtils.setField(first, "retireReasonCode", "CONTRACT_EXPIRED");
+        appt(2, "RETIREMENT", feb.atEndOfMonth(), DEPT_ROOT, DEPT_ROOT, EmpStatus.RETIRED);
+        HrAppointment draft = appt(3, "RETIREMENT", feb.atDay(2), DEPT_ROOT, DEPT_ROOT, EmpStatus.RETIRED);
+        ReflectionTestUtils.setField(draft, "confirmed", false);
+        HrAppointment original = appt(4, "RETIREMENT", feb.atDay(3), DEPT_ROOT, DEPT_ROOT, EmpStatus.RETIRED);
+        HrAppointment cancel = appt(4, "RETIREMENT", feb.atDay(4), DEPT_ROOT, DEPT_ROOT, EmpStatus.ACTIVE);
+        HrAppointmentCancel link = mock(HrAppointmentCancel.class);
+        when(link.getOriginalApptId()).thenReturn(original.getApptId());
+        when(link.getCancelApptId()).thenReturn(cancel.getApptId());
+        when(cancels.findByEnterCd(ENTER)).thenReturn(List.of(link));
+
+        TrendsView v = service.trends(hrUser(), feb, feb.plusMonths(1), null, true);
+        assertThat(v.months()).containsExactly(new MonthRow("2025-02", 2, 0, 2, -2),
+                new MonthRow("2025-03", 2, 0, 0, 0));
+        assertThat(v.retireReasons()).containsExactly(new CountRow("CONTRACT_EXPIRED", "CONTRACT_EXPIRED이름", 1),
+                new CountRow("VOLUNTARY", "VOLUNTARY이름", 1));
+        assertThat(v.turnoverRatePercent()).isEqualTo(100);
+    }
 
     @Test
     void 과거_기준일_집계는_전보와_퇴직을_반영한다() {

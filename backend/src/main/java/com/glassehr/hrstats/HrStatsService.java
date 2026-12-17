@@ -2,6 +2,7 @@ package com.glassehr.hrstats;
 
 import com.glassehr.appointment.AppointmentDtos.AssignmentView;
 import com.glassehr.appointment.AppointmentService;
+import com.glassehr.appointment.AppointmentService.Retirement;
 import com.glassehr.appointment.EmpStatus;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
@@ -44,7 +45,7 @@ import org.springframework.stereotype.Service;
 
 /**
  * 기본 인원현황(#293). 기준일 인원은 확정 발령 이력({@link AppointmentService#assignmentsOn}, DECISIONS #59)으로 계산한다 —
- * 전보·퇴직이 반영된 과거 기준일도 맞다. 퇴직 사유별·이직률도 같은 이력(사원 행의 퇴직일·퇴직사유 코드)을 쓴다.
+ * 전보·퇴직이 반영된 과거 기준일도 맞다. 퇴사 집계에는 확정·미취소 퇴직 발령을 우선하고 없으면 사원 퇴직일을 쓴다.
  *
  * <p>권한: 인사담당(EMP_READ_ALL)은 법인 전체, 부서장(EMP_READ_DEPT)은 맡은 부서와 모든 하위부서(DeptScope,
  * {@link AuthUser#managedDeptIds()}). 보는 범위를 벗어난 부서는 403, 그 법인에 없는 부서는 404(법인 격리).
@@ -142,6 +143,7 @@ public class HrStatsService {
         LocalDate lastDay = to.atEndOfMonth();
         Scope scope = scope(user, deptId, includeSub, lastDay);
         List<Employee> emps = employees.findByEnterCdOrderByEmpNoAsc(user.enterCd());
+        Map<Long, Retirement> retirements = appointments.confirmedRetirements(user.enterCd());
         List<MonthRow> months = new ArrayList<>();
         Map<String, Long> reasonCounts = new TreeMap<>();
         long headSum = 0;
@@ -161,10 +163,11 @@ public class HrStatsService {
                 if (hire != null && !hire.isBefore(m.atDay(1)) && !hire.isAfter(monthEnd)) {
                     hires++;
                 }
-                LocalDate retire = e.getRetireDate();
+                Retirement appointment = retirements.get(e.getEmpId());
+                LocalDate retire = appointment == null ? e.getRetireDate() : appointment.date();
                 if (retire != null && !retire.isBefore(m.atDay(1)) && !retire.isAfter(monthEnd)) {
                     rets++;
-                    reasonCounts.merge(retireReasonKey(e), 1L, Long::sum);
+                    reasonCounts.merge(retireReasonKey(e, appointment), 1L, Long::sum);
                 }
                 if (s.empStatus() != EmpStatus.RETIRED) {
                     head++;
@@ -247,6 +250,9 @@ public class HrStatsService {
                 throw HrStatsException.forbidden("이 부서의 인원현황을 볼 권한이 없어요");
             }
             target = includeSub ? subtree(deptId, children) : Set.of(deptId);
+            if (includeSub && !all) {
+                target.retainAll(user.managedDeptIds());
+            }
         }
         return new Scope(target, options, names);
     }
@@ -318,9 +324,11 @@ public class HrStatsService {
                 .toList();
     }
 
-    /** 퇴직 사유 코드(사원 행). 없으면 "(미지정)". */
-    private static String retireReasonKey(Employee e) {
-        String code = e.getRetireReasonCode();
+    private static String retireReasonKey(Employee e, Retirement appointment) {
+        String code = appointment == null ? null : appointment.reasonCode();
+        if (code == null || code.isBlank()) {
+            code = e.getRetireReasonCode();
+        }
         return code == null || code.isBlank() ? "(미지정)" : code;
     }
 

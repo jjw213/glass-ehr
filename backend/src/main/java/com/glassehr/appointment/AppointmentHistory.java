@@ -78,6 +78,10 @@ final class AppointmentHistory {
         return active.stream().anyMatch(a -> a.getApptId() == apptId);
     }
 
+    Optional<HrAppointment> retirement() {
+        return active.stream().filter(a -> typeOf(a) == AppointmentType.RETIREMENT).findFirst();
+    }
+
     /** 이력의 마지막 발령. */
     Optional<HrAppointment> last() {
         return active.isEmpty() ? Optional.empty() : Optional.of(active.get(active.size() - 1));

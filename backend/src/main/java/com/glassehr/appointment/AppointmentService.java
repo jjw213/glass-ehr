@@ -198,21 +198,36 @@ public class AppointmentService {
         return out;
     }
 
+    private Map<Long, AppointmentHistory> histories(String enterCd) {
+        Map<Long, List<HrAppointment>> byEmp = appointments.findByEnterCdOrderByEffectiveDateAscApptIdAsc(enterCd)
+                .stream().collect(Collectors.groupingBy(HrAppointment::getEmpId));
+        Map<Long, Long> links = allLinks(enterCd);
+        Map<String, AppointmentType> types = apptTypes.typesOf(enterCd);
+        Map<Long, AppointmentHistory> out = new HashMap<>();
+        for (Employee e : employees.findByEnterCdOrderByEmpNoAsc(enterCd)) {
+            out.put(e.getEmpId(), new AppointmentHistory(e, byEmp.getOrDefault(e.getEmpId(), List.of()), links, types));
+        }
+        return out;
+    }
+
+    public record Retirement(LocalDate date, String reasonCode) {
+    }
+
+    public Map<Long, Retirement> confirmedRetirements(String enterCd) {
+        Map<Long, Retirement> out = new HashMap<>();
+        histories(enterCd).forEach((id, history) -> history.retirement().ifPresent(a ->
+                out.put(id, new Retirement(a.getEffectiveDate(), a.getRetireReasonCode()))));
+        return out;
+    }
+
     /**
      * 그 법인 모든 사원의 기준일 소속·직급·직책·재직상태(사원 ID → 값). 입사일 전 사원은 빠진다.
      * 대상자 조건 평가(#212, docs/common-parts-design.md 1.5)가 사원마다 조회하지 않도록 한 번에 읽는다.
      */
     public Map<Long, AssignmentView> assignmentsOn(String enterCd, LocalDate date) {
-        Map<Long, List<HrAppointment>> byEmp = appointments.findByEnterCdOrderByEffectiveDateAscApptIdAsc(enterCd)
-                .stream().collect(Collectors.groupingBy(HrAppointment::getEmpId));
-        Map<Long, Long> links = allLinks(enterCd);
-        Map<String, AppointmentType> types = apptTypes.typesOf(enterCd);
         Map<Long, AssignmentView> out = new HashMap<>();
-        for (Employee e : employees.findByEnterCdOrderByEmpNoAsc(enterCd)) {
-            new AppointmentHistory(e, byEmp.getOrDefault(e.getEmpId(), List.of()), links, types).stateOn(date)
-                    .ifPresent(s -> out.put(e.getEmpId(), new AssignmentView(e.getEmpId(), date, s.deptId(),
-                            s.jobGradeCode(), s.jobTitleCode(), s.status())));
-        }
+        histories(enterCd).forEach((id, history) -> history.stateOn(date).ifPresent(s ->
+                out.put(id, new AssignmentView(id, date, s.deptId(), s.jobGradeCode(), s.jobTitleCode(), s.status()))));
         return out;
     }
 
