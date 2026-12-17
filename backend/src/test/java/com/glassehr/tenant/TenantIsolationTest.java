@@ -510,11 +510,24 @@ class TenantIsolationTest {
                     .content("{\"roleName\":\"x\",\"permissions\":[]}")).andExpect(status().isNotFound());
         }
 
+        // 사번별 권한 목록(#253)은 현재 법인 계정만: T001 에는 T002 계정이 안 보이고, T002 에는 보인다.
+        mvc.perform(get("/api/admin/roles/users").param("q", otherId).param("size", "200").cookie(t1))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rows[?(@.loginId == '" + otherId + "')]").isEmpty());
+        mvc.perform(get("/api/admin/roles/users").param("q", otherId).cookie(t2))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.rows[?(@.loginId == '" + otherId + "')]").isNotEmpty());
+        mvc.perform(get("/api/admin/roles/users").cookie(t2).param("role", code)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
+
         // 역할이 없으면 거부, 새 역할(ROLE_MANAGE)을 받으면 허용, 역할 권한을 빼면 다시 거부.
         mvc.perform(get("/api/admin/roles").cookie(session(T002, other, thirdId))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/roles/users").cookie(session(T002, other, thirdId))).andExpect(status().isForbidden());
         mvc.perform(csrf(post("/api/admin/roles/" + code + "/members")).cookie(t2).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"loginId\":\"" + thirdId + "\"}")).andExpect(status().isOk());
         mvc.perform(get("/api/admin/roles").cookie(session(T002, other, thirdId))).andExpect(status().isOk());
+        // 새 역할을 받은 계정은 그 역할 필터에 잡히고, ROLE_MANAGE 의 출처가 그 역할이다.
+        mvc.perform(get("/api/admin/roles/users").param("role", code).cookie(t2)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[0].loginId").value(thirdId))
+                .andExpect(jsonPath("$.rows[0].permissions[?(@.permCode == 'ROLE_MANAGE')].fromRoles[0]").value(code));
         // 사용 중인 역할은 지울 수 없다.
         mvc.perform(csrf(delete("/api/admin/roles/" + code)).cookie(t2)).andExpect(status().isConflict());
         mvc.perform(csrf(put("/api/admin/roles/" + code)).cookie(t2).contentType(MediaType.APPLICATION_JSON)

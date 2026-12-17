@@ -2,8 +2,6 @@ package com.glassehr.auth;
 
 import com.glassehr.org.OrgDeptService;
 import com.glassehr.tenant.EnterCompanyGate;
-import java.util.EnumSet;
-import java.util.HashSet;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Component;
@@ -58,28 +56,16 @@ public class DbAuthUserResolver implements AuthUserResolver {
             return Optional.empty();
         }
         AppUser u = found.get();
-        Set<String> roles = new HashSet<>(u.getRoles());
-        // 자동 역할은 DB 에 넣을 수 없게 막았지만(ck_app_user_role_assignable) 한 번 더 걸러낸다.
-        roles.remove(AuthUser.ROLE_DEPT_HEAD);
-        roles.add(AuthUser.ROLE_EMPLOYEE);
         Set<Long> managed = Set.of();
         // 다른 법인으로 전환했으면 부서장 범위는 비운다. 부서장·본인 판단은 주체 법인의 사원 기준이고
         // 그 사원은 현재 법인에 없다(docs/tenant-design.md 4.3).
         if (u.getEmpId() != null && !switched) {
             // 부서장 범위는 계정(주체) 법인의 오늘 조직도에서만 계산한다(#122, docs/tenant-design.md 4장).
             managed = DeptScope.managedBy(org.tree(u.getEnterCd(), org.today()), u.getEmpId());
-            if (!managed.isEmpty()) {
-                roles.add(AuthUser.ROLE_DEPT_HEAD);
-            }
         }
-        Set<Permission> perms = EnumSet.noneOf(Permission.class);
-        for (String code : rolePerms.findPermCodes(tenantId, roles)) {
-            try {
-                perms.add(Permission.valueOf(code));
-            } catch (IllegalArgumentException ignored) {
-                // 코드에 없는 권한은 주지 않는다.
-            }
-        }
+        // 자동 역할(EMPLOYEE·DEPT_HEAD)과 권한 합산은 사번별 권한 목록과 같은 곳에서 계산한다(#253).
+        Set<String> roles = EffectiveRoles.roles(u.getRoles(), !managed.isEmpty());
+        Set<Permission> perms = EffectiveRoles.permissions(rolePerms.findPermCodes(tenantId, roles));
         // 현재 법인이 주체 법인과 다르면 전환 권한(GROUP_ADMIN)이 있고 그 법인이 지금도 사용 가능해야 한다.
         // 전환 뒤 법인이 사용 중지되거나 역할을 회수하면 남은 세션도 쓰지 못하게 한다(401, 다시 로그인).
         // 전환한 법인은 같은 고객사여야 한다(saas-design.md 2.3). 법인이 다른 고객사로 옮겨지면 남은 세션도 끊는다.
