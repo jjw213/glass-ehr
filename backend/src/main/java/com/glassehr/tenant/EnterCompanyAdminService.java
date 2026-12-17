@@ -218,6 +218,8 @@ public class EnterCompanyAdminService {
                 + " FROM attendance_record_policy WHERE enter_cd = ? AND default_yn = 'Y'", by, enterCd));
         // 메뉴 구성(#245, V097): 원본 법인의 대메뉴·화면 배치·이름·숨김. group_id 는 새로 매기고 이름(법인 안 유일)으로 잇는다.
         // 원본에 행이 없으면 복사할 것이 없고, 새 법인은 첫 배포 기본값(nav.ts)으로 보인다(MenuService).
+        // 두 복사 사이에 그룹명이 바뀌지 않도록 MenuService.ensureRows()와 같은 원본 법인 행을 잠근다.
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE", String.class, source);
         copied.put("menu_group", jdbc.update("INSERT INTO menu_group (enter_cd, group_name, icon_key, sort_order)"
                 + " SELECT ?, group_name, icon_key, sort_order FROM menu_group WHERE enter_cd = ?", enterCd, source));
         copied.put("menu_item", jdbc.update("INSERT INTO menu_item (enter_cd, screen_id, group_id, label, short_label,"
