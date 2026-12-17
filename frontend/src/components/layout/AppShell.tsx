@@ -37,6 +37,7 @@ import { AttendanceRecordPoliciesPage } from '../../pages/AttendanceRecordPolici
 import { PayrollInputsPage } from '../../pages/PayrollInputsPage';
 import { AttendanceExceptionsPage } from '../../pages/AttendanceExceptionsPage';
 import { AttendanceClosingPage } from '../../pages/AttendanceClosingPage';
+import { HrStatsPage } from '../../pages/HrStatsPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { moduleEnabled, moduleOf } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
@@ -80,6 +81,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   attendanceRecordPolicies: AttendanceRecordPoliciesPage,
   payrollInputs: PayrollInputsPage,
   attendanceClosing: AttendanceClosingPage,
+  hrStats: () => <HrStatsPage />,
 };
 
 /**
