@@ -39,3 +39,18 @@ SELECT 'T002', p.role_code, p.perm_code
   FROM app_role_permission p
  WHERE NOT EXISTS (SELECT 1 FROM tenant_role_permission t
                     WHERE t.tenant_id = 'T002' AND t.role_code = p.role_code AND t.perm_code = p.perm_code);
+
+-- D001 메뉴 구성(#245): V097 이후에 이 파일을 넣으면 C001 의 메뉴(V097 초기값 = nav.ts)를 복사한다
+-- (EnterCompanyAdminService.createInTenant 와 같은 규칙). V097 전에 넣었으면 V097 이 이미 넣었으므로 건너뛴다.
+INSERT INTO menu_group (enter_cd, group_name, icon_key, sort_order)
+SELECT 'D001', g.group_name, g.icon_key, g.sort_order
+  FROM menu_group g
+ WHERE g.enter_cd = 'C001'
+   AND NOT EXISTS (SELECT 1 FROM menu_group d WHERE d.enter_cd = 'D001');
+INSERT INTO menu_item (enter_cd, screen_id, group_id, label, short_label, sort_order, hidden_yn)
+SELECT 'D001', i.screen_id, ng.group_id, i.label, i.short_label, i.sort_order, i.hidden_yn
+  FROM menu_item i
+  JOIN menu_group og ON og.enter_cd = i.enter_cd AND og.group_id = i.group_id
+  JOIN menu_group ng ON ng.enter_cd = 'D001' AND ng.group_name = og.group_name
+ WHERE i.enter_cd = 'C001'
+   AND NOT EXISTS (SELECT 1 FROM menu_item d WHERE d.enter_cd = 'D001');

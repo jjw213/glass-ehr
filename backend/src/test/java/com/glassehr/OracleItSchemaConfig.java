@@ -629,6 +629,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V095__mobile_gps_punch.sql"))
                     .execute(dataSource);
         }
+        Integer menuGroup = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'MENU_GROUP'",
+                Integer.class);
+        if (menuGroup == null || menuGroup == 0) {
+            // #245: 법인별 메뉴 구성
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V097__menu_config.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

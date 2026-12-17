@@ -166,6 +166,9 @@ class TenantIsolationTest {
                 + " WHERE created_by IN (?, ?))", adminId, otherId);
         jdbc.update("DELETE FROM tenant_webhook WHERE created_by IN (?, ?)", adminId, otherId);
         jdbc.update("DELETE FROM support_login_session WHERE enter_cd = ?", other);
+        // 메뉴 구성 사례(#245)가 만든 대메뉴
+        jdbc.update("DELETE FROM menu_item WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM menu_group WHERE enter_cd = ?", other);
         // SSO 사례(#205)가 만든 설정
         jdbc.update("DELETE FROM tenant_sso_config WHERE updated_by IN (?, ?)", adminId, otherId);
         // 슬랙 알림 사례(#208)가 만든 설정·전송 기록
@@ -384,6 +387,20 @@ class TenantIsolationTest {
                 .andExpect(status().isOk()))).doesNotContain("예시사원격리");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_record_policy WHERE policy_id = ?"
                 + " AND effective_to IS NULL", Integer.class, otherPolicy)).isEqualTo(1);
+        // #245 메뉴 구성: 다른 고객사 법인의 대메뉴 id 로 이름 변경·삭제·순서 저장하면 404, 메뉴에 섞이지 않는다.
+        jdbc.update("INSERT INTO menu_group (enter_cd, group_name, sort_order) VALUES (?, '격리메뉴(예시)', 10)", other);
+        long otherGroup = jdbc.queryForObject("SELECT group_id FROM menu_group WHERE enter_cd = ?", Long.class, other);
+        mvc.perform(csrf(put("/api/admin/menus/groups/" + otherGroup)).cookie(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"바꾼 이름\"}")).andExpect(status().isNotFound());
+        mvc.perform(csrf(delete("/api/admin/menus/groups/" + otherGroup)).cookie(s)).andExpect(status().isNotFound());
+        mvc.perform(csrf(put("/api/admin/menus/order")).cookie(s).contentType(MediaType.APPLICATION_JSON)
+                .content("[{\"groupId\":" + otherGroup + ",\"screenIds\":[]}]")).andExpect(status().isNotFound());
+        assertThat(body(mvc.perform(get("/api/admin/menus").cookie(s)).andExpect(status().isOk())))
+                .doesNotContain("격리메뉴(예시)");
+        assertThat(body(mvc.perform(get("/api/menu").cookie(s)).andExpect(status().isOk())))
+                .doesNotContain("격리메뉴(예시)");
+        assertThat(jdbc.queryForObject("SELECT group_name FROM menu_group WHERE group_id = ?", String.class, otherGroup))
+                .isEqualTo("격리메뉴(예시)");
         assertThat(body(mvc.perform(get("/api/employees").param("includeRetired", "true").cookie(s))
                 .andExpect(status().isOk()))).doesNotContain("예시사원격리");
         // #293 기본 인원현황: 다른 고객사 법인의 부서 ID 로 부르면 404(세션 법인의 조직 트리에 없는 부서).

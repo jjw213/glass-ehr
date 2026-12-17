@@ -216,6 +216,15 @@ public class EnterCompanyAdminService {
                 + " policy_id, effective_from, policy_name, record_mode, change_reason, created_by)"
                 + " SELECT enter_cd, policy_id, DATE '2000-01-01', '기본 정책', 'SCHEDULE', '새 법인 기본값(간주)', ?"
                 + " FROM attendance_record_policy WHERE enter_cd = ? AND default_yn = 'Y'", by, enterCd));
+        // 메뉴 구성(#245, V097): 원본 법인의 대메뉴·화면 배치·이름·숨김. group_id 는 새로 매기고 이름(법인 안 유일)으로 잇는다.
+        // 원본에 행이 없으면 복사할 것이 없고, 새 법인은 첫 배포 기본값(nav.ts)으로 보인다(MenuService).
+        copied.put("menu_group", jdbc.update("INSERT INTO menu_group (enter_cd, group_name, icon_key, sort_order)"
+                + " SELECT ?, group_name, icon_key, sort_order FROM menu_group WHERE enter_cd = ?", enterCd, source));
+        copied.put("menu_item", jdbc.update("INSERT INTO menu_item (enter_cd, screen_id, group_id, label, short_label,"
+                + " sort_order, hidden_yn) SELECT ?, i.screen_id, ng.group_id, i.label, i.short_label, i.sort_order, i.hidden_yn"
+                + " FROM menu_item i JOIN menu_group og ON og.enter_cd = i.enter_cd AND og.group_id = i.group_id"
+                + " JOIN menu_group ng ON ng.enter_cd = ? AND ng.group_name = og.group_name WHERE i.enter_cd = ?",
+                enterCd, enterCd, source));
 
         List<String> skipped = new ArrayList<>();
         int templates = copyTemplates(source, enterCd, by, skipped);

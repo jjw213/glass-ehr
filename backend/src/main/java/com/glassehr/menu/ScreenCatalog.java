@@ -1,0 +1,100 @@
+package com.glassehr.menu;
+
+import com.glassehr.tenant.TenantModules;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 서버가 아는 화면 id 목록 한 곳(#245, docs/menu-permission-design.md 3.1). 화면 = 프론트 {@code frontend/src/nav.ts}
+ * 의 {@code NAV} 항목 하나. 코드에 없는 화면은 메뉴로 만들 수 없다. 순서·이름·모듈은 nav.ts 와 같다
+ * ({@code ScreenCatalogNavSyncTest}). 모듈은 구독 단위라 화면을 다른 대메뉴로 옮겨도 바뀌지 않고,
+ * 처음에는 같은 id 의 대메뉴(menu_group.icon_key)가 기본 대메뉴다.
+ */
+public final class ScreenCatalog {
+
+    /** 화면 하나. required = 숨길 수 없는 필수 화면(이동·이름 변경은 된다, 설계 2장). */
+    public record ScreenDef(String id, String label, String shortLabel, String module, boolean required) {
+    }
+
+    /** 첫 대메뉴(nav.ts MODULES): 모듈 id = 아이콘 키, 이름. 순서는 {@link TenantModules#ALL}. */
+    public record GroupDef(String iconKey, String name) {
+    }
+
+    public static final List<GroupDef> DEFAULT_GROUPS = List.of(
+            new GroupDef(TenantModules.HOME, "홈"),
+            new GroupDef(TenantModules.HR, "인사관리"),
+            new GroupDef(TenantModules.ATTENDANCE, "근태관리"),
+            new GroupDef(TenantModules.PAYROLL, "급여관리"),
+            new GroupDef(TenantModules.APPROVAL, "전자결재"),
+            new GroupDef(TenantModules.MESSAGES, "메시지"),
+            new GroupDef(TenantModules.SYSTEM, "시스템관리"),
+            new GroupDef(TenantModules.SETTINGS, "설정"));
+
+    /** 모든 화면(nav.ts NAV 순서). */
+    public static final List<ScreenDef> ALL = List.of(
+            s("home", "홈", "홈", TenantModules.HOME, true),
+            s("people", "인사정보", "인사", TenantModules.HR, false),
+            s("org", "조직도", "조직", TenantModules.HR, false),
+            s("appointments", "인사발령", "발령", TenantModules.HR, false),
+            s("retirements", "퇴직 처리", "퇴직", TenantModules.HR, false),
+            s("hrStats", "인원현황", "인원", TenantModules.HR, false),
+            s("attendance", "오늘 근무", "근태", TenantModules.ATTENDANCE, false),
+            s("attendanceStatus", "근태 현황", "근태현황", TenantModules.ATTENDANCE, false),
+            s("leaves", "휴가 신청", "휴가", TenantModules.ATTENDANCE, false),
+            s("leavePromotion", "연차 사용 촉진", "연차촉진", TenantModules.ATTENDANCE, false),
+            s("overtime", "연장·휴일근로 신청", "연장근로", TenantModules.ATTENDANCE, false),
+            s("attendanceExceptions", "근태 예외 신청", "근태예외", TenantModules.ATTENDANCE, false),
+            s("flexWork", "근무계획", "근무계획", TenantModules.ATTENDANCE, false),
+            s("holidays", "휴일 달력", "휴일", TenantModules.ATTENDANCE, false),
+            s("familyLeaves", "육아·가족돌봄 휴직", "육아휴직", TenantModules.ATTENDANCE, false),
+            s("workPatterns", "근무유형 관리", "근무유형", TenantModules.ATTENDANCE, false),
+            s("agreements", "서면합의서 관리", "합의서", TenantModules.ATTENDANCE, false),
+            s("attendanceClosing", "근태 마감", "근태마감", TenantModules.ATTENDANCE, false),
+            s("attendanceCodes", "근태코드 관리", "근태코드", TenantModules.ATTENDANCE, false),
+            s("payroll", "급여명세서", "급여", TenantModules.PAYROLL, false),
+            s("payrollInputs", "급여 입력 원장", "입력원장", TenantModules.PAYROLL, false),
+            s("approvals", "전자결재", "결재", TenantModules.APPROVAL, false),
+            s("formRequests", "신청서", "신청서", TenantModules.APPROVAL, false),
+            s("forms", "신청서 양식 관리", "양식", TenantModules.APPROVAL, false),
+            s("messages", "메시지", "메시지", TenantModules.MESSAGES, false),
+            s("codes", "공통코드 관리", "코드", TenantModules.SYSTEM, false),
+            s("enterSettings", "회사 설정", "회사설정", TenantModules.SYSTEM, false),
+            s("enterCompanies", "법인 관리", "법인", TenantModules.SYSTEM, false),
+            s("tenantRoles", "역할·권한", "역할", TenantModules.SYSTEM, true),
+            s("attendanceRecordPolicies", "근태 실적 기준", "실적기준", TenantModules.SYSTEM, false),
+            s("workSiteGeofences", "사업장 좌표·반경", "사업장좌표", TenantModules.SYSTEM, false),
+            s("targetRules", "대상자 조건 미리보기", "대상자", TenantModules.SYSTEM, false),
+            s("apiKeys", "API 키", "API키", TenantModules.SYSTEM, false),
+            s("sso", "회사 계정 로그인(SSO)", "SSO", TenantModules.SYSTEM, false),
+            s("privacyLogs", "개인정보 조회 로그", "로그", TenantModules.SYSTEM, false),
+            s("settings", "설정", "설정", TenantModules.SETTINGS, true));
+
+    private static final Map<String, ScreenDef> BY_ID = index();
+
+    private ScreenCatalog() {
+    }
+
+    private static ScreenDef s(String id, String label, String shortLabel, String module, boolean required) {
+        return new ScreenDef(id, label, shortLabel, module, required);
+    }
+
+    private static Map<String, ScreenDef> index() {
+        Map<String, ScreenDef> m = new LinkedHashMap<>();
+        for (ScreenDef d : ALL) {
+            if (m.put(d.id(), d) != null) {
+                throw new IllegalStateException("화면 id 중복: " + d.id());
+            }
+        }
+        return Map.copyOf(m);
+    }
+
+    public static Optional<ScreenDef> find(String screenId) {
+        return Optional.ofNullable(screenId == null ? null : BY_ID.get(screenId));
+    }
+
+    public static boolean contains(String screenId) {
+        return screenId != null && BY_ID.containsKey(screenId);
+    }
+}
