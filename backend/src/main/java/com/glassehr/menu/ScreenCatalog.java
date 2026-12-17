@@ -40,6 +40,7 @@ public final class ScreenCatalog {
             s("appointments", "인사발령", "발령", TenantModules.HR, false),
             s("retirements", "퇴직 처리", "퇴직", TenantModules.HR, false),
             s("hrStats", "인원현황", "인원", TenantModules.HR, false),
+            s("certificates", "증명서 발급", "증명서", TenantModules.HR, false),
             s("attendance", "오늘 근무", "근태", TenantModules.ATTENDANCE, false),
             s("attendanceStatus", "근태 현황", "근태현황", TenantModules.ATTENDANCE, false),
             s("leaves", "휴가 신청", "휴가", TenantModules.ATTENDANCE, false),

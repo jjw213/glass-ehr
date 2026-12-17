@@ -1,8 +1,10 @@
 package com.glassehr.menu;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.menu.MenuService.MyMenu;
+import com.glassehr.tenant.TenantModules;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -19,6 +21,8 @@ public class MenuController {
         this.service = service;
     }
 
+    // 홈(필수 모듈)과 같이 항상 켜져 있다. 꺼진 모듈의 화면은 결과에서 뺀다.
+    @RequiresModule(TenantModules.HOME)
     @RequiresPermission
     @GetMapping("/api/menu")
     public MyMenu myMenu(AuthUser user) {

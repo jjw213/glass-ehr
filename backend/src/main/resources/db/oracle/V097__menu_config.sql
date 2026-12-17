@@ -25,6 +25,7 @@ CREATE TABLE menu_group (
     CONSTRAINT uq_menu_group_id UNIQUE (group_id),
     CONSTRAINT uq_menu_group_name UNIQUE (enter_cd, group_name),
     CONSTRAINT fk_menu_group_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_menu_group_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_menu_group_name CHECK (TRIM(group_name) IS NOT NULL)
 );
 COMMENT ON TABLE menu_group IS '메뉴 대메뉴 그룹(법인별, #245)';
@@ -41,6 +42,8 @@ CREATE TABLE menu_item (
 
     CONSTRAINT pk_menu_item PRIMARY KEY (enter_cd, screen_id),
     CONSTRAINT fk_menu_item_group FOREIGN KEY (enter_cd, group_id) REFERENCES menu_group (enter_cd, group_id),
+    CONSTRAINT fk_menu_item_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_menu_item_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_menu_item_hidden CHECK (hidden_yn IN ('Y', 'N'))
 );
 COMMENT ON TABLE menu_item IS '메뉴 화면 배치·이름·숨김(법인별, 행 없으면 기본 위치, #245)';
@@ -73,6 +76,7 @@ FROM menu_group g JOIN (
     SELECT 'hr', 'appointments', 30 FROM dual UNION ALL
     SELECT 'hr', 'retirements', 40 FROM dual UNION ALL
     SELECT 'hr', 'hrStats', 50 FROM dual UNION ALL
+    SELECT 'hr', 'certificates', 60 FROM dual UNION ALL
     SELECT 'attendance', 'attendance', 10 FROM dual UNION ALL
     SELECT 'attendance', 'attendanceStatus', 20 FROM dual UNION ALL
     SELECT 'attendance', 'leaves', 30 FROM dual UNION ALL

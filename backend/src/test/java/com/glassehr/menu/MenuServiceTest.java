@@ -82,7 +82,7 @@ class MenuServiceTest {
         assertThat(arranged.get(0).items()).extracting(p -> p.screen().id()).containsExactly("leaves");
         Arranged hr = arranged.get(2);
         assertThat(hr.items()).extracting(p -> p.screen().id())
-                .containsExactly("people", "org", "appointments", "retirements", "hrStats");
+                .containsExactly("people", "org", "appointments", "retirements", "hrStats", "certificates");
         assertThat(arranged.stream().flatMap(a -> a.items().stream()).map(p -> p.screen().id()))
                 .doesNotContain("removedScreen").hasSize(ScreenCatalog.ALL.size());
     }
