@@ -7,6 +7,9 @@ import com.glassehr.code.CommonCodeId;
 import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.contract.EmploymentContract;
 import com.glassehr.contract.EmploymentContractRepository;
+import com.glassehr.document.DocumentDtos.IssueView;
+import com.glassehr.document.DocumentService;
+import com.glassehr.document.DocumentService.CertRow;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeDtos;
 import com.glassehr.employee.EmployeeRepository;
@@ -33,6 +36,7 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -58,21 +62,32 @@ public class RetirementService {
     private final EmploymentContractRepository contracts;
     private final CommonCodeRepository codes;
     private final DismissalNoticeChecker noticeChecker;
+    /** 사용증명서 PDF·문서 번호 발급(문서 양식 엔진, #222). 테스트 생성자에서만 null(PDF 없이 기록만). */
+    private final DocumentService documents;
     private final Clock clock;
 
     @Autowired
     public RetirementService(EmployeeService employeeService, EmployeeRepository employees,
             RetirementCaseRepository cases, RetirementChecklistItemRepository checklist,
             EmploymentCertificateRepository certificates, EmploymentContractRepository contracts,
-            CommonCodeRepository codes, DismissalNoticeChecker noticeChecker) {
-        this(employeeService, employees, cases, checklist, certificates, contracts, codes, noticeChecker,
+            CommonCodeRepository codes, DismissalNoticeChecker noticeChecker, DocumentService documents) {
+        this(employeeService, employees, cases, checklist, certificates, contracts, codes, noticeChecker, documents,
                 Clock.system(SEOUL));
+    }
+
+    /** 단위 테스트용: 문서 엔진 없이(사용증명서 기재 값 검사만 본다). */
+    RetirementService(EmployeeService employeeService, EmployeeRepository employees, RetirementCaseRepository cases,
+            RetirementChecklistItemRepository checklist, EmploymentCertificateRepository certificates,
+            EmploymentContractRepository contracts, CommonCodeRepository codes, DismissalNoticeChecker noticeChecker,
+            Clock clock) {
+        this(employeeService, employees, cases, checklist, certificates, contracts, codes, noticeChecker, null, clock);
     }
 
     RetirementService(EmployeeService employeeService, EmployeeRepository employees, RetirementCaseRepository cases,
             RetirementChecklistItemRepository checklist, EmploymentCertificateRepository certificates,
             EmploymentContractRepository contracts, CommonCodeRepository codes, DismissalNoticeChecker noticeChecker,
-            Clock clock) {
+            DocumentService documents, Clock clock) {
+        this.documents = documents;
         this.employeeService = employeeService;
         this.employees = employees;
         this.cases = cases;
@@ -253,11 +268,38 @@ public class RetirementService {
         }
         String itemsText = items.stream().map(Enum::name).collect(Collectors.joining(","));
         String purpose = req.purpose() == null || req.purpose().isBlank() ? null : req.purpose().strip();
-        EmploymentCertificate cert = certificates.saveAndFlush(new EmploymentCertificate(e.getEnterCd(), empId, req.requestedOn(),
-                itemsText, purpose, new EmploymentCertificate.Content(e.getName(), useFrom, useTo, jobType, position,
-                        wage, wageUnit, retireReason), actor, now()));
+        EmploymentCertificate.Content content = new EmploymentCertificate.Content(e.getName(), useFrom, useTo, jobType,
+                position, wage, wageUnit, retireReason);
+        // 문서 양식 엔진으로 PDF·문서 번호 발급(#222). 같은 트랜잭션이라 기록 저장이 실패하면 함께 취소된다.
+        IssueView doc = documents == null ? null : documents.issueUseCertificate(e.getEnterCd(), empId,
+                req.requestedOn(), rows(items, content), purpose, actor);
+        EmploymentCertificate cert = certificates.saveAndFlush(new EmploymentCertificate(e.getEnterCd(), empId,
+                req.requestedOn(), itemsText, purpose, content, doc == null ? null : doc.issueId(),
+                doc == null ? null : doc.docNo(), actor, now()));
         return view(cert, e.getEmpNo());
     }
+
+    /** 문서에 적을 기재 항목 줄. 근로기준법 제39조 제2항: 요구한 항목만, 제1항 순서(사용 기간·업무 종류·지위·임금). */
+    private static List<CertRow> rows(Set<CertificateItem> items, EmploymentCertificate.Content c) {
+        List<CertRow> rows = new ArrayList<>();
+        for (CertificateItem item : items) { // EnumSet 은 선언 순서
+            switch (item) {
+                case USE_PERIOD -> rows.add(new CertRow("사용 기간",
+                        c.useFrom() + " ~ " + (c.useTo() == null ? "현재 재직 중" : c.useTo().toString())));
+                case JOB_TYPE -> rows.add(new CertRow("업무 종류", c.jobType()));
+                case POSITION -> rows.add(new CertRow("지위", c.positionText()));
+                case WAGE -> rows.add(new CertRow("임금", (c.wageUnitCode() == null ? ""
+                        : WAGE_UNIT_LABEL.getOrDefault(c.wageUnitCode(), c.wageUnitCode()) + " ")
+                        + String.format("%,d원", c.wageAmount())));
+                case RETIRE_REASON -> rows.add(new CertRow("퇴직 사유", c.retireReason()));
+            }
+        }
+        return rows;
+    }
+
+    /** 근로계약 임금 지급 단위 코드 이름(화면 WAGE_UNIT_LABEL 과 같다). */
+    private static final Map<String, String> WAGE_UNIT_LABEL = Map.of("HOURLY", "시급", "DAILY", "일급",
+            "WEEKLY", "주급", "MONTHLY", "월급", "ANNUAL", "연봉");
 
     public List<CertificateView> certificates(String enterCd, long empId) {
         Employee e = loadEmployee(enterCd, empId);
@@ -311,7 +353,8 @@ public class RetirementService {
                 .map(String::strip).map(CertificateItem::valueOf).sorted().toList();
         return new CertificateView(c.getCertId(), c.getEmpId(), empNo, c.getRequestedOn(), items, c.getPurpose(),
                 c.getEmpName(), c.getUseFrom(), c.getUseTo(), c.getJobType(), c.getPositionText(), c.getWageAmount(),
-                c.getWageUnitCode(), c.getRetireReason(), c.getIssuedBy(), c.getIssuedAt());
+                c.getWageUnitCode(), c.getRetireReason(), c.getIssuedBy(), c.getIssuedAt(), c.getDocIssueId(),
+                c.getDocNo());
     }
 
     // ---------------------------------------------------------------- 공통

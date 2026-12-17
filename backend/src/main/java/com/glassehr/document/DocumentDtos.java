@@ -47,6 +47,12 @@ public final class DocumentDtos {
             @Size(max = 200, message = "용도는 200자까지예요") String purpose) {
     }
 
+    /** 사원 셀프 발급 신청(#222). 사원은 세션 계정에서 꺼낸다. 용도는 화면에서 고른 값(직접 입력 포함). */
+    public record SelfIssueRequest(
+            @NotBlank(message = "발급할 문서를 골라 주세요") String kind,
+            @NotBlank(message = "용도를 골라 주세요") @Size(max = 200, message = "용도는 200자까지예요") String purpose) {
+    }
+
     public record IssueView(long issueId, String docNo, long templateId, long versionId, String kind,
             String kindLabel, long empId, String empNo, String empName, String purpose, String sha256,
             String issuedBy, LocalDateTime issuedAt) {
