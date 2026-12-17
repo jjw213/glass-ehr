@@ -127,6 +127,9 @@ public class DocumentService {
         if (!t.use()) {
             throw DocumentException.conflict("사용 안 함으로 바꾼 양식이라 발급할 수 없어요");
         }
+        if (kindOf(t) == DocKind.USE_CERT) {
+            throw DocumentException.badRequest("사용증명서는 퇴직 처리에서 기재 항목을 선택해 발급해 주세요");
+        }
         return issueWith(enterCd, t, req.empId(), req.purpose(), Map.of(), actor, now());
     }
 
@@ -144,6 +147,9 @@ public class DocumentService {
         LocalDateTime at = now();
         DocumentStore.EmployeeFacts emp = store.employeeFacts(enterCd, empId, at.toLocalDate())
                 .orElseThrow(() -> DocumentException.notFound("사원이 없어요: " + empId));
+        if (emp.hireDate().isAfter(at.toLocalDate())) {
+            throw DocumentException.conflict("입사일부터 증명서를 발급할 수 있어요");
+        }
         if (kind == DocKind.EMPLOYMENT_CERT && emp.retireDate() != null && emp.retireDate().isBefore(at.toLocalDate())) {
             throw DocumentException.conflict("퇴직한 사원은 재직증명서를 발급할 수 없어요. 경력증명서를 골라 주세요");
         }

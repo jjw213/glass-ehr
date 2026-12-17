@@ -12,6 +12,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.glassehr.document.DocumentDtos.IssueRequest;
 import com.glassehr.document.DocumentDtos.SelfIssueRequest;
 import com.glassehr.document.DocumentService.CertRow;
 import java.time.Clock;
@@ -25,6 +26,8 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 
@@ -99,6 +102,31 @@ class DocumentSelfIssueTest {
         when(store.employeeFacts(A, 5L, TODAY)).thenReturn(Optional.of(emp(LocalDate.of(2026, 12, 31))));
         service.selfIssue(A, 5L, new SelfIssueRequest("CAREER_CERT", "이직"), "u1");
         assertThat(issuedText()).contains("2020-03-02 ~ 현재").contains("시험 업무");
+    }
+
+    @Test
+    void 일반_발급으로_사용증명서를_발급할_수_없다() {
+        when(store.template(A, 20L)).thenReturn(Optional.of(
+                new DocumentStore.Template(20L, "USE_CERT", "사용증명서", true, AT)));
+        assertThatThrownBy(() -> service.issue(A, 20L, new IssueRequest(5L, "은행"), "u1"))
+                .isInstanceOfSatisfying(DocumentException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        verify(store, never()).versionAt(any(), anyLong(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"EMPLOYMENT_CERT", "CAREER_CERT"})
+    void 셀프_발급은_입사_전에는_거부하고_입사_당일부터_허용한다(String kind) {
+        var req = new SelfIssueRequest(kind, "은행");
+        when(store.employeeFacts(A, 5L, TODAY)).thenReturn(Optional.of(
+                new DocumentStore.EmployeeFacts(5L, "E005", "예시사원", "개발팀", TODAY.plusDays(1), null, "예시회사")));
+        assertThatThrownBy(() -> service.selfIssue(A, 5L, req, "u1"))
+                .isInstanceOfSatisfying(DocumentException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(store, never()).activeTemplateId(any(), any());
+
+        noTemplateYet(DocKind.valueOf(kind));
+        when(store.employeeFacts(A, 5L, TODAY)).thenReturn(Optional.of(
+                new DocumentStore.EmployeeFacts(5L, "E005", "예시사원", "개발팀", TODAY, null, "예시회사")));
+        assertThat(service.selfIssue(A, 5L, req, "u1").docNo()).isEqualTo("DOC-20261210-X");
     }
 
     @Test
