@@ -198,7 +198,7 @@ describe('퇴직 처리 화면', () => {
 
   it('문서 양식 엔진으로 발급한 사용증명서는 문서 번호와 보관된 PDF 내려받기를 보인다(#222)', async () => {
     const api = fakeApi();
-    api.issueCertificate.mockResolvedValue(cert({ docIssueId: 41, docNo: 'DOC-20261116-ABCD2345' }));
+    vi.mocked(api.issueCertificate).mockResolvedValue(cert({ docIssueId: 41, docNo: 'DOC-20261116-ABCD2345' }));
     const file = { blob: new Blob(['%PDF']), filename: '사용증명서.pdf' };
     const docs = { selfIssue: vi.fn(), myIssues: vi.fn(), myPdf: vi.fn(), issuePdf: vi.fn(async () => file) };
     const saveFile = vi.fn();

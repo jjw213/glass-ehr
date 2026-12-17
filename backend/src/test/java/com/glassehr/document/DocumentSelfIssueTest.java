@@ -64,7 +64,8 @@ class DocumentSelfIssueTest {
         verify(store).insertIssue(eq(A), anyString(), anyLong(), anyLong(), anyString(), eq(5L), any(), pdf.capture(),
                 anyString(), any(), any());
         try (PDDocument doc = Loader.loadPDF(pdf.getValue())) {
-            return new PDFTextStripper().getText(doc);
+            // 제목의 letter-spacing 때문에 글꼴 폭에 따라 추출 공백 수가 달라져 연속 공백을 하나로 맞춘다
+            return new PDFTextStripper().getText(doc).replaceAll("[ \\t]+", " ");
         }
     }
 
