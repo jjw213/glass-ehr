@@ -140,6 +140,7 @@ public class LoginController {
      * 세션 ID 는 그대로 둔다(로그인 주체가 바뀌지 않음). 전환은 접속기록에 남긴다(LoginService.switchEnter).
      */
     @PostMapping("/api/auth/switch-enter")
+    @ScreenExempt("법인 전환(모든 화면 공통 머리)")
     @RequiresPermission(Permission.ENTER_SWITCH)
     @BlockedDuringSupport
     public ResponseEntity<?> switchEnter(@RequestBody(required = false) SwitchRequest body, AuthUser user,
@@ -169,6 +170,7 @@ public class LoginController {
      * 고객사는 세션(주체 법인)에서만 정하고 요청으로 받지 않는다. ENTER_SWITCH 권한이 없으면 403.
      */
     @GetMapping("/api/auth/switch-enters")
+    @ScreenExempt("법인 전환 목록(부트스트랩)")
     @RequiresPermission(Permission.ENTER_SWITCH)
     public ResponseEntity<List<SwitchTargetView>> switchTargets(AuthUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.switchTargets(user).stream()

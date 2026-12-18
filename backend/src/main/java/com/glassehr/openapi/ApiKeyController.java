@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.openapi.ApiKeyService.ApiKeyException;
 import com.glassehr.openapi.ApiKeyService.CallLog;
 import com.glassehr.openapi.ApiKeyService.IssueRequest;
@@ -38,6 +39,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api/admin/api-keys")
+@Screen("apiKeys")
 public class ApiKeyController {
 
     private final ApiKeyService service;

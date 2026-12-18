@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import com.glassehr.webhook.SlackService.AdminView;
 import com.glassehr.webhook.SlackService.SaveRequest;
@@ -29,6 +30,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api/admin/slack")
+// 아직 화면이 없다. 같은 API_KEY_MANAGE 관리 기능이라 API 키 화면 권한으로 본다.
+@Screen("apiKeys")
 public class SlackController {
 
     private final SlackService service;

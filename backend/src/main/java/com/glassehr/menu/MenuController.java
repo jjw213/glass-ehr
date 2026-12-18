@@ -3,6 +3,7 @@ package com.glassehr.menu;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.ScreenExempt;
 import com.glassehr.menu.MenuService.MyMenu;
 import com.glassehr.tenant.TenantModules;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,6 +26,7 @@ public class MenuController {
     @RequiresModule(TenantModules.HOME)
     @RequiresPermission
     @GetMapping("/api/menu")
+    @ScreenExempt("내 메뉴(부트스트랩·법인 전환)")
     public MyMenu myMenu(AuthUser user) {
         return service.myMenu(user);
     }

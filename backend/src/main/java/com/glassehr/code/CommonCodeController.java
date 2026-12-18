@@ -14,6 +14,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenExempt;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.util.Arrays;
@@ -53,6 +55,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api")
+@Screen("codes")
 public class CommonCodeController {
 
     private final CommonCodeService service;
@@ -75,6 +78,7 @@ public class CommonCodeController {
     }
 
     @GetMapping("/codes")
+    @ScreenExempt("인사정보·발령·조직도·퇴직·인원현황·신청서 입력칸 등 여러 화면이 쓰는 사용 중 코드 이름 목록(로그인 사용자 모두)")
     @RequiresPermission
     public Map<String, List<CodeView>> activeCodes(@RequestParam("groups") String groups, AuthUser user) {
         List<String> list = Arrays.stream(groups.split(",")).map(String::strip).filter(s -> !s.isEmpty()).toList();
@@ -82,6 +86,7 @@ public class CommonCodeController {
     }
 
     @GetMapping("/code-groups")
+    @ScreenExempt("공통코드·근태코드·신청서 양식·대상자 조건 등 여러 화면이 읽는 코드 조회(지금처럼 로그인 사용자 모두, #247)")
     @RequiresPermission
     public List<CodeGroupView> groups(AuthUser user) {
         return service.listGroups(user.enterCd());
@@ -109,6 +114,7 @@ public class CommonCodeController {
     }
 
     @GetMapping("/code-groups/{groupCode}/codes")
+    @ScreenExempt("공통코드·근태코드·신청서 양식·대상자 조건 등 여러 화면이 읽는 코드 조회(지금처럼 로그인 사용자 모두, #247)")
     @RequiresPermission
     public List<CodeListItem> codes(@PathVariable String groupCode,
             @RequestParam(name = "includeInactive", defaultValue = "false") boolean includeInactive, AuthUser user) {
@@ -117,6 +123,7 @@ public class CommonCodeController {
 
     /** 그룹의 처리방식 목록(#141). 서버 고정 목록이고 처리방식이 없는 그룹은 빈 목록. */
     @GetMapping("/code-groups/{groupCode}/sys-types")
+    @ScreenExempt("공통코드·근태코드 화면이 읽는 서버 고정 처리방식 목록(지금처럼 로그인 사용자 모두, #247)")
     @RequiresPermission
     public List<CodeSysTypes.SysType> sysTypes(@PathVariable String groupCode, AuthUser user) {
         return service.sysTypes(user.enterCd(), groupCode);
@@ -153,6 +160,7 @@ public class CommonCodeController {
 
     /** table 이 없으면 테이블별 건수, 있으면 그 테이블의 행 목록(EMP_READ_ALL 필요). */
     @GetMapping("/code-groups/{groupCode}/codes/{code}/usages")
+    @ScreenExempt("사용처 건수는 지금처럼 로그인 사용자 모두. 행 목록은 EMP_READ_ALL 로 따로 막는다(#247)")
     @RequiresPermission
     public Object usages(@PathVariable String groupCode, @PathVariable String code,
             @RequestParam(name = "table", required = false) String table,

@@ -1,6 +1,7 @@
 package com.glassehr.menu;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.menu.ScreenCatalog.GroupDef;
 import com.glassehr.menu.ScreenCatalog.ScreenDef;
 import com.glassehr.tenant.TenantModuleResolver;
@@ -12,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -161,10 +163,15 @@ public class MenuService {
 
     /** 사용자 메뉴: 숨긴 화면·꺼진 모듈의 화면을 빼고, 빈 대메뉴도 뺀다. */
     static MyMenu toMyMenu(List<Arranged> arranged, Set<String> enabledModules) {
+        return toMyMenu(arranged, enabledModules, s -> true);
+    }
+
+    /** viewable = 사용자가 조회 권한을 가진 화면인가(#247). */
+    static MyMenu toMyMenu(List<Arranged> arranged, Set<String> enabledModules, Predicate<String> viewable) {
         List<MenuGroupView> groups = new ArrayList<>();
         for (Arranged a : arranged) {
             List<MenuItemView> items = a.items().stream()
-                    .filter(p -> !p.hidden() && enabledModules.contains(p.screen().module()))
+                    .filter(p -> !p.hidden() && enabledModules.contains(p.screen().module()) && viewable.test(p.screen().id()))
                     .map(p -> new MenuItemView(p.screen().id(), p.label(), p.shortLabel()))
                     .toList();
             if (!items.isEmpty()) {
@@ -188,10 +195,11 @@ public class MenuService {
 
     // ---- 사용자 API ----
 
-    /** 로그인 사용자의 메뉴(숨김·꺼진 모듈 제외). 화면 권한은 메뉴권한 후속 이슈에서 반영한다. */
+    /** 로그인 사용자의 메뉴(숨김·꺼진 모듈·조회 권한 없는 화면 제외, #247). */
     @Transactional(readOnly = true)
     public MyMenu myMenu(AuthUser user) {
-        return toMyMenu(load(user.enterCd()), modules.enabledModules(user.tenantId()));
+        return toMyMenu(load(user.enterCd()), modules.enabledModules(user.tenantId()),
+                s -> user.can(s, ScreenAction.VIEW));
     }
 
     // ---- 관리 API ----

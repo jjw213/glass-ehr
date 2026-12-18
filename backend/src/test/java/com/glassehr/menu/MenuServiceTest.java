@@ -88,6 +88,23 @@ class MenuServiceTest {
     }
 
     @Test
+    void 조회_권한이_없는_화면은_내_메뉴에서_빠진다() {
+        // 일반 사원(권한 없음)은 nav.ts 처럼 역할·권한 조건이 있는 관리 화면을 보지 못한다(#247).
+        AuthUser emp = new AuthUser("T001", "C001", "C001", "emp", 1L, Set.of("EMPLOYEE"), Set.of(), Set.of(), "127.0.0.1");
+        MyMenu menu = MenuService.toMyMenu(MenuService.arrange(List.of(), List.of()), ALL_MODULES,
+                s -> emp.can(s, com.glassehr.auth.ScreenAction.VIEW));
+        assertThat(flatIds(menu)).contains("home", "people", "leaves", "payroll", "settings")
+                .doesNotContain("codes", "appointments", "apiKeys", "tenantRoles", "menus", "hrStats", "payrollInputs");
+        assertThat(menu.groups()).extracting(MenuGroupView::iconKey).doesNotContain("system");
+        // 화면 권한이 있으면 보인다
+        AuthUser custom = new AuthUser("T001", "C001", "C001", "c", null, Set.of("CUSTOM"), Set.of(), Set.of(), "127.0.0.1",
+                null, java.util.Map.of("codes", java.util.EnumSet.of(com.glassehr.auth.ScreenAction.VIEW)));
+        MyMenu customMenu = MenuService.toMyMenu(MenuService.arrange(List.of(), List.of()), ALL_MODULES,
+                s -> custom.can(s, com.glassehr.auth.ScreenAction.VIEW));
+        assertThat(flatIds(customMenu)).containsExactly("codes");
+    }
+
+    @Test
     void 숨긴_화면과_꺼진_모듈의_화면은_사용자_메뉴에서_빠지고_빈_대메뉴도_빠진다() {
         List<GroupRow> gs = defaultGroups();
         long payroll = gs.get(3).groupId();

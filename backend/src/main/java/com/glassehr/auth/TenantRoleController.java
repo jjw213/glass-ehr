@@ -43,6 +43,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api/admin/roles")
+@Screen("tenantRoles")
 public class TenantRoleController {
 
     private final TenantRoleService service;

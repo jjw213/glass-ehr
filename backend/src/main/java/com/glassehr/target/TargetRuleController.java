@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.ScreenExempt;
 import com.glassehr.employee.BizSiteRepository;
 import com.glassehr.org.OrgDeptService;
 import com.glassehr.target.TargetEvaluator.TargetPreview;
@@ -31,6 +32,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.HR)
 @RequestMapping("/api/target-rules")
+// 대상자 조건 편집 부품의 저장 없는 조회 API 다. 화면 권한은 부품을 쓰는 화면(양식·근태 실적 기준 등)의 저장 API 가
+// 검사하고, 여기는 지금처럼 기능 권한만 본다(#247 첫 배포 동작 유지 — 급여 역할도 지금 기능 권한으로 부를 수 있다).
+@ScreenExempt("대상자 조건 편집 부품의 공통 조회(사업장 선택지·미리보기), 기능 권한으로 검사")
 public class TargetRuleController {
 
     private final TargetEvaluator evaluator;

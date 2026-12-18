@@ -54,3 +54,12 @@ SELECT 'D001', i.screen_id, ng.group_id, i.label, i.short_label, i.sort_order, i
   JOIN menu_group ng ON ng.enter_cd = 'D001' AND ng.group_name = og.group_name
  WHERE i.enter_cd = 'C001'
    AND NOT EXISTS (SELECT 1 FROM menu_item d WHERE d.enter_cd = 'D001');
+
+-- D001 역할별 화면 권한(#247): V098 이후에 이 파일을 넣으면 C001 의 화면 권한(V098 초기값)을 T002 에 있는 역할만 복사한다
+-- (EnterCompanyAdminService.createInTenant 와 같은 규칙). V098 전에 넣었으면 V098 이 이미 넣었으므로 건너뛴다.
+INSERT INTO role_screen_perm (enter_cd, role_code, screen_id, view_yn, write_yn, delete_yn)
+SELECT 'D001', p.role_code, p.screen_id, p.view_yn, p.write_yn, p.delete_yn
+  FROM role_screen_perm p
+ WHERE p.enter_cd = 'C001'
+   AND EXISTS (SELECT 1 FROM tenant_role r WHERE r.tenant_id = 'T002' AND r.role_code = p.role_code)
+   AND NOT EXISTS (SELECT 1 FROM role_screen_perm d WHERE d.enter_cd = 'D001');

@@ -4,7 +4,9 @@ import com.glassehr.employee.RequestActor;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
@@ -20,19 +22,45 @@ import java.util.TreeSet;
  * @param managedDeptIds 부서장으로 맡은 부서와 모든 하위부서(오늘 기준). 부서장이 아니면 빈 집합
  * @param clientIp       접속 IP(로그용)
  * @param support        사용자 지원 전환 중이면 관리자 정보(#197). 이때 나머지 값은 모두 대상자 기준이다. 평소엔 null
+ * @param screens        현재 법인에서 할 수 있는 화면별 동작(#247, role_screen_perm 역할 합, 숨긴 화면 제외).
+ *                       화면 id → {VIEW, WRITE, DELETE} 일부. 없는 화면은 권한 없음
  */
 public record AuthUser(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
-        Set<String> roles, Set<Permission> permissions, Set<Long> managedDeptIds, String clientIp, SupportContext support) {
+        Set<String> roles, Set<Permission> permissions, Set<Long> managedDeptIds, String clientIp, SupportContext support,
+        Map<String, Set<ScreenAction>> screens) {
 
-    /** 지원 전환이 아닌 평소 사용자. */
+    /** 지원 전환이 아닌 평소 사용자. 화면 권한은 첫 배포 초기값 규칙(역할·권한 → 화면)으로 정한다. */
     public AuthUser(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
             Set<String> roles, Set<Permission> permissions, Set<Long> managedDeptIds, String clientIp) {
         this(tenantId, enterCd, homeEnterCd, loginId, empId, roles, permissions, managedDeptIds, clientIp, null);
     }
 
+    /** 화면 권한을 첫 배포 초기값 규칙({@link ScreenPermissions#defaultsForUser})으로 정한 사용자. */
+    public AuthUser(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
+            Set<String> roles, Set<Permission> permissions, Set<Long> managedDeptIds, String clientIp, SupportContext support) {
+        this(tenantId, enterCd, homeEnterCd, loginId, empId, roles, permissions, managedDeptIds, clientIp, support,
+                ScreenPermissions.defaultsForUser(roles, permissions));
+    }
+
     /** 같은 사용자에 지원 전환 정보를 붙인 값. */
     public AuthUser withSupport(SupportContext ctx) {
-        return new AuthUser(tenantId, enterCd, homeEnterCd, loginId, empId, roles, permissions, managedDeptIds, clientIp, ctx);
+        return new AuthUser(tenantId, enterCd, homeEnterCd, loginId, empId, roles, permissions, managedDeptIds, clientIp, ctx,
+                screens);
+    }
+
+    /** 나열한 화면 중 하나라도 그 동작을 할 수 있나(여러 화면이 쓰는 API, 설계 5.1). */
+    public boolean canAny(String[] screenIds, ScreenAction action) {
+        for (String s : screenIds) {
+            if (can(s, action)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean can(String screenId, ScreenAction action) {
+        Set<ScreenAction> acts = screens.get(screenId);
+        return acts != null && acts.contains(action);
     }
 
     public static final String ROLE_ADMIN = "ADMIN";
@@ -48,6 +76,13 @@ public record AuthUser(String tenantId, String enterCd, String homeEnterCd, Stri
         permissions = permissions.isEmpty() ? Collections.unmodifiableSet(EnumSet.noneOf(Permission.class))
                 : Collections.unmodifiableSet(EnumSet.copyOf(permissions));
         managedDeptIds = Collections.unmodifiableSet(new LinkedHashSet<>(managedDeptIds));
+        Map<String, Set<ScreenAction>> sc = new TreeMap<>();
+        (screens == null ? Map.<String, Set<ScreenAction>>of() : screens).forEach((k, v) -> {
+            if (v != null && !v.isEmpty()) {
+                sc.put(k, Collections.unmodifiableSet(EnumSet.copyOf(v)));
+            }
+        });
+        screens = Collections.unmodifiableMap(sc);
     }
 
     public boolean has(Permission p) {

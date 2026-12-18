@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.EnterSettingService.SettingChange;
 import com.glassehr.tenant.EnterSettingService.SettingException;
 import com.glassehr.tenant.EnterSettingService.SettingView;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api/enter-settings")
+@Screen("enterSettings")
 public class EnterSettingController {
 
     private final EnterSettingService service;

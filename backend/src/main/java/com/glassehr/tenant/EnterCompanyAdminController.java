@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.EnterCompanyAdminService.ActiveRequest;
 import com.glassehr.tenant.EnterCompanyAdminService.AdminException;
 import com.glassehr.tenant.EnterCompanyAdminService.CompanyView;
@@ -37,6 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api/admin/enter-companies")
+@Screen("enterCompanies")
 public class EnterCompanyAdminController {
 
     private final EnterCompanyAdminService service;

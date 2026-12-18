@@ -6,6 +6,8 @@ import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenExempt;
 import com.glassehr.tenant.TenantModules;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
@@ -36,6 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequestMapping("/api/support-login")
+@Screen("settings") // 후보·자격·시작은 설정 화면(설계 7장). 상태·종료는 메서드에서 @ScreenExempt
 public class SupportLoginController {
 
     private final SupportLoginService service;
@@ -84,6 +87,7 @@ public class SupportLoginController {
     }
 
     @GetMapping("/current")
+    @ScreenExempt("지원 전환 상태(전환 중 모든 화면, 대상자 화면 권한과 무관)")
     @RequiresPermission
     public ResponseEntity<SupportContext.Status> current(AuthUser user) {
         if (user.support() == null) {
@@ -94,6 +98,7 @@ public class SupportLoginController {
     }
 
     @PostMapping("/end")
+    @ScreenExempt("지원 전환 종료(전환 중 모든 화면의 배너, 대상자 화면 권한과 무관)")
     @RequiresPermission
     public ResponseEntity<Void> end(AuthUser user, HttpServletRequest req) {
         if (user.support() != null) {
