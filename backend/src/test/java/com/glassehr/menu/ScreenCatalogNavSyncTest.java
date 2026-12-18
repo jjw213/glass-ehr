@@ -56,8 +56,9 @@ class ScreenCatalogNavSyncTest {
     }
 
     @Test
-    void 필수_화면은_홈_설정_역할권한이다() {
+    void 필수_화면은_홈_설정_역할권한_메뉴관리다() {
+        // 설계 2장: 메뉴 관리(menus)는 #246 에서 더하면서 필수 화면이 된다.
         assertThat(ScreenCatalog.ALL.stream().filter(ScreenDef::required).map(ScreenDef::id))
-                .containsExactlyInAnyOrder("home", "settings", "tenantRoles");
+                .containsExactlyInAnyOrder("home", "settings", "tenantRoles", "menus");
     }
 }

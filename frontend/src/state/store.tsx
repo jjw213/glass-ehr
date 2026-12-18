@@ -2,13 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, type MessagePage } from '../api';
 import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler, SUPPORT_ENDED } from '../api/http';
 import { approvalApi, type DocSummary } from '../api/overtime';
+import { menuApi, type MyMenu } from '../api/menus';
 import { moduleEnabled } from '../nav';
 
 const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
 export const shouldRestoreServerSession = (mode: 'http' | 'mock') => mode === 'http';
 
-export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'leaves' | 'leavePromotion' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso' | 'targetRules' | 'forms' | 'formRequests' | 'attendanceStatus' | 'attendanceRecordPolicies' | 'attendanceExceptions' | 'payrollInputs' | 'attendanceClosing' | 'workSiteGeofences' | 'hrStats' | 'certificates';
-export const PAGE_IDS: PageId[] = ['home', 'attendance', 'attendanceStatus','flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'leaves', 'leavePromotion', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso', 'targetRules', 'forms', 'formRequests', 'attendanceRecordPolicies', 'attendanceExceptions', 'payrollInputs', 'attendanceClosing', 'workSiteGeofences', 'hrStats', 'certificates'];
+export type PageId = 'home' | 'attendance' | 'flexWork' | 'payroll' | 'approvals' | 'messages' | 'people' | 'org' | 'settings' | 'codes' | 'workPatterns' | 'holidays' | 'agreements' | 'familyLeaves' | 'retirements' | 'appointments' | 'privacyLogs' | 'overtime' | 'leaves' | 'leavePromotion' | 'attendanceCodes' | 'enterSettings' | 'enterCompanies' | 'tenantRoles' | 'apiKeys' | 'sso' | 'targetRules' | 'forms' | 'formRequests' | 'attendanceStatus' | 'attendanceRecordPolicies' | 'attendanceExceptions' | 'payrollInputs' | 'attendanceClosing' | 'workSiteGeofences' | 'hrStats' | 'certificates' | 'menus';
+export const PAGE_IDS: PageId[] = ['home', 'attendance', 'attendanceStatus','flexWork', 'payroll', 'approvals', 'messages', 'people', 'org', 'settings', 'codes', 'workPatterns', 'holidays', 'agreements', 'familyLeaves', 'retirements', 'appointments', 'privacyLogs', 'overtime', 'leaves', 'leavePromotion', 'attendanceCodes', 'enterSettings', 'enterCompanies', 'tenantRoles', 'apiKeys', 'sso', 'targetRules', 'forms', 'formRequests', 'attendanceRecordPolicies', 'attendanceExceptions', 'payrollInputs', 'attendanceClosing', 'workSiteGeofences', 'hrStats', 'certificates', 'menus'];
 export type SceneId = 'sunset' | 'dawn' | 'night';
 
 interface Toast { id: number; text: string }
@@ -48,6 +49,11 @@ interface Store {
   /** 결재를 처리한 뒤 대기 목록을 다시 받는다. */
   refreshApprovals: () => void;
   pendingCount: number; unreadCount: number;
+
+  /** 서버 메뉴(#246). null = 받기 전·실패 → nav.ts 기본 배치. */
+  menu: MyMenu | null;
+  /** 메뉴 관리에서 저장한 뒤 내 메뉴를 다시 받는다. */
+  refreshMenu: () => void;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -273,6 +279,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => { alive = false; };
   }, [sessionMe, page, approvalReload]);
 
+  /*
+   * 서버 메뉴(#246, GET /api/menu). 로그인·법인 전환·지원 전환으로 세션 사용자가 바뀌면 다시 받는다.
+   * 받기 전·실패하면 null → 메뉴는 nav.ts 기본 배치로 그린다(오류 토스트 없음).
+   */
+  const [menu, setMenu] = useState<MyMenu | null>(null);
+  const [menuReload, setMenuReload] = useState(0);
+  const refreshMenu = useCallback(() => setMenuReload((n) => n + 1), []);
+  useEffect(() => {
+    if (!sessionMe) { setMenu(null); return; }
+    let alive = true;
+    menuApi.my().then((m) => { if (alive) setMenu(m); }, () => { if (alive) setMenu(null); });
+    return () => { alive = false; };
+  }, [sessionMe, menuReload]);
+
   const refreshThreads = useCallback(async () => {
     const r = await guard(() => api.threads());
     if (r) patch({ threads: r });
@@ -301,7 +321,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     pendingApprovals, refreshApprovals,
     pendingCount: pendingApprovals.length,
     unreadCount: data?.threads.reduce((s, t) => s + t.unread, 0) ?? 0,
-  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals]);
+    menu, refreshMenu,
+  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals, menu, refreshMenu]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

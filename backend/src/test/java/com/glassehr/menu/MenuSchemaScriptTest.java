@@ -17,6 +17,9 @@ import org.springframework.core.io.ClassPathResource;
  */
 class MenuSchemaScriptTest {
 
+    /** V097 다음 이슈에서 코드에 더한 화면(마이그레이션 행 없음). 메뉴 관리(#246). */
+    private static final List<String> ADDED_AFTER_V097 = List.of("menus");
+
     private static String sql() throws IOException {
         return new ClassPathResource("db/oracle/V097__menu_config.sql").getContentAsString(StandardCharsets.UTF_8);
     }
@@ -64,7 +67,9 @@ class MenuSchemaScriptTest {
             assertThat(Integer.parseInt(m.group(3))).as(m.group(2)).isGreaterThan(last);
             last = Integer.parseInt(m.group(3));
         }
-        assertThat(rows).containsExactlyElementsOf(ScreenCatalog.ALL.stream().map(s -> s.id() + "|" + s.module()).toList());
+        // V097 뒤에 코드에 더한 화면은 행 없이 기본 대메뉴 끝에 보인다(설계 2장). V097 초기값 자체는 그대로 비교한다.
+        assertThat(rows).containsExactlyElementsOf(ScreenCatalog.ALL.stream()
+                .filter(s -> !ADDED_AFTER_V097.contains(s.id())).map(s -> s.id() + "|" + s.module()).toList());
     }
 
     @Test

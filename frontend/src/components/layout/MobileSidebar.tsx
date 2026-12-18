@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { LuChevronRight, LuChevronLeft, LuChevronDown, LuSearch, LuSun, LuMoon, LuLogOut, LuCommand, LuMenu, LuBell } from 'react-icons/lu';
-import { moduleOf, navById, navGroupsFor, type ModuleId, type NavGroup, type NavItem } from '../../nav';
+import { groupIdOf, navById, navGroupsFor, type NavGroup, type NavItem } from '../../nav';
 
 const SettingsIcon = navById('settings').icon;
 import { useData, useStore } from '../../state/store';
@@ -17,14 +17,16 @@ import { EnterSwitcher } from './EnterSwitcher';
  * Open with the chevron, the search icon, the avatar or a swipe from the left edge.
  */
 export function MobileSidebar() {
-  const { page, go, pendingCount, unreadCount, night, setNight } = useStore();
+  const { page, go, pendingCount, unreadCount, night, setNight, menu } = useStore();
   const { logout } = useSession();
   const { me } = useData();
   const ME = me;
+  // 서버 메뉴(#246) 배치·이름. 받기 전·실패면 nav.ts 기본값
+  const groups = useMemo(() => navGroupsFor(me.role, me.permissions, me.modules, menu), [me.role, me.permissions, me.modules, menu]);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  /** 펼쳐 둔 대메뉴. 처음에는 지금 화면이 속한 대메뉴만 펼친다. */
-  const [expanded, setExpanded] = useState<Set<ModuleId>>(() => new Set([moduleOf(page)]));
+  /** 펼쳐 둔 대메뉴(NavGroupHead.id). 처음에는 지금 화면이 속한 대메뉴만 펼친다. */
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set([groupIdOf(groups, page)]));
   const [hover, setHover] = useState<string | null>(null);
   const [hl, setHl] = useState<{ top: number; height: number } | null>(null);
   const [tip, setTip] = useState<{ label: string; y: number } | null>(null);
@@ -34,17 +36,16 @@ export function MobileSidebar() {
 
   const badgeFor = (id: string) => (id === 'approvals' ? pendingCount : id === 'messages' ? unreadCount : 0);
   const groupBadge = (g: NavGroup) => g.items.reduce((sum, n) => sum + badgeFor(n.id), 0);
-  const groups = useMemo(() => navGroupsFor(me.role, me.permissions, me.modules), [me.role, me.permissions, me.modules]);
   const activeKey: string = page;
 
   /* ----- open / close ----- */
-  const openSheet = useCallback((focusSearch = false, mod?: ModuleId) => {
+  const openSheet = useCallback((focusSearch = false, mod?: string) => {
     setOpen(true);
     setTip(null);
     // 지금 화면의 대메뉴(그리고 레일에서 누른 대메뉴)는 펼쳐서 연다
-    setExpanded((prev) => new Set([...prev, moduleOf(page), ...(mod ? [mod] : [])]));
+    setExpanded((prev) => new Set([...prev, groupIdOf(groups, page), ...(mod ? [mod] : [])]));
     if (focusSearch) setTimeout(() => searchRef.current?.focus(), 380);
-  }, [page]);
+  }, [page, groups]);
   const close = useCallback(() => { setOpen(false); setQ(''); setHover(null); }, []);
 
   useEffect(() => {
@@ -130,7 +131,7 @@ export function MobileSidebar() {
   });
 
   const pick = (id: NavItem['id']) => { go(id); close(); };
-  const toggleModule = (id: ModuleId) => setExpanded((prev) => {
+  const toggleModule = (id: string) => setExpanded((prev) => {
     const next = new Set(prev);
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;

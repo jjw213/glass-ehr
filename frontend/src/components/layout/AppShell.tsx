@@ -41,6 +41,7 @@ import { AttendanceClosingPage } from '../../pages/AttendanceClosingPage';
 import { HrStatsPage } from '../../pages/HrStatsPage';
 import { CertificatesPage } from '../../pages/CertificatesPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
+import { MenusPage } from '../../pages/MenusPage';
 import { moduleEnabled, moduleOf } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
 import { trialDaysLeft } from '../../api/trial';
@@ -86,6 +87,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   attendanceClosing: AttendanceClosingPage,
   hrStats: () => <HrStatsPage />,
   certificates: CertificatesPage,
+  menus: MenusPage,
 };
 
 /**
