@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LuRefreshCw } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
 import {
   ACTION_LABEL, approvalApi, BOX_LABEL, hm, shortDateTime, STATUS_LABEL, STATUS_TONE, STEP_LABEL, WORK_KIND_LABEL,
   type ApprovalApi, type Box, type DocDetail, type DocSummary,
@@ -202,11 +202,10 @@ function DocModal({ api, approvalId, onClose, onChanged }: { api: ApprovalApi; a
                   <textarea className="input" rows={2} maxLength={500} value={comment} onChange={(e) => setComment(e.target.value)} />
                 </label>
               )}
-              <div className="toolbar">
-                {doc.canAct && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => void act(() => api.approve(approvalId, comment), '승인하지 못했어요')}>승인</button>}
-                {doc.canAct && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={reject}>반려</button>}
+              <Actions primary={doc.canAct && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => void act(() => api.approve(approvalId, comment), '승인하지 못했어요')}>승인</button>}>
                 {doc.canWithdraw && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => void act(() => api.withdraw(approvalId), '회수하지 못했어요')}>회수</button>}
-              </div>
+                {doc.canAct && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={reject}>반려</button>}
+              </Actions>
               {(doc.canAct || doc.canWithdraw) && <SupportBlockedNote />}
             </>
           )}

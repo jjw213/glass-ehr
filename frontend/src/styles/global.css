@@ -1321,6 +1321,7 @@ select.input option { color: #1a1a1a; }
 .target-group__rules, .target-emps__list, .target-preview__list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .target-rule { display: grid; gap: 6px; }
 .target-rule__head, .target-group__actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.target-group__actions { justify-content: flex-end; } /* 동작 버튼 오른쪽(#336) */
 .target-rule__values { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .target-rule__num { width: 90px; }
 .target-preview { display: grid; gap: 8px; }

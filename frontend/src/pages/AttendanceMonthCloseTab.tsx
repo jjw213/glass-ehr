@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuRefreshCw } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, Toggle, cx } from '../components/ui';
+import { Actions, Badge, Card, CardHead, Modal, Toggle, cx } from '../components/ui';
 import {
   ATTENDANCE_MONTH, CHECK_KIND_LABEL, CORRECTION_STATUS_LABEL, DAY_MAX, REASON_MAX, RESOLUTION_LABEL, minutesText, recentMonths, validateSchedule,
   type AttendanceCloseApi, type CloseView, type Confirmed, type CorrectionRow, type CorrectionStatus, type PeriodDetail, type ScheduleView,
@@ -172,15 +172,14 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
         <CardHead
           title={`${month} 근태 마감`}
           right={
-            <div className="btn-row">
-              {canAdvance && nextStage && (
-                <button type="button" className="btn btn--primary" disabled={busy} onClick={() => setAdvancing(true)}>다음 단계로</button>
-              )}
+            <Actions primary={canAdvance && nextStage && (
+              <button type="button" className="btn btn--primary" disabled={busy} onClick={() => setAdvancing(true)}>다음 단계로</button>
+            )}>
               {canRevert && (
                 <button type="button" className="glass pill" disabled={busy || revertBlock !== null} title={revertBlock ?? undefined}
                   onClick={() => { setReverting(true); setRevertReason(''); setRevertError(null); }}>되돌리기</button>
               )}
-            </div>
+            </Actions>
           }
         />
         <p className="sm"><span className="muted">근태 </span><StageLine p={att} label="근태" /></p>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LuDownload, LuUpload } from 'react-icons/lu';
-import { Badge, Modal } from './ui';
+import { Actions, Badge, Modal } from './ui';
 import {
   ImportRejected, saveFile, type DownloadedFile, type EmployeeImportApi, type ImportApi, type ImportBatch, type ImportConfirmed, type ImportPreview,
 } from '../api/employeeImport';
@@ -97,7 +97,7 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
         <li>
           양식을 내려받아 엑셀에서 채운 뒤 <strong>CSV</strong>로 저장해 주세요. 머리글에 *가 붙은 열은 필수예요.
           날짜는 YYYY-MM-DD, 코드는 공통코드 값을 써요.
-          <div><button type="button" className="glass pill" onClick={template} disabled={busy}><LuDownload /> 양식 내려받기</button></div>
+          <Actions primary={<button type="button" className="glass pill" onClick={template} disabled={busy}><LuDownload /> 양식 내려받기</button>} />
         </li>
         <li>
           <label className="glass pill">

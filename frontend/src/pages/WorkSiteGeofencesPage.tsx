@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuMapPin, LuShieldAlert } from 'react-icons/lu';
-import { Card, CardHead, PageHead } from '../components/ui';
+import { Actions, Card, CardHead, PageHead } from '../components/ui';
 import { geofenceApi, geofenceOn, validateGeofence, type GeofenceApi, type GeofenceList } from '../api/geofences';
 import { canManageRecordPolicies } from '../nav';
 import { useData, useStore } from '../state/store';
@@ -131,10 +131,9 @@ export function GeofenceManager({ api, toast }: { api: GeofenceApi; toast: (text
               <label className="field"><span className="field__label">적용 시작일</span>
                 <input className="input" type="date" aria-label="적용 시작일" min={data.today} value={form.validFrom} onChange={(e) => setForm({ ...form, validFrom: e.target.value })} /></label>
               {formError && <p className="sm" role="alert">{formError}</p>}
-              <div className="btn-row">
-                <button className="btn btn--primary" type="submit" disabled={busy}>저장</button>
+              <Actions primary={<button className="btn btn--primary" type="submit" disabled={busy}>저장</button>}>
                 <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>취소</button>
-              </div>
+              </Actions>
             </form>
           )}
         </Card>
@@ -147,7 +146,7 @@ export function GeofenceManager({ api, toast }: { api: GeofenceApi; toast: (text
               <input className="input" inputMode="numeric" aria-label="좌표 보관 일수" value={keep.days} onChange={(e) => setKeep({ ...keep, days: e.target.value })} /></label>
             <label className="field"><span className="field__label">동의 이력 보관(퇴직 후 년, 1~20)</span>
               <input className="input" inputMode="numeric" aria-label="동의 이력 보관 연수" value={keep.years} onChange={(e) => setKeep({ ...keep, years: e.target.value })} /></label>
-            <div className="btn-row"><button className="btn btn--primary" type="submit" disabled={busy}>보관 기간 저장</button></div>
+            <Actions primary={<button className="btn btn--primary" type="submit" disabled={busy}>보관 기간 저장</button>} />
           </form>
           <p className="muted sm">출퇴근 기록에는 판정 결과·거리·정확도만 남고, 좌표 원문은 이 기간 뒤 지워져요.</p>
         </Card>

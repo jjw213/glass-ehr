@@ -220,11 +220,11 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
       <PageHead
         title="근태 실적 기준"
         sub="일별 근무 실적을 근무일정(간주)으로 만들지 출퇴근 기록(타각)으로 만들지 정해요. 위 정책부터 대상 조건을 보고, 어디에도 안 걸리면 기본 정책을 써요"
-        right={<div className="btn-row">
+        right={<>
           <button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>
           {data && !data.hasDefault && <button className="btn btn--ghost" onClick={openNewDefault}><LuPlus /> 기본 정책 만들기</button>}
           <button className="btn btn--primary" onClick={openNew}><LuPlus /> 새 정책</button>
-        </div>}
+        </>}
       />
 
       {uncovered && uncovered.count > 0 && (

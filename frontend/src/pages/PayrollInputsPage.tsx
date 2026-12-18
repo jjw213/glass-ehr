@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, MonthField, PageHead, Segmented, cx } from '../components/ui';
+import { Actions, Badge, Card, CardHead, Modal, MonthField, PageHead, Segmented, cx } from '../components/ui';
 import {
   INPUT_ITEMS, REASON_MAX, SOURCE_LABEL, STAGE_LABEL, UNIT_LABEL, dashMonth, itemLabel, payrollInputApi, sourceKind, validateManual, valueText,
   type CollectResult, type ManualForm, type PayrollInputApi, type PayrollInputRow, type PeriodView, type SourceKind,
@@ -219,11 +219,10 @@ export function PayrollInputLedger({ api, toast, initialMonth }: { api: PayrollI
         <CardHead
           title={`${month} 처리 단계`}
           right={
-            <div className="btn-row">
+            <Actions primary={<button type="button" className="btn btn--primary" disabled={locked || busy} onClick={openForm}><LuPlus /> 수기 입력</button>}>
               <button type="button" className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로고침"><LuRefreshCw /></button>
               <button type="button" className="glass pill" disabled={locked || busy} onClick={() => void collect()}>보상휴가 기한 경과분 반영</button>
-              <button type="button" className="btn btn--primary" disabled={locked || busy} onClick={openForm}><LuPlus /> 수기 입력</button>
-            </div>
+            </Actions>
           }
         />
         <StageLine p={payroll} label="급여" />
