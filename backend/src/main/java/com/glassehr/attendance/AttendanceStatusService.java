@@ -341,7 +341,7 @@ public class AttendanceStatusService {
                 sb.append(EmployeeCsv.cell(e.empNo())).append(',')
                         .append(EmployeeCsv.cell(e.name())).append(',')
                         .append(d.date()).append(',')
-                        .append(EmployeeCsv.cell(d.dayKind())).append(',')
+                        .append(EmployeeCsv.cell(d.provisional() ? d.dayKind() + "(미확정)" : d.dayKind())).append(',')
                         .append(d.firstIn() == null ? "" : d.firstIn().format(HM)).append(',')
                         .append(d.lastOut() == null ? "" : d.lastOut().format(HM)).append(',')
                         .append(d.workedMinutes() == null ? "" : d.workedMinutes()).append(',')

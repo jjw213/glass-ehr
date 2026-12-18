@@ -149,16 +149,27 @@ export function elapsedMinutes(t: Pick<PunchToday, 'firstInAt' | 'lastOutAt' | '
 
 export type DeemedState = 'NOT_WORKDAY' | 'BEFORE' | 'WORKING' | 'BREAK' | 'DONE';
 
+function mergeSpans(spans: DeemedSpan[]) {
+  const sorted = spans.map(({ start, end }) => ({ s: Date.parse(start), e: Date.parse(end) }))
+    .sort((a, b) => a.s - b.s);
+  const merged: typeof sorted = [];
+  for (const span of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && span.s <= last.e) last.e = Math.max(last.e, span.e);
+    else merged.push(span);
+  }
+  return merged;
+}
+
 /**
  * 간주 날(#333)의 지금 시점 근무 경과 분(버림). 근무 구간 시작부터 serverNowMs 까지에서 휴게 구간을 빼고 센다.
  * 근무 구간이 끝나면 더 늘지 않는다(근무일정 09:00~18:00·휴게 1시간이면 18:00 이후 8시간 고정).
  */
 export function deemedElapsed(d: DeemedToday, serverNowMs: number): { state: DeemedState; minutes: number } {
   if (!d.workday || d.works.length === 0) return { state: 'NOT_WORKDAY', minutes: 0 };
-  const ms = (s: DeemedSpan) => ({ s: Date.parse(s.start), e: Date.parse(s.end) });
-  const works = d.works.map(ms);
-  const breaks = d.breaks.map(ms);
-  if (serverNowMs < Math.min(...works.map((w) => w.s))) return { state: 'BEFORE', minutes: 0 };
+  const works = mergeSpans(d.works);
+  const breaks = mergeSpans(d.breaks);
+  if (serverNowMs < works[0].s) return { state: 'BEFORE', minutes: 0 };
   let total = 0;
   for (const w of works) {
     const end = Math.min(w.e, serverNowMs);
@@ -171,7 +182,7 @@ export function deemedElapsed(d: DeemedToday, serverNowMs: number): { state: Dee
     }
   }
   const minutes = Math.max(0, Math.floor(total / 60000));
-  if (serverNowMs >= Math.max(...works.map((w) => w.e))) return { state: 'DONE', minutes };
+  if (serverNowMs >= works[works.length - 1].e) return { state: 'DONE', minutes };
   const working = works.some((w) => serverNowMs >= w.s && serverNowMs < w.e)
     && !breaks.some((b) => serverNowMs >= b.s && serverNowMs < b.e);
   return { state: working ? 'WORKING' : 'BREAK', minutes };

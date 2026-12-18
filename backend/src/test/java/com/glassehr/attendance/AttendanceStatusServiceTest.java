@@ -231,6 +231,10 @@ class AttendanceStatusServiceTest {
         assertThat(a.totals().provisional()).isTrue();
         assertThat(t.employees().get(1).totals().workedMinutes()).isEqualTo(240);
         verify(workHours, times(1)).weekInputs(ENTER, d2);
+
+        assertThat(service.exportTeamMonth(hr, SUB, MARCH).csv())
+                .contains("2099-03-02,WORKDAY(미확정),,,480,")
+                .contains("2099-03-02,WORKDAY(미확정),,,240,");
     }
 
     @Test

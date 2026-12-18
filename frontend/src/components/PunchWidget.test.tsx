@@ -39,6 +39,13 @@ const DEEMED: DeemedToday = {
 const at = (hhmm: string) => Date.parse(`2099-03-02T${hhmm}:00+09:00`);
 
 describe('간주 날 근무 경과 계산 (#333)', () => {
+  it('일정과 연장근로가 겹치면 한 번만 세고 겹친 휴게도 한 번만 뺀다', () => {
+    const works = [{ start: '2099-03-02T17:00:00+09:00', end: '2099-03-02T19:00:00+09:00' }, ...DEEMED.works];
+    const day = { ...DEEMED, works };
+    expect(deemedElapsed(day, at('19:00'))).toEqual({ state: 'DONE', minutes: 540 });
+    const breaks = [...day.breaks, { start: '2099-03-02T12:30:00+09:00', end: '2099-03-02T13:30:00+09:00' }];
+    expect(deemedElapsed({ ...day, breaks }, at('17:30'))).toEqual({ state: 'WORKING', minutes: 420 });
+  });
   it('시작 전이면 BEFORE, 근무 중이면 시작부터 센다', () => {
     expect(deemedElapsed(DEEMED, at('08:59'))).toEqual({ state: 'BEFORE', minutes: 0 });
     expect(deemedElapsed(DEEMED, at('10:30'))).toEqual({ state: 'WORKING', minutes: 90 });
