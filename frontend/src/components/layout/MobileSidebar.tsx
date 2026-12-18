@@ -89,14 +89,29 @@ export function MobileSidebar() {
       if (g && g.items.length > 1 && !expanded.has(g.module.id)) key = `mod:${g.module.id}`;
     }
     const el = list.querySelector<HTMLElement>(`[data-key="${key}"]`);
-    setHl(el ? { top: el.offsetTop, height: el.offsetHeight } : null);
+    if (!el) { setHl(null); return; }
+    // 타원은 목록(스크롤 내용) 안에 있어 목록과 함께 스크롤된다. 위치는 목록 기준 offsetTop 합으로 잰다(스크롤·transform 과 무관).
+    let top = 0;
+    for (let n: HTMLElement | null = el; n && n !== list; n = n.offsetParent as HTMLElement | null) top += n.offsetTop;
+    const height = el.offsetHeight;
+    setHl((prev) => (prev && prev.top === top && prev.height === height ? prev : { top, height }));
   }, [hover, activeKey, expanded, q, groups]);
-  useLayoutEffect(() => {
-    measure();
-    // 대메뉴가 펼쳐지고 접히는 애니메이션이 끝난 뒤 한 번 더 잰다
-    const t = window.setTimeout(measure, 380);
-    return () => clearTimeout(t);
-  }, [measure, open]);
+  useLayoutEffect(() => { measure(); }, [measure, open]);
+  // #334 고정 타이머 대신, 대메뉴 펼침·접힘 애니메이션 도중(크기 변화)과 끝(transitionend)마다 다시 잰다
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const onEnd = () => measure();
+    list.addEventListener('transitionend', onEnd);
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      const obs = new ResizeObserver(() => measure());
+      obs.observe(list);
+      list.querySelectorAll('.s-sub').forEach((sub) => obs.observe(sub));
+      ro = obs;
+    }
+    return () => { list.removeEventListener('transitionend', onEnd); ro?.disconnect(); };
+  }, [measure, open, q]);
 
   /* ----- rail tooltips ----- */
   const showTip = (label: string, target: HTMLElement) => {
@@ -129,9 +144,9 @@ export function MobileSidebar() {
         .filter((g) => g.items.length > 0)
     : groups;
 
+  // #334 hover 강조는 마우스에서만 쓴다. 터치는 손가락이 닿은 항목으로 타원이 먼저 튀지 않게 선택 항목만 강조한다.
   const hoverKey = (key: string) => ({
     onPointerEnter: (e: RPointerEvent<HTMLElement>) => { if (e.pointerType === 'mouse') setHover(key); },
-    onPointerDown: () => setHover(key),
   });
 
   const renderGroup = (g: NavGroup) => {
