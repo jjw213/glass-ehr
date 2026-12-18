@@ -6,7 +6,7 @@ import {
 } from '../api/documents';
 import { saveFile as defaultSaveFile, type DownloadedFile } from '../api/employeeImport';
 import { shortDateTime } from '../api/overtime';
-import { Card, CardHead, PageHead } from '../components/ui';
+import { Actions, Card, CardHead, PageHead } from '../components/ui';
 
 /**
  * 인사관리 > 증명서 발급(#222, 모든 사원). 재직·경력증명서를 용도를 골라 신청하면 결재 없이 바로 발급된다.
@@ -81,7 +81,7 @@ export function Certificates({ api = defaultDocumentApi, saveFile = defaultSaveF
               <input className="input" value={custom} onChange={(e) => setCustom(e.target.value)} maxLength={200} disabled={busy} />
             </label>
           )}
-          <button className="btn btn--primary" type="submit" disabled={busy}>발급</button>
+          <Actions primary={<button className="btn btn--primary" type="submit" disabled={busy}>발급</button>} />
         </form>
         {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
       </Card>

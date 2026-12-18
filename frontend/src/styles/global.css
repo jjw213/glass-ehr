@@ -278,7 +278,9 @@ button, input, textarea { font-family: inherit; }
 td.btn-row, th.btn-row { display: table-cell; }
 td.btn-row > * + *, th.btn-row > * + * { margin-left: var(--gap-btn); }
 /* 버튼은 내용 너비. 전체 폭은 .btn--block 으로 명시한 곳만 */
-.form > .btn:not(.btn--block), .field > .btn:not(.btn--block) { align-self: flex-start; }
+.field > .btn:not(.btn--block) { align-self: flex-start; }
+/* 폼 끝의 단독 동작 버튼(저장·발급 등)은 오른쪽(#336). 여러 개면 <Actions> 로 묶는다 */
+.form > .btn:not(.btn--block) { align-self: flex-end; }
 
 /* ---------- form controls (#259): 체크박스·라디오·선택창. 주간·야간 공통 ---------- */
 input[type='checkbox'], input[type='radio'] {

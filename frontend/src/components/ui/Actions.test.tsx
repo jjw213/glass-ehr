@@ -39,6 +39,11 @@ describe('Actions 동작 버튼 묶음 (#336)', () => {
     unmount();
   });
 
+  it('폼 끝의 단독 동작 버튼도 오른쪽(입력칸 안 버튼은 왼쪽 유지)', () => {
+    expect(css).toContain('.form > .btn:not(.btn--block) { align-self: flex-end; }');
+    expect(css).toContain('.field > .btn:not(.btn--block) { align-self: flex-start; }');
+  });
+
   it('휴대폰 폭에서 아래 줄로 내려간 카드 머리 버튼도 오른쪽 끝', () => {
     expect(css).toContain('.card-head > :not(:first-child) { max-width: 100%; margin-left: auto; }');
   });
