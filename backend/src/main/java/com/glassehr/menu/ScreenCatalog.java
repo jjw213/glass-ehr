@@ -70,6 +70,8 @@ public final class ScreenCatalog {
             s("apiKeys", "API 키", "API키", TenantModules.SYSTEM, false),
             s("sso", "회사 계정 로그인(SSO)", "SSO", TenantModules.SYSTEM, false),
             s("privacyLogs", "개인정보 조회 로그", "로그", TenantModules.SYSTEM, false),
+            // 메뉴 관리(#246). V097 뒤에 생긴 화면이라 법인 menu_item 행이 없으면 시스템관리 끝에 보인다(설계 2장).
+            s("menus", "메뉴 관리", "메뉴", TenantModules.SYSTEM, true),
             s("settings", "설정", "설정", TenantModules.SETTINGS, true));
 
     private static final Map<String, ScreenDef> BY_ID = index();

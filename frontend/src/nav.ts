@@ -1,5 +1,6 @@
 import type { IconType } from 'react-icons';
-import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuMapPin, LuChartColumn, LuFileText } from 'react-icons/lu';
+import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuMapPin, LuChartColumn, LuFileText, LuPanelsTopLeft, LuFolder } from 'react-icons/lu';
+import type { MyMenu } from './api/menus';
 import type { Role } from './api/types';
 import type { PageId } from './state/store';
 
@@ -110,6 +111,8 @@ export const NAV: NavItem[] = [
   { id: 'apiKeys', label: 'API 키', short: 'API키', icon: LuKeyRound, module: 'system', permission: 'API_KEY_MANAGE' },
   { id: 'sso', label: '회사 계정 로그인(SSO)', short: 'SSO', icon: LuLogIn, module: 'system', permission: 'ENTER_COMPANY_MANAGE' },
   { id: 'privacyLogs', label: '개인정보 조회 로그', short: '로그', icon: LuShieldCheck, module: 'system', roles: ['ADMIN'], permission: 'PRIVACY_LOG_READ' },
+  // 메뉴 관리(#246): 역할·권한과 같은 관리자(ROLE_MANAGE). 서버 ScreenCatalog 의 필수 화면(숨김 불가)
+  { id: 'menus', label: '메뉴 관리', short: '메뉴', icon: LuPanelsTopLeft, module: 'system', permission: 'ROLE_MANAGE' },
   { id: 'settings', label: '설정', short: '설정', icon: LuSettings, module: 'settings' },
 ];
 
@@ -194,8 +197,20 @@ export const canManageOrg = (role: Role, permissions: readonly string[] = []) =>
 
 export const navById = (id: PageId) => NAV.find((n) => n.id === id)!;
 
+/**
+ * 메뉴에 그리는 대메뉴 머리. 첫 대메뉴 8개는 id = 모듈 id(서버 iconKey), 관리자가 더한 대메뉴는 `group-{groupId}`(#246).
+ */
+export interface NavGroupHead {
+  id: string;
+  label: string;
+  icon: IconType;
+}
+
+/** 관리자가 더한 대메뉴의 기본 아이콘(아이콘 고르기는 후속, 설계 2장). */
+export const DEFAULT_GROUP_ICON: IconType = LuFolder;
+
 export interface NavGroup {
-  module: NavModule;
+  module: NavGroupHead;
   /** 이 역할이 볼 수 있는 중메뉴만. 하나뿐이면 대메뉴를 누르면 바로 그 화면으로 간다. */
   items: NavItem[];
 }
@@ -215,12 +230,33 @@ export const optionEnabled = (key: ModuleOptionKey, options?: readonly string[],
   return parent != null && moduleEnabled(parent, modules) && (options == null || options.includes(key));
 };
 
+/** 서버 대메뉴 → 머리(이름·아이콘). iconKey 가 모듈 id 면 그 모듈 아이콘, 없으면 기본 아이콘. */
+const groupHead = (g: MyMenu['groups'][number]): NavGroupHead => {
+  const mod = MODULES.find((m) => m.id === g.iconKey);
+  return { id: mod ? mod.id : `group-${g.groupId ?? g.name}`, label: g.name, icon: mod?.icon ?? DEFAULT_GROUP_ICON };
+};
+
 /**
  * 역할별 대메뉴 → 중메뉴 묶음. 중메뉴마다 roles 를 적용하고, 볼 수 있는 중메뉴가 없는 대메뉴와
  * 고객사가 끈 대메뉴(#154)는 뺀다.
+ * menu(서버 `GET /api/menu`, #246)가 있으면 그 대메뉴·순서·이름을 쓰고(숨김·꺼진 모듈은 서버가 이미 뺌),
+ * 서버 응답 전이거나 실패하면(null) 이 파일의 기본 배치를 쓴다. 역할별 화면 거르기는 두 경우 모두 navFor 규칙이다
+ * (역할별 화면 권한은 메뉴권한 후속 이슈). 코드에 없는 화면 id 는 그리지 않는다.
  */
-export const navGroupsFor = (role: Role, permissions: readonly string[] = [], modules?: readonly string[]): NavGroup[] => {
+export const navGroupsFor = (role: Role, permissions: readonly string[] = [], modules?: readonly string[], menu?: MyMenu | null): NavGroup[] => {
   const items = navFor(role, permissions);
+  if (menu) {
+    const allowed = new Map(items.map((n) => [n.id as string, n]));
+    return menu.groups
+      .map((g) => ({
+        module: groupHead(g),
+        items: g.items.flatMap((i) => {
+          const n = allowed.get(i.screenId);
+          return n && moduleEnabled(n.module, modules) ? [{ ...n, label: i.label, short: i.shortLabel }] : [];
+        }),
+      }))
+      .filter((g) => g.items.length > 0);
+  }
   return MODULES
     .filter((module) => moduleEnabled(module.id, modules))
     .map((module) => ({ module, items: items.filter((n) => n.module === module.id) }))
@@ -229,3 +265,17 @@ export const navGroupsFor = (role: Role, permissions: readonly string[] = [], mo
 
 /** 화면이 속한 대메뉴 */
 export const moduleOf = (id: PageId): ModuleId => navById(id).module;
+
+/** 지금 메뉴에서 화면이 들어 있는 대메뉴 머리 id. 메뉴에 없으면(숨김·권한 없음) 코드 모듈 id. */
+export const groupIdOf = (groups: readonly NavGroup[], id: PageId): string =>
+  groups.find((g) => g.items.some((n) => n.id === id))?.module.id ?? moduleOf(id);
+
+/** 데스크톱 상단 pill 을 두는 대메뉴: 코드 기본값에서 대표 화면(top)이 있던 모듈. */
+const TOP_GROUPS: readonly string[] = NAV.filter((n) => n.top).map((n) => n.module);
+
+/**
+ * 데스크톱 상단 pill(#246). 위 대메뉴마다 그 대메뉴의 **첫 번째 보이는 화면**을 대표로 보인다(설계 2장).
+ * 기본 배치에서는 nav.ts 의 top 화면과 같다.
+ */
+export const topPillsFor = (groups: readonly NavGroup[]): NavItem[] =>
+  groups.filter((g) => TOP_GROUPS.includes(g.module.id)).map((g) => g.items[0]);

@@ -1,12 +1,13 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MyMenu } from '../../api/menus';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const go = vi.fn();
 // 렌더마다 새 객체를 주면 메뉴 강조 측정이 끝없이 다시 돈다 — 값은 고정해 둔다
-const STORE = { page: 'home', go, pendingCount: 3, unreadCount: 0, night: false, setNight: vi.fn() };
+const STORE = { page: 'home', go, pendingCount: 3, unreadCount: 0, night: false, setNight: vi.fn(), menu: null as MyMenu | null };
 const DATA = { me: { name: '김가짜', dept: undefined, loginId: 'fake01', role: 'EMPLOYEE' as const, permissions: [], modules: undefined } };
 vi.mock('../../state/store', () => ({ useStore: () => STORE, useData: () => DATA }));
 vi.mock('../../state/session', () => ({ useSession: () => ({ logout: vi.fn() }) }));
@@ -40,6 +41,34 @@ describe('MobileSidebar 상단 띠', () => {
     act(() => root.render(<MobileSidebar />));
     act(() => host.querySelector<HTMLButtonElement>('.m-bar [aria-label="알림"]')!.click());
     expect(go).toHaveBeenCalledWith('approvals');
+  });
+
+  it('서버 메뉴(#246)의 대메뉴·순서·이름으로 그리고, 숨긴(서버가 뺀) 화면은 없다', () => {
+    STORE.menu = {
+      groups: [
+        { groupId: 1, name: '홈', iconKey: 'home', items: [{ screenId: 'home', label: '홈', shortLabel: '홈' }] },
+        { groupId: 9, name: '자주 쓰는 화면', iconKey: null, items: [
+          { screenId: 'leaves', label: '휴가', shortLabel: '휴가' },
+          { screenId: 'org', label: '조직 보기', shortLabel: '조직' },
+          // 권한 없는 화면은 서버가 줘도 navFor 규칙으로 뺀다
+          { screenId: 'appointments', label: '인사발령', shortLabel: '발령' },
+        ] },
+        { groupId: 8, name: '설정', iconKey: 'settings', items: [{ screenId: 'settings', label: '설정', shortLabel: '설정' }] },
+      ],
+    };
+    try {
+      act(() => root.render(<MobileSidebar />));
+      act(() => host.querySelector<HTMLButtonElement>('[aria-label="메뉴 열기"]')!.click());
+      const sheet = host.querySelector('.sheet')!;
+      expect(sheet.textContent).toContain('자주 쓰는 화면');
+      act(() => [...sheet.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('자주 쓰는 화면'))!.click());
+      expect(sheet.textContent).toContain('조직 보기');
+      expect(sheet.textContent).not.toContain('인사발령');
+      expect(sheet.textContent).not.toContain('인사관리');
+      expect(sheet.textContent!.indexOf('휴가')).toBeLessThan(sheet.textContent!.indexOf('조직 보기'));
+    } finally {
+      STORE.menu = null;
+    }
   });
 });
 

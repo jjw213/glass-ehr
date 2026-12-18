@@ -1,24 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { LuSlidersHorizontal, LuCalendarDays, LuMail, LuBell, LuSearch, LuLogOut } from 'react-icons/lu';
-import { NAV, moduleEnabled, navGroupsFor, type ModuleId, type NavGroup } from '../../nav';
+import { moduleEnabled, navGroupsFor, topPillsFor, type NavGroup } from '../../nav';
 import { useData, useStore } from '../../state/store';
 import { useSession } from '../../state/session';
 import { Avatar, cx } from '../ui';
 import { EnterSwitcher } from './EnterSwitcher';
 
 export function DesktopNav() {
-  const { page, go, pendingCount, unreadCount, toast, dept } = useStore();
+  const { page, go, pendingCount, unreadCount, toast, dept, menu: serverMenu } = useStore();
   const { logout } = useSession();
   const { me } = useData();
   const [menu, setMenu] = useState(false);
-  /** 중메뉴 목록이 열린 대메뉴 */
-  const [openMod, setOpenMod] = useState<ModuleId | null>(null);
+  /** 중메뉴 목록이 열린 대메뉴(NavGroupHead.id) */
+  const [openMod, setOpenMod] = useState<string | null>(null);
   const closeTimer = useRef<number>(0);
   const dockRef = useRef<HTMLElement>(null);
 
   const badgeFor = (id: string) => (id === 'approvals' ? pendingCount : id === 'messages' ? unreadCount : 0);
   const groupBadge = (g: NavGroup) => g.items.reduce((sum, n) => sum + badgeFor(n.id), 0);
-  const groups = navGroupsFor(me.role, me.permissions, me.modules);
+  // 서버 메뉴(#246) 배치·이름. 받기 전·실패면 nav.ts 기본값
+  const groups = navGroupsFor(me.role, me.permissions, me.modules, serverMenu);
 
   // 바깥을 누르거나 Esc 를 누르면 중메뉴 목록을 닫는다
   useEffect(() => {
@@ -31,7 +32,7 @@ export function DesktopNav() {
   }, [openMod]);
   useEffect(() => () => clearTimeout(closeTimer.current), []);
 
-  const hoverOpen = (id: ModuleId) => { clearTimeout(closeTimer.current); setOpenMod(id); };
+  const hoverOpen = (id: string) => { clearTimeout(closeTimer.current); setOpenMod(id); };
   const hoverClose = () => { clearTimeout(closeTimer.current); closeTimer.current = window.setTimeout(() => setOpenMod(null), 160); };
 
   return (
@@ -45,7 +46,7 @@ export function DesktopNav() {
         </div>
 
         <nav className="topbar__pills" aria-label="주요 메뉴">
-          {NAV.filter((n) => n.top && moduleEnabled(n.module, me.modules)).map((n) => (
+          {topPillsFor(groups).filter((n) => n.id !== 'settings').map((n) => (
             <button key={n.id} className={cx('glass pill', page === n.id && 'active')} onClick={() => go(n.id)} aria-current={page === n.id ? 'page' : undefined}>
               <n.icon /> {n.short}
               {badgeFor(n.id) > 0 && <span className="pill__count">{badgeFor(n.id)}</span>}
