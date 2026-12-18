@@ -177,7 +177,7 @@ public class PunchService {
         WorkHoursService.ScheduledDay day = workHours.scheduledDays(enterCd, empId, today, today).get(0);
         List<PunchDtos.Span> works = span == null ? List.of() : spans(span.works());
         List<PunchDtos.Span> breaks = span == null ? List.of() : spans(span.breaks());
-        boolean workday = day.kind() == WorkHoursCalculator.DayKind.WORKDAY && !works.isEmpty();
+        boolean workday = !works.isEmpty();
         return new PunchDtos.DeemedView(workday, works, breaks, day.contractMinutes());
     }
 

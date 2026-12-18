@@ -66,7 +66,7 @@ export interface PunchToday {
 export interface DeemedSpan { start: string; end: string }
 
 /**
- * 오늘 간주 근무 구간(서버가 근태 집계와 같은 규칙으로 정함, 저장 안 함). workday=false 면 휴일·휴무일·종일 휴가.
+ * 오늘 간주 근무 구간(서버가 근태 집계와 같은 규칙으로 정함, 저장 안 함). 승인 근로를 포함해 근무 구간이 없으면 workday=false.
  * works = 근무일정 구간(반차·근태 예외 반영, 승인된 연장·휴일근로 포함), breaks = 휴게 구간.
  */
 export interface DeemedToday { workday: boolean; works: DeemedSpan[]; breaks: DeemedSpan[]; contractMinutes: number }
@@ -195,8 +195,8 @@ export function formatElapsed(min: number): string {
   return h ? `${h}시간 ${m}분` : `${m}분`;
 }
 
-/** ISO 시각 → 서울 기준 "09:00" */
-export function seoulTime(iso: string): string {
+/** ISO 시각 또는 밀리초 타임스탬프 → 서울 기준 "09:00" */
+export function seoulTime(iso: string | number): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
 }
 

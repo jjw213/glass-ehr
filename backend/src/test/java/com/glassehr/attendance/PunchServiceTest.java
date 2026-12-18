@@ -118,6 +118,12 @@ class PunchServiceTest {
 
         assertThat(service.today(ENTER, 5L).deemed().workday()).isFalse();
 
+        // 휴일에도 승인된 근로 구간이 있으면 경과 시간을 계산한다.
+        var approved = new WorkHoursCalculator.Interval(TODAY.atTime(10, 0), TODAY.atTime(12, 0));
+        when(workHours.workSpansByDate(ENTER, 5L, TODAY, TODAY)).thenReturn(java.util.Map.of(TODAY,
+                new WorkHoursService.WorkSpan(List.of(approved), List.of(), null, null, 0)));
+        assertThat(service.today(ENTER, 5L).deemed().workday()).isTrue();
+
         when(policies.versionsByDate(ENTER, 5L, TODAY, TODAY)).thenReturn(
                 java.util.Map.of(TODAY, version(AttendanceRecordPolicyService.RecordMode.PUNCH)));
         assertThat(service.today(ENTER, 5L).deemed()).isNull();

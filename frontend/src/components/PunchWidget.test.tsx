@@ -105,6 +105,15 @@ describe('대시보드 출퇴근 위젯', () => {
     expect(host.textContent).not.toContain('출근 전');
   });
 
+  it('정규 일정 뒤에 조기 연장근로가 와도 전체 범위와 경과 시간을 표시한다', async () => {
+    const early = { start: '2099-03-02T07:00:00+09:00', end: '2099-03-02T09:00:00+09:00' };
+    const api = deemedApi('2099-03-02T08:00:00+09:00', { ...DEEMED, works: [...DEEMED.works, early] });
+    await act(async () => root.render(<PunchWidget api={api} now={() => at('08:00')} />));
+    await flush();
+    expect(byLabel(host, '오늘 근무일정')).toBe('07:00~18:00');
+    expect(byLabel(host, '근무 경과 시간')).toBe('1시간 0분');
+  });
+
   it('간주 날 시작 전·휴게 중·종료 후·근무일 아님을 표시한다', async () => {
     const show = async (server: string, deemed: DeemedToday = DEEMED) => {
       const n = Date.parse(server);

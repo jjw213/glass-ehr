@@ -146,8 +146,12 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
       : deemedNow.state === 'BEFORE' ? '시작 전'
         : `${formatElapsed(deemedNow.minutes)}${deemedNow.state === 'BREAK' ? ' · 휴게 중' : ''}`
     : elapsed === null ? '—' : formatElapsed(elapsed);
-  const schedule = deemed?.workday && deemed.works.length
-    ? `${seoulTime(deemed.works[0].start)}~${seoulTime(deemed.works[deemed.works.length - 1].end)}` : null;
+  let schedule = null;
+  if (deemed?.workday && deemed.works.length) {
+    const start = Math.min(...deemed.works.map(w => Date.parse(w.start)));
+    const end = Math.max(...deemed.works.map(w => Date.parse(w.end)));
+    schedule = `${seoulTime(start)}~${seoulTime(end)}`;
+  }
 
   return (
     <Card i={i} className="punch-widget">
