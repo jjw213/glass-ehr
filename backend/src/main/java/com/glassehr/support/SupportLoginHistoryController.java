@@ -5,6 +5,7 @@ import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -45,6 +46,7 @@ public class SupportLoginHistoryController {
     }
 
     @GetMapping("/api/me/support-logins")
+    @Screen("settings")
     @RequiresPermission
     @BlockedDuringSupport
     public ResponseEntity<List<SupportLoginHistoryService.SessionView>> mine(AuthUser user) {
@@ -53,6 +55,7 @@ public class SupportLoginHistoryController {
     }
 
     @GetMapping("/api/me/support-logins/{id}")
+    @Screen("settings")
     @RequiresPermission
     @BlockedDuringSupport
     public ResponseEntity<SupportLoginHistoryService.Detail> myDetail(@PathVariable("id") long id, AuthUser user) {
@@ -62,6 +65,7 @@ public class SupportLoginHistoryController {
     }
 
     @GetMapping("/api/admin/support-logins")
+    @Screen("privacyLogs")
     @RequiresModule(TenantModules.SYSTEM)
     @RequiresPermission(Permission.PRIVACY_LOG_READ)
     @BlockedDuringSupport
@@ -77,6 +81,7 @@ public class SupportLoginHistoryController {
     }
 
     @GetMapping("/api/admin/support-logins/{id}")
+    @Screen("privacyLogs")
     @RequiresModule(TenantModules.SYSTEM)
     @RequiresPermission(Permission.PRIVACY_LOG_READ)
     @BlockedDuringSupport

@@ -30,6 +30,7 @@ public class TenantModuleOptionGuardTest {
     /** 시험용 옵션 API(테스트 전용, 운영 코드에는 없다). */
     @RestController
     @RequiresModule(TenantModules.ATTENDANCE)
+    @ScreenExempt("모듈 옵션 검사 시험용 컨트롤러(화면 없음)")
     public static class DemoOptionController {
 
         @GetMapping("/api/test/demo-option")

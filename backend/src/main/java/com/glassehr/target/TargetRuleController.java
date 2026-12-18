@@ -4,6 +4,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.employee.BizSiteRepository;
 import com.glassehr.org.OrgDeptService;
 import com.glassehr.target.TargetEvaluator.TargetPreview;
@@ -31,6 +33,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.HR)
 @RequestMapping("/api/target-rules")
+// 대상자 조건 편집 부품을 쓰는 화면들(대상자 조건 미리보기·신청서 양식 관리·근태 실적 기준).
+@Screen({"targetRules", "forms", "attendanceRecordPolicies"})
 public class TargetRuleController {
 
     private final TargetEvaluator evaluator;
@@ -61,6 +65,7 @@ public class TargetRuleController {
     }
 
     @PostMapping("/preview")
+    @Screen(value = {"targetRules", "forms", "attendanceRecordPolicies"}, action = ScreenAction.VIEW) // 저장 없는 미리보기(설계 3.4)
     @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.CODE_WRITE,
             Permission.ATTENDANCE_RECORD_POLICY_ADMIN})
     public TargetPreview preview(@Valid @RequestBody PreviewRequest req, AuthUser user) {

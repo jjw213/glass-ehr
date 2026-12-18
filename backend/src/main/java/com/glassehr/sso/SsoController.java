@@ -8,6 +8,7 @@ import com.glassehr.auth.Permission;
 import com.glassehr.auth.PublicApi;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantIdentifier;
 import com.glassehr.tenant.TenantModules;
 import jakarta.servlet.http.HttpServletRequest;
@@ -118,6 +119,7 @@ public class SsoController {
     }
 
     @GetMapping("/api/admin/sso")
+    @Screen("sso")
     @RequiresModule(TenantModules.SYSTEM)
     @RequiresPermission(Permission.ENTER_COMPANY_MANAGE)
     public ResponseEntity<AdminView> get(AuthUser user, HttpServletRequest req) {
@@ -126,6 +128,7 @@ public class SsoController {
     }
 
     @PutMapping("/api/admin/sso")
+    @Screen("sso")
     @RequiresModule(TenantModules.SYSTEM)
     @RequiresPermission(Permission.ENTER_COMPANY_MANAGE)
     @BlockedDuringSupport

@@ -164,6 +164,7 @@ public class TenantRoleService {
         jdbc.update("INSERT INTO tenant_role (tenant_id, role_code, role_name, sort_order, builtin_yn, perm_editable_yn)"
                 + " VALUES (?, ?, ?, ?, 'N', 'Y')", user.tenantId(), code, name, sort == null ? 10 : sort);
         insertPerms(user.tenantId(), code, perms);
+        ScreenPermissions.resetRole(jdbc, user.tenantId(), code, perms);
         return find(user, code);
     }
 
@@ -186,6 +187,8 @@ public class TenantRoleService {
                 jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ? AND role_code = ?",
                         user.tenantId(), role.roleCode());
                 insertPerms(user.tenantId(), role.roleCode(), perms);
+                // 화면 권한 초기값 규칙을 다시 적용해 지금처럼 기능 권한에 맞는 메뉴·화면이 열린다(#247).
+                ScreenPermissions.resetRole(jdbc, user.tenantId(), role.roleCode(), perms);
             }
         }
         jdbc.update("UPDATE tenant_role SET role_name = ?, updated_at = SYSTIMESTAMP WHERE tenant_id = ? AND role_code = ?",
@@ -206,6 +209,7 @@ public class TenantRoleService {
         }
         jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ? AND role_code = ?", user.tenantId(),
                 role.roleCode());
+        ScreenPermissions.deleteRole(jdbc, user.tenantId(), role.roleCode());
         jdbc.update("DELETE FROM tenant_role WHERE tenant_id = ? AND role_code = ?", user.tenantId(), role.roleCode());
     }
 

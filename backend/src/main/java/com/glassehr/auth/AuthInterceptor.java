@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
+import com.glassehr.menu.ScreenCatalog;
 import com.glassehr.ops.OpsApi;
 import com.glassehr.tenant.EnterCompany;
 import com.glassehr.tenant.TenantModuleResolver;
@@ -292,8 +293,54 @@ public class AuthInterceptor implements HandlerInterceptor {
             recordRejected(user, req, HttpStatus.FORBIDDEN, false);
             return reject(res, HttpStatus.FORBIDDEN, "이 기능을 쓸 권한이 없어요");
         }
+        // 화면 권한(#247, docs/menu-permission-design.md 5.1): 기능 권한 검사를 통과한 뒤 화면 × 동작을 함께 검사한다.
+        if (!screenAllowed(hm, req, user)) {
+            if (audit != null) {
+                privacyLog.log(user, targetEmpId(req), audit.item(), audit.action(), PrivacyAccessLog.Result.DENIED,
+                        req.getRequestURI());
+            }
+            recordRejected(user, req, HttpStatus.FORBIDDEN, false);
+            return reject(res, HttpStatus.FORBIDDEN, SCREEN_REJECT);
+        }
         req.setAttribute(ATTR, user);
         return true;
+    }
+
+    static final String SCREEN_REJECT = "이 화면 권한이 없어요";
+
+    /** 메서드의 {@link Screen}, 없으면 컨트롤러 클래스의 것. 둘 다 없으면 null. */
+    static Screen screenOf(HandlerMethod hm) {
+        Screen s = hm.getMethodAnnotation(Screen.class);
+        return s != null ? s
+                : AnnotatedElementUtils.findMergedAnnotation(ClassUtils.getUserClass(hm.getBeanType()), Screen.class);
+    }
+
+    static boolean screenExempt(HandlerMethod hm) {
+        return hm.hasMethodAnnotation(ScreenExempt.class)
+                || AnnotatedElementUtils.hasAnnotation(ClassUtils.getUserClass(hm.getBeanType()), ScreenExempt.class);
+    }
+
+    /**
+     * 화면 검사. 아직 표시하지 않은 컨트롤러(ScreenCatalog.PENDING_CONTROLLERS)는 지금처럼 건너뛴다(단계 적용, 설계 5.1).
+     * 그 밖에는 {@link ScreenExempt} 면 통과, {@link Screen} 이 없으면 거부(기본 거부), 있으면 나열한 화면 중 하나라도
+     * 그 동작이 되면 허용한다.
+     */
+    static boolean screenAllowed(HandlerMethod hm, HttpServletRequest req, AuthUser user) {
+        if (ScreenCatalog.PENDING_CONTROLLERS.contains(ClassUtils.getUserClass(hm.getBeanType()).getSimpleName())) {
+            return true;
+        }
+        // 메서드 표시가 클래스 표시보다 앞선다.
+        if (hm.hasMethodAnnotation(ScreenExempt.class)) {
+            return true;
+        }
+        Screen s = hm.getMethodAnnotation(Screen.class);
+        if (s == null) {
+            if (screenExempt(hm)) {
+                return true;
+            }
+            s = screenOf(hm);
+        }
+        return s != null && user.canAny(s.value(), s.action().resolve(req.getMethod()));
     }
 
     /**

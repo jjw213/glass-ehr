@@ -14,6 +14,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenExempt;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.util.Arrays;
@@ -53,6 +55,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api")
+@Screen("codes")
 public class CommonCodeController {
 
     private final CommonCodeService service;
@@ -75,6 +78,7 @@ public class CommonCodeController {
     }
 
     @GetMapping("/codes")
+    @ScreenExempt("인사정보·발령·조직도·퇴직·인원현황·신청서 입력칸 등 여러 화면이 쓰는 사용 중 코드 이름 목록(로그인 사용자 모두)")
     @RequiresPermission
     public Map<String, List<CodeView>> activeCodes(@RequestParam("groups") String groups, AuthUser user) {
         List<String> list = Arrays.stream(groups.split(",")).map(String::strip).filter(s -> !s.isEmpty()).toList();

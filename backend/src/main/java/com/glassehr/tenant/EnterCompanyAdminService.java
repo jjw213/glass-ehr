@@ -2,6 +2,7 @@ package com.glassehr.tenant;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.LoginService;
+import com.glassehr.auth.ScreenPermissions;
 import java.nio.charset.StandardCharsets;
 import java.sql.PreparedStatement;
 import java.sql.Timestamp;
@@ -227,6 +228,8 @@ public class EnterCompanyAdminService {
                 + " FROM menu_item i JOIN menu_group og ON og.enter_cd = i.enter_cd AND og.group_id = i.group_id"
                 + " JOIN menu_group ng ON ng.enter_cd = ? AND ng.group_name = og.group_name WHERE i.enter_cd = ?",
                 enterCd, enterCd, source));
+        // 역할별 화면 권한(#247): 원본 법인 행 복사. 대상 고객사 tenant_role 에 없는 역할 코드는 건너뛴다(설계 1장).
+        copied.put("role_screen_perm", ScreenPermissions.copy(jdbc, source, enterCd));
 
         List<String> skipped = new ArrayList<>();
         int templates = copyTemplates(source, enterCd, by, skipped);

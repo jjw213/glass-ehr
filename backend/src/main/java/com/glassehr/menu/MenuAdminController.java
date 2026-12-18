@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.menu.MenuService.AdminMenu;
 import com.glassehr.menu.MenuService.GroupOrder;
 import com.glassehr.menu.MenuService.GroupRequest;
@@ -36,6 +37,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api/admin/menus")
+@Screen("menus")
 public class MenuAdminController {
 
     private final MenuService service;
