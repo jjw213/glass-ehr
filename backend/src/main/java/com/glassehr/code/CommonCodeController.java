@@ -86,6 +86,7 @@ public class CommonCodeController {
     }
 
     @GetMapping("/code-groups")
+    @ScreenExempt("공통코드·근태코드·신청서 양식·대상자 조건 등 여러 화면이 읽는 코드 조회(지금처럼 로그인 사용자 모두, #247)")
     @RequiresPermission
     public List<CodeGroupView> groups(AuthUser user) {
         return service.listGroups(user.enterCd());
@@ -113,6 +114,7 @@ public class CommonCodeController {
     }
 
     @GetMapping("/code-groups/{groupCode}/codes")
+    @ScreenExempt("공통코드·근태코드·신청서 양식·대상자 조건 등 여러 화면이 읽는 코드 조회(지금처럼 로그인 사용자 모두, #247)")
     @RequiresPermission
     public List<CodeListItem> codes(@PathVariable String groupCode,
             @RequestParam(name = "includeInactive", defaultValue = "false") boolean includeInactive, AuthUser user) {
@@ -121,12 +123,14 @@ public class CommonCodeController {
 
     /** 그룹의 처리방식 목록(#141). 서버 고정 목록이고 처리방식이 없는 그룹은 빈 목록. */
     @GetMapping("/code-groups/{groupCode}/sys-types")
+    @ScreenExempt("공통코드·근태코드 화면이 읽는 서버 고정 처리방식 목록(지금처럼 로그인 사용자 모두, #247)")
     @RequiresPermission
     public List<CodeSysTypes.SysType> sysTypes(@PathVariable String groupCode, AuthUser user) {
         return service.sysTypes(user.enterCd(), groupCode);
     }
 
     @PostMapping("/code-groups/{groupCode}/codes")
+    @Screen({"codes", "attendanceCodes"}) // 근태코드 관리 화면도 같은 API 로 코드를 추가·수정·삭제한다
     @ResponseStatus(HttpStatus.CREATED)
     @RequiresPermission(Permission.CODE_WRITE)
     public CodeView create(@PathVariable String groupCode, @Valid @RequestBody CodeCreateRequest req, AuthUser user) {
@@ -134,6 +138,7 @@ public class CommonCodeController {
     }
 
     @PutMapping("/code-groups/{groupCode}/codes/{code}")
+    @Screen({"codes", "attendanceCodes"})
     @RequiresPermission(Permission.CODE_WRITE)
     public CodeView update(@PathVariable String groupCode, @PathVariable String code,
             @Valid @RequestBody CodeUpdateRequest req, AuthUser user) {
@@ -149,6 +154,7 @@ public class CommonCodeController {
     }
 
     @DeleteMapping("/code-groups/{groupCode}/codes/{code}")
+    @Screen({"codes", "attendanceCodes"})
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @RequiresPermission(Permission.CODE_WRITE)
     public void delete(@PathVariable String groupCode, @PathVariable String code, AuthUser user) {
@@ -157,6 +163,7 @@ public class CommonCodeController {
 
     /** table 이 없으면 테이블별 건수, 있으면 그 테이블의 행 목록(EMP_READ_ALL 필요). */
     @GetMapping("/code-groups/{groupCode}/codes/{code}/usages")
+    @ScreenExempt("사용처 건수는 지금처럼 로그인 사용자 모두. 행 목록은 EMP_READ_ALL 로 따로 막는다(#247)")
     @RequiresPermission
     public Object usages(@PathVariable String groupCode, @PathVariable String code,
             @RequestParam(name = "table", required = false) String table,

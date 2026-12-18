@@ -25,6 +25,7 @@ CREATE TABLE role_screen_perm (
 
     CONSTRAINT pk_role_screen_perm PRIMARY KEY (enter_cd, role_code, screen_id),
     CONSTRAINT fk_role_screen_perm_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_role_screen_perm_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_role_screen_perm_view CHECK (view_yn = 'Y'),
     CONSTRAINT ck_role_screen_perm_write CHECK (write_yn IN ('Y', 'N')),
     CONSTRAINT ck_role_screen_perm_delete CHECK (delete_yn IN ('Y', 'N'))

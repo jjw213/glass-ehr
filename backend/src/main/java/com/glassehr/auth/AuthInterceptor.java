@@ -308,39 +308,32 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     static final String SCREEN_REJECT = "이 화면 권한이 없어요";
 
-    /** 메서드의 {@link Screen}, 없으면 컨트롤러 클래스의 것. 둘 다 없으면 null. */
-    static Screen screenOf(HandlerMethod hm) {
-        Screen s = hm.getMethodAnnotation(Screen.class);
-        return s != null ? s
-                : AnnotatedElementUtils.findMergedAnnotation(ClassUtils.getUserClass(hm.getBeanType()), Screen.class);
-    }
-
-    static boolean screenExempt(HandlerMethod hm) {
-        return hm.hasMethodAnnotation(ScreenExempt.class)
-                || AnnotatedElementUtils.hasAnnotation(ClassUtils.getUserClass(hm.getBeanType()), ScreenExempt.class);
-    }
-
     /**
      * 화면 검사. 아직 표시하지 않은 컨트롤러(ScreenCatalog.PENDING_CONTROLLERS)는 지금처럼 건너뛴다(단계 적용, 설계 5.1).
      * 그 밖에는 {@link ScreenExempt} 면 통과, {@link Screen} 이 없으면 거부(기본 거부), 있으면 나열한 화면 중 하나라도
      * 그 동작이 되면 허용한다.
      */
     static boolean screenAllowed(HandlerMethod hm, HttpServletRequest req, AuthUser user) {
-        if (ScreenCatalog.PENDING_CONTROLLERS.contains(ClassUtils.getUserClass(hm.getBeanType()).getSimpleName())) {
+        return screenAllowed(ClassUtils.getUserClass(hm.getBeanType()), hm.getMethod(), req.getMethod(), user);
+    }
+
+    /** {@link #screenAllowed(HandlerMethod, HttpServletRequest, AuthUser)} 를 컨트롤러 클래스·메서드로(표시 검사 테스트용). */
+    static boolean screenAllowed(Class<?> controller, java.lang.reflect.Method method, String httpMethod, AuthUser user) {
+        if (ScreenCatalog.PENDING_CONTROLLERS.contains(controller.getSimpleName())) {
             return true;
         }
         // 메서드 표시가 클래스 표시보다 앞선다.
-        if (hm.hasMethodAnnotation(ScreenExempt.class)) {
+        if (AnnotatedElementUtils.hasAnnotation(method, ScreenExempt.class)) {
             return true;
         }
-        Screen s = hm.getMethodAnnotation(Screen.class);
+        Screen s = AnnotatedElementUtils.findMergedAnnotation(method, Screen.class);
         if (s == null) {
-            if (screenExempt(hm)) {
+            if (AnnotatedElementUtils.hasAnnotation(controller, ScreenExempt.class)) {
                 return true;
             }
-            s = screenOf(hm);
+            s = AnnotatedElementUtils.findMergedAnnotation(controller, Screen.class);
         }
-        return s != null && user.canAny(s.value(), s.action().resolve(req.getMethod()));
+        return s != null && user.canAny(s.value(), s.action().resolve(httpMethod));
     }
 
     /**
