@@ -124,6 +124,30 @@ describe('MenuManager', () => {
     expect(topPillsFor(groups).map((n) => n.id)).toContain('org');
   });
 
+  it('이름을 바꾼 대메뉴의 원래 이름으로 새 대메뉴를 추가한다', async () => {
+    await render();
+    const original = (await api.admin()).groups.find((g) => g.name === '인사관리')!;
+    act(() => setInput(byLabel<HTMLInputElement>('인사관리 대메뉴 이름')!, '인사'));
+    act(() => setInput(byLabel<HTMLInputElement>('새 대메뉴 이름')!, '인사관리'));
+    act(() => buttonText('대메뉴 추가').click());
+    await saveWithConfirm();
+    const { groups } = await api.admin();
+    expect(groups.find((g) => g.groupId === original.groupId)?.name).toBe('인사');
+    expect(groups.some((g) => g.name === '인사관리' && g.groupId !== original.groupId)).toBe(true);
+  });
+
+  it('두 대메뉴의 이름을 교환해도 각 그룹의 화면은 유지된다', async () => {
+    await render();
+    const hr = byLabel<HTMLInputElement>('인사관리 대메뉴 이름')!;
+    const attendance = byLabel<HTMLInputElement>('근태관리 대메뉴 이름')!;
+    act(() => setInput(hr, '근태관리'));
+    act(() => setInput(attendance, '인사관리'));
+    await saveWithConfirm();
+    const { groups } = await api.admin();
+    expect(groups.find((g) => g.items.some((i) => i.screenId === 'org'))?.name).toBe('근태관리');
+    expect(groups.find((g) => g.items.some((i) => i.screenId === 'attendance'))?.name).toBe('인사관리');
+  });
+
   it('대메뉴 추가·이동 후 저장, 화면이 있는 대메뉴는 지울 수 없다', async () => {
     await render();
     expect(byLabel('메시지 대메뉴 삭제')!.disabled).toBe(true);

@@ -128,13 +128,26 @@ export function MenuManager({ api, toast, onSaved }: { api: MenuApi; toast: (tex
     try {
       let tree = base;
       const ids = new Map<string, number>(draft.filter((g) => g.groupId != null).map((g) => [g.key, g.groupId!]));
-      // 1) 새 대메뉴 → 2) 이름 → 3) 전체 순서(지울 빈 대메뉴도 포함해야 서버가 받는다) → 4) 빈 대메뉴 삭제 → 5) 화면 이름·숨김
-      for (const g of changes.added) {
-        tree = await api.addGroup(g.name.trim());
-        const made = tree.groups.find((x) => x.name === g.name.trim());
-        if (made) ids.set(g.key, made.groupId);
+      // 기존 이름을 먼저 비운다. 교환 상대나 삭제 예정 그룹이 이름을 쓰고 있으면 잠시 옮긴다.
+      const reserved = new Set([...base.groups.map((g) => g.name), ...draft.map((g) => g.name.trim())]);
+      let serial = 0;
+      for (const g of [...changes.renamed, ...changes.added]) {
+        const name = g.name.trim();
+        const owner = tree.groups.find((x) => x.name === name);
+        if (owner) {
+          let temporary = `임시 대메뉴 ${++serial}`;
+          while (reserved.has(temporary)) temporary = `임시 대메뉴 ${++serial}`;
+          tree = await api.renameGroup(owner.groupId, temporary);
+        }
+        if (g.groupId != null) {
+          tree = await api.renameGroup(g.groupId, name);
+        } else {
+          tree = await api.addGroup(name);
+          const made = tree.groups.find((x) => x.name === name);
+          if (made) ids.set(g.key, made.groupId);
+        }
       }
-      for (const g of changes.renamed) tree = await api.renameGroup(g.groupId!, g.name.trim());
+      // 전체 순서에는 삭제할 빈 대메뉴도 포함해야 한다.
       if (changes.order || changes.added.length > 0) {
         tree = await api.reorder([
           ...draft.map((g) => ({ groupId: ids.get(g.key)!, screenIds: g.items.map((i) => i.screenId) })),
