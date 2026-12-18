@@ -130,7 +130,6 @@ public class CommonCodeController {
     }
 
     @PostMapping("/code-groups/{groupCode}/codes")
-    @Screen({"codes", "attendanceCodes"}) // 근태코드 관리 화면도 같은 API 로 코드를 추가·수정·삭제한다
     @ResponseStatus(HttpStatus.CREATED)
     @RequiresPermission(Permission.CODE_WRITE)
     public CodeView create(@PathVariable String groupCode, @Valid @RequestBody CodeCreateRequest req, AuthUser user) {
@@ -138,7 +137,6 @@ public class CommonCodeController {
     }
 
     @PutMapping("/code-groups/{groupCode}/codes/{code}")
-    @Screen({"codes", "attendanceCodes"})
     @RequiresPermission(Permission.CODE_WRITE)
     public CodeView update(@PathVariable String groupCode, @PathVariable String code,
             @Valid @RequestBody CodeUpdateRequest req, AuthUser user) {
@@ -154,7 +152,6 @@ public class CommonCodeController {
     }
 
     @DeleteMapping("/code-groups/{groupCode}/codes/{code}")
-    @Screen({"codes", "attendanceCodes"})
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @RequiresPermission(Permission.CODE_WRITE)
     public void delete(@PathVariable String groupCode, @PathVariable String code, AuthUser user) {

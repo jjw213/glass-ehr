@@ -208,6 +208,11 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM org_dept WHERE enter_cd = ?", other); // 기본 인원현황 사례(#293)가 만든 부서
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM biz_site WHERE enter_cd = ?", other);
+        // 역할 생성 시 같은 고객사의 모든 법인에 생긴 화면 권한을 법인 FK 삭제 전에 정리한다.
+        for (String role : jdbc.queryForList("SELECT role_code FROM tenant_role WHERE tenant_id = ?"
+                + " AND builtin_yn = 'N' AND role_name LIKE 'IT 격리 역할%'", String.class, T002)) {
+            com.glassehr.auth.ScreenPermissions.deleteRole(jdbc, T002, role);
+        }
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", other);
         jdbc.update("UPDATE tenant SET auth_max_failed_attempts = NULL, auth_lock_minutes = NULL,"
                 + " settings_updated_by = NULL WHERE tenant_id = ?", T002);

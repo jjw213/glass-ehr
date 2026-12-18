@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 
 import com.glassehr.code.CommonCodeController;
 import com.glassehr.openapi.ApiKeyController;
+import com.glassehr.tenant.TenantSettingController;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -97,13 +98,26 @@ class ScreenPermissionInterceptorTest {
     }
 
     @Test
-    void 여러_화면이_쓰는_코드_저장은_그중_한_화면의_저장_권한이면_된다() throws Exception {
+    void 여러_화면이_쓰는_고객사_설정은_한_화면의_저장_권한이면_된다() throws Exception {
+        TenantSettingController settings = new TenantSettingController(null);
+        for (String screen : Set.of("enterSettings", "enterCompanies")) {
+            AuthUser u = user(Set.of(Permission.ENTER_COMPANY_MANAGE), Map.of(screen, EnumSet.allOf(ScreenAction.class)));
+            assertThat(call(u, settings, "update", "PUT")).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void 일반_공통코드_변경은_근태코드_화면_권한만으로는_할_수_없다() throws Exception {
         CommonCodeController codes = new CommonCodeController(null, null);
         Set<Permission> codeWrite = EnumSet.of(Permission.CODE_WRITE);
         AuthUser attendanceOnly = user(codeWrite, Map.of("attendanceCodes", EnumSet.allOf(ScreenAction.class)));
-        assertThat(call(attendanceOnly, codes, "create", "POST")).isEqualTo(200);
-        assertThat(call(attendanceOnly, codes, "delete", "DELETE")).isEqualTo(200);
-        // 그룹 추가는 공통코드 관리 화면만
+        AuthUser codesOnly = user(codeWrite, Map.of("codes", EnumSet.allOf(ScreenAction.class)));
+        assertThat(call(codesOnly, codes, "create", "POST")).isEqualTo(200);
+        assertThat(call(codesOnly, codes, "update", "PUT")).isEqualTo(200);
+        assertThat(call(codesOnly, codes, "delete", "DELETE")).isEqualTo(200);
+        assertThat(call(attendanceOnly, codes, "create", "POST")).isEqualTo(403);
+        assertThat(call(attendanceOnly, codes, "update", "PUT")).isEqualTo(403);
+        assertThat(call(attendanceOnly, codes, "delete", "DELETE")).isEqualTo(403);
         assertThat(call(attendanceOnly, codes, "createGroup", "POST")).isEqualTo(403);
         AuthUser viewOnly = user(codeWrite, Map.of("codes", EnumSet.of(ScreenAction.VIEW)));
         assertThat(call(viewOnly, codes, "create", "POST")).isEqualTo(403);

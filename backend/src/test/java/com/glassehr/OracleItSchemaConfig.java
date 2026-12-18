@@ -643,6 +643,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V097__menu_config.sql"))
                     .execute(dataSource);
         }
+        Integer screenPerm = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'ROLE_SCREEN_PERM'",
+                Integer.class);
+        if (screenPerm == null || screenPerm == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V098__role_screen_perm.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
