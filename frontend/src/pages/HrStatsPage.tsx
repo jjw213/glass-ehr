@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { LuDownload } from 'react-icons/lu';
-import { Badge, Card, CardHead, DateField, MonthField, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, DateField, MonthField, PageHead, Segmented } from '../components/ui';
 import { codeApi as defaultCodeApi, CODE_GROUP, type Code, type CodeApi } from '../api/codes';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
 import { shiftMonth } from '../api/attendanceStatus';
@@ -26,7 +26,15 @@ const GENDERS: { value: '' | 'M' | 'F'; label: string }[] = [{ value: '', label:
 /** 차트 색 — 어두운 유리 표면에서 팔레트 검증(명도·색각이상 분리·대비) 통과한 값. */
 const CHART = { hires: '#059669', retirements: '#ea580c', headcount: '#7dd3fc' };
 const TREND_MONTHS = 6;
-const countsGrid = { display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' } as const;
+/**
+ * 기준일 집계 탭(#335) — 한 번에 표 하나만 보여 준다. '근로자 유형'은 별도 열이 없어 고용형태 탭이 겸한다(위 주석).
+ * 휴대폰에서 탭이 넘치면 가로 스크롤(Segmented scroll).
+ */
+const COUNT_TABS = ['부서', '고용형태', '사업장', '직급', '직책', '성별'] as const;
+type CountTab = (typeof COUNT_TABS)[number];
+const countRows = (h: HeadcountView, tab: CountTab): readonly (CountRow | DeptCount)[] => ({
+  부서: h.byDept, 고용형태: h.byEmploymentType, 사업장: h.bySite, 직급: h.byGrade, 직책: h.byTitle, 성별: h.byGender,
+})[tab];
 
 export function HrStatsPage({ api = httpHrStatsApi, save = saveFile, codeApi = defaultCodeApi }: {
   api?: HrStatsApi; save?: (f: DownloadedFile) => void; codeApi?: CodeApi;
@@ -48,6 +56,7 @@ export function HrStatsPage({ api = httpHrStatsApi, save = saveFile, codeApi = d
   const [trendsError, setTrendsError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [exporting, setExporting] = useState<'head' | 'trends' | null>(null);
+  const [countTab, setCountTab] = useState<CountTab>('부서');
 
   useEffect(() => {
     let alive = true;
@@ -166,21 +175,17 @@ export function HrStatsPage({ api = httpHrStatsApi, save = saveFile, codeApi = d
         {headError && <p className="badge badge--red" role="alert">{headError}</p>}
         {notice && <p className="badge badge--red" role="alert">{notice}</p>}
         {head && (
-          <>
+          <div className="section-stack">
             <p className="sm">
               <Badge>{head.asOf} 기준 {head.total}명</Badge>{' '}
               <Badge tone={head.onLeaveCount > 0 ? 'amber' : 'neutral'}>휴직 {head.onLeaveCount}명</Badge>
               <span className="muted"> (퇴직자는 세지 않아요)</span>
             </p>
-            <div style={countsGrid}>
-              <CountList title="부서별" rows={head.byDept} />
-              <CountList title="고용형태별" rows={head.byEmploymentType} />
-              <CountList title="사업장별" rows={head.bySite} />
-              <CountList title="성별" rows={head.byGender} />
-              <CountList title="직급별" rows={head.byGrade} />
-              <CountList title="직책별" rows={head.byTitle} />
+            <Segmented options={COUNT_TABS} value={countTab} onChange={setCountTab} small scroll label="집계 기준" />
+            <div role="tabpanel" aria-label={`${countTab}별 인원`}>
+              <CountList title={`${countTab}별`} rows={countRows(head, countTab)} showTitle={false} />
             </div>
-          </>
+          </div>
         )}
       </Card>
 
@@ -204,7 +209,7 @@ export function HrStatsPage({ api = httpHrStatsApi, save = saveFile, codeApi = d
         {trendsRangeError && <p className="badge badge--red" role="alert">{trendsRangeError}</p>}
         {trendsError && <p className="badge badge--red" role="alert">{trendsError}</p>}
         {trends && (
-          <>
+          <div className="section-stack">
             <p className="sm">
               <Badge>기간 퇴사 {trends.periodRetirements}명</Badge>{' '}
               <Badge>평균 인원 {trends.averageHeadcount.toFixed(1)}명</Badge>{' '}
@@ -213,7 +218,7 @@ export function HrStatsPage({ api = httpHrStatsApi, save = saveFile, codeApi = d
             </p>
             <TrendChart months={trends.months} />
             <div className="table-wrap">
-              <table className="code-table" aria-label="월별 입퇴사">
+              <table className="code-table table--fill" aria-label="월별 입퇴사">
                 <thead>
                   <tr><th>월</th><th className="num">말 인원</th><th className="num">입사</th><th className="num">퇴사</th><th className="num">순증</th></tr>
                 </thead>
@@ -231,20 +236,20 @@ export function HrStatsPage({ api = httpHrStatsApi, save = saveFile, codeApi = d
               </table>
             </div>
             <CountList title="퇴직 사유별" rows={trends.retireReasons} />
-          </>
+          </div>
         )}
       </Card>
     </>
   );
 }
 
-function CountList({ title, rows }: { title: string; rows: readonly (CountRow | DeptCount)[] }) {
+function CountList({ title, rows, showTitle = true }: { title: string; rows: readonly (CountRow | DeptCount)[]; showTitle?: boolean }) {
   return (
     <div>
-      <p className="sm field__label">{title}</p>
+      {showTitle && <p className="sm field__label">{title}</p>}
       {rows.length === 0 ? <p className="sm muted">해당 없어요</p> : (
         <div className="table-wrap">
-          <table className="code-table" aria-label={title}>
+          <table className="code-table table--fill" aria-label={title}>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={`${r.name}-${i}`}>

@@ -127,6 +127,33 @@ describe('인원현황 화면', () => {
     expect([...deptSelect.options].map((o) => o.textContent)).toEqual(['전체 부서', '가짜개발팀', '가짜인사팀']);
   });
 
+  it('기준일 집계는 탭으로 나뉘어 한 번에 표 하나만 보이고, 탭을 바꾸면 그 표로 바뀐다(#335)', async () => {
+    const { api } = fakeApi();
+    await render(api);
+    const tablist = host.querySelector('[role="tablist"][aria-label="집계 기준"]')!;
+    expect([...tablist.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['부서', '고용형태', '사업장', '직급', '직책', '성별']);
+    // 탭이 많아 휴대폰에서는 가로 스크롤, 표는 카드 너비를 채운다
+    expect(tablist.classList.contains('seg--scroll')).toBe(true);
+    const panel = () => host.querySelector('[role="tabpanel"]')!;
+    const countTables = () => [...host.querySelectorAll('table')].map((t) => t.getAttribute('aria-label')).filter((l) => l !== '월별 입퇴사' && l !== '퇴직 사유별');
+    expect(countTables()).toEqual(['부서별']);
+    expect(panel().textContent).toContain('가짜개발팀');
+    expect(panel().querySelector('table')!.classList.contains('table--fill')).toBe(true);
+
+    await click([...tablist.querySelectorAll('button')].find((b) => b.textContent === '사업장')!);
+    expect(countTables()).toEqual(['사업장별']);
+    expect(panel().textContent).toContain('가짜서울사업장');
+    expect(panel().textContent).not.toContain('가짜개발팀');
+    expect(tablist.querySelector('[aria-selected="true"]')!.textContent).toBe('사업장');
+
+    await click([...tablist.querySelectorAll('button')].find((b) => b.textContent === '직책')!);
+    expect(countTables()).toEqual([]);
+    expect(panel().textContent).toContain('해당 없어요');
+
+    // 요약 줄과 탭·표는 공통 간격 묶음 안에 있다
+    expect(tablist.parentElement!.classList.contains('section-stack')).toBe(true);
+  });
+
   it('부서·필터를 바꾸면 그 조건으로 다시 조회한다', async () => {
     const { api, calls } = fakeApi();
     await render(api);

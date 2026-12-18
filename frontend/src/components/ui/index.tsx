@@ -77,9 +77,14 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
-export function Segmented<T extends string>({ options, value, onChange, small }: { options: readonly T[]; value: T; onChange: (v: T) => void; small?: boolean }) {
+export function Segmented<T extends string>({ options, value, onChange, small, scroll, label }: {
+  options: readonly T[]; value: T; onChange: (v: T) => void; small?: boolean;
+  /** 탭이 많을 때 칸을 줄이지 않고 가로 스크롤한다. */
+  scroll?: boolean;
+  label?: string;
+}) {
   return (
-    <div className={cx('seg', small && 'seg--sm')} style={vars({ n: options.length })} role="tablist">
+    <div className={cx('seg', small && 'seg--sm', scroll && 'seg--scroll')} style={vars({ n: options.length })} role="tablist" aria-label={label}>
       {options.map((o) => (
         <button key={o} type="button" role="tab" aria-selected={o === value} className={cx(o === value && 'on')} onClick={() => onChange(o)}>
           {o}

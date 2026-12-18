@@ -651,6 +651,16 @@ p.badge { display: block; height: auto; min-height: 22px; padding: 6px 11px; bor
 .seg button { white-space: nowrap; }
 .seg--sm button { min-height: 30px; font-size: 12.5px; }
 .attendance-closing-tabs { margin-bottom: var(--gap-card); }
+/* 탭이 많을 때: 칸을 줄이지 않고 가로 스크롤(#335 인원현황). 휴대폰에서도 글자를 자르지 않는다. */
+.seg--scroll {
+  display: inline-flex; justify-self: start; overflow-x: auto; overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch; scrollbar-width: none;
+}
+.seg--scroll::-webkit-scrollbar { display: none; }
+.seg--scroll button { flex: 0 0 auto; }
+/* 요약 줄·탭·표처럼 카드 안에서 위아래로 쌓는 묶음. 서로 붙지 않게 공통 간격을 둔다. */
+.section-stack { display: grid; gap: var(--gap-field); margin-top: var(--gap-field); min-width: 0; }
+.section-stack > * { min-width: 0; margin: 0; }
 .attendance-recalculate .seg { align-self: flex-start; width: auto; }
 .attendance-employee-search { position: relative; }
 .attendance-employee-search svg {
@@ -940,6 +950,8 @@ input[type='date'] { color-scheme: dark; }
 .code-table td { padding: 10px 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); vertical-align: middle; }
 .code-table tr.off td { opacity: 0.55; }
 .code-table td.num { font-variant-numeric: tabular-nums; }
+/* 카드 너비를 꽉 채우는 짧은 표(이름·숫자 열). 숫자 열은 내용만큼 오른쪽 정렬, 이름 열이 나머지를 쓴다. */
+.table--fill th.num, .table--fill td.num { width: 1%; text-align: right; }
 .code-table code { font-size: 12.5px; opacity: 0.85; }
 .code-table__actions { text-align: right; white-space: nowrap; }
 /* 표 공통(#260): 머리글·짧은 값(코드·숫자)은 줄바꿈 없이, 한글은 단어 중간에서 꺾지 않는다.
@@ -1269,6 +1281,8 @@ select.input option { color: #1a1a1a; }
   .code-table:not(.table--cards), .weekly-table {
     display: block; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch;
   }
+  /* 열이 적은 표는 블록으로 바꾸면 왼쪽에 좁게 찌그러진다 — 표 그대로 카드 너비를 채운다(#335). */
+  .code-table.table--fill { display: table; overflow: visible; }
   /* 표 → 행당 카드: 머리글은 숨기고 칸 이름은 td[data-label], 주 칸(.table__main)은 첫 줄, 버튼 묶음은 맨 아래 줄 */
   .table--cards thead { display: none; }
   .table--cards, .table--cards tbody { display: block; }
