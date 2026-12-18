@@ -24,9 +24,12 @@ export interface CalendarDay {
   leaveMinutes: number | null;
   issues: string | null;
   leaves: LeaveMark[];
+  /** 저장된 집계가 없는 간주 날을 저장하지 않고 계산한 미확정(계산 전) 값(#333). */
+  provisional?: boolean;
 }
 
-export interface Totals { workedMinutes: number; overtimeMinutes: number; nightMinutes: number; holidayMinutes: number; leaveDays: number }
+/** provisional = 미확정(계산 전) 값이 섞였는지(#333). */
+export interface Totals { workedMinutes: number; overtimeMinutes: number; nightMinutes: number; holidayMinutes: number; leaveDays: number; provisional?: boolean }
 
 export interface MyMonth { month: string; empId: number; empName: string; days: CalendarDay[]; totals: Totals }
 
@@ -48,6 +51,8 @@ export interface TeamDay {
   firstIn: string | null;
   lastOut: string | null;
   missingOut: boolean;
+  /** 저장된 집계가 없는 간주 날의 미확정(계산 전) 값(#333). */
+  provisional?: boolean;
 }
 
 export interface EmpMonth { empId: number; empNo: string; name: string; days: TeamDay[]; totals: Totals }

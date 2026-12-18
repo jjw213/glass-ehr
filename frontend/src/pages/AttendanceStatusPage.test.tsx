@@ -49,6 +49,48 @@ describe('AttendanceStatusPage (#40)', () => {
     expect(day2.getAttribute('aria-selected')).toBe('true');
   });
 
+  it('미확정(계산 전) 간주 값은 흐리게 표시하고 합계에 섞였음을 안내한다 (#333)', async () => {
+    const api = createMockAttendanceStatusApi();
+    const mine = api.mine.bind(api);
+    vi.spyOn(api, 'mine').mockImplementation(async (month) => {
+      const m = await mine(month);
+      m.days[4] = { ...m.days[4], calculated: false, provisional: true, workedMinutes: 480, overtimeMinutes: 0 };
+      m.totals = { ...m.totals, provisional: true };
+      return m;
+    });
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await flush();
+    const day5 = host.querySelector<HTMLButtonElement>('[aria-label^="2099-03-05"]')!;
+    expect(day5.classList.contains('provisional')).toBe(true);
+    expect(day5.getAttribute('aria-label')).toContain('미확정(계산 전)');
+    expect(day5.textContent).toContain('8:00');
+    expect(host.querySelector('.att-totals .provisional')).not.toBeNull();
+    expect(host.querySelector('[role=note]')?.textContent).toContain('합계에도 포함');
+    await act(async () => day5.click());
+    expect(host.textContent).toContain('흐린 값은 미확정(계산 전)이에요');
+    expect(css).toContain('.att-cal__day.provisional .att-cal__h');
+  });
+
+  it('팀 월간 표: 미확정 값 칸과 합계를 흐리게 표시한다 (#333)', async () => {
+    data.me.permissions = ['EMP_READ_DEPT'];
+    const api = createMockAttendanceStatusApi();
+    const teamMonth = api.teamMonth.bind(api);
+    vi.spyOn(api, 'teamMonth').mockImplementation(async (deptId, month) => {
+      const r = await teamMonth(deptId, month);
+      r.employees[0].days[4] = { ...r.employees[0].days[4], workedMinutes: 480, provisional: true };
+      r.employees[0].totals = { ...r.employees[0].totals, provisional: true };
+      return r;
+    });
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '팀 현황').click());
+    await flush();
+    const cells = host.querySelectorAll('.att-month tbody tr')[0].querySelectorAll('td');
+    expect(cells[4].classList.contains('provisional')).toBe(true);
+    expect(cells[4].textContent).toContain('8:00');
+    expect(host.querySelector('.att-month tbody tr td.provisional[title="미확정 값 포함"]')).not.toBeNull();
+    expect(host.textContent).toContain('흐린 값은 미확정(계산 전)이에요');
+  });
+
   it('개인 캘린더 조회가 실패하면 오류를 보여 준다', async () => {
     const api = createMockAttendanceStatusApi();
     vi.spyOn(api, 'mine').mockRejectedValueOnce(new Error('사원과 연결된 계정만 볼 수 있어요'));

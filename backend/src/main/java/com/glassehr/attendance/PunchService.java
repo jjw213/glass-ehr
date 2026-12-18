@@ -43,6 +43,9 @@ public class PunchService {
     private final WorkPeriodGuard periods;
     /** null 이면 휴대폰 GPS 판정 없이 웹 기록만(#28 단위 테스트용 생성자). */
     private final MobileGpsService gps;
+    /** 둘 다 있어야 오늘 간주 근무 구간(#333)을 돌려준다. null 이면 deemed 없음(기존 단위 테스트용 생성자). */
+    private final WorkHoursService workHours;
+    private final AttendanceRecordPolicyService recordPolicies;
 
     /** 기록 결과: punch(저장됨, 201) 또는 retry(정확도 미달로 저장하지 않고 재측정 안내, 202). */
     public record Outcome(PunchView punch, RetryView retry) {
@@ -50,8 +53,9 @@ public class PunchService {
 
     @Autowired
     public PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
-            WorkPeriodGuard periods, MobileGpsService gps) {
-        this(punches, employees, assignments, periods, gps, Clock.system(PunchDtos.SEOUL));
+            WorkPeriodGuard periods, MobileGpsService gps, WorkHoursService workHours,
+            AttendanceRecordPolicyService recordPolicies) {
+        this(punches, employees, assignments, periods, gps, workHours, recordPolicies, Clock.system(PunchDtos.SEOUL));
     }
 
     PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
@@ -61,6 +65,14 @@ public class PunchService {
 
     PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
             WorkPeriodGuard periods, MobileGpsService gps, Clock clock) {
+        this(punches, employees, assignments, periods, gps, null, null, clock);
+    }
+
+    PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
+            WorkPeriodGuard periods, MobileGpsService gps, WorkHoursService workHours,
+            AttendanceRecordPolicyService recordPolicies, Clock clock) {
+        this.workHours = workHours;
+        this.recordPolicies = recordPolicies;
         this.punches = punches;
         this.employees = employees;
         this.clock = clock;
@@ -138,7 +150,40 @@ public class PunchService {
                 : gps.status(enterCd, id, now.toLocalDate());
         return new TodayView(PunchDtos.seoul(now), now.toLocalDate(), PunchDtos.seoul(s.firstInAt()),
                 PunchDtos.seoul(s.lastOutAt()), s.working(), s.elapsedMinutes(),
-                list.stream().map(PunchView::of).toList(), mobile);
+                list.stream().map(PunchView::of).toList(), mobile, deemedToday(enterCd, id, now.toLocalDate()));
+    }
+
+    /**
+     * 오늘 적용 실적 방식이 간주(SCHEDULE, #285)면 근태 집계와 같은 규칙({@link WorkHoursService#workSpansByDate},
+     * 저장하지 않음)의 오늘 근무 구간(#333). 타각·정책 없음·다른 법인 사원이면 null(화면은 기존처럼 출퇴근 기록으로 센다).
+     * 기준값(legal_rate)이 없어 계산하지 못하면 null.
+     */
+    private PunchDtos.DeemedView deemedToday(String enterCd, long empId, LocalDate today) {
+        if (workHours == null || recordPolicies == null
+                || employees.findByEnterCdAndEmpId(enterCd, empId).isEmpty()) {
+            return null;
+        }
+        AttendanceRecordPolicyService.VersionView v = recordPolicies.versionsByDate(enterCd, empId, today, today)
+                .get(today);
+        if (v == null || v.recordMode() != AttendanceRecordPolicyService.RecordMode.SCHEDULE) {
+            return null;
+        }
+        WorkHoursService.WorkSpan span;
+        try {
+            span = workHours.workSpansByDate(enterCd, empId, today, today).get(today);
+        } catch (com.glassehr.legalrate.LegalRateException e) {
+            return null;
+        }
+        WorkHoursService.ScheduledDay day = workHours.scheduledDays(enterCd, empId, today, today).get(0);
+        List<PunchDtos.Span> works = span == null ? List.of() : spans(span.works());
+        List<PunchDtos.Span> breaks = span == null ? List.of() : spans(span.breaks());
+        boolean workday = day.kind() == WorkHoursCalculator.DayKind.WORKDAY && !works.isEmpty();
+        return new PunchDtos.DeemedView(workday, works, breaks, day.contractMinutes());
+    }
+
+    private static List<PunchDtos.Span> spans(List<WorkHoursCalculator.Interval> list) {
+        return list.stream().map(i -> new PunchDtos.Span(PunchDtos.seoul(i.start()), PunchDtos.seoul(i.end())))
+                .toList();
     }
 
     private static long requireEmployee(Long empId) {

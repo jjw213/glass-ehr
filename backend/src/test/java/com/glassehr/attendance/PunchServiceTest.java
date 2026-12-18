@@ -71,6 +71,61 @@ class PunchServiceTest {
         verify(gps, never()).status("C002", 5L, TODAY);
     }
 
+    private static AttendanceRecordPolicyService.VersionView version(AttendanceRecordPolicyService.RecordMode mode) {
+        return new AttendanceRecordPolicyService.VersionView(LocalDate.of(2099, 1, 1), "가짜 정책", 1, null,
+                mode, null, false, 0, false, 0, false, true, null, "sys", null);
+    }
+
+    @Test
+    void 간주_날이면_오늘_근무일정_구간과_휴게를_돌려준다() {
+        WorkHoursService workHours = mock(WorkHoursService.class);
+        AttendanceRecordPolicyService policies = mock(AttendanceRecordPolicyService.class);
+        when(employees.findByEnterCdAndEmpId(ENTER, 5L)).thenReturn(Optional.of(emp));
+        when(policies.versionsByDate(ENTER, 5L, TODAY, TODAY)).thenReturn(
+                java.util.Map.of(TODAY, version(AttendanceRecordPolicyService.RecordMode.SCHEDULE)));
+        WorkHoursCalculator.Interval work = new WorkHoursCalculator.Interval(TODAY.atTime(9, 0), TODAY.atTime(18, 0));
+        WorkHoursCalculator.Interval rest = new WorkHoursCalculator.Interval(TODAY.atTime(12, 0), TODAY.atTime(13, 0));
+        when(workHours.workSpansByDate(ENTER, 5L, TODAY, TODAY)).thenReturn(java.util.Map.of(TODAY,
+                new WorkHoursService.WorkSpan(List.of(work), List.of(rest), null, null, 480)));
+        when(workHours.scheduledDays(ENTER, 5L, TODAY, TODAY)).thenReturn(List.of(
+                new WorkHoursService.ScheduledDay(TODAY, WorkHoursCalculator.DayKind.WORKDAY, true, 480)));
+        service = new PunchService(punches, employees, assignments, periodGuard, null, workHours, policies,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+
+        PunchDtos.DeemedView d = service.today(ENTER, 5L).deemed();
+
+        assertThat(d.workday()).isTrue();
+        assertThat(d.contractMinutes()).isEqualTo(480);
+        assertThat(d.works()).containsExactly(new PunchDtos.Span(OffsetDateTime.parse("2099-03-02T09:00+09:00"),
+                OffsetDateTime.parse("2099-03-02T18:00+09:00")));
+        assertThat(d.breaks()).containsExactly(new PunchDtos.Span(OffsetDateTime.parse("2099-03-02T12:00+09:00"),
+                OffsetDateTime.parse("2099-03-02T13:00+09:00")));
+    }
+
+    @Test
+    void 간주_휴일은_근무일_아님이고_타각_날과_다른_법인은_간주_구간이_없다() {
+        WorkHoursService workHours = mock(WorkHoursService.class);
+        AttendanceRecordPolicyService policies = mock(AttendanceRecordPolicyService.class);
+        when(employees.findByEnterCdAndEmpId(ENTER, 5L)).thenReturn(Optional.of(emp));
+        when(policies.versionsByDate(ENTER, 5L, TODAY, TODAY)).thenReturn(
+                java.util.Map.of(TODAY, version(AttendanceRecordPolicyService.RecordMode.SCHEDULE)));
+        when(workHours.workSpansByDate(ENTER, 5L, TODAY, TODAY)).thenReturn(java.util.Map.of(TODAY,
+                new WorkHoursService.WorkSpan(List.of(), List.of(), null, null, 480)));
+        when(workHours.scheduledDays(ENTER, 5L, TODAY, TODAY)).thenReturn(List.of(
+                new WorkHoursService.ScheduledDay(TODAY, WorkHoursCalculator.DayKind.HOLIDAY, true, 0)));
+        service = new PunchService(punches, employees, assignments, periodGuard, null, workHours, policies,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+
+        assertThat(service.today(ENTER, 5L).deemed().workday()).isFalse();
+
+        when(policies.versionsByDate(ENTER, 5L, TODAY, TODAY)).thenReturn(
+                java.util.Map.of(TODAY, version(AttendanceRecordPolicyService.RecordMode.PUNCH)));
+        assertThat(service.today(ENTER, 5L).deemed()).isNull();
+
+        assertThat(service.today("C002", 5L).deemed()).isNull();
+        verify(policies, never()).versionsByDate("C002", 5L, TODAY, TODAY);
+    }
+
     @Test
     void 근태_월이_마감되면_그_월_출퇴근을_기록하지_않는다() {
         // docs/common-parts-design.md 5.2: 근태 CLOSED 면 그 월 출퇴근 기록 수정 409.

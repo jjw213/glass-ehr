@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -123,6 +124,113 @@ class AttendanceStatusServiceTest {
 
         assertThat(t.employees()).extracting(AttendanceStatusService.EmpToday::status).containsExactly(
                 TodayStatus.WORKING, TodayStatus.NOT_IN, TodayStatus.NOT_IN);
+    }
+
+    /** 저장하지 않고 계산한 간주 집계 행(#333). */
+    private static DailyWorkSummaryRow preview(long empId, LocalDate d, String kind, int worked, String leaveKind,
+            int leave) {
+        return new DailyWorkSummaryRow(empId, d, kind, 1L, 480, leaveKind, leave, null, null, 60, worked, worked,
+                worked, 0, 0, 0, 0, 0, null, null, null, null, null, WorkHoursService.PREVIEW_ACTOR, d.atTime(23, 0),
+                "SCHEDULE");
+    }
+
+    @Test
+    void 간주_날_미계산일은_저장하지_않고_계산한_미확정_값을_보이고_저장된_행과_미래는_그대로() {
+        AuthUser me = user(1L, Set.of(Permission.EMP_READ_SELF), Set.of());
+        Employee e = emp(1L, "E1", DEPT, LocalDate.of(2099, 1, 1), null);
+        when(employees.findByEnterCdAndEmpId(ENTER, 1L)).thenReturn(Optional.of(e));
+        LocalDate d1 = MARCH.atDay(1); // 일요일(휴일)
+        LocalDate d2 = LocalDate.of(2099, 3, 2);
+        LocalDate d3 = LocalDate.of(2099, 3, 3);
+        Map<LocalDate, AttendanceRecordPolicyService.VersionView> modes = new java.util.HashMap<>();
+        for (LocalDate d = d1; !d.isAfter(TODAY); d = d.plusDays(1)) {
+            modes.put(d, scheduleVersion());
+        }
+        when(recordPolicies.versionsByDate(ENTER, 1L, d1, TODAY)).thenReturn(modes);
+        // 2일은 저장된 집계(480분)가 있다.
+        when(mapper.findRange(ENTER, 1L, d1, MARCH.atEndOfMonth()))
+                .thenReturn(List.of(withMode(summary(1L, d2, 480, 0), "SCHEDULE", null)));
+        LocalDate prevMonday = LocalDate.of(2099, 2, 23);
+        WorkHoursService.WeekInputs w1 = new WorkHoursService.WeekInputs(ENTER, prevMonday, Set.of(), Map.of());
+        WorkHoursService.WeekInputs w2 = new WorkHoursService.WeekInputs(ENTER, d2, Set.of(), Map.of());
+        when(workHours.weekInputs(ENTER, prevMonday)).thenReturn(w1);
+        when(workHours.weekInputs(ENTER, d2)).thenReturn(w2);
+        when(workHours.computeWeek(1L, w1)).thenReturn(List.of(preview(1L, d1, "HOLIDAY", 0, null, 0)));
+        when(workHours.computeWeek(1L, w2)).thenReturn(List.of(
+                preview(1L, d2, "WORKDAY", 999, null, 0),
+                preview(1L, d3, "WORKDAY", 240, "HALF_DAY_AM", 240),
+                preview(1L, TODAY, "WORKDAY", 480, null, 0),
+                preview(1L, TODAY.plusDays(1), "WORKDAY", 480, null, 0)));
+
+        AttendanceStatusService.MyMonth m = service.myMonth(me, MARCH);
+
+        AttendanceStatusService.CalendarDay h = m.days().get(0);
+        assertThat(h.provisional()).isTrue();
+        assertThat(h.calculated()).isFalse();
+        assertThat(h.dayKind()).isEqualTo("HOLIDAY");
+        assertThat(h.workedMinutes()).isZero();
+        AttendanceStatusService.CalendarDay saved = m.days().get(1);
+        assertThat(saved.calculated()).isTrue();
+        assertThat(saved.provisional()).isFalse();
+        assertThat(saved.workedMinutes()).isEqualTo(480);
+        AttendanceStatusService.CalendarDay half = m.days().get(2);
+        assertThat(half.provisional()).isTrue();
+        assertThat(half.workedMinutes()).isEqualTo(240);
+        assertThat(half.leaveMinutes()).isEqualTo(240);
+        assertThat(m.days().get(3).provisional()).isTrue();
+        assertThat(m.days().get(3).workedMinutes()).isEqualTo(480);
+        AttendanceStatusService.CalendarDay future = m.days().get(4);
+        assertThat(future.provisional()).isFalse();
+        assertThat(future.workedMinutes()).isNull();
+        assertThat(m.totals().workedMinutes()).isEqualTo(0 + 480 + 240 + 480);
+        assertThat(m.totals().provisional()).isTrue();
+        verify(workHours, never()).weekInputs(ENTER, LocalDate.of(2099, 3, 9));
+    }
+
+    @Test
+    void 타각_날과_저장된_행만_있는_달은_미확정_계산을_하지_않는다() {
+        AuthUser me = user(1L, Set.of(Permission.EMP_READ_SELF), Set.of());
+        Employee e = emp(1L, "E1", DEPT, LocalDate.of(2099, 1, 1), null);
+        when(employees.findByEnterCdAndEmpId(ENTER, 1L)).thenReturn(Optional.of(e));
+        LocalDate d2 = LocalDate.of(2099, 3, 2);
+        when(recordPolicies.versionsByDate(ENTER, 1L, MARCH.atDay(1), TODAY)).thenReturn(Map.of(d2,
+                new AttendanceRecordPolicyService.VersionView(LocalDate.of(2099, 1, 1), "가짜 타각 정책", 1, null,
+                        AttendanceRecordPolicyService.RecordMode.PUNCH, null, false, 0, false, 0, false, true, null,
+                        "sys", null)));
+
+        AttendanceStatusService.MyMonth m = service.myMonth(me, MARCH);
+
+        assertThat(m.days()).noneMatch(AttendanceStatusService.CalendarDay::provisional);
+        assertThat(m.totals().provisional()).isFalse();
+        verify(workHours, never()).computeWeek(anyLong(), any());
+    }
+
+    @Test
+    void 팀_월간도_간주_미계산일을_미확정으로_보이고_주_입력은_사원끼리_나눠_쓴다() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        LocalDate hire = LocalDate.of(2099, 1, 1);
+        List<Employee> team = List.of(emp(1L, "E1", SUB, hire, null), emp(2L, "E2", SUB, hire, null));
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, SUB)).thenReturn(team);
+        LocalDate from = MARCH.atDay(1);
+        LocalDate to = MARCH.atEndOfMonth();
+        LocalDate d2 = LocalDate.of(2099, 3, 2);
+        when(leaves.team(hr, SUB, from, to)).thenReturn(new TeamView(SUB, from, to, List.of()));
+        when(recordPolicies.versionsByDate(eq(ENTER), anyLong(), eq(from), eq(TODAY)))
+                .thenReturn(Map.of(d2, scheduleVersion()));
+        WorkHoursService.WeekInputs w = new WorkHoursService.WeekInputs(ENTER, d2, Set.of(), Map.of());
+        when(workHours.weekInputs(ENTER, d2)).thenReturn(w);
+        when(workHours.computeWeek(1L, w)).thenReturn(List.of(preview(1L, d2, "WORKDAY", 480, null, 0)));
+        when(workHours.computeWeek(2L, w)).thenReturn(List.of(preview(2L, d2, "WORKDAY", 240, "HALF_DAY_PM", 240)));
+
+        AttendanceStatusService.TeamMonth t = service.teamMonth(hr, SUB, MARCH);
+
+        AttendanceStatusService.EmpMonth a = t.employees().get(0);
+        assertThat(a.days().get(1).provisional()).isTrue();
+        assertThat(a.days().get(1).workedMinutes()).isEqualTo(480);
+        assertThat(a.days().get(2).workedMinutes()).isNull();
+        assertThat(a.totals().provisional()).isTrue();
+        assertThat(t.employees().get(1).totals().workedMinutes()).isEqualTo(240);
+        verify(workHours, times(1)).weekInputs(ENTER, d2);
     }
 
     @Test

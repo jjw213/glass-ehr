@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMockPunchApi, elapsedMinutes, formatElapsed, seoulTime, type PunchApi } from '../api/punches';
+import { createMockPunchApi, deemedElapsed, elapsedMinutes, formatElapsed, seoulTime, type DeemedToday, type PunchApi } from '../api/punches';
 import { PunchWidget } from './PunchWidget';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -30,6 +30,32 @@ describe('출퇴근 표시 계산', () => {
   });
 });
 
+/* 간주(#333): 근무일정 09:00~18:00, 휴게 12:00~13:00, 소정근로 8시간 */
+const DEEMED: DeemedToday = {
+  workday: true, contractMinutes: 480,
+  works: [{ start: '2099-03-02T09:00:00+09:00', end: '2099-03-02T18:00:00+09:00' }],
+  breaks: [{ start: '2099-03-02T12:00:00+09:00', end: '2099-03-02T13:00:00+09:00' }],
+};
+const at = (hhmm: string) => Date.parse(`2099-03-02T${hhmm}:00+09:00`);
+
+describe('간주 날 근무 경과 계산 (#333)', () => {
+  it('시작 전이면 BEFORE, 근무 중이면 시작부터 센다', () => {
+    expect(deemedElapsed(DEEMED, at('08:59'))).toEqual({ state: 'BEFORE', minutes: 0 });
+    expect(deemedElapsed(DEEMED, at('10:30'))).toEqual({ state: 'WORKING', minutes: 90 });
+  });
+  it('휴게 중에는 늘지 않고 휴게를 뺀다', () => {
+    expect(deemedElapsed(DEEMED, at('12:30'))).toEqual({ state: 'BREAK', minutes: 180 });
+    expect(deemedElapsed(DEEMED, at('14:00'))).toEqual({ state: 'WORKING', minutes: 240 });
+  });
+  it('일정이 끝나면 소정근로 8시간에서 멈춘다', () => {
+    expect(deemedElapsed(DEEMED, at('18:00'))).toEqual({ state: 'DONE', minutes: 480 });
+    expect(deemedElapsed(DEEMED, at('23:00'))).toEqual({ state: 'DONE', minutes: 480 });
+  });
+  it('근무일이 아니면 NOT_WORKDAY', () => {
+    expect(deemedElapsed({ workday: false, works: [], breaks: [], contractMinutes: 0 }, at('10:00')).state).toBe('NOT_WORKDAY');
+  });
+});
+
 describe('가짜 출퇴근 API (backend PunchRules 와 같은 판정)', () => {
   it('중복 출근과 출근 없는 퇴근을 저장하고 표시한다', async () => {
     let now = T0;
@@ -54,6 +80,36 @@ describe('대시보드 출퇴근 위젯', () => {
   let root: Root;
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); });
+
+  const deemedApi = (serverNow: string, deemed: DeemedToday): PunchApi => ({
+    today: async () => ({ serverNow, workDate: '2099-03-02', firstInAt: null, lastOutAt: null, working: false,
+      elapsedMinutes: null, punches: [], deemed }),
+    punch: async () => { throw new Error('간주'); },
+  });
+
+  it('간주 날은 서버 시각 기준으로 근무일정부터 휴게를 빼고 세고 간주근로 표시를 붙인다', async () => {
+    // 단말 시계가 30분 늦어도 서버 시각(14:00)으로 센다.
+    const device = at('13:30');
+    await act(async () => root.render(<PunchWidget api={deemedApi('2099-03-02T14:00:00+09:00', DEEMED)} now={() => device} />));
+    await flush();
+    expect(byLabel(host, '근무 경과 시간')).toBe('4시간 0분');
+    expect(byLabel(host, '오늘 근무일정')).toBe('09:00~18:00');
+    expect(host.textContent).toContain('간주근로');
+    expect(host.textContent).not.toContain('출근 전');
+  });
+
+  it('간주 날 시작 전·휴게 중·종료 후·근무일 아님을 표시한다', async () => {
+    const show = async (server: string, deemed: DeemedToday = DEEMED) => {
+      const n = Date.parse(server);
+      await act(async () => root.render(<PunchWidget key={server} api={deemedApi(server, deemed)} now={() => n} />));
+      await flush();
+      return byLabel(host, '근무 경과 시간');
+    };
+    expect(await show('2099-03-02T08:30:00+09:00')).toBe('시작 전');
+    expect(await show('2099-03-02T12:10:00+09:00')).toBe('3시간 0분 · 휴게 중');
+    expect(await show('2099-03-02T21:00:00+09:00')).toBe('8시간 0분');
+    expect(await show('2099-03-02T10:00:00+09:00', { workday: false, works: [], breaks: [], contractMinutes: 0 })).toBe('근무일 아님');
+  });
 
   it('출근하면 오늘 출근 시각과 경과 시간을 보여 준다', async () => {
     let now = T0;
