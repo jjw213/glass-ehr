@@ -2,7 +2,10 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as R
 import { useStore } from '../../state/store';
 import { avatarText } from '../../lib/avatarText';
 
+import { Actions } from './Actions';
+
 export { DateField, TimeField, MonthField } from './DateFields';
+export { Actions };
 
 /** CSS custom properties helper: vars({ i: 2 }) → { '--i': 2 } */
 export const vars = (o: Record<string, string | number>) =>
@@ -38,7 +41,7 @@ export function PageHead({ title, sub, right }: { title: ReactNode; sub?: ReactN
         <h1>{title}</h1>
         {sub && <p className="muted">{sub}</p>}
       </div>
-      {right && <div className="page-head__right">{right}</div>}
+      {right && <Actions className="page-head__right">{right}</Actions>}
     </header>
   );
 }
