@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -30,6 +32,17 @@ class EnterCompanyAdminServiceTest {
     private final EnterCompanyAdminService service = new EnterCompanyAdminService(jdbc, settings);
     private final AuthUser group = new AuthUser("T001", "C001", "C001", "group1", null, Set.of("GROUP_ADMIN"), Set.of(),
             Set.of(), "127.0.0.1");
+
+    @Test
+    void 원본_법인을_잠근_뒤_대메뉴와_화면을_복사한다() {
+        service.createInTenant("T001", "group1", "C002", "법인", "0000000097", "C001", "admin", "hash", 30);
+
+        var order = inOrder(jdbc);
+        order.verify(jdbc).queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE",
+                String.class, "C001");
+        order.verify(jdbc).update(startsWith("INSERT INTO menu_group "), eq("C002"), eq("C001"));
+        order.verify(jdbc).update(startsWith("INSERT INTO menu_item "), eq("C002"), eq("C002"), eq("C001"));
+    }
 
     private static CreateRequest req(String cd, String name, String biz, String src, String id, String pw) {
         return new CreateRequest(cd, name, biz, src, id, pw, 30);
