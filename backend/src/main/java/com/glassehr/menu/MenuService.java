@@ -326,16 +326,29 @@ public class MenuService {
     }
 
     private List<Arranged> load(String enter) {
-        List<GroupRow> groups = jdbc.query("SELECT group_id, group_name, icon_key, sort_order FROM menu_group"
-                + " WHERE enter_cd = ? ORDER BY sort_order, group_id",
-                (rs, i) -> new GroupRow(rs.getLong("group_id"), rs.getString("group_name"), rs.getString("icon_key"),
-                        rs.getInt("sort_order")), enter);
-        List<ItemRow> items = jdbc.query("SELECT screen_id, group_id, label, short_label, sort_order, hidden_yn"
-                + " FROM menu_item WHERE enter_cd = ?",
-                (rs, i) -> new ItemRow(rs.getString("screen_id"), rs.getLong("group_id"), rs.getString("label"),
-                        rs.getString("short_label"), rs.getInt("sort_order"), "Y".equals(rs.getString("hidden_yn"))),
-                enter);
-        return arrange(groups, items);
+        // Oracle READ COMMITTED에서도 그룹과 이동된 화면을 같은 시점에 읽고 빈 그룹도 유지한다.
+        Map<Long, GroupRow> groups = new LinkedHashMap<>();
+        List<ItemRow> items = new ArrayList<>();
+        jdbc.query("""
+                SELECT g.group_id, g.group_name, g.icon_key, g.sort_order AS group_order,
+                       i.screen_id, i.label, i.short_label, i.sort_order AS item_order, i.hidden_yn
+                  FROM menu_group g
+                  LEFT JOIN menu_item i ON i.enter_cd = g.enter_cd AND i.group_id = g.group_id
+                 WHERE g.enter_cd = ?
+                 ORDER BY g.sort_order, g.group_id
+                """, rs -> {
+            long id = rs.getLong("group_id");
+            if (!groups.containsKey(id)) {
+                groups.put(id, new GroupRow(id, rs.getString("group_name"), rs.getString("icon_key"),
+                        rs.getInt("group_order")));
+            }
+            String screen = rs.getString("screen_id");
+            if (screen != null) {
+                items.add(new ItemRow(screen, id, rs.getString("label"), rs.getString("short_label"),
+                        rs.getInt("item_order"), "Y".equals(rs.getString("hidden_yn"))));
+            }
+        }, enter);
+        return arrange(List.copyOf(groups.values()), items);
     }
 
     /**

@@ -2,7 +2,14 @@ package com.glassehr.menu;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.glassehr.auth.AuthUser;
@@ -15,6 +22,7 @@ import com.glassehr.menu.MenuService.MenuException;
 import com.glassehr.menu.MenuService.MenuGroupView;
 import com.glassehr.menu.MenuService.MyMenu;
 import com.glassehr.tenant.TenantModules;
+import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -22,6 +30,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 
 /** 메뉴 배치 계산·검사(#245). DB 없이 돈다. DB 흐름은 MenuServiceOracleTest. */
 class MenuServiceTest {
@@ -41,6 +50,31 @@ class MenuServiceTest {
 
     private static List<String> flatIds(MyMenu menu) {
         return menu.groups().stream().flatMap(g -> g.items().stream()).map(i -> i.screenId()).toList();
+    }
+
+    @Test
+    void 한_조회에서_빈_그룹과_새_그룹으로_이동한_필수_화면을_함께_읽는다() throws Exception {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ResultSet rs = mock(ResultSet.class);
+        when(rs.getLong("group_id")).thenReturn(1L, 2L, 2L);
+        when(rs.getString("screen_id")).thenReturn(null, "home", "settings");
+        doAnswer(call -> {
+            RowCallbackHandler handler = call.getArgument(1);
+            for (int i = 0; i < 3; i++) {
+                handler.processRow(rs);
+            }
+            return null;
+        }).when(jdbc).query(contains("LEFT JOIN menu_item"), any(RowCallbackHandler.class), eq("C001"));
+        AuthUser user = new AuthUser("T001", "C001", "C001", "admin", null, Set.of(), Set.of(),
+                Set.of(), "127.0.0.1");
+
+        MyMenu menu = new MenuService(jdbc, t -> ALL_MODULES).myMenu(user);
+
+        verify(jdbc).query(contains("LEFT JOIN menu_item"), any(RowCallbackHandler.class), eq("C001"));
+        verifyNoMoreInteractions(jdbc);
+        assertThat(menu.groups()).extracting(MenuGroupView::groupId).containsExactly(1L, 2L);
+        assertThat(menu.groups().get(1).items()).extracting(MenuService.MenuItemView::screenId)
+                .containsExactly("home", "settings");
     }
 
     @Test
