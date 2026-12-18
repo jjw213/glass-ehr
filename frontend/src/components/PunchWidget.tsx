@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LuClock, LuMapPin } from 'react-icons/lu';
-import { Badge, Card, CardHead, cx } from './ui';
+import { Actions, Badge, Card, CardHead, cx } from './ui';
 import {
   deemedElapsed, elapsedMinutes, formatElapsed, getPunchLocation, isRetry, punchApi as defaultApi, seoulTime,
   type LocationConsent, type LocationResult, type Punch, type PunchApi, type PunchRetry, type PunchToday, type PunchType,
@@ -190,17 +190,13 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
             </p>
           )}
           {consent && <p className="muted sm" style={{ whiteSpace: 'pre-line' }}>{consent.text}</p>}
-          <div className="btn-row">
-            <button className="btn btn--primary" disabled={busy || !consent?.text.trim()} onClick={() => void changeConsent(true)}>동의</button>
-          </div>
+          <Actions primary={<button className="btn btn--primary" disabled={busy || !consent?.text.trim()} onClick={() => void changeConsent(true)}>동의</button>} />
           <p className="muted sm">동의하지 않아도 출퇴근은 기록할 수 있어요(위치 없이 기록되고 관리자 확인 대상이 돼요).</p>
         </div>
       )}
       {notice && <p className="sm" role="status">{notice}</p>}
       {gpsButtons && retryType && (
-        <div className="btn-row">
-          <button className="btn btn--primary" disabled={busy} onClick={() => void punchGps(retryType, true)}>다시 측정해서 기록</button>
-        </div>
+        <Actions primary={<button className="btn btn--primary" disabled={busy} onClick={() => void punchGps(retryType, true)}>다시 측정해서 기록</button>} />
       )}
       {/* 퇴근 취소(#78): 원시 기록은 추가만 하고(#28 결정) 마지막 퇴근이 퇴근 시각이므로, 지우는 대신 다시 퇴근을 누른다. */}
       {showPunch && today?.lastOutAt && !today.working && (

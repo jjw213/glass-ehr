@@ -9,7 +9,7 @@ import type { TargetRule, TargetRuleApi } from '../api/targetRules';
 import type { OrgApi } from '../api/org';
 import { FormFieldsInput } from '../components/FormFields';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
-import { Badge, Card, CardHead, PageHead } from '../components/ui';
+import { Actions, Badge, Card, CardHead, PageHead } from '../components/ui';
 import { seoulToday } from '../lib/orgTree';
 import { canManageForms } from '../nav';
 import { useData } from '../state/store';
@@ -104,9 +104,7 @@ export function FormBuilder({ api = defaultFormApi, codeApi, orgApi, targetApi, 
           <label className="field"><span className="field__label">양식 이름</span>
             <input className="input" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
           </label>
-          <div className="btn-row">
-            <button type="button" className="glass pill" disabled={!formKey.trim() || !name.trim()} onClick={() => void create()}>새 양식</button>
-          </div>
+          <Actions primary={<button type="button" className="glass pill" disabled={!formKey.trim() || !name.trim()} onClick={() => void create()}>새 양식</button>} />
         </div>
       </Card>
       {form && <FormEditor key={form.formId} form={form} api={api} codeApi={codeApi} orgApi={orgApi} targetApi={targetApi} today={today} onSaved={() => setReload((n) => n + 1)} />}
@@ -198,9 +196,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
           <label className="check"><input type="checkbox" checked={use} onChange={(e) => setUse(e.target.checked)} /> 사원에게 보이기(사용)</label>
           <h4 className="subhead">사용 대상자(조건이 없으면 법인 전원, 신청일 기준)</h4>
           <TargetRuleEditor value={target} onChange={setTarget} date={today} api={targetApi} orgApi={orgApi} codeApi={codeApi} />
-          <div className="btn-row">
-            <button type="button" className="glass pill" disabled={busy || !name.trim()} onClick={() => void saveSettings()}>설정 저장</button>
-          </div>
+          <Actions primary={<button type="button" className="glass pill" disabled={busy || !name.trim()} onClick={() => void saveSettings()}>설정 저장</button>} />
         </div>
       </Card>
 
@@ -261,9 +257,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
             <input className="input" type="date" min={today} value={from} onChange={(e) => { if (e.target.value) setFrom(e.target.value); }} />
           </label>
           <span className="muted">승인 후 연계: 없음</span>
-          <div className="btn-row">
-            <button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>
-          </div>
+          <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>} />
         </div>
         {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
         <ul aria-label="버전">
@@ -394,15 +388,13 @@ function ApprovalLine({ api, requestType, today }: { api: FormApi; requestType: 
         ))}
       </ol>
       <div className="toolbar">
-        <div className="btn-row">
+        <Actions>
           <button type="button" className="btn btn--ghost" disabled={steps.length >= 10} onClick={() => setSteps((l) => [...l, { approverKind: 'DEPT_HEAD', approverRef: null, skipIfSelf: false }])}>단계 추가</button>
-        </div>
+        </Actions>
         <label className="field"><span className="field__label">결재선 적용 시작일</span>
           <input className="input" type="date" min={today} value={from} onChange={(e) => { if (e.target.value) setFrom(e.target.value); }} />
         </label>
-        <div className="btn-row">
-          <button type="button" className="glass pill" onClick={() => void save()}>결재선 저장</button>
-        </div>
+        <Actions primary={<button type="button" className="glass pill" onClick={() => void save()}>결재선 저장</button>} />
       </div>
       {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
     </Card>

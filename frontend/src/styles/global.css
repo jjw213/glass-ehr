@@ -273,10 +273,14 @@ button, input, textarea { font-family: inherit; }
 /* 가로로 나란한 버튼 묶음(#259). 새 화면은 버튼 묶음 컨테이너에 .btn-row 를 쓴다 */
 .btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-btn); }
 /* 표 칸은 flex 로 바꾸지 않고 버튼 사이만 띄운다 */
+/* 동작 버튼 묶음(#336, <Actions>): 오른쪽 정렬, 주요 버튼은 맨 뒤(맨 오른쪽), 넘치면 각 줄을 오른쪽부터 채운다 */
+.actions { justify-content: flex-end; margin-left: auto; max-width: 100%; }
 td.btn-row, th.btn-row { display: table-cell; }
 td.btn-row > * + *, th.btn-row > * + * { margin-left: var(--gap-btn); }
 /* 버튼은 내용 너비. 전체 폭은 .btn--block 으로 명시한 곳만 */
-.form > .btn:not(.btn--block), .field > .btn:not(.btn--block) { align-self: flex-start; }
+.field > .btn:not(.btn--block) { align-self: flex-start; }
+/* 폼 끝의 단독 동작 버튼(저장·발급 등)은 오른쪽(#336). 여러 개면 <Actions> 로 묶는다 */
+.form > .btn:not(.btn--block) { align-self: flex-end; }
 
 /* ---------- form controls (#259): 체크박스·라디오·선택창. 주간·야간 공통 ---------- */
 input[type='checkbox'], input[type='radio'] {
@@ -1252,7 +1256,8 @@ select.input option { color: #1a1a1a; }
   .page-head__right { max-width: 100%; }
   .card-head { flex-wrap: wrap; }
   .card-head > div:first-child { flex: 1 1 auto; min-width: 0; }
-  .card-head > :not(:first-child) { max-width: 100%; }
+  /* 아래 줄로 내려간 머리 오른쪽 동작 버튼도 오른쪽 끝에 붙인다(#336) */
+  .card-head > :not(:first-child) { max-width: 100%; margin-left: auto; }
   .card-head > .toolbar { flex: 1 1 100%; margin-bottom: 0; }
   /* 카드 탭은 좁은 화면에서 제목 아래 전체 폭을 쓴다. */
   .seg { max-width: 100%; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }
@@ -1316,6 +1321,7 @@ select.input option { color: #1a1a1a; }
 .target-group__rules, .target-emps__list, .target-preview__list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .target-rule { display: grid; gap: 6px; }
 .target-rule__head, .target-group__actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.target-group__actions { justify-content: flex-end; } /* 동작 버튼 오른쪽(#336) */
 .target-rule__values { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .target-rule__num { width: 90px; }
 .target-preview { display: grid; gap: 8px; }
