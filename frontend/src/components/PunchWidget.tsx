@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { LuClock, LuMapPin } from 'react-icons/lu';
 import { Badge, Card, CardHead, cx } from './ui';
 import {
-  elapsedMinutes, formatElapsed, getPunchLocation, isRetry, punchApi as defaultApi, seoulTime,
+  deemedElapsed, elapsedMinutes, formatElapsed, getPunchLocation, isRetry, punchApi as defaultApi, seoulTime,
   type LocationConsent, type LocationResult, type Punch, type PunchApi, type PunchRetry, type PunchToday, type PunchType,
 } from '../api/punches';
 import { usePhoneScreen } from '../hooks/useMediaQuery';
@@ -137,14 +137,29 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
   };
 
   const onPunch = (type: PunchType) => void (gpsMode ? punchGps(type, false) : punch(type));
-  const elapsed = today ? elapsedMinutes(today, now(), offset) : null;
+  // 간주(#333): 출퇴근 기록 대신 근무일정 구간에서 휴게를 빼고 서버 시각(단말 시각 + 보정)까지 센다.
+  const deemed = today?.deemed ?? null;
+  const deemedNow = deemed ? deemedElapsed(deemed, now() + offset) : null;
+  const elapsed = today && !deemed ? elapsedMinutes(today, now(), offset) : null;
+  const elapsedText = deemedNow
+    ? deemedNow.state === 'NOT_WORKDAY' ? '근무일 아님'
+      : deemedNow.state === 'BEFORE' ? '시작 전'
+        : `${formatElapsed(deemedNow.minutes)}${deemedNow.state === 'BREAK' ? ' · 휴게 중' : ''}`
+    : elapsed === null ? '—' : formatElapsed(elapsed);
+  let schedule = null;
+  if (deemed?.workday && deemed.works.length) {
+    const start = Math.min(...deemed.works.map(w => Date.parse(w.start)));
+    const end = Math.max(...deemed.works.map(w => Date.parse(w.end)));
+    schedule = `${seoulTime(start)}~${seoulTime(end)}`;
+  }
 
   return (
     <Card i={i} className="punch-widget">
       <CardHead
         title="출퇴근"
         sub={today ? `${today.workDate} 기준 · 서버 시각으로 기록` : '서버 시각으로 기록'}
-        right={today && (today.working ? <Badge tone="green">근무 중</Badge> : today.firstInAt ? <Badge tone="blue">퇴근</Badge> : <Badge>출근 전</Badge>)}
+        right={today && (deemed ? <Badge tone="blue">간주근로</Badge>
+          : today.working ? <Badge tone="green">근무 중</Badge> : today.firstInAt ? <Badge tone="blue">퇴근</Badge> : <Badge>출근 전</Badge>)}
       />
       {error && (
         <p className="muted sm" role="alert">
@@ -153,10 +168,12 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
       )}
       {today && (
         <dl className="punch-widget__stats">
-          <div><dt className="muted sm">오늘 출근</dt><dd aria-label="오늘 출근 시각">{today.firstInAt ? seoulTime(today.firstInAt) : '—'}</dd></div>
+          {deemed
+            ? <div><dt className="muted sm">근무일정</dt><dd aria-label="오늘 근무일정">{schedule ?? '—'}</dd></div>
+            : <div><dt className="muted sm">오늘 출근</dt><dd aria-label="오늘 출근 시각">{today.firstInAt ? seoulTime(today.firstInAt) : '—'}</dd></div>}
           <div>
             <dt className="muted sm"><LuClock /> 근무 경과</dt>
-            <dd aria-label="근무 경과 시간">{elapsed === null ? '—' : formatElapsed(elapsed)}</dd>
+            <dd aria-label="근무 경과 시간">{elapsedText}</dd>
           </div>
           {today.lastOutAt && <div><dt className="muted sm">퇴근</dt><dd aria-label="퇴근 시각">{seoulTime(today.lastOutAt)}</dd></div>}
         </dl>
@@ -198,7 +215,12 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
       {gpsButtons && gps?.consented && (
         <p className="muted sm">출퇴근 버튼을 누를 때만 위치를 한 번 확인해요. <button className="link" disabled={busy} onClick={() => void changeConsent(false)}>위치정보 동의 철회</button></p>
       )}
-      <p className="muted sm">경과 시간은 첫 출근부터의 시간(휴게 미공제)이에요.{showPunch && ' 남긴 기록은 고칠 수 없고, 정정 기능은 따로 준비 중이에요.'}</p>
+      <p className="muted sm">
+        {deemed
+          ? '간주근로: 출퇴근 기록 대신 근무일정 시작부터 휴게시간을 빼고 세며, 일정이 끝나면 소정근로시간에서 멈춰요.'
+          : '경과 시간은 첫 출근부터의 시간(휴게 미공제)이에요.'}
+        {showPunch && ' 남긴 기록은 고칠 수 없고, 정정 기능은 따로 준비 중이에요.'}
+      </p>
     </Card>
   );
 }

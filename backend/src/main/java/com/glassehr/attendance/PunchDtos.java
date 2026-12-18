@@ -79,6 +79,22 @@ public final class PunchDtos {
             boolean outsideAllowed) {
     }
 
+    /** 시각 구간 [start, end). */
+    public record Span(OffsetDateTime start, OffsetDateTime end) {
+    }
+
+    /**
+     * 오늘 적용 실적 방식이 간주(SCHEDULE, #285)일 때 근태 집계와 같은 규칙으로 정한 오늘 근무 구간(#333, 저장하지 않음).
+     * 화면은 출퇴근 기록 대신 works 에서 breaks 를 뺀 구간을 serverNow 까지 세어 경과 시간으로 보인다.
+     *
+     * @param workday         승인된 휴일·휴무일 근로를 포함해 근무 구간이 하나라도 있는지
+     * @param works           근무일정 구간(승인된 반차·근태 예외 반영, 승인된 연장·휴일근로 구간 포함)
+     * @param breaks          그날 휴게 구간
+     * @param contractMinutes 그날 소정근로 분(근무유형)
+     */
+    public record DeemedView(boolean workday, List<Span> works, List<Span> breaks, int contractMinutes) {
+    }
+
     /**
      * 오늘(서버 날짜) 내 출퇴근 요약. 화면은 {@code serverNow}로 단말 시계 차이를 보정해 경과 시간을 센다.
      *
@@ -86,7 +102,14 @@ public final class PunchDtos {
      */
     public record TodayView(OffsetDateTime serverNow, LocalDate workDate, OffsetDateTime firstInAt,
             OffsetDateTime lastOutAt, boolean working, Long elapsedMinutes, List<PunchView> punches,
-            MobileGpsView mobileGps) {
+            MobileGpsView mobileGps, DeemedView deemed) {
+
+        /** 오늘 적용 실적 방식이 타각(또는 정책 없음)인 사원. */
+        public TodayView(OffsetDateTime serverNow, LocalDate workDate, OffsetDateTime firstInAt,
+                OffsetDateTime lastOutAt, boolean working, Long elapsedMinutes, List<PunchView> punches,
+                MobileGpsView mobileGps) {
+            this(serverNow, workDate, firstInAt, lastOutAt, working, elapsedMinutes, punches, mobileGps, null);
+        }
 
         /** 휴대폰 GPS 를 쓰지 않는 사원. */
         public TodayView(OffsetDateTime serverNow, LocalDate workDate, OffsetDateTime firstInAt,

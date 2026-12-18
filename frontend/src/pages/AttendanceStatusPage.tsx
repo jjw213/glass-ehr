@@ -79,7 +79,7 @@ function MyCalendar({ api }: { api: AttendanceStatusApi }) {
                   <button
                     key={d.date} type="button" role="gridcell" aria-selected={d.date === selected}
                     aria-label={`${d.date} ${dayLabel(d)}`}
-                    className={cx('att-cal__day', d.dayKind !== 'WORKDAY' && d.dayKind && 'off', d.date === selected && 'on', d.issues && 'warn')}
+                    className={cx('att-cal__day', d.dayKind !== 'WORKDAY' && d.dayKind && 'off', d.date === selected && 'on', d.issues && 'warn', d.provisional && 'provisional')}
                     onClick={() => setSelected(d.date)}
                   >
                     <span className="att-cal__n">{Number(d.date.slice(8))}</span>
@@ -90,12 +90,12 @@ function MyCalendar({ api }: { api: AttendanceStatusApi }) {
                 ))}
               </div>
               <dl className="att-totals">
-                <div><dt>근무</dt><dd>{hm(data.totals.workedMinutes)}</dd></div>
-                <div><dt>연장</dt><dd>{hm(data.totals.overtimeMinutes)}</dd></div>
-                <div><dt>야간</dt><dd>{hm(data.totals.nightMinutes)}</dd></div>
-                <div><dt>휴일</dt><dd>{hm(data.totals.holidayMinutes)}</dd></div>
+                {([['근무', data.totals.workedMinutes], ['연장', data.totals.overtimeMinutes], ['야간', data.totals.nightMinutes], ['휴일', data.totals.holidayMinutes]] as const).map(([k, v]) => (
+                  <div key={k} className={cx(data.totals.provisional && 'provisional')}><dt>{k}</dt><dd>{hm(v)}</dd></div>
+                ))}
                 <div><dt>휴가</dt><dd>{data.totals.leaveDays}일</dd></div>
               </dl>
+              {data.totals.provisional && <p className="muted sm att-note" role="note">{PROVISIONAL_NOTE} 합계에도 포함돼 있어요.</p>}
             </>
           )}
       </Card>
@@ -109,6 +109,7 @@ function MyCalendar({ api }: { api: AttendanceStatusApi }) {
 /** 칸 읽어 주기(스크린 리더): 근무시간·연장·휴가 */
 function dayLabel(d: CalendarDay) {
   const p: string[] = [];
+  if (d.provisional) p.push('미확정(계산 전)');
   if (d.workedMinutes) p.push(`근무 ${hm(d.workedMinutes)}`);
   if (d.overtimeMinutes) p.push(`연장 ${hm(d.overtimeMinutes)}`);
   d.leaves.forEach((l) => p.push(leaveText(l)));
@@ -129,11 +130,16 @@ function DayDetail({ d }: { d: CalendarDay }) {
         {row('휴일근로', hm(d.holidayMinutes))}
         {row('휴가', d.leaves.map(leaveText).join(', '))}
       </dl>
-      {!d.calculated && (d.firstIn || d.lastOut) && <p className="muted sm">아직 일별 집계 전이에요. 집계가 끝나면 근무시간이 표시돼요</p>}
+      {d.provisional
+        ? <p className="muted sm att-note" role="note">{PROVISIONAL_NOTE}</p>
+        : !d.calculated && (d.firstIn || d.lastOut) && <p className="muted sm">아직 일별 집계 전이에요. 집계가 끝나면 근무시간이 표시돼요</p>}
       {d.issues && <p className="badge badge--amber" role="note">확인 필요: {d.issues}</p>}
     </>
   );
 }
+
+/** 미확정 값(#333) 안내. */
+const PROVISIONAL_NOTE = '흐린 값은 미확정(계산 전)이에요. 간주근로 날이라 근무일정대로 미리 계산했고, 근태 집계가 끝나면 확정돼요.';
 
 // ---------------------------------------------------------------- 팀 현황
 
@@ -241,14 +247,14 @@ function TeamStatus({ api, save }: { api: AttendanceStatusApi; save: (f: Downloa
                   <tr key={e.empId}>
                     <th scope="row" className="att-month__name">{e.name}</th>
                     {e.days.map((d) => (
-                      <td key={d.date} className={cx('num', d.dayKind !== 'WORKDAY' && d.dayKind && 'off')} title={`${e.name} ${d.date}`}>
+                      <td key={d.date} className={cx('num', d.dayKind !== 'WORKDAY' && d.dayKind && 'off', d.provisional && 'provisional')} title={`${e.name} ${d.date}${d.provisional ? ' 미확정(계산 전)' : ''}`}>
                         {d.workedMinutes ? <>{hm(d.workedMinutes)}{d.overtimeMinutes ? <span className="att-cal__ot"> ({hm(d.overtimeMinutes)})</span> : null}</> : null}
                         {d.leaveName ? <span className={cx('att-cal__leave', d.leavePending && 'pending')}>{d.leaveName}</span> : null}
                         {d.missingOut && <span className="att-month__warn" aria-label="퇴근 기록 없음">!</span>}
                       </td>
                     ))}
-                    <td className="num">{hm(e.totals.workedMinutes)}</td>
-                    <td className="num">{hm(e.totals.overtimeMinutes)}</td>
+                    <td className={cx('num', e.totals.provisional && 'provisional')} title={e.totals.provisional ? '미확정 값 포함' : undefined}>{hm(e.totals.workedMinutes)}</td>
+                    <td className={cx('num', e.totals.provisional && 'provisional')} title={e.totals.provisional ? '미확정 값 포함' : undefined}>{hm(e.totals.overtimeMinutes)}</td>
                     <td className="num">{e.totals.leaveDays}일</td>
                   </tr>
                 ))}
@@ -256,6 +262,7 @@ function TeamStatus({ api, save }: { api: AttendanceStatusApi; save: (f: Downloa
             </table>
           </div>
         )}
+        {table?.employees.some((e) => e.totals.provisional) && <p className="muted sm att-note" role="note">{PROVISIONAL_NOTE} 합계에도 포함돼 있어요.</p>}
       </Card>
     </div>
   );

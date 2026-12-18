@@ -59,7 +59,17 @@ export interface PunchToday {
   elapsedMinutes: number | null;
   punches: Punch[];
   mobileGps?: MobileGpsStatus;
+  /** 오늘 적용 실적 방식이 간주(#285)일 때만 온다(#333). 없거나 null 이면 출퇴근 기록으로 센다. */
+  deemed?: DeemedToday | null;
 }
+
+export interface DeemedSpan { start: string; end: string }
+
+/**
+ * 오늘 간주 근무 구간(서버가 근태 집계와 같은 규칙으로 정함, 저장 안 함). 승인 근로를 포함해 근무 구간이 없으면 workday=false.
+ * works = 근무일정 구간(반차·근태 예외 반영, 승인된 연장·휴일근로 포함), breaks = 휴게 구간.
+ */
+export interface DeemedToday { workday: boolean; works: DeemedSpan[]; breaks: DeemedSpan[]; contractMinutes: number }
 
 /** 화면이 서버로 보내는 위치(위도·경도·정확도·측정 시각만). 반경 판정은 서버가 한다. */
 export interface PunchLocation { latitude: number; longitude: number; accuracy: number; measuredAt: string }
@@ -137,6 +147,47 @@ export function elapsedMinutes(t: Pick<PunchToday, 'firstInAt' | 'lastOutAt' | '
   return Math.max(0, Math.floor((end - start) / 60000));
 }
 
+export type DeemedState = 'NOT_WORKDAY' | 'BEFORE' | 'WORKING' | 'BREAK' | 'DONE';
+
+function mergeSpans(spans: DeemedSpan[]) {
+  const sorted = spans.map(({ start, end }) => ({ s: Date.parse(start), e: Date.parse(end) }))
+    .sort((a, b) => a.s - b.s);
+  const merged: typeof sorted = [];
+  for (const span of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && span.s <= last.e) last.e = Math.max(last.e, span.e);
+    else merged.push(span);
+  }
+  return merged;
+}
+
+/**
+ * 간주 날(#333)의 지금 시점 근무 경과 분(버림). 근무 구간 시작부터 serverNowMs 까지에서 휴게 구간을 빼고 센다.
+ * 근무 구간이 끝나면 더 늘지 않는다(근무일정 09:00~18:00·휴게 1시간이면 18:00 이후 8시간 고정).
+ */
+export function deemedElapsed(d: DeemedToday, serverNowMs: number): { state: DeemedState; minutes: number } {
+  if (!d.workday || d.works.length === 0) return { state: 'NOT_WORKDAY', minutes: 0 };
+  const works = mergeSpans(d.works);
+  const breaks = mergeSpans(d.breaks);
+  if (serverNowMs < works[0].s) return { state: 'BEFORE', minutes: 0 };
+  let total = 0;
+  for (const w of works) {
+    const end = Math.min(w.e, serverNowMs);
+    if (end <= w.s) continue;
+    total += end - w.s;
+    for (const b of breaks) {
+      const bs = Math.max(b.s, w.s);
+      const be = Math.min(b.e, end);
+      if (be > bs) total -= be - bs;
+    }
+  }
+  const minutes = Math.max(0, Math.floor(total / 60000));
+  if (serverNowMs >= works[works.length - 1].e) return { state: 'DONE', minutes };
+  const working = works.some((w) => serverNowMs >= w.s && serverNowMs < w.e)
+    && !breaks.some((b) => serverNowMs >= b.s && serverNowMs < b.e);
+  return { state: working ? 'WORKING' : 'BREAK', minutes };
+}
+
 /** 분 → "8시간 5분" */
 export function formatElapsed(min: number): string {
   const h = Math.floor(min / 60);
@@ -144,8 +195,8 @@ export function formatElapsed(min: number): string {
   return h ? `${h}시간 ${m}분` : `${m}분`;
 }
 
-/** ISO 시각 → 서울 기준 "09:00" */
-export function seoulTime(iso: string): string {
+/** ISO 시각 또는 밀리초 타임스탬프 → 서울 기준 "09:00" */
+export function seoulTime(iso: string | number): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
 }
 

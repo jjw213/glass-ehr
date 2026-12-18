@@ -80,15 +80,21 @@ public class AttendanceStatusService {
 
     /**
      * 캘린더 하루. calculated = 일별 집계가 있는지(없으면 분 값은 null). firstIn/lastOut 은 원시 출퇴근 기록(정정 전).
+     * provisional = 저장된 집계가 없는 간주 날을 저장하지 않고 계산한 미확정 값(#333). 이때 calculated 는 false 다.
      */
     public record CalendarDay(LocalDate date, String dayKind, LocalDateTime firstIn, LocalDateTime lastOut,
             boolean calculated, Integer workedMinutes, Integer overtimeMinutes, Integer nightMinutes,
-            Integer holidayMinutes, Integer leaveMinutes, String issues, List<LeaveMark> leaves) {
+            Integer holidayMinutes, Integer leaveMinutes, String issues, List<LeaveMark> leaves,
+            boolean provisional) {
     }
 
-    /** 월 합계. leaveDays = 승인 휴가가 있는 날 수(반차 포함). */
+    /** 월 합계. leaveDays = 승인 휴가가 있는 날 수(반차 포함). provisional = 미확정(계산 전) 값이 섞였는지(#333). */
     public record Totals(int workedMinutes, int overtimeMinutes, int nightMinutes, int holidayMinutes,
-            int leaveDays) {
+            int leaveDays, boolean provisional) {
+
+        public Totals(int workedMinutes, int overtimeMinutes, int nightMinutes, int holidayMinutes, int leaveDays) {
+            this(workedMinutes, overtimeMinutes, nightMinutes, holidayMinutes, leaveDays, false);
+        }
     }
 
     public record MyMonth(YearMonth month, long empId, String empName, List<CalendarDay> days, Totals totals) {
@@ -108,10 +114,13 @@ public class AttendanceStatusService {
             Map<TodayStatus, Integer> counts, List<EmpToday> employees) {
     }
 
-    /** 팀 월간 표 한 칸. leaveName 은 가린 이름일 수 있다. missingOut = 출근만 있고 퇴근 기록이 없음. */
+    /**
+     * 팀 월간 표 한 칸. leaveName 은 가린 이름일 수 있다. missingOut = 출근만 있고 퇴근 기록이 없음.
+     * provisional = 저장된 집계가 없는 간주 날의 미확정 값(#333).
+     */
     public record TeamDay(LocalDate date, String dayKind, Integer workedMinutes, Integer overtimeMinutes,
             String leaveName, boolean leavePending, LocalDateTime firstIn, LocalDateTime lastOut,
-            boolean missingOut) {
+            boolean missingOut, boolean provisional) {
     }
 
     public record EmpMonth(long empId, String empNo, String name, List<TeamDay> days, Totals totals) {
@@ -148,6 +157,9 @@ public class AttendanceStatusService {
         for (DailyWorkSummaryRow r : mapper.findRange(enterCd, empId, from, to)) {
             sums.put(r.workDate(), r);
         }
+        Map<LocalDate, DailyWorkSummaryRow> prov = provisional(enterCd, empId, from, to, sums.keySet(),
+                LocalDate.now(clock), new HashMap<>());
+        sums.putAll(prov);
         Map<LocalDate, WorkHoursService.Shift> inOut = shifts(
                 mapper.findPunches(enterCd, empId, from, to.plusDays(1)), from, to);
         Map<LocalDate, List<LeaveMark>> marks = new HashMap<>();
@@ -168,18 +180,20 @@ public class AttendanceStatusService {
             DailyWorkSummaryRow s = sums.get(d);
             WorkHoursService.Shift io = inOut.get(d);
             String kind = s != null ? s.dayKind() : kinds.get(d);
-            days.add(new CalendarDay(d, kind, io == null ? null : io.start(), io == null ? null : io.end(), s != null,
+            boolean p = prov.containsKey(d);
+            days.add(new CalendarDay(d, kind, io == null ? null : io.start(), io == null ? null : io.end(),
+                    s != null && !p,
                     s == null ? null : s.workedMinutes(), s == null ? null : s.overtimeMinutes(),
                     s == null ? null : s.nightMinutes(), s == null ? null : holidayMinutes(s),
                     s == null ? null : s.leaveMinutes(), s == null ? null : s.issues(),
-                    marks.getOrDefault(d, List.of())));
+                    marks.getOrDefault(d, List.of()), p));
         }
         int leaveDays = (int) days.stream()
                 .filter(c -> c.leaves().stream().anyMatch(m -> APPROVED.equals(m.status()))).count();
         Totals totals = new Totals(sum(sums.values(), DailyWorkSummaryRow::workedMinutes),
                 sum(sums.values(), DailyWorkSummaryRow::overtimeMinutes),
                 sum(sums.values(), DailyWorkSummaryRow::nightMinutes),
-                sum(sums.values(), AttendanceStatusService::holidayMinutes), leaveDays);
+                sum(sums.values(), AttendanceStatusService::holidayMinutes), leaveDays, !prov.isEmpty());
         return new MyMonth(month, empId, e.getName(), days, totals);
     }
 
@@ -274,8 +288,13 @@ public class AttendanceStatusService {
         }
 
         List<EmpMonth> rows = new ArrayList<>();
+        // 같은 법인·같은 주의 휴일 달력·기준값은 사원마다 다시 읽지 않는다.
+        Map<LocalDate, WorkHoursService.WeekInputs> weekCache = new HashMap<>();
         for (Employee e : members) {
-            Map<LocalDate, DailyWorkSummaryRow> es = sums.getOrDefault(e.getEmpId(), Map.of());
+            Map<LocalDate, DailyWorkSummaryRow> es = new HashMap<>(sums.getOrDefault(e.getEmpId(), Map.of()));
+            Map<LocalDate, DailyWorkSummaryRow> prov = provisional(user.enterCd(), e.getEmpId(), from, to,
+                    es.keySet(), today, weekCache);
+            es.putAll(prov);
             Map<LocalDate, WorkHoursService.Shift> eio = shifts(
                     punchMap.getOrDefault(e.getEmpId(), List.of()), from, to);
             Map<LocalDate, TeamLeaveView> el = leaveMap.getOrDefault(e.getEmpId(), Map.of());
@@ -295,13 +314,15 @@ public class AttendanceStatusService {
                         && !deemed(user.enterCd(), e.getEmpId(), d, s);
                 days.add(new TeamDay(d, s == null ? null : s.dayKind(), s == null ? null : s.workedMinutes(),
                         s == null ? null : s.overtimeMinutes(), l == null ? null : l.leaveTypeName(),
-                        l != null && !approved, io == null ? null : io.start(), io == null ? null : io.end(), missingOut));
+                        l != null && !approved, io == null ? null : io.start(), io == null ? null : io.end(), missingOut,
+                        prov.containsKey(d)));
             }
             rows.add(new EmpMonth(e.getEmpId(), e.getEmpNo(), e.getName(), days,
                     new Totals(sum(es.values(), DailyWorkSummaryRow::workedMinutes),
                             sum(es.values(), DailyWorkSummaryRow::overtimeMinutes),
                             sum(es.values(), DailyWorkSummaryRow::nightMinutes),
-                            sum(es.values(), AttendanceStatusService::holidayMinutes), leaveDays)));
+                            sum(es.values(), AttendanceStatusService::holidayMinutes), leaveDays,
+                            !prov.isEmpty())));
         }
         return new TeamMonth(month, scope.deptId(), scope.deptName(), scope.options(), rows);
     }
@@ -320,7 +341,7 @@ public class AttendanceStatusService {
                 sb.append(EmployeeCsv.cell(e.empNo())).append(',')
                         .append(EmployeeCsv.cell(e.name())).append(',')
                         .append(d.date()).append(',')
-                        .append(EmployeeCsv.cell(d.dayKind())).append(',')
+                        .append(EmployeeCsv.cell(d.provisional() ? d.dayKind() + "(미확정)" : d.dayKind())).append(',')
                         .append(d.firstIn() == null ? "" : d.firstIn().format(HM)).append(',')
                         .append(d.lastOut() == null ? "" : d.lastOut().format(HM)).append(',')
                         .append(d.workedMinutes() == null ? "" : d.workedMinutes()).append(',')
@@ -398,6 +419,50 @@ public class AttendanceStatusService {
             mode = v == null || v.recordMode() == null ? null : v.recordMode().name();
         }
         return AttendanceRecordPolicyService.RecordMode.SCHEDULE.name().equals(mode);
+    }
+
+    /**
+     * 저장된 집계 행이 없는 [from, min(to, today)]의 간주(SCHEDULE, #285) 날을 근태 집계와 같은 규칙
+     * ({@link WorkHoursService#computeWeek}, 저장하지 않음)으로 계산한 미확정 값(#333). 미래 날짜·타각 날은 계산하지 않는다.
+     * 주 단위 계산이라 그 날이 속한 주 전체를 계산하고 대상 날만 쓴다. 기준값(legal_rate)이 없는 주는 비워 둔다.
+     * weekCache 는 같은 법인 사원끼리 주 입력(휴일 달력·기준값)을 나눠 쓴다.
+     */
+    private Map<LocalDate, DailyWorkSummaryRow> provisional(String enterCd, long empId, LocalDate from, LocalDate to,
+            java.util.Set<LocalDate> saved, LocalDate today, Map<LocalDate, WorkHoursService.WeekInputs> weekCache) {
+        LocalDate end = to.isAfter(today) ? today : to;
+        if (end.isBefore(from)) {
+            return Map.of();
+        }
+        Map<LocalDate, AttendanceRecordPolicyService.VersionView> modes =
+                recordPolicies.versionsByDate(enterCd, empId, from, end);
+        java.util.Set<LocalDate> targets = new java.util.HashSet<>();
+        java.util.Set<LocalDate> mondays = new java.util.TreeSet<>();
+        for (LocalDate d = from; !d.isAfter(end); d = d.plusDays(1)) {
+            AttendanceRecordPolicyService.VersionView v = modes.get(d);
+            if (!saved.contains(d) && v != null
+                    && v.recordMode() == AttendanceRecordPolicyService.RecordMode.SCHEDULE) {
+                targets.add(d);
+                mondays.add(d.with(java.time.DayOfWeek.MONDAY));
+            }
+        }
+        Map<LocalDate, DailyWorkSummaryRow> out = new HashMap<>();
+        for (LocalDate monday : mondays) {
+            try {
+                WorkHoursService.WeekInputs week = weekCache.get(monday);
+                if (week == null) {
+                    week = workHours.weekInputs(enterCd, monday);
+                    weekCache.put(monday, week);
+                }
+                for (DailyWorkSummaryRow r : workHours.computeWeek(empId, week)) {
+                    if (targets.contains(r.workDate())) {
+                        out.put(r.workDate(), r);
+                    }
+                }
+            } catch (com.glassehr.legalrate.LegalRateException ex) {
+                // 기준값이 없으면 집계도 못 하므로(409) 미확정 값도 보이지 않는다. 화면의 다른 값은 그대로 보인다.
+            }
+        }
+        return out;
     }
 
     private static boolean hasIssue(DailyWorkSummaryRow row, String issue) {

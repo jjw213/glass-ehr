@@ -175,8 +175,11 @@ public class WorkHoursService {
             Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate) {
     }
 
-    /** {@code date}가 속한 주(월~일)의 enterCd 법인 공유 자료를 한 번 읽는다. 기준값이 없으면 LegalRateException(409). */
-    @Transactional(readOnly = true)
+    /**
+     * {@code date}가 속한 주(월~일)의 enterCd 법인 공유 자료를 한 번 읽는다. 기준값이 없으면 LegalRateException(409).
+     * 읽기 전용이라 그 예외로 호출한 쪽 트랜잭션을 롤백 전용으로 만들지 않는다(근태 현황이 잡아서 비워 둔다, #333).
+     */
+    @Transactional(readOnly = true, noRollbackFor = com.glassehr.legalrate.LegalRateException.class)
     public WeekInputs weekInputs(String enterCd, LocalDate date) {
         LocalDate monday = date.with(DayOfWeek.MONDAY);
         Map<LocalDate, WorkHoursLegalRules.Applied> applied = new HashMap<>();
@@ -190,8 +193,9 @@ public class WorkHoursService {
     /**
      * 한 사원의 한 주를 저장하지 않고 계산한다(#31 주 52시간 모니터링 — 아직 재계산하지 않은 오늘까지의 기록도 반영).
      * 계산 규칙은 {@link #recalculate}와 같다. 사원은 week.enterCd() 법인 사원이어야 한다(호출하는 쪽이 확인).
+     * 근태 현황의 미확정 값(#333)에도 쓴다.
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = com.glassehr.legalrate.LegalRateException.class)
     public List<DailyWorkSummaryRow> computeWeek(long empId, WeekInputs week) {
         return compute(week.enterCd(), empId, week.monday(), week.monday().plusDays(6), week.holidayDates(),
                 new HashMap<>(week.appliedByDate()), PREVIEW_ACTOR);
@@ -674,9 +678,9 @@ public class WorkHoursService {
     /**
      * [from, to](양 끝 포함) 근무일마다 {@link #recalculate}와 같은 규칙(출퇴근 짝짓기·승인 정정·근무 정책·근무유형 휴게,
      * 1주 기준시간을 위해 주 단위 계산)으로 정한 {@link WorkSpan}. 저장하지 않는다. 사원은 enterCd 법인 사원이어야 한다
-     * (호출하는 쪽이 확인). 기준값이 없으면 LegalRateException(409).
+     * (호출하는 쪽이 확인). 기준값이 없으면 LegalRateException(409) — 읽기 전용이라 호출한 쪽을 롤백 전용으로 만들지 않는다.
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = com.glassehr.legalrate.LegalRateException.class)
     public Map<LocalDate, WorkSpan> workSpansByDate(String enterCd, long empId, LocalDate from, LocalDate to) {
         checkRange(from, to);
         LocalDate weekStart = from.with(DayOfWeek.MONDAY);
