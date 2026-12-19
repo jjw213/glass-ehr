@@ -79,6 +79,7 @@ public class EmployeeImportController {
     }
 
     @GetMapping("/batches")
+    @Screen(value = "people", action = {ScreenAction.WRITE, ScreenAction.DELETE})
     @RequiresPermission()
     public ResponseEntity<List<BatchView>> batches(AuthUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(imports.batches(target, user.enterCd()));

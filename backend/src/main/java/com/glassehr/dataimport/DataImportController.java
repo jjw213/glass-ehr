@@ -106,6 +106,7 @@ public class DataImportController {
     }
 
     @GetMapping("/api/imports/{kind}/batches")
+    @Screen(value = "people", action = {ScreenAction.WRITE, ScreenAction.DELETE})
     @RequiresPermission()
     public ResponseEntity<List<BatchView>> batches(@PathVariable String kind, AuthUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())

@@ -127,6 +127,11 @@ public class EmployeeController {
                     PrivacyAccessLog.Result.DENIED, path);
             throw EmployeeException.forbidden("이 사원의 정보를 볼 권한이 없어요");
         }
+        return personalView(v, user, path);
+    }
+
+    private EmployeeView personalView(EmployeeView v, AuthUser user, String path) {
+        long empId = v.empId();
         if (!user.canSeePersonal(empId)) {
             return v.withoutPersonal();
         }
@@ -151,9 +156,10 @@ public class EmployeeController {
 
     @PostMapping("/{empId}/retire")
     @RequiresPermission()
+    @PrivacyAudit(item = PrivacyAccessLog.Item.EMP_PERSONAL, action = PrivacyAccessLog.Action.VIEW)
     public EmployeeView retire(@PathVariable long empId, @Valid @RequestBody RetirementRequest req,
-            AuthUser user) {
-        return service.retire(user.enterCd(), empId, req);
+            AuthUser user, HttpServletRequest http) {
+        return personalView(service.retire(user.enterCd(), empId, req), user, http.getRequestURI());
     }
 
     @PutMapping("/{empId}/rrn")

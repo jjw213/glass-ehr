@@ -14,7 +14,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.PrivacyAccessLog;
+import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.employee.EmployeeDtos.EmployeeCreateRequest;
+import org.springframework.mock.web.MockHttpServletRequest;
+import static org.mockito.Mockito.mock;
 import com.glassehr.employee.EmployeeDtos.EmployeeSummary;
 import com.glassehr.employee.EmployeeDtos.EmployeeView;
 import java.time.LocalDate;
@@ -49,6 +54,24 @@ class EmployeeControllerTest {
         return new EmployeeView(1, "S01-2026-001", "S01", "예시사원", "F", LocalDate.of(1999, 1, 1), "가상시 예시구 샘플로 1",
                 null, "개발", "ENGINEERING", HIRE, null, null, null, "REGULAR", 2400, "HQ", null, 10L, "STAFF",
                 "MEMBER", null, null, null, null, null, rrnMasked);
+    }
+
+    @Test
+    void 퇴직_응답은_인적사항을_가리거나_원문_조회_기록을_남긴다() {
+        var log = mock(PrivacyAccessLogger.class);
+        var controller = new EmployeeController(service, rrns, log);
+        var user = mock(AuthUser.class);
+        var http = new MockHttpServletRequest("POST", "/api/employees/1/retire");
+        var request = new EmployeeDtos.RetirementRequest(HIRE.plusYears(1), "VOLUNTARY", null);
+        var original = view(null);
+        when(user.enterCd()).thenReturn("C001");
+        when(service.retire("C001", 1L, request)).thenReturn(original);
+        assertThat(controller.retire(1L, request, user, http)).isEqualTo(original.withoutPersonal());
+        org.mockito.Mockito.verifyNoInteractions(log);
+        when(user.canSeePersonal(1L)).thenReturn(true);
+        assertThat(controller.retire(1L, request, user, http)).isEqualTo(original);
+        verify(log).log(user, 1L, PrivacyAccessLog.Item.EMP_PERSONAL, PrivacyAccessLog.Action.VIEW,
+                PrivacyAccessLog.Result.SUCCESS, http.getRequestURI());
     }
 
     private static final String UPDATE_BODY = """

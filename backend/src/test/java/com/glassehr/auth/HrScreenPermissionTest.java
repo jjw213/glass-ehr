@@ -58,6 +58,18 @@ class HrScreenPermissionTest {
         return 200;
     }
 
+    @Test
+    void 삭제만_가능하면_가져오기_목록과_되돌리기만_허용한다() throws Exception {
+        AuthUser d = user(Set.of(), Map.of("people", Set.of(ScreenAction.VIEW, ScreenAction.DELETE)));
+        for (Object controller : List.of(IMPORT, new DataImportController(null, List.of(), null))) {
+            assertThat(call(d, controller, "batches", "GET")).isEqualTo(200);
+            assertThat(call(d, controller, "undo", "POST")).isEqualTo(200);
+            assertThat(call(d, controller, "template", "GET")).isEqualTo(403);
+            assertThat(call(d, controller, "preview", "POST")).isEqualTo(403);
+            assertThat(call(d, controller, "confirm", "POST")).isEqualTo(403);
+        }
+    }
+
     private static final EmployeeController EMP = new EmployeeController(null, null, null);
     private static final EmployeeImportController IMPORT = new EmployeeImportController(null, null);
     private static final OrgController ORG = new OrgController(null);

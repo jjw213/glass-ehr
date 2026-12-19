@@ -333,7 +333,14 @@ public class AuthInterceptor implements HandlerInterceptor {
             }
             s = AnnotatedElementUtils.findMergedAnnotation(controller, Screen.class);
         }
-        return s != null && user.canAny(s.value(), s.action().resolve(httpMethod));
+        if (s != null) {
+            for (ScreenAction action : s.action()) {
+                if (user.canAny(s.value(), action.resolve(httpMethod))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**

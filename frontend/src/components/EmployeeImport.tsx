@@ -20,9 +20,9 @@ export const EMPLOYEE_WORDING: ImportWording = {
 };
 
 /** canUndo = 되돌리기 버튼(화면 삭제 권한, #248). 기본은 보임. 실제 차단은 서버가 한다. */
-export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wording = EMPLOYEE_WORDING, save = saveFile, ask = (m) => window.confirm(m), canUndo = true }: {
+export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wording = EMPLOYEE_WORDING, save = saveFile, ask = (m) => window.confirm(m), canImport = true, canUndo = true }: {
   api: ImportApi; open: boolean; onClose: () => void; onDone: (r: ImportConfirmed) => void;
-  onUndone?: () => void; wording?: ImportWording; save?: (f: DownloadedFile) => void; ask?: (message: string) => boolean; canUndo?: boolean;
+  onUndone?: () => void; wording?: ImportWording; save?: (f: DownloadedFile) => void; ask?: (message: string) => boolean; canImport?: boolean; canUndo?: boolean;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -73,9 +73,9 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
   });
 
   // 최근 가져오기 묶음: 창을 열 때와 확정·되돌리기 뒤에 다시 읽는다.
-  const [batches, setBatches] = useState<ImportBatch[]>([]);
+  const [batches, setBatches] = useState<ImportBatch[] | null>(null);
   const loadBatches = useCallback(async () => {
-    try { setBatches(await api.batches()); } catch { setBatches([]); }
+    try { setBatches(await api.batches()); } catch { setBatches(null); setError('최근 가져오기 목록을 불러오지 못했어요'); }
   }, [api]);
   useEffect(() => { if (open) void loadBatches(); }, [open, loadBatches]);
 
@@ -94,7 +94,7 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
 
   return (
     <Modal open={open} onClose={close} title={wording.title}>
-      <ol className="import-steps">
+      {canImport && <ol className="import-steps">
         <li>
           양식을 내려받아 엑셀에서 채운 뒤 <strong>CSV</strong>로 저장해 주세요. 머리글에 *가 붙은 열은 필수예요.
           날짜는 YYYY-MM-DD, 코드는 공통코드 값을 써요.
@@ -110,11 +110,11 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
           </label>
           {file && <span className="muted"> {file.name}</span>}
         </li>
-      </ol>
+      </ol>}
 
       {error && <p className="badge badge--red" role="alert">{error}</p>}
 
-      {preview && (
+      {canImport && preview && (
         <section aria-label="미리보기">
           {preview.fileErrors.length > 0 ? (
             <ul className="import-errors">{preview.fileErrors.map((m) => <li key={m}>{m}</li>)}</ul>
@@ -145,8 +145,9 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
         </section>
       )}
 
-      {batches.length > 0 && (
-        <section aria-label="최근 가져오기">
+      {!canImport && batches?.length === 0 && <p className="muted">최근 가져오기 내역이 없어요.</p>}
+      {batches && batches.length > 0 && (
+        <section className="import-history" aria-label="최근 가져오기">
           <h4>최근 가져오기</h4>
           <p className="muted">{wording.undoNote}</p>
           <table className="emp-table import-table">
@@ -172,9 +173,9 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
 
       <div className="form__actions">
         <button type="button" className="glass pill" onClick={close}>닫기</button>
-        <button type="button" className="btn btn--primary" onClick={confirm} disabled={busy || !preview?.confirmable}>
+        {canImport && <button type="button" className="btn btn--primary" onClick={confirm} disabled={busy || !preview?.confirmable}>
           {preview?.confirmable ? `${preview.totalRows}${wording.unit} 등록` : '등록'}
-        </button>
+        </button>}
       </div>
     </Modal>
   );

@@ -101,6 +101,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
   const [status, setStatus] = useState<StatusFilter>('ACTIVE');
   const [sel, setSel] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
+  const canOpenImport = canRegister || canUndoImport;
   const [importing, setImporting] = useState(false);
   const [recordImport, setRecordImport] = useState<RecordImportKind | null>(null);
 
@@ -134,12 +135,12 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
 
   return (
     <>
-      {canRegister && (
-        <EmployeeImportDialog api={importApi} open={importing} onClose={() => setImporting(false)} onDone={imported} canUndo={canUndoImport}
+      {canOpenImport && (
+        <EmployeeImportDialog api={importApi} open={importing} onClose={() => setImporting(false)} onDone={imported} canImport={canRegister} canUndo={canUndoImport}
           onUndone={() => { setReload((n) => n + 1); toast('가져오기를 되돌렸어요'); }} />
       )}
-      {canRegister && recordImport && (
-        <EmployeeImportDialog key={recordImport} api={recordImports[recordImport]} wording={RECORD_WORDING[recordImport]} open canUndo={canUndoImport}
+      {canOpenImport && recordImport && (
+        <EmployeeImportDialog key={recordImport} api={recordImports[recordImport]} wording={RECORD_WORDING[recordImport]} open canImport={canRegister} canUndo={canUndoImport}
           onClose={() => setRecordImport(null)}
           onDone={(r) => { setRecordImport(null); setReload((n) => n + 1); toast(`${r.created}건을 가져왔어요`); }}
           onUndone={() => { setReload((n) => n + 1); toast('가져오기를 되돌렸어요'); }} />
@@ -151,14 +152,14 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
           <>
             <button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>
             {canExportEmployees(viewer.role) && <EmployeeExportButton api={importApi} toast={toast} />}
-            {canRegister && (
-              <button className="glass pill" onClick={() => setImporting(true)}><LuUpload /> 엑셀 일괄 등록</button>
+            {canOpenImport && (
+              <button className="glass pill" onClick={() => setImporting(true)}><LuUpload /> {canRegister ? '엑셀 일괄 등록' : '사원 가져오기 되돌리기'}</button>
             )}
-            {canRegister && (
-              <button className="glass pill" onClick={() => setRecordImport('appointments')}><LuUpload /> 발령 이력 가져오기</button>
+            {canOpenImport && (
+              <button className="glass pill" onClick={() => setRecordImport('appointments')}><LuUpload /> {canRegister ? '발령 이력 가져오기' : '발령 이력 가져오기 되돌리기'}</button>
             )}
-            {canRegister && (
-              <button className="glass pill" onClick={() => setRecordImport('contracts')}><LuUpload /> 근로계약 가져오기</button>
+            {canOpenImport && (
+              <button className="glass pill" onClick={() => setRecordImport('contracts')}><LuUpload /> {canRegister ? '근로계약 가져오기' : '근로계약 가져오기 되돌리기'}</button>
             )}
             {canRegister && (
               <button className="btn btn--primary" onClick={() => setCreating(true)}><LuPlus /> 신규 등록</button>

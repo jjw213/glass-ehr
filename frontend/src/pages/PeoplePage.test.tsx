@@ -5,7 +5,7 @@ import css from '../styles/global.css?raw';
 import { createMockCodeApi, type CodeApi } from '../api/codes';
 import { createMockEmployeeApi } from '../api/employees';
 import { createMockAppointmentApi, type AppointmentApi } from '../api/appointments';
-import { httpRecordImportApis } from '../api/employeeImport';
+import { httpEmployeeImportApi, httpRecordImportApis } from '../api/employeeImport';
 import { ApiError } from '../api/types';
 import { EMP_SEED } from '../data/employees';
 import type { ViewerRole } from '../lib/privacy';
@@ -251,6 +251,33 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     });
     await flush();
     expect(host.textContent).toContain('신규 등록');
+  });
+
+  it.each(['사원', '발령 이력', '근로계약'])('삭제만 허용하면 %s 가져오기에서 되돌리기만 가능하다', async (kind) => {
+    const batch = {
+      batchId: 7, target: 'EMPLOYEE', fileName: 'sample.csv', rowCount: 1, status: 'APPLIED' as const,
+      createdBy: 'test', createdAt: TODAY, undoneBy: null, undoneAt: null,
+    };
+    const undo = vi.fn(async () => ({ ...batch, status: 'UNDONE' as const }));
+    const api = { ...httpEmployeeImportApi, undo, batches: async () => [batch] };
+    await act(async () => {
+      root.render(<EmployeeDirectory api={createMockEmployeeApi({ employees: EMP_SEED })} codes={createMockCodeApi()}
+        viewer={{ id: 'emp-user', role: 'EMPLOYEE', screens: { people: ['VIEW', 'DELETE'] } }}
+        toast={vi.fn()} today={TODAY} importApi={api} recordImports={{ appointments: api, contracts: api }} />);
+    });
+    await flush();
+    expect(host.textContent).not.toContain('신규 등록');
+    await act(async () => { byText(host, 'button', kind + ' 가져오기 되돌리기').click(); });
+    await flush();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('input[type="file"]')).toBeNull();
+    expect(dialog.textContent).not.toContain('양식 내려받기');
+    expect(dialog.querySelector('.btn--primary')).toBeNull();
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      await act(async () => { byText(dialog, 'button', '되돌리기').click(); });
+      expect(undo).toHaveBeenCalledWith(7);
+    } finally { ask.mockRestore(); }
   });
 
   it.each([false, true])('발령 이력 가져오기에서 삭제 권한에 따라 되돌리기를 표시한다 (삭제 권한 %s)', async (canUndo) => {
