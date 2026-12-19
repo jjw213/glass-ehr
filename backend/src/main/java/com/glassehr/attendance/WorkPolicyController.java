@@ -7,6 +7,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -35,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance/work-policies")
+@Screen({"workPatterns", "flexWork"}) // 근무유형별 기록·인정 규칙. 아직 전용 화면이 없어 근무유형·근무계획 화면으로 둔다(#249)
 public class WorkPolicyController {
 
     private final WorkPolicyService service;

@@ -195,6 +195,16 @@ export const canReadPrivacyLogs = (role: Role, permissions: readonly string[] = 
 export const ORG_MANAGER_ROLES: readonly Role[] = ['HR', 'ADMIN'];
 export const canManageOrg = (role: Role, permissions: readonly string[] = []) => ORG_MANAGER_ROLES.includes(role) || permissions.includes('ORG_WRITE');
 
+/** 화면 권한 동작(#249, docs/menu-permission-design.md 3.4). 저장·삭제는 조회를 포함한다. */
+export type ScreenAct = 'VIEW' | 'WRITE' | 'DELETE';
+
+/**
+ * 이 화면에서 그 동작을 할 수 있는지(#249, 설계 4장). 서버 /api/auth/me 의 screens 기준이며, screens 가 없으면(데모·이전 서버)
+ * 기존 역할·권한 검사만 보도록 true. 버튼 표시용이고 실제 차단은 서버 화면 권한 검사(403)가 한다.
+ */
+export const canScreen = (screens: Readonly<Record<string, readonly string[]>> | undefined, id: PageId, act: ScreenAct) =>
+  screens == null || (screens[id] ?? []).includes(act);
+
 export const navById = (id: PageId) => NAV.find((n) => n.id === id)!;
 
 /**

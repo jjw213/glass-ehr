@@ -6,14 +6,19 @@ import {
   type Agreement, type AgreementInput, type Holiday, type HolidayApi, type HolidayKind, type RepType,
 } from '../api/holidays';
 import { validateAgreement } from '../api/agreements';
-import { canManageHolidays } from '../nav';
+import { canManageHolidays, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 
 /** 휴일 달력 (#26). 모두 볼 수 있고, 등록·대체·불러오기는 인사담당자·관리자만(서버도 EMP_WRITE 로 막는다). */
 export function HolidaysPage() {
   const { me } = useData();
   const { toast } = useStore();
-  return <HolidayCalendar api={holidayApi} toast={toast} canManage={canManageHolidays(me.role, me.permissions)} today={seoulToday()} />;
+  // 등록·대체·불러오기는 holidays 저장, 회사휴일 삭제·대체 취소는 holidays 삭제 화면 권한(#249). 실제 차단은 서버가 한다.
+  const manager = canManageHolidays(me.role, me.permissions);
+  return (
+    <HolidayCalendar api={holidayApi} toast={toast} today={seoulToday()}
+      canManage={manager && canScreen(me.screens, 'holidays', 'WRITE')} canDelete={manager && canScreen(me.screens, 'holidays', 'DELETE')} />
+  );
 }
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
@@ -28,8 +33,10 @@ type Dialog = 'company' | 'substitute' | null;
 interface AgreementDraft { title: string; repType: RepType; signedDate: string; validFrom: string; validUntil: string; documentRef: string; repUnionName: string; repEmpId: string; targetDesc: string }
 const emptyAgreement = (): AgreementDraft => ({ title: '', repType: 'MAJORITY_UNION', signedDate: '', validFrom: '', validUntil: '', documentRef: '', repUnionName: '', repEmpId: '', targetDesc: '' });
 
-/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. */
-export function HolidayCalendar({ api, toast, canManage, today }: { api: HolidayApi; toast: (t: string) => void; canManage: boolean; today: string }) {
+/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. canDelete(삭제·대체 취소)는 주지 않으면 canManage 와 같다. */
+export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, today }: {
+  api: HolidayApi; toast: (t: string) => void; canManage: boolean; canDelete?: boolean; today: string;
+}) {
   const [year, setYear] = useState(Number(today.slice(0, 4)));
   const [rows, setRows] = useState<Holiday[] | null>(null);
   const [agreements, setAgreements] = useState<Agreement[]>([]);
@@ -245,7 +252,7 @@ export function HolidayCalendar({ api, toast, canManage, today }: { api: Holiday
                     {!r.replacedBy && !r.replaces && (r.sourceRef ? `출처: ${r.sourceRef} (검증 ${r.verifiedDate})` : r.note ?? '')}
                   </td>
                   <td className="code-table__actions btn-row">
-                    {canManage && canRemove(r) && (
+                    {canDelete && canRemove(r) && (
                       <button className="btn btn--ghost icon-only" onClick={() => void remove(r)} aria-label={`${r.name} ${r.kind === 'REPLACEMENT' ? '대체 취소' : '삭제'}`}><LuTrash2 /></button>
                     )}
                   </td>

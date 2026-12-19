@@ -7,14 +7,14 @@ import {
   type AgreementType, type CheckResult, type Expiring, type RepType, type Scope, type TypeView,
 } from '../api/agreements';
 import { saveFile } from '../api/employeeImport';
-import { canManageAgreements } from '../nav';
+import { canManageAgreements, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 
 /** 근로자대표 서면합의서 관리 (#27). 인사담당자·관리자만. 서버가 권한을 다시 검사한다. */
 export function AgreementsPage() {
   const { me } = useData();
   const { toast } = useStore();
-  if (!canManageAgreements(me.role, me.permissions)) {
+  if (!canManageAgreements(me.role, me.permissions) || !canScreen(me.screens, 'agreements', 'VIEW')) {
     return (
       <>
         <PageHead title="서면합의서 관리" />
@@ -24,7 +24,10 @@ export function AgreementsPage() {
       </>
     );
   }
-  return <AgreementManager api={agreementApi} toast={toast} save={saveFile} />;
+  return (
+    <AgreementManager api={agreementApi} toast={toast} save={saveFile}
+      canWrite={canScreen(me.screens, 'agreements', 'WRITE')} canDelete={canScreen(me.screens, 'agreements', 'DELETE')} />
+  );
 }
 
 interface Draft {
@@ -65,9 +68,13 @@ const repText = (a: Agreement) =>
     : `${REP_LABEL.MAJORITY_REP} · ${a.repEmpName ?? `사원 ${a.repEmpId}`}${a.repEmpNo ? ` (${a.repEmpNo})` : ''}`;
 const kb = (n: number) => (n < 1024 ? `${n}B` : n < 1024 * 1024 ? `${Math.round(n / 1024)}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`);
 
-/** 화면 본문. 스토어 없이 api·toast·save 만 받아서 테스트할 수 있다. */
-export function AgreementManager({ api, toast, save }: {
+/**
+ * 화면 본문. 스토어 없이 api·toast·save 만 받아서 테스트할 수 있다.
+ * canWrite = agreements 저장 권한(등록·수정·첨부), canDelete = 삭제 권한(첨부 삭제)(#249). 없으면 버튼을 숨긴다.
+ */
+export function AgreementManager({ api, toast, save, canWrite = true, canDelete = true }: {
   api: AgreementApi; toast: (text: string) => void; save: (f: { blob: Blob; filename: string }) => void;
+  canWrite?: boolean; canDelete?: boolean;
 }) {
   const [rows, setRows] = useState<Agreement[] | null>(null);
   const [types, setTypes] = useState<TypeView[]>([]);
@@ -173,7 +180,7 @@ export function AgreementManager({ api, toast, save }: {
         <CardHead
           title="합의서"
           sub={rows ? `${rows.length}건` : '불러오는 중…'}
-          right={<button className="btn btn--primary" onClick={() => open({ mode: 'create' }, emptyDraft())} disabled={rows === null}><LuPlus /> 합의서 등록</button>}
+          right={canWrite && <button className="btn btn--primary" onClick={() => open({ mode: 'create' }, emptyDraft())} disabled={rows === null}><LuPlus /> 합의서 등록</button>}
         />
         {rows === null ? (
           <p className="muted code-empty">불러오는 중…</p>
@@ -195,7 +202,7 @@ export function AgreementManager({ api, toast, save }: {
                   <td><Badge tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge></td>
                   <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost icon-only" onClick={() => openDetail(r.agreementId)} aria-label={`${r.title} 첨부`}><LuPaperclip /></button>
-                    <button className="btn btn--ghost icon-only" onClick={() => open({ mode: 'edit', row: r }, fromRow(r))} aria-label={`${r.title} 수정`}><LuPencil /></button>
+                    {canWrite && <button className="btn btn--ghost icon-only" onClick={() => open({ mode: 'edit', row: r }, fromRow(r))} aria-label={`${r.title} 수정`}><LuPencil /></button>}
                   </td>
                 </tr>
               ))}
@@ -329,16 +336,18 @@ export function AgreementManager({ api, toast, save }: {
                     <span>{f.fileName} <span className="muted sm">{kb(f.fileSize)} · {f.uploadedBy}</span></span>
                     <button type="button" className="btn btn--ghost icon-only" aria-label={`${f.fileName} 내려받기`}
                       onClick={() => api.download(detail.agreement.agreementId, f.fileId).then(save, fail)}><LuDownload /></button>
-                    <button type="button" className="btn btn--ghost icon-only" aria-label={`${f.fileName} 삭제`} onClick={() => remove(f.fileId)}><LuTrash2 /></button>
+                    {canDelete && <button type="button" className="btn btn--ghost icon-only" aria-label={`${f.fileName} 삭제`} onClick={() => remove(f.fileId)}><LuTrash2 /></button>}
                   </li>
                 ))}
               </ul>
             )}
-            <label className="field">
-              <span className="field__label">파일 첨부 (PDF·PNG·JPG, 10MB 이하)</span>
-              <input className="input" type="file" aria-label="첨부할 파일" accept={ACCEPT_FILES} disabled={uploading}
-                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void upload(f); }} />
-            </label>
+            {canWrite && (
+              <label className="field">
+                <span className="field__label">파일 첨부 (PDF·PNG·JPG, 10MB 이하)</span>
+                <input className="input" type="file" aria-label="첨부할 파일" accept={ACCEPT_FILES} disabled={uploading}
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void upload(f); }} />
+              </label>
+            )}
           </div>
         )}
       </Modal>

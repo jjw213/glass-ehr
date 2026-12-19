@@ -10,6 +10,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.io.IOException;
@@ -56,6 +57,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance/agreements")
+@Screen("agreements")
 public class LaborAgreementController {
 
     private final LaborAgreementService service;
@@ -66,25 +68,32 @@ public class LaborAgreementController {
         this.guard = guard;
     }
 
+    // 조회는 지금처럼 전체 조회 권한자(급여 담당 포함)가 볼 수 있게, 조회가 EMP_READ_ALL 에 열린 근태 마감 화면도
+    // 나열한다(합의서 유효성 점검). 등록·수정·첨부 삭제는 합의서 화면만(#249).
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"agreements", "attendanceClosing"})
     @GetMapping("/types")
     public List<TypeView> types() {
         return Arrays.stream(AgreementType.values()).map(t -> new TypeView(t, t.label(), t.article())).toList();
     }
 
+    // 휴일 달력의 휴일 대체도 합의서를 고르고 새로 등록한다(설계 5.1 여러 화면 API, #249).
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"agreements", "holidays", "attendanceClosing"})
     @GetMapping
     public List<AgreementView> list(AuthUser user) {
         return service.list(user.enterCd());
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"agreements", "attendanceClosing"})
     @GetMapping("/expiring")
     public ExpiringView expiring(@RequestParam(name = "days", required = false) Integer days, AuthUser user) {
         return service.expiring(user.enterCd(), days);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"agreements", "attendanceClosing"})
     @GetMapping("/check")
     public CheckResult check(@RequestParam("type") AgreementType type,
             @RequestParam("from") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
@@ -95,12 +104,14 @@ public class LaborAgreementController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"agreements", "attendanceClosing"})
     @GetMapping("/{agreementId}")
     public AgreementDetail get(@PathVariable long agreementId, AuthUser user) {
         return service.get(user.enterCd(), agreementId);
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
+    @Screen({"agreements", "holidays"})
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public AgreementView create(@Valid @RequestBody AgreementRequest req, AuthUser user) {
@@ -124,6 +135,7 @@ public class LaborAgreementController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"agreements", "attendanceClosing"})
     @GetMapping("/{agreementId}/files/{fileId}")
     public ResponseEntity<byte[]> download(@PathVariable long agreementId, @PathVariable long fileId,
             AuthUser user) {
