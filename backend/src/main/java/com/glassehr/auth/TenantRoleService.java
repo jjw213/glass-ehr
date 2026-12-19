@@ -57,7 +57,7 @@ public class TenantRoleService {
      * roles 는 자동 역할(EMPLOYEE·DEPT_HEAD)을 포함한 실제 역할(역할 표 순서).
      */
     public record UserRow(String loginId, String empNo, String empName, String deptName, boolean active,
-            List<String> roles, List<UserPermission> permissions) {
+            List<String> roles, List<UserPermission> permissions, List<UserScreen> screens) {
     }
 
     public record UserPage(List<UserRow> rows, int total, int page, int size) {
@@ -82,8 +82,19 @@ public class TenantRoleService {
     public record RolesResponse(List<RoleView> roles, List<PermissionView> permissions) {
     }
 
-    /** 역할 추가·수정 요청. permissions 가 null 이면(수정 때) 권한은 그대로 둔다. */
-    public record SaveRequest(String roleName, List<String> permissions) {
+    /**
+     * 역할 추가·수정 요청. permissions 가 null 이면(수정 때) 권한은 그대로 둔다.
+     * copyFrom(추가 때만): 원본 역할 코드 — 원본의 화면 권한(모든 법인)을 복사하고, permissions 가 null 이면 기능 권한도 복사한다(#251).
+     */
+    public record SaveRequest(String roleName, List<String> permissions, String copyFrom) {
+        public SaveRequest(String roleName, List<String> permissions) {
+            this(roleName, permissions, null);
+        }
+    }
+
+    /** 사번별 권한 목록의 화면 한 줄(#251). fromRoles: 조회 권한을 준 역할 코드. 비면 모든 사용자 고정 권한(홈·설정). */
+    public record UserScreen(String screenId, String label, boolean view, boolean write, boolean delete,
+            List<String> fromRoles) {
     }
 
     public record MemberRequest(String loginId) {
@@ -152,8 +163,16 @@ public class TenantRoleService {
             throw new RoleException(HttpStatus.BAD_REQUEST, "요청 본문이 없어요");
         }
         String name = name(req.roleName());
-        Set<String> perms = permissions(req.permissions() == null ? List.of() : req.permissions());
         lockTenant(user.tenantId());
+        RolesResponse defs = list(user);
+        RoleView source = null;
+        if (req.copyFrom() != null && !req.copyFrom().isBlank()) {
+            source = defs.roles().stream().filter(r -> r.roleCode().equals(req.copyFrom())).findFirst()
+                    .orElseThrow(() -> new RoleException(HttpStatus.NOT_FOUND, "복사할 역할을 찾을 수 없어요"));
+        }
+        List<String> rawPerms = req.permissions() != null ? req.permissions()
+                : source != null ? source.permissions().stream().filter(p -> isKnown(p)).toList() : List.of();
+        Set<String> perms = permissions(rawPerms);
         checkNameFree(user.tenantId(), name, null);
         Integer next = jdbc.queryForObject("SELECT NVL(MAX(CASE WHEN REGEXP_LIKE(role_code, '^CUSTOM_[0-9]+$')"
                 + " THEN TO_NUMBER(SUBSTR(role_code, 8)) END), 0) + 1 FROM tenant_role WHERE tenant_id = ?",
@@ -164,7 +183,11 @@ public class TenantRoleService {
         jdbc.update("INSERT INTO tenant_role (tenant_id, role_code, role_name, sort_order, builtin_yn, perm_editable_yn)"
                 + " VALUES (?, ?, ?, ?, 'N', 'Y')", user.tenantId(), code, name, sort == null ? 10 : sort);
         insertPerms(user.tenantId(), code, perms);
-        ScreenPermissions.resetRole(jdbc, user.tenantId(), code, perms);
+        if (source != null) {
+            ScreenPermissions.copyRole(jdbc, user.tenantId(), source.roleCode(), code, rolePerms(defs));
+        } else {
+            ScreenPermissions.resetRole(jdbc, user.tenantId(), code, perms);
+        }
         return find(user, code);
     }
 
@@ -187,8 +210,7 @@ public class TenantRoleService {
                 jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ? AND role_code = ?",
                         user.tenantId(), role.roleCode());
                 insertPerms(user.tenantId(), role.roleCode(), perms);
-                // 화면 권한 초기값 규칙을 다시 적용해 지금처럼 기능 권한에 맞는 메뉴·화면이 열린다(#247).
-                ScreenPermissions.resetRole(jdbc, user.tenantId(), role.roleCode(), perms);
+                // 화면 권한은 역할·권한 화면의 화면별 표에서 직접 정하므로 기능 권한을 바꿔도 다시 만들지 않는다(#251).
             }
         }
         jdbc.update("UPDATE tenant_role SET role_name = ?, updated_at = SYSTIMESTAMP WHERE tenant_id = ? AND role_code = ?",
@@ -245,17 +267,40 @@ public class TenantRoleService {
         OrgTree tree = org.tree(user.enterCd(), org.today());
         Map<Long, String> deptNames = new HashMap<>();
         collectNames(tree.roots(), deptNames);
+        Map<String, Map<String, Set<ScreenAction>>> screens = ScreenPermissions.roleRows(jdbc, user.enterCd(),
+                rolePerms(defs));
+        Set<String> hidden = ScreenPermissions.hidden(jdbc, user.enterCd());
         List<UserRow> rows = new ArrayList<>();
         for (Account a : accounts) {
             boolean head = a.empId() != null && !DeptScope.managedBy(tree, a.empId()).isEmpty();
             rows.add(row(a, grants.getOrDefault(a.loginId(), List.of()), head,
-                    a.deptId() == null ? null : deptNames.get(a.deptId()), defs));
+                    a.deptId() == null ? null : deptNames.get(a.deptId()), defs, screens, hidden));
         }
         return page(rows, query);
     }
 
-    /** 한 계정의 실제 역할·권한과 권한별 출처 역할. 역할·권한 순서는 역할 표·권한 목록 순서. */
+    /** 역할 코드 → 그 역할의 기능 권한 코드(역할 표 순서). */
+    static Map<String, List<String>> rolePerms(RolesResponse defs) {
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        defs.roles().forEach(r -> out.put(r.roleCode(), r.permissions()));
+        return out;
+    }
+
+    private static boolean isKnown(String perm) {
+        return Arrays.stream(Permission.values()).anyMatch(p -> p.name().equals(perm));
+    }
+
     static UserRow row(Account a, List<String> granted, boolean deptHead, String deptName, RolesResponse defs) {
+        return row(a, granted, deptHead, deptName, defs, Map.of(), Set.of());
+    }
+
+    /**
+     * 한 계정의 실제 역할·권한과 권한별 출처 역할. 역할·권한 순서는 역할 표·권한 목록 순서.
+     * 화면 권한은 역할 행의 합에서 숨긴 화면을 빼고 고정 권한(홈·설정 조회, 그룹 관리자의 메뉴 관리·역할·권한)을 더한다
+     * — {@link ScreenPermissions#load} 와 같은 규칙(#251).
+     */
+    static UserRow row(Account a, List<String> granted, boolean deptHead, String deptName, RolesResponse defs,
+            Map<String, Map<String, Set<ScreenAction>>> roleScreens, Set<String> hidden) {
         Set<String> effective = EffectiveRoles.roles(granted, deptHead);
         List<String> roles = new ArrayList<>();
         Map<String, List<String>> sources = new HashMap<>();
@@ -277,7 +322,39 @@ public class TenantRoleService {
                 out.add(new UserPermission(p.permCode(), p.permName(), List.copyOf(sources.get(p.permCode()))));
             }
         }
-        return new UserRow(a.loginId(), a.empNo(), a.empName(), deptName, a.active(), List.copyOf(roles), List.copyOf(out));
+        return new UserRow(a.loginId(), a.empNo(), a.empName(), deptName, a.active(), List.copyOf(roles), List.copyOf(out),
+                userScreens(roles, roleScreens, hidden));
+    }
+
+    static List<UserScreen> userScreens(List<String> roles, Map<String, Map<String, Set<ScreenAction>>> roleScreens,
+            Set<String> hidden) {
+        Map<String, Set<ScreenAction>> acts = new HashMap<>();
+        Map<String, List<String>> from = new HashMap<>();
+        for (String role : roles) {
+            roleScreens.getOrDefault(role, Map.of()).forEach((screen, a) -> {
+                if (hidden.contains(screen) || !a.contains(ScreenAction.VIEW)) {
+                    return;
+                }
+                acts.computeIfAbsent(screen, k -> java.util.EnumSet.noneOf(ScreenAction.class)).addAll(a);
+                from.computeIfAbsent(screen, k -> new ArrayList<>()).add(role);
+            });
+        }
+        Map<String, Set<ScreenAction>> fixed = ScreenPermissions.withFixed(acts, Set.copyOf(roles));
+        List<UserScreen> out = new ArrayList<>();
+        for (com.glassehr.menu.ScreenCatalog.ScreenDef s : com.glassehr.menu.ScreenCatalog.ALL) {
+            Set<ScreenAction> a = fixed.get(s.id());
+            if (a == null || !a.contains(ScreenAction.VIEW)) {
+                continue;
+            }
+            List<String> src = new ArrayList<>(from.getOrDefault(s.id(), List.of()));
+            if (ScreenPermissions.GROUP_ADMIN_ALWAYS.contains(s.id()) && roles.contains(AuthUser.ROLE_GROUP_ADMIN)
+                    && !src.contains(AuthUser.ROLE_GROUP_ADMIN)) {
+                src.add(AuthUser.ROLE_GROUP_ADMIN);
+            }
+            out.add(new UserScreen(s.id(), s.label(), true, a.contains(ScreenAction.WRITE), a.contains(ScreenAction.DELETE),
+                    List.copyOf(src)));
+        }
+        return List.copyOf(out);
     }
 
     /** 검색(이름·사번·아이디, 대소문자 무시)·역할·권한 필터·정렬 후 페이지를 자른다. */
@@ -371,7 +448,7 @@ public class TenantRoleService {
         return members(user, role.roleCode());
     }
 
-    private RoleView find(AuthUser user, String roleCode) {
+    RoleView find(AuthUser user, String roleCode) {
         if (roleCode == null) {
             throw new RoleException(HttpStatus.NOT_FOUND, "역할을 찾을 수 없어요");
         }
@@ -408,7 +485,7 @@ public class TenantRoleService {
         return n == null ? 0 : n;
     }
 
-    private void lockTenant(String tenantId) {
+    void lockTenant(String tenantId) {
         jdbc.queryForObject("SELECT tenant_id FROM tenant WHERE tenant_id = ? FOR UPDATE", String.class, tenantId);
     }
 

@@ -329,6 +329,12 @@ public class MenuService {
 
     // ---- 내부 ----
 
+    /** 현재 법인의 대메뉴·화면 배치(숨김·모듈 꺼짐 포함)를 읽기만 한다. 역할·권한 화면의 화면별 표가 쓴다(#251). */
+    @Transactional(readOnly = true)
+    public AdminMenu layout(AuthUser user) {
+        return adminView(user);
+    }
+
     private AdminMenu adminView(AuthUser user) {
         return toAdminMenu(load(user.enterCd()), modules.enabledModules(user.tenantId()));
     }
