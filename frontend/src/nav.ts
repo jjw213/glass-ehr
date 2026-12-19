@@ -195,6 +195,17 @@ export const canReadPrivacyLogs = (role: Role, permissions: readonly string[] = 
 export const ORG_MANAGER_ROLES: readonly Role[] = ['HR', 'ADMIN'];
 export const canManageOrg = (role: Role, permissions: readonly string[] = []) => ORG_MANAGER_ROLES.includes(role) || permissions.includes('ORG_WRITE');
 
+/** 화면 동작(서버 ScreenAction). 저장·삭제는 조회를 포함한다(설계 3.4). */
+export type ScreenAct = 'VIEW' | 'WRITE' | 'DELETE';
+
+/**
+ * 그 화면에서 그 동작을 할 수 있는지(#248, docs/menu-permission-design.md 4장). 서버가 준 화면별 동작 권한
+ * (`/api/auth/me` screens)을 단일 기준으로 쓰고, 없으면(데모·이전 서버) fallback(기존 역할·작업 권한 규칙)을 쓴다.
+ * 버튼 표시용이며 실제 차단은 서버 화면 권한 검사가 한다.
+ */
+export const canScreen = (screens: Readonly<Record<string, readonly string[]>> | undefined, id: PageId, act: ScreenAct, fallback: boolean) =>
+  screens ? (screens[id] ?? []).includes(act) : fallback;
+
 export const navById = (id: PageId) => NAV.find((n) => n.id === id)!;
 
 /**

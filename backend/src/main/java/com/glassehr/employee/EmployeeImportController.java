@@ -4,6 +4,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.dataimport.DataImportService;
 import com.glassehr.dataimport.DataImportService.Confirmed;
 import com.glassehr.dataimport.DataImportService.Preview;
@@ -41,6 +43,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequiresModule(TenantModules.HR)
 @RequestMapping("/api/employees/import")
+@Screen(value = "people", action = ScreenAction.WRITE)
 public class EmployeeImportController {
 
     private final DataImportService imports;
@@ -82,7 +85,9 @@ public class EmployeeImportController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(imports.batches(target, user.enterCd()));
     }
 
+    /** 되돌리기는 저장된 기록을 없애 삭제 동작(설계 3.4). */
     @PostMapping("/batches/{batchId}/undo")
+    @Screen(value = "people", action = ScreenAction.DELETE)
     @RequiresPermission(Permission.EMP_WRITE)
     public BatchView undo(@PathVariable long batchId, AuthUser user) {
         return imports.undo(target, user.enterCd(), batchId, user.toActor());

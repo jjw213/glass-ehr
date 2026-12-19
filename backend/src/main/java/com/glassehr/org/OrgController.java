@@ -9,6 +9,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
@@ -38,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.HR)
 @RequestMapping("/api/org")
+@Screen("org")
 public class OrgController {
 
     private final OrgDeptService service;
@@ -66,7 +69,9 @@ public class OrgController {
         return service.change(user.enterCd(), deptId, req);
     }
 
+    /** 부서 폐지는 기록을 무효로 만들어 삭제 동작(설계 3.4). */
     @PostMapping("/depts/{deptId}/close")
+    @Screen(value = "org", action = ScreenAction.DELETE)
     @RequiresPermission(Permission.ORG_WRITE)
     public DeptView close(@PathVariable long deptId, @Valid @RequestBody DeptCloseRequest req, AuthUser user) {
         return service.close(user.enterCd(), deptId, req);

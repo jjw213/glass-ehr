@@ -36,6 +36,7 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, c
     options: auth.options,
     trialEndsAt: auth.trialEndsAt,
     support: auth.support,
+    screens: auth.screens,
   };
 }
 

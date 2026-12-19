@@ -11,6 +11,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
@@ -48,7 +50,10 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiresModule(TenantModules.HR)
+@Screen("appointments")
 public class AppointmentController {
+    // 화면 권한(#248): 등록·수정·확정은 인사발령 화면 저장, 미확정 삭제·취소 발령은 삭제(설계 3.4).
+    // 조회는 지금 EMP_READ_ALL(급여 담당 포함)·본인 이력이면 되므로 인사정보 화면 조회로도 허용한다(설계 5.1).
 
     private final AppointmentService service;
     private final AppointmentBulkService bulk;
@@ -59,6 +64,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_SELF})
+    @Screen({"appointments", "people"})
     @GetMapping("/api/employees/{empId}/appointments")
     public List<AppointmentView> listByEmployee(@PathVariable long empId, AuthUser user) {
         if (user.has(Permission.EMP_READ_ALL)) {
@@ -86,6 +92,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"appointments", "people"})
     @GetMapping("/api/appointments")
     public List<AppointmentView> search(@RequestParam(name = "confirmed", required = false) Boolean confirmed,
             @RequestParam(name = "type", required = false) String type,
@@ -96,6 +103,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"appointments", "people"})
     @GetMapping("/api/appointments/{apptId}")
     public AppointmentView get(@PathVariable long apptId, AuthUser user) {
         return service.get(user.enterCd(), apptId);
@@ -115,6 +123,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
+    @Screen(value = "appointments", action = ScreenAction.DELETE)
     @PostMapping("/api/appointments/{apptId}/cancel")
     @ResponseStatus(HttpStatus.CREATED)
     public AppointmentView cancel(@PathVariable long apptId, @Valid @RequestBody CancelRequest req,
@@ -123,6 +132,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"appointments", "people"})
     @GetMapping("/api/employees/{empId}/assignment")
     public AssignmentView assignment(@PathVariable long empId, @RequestParam(name = "date") LocalDate date,
             AuthUser user) {
@@ -130,6 +140,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"appointments", "people"})
     @GetMapping("/api/employees/{empId}/leave-periods")
     public List<LeavePeriodView> leavePeriods(@PathVariable long empId, @RequestParam(name = "from") LocalDate from,
             @RequestParam(name = "to") LocalDate to, AuthUser user) {
@@ -137,6 +148,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"appointments", "people"})
     @GetMapping("/api/leave-periods")
     public List<LeavePeriodView> allLeavePeriods(@RequestParam(name = "from") LocalDate from,
             @RequestParam(name = "to") LocalDate to, AuthUser user) {
