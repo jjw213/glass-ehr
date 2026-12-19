@@ -153,7 +153,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
       {tab === '역할·사번' && (
       <>
       <Card i={1}>
-        <CardHead title="역할 목록"sub="기본 역할은 지울 수 없어요. 사용 중인 역할은 사용처에서 먼저 빼야 지울 수 있어요" />
+        <CardHead title="역할 목록" sub="기본 역할은 지울 수 없어요. 사용 중인 역할은 사용처에서 먼저 빼야 지울 수 있어요" />
         {data === null ? (
           <p className="muted code-empty">불러오는 중…</p>
         ) : (

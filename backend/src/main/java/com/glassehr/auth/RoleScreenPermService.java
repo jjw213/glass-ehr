@@ -144,7 +144,7 @@ public class RoleScreenPermService {
         }
         if (AuthUser.ROLE_GROUP_ADMIN.equals(roleCode)) {
             for (String s : ScreenPermissions.GROUP_ADMIN_ALWAYS) {
-                if (!out.getOrDefault(s, Set.of()).containsAll(EnumSet.allOf(ScreenAction.class))) {
+                if (!out.getOrDefault(s, Set.of()).containsAll(EnumSet.of(ScreenAction.VIEW, ScreenAction.WRITE, ScreenAction.DELETE))) {
                     throw new RoleException(HttpStatus.BAD_REQUEST, LOCK_GROUP_ADMIN);
                 }
             }

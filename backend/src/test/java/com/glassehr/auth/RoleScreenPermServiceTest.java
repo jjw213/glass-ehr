@@ -73,7 +73,7 @@ class RoleScreenPermServiceTest {
 
     @Test
     void 바뀐_칸_수는_화면_곱하기_동작() {
-        Map<String, Set<ScreenAction>> before = Map.of("people", EnumSet.allOf(ScreenAction.class),
+        Map<String, Set<ScreenAction>> before = Map.of("people", EnumSet.of(ScreenAction.VIEW, ScreenAction.WRITE, ScreenAction.DELETE),
                 "org", EnumSet.of(ScreenAction.VIEW));
         Map<String, Set<ScreenAction>> after = Map.of("people", EnumSet.of(ScreenAction.VIEW),
                 "codes", EnumSet.of(ScreenAction.VIEW));
@@ -90,7 +90,7 @@ class RoleScreenPermServiceTest {
                 new RoleView("EMPLOYEE", "일반 사원", true, false, true, List.of(), null)),
                 List.of(new PermissionView("ROLE_MANAGE", "역할·권한 관리")));
         Map<String, Map<String, Set<ScreenAction>>> screens = Map.of(
-                "HR", Map.of("people", EnumSet.allOf(ScreenAction.class), "codes", EnumSet.of(ScreenAction.VIEW)),
+                "HR", Map.of("people", EnumSet.of(ScreenAction.VIEW, ScreenAction.WRITE, ScreenAction.DELETE), "codes", EnumSet.of(ScreenAction.VIEW)),
                 "EMPLOYEE", Map.of("people", EnumSet.of(ScreenAction.VIEW), "leaves", EnumSet.of(ScreenAction.VIEW)));
         UserRow hr = TenantRoleService.row(new Account("kim", true, 1L, "E001", "김가짜", 10L), List.of("HR"), false, null,
                 defs, screens, Set.of("codes"));
