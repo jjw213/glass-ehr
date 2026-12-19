@@ -313,6 +313,13 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     expect(rows.some((t) => t.includes('복직 취소') && t.includes('미확정') && t.includes('복직일 착오'))).toBe(true);
     expect(rows.some((t) => t.includes('복직 신청') && t.includes('취소 대기'))).toBe(true);
     expect(byText(host, '.appt-actions button', '취소 발령')).toBeUndefined();
+
+    await mount(api, undefined, undefined, { canWrite: true, canDelete: false });
+    expect(byText(host, '.appt-actions button', '확정')).toBeUndefined();
+    await mount(api, undefined, undefined, { canWrite: false, canDelete: true });
+    await act(async () => { byText(host, '.appt-actions button', '확정').click(); });
+    await flush();
+    expect(rowsText().some((t) => t.includes('복직 신청') && t.includes('취소됨'))).toBe(true);
   });
 
   it('유형·확정 여부·기간 필터를 서버 조회 조건으로 보낸다', async () => {

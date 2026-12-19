@@ -1246,7 +1246,7 @@ select.input option { color: #1a1a1a; }
   .emp-filters { max-width: none; }
   /* 인사발령: 필터는 한 줄에 하나, 처리 버튼은 카드 맨 아래 줄 */
   .appt-filters > .input { flex: 1 1 100%; }
-  .appt-table .appt-actions { order: 4; flex: 1 0 100%; justify-content: flex-start; }
+  .appt-table .appt-actions { order: 4; flex: 1 0 100%; justify-content: flex-end; }
   .appt-pick__list { grid-template-columns: minmax(0, 1fr); }
   .emp-rows > div { grid-template-columns: 96px 1fr; }
   .emp-tabs button { font-size: 12.5px; }

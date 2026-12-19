@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuRefreshCw, LuSearch, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, DateField, Modal, PageHead, cx, vars } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, PageHead, cx, vars } from '../components/ui';
 import {
   APPT_STATUS_LABEL, appointmentApi, BULK_MAX, cancelLabel, LEAVE_OF_ABSENCE_TYPE, reasonLabel, registerTypes, toAppointmentBody, typeFields, validateAppointment,
   type AppointmentApi, type AppointmentFilter, type AppointmentInput, type AppointmentView, type BulkResult, type Snapshot,
@@ -44,7 +44,7 @@ const CONFIRMED_FILTERS: Array<{ id: ConfirmedFilter; label: string; value: bool
 ];
 
 /** 화면 본문. 스토어 없이 api 만 받아서 테스트할 수 있다. today 는 Asia/Seoul 'YYYY-MM-DD'. */
-/** canWrite = 등록·확정 버튼, canDelete = 미확정 삭제·취소 발령 버튼(화면 권한, 기본은 모두 보임). */
+/** canWrite = 등록·일반 발령 확정 버튼, canDelete = 미확정 삭제·취소 발령 등록 및 확정 버튼(화면 권한, 기본은 모두 보임). */
 export function AppointmentWorkspace({ api, employees, codes, today, canWrite = true, canDelete = true }: {
   api: AppointmentApi; employees: EmployeeApi; codes: CodeApi; today: string; canWrite?: boolean; canDelete?: boolean;
 }) {
@@ -175,10 +175,11 @@ function ListCard({ api, canWrite, canDelete, depts, types, typeName, leaveTypeN
                 </td>
                 <td className="appt-actions">
                   {!a.confirmed && (
-                    <>
-                      {canWrite && <button className="btn btn--primary" disabled={busy === a.apptId} onClick={() => void act(a.apptId, () => api.confirm(a.apptId), '확정하지 못했어요')}>확정</button>}
+                    <Actions primary={
+                      (a.cancelOfApptId !== null ? canDelete : canWrite) && <button className="btn btn--primary" disabled={busy === a.apptId} onClick={() => void act(a.apptId, () => api.confirm(a.apptId), '확정하지 못했어요')}>확정</button>
+                    }>
                       {canDelete && <button className="glass pill" disabled={busy === a.apptId} onClick={() => void act(a.apptId, () => api.remove(a.apptId), '삭제하지 못했어요')}>삭제</button>}
-                    </>
+                    </Actions>
                   )}
                   {canDelete && a.confirmed && a.cancelOfApptId === null && a.cancelledByApptId === null && (
                     <button className="glass pill" disabled={busy === a.apptId} onClick={() => setCancelling(a)}>취소 발령</button>

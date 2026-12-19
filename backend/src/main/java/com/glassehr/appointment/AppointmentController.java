@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 인사발령 API. 사유는 필수다(근로기준법 제23조 제1항).
- * 등록·수정·확정·일괄 발령은 인사발령 저장 권한, 취소·삭제는 삭제 권한이 필요하다.
+ * 등록·수정·일반 발령 확정·일괄 발령은 인사발령 저장 권한, 취소 발령 등록·확정과 삭제는 삭제 권한이 필요하다.
  * 사원별 발령 이력은 일반 사원도 본인 것만, 확정된 발령만 볼 수 있다(#60).
  * 법인은 로그인 세션의 현재 법인({@link AuthUser#enterCd()})으로만 정한다(#124). 다른 법인 사원·발령 ID 는 404.
  * <ul>
@@ -52,7 +52,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiresModule(TenantModules.HR)
 @Screen("appointments")
 public class AppointmentController {
-    // 화면 권한(#248): 등록·수정·확정은 인사발령 화면 저장, 미확정 삭제·취소 발령은 삭제(설계 3.4).
+    // 화면 권한(#248): 등록·수정·일반 발령 확정은 인사발령 화면 저장, 미확정 삭제·취소 발령은 삭제(설계 3.4).
     // 조회는 지금 EMP_READ_ALL(급여 담당 포함)·본인 이력이면 되므로 인사정보 화면 조회로도 허용한다(설계 5.1).
 
     private final AppointmentService service;
@@ -117,8 +117,17 @@ public class AppointmentController {
     }
 
     @RequiresPermission()
+    @Screen(value = "appointments", action = {ScreenAction.WRITE, ScreenAction.DELETE})
     @PostMapping("/api/appointments/{apptId}/confirm")
     public AppointmentView confirm(@PathVariable long apptId, AuthUser user) {
+        boolean write = user.can("appointments", ScreenAction.WRITE);
+        boolean delete = user.can("appointments", ScreenAction.DELETE);
+        if (!write || !delete) {
+            boolean cancellation = service.get(user.enterCd(), apptId).cancelOfApptId() != null;
+            if (!(cancellation ? delete : write)) {
+                throw new AppointmentException(HttpStatus.FORBIDDEN, "이 발령을 확정할 권한이 없어요");
+            }
+        }
         return service.confirm(user.enterCd(), apptId);
     }
 

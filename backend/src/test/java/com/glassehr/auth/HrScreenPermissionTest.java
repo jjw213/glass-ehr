@@ -1,9 +1,15 @@
 package com.glassehr.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.glassehr.appointment.AppointmentController;
+import com.glassehr.appointment.AppointmentDtos.AppointmentView;
+import com.glassehr.appointment.AppointmentException;
+import com.glassehr.appointment.AppointmentService;
 import com.glassehr.dataimport.DataImportController;
 import com.glassehr.employee.EmployeeController;
 import com.glassehr.employee.EmployeeImportController;
@@ -153,6 +159,31 @@ class HrScreenPermissionTest {
         assertThat(call(d, ORG, "close", "POST")).isEqualTo(200);
         AuthUser other = user(HR_PERMS, Map.of("people", ALL));
         assertThat(call(other, ORG, "create", "POST")).isEqualTo(403);
+    }
+
+    @Test
+    void 일반_발령은_저장으로_취소_발령은_삭제로만_확정한다() throws Exception {
+        AuthUser writer = user(HR_PERMS, Map.of("appointments", WRITE));
+        AuthUser deleter = user(Set.of(Permission.EMP_READ_ALL),
+                Map.of("appointments", Set.of(ScreenAction.VIEW, ScreenAction.DELETE)));
+        AppointmentService service = mock(AppointmentService.class);
+        AppointmentController controller = new AppointmentController(service, null);
+        assertThat(call(deleter, controller, "confirm", "POST")).isEqualTo(200);
+        AppointmentView normal = mock(AppointmentView.class);
+        AppointmentView cancellation = mock(AppointmentView.class);
+        when(normal.cancelOfApptId()).thenReturn(null);
+        when(cancellation.cancelOfApptId()).thenReturn(1L);
+        when(service.get(writer.enterCd(), 1L)).thenReturn(normal);
+        when(service.get(deleter.enterCd(), 2L)).thenReturn(cancellation);
+
+        assertThatThrownBy(() -> controller.confirm(1L, deleter))
+                .isInstanceOfSatisfying(AppointmentException.class, e -> assertThat(e.status().value()).isEqualTo(403));
+        assertThatThrownBy(() -> controller.confirm(2L, writer))
+                .isInstanceOfSatisfying(AppointmentException.class, e -> assertThat(e.status().value()).isEqualTo(403));
+        controller.confirm(1L, writer);
+        controller.confirm(2L, deleter);
+        verify(service).confirm(writer.enterCd(), 1L);
+        verify(service).confirm(deleter.enterCd(), 2L);
     }
 
     @Test
