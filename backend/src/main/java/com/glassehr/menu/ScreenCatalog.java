@@ -93,12 +93,7 @@ public final class ScreenCatalog {
             "EmployeeController", "EmployeeImportController", "DataImportController", "OrgController",
             "AppointmentController", "RetirementController", "ContractController", "DashboardController",
             "HrRecordController", "HrStatsController", "DocumentController", "WorkPeriodController",
-            // 근태
-            "AttendanceCodeController", "FamilyLeaveController", "OvertimeController", "WorkPatternController",
-            "CorrectionController", "AttendanceMonthCloseController", "WorkPolicyController", "AttendanceStatusController",
-            "LeaveGrantController", "AnnualLeavePromotionController", "ExceptionRequestController", "MobileGpsController",
-            "PunchController", "FlexibleWorkController", "WeeklyHoursController", "HolidayController", "WorkHoursController",
-            "LeaveController", "LaborAgreementController",
+            // 근태 컨트롤러는 #249 에서 표시했다.
             // 급여·결재·메시지
             "PayrollInputController", "ApprovalController", "FormController", "MessageController");
 

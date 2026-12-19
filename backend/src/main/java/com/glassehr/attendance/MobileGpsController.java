@@ -8,6 +8,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance")
+@Screen("workSiteGeofences")
 public class MobileGpsController {
 
     private final MobileGpsService service;
@@ -42,13 +44,16 @@ public class MobileGpsController {
     public record ConsentRequest(Boolean agree) {
     }
 
+    // 위치정보 동의는 출퇴근 위젯(오늘 근무·홈)에서 본인이 한다(#249).
     @RequiresPermission
+    @Screen({"attendance", "home"})
     @GetMapping("/location-consent")
     public ConsentView consent(AuthUser user) {
         return service.consent(user.enterCd(), user.empId());
     }
 
     @RequiresPermission
+    @Screen({"attendance", "home"})
     @PostMapping("/location-consent")
     public ConsentView setConsent(@RequestBody ConsentRequest req, AuthUser user, HttpServletRequest http) {
         if (req == null || req.agree() == null) {

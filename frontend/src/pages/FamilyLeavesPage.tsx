@@ -7,7 +7,7 @@ import {
   type Balance, type FamilyLeave, type FamilyLeaveApi, type LeaveKind,
 } from '../api/familyLeaves';
 import { duration, workPatternApi, type WorkPattern } from '../api/workPatterns';
-import { canManageFamilyLeaves } from '../nav';
+import { canManageFamilyLeaves, canScreen } from '../nav';
 import { useData } from '../state/store';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 
@@ -19,7 +19,7 @@ import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 export function FamilyLeavesPage() {
   const { me } = useData();
   const [patterns, setPatterns] = useState<WorkPattern[]>([]);
-  const allowed = canManageFamilyLeaves(me.role, me.permissions);
+  const allowed = canManageFamilyLeaves(me.role, me.permissions) && canScreen(me.screens, 'familyLeaves', 'VIEW');
   useEffect(() => {
     if (!allowed) return;
     let alive = true;
@@ -36,21 +36,29 @@ export function FamilyLeavesPage() {
       </>
     );
   }
-  return <FamilyLeaveWorkspace api={familyLeaveApi} patterns={patterns} today={seoulToday()} />;
+  return (
+    <FamilyLeaveWorkspace api={familyLeaveApi} patterns={patterns} today={seoulToday()}
+      canWrite={canScreen(me.screens, 'familyLeaves', 'WRITE')} canDelete={canScreen(me.screens, 'familyLeaves', 'DELETE')} />
+  );
 }
 
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const KINDS = Object.keys(KIND_LABEL) as LeaveKind[];
 
-/** 화면 본문. 스토어 없이 api 만 받아서 테스트할 수 있다. */
-export function FamilyLeaveWorkspace({ api, patterns, today }: { api: FamilyLeaveApi; patterns: WorkPattern[]; today: string }) {
+/**
+ * 화면 본문. 스토어 없이 api 만 받아서 테스트할 수 있다.
+ * canWrite = familyLeaves 저장 권한(신청 입력·승인·반려), canDelete = 삭제 권한(신청 취소)(#249). 없으면 숨긴다.
+ */
+export function FamilyLeaveWorkspace({ api, patterns, today, canWrite = true, canDelete = true }: {
+  api: FamilyLeaveApi; patterns: WorkPattern[]; today: string; canWrite?: boolean; canDelete?: boolean;
+}) {
   const [version, setVersion] = useState(0);
   const bump = () => setVersion((v) => v + 1);
   return (
     <>
       <PageHead title="육아·가족돌봄 휴직" sub="육아휴직·육아기 근로시간 단축·가족돌봄휴직 신청을 입력하고 승인해요. 승인하면 인사발령·근무유형이 자동으로 바뀌어요" />
-      <RequestCard api={api} patterns={patterns} today={today} onDone={bump} />
-      <PendingCard api={api} patterns={patterns} version={version} onDone={bump} />
+      {canWrite && <RequestCard api={api} patterns={patterns} today={today} onDone={bump} />}
+      <PendingCard api={api} patterns={patterns} version={version} onDone={bump} canWrite={canWrite} canDelete={canDelete} />
       <BalanceCard api={api} today={today} version={version} />
     </>
   );
@@ -172,8 +180,8 @@ function RequestCard({ api, patterns, today, onDone }: {
 
 // ---------------------------------------------------------------- 승인 대기
 
-function PendingCard({ api, patterns, version, onDone }: {
-  api: FamilyLeaveApi; patterns: WorkPattern[]; version: number; onDone: () => void;
+function PendingCard({ api, patterns, version, onDone, canWrite, canDelete }: {
+  api: FamilyLeaveApi; patterns: WorkPattern[]; version: number; onDone: () => void; canWrite: boolean; canDelete: boolean;
 }) {
   const [rows, setRows] = useState<FamilyLeave[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -225,9 +233,13 @@ function PendingCard({ api, patterns, version, onDone }: {
                 <td className="hide-sm">{r.familyRelation ?? r.childLabel}{r.workPatternId != null ? ` · ${patternName(r.workPatternId)}` : ''}</td>
                 <td>{r.warnings.length === 0 ? <Badge tone="green">없음</Badge> : r.warnings.map((w) => <p key={w} className="muted sm">{w}</p>)}</td>
                 <td>
-                  <button className="btn btn--primary" type="button" disabled={busy === r.reqId || !!blocked} title={blocked ?? undefined} onClick={() => void act(r, 'approve')}>승인</button>{' '}
-                  <button className="btn" type="button" disabled={busy === r.reqId || !!blocked} title={blocked ?? undefined} onClick={() => void act(r, 'reject')}>반려</button>{' '}
-                  <button className="btn" type="button" disabled={busy === r.reqId} onClick={() => void act(r, 'cancel')}>취소</button>
+                  {canWrite && (
+                    <>
+                      <button className="btn btn--primary" type="button" disabled={busy === r.reqId || !!blocked} title={blocked ?? undefined} onClick={() => void act(r, 'approve')}>승인</button>{' '}
+                      <button className="btn" type="button" disabled={busy === r.reqId || !!blocked} title={blocked ?? undefined} onClick={() => void act(r, 'reject')}>반려</button>{' '}
+                    </>
+                  )}
+                  {canDelete && <button className="btn" type="button" disabled={busy === r.reqId} onClick={() => void act(r, 'cancel')}>취소</button>}
                 </td>
               </tr>
             ))}

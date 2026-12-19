@@ -8,6 +8,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenExempt;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
@@ -48,6 +50,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance")
+@Screen("workPatterns")
 public class WorkPatternController {
 
     private final WorkPatternService service;
@@ -63,6 +66,7 @@ public class WorkPatternController {
      * 기준값(legal_rate)이 그 날짜에 없거나 시간이 없으면 204.
      */
     @RequiresPermission
+    @ScreenExempt("근로자 유형 안내는 개인정보 없는 공통 조회(지금처럼 로그인 사용자 모두, #249)")
     @GetMapping("/worker-type")
     public ResponseEntity<WorkerTypeService.WorkerTypeView> workerType(
             @RequestParam("weeklyMinutes") int weeklyMinutes,
@@ -74,12 +78,15 @@ public class WorkPatternController {
     }
 
     @RequiresPermission
+    @ScreenExempt("근무유형 관리·육아휴직(단축 근무유형 고르기) 등 여러 화면이 읽는 개인정보 없는 목록(지금처럼 로그인 사용자 모두, #249)")
     @GetMapping("/work-patterns")
     public List<WorkPatternView> list(AuthUser user) {
         return service.list(user.enterCd());
     }
 
+    // 저장 없는 법정 기준 검사(설계 3.4 의 '조회'). 지금처럼 로그인 사용자 모두가 부를 수 있게 화면 검사에서 뺀다(#249).
     @RequiresPermission
+    @ScreenExempt("저장 없는 근무유형 법정 기준 검사(개인정보 없음, 지금처럼 로그인 사용자 모두, #249)")
     @PostMapping("/work-patterns/check")
     public Map<String, Object> check(@Valid @RequestBody WorkPatternRequest req) {
         WorkPatternRules.Result r = service.check(req.spec());
@@ -130,13 +137,16 @@ public class WorkPatternController {
         return service.usageRows(user.enterCd(), patternId, table, page);
     }
 
+    // 사원 배정 조회는 지금처럼 전체 조회 권한자(급여 포함)가 볼 수 있게 근태 마감 화면(조회 = EMP_READ_ALL 포함)도 나열한다(#249).
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"workPatterns", "attendanceClosing"})
     @GetMapping("/employees/{empId}/work-patterns")
     public List<AssignmentView> history(@PathVariable long empId, AuthUser user) {
         return service.history(user.enterCd(), empId);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"workPatterns", "attendanceClosing"})
     @GetMapping("/employees/{empId}/work-patterns/effective")
     public ResponseEntity<AssignmentView> effective(@PathVariable long empId,
             @RequestParam(name = "date", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,

@@ -7,6 +7,7 @@ import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -41,6 +42,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance/daily-summaries")
+@Screen("attendanceClosing") // 근태 마감 > 근무 집계 탭(#249). 다시 계산(POST)은 저장(설계 3.4)
 public class WorkHoursController {
 
     private final WorkHoursService service;

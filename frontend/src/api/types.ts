@@ -28,6 +28,8 @@ export interface AuthMe {
   trialEndsAt?: string | null;
   /** 지원 전환 중이면 관리자·대상자 이름과 남은 시간(#197). 이때 나머지 값은 대상자 기준. 평소엔 null */
   support?: SupportStatus | null;
+  /** 현재 법인에서 화면별로 할 수 있는 동작(#247·#249, 화면 id → VIEW·WRITE·DELETE). 없으면(데모·이전 서버) 기존 검사만 본다 */
+  screens?: Record<string, string[]>;
 }
 
 /** Spring GET /api/enter-companies (#118). 로그인 전에도 부를 수 있는 사용 중 법인 목록. */
@@ -60,6 +62,8 @@ export interface SessionUser {
   trialEndsAt?: string | null;
   /** 지원 전환 중이면 상태(#199). 화면 위 띠와 막힌 버튼 비활성화에 쓴다 */
   support?: SupportStatus | null;
+  /** 화면별 동작 권한(#249). nav.ts canScreen 으로 버튼을 숨긴다. 실제 차단은 서버 화면 권한 검사 */
+  screens?: Record<string, string[]>;
 }
 
 /** Spring GET /api/dashboard/summary (#77). 사원 조회 범위(전체·부서장 맡은 부서) 안의 집계. */

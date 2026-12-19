@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { MODULES, MODULE_OPTIONS, NAV, moduleEnabled, navById, navFor, navGroupsFor, moduleOf, optionEnabled } from './nav';
+import { MODULES, MODULE_OPTIONS, NAV, canScreen, moduleEnabled, navById, navFor, navGroupsFor, moduleOf, optionEnabled } from './nav';
 import { PAGE_IDS } from './state/store';
 import type { Role } from './api/types';
+
+describe('canScreen (#249 화면 권한)', () => {
+  it('서버 screens 의 화면별 동작으로 판단하고, screens 가 없으면(데모·이전 서버) 막지 않는다', () => {
+    const screens = { holidays: ['VIEW', 'WRITE'], workPatterns: ['VIEW'] };
+    expect(canScreen(screens, 'holidays', 'WRITE')).toBe(true);
+    expect(canScreen(screens, 'holidays', 'DELETE')).toBe(false);
+    expect(canScreen(screens, 'workPatterns', 'WRITE')).toBe(false);
+    expect(canScreen(screens, 'agreements', 'VIEW')).toBe(false);
+    expect(canScreen(undefined, 'agreements', 'DELETE')).toBe(true);
+  });
+});
 
 const ROLES: Role[] = ['EMPLOYEE', 'HR', 'ADMIN'];
 
