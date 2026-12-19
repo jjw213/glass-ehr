@@ -43,9 +43,23 @@ public class TenantRoleService {
     private final JdbcTemplate jdbc;
     private final OrgDeptService org;
 
-    public TenantRoleService(JdbcTemplate jdbc, OrgDeptService org) {
+    private final com.glassehr.menu.MenuChangeLog changes;
+
+    public TenantRoleService(JdbcTemplate jdbc, OrgDeptService org, com.glassehr.menu.MenuChangeLog changes) {
         this.jdbc = jdbc;
         this.org = org;
+        this.changes = changes;
+    }
+
+    /** 변경 기록(#252)의 역할 정의 전후: 이름·기능 권한. */
+    public record RoleSnap(String roleName, List<String> permissions) {
+        static RoleSnap of(RoleView r) {
+            return new RoleSnap(r.roleName(), r.permissions().stream().sorted().toList());
+        }
+    }
+
+    /** 변경 기록(#252)의 역할 부여: 현재 법인의 계정 아이디. */
+    public record MemberSnap(String loginId) {
     }
 
     /** 사번별 권한 목록의 권한 한 줄. fromRoles: 이 권한을 준 역할 코드(역할 표 순서). */
@@ -188,7 +202,9 @@ public class TenantRoleService {
         } else {
             ScreenPermissions.resetRole(jdbc, user.tenantId(), code, perms);
         }
-        return find(user, code);
+        RoleView created = find(user, code);
+        changes.record(user, com.glassehr.menu.MenuChangeLog.ROLE, code, null, RoleSnap.of(created));
+        return created;
     }
 
     @Transactional
@@ -215,7 +231,10 @@ public class TenantRoleService {
         }
         jdbc.update("UPDATE tenant_role SET role_name = ?, updated_at = SYSTIMESTAMP WHERE tenant_id = ? AND role_code = ?",
                 name, user.tenantId(), role.roleCode());
-        return find(user, role.roleCode());
+        RoleView updated = find(user, role.roleCode());
+        changes.record(user, com.glassehr.menu.MenuChangeLog.ROLE, role.roleCode(), RoleSnap.of(role),
+                RoleSnap.of(updated));
+        return updated;
     }
 
     @Transactional
@@ -233,6 +252,7 @@ public class TenantRoleService {
                 role.roleCode());
         ScreenPermissions.deleteRole(jdbc, user.tenantId(), role.roleCode());
         jdbc.update("DELETE FROM tenant_role WHERE tenant_id = ? AND role_code = ?", user.tenantId(), role.roleCode());
+        changes.record(user, com.glassehr.menu.MenuChangeLog.ROLE, role.roleCode(), RoleSnap.of(role), null);
     }
 
     /** 사용처: 이 역할을 부여받은 계정(고객사의 모든 법인). */
@@ -416,6 +436,8 @@ public class TenantRoleService {
         if (has == null || has == 0) {
             jdbc.update("INSERT INTO app_user_role (enter_cd, login_id, role_code) VALUES (?, ?, ?)", user.enterCd(),
                     loginId, role.roleCode());
+            changes.record(user, com.glassehr.menu.MenuChangeLog.ROLE_MEMBER, role.roleCode(), null,
+                    new MemberSnap(loginId));
         }
         return members(user, role.roleCode());
     }
@@ -445,6 +467,7 @@ public class TenantRoleService {
         }
         jdbc.update("DELETE FROM app_user_role WHERE enter_cd = ? AND login_id = ? AND role_code = ?", user.enterCd(),
                 loginId, role.roleCode());
+        changes.record(user, com.glassehr.menu.MenuChangeLog.ROLE_MEMBER, role.roleCode(), new MemberSnap(loginId), null);
         return members(user, role.roleCode());
     }
 
