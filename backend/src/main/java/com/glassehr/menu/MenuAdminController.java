@@ -9,8 +9,12 @@ import com.glassehr.menu.MenuService.AdminMenu;
 import com.glassehr.menu.MenuService.GroupOrder;
 import com.glassehr.menu.MenuService.GroupRequest;
 import com.glassehr.menu.MenuService.ItemRequest;
+import com.glassehr.menu.MenuChangeLog.ChangePage;
 import com.glassehr.tenant.TenantModules;
+import java.time.LocalDate;
 import java.util.List;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.format.annotation.DateTimeFormat.ISO;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -20,6 +24,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -32,6 +37,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>DELETE /api/admin/menus/groups/{groupId} — 빈 대메뉴 삭제(화면이 있으면 409)</li>
  *   <li>PUT    /api/admin/menus/items/{screenId} — {label, shortLabel, hidden} 화면 이름·숨김(필수 화면 숨김 400, 모르는 화면 404)</li>
  *   <li>PUT    /api/admin/menus/order — [{groupId, screenIds[]}] 대메뉴·화면 전체 순서(빠진·모르는 화면 400)</li>
+ *   <li>GET    /api/admin/menus/changes?from=&to=&kind=&page= — 현재 법인 변경 기록(최근순, 50개씩, #252)</li>
  * </ul>
  */
 @RestController
@@ -41,9 +47,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class MenuAdminController {
 
     private final MenuService service;
+    private final MenuChangeLog changes;
 
-    public MenuAdminController(MenuService service) {
+    public MenuAdminController(MenuService service, MenuChangeLog changes) {
         this.service = service;
+        this.changes = changes;
     }
 
     @RequiresPermission(Permission.ROLE_MANAGE)
@@ -80,5 +88,15 @@ public class MenuAdminController {
     @PutMapping("/order")
     public AdminMenu reorder(@RequestBody List<GroupOrder> req, AuthUser user) {
         return service.reorder(user, req);
+    }
+
+    /** 메뉴·화면 권한·역할 변경 기록(#252, 설계 6장). 메뉴 관리와 역할·권한 화면의 "변경 기록" 탭이 같이 쓴다. */
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @Screen({"menus", "tenantRoles"})
+    @GetMapping("/changes")
+    public ChangePage changes(@RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = ISO.DATE) LocalDate to,
+            @RequestParam(required = false) String kind, @RequestParam(defaultValue = "0") int page, AuthUser user) {
+        return changes.list(user, from, to, kind, page);
     }
 }

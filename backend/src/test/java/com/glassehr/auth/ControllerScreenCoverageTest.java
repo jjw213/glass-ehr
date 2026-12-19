@@ -4,11 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.glassehr.menu.ScreenCatalog;
 import com.glassehr.ops.OpsApi;
-import com.glassehr.tenant.TenantModules;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,9 +21,9 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 화면 표시 누락 검사(#247, docs/menu-permission-design.md 5.1).
  * <ul>
- *   <li>아직 미적용 목록(ScreenCatalog.PENDING_CONTROLLERS)에 없는 컨트롤러의 모든 API 는 {@link Screen} 이나
- *       {@link ScreenExempt} 가 있어야 한다(없으면 서버가 기본 거부한다). 화면 id 는 ScreenCatalog 에 있어야 한다.</li>
- *   <li>시스템관리·설정 컨트롤러는 미적용 목록에 둘 수 없다(이 이슈의 필수 범위).</li>
+ *   <li>모든 컨트롤러의 모든 API 는 {@link Screen} 이나 {@link ScreenExempt} 가 있어야 한다(없으면 서버가 기본 거부한다).
+ *       화면 id 는 ScreenCatalog 에 있어야 한다. 단계 적용 목록은 #252 에서 없앴다(전체 필수).</li>
+ *   <li>화면 목록의 화면은 모두 어떤 API 의 {@link Screen} 에 나와야 한다(서버 API 가 없는 화면은 이유와 함께 예외, #252).</li>
  *   <li>기존 역할의 사용자는 지금 기능 권한({@link RequiresPermission})으로 부를 수 있는 API 를 화면 검사 뒤에도 그대로
  *       부를 수 있다(첫 배포에서 지금과 같게).</li>
  * </ul>
@@ -82,14 +80,31 @@ class ControllerScreenCoverageTest {
         return path.startsWith("/api/") || path.equals("/api");
     }
 
+    /** 메서드 표시가 클래스 표시보다 앞선다(AuthInterceptor.screenAllowed 와 같은 순서). 예외 표시면 null. */
+    private static Screen screenOf(Endpoint e) {
+        if (AnnotatedElementUtils.hasAnnotation(e.method(), ScreenExempt.class)) {
+            return null;
+        }
+        Screen s = AnnotatedElementUtils.findMergedAnnotation(e.method(), Screen.class);
+        if (s == null && !AnnotatedElementUtils.hasAnnotation(e.controller(), ScreenExempt.class)) {
+            s = AnnotatedElementUtils.findMergedAnnotation(e.controller(), Screen.class);
+        }
+        return s;
+    }
+
+    /**
+     * 서버 API 가 없는 화면(이유). 화면 목록의 나머지 화면은 모두 어떤 API 의 {@link Screen} 에 나와야 한다.
+     * API 가 생기면 여기서 뺀다(테스트가 알려 준다).
+     */
+    static final Map<String, String> SCREENS_WITHOUT_API = Map.of(
+            "payroll", "급여명세서 서버 API 가 아직 없다(#250)",
+            "targetRules", "대상자 조건 API 는 양식 화면과 같이 쓰는 공통 조회라 @ScreenExempt(TargetRuleController, #247)");
+
     @Test
-    void 미적용_목록_밖의_모든_API_는_화면_표시나_예외_표시가_있다() throws Exception {
+    void 모든_API_는_화면_표시나_예외_표시가_있다() throws Exception {
         List<String> missing = new ArrayList<>();
         List<String> unknown = new ArrayList<>();
         for (Class<?> c : controllers()) {
-            if (ScreenCatalog.PENDING_CONTROLLERS.contains(c.getSimpleName())) {
-                continue;
-            }
             for (Endpoint e : endpoints(c)) {
                 ScreenExempt ex = AnnotatedElementUtils.findMergedAnnotation(e.method(), ScreenExempt.class);
                 Screen s = AnnotatedElementUtils.findMergedAnnotation(e.method(), Screen.class);
@@ -115,25 +130,50 @@ class ControllerScreenCoverageTest {
                 }
             }
         }
-        assertThat(missing).as("@Screen 또는 @ScreenExempt 를 붙이거나(권장) 아직 미적용 목록에 넣는다").isEmpty();
+        assertThat(missing).as("@Screen 또는 @ScreenExempt 를 붙인다(표시 없는 API 는 서버가 기본 거부한다)").isEmpty();
         assertThat(unknown).as("ScreenCatalog 에 없는 화면 id").isEmpty();
     }
 
     @Test
-    void 미적용_목록은_실제_컨트롤러이고_시스템관리_설정_컨트롤러는_없다() throws Exception {
-        Map<String, Class<?>> byName = new LinkedHashMap<>();
+    void 화면_목록의_화면은_모두_API_표시가_있고_API_표시의_화면은_모두_화면_목록에_있다() throws Exception {
+        Set<String> marked = new TreeSet<>();
+        Set<String> unknown = new TreeSet<>();
         for (Class<?> c : controllers()) {
-            byName.put(c.getSimpleName(), c);
-        }
-        assertThat(byName.keySet()).as("지운 컨트롤러는 미적용 목록에서도 뺀다").containsAll(ScreenCatalog.PENDING_CONTROLLERS);
-        Set<String> systemPending = new TreeSet<>();
-        for (String name : ScreenCatalog.PENDING_CONTROLLERS) {
-            RequiresModule m = AnnotatedElementUtils.findMergedAnnotation(byName.get(name), RequiresModule.class);
-            if (m != null && (TenantModules.SYSTEM.equals(m.value()) || TenantModules.SETTINGS.equals(m.value()))) {
-                systemPending.add(name);
+            for (Endpoint e : endpoints(c)) {
+                Screen s = screenOf(e);
+                if (s == null) {
+                    continue;
+                }
+                for (String id : s.value()) {
+                    marked.add(id);
+                    if (!ScreenCatalog.contains(id)) {
+                        unknown.add(e.name() + " → " + id);
+                    }
+                }
             }
         }
-        assertThat(systemPending).as("시스템관리·설정 컨트롤러는 #247 에서 화면 표시를 단다").isEmpty();
+        Set<String> catalog = new TreeSet<>();
+        ScreenCatalog.ALL.forEach(d -> catalog.add(d.id()));
+        Set<String> noApi = new TreeSet<>(catalog);
+        noApi.removeAll(marked);
+        noApi.removeAll(SCREENS_WITHOUT_API.keySet());
+        Set<String> staleNoApi = new TreeSet<>(SCREENS_WITHOUT_API.keySet());
+        staleNoApi.retainAll(marked);
+        Set<String> notScreens = new TreeSet<>(SCREENS_WITHOUT_API.keySet());
+        notScreens.removeAll(catalog);
+
+        assertThat(unknown).as("API 표시의 화면 id 가 ScreenCatalog(nav.ts)에 없다").isEmpty();
+        assertThat(noApi).as("화면은 있는데 그 화면을 표시한 API 가 없다(표시를 달거나 SCREENS_WITHOUT_API 에 이유와 함께)")
+                .isEmpty();
+        assertThat(staleNoApi).as("API 가 생긴 화면은 SCREENS_WITHOUT_API 에서 뺀다").isEmpty();
+        assertThat(notScreens).as("SCREENS_WITHOUT_API 에 화면 목록에 없는 id").isEmpty();
+    }
+
+    @Test
+    void 단계_적용_미적용_목록은_없다() {
+        // 설계 5.1: 마지막 적용 이슈(#252)에서 목록을 없앴다. 다시 생기면 표시 없는 API 가 검사를 건너뛴다.
+        assertThat(Arrays.stream(ScreenCatalog.class.getDeclaredFields()).map(java.lang.reflect.Field::getName))
+                .doesNotContain("PENDING_CONTROLLERS");
     }
 
     /** 기존 역할의 사용자: 테스트 계정(기본 역할 조합)과 V013 이후 역할 하나씩(+EMPLOYEE). */

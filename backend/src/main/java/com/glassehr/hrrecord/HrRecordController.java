@@ -9,6 +9,7 @@ import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.hrrecord.HrRecordDtos.ChangeView;
 import com.glassehr.hrrecord.HrRecordDtos.EducationRequest;
 import com.glassehr.hrrecord.HrRecordDtos.EducationView;
@@ -59,6 +60,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiresModule(TenantModules.HR)
+// 가족·학력·자격·변경 이력은 인사정보 화면, 자격 만료 위젯은 홈에서도 본다(#252).
+@Screen("people")
 public class HrRecordController {
 
     private static final ZoneId ZONE_SEOUL = ZoneId.of("Asia/Seoul");
@@ -169,6 +172,7 @@ public class HrRecordController {
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @PrivacyAudit(item = Item.EMP_PERSONAL, action = Action.VIEW)
+    @Screen({"home", "people"})
     @GetMapping("/api/licenses/expiring")
     public List<ExpiringLicenseView> expiringLicenses(@RequestParam(defaultValue = "30") int days, AuthUser user,
             HttpServletRequest http) {

@@ -7,6 +7,7 @@ import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.document.DocumentDtos.IssueRequest;
 import com.glassehr.document.DocumentDtos.IssueView;
 import com.glassehr.document.DocumentDtos.KindView;
@@ -54,6 +55,8 @@ import org.springframework.web.multipart.MultipartFile;
  */
 @RestController
 @RequiresModule(TenantModules.HR)
+// 증명서 발급 화면. 발급·발급 기록·PDF 는 퇴직 처리의 사용증명서에서도 쓴다(#252).
+@Screen("certificates")
 public class DocumentController {
 
     private final DocumentService service;
@@ -105,6 +108,7 @@ public class DocumentController {
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
+    @Screen({"certificates", "retirements"})
     @PostMapping("/api/document-templates/{templateId}/issues")
     @ResponseStatus(HttpStatus.CREATED)
     public IssueView issue(@PathVariable long templateId, @Valid @RequestBody IssueRequest req, AuthUser user) {
@@ -112,6 +116,7 @@ public class DocumentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"certificates", "retirements"})
     @GetMapping("/api/document-issues")
     public List<IssueView> issues(@RequestParam(required = false) Long empId, AuthUser user) {
         return service.issues(user.enterCd(), empId);
@@ -119,6 +124,7 @@ public class DocumentController {
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @PrivacyAudit(item = PrivacyAccessLog.Item.EMP_PERSONAL, action = PrivacyAccessLog.Action.DOWNLOAD)
+    @Screen({"certificates", "retirements"})
     @GetMapping("/api/document-issues/{issueId}/pdf")
     public ResponseEntity<byte[]> download(@PathVariable long issueId, AuthUser user, HttpServletRequest http) {
         DocumentService.Download d;
