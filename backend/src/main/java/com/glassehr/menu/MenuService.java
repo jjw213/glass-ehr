@@ -60,7 +60,7 @@ public class MenuService {
             boolean hidden, boolean required) {
     }
 
-    public record AdminGroupView(long groupId, String name, String iconKey, List<AdminItemView> items) {
+    public record AdminGroupView(Long groupId, String name, String iconKey, List<AdminItemView> items) {
     }
 
     public record AdminMenu(List<AdminGroupView> groups) {

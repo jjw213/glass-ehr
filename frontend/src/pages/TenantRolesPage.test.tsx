@@ -108,6 +108,21 @@ describe('TenantRoleManager', () => {
     expect((await api.list()).roles.some((r) => r.roleName === '근태 담당')).toBe(false);
   });
 
+  it('회사 설정에 필요한 작업 권한을 새 역할과 기존 역할에 부여할 수 있다', async () => {
+    const { api } = await mount();
+    await api.create({ roleName: '기존 담당', permissions: [] });
+    await click(button('역할 추가'));
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="역할 이름"]'), '신규 담당'); });
+    await click(button('권한 EMP_WRITE'));
+    await submitModal();
+    expect((await api.list()).roles.find((r) => r.roleName === '신규 담당')?.permissions).toEqual(['EMP_WRITE']);
+
+    await click(button('기존 담당 수정'));
+    await click(button('권한 EMP_WRITE'));
+    await submitModal();
+    expect((await api.list()).roles.find((r) => r.roleName === '기존 담당')?.permissions).toEqual(['EMP_WRITE']);
+  });
+
   it('기본 역할은 삭제 버튼이 없고, 그룹 관리자 권한은 체크를 막는다', async () => {
     await mount();
     expect(host.querySelector('[aria-label="그룹 관리자 삭제"]')).toBeNull();

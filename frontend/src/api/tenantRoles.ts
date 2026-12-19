@@ -16,7 +16,7 @@ export interface RoleMember { enterCd: string; enterName: string; loginId: strin
 /** copyFrom: 원본 역할 코드(추가 때만) — 원본의 화면 권한(모든 법인)을 복사한다(#251). */
 export interface SaveRole { roleName: string; permissions: string[]; copyFrom?: string }
 
-/** 화면 권한으로 옮긴 작업 권한(설계 4장). 기능 권한 목록에서 숨기고 기존 값은 그대로 둔다. */
+/** 기존 권한 검사가 남은 작업 권한. 복사 시 원본 값을 유지하고 추가·수정 시 선택한다. */
 export const WORK_PERMS: readonly string[] = ['EMP_WRITE', 'ORG_WRITE', 'CODE_WRITE'];
 
 /** 역할 × 화면 한 칸(#251). 저장·삭제는 조회를 포함한다. */

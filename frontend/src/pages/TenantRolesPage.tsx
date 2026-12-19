@@ -37,9 +37,6 @@ interface Editing { roleCode: string | null; roleName: string; permissions: stri
 
 const TABS = ['역할·사번', '화면 권한'] as const;
 type Tab = (typeof TABS)[number];
-/** 기능 권한 구역에 보이는 권한(작업 권한은 화면 권한으로 옮겨 숨긴다, 설계 4장). */
-const isFeaturePerm = (code: string) => !WORK_PERMS.includes(code);
-
 /** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. */
 export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantRoleApi; toast: (text: string) => void; currentEnterCd?: string }) {
   const [data, setData] = useState<TenantRoles | null>(null);
@@ -167,7 +164,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
                   <td className="table__main">
                     {r.roleName} {r.builtin && <Badge>기본</Badge>} {r.computed && <Badge tone="amber">자동</Badge>}
                   </td>
-                  <td className="hide-sm sm">{r.permissions.filter(isFeaturePerm).length === 0 ? '—' : r.permissions.filter(isFeaturePerm).map(permName).join(', ')}</td>
+                  <td className="hide-sm sm">{r.permissions.length === 0 ? '—' : r.permissions.map(permName).join(', ')}</td>
                   <td className="nowrap" data-label="사용">{r.userCount === null ? '자동' : `${r.userCount}명`}</td>
                   <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost" onClick={() => setSheetRole(r.roleCode)} aria-label={`${r.roleName} 사번 보기`}
@@ -212,12 +209,12 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
                 onChange={(e) => { const v = e.target.value; setEditing((x) => x && ({ ...x, roleName: v })); }} />
             </label>
             {editing.copyFrom && (
-              <p className="muted sm">원본 역할의 기능 권한과 모든 법인의 화면 권한을 그대로 복사해요. 화면 권한은 만든 뒤 "화면 권한" 탭에서 고쳐요</p>
+              <p className="muted sm">원본 역할의 기능·작업 권한과 모든 법인의 화면 권한을 그대로 복사해요. 화면 권한은 만든 뒤 "화면 권한" 탭에서 고쳐요</p>
             )}
             <fieldset className="field" aria-label="기능 권한">
-              <span className="field__label">기능 권한 (개인정보 열람·법인·역할 관리 등){!editing.permEditable && ' — 이 역할은 권한을 바꿀 수 없어요'}</span>
-              <span className="muted sm">화면별 조회·저장·삭제는 "화면 권한" 탭에서 정해요</span>
-              {(data?.permissions ?? []).filter((p) => isFeaturePerm(p.permCode)).map((p) => (
+              <span className="field__label">{editing.copyFrom ? '기능 권한' : '기능·작업 권한'}{!editing.permEditable && ' — 이 역할은 권한을 바꿀 수 없어요'}</span>
+              <span className="muted sm">{editing.copyFrom ? '작업 권한은 복사 후 역할 수정에서 바꿀 수 있어요' : `회사 설정에는 화면 권한 외에 ‘${permName('EMP_WRITE')}’ 권한도 필요해요`}</span>
+              {(data?.permissions ?? []).filter((p) => !editing.copyFrom || !WORK_PERMS.includes(p.permCode)).map((p) => (
                 <label key={p.permCode} className="sm">
                   <input type="checkbox" aria-label={`권한 ${p.permCode}`} checked={editing.permissions.includes(p.permCode)}
                     disabled={!editing.permEditable} onChange={() => togglePerm(p.permCode)} /> {p.permName}
