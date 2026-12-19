@@ -22,7 +22,7 @@ import org.springframework.web.method.HandlerMethod;
 /**
  * 인사 화면(인사정보·조직도·인사발령·퇴직 처리) API 의 화면 권한 검사(#248, docs/menu-permission-design.md 3.4·5.1).
  * 조회(GET)·저장(POST·PUT)·삭제(DELETE, 취소·부서 폐지·가져오기 되돌리기)를 화면 권한에 따라 허용·거부한다.
- * 작업·데이터 범위 권한(EMP_WRITE·ORG_WRITE·EMP_READ_ALL)은 함께 검사한다. 기존 역할 동작 보존은 ControllerScreenCoverageTest.
+ * 조회 시 데이터 범위 권한은 별도로 검사한다. 기존 역할 동작 보존은 ControllerScreenCoverageTest.
  */
 class HrScreenPermissionTest {
 
@@ -61,6 +61,20 @@ class HrScreenPermissionTest {
     private static final OrgController ORG = new OrgController(null);
     private static final AppointmentController APPT = new AppointmentController(null, null);
     private static final RetirementController RET = new RetirementController(null);
+
+    @Test
+    void 기존_작업_권한_없이_화면별_저장과_삭제가_가능하다() throws Exception {
+        AuthUser u = user(Set.of(), Map.of("org", ALL, "people", ALL, "appointments", ALL, "retirements", WRITE));
+        assertThat(call(u, ORG, "create", "POST")).isEqualTo(200);
+        assertThat(call(u, ORG, "change", "PUT")).isEqualTo(200);
+        assertThat(call(u, ORG, "close", "POST")).isEqualTo(200);
+        assertThat(call(u, EMP, "update", "PUT")).isEqualTo(200);
+        assertThat(call(u, IMPORT, "confirm", "POST")).isEqualTo(200);
+        assertThat(call(u, APPT, "confirm", "POST")).isEqualTo(200);
+        assertThat(call(u, APPT, "cancel", "POST")).isEqualTo(200);
+        assertThat(call(u, RET, "register", "POST")).isEqualTo(200);
+        assertThat(call(u, APPT, "search", "GET")).isEqualTo(403);
+    }
 
     @Test
     void 인사정보_조회만_있으면_조회는_되고_등록_수정_가져오기는_403() throws Exception {

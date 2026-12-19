@@ -137,27 +137,27 @@ public class EmployeeController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public EmployeeView create(@Valid @RequestBody EmployeeCreateRequest req, AuthUser user) {
         return service.create(user.enterCd(), req, user.toActor());
     }
 
     @PutMapping("/{empId}")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public EmployeeView update(@PathVariable long empId, @Valid @RequestBody EmployeeUpdateRequest req,
             AuthUser user) {
         return service.update(user.enterCd(), empId, req);
     }
 
     @PostMapping("/{empId}/retire")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public EmployeeView retire(@PathVariable long empId, @Valid @RequestBody RetirementRequest req,
             AuthUser user) {
         return service.retire(user.enterCd(), empId, req);
     }
 
     @PutMapping("/{empId}/rrn")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public Map<String, String> saveRrn(@PathVariable long empId, @Valid @RequestBody RrnRequest req, AuthUser user) {
         service.load(user.enterCd(), empId);
         return Map.of("rrnMasked", rrns.save(user.enterCd(), empId, req.rrn(), user.toActor()));

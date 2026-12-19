@@ -6,7 +6,6 @@ import com.glassehr.org.OrgDtos.DeptCreateRequest;
 import com.glassehr.org.OrgDtos.DeptView;
 import com.glassehr.org.OrgDtos.OrgTree;
 import com.glassehr.auth.AuthUser;
-import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
@@ -34,7 +33,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>PUT  /api/org/depts/{deptId} — 부서 변경(이름·상위부서·부서장·정렬순서, 적용일부터)</li>
  *   <li>POST /api/org/depts/{deptId}/close — 부서 폐지(폐지일부터)</li>
  * </ul>
- * 이력을 지우는 API는 두지 않는다(이력은 추가로만 쌓음). 조회는 로그인 사용자 모두, 쓰기는 ORG_WRITE 권한(인사담당·관리자, #19).
+ * 이력을 지우는 API는 두지 않는다(이력은 추가로만 쌓음). 부서 추가·이동은 조직도 저장 권한, 폐지는 삭제 권한이 필요하다.
  * 모두 세션의 현재 법인 조직만 다룬다(#122). 다른 법인의 부서 ID 는 404, 다른 법인 부서를 상위부서로 지정하면 400.
  */
 @RestController
@@ -60,13 +59,13 @@ public class OrgController {
 
     @PostMapping("/depts")
     @ResponseStatus(HttpStatus.CREATED)
-    @RequiresPermission(Permission.ORG_WRITE)
+    @RequiresPermission()
     public DeptView create(@Valid @RequestBody DeptCreateRequest req, AuthUser user) {
         return service.create(user.enterCd(), req);
     }
 
     @PutMapping("/depts/{deptId}")
-    @RequiresPermission(Permission.ORG_WRITE)
+    @RequiresPermission()
     public DeptView change(@PathVariable long deptId, @Valid @RequestBody DeptChangeRequest req, AuthUser user) {
         return service.change(user.enterCd(), deptId, req);
     }
@@ -74,7 +73,7 @@ public class OrgController {
     /** 부서 폐지는 기록을 무효로 만들어 삭제 동작(설계 3.4). */
     @PostMapping("/depts/{deptId}/close")
     @Screen(value = "org", action = ScreenAction.DELETE)
-    @RequiresPermission(Permission.ORG_WRITE)
+    @RequiresPermission()
     public DeptView close(@PathVariable long deptId, @Valid @RequestBody DeptCloseRequest req, AuthUser user) {
         return service.close(user.enterCd(), deptId, req);
     }

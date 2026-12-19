@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 인사발령 API. 사유는 필수다(근로기준법 제23조 제1항).
- * 권한은 근로계약 API와 같게 조회는 {@code EMP_READ_ALL}, 등록·수정·확정·삭제·일괄 발령은 {@code EMP_WRITE}(인사·관리자).
+ * 등록·수정·확정·일괄 발령은 인사발령 저장 권한, 취소·삭제는 삭제 권한이 필요하다.
  * 사원별 발령 이력은 일반 사원도 본인 것만, 확정된 발령만 볼 수 있다(#60).
  * 법인은 로그인 세션의 현재 법인({@link AuthUser#enterCd()})으로만 정한다(#124). 다른 법인 사원·발령 ID 는 404.
  * <ul>
@@ -77,13 +77,13 @@ public class AppointmentController {
         return service.listByEmployee(user.enterCd(), empId).stream().filter(AppointmentView::confirmed).toList();
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PostMapping("/api/appointments/bulk")
     public BulkAppointmentResult bulk(@Valid @RequestBody BulkAppointmentRequest req, AuthUser user) {
         return bulk.createAll(user.enterCd(), req);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PostMapping("/api/employees/{empId}/appointments")
     @ResponseStatus(HttpStatus.CREATED)
     public AppointmentView create(@PathVariable long empId, @Valid @RequestBody AppointmentRequest req,
@@ -109,20 +109,20 @@ public class AppointmentController {
         return service.get(user.enterCd(), apptId);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PutMapping("/api/appointments/{apptId}")
     public AppointmentView update(@PathVariable long apptId, @Valid @RequestBody AppointmentRequest req,
             AuthUser user) {
         return service.update(user.enterCd(), apptId, req);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PostMapping("/api/appointments/{apptId}/confirm")
     public AppointmentView confirm(@PathVariable long apptId, AuthUser user) {
         return service.confirm(user.enterCd(), apptId);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @Screen(value = "appointments", action = ScreenAction.DELETE)
     @PostMapping("/api/appointments/{apptId}/cancel")
     @ResponseStatus(HttpStatus.CREATED)
@@ -155,7 +155,7 @@ public class AppointmentController {
         return service.leavePeriods(user.enterCd(), from, to);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @DeleteMapping("/api/appointments/{apptId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable long apptId, AuthUser user) {

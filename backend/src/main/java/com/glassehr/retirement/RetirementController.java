@@ -53,13 +53,13 @@ public class RetirementController {
         this.service = service;
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @GetMapping("/api/retirements/checklist-template")
     public List<ChecklistTemplateItem> template(@RequestParam("reasonCode") String reasonCode, AuthUser user) {
         return service.template(user.enterCd(), reasonCode);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PostMapping("/api/retirements")
     @ResponseStatus(HttpStatus.CREATED)
     public RetirementView register(@Valid @RequestBody RetirementRequest req, AuthUser user) {
@@ -81,14 +81,14 @@ public class RetirementController {
         return service.get(user.enterCd(), empId);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PutMapping("/api/retirements/{empId}/checklist/{itemCode}")
     public RetirementView updateChecklist(@PathVariable long empId, @PathVariable String itemCode,
             @Valid @RequestBody ChecklistUpdateRequest req, AuthUser user) {
         return service.updateChecklist(user.enterCd(), empId, itemCode, req, user.loginId());
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PostMapping("/api/employees/{empId}/employment-certificates")
     @ResponseStatus(HttpStatus.CREATED)
     public CertificateView issue(@PathVariable long empId, @Valid @RequestBody CertificateRequest req, AuthUser user) {

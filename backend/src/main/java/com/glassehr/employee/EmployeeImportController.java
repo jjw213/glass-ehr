@@ -1,7 +1,6 @@
 package com.glassehr.employee;
 
 import com.glassehr.auth.AuthUser;
-import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
@@ -30,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * 사원 엑셀(CSV) 일괄 등록(#20). 데이터 가져오기 공통 부품(#206)을 쓴다. 모두 사원 등록 권한(EMP_WRITE: 관리자·인사)만.
+ * 사원 엑셀(CSV) 일괄 등록(#20). 데이터 가져오기 공통 부품(#206)을 쓴다. 인사정보 저장 권한이 필요하며 되돌리기는 삭제 권한을 검사한다.
  * 법인은 세션에서만 꺼낸다(요청으로 받지 않는다).
  * <ul>
  *   <li>GET  /api/employees/import/template — 양식(머리글·설명·예시 행, UTF-8 BOM CSV)</li>
@@ -55,7 +54,7 @@ public class EmployeeImportController {
     }
 
     @GetMapping("/template")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public ResponseEntity<byte[]> template() {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
@@ -66,7 +65,7 @@ public class EmployeeImportController {
     }
 
     @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public ResponseEntity<Preview> preview(@RequestParam("file") MultipartFile file, AuthUser user) throws IOException {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(imports.preview(target, user.enterCd(), file.getBytes()));
@@ -74,13 +73,13 @@ public class EmployeeImportController {
 
     @PostMapping(value = "/confirm", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public Confirmed confirm(@RequestParam("file") MultipartFile file, AuthUser user) throws IOException {
         return imports.confirm(target, user.enterCd(), file.getBytes(), file.getOriginalFilename(), user.toActor());
     }
 
     @GetMapping("/batches")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public ResponseEntity<List<BatchView>> batches(AuthUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(imports.batches(target, user.enterCd()));
     }
@@ -88,7 +87,7 @@ public class EmployeeImportController {
     /** 되돌리기는 저장된 기록을 없애 삭제 동작(설계 3.4). */
     @PostMapping("/batches/{batchId}/undo")
     @Screen(value = "people", action = ScreenAction.DELETE)
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public BatchView undo(@PathVariable long batchId, AuthUser user) {
         return imports.undo(target, user.enterCd(), batchId, user.toActor());
     }
