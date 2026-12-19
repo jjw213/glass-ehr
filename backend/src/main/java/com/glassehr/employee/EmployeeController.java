@@ -149,9 +149,10 @@ public class EmployeeController {
 
     @PutMapping("/{empId}")
     @RequiresPermission()
+    @PrivacyAudit(item = PrivacyAccessLog.Item.EMP_PERSONAL, action = PrivacyAccessLog.Action.VIEW)
     public EmployeeView update(@PathVariable long empId, @Valid @RequestBody EmployeeUpdateRequest req,
-            AuthUser user) {
-        return service.update(user.enterCd(), empId, req);
+            AuthUser user, HttpServletRequest http) {
+        return personalView(service.update(user.enterCd(), empId, req), user, http.getRequestURI());
     }
 
     @PostMapping("/{empId}/retire")
