@@ -19,6 +19,6 @@ public @interface Screen {
     /** com.glassehr.menu.ScreenCatalog 화면 id. 여러 화면이 쓰는 API 는 모두 나열한다. */
     String[] value();
 
-    /** 비우면 HTTP 메서드로 정한다(3.4). 저장 없는 POST 미리보기·취소 같은 예외는 꼭 적는다. */
-    ScreenAction action() default ScreenAction.AUTO;
+    /** 여러 동작 중 하나만 허용돼도 통과한다. 생략하면 HTTP 메서드로 정한다(3.4). 저장 없는 POST 미리보기·취소 같은 예외는 꼭 적는다. */
+    ScreenAction[] action() default ScreenAction.AUTO;
 }

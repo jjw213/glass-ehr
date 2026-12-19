@@ -28,7 +28,7 @@ export interface AuthMe {
   trialEndsAt?: string | null;
   /** 지원 전환 중이면 관리자·대상자 이름과 남은 시간(#197). 이때 나머지 값은 대상자 기준. 평소엔 null */
   support?: SupportStatus | null;
-  /** 현재 법인에서 화면별로 할 수 있는 동작(#247·#249, 화면 id → VIEW·WRITE·DELETE). 없으면(데모·이전 서버) 기존 검사만 본다 */
+  /** 현재 법인에서 화면별로 할 수 있는 동작(#247·#248·#249, 화면 id → VIEW·WRITE·DELETE). 버튼 표시용이며 실제 차단은 서버가 한다 */
   screens?: Record<string, string[]>;
 }
 
@@ -62,7 +62,7 @@ export interface SessionUser {
   trialEndsAt?: string | null;
   /** 지원 전환 중이면 상태(#199). 화면 위 띠와 막힌 버튼 비활성화에 쓴다 */
   support?: SupportStatus | null;
-  /** 화면별 동작 권한(#249). nav.ts canScreen 으로 버튼을 숨긴다. 실제 차단은 서버 화면 권한 검사 */
+  /** 화면별 동작 권한(#248·#249, /api/auth/me screens). 없으면(데모·이전 서버) 기존 역할·권한 규칙으로 본다(nav.ts canScreen) */
   screens?: Record<string, string[]>;
 }
 

@@ -10,7 +10,7 @@ import { createMockCodeApi, type Code, type CodeApi, type ReasonRule } from '../
 import { CODE_GROUPS, CODES, LEAVE_OF_ABSENCE_CODES, LEAVE_OF_ABSENCE_GROUP } from '../data/codes';
 import { createMockEmployeeApi, type DeptNode, type EmployeeApi } from '../api/employees';
 import { EMP_SEED } from '../data/employees';
-import { canManageAppointments, navFor } from '../nav';
+import { canManageAppointments, canScreen, navFor } from '../nav';
 import { AppointmentWorkspace } from './AppointmentsPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,6 +44,15 @@ describe('인사발령 메뉴 권한', () => {
     expect(canManageAppointments('ADMIN')).toBe(true);
     expect(canManageAppointments('EMPLOYEE')).toBe(false);
     expect(navFor('EMPLOYEE').map((n) => n.id)).not.toContain('appointments');
+  });
+
+  it('화면 권한이 오면 그것만 보고, 없으면(데모·이전 서버) 기존 역할 규칙을 쓴다(#248)', () => {
+    const screens = { appointments: ['VIEW', 'WRITE'] };
+    expect(canScreen(screens, 'appointments', 'WRITE', false)).toBe(true);
+    expect(canScreen(screens, 'appointments', 'DELETE', true)).toBe(false);
+    expect(canScreen(screens, 'retirements', 'VIEW', true)).toBe(false);
+    expect(canScreen(undefined, 'appointments', 'DELETE', canManageAppointments('HR'))).toBe(true);
+    expect(canScreen(undefined, 'appointments', 'VIEW', canManageAppointments('EMPLOYEE'))).toBe(false);
   });
 });
 
@@ -108,12 +117,32 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-  async function mount(api: AppointmentApi, employees: EmployeeApi = createMockEmployeeApi({ employees: EMP_SEED }), codes: CodeApi = createMockCodeApi()) {
+  async function mount(api: AppointmentApi, employees: EmployeeApi = createMockEmployeeApi({ employees: EMP_SEED }), codes: CodeApi = createMockCodeApi(),
+    can: { canWrite?: boolean; canDelete?: boolean } = {}) {
     await act(async () => {
-      root.render(<AppointmentWorkspace api={api} employees={employees} codes={codes} today={TODAY} />);
+      root.render(<AppointmentWorkspace api={api} employees={employees} codes={codes} today={TODAY} {...can} />);
     });
     await flush();
   }
+
+  it('화면 권한(#248): 조회만이면 등록·확정·삭제·취소가 없고, 저장이면 등록·확정만, 삭제까지면 삭제·취소도 보인다', async () => {
+    const api = createMockAppointmentApi();
+    const emp = active[0].empId;
+    await api.bulk([emp], { ...base, reason: '미확정' }, false);
+    await api.bulk([emp], { ...base, effectiveDate: '2026-11-01', reason: '확정' }, true);
+    const buttons = () => [...host.querySelectorAll('.appt-actions button')].map((b) => b.textContent?.trim());
+
+    await mount(api, undefined, undefined, { canWrite: false, canDelete: false });
+    expect(form()).toBeNull();
+    expect(buttons()).toEqual([]);
+
+    await mount(api, undefined, undefined, { canWrite: true, canDelete: false });
+    expect(form()).not.toBeNull();
+    expect(buttons()).toEqual(['확정']);
+
+    await mount(api, undefined, undefined, { canWrite: true, canDelete: true });
+    expect(buttons().sort()).toEqual(['삭제', '취소 발령', '확정'].sort());
+  });
   const form = () => host.querySelector<HTMLFormElement>('form[aria-label="발령 등록"]')!;
   const pick = async (name: string) => { await act(async () => { host.querySelector<HTMLInputElement>(`input[aria-label="${name} 선택"]`)!.click(); }); };
   const submit = async () => { await act(async () => { form().requestSubmit(); }); await flush(); };
@@ -284,6 +313,13 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     expect(rows.some((t) => t.includes('복직 취소') && t.includes('미확정') && t.includes('복직일 착오'))).toBe(true);
     expect(rows.some((t) => t.includes('복직 신청') && t.includes('취소 대기'))).toBe(true);
     expect(byText(host, '.appt-actions button', '취소 발령')).toBeUndefined();
+
+    await mount(api, undefined, undefined, { canWrite: true, canDelete: false });
+    expect(byText(host, '.appt-actions button', '확정')).toBeUndefined();
+    await mount(api, undefined, undefined, { canWrite: false, canDelete: true });
+    await act(async () => { byText(host, '.appt-actions button', '확정').click(); });
+    await flush();
+    expect(rowsText().some((t) => t.includes('복직 신청') && t.includes('취소됨'))).toBe(true);
   });
 
   it('유형·확정 여부·기간 필터를 서버 조회 조건으로 보낸다', async () => {

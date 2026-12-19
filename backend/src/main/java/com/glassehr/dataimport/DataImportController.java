@@ -4,6 +4,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.dataimport.DataImportService.Confirmed;
 import com.glassehr.dataimport.DataImportService.Preview;
 import com.glassehr.dataimport.ImportBatchStore.BatchView;
@@ -32,7 +34,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 발령 이력·근로계약 가져오기(#207)와 사원 화면 "가져온 기록". 사원 가져오기(EmployeeImportController)와 같은 흐름을
- * 대상 이름(kind)으로 나눠 쓴다. 쓰기는 사원 등록 권한(EMP_WRITE), 가져온 기록 조회는 사원 전체 조회(EMP_READ_ALL).
+ * 대상 이름(kind)으로 나눠 쓴다. 가져오기는 인사정보 저장, 되돌리기는 삭제 권한, 가져온 기록 조회는 사원 전체 조회(EMP_READ_ALL).
  * 법인은 세션에서만 꺼낸다(요청으로 받지 않는다). 다른 법인(다른 고객사 포함) 묶음·사원은 404.
  * <ul>
  *   <li>GET  /api/imports/{kind}/template — kind: appointments | contracts | family | education | license</li>
@@ -42,6 +44,7 @@ import org.springframework.web.multipart.MultipartFile;
  * </ul>
  */
 @RestController
+@Screen(value = "people", action = ScreenAction.WRITE)
 @RequiresModule(TenantModules.HR)
 public class DataImportController {
 
@@ -74,7 +77,7 @@ public class DataImportController {
     }
 
     @GetMapping("/api/imports/{kind}/template")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public ResponseEntity<byte[]> template(@PathVariable String kind) {
         ImportTarget<?> t = target(kind);
         return ResponseEntity.ok()
@@ -86,7 +89,7 @@ public class DataImportController {
     }
 
     @PostMapping(value = "/api/imports/{kind}/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public ResponseEntity<Preview> preview(@PathVariable String kind, @RequestParam("file") MultipartFile file,
             AuthUser user) throws IOException {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -95,7 +98,7 @@ public class DataImportController {
 
     @PostMapping(value = "/api/imports/{kind}/confirm", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public Confirmed confirm(@PathVariable String kind, @RequestParam("file") MultipartFile file, AuthUser user)
             throws IOException {
         return imports.confirm(target(kind), user.enterCd(), file.getBytes(), file.getOriginalFilename(),
@@ -103,19 +106,22 @@ public class DataImportController {
     }
 
     @GetMapping("/api/imports/{kind}/batches")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @Screen(value = "people", action = {ScreenAction.WRITE, ScreenAction.DELETE})
+    @RequiresPermission()
     public ResponseEntity<List<BatchView>> batches(@PathVariable String kind, AuthUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(imports.batches(target(kind), user.enterCd()));
     }
 
     @PostMapping("/api/imports/{kind}/batches/{batchId}/undo")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
+    @Screen(value = "people", action = ScreenAction.DELETE)
     public BatchView undo(@PathVariable String kind, @PathVariable long batchId, AuthUser user) {
         return imports.undo(target(kind), user.enterCd(), batchId, user.toActor());
     }
 
     @GetMapping("/api/employees/{empId}/imported-records")
+    @Screen("people")
     @RequiresPermission(Permission.EMP_READ_ALL)
     public ResponseEntity<List<ImportedRecord>> importedRecords(@PathVariable long empId, AuthUser user) {
         if (employees.findByEnterCdAndEmpId(user.enterCd(), empId).isEmpty()) {

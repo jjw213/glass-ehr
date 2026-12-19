@@ -1025,6 +1025,9 @@ fieldset { min-width: 0; }
 .emp-filters { display: flex; gap: 8px; flex-wrap: wrap; max-width: 520px; }
 .emp-filters select { flex: 1 1 160px; width: auto; }
 select.input option { color: #1a1a1a; }
+.import-history { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.import-history td:last-child { text-align: right; margin-left: auto; }
+.import-history td { overflow-wrap: anywhere; }
 .emp-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .emp-table th { text-align: left; font-weight: 550; font-size: 12.5px; color: var(--text-2); padding: 0 8px 10px; }
 .emp-table td { padding: 11px 8px; border-top: 1px solid rgba(255, 255, 255, 0.1); vertical-align: middle; }
@@ -1234,6 +1237,7 @@ select.input option { color: #1a1a1a; }
     padding: 12px 6px; border-top: 1px solid rgba(255, 255, 255, 0.1);
   }
   .emp-table td { padding: 0; border: 0; }
+  .import-history td.num { white-space: normal; }
   .emp-table td.hide-sm { display: none; }
   /* 첫 줄: 성명 + 상태, 둘째 줄: 사번 · 부서 · 직급 */
   .emp-table .emp-table__name { order: 1; flex: 1 0 60%; }
@@ -1242,7 +1246,7 @@ select.input option { color: #1a1a1a; }
   .emp-filters { max-width: none; }
   /* 인사발령: 필터는 한 줄에 하나, 처리 버튼은 카드 맨 아래 줄 */
   .appt-filters > .input { flex: 1 1 100%; }
-  .appt-table .appt-actions { order: 4; flex: 1 0 100%; justify-content: flex-start; }
+  .appt-table .appt-actions { order: 4; flex: 1 0 100%; justify-content: flex-end; }
   .appt-pick__list { grid-template-columns: minmax(0, 1fr); }
   .emp-rows > div { grid-template-columns: 96px 1fr; }
   .emp-tabs button { font-size: 12.5px; }

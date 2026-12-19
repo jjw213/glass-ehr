@@ -11,6 +11,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
@@ -28,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * 인사발령 API. 사유는 필수다(근로기준법 제23조 제1항).
- * 권한은 근로계약 API와 같게 조회는 {@code EMP_READ_ALL}, 등록·수정·확정·삭제·일괄 발령은 {@code EMP_WRITE}(인사·관리자).
+ * 등록·수정·일반 발령 확정·일괄 발령은 인사발령 저장 권한, 취소 발령 등록·확정과 삭제는 삭제 권한이 필요하다.
  * 사원별 발령 이력은 일반 사원도 본인 것만, 확정된 발령만 볼 수 있다(#60).
  * 법인은 로그인 세션의 현재 법인({@link AuthUser#enterCd()})으로만 정한다(#124). 다른 법인 사원·발령 ID 는 404.
  * <ul>
@@ -48,7 +50,10 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiresModule(TenantModules.HR)
+@Screen("appointments")
 public class AppointmentController {
+    // 화면 권한(#248): 등록·수정·일반 발령 확정은 인사발령 화면 저장, 미확정 삭제·취소 발령은 삭제(설계 3.4).
+    // 조회는 지금 EMP_READ_ALL(급여 담당 포함)·본인 이력이면 되므로 인사정보 화면 조회로도 허용한다(설계 5.1).
 
     private final AppointmentService service;
     private final AppointmentBulkService bulk;
@@ -59,6 +64,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_SELF})
+    @Screen({"appointments", "people"})
     @GetMapping("/api/employees/{empId}/appointments")
     public List<AppointmentView> listByEmployee(@PathVariable long empId, AuthUser user) {
         if (user.has(Permission.EMP_READ_ALL)) {
@@ -71,13 +77,13 @@ public class AppointmentController {
         return service.listByEmployee(user.enterCd(), empId).stream().filter(AppointmentView::confirmed).toList();
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PostMapping("/api/appointments/bulk")
     public BulkAppointmentResult bulk(@Valid @RequestBody BulkAppointmentRequest req, AuthUser user) {
         return bulk.createAll(user.enterCd(), req);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PostMapping("/api/employees/{empId}/appointments")
     @ResponseStatus(HttpStatus.CREATED)
     public AppointmentView create(@PathVariable long empId, @Valid @RequestBody AppointmentRequest req,
@@ -86,6 +92,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"appointments", "people"})
     @GetMapping("/api/appointments")
     public List<AppointmentView> search(@RequestParam(name = "confirmed", required = false) Boolean confirmed,
             @RequestParam(name = "type", required = false) String type,
@@ -96,25 +103,36 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"appointments", "people"})
     @GetMapping("/api/appointments/{apptId}")
     public AppointmentView get(@PathVariable long apptId, AuthUser user) {
         return service.get(user.enterCd(), apptId);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PutMapping("/api/appointments/{apptId}")
     public AppointmentView update(@PathVariable long apptId, @Valid @RequestBody AppointmentRequest req,
             AuthUser user) {
         return service.update(user.enterCd(), apptId, req);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
+    @Screen(value = "appointments", action = {ScreenAction.WRITE, ScreenAction.DELETE})
     @PostMapping("/api/appointments/{apptId}/confirm")
     public AppointmentView confirm(@PathVariable long apptId, AuthUser user) {
+        boolean write = user.can("appointments", ScreenAction.WRITE);
+        boolean delete = user.can("appointments", ScreenAction.DELETE);
+        if (!write || !delete) {
+            boolean cancellation = service.get(user.enterCd(), apptId).cancelOfApptId() != null;
+            if (!(cancellation ? delete : write)) {
+                throw new AppointmentException(HttpStatus.FORBIDDEN, "이 발령을 확정할 권한이 없어요");
+            }
+        }
         return service.confirm(user.enterCd(), apptId);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
+    @Screen(value = "appointments", action = ScreenAction.DELETE)
     @PostMapping("/api/appointments/{apptId}/cancel")
     @ResponseStatus(HttpStatus.CREATED)
     public AppointmentView cancel(@PathVariable long apptId, @Valid @RequestBody CancelRequest req,
@@ -123,6 +141,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"appointments", "people"})
     @GetMapping("/api/employees/{empId}/assignment")
     public AssignmentView assignment(@PathVariable long empId, @RequestParam(name = "date") LocalDate date,
             AuthUser user) {
@@ -130,6 +149,7 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"appointments", "people"})
     @GetMapping("/api/employees/{empId}/leave-periods")
     public List<LeavePeriodView> leavePeriods(@PathVariable long empId, @RequestParam(name = "from") LocalDate from,
             @RequestParam(name = "to") LocalDate to, AuthUser user) {
@@ -137,13 +157,14 @@ public class AppointmentController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"appointments", "people"})
     @GetMapping("/api/leave-periods")
     public List<LeavePeriodView> allLeavePeriods(@RequestParam(name = "from") LocalDate from,
             @RequestParam(name = "to") LocalDate to, AuthUser user) {
         return service.leavePeriods(user.enterCd(), from, to);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @DeleteMapping("/api/appointments/{apptId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable long apptId, AuthUser user) {
