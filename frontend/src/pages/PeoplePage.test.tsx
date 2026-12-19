@@ -5,6 +5,7 @@ import css from '../styles/global.css?raw';
 import { createMockCodeApi, type CodeApi } from '../api/codes';
 import { createMockEmployeeApi } from '../api/employees';
 import { createMockAppointmentApi, type AppointmentApi } from '../api/appointments';
+import { httpRecordImportApis } from '../api/employeeImport';
 import { ApiError } from '../api/types';
 import { EMP_SEED } from '../data/employees';
 import type { ViewerRole } from '../lib/privacy';
@@ -250,6 +251,24 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     });
     await flush();
     expect(host.textContent).toContain('신규 등록');
+  });
+
+  it.each([false, true])('발령 이력 가져오기에서 삭제 권한에 따라 되돌리기를 표시한다 (삭제 권한 %s)', async (canUndo) => {
+    const appointments = { ...httpRecordImportApis.appointments, batches: async () => [{
+      batchId: 1, target: 'APPOINTMENT', fileName: 'sample.csv', rowCount: 1, status: 'APPLIED' as const,
+      createdBy: 'test', createdAt: TODAY, undoneBy: null, undoneAt: null,
+    }] };
+    await act(async () => {
+      root.render(<EmployeeDirectory api={createMockEmployeeApi({ employees: EMP_SEED })} codes={createMockCodeApi()}
+        viewer={{ id: 'emp-user', role: 'EMPLOYEE', screens: { people: canUndo ? ['VIEW', 'WRITE', 'DELETE'] : ['VIEW', 'WRITE'] } }}
+        toast={vi.fn()} today={TODAY} recordImports={{ ...httpRecordImportApis, appointments }} />);
+    });
+    await flush();
+    await act(async () => { byText(host, 'button', '발령 이력 가져오기').click(); });
+    await flush();
+    const recent = document.querySelector('[aria-label="최근 가져오기"]')!;
+    expect(recent.textContent).toContain('sample.csv');
+    expect(recent.textContent?.includes('되돌리기')).toBe(canUndo);
   });
 
   it('일반 직원에게는 개인정보를 가리고 근로계약·근태는 잠근다', async () => {

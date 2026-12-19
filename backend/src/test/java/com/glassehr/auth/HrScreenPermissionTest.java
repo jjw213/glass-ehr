@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import com.glassehr.appointment.AppointmentController;
+import com.glassehr.dataimport.DataImportController;
 import com.glassehr.employee.EmployeeController;
 import com.glassehr.employee.EmployeeImportController;
 import com.glassehr.org.OrgController;
@@ -11,6 +12,7 @@ import com.glassehr.retirement.RetirementController;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -99,10 +101,31 @@ class HrScreenPermissionTest {
     }
 
     @Test
-    void 인사정보_화면_권한이_있어도_작업_권한이_없으면_403() throws Exception {
-        AuthUser u = user(Set.of(Permission.EMP_READ_ALL), Map.of("people", ALL));
+    void 기존_작업_권한_없이_인사정보_조회만_있으면_등록과_되돌리기는_403() throws Exception {
+        AuthUser u = user(Set.of(Permission.EMP_READ_ALL), Map.of("people", VIEW));
         assertThat(call(u, EMP, "create", "POST")).isEqualTo(403);
         assertThat(call(u, IMPORT, "undo", "POST")).isEqualTo(403);
+        AuthUser w = user(u.permissions(), Map.of("people", WRITE));
+        assertThat(call(w, EMP, "create", "POST")).isEqualTo(200);
+        assertThat(call(w, IMPORT, "undo", "POST")).isEqualTo(403);
+        AuthUser d = user(u.permissions(), Map.of("people", ALL));
+        assertThat(call(d, IMPORT, "undo", "POST")).isEqualTo(200);
+    }
+
+    @Test
+    void 기록_가져오기는_저장_되돌리기는_삭제_기록_조회는_전체조회도_필요하다() throws Exception {
+        DataImportController records = new DataImportController(null, List.of(), null);
+        AuthUser v = user(HR_PERMS, Map.of("people", VIEW));
+        AuthUser w = user(Set.of(), Map.of("people", WRITE));
+        AuthUser d = user(Set.of(), Map.of("people", ALL));
+        for (var endpoint : Map.of("template", "GET", "preview", "POST", "confirm", "POST", "batches", "GET").entrySet()) {
+            assertThat(call(v, records, endpoint.getKey(), endpoint.getValue())).isEqualTo(403);
+            assertThat(call(w, records, endpoint.getKey(), endpoint.getValue())).isEqualTo(200);
+        }
+        assertThat(call(w, records, "undo", "POST")).isEqualTo(403);
+        assertThat(call(d, records, "undo", "POST")).isEqualTo(200);
+        assertThat(call(v, records, "importedRecords", "GET")).isEqualTo(200);
+        assertThat(call(d, records, "importedRecords", "GET")).isEqualTo(403);
     }
 
     @Test

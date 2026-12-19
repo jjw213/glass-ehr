@@ -139,7 +139,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
           onUndone={() => { setReload((n) => n + 1); toast('가져오기를 되돌렸어요'); }} />
       )}
       {canRegister && recordImport && (
-        <EmployeeImportDialog key={recordImport} api={recordImports[recordImport]} wording={RECORD_WORDING[recordImport]} open
+        <EmployeeImportDialog key={recordImport} api={recordImports[recordImport]} wording={RECORD_WORDING[recordImport]} open canUndo={canUndoImport}
           onClose={() => setRecordImport(null)}
           onDone={(r) => { setRecordImport(null); setReload((n) => n + 1); toast(`${r.created}건을 가져왔어요`); }}
           onUndone={() => { setReload((n) => n + 1); toast('가져오기를 되돌렸어요'); }} />

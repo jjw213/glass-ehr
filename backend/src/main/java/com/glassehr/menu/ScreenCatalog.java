@@ -90,7 +90,7 @@ public final class ScreenCatalog {
      */
     public static final Set<String> PENDING_CONTROLLERS = Set.of(
             // 인사(사원·조직·발령·퇴직 패키지는 #248 에서 표시)
-            "DataImportController", "ContractController", "DashboardController", "HrRecordController", "HrStatsController", "DocumentController", "WorkPeriodController",
+            "ContractController", "DashboardController", "HrRecordController", "HrStatsController", "DocumentController", "WorkPeriodController",
             // 근태
             "AttendanceCodeController", "FamilyLeaveController", "OvertimeController", "WorkPatternController",
             "CorrectionController", "AttendanceMonthCloseController", "WorkPolicyController", "AttendanceStatusController",

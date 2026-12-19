@@ -149,6 +149,20 @@ class ControllerScreenCoverageTest {
         return users;
     }
 
+    // #248 전환 전 작업 권한을 기준으로 첫 배포 호환성을 검증한다. 조직도 조회는 원래 로그인만 필요했다.
+    private static Permission[] previousPermissions(Endpoint e, RequiresPermission rp) {
+        if (rp.value().length != 0) {
+            return rp.value();
+        }
+        return switch (e.controller().getSimpleName()) {
+            case "OrgController" -> e.method().getName().equals("tree")
+                    ? rp.value() : new Permission[] {Permission.ORG_WRITE};
+            case "AppointmentController", "EmployeeController", "EmployeeImportController",
+                    "DataImportController", "RetirementController" -> new Permission[] {Permission.EMP_WRITE};
+            default -> rp.value();
+        };
+    }
+
     @Test
     void 기존_사용자는_지금_기능_권한으로_부르던_API_를_화면_검사_뒤에도_부른다() throws Exception {
         List<String> broken = new ArrayList<>();
@@ -159,9 +173,9 @@ class ControllerScreenCoverageTest {
                 if (rp == null) {
                     continue;
                 }
+                Permission[] previous = previousPermissions(e, rp);
                 for (AuthUser u : existingUsers()) {
-                    boolean today = rp.value().length == 0 || u.hasAny(rp.value());
-                    if (today) {
+                    if (previous.length == 0 || u.hasAny(previous)) {
                         checked++;
                         if (!AuthInterceptor.screenAllowed(c, e.method(), e.httpMethod(), u)) {
                             broken.add(e.name() + " ← " + u.loginId() + " " + u.roles());
