@@ -11,6 +11,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import java.io.IOException;
 import java.util.List;
@@ -40,6 +41,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance")
+@Screen("leaves") // 휴가 원장·발생 규칙. 아직 전용 화면이 없어 휴가 신청 화면으로 둔다(관리는 LEAVE_GRANT_MANAGE 그대로, #249)
 public class LeaveGrantController {
 
     private final LeaveGrantService service;

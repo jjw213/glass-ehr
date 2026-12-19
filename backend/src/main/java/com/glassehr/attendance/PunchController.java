@@ -6,6 +6,7 @@ import com.glassehr.attendance.PunchDtos.TodayView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance/punches")
+@Screen({"attendance", "home"}) // 출퇴근 위젯은 오늘 근무·홈 화면에 있다(#249)
 public class PunchController {
 
     private final PunchService service;

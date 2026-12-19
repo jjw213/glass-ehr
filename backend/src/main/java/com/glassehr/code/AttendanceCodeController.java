@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import com.glassehr.code.AttendanceCodeDtos.AttendanceCodeCreateRequest;
 import com.glassehr.code.AttendanceCodeDtos.AttendanceCodeUpdateRequest;
@@ -36,6 +37,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance-codes")
+@Screen("attendanceCodes")
 public class AttendanceCodeController {
 
     private final AttendanceCodeService service;
@@ -45,12 +47,15 @@ public class AttendanceCodeController {
     }
 
     @GetMapping("/{groupCode}")
+    // 휴가 신청 화면도 휴가 종류 목록을 읽는다(설계 5.1 여러 화면 API).
+    @Screen({"attendanceCodes", "leaves"})
     @RequiresPermission
     public List<AttendanceCodeView> list(@PathVariable String groupCode, AuthUser user) {
         return service.list(user.enterCd(), groupCode);
     }
 
     @GetMapping("/{groupCode}/{code}")
+    @Screen({"attendanceCodes", "leaves"})
     @RequiresPermission
     public AttendanceCodeView get(@PathVariable String groupCode, @PathVariable String code, AuthUser user) {
         return service.get(user.enterCd(), groupCode, code);

@@ -52,6 +52,25 @@ describe('AttendanceCodeManager', () => {
   };
   const codesShown = () => [...host.querySelectorAll('tbody code')].map((c) => c.textContent);
 
+  it('화면 저장·삭제 권한이 없으면 추가·수정·삭제 버튼을 숨긴다(#249)', async () => {
+    await act(async () => {
+      root.render(<AttendanceCodeManager api={createMockAttendanceCodeApi()} usageApi={createMockCodeApi()} toast={vi.fn()} canWrite={false} canDelete={false} />);
+    });
+    await flush();
+    await flush();
+    expect(codesShown().length).toBeGreaterThan(0);
+    expect(buttonByText(host, '코드 추가')).toBeUndefined();
+    expect(host.querySelector('[aria-label$=" 수정"]')).toBeNull();
+    expect(host.querySelector('[aria-label$=" 삭제"]')).toBeNull();
+    await act(async () => {
+      root.render(<AttendanceCodeManager api={createMockAttendanceCodeApi()} usageApi={createMockCodeApi()} toast={vi.fn()} canWrite canDelete={false} />);
+    });
+    await flush();
+    expect(buttonByText(host, '코드 추가')).toBeDefined();
+    expect(host.querySelector('[aria-label$=" 수정"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label$=" 삭제"]')).toBeNull();
+  });
+
   it('휴가 종류·근태 구분 탭', async () => {
     await mount();
     expect([...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['휴가 종류', '근태 구분']);

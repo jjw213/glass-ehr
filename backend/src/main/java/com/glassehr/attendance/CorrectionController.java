@@ -7,6 +7,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
+@Screen({"attendanceStatus", "attendanceClosing"}) // 본인 근태 확인(근태 현황)·마감 전 직권 정정(근태 마감), #249
 public class CorrectionController {
 
     private final CorrectionService service;

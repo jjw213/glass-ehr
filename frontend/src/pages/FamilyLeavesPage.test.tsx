@@ -130,6 +130,18 @@ describe('육아·가족돌봄 휴직 화면', () => {
     expect(api.search).toHaveBeenCalledTimes(2);
   });
 
+  it('화면 저장 권한이 없으면 신청 입력·승인·반려를, 삭제 권한이 없으면 취소를 숨긴다(#249)', async () => {
+    const api = fakeApi();
+    act(() => root.render(<FamilyLeaveWorkspace api={api} patterns={[]} today="2026-11-18" canWrite={false} canDelete />));
+    await flush();
+    const labels = () => Array.from(host.querySelectorAll('table[aria-label="승인 대기 목록"] button')).map((b) => b.textContent);
+    expect(host.querySelector('form[aria-label="휴직 신청 입력"]')).toBeNull();
+    expect(labels()).toEqual(['취소']);
+    act(() => root.render(<FamilyLeaveWorkspace api={api} patterns={[]} today="2026-11-18" canWrite canDelete={false} />));
+    await flush();
+    expect(labels()).toEqual(['승인', '반려']);
+  });
+
   it('승인 대기 목록에서 승인하면 목록을 다시 읽는다', async () => {
     const api = fakeApi();
     act(() => root.render(<FamilyLeaveWorkspace api={api} patterns={[]} today="2026-11-18" />));

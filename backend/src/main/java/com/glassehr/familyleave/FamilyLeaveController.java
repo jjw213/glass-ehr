@@ -5,6 +5,8 @@ import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.tenant.TenantModules;
 import com.glassehr.familyleave.FamilyLeaveDtos.BalanceView;
 import com.glassehr.familyleave.FamilyLeaveDtos.CreateRequest;
@@ -37,7 +39,10 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
+@Screen("familyLeaves")
 public class FamilyLeaveController {
+    // 조회 API 는 지금처럼 전체 조회 권한자(급여 담당 포함)가 휴직 이력을 볼 수 있게, 조회가 EMP_READ_ALL 에 열린
+    // 근태 마감 화면(휴직 반영 점검)도 나열한다. 저장·취소는 육아휴직 화면만(#249).
 
     private final FamilyLeaveService service;
 
@@ -53,12 +58,14 @@ public class FamilyLeaveController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"familyLeaves", "attendanceClosing"})
     @GetMapping("/api/employees/{empId}/family-leaves")
     public List<RequestView> listByEmployee(@PathVariable long empId, AuthUser user) {
         return service.listByEmployee(user.enterCd(), empId);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"familyLeaves", "attendanceClosing"})
     @GetMapping("/api/employees/{empId}/family-leave-balance")
     public BalanceView balance(@PathVariable long empId,
             @RequestParam(name = "asOf", required = false) LocalDate asOf, AuthUser user) {
@@ -66,12 +73,14 @@ public class FamilyLeaveController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"familyLeaves", "attendanceClosing"})
     @GetMapping("/api/family-leaves")
     public List<RequestView> search(@RequestParam(name = "status", required = false) Status status, AuthUser user) {
         return service.search(user.enterCd(), status);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"familyLeaves", "attendanceClosing"})
     @GetMapping("/api/family-leaves/{reqId}")
     public RequestView get(@PathVariable long reqId, AuthUser user) {
         return service.get(user.enterCd(), reqId);
@@ -92,7 +101,9 @@ public class FamilyLeaveController {
         return service.reject(user.enterCd(), reqId, req.note(), user.loginId());
     }
 
+    // 취소는 신청을 무효로 만든다 → 화면 삭제 권한(#249, 설계 3.4).
     @RequiresPermission(Permission.EMP_WRITE)
+    @Screen(value = "familyLeaves", action = ScreenAction.DELETE)
     @PostMapping("/api/family-leaves/{reqId}/cancel")
     public RequestView cancel(@PathVariable long reqId, @Valid @RequestBody(required = false) DecisionRequest req,
             AuthUser user) {
