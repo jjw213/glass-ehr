@@ -11,7 +11,8 @@ import { proofUrl, UNIT_LABEL, type LeaveView } from '../api/leave';
 import { EXCEPTION_KIND_LABEL, type ExceptionView } from '../api/attendanceExceptions';
 import { FormValuesView } from '../components/FormFields';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
-import { useStore } from '../state/store';
+import { useData, useStore } from '../state/store';
+import { canScreen } from '../nav';
 
 /** 사용자 신청서(CUSTOM:양식 키)는 제출 당시 버전의 칸과 값으로 그린다(#218). */
 const isFormDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: FormRequestDetail } =>
@@ -30,7 +31,9 @@ const isExceptionDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: 
  */
 export function ApprovalInboxPage() {
   const { refreshApprovals } = useStore();
-  return <ApprovalInbox api={approvalApi} onChanged={refreshApprovals} />;
+  const { me } = useData();
+  // 승인·반려·회수는 전자결재 화면 저장 권한(#250, 설계 3.4). 버튼 표시용이며 서버가 다시 막는다.
+  return <ApprovalInbox api={approvalApi} onChanged={refreshApprovals} canWrite={canScreen(me.screens, 'approvals', 'WRITE')} />;
 }
 
 /**
@@ -43,7 +46,7 @@ const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
 const BOXES = Object.values(BOX_LABEL);
 const boxOf = (label: string) => (Object.keys(BOX_LABEL) as Box[]).find((b) => BOX_LABEL[b] === label)!;
 
-export function ApprovalInbox({ api, onChanged }: { api: ApprovalApi; onChanged?: () => void }) {
+export function ApprovalInbox({ api, onChanged, canWrite = true }: { api: ApprovalApi; onChanged?: () => void; canWrite?: boolean }) {
   const [box, setBox] = useState<Box>('inbox');
   const [rows, setRows] = useState<DocSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -95,13 +98,15 @@ export function ApprovalInbox({ api, onChanged }: { api: ApprovalApi; onChanged?
         )}
       </Card>
       {openId !== null && (
-        <DocModal api={api} approvalId={openId} onClose={() => setOpenId(null)} onChanged={() => { setReload((n) => n + 1); onChanged?.(); }} />
+        <DocModal api={api} approvalId={openId} canWrite={canWrite} onClose={() => setOpenId(null)} onChanged={() => { setReload((n) => n + 1); onChanged?.(); }} />
       )}
     </>
   );
 }
 
-function DocModal({ api, approvalId, onClose, onChanged }: { api: ApprovalApi; approvalId: number; onClose: () => void; onChanged: () => void }) {
+function DocModal({ api, approvalId, canWrite, onClose, onChanged }: {
+  api: ApprovalApi; approvalId: number; canWrite: boolean; onClose: () => void; onChanged: () => void;
+}) {
   const [doc, setDoc] = useState<DocDetail | null>(null);
   const [comment, setComment] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -194,7 +199,7 @@ function DocModal({ api, approvalId, onClose, onChanged }: { api: ApprovalApi; a
               <li key={h.actionId}>{shortDateTime(h.actedAt)} {h.actor.name} {ACTION_LABEL[h.action]}{h.comment ? ` — ${h.comment}` : ''}</li>
             ))}
           </ul>
-          {(doc.canAct || doc.canWithdraw) && (
+          {canWrite && (doc.canAct || doc.canWithdraw) && (
             <>
               {doc.canAct && (
                 <label className="field">

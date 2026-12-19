@@ -11,7 +11,7 @@ import { FormFieldsInput } from '../components/FormFields';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { Actions, Badge, Card, CardHead, PageHead } from '../components/ui';
 import { seoulToday } from '../lib/orgTree';
-import { canManageForms } from '../nav';
+import { canManageForms, canScreen } from '../nav';
 import { useData } from '../state/store';
 
 /**
@@ -21,15 +21,17 @@ import { useData } from '../state/store';
  */
 export function FormBuilderPage() {
   const { me } = useData();
-  if (!canManageForms(me.permissions)) {
+  // 화면 권한(#250, forms)이 단일 기준. 서버 screens 가 없을 때(데모·이전 서버)만 예전 CODE_WRITE 검사(설계 4장).
+  const fallback = canManageForms(me.permissions);
+  if (!canScreen(me.screens, 'forms', 'VIEW', fallback)) {
     return (
       <>
         <PageHead title="신청서 양식 관리" />
-        <Card i={1}><CardHead title="볼 수 있는 권한이 없어요" sub="공통코드 관리 권한이 필요해요" right={<LuShieldAlert className="muted" />} /></Card>
+        <Card i={1}><CardHead title="볼 수 있는 권한이 없어요" sub="신청서 양식 관리 화면 권한이 필요해요" right={<LuShieldAlert className="muted" />} /></Card>
       </>
     );
   }
-  return <FormBuilder />;
+  return <FormBuilder canWrite={canScreen(me.screens, 'forms', 'WRITE', fallback)} />;
 }
 
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -54,8 +56,9 @@ export function checkFields(fields: FormField[]): string | null {
   return null;
 }
 
-export function FormBuilder({ api = defaultFormApi, codeApi, orgApi, targetApi, today = seoulToday() }: {
-  api?: FormApi; codeApi?: CodeApi; orgApi?: OrgApi; targetApi?: TargetRuleApi; today?: string;
+/** canWrite = 양식 만들기·설정 저장·버전 게시·결재선 저장(forms 화면 저장). 버튼 표시용이며 서버가 다시 막는다. */
+export function FormBuilder({ api = defaultFormApi, codeApi, orgApi, targetApi, today = seoulToday(), canWrite = true }: {
+  api?: FormApi; codeApi?: CodeApi; orgApi?: OrgApi; targetApi?: TargetRuleApi; today?: string; canWrite?: boolean;
 }) {
   const [forms, setForms] = useState<FormView[] | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -97,7 +100,7 @@ export function FormBuilder({ api = defaultFormApi, codeApi, orgApi, targetApi, 
             ))}
           </ul>
         )}
-        <div className="toolbar">
+        {canWrite && <div className="toolbar">
           <label className="field"><span className="field__label">양식 키(결재선 유형, 바꿀 수 없음)</span>
             <input className="input" placeholder="예: CONDOLENCE" maxLength={20} value={formKey} onChange={(e) => setFormKey(e.target.value.toUpperCase())} />
           </label>
@@ -105,15 +108,15 @@ export function FormBuilder({ api = defaultFormApi, codeApi, orgApi, targetApi, 
             <input className="input" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
           </label>
           <Actions primary={<button type="button" className="glass pill" disabled={!formKey.trim() || !name.trim()} onClick={() => void create()}>새 양식</button>} />
-        </div>
+        </div>}
       </Card>
-      {form && <FormEditor key={form.formId} form={form} api={api} codeApi={codeApi} orgApi={orgApi} targetApi={targetApi} today={today} onSaved={() => setReload((n) => n + 1)} />}
+      {form && <FormEditor key={form.formId} form={form} api={api} canWrite={canWrite} codeApi={codeApi} orgApi={orgApi} targetApi={targetApi} today={today} onSaved={() => setReload((n) => n + 1)} />}
     </>
   );
 }
 
-function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
-  form: FormView; api: FormApi; codeApi?: CodeApi; orgApi?: OrgApi; targetApi?: TargetRuleApi; today: string; onSaved: () => void;
+function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, canWrite }: {
+  form: FormView; api: FormApi; codeApi?: CodeApi; orgApi?: OrgApi; targetApi?: TargetRuleApi; today: string; onSaved: () => void; canWrite: boolean;
 }) {
   const [name, setName] = useState(form.name);
   const [use, setUse] = useState(form.use);
@@ -196,7 +199,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
           <label className="check"><input type="checkbox" checked={use} onChange={(e) => setUse(e.target.checked)} /> 사원에게 보이기(사용)</label>
           <h4 className="subhead">사용 대상자(조건이 없으면 법인 전원, 신청일 기준)</h4>
           <TargetRuleEditor value={target} onChange={setTarget} date={today} api={targetApi} orgApi={orgApi} codeApi={codeApi} />
-          <Actions primary={<button type="button" className="glass pill" disabled={busy || !name.trim()} onClick={() => void saveSettings()}>설정 저장</button>} />
+          {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy || !name.trim()} onClick={() => void saveSettings()}>설정 저장</button>} />}
         </div>
       </Card>
 
@@ -257,7 +260,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
             <input className="input" type="date" min={today} value={from} onChange={(e) => { if (e.target.value) setFrom(e.target.value); }} />
           </label>
           <span className="muted">승인 후 연계: 없음</span>
-          <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>} />
+          {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>} />}
         </div>
         {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
         <ul aria-label="버전">
@@ -268,7 +271,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved }: {
         </ul>
       </Card>
 
-      <ApprovalLine api={api} requestType={form.requestType} today={today} />
+      <ApprovalLine api={api} requestType={form.requestType} today={today} canWrite={canWrite} />
     </>
   );
 }
@@ -350,7 +353,7 @@ function ConditionInput({ title, value, before, onChange }: {
 }
 
 /** 결재선 연결(4.3). 결재 모듈 템플릿 API 를 신청 유형 CUSTOM:양식 키로 부른다. */
-function ApprovalLine({ api, requestType, today }: { api: FormApi; requestType: string; today: string }) {
+function ApprovalLine({ api, requestType, today, canWrite }: { api: FormApi; requestType: string; today: string; canWrite: boolean }) {
   const [list, setList] = useState<TemplateView[]>([]);
   const [steps, setSteps] = useState<TemplateStep[]>([{ approverKind: 'DEPT_HEAD', approverRef: null, skipIfSelf: true }]);
   const [from, setFrom] = useState(today);
@@ -394,7 +397,7 @@ function ApprovalLine({ api, requestType, today }: { api: FormApi; requestType: 
         <label className="field"><span className="field__label">결재선 적용 시작일</span>
           <input className="input" type="date" min={today} value={from} onChange={(e) => { if (e.target.value) setFrom(e.target.value); }} />
         </label>
-        <Actions primary={<button type="button" className="glass pill" onClick={() => void save()}>결재선 저장</button>} />
+        {canWrite && <Actions primary={<button type="button" className="glass pill" onClick={() => void save()}>결재선 저장</button>} />}
       </div>
       {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
     </Card>

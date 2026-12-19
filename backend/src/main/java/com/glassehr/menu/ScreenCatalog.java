@@ -90,10 +90,8 @@ public final class ScreenCatalog {
      */
     public static final Set<String> PENDING_CONTROLLERS = Set.of(
             // 인사(사원·조직·발령·퇴직 패키지는 #248 에서 표시)
-            "ContractController", "DashboardController", "HrRecordController", "HrStatsController", "DocumentController", "WorkPeriodController",
-            // 근태 컨트롤러는 #249 에서 표시했다.
-            // 급여·결재·메시지
-            "PayrollInputController", "ApprovalController", "FormController", "MessageController");
+            "ContractController", "HrRecordController", "HrStatsController", "DocumentController", "WorkPeriodController");
+    // 근태 컨트롤러는 #249, 급여 입력·결재·신청서·메시지·홈 대시보드 컨트롤러는 #250 에서 표시했다.
 
     /** 첫 대메뉴(nav.ts MODULES): 모듈 id = 아이콘 키, 이름. 순서는 {@link TenantModules#ALL}. */
     public record GroupDef(String iconKey, String name) {

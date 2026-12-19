@@ -159,6 +159,11 @@ class ControllerScreenCoverageTest {
                     ? rp.value() : new Permission[] {Permission.ORG_WRITE};
             case "AppointmentController", "EmployeeController", "EmployeeImportController",
                     "DataImportController", "RetirementController" -> new Permission[] {Permission.EMP_WRITE};
+            // #250 양식·결재선 API 의 CODE_WRITE 를 forms 화면 권한으로 옮겼다.
+            case "FormController" -> e.method().getName().matches("available|submit|mine|get")
+                    ? rp.value() : new Permission[] {Permission.CODE_WRITE};
+            case "ApprovalController" -> e.method().getName().matches("templates|createTemplate")
+                    ? new Permission[] {Permission.CODE_WRITE} : rp.value();
             default -> rp.value();
         };
     }
