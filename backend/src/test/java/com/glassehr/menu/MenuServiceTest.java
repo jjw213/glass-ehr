@@ -88,6 +88,14 @@ class MenuServiceTest {
     }
 
     @Test
+    void 화면_권한_표는_법인_메뉴_행이_없어도_기본_배치를_읽는다() {
+        var menu = MenuService.toAdminMenu(MenuService.arrange(List.of(), List.of()), ALL_MODULES);
+        assertThat(menu.groups()).isNotEmpty().allMatch(group -> group.groupId() == null);
+        assertThat(menu.groups().stream().flatMap(group -> group.items().stream()).map(item -> item.screenId()))
+                .containsExactlyElementsOf(ScreenCatalog.ALL.stream().map(screen -> screen.id()).toList());
+    }
+
+    @Test
     void 조회_권한이_없는_화면은_내_메뉴에서_빠진다() {
         // 일반 사원(권한 없음)은 nav.ts 처럼 역할·권한 조건이 있는 관리 화면을 보지 못한다(#247).
         AuthUser emp = new AuthUser("T001", "C001", "C001", "emp", 1L, Set.of("EMPLOYEE"), Set.of(), Set.of(), "127.0.0.1");

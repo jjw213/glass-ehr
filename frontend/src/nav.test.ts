@@ -51,6 +51,12 @@ describe('NAV', () => {
 });
 
 describe('대메뉴 → 중메뉴', () => {
+  it.each(['HR', 'ADMIN'] as const)('%s는 쓰기 권한 없이도 조회가 허용된 메뉴를 볼 수 있다', (role) => {
+    const screens = { codes: ['VIEW'], workPatterns: ['VIEW'], attendanceCodes: ['WRITE'] };
+    const groups = navGroupsFor(role, [], undefined, null, screens);
+    expect(groups.flatMap((g) => g.items.map((n) => n.id)).sort()).toEqual(['codes', 'workPatterns']);
+  });
+
   it('같은 모듈끼리 묶는다 (예: 육아휴직과 오늘 근무는 근태관리)', () => {
     expect(moduleOf('familyLeaves')).toBe('attendance');
     expect(moduleOf('attendance')).toBe('attendance');

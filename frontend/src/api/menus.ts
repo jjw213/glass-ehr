@@ -11,7 +11,7 @@ import { MODULES, NAV } from '../nav';
 export interface MenuItemView { screenId: string; label: string; shortLabel: string }
 /** groupId 는 법인 행이 아직 없으면 null. iconKey null = 새 대메뉴(기본 아이콘). */
 export interface MenuGroupView { groupId: number | null; name: string; iconKey: string | null; items: MenuItemView[] }
-/** 로그인 사용자의 메뉴: 숨긴 화면·꺼진 모듈의 화면·빈 대메뉴는 서버가 뺀다. 역할별 화면 거르기는 아직 nav.ts navFor. */
+/** 로그인 사용자의 메뉴: 숨긴 화면·꺼진 모듈의 화면·빈 대메뉴는 서버가 뺀다. navGroupsFor에서 로그인 사용자의 화면 조회 권한도 확인한다. */
 export interface MyMenu { groups: MenuGroupView[] }
 
 /** 메뉴 관리용 화면. customLabel·customShortLabel 은 법인이 바꾼 이름(없으면 null). */

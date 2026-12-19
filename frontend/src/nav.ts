@@ -116,13 +116,12 @@ export const NAV: NavItem[] = [
   { id: 'settings', label: '설정', short: '설정', icon: LuSettings, module: 'settings' },
 ];
 
-/** Menus the signed-in role (and server permissions) may see. */
+/** 역할로 조회가 허용된 화면은 쓰기 권한을 회수해도 메뉴에 남긴다. */
+const canViewNavItem = (n: NavItem, role: Role, permissions: readonly string[]) =>
+  n.roles?.includes(role) || (n.permission ? hasPermission(n.permission, permissions) : !n.roles);
+
 export const navFor = (role: Role, permissions: readonly string[] = []) =>
-  NAV.filter((n) => {
-    const permittedCustomRole = Boolean(n.roles && n.permission && hasPermission(n.permission, permissions));
-    return (!n.roles || n.roles.includes(role) || permittedCustomRole)
-      && (!n.permission || n.roles || hasPermission(n.permission, permissions));
-  });
+  NAV.filter((n) => canViewNavItem(n, role, permissions));
 
 /** 법인 관리(목록·추가·사용 중지)를 하는 그룹 관리자(#130). 메뉴 표시용이며 실제 차단은 서버 ENTER_COMPANY_MANAGE 검사가 한다. */
 export const canManageEnterCompanies = (permissions: readonly string[]) => permissions.includes('ENTER_COMPANY_MANAGE');
@@ -248,14 +247,20 @@ const groupHead = (g: MyMenu['groups'][number]): NavGroupHead => {
 };
 
 /**
- * 역할별 대메뉴 → 중메뉴 묶음. 중메뉴마다 roles 를 적용하고, 볼 수 있는 중메뉴가 없는 대메뉴와
- * 고객사가 끈 대메뉴(#154)는 뺀다.
- * menu(서버 `GET /api/menu`, #246)가 있으면 그 대메뉴·순서·이름을 쓰고(숨김·꺼진 모듈은 서버가 이미 뺌),
- * 서버 응답 전이거나 실패하면(null) 이 파일의 기본 배치를 쓴다. 역할별 화면 거르기는 두 경우 모두 navFor 규칙이다
- * (역할별 화면 권한은 메뉴권한 후속 이슈). 코드에 없는 화면 id 는 그리지 않는다.
+ * 서버 메뉴가 없으면 기본 배치에도 같은 조회 권한을 적용한다.
+ * forms·appointments·retirements는 화면 권한으로 전환되어 기존 작업 권한은 이전 서버·데모에서만 쓴다.
+ * 나머지 화면은 별도 API 권한과 데이터 범위 검사를 유지한다.
  */
-export const navGroupsFor = (role: Role, permissions: readonly string[] = [], modules?: readonly string[], menu?: MyMenu | null): NavGroup[] => {
-  const items = navFor(role, permissions);
+export const navGroupsFor = (
+  role: Role, permissions: readonly string[] = [], modules?: readonly string[], menu?: MyMenu | null,
+  screens?: Readonly<Record<string, readonly string[]>>,
+): NavGroup[] => {
+  const items = screens ? NAV.filter((n) => {
+    if (!canScreen(screens, n.id, 'VIEW')) return false;
+    if (n.id === 'forms' || n.id === 'appointments' || n.id === 'retirements') return true;
+    if (n.id === 'targetRules') return canPreviewTargets(permissions);
+    return canViewNavItem(n, role, permissions);
+  }) : navFor(role, permissions);
   if (menu) {
     const allowed = new Map(items.map((n) => [n.id as string, n]));
     return menu.groups

@@ -3,7 +3,9 @@ package com.glassehr.auth;
 import com.glassehr.menu.ScreenCatalog;
 import com.glassehr.menu.ScreenCatalog.ScreenDef;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -114,18 +116,10 @@ public class ScreenPermissions {
 
     /**
      * 역할의 기능 권한이 바뀌었을 때(역할 추가·권한 수정) 그 고객사 모든 법인의 그 역할 화면 권한을 초기값 규칙으로 다시 만든다.
-     * 역할별 화면 권한을 직접 고치는 화면(메뉴권한 후속 이슈)이 생기기 전까지 지금과 같은 메뉴·API 동작을 지키기 위함이다.
+     * 새 역할(복사 아님)을 만들 때 쓴다. 권한 수정 때는 쓰지 않는다 — 역할·권한 화면에서 직접 고친 화면 권한을 지키기 위함(#251).
      */
     public static void resetRole(JdbcTemplate jdbc, String tenantId, String roleCode, Set<String> permCodes) {
-        Set<Permission> perms = EnumSet.noneOf(Permission.class);
-        for (String p : permCodes) {
-            try {
-                perms.add(Permission.valueOf(p));
-            } catch (IllegalArgumentException e) {
-                // 코드에 없는 권한은 무시한다(DbAuthUserResolver 와 같은 규칙).
-            }
-        }
-        Map<String, Set<ScreenAction>> rule = byRule(Set.of(roleCode), perms);
+        Map<String, Set<ScreenAction>> rule = byRule(Set.of(roleCode), perms(permCodes));
         List<String> enters = jdbc.queryForList("SELECT enter_cd FROM enter_company WHERE tenant_id = ?", String.class,
                 tenantId);
         for (String enter : enters) {
@@ -140,6 +134,100 @@ public class ScreenPermissions {
                 jdbc.batchUpdate("INSERT INTO role_screen_perm (enter_cd, role_code, screen_id, view_yn, write_yn, delete_yn)"
                         + " VALUES (?, ?, ?, 'Y', ?, ?)", rows);
             }
+        }
+    }
+
+    /** 권한 코드 문자열 → Permission. 코드에 없는 권한은 무시한다(DbAuthUserResolver 와 같은 규칙). */
+    static Set<Permission> perms(Collection<String> codes) {
+        Set<Permission> out = EnumSet.noneOf(Permission.class);
+        for (String p : codes) {
+            try {
+                out.add(Permission.valueOf(p));
+            } catch (IllegalArgumentException | NullPointerException e) {
+                // 무시
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 법인의 역할별 화면 권한 행(고정 권한·숨김 미반영). 행이 하나도 없는 법인은 역할마다 초기값 규칙으로 본다({@link #load} 와 같은 규칙).
+     *
+     * @param rolePerms 고객사 역할 코드 → 그 역할 기능 권한 코드
+     */
+    public static Map<String, Map<String, Set<ScreenAction>>> roleRows(JdbcTemplate jdbc, String enterCd,
+            Map<String, ? extends Collection<String>> rolePerms) {
+        Map<String, Map<String, Set<ScreenAction>>> out = new LinkedHashMap<>();
+        jdbc.query("SELECT role_code, screen_id, view_yn, write_yn, delete_yn FROM role_screen_perm WHERE enter_cd = ?",
+                rs -> {
+                    Set<ScreenAction> acts = out.computeIfAbsent(rs.getString(1), k -> new LinkedHashMap<>())
+                            .computeIfAbsent(rs.getString(2), k -> EnumSet.noneOf(ScreenAction.class));
+                    if ("Y".equals(rs.getString(3))) {
+                        acts.add(ScreenAction.VIEW);
+                    }
+                    if ("Y".equals(rs.getString(4))) {
+                        acts.add(ScreenAction.WRITE);
+                    }
+                    if ("Y".equals(rs.getString(5))) {
+                        acts.add(ScreenAction.DELETE);
+                    }
+                }, enterCd);
+        if (out.isEmpty()) {
+            rolePerms.forEach((role, codes) -> out.put(role, byRule(Set.of(role), perms(codes))));
+        }
+        return out;
+    }
+
+    /** 숨긴 화면(menu_item.hidden_yn). 숨긴 화면은 모든 역할에 권한이 없다(2장). */
+    public static Set<String> hidden(JdbcTemplate jdbc, String enterCd) {
+        return new HashSet<>(jdbc.queryForList("SELECT screen_id FROM menu_item WHERE enter_cd = ? AND hidden_yn = 'Y'",
+                String.class, enterCd));
+    }
+
+    /**
+     * 행이 없는 법인(초기값 규칙으로 보는 법인)에 역할마다 규칙 행을 실제로 넣는다. 한 역할만 고치거나 복사할 때
+     * 다른 역할이 규칙 값을 잃지 않게 하려는 것(#251).
+     */
+    public static void materialize(JdbcTemplate jdbc, String enterCd, Map<String, ? extends Collection<String>> rolePerms) {
+        if (hasRows(jdbc, enterCd)) {
+            return;
+        }
+        rolePerms.forEach((role, codes) -> insert(jdbc, enterCd, role, byRule(Set.of(role), perms(codes))));
+    }
+
+    /** 한 역할의 화면 권한 행을 넣는다(조회 없는 화면은 넣지 않는다, V098 ck_role_screen_perm_view). */
+    static void insert(JdbcTemplate jdbc, String enterCd, String roleCode, Map<String, Set<ScreenAction>> acts) {
+        List<Object[]> rows = new ArrayList<>();
+        acts.forEach((screen, a) -> {
+            if (a.contains(ScreenAction.VIEW)) {
+                rows.add(new Object[] {enterCd, roleCode, screen, a.contains(ScreenAction.WRITE) ? "Y" : "N",
+                        a.contains(ScreenAction.DELETE) ? "Y" : "N"});
+            }
+        });
+        if (!rows.isEmpty()) {
+            jdbc.batchUpdate("INSERT INTO role_screen_perm (enter_cd, role_code, screen_id, view_yn, write_yn, delete_yn)"
+                    + " VALUES (?, ?, ?, 'Y', ?, ?)", rows);
+        }
+    }
+
+    private static boolean hasRows(JdbcTemplate jdbc, String enterCd) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM role_screen_perm WHERE enter_cd = ? AND ROWNUM = 1",
+                Integer.class, enterCd);
+        return n != null && n > 0;
+    }
+
+    /**
+     * 새 역할을 원본 역할의 복사본으로 만들 때 그 고객사 모든 법인의 원본 화면 권한을 복사한다(#251 역할 복사).
+     * 행이 없는 법인은 먼저 규칙 행을 넣어 원본의 실제 권한과 같게 한다.
+     */
+    public static void copyRole(JdbcTemplate jdbc, String tenantId, String sourceRole, String targetRole,
+            Map<String, ? extends Collection<String>> rolePerms) {
+        for (String enter : jdbc.queryForList("SELECT enter_cd FROM enter_company WHERE tenant_id = ?", String.class,
+                tenantId)) {
+            materialize(jdbc, enter, rolePerms);
+            jdbc.update("INSERT INTO role_screen_perm (enter_cd, role_code, screen_id, view_yn, write_yn, delete_yn)"
+                    + " SELECT enter_cd, ?, screen_id, view_yn, write_yn, delete_yn FROM role_screen_perm"
+                    + " WHERE enter_cd = ? AND role_code = ?", targetRole, enter, sourceRole);
         }
     }
 
