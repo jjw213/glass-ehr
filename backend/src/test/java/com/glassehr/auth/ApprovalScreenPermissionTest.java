@@ -8,6 +8,7 @@ import com.glassehr.dashboard.DashboardController;
 import com.glassehr.form.FormController;
 import com.glassehr.message.MessageController;
 import com.glassehr.payroll.PayrollInputController;
+import com.glassehr.target.TargetRuleController;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.EnumSet;
@@ -58,6 +59,20 @@ class ApprovalScreenPermissionTest {
             return 403;
         }
         return 200;
+    }
+
+    @Test
+    void 양식_조회만으로_사업장과_대상자_미리보기를_조회한다() throws Exception {
+        TargetRuleController c = new TargetRuleController(null, null, null);
+        AuthUser editor = user(Set.of(), Map.of("forms", WRITE));
+        AuthUser viewer = user(Set.of(), Map.of("forms", VIEW));
+        AuthUser other = user(Set.of(), Map.of("formRequests", ALL));
+        for (AuthUser u : Set.of(editor, viewer)) {
+            assertThat(call(u, c, "sites", "GET")).isEqualTo(200);
+            assertThat(call(u, c, "preview", "POST")).isEqualTo(200);
+        }
+        assertThat(call(other, c, "sites", "GET")).isEqualTo(403);
+        assertThat(call(other, c, "preview", "POST")).isEqualTo(403);
     }
 
     @Test

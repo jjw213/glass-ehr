@@ -26,15 +26,13 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/target-rules/preview — 본문 {@code {rule, date, page, size}} → 기준일 대상 수와 사원 목록(사번·이름·소속, 페이지).</li>
  *   <li>GET /api/target-rules/sites — 조건 편집 화면에서 고를 사용 중인 사업장 목록(코드·이름).</li>
  * </ul>
- * 조건을 설정하는 화면(공통코드·사원·급여 설정)을 쓰는 사람만 부른다. 명단은 전체 사원 조회 권한이 있을 때만, 없으면 인원만.
+ * 조건을 설정하는 화면(공통코드·사원·급여 설정·양식)을 쓰는 사람만 부른다. 명단은 전체 사원 조회 권한이 있을 때만, 없으면 인원만.
  * 법인은 세션에서만 꺼낸다. 다른 법인 사원·부서·코드를 조건에 넣으면 "없는 값" 400.
  */
 @RestController
 @RequiresModule(TenantModules.HR)
 @RequestMapping("/api/target-rules")
-// 대상자 조건 편집 부품의 저장 없는 조회 API 다. 화면 권한은 부품을 쓰는 화면(양식·근태 실적 기준 등)의 저장 API 가
-// 검사하고, 여기는 지금처럼 기능 권한만 본다(#247 첫 배포 동작 유지 — 급여 역할도 지금 기능 권한으로 부를 수 있다).
-@ScreenExempt("대상자 조건 편집 부품의 공통 조회(사업장 선택지·미리보기), 기능 권한으로 검사")
+@ScreenExempt("공통 조회 API로 기존 기능 권한 또는 양식 화면 조회 권한을 RequiresPermission에서 검사")
 public class TargetRuleController {
 
     private final TargetEvaluator evaluator;
@@ -52,8 +50,8 @@ public class TargetRuleController {
     }
 
     @GetMapping("/sites")
-    @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.CODE_WRITE,
-            Permission.ATTENDANCE_RECORD_POLICY_ADMIN})
+    @RequiresPermission(value = {Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.CODE_WRITE,
+            Permission.ATTENDANCE_RECORD_POLICY_ADMIN}, orViewScreen = "forms")
     public List<SiteOption> sites(AuthUser user) {
         return sites.findByEnterCdAndActiveTrueOrderBySiteCode(user.enterCd()).stream()
                 .map(s -> new SiteOption(s.getSiteCode(), s.getSiteName())).toList();
@@ -65,8 +63,8 @@ public class TargetRuleController {
     }
 
     @PostMapping("/preview")
-    @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.CODE_WRITE,
-            Permission.ATTENDANCE_RECORD_POLICY_ADMIN})
+    @RequiresPermission(value = {Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.CODE_WRITE,
+            Permission.ATTENDANCE_RECORD_POLICY_ADMIN}, orViewScreen = "forms")
     public TargetPreview preview(@Valid @RequestBody PreviewRequest req, AuthUser user) {
         LocalDate date = req.date() != null ? req.date() : org.today();
         int page = req.page() != null ? req.page() : 0;
