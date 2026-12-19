@@ -116,13 +116,12 @@ export const NAV: NavItem[] = [
   { id: 'settings', label: '설정', short: '설정', icon: LuSettings, module: 'settings' },
 ];
 
-/** Menus the signed-in role (and server permissions) may see. */
+/** 역할로 조회가 허용된 화면은 쓰기 권한을 회수해도 메뉴에 남긴다. */
+const canViewNavItem = (n: NavItem, role: Role, permissions: readonly string[]) =>
+  n.roles?.includes(role) || (n.permission ? hasPermission(n.permission, permissions) : !n.roles);
+
 export const navFor = (role: Role, permissions: readonly string[] = []) =>
-  NAV.filter((n) => {
-    const permittedCustomRole = Boolean(n.roles && n.permission && hasPermission(n.permission, permissions));
-    return (!n.roles || n.roles.includes(role) || permittedCustomRole)
-      && (!n.permission || n.roles || hasPermission(n.permission, permissions));
-  });
+  NAV.filter((n) => canViewNavItem(n, role, permissions));
 
 /** 법인 관리(목록·추가·사용 중지)를 하는 그룹 관리자(#130). 메뉴 표시용이며 실제 차단은 서버 ENTER_COMPANY_MANAGE 검사가 한다. */
 export const canManageEnterCompanies = (permissions: readonly string[]) => permissions.includes('ENTER_COMPANY_MANAGE');
@@ -260,7 +259,7 @@ export const navGroupsFor = (
     if (!canScreen(screens, n.id, 'VIEW')) return false;
     if (n.id === 'forms' || n.id === 'appointments' || n.id === 'retirements') return true;
     if (n.id === 'targetRules') return canPreviewTargets(permissions);
-    return !n.permission || hasPermission(n.permission, permissions);
+    return canViewNavItem(n, role, permissions);
   }) : navFor(role, permissions);
   if (menu) {
     const allowed = new Map(items.map((n) => [n.id as string, n]));
