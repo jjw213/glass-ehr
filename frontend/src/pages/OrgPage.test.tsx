@@ -45,9 +45,9 @@ describe('OrgChart', () => {
   const deptButton = (name: string) => item(name)!.querySelector<HTMLButtonElement>('.org-node__main')!;
   const buttonByText = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!;
 
-  async function mount({ role = 'EMPLOYEE' as Role, mobile = false, api = createMockOrgApi() as OrgApi } = {}) {
+  async function mount({ role = 'EMPLOYEE' as Role, mobile = false, api = createMockOrgApi() as OrgApi, screens = undefined as Record<string, string[]> | undefined } = {}) {
     const toast = vi.fn();
-    await act(async () => { root.render(<OrgChart api={api} codes={createMockCodeApi()} role={role} toast={toast} mobile={mobile} today={TODAY} />); });
+    await act(async () => { root.render(<OrgChart api={api} codes={createMockCodeApi()} role={role} screens={screens} toast={toast} mobile={mobile} today={TODAY} />); });
     await flush();
     await flush();
     return { api, toast };
@@ -139,6 +139,18 @@ describe('OrgChart', () => {
     expect(host.textContent).not.toContain('부서 추가');
     expect(label('인사팀(예시) 이동')).toBeNull();
     expect(label('인사팀(예시) 하위 부서 추가')).toBeNull();
+  });
+
+  it('서버 화면 권한이 조직도 조회뿐이면 인사담당자도 추가·이동 버튼이 없다(#248)', async () => {
+    await mount({ role: 'HR', screens: { org: ['VIEW'] } });
+    expect(host.textContent).not.toContain('부서 추가');
+    expect(label('인사팀(예시) 이동')).toBeNull();
+  });
+
+  it('서버 화면 권한에 조직도 저장이 있으면 추가·이동 버튼이 보인다(#248)', async () => {
+    await mount({ role: 'EMPLOYEE', screens: { org: ['VIEW', 'WRITE'] } });
+    expect(host.textContent).toContain('부서 추가');
+    expect(label('인사팀(예시) 이동')).not.toBeNull();
   });
 
   it('인사담당자는 부서를 추가한다', async () => {

@@ -230,6 +230,28 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     expect(card.querySelector('.emp-timeline li')?.textContent).toContain('자발적 퇴사(개인 사정)');
   });
 
+  it('서버가 준 인사정보 화면 권한이 조회뿐이면 HR 이어도 등록·가져오기 버튼을 숨긴다(#248)', async () => {
+    const api = createMockEmployeeApi({ employees: EMP_SEED });
+    await act(async () => {
+      root.render(<EmployeeDirectory api={api} codes={createMockCodeApi()} viewer={{ id: 'hr-user', role: 'HR', screens: { people: ['VIEW'] } }}
+        toast={vi.fn()} today={TODAY} appointments={createMockAppointmentApi()} hrRecords={createMockHrRecordApi()} />);
+    });
+    await flush();
+    expect(host.textContent).toContain('예시사원04');
+    expect(host.textContent).not.toContain('신규 등록');
+    expect(host.textContent).not.toContain('엑셀 일괄 등록');
+  });
+
+  it('서버가 저장 권한을 주면 역할과 상관없이 신규 등록 버튼이 보인다(#248)', async () => {
+    const api = createMockEmployeeApi({ employees: EMP_SEED });
+    await act(async () => {
+      root.render(<EmployeeDirectory api={api} codes={createMockCodeApi()} viewer={{ id: 'hr-user', role: 'HR', screens: { people: ['VIEW', 'WRITE'] } }}
+        toast={vi.fn()} today={TODAY} appointments={createMockAppointmentApi()} hrRecords={createMockHrRecordApi()} />);
+    });
+    await flush();
+    expect(host.textContent).toContain('신규 등록');
+  });
+
   it('일반 직원에게는 개인정보를 가리고 근로계약·근태는 잠근다', async () => {
     await mount('EMPLOYEE');
     expect(host.textContent).not.toContain('신규 등록');
