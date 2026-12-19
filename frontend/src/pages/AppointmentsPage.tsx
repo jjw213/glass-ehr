@@ -9,7 +9,7 @@ import { codeApi, CODE_GROUP, type Code, type CodeApi } from '../api/codes';
 import { employeeApi, flattenDepts, seoulToday, type EmployeeApi, type EmployeeSummary, type FlatDept } from '../api/employees';
 import { useCodes } from '../hooks/useCodes';
 import { isEmployedOn } from '../lib/orgTree';
-import { canManageAppointments } from '../nav';
+import { canManageAppointments, canScreen } from '../nav';
 import { useData } from '../state/store';
 
 /**
@@ -20,7 +20,9 @@ import { useData } from '../state/store';
  */
 export function AppointmentsPage() {
   const { me } = useData();
-  if (!canManageAppointments(me.role, me.permissions)) {
+  // 화면 권한(#248): 진입은 조회, 등록·확정은 저장, 미확정 삭제·취소 발령은 삭제. 실제 차단은 서버가 한다.
+  const fallback = canManageAppointments(me.role, me.permissions);
+  if (!canScreen(me.screens, 'appointments', 'VIEW', fallback)) {
     return (
       <>
         <PageHead title="인사발령" />
@@ -30,7 +32,8 @@ export function AppointmentsPage() {
       </>
     );
   }
-  return <AppointmentWorkspace api={appointmentApi} employees={employeeApi} codes={codeApi} today={seoulToday()} />;
+  return <AppointmentWorkspace api={appointmentApi} employees={employeeApi} codes={codeApi} today={seoulToday()}
+    canWrite={canScreen(me.screens, 'appointments', 'WRITE', fallback)} canDelete={canScreen(me.screens, 'appointments', 'DELETE', fallback)} />;
 }
 
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -41,7 +44,10 @@ const CONFIRMED_FILTERS: Array<{ id: ConfirmedFilter; label: string; value: bool
 ];
 
 /** 화면 본문. 스토어 없이 api 만 받아서 테스트할 수 있다. today 는 Asia/Seoul 'YYYY-MM-DD'. */
-export function AppointmentWorkspace({ api, employees, codes, today }: { api: AppointmentApi; employees: EmployeeApi; codes: CodeApi; today: string }) {
+/** canWrite = 등록·확정 버튼, canDelete = 미확정 삭제·취소 발령 버튼(화면 권한, 기본은 모두 보임). */
+export function AppointmentWorkspace({ api, employees, codes, today, canWrite = true, canDelete = true }: {
+  api: AppointmentApi; employees: EmployeeApi; codes: CodeApi; today: string; canWrite?: boolean; canDelete?: boolean;
+}) {
   const grade = useCodes(CODE_GROUP.JOB_GRADE, codes);
   const title = useCodes(CODE_GROUP.JOB_TITLE, codes);
   const appt = useCodes(CODE_GROUP.APPOINTMENT_TYPE, codes);
@@ -76,17 +82,19 @@ export function AppointmentWorkspace({ api, employees, codes, today }: { api: Ap
       <PageHead title="인사발령" sub="발령을 등록하고 확정해야 사원 정보에 반영돼요. 확정된 발령은 취소 발령으로 되돌려요" />
       {baseError && <p className="badge badge--red" role="alert">{baseError}</p>}
       {appt.error && <p className="badge badge--red" role="alert">{appt.error}</p>}
-      <RegisterCard api={api} employees={employees} emps={emps} types={registerable} grades={grade.codes} titles={title.codes} retireReasons={retire.codes}
-        leaveTypes={leaveType.codes} today={today} empName={empName} onDone={() => setReload((n) => n + 1)} />
-      <ListCard api={api} depts={depts} types={appt.codes} typeName={appt.nameOf} leaveTypeName={leaveType.nameOf} empName={empName} describe={describe} reload={reload} onChanged={() => setReload((n) => n + 1)} />
+      {canWrite && (
+        <RegisterCard api={api} employees={employees} emps={emps} types={registerable} grades={grade.codes} titles={title.codes} retireReasons={retire.codes}
+          leaveTypes={leaveType.codes} today={today} empName={empName} onDone={() => setReload((n) => n + 1)} />
+      )}
+      <ListCard api={api} canWrite={canWrite} canDelete={canDelete} depts={depts} types={appt.codes} typeName={appt.nameOf} leaveTypeName={leaveType.nameOf} empName={empName} describe={describe} reload={reload} onChanged={() => setReload((n) => n + 1)} />
     </>
   );
 }
 
 // ---------------------------------------------------------------- 목록·확정·취소
 
-function ListCard({ api, depts, types, typeName, leaveTypeName, empName, describe, reload, onChanged }: {
-  api: AppointmentApi; depts: FlatDept[]; types: Code[]; typeName: (code: string) => string; leaveTypeName: (code: string | null | undefined) => string;
+function ListCard({ api, canWrite, canDelete, depts, types, typeName, leaveTypeName, empName, describe, reload, onChanged }: {
+  api: AppointmentApi; canWrite: boolean; canDelete: boolean; depts: FlatDept[]; types: Code[]; typeName: (code: string) => string; leaveTypeName: (code: string | null | undefined) => string;
   empName: (id: number) => string; describe: (s: Snapshot) => string; reload: number; onChanged: () => void;
 }) {
   const [type, setType] = useState('');
@@ -168,11 +176,11 @@ function ListCard({ api, depts, types, typeName, leaveTypeName, empName, describ
                 <td className="appt-actions">
                   {!a.confirmed && (
                     <>
-                      <button className="btn btn--primary" disabled={busy === a.apptId} onClick={() => void act(a.apptId, () => api.confirm(a.apptId), '확정하지 못했어요')}>확정</button>
-                      <button className="glass pill" disabled={busy === a.apptId} onClick={() => void act(a.apptId, () => api.remove(a.apptId), '삭제하지 못했어요')}>삭제</button>
+                      {canWrite && <button className="btn btn--primary" disabled={busy === a.apptId} onClick={() => void act(a.apptId, () => api.confirm(a.apptId), '확정하지 못했어요')}>확정</button>}
+                      {canDelete && <button className="glass pill" disabled={busy === a.apptId} onClick={() => void act(a.apptId, () => api.remove(a.apptId), '삭제하지 못했어요')}>삭제</button>}
                     </>
                   )}
-                  {a.confirmed && a.cancelOfApptId === null && a.cancelledByApptId === null && (
+                  {canDelete && a.confirmed && a.cancelOfApptId === null && a.cancelledByApptId === null && (
                     <button className="glass pill" disabled={busy === a.apptId} onClick={() => setCancelling(a)}>취소 발령</button>
                   )}
                 </td>

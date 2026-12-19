@@ -19,9 +19,10 @@ export const EMPLOYEE_WORDING: ImportWording = {
   undoNote: '가져온 사원을 묶음째 지워요. 가져온 뒤 계정·발령·근태 등이 생긴 사원이 있으면 되돌릴 수 없어요.',
 };
 
-export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wording = EMPLOYEE_WORDING, save = saveFile, ask = (m) => window.confirm(m) }: {
+/** canUndo = 되돌리기 버튼(화면 삭제 권한, #248). 기본은 보임. 실제 차단은 서버가 한다. */
+export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wording = EMPLOYEE_WORDING, save = saveFile, ask = (m) => window.confirm(m), canUndo = true }: {
   api: ImportApi; open: boolean; onClose: () => void; onDone: (r: ImportConfirmed) => void;
-  onUndone?: () => void; wording?: ImportWording; save?: (f: DownloadedFile) => void; ask?: (message: string) => boolean;
+  onUndone?: () => void; wording?: ImportWording; save?: (f: DownloadedFile) => void; ask?: (message: string) => boolean; canUndo?: boolean;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -158,7 +159,7 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
                   <td className="num">{b.rowCount}</td>
                   <td className="num">{b.createdAt.slice(0, 16).replace('T', ' ')} · {b.createdBy}</td>
                   <td>
-                    {b.status === 'UNDONE' ? <Badge>되돌림</Badge> : (
+                    {b.status === 'UNDONE' ? <Badge>되돌림</Badge> : canUndo && (
                       <button type="button" className="glass pill" disabled={busy} onClick={() => undo(b)}>되돌리기</button>
                     )}
                   </td>

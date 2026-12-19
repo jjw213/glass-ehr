@@ -76,7 +76,9 @@ public class EmployeeController {
                 .toList();
     }
 
+    /** 부트스트랩이 늘 부르는 사원 목록(설계 5.1): home 을 포함한 여러 화면이라 사실상 항상 허용(범위는 EMP_READ_*). */
     @GetMapping
+    @Screen({"home", "people", "org", "appointments", "retirements"})
     @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_DEPT, Permission.EMP_READ_SELF,
             Permission.ATTENDANCE_RECORD_POLICY_ADMIN})
     public List<EmployeeSummary> list(@RequestParam(name = "includeRetired", defaultValue = "false") boolean includeRetired,

@@ -12,7 +12,7 @@ import {
   type Retirement, type RetirementApi,
 } from '../api/retirements';
 import { useCodes } from '../hooks/useCodes';
-import { canManageRetirements } from '../nav';
+import { canManageRetirements, canScreen } from '../nav';
 import { useData } from '../state/store';
 
 /**
@@ -23,7 +23,9 @@ import { useData } from '../state/store';
 export function RetirementsPage() {
   const { me } = useData();
   const { codes } = useCodes(CODE_GROUP.RETIREMENT_REASON);
-  if (!canManageRetirements(me.role, me.permissions)) {
+  // 화면 권한(#248): 진입은 조회, 등록·완료 표시·발급은 저장. 실제 차단은 서버가 한다.
+  const fallback = canManageRetirements(me.role, me.permissions);
+  if (!canScreen(me.screens, 'retirements', 'VIEW', fallback)) {
     return (
       <>
         <PageHead title="퇴직 처리" />
@@ -33,7 +35,8 @@ export function RetirementsPage() {
       </>
     );
   }
-  return <RetirementWorkspace api={retirementApi} reasons={codes.map((c) => ({ code: c.code, name: c.name, sysType: c.sysType }))} today={seoulToday()} />;
+  return <RetirementWorkspace api={retirementApi} reasons={codes.map((c) => ({ code: c.code, name: c.name, sysType: c.sysType }))} today={seoulToday()}
+    canWrite={canScreen(me.screens, 'retirements', 'WRITE', fallback)} />;
 }
 
 /** @property sysType 퇴직사유 처리방식(#141). 해고 여부는 코드값이 아니라 이것으로 판단한다 */
@@ -42,17 +45,18 @@ export interface Reason { code: string; name: string; sysType: string | null }
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
 /** 화면 본문. 스토어 없이 api 만 받아서 테스트할 수 있다. */
-export function RetirementWorkspace({ api, reasons, today, docs = documentApi, saveFile = defaultSaveFile }: {
-  api: RetirementApi; reasons: Reason[]; today: string; docs?: DocumentApi; saveFile?: (f: DownloadedFile) => void;
+/** canWrite = 퇴직 등록·체크리스트 완료 표시·사용증명서 발급(퇴직 처리 화면 저장 권한, 기본은 보임). */
+export function RetirementWorkspace({ api, reasons, today, docs = documentApi, saveFile = defaultSaveFile, canWrite = true }: {
+  api: RetirementApi; reasons: Reason[]; today: string; docs?: DocumentApi; saveFile?: (f: DownloadedFile) => void; canWrite?: boolean;
 }) {
   const [current, setCurrent] = useState<Retirement | null>(null);
   const reasonName = (code: string) => reasons.find((r) => r.code === code)?.name ?? code;
   return (
     <>
       <PageHead title="퇴직 처리" sub="퇴직 기록·체크리스트·사용증명서·서류 보존기한을 관리해요. 퇴직금은 급여 모듈에서 계산해요" />
-      <RegisterCard api={api} reasons={reasons} today={today} onDone={setCurrent} />
-      <CaseCard api={api} current={current} onChange={setCurrent} reasonName={reasonName} />
-      <CertificateCard api={api} today={today} docs={docs} saveFile={saveFile} />
+      {canWrite && <RegisterCard api={api} reasons={reasons} today={today} onDone={setCurrent} />}
+      <CaseCard api={api} current={current} onChange={setCurrent} reasonName={reasonName} canWrite={canWrite} />
+      {canWrite && <CertificateCard api={api} today={today} docs={docs} saveFile={saveFile} />}
       <RetentionCard api={api} today={today} reasonName={reasonName} />
     </>
   );
@@ -159,8 +163,8 @@ function RegisterCard({ api, reasons, today, onDone }: {
 
 // ---------------------------------------------------------------- 퇴직 처리 1건
 
-function CaseCard({ api, current, onChange, reasonName }: {
-  api: RetirementApi; current: Retirement | null; onChange: (r: Retirement) => void; reasonName: (c: string) => string;
+function CaseCard({ api, current, onChange, reasonName, canWrite }: {
+  api: RetirementApi; current: Retirement | null; onChange: (r: Retirement) => void; reasonName: (c: string) => string; canWrite: boolean;
 }) {
   const [empId, setEmpId] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -211,7 +215,7 @@ function CaseCard({ api, current, onChange, reasonName }: {
             {current.checklist.map((i) => (
               <li key={i.itemCode}>
                 <label>
-                  <input type="checkbox" checked={i.done} onChange={(e) => void toggle(i.itemCode, e.target.checked)} />{' '}
+                  <input type="checkbox" checked={i.done} disabled={!canWrite} onChange={(e) => void toggle(i.itemCode, e.target.checked)} />{' '}
                   {i.label}{i.legalBasis ? <span className="muted sm"> · {i.legalBasis}</span> : null}
                   {i.done && i.doneBy ? <span className="muted sm"> ({i.doneBy})</span> : null}
                 </label>

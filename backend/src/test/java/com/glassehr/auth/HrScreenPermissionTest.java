@@ -1,0 +1,161 @@
+package com.glassehr.auth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+
+import com.glassehr.appointment.AppointmentController;
+import com.glassehr.employee.EmployeeController;
+import com.glassehr.employee.EmployeeImportController;
+import com.glassehr.org.OrgController;
+import com.glassehr.retirement.RetirementController;
+import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.method.HandlerMethod;
+
+/**
+ * 인사 화면(인사정보·조직도·인사발령·퇴직 처리) API 의 화면 권한 검사(#248, docs/menu-permission-design.md 3.4·5.1).
+ * 조회(GET)·저장(POST·PUT)·삭제(DELETE, 취소·부서 폐지·가져오기 되돌리기)를 화면 권한에 따라 허용·거부한다.
+ * 작업·데이터 범위 권한(EMP_WRITE·ORG_WRITE·EMP_READ_ALL)은 함께 검사한다. 기존 역할 동작 보존은 ControllerScreenCoverageTest.
+ */
+class HrScreenPermissionTest {
+
+    private static final Set<Permission> HR_PERMS = EnumSet.of(Permission.EMP_READ_ALL, Permission.EMP_WRITE,
+            Permission.ORG_WRITE);
+    private static final Set<ScreenAction> VIEW = EnumSet.of(ScreenAction.VIEW);
+    private static final Set<ScreenAction> WRITE = EnumSet.of(ScreenAction.VIEW, ScreenAction.WRITE);
+    private static final Set<ScreenAction> ALL = EnumSet.allOf(ScreenAction.class);
+
+    private static AuthUser user(Set<Permission> perms, Map<String, Set<ScreenAction>> screens) {
+        return new AuthUser("T001", "C001", "C001", "custom1", null, Set.of("CUSTOM"), perms, Set.of(), "127.0.0.1", null,
+                screens);
+    }
+
+    private static Method method(Class<?> c, String name) {
+        return Arrays.stream(c.getDeclaredMethods()).filter(m -> m.getName().equals(name)).findFirst().orElseThrow();
+    }
+
+    /** preHandle 결과 상태(통과하면 200). */
+    private static int call(AuthUser u, Object controller, String methodName, String http) throws Exception {
+        AuthInterceptor it = new AuthInterceptor((home, login, current, ip) -> Optional.of(u),
+                mock(PrivacyAccessLogger.class), new TestAuthUsers.TestTenantModules(), true);
+        MockHttpServletRequest req = new MockHttpServletRequest(http, "/api/test");
+        req.addHeader(AuthInterceptor.ACTOR_ID_HEADER, u.loginId());
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        boolean ok = it.preHandle(req, res, new HandlerMethod(controller, method(controller.getClass(), methodName)));
+        if (!ok) {
+            assertThat(res.getStatus()).isEqualTo(403);
+            return 403;
+        }
+        return 200;
+    }
+
+    private static final EmployeeController EMP = new EmployeeController(null, null, null);
+    private static final EmployeeImportController IMPORT = new EmployeeImportController(null, null);
+    private static final OrgController ORG = new OrgController(null);
+    private static final AppointmentController APPT = new AppointmentController(null, null);
+    private static final RetirementController RET = new RetirementController(null);
+
+    @Test
+    void 인사정보_조회만_있으면_조회는_되고_등록_수정_가져오기는_403() throws Exception {
+        AuthUser u = user(HR_PERMS, Map.of("people", VIEW));
+        assertThat(call(u, EMP, "get", "GET")).isEqualTo(200);
+        assertThat(call(u, EMP, "create", "POST")).isEqualTo(403);
+        assertThat(call(u, EMP, "update", "PUT")).isEqualTo(403);
+        assertThat(call(u, EMP, "retire", "POST")).isEqualTo(403);
+        assertThat(call(u, IMPORT, "preview", "POST")).isEqualTo(403);
+        assertThat(call(u, IMPORT, "batches", "GET")).isEqualTo(403);
+    }
+
+    @Test
+    void 인사정보_저장이면_등록_가져오기는_되고_되돌리기는_삭제가_있어야_한다() throws Exception {
+        AuthUser w = user(HR_PERMS, Map.of("people", WRITE));
+        assertThat(call(w, EMP, "create", "POST")).isEqualTo(200);
+        assertThat(call(w, EMP, "update", "PUT")).isEqualTo(200);
+        assertThat(call(w, IMPORT, "confirm", "POST")).isEqualTo(200);
+        assertThat(call(w, IMPORT, "undo", "POST")).isEqualTo(403);
+        AuthUser d = user(HR_PERMS, Map.of("people", ALL));
+        assertThat(call(d, IMPORT, "undo", "POST")).isEqualTo(200);
+    }
+
+    @Test
+    void 인사정보_화면_권한이_있어도_작업_권한이_없으면_403() throws Exception {
+        AuthUser u = user(Set.of(Permission.EMP_READ_ALL), Map.of("people", ALL));
+        assertThat(call(u, EMP, "create", "POST")).isEqualTo(403);
+        assertThat(call(u, IMPORT, "undo", "POST")).isEqualTo(403);
+    }
+
+    @Test
+    void 조직도_조회_저장_폐지는_조회_저장_삭제_권한을_따른다() throws Exception {
+        AuthUser v = user(HR_PERMS, Map.of("org", VIEW));
+        assertThat(call(v, ORG, "create", "POST")).isEqualTo(403);
+        assertThat(call(v, ORG, "change", "PUT")).isEqualTo(403);
+        AuthUser w = user(HR_PERMS, Map.of("org", WRITE));
+        assertThat(call(w, ORG, "create", "POST")).isEqualTo(200);
+        assertThat(call(w, ORG, "change", "PUT")).isEqualTo(200);
+        assertThat(call(w, ORG, "close", "POST")).isEqualTo(403);
+        AuthUser d = user(HR_PERMS, Map.of("org", ALL));
+        assertThat(call(d, ORG, "close", "POST")).isEqualTo(200);
+        AuthUser other = user(HR_PERMS, Map.of("people", ALL));
+        assertThat(call(other, ORG, "create", "POST")).isEqualTo(403);
+    }
+
+    @Test
+    void 인사발령_저장은_등록_확정_삭제권한은_취소_삭제() throws Exception {
+        AuthUser v = user(HR_PERMS, Map.of("appointments", VIEW));
+        assertThat(call(v, APPT, "search", "GET")).isEqualTo(200);
+        assertThat(call(v, APPT, "create", "POST")).isEqualTo(403);
+        assertThat(call(v, APPT, "bulk", "POST")).isEqualTo(403);
+        AuthUser w = user(HR_PERMS, Map.of("appointments", WRITE));
+        assertThat(call(w, APPT, "create", "POST")).isEqualTo(200);
+        assertThat(call(w, APPT, "update", "PUT")).isEqualTo(200);
+        assertThat(call(w, APPT, "confirm", "POST")).isEqualTo(200);
+        assertThat(call(w, APPT, "cancel", "POST")).isEqualTo(403);
+        assertThat(call(w, APPT, "delete", "DELETE")).isEqualTo(403);
+        AuthUser d = user(HR_PERMS, Map.of("appointments", ALL));
+        assertThat(call(d, APPT, "cancel", "POST")).isEqualTo(200);
+        assertThat(call(d, APPT, "delete", "DELETE")).isEqualTo(200);
+    }
+
+    @Test
+    void 퇴직_처리_저장은_퇴직_화면_권한이_있어야_한다() throws Exception {
+        AuthUser v = user(HR_PERMS, Map.of("retirements", VIEW));
+        assertThat(call(v, RET, "get", "GET")).isEqualTo(200);
+        assertThat(call(v, RET, "template", "GET")).isEqualTo(200);
+        assertThat(call(v, RET, "register", "POST")).isEqualTo(403);
+        assertThat(call(v, RET, "updateChecklist", "PUT")).isEqualTo(403);
+        assertThat(call(v, RET, "issue", "POST")).isEqualTo(403);
+        AuthUser w = user(HR_PERMS, Map.of("retirements", WRITE));
+        assertThat(call(w, RET, "register", "POST")).isEqualTo(200);
+        assertThat(call(w, RET, "updateChecklist", "PUT")).isEqualTo(200);
+        assertThat(call(w, RET, "issue", "POST")).isEqualTo(200);
+        AuthUser peopleOnly = user(HR_PERMS, Map.of("people", ALL));
+        assertThat(call(peopleOnly, RET, "register", "POST")).isEqualTo(403);
+    }
+
+    @Test
+    void 여러_화면이_쓰는_발령_퇴직_조회는_인사정보_조회로도_된다() throws Exception {
+        AuthUser u = user(EnumSet.of(Permission.EMP_READ_ALL), Map.of("people", VIEW));
+        assertThat(call(u, APPT, "listByEmployee", "GET")).isEqualTo(200);
+        assertThat(call(u, APPT, "allLeavePeriods", "GET")).isEqualTo(200);
+        assertThat(call(u, RET, "get", "GET")).isEqualTo(200);
+        assertThat(call(u, RET, "certificates", "GET")).isEqualTo(200);
+        AuthUser none = user(EnumSet.of(Permission.EMP_READ_ALL), Map.of("codes", ALL));
+        assertThat(call(none, APPT, "search", "GET")).isEqualTo(403);
+        assertThat(call(none, RET, "get", "GET")).isEqualTo(403);
+        assertThat(call(none, EMP, "get", "GET")).isEqualTo(403);
+    }
+
+    @Test
+    void 부트스트랩_사원_목록_조직도는_홈_조회만으로_된다() throws Exception {
+        AuthUser u = user(EnumSet.of(Permission.EMP_READ_SELF), Map.of("home", VIEW));
+        assertThat(call(u, EMP, "list", "GET")).isEqualTo(200);
+        assertThat(call(u, ORG, "tree", "GET")).isEqualTo(200);
+    }
+}

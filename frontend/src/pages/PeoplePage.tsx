@@ -14,6 +14,7 @@ import {
 } from '../api/employeeImport';
 import { EmployeeExportButton, EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import { expiryLabel, expiryTone } from '../components/LicenseExpiryWidget';
+import { canScreen } from '../nav';
 import { canExportEmployees, canRegisterEmployee, canRevealRrn, canViewPersonal, canWriteHrRecord, HIDDEN, shownPersonal, type ViewerRole } from '../lib/privacy';
 import {
   hrRecordApi,
@@ -25,11 +26,12 @@ import { useData, useStore } from '../state/store';
 export function PeoplePage() {
   const { me } = useData();
   const { toast } = useStore();
-  const viewer = useMemo<Viewer>(() => ({ id: me.loginId, role: me.role }), [me.loginId, me.role]);
+  const viewer = useMemo<Viewer>(() => ({ id: me.loginId, role: me.role, screens: me.screens }), [me.loginId, me.role, me.screens]);
   return <EmployeeDirectory api={employeeApi} codes={codeApi} viewer={viewer} toast={toast} />;
 }
 
-export interface Viewer extends Actor { role: ViewerRole }
+/** screens = 화면별 동작 권한(#248, 없으면 역할 규칙) */
+export interface Viewer extends Actor { role: ViewerRole; screens?: Record<string, string[]> }
 
 const STATUS_FILTERS: Array<{ id: StatusFilter; label: string }> = [
   { id: 'ACTIVE', label: '재직' },
@@ -86,6 +88,9 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
 }) {
   const today = todayProp ?? seoulToday();
   const names = useNames(codes);
+  // 화면 권한(#248): 신규 등록·가져오기는 인사정보 저장, 가져오기 되돌리기는 삭제. 실제 차단은 서버가 한다.
+  const canRegister = canScreen(viewer.screens, 'people', 'WRITE', canRegisterEmployee(viewer.role));
+  const canUndoImport = canScreen(viewer.screens, 'people', 'DELETE', canRegisterEmployee(viewer.role));
   const [list, setList] = useState<EmployeeSummary[] | null>(null);
   const [depts, setDepts] = useState<FlatDept[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -129,11 +134,11 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
 
   return (
     <>
-      {canRegisterEmployee(viewer.role) && (
-        <EmployeeImportDialog api={importApi} open={importing} onClose={() => setImporting(false)} onDone={imported}
+      {canRegister && (
+        <EmployeeImportDialog api={importApi} open={importing} onClose={() => setImporting(false)} onDone={imported} canUndo={canUndoImport}
           onUndone={() => { setReload((n) => n + 1); toast('가져오기를 되돌렸어요'); }} />
       )}
-      {canRegisterEmployee(viewer.role) && recordImport && (
+      {canRegister && recordImport && (
         <EmployeeImportDialog key={recordImport} api={recordImports[recordImport]} wording={RECORD_WORDING[recordImport]} open
           onClose={() => setRecordImport(null)}
           onDone={(r) => { setRecordImport(null); setReload((n) => n + 1); toast(`${r.created}건을 가져왔어요`); }}
@@ -146,16 +151,16 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
           <>
             <button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>
             {canExportEmployees(viewer.role) && <EmployeeExportButton api={importApi} toast={toast} />}
-            {canRegisterEmployee(viewer.role) && (
+            {canRegister && (
               <button className="glass pill" onClick={() => setImporting(true)}><LuUpload /> 엑셀 일괄 등록</button>
             )}
-            {canRegisterEmployee(viewer.role) && (
+            {canRegister && (
               <button className="glass pill" onClick={() => setRecordImport('appointments')}><LuUpload /> 발령 이력 가져오기</button>
             )}
-            {canRegisterEmployee(viewer.role) && (
+            {canRegister && (
               <button className="glass pill" onClick={() => setRecordImport('contracts')}><LuUpload /> 근로계약 가져오기</button>
             )}
-            {canRegisterEmployee(viewer.role) && (
+            {canRegister && (
               <button className="btn btn--primary" onClick={() => setCreating(true)}><LuPlus /> 신규 등록</button>
             )}
           </>

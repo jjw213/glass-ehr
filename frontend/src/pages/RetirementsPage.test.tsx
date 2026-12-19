@@ -95,6 +95,14 @@ describe('퇴직 처리 화면', () => {
     { code: 'MGMT_DISMISSAL', name: '경영상 해고', sysType: 'DISMISSAL' },
   ];
 
+  it('퇴직 처리 화면 저장 권한이 없으면 등록·발급 칸을 숨긴다(#248, 서버도 거부)', async () => {
+    act(() => root.render(<RetirementWorkspace api={fakeApi()} reasons={reasons} today="2026-11-16" canWrite={false} />));
+    await flush();
+    expect(host.querySelector('form[aria-label="퇴직 처리 등록"]')).toBeNull();
+    expect(host.querySelector('form[aria-label="사용증명서 발급"]')).toBeNull();
+    expect(host.querySelector('form[aria-label="퇴직 처리 조회"]')).not.toBeNull();
+  });
+
   it('관리자가 만든 해고 처리방식 코드(경영상 해고)도 예고 입력칸이 나온다(#141)', async () => {
     const api = fakeApi();
     act(() => root.render(<RetirementWorkspace api={api} reasons={reasons} today="2026-11-16" />));

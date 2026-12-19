@@ -49,7 +49,9 @@ public class OrgController {
         this.service = service;
     }
 
+    /** 부트스트랩이 늘 부르는 조직도(설계 5.1): home 을 포함한 여러 화면이라 사실상 항상 허용. */
     @GetMapping("/tree")
+    @Screen({"home", "people", "org", "appointments", "retirements"})
     @RequiresPermission
     public OrgTree tree(@RequestParam(name = "date", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, AuthUser user) {
