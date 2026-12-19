@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
 import {
-  tenantRoleApi, validateRoleName,
+  tenantRoleApi, validateRoleName, WORK_PERMS,
   type RoleMember, type TenantRole, type TenantRoleApi, type TenantRoles,
 } from '../api/tenantRoles';
 import { canManageRoles } from '../nav';
+import { RoleScreenPermPanel } from './RoleScreenPermPanel';
 import { RoleUserSheet } from './RoleUserSheet';
 import { useData, useStore } from '../state/store';
 
@@ -32,7 +33,12 @@ export function TenantRolesPage() {
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
-interface Editing { roleCode: string | null; roleName: string; permissions: string[]; permEditable: boolean }
+interface Editing { roleCode: string | null; roleName: string; permissions: string[]; permEditable: boolean; copyFrom?: string }
+
+const TABS = ['역할·사번', '화면 권한'] as const;
+type Tab = (typeof TABS)[number];
+/** 기능 권한 구역에 보이는 권한(작업 권한은 화면 권한으로 옮겨 숨긴다, 설계 4장). */
+const isFeaturePerm = (code: string) => !WORK_PERMS.includes(code);
 
 /** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. */
 export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantRoleApi; toast: (text: string) => void; currentEnterCd?: string }) {
@@ -44,6 +50,8 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
   const [usage, setUsage] = useState<{ role: TenantRole; members: RoleMember[] } | null>(null);
   const [newLogin, setNewLogin] = useState('');
   const [sheetRole, setSheetRole] = useState('');
+  const [tab, setTab] = useState<Tab>('역할·사번');
+  const [screenRole, setScreenRole] = useState('');
 
   const fail = useCallback((e: unknown) => toast(errText(e, '알 수 없는 오류가 발생했어요')), [toast]);
 
@@ -62,6 +70,12 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
     setEditing({ roleCode: r.roleCode, roleName: r.roleName, permissions: [...r.permissions], permEditable: r.permEditable });
     setFormError(null);
   };
+  /** 역할 복사: 기존 역할을 원본으로 새 역할(기능 권한·화면 권한 복사, #251). */
+  const openCopy = (r: TenantRole) => {
+    setEditing({ roleCode: null, roleName: `${r.roleName} 복사본`.slice(0, 50), permissions: [...r.permissions], permEditable: true, copyFrom: r.roleCode });
+    setFormError(null);
+  };
+  const openScreens = (r: TenantRole) => { setScreenRole(r.roleCode); setTab('화면 권한'); };
   const togglePerm = (code: string) => setEditing((e) => e && ({
     ...e, permissions: e.permissions.includes(code) ? e.permissions.filter((p) => p !== code) : [...e.permissions, code],
   }));
@@ -74,10 +88,11 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
     setSaving(true);
     try {
       const req = { roleName: editing.roleName.trim(), permissions: editing.permissions };
-      const r = editing.roleCode ? await api.update(editing.roleCode, req) : await api.create(req);
+      const r = editing.roleCode ? await api.update(editing.roleCode, req)
+        : await api.create(editing.copyFrom ? { ...req, copyFrom: editing.copyFrom } : req);
       setEditing(null);
       setReload((n) => n + 1);
-      toast(`${r.roleName} 역할을 ${editing.roleCode ? '저장' : '만들'}었어요`);
+      toast(`${r.roleName} 역할을 ${editing.roleCode ? '저장' : editing.copyFrom ? '복사해 만들' : '만들'}었어요`);
     } catch (ex) {
       setFormError(errText(ex, '저장하지 못했어요'));
     } finally {
@@ -129,8 +144,16 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
         }
       />
 
+      <div className="section-stack">
+      <Segmented options={TABS} value={tab} onChange={setTab} label="역할·권한 탭" />
+      {tab === '화면 권한' && data !== null && (
+        <RoleScreenPermPanel api={api} defs={data} role={screenRole} onRoleChange={setScreenRole}
+          onSaved={() => setReload((n) => n + 1)} toast={toast} />
+      )}
+      {tab === '역할·사번' && (
+      <>
       <Card i={1}>
-        <CardHead title="역할 목록" sub="기본 역할은 지울 수 없어요. 사용 중인 역할은 사용처에서 먼저 빼야 지울 수 있어요" />
+        <CardHead title="역할 목록"sub="기본 역할은 지울 수 없어요. 사용 중인 역할은 사용처에서 먼저 빼야 지울 수 있어요" />
         {data === null ? (
           <p className="muted code-empty">불러오는 중…</p>
         ) : (
@@ -144,12 +167,14 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
                   <td className="table__main">
                     {r.roleName} {r.builtin && <Badge>기본</Badge>} {r.computed && <Badge tone="amber">자동</Badge>}
                   </td>
-                  <td className="hide-sm sm">{r.permissions.length === 0 ? '—' : r.permissions.map(permName).join(', ')}</td>
+                  <td className="hide-sm sm">{r.permissions.filter(isFeaturePerm).length === 0 ? '—' : r.permissions.filter(isFeaturePerm).map(permName).join(', ')}</td>
                   <td className="nowrap" data-label="사용">{r.userCount === null ? '자동' : `${r.userCount}명`}</td>
                   <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost" onClick={() => setSheetRole(r.roleCode)} aria-label={`${r.roleName} 사번 보기`}
                       aria-pressed={sheetRole === r.roleCode}>사번 보기</button>
+                    <button className="btn btn--ghost" onClick={() => openScreens(r)} aria-label={`${r.roleName} 화면 권한`}>화면 권한</button>
                     <button className="btn btn--ghost" onClick={() => openEdit(r)} aria-label={`${r.roleName} 수정`}>수정</button>
+                    <button className="btn btn--ghost" onClick={() => openCopy(r)} aria-label={`${r.roleName} 복사`}>복사</button>
                     {!r.computed && (
                       <button className="btn btn--ghost" onClick={() => void openUsage(r)} aria-label={`${r.roleName} 사용처`}>사용처</button>
                     )}
@@ -174,8 +199,11 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
         <RoleUserSheet api={api} defs={data} role={sheetRole} onRoleChange={setSheetRole}
           onChanged={() => setReload((n) => n + 1)} reloadKey={reload} toast={toast} />
       )}
+      </>
+      )}
+      </div>
 
-      <Modal open={editing !== null} onClose={close} title={editing?.roleCode ? '역할 수정' : '역할 추가'}>
+      <Modal open={editing !== null} onClose={close} title={editing?.roleCode ? '역할 수정' : editing?.copyFrom ? '역할 복사' : '역할 추가'}>
         {editing && (
           <form className="form" onSubmit={(e) => void submit(e)} noValidate>
             <label className="field">
@@ -183,9 +211,13 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
               <input className="input" aria-label="역할 이름" value={editing.roleName}
                 onChange={(e) => { const v = e.target.value; setEditing((x) => x && ({ ...x, roleName: v })); }} />
             </label>
-            <fieldset className="field" aria-label="권한">
-              <span className="field__label">권한{!editing.permEditable && ' — 이 역할은 권한을 바꿀 수 없어요'}</span>
-              {(data?.permissions ?? []).map((p) => (
+            {editing.copyFrom && (
+              <p className="muted sm">원본 역할의 기능 권한과 모든 법인의 화면 권한을 그대로 복사해요. 화면 권한은 만든 뒤 "화면 권한" 탭에서 고쳐요</p>
+            )}
+            <fieldset className="field" aria-label="기능 권한">
+              <span className="field__label">기능 권한 (개인정보 열람·법인·역할 관리 등){!editing.permEditable && ' — 이 역할은 권한을 바꿀 수 없어요'}</span>
+              <span className="muted sm">화면별 조회·저장·삭제는 "화면 권한" 탭에서 정해요</span>
+              {(data?.permissions ?? []).filter((p) => isFeaturePerm(p.permCode)).map((p) => (
                 <label key={p.permCode} className="sm">
                   <input type="checkbox" aria-label={`권한 ${p.permCode}`} checked={editing.permissions.includes(p.permCode)}
                     disabled={!editing.permEditable} onChange={() => togglePerm(p.permCode)} /> {p.permName}

@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMockTenantRoleApi, httpTenantRoleApi, validateRoleName } from '../api/tenantRoles';
+import { createMockTenantRoleApi, httpTenantRoleApi, LOCK_ALWAYS_VIEW, LOCK_GROUP_ADMIN, validateRoleName } from '../api/tenantRoles';
+import { ApiError } from '../api/types';
 import { canManageRoles, navGroupsFor } from '../nav';
 import { TenantRoleManager } from './TenantRolesPage';
 
@@ -224,6 +225,112 @@ describe('TenantRoleManager', () => {
       expect(sheet().tagName).toBe('UL');
       expect(sheet().querySelectorAll('li')).toHaveLength(3);
       expect(sheet().textContent).toContain('가짜 인사');
+    });
+  });
+
+  describe('화면별 조회·저장·삭제 표 (#251)', () => {
+    const tab = async (name: string) => {
+      const el = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === name)!;
+      await click(el);
+    };
+    const box = (label: string) => q<HTMLInputElement>(`[aria-label="${label}"]`);
+    const pickRole = async (code: string) => {
+      const el = q<HTMLSelectElement>('[aria-label="화면 권한 역할"]');
+      await act(async () => { el.value = code; el.dispatchEvent(new Event('change', { bubbles: true })); });
+      await flush();
+    };
+
+    it('체크 → 저장(바뀐 칸 요약) → 영향받는 사용자 수 → 그 역할 사용자의 화면·버튼 권한이 바뀐다', async () => {
+      const { api, toast } = await mount();
+      await tab('화면 권한');
+      await pickRole('HR');
+      // 대메뉴는 접혀 있다가 펼치면 화면이 보인다.
+      expect(host.querySelector('[aria-label="메뉴 관리 저장"]')).toBeNull();
+      await click(button('시스템관리 펼치기'));
+      expect(box('메뉴 관리 조회').checked).toBe(false);
+      // 저장을 켜면 조회도 자동으로 켜진다.
+      await click(box('메뉴 관리 저장'));
+      expect(box('메뉴 관리 조회').checked).toBe(true);
+      expect(q('[aria-label="바뀐 칸 수"]').textContent).toBe('바뀐 칸 2개');
+
+      await click(button('화면 권한 저장'));
+      const summary = q('[aria-label="바뀐 칸 요약"]').textContent ?? '';
+      expect(summary).toContain('메뉴 관리 조회 켜짐');
+      expect(summary).toContain('메뉴 관리 저장 켜짐');
+      await click(button('저장 확인'));
+      expect(toast).toHaveBeenCalledWith('인사담당자 화면 권한을 저장했어요');
+      expect(q('[aria-label="저장 결과"]').textContent).toContain('바뀐 칸 2개, 영향받는 사용자 2명');
+
+      // 그 역할 사용자(hr01)의 화면 권한이 바뀐다 — 사번별 목록에서 확인.
+      const hr01 = (await api.users({ q: 'hr01' })).rows[0];
+      expect(hr01.screens.find((s) => s.screenId === 'menus')).toMatchObject({ view: true, write: true, delete: false, fromRoles: ['HR'] });
+      await tab('역할·사번');
+      await click(button('hr01 권한 펼치기'));
+      const row = [...q('[aria-label="hr01 화면 권한"]').querySelectorAll('tbody tr')].find((tr) => tr.textContent?.includes('메뉴 관리'));
+      expect(row?.textContent).toContain('인사담당자');
+    });
+
+    it('대메뉴 단위 일괄 체크는 저장·삭제와 조회를 함께 켜고, 조회를 끄면 저장·삭제도 꺼진다', async () => {
+      await mount();
+      await tab('화면 권한');
+      await pickRole('EMPLOYEE');
+      await click(button('인사 펼치기'));
+      await click(box('인사 전체 삭제'));
+      expect(box('인사정보 삭제').checked).toBe(true);
+      expect(box('조직도 삭제').checked).toBe(true);
+      expect(box('조직도 조회').checked).toBe(true);
+      await click(box('조직도 조회'));
+      expect(box('조직도 삭제').checked).toBe(false);
+      expect(box('인사 전체 삭제').checked).toBe(false);
+    });
+
+    it('잠금 방지: 그룹 관리자 관리 화면·홈 조회는 잠기고 안내하며, 서버 거부 안내를 그대로 보여 준다', async () => {
+      const base = createMockTenantRoleApi();
+      const api = { ...base, saveScreenPerms: vi.fn(async () => { throw new ApiError(409, '활성 그룹 관리자가 없어 권한을 바꿀 수 없어요. 그룹 관리자를 먼저 지정해 주세요'); }) };
+      await act(async () => { root.render(<TenantRoleManager api={api} toast={vi.fn()} />); });
+      await flush();
+      await tab('화면 권한');
+      await pickRole('GROUP_ADMIN');
+      await click(button('시스템관리 펼치기'));
+      await click(button('홈 펼치기'));
+      expect(box('역할·권한 조회').disabled).toBe(true);
+      expect(box('메뉴 관리 삭제').disabled).toBe(true);
+      expect(box('메뉴 관리 삭제').title).toBe(LOCK_GROUP_ADMIN);
+      expect(box('홈 조회').disabled).toBe(true);
+      expect(q('[aria-label="잠금 방지 안내"]').textContent).toContain(LOCK_GROUP_ADMIN);
+      // 일괄 해제해도 잠긴 칸은 켜진 채로 남는다.
+      await click(box('시스템관리 전체 저장'));
+      await click(box('시스템관리 전체 저장'));
+      expect(box('역할·권한 저장').checked).toBe(true);
+      expect(box('공통코드 저장').checked).toBe(false);
+
+      // 일괄 저장을 켰다 끄면 조회는 켜진 채로 남아 바뀐 칸이 된다.
+      expect(box('공통코드 조회').checked).toBe(true);
+      await click(button('화면 권한 저장'));
+      await click(button('저장 확인'));
+      expect(q('[role="alert"]').textContent).toContain('활성 그룹 관리자가 없어');
+    });
+
+    it('서버(가짜 API)도 잠금 방지 칸을 빼면 거부한다', async () => {
+      const api = createMockTenantRoleApi();
+      await expect(api.saveScreenPerms('GROUP_ADMIN', [
+        { screenId: 'home', view: true, write: false, delete: false }, { screenId: 'settings', view: true, write: false, delete: false },
+      ])).rejects.toThrow(LOCK_GROUP_ADMIN);
+      await expect(api.saveScreenPerms('HR', [{ screenId: 'home', view: true, write: false, delete: false }])).rejects.toThrow(LOCK_ALWAYS_VIEW);
+    });
+
+    it('역할 복사: 기존 역할을 원본으로 기능·화면 권한을 복사하고, 작업 권한은 목록에 숨기되 값은 유지한다', async () => {
+      const { api, toast } = await mount();
+      await click(button('인사담당자 복사'));
+      expect(q<HTMLInputElement>('[aria-label="역할 이름"]').value).toBe('인사담당자 복사본');
+      expect(host.querySelector('[aria-label="권한 EMP_WRITE"]')).toBeNull();
+      expect(box('권한 EMP_READ_ALL').checked).toBe(true);
+      await submitModal();
+      expect(toast).toHaveBeenCalledWith('인사담당자 복사본 역할을 복사해 만들었어요');
+      const copy = (await api.list()).roles.find((r) => r.roleName === '인사담당자 복사본')!;
+      expect(copy.permissions).toEqual(['EMP_READ_ALL', 'EMP_WRITE']);
+      const t = await api.screenPerms();
+      expect(t.roles[copy.roleCode]).toEqual(t.roles.HR);
     });
   });
 });
