@@ -5,6 +5,8 @@ import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.payroll.PayrollInputService.CancelRequest;
 import com.glassehr.payroll.PayrollInputService.CollectResult;
 import com.glassehr.payroll.PayrollInputService.ManualRequest;
@@ -31,10 +33,13 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/payroll-inputs/{month}/comp-leave-expired — 보상휴가 기한 경과 미사용분 반영</li>
  * </ul>
  * 근태 연장·야간·휴일 분은 근태 월 마감(REVIEW → CLOSED) 때 자동으로 들어간다.
+ * 화면 권한은 급여 입력 원장(payrollInputs, #250). 조회·수기 입력·보상휴가 반영은 HTTP 메서드대로, 취소는 기록을 무효로
+ * 만들어 삭제(docs/menu-permission-design.md 3.4). 기능 권한 PAYROLL_CLOSE 는 그대로 함께 검사한다.
  */
 @RestController
 @RequiresModule(TenantModules.PAYROLL)
 @RequestMapping("/api/payroll-inputs")
+@Screen("payrollInputs")
 public class PayrollInputController {
 
     private final PayrollInputService service;
@@ -60,6 +65,7 @@ public class PayrollInputController {
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
+    @Screen(value = "payrollInputs", action = ScreenAction.DELETE)
     @PostMapping("/{id:[0-9]+}/cancel")
     public Row cancel(@PathVariable long id, @RequestBody(required = false) CancelRequest req, AuthUser user) {
         return service.cancel(user, id, req);

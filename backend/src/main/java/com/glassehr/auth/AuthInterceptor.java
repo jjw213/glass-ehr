@@ -284,7 +284,9 @@ public class AuthInterceptor implements HandlerInterceptor {
             return reject(res, HttpStatus.FORBIDDEN, SUPPORT_BLOCKED, SUPPORT_BLOCKED_MESSAGE);
         }
         RequiresPermission rp = hm.getMethodAnnotation(RequiresPermission.class);
-        boolean allowed = rp != null && (rp.value().length == 0 || user.hasAny(rp.value()));
+        boolean allowed = rp != null && ((rp.value().length == 0 && rp.orViewScreen().isEmpty())
+                || user.hasAny(rp.value())
+                || (!rp.orViewScreen().isEmpty() && user.can(rp.orViewScreen(), ScreenAction.VIEW)));
         if (!allowed) {
             if (audit != null) {
                 privacyLog.log(user, targetEmpId(req), audit.item(), audit.action(), PrivacyAccessLog.Result.DENIED,

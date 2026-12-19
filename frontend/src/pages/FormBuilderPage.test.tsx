@@ -150,6 +150,24 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     expect(avail.find((f) => f.name === '선물 신청')?.fields.map((f) => f.label)).toEqual(['기념일', '금액(원)']);
   });
 
+  it('양식 관리 화면 저장 권한이 없으면 새 양식·설정 저장·버전 게시·결재선 저장 버튼을 숨긴다(#250)', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    await act(async () => {
+      root.render(<FormBuilder api={api} codeApi={createMockCodeApi()} orgApi={createMockOrgApi()} targetApi={createMockTargetRuleApi()} today={TODAY} canWrite={false} />);
+    });
+    await flush();
+    expect(fieldList().querySelectorAll('li').length).toBe(CONDOLENCE_FIELDS.length);
+    for (const t of ['새 양식', '설정 저장', '새 버전 게시', '결재선 저장']) expect(() => button(t)).toThrow();
+  });
+
+  it('신청서 화면 저장 권한이 없으면 신청 버튼 대신 안내를 보인다(#250)', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    await act(async () => { root.render(<FormRequests api={api} codeApi={createMockCodeApi()} canWrite={false} />); });
+    await flush();
+    expect(() => button('신청')).toThrow();
+    expect(host.textContent).toContain('신청 권한이 없어요');
+  });
+
   it('사원은 칸 정의로 만든 화면에서 신청하고, 조건부 필수 칸을 안내받는다', async () => {
     const api = createMockFormApi({ today: TODAY });
     await act(async () => { root.render(<FormRequests api={api} codeApi={createMockCodeApi()} />); });

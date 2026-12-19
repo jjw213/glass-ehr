@@ -120,6 +120,18 @@ describe('신청 화면과 결재함', () => {
   }
   const modal = () => document.body.querySelector<HTMLElement>('.approval-doc')!;
 
+  it('전자결재 화면 저장 권한이 없으면 문서는 보이고 승인·반려 버튼은 숨긴다(#250)', async () => {
+    const apis = createMockApis();
+    await apis.overtime.create({ ...base, startAt: '2099-03-10T19:00' });
+    await act(async () => { root.render(<ApprovalInbox api={apis.approvals} canWrite={false} />); });
+    await flush();
+    await act(async () => { host.querySelector<HTMLElement>('tbody tr')!.click(); });
+    await flush();
+    expect(modal().textContent).toContain('1단계');
+    expect(byText(modal(), 'button', '승인')).toBeUndefined();
+    expect(byText(modal(), 'button', '반려')).toBeUndefined();
+  });
+
   it('결재할 문서를 열어 승인하면 단계와 이력이 바뀌고 신청이 승인된다', async () => {
     const apis = await inboxWithOneDoc();
     expect(modal().textContent).toContain('1단계');

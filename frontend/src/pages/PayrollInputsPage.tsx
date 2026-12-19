@@ -7,7 +7,7 @@ import {
 } from '../api/payrollInputs';
 import type { EmployeeSummary } from '../api/employees';
 import { seoulToday } from '../api/employees';
-import { canManagePayrollInputs } from '../nav';
+import { canManagePayrollInputs, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 
 /**
@@ -18,7 +18,8 @@ import { useData, useStore } from '../state/store';
 export function PayrollInputsPage() {
   const { me } = useData();
   const { toast } = useStore();
-  if (!canManagePayrollInputs(me.permissions)) {
+  // 기능 권한 PAYROLL_CLOSE 와 화면 권한(#250, payrollInputs)을 함께 본다. 서버가 둘 다 다시 막는다.
+  if (!canManagePayrollInputs(me.permissions) || !canScreen(me.screens, 'payrollInputs', 'VIEW')) {
     return (
       <>
         <PageHead title="급여 입력 원장" />
@@ -28,7 +29,8 @@ export function PayrollInputsPage() {
       </>
     );
   }
-  return <PayrollInputLedger api={payrollInputApi} toast={toast} />;
+  return <PayrollInputLedger api={payrollInputApi} toast={toast}
+    canWrite={canScreen(me.screens, 'payrollInputs', 'WRITE')} canDelete={canScreen(me.screens, 'payrollInputs', 'DELETE')} />;
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -65,7 +67,10 @@ function StageLine({ p, label }: { p: PeriodView | null | 'error'; label: string
   );
 }
 
-export function PayrollInputLedger({ api, toast, initialMonth }: { api: PayrollInputApi; toast: (text: string) => void; initialMonth?: string }) {
+/** canWrite = 수기 입력·보상휴가 반영(화면 저장), canDelete = 취소(화면 삭제, 설계 3.4). 버튼 표시용이며 서버가 다시 막는다. */
+export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, canDelete = true }: {
+  api: PayrollInputApi; toast: (text: string) => void; initialMonth?: string; canWrite?: boolean; canDelete?: boolean;
+}) {
   const [month, setMonth] = useState(initialMonth ?? seoulToday().slice(0, 7));
   const [showCancelled, setShowCancelled] = useState(false);
   const [rows, setRows] = useState<PayrollInputRow[] | null>(null);
@@ -219,9 +224,9 @@ export function PayrollInputLedger({ api, toast, initialMonth }: { api: PayrollI
         <CardHead
           title={`${month} 처리 단계`}
           right={
-            <Actions primary={<button type="button" className="btn btn--primary" disabled={locked || busy} onClick={openForm}><LuPlus /> 수기 입력</button>}>
+            <Actions primary={canWrite && <button type="button" className="btn btn--primary" disabled={locked || busy} onClick={openForm}><LuPlus /> 수기 입력</button>}>
               <button type="button" className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로고침"><LuRefreshCw /></button>
-              <button type="button" className="glass pill" disabled={locked || busy} onClick={() => void collect()}>보상휴가 기한 경과분 반영</button>
+              {canWrite && <button type="button" className="glass pill" disabled={locked || busy} onClick={() => void collect()}>보상휴가 기한 경과분 반영</button>}
             </Actions>
           }
         />
@@ -277,7 +282,7 @@ export function PayrollInputLedger({ api, toast, initialMonth }: { api: PayrollI
                           {r.status === 'CANCELLED' && r.cancelReason && <span className="muted sm"> {r.cancelReason}</span>}
                         </td>
                         <td className="btn-row code-table__actions">
-                          {r.status === 'ACTIVE' && (
+                          {r.status === 'ACTIVE' && canDelete && (
                             <button type="button" className="glass pill" disabled={locked || busy} title={locked ? LOCK_REASON : undefined} onClick={() => openCancel(r)}>취소</button>
                           )}
                         </td>

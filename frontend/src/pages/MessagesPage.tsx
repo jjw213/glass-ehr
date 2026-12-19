@@ -4,6 +4,7 @@ import { Card, PageHead, Avatar, cx } from '../components/ui';
 import { useData, useStore } from '../state/store';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { useSupportBlocked } from '../state/support';
+import { canScreen } from '../nav';
 import { seoulToday } from '../api/employees';
 import {
   formatMessageTime, isSystemMessage, MAX_MESSAGE_LENGTH, mergeMessages, messageError, threadDept, threadTitle, type ChatMessage,
@@ -26,7 +27,9 @@ export function MessagesPage() {
 /** 대화방 목록은 Spring /api/threads, 본문은 대화방을 열 때 페이지로 받는다. */
 function MessagesView() {
   const { send, loadMessages, markRead, refreshThreads, toast, dept } = useStore();
-  const { threads } = useData();
+  const { threads, me } = useData();
+  // 보내기·읽음 표시는 메시지 화면 저장 권한(#250). 없으면 입력칸을 숨기고 읽음 처리를 부르지 않는다(서버가 다시 막는다).
+  const canWrite = canScreen(me.screens, 'messages', 'WRITE');
   const mobile = useIsMobile();
   const [selId, setSelId] = useState<number | null>(mobile ? null : threads[0]?.id ?? null);
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);
@@ -106,8 +109,8 @@ function MessagesView() {
 
   // 현재 대화방 본문 조회가 성공한 뒤에만 읽음 처리한다.
   useEffect(() => {
-    if (selId != null && loadedThreadId === selId && sel?.unread) markRead(selId);
-  }, [selId, loadedThreadId, sel?.unread, markRead]);
+    if (canWrite && selId != null && loadedThreadId === selId && sel?.unread) markRead(selId);
+  }, [canWrite, selId, loadedThreadId, sel?.unread, markRead]);
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     const body = bodyRef.current;
@@ -196,10 +199,12 @@ function MessagesView() {
               ))}
               <div ref={endRef} />
             </div>
-            <form className="chat__input" onSubmit={submit}>
-              <input className="input" value={text} aria-label={`메시지(최대 ${MAX_MESSAGE_LENGTH}자)`} onChange={(e) => setText(e.target.value)} placeholder={`${threadTitle(sel)}님에게 메시지 보내기`} />
-              <button className="btn btn--primary icon-only" aria-label="보내기" disabled={!text.trim() || sending}><LuSend /></button>
-            </form>
+            {canWrite ? (
+              <form className="chat__input" onSubmit={submit}>
+                <input className="input" value={text} aria-label={`메시지(최대 ${MAX_MESSAGE_LENGTH}자)`} onChange={(e) => setText(e.target.value)} placeholder={`${threadTitle(sel)}님에게 메시지 보내기`} />
+                <button className="btn btn--primary icon-only" aria-label="보내기" disabled={!text.trim() || sending}><LuSend /></button>
+              </form>
+            ) : <p className="muted sm" role="note">메시지를 보낼 권한이 없어요</p>}
           </Card>
         )}
       </div>
