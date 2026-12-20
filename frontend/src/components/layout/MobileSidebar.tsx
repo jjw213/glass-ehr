@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { LuChevronRight, LuChevronLeft, LuChevronDown, LuSearch, LuSun, LuMoon, LuLogOut, LuCommand, LuMenu, LuBell } from 'react-icons/lu';
+import { LuChevronRight, LuChevronLeft, LuChevronDown, LuSearch, LuSun, LuMoon, LuLogOut, LuCommand, LuMenu, LuBell, LuKeyRound } from 'react-icons/lu';
 import { groupIdOf, navById, navGroupsFor, type NavGroup, type NavItem } from '../../nav';
 
 const SettingsIcon = navById('settings').icon;
@@ -7,6 +7,7 @@ import { useData, useStore } from '../../state/store';
 import { useSession } from '../../state/session';
 import { Avatar, Toggle, cx } from '../ui';
 import { EnterSwitcher } from './EnterSwitcher';
+import { useMyPassword } from './MyPassword';
 
 /**
  * Glass sidebar for phones (video 3):
@@ -24,6 +25,7 @@ export function MobileSidebar() {
   // 서버 메뉴(#246) 배치·이름. 받기 전·실패면 nav.ts 기본값
   const groups = useMemo(() => navGroupsFor(me.role, me.permissions, me.modules, menu, me.screens), [me.role, me.permissions, me.modules, menu, me.screens]);
   const [open, setOpen] = useState(false);
+  const password = useMyPassword();
   const [q, setQ] = useState('');
   /** 펼쳐 둔 대메뉴(NavGroupHead.id). 처음에는 지금 화면이 속한 대메뉴만 펼친다. */
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([groupIdOf(groups, page)]));
@@ -302,10 +304,14 @@ export function MobileSidebar() {
               <strong>{ME.name}</strong>
               <span>{ME.loginId}</span>
             </div>
+            {password.available && (
+              <button onClick={() => { setOpen(false); password.open(); }} aria-label="비밀번호 변경"><LuKeyRound /></button>
+            )}
             <button onClick={() => logout(false)} aria-label="로그아웃"><LuLogOut /></button>
           </div>
         </div>
       </aside>
+      {password.dialog}
     </>
   );
 }

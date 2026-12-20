@@ -30,7 +30,8 @@ class ControllerModuleCoverageTest {
      */
     private static final List<String> AUTH_APIS = List.of("AuthController.me", "LoginController.switchEnter",
             "LoginController.switchTargets", "SupportLoginController.current", "SupportLoginController.end",
-            "SupportLoginHistoryController.mine", "SupportLoginHistoryController.myDetail");
+            "SupportLoginHistoryController.mine", "SupportLoginHistoryController.myDetail",
+            "MyPasswordController.rule", "MyPasswordController.change");
 
     private static List<Class<?>> controllers() throws ClassNotFoundException {
         ClassPathScanningCandidateComponentProvider scan = new ClassPathScanningCandidateComponentProvider(false);
@@ -90,6 +91,8 @@ class ControllerModuleCoverageTest {
                 // 지원 전환 상태·종료(#197) — 어느 모듈을 구독하든 전환을 끝낼 수 있어야 한다
                 "SupportLoginController.current", "SupportLoginController.end",
                 // 내 계정 접속 기록(#199) — 누가 내 계정으로 봤는지는 구독과 무관하게 본다
-                "SupportLoginHistoryController.mine", "SupportLoginHistoryController.myDetail");
+                "SupportLoginHistoryController.mine", "SupportLoginHistoryController.myDetail",
+                // 내 비밀번호 변경(#255) — 구독과 무관하게 로그인한 사용자 모두
+                "MyPasswordController.rule", "MyPasswordController.change");
     }
 }

@@ -42,13 +42,21 @@ class LoginSchemaScriptTest {
     @Test
     void 접속기록_CHECK_값은_enum과_같다() throws IOException {
         String sql = sql();
-        // 이벤트 목록은 V033 이 ENTER_SWITCH 를 더해 다시 만든 제약이 최신이다.
-        assertThat(inList(switchSql(), "ck_login_log_event CHECK \\(event_code IN \\(([^)]*)\\)\\)"))
-                .isEqualTo(names(LoginAccessLog.Event.class));
-        // 실패 사유 목록은 V071(#205)이 SSO_REQUIRED·SSO_NO_MATCH 를 더해 다시 만든 제약이 최신이다(그 전은 V051).
+        // 이벤트·실패 사유 목록은 V100(#255)이 비밀번호 변경을 더해 다시 만든 제약이 최신이다(그 전은 V033·V071).
         assertThat(sql).contains("fail_reason IN (");
-        String latest = new ClassPathResource("db/oracle/V071__tenant_sso.sql").getContentAsString(StandardCharsets.UTF_8);
-        assertThat(inList(latest, "fail_reason IN \\(([^)]*)\\)")).isEqualTo(names(LoginAccessLog.FailReason.class));
+        String latest = new ClassPathResource("db/oracle/V100__password_change_log.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        assertThat(inList(latest, "ck_login_log_event CHECK \\(event_code IN \\(([^)]*)\\)\\)"))
+                .isEqualTo(names(LoginAccessLog.Event.class));
+        // 로그인 실패 사유 목록과 비밀번호 변경 실패 사유 목록을 합치면 enum 과 같다.
+        Matcher m = Pattern.compile("fail_reason IN \\(([^)]*)\\)").matcher(latest);
+        Set<String> reasons = new java.util.HashSet<>();
+        while (m.find()) {
+            Arrays.stream(m.group(1).split(",")).map(s -> s.strip().replace("'", "")).forEach(reasons::add);
+        }
+        assertThat(reasons).isEqualTo(names(LoginAccessLog.FailReason.class));
+        assertThat(latest).contains("event_code = 'PASSWORD_CHANGE_FAIL' AND fail_reason IN ('BAD_PASSWORD', 'LOCKED', "
+                + "'POLICY_VIOLATION')");
     }
 
     @Test

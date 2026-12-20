@@ -1,6 +1,6 @@
 package com.glassehr.trial;
 
-import java.nio.charset.StandardCharsets;
+import com.glassehr.auth.PasswordPolicy;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -20,9 +20,6 @@ public record TrialForm(String companyName, String contactName, String email, St
     static final int MAX_COMPANY = 100;
     static final int MAX_CONTACT = 50;
     static final int MAX_EMAIL = 254;
-    static final int MIN_PASSWORD = 8;
-    /** BCrypt 입력 한도(바이트). EnterCompanyAdminService 와 같다. */
-    static final int MAX_PASSWORD_BYTES = 72;
 
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
     /** 숫자와 하이픈, 숫자 9~11자리(유선·휴대전화). */
@@ -70,10 +67,11 @@ public record TrialForm(String companyName, String contactName, String email, St
         if (!BAND_HEADCOUNT.containsKey(headcountBand)) {
             throw new InvalidException("상시근로자 수 구간을 골라 주세요");
         }
-        if (password.length() < MIN_PASSWORD
-                || password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
-            throw new InvalidException("비밀번호는 " + MIN_PASSWORD + "자 이상, " + MAX_PASSWORD_BYTES
-                    + "바이트(영문·숫자 " + MAX_PASSWORD_BYTES + "자, 한글 24자) 이하로 입력해 주세요");
+        // 비밀번호 규칙은 PasswordPolicy 한 곳(#255). 체험은 법인이 아직 없어 기본 최소 길이, 아이디는 체험 관리자 아이디.
+        String pwProblem = PasswordPolicy.violation(password, PasswordPolicy.DEFAULT_MIN_LENGTH,
+                TrialService.ADMIN_LOGIN_ID);
+        if (pwProblem != null) {
+            throw new InvalidException(pwProblem);
         }
     }
 

@@ -48,7 +48,12 @@ public enum EnterSettingKey {
     /** 사원이 연장·휴일근로를 신청할 때 보상 방식을 고를 수 있는지(#161, 1 = 허용, 0 = 법인 기본 방식만). */
     OVERTIME_COMP_EMP_CHOICE("glassehr.overtime.comp-emp-choice", "사원 신청 시 보상 방식 선택(1=허용, 0=불가)", "", 0, 1),
     /** 보상휴가 사용기한(#161, 근로일부터 일수). 법정 수치가 아니라 회사가 정한다. 기한이 지난 미사용분은 수당 지급 대상. */
-    COMP_LEAVE_VALID_DAYS("glassehr.overtime.comp-leave-valid-days", "보상휴가 사용기한", "일", 1, 3650);
+    COMP_LEAVE_VALID_DAYS("glassehr.overtime.comp-leave-valid-days", "보상휴가 사용기한", "일", 1, 3650),
+    /**
+     * 비밀번호 최소 길이(#255, 저장소 주인 결정 2026-12-07). 관리자는 8 이상으로만 올릴 수 있다(8 미만 저장 거부).
+     * 상한 64 는 BCrypt 72바이트 한도 안에서 영문으로 채울 수 있는 운영 한계다. 규칙 검사는 {@link com.glassehr.auth.PasswordPolicy}.
+     */
+    PASSWORD_MIN_LENGTH("glassehr.auth.password-min-length", "비밀번호 최소 길이", "자", 8, 64);
 
     final String property;
     final String label;

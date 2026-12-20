@@ -102,6 +102,8 @@ glassehr:
     max-failed-attempts: ${AUTH_MAX_FAILED_ATTEMPTS:5}
     lock-duration: ${AUTH_LOCK_DURATION:30m}
     demo-password: ${DEMO_ACCOUNT_PASSWORD:}
+    # 비밀번호 최소 길이 기본값(#255). 법인 설정(PASSWORD_MIN_LENGTH)이 없을 때 쓴다. 8 미만이면 기동하지 않는다.
+    password-min-length: 8
   # 로그인 전 고객사 식별(#153, docs/saas-design.md 2.3). base-domain 을 넣으면 {slug}.{base-domain} 주소로 고객사를 정하고,
   # 비우면(기본) 로그인 화면에서 회사 코드를 입력한다. 회사 코드 확인은 같은 IP 가 code-check-max-failures 번 틀리면
   # code-check-window 동안 막고, 응답은 code-check-min-duration 보다 빨리 나가지 않는다. 법정 수치가 아니라 운영 설정이다.

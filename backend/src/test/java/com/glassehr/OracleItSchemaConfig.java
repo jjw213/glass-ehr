@@ -656,6 +656,14 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V099__menu_perm_change_log.sql"))
                     .execute(dataSource);
         }
+        Integer passwordChangeLog = jdbc.queryForObject("SELECT COUNT(*) FROM user_constraints"
+                + " WHERE constraint_name = 'CK_LOGIN_LOG_EVENT'"
+                + " AND INSTR(search_condition_vc, 'PASSWORD_CHANGE_FAIL') > 0", Integer.class);
+        if (passwordChangeLog == null || passwordChangeLog == 0) {
+            // #255: 비밀번호 변경 성공·실패와 실패 사유, 잠금 여부를 접속기록에 허용한다.
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V100__password_change_log.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
