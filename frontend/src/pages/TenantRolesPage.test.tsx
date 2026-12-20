@@ -250,6 +250,25 @@ describe('TenantRoleManager', () => {
       expect(document.body.textContent).not.toContain('Demo-Pass-2345-Kq');
     });
 
+    it('닫은 창의 초기화 응답이 다른 계정의 확인 창에 표시되지 않는다', async () => {
+      const { api } = await mount();
+      let finish!: () => void;
+      vi.spyOn(api, 'resetPassword').mockImplementationOnce((loginId) => new Promise((resolve) => {
+        finish = () => resolve({ loginId, temporaryPassword: 'Demo-Late-2345' });
+      }));
+      const modalButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.modal button')]
+        .find((b) => b.textContent === label)!;
+      await click(button('hr01 비밀번호 초기화'));
+      await click(modalButton('초기화'));
+      await click(modalButton('취소'));
+      await click(button('admin01 비밀번호 초기화'));
+      await act(async () => { finish(); });
+      expect(document.body.textContent).toContain('admin01) 계정의 비밀번호를 초기화할까요?');
+      expect(document.body.textContent).not.toContain('Demo-Late-2345');
+      expect(modalButton('복사')).toBeUndefined();
+      expect(modalButton('초기화').disabled).toBe(false);
+    });
+
     it('비밀번호 초기화 실패는 서버 안내를 보여 주고 임시 비밀번호 창을 열지 않는다', async () => {
       const { api, toast } = await mount();
       vi.spyOn(api, 'resetPassword').mockRejectedValue(new ApiError(400, "내 비밀번호는 사용자 메뉴의 '비밀번호 변경'에서 바꿔 주세요"));

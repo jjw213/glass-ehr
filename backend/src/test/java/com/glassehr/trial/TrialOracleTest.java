@@ -183,6 +183,7 @@ class TrialOracleTest {
         Cookie customer = trialLogin(id).andExpect(status().isOk()).andReturn().getResponse().getCookie(COOKIE);
         mvc.perform(get("/api/auth/me").cookie(customer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.tenantId").value(TrialService.tenantIdOf(id)))
+                .andExpect(jsonPath("$.passwordMustChange").value(true))
                 .andExpect(jsonPath("$.trialEndsAt").isNotEmpty())
                 // 체험 고객사는 모든 모듈과 모듈 하위 옵션이 켜져 있다(#154, #283).
                 .andExpect(jsonPath("$.modules").value(org.hamcrest.Matchers.contains(
@@ -192,6 +193,12 @@ class TrialOracleTest {
         assertThat(jdbc.queryForList("SELECT option_key FROM tenant_module_option WHERE tenant_id = ? AND enabled = 'Y'"
                 + " AND ends_at IS NULL ORDER BY option_key", String.class, TrialService.tenantIdOf(id)))
                 .containsExactlyInAnyOrderElementsOf(com.glassehr.tenant.TenantModuleOptions.ALL);
+        // 체험 첫 관리자도 첫 로그인 때 비밀번호를 바꾼 뒤 같은 세션으로 업무 API를 쓴다(#256).
+        mvc.perform(get("/api/employees").cookie(customer)).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("PASSWORD_CHANGE_REQUIRED"));
+        mvc.perform(csrf(post("/api/me/password")).cookie(customer).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"currentPassword\":\"" + PW + "\",\"newPassword\":\"It-only-trial-9!\"}"))
+                .andExpect(status().isNoContent());
         mvc.perform(get("/api/employees").cookie(customer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(7))
                 .andExpect(jsonPath("$[0].name").value(org.hamcrest.Matchers.startsWith("예시사원")));

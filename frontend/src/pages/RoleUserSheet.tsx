@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { LuChevronDown, LuChevronRight } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal } from '../components/ui';
 import type { PasswordResetResult, RoleUser, RoleUserPage, RoleUserSort, TenantRoleApi, TenantRoles } from '../api/tenantRoles';
@@ -139,17 +139,27 @@ export function RoleUserSheet({ api, defs, role, onRoleChange, onChanged, reload
   const [resetFor, setResetFor] = useState<RoleUser | null>(null);
   const [resetting, setResetting] = useState(false);
   const [issued, setIssued] = useState<PasswordResetResult | null>(null);
-  const closeReset = () => { setResetFor(null); setIssued(null); };
+  // 같은 계정의 창을 다시 열어도 이전 요청의 응답은 버린다.
+  const resetRequest = useRef(0);
+  const closeReset = () => {
+    resetRequest.current++;
+    setResetFor(null);
+    setIssued(null);
+    setResetting(false);
+  };
   const doReset = async () => {
-    if (!resetFor) return;
+    if (!resetFor || resetting) return;
+    const request = ++resetRequest.current;
     setResetting(true);
     try {
-      setIssued(await api.resetPassword(resetFor.loginId));
+      const result = await api.resetPassword(resetFor.loginId);
+      if (request === resetRequest.current) setIssued(result);
     } catch (ex) {
+      if (request !== resetRequest.current) return;
       setResetFor(null);
       fail(ex);
     } finally {
-      setResetting(false);
+      if (request === resetRequest.current) setResetting(false);
     }
   };
   const copy = async (text: string) => {
@@ -161,7 +171,7 @@ export function RoleUserSheet({ api, defs, role, onRoleChange, onChanged, reload
     }
   };
   const resetButton = (u: RoleUser) => (
-    <button className="btn btn--ghost" aria-label={`${u.loginId} 비밀번호 초기화`} onClick={() => setResetFor(u)}>비밀번호 초기화</button>
+    <button className="btn btn--ghost" disabled={resetFor !== null} aria-label={`${u.loginId} 비밀번호 초기화`} onClick={() => setResetFor(u)}>비밀번호 초기화</button>
   );
 
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
