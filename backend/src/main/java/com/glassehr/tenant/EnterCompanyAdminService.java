@@ -231,8 +231,10 @@ public class EnterCompanyAdminService {
         copied.put("approval_template", templates);
 
         LocalDateTime now = LocalDateTime.now(clock);
-        jdbc.update("INSERT INTO app_user (enter_cd, login_id, emp_id, active_yn, password_hash, password_changed_at)"
-                + " VALUES (?, ?, NULL, 'Y', ?, ?)", enterCd, loginId, passwordHash, Timestamp.valueOf(now));
+        // 첫 관리자 비밀번호는 다른 사람이 정해 준 값이라 첫 로그인 때 바꾸게 한다(#256, 법인 생성·체험 고객사 모두).
+        jdbc.update("INSERT INTO app_user (enter_cd, login_id, emp_id, active_yn, password_hash, password_changed_at,"
+                + " password_must_change_yn) VALUES (?, ?, NULL, 'Y', ?, ?, 'Y')", enterCd, loginId, passwordHash,
+                Timestamp.valueOf(now));
         jdbc.update("INSERT INTO app_user_role (enter_cd, login_id, role_code) VALUES (?, ?, ?)", enterCd, loginId,
                 FIRST_ADMIN_ROLE);
         return new CreateResult(new CompanyView(enterCd, name, bizRegNo, true, sortOrder), copied, skipped, loginId);

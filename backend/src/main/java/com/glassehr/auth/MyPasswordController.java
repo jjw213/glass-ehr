@@ -47,6 +47,7 @@ public class MyPasswordController {
     @GetMapping("/api/me/password")
     @RequiresPermission
     @ScreenExempt("내 비밀번호 변경 안내(모든 화면 공통 사용자 메뉴)")
+    @AllowedWhilePasswordMustChange
     public ResponseEntity<MyPasswordService.Rule> rule(AuthUser user) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.rule(user));
     }
@@ -54,10 +55,16 @@ public class MyPasswordController {
     @PostMapping("/api/me/password")
     @RequiresPermission
     @ScreenExempt("내 비밀번호 변경(모든 화면 공통 사용자 메뉴)")
+    @AllowedWhilePasswordMustChange
     public ResponseEntity<Void> change(@RequestBody(required = false) ChangeRequest body, AuthUser user,
             HttpServletRequest req) {
         service.change(user, body == null ? null : body.currentPassword(), body == null ? null : body.newPassword());
         endOtherSessions(user, req);
+        // 바꿨으니 변경 강제(#256)를 풀어 지금 세션으로 다른 화면을 쓴다. DB 표시는 서비스가 'N' 으로 바꿨다.
+        HttpSession session = req.getSession(false);
+        if (session != null) {
+            session.removeAttribute(AuthInterceptor.SESSION_PASSWORD_MUST_CHANGE);
+        }
         return ResponseEntity.noContent().build();
     }
 

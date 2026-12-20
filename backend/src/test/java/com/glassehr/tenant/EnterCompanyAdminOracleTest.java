@@ -30,6 +30,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @SpringBootTest
 @Transactional
+@org.springframework.test.context.TestPropertySource(properties = "glassehr.tenant.multi-company-enabled=true")
 @EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
 class EnterCompanyAdminOracleTest {
 
@@ -46,6 +47,9 @@ class EnterCompanyAdminOracleTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private com.glassehr.auth.LoginService login;
 
     @Autowired
     private PlatformTransactionManager tx;
@@ -133,6 +137,17 @@ class EnterCompanyAdminOracleTest {
                 String.class, NEW);
         assertThat(hash).startsWith("$2").doesNotContain(PW);
         assertThat(service.list(group)).extracting(CompanyView::enterCd).contains("C001", SRC, NEW).doesNotContain(OTHER);
+    }
+
+    @Test
+    void 새_법인_첫_관리자는_첫_로그인_때_비밀번호_변경을_강제한다() {
+        // #256: 다른 사람이 정해 준 초기 비밀번호라 변경 필요 'Y' 로 넣고, 로그인 결과가 세션에 변경 강제를 표시하게 한다.
+        create(NEW, "000-00-00193", SRC);
+        assertThat(jdbc.queryForObject("SELECT password_must_change_yn FROM app_user WHERE enter_cd = ?"
+                + " AND login_id = 'it.admin'", String.class, NEW)).isEqualTo("Y");
+        com.glassehr.auth.LoginService.Result r = login.login("T001", NEW, "it.admin", PW, "127.0.0.1");
+        assertThat(r.outcome()).isEqualTo(com.glassehr.auth.LoginService.Outcome.SUCCESS);
+        assertThat(r.passwordMustChange()).isTrue();
     }
 
     @Test

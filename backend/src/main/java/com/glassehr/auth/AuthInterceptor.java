@@ -63,6 +63,13 @@ public class AuthInterceptor implements HandlerInterceptor {
      * 그대로 두고 이 키만 더한다. 있으면 요청 주체는 대상자가 된다.
      */
     public static final String SESSION_SUPPORT_ID = "glassehr.support.id";
+    /**
+     * 관리자가 정해 준 비밀번호로 로그인해 먼저 바꿔야 하는 세션(#256). 값은 Boolean.TRUE. 있으면
+     * {@link AllowedWhilePasswordMustChange} API 말고는 403. 비밀번호를 바꾸면 지운다(MyPasswordController).
+     */
+    public static final String SESSION_PASSWORD_MUST_CHANGE = "glassehr.auth.passwordMustChange";
+    public static final String PASSWORD_CHANGE_REQUIRED = "PASSWORD_CHANGE_REQUIRED";
+    static final String PASSWORD_CHANGE_REQUIRED_MESSAGE = "비밀번호를 먼저 바꿔 주세요";
     static final String ATTR = AuthUser.class.getName();
     /** 전환 중 막는 동작(#197, 설계 3.2). */
     static final String SUPPORT_BLOCKED = "SUPPORT_BLOCKED";
@@ -171,6 +178,12 @@ public class AuthInterceptor implements HandlerInterceptor {
         return who.enterCd();
     }
 
+    /** 비밀번호를 먼저 바꿔야 하는 세션인가(#256). */
+    public static boolean passwordMustChange(HttpServletRequest req) {
+        HttpSession session = req.getSession(false);
+        return session != null && Boolean.TRUE.equals(session.getAttribute(SESSION_PASSWORD_MUST_CHANGE));
+    }
+
     private static String sessionLoginId(HttpServletRequest req) {
         HttpSession session = req.getSession(false);
         return session != null && session.getAttribute(SESSION_LOGIN_ID) instanceof String id ? id : null;
@@ -245,6 +258,14 @@ public class AuthInterceptor implements HandlerInterceptor {
             return reject(res, HttpStatus.FORBIDDEN, CSRF_REJECT);
         }
         AuthUser user = found.get();
+        // 관리자가 정해 준 비밀번호로 들어온 세션은 비밀번호를 바꾸기 전까지 내 정보·내 비밀번호 변경만 쓴다(#256).
+        if (passwordMustChange(req) && !hm.hasMethodAnnotation(AllowedWhilePasswordMustChange.class)) {
+            if (audit != null) {
+                privacyLog.log(user, targetEmpId(req), audit.item(), audit.action(), PrivacyAccessLog.Result.DENIED,
+                        req.getRequestURI());
+            }
+            return reject(res, HttpStatus.FORBIDDEN, PASSWORD_CHANGE_REQUIRED, PASSWORD_CHANGE_REQUIRED_MESSAGE);
+        }
         // 사용자 지원 전환 중(#197, 설계 2.2·2.4): 관리자 본인은 위에서 확인했다. 전환을 재검사해 대상자로 바꾸고,
         // 끝났으면(만료·권한 변경) 전환 표시를 지우고 요청을 실행하지 않는다. 다음 요청부터 관리자 본인 세션이다.
         Long supportId = sessionSupportId(req);

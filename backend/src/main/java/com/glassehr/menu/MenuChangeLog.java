@@ -37,7 +37,10 @@ public class MenuChangeLog {
     public static final String ROLE = "ROLE";
     /** 역할 부여·회수(현재 법인 계정). 키 = 역할 코드, 전후 = 계정 아이디. */
     public static final String ROLE_MEMBER = "ROLE_MEMBER";
-    static final Set<String> KINDS = Set.of(MENU_GROUP, MENU_ITEM, MENU_ORDER, ROLE_SCREEN, ROLE, ROLE_MEMBER);
+    /** 관리자 비밀번호 초기화(#256, V101). 키 = 계정 아이디, 후 = 계정 아이디와 변경 필요 표시. 임시 비밀번호는 남기지 않는다. */
+    public static final String PASSWORD_RESET = "PASSWORD_RESET";
+    static final Set<String> KINDS = Set.of(MENU_GROUP, MENU_ITEM, MENU_ORDER, ROLE_SCREEN, ROLE, ROLE_MEMBER,
+            PASSWORD_RESET);
 
     static final int PAGE_SIZE = 50;
     /** 한 번에 볼 수 있는 기간(일). 기간 없이 부르면 오늘까지 최근 이만큼. */

@@ -494,6 +494,14 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 비밀번호_초기화는_세션_법인_계정만이고_다른_고객사_계정은_404() throws Exception {
+        // #256: T001 관리자가 T002 법인 계정 아이디로 불러도 없는 계정과 같이 404, 그 계정 비밀번호는 그대로다.
+        mvc.perform(csrf(post("/api/admin/users/" + otherId + "/password-reset")).cookie(session("T001", A, adminId)))
+                .andExpect(status().isNotFound());
+        login(T002, other, otherId).andExpect(status().isOk()).andExpect(jsonPath("$.passwordMustChange").value(false));
+    }
+
+    @Test
     void 고객사_설정은_고객사마다_따로이고_세션_고객사만_바꾼다() throws Exception {
         Cookie t1 = session("T001", A, adminId);
         Cookie t2 = session(T002, other, otherId);
