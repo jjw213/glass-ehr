@@ -68,7 +68,7 @@ class MenuServiceTest {
         AuthUser user = new AuthUser("T001", "C001", "C001", "admin", null, Set.of(), Set.of(),
                 Set.of(), "127.0.0.1");
 
-        MyMenu menu = new MenuService(jdbc, t -> ALL_MODULES).myMenu(user);
+        MyMenu menu = new MenuService(jdbc, t -> ALL_MODULES, new MenuChangeLog(jdbc)).myMenu(user);
 
         verify(jdbc).query(contains("LEFT JOIN menu_item"), any(RowCallbackHandler.class), eq("C001"));
         verifyNoMoreInteractions(jdbc);
@@ -157,7 +157,7 @@ class MenuServiceTest {
     @Test
     void 필수_화면은_숨길_수_없다() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        MenuService service = new MenuService(jdbc, t -> ALL_MODULES);
+        MenuService service = new MenuService(jdbc, t -> ALL_MODULES, new MenuChangeLog(jdbc));
         AuthUser user = new AuthUser("T001", "C001", "C001", "admin", null, Set.of("GROUP_ADMIN"), Set.of(),
                 Set.of(), "127.0.0.1");
         for (String id : List.of("home", "settings", "tenantRoles")) {

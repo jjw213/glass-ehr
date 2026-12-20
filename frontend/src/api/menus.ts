@@ -33,7 +33,34 @@ export interface MenuApi {
   removeGroup(groupId: number): Promise<AdminMenu>;
   updateItem(screenId: string, req: SaveMenuItem): Promise<AdminMenu>;
   reorder(order: MenuGroupOrder[]): Promise<AdminMenu>;
+  /** 메뉴·화면 권한·역할 변경 기록(#252). 현재 법인 기록만, 최근순 50개씩. */
+  changes(q: ChangeQuery): Promise<ChangePage>;
 }
+
+/** 변경 종류(서버 MenuChangeLog.KINDS). */
+export const CHANGE_KINDS = {
+  MENU_GROUP: '대메뉴', MENU_ITEM: '화면 이름·숨김', MENU_ORDER: '메뉴 순서',
+  ROLE_SCREEN: '화면 권한', ROLE: '역할 정의', ROLE_MEMBER: '역할 부여',
+} as const;
+export type ChangeKind = keyof typeof CHANGE_KINDS;
+/** from·to 는 YYYY-MM-DD(빈 값 = 서버 기본: 오늘까지 최근 1년). kind 빈 값 = 모든 종류. */
+export interface ChangeQuery { from: string; to: string; kind: ChangeKind | ''; page: number }
+/** 전후는 서버가 남긴 JSON 그대로(null = 없음: 추가·삭제). 개인정보는 없다. */
+export type ChangeValue = null | string | number | boolean | ChangeValue[] | { [k: string]: ChangeValue };
+export interface ChangeView {
+  logId: number; changedAt: string; actorEnterCd: string; actorLoginId: string;
+  targetKind: ChangeKind; targetKey: string; before: ChangeValue; after: ChangeValue;
+}
+export interface ChangePage { items: ChangeView[]; total: number; page: number; size: number }
+
+export const changesPath = (q: ChangeQuery) => {
+  const p = new URLSearchParams();
+  if (q.from) p.set('from', q.from);
+  if (q.to) p.set('to', q.to);
+  if (q.kind) p.set('kind', q.kind);
+  p.set('page', String(q.page));
+  return `/admin/menus/changes?${p}`;
+};
 
 export const httpMenuApi: MenuApi = {
   my: () => call('GET', '/menu'),
@@ -43,6 +70,7 @@ export const httpMenuApi: MenuApi = {
   removeGroup: (id) => call('DELETE', `/admin/menus/groups/${id}`),
   updateItem: (screenId, req) => call('PUT', `/admin/menus/items/${encodeURIComponent(screenId)}`, req),
   reorder: (order) => call('PUT', '/admin/menus/order', order),
+  changes: (q) => call('GET', changesPath(q)),
 };
 
 /** 대메뉴 이름 최대 길이(서버 MenuService NAME_MAX·menu_group.group_name 과 같다). */
@@ -133,6 +161,8 @@ export function createMockMenuApi(): MenuApi {
       groups = order.map((o) => ({ ...group(o.groupId), items: o.screenIds.map((s) => rows.get(s)!) }));
       return view();
     },
+    // 데모는 변경 기록을 남기지 않는다(서버 기록만 의미가 있다).
+    changes: async (q) => ({ items: [], total: 0, page: q.page, size: 50 }),
   };
 }
 

@@ -83,15 +83,8 @@ public final class ScreenCatalog {
         return new Rule(rs, ps, writePerm);
     }
 
-    /**
-     * 아직 {@code @Screen}·{@code @ScreenExempt} 를 달지 않은 컨트롤러(클래스 이름, 설계 5.1 단계 적용). 이 컨트롤러는
-     * 화면 검사를 건너뛴다(지금과 같은 동작). 인사·근태·결재 적용 이슈가 목록을 줄이고, 마지막 이슈가 목록을 없앤다.
-     * 시스템관리·설정 컨트롤러는 #247 에서 표시했다.
-     */
-    public static final Set<String> PENDING_CONTROLLERS = Set.of(
-            // 인사(사원·조직·발령·퇴직 패키지는 #248 에서 표시)
-            "ContractController", "HrRecordController", "HrStatsController", "DocumentController", "WorkPeriodController");
-    // 근태 컨트롤러는 #249, 급여 입력·결재·신청서·메시지·홈 대시보드 컨트롤러는 #250 에서 표시했다.
+    // 단계 적용용 미적용 컨트롤러 목록(PENDING_CONTROLLERS)은 #252 에서 모두 표시하고 없앴다(설계 5.1).
+    // 이제 표시 없는 /api 메서드는 기본 거부이고, ControllerScreenCoverageTest 가 모든 컨트롤러를 검사한다.
 
     /** 첫 대메뉴(nav.ts MODULES): 모듈 id = 아이콘 키, 이름. 순서는 {@link TenantModules#ALL}. */
     public record GroupDef(String iconKey, String name) {

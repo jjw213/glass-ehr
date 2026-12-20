@@ -6,6 +6,7 @@ import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.PeriodCorrectionService.Resolution;
 import com.glassehr.workperiod.WorkPeriodScheduleService.ScheduleRequest;
@@ -37,6 +38,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/work-periods")
+// 근태 마감(근태 작업 흐름·수정 요청 처리)과 급여 입력 원장(급여 작업 흐름)이 같이 쓴다(#252).
+@Screen({"attendanceClosing", "payrollInputs"})
 public class WorkPeriodController {
 
     private static final Set<String> STATUSES = Set.of("PENDING", "APPROVED", "REJECTED", "WITHDRAWN", "RESOLVED");
@@ -109,6 +112,7 @@ public class WorkPeriodController {
 
     /** 마감 후 수정 요청 — 사원·담당자 누구나(본인 사원으로 결재를 올린다). */
     @RequiresPermission
+    @Screen({"attendanceClosing", "payrollInputs", "attendance", "attendanceStatus"})
     @PostMapping("/{kind}/{month}/corrections")
     public CorrectionRow requestCorrection(@PathVariable String kind, @PathVariable String month,
             @RequestBody CorrectionRequest req, AuthUser user) {

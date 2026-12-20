@@ -311,8 +311,7 @@ public class AuthInterceptor implements HandlerInterceptor {
     static final String SCREEN_REJECT = "이 화면 권한이 없어요";
 
     /**
-     * 화면 검사. 아직 표시하지 않은 컨트롤러(ScreenCatalog.PENDING_CONTROLLERS)는 지금처럼 건너뛴다(단계 적용, 설계 5.1).
-     * 그 밖에는 {@link ScreenExempt} 면 통과, {@link Screen} 이 없으면 거부(기본 거부), 있으면 나열한 화면 중 하나라도
+     * 화면 검사(설계 5.1, 단계 적용 목록은 #252 에서 없앴다). {@link ScreenExempt} 면 통과, {@link Screen} 이 없으면 거부(기본 거부), 있으면 나열한 화면 중 하나라도
      * 그 동작이 되면 허용한다.
      */
     static boolean screenAllowed(HandlerMethod hm, HttpServletRequest req, AuthUser user) {
@@ -321,9 +320,6 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     /** {@link #screenAllowed(HandlerMethod, HttpServletRequest, AuthUser)} 를 컨트롤러 클래스·메서드로(표시 검사 테스트용). */
     static boolean screenAllowed(Class<?> controller, java.lang.reflect.Method method, String httpMethod, AuthUser user) {
-        if (ScreenCatalog.PENDING_CONTROLLERS.contains(controller.getSimpleName())) {
-            return true;
-        }
         // 메서드 표시가 클래스 표시보다 앞선다.
         if (AnnotatedElementUtils.hasAnnotation(method, ScreenExempt.class)) {
             return true;
