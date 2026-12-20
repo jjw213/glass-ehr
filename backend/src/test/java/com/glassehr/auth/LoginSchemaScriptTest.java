@@ -42,9 +42,9 @@ class LoginSchemaScriptTest {
     @Test
     void 접속기록_CHECK_값은_enum과_같다() throws IOException {
         String sql = sql();
-        // 이벤트·실패 사유 목록은 V099(#255)가 비밀번호 변경을 더해 다시 만든 제약이 최신이다(그 전은 V033·V071).
+        // 이벤트·실패 사유 목록은 V100(#255)이 비밀번호 변경을 더해 다시 만든 제약이 최신이다(그 전은 V033·V071).
         assertThat(sql).contains("fail_reason IN (");
-        String latest = new ClassPathResource("db/oracle/V099__password_change_log.sql")
+        String latest = new ClassPathResource("db/oracle/V100__password_change_log.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
         assertThat(inList(latest, "ck_login_log_event CHECK \\(event_code IN \\(([^)]*)\\)\\)"))
                 .isEqualTo(names(LoginAccessLog.Event.class));

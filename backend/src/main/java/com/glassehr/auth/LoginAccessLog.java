@@ -33,9 +33,9 @@ public class LoginAccessLog {
         LOGOUT,
         /** 그룹 관리자 법인 전환(V033). enterCd = 주체 법인, targetEnterCd = 전환 대상 법인 */
         ENTER_SWITCH,
-        /** 내 비밀번호 변경 성공(V099, #255) */
+        /** 내 비밀번호 변경 성공(V100, #255) */
         PASSWORD_CHANGE,
-        /** 내 비밀번호 변경 실패(V099, #255). failReason = BAD_PASSWORD·LOCKED·POLICY_VIOLATION */
+        /** 내 비밀번호 변경 실패(V100, #255). failReason = BAD_PASSWORD·LOCKED·POLICY_VIOLATION */
         PASSWORD_CHANGE_FAIL
     }
 
@@ -52,7 +52,7 @@ public class LoginAccessLog {
         SSO_REQUIRED,
         /** ID 토큰은 맞지만 연결된 사원·계정이 없음(V071 #205) */
         SSO_NO_MATCH,
-        /** 새 비밀번호가 규칙에 맞지 않음(PASSWORD_CHANGE_FAIL 에만, V099 #255) */
+        /** 새 비밀번호가 규칙에 맞지 않음(PASSWORD_CHANGE_FAIL 에만, V100 #255) */
         POLICY_VIOLATION
     }
 

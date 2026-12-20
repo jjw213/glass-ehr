@@ -1,4 +1,4 @@
--- V099 (#255): 내 비밀번호 변경을 접속기록(login_access_log)에 남긴다.
+-- V100 (#255): 내 비밀번호 변경을 접속기록(login_access_log)에 남긴다.
 --
 --   event_code PASSWORD_CHANGE       비밀번호를 바꿨다(fail_reason 없음).
 --   event_code PASSWORD_CHANGE_FAIL  바꾸지 못했다. fail_reason:
