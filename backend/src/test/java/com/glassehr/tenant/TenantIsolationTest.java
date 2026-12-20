@@ -480,6 +480,20 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 내_비밀번호_변경은_세션_계정만_바꾸고_다른_고객사_계정은_그대로다() throws Exception {
+        // #255: 법인·계정은 세션에서만 꺼낸다. T002 사용자가 바꿔도 T001 계정 비밀번호는 그대로다.
+        Cookie t2 = session(T002, other, otherId);
+        mvc.perform(csrf(post("/api/me/password")).cookie(t2).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"currentPassword\":\"" + PW + "\",\"newPassword\":\"it-only-pass-2\"}"))
+                .andExpect(status().isNoContent());
+        login("T001", A, adminId).andExpect(status().isOk());
+        login(T002, other, otherId).andExpect(status().isUnauthorized());
+        mvc.perform(csrf(post("/api/auth/login")).cookie(preLogin(T002)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enterCd\":\"" + other + "\",\"loginId\":\"" + otherId + "\",\"password\":\"it-only-pass-2\"}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void 고객사_설정은_고객사마다_따로이고_세션_고객사만_바꾼다() throws Exception {
         Cookie t1 = session("T001", A, adminId);
         Cookie t2 = session(T002, other, otherId);

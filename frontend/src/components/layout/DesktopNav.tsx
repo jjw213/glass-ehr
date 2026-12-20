@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { LuSlidersHorizontal, LuCalendarDays, LuMail, LuBell, LuSearch, LuLogOut } from 'react-icons/lu';
+import { LuSlidersHorizontal, LuCalendarDays, LuMail, LuBell, LuSearch, LuLogOut, LuKeyRound } from 'react-icons/lu';
 import { moduleEnabled, navGroupsFor, topPillsFor, type NavGroup } from '../../nav';
 import { useData, useStore } from '../../state/store';
 import { useSession } from '../../state/session';
 import { Avatar, cx } from '../ui';
 import { EnterSwitcher } from './EnterSwitcher';
+import { useMyPassword } from './MyPassword';
 
 export function DesktopNav() {
   const { page, go, pendingCount, unreadCount, toast, dept, menu: serverMenu } = useStore();
   const { logout } = useSession();
   const { me } = useData();
   const [menu, setMenu] = useState(false);
+  const password = useMyPassword();
   /** 중메뉴 목록이 열린 대메뉴(NavGroupHead.id) */
   const [openMod, setOpenMod] = useState<string | null>(null);
   const closeTimer = useRef<number>(0);
@@ -73,12 +75,16 @@ export function DesktopNav() {
               <div className="glass profile__menu" onMouseLeave={() => setMenu(false)}>
                 <strong>{me.name}</strong>
                 <span className="muted sm">{[dept(me.dept)?.name, me.loginId].filter(Boolean).join(' · ')}</span>
+                {password.available && (
+                  <button onClick={() => { setMenu(false); password.open(); }}><LuKeyRound /> 비밀번호 변경</button>
+                )}
                 <button onClick={() => logout(false)}><LuLogOut /> 로그아웃</button>
               </div>
             )}
           </div>
         </div>
       </header>
+      {password.dialog}
 
       <nav className="glass dock" aria-label="전체 메뉴" ref={dockRef}>
         {groups.map((g) => {

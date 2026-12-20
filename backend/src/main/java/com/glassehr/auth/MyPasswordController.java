@@ -21,9 +21,10 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>GET /api/me/password — 규칙 안내(법인 최소 길이)와 이 세션에서 바꿀 수 있는지(메뉴 표시용)</li>
  *   <li>POST /api/me/password {currentPassword, newPassword} — 204. 지금 세션은 두고 같은 계정의 다른 세션은 모두 끝낸다</li>
  * </ul>
- * 비밀번호 원문은 응답·로그에 남기지 않는다.
+ * 비밀번호 원문은 응답·로그에 남기지 않는다. 지원 전환(대리 접속) 중에는 둘 다 403(화면은 메뉴를 숨긴다).
  */
 @RestController
+@BlockedDuringSupport
 public class MyPasswordController {
 
     /** 요청 본문. 원문이 로그에 찍히지 않게 toString 을 가린다. */
