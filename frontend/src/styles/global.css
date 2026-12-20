@@ -276,6 +276,9 @@ button, input, textarea { font-family: inherit; }
 /* 동작 버튼 묶음(#336, <Actions>): 오른쪽 정렬, 주요 버튼은 맨 뒤(맨 오른쪽), 넘치면 각 줄을 오른쪽부터 채운다 */
 .actions { justify-content: flex-end; margin-left: auto; max-width: 100%; }
 td.btn-row, th.btn-row { display: table-cell; }
+/* 첫 로그인 비밀번호 변경 화면(#256): 메뉴 없이 가운데 카드 하나. 휴대폰 폭에서는 양옆 여백만 둔다 */
+.forced-password { position: relative; z-index: 1; width: min(480px, calc(100% - 32px)); margin: 10vh auto; }
+.temp-password { font-size: 1.25rem; letter-spacing: .06em; word-break: break-all; user-select: all; }
 td.btn-row > * + *, th.btn-row > * + * { margin-left: var(--gap-btn); }
 /* 버튼은 내용 너비. 전체 폭은 .btn--block 으로 명시한 곳만 */
 .field > .btn:not(.btn--block) { align-self: flex-start; }

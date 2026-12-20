@@ -273,7 +273,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const refreshApprovals = useCallback(() => setApprovalReload((n) => n + 1), []);
   const sessionMe = data?.me;
   useEffect(() => {
-    if (!sessionMe || !moduleEnabled('approval', sessionMe.modules)) { setPendingApprovals([]); return; }
+    if (!sessionMe || sessionMe.passwordMustChange || !moduleEnabled('approval', sessionMe.modules)) { setPendingApprovals([]); return; }
     let alive = true;
     approvalApi.list('inbox').then((l) => { if (alive) setPendingApprovals(l); }, () => { if (alive) setPendingApprovals([]); });
     return () => { alive = false; };
@@ -287,7 +287,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [menuReload, setMenuReload] = useState(0);
   const refreshMenu = useCallback(() => setMenuReload((n) => n + 1), []);
   useEffect(() => {
-    if (!sessionMe) { setMenu(null); return; }
+    // 비밀번호 변경 강제 세션(#256)은 메뉴를 그리지 않고 서버도 막는다.
+    if (!sessionMe || sessionMe.passwordMustChange) { setMenu(null); return; }
     let alive = true;
     menuApi.my().then((m) => { if (alive) setMenu(m); }, () => { if (alive) setMenu(null); });
     return () => { alive = false; };

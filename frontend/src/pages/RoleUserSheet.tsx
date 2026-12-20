@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { LuChevronDown, LuChevronRight } from 'react-icons/lu';
-import { Badge, Card, CardHead } from '../components/ui';
-import type { RoleUser, RoleUserPage, RoleUserSort, TenantRoleApi, TenantRoles } from '../api/tenantRoles';
+import { Actions, Badge, Card, CardHead, Modal } from '../components/ui';
+import type { PasswordResetResult, RoleUser, RoleUserPage, RoleUserSort, TenantRoleApi, TenantRoles } from '../api/tenantRoles';
 import { useIsMobile } from '../hooks/useMediaQuery';
 
 const SORTS: { value: string; label: string }[] = [
@@ -135,6 +135,35 @@ export function RoleUserSheet({ api, defs, role, onRoleChange, onChanged, reload
     </button>
   );
 
+  // 비밀번호 초기화(#256): 확인 창 → 서버가 만든 임시 비밀번호를 한 번만 보여 준다. 창을 닫으면 상태에서 지운다.
+  const [resetFor, setResetFor] = useState<RoleUser | null>(null);
+  const [resetting, setResetting] = useState(false);
+  const [issued, setIssued] = useState<PasswordResetResult | null>(null);
+  const closeReset = () => { setResetFor(null); setIssued(null); };
+  const doReset = async () => {
+    if (!resetFor) return;
+    setResetting(true);
+    try {
+      setIssued(await api.resetPassword(resetFor.loginId));
+    } catch (ex) {
+      setResetFor(null);
+      fail(ex);
+    } finally {
+      setResetting(false);
+    }
+  };
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('임시 비밀번호를 복사했어요');
+    } catch {
+      toast('복사하지 못했어요. 직접 골라 복사해 주세요');
+    }
+  };
+  const resetButton = (u: RoleUser) => (
+    <button className="btn btn--ghost" aria-label={`${u.loginId} 비밀번호 초기화`} onClick={() => setResetFor(u)}>비밀번호 초기화</button>
+  );
+
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
 
   return (
@@ -167,7 +196,7 @@ export function RoleUserSheet({ api, defs, role, onRoleChange, onChanged, reload
               </div>
               <div className="muted sm">{u.deptName ?? '부서 없음'}</div>
               {chips(u)}
-              {toggleButton(u)}
+              <Actions>{resetButton(u)}{toggleButton(u)}</Actions>
               {open === u.loginId && detail(u)}
             </li>
           ))}
@@ -176,7 +205,7 @@ export function RoleUserSheet({ api, defs, role, onRoleChange, onChanged, reload
         <div className="table-wrap">
           <table className="code-table" aria-label="사번별 권한 목록">
             <thead>
-              <tr><th>사번</th><th>이름</th><th>부서</th><th>아이디</th><th>역할</th><th>권한 수</th></tr>
+              <tr><th>사번</th><th>이름</th><th>부서</th><th>아이디</th><th>역할</th><th>권한 수</th><th>계정</th></tr>
             </thead>
             <tbody>
               {data.rows.map((u) => (
@@ -188,9 +217,10 @@ export function RoleUserSheet({ api, defs, role, onRoleChange, onChanged, reload
                     <td>{u.loginId} {!u.active && <Badge tone="red">사용 안 함</Badge>}</td>
                     <td>{chips(u)}</td>
                     <td>{toggleButton(u)}</td>
+                    <td>{resetButton(u)}</td>
                   </tr>
                   {open === u.loginId && (
-                    <tr><td colSpan={6}>{detail(u)}</td></tr>
+                    <tr><td colSpan={7}>{detail(u)}</td></tr>
                   )}
                 </Fragment>
               ))}
@@ -204,6 +234,27 @@ export function RoleUserSheet({ api, defs, role, onRoleChange, onChanged, reload
           <button className="btn btn--ghost" aria-label="이전 쪽" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>이전</button>
           <button className="btn btn--ghost" aria-label="다음 쪽" disabled={page + 1 >= pages} onClick={() => setPage((p) => p + 1)}>다음</button>
         </div>
+      )}
+      {resetFor && (
+        <Modal open onClose={closeReset} title="비밀번호 초기화">
+          {issued ? (
+            <div className="form-grid">
+              <p className="sm">{who(resetFor)}({issued.loginId}) 계정의 임시 비밀번호예요. 첫 로그인 때 새 비밀번호로 바꾸게 돼요.</p>
+              <code className="temp-password" aria-label="임시 비밀번호">{issued.temporaryPassword}</code>
+              <p className="sm muted" role="note">창을 닫으면 다시 볼 수 없어요. 본인에게 안전하게 전해 주세요.</p>
+              <Actions primary={<button type="button" className="btn btn--primary" onClick={closeReset}>닫기</button>}>
+                <button type="button" className="btn btn--ghost" onClick={() => void copy(issued.temporaryPassword)}>복사</button>
+              </Actions>
+            </div>
+          ) : (
+            <div className="form-grid">
+              <p className="sm">{who(resetFor)}({resetFor.loginId}) 계정의 비밀번호를 초기화할까요? 지금 비밀번호는 바로 못 쓰게 되고, 로그인 중인 세션도 모두 끝나요.</p>
+              <Actions primary={<button type="button" className="btn btn--primary" disabled={resetting} onClick={() => void doReset()}>초기화</button>}>
+                <button type="button" className="btn btn--ghost" onClick={closeReset}>취소</button>
+              </Actions>
+            </div>
+          )}
+        </Modal>
       )}
     </Card>
   );

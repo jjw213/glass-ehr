@@ -37,12 +37,17 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, c
     trialEndsAt: auth.trialEndsAt,
     screens: auth.screens,
     support: auth.support,
+    ...(auth.passwordMustChange ? { passwordMustChange: true } : {}),
   };
 }
 
 export async function loadAppData(get: Get): Promise<AppData> {
   // 모듈별 API를 부르기 전에 구독 목록을 먼저 확인한다. 꺼진 모듈의 403 때문에 로그인 전체가 실패하면 안 된다(#154).
   const auth = await get<AuthMe>('/auth/me');
+  // 비밀번호를 먼저 바꿔야 하는 세션(#256)은 서버가 다른 API 를 403 으로 막는다 → 내 정보만 들고 변경 화면으로 간다.
+  if (auth.passwordMustChange) {
+    return { me: toSessionUser(auth, undefined), depts: [], dashboard: null, payslips: null, threads: [], companies: [] };
+  }
   // 사원·부서·요약·메시지는 서버가 세션의 현재 법인(#120 전환 포함) 조건으로 거른다. 화면은 법인 코드를 보내지 않는다.
   const [tree, threads] = await Promise.all([
     get<OrgTree>(`/org/tree?date=${encodeURIComponent(seoulToday())}`),

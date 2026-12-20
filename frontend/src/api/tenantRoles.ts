@@ -72,7 +72,12 @@ export interface TenantRoleApi {
   removeMember(roleCode: string, loginId: string): Promise<RoleMember[]>;
   screenPerms(): Promise<ScreenPermTable>;
   saveScreenPerms(roleCode: string, perms: ScreenPerm[]): Promise<SaveScreenPermsResult>;
+  /** 관리자 비밀번호 초기화(#256, POST /api/admin/users/{loginId}/password-reset). 임시 비밀번호는 이 응답에서 한 번만 받는다 */
+  resetPassword(loginId: string): Promise<PasswordResetResult>;
 }
+
+/** 초기화 결과. temporaryPassword 는 화면에 한 번 보여 주고 저장하지 않는다. */
+export interface PasswordResetResult { loginId: string; temporaryPassword: string }
 
 const path = (code: string) => `/admin/roles/${encodeURIComponent(code)}`;
 
@@ -94,6 +99,7 @@ export const httpTenantRoleApi: TenantRoleApi = {
   removeMember: (code, loginId) => call('DELETE', `${path(code)}/members/${encodeURIComponent(loginId)}`),
   screenPerms: () => call('GET', '/admin/roles/screen-perms'),
   saveScreenPerms: (code, perms) => call('PUT', `${path(code)}/screen-perms`, perms),
+  resetPassword: (loginId) => call('POST', `/admin/users/${encodeURIComponent(loginId)}/password-reset`),
 };
 
 /** 역할 이름 검사. 백엔드 TenantRoleService.name 과 같은 규칙(서버도 다시 검사한다). */
@@ -282,6 +288,10 @@ export function createMockTenantRoleApi(enterCd = 'C001', enterName = '가짜법
       }
       assigned.splice(i, 1);
       return members(code);
+    },
+    resetPassword: async (loginId) => {
+      if (!users.has(loginId)) throw new ApiError(404, '지금 법인에서 그 아이디를 찾을 수 없어요');
+      return { loginId, temporaryPassword: 'Demo-Pass-2345-Kq' };
     },
   };
 }
