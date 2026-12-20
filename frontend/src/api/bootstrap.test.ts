@@ -34,6 +34,16 @@ function fakeGet(auth: AuthMe) {
 }
 
 describe('loadAppData', () => {
+  it('비밀번호 변경 강제 세션(#256)은 내 정보만 부르고(다른 API 는 서버가 403) 변경 표시를 넘긴다', async () => {
+    const get = fakeGet({ enterCd: 'C001', homeEnterCd: 'C001', loginId: 'admin1', empId: 7, roles: ['GROUP_ADMIN'], permissions: ['EMP_READ_ALL', 'ENTER_SWITCH'], managedDeptIds: [], passwordMustChange: true });
+    const d = await loadAppData(get);
+    expect(get.mock.calls.map((c) => c[0])).toEqual(['/auth/me']);
+    expect(d.me.passwordMustChange).toBe(true);
+    expect(d.me.loginId).toBe('admin1');
+    expect(d.depts).toEqual([]);
+    expect(d.dashboard).toBeNull();
+  });
+
   it('인사 권한: Spring 사용자·부서·요약을 쓰고 Node 의 me·depts·dashboard 는 버린다', async () => {
     const get = fakeGet({ enterCd: 'C001', homeEnterCd: 'C001', loginId: 'hr1', empId: 7, roles: ['HR'], permissions: ['EMP_READ_ALL'], managedDeptIds: [] });
     const d = await loadAppData(get);

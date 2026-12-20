@@ -72,6 +72,12 @@ public class AppUser {
     @Column(name = "locked_until")
     private LocalDateTime lockedUntil;
 
+    // V101(#256). 관리자가 정해 준 비밀번호(초기 비밀번호·초기화)면 true. 본인이 바꾸면 false.
+    @Convert(converter = YnConverter.class)
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "password_must_change_yn", nullable = false, length = 1)
+    private boolean passwordMustChange;
+
     protected AppUser() {
     }
 
@@ -104,9 +110,24 @@ public class AppUser {
         return lockedUntil != null && lockedUntil.isAfter(now);
     }
 
+    boolean isPasswordMustChange() {
+        return passwordMustChange;
+    }
+
+    /** 본인이 비밀번호를 바꿨다. 변경 필요 표시를 지운다. */
     void changePassword(String hash, LocalDateTime now) {
         this.passwordHash = hash;
         this.passwordChangedAt = now;
+        this.passwordMustChange = false;
+    }
+
+    /** 관리자 초기화(#256): 임시 비밀번호 해시로 바꾸고 변경 필요 표시, 실패 횟수·잠금은 되돌린다. */
+    void resetPassword(String hash, LocalDateTime now) {
+        this.passwordHash = hash;
+        this.passwordChangedAt = now;
+        this.passwordMustChange = true;
+        this.failedLoginCount = 0;
+        this.lockedUntil = null;
     }
 
     /**

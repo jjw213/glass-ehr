@@ -51,10 +51,12 @@ describe('httpTenantRoleApi', () => {
     await httpTenantRoleApi.update('CUSTOM_001', { roleName: '근태', permissions: [] });
     await httpTenantRoleApi.addMember('CUSTOM_001', 'hr01');
     await httpTenantRoleApi.removeMember('CUSTOM_001', 'hr01');
+    await httpTenantRoleApi.resetPassword('hr01');
     const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
     expect(calls.map((c) => [c[1].method, c[0]])).toEqual([
       ['POST', '/api/admin/roles'], ['PUT', '/api/admin/roles/CUSTOM_001'],
       ['POST', '/api/admin/roles/CUSTOM_001/members'], ['DELETE', '/api/admin/roles/CUSTOM_001/members/hr01'],
+      ['POST', '/api/admin/users/hr01/password-reset'],
     ]);
     expect(JSON.parse(String(calls[0][1].body))).toEqual({ roleName: '근태 담당', permissions: ['EMP_READ_ALL'] });
     expect(JSON.parse(String(calls[2][1].body))).toEqual({ loginId: 'hr01' });
@@ -222,6 +224,58 @@ describe('TenantRoleManager', () => {
       // 위 역할 표의 사용 수도 다시 읽는다.
       const adminRow = [...q('[aria-label="역할 목록"]').querySelectorAll('tbody tr')].find((tr) => tr.textContent?.includes('그룹 관리자'));
       expect(adminRow?.textContent).toContain('2명');
+    });
+
+    it('비밀번호 초기화 — 확인 창 뒤 임시 비밀번호를 한 번만 보여 주고 복사할 수 있다(#256)', async () => {
+      const { api, toast } = await mount();
+      const reset = vi.spyOn(api, 'resetPassword');
+      const writeText = vi.fn(async () => undefined);
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      const docButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === text)!;
+
+      await click(button('hr01 비밀번호 초기화'));
+      expect(reset).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain('hr01) 계정의 비밀번호를 초기화할까요?');
+      await click(docButton('초기화'));
+      expect(reset).toHaveBeenCalledWith('hr01');
+      const shown = document.querySelector('[aria-label="임시 비밀번호"]');
+      expect(shown?.textContent).toBe('Demo-Pass-2345-Kq');
+      expect(document.body.textContent).toContain('창을 닫으면 다시 볼 수 없어요');
+      // 역할 표에도 '복사' 버튼이 있어 창 안에서 찾는다.
+      await click([...shown!.closest('.form-grid')!.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === '복사')!);
+      expect(writeText).toHaveBeenCalledWith('Demo-Pass-2345-Kq');
+      expect(toast).toHaveBeenCalledWith('임시 비밀번호를 복사했어요');
+      await click(docButton('닫기'));
+      expect(document.querySelector('[aria-label="임시 비밀번호"]')).toBeNull();
+      expect(document.body.textContent).not.toContain('Demo-Pass-2345-Kq');
+    });
+
+    it('닫은 창의 초기화 응답이 다른 계정의 확인 창에 표시되지 않는다', async () => {
+      const { api } = await mount();
+      let finish!: () => void;
+      vi.spyOn(api, 'resetPassword').mockImplementationOnce((loginId) => new Promise((resolve) => {
+        finish = () => resolve({ loginId, temporaryPassword: 'Demo-Late-2345' });
+      }));
+      const modalButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.modal button')]
+        .find((b) => b.textContent === label)!;
+      await click(button('hr01 비밀번호 초기화'));
+      await click(modalButton('초기화'));
+      await click(modalButton('취소'));
+      await click(button('admin01 비밀번호 초기화'));
+      await act(async () => { finish(); });
+      expect(document.body.textContent).toContain('admin01) 계정의 비밀번호를 초기화할까요?');
+      expect(document.body.textContent).not.toContain('Demo-Late-2345');
+      expect(modalButton('복사')).toBeUndefined();
+      expect(modalButton('초기화').disabled).toBe(false);
+    });
+
+    it('비밀번호 초기화 실패는 서버 안내를 보여 주고 임시 비밀번호 창을 열지 않는다', async () => {
+      const { api, toast } = await mount();
+      vi.spyOn(api, 'resetPassword').mockRejectedValue(new ApiError(400, "내 비밀번호는 사용자 메뉴의 '비밀번호 변경'에서 바꿔 주세요"));
+      await click(button('demo 비밀번호 초기화'));
+      await click([...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '초기화')!);
+      expect(toast).toHaveBeenCalledWith("내 비밀번호는 사용자 메뉴의 '비밀번호 변경'에서 바꿔 주세요");
+      expect(document.querySelector('[aria-label="임시 비밀번호"]')).toBeNull();
     });
 
     it('행에서 마지막 그룹 관리자를 빼면 서버 안내를 그대로 보여 준다', async () => {

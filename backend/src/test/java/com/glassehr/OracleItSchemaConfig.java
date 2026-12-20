@@ -664,6 +664,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V100__password_change_log.sql"))
                     .execute(dataSource);
         }
+        Integer mustChange = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'APP_USER'"
+                + " AND column_name = 'PASSWORD_MUST_CHANGE_YN'", Integer.class);
+        if (mustChange == null || mustChange == 0) {
+            // #256: 첫 로그인 비밀번호 변경 강제 표시와 비밀번호 초기화 감사 기록 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V101__password_must_change.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

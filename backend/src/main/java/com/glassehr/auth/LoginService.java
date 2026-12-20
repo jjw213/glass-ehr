@@ -61,7 +61,16 @@ public class LoginService {
      * @param tenantId    SUCCESS 일 때 로그인한 법인의 고객사
      * @param lockedUntil LOCKED 일 때 잠금이 풀리는 시각(서울)
      */
-    public record Result(Outcome outcome, String enterCd, String loginId, String tenantId, LocalDateTime lockedUntil) {
+    public record Result(Outcome outcome, String enterCd, String loginId, String tenantId, LocalDateTime lockedUntil,
+            boolean passwordMustChange) {
+
+        /**
+         * @param passwordMustChange SUCCESS 이고 관리자가 정해 준 비밀번호로 들어왔으면 true(#256, 세션에 표시해
+         *                           비밀번호를 바꾸기 전까지 다른 API 를 막는다). SSO 로그인은 늘 false
+         */
+        public Result(Outcome outcome, String enterCd, String loginId, String tenantId, LocalDateTime lockedUntil) {
+            this(outcome, enterCd, loginId, tenantId, lockedUntil, false);
+        }
     }
 
     private final AppUserRepository users;
@@ -158,7 +167,7 @@ public class LoginService {
         u.recordSuccess();
         users.save(u);
         log(ent, id, Event.LOGIN_SUCCESS, null, false, clientIp, now);
-        return new Result(Outcome.SUCCESS, u.getEnterCd(), u.getLoginId(), tenantId, null);
+        return new Result(Outcome.SUCCESS, u.getEnterCd(), u.getLoginId(), tenantId, null, u.isPasswordMustChange());
     }
 
     /**

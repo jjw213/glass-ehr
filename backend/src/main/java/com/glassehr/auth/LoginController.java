@@ -58,7 +58,8 @@ public class LoginController {
         }
     }
 
-    public record LoginResponse(String tenantId, String enterCd, String loginId) {
+    /** passwordMustChange = 관리자가 정해 준 비밀번호로 들어와 먼저 바꿔야 한다(#256, 화면은 비밀번호 변경 화면으로). */
+    public record LoginResponse(String tenantId, String enterCd, String loginId, boolean passwordMustChange) {
     }
 
     @PostMapping("/api/auth/login")
@@ -99,7 +100,7 @@ public class LoginController {
         }
         startSession(req, r);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new LoginResponse(r.tenantId(), r.enterCd(), r.loginId()));
+                .body(new LoginResponse(r.tenantId(), r.enterCd(), r.loginId(), r.passwordMustChange()));
     }
 
     /**
@@ -125,6 +126,10 @@ public class LoginController {
         // 있을 수 있어 법인과 함께 적는다(한 법인 계정을 끊을 때 다른 법인 계정 세션까지 끊지 않게).
         session.setAttribute(FindByIndexNameSessionRepository.PRINCIPAL_NAME_INDEX_NAME,
                 r.enterCd() + ":" + r.loginId());
+        // 관리자가 정해 준 비밀번호로 들어왔으면 바꾸기 전까지 AuthInterceptor 가 다른 API 를 막는다(#256).
+        if (r.passwordMustChange()) {
+            session.setAttribute(AuthInterceptor.SESSION_PASSWORD_MUST_CHANGE, Boolean.TRUE);
+        }
     }
 
     /** 전환할 법인. 법인 코드를 본문으로 받는 유일한 업무 API(docs/tenant-design.md 2장 예외). */

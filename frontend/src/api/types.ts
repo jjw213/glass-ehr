@@ -30,6 +30,8 @@ export interface AuthMe {
   support?: SupportStatus | null;
   /** 현재 법인에서 화면별로 할 수 있는 동작(#247·#248·#249, 화면 id → VIEW·WRITE·DELETE). 버튼 표시용이며 실제 차단은 서버가 한다 */
   screens?: Record<string, string[]>;
+  /** 관리자가 정해 준 비밀번호로 들어와 먼저 바꿔야 하는 세션(#256). true 면 서버가 내 정보·비밀번호 변경 말고는 403 */
+  passwordMustChange?: boolean;
 }
 
 /** Spring GET /api/enter-companies (#118). 로그인 전에도 부를 수 있는 사용 중 법인 목록. */
@@ -64,6 +66,8 @@ export interface SessionUser {
   support?: SupportStatus | null;
   /** 화면별 동작 권한(#248·#249, /api/auth/me screens). 없으면(데모·이전 서버) 기존 역할·권한 규칙으로 본다(nav.ts canScreen) */
   screens?: Record<string, string[]>;
+  /** 비밀번호를 먼저 바꿔야 하는 세션(#256). 화면은 비밀번호 변경 화면만 보여 준다(App.tsx) */
+  passwordMustChange?: boolean;
 }
 
 /** Spring GET /api/dashboard/summary (#77). 사원 조회 범위(전체·부서장 맡은 부서) 안의 집계. */

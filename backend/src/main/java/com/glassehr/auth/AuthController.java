@@ -54,20 +54,24 @@ public class AuthController {
     public record Me(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
             List<String> roles, List<String> permissions, List<Long> managedDeptIds, List<String> modules,
             List<String> options, LocalDateTime trialEndsAt, SupportContext.Status support,
-            Map<String, List<String>> screens) {
+            Map<String, List<String>> screens, boolean passwordMustChange) {
     }
 
-    /** 로그인 직후 화면 데이터의 사용자 부분. 인증 API 라 모듈이 없다(ControllerModuleCoverageTest 제외 목록). */
+    /**
+     * 로그인 직후 화면 데이터의 사용자 부분. 인증 API 라 모듈이 없다(ControllerModuleCoverageTest 제외 목록).
+     * passwordMustChange = 비밀번호를 먼저 바꿔야 하는 세션(#256) — 화면은 비밀번호 변경 화면만 보여 준다.
+     */
     @GetMapping("/api/auth/me")
     @RequiresPermission
     @ScreenExempt("로그인 직후 내 정보(모든 화면 공통)")
-    public Me me(AuthUser user) {
+    @AllowedWhilePasswordMustChange
+    public Me me(AuthUser user, jakarta.servlet.http.HttpServletRequest req) {
         return new Me(user.tenantId(), user.enterCd(), user.homeEnterCd(), user.loginId(), user.empId(), List.copyOf(user.roles()),
                 user.permissions().stream().map(Enum::name).sorted().toList(), List.copyOf(user.managedDeptIds()),
                 List.copyOf(modules.enabledModules(user.tenantId())), List.copyOf(modules.enabledOptions(user.tenantId())),
                 trialEndsAt(user.tenantId()),
                 user.support() == null ? null : user.support().status(user.loginId(), LocalDateTime.now(SEOUL)),
-                screens(user));
+                screens(user), AuthInterceptor.passwordMustChange(req));
     }
 
     private static Map<String, List<String>> screens(AuthUser user) {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Scene } from './components/Scene';
 import { LoginScreen } from './components/auth/LoginScreen';
+import { ForcedPasswordChange } from './components/auth/ForcedPasswordChange';
 import { AppShell } from './components/layout/AppShell';
 import { StoreProvider, useStore } from './state/store';
 import { SessionCtx } from './state/session';
@@ -12,7 +13,7 @@ import { applyTrial, isTrialPath } from './api/trial';
 type Phase = 'loading' | 'login' | 'app';
 
 function Root() {
-  const { scene, night, data, enterSwitching, restoreSession, signOut, onSessionLost } = useStore();
+  const { scene, night, data, enterSwitching, restoreSession, refreshSession, signOut, onSessionLost, toast } = useStore();
   const [phase, setPhase] = useState<Phase>('loading');
   const [intro, setIntro] = useState(true);   // cursor intro only on first entry
   const [loginKey, setLoginKey] = useState(0);
@@ -47,6 +48,11 @@ function Root() {
           <main role="status" aria-live="polite">로그인 상태를 확인하는 중이에요…</main>
         ) : phase === 'app' && enterSwitching ? (
           <main role="status" aria-live="polite">법인 데이터를 불러오는 중이에요…</main>
+        ) : inApp && data.me.passwordMustChange ? (
+          // 관리자가 정해 준 비밀번호로 들어온 세션(#256): 메뉴 없이 비밀번호 변경 화면만. 바꾸면 화면 데이터를 다시 받는다.
+          <ForcedPasswordChange loginId={data.me.loginId}
+            onChanged={() => { toast('비밀번호를 바꿨어요'); void refreshSession(); }}
+            onLogout={() => void logout()} />
         ) : inApp ? (
           <>
             <div className="sweep" aria-hidden />
