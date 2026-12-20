@@ -166,6 +166,9 @@ class TenantIsolationTest {
                 + " WHERE created_by IN (?, ?))", adminId, otherId);
         jdbc.update("DELETE FROM tenant_webhook WHERE created_by IN (?, ?)", adminId, otherId);
         jdbc.update("DELETE FROM support_login_session WHERE enter_cd = ?", other);
+        // 메뉴·권한 변경 기록(#252): 이 테스트 계정이 남긴 것과 다른 고객사 법인에 넣은 것
+        jdbc.update("DELETE FROM menu_perm_change_log WHERE enter_cd = ? OR actor_login_id IN (?, ?, ?)", other, adminId,
+                otherId, thirdId);
         // 메뉴 구성 사례(#245)가 만든 대메뉴
         jdbc.update("DELETE FROM menu_item WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM menu_group WHERE enter_cd = ?", other);
@@ -406,6 +409,12 @@ class TenantIsolationTest {
                 .doesNotContain("격리메뉴(예시)");
         assertThat(jdbc.queryForObject("SELECT group_name FROM menu_group WHERE group_id = ?", String.class, otherGroup))
                 .isEqualTo("격리메뉴(예시)");
+        // #252 변경 기록: 다른 고객사 법인의 기록은 보이지 않는다(404 난 변경은 기록도 남지 않는다).
+        jdbc.update("INSERT INTO menu_perm_change_log (enter_cd, actor_enter_cd, actor_login_id, target_kind, target_key,"
+                + " after_json) VALUES (?, ?, ?, 'MENU_GROUP', ?, '{\"name\":\"격리기록(예시)\"}')", other, other, otherId,
+                String.valueOf(otherGroup));
+        assertThat(body(mvc.perform(get("/api/admin/menus/changes").cookie(s)).andExpect(status().isOk())))
+                .doesNotContain("격리기록(예시)").doesNotContain("바꾼 이름");
         assertThat(body(mvc.perform(get("/api/employees").param("includeRetired", "true").cookie(s))
                 .andExpect(status().isOk()))).doesNotContain("예시사원격리");
         // #293 기본 인원현황: 다른 고객사 법인의 부서 ID 로 부르면 404(세션 법인의 조직 트리에 없는 부서).

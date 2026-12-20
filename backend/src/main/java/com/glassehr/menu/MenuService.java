@@ -35,10 +35,12 @@ public class MenuService {
 
     private final JdbcTemplate jdbc;
     private final TenantModuleResolver modules;
+    private final MenuChangeLog changes;
 
-    public MenuService(JdbcTemplate jdbc, TenantModuleResolver modules) {
+    public MenuService(JdbcTemplate jdbc, TenantModuleResolver modules, MenuChangeLog changes) {
         this.jdbc = jdbc;
         this.modules = modules;
+        this.changes = changes;
     }
 
     // ---- 응답·요청 ----
@@ -75,6 +77,14 @@ public class MenuService {
 
     /** 끌어 놓기 결과 전체 순서. 그룹 순서도 이 목록 순서다. */
     public record GroupOrder(Long groupId, List<String> screenIds) {
+    }
+
+    /** 변경 기록(#252)의 대메뉴 전후. */
+    public record GroupSnap(String name) {
+    }
+
+    /** 변경 기록(#252)의 화면 전후. label·shortLabel null = 코드 기본 이름. */
+    public record ItemSnap(String label, String shortLabel, boolean hidden) {
     }
 
     public static class MenuException extends RuntimeException {
@@ -220,6 +230,9 @@ public class MenuService {
                 Integer.class, enter);
         jdbc.update("INSERT INTO menu_group (enter_cd, group_name, icon_key, sort_order) VALUES (?, ?, NULL, ?)",
                 enter, name, (max == null ? 0 : max) + 10);
+        Long id = jdbc.queryForObject("SELECT group_id FROM menu_group WHERE enter_cd = ? AND group_name = ?",
+                Long.class, enter, name);
+        changes.record(user, MenuChangeLog.MENU_GROUP, String.valueOf(id), null, new GroupSnap(name));
         return adminView(user);
     }
 
@@ -230,8 +243,10 @@ public class MenuService {
         requireGroup(enter, groupId);
         String name = groupName(req);
         requireUniqueName(enter, name, groupId);
+        String old = groupNameOf(enter, groupId);
         jdbc.update("UPDATE menu_group SET group_name = ?, updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND group_id = ?",
                 name, enter, groupId);
+        changes.record(user, MenuChangeLog.MENU_GROUP, String.valueOf(groupId), new GroupSnap(old), new GroupSnap(name));
         return adminView(user);
     }
 
@@ -246,9 +261,11 @@ public class MenuService {
         if (hasScreens) {
             throw new MenuException(HttpStatus.CONFLICT, "화면이 들어 있는 대메뉴는 지울 수 없어요. 화면을 먼저 옮겨 주세요");
         }
+        String old = groupNameOf(enter, groupId);
         // 코드에서 없어진 화면의 남은 행이 있으면 같이 지운다(FK).
         jdbc.update("DELETE FROM menu_item WHERE enter_cd = ? AND group_id = ?", enter, groupId);
         jdbc.update("DELETE FROM menu_group WHERE enter_cd = ? AND group_id = ?", enter, groupId);
+        changes.record(user, MenuChangeLog.MENU_GROUP, String.valueOf(groupId), new GroupSnap(old), null);
         return adminView(user);
     }
 
@@ -267,8 +284,12 @@ public class MenuService {
         String shortLabel = optionalName(req.shortLabel(), SHORT_MAX, "짧은 이름");
         String enter = user.enterCd();
         ensureRows(enter);
+        ItemSnap old = jdbc.queryForObject("SELECT label, short_label, hidden_yn FROM menu_item"
+                + " WHERE enter_cd = ? AND screen_id = ?", (rs, i) -> new ItemSnap(rs.getString("label"),
+                        rs.getString("short_label"), "Y".equals(rs.getString("hidden_yn"))), enter, screenId);
         jdbc.update("UPDATE menu_item SET label = ?, short_label = ?, hidden_yn = ?, updated_at = SYSTIMESTAMP"
                 + " WHERE enter_cd = ? AND screen_id = ?", label, shortLabel, req.hidden() ? "Y" : "N", enter, screenId);
+        changes.record(user, MenuChangeLog.MENU_ITEM, screenId, old, new ItemSnap(label, shortLabel, req.hidden()));
         return adminView(user);
     }
 
@@ -286,6 +307,7 @@ public class MenuService {
         Set<Long> own = new HashSet<>(jdbc.queryForList("SELECT group_id FROM menu_group WHERE enter_cd = ?",
                 Long.class, enter));
         validateOrder(req, own);
+        List<GroupOrder> before = order(load(enter));
         int g = 0;
         for (GroupOrder o : req) {
             jdbc.update("UPDATE menu_group SET sort_order = ?, updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND group_id = ?",
@@ -296,6 +318,8 @@ public class MenuService {
                         + " WHERE enter_cd = ? AND screen_id = ?", o.groupId(), (++i) * 10, enter, screenId);
             }
         }
+        // 순서 변경은 전체 순서 전후 한 줄(설계 6장).
+        changes.record(user, MenuChangeLog.MENU_ORDER, "ALL", before, order(load(enter)));
         return adminView(user);
     }
 
@@ -328,6 +352,17 @@ public class MenuService {
     }
 
     // ---- 내부 ----
+
+    /** 배치를 변경 기록용 전체 순서로(그룹 순서대로 그룹 id·화면 id). */
+    static List<GroupOrder> order(List<Arranged> arranged) {
+        return arranged.stream().map(a -> new GroupOrder(a.group().groupId(),
+                a.items().stream().map(p -> p.screen().id()).toList())).toList();
+    }
+
+    private String groupNameOf(String enter, long groupId) {
+        return jdbc.queryForObject("SELECT group_name FROM menu_group WHERE enter_cd = ? AND group_id = ?",
+                String.class, enter, groupId);
+    }
 
     /** 현재 법인의 대메뉴·화면 배치(숨김·모듈 꺼짐 포함)를 읽기만 한다. 역할·권한 화면의 화면별 표가 쓴다(#251). */
     @Transactional(readOnly = true)

@@ -6,6 +6,8 @@ import {
   type RoleMember, type TenantRole, type TenantRoleApi, type TenantRoles,
 } from '../api/tenantRoles';
 import { canManageRoles } from '../nav';
+import { menuApi, type MenuApi } from '../api/menus';
+import { MenuChangeLogPanel } from './MenuChangeLogPanel';
 import { RoleScreenPermPanel } from './RoleScreenPermPanel';
 import { RoleUserSheet } from './RoleUserSheet';
 import { useData, useStore } from '../state/store';
@@ -35,10 +37,12 @@ const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
 
 interface Editing { roleCode: string | null; roleName: string; permissions: string[]; permEditable: boolean; copyFrom?: string }
 
-const TABS = ['역할·사번', '화면 권한'] as const;
+const TABS = ['역할·사번', '화면 권한', '변경 기록'] as const;
 type Tab = (typeof TABS)[number];
-/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. */
-export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantRoleApi; toast: (text: string) => void; currentEnterCd?: string }) {
+/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. changeApi: 변경 기록 탭(#252). */
+export function TenantRoleManager({ api, toast, currentEnterCd, changeApi = menuApi }: {
+  api: TenantRoleApi; toast: (text: string) => void; currentEnterCd?: string; changeApi?: MenuApi;
+}) {
   const [data, setData] = useState<TenantRoles | null>(null);
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -143,6 +147,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd }: { api: TenantR
 
       <div className="section-stack">
       <Segmented options={TABS} value={tab} onChange={setTab} label="역할·권한 탭" />
+      {tab === '변경 기록' && <MenuChangeLogPanel api={changeApi} />}
       {tab === '화면 권한' && data !== null && (
         <RoleScreenPermPanel api={api} defs={data} role={screenRole} onRoleChange={setScreenRole}
           onSaved={() => setReload((n) => n + 1)} toast={toast} />

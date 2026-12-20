@@ -7,6 +7,7 @@ import {
 import { canManageRoles, DEFAULT_GROUP_ICON, MODULES } from '../nav';
 import { useData, useStore } from '../state/store';
 import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented, Toggle, cx } from '../components/ui';
+import { MenuChangeLogPanel } from './MenuChangeLogPanel';
 
 /**
  * 시스템관리 > 메뉴 관리(#246, docs/menu-permission-design.md 2장). 코드에 있는 화면(nav.ts)의 배치·이름·숨김만 바꾼다.
@@ -60,7 +61,7 @@ const label = (i: AdminMenuItem) => blank(i.customLabel) ?? i.defaultLabel;
 export function MenuManager({ api, toast, onSaved }: { api: MenuApi; toast: (text: string) => void; onSaved?: () => void }) {
   const [base, setBase] = useState<AdminMenu | null>(null);
   const [draft, setDraft] = useState<DraftGroup[]>([]);
-  const [tab, setTab] = useState<'편집' | '미리보기'>('편집');
+  const [tab, setTab] = useState<'편집' | '미리보기' | '변경 기록'>('편집');
   const [newName, setNewName] = useState('');
   const [confirm, setConfirm] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -197,10 +198,12 @@ export function MenuManager({ api, toast, onSaved }: { api: MenuApi; toast: (tex
         )}
       />
       <div className="section-stack">
-        <Segmented label="메뉴 관리 보기" options={['편집', '미리보기'] as const} value={tab} onChange={setTab} />
+        <Segmented label="메뉴 관리 보기" options={['편집', '미리보기', '변경 기록'] as const} value={tab} onChange={setTab} />
         {nameError && <p className="badge badge--red" role="alert">{nameError}</p>}
 
-        {tab === '미리보기' ? (
+        {tab === '변경 기록' ? (
+          <MenuChangeLogPanel api={api} />
+        ) : tab === '미리보기' ? (
           <Card i={1}>
             <CardHead title="저장하면 보일 메뉴" sub="숨긴 화면·구독하지 않은 기능은 빠져요. 사용자마다 역할에 맞는 화면만 보여요" />
             <div className="menu-preview" aria-label="메뉴 미리보기">

@@ -4,6 +4,7 @@ import com.glassehr.auth.TenantRoleService.RoleException;
 import com.glassehr.auth.TenantRoleService.RoleView;
 import com.glassehr.auth.TenantRoleService.RolesResponse;
 import com.glassehr.auth.TenantRoleService.UserQuery;
+import com.glassehr.menu.MenuChangeLog;
 import com.glassehr.menu.MenuService;
 import com.glassehr.menu.MenuService.AdminGroupView;
 import com.glassehr.menu.ScreenCatalog;
@@ -28,7 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
  *       고객사에 활성 그룹 관리자가 한 명도 없으면 변경 자체를 거부한다(409).</li>
  *   <li>권한 변경은 그 역할 사용자의 다음 요청부터 반영된다(캐시 없음, {@link ScreenPermissions#load}).</li>
  * </ul>
- * 변경 기록(menu_perm_change_log)은 테이블이 아직 없어 후속 이슈로 둔다.
+ * 바뀐 칸이 있으면 같은 트랜잭션에서 변경 기록(menu_perm_change_log, #252)에 역할의 전후 화면 권한을 남긴다.
  */
 @Service
 public class RoleScreenPermService {
@@ -40,11 +41,13 @@ public class RoleScreenPermService {
     private final JdbcTemplate jdbc;
     private final TenantRoleService roles;
     private final MenuService menus;
+    private final MenuChangeLog changes;
 
-    public RoleScreenPermService(JdbcTemplate jdbc, TenantRoleService roles, MenuService menus) {
+    public RoleScreenPermService(JdbcTemplate jdbc, TenantRoleService roles, MenuService menus, MenuChangeLog changes) {
         this.jdbc = jdbc;
         this.roles = roles;
         this.menus = menus;
+        this.changes = changes;
     }
 
     /** 화면 한 칸(요청·응답 공용). */
@@ -108,6 +111,7 @@ public class RoleScreenPermService {
         jdbc.update("DELETE FROM role_screen_perm WHERE enter_cd = ? AND role_code = ?", user.enterCd(), role.roleCode());
         ScreenPermissions.insert(jdbc, user.enterCd(), role.roleCode(), next);
         int affected = roles.users(user, new UserQuery(null, role.roleCode(), null, "empNo", false, 0, 1)).total();
+        changes.record(user, MenuChangeLog.ROLE_SCREEN, role.roleCode(), toList(before), toList(next));
         return new SaveResult(role.roleCode(), toList(next), changedCells(before, next), affected);
     }
 

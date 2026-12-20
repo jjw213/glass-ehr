@@ -649,6 +649,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V098__role_screen_perm.sql"))
                     .execute(dataSource);
         }
+        Integer changeLog = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'MENU_PERM_CHANGE_LOG'", Integer.class);
+        if (changeLog == null || changeLog == 0) {
+            // #252: 메뉴·화면 권한 변경 기록
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V099__menu_perm_change_log.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

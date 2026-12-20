@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import com.glassehr.contract.ContractDtos.AlertRow;
 import com.glassehr.contract.ContractDtos.ContractRequest;
@@ -42,6 +43,8 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiresModule(TenantModules.HR)
+// 근로계약은 인사정보 화면의 사원 상세에서 다룬다(#252).
+@Screen("people")
 public class ContractController {
 
     private final ContractService service;

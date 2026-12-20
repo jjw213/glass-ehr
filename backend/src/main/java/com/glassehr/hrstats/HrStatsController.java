@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.hrstats.HrStatsDtos.Export;
 import com.glassehr.hrstats.HrStatsDtos.HeadcountFilter;
 import com.glassehr.hrstats.HrStatsDtos.HeadcountView;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/hr-stats")
 @RequiresModule(TenantModules.HR)
+@Screen("hrStats")
 public class HrStatsController {
 
     private final HrStatsService service;
