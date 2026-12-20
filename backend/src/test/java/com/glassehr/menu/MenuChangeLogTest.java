@@ -116,6 +116,7 @@ class MenuChangeLogTest {
         String sql = new ClassPathResource("db/oracle/V099__menu_perm_change_log.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
         assertThat(sql).doesNotContain("{").doesNotContain("}");
+        assertThat(sql).containsIgnoringWhitespaces("changed_at TIMESTAMP(6) DEFAULT CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Seoul' AS TIMESTAMP) NOT NULL");
         for (String kind : MenuChangeLog.KINDS) {
             assertThat(sql).contains("'" + kind + "'");
         }

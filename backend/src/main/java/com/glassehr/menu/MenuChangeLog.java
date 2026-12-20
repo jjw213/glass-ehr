@@ -99,18 +99,19 @@ public class MenuChangeLog {
         int p = Math.max(page, 0);
         List<Object> args = new ArrayList<>(List.of(user.enterCd(), Timestamp.valueOf(start.atStartOfDay()),
                 Timestamp.valueOf(end.plusDays(1).atStartOfDay())));
-        String where = " WHERE enter_cd = ? AND changed_at >= ? AND changed_at < ?";
+        String filters = " AND changed_at >= ? AND changed_at < ?";
         if (k != null) {
-            where += " AND target_kind = ?";
+            filters += " AND target_kind = ?";
             args.add(k);
         }
-        Integer total = jdbc.queryForObject("SELECT COUNT(*) FROM menu_perm_change_log" + where, Integer.class,
+        Integer total = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM menu_perm_change_log WHERE enter_cd = ?" + filters, Integer.class,
                 args.toArray());
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(p * PAGE_SIZE);
         pageArgs.add(PAGE_SIZE);
         List<ChangeView> items = jdbc.query("SELECT log_id, changed_at, actor_enter_cd, actor_login_id, target_kind,"
-                + " target_key, before_json, after_json FROM menu_perm_change_log" + where
+                + " target_key, before_json, after_json FROM menu_perm_change_log WHERE enter_cd = ?" + filters
                 + " ORDER BY changed_at DESC, log_id DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
                 (rs, i) -> new ChangeView(rs.getLong("log_id"), rs.getTimestamp("changed_at").toLocalDateTime(),
                         rs.getString("actor_enter_cd"), rs.getString("actor_login_id"), rs.getString("target_kind"),
