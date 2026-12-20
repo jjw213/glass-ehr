@@ -15,7 +15,7 @@ const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
 
 /**
  * 역할·권한 화면 하단의 사번별 권한 목록 시트(#253). 현재 법인 계정만(서버 GET /api/admin/roles/users, ROLE_MANAGE).
- * 행을 펼치면 실제 권한(역할 권한의 합, 자동 역할 포함)과 출처 역할을 보여 주고, 그 자리에서 역할을 주고 뺀다
+ * 행을 펼치면 실제 권한(역할 권한의 합, 자동 역할 포함)과 출처 역할, 화면별 조회·저장·삭제와 출처 역할(#251)을 보여 주고, 그 자리에서 역할을 주고 뺀다
  * (기존 members API — 마지막 그룹 관리자 회수 거부 등은 서버 안내 그대로). 개인정보는 사번·이름·부서까지만.
  */
 export function RoleUserSheet({ api, defs, role, onRoleChange, onChanged, reloadKey, toast }: {
@@ -89,6 +89,24 @@ export function RoleUserSheet({ api, defs, role, onRoleChange, onChanged, reload
             </li>
           ))}
         </ul>
+        {(u.screens ?? []).length > 0 && (
+          <div className="table-wrap">
+            <table className="code-table table--fill" aria-label={`${u.loginId} 화면 권한`}>
+              <thead><tr><th>화면</th><th>조회</th><th>저장</th><th>삭제</th><th>역할</th></tr></thead>
+              <tbody>
+                {u.screens.map((s) => (
+                  <tr key={s.screenId}>
+                    <td>{s.label}</td>
+                    <td>{s.view ? '○' : '—'}</td>
+                    <td>{s.write ? '○' : '—'}</td>
+                    <td>{s.delete ? '○' : '—'}</td>
+                    <td className="muted sm">{s.fromRoles.length === 0 ? '모든 사용자' : s.fromRoles.map(roleName).join(', ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
         <div className="btn-row" style={{ flexWrap: 'wrap' }}>
           {u.roles.filter((code) => !computed(code)).map((code) => (
             <button key={code} className="btn btn--ghost" aria-label={`${u.loginId} ${roleName(code)} 빼기`}

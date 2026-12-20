@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.EnterSettingService.SettingException;
 import com.glassehr.tenant.TenantSettingService.SettingsView;
 import com.glassehr.tenant.TenantSettingService.UpdateRequest;
@@ -30,6 +31,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiresModule(TenantModules.SYSTEM)
 @RestController
 @RequestMapping("/api/tenant-settings")
+// 회사 설정 화면의 고객사 설정 카드(그룹 관리자). 그룹 관리자는 법인 관리 화면 권한으로도 쓴다(지금 ENTER_COMPANY_MANAGE 와 같게).
+@Screen({"enterSettings", "enterCompanies"})
 public class TenantSettingController {
 
     private final TenantSettingService service;

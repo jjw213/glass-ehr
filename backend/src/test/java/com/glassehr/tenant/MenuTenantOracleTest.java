@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.Permission;
 import com.glassehr.menu.MenuService;
 import com.glassehr.menu.ScreenCatalog;
 import com.glassehr.menu.MenuService.AdminGroupView;
@@ -15,6 +16,7 @@ import com.glassehr.menu.MenuService.ItemRequest;
 import com.glassehr.menu.MenuService.MenuException;
 import com.glassehr.menu.MenuService.MenuGroupView;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -58,7 +60,9 @@ class MenuTenantOracleTest {
 
     @Test
     void 기존_법인의_초기값은_지금_nav_ts_메뉴와_같다() {
-        AuthUser a = user("T001", A);
+        // #247 이후 내 메뉴는 VIEW 권한으로 걸러지므로 전체 초기 배치는 모든 업무 권한을 가진 사용자로 검증한다.
+        AuthUser a = new AuthUser("T001", A, A, "it-menu", null, Set.of("GROUP_ADMIN", "ADMIN"),
+                EnumSet.allOf(Permission.class), Set.of(), "127.0.0.1");
         List<MenuGroupView> groups = service.myMenu(a).groups();
         Set<String> enabled = modules.enabledModules("T001");
         // V097 이 넣은 행 그대로(바꾼 적 없는 C001 기준). 꺼진 모듈이 있으면 그 화면만 빠진다.

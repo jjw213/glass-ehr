@@ -22,7 +22,7 @@ export function MobileSidebar() {
   const { me } = useData();
   const ME = me;
   // 서버 메뉴(#246) 배치·이름. 받기 전·실패면 nav.ts 기본값
-  const groups = useMemo(() => navGroupsFor(me.role, me.permissions, me.modules, menu), [me.role, me.permissions, me.modules, menu]);
+  const groups = useMemo(() => navGroupsFor(me.role, me.permissions, me.modules, menu, me.screens), [me.role, me.permissions, me.modules, menu, me.screens]);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   /** 펼쳐 둔 대메뉴(NavGroupHead.id). 처음에는 지금 화면이 속한 대메뉴만 펼친다. */

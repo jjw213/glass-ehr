@@ -7,6 +7,7 @@ import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import com.glassehr.employee.EmployeeDtos.EmployeeCreateRequest;
 import com.glassehr.employee.EmployeeDtos.EmployeeSummary;
@@ -55,6 +56,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.HR)
 @RequestMapping("/api/employees")
+@Screen("people")
 public class EmployeeController {
 
     private final EmployeeService service;
@@ -74,7 +76,9 @@ public class EmployeeController {
                 .toList();
     }
 
+    /** 부트스트랩이 늘 부르는 사원 목록(설계 5.1): home 을 포함한 여러 화면이라 사실상 항상 허용(범위는 EMP_READ_*). */
     @GetMapping
+    @Screen({"home", "people", "org", "appointments", "retirements"})
     @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_DEPT, Permission.EMP_READ_SELF,
             Permission.ATTENDANCE_RECORD_POLICY_ADMIN})
     public List<EmployeeSummary> list(@RequestParam(name = "includeRetired", defaultValue = "false") boolean includeRetired,
@@ -123,6 +127,11 @@ public class EmployeeController {
                     PrivacyAccessLog.Result.DENIED, path);
             throw EmployeeException.forbidden("이 사원의 정보를 볼 권한이 없어요");
         }
+        return personalView(v, user, path);
+    }
+
+    private EmployeeView personalView(EmployeeView v, AuthUser user, String path) {
+        long empId = v.empId();
         if (!user.canSeePersonal(empId)) {
             return v.withoutPersonal();
         }
@@ -133,27 +142,29 @@ public class EmployeeController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public EmployeeView create(@Valid @RequestBody EmployeeCreateRequest req, AuthUser user) {
         return service.create(user.enterCd(), req, user.toActor());
     }
 
     @PutMapping("/{empId}")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
+    @PrivacyAudit(item = PrivacyAccessLog.Item.EMP_PERSONAL, action = PrivacyAccessLog.Action.VIEW)
     public EmployeeView update(@PathVariable long empId, @Valid @RequestBody EmployeeUpdateRequest req,
-            AuthUser user) {
-        return service.update(user.enterCd(), empId, req);
+            AuthUser user, HttpServletRequest http) {
+        return personalView(service.update(user.enterCd(), empId, req), user, http.getRequestURI());
     }
 
     @PostMapping("/{empId}/retire")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
+    @PrivacyAudit(item = PrivacyAccessLog.Item.EMP_PERSONAL, action = PrivacyAccessLog.Action.VIEW)
     public EmployeeView retire(@PathVariable long empId, @Valid @RequestBody RetirementRequest req,
-            AuthUser user) {
-        return service.retire(user.enterCd(), empId, req);
+            AuthUser user, HttpServletRequest http) {
+        return personalView(service.retire(user.enterCd(), empId, req), user, http.getRequestURI());
     }
 
     @PutMapping("/{empId}/rrn")
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     public Map<String, String> saveRrn(@PathVariable long empId, @Valid @RequestBody RrnRequest req, AuthUser user) {
         service.load(user.enterCd(), empId);
         return Map.of("rrnMasked", rrns.save(user.enterCd(), empId, req.rrn(), user.toActor()));

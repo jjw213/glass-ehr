@@ -15,6 +15,16 @@ const ADMIN_PERMS = ['ROLE_MANAGE', 'EMP_WRITE', 'CODE_WRITE'];
 const ids = (groups: ReturnType<typeof navGroupsFor>) => groups.map((g) => `${g.module.label}:${g.items.map((n) => n.id).join(',')}`);
 
 describe('메뉴 관리 메뉴', () => {
+  it('서버 메뉴와 기본 배치 모두 화면 조회 권한을 적용하고 별도 기능 권한을 유지한다', async () => {
+    const screens = { forms: ['VIEW', 'WRITE'], appointments: ['VIEW'], tenantRoles: ['VIEW'] };
+    for (const menu of [await createMockMenuApi().my(), null]) {
+      const visible = navGroupsFor('EMPLOYEE', [], undefined, menu, screens).flatMap((g) => g.items.map((n) => n.id));
+      expect(visible).toEqual(['appointments', 'forms']);
+      expect(navGroupsFor('ADMIN', ADMIN_PERMS, undefined, menu, {})).toEqual([]);
+      expect(navGroupsFor('EMPLOYEE', [], ['hr'], menu, screens).flatMap((g) => g.items.map((n) => n.id))).toEqual(['appointments']);
+    }
+  });
+
   it('menus 화면은 nav.ts·주소 목록에 있고 ROLE_MANAGE 일 때만 시스템관리에 보인다', () => {
     expect(NAV.map((n) => n.id)).toContain('menus');
     expect(PAGE_IDS).toContain('menus');

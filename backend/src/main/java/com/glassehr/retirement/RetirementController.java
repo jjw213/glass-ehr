@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import com.glassehr.retirement.RetirementDtos.CertificateRequest;
 import com.glassehr.retirement.RetirementDtos.CertificateView;
@@ -41,7 +42,10 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiresModule(TenantModules.HR)
+@Screen("retirements")
 public class RetirementController {
+    // 화면 권한(#248): 저장·발급·완료 표시는 퇴직 처리 화면 저장. 퇴직 정보 조회는 지금 EMP_READ_ALL(급여 담당 포함)이면
+    // 되므로 퇴직 처리 화면이 없는 급여 담당도 부를 수 있게 인사정보 화면 조회로도 허용한다(설계 5.1 여러 화면이 쓰는 API).
 
     private final RetirementService service;
 
@@ -49,13 +53,13 @@ public class RetirementController {
         this.service = service;
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @GetMapping("/api/retirements/checklist-template")
     public List<ChecklistTemplateItem> template(@RequestParam("reasonCode") String reasonCode, AuthUser user) {
         return service.template(user.enterCd(), reasonCode);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PostMapping("/api/retirements")
     @ResponseStatus(HttpStatus.CREATED)
     public RetirementView register(@Valid @RequestBody RetirementRequest req, AuthUser user) {
@@ -63,6 +67,7 @@ public class RetirementController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"retirements", "people"})
     @GetMapping("/api/retirements/retention-expired")
     public List<RetentionExpiredRow> retentionExpired(@RequestParam(name = "asOf", required = false) LocalDate asOf,
             AuthUser user) {
@@ -70,19 +75,20 @@ public class RetirementController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"retirements", "people"})
     @GetMapping("/api/retirements/{empId}")
     public RetirementView get(@PathVariable long empId, AuthUser user) {
         return service.get(user.enterCd(), empId);
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PutMapping("/api/retirements/{empId}/checklist/{itemCode}")
     public RetirementView updateChecklist(@PathVariable long empId, @PathVariable String itemCode,
             @Valid @RequestBody ChecklistUpdateRequest req, AuthUser user) {
         return service.updateChecklist(user.enterCd(), empId, itemCode, req, user.loginId());
     }
 
-    @RequiresPermission(Permission.EMP_WRITE)
+    @RequiresPermission()
     @PostMapping("/api/employees/{empId}/employment-certificates")
     @ResponseStatus(HttpStatus.CREATED)
     public CertificateView issue(@PathVariable long empId, @Valid @RequestBody CertificateRequest req, AuthUser user) {
@@ -90,12 +96,14 @@ public class RetirementController {
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"retirements", "people"})
     @GetMapping("/api/employees/{empId}/employment-certificates")
     public List<CertificateView> certificates(@PathVariable long empId, AuthUser user) {
         return service.certificates(user.enterCd(), empId);
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)
+    @Screen({"retirements", "people"})
     @GetMapping("/api/employment-certificates/{certId}")
     public CertificateView certificate(@PathVariable long certId, AuthUser user) {
         return service.certificate(user.enterCd(), certId);

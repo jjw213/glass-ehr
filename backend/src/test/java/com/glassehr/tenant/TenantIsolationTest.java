@@ -208,6 +208,11 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM org_dept WHERE enter_cd = ?", other); // 기본 인원현황 사례(#293)가 만든 부서
         jdbc.update("DELETE FROM employee WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM biz_site WHERE enter_cd = ?", other);
+        // 역할 생성 시 같은 고객사의 모든 법인에 생긴 화면 권한을 법인 FK 삭제 전에 정리한다.
+        for (String role : jdbc.queryForList("SELECT role_code FROM tenant_role WHERE tenant_id = ?"
+                + " AND builtin_yn = 'N' AND role_name LIKE 'IT 격리 역할%'", String.class, T002)) {
+            com.glassehr.auth.ScreenPermissions.deleteRole(jdbc, T002, role);
+        }
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", other);
         jdbc.update("UPDATE tenant SET auth_max_failed_attempts = NULL, auth_lock_minutes = NULL,"
                 + " settings_updated_by = NULL WHERE tenant_id = ?", T002);
@@ -545,6 +550,27 @@ class TenantIsolationTest {
         mvc.perform(get("/api/admin/roles/users").param("role", code).cookie(t2)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.rows[0].loginId").value(thirdId))
                 .andExpect(jsonPath("$.rows[0].permissions[?(@.permCode == 'ROLE_MANAGE')].fromRoles[0]").value(code));
+        // 화면별 조회·저장·삭제 표(#251): 다른 고객사 역할은 표에 없고 바꿀 수 없다(404).
+        mvc.perform(get("/api/admin/roles/screen-perms").cookie(t1)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.roles." + code).doesNotExist());
+        String perms = "[{\"screenId\":\"home\",\"view\":true},{\"screenId\":\"settings\",\"view\":true},"
+                + "{\"screenId\":\"tenantRoles\",\"view\":true},{\"screenId\":\"codes\",\"write\":true}]";
+        if (sameCode != null && sameCode == 0) {
+            mvc.perform(csrf(put("/api/admin/roles/" + code + "/screen-perms")).cookie(t1)
+                    .contentType(MediaType.APPLICATION_JSON).content(perms)).andExpect(status().isNotFound());
+        }
+        // 체크 → 저장 → 그 역할 사용자의 다음 요청부터 화면·버튼 권한이 바뀐다(저장 켜면 조회 자동).
+        mvc.perform(csrf(put("/api/admin/roles/" + code + "/screen-perms")).cookie(t2)
+                .contentType(MediaType.APPLICATION_JSON).content(perms)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.affectedUsers").value(1))
+                .andExpect(jsonPath("$.perms[?(@.screenId == 'codes')].view").value(true));
+        mvc.perform(get("/api/auth/me").cookie(session(T002, other, thirdId))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.screens.codes", org.hamcrest.Matchers.hasItems("VIEW", "WRITE")));
+        mvc.perform(get("/api/admin/roles/screen-perms").cookie(t2)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.roles." + code + "[?(@.screenId == 'codes')].write").value(true));
+        // 잠금 방지: 그룹 관리자의 역할·권한 화면 권한은 뺄 수 없다(400).
+        mvc.perform(csrf(put("/api/admin/roles/GROUP_ADMIN/screen-perms")).cookie(t2)
+                .contentType(MediaType.APPLICATION_JSON).content(perms)).andExpect(status().isBadRequest());
         // 사용 중인 역할은 지울 수 없다.
         mvc.perform(csrf(delete("/api/admin/roles/" + code)).cookie(t2)).andExpect(status().isConflict());
         mvc.perform(csrf(put("/api/admin/roles/" + code)).cookie(t2).contentType(MediaType.APPLICATION_JSON)

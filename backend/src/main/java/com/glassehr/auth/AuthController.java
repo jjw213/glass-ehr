@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
@@ -48,21 +49,31 @@ public class AuthController {
      * (docs/tenant-design.md 4.2). modules = 고객사가 켠 모듈(대메뉴, #154) — 화면이 꺼진 대메뉴를 숨긴다.
      * trialEndsAt = 무료체험(TRIAL) 고객사의 체험 종료 시각(#178, 화면 배너 안내). 체험이 아니면 null.
      * support = 사용자 지원 전환 중이면 관리자·대상자 이름과 남은 시간(#197). 이때 나머지 값은 대상자 기준. 평소엔 null.
+     * screens = 현재 법인에서 화면별로 할 수 있는 동작(#247, 화면 id → VIEW·WRITE·DELETE). 버튼 표시용이며 차단은 서버가 한다.
      */
     public record Me(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
             List<String> roles, List<String> permissions, List<Long> managedDeptIds, List<String> modules,
-            List<String> options, LocalDateTime trialEndsAt, SupportContext.Status support) {
+            List<String> options, LocalDateTime trialEndsAt, SupportContext.Status support,
+            Map<String, List<String>> screens) {
     }
 
     /** 로그인 직후 화면 데이터의 사용자 부분. 인증 API 라 모듈이 없다(ControllerModuleCoverageTest 제외 목록). */
     @GetMapping("/api/auth/me")
     @RequiresPermission
+    @ScreenExempt("로그인 직후 내 정보(모든 화면 공통)")
     public Me me(AuthUser user) {
         return new Me(user.tenantId(), user.enterCd(), user.homeEnterCd(), user.loginId(), user.empId(), List.copyOf(user.roles()),
                 user.permissions().stream().map(Enum::name).sorted().toList(), List.copyOf(user.managedDeptIds()),
                 List.copyOf(modules.enabledModules(user.tenantId())), List.copyOf(modules.enabledOptions(user.tenantId())),
                 trialEndsAt(user.tenantId()),
-                user.support() == null ? null : user.support().status(user.loginId(), LocalDateTime.now(SEOUL)));
+                user.support() == null ? null : user.support().status(user.loginId(), LocalDateTime.now(SEOUL)),
+                screens(user));
+    }
+
+    private static Map<String, List<String>> screens(AuthUser user) {
+        Map<String, List<String>> out = new TreeMap<>();
+        user.screens().forEach((k, v) -> out.put(k, v.stream().map(Enum::name).toList()));
+        return out;
     }
 
     /** 세션 고객사가 TRIAL 이면 체험 종료 시각. 고객사 저장소가 없는 화면 테스트 슬라이스에서는 null. */
@@ -76,6 +87,7 @@ public class AuthController {
     }
 
     @GetMapping("/api/admin/privacy-logs")
+    @Screen("privacyLogs")
     @RequiresModule(TenantModules.SYSTEM)
     @RequiresPermission(Permission.PRIVACY_LOG_READ)
     public ResponseEntity<PrivacyLogService.LogPage> privacyLogs(

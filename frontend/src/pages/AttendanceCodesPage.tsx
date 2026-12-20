@@ -7,7 +7,7 @@ import {
 } from '../api/attendanceCodes';
 import { codeApi, MAX_SORT_ORDER, validateCode, type CodeApi } from '../api/codes';
 import { invalidateCodes } from '../hooks/useCodes';
-import { canManageAttendanceCodes } from '../nav';
+import { canManageAttendanceCodes, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 import { CodeUsageModal, codeDeleteBlock } from './CodesPage';
 
@@ -19,7 +19,7 @@ import { CodeUsageModal, codeDeleteBlock } from './CodesPage';
 export function AttendanceCodesPage() {
   const { me } = useData();
   const { toast } = useStore();
-  if (!canManageAttendanceCodes(me.role, me.permissions)) {
+  if (!canManageAttendanceCodes(me.role, me.permissions) || !canScreen(me.screens, 'attendanceCodes', 'VIEW')) {
     return (
       <>
         <PageHead title="근태코드 관리" />
@@ -29,7 +29,10 @@ export function AttendanceCodesPage() {
       </>
     );
   }
-  return <AttendanceCodeManager api={attendanceCodeApi} usageApi={codeApi} toast={toast} />;
+  return (
+    <AttendanceCodeManager api={attendanceCodeApi} usageApi={codeApi} toast={toast}
+      canWrite={canScreen(me.screens, 'attendanceCodes', 'WRITE')} canDelete={canScreen(me.screens, 'attendanceCodes', 'DELETE')} />
+  );
 }
 
 interface Draft {
@@ -78,9 +81,13 @@ const legalText = (v: LegalValue) => (v.value === null
   ? `${v.label}: 기준값 미등록`
   : `${v.label}: ${v.value}${v.unit === 'DAYS' ? '일' : ` ${v.unit}`}${v.effectiveFrom ? ` (${v.effectiveFrom}부터)` : ''}`);
 
-/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. */
-export function AttendanceCodeManager({ api, usageApi, toast }: {
+/**
+ * 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다.
+ * canWrite·canDelete = attendanceCodes 저장·삭제 권한(#249). 없으면 추가·수정·삭제 버튼을 숨긴다(서버가 다시 막는다).
+ */
+export function AttendanceCodeManager({ api, usageApi, toast, canWrite = true, canDelete = true }: {
   api: AttendanceCodeApi; usageApi: Pick<CodeApi, 'usages' | 'usageRows'>; toast: (text: string) => void;
+  canWrite?: boolean; canDelete?: boolean;
 }) {
   const [group, setGroup] = useState<AttendanceGroup>('LEAVE_TYPE');
   const [codes, setCodes] = useState<AttendanceCode[] | null>(null);
@@ -172,7 +179,7 @@ export function AttendanceCodeManager({ api, usageApi, toast }: {
         <CardHead
           title={ATTENDANCE_GROUPS.find((g) => g.group === group)!.label}
           sub={isLeave ? '연차·법정휴가는 기본 코드라 삭제할 수 없어요. 회사 약정휴가·무급휴가를 추가할 수 있어요' : '근무로 인정되는(근로시간에 넣는) 구분이에요'}
-          right={<button className="btn btn--primary" onClick={openCreate} disabled={codes === null}><LuPlus /> 코드 추가</button>}
+          right={canWrite && <button className="btn btn--primary" onClick={openCreate} disabled={codes === null}><LuPlus /> 코드 추가</button>}
         />
         <div className="emp-tabs" role="tablist" aria-label="근태코드 그룹">
           {ATTENDANCE_GROUPS.map((g) => (
@@ -219,10 +226,12 @@ export function AttendanceCodeManager({ api, usageApi, toast }: {
                         : <span className="muted">—</span>}
                     </td>
                     <td className="code-table__actions btn-row">
-                      <button className="btn btn--ghost icon-only" onClick={() => openEdit(c)} aria-label={`${c.name} 수정`}><LuPencil /></button>
-                      <span title={block ?? undefined}>
-                        <button className="btn btn--ghost icon-only" onClick={() => { setDeleteError(null); setDeleting(c); }} disabled={!!block} aria-label={`${c.name} 삭제`}><LuTrash2 /></button>
-                      </span>
+                      {canWrite && <button className="btn btn--ghost icon-only" onClick={() => openEdit(c)} aria-label={`${c.name} 수정`}><LuPencil /></button>}
+                      {canDelete && (
+                        <span title={block ?? undefined}>
+                          <button className="btn btn--ghost icon-only" onClick={() => { setDeleteError(null); setDeleting(c); }} disabled={!!block} aria-label={`${c.name} 삭제`}><LuTrash2 /></button>
+                        </span>
+                      )}
                     </td>
                   </tr>
                 );

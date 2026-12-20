@@ -8,9 +8,10 @@ import com.glassehr.approval.ApprovalDtos.TemplateRequest;
 import com.glassehr.approval.ApprovalDtos.TemplateView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.BlockedDuringSupport;
-import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -35,12 +36,15 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/approvals/{id}/approve · /reject · /withdraw</li>
  *   <li>GET  /api/approvals/templates?requestType= · POST /api/approvals/templates — 결재선 설정</li>
  * </ul>
- * 결재 처리·조회는 로그인 사용자 누구나 부를 수 있고, 차례·본인 여부는 서비스가 문서 스냅샷으로 검사한다.
- * 결재선 설정은 {@link Permission#CODE_WRITE}(관리자·인사). 결재 올리기는 각 모듈 신청 API 가 한다.
+ * 결재 처리·조회는 차례·본인 여부를 서비스가 문서 스냅샷으로 검사한다. 결재 올리기는 각 모듈 신청 API 가 한다.
+ * 화면 권한(#250, docs/menu-permission-design.md 5.1): 결재 문서는 전자결재(approvals) — 승인·반려·회수는 상태 변경이라 저장(3.4).
+ * 결재함(내 차례)은 홈 카드·배지도 쓰므로 home 도 나열한다. 결재선 설정은 신청서 양식 관리(forms) 화면에서 하므로
+ * 이전 작업 권한 CODE_WRITE 를 forms 화면 조회·저장으로 옮겼다(설계 4장).
  */
 @RestController
 @RequiresModule(TenantModules.APPROVAL)
 @RequestMapping("/api/approvals")
+@Screen("approvals")
 public class ApprovalController {
 
     private final ApprovalService service;
@@ -58,6 +62,7 @@ public class ApprovalController {
     }
 
     @RequiresPermission
+    @Screen({"approvals", "home"})
     @GetMapping("/inbox")
     public List<DocSummary> inbox(AuthUser user) {
         return service.inbox(user);
@@ -84,6 +89,7 @@ public class ApprovalController {
     // 결재 승인·반려·회수는 대상자 본인의 결재 의사라 지원 전환 중 막는다(#197, docs/support-login-design.md 3.1).
     @RequiresPermission
     @BlockedDuringSupport
+    @Screen(value = "approvals", action = ScreenAction.WRITE)
     @PostMapping("/{id}/approve")
     public DocDetail approve(@PathVariable long id, @Valid @RequestBody(required = false) ActionRequest req,
             AuthUser user) {
@@ -92,6 +98,7 @@ public class ApprovalController {
 
     @RequiresPermission
     @BlockedDuringSupport
+    @Screen(value = "approvals", action = ScreenAction.WRITE)
     @PostMapping("/{id}/reject")
     public DocDetail reject(@PathVariable long id, @Valid @RequestBody ActionRequest req, AuthUser user) {
         return service.reject(id, user, req.comment());
@@ -99,18 +106,21 @@ public class ApprovalController {
 
     @RequiresPermission
     @BlockedDuringSupport
+    @Screen(value = "approvals", action = ScreenAction.WRITE)
     @PostMapping("/{id}/withdraw")
     public DocDetail withdraw(@PathVariable long id, AuthUser user) {
         return service.withdraw(id, user);
     }
 
-    @RequiresPermission(Permission.CODE_WRITE)
+    @RequiresPermission
+    @Screen("forms")
     @GetMapping("/templates")
     public List<TemplateView> templates(@RequestParam String requestType, AuthUser user) {
         return templateService.list(user.enterCd(), requestType);
     }
 
-    @RequiresPermission(Permission.CODE_WRITE)
+    @RequiresPermission
+    @Screen("forms")
     @PostMapping("/templates")
     @ResponseStatus(HttpStatus.CREATED)
     public TemplateView createTemplate(@Valid @RequestBody TemplateRequest req, AuthUser user) {

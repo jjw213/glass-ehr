@@ -1,10 +1,15 @@
 package com.glassehr.menu;
 
+import com.glassehr.auth.Permission;
 import com.glassehr.tenant.TenantModules;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * 서버가 아는 화면 id 목록 한 곳(#245, docs/menu-permission-design.md 3.1). 화면 = 프론트 {@code frontend/src/nav.ts}
@@ -14,9 +19,79 @@ import java.util.Optional;
  */
 public final class ScreenCatalog {
 
-    /** 화면 하나. required = 숨길 수 없는 필수 화면(이동·이름 변경은 된다, 설계 2장). */
-    public record ScreenDef(String id, String label, String shortLabel, String module, boolean required) {
+    /**
+     * 화면 하나. required = 숨길 수 없는 필수 화면(이동·이름 변경은 된다, 설계 2장).
+     * rule = 첫 배포 화면 권한 초기값 규칙(#247, 설계 3.5). nav.ts 의 roles·permission 과 같다.
+     */
+    public record ScreenDef(String id, String label, String shortLabel, String module, boolean required, Rule rule) {
     }
+
+    /**
+     * 화면 권한 초기값 규칙(설계 3.5). nav.ts navFor 를 역할 하나에 적용한 것.
+     * <ul>
+     *   <li>조회: roles·perms 둘 다 비었으면 모든 역할, 아니면 roles 에 있는 역할이거나 perms 중 하나를 가진 역할</li>
+     *   <li>저장·삭제: 조회가 되고, writePerm(그 화면 저장·삭제 API 가 지금 요구하는 작업 권한)이 없거나 그 권한을 가진 역할</li>
+     * </ul>
+     * V098 초기값 표(SCREEN_RULES)와 같아야 한다(MenuSchemaScriptTest).
+     *
+     * @param roles     nav.ts roles (쉼표 구분 원문은 {@link #rolesCsv()})
+     * @param perms     nav.ts permission(배열이면 그중 하나)
+     * @param writePerm 저장·삭제에 필요한 작업 권한. null = 조회와 같다
+     */
+    public record Rule(Set<String> roles, Set<Permission> perms, Permission writePerm) {
+        public Rule {
+            roles = Set.copyOf(roles);
+            perms = perms.isEmpty() ? Set.of() : Set.copyOf(EnumSet.copyOf(perms));
+        }
+
+        public boolean view(Set<String> haveRoles, Set<Permission> havePerms) {
+            if (roles.isEmpty() && perms.isEmpty()) {
+                return true;
+            }
+            return roles.stream().anyMatch(haveRoles::contains) || perms.stream().anyMatch(havePerms::contains);
+        }
+
+        public boolean write(Set<String> haveRoles, Set<Permission> havePerms) {
+            return view(haveRoles, havePerms) && (writePerm == null || havePerms.contains(writePerm));
+        }
+
+        public String rolesCsv() {
+            return String.join(",", new TreeSet<>(roles));
+        }
+
+        public String permsCsv() {
+            return String.join(",", perms.stream().map(Enum::name).sorted().toList());
+        }
+    }
+
+    private static final Rule OPEN = new Rule(Set.of(), Set.of(), null);
+
+    /** roles·perms 는 쉼표 구분(빈 문자열 = 없음). 모르는 권한 코드는 클래스 로딩에서 실패한다. */
+    private static Rule r(String roles, String perms, Permission writePerm) {
+        Set<Permission> ps = new LinkedHashSet<>();
+        for (String p : perms.split(",")) {
+            if (!p.isBlank()) {
+                ps.add(Permission.valueOf(p.strip()));
+            }
+        }
+        Set<String> rs = new LinkedHashSet<>();
+        for (String x : roles.split(",")) {
+            if (!x.isBlank()) {
+                rs.add(x.strip());
+            }
+        }
+        return new Rule(rs, ps, writePerm);
+    }
+
+    /**
+     * 아직 {@code @Screen}·{@code @ScreenExempt} 를 달지 않은 컨트롤러(클래스 이름, 설계 5.1 단계 적용). 이 컨트롤러는
+     * 화면 검사를 건너뛴다(지금과 같은 동작). 인사·근태·결재 적용 이슈가 목록을 줄이고, 마지막 이슈가 목록을 없앤다.
+     * 시스템관리·설정 컨트롤러는 #247 에서 표시했다.
+     */
+    public static final Set<String> PENDING_CONTROLLERS = Set.of(
+            // 인사(사원·조직·발령·퇴직 패키지는 #248 에서 표시)
+            "ContractController", "HrRecordController", "HrStatsController", "DocumentController", "WorkPeriodController");
+    // 근태 컨트롤러는 #249, 급여 입력·결재·신청서·메시지·홈 대시보드 컨트롤러는 #250 에서 표시했다.
 
     /** 첫 대메뉴(nav.ts MODULES): 모듈 id = 아이콘 키, 이름. 순서는 {@link TenantModules#ALL}. */
     public record GroupDef(String iconKey, String name) {
@@ -34,53 +109,61 @@ public final class ScreenCatalog {
 
     /** 모든 화면(nav.ts NAV 순서). */
     public static final List<ScreenDef> ALL = List.of(
-            s("home", "홈", "홈", TenantModules.HOME, true),
-            s("people", "인사정보", "인사", TenantModules.HR, false),
-            s("org", "조직도", "조직", TenantModules.HR, false),
-            s("appointments", "인사발령", "발령", TenantModules.HR, false),
-            s("retirements", "퇴직 처리", "퇴직", TenantModules.HR, false),
-            s("hrStats", "인원현황", "인원", TenantModules.HR, false),
-            s("certificates", "증명서 발급", "증명서", TenantModules.HR, false),
-            s("attendance", "오늘 근무", "근태", TenantModules.ATTENDANCE, false),
-            s("attendanceStatus", "근태 현황", "근태현황", TenantModules.ATTENDANCE, false),
-            s("leaves", "휴가 신청", "휴가", TenantModules.ATTENDANCE, false),
-            s("leavePromotion", "연차 사용 촉진", "연차촉진", TenantModules.ATTENDANCE, false),
-            s("overtime", "연장·휴일근로 신청", "연장근로", TenantModules.ATTENDANCE, false),
-            s("attendanceExceptions", "근태 예외 신청", "근태예외", TenantModules.ATTENDANCE, false),
-            s("flexWork", "근무계획", "근무계획", TenantModules.ATTENDANCE, false),
-            s("holidays", "휴일 달력", "휴일", TenantModules.ATTENDANCE, false),
-            s("familyLeaves", "육아·가족돌봄 휴직", "육아휴직", TenantModules.ATTENDANCE, false),
-            s("workPatterns", "근무유형 관리", "근무유형", TenantModules.ATTENDANCE, false),
-            s("agreements", "서면합의서 관리", "합의서", TenantModules.ATTENDANCE, false),
-            s("attendanceClosing", "근태 마감", "근태마감", TenantModules.ATTENDANCE, false),
-            s("attendanceCodes", "근태코드 관리", "근태코드", TenantModules.ATTENDANCE, false),
-            s("payroll", "급여명세서", "급여", TenantModules.PAYROLL, false),
-            s("payrollInputs", "급여 입력 원장", "입력원장", TenantModules.PAYROLL, false),
-            s("approvals", "전자결재", "결재", TenantModules.APPROVAL, false),
-            s("formRequests", "신청서", "신청서", TenantModules.APPROVAL, false),
-            s("forms", "신청서 양식 관리", "양식", TenantModules.APPROVAL, false),
-            s("messages", "메시지", "메시지", TenantModules.MESSAGES, false),
-            s("codes", "공통코드 관리", "코드", TenantModules.SYSTEM, false),
-            s("enterSettings", "회사 설정", "회사설정", TenantModules.SYSTEM, false),
-            s("enterCompanies", "법인 관리", "법인", TenantModules.SYSTEM, false),
-            s("tenantRoles", "역할·권한", "역할", TenantModules.SYSTEM, true),
-            s("attendanceRecordPolicies", "근태 실적 기준", "실적기준", TenantModules.SYSTEM, false),
-            s("workSiteGeofences", "사업장 좌표·반경", "사업장좌표", TenantModules.SYSTEM, false),
-            s("targetRules", "대상자 조건 미리보기", "대상자", TenantModules.SYSTEM, false),
-            s("apiKeys", "API 키", "API키", TenantModules.SYSTEM, false),
-            s("sso", "회사 계정 로그인(SSO)", "SSO", TenantModules.SYSTEM, false),
-            s("privacyLogs", "개인정보 조회 로그", "로그", TenantModules.SYSTEM, false),
+            s("home", "홈", "홈", TenantModules.HOME, true, OPEN),
+            s("people", "인사정보", "인사", TenantModules.HR, false, r("", "", Permission.EMP_WRITE)),
+            s("org", "조직도", "조직", TenantModules.HR, false, r("", "", Permission.ORG_WRITE)),
+            s("appointments", "인사발령", "발령", TenantModules.HR, false, r("HR,ADMIN", "EMP_WRITE", Permission.EMP_WRITE)),
+            s("retirements", "퇴직 처리", "퇴직", TenantModules.HR, false, r("HR,ADMIN", "EMP_WRITE", Permission.EMP_WRITE)),
+            s("hrStats", "인원현황", "인원", TenantModules.HR, false, r("", "EMP_READ_ALL,EMP_READ_DEPT", null)),
+            s("certificates", "증명서 발급", "증명서", TenantModules.HR, false, OPEN),
+            s("attendance", "오늘 근무", "근태", TenantModules.ATTENDANCE, false, OPEN),
+            s("attendanceStatus", "근태 현황", "근태현황", TenantModules.ATTENDANCE, false, OPEN),
+            s("leaves", "휴가 신청", "휴가", TenantModules.ATTENDANCE, false, OPEN),
+            s("leavePromotion", "연차 사용 촉진", "연차촉진", TenantModules.ATTENDANCE, false, OPEN),
+            s("overtime", "연장·휴일근로 신청", "연장근로", TenantModules.ATTENDANCE, false, OPEN),
+            s("attendanceExceptions", "근태 예외 신청", "근태예외", TenantModules.ATTENDANCE, false, OPEN),
+            s("flexWork", "근무계획", "근무계획", TenantModules.ATTENDANCE, false, OPEN),
+            s("holidays", "휴일 달력", "휴일", TenantModules.ATTENDANCE, false, r("", "", Permission.EMP_WRITE)),
+            s("familyLeaves", "육아·가족돌봄 휴직", "육아휴직", TenantModules.ATTENDANCE, false,
+                    r("HR,ADMIN", "EMP_WRITE", Permission.EMP_WRITE)),
+            s("workPatterns", "근무유형 관리", "근무유형", TenantModules.ATTENDANCE, false,
+                    r("HR,ADMIN", "EMP_WRITE", Permission.EMP_WRITE)),
+            s("agreements", "서면합의서 관리", "합의서", TenantModules.ATTENDANCE, false,
+                    r("HR,ADMIN", "EMP_WRITE", Permission.EMP_WRITE)),
+            s("attendanceClosing", "근태 마감", "근태마감", TenantModules.ATTENDANCE, false,
+                    r("", "ATTENDANCE_CLOSE,ATTENDANCE_CLOSE_REVERT,EMP_READ_ALL", null)),
+            s("attendanceCodes", "근태코드 관리", "근태코드", TenantModules.ATTENDANCE, false,
+                    r("HR,ADMIN", "CODE_WRITE", Permission.CODE_WRITE)),
+            s("payroll", "급여명세서", "급여", TenantModules.PAYROLL, false, OPEN),
+            s("payrollInputs", "급여 입력 원장", "입력원장", TenantModules.PAYROLL, false, r("", "PAYROLL_CLOSE", null)),
+            s("approvals", "전자결재", "결재", TenantModules.APPROVAL, false, OPEN),
+            s("formRequests", "신청서", "신청서", TenantModules.APPROVAL, false, OPEN),
+            s("forms", "신청서 양식 관리", "양식", TenantModules.APPROVAL, false, r("HR,ADMIN", "CODE_WRITE", Permission.CODE_WRITE)),
+            s("messages", "메시지", "메시지", TenantModules.MESSAGES, false, OPEN),
+            s("codes", "공통코드 관리", "코드", TenantModules.SYSTEM, false, r("HR,ADMIN", "CODE_WRITE", Permission.CODE_WRITE)),
+            s("enterSettings", "회사 설정", "회사설정", TenantModules.SYSTEM, false,
+                    r("HR,ADMIN", "EMP_WRITE", Permission.EMP_WRITE)),
+            s("enterCompanies", "법인 관리", "법인", TenantModules.SYSTEM, false, r("", "ENTER_COMPANY_MANAGE", null)),
+            s("tenantRoles", "역할·권한", "역할", TenantModules.SYSTEM, true, r("", "ROLE_MANAGE", null)),
+            s("attendanceRecordPolicies", "근태 실적 기준", "실적기준", TenantModules.SYSTEM, false,
+                    r("", "ATTENDANCE_RECORD_POLICY_ADMIN", null)),
+            s("workSiteGeofences", "사업장 좌표·반경", "사업장좌표", TenantModules.SYSTEM, false,
+                    r("", "ATTENDANCE_RECORD_POLICY_ADMIN", null)),
+            s("targetRules", "대상자 조건 미리보기", "대상자", TenantModules.SYSTEM, false, r("", "EMP_WRITE", null)),
+            s("apiKeys", "API 키", "API키", TenantModules.SYSTEM, false, r("", "API_KEY_MANAGE", null)),
+            s("sso", "회사 계정 로그인(SSO)", "SSO", TenantModules.SYSTEM, false, r("", "ENTER_COMPANY_MANAGE", null)),
+            s("privacyLogs", "개인정보 조회 로그", "로그", TenantModules.SYSTEM, false, r("ADMIN", "PRIVACY_LOG_READ", null)),
             // 메뉴 관리(#246). V097 뒤에 생긴 화면이라 법인 menu_item 행이 없으면 시스템관리 끝에 보인다(설계 2장).
-            s("menus", "메뉴 관리", "메뉴", TenantModules.SYSTEM, true),
-            s("settings", "설정", "설정", TenantModules.SETTINGS, true));
+            s("menus", "메뉴 관리", "메뉴", TenantModules.SYSTEM, true, r("", "ROLE_MANAGE", null)),
+            s("settings", "설정", "설정", TenantModules.SETTINGS, true, OPEN));
 
     private static final Map<String, ScreenDef> BY_ID = index();
 
     private ScreenCatalog() {
     }
 
-    private static ScreenDef s(String id, String label, String shortLabel, String module, boolean required) {
-        return new ScreenDef(id, label, shortLabel, module, required);
+    private static ScreenDef s(String id, String label, String shortLabel, String module, boolean required, Rule rule) {
+        return new ScreenDef(id, label, shortLabel, module, required, rule);
     }
 
     private static Map<String, ScreenDef> index() {

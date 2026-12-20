@@ -119,6 +119,15 @@ describe('현재 법인 (#120)', () => {
     expect((await loadAppData(get)).me.modules).toEqual(modules);
   });
 
+  it('메시지 화면 조회 권한이 없으면 대화방 API를 부르지 않는다(#250, 서버 403 방지)', async () => {
+    const base = { enterCd: 'C001', homeEnterCd: 'C001', loginId: 'hr1', empId: 7, roles: ['HR'], permissions: ['EMP_READ_ALL'], managedDeptIds: [] };
+    const none = fakeGet({ ...base, screens: { home: ['VIEW'] } });
+    expect((await loadAppData(none)).threads).toEqual([]);
+    expect(none.mock.calls.map((c) => c[0])).not.toContain('/threads');
+    const view = fakeGet({ ...base, screens: { home: ['VIEW'], messages: ['VIEW'] } });
+    expect((await loadAppData(view)).threads).toEqual(THREADS);
+  });
+
   it('메시지 모듈을 구독하지 않으면 대화방 API를 부르지 않고 빈 목록으로 로그인한다(#154)', async () => {
     const modules = ['home', 'hr', 'attendance', 'payroll', 'approval', 'system', 'settings'];
     const get = fakeGet({ enterCd: 'C001', homeEnterCd: 'C001', loginId: 'hr1', empId: 7, roles: ['HR'], permissions: ['EMP_READ_ALL'], managedDeptIds: [], modules });

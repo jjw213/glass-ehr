@@ -3,6 +3,8 @@ package com.glassehr.formula;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.tenant.TenantModules;
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -28,6 +30,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.HR)
 @RequestMapping("/api/formulas")
+// 아직 화면이 없는 식 편집 부품. 지금 요구하는 EMP_WRITE·CODE_WRITE 와 같은 사람이 쓰도록 그 작업 권한을 저장에 쓰는 화면을 나열한다
+// (공통코드·양식 = CODE_WRITE, 인사정보 = EMP_WRITE).
+@Screen({"codes", "forms", "people"})
 public class FormulaController {
 
     /** 변수 하나. unitLabel 은 화면에 같이 보여 줄 단위 이름(설계 2.3). */
@@ -59,6 +64,7 @@ public class FormulaController {
     }
 
     @PostMapping("/test")
+    @Screen(value = {"codes", "forms", "people"}, action = ScreenAction.WRITE) // 시험 계산이지만 식을 편집하는 사람만(설계 3.4)
     @RequiresPermission({Permission.EMP_WRITE, Permission.CODE_WRITE})
     public TestResponse test(@RequestBody TestRequest req) {
         String source = req.formula() == null ? "" : req.formula();

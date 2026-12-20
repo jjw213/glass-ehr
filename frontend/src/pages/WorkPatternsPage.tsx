@@ -6,14 +6,14 @@ import {
   DAY_TYPE_LABEL, WEEKDAYS, contractMinutes, duration, parseHm, toHm, validateWorkPattern, workPatternApi,
   type DayType, type Violation, type WorkPattern, type WorkPatternApi, type WorkPatternInput,
 } from '../api/workPatterns';
-import { canManageWorkPatterns } from '../nav';
+import { canManageWorkPatterns, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 
 /** 근무유형 관리 (#25). 인사담당자·관리자만. 저장 전에 서버가 법정 기준(legal_rate)으로 검사한다. */
 export function WorkPatternsPage() {
   const { me } = useData();
   const { toast } = useStore();
-  if (!canManageWorkPatterns(me.role, me.permissions)) {
+  if (!canManageWorkPatterns(me.role, me.permissions) || !canScreen(me.screens, 'workPatterns', 'VIEW')) {
     return (
       <>
         <PageHead title="근무유형 관리" />
@@ -23,7 +23,7 @@ export function WorkPatternsPage() {
       </>
     );
   }
-  return <WorkPatternManager api={workPatternApi} toast={toast} />;
+  return <WorkPatternManager api={workPatternApi} toast={toast} canWrite={canScreen(me.screens, 'workPatterns', 'WRITE')} />;
 }
 
 interface Draft {
@@ -56,8 +56,8 @@ function toInput(d: Draft): WorkPatternInput | string {
 const dayTypesText = (s: string) =>
   [...s].map((c, i) => (c === 'W' ? null : `${WEEKDAYS[i]} ${DAY_TYPE_LABEL[c as DayType]}`)).filter(Boolean).join(' · ');
 
-/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. */
-export function WorkPatternManager({ api, toast }: { api: WorkPatternApi; toast: (text: string) => void }) {
+/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. canWrite = workPatterns 저장 권한(#249, 없으면 추가·수정 버튼 숨김). */
+export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkPatternApi; toast: (text: string) => void; canWrite?: boolean }) {
   const [rows, setRows] = useState<WorkPattern[] | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [draft, setDraft] = useState<Draft>(emptyDraft());
@@ -132,7 +132,7 @@ export function WorkPatternManager({ api, toast }: { api: WorkPatternApi; toast:
         <CardHead
           title="근무유형"
           sub={rows ? `${rows.length}개` : '불러오는 중…'}
-          right={<button className="btn btn--primary" onClick={openCreate} disabled={rows === null}><LuPlus /> 근무유형 추가</button>}
+          right={canWrite && <button className="btn btn--primary" onClick={openCreate} disabled={rows === null}><LuPlus /> 근무유형 추가</button>}
         />
         {rows === null ? (
           <p className="muted code-empty">불러오는 중…</p>
@@ -166,7 +166,7 @@ export function WorkPatternManager({ api, toast }: { api: WorkPatternApi; toast:
                   </td>
                   <td className="hide-sm muted sm">{dayTypesText(r.dayTypes)}</td>
                   <td className="code-table__actions btn-row">
-                    <button className="btn btn--ghost icon-only" onClick={() => openEdit(r)} aria-label={`${r.patternName} 수정`}><LuPencil /></button>
+                    {canWrite && <button className="btn btn--ghost icon-only" onClick={() => openEdit(r)} aria-label={`${r.patternName} 수정`}><LuPencil /></button>}
                   </td>
                 </tr>
               ))}

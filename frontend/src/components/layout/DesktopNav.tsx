@@ -19,7 +19,7 @@ export function DesktopNav() {
   const badgeFor = (id: string) => (id === 'approvals' ? pendingCount : id === 'messages' ? unreadCount : 0);
   const groupBadge = (g: NavGroup) => g.items.reduce((sum, n) => sum + badgeFor(n.id), 0);
   // 서버 메뉴(#246) 배치·이름. 받기 전·실패면 nav.ts 기본값
-  const groups = navGroupsFor(me.role, me.permissions, me.modules, serverMenu);
+  const groups = navGroupsFor(me.role, me.permissions, me.modules, serverMenu, me.screens);
 
   // 바깥을 누르거나 Esc 를 누르면 중메뉴 목록을 닫는다
   useEffect(() => {

@@ -5,6 +5,8 @@ import { collectValues, formApi as defaultFormApi, type AvailableForm, type Form
 import { shortDateTime } from '../api/overtime';
 import { FormFieldsInput, FormValuesView } from '../components/FormFields';
 import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
+import { canScreen } from '../nav';
+import { useData } from '../state/store';
 
 /**
  * 전자결재 > 신청서(#218, 모든 사원). 관리자가 게시한 양식 중 오늘 쓸 수 있는 것(대상자 조건, 신청일 기준)을 골라
@@ -12,14 +14,16 @@ import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
  * 화면 검증은 안내용이고 서버가 제출 당시 버전으로 다시 검증한다(docs/common-parts-design.md 4.2).
  */
 export function FormRequestsPage() {
-  return <FormRequests />;
+  const { me } = useData();
+  // 제출은 신청서 화면 저장 권한(#250). 버튼 표시용이며 서버가 다시 막는다.
+  return <FormRequests canWrite={canScreen(me.screens, 'formRequests', 'WRITE')} />;
 }
 
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 export const FORM_STATUS_LABEL: Record<FormRequestStatus, string> = { IN_PROGRESS: '결재 중', APPROVED: '승인', REJECTED: '반려', WITHDRAWN: '회수' };
 const STATUS_TONE: Record<FormRequestStatus, 'amber' | 'green' | 'red' | 'neutral'> = { IN_PROGRESS: 'amber', APPROVED: 'green', REJECTED: 'red', WITHDRAWN: 'neutral' };
 
-export function FormRequests({ api = defaultFormApi, codeApi }: { api?: FormApi; codeApi?: CodeApi }) {
+export function FormRequests({ api = defaultFormApi, codeApi, canWrite = true }: { api?: FormApi; codeApi?: CodeApi; canWrite?: boolean }) {
   const [forms, setForms] = useState<AvailableForm[] | null>(null);
   const [formId, setFormId] = useState<number | null>(null);
   const [values, setValues] = useState<Record<string, unknown>>({});
@@ -67,7 +71,8 @@ export function FormRequests({ api = defaultFormApi, codeApi }: { api?: FormApi;
         {forms === null ? <p className="muted">불러오는 중…</p> : !form ? <p className="muted">지금 쓸 수 있는 신청서가 없어요</p> : (
           <form onSubmit={(e) => { e.preventDefault(); void submit(); }} noValidate>
             <FormFieldsInput fields={form.fields} values={values} onChange={setValues} codeApi={codeApi} disabled={busy} />
-            <button type="submit" className="glass pill" disabled={busy}>신청</button>
+            {canWrite ? <button type="submit" className="glass pill" disabled={busy}>신청</button>
+              : <p className="muted sm" role="note">신청 권한이 없어요</p>}
           </form>
         )}
         {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}

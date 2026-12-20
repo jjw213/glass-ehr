@@ -1,5 +1,8 @@
 package com.glassehr.auth;
 
+import com.glassehr.auth.RoleScreenPermService.SaveResult;
+import com.glassehr.auth.RoleScreenPermService.ScreenPerm;
+import com.glassehr.auth.RoleScreenPermService.ScreenPermsResponse;
 import com.glassehr.auth.TenantRoleService.Member;
 import com.glassehr.auth.TenantRoleService.MemberRequest;
 import com.glassehr.auth.TenantRoleService.RoleException;
@@ -30,7 +33,9 @@ import org.springframework.web.bind.annotation.RestController;
  * 고객사 역할·권한 관리 API(#180). 권한 {@link Permission#ROLE_MANAGE}(GROUP_ADMIN, V063). 고객사는 세션에서만 꺼낸다.
  * <ul>
  *   <li>GET /api/admin/roles — 세션 고객사의 역할(권한·사용 계정 수)과 고를 수 있는 권한 목록</li>
- *   <li>POST /api/admin/roles — {roleName, permissions} 새 역할(201)</li>
+ *   <li>POST /api/admin/roles — {roleName, permissions, copyFrom?} 새 역할(201). copyFrom 이면 원본 역할의 화면 권한 복사(#251)</li>
+ *   <li>GET /api/admin/roles/screen-perms — 역할 × 화면 조회·저장·삭제 표(현재 법인, #251)</li>
+ *   <li>PUT /api/admin/roles/{roleCode}/screen-perms — [{screenId, view, write, delete}] 전체 교체(잠금 방지 400·409)</li>
  *   <li>PUT /api/admin/roles/{roleCode} — {roleName, permissions} 이름·권한 수정(권한 수정 불가 역할은 409)</li>
  *   <li>DELETE /api/admin/roles/{roleCode} — 기본 역할·사용 중 역할은 409</li>
  *   <li>GET /api/admin/roles/users — 사번별 권한 목록(현재 법인 계정, 검색·역할·권한 필터·정렬·페이지, #253)</li>
@@ -43,12 +48,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.SYSTEM)
 @RequestMapping("/api/admin/roles")
+@Screen("tenantRoles")
 public class TenantRoleController {
 
     private final TenantRoleService service;
+    private final RoleScreenPermService screenPerms;
 
-    public TenantRoleController(TenantRoleService service) {
+    public TenantRoleController(TenantRoleService service, RoleScreenPermService screenPerms) {
         this.service = service;
+        this.screenPerms = screenPerms;
     }
 
     @RequiresPermission(Permission.ROLE_MANAGE)
@@ -84,6 +92,20 @@ public class TenantRoleController {
             @RequestParam(defaultValue = "false") boolean desc, @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "50") int size, AuthUser user) {
         return service.users(user, new UserQuery(q, role, perm, sort, desc, page, size));
+    }
+
+    /** 역할 × 화면 조회·저장·삭제 표(현재 법인, #251). */
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @GetMapping("/screen-perms")
+    public ScreenPermsResponse screenPerms(AuthUser user) {
+        return screenPerms.table(user);
+    }
+
+    /** 그 역할의 화면 권한 전체 교체(현재 법인, #251). 잠금 방지 칸을 빼면 400, 활성 그룹 관리자가 없으면 409. */
+    @RequiresPermission(Permission.ROLE_MANAGE)
+    @PutMapping("/{roleCode}/screen-perms")
+    public SaveResult saveScreenPerms(@PathVariable String roleCode, @RequestBody List<ScreenPerm> req, AuthUser user) {
+        return screenPerms.save(user, roleCode, req);
     }
 
     @RequiresPermission(Permission.ROLE_MANAGE)

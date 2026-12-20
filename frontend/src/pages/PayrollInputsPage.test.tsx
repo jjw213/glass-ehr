@@ -179,6 +179,18 @@ describe('PayrollInputLedger', () => {
     expect(host.textContent).toContain('이 달 원장에 들어온 값이 없어요');
   });
 
+  it('화면 저장 권한이 없으면 입력·반영 버튼을, 삭제 권한이 없으면 취소 버튼을 숨긴다(#250)', async () => {
+    await act(async () => root.render(<PayrollInputLedger api={createMockPayrollInputApi()} toast={toast} initialMonth="2099-03" canWrite={false} />));
+    await flush();
+    expect(button(host, '수기 입력')).toBeUndefined();
+    expect(button(host, '보상휴가 기한 경과분 반영')).toBeUndefined();
+    expect(button(listRows(host)[0] as HTMLElement, '취소')).toBeTruthy();
+    await act(async () => root.render(<PayrollInputLedger api={createMockPayrollInputApi()} toast={toast} initialMonth="2099-03" canDelete={false} />));
+    await flush();
+    expect(button(host, '수기 입력')).toBeTruthy();
+    expect(button(listRows(host)[0] as HTMLElement, '취소')).toBeUndefined();
+  });
+
   it('급여 월이 확정 이후면 입력·취소·반영 버튼을 끄고 이유를 보여 준다', async () => {
     await render(createMockPayrollInputApi({ payrollStage: 'CONFIRMED', attendanceStage: 'CLOSED' }));
     expect(host.querySelector('[role=note]')?.textContent).toContain('급여가 확정된 달이라 입력·취소할 수 없어요');

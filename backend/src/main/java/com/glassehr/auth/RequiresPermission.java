@@ -15,4 +15,7 @@ import java.lang.annotation.Target;
 public @interface RequiresPermission {
 
     Permission[] value() default {};
+
+    /** 공통 조회 API에서 위 기능 권한 대신 인정할 화면의 VIEW 권한. */
+    String orViewScreen() default "";
 }

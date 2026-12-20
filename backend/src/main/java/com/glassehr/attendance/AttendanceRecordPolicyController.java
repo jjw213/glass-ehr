@@ -13,6 +13,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.tenant.TenantModules;
 import java.time.LocalDate;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -45,6 +47,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance/record-policies")
+@Screen("attendanceRecordPolicies")
 public class AttendanceRecordPolicyController {
 
     private final AttendanceRecordPolicyService service;
@@ -108,6 +111,7 @@ public class AttendanceRecordPolicyController {
 
     @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_ADMIN)
     @PostMapping("/coverage")
+    @Screen(value = "attendanceRecordPolicies", action = ScreenAction.VIEW) // 저장 없는 적용 범위 계산(설계 3.4)
     public Coverage coverage(@RequestBody(required = false) CoverageRequest req, AuthUser user) {
         return service.coverage(user.enterCd(), req);
     }

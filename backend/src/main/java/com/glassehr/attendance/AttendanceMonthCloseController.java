@@ -6,6 +6,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance/month-close")
+@Screen("attendanceClosing")
 public class AttendanceMonthCloseController {
 
     private final AttendanceMonthCloseService service;
@@ -40,7 +42,9 @@ public class AttendanceMonthCloseController {
         return service.view(user.enterCd(), month(month));
     }
 
+    // 급여 입력 원장(급여 마감 담당)도 확정 근태를 읽는다(설계 5.1 여러 화면 API, #249).
     @RequiresPermission({Permission.PAYROLL_CLOSE, Permission.ATTENDANCE_CLOSE})
+    @Screen({"attendanceClosing", "payrollInputs"})
     @GetMapping("/{month}/confirmed")
     public Confirmed confirmed(@PathVariable String month, @RequestParam(required = false) Long empId,
             AuthUser user) {

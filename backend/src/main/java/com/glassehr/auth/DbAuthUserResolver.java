@@ -2,8 +2,10 @@ package com.glassehr.auth;
 
 import com.glassehr.org.OrgDeptService;
 import com.glassehr.tenant.EnterCompanyGate;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,13 +27,22 @@ public class DbAuthUserResolver implements AuthUserResolver {
     private final TenantRolePermissionRepository rolePerms;
     private final OrgDeptService org;
     private final EnterCompanyGate companies;
+    /** 역할별 화면 권한(#247). null 이면(DB 없는 단위 테스트) 첫 배포 초기값 규칙으로 정한다. */
+    private final ScreenPermissions screens;
 
     public DbAuthUserResolver(AppUserRepository users, TenantRolePermissionRepository rolePerms, OrgDeptService org,
             EnterCompanyGate companies) {
+        this(users, rolePerms, org, companies, null);
+    }
+
+    @Autowired
+    public DbAuthUserResolver(AppUserRepository users, TenantRolePermissionRepository rolePerms, OrgDeptService org,
+            EnterCompanyGate companies, ScreenPermissions screens) {
         this.users = users;
         this.rolePerms = rolePerms;
         this.org = org;
         this.companies = companies;
+        this.screens = screens;
     }
 
     @Override
@@ -73,7 +84,10 @@ public class DbAuthUserResolver implements AuthUserResolver {
                 || !tenantId.equals(companies.tenantOf(currentEnterCd)))) {
             return Optional.empty();
         }
+        // 화면 권한은 현재 법인 기준(설계 1장): 법인을 전환하면 그 법인의 역할별 화면 권한·숨김을 쓴다.
+        Map<String, Set<ScreenAction>> screenActs = screens == null ? ScreenPermissions.defaultsForUser(roles, perms)
+                : screens.load(currentEnterCd, roles, perms);
         return Optional.of(new AuthUser(tenantId, currentEnterCd, u.getEnterCd(), u.getLoginId(), u.getEmpId(), roles, perms,
-                managed, clientIp));
+                managed, clientIp, null, screenActs));
     }
 }

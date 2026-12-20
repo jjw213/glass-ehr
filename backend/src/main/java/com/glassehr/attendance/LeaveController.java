@@ -7,6 +7,7 @@ import com.glassehr.attendance.LeaveDtos.TeamView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
+import com.glassehr.auth.Screen;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
@@ -38,6 +39,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
+@Screen("leaves")
 public class LeaveController {
 
     private final LeaveService service;
@@ -75,7 +77,9 @@ public class LeaveController {
         return service.team(user, deptId, from, to);
     }
 
+    // 결재 문서 상세(전자결재)의 증빙 링크도 쓴다(설계 5.1 여러 화면 API, #249).
     @RequiresPermission
+    @Screen({"leaves", "approvals"})
     @GetMapping("/api/attendance/leaves/{requestId}/proof")
     public ResponseEntity<byte[]> proof(@PathVariable long requestId, AuthUser user) {
         LeaveRequest r = service.proofOf(user, requestId);
