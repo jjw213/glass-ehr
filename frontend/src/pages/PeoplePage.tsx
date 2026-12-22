@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { LuSearch, LuX, LuPlus, LuRefreshCw, LuEye, LuEyeOff, LuLock, LuIdCard, LuUpload } from 'react-icons/lu';
+import { LuSearch, LuX, LuPlus, LuRefreshCw, LuEye, LuEyeOff, LuLock, LuIdCard, LuUpload, LuPrinter } from 'react-icons/lu';
 import { Actions, Badge, Card, DateField, Modal, MonthField, PageHead, cx, vars } from '../components/ui';
 import { codeApi, CODE_GROUP, type CodeApi } from '../api/codes';
 import {
@@ -10,8 +10,10 @@ import { useCodes } from '../hooks/useCodes';
 import { appointmentApi, cancelLabel, type AppointmentApi, type AppointmentView, type Snapshot } from '../api/appointments';
 import {
   fetchImportedRecords, httpEmployeeImportApi, httpRecordImportApis,
-  type EmployeeImportApi, type ImportApi, type ImportConfirmed, type ImportedRecord, type RecordImportKind,
+  type DownloadedFile, type EmployeeImportApi, type ImportApi, type ImportConfirmed, type ImportedRecord, type RecordImportKind,
 } from '../api/employeeImport';
+import { httpHrCardApi, type HrCardApi } from '../api/hrCards';
+import { HrCardPrintDialog } from '../components/HrCardPrint';
 import { EmployeeExportButton, EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import { expiryLabel, expiryTone } from '../components/LicenseExpiryWidget';
 import { canScreen, moduleEnabled } from '../nav';
@@ -83,10 +85,14 @@ const RECORD_WORDING: Record<RecordImportKind, ImportWording> = {
 const IMPORT_TARGET_LABEL: Record<string, string> = { EMPLOYEE: '사원 등록', APPOINTMENT: '발령 이력', CONTRACT: '근로계약' };
 
 /** 화면 본문. 스토어 없이 api·viewer·toast 만 받아서 테스트할 수 있다. today 는 Asia/Seoul 'YYYY-MM-DD'. */
-export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp, importApi = httpEmployeeImportApi, appointments = appointmentApi, recordImports = httpRecordImportApis, importedRecords = fetchImportedRecords, hrRecords = hrRecordApi }: {
+export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp, importApi = httpEmployeeImportApi, appointments = appointmentApi, recordImports = httpRecordImportApis, importedRecords = fetchImportedRecords, hrRecords = hrRecordApi, hrCards = httpHrCardApi, saveHrCard }: {
   api: EmployeeApi; codes: CodeApi; viewer: Viewer; toast: (text: string) => void; today?: string; importApi?: EmployeeImportApi; appointments?: AppointmentApi;
   recordImports?: Record<RecordImportKind, ImportApi>; importedRecords?: (empId: number) => Promise<ImportedRecord[]>; hrRecords?: HrRecordApi;
+  hrCards?: HrCardApi; saveHrCard?: (f: DownloadedFile) => void;
 }) {
+  // 인사기록카드 PDF 출력(#295): 서버 권한 EMP_READ_ALL(관리자·인사·급여)과 같게. 실제 차단은 서버가 한다.
+  const canPrintCard = canExportEmployees(viewer.role);
+  const [printIds, setPrintIds] = useState<number[] | null>(null);
   const today = todayProp ?? seoulToday();
   const names = useNames(codes);
   // 화면 권한(#248): 신규 등록·가져오기는 인사정보 저장, 가져오기 되돌리기는 삭제. 실제 차단은 서버가 한다.
@@ -153,6 +159,11 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
           <>
             <button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>
             {canExportEmployees(viewer.role) && <EmployeeExportButton api={importApi} toast={toast} />}
+            {canPrintCard && (
+              <button className="glass pill" onClick={() => setPrintIds(shown.map((e) => e.empId))} disabled={shown.length === 0}>
+                <LuPrinter /> 인사기록카드 일괄 출력
+              </button>
+            )}
             {canOpenImport && (
               <button className="glass pill" onClick={() => setImporting(true)}><LuUpload /> {canRegister ? '엑셀 일괄 등록' : '사원 가져오기 되돌리기'}</button>
             )}
@@ -227,7 +238,12 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
       </Card>
 
       {sel !== null && (
-        <EmployeeCard key={sel} api={api} appointments={appointments} importedRecords={importedRecords} hrRecords={hrRecords} codes={codes} empId={sel} viewer={viewer} names={names} deptName={deptName} today={today} onClose={() => setSel(null)} />
+        <EmployeeCard key={sel} api={api} appointments={appointments} importedRecords={importedRecords} hrRecords={hrRecords} codes={codes} empId={sel} viewer={viewer} names={names} deptName={deptName} today={today} onClose={() => setSel(null)}
+          onPrint={canPrintCard ? () => setPrintIds([sel]) : undefined} />
+      )}
+      {printIds && (
+        <HrCardPrintDialog api={hrCards} empIds={printIds} canRevealRrn={canRevealRrn(viewer.role)} open onClose={() => setPrintIds(null)} toast={toast}
+          {...(saveHrCard ? { save: saveHrCard } : {})} />
       )}
 
       <Modal open={creating} onClose={() => setCreating(false)} title="신규 사원 등록">
@@ -247,8 +263,9 @@ const RRN_SHOW_MS = 30_000;
 
 const hm = (m: number | null) => (m === null ? '' : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}`);
 
-function EmployeeCard({ api, appointments, importedRecords, hrRecords, codes, empId, viewer, names, deptName, today, onClose }: {
+function EmployeeCard({ api, appointments, importedRecords, hrRecords, codes, empId, viewer, names, deptName, today, onClose, onPrint }: {
   api: EmployeeApi; appointments: AppointmentApi; importedRecords: (empId: number) => Promise<ImportedRecord[]>; hrRecords: HrRecordApi; codes: CodeApi; empId: number; viewer: Viewer; names: Names; deptName: (id: number | null) => string; today: string; onClose: () => void;
+  onPrint?: () => void;
 }) {
   const recCodes = useRecordCodes(codes);
   const canWrite = canWriteHrRecord(viewer.role);
@@ -306,6 +323,9 @@ function EmployeeCard({ api, appointments, importedRecords, hrRecords, codes, em
               </div>
               {st && <Badge tone={statusTone(st)}>{STATUS_LABEL[st]}</Badge>}
             </header>
+            {onPrint && (
+              <Actions primary={<button type="button" className="glass pill" onClick={onPrint}><LuPrinter /> PDF 출력</button>} />
+            )}
 
             <div className="emp-tabs" role="tablist" aria-label="인사기록카드 항목">
               {TABS.filter((t) => t !== '근태 요약' || moduleEnabled('attendance', viewer.modules)).map((t) => (

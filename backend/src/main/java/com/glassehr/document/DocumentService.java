@@ -130,6 +130,9 @@ public class DocumentService {
         if (kindOf(t) == DocKind.USE_CERT) {
             throw DocumentException.badRequest("사용증명서는 퇴직 처리에서 기재 항목을 선택해 발급해 주세요");
         }
+        if (kindOf(t) == DocKind.HR_CARD) {
+            throw DocumentException.badRequest("인사기록카드는 인사정보 화면에서 출력해 주세요");
+        }
         return issueWith(enterCd, t, req.empId(), req.purpose(), Map.of(), actor, now());
     }
 
@@ -169,6 +172,33 @@ public class DocumentService {
                 .toList();
         return issueWith(enterCd, activeTemplate(enterCd, DocKind.USE_CERT, actor, at), empId, purpose,
                 Map.of("cert.requestedOn", requestedOn, "cert.rows", list), actor, at);
+    }
+
+    /**
+     * 보관하지 않는 문서 PDF(#295 인사기록카드). 그 종류의 사용 중 양식(없으면 기본 양식을 만든다)의 오늘 버전으로
+     * 문서마다 치환하고, 여러 문서는 쪽을 나눠 한 PDF 로 만든다. 발급 기록·문서 번호·PDF 를 남기지 않으므로
+     * 출력 기록은 부르는 쪽이 남긴다.
+     */
+    @Transactional
+    public byte[] renderUnstored(String enterCd, DocKind kind, List<Map<String, Object>> docs, String title,
+            String actor) {
+        if (docs.isEmpty()) {
+            throw DocumentException.badRequest("출력할 문서가 없어요");
+        }
+        LocalDateTime at = now();
+        DocumentStore.Template t = activeTemplate(enterCd, kind, actor, at);
+        DocumentStore.Version v = store.versionAt(enterCd, t.templateId(), at.toLocalDate())
+                .orElseThrow(() -> DocumentException.conflict("오늘 적용되는 양식 버전이 없어요"));
+        StringBuilder body = new StringBuilder();
+        try {
+            for (int i = 0; i < docs.size(); i++) {
+                body.append(i == 0 ? "<div>" : "<div style=\"page-break-before: always;\">")
+                        .append(DocTemplateEngine.render(v.bodyHtml(), docs.get(i), Map.of())).append("</div>");
+            }
+        } catch (TemplateException e) {
+            throw DocumentException.conflict("양식을 치환하지 못했어요: " + e.getMessage());
+        }
+        return pdf.render(title, body.toString());
     }
 
     /** 사용증명서 기재 항목 한 줄(항목 이름·값). */
@@ -248,6 +278,9 @@ public class DocumentService {
             }
             case USE_CERT -> {
                 // 기재 항목(cert.rows)·청구일은 부르는 쪽이 넘긴다(근로기준법 제39조 제2항: 요구한 사항만)
+            }
+            case HR_CARD -> {
+                // 발급하지 않는다(issue 에서 막음). 값은 인사기록카드 출력(HrCardService)이 채운다.
             }
         }
         return d;

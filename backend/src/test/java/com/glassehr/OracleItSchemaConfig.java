@@ -696,6 +696,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V105__form_limit_approver_check.sql")).execute(dataSource);
         }
+        Integer hrCardPrint = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'HR_CARD_PRINT_LOG'", Integer.class);
+        if (hrCardPrint == null || hrCardPrint == 0) {
+            // #295: 인사기록카드 출력 기록, 주민등록번호 원문 조회 목적 HR_CARD_PRINT
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V106__hr_card_print_log.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

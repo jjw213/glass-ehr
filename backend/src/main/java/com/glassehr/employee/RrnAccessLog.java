@@ -20,14 +20,16 @@ import org.hibernate.annotations.Immutable;
 @Table(name = "rrn_access_log")
 public class RrnAccessLog {
 
-    /** 조회 목적(V009 ck_rrn_access_log_purpose 와 같아야 함). */
+    /** 조회 목적(V009·V106 ck_rrn_access_log_purpose 와 같아야 함). */
     public enum Purpose {
         /** 화면 원문 보기 */
         VIEW,
         /** 4대보험 신고 */
         SOCIAL_INSURANCE,
         /** 원천징수 */
-        WITHHOLDING
+        WITHHOLDING,
+        /** 인사기록카드 출력에 원문 표시(#295) */
+        HR_CARD_PRINT
     }
 
     /** 결과(V009 ck_rrn_access_log_result 와 같아야 함). */
