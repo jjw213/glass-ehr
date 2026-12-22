@@ -22,6 +22,9 @@ export const PROCESS_TYPES: Record<AttendanceGroup, { value: string; label: stri
   ATTENDANCE_TYPE: [
     { value: 'BUSINESS_TRIP', label: '출장' }, { value: 'OUTSIDE_WORK', label: '외근' },
     { value: 'REMOTE', label: '재택' }, { value: 'EDUCATION', label: '교육' },
+    // 근태 예외 신청 구분(#286, V103). 근태 예외 신청 화면에서 고른다.
+    { value: 'ABSENT', label: '결근(예외 신청)' }, { value: 'LATE', label: '지각(예외 신청)' },
+    { value: 'EARLY_LEAVE', label: '조퇴(예외 신청)' }, { value: 'OUTING', label: '외출(예외 신청)' },
   ],
 };
 /** 화면에서 추가할 수 있는 휴가 처리방식. 연차·법정휴가는 기본 코드만(백엔드 USER_LEAVE_PROCESS_TYPES). */
