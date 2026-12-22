@@ -145,6 +145,29 @@ describe('EmployeeDirectory (사원 목록·인사기록카드)', () => {
     expect(host.textContent).not.toContain('발령 이력 가져오기');
   });
 
+  it.each([
+    ['가족', '생년월일', '2000-01-01'],
+    ['학력', '입학 연월', '2020-03'],
+    ['자격', '취득일', '2025-04-01'],
+  ])('%s 기록에서 날짜나 연월을 지우다 멈추면 제출을 막는다', async (kind, label, value) => {
+    await mount('HR');
+    const card = await open('예시사원08');
+    await act(async () => { byText(card, '[role="tab"]', kind).click(); });
+    await act(async () => { byText(card, 'button', `${kind} 추가`).click(); });
+    const form = card.querySelector<HTMLFormElement>('.emp-form')!;
+    const input = fieldOf(form, label);
+    const submit = vi.fn();
+    form.addEventListener('submit', submit);
+    act(() => type(input, value));
+    act(() => type(input, value.slice(0, -1)));
+    act(() => form.requestSubmit());
+    expect(submit).not.toHaveBeenCalled();
+
+    act(() => type(input, value));
+    act(() => form.requestSubmit());
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
   it('인사기록카드는 기존 탭과 가족·학력·자격 탭을 제공한다 (#292)', async () => {
     await mount();
     const card = await open('예시사원08');

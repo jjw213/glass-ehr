@@ -265,7 +265,7 @@ function CertificateCard({ api, today, docs, saveFile }: {
   return (
     <Card i={3}>
       <CardHead title="사용증명서 발급" sub="근로자가 요구한 사항만 적어요(근로기준법 제39조 제2항)" />
-      <form className="form" onSubmit={submit} noValidate aria-label="사용증명서 발급">
+      <form className="form" onSubmit={submit} aria-label="사용증명서 발급">
         <label className="field">
           <span className="field__label">사원 ID(empId)</span>
           <input className="input" inputMode="numeric" value={empId} onChange={(e) => setEmpId(e.target.value)} autoComplete="off" />

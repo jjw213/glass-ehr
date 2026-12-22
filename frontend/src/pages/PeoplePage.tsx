@@ -665,7 +665,7 @@ function FamilyTab({ empId, hrRecords, codes, canWrite }: { empId: number; hrRec
         { key: 'note', label: '비고', cell: (r) => r.note ?? '' },
       ]}
       renderForm={({ draft: d, patch, submit, saving, error, cancel }) => (
-        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <p className="muted sm">가족 기록에는 주민등록번호를 받지 않아요(#292). 관계 코드는 코드 관리에서 더합니다.</p>
           <div className="form__row">
             <PickField label="관계" value={d.relationCode} onChange={(v) => patch({ relationCode: v })}
@@ -721,7 +721,7 @@ function EducationTab({ empId, hrRecords, codes, canWrite }: { empId: number; hr
         { key: 'grad', label: '졸업 구분', cell: (r) => r.graduateTypeName ?? r.graduateTypeCode ?? '' },
       ]}
       renderForm={({ draft: d, patch, submit, saving, error, cancel }) => (
-        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <div className="form__row">
             <PickField label="학교 종류" value={d.schoolTypeCode} onChange={(v) => patch({ schoolTypeCode: v })}
               options={codes.schoolType.codes.map((c) => ({ value: c.code, label: c.name }))} />
@@ -786,7 +786,7 @@ function LicenseTab({ empId, hrRecords, codes, canWrite, today }: {
         { key: 'no', label: '자격증 번호', cell: (r) => r.licenseNo ?? '' },
       ]}
       renderForm={({ draft: d, patch, submit, saving, error, cancel }) => (
-        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <div className="form__row">
             <PickField label="자격 종류" value={d.licenseTypeCode} onChange={(v) => patch({ licenseTypeCode: v })}
               options={codes.licenseType.codes.map((c) => ({ value: c.code, label: c.name }))} />
@@ -894,7 +894,7 @@ function EmployeeCreateForm({ api, viewer, names, depts, today, onCreated, onCan
   const codeOpts = (c: Names[keyof Names]) => c.codes.map((x) => ({ value: x.code, label: x.name }));
 
   return (
-    <form className="form emp-form" onSubmit={submit} noValidate>
+    <form className="form emp-form" onSubmit={submit}>
       <p className="muted sm">사번은 저장할 때 사업장·입사연도 순번으로 자동으로 매겨져요. 소속·직급·직책은 입사 때 값이고, 이후에는 인사발령으로 바꿔요.</p>
       <div className="form__row">
         {text('성명', 'name', { max: 100 })}
