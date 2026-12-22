@@ -87,6 +87,7 @@ export function WeeklyHoursWidget({ api = defaultApi, i = 0, refreshKey = 0 }: {
           {team.departments.map((d) => (
             <div key={d.deptId ?? 'none'} className="weekly-hours__dept">
               <h4 className="sm">{d.deptName} <span className="muted">근접 {d.nearCount} · 초과 {d.overCount}</span></h4>
+              <div className="table-wrap">
               <table className="weekly-table">
                 <thead>
                   <tr><th>사원</th><th>누적</th><th>연장(한도 대상)</th><th>남은 시간</th><th>상태</th></tr>
@@ -103,6 +104,7 @@ export function WeeklyHoursWidget({ api = defaultApi, i = 0, refreshKey = 0 }: {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ))}
         </section>

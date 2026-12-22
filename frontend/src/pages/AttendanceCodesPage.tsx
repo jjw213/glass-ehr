@@ -192,6 +192,7 @@ export function AttendanceCodeManager({ api, usageApi, toast, canWrite = true, c
         ) : codes.length === 0 ? (
           <p className="muted code-empty">등록된 코드가 없어요</p>
         ) : (
+          <div className="table-wrap">
           <table className="code-table table--cards">
             <thead>
               <tr><th>순서</th><th>코드값</th><th>코드명</th><th>처리방식</th>{isLeave && <th className="hide-sm">설정</th>}<th>사용 중</th><th /></tr>
@@ -238,6 +239,7 @@ export function AttendanceCodeManager({ api, usageApi, toast, canWrite = true, c
               })}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
