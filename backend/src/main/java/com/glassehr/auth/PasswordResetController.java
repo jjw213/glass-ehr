@@ -29,6 +29,8 @@ import org.springframework.web.bind.annotation.RestController;
  * </ul>
  */
 @RestController
+// 비밀번호 변경 API 라 지원 전환 세션에서는 막는다(SupportBlockCoverageTest 경로 규칙, 설계 3.1). 로그인 전 호출에는 영향 없다.
+@BlockedDuringSupport
 public class PasswordResetController {
 
     static final String SENT_MESSAGE = "등록된 메일이 있으면 비밀번호 재설정 링크를 보냈어요. 메일함을 확인해 주세요";

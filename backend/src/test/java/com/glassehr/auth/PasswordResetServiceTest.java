@@ -85,8 +85,9 @@ class PasswordResetServiceTest {
         }
 
         @Override
-        public int countIpRequests(String clientIp, LocalDateTime since) {
-            return (int) requests.stream().filter(r -> clientIp.equals(r.ip()) && !r.at().isBefore(since)).count();
+        public int countIpRequests(String enterCd, String clientIp, LocalDateTime since) {
+            return (int) requests.stream().filter(r -> enterCd.equals(r.enterCd()) && clientIp.equals(r.ip())
+                    && !r.at().isBefore(since)).count();
         }
 
         @Override

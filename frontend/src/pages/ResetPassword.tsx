@@ -2,6 +2,7 @@
 // 고객사 세션·저장소를 쓰지 않는다. 토큰은 읽은 뒤 주소창·방문 기록에서 지운다.
 import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../api/types';
+import { Actions } from '../components/ui/Actions';
 import { checkResetPassword, type PasswordResetApi, type ResetRule } from '../api/passwordReset';
 
 function readToken(): string {
@@ -60,7 +61,7 @@ export function ResetPassword({ api }: { api: PasswordResetApi }) {
       <main className="ops-login" aria-label="비밀번호 재설정 완료">
         <h1>비밀번호를 바꿨어요</h1>
         <p role="status">새 비밀번호로 다시 로그인해 주세요. 다른 기기의 로그인도 모두 끝냈어요.</p>
-        {toLogin}
+        <Actions primary={toLogin} />
       </main>
     );
   }
@@ -73,7 +74,7 @@ export function ResetPassword({ api }: { api: PasswordResetApi }) {
       ) : rule === null ? (
         <>
           <p className="badge badge--red" role="alert">{invalid}</p>
-          {toLogin}
+          <Actions primary={toLogin} />
         </>
       ) : (
         <form className="form" onSubmit={(e) => void submit(e)} noValidate aria-label="새 비밀번호">
@@ -89,8 +90,9 @@ export function ResetPassword({ api }: { api: PasswordResetApi }) {
               value={confirm} onChange={(e) => setConfirm(e.target.value)} />
           </label>
           {error && <p className="badge badge--red" role="alert">{error}</p>}
-          <button className="btn" type="submit" disabled={busy}>비밀번호 바꾸기</button>
-          <a className="muted sm" href="/">로그인 화면으로</a>
+          <Actions primary={<button className="btn btn--primary" type="submit" disabled={busy}>비밀번호 바꾸기</button>}>
+            <a className="btn" href="/">로그인 화면으로</a>
+          </Actions>
         </form>
       )}
     </main>

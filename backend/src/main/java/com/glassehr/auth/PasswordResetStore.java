@@ -25,9 +25,10 @@ public class PasswordResetStore {
         this.jdbc = jdbc;
     }
 
-    /** 요청 한 건을 남기고, 하루 지난 요청 기록은 지운다(입력한 아이디·IP 를 오래 두지 않게). */
+    /** 요청 한 건을 남기고, 그 법인의 하루 지난 요청 기록은 지운다(입력한 아이디·IP 를 오래 두지 않게). */
     public void recordRequest(String tenantId, String enterCd, String loginId, String clientIp, LocalDateTime now) {
-        jdbc.update("DELETE FROM password_reset_request WHERE requested_at < ?", Timestamp.valueOf(now.minusDays(1)));
+        jdbc.update("DELETE FROM password_reset_request WHERE enter_cd = ? AND requested_at < ?", enterCd,
+                Timestamp.valueOf(now.minusDays(1)));
         jdbc.update("INSERT INTO password_reset_request (tenant_id, enter_cd, login_id, client_ip, requested_at)"
                 + " VALUES (?, ?, ?, ?, ?)", tenantId, enterCd, loginId, clientIp, Timestamp.valueOf(now));
     }
@@ -39,12 +40,13 @@ public class PasswordResetStore {
         return n == null ? 0 : n;
     }
 
-    public int countIpRequests(String clientIp, LocalDateTime since) {
+    /** 같은 법인 안에서 같은 IP 의 요청 수(법인별 테이블이라 법인 조건을 건다). */
+    public int countIpRequests(String enterCd, String clientIp, LocalDateTime since) {
         if (clientIp == null) {
             return 0;
         }
-        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM password_reset_request WHERE client_ip = ?"
-                + " AND requested_at >= ?", Integer.class, clientIp, Timestamp.valueOf(since));
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM password_reset_request WHERE enter_cd = ?"
+                + " AND client_ip = ? AND requested_at >= ?", Integer.class, enterCd, clientIp, Timestamp.valueOf(since));
         return n == null ? 0 : n;
     }
 
@@ -79,8 +81,8 @@ public class PasswordResetStore {
 
     /** 이 토큰을 사용 처리하고 같은 계정의 다른 남은 토큰도 무효로 한다. */
     public void markUsed(String tokenHash, String enterCd, String loginId, LocalDateTime now) {
-        jdbc.update("UPDATE password_reset_token SET used_at = ? WHERE token_hash = ?", Timestamp.valueOf(now),
-                tokenHash);
+        jdbc.update("UPDATE password_reset_token SET used_at = ? WHERE enter_cd = ? AND token_hash = ?",
+                Timestamp.valueOf(now), enterCd, tokenHash);
         revokeOthers(enterCd, loginId, now);
     }
 

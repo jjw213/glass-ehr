@@ -160,17 +160,18 @@ public class PasswordResetService {
         }
         LocalDateTime now = LocalDateTime.now(clock);
         LocalDateTime since = now.minus(window);
-        // 계정 존재와 무관하게 입력값(고객사·법인·아이디)과 IP 로 센다. 막힌 요청은 기록하지 않는다(기록이 끝없이 늘지 않게).
+        // 식별된 고객사 밖·없는 법인·사용 중지 법인은 없는 계정과 같은 응답이다. 법인 목록은 로그인 화면에 공개된
+        // 값이라 계정 존재와 무관하고, 요청 기록(법인별 테이블, enter_company FK)에 남기지 않는다.
+        if (!companies.allows(ent) || !tenantId.equals(companies.tenantOf(ent))) {
+            return sent;
+        }
+        // 계정 존재와 무관하게 입력값(법인·아이디)과 IP 로 센다. 막힌 요청은 기록하지 않는다(기록이 끝없이 늘지 않게).
         if (store.countAccountRequests(tenantId, ent, id, since) >= maxPerAccount
-                || store.countIpRequests(clientIp, since) >= maxPerIp) {
+                || store.countIpRequests(ent, clientIp, since) >= maxPerIp) {
             throw new ResetException(HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS",
                     "요청이 많아요. 잠시 뒤에 다시 시도해 주세요");
         }
         store.recordRequest(tenantId, ent, id, clientIp, now);
-        // 식별된 고객사 밖·없는 법인·사용 중지 법인은 없는 계정과 같다.
-        if (!companies.allows(ent) || !tenantId.equals(companies.tenantOf(ent))) {
-            return sent;
-        }
         // #205: SSO 강제 고객사는 비상용 계정만 비밀번호를 쓴다. 로그인 화면과 같은 판정(계정을 찾기 전)이다.
         if (!passwordLogin.passwordAllowed(tenantId, ent, id)) {
             return new RequestResult(Outcome.SSO_REQUIRED, Optional.empty());
