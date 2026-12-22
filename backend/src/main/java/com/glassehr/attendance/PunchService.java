@@ -46,6 +46,8 @@ public class PunchService {
     /** 둘 다 있어야 오늘 간주 근무 구간(#333)을 돌려준다. null 이면 deemed 없음(기존 단위 테스트용 생성자). */
     private final WorkHoursService workHours;
     private final AttendanceRecordPolicyService recordPolicies;
+    /** 연차 촉진 지정일 출근 통지(#291). null 이면 통지 없음(기존 단위 테스트용 생성자). */
+    private final LeavePromoRefusalService refusals;
 
     /** 기록 결과: punch(저장됨, 201) 또는 retry(정확도 미달로 저장하지 않고 재측정 안내, 202). */
     public record Outcome(PunchView punch, RetryView retry) {
@@ -54,8 +56,9 @@ public class PunchService {
     @Autowired
     public PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
             WorkPeriodGuard periods, MobileGpsService gps, WorkHoursService workHours,
-            AttendanceRecordPolicyService recordPolicies) {
-        this(punches, employees, assignments, periods, gps, workHours, recordPolicies, Clock.system(PunchDtos.SEOUL));
+            AttendanceRecordPolicyService recordPolicies, LeavePromoRefusalService refusals) {
+        this(punches, employees, assignments, periods, gps, workHours, recordPolicies, refusals,
+                Clock.system(PunchDtos.SEOUL));
     }
 
     PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
@@ -71,6 +74,13 @@ public class PunchService {
     PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
             WorkPeriodGuard periods, MobileGpsService gps, WorkHoursService workHours,
             AttendanceRecordPolicyService recordPolicies, Clock clock) {
+        this(punches, employees, assignments, periods, gps, workHours, recordPolicies, null, clock);
+    }
+
+    PunchService(AttendancePunchRepository punches, EmployeeRepository employees, AppointmentService assignments,
+            WorkPeriodGuard periods, MobileGpsService gps, WorkHoursService workHours,
+            AttendanceRecordPolicyService recordPolicies, LeavePromoRefusalService refusals, Clock clock) {
+        this.refusals = refusals;
         this.workHours = workHours;
         this.recordPolicies = recordPolicies;
         this.punches = punches;
@@ -131,6 +141,10 @@ public class PunchService {
         AttendancePunch saved = punches.save(p);
         if (gps != null) {
             gps.keepLocation(enterCd, saved.getPunchId(), d, today);
+        }
+        // #291: 연차 촉진 지정일 출근이면 타각은 그대로 남기고 노무수령 거부 통지(근로기준법 제61조, 같은 날 한 번).
+        if (refusals != null && req.type() == AttendancePunch.Type.IN) {
+            refusals.onPunchIn(enterCd, id, loginId, today, now, saved.getPunchId());
         }
         return new Outcome(PunchView.of(saved), null);
     }
