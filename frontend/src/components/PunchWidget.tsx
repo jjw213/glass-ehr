@@ -43,7 +43,7 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
   const alive = useRef(true);
   const detectedPhone = usePhoneScreen();
   const isPhone = phone ?? detectedPhone;
-  const [punchedCount, setPunchedCount] = useState(0);
+  const [refusalReloadKey, setRefusalReloadKey] = useState(0);
   const defaultRefusal = leavePromotionApi.refusalMine && leavePromotionApi.ackRefusal
     ? leavePromotionApi as Pick<RefusalApi, 'refusalMine' | 'ackRefusal'> : undefined;
   const refusals = refusalApi ?? (api === defaultApi ? defaultRefusal : undefined);
@@ -68,7 +68,11 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
     alive.current = true;
     void load();
     // 날짜 변경·다른 탭 기록도 반영하도록 서버의 오늘 기록을 다시 읽는다.
-    const id = setInterval(() => { if (!saving.current && !loading.current) void load(); }, 30_000);
+    const id = setInterval(() => {
+      if (!saving.current && !loading.current) void load();
+      // 타각 없이 받은 관리자 수동 통지도 반영한다.
+      setRefusalReloadKey((key) => key + 1);
+    }, 30_000);
     return () => { alive.current = false; clearInterval(id); };
   }, [load]);
 
@@ -104,7 +108,7 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
       }
       setRetryType(null);
       setNotice(p.geoMessage ?? p.checkMessage ?? `${type === 'IN' ? '출근' : '퇴근'} ${seoulTime(p.punchedAt)} 기록했어요`);
-      if (type === 'IN') setPunchedCount((c) => c + 1);
+      if (type === 'IN') setRefusalReloadKey((c) => c + 1);
       await load();
       if (alive.current) onPunched?.();
     } catch (e) {
@@ -204,7 +208,7 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
         </div>
       )}
       {notice && <p className="sm" role="status">{notice}</p>}
-      {refusals && <LeavePromoRefusalNotice api={refusals} reloadKey={punchedCount} />}
+      {refusals && <LeavePromoRefusalNotice api={refusals} reloadKey={refusalReloadKey} />}
       {gpsButtons && retryType && (
         <Actions primary={<button className="btn btn--primary" disabled={busy} onClick={() => void punchGps(retryType, true)}>다시 측정해서 기록</button>} />
       )}
