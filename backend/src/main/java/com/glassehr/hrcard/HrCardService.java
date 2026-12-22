@@ -7,9 +7,8 @@ import com.glassehr.contract.EmploymentContractRepository;
 import com.glassehr.document.DocKind;
 import com.glassehr.document.DocumentService;
 import com.glassehr.employee.Employee;
-import com.glassehr.employee.EmployeeException;
 import com.glassehr.employee.EmployeeRepository;
-import com.glassehr.employee.RrnAccessLog;
+import com.glassehr.employee.Rrn;
 import com.glassehr.employee.RrnService;
 import com.glassehr.hrrecord.HrEducation;
 import com.glassehr.hrrecord.HrEducationRepository;
@@ -35,7 +34,6 @@ import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,7 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 한 장을 만들고, 개인(SINGLE)·여러 명 한 PDF(MERGED)·사원별 PDF 묶음(ZIP)으로 돌려준다.
  *
  * <ul>
- *   <li>주민등록번호는 기본 마스킹 값. 원문은 요청자가 고르고 RrnService.reveal 을 통과할 때만(인사·급여 담당자,
+ *   <li>주민등록번호는 기본 마스킹 값. 원문은 요청자가 고르고 RrnService.revealForCard 를 통과할 때만(인사·급여 담당자,
  *       개인정보 보호법 제24조의2 제2항·제29조 접근 통제) 넣고, 사원마다 rrn_access_log(HR_CARD_PRINT)를 남긴다.</li>
  *   <li>출력할 때마다 대상 사원마다 hr_card_print_log 한 행(누가·누구를·언제). PDF 는 보관하지 않는다.</li>
  *   <li>법인은 세션의 현재 법인만 쓴다. 다른 법인 사원·부서는 없는 것과 같은 404.</li>
@@ -221,9 +219,10 @@ public class HrCardService {
         d.put("employee.name", e.getName());
         d.put("employee.empNo", e.getEmpNo());
         d.put("employee.gender", "M".equals(e.getGender()) ? "남" : "F".equals(e.getGender()) ? "여" : e.getGender());
-        d.put("employee.birthDate", e.getBirthDate());
+        boolean personal = user.canSeePersonal(empId);
+        d.put("employee.birthDate", personal ? e.getBirthDate() : null);
         d.put("employee.rrn", rrn(user, empId, rrnFull));
-        d.put("employee.address", e.getAddress());
+        d.put("employee.address", personal ? e.getAddress() : null);
         d.put("employee.workEmail", e.getWorkEmail());
         d.put("employee.deptName", store.deptName(enterCd, e.getCurrentDeptId(), today));
         d.put("employee.jobGrade", names.of(CodeGroups.JOB_GRADE, e.getJobGradeCode()));
@@ -276,14 +275,7 @@ public class HrCardService {
         if (!full) {
             return rrns.masked(user.enterCd(), empId).orElse(RRN_NONE);
         }
-        try {
-            return rrns.reveal(user.enterCd(), empId, user.toActor(), RrnAccessLog.Purpose.HR_CARD_PRINT).plain();
-        } catch (EmployeeException ex) {
-            if (ex.status() == HttpStatus.NOT_FOUND) {
-                return RRN_NONE;
-            }
-            throw ex;
-        }
+        return rrns.revealForCard(user, empId).map(Rrn::plain).orElse(RRN_NONE);
     }
 
     /** 오늘 적용 중인 계약, 없으면 가장 최근에 시작한 계약. */

@@ -70,7 +70,7 @@ class HrCardServiceTest {
         return new AuthUser("t1", A, A, "u1", 1L, Set.of(role), Set.of(perms), Set.of(), "127.0.0.1");
     }
 
-    private static final AuthUser HR = user(AuthUser.ROLE_HR, Permission.EMP_READ_ALL);
+    private static final AuthUser HR = user(AuthUser.ROLE_HR, Permission.EMP_READ_ALL, Permission.RRN_REVEAL);
     /** 사원 조회 권한은 있지만 인사·급여 담당이 아닌 사용자. */
     private static final AuthUser VIEWER = user(AuthUser.ROLE_EMPLOYEE, Permission.EMP_READ_ALL);
 
@@ -92,6 +92,52 @@ class HrCardServiceTest {
         ArgumentCaptor<List<Map<String, Object>>> docs = ArgumentCaptor.forClass(List.class);
         verify(documents).renderUnstored(eq(A), eq(DocKind.HR_CARD), docs.capture(), anyString(), eq("u1"));
         return docs.getValue();
+    }
+
+    @Test
+    void 일괄_출력에서_인적사항은_권한이_없으면_본인만_표시한다() {
+        Employee self = emp(1L, "E001");
+        Employee other = emp(2L, "E002");
+        var date = NOW.toLocalDate();
+        for (Employee e : List.of(self, other)) {
+            when(e.getBirthDate()).thenReturn(date);
+            when(e.getAddress()).thenReturn("예시주소");
+        }
+        when(employees.findByEnterCdAndEmpIdIn(eq(A), any())).thenReturn(List.of(self, other));
+        service.printBatch(VIEWER, new HrCardService.BatchTarget(List.of(1L, 2L), null, false),
+                HrCardService.OutputKind.MERGED, false);
+        var docs = renderedDocs();
+        assertThat(docs.get(0)).containsEntry("employee.birthDate", date).containsEntry("employee.address", "예시주소");
+        assertThat(docs.get(1)).containsEntry("employee.birthDate", null).containsEntry("employee.address", null);
+    }
+
+    @Test
+    void 원문_권한이_회수된_인사와_급여_담당자는_복호화할_수_없다() {
+        emp(5L, "E005");
+        for (String role : List.of(AuthUser.ROLE_HR, AuthUser.ROLE_PAYROLL)) {
+            AuthUser denied = user(role, Permission.EMP_READ_ALL, Permission.EMP_PERSONAL_VIEW);
+            assertThatThrownBy(() -> service.printOne(denied, 5L, true))
+                    .isInstanceOfSatisfying(EmployeeException.class,
+                            e -> assertThat(e.status()).isEqualTo(HttpStatus.FORBIDDEN));
+        }
+        verify(keys, never()).open(any());
+        verify(accessLogger, times(2)).log(eq(A), any(), eq(5L), eq(RrnAccessLog.Purpose.HR_CARD_PRINT),
+                eq(RrnAccessLog.Result.DENIED), any());
+    }
+
+    @Test
+    void 원문_일괄_출력에서_미등록_사원도_출력_기록을_남긴다() {
+        Employee first = emp(1L, "E001");
+        Employee second = emp(2L, "E002");
+        when(rrnRows.findByEnterCdAndEmpId(A, 1L)).thenReturn(Optional.empty());
+        when(employees.findByEnterCdAndEmpIdIn(eq(A), any())).thenReturn(List.of(first, second));
+        service.printBatch(HR, new HrCardService.BatchTarget(List.of(1L, 2L), null, false),
+                HrCardService.OutputKind.MERGED, true);
+        assertThat(renderedDocs()).extracting(d -> d.get("employee.rrn"))
+                .containsExactly(HrCardService.RRN_NONE, "900101-1000000");
+        verify(accessLogger).log(eq(A), any(), eq(1L), eq(RrnAccessLog.Purpose.HR_CARD_PRINT),
+                eq(RrnAccessLog.Result.NOT_FOUND), any());
+        verify(store).insertLogs(eq(A), anyString(), eq(List.of(1L, 2L)), eq("MERGED"), eq(true), eq("u1"), any(), any());
     }
 
     @Test
