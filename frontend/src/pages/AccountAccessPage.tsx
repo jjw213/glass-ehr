@@ -181,7 +181,7 @@ export function SupportLoginLogViewer({ api = supportLoginApi, from, to }: {
     <>
       <Card i={1}>
         <CardHead title="지원 전환 조회 조건" sub="관리자가 사용자 화면으로 전환한 기록이에요" right={<LuUserCheck className="muted" />} />
-        <form className="form" onSubmit={submit} noValidate aria-label="지원 전환 조회 조건">
+        <form className="form" onSubmit={submit} aria-label="지원 전환 조회 조건">
           <label className="field"><span className="field__label">시작 날짜</span><DateField aria-label="시작 날짜" value={draft.from} onChange={(v) => setDraft((d) => ({ ...d, from: v }))} /></label>
           <label className="field"><span className="field__label">끝 날짜</span><DateField aria-label="끝 날짜" value={draft.to} onChange={(v) => setDraft((d) => ({ ...d, to: v }))} /></label>
           <label className="field"><span className="field__label">관리자(로그인 아이디)</span><input className="input" value={draft.actorLoginId} onChange={set('actorLoginId')} maxLength={50} autoComplete="off" /></label>

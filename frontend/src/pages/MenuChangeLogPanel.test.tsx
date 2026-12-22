@@ -86,6 +86,16 @@ describe('MenuChangeLogPanel', () => {
     expect(buttonText('다음').disabled).toBe(true);
   });
 
+  it('처음부터 잘못된 날짜를 입력하면 빈 조건으로 조회하지 않는다', async () => {
+    act(() => root.render(<MenuChangeLogPanel api={api} />));
+    await flush();
+    const n = calls.length;
+    act(() => setValue(host.querySelector<HTMLInputElement>('input.picker__input')!, '2026-13-01'));
+    act(() => buttonText('조회').click());
+    await flush();
+    expect(calls).toHaveLength(n);
+  });
+
   it('시작이 끝보다 늦으면 부르지 않고 알린다, 서버 오류도 보여 준다', async () => {
     act(() => root.render(<MenuChangeLogPanel api={api} />));
     await flush();

@@ -49,7 +49,7 @@ export function MenuChangeLogPanel({ api, defaultKind = '' }: { api: MenuApi; de
     <>
       <Card i={1}>
         <CardHead title="조회 조건" sub="기간을 비우면 오늘까지 최근 1년을 보여요. 한 번에 1년까지 볼 수 있어요" />
-        <form className="form" onSubmit={submit} noValidate aria-label="변경 기록 조회 조건">
+        <form className="form" onSubmit={submit} aria-label="변경 기록 조회 조건">
           <label className="field">
             <span className="field__label">시작 날짜</span>
             <DateField aria-label="시작 날짜" value={draft.from} onChange={(v) => setDraft({ ...draft, from: v })} />
