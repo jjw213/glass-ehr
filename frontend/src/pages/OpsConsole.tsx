@@ -136,7 +136,7 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
       {d.status === 'TERMINATED' ? (
         <p className="muted">해지된 고객사는 상태를 바꿀 수 없어요.</p>
       ) : (
-        <form className="form" onSubmit={submitStatus} noValidate aria-label="상태 변경">
+        <form className="form" onSubmit={submitStatus} aria-label="상태 변경">
           <label className="field">
             <span className="field__label">새 상태</span>
             <select className="input" aria-label="새 상태" value={next}
