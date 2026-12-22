@@ -116,6 +116,8 @@ class CodeReferencesSchemaScriptTest {
         groups.add(CodeGroups.LEAVE_OF_ABSENCE_TYPE);
         // 휴가 종류(근태코드, #143)도 ALL 밖이다. 휴가 신청(V080, #34)이 참조한다
         groups.add(CodeGroups.LEAVE_TYPE);
+        // 근태 구분(근태코드)도 ALL 밖이다. 근태 예외 신청(V103, #286)이 참조한다
+        groups.add(CodeGroups.ATTENDANCE_TYPE);
         assertThat(CodeReferences.BY_GROUP.keySet()).containsExactlyInAnyOrderElementsOf(groups);
         assertThat(CodeReferences.of(CodeGroups.JOB_GRADE)).extracting(CodeReferences.Ref::table)
                 .containsExactly("employee", "hr_appointment");
