@@ -1,6 +1,11 @@
 package com.glassehr.form;
 
+import com.glassehr.approval.ApprovalDoc;
 import com.glassehr.approval.ApprovalException;
+import com.glassehr.form.FormDtos.CheckMark;
+import com.glassehr.form.FormDtos.ChecksRequest;
+import com.glassehr.form.FormSchema.FieldType;
+import java.util.LinkedHashMap;
 import com.glassehr.approval.ApprovalService;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
@@ -103,7 +108,8 @@ public class FormService {
         if (store.formByKey(enterCd, key).isPresent()) {
             throw new ApprovalException(HttpStatus.CONFLICT, "같은 양식 키가 이미 있어요: " + key);
         }
-        long id = store.insertForm(enterCd, key, name, targetJson(enterCd, req.target()), user.loginId(),
+        String limit = limitJson(req.limit(), null);
+        long id = store.insertForm(enterCd, key, name, targetJson(enterCd, req.target()), limit, user.loginId(),
                 LocalDateTime.now(clock));
         return view(enterCd, requireForm(enterCd, id), LocalDate.now(clock));
     }
@@ -113,9 +119,16 @@ public class FormService {
         String enterCd = user.enterCd();
         FormStore.FormDef f = store.lockForm(enterCd, formId).orElseThrow(() -> notFound(formId));
         boolean use = req.use() == null ? f.use() : req.use();
-        store.updateForm(enterCd, formId, name(req.name()), targetJson(enterCd, req.target()), use,
+        LocalDate today = LocalDate.now(clock);
+        // 오늘 버전과 이후 버전 모두에 한도가 가리키는 칸이 있어야 한다.
+        long currentId = store.versionOn(enterCd, formId, today).map(FormStore.Version::versionId).orElse(-1L);
+        List<List<Field>> fieldSets = store.versions(enterCd, formId).stream()
+                .filter(v -> v.versionId() == currentId || v.effectiveFrom().isAfter(today))
+                .map(v -> FormSchema.fieldsFromJson(v.fieldsJson())).toList();
+        String limit = limitJson(req.limit(), fieldSets);
+        store.updateForm(enterCd, formId, name(req.name()), targetJson(enterCd, req.target()), limit, use,
                 user.loginId(), LocalDateTime.now(clock));
-        return view(enterCd, requireForm(enterCd, formId), LocalDate.now(clock));
+        return view(enterCd, requireForm(enterCd, formId), today);
     }
 
     /**
@@ -181,6 +194,8 @@ public class FormService {
         List<Field> fields = req.fields();
         try {
             FormSchema.validateDefinition(fields, g -> codeGroups.existsByEnterCdAndGroupCode(enterCd, g));
+            FormStore.FormDef f = store.form(enterCd, formId).orElseThrow(() -> notFound(formId));
+            FormLimit.checkFields(FormLimit.fromJson(f.limitRule()), fields);
         } catch (InvalidException e) {
             throw bad(e.getMessage());
         }
@@ -208,9 +223,11 @@ public class FormService {
             if (!f.use() || !isTarget(enterCd, f, empId, today)) {
                 continue;
             }
+            FormLimit.Rule limit = FormLimit.fromJson(f.limitRule());
             store.versionOn(enterCd, f.formId(), today).ifPresent(v -> out.add(new AvailableForm(f.formId(), f.name(),
                     FormDtos.CUSTOM_PREFIX + f.formKey(), v.versionId(), v.versionNo(),
-                    FormSchema.fieldsFromJson(v.fieldsJson()))));
+                    FormSchema.fieldsFromJson(v.fieldsJson()), limit,
+                    limit == null ? List.of() : FormLimit.usages(limit, counted(enterCd, f, empId, limit, today)))));
         }
         return out;
     }
@@ -237,11 +254,15 @@ public class FormService {
         FormStore.Version v = store.versionOn(enterCd, f.formId(), today)
                 .orElseThrow(() -> ApprovalException.rejected("오늘 쓸 수 있는 양식 버전이 없어요"));
         Map<String, Object> values;
+        List<Field> fields = FormSchema.fieldsFromJson(v.fieldsJson());
         try {
-            values = FormSchema.validateValues(FormSchema.fieldsFromJson(v.fieldsJson()), req.values(),
-                    lookup(enterCd));
+            values = FormSchema.validateValues(fields, req.values(), lookup(enterCd));
         } catch (InvalidException e) {
             throw bad(e.getMessage());
+        }
+        FormLimit.Rule limit = FormLimit.fromJson(f.limitRule());
+        if (limit != null) {
+            checkLimit(enterCd, f, empId, limit, fields, values, today);
         }
         LocalDateTime now = LocalDateTime.now(clock);
         long id = store.insertRequest(enterCd, f.formId(), v.versionId(), empId, f.name(), FormSchema.toJson(values),
@@ -266,7 +287,98 @@ public class FormService {
         return handler.detail(user.enterCd(), r);
     }
 
+    /**
+     * 결재자 확인 칸(APPROVER_CHECK)을 체크·해제한다(#294). 지금 결재 차례인 결재자만 할 수 있고, 진행 중일 때만 바뀐다.
+     * 칸마다 마지막으로 바꾼 결재자 사원 ID·시각이 신청서에 남고, 결재 상세에 함께 보인다.
+     * 결재에 관계없는 사람(다른 법인 포함)에게는 신청서가 없는 것과 같이 404.
+     */
+    @Transactional
+    public RequestDetail check(AuthUser user, long requestId, ChecksRequest req) {
+        String enterCd = user.enterCd();
+        long empId = requireEmp(user);
+        FormStore.Request r = store.lockRequest(enterCd, requestId).orElseThrow(() -> requestNotFound(requestId));
+        FormStore.FormDef f = requireForm(enterCd, r.formId());
+        ApprovalDoc doc = approvals.findByRequest(enterCd, FormDtos.CUSTOM_PREFIX + f.formKey(), requestId);
+        if (doc == null || !doc.involves(empId)) {
+            throw requestNotFound(requestId);
+        }
+        if (!"IN_PROGRESS".equals(r.status()) || !doc.isCurrentApprover(empId)) {
+            throw new ApprovalException(HttpStatus.FORBIDDEN, "확인 칸은 지금 결재 차례인 결재자만 체크할 수 있어요");
+        }
+        if (req == null || req.checks() == null || req.checks().isEmpty()) {
+            throw bad("체크할 확인 칸을 보내 주세요");
+        }
+        FormStore.Version v = store.version(enterCd, r.versionId()).orElseThrow();
+        Map<String, Field> checkFields = new LinkedHashMap<>();
+        FormSchema.fieldsFromJson(v.fieldsJson()).stream().filter(x -> x.type() == FieldType.APPROVER_CHECK)
+                .forEach(x -> checkFields.put(x.key(), x));
+        Map<String, CheckMark> marks = FormDtos.checksFromJson(r.checksJson());
+        String at = LocalDateTime.now(clock).toString();
+        for (Map.Entry<String, Boolean> e : req.checks().entrySet()) {
+            if (!checkFields.containsKey(e.getKey())) {
+                throw bad("결재자 확인 칸이 아니에요: " + e.getKey());
+            }
+            if (e.getValue() == null) {
+                throw bad("확인 칸 값은 true·false 로 보내 주세요: " + e.getKey());
+            }
+            marks.put(e.getKey(), new CheckMark(e.getValue(), empId, at));
+        }
+        if (store.updateChecks(enterCd, requestId, FormSchema.toJson(marks)) != 1) {
+            throw new ApprovalException(HttpStatus.CONFLICT, "이미 끝난 신청서예요");
+        }
+        return detail(enterCd, requestId);
+    }
+
     // ---------------------------------------------------------------- 내부
+
+    /** 한도에 세는 신청서(진행 중·승인, 이번 기간) 입력값. */
+    private List<Map<String, Object>> counted(String enterCd, FormStore.FormDef f, long empId, FormLimit.Rule limit,
+            LocalDate today) {
+        LocalDateTime[] range = FormLimit.range(limit.period(), today);
+        return store.countedValues(enterCd, f.formId(), empId, range == null ? null : range[0],
+                range == null ? null : range[1]).stream().map(FormSchema::valuesFromJson).toList();
+    }
+
+    /** 이번 신청을 더해 한도를 넘으면 422. 같은 양식 행을 잠가 동시에 낸 신청이 한도를 함께 넘지 않게 한다. */
+    private void checkLimit(String enterCd, FormStore.FormDef f, long empId, FormLimit.Rule limit,
+            List<Field> fields, Map<String, Object> values, LocalDate today) {
+        try {
+            FormLimit.checkFields(limit, fields);
+        } catch (InvalidException e) {
+            throw ApprovalException.rejected("양식 한도 설정이 이 버전과 맞지 않아요. 관리자에게 알려 주세요: " + e.getMessage());
+        }
+        String per = FormLimit.perValue(limit, values);
+        if (limit.perField() != null && (per == null || per.isEmpty())) {
+            Field pf = fields.stream().filter(x -> x.key().equals(limit.perField())).findFirst().orElseThrow();
+            throw bad("'" + pf.label() + "' 칸을 입력해 주세요(신청 한도 기준)");
+        }
+        store.lockForm(enterCd, f.formId());
+        FormLimit.Usage used = FormLimit.usages(limit, counted(enterCd, f, empId, limit, today)).stream()
+                .filter(u -> java.util.Objects.equals(u.perValue(), per)).findFirst()
+                .orElse(FormLimit.usage(limit, per, 0, 0));
+        String over = FormLimit.exceeded(limit, used, FormLimit.amount(limit, values));
+        if (over != null) {
+            throw ApprovalException.rejected(over);
+        }
+    }
+
+    private String limitJson(FormLimit.Rule rule, List<List<Field>> fieldSets) {
+        try {
+            FormLimit.validate(rule);
+            if (fieldSets != null) {
+                for (List<Field> fields : fieldSets) {
+                    FormLimit.checkFields(rule, fields);
+                }
+            }
+        } catch (InvalidException e) {
+            throw bad(e.getMessage());
+        }
+        return FormLimit.toJson(rule);
+    }
+
+    private static ApprovalException requestNotFound(long requestId) {
+        return new ApprovalException(HttpStatus.NOT_FOUND, "신청서(" + requestId + ")를 찾을 수 없어요");
+    }
 
     private RequestDetail detail(String enterCd, long requestId) {
         return handler.detail(enterCd, store.request(enterCd, requestId).orElseThrow());
@@ -310,7 +422,7 @@ public class FormService {
         VersionView current = store.versionOn(enterCd, f.formId(), today).map(VersionView::of).orElse(null);
         TargetRule rule = f.targetRule() == null ? null : targets.fromJson(f.targetRule());
         return new FormView(f.formId(), f.formKey(), FormDtos.CUSTOM_PREFIX + f.formKey(), f.name(), rule, f.use(),
-                current);
+                current, FormLimit.fromJson(f.limitRule()));
     }
 
     private FormStore.FormDef requireForm(String enterCd, long formId) {

@@ -848,6 +848,20 @@ class TenantIsolationTest {
                 .andExpect(status().isNotFound());
         mvc.perform(csrf(post("/api/form-requests")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"formId\":" + formId + ",\"values\":{}}")).andExpect(status().isNotFound());
+        // #294: 다른 고객사 신청서의 결재자 확인 칸도 체크하지 못한다(없는 신청서와 같이 404).
+        jdbc.update("INSERT INTO form_def_version (enter_cd, form_id, version_no, fields_json, link_type,"
+                + " effective_from, created_by) VALUES (?, ?, 1, '[]', 'NONE', DATE '2026-01-01', ?)",
+                other, formId, otherId);
+        Long versionId = jdbc.queryForObject("SELECT version_id FROM form_def_version WHERE enter_cd = ? AND form_id = ?",
+                Long.class, other, formId);
+        jdbc.update("INSERT INTO form_request (enter_cd, form_id, version_id, emp_id, title, values_json, status,"
+                + " submitted_at) VALUES (?, ?, ?, ?, 'IT 다른 고객사 신청', '{}', 'IN_PROGRESS', SYSTIMESTAMP)",
+                other, formId, versionId, otherEmp);
+        Long requestId = jdbc.queryForObject("SELECT request_id FROM form_request WHERE enter_cd = ? AND form_id = ?",
+                Long.class, other, formId);
+        mvc.perform(csrf(put("/api/form-requests/" + requestId + "/checks")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"checks\":{\"taxFree\":true}}"))
+                .andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT form_name FROM form_def WHERE form_id = ?", String.class, formId))
                 .isEqualTo("IT 다른 고객사 양식");
     }

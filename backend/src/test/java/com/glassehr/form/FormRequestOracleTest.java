@@ -1,6 +1,11 @@
 package com.glassehr.form;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.glassehr.approval.ApprovalException;
+import com.glassehr.form.FormDtos.ChecksRequest;
+import org.springframework.http.HttpStatus;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
@@ -134,5 +139,77 @@ class FormRequestOracleTest {
         assertThat(forms.get(as(requester), submitted.requestId()).status()).isEqualTo("APPROVED");
         assertThat(approvals.get(approvalId, as(requester)).summary().status()).isEqualTo(ApprovalDoc.Status.APPROVED);
         assertThat(approvals.inbox(as(approver))).extracting(DocSummary::approvalId).doesNotContain(approvalId);
+    }
+
+    /**
+     * #294: 자녀별 연 2회·연 100만 원 한도. 반려·회수 건은 세지 않고 진행 중·승인 건만 센다.
+     * 필수 승인자 확인 칸은 지금 차례 결재자만 체크할 수 있고, 체크하지 않으면 최종 승인이 막힌다.
+     */
+    @Test
+    void 한도는_진행중_승인건만_세고_승인자_확인칸을_체크해야_승인된다() {
+        long requester = employee("예시사원한도가");
+        long approver = employee("예시사원한도나");
+        long admin = employee("예시사원한도다");
+        AuthUser hr = new AuthUser("T001", "C001", "C001", "it-admin", admin, Set.of("HR"), Set.of(), Set.of(),
+                "127.0.0.1");
+        FormView form = forms.create(hr, new CreateFormRequest("IT_SCHOOL", "학자금 신청(시험)", null,
+                new FormLimit.Rule(FormLimit.Period.YEAR, 2, 1_000_000L, "amount", "child")));
+        List<Field> fields = List.of(
+                new Field("child", "자녀 이름", FieldType.TEXT, true, null, null, 50, null, null, null, null),
+                new Field("amount", "신청 금액", FieldType.MONEY, true, null, null, null, null, null, null, null),
+                new Field("taxFree", "비과세 요건 확인", FieldType.APPROVER_CHECK, true, null, null, null, null, null,
+                        null, null));
+        forms.createVersion(hr, form.formId(), new CreateVersionRequest(today(), fields, "NONE"));
+        templates.create(new TemplateRequest(form.requestType(), today(),
+                List.of(new TemplateStepRequest(ApproverKind.EMPLOYEE, Long.toString(approver), false))), hr);
+
+        long rejected = submitSchool(form, requester, "첫째", 300_000);
+        approvals.reject(docId(form, rejected), as(approver), "서류 부족");
+        long withdrawn = submitSchool(form, requester, "첫째", 300_000);
+        approvals.withdraw(docId(form, withdrawn), as(requester));
+        long first = submitSchool(form, requester, "첫째", 300_000);
+        long second = submitSchool(form, requester, "첫째", 300_000);
+        assertThat(forms.get(as(requester), rejected).status()).isEqualTo("REJECTED");
+        assertThat(forms.get(as(requester), withdrawn).status()).isEqualTo("WITHDRAWN");
+
+        // 신청 화면: 첫째는 남은 0회·40만 원
+        AvailableForm av = forms.available(as(requester)).stream().filter(f -> f.formId() == form.formId())
+                .findFirst().orElseThrow();
+        assertThat(av.usages()).singleElement().satisfies(u -> {
+            assertThat(u.count()).isEqualTo(2);
+            assertThat(u.remainingCount()).isZero();
+            assertThat(u.remainingAmount()).isEqualTo(400_000L);
+        });
+        assertThatThrownBy(() -> submitSchool(form, requester, "첫째", 1))
+                .isInstanceOf(ApprovalException.class).hasMessageContaining("2회까지");
+        // 다른 자녀는 따로: 한도 금액 꼭 맞게 신청
+        submitSchool(form, requester, "둘째", 1_000_000);
+
+        // 확인 칸: 신청자는 403, 결재자는 체크 → 기록이 남고 승인된다
+        long firstDoc = docId(form, first);
+        assertThatThrownBy(() -> forms.check(as(requester), first, new ChecksRequest(Map.of("taxFree", true))))
+                .isInstanceOf(ApprovalException.class)
+                .satisfies(e -> assertThat(((ApprovalException) e).status()).isEqualTo(HttpStatus.FORBIDDEN));
+        RequestDetail checked = forms.check(as(approver), first, new ChecksRequest(Map.of("taxFree", true)));
+        assertThat(checked.checks().get("taxFree").empId()).isEqualTo(approver);
+        approvals.approve(firstDoc, as(approver), "확인");
+        assertThat(forms.get(as(requester), first).status()).isEqualTo("APPROVED");
+        assertThat(approvals.get(firstDoc, as(requester)).requestDetail()).isInstanceOfSatisfying(
+                RequestDetail.class, d -> assertThat(d.checks().get("taxFree").checked()).isTrue());
+
+        // 체크하지 않은 건은 최종 승인이 막힌다(같은 트랜잭션이라 시험 마지막에 둔다)
+        assertThatThrownBy(() -> approvals.approve(docId(form, second), as(approver), "확인"))
+                .isInstanceOf(ApprovalException.class).hasMessageContaining("비과세 요건 확인");
+    }
+
+    private long submitSchool(FormView form, long empId, String child, long amount) {
+        Map<String, JsonNode> values = new LinkedHashMap<>();
+        values.put("child", text(child));
+        values.put("amount", JsonNodeFactory.instance.numberNode(amount));
+        return forms.submit(as(empId), new SubmitRequest(form.formId(), values)).requestId();
+    }
+
+    private long docId(FormView form, long requestId) {
+        return approvals.findByRequest("C001", form.requestType(), requestId).getApprovalId();
     }
 }

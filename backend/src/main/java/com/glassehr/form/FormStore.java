@@ -27,27 +27,40 @@ public class FormStore {
         this.jdbc = jdbc;
     }
 
+    /** limitRule = 신청 한도 JSON(#294, V105). 없으면 null. */
     public record FormDef(long formId, String formKey, String name, String targetRule, boolean use,
-            LocalDateTime updatedAt) {
+            LocalDateTime updatedAt, String limitRule) {
+
+        public FormDef(long formId, String formKey, String name, String targetRule, boolean use,
+                LocalDateTime updatedAt) {
+            this(formId, formKey, name, targetRule, use, updatedAt, null);
+        }
     }
 
     public record Version(long versionId, long formId, int versionNo, String fieldsJson, String linkType,
             LocalDate effectiveFrom, String createdBy, LocalDateTime createdAt) {
     }
 
+    /** checksJson = 결재자 확인 칸 기록(#294, V105). 칸 키 → 체크 여부·결재자·시각. */
     public record Request(long requestId, long formId, long versionId, long empId, String title, String valuesJson,
-            String status, LocalDateTime submittedAt, LocalDateTime decidedAt) {
+            String status, LocalDateTime submittedAt, LocalDateTime decidedAt, String checksJson) {
+
+        public Request(long requestId, long formId, long versionId, long empId, String title, String valuesJson,
+                String status, LocalDateTime submittedAt, LocalDateTime decidedAt) {
+            this(requestId, formId, versionId, empId, title, valuesJson, status, submittedAt, decidedAt, null);
+        }
     }
 
-    private static final String FORM_COLS = "form_id, form_key, form_name, target_rule, use_yn, updated_at";
+    private static final String FORM_COLS = "form_id, form_key, form_name, target_rule, use_yn, updated_at,"
+            + " limit_rule";
     private static final String VER_COLS = "version_id, form_id, version_no, fields_json, link_type, effective_from,"
             + " created_by, created_at";
     private static final String REQ_COLS = "request_id, form_id, version_id, emp_id, title, values_json, status,"
-            + " submitted_at, decided_at";
+            + " submitted_at, decided_at, checks_json";
 
     private static FormDef form(ResultSet rs, int i) throws SQLException {
         return new FormDef(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                "Y".equals(rs.getString(5)), rs.getTimestamp(6).toLocalDateTime());
+                "Y".equals(rs.getString(5)), rs.getTimestamp(6).toLocalDateTime(), rs.getString(7));
     }
 
     private static Version version(ResultSet rs, int i) throws SQLException {
@@ -59,7 +72,7 @@ public class FormStore {
         Timestamp decided = rs.getTimestamp(9);
         return new Request(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getString(5),
                 rs.getString(6), rs.getString(7), rs.getTimestamp(8).toLocalDateTime(),
-                decided == null ? null : decided.toLocalDateTime());
+                decided == null ? null : decided.toLocalDateTime(), rs.getString(10));
     }
 
     // ---------------------------------------------------------------- 양식
@@ -85,31 +98,32 @@ public class FormStore {
                 FormStore::form, enterCd, formId).stream().findFirst();
     }
 
-    public long insertForm(String enterCd, String formKey, String name, String targetRule, String by,
-            LocalDateTime now) {
+    public long insertForm(String enterCd, String formKey, String name, String targetRule, String limitRule,
+            String by, LocalDateTime now) {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("INSERT INTO form_def (enter_cd, form_key, form_name,"
-                    + " target_rule, use_yn, created_by, created_at, updated_by, updated_at)"
-                    + " VALUES (?, ?, ?, ?, 'Y', ?, ?, ?, ?)", new String[] {"form_id"});
+                    + " target_rule, limit_rule, use_yn, created_by, created_at, updated_by, updated_at)"
+                    + " VALUES (?, ?, ?, ?, ?, 'Y', ?, ?, ?, ?)", new String[] {"form_id"});
             ps.setString(1, enterCd);
             ps.setString(2, formKey);
             ps.setString(3, name);
             ps.setString(4, targetRule);
-            ps.setString(5, by);
-            ps.setTimestamp(6, Timestamp.valueOf(now));
-            ps.setString(7, by);
-            ps.setTimestamp(8, Timestamp.valueOf(now));
+            ps.setString(5, limitRule);
+            ps.setString(6, by);
+            ps.setTimestamp(7, Timestamp.valueOf(now));
+            ps.setString(8, by);
+            ps.setTimestamp(9, Timestamp.valueOf(now));
             return ps;
         }, kh);
         return kh.getKey().longValue();
     }
 
-    public void updateForm(String enterCd, long formId, String name, String targetRule, boolean use, String by,
-            LocalDateTime now) {
-        jdbc.update("UPDATE form_def SET form_name = ?, target_rule = ?, use_yn = ?, updated_by = ?, updated_at = ?"
-                + " WHERE enter_cd = ? AND form_id = ?", name, targetRule, use ? "Y" : "N", by,
-                Timestamp.valueOf(now), enterCd, formId);
+    public void updateForm(String enterCd, long formId, String name, String targetRule, String limitRule,
+            boolean use, String by, LocalDateTime now) {
+        jdbc.update("UPDATE form_def SET form_name = ?, target_rule = ?, limit_rule = ?, use_yn = ?, updated_by = ?,"
+                + " updated_at = ? WHERE enter_cd = ? AND form_id = ?", name, targetRule, limitRule, use ? "Y" : "N",
+                by, Timestamp.valueOf(now), enterCd, formId);
     }
 
     /** 양식과 그 버전을 지운다(#223). 신청서가 참조하는지는 서비스가 먼저 본다(FK 도 막는다). */
@@ -191,6 +205,27 @@ public class FormStore {
     public List<Request> requestsOf(String enterCd, long empId) {
         return jdbc.query("SELECT " + REQ_COLS + " FROM form_request WHERE enter_cd = ? AND emp_id = ?"
                 + " ORDER BY request_id DESC FETCH FIRST 200 ROWS ONLY", FormStore::request, enterCd, empId);
+    }
+
+    /**
+     * 한도에 세는 신청서 입력값(#294). 같은 양식(모든 버전)·같은 사원의 진행 중·승인 건만, 반려·회수 제외.
+     * from·to 가 null 이면 기간 제한 없음(재직 중 전체). 기간은 제출 시각 [from, to).
+     */
+    public List<String> countedValues(String enterCd, long formId, long empId, LocalDateTime from,
+            LocalDateTime to) {
+        String sql = "SELECT values_json FROM form_request WHERE enter_cd = ? AND form_id = ? AND emp_id = ?"
+                + " AND status IN ('IN_PROGRESS', 'APPROVED')";
+        if (from == null) {
+            return jdbc.queryForList(sql + " ORDER BY request_id", String.class, enterCd, formId, empId);
+        }
+        return jdbc.queryForList(sql + " AND submitted_at >= ? AND submitted_at < ? ORDER BY request_id",
+                String.class, enterCd, formId, empId, Timestamp.valueOf(from), Timestamp.valueOf(to));
+    }
+
+    /** 결재자 확인 칸 기록을 바꾼다(진행 중일 때만). 바뀐 행 수. */
+    public int updateChecks(String enterCd, long requestId, String checksJson) {
+        return jdbc.update("UPDATE form_request SET checks_json = ? WHERE enter_cd = ? AND request_id = ?"
+                + " AND status = 'IN_PROGRESS'", checksJson, enterCd, requestId);
     }
 
     /** 진행 중인 신청서만 결재 결과로 바꾼다. 바뀐 행 수. */

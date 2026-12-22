@@ -1,10 +1,13 @@
 package com.glassehr.form;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.form.FormDtos.AvailableForm;
+import com.glassehr.form.FormDtos.ChecksRequest;
 import com.glassehr.form.FormDtos.CreateFormRequest;
 import com.glassehr.form.FormDtos.CreateVersionRequest;
 import com.glassehr.form.FormDtos.FormView;
@@ -130,5 +133,17 @@ public class FormController {
     @GetMapping("/api/form-requests/{requestId}")
     public RequestDetail get(@PathVariable long requestId, AuthUser user) {
         return service.get(user, requestId);
+    }
+
+    /**
+     * 결재자 확인 칸 체크(#294). 결재 처리와 같은 결재자 행위라 전자결재(approvals) 저장 권한이고, 지원 전환 중에는 막는다.
+     * 지금 결재 차례가 아니면 403, 결재에 관계없거나 다른 법인 신청서면 404.
+     */
+    @RequiresPermission
+    @BlockedDuringSupport
+    @Screen(value = "approvals", action = ScreenAction.WRITE)
+    @PutMapping("/api/form-requests/{requestId}/checks")
+    public RequestDetail check(@PathVariable long requestId, @RequestBody ChecksRequest req, AuthUser user) {
+        return service.check(user, requestId, req);
     }
 }

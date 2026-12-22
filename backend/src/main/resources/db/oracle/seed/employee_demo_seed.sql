@@ -144,6 +144,24 @@ INSERT INTO approval_template_step (enter_cd, template_id, step_no, approver_kin
     SELECT 'C001', template_id, 1, 'DEPT_HEAD', NULL, 'Y' FROM approval_template
     WHERE enter_cd = 'C001' AND request_type = 'CUSTOM:CONDOLENCE';
 
+-- 한도·승인자 확인 칸 예시 양식 "자녀 학자금 신청"(#294, V105 적용 후). 자녀별 연 2회·연 200만 원은 가상 회사의 사내 규정
+-- 예시값이며 법정 기준이 아니다. "비과세 요건 확인"은 결재자만 체크하는 칸(APPROVER_CHECK)으로, 비과세 한도 판단은 하지 않는다.
+INSERT INTO form_def (enter_cd, form_key, form_name, target_rule, limit_rule, use_yn, created_by, updated_by)
+    VALUES ('C001', 'SCHOOL_AID', '자녀 학자금 신청', NULL,
+        '{"period":"YEAR","maxCount":2,"maxAmount":2000000,"amountField":"amount","perField":"childName"}',
+        'Y', 'seed', 'seed');
+INSERT INTO form_def_version (enter_cd, form_id, version_no, fields_json, link_type, effective_from, created_by)
+    SELECT 'C001', form_id, 1, TO_CLOB('[{"key":"childName","label":"자녀 이름","type":"TEXT","required":true,"min":null,"max":null,"maxLength":50,"options":null,"codeGroup":null,"showIf":null,"requiredIf":null},')
+        || '{"key":"amount","label":"신청 금액","type":"MONEY","required":true,"min":null,"max":null,"maxLength":null,"options":null,"codeGroup":null,"showIf":null,"requiredIf":null},'
+        || '{"key":"taxFreeCheck","label":"비과세 요건 확인","type":"APPROVER_CHECK","required":false,"min":null,"max":null,"maxLength":null,"options":null,"codeGroup":null,"showIf":null,"requiredIf":null}]',
+        'NONE', DATE '2026-01-01', 'seed'
+    FROM form_def WHERE enter_cd = 'C001' AND form_key = 'SCHOOL_AID';
+INSERT INTO approval_template (enter_cd, request_type, valid_from, valid_to, created_by)
+    VALUES ('C001', 'CUSTOM:SCHOOL_AID', DATE '2026-01-01', NULL, 'seed');
+INSERT INTO approval_template_step (enter_cd, template_id, step_no, approver_kind, approver_ref, skip_if_self)
+    SELECT 'C001', template_id, 1, 'DEPT_HEAD', NULL, 'Y' FROM approval_template
+    WHERE enter_cd = 'C001' AND request_type = 'CUSTOM:SCHOOL_AID';
+
 -- 근태 예외 신청(결근·지각·조퇴, #285 V093) 결재선: 소속 부서장 1단계(본인이 부서장이면 건너뜀)
 INSERT INTO approval_template (enter_cd, request_type, valid_from, valid_to, created_by)
     VALUES ('C001', 'ATTENDANCE_EXCEPTION', DATE '2026-01-01', NULL, 'seed');
