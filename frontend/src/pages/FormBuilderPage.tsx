@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type DragEvent } from 'react';
+import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import { LuArrowDown, LuArrowUp, LuGripVertical, LuShieldAlert, LuTrash2 } from 'react-icons/lu';
 import type { CodeApi } from '../api/codes';
 import {
@@ -124,6 +124,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
   const [fields, setFields] = useState<FormField[]>(form.currentVersion?.fields ?? []);
   const [picked, setPicked] = useState<number | null>(null);
   const [preview, setPreview] = useState<Record<string, unknown>>({});
+  const startLabel = useRef<HTMLLabelElement>(null);
   const [from, setFrom] = useState(today);
   const [versions, setVersions] = useState<VersionView[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -151,6 +152,8 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
     return '양식 설정을 저장했어요';
   }, '저장하지 못했어요');
   const publish = () => {
+    const input = startLabel.current?.control;
+    if (!(input instanceof HTMLInputElement) || !input.reportValidity() || !from) return;
     const err = checkFields(fields);
     if (err) { setMsg({ ok: false, text: err }); return; }
     void run(async () => {
@@ -256,8 +259,8 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
       <Card i={5}>
         <CardHead title="게시" sub="게시한 버전은 고칠 수 없어요. 칸을 바꾸면 새 버전으로 게시하고, 지난 신청서는 그때 버전으로 보여요" />
         <div className="toolbar">
-          <label className="field"><span className="field__label">적용 시작일</span>
-            <DateField min={today} value={from} onChange={(v) => { if (v) setFrom(v); }} />
+          <label ref={startLabel} className="field"><span className="field__label">적용 시작일</span>
+            <DateField required min={today} value={from} onChange={setFrom} />
           </label>
           <span className="muted">승인 후 연계: 없음</span>
           {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>} />}
@@ -356,6 +359,7 @@ function ConditionInput({ title, value, before, onChange }: {
 function ApprovalLine({ api, requestType, today, canWrite }: { api: FormApi; requestType: string; today: string; canWrite: boolean }) {
   const [list, setList] = useState<TemplateView[]>([]);
   const [steps, setSteps] = useState<TemplateStep[]>([{ approverKind: 'DEPT_HEAD', approverRef: null, skipIfSelf: true }]);
+  const startLabel = useRef<HTMLLabelElement>(null);
   const [from, setFrom] = useState(today);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [reload, setReload] = useState(0);
@@ -366,6 +370,8 @@ function ApprovalLine({ api, requestType, today, canWrite }: { api: FormApi; req
   }, [api, requestType, reload]);
   const setStep = (i: number, p: Partial<TemplateStep>) => setSteps((l) => l.map((s, j) => (j === i ? { ...s, ...p } : s)));
   const save = async () => {
+    const input = startLabel.current?.control;
+    if (!(input instanceof HTMLInputElement) || !input.reportValidity() || !from) return;
     setMsg(null);
     if (steps.some((s) => needsRef(s.approverKind) && !s.approverRef?.trim())) { setMsg({ ok: false, text: '결재자 값을 넣어 주세요' }); return; }
     try {
@@ -394,8 +400,8 @@ function ApprovalLine({ api, requestType, today, canWrite }: { api: FormApi; req
         <Actions>
           <button type="button" className="btn btn--ghost" disabled={steps.length >= 10} onClick={() => setSteps((l) => [...l, { approverKind: 'DEPT_HEAD', approverRef: null, skipIfSelf: false }])}>단계 추가</button>
         </Actions>
-        <label className="field"><span className="field__label">결재선 적용 시작일</span>
-          <DateField min={today} value={from} onChange={(v) => { if (v) setFrom(v); }} />
+        <label ref={startLabel} className="field"><span className="field__label">결재선 적용 시작일</span>
+          <DateField required min={today} value={from} onChange={setFrom} />
         </label>
         {canWrite && <Actions primary={<button type="button" className="glass pill" onClick={() => void save()}>결재선 저장</button>} />}
       </div>

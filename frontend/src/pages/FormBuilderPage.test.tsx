@@ -1,7 +1,7 @@
 // 전자결재 > 신청서 양식 관리·신청서 (#218)
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockCodeApi } from '../api/codes';
 import { collectValues, CONDOLENCE_FIELDS, createMockFormApi, visibleFields, type FormField } from '../api/forms';
 import { createMockOrgApi } from '../api/org';
@@ -107,6 +107,26 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     return c;
   };
   const fieldList = () => host.querySelector('[data-testid="field-list"]')!;
+
+  it.each([
+    ['적용 시작일', '새 버전 게시', 'createVersion'],
+    ['결재선 적용 시작일', '결재선 저장', 'createTemplate'],
+  ] as const)('%s이 잘못되면 이전 날짜로 저장하지 않는다', async (label, action, method) => {
+    const api = createMockFormApi({ today: TODAY });
+    const save = vi.spyOn(api, method);
+    await act(async () => {
+      root.render(<FormBuilder api={api} codeApi={createMockCodeApi()} orgApi={createMockOrgApi()} targetApi={createMockTargetRuleApi()} today={TODAY} />);
+    });
+    await flush();
+    for (const value of ['2026-12-06', '2026-12-', '']) {
+      act(() => setValue(control(label), value));
+      await act(async () => button(action).click());
+      expect(save).not.toHaveBeenCalled();
+    }
+    act(() => setValue(control(label), '2026-12-08'));
+    await act(async () => button(action).click());
+    expect(save).toHaveBeenCalledTimes(1);
+  });
 
   it('관리자가 칸을 놓아 게시하고 결재선을 연결하면 사원 신청서에 나타난다', async () => {
     const api = createMockFormApi({ today: TODAY });
