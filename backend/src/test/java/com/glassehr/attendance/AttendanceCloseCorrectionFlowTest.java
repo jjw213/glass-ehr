@@ -126,7 +126,8 @@ class AttendanceCloseCorrectionFlowTest {
 
         guard = new WorkPeriodGuard(store);
         AttendanceMonthCloseService close = new AttendanceMonthCloseService(mapper, workHours, employees, guard,
-                payrollInputs, mock(OvertimeCompensationService.class));
+                payrollInputs, mock(OvertimeCompensationService.class), new WorkSummaryOverrideService(
+                        mock(WorkSummaryOverrideStore.class), mock(DailyWorkSummaryMapper.class), employees, guard));
         periods = new WorkPeriodService(store, List.of(close));
         corrections = new PeriodCorrectionService(store, guard, approvals);
         EnterCompanyGate companies = mock(EnterCompanyGate.class);

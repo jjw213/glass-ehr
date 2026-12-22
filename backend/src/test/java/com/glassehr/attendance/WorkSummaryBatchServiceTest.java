@@ -66,7 +66,8 @@ class WorkSummaryBatchServiceTest {
         PlatformTransactionManager tm = mock(PlatformTransactionManager.class);
         when(tm.getTransaction(any())).thenReturn(mock(TransactionStatus.class));
         DailySummaryBoardService board = new DailySummaryBoardService(mock(DailyWorkSummaryMapper.class), workHours,
-                employees, mock(OrgDeptService.class), periods);
+                employees, mock(OrgDeptService.class), periods, new WorkSummaryOverrideService(
+                        mock(WorkSummaryOverrideStore.class), mock(DailyWorkSummaryMapper.class), employees, periods));
         service = new WorkSummaryBatchService(store, board, workHours, policies, periods, tm, Clock.systemUTC());
         Employee a = emp(1L, LocalDate.of(2099, 1, 1), null);
         Employee b = emp(2L, LocalDate.of(2099, 1, 1), null);

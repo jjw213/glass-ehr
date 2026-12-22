@@ -362,6 +362,16 @@ class TenantIsolationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"SELECTED\",\"empIds\":[" + otherEmp + "],\"from\":\"2099-03-01\",\"to\":\"2099-03-31\"}"))
                 .andExpect(status().isNotFound()); // #314 근무 집계 일괄 재계산
+        // #315 근무 집계 담당자 수정: 다른 고객사 법인 사원은 수정·이력 모두 404, 기록은 생기지 않는다.
+        mvc.perform(csrf(post("/api/attendance/daily-summaries/overrides")).cookie(s)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"empId\":" + otherEmp + ",\"date\":\"2099-03-02\",\"item\":\"OVERTIME\",\"minutes\":60,"
+                        + "\"reason\":\"격리\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/attendance/daily-summaries/overrides/history").param("empId", String.valueOf(otherEmp))
+                .param("date", "2099-03-02").cookie(s)).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM work_summary_override WHERE emp_id = ?", Integer.class,
+                otherEmp)).isZero();
         // #313 근무 집계 배치: 다른 고객사 법인의 설정·실행 기록은 보이지 않는다.
         jdbc.update("INSERT INTO work_summary_batch_setting (enter_cd, use_yn, run_times, updated_by) VALUES (?, 'N',"
                 + " '05:17', 'it')", other);
