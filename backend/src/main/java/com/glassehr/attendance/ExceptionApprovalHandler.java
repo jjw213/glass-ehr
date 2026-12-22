@@ -55,7 +55,7 @@ public class ExceptionApprovalHandler implements ApprovalCompletionHandler {
 
     @Override
     public String label() {
-        return "근태 예외(결근·지각·조퇴)";
+        return "근태 예외(결근·지각·조퇴·외출)";
     }
 
     @Override

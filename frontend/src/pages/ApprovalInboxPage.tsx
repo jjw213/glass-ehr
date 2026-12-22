@@ -8,7 +8,7 @@ import {
 import type { FormRequestDetail } from '../api/forms';
 import type { OvertimeRequestView } from '../api/overtime';
 import { proofUrl, UNIT_LABEL, type LeaveView } from '../api/leave';
-import { EXCEPTION_KIND_LABEL, type ExceptionView } from '../api/attendanceExceptions';
+import { EXCEPTION_KIND_LABEL, fmtMin, type ExceptionCancelView, type ExceptionView } from '../api/attendanceExceptions';
 import { FormValuesView } from '../components/FormFields';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 import { useData, useStore } from '../state/store';
@@ -20,9 +20,30 @@ const isFormDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: FormR
 type Detail = NonNullable<DocDetail['requestDetail']>;
 const isOvertimeDetail = (d: Detail): d is OvertimeRequestView => 'workKind' in d;
 const isLeaveDetail = (d: Detail): d is LeaveView => 'leaveTypeCode' in d;
-/** 근태 예외 신청(결근·지각·조퇴, #285). */
+/** 근태 예외 신청(결근·지각·조퇴·외출, #285·#286). */
 const isExceptionDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: ExceptionView } =>
   doc.summary.requestType === 'ATTENDANCE_EXCEPTION' && !!doc.requestDetail && 'kind' in doc.requestDetail;
+/** 승인된 근태 예외 신청의 취소(#286). */
+const isExceptionCancelDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: ExceptionCancelView } =>
+  doc.summary.requestType === 'ATTENDANCE_EXCEPTION_CANCEL' && !!doc.requestDetail && 'cancelId' in doc.requestDetail;
+
+function ExceptionDetail({ v }: { v: ExceptionView }) {
+  return (
+    <section aria-label="신청 내용">
+      <h4>신청 내용</h4>
+      <dl>
+        <dt>구분</dt><dd>{EXCEPTION_KIND_LABEL[v.kind]}{v.code !== v.kind ? ` (${v.code})` : ''}</dd>
+        <dt>근무일</dt><dd>{v.workDate}</dd>
+        {v.minutes !== null && <><dt>시간</dt><dd>{v.minutes}분</dd></>}
+        {v.outingStartMin !== null && v.outingEndMin !== null && (
+          <><dt>외출</dt><dd>{fmtMin(v.outingStartMin)} ~ {fmtMin(v.outingEndMin)}</dd></>
+        )}
+        {v.registeredBy && <><dt>대리 등록</dt><dd>{v.registeredBy}</dd></>}
+        <dt>신청 사유</dt><dd>{v.reason}</dd>
+      </dl>
+    </section>
+  );
+}
 
 /**
  * 결재함 (#30 공통 결재 모듈, 모든 사원). 결재할 문서·처리한 문서·내가 올린 문서를 보고 승인·반려·회수한다.
@@ -158,16 +179,15 @@ function DocModal({ api, approvalId, canWrite, onClose, onChanged }: {
               </dl>
             </section>
           )}
-          {isExceptionDetail(doc) && (
-            <section aria-label="신청 내용">
-              <h4>신청 내용</h4>
-              <dl>
-                <dt>구분</dt><dd>{EXCEPTION_KIND_LABEL[doc.requestDetail.kind]}</dd>
-                <dt>근무일</dt><dd>{doc.requestDetail.workDate}</dd>
-                {doc.requestDetail.minutes !== null && <><dt>시간</dt><dd>{doc.requestDetail.minutes}분</dd></>}
-                <dt>신청 사유</dt><dd>{doc.requestDetail.reason}</dd>
-              </dl>
-            </section>
+          {isExceptionDetail(doc) && <ExceptionDetail v={doc.requestDetail} />}
+          {isExceptionCancelDetail(doc) && (
+            <>
+              <section aria-label="취소 요청">
+                <h4>취소 요청</h4>
+                <dl><dt>취소 사유</dt><dd>{doc.requestDetail.reason}</dd></dl>
+              </section>
+              <ExceptionDetail v={doc.requestDetail.request} />
+            </>
           )}
           {doc.requestDetail && isLeaveDetail(doc.requestDetail) && (
             <section aria-label="신청 내용">

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import v041 from '../../../backend/src/main/resources/db/oracle/V041__attendance_code.sql?raw';
 import v091 from '../../../backend/src/main/resources/db/oracle/V091__leave_type_privacy_consecutive.sql?raw';
+import v103 from '../../../backend/src/main/resources/db/oracle/V103__attendance_exception_code_outing_cancel.sql?raw';
 import { ATTENDANCE_CODE_GROUPS, ATTENDANCE_CODES } from '../data/attendanceCodes';
 import { createMockAttendanceCodeApi, PROCESS_TYPES, validateLeave, type AttendanceCodeCreate } from './attendanceCodes';
 import { createMockCodeApi } from './codes';
@@ -67,7 +68,9 @@ describe('데모 근태코드는 백엔드 V041 과 같다', () => {
   });
 
   it('처리방식 목록은 DB CHECK 와 같다', () => {
-    const check = /ck_common_code_process CHECK \(([\s\S]*?)\);/.exec(sql)![1];
+    // 마지막으로 CHECK 를 다시 만든 마이그레이션(V103, #286 근태 예외 신청 구분 추가)과 비교한다.
+    const latest = v103.split('\n').map((l) => l.replace(/--.*$/, '')).join('\n');
+    const check = /ck_common_code_process CHECK \(([\s\S]*?)\);/.exec(latest)![1];
     for (const g of ['LEAVE_TYPE', 'ATTENDANCE_TYPE'] as const) {
       const list = new RegExp(`group_code = '${g}' AND process_type IN \\(([^)]*)\\)`).exec(check)![1];
       expect([...list.matchAll(/'(\w+)'/g)].map((m) => m[1])).toEqual(PROCESS_TYPES[g].map((p) => p.value));

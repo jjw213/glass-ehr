@@ -66,6 +66,9 @@ public final class CodeReferences {
                     new Ref("leave_ledger", "휴가 원장", List.of("leave_type_code"), "entry_date", "원장 일자"),
                     new Ref("leave_grant_rule", "휴가 발생 규칙", List.of("leave_type_code"),
                             "valid_from", "적용 시작일", false))),
+            // 근태 예외 신청(#286 V103)이 신청 당시 근태코드를 남긴다. 신청에 쓴 코드는 지우지 않는다.
+            Map.entry(CodeGroups.ATTENDANCE_TYPE, List.of(new Ref("attendance_exception_request", "근태 예외 신청",
+                    List.of("exception_code"), "work_date", "근무일"))),
             Map.entry(CodeGroups.FAMILY_RELATION,
                     List.of(new Ref("hr_family", "가족 정보", List.of("relation_code"), "birth_date", "생년월일"))),
             Map.entry(CodeGroups.SCHOOL_TYPE, List.of(new Ref("hr_education", "학력 정보", List.of("school_type_code"),
