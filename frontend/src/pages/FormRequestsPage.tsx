@@ -38,7 +38,7 @@ export function FormRequests({ api = defaultFormApi, codeApi, canWrite = true }:
     api.available().then((l) => { if (alive) { setForms(l); setFormId((id) => (l.some((f) => f.formId === id) ? id : l[0]?.formId ?? null)); } },
       (e: unknown) => { if (alive) { setForms([]); setMsg({ ok: false, text: errorOf(e, '양식을 불러오지 못했어요') }); } });
     return () => { alive = false; };
-  }, [api]);
+  }, [api, reload]);
   useEffect(() => {
     let alive = true;
     api.mine().then((l) => { if (alive) setMine(l); }, () => { if (alive) setMine([]); });

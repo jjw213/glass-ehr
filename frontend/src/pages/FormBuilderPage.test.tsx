@@ -287,6 +287,23 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     expect(collectValues(SCHOOL_FIELDS, { child: '둘째', amount: 1 }).values).toEqual({ child: '둘째', amount: 1 });
   });
 
+  it('신청 성공과 새로 고침 때 선택한 양식의 남은 횟수와 금액을 갱신한다', async () => {
+    const { api, formId } = await schoolForm();
+    await act(async () => { root.render(<FormRequests api={api} codeApi={createMockCodeApi()} />); });
+    await flush();
+    await act(async () => { setValue(host.querySelector<HTMLSelectElement>('select[aria-label="신청서 종류"]')!, String(formId)); });
+    await act(async () => { setValue(control('자녀 이름'), '첫째'); });
+    await act(async () => { setValue(control('신청 금액'), '400000'); });
+    await act(async () => { button('신청').click(); });
+    await flush();
+    expect(host.textContent).toContain('첫째 남은 1회·600,000원');
+
+    await api.submit(formId, { child: '첫째', amount: 600_000 });
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="새로 고침"]')!.click(); });
+    await flush();
+    expect(host.textContent).toContain('첫째 남은 0회·0원');
+  });
+
   it('결재자 확인 칸 기록이 신청서에 남는다', async () => {
     const { api, formId } = await schoolForm();
     const r = await api.submit(formId, { child: '첫째', amount: 1 });
