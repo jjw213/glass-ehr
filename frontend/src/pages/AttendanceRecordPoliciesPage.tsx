@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuPencil, LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, DateField, Modal, PageHead } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import {
   GPS_ACCURACY_DEFAULT_M, GPS_ACCURACY_MAX_M, GPS_ACCURACY_MIN_M,
@@ -131,8 +131,9 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
   const openEnd = (p: RecordPolicy) => setEnding({ policy: p, date: firstDay(), reason: '', check: null, error: null });
 
   /** 끝내기: 먼저 점검하고, 막히면 이유와 안 걸리는 사원 명단을 보여 준다. */
-  const confirmEnd = async (e: FormEvent) => {
+  const confirmEnd = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     if (!ending) return;
     const { policy, date: to, reason } = ending;
     const name = latest(policy).name;
@@ -181,8 +182,9 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
     ? { recordMode: m, missingPunch: null, lateAuto: false, lateGraceMinutes: 0, earlyLeaveAuto: false, earlyLeaveGraceMinutes: 0 }
     : { recordMode: m, missingPunch: editing?.form.missingPunch ?? 'NEEDS_REVIEW' });
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     if (!editing) return;
     const isDefault = editing.policy?.defaultPolicy ?? editing.asDefault;
     const form = { ...editing.form, changeReason: editing.form.changeReason?.trim() || null };
@@ -203,8 +205,9 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
     }
   };
 
-  const lookup = async (e: FormEvent) => {
+  const lookup = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     const id = Number(empId);
     if (!Number.isInteger(id) || id <= 0) { toast('사원 ID를 숫자로 넣어 주세요'); return; }
     try { setApplied(await api.applied(id, date || undefined)); } catch (ex) { setApplied(null); fail(ex); }
@@ -240,7 +243,8 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
         {data === null ? (
           <p className="muted code-empty">불러오는 중…</p>
         ) : (
-          <table className="code-table" aria-label="정책">
+          <div className="table-wrap">
+          <table className="code-table table--cards" aria-label="정책">
             <thead>
               <tr><th>우선순위</th><th>정책명</th><th>실적 방식</th>{coverage && <th className="num">적용 인원</th>}<th className="hide-sm">휴대폰 GPS 타각</th><th className="hide-sm">적용 시작일</th><th /></tr>
             </thead>
@@ -249,20 +253,20 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
                 const v = latest(p);
                 return (
                   <tr key={p.policyId}>
-                    <td className="num">{p.defaultPolicy ? <Badge tone="blue">기본</Badge> : v.priority}</td>
-                    <td>{v.name} {!v.active && <Badge tone="red">사용 안 함</Badge>}
+                    <td className="num" data-label="우선순위">{p.defaultPolicy ? <Badge tone="blue">기본</Badge> : v.priority}</td>
+                    <td className="table__main">{v.name} {!v.active && <Badge tone="red">사용 안 함</Badge>}
                       {p.effectiveTo ? <Badge tone="amber">{p.effectiveTo} 부터 종료</Badge> : p.current === null && <Badge>시작 전</Badge>}
                       {!p.defaultPolicy && <span className="muted sm"> {v.target ? '· 대상 조건 있음' : '· 모든 재직 사원'}</span>}</td>
-                    <td className="sm">{summary(v)}</td>
+                    <td className="sm" data-label="실적 방식">{summary(v)}</td>
                     {coverage && (() => {
                       const c = coverage.policies.find((x) => x.policyId === p.policyId);
                       return (
-                        <td className="num">{c ? `${c.applied}명` : '—'}
+                        <td className="num" data-label="적용 인원">{c ? `${c.applied}명` : '—'}
                           {c && c.shadowedCount > 0 && <> <Badge tone="amber">겹침 {c.shadowedCount}명</Badge></>}</td>
                       );
                     })()}
-                    <td className="hide-sm">{v.mobileGps ? '사용' : '안 씀'}</td>
-                    <td className="hide-sm">{v.effectiveFrom}</td>
+                    <td className="hide-sm" data-label="휴대폰 GPS 타각">{v.mobileGps ? '사용' : '안 씀'}</td>
+                    <td className="hide-sm" data-label="적용 시작일">{v.effectiveFrom}</td>
                     <td className="code-table__actions btn-row">
                       {!p.effectiveTo && <>
                         <button className="btn btn--ghost icon-only" onClick={() => openEdit(p)} aria-label={`${v.name} 변경`}><LuPencil /></button>
@@ -276,6 +280,7 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
               })}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
@@ -291,7 +296,7 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
         <CardHead title="직원별 적용 정책 확인" sub="기준일에 그 사원에게 적용되는 정책을 보여 줘요" />
         <form className="form btn-row" onSubmit={(e) => void lookup(e)} noValidate>
           <input className="input" inputMode="numeric" aria-label="사원 ID" placeholder="사원 ID" value={empId} onChange={(e) => setEmpId(e.target.value)} />
-          <input className="input" type="date" aria-label="기준일" value={date} onChange={(e) => setDate(e.target.value)} />
+          <DateField aria-label="기준일" value={date} onChange={setDate} />
           <button type="submit" className="btn btn--ghost">확인</button>
         </form>
         {applied && (
@@ -308,20 +313,22 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
         {history.length === 0 ? (
           <p className="muted code-empty">변경 기록이 없어요</p>
         ) : (
-          <table className="code-table" aria-label="변경 기록">
+          <div className="table-wrap">
+          <table className="code-table table--cards" aria-label="변경 기록">
             <thead><tr><th>변경 시각</th><th>정책</th><th>적용 시작일</th><th>내용</th><th className="hide-sm">변경자·사유</th></tr></thead>
             <tbody>
               {history.map(({ p, v }) => (
                 <tr key={`${p.policyId}-${v.effectiveFrom}`}>
-                  <td className="sm">{v.createdAt ? v.createdAt.replace('T', ' ').slice(0, 16) : '—'}</td>
-                  <td>{v.name}</td>
-                  <td>{v.effectiveFrom}</td>
-                  <td className="sm">{v.active ? summary(v) : '사용 안 함'}</td>
-                  <td className="hide-sm sm">{v.createdBy}{v.changeReason ? ` · ${v.changeReason}` : ''}</td>
+                  <td className="sm" data-label="변경 시각">{v.createdAt ? v.createdAt.replace('T', ' ').slice(0, 16) : '—'}</td>
+                  <td data-label="정책">{v.name}</td>
+                  <td data-label="적용 시작일">{v.effectiveFrom}</td>
+                  <td className="sm" data-label="내용">{v.active ? summary(v) : '사용 안 함'}</td>
+                  <td className="hide-sm sm" data-label="변경자·사유">{v.createdBy}{v.changeReason ? ` · ${v.changeReason}` : ''}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
@@ -337,8 +344,8 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
               <>
                 <label className="field">
                   <span className="field__label">종료일 (이 날부터 적용 안 함{data?.minEffectiveFrom ? `, ${data.minEffectiveFrom} 이후` : ''})</span>
-                  <input className="input" type="date" aria-label="종료일" min={data?.minEffectiveFrom ?? undefined} value={ending.date}
-                    onChange={(e) => setEnding({ ...ending, date: e.target.value, check: null, error: null })} />
+                  <DateField aria-label="종료일" value={ending.date}
+                    onChange={(v) => setEnding({ ...ending, date: v, check: null, error: null })} />
                 </label>
                 <label className="field">
                   <span className="field__label">종료 사유 (선택)</span>
@@ -440,8 +447,9 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
             )}
             <label className="field">
               <span className="field__label">적용 시작일{data?.minEffectiveFrom ? ` (${data.minEffectiveFrom} 이후)` : ''}</span>
-              <input className="input" type="date" aria-label="적용 시작일" min={data?.minEffectiveFrom ?? undefined} value={f.effectiveFrom}
-                onChange={(e) => set({ effectiveFrom: e.target.value })} />
+              {/* min 을 주면 DateField 가 이른 날짜를 받지 않아 아래 검증 안내가 안 나온다 → 검증은 화면(validatePolicy)에 맡긴다 */}
+              <DateField aria-label="적용 시작일" value={f.effectiveFrom}
+                onChange={(v) => set({ effectiveFrom: v })} />
             </label>
             <label className="field">
               <span className="field__label">변경 사유 (선택)</span>

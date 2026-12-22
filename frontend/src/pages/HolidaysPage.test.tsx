@@ -101,6 +101,10 @@ describe('HolidayCalendar', () => {
       setValue(byLabel(host, '노동조합 이름'), '가상 노동조합');
       setValue(byLabel(host, '대상 근로자 범위'), '전체 근로자');
     });
+    act(() => setValue(byLabel(host, '효력 종료일'), '2099-02-'));
+    act(() => buttonByText(host, '합의 등록').click());
+    expect(createAgreement).not.toHaveBeenCalled();
+    act(() => setValue(byLabel(host, '효력 종료일'), ''));
     await act(async () => { buttonByText(host, '합의 등록').click(); });
     await flush();
     expect(byLabel<HTMLSelectElement>(host, '서면합의').value).toBe('2');
@@ -144,6 +148,21 @@ describe('HolidayCalendar', () => {
     expect(select.textContent).toContain('2099-01-01~2099-12-31');
     expect(select.textContent).not.toContain('선택적 합의');
     expect(select.textContent).not.toContain('사업장 합의');
+  });
+
+  it('회사휴일 날짜를 존재하지 않는 날짜로 바꾸면 이전 날짜로 저장하지 않는다', async () => {
+    const api = createMockHolidayApi(() => TODAY);
+    const create = vi.spyOn(api, 'createCompany');
+    await mount(api);
+    act(() => buttonByText(host, '회사휴일 추가').click());
+    const date = byLabel<HTMLInputElement>(host, '회사휴일 날짜');
+    act(() => {
+      setValue(date, '2099-01-05');
+      setValue(byLabel(host, '회사휴일 이름'), '회사휴일');
+    });
+    act(() => setValue(date, '2099-02-30'));
+    act(() => host.querySelector<HTMLFormElement>('.modal form')!.requestSubmit());
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('회사휴일을 추가하고 앞으로 올 날만 지울 수 있다', async () => {

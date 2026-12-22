@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuPencil, LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead, Toggle, cx } from '../components/ui';
+import { Badge, Card, CardHead, Modal, PageHead, TimeField, Toggle, cx } from '../components/ui';
 import { WORKER_TYPE_LABEL, WORKER_TYPE_NOTICE } from '../api/workPatterns';
 import {
   DAY_TYPE_LABEL, WEEKDAYS, contractMinutes, duration, parseHm, toHm, validateWorkPattern, workPatternApi,
@@ -87,8 +87,9 @@ export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkP
   });
   const close = useCallback(() => setEditing(null), []);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     if (!editing) return;
     setViolations([]);
     if (typeof input === 'string') { setFormError(input); return; }
@@ -139,21 +140,22 @@ export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkP
         ) : rows.length === 0 ? (
           <p className="muted code-empty">등록된 근무유형이 없어요</p>
         ) : (
-          <table className="code-table">
+          <div className="table-wrap">
+          <table className="code-table table--cards" aria-label="근무유형 목록">
             <thead>
               <tr><th>코드</th><th>이름</th><th>근무시간</th><th className="hide-sm">휴게</th><th>소정근로(1일/1주)</th><th>적용 근로자 유형</th><th className="hide-sm">휴무·주휴</th><th /></tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.patternId} className={cx(!r.active && 'off')}>
-                  <td><code>{r.patternCode}</code></td>
-                  <td>
+                  <td data-label="코드"><code>{r.patternCode}</code></td>
+                  <td className="table__main">
                     {r.patternName} {!r.active && <Badge tone="amber">사용 중지</Badge>} {r.assigned && <Badge tone="blue">배정됨</Badge>}
                   </td>
-                  <td className="num">{toHm(r.workStartMin)}~{r.workEndMin <= r.workStartMin ? '다음 날 ' : ''}{toHm(r.workEndMin)}</td>
+                  <td className="num" data-label="근무시간">{toHm(r.workStartMin)}~{r.workEndMin <= r.workStartMin ? '다음 날 ' : ''}{toHm(r.workEndMin)}</td>
                   <td className="hide-sm muted sm">{r.breakMinutes === 0 || r.breakStartMin === null ? '없음' : `${toHm(r.breakStartMin)}부터 ${duration(r.breakMinutes)}`}</td>
-                  <td className="num">{duration(r.dailyContractMinutes)} / {duration(r.weeklyContractMinutes)}</td>
-                  <td>
+                  <td className="num" data-label="소정근로">{duration(r.dailyContractMinutes)} / {duration(r.weeklyContractMinutes)}</td>
+                  <td data-label="근로자 유형">
                     {r.workerType ? (
                       <>
                         <Badge tone={r.workerType === 'ULTRA_SHORT' ? 'amber' : 'blue'}>{WORKER_TYPE_LABEL[r.workerType]}</Badge>
@@ -172,6 +174,7 @@ export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkP
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
@@ -196,17 +199,17 @@ export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkP
           <div className="form__row">
             <label className="field">
               <span className="field__label">시업 시각</span>
-              <input className="input" type="time" aria-label="시업 시각" value={draft.start} disabled={locked} onChange={(e) => setDraft({ ...draft, start: e.target.value })} />
+              <TimeField aria-label="시업 시각" value={draft.start} disabled={locked} onChange={(v) => setDraft({ ...draft, start: v })} />
             </label>
             <label className="field">
               <span className="field__label">종업 시각 (시업보다 이르면 다음 날)</span>
-              <input className="input" type="time" aria-label="종업 시각" value={draft.end} disabled={locked} onChange={(e) => setDraft({ ...draft, end: e.target.value })} />
+              <TimeField aria-label="종업 시각" value={draft.end} disabled={locked} onChange={(v) => setDraft({ ...draft, end: v })} />
             </label>
           </div>
           <div className="form__row">
             <label className="field">
               <span className="field__label">휴게 시작</span>
-              <input className="input" type="time" aria-label="휴게 시작" value={draft.breakStart} disabled={locked} onChange={(e) => setDraft({ ...draft, breakStart: e.target.value })} />
+              <TimeField aria-label="휴게 시작" value={draft.breakStart} disabled={locked} onChange={(v) => setDraft({ ...draft, breakStart: v })} />
             </label>
             <label className="field">
               <span className="field__label">휴게시간 (분)</span>

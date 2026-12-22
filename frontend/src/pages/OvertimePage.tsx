@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuRefreshCw } from 'react-icons/lu';
-import { Badge, Card, CardHead, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, DateField, PageHead, TimeField } from '../components/ui';
 import {
   hm, overtimeApi, plannedMinutes, REASON_MAX, seoulNowLocal, shortDateTime, STATUS_LABEL, STATUS_TONE, validateOvertime, WORK_KIND_LABEL,
   type OvertimeApi, type OvertimeInput, type OvertimeRequestView, type WorkKind,
@@ -45,21 +45,23 @@ export function OvertimeWorkspace({ api, now }: { api: OvertimeApi; now: () => s
         ) : rows.length === 0 ? (
           <p className="muted code-empty">신청한 내역이 없어요</p>
         ) : (
-          <table className="emp-table ot-table">
+          <div className="table-wrap">
+          <table className="emp-table ot-table table--cards" aria-label="내 연장·휴일근로 신청">
             <thead><tr><th>구분</th><th>근로일</th><th>시간</th><th>예정</th><th>사유</th><th>상태</th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.requestId}>
-                  <td>{WORK_KIND_LABEL[r.workKind]}</td>
-                  <td>{r.workDate}</td>
-                  <td className="num">{shortDateTime(r.startAt)} ~ {shortDateTime(r.endAt)}{r.breakMinutes > 0 && <span className="muted"> (휴게 {r.breakMinutes}분)</span>}</td>
-                  <td className="num">{hm(r.plannedMinutes)}</td>
-                  <td>{r.reason}</td>
-                  <td><Badge tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge></td>
+                  <td className="table__main">{WORK_KIND_LABEL[r.workKind]}</td>
+                  <td data-label="근로일">{r.workDate}</td>
+                  <td className="num" data-label="시간">{shortDateTime(r.startAt)} ~ {shortDateTime(r.endAt)}{r.breakMinutes > 0 && <span className="muted"> (휴게 {r.breakMinutes}분)</span>}</td>
+                  <td className="num" data-label="예정">{hm(r.plannedMinutes)}</td>
+                  <td data-label="사유">{r.reason}</td>
+                  <td data-label="상태"><Badge tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge></td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
     </>
@@ -71,6 +73,8 @@ function RequestForm({ api, now, onDone }: { api: OvertimeApi; now: () => string
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 신청 후 날짜·시각 칸을 비우려고 다시 그린다(칸이 반쯤 입력된 상태를 따로 들고 있어서)
+  const [resetKey, setResetKey] = useState(0);
   const set = <K extends keyof OvertimeInput>(k: K, v: OvertimeInput[K]) => setInput((p) => ({ ...p, [k]: v }));
   const planned = input.startAt && input.endAt && input.endAt > input.startAt ? plannedMinutes(input) : null;
 
@@ -84,6 +88,7 @@ function RequestForm({ api, now, onDone }: { api: OvertimeApi; now: () => string
     try {
       await api.create(input);
       setInput(EMPTY);
+      setResetKey((k) => k + 1);
       setNotice('신청했어요. 결재가 끝나면 상태가 바뀌어요');
       onDone();
     } catch (ex) {
@@ -103,14 +108,8 @@ function RequestForm({ api, now, onDone }: { api: OvertimeApi; now: () => string
             {(Object.keys(WORK_KIND_LABEL) as WorkKind[]).map((k) => <option key={k} value={k}>{WORK_KIND_LABEL[k]}</option>)}
           </select>
         </label>
-        <label className="field">
-          <span className="field__label">시작</span>
-          <input className="input" type="datetime-local" value={input.startAt} onChange={(e) => set('startAt', e.target.value)} />
-        </label>
-        <label className="field">
-          <span className="field__label">종료</span>
-          <input className="input" type="datetime-local" value={input.endAt} onChange={(e) => set('endAt', e.target.value)} />
-        </label>
+        <DateTimeField key={`s${resetKey}`} label="시작" value={input.startAt} onChange={(v) => set('startAt', v)} />
+        <DateTimeField key={`e${resetKey}`} label="종료" value={input.endAt} onChange={(v) => set('endAt', v)} />
         <label className="field">
           <span className="field__label">휴게(분)</span>
           <input className="input" type="number" min={0} step={1} value={input.breakMinutes}
@@ -128,5 +127,21 @@ function RequestForm({ api, now, onDone }: { api: OvertimeApi; now: () => string
       {error && <p className="badge badge--red" role="alert">{error}</p>}
       {notice && <p className="badge badge--green" role="status">{notice}</p>}
     </Card>
+  );
+}
+
+/** 'YYYY-MM-DDTHH:mm' 한 값을 날짜(DateField)와 시각(TimeField) 두 칸으로 입력한다. 둘 다 채워져야 값이 되고, 아니면 ''. */
+function DateTimeField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  const [date, setDate] = useState(value.slice(0, 10));
+  const [time, setTime] = useState(value.slice(11, 16));
+  const update = (d: string, t: string) => { setDate(d); setTime(t); onChange(d && t ? `${d}T${t}` : ''); };
+  return (
+    <div className="field">
+      <span className="field__label">{label}</span>
+      <div className="datetime-pair">
+        <DateField aria-label={`${label} 날짜`} value={date} onChange={(d) => update(d, time)} />
+        <TimeField aria-label={`${label} 시각`} value={time} onChange={(t) => update(date, t)} />
+      </div>
+    </div>
   );
 }
