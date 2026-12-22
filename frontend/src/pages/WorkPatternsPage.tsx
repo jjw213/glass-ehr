@@ -87,8 +87,9 @@ export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkP
   });
   const close = useCallback(() => setEditing(null), []);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     if (!editing) return;
     setViolations([]);
     if (typeof input === 'string') { setFormError(input); return; }

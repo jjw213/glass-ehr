@@ -84,8 +84,9 @@ function RequestCard({ api, patterns, today, onDone }: {
   const [busy, setBusy] = useState(false);
   const care = kind === 'FAMILY_CARE_LEAVE';
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     const id = Number(empId.trim());
     const input = {
       kind, childLabel, childBirthDate: childBirthDate || null, familyRelation, startDate, endDate,
@@ -278,8 +279,9 @@ function BalanceCard({ api, today, version }: { api: FamilyLeaveApi; today: stri
 
   useEffect(() => { if (shown != null) void load(shown, asOf); }, [load, shown, asOf, version]);
 
-  const submit = (e: FormEvent) => {
+  const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     const id = Number(empId.trim());
     if (!Number.isInteger(id) || id <= 0) { setError('사원 ID(숫자)를 입력해 주세요'); return; }
     setShown(id);

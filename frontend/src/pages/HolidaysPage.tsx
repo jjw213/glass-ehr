@@ -89,8 +89,9 @@ export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, 
     try { await f(); } catch (e) { setError(e instanceof Error ? e.message : '저장하지 못했어요'); } finally { setSaving(false); }
   };
 
-  const submitCompany = (e: FormEvent) => {
+  const submitCompany = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     if (!isIsoDate(company.date)) { setError('날짜를 입력해 주세요'); return; }
     if (!company.name.trim()) { setError('휴일 이름을 입력해 주세요'); return; }
     void run(async () => {
@@ -99,7 +100,9 @@ export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, 
     });
   };
 
-  const submitAgreement = () => {
+  const submitAgreement = (button: HTMLButtonElement) => {
+    const invalid = button.closest('fieldset')?.querySelector<HTMLInputElement>('input:invalid');
+    if (invalid) { invalid.reportValidity(); return; }
     if (!newAgreement) return;
     const a = newAgreement;
     if (!a.title.trim()) { setError('합의서 제목을 입력해 주세요'); return; }
@@ -124,8 +127,9 @@ export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, 
     });
   };
 
-  const submitSubst = (e: FormEvent) => {
+  const submitSubst = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     if (!subst.originalId) { setError('대체할 공휴일을 골라 주세요'); return; }
     if (!isIsoDate(subst.date)) { setError('대신 쉴 근로일을 입력해 주세요'); return; }
     if (!subst.agreementId) { setError('근로자대표 서면합의 문서를 연결해 주세요(근로기준법 제55조 제2항 단서)'); return; }
@@ -337,7 +341,7 @@ export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, 
                 <input className="input" aria-label="합의서 문서" maxLength={500} value={newAgreement.documentRef} onChange={(e) => setNewAgreement({ ...newAgreement, documentRef: e.target.value })} /></label>
               <div className="form__actions">
                 <button type="button" className="btn btn--ghost" onClick={() => setNewAgreement(null)}>닫기</button>
-                <button type="button" className="btn btn--primary" onClick={submitAgreement} disabled={saving}>합의 등록</button>
+                <button type="button" className="btn btn--primary" onClick={(e) => submitAgreement(e.currentTarget)} disabled={saving}>합의 등록</button>
               </div>
             </fieldset>
           )}

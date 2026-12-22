@@ -103,8 +103,9 @@ export function AgreementManager({ api, toast, save, canWrite = true, canDelete 
   const close = useCallback(() => setEditing(null), []);
   const closeDetail = useCallback(() => setDetail(null), []);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     if (!editing) return;
     const input = toInput(draft);
     const err = validateAgreement(input);
@@ -145,8 +146,9 @@ export function AgreementManager({ api, toast, save, canWrite = true, canDelete 
     } catch (e) { fail(e); }
   };
 
-  const runCheck = async (e: FormEvent) => {
+  const runCheck = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     try {
       setCheck(await api.check({ type: query.type, from: query.from, until: query.until || null, siteCode: query.siteCode.trim().toUpperCase() || null }));
     } catch (e2) { setCheck(null); fail(e2); }

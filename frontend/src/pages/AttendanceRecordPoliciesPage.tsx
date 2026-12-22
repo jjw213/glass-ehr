@@ -131,8 +131,9 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
   const openEnd = (p: RecordPolicy) => setEnding({ policy: p, date: firstDay(), reason: '', check: null, error: null });
 
   /** 끝내기: 먼저 점검하고, 막히면 이유와 안 걸리는 사원 명단을 보여 준다. */
-  const confirmEnd = async (e: FormEvent) => {
+  const confirmEnd = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     if (!ending) return;
     const { policy, date: to, reason } = ending;
     const name = latest(policy).name;
@@ -181,8 +182,9 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
     ? { recordMode: m, missingPunch: null, lateAuto: false, lateGraceMinutes: 0, earlyLeaveAuto: false, earlyLeaveGraceMinutes: 0 }
     : { recordMode: m, missingPunch: editing?.form.missingPunch ?? 'NEEDS_REVIEW' });
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     if (!editing) return;
     const isDefault = editing.policy?.defaultPolicy ?? editing.asDefault;
     const form = { ...editing.form, changeReason: editing.form.changeReason?.trim() || null };
@@ -203,8 +205,9 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
     }
   };
 
-  const lookup = async (e: FormEvent) => {
+  const lookup = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!e.currentTarget.reportValidity()) return;
     const id = Number(empId);
     if (!Number.isInteger(id) || id <= 0) { toast('사원 ID를 숫자로 넣어 주세요'); return; }
     try { setApplied(await api.applied(id, date || undefined)); } catch (ex) { setApplied(null); fail(ex); }
