@@ -92,6 +92,23 @@ describe('EnterSettingManager', () => {
     expect((await api.history())[0]).toMatchObject({ key: 'WORKPLACE_REGULAR_HEADCOUNT', oldValue: null, newValue: 12 });
   });
 
+  it('적용 시작일이 잘못되면 저장을 막고 날짜를 고친 뒤에만 저장한다', async () => {
+    const { api } = await mount();
+    const update = vi.spyOn(api, 'update');
+    await act(async () => { button('상시근로자 수 수정').click(); });
+    const date = host.querySelector<HTMLInputElement>('[aria-label="적용 시작일"]')!;
+    await act(async () => {
+      type(date, '2099-13-01');
+      type(host.querySelector<HTMLInputElement>('[aria-label="값"]')!, '12');
+    });
+    await submitModal();
+    expect(update).not.toHaveBeenCalled();
+
+    await act(async () => { type(date, '2099-03-01'); });
+    await submitModal();
+    expect(update).toHaveBeenCalledWith('WORKPLACE_REGULAR_HEADCOUNT', { effectiveFrom: '2099-03-01', value: 12 });
+  });
+
   it('범위 밖 값은 저장하지 않고 알려 준다', async () => {
     const { api } = await mount();
     await act(async () => { button('상시근로자 수 수정').click(); });

@@ -238,7 +238,7 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
       </Card>
 
       <Modal open={editing !== null} onClose={close} title={editing ? `${editing.label} 수정` : '설정 수정'}>
-        <form className="form" onSubmit={(e) => void submit(e)} noValidate>
+        <form className="form" onSubmit={(e) => void submit(e)}>
           <label className="field">
             <span className="field__label">적용 시작일 (이 날짜부터 새 값을 써요)</span>
             <DateField aria-label="적용 시작일" value={effectiveFrom} onChange={setEffectiveFrom} />
