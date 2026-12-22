@@ -684,6 +684,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V103__attendance_exception_code_outing_cancel.sql")).execute(dataSource);
         }
+        Integer refusal = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEAVE_PROMO_REFUSAL'", Integer.class);
+        if (refusal == null || refusal == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V104__leave_promo_refusal.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

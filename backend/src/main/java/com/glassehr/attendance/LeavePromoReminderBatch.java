@@ -18,7 +18,8 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 간주 모드 사원의 연차 사용 시기 지정일 안내(#291). 근태 실적 기준이 간주(SCHEDULE)인 사원은 출근 타각이 없을 수 있어
@@ -43,17 +44,18 @@ public class LeavePromoReminderBatch {
     private final LeavePromoRefusalRepository refusals;
     private final ApproverResolver.Directory directory;
     private final Clock clock;
+    private final TransactionTemplate transactions;
 
     @Autowired
     public LeavePromoReminderBatch(EnterCompanyRepository enters, AnnualLeavePromotionMapper promotions,
             AttendanceRecordPolicyService policies, MessageRepository messages, LeavePromoRefusalRepository refusals,
-            ApproverResolver.Directory directory) {
-        this(enters, promotions, policies, messages, refusals, directory, Clock.system(PunchDtos.SEOUL));
+            ApproverResolver.Directory directory, PlatformTransactionManager manager) {
+        this(enters, promotions, policies, messages, refusals, directory, manager, Clock.system(PunchDtos.SEOUL));
     }
 
     LeavePromoReminderBatch(EnterCompanyRepository enters, AnnualLeavePromotionMapper promotions,
             AttendanceRecordPolicyService policies, MessageRepository messages, LeavePromoRefusalRepository refusals,
-            ApproverResolver.Directory directory, Clock clock) {
+            ApproverResolver.Directory directory, PlatformTransactionManager manager, Clock clock) {
         this.enters = enters;
         this.promotions = promotions;
         this.policies = policies;
@@ -61,6 +63,7 @@ public class LeavePromoReminderBatch {
         this.refusals = refusals;
         this.directory = directory;
         this.clock = clock;
+        this.transactions = new TransactionTemplate(manager);
     }
 
     @Scheduled(cron = "${glassehr.leave-promo-reminder.eve-cron:0 0 18 * * *}", zone = "Asia/Seoul")
@@ -98,8 +101,12 @@ public class LeavePromoReminderBatch {
      *
      * @return 새로 보낸 건수
      */
-    @Transactional
     public int remind(String enterCd, LocalDate target, boolean eve, LocalDateTime now) {
+        // 예약 실행의 내부 호출에서도 법인별로 대화방 생성부터 메시지 저장까지 함께 커밋한다.
+        return transactions.execute(status -> sendReminders(enterCd, target, eve, now));
+    }
+
+    private int sendReminders(String enterCd, LocalDate target, boolean eve, LocalDateTime now) {
         int sent = 0;
         for (DesignatedRow d : promotions.findDesignated(enterCd, null, target)) {
             AttendanceRecordPolicyService.VersionView v = policies.resolve(enterCd, d.empId(), target).version();

@@ -17,13 +17,17 @@ import com.glassehr.attendance.AttendanceRecordPolicyService.RecordMode;
 import com.glassehr.attendance.AttendanceRecordPolicyService.VersionView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.message.MessageRepository;
+import com.glassehr.tenant.EnterCompany;
 import com.glassehr.tenant.EnterCompanyRepository;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 
 /** 간주 모드 사원 지정일 전날·당일 안내(#291). */
 class LeavePromoReminderBatchTest {
@@ -37,6 +41,8 @@ class LeavePromoReminderBatchTest {
     private MessageRepository messages;
     private LeavePromoRefusalRepository refusals;
     private ApproverResolver.Directory directory;
+    private final EnterCompanyRepository enters = mock(EnterCompanyRepository.class);
+    private final PlatformTransactionManager manager = mock(PlatformTransactionManager.class);
     private LeavePromoReminderBatch batch;
 
     @BeforeEach
@@ -46,14 +52,33 @@ class LeavePromoReminderBatchTest {
         messages = mock(MessageRepository.class);
         refusals = mock(LeavePromoRefusalRepository.class);
         directory = mock(ApproverResolver.Directory.class);
-        batch = new LeavePromoReminderBatch(mock(EnterCompanyRepository.class), promotions, policies, messages,
-                refusals, directory);
+        batch = new LeavePromoReminderBatch(enters, promotions, policies, messages,
+                refusals, directory, manager, Clock.fixed(NOW.atZone(PunchDtos.SEOUL).toInstant(), PunchDtos.SEOUL));
         when(promotions.findDesignated(ENTER, null, DAY))
                 .thenReturn(List.of(new DesignatedRow(1L, 77L), new DesignatedRow(2L, 78L)));
         mode(1L, RecordMode.SCHEDULE);
         mode(2L, RecordMode.PUNCH);
         when(directory.activeWithRole(ENTER, AuthUser.ROLE_HR)).thenReturn(Set.of(90L));
         when(messages.findOrCreateDirectThread(eq(ENTER), anyLong(), anyLong())).thenReturn(500L);
+    }
+
+    @Test
+    void 전날_예약_발송이_실패하면_대화방_생성도_롤백한다() {
+        EnterCompany company = mock(EnterCompany.class);
+        when(company.getEnterCd()).thenReturn(ENTER);
+        when(enters.findByActiveTrueOrderByEnterCdAsc()).thenReturn(List.of(company));
+        TransactionStatus status = mock(TransactionStatus.class);
+        when(manager.getTransaction(any())).thenReturn(status);
+        when(messages.insertSystemMessage(ENTER, 500L, 90L, LeavePromoReminderBatch.text(DAY, true), NOW,
+                LeavePromoReminderBatch.MSG_KIND, 77L)).thenThrow(new IllegalStateException());
+
+        batch.eve();
+
+        var order = org.mockito.Mockito.inOrder(manager, messages);
+        order.verify(manager).getTransaction(any());
+        order.verify(messages).findOrCreateDirectThread(ENTER, 1L, 90L);
+        order.verify(manager).rollback(status);
+        verify(manager, never()).commit(any());
     }
 
     private void mode(long empId, RecordMode m) {
