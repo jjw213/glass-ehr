@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, DateField, Modal, PageHead } from '../components/ui';
 import {
   addDays, apiKeyApi, seoulToday, validateIssue,
   type ApiCallLog, type ApiKey, type ApiKeyApi, type ApiKeys, type IssueApiKey,
@@ -134,17 +134,18 @@ export function ApiKeyManager({ api, toast, today = seoulToday() }: { api: ApiKe
         ) : data.keys.length === 0 ? (
           <p className="muted code-empty">발급한 키가 없어요</p>
         ) : (
-          <table className="code-table" aria-label="API 키 목록">
+          <div className="table-wrap">
+          <table className="code-table table--cards" aria-label="API 키 목록">
             <thead>
               <tr><th>이름</th><th className="hide-sm">범위</th><th className="hide-sm">만료</th><th>상태</th><th /></tr>
             </thead>
             <tbody>
               {data.keys.map((k) => (
                 <tr key={k.keyId}>
-                  <td>{k.name} <span className="muted sm">{k.keyPrefix}… · {k.enterCd}</span></td>
-                  <td className="hide-sm sm">{k.scopes.map(scopeLabel).join(', ')} · 분당 {k.rateLimitPerMin}회</td>
-                  <td className="hide-sm sm">{when(k.expiresAt)} · 마지막 사용 {when(k.lastUsedAt)}</td>
-                  <td><Badge tone={STATUS[k.status].tone}>{STATUS[k.status].text}</Badge></td>
+                  <td className="table__main">{k.name} <span className="muted sm">{k.keyPrefix}… · {k.enterCd}</span></td>
+                  <td className="hide-sm sm" data-label="범위">{k.scopes.map(scopeLabel).join(', ')} · 분당 {k.rateLimitPerMin}회</td>
+                  <td className="hide-sm sm" data-label="만료">{when(k.expiresAt)} · 마지막 사용 {when(k.lastUsedAt)}</td>
+                  <td data-label="상태"><Badge tone={STATUS[k.status].tone}>{STATUS[k.status].text}</Badge></td>
                   <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost" onClick={() => void openCalls(k)} aria-label={`${k.name} 호출 기록`}>기록</button>
                     {k.status !== 'REVOKED' && (
@@ -155,6 +156,7 @@ export function ApiKeyManager({ api, toast, today = seoulToday() }: { api: ApiKe
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
@@ -177,9 +179,9 @@ export function ApiKeyManager({ api, toast, today = seoulToday() }: { api: ApiKe
             </fieldset>
             <label className="field">
               <span className="field__label">만료일 (이 날까지 사용, 최대 {data.maxValidDays}일)</span>
-              <input className="input" type="date" aria-label="만료일" value={form.expiresOn}
+              <DateField aria-label="만료일" value={form.expiresOn}
                 min={addDays(today, 1)} max={addDays(today, data.maxValidDays)}
-                onChange={(e) => { const v = e.target.value; setForm((f) => f && ({ ...f, expiresOn: v })); }} />
+                onChange={(v) => setForm((f) => f && ({ ...f, expiresOn: v }))} />
             </label>
             <label className="field">
               <span className="field__label">분당 호출 한도 (1~{data.maxRateLimit})</span>
@@ -212,18 +214,20 @@ export function ApiKeyManager({ api, toast, today = seoulToday() }: { api: ApiKe
         {calls && (calls.logs.length === 0 ? (
           <p className="muted">호출 기록이 없어요</p>
         ) : (
-          <table className="code-table" aria-label="호출 기록">
-            <thead><tr><th>시각</th><th>요청</th><th>결과</th></tr></thead>
-            <tbody>
-              {calls.logs.map((l, i) => (
-                <tr key={i}>
-                  <td className="sm">{when(l.calledAt)}</td>
-                  <td className="sm">{l.method} {l.uri}</td>
-                  <td className="sm">{l.status} {l.result}{l.rowCount !== null && ` · ${l.rowCount}건`}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table className="code-table table--cards" aria-label="호출 기록">
+              <thead><tr><th>시각</th><th>요청</th><th>결과</th></tr></thead>
+              <tbody>
+                {calls.logs.map((l, i) => (
+                  <tr key={i}>
+                    <td className="sm nowrap table__main" data-label="시각">{when(l.calledAt)}</td>
+                    <td className="sm" data-label="요청">{l.method} {l.uri}</td>
+                    <td className="sm" data-label="결과">{l.status} {l.result}{l.rowCount !== null && ` · ${l.rowCount}건`}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ))}
       </Modal>
     </>

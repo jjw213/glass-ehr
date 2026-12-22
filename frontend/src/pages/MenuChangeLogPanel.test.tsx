@@ -73,7 +73,8 @@ describe('MenuChangeLogPanel', () => {
     expect(text).toContain('hr:VIEW, hr:WRITE');
     expect(text).toContain('51건');
 
-    const [from, to] = [...document.querySelectorAll<HTMLInputElement>('input[type="date"]')];
+    expect(document.querySelector('input[type="date"]')).toBeNull();   // 브라우저 기본 날짜 입력 대신 DateField(#264)
+    const [from, to] = [...document.querySelectorAll<HTMLInputElement>('input.picker__input')];
     act(() => { setValue(from, '2026-02-01'); setValue(to, '2026-02-28'); setValue(document.querySelector('select')!, 'ROLE_SCREEN'); });
     act(() => buttonText('조회').click());
     await flush();
@@ -89,7 +90,7 @@ describe('MenuChangeLogPanel', () => {
     act(() => root.render(<MenuChangeLogPanel api={api} />));
     await flush();
     const n = calls.length;
-    const [from, to] = [...document.querySelectorAll<HTMLInputElement>('input[type="date"]')];
+    const [from, to] = [...document.querySelectorAll<HTMLInputElement>('input.picker__input')];
     act(() => { setValue(from, '2026-03-02'); setValue(to, '2026-03-01'); });
     act(() => buttonText('조회').click());
     await flush();

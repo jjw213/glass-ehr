@@ -254,7 +254,8 @@ describe('전체 전환 기록(관리자)', () => {
     await flush();
     await act(async () => { button('작업 기록').click(); });
 
-    await act(async () => { type(host.querySelector('input[autocomplete="off"]:last-of-type') as HTMLInputElement, 'emp2'); });
+    // 날짜 칸도 DateField(autocomplete="off")라 아이디 칸(maxLength 50)으로 고른다(#264).
+    await act(async () => { type(host.querySelector('input[maxlength="50"]') as HTMLInputElement, 'emp2'); });
     await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     await flush();
 

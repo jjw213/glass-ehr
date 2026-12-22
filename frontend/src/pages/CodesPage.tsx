@@ -294,7 +294,8 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
           ) : visible.length === 0 ? (
             <p className="muted code-empty">등록된 코드가 없어요</p>
           ) : (
-            <table className="code-table">
+            <div className="table-wrap">
+            <table className="code-table table--cards">
               <thead>
                 <tr><th>순서</th><th>코드값</th><th>코드명</th>{hasSysType && <th>처리방식</th>}{isAppt && <th>사유 규칙</th>}<th className="hide-sm">설명</th><th>사용 중</th><th>사용</th><th /></tr>
               </thead>
@@ -303,23 +304,23 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
                   const block = codeDeleteBlock(c);
                   return (
                     <tr key={c.code} className={cx(!c.active && 'off')}>
-                      <td className="num">{c.sortOrder}</td>
-                      <td><code>{c.code}</code></td>
-                      <td>{c.name} {c.system && <Badge tone="blue">기본</Badge>} {!c.active && <Badge tone="amber">사용 중지</Badge>}</td>
-                      {hasSysType && <td className="sm">{sysTypeLabel(c.sysType)}</td>}
+                      <td className="num" data-label="순서">{c.sortOrder}</td>
+                      <td data-label="코드값"><code>{c.code}</code></td>
+                      <td className="table__main">{c.name} {c.system && <Badge tone="blue">기본</Badge>} {!c.active && <Badge tone="amber">사용 중지</Badge>}</td>
+                      {hasSysType && <td className="sm" data-label="처리방식">{sysTypeLabel(c.sysType)}</td>}
                       {isAppt && (
-                        <td className="sm">
+                        <td className="sm" data-label="사유 규칙">
                           {c.reasonRule ? REASON_RULE_LABEL[c.reasonRule] : '—'}
                           {c.lawRef && <span className="muted"> · {c.lawRef}</span>}
                         </td>
                       )}
                       <td className="hide-sm muted sm">{c.description}</td>
-                      <td className="num">
+                      <td className="num" data-label="사용 중">
                         {c.inUse
                           ? <button className="btn btn--ghost" onClick={() => setUsageTarget(c)} aria-label={`${c.name} 사용처`}>{c.usageCount}건</button>
                           : <span className="muted">—</span>}
                       </td>
-                      <td>
+                      <td data-label="사용">
                         {readOnly
                           ? <span className="muted sm">{c.active ? '사용' : '사용 안 함'}</span>
                           : <Toggle checked={c.active} onChange={(v) => void toggleActive(c, v)} label={`${c.name} 사용`} />}
@@ -337,6 +338,7 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
                 })}
               </tbody>
             </table>
+            </div>
           )}
         </Card>
       </div>
@@ -477,15 +479,17 @@ export function CodeUsageModal({ api, target, onClose, onError }: {
             {!usage.summary.rowsVisible && <p className="muted sm">사원 목록은 전체 사원 조회 권한이 있어야 볼 수 있어요. 건수만 보여 드려요.</p>}
             {usage.page && (
               <>
-                <table className="code-table">
-                  <caption className="muted sm">{usage.page.label} {usage.page.total}건</caption>
-                  <thead><tr><th>사번</th><th>이름</th><th>{usage.page.dateLabel}</th></tr></thead>
-                  <tbody>
-                    {usage.page.rows.map((r, i) => (
-                      <tr key={`${r.empNo}-${i}`}><td><code>{r.empNo}</code></td><td>{r.name}</td><td className="num">{r.date ?? '—'}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="table-wrap">
+                  <table className="code-table table--fill">
+                    <caption className="muted sm">{usage.page.label} {usage.page.total}건</caption>
+                    <thead><tr><th>사번</th><th>이름</th><th>{usage.page.dateLabel}</th></tr></thead>
+                    <tbody>
+                      {usage.page.rows.map((r, i) => (
+                        <tr key={`${r.empNo}-${i}`}><td><code>{r.empNo}</code></td><td>{r.name}</td><td className="num">{r.date ?? '—'}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
                 <div className="form__actions">
                   <button type="button" className="btn btn--ghost" disabled={usage.page.page === 0} onClick={() => void openUsageRows(usage.page!.table, usage.page!.page - 1)}>이전</button>
                   <span className="muted sm">{usage.page.page + 1} / {Math.max(1, Math.ceil(usage.page.total / usage.page.size))}</span>
