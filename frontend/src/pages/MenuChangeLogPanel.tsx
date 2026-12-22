@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuRefreshCw } from 'react-icons/lu';
 import { CHANGE_KINDS, type ChangeKind, type ChangePage, type ChangeQuery, type ChangeValue, type MenuApi } from '../api/menus';
-import { Actions, Card, CardHead } from '../components/ui';
+import { Actions, Card, CardHead, DateField } from '../components/ui';
 
 /** 전후 JSON 을 한 줄 글로. null = 없음(추가·삭제). */
 export function summarize(v: ChangeValue): string {
@@ -49,14 +49,14 @@ export function MenuChangeLogPanel({ api, defaultKind = '' }: { api: MenuApi; de
     <>
       <Card i={1}>
         <CardHead title="조회 조건" sub="기간을 비우면 오늘까지 최근 1년을 보여요. 한 번에 1년까지 볼 수 있어요" />
-        <form className="form" onSubmit={submit} noValidate aria-label="변경 기록 조회 조건">
+        <form className="form" onSubmit={submit} aria-label="변경 기록 조회 조건">
           <label className="field">
             <span className="field__label">시작 날짜</span>
-            <input className="input" type="date" value={draft.from} onChange={(e) => setDraft({ ...draft, from: e.target.value })} />
+            <DateField aria-label="시작 날짜" value={draft.from} onChange={(v) => setDraft({ ...draft, from: v })} />
           </label>
           <label className="field">
             <span className="field__label">끝 날짜</span>
-            <input className="input" type="date" value={draft.to} onChange={(e) => setDraft({ ...draft, to: e.target.value })} />
+            <DateField aria-label="끝 날짜" value={draft.to} onChange={(v) => setDraft({ ...draft, to: v })} />
           </label>
           <label className="field">
             <span className="field__label">종류</span>
@@ -84,7 +84,7 @@ export function MenuChangeLogPanel({ api, defaultKind = '' }: { api: MenuApi; de
             <tbody>
               {data.items.map((r) => (
                 <tr key={r.logId}>
-                  <td className="nowrap" data-label="일시">{fmtTime(r.changedAt)}</td>
+                  <td className="nowrap table__main" data-label="일시">{fmtTime(r.changedAt)}</td>
                   <td data-label="바꾼 사람">{r.actorLoginId} <span className="muted sm">({r.actorEnterCd})</span></td>
                   <td data-label="종류">{CHANGE_KINDS[r.targetKind] ?? r.targetKind}</td>
                   <td data-label="대상">{r.targetKey}</td>

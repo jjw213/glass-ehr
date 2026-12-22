@@ -163,6 +163,30 @@ describe('OpsApp', () => {
     expect(table.textContent).toContain('15');
   });
 
+  it('체험 종료일을 잘못 수정하면 이전 날짜로 제출하지 않고, 바로잡은 날짜로만 변경한다', async () => {
+    const api = fakeApi(true);
+    await mount(api);
+    await act(async () => { q<HTMLButtonElement>('[aria-label="예시고객사 A 상세"]').click(); });
+    await flush();
+    const form = q<HTMLFormElement>('[aria-label="상태 변경"]');
+    await act(async () => {
+      const select = q<HTMLSelectElement>('[aria-label="새 상태"]');
+      select.value = 'TRIAL';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      type(q<HTMLInputElement>('[aria-label="사유"]'), '체험 전환');
+    });
+    const end = q<HTMLInputElement>('[aria-label="체험 종료일"]');
+    await act(async () => { type(end, '2099-12-01'); });
+    await act(async () => { type(end, '2099-13-01'); });
+    expect(end.checkValidity()).toBe(false);
+    await act(async () => { form.requestSubmit(); });
+    expect(api.changeStatus).not.toHaveBeenCalled();
+
+    await act(async () => { type(end, '2099-12-02'); });
+    await act(async () => { form.requestSubmit(); });
+    expect(api.changeStatus).toHaveBeenCalledWith('T001', 'TRIAL', '체험 전환', '2099-12-02T23:59:59');
+  });
+
   it('고객사 상세: 사유 없이 상태를 바꾸지 않고, 사유를 넣으면 바꾸며, 필수 모듈은 끄기 버튼이 없다', async () => {
     const api = fakeApi(true);
     await mount(api);

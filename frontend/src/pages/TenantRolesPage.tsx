@@ -159,6 +159,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd, changeApi = menu
         {data === null ? (
           <p className="muted code-empty">불러오는 중…</p>
         ) : (
+          <div className="table-wrap">
           <table className="code-table table--cards" aria-label="역할 목록">
             <thead>
               <tr><th>역할</th><th className="hide-sm">권한</th><th>사용</th><th /></tr>
@@ -194,6 +195,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd, changeApi = menu
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
@@ -242,7 +244,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd, changeApi = menu
               <p className="muted">이 역할을 가진 계정이 없어요</p>
             ) : (
               <div className="table-wrap">
-              <table className="code-table" aria-label="사용처 목록">
+              <table className="code-table table--fill" aria-label="사용처 목록">
                 <thead><tr><th>법인</th><th>아이디</th><th /></tr></thead>
                 <tbody>
                   {usage.members.map((m) => (

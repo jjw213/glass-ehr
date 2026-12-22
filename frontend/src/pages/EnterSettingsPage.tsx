@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuPencil, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, DateField, Modal, PageHead } from '../components/ui';
 import { enterSettingApi, validateSetting, type EnterSetting, type EnterSettingApi, type SettingChange } from '../api/enterSettings';
 import {
   tenantSettingApi, validateTenantSetting, type TenantSetting, type TenantSettingApi, type TenantSettings,
@@ -80,7 +80,8 @@ export function TenantSettingCard({ api, toast }: { api: TenantSettingApi; toast
       {data === null ? (
         <p className="muted code-empty">불러오는 중…</p>
       ) : (
-        <table className="code-table" aria-label="고객사 설정">
+        <div className="table-wrap">
+        <table className="code-table table--fill" aria-label="고객사 설정">
           <thead><tr><th>설정</th><th>값</th><th className="hide-sm">범위</th><th /></tr></thead>
           <tbody>
             {data.settings.map((s) => (
@@ -96,6 +97,7 @@ export function TenantSettingCard({ api, toast }: { api: TenantSettingApi; toast
             ))}
           </tbody>
         </table>
+        </div>
       )}
       <Modal open={editing !== null} onClose={close} title={editing ? `${editing.label} 수정` : '설정 수정'}>
         <form className="form" onSubmit={(e) => void submit(e)} noValidate>
@@ -176,7 +178,8 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
         ) : (
           // 묶음('규모', '운영 설정' #172)마다 표 하나.
           [...new Set(settings.map((s) => s.group))].map((g) => (
-          <table className="code-table" key={g} aria-label={g}>
+          <div className="table-wrap" key={g}>
+          <table className="code-table table--fill" aria-label={g}>
             <thead>
               <tr><th>{g}</th><th>오늘 값</th><th className="hide-sm">적용 시작일별 값</th><th /></tr>
             </thead>
@@ -199,6 +202,7 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
               ))}
             </tbody>
           </table>
+          </div>
           ))
         )}
       </Card>
@@ -212,30 +216,32 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
         ) : history.length === 0 ? (
           <p className="muted code-empty">변경 이력이 없어요</p>
         ) : (
-          <table className="code-table" aria-label="변경 이력">
-            <thead>
-              <tr><th>변경 시각</th><th>설정</th><th>적용 시작일</th><th>값</th><th className="hide-sm">변경자</th></tr>
-            </thead>
-            <tbody>
-              {history.map((c) => (
-                <tr key={c.histId}>
-                  <td className="sm">{c.changedAt.replace('T', ' ').slice(0, 16)}</td>
-                  <td>{c.label}</td>
-                  <td>{c.effectiveFrom}</td>
-                  <td>{c.oldValue === null ? `새로 등록 ${c.newValue}` : `${c.oldValue} → ${c.newValue}`}{unitOf(c.key)}</td>
-                  <td className="hide-sm">{c.changedBy}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table className="code-table table--cards" aria-label="변경 이력">
+              <thead>
+                <tr><th>변경 시각</th><th>설정</th><th>적용 시작일</th><th>값</th><th className="hide-sm">변경자</th></tr>
+              </thead>
+              <tbody>
+                {history.map((c) => (
+                  <tr key={c.histId}>
+                    <td className="sm nowrap" data-label="변경 시각">{c.changedAt.replace('T', ' ').slice(0, 16)}</td>
+                    <td className="table__main">{c.label}</td>
+                    <td data-label="적용 시작일">{c.effectiveFrom}</td>
+                    <td data-label="값">{c.oldValue === null ? `새로 등록 ${c.newValue}` : `${c.oldValue} → ${c.newValue}`}{unitOf(c.key)}</td>
+                    <td className="hide-sm" data-label="변경자">{c.changedBy}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
 
       <Modal open={editing !== null} onClose={close} title={editing ? `${editing.label} 수정` : '설정 수정'}>
-        <form className="form" onSubmit={(e) => void submit(e)} noValidate>
+        <form className="form" onSubmit={(e) => void submit(e)}>
           <label className="field">
             <span className="field__label">적용 시작일 (이 날짜부터 새 값을 써요)</span>
-            <input className="input" type="date" aria-label="적용 시작일" value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} />
+            <DateField aria-label="적용 시작일" value={effectiveFrom} onChange={setEffectiveFrom} />
           </label>
           <label className="field">
             <span className="field__label">값 ({editing ? `${editing.min}~${editing.max}${editing.unit}, ${editing.defaultValue === null ? '기본값 없음' : `기본값 ${editing.defaultValue}${editing.unit}`}` : ''})</span>

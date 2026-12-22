@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { LuHistory, LuUserCheck } from 'react-icons/lu';
-import { Badge, Card, CardHead } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField } from '../components/ui';
 import {
   ACTION_RESULT_LABEL, END_REASON_LABEL, supportLoginApi,
   type SupportDetail, type SupportLoginApi, type SupportSearchQuery, type SupportSession, type SupportSessionPage,
@@ -32,36 +32,40 @@ export function SupportDetailView({ detail }: { detail: SupportDetail }) {
       <p className="muted sm">사유: {s.reason}</p>
       <h4>데이터 변경 ({actions.length}건)</h4>
       {actions.length === 0 ? <p className="muted sm">변경한 데이터가 없어요</p> : (
-        <table className="code-table">
-          <thead><tr><th>일시</th><th>요청</th><th className="hide-sm">대상</th><th>결과</th><th>요약</th></tr></thead>
-          <tbody>
-            {actions.map((a, i) => (
-              <tr key={`${a.actedAt}-${i}`}>
-                <td>{fmtTime(a.actedAt)}</td>
-                <td>{a.httpMethod} {a.apiPattern}</td>
-                <td className="hide-sm">{a.targetType ?? ''}{a.targetId ? ` ${a.targetId}` : ''}</td>
-                <td><Badge tone={a.result === 'SUCCESS' ? 'green' : a.result === 'BLOCKED' ? 'amber' : 'red'}>{labelOf(ACTION_RESULT_LABEL, a.result)}</Badge></td>
-                <td className="sm">{a.changeSummary ?? ''}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table className="code-table table--cards">
+            <thead><tr><th>일시</th><th>요청</th><th className="hide-sm">대상</th><th>결과</th><th>요약</th></tr></thead>
+            <tbody>
+              {actions.map((a, i) => (
+                <tr key={`${a.actedAt}-${i}`}>
+                  <td className="nowrap table__main" data-label="일시">{fmtTime(a.actedAt)}</td>
+                  <td data-label="요청">{a.httpMethod} {a.apiPattern}</td>
+                  <td className="hide-sm" data-label="대상">{a.targetType ?? ''}{a.targetId ? ` ${a.targetId}` : ''}</td>
+                  <td data-label="결과"><Badge tone={a.result === 'SUCCESS' ? 'green' : a.result === 'BLOCKED' ? 'amber' : 'red'}>{labelOf(ACTION_RESULT_LABEL, a.result)}</Badge></td>
+                  <td className="sm" data-label="요약">{a.changeSummary ?? ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <h4>개인정보 열람 ({accesses.length}건)</h4>
       {accesses.length === 0 ? <p className="muted sm">열람한 개인정보가 없어요</p> : (
-        <table className="code-table">
-          <thead><tr><th>일시</th><th>항목</th><th>행위</th><th>대상 사원</th></tr></thead>
-          <tbody>
-            {accesses.map((a, i) => (
-              <tr key={`${a.accessedAt}-${i}`}>
-                <td>{fmtTime(a.accessedAt)}</td>
-                <td>{labelOf(ITEM_LABEL, a.item)}</td>
-                <td>{labelOf(ACTION_LABEL, a.action)}</td>
-                <td>{a.targetEmpId ?? '-'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table className="code-table table--cards">
+            <thead><tr><th>일시</th><th>항목</th><th>행위</th><th>대상 사원</th></tr></thead>
+            <tbody>
+              {accesses.map((a, i) => (
+                <tr key={`${a.accessedAt}-${i}`}>
+                  <td className="nowrap table__main" data-label="일시">{fmtTime(a.accessedAt)}</td>
+                  <td data-label="항목">{labelOf(ITEM_LABEL, a.item)}</td>
+                  <td data-label="행위">{labelOf(ACTION_LABEL, a.action)}</td>
+                  <td data-label="대상 사원">{a.targetEmpId ?? '-'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
@@ -93,23 +97,25 @@ function SessionList({ rows, loadDetail, showSubject }: {
   if (rows.length === 0) return <p className="muted code-empty">전환 기록이 없어요</p>;
   return (
     <>
-      <table className="code-table">
-        <thead>
-          <tr><th>시작</th><th>관리자</th>{showSubject && <th>대상자</th>}<th>사유</th><th className="hide-sm">종료</th><th /></tr>
-        </thead>
-        <tbody>
-          {rows.map((s) => (
-            <tr key={s.supportId}>
-              <td>{fmtTime(s.startedAt)}</td>
-              <td>{s.actorName} <span className="muted sm">{s.actorLoginId}</span></td>
-              {showSubject && <td>{s.subjectName} <span className="muted sm">{s.subjectLoginId}</span></td>}
-              <td>{s.reason}</td>
-              <td className="hide-sm">{endLabel(s)}</td>
-              <td><button className="btn btn--ghost" type="button" aria-expanded={open === s.supportId} onClick={() => void toggle(s.supportId)}>작업 기록</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table className="code-table table--cards">
+          <thead>
+            <tr><th>시작</th><th>관리자</th>{showSubject && <th>대상자</th>}<th>사유</th><th className="hide-sm">종료</th><th /></tr>
+          </thead>
+          <tbody>
+            {rows.map((s) => (
+              <tr key={s.supportId}>
+                <td className="nowrap table__main" data-label="시작">{fmtTime(s.startedAt)}</td>
+                <td data-label="관리자">{s.actorName} <span className="muted sm">{s.actorLoginId}</span></td>
+                {showSubject && <td data-label="대상자">{s.subjectName} <span className="muted sm">{s.subjectLoginId}</span></td>}
+                <td data-label="사유">{s.reason}</td>
+                <td className="hide-sm" data-label="종료">{endLabel(s)}</td>
+                <td className="code-table__actions btn-row"><button className="btn btn--ghost" type="button" aria-expanded={open === s.supportId} onClick={() => void toggle(s.supportId)}>작업 기록</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {error && <p className="badge badge--red" role="alert">{error}</p>}
       {detail && <SupportDetailView detail={detail} />}
     </>
@@ -175,12 +181,12 @@ export function SupportLoginLogViewer({ api = supportLoginApi, from, to }: {
     <>
       <Card i={1}>
         <CardHead title="지원 전환 조회 조건" sub="관리자가 사용자 화면으로 전환한 기록이에요" right={<LuUserCheck className="muted" />} />
-        <form className="form" onSubmit={submit} noValidate aria-label="지원 전환 조회 조건">
-          <label className="field"><span className="field__label">시작 날짜</span><input className="input" type="date" value={draft.from} onChange={set('from')} /></label>
-          <label className="field"><span className="field__label">끝 날짜</span><input className="input" type="date" value={draft.to} onChange={set('to')} /></label>
+        <form className="form" onSubmit={submit} aria-label="지원 전환 조회 조건">
+          <label className="field"><span className="field__label">시작 날짜</span><DateField aria-label="시작 날짜" value={draft.from} onChange={(v) => setDraft((d) => ({ ...d, from: v }))} /></label>
+          <label className="field"><span className="field__label">끝 날짜</span><DateField aria-label="끝 날짜" value={draft.to} onChange={(v) => setDraft((d) => ({ ...d, to: v }))} /></label>
           <label className="field"><span className="field__label">관리자(로그인 아이디)</span><input className="input" value={draft.actorLoginId} onChange={set('actorLoginId')} maxLength={50} autoComplete="off" /></label>
           <label className="field"><span className="field__label">대상자(로그인 아이디)</span><input className="input" value={draft.subjectLoginId} onChange={set('subjectLoginId')} maxLength={50} autoComplete="off" /></label>
-          <button className="btn btn--primary" type="submit">조회</button>
+          <Actions primary={<button className="btn btn--primary" type="submit">조회</button>} />
         </form>
       </Card>
       <Card i={2}>

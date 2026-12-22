@@ -118,7 +118,8 @@ export function EnterCompanyManager({ api, toast, locked }: { api: EnterCompanyA
         {companies === null ? (
           <p className="muted code-empty">불러오는 중…</p>
         ) : (
-          <table className="code-table" aria-label="법인 목록">
+          <div className="table-wrap">
+          <table className="code-table table--cards" aria-label="법인 목록">
             <thead>
               <tr><th>법인 코드</th><th>이름</th><th className="hide-sm">사업자등록번호</th><th>상태</th><th /></tr>
             </thead>
@@ -127,10 +128,10 @@ export function EnterCompanyManager({ api, toast, locked }: { api: EnterCompanyA
                 const isLocked = c.active && locked.includes(c.enterCd);
                 return (
                   <tr key={c.enterCd}>
-                    <td>{c.enterCd}</td>
-                    <td>{c.enterName}</td>
-                    <td className="hide-sm">{c.bizRegNo}</td>
-                    <td>{c.active ? <Badge tone="blue">사용 중</Badge> : <Badge>사용 중지</Badge>}</td>
+                    <td data-label="법인 코드">{c.enterCd}</td>
+                    <td className="table__main">{c.enterName}</td>
+                    <td className="hide-sm" data-label="사업자등록번호">{c.bizRegNo}</td>
+                    <td data-label="상태">{c.active ? <Badge tone="blue">사용 중</Badge> : <Badge>사용 중지</Badge>}</td>
                     <td className="code-table__actions btn-row">
                       <button
                         className="btn btn--ghost"
@@ -147,6 +148,7 @@ export function EnterCompanyManager({ api, toast, locked }: { api: EnterCompanyA
               })}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 

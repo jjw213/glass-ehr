@@ -228,6 +228,16 @@ describe('내 계정 접속 기록(대상자)', () => {
 });
 
 describe('전체 전환 기록(관리자)', () => {
+  it('끝 날짜를 잘못 수정하면 이전 날짜로 조회하지 않는다', async () => {
+    const search = vi.fn().mockResolvedValue({ rows: [], truncated: false });
+    await render(<SupportLoginLogViewer api={{ search, detail: vi.fn() }} from="2026-11-03" to="2026-12-03" />);
+    await flush();
+    await act(async () => { type(host.querySelector<HTMLInputElement>('input[aria-label="끝 날짜"]')!, '2026-13-01'); });
+    await act(async () => { button('조회').click(); });
+    await flush();
+    expect(search).toHaveBeenCalledTimes(1);
+  });
+
   it('조건으로 조회하고 대상자 열을 보인다', async () => {
     const s = session({ supportId: 3, subjectName: '이사원', subjectLoginId: 'emp2', endedAt: null, endReason: null });
     const search = vi.fn().mockResolvedValue({ from: '2026-11-03', to: '2026-12-03', rows: [s], truncated: false });
@@ -254,7 +264,8 @@ describe('전체 전환 기록(관리자)', () => {
     await flush();
     await act(async () => { button('작업 기록').click(); });
 
-    await act(async () => { type(host.querySelector('input[autocomplete="off"]:last-of-type') as HTMLInputElement, 'emp2'); });
+    // 날짜 칸도 DateField(autocomplete="off")라 아이디 칸(maxLength 50)으로 고른다(#264).
+    await act(async () => { type(host.querySelector('input[maxlength="50"]') as HTMLInputElement, 'emp2'); });
     await act(async () => { host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     await flush();
 

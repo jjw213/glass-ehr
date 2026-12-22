@@ -9,6 +9,7 @@ import {
   type SettableTenantStatus, type TenantStatus,
 } from '../api/ops';
 import { MODULES, MODULE_OPTIONS } from '../nav';
+import { Actions, DateField } from '../components/ui';
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '-');
 const time = (iso: string) => iso.slice(0, 19).replace('T', ' ');
@@ -117,22 +118,25 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
       </p>
       {msg && <p className="badge" role="status">{msg}</p>}
 
-      <table className="code-table" aria-label="법인 목록">
-        <thead><tr><th>법인</th><th>이름</th><th>사용</th><th>사원 수</th></tr></thead>
-        <tbody>
-          {d.enters.map((c) => (
-            <tr key={c.enterCd}>
-              <td>{c.enterCd}</td><td>{c.enterName}</td><td>{c.active ? '사용' : '중지'}</td><td>{c.employeeCount}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table className="code-table table--cards" aria-label="법인 목록">
+          <thead><tr><th>법인</th><th>이름</th><th>사용</th><th>사원 수</th></tr></thead>
+          <tbody>
+            {d.enters.map((c) => (
+              <tr key={c.enterCd}>
+                <td data-label="법인">{c.enterCd}</td><td className="table__main">{c.enterName}</td>
+                <td data-label="사용">{c.active ? '사용' : '중지'}</td><td data-label="사원 수">{c.employeeCount}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       <h3>상태 변경</h3>
       {d.status === 'TERMINATED' ? (
         <p className="muted">해지된 고객사는 상태를 바꿀 수 없어요.</p>
       ) : (
-        <form className="form" onSubmit={submitStatus} noValidate aria-label="상태 변경">
+        <form className="form" onSubmit={submitStatus} aria-label="상태 변경">
           <label className="field">
             <span className="field__label">새 상태</span>
             <select className="input" aria-label="새 상태" value={next}
@@ -143,8 +147,7 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
           {next === 'TRIAL' && (
             <label className="field">
               <span className="field__label">체험 종료일</span>
-              <input className="input" type="date" aria-label="체험 종료일" value={trialEnd}
-                onChange={(e) => setTrialEnd(e.target.value)} />
+              <DateField aria-label="체험 종료일" value={trialEnd} onChange={setTrialEnd} />
             </label>
           )}
           <label className="field">
@@ -153,20 +156,21 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
               onChange={(e) => setReason(e.target.value)} />
           </label>
           <p className="muted sm">해지는 데이터 내보내기·파기 절차로만 할 수 있어요.</p>
-          <button className="btn" type="submit" disabled={busy}>상태 바꾸기</button>
+          <Actions primary={<button className="btn" type="submit" disabled={busy}>상태 바꾸기</button>} />
         </form>
       )}
 
       <h3>모듈</h3>
-      <table className="code-table" aria-label="모듈 목록">
+      <div className="table-wrap">
+      <table className="code-table table--cards" aria-label="모듈 목록">
         <thead><tr><th>모듈</th><th>상태</th><th>기간</th><th /></tr></thead>
         <tbody>
           {d.modules.map((m) => (
             <tr key={m.moduleId}>
-              <td>{MODULE_LABEL[m.moduleId] ?? m.moduleId}{m.required && <span className="muted sm"> (필수)</span>}</td>
-              <td>{m.enabled ? '켜짐' : '꺼짐'}</td>
-              <td>{m.startedAt ?? '-'} ~ {m.endsAt ?? ''}</td>
-              <td>
+              <td className="table__main">{MODULE_LABEL[m.moduleId] ?? m.moduleId}{m.required && <span className="muted sm"> (필수)</span>}</td>
+              <td data-label="상태">{m.enabled ? '켜짐' : '꺼짐'}</td>
+              <td data-label="기간">{m.startedAt ?? '-'} ~ {m.endsAt ?? ''}</td>
+              <td className="code-table__actions btn-row">
                 {!m.required && (
                   <button className="btn btn--ghost" disabled={busy}
                     onClick={() => void run(() => api.setModule(d.tenantId, m.moduleId, !m.enabled,
@@ -180,23 +184,25 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
           ))}
         </tbody>
       </table>
+      </div>
 
       <h3>모듈 옵션</h3>
-      <table className="code-table" aria-label="모듈 옵션 목록">
+      <div className="table-wrap">
+      <table className="code-table table--cards" aria-label="모듈 옵션 목록">
         <thead><tr><th>옵션</th><th>모듈</th><th>상태</th><th>기간</th><th /></tr></thead>
         <tbody>
           {d.options.map((o) => (
             <tr key={o.optionKey}>
-              <td>{OPTION_LABEL[o.optionKey] ?? o.optionKey}</td>
-              <td>{MODULE_LABEL[o.moduleId] ?? o.moduleId}</td>
-              <td>
+              <td className="table__main">{OPTION_LABEL[o.optionKey] ?? o.optionKey}</td>
+              <td data-label="모듈">{MODULE_LABEL[o.moduleId] ?? o.moduleId}</td>
+              <td data-label="상태">
                 {o.enabled ? '켜짐' : '꺼짐'}
                 {o.enabled && !d.modules.some((m) => m.moduleId === o.moduleId && m.enabled) && (
                   <span className="muted sm"> (모듈이 꺼져 있어 쓰지 못함)</span>
                 )}
               </td>
-              <td>{o.startedAt ?? '-'} ~ {o.endsAt ?? ''}</td>
-              <td>
+              <td data-label="기간">{o.startedAt ?? '-'} ~ {o.endsAt ?? ''}</td>
+              <td className="code-table__actions btn-row">
                 <button className="btn btn--ghost" disabled={busy}
                   onClick={() => void run(() => api.setOption(d.tenantId, o.optionKey, !o.enabled,
                     o.enabled ? o.startedAt : null, o.enabled ? o.endsAt : null),
@@ -208,6 +214,7 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
           ))}
         </tbody>
       </table>
+      </div>
       <DemoData api={api} tenantId={d.tenantId} status={d.status} onFail={onFail} />
       <Termination api={api} tenantId={d.tenantId} onChanged={() => void load()} onFail={onFail} />
     </section>
@@ -302,18 +309,20 @@ function Termination({ api, tenantId, onChanged, onFail }: {
             </div>
           )}
           {t.exports.length > 0 && (
-            <table className="code-table" aria-label="내보내기 기록">
-              <thead><tr><th>번호</th><th>만든 시각</th><th>주민번호</th><th>행·첨부</th><th>내려받음</th></tr></thead>
-              <tbody>
-                {t.exports.map((x) => (
-                  <tr key={x.exportId}>
-                    <td>{x.exportId}</td><td>{time(x.createdAt)} ({x.createdBy})</td>
-                    <td>{x.includeRrn ? '포함' : '미포함'}</td><td>{x.rowCount}행 · {x.attachCount}건</td>
-                    <td>{x.downloadedAt ? time(x.downloadedAt) : x.fileAvailable ? `대기 (${time(x.expiresAt)}까지)` : '만료'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="table-wrap">
+              <table className="code-table table--cards" aria-label="내보내기 기록">
+                <thead><tr><th>번호</th><th>만든 시각</th><th>주민번호</th><th>행·첨부</th><th>내려받음</th></tr></thead>
+                <tbody>
+                  {t.exports.map((x) => (
+                    <tr key={x.exportId}>
+                      <td data-label="번호">{x.exportId}</td><td className="table__main">{time(x.createdAt)} ({x.createdBy})</td>
+                      <td data-label="주민번호">{x.includeRrn ? '포함' : '미포함'}</td><td data-label="행·첨부">{x.rowCount}행 · {x.attachCount}건</td>
+                      <td data-label="내려받음">{x.downloadedAt ? time(x.downloadedAt) : x.fileAvailable ? `대기 (${time(x.expiresAt)}까지)` : '만료'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </>
       )}
@@ -324,12 +333,14 @@ function Termination({ api, tenantId, onChanged, onFail }: {
             {c.tenantName} ({c.tenantId}) · 법인 {c.enterCds.join(', ') || '-'} · 파기 {time(c.destroyedAt)}
             {' · '}총 {c.totalRows}건 · 주민번호 키 {c.keyDestroyed ? '파기' : '없음'} · 처리 {c.destroyedBy}
           </p>
-          <table className="code-table" aria-label="테이블별 삭제 건수">
-            <thead><tr><th>테이블</th><th>건수</th></tr></thead>
-            <tbody>
-              {Object.entries(c.tableCounts).map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table className="code-table table--fill" aria-label="테이블별 삭제 건수">
+              <thead><tr><th>테이블</th><th>건수</th></tr></thead>
+              <tbody>
+                {Object.entries(c.tableCounts).map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}
+              </tbody>
+            </table>
+          </div>
           <p className="muted sm">{c.backupNotice}</p>
         </section>
       )}
@@ -430,27 +441,28 @@ function TrialApplications({ api, onFail }: { api: OpsApi; onFail: (ex: unknown)
   return (
     <section aria-label="무료체험 신청">
       {msg && <p className="badge" role="status">{msg}</p>}
-      <table className="code-table" aria-label="무료체험 신청 목록">
+      <div className="table-wrap">
+      <table className="code-table table--cards" aria-label="무료체험 신청 목록">
         <thead>
           <tr><th>번호</th><th>회사</th><th>담당자</th><th>연락처</th><th>인원</th><th>상태</th><th>신청일</th><th /></tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.applicationId}>
-              <td>{r.applicationId}</td>
-              <td>{r.companyName}</td>
-              <td>{r.purged ? '(파기)' : r.contactName}</td>
-              <td>{r.purged ? '' : `${r.email ?? ''} ${r.phone ?? ''}`}</td>
-              <td>{r.headcountBand.replace('_PLUS', '+').replace('_', '~')}</td>
-              <td>
+              <td data-label="번호">{r.applicationId}</td>
+              <td className="table__main">{r.companyName}</td>
+              <td data-label="담당자">{r.purged ? '(파기)' : r.contactName}</td>
+              <td data-label="연락처">{r.purged ? '' : `${r.email ?? ''} ${r.phone ?? ''}`}</td>
+              <td data-label="인원">{r.headcountBand.replace('_PLUS', '+').replace('_', '~')}</td>
+              <td data-label="상태">
                 {TRIAL_STATUS_LABEL[r.status] ?? r.status}
                 {r.tenantId && <span className="muted sm"> {r.tenantId}</span>}
                 {r.rejectReason && <span className="muted sm"> ({r.rejectReason})</span>}
               </td>
-              <td>{day(r.createdAt)}</td>
-              <td>
+              <td data-label="신청일">{day(r.createdAt)}</td>
+              <td className="code-table__actions btn-row">
                 {r.status === 'PENDING' && (rejecting === r.applicationId ? (
-                  <form onSubmit={(e) => reject(e, r.applicationId)} aria-label={`신청 ${r.applicationId} 거절`}>
+                  <form className="btn-row" onSubmit={(e) => reject(e, r.applicationId)} aria-label={`신청 ${r.applicationId} 거절`}>
                     <input className="input" aria-label="거절 사유" maxLength={150} value={reason}
                       onChange={(e) => setReason(e.target.value)} />
                     <button className="btn btn--ghost" type="submit" disabled={busy}>거절</button>
@@ -468,6 +480,7 @@ function TrialApplications({ api, onFail }: { api: OpsApi; onFail: (ex: unknown)
           ))}
         </tbody>
       </table>
+      </div>
     </section>
   );
 }
@@ -513,46 +526,50 @@ function OpsHome({ api, loginId, onLogout }: { api: OpsApi; loginId: string; onL
         <TenantDetail api={api} tenantId={selected} onClose={() => setSelected(null)} onFail={fail} />
       ) : tab === 'tenants' ? (
         tenants === null ? <p className="muted">불러오는 중…</p> : (
-          <table className="code-table" aria-label="고객사 목록">
-            <thead>
-              <tr><th>고객사</th><th>이름</th><th>상태</th><th>법인 수</th><th>사원 수</th><th>체험 만료일</th></tr>
-            </thead>
-            <tbody>
-              {tenants.map((t) => (
-                <tr key={t.tenantId}>
-                  <td>{t.tenantId}</td>
-                  <td>
-                    <button className="btn btn--ghost" aria-label={`${t.tenantName} 상세`}
-                      onClick={() => setSelected(t.tenantId)}>{t.tenantName}</button>
-                  </td>
-                  <td>{TENANT_STATUS_LABEL[t.status] ?? t.status}</td>
-                  <td>{t.enterCount}</td>
-                  <td>{t.employeeCount}</td>
-                  <td>{t.status === 'TRIAL' ? day(t.trialEndsAt) : '-'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table className="code-table table--cards" aria-label="고객사 목록">
+              <thead>
+                <tr><th>고객사</th><th>이름</th><th>상태</th><th>법인 수</th><th>사원 수</th><th>체험 만료일</th></tr>
+              </thead>
+              <tbody>
+                {tenants.map((t) => (
+                  <tr key={t.tenantId}>
+                    <td data-label="고객사">{t.tenantId}</td>
+                    <td className="table__main">
+                      <button className="btn btn--ghost" aria-label={`${t.tenantName} 상세`}
+                        onClick={() => setSelected(t.tenantId)}>{t.tenantName}</button>
+                    </td>
+                    <td data-label="상태">{TENANT_STATUS_LABEL[t.status] ?? t.status}</td>
+                    <td data-label="법인 수">{t.enterCount}</td>
+                    <td data-label="사원 수">{t.employeeCount}</td>
+                    <td data-label="체험 만료일">{t.status === 'TRIAL' ? day(t.trialEndsAt) : '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )
       ) : (
         logs === null ? <p className="muted">불러오는 중…</p> : (
-          <table className="code-table" aria-label="감사 기록">
-            <thead>
-              <tr><th>시각</th><th>운영자</th><th>고객사</th><th>작업</th><th>내용</th><th>IP</th></tr>
-            </thead>
-            <tbody>
-              {logs.map((l) => (
-                <tr key={l.logId}>
-                  <td>{time(l.occurredAt)}</td>
-                  <td>{l.opsLoginId}</td>
-                  <td>{l.tenantId ?? '-'}</td>
-                  <td>{OPS_ACTION_LABEL[l.action] ?? l.action}</td>
-                  <td>{l.detail ?? ''}</td>
-                  <td>{l.clientIp ?? ''}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table className="code-table table--cards" aria-label="감사 기록">
+              <thead>
+                <tr><th>시각</th><th>운영자</th><th>고객사</th><th>작업</th><th>내용</th><th>IP</th></tr>
+              </thead>
+              <tbody>
+                {logs.map((l) => (
+                  <tr key={l.logId}>
+                    <td className="nowrap table__main" data-label="시각">{time(l.occurredAt)}</td>
+                    <td data-label="운영자">{l.opsLoginId}</td>
+                    <td data-label="고객사">{l.tenantId ?? '-'}</td>
+                    <td data-label="작업">{OPS_ACTION_LABEL[l.action] ?? l.action}</td>
+                    <td data-label="내용">{l.detail ?? ''}</td>
+                    <td data-label="IP">{l.clientIp ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )
       )}
     </main>
