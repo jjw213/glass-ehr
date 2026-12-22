@@ -143,7 +143,8 @@ describe('퇴직 처리 화면', () => {
     act(() => type(form.querySelector('input') as HTMLInputElement, '1'));
     act(() => choose(form.querySelector('select') as HTMLSelectElement, 'DISMISSAL'));
     await flush();
-    const dates = form.querySelectorAll('fieldset input[type="date"]');
+    const dates = form.querySelectorAll('fieldset input.picker__input');
+    expect(host.querySelector('input[type="date"]')).toBeNull();   // 브라우저 기본 날짜 입력 대신 DateField(#261)
     act(() => type(dates[0] as HTMLInputElement, '2026-11-13'));
     act(() => type(dates[1] as HTMLInputElement, '2026-11-13'));
     act(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
