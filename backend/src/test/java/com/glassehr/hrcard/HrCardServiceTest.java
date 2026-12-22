@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.contract.EmploymentContract;
 import com.glassehr.contract.EmploymentContractRepository;
 import com.glassehr.document.DocKind;
 import com.glassehr.document.DocumentService;
@@ -74,6 +75,9 @@ class HrCardServiceTest {
     /** 사원 조회 권한은 있지만 인사·급여 담당이 아닌 사용자. */
     private static final AuthUser VIEWER = user(AuthUser.ROLE_EMPLOYEE, Permission.EMP_READ_ALL);
 
+    private static final AuthUser PERSONAL_VIEWER = user(AuthUser.ROLE_EMPLOYEE, Permission.EMP_READ_ALL,
+            Permission.EMP_PERSONAL_VIEW);
+
     private Employee emp(long id, String empNo) {
         Employee e = mock(Employee.class);
         when(e.getEmpId()).thenReturn(id);
@@ -109,6 +113,34 @@ class HrCardServiceTest {
         var docs = renderedDocs();
         assertThat(docs.get(0)).containsEntry("employee.birthDate", date).containsEntry("employee.address", "예시주소");
         assertThat(docs.get(1)).containsEntry("employee.birthDate", null).containsEntry("employee.address", null);
+        assertThat(docs.get(0)).containsEntry("employee.rrn", "900101-1******");
+        assertThat(docs.get(1)).containsEntry("employee.rrn", null);
+        verify(rrnRows, never()).findByEnterCdAndEmpId(A, 2L);
+    }
+
+    @Test
+    void 계약_공백기에는_직전_계약을_표시하고_미래_계약만_있으면_요약을_생략한다() {
+        Employee first = emp(1L, "E001");
+        Employee second = emp(2L, "E002");
+        when(employees.findByEnterCdAndEmpIdIn(eq(A), any())).thenReturn(List.of(first, second));
+        var today = NOW.toLocalDate();
+        EmploymentContract past = mock(EmploymentContract.class);
+        when(past.getStartDate()).thenReturn(today.minusMonths(1));
+        when(past.getEndDate()).thenReturn(today.minusDays(1));
+        var terms = mock(EmploymentContract.Terms.class);
+        when(terms.workPlace()).thenReturn("이전 근무지");
+        when(past.terms()).thenReturn(terms);
+        EmploymentContract future = mock(EmploymentContract.class);
+        when(future.getStartDate()).thenReturn(today.plusDays(1));
+        when(contracts.findByEnterCdAndEmpIdOrderByStartDateAsc(A, 1L)).thenReturn(List.of(past, future));
+        when(contracts.findByEnterCdAndEmpIdOrderByStartDateAsc(A, 2L)).thenReturn(List.of(future));
+
+        service.printBatch(VIEWER, new HrCardService.BatchTarget(List.of(1L, 2L), null, false),
+                HrCardService.OutputKind.MERGED, false);
+
+        var docs = renderedDocs();
+        assertThat(docs.get(0)).containsEntry("contract.workPlace", "이전 근무지");
+        assertThat(docs.get(1)).doesNotContainKey("contract.period");
     }
 
     @Test
@@ -145,7 +177,7 @@ class HrCardServiceTest {
         emp(5L, "E005");
         when(documents.renderUnstored(any(), any(), any(), any(), any())).thenReturn(new byte[] {1});
 
-        HrCardService.Output out = service.printOne(VIEWER, 5L, false);
+        HrCardService.Output out = service.printOne(PERSONAL_VIEWER, 5L, false);
 
         assertThat(out.contentType()).isEqualTo("application/pdf");
         assertThat(out.fileName()).startsWith("hr-card-E005-");
@@ -191,7 +223,7 @@ class HrCardServiceTest {
         when(rrnRows.findByEnterCdAndEmpId(A, 5L)).thenReturn(Optional.empty());
         when(documents.renderUnstored(any(), any(), any(), any(), any())).thenReturn(new byte[] {1});
 
-        service.printOne(HR, 5L, false);
+        service.printOne(PERSONAL_VIEWER, 5L, false);
 
         assertThat(renderedDocs().get(0).get("employee.rrn")).isEqualTo(HrCardService.RRN_NONE);
     }

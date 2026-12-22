@@ -221,7 +221,7 @@ public class HrCardService {
         d.put("employee.gender", "M".equals(e.getGender()) ? "남" : "F".equals(e.getGender()) ? "여" : e.getGender());
         boolean personal = user.canSeePersonal(empId);
         d.put("employee.birthDate", personal ? e.getBirthDate() : null);
-        d.put("employee.rrn", rrn(user, empId, rrnFull));
+        d.put("employee.rrn", (rrnFull || personal) ? rrn(user, empId, rrnFull) : null);
         d.put("employee.address", personal ? e.getAddress() : null);
         d.put("employee.workEmail", e.getWorkEmail());
         d.put("employee.deptName", store.deptName(enterCd, e.getCurrentDeptId(), today));
@@ -283,7 +283,10 @@ public class HrCardService {
         List<EmploymentContract> list = contracts.findByEnterCdAndEmpIdOrderByStartDateAsc(enterCd, empId);
         EmploymentContract last = null;
         for (EmploymentContract c : list) {
-            if (!c.getStartDate().isAfter(today) && (c.getEndDate() == null || !c.getEndDate().isBefore(today))) {
+            if (c.getStartDate().isAfter(today)) {
+                break;
+            }
+            if (c.getEndDate() == null || !c.getEndDate().isBefore(today)) {
                 return c;
             }
             last = c;
