@@ -690,6 +690,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V104__leave_promo_refusal.sql")).execute(dataSource);
         }
+        Integer formLimit = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'FORM_DEF'"
+                + " AND column_name = 'LIMIT_RULE'", Integer.class);
+        if (formLimit == null || formLimit == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V105__form_limit_approver_check.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

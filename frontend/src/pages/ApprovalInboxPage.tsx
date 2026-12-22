@@ -5,11 +5,11 @@ import {
   ACTION_LABEL, approvalApi, BOX_LABEL, hm, shortDateTime, STATUS_LABEL, STATUS_TONE, STEP_LABEL, WORK_KIND_LABEL,
   type ApprovalApi, type Box, type DocDetail, type DocSummary,
 } from '../api/overtime';
-import type { FormRequestDetail } from '../api/forms';
+import { formApi as defaultFormApi, type FormApi, type FormRequestDetail } from '../api/forms';
 import type { OvertimeRequestView } from '../api/overtime';
 import { proofUrl, UNIT_LABEL, type LeaveView } from '../api/leave';
 import { EXCEPTION_KIND_LABEL, fmtMin, type ExceptionCancelView, type ExceptionView } from '../api/attendanceExceptions';
-import { FormValuesView } from '../components/FormFields';
+import { ApproverChecks, FormValuesView } from '../components/FormFields';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 import { useData, useStore } from '../state/store';
 import { canScreen } from '../nav';
@@ -67,7 +67,9 @@ const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
 const BOXES = Object.values(BOX_LABEL);
 const boxOf = (label: string) => (Object.keys(BOX_LABEL) as Box[]).find((b) => BOX_LABEL[b] === label)!;
 
-export function ApprovalInbox({ api, onChanged, canWrite = true }: { api: ApprovalApi; onChanged?: () => void; canWrite?: boolean }) {
+export function ApprovalInbox({ api, formApi = defaultFormApi, onChanged, canWrite = true }: {
+  api: ApprovalApi; formApi?: FormApi; onChanged?: () => void; canWrite?: boolean;
+}) {
   const [box, setBox] = useState<Box>('inbox');
   const [rows, setRows] = useState<DocSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -121,14 +123,14 @@ export function ApprovalInbox({ api, onChanged, canWrite = true }: { api: Approv
         )}
       </Card>
       {openId !== null && (
-        <DocModal api={api} approvalId={openId} canWrite={canWrite} onClose={() => setOpenId(null)} onChanged={() => { setReload((n) => n + 1); onChanged?.(); }} />
+        <DocModal api={api} formApi={formApi} approvalId={openId} canWrite={canWrite} onClose={() => setOpenId(null)} onChanged={() => { setReload((n) => n + 1); onChanged?.(); }} />
       )}
     </>
   );
 }
 
-function DocModal({ api, approvalId, canWrite, onClose, onChanged }: {
-  api: ApprovalApi; approvalId: number; canWrite: boolean; onClose: () => void; onChanged: () => void;
+function DocModal({ api, formApi, approvalId, canWrite, onClose, onChanged }: {
+  api: ApprovalApi; formApi: FormApi; approvalId: number; canWrite: boolean; onClose: () => void; onChanged: () => void;
 }) {
   const [doc, setDoc] = useState<DocDetail | null>(null);
   const [comment, setComment] = useState('');
@@ -147,6 +149,15 @@ function DocModal({ api, approvalId, canWrite, onClose, onChanged }: {
     setBusy(true);
     setError(null);
     try { setDoc(await run()); setComment(''); onChanged(); } catch (e) { setError(errorOf(e, fallback)); } finally { setBusy(false); }
+  };
+  // 결재자 확인 칸(#294): 신청서 API 로 남기고, 돌려받은 신청서로 상세만 바꾼다(결재 단계는 그대로).
+  const check = async (d: DocDetail, key: string, on: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await formApi.check(d.summary.requestRef, { [key]: on });
+      setDoc((cur) => (cur ? { ...cur, requestDetail: r } : cur));
+    } catch (e) { setError(errorOf(e, '확인 칸을 저장하지 못했어요')); } finally { setBusy(false); }
   };
   const warning = doc?.requestDetail && isOvertimeDetail(doc.requestDetail)
     ? doc.requestDetail.designatedLeaveWarning : null;
@@ -168,6 +179,8 @@ function DocModal({ api, approvalId, canWrite, onClose, onChanged }: {
             <section aria-label="신청 내용">
               <h4>신청 내용 <span className="muted">({doc.requestDetail.formName} {doc.requestDetail.versionNo}번째 버전)</span></h4>
               <FormValuesView fields={doc.requestDetail.fields} values={doc.requestDetail.values} />
+              <ApproverChecks fields={doc.requestDetail.fields} checks={doc.requestDetail.checks ?? {}} disabled={busy || !!blocked}
+                onToggle={canWrite && doc.canAct ? (key, on) => void check(doc, key, on) : undefined} />
             </section>
           )}
           {doc.requestDetail && isOvertimeDetail(doc.requestDetail) && (

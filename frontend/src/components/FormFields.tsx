@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { codeApi as defaultCodeApi, type Code, type CodeApi } from '../api/codes';
-import { normalizeFormValues, visibleFields, type FormField } from '../api/forms';
+import { normalizeFormValues, visibleFields, type CheckMark, type FormField } from '../api/forms';
 import { DateField, TimeField, won } from './ui';
 
 /**
@@ -110,7 +110,7 @@ export function formatFormValue(field: FormField, v: unknown): string {
 
 /** 제출된 신청서 보기(결재함·내 신청서). 칸은 신청서가 가리키는 버전의 것이다. */
 export function FormValuesView({ fields, values }: { fields: FormField[]; values: Record<string, unknown> }) {
-  const shown = fields.filter((f) => values[f.key] !== undefined);
+  const shown = fields.filter((f) => f.type !== 'APPROVER_CHECK' && values[f.key] !== undefined);
   if (!shown.length) return <p className="muted">입력한 값이 없어요</p>;
   return (
     <dl>
@@ -120,5 +120,33 @@ export function FormValuesView({ fields, values }: { fields: FormField[]; values
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * 결재자 확인 칸(#294). onToggle 이 있으면(지금 결재 차례) 체크할 수 있고, 없으면 기록만 보인다.
+ * 체크 기록(누가·언제)은 서버 신청서에 남는다. 필수 확인 칸을 체크하지 않으면 서버가 최종 승인을 막는다.
+ */
+export function ApproverChecks({ fields, checks, onToggle, disabled }: {
+  fields: FormField[]; checks: Record<string, CheckMark>; onToggle?: (key: string, checked: boolean) => void; disabled?: boolean;
+}) {
+  const list = fields.filter((f) => f.type === 'APPROVER_CHECK');
+  if (!list.length) return null;
+  return (
+    <section aria-label="결재자 확인">
+      <h4>결재자 확인</h4>
+      {list.map((f) => {
+        const mark = checks[f.key];
+        const note = mark ? ` (${mark.checked ? '확인' : '해제'} · 사원 ${mark.empId} · ${mark.at.slice(0, 16).replace('T', ' ')})` : '';
+        return onToggle ? (
+          <label key={f.key} className="check">
+            <input type="checkbox" checked={mark?.checked === true} disabled={disabled} onChange={(e) => onToggle(f.key, e.target.checked)} />
+            {' '}{f.label}{f.required && ' *'}<span className="muted sm">{note}</span>
+          </label>
+        ) : (
+          <p key={f.key} className="sm">{mark?.checked ? '✔' : '—'} {f.label}<span className="muted">{note || ' (확인 전)'}</span></p>
+        );
+      })}
+    </section>
   );
 }

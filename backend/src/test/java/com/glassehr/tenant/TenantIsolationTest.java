@@ -181,7 +181,8 @@ class TenantIsolationTest {
         // 데이터 가져오기 사례(#206)가 만든 묶음
         jdbc.update("DELETE FROM import_batch_item WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM import_batch WHERE enter_cd = ?", other);
-        // 신청서 양식 사례(#217)가 만든 양식
+        // 신청서 양식 사례(#217, #294)가 만든 신청서·버전·양식
+        jdbc.update("DELETE FROM form_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM form_def_version WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM form_def WHERE enter_cd = ?", other);
         // 문서 양식 사례(#221)가 만든 양식·버전·발급(T001 쪽은 'IT 내 양식'만)
@@ -861,6 +862,20 @@ class TenantIsolationTest {
                 .andExpect(status().isNotFound());
         mvc.perform(csrf(post("/api/form-requests")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"formId\":" + formId + ",\"values\":{}}")).andExpect(status().isNotFound());
+        // #294: 다른 고객사 신청서의 결재자 확인 칸도 체크하지 못한다(없는 신청서와 같이 404).
+        jdbc.update("INSERT INTO form_def_version (enter_cd, form_id, version_no, fields_json, link_type,"
+                + " effective_from, created_by) VALUES (?, ?, 1, '[]', 'NONE', DATE '2026-01-01', ?)",
+                other, formId, otherId);
+        Long versionId = jdbc.queryForObject("SELECT version_id FROM form_def_version WHERE enter_cd = ? AND form_id = ?",
+                Long.class, other, formId);
+        jdbc.update("INSERT INTO form_request (enter_cd, form_id, version_id, emp_id, title, values_json, status,"
+                + " submitted_at) VALUES (?, ?, ?, ?, 'IT 다른 고객사 신청', '{}', 'IN_PROGRESS', SYSTIMESTAMP)",
+                other, formId, versionId, otherEmp);
+        Long requestId = jdbc.queryForObject("SELECT request_id FROM form_request WHERE enter_cd = ? AND form_id = ?",
+                Long.class, other, formId);
+        mvc.perform(csrf(put("/api/form-requests/" + requestId + "/checks")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"checks\":{\"taxFree\":true}}"))
+                .andExpect(status().isNotFound());
         assertThat(jdbc.queryForObject("SELECT form_name FROM form_def WHERE form_id = ?", String.class, formId))
                 .isEqualTo("IT 다른 고객사 양식");
     }

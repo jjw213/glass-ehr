@@ -6,8 +6,11 @@ import com.glassehr.form.FormDtos.RequestDetail;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import com.glassehr.approval.ApprovalException;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 
@@ -67,6 +70,7 @@ public class FormRequestApprovalHandler implements ApprovalCompletionHandler {
 
     @Override
     public void onApproved(String enterCd, long requestRef) {
+        requireApproverChecks(enterCd, requestRef);
         FormStore.Request r = decide(enterCd, requestRef, "APPROVED");
         FormStore.Version v = version(enterCd, r);
         FormStore.FormDef f = form(enterCd, r);
@@ -82,6 +86,22 @@ public class FormRequestApprovalHandler implements ApprovalCompletionHandler {
     @Override
     public void onWithdrawn(String enterCd, long requestRef) {
         decide(enterCd, requestRef, "WITHDRAWN");
+    }
+
+    /**
+     * 필수 결재자 확인 칸(#294)이 체크되지 않았으면 최종 승인을 막는다(결재와 같은 트랜잭션이라 승인도 되돌려진다).
+     */
+    private void requireApproverChecks(String enterCd, long requestRef) {
+        FormStore.Request r = store.lockRequest(enterCd, requestRef)
+                .orElseThrow(() -> new IllegalStateException("신청서가 없어요: " + requestRef));
+        Map<String, FormDtos.CheckMark> marks = FormDtos.checksFromJson(r.checksJson());
+        for (FormSchema.Field f : FormSchema.fieldsFromJson(version(enterCd, r).fieldsJson())) {
+            FormDtos.CheckMark m = marks.get(f.key());
+            if (f.type() == FormSchema.FieldType.APPROVER_CHECK && f.required() && (m == null || !m.checked())) {
+                throw new ApprovalException(HttpStatus.BAD_REQUEST,
+                        "'" + f.label() + "' 확인 칸을 체크한 뒤 승인해 주세요");
+            }
+        }
     }
 
     RequestDetail detail(String enterCd, FormStore.Request r) {

@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import { LuArrowDown, LuArrowUp, LuGripVertical, LuShieldAlert, LuTrash2 } from 'react-icons/lu';
 import type { CodeApi } from '../api/codes';
 import {
-  APPROVER_KIND_LABEL, emptyField, EMPTY_TARGET_RULE, FIELD_TYPE_LABEL, FIELD_TYPES, formApi as defaultFormApi, needsRef,
-  type ApproverKind, type FieldType, type FormApi, type FormCondition, type FormField, type FormView, type TemplateStep, type TemplateView, type VersionView,
+  APPROVER_KIND_LABEL, emptyField, EMPTY_TARGET_RULE, FIELD_TYPE_LABEL, FIELD_TYPES, formApi as defaultFormApi, LIMIT_PERIOD_LABEL, needsRef,
+  type ApproverKind, type FieldType, type FormApi, type FormCondition, type FormField, type FormLimitRule, type FormView, type LimitPeriod, type TemplateStep, type TemplateView, type VersionView,
 } from '../api/forms';
 import type { TargetRule, TargetRuleApi } from '../api/targetRules';
 import type { OrgApi } from '../api/org';
@@ -121,6 +121,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
   const [name, setName] = useState(form.name);
   const [use, setUse] = useState(form.use);
   const [target, setTarget] = useState<TargetRule>(form.target ?? EMPTY_TARGET_RULE);
+  const [limit, setLimit] = useState<FormLimitRule | null>(form.limit ?? null);
   const [fields, setFields] = useState<FormField[]>(form.currentVersion?.fields ?? []);
   const [picked, setPicked] = useState<number | null>(null);
   const [preview, setPreview] = useState<Record<string, unknown>>({});
@@ -148,7 +149,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
     try { setMsg({ ok: true, text: await job() }); onSaved(); } catch (e) { setMsg({ ok: false, text: errorOf(e, fallback) }); } finally { setBusy(false); }
   };
   const saveSettings = () => run(async () => {
-    await api.update(form.formId, { name, use, target: target.groups.length || target.include.length || target.exclude.length ? target : null });
+    await api.update(form.formId, { name, use, target: target.groups.length || target.include.length || target.exclude.length ? target : null, limit });
     return '양식 설정을 저장했어요';
   }, '저장하지 못했어요');
   const publish = () => {
@@ -202,6 +203,8 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
           <label className="check"><input type="checkbox" checked={use} onChange={(e) => setUse(e.target.checked)} /> 사원에게 보이기(사용)</label>
           <h4 className="subhead">사용 대상자(조건이 없으면 법인 전원, 신청일 기준)</h4>
           <TargetRuleEditor value={target} onChange={setTarget} date={today} api={targetApi} orgApi={orgApi} codeApi={codeApi} />
+          <h4 className="subhead">신청 한도(진행 중·승인 건을 세고 반려·회수 건은 빼요)</h4>
+          <LimitEditor value={limit} onChange={setLimit} fields={fields} />
           {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy || !name.trim()} onClick={() => void saveSettings()}>설정 저장</button>} />}
         </div>
       </Card>
@@ -287,6 +290,53 @@ const parseOptions = (s: string) => s.split('\n').map((l) => l.trim()).filter(Bo
 });
 const numOrNull = (s: string) => (s === '' || !Number.isSafeInteger(Number(s)) ? null : Number(s));
 
+const PER_FIELD_TYPES: FieldType[] = ['TEXT', 'SELECT', 'EMPLOYEE'];
+
+/**
+ * 양식 신청 한도(#294). 사내 복리후생 규정 값(횟수·금액)이고 법정 기준값이 아니다. 금액 칸은 금액(원) 칸, 기준 칸은 한 줄 글·선택·사원 칸만.
+ * 칸은 지금 편집 중인 칸 구성에서 고른다(서버가 게시된 버전 칸과 다시 맞춰 본다).
+ */
+function LimitEditor({ value, onChange, fields }: { value: FormLimitRule | null; onChange: (v: FormLimitRule | null) => void; fields: FormField[] }) {
+  const money = fields.filter((f) => f.type === 'MONEY');
+  const per = fields.filter((f) => PER_FIELD_TYPES.includes(f.type));
+  const set = (p: Partial<FormLimitRule>) => value && onChange({ ...value, ...p });
+  return (
+    <>
+      <label className="check"><input type="checkbox" checked={!!value}
+        onChange={(e) => onChange(e.target.checked ? { period: 'YEAR', maxCount: 1, maxAmount: null, amountField: null, perField: null } : null)} /> 한도 두기</label>
+      {value && (
+        <div className="form-builder__pair">
+          <label className="field"><span className="field__label">기간</span>
+            <select className="input" value={value.period} onChange={(e) => set({ period: e.target.value as LimitPeriod })}>
+              {(Object.keys(LIMIT_PERIOD_LABEL) as LimitPeriod[]).map((p) => <option key={p} value={p}>{LIMIT_PERIOD_LABEL[p]}</option>)}
+            </select>
+          </label>
+          <label className="field"><span className="field__label">기준 단위</span>
+            <select className="input" value={value.perField ?? ''} onChange={(e) => set({ perField: e.target.value || null })}>
+              <option value="">사원별</option>
+              {per.map((f) => <option key={f.key} value={f.key}>사원 + {f.label}별</option>)}
+            </select>
+          </label>
+          <label className="field"><span className="field__label">횟수 한도(회)</span>
+            <input className="input" type="number" step={1} min={1} value={value.maxCount ?? ''} onChange={(e) => set({ maxCount: numOrNull(e.target.value) })} />
+          </label>
+          <label className="field"><span className="field__label">금액 칸</span>
+            <select className="input" value={value.amountField ?? ''} onChange={(e) => set({ amountField: e.target.value || null, maxAmount: e.target.value ? value.maxAmount : null })}>
+              <option value="">금액 한도 없음</option>
+              {money.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+            </select>
+          </label>
+          {value.amountField && (
+            <label className="field"><span className="field__label">금액 한도(원)</span>
+              <input className="input" type="number" step={1} min={1} value={value.maxAmount ?? ''} onChange={(e) => set({ maxAmount: numOrNull(e.target.value) })} />
+            </label>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 function FieldProps({ field, before, onChange }: { field: FormField; before: FormField[]; onChange: (p: Partial<FormField>) => void }) {
   const [opts, setOpts] = useState(optionsText(field));
   useEffect(() => setOpts(optionsText(field)), [field.key]); // eslint-disable-line react-hooks/exhaustive-deps -- 다른 칸을 고를 때만 다시 채운다
@@ -299,7 +349,9 @@ function FieldProps({ field, before, onChange }: { field: FormField; before: For
       <label className="field"><span className="field__label">칸 키(영문, 양식 안에서 하나)</span>
         <input className="input" maxLength={30} value={field.key} onChange={(e) => onChange({ key: e.target.value })} />
       </label>
-      <label className="check"><input type="checkbox" checked={field.required} onChange={(e) => onChange({ required: e.target.checked })} /> 필수</label>
+      <label className="check"><input type="checkbox" checked={field.required} onChange={(e) => onChange({ required: e.target.checked })} />{' '}
+        {field.type === 'APPROVER_CHECK' ? '필수(체크하지 않으면 최종 승인 불가)' : '필수'}</label>
+      {field.type === 'APPROVER_CHECK' && <p className="muted sm">신청자에게는 보이지 않고, 결재 차례인 결재자만 체크해요. 누가 언제 체크했는지 신청서에 남아요.</p>}
       {(field.type === 'NUMBER' || field.type === 'MONEY') && (
         <div className="form-builder__pair">
           <label className="field"><span className="field__label">최소</span><input className="input" type="number" step={1} value={field.min ?? ''} onChange={(e) => onChange({ min: numOrNull(e.target.value) })} /></label>
@@ -321,8 +373,12 @@ function FieldProps({ field, before, onChange }: { field: FormField; before: For
           </label>
         </>
       )}
-      <ConditionInput title="이 조건일 때만 보이기" value={field.showIf} before={before} onChange={(c) => onChange({ showIf: c })} />
-      <ConditionInput title="이 조건일 때 필수" value={field.requiredIf} before={before} onChange={(c) => onChange({ requiredIf: c })} />
+      {field.type !== 'APPROVER_CHECK' && (
+        <>
+          <ConditionInput title="이 조건일 때만 보이기" value={field.showIf} before={before} onChange={(c) => onChange({ showIf: c })} />
+          <ConditionInput title="이 조건일 때 필수" value={field.requiredIf} before={before} onChange={(c) => onChange({ requiredIf: c })} />
+        </>
+      )}
     </section>
   );
 }

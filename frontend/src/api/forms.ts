@@ -8,12 +8,15 @@ import { registerMockFormRequest } from './overtime';
  * 칸 정의·검증 규칙은 서버 `FormSchema` 와 같다. 화면 검증은 안내용이고 서버가 저장된 버전으로 다시 검증한다(4.2).
  */
 
-/** 칸 종류(4.1). FILE 은 파일 저장소가 연결되기 전이라 서버가 거부해 화면에서 고를 수 없게 한다. */
-export type FieldType = 'TEXT' | 'TEXTAREA' | 'NUMBER' | 'MONEY' | 'DATE' | 'DATE_RANGE' | 'TIME_RANGE' | 'SELECT' | 'CHECKBOX' | 'EMPLOYEE';
+/**
+ * 칸 종류(4.1). FILE 은 파일 저장소가 연결되기 전이라 서버가 거부해 화면에서 고를 수 없게 한다.
+ * APPROVER_CHECK 는 신청자가 아니라 지금 차례 결재자만 체크하는 확인 칸이다(#294, 예: 비과세 요건 확인). 신청 화면에는 그리지 않는다.
+ */
+export type FieldType = 'TEXT' | 'TEXTAREA' | 'NUMBER' | 'MONEY' | 'DATE' | 'DATE_RANGE' | 'TIME_RANGE' | 'SELECT' | 'CHECKBOX' | 'EMPLOYEE' | 'APPROVER_CHECK';
 
 export const FIELD_TYPE_LABEL: Record<FieldType, string> = {
   TEXT: '한 줄 글', TEXTAREA: '여러 줄 글', NUMBER: '숫자', MONEY: '금액(원)', DATE: '날짜', DATE_RANGE: '기간',
-  TIME_RANGE: '시간대', SELECT: '선택', CHECKBOX: '체크', EMPLOYEE: '사원',
+  TIME_RANGE: '시간대', SELECT: '선택', CHECKBOX: '체크', EMPLOYEE: '사원', APPROVER_CHECK: '결재자 확인',
 };
 export const FIELD_TYPES = Object.keys(FIELD_TYPE_LABEL) as FieldType[];
 
@@ -34,12 +37,28 @@ export interface VersionView {
   createdBy: string; createdAt: string;
 }
 
+/**
+ * 양식별 신청 한도(#294, 서버 FormLimit.Rule). 사내 복리후생 규정 값이며 법정 기준값이 아니다.
+ * 기간은 신청일 기준. perField 를 두면 사원 + 그 칸 값(예: 자녀 이름)마다 따로 센다. 진행 중·승인 건만 센다(반려·회수 제외).
+ */
+export type LimitPeriod = 'YEAR' | 'HALF' | 'MONTH' | 'TENURE';
+export const LIMIT_PERIOD_LABEL: Record<LimitPeriod, string> = { YEAR: '연', HALF: '반기', MONTH: '월', TENURE: '재직 중 전체' };
+export interface FormLimitRule { period: LimitPeriod; maxCount: number | null; maxAmount: number | null; amountField: string | null; perField: string | null }
+/** 이번 기간 사용량. perValue = 기준 칸 값(사원별이면 null). remaining* = 그 한도가 없으면 null. */
+export interface FormLimitUsage { perValue: string | null; count: number; amount: number; remainingCount: number | null; remainingAmount: number | null }
+
+/** 결재자 확인 칸 기록. 마지막으로 바꾼 결재자·시각. */
+export interface CheckMark { checked: boolean; empId: number; at: string }
+
 export interface FormView {
   formId: number; formKey: string; requestType: string; name: string; target: TargetRule | null; use: boolean;
-  currentVersion: VersionView | null;
+  currentVersion: VersionView | null; limit: FormLimitRule | null;
 }
 
-export interface AvailableForm { formId: number; name: string; requestType: string; versionId: number; versionNo: number; fields: FormField[] }
+export interface AvailableForm {
+  formId: number; name: string; requestType: string; versionId: number; versionNo: number; fields: FormField[];
+  limit: FormLimitRule | null; usages: FormLimitUsage[];
+}
 
 export type FormRequestStatus = 'IN_PROGRESS' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
 
@@ -49,7 +68,7 @@ export interface FormRequestSummary { requestId: number; formId: number; title: 
 export interface FormRequestDetail {
   requestId: number; formId: number; formName: string; versionId: number; versionNo: number;
   fields: FormField[]; values: Record<string, unknown>; empId: number; title: string; status: FormRequestStatus;
-  submittedAt: string; decidedAt: string | null;
+  submittedAt: string; decidedAt: string | null; checks: Record<string, CheckMark>;
 }
 
 /** 결재선 단계(결재 모듈 템플릿 API). */
@@ -63,8 +82,8 @@ export interface TemplateView { templateId: number; requestType: string; validFr
 
 export interface FormApi {
   forms(): Promise<FormView[]>;
-  create(input: { formKey: string; name: string; target: TargetRule | null }): Promise<FormView>;
-  update(formId: number, input: { name: string; target: TargetRule | null; use: boolean }): Promise<FormView>;
+  create(input: { formKey: string; name: string; target: TargetRule | null; limit?: FormLimitRule | null }): Promise<FormView>;
+  update(formId: number, input: { name: string; target: TargetRule | null; use: boolean; limit: FormLimitRule | null }): Promise<FormView>;
   versions(formId: number): Promise<VersionView[]>;
   createVersion(formId: number, input: { effectiveFrom: string; fields: FormField[]; linkType: LinkType }): Promise<VersionView>;
   templates(requestType: string): Promise<TemplateView[]>;
@@ -73,6 +92,8 @@ export interface FormApi {
   submit(formId: number, values: Record<string, unknown>): Promise<FormRequestDetail>;
   mine(): Promise<FormRequestSummary[]>;
   get(requestId: number): Promise<FormRequestDetail>;
+  /** 결재자 확인 칸 체크(#294). 지금 결재 차례인 결재자만 된다(서버 검사). */
+  check(requestId: number, checks: Record<string, boolean>): Promise<FormRequestDetail>;
 }
 
 export const httpFormApi: FormApi = {
@@ -87,7 +108,51 @@ export const httpFormApi: FormApi = {
   submit: (formId, values) => call('POST', '/form-requests', { formId, values }),
   mine: () => call('GET', '/form-requests/mine'),
   get: (requestId) => call('GET', `/form-requests/${requestId}`),
+  check: (requestId, checks) => call('PUT', `/form-requests/${requestId}/checks`, { checks }),
 };
+
+// ---- 한도(서버 FormLimit 과 같은 규칙. 화면 표시·데모용이고 서버가 다시 센다) ----
+
+/** 남은 한도 안내 한 줄. 예: "연 2회·2,000,000원 중 남은 1회·500,000원". */
+export function limitText(rule: FormLimitRule, u: FormLimitUsage): string {
+  return `${limitMaxText(rule)} 중 남은 ${limitLeftText(u)}`;
+}
+const countAmount = (count: number | null, amount: number | null) =>
+  [count !== null ? `${count}회` : null, amount !== null ? `${amount.toLocaleString('ko-KR')}원` : null].filter(Boolean).join('·');
+/** 예: "연 2회·2,000,000원". */
+export const limitMaxText = (rule: FormLimitRule) => `${LIMIT_PERIOD_LABEL[rule.period]} ${countAmount(rule.maxCount, rule.maxAmount)}`;
+/** 예: "1회·500,000원". */
+export const limitLeftText = (u: FormLimitUsage) => countAmount(u.remainingCount, u.remainingAmount);
+
+/** 아직 쓰지 않은 기준 칸 값의 사용량(한도 그대로). */
+export const unusedLimit = (rule: FormLimitRule, perValue: string | null): FormLimitUsage =>
+  ({ perValue, count: 0, amount: 0, remainingCount: rule.maxCount, remainingAmount: rule.maxAmount });
+
+const periodRange = (p: LimitPeriod, date: string): [string, string] | null => {
+  const [y, m] = date.split('-').map(Number);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (p === 'YEAR') return [`${y}-01-01`, `${y + 1}-01-01`];
+  if (p === 'HALF') return m <= 6 ? [`${y}-01-01`, `${y}-07-01`] : [`${y}-07-01`, `${y + 1}-01-01`];
+  if (p === 'MONTH') return [`${y}-${pad(m)}-01`, m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`];
+  return null;
+};
+
+/** 센 신청서 값들로 기준 칸 값별 사용량(서버 FormLimit.usages 와 같은 규칙). */
+export function limitUsages(rule: FormLimitRule, counted: Record<string, unknown>[]): FormLimitUsage[] {
+  const sum = new Map<string, { count: number; amount: number }>();
+  for (const v of counted) {
+    const key = rule.perField ? String(v[rule.perField] ?? '').trim() : '';
+    const s = sum.get(key) ?? { count: 0, amount: 0 };
+    const a = rule.amountField ? v[rule.amountField] : 0;
+    sum.set(key, { count: s.count + 1, amount: s.amount + (typeof a === 'number' ? a : 0) });
+  }
+  if (!rule.perField && !sum.size) sum.set('', { count: 0, amount: 0 });
+  return [...sum].map(([k, s]) => ({
+    perValue: rule.perField ? k : null, count: s.count, amount: s.amount,
+    remainingCount: rule.maxCount === null ? null : Math.max(0, rule.maxCount - s.count),
+    remainingAmount: rule.maxAmount === null ? null : Math.max(0, rule.maxAmount - s.amount),
+  }));
+}
 
 // ---- 칸 조건(서버 FormSchema.matchesAll 과 같은 규칙: 같은 양식 앞쪽 칸 값 비교, AND) ----
 
@@ -114,6 +179,8 @@ export function visibleFields(fields: FormField[], values: Record<string, unknow
   const shown: Record<string, unknown> = {};
   const out: { field: FormField; required: boolean }[] = [];
   for (const f of fields) {
+    // 결재자 확인 칸은 신청자가 채우지 않는다(서버도 신청 값으로 받지 않는다).
+    if (f.type === 'APPROVER_CHECK') continue;
     if (!matchesAll(f.showIf, shown)) continue;
     if (normalized[f.key] !== undefined) shown[f.key] = normalized[f.key];
     out.push({ field: f, required: f.required || (!!f.requiredIf?.length && matchesAll(f.requiredIf, shown)) });
@@ -197,28 +264,36 @@ export function createMockFormApi(opts: {
   const current = (formId: number) => versions.filter((v) => v.formId === formId && v.effectiveFrom <= today)
     .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0] ?? null;
   const view = (f: Omit<FormView, 'currentVersion'>): FormView => structuredClone({ ...f, currentVersion: current(f.formId) });
+  /** 한도에 세는 신청서 값: 같은 양식·이 사원·진행 중·승인, 기간 안(신청일 기준). 반려·회수는 세지 않는다. */
+  const counted = (formId: number, rule: FormLimitRule) => {
+    const range = periodRange(rule.period, today);
+    return requests.filter((r) => r.formId === formId && r.empId === empId && (r.status === 'IN_PROGRESS' || r.status === 'APPROVED')
+      && (!range || (r.submittedAt.slice(0, 10) >= range[0] && r.submittedAt.slice(0, 10) < range[1]))).map((r) => r.values);
+  };
   const find = (formId: number) => {
     const f = forms.find((x) => x.formId === formId);
     if (!f) throw new Error('양식을 찾을 수 없어요');
     return f;
   };
   // 시드: 경조사 신청
-  forms.push({ formId: 1, formKey: 'CONDOLENCE', requestType: 'CUSTOM:CONDOLENCE', name: '경조사 신청', target: null, use: true });
+  forms.push({ formId: 1, formKey: 'CONDOLENCE', requestType: 'CUSTOM:CONDOLENCE', name: '경조사 신청', target: null, use: true, limit: null });
   versions.push({ formId: 1, versionId: 1, versionNo: 1, effectiveFrom: '2026-01-01', fields: CONDOLENCE_FIELDS, linkType: 'NONE', createdBy: 'seed', createdAt: '2026-01-01T00:00:00' });
   templates.push({ templateId: 1, requestType: 'CUSTOM:CONDOLENCE', validFrom: '2026-01-01', validTo: null, createdBy: 'seed', steps: [{ approverKind: 'DEPT_HEAD', approverRef: null, skipIfSelf: true }] });
 
   return {
     forms: async () => forms.map(view),
-    create: async ({ formKey, name, target }) => {
+    create: async ({ formKey, name, target, limit = null }) => {
       if (!/^[A-Z][A-Z0-9_]{0,19}$/.test(formKey)) throw new Error('양식 키는 영문 대문자로 시작하는 20자 이내 대문자·숫자·_ 예요');
       if (forms.some((f) => f.formKey === formKey)) throw new Error('이미 있는 양식 키예요');
-      const f = { formId: ++seq, formKey, requestType: `CUSTOM:${formKey}`, name: name.trim(), target, use: true };
+      const f = { formId: ++seq, formKey, requestType: `CUSTOM:${formKey}`, name: name.trim(), target, use: true, limit };
       forms.push(f);
       return view(f);
     },
-    update: async (formId, { name, target, use }) => {
+    update: async (formId, { name, target, use, limit }) => {
       const f = find(formId);
-      Object.assign(f, { name: name.trim(), target, use });
+      if (limit && limit.maxCount === null && limit.maxAmount === null) throw new Error('한도는 횟수나 금액 중 하나 이상 정해 주세요');
+      if (limit && (limit.maxAmount !== null) !== !!limit.amountField) throw new Error('금액 한도와 금액 칸은 함께 정해 주세요');
+      Object.assign(f, { name: name.trim(), target, use, limit });
       return view(f);
     },
     versions: async (formId) => structuredClone(versions.filter((v) => v.formId === formId)).reverse(),
@@ -241,7 +316,8 @@ export function createMockFormApi(opts: {
     },
     available: async () => forms.filter((f) => f.use && current(f.formId)).map((f) => {
       const v = current(f.formId)!;
-      return structuredClone({ formId: f.formId, name: f.name, requestType: f.requestType, versionId: v.versionId, versionNo: v.versionNo, fields: v.fields });
+      return structuredClone({ formId: f.formId, name: f.name, requestType: f.requestType, versionId: v.versionId, versionNo: v.versionNo, fields: v.fields,
+        limit: f.limit, usages: f.limit ? limitUsages(f.limit, counted(f.formId, f.limit)) : [] });
     }),
     submit: async (formId, values) => {
       const f = find(formId);
@@ -249,9 +325,18 @@ export function createMockFormApi(opts: {
       if (!v || !f.use) throw new Error('지금 쓸 수 없는 양식이에요');
       const checked = collectValues(v.fields, values);
       if (checked.error) throw new Error(checked.error);
+      if (f.limit) {
+        const rule = f.limit;
+        const per = rule.perField ? String(checked.values[rule.perField] ?? '').trim() : null;
+        const used = limitUsages(rule, counted(formId, rule)).find((u) => u.perValue === per) ?? unusedLimit(rule, per);
+        const a = rule.amountField ? checked.values[rule.amountField] : 0;
+        const amount = typeof a === 'number' ? a : 0;
+        if (rule.maxCount !== null && used.count + 1 > rule.maxCount) throw new Error(`${LIMIT_PERIOD_LABEL[rule.period]} ${rule.maxCount}회까지 신청할 수 있어요`);
+        if (rule.maxAmount !== null && used.amount + amount > rule.maxAmount) throw new Error(`${LIMIT_PERIOD_LABEL[rule.period]} ${rule.maxAmount}원까지 신청할 수 있어요`);
+      }
       const r: FormRequestDetail = {
         requestId: ++seq, formId, formName: f.name, versionId: v.versionId, versionNo: v.versionNo, fields: structuredClone(v.fields),
-        values: checked.values, empId, title: f.name, status: 'IN_PROGRESS', submittedAt: stamp(), decidedAt: null,
+        values: checked.values, empId, title: f.name, status: 'IN_PROGRESS', submittedAt: stamp(), decidedAt: null, checks: {},
       };
       requests.push(r);
       opts.registerApproval?.(f.requestType, structuredClone(r), (status, decidedAt) => {
@@ -264,6 +349,16 @@ export function createMockFormApi(opts: {
     get: async (requestId) => {
       const r = requests.find((x) => x.requestId === requestId);
       if (!r) throw new Error('신청서를 찾을 수 없어요');
+      return structuredClone(r);
+    },
+    check: async (requestId, checks) => {
+      const r = requests.find((x) => x.requestId === requestId);
+      if (!r) throw new Error('신청서를 찾을 수 없어요');
+      if (r.status !== 'IN_PROGRESS') throw new Error('결재 중인 신청서만 확인할 수 있어요');
+      for (const [key, on] of Object.entries(checks)) {
+        if (!r.fields.some((f) => f.key === key && f.type === 'APPROVER_CHECK')) throw new Error('결재자 확인 칸이 아니에요');
+        r.checks[key] = { checked: on, empId, at: stamp() };
+      }
       return structuredClone(r);
     },
   };
