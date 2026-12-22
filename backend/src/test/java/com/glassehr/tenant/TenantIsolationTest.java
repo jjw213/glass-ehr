@@ -379,6 +379,8 @@ class TenantIsolationTest {
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/employees/" + otherEmp + "/record-changes").cookie(s))
                 .andExpect(status().isNotFound());
+        mvc.perform(get("/api/employees/" + otherEmp + "/contract-deliveries").cookie(s))
+                .andExpect(status().isNotFound()); // #296 근로계약서 전자 교부 기록
         // #295 인사기록카드 PDF: 한 사람·일괄 모두 다른 고객사 법인 사원이면 404, 출력 기록은 남지 않는다.
         mvc.perform(get("/api/employees/" + otherEmp + "/hr-card").cookie(s)).andExpect(status().isNotFound());
         mvc.perform(csrf(post("/api/hr-cards/print")).cookie(s).contentType(MediaType.APPLICATION_JSON)

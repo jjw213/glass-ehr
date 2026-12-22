@@ -37,6 +37,13 @@ class DocTemplateEngineTest {
     }
 
     @Test
+    void 근로계약서_기본_양식은_문서_발급일을_교부일로_표시하지_않는다() {
+        assertThat(DocKind.LABOR_CONTRACT.defaultBody())
+                .contains("발급일 {{document.issueDate}}")
+                .doesNotContain("교부일");
+    }
+
+    @Test
     void 필드를_치환하고_값은_HTML_이스케이프한다() {
         String out = DocTemplateEngine.render("<p>{{employee.name}} / {{ enter.name }}</p>", data(), Map.of());
         assertThat(out).isEqualTo("<p>Hong &lt;b&gt;&amp;&lt;/b&gt; / Demo Co</p>");

@@ -89,6 +89,8 @@ glassehr:
   contract:
     expiry-alert-days: ${CONTRACT_EXPIRY_ALERT_DAYS:30}
     fixed-term-limit-alert-days: ${CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS:30}
+    # 근로계약서 전자 교부(#296) 미확인 재알림 최대 횟수(3일 간격). 운영 설정.
+    e-delivery-remind-max: ${CONTRACT_EDELIVERY_REMIND_MAX:3}
   # 근로자대표 서면합의서(#27). 만료 예정 알림 기간(일)과 첨부 1건 최대 크기(바이트). 법정 수치가 아니라 운영 설정이다.
   # 첨부 크기를 키우면 spring.servlet.multipart 한도도 함께 키운다.
   agreement:

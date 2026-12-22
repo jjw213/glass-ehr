@@ -53,7 +53,12 @@ public enum EnterSettingKey {
      * 비밀번호 최소 길이(#255, 저장소 주인 결정 2026-12-07). 관리자는 8 이상으로만 올릴 수 있다(8 미만 저장 거부).
      * 상한 64 는 BCrypt 72바이트 한도 안에서 영문으로 채울 수 있는 운영 한계다. 규칙 검사는 {@link com.glassehr.auth.PasswordPolicy}.
      */
-    PASSWORD_MIN_LENGTH("glassehr.auth.password-min-length", "비밀번호 최소 길이", "자", 8, 64);
+    PASSWORD_MIN_LENGTH("glassehr.auth.password-min-length", "비밀번호 최소 길이", "자", 8, 64),
+    /**
+     * 근로계약서 전자 교부 미확인 재알림 최대 횟수(#296, 3일 간격). 0 이면 재알림하지 않는다. 법정 수치가 아니라 운영 설정이다.
+     */
+    CONTRACT_EDELIVERY_REMIND_MAX("glassehr.contract.e-delivery-remind-max", "근로계약서 미확인 재알림 최대 횟수", "회",
+            0, 30);
 
     final String property;
     final String label;

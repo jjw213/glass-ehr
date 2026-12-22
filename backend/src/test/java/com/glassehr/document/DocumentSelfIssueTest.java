@@ -170,6 +170,21 @@ class DocumentSelfIssueTest {
     }
 
     @Test
+    void 근로계약서는_내_발급_기록에서_제외하고_직접_내려받기도_차단한다() {
+        var contract = new DocumentStore.Issue(98L, "DOC-1", 20L, 30L, "LABOR_CONTRACT", 5L,
+                "E005", "예시사원", null, "0".repeat(64), "u1", AT);
+        var cert = new DocumentStore.Issue(99L, "DOC-2", 21L, 31L, "EMPLOYMENT_CERT", 5L,
+                "E005", "예시사원", null, "0".repeat(64), "u1", AT);
+        when(store.issues(A, 5L)).thenReturn(List.of(contract, cert));
+        when(store.issue(A, 98L)).thenReturn(Optional.of(contract));
+
+        assertThat(service.myIssues(A, 5L)).extracting(DocumentDtos.IssueView::issueId).containsExactly(99L);
+        assertThatThrownBy(() -> service.myDownload(A, 5L, 98L))
+                .isInstanceOfSatisfying(DocumentException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(store, never()).issuePdf(A, 98L);
+    }
+
+    @Test
     void 내_문서_내려받기는_본인_문서만이고_다른_사원_문서는_404다() {
         when(store.issue(A, 99L)).thenReturn(Optional.of(new DocumentStore.Issue(99L, "DOC-1", 20L, 30L,
                 "EMPLOYMENT_CERT", 5L, "E005", "예시사원", null, "0".repeat(64), "u1", AT)));
