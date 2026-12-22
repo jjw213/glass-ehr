@@ -41,7 +41,31 @@ export interface SendInput {
   empId: number; track: PromotionTrack; useEndDate: string; stage: PromotionStage; deliveryMethod: DeliveryMethod; useDates?: string[];
 }
 
-export interface LeavePromotionApi {
+/**
+ * 지정일 출근 노무수령 거부 통지 (#291). 2차 지정 통보로 정한 날에 출근하면 서버가 출근 타각 때 남기거나(PUNCH),
+ * 근태 담당이 수동으로 남긴다(MANUAL). 기록은 수정·삭제할 수 없고 사원 확인 시각만 한 번 남는다.
+ */
+export type RefusalChannel = 'PUNCH' | 'MANUAL';
+export const CHANNEL_LABEL: Record<RefusalChannel, string> = { PUNCH: '출근 타각', MANUAL: '관리자 수동' };
+
+export interface RefusalNotice {
+  refusalId: number; empId: number; designatedDate: string; channel: RefusalChannel; notifiedAt: string;
+  notifiedBy: string; noticeText: string; acknowledgedAt: string | null;
+}
+
+/** 근태 담당 화면 한 줄: 그날 지정일인 사원, 첫 출근 타각, 통지·확인. */
+export interface DesignatedDayRow {
+  empId: number; empNo: string; name: string; firstInAt: string | null; notice: RefusalNotice | null;
+}
+
+export interface RefusalApi {
+  refusalMine(): Promise<{ notice: RefusalNotice | null }>;
+  ackRefusal(refusalId: number): Promise<RefusalNotice>;
+  refusalDay(date: string): Promise<DesignatedDayRow[]>;
+  manualRefusal(empId: number): Promise<RefusalNotice>;
+}
+
+export interface LeavePromotionApi extends Partial<RefusalApi> {
   forEmployee(empId: number): Promise<PromotionTarget[]>;
   targets(overdueOnly: boolean): Promise<PromotionTarget[]>;
   send(input: SendInput): Promise<PromotionNotice>;
@@ -49,7 +73,11 @@ export interface LeavePromotionApi {
   submitPlan(noticeId: number, useDates: string[]): Promise<PromotionNotice>;
 }
 
-export const httpLeavePromotionApi: LeavePromotionApi = {
+export const httpLeavePromotionApi: LeavePromotionApi & RefusalApi = {
+  refusalMine: () => call('GET', '/attendance/leave-promotion-refusals/mine'),
+  ackRefusal: (refusalId) => call('POST', `/attendance/leave-promotion-refusals/${refusalId}/ack`, {}),
+  refusalDay: (date) => call('GET', `/attendance/leave-promotion-refusals?date=${encodeURIComponent(date)}`),
+  manualRefusal: (empId) => call('POST', '/attendance/leave-promotion-refusals/manual', { empId }),
   forEmployee: (empId) => call('GET', `/attendance/annual-leave-promotions?empId=${empId}`),
   targets: (overdueOnly) => call('GET', `/attendance/annual-leave-promotions/targets?overdueOnly=${overdueOnly}`),
   send: (input) => call('POST', '/attendance/annual-leave-promotions/notices', input),
@@ -119,5 +147,32 @@ export function createMockLeavePromotionApi(targets: PromotionTarget[] = []): Le
   };
 }
 
+/** 데모·테스트용 지정일 통지 메모리 API. rows 는 그날 지정일 사원(통지는 manualRefusal 로 생긴다). */
+export function createMockRefusalApi(rows: DesignatedDayRow[] = [], mine: RefusalNotice | null = null): RefusalApi {
+  let list = rows.map((r) => ({ ...r }));
+  let my = mine;
+  let seq = 1;
+  return {
+    refusalMine: async () => ({ notice: my }),
+    ackRefusal: async (refusalId) => {
+      if (!my || my.refusalId !== refusalId) throw new Error('통지를 찾을 수 없어요');
+      my = { ...my, acknowledgedAt: my.acknowledgedAt ?? '2099-01-01T09:05:00+09:00' };
+      return my;
+    },
+    refusalDay: async () => list,
+    manualRefusal: async (empId) => {
+      const r = list.find((x) => x.empId === empId);
+      if (!r) throw new Error('오늘은 이 사원의 연차 사용 시기 지정일이 아니에요');
+      if (r.notice) throw new Error('오늘 이미 통지했어요');
+      const notice: RefusalNotice = {
+        refusalId: seq++, empId, designatedDate: '2099-01-01', channel: 'MANUAL', notifiedAt: '2099-01-01T09:00:00+09:00',
+        notifiedBy: 'mock', noticeText: '오늘은 연차 사용시기로 지정된 날이라 근로를 제공받지 않습니다.', acknowledgedAt: null,
+      };
+      list = list.map((x) => (x === r ? { ...x, notice } : x));
+      return notice;
+    },
+  };
+}
+
 export const leavePromotionApi: LeavePromotionApi = import.meta.env.VITE_API === 'mock'
-  ? createMockLeavePromotionApi() : httpLeavePromotionApi;
+  ? { ...createMockLeavePromotionApi(), ...createMockRefusalApi() } : httpLeavePromotionApi;

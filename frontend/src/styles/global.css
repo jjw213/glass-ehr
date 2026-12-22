@@ -1084,6 +1084,7 @@ select.input option { color: #1a1a1a; }
 .leave-cal__item--APPROVED { background: rgba(60, 190, 120, .3); }
 .leave-month { display: flex; align-items: center; gap: 8px; }
 .approval-doc { display: flex; flex-direction: column; gap: 10px; }
+.approval-doc__warning { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .approval-doc h4 { margin: 6px 0 0; font-size: 14px; }
 .approval-steps, .approval-history { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .appt-table tbody tr { cursor: default; }

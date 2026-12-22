@@ -1,6 +1,7 @@
 package com.glassehr.overtime;
 
 import com.glassehr.approval.ApprovalCompletionHandler;
+import com.glassehr.attendance.LeavePromoRefusalService;
 import com.glassehr.attendance.WorkHoursService;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
@@ -32,18 +33,28 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     private final OvertimeCompensationService compensation;
     private final WorkPeriodGuard periods;
     private final WorkHoursService workHours;
+    /** 연차 촉진 지정일 경고(#291). null 이면 경고 없음(기존 단위 테스트용 생성자). */
+    private final LeavePromoRefusalService designated;
     private final Clock clock;
 
     @Autowired
     public OvertimeApprovalHandler(OvertimeRequestRepository requests, EmployeeRepository employees,
             OvertimeLimitChecker limits, OvertimeCompensationService compensation, WorkPeriodGuard periods,
-            WorkHoursService workHours) {
-        this(requests, employees, limits, compensation, periods, workHours, Clock.system(ZoneId.of("Asia/Seoul")));
+            WorkHoursService workHours, LeavePromoRefusalService designated) {
+        this(requests, employees, limits, compensation, periods, workHours, designated,
+                Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     OvertimeApprovalHandler(OvertimeRequestRepository requests, EmployeeRepository employees,
             OvertimeLimitChecker limits, OvertimeCompensationService compensation, WorkPeriodGuard periods,
             WorkHoursService workHours, Clock clock) {
+        this(requests, employees, limits, compensation, periods, workHours, null, clock);
+    }
+
+    OvertimeApprovalHandler(OvertimeRequestRepository requests, EmployeeRepository employees,
+            OvertimeLimitChecker limits, OvertimeCompensationService compensation, WorkPeriodGuard periods,
+            WorkHoursService workHours, LeavePromoRefusalService designated, Clock clock) {
+        this.designated = designated;
         this.periods = periods;
         this.workHours = workHours;
         this.requests = requests;
@@ -73,7 +84,21 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     public RequestView requestDetail(String enterCd, long requestRef) {
         OvertimeRequest r = requests.findByEnterCdAndRequestId(enterCd, requestRef)
                 .orElseThrow(() -> new IllegalStateException("연장·휴일근로 신청이 없어요: " + requestRef));
-        return view(r);
+        RequestView v = view(r);
+        String warn = warning(enterCd, r);
+        return warn == null ? v : new RequestView(v.requestId(), v.empId(), v.workKind(), v.workDate(), v.startAt(),
+                v.endAt(), v.breakMinutes(), v.plannedMinutes(), v.reason(), v.status(), v.requestedAt(),
+                v.decidedAt(), v.approvalId(), v.compMethod(), warn);
+    }
+
+    /** #291: 근로일이 신청자의 연차 사용 시기 지정일이면 경고. 결재는 이 값이 있으면 승인 사유를 요구한다. */
+    @Override
+    public String approvalWarning(String enterCd, long requestRef) {
+        return requests.findByEnterCdAndRequestId(enterCd, requestRef).map(r -> warning(enterCd, r)).orElse(null);
+    }
+
+    private String warning(String enterCd, OvertimeRequest r) {
+        return designated == null ? null : designated.warning(enterCd, r.getEmpId(), r.getWorkDate());
     }
 
     /** enterCd 는 결재 문서 법인. 신청·사원·집계·승인 합계 모두 이 법인 것만 본다(#126·#127). */
@@ -139,6 +164,6 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     private static RequestView view(OvertimeRequest r) {
         return new RequestView(r.getRequestId(), r.getEmpId(), r.getWorkKind(), r.getWorkDate(), r.getStartAt(),
                 r.getEndAt(), r.getBreakMinutes(), r.getPlannedMinutes(), r.getReason(), r.getStatus(),
-                r.getRequestedAt(), r.getDecidedAt(), null, r.getCompMethod());
+                r.getRequestedAt(), r.getDecidedAt(), null, r.getCompMethod(), null);
     }
 }

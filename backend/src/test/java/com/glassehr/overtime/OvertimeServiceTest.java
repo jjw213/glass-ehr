@@ -193,6 +193,43 @@ class OvertimeServiceTest {
     }
 
     @Test
+    void 연차_촉진_지정일에_연장근로를_신청하면_경고를_돌려주고_결재에도_경고한다() {
+        com.glassehr.attendance.LeavePromoRefusalService designated =
+                mock(com.glassehr.attendance.LeavePromoRefusalService.class);
+        LocalDate day = EVENING.toLocalDate();
+        when(designated.warning(ENTER, EMP, day)).thenReturn(day + "은 연차 사용 시기 지정일이에요.");
+        service = new OvertimeService(requests, auths, approvals, employees, policies, compensation, designated, CLOCK);
+
+        var v = service.create(create(EVENING, EVENING.plusHours(2), 0), me);
+        assertThat(v.designatedLeaveWarning()).contains("지정일");
+        verify(approvals).submit(eq(ENTER), eq("OVERTIME"), eq(11L), any(), eq(EMP));
+
+        OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
+                mock(OvertimeLimitChecker.class), compensation, mock(com.glassehr.workperiod.WorkPeriodGuard.class),
+                mock(WorkHoursService.class), designated, CLOCK);
+        OvertimeRequest r = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME, EVENING,
+                EVENING.plusHours(2), 0, "사유", EVENING.minusDays(1));
+        ReflectionTestUtils.setField(r, "requestId", 11L);
+        when(requests.findByEnterCdAndRequestId(ENTER, 11L)).thenReturn(Optional.of(r));
+        assertThat(handler.approvalWarning(ENTER, 11L)).contains("지정일");
+        assertThat(handler.requestDetail(ENTER, 11L).designatedLeaveWarning()).contains("지정일");
+    }
+
+    @Test
+    void 지정일이_아니면_연장근로_신청_경고가_없다() {
+        com.glassehr.attendance.LeavePromoRefusalService designated =
+                mock(com.glassehr.attendance.LeavePromoRefusalService.class);
+        service = new OvertimeService(requests, auths, approvals, employees, policies, compensation, designated, CLOCK);
+        assertThat(service.create(create(EVENING, EVENING.plusHours(2), 0), me).designatedLeaveWarning()).isNull();
+        OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
+                mock(OvertimeLimitChecker.class), compensation, mock(com.glassehr.workperiod.WorkPeriodGuard.class),
+                mock(WorkHoursService.class), designated, CLOCK);
+        when(requests.findByEnterCdAndRequestId(ENTER, 11L)).thenReturn(Optional.of(new OvertimeRequest(ENTER, EMP,
+                OvertimeRequest.Kind.OVERTIME, EVENING, EVENING.plusHours(2), 0, "사유", EVENING.minusDays(1))));
+        assertThat(handler.approvalWarning(ENTER, 11L)).isNull();
+    }
+
+    @Test
     void 결재_결과를_신청_상태에_반영하고_승인_전에_한도를_검사한다() {
         OvertimeLimitChecker limits = mock(OvertimeLimitChecker.class);
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees, limits, compensation,

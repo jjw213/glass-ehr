@@ -1,5 +1,6 @@
 package com.glassehr.overtime;
 
+import com.glassehr.attendance.LeavePromoRefusalService;
 import com.glassehr.approval.ApprovalDoc;
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.approval.ApprovalService;
@@ -45,18 +46,27 @@ public class OvertimeService {
     private final EmployeeRepository employees;
     private final WorkPolicyService policies;
     private final OvertimeCompensationService compensation;
+    /** 연차 촉진 지정일 경고(#291). null 이면 경고 없음(기존 단위 테스트용 생성자). */
+    private final LeavePromoRefusalService designated;
     private final Clock clock;
 
     @Autowired
     public OvertimeService(OvertimeRequestRepository requests, SpecialOvertimeAuthRepository auths,
             ApprovalService approvals, EmployeeRepository employees, WorkPolicyService policies,
-            OvertimeCompensationService compensation) {
-        this(requests, auths, approvals, employees, policies, compensation, Clock.system(SEOUL));
+            OvertimeCompensationService compensation, LeavePromoRefusalService designated) {
+        this(requests, auths, approvals, employees, policies, compensation, designated, Clock.system(SEOUL));
     }
 
     OvertimeService(OvertimeRequestRepository requests, SpecialOvertimeAuthRepository auths,
             ApprovalService approvals, EmployeeRepository employees, WorkPolicyService policies,
             OvertimeCompensationService compensation, Clock clock) {
+        this(requests, auths, approvals, employees, policies, compensation, null, clock);
+    }
+
+    OvertimeService(OvertimeRequestRepository requests, SpecialOvertimeAuthRepository auths,
+            ApprovalService approvals, EmployeeRepository employees, WorkPolicyService policies,
+            OvertimeCompensationService compensation, LeavePromoRefusalService designated, Clock clock) {
+        this.designated = designated;
         this.policies = policies;
         this.compensation = compensation;
         this.requests = requests;
@@ -108,7 +118,16 @@ public class OvertimeService {
                 + r.getWorkDate() + " " + start.format(HM) + "~" + end.format(HM);
         long approvalId = approvals.submit(enterCd, OvertimeApprovalHandler.REQUEST_TYPE, r.getRequestId(), title,
                 emp);
-        return view(r, approvalId);
+        RequestView v = view(r, approvalId);
+        // #291: 연차 사용 시기 지정일(근로기준법 제61조 제1항 제2호)에 근로를 신청하면 막지 않고 경고를 돌려준다.
+        String warn = designated == null ? null : designated.warning(enterCd, emp, r.getWorkDate());
+        return warn == null ? v : withWarning(v, warn);
+    }
+
+    private static RequestView withWarning(RequestView v, String warn) {
+        return new RequestView(v.requestId(), v.empId(), v.workKind(), v.workDate(), v.startAt(), v.endAt(),
+                v.breakMinutes(), v.plannedMinutes(), v.reason(), v.status(), v.requestedAt(), v.decidedAt(),
+                v.approvalId(), v.compMethod(), warn);
     }
 
     @Transactional(readOnly = true)
@@ -210,7 +229,7 @@ public class OvertimeService {
     private static RequestView view(OvertimeRequest r, Long approvalId) {
         return new RequestView(r.getRequestId(), r.getEmpId(), r.getWorkKind(), r.getWorkDate(), r.getStartAt(),
                 r.getEndAt(), r.getBreakMinutes(), r.getPlannedMinutes(), r.getReason(), r.getStatus(),
-                r.getRequestedAt(), r.getDecidedAt(), approvalId, r.getCompMethod());
+                r.getRequestedAt(), r.getDecidedAt(), approvalId, r.getCompMethod(), null);
     }
 
     private static AuthView authView(SpecialOvertimeAuth a) {

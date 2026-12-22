@@ -49,6 +49,17 @@ public interface AnnualLeavePromotionMapper {
             @Param("from") LocalDate from, @Param("to") LocalDate to);
 
     /**
+     * 2차 지정 통보(SECOND)로 회사가 사용 시기로 지정한 날(지정일)인 사원과 그 통지(#291).
+     * empId 가 null 이면 법인 전체. 같은 사원·날짜가 여러 통지에 있으면 가장 최근 통지 하나.
+     */
+    List<DesignatedRow> findDesignated(@Param("enterCd") String enterCd, @Param("empId") Long empId,
+            @Param("date") LocalDate date);
+
+    /** 지정일 한 건: 사원과 2차 통지 ID. */
+    record DesignatedRow(long empId, long noticeId) {
+    }
+
+    /**
      * 통지 한 건. 미사용 일수 = unusedDaysNum / unusedDaysDen(발송 당시).
      *
      * @param stage          FIRST(1차 촉구) / SECOND(2차 지정 통보)

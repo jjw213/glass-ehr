@@ -816,6 +816,19 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 연차_지정일_노무수령_거부_수동_통지는_다른_고객사_사원에게_404() throws Exception {
+        // #291: 법인은 세션에서만 꺼낸다. 다른 고객사 사원 ID 로 수동 통지·확인을 하면 404, 기록이 생기지 않는다.
+        Cookie t1 = session("T001", A, adminId);
+        mvc.perform(csrf(post("/api/attendance/leave-promotion-refusals/manual")).cookie(t1)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"empId\":" + otherEmp + "}")).andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/attendance/leave-promotion-refusals/999999999/ack")).cookie(t1))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM leave_promo_refusal WHERE emp_id = ?", Integer.class,
+                otherEmp)).isZero();
+    }
+
+    @Test
     void 대상자_조건_미리보기는_세션_법인_사원만_보고_다른_법인_사원은_넣을_수_없다() throws Exception {
         // #212: 조건 없는 미리보기에 다른 고객사 사원이 나오지 않고, 포함 목록에 넣으면 없는 사원(400).
         Cookie t1 = session("T001", A, adminId);

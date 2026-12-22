@@ -1,7 +1,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { canSubmitPlan, createMockLeavePromotionApi, parseDates, type PromotionNotice, type PromotionTarget } from '../api/leavePromotion';
+import {
+  canSubmitPlan, createMockLeavePromotionApi, createMockRefusalApi, parseDates, type PromotionNotice, type PromotionTarget, type RefusalNotice,
+} from '../api/leavePromotion';
+import { LeavePromoRefusalNotice } from '../components/LeavePromoRefusalNotice';
 import { navFor } from '../nav';
 import { LeavePromotionWorkspace } from './LeavePromotionPage';
 
@@ -130,5 +133,71 @@ describe('LeavePromotionWorkspace', () => {
     await flush();
     expect(submit).toHaveBeenCalledWith(7, ['2099-08-01', '2099-08-02']);
     expect(host.textContent).toContain('제출한 사용 시기: 2099-08-01, 2099-08-02');
+  });
+
+  it('근태 담당은 지정일 출근자를 보고 통지 없는 사원에게 수동 통지한다 (#291)', async () => {
+    const refusal = createMockRefusalApi([
+      { empId: 5, empNo: 'E0005', name: '가짜사원', firstInAt: '2099-07-11T08:50:00+09:00', notice: null },
+    ]);
+    const manual = vi.spyOn(refusal, 'manualRefusal');
+    const api = { ...createMockLeavePromotionApi([]), ...refusal };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite />));
+    await flush();
+    expect(host.textContent).toContain('통지 없음');
+    click('수동 통지');
+    await flush();
+    expect(manual).toHaveBeenCalledWith(5);
+    expect(host.textContent).toContain('관리자 수동');
+    expect(host.textContent).toContain('확인 전');
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === '수동 통지')).toBe(false);
+  });
+
+  it('쓰기 권한이 없으면 지정일 현황만 보고 수동 통지는 못 한다 (#291)', async () => {
+    const api = { ...createMockLeavePromotionApi([]), ...createMockRefusalApi([
+      { empId: 5, empNo: 'E0005', name: '가짜사원', firstInAt: null, notice: null },
+    ]) };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite={false} />));
+    await flush();
+    expect(host.textContent).toContain('가짜사원');
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === '수동 통지')).toBe(false);
+  });
+});
+
+describe('LeavePromoRefusalNotice', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  const mine: RefusalNotice = {
+    refusalId: 3, empId: 5, designatedDate: TODAY, channel: 'PUNCH', notifiedAt: '2099-07-11T08:50:00+09:00', notifiedBy: 'system',
+    noticeText: '오늘은 연차 사용시기로 지정된 날이라 근로를 제공받지 않습니다. 업무를 중단하고 퇴근해 주세요', acknowledgedAt: null,
+  };
+
+  it('지정일 통지 문구를 띄우고 사원이 확인하면 확인 시각을 보여 준다 (#291)', async () => {
+    const api = createMockRefusalApi([], mine);
+    const ack = vi.spyOn(api, 'ackRefusal');
+    await act(async () => root.render(<LeavePromoRefusalNotice api={api} />));
+    await flush();
+    expect(host.textContent).toContain('업무를 중단하고 퇴근해 주세요');
+    const b = [...host.querySelectorAll('button')].find((x) => x.textContent === '확인했어요')!;
+    await act(async () => b.click());
+    await flush();
+    expect(ack).toHaveBeenCalledWith(3);
+    expect(host.textContent).toContain('확인했어요');
+    expect(host.querySelector('button')).toBeNull();
+  });
+
+  it('지정일 통지가 없으면 아무것도 그리지 않는다 (#291)', async () => {
+    await act(async () => root.render(<LeavePromoRefusalNotice api={createMockRefusalApi([], null)} />));
+    await flush();
+    expect(host.textContent).toBe('');
   });
 });
