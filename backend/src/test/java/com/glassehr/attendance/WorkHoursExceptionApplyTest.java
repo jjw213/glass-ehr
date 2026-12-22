@@ -22,6 +22,15 @@ class WorkHoursExceptionApplyTest {
     }
 
     @Test
+    void 야간_근무에서_다음_날_새벽_외출을_차감한다() {
+        LocalDate tomorrow = DAY.plusDays(1);
+        Interval night = new Interval(DAY.atTime(22, 0), tomorrow.atTime(7, 0));
+        assertThat(WorkHoursService.applyExceptions(night, List.of(outing(1560, 1620)), new LinkedHashSet<>()))
+                .containsExactly(new Interval(night.start(), tomorrow.atTime(2, 0)),
+                        new Interval(tomorrow.atTime(3, 0), night.end()));
+    }
+
+    @Test
     void 외출_구간을_빼서_근무_구간이_둘로_나뉜다() {
         Set<String> issues = new LinkedHashSet<>();
         List<Interval> out = WorkHoursService.applyExceptions(DEEMED, List.of(outing(14 * 60, 15 * 60 + 30)), issues);

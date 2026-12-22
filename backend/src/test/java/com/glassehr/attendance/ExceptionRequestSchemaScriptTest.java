@@ -36,6 +36,7 @@ class ExceptionRequestSchemaScriptTest {
     void 구분과_상태는_DB와_enum이_같다() throws IOException {
         String v103 = sql("db/oracle/V103__attendance_exception_code_outing_cancel.sql");
         assertThat(v103).doesNotContain("{")
+                .contains("outing_start_min BETWEEN 0 AND 2878", "outing_end_min BETWEEN 1 AND 2879")
                 .contains("exception_kind IN (" + quotedList(AttendanceExceptionRequest.Kind.values()) + ")")
                 .contains("status IN (" + quotedList(AttendanceExceptionRequest.Status.values()) + ")")
                 .contains("status IN (" + quotedList(AttendanceExceptionCancel.Status.values()) + ")")

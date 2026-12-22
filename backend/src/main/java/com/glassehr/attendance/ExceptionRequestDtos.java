@@ -16,7 +16,7 @@ public final class ExceptionRequestDtos {
 
     /**
      * 신청. code 는 근태코드(ATTENDANCE_TYPE) 값이고 처리방식(결근·지각·조퇴·외출)으로 동작이 정해진다.
-     * minutes 는 지각·조퇴만, outingStartMin·outingEndMin(근무일 0시부터 분, 끝이 다음 날이면 1440 이상)은 외출만.
+     * minutes 는 지각·조퇴만, outingStartMin·outingEndMin(근무일 0시부터 분, 각 시각이 다음 날이면 1440 이상)은 외출만.
      * empId 는 관리자 대리 등록(/proxy)에서만 쓰고 본인 신청에서는 무시한다(사원은 로그인 사용자).
      */
     public record CreateRequest(
@@ -25,7 +25,7 @@ public final class ExceptionRequestDtos {
             @NotBlank(message = "구분을 골라 주세요") @Size(max = 30, message = "구분 코드가 너무 길어요") String code,
             @Min(value = 1, message = "분은 1분 이상이어야 해요") @Max(value = 1440, message = "분이 너무 길어요")
             Integer minutes,
-            @Min(value = 0, message = "외출 시작 시각이 잘못됐어요") @Max(value = 1439, message = "외출 시작 시각이 잘못됐어요")
+            @Min(value = 0, message = "외출 시작 시각이 잘못됐어요") @Max(value = 2878, message = "외출 시작 시각이 잘못됐어요")
             Integer outingStartMin,
             @Min(value = 1, message = "외출 끝 시각이 잘못됐어요") @Max(value = 2879, message = "외출 끝 시각이 잘못됐어요")
             Integer outingEndMin,

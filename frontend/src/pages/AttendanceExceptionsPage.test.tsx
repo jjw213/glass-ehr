@@ -26,7 +26,7 @@ const fieldOf = (form: ParentNode, label: string) =>
   byText(form, '.field__label', label)?.parentElement?.querySelector<HTMLInputElement & HTMLSelectElement & HTMLTextAreaElement>('input, select, textarea') ?? null;
 
 const base: ExceptionInput = {
-  empId: null, workDate: '2099-03-10', code: 'LATE', kind: 'LATE', minutes: 30, outingStart: '', outingEnd: '', reason: ' 병원 ',
+  empId: null, workDate: '2099-03-10', code: 'LATE', kind: 'LATE', minutes: 30, outingNextDay: false, outingStart: '', outingEnd: '', reason: ' 병원 ',
 };
 
 describe('근태 예외 신청 입력 검사 (#285·#286)', () => {
@@ -46,6 +46,10 @@ describe('근태 예외 신청 입력 검사 (#285·#286)', () => {
     const out: ExceptionInput = { ...base, code: 'OUTING', kind: 'OUTING', minutes: 10, outingStart: '10:00', outingEnd: '11:30' };
     expect(validateException(out)).toBeNull();
     expect(validateException({ ...out, outingEnd: '' })).toBe('외출 시작·끝 시각을 입력해 주세요');
+    const night = { ...out, outingNextDay: true, outingStart: '02:00', outingEnd: '03:00' };
+    expect(validateException(night)).toBeNull();
+    expect(toExceptionBody(night)).toMatchObject({ outingStartMin: 1560, outingEndMin: 1620 });
+    expect(validateException({ ...night, outingEnd: '01:00' })).toBeTruthy();
     expect(outingMinutes('23:00', '01:00')).toEqual([1380, 1500]);
     expect(toExceptionBody(out)).toMatchObject({ minutes: null, outingStartMin: 600, outingEndMin: 690 });
   });

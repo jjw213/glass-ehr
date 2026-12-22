@@ -513,28 +513,7 @@ public class WorkHoursService {
                 }
             }
         }
-        List<Interval> out = new ArrayList<>();
-        if (!s.isBefore(e)) {
-            return out;
-        }
-        out.add(new Interval(s, e));
-        for (Interval o : outings) {
-            List<Interval> next = new ArrayList<>();
-            for (Interval w : out) {
-                if (!o.start().isBefore(w.end()) || !o.end().isAfter(w.start())) {
-                    next.add(w);
-                    continue;
-                }
-                if (w.start().isBefore(o.start())) {
-                    next.add(new Interval(w.start(), o.start()));
-                }
-                if (o.end().isBefore(w.end())) {
-                    next.add(new Interval(o.end(), w.end()));
-                }
-            }
-            out = next;
-        }
-        return out;
+        return s.isBefore(e) ? excludeClaimedWork(List.of(new Interval(s, e)), outings) : List.of();
     }
 
     private static boolean inBreak(LocalDateTime t, List<Interval> breaks) {

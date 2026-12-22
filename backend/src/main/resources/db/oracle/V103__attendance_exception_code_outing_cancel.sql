@@ -8,7 +8,7 @@
 -- 2. attendance_exception_request
 --    exception_code      신청한 근태코드(ATTENDANCE_TYPE). 기존 행은 기본 코드값(= exception_kind)으로 채운다.
 --    exception_kind      신청 당시 코드의 처리방식(OUTING 추가). 코드 처리방식이 나중에 바뀌어도 신청은 그대로다.
---    outing_start_min    외출 시작·끝(근무일 0시부터 분). 끝이 다음 날이면 1440 이상. 외출만 값이 있다.
+--    outing_start_min    외출 시작·끝(근무일 0시부터 분). 각 시각이 다음 날이면 1440 이상. 외출만 값이 있다.
 --    outing_end_min
 --    registered_by       관리자 대리 등록이면 등록한 계정 아이디(본인 신청은 NULL).
 --    status CANCELED     승인된 신청을 취소 결재로 없앤 상태.
@@ -77,7 +77,8 @@ ALTER TABLE attendance_exception_request ADD CONSTRAINT ck_att_exc_req_minutes C
     OR (exception_kind IN ('LATE', 'EARLY_LEAVE') AND minutes BETWEEN 1 AND 1440));
 ALTER TABLE attendance_exception_request ADD CONSTRAINT ck_att_exc_req_outing CHECK (
     (exception_kind <> 'OUTING' AND outing_start_min IS NULL AND outing_end_min IS NULL)
-    OR (exception_kind = 'OUTING' AND outing_start_min BETWEEN 0 AND 1439
+    OR (exception_kind = 'OUTING' AND outing_start_min IS NOT NULL AND outing_end_min IS NOT NULL
+        AND outing_start_min BETWEEN 0 AND 2878 AND outing_end_min BETWEEN 1 AND 2879
         AND outing_end_min > outing_start_min AND outing_end_min - outing_start_min <= 1440));
 ALTER TABLE attendance_exception_request ADD CONSTRAINT ck_att_exc_req_status
     CHECK (status IN ('IN_PROGRESS', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'CANCELED'));
@@ -86,7 +87,7 @@ ALTER TABLE attendance_exception_request ADD CONSTRAINT ck_att_exc_req_decided C
 
 COMMENT ON COLUMN attendance_exception_request.exception_kind IS '신청 당시 근태코드 처리방식: ABSENT 결근 / LATE 지각 / EARLY_LEAVE 조퇴 / OUTING 외출';
 COMMENT ON COLUMN attendance_exception_request.exception_code IS '신청한 근태코드(ATTENDANCE_TYPE, #286)';
-COMMENT ON COLUMN attendance_exception_request.outing_start_min IS '외출 시작(근무일 0시부터 분, 외출만)';
+COMMENT ON COLUMN attendance_exception_request.outing_start_min IS '외출 시작(근무일 0시부터 분, 다음 날이면 1440 이상, 외출만)';
 COMMENT ON COLUMN attendance_exception_request.outing_end_min IS '외출 끝(근무일 0시부터 분, 다음 날이면 1440 이상, 외출만)';
 COMMENT ON COLUMN attendance_exception_request.registered_by IS '관리자 대리 등록한 계정 아이디(본인 신청은 NULL)';
 

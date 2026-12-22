@@ -21,7 +21,7 @@ export function AttendanceExceptionsPage() {
 
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const emptyInput = (code: CodeOption | undefined, empId: number | null): ExceptionInput => ({
-  empId, workDate: '', code: code?.code ?? '', kind: code?.kind ?? 'LATE', minutes: null, outingStart: '', outingEnd: '', reason: '',
+  empId, workDate: '', code: code?.code ?? '', kind: code?.kind ?? 'LATE', minutes: null, outingNextDay: false, outingStart: '', outingEnd: '', reason: '',
 });
 const TABS = ['내 신청', '대리 등록'] as const;
 type Tab = (typeof TABS)[number];
@@ -236,6 +236,14 @@ function RequestForm({ api, codes, empId, onDone }: { api: ExceptionApi; codes: 
         )}
         {input.kind === 'OUTING' && (
           <>
+            <label className="field">
+              <span className="field__label">외출 시작일</span>
+              <select className="input" value={input.outingNextDay ? 'next' : 'same'}
+                onChange={(e) => set('outingNextDay', e.target.value === 'next')}>
+                <option value="same">근무일 당일</option>
+                <option value="next">근무일 다음 날</option>
+              </select>
+            </label>
             <label className="field">
               <span className="field__label">외출 시작</span>
               <TimeField value={input.outingStart} onChange={(v) => set('outingStart', v)} />

@@ -56,7 +56,7 @@ public class AttendanceExceptionRequest {
     @Column(name = "minutes", updatable = false)
     private Integer minutes;
 
-    /** 외출 시작·끝(근무일 0시부터 분, 끝이 다음 날이면 1440 이상). 외출만 값이 있다(V103 ck_att_exc_req_outing). */
+    /** 외출 시작·끝(근무일 0시부터 분, 각 시각이 다음 날이면 1440 이상). 외출만 값이 있다(V103 ck_att_exc_req_outing). */
     @Column(name = "outing_start_min", updatable = false)
     private Integer outingStartMin;
 

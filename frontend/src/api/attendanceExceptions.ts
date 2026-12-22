@@ -26,7 +26,8 @@ export interface ExceptionInput {
   code: string;
   kind: ExceptionKind;
   minutes: number | null;
-  /** 외출 시작·끝 'HH:mm'. 끝이 시작보다 이르거나 같으면 다음 날로 본다. */
+  /** 근무일 다음 날에 외출을 시작하는지 여부. */
+  outingNextDay: boolean;
   outingStart: string;
   outingEnd: string;
   reason: string;
@@ -78,11 +79,12 @@ const hm = (v: string): number | null => {
   return h < 24 && min < 60 ? h * 60 + min : null;
 };
 
-/** 외출 시각을 근무일 0시부터 분으로(끝이 시작 이하면 다음 날). */
-export function outingMinutes(start: string, end: string): [number, number] | null {
+/** 외출 시각을 근무일 0시부터 분으로(근무일에 시작하고 끝이 시작 이하면 다음 날 종료). */
+export function outingMinutes(start: string, end: string, nextDay = false): [number, number] | null {
   const s = hm(start);
   const e = hm(end);
   if (s === null || e === null) return null;
+  if (nextDay) return e > s ? [s + 1440, e + 1440] : null;
   return [s, e > s ? e : e + 1440];
 }
 
@@ -101,14 +103,19 @@ export function validateException(i: ExceptionInput): string | null {
       return `지각·조퇴 분은 1~${MINUTES_MAX} 사이 정수로 입력해 주세요`;
     }
   }
-  if (i.kind === 'OUTING' && !outingMinutes(i.outingStart, i.outingEnd)) return '외출 시작·끝 시각을 입력해 주세요';
+  if (i.kind === 'OUTING' && !outingMinutes(i.outingStart, i.outingEnd, i.outingNextDay)) {
+    if (i.outingNextDay && hm(i.outingStart) !== null && hm(i.outingEnd) !== null) {
+      return '다음 날 시작하는 외출은 같은 날 시작보다 늦게 끝나야 해요';
+    }
+    return '외출 시작·끝 시각을 입력해 주세요';
+  }
   if (!i.reason.trim()) return '사유를 입력해 주세요';
   if (i.reason.trim().length > REASON_MAX) return `사유는 ${REASON_MAX}자 이내로 써 주세요`;
   return null;
 }
 
 export const toExceptionBody = (i: ExceptionInput) => {
-  const outing = i.kind === 'OUTING' ? outingMinutes(i.outingStart, i.outingEnd) : null;
+  const outing = i.kind === 'OUTING' ? outingMinutes(i.outingStart, i.outingEnd, i.outingNextDay) : null;
   return {
     empId: i.empId,
     workDate: i.workDate,
