@@ -140,6 +140,7 @@ function DocModal({ api, approvalId, canWrite, onClose, onChanged }: {
         <div className="approval-doc">
           <p className="muted">{doc.summary.requestTypeLabel} · {doc.summary.requester.name} · 상신 {shortDateTime(doc.summary.submittedAt)}{' '}
             <Badge tone={STATUS_TONE[doc.summary.status]}>{STATUS_LABEL[doc.summary.status]}</Badge></p>
+          {doc.moduleOff && <p className="badge badge--amber" role="note">구독하지 않은 기능의 결재 문서라 조회만 할 수 있어요</p>}
           {isFormDetail(doc) && (
             <section aria-label="신청 내용">
               <h4>신청 내용 <span className="muted">({doc.requestDetail.formName} {doc.requestDetail.versionNo}번째 버전)</span></h4>
@@ -175,7 +176,7 @@ function DocModal({ api, approvalId, canWrite, onClose, onChanged }: {
                 <dt>휴가 종류</dt><dd>{doc.requestDetail.leaveTypeName} ({UNIT_LABEL[doc.requestDetail.unit]}, {doc.requestDetail.paid ? '유급' : '무급'})</dd>
                 <dt>기간</dt><dd>{doc.requestDetail.startDate} ~ {doc.requestDetail.endDate} ({doc.requestDetail.days}일, 휴일 제외)</dd>
                 <dt>신청 사유</dt><dd>{doc.requestDetail.reason ?? '-'}</dd>
-                {doc.requestDetail.hasProof && (
+                {doc.requestDetail.hasProof && !doc.moduleOff && (
                   <><dt>증빙</dt><dd><a href={proofUrl(doc.requestDetail.requestId)}>{doc.requestDetail.proofFileName ?? '내려받기'}</a></dd></>
                 )}
               </dl>

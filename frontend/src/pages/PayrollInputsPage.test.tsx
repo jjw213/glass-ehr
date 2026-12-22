@@ -69,10 +69,13 @@ describe('httpPayrollInputApi', () => {
     await httpPayrollInputApi.cancel(7, '중복');
     await httpPayrollInputApi.collectCompLeave('2099-03');
     await httpPayrollInputApi.period('PAYROLL_MONTH', '2099-03');
+    await httpPayrollInputApi.period('ATTENDANCE_MONTH', '2099-03');
     const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    // 급여 월 단계는 급여 모듈 API(#287: 근태를 구독하지 않은 고객사도 403 없이), 근태 월은 작업 흐름 API
     expect(calls.map((c) => c[0])).toEqual([
       '/api/payroll-inputs/2099-03?includeCancelled=true', '/api/payroll-inputs/7/cancel',
-      '/api/payroll-inputs/2099-03/comp-leave-expired', '/api/work-periods/PAYROLL_MONTH/2099-03',
+      '/api/payroll-inputs/2099-03/comp-leave-expired', '/api/payroll-inputs/2099-03/period',
+      '/api/work-periods/ATTENDANCE_MONTH/2099-03',
     ]);
     expect(JSON.parse(String(calls[1][1].body))).toEqual({ reason: '중복' });
   });
@@ -109,6 +112,20 @@ describe('PayrollInputLedger', () => {
     await act(async () => setValue(host.querySelector<HTMLSelectElement>('[aria-label="항목 필터"]')!, ''));
     await act(async () => setValue(host.querySelector<HTMLSelectElement>('[aria-label="출처 필터"]')!, 'MANUAL'));
     expect(listRows(host)).toHaveLength(0);
+  });
+
+  it('근태를 구독하지 않은 고객사(#287)는 근태 월 단계를 부르지 않고 "근태 연계 없음"으로 보인다', async () => {
+    const api = createMockPayrollInputApi();
+    const period = vi.spyOn(api, 'period');
+    await act(async () => root.render(<PayrollInputLedger api={api} toast={toast} initialMonth="2099-03" attendanceLinked={false} />));
+    await flush();
+    expect(period.mock.calls.map((c) => c[0])).toEqual(['PAYROLL_MONTH']);
+    expect(host.querySelector('[aria-label="급여 단계"]')?.textContent).toContain('입력');
+    expect(host.textContent).toContain('근태 연계 없음');
+    expect(host.querySelector('[aria-label="근태 단계"]')).toBeNull();
+    expect(host.textContent).not.toContain('근태 마감 전');
+    expect(host.textContent).not.toContain('근태 마감됨');
+    expect(host.textContent).not.toContain('단계를 확인할 수 없어요');
   });
 
   it('수기 입력: 금액·수량 둘 다 넣거나 근거가 없으면 막고, 맞으면 넣은 뒤 다시 읽는다', async () => {

@@ -43,11 +43,13 @@ export function HomePage() {
   const net = t.map((p) => p.hire - p.leave);
   const hc = db ? t.map((_, i) => db.headcount - net.slice(i + 1).reduce((s, x) => s + x, 0)).slice(-7) : [];
   const rate = db?.headcount ? Math.round((db.presentToday / db.headcount) * 100) : 0;
+  // 근태 모듈이 꺼진 고객사(#154·#287)는 출퇴근 위젯·'오늘 출근' 카드를 숨긴다.
+  const attendanceEnabled = moduleEnabled('attendance', me.modules);
 
   const stats: Stat[] = [
     ...(db ? [
       { label: '재직 인원', value: `${db.headcount}`, change: `+${db.hiredThisMonth} 이번 달`, up: true, icon: LuUsers, color: '#f59e0b', spark: hc },
-      { label: '오늘 출근', value: `${db.presentToday}`, change: `출근율 ${rate}%`, up: rate >= 80, icon: LuBriefcase, color: '#4ade80', spark: [rate - 6, rate - 2, rate - 4, rate + 1, rate - 3, rate] },
+      ...(attendanceEnabled ? [{ label: '오늘 출근', value: `${db.presentToday}`, change: `출근율 ${rate}%`, up: rate >= 80, icon: LuBriefcase, color: '#4ade80', spark: [rate - 6, rate - 2, rate - 4, rate + 1, rate - 3, rate] }] : []),
     ] : []),
     { label: '내 결재 대기', value: `${pendingCount}`, change: pendingCount ? '처리가 필요해요' : '모두 처리했어요', up: !pendingCount, icon: LuFileCheck, color: '#f472b6', spark: [3, 5, 4, 6, 8, 6, pendingCount] },
   ];
@@ -56,7 +58,6 @@ export function HomePage() {
   const max = Math.max(0, ...data.map((d) => d.hire)) + 1;
   // 결재 대기는 Spring 결재함의 내 차례 문서(#79, store.pendingApprovals)
   const pending = pendingApprovals.slice(0, 3);
-  const attendanceEnabled = moduleEnabled('attendance', me.modules);
 
   return (
     <>

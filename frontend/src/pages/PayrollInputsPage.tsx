@@ -234,8 +234,10 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
           }
         />
         <StageLine p={payroll} label="급여" />
-        <StageLine p={attendance} label="근태" />
-        {attendance !== null && attendance !== 'error' && (
+        {attendanceLinked
+          ? <StageLine p={attendance} label="근태" />
+          : <p className="sm" role="note"><Badge>근태 연계 없음</Badge> <span className="muted">근태 모듈을 쓰지 않아 수기 입력분으로 급여를 계산해요</span></p>}
+        {attendanceLinked && attendance !== null && attendance !== 'error' && (
           <p className="sm">{attendance.stage === 'CLOSED'
             ? <Badge tone="green">근태 마감됨</Badge>
             : <><Badge tone="amber">근태 마감 전</Badge> <span className="muted">근태를 마감하면 연장·야간·휴일근로 분이 자동으로 들어와요</span></>}</p>
