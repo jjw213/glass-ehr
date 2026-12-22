@@ -234,6 +234,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V037__common_code_system_edit_page.sql"))
                     .execute(dataSource);
         }
+        Integer contractKeyCols = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_cons_columns WHERE constraint_name = 'PK_EMPLOYMENT_CONTRACT'", Integer.class);
+        if (contractKeyCols == null || contractKeyCols < 2) {
+            // V107의 fk_ced_contract가 참조하는 법인별 계약 키.
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V038__appointment_contract_retirement_enter_cd.sql")).execute(dataSource);
+        }
         Integer patternKeyCols = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_cons_columns WHERE constraint_name = 'PK_WORK_PATTERN'", Integer.class);
         if (patternKeyCols == null || patternKeyCols < 2) {

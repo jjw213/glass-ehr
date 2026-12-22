@@ -281,23 +281,29 @@ public class DocumentService {
 
     /** 내 발급 기록(셀프 발급과 인사 담당자 발급 모두). */
     public List<IssueView> myIssues(String enterCd, long empId) {
-        return issues(enterCd, empId);
+        // 계약서는 전용 경로에서만 교부 상태를 검사하고 첫 열람을 기록한다.
+        return store.issues(enterCd, empId).stream()
+                .filter(i -> !DocKind.LABOR_CONTRACT.name().equals(i.kind()))
+                .map(DocumentService::view).toList();
     }
 
     /** 내 문서 내려받기. 다른 사원·다른 법인 문서는 404(존재 여부를 드러내지 않음). */
     public Download myDownload(String enterCd, long empId, long issueId) {
-        Download d = download(enterCd, issueId);
-        if (d.issue().empId() != empId) {
-            throw DocumentException.notFound("발급 문서가 없어요: " + issueId);
-        }
-        return d;
+        DocumentStore.Issue issue = store.issue(enterCd, issueId)
+                .filter(i -> i.empId() == empId && !DocKind.LABOR_CONTRACT.name().equals(i.kind()))
+                .orElseThrow(() -> DocumentException.notFound("발급 문서가 없어요: " + issueId));
+        return download(enterCd, issue);
     }
 
     /** 내려받기용 발급 기록과 PDF. 다른 법인이면 404. */
     public Download download(String enterCd, long issueId) {
         DocumentStore.Issue i = store.issue(enterCd, issueId)
                 .orElseThrow(() -> DocumentException.notFound("발급 문서가 없어요: " + issueId));
-        return new Download(view(i), store.issuePdf(enterCd, issueId).orElseThrow());
+        return download(enterCd, i);
+    }
+
+    private Download download(String enterCd, DocumentStore.Issue i) {
+        return new Download(view(i), store.issuePdf(enterCd, i.issueId()).orElseThrow());
     }
 
     public record Download(IssueView issue, byte[] pdf) {

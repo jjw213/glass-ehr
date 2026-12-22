@@ -59,6 +59,8 @@ CREATE UNIQUE INDEX uq_ced_active ON contract_e_delivery (
 CREATE INDEX ix_ced_emp ON contract_e_delivery (enter_cd, emp_id);
 CREATE INDEX ix_ced_status ON contract_e_delivery (enter_cd, status);
 
+-- V070의 20자 열에 24자 재알림 코드가 들어가도록 확장한다.
+ALTER TABLE msg_message MODIFY (msg_kind VARCHAR2(24 CHAR));
 ALTER TABLE msg_message DROP CONSTRAINT ck_msg_message_kind;
 ALTER TABLE msg_message ADD CONSTRAINT ck_msg_message_kind
     CHECK (msg_kind IN ('USER', 'SUPPORT_LOGIN_START', 'SUPPORT_LOGIN_END', 'LEAVE_PROMO_REFUSAL',
