@@ -212,6 +212,99 @@ public class AnnualLeavePromotionService {
     }
 
     /**
+     * 자동 발송(#303, 설정 발송 방식 AUTO): 1차 촉구를 전자 통지로 남긴다. 설정·적용 대상 검사는 배치가 한다.
+     * 같은 묶음을 이미 보냈으면 DuplicateKeyException(중복 발송 없음).
+     *
+     * @return 새 통지 ID
+     */
+    @Transactional
+    public long sendFirstAuto(String enterCd, long empId, Track track, LocalDate useEndDate, String actor) {
+        Employee e = employees.findForUpdate(enterCd, empId)
+                .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + empId));
+        LocalDate today = today();
+        Batch b = batches(enterCd, empId, today).stream()
+                .filter(x -> x.track() == track && x.useEndDate().equals(useEndDate))
+                .findFirst()
+                .orElseThrow(() -> AttendanceException.conflict("촉진 대상 연차가 아니에요"));
+        if (b.unused().signum() <= 0) {
+            throw AttendanceException.conflict("미사용 연차가 없어요");
+        }
+        Schedule s = b.schedule();
+        // 근로기준법 제61조 제1항 제1호·제2항 제1호: 정해진 기간 안에 촉구해야 한다(전자 통지도 통지문을 서면으로 보존).
+        if (today.isBefore(s.firstNoticeFrom()) || today.isAfter(s.firstNoticeTo())) {
+            throw AttendanceException.conflict("1차 촉구 기간(" + s.firstNoticeFrom() + "~" + s.firstNoticeTo() + ")이 아니에요");
+        }
+        LocalDateTime now = LocalDateTime.now(clock.withZone(PunchDtos.SEOUL));
+        NoticeRow row = new NoticeRow(null, empId, b.track().name(), b.useEndDate(), Stage.FIRST.name(),
+                b.unused().numerator(), b.unused().denominator(), s.firstNoticeFrom(), s.firstNoticeTo(),
+                firstText(e, b), DeliveryMethod.ELECTRONIC.name(), now, actor, null, null, null, null);
+        notices.insert(enterCd, row);
+        return notices.findOne(enterCd, empId, row.track(), row.useEndDate(), row.stage()).orElseThrow().noticeId();
+    }
+
+    /** 2차 지정 통보 날짜 초안. 담당자가 확인·수정해 {@link #send}로 보낸다(자동 확정 금지). */
+    public record DraftView(long empId, String track, LocalDate useEndDate, String unusedDays, List<LocalDate> dates) {
+    }
+
+    /**
+     * 설정의 2차 날짜 규칙이 EVEN_DRAFT 일 때, 내일부터 사용기간 마지막 날까지의 소정근로일 중 이미 휴가·지정일이 아닌 날에
+     * 미사용 일수(일 단위 올림, {@link #checkDates}와 같은 기준)를 고르게 나눈 초안(#303).
+     */
+    @Transactional(readOnly = true)
+    public DraftView secondDraft(AuthUser user, long empId, Track track, LocalDate useEndDate) {
+        requireHr(user, Permission.EMP_WRITE);
+        String enterCd = user.enterCd();
+        employees.findByEnterCdAndEmpId(enterCd, empId)
+                .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + empId));
+        LocalDate today = today();
+        LeavePromoSettingService.Setting setting = settings.current(enterCd, today);
+        if (!setting.enabled()) {
+            throw AttendanceException.conflict("연차 사용 촉진 제도를 쓰지 않도록 설정돼 있어요");
+        }
+        if (setting.secondDateRule() != LeavePromoSettingService.SecondDateRule.EVEN_DRAFT) {
+            throw AttendanceException.conflict("2차 지정 날짜는 담당자가 직접 정하도록 설정돼 있어요");
+        }
+        Batch b = batches(enterCd, empId, today).stream()
+                .filter(x -> x.track() == track && x.useEndDate().equals(useEndDate))
+                .findFirst()
+                .orElseThrow(() -> AttendanceException.badRequest("촉진 대상 연차가 아니에요(사용기간·구분을 확인해 주세요)"));
+        if (b.unused().signum() <= 0) {
+            throw AttendanceException.badRequest("미사용 연차가 없어요");
+        }
+        LocalDate from = today.plusDays(1);
+        if (from.isAfter(useEndDate)) {
+            throw AttendanceException.conflict("남은 사용기간이 없어 초안을 만들 수 없어요");
+        }
+        long need = Math.floorDiv(b.unused().numerator() + b.unused().denominator() - 1, b.unused().denominator());
+        Set<LocalDate> taken = new java.util.HashSet<>(notices.findPlannedDates(enterCd, empId, from, useEndDate));
+        List<LeaveRequest> overlapping = leaveRequests.findOverlapping(enterCd, List.of(empId),
+                Set.of(LeaveRequest.Status.IN_PROGRESS, LeaveRequest.Status.APPROVED), from, useEndDate);
+        if (!overlapping.isEmpty()) {
+            leaveRequestDays.findDays(enterCd, overlapping.stream().map(LeaveRequest::getRequestId).toList(), from,
+                    useEndDate).forEach(d -> taken.add(d.getLeaveDate()));
+        }
+        List<LocalDate> candidates = workHours.scheduledDays(enterCd, empId, from, useEndDate).stream()
+                .filter(d -> d.patternAssigned() && d.kind() == DayKind.WORKDAY && !taken.contains(d.date()))
+                .map(WorkHoursService.ScheduledDay::date)
+                .sorted()
+                .toList();
+        if (candidates.size() < need) {
+            throw AttendanceException.conflict("남은 소정근로일(" + candidates.size() + "일)이 미사용 일수보다 적어요. 직접 정해 주세요");
+        }
+        return new DraftView(empId, track.name(), useEndDate, b.unused().toString(), evenly(candidates, need));
+    }
+
+    /** 후보 n개에서 k개를 고르게(각 구간 가운데). n >= k 이면 서로 다른 날짜가 된다. */
+    static List<LocalDate> evenly(List<LocalDate> candidates, long k) {
+        int n = candidates.size();
+        List<LocalDate> out = new ArrayList<>();
+        for (long i = 0; i < k; i++) {
+            out.add(candidates.get((int) ((2 * i + 1) * n / (2 * k))));
+        }
+        return out;
+    }
+
+    /**
      * 수신 확인. 서면은 인사담당이 수령일을, 전자 통지는 사원 본인이 화면에서 확인한다.
      * 1차 촉구는 받은 날로 사원의 사용 시기 제출 기한을 정한다(받은 날 불산입, 민법 제157조).
      */

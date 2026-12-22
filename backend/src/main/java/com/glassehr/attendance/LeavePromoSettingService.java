@@ -10,10 +10,13 @@ import com.glassehr.auth.Permission;
 import com.glassehr.target.TargetEvaluator;
 import com.glassehr.target.TargetRule;
 import com.glassehr.target.TargetRuleException;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,22 +38,39 @@ public class LeavePromoSettingService {
 
     private static final ObjectMapper JSON = JsonMapper.builder().findAndAddModules().build();
 
+    /** 발송 방식. AUTO 면 1차 촉구를 통지 가능 기간 첫날 배치가 전자 통지로 보낸다({@link LeavePromoAutoSendBatch}). */
+    public enum SendMode { MANUAL, AUTO }
+
+    /** 2차 지정 통보 날짜 규칙. EVEN_DRAFT 도 초안만 만들고 담당자가 확인해 발송한다(자동 확정 금지). */
+    public enum SecondDateRule { MANUAL_ONLY, EVEN_DRAFT }
+
+    /** 담당자 사전 알림 기본 일수(통지 기한 며칠 전). 회사 선택값이며 법정 수치가 아니다. */
+    public static final int DEFAULT_REMIND_DAYS = 7;
+
     /** 한 날짜에 적용되는 설정. effectiveFrom null = 저장된 행 없음(기본값). targetRule null = 전체. */
     public record Setting(LocalDate effectiveFrom, boolean enabled, boolean underOneYear, TargetRule targetRule,
-            boolean refusalNotice, String updatedBy, LocalDateTime updatedAt) {
-        public static final Setting DEFAULT = new Setting(null, true, true, null, true, null, null);
+            boolean refusalNotice, SendMode sendMode, SecondDateRule secondDateRule, int remindDays,
+            String updatedBy, LocalDateTime updatedAt) {
+        public static final Setting DEFAULT = new Setting(null, true, true, null, true, SendMode.MANUAL,
+                SecondDateRule.MANUAL_ONLY, DEFAULT_REMIND_DAYS, null, null);
     }
 
     public record SaveRequest(@NotNull LocalDate effectiveFrom, @NotNull Boolean enabled, @NotNull Boolean underOneYear,
-            TargetRule targetRule, @NotNull Boolean refusalNotice) {
+            TargetRule targetRule, @NotNull Boolean refusalNotice, @NotNull SendMode sendMode,
+            @NotNull SecondDateRule secondDateRule, @NotNull @Min(0) @Max(60) Integer remindDays) {
     }
 
     public record ChangeView(long histId, LocalDate effectiveFrom, String oldJson, String newJson, String changedBy,
-            java.time.OffsetDateTime changedAt) {
+            OffsetDateTime changedAt) {
     }
 
-    /** 설정 화면: 오늘 적용 중인 설정, 적용시작일 행 전체(늦은 것부터), 변경 기록. */
-    public record SettingsView(Setting current, List<Setting> rows, List<ChangeView> changes) {
+    public record AutoLogView(long logId, long empId, String track, LocalDate useEndDate, String action,
+            LocalDate runDate, Long noticeId, String detail, OffsetDateTime createdAt) {
+    }
+
+    /** 설정 화면: 오늘 적용 중인 설정, 적용시작일 행 전체(늦은 것부터), 변경 기록, 자동 발송 기록. */
+    public record SettingsView(Setting current, List<Setting> rows, List<ChangeView> changes,
+            List<AutoLogView> autoLogs) {
     }
 
     /**
@@ -102,7 +122,11 @@ public class LeavePromoSettingService {
                 .map(c -> new ChangeView(c.histId(), c.effectiveFrom(), c.oldJson(), c.newJson(), c.changedBy(),
                         PunchDtos.seoul(c.changedAt())))
                 .toList();
-        return new SettingsView(current(enterCd, today()), rows, changes);
+        List<AutoLogView> logs = repo.findAutoLogs(enterCd).stream()
+                .map(l -> new AutoLogView(l.logId(), l.empId(), l.track(), l.useEndDate(), l.action(), l.runDate(),
+                        l.noticeId(), l.detail(), PunchDtos.seoul(l.createdAt())))
+                .toList();
+        return new SettingsView(current(enterCd, today()), rows, changes, logs);
     }
 
     /**
@@ -125,7 +149,7 @@ public class LeavePromoSettingService {
         }
         LocalDateTime now = LocalDateTime.now(clock.withZone(PunchDtos.SEOUL));
         Row next = new Row(req.effectiveFrom(), req.enabled(), req.underOneYear(), ruleJson, req.refusalNotice(),
-                user.loginId(), now);
+                req.sendMode().name(), req.secondDateRule().name(), req.remindDays(), user.loginId(), now);
         Row old = repo.lock(enterCd, req.effectiveFrom()).orElse(null);
         if (old == null) {
             try {
@@ -145,7 +169,8 @@ public class LeavePromoSettingService {
 
     private static boolean sameValues(Row a, Row b) {
         return a.enabled() == b.enabled() && a.underOneYear() == b.underOneYear() && a.refusal() == b.refusal()
-                && Objects.equals(a.targetRule(), b.targetRule());
+                && Objects.equals(a.targetRule(), b.targetRule()) && a.sendMode().equals(b.sendMode())
+                && a.secondDateRule().equals(b.secondDateRule()) && a.remindDays() == b.remindDays();
     }
 
     private static String snapshot(Row r) {
@@ -154,6 +179,9 @@ public class LeavePromoSettingService {
         m.put("underOneYear", r.underOneYear());
         m.put("refusalNotice", r.refusal());
         m.put("targetRule", r.targetRule());
+        m.put("sendMode", r.sendMode());
+        m.put("secondDateRule", r.secondDateRule());
+        m.put("remindDays", r.remindDays());
         try {
             return JSON.writeValueAsString(m);
         } catch (JsonProcessingException e) {
@@ -163,8 +191,9 @@ public class LeavePromoSettingService {
 
     private Setting toSetting(Row r) {
         TargetRule rule = r.targetRule() == null ? null : targets.fromJson(r.targetRule());
-        return new Setting(r.effectiveFrom(), r.enabled(), r.underOneYear(), rule, r.refusal(), r.updatedBy(),
-                r.updatedAt());
+        return new Setting(r.effectiveFrom(), r.enabled(), r.underOneYear(), rule, r.refusal(),
+                SendMode.valueOf(r.sendMode()), SecondDateRule.valueOf(r.secondDateRule()), r.remindDays(),
+                r.updatedBy(), r.updatedAt());
     }
 
     private LocalDate today() {

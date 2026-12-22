@@ -46,7 +46,25 @@ class LeavePromoSettingServiceTest {
             "127.0.0.1");
 
     private static Row row(LocalDate from, boolean enabled) {
-        return new Row(from, enabled, true, null, true, "hr1", LocalDateTime.of(2099, 1, 1, 9, 0));
+        return new Row(from, enabled, true, null, true, "MANUAL", "MANUAL_ONLY", 7, "hr1",
+                LocalDateTime.of(2099, 1, 1, 9, 0));
+    }
+
+    private static SaveRequest req(LocalDate from, boolean enabled, boolean underOneYear) {
+        return new SaveRequest(from, enabled, underOneYear, null, true, LeavePromoSettingService.SendMode.MANUAL,
+                LeavePromoSettingService.SecondDateRule.MANUAL_ONLY, 7);
+    }
+
+    @Test
+    void 발송_방식만_바꿔도_변경_기록을_남긴다() {
+        when(repo.lock(C, TODAY)).thenReturn(Optional.of(row(TODAY, true)));
+        Setting s = svc.save(hr, new SaveRequest(TODAY, true, true, null, true, LeavePromoSettingService.SendMode.AUTO,
+                LeavePromoSettingService.SecondDateRule.EVEN_DRAFT, 3));
+        assertThat(s.sendMode()).isEqualTo(LeavePromoSettingService.SendMode.AUTO);
+        assertThat(s.remindDays()).isEqualTo(3);
+        verify(repo).update(eq(C), any());
+        verify(repo).insertChange(eq(C), eq(TODAY), anyString(),
+                org.mockito.ArgumentMatchers.contains("\"sendMode\":\"AUTO\""), eq("hr1"), any());
     }
 
     @Test
@@ -62,7 +80,7 @@ class LeavePromoSettingServiceTest {
     @Test
     void 새_적용시작일은_새_행과_변경_기록을_남긴다() {
         when(repo.lock(C, TODAY.plusDays(1))).thenReturn(Optional.empty());
-        Setting saved = svc.save(hr, new SaveRequest(TODAY.plusDays(1), false, false, null, true));
+        Setting saved = svc.save(hr, req(TODAY.plusDays(1), false, false));
         assertThat(saved.enabled()).isFalse();
         verify(repo).insert(eq(C), any());
         verify(repo).insertChange(eq(C), eq(TODAY.plusDays(1)), isNull(), anyString(), eq("hr1"), any());
@@ -71,21 +89,21 @@ class LeavePromoSettingServiceTest {
     @Test
     void 같은_적용시작일은_고치고_값이_같으면_기록하지_않는다() {
         when(repo.lock(C, TODAY)).thenReturn(Optional.of(row(TODAY, true)));
-        svc.save(hr, new SaveRequest(TODAY, true, true, null, true));
+        svc.save(hr, req(TODAY, true, true));
         verify(repo, never()).update(any(), any());
         verify(repo, never()).insertChange(any(), any(), any(), any(), any(), any());
 
-        svc.save(hr, new SaveRequest(TODAY, false, true, null, true));
+        svc.save(hr, req(TODAY, false, true));
         verify(repo).update(eq(C), any());
         verify(repo).insertChange(eq(C), eq(TODAY), anyString(), anyString(), eq("hr1"), any());
     }
 
     @Test
     void 지난_적용시작일은_바꾸지_않고_일반_사원은_403() {
-        assertThatThrownBy(() -> svc.save(hr, new SaveRequest(TODAY.minusDays(1), true, true, null, true)))
+        assertThatThrownBy(() -> svc.save(hr, req(TODAY.minusDays(1), true, true)))
                 .isInstanceOfSatisfying(AttendanceException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
-        assertThatThrownBy(() -> svc.save(emp, new SaveRequest(TODAY, true, true, null, true)))
+        assertThatThrownBy(() -> svc.save(emp, req(TODAY, true, true)))
                 .isInstanceOfSatisfying(AttendanceException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.FORBIDDEN));
         assertThatThrownBy(() -> svc.view(emp)).isInstanceOfSatisfying(AttendanceException.class,
@@ -97,7 +115,9 @@ class LeavePromoSettingServiceTest {
     void 적용_범위는_대상자_조건과_1년_미만_적용_여부를_따른다() {
         TargetRule rule = new TargetRule(TargetRule.VERSION, List.of(), List.of(5L), List.of());
         when(targets.targets(C, rule, TODAY)).thenReturn(List.of(5L));
-        Coverage c = svc.coverage(C, new Setting(TODAY, true, false, rule, true, null, null), TODAY);
+        Coverage c = svc.coverage(C, new Setting(TODAY, true, false, rule, true,
+                LeavePromoSettingService.SendMode.MANUAL, LeavePromoSettingService.SecondDateRule.MANUAL_ONLY, 7, null,
+                null), TODAY);
         assertThat(c.covers(5L, Track.ONE_YEAR_OR_MORE)).isTrue();
         assertThat(c.covers(6L, Track.ONE_YEAR_OR_MORE)).isFalse();
         assertThat(c.covers(5L, Track.UNDER_ONE_YEAR)).isFalse();

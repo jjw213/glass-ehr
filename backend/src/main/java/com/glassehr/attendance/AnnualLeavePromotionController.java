@@ -62,6 +62,17 @@ public class AnnualLeavePromotionController {
         return service.send(user, req);
     }
 
+    /** 2차 지정 통보 날짜 초안(#303, 설정이 균등 배분 초안일 때). 발송은 담당자가 확인해 notices 로 한다. */
+    @RequiresPermission(Permission.EMP_WRITE)
+    @GetMapping("/api/attendance/annual-leave-promotions/second-draft")
+    public AnnualLeavePromotionService.DraftView secondDraft(@RequestParam long empId,
+            @RequestParam AnnualLeavePromotionRules.Track track,
+            @RequestParam @org.springframework.format.annotation.DateTimeFormat(
+                    iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate useEndDate,
+            AuthUser user) {
+        return service.secondDraft(user, empId, track, useEndDate);
+    }
+
     @RequiresPermission
     @PostMapping("/api/attendance/annual-leave-promotions/notices/{noticeId}/receipt")
     public NoticeView receive(@PathVariable long noticeId, @RequestBody(required = false) ReceiptRequest req,

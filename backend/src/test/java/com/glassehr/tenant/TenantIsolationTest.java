@@ -836,7 +836,8 @@ class TenantIsolationTest {
             mvc.perform(csrf(put("/api/attendance/annual-leave-promotions/settings")).cookie(t1)
                     .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                     .content("{\"effectiveFrom\":\"2099-01-01\",\"enabled\":false,\"underOneYear\":true,"
-                            + "\"refusalNotice\":true,\"enterCd\":\"" + other + "\"}"))
+                            + "\"refusalNotice\":true,\"sendMode\":\"MANUAL\",\"secondDateRule\":\"MANUAL_ONLY\","
+                            + "\"remindDays\":7,\"enterCd\":\"" + other + "\"}"))
                     .andExpect(status().isOk());
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM leave_promo_setting WHERE enter_cd = ?",
                     Integer.class, other)).isZero();

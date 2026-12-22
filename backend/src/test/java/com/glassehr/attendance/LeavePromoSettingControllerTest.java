@@ -28,7 +28,7 @@ class LeavePromoSettingControllerTest {
 
     private static final String URL = "/api/attendance/annual-leave-promotions/settings";
     private static final String BODY = "{\"effectiveFrom\":\"2099-01-01\",\"enabled\":false,\"underOneYear\":true,"
-            + "\"refusalNotice\":true}";
+            + "\"refusalNotice\":true,\"sendMode\":\"AUTO\",\"secondDateRule\":\"EVEN_DRAFT\",\"remindDays\":7}";
 
     @Autowired
     private MockMvc mvc;
@@ -38,7 +38,7 @@ class LeavePromoSettingControllerTest {
 
     @Test
     void 근태_담당은_설정을_보고_저장한다() throws Exception {
-        when(service.view(any())).thenReturn(new SettingsView(Setting.DEFAULT, List.of(), List.of()));
+        when(service.view(any())).thenReturn(new SettingsView(Setting.DEFAULT, List.of(), List.of(), List.of()));
         mvc.perform(get(URL)).andExpect(status().isOk()).andExpect(jsonPath("$.current.enabled").value(true));
         when(service.save(any(), any())).thenReturn(Setting.DEFAULT);
         mvc.perform(put(URL).contentType(MediaType.APPLICATION_JSON).content(BODY)).andExpect(status().isOk());
@@ -54,8 +54,11 @@ class LeavePromoSettingControllerTest {
     }
 
     @Test
-    void 필수값이_없으면_400() throws Exception {
+    void 필수값이_없거나_알림_일수가_범위_밖이면_400() throws Exception {
         mvc.perform(put(URL).contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":true}"))
                 .andExpect(status().isBadRequest());
+        mvc.perform(put(URL).contentType(MediaType.APPLICATION_JSON).content(BODY.replace("\"remindDays\":7",
+                "\"remindDays\":61"))).andExpect(status().isBadRequest());
+        verify(service, never()).save(any(), any());
     }
 }

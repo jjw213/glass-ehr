@@ -99,11 +99,61 @@ class AnnualLeavePromotionServiceTest {
 
     /** 회사 설정(#303) 스텁: 기본은 Setting.DEFAULT(사용·1년 미만 적용·전체). */
     private void setting(boolean enabled, boolean underOneYear, java.util.Set<Long> emps) {
+        setting(enabled, underOneYear, emps, LeavePromoSettingService.SecondDateRule.MANUAL_ONLY);
+    }
+
+    private void setting(boolean enabled, boolean underOneYear, java.util.Set<Long> emps,
+            LeavePromoSettingService.SecondDateRule rule) {
         LeavePromoSettingService.Setting s = new LeavePromoSettingService.Setting(LocalDate.of(2099, 1, 1), enabled,
-                underOneYear, null, true, "hr1", null);
+                underOneYear, null, true, LeavePromoSettingService.SendMode.MANUAL, rule, 7, "hr1", null);
         when(settings.current(eq(C), any())).thenReturn(s);
         when(settings.coverage(eq(C), eq(s), any())).thenReturn(new LeavePromoSettingService.Coverage(underOneYear,
                 emps));
+    }
+
+    @Test
+    void 균등_배분_초안은_내일부터_사용기간_끝까지_소정근로일에_미사용_일수만큼_고르게_고른다() {
+        setting(true, true, null, LeavePromoSettingService.SecondDateRule.EVEN_DRAFT);
+        // 12/2~12/31 소정근로일 30일 중 미사용 일수만큼: 서로 다른 날짜, 범위 안, 고르게
+        AnnualLeavePromotionService.DraftView d = at(12, 1).secondDraft(hr, EMP, Track.ONE_YEAR_OR_MORE, USE_END);
+        int need = Integer.parseInt(d.unusedDays());
+        assertThat(d.dates()).hasSize(need).doesNotHaveDuplicates().isSorted()
+                .allMatch(x -> !x.isBefore(LocalDate.of(2099, 12, 2)) && !x.isAfter(USE_END));
+        assertThat(AnnualLeavePromotionService.evenly(LocalDate.of(2099, 12, 2).datesUntil(USE_END.plusDays(1))
+                .toList(), 3)).containsExactly(LocalDate.of(2099, 12, 7), LocalDate.of(2099, 12, 17),
+                LocalDate.of(2099, 12, 27));
+        verify(mapper, never()).insert(any(), any());
+    }
+
+    @Test
+    void 초안은_담당자_지정만_설정이면_409_일반_사원은_403() {
+        assertThatThrownBy(() -> at(12, 20).secondDraft(hr, EMP, Track.ONE_YEAR_OR_MORE, USE_END))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> at(12, 20).secondDraft(self, EMP, Track.ONE_YEAR_OR_MORE, USE_END))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN));
+    }
+
+    @Test
+    void 자동_1차_촉구는_기간_안에서만_전자_통지로_남긴다() {
+        // 스텁 기준값: 6개월 전 기준 10일 → 7/1~7/10
+        when(mapper.findOne(eq(C), eq(EMP), eq("ONE_YEAR_OR_MORE"), eq(USE_END), eq("FIRST"))).thenReturn(Optional.of(
+                new NoticeRow(91L, EMP, "ONE_YEAR_OR_MORE", USE_END, "FIRST", 3, 1, null, null, "", "ELECTRONIC",
+                        LocalDateTime.of(2099, 7, 1, 5, 0), "SYSTEM_AUTO", null, null, null, null)));
+        assertThat(at(7, 1).sendFirstAuto(C, EMP, Track.ONE_YEAR_OR_MORE, USE_END, "SYSTEM_AUTO")).isEqualTo(91L);
+        ArgumentCaptor<NoticeRow> row = ArgumentCaptor.forClass(NoticeRow.class);
+        verify(mapper).insert(eq(C), row.capture());
+        assertThat(row.getValue().deliveryMethod()).isEqualTo("ELECTRONIC");
+        assertThat(row.getValue().sentBy()).isEqualTo("SYSTEM_AUTO");
+        assertThatThrownBy(() -> at(6, 30).sendFirstAuto(C, EMP, Track.ONE_YEAR_OR_MORE, USE_END, "SYSTEM_AUTO"))
+                .isInstanceOf(AttendanceException.class);
+    }
+
+    @Test
+    void 고르게_고르기는_후보가_딱_맞으면_전부() {
+        List<LocalDate> c = List.of(LocalDate.of(2099, 1, 2), LocalDate.of(2099, 1, 3));
+        assertThat(AnnualLeavePromotionService.evenly(c, 2)).containsExactlyElementsOf(c);
     }
 
     @Test
