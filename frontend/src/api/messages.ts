@@ -22,7 +22,9 @@ export interface MessageThread {
  * 대상자가 그 대화방에서 답장하면 관리자에게 간다.
  */
 /** LEAVE_PROMO_REFUSAL: 지정일 출근 관리자 알림, LEAVE_PROMO_REMIND: 간주 모드 지정일 안내 (#291, V104). */
-export type MessageKind = 'USER' | 'SUPPORT_LOGIN_START' | 'SUPPORT_LOGIN_END' | 'LEAVE_PROMO_REFUSAL' | 'LEAVE_PROMO_REMIND';
+/** CONTRACT_DELIVERY: 근로계약서 전자 교부 알림, CONTRACT_DELIVERY_REMIND: 미확인 재알림 (#296, V107). */
+export type MessageKind = 'USER' | 'SUPPORT_LOGIN_START' | 'SUPPORT_LOGIN_END' | 'LEAVE_PROMO_REFUSAL' | 'LEAVE_PROMO_REMIND'
+  | 'CONTRACT_DELIVERY' | 'CONTRACT_DELIVERY_REMIND';
 
 export interface ChatMessage { id: number; senderEmpId: number; mine: boolean; text: string; sentAt: string; kind: MessageKind }
 

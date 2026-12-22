@@ -234,6 +234,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V037__common_code_system_edit_page.sql"))
                     .execute(dataSource);
         }
+        Integer contractKeyCols = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_cons_columns WHERE constraint_name = 'PK_EMPLOYMENT_CONTRACT'", Integer.class);
+        if (contractKeyCols == null || contractKeyCols < 2) {
+            // V107의 fk_ced_contract가 참조하는 법인별 계약 키.
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V038__appointment_contract_retirement_enter_cd.sql")).execute(dataSource);
+        }
         Integer patternKeyCols = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_cons_columns WHERE constraint_name = 'PK_WORK_PATTERN'", Integer.class);
         if (patternKeyCols == null || patternKeyCols < 2) {
@@ -702,6 +709,13 @@ public class OracleItSchemaConfig {
             // #295: 인사기록카드 출력 기록, 주민등록번호 원문 조회 목적 HR_CARD_PRINT
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V106__hr_card_print_log.sql")).execute(dataSource);
+        }
+        Integer eDelivery = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'CONTRACT_E_DELIVERY'", Integer.class);
+        if (eDelivery == null || eDelivery == 0) {
+            // #296: 근로계약서 전자 교부·확인 기록
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V107__contract_e_delivery.sql")).execute(dataSource);
         }
         return new Applied();
     }

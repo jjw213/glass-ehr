@@ -85,6 +85,50 @@ public enum DocKind {
             + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}} · 청구일 {{cert.requestedOn}}</p>"),
 
     /**
+     * 근로계약서(#296, 전자 교부). 근로계약 화면의 전자 교부({@code ContractEDeliveryService})만 발급한다(셀프·일반 발급 아님).
+     * 기본 양식 항목은 고용노동부 표준근로계약서 항목 순서를 따른다. 필수 필드는 서면 명시 사항이라 양식에서 뺄 수 없다:
+     * 근로기준법 제17조 제1항 제1호 임금·제2호 소정근로시간·제3호 휴일·제4호 연차 유급휴가, 제2항 임금의 구성항목·
+     * 계산방법·지급방법, 시행령 제8조 제1호 취업의 장소와 종사하여야 할 업무, 기간제법 제17조 제1호 근로계약기간·
+     * 제2호 근로시간·휴게·제6호 근로일 및 근로일별 근로시간(같은 양식을 모든 고용형태가 쓰므로 함께 필수).
+     * 값이 비어 있으면 '-' 로 채운다(누락 경고는 계약 등록 때 {@code ContractTermsChecker}).
+     */
+    LABOR_CONTRACT("근로계약서", new DocTemplateEngine.FieldSpec(
+            Set.of("employee.name", "employee.empNo", "enter.name", "document.no", "document.issueDate",
+                    "contract.type", "contract.date", "contract.period", "contract.workPlace", "contract.jobDuty",
+                    "contract.workHours", "contract.weeklyHours", "contract.workDays", "contract.holiday",
+                    "contract.wage", "contract.wageComponents", "contract.wageCalcMethod", "contract.wagePaymentMethod",
+                    "contract.leave", "contract.otherTerms"),
+            Map.of(),
+            Set.of("employee.name", "enter.name", "document.no", "contract.period", "contract.workPlace",
+                    "contract.jobDuty", "contract.workHours", "contract.weeklyHours", "contract.workDays",
+                    "contract.holiday", "contract.wage", "contract.wageComponents", "contract.wageCalcMethod",
+                    "contract.wagePaymentMethod", "contract.leave"),
+            Set.of()), false,
+            "<h1 style=\"text-align: center; letter-spacing: 8pt;\">근 로 계 약 서</h1>"
+            + "<p>{{enter.name}}(이하 \"사업주\")와 {{employee.name}}(이하 \"근로자\")은 다음과 같이 근로계약을 체결한다.</p>"
+            + "<table border=\"1\" cellpadding=\"6\">"
+            + "<tr><th>근로계약기간</th><td>{{contract.period}}</td></tr>"
+            + "<tr><th>근무 장소</th><td>{{contract.workPlace}}</td></tr>"
+            + "<tr><th>업무의 내용</th><td>{{contract.jobDuty}}</td></tr>"
+            + "<tr><th>소정근로시간(휴게)</th><td>{{contract.workHours}}</td></tr>"
+            + "<tr><th>1주 소정근로시간</th><td>{{contract.weeklyHours}}</td></tr>"
+            + "<tr><th>근무일</th><td>{{contract.workDays}}</td></tr>"
+            + "<tr><th>휴일</th><td>{{contract.holiday}}</td></tr>"
+            + "<tr><th>임금</th><td>{{contract.wage}}</td></tr>"
+            + "<tr><th>임금 구성항목</th><td>{{contract.wageComponents}}</td></tr>"
+            + "<tr><th>임금 계산방법</th><td>{{contract.wageCalcMethod}}</td></tr>"
+            + "<tr><th>임금 지급방법</th><td>{{contract.wagePaymentMethod}}</td></tr>"
+            + "<tr><th>연차유급휴가</th><td>{{contract.leave}}</td></tr>"
+            + "{{#if contract.otherTerms}}<tr><th>기타</th><td>{{contract.otherTerms}}</td></tr>{{/if}}"
+            + "</table>"
+            + "<p>사업주는 근로계약을 체결함과 동시에 본 계약서를 사본하여 근로자의 교부요구와 관계없이 근로자에게 교부한다"
+            + "(근로기준법 제17조 이행).</p>"
+            + "<p style=\"text-align: center;\">계약 체결일 {{contract.date}}</p>"
+            + "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}}</p>"
+            + "<p style=\"text-align: center;\">근로자 {{employee.name}} ({{employee.empNo}})</p>"
+            + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}} · 발급일 {{document.issueDate}}</p>"),
+
+    /**
      * 인사기록카드(#295). 인사정보 화면에서 개인·일괄로 출력하고, 발급 기록(doc_issue)에 PDF 를 보관하지 않는다
      * (주민등록번호 원문이 든 파일을 DB 에 두지 않으려고 — 출력 기록은 hr_card_print_log).
      * {@code employee.rrn} 은 기본 마스킹 값, 인사·급여 담당자가 원문을 고르면 원문(조회 로그를 남긴 뒤)이다.

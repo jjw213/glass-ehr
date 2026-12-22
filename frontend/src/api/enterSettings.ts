@@ -59,6 +59,8 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'COMP_LEAVE_VALID_DAYS', label: '보상휴가 사용기한', group: '운영 설정', unit: '일', min: 1, max: 3650, defaultValue: 365 },
   // #255: 8 미만은 저장하지 않는다(서버 EnterSettingKey.PASSWORD_MIN_LENGTH)
   { key: 'PASSWORD_MIN_LENGTH', label: '비밀번호 최소 길이', group: '운영 설정', unit: '자', min: 8, max: 64, defaultValue: 8 },
+  // #296: 근로계약서 전자 교부 미확인 재알림(3일 간격) 최대 횟수, 0 = 재알림 안 함
+  { key: 'CONTRACT_EDELIVERY_REMIND_MAX', label: '근로계약서 미확인 재알림 최대 횟수', group: '운영 설정', unit: '회', min: 0, max: 30, defaultValue: 3 },
 ];
 
 /** 데모 모드·테스트용 메모리 구현. today 기준으로 오늘 값을 고른다. */

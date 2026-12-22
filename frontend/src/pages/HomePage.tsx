@@ -5,6 +5,7 @@ import { Card, CardHead, PageHead, Segmented, Sparkline, Badge, Avatar, vars, cx
 import { PunchWidget } from '../components/PunchWidget';
 import { WeeklyHoursWidget } from '../components/WeeklyHoursWidget';
 import { LicenseExpiryWidget } from '../components/LicenseExpiryWidget';
+import { ContractDeliveryNotice } from '../components/ContractDeliveryNotice';
 import { useData, useStore } from '../state/store';
 import type { TrendPoint } from '../api';
 import { moduleEnabled } from '../nav';
@@ -97,6 +98,11 @@ export function HomePage() {
           <WeeklyHoursWidget i={6} refreshKey={weeklyHoursRefreshKey} />
         </div>
       )}
+
+      {/* 근로계약서 확인 알림(#296): 전자 교부된 계약서가 확인 대기면 표시, 없으면 스스로 숨긴다. */}
+      <div className="grid grid--home">
+        <ContractDeliveryNotice i={7} onOpen={() => go('certificates')} />
+      </div>
 
       {/* 자격 만료 위젯(#292): 30일 안에 만료되는 자격. 인사 권한이 없으면 위젯이 스스로 숨긴다. */}
       <div className="grid grid--home">
