@@ -145,6 +145,21 @@ class WorkPeriodServiceTest {
     }
 
     @Test
+    void 근태를_구독하지_않은_고객사는_근태_연계_없이_급여를_계산한다() {
+        com.glassehr.tenant.EnterCompanyGate companies = mock(com.glassehr.tenant.EnterCompanyGate.class);
+        when(companies.tenantOf(ENTER)).thenReturn("T002");
+        service.setModuleLookup(companies, t -> Set.of("home", "hr", "payroll", "system", "settings"));
+        when(store.lockStage(ENTER, PAY, MONTH, "sys")).thenReturn("INPUT");
+        when(store.stage(ENTER, ATT, MONTH)).thenReturn(Optional.empty());
+        assertThat(service.advance(ENTER, PAY, MONTH, "INPUT", "sys", null)).isEqualTo("CALCULATED");
+
+        // 근태를 켠 고객사는 지금처럼 근태 월 마감이 먼저다
+        service.setModuleLookup(companies, t -> Set.of("home", "hr", "attendance", "payroll", "system", "settings"));
+        assertThatThrownBy(() -> service.advance(ENTER, PAY, MONTH, "INPUT", "sys", null))
+                .satisfies(e -> assertThat(status(e)).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
     void 되돌리기는_감사_기록에_사유와_수행자를_남긴다() {
         when(store.lockStage(ENTER, ATT, MONTH, "hr1")).thenReturn("CLOSED");
         when(store.lockStage(ENTER, PAY, MONTH, "hr1")).thenReturn("INPUT");

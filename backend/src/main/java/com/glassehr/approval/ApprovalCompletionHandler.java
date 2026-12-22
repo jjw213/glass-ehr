@@ -15,6 +15,14 @@ public interface ApprovalCompletionHandler {
     String label();
 
     /**
+     * 원본 신청이 속한 모듈(TenantModules, #287). {@code null}이면 결재 모듈 자체(사용자 신청서). 이 모듈이 꺼진
+     * 고객사에서는 결재선 유형 목록에서 빠지고, 이미 진행 중인 문서는 조회만 된다(승인·반려·회수 403).
+     */
+    default String module() {
+        return null;
+    }
+
+    /**
      * {@link #requestType()}를 접두사로 여러 유형을 맡으면 true. 사용자 신청서는 "CUSTOM:" + 양식 키 유형을
      * 핸들러 하나가 맡는다(docs/common-parts-design.md 4.3·4.4).
      */

@@ -47,6 +47,8 @@ export interface NavItem {
   icon: IconType;
   /** 이 중메뉴가 속한 대메뉴 */
   module: ModuleId;
+  /** 다른 대메뉴에 있지만 이 모듈의 API 를 부르는 화면(#287). 예: 시스템관리의 근태 실적 기준. 이 모듈이 꺼지면 숨긴다 */
+  needs?: ModuleId;
   /** shown as a pill in the desktop top bar */
   top?: boolean;
   /** only these roles see the menu (unset = everyone) */
@@ -104,9 +106,9 @@ export const NAV: NavItem[] = [
   { id: 'enterSettings', label: '회사 설정', short: '회사설정', icon: LuSlidersHorizontal, module: 'system', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   { id: 'enterCompanies', label: '법인 관리', short: '법인', icon: LuBuilding2, module: 'system', permission: 'ENTER_COMPANY_MANAGE' },
   { id: 'tenantRoles', label: '역할·권한', short: '역할', icon: LuShieldCheck, module: 'system', permission: 'ROLE_MANAGE' },
-  { id: 'attendanceRecordPolicies', label: '근태 실적 기준', short: '실적기준', icon: LuClipboardCheck, module: 'system', permission: 'ATTENDANCE_RECORD_POLICY_ADMIN' },
+  { id: 'attendanceRecordPolicies', label: '근태 실적 기준', short: '실적기준', icon: LuClipboardCheck, module: 'system', needs: 'attendance', permission: 'ATTENDANCE_RECORD_POLICY_ADMIN' },
   // 휴대폰 GPS 출퇴근(#73)의 사업장 기준점·반경. 근태 실적 기준 담당자와 같은 권한
-  { id: 'workSiteGeofences', label: '사업장 좌표·반경', short: '사업장좌표', icon: LuMapPin, module: 'system', permission: 'ATTENDANCE_RECORD_POLICY_ADMIN' },
+  { id: 'workSiteGeofences', label: '사업장 좌표·반경', short: '사업장좌표', icon: LuMapPin, module: 'system', needs: 'attendance', permission: 'ATTENDANCE_RECORD_POLICY_ADMIN' },
   { id: 'targetRules', label: '대상자 조건 미리보기', short: '대상자', icon: LuFilter, module: 'system', permission: 'EMP_WRITE' },
   { id: 'apiKeys', label: 'API 키', short: 'API키', icon: LuKeyRound, module: 'system', permission: 'API_KEY_MANAGE' },
   { id: 'sso', label: '회사 계정 로그인(SSO)', short: 'SSO', icon: LuLogIn, module: 'system', permission: 'ENTER_COMPANY_MANAGE' },
@@ -268,19 +270,26 @@ export const navGroupsFor = (
         module: groupHead(g),
         items: g.items.flatMap((i) => {
           const n = allowed.get(i.screenId);
-          return n && moduleEnabled(n.module, modules) ? [{ ...n, label: i.label, short: i.shortLabel }] : [];
+          return n && offModuleOf(n.id, modules) === null ? [{ ...n, label: i.label, short: i.shortLabel }] : [];
         }),
       }))
       .filter((g) => g.items.length > 0);
   }
   return MODULES
     .filter((module) => moduleEnabled(module.id, modules))
-    .map((module) => ({ module, items: items.filter((n) => n.module === module.id) }))
+    .map((module) => ({ module, items: items.filter((n) => n.module === module.id && offModuleOf(n.id, modules) === null) }))
     .filter((g) => g.items.length > 0);
 };
 
 /** 화면이 속한 대메뉴 */
 export const moduleOf = (id: PageId): ModuleId => navById(id).module;
+
+/** 화면을 막는 꺼진 모듈(#154·#287): 화면의 대메뉴, 그다음 화면이 부르는 다른 모듈(needs). 다 켜졌으면 null */
+export const offModuleOf = (id: PageId, modules?: readonly string[]): ModuleId | null => {
+  const n = navById(id);
+  if (!moduleEnabled(n.module, modules)) return n.module;
+  return n.needs && !moduleEnabled(n.needs, modules) ? n.needs : null;
+};
 
 /** 지금 메뉴에서 화면이 들어 있는 대메뉴 머리 id. 메뉴에 없으면(숨김·권한 없음) 코드 모듈 id. */
 export const groupIdOf = (groups: readonly NavGroup[], id: PageId): string =>

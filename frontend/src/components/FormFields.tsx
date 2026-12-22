@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { codeApi as defaultCodeApi, type Code, type CodeApi } from '../api/codes';
 import { normalizeFormValues, visibleFields, type FormField } from '../api/forms';
-import { won } from './ui';
+import { DateField, TimeField, won } from './ui';
 
 /**
  * 신청서 칸 그리기(#218). 양식 칸 정의(docs/common-parts-design.md 4.1)에서 입력 화면을 자동으로 만든다.
@@ -54,13 +54,16 @@ function FieldInput({ field, required, value, onChange, choices, disabled }: {
   }
   if (field.type === 'DATE_RANGE' || field.type === 'TIME_RANGE') {
     const r = rangeOf(value);
-    const type = field.type === 'DATE_RANGE' ? 'date' : 'time';
+    const Picker = field.type === 'DATE_RANGE' ? DateField : TimeField;
     return (
       <fieldset className="field">
         <legend className="field__label">{field.label}{required && ' *'}</legend>
-        <input className="input" type={type} aria-label={`${field.label} 시작`} disabled={disabled} value={r.from} onChange={(e) => onChange({ ...r, from: e.target.value })} />
-        {' ~ '}
-        <input className="input" type={type} aria-label={`${field.label} 끝`} disabled={disabled} value={r.to} onChange={(e) => onChange({ ...r, to: e.target.value })} />
+        {/* 날짜·시간 선택 부품(#263): 두 칸이 한 줄을 나눠 쓰고 360px 에서도 넘치지 않는다 */}
+        <div className="range-field">
+          <Picker aria-label={`${field.label} 시작`} disabled={disabled} value={r.from} onChange={(v) => onChange({ ...r, from: v })} />
+          <span aria-hidden="true">~</span>
+          <Picker aria-label={`${field.label} 끝`} disabled={disabled} value={r.to} onChange={(v) => onChange({ ...r, to: v })} />
+        </div>
       </fieldset>
     );
   }
@@ -76,7 +79,7 @@ function FieldInput({ field, required, value, onChange, choices, disabled }: {
         value={str} onChange={(e) => onChange(intOrEmpty(e.target.value))} />;
       break;
     case 'DATE':
-      control = <input {...common} type="date" value={str} onChange={(e) => onChange(e.target.value)} />;
+      control = <DateField id={id} disabled={disabled} required={required} value={str} onChange={onChange} />;
       break;
     case 'SELECT':
       control = (

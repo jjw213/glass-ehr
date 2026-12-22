@@ -1,7 +1,7 @@
 // 전자결재 > 신청서 양식 관리·신청서 (#218)
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockCodeApi } from '../api/codes';
 import { collectValues, CONDOLENCE_FIELDS, createMockFormApi, visibleFields, type FormField } from '../api/forms';
 import { createMockOrgApi } from '../api/org';
@@ -108,6 +108,26 @@ describe('양식 빌더 → 사원 신청 화면', () => {
   };
   const fieldList = () => host.querySelector('[data-testid="field-list"]')!;
 
+  it.each([
+    ['적용 시작일', '새 버전 게시', 'createVersion'],
+    ['결재선 적용 시작일', '결재선 저장', 'createTemplate'],
+  ] as const)('%s이 잘못되면 이전 날짜로 저장하지 않는다', async (label, action, method) => {
+    const api = createMockFormApi({ today: TODAY });
+    const save = vi.spyOn(api, method);
+    await act(async () => {
+      root.render(<FormBuilder api={api} codeApi={createMockCodeApi()} orgApi={createMockOrgApi()} targetApi={createMockTargetRuleApi()} today={TODAY} />);
+    });
+    await flush();
+    for (const value of ['2026-12-06', '2026-12-', '']) {
+      act(() => setValue(control(label), value));
+      await act(async () => button(action).click());
+      expect(save).not.toHaveBeenCalled();
+    }
+    act(() => setValue(control(label), '2026-12-08'));
+    await act(async () => button(action).click());
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it('관리자가 칸을 놓아 게시하고 결재선을 연결하면 사원 신청서에 나타난다', async () => {
     const api = createMockFormApi({ today: TODAY });
     await act(async () => {
@@ -168,12 +188,31 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     expect(host.textContent).toContain('신청 권한이 없어요');
   });
 
+  it('경조일을 잘못 수정하면 이전 날짜로 신청되지 않고 수정 후 제출된다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    await act(async () => { root.render(<FormRequests api={api} codeApi={createMockCodeApi()} />); });
+    await flush();
+    await act(async () => { setValue(control('경조 구분'), 'MARRIAGE_SELF'); });
+    await act(async () => { setValue(control('경조일'), TODAY); });
+    await act(async () => { setValue(control('경조일'), '2026-02-30'); });
+    await act(async () => { button('신청').click(); });
+    expect(await api.mine()).toHaveLength(0);
+
+    await act(async () => { setValue(control('경조일'), '2026-02-28'); });
+    await act(async () => { button('신청').click(); });
+    const [request] = await api.mine();
+    expect((await api.get(request.requestId)).values.eventDate).toBe('2026-02-28');
+  });
+
   it('사원은 칸 정의로 만든 화면에서 신청하고, 조건부 필수 칸을 안내받는다', async () => {
     const api = createMockFormApi({ today: TODAY });
     await act(async () => { root.render(<FormRequests api={api} codeApi={createMockCodeApi()} />); });
     await flush();
     expect(host.textContent).toContain('올린 신청서가 없어요');
     expect(() => control('고인 성명')).toThrow();
+    // 날짜·기간 칸은 브라우저 기본 입력 대신 선택 부품(#263)
+    expect(host.querySelector('input[type="date"], input[type="time"]')).toBeNull();
+    expect(host.querySelectorAll('.range-field .picker').length).toBe(2);
 
     await act(async () => { setValue(control('경조 구분'), 'DEATH_PARENT'); });
     await act(async () => { setValue(control('경조일'), TODAY); });

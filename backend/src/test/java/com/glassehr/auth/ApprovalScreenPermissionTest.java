@@ -147,9 +147,10 @@ class ApprovalScreenPermissionTest {
 
     @Test
     void 급여_입력_원장은_조회_입력_취소를_나누고_PAYROLL_CLOSE_도_함께_본다() throws Exception {
-        PayrollInputController c = new PayrollInputController(null);
+        PayrollInputController c = new PayrollInputController(null, null);
         AuthUser view = user(Map.of("payrollInputs", VIEW));
         assertThat(call(view, c, "list", "GET")).isEqualTo(200);
+        assertThat(call(view, c, "period", "GET")).as("급여 월 단계(#287)").isEqualTo(200);
         assertThat(call(view, c, "manual", "POST")).isEqualTo(403);
         assertThat(call(view, c, "collectCompLeave", "POST")).isEqualTo(403);
 

@@ -7,7 +7,7 @@ import {
 } from '../api/codes';
 import { APPT_DEFAULT_RULES } from '../data/codes';
 import { invalidateCodes } from '../hooks/useCodes';
-import { canManageCodes, NAV } from '../nav';
+import { canManageCodes, moduleEnabled, NAV } from '../nav';
 import { useData, useStore } from '../state/store';
 
 /**
@@ -28,7 +28,7 @@ export function CodesPage() {
       </>
     );
   }
-  return <CodeManager api={codeApi} toast={toast} />;
+  return <CodeManager api={codeApi} toast={toast} modules={me.modules} />;
 }
 
 /**
@@ -68,7 +68,8 @@ export function groupDeleteBlock(g: CodeGroup, codes: CodeListItem[] | null): st
 const pageLabel = (page: string) => NAV.find((n) => n.id === page)?.label ?? page;
 
 /** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. */
-export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string) => void }) {
+/** modules: 고객사가 켠 대메뉴(#154). 편집 화면의 모듈이 꺼졌으면(#287, 예: 근태) 그 화면 링크를 숨긴다. */
+export function CodeManager({ api, toast, modules }: { api: CodeApi; toast: (text: string) => void; modules?: readonly string[] }) {
   const [groups, setGroups] = useState<CodeGroup[] | null>(null);
   const [group, setGroup] = useState<string | null>(null);
   const [codes, setCodes] = useState<CodeListItem[] | null>(null);
@@ -125,6 +126,7 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
 
   const current = groups?.find((g) => g.groupCode === group);
   const readOnly = !!current?.editPage;   // 다른 화면에서 편집하는 그룹
+  const editPageOn = (page: string) => { const n = NAV.find((x) => x.id === page); return !n || moduleEnabled(n.module, modules); };
   const visible = (codes ?? []).filter((c) => showInactive || c.active);
   const inactiveCount = (codes ?? []).filter((c) => !c.active).length;
 
@@ -271,7 +273,9 @@ export function CodeManager({ api, toast }: { api: CodeApi; toast: (text: string
                 <span title={groupBlock ?? undefined}>
                   <button className="btn btn--ghost icon-only" onClick={() => askDelete({ kind: 'group', group: current })} disabled={!!groupBlock || codes === null} aria-label={`${current.name} 그룹 삭제`}><LuTrash2 /></button>
                 </span>
-                {readOnly ? (
+                {readOnly && !editPageOn(current.editPage!) ? (
+                  <Badge>구독하지 않은 기능의 코드라 보기만 할 수 있어요</Badge>
+                ) : readOnly ? (
                   <a className="btn btn--primary" href={`#${current.editPage}`}><LuExternalLink /> {pageLabel(current.editPage!)}에서 편집</a>
                 ) : (
                   <button className="btn btn--primary" onClick={openCreate} disabled={codes === null}><LuPlus /> 코드 추가</button>

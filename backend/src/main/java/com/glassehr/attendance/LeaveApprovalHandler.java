@@ -86,6 +86,12 @@ public class LeaveApprovalHandler implements ApprovalCompletionHandler {
         return REQUEST_TYPE;
     }
 
+    /** 근태 모듈 결재(#287). 근태가 꺼진 고객사에서는 진행 중 문서를 조회만 한다. */
+    @Override
+    public String module() {
+        return com.glassehr.tenant.TenantModules.ATTENDANCE;
+    }
+
     @Override
     public String label() {
         return "휴가";

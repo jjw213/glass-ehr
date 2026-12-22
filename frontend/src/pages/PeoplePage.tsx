@@ -14,7 +14,7 @@ import {
 } from '../api/employeeImport';
 import { EmployeeExportButton, EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import { expiryLabel, expiryTone } from '../components/LicenseExpiryWidget';
-import { canScreen } from '../nav';
+import { canScreen, moduleEnabled } from '../nav';
 import { canExportEmployees, canRegisterEmployee, canRevealRrn, canViewPersonal, canWriteHrRecord, HIDDEN, shownPersonal, type ViewerRole } from '../lib/privacy';
 import {
   hrRecordApi,
@@ -26,12 +26,13 @@ import { useData, useStore } from '../state/store';
 export function PeoplePage() {
   const { me } = useData();
   const { toast } = useStore();
-  const viewer = useMemo<Viewer>(() => ({ id: me.loginId, role: me.role, screens: me.screens }), [me.loginId, me.role, me.screens]);
+  const viewer = useMemo<Viewer>(() => ({ id: me.loginId, role: me.role, screens: me.screens, modules: me.modules }), [me.loginId, me.role, me.screens, me.modules]);
   return <EmployeeDirectory api={employeeApi} codes={codeApi} viewer={viewer} toast={toast} />;
 }
 
 /** screens = 화면별 동작 권한(#248, 없으면 역할 규칙) */
-export interface Viewer extends Actor { role: ViewerRole; screens?: Record<string, string[]> }
+/** modules: 고객사가 켠 대메뉴(#154). 근태가 꺼지면 근태 요약 탭을 숨긴다(#287). 없으면(데모·이전 서버) 모두 켠 것. */
+export interface Viewer extends Actor { role: ViewerRole; screens?: Record<string, string[]>; modules?: readonly string[] }
 
 const STATUS_FILTERS: Array<{ id: StatusFilter; label: string }> = [
   { id: 'ACTIVE', label: '재직' },
@@ -307,7 +308,7 @@ function EmployeeCard({ api, appointments, importedRecords, hrRecords, codes, em
             </header>
 
             <div className="emp-tabs" role="tablist" aria-label="인사기록카드 항목">
-              {TABS.map((t) => (
+              {TABS.filter((t) => t !== '근태 요약' || moduleEnabled('attendance', viewer.modules)).map((t) => (
                 <button key={t} role="tab" aria-selected={tab === t} className={cx(tab === t && 'on')} onClick={() => setTab(t)}>{t}</button>
               ))}
             </div>
