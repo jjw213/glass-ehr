@@ -168,6 +168,22 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     expect(host.textContent).toContain('신청 권한이 없어요');
   });
 
+  it('경조일을 잘못 수정하면 이전 날짜로 신청되지 않고 수정 후 제출된다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    await act(async () => { root.render(<FormRequests api={api} codeApi={createMockCodeApi()} />); });
+    await flush();
+    await act(async () => { setValue(control('경조 구분'), 'MARRIAGE_SELF'); });
+    await act(async () => { setValue(control('경조일'), TODAY); });
+    await act(async () => { setValue(control('경조일'), '2026-02-30'); });
+    await act(async () => { button('신청').click(); });
+    expect(await api.mine()).toHaveLength(0);
+
+    await act(async () => { setValue(control('경조일'), '2026-02-28'); });
+    await act(async () => { button('신청').click(); });
+    const [request] = await api.mine();
+    expect((await api.get(request.requestId)).values.eventDate).toBe('2026-02-28');
+  });
+
   it('사원은 칸 정의로 만든 화면에서 신청하고, 조건부 필수 칸을 안내받는다', async () => {
     const api = createMockFormApi({ today: TODAY });
     await act(async () => { root.render(<FormRequests api={api} codeApi={createMockCodeApi()} />); });

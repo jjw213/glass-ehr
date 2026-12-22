@@ -46,10 +46,12 @@ export function FormRequests({ api = defaultFormApi, codeApi, canWrite = true }:
   }, [api, reload]);
 
   const form = forms?.find((f) => f.formId === formId) ?? null;
-  const submit = async () => {
+  const submit = async (element: HTMLFormElement) => {
     if (!form) return;
     const checked = collectValues(form.fields, values);
     if (checked.error) { setMsg({ ok: false, text: checked.error }); return; }
+    // 날짜·시간 선택기에만 남아 있는 잘못된 입력도 제출 전에 확인한다.
+    if (!element.reportValidity()) { setMsg(null); return; }
     setBusy(true); setMsg(null);
     try {
       await api.submit(form.formId, checked.values);
@@ -69,7 +71,7 @@ export function FormRequests({ api = defaultFormApi, codeApi, canWrite = true }:
           </select>
         )} />
         {forms === null ? <p className="muted">불러오는 중…</p> : !form ? <p className="muted">지금 쓸 수 있는 신청서가 없어요</p> : (
-          <form onSubmit={(e) => { e.preventDefault(); void submit(); }} noValidate>
+          <form onSubmit={(e) => { e.preventDefault(); void submit(e.currentTarget); }} noValidate>
             <FormFieldsInput fields={form.fields} values={values} onChange={setValues} codeApi={codeApi} disabled={busy} />
             {canWrite ? <Actions primary={<button type="submit" className="glass pill" disabled={busy}>신청</button>} />
               : <p className="muted sm" role="note">신청 권한이 없어요</p>}
