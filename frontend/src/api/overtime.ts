@@ -55,6 +55,8 @@ export interface OvertimeRequestView {
   decidedAt: string | null;
   approvalId: number | null;
   compMethod: CompMethod;
+  /** #291: 근로일이 연차 사용 시기 지정일이면 경고 문구(신청은 되고, 결재자는 승인 사유를 적어야 한다). */
+  designatedLeaveWarning?: string | null;
 }
 
 export interface PersonView { empId: number; name: string }

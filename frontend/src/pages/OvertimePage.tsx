@@ -86,10 +86,12 @@ function RequestForm({ api, now, onDone }: { api: OvertimeApi; now: () => string
     setBusy(true);
     setError(null);
     try {
-      await api.create(input);
+      const created = await api.create(input);
       setInput(EMPTY);
       setResetKey((k) => k + 1);
-      setNotice('신청했어요. 결재가 끝나면 상태가 바뀌어요');
+      setNotice(created?.designatedLeaveWarning
+        ? `신청했어요. 주의: ${created.designatedLeaveWarning} 결재자는 승인 사유를 적어야 해요`
+        : '신청했어요. 결재가 끝나면 상태가 바뀌어요');
       onDone();
     } catch (ex) {
       setError(errorOf(ex, '신청하지 못했어요'));
