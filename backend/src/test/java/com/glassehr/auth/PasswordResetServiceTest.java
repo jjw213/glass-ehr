@@ -103,7 +103,7 @@ class PasswordResetServiceTest {
         }
 
         @Override
-        public Optional<TokenRow> findForUpdate(String tokenHash) {
+        public Optional<TokenRow> findToken(String tokenHash, boolean forUpdate) {
             return Optional.ofNullable(tokens.get(tokenHash));
         }
 
@@ -210,6 +210,7 @@ class PasswordResetServiceTest {
         assertThat(noMail.mail()).isEmpty();
         // 다른 고객사(T002) 법인 계정은 T001 주소에서 요청해도 없는 계정과 같다.
         assertThat(other.mail()).isEmpty();
+        verify(users).findForUpdate("C001", "emp1");
         PasswordResetMailer.Mail m = ok.mail().orElseThrow();
         assertThat(m.to()).isEqualTo("emp1@example.com");
         assertThat(m.link()).matches("https://demo-a\\.hr\\.example\\.com/reset-password\\?token=[A-Za-z0-9_-]{43}");
@@ -237,6 +238,18 @@ class PasswordResetServiceTest {
         }
         assertThat(statusOf(() -> service.request("T001", "C001", "u99", "10.0.2.1")))
                 .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    @Test
+    void 계정_잠금_대기_중_폐기된_토큰으로는_변경하지_않는다() {
+        String token = requestToken("T001", "C001", "emp1");
+        when(users.findForUpdate("C001", "emp1")).thenAnswer(invocation -> {
+            store.revoke("C001", "emp1");
+            return Optional.of(emp1);
+        });
+
+        assertThat(codeOf(() -> service.confirm("T001", token, STRONG, IP))).isEqualTo("INVALID_TOKEN");
+        verify(users, never()).save(any());
     }
 
     @Test

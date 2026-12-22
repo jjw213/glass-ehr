@@ -180,7 +180,8 @@ public class PasswordResetService {
         if (tenant.isEmpty() || !tenant.get().usableAt(now)) {
             return sent;
         }
-        Optional<AppUser> user = users.find(ent, id).filter(AppUser::isActive);
+        // 첫 발급에도 잠글 행이 있도록 토큰 대신 계정을 잠그고 교체가 끝날 때까지 유지한다.
+        Optional<AppUser> user = users.findForUpdate(ent, id).filter(AppUser::isActive);
         if (user.isEmpty()) {
             return sent;
         }
@@ -216,6 +217,11 @@ public class PasswordResetService {
         String id = row.loginId();
         AppUser u = users.findForUpdate(ent, id).filter(AppUser::isActive)
                 .orElseThrow(() -> new ResetException(HttpStatus.BAD_REQUEST, "INVALID_TOKEN", INVALID_LINK));
+        // 발급과 같은 순서(계정 → 토큰)로 잠근다. 대기 중 사용·폐기되거나 만료된 링크는 거부한다.
+        if (store.findToken(sha256(token), true).filter(row::equals).isEmpty()
+                || !row.expiresAt().isAfter(LocalDateTime.now(clock))) {
+            throw new ResetException(HttpStatus.BAD_REQUEST, "INVALID_TOKEN", INVALID_LINK);
+        }
         if (newPassword == null || newPassword.isEmpty()) {
             throw new ResetException(HttpStatus.BAD_REQUEST, "POLICY_VIOLATION", "새 비밀번호를 입력해 주세요");
         }
@@ -237,8 +243,7 @@ public class PasswordResetService {
         if (token == null || !TOKEN.matcher(token).matches()) {
             throw invalid;
         }
-        // 안내 조회(rule)도 같은 잠금 조회를 쓴다(트랜잭션이 끝나면 곧 풀린다).
-        PasswordResetStore.TokenRow row = store.findForUpdate(sha256(token)).orElseThrow(() -> invalid);
+        PasswordResetStore.TokenRow row = store.findToken(sha256(token), false).orElseThrow(() -> invalid);
         LocalDateTime now = LocalDateTime.now(clock);
         if (row.used() || row.revoked() || !row.expiresAt().isAfter(now)) {
             throw invalid;

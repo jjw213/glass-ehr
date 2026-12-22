@@ -69,10 +69,10 @@ public class PasswordResetStore {
                 Timestamp.valueOf(expiresAt));
     }
 
-    /** 토큰 해시로 찾고 행을 잠근다(같은 링크로 동시에 두 번 바꾸지 못하게). */
-    public Optional<TokenRow> findForUpdate(String tokenHash) {
+    /** 변경 시에는 계정을 먼저 잠근 뒤 토큰도 잠가 다시 확인한다. */
+    public Optional<TokenRow> findToken(String tokenHash, boolean forUpdate) {
         List<TokenRow> rows = jdbc.query("SELECT tenant_id, enter_cd, login_id, expires_at, used_at, revoked_at"
-                + " FROM password_reset_token WHERE token_hash = ? FOR UPDATE",
+                + " FROM password_reset_token WHERE token_hash = ?" + (forUpdate ? " FOR UPDATE" : ""),
                 (rs, i) -> new TokenRow(rs.getString(1), rs.getString(2), rs.getString(3),
                         rs.getTimestamp(4).toLocalDateTime(), rs.getTimestamp(5) != null, rs.getTimestamp(6) != null),
                 tokenHash);
