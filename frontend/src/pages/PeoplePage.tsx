@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { LuSearch, LuX, LuPlus, LuRefreshCw, LuEye, LuEyeOff, LuLock, LuIdCard, LuUpload } from 'react-icons/lu';
-import { Badge, Card, Modal, PageHead, cx, vars } from '../components/ui';
+import { Actions, Badge, Card, DateField, Modal, MonthField, PageHead, cx, vars } from '../components/ui';
 import { codeApi, CODE_GROUP, type CodeApi } from '../api/codes';
 import {
   employeeApi, filterEmployees, flattenDepts, seoulToday, statusOf, STATUS_LABEL, validateEmployee, MINUTES_PER_WEEK,
@@ -465,19 +465,21 @@ function ImportedTab({ empId, load }: { empId: number; load: (empId: number) => 
   if (list.length === 0) return <p className="muted code-empty">데이터 가져오기로 옮긴 기록이 없어요.</p>;
   return (
     <>
-      <table className="emp-table import-table">
-        <thead><tr><th>대상</th><th>기록</th><th>파일</th><th>가져온 때</th></tr></thead>
-        <tbody>
-          {list.map((r) => (
-            <tr key={`${r.target}-${r.batchId}-${r.refId}`}>
-              <td><Badge tone="blue">{IMPORT_TARGET_LABEL[r.target] ?? r.target}</Badge></td>
-              <td>{r.refLabel}</td>
-              <td>{r.fileName ?? ''} <span className="muted">({r.batchId}번)</span></td>
-              <td className="num">{r.createdAt.slice(0, 16).replace('T', ' ')} · {r.createdBy}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="table-wrap">
+        <table className="code-table table--cards import-table">
+          <thead><tr><th>대상</th><th>기록</th><th>파일</th><th>가져온 때</th></tr></thead>
+          <tbody>
+            {list.map((r) => (
+              <tr key={`${r.target}-${r.batchId}-${r.refId}`}>
+                <td><Badge tone="blue">{IMPORT_TARGET_LABEL[r.target] ?? r.target}</Badge></td>
+                <td className="table__main">{r.refLabel}</td>
+                <td data-label="파일">{r.fileName ?? ''} <span className="muted">({r.batchId}번)</span></td>
+                <td data-label="가져온 때">{r.createdAt.slice(0, 16).replace('T', ' ')} · {r.createdBy}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <p className="muted sm emp-note">되돌린 가져오기 묶음의 기록은 보이지 않아요.</p>
     </>
   );
@@ -557,26 +559,30 @@ function RecordPanel<T extends { empId: number }, I>({
   if (rows === null) return <p className="muted code-empty">불러오는 중…</p>;
   return (
     <>
-      {canWrite && !formOpen && <p><button type="button" className="btn btn--primary" onClick={() => open(null)}><LuPlus /> {kind} 추가</button></p>}
+      {canWrite && !formOpen && <Actions primary={<button type="button" className="btn btn--primary" onClick={() => open(null)}><LuPlus /> {kind} 추가</button>} />}
       {rows.length === 0 ? (
         <p className="muted code-empty">{empty}</p>
       ) : (
-        <table className="emp-table">
-          <thead><tr>{cols.map((c) => <th key={c.key}>{c.label}</th>)}{canWrite && <th aria-label="관리" />}</tr></thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={idOf(r)}>
-                {cols.map((c) => <td key={c.key}>{c.cell(r)}</td>)}
-                {canWrite && (
-                  <td className="num">
-                    <button type="button" className="link" onClick={() => open(r)}>수정</button>
-                    <button type="button" className="link" onClick={() => void del(r)}>삭제</button>
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table className="code-table table--cards">
+            <thead><tr>{cols.map((c) => <th key={c.key}>{c.label}</th>)}{canWrite && <th aria-label="관리" />}</tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={idOf(r)}>
+                  {cols.map((c, i) => (i === 0
+                    ? <td key={c.key} className="table__main"><strong>{c.cell(r)}</strong></td>
+                    : <td key={c.key} data-label={c.label}>{c.cell(r)}</td>))}
+                  {canWrite && (
+                    <td className="btn-row code-table__actions">
+                      <button type="button" className="link" onClick={() => open(r)}>수정</button>
+                      <button type="button" className="link" onClick={() => void del(r)}>삭제</button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       {formOpen && draft !== null && renderForm({
         draft, patch, submit: () => void submit(), saving, error: formError, cancel,
@@ -589,13 +595,17 @@ function RecordPanel<T extends { empId: number }, I>({
 const blankToNull = (s: string) => s.trim() === '' ? null : s.trim();
 
 /** 한 줄 입력 칸. maxLength 는 백엔드 @Size 값과 같은 자리에서 막는다. */
-function TextField({ label, value, onChange, max, type = 'text', hint }: {
+function TextField({ label, value, onChange, max, type = 'text', picker, hint }: {
   label: string; value: string; onChange: (v: string) => void; max?: number; type?: string; hint?: string;
+  /** 날짜·월 칸은 브라우저 기본 입력 대신 선택 부품(#261) */
+  picker?: 'date' | 'month';
 }) {
   return (
     <label className="field">
       <span className="field__label">{label}</span>
-      <input className="input" type={type} maxLength={max} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)} />
+      {picker === 'date' ? <DateField value={value} onChange={onChange} />
+        : picker === 'month' ? <MonthField value={value} onChange={onChange} />
+        : <input className="input" type={type} maxLength={max} autoComplete="off" value={value} onChange={(e) => onChange(e.target.value)} />}
       {hint && <span className="muted sm">{hint}</span>}
     </label>
   );
@@ -655,7 +665,7 @@ function FamilyTab({ empId, hrRecords, codes, canWrite }: { empId: number; hrRec
         { key: 'note', label: '비고', cell: (r) => r.note ?? '' },
       ]}
       renderForm={({ draft: d, patch, submit, saving, error, cancel }) => (
-        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <p className="muted sm">가족 기록에는 주민등록번호를 받지 않아요(#292). 관계 코드는 코드 관리에서 더합니다.</p>
           <div className="form__row">
             <PickField label="관계" value={d.relationCode} onChange={(v) => patch({ relationCode: v })}
@@ -663,7 +673,7 @@ function FamilyTab({ empId, hrRecords, codes, canWrite }: { empId: number; hrRec
             <TextField label="이름" value={d.name} max={50} onChange={(v) => patch({ name: v })} />
           </div>
           <div className="form__row">
-            <TextField label="생년월일" type="date" value={d.birthDate} onChange={(v) => patch({ birthDate: v })} />
+            <TextField label="생년월일" picker="date" value={d.birthDate} onChange={(v) => patch({ birthDate: v })} />
             <YesNoField label="동거 여부" value={d.live} onChange={(v) => patch({ live: v })} yes="동거" no="별도" />
             <YesNoField label="부양 여부" value={d.support} onChange={(v) => patch({ support: v })} yes="부양" no="미부양" />
           </div>
@@ -711,7 +721,7 @@ function EducationTab({ empId, hrRecords, codes, canWrite }: { empId: number; hr
         { key: 'grad', label: '졸업 구분', cell: (r) => r.graduateTypeName ?? r.graduateTypeCode ?? '' },
       ]}
       renderForm={({ draft: d, patch, submit, saving, error, cancel }) => (
-        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <div className="form__row">
             <PickField label="학교 종류" value={d.schoolTypeCode} onChange={(v) => patch({ schoolTypeCode: v })}
               options={codes.schoolType.codes.map((c) => ({ value: c.code, label: c.name }))} />
@@ -719,8 +729,8 @@ function EducationTab({ empId, hrRecords, codes, canWrite }: { empId: number; hr
           </div>
           <div className="form__row">
             <TextField label="전공" value={d.major} max={100} onChange={(v) => patch({ major: v })} />
-            <TextField label="입학 연월" type="month" value={d.enterYm} onChange={(v) => patch({ enterYm: v })} />
-            <TextField label="졸업 연월" type="month" value={d.gradYm} onChange={(v) => patch({ gradYm: v })} />
+            <TextField label="입학 연월" picker="month" value={d.enterYm} onChange={(v) => patch({ enterYm: v })} />
+            <TextField label="졸업 연월" picker="month" value={d.gradYm} onChange={(v) => patch({ gradYm: v })} />
           </div>
           <div className="form__row">
             <PickField label="졸업 구분" value={d.graduateTypeCode} onChange={(v) => patch({ graduateTypeCode: v })}
@@ -776,7 +786,7 @@ function LicenseTab({ empId, hrRecords, codes, canWrite, today }: {
         { key: 'no', label: '자격증 번호', cell: (r) => r.licenseNo ?? '' },
       ]}
       renderForm={({ draft: d, patch, submit, saving, error, cancel }) => (
-        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }} noValidate>
+        <form className="form emp-form" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <div className="form__row">
             <PickField label="자격 종류" value={d.licenseTypeCode} onChange={(v) => patch({ licenseTypeCode: v })}
               options={codes.licenseType.codes.map((c) => ({ value: c.code, label: c.name }))} />
@@ -784,8 +794,8 @@ function LicenseTab({ empId, hrRecords, codes, canWrite, today }: {
           </div>
           <div className="form__row">
             <TextField label="발급기관" value={d.issuer} max={100} onChange={(v) => patch({ issuer: v })} />
-            <TextField label="취득일" type="date" value={d.acquiredDate} onChange={(v) => patch({ acquiredDate: v })} />
-            <TextField label="만료일" type="date" value={d.expiryDate} onChange={(v) => patch({ expiryDate: v })} />
+            <TextField label="취득일" picker="date" value={d.acquiredDate} onChange={(v) => patch({ acquiredDate: v })} />
+            <TextField label="만료일" picker="date" value={d.expiryDate} onChange={(v) => patch({ expiryDate: v })} />
           </div>
           <TextField label="자격증 번호" value={d.licenseNo} max={50} onChange={(v) => patch({ licenseNo: v })} />
           {error && <p className="badge badge--red" role="alert">{error}</p>}
@@ -863,10 +873,13 @@ function EmployeeCreateForm({ api, viewer, names, depts, today, onCreated, onCan
     }
   };
 
-  const text = (label: string, k: keyof Draft, opts: { max?: number; type?: string; placeholder?: string } = {}) => (
+  /** picker: 날짜 칸이면 DateField(#261) */
+  const text = (label: string, k: keyof Draft, opts: { max?: number; type?: string; placeholder?: string; picker?: boolean } = {}) => (
     <label className="field">
       <span className="field__label">{label}</span>
-      <input className="input" type={opts.type ?? 'text'} value={d[k]} maxLength={opts.max} placeholder={opts.placeholder} autoComplete="off" onChange={(e) => set(k)(e.target.value as never)} />
+      {opts.picker
+        ? <DateField value={String(d[k])} onChange={(v) => set(k)(v as never)} />
+        : <input className="input" type={opts.type ?? 'text'} value={d[k]} maxLength={opts.max} placeholder={opts.placeholder} autoComplete="off" onChange={(e) => set(k)(e.target.value as never)} />}
     </label>
   );
   const pick = (label: string, k: keyof Draft, options: Array<{ value: string; label: string }>, emptyLabel = '선택 안 함') => (
@@ -881,21 +894,21 @@ function EmployeeCreateForm({ api, viewer, names, depts, today, onCreated, onCan
   const codeOpts = (c: Names[keyof Names]) => c.codes.map((x) => ({ value: x.code, label: x.name }));
 
   return (
-    <form className="form emp-form" onSubmit={submit} noValidate>
+    <form className="form emp-form" onSubmit={submit}>
       <p className="muted sm">사번은 저장할 때 사업장·입사연도 순번으로 자동으로 매겨져요. 소속·직급·직책은 입사 때 값이고, 이후에는 인사발령으로 바꿔요.</p>
       <div className="form__row">
         {text('성명', 'name', { max: 100 })}
         {pick('성별', 'gender', [{ value: 'M', label: '남' }, { value: 'F', label: '여' }], '선택')}
       </div>
       <div className="form__row">
-        {text('생년월일', 'birthDate', { type: 'date' })}
+        {text('생년월일', 'birthDate', { picker: true })}
         {text('주민등록번호 (선택)', 'rrn', { max: 14, type: 'password', placeholder: '000000-0000000' })}
       </div>
       {text('주소', 'address', { max: 300 })}
       {text('회사 이메일 (선택, 회사 계정 로그인에 써요)', 'workEmail', { max: 254, type: 'email', placeholder: 'name@company.example' })}
       <div className="form__row">
         {text('사업장코드', 'siteCode', { max: 3, placeholder: 'S01' })}
-        {text('입사일', 'hireDate', { type: 'date' })}
+        {text('입사일', 'hireDate', { picker: true })}
       </div>
       <div className="form__row">
         {pick('부서', 'deptId', depts.map((x) => ({ value: String(x.deptId), label: x.path })))}
@@ -911,8 +924,8 @@ function EmployeeCreateForm({ api, viewer, names, depts, today, onCreated, onCan
       </div>
       {text('종사 업무', 'jobDescription', { max: 500 })}
       <div className="form__row">
-        {text('계약 시작일', 'contractStartDate', { type: 'date' })}
-        {text('계약 종료일', 'contractEndDate', { type: 'date' })}
+        {text('계약 시작일', 'contractStartDate', { picker: true })}
+        {text('계약 종료일', 'contractEndDate', { picker: true })}
       </div>
       <div className="form__row">
         <label className="field">

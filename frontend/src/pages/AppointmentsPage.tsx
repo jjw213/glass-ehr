@@ -135,8 +135,8 @@ function ListCard({ api, canWrite, canDelete, depts, types, typeName, leaveTypeN
           <option value="">전체 유형</option>
           {types.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
         </select>
-        <input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="발령일 시작" />
-        <input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="발령일 끝" />
+        <DateField value={from} onChange={setFrom} aria-label="발령일 시작" />
+        <DateField value={to} onChange={setTo} aria-label="발령일 끝" />
         <select className="input" value={deptId ?? ''} onChange={(e) => setDeptId(e.target.value ? Number(e.target.value) : null)} aria-label="부서">
           <option value="">전체 부서</option>
           {depts.map((d) => <option key={d.deptId} value={d.deptId}>{'　'.repeat(d.depth)}{d.name}</option>)}
@@ -387,11 +387,11 @@ function RegisterCard({ api, employees, emps, types, grades, titles, retireReaso
             </label>
             <label className="field">
               <span className="field__label">휴직 시작일</span>
-              <input className="input" type="date" value={leaveStart} onChange={(e) => setLeaveStart(e.target.value)} />
+              <DateField value={leaveStart} onChange={setLeaveStart} />
             </label>
             <label className="field">
               <span className="field__label">휴직 종료 예정일</span>
-              <input className="input" type="date" value={leaveEnd} onChange={(e) => setLeaveEnd(e.target.value)} />
+              <DateField value={leaveEnd} onChange={setLeaveEnd} />
             </label>
           </>
         )}
