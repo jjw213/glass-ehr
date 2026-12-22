@@ -25,6 +25,8 @@ public class WorkSummaryBatchScheduler {
     private final EnterCompanyRepository enters;
     private final WorkSummaryBatchService batch;
 
+    private LocalDateTime lastPoll;
+
     public WorkSummaryBatchScheduler(EnterCompanyRepository enters, WorkSummaryBatchService batch) {
         this.enters = enters;
         this.batch = batch;
@@ -34,9 +36,12 @@ public class WorkSummaryBatchScheduler {
             initialDelayString = "${glassehr.work-summary-batch.initial-delay-ms:60000}")
     public void tick() {
         LocalDateTime now = batch.now();
-        for (EnterCompany e : enters.findByActiveTrueOrderByEnterCdAsc()) {
+        var active = enters.findByActiveTrueOrderByEnterCdAsc();
+        LocalDateTime previous = lastPoll;
+        lastPoll = now;
+        for (EnterCompany e : active) {
             try {
-                batch.runDue(e.getEnterCd(), now);
+                batch.runDue(e.getEnterCd(), previous, now);
             } catch (RuntimeException ex) {
                 log.warn("근무 집계 배치 확인 실패 enterCd={}: {} {}", e.getEnterCd(), ex.getClass().getSimpleName(),
                         ex.getMessage());

@@ -152,15 +152,32 @@ public class WorkSummaryBatchService {
      * @return 이번에 실행한 슬롯 수
      */
     public int runDue(String enterCd, LocalDateTime now) {
+        return runDue(enterCd, null, now);
+    }
+
+    int runDue(String enterCd, LocalDateTime previous, LocalDateTime now) {
         Setting s = setting(enterCd);
         if (!s.enabled()) {
             return 0;
         }
-        LocalDate target = now.toLocalDate().minusDays(1);
+        LocalDate today = now.toLocalDate();
+        int ran = 0;
+        // fixedDelay에는 실행 시간도 더해지므로 실제 직전 폴링 이후의 슬롯을 실행일별로 확인한다.
+        if (previous != null) {
+            for (LocalDate day = previous.toLocalDate(); day.isBefore(today); day = day.plusDays(1)) {
+                ran += runDay(enterCd, s, day, previous, now);
+            }
+        }
+        return ran + runDay(enterCd, s, today, null, now);
+    }
+
+    private int runDay(String enterCd, Setting s, LocalDate day, LocalDateTime after, LocalDateTime now) {
+        LocalDate target = day.minusDays(1);
         Set<String> done = new HashSet<>(store.claimedSlots(enterCd, target));
         int ran = 0;
         for (String slot : s.times()) {
-            if (done.contains(slot) || LocalTime.parse(slot, HHMM).isAfter(now.toLocalTime())) {
+            LocalDateTime due = day.atTime(LocalTime.parse(slot, HHMM));
+            if (done.contains(slot) || due.isAfter(now) || (after != null && !due.isAfter(after))) {
                 continue;
             }
             Optional<Long> runId = store.claim(enterCd, target, slot, now);

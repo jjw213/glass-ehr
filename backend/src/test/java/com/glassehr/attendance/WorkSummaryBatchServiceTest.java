@@ -24,6 +24,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.org.OrgDeptService;
+import com.glassehr.tenant.EnterCompany;
+import com.glassehr.tenant.EnterCompanyRepository;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
@@ -119,6 +121,38 @@ class WorkSummaryBatchServiceTest {
 
         assertThat(service.runDue(ENTER, RUN_DAY.atTime(3, 0))).isEqualTo(1);
         verify(store).claim(ENTER, TARGET, "03:00", RUN_DAY.atTime(3, 0));
+    }
+
+    @Test
+    void 스케줄러는_자정_직전의_실제_폴링_시각을_다음_호출에_전달한다() {
+        EnterCompanyRepository enters = mock(EnterCompanyRepository.class);
+        EnterCompany company = mock(EnterCompany.class);
+        when(company.getEnterCd()).thenReturn(ENTER);
+        when(enters.findByActiveTrueOrderByEnterCdAsc()).thenReturn(List.of(company));
+        WorkSummaryBatchService batch = mock(WorkSummaryBatchService.class);
+        LocalDateTime previous = RUN_DAY.atTime(23, 57);
+        LocalDateTime now = RUN_DAY.plusDays(1).atTime(0, 2);
+        when(batch.now()).thenReturn(previous, now);
+        WorkSummaryBatchScheduler scheduler = new WorkSummaryBatchScheduler(enters, batch);
+
+        scheduler.tick();
+        scheduler.tick();
+
+        verify(batch).runDue(ENTER, null, previous);
+        verify(batch).runDue(ENTER, previous, now);
+    }
+
+    @Test
+    void 자정을_넘긴_폴링은_직전_폴링_이후의_슬롯을_각_실행일_기준으로_집계한다() {
+        setting(true, "00:01,23:57,23:59");
+        LocalDateTime previous = RUN_DAY.atTime(23, 57);
+        LocalDateTime now = RUN_DAY.plusDays(1).atTime(0, 2);
+
+        assertThat(service.runDue(ENTER, previous, now)).isEqualTo(2);
+        verify(store).claim(ENTER, TARGET, "23:59", now);
+        verify(workHours).recalculate(ENTER, 1L, TARGET, TARGET, WorkSummaryBatchService.ACTOR);
+        verify(store).claim(ENTER, RUN_DAY, "00:01", now);
+        verify(workHours).recalculate(ENTER, 1L, RUN_DAY, RUN_DAY, WorkSummaryBatchService.ACTOR);
     }
 
     @Test
