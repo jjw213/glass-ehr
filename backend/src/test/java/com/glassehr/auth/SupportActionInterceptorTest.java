@@ -92,6 +92,22 @@ class SupportActionInterceptorTest {
     }
 
     @Test
+    void 공개_비밀번호_재설정은_익명으로_허용하고_지원_전환_중에는_차단하고_기록한다() throws Exception {
+        HandlerMethod confirm = handler(PasswordResetController.class, "confirm");
+        MockHttpServletRequest anonymous = request("POST");
+        anonymous.setSession(null);
+        assertThat(interceptor.preHandle(anonymous, new MockHttpServletResponse(), confirm)).isTrue();
+
+        startSupport();
+        MockHttpServletRequest req = request("POST");
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        assertThat(interceptor.preHandle(req, res, confirm)).isFalse();
+        assertThat(res.getStatus()).isEqualTo(403);
+        assertThat(res.getContentAsString()).contains(AuthInterceptor.SUPPORT_BLOCKED);
+        verify(sink).record(eq(subject), same(req), eq(403), eq(true));
+    }
+
+    @Test
     void 전환_중_변경_요청은_결과와_함께_기록된다() throws Exception {
         startSupport();
         for (String m : new String[] {"POST", "PUT", "PATCH", "DELETE"}) {

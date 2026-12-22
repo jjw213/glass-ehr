@@ -43,13 +43,17 @@ public class AdminPasswordResetController {
     @RequiresPermission(Permission.ROLE_MANAGE)
     public ResponseEntity<ResetResponse> reset(@PathVariable String loginId, AuthUser user) {
         AdminPasswordResetService.Result r = service.reset(user, loginId);
-        endSessions(r.enterCd(), r.loginId());
+        endSessions(sessions, r.enterCd(), r.loginId());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(new ResetResponse(r.loginId(), r.temporaryPassword()));
     }
 
-    /** 그 계정(법인:아이디, LoginController.startSession 의 PRINCIPAL_NAME)의 세션을 모두 지운다. 저장소가 없으면 건너뛴다. */
-    private void endSessions(String enterCd, String loginId) {
+    /**
+     * 그 계정(법인:아이디, LoginController.startSession 의 PRINCIPAL_NAME)의 세션을 모두 지운다. 저장소가 없으면 건너뛴다.
+     * 비밀번호 찾기 변경(#257)도 이것을 쓴다.
+     */
+    static void endSessions(ObjectProvider<FindByIndexNameSessionRepository<? extends Session>> sessions,
+            String enterCd, String loginId) {
         FindByIndexNameSessionRepository<? extends Session> repo = sessions.getIfAvailable();
         if (repo == null) {
             return;

@@ -36,6 +36,19 @@ spring:
   session:
     jdbc:
       initialize-schema: never
+  # 비밀번호 찾기 재설정 메일(#257). SMTP 는 환경변수로만 넣는다. MAIL_HOST 가 비면 메일 발송기를 만들지 않고 기능이 꺼진다.
+  mail:
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      mail.smtp.auth: ${MAIL_SMTP_AUTH:true}
+      mail.smtp.starttls.enable: ${MAIL_SMTP_STARTTLS:true}
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
 
 mybatis:
   mapper-locations: classpath:mapper/**/*.xml
@@ -125,6 +138,17 @@ glassehr:
     limit-window: ${TRIAL_LIMIT_WINDOW:24h}
     source-enter-cd: ${TRIAL_SOURCE_ENTER_CD:C001}
     privacy-retention-days: ${TRIAL_PRIVACY_RETENTION_DAYS:30}
+  # 비밀번호 찾기(#257). from = 보내는 주소(MAIL_FROM). public-url = 재설정 링크 기준 주소(APP_PUBLIC_URL),
+  # {slug} 를 넣으면 고객사 slug 로 바꾼다(예: https://{slug}.hr.example.com). MAIL_HOST·MAIL_FROM·APP_PUBLIC_URL 중 하나라도
+  # 비면 기능이 꺼지고 화면은 "회사 관리자에게 초기화를 요청해 주세요" 를 보여 준다. 시간·횟수는 법정 수치가 아니라 운영 설정이다.
+  mail:
+    from: ${MAIL_FROM:}
+  password-reset:
+    public-url: ${APP_PUBLIC_URL:}
+    token-validity: 30m
+    limit-window: 15m
+    max-per-account: 3
+    max-per-ip: 10
   # 운영자 알림(#178). 비우면 서버 로그에만 남긴다. 값은 .env 로만 넣고 커밋하지 않는다.
   ops:
     telegram-bot-token: ${OPS_TELEGRAM_BOT_TOKEN:}
