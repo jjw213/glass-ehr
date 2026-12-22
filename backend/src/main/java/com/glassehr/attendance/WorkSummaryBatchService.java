@@ -7,6 +7,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -38,7 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 월중에도 최신으로 둔다. 법령 수치 없음(회사 운영 설정) — 계산 규칙은 기존 재계산 그대로다.
  *
  * <ul>
- *   <li>집계 배치: 법인별 설정(사용 여부·하루 1~6회 서울 시각). 각 시각 슬롯은 전날 하루를 그 법인의 재직 사원 전체로
+ *   <li>집계 배치: 법인별 설정(사용 여부·하루 1~6회 서울 시각). 각 시각 슬롯은 전날을 그 법인의 재직 사원 전체로
  *       다시 집계한다({@link DailySummaryBoardService#recalculateBulk} — 마감된 근태 월은 건너뛰고 사원별 실패는 계속).
  *       같은 슬롯은 실행 기록 행 선점으로 여러 서버여도 한 번만 돈다.</li>
  *   <li>타각 즉시 집계: 그날 적용 근태 실적 기준이 타각 정책이고 "타각 시 바로 개인 집계"가 켜져 있으면 타각 커밋 뒤
@@ -172,10 +173,13 @@ public class WorkSummaryBatchService {
         return ran;
     }
 
-    /** 선점한 실행 하나: 대상일 하루를 재직 사원 전체로 다시 집계하고 실행 기록을 끝낸다. */
+    /** 선점한 실행 하나: 대상일을 재직 사원 전체로 다시 집계하고 실행 기록을 끝낸다. */
     void runSlot(String enterCd, LocalDate target, long runId) {
         try {
-            BulkResult r = board.recalculateBulk(enterCd, null, target, target, ACTOR);
+            // 재계산은 월~일로 확장된다. 월요일 새벽 퇴근만 이전 주 일요일을 따로 포함해야 한다.
+            LocalDate from = target.getDayOfWeek() == DayOfWeek.MONDAY && store.hasOvernightOut(enterCd, target)
+                    ? target.minusDays(1) : target;
+            BulkResult r = board.recalculateBulk(enterCd, null, from, target, ACTOR);
             String msg = r.skippedMonths().isEmpty() ? null : "마감된 근태 월이라 건너뜀: " + r.skippedMonths();
             store.finish(enterCd, runId, now(), r.targets(), r.processed(), r.failed(), r.skipped(), "DONE", msg);
         } catch (RuntimeException ex) {
@@ -192,18 +196,6 @@ public class WorkSummaryBatchService {
      * 커밋 뒤 그 사원의 그날을 새 트랜잭션으로 다시 집계한다. 정책 조회·재집계가 실패해도 타각은 그대로 둔다.
      */
     public void onPunch(String enterCd, long empId, LocalDate workDate, String actor) {
-        boolean on;
-        try {
-            AttendanceRecordPolicyService.VersionView v = recordPolicies.resolve(enterCd, empId, workDate).version();
-            on = v != null && v.aggregatesOnPunch();
-        } catch (RuntimeException ex) {
-            log.warn("타각 즉시 집계 정책 조회 실패 enterCd={} empId={}: {}", enterCd, empId,
-                    ex.getClass().getSimpleName());
-            return;
-        }
-        if (!on) {
-            return;
-        }
         Runnable task = () -> aggregateNow(enterCd, empId, workDate, actor);
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -219,16 +211,18 @@ public class WorkSummaryBatchService {
 
     private void aggregateNow(String enterCd, long empId, LocalDate workDate, String actor) {
         try {
-            // 마감된 근태 월은 건너뛴다(기존 잠금 규칙, #313 결정 3).
-            if (periods.isLocked(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(workDate))) {
-                return;
-            }
-            // 커밋 뒤에는 원래 트랜잭션 자원이 아직 묶여 있을 수 있어 새 트랜잭션으로 돌린다.
-            newTransaction.executeWithoutResult(st -> workHours.recalculate(enterCd, empId, workDate, workDate, actor));
+            // 커밋 직후에도 원래 자원이 연결돼 있으므로 정책 조회부터 새 트랜잭션에서 실행한다.
+            newTransaction.executeWithoutResult(st -> {
+                var version = recordPolicies.resolve(enterCd, empId, workDate).version();
+                if (version != null && version.aggregatesOnPunch()
+                        && !periods.isLocked(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.from(workDate))) {
+                    workHours.recalculate(enterCd, empId, workDate, workDate, actor);
+                }
+            });
         } catch (RuntimeException ex) {
             // 타각은 이미 커밋됐다. 개인정보 없이 법인·사원 ID·사유만 남기고 다음 배치가 다시 계산한다.
-            log.warn("타각 즉시 집계 실패 enterCd={} empId={} date={}: {} {}", enterCd, empId, workDate,
-                    ex.getClass().getSimpleName(), ex.getMessage());
+            log.warn("타각 즉시 집계 실패 enterCd={} empId={} date={}: {}", enterCd, empId, workDate,
+                    ex.getClass().getSimpleName());
         }
     }
 }

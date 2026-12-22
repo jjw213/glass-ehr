@@ -25,6 +25,20 @@ public class WorkSummaryBatchStore {
         this.jdbc = jdbc;
     }
 
+    /** 당일 첫 출근보다 앞선 퇴근은 전날 야간근무에 귀속될 수 있다(PunchService.record). */
+    boolean hasOvernightOut(String enterCd, LocalDate date) {
+        return !jdbc.queryForList("""
+                SELECT 1 FROM attendance_punch o
+                 WHERE o.enter_cd = ? AND o.work_date = ? AND o.punch_type = 'OUT'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM attendance_punch i
+                        WHERE i.enter_cd = o.enter_cd AND i.emp_id = o.emp_id
+                          AND i.work_date = o.work_date AND i.punch_type = 'IN'
+                          AND i.punched_at < o.punched_at)
+                   AND ROWNUM = 1
+                """, Integer.class, enterCd, Date.valueOf(date)).isEmpty();
+    }
+
     /** 저장된 설정. runTimes = 'HH:mm' 쉼표 목록. */
     public record SettingRow(boolean enabled, String runTimes, String updatedBy, LocalDateTime updatedAt) {
     }

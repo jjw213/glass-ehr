@@ -37,6 +37,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 근무 집계 자동 배치·타각 즉시 집계(#313). 법인·사원·날짜는 가짜 값(2099년). */
 class WorkSummaryBatchServiceTest {
@@ -82,6 +83,30 @@ class WorkSummaryBatchServiceTest {
 
     private void setting(boolean enabled, String times) {
         when(store.setting(ENTER)).thenReturn(Optional.of(new SettingRow(enabled, times, "hr", LocalDateTime.now())));
+    }
+
+    @Test
+    void 화요일_배치는_월요일_새벽_퇴근이_있으면_일요일까지_다시_집계한다() {
+        when(store.hasOvernightOut(ENTER, RUN_DAY)).thenReturn(true);
+        service.runDue(ENTER, RUN_DAY.plusDays(1).atTime(3, 0));
+        verify(workHours).recalculate(ENTER, 1L, TARGET, RUN_DAY, WorkSummaryBatchService.ACTOR);
+    }
+
+    @Test
+    void 정책은_타각_커밋_후에만_조회하고_조회_실패를_전파하지_않는다() {
+        when(policies.resolve(ENTER, 1L, TARGET)).thenThrow(new IllegalStateException("조회 실패"));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.onPunch(ENTER, 1L, TARGET, "emp");
+            verify(policies, never()).resolve(ENTER, 1L, TARGET);
+            var callbacks = TransactionSynchronizationManager.getSynchronizations();
+            assertThat(callbacks).hasSize(1);
+            assertThatCode(callbacks.get(0)::afterCommit).doesNotThrowAnyException();
+            verify(policies).resolve(ENTER, 1L, TARGET);
+            verify(workHours, never()).recalculate(any(), anyLong(), any(), any(), any());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     @Test
