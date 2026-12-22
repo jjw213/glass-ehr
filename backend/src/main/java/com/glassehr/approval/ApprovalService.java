@@ -10,6 +10,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -45,6 +47,13 @@ public class ApprovalService {
     private final ApproverResolver resolver;
     private final Map<String, ApprovalCompletionHandler> handlers;
     private final Clock clock;
+    /** 고객사가 켠 모듈(#287). 주입 전(단위 테스트)에는 모든 모듈을 켠 것으로 본다. */
+    private TenantModuleResolver modules = tenantId -> Set.copyOf(TenantModules.ALL);
+
+    @Autowired(required = false)
+    void setModuleResolver(TenantModuleResolver modules) {
+        this.modules = modules;
+    }
 
     @Autowired
     public ApprovalService(ApprovalTemplateRepository templates, ApprovalDocRepository docs,
@@ -77,8 +86,17 @@ public class ApprovalService {
 
     /** 이 법인에서 결재선을 붙일 수 있는 유형. 접두사 핸들러(사용자 신청서)는 법인의 유형 목록으로 펼친다. */
     public List<RequestTypeView> requestTypes(String enterCd) {
+        return requestTypes(null, enterCd);
+    }
+
+    /** 고객사가 끈 모듈(예: 근태)의 유형(휴가·연장근로·근태 정정 등)은 빼고 준다(#287). tenantId null 이면 거르지 않는다. */
+    public List<RequestTypeView> requestTypes(String tenantId, String enterCd) {
         List<RequestTypeView> out = new java.util.ArrayList<>();
+        Set<String> on = tenantId == null ? null : modules.enabledModules(tenantId);
         for (ApprovalCompletionHandler h : handlers.values()) {
+            if (on != null && h.module() != null && !on.contains(h.module())) {
+                continue;
+            }
             if (h.prefixType()) {
                 out.addAll(h.requestTypes(enterCd));
             } else {
@@ -160,6 +178,7 @@ public class ApprovalService {
     public DocDetail approve(long approvalId, AuthUser user, String comment) {
         long emp = requireEmp(user);
         ApprovalDoc doc = lock(user.enterCd(), approvalId);
+        requireModuleOn(doc, user);
         int stepNo = currentStepNo(doc);
         LocalDateTime now = LocalDateTime.now(clock);
         boolean done = doc.approve(emp, blankToNull(comment), now);
@@ -178,6 +197,7 @@ public class ApprovalService {
             throw ApprovalException.badRequest("반려 사유를 적어 주세요");
         }
         ApprovalDoc doc = lock(user.enterCd(), approvalId);
+        requireModuleOn(doc, user);
         int stepNo = currentStepNo(doc);
         LocalDateTime now = LocalDateTime.now(clock);
         doc.reject(emp, comment.strip(), now);
@@ -191,6 +211,7 @@ public class ApprovalService {
     public DocDetail withdraw(long approvalId, AuthUser user) {
         long emp = requireEmp(user);
         ApprovalDoc doc = lock(user.enterCd(), approvalId);
+        requireModuleOn(doc, user);
         LocalDateTime now = LocalDateTime.now(clock);
         doc.withdraw(emp, now);
         logs.save(new ApprovalActionLog(doc.getEnterCd(), approvalId, null, ApprovalActionLog.Action.WITHDRAW, emp,
@@ -235,6 +256,19 @@ public class ApprovalService {
     @Transactional(readOnly = true)
     public ApprovalDoc findByRequest(String enterCd, String requestType, long requestRef) {
         return docs.findByEnterCdAndRequestTypeAndRequestRef(enterCd, requestType, requestRef).orElse(null);
+    }
+
+    /** 원본 신청 모듈이 이 고객사에서 꺼졌는지(#287). 꺼진 모듈 문서는 조회만 된다. */
+    private boolean moduleOff(ApprovalDoc doc, AuthUser user) {
+        ApprovalCompletionHandler h = find(doc.getRequestType());
+        return h != null && h.module() != null && user.tenantId() != null
+                && !modules.enabledModules(user.tenantId()).contains(h.module());
+    }
+
+    private void requireModuleOn(ApprovalDoc doc, AuthUser user) {
+        if (moduleOff(doc, user)) {
+            throw ApprovalException.forbidden("구독하지 않은 기능의 결재 문서라 조회만 할 수 있어요");
+        }
     }
 
     private ApprovalCompletionHandler handler(String requestType) {
@@ -307,13 +341,14 @@ public class ApprovalService {
                         person(l.getActorEmpId(), names), l.getActedAt(), l.getActionComment()))
                 .toList();
         Long me = user.empId();
-        boolean canAct = me != null && d.isCurrentApprover(me);
-        boolean canWithdraw = me != null && d.getStatus() == ApprovalDoc.Status.IN_PROGRESS
+        boolean off = moduleOff(d, user);
+        boolean canAct = !off && me != null && d.isCurrentApprover(me);
+        boolean canWithdraw = !off && me != null && d.getStatus() == ApprovalDoc.Status.IN_PROGRESS
                 && d.getRequesterEmpId().equals(me)
                 && d.getSteps().stream().noneMatch(s -> s.getStepStatus() == ApprovalDocStep.Status.APPROVED);
         ApprovalCompletionHandler h = find(d.getRequestType());
         Object requestDetail = h == null ? null : h.requestDetail(d.getEnterCd(), d.getRequestRef());
-        return new DocDetail(summary(d, names), requestDetail, steps, logViews, canAct, canWithdraw);
+        return new DocDetail(summary(d, names), requestDetail, steps, logViews, canAct, canWithdraw, off);
     }
 
     /** 이름은 문서 법인 사원에서만 읽는다(#127). */

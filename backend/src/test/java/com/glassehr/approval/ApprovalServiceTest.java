@@ -139,6 +139,39 @@ class ApprovalServiceTest {
     }
 
     @Test
+    void 근태가_꺼진_고객사에서는_근태_결재_문서를_조회만_하고_유형_목록에서_뺀다() {
+        RecordingHandler attendance = new RecordingHandler() {
+            @Override
+            public String module() {
+                return "attendance";
+            }
+        };
+        service = new ApprovalService(templates, docs, logs, employees, dir, List.of(attendance), CLOCK);
+        service.setModuleResolver(t -> Set.of("home", "hr", "approval", "system", "settings"));
+        twoSteps();
+        service.submit(ENTER, "TEST", 55, "휴가 신청", 5);
+        when(docs.findByEnterCdAndApprovalId(ENTER, 900L)).thenReturn(Optional.of(lastDoc));
+
+        ApprovalDtos.DocDetail d = service.get(900, user(7L));
+        assertThat(d.moduleOff()).isTrue();
+        assertThat(d.canAct()).isFalse();
+        assertThat(service.get(900, user(5L)).canWithdraw()).isFalse();
+        for (Runnable act : List.<Runnable>of(() -> service.approve(900, user(7L), null),
+                () -> service.reject(900, user(7L), "사유"), () -> service.withdraw(900, user(5L)))) {
+            assertThatThrownBy(act::run).isInstanceOf(ApprovalException.class)
+                    .satisfies(e -> assertThat(((ApprovalException) e).status()).isEqualTo(HttpStatus.FORBIDDEN));
+        }
+        assertThat(attendance.events).isEmpty();
+        assertThat(service.requestTypes("T002", ENTER)).isEmpty();
+        assertThat(service.requestTypes(ENTER)).hasSize(1);
+
+        // 근태를 켠 고객사는 그대로 처리한다
+        service.setModuleResolver(t -> Set.copyOf(com.glassehr.tenant.TenantModules.ALL));
+        assertThat(service.get(900, user(7L)).canAct()).isTrue();
+        assertThat(service.requestTypes("T001", ENTER)).hasSize(1);
+    }
+
+    @Test
     void 반려하면_문서_전체가_반려되고_다음_단계는_처리할_수_없다() {
         twoSteps();
         service.submit(ENTER, "TEST", 55, "신청", 5);

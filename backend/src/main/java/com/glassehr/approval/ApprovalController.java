@@ -58,7 +58,7 @@ public class ApprovalController {
     @RequiresPermission
     @GetMapping("/request-types")
     public List<RequestTypeView> requestTypes(AuthUser user) {
-        return service.requestTypes(user.enterCd());
+        return service.requestTypes(user.tenantId(), user.enterCd());
     }
 
     @RequiresPermission

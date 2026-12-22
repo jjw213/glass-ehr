@@ -7,7 +7,7 @@ import {
 } from '../api/payrollInputs';
 import type { EmployeeSummary } from '../api/employees';
 import { seoulToday } from '../api/employees';
-import { canManagePayrollInputs, canScreen } from '../nav';
+import { canManagePayrollInputs, canScreen, moduleEnabled } from '../nav';
 import { useData, useStore } from '../state/store';
 
 /**
@@ -29,7 +29,7 @@ export function PayrollInputsPage() {
       </>
     );
   }
-  return <PayrollInputLedger api={payrollInputApi} toast={toast}
+  return <PayrollInputLedger api={payrollInputApi} toast={toast} attendanceLinked={moduleEnabled('attendance', me.modules)}
     canWrite={canScreen(me.screens, 'payrollInputs', 'WRITE')} canDelete={canScreen(me.screens, 'payrollInputs', 'DELETE')} />;
 }
 
@@ -67,9 +67,12 @@ function StageLine({ p, label }: { p: PeriodView | null | 'error'; label: string
   );
 }
 
-/** canWrite = 수기 입력·보상휴가 반영(화면 저장), canDelete = 취소(화면 삭제, 설계 3.4). 버튼 표시용이며 서버가 다시 막는다. */
-export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, canDelete = true }: {
-  api: PayrollInputApi; toast: (text: string) => void; initialMonth?: string; canWrite?: boolean; canDelete?: boolean;
+/**
+ * canWrite = 수기 입력·보상휴가 반영(화면 저장), canDelete = 취소(화면 삭제, 설계 3.4). 버튼 표시용이며 서버가 다시 막는다.
+ * attendanceLinked = 고객사가 근태 모듈을 쓰는지(#287). 안 쓰면 근태 월 단계를 부르지 않고 "근태 연계 없음"으로 보인다.
+ */
+export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, canDelete = true, attendanceLinked = true }: {
+  api: PayrollInputApi; toast: (text: string) => void; initialMonth?: string; canWrite?: boolean; canDelete?: boolean; attendanceLinked?: boolean;
 }) {
   const [month, setMonth] = useState(initialMonth ?? seoulToday().slice(0, 7));
   const [showCancelled, setShowCancelled] = useState(false);
@@ -108,9 +111,9 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
     let alive = true;
     setPayroll(null); setAttendance(null);
     api.period('PAYROLL_MONTH', month).then((p) => { if (alive) setPayroll(p); }, () => { if (alive) setPayroll('error'); });
-    api.period('ATTENDANCE_MONTH', month).then((p) => { if (alive) setAttendance(p); }, () => { if (alive) setAttendance('error'); });
+    if (attendanceLinked) api.period('ATTENDANCE_MONTH', month).then((p) => { if (alive) setAttendance(p); }, () => { if (alive) setAttendance('error'); });
     return () => { alive = false; };
-  }, [api, month, reload]);
+  }, [api, month, reload, attendanceLinked]);
 
   const empName = useCallback((id: number) => {
     const e = emps.find((x) => x.empId === id);
@@ -231,8 +234,10 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
           }
         />
         <StageLine p={payroll} label="급여" />
-        <StageLine p={attendance} label="근태" />
-        {attendance !== null && attendance !== 'error' && (
+        {attendanceLinked
+          ? <StageLine p={attendance} label="근태" />
+          : <p className="sm" role="note"><Badge>근태 연계 없음</Badge> <span className="muted">근태 모듈을 쓰지 않아 수기 입력분으로 급여를 계산해요</span></p>}
+        {attendanceLinked && attendance !== null && attendance !== 'error' && (
           <p className="sm">{attendance.stage === 'CLOSED'
             ? <Badge tone="green">근태 마감됨</Badge>
             : <><Badge tone="amber">근태 마감 전</Badge> <span className="muted">근태를 마감하면 연장·야간·휴일근로 분이 자동으로 들어와요</span></>}</p>

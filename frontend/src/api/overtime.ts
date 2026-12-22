@@ -102,6 +102,8 @@ export interface DocDetail {
   history: LogView[];
   canAct: boolean;
   canWithdraw: boolean;
+  /** 원본 신청 모듈(예: 근태)을 고객사가 꺼서 조회만 되는 문서(#287). 이전 서버·데모는 없음. */
+  moduleOff?: boolean;
 }
 
 export type Box = 'inbox' | 'processed' | 'mine';

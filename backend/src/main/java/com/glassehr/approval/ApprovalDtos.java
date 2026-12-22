@@ -63,6 +63,12 @@ public final class ApprovalDtos {
 
     /** 상세. 내가 지금 처리·회수할 수 있는지도 알려 준다. */
     public record DocDetail(DocSummary summary, Object requestDetail, List<StepView> steps, List<LogView> history,
-            boolean canAct, boolean canWithdraw) {
+            boolean canAct, boolean canWithdraw, boolean moduleOff) {
+
+        /** moduleOff: 원본 신청 모듈(예: 근태)이 꺼진 고객사라 조회만 된다(#287). */
+        public DocDetail(DocSummary summary, Object requestDetail, List<StepView> steps, List<LogView> history,
+                boolean canAct, boolean canWithdraw) {
+            this(summary, requestDetail, steps, history, canAct, canWithdraw, false);
+        }
     }
 }
