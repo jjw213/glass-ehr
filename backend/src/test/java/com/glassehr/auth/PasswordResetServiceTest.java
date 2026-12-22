@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -26,6 +28,8 @@ import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -70,7 +74,7 @@ class PasswordResetServiceTest {
         final Map<Long, String> emails = new HashMap<>();
 
         MemStore() {
-            super(null);
+            super(mock(JdbcTemplate.class));
         }
 
         @Override
@@ -195,6 +199,21 @@ class PasswordResetServiceTest {
         PasswordResetService.RequestResult r = service.request(tenantId, ent, id, IP);
         String link = r.mail().orElseThrow().link();
         return link.substring(link.indexOf("token=") + "token=".length());
+    }
+
+    @Test
+    void 없는_계정의_첫_요청도_법인을_잠근_뒤_두_한도를_확인하고_기록한다() {
+        MemStore tracked = spy(store);
+        PasswordResetService reset = new PasswordResetService(users, tracked, mailer, companies, enterCompanies,
+                tenants, policy, logs, clock);
+        reset.request("T001", "C001", "ghost", IP);
+
+        LocalDateTime now = LocalDateTime.now(clock);
+        InOrder order = inOrder(tracked);
+        order.verify(tracked).lockRequestLimits("C001");
+        order.verify(tracked).countAccountRequests("T001", "C001", "ghost", now.minusMinutes(15));
+        order.verify(tracked).countIpRequests("C001", IP, now.minusMinutes(15));
+        order.verify(tracked).recordRequest("T001", "C001", "ghost", IP, now);
     }
 
     @Test

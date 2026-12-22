@@ -158,13 +158,14 @@ public class PasswordResetService {
         if (tenantId == null || ent.length() > 10 || id.length() > LoginController.MAX_LOGIN_ID) {
             return sent;
         }
-        LocalDateTime now = LocalDateTime.now(clock);
-        LocalDateTime since = now.minus(window);
         // 식별된 고객사 밖·없는 법인·사용 중지 법인은 없는 계정과 같은 응답이다. 법인 목록은 로그인 화면에 공개된
         // 값이라 계정 존재와 무관하고, 요청 기록(법인별 테이블, enter_company FK)에 남기지 않는다.
         if (!companies.allows(ent) || !tenantId.equals(companies.tenantOf(ent))) {
             return sent;
         }
+        store.lockRequestLimits(ent);
+        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime since = now.minus(window);
         // 계정 존재와 무관하게 입력값(법인·아이디)과 IP 로 센다. 막힌 요청은 기록하지 않는다(기록이 끝없이 늘지 않게).
         if (store.countAccountRequests(tenantId, ent, id, since) >= maxPerAccount
                 || store.countIpRequests(ent, clientIp, since) >= maxPerIp) {

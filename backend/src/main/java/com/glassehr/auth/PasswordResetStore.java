@@ -25,6 +25,11 @@ public class PasswordResetStore {
         this.jdbc = jdbc;
     }
 
+    /** 계정·IP 제한 모두 법인 단위다. 첫 요청이나 없는 계정도 횟수 조회부터 커밋까지 같은 행으로 직렬화한다. */
+    public void lockRequestLimits(String enterCd) {
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE", String.class, enterCd);
+    }
+
     /** 요청 한 건을 남기고, 그 법인의 하루 지난 요청 기록은 지운다(입력한 아이디·IP 를 오래 두지 않게). */
     public void recordRequest(String tenantId, String enterCd, String loginId, String clientIp, LocalDateTime now) {
         jdbc.update("DELETE FROM password_reset_request WHERE enter_cd = ? AND requested_at < ?", enterCd,
