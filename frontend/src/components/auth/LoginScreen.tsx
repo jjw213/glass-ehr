@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { LuEye, LuEyeOff, LuLock, LuUser, LuArrowRight, LuLoaderCircle, LuBuilding2 } from 'react-icons/lu';
 import { CursorBuilder } from '../../lib/cursorBuilder';
 import { BuildText } from '../intro/BuildText';
+import { ForgotPassword } from './ForgotPassword';
+import { httpPasswordResetApi } from '../../api/passwordReset';
 import { cx } from '../ui';
 import { usePrefersReducedMotion } from '../../hooks/useMediaQuery';
 import { useStore } from '../../state/store';
@@ -57,6 +59,8 @@ export function LoginScreen({ intro, onLogin }: Props) {
   const [error, setError] = useState(() => ssoErrorMessage(new URLSearchParams(window.location.search).get('sso_error')));
   // SSO 강제 고객사에서 비상용 관리자가 비밀번호 칸을 연다(#205).
   const [passwordMode, setPasswordMode] = useState(false);
+  // 비밀번호 찾기 화면(#257)
+  const [forgot, setForgot] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const [loading, setLoading] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -184,6 +188,15 @@ export function LoginScreen({ intro, onLogin }: Props) {
     setTimeout(onLogin, 620);
   };
 
+  // 비밀번호 찾기(#257): 로그인과 같은 고객사·회사 선택을 쓴다. 고객사가 정해져야 연다.
+  const openForgot = () => {
+    if (loading || !built) return;
+    if (tenant === null) { fail('회사 코드를 먼저 입력해 주세요.'); return; }
+    if (!tenant || !companies || companies.length === 0) { fail('회사 목록을 불러오고 있어요. 잠시 뒤 다시 눌러 주세요.'); return; }
+    setError('');
+    setForgot(true);
+  };
+
   const fail = (msg: string) => {
     setError(msg);
     formRef.current?.animate(
@@ -201,7 +214,10 @@ export function LoginScreen({ intro, onLogin }: Props) {
         <BuildText text="Glass HR" className="login__brand-name" />
       </div>
 
-      <form
+      {forgot && companies ? (
+        <ForgotPassword api={httpPasswordResetApi} companies={companies} enterCd={enterCd} loginId={id.trim()}
+          onBack={() => setForgot(false)} />
+      ) : <form
         ref={formRef}
         className="glass login-card"
         data-build="block"
@@ -273,7 +289,7 @@ export function LoginScreen({ intro, onLogin }: Props) {
             <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
             <span>로그인 상태 유지</span>
           </label>
-          <a href="#" className="link" onClick={(e) => e.preventDefault()}><BuildText text="비밀번호 찾기" /></a>
+          <a href="#" className="link" onClick={(e) => { e.preventDefault(); openForgot(); }}><BuildText text="비밀번호 찾기" /></a>
         </div>
 
         <p className={cx('login-card__error', error && 'show')} role="alert">{error}</p>
@@ -300,7 +316,7 @@ export function LoginScreen({ intro, onLogin }: Props) {
         {SHOW_DEMO_HINT && <p className="login-card__hint muted sm"><BuildText text={`데모 회사 코드 ${DEMO_TENANT_CODE}  ·  hr / 1234`} /></p>}
         {/* 무료체험 신청(#178) */}
         <p className="login-card__hint muted sm"><a className="link" href="/trial">회사 계정이 없나요? 무료체험 신청</a></p>
-      </form>
+      </form>}
 
       {!built && (
         <button type="button" className="glass skip" onClick={skip}>건너뛰기</button>
