@@ -42,7 +42,11 @@ class EmployeeSchemaScriptTest {
     }
 
     private static List<String> checkValues(String column) throws IOException {
-        Matcher m = Pattern.compile(column + " IN \\(([^)]*)\\)").matcher(ddl());
+        return checkValues(ddl(), column);
+    }
+
+    private static List<String> checkValues(String sql, String column) {
+        Matcher m = Pattern.compile(column + " IN \\(([^)]*)\\)").matcher(sql);
         assertThat(m.find()).as(column).isTrue();
         return Arrays.stream(m.group(1).split(",")).map(s -> s.strip().replace("'", "")).toList();
     }
@@ -93,7 +97,8 @@ class EmployeeSchemaScriptTest {
 
     @Test
     void 조회로그_CHECK는_enum과_같다() throws IOException {
-        assertThat(checkValues("purpose_code"))
+        // 목적 코드 CHECK 는 V106(#295, HR_CARD_PRINT 추가)이 마지막으로 다시 만들었다.
+        assertThat(checkValues(read("db/oracle/V106__hr_card_print_log.sql"), "purpose_code"))
                 .containsExactlyElementsOf(Arrays.stream(RrnAccessLog.Purpose.values()).map(Enum::name).toList());
         assertThat(checkValues("result"))
                 .containsExactlyElementsOf(Arrays.stream(RrnAccessLog.Result.values()).map(Enum::name).toList());

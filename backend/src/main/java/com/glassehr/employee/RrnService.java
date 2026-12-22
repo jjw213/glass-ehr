@@ -1,5 +1,7 @@
 package com.glassehr.employee;
 
+import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.Permission;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -101,8 +103,23 @@ public class RrnService {
      */
     @Transactional
     public Rrn reveal(String enterCd, long empId, RequestActor actor, RrnAccessLog.Purpose purpose) {
+        return lookup(enterCd, empId, actor, purpose, actor.canRevealRrn())
+                .orElseThrow(() -> new EmployeeException(org.springframework.http.HttpStatus.NOT_FOUND,
+                        "등록된 주민등록번호가 없어요"));
+    }
+
+    /** 카드 출력에서는 미등록도 정상 결과로 반환해 출력 트랜잭션을 유지한다. */
+    @Transactional
+    public Optional<Rrn> revealForCard(AuthUser user, long empId) {
+        RequestActor actor = user.toActor();
+        return lookup(user.enterCd(), empId, actor, RrnAccessLog.Purpose.HR_CARD_PRINT,
+                user.has(Permission.RRN_REVEAL) && actor.canRevealRrn());
+    }
+
+    private Optional<Rrn> lookup(String enterCd, long empId, RequestActor actor, RrnAccessLog.Purpose purpose,
+            boolean allowed) {
         LocalDateTime now = LocalDateTime.now(clock);
-        if (!actor.canRevealRrn()) {
+        if (!allowed) {
             accessLogger.log(enterCd, actor, empId, purpose, RrnAccessLog.Result.DENIED, now);
             throw EmployeeException.forbidden("주민등록번호 원문은 인사·급여 담당자만 볼 수 있어요");
         }
@@ -111,11 +128,11 @@ public class RrnService {
         EmpRrn row = rrns.findByEnterCdAndEmpId(enterCd, empId).orElse(null);
         if (row == null) {
             accessLogger.log(enterCd, actor, empId, purpose, RrnAccessLog.Result.NOT_FOUND, now);
-            throw new EmployeeException(org.springframework.http.HttpStatus.NOT_FOUND, "등록된 주민등록번호가 없어요");
+            return Optional.empty();
         }
         Rrn rrn = keys.open(row);
         accessLogger.log(enterCd, actor, empId, purpose, RrnAccessLog.Result.SUCCESS, now);
-        return rrn;
+        return Optional.of(rrn);
     }
 
     /**
