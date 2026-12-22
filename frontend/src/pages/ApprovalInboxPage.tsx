@@ -79,22 +79,24 @@ export function ApprovalInbox({ api, onChanged, canWrite = true }: { api: Approv
         ) : rows.length === 0 ? (
           <p className="muted code-empty">문서가 없어요</p>
         ) : (
-          <table className="emp-table">
-            <thead><tr><th>종류</th><th>제목</th><th>신청자</th><th>단계</th><th>상신</th><th>상태</th></tr></thead>
-            <tbody>
-              {rows.map((d) => (
-                <tr key={d.approvalId} tabIndex={0} onClick={() => setOpenId(d.approvalId)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') setOpenId(d.approvalId); }}>
-                  <td>{d.requestTypeLabel}</td>
-                  <td>{d.title}</td>
-                  <td>{d.requester.name}</td>
-                  <td className="num">{d.currentStepNo ? `${d.currentStepNo}/${d.stepCount}` : `-/${d.stepCount}`}</td>
-                  <td className="num">{shortDateTime(d.submittedAt)}</td>
-                  <td><Badge tone={STATUS_TONE[d.status]}>{STATUS_LABEL[d.status]}</Badge></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table className="emp-table table--cards">
+              <thead><tr><th>종류</th><th>제목</th><th>신청자</th><th>단계</th><th>상신</th><th>상태</th></tr></thead>
+              <tbody>
+                {rows.map((d) => (
+                  <tr key={d.approvalId} tabIndex={0} onClick={() => setOpenId(d.approvalId)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') setOpenId(d.approvalId); }}>
+                    <td data-label="종류">{d.requestTypeLabel}</td>
+                    <td className="table__main"><strong>{d.title}</strong></td>
+                    <td data-label="신청자">{d.requester.name}</td>
+                    <td className="num" data-label="단계">{d.currentStepNo ? `${d.currentStepNo}/${d.stepCount}` : `-/${d.stepCount}`}</td>
+                    <td className="num" data-label="상신">{shortDateTime(d.submittedAt)}</td>
+                    <td><Badge tone={STATUS_TONE[d.status]}>{STATUS_LABEL[d.status]}</Badge></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
       {openId !== null && (

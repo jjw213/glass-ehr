@@ -174,6 +174,9 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     await flush();
     expect(host.textContent).toContain('올린 신청서가 없어요');
     expect(() => control('고인 성명')).toThrow();
+    // 날짜·기간 칸은 브라우저 기본 입력 대신 선택 부품(#263)
+    expect(host.querySelector('input[type="date"], input[type="time"]')).toBeNull();
+    expect(host.querySelectorAll('.range-field .picker').length).toBe(2);
 
     await act(async () => { setValue(control('경조 구분'), 'DEATH_PARENT'); });
     await act(async () => { setValue(control('경조일'), TODAY); });

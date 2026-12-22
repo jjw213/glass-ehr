@@ -766,7 +766,7 @@ input[type='date'] { color-scheme: dark; }
 /* 출퇴근 위젯 (#28) */
 .punch-widget__stats { display: flex; flex-wrap: wrap; gap: 18px; margin: 6px 0 12px; }
 .punch-widget__stats dd { margin: 2px 0 0; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.punch-widget__actions { display: flex; gap: 8px; margin: 10px 0; }
+.punch-widget__actions { display: flex; gap: var(--gap-btn); margin: 10px 0; }
 .punch-widget__actions .btn { flex: 1; }
 
 /* 주 52시간 위젯 (#31) */
@@ -897,7 +897,7 @@ input[type='date'] { color-scheme: dark; }
 .typing i { width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: bounce 1s infinite; }
 .typing i:nth-child(2) { animation-delay: 0.15s; }
 .typing i:nth-child(3) { animation-delay: 0.3s; }
-.chat__input { display: flex; gap: 8px; padding: 12px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.chat__input { display: flex; gap: var(--gap-btn); padding: 12px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
 .unread { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #3b82f6; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
 
 /* people */
@@ -1388,6 +1388,10 @@ select.input option { color: #1a1a1a; }
 /* 카드 안 소제목과 세로 입력 묶음(#270) */
 .subhead { margin: 0; font-size: 14px; font-weight: 600; }
 .form-stack { display: grid; gap: var(--gap-field); }
+/* 신청서 기간 칸(#263): 시작 ~ 끝 선택 부품이 한 줄을 반씩 나눠 쓴다 */
+.range-field { display: flex; align-items: center; gap: var(--gap-btn); min-width: 0; }
+.range-field > .picker { flex: 1 1 0; }
+.range-field > .picker .picker__input { width: 100%; min-width: 0; }
 .form-stack > .check { justify-self: start; }
 
 /* 신청서 양식 빌더(#270): 칸 종류 팔레트 · 칸 목록 · 칸 설정 */

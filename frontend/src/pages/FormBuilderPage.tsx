@@ -9,7 +9,7 @@ import type { TargetRule, TargetRuleApi } from '../api/targetRules';
 import type { OrgApi } from '../api/org';
 import { FormFieldsInput } from '../components/FormFields';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
-import { Actions, Badge, Card, CardHead, PageHead } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, PageHead } from '../components/ui';
 import { seoulToday } from '../lib/orgTree';
 import { canManageForms, canScreen } from '../nav';
 import { useData } from '../state/store';
@@ -257,7 +257,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
         <CardHead title="게시" sub="게시한 버전은 고칠 수 없어요. 칸을 바꾸면 새 버전으로 게시하고, 지난 신청서는 그때 버전으로 보여요" />
         <div className="toolbar">
           <label className="field"><span className="field__label">적용 시작일</span>
-            <input className="input" type="date" min={today} value={from} onChange={(e) => { if (e.target.value) setFrom(e.target.value); }} />
+            <DateField min={today} value={from} onChange={(v) => { if (v) setFrom(v); }} />
           </label>
           <span className="muted">승인 후 연계: 없음</span>
           {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>} />}
@@ -395,7 +395,7 @@ function ApprovalLine({ api, requestType, today, canWrite }: { api: FormApi; req
           <button type="button" className="btn btn--ghost" disabled={steps.length >= 10} onClick={() => setSteps((l) => [...l, { approverKind: 'DEPT_HEAD', approverRef: null, skipIfSelf: false }])}>단계 추가</button>
         </Actions>
         <label className="field"><span className="field__label">결재선 적용 시작일</span>
-          <input className="input" type="date" min={today} value={from} onChange={(e) => { if (e.target.value) setFrom(e.target.value); }} />
+          <DateField min={today} value={from} onChange={(v) => { if (v) setFrom(v); }} />
         </label>
         {canWrite && <Actions primary={<button type="button" className="glass pill" onClick={() => void save()}>결재선 저장</button>} />}
       </div>

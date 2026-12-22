@@ -4,7 +4,7 @@ import type { CodeApi } from '../api/codes';
 import { collectValues, formApi as defaultFormApi, type AvailableForm, type FormApi, type FormRequestDetail, type FormRequestStatus, type FormRequestSummary } from '../api/forms';
 import { shortDateTime } from '../api/overtime';
 import { FormFieldsInput, FormValuesView } from '../components/FormFields';
-import { Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
+import { Actions, Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
 import { canScreen } from '../nav';
 import { useData } from '../state/store';
 
@@ -71,7 +71,7 @@ export function FormRequests({ api = defaultFormApi, codeApi, canWrite = true }:
         {forms === null ? <p className="muted">불러오는 중…</p> : !form ? <p className="muted">지금 쓸 수 있는 신청서가 없어요</p> : (
           <form onSubmit={(e) => { e.preventDefault(); void submit(); }} noValidate>
             <FormFieldsInput fields={form.fields} values={values} onChange={setValues} codeApi={codeApi} disabled={busy} />
-            {canWrite ? <button type="submit" className="glass pill" disabled={busy}>신청</button>
+            {canWrite ? <Actions primary={<button type="submit" className="glass pill" disabled={busy}>신청</button>} />
               : <p className="muted sm" role="note">신청 권한이 없어요</p>}
           </form>
         )}
@@ -80,18 +80,20 @@ export function FormRequests({ api = defaultFormApi, codeApi, canWrite = true }:
       <Card i={2} className="emp-list">
         <CardHead title="내 신청서" right={<button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /></button>} />
         {mine === null ? <p className="muted">불러오는 중…</p> : mine.length === 0 ? <p className="muted">올린 신청서가 없어요</p> : (
-          <table className="emp-table">
-            <thead><tr><th>제목</th><th>상신</th><th>상태</th></tr></thead>
-            <tbody>
-              {mine.map((r) => (
-                <tr key={r.requestId} tabIndex={0} onClick={() => setOpenId(r.requestId)} onKeyDown={(e) => { if (e.key === 'Enter') setOpenId(r.requestId); }}>
-                  <td>{r.title}</td>
-                  <td className="num">{shortDateTime(r.submittedAt)}</td>
-                  <td><Badge tone={STATUS_TONE[r.status]}>{FORM_STATUS_LABEL[r.status]}</Badge></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table className="emp-table table--cards">
+              <thead><tr><th>제목</th><th>상신</th><th>상태</th></tr></thead>
+              <tbody>
+                {mine.map((r) => (
+                  <tr key={r.requestId} tabIndex={0} onClick={() => setOpenId(r.requestId)} onKeyDown={(e) => { if (e.key === 'Enter') setOpenId(r.requestId); }}>
+                    <td className="table__main"><strong>{r.title}</strong></td>
+                    <td className="num" data-label="상신">{shortDateTime(r.submittedAt)}</td>
+                    <td><Badge tone={STATUS_TONE[r.status]}>{FORM_STATUS_LABEL[r.status]}</Badge></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
       {openId !== null && <RequestModal api={api} requestId={openId} onClose={() => setOpenId(null)} />}

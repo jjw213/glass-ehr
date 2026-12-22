@@ -87,22 +87,24 @@ export function WeeklyHoursWidget({ api = defaultApi, i = 0, refreshKey = 0 }: {
           {team.departments.map((d) => (
             <div key={d.deptId ?? 'none'} className="weekly-hours__dept">
               <h4 className="sm">{d.deptName} <span className="muted">근접 {d.nearCount} · 초과 {d.overCount}</span></h4>
-              <table className="weekly-table">
-                <thead>
-                  <tr><th>사원</th><th>누적</th><th>연장(한도 대상)</th><th>남은 시간</th><th>상태</th></tr>
-                </thead>
-                <tbody>
-                  {d.employees.map((e) => (
-                    <tr key={e.empId} className={cx(e.week.status !== 'NORMAL' && `weekly-table__row--${e.week.status.toLowerCase()}`)}>
-                      <td data-label="사원">{e.name} <span className="muted sm">{e.empNo}</span></td>
-                      <td data-label="누적">{formatHours(e.week.workedMinutes)}</td>
-                      <td data-label="연장">{formatHours(e.week.limitOvertimeMinutes)}</td>
-                      <td data-label="남은 시간">{formatHours(Math.min(e.week.remainingMinutes, e.week.overtimeRemainingMinutes))}</td>
-                      <td data-label="상태"><Badge tone={TONE[e.week.status]}>{STATUS_LABEL[e.week.status]}</Badge></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="table-wrap">
+                <table className="weekly-table table--cards">
+                  <thead>
+                    <tr><th>사원</th><th>누적</th><th>연장(한도 대상)</th><th>남은 시간</th><th>상태</th></tr>
+                  </thead>
+                  <tbody>
+                    {d.employees.map((e) => (
+                      <tr key={e.empId} className={cx(e.week.status !== 'NORMAL' && `weekly-table__row--${e.week.status.toLowerCase()}`)}>
+                        <td className="table__main">{e.name} <span className="muted sm">{e.empNo}</span></td>
+                        <td data-label="누적">{formatHours(e.week.workedMinutes)}</td>
+                        <td data-label="연장">{formatHours(e.week.limitOvertimeMinutes)}</td>
+                        <td data-label="남은 시간">{formatHours(Math.min(e.week.remainingMinutes, e.week.overtimeRemainingMinutes))}</td>
+                        <td data-label="상태"><Badge tone={TONE[e.week.status]}>{STATUS_LABEL[e.week.status]}</Badge></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ))}
         </section>
