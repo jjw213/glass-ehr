@@ -126,7 +126,7 @@ public enum DocKind {
             + "<p style=\"text-align: center;\">계약 체결일 {{contract.date}}</p>"
             + "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}}</p>"
             + "<p style=\"text-align: center;\">근로자 {{employee.name}} ({{employee.empNo}})</p>"
-            + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}} · 교부일 {{document.issueDate}}</p>"),
+            + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}} · 발급일 {{document.issueDate}}</p>"),
 
     /**
      * 인사기록카드(#295). 인사정보 화면에서 개인·일괄로 출력하고, 발급 기록(doc_issue)에 PDF 를 보관하지 않는다
