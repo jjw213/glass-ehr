@@ -4,7 +4,7 @@
 --    같은 batch_id 를 쓴다. output_kind SINGLE(한 명) / MERGED(여러 명을 한 PDF) / ZIP(여러 명을 사원별 PDF 묶음).
 --    rrn_full_yn 은 주민등록번호를 원문으로 넣었는지(기본 마스킹, 원문은 인사·급여 담당자만 — rrn_access_log 에도
 --    HR_CARD_PRINT 목적으로 한 줄씩 남는다). 출력한 PDF 자체는 보관하지 않는다(원문이 든 파일을 DB 에 두지 않음).
---    추가만 한다(HrCardPrintLogStore 에 수정·삭제 경로 없음).
+--    추가만 한다(HrCardStore 에 수정·삭제 경로 없음).
 -- 2. rrn_access_log.purpose_code 에 HR_CARD_PRINT(인사기록카드 출력 시 원문 표시)를 더한다(V009).
 -- 정규식에 중괄호를 쓰지 않는다(V006). 법정 수치 없음.
 
