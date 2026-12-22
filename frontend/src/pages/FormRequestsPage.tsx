@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { LuRefreshCw } from 'react-icons/lu';
 import type { CodeApi } from '../api/codes';
-import { collectValues, formApi as defaultFormApi, type AvailableForm, type FormApi, type FormRequestDetail, type FormRequestStatus, type FormRequestSummary } from '../api/forms';
+import { collectValues, formApi as defaultFormApi, limitLeftText, limitMaxText, limitText, unusedLimit, type AvailableForm, type FormApi, type FormRequestDetail, type FormRequestStatus, type FormRequestSummary } from '../api/forms';
 import { shortDateTime } from '../api/overtime';
-import { FormFieldsInput, FormValuesView } from '../components/FormFields';
+import { ApproverChecks, FormFieldsInput, FormValuesView } from '../components/FormFields';
 import { Actions, Badge, Card, CardHead, Modal, PageHead } from '../components/ui';
 import { canScreen } from '../nav';
 import { useData } from '../state/store';
@@ -72,6 +72,7 @@ export function FormRequests({ api = defaultFormApi, codeApi, canWrite = true }:
         )} />
         {forms === null ? <p className="muted">불러오는 중…</p> : !form ? <p className="muted">지금 쓸 수 있는 신청서가 없어요</p> : (
           <form onSubmit={(e) => { e.preventDefault(); void submit(e.currentTarget); }} noValidate>
+            {form.limit && <LimitNote form={form} values={values} />}
             <FormFieldsInput fields={form.fields} values={values} onChange={setValues} codeApi={codeApi} disabled={busy} />
             {canWrite ? <Actions primary={<button type="submit" className="glass pill" disabled={busy}>신청</button>} />
               : <p className="muted sm" role="note">신청 권한이 없어요</p>}
@@ -103,6 +104,31 @@ export function FormRequests({ api = defaultFormApi, codeApi, canWrite = true }:
   );
 }
 
+/**
+ * 남은 한도 안내(#294). 진행 중·승인 건을 세고 반려·회수 건은 빼서 서버가 준 사용량이다.
+ * 기준 칸(예: 자녀 이름)이 있으면 지금 입력한 값의 남은 한도와, 이미 쓴 값별 남은 한도를 보인다. 넘으면 서버가 거부한다.
+ */
+function LimitNote({ form, values }: { form: AvailableForm; values: Record<string, unknown> }) {
+  const rule = form.limit!;
+  if (!rule.perField) {
+    return <p className="badge badge--amber" role="note">{limitText(rule, form.usages[0] ?? unusedLimit(rule, null))}</p>;
+  }
+  const label = form.fields.find((f) => f.key === rule.perField)?.label ?? rule.perField;
+  const typed = values[rule.perField];
+  const cur = typed === undefined || typed === null || String(typed).trim() === '' ? null : String(typed).trim();
+  return (
+    <div className="form-stack" role="note">
+      <p className="badge badge--amber">
+        {label}마다 {cur === null ? `${limitMaxText(rule)}까지`
+          : `'${cur}' ${limitText(rule, form.usages.find((u) => u.perValue === cur) ?? unusedLimit(rule, cur))}`}
+      </p>
+      {form.usages.length > 0 && (
+        <p className="muted sm">이미 신청한 {label}: {form.usages.map((u) => `${u.perValue} 남은 ${limitLeftText(u)}`).join(', ')}</p>
+      )}
+    </div>
+  );
+}
+
 function RequestModal({ api, requestId, onClose }: { api: FormApi; requestId: number; onClose: () => void }) {
   const [doc, setDoc] = useState<FormRequestDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,6 +144,7 @@ function RequestModal({ api, requestId, onClose }: { api: FormApi; requestId: nu
         <>
           <p className="muted">{doc.formName} {doc.versionNo}번째 버전 · 상신 {shortDateTime(doc.submittedAt)} <Badge tone={STATUS_TONE[doc.status]}>{FORM_STATUS_LABEL[doc.status]}</Badge></p>
           <FormValuesView fields={doc.fields} values={doc.values} />
+          <ApproverChecks fields={doc.fields} checks={doc.checks ?? {}} />
         </>
       )}
     </Modal>
