@@ -139,6 +139,43 @@ class ApprovalServiceTest {
     }
 
     @Test
+    void 경고가_있는_문서는_승인_사유가_없으면_승인하지_않는다() {
+        RecordingHandler warned = new RecordingHandler() {
+            @Override
+            public String approvalWarning(String enterCd, long requestRef) {
+                return "연차 사용 시기 지정일이에요.";
+            }
+        };
+        service = new ApprovalService(templates, docs, logs, employees, dir, List.of(warned), CLOCK);
+        template(new ApprovalTemplate.Step(1, ApproverKind.DEPT_HEAD, null, true));
+        service.submit(ENTER, "TEST", 55, "연장근로 신청", 5);
+
+        assertThatThrownBy(() -> service.approve(900, user(7L), "  "))
+                .isInstanceOfSatisfying(ApprovalException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("지정일").hasMessageContaining("사유");
+        assertThat(warned.events).isEmpty();
+        assertThat(saved).extracting(ApprovalActionLog::getAction).containsExactly(ApprovalActionLog.Action.SUBMIT);
+    }
+
+    @Test
+    void 경고가_있는_문서도_사유를_적으면_승인되고_이력에_남는다() {
+        RecordingHandler warned = new RecordingHandler() {
+            @Override
+            public String approvalWarning(String enterCd, long requestRef) {
+                return "연차 사용 시기 지정일이에요.";
+            }
+        };
+        service = new ApprovalService(templates, docs, logs, employees, dir, List.of(warned), CLOCK);
+        template(new ApprovalTemplate.Step(1, ApproverKind.DEPT_HEAD, null, true));
+        service.submit(ENTER, "TEST", 55, "연장근로 신청", 5);
+
+        service.approve(900, user(7L), "긴급 장애 대응, 대체 휴가 부여");
+        assertThat(warned.events).containsExactly("approved:55");
+        assertThat(saved.get(1).getActionComment()).isEqualTo("긴급 장애 대응, 대체 휴가 부여");
+    }
+
+    @Test
     void 근태가_꺼진_고객사에서는_근태_결재_문서를_조회만_하고_유형_목록에서_뺀다() {
         RecordingHandler attendance = new RecordingHandler() {
             @Override

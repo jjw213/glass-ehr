@@ -35,7 +35,7 @@ public final class OvertimeDtos {
     public record RequestView(long requestId, long empId, OvertimeRequest.Kind workKind, LocalDate workDate,
             LocalDateTime startAt, LocalDateTime endAt, int breakMinutes, int plannedMinutes, String reason,
             OvertimeRequest.Status status, LocalDateTime requestedAt, LocalDateTime decidedAt, Long approvalId,
-            CompensationMethod compMethod) {
+            CompensationMethod compMethod, String designatedLeaveWarning) {
     }
 
     /** 사용기한이 지난 미사용 보상휴가(#161). remainingMinutes 가 수당 지급 대상 시간이다. */

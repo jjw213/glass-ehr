@@ -6,6 +6,8 @@ import {
   type LocationConsent, type LocationResult, type Punch, type PunchApi, type PunchRetry, type PunchToday, type PunchType,
 } from '../api/punches';
 import { usePhoneScreen } from '../hooks/useMediaQuery';
+import { leavePromotionApi, type RefusalApi } from '../api/leavePromotion';
+import { LeavePromoRefusalNotice } from './LeavePromoRefusalNotice';
 
 /**
  * 대시보드 출퇴근 위젯 (#28). 오늘 출근 시각과 근무 경과 시간을 보여 주고 출근·퇴근 버튼으로 기록한다.
@@ -18,8 +20,10 @@ import { usePhoneScreen } from '../hooks/useMediaQuery';
  * 동의 전·철회 후에는 위치를 요청하지 않고 위치 없이 기록한다(서버가 NO_CONSENT 로 남김). 반경 판정은 서버가 한다.
  * 정확도가 기준보다 나쁘면 서버가 재측정을 안내하고(202), 다시 재면 결과와 상관없이 기록한다.
  */
-export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched, showButtons = false, phone, locate = getPunchLocation }: {
+export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched, showButtons = false, phone, locate = getPunchLocation, refusalApi }: {
   api?: PunchApi; now?: () => number; i?: number; onPunched?: () => void; showButtons?: boolean;
+  /** 연차 지정일 노무수령 거부 통지(#291). 없으면 기본 API 를 쓸 때만 서버 통지를 읽는다(테스트용 api 는 읽지 않음). */
+  refusalApi?: Pick<RefusalApi, 'refusalMine' | 'ackRefusal'>;
   /** 휴대폰 화면 여부(테스트용). 없으면 화면 폭·입력 방식으로 판단한다. */
   phone?: boolean;
   /** 위치 측정(테스트용). 앱이 나오면 앱 구현으로 바꾼다. */
@@ -39,6 +43,10 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
   const alive = useRef(true);
   const detectedPhone = usePhoneScreen();
   const isPhone = phone ?? detectedPhone;
+  const [refusalReloadKey, setRefusalReloadKey] = useState(0);
+  const defaultRefusal = leavePromotionApi.refusalMine && leavePromotionApi.ackRefusal
+    ? leavePromotionApi as Pick<RefusalApi, 'refusalMine' | 'ackRefusal'> : undefined;
+  const refusals = refusalApi ?? (api === defaultApi ? defaultRefusal : undefined);
 
   const load = useCallback(async () => {
     const version = ++request.current;
@@ -60,7 +68,11 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
     alive.current = true;
     void load();
     // 날짜 변경·다른 탭 기록도 반영하도록 서버의 오늘 기록을 다시 읽는다.
-    const id = setInterval(() => { if (!saving.current && !loading.current) void load(); }, 30_000);
+    const id = setInterval(() => {
+      if (!saving.current && !loading.current) void load();
+      // 타각 없이 받은 관리자 수동 통지도 반영한다.
+      setRefusalReloadKey((key) => key + 1);
+    }, 30_000);
     return () => { alive.current = false; clearInterval(id); };
   }, [load]);
 
@@ -96,6 +108,7 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
       }
       setRetryType(null);
       setNotice(p.geoMessage ?? p.checkMessage ?? `${type === 'IN' ? '출근' : '퇴근'} ${seoulTime(p.punchedAt)} 기록했어요`);
+      if (type === 'IN') setRefusalReloadKey((c) => c + 1);
       await load();
       if (alive.current) onPunched?.();
     } catch (e) {
@@ -195,6 +208,7 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
         </div>
       )}
       {notice && <p className="sm" role="status">{notice}</p>}
+      {refusals && <LeavePromoRefusalNotice api={refusals} reloadKey={refusalReloadKey} />}
       {gpsButtons && retryType && (
         <Actions primary={<button className="btn btn--primary" disabled={busy} onClick={() => void punchGps(retryType, true)}>다시 측정해서 기록</button>} />
       )}

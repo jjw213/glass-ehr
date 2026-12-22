@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPunchApi, deemedElapsed, elapsedMinutes, formatElapsed, seoulTime, type DeemedToday, type PunchApi } from '../api/punches';
+import { createMockRefusalApi } from '../api/leavePromotion';
 import { PunchWidget } from './PunchWidget';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -199,6 +200,25 @@ describe('대시보드 출퇴근 위젯', () => {
     await act(async () => buttonByText(host, '출근').click());
     await flush();
     expect(onPunched).toHaveBeenCalledOnce();
+  });
+
+  it('타각 없이 화면을 열어 둬도 다음 30초 갱신 때 수동 통지를 확인할 수 있다', async () => {
+    vi.useFakeTimers();
+    const now = () => Date.parse('2099-01-01T09:00:00+09:00');
+    const admin = createMockRefusalApi([{ empId: 1, empNo: 'TEST', name: '가상사원', firstInAt: null, notice: null }]);
+    let mine = createMockRefusalApi();
+    const refusalApi = {
+      refusalMine: () => mine.refusalMine(),
+      ackRefusal: (id: number) => mine.ackRefusal(id),
+    };
+    await act(async () => root.render(<PunchWidget showButtons api={createMockPunchApi(now)} now={now} refusalApi={refusalApi} />));
+    expect(byLabel(host, '연차 사용 시기 지정일 통지')).toBeUndefined();
+    const notice = await admin.manualRefusal(1);
+    mine = createMockRefusalApi([], notice);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(byLabel(host, '연차 사용 시기 지정일 통지')).toContain(notice.noticeText);
+    await act(async () => buttonByText(host, '확인했어요').click());
+    expect(byLabel(host, '통지 확인 시각')).toContain('09:05');
   });
 
   it('자정이 지나면 서버의 새 날짜 기록을 다시 보여 준다', async () => {

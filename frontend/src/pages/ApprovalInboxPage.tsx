@@ -148,6 +148,8 @@ function DocModal({ api, approvalId, canWrite, onClose, onChanged }: {
     setError(null);
     try { setDoc(await run()); setComment(''); onChanged(); } catch (e) { setError(errorOf(e, fallback)); } finally { setBusy(false); }
   };
+  const warning = doc?.requestDetail && isOvertimeDetail(doc.requestDetail)
+    ? doc.requestDetail.designatedLeaveWarning : null;
   const reject = () => {
     if (!comment.trim()) { setError('반려 사유를 입력해 주세요'); return; }
     void act(() => api.reject(approvalId, comment), '반려하지 못했어요');
@@ -205,6 +207,7 @@ function DocModal({ api, approvalId, canWrite, onClose, onChanged }: {
               )}
             </section>
           )}
+          {warning && <p className="approval-doc__warning" role="alert">{warning}</p>}
           <h4>결재선</h4>
           <ol className="approval-steps">
             {doc.steps.map((s) => (
@@ -226,11 +229,11 @@ function DocModal({ api, approvalId, canWrite, onClose, onChanged }: {
             <>
               {doc.canAct && (
                 <label className="field">
-                  <span className="field__label">의견 (반려 시 필수)</span>
+                  <span className="field__label">{warning ? '의견 (승인·반려 시 사유 필수)' : '의견 (반려 시 필수)'}</span>
                   <textarea className="input" rows={2} maxLength={500} value={comment} onChange={(e) => setComment(e.target.value)} />
                 </label>
               )}
-              <Actions primary={doc.canAct && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => void act(() => api.approve(approvalId, comment), '승인하지 못했어요')}>승인</button>}>
+              <Actions primary={doc.canAct && <button className="glass pill" disabled={busy || !!blocked || (!!warning && !comment.trim())} title={blocked ?? undefined} onClick={() => void act(() => api.approve(approvalId, comment), '승인하지 못했어요')}>승인</button>}>
                 {doc.canWithdraw && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={() => void act(() => api.withdraw(approvalId), '회수하지 못했어요')}>회수</button>}
                 {doc.canAct && <button className="glass pill" disabled={busy || !!blocked} title={blocked ?? undefined} onClick={reject}>반려</button>}
               </Actions>

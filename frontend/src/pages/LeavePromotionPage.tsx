@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Badge, Card, CardHead, PageHead, Segmented } from '../components/ui';
+import { Badge, Card, CardHead, DateField, PageHead, Segmented } from '../components/ui';
 import { seoulToday } from '../api/agreements';
+import { seoulTime } from '../api/punches';
 import {
-  canSubmitPlan, leavePromotionApi, METHOD_LABEL, OVERDUE_LABEL, parseDates, STAGE_LABEL, TRACK_LABEL,
-  type DeliveryMethod, type LeavePromotionApi, type PromotionNotice, type PromotionTarget,
+  canSubmitPlan, CHANNEL_LABEL, leavePromotionApi, METHOD_LABEL, OVERDUE_LABEL, parseDates, STAGE_LABEL, TRACK_LABEL,
+  type DeliveryMethod, type DesignatedDayRow, type LeavePromotionApi, type PromotionNotice, type PromotionTarget,
 } from '../api/leavePromotion';
 import { useData } from '../state/store';
 
@@ -33,7 +34,89 @@ export function LeavePromotionWorkspace({ api, empId, today, canRead, canWrite }
       <PageHead title="연차 사용 촉진" sub="사용기간이 끝나기 전 미사용 연차를 알리고 사용 시기를 정해요 (근로기준법 제61조)" />
       {empId != null && <MyNotices api={api} empId={empId} today={today} version={version} onDone={refresh} />}
       {canRead && <HrTargets api={api} canWrite={canWrite} version={version} onDone={refresh} />}
+      {canRead && api.refusalDay && <DesignatedDay api={api} today={today} canWrite={canWrite} />}
     </>
+  );
+}
+
+// ---------------------------------------------------------------- 지정일 출근 (#291)
+
+/**
+ * 근태 담당: 그날 2차 지정 통보로 정한 연차 사용일인 사원, 첫 출근 타각, 노무수령 거부 통지·사원 확인 현황.
+ * 수동 통지는 오늘만(타각 없이 출근한 사원 등). 통지 기록은 고칠 수 없다(증빙). 서면 통지서 PDF 는 후속 제안.
+ */
+function DesignatedDay({ api, today, canWrite }: { api: LeavePromotionApi; today: string; canWrite: boolean }) {
+  const [date, setDate] = useState(today);
+  const [rows, setRows] = useState<DesignatedDayRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    if (!api.refusalDay) return;
+    let alive = true;
+    api.refusalDay(date)
+      .then((r) => { if (alive) { setRows(r); setError(null); } })
+      .catch((e) => { if (alive) { setRows(null); setError(errorOf(e, '지정일 출근 현황을 불러오지 못했어요')); } });
+    return () => { alive = false; };
+  }, [api, date, version]);
+
+  const manual = async (r: DesignatedDayRow) => {
+    if (!api.manualRefusal) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.manualRefusal(r.empId);
+      setVersion((v) => v + 1);
+    } catch (ex) {
+      setError(errorOf(ex, '통지하지 못했어요'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card i={3}>
+      <CardHead title="지정일 출근 · 노무수령 거부 통지"
+        sub="회사가 지정한 연차 사용일에 출근하면 근로를 받지 않는다고 알리고 기록해요(근로기준법 제61조). 기록은 고칠 수 없어요" />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <label className="field">
+          <span className="field__label">날짜</span>
+          <DateField value={date} onChange={setDate} aria-label="지정일 날짜" />
+        </label>
+        {error && <p className="badge badge--red" role="alert">{error}</p>}
+        {rows && rows.length === 0 && <p className="muted code-empty">이날 연차 사용 시기 지정일인 사원이 없어요</p>}
+        {rows && rows.length > 0 && (
+          <div className="table-wrap">
+            <table className="code-table table--cards" aria-label="지정일 출근 현황">
+              <thead><tr><th>사번</th><th>이름</th><th>출근 타각</th><th>통지</th><th>사원 확인</th><th /></tr></thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.empId}>
+                    <td data-label="사번">{r.empNo}</td>
+                    <td className="table__main">{r.name}</td>
+                    <td data-label="출근 타각">{r.firstInAt ? seoulTime(r.firstInAt) : '—'}</td>
+                    <td data-label="통지">
+                      {r.notice
+                        ? <>{seoulTime(r.notice.notifiedAt)} <Badge tone="amber">{CHANNEL_LABEL[r.notice.channel]}</Badge></>
+                        : r.firstInAt ? <Badge tone="red">통지 없음</Badge> : '—'}
+                    </td>
+                    <td data-label="사원 확인">
+                      {r.notice?.acknowledgedAt ? seoulTime(r.notice.acknowledgedAt) : r.notice ? <Badge>확인 전</Badge> : '—'}
+                    </td>
+                    <td className="code-table__actions btn-row">
+                      {canWrite && api.manualRefusal && !r.notice && date === today && (
+                        <button className="btn btn--primary" type="button" disabled={busy} onClick={() => void manual(r)}>수동 통지</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }
 

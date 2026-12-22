@@ -40,6 +40,14 @@ public interface ApprovalCompletionHandler {
         return null;
     }
 
+    /**
+     * 승인 전에 결재자에게 알릴 경고(#291: 연차 사용 시기 지정일의 근로 신청 등). {@code null}이 아니면
+     * 결재자는 의견란에 승인 사유를 적어야 승인할 수 있다(사유는 처리 이력에 남는다).
+     */
+    default String approvalWarning(String enterCd, long requestRef) {
+        return null;
+    }
+
     /** 마지막 단계까지 승인됐다. */
     void onApproved(String enterCd, long requestRef);
 

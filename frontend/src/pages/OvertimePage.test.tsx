@@ -112,9 +112,17 @@ describe('신청 화면과 결재함', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('같은 시간대에 결재 중이거나 승인된 신청이 있어요');
   });
 
-  async function inboxWithOneDoc() {
+  async function inboxWithOneDoc(warning?: string) {
     const apis = createMockApis();
     await apis.overtime.create({ ...base, startAt: '2099-03-10T19:00' });
+    if (warning) {
+      const detail = apis.approvals.detail;
+      vi.spyOn(apis.approvals, 'detail').mockImplementation(async (id) => {
+        const doc = await detail(id);
+        if (doc.requestDetail && 'workKind' in doc.requestDetail) doc.requestDetail.designatedLeaveWarning = warning;
+        return doc;
+      });
+    }
     await act(async () => { root.render(<ApprovalInbox api={apis.approvals} />); });
     await flush();
     await act(async () => { host.querySelector<HTMLElement>('tbody tr')!.click(); });
@@ -133,6 +141,19 @@ describe('신청 화면과 결재함', () => {
     expect(modal().textContent).toContain('1단계');
     expect(byText(modal(), 'button', '승인')).toBeUndefined();
     expect(byText(modal(), 'button', '반려')).toBeUndefined();
+  });
+
+  it('지정일 경고를 바로 표시하고 승인 사유가 공백이면 승인을 막는다', async () => {
+    const warning = '연차 사용 시기 지정일이에요';
+    await inboxWithOneDoc(warning);
+    expect(modal().querySelector('[role="alert"]')?.textContent).toBe(warning);
+    const comment = fieldOf(modal(), '의견 (승인·반려 시 사유 필수)');
+    const approve = byText(modal(), 'button', '승인');
+    await act(async () => { type(comment, '   '); });
+    expect(approve.matches(':disabled')).toBe(true);
+    await act(async () => { type(comment, '긴급 복구 작업'); });
+    expect(approve.matches(':disabled')).toBe(false);
+    expect(modal().textContent).toContain(warning);
   });
 
   it('결재할 문서를 열어 승인하면 단계와 이력이 바뀌고 신청이 승인된다', async () => {
