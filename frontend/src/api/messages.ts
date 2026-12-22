@@ -21,7 +21,8 @@ export interface MessageThread {
  * 메시지 종류(#200). USER 가 아니면 지원 전환 시스템 알림이다(보낸 사람 = 전환한 관리자, 수정·삭제 불가).
  * 대상자가 그 대화방에서 답장하면 관리자에게 간다.
  */
-export type MessageKind = 'USER' | 'SUPPORT_LOGIN_START' | 'SUPPORT_LOGIN_END';
+/** LEAVE_PROMO_REFUSAL: 지정일 출근 관리자 알림, LEAVE_PROMO_REMIND: 간주 모드 지정일 안내 (#291, V104). */
+export type MessageKind = 'USER' | 'SUPPORT_LOGIN_START' | 'SUPPORT_LOGIN_END' | 'LEAVE_PROMO_REFUSAL' | 'LEAVE_PROMO_REMIND';
 
 export interface ChatMessage { id: number; senderEmpId: number; mine: boolean; text: string; sentAt: string; kind: MessageKind }
 

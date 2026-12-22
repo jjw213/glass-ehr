@@ -81,7 +81,7 @@ public class LeavePromoReminderBatch {
 
     private void runAll(LocalDate target, boolean eve, LocalDateTime now) {
         int sent = 0;
-        for (EnterCompany e : enters.findAll()) {
+        for (EnterCompany e : enters.findByActiveTrueOrderByEnterCdAsc()) {
             try {
                 sent += remind(e.getEnterCd(), target, eve, now);
             } catch (RuntimeException ex) {

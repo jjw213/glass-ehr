@@ -45,7 +45,7 @@ public class LeavePromoRefusalRepository {
                 (rs, i) -> row(rs)).stream().findFirst();
     }
 
-    public Optional<Row> findById(String enterCd, long refusalId) {
+    public Optional<Row> findByEnterCdAndId(String enterCd, long refusalId) {
         return jdbc.query("SELECT " + COLUMNS + " FROM leave_promo_refusal"
                 + " WHERE enter_cd = :enter AND refusal_id = :id",
                 new MapSqlParameterSource().addValue("enter", enterCd).addValue("id", refusalId),

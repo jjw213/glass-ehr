@@ -72,7 +72,7 @@ class LeavePromoRefusalServiceTest {
         designate(1L);
         when(refusals.findOne(ENTER, 1L, DAY)).thenReturn(Optional.empty());
         when(refusals.insert(eq(ENTER), any())).thenReturn(Optional.of(11L));
-        when(refusals.findById(ENTER, 11L)).thenReturn(Optional.of(saved(11L, 1L, "PUNCH", null)));
+        when(refusals.findByEnterCdAndId(ENTER, 11L)).thenReturn(Optional.of(saved(11L, 1L, "PUNCH", null)));
 
         var notice = service.onPunchIn(ENTER, 1L, "u1", DAY, AT, 1000L);
 
@@ -120,12 +120,12 @@ class LeavePromoRefusalServiceTest {
     @Test
     void 확인은_한_번만_기록하고_남의_통지는_404() {
         AuthUser me = user(1L);
-        when(refusals.findById(ENTER, 11L)).thenReturn(Optional.of(saved(11L, 1L, "PUNCH", null)));
+        when(refusals.findByEnterCdAndId(ENTER, 11L)).thenReturn(Optional.of(saved(11L, 1L, "PUNCH", null)));
         service.acknowledge(me, 11L);
         verify(refusals).acknowledge(eq(ENTER), eq(11L), eq(1L), any());
 
         LeavePromoRefusalRepository again = refusals;
-        when(again.findById(ENTER, 12L)).thenReturn(Optional.of(saved(12L, 1L, "PUNCH", AT.plusMinutes(1))));
+        when(again.findByEnterCdAndId(ENTER, 12L)).thenReturn(Optional.of(saved(12L, 1L, "PUNCH", AT.plusMinutes(1))));
         service.acknowledge(me, 12L);
         verify(refusals, never()).acknowledge(eq(ENTER), eq(12L), anyLong(), any());
 

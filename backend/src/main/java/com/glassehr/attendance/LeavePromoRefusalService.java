@@ -140,7 +140,7 @@ public class LeavePromoRefusalService {
             return Optional.empty();
         }
         notifyManagers(enterCd, empId, date, at, id.get());
-        return refusals.findById(enterCd, id.get()).map(NoticeView::of);
+        return refusals.findByEnterCdAndId(enterCd, id.get()).map(NoticeView::of);
     }
 
     /** 오늘 내 통지(확인 전·후 모두). 없으면 빈 값. */
@@ -155,13 +155,13 @@ public class LeavePromoRefusalService {
     /** 사원 본인 확인. 다른 사원·다른 법인 통지는 404, 이미 확인했으면 처음 확인 시각 그대로. */
     @Transactional
     public NoticeView acknowledge(AuthUser user, long refusalId) {
-        Row r = refusals.findById(user.enterCd(), refusalId)
+        Row r = refusals.findByEnterCdAndId(user.enterCd(), refusalId)
                 .filter(x -> user.empId() != null && x.empId() == user.empId())
                 .orElseThrow(() -> AttendanceException.notFound("통지를 찾을 수 없어요: " + refusalId));
         if (r.acknowledgedAt() == null) {
             refusals.acknowledge(user.enterCd(), refusalId, r.empId(), now());
         }
-        return refusals.findById(user.enterCd(), refusalId).map(NoticeView::of).orElseThrow();
+        return refusals.findByEnterCdAndId(user.enterCd(), refusalId).map(NoticeView::of).orElseThrow();
     }
 
     /** 근태 담당: 그날 지정일인 사원 전체와 출근·통지·확인 현황. */
@@ -203,7 +203,7 @@ public class LeavePromoRefusalService {
                 noticeText(today), null);
         long id = refusals.insert(enterCd, row)
                 .orElseThrow(() -> AttendanceException.conflict("오늘 이미 통지했어요"));
-        return refusals.findById(enterCd, id).map(NoticeView::of).orElseThrow();
+        return refusals.findByEnterCdAndId(enterCd, id).map(NoticeView::of).orElseThrow();
     }
 
     private OffsetDateTime firstIn(String enterCd, long empId, LocalDate date) {
