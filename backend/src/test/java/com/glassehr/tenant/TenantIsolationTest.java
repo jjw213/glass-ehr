@@ -181,7 +181,8 @@ class TenantIsolationTest {
         // 데이터 가져오기 사례(#206)가 만든 묶음
         jdbc.update("DELETE FROM import_batch_item WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM import_batch WHERE enter_cd = ?", other);
-        // 신청서 양식 사례(#217)가 만든 양식
+        // 신청서 양식 사례(#217, #294)가 만든 신청서·버전·양식
+        jdbc.update("DELETE FROM form_request WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM form_def_version WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM form_def WHERE enter_cd = ?", other);
         // 문서 양식 사례(#221)가 만든 양식·버전·발급(T001 쪽은 'IT 내 양식'만)
