@@ -103,6 +103,28 @@ describe('퇴직 처리 화면', () => {
     expect(host.querySelector('form[aria-label="퇴직 처리 조회"]')).not.toBeNull();
   });
 
+  it('퇴직일이 불완전하면 등록을 막고 수정한 날짜로만 등록한다', async () => {
+    const api = fakeApi();
+    act(() => root.render(<RetirementWorkspace api={api} reasons={reasons} today="2026-11-16" />));
+    await flush();
+    const form = host.querySelector<HTMLFormElement>('form[aria-label="퇴직 처리 등록"]')!;
+    const date = form.querySelector<HTMLInputElement>('.picker__input')!;
+    act(() => {
+      type(form.querySelector('input')!, '1');
+      choose(form.querySelector('select')!, 'VOLUNTARY');
+      type(date, '2026-12-0');
+    });
+    await flush();
+    act(() => form.requestSubmit());
+    expect(api.register).not.toHaveBeenCalled();
+
+    act(() => type(date, '2026-12-01'));
+    act(() => form.requestSubmit());
+    await flush();
+    expect(api.register).toHaveBeenCalledTimes(1);
+    expect(api.register).toHaveBeenCalledWith(expect.objectContaining({ retireDate: '2026-12-01' }));
+  });
+
   it('관리자가 만든 해고 처리방식 코드(경영상 해고)도 예고 입력칸이 나온다(#141)', async () => {
     const api = fakeApi();
     act(() => root.render(<RetirementWorkspace api={api} reasons={reasons} today="2026-11-16" />));
