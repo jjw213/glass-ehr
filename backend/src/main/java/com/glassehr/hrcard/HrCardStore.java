@@ -43,6 +43,12 @@ public class HrCardStore {
         return names;
     }
 
+    /** 법인 이름. */
+    public String enterName(String enterCd) {
+        return jdbc.queryForList("SELECT enter_name FROM enter_company WHERE enter_cd = ?", String.class, enterCd)
+                .stream().findFirst().orElse(enterCd);
+    }
+
     /** 그날 부서 이름. 없으면 null. */
     public String deptName(String enterCd, Long deptId, LocalDate asOf) {
         if (deptId == null) {
