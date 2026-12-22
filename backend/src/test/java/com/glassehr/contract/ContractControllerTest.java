@@ -20,6 +20,7 @@ import com.glassehr.contract.ContractDtos.ContractRequest;
 import com.glassehr.contract.ContractDtos.ContractView;
 import com.glassehr.contract.ContractTermsChecker.MissingTerm;
 import com.glassehr.auth.TestAuth;
+import com.glassehr.document.DocumentException;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -49,6 +50,16 @@ class ContractControllerTest {
 
     @MockitoBean
     private com.glassehr.auth.PrivacyAccessLogger privacyLog;
+
+    @Test
+    void 전자_교부는_문서_발급_오류의_상태와_안내를_반환한다() throws Exception {
+        String message = "오늘 적용되는 양식 버전이 없어요";
+        when(deliveries.deliver(any(), eq(7L))).thenThrow(new DocumentException(HttpStatus.CONFLICT, message));
+
+        mvc.perform(post("/api/contracts/7/e-delivery"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(message));
+    }
 
     @Test
     void 다른_법인_사원의_전자_교부_조회는_404를_반환한다() throws Exception {

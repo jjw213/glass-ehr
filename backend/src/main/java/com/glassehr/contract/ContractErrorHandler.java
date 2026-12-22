@@ -1,5 +1,6 @@
 package com.glassehr.contract;
 
+import com.glassehr.document.DocumentException;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -15,6 +16,11 @@ public class ContractErrorHandler {
 
     @ExceptionHandler(ContractException.class)
     ResponseEntity<Map<String, String>> contract(ContractException e) {
+        return body(e.status(), e.getMessage());
+    }
+
+    @ExceptionHandler(DocumentException.class)
+    ResponseEntity<Map<String, String>> document(DocumentException e) {
         return body(e.status(), e.getMessage());
     }
 
