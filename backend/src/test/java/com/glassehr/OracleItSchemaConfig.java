@@ -671,6 +671,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V101__password_must_change.sql"))
                     .execute(dataSource);
         }
+        Integer resetToken = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PASSWORD_RESET_TOKEN'", Integer.class);
+        if (resetToken == null || resetToken == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V102__password_reset.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

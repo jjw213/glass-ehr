@@ -80,6 +80,11 @@
       <artifactId>openhtmltopdf-pdfbox</artifactId>
       <version>1.1.22</version>
     </dependency>
+    <!-- 비밀번호 찾기 재설정 메일(#257). SMTP 설정은 환경변수(MAIL_*)로만 받고, 없으면 발송 기능이 꺼진다. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-mail</artifactId>
+    </dependency>
     <dependency>
       <groupId>com.oracle.database.jdbc</groupId>
       <artifactId>ojdbc11</artifactId>
@@ -89,6 +94,13 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- 재설정 메일 발송 테스트용 가짜 SMTP 서버(#257). -->
+    <dependency>
+      <groupId>com.icegreen</groupId>
+      <artifactId>greenmail-junit5</artifactId>
+      <version>2.1.5</version>
       <scope>test</scope>
     </dependency>
   </dependencies>

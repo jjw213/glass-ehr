@@ -9,6 +9,8 @@ import { OpsApp } from './pages/OpsConsole';
 import { httpOpsApi, isOpsPath } from './api/ops';
 import { TrialSignup } from './pages/TrialSignup';
 import { applyTrial, isTrialPath } from './api/trial';
+import { ResetPassword } from './pages/ResetPassword';
+import { httpPasswordResetApi, isResetPasswordPath } from './api/passwordReset';
 
 type Phase = 'loading' | 'login' | 'app';
 
@@ -71,6 +73,8 @@ export default function App() {
   if (isOpsPath(window.location.pathname)) return <OpsApp api={httpOpsApi} />;
   // 무료체험 신청(/trial, #178)은 로그인 전 공개 화면이다. 고객사 저장소를 띄우지 않는다.
   if (isTrialPath(window.location.pathname)) return <TrialSignup apply={applyTrial} />;
+  // 비밀번호 재설정 메일 링크(/reset-password?token=…, #257)도 로그인 전 공개 화면이다.
+  if (isResetPasswordPath(window.location.pathname)) return <ResetPassword api={httpPasswordResetApi} />;
   return (
     <StoreProvider>
       <Root />

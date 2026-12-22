@@ -93,6 +93,9 @@ class ControllerModuleCoverageTest {
                 // 내 계정 접속 기록(#199) — 누가 내 계정으로 봤는지는 구독과 무관하게 본다
                 "SupportLoginHistoryController.mine", "SupportLoginHistoryController.myDetail",
                 // 내 비밀번호 변경(#255) — 구독과 무관하게 로그인한 사용자 모두
-                "MyPasswordController.rule", "MyPasswordController.change");
+                "MyPasswordController.rule", "MyPasswordController.change",
+                // 로그인 화면 비밀번호 찾기(#257) — 공개 API, 아직 세션이 없다
+                "PasswordResetController.available", "PasswordResetController.request",
+                "PasswordResetController.rule", "PasswordResetController.confirm");
     }
 }

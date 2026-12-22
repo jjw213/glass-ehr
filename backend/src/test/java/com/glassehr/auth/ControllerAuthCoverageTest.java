@@ -69,6 +69,9 @@ class ControllerAuthCoverageTest {
                 "LoginController.logout", "EnterCompanyController.list", "TenantCodeController.current",
                 "TenantCodeController.enterCode", "TenantCodeController.clear", "TrialController.apply",
                 // 로그인 전 SSO 시작·발급자 콜백(#205) — 고객사는 로그인 전 식별·세션의 state 로만 정한다
-                "SsoController.start", "SsoController.callback");
+                "SsoController.start", "SsoController.callback",
+                // 로그인 화면 비밀번호 찾기(#257) — 고객사는 로그인 전 식별로만, 계정은 메일 토큰으로만 정한다
+                "PasswordResetController.available", "PasswordResetController.request",
+                "PasswordResetController.rule", "PasswordResetController.confirm");
     }
 }

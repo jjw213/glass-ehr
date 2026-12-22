@@ -214,7 +214,8 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (AnnotatedElementUtils.hasAnnotation(ClassUtils.getUserClass(hm.getBeanType()), OpsApi.class)) {
             return reject(res, HttpStatus.UNAUTHORIZED, "로그인이 필요해요");
         }
-        if (hm.hasMethodAnnotation(PublicApi.class)) {
+        // 지원 전환 중 차단 대상인 공개 API는 아래 세션 검증과 차단 기록 절차를 거친다.
+        if (hm.hasMethodAnnotation(PublicApi.class) && !(sessionSupportId(req) != null && blockedDuringSupport(hm))) {
             if (changesState(req) && !csrfHeaderOk(req)) {
                 return reject(res, HttpStatus.FORBIDDEN, CSRF_REJECT);
             }

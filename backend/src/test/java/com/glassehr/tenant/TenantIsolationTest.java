@@ -502,6 +502,23 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 비밀번호_찾기_토큰은_발급된_고객사_법인에서만_쓰고_다른_고객사_토큰으론_바꿀_수_없다() throws Exception {
+        // #257: T001 법인 계정인데 고객사가 T002 로 적힌 토큰(다른 고객사에서 발급된 것으로 본다)은 무효, 비밀번호는 그대로다.
+        String token = "x".repeat(43);
+        String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(token.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        jdbc.update("DELETE FROM password_reset_token WHERE token_hash = ?", hash);
+        jdbc.update("INSERT INTO password_reset_token (token_hash, tenant_id, enter_cd, login_id, created_at, expires_at)"
+                + " VALUES (?, ?, ?, ?, SYSTIMESTAMP, SYSTIMESTAMP + INTERVAL '30' MINUTE)", hash, T002, A, adminId);
+        mvc.perform(csrf(post("/api/password-reset/confirm")).cookie(preLogin(T002))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"token\":\"" + token + "\",\"newPassword\":\"it-reset-pass-9\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+        login("T001", A, adminId).andExpect(status().isOk());
+        jdbc.update("DELETE FROM password_reset_token WHERE token_hash = ?", hash);
+    }
+
+    @Test
     void 고객사_설정은_고객사마다_따로이고_세션_고객사만_바꾼다() throws Exception {
         Cookie t1 = session("T001", A, adminId);
         Cookie t2 = session(T002, other, otherId);
