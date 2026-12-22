@@ -12,6 +12,9 @@ import com.glassehr.payroll.PayrollInputService.CollectResult;
 import com.glassehr.payroll.PayrollInputService.ManualRequest;
 import com.glassehr.payroll.PayrollInputStore.Row;
 import com.glassehr.tenant.TenantModules;
+import com.glassehr.workperiod.WorkPeriodKind;
+import com.glassehr.workperiod.WorkPeriodService;
+import com.glassehr.workperiod.WorkPeriodService.PeriodView;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -43,9 +46,21 @@ import org.springframework.web.bind.annotation.RestController;
 public class PayrollInputController {
 
     private final PayrollInputService service;
+    private final WorkPeriodService periods;
 
-    public PayrollInputController(PayrollInputService service) {
+    public PayrollInputController(PayrollInputService service, WorkPeriodService periods) {
         this.service = service;
+        this.periods = periods;
+    }
+
+    /**
+     * 귀속월 급여 월 단계(잠금 여부). 작업 흐름 API(/api/work-periods)는 근태 모듈이라, 근태를 구독하지 않은 고객사도
+     * 급여 화면이 403 없이 단계를 보게 급여 모듈로 한 번 더 연다(#287). 권한 검사는 서비스가 같은 기준으로 다시 한다.
+     */
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/{month}/period")
+    public PeriodView period(@PathVariable String month, AuthUser user) {
+        return periods.view(user, WorkPeriodKind.PAYROLL_MONTH, PayrollInputService.month(month));
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)

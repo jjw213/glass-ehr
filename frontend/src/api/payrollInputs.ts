@@ -117,7 +117,8 @@ export const httpPayrollInputApi: PayrollInputApi = {
   manual: (req) => call('POST', '/payroll-inputs', req),
   cancel: (inputId, reason) => call('POST', `/payroll-inputs/${inputId}/cancel`, { reason }),
   collectCompLeave: (month) => call('POST', `/payroll-inputs/${month}/comp-leave-expired`),
-  period: (kind, month) => call('GET', `/work-periods/${kind}/${month}`),
+  // 급여 월 단계는 급여 모듈 API(#287: 근태를 구독하지 않은 고객사도 403 없이), 근태 월은 작업 흐름 API(근태 모듈)
+  period: (kind, month) => call('GET', kind === 'PAYROLL_MONTH' ? `/payroll-inputs/${month}/period` : `/work-periods/${kind}/${month}`),
   employees: () => httpEmployeeApi.list(true),
 };
 

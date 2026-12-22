@@ -1,6 +1,9 @@
 package com.glassehr.workperiod;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.tenant.EnterCompanyGate;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.WorkPeriodStore.HistRow;
 import java.time.YearMonth;
 import java.util.List;
@@ -28,6 +31,25 @@ public class WorkPeriodService {
     public WorkPeriodService(WorkPeriodStore store, List<PeriodAdvanceListener> listeners) {
         this.store = store;
         this.listeners = List.copyOf(listeners);
+    }
+
+    private EnterCompanyGate companies;
+    private TenantModuleResolver modules;
+
+    /** 근태 연계 여부를 보려고 쓴다(#287). 주입 전(단위 테스트)에는 늘 근태 연계로 본다. */
+    @Autowired(required = false)
+    void setModuleLookup(EnterCompanyGate companies, TenantModuleResolver modules) {
+        this.companies = companies;
+        this.modules = modules;
+    }
+
+    /** 법인의 고객사가 근태 모듈을 쓰는지. 모르면(고객사 없음·주입 전) 쓰는 것으로 본다. */
+    boolean attendanceLinked(String enterCd) {
+        if (companies == null || modules == null) {
+            return true;
+        }
+        String tenantId = companies.tenantOf(enterCd);
+        return tenantId == null || modules.enabledModules(tenantId).contains(TenantModules.ATTENDANCE);
     }
 
     public record PeriodView(WorkPeriodKind kind, String kindLabel, YearMonth month, String stage,
@@ -81,7 +103,8 @@ public class WorkPeriodService {
             throw WorkPeriodException.conflict(kind.label() + "은 이미 마지막 단계(" + current + ")예요");
         }
         String next = kind.stages().get(i + 1);
-        if (kind == WorkPeriodKind.PAYROLL_MONTH && "CALCULATED".equals(next)) {
+        // 근태를 구독하지 않은 고객사(#287)는 근태 연계 없음: 근태 월 마감 없이 급여를 계산한다.
+        if (kind == WorkPeriodKind.PAYROLL_MONTH && "CALCULATED".equals(next) && attendanceLinked(enterCd)) {
             String attendance = store.stage(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, month)
                     .orElse(WorkPeriodKind.ATTENDANCE_MONTH.firstStage());
             if (!"CLOSED".equals(attendance)) {
