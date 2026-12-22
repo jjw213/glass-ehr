@@ -46,9 +46,13 @@ public final class FormSchema {
     private static final List<String> FORBIDDEN_WORDS = List.of("주민등록", "주민번호", "외국인등록", "여권", "운전면허",
             "계좌", "rrn", "passport", "account");
 
-    /** 칸 종류(4.1). FILE 은 파일 저장 기능이 생긴 뒤 받는다. */
+    /**
+     * 칸 종류(4.1). FILE 은 파일 저장 기능이 생긴 뒤 받는다.
+     * APPROVER_CHECK 는 신청자가 아니라 지금 차례 결재자만 체크하는 확인 칸이다(#294, 예: 비과세 요건 확인).
+     * 신청 값으로는 받지 않고 결재 중 {@code PUT /api/form-requests/{id}/checks}로 남긴다.
+     */
     public enum FieldType {
-        TEXT, TEXTAREA, NUMBER, MONEY, DATE, DATE_RANGE, TIME_RANGE, SELECT, CHECKBOX, FILE, EMPLOYEE
+        TEXT, TEXTAREA, NUMBER, MONEY, DATE, DATE_RANGE, TIME_RANGE, SELECT, CHECKBOX, FILE, EMPLOYEE, APPROVER_CHECK
     }
 
     /** 조건 연산. 같은 양식 앞쪽 칸 값 비교(4.2). */
@@ -167,6 +171,9 @@ public final class FormSchema {
         if (t == FieldType.FILE) {
             throw new InvalidException(label + ": 첨부 파일 칸은 파일 저장 기능이 생긴 뒤 쓸 수 있어요");
         }
+        if (t == FieldType.APPROVER_CHECK && (hasAny(f.showIf()) || hasAny(f.requiredIf()))) {
+            throw new InvalidException(label + ": 승인자 확인 칸에는 표시·필수 조건을 둘 수 없어요");
+        }
         if (!numeric && (f.min() != null || f.max() != null)) {
             throw new InvalidException(label + ": 최소·최대는 숫자·금액 칸에만 둘 수 있어요");
         }
@@ -266,6 +273,12 @@ public final class FormSchema {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         for (Field f : fields) {
+            if (f.type() == FieldType.APPROVER_CHECK) {
+                if (in.containsKey(f.key())) {
+                    throw new InvalidException("'" + f.label() + "' 칸은 결재자만 체크할 수 있어요");
+                }
+                continue;
+            }
             if (!matchesAll(f.showIf(), out)) {
                 continue;
             }
@@ -281,6 +294,10 @@ public final class FormSchema {
             out.put(f.key(), v);
         }
         return out;
+    }
+
+    private static boolean hasAny(List<?> list) {
+        return list != null && !list.isEmpty();
     }
 
     static boolean matchesAll(List<Condition> conds, Map<String, Object> values) {

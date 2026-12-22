@@ -31,4 +31,27 @@ class FormSeedScriptTest {
         assertThat(sql).contains("VALUES ('C001', 'CUSTOM:CONDOLENCE'")
                 .contains("'DEPT_HEAD', NULL, 'Y' FROM approval_template");
     }
+
+    @Test
+    void 학자금_시드의_한도는_칸과_맞고_승인자_확인_칸이_있다() throws Exception {
+        String sql = new ClassPathResource("db/oracle/seed/employee_demo_seed.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        Matcher m = Pattern.compile("SELECT 'C001', form_id, 1, (TO_CLOB\\('\\[\\{\"key\":\"childName\".+?),\\s*'NONE'",
+                Pattern.DOTALL).matcher(sql);
+        assertThat(m.find()).isTrue();
+        StringBuilder json = new StringBuilder();
+        Matcher part = Pattern.compile("'([^']*)'").matcher(m.group(1));
+        while (part.find()) {
+            json.append(part.group(1));
+        }
+        List<Field> fields = FormSchema.fieldsFromJson(json.toString());
+        FormSchema.validateDefinition(fields, g -> false);
+        assertThat(fields).extracting(Field::type).contains(FormSchema.FieldType.APPROVER_CHECK);
+        Matcher limit = Pattern.compile("'(\\{\"period\".+?\\})'").matcher(sql);
+        assertThat(limit.find()).isTrue();
+        FormLimit.Rule rule = FormLimit.fromJson(limit.group(1));
+        FormLimit.validate(rule);
+        FormLimit.checkFields(rule, fields);
+        assertThat(sql).contains("VALUES ('C001', 'CUSTOM:SCHOOL_AID'");
+    }
 }

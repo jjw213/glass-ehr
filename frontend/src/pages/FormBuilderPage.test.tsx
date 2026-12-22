@@ -242,4 +242,73 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     expect((await api.get(request.requestId)).status).toBe('APPROVED');
     expect((await api.mine())[0].decidedAt).not.toBeNull();
   });
+
+  // #294: 자녀별 연 2회·100만 원 한도와 결재자 확인 칸
+  const SCHOOL_FIELDS: FormField[] = [
+    { key: 'child', label: '자녀 이름', type: 'TEXT', required: true, min: null, max: null, maxLength: 50, options: null, codeGroup: null, showIf: null, requiredIf: null },
+    { key: 'amount', label: '신청 금액', type: 'MONEY', required: true, min: null, max: null, maxLength: null, options: null, codeGroup: null, showIf: null, requiredIf: null },
+    { key: 'taxFree', label: '비과세 요건 확인', type: 'APPROVER_CHECK', required: true, min: null, max: null, maxLength: null, options: null, codeGroup: null, showIf: null, requiredIf: null },
+  ];
+  const schoolForm = async () => {
+    const mockApprovals = createMockApis();
+    const api = createMockFormApi({ today: TODAY, registerApproval: mockApprovals.registerFormRequest });
+    const f = await api.create({ formKey: 'SCHOOL', name: '학자금 신청', target: null });
+    await api.createVersion(f.formId, { effectiveFrom: TODAY, fields: SCHOOL_FIELDS, linkType: 'NONE' });
+    await api.update(f.formId, { name: f.name, target: null, use: true, limit: { period: 'YEAR', maxCount: 2, maxAmount: 1_000_000, amountField: 'amount', perField: 'child' } });
+    return { api, formId: f.formId, approvals: mockApprovals.approvals };
+  };
+
+  it('한도는 진행 중·승인 건만 세고(반려·회수 제외) 자녀별로 따로 센다, 경계값까지 허용', async () => {
+    const { api, formId, approvals } = await schoolForm();
+    await api.submit(formId, { child: '첫째', amount: 300_000 });
+    const [rejected] = await approvals.list('mine');
+    await approvals.reject(rejected.approvalId, '서류 부족');
+    await api.submit(formId, { child: '첫째', amount: 300_000 });
+    await api.submit(formId, { child: '첫째', amount: 700_000 });
+    const usage = (await api.available()).find((f) => f.formId === formId)!.usages;
+    expect(usage).toEqual([{ perValue: '첫째', count: 2, amount: 1_000_000, remainingCount: 0, remainingAmount: 0 }]);
+    await expect(api.submit(formId, { child: '첫째', amount: 1 })).rejects.toThrow('2회까지');
+    await expect(api.submit(formId, { child: '둘째', amount: 1_000_001 })).rejects.toThrow('1000000원까지');
+    await api.submit(formId, { child: '둘째', amount: 1_000_000 });
+  });
+
+  it('신청 화면은 남은 한도를 보이고, 결재자 확인 칸은 그리지도 보내지도 않는다', async () => {
+    const { api, formId } = await schoolForm();
+    await api.submit(formId, { child: '첫째', amount: 400_000 });
+    await act(async () => { root.render(<FormRequests api={api} codeApi={createMockCodeApi()} />); });
+    await flush();
+    await act(async () => { setValue(host.querySelector<HTMLSelectElement>('select[aria-label="신청서 종류"]')!, String(formId)); });
+    expect(host.textContent).toContain('자녀 이름마다 연 2회·1,000,000원까지');
+    expect(host.textContent).toContain('첫째 남은 1회·600,000원');
+    expect(host.textContent).not.toContain('비과세 요건 확인');
+    await act(async () => { setValue(control('자녀 이름'), '첫째'); });
+    expect(host.textContent).toContain("'첫째' 연 2회·1,000,000원 중 남은 1회·600,000원");
+    expect(visibleFields(SCHOOL_FIELDS, {}).map((v) => v.field.key)).toEqual(['child', 'amount']);
+    expect(collectValues(SCHOOL_FIELDS, { child: '둘째', amount: 1 }).values).toEqual({ child: '둘째', amount: 1 });
+  });
+
+  it('신청 성공과 새로 고침 때 선택한 양식의 남은 횟수와 금액을 갱신한다', async () => {
+    const { api, formId } = await schoolForm();
+    await act(async () => { root.render(<FormRequests api={api} codeApi={createMockCodeApi()} />); });
+    await flush();
+    await act(async () => { setValue(host.querySelector<HTMLSelectElement>('select[aria-label="신청서 종류"]')!, String(formId)); });
+    await act(async () => { setValue(control('자녀 이름'), '첫째'); });
+    await act(async () => { setValue(control('신청 금액'), '400000'); });
+    await act(async () => { button('신청').click(); });
+    await flush();
+    expect(host.textContent).toContain('첫째 남은 1회·600,000원');
+
+    await api.submit(formId, { child: '첫째', amount: 600_000 });
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="새로 고침"]')!.click(); });
+    await flush();
+    expect(host.textContent).toContain('첫째 남은 0회·0원');
+  });
+
+  it('결재자 확인 칸 기록이 신청서에 남는다', async () => {
+    const { api, formId } = await schoolForm();
+    const r = await api.submit(formId, { child: '첫째', amount: 1 });
+    await expect(api.check(r.requestId, { child: true })).rejects.toThrow('결재자 확인 칸이 아니에요');
+    const checked = await api.check(r.requestId, { taxFree: true });
+    expect(checked.checks.taxFree).toMatchObject({ checked: true, empId: 1 });
+  });
 });
