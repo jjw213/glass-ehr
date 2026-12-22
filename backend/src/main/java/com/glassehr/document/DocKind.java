@@ -82,7 +82,65 @@ public enum DocKind {
             + "<p>위 사실을 증명합니다.</p>"
             + "<p style=\"text-align: center;\">{{document.issueDate}}</p>"
             + "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}}</p>"
-            + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}} · 청구일 {{cert.requestedOn}}</p>");
+            + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}} · 청구일 {{cert.requestedOn}}</p>"),
+
+    /**
+     * 인사기록카드(#295). 인사정보 화면에서 개인·일괄로 출력하고, 발급 기록(doc_issue)에 PDF 를 보관하지 않는다
+     * (주민등록번호 원문이 든 파일을 DB 에 두지 않으려고 — 출력 기록은 hr_card_print_log).
+     * {@code employee.rrn} 은 기본 마스킹 값, 인사·급여 담당자가 원문을 고르면 원문(조회 로그를 남긴 뒤)이다.
+     * 사원 사진은 저장 기능이 아직 없어 기본 양식에 빈 사진 칸만 둔다.
+     */
+    HR_CARD("인사기록카드", new DocTemplateEngine.FieldSpec(
+            Set.of("employee.name", "employee.empNo", "employee.gender", "employee.birthDate", "employee.rrn",
+                    "employee.address", "employee.workEmail", "employee.deptName", "employee.jobGrade",
+                    "employee.jobTitle", "employee.employmentType", "employee.hireDate", "employee.retireDate",
+                    "enter.name", "document.issueDate", "document.printedBy",
+                    "contract.type", "contract.period", "contract.contractDate", "contract.weeklyHours",
+                    "contract.workPlace", "contract.jobDuty", "contract.deliveredDate"),
+            Map.of("hr.appointments", Set.of("date", "type", "dept", "grade", "title", "reason"),
+                    "hr.families", Set.of("relation", "name", "birthDate", "live", "support"),
+                    "hr.educations", Set.of("schoolType", "schoolName", "major", "period", "graduate"),
+                    "hr.licenses", Set.of("type", "name", "issuer", "acquiredDate", "expiryDate", "licenseNo")),
+            Set.of("employee.name", "employee.empNo", "enter.name"),
+            Set.of()), false,
+            "<h1 style=\"text-align: center; letter-spacing: 8pt;\">인 사 기 록 카 드</h1>"
+            + "<table border=\"1\" cellpadding=\"4\">"
+            + "<tr><td rowspan=\"6\" style=\"width: 30mm; height: 40mm; text-align: center;\">사진</td>"
+            + "<th>성명</th><td>{{employee.name}}</td><th>사원번호</th><td>{{employee.empNo}}</td></tr>"
+            + "<tr><th>주민등록번호</th><td>{{employee.rrn}}</td><th>성별</th><td>{{employee.gender}}</td></tr>"
+            + "<tr><th>생년월일</th><td>{{employee.birthDate}}</td><th>고용형태</th><td>{{employee.employmentType}}</td></tr>"
+            + "<tr><th>소속</th><td>{{employee.deptName}}</td><th>직급 / 직책</th>"
+            + "<td>{{employee.jobGrade}} {{employee.jobTitle}}</td></tr>"
+            + "<tr><th>입사일</th><td>{{employee.hireDate}}</td><th>퇴직일</th><td>{{employee.retireDate}}</td></tr>"
+            + "<tr><th>회사 이메일</th><td colspan=\"3\">{{employee.workEmail}}</td></tr>"
+            + "<tr><th>주소</th><td colspan=\"4\">{{employee.address}}</td></tr>"
+            + "</table>"
+            + "<h3>발령 이력</h3>"
+            + "<table border=\"1\" cellpadding=\"4\"><tr><th>발령일</th><th>구분</th><th>소속</th><th>직급</th><th>직책</th>"
+            + "<th>사유</th></tr>"
+            + "{{#each hr.appointments}}<tr><td>{{item.date}}</td><td>{{item.type}}</td><td>{{item.dept}}</td>"
+            + "<td>{{item.grade}}</td><td>{{item.title}}</td><td>{{item.reason}}</td></tr>{{/each}}</table>"
+            + "<h3>가족</h3>"
+            + "<table border=\"1\" cellpadding=\"4\"><tr><th>관계</th><th>성명</th><th>생년월일</th><th>동거</th><th>부양</th></tr>"
+            + "{{#each hr.families}}<tr><td>{{item.relation}}</td><td>{{item.name}}</td><td>{{item.birthDate}}</td>"
+            + "<td>{{item.live}}</td><td>{{item.support}}</td></tr>{{/each}}</table>"
+            + "<h3>학력</h3>"
+            + "<table border=\"1\" cellpadding=\"4\"><tr><th>구분</th><th>학교</th><th>전공</th><th>기간</th><th>졸업</th></tr>"
+            + "{{#each hr.educations}}<tr><td>{{item.schoolType}}</td><td>{{item.schoolName}}</td><td>{{item.major}}</td>"
+            + "<td>{{item.period}}</td><td>{{item.graduate}}</td></tr>{{/each}}</table>"
+            + "<h3>자격</h3>"
+            + "<table border=\"1\" cellpadding=\"4\"><tr><th>종류</th><th>자격명</th><th>발급기관</th><th>취득일</th>"
+            + "<th>만료일</th><th>자격번호</th></tr>"
+            + "{{#each hr.licenses}}<tr><td>{{item.type}}</td><td>{{item.name}}</td><td>{{item.issuer}}</td>"
+            + "<td>{{item.acquiredDate}}</td><td>{{item.expiryDate}}</td><td>{{item.licenseNo}}</td></tr>{{/each}}</table>"
+            + "<h3>근로계약 요약</h3>"
+            + "<table border=\"1\" cellpadding=\"4\">"
+            + "<tr><th>고용형태</th><td>{{contract.type}}</td><th>계약 기간</th><td>{{contract.period}}</td></tr>"
+            + "<tr><th>근무 장소</th><td>{{contract.workPlace}}</td><th>업무</th><td>{{contract.jobDuty}}</td></tr>"
+            + "<tr><th>주 소정근로시간</th><td>{{contract.weeklyHours}}</td><th>계약서 교부일</th>"
+            + "<td>{{contract.deliveredDate}}</td></tr>"
+            + "</table>"
+            + "<p style=\"font-size: 8pt;\">{{enter.name}} · 출력일 {{document.issueDate}} · 출력자 {{document.printedBy}}</p>");
 
     private final String label;
     private final DocTemplateEngine.FieldSpec spec;
