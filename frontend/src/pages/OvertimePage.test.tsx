@@ -71,8 +71,11 @@ describe('신청 화면과 결재함', () => {
     const form = host.querySelector<HTMLFormElement>('form')!;
     await act(async () => {
       choose(fieldOf(form, '근로 구분'), 'HOLIDAY');
-      type(fieldOf(form, '시작'), '2099-03-15T09:00');
-      type(fieldOf(form, '종료'), '2099-03-15T13:00');
+      // 시작·종료는 날짜 칸과 시각 칸으로 나뉘어 있다(#262)
+      type(form.querySelector<HTMLInputElement>('input[aria-label="시작 날짜"]')!, '2099-03-15');
+      type(form.querySelector<HTMLInputElement>('input[aria-label="시작 시각"]')!, '09:00');
+      type(form.querySelector<HTMLInputElement>('input[aria-label="종료 날짜"]')!, '2099-03-15');
+      type(form.querySelector<HTMLInputElement>('input[aria-label="종료 시각"]')!, '13:00');
       type(fieldOf(form, '사유'), '설비 점검');
     });
     await act(async () => { form.requestSubmit(); });

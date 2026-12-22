@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuBellRing, LuDownload, LuPaperclip, LuPencil, LuPlus, LuRefreshCw, LuShieldAlert, LuTrash2 } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead, cx } from '../components/ui';
+import { Badge, Card, CardHead, DateField, Modal, PageHead, cx } from '../components/ui';
 import {
   ACCEPT_FILES, REP_LABEL, STATUS_LABEL, agreementApi, seoulToday, validateAgreement,
   type Agreement, type AgreementApi, type AgreementDetail, type AgreementInput, type AgreementStatus,
@@ -187,19 +187,20 @@ export function AgreementManager({ api, toast, save, canWrite = true, canDelete 
         ) : rows.length === 0 ? (
           <p className="muted code-empty">등록된 합의서가 없어요</p>
         ) : (
-          <table className="code-table">
+          <div className="table-wrap">
+          <table className="code-table table--cards" aria-label="합의서 목록">
             <thead>
               <tr><th>유형</th><th>제목</th><th>유효기간</th><th className="hide-sm">대상</th><th className="hide-sm">근로자대표</th><th>상태</th><th /></tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.agreementId} className={cx(r.status === 'EXPIRED' && 'off')}>
-                  <td>{r.typeLabel}<br /><span className="muted sm">{r.article}</span></td>
-                  <td>{r.title} {r.fileCount > 0 && <Badge tone="blue"><LuPaperclip /> {r.fileCount}</Badge>}</td>
-                  <td className="num">{period(r)}</td>
+                  <td data-label="유형">{r.typeLabel}<br /><span className="muted sm">{r.article}</span></td>
+                  <td className="table__main">{r.title} {r.fileCount > 0 && <Badge tone="blue"><LuPaperclip /> {r.fileCount}</Badge>}</td>
+                  <td className="num" data-label="유효기간">{period(r)}</td>
                   <td className="hide-sm muted sm">{r.scopeType === 'ALL' ? '회사 전체' : `사업장 ${r.scopeSiteCode}`} · {r.targetDesc ?? '대상 미입력'}</td>
                   <td className="hide-sm muted sm">{repText(r)}</td>
-                  <td><Badge tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge></td>
+                  <td data-label="상태"><Badge tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge></td>
                   <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost icon-only" onClick={() => openDetail(r.agreementId)} aria-label={`${r.title} 첨부`}><LuPaperclip /></button>
                     {canWrite && <button className="btn btn--ghost icon-only" onClick={() => open({ mode: 'edit', row: r }, fromRow(r))} aria-label={`${r.title} 수정`}><LuPencil /></button>}
@@ -208,6 +209,7 @@ export function AgreementManager({ api, toast, save, canWrite = true, canDelete 
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
@@ -227,11 +229,11 @@ export function AgreementManager({ api, toast, save, canWrite = true, canDelete 
           <div className="form__row">
             <label className="field">
               <span className="field__label">적용 시작일</span>
-              <input className="input" type="date" aria-label="적용 시작일" value={query.from} onChange={(e) => setQuery({ ...query, from: e.target.value })} />
+              <DateField aria-label="적용 시작일" value={query.from} onChange={(v) => setQuery({ ...query, from: v })} />
             </label>
             <label className="field">
               <span className="field__label">적용 종료일 (비우면 기간 정함 없음)</span>
-              <input className="input" type="date" aria-label="적용 종료일" value={query.until} onChange={(e) => setQuery({ ...query, until: e.target.value })} />
+              <DateField aria-label="적용 종료일" value={query.until} onChange={(v) => setQuery({ ...query, until: v })} />
             </label>
           </div>
           <div className="form__actions"><button type="submit" className="btn btn--primary">확인</button></div>
@@ -257,15 +259,15 @@ export function AgreementManager({ api, toast, save, canWrite = true, canDelete 
           <div className="form__row">
             <label className="field">
               <span className="field__label">체결일</span>
-              <input className="input" type="date" aria-label="체결일" value={draft.signedDate} onChange={(e) => set('signedDate', e.target.value)} />
+              <DateField aria-label="체결일" value={draft.signedDate} onChange={(v) => set('signedDate', v)} />
             </label>
             <label className="field">
               <span className="field__label">유효기간 시작</span>
-              <input className="input" type="date" aria-label="유효기간 시작" value={draft.validFrom} onChange={(e) => set('validFrom', e.target.value)} />
+              <DateField aria-label="유효기간 시작" value={draft.validFrom} onChange={(v) => set('validFrom', v)} />
             </label>
             <label className="field">
               <span className="field__label">유효기간 끝 (그날 포함, 비우면 정함 없음)</span>
-              <input className="input" type="date" aria-label="유효기간 끝" value={draft.validUntil} onChange={(e) => set('validUntil', e.target.value)} />
+              <DateField aria-label="유효기간 끝" value={draft.validUntil} onChange={(v) => set('validUntil', v)} />
             </label>
           </div>
           <div className="form__row">

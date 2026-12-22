@@ -1066,6 +1066,10 @@ select.input option { color: #1a1a1a; }
 .ot-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .ot-form__wide { grid-column: 1 / -1; }
 .ot-form__foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+/* 날짜+시각 한 쌍(#262): 칸이 좁으면 시각이 아랫줄로 내려가 가로로 넘치지 않는다 */
+.datetime-pair { display: flex; flex-wrap: wrap; gap: var(--gap-field); min-width: 0; }
+.datetime-pair > .picker { flex: 3 1 150px; }
+.datetime-pair > .picker + .picker { flex: 2 1 110px; }
 
 /* 휴가 신청·캘린더 (#34) */
 .leave-cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; font-size: 13px; }

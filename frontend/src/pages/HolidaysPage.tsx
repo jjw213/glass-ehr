@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { LuChevronLeft, LuChevronRight, LuPlus, LuRepeat, LuTrash2, LuUpload } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead, Toggle, cx } from '../components/ui';
+import { Badge, Card, CardHead, DateField, Modal, PageHead, Toggle, cx } from '../components/ui';
 import {
   KIND_LABEL, REP_TYPE_LABEL, holidayApi, isIsoDate, isStatutory, parseHolidayCsv, seoulToday,
   type Agreement, type AgreementInput, type Holiday, type HolidayApi, type HolidayKind, type RepType,
@@ -237,14 +237,15 @@ export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, 
         ) : rows.length === 0 ? (
           <p className="muted code-empty">{year}년 휴일이 없어요. {canManage ? '공휴일 자료를 불러와 주세요' : '인사담당자가 공휴일 자료를 등록하면 보여요'}</p>
         ) : (
-          <table className="code-table">
+          <div className="table-wrap">
+          <table className="code-table table--cards" aria-label="휴일 목록">
             <thead><tr><th>날짜</th><th>이름</th><th>종류</th><th className="hide-sm">유급</th><th className="hide-sm">내용</th><th /></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.holidayId} className={cx(!r.effective && 'off')}>
-                  <td className="num">{dayText(r.date)}</td>
-                  <td>{r.name}{!r.effective && <> <Badge tone="neutral">근로일로 대체됨</Badge></>}</td>
-                  <td><Badge tone={TONE[r.kind]}>{r.kindLabel}</Badge></td>
+                  <td className="num" data-label="날짜">{dayText(r.date)}</td>
+                  <td className="table__main">{r.name}{!r.effective && <> <Badge tone="neutral">근로일로 대체됨</Badge></>}</td>
+                  <td data-label="종류"><Badge tone={TONE[r.kind]}>{r.kindLabel}</Badge></td>
                   <td className="hide-sm">{r.paid ? '유급' : '무급'}</td>
                   <td className="hide-sm muted sm">
                     {r.replacedBy && <>→ {dayText(r.replacedBy.date)}에 대신 쉼</>}
@@ -260,6 +261,7 @@ export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, 
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
@@ -267,7 +269,7 @@ export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, 
         <form className="form" onSubmit={submitCompany} noValidate>
           <div className="form__row">
             <label className="field"><span className="field__label">날짜</span>
-              <input className="input" type="date" aria-label="회사휴일 날짜" value={company.date} onChange={(e) => setCompany({ ...company, date: e.target.value })} /></label>
+              <DateField aria-label="회사휴일 날짜" value={company.date} onChange={(v) => setCompany({ ...company, date: v })} /></label>
             <label className="field"><span className="field__label">이름</span>
               <input className="input" aria-label="회사휴일 이름" maxLength={100} value={company.name} placeholder="예: 창립기념일" onChange={(e) => setCompany({ ...company, name: e.target.value })} /></label>
           </div>
@@ -295,7 +297,7 @@ export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, 
                 {replaceable.map((r) => <option key={r.holidayId} value={r.holidayId}>{dayText(r.date)} {r.name}</option>)}
               </select></label>
             <label className="field"><span className="field__label">대신 쉴 근로일</span>
-              <input className="input" type="date" aria-label="대신 쉴 근로일" value={subst.date} onChange={(e) => setSubst({ ...subst, date: e.target.value })} /></label>
+              <DateField aria-label="대신 쉴 근로일" value={subst.date} onChange={(v) => setSubst({ ...subst, date: v })} /></label>
           </div>
           <label className="field"><span className="field__label">근로자대표 서면합의 (필수)</span>
             <select className="input" aria-label="서면합의" value={subst.agreementId} onChange={(e) => setSubst({ ...subst, agreementId: e.target.value })}>
@@ -316,11 +318,11 @@ export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, 
               </div>
               <div className="form__row">
                 <label className="field"><span className="field__label">체결일</span>
-                  <input className="input" type="date" aria-label="체결일" value={newAgreement.signedDate} onChange={(e) => setNewAgreement({ ...newAgreement, signedDate: e.target.value })} /></label>
+                  <DateField aria-label="체결일" value={newAgreement.signedDate} onChange={(v) => setNewAgreement({ ...newAgreement, signedDate: v })} /></label>
                 <label className="field"><span className="field__label">효력 시작일</span>
-                  <input className="input" type="date" aria-label="효력 시작일" value={newAgreement.validFrom} onChange={(e) => setNewAgreement({ ...newAgreement, validFrom: e.target.value })} /></label>
+                  <DateField aria-label="효력 시작일" value={newAgreement.validFrom} onChange={(v) => setNewAgreement({ ...newAgreement, validFrom: v })} /></label>
                 <label className="field"><span className="field__label">효력 종료일(그날 포함, 선택)</span>
-                  <input className="input" type="date" aria-label="효력 종료일" value={newAgreement.validUntil} onChange={(e) => setNewAgreement({ ...newAgreement, validUntil: e.target.value })} /></label>
+                  <DateField aria-label="효력 종료일" value={newAgreement.validUntil} onChange={(v) => setNewAgreement({ ...newAgreement, validUntil: v })} /></label>
               </div>
               {newAgreement.repType === 'MAJORITY_UNION' ? (
                 <label className="field"><span className="field__label">노동조합 이름</span>

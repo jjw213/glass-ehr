@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuChevronLeft, LuChevronRight, LuRefreshCw } from 'react-icons/lu';
-import { Badge, Card, CardHead, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, DateField, PageHead } from '../components/ui';
 import { attendanceCodeApi, processLabel, type AttendanceCode, type AttendanceCodeApi } from '../api/attendanceCodes';
 import {
   addMonths, calendarCells, fileToBase64, LEAVE_REASON_MAX, LEAVE_STATUS_LABEL, LEAVE_STATUS_TONE, leaveApi, monthRange, proofUrl,
@@ -98,19 +98,21 @@ export function LeaveWorkspace({ api, codeApi, empId, today }: { api: LeaveApi; 
           <>
             <LeaveCalendar month={month} today={today} items={teamItems} label="팀 휴가 캘린더" />
             {team.leaves.length === 0 ? <p className="muted code-empty">이 달에 휴가 간 팀원이 없어요</p> : (
-              <table className="emp-table" aria-label="팀 휴가 목록">
+              <div className="table-wrap">
+              <table className="emp-table table--cards" aria-label="팀 휴가 목록">
                 <thead><tr><th>이름</th><th>종류</th><th>기간</th><th>상태</th></tr></thead>
                 <tbody>
                   {team.leaves.map((r) => (
                     <tr key={r.requestId}>
-                      <td>{r.empName}</td>
-                      <td>{r.leaveTypeName}{r.unit !== 'DAY' && ` (${UNIT_LABEL[r.unit]})`}</td>
-                      <td>{r.startDate === r.endDate ? r.startDate : `${r.startDate} ~ ${r.endDate}`}</td>
-                      <td><Badge tone={LEAVE_STATUS_TONE[r.status]}>{LEAVE_STATUS_LABEL[r.status]}</Badge></td>
+                      <td className="table__main">{r.empName}</td>
+                      <td data-label="종류">{r.leaveTypeName}{r.unit !== 'DAY' && ` (${UNIT_LABEL[r.unit]})`}</td>
+                      <td data-label="기간">{r.startDate === r.endDate ? r.startDate : `${r.startDate} ~ ${r.endDate}`}</td>
+                      <td data-label="상태"><Badge tone={LEAVE_STATUS_TONE[r.status]}>{LEAVE_STATUS_LABEL[r.status]}</Badge></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </>
         )}
@@ -125,31 +127,35 @@ function BalanceCard({ balance }: { balance: BalanceView | null }) {
       <CardHead title="잔여 휴가" sub={balance ? `${balance.asOf} 기준 · 결재 중인 신청도 미리 뺐어요` : '불러오는 중…'}
         right={balance && <strong aria-label="오늘 쓸 수 있는 연차">연차 {balance.annualRemainingToday}일</strong>} />
       {balance && balance.grants.length > 0 && (
-        <table className="emp-table" aria-label="연차 발생 내역">
+        <div className="table-wrap">
+        <table className="emp-table table--cards" aria-label="연차 발생 내역">
           <thead><tr><th>발생일</th><th>사용 기한</th><th>발생</th><th>사용</th><th>결재 중</th><th>잔여</th></tr></thead>
           <tbody>
             {balance.grants.map((g) => (
               <tr key={`${g.accrualKind}-${g.grantDate}`}>
-                <td>{g.grantDate}</td><td>{g.lastUsableDate}</td>
-                <td className="num">{g.accrued}</td><td className="num">{g.used}</td><td className="num">{g.pending}</td>
-                <td className="num">{g.remaining}{!g.usableToday && <span className="muted"> (오늘 사용 불가)</span>}</td>
+                <td className="table__main">{g.grantDate}</td><td data-label="사용 기한">{g.lastUsableDate}</td>
+                <td className="num" data-label="발생">{g.accrued}</td><td className="num" data-label="사용">{g.used}</td><td className="num" data-label="결재 중">{g.pending}</td>
+                <td className="num" data-label="잔여">{g.remaining}{!g.usableToday && <span className="muted"> (오늘 사용 불가)</span>}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        </div>
       )}
       {balance && balance.types.length > 0 && (
-        <table className="emp-table" aria-label="휴가 종류별 사용">
+        <div className="table-wrap">
+        <table className="emp-table table--cards" aria-label="휴가 종류별 사용">
           <thead><tr><th>휴가 종류</th><th>연도</th><th>사용</th><th>한도</th><th>잔여</th></tr></thead>
           <tbody>
             {balance.types.map((t) => (
               <tr key={t.leaveTypeCode}>
-                <td>{t.leaveTypeName}</td><td>{t.year}</td><td className="num">{t.used}</td>
-                <td className="num">{t.limit ?? '없음'}</td><td className="num">{t.remaining ?? '-'}</td>
+                <td className="table__main">{t.leaveTypeName}</td><td data-label="연도">{t.year}</td><td className="num" data-label="사용">{t.used}</td>
+                <td className="num" data-label="한도">{t.limit ?? '없음'}</td><td className="num" data-label="잔여">{t.remaining ?? '-'}</td>
               </tr>
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </Card>
   );
@@ -174,11 +180,11 @@ function BirthFields({ code, birth, onChange }: { code: string; birth: BirthInpu
     <>
       <label className="field">
         <span className="field__label">출산예정일</span>
-        <input className="input" type="date" value={birth.dueDate ?? ''} onChange={(e) => set('dueDate', e.target.value || null)} />
+        <DateField value={birth.dueDate ?? ''} onChange={(v) => set('dueDate', v || null)} />
       </label>
       <label className="field">
         <span className="field__label">실제 출산일</span>
-        <input className="input" type="date" value={birth.birthDate ?? ''} onChange={(e) => set('birthDate', e.target.value || null)} />
+        <DateField value={birth.birthDate ?? ''} onChange={(v) => set('birthDate', v || null)} />
       </label>
       {maternity && (
         <>
@@ -268,12 +274,12 @@ function RequestForm({ api, codes, onDone }: { api: LeaveApi; codes: AttendanceC
         </label>
         <label className="field">
           <span className="field__label">{half ? '날짜' : '시작일'}</span>
-          <input className="input" type="date" value={input.startDate} onChange={(e) => set('startDate', e.target.value)} />
+          <DateField value={input.startDate} onChange={(v) => set('startDate', v)} />
         </label>
         {!half && (
           <label className="field">
             <span className="field__label">종료일</span>
-            <input className="input" type="date" value={input.endDate} onChange={(e) => set('endDate', e.target.value)} />
+            <DateField value={input.endDate} onChange={(v) => set('endDate', v)} />
           </label>
         )}
         {birthNeeded && (
@@ -335,16 +341,17 @@ function MyList({ rows }: { rows: LeaveView[] | null }) {
   if (rows === null) return <p className="muted code-empty">불러오는 중…</p>;
   if (rows.length === 0) return <p className="muted code-empty">이 달에 신청한 휴가가 없어요</p>;
   return (
-    <table className="emp-table" aria-label="내 휴가 신청">
+    <div className="table-wrap">
+    <table className="emp-table table--cards" aria-label="내 휴가 신청">
       <thead><tr><th>종류</th><th>기간</th><th>일수</th><th>사유</th><th>상태</th></tr></thead>
       <tbody>
         {rows.map((r) => (
           <tr key={r.requestId}>
-            <td>{r.leaveTypeName}{r.unit !== 'DAY' && ` (${UNIT_LABEL[r.unit]})`}</td>
-            <td>{r.startDate === r.endDate ? r.startDate : `${r.startDate} ~ ${r.endDate}`}</td>
-            <td className="num">{r.days}</td>
-            <td>{r.reason}{r.hasProof && <> · <a href={proofUrl(r.requestId)}>{r.proofFileName ?? '증빙'}</a></>}</td>
-            <td>
+            <td className="table__main">{r.leaveTypeName}{r.unit !== 'DAY' && ` (${UNIT_LABEL[r.unit]})`}</td>
+            <td data-label="기간">{r.startDate === r.endDate ? r.startDate : `${r.startDate} ~ ${r.endDate}`}</td>
+            <td className="num" data-label="일수">{r.days}</td>
+            <td data-label="사유">{r.reason}{r.hasProof && <> · <a href={proofUrl(r.requestId)}>{r.proofFileName ?? '증빙'}</a></>}</td>
+            <td data-label="상태">
               <Badge tone={LEAVE_STATUS_TONE[r.status]}>{LEAVE_STATUS_LABEL[r.status]}</Badge>
               {r.rejectReason && <div className="muted">반려 사유: {r.rejectReason}</div>}
             </td>
@@ -352,5 +359,6 @@ function MyList({ rows }: { rows: LeaveView[] | null }) {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }

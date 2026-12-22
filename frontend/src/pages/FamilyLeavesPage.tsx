@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, DateField, PageHead } from '../components/ui';
 import { seoulToday } from '../api/agreements';
 import {
   familyLeaveApi, KIND_LABEL, remainingText, STATUS_LABEL, toFamilyLeaveBody, usedText, validateFamilyLeave,
@@ -132,17 +132,17 @@ function RequestCard({ api, patterns, today, onDone }: {
             </label>
             <label className="field">
               <span className="field__label">자녀 생년월일{kind === 'PARENTAL_LEAVE' ? '(출산 전이면 비움)' : ''}</span>
-              <input className="input" type="date" value={childBirthDate} onChange={(e) => setChildBirthDate(e.target.value)} aria-label="자녀 생년월일" />
+              <DateField value={childBirthDate} onChange={setChildBirthDate} aria-label="자녀 생년월일" />
             </label>
           </>
         )}
         <label className="field">
           <span className="field__label">시작일</span>
-          <input className="input" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} aria-label="시작일" />
+          <DateField value={startDate} onChange={setStartDate} aria-label="시작일" />
         </label>
         <label className="field">
           <span className="field__label">종료일</span>
-          <input className="input" type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} aria-label="종료일" />
+          <DateField value={endDate} onChange={setEndDate} aria-label="종료일" />
         </label>
         {kind === 'CHILDCARE_REDUCED_HOURS' && (
           <label className="field">
@@ -224,19 +224,20 @@ function PendingCard({ api, patterns, version, onDone, canWrite, canDelete }: {
       {error && <p className="badge badge--red" role="alert">{error}</p>}
       {rows && rows.length === 0 && <p className="muted code-empty">승인 대기 중인 신청이 없어요</p>}
       {rows && rows.length > 0 && (
-        <table className="code-table" aria-label="승인 대기 목록">
+        <div className="table-wrap">
+        <table className="code-table table--cards" aria-label="승인 대기 목록">
           <thead><tr><th>신청</th><th>사원 ID</th><th>종류</th><th>기간</th><th className="hide-sm">대상</th><th>확인할 점</th><th /></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.reqId}>
-                <td>{r.reqId}</td><td>{r.empId}</td><td>{KIND_LABEL[r.kind]}</td><td>{r.startDate} ~ {r.endDate}</td>
+                <td data-label="신청">{r.reqId}</td><td data-label="사원 ID">{r.empId}</td><td className="table__main">{KIND_LABEL[r.kind]}</td><td data-label="기간">{r.startDate} ~ {r.endDate}</td>
                 <td className="hide-sm">{r.familyRelation ?? r.childLabel}{r.workPatternId != null ? ` · ${patternName(r.workPatternId)}` : ''}</td>
-                <td>{r.warnings.length === 0 ? <Badge tone="green">없음</Badge> : r.warnings.map((w) => <p key={w} className="muted sm">{w}</p>)}</td>
-                <td>
+                <td data-label="확인할 점">{r.warnings.length === 0 ? <Badge tone="green">없음</Badge> : r.warnings.map((w) => <p key={w} className="muted sm">{w}</p>)}</td>
+                <td className="code-table__actions btn-row">
                   {canWrite && (
                     <>
-                      <button className="btn btn--primary" type="button" disabled={busy === r.reqId || !!blocked} title={blocked ?? undefined} onClick={() => void act(r, 'approve')}>승인</button>{' '}
-                      <button className="btn" type="button" disabled={busy === r.reqId || !!blocked} title={blocked ?? undefined} onClick={() => void act(r, 'reject')}>반려</button>{' '}
+                      <button className="btn btn--primary" type="button" disabled={busy === r.reqId || !!blocked} title={blocked ?? undefined} onClick={() => void act(r, 'approve')}>승인</button>
+                      <button className="btn" type="button" disabled={busy === r.reqId || !!blocked} title={blocked ?? undefined} onClick={() => void act(r, 'reject')}>반려</button>
                     </>
                   )}
                   {canDelete && <button className="btn" type="button" disabled={busy === r.reqId} onClick={() => void act(r, 'cancel')}>취소</button>}
@@ -245,6 +246,7 @@ function PendingCard({ api, patterns, version, onDone, canWrite, canDelete }: {
             ))}
           </tbody>
         </table>
+        </div>
       )}
       <SupportBlockedNote />
     </Card>
@@ -294,7 +296,7 @@ function BalanceCard({ api, today, version }: { api: FamilyLeaveApi; today: stri
         </label>
         <label className="field">
           <span className="field__label">기준일</span>
-          <input className="input" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} aria-label="기준일" />
+          <DateField value={asOf} onChange={setAsOf} aria-label="기준일" />
         </label>
         <button className="btn" type="submit">조회</button>
       </form>
@@ -303,7 +305,8 @@ function BalanceCard({ api, today, version }: { api: FamilyLeaveApi; today: stri
         <div aria-label="남은 기간">
           {balance.children.length === 0 && <p className="muted">승인된 육아휴직·단축이 없어요</p>}
           {balance.children.length > 0 && (
-            <table className="code-table" aria-label="자녀별 남은 기간">
+            <div className="table-wrap">
+            <table className="code-table table--cards" aria-label="자녀별 남은 기간">
               <thead><tr><th>자녀</th><th>구분</th><th>한도</th><th>사용</th><th>남은 기간</th><th>사용 횟수</th></tr></thead>
               <tbody>
                 {balance.children.flatMap((c) => [
@@ -311,14 +314,15 @@ function BalanceCard({ api, today, version }: { api: FamilyLeaveApi; today: stri
                   { key: `${c.childLabel}-r`, child: c.childLabel, label: '근로시간 단축', u: c.reducedHours },
                 ]).map((r) => (
                   <tr key={r.key}>
-                    <td>{r.child}</td><td>{r.label}</td>
-                    <td>{r.u.limitMonths == null ? '확인 불가' : `${r.u.limitMonths}개월`}</td>
-                    <td>{usedText(r.u)}</td><td>{remainingText(r.u)}</td>
-                    <td>{r.u.uses}{r.u.usesMax != null ? ` / ${r.u.usesMax}번` : '번'}</td>
+                    <td className="table__main">{r.child}</td><td data-label="구분">{r.label}</td>
+                    <td data-label="한도">{r.u.limitMonths == null ? '확인 불가' : `${r.u.limitMonths}개월`}</td>
+                    <td data-label="사용">{usedText(r.u)}</td><td data-label="남은 기간">{remainingText(r.u)}</td>
+                    <td data-label="사용 횟수">{r.u.uses}{r.u.usesMax != null ? ` / ${r.u.usesMax}번` : '번'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            </div>
           )}
           <p>
             {care.year}년 가족돌봄휴직: 사용 {care.usedDays}일
