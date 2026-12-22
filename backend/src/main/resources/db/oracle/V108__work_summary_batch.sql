@@ -36,6 +36,7 @@ CREATE TABLE work_summary_batch_setting_log (
     CONSTRAINT pk_ws_batch_setting_log PRIMARY KEY (enter_cd, log_id),
     CONSTRAINT uq_ws_batch_setting_log_id UNIQUE (log_id),
     CONSTRAINT fk_ws_batch_setting_log_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_ws_batch_setting_log_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_ws_batch_setting_log_yn CHECK (use_yn IN ('Y', 'N'))
 );
 COMMENT ON TABLE work_summary_batch_setting_log IS '근무 집계 배치 설정 변경 기록(추가만, #313)';
@@ -58,6 +59,7 @@ CREATE TABLE work_summary_batch_run (
     CONSTRAINT uq_ws_batch_run_id UNIQUE (run_id),
     CONSTRAINT uq_ws_batch_run_slot UNIQUE (enter_cd, target_date, slot_time),
     CONSTRAINT fk_ws_batch_run_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_ws_batch_run_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_ws_batch_run_date CHECK (target_date = TRUNC(target_date)),
     CONSTRAINT ck_ws_batch_run_status CHECK (status IN ('RUNNING', 'DONE', 'FAILED'))
 );

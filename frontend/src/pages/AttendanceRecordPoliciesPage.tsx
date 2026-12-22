@@ -11,6 +11,8 @@ import {
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
 import { canManageRecordPolicies } from '../nav';
 import { useData, useStore } from '../state/store';
+import { workSummaryBatchApi, type WorkSummaryBatchApi } from '../api/workSummaryBatch';
+import { WorkSummaryBatchCard } from './WorkSummaryBatchCard';
 
 /**
  * 시스템관리 > 근태 실적 기준 (#284). 근태 담당자(ATTENDANCE_RECORD_POLICY_ADMIN)만. 서버가 다시 막는다(403).
@@ -30,7 +32,7 @@ export function AttendanceRecordPoliciesPage() {
       </>
     );
   }
-  return <RecordPolicyManager api={recordPolicyApi} toast={toast} />;
+  return <RecordPolicyManager api={recordPolicyApi} batchApi={workSummaryBatchApi} toast={toast} />;
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -60,7 +62,7 @@ const fromVersion = (v: PolicyVersion, from: string): PolicyRequest => ({
   name: v.name, priority: v.priority, target: v.target, recordMode: v.recordMode, missingPunch: v.missingPunch, lateAuto: v.lateAuto,
   lateGraceMinutes: v.lateGraceMinutes, earlyLeaveAuto: v.earlyLeaveAuto, earlyLeaveGraceMinutes: v.earlyLeaveGraceMinutes,
   mobileGps: v.mobileGps, active: v.active, effectiveFrom: from, changeReason: null,
-  gpsOutsideAllowed: v.gpsOutsideAllowed, gpsAccuracyLimitM: v.gpsAccuracyLimitM,
+  gpsOutsideAllowed: v.gpsOutsideAllowed, gpsAccuracyLimitM: v.gpsAccuracyLimitM, aggregateOnPunch: v.aggregateOnPunch ?? false,
 });
 
 const latest = (p: RecordPolicy) => p.current ?? p.versions[p.versions.length - 1];
@@ -90,10 +92,12 @@ function summary(v: PolicyVersion) {
   const parts = [RECORD_MODE_LABEL.PUNCH, `미타각 ${v.missingPunch ? MISSING_PUNCH_LABEL[v.missingPunch] : '—'}`];
   if (v.lateAuto) parts.push(`지각 자동(${v.lateGraceMinutes}분 허용)`);
   if (v.earlyLeaveAuto) parts.push(`조퇴 자동(${v.earlyLeaveGraceMinutes}분 허용)`);
+  if (v.aggregateOnPunch) parts.push('타각 시 바로 집계');
   return parts.join(' · ');
 }
 
-export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toast: (text: string) => void }) {
+/** batchApi 가 있으면 근무 집계 배치 카드(#313)를 함께 보여 준다. */
+export function RecordPolicyManager({ api, batchApi, toast }: { api: RecordPolicyApi; batchApi?: WorkSummaryBatchApi; toast: (text: string) => void }) {
   const [data, setData] = useState<RecordPolicyList | null>(null);
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -179,7 +183,7 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
   };
 
   const setMode = (m: RecordMode) => set(m === 'SCHEDULE'
-    ? { recordMode: m, missingPunch: null, lateAuto: false, lateGraceMinutes: 0, earlyLeaveAuto: false, earlyLeaveGraceMinutes: 0 }
+    ? { recordMode: m, missingPunch: null, lateAuto: false, lateGraceMinutes: 0, earlyLeaveAuto: false, earlyLeaveGraceMinutes: 0, aggregateOnPunch: false }
     : { recordMode: m, missingPunch: editing?.form.missingPunch ?? 'NEEDS_REVIEW' });
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
@@ -291,6 +295,8 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
           <ShadowList coverage={coverage} />
         </Card>
       )}
+
+      {batchApi && <WorkSummaryBatchCard api={batchApi} toast={toast} />}
 
       <Card i={2}>
         <CardHead title="직원별 적용 정책 확인" sub="기준일에 그 사원에게 적용되는 정책을 보여 줘요" />
@@ -417,6 +423,11 @@ export function RecordPolicyManager({ api, toast }: { api: RecordPolicyApi; toas
                   <input className="input" inputMode="numeric" aria-label="조퇴 허용 분" value={f.earlyLeaveGraceMinutes}
                     onChange={(e) => set({ earlyLeaveGraceMinutes: Number(e.target.value) })} />
                 )}
+                <label className="field">
+                  <input type="checkbox" aria-label="타각 시 바로 개인 집계" checked={f.aggregateOnPunch ?? false}
+                    onChange={(e) => set({ aggregateOnPunch: e.target.checked })} />
+                  <span className="field__label">타각 시 바로 개인 집계 (출근·퇴근을 찍으면 그 사원의 그날 근무 집계를 바로 다시 계산해요)</span>
+                </label>
               </>
             )}
             <label className="field">
