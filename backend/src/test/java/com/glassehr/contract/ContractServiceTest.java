@@ -233,6 +233,8 @@ class ContractServiceTest {
         long first = service.create("C001", 1, req("REGULAR", HIRE, null)).contractId();
         service.create("C001", 1, req("REGULAR", LocalDate.of(2025, 3, 1), null));
         assertThat(store.get(first).getEndDate()).isEqualTo(LocalDate.of(2025, 2, 28));
+        verify(eDeliveries).voidPending(org.mockito.ArgumentMatchers.eq("C001"), org.mockito.ArgumentMatchers.eq(first),
+                any());
         // 같은 날이나 앞에 시작하는 계약으로는 끝내지 않는다
         assertThat(status(() -> service.create("C001", 1, req("REGULAR", LocalDate.of(2025, 3, 1), null)))).isEqualTo(409);
     }

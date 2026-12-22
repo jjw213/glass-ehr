@@ -115,8 +115,7 @@ public class ContractService {
                 continue;
             }
             if (other.getEndDate() == null && other.getStartDate().isBefore(t.startDate())) {
-                other.endBefore(t.startDate(), now);
-                contracts.saveAndFlush(other);
+                endPreviousContract(other, t.startDate(), now);
                 continue;
             }
             throw overlap(other);
@@ -152,13 +151,18 @@ public class ContractService {
             }
             if (importedContractIds.contains(other.getContractId()) && other.getEndDate() == null
                     && other.getStartDate().isBefore(t.startDate())) {
-                other.endBefore(t.startDate(), now());
-                contracts.saveAndFlush(other);
+                endPreviousContract(other, t.startDate(), now());
                 continue;
             }
             throw overlap(other);
         }
         return view(contracts.saveAndFlush(new EmploymentContract(e.getEnterCd(), empId, t, now())));
+    }
+
+    private void endPreviousContract(EmploymentContract previous, LocalDate startDate, LocalDateTime at) {
+        previous.endBefore(startDate, at);
+        contracts.saveAndFlush(previous);
+        eDeliveries.voidPending(previous.getEnterCd(), previous.getContractId(), at);
     }
 
     /** 서면 교부 전 계약만 고친다. 교부 뒤 변경은 새 계약으로 등록한다(교부한 서면과 기록이 달라지지 않게). */

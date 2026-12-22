@@ -32,7 +32,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-@WebMvcTest(ContractController.class)
+@WebMvcTest({ContractController.class, ContractEDeliveryController.class})
 @Import(TestAuth.class)
 class ContractControllerTest {
 
@@ -43,6 +43,20 @@ class ContractControllerTest {
 
     @MockitoBean
     private ContractService service;
+
+    @MockitoBean
+    private ContractEDeliveryService deliveries;
+
+    @MockitoBean
+    private com.glassehr.auth.PrivacyAccessLogger privacyLog;
+
+    @Test
+    void 다른_법인_사원의_전자_교부_조회는_404를_반환한다() throws Exception {
+        when(deliveries.ofEmployee("C001", 68L)).thenThrow(ContractException.notFound("사원이 없어요: 68"));
+        mvc.perform(get("/api/employees/68/contract-deliveries"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("사원이 없어요: 68"));
+    }
 
     private static ContractView view(List<MissingTerm> missing) {
         return new ContractView(7, 1, "REGULAR", D, D, null, null, null, null, null, null, null, null, null, null,

@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /** 근로계약 API 오류를 {"error": "..."} 형식으로 돌려준다. */
-@RestControllerAdvice(assignableTypes = ContractController.class)
+@RestControllerAdvice(assignableTypes = {ContractController.class, ContractEDeliveryController.class})
 public class ContractErrorHandler {
 
     @ExceptionHandler(ContractException.class)
