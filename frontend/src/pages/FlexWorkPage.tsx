@@ -3,7 +3,7 @@ import {
   datesBetween, duration, flexWorkApi, rowOf, toPlanDay,
   type FlexAssign, type FlexDetail, type FlexWorkApi, type PlanDay, type PlanRow,
 } from '../api/flexWork';
-import { Card, PageHead } from '../components/ui';
+import { Card, DateField, PageHead, TimeField } from '../components/ui';
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : '요청에 실패했어요';
 
@@ -113,19 +113,19 @@ function PlanEditor({ api, flexId }: { api: FlexWorkApi; flexId: number }) {
             )}
             <p className="muted sm">근무하지 않는 날은 시업·종업 시각과 휴게를 비워 두세요.</p>
           </div>
-          <div style={{ overflowX: 'auto' }}>
-            <table className="code-table">
+          <div className="table-wrap">
+            <table className="code-table table--cards" aria-label="근무계획">
               <thead>
                 <tr><th scope="col">근무일</th><th scope="col">시업</th><th scope="col">종업일</th><th scope="col">종업</th><th scope="col">휴게(분)</th></tr>
               </thead>
               <tbody>
                 {rows.map((row) => (
                   <tr key={row.date}>
-                    <td>{row.date}</td>
-                    <td><input className="input" type="time" aria-label={`${row.date} 시업`} value={row.start} disabled={saving} onChange={(e) => change(row.date, 'start', e.target.value)} /></td>
-                    <td><input className="input" type="date" aria-label={`${row.date} 종업일`} min={row.date} value={row.endDate} disabled={saving} onChange={(e) => change(row.date, 'endDate', e.target.value)} /></td>
-                    <td><input className="input" type="time" aria-label={`${row.date} 종업`} value={row.end} disabled={saving} onChange={(e) => change(row.date, 'end', e.target.value)} /></td>
-                    <td><input className="input" type="number" min={0} step={1} aria-label={`${row.date} 휴게(분)`} value={row.breakMinutes} disabled={saving} onChange={(e) => change(row.date, 'breakMinutes', e.target.value)} /></td>
+                    <td className="table__main">{row.date}</td>
+                    <td data-label="시업"><TimeField aria-label={`${row.date} 시업`} value={row.start} disabled={saving} onChange={(v) => change(row.date, 'start', v)} /></td>
+                    <td data-label="종업일"><DateField aria-label={`${row.date} 종업일`} min={row.date} value={row.endDate} disabled={saving} onChange={(v) => change(row.date, 'endDate', v)} /></td>
+                    <td data-label="종업"><TimeField aria-label={`${row.date} 종업`} value={row.end} disabled={saving} onChange={(v) => change(row.date, 'end', v)} /></td>
+                    <td data-label="휴게(분)"><input className="input" type="number" min={0} step={1} aria-label={`${row.date} 휴게(분)`} value={row.breakMinutes} disabled={saving} onChange={(e) => change(row.date, 'breakMinutes', e.target.value)} /></td>
                   </tr>
                 ))}
               </tbody>

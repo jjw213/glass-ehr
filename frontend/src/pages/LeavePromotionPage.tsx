@@ -214,19 +214,21 @@ function HrTargets({ api, canWrite, version, onDone }: {
       {error && <p className="badge badge--red" role="alert">{error}</p>}
       {rows && rows.length === 0 && <p className="muted code-empty">{view === VIEWS[0] ? '기한이 지난 미통지자가 없어요' : '촉진 대상이 없어요'}</p>}
       {rows && rows.length > 0 && (
-        <table className="code-table" aria-label="촉진 대상 목록">
+        <div className="table-wrap">
+        <table className="code-table table--cards" aria-label="촉진 대상 목록">
           <thead><tr><th>사번</th><th>이름</th><th>구분</th><th>사용기간 끝</th><th>미사용</th><th className="hide-sm">기한</th><th>통지</th><th /></tr></thead>
           <tbody>
             {rows.map((t) => (
               <tr key={`${t.empId}-${t.track}-${t.useEndDate}`}>
-                <td>{t.empNo}</td><td>{t.name}</td><td>{TRACK_LABEL[t.track]}</td><td>{t.useEndDate}</td><td>{t.unusedDays}일</td>
-                <td className="hide-sm">{deadlineText(t)}</td>
-                <td>
+                <td data-label="사번">{t.empNo}</td><td className="table__main">{t.name}</td><td data-label="구분">{TRACK_LABEL[t.track]}</td>
+                <td data-label="사용기간 끝">{t.useEndDate}</td><td data-label="미사용">{t.unusedDays}일</td>
+                <td className="hide-sm" data-label="기한">{deadlineText(t)}</td>
+                <td data-label="통지">
                   {t.overdue && <Badge tone="red">{OVERDUE_LABEL[t.overdue]}</Badge>}
                   {status(t.firstNotice, '1차')}
                   {status(t.secondNotice, '2차')}
                 </td>
-                <td>
+                <td className="code-table__actions btn-row">
                   {(t.firstNotice?.planSubmittedAt || t.secondNotice)
                     && !(t.firstNotice?.useDates.length || t.secondNotice?.useDates.length) && (
                     <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => void showDates(t)}>날짜 보기</button>
@@ -242,6 +244,7 @@ function HrTargets({ api, canWrite, version, onDone }: {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </Card>
   );

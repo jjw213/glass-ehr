@@ -92,6 +92,25 @@ describe('WorkPatternManager', () => {
     expect(host.querySelector('tbody tr')!.textContent).toContain('일 주휴');
   });
 
+  it('잘못되거나 미완성인 시업 시각을 고쳐야 서버 검사를 요청한다', async () => {
+    const api = createMockWorkPatternApi();
+    const check = vi.spyOn(api, 'check');
+    await mount(api);
+    act(() => buttonByText(host, '근무유형 추가').click());
+    const form = host.querySelector<HTMLFormElement>('.modal form')!;
+    const inputs = form.querySelectorAll<HTMLInputElement>('input.input');
+    act(() => { type(inputs[0], 'DAY2'); type(inputs[1], '주간'); });
+    const start = byLabel(host, '시업 시각') as HTMLInputElement;
+    for (const value of ['25:00', '10:']) {
+      act(() => type(start, value));
+      act(() => form.requestSubmit());
+      expect(check).not.toHaveBeenCalled();
+    }
+    act(() => type(start, '10:00'));
+    await act(async () => { form.requestSubmit(); });
+    expect(check).toHaveBeenCalledWith(expect.objectContaining({ workStartMin: 600 }));
+  });
+
   it('추가하면 서버 검사 후 저장하고 알림을 띄운다', async () => {
     const api = createMockWorkPatternApi();
     const check = vi.spyOn(api, 'check');

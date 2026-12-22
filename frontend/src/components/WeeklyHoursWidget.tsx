@@ -95,7 +95,7 @@ export function WeeklyHoursWidget({ api = defaultApi, i = 0, refreshKey = 0 }: {
                   <tbody>
                     {d.employees.map((e) => (
                       <tr key={e.empId} className={cx(e.week.status !== 'NORMAL' && `weekly-table__row--${e.week.status.toLowerCase()}`)}>
-                        <td className="table__main">{e.name} <span className="muted sm">{e.empNo}</span></td>
+                        <td className="table__main" data-label="사원">{e.name} <span className="muted sm">{e.empNo}</span></td>
                         <td data-label="누적">{formatHours(e.week.workedMinutes)}</td>
                         <td data-label="연장">{formatHours(e.week.limitOvertimeMinutes)}</td>
                         <td data-label="남은 시간">{formatHours(Math.min(e.week.remainingMinutes, e.week.overtimeRemainingMinutes))}</td>

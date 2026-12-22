@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuRefreshCw } from 'react-icons/lu';
-import { Badge, Card, CardHead, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, DateField, PageHead } from '../components/ui';
 import { REASON_MAX, STATUS_LABEL, STATUS_TONE } from '../api/overtime';
 import {
   EXCEPTION_KIND_LABEL, exceptionApi, MINUTES_MAX, validateException,
@@ -45,20 +45,22 @@ export function AttendanceExceptionsWorkspace({ api }: { api: ExceptionApi }) {
         ) : rows.length === 0 ? (
           <p className="muted code-empty">신청한 내역이 없어요</p>
         ) : (
-          <table className="emp-table ot-table">
+          <div className="table-wrap">
+          <table className="emp-table ot-table table--cards" aria-label="내 근태 예외 신청">
             <thead><tr><th>구분</th><th>근무일</th><th>분</th><th>사유</th><th>상태</th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.requestId}>
-                  <td>{EXCEPTION_KIND_LABEL[r.kind]}</td>
-                  <td>{r.workDate}</td>
-                  <td className="num">{r.minutes === null ? '-' : `${r.minutes}분`}</td>
-                  <td>{r.reason}</td>
-                  <td><Badge tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge></td>
+                  <td className="table__main">{EXCEPTION_KIND_LABEL[r.kind]}</td>
+                  <td data-label="근무일">{r.workDate}</td>
+                  <td className="num" data-label="분">{r.minutes === null ? '-' : `${r.minutes}분`}</td>
+                  <td data-label="사유">{r.reason}</td>
+                  <td data-label="상태"><Badge tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge></td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
     </>
@@ -103,7 +105,7 @@ function RequestForm({ api, onDone }: { api: ExceptionApi; onDone: () => void })
         </label>
         <label className="field">
           <span className="field__label">근무일</span>
-          <input className="input" type="date" value={input.workDate} onChange={(e) => set('workDate', e.target.value)} />
+          <DateField value={input.workDate} onChange={(v) => set('workDate', v)} />
         </label>
         {input.kind !== 'ABSENT' && (
           <label className="field">
