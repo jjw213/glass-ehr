@@ -14,6 +14,7 @@ import {
 } from '../api/employeeImport';
 import { EmployeeExportButton, EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import { expiryLabel, expiryTone } from '../components/LicenseExpiryWidget';
+import { ContractDeliverySection, PendingDeliveriesButton } from '../components/ContractDeliveryAdmin';
 import { canScreen, moduleEnabled } from '../nav';
 import { canExportEmployees, canRegisterEmployee, canRevealRrn, canViewPersonal, canWriteHrRecord, HIDDEN, shownPersonal, type ViewerRole } from '../lib/privacy';
 import {
@@ -153,6 +154,7 @@ export function EmployeeDirectory({ api, codes, viewer, toast, today: todayProp,
           <>
             <button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>
             {canExportEmployees(viewer.role) && <EmployeeExportButton api={importApi} toast={toast} />}
+            {canViewPersonal(viewer.role) && <PendingDeliveriesButton />}
             {canOpenImport && (
               <button className="glass pill" onClick={() => setImporting(true)}><LuUpload /> {canRegister ? '엑셀 일괄 등록' : '사원 가져오기 되돌리기'}</button>
             )}
@@ -319,7 +321,7 @@ function EmployeeCard({ api, appointments, importedRecords, hrRecords, codes, em
               {tab === '학력' && <EducationTab empId={emp.empId} hrRecords={hrRecords} codes={recCodes} canWrite={canWrite} />}
               {tab === '자격' && <LicenseTab empId={emp.empId} hrRecords={hrRecords} codes={recCodes} canWrite={canWrite} today={today} />}
               {tab === '발령 이력' && <AssignmentTab emp={emp} names={names} deptName={deptName} appointments={appointments} />}
-              {tab === '근로계약' && (personal ? <ContractTab emp={emp} names={names} /> : <Locked />)}
+              {tab === '근로계약' && (personal ? <ContractTab emp={emp} names={names} canWrite={canWrite} /> : <Locked />)}
               {tab === '근태 요약' && (personal ? <AttendanceTab /> : <Locked />)}
               {tab === '가져온 기록' && (personal ? <ImportedTab empId={emp.empId} load={importedRecords} /> : <Locked />)}
             </div>
@@ -432,9 +434,10 @@ function AssignmentTab({ emp, names, deptName, appointments }: { emp: EmployeeVi
   );
 }
 
-function ContractTab({ emp, names }: { emp: EmployeeView; names: Names }) {
+function ContractTab({ emp, names, canWrite }: { emp: EmployeeView; names: Names; canWrite: boolean }) {
   const period = emp.contractStartDate || emp.contractEndDate ? `${emp.contractStartDate ?? ''} ~ ${emp.contractEndDate ?? ''}` : '기간의 정함 없음';
   return (
+    <div className="section-stack">
     <Rows rows={[
       ['고용형태', names.type.nameOf(emp.employmentTypeCode)],
       ['입사일', emp.hireDate],
@@ -447,6 +450,9 @@ function ContractTab({ emp, names }: { emp: EmployeeView; names: Names }) {
       ['퇴직 사유', emp.retireReasonCode ? [names.reason.nameOf(emp.retireReasonCode), emp.retireReasonDetail].filter(Boolean).join(' · ') : ''],
       ['명부 보존기한', emp.recordRetentionUntil ?? ''],
     ]} />
+    {/* #296 근로계약서 전자 교부·직원 확인 기록 */}
+    <ContractDeliverySection empId={emp.empId} canWrite={canWrite} />
+    </div>
   );
 }
 
