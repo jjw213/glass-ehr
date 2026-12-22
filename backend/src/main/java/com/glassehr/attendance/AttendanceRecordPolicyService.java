@@ -108,7 +108,17 @@ public class AttendanceRecordPolicyService {
     public record PolicyRequest(String name, Integer priority, TargetRule target, RecordMode recordMode,
             MissingPunch missingPunch, Boolean lateAuto, Integer lateGraceMinutes, Boolean earlyLeaveAuto,
             Integer earlyLeaveGraceMinutes, Boolean mobileGps, Boolean active, LocalDate effectiveFrom,
-            String changeReason, Boolean gpsOutsideAllowed, Integer gpsAccuracyLimitM) {
+            String changeReason, Boolean gpsOutsideAllowed, Integer gpsAccuracyLimitM, Boolean aggregateOnPunch) {
+
+        /** 타각 즉시 집계(#313) 없이 — 끈 것으로 저장한다. */
+        public PolicyRequest(String name, Integer priority, TargetRule target, RecordMode recordMode,
+                MissingPunch missingPunch, Boolean lateAuto, Integer lateGraceMinutes, Boolean earlyLeaveAuto,
+                Integer earlyLeaveGraceMinutes, Boolean mobileGps, Boolean active, LocalDate effectiveFrom,
+                String changeReason, Boolean gpsOutsideAllowed, Integer gpsAccuracyLimitM) {
+            this(name, priority, target, recordMode, missingPunch, lateAuto, lateGraceMinutes, earlyLeaveAuto,
+                    earlyLeaveGraceMinutes, mobileGps, active, effectiveFrom, changeReason, gpsOutsideAllowed,
+                    gpsAccuracyLimitM, null);
+        }
 
         /** 휴대폰 GPS 세부 설정(#73) 없이 — 기본값(반경 밖 허용, 정확도 기준 기본값)으로 저장한다. */
         public PolicyRequest(String name, Integer priority, TargetRule target, RecordMode recordMode,
@@ -122,11 +132,28 @@ public class AttendanceRecordPolicyService {
 
     /**
      * gpsOutsideAllowed·gpsAccuracyLimitM(#73): 휴대폰 GPS 타각의 반경 밖 기록 허용 여부와 정확도 기준(m).
+     * aggregateOnPunch(#313): 타각 시 바로 개인 집계(타각 정책만).
      */
     public record VersionView(LocalDate effectiveFrom, String name, Integer priority, TargetRule target,
             RecordMode recordMode, MissingPunch missingPunch, boolean lateAuto, int lateGraceMinutes,
             boolean earlyLeaveAuto, int earlyLeaveGraceMinutes, boolean mobileGps, boolean active, String changeReason,
-            String createdBy, LocalDateTime createdAt, boolean gpsOutsideAllowed, int gpsAccuracyLimitM) {
+            String createdBy, LocalDateTime createdAt, boolean gpsOutsideAllowed, int gpsAccuracyLimitM,
+            boolean aggregateOnPunch) {
+
+        public VersionView(LocalDate effectiveFrom, String name, Integer priority, TargetRule target,
+                RecordMode recordMode, MissingPunch missingPunch, boolean lateAuto, int lateGraceMinutes,
+                boolean earlyLeaveAuto, int earlyLeaveGraceMinutes, boolean mobileGps, boolean active,
+                String changeReason, String createdBy, LocalDateTime createdAt, boolean gpsOutsideAllowed,
+                int gpsAccuracyLimitM) {
+            this(effectiveFrom, name, priority, target, recordMode, missingPunch, lateAuto, lateGraceMinutes,
+                    earlyLeaveAuto, earlyLeaveGraceMinutes, mobileGps, active, changeReason, createdBy, createdAt,
+                    gpsOutsideAllowed, gpsAccuracyLimitM, false);
+        }
+
+        /** 타각할 때 바로 그 사원의 그날을 다시 집계하는 정책인지(#313): 사용 중 + 타각 정책 + 옵션 켬. */
+        public boolean aggregatesOnPunch() {
+            return active && aggregateOnPunch && recordMode == RecordMode.PUNCH;
+        }
 
         public VersionView(LocalDate effectiveFrom, String name, Integer priority, TargetRule target,
                 RecordMode recordMode, MissingPunch missingPunch, boolean lateAuto, int lateGraceMinutes,
@@ -654,6 +681,11 @@ public class AttendanceRecordPolicyService {
         if (!punch && (req.missingPunch() != null || lateAuto || earlyAuto)) {
             throw AttendanceException.badRequest("간주 정책에는 미타각 처리·지각·조퇴 자동 판정을 쓸 수 없어요");
         }
+        // #313 저장소 주인 결정(2026-12-11): 타각 즉시 집계는 타각 정책만(간주 정책은 출퇴근 기록으로 집계하지 않음)
+        boolean aggregateOnPunch = Boolean.TRUE.equals(req.aggregateOnPunch());
+        if (!punch && aggregateOnPunch) {
+            throw AttendanceException.badRequest("간주 정책에는 타각 시 바로 개인 집계를 쓸 수 없어요");
+        }
         int lateGrace = grace(lateAuto, req.lateGraceMinutes(), "지각");
         int earlyGrace = grace(earlyAuto, req.earlyLeaveGraceMinutes(), "조퇴");
         boolean active = req.active() == null || req.active();
@@ -682,7 +714,7 @@ public class AttendanceRecordPolicyService {
         String reason = reason(req.changeReason());
         return new VersionRow(0, isDefault, req.effectiveFrom(), name, priority, targetJson, req.recordMode().name(),
                 punch ? req.missingPunch().name() : null, lateAuto, lateGrace, earlyAuto, earlyGrace,
-                mobileGps, active, reason, null, null, null, gpsOutsideAllowed, gpsAccuracyLimit);
+                mobileGps, active, reason, null, null, null, gpsOutsideAllowed, gpsAccuracyLimit, aggregateOnPunch);
     }
 
     private static String reason(String raw) {
@@ -708,7 +740,7 @@ public class AttendanceRecordPolicyService {
         return new VersionRow(policyId, r.defaultPolicy(), r.effectiveFrom(), r.name(), r.priority(), r.targetRule(),
                 r.recordMode(), r.missingPunch(), r.lateAuto(), r.lateGraceMinutes(), r.earlyLeaveAuto(),
                 r.earlyLeaveGraceMinutes(), r.mobileGps(), r.active(), r.changeReason(), by, LocalDateTime.now(clock),
-                null, r.gpsOutsideAllowed(), r.gpsAccuracyLimitM());
+                null, r.gpsOutsideAllowed(), r.gpsAccuracyLimitM(), r.aggregateOnPunch());
     }
 
     // ------------------------------------------------------------------ 내부
@@ -800,6 +832,7 @@ public class AttendanceRecordPolicyService {
                 r.targetRule() == null ? null : targets.fromJson(r.targetRule()), RecordMode.valueOf(r.recordMode()),
                 r.missingPunch() == null ? null : MissingPunch.valueOf(r.missingPunch()), r.lateAuto(),
                 r.lateGraceMinutes(), r.earlyLeaveAuto(), r.earlyLeaveGraceMinutes(), r.mobileGps(), r.active(),
-                r.changeReason(), r.createdBy(), r.createdAt(), r.gpsOutsideAllowed(), r.gpsAccuracyLimitM());
+                r.changeReason(), r.createdBy(), r.createdAt(), r.gpsOutsideAllowed(), r.gpsAccuracyLimitM(),
+                r.aggregateOnPunch());
     }
 }

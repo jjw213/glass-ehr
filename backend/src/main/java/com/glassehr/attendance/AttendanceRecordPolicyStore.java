@@ -35,7 +35,18 @@ public class AttendanceRecordPolicyStore {
             String targetRule, String recordMode, String missingPunch, boolean lateAuto, int lateGraceMinutes,
             boolean earlyLeaveAuto, int earlyLeaveGraceMinutes, boolean mobileGps, boolean active,
             String changeReason, String createdBy, LocalDateTime createdAt, PolicyEnd end, boolean gpsOutsideAllowed,
-            int gpsAccuracyLimitM) {
+            int gpsAccuracyLimitM, boolean aggregateOnPunch) {
+
+        /** 타각 즉시 집계(#313, V108) 없이 — DB 기본값('N')과 같다. */
+        public VersionRow(long policyId, boolean defaultPolicy, LocalDate effectiveFrom, String name, Integer priority,
+                String targetRule, String recordMode, String missingPunch, boolean lateAuto, int lateGraceMinutes,
+                boolean earlyLeaveAuto, int earlyLeaveGraceMinutes, boolean mobileGps, boolean active,
+                String changeReason, String createdBy, LocalDateTime createdAt, PolicyEnd end, boolean gpsOutsideAllowed,
+                int gpsAccuracyLimitM) {
+            this(policyId, defaultPolicy, effectiveFrom, name, priority, targetRule, recordMode, missingPunch, lateAuto,
+                    lateGraceMinutes, earlyLeaveAuto, earlyLeaveGraceMinutes, mobileGps, active, changeReason, createdBy,
+                    createdAt, end, gpsOutsideAllowed, gpsAccuracyLimitM, false);
+        }
 
         /** 휴대폰 GPS 세부 설정(#73, V095) 없이 — DB 기본값(반경 밖 허용, 100m)과 같다. */
         public VersionRow(long policyId, boolean defaultPolicy, LocalDate effectiveFrom, String name, Integer priority,
@@ -57,7 +68,8 @@ public class AttendanceRecordPolicyStore {
         return jdbc.query("SELECT p.policy_id, p.default_yn, v.effective_from, v.policy_name, v.priority, v.target_rule,"
                 + " v.record_mode, v.missing_punch, v.late_auto_yn, v.late_grace_minutes, v.early_leave_auto_yn,"
                 + " v.early_leave_grace_minutes, v.mobile_gps_yn, v.use_yn, v.change_reason, v.created_by, v.created_at,"
-                + " p.effective_to, p.end_reason, p.ended_by, p.ended_at, v.gps_outside_allowed_yn, v.gps_accuracy_limit_m"
+                + " p.effective_to, p.end_reason, p.ended_by, p.ended_at, v.gps_outside_allowed_yn, v.gps_accuracy_limit_m,"
+                + " v.aggregate_on_punch_yn"
                 + " FROM attendance_record_policy p JOIN attendance_record_policy_ver v"
                 + " ON v.enter_cd = p.enter_cd AND v.policy_id = p.policy_id"
                 + " WHERE p.enter_cd = ? ORDER BY p.policy_id, v.effective_from",
@@ -123,12 +135,13 @@ public class AttendanceRecordPolicyStore {
         jdbc.update("INSERT INTO attendance_record_policy_ver (enter_cd, policy_id, effective_from, policy_name, priority,"
                 + " target_rule, record_mode, missing_punch, late_auto_yn, late_grace_minutes, early_leave_auto_yn,"
                 + " early_leave_grace_minutes, mobile_gps_yn, use_yn, change_reason, created_by, created_at,"
-                + " gps_outside_allowed_yn, gps_accuracy_limit_m)"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                + " gps_outside_allowed_yn, gps_accuracy_limit_m, aggregate_on_punch_yn)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 enterCd, v.policyId(), Date.valueOf(v.effectiveFrom()), v.name(), v.priority(), v.targetRule(),
                 v.recordMode(), v.missingPunch(), yn(v.lateAuto()), v.lateGraceMinutes(), yn(v.earlyLeaveAuto()),
                 v.earlyLeaveGraceMinutes(), yn(v.mobileGps()), yn(v.active()), v.changeReason(), v.createdBy(),
-                Timestamp.valueOf(v.createdAt()), yn(v.gpsOutsideAllowed()), v.gpsAccuracyLimitM());
+                Timestamp.valueOf(v.createdAt()), yn(v.gpsOutsideAllowed()), v.gpsAccuracyLimitM(),
+                yn(v.aggregateOnPunch()));
     }
 
     private static String yn(boolean b) {
@@ -146,6 +159,6 @@ public class AttendanceRecordPolicyStore {
                 priority, rs.getString(6), rs.getString(7), rs.getString(8), "Y".equals(rs.getString(9)), rs.getInt(10),
                 "Y".equals(rs.getString(11)), rs.getInt(12), "Y".equals(rs.getString(13)), "Y".equals(rs.getString(14)),
                 rs.getString(15), rs.getString(16), rs.getTimestamp(17).toLocalDateTime(), end,
-                "Y".equals(rs.getString(22)), rs.getInt(23));
+                "Y".equals(rs.getString(22)), rs.getInt(23), "Y".equals(rs.getString(24)));
     }
 }
