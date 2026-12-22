@@ -182,6 +182,12 @@ public class ApprovalService {
         int stepNo = currentStepNo(doc);
         LocalDateTime now = LocalDateTime.now(clock);
         boolean done = doc.approve(emp, blankToNull(comment), now);
+        // #291: 연차 사용 시기 지정일의 근로 신청처럼 경고가 있는 문서는 승인 사유를 받아 처리 이력에 남긴다.
+        // 결재자 검사(doc.approve) 뒤에 본다. 예외면 트랜잭션이 되돌려져 승인되지 않는다.
+        String warning = handler(doc.getRequestType()).approvalWarning(doc.getEnterCd(), doc.getRequestRef());
+        if (warning != null && blankToNull(comment) == null) {
+            throw ApprovalException.badRequest(warning + " 승인하려면 사유를 적어 주세요");
+        }
         logs.save(new ApprovalActionLog(doc.getEnterCd(), approvalId, stepNo, ApprovalActionLog.Action.APPROVE, emp,
                 now, blankToNull(comment)));
         if (done) {

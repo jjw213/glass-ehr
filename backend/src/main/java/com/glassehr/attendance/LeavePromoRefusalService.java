@@ -103,6 +103,19 @@ public class LeavePromoRefusalService {
         return designated(enterCd, empId, date).isPresent();
     }
 
+    /**
+     * 연장·휴일근로 신청·결재 경고(#291). date 가 이 사원의 지정일이면 경고 문구, 아니면 {@code null}.
+     * 막지는 않는다: 결재자는 사유를 적어야 승인할 수 있다({@code ApprovalCompletionHandler#approvalWarning}).
+     */
+    @Transactional(readOnly = true)
+    public String warning(String enterCd, long empId, LocalDate date) {
+        if (!isDesignated(enterCd, empId, date)) {
+            return null;
+        }
+        return date + "은 연차 사용 시기 지정일(근로기준법 제61조, 연차 사용 촉진 2차 통보)이에요. "
+                + "이날 근로를 받으면 미사용 연차 보상 의무가 남을 수 있어요.";
+    }
+
     private Optional<DesignatedRow> designated(String enterCd, long empId, LocalDate date) {
         return promotions.findDesignated(enterCd, empId, date).stream().findFirst();
     }

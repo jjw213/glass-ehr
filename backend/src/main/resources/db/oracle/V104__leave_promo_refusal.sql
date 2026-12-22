@@ -9,7 +9,8 @@
 --    notice_text 는 통지 당시 문구 스냅숏. acknowledged_at 은 사원 확인 시각(한 번만 기록).
 --    증빙이라 행을 지우거나 바꾸지 않는다. 앱은 INSERT 와 acknowledged_at 최초 기록(NULL → 값)만 한다
 --    (LeavePromoRefusalRepository 에 수정·삭제 메서드 없음).
--- 2. msg_message.msg_kind 에 LEAVE_PROMO_REFUSAL(지정일 출근 관리자 알림, ref_id = refusal_id)을 더한다(V070).
+-- 2. msg_message.msg_kind 에 LEAVE_PROMO_REFUSAL(지정일 출근 관리자 알림, ref_id = refusal_id)과
+--    LEAVE_PROMO_REMIND(간주 모드 사원 지정일 전날·당일 안내, ref_id = 2차 통지 notice_id)를 더한다(V070).
 -- 정규식에 중괄호를 쓰지 않는다(V006). 법정 수치 없음.
 
 CREATE TABLE leave_promo_refusal (
@@ -45,4 +46,5 @@ CREATE INDEX ix_lp_refusal_date ON leave_promo_refusal (enter_cd, designated_dat
 
 ALTER TABLE msg_message DROP CONSTRAINT ck_msg_message_kind;
 ALTER TABLE msg_message ADD CONSTRAINT ck_msg_message_kind
-    CHECK (msg_kind IN ('USER', 'SUPPORT_LOGIN_START', 'SUPPORT_LOGIN_END', 'LEAVE_PROMO_REFUSAL'));
+    CHECK (msg_kind IN ('USER', 'SUPPORT_LOGIN_START', 'SUPPORT_LOGIN_END', 'LEAVE_PROMO_REFUSAL',
+        'LEAVE_PROMO_REMIND'));

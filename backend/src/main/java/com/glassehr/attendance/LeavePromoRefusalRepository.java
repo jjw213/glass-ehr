@@ -96,6 +96,17 @@ public class LeavePromoRefusalRepository {
                 .addValue("emp", empId).addValue("at", Timestamp.valueOf(at)));
     }
 
+    /** 간주 모드 안내 메시지(#291)를 이 대화방에 같은 본문으로 이미 보냈나(배치 재실행 시 중복 방지). */
+    public boolean reminderSent(String enterCd, long threadId, String kind, long refId, String body) {
+        Integer n = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM msg_message
+                 WHERE enter_cd = :enter AND thread_id = :thread AND msg_kind = :kind AND ref_id = :ref
+                   AND body = :body
+                """, new MapSqlParameterSource().addValue("enter", enterCd).addValue("thread", threadId)
+                .addValue("kind", kind).addValue("ref", refId).addValue("body", body), Integer.class);
+        return n != null && n > 0;
+    }
+
     private static Row row(ResultSet rs) throws SQLException {
         long punch = rs.getLong("punch_id");
         Long punchId = rs.wasNull() ? null : punch;
