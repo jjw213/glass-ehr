@@ -61,6 +61,7 @@ class AnnualLeavePromotionServiceTest {
     private final LeaveRequestRepository leaveRequests = mock(LeaveRequestRepository.class);
     private final LeaveRequestDayRepository leaveRequestDays = mock(LeaveRequestDayRepository.class);
     private final Employee employee = mock(Employee.class);
+    private final LeavePromoSettingService settings = mock(LeavePromoSettingService.class);
 
     private final AuthUser hr = TestAuthUsers.user("hr1", TestAuthUsers.HR_EMP, Set.of("HR", "EMPLOYEE"), Set.of(),
             "127.0.0.1");
@@ -80,6 +81,8 @@ class AnnualLeavePromotionServiceTest {
         when(rates.scheduleOf(eq(Track.ONE_YEAR_OR_MORE), any(), any())).thenAnswer(inv -> Optional.of(
                 AnnualLeavePromotionRules.schedule(Track.ONE_YEAR_OR_MORE, inv.getArgument(2), STUB)));
         when(mapper.findDates(any(), anyLong())).thenReturn(List.of());
+        when(settings.current(eq(C), any())).thenReturn(LeavePromoSettingService.Setting.DEFAULT);
+        when(settings.coverage(eq(C), any(), any())).thenReturn(new LeavePromoSettingService.Coverage(true, null));
         when(workHours.scheduledDays(eq(C), eq(EMP), any(), any())).thenAnswer(inv -> {
             LocalDate from = inv.getArgument(2);
             LocalDate to = inv.getArgument(3);
@@ -91,7 +94,58 @@ class AnnualLeavePromotionServiceTest {
         Clock clock = Clock.fixed(LocalDate.of(2099, month, day).atTime(9, 0).atZone(ZoneId.of("Asia/Seoul"))
                 .toInstant(), ZoneId.of("Asia/Seoul"));
         return new AnnualLeavePromotionService(mapper, rates, usage, employees, workHours, leaveRequests,
-                leaveRequestDays, clock);
+                leaveRequestDays, settings, clock);
+    }
+
+    /** 회사 설정(#303) 스텁: 기본은 Setting.DEFAULT(사용·1년 미만 적용·전체). */
+    private void setting(boolean enabled, boolean underOneYear, java.util.Set<Long> emps) {
+        LeavePromoSettingService.Setting s = new LeavePromoSettingService.Setting(LocalDate.of(2099, 1, 1), enabled,
+                underOneYear, null, true, "hr1", null);
+        when(settings.current(eq(C), any())).thenReturn(s);
+        when(settings.coverage(eq(C), eq(s), any())).thenReturn(new LeavePromoSettingService.Coverage(underOneYear,
+                emps));
+    }
+
+    @Test
+    void 촉진_제도를_끄면_대상_목록이_비고_발송은_409() {
+        setting(false, true, null);
+        AnnualLeavePromotionService svc = at(7, 5);
+        assertThat(svc.targets(hr, false)).isEmpty();
+        assertThatThrownBy(() -> svc.send(hr, new SendRequest(EMP, Track.ONE_YEAR_OR_MORE, USE_END, Stage.FIRST,
+                DeliveryMethod.ELECTRONIC, null)))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT));
+        verify(mapper, never()).insert(any(), any());
+    }
+
+    @Test
+    void 대상자_조건_밖_사원은_목록에서_빠지고_1차_촉구를_거부한다() {
+        setting(true, true, java.util.Set.of(999L));
+        AnnualLeavePromotionService svc = at(7, 5);
+        assertThat(svc.targets(hr, false)).isEmpty();
+        assertThatThrownBy(() -> svc.send(hr, new SendRequest(EMP, Track.ONE_YEAR_OR_MORE, USE_END, Stage.FIRST,
+                DeliveryMethod.ELECTRONIC, null)))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST));
+        setting(true, true, java.util.Set.of(EMP));
+        assertThat(svc.targets(hr, false)).hasSize(1);
+    }
+
+    @Test
+    void 일년_미만_미적용이면_제61조_제2항_묶음은_목록에서_빠지고_이미_촉구한_묶음은_남는다() {
+        when(rates.trackOf(any(), any(), any())).thenReturn(Optional.of(Track.UNDER_ONE_YEAR));
+        when(rates.scheduleOf(eq(Track.UNDER_ONE_YEAR), any(), any())).thenAnswer(inv -> Optional.of(
+                AnnualLeavePromotionRules.schedule(Track.UNDER_ONE_YEAR, inv.getArgument(2), STUB)));
+        setting(true, false, null);
+        AnnualLeavePromotionService svc = at(7, 5);
+        assertThat(svc.targets(hr, false)).isEmpty();
+        setting(true, true, null);
+        assertThat(svc.targets(hr, false)).extracting(TargetView::track).containsExactly("UNDER_ONE_YEAR");
+        setting(true, false, null);
+        when(mapper.findFrom(eq(C), any())).thenReturn(List.of(new NoticeRow(7L, EMP, "UNDER_ONE_YEAR", USE_END,
+                "FIRST", 3, 1, LocalDate.of(2099, 7, 1), LocalDate.of(2099, 7, 10), "1차", "ELECTRONIC",
+                LocalDateTime.of(2099, 7, 2, 9, 0), "hr1", null, null, null, null)));
+        assertThat(svc.targets(hr, false)).hasSize(1);
     }
 
     private static NoticeRow first(String method, LocalDateTime receivedAt, LocalDate replyDeadline,

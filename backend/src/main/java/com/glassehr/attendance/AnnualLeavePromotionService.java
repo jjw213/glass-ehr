@@ -61,19 +61,23 @@ public class AnnualLeavePromotionService {
     private final WorkHoursService workHours;
     private final LeaveRequestRepository leaveRequests;
     private final LeaveRequestDayRepository leaveRequestDays;
+    private final LeavePromoSettingService settings;
     private final Clock clock;
 
     @Autowired
     public AnnualLeavePromotionService(AnnualLeavePromotionMapper notices, AnnualLeavePromotionLegalRates rates,
             AnnualLeaveUsage annual, EmployeeRepository employees, WorkHoursService workHours,
-            LeaveRequestRepository leaveRequests, LeaveRequestDayRepository leaveRequestDays) {
-        this(notices, rates, annual, employees, workHours, leaveRequests, leaveRequestDays,
+            LeaveRequestRepository leaveRequests, LeaveRequestDayRepository leaveRequestDays,
+            LeavePromoSettingService settings) {
+        this(notices, rates, annual, employees, workHours, leaveRequests, leaveRequestDays, settings,
                 Clock.system(PunchDtos.SEOUL));
     }
 
     AnnualLeavePromotionService(AnnualLeavePromotionMapper notices, AnnualLeavePromotionLegalRates rates,
             AnnualLeaveUsage annual, EmployeeRepository employees, WorkHoursService workHours,
-            LeaveRequestRepository leaveRequests, LeaveRequestDayRepository leaveRequestDays, Clock clock) {
+            LeaveRequestRepository leaveRequests, LeaveRequestDayRepository leaveRequestDays,
+            LeavePromoSettingService settings, Clock clock) {
+        this.settings = settings;
         this.notices = notices;
         this.rates = rates;
         this.annual = annual;
@@ -104,12 +108,19 @@ public class AnnualLeavePromotionService {
 
     /**
      * 법인 재직자 전체의 촉진 대상(인사담당). overdueOnly 이면 통지 기한이 지났는데 통지하지 않은 묶음만(미통지자 목록).
+     * 회사 설정(#303)으로 촉진 제도를 쓰지 않으면 빈 목록, 1년 미만 미적용·대상자 조건 밖이면 1차 촉구 전 묶음을 뺀다
+     * (이미 1차 촉구를 보낸 묶음은 2차 지정 통보까지 마칠 수 있게 남긴다).
      */
     @Transactional(readOnly = true)
     public List<TargetView> targets(AuthUser user, boolean overdueOnly) {
         requireHr(user, Permission.EMP_READ_ALL);
         String enterCd = user.enterCd();
         LocalDate today = today();
+        LeavePromoSettingService.Setting setting = settings.current(enterCd, today);
+        if (!setting.enabled()) {
+            return List.of();
+        }
+        LeavePromoSettingService.Coverage coverage = settings.coverage(enterCd, setting, today);
         Map<Long, List<NoticeRow>> byEmp = new HashMap<>();
         for (NoticeRow r : notices.findFrom(enterCd, today)) {
             byEmp.computeIfAbsent(r.empId(), k -> new ArrayList<>()).add(r);
@@ -117,6 +128,9 @@ public class AnnualLeavePromotionService {
         List<TargetView> out = new ArrayList<>();
         for (Employee e : employees.findByEnterCdAndRetireDateIsNullOrderByEmpNoAsc(enterCd)) {
             for (TargetView t : targets(enterCd, e, today, byEmp.getOrDefault(e.getEmpId(), List.of()), false)) {
+                if (t.firstNotice() == null &&!coverage.covers(e.getEmpId(), Track.valueOf(t.track()))) {
+                    continue;
+                }
                 if (!overdueOnly || t.overdue() != null) {
                     out.add(t);
                 }
@@ -134,6 +148,10 @@ public class AnnualLeavePromotionService {
         Employee e = employees.findForUpdate(enterCd, empId)
                 .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + empId));
         LocalDate today = today();
+        LeavePromoSettingService.Setting setting = settings.current(enterCd, today);
+        if (!setting.enabled()) {
+            throw AttendanceException.conflict("연차 사용 촉진 제도를 쓰지 않도록 설정돼 있어요(설정 탭에서 켤 수 있어요)");
+        }
         Batch b = batches(enterCd, empId, today).stream()
                 .filter(x -> x.track() == req.track() && x.useEndDate().equals(req.useEndDate()))
                 .findFirst()
@@ -146,6 +164,9 @@ public class AnnualLeavePromotionService {
         NoticeRow row;
         List<LocalDate> dates = List.of();
         if (req.stage() == Stage.FIRST) {
+            if (!settings.coverage(enterCd, setting, today).covers(empId, b.track())) {
+                throw AttendanceException.badRequest("회사 설정의 연차 사용 촉진 적용 대상이 아니에요");
+            }
             // 근로기준법 제61조 제1항 제1호·제2항 제1호: 정해진 기간 안에 서면 촉구해야 한다.
             if (today.isBefore(s.firstNoticeFrom()) || today.isAfter(s.firstNoticeTo())) {
                 throw AttendanceException.badRequest("1차 촉구는 " + s.firstNoticeFrom() + "부터 " + s.firstNoticeTo()

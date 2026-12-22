@@ -696,6 +696,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V105__form_limit_approver_check.sql")).execute(dataSource);
         }
+        Integer promoSetting = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEAVE_PROMO_SETTING'", Integer.class);
+        if (promoSetting == null || promoSetting == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V108__leave_promo_setting.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

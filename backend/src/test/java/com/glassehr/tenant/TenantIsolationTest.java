@@ -829,6 +829,28 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 연차_촉진_설정은_세션_법인에만_저장되고_다른_법인에_보이지_않는다() throws Exception {
+        // #303: 설정 API 는 법인을 요청으로 받지 않는다. 저장은 세션 법인 행·변경 기록만 남기고 다른 법인에는 없다.
+        Cookie t1 = session("T001", A, adminId);
+        try {
+            mvc.perform(csrf(put("/api/attendance/annual-leave-promotions/settings")).cookie(t1)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"effectiveFrom\":\"2099-01-01\",\"enabled\":false,\"underOneYear\":true,"
+                            + "\"refusalNotice\":true,\"enterCd\":\"" + other + "\"}"))
+                    .andExpect(status().isOk());
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM leave_promo_setting WHERE enter_cd = ?",
+                    Integer.class, other)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM leave_promo_setting_hist WHERE enter_cd = ?",
+                    Integer.class, other)).isZero();
+            mvc.perform(get("/api/attendance/annual-leave-promotions/settings").cookie(t1)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.rows[0].effectiveFrom").value("2099-01-01"));
+        } finally {
+            jdbc.update("DELETE FROM leave_promo_setting_hist WHERE enter_cd = ? AND effective_from = DATE '2099-01-01'", A);
+            jdbc.update("DELETE FROM leave_promo_setting WHERE enter_cd = ? AND effective_from = DATE '2099-01-01'", A);
+        }
+    }
+
+    @Test
     void 대상자_조건_미리보기는_세션_법인_사원만_보고_다른_법인_사원은_넣을_수_없다() throws Exception {
         // #212: 조건 없는 미리보기에 다른 고객사 사원이 나오지 않고, 포함 목록에 넣으면 없는 사원(400).
         Cookie t1 = session("T001", A, adminId);

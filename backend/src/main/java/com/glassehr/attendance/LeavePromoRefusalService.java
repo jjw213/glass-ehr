@@ -48,18 +48,20 @@ public class LeavePromoRefusalService {
     private final AttendancePunchRepository punches;
     private final MessageRepository messages;
     private final ApproverResolver.Directory directory;
+    private final LeavePromoSettingService settings;
     private final Clock clock;
 
     @Autowired
     public LeavePromoRefusalService(AnnualLeavePromotionMapper promotions, LeavePromoRefusalRepository refusals,
             EmployeeRepository employees, AttendancePunchRepository punches, MessageRepository messages,
-            ApproverResolver.Directory directory) {
-        this(promotions, refusals, employees, punches, messages, directory, Clock.system(PunchDtos.SEOUL));
+            ApproverResolver.Directory directory, LeavePromoSettingService settings) {
+        this(promotions, refusals, employees, punches, messages, directory, settings, Clock.system(PunchDtos.SEOUL));
     }
 
     LeavePromoRefusalService(AnnualLeavePromotionMapper promotions, LeavePromoRefusalRepository refusals,
             EmployeeRepository employees, AttendancePunchRepository punches, MessageRepository messages,
-            ApproverResolver.Directory directory, Clock clock) {
+            ApproverResolver.Directory directory, LeavePromoSettingService settings, Clock clock) {
+        this.settings = settings;
         this.promotions = promotions;
         this.refusals = refusals;
         this.employees = employees;
@@ -129,6 +131,10 @@ public class LeavePromoRefusalService {
     @Transactional
     public Optional<NoticeView> onPunchIn(String enterCd, long empId, String loginId, LocalDate date,
             LocalDateTime at, long punchId) {
+        // 회사 설정(#303)으로 노무수령 거부 통지를 끄면 타각 때 남기지 않는다.
+        if (!settings.current(enterCd, date).refusalNotice()) {
+            return Optional.empty();
+        }
         Optional<DesignatedRow> d = designated(enterCd, empId, date);
         if (d.isEmpty() || refusals.findOne(enterCd, empId, date).isPresent()) {
             return Optional.empty();
@@ -197,6 +203,9 @@ public class LeavePromoRefusalService {
         LocalDate today = now.toLocalDate();
         employees.findByEnterCdAndEmpId(enterCd, empId)
                 .orElseThrow(() -> AttendanceException.notFound("사원을 찾을 수 없어요: " + empId));
+        if (!settings.current(enterCd, today).refusalNotice()) {
+            throw AttendanceException.conflict("지정일 출근 노무수령 거부 통지를 쓰지 않도록 설정돼 있어요");
+        }
         DesignatedRow d = designated(enterCd, empId, today).orElseThrow(() -> new AttendanceException(
                 HttpStatus.BAD_REQUEST, "오늘은 이 사원의 연차 사용 시기 지정일이 아니에요", List.of()));
         Row row = new Row(null, empId, today, d.noticeId(), CHANNEL_MANUAL, null, now, user.loginId(),
