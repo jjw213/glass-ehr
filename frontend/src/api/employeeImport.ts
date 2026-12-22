@@ -85,7 +85,7 @@ export async function downloadPost(path: string, body: unknown, fallback: string
   return { blob: await res.blob(), filename: filenameOf(res.headers.get('Content-Disposition'), fallback) };
 }
 
-async function upload<T>(path: string, file: File): Promise<T> {
+export async function upload<T>(path: string, file: File): Promise<T> {
   const form = new FormData();
   form.append('file', file);
   const res = await send(path, { method: 'POST', body: form });
