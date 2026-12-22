@@ -77,6 +77,8 @@ public class WorkHoursService {
 
     /** 간주 실적의 승인된 결근 신청(#285): 그날 근무일정 구간을 빼고 일별 판정이 결근으로 본다. */
     static final String ISSUE_EXCEPTION_ABSENT = "EXCEPTION_ABSENT";
+    /** 간주 실적의 승인된 외출 신청(#286): 외출 시각 구간을 근무일정 구간에서 뺐음. */
+    static final String ISSUE_OUTING = "OUTING";
 
     @Autowired
     public WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
@@ -306,10 +308,8 @@ public class WorkHoursService {
                     // 간주(#285): 출퇴근 기록과 관계없이 근무일정의 소정근로시간대로 일한 것으로 본다. 휴일·휴무일·
                     // 종일 휴가는 근무일정 구간이 없다. 승인된 근태 예외 신청(결근·지각·조퇴)으로 근무일정 구간을 빼고,
                     // 승인된 연장·휴일근로 신청(#30)의 시각 구간을 실근로로 더한다.
-                    Interval scheduled = !employed || deemed == null ? null
-                            : applyExceptions(deemed, approvedExceptions.getOrDefault(d, List.of()), issues);
-                    if (scheduled != null) {
-                        work.add(scheduled);
+                    if (employed && deemed != null) {
+                        work.addAll(applyExceptions(deemed, approvedExceptions.getOrDefault(d, List.of()), issues));
                     }
                     for (ApprovedOvertimeProvider.ApprovedWork w : employed
                             ? approvedWork.getOrDefault(d, List.of()) : List.<ApprovedOvertimeProvider.ApprovedWork>of()) {
@@ -483,17 +483,19 @@ public class WorkHoursService {
     /**
      * 간주 실적(#285)에 승인된 근태 예외 신청을 반영한다. 결근은 근무일정 구간을 모두 빼고 {@link #ISSUE_EXCEPTION_ABSENT},
      * 지각은 시업을 신청 분만큼 늦추고 {@link #ISSUE_LATE}, 조퇴는 종업을 신청 분만큼 당기고 {@link #ISSUE_EARLY_LEAVE}를
-     * 남긴다. 분은 시각 기준으로 옮기고, 옮긴 구간에 걸친 휴게는 집계가 뺀다(회사 운영 신청 — 법정 수치 없음).
-     * 남는 구간이 없으면 null.
+     * 남긴다. 외출(#286)은 외출 시각 구간(근무일 0시부터 분)을 빼고 {@link #ISSUE_OUTING}을 남긴다. 분은 시각 기준으로
+     * 옮기고, 옮긴 구간에 걸친 휴게는 집계가 뺀다(회사 운영 신청 — 법정 수치 없음). 남는 구간(시각 순)을 돌려준다.
      */
-    static Interval applyExceptions(Interval deemed, List<AttendanceExceptionRequest> approved, Set<String> issues) {
+    static List<Interval> applyExceptions(Interval deemed, List<AttendanceExceptionRequest> approved,
+            Set<String> issues) {
         LocalDateTime s = deemed.start();
         LocalDateTime e = deemed.end();
+        List<Interval> outings = new ArrayList<>();
         for (AttendanceExceptionRequest x : approved) {
             switch (x.getKind()) {
                 case ABSENT -> {
                     issues.add(ISSUE_EXCEPTION_ABSENT);
-                    return null;
+                    return List.of();
                 }
                 case LATE -> {
                     s = s.plusMinutes(x.getMinutes());
@@ -503,9 +505,36 @@ public class WorkHoursService {
                     e = e.minusMinutes(x.getMinutes());
                     issues.add(ISSUE_EARLY_LEAVE);
                 }
+                case OUTING -> {
+                    LocalDateTime day = x.getWorkDate().atStartOfDay();
+                    outings.add(new Interval(day.plusMinutes(x.getOutingStartMin()),
+                            day.plusMinutes(x.getOutingEndMin())));
+                    issues.add(ISSUE_OUTING);
+                }
             }
         }
-        return s.isBefore(e) ? new Interval(s, e) : null;
+        List<Interval> out = new ArrayList<>();
+        if (!s.isBefore(e)) {
+            return out;
+        }
+        out.add(new Interval(s, e));
+        for (Interval o : outings) {
+            List<Interval> next = new ArrayList<>();
+            for (Interval w : out) {
+                if (!o.start().isBefore(w.end()) || !o.end().isAfter(w.start())) {
+                    next.add(w);
+                    continue;
+                }
+                if (w.start().isBefore(o.start())) {
+                    next.add(new Interval(w.start(), o.start()));
+                }
+                if (o.end().isBefore(w.end())) {
+                    next.add(new Interval(o.end(), w.end()));
+                }
+            }
+            out = next;
+        }
+        return out;
     }
 
     private static boolean inBreak(LocalDateTime t, List<Interval> breaks) {

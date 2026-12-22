@@ -103,6 +103,8 @@ CREATE TABLE attendance_exception_cancel (
 
     CONSTRAINT pk_att_exc_cancel PRIMARY KEY (enter_cd, cancel_id),
     CONSTRAINT uq_att_exc_cancel_id UNIQUE (cancel_id),
+    CONSTRAINT fk_att_exc_cancel_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_att_exc_cancel_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_att_exc_cancel_req FOREIGN KEY (enter_cd, request_id)
         REFERENCES attendance_exception_request (enter_cd, request_id),
     CONSTRAINT ck_att_exc_cancel_reason CHECK (TRIM(reason) IS NOT NULL),

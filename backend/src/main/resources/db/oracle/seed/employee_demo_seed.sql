@@ -150,3 +150,10 @@ INSERT INTO approval_template (enter_cd, request_type, valid_from, valid_to, cre
 INSERT INTO approval_template_step (enter_cd, template_id, step_no, approver_kind, approver_ref, skip_if_self)
     SELECT 'C001', template_id, 1, 'DEPT_HEAD', NULL, 'Y' FROM approval_template
     WHERE enter_cd = 'C001' AND request_type = 'ATTENDANCE_EXCEPTION';
+
+-- 승인된 근태 예외 신청의 취소(#286 V103) 결재선: 소속 부서장 1단계(본인이 부서장이면 건너뜀)
+INSERT INTO approval_template (enter_cd, request_type, valid_from, valid_to, created_by)
+    VALUES ('C001', 'ATTENDANCE_EXCEPTION_CANCEL', DATE '2026-01-01', NULL, 'seed');
+INSERT INTO approval_template_step (enter_cd, template_id, step_no, approver_kind, approver_ref, skip_if_self)
+    SELECT 'C001', template_id, 1, 'DEPT_HEAD', NULL, 'Y' FROM approval_template
+    WHERE enter_cd = 'C001' AND request_type = 'ATTENDANCE_EXCEPTION_CANCEL';

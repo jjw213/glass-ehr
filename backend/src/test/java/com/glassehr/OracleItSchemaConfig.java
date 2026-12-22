@@ -677,6 +677,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V102__password_reset.sql"))
                     .execute(dataSource);
         }
+        Integer exceptionCancel = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_EXCEPTION_CANCEL'", Integer.class);
+        if (exceptionCancel == null || exceptionCancel == 0) {
+            // #286: 근태 예외 신청 근태코드 처리방식·외출·대리 등록·승인 후 취소
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V103__attendance_exception_code_outing_cancel.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
