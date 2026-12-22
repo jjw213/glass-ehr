@@ -717,6 +717,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V107__contract_e_delivery.sql")).execute(dataSource);
         }
+        Integer batch = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'ATTENDANCE_RECORD_POLICY_VER'"
+                        + " AND column_name = 'AGGREGATE_ON_PUNCH_YN'", Integer.class);
+        if (batch == null || batch == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V108__work_summary_batch.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
