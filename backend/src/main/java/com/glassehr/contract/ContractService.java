@@ -59,21 +59,25 @@ public class ContractService {
     private final CommonCodeRepository codes;
     private final FixedTermUsePeriodCalculator useLimit;
     private final EnterSettingService settings;
+    private final ContractEDeliveryRepository eDeliveries;
     private final Clock clock;
 
     @Autowired
     public ContractService(EmploymentContractRepository contracts, EmployeeRepository employees,
-            CommonCodeRepository codes, FixedTermUsePeriodCalculator useLimit, EnterSettingService settings) {
-        this(contracts, employees, codes, useLimit, settings, Clock.system(SEOUL));
+            CommonCodeRepository codes, FixedTermUsePeriodCalculator useLimit, EnterSettingService settings,
+            ContractEDeliveryRepository eDeliveries) {
+        this(contracts, employees, codes, useLimit, settings, eDeliveries, Clock.system(SEOUL));
     }
 
     ContractService(EmploymentContractRepository contracts, EmployeeRepository employees, CommonCodeRepository codes,
-            FixedTermUsePeriodCalculator useLimit, EnterSettingService settings, Clock clock) {
+            FixedTermUsePeriodCalculator useLimit, EnterSettingService settings,
+            ContractEDeliveryRepository eDeliveries, Clock clock) {
         this.contracts = contracts;
         this.employees = employees;
         this.codes = codes;
         this.useLimit = useLimit;
         this.settings = settings;
+        this.eDeliveries = eDeliveries;
         this.clock = clock.withZone(SEOUL);
     }
 
@@ -175,6 +179,8 @@ public class ContractService {
         }
         c.update(t, now());
         contracts.saveAndFlush(c);
+        // #296: 확인 전 전자 교부는 고치기 전 내용의 계약서라 무효로 한다(고친 계약은 다시 교부).
+        eDeliveries.voidPending(enterCd, contractId, now());
         return view(c);
     }
 

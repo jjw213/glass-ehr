@@ -130,6 +130,9 @@ public class DocumentService {
         if (kindOf(t) == DocKind.USE_CERT) {
             throw DocumentException.badRequest("사용증명서는 퇴직 처리에서 기재 항목을 선택해 발급해 주세요");
         }
+        if (kindOf(t) == DocKind.LABOR_CONTRACT) {
+            throw DocumentException.badRequest("근로계약서는 사원 근로계약에서 전자 교부로 발급해 주세요");
+        }
         return issueWith(enterCd, t, req.empId(), req.purpose(), Map.of(), actor, now());
     }
 
@@ -169,6 +172,22 @@ public class DocumentService {
                 .toList();
         return issueWith(enterCd, activeTemplate(enterCd, DocKind.USE_CERT, actor, at), empId, purpose,
                 Map.of("cert.requestedOn", requestedOn, "cert.rows", list), actor, at);
+    }
+
+    /**
+     * 근로계약서 PDF 발급(#296). 근로계약 전자 교부({@code ContractEDeliveryService#deliver})가 같은 트랜잭션에서 부른다.
+     * contract 는 {@link DocKind#LABOR_CONTRACT} 의 {@code contract.*} 치환 값.
+     */
+    @Transactional
+    public IssueView issueLaborContract(String enterCd, long empId, Map<String, Object> contract, String actor) {
+        LocalDateTime at = now();
+        return issueWith(enterCd, activeTemplate(enterCd, DocKind.LABOR_CONTRACT, actor, at), empId, null, contract,
+                actor, at);
+    }
+
+    /** 발급본 PDF 원문. 다른 법인이면 빈 값. */
+    public java.util.Optional<byte[]> pdfOf(String enterCd, long issueId) {
+        return store.issuePdf(enterCd, issueId);
     }
 
     /** 사용증명서 기재 항목 한 줄(항목 이름·값). */
@@ -246,6 +265,9 @@ public class DocumentService {
                 d.put("employee.retireDate", emp.retireDate() != null && !emp.retireDate().isAfter(today)
                         ? emp.retireDate() : "현재");
             }
+            case LABOR_CONTRACT -> {
+                // 계약 내용(contract.*)은 부르는 쪽이 넘긴다
+            }
             case USE_CERT -> {
                 // 기재 항목(cert.rows)·청구일은 부르는 쪽이 넘긴다(근로기준법 제39조 제2항: 요구한 사항만)
             }
@@ -314,7 +336,7 @@ public class DocumentService {
         return b.toString();
     }
 
-    static String sha256(byte[] bytes) {
+    public static String sha256(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException e) {

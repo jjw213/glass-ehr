@@ -696,6 +696,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V105__form_limit_approver_check.sql")).execute(dataSource);
         }
+        Integer eDelivery = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'CONTRACT_E_DELIVERY'", Integer.class);
+        if (eDelivery == null || eDelivery == 0) {
+            // #296: 근로계약서 전자 교부·확인 기록
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V107__contract_e_delivery.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

@@ -367,6 +367,8 @@ class TenantIsolationTest {
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/employees/" + otherEmp + "/record-changes").cookie(s))
                 .andExpect(status().isNotFound());
+        mvc.perform(get("/api/employees/" + otherEmp + "/contract-deliveries").cookie(s))
+                .andExpect(status().isNotFound()); // #296 근로계약서 전자 교부 기록
         mvc.perform(csrf(post("/api/employees/" + otherEmp + "/licenses")).cookie(s)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"licenseTypeCode\":\"LICENSE_TYPE\",\"licenseName\":\"IT 자격\"}"))
