@@ -51,7 +51,7 @@ CREATE TABLE leave_promo_setting_hist (
     changed_by       VARCHAR2(50 CHAR)  NOT NULL,
     changed_at       TIMESTAMP(6)       NOT NULL,
 
-    CONSTRAINT pk_lp_setting_hist PRIMARY KEY (hist_id),
+    CONSTRAINT pk_lp_setting_hist PRIMARY KEY (enter_cd, hist_id),
     CONSTRAINT fk_lp_setting_hist_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT ck_lp_setting_hist_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2)
 );
@@ -71,7 +71,7 @@ CREATE TABLE leave_promo_auto_log (
     detail         VARCHAR2(500 CHAR),
     created_at     TIMESTAMP(6)       NOT NULL,
 
-    CONSTRAINT pk_lp_auto_log PRIMARY KEY (log_id),
+    CONSTRAINT pk_lp_auto_log PRIMARY KEY (enter_cd, log_id),
     CONSTRAINT uq_lp_auto_log UNIQUE (enter_cd, emp_id, track, use_end_date, action),
     CONSTRAINT fk_lp_auto_log_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT ck_lp_auto_log_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),

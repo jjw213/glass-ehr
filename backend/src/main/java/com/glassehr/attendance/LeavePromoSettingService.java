@@ -117,7 +117,7 @@ public class LeavePromoSettingService {
     public SettingsView view(AuthUser user) {
         require(user, Permission.EMP_READ_ALL);
         String enterCd = user.enterCd();
-        List<Setting> rows = repo.findAll(enterCd).stream().map(this::toSetting).toList();
+        List<Setting> rows = repo.findAllByEnterCd(enterCd).stream().map(this::toSetting).toList();
         List<ChangeView> changes = repo.findChanges(enterCd).stream()
                 .map(c -> new ChangeView(c.histId(), c.effectiveFrom(), c.oldJson(), c.newJson(), c.changedBy(),
                         PunchDtos.seoul(c.changedAt())))

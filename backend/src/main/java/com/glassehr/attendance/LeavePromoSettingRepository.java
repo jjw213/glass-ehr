@@ -53,7 +53,7 @@ public class LeavePromoSettingRepository {
     }
 
     /** 법인의 모든 적용시작일 행. 늦은 것부터. */
-    public List<Row> findAll(String enterCd) {
+    public List<Row> findAllByEnterCd(String enterCd) {
         return jdbc.query("SELECT " + COLS + " FROM leave_promo_setting WHERE enter_cd = ?"
                 + " ORDER BY effective_from DESC", ROW, enterCd);
     }

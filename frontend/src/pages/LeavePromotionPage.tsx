@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Badge, Card, CardHead, DateField, PageHead, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, PageHead, Segmented } from '../components/ui';
+import { TargetRuleEditor } from '../components/TargetRuleEditor';
+import { EMPTY_TARGET_RULE } from '../api/targetRules';
 import { seoulToday } from '../api/agreements';
 import { seoulTime } from '../api/punches';
 import {
-  canSubmitPlan, CHANNEL_LABEL, leavePromotionApi, METHOD_LABEL, OVERDUE_LABEL, parseDates, STAGE_LABEL, TRACK_LABEL,
-  type DeliveryMethod, type DesignatedDayRow, type LeavePromotionApi, type PromotionNotice, type PromotionTarget,
+  AUTO_ACTION_LABEL, canSubmitPlan, CHANNEL_LABEL, DEFAULT_PROMO_SETTING, leavePromotionApi, METHOD_LABEL, OVERDUE_LABEL,
+  parseDates, SECOND_RULE_LABEL, SEND_MODE_LABEL, STAGE_LABEL, TRACK_LABEL,
+  type DeliveryMethod, type DesignatedDayRow, type LeavePromotionApi, type PromoSetting, type PromoSettingInput,
+  type PromoSettingsView, type PromotionNotice, type PromotionTarget, type SecondDateRule, type SendMode,
 } from '../api/leavePromotion';
 import { useData } from '../state/store';
 
@@ -29,12 +33,177 @@ export function LeavePromotionWorkspace({ api, empId, today, canRead, canWrite }
 }) {
   const [version, setVersion] = useState(0);
   const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const [tab, setTab] = useState<(typeof TABS)[number]>(TABS[0]);
+  const [settings, setSettings] = useState<PromoSettingsView | null>(null);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const hasSettings = canRead && !!api.settings;
+
+  useEffect(() => {
+    if (!hasSettings || !api.settings) return;
+    let alive = true;
+    api.settings()
+      .then((v) => { if (alive) { setSettings(v); setSettingsError(null); } })
+      .catch((e) => { if (alive) setSettingsError(errorOf(e, '설정을 불러오지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, hasSettings, version]);
+
+  // 설정이 없거나 못 불러오면 기본값(사용·담당자 발송)으로 그린다. 서버도 같은 기본값으로 판단한다.
+  const setting = settings?.current ?? DEFAULT_PROMO_SETTING;
   return (
     <>
       <PageHead title="연차 사용 촉진" sub="사용기간이 끝나기 전 미사용 연차를 알리고 사용 시기를 정해요 (근로기준법 제61조)" />
       {empId != null && <MyNotices api={api} empId={empId} today={today} version={version} onDone={refresh} />}
-      {canRead && <HrTargets api={api} canWrite={canWrite} version={version} onDone={refresh} />}
-      {canRead && api.refusalDay && <DesignatedDay api={api} today={today} canWrite={canWrite} />}
+      {hasSettings && <Segmented options={TABS} value={tab} onChange={setTab} label="연차 사용 촉진 화면" />}
+      {settingsError && <p className="badge badge--red" role="alert">{settingsError}</p>}
+      {canRead && tab === TABS[0] && (setting.enabled ? (
+        <>
+          <HrTargets api={api} canWrite={canWrite} version={version} onDone={refresh} secondRule={setting.secondDateRule} />
+          {api.refusalDay && setting.refusalNotice && <DesignatedDay api={api} today={today} canWrite={canWrite} />}
+        </>
+      ) : (
+        <Card i={2}>
+          <p className="badge badge--amber" role="status">
+            연차 사용 촉진 제도를 사용하지 않아요. 촉진 대상·미통지자 목록과 통지 버튼을 숨겼어요.
+            촉진을 하지 않으면 사용하지 않은 연차에 대한 미사용수당은 면제되지 않아요 (근로기준법 제61조).
+          </p>
+        </Card>
+      ))}
+      {hasSettings && tab === TABS[1] && settings && (
+        <PromoSettingsTab api={api} view={settings} today={today} canWrite={canWrite} onSaved={refresh} />
+      )}
+    </>
+  );
+}
+
+const TABS = ['촉진 대상', '설정'] as const;
+
+// ---------------------------------------------------------------- 설정 탭 (#303)
+
+const toInput = (s: PromoSetting, today: string): PromoSettingInput => ({
+  effectiveFrom: today, enabled: s.enabled, underOneYear: s.underOneYear, targetRule: s.targetRule,
+  refusalNotice: s.refusalNotice, sendMode: s.sendMode, secondDateRule: s.secondDateRule, remindDays: s.remindDays,
+});
+
+/**
+ * 법인별 촉진 설정. 법정 기한·일수는 설정하지 않는다(legal_rate). 저장은 적용 시작일 행으로 남고(오늘 이후만) 변경 기록이 쌓인다.
+ * 통지문 양식(문서 양식 엔진)·PDF 보관은 후속 이슈로 나눈다.
+ */
+function PromoSettingsTab({ api, view, today, canWrite, onSaved }: {
+  api: LeavePromotionApi; view: PromoSettingsView; today: string; canWrite: boolean; onSaved: () => void;
+}) {
+  const [f, setF] = useState<PromoSettingInput>(() => toInput(view.current, today));
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const set = (p: Partial<PromoSettingInput>) => { setF((cur) => ({ ...cur, ...p })); setSaved(false); };
+  const disabled = !canWrite || busy;
+
+  const save = async () => {
+    if (!api.saveSettings) return;
+    if (!f.effectiveFrom || f.effectiveFrom < today) { setError('적용 시작일은 오늘 이후로 정해 주세요'); return; }
+    if (!Number.isInteger(f.remindDays) || f.remindDays < 0 || f.remindDays > 60) { setError('사전 알림은 0~60일로 적어 주세요'); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      await api.saveSettings(f);
+      setSaved(true);
+      onSaved();
+    } catch (ex) {
+      setError(errorOf(ex, '설정을 저장하지 못했어요'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <Card i={2}>
+        <CardHead title="촉진 설정" sub="법정 기한·일수는 법령 기준값을 그대로 써요. 바꾸면 적용 시작일부터 새 설정이 적용돼요" />
+        <div className="form">
+          <label className="field">
+            <input type="checkbox" aria-label="촉진 제도 사용" checked={f.enabled} disabled={disabled} onChange={(e) => set({ enabled: e.target.checked })} />
+            <span className="field__label">촉진 제도 사용</span>
+          </label>
+          {!f.enabled && <p className="badge badge--amber">끄면 촉진 대상 목록과 통지 버튼을 숨겨요. 미사용 연차 수당은 면제되지 않아요</p>}
+          <label className="field">
+            <input type="checkbox" aria-label="1년 미만 근로자 촉진" checked={f.underOneYear} disabled={disabled} onChange={(e) => set({ underOneYear: e.target.checked })} />
+            <span className="field__label">계속근로 1년 미만 근로자도 촉진 (근로기준법 제61조 제2항)</span>
+          </label>
+          <label className="field">
+            <input type="checkbox" aria-label="적용 대상 조건 사용" checked={f.targetRule !== null} disabled={disabled}
+              onChange={(e) => set({ targetRule: e.target.checked ? EMPTY_TARGET_RULE : null })} />
+            <span className="field__label">적용 대상 조건 (끄면 전체 사원)</span>
+          </label>
+          {f.targetRule && <TargetRuleEditor value={f.targetRule} onChange={(t) => set({ targetRule: t })} date={f.effectiveFrom || today} disabled={disabled} />}
+          <label className="field">
+            <span className="field__label">발송 방식</span>
+            <select className="input" aria-label="발송 방식" value={f.sendMode} disabled={disabled} onChange={(e) => set({ sendMode: e.target.value as SendMode })}>
+              {(Object.keys(SEND_MODE_LABEL) as SendMode[]).map((k) => <option key={k} value={k}>{SEND_MODE_LABEL[k]}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">2차 지정 통보 날짜</span>
+            <select className="input" aria-label="2차 날짜 규칙" value={f.secondDateRule} disabled={disabled} onChange={(e) => set({ secondDateRule: e.target.value as SecondDateRule })}>
+              {(Object.keys(SECOND_RULE_LABEL) as SecondDateRule[]).map((k) => <option key={k} value={k}>{SECOND_RULE_LABEL[k]}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">담당자 사전 알림 (통지 기한 며칠 전, 사내 메시지)</span>
+            <input className="input" type="number" min={0} max={60} aria-label="사전 알림 일수" value={f.remindDays} disabled={disabled}
+              onChange={(e) => set({ remindDays: Number(e.target.value) })} />
+          </label>
+          <label className="field">
+            <input type="checkbox" aria-label="노무수령 거부 통지 사용" checked={f.refusalNotice} disabled={disabled} onChange={(e) => set({ refusalNotice: e.target.checked })} />
+            <span className="field__label">지정일 출근 시 노무수령 거부 통지</span>
+          </label>
+          <label className="field">
+            <span className="field__label">적용 시작일</span>
+            <DateField value={f.effectiveFrom} onChange={(v) => set({ effectiveFrom: v })} min={today} aria-label="적용 시작일" />
+          </label>
+        </div>
+        {error && <p className="badge badge--red" role="alert">{error}</p>}
+        {saved && <p className="badge badge--green" role="status">저장했어요</p>}
+        {canWrite && api.saveSettings && (
+          <Actions primary={<button className="btn btn--primary" type="button" disabled={busy} onClick={() => void save()}>설정 저장</button>} />
+        )}
+      </Card>
+      <Card i={3}>
+        <CardHead title="변경 기록" sub="저장할 때마다 이전 값과 새 값을 남겨요" />
+        {view.changes.length === 0 ? <p className="muted code-empty">변경 기록이 없어요</p> : (
+          <div className="table-wrap">
+            <table className="code-table table--cards" aria-label="설정 변경 기록">
+              <thead><tr><th>적용 시작일</th><th>변경자</th><th>변경 시각</th></tr></thead>
+              <tbody>
+                {view.changes.map((c) => (
+                  <tr key={c.histId}>
+                    <td className="table__main">{c.effectiveFrom}</td><td data-label="변경자">{c.changedBy}</td>
+                    <td data-label="변경 시각">{c.changedAt.slice(0, 16).replace('T', ' ')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+      <Card i={4}>
+        <CardHead title="자동 발송 기록" sub="매일 새벽 배치가 1차 촉구 발송·담당자 알림을 남겨요" />
+        {view.autoLogs.length === 0 ? <p className="muted code-empty">자동 발송 기록이 없어요</p> : (
+          <div className="table-wrap">
+            <table className="code-table table--cards" aria-label="자동 발송 기록">
+              <thead><tr><th>실행일</th><th>사원</th><th>사용기간 끝</th><th>결과</th></tr></thead>
+              <tbody>
+                {view.autoLogs.map((l) => (
+                  <tr key={l.logId}>
+                    <td className="table__main">{l.runDate}</td><td data-label="사원">{l.empId}</td>
+                    <td data-label="사용기간 끝">{l.useEndDate}</td>
+                    <td data-label="결과">{AUTO_ACTION_LABEL[l.action] ?? l.action}{l.detail ? ` · ${l.detail}` : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
     </>
   );
 }
@@ -204,8 +373,8 @@ function MyNotices({ api, empId, today, version, onDone }: {
 
 const VIEWS = ['기한 지난 미통지자', '전체 대상'] as const;
 
-function HrTargets({ api, canWrite, version, onDone }: {
-  api: LeavePromotionApi; canWrite: boolean; version: number; onDone: () => void;
+function HrTargets({ api, canWrite, version, onDone, secondRule = 'MANUAL_ONLY' }: {
+  api: LeavePromotionApi; canWrite: boolean; version: number; onDone: () => void; secondRule?: SecondDateRule;
 }) {
   const [view, setView] = useState<(typeof VIEWS)[number]>(VIEWS[0]);
   const [method, setMethod] = useState<DeliveryMethod>('ELECTRONIC');
@@ -251,8 +420,17 @@ function HrTargets({ api, canWrite, version, onDone }: {
   };
 
   const sendFirst = (t: PromotionTarget) => void run(() => api.send({ empId: t.empId, track: t.track, useEndDate: t.useEndDate, stage: 'FIRST', deliveryMethod: method }));
-  const sendSecond = (t: PromotionTarget) => {
-    const text = window.prompt(`회사가 지정할 사용 날짜(쉼표로 구분, 미사용 ${t.unusedDays}일 이내)`);
+  const sendSecond = async (t: PromotionTarget) => {
+    // 균등 배분 규칙이면 서버 초안을 입력칸에 채워 두고 담당자가 확인·수정해 보낸다(자동 확정 금지, #303).
+    let draft = '';
+    if (secondRule === 'EVEN_DRAFT' && api.secondDraft) {
+      try {
+        draft = (await api.secondDraft(t.empId, t.track, t.useEndDate)).dates.join(', ');
+      } catch (ex) {
+        setError(errorOf(ex, '균등 배분 초안을 만들지 못했어요'));
+      }
+    }
+    const text = window.prompt(`회사가 지정할 사용 날짜(쉼표로 구분, 미사용 ${t.unusedDays}일 이내)`, draft);
     if (text == null) return;
     const parsed = parseDates(text);
     if ('error' in parsed) { setError(parsed.error); return; }
@@ -320,7 +498,7 @@ function HrTargets({ api, canWrite, version, onDone }: {
                     <button className="btn btn--primary" type="button" disabled={busy} onClick={() => sendFirst(t)}>1차 촉구</button>
                   )}
                   {canWrite && t.secondRequired && !t.secondNotice && (
-                    <button className="btn btn--primary" type="button" disabled={busy} onClick={() => sendSecond(t)}>2차 지정 통보</button>
+                    <button className="btn btn--primary" type="button" disabled={busy} onClick={() => void sendSecond(t)}>2차 지정 통보</button>
                   )}
                 </td>
               </tr>
