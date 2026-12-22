@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { LuChevronDown, LuFolderTree, LuMove, LuPlus, LuUser, LuUsers } from 'react-icons/lu';
-import { Badge, Card, CardHead, Modal, PageHead, cx } from '../components/ui';
+import { Badge, Card, CardHead, DateField, Modal, PageHead, cx } from '../components/ui';
 import { codeApi, CODE_GROUP, type CodeApi } from '../api/codes';
 import { MAX_DEPT_SORT_ORDER, orgApi, validateDept, type DeptNode, type DeptView, type EmployeeSummary, type OrgApi, type OrgTree } from '../api/org';
 import { useCodes } from '../hooks/useCodes';
@@ -225,10 +225,10 @@ export function OrgChart({ api, codes, role, permissions = [], screens, toast, m
             right={<LuFolderTree className="muted" />}
           />
           <div className="org-date">
-            <input type="date" className="input" aria-label="기준일" value={date} onChange={(e) => e.target.value && changeDate(e.target.value)} />
+            <DateField aria-label="기준일" required value={date} onChange={(v) => v && changeDate(v)} />
             {date !== today && <button type="button" className="glass pill" onClick={() => changeDate(today)}>오늘로</button>}
             <span className="grow" />
-            <div className="org-tools">
+            <div className="org-tools btn-row">
               <button type="button" className="btn btn--ghost" onClick={() => setCollapsed(new Set())}>모두 펼치기</button>
               <button type="button" className="btn btn--ghost" onClick={() => setCollapsed(new Set(parentIds))}>모두 접기</button>
             </div>
@@ -284,7 +284,7 @@ export function OrgChart({ api, codes, role, permissions = [], screens, toast, m
       </div>
 
       <Modal open={editing !== null} onClose={close} title={editing?.mode === 'move' ? `${editing.node.name} 이동` : '부서 추가'}>
-        <form className="form" onSubmit={submit} noValidate>
+        <form className="form" onSubmit={submit}>
           {editing?.mode === 'create' && (
             <>
               <label className="field">
@@ -308,7 +308,7 @@ export function OrgChart({ api, codes, role, permissions = [], screens, toast, m
           <div className="form__row">
             <label className="field">
               <span className="field__label">{editing?.mode === 'move' ? '적용일' : '신설일'}</span>
-              <input className="input" type="date" value={draft.effectiveDate} onChange={(e) => setDraft({ ...draft, effectiveDate: e.target.value })} />
+              <DateField value={draft.effectiveDate} onChange={(v) => setDraft({ ...draft, effectiveDate: v })} />
             </label>
             {editing?.mode === 'create' && (
               <label className="field">

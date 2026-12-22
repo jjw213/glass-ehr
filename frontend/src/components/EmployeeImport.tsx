@@ -125,22 +125,24 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
             </p>
           )}
           {preview.rows.length > 0 && (
-            <table className="emp-table import-table">
-              <thead><tr><th>행</th>{preview.shownColumns.map((c) => <th key={c}>{c}</th>)}<th>결과</th></tr></thead>
-              <tbody>
-                {(errorRows.length > 0 ? errorRows : preview.rows).map((r) => (
-                  <tr key={r.rowNo}>
-                    <td className="num">{r.rowNo}</td>
-                    {preview.shownColumns.map((c) => <td key={c}>{r.values[c] ?? ''}</td>)}
-                    <td>
-                      {r.errors.length === 0 ? <Badge tone="green">정상</Badge> : (
-                        <ul className="import-errors">{r.errors.map((m) => <li key={m}>{m}</li>)}</ul>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div className="table-wrap">
+              <table className="code-table table--cards import-table">
+                <thead><tr><th>행</th>{preview.shownColumns.map((c) => <th key={c}>{c}</th>)}<th>결과</th></tr></thead>
+                <tbody>
+                  {(errorRows.length > 0 ? errorRows : preview.rows).map((r) => (
+                    <tr key={r.rowNo}>
+                      <td className="num table__main" data-label="행">{r.rowNo}</td>
+                      {preview.shownColumns.map((c) => <td key={c} data-label={c}>{r.values[c] ?? ''}</td>)}
+                      <td>
+                        {r.errors.length === 0 ? <Badge tone="green">정상</Badge> : (
+                          <ul className="import-errors">{r.errors.map((m) => <li key={m}>{m}</li>)}</ul>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </section>
       )}
@@ -150,24 +152,26 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
         <section className="import-history" aria-label="최근 가져오기">
           <h4>최근 가져오기</h4>
           <p className="muted">{wording.undoNote}</p>
-          <table className="emp-table import-table">
-            <thead><tr><th>번호</th><th>파일</th><th>건수</th><th>가져온 때</th><th>상태</th></tr></thead>
-            <tbody>
-              {batches.map((b) => (
-                <tr key={b.batchId}>
-                  <td className="num">{b.batchId}</td>
-                  <td>{b.fileName ?? ''}</td>
-                  <td className="num">{b.rowCount}</td>
-                  <td className="num">{b.createdAt.slice(0, 16).replace('T', ' ')} · {b.createdBy}</td>
-                  <td>
-                    {b.status === 'UNDONE' ? <Badge>되돌림</Badge> : canUndo && (
-                      <button type="button" className="glass pill" disabled={busy} onClick={() => undo(b)}>되돌리기</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="table-wrap">
+            <table className="code-table table--cards import-table">
+              <thead><tr><th>번호</th><th>파일</th><th>건수</th><th>가져온 때</th><th>상태</th></tr></thead>
+              <tbody>
+                {batches.map((b) => (
+                  <tr key={b.batchId}>
+                    <td className="num" data-label="번호">{b.batchId}</td>
+                    <td className="table__main">{b.fileName ?? ''}</td>
+                    <td className="num" data-label="건수">{b.rowCount}</td>
+                    <td data-label="가져온 때">{b.createdAt.slice(0, 16).replace('T', ' ')} · {b.createdBy}</td>
+                    <td className="btn-row code-table__actions">
+                      {b.status === 'UNDONE' ? <Badge>되돌림</Badge> : canUndo && (
+                        <button type="button" className="glass pill" disabled={busy} onClick={() => undo(b)}>되돌리기</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
 

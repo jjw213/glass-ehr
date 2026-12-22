@@ -203,7 +203,7 @@ describe('OrgChart', () => {
     expect($('.modal [role="alert"]')?.textContent).toMatch(/같은 상위부서/);
 
     await act(async () => { choose(select, '2'); });
-    const dateInput = host.querySelector<HTMLInputElement>('.modal input[type="date"]')!;
+    const dateInput = host.querySelector<HTMLInputElement>('.modal input.picker__input')!;
     expect(dateInput.value).toBe(TODAY);
     await act(async () => { type(dateInput, '2026-12-01'); });
     await act(async () => { $<HTMLFormElement>('.modal form')!.requestSubmit(); });
@@ -230,7 +230,7 @@ describe('OrgChart', () => {
     await setDate('2026-05-31');   // 이름 바뀌기 전의 과거 조직도에서
     await act(async () => { label('개발2팀(예시) 이동')!.click(); });
     await act(async () => { choose($<HTMLSelectElement>('.modal select')!, '2'); });
-    await act(async () => { type(host.querySelector<HTMLInputElement>('.modal input[type="date"]')!, '2026-12-01'); });
+    await act(async () => { type(host.querySelector<HTMLInputElement>('.modal input.picker__input')!, '2026-12-01'); });
     await act(async () => { $<HTMLFormElement>('.modal form')!.requestSubmit(); });
     await flush();
     await flush();

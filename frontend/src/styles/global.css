@@ -1060,6 +1060,9 @@ select.input option { color: #1a1a1a; }
 /* 인사발령 (#60) — 목록 표는 emp-table 을 그대로 써서 모바일에서도 한 건당 카드 한 장 */
 .appt-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
 .appt-filters .input { width: auto; min-width: 130px; }
+/* 날짜 선택 부품(#261)은 필터 줄에서 고정 폭, 휴대폰에서는 한 줄 전체 */
+.appt-filters > .picker { flex: 0 1 170px; }
+.appt-filters > .picker .picker__input { width: 100%; min-width: 0; }
 .appt-filters .chips { margin: 0; }
 
 /* 연장·휴일근로 신청·결재함 (#30) */
@@ -1094,7 +1097,9 @@ select.input option { color: #1a1a1a; }
 .org-layout--mobile { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .org-date { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .org-date .input { width: auto; height: 38px; }
-.org-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+/* 기준일 선택 부품(#261): 고정 폭, 입력은 부품 폭을 채운다 */
+.org-date > .picker { flex: 0 1 170px; }
+.org-date > .picker .picker__input { width: 100%; min-width: 0; }
 .org-tree, .org-tree ul { list-style: none; }
 .org-tree ul { margin-left: 14px; padding-left: 12px; border-left: 1px solid rgba(255, 255, 255, 0.18); }
 .org-layout--mobile .org-tree ul { margin-left: 8px; padding-left: 8px; }
@@ -1249,6 +1254,7 @@ select.input option { color: #1a1a1a; }
   .emp-filters { max-width: none; }
   /* 인사발령: 필터는 한 줄에 하나, 처리 버튼은 카드 맨 아래 줄 */
   .appt-filters > .input { flex: 1 1 100%; }
+  .appt-filters > .picker { flex: 1 1 100%; }
   .appt-table .appt-actions { order: 4; flex: 1 0 100%; justify-content: flex-end; }
   .appt-pick__list { grid-template-columns: minmax(0, 1fr); }
   .emp-rows > div { grid-template-columns: 96px 1fr; }
