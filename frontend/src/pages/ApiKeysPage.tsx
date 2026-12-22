@@ -162,7 +162,7 @@ export function ApiKeyManager({ api, toast, today = seoulToday() }: { api: ApiKe
 
       <Modal open={form !== null} onClose={closeForm} title="API 키 발급">
         {form && data && (
-          <form className="form" onSubmit={(e) => void submit(e)} noValidate>
+          <form className="form" onSubmit={(e) => void submit(e)}>
             <label className="field">
               <span className="field__label">키 이름 (1~50자)</span>
               <input className="input" aria-label="키 이름" value={form.name}

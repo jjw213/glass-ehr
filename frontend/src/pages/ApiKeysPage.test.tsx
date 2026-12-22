@@ -85,6 +85,26 @@ describe('ApiKeyManager', () => {
     await flush();
   };
 
+  it('만료일이 범위를 벗어나면 발급을 막고 수정한 날짜로만 발급한다', async () => {
+    const { api } = await mount();
+    const issue = vi.spyOn(api, 'issue');
+    await click(button('키 발급'));
+    act(() => type(q<HTMLInputElement>('[aria-label="키 이름"]'), '급여 연동'));
+    await click(button('범위 EMPLOYEE_READ'));
+    const expiry = q<HTMLInputElement>('input[aria-label="만료일"]');
+    for (const date of [TODAY, addDays(TODAY, -1), addDays(TODAY, 366)]) {
+      act(() => type(expiry, date));
+      await submitModal();
+      expect(issue).not.toHaveBeenCalled();
+    }
+
+    const tomorrow = addDays(TODAY, 1);
+    act(() => type(expiry, tomorrow));
+    await submitModal();
+    expect(issue).toHaveBeenCalledTimes(1);
+    expect(issue).toHaveBeenCalledWith(expect.objectContaining({ expiresOn: tomorrow }));
+  });
+
   it('발급 → 원문은 한 번만 보이고 목록에는 접두부만, 폐기하면 상태가 바뀐다', async () => {
     const { api, toast } = await mount();
     expect(host.textContent).toContain('발급한 키가 없어요');
