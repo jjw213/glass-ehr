@@ -47,15 +47,15 @@ public class AttendanceCodeController {
     }
 
     @GetMapping("/{groupCode}")
-    // 휴가 신청 화면도 휴가 종류 목록을 읽는다(설계 5.1 여러 화면 API).
-    @Screen({"attendanceCodes", "leaves"})
+    // 휴가 신청·휴가 부여 관리(#343) 화면도 휴가 종류 목록을 읽는다(설계 5.1 여러 화면 API).
+    @Screen({"attendanceCodes", "leaves", "leaveGrants"})
     @RequiresPermission
     public List<AttendanceCodeView> list(@PathVariable String groupCode, AuthUser user) {
         return service.list(user.enterCd(), groupCode);
     }
 
     @GetMapping("/{groupCode}/{code}")
-    @Screen({"attendanceCodes", "leaves"})
+    @Screen({"attendanceCodes", "leaves", "leaveGrants"})
     @RequiresPermission
     public AttendanceCodeView get(@PathVariable String groupCode, @PathVariable String code, AuthUser user) {
         return service.get(user.enterCd(), groupCode, code);

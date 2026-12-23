@@ -25,6 +25,8 @@ class ScreenRuleSyncTest {
 
     /** nav.ts 에서 상수로 쓴 permission(문자열이 아닌 것)의 값. */
     private static final String ATTENDANCE_CLOSING_MENU = "ATTENDANCE_CLOSE,ATTENDANCE_CLOSE_REVERT,EMP_READ_ALL";
+    /** V098 다음에 코드에 더한 화면. 기존 법인 행은 그 화면의 마이그레이션이 넣는다(leaveGrants = V111). */
+    private static final List<String> ADDED_AFTER_V098 = List.of("leaveGrants");
 
     private static String sorted(String csv) {
         return String.join(",", new TreeSet<>(Arrays.stream(csv.split(",")).map(String::strip)
@@ -67,10 +69,25 @@ class ScreenRuleSyncTest {
         }
         List<String> fromCatalog = new ArrayList<>();
         for (ScreenDef s : ScreenCatalog.ALL) {
+            if (ADDED_AFTER_V098.contains(s.id())) {
+                continue;
+            }
             Permission w = s.rule().writePerm();
             fromCatalog.add(s.id() + "|" + s.rule().rolesCsv() + "|" + s.rule().permsCsv() + "|" + (w == null ? "" : w.name()));
         }
         assertThat(fromSql).containsExactlyElementsOf(fromCatalog);
+    }
+
+    /** V111(#343): 휴가 부여 관리 화면 권한은 LEAVE_GRANT_MANAGE 역할에만, 저장·삭제 추가 권한 없음(= 카탈로그 규칙). */
+    @Test
+    void V111_휴가_부여_관리_화면_권한은_카탈로그_규칙과_같다() throws IOException {
+        ScreenDef s = ScreenCatalog.find("leaveGrants").orElseThrow();
+        assertThat(s.rule().rolesCsv()).isEmpty();
+        assertThat(s.rule().permsCsv()).isEqualTo("LEAVE_GRANT_MANAGE");
+        assertThat(s.rule().writePerm()).isNull();
+        String sql = new ClassPathResource("db/oracle/V111__leave_grants_screen.sql").getContentAsString(StandardCharsets.UTF_8);
+        assertThat(sql).contains("p.perm_code = 'LEAVE_GRANT_MANAGE'").contains("'leaveGrants', 'Y', 'Y', 'Y'")
+                .contains("c.screen_id = 'attendanceCodes'");
     }
 
     private static String dash(String v) {
