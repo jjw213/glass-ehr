@@ -81,8 +81,8 @@ const TABS = ['촉진 대상', '설정'] as const;
 
 // ---------------------------------------------------------------- 설정 탭 (#303)
 
-const toInput = (s: PromoSetting, today: string): PromoSettingInput => ({
-  effectiveFrom: today, enabled: s.enabled, underOneYear: s.underOneYear, targetRule: s.targetRule,
+const toInput = (s: PromoSetting, effectiveFrom: string): PromoSettingInput => ({
+  effectiveFrom, enabled: s.enabled, underOneYear: s.underOneYear, targetRule: s.targetRule,
   refusalNotice: s.refusalNotice, sendMode: s.sendMode, secondDateRule: s.secondDateRule, remindDays: s.remindDays,
   firstTemplateId: s.firstTemplateId, secondTemplateId: s.secondTemplateId,
 });
@@ -118,6 +118,11 @@ function PromoSettingsTab({ api, view, today, canWrite, onSaved }: {
   const [busy, setBusy] = useState(false);
   const set = (p: Partial<PromoSettingInput>) => { setF((cur) => ({ ...cur, ...p })); setSaved(false); };
   const disabled = !canWrite || busy;
+
+  const changeDate = (effectiveFrom: string) => {
+    const row = view.rows.find((r) => r.effectiveFrom === effectiveFrom);
+    set(row ? toInput(row, effectiveFrom) : { effectiveFrom });
+  };
 
   const save = async () => {
     if (!api.saveSettings) return;
@@ -184,7 +189,7 @@ function PromoSettingsTab({ api, view, today, canWrite, onSaved }: {
           <p className="muted sm">양식은 문서 양식 화면에서 고칠 수 있어요. 통지를 보낼 때 고른 양식으로 통지문 PDF 를 만들어 보관해요</p>
           <label className="field">
             <span className="field__label">적용 시작일</span>
-            <DateField value={f.effectiveFrom} onChange={(v) => set({ effectiveFrom: v })} min={today} aria-label="적용 시작일" />
+            <DateField value={f.effectiveFrom} onChange={changeDate} min={today} aria-label="적용 시작일" />
           </label>
         </div>
         {error && <p className="badge badge--red" role="alert">{error}</p>}

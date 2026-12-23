@@ -185,6 +185,31 @@ describe('LeavePromotionWorkspace', () => {
     expect(host.textContent).not.toContain('지정일사원');
   });
 
+  it('예약일을 선택하고 알림 일수만 바꾸면 예약된 자동 발송과 대상 설정을 유지한다 (#303)', async () => {
+    const settings = createMockPromoSettingApi();
+    const scheduled = { ...DEFAULT_PROMO_SETTING, effectiveFrom: '2099-07-12', sendMode: 'AUTO' as const, underOneYear: false, remindDays: 3 };
+    const view = await settings.settings();
+    vi.spyOn(settings, 'settings').mockResolvedValue({ ...view, rows: [scheduled] });
+    const save = vi.spyOn(settings, 'saveSettings');
+    const api = { ...createMockLeavePromotionApi([]), ...settings };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite />));
+    await flush();
+    click('설정');
+    const enter = (label: string, value: string) => act(() => {
+      const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    enter('적용 시작일', scheduled.effectiveFrom);
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="사전 알림 일수"]')?.value).toBe('3');
+    enter('사전 알림 일수', '5');
+    click('설정 저장');
+    await flush();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      effectiveFrom: scheduled.effectiveFrom, sendMode: 'AUTO', underOneYear: false, remindDays: 5,
+    }));
+  });
+
   it('설정 탭에서 발송 방식을 바꿔 적용 시작일과 함께 저장하고 변경 기록을 보여 준다 (#303)', async () => {
     const settings = createMockPromoSettingApi();
     const save = vi.spyOn(settings, 'saveSettings');
