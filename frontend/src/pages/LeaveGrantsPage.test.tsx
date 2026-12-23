@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockAttendanceCodeApi } from '../api/attendanceCodes';
 import { createMockCodeApi } from '../api/codes';
 import {
-  createMockLeaveGrantApi, daysText, entrySourceLabel, grantImportTemplate, readText, splitImportError, validateRule, type LeaveGrantRuleInput,
+  createMockLeaveGrantApi, daysText, entrySourceLabel, grantImportTemplate, readText, splitImportError, stripBom, validateRule, type LeaveGrantRuleInput,
 } from '../api/leaveGrants';
 import { createMockOrgApi } from '../api/org';
 import { createMockTargetRuleApi } from '../api/targetRules';
@@ -384,7 +384,7 @@ describe('LeaveGrantManager 수동 부여·조정·CSV 일괄 부여(#345)', () 
 
   it('양식은 머리줄과 예시 주석 줄을 담고, 저장 권한이 없으면 부여·조정·CSV 버튼이 없다', async () => {
     const text = await readText(grantImportTemplate());
-    expect(text.replace(/^﻿/, '').split('\r\n').slice(0, 2)).toEqual([
+    expect(stripBom(text).split('\r\n').slice(0, 2)).toEqual([
       '사번,휴가코드,일수,시작일,종료일,메모', expect.stringMatching(/^#E0001,CONDOLENCE,3,2027-01-01,2027-12-31,/),
     ]);
     expect(splitImportError('첫 줄은 사번,휴가코드 이어야 해요')).toEqual({ summary: '첫 줄은 사번,휴가코드 이어야 해요', rows: [] });

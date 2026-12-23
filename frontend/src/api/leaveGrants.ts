@@ -62,10 +62,13 @@ export interface GrantImportResult { granted: number }
 
 /** CSV 일괄 부여 머리줄(백엔드 LeaveGrantService.IMPORT_HEADER). */
 export const GRANT_IMPORT_HEADER = '사번,휴가코드,일수,시작일,종료일,메모';
+/** UTF-8 BOM(엑셀이 한글 CSV 를 알아보게). 소스에 보이지 않는 글자를 직접 쓰지 않으려고 코드값으로 만든다. */
+const BOM = String.fromCharCode(0xfeff);
+export const stripBom = (s: string) => (s.startsWith(BOM) ? s.slice(1) : s);
 /** 양식 파일: UTF-8 BOM(엑셀 한글) + 머리줄 + 예시 주석 줄(첫 칸이 # 이면 서버가 건너뛴다, ImportCsv.COMMENT). */
 export function grantImportTemplate(): Blob {
   const example = '#E0001,CONDOLENCE,3,2027-01-01,2027-12-31,예시 줄이에요(첫 칸이 #이면 올려도 등록되지 않아요)';
-  return new Blob([`﻿${GRANT_IMPORT_HEADER}\r\n${example}\r\n`], { type: 'text/csv;charset=utf-8' });
+  return new Blob([`${BOM}${GRANT_IMPORT_HEADER}\r\n${example}\r\n`], { type: 'text/csv;charset=utf-8' });
 }
 
 export interface LeaveGrantApi {
@@ -301,7 +304,7 @@ export function createMockLeaveGrantApi(opts: {
       return structuredClone(e);
     },
     async importGrants(file) {
-      const lines = (await readText(file)).replace(/^﻿/, '').split(/\r?\n/);
+      const lines = stripBom(await readText(file)).split(/\r?\n/);
       if (lines[0]?.split(',').slice(0, 6).map((s) => s.trim()).join(',') !== GRANT_IMPORT_HEADER) {
         throw new ApiError(400, `첫 줄은 ${GRANT_IMPORT_HEADER} 이어야 해요`);
       }
