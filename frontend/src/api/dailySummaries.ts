@@ -96,7 +96,7 @@ export function overriddenCells(day: SummaryDay, cell: BoardCell): SummaryCell[]
  * 데모·테스트용 수정 기록(메모리). 보드 결과의 날짜마다 실근로·연장·야간·휴일 칸을 만들고 수정 값을 입힌다.
  * lockedMonths 의 날은 서버처럼 거부한다.
  */
-function memoryOverrides(locked: () => string[] | Promise<string[]>) {
+function memoryOverrides(locked: (month: string) => boolean | Promise<boolean>) {
   const saved = new Map<string, SummaryCell>();
   const key = (empId: number, date: string, item: OverrideItem) => `${empId}|${date}|${item}`;
   const calcOf = (d: SummaryDay, item: OverrideItem) =>
@@ -113,7 +113,7 @@ function memoryOverrides(locked: () => string[] | Promise<string[]>) {
       overridden: items.some((c) => c.valueMinutes !== null), calcChanged: items.some((c) => c.calcChanged) };
   };
   const guard = async (date: string) => {
-    if ((await locked()).includes(date.slice(0, 7))) throw new Error(`${date.slice(0, 7)} 근태 월이 마감되어 고칠 수 없어요. 마감 후 수정 요청을 내 주세요`);
+    if (await locked(date.slice(0, 7))) throw new Error(`${date.slice(0, 7)} 근태 월이 마감되어 고칠 수 없어요. 마감 후 수정 요청을 내 주세요`);
   };
   return {
     apply(emps: EmpBoard[]): EmpBoard[] {
@@ -189,7 +189,7 @@ export function createMockDailySummaryApi(opts: { lockedMonths?: string[]; emplo
     { empId: 1, empNo: 'E0001', name: '가짜사원A', deptName: '가짜개발본부', days: [], totals: { contractMinutes: 0, workedMinutes: 0, overtimeMinutes: 0, nightMinutes: 0, holidayMinutes: 0, days: 0 } },
     { empId: 2, empNo: 'E0002', name: '가짜사원B', deptName: '가짜개발1팀', days: [], totals: { contractMinutes: 0, workedMinutes: 0, overtimeMinutes: 0, nightMinutes: 0, holidayMinutes: 0, days: 0 } },
   ];
-  const overrides = memoryOverrides(() => locked);
+  const overrides = memoryOverrides((month) => locked.includes(month));
   return {
     async board(q) {
       const needle = q.q.trim().toLowerCase();
@@ -221,10 +221,7 @@ export function createDemoDailySummaryApi(today = seoulToday()): DailySummaryApi
     const periods = await Promise.all(monthsBetween(from, to).map((month) => attendanceCloseApi.period(ATTENDANCE_MONTH, month)));
     return periods.filter((period) => period.locked).map((period) => period.month);
   }
-  const overrides = memoryOverrides(async () => {
-    const m = seoulToday().slice(0, 7);
-    return lockedMonths(`${m}-01`, `${m}-01`).catch(() => []);
-  });
+  const overrides = memoryOverrides(async (month) => (await lockedMonths(`${month}-01`, `${month}-01`).catch((): string[] => [])).includes(month));
   async function board(q: BoardQuery): Promise<Board> {
     const deptIds = new Set([q.deptId]);
     if (q.includeSub) {

@@ -16,7 +16,7 @@ import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
 /**
- * 근무 집계 담당자 수정 기록 DB 접근(#315, V109). 추가만 한다(수정·삭제 SQL 없음). 모든 SQL 에 법인(enterCd) 조건을 건다.
+ * 근무 집계 담당자 수정 기록 DB 접근(#315, V110). 추가만 한다(수정·삭제 SQL 없음). 모든 SQL 에 법인(enterCd) 조건을 건다.
  */
 @Repository
 public class WorkSummaryOverrideStore {

@@ -1,4 +1,4 @@
--- V109 (#315): 근무 집계 담당자 수정(수기·엑셀, 수정 우선 — 저장소 주인 결정 2026-12-11).
+-- V110 (#315): 근무 집계 담당자 수정(수기·엑셀, 수정 우선 — 저장소 주인 결정 2026-12-11).
 --
 -- work_summary_override: 일별 근무 집계(attendance_daily_summary)의 항목 값을 담당자가 고친 기록. 계산값을 덮어쓰지
 -- 않고 따로 쌓는다(추가만, 수정·삭제 없음 = 변경 이력).
@@ -28,6 +28,7 @@ CREATE TABLE work_summary_override (
 
     CONSTRAINT pk_ws_override PRIMARY KEY (enter_cd, override_id),
     CONSTRAINT uq_ws_override_id UNIQUE (override_id),
+    CONSTRAINT fk_ws_override_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_ws_override_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),
     CONSTRAINT ck_ws_override_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_ws_override_date CHECK (work_date = TRUNC(work_date)),

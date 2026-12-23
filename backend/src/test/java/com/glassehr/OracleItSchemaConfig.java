@@ -729,7 +729,7 @@ public class OracleItSchemaConfig {
         if (override == null || override == 0) {
             // #315: 근무 집계 담당자 수정
             new ResourceDatabasePopulator(new ClassPathResource(
-                    "db/oracle/V109__work_summary_override.sql")).execute(dataSource);
+                    "db/oracle/V110__work_summary_override.sql")).execute(dataSource);
         }
         return new Applied();
     }

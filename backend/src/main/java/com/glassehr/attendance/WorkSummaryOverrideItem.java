@@ -4,7 +4,7 @@ import java.util.Locale;
 import java.util.function.Function;
 
 /**
- * 담당자가 고칠 수 있는 일별 근무 집계 항목(#315, V109 work_summary_override.item). attendance_daily_summary 의
+ * 담당자가 고칠 수 있는 일별 근무 집계 항목(#315, V110 work_summary_override.item). attendance_daily_summary 의
  * 분 단위 열과 하나씩 대응한다. 인정 근로시간(recognized)은 시간 분류(소정·법내 초과·연장·휴일·휴일 초과)의 합이라
  * 따로 고치지 않고 유효 값으로 다시 더한다.
  */
