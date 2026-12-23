@@ -493,7 +493,9 @@ class WorkHoursServiceTest {
         exceptions = mock(AttendanceExceptionRequestRepository.class);
         service = new WorkHoursService(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules,
                 employees, policies, periodGuard, recordPolicies, exceptions,
-                new WorkSummaryOverrideService(mock(WorkSummaryOverrideStore.class), mapper, employees, periodGuard), clock);
+                new WorkSummaryOverrideService(mock(WorkSummaryOverrideStore.class), mapper, employees, periodGuard),
+                new WeekStartService(com.glassehr.tenant.EnterSettingTestSupport.defaults(Map.of()), assignments,
+                        patterns), clock);
         Employee employee = mock(Employee.class);
         when(employee.getHireDate()).thenReturn(LocalDate.of(2099, 1, 1));
         when(employees.findByEnterCdAndEmpId(ENTER, EMP)).thenReturn(Optional.of(employee));

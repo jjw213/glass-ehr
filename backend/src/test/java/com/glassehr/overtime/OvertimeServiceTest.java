@@ -68,7 +68,8 @@ class OvertimeServiceTest {
         compensation = mock(OvertimeCompensationService.class);
         when(compensation.decide(any(), any(), any(), any(), any()))
                 .thenReturn(OvertimeCompensationService.Decision.PREMIUM);
-        service = new OvertimeService(requests, auths, approvals, employees, policies, compensation, CLOCK);
+        service = new OvertimeService(requests, auths, approvals, employees, policies, compensation,
+                com.glassehr.attendance.WeekStartTestSupport.mondayStart(), CLOCK);
         me = mock(AuthUser.class);
         when(me.enterCd()).thenReturn(ENTER);
         when(me.empId()).thenReturn(EMP);
@@ -198,7 +199,8 @@ class OvertimeServiceTest {
                 mock(com.glassehr.attendance.LeavePromoRefusalService.class);
         LocalDate day = EVENING.toLocalDate();
         when(designated.warning(ENTER, EMP, day)).thenReturn(day + "은 연차 사용 시기 지정일이에요.");
-        service = new OvertimeService(requests, auths, approvals, employees, policies, compensation, designated, CLOCK);
+        service = new OvertimeService(requests, auths, approvals, employees, policies, compensation, designated,
+                com.glassehr.attendance.WeekStartTestSupport.mondayStart(), CLOCK);
 
         var v = service.create(create(EVENING, EVENING.plusHours(2), 0), me);
         assertThat(v.designatedLeaveWarning()).contains("지정일");
@@ -219,7 +221,8 @@ class OvertimeServiceTest {
     void 지정일이_아니면_연장근로_신청_경고가_없다() {
         com.glassehr.attendance.LeavePromoRefusalService designated =
                 mock(com.glassehr.attendance.LeavePromoRefusalService.class);
-        service = new OvertimeService(requests, auths, approvals, employees, policies, compensation, designated, CLOCK);
+        service = new OvertimeService(requests, auths, approvals, employees, policies, compensation, designated,
+                com.glassehr.attendance.WeekStartTestSupport.mondayStart(), CLOCK);
         assertThat(service.create(create(EVENING, EVENING.plusHours(2), 0), me).designatedLeaveWarning()).isNull();
         OvertimeApprovalHandler handler = new OvertimeApprovalHandler(requests, employees,
                 mock(OvertimeLimitChecker.class), compensation, mock(com.glassehr.workperiod.WorkPeriodGuard.class),

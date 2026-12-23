@@ -60,7 +60,7 @@ class AttendanceStatusServiceTest {
     void setUp() {
         service = new AttendanceStatusService(mapper, workHours, leaves, employees, org, recordPolicies,
                 new WorkSummaryOverrideService(store, mapper, employees, mock(WorkPeriodGuard.class)),
-                Clock.fixed(Instant.parse("2099-03-04T01:00:00Z"), WorkHoursService.SEOUL));
+                WeekStartTestSupport.mondayStart(), Clock.fixed(Instant.parse("2099-03-04T01:00:00Z"), WorkHoursService.SEOUL));
         DeptNode sub = new DeptNode(SUB, "D11", "가짜1팀", DEPT, null, 1, TODAY, null, List.of());
         DeptNode dept = new DeptNode(DEPT, "D10", "가짜본부", null, 1L, 1, TODAY, null, List.of(sub));
         DeptNode other = new DeptNode(OTHER, "D20", "가짜다른부", null, null, 2, TODAY, null, List.of());

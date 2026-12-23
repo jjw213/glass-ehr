@@ -11,10 +11,11 @@ import com.glassehr.overtime.OvertimeDtos.AuthRequest;
 import com.glassehr.overtime.OvertimeDtos.AuthView;
 import com.glassehr.overtime.OvertimeDtos.CreateRequest;
 import com.glassehr.overtime.OvertimeDtos.RequestView;
+import com.glassehr.attendance.WeekBoundary;
+import com.glassehr.attendance.WeekStartService;
 import com.glassehr.attendance.WorkPolicyRules;
 import com.glassehr.attendance.WorkPolicyService;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -48,24 +49,30 @@ public class OvertimeService {
     private final OvertimeCompensationService compensation;
     /** 연차 촉진 지정일 경고(#291). null 이면 경고 없음(기존 단위 테스트용 생성자). */
     private final LeavePromoRefusalService designated;
+    /** 정책 한도의 '주'도 법정 1주와 같은 경계를 쓴다(#355). */
+    private final WeekStartService weekStarts;
     private final Clock clock;
 
     @Autowired
     public OvertimeService(OvertimeRequestRepository requests, SpecialOvertimeAuthRepository auths,
             ApprovalService approvals, EmployeeRepository employees, WorkPolicyService policies,
-            OvertimeCompensationService compensation, LeavePromoRefusalService designated) {
-        this(requests, auths, approvals, employees, policies, compensation, designated, Clock.system(SEOUL));
+            OvertimeCompensationService compensation, LeavePromoRefusalService designated,
+            WeekStartService weekStarts) {
+        this(requests, auths, approvals, employees, policies, compensation, designated, weekStarts,
+                Clock.system(SEOUL));
     }
 
     OvertimeService(OvertimeRequestRepository requests, SpecialOvertimeAuthRepository auths,
             ApprovalService approvals, EmployeeRepository employees, WorkPolicyService policies,
-            OvertimeCompensationService compensation, Clock clock) {
-        this(requests, auths, approvals, employees, policies, compensation, null, clock);
+            OvertimeCompensationService compensation, WeekStartService weekStarts, Clock clock) {
+        this(requests, auths, approvals, employees, policies, compensation, null, weekStarts, clock);
     }
 
     OvertimeService(OvertimeRequestRepository requests, SpecialOvertimeAuthRepository auths,
             ApprovalService approvals, EmployeeRepository employees, WorkPolicyService policies,
-            OvertimeCompensationService compensation, LeavePromoRefusalService designated, Clock clock) {
+            OvertimeCompensationService compensation, LeavePromoRefusalService designated,
+            WeekStartService weekStarts, Clock clock) {
+        this.weekStarts = weekStarts;
         this.designated = designated;
         this.policies = policies;
         this.compensation = compensation;
@@ -175,7 +182,7 @@ public class OvertimeService {
 
     /**
      * 근무 정책(#159)의 허용 방식으로 신청을 거른다. 허용 안 함이면 거부, 한도 방식이면 같은 종류의 결재 중·승인 신청과
-     * 합친 예정 시간이 일·주(월~일)·월 한도를 넘으면 거부. 정책 한도는 회사가 정한 값이고, 법정 1주 한도 검사는
+     * 합친 예정 시간이 일·주(법인 설정 1주, {@link WeekStartService})·월 한도를 넘으면 거부. 정책 한도는 회사가 정한 값이고, 법정 1주 한도 검사는
      * 승인 때 {@link OvertimeLimitChecker}가 따로 한다.
      */
     private void checkPolicy(String enterCd, long emp, OvertimeRequest.Kind kind, LocalDate workDate, int planned) {
@@ -188,11 +195,13 @@ public class OvertimeService {
         if (a.mode() != WorkPolicyRules.AllowMode.LIMIT) {
             return;
         }
-        LocalDate monday = workDate.with(DayOfWeek.MONDAY);
+        WeekBoundary.WeekRange weekRange = weekStarts.weekOf(enterCd, emp, workDate);
+        LocalDate monday = weekRange.start();
+        LocalDate sunday = weekRange.end();
         LocalDate monthStart = workDate.withDayOfMonth(1);
         LocalDate from = monday.isBefore(monthStart) ? monday : monthStart;
-        LocalDate to = monday.plusDays(6).isAfter(workDate.withDayOfMonth(workDate.lengthOfMonth()))
-                ? monday.plusDays(6) : workDate.withDayOfMonth(workDate.lengthOfMonth());
+        LocalDate to = sunday.isAfter(workDate.withDayOfMonth(workDate.lengthOfMonth()))
+                ? sunday : workDate.withDayOfMonth(workDate.lengthOfMonth());
         int day = planned;
         int week = planned;
         int month = planned;
@@ -205,7 +214,7 @@ public class OvertimeService {
             if (d.equals(workDate)) {
                 day += r.getPlannedMinutes();
             }
-            if (!d.isBefore(monday) && !d.isAfter(monday.plusDays(6))) {
+            if (weekRange.contains(d)) {
                 week += r.getPlannedMinutes();
             }
             if (d.getMonth() == workDate.getMonth() && d.getYear() == workDate.getYear()) {

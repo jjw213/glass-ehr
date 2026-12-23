@@ -301,7 +301,8 @@ public class WorkHoursService {
         for (WeekBoundary.WeekRange weekRange : weeks) {
             List<DayInput> inputs = new ArrayList<>(7);
             List<Meta> metas = new ArrayList<>(7);
-            for (LocalDate d = weekRange.start(); !d.isAfter(weekRange.end()); d = d.plusDays(1)) {
+            for (LocalDate day = weekRange.start(); !day.isAfter(weekRange.end()); day = day.plusDays(1)) {
+                final LocalDate d = day;
                 Optional<WorkPattern> pattern = patternOn(assignList, patternById, d);
                 Set<String> issues = new LinkedHashSet<>();
                 if (pattern.isEmpty()) {

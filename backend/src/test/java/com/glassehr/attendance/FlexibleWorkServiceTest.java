@@ -316,7 +316,7 @@ class FlexibleWorkServiceTest {
             WorkHoursService.WeekInputs w = inv.getArgument(1);
             List<DailyWorkSummaryRow> rows = new ArrayList<>();
             for (int i = 0; i < 7; i++) {
-                LocalDate d = w.monday().plusDays(i);
+                LocalDate d = w.weekStart().plusDays(i);
                 rows.add(new DailyWorkSummaryRow(EMP, d, "WORKDAY", 1L, 480, null, 0, d.atTime(9, 0),
                         d.atTime(9, 0).plusMinutes(minutes), 0, minutes, minutes, 0, 0, 0, 0, 0, null, null, null,
                         null, null, "PREVIEW", null));
@@ -346,7 +346,7 @@ class FlexibleWorkServiceTest {
                 sunday.atTime(17, 20), 0, 500, 0, 0, 0, 0, 420, 80, null, null, null, null, null, "PREVIEW", null);
         when(workHours.computeWeek(eq(EMP), any())).thenAnswer(inv -> {
             WorkHoursService.WeekInputs week = inv.getArgument(1);
-            return week.monday().equals(sunday.minusDays(6)) ? List.of(holiday) : List.of();
+            return week.weekStart().equals(sunday.minusDays(6)) ? List.of(holiday) : List.of();
         });
 
         stored(WorkSystem.SELECTIVE, "GENERAL", null, null, null);

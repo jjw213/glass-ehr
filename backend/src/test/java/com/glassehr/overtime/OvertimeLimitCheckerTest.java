@@ -62,7 +62,8 @@ class OvertimeLimitCheckerTest {
         patterns = mock(WorkPatternRepository.class);
         store = mock(WorkSummaryOverrideStore.class);
         checker = new OvertimeLimitChecker(legalRates, summaries, requests, patterns,
-                new WorkSummaryOverrideService(store, summaries, null, null));
+                new WorkSummaryOverrideService(store, summaries, null, null),
+                com.glassehr.attendance.WeekStartTestSupport.mondayStart());
         when(legalRates.getEffective(eq(LegalRateItem.WEEKLY_OVERTIME_LIMIT_HOURS), any(LocalDate.class)))
                 .thenReturn(rate("WEEKLY_OVERTIME_LIMIT_HOURS", 1));
         when(legalRates.getEffective(eq(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS), any(LocalDate.class)))
@@ -159,7 +160,7 @@ class OvertimeLimitCheckerTest {
         assertThat(checker.check(ENTER,reflected).weeklyWorkedMinutes()).isEqualTo(150);
         assertThat(checker.check(ENTER,req(3, OvertimeRequest.Kind.OVERTIME, MON.plusDays(2), 30)).weeklyWorkedMinutes())
                 .isEqualTo(180);
-        assertThat(OvertimeLimitChecker.weekWorked(MON, Map.of(MON, 10), Map.of(MON, 30, MON.plusDays(7), 99)))
+        assertThat(OvertimeLimitChecker.weekWorked(MON, MON.plusDays(6), Map.of(MON, 10), Map.of(MON, 30, MON.plusDays(7), 99)))
                 .isEqualTo(40);
     }
 

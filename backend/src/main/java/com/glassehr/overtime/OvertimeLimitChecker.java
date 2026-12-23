@@ -3,6 +3,8 @@ package com.glassehr.overtime;
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.attendance.DailyWorkSummaryMapper;
 import com.glassehr.attendance.DailyWorkSummaryRow;
+import com.glassehr.attendance.WeekBoundary;
+import com.glassehr.attendance.WeekStartService;
 import com.glassehr.attendance.WorkPattern;
 import com.glassehr.attendance.WorkPatternRepository;
 import com.glassehr.attendance.WorkSummaryOverrideService;
@@ -11,7 +13,6 @@ import com.glassehr.legalrate.LegalRateItem;
 import com.glassehr.legalrate.LegalRateRow;
 import com.glassehr.legalrate.LegalRateService;
 import java.math.BigDecimal;
-import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -28,7 +29,8 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>근로기준법 제53조 제1항: 당사자 합의 시 1주 12시간을 한도로 연장. 한도는 legal_rate
  *       {@code WEEKLY_OVERTIME_LIMIT_HOURS}(근로일 기준 적용값).</li>
- *   <li>근로기준법 제2조 제1항 제7호: 1주는 휴일을 포함한 7일. 집계 엔진(#29)과 같은 월~일.</li>
+ *   <li>근로기준법 제2조 제1항 제7호: 1주는 휴일을 포함한 7일. 집계 엔진(#29)과 같은 1주 경계
+ *       ({@link WeekStartService}, 법인 설정 주 시작 요일·근무유형 덮어쓰기 — #355).</li>
  *   <li>한도 판정용 연장근로 = 1주 실근로시간 중 제50조 제1항의 1주 기준(legal_rate
  *       {@code WEEKLY_STANDARD_WORK_HOURS})을 넘은 시간. 휴일근로도 소정근로일과 구분 없이 포함한다
  *       (대법원 2020도15393을 반영한 고용노동부 2024-01-22 변경 행정해석). 1일 8시간 초과분만으로는 늘지 않는다.</li>
@@ -49,10 +51,12 @@ public class OvertimeLimitChecker {
     private final OvertimeRequestRepository requests;
     private final WorkPatternRepository patterns;
     private final WorkSummaryOverrideService overrides;
+    private final WeekStartService weekStarts;
 
     public OvertimeLimitChecker(LegalRateService legalRates, DailyWorkSummaryMapper summaries,
             OvertimeRequestRepository requests, WorkPatternRepository patterns,
-            WorkSummaryOverrideService overrides) {
+            WorkSummaryOverrideService overrides, WeekStartService weekStarts) {
+        this.weekStarts = weekStarts;
         this.legalRates = legalRates;
         this.summaries = summaries;
         this.requests = requests;
@@ -73,8 +77,10 @@ public class OvertimeLimitChecker {
     /** 승인 직전에 부른다. 한도를 넘으면 422, 기준값이 없으면 409를 던져 승인 트랜잭션을 되돌린다. */
     public Result check(String enterCd, OvertimeRequest target) {
         LocalDate workDate = target.getWorkDate();
-        LocalDate monday = workDate.with(DayOfWeek.MONDAY);
-        LocalDate sunday = monday.plusDays(6);
+        // 그 사원의 1주(#355). 시작 요일 변경 주는 7일보다 짧을 수 있다.
+        WeekBoundary.WeekRange week = weekStarts.weekOf(enterCd, target.getEmpId(), workDate);
+        LocalDate monday = week.start();
+        LocalDate sunday = week.end();
         Integer limit = limitMinutes(workDate);
         int standard = hoursAsMinutes(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS, workDate);
 
@@ -102,7 +108,7 @@ public class OvertimeLimitChecker {
         }
         planned.merge(target.getWorkDate(),
                 unreflectedMinutes(target, actualRows), Integer::sum);
-        int worked = weekWorked(monday, actual, planned);
+        int worked = weekWorked(monday, sunday, actual, planned);
         Result result = new Result(monday, limit, worked, Math.max(0, worked - standard));
         if (result.exceeded()) {
             throw new ApprovalException(HttpStatus.UNPROCESSABLE_ENTITY, "승인하면 " + monday + " 주의 연장근로가 "
@@ -128,10 +134,10 @@ public class OvertimeLimitChecker {
     }
 
     /** 날마다 실적과 아직 실적 근무 구간에 반영되지 않은 승인 예정분을 더한다. 주 밖의 날은 무시. */
-    static int weekWorked(LocalDate monday, Map<LocalDate, Integer> actual, Map<LocalDate, Integer> planned) {
+    static int weekWorked(LocalDate weekStart, LocalDate weekEnd, Map<LocalDate, Integer> actual,
+            Map<LocalDate, Integer> planned) {
         int total = 0;
-        for (int i = 0; i < 7; i++) {
-            LocalDate d = monday.plusDays(i);
+        for (LocalDate d = weekStart; !d.isAfter(weekEnd); d = d.plusDays(1)) {
             total += actual.getOrDefault(d, 0) + planned.getOrDefault(d, 0);
         }
         return total;
