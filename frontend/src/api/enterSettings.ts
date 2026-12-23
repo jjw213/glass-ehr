@@ -61,6 +61,11 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'PASSWORD_MIN_LENGTH', label: '비밀번호 최소 길이', group: '운영 설정', unit: '자', min: 8, max: 64, defaultValue: 8 },
   // #296: 근로계약서 전자 교부 미확인 재알림(3일 간격) 최대 횟수, 0 = 재알림 안 함
   { key: 'CONTRACT_EDELIVERY_REMIND_MAX', label: '근로계약서 미확인 재알림 최대 횟수', group: '운영 설정', unit: '회', min: 0, max: 30, defaultValue: 3 },
+  // #372: 연장·휴일근로 신청 시점(사전만·사후 허용)과 사후 신청 조건
+  { key: 'OVERTIME_REQUEST_TIMING', label: '신청 시점(0=사전만, 1=사후도 허용)', group: '연장·휴일근로 신청', unit: '', min: 0, max: 1, defaultValue: 0 },
+  { key: 'OVERTIME_POST_DEADLINE_DAYS', label: '사후 신청 기한(근무일로부터)', group: '연장·휴일근로 신청', unit: '일', min: 0, max: 31, defaultValue: 7 },
+  { key: 'OVERTIME_POST_NO_RECORD', label: '기록 없는 날 사후 신청(0=거부, 1=허용·경고)', group: '연장·휴일근로 신청', unit: '', min: 0, max: 1, defaultValue: 0 },
+  { key: 'OVERTIME_POST_APPROVAL_LINE', label: '사후 신청 결재선(0=사전과 같음, 1=사후용 따로)', group: '연장·휴일근로 신청', unit: '', min: 0, max: 1, defaultValue: 0 },
 ];
 
 /** 데모 모드·테스트용 메모리 구현. today 기준으로 오늘 값을 고른다. */

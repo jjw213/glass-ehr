@@ -65,6 +65,13 @@ public class OvertimeController {
         return service.create(req, user);
     }
 
+    /** 신청 화면의 사후 신청 허용·기한 안내(#372). 현재 법인 설정만. */
+    @RequiresPermission
+    @GetMapping("/api/overtime-requests/policy")
+    public OvertimeDtos.RequestPolicyView policy(AuthUser user) {
+        return service.requestPolicy(user);
+    }
+
     @RequiresPermission
     @GetMapping("/api/overtime-requests/mine")
     public List<RequestView> mine(AuthUser user) {

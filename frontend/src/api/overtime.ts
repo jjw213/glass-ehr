@@ -57,7 +57,18 @@ export interface OvertimeRequestView {
   compMethod: CompMethod;
   /** #291: 근로일이 연차 사용 시기 지정일이면 경고 문구(신청은 되고, 결재자는 승인 사유를 적어야 한다). */
   designatedLeaveWarning?: string | null;
+  /** #372: 근로를 시작한 뒤에 낸 사후 신청. 결재자가 알 수 있게 표시한다. */
+  post?: boolean;
+  /** #372: 사후 신청인데 그 날 출퇴근 기록이 없음(법인 설정이 '허용·경고'일 때만). */
+  noRecord?: boolean;
 }
+
+/** 법인 신청 시점 설정(#372). postAllowed 면 근무일로부터 postDeadlineDays 일 이내 사후 신청 가능. */
+export interface RequestPolicy { postAllowed: boolean; postDeadlineDays: number }
+export const PRE_ONLY: RequestPolicy = { postAllowed: false, postDeadlineDays: 0 };
+
+/** 사전/사후 구분 문구. */
+export const timingLabel = (r: Pick<OvertimeRequestView, 'post'>) => (r.post ? '사후' : '사전');
 
 export interface PersonView { empId: number; name: string }
 
@@ -114,6 +125,8 @@ export const BOX_LABEL: Record<Box, string> = { inbox: '결재할 문서', proce
 export interface OvertimeApi {
   mine(): Promise<OvertimeRequestView[]>;
   create(input: OvertimeInput): Promise<OvertimeRequestView>;
+  /** 신청 시점 설정(#372). */
+  policy(): Promise<RequestPolicy>;
 }
 
 export interface ApprovalApi {
@@ -127,6 +140,7 @@ export interface ApprovalApi {
 export const httpOvertimeApi: OvertimeApi = {
   mine: () => call('GET', '/overtime-requests/mine'),
   create: (input) => call('POST', '/overtime-requests', toOvertimeBody(input)),
+  policy: () => call('GET', '/overtime-requests/policy'),
 };
 
 export const httpApprovalApi: ApprovalApi = {
@@ -154,10 +168,26 @@ export function seoulNowLocal(now: Date = new Date()): string {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 
-/** 화면 입력 검사. 오류 문구 또는 null. nowLocal 은 seoulNowLocal() 값. */
-export function validateOvertime(i: OvertimeInput, nowLocal: string): string | null {
+/** 'YYYY-MM-DD' 에 일수를 더한 'YYYY-MM-DD'(달력 날짜만, 시간대 무관). */
+export const addDays = (date: string, days: number) =>
+  new Date(Date.parse(date + 'T00:00Z') + days * 86_400_000).toISOString().slice(0, 10);
+
+/** 사후 신청 가능한 가장 이른 근무일(오늘 − 기한). 사전만이면 null. */
+export const earliestPostDate = (policy: RequestPolicy, nowLocal: string) =>
+  policy.postAllowed ? addDays(nowLocal.slice(0, 10), -policy.postDeadlineDays) : null;
+
+/**
+ * 화면 입력 검사. 오류 문구 또는 null. nowLocal 은 seoulNowLocal() 값.
+ * 사후 허용 법인(#372)은 이미 시작한 시간도 받되 기한 안·끝난 근로만. 마감·출퇴근 기록 범위는 서버가 검사한다.
+ */
+export function validateOvertime(i: OvertimeInput, nowLocal: string, policy: RequestPolicy = PRE_ONLY): string | null {
   if (!i.startAt || !i.endAt) return '시작·종료 시각을 입력해 주세요';
-  if (i.startAt.slice(0, 16) <= nowLocal) return '사전 신청만 할 수 있어요. 시작 시각을 지금 이후로 정해 주세요';
+  if (i.startAt.slice(0, 16) <= nowLocal) {
+    const earliest = earliestPostDate(policy, nowLocal);
+    if (earliest === null) return '사전 신청만 할 수 있어요. 시작 시각을 지금 이후로 정해 주세요';
+    if (i.startAt.slice(0, 10) < earliest) return `사후 신청은 근무일로부터 ${policy.postDeadlineDays}일 이내(${earliest}부터)만 할 수 있어요`;
+    if (i.endAt.slice(0, 16) > nowLocal) return '사후 신청은 끝난 근로만 신청할 수 있어요. 종료 시각을 지금 이전으로 정해 주세요';
+  }
   if (i.endAt <= i.startAt) return '종료 시각은 시작 시각 뒤여야 해요';
   if (!Number.isInteger(i.breakMinutes) || i.breakMinutes < 0) return '휴게 시간은 0분 이상 정수로 입력해 주세요';
   if (plannedMinutes(i) <= 0) return '휴게 시간을 뺀 근로시간이 없어요';
@@ -183,7 +213,7 @@ export const shortDateTime = (s: string | null) => (s ? `${s.slice(5, 10)} ${s.s
 
 // ---- 메모리 구현(VITE_API=mock 데모·테스트). 신청하면 결재 1단계 문서를 만들고, 같은 사용자가 결재할 수 있다. ----
 
-export function createMockApis(me: PersonView = { empId: 1, name: '데모 사원' }) {
+export function createMockApis(me: PersonView = { empId: 1, name: '데모 사원' }, policy: RequestPolicy = PRE_ONLY) {
   const requests: OvertimeRequestView[] = [];
   const docs: DocDetail[] = [];
   let seq = 1;
@@ -247,8 +277,10 @@ export function createMockApis(me: PersonView = { empId: 1, name: '데모 사원
   };
   const overtime: OvertimeApi = {
     mine: async () => structuredClone(requests).reverse(),
+    policy: async () => ({ ...policy }),
     create: async (input) => {
-      const err = validateOvertime(input, seoulNowLocal());
+      const now = seoulNowLocal();
+      const err = validateOvertime(input, now, policy);
       if (err) throw new Error(err);
       const at = stamp();
       const approvalId = seq++;
@@ -256,12 +288,13 @@ export function createMockApis(me: PersonView = { empId: 1, name: '데모 사원
         requestId: seq++, empId: me.empId, workKind: input.workKind, workDate: input.startAt.slice(0, 10), startAt: input.startAt + ':00',
         endAt: input.endAt + ':00', breakMinutes: input.breakMinutes, plannedMinutes: plannedMinutes(input), reason: input.reason.trim(),
         status: 'IN_PROGRESS', requestedAt: at, decidedAt: null, approvalId, compMethod: input.compMethod ?? 'PREMIUM',
+        post: input.startAt.slice(0, 16) <= now, noRecord: false,
       };
       requests.push(r);
       docs.push({
         summary: {
           approvalId, requestType: 'OVERTIME', requestTypeLabel: '연장·휴일근로', requestRef: r.requestId,
-          title: `${WORK_KIND_LABEL[r.workKind]} ${r.workDate} ${hm(r.plannedMinutes)}`, requester: me, status: 'IN_PROGRESS',
+          title: `${WORK_KIND_LABEL[r.workKind]}${r.post ? '(사후)' : ''} ${r.workDate} ${hm(r.plannedMinutes)}`, requester: me, status: 'IN_PROGRESS',
           currentStepNo: 1, stepCount: 1, submittedAt: at, completedAt: null,
         },
         requestDetail: structuredClone(r),

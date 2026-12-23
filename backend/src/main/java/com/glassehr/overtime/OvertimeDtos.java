@@ -35,7 +35,27 @@ public final class OvertimeDtos {
     public record RequestView(long requestId, long empId, OvertimeRequest.Kind workKind, LocalDate workDate,
             LocalDateTime startAt, LocalDateTime endAt, int breakMinutes, int plannedMinutes, String reason,
             OvertimeRequest.Status status, LocalDateTime requestedAt, LocalDateTime decidedAt, Long approvalId,
-            CompensationMethod compMethod, String designatedLeaveWarning) {
+            CompensationMethod compMethod, String designatedLeaveWarning,
+            /** 사후 신청(#372). 결재자가 근로 뒤에 낸 신청임을 알 수 있게 한다. */
+            boolean post,
+            /** 사후 신청인데 그 날 출퇴근 기록이 없음(#372, 법인 설정이 '허용·경고'일 때만 true). */
+            boolean noRecord) {
+
+        RequestView withWarning(String warning) {
+            return new RequestView(requestId, empId, workKind, workDate, startAt, endAt, breakMinutes, plannedMinutes,
+                    reason, status, requestedAt, decidedAt, approvalId, compMethod, warning, post, noRecord);
+        }
+
+        static RequestView of(OvertimeRequest r, Long approvalId) {
+            return new RequestView(r.getRequestId(), r.getEmpId(), r.getWorkKind(), r.getWorkDate(), r.getStartAt(),
+                    r.getEndAt(), r.getBreakMinutes(), r.getPlannedMinutes(), r.getReason(), r.getStatus(),
+                    r.getRequestedAt(), r.getDecidedAt(), approvalId, r.getCompMethod(), null, r.isPost(),
+                    r.isNoRecord());
+        }
+    }
+
+    /** 신청 화면용 법인 신청 시점 설정(#372). postAllowed 면 근무일로부터 postDeadlineDays 일 이내 사후 신청 가능. */
+    public record RequestPolicyView(boolean postAllowed, int postDeadlineDays) {
     }
 
     /** 사용기한이 지난 미사용 보상휴가(#161). remainingMinutes 가 수당 지급 대상 시간이다. */
