@@ -360,6 +360,10 @@ class TenantIsolationTest {
         mvc.perform(get("/api/employees/" + otherEmp).cookie(s)).andExpect(status().isNotFound());
         mvc.perform(get("/api/attendance/leave-ledger").param("empId", String.valueOf(otherEmp)).cookie(s))
                 .andExpect(status().isNotFound()); // #160 휴가 원장
+        // #344 직원별 부여·잔여 목록: 세션 법인 사원만, 다른 고객사 법인 사원은 행으로도 안 나온다.
+        mvc.perform(get("/api/attendance/leave-ledger/summary").param("status", "ALL").param("size", "200")
+                .param("q", "").cookie(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[?(@.empId == " + otherEmp + ")]").isEmpty());
         mvc.perform(csrf(post("/api/attendance/daily-summaries/recalculate-bulk")).cookie(s)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"SELECTED\",\"empIds\":[" + otherEmp + "],\"from\":\"2099-03-01\",\"to\":\"2099-03-31\"}"))

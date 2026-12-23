@@ -36,6 +36,7 @@ import org.springframework.web.multipart.MultipartFile;
  *   <li>POST /api/attendance/leave-ledger/grants — 수동 부여, POST .../grants/import — CSV 일괄 부여,
  *       POST .../grants/{grantId}/adjust — 조정(LEAVE_GRANT_MANAGE)</li>
  *   <li>GET /api/attendance/leave-ledger?empId= — 원장(관리자 또는 본인)</li>
+ *   <li>GET /api/attendance/leave-ledger/summary — 직원별 부여·사용·잔여·결재 중 목록(#344, LEAVE_GRANT_MANAGE)</li>
  * </ul>
  */
 @RestController
@@ -45,9 +46,21 @@ import org.springframework.web.multipart.MultipartFile;
 public class LeaveGrantController {
 
     private final LeaveGrantService service;
+    private final LeaveLedgerSummaryService summary;
 
-    public LeaveGrantController(LeaveGrantService service) {
+    public LeaveGrantController(LeaveGrantService service, LeaveLedgerSummaryService summary) {
         this.service = service;
+        this.summary = summary;
+    }
+
+    @RequiresPermission(Permission.LEAVE_GRANT_MANAGE)
+    @GetMapping("/leave-ledger/summary")
+    public LeaveLedgerSummaryService.SummaryPage ledgerSummary(@RequestParam(required = false) String leaveTypeCode,
+            @RequestParam(required = false) Long deptId, @RequestParam(required = false) String status,
+            @RequestParam(required = false) String q, @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size, AuthUser user) {
+        return summary.summary(user, new LeaveLedgerSummaryService.SummaryQuery(leaveTypeCode, deptId, status, q,
+                page, size));
     }
 
     @RequiresPermission(Permission.LEAVE_GRANT_MANAGE)
