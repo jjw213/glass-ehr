@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.glassehr.attendance.WorkSummaryOverrideItem;
+import com.glassehr.attendance.WorkSummaryOverrideStore;
 import com.glassehr.auth.AuthInterceptor;
 import com.glassehr.auth.LoginService;
 import com.jayway.jsonpath.JsonPath;
@@ -362,6 +364,16 @@ class TenantIsolationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"SELECTED\",\"empIds\":[" + otherEmp + "],\"from\":\"2099-03-01\",\"to\":\"2099-03-31\"}"))
                 .andExpect(status().isNotFound()); // #314 근무 집계 일괄 재계산
+        // #315 근무 집계 담당자 수정: 다른 고객사 법인 사원은 수정·이력 모두 404, 기록은 생기지 않는다.
+        mvc.perform(csrf(post("/api/attendance/daily-summaries/overrides")).cookie(s)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"empId\":" + otherEmp + ",\"date\":\"2099-03-02\",\"item\":\"OVERTIME\",\"minutes\":60,"
+                        + "\"reason\":\"격리\"}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/attendance/daily-summaries/overrides/history").param("empId", String.valueOf(otherEmp))
+                .param("date", "2099-03-02").cookie(s)).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM work_summary_override WHERE emp_id = ?", Integer.class,
+                otherEmp)).isZero();
         // #313 근무 집계 배치: 다른 고객사 법인의 설정·실행 기록은 보이지 않는다.
         jdbc.update("INSERT INTO work_summary_batch_setting (enter_cd, use_yn, run_times, updated_by) VALUES (?, 'N',"
                 + " '05:17', 'it')", other);
@@ -1047,6 +1059,54 @@ class TenantIsolationTest {
                 .param("from", "2020-03-01").param("to", "2020-03-31")).andExpect(status().isNotFound());
         mvc.perform(get("/api/attendance/leaves/balance").cookie(t1).param("empId", String.valueOf(otherEmp)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 집계_수정과_취소_이력은_서울_시각으로_저장한다() {
+        var store = new WorkSummaryOverrideStore(jdbc);
+        var date = java.time.LocalDate.of(2099, 3, 2);
+        String now = "SELECT CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Seoul' AS TIMESTAMP) FROM dual";
+        var before = jdbc.queryForObject(now, java.sql.Timestamp.class).toLocalDateTime();
+        try {
+            store.insert(A, adminEmp, date, WorkSummaryOverrideItem.WORKED, 540, 480, false, "정정", "MANUAL", "it");
+            store.insert(A, adminEmp, date, WorkSummaryOverrideItem.WORKED, null, 480, true, "취소", "MANUAL", "it");
+            var after = jdbc.queryForObject(now, java.sql.Timestamp.class).toLocalDateTime();
+            assertThat(store.history(A, adminEmp, date)).hasSize(2)
+                    .allSatisfy(entry -> assertThat(entry.createdAt()).isBetween(before, after));
+        } finally {
+            jdbc.update("DELETE FROM work_summary_override WHERE enter_cd = ? AND emp_id = ?", A, adminEmp);
+        }
+    }
+
+    @Test
+    void 월근태_API는_수정과_취소를_각각_변경분으로_반환한다() throws Exception {
+        String raw = JsonPath.read(issueKey(session("T001", A, adminId), "IT 근태 키", "\"ATTENDANCE_READ\""), "$.apiKey");
+        try {
+            jdbc.update("""
+                    INSERT INTO attendance_daily_summary (enter_cd, emp_id, work_date, day_kind, contract_minutes,
+                        break_minutes, worked_minutes, recognized_minutes, regular_minutes, extra_minutes,
+                        overtime_minutes, night_minutes, holiday_minutes, holiday_excess_minutes, overtime_rate,
+                        night_rate, holiday_rate, holiday_excess_rate, calculated_by, calculated_at)
+                    VALUES (?, ?, DATE '2099-03-02', 'WORKDAY', 480, 60, 540, 540, 480, 0, 60, 0, 0, 0,
+                            0, 0, 0, 0, 'it', TIMESTAMP '2099-03-02 18:00:00')
+                    """, A, adminEmp);
+            String edit = """
+                    INSERT INTO work_summary_override (enter_cd, emp_id, work_date, item, value_minutes,
+                        cancel_yn, reason, source, created_by, created_at)
+                    VALUES (?, ?, DATE '2099-03-02', 'OVERTIME', ?, ?, '테스트', 'MANUAL', 'it', ?)
+                    """;
+            jdbc.update(edit, A, adminEmp, 90, "N", java.sql.Timestamp.valueOf("2099-03-02 19:00:00"));
+            mvc.perform(get("/open-api/v1/attendance/monthly").param("month", "2099-03")
+                    .param("updatedSince", "2099-03-02T18:00:00+09:00").header("Authorization", "Bearer " + raw))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].overtimeMinutes").value(90));
+            jdbc.update(edit, A, adminEmp, null, "Y", java.sql.Timestamp.valueOf("2099-03-02 20:00:00"));
+            mvc.perform(get("/open-api/v1/attendance/monthly").param("month", "2099-03")
+                    .param("updatedSince", "2099-03-02T19:00:00+09:00").header("Authorization", "Bearer " + raw))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].overtimeMinutes").value(60));
+        } finally {
+            jdbc.update("DELETE FROM work_summary_override WHERE enter_cd = ? AND emp_id = ?", A, adminEmp);
+            jdbc.update("DELETE FROM attendance_daily_summary WHERE enter_cd = ? AND emp_id = ?", A, adminEmp);
+        }
     }
 
     @Test

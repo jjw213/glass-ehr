@@ -21,8 +21,30 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
         LaborAgreementController.class, PunchController.class, FlexibleWorkController.class,
         CorrectionController.class, LeaveController.class, AttendanceMonthCloseController.class,
         AnnualLeavePromotionController.class, LeavePromoRefusalController.class, LeaveGrantController.class,
-        AttendanceRecordPolicyController.class, WorkHoursController.class, MobileGpsController.class})
+        AttendanceRecordPolicyController.class, WorkHoursController.class, MobileGpsController.class,
+        WorkSummaryOverrideController.class})
 public class AttendanceErrorHandler {
+
+    /** 근무 집계 수정 가져오기 확정 거부(#315): 422 + 행별 오류(미리보기와 같은 형식). */
+    @ExceptionHandler(com.glassehr.dataimport.DataImportService.NotConfirmableException.class)
+    ResponseEntity<Map<String, Object>> notConfirmable(
+            com.glassehr.dataimport.DataImportService.NotConfirmableException e) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY)
+                .body(Map.of("error", e.getMessage(), "preview", e.preview()));
+    }
+
+    /** 가져오기 확정 중 엇갈림·되돌리기 거부(#315). */
+    @ExceptionHandler(com.glassehr.dataimport.DataImportException.class)
+    ResponseEntity<Map<String, Object>> dataImport(com.glassehr.dataimport.DataImportException e) {
+        return body(e.status(), e.getMessage(), List.of());
+    }
+
+    /** 가져오기에서 파일(file) 칸을 빠뜨린 요청. */
+    @ExceptionHandler({org.springframework.web.multipart.support.MissingServletRequestPartException.class,
+            org.springframework.web.multipart.MultipartException.class})
+    ResponseEntity<Map<String, Object>> missingFile(Exception e) {
+        return body(HttpStatus.BAD_REQUEST, "올릴 파일(file)을 선택해 주세요", List.of());
+    }
 
     @ExceptionHandler(AttendanceException.class)
     ResponseEntity<Map<String, Object>> attendance(AttendanceException e) {

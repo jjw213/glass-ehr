@@ -54,6 +54,7 @@ class AttendanceMonthCloseServiceTest {
     private PayrollInputWriter payrollInputs;
     private OvertimeCompensationService compensations;
     private AttendanceMonthCloseService service;
+    private final WorkSummaryOverrideStore overrideStore = mock(WorkSummaryOverrideStore.class);
 
     private static Employee emp(long id, String hire, String retire) {
         Employee e = mock(Employee.class);
@@ -75,7 +76,8 @@ class AttendanceMonthCloseServiceTest {
         periods = mock(WorkPeriodGuard.class);
         payrollInputs = mock(PayrollInputWriter.class);
         compensations = mock(OvertimeCompensationService.class);
-        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods, payrollInputs, compensations);
+        service = new AttendanceMonthCloseService(mapper, workHours, employees, periods, payrollInputs, compensations,
+                new WorkSummaryOverrideService(overrideStore, mock(DailyWorkSummaryMapper.class), employees, periods));
         when(periods.stage(ENTER, ATT, NOV)).thenReturn("REVIEW");
         when(mapper.pendingCorrections(ENTER, FROM, TO)).thenReturn(List.of());
         when(mapper.pendingLeaves(ENTER, FROM, TO)).thenReturn(List.of());
@@ -163,6 +165,27 @@ class AttendanceMonthCloseServiceTest {
         verify(payrollInputs).put(ENTER, 3L, NOV, PayrollInputItem.NIGHT_MIN, 30, PayrollInputSource.ATTENDANCE,
                 "202611", "근태 월 마감 202611", "hr1");
         verify(payrollInputs).put(ENTER, 2L, NOV, PayrollInputItem.OVERTIME_MIN, 0, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
+    }
+
+    @Test
+    void 마감_확정본과_급여_입력_원장은_담당자_수정_값을_계산값보다_우선한다() {
+        Employee one = emp(1, "2020-01-01", null);
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(one));
+        when(mapper.findMonthRows(ENTER, FROM, TO)).thenReturn(List.of(
+                MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 60, 0, 0, 0)));
+        LocalDate d = LocalDate.of(2026, 11, 2);
+        // #315: 연장 60 → 담당자 수정 90(사유 기록). 실근로는 수정 없음.
+        when(overrideStore.active(eq(ENTER), any(), eq(d), eq(d))).thenReturn(List.of(new WorkSummaryOverrideStore.Entry(
+                1L, 1L, d, WorkSummaryOverrideItem.OVERTIME, 90, 60, false, "신청 누락", "MANUAL", "hr1",
+                LocalDateTime.of(2026, 11, 20, 9, 0))));
+
+        service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
+
+        ArgumentCaptor<MonthlyAttendanceTotals> totals = ArgumentCaptor.forClass(MonthlyAttendanceTotals.class);
+        verify(mapper).insertEmp(eq(ENTER), eq("202611"), eq(1), totals.capture());
+        assertThat(totals.getValue().overtimeMinutes()).isEqualTo(90);
+        verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.OVERTIME_MIN, 90, PayrollInputSource.ATTENDANCE,
                 "202611", "근태 월 마감 202611", "hr1");
     }
 

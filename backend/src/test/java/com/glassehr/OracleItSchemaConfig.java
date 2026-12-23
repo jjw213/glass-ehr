@@ -724,6 +724,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V108__work_summary_batch.sql")).execute(dataSource);
         }
+        Integer override = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'WORK_SUMMARY_OVERRIDE'", Integer.class);
+        if (override == null || override == 0) {
+            // #315: 근무 집계 담당자 수정
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V110__work_summary_override.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

@@ -54,23 +54,26 @@ public class AttendanceStatusService {
     private final EmployeeRepository employees;
     private final OrgDeptService org;
     private final AttendanceRecordPolicyService recordPolicies;
+    private final WorkSummaryOverrideService overrides;
     private final Clock clock;
 
     @Autowired
     public AttendanceStatusService(DailyWorkSummaryMapper mapper, WorkHoursService workHours, LeaveService leaves,
-            EmployeeRepository employees, OrgDeptService org, AttendanceRecordPolicyService recordPolicies) {
-        this(mapper, workHours, leaves, employees, org, recordPolicies, Clock.system(WorkHoursService.SEOUL));
+            EmployeeRepository employees, OrgDeptService org, AttendanceRecordPolicyService recordPolicies,
+            WorkSummaryOverrideService overrides) {
+        this(mapper, workHours, leaves, employees, org, recordPolicies, overrides, Clock.system(WorkHoursService.SEOUL));
     }
 
     AttendanceStatusService(DailyWorkSummaryMapper mapper, WorkHoursService workHours, LeaveService leaves,
             EmployeeRepository employees, OrgDeptService org, AttendanceRecordPolicyService recordPolicies,
-            Clock clock) {
+            WorkSummaryOverrideService overrides, Clock clock) {
         this.mapper = mapper;
         this.workHours = workHours;
         this.leaves = leaves;
         this.employees = employees;
         this.org = org;
         this.recordPolicies = recordPolicies;
+        this.overrides = overrides;
         this.clock = clock.withZone(WorkHoursService.SEOUL);
     }
 
@@ -154,7 +157,7 @@ public class AttendanceStatusService {
             kinds.put(d.date(), d.kind().name());
         }
         Map<LocalDate, DailyWorkSummaryRow> sums = new HashMap<>();
-        for (DailyWorkSummaryRow r : mapper.findRange(enterCd, empId, from, to)) {
+        for (DailyWorkSummaryRow r : overrides.effective(enterCd, mapper.findRange(enterCd, empId, from, to))) {
             sums.put(r.workDate(), r);
         }
         Map<LocalDate, DailyWorkSummaryRow> prov = provisional(enterCd, empId, from, to, sums.keySet(),
@@ -267,7 +270,8 @@ public class AttendanceStatusService {
 
         Map<Long, Map<LocalDate, DailyWorkSummaryRow>> sums = new HashMap<>();
         for (List<Long> chunk : chunks(ids)) {
-            for (DailyWorkSummaryRow r : mapper.findRangeForEmps(user.enterCd(), chunk, from, to)) {
+            for (DailyWorkSummaryRow r : overrides.effective(user.enterCd(),
+                    mapper.findRangeForEmps(user.enterCd(), chunk, from, to))) {
                 sums.computeIfAbsent(r.empId(), k -> new HashMap<>()).put(r.workDate(), r);
             }
         }
