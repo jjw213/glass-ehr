@@ -65,6 +65,31 @@ class AnnualLeaveLedgerOracleTest {
     }
 
     @Test
+    void 반영_결과는_사원별_한_행으로_덮어쓰고_상태로_거른다() {
+        long emp = employee();
+        LocalDateTime at = LocalDateTime.of(2099, 2, 1, 0, 30);
+        mapper.upsertSyncResult("C001", new AnnualLeaveLedgerMapper.SyncResultRow(emp, null, null, G, "UNRESOLVED",
+                "보류1\n보류2", 0, null, null, "annual-leave-batch", at));
+        assertThat(mapper.findSyncResult("C001", emp).unresolvedReason()).isEqualTo("보류1\n보류2");
+        assertThat(mapper.findSyncResults("C001", "ISSUES", 0, 1000)).anyMatch(r -> r.empId() == emp);
+        mapper.upsertSyncResult("C001", new AnnualLeaveLedgerMapper.SyncResultRow(emp, null, null, G.plusDays(1),
+                "DONE", null, 1, "불일치", null, "it-hr", at.plusDays(1)));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM annual_leave_sync_result WHERE emp_id = ?",
+                Integer.class, emp)).isEqualTo(1);
+        assertThat(mapper.findSyncResult("C001", emp)).satisfies(r -> {
+            assertThat(r.status()).isEqualTo("DONE");
+            assertThat(r.unresolvedReason()).isNull();
+            assertThat(r.conflictCount()).isEqualTo(1);
+            assertThat(r.empNo()).isNotBlank();
+            assertThat(r.updatedBy()).isEqualTo("it-hr");
+        });
+        assertThat(mapper.findSyncResults("C001", "CONFLICT", 0, 1000)).anyMatch(r -> r.empId() == emp);
+        assertThat(mapper.findSyncResults("C001", "UNRESOLVED", 0, 1000)).noneMatch(r -> r.empId() == emp);
+        assertThat(mapper.countSyncResults("C001", "ALL")).isGreaterThanOrEqualTo(1);
+        assertThat(mapper.findSyncResult("C002", emp)).isNull();
+    }
+
+    @Test
     void 같은_발생은_한_번만_들어가고_사용은_여러_번_들어간다() {
         long emp = employee();
         mapper.insert("C001", row(emp, "ACCRUAL", 1, 1));

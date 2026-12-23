@@ -1,5 +1,6 @@
 package com.glassehr.attendance;
 
+import com.glassehr.attendance.AnnualLeaveLedgerMapper.SyncResultRow;
 import com.glassehr.employee.EmployeeRepository;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -13,6 +14,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 /**
  * 연차 발생·소멸 매일 반영(#33). 매일 서울 시각 00:30(설정 {@code glassehr.annual-leave.batch-cron})에 법인별 모든 사원의
  * 연차 원장을 오늘 기준으로 맞춘다({@link AnnualLeaveLedgerService#sync}). 사원마다 따로 트랜잭션.
+ * 사원별 결과(보류·불일치·실패)는 반영 결과 테이블(V112, #346)에 남겨 담당자가 API 로 본다.
  * {@code glassehr.annual-leave.batch-enabled=false}면 켜지 않는다.
  */
 @Configuration(proxyBeanMethods = false)
@@ -23,38 +25,44 @@ public class AnnualLeaveDailyBatch {
     private static final Logger log = LoggerFactory.getLogger(AnnualLeaveDailyBatch.class);
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
-    private final AnnualLeaveLedgerService service;
+    private final AnnualLeaveSyncResultService service;
     private final EmployeeRepository employees;
-    public AnnualLeaveDailyBatch(AnnualLeaveLedgerService service, EmployeeRepository employees) {
+
+    public AnnualLeaveDailyBatch(AnnualLeaveSyncResultService service, EmployeeRepository employees) {
         this.service = service;
         this.employees = employees;
     }
 
     @Scheduled(cron = "${glassehr.annual-leave.batch-cron:0 30 0 * * *}", zone = "Asia/Seoul")
     public void run() {
-        LocalDate today = LocalDate.now(SEOUL);
+        run(LocalDate.now(SEOUL));
+    }
+
+    void run(LocalDate today) {
         int done = 0;
         int unresolved = 0;
         int failed = 0;
+        int conflicted = 0;
         for (EmployeeRepository.EmpKey key : employees.findAllByOrderByEnterCdAscEmpIdAsc()) {
             Long empId = key.getEmpId();
-            try {
-                AnnualLeaveLedgerService.Outcome o = service.sync(key.getEnterCd(), empId, today);
-                if ("UNRESOLVED".equals(o.status())) {
-                    unresolved++;
-                    log.info("연차 반영 보류 empId={}: {}", empId, o.unresolved().get(0));
-                } else if ("DONE".equals(o.status())) {
-                    done++;
+            // 한 사원 실패로 나머지를 멈추지 않는다. 실패는 결과 테이블에 사원 ID와 사유만 남긴다(개인정보 없음)
+            SyncResultRow r = service.syncAndRecord(key.getEnterCd(), empId, today, AnnualLeaveLedgerService.BATCH_ACTOR);
+            switch (r.status()) {
+                case "DONE" -> done++;
+                case "UNRESOLVED" -> unresolved++;
+                case AnnualLeaveSyncResultService.FAILED -> {
+                    failed++;
+                    log.warn("연차 반영 실패 empId={}: {}", empId, r.failureReason());
                 }
-                if (!o.conflicts().isEmpty()) {
-                    log.warn("연차 원장과 재계산이 달라요 empId={}: {}", empId, o.conflicts());
+                default -> {
+                    // SKIPPED(입사 전)
                 }
-            } catch (RuntimeException ex) {
-                // 한 사원 실패로 나머지를 멈추지 않는다. 사원 ID와 사유만 남긴다(개인정보 없음)
-                failed++;
-                log.warn("연차 반영 실패 empId={}: {} {}", empId, ex.getClass().getSimpleName(), ex.getMessage());
+            }
+            if (r.conflictCount() > 0) {
+                conflicted++;
             }
         }
-        log.info("연차 반영 완료({}): 반영 {}명, 보류 {}명, 실패 {}명", today, done, unresolved, failed);
+        log.info("연차 반영 완료({}): 반영 {}명, 보류 {}명, 불일치 {}명, 실패 {}명", today, done, unresolved, conflicted,
+                failed);
     }
 }
