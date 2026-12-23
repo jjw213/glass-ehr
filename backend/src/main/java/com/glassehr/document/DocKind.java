@@ -1,5 +1,10 @@
 package com.glassehr.document;
 
+import static com.glassehr.document.DocKind.Parts.COMPANY_IMAGES;
+import static com.glassehr.document.DocKind.Parts.ISSUER_WITH_SEAL;
+import static com.glassehr.document.DocKind.Parts.LOGO_HEAD;
+
+import com.glassehr.tenant.EnterSettingKey;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,8 +29,9 @@ public enum DocKind {
                     "employee.retireDate", "enter.name", "document.no", "document.issueDate", "document.purpose"),
             Map.of(),
             Set.of("employee.name", "enter.name", "document.no"),
-            Set.of()), true,
-            "<h1 style=\"text-align: center; letter-spacing: 8pt;\">재 직 증 명 서</h1>"
+            Set.of(), COMPANY_IMAGES), true, EnterSettingKey.DOC_LOGO_EMPLOYMENT_CERT,
+            EnterSettingKey.DOC_SEAL_EMPLOYMENT_CERT,
+            LOGO_HEAD + "<h1 style=\"text-align: center; letter-spacing: 8pt;\">재 직 증 명 서</h1>"
             + "<table border=\"1\" cellpadding=\"6\">"
             + "<tr><th>성명</th><td>{{employee.name}}</td></tr>"
             + "<tr><th>사원번호</th><td>{{employee.empNo}}</td></tr>"
@@ -36,7 +42,7 @@ public enum DocKind {
             + "</table>"
             + "<p>위 사람은 현재 당사에 재직하고 있음을 증명합니다.</p>"
             + "<p style=\"text-align: center;\">{{document.issueDate}}</p>"
-            + "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}}</p>"
+            + ISSUER_WITH_SEAL
             + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}}</p>"),
 
     /** 경력증명서(#222). 재직자·퇴직자 모두 발급할 수 있다. 사원 셀프 발급 대상. */
@@ -46,8 +52,8 @@ public enum DocKind {
                     "document.purpose"),
             Map.of(),
             Set.of("employee.name", "employee.hireDate", "enter.name", "document.no"),
-            Set.of()), true,
-            "<h1 style=\"text-align: center; letter-spacing: 8pt;\">경 력 증 명 서</h1>"
+            Set.of(), COMPANY_IMAGES), true, EnterSettingKey.DOC_LOGO_CAREER_CERT, EnterSettingKey.DOC_SEAL_CAREER_CERT,
+            LOGO_HEAD + "<h1 style=\"text-align: center; letter-spacing: 8pt;\">경 력 증 명 서</h1>"
             + "<table border=\"1\" cellpadding=\"6\">"
             + "<tr><th>성명</th><td>{{employee.name}}</td></tr>"
             + "<tr><th>사원번호</th><td>{{employee.empNo}}</td></tr>"
@@ -59,7 +65,7 @@ public enum DocKind {
             + "</table>"
             + "<p>위와 같이 경력을 증명합니다.</p>"
             + "<p style=\"text-align: center;\">{{document.issueDate}}</p>"
-            + "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}}</p>"
+            + ISSUER_WITH_SEAL
             + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}}</p>"),
 
     /**
@@ -72,8 +78,8 @@ public enum DocKind {
                     "document.purpose", "cert.requestedOn"),
             Map.of("cert.rows", Set.of("label", "value")),
             Set.of("employee.name", "enter.name", "document.no", "cert.rows"),
-            Set.of()), false,
-            "<h1 style=\"text-align: center; letter-spacing: 8pt;\">사 용 증 명 서</h1>"
+            Set.of(), COMPANY_IMAGES), false, EnterSettingKey.DOC_LOGO_USE_CERT, EnterSettingKey.DOC_SEAL_USE_CERT,
+            LOGO_HEAD + "<h1 style=\"text-align: center; letter-spacing: 8pt;\">사 용 증 명 서</h1>"
             + "<table border=\"1\" cellpadding=\"6\">"
             + "<tr><th>성명</th><td>{{employee.name}}</td></tr>"
             + "{{#each cert.rows}}<tr><th>{{item.label}}</th><td>{{item.value}}</td></tr>{{/each}}"
@@ -81,7 +87,7 @@ public enum DocKind {
             + "</table>"
             + "<p>위 사실을 증명합니다.</p>"
             + "<p style=\"text-align: center;\">{{document.issueDate}}</p>"
-            + "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}}</p>"
+            + ISSUER_WITH_SEAL
             + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}} · 청구일 {{cert.requestedOn}}</p>"),
 
     /**
@@ -146,8 +152,8 @@ public enum DocKind {
                     "hr.educations", Set.of("schoolType", "schoolName", "major", "period", "graduate"),
                     "hr.licenses", Set.of("type", "name", "issuer", "acquiredDate", "expiryDate", "licenseNo")),
             Set.of("employee.name", "employee.empNo", "enter.name"),
-            Set.of()), false,
-            "<h1 style=\"text-align: center; letter-spacing: 8pt;\">인 사 기 록 카 드</h1>"
+            Set.of(), COMPANY_IMAGES), false, EnterSettingKey.DOC_LOGO_HR_CARD, EnterSettingKey.DOC_SEAL_HR_CARD,
+            LOGO_HEAD + "<h1 style=\"text-align: center; letter-spacing: 8pt;\">인 사 기 록 카 드</h1>"
             + "<table border=\"1\" cellpadding=\"4\">"
             + "<tr><td rowspan=\"6\" style=\"width: 30mm; height: 40mm; text-align: center;\">사진</td>"
             + "<th>성명</th><td>{{employee.name}}</td><th>사원번호</th><td>{{employee.empNo}}</td></tr>"
@@ -184,7 +190,8 @@ public enum DocKind {
             + "<tr><th>주 소정근로시간</th><td>{{contract.weeklyHours}}</td><th>계약서 교부일</th>"
             + "<td>{{contract.deliveredDate}}</td></tr>"
             + "</table>"
-            + "<p style=\"font-size: 8pt;\">{{enter.name}} · 출력일 {{document.issueDate}} · 출력자 {{document.printedBy}}</p>"),
+            + "<p style=\"font-size: 8pt;\">{{enter.name}} {{company.seal}} · 출력일 {{document.issueDate}}"
+            + " · 출력자 {{document.printedBy}}</p>"),
 
     /**
      * 연차 유급휴가 사용 촉진 1차 촉구 통지문(#303). 연차 사용 촉진 통지를 보낼 때만 발급·보관한다(일반 발급 아님).
@@ -230,16 +237,49 @@ public enum DocKind {
             + "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}}</p>"
             + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}}</p>");
 
+    /** 기본 양식 조각(#371). enum 상수 인자에서 쓰려고 따로 둔다(같은 enum 의 static 필드는 상수보다 늦게 초기화된다). */
+    static final class Parts {
+        /** 법인 이미지 칸(로고·직인)을 쓰는 종류의 이미지 칸. */
+        static final Set<String> COMPANY_IMAGES = Set.of("logo", "seal");
+        /** 머리의 로고 자리. 로고가 없어도 같은 높이를 차지해 제목 위치가 바뀌지 않는다. */
+        static final String LOGO_HEAD = "<div class=\"doc-head\">{{company.logo}}</div>";
+        /** 발급자(법인명) 옆 직인 자리. */
+        static final String ISSUER_WITH_SEAL =
+                "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}} {{company.seal}}</p>";
+
+        private Parts() {
+        }
+    }
+
     private final String label;
     private final DocTemplateEngine.FieldSpec spec;
     private final boolean selfIssue;
+    private final EnterSettingKey logoSetting;
+    private final EnterSettingKey sealSetting;
     private final String defaultBody;
 
     DocKind(String label, DocTemplateEngine.FieldSpec spec, boolean selfIssue, String defaultBody) {
+        this(label, spec, selfIssue, null, null, defaultBody);
+    }
+
+    DocKind(String label, DocTemplateEngine.FieldSpec spec, boolean selfIssue, EnterSettingKey logoSetting,
+            EnterSettingKey sealSetting, String defaultBody) {
         this.label = label;
         this.spec = spec;
         this.selfIssue = selfIssue;
+        this.logoSetting = logoSetting;
+        this.sealSetting = sealSetting;
         this.defaultBody = defaultBody;
+    }
+
+    /** 이 종류의 로고 표시 법인 설정(1 = 표시). 이미지 칸이 없는 종류는 null. */
+    public EnterSettingKey logoSetting() {
+        return logoSetting;
+    }
+
+    /** 이 종류의 직인 표시 법인 설정(1 = 표시). 이미지 칸이 없는 종류는 null. */
+    public EnterSettingKey sealSetting() {
+        return sealSetting;
     }
 
     public String label() {

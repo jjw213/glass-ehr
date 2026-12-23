@@ -24,6 +24,8 @@ import org.xml.sax.InputSource;
  *   <li>있을 때만 보이기 {@code {{#if employee.retireDate}} ... {{/if}}}.</li>
  * </ul>
  * 서명 칸 {@code {{sign.employee}}}·{@code {{sign.employer}}}(6.4)은 서명 전 빈 칸, 서명 후 서명 이미지·일시·방식으로 바뀐다.
+ * 법인 이미지 칸 {@code {{company.logo}}}·{@code {{company.seal}}}(#371)은 서버가 검증한 PNG·JPEG data URI {@code <img>} 로만
+ * 바뀌고, 이미지가 없으면(등록 안 됨·법인 설정에서 끔) 빈 자리로 그린다.
  * 템플릿 안에서 코드를 실행하지 않는다(2.5와 같은 원칙). 양식 본문은 PDF 변환을 위해 올바른 XHTML 조각이어야 하고,
  * 스크립트·외부 자원(이미지·글꼴·CSS 주소)은 받지 않는다(이미지는 data: 주소만).
  */
@@ -39,14 +41,28 @@ public final class DocTemplateEngine {
      * @param lists     반복 표 경로 → 항목 필드 이름(템플릿에서는 {@code item.이름})
      * @param required  양식에 꼭 있어야 하는 필드(법정 기재 사항 등). 저장할 때 없으면 거부한다.
      * @param signSlots 서명 칸 이름(employee·employer)
+     * @param imageSlots 법인 이미지 칸 이름(logo·seal, 템플릿에서는 {@code company.이름})
      */
     public record FieldSpec(Set<String> fields, Map<String, Set<String>> lists, Set<String> required,
-            Set<String> signSlots) {
+            Set<String> signSlots, Set<String> imageSlots) {
+
+        public FieldSpec(Set<String> fields, Map<String, Set<String>> lists, Set<String> required,
+                Set<String> signSlots) {
+            this(fields, lists, required, signSlots, Set.of());
+        }
     }
 
     /** 서명 칸에 들어갈 서명. imagePngBase64 는 PNG 를 base64 로 인코딩한 값(머리 없이). */
     public record SignMark(String imagePngBase64, LocalDateTime signedAt, String method) {
     }
+
+    /** 법인 이미지 칸에 들어갈 이미지. mimeType 은 image/png·image/jpeg 만, base64 는 머리 없는 값. */
+    public record ImageMark(String mimeType, String base64) {
+    }
+
+    /** 이미지 칸 이름 → 대체 글. */
+    private static final Map<String, String> IMAGE_ALT = Map.of("logo", "회사 로고", "seal", "직인");
+    private static final Set<String> IMAGE_MIME = Set.of("image/png", "image/jpeg");
 
     /** 양식 문법·필드·안전 검사 실패. 메시지는 화면에 그대로 보인다. */
     public static class TemplateException extends RuntimeException {
@@ -74,7 +90,7 @@ public final class DocTemplateEngine {
 
     // ---------------------------------------------------------------- 구문 트리
 
-    private sealed interface Node permits Text, Var, Sign, Each, If {
+    private sealed interface Node permits Text, Var, Sign, Img, Each, If {
     }
 
     private record Text(String text) implements Node {
@@ -84,6 +100,9 @@ public final class DocTemplateEngine {
     }
 
     private record Sign(String slot) implements Node {
+    }
+
+    private record Img(String slot) implements Node {
     }
 
     private record Each(String path, List<Node> children) implements Node {
@@ -143,7 +162,9 @@ public final class DocTemplateEngine {
                 openPaths.remove(openPaths.size() - 1);
             } else {
                 requirePath(tag);
-                current(stack).add(tag.startsWith("sign.") ? new Sign(tag.substring(5)) : new Var(tag));
+                Node node = tag.startsWith("sign.") ? new Sign(tag.substring(5))
+                        : tag.startsWith("company.") ? new Img(tag.substring(8)) : new Var(tag);
+                current(stack).add(node);
             }
         }
         if (!openKinds.isEmpty()) {
@@ -192,8 +213,8 @@ public final class DocTemplateEngine {
             }
         }
         Map<String, Object> sample = sampleData(spec);
-        checkXhtml(render(nodes, sample, Map.of(), null));
-        checkXhtml(render(nodes, Map.of(), Map.of(), null));
+        checkXhtml(render(nodes, sample, Map.of(), Map.of(), null));
+        checkXhtml(render(nodes, Map.of(), Map.of(), Map.of(), null));
         checkBlockXhtml(nodes, sample);
     }
 
@@ -206,8 +227,8 @@ public final class DocTemplateEngine {
                 default -> null;
             };
             if (children != null) {
-                checkXhtml(render(children, sample, Map.of(), sample));
-                checkXhtml(render(children, Map.of(), Map.of(), Map.of()));
+                checkXhtml(render(children, sample, Map.of(), Map.of(), sample));
+                checkXhtml(render(children, Map.of(), Map.of(), Map.of(), Map.of()));
                 checkBlockXhtml(children, sample);
             }
         }
@@ -227,6 +248,11 @@ public final class DocTemplateEngine {
                 case Sign s -> {
                     if (!spec.signSlots().contains(s.slot())) {
                         throw new TemplateException("이 문서 종류에 없는 서명 칸이에요: {{sign." + s.slot() + "}}");
+                    }
+                }
+                case Img i -> {
+                    if (!spec.imageSlots().contains(i.slot())) {
+                        throw new TemplateException("이 문서 종류에 없는 이미지 칸이에요: {{company." + i.slot() + "}}");
                     }
                 }
                 case Each e -> {
@@ -290,27 +316,35 @@ public final class DocTemplateEngine {
      * 없는 값은 빈 문자열. signs 에 없는 서명 칸은 빈 칸으로 그린다.
      */
     public static String render(String body, Map<String, ?> data, Map<String, SignMark> signs) {
-        return render(parse(body), data, signs, null);
+        return render(body, data, signs, Map.of());
+    }
+
+    /** images 는 이미지 칸 이름(logo·seal) → 이미지. 없는 칸은 빈 자리로 그린다. */
+    public static String render(String body, Map<String, ?> data, Map<String, SignMark> signs,
+            Map<String, ImageMark> images) {
+        return render(parse(body), data, signs, images, null);
     }
 
     private static String render(List<Node> nodes, Map<String, ?> data, Map<String, SignMark> signs,
-            Map<String, ?> item) {
+            Map<String, ImageMark> images, Map<String, ?> item) {
         StringBuilder out = new StringBuilder();
         for (Node n : nodes) {
             switch (n) {
                 case Text t -> out.append(t.text());
                 case Var v -> out.append(escape(format(value(v.path(), data, item))));
                 case Sign s -> out.append(sign(signs.get(s.slot())));
+                case Img i -> out.append(image(i.slot(), images.get(i.slot())));
                 case Each e -> {
                     if (value(e.path(), data, item) instanceof Collection<?> rows) {
                         for (Object row : rows) {
-                            out.append(render(e.children(), data, signs, row instanceof Map<?, ?> m ? asMap(m) : Map.of()));
+                            out.append(render(e.children(), data, signs, images,
+                                    row instanceof Map<?, ?> m ? asMap(m) : Map.of()));
                         }
                     }
                 }
                 case If i -> {
                     if (present(value(i.path(), data, item))) {
-                        out.append(render(i.children(), data, signs, item));
+                        out.append(render(i.children(), data, signs, images, item));
                     }
                 }
             }
@@ -367,6 +401,23 @@ public final class DocTemplateEngine {
         return "<span class=\"doc-sign\"><img class=\"doc-sign__img\" alt=\"서명\" src=\"data:image/png;base64," + img
                 + "\"/><span class=\"doc-sign__meta\">" + escape(format(mark.signedAt())) + " "
                 + escape(mark.method()) + "</span></span>";
+    }
+
+    /**
+     * 법인 이미지 칸. 형식(PNG·JPEG)과 base64 글자만 확인한 data URI 로만 그리고, 양식 쪽 주소는 받지 않는다.
+     * 없으면 같은 클래스의 빈 자리(span)를 그려 양식 모양이 깨지지 않게 한다.
+     */
+    private static String image(String slot, ImageMark mark) {
+        String cls = "doc-image doc-image--" + slot;
+        if (mark == null) {
+            return "<span class=\"" + cls + " doc-image--empty\"></span>";
+        }
+        if (mark.mimeType() == null || !IMAGE_MIME.contains(mark.mimeType()) || mark.base64() == null
+                || mark.base64().isEmpty() || !BASE64.matcher(mark.base64()).matches()) {
+            throw new TemplateException("법인 이미지가 올바르지 않아요");
+        }
+        return "<img class=\"" + cls + "\" alt=\"" + escape(IMAGE_ALT.getOrDefault(slot, slot)) + "\" src=\"data:"
+                + mark.mimeType() + ";base64," + mark.base64() + "\"/>";
     }
 
     /** HTML·XML 이스케이프. */

@@ -61,6 +61,16 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'PASSWORD_MIN_LENGTH', label: '비밀번호 최소 길이', group: '운영 설정', unit: '자', min: 8, max: 64, defaultValue: 8 },
   // #296: 근로계약서 전자 교부 미확인 재알림(3일 간격) 최대 횟수, 0 = 재알림 안 함
   { key: 'CONTRACT_EDELIVERY_REMIND_MAX', label: '근로계약서 미확인 재알림 최대 횟수', group: '운영 설정', unit: '회', min: 0, max: 30, defaultValue: 3 },
+  // #371: 문서 종류별 법인 로고·직인 표시(1=표시, 0=안 함)와 셀프 발급 직인 포함. 서버 EnterSettingKey 와 같은 값.
+  { key: 'DOC_LOGO_EMPLOYMENT_CERT', label: '재직증명서 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_SEAL_EMPLOYMENT_CERT', label: '재직증명서 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_LOGO_CAREER_CERT', label: '경력증명서 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_SEAL_CAREER_CERT', label: '경력증명서 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_LOGO_USE_CERT', label: '사용증명서 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_SEAL_USE_CERT', label: '사용증명서 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_LOGO_HR_CARD', label: '인사기록카드 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_SEAL_HR_CARD', label: '인사기록카드 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 0 },
+  { key: 'DOC_SEAL_SELF_ISSUE', label: '셀프 발급에 직인 포함(1=포함, 0=담당자 발급에만)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
 ];
 
 /** 데모 모드·테스트용 메모리 구현. today 기준으로 오늘 값을 고른다. */

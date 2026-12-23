@@ -47,29 +47,47 @@ public class DocumentService {
     /** 자동으로 만드는 기본 양식 버전의 적용시작일(과거 어느 날 발급해도 적용되게). */
     static final LocalDate DEFAULT_FROM = LocalDate.of(1900, 1, 1);
 
+    /**
+     * 문서에 넣을 법인 로고·직인(#371). 이미지 칸 이름(logo·seal) → 이미지, 넣지 않을 칸은 빠진다.
+     * selfIssued 는 사원 셀프 발급인지(셀프 발급 직인 포함 설정), date 는 발급일(설정 적용일).
+     */
+    @FunctionalInterface
+    public interface CompanyImages {
+        Map<String, DocTemplateEngine.ImageMark> of(String enterCd, DocKind kind, boolean selfIssued, LocalDate date);
+    }
+
     private final DocumentStore store;
     private final DocPdfRenderer pdf;
+    private final CompanyImages companyImages;
     private final Clock clock;
     private final SecureRandom random = new SecureRandom();
 
     @Autowired
-    public DocumentService(DocumentStore store, DocPdfRenderer pdf) {
-        this(store, pdf, Clock.system(ZoneId.of("Asia/Seoul")));
+    public DocumentService(DocumentStore store, DocPdfRenderer pdf, CompanyImages companyImages) {
+        this(store, pdf, companyImages, Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
+    /** 테스트용: 법인 이미지가 없는 법인. */
     DocumentService(DocumentStore store, DocPdfRenderer pdf, Clock clock) {
+        this(store, pdf, (enterCd, kind, selfIssued, date) -> Map.of(), clock);
+    }
+
+    DocumentService(DocumentStore store, DocPdfRenderer pdf, CompanyImages companyImages, Clock clock) {
         this.store = store;
         this.pdf = pdf;
+        this.companyImages = companyImages;
         this.clock = clock;
     }
 
+    /** 문서 종류별 쓸 수 있는 변수 목록(양식 편집용). 법인 이미지 칸은 {@code company.logo} 처럼 템플릿 이름으로 준다. */
     public List<KindView> kinds() {
         return DocKind.all().stream().map(k -> {
             FieldSpec s = k.spec();
             Map<String, List<String>> lists = new HashMap<>();
             s.lists().forEach((path, items) -> lists.put(path, List.copyOf(new TreeSet<>(items))));
             return new KindView(k.name(), k.label(), List.copyOf(new TreeSet<>(s.fields())), lists,
-                    List.copyOf(new TreeSet<>(s.required())), List.copyOf(new TreeSet<>(s.signSlots())));
+                    List.copyOf(new TreeSet<>(s.required())), List.copyOf(new TreeSet<>(s.signSlots())),
+                    s.imageSlots().stream().map(slot -> "company." + slot).sorted().toList());
         }).toList();
     }
 
@@ -139,7 +157,7 @@ public class DocumentService {
         if (kindOf(t) == DocKind.LEAVE_PROMO_FIRST || kindOf(t) == DocKind.LEAVE_PROMO_SECOND) {
             throw DocumentException.badRequest("연차 사용 촉진 통지문은 연차 사용 촉진 화면에서 통지를 보낼 때 만들어져요");
         }
-        return issueWith(enterCd, t, req.empId(), req.purpose(), Map.of(), actor, now());
+        return issueWith(enterCd, t, req.empId(), req.purpose(), Map.of(), false, actor, now());
     }
 
     /**
@@ -162,7 +180,8 @@ public class DocumentService {
         if (kind == DocKind.EMPLOYMENT_CERT && emp.retireDate() != null && emp.retireDate().isBefore(at.toLocalDate())) {
             throw DocumentException.conflict("퇴직한 사원은 재직증명서를 발급할 수 없어요. 경력증명서를 골라 주세요");
         }
-        return issueWith(enterCd, activeTemplate(enterCd, kind, actor, at), empId, req.purpose(), Map.of(), actor, at);
+        return issueWith(enterCd, activeTemplate(enterCd, kind, actor, at), empId, req.purpose(), Map.of(), true, actor,
+                at);
     }
 
     /**
@@ -177,7 +196,7 @@ public class DocumentService {
                 .<Map<String, Object>>map(r -> Map.of("label", r.label(), "value", r.value() == null ? "" : r.value()))
                 .toList();
         return issueWith(enterCd, activeTemplate(enterCd, DocKind.USE_CERT, actor, at), empId, purpose,
-                Map.of("cert.requestedOn", requestedOn, "cert.rows", list), actor, at);
+                Map.of("cert.requestedOn", requestedOn, "cert.rows", list), false, actor, at);
     }
 
     /**
@@ -188,7 +207,7 @@ public class DocumentService {
     public IssueView issueLaborContract(String enterCd, long empId, Map<String, Object> contract, String actor) {
         LocalDateTime at = now();
         return issueWith(enterCd, activeTemplate(enterCd, DocKind.LABOR_CONTRACT, actor, at), empId, null, contract,
-                actor, at);
+                false, actor, at);
     }
 
     /**
@@ -213,7 +232,7 @@ public class DocumentService {
                         + " 연차 사용 촉진 설정에서 양식을 다시 골라 주세요");
             }
         }
-        return issueWith(enterCd, t, empId, null, promo, actor, at);
+        return issueWith(enterCd, t, empId, null, promo, false, actor, at);
     }
 
     /** 그 종류의 법인 양식 목록(사용 안 함 포함). 설정 화면의 양식 선택용. */
@@ -242,11 +261,12 @@ public class DocumentService {
         DocumentStore.Template t = activeTemplate(enterCd, kind, actor, at);
         DocumentStore.Version v = store.versionAt(enterCd, t.templateId(), at.toLocalDate())
                 .orElseThrow(() -> DocumentException.conflict("오늘 적용되는 양식 버전이 없어요"));
+        Map<String, DocTemplateEngine.ImageMark> images = companyImages.of(enterCd, kind, false, at.toLocalDate());
         StringBuilder body = new StringBuilder();
         try {
             for (int i = 0; i < docs.size(); i++) {
                 body.append(i == 0 ? "<div>" : "<div style=\"page-break-before: always;\">")
-                        .append(DocTemplateEngine.render(v.bodyHtml(), docs.get(i), Map.of())).append("</div>");
+                        .append(DocTemplateEngine.render(v.bodyHtml(), docs.get(i), Map.of(), images)).append("</div>");
             }
         } catch (TemplateException e) {
             throw DocumentException.conflict("양식을 치환하지 못했어요: " + e.getMessage());
@@ -279,7 +299,7 @@ public class DocumentService {
     }
 
     private IssueView issueWith(String enterCd, DocumentStore.Template t, long empId, String rawPurpose,
-            Map<String, Object> extra, String actor, LocalDateTime at) {
+            Map<String, Object> extra, boolean selfIssued, String actor, LocalDateTime at) {
         DocKind kind = kindOf(t);
         long templateId = t.templateId();
         LocalDate today = at.toLocalDate();
@@ -293,7 +313,9 @@ public class DocumentService {
         data.putAll(extra);
         byte[] bytes;
         try {
-            bytes = pdf.render(kind.label() + " " + docNo, DocTemplateEngine.render(v.bodyHtml(), data, Map.of()));
+            // 발급 당시 로고·직인이 PDF 에 그대로 들어가 보관된다(나중에 이미지를 바꿔도 이 발급본은 바뀌지 않음, #371).
+            bytes = pdf.render(kind.label() + " " + docNo, DocTemplateEngine.render(v.bodyHtml(), data, Map.of(),
+                    companyImages.of(enterCd, kind, selfIssued, today)));
         } catch (TemplateException e) {
             throw DocumentException.conflict("양식을 치환하지 못했어요: " + e.getMessage());
         }
