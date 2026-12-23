@@ -42,7 +42,13 @@ public class DocPdfRenderer {
             + " .doc-sign { display: inline-block; min-width: 40mm; min-height: 15mm; vertical-align: middle; }"
             + " .doc-sign--empty { border-bottom: 1px solid #000; }"
             + " .doc-sign__img { max-height: 15mm; max-width: 40mm; }"
-            + " .doc-sign__meta { display: block; font-size: 8pt; }";
+            + " .doc-sign__meta { display: block; font-size: 8pt; }"
+            // 법인 로고·직인(#371). 빈 자리는 크기 0 이라 이미지가 없어도 줄·가운데 정렬이 그대로다.
+            + " .doc-image { vertical-align: middle; }"
+            + " .doc-image--logo { max-height: 15mm; max-width: 50mm; }"
+            + " .doc-image--seal { max-height: 20mm; max-width: 20mm; margin-left: 2mm; }"
+            + " .doc-image--empty { display: inline-block; width: 0; height: 0; margin: 0; }"
+            + " .doc-head { min-height: 15mm; }";
 
     /** 글꼴 파일 하나: 내용과 굵기(CSS font-weight). */
     record DocFont(byte[] data, int weight) {

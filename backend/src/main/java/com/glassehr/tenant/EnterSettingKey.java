@@ -58,7 +58,31 @@ public enum EnterSettingKey {
      * 근로계약서 전자 교부 미확인 재알림 최대 횟수(#296, 3일 간격). 0 이면 재알림하지 않는다. 법정 수치가 아니라 운영 설정이다.
      */
     CONTRACT_EDELIVERY_REMIND_MAX("glassehr.contract.e-delivery-remind-max", "근로계약서 미확인 재알림 최대 횟수", "회",
-            0, 30);
+            0, 30),
+    /*
+     * 문서 종류별 법인 로고·직인 표시(#371, 1 = 표시, 0 = 표시 안 함). 법령 요구가 아니라 회사 설정이다.
+     * 이미지 칸이 있는 문서 종류({@code DocKind#logoSetting}·{@code DocKind#sealSetting})마다 한 쌍을 둔다 — 새 문서 종류가
+     * 이미지 칸을 쓰면 여기 키를 더하고 그 종류에 연결한다. 기본: 증명서는 로고·직인 켬, 인사기록카드는 로고만 켬.
+     */
+    DOC_LOGO_EMPLOYMENT_CERT("glassehr.document-image.logo-employment-cert", "재직증명서 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_EMPLOYMENT_CERT("glassehr.document-image.seal-employment-cert", "재직증명서 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_LOGO_CAREER_CERT("glassehr.document-image.logo-career-cert", "경력증명서 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_CAREER_CERT("glassehr.document-image.seal-career-cert", "경력증명서 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_LOGO_USE_CERT("glassehr.document-image.logo-use-cert", "사용증명서 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_USE_CERT("glassehr.document-image.seal-use-cert", "사용증명서 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_LOGO_HR_CARD("glassehr.document-image.logo-hr-card", "인사기록카드 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_HR_CARD("glassehr.document-image.seal-hr-card", "인사기록카드 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    /** 사원 셀프 발급 문서에도 직인을 넣는지(#371, 1 = 포함, 0 = 담당자 발급에만). 위 종류별 직인 표시가 켜진 문서에만 적용. */
+    DOC_SEAL_SELF_ISSUE("glassehr.document-image.seal-self-issue", "셀프 발급에 직인 포함(1=포함, 0=담당자 발급에만)", "",
+            0, 1, "문서 로고·직인");
 
     final String property;
     final String label;
@@ -73,6 +97,10 @@ public enum EnterSettingKey {
 
     EnterSettingKey(String property, String label, String unit, int min, int max) {
         this(property, label, unit, min, max, "운영 설정", 1, false);
+    }
+
+    EnterSettingKey(String property, String label, String unit, int min, int max, String group) {
+        this(property, label, unit, min, max, group, 1, false);
     }
 
     EnterSettingKey(String property, String label, String unit, int min, int max, String group, long propertyScale,

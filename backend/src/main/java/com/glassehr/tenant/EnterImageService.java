@@ -167,6 +167,12 @@ public class EnterImageService {
                 .orElseThrow(() -> new ImageException(HttpStatus.NOT_FOUND, "등록된 " + k.label + " 이미지가 없어요"));
     }
 
+    /** 문서 출력용(#371): 현재 이미지 본문, 없으면 빈 값(빈 자리로 출력한다). */
+    @Transactional(readOnly = true)
+    public Optional<Content> find(String enterCd, Kind kind) {
+        return store.content(enterCd, kind.name());
+    }
+
     @Transactional
     public ImageView upload(String enterCd, String kind, byte[] raw, String actor, String clientIp) {
         Kind k = Kind.parse(kind);
