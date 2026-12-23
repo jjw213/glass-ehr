@@ -101,8 +101,8 @@ public class OpenApiQueryService {
     }
 
     /**
-     * 사원별 한 달 근태 집계. attendance_daily_summary(일별 근로시간 집계, #29)를 더한 값이다.
-     * 변경분은 그 달 집계 행 중 마지막 재계산 시각 기준.
+     * 사원별 한 달 근태 집계. 항목별 마지막 수정이 취소이면 계산값을 쓴다(#315).
+     * 변경분은 재계산·수정·취소 중 마지막 시각 기준.
      */
     @Transactional(readOnly = true)
     public Page<AttendanceMonthItem> attendanceMonthly(ApiKeyPrincipal key, String month, OffsetDateTime updatedSince,
@@ -113,20 +113,51 @@ public class OpenApiQueryService {
         args.add(key.enterCd());
         args.add(Date.valueOf(ym.atDay(1)));
         args.add(Date.valueOf(ym.plusMonths(1).atDay(1)));
+        args.addAll(List.copyOf(args)); // 수정 이력과 일별 집계에 같은 법인·월 조건
         String having = "";
         if (updatedSince != null) {
-            having = " HAVING MAX(s.calculated_at) > ?";
+            having = " HAVING MAX(s.changed_at) > ?";
             args.add(Timestamp.valueOf(seoul(updatedSince)));
         }
         String m = ym.toString();
-        return page(jdbc.query("SELECT s.emp_id, e.emp_no,"
-                + " SUM(CASE WHEN s.worked_minutes > 0 THEN 1 ELSE 0 END), SUM(s.worked_minutes), SUM(s.regular_minutes),"
-                + " SUM(s.extra_minutes), SUM(s.overtime_minutes), SUM(s.night_minutes), SUM(s.holiday_minutes),"
-                + " SUM(s.holiday_excess_minutes), SUM(s.leave_minutes), MAX(s.calculated_at)"
-                + " FROM attendance_daily_summary s JOIN employee e ON e.enter_cd = s.enter_cd AND e.emp_id = s.emp_id"
-                + " WHERE s.enter_cd = ? AND s.work_date >= ? AND s.work_date < ?"
-                + " GROUP BY s.emp_id, e.emp_no" + having
-                + " ORDER BY MAX(s.calculated_at), s.emp_id OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+        return page(jdbc.query("""
+                WITH ranked AS (
+                    SELECT emp_id, work_date, item, value_minutes, created_at,
+                           ROW_NUMBER() OVER (PARTITION BY emp_id, work_date, item ORDER BY override_id DESC) rn
+                      FROM work_summary_override
+                     WHERE enter_cd = ? AND work_date >= ? AND work_date < ?
+                ), edits AS (
+                    SELECT emp_id, work_date, MAX(created_at) changed_at,
+                           MAX(CASE WHEN item = 'WORKED' THEN value_minutes END) worked,
+                           MAX(CASE WHEN item = 'REGULAR' THEN value_minutes END) regular,
+                           MAX(CASE WHEN item = 'EXTRA' THEN value_minutes END) extra,
+                           MAX(CASE WHEN item = 'OVERTIME' THEN value_minutes END) overtime,
+                           MAX(CASE WHEN item = 'NIGHT' THEN value_minutes END) night,
+                           MAX(CASE WHEN item = 'HOLIDAY' THEN value_minutes END) holiday,
+                           MAX(CASE WHEN item = 'HOLIDAY_EXCESS' THEN value_minutes END) holiday_excess
+                      FROM ranked WHERE rn = 1
+                     GROUP BY emp_id, work_date
+                ), daily AS (
+                    SELECT d.enter_cd, d.emp_id, d.leave_minutes,
+                           COALESCE(o.worked, d.worked_minutes) worked_minutes,
+                           COALESCE(o.regular, d.regular_minutes) regular_minutes,
+                           COALESCE(o.extra, d.extra_minutes) extra_minutes,
+                           COALESCE(o.overtime, d.overtime_minutes) overtime_minutes,
+                           COALESCE(o.night, d.night_minutes) night_minutes,
+                           COALESCE(o.holiday, d.holiday_minutes) holiday_minutes,
+                           COALESCE(o.holiday_excess, d.holiday_excess_minutes) holiday_excess_minutes,
+                           GREATEST(d.calculated_at, COALESCE(o.changed_at, d.calculated_at)) changed_at
+                      FROM attendance_daily_summary d
+                      LEFT JOIN edits o ON o.emp_id = d.emp_id AND o.work_date = d.work_date
+                     WHERE d.enter_cd = ? AND d.work_date >= ? AND d.work_date < ?
+                )
+                SELECT s.emp_id, e.emp_no, SUM(CASE WHEN s.worked_minutes > 0 THEN 1 ELSE 0 END),
+                       SUM(s.worked_minutes), SUM(s.regular_minutes), SUM(s.extra_minutes),
+                       SUM(s.overtime_minutes), SUM(s.night_minutes), SUM(s.holiday_minutes),
+                       SUM(s.holiday_excess_minutes), SUM(s.leave_minutes), MAX(s.changed_at)
+                  FROM daily s JOIN employee e ON e.enter_cd = s.enter_cd AND e.emp_id = s.emp_id
+                 GROUP BY s.emp_id, e.emp_no
+                """ + having + " ORDER BY MAX(s.changed_at), s.emp_id OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
                 (rs, i) -> new AttendanceMonthItem(rs.getLong(1), rs.getString(2), m, rs.getInt(3), rs.getLong(4),
                         rs.getLong(5), rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getLong(10),
                         rs.getLong(11), time(rs, 12)),

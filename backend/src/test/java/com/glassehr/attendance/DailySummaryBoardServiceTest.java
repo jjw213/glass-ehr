@@ -42,8 +42,9 @@ class DailySummaryBoardServiceTest {
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
     private final OrgDeptService org = mock(OrgDeptService.class);
     private final WorkPeriodGuard periods = mock(WorkPeriodGuard.class);
-    private final DailySummaryBoardService service =
-            new DailySummaryBoardService(mapper, workHours, employees, org, periods);
+    private final WorkSummaryOverrideStore overrideStore = mock(WorkSummaryOverrideStore.class);
+    private final DailySummaryBoardService service = new DailySummaryBoardService(mapper, workHours, employees, org,
+            periods, new WorkSummaryOverrideService(overrideStore, mapper, employees, periods));
 
     private Employee a;
     private Employee b;

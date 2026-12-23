@@ -5,6 +5,7 @@ import com.glassehr.attendance.DailyWorkSummaryMapper;
 import com.glassehr.attendance.DailyWorkSummaryRow;
 import com.glassehr.attendance.WorkPattern;
 import com.glassehr.attendance.WorkPatternRepository;
+import com.glassehr.attendance.WorkSummaryOverrideService;
 import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.legalrate.LegalRateItem;
 import com.glassehr.legalrate.LegalRateRow;
@@ -47,13 +48,16 @@ public class OvertimeLimitChecker {
     private final DailyWorkSummaryMapper summaries;
     private final OvertimeRequestRepository requests;
     private final WorkPatternRepository patterns;
+    private final WorkSummaryOverrideService overrides;
 
     public OvertimeLimitChecker(LegalRateService legalRates, DailyWorkSummaryMapper summaries,
-            OvertimeRequestRepository requests, WorkPatternRepository patterns) {
+            OvertimeRequestRepository requests, WorkPatternRepository patterns,
+            WorkSummaryOverrideService overrides) {
         this.legalRates = legalRates;
         this.summaries = summaries;
         this.requests = requests;
         this.patterns = patterns;
+        this.overrides = overrides;
     }
 
     /**
@@ -76,7 +80,8 @@ public class OvertimeLimitChecker {
 
         Map<LocalDate, Integer> actual = new HashMap<>();
         List<DailyWorkSummaryRow> actualRows = new ArrayList<>();
-        for (DailyWorkSummaryRow r : summaries.findRange(enterCd, target.getEmpId(), monday.minusDays(1), sunday)) {
+        List<DailyWorkSummaryRow> calculated = summaries.findRange(enterCd, target.getEmpId(), monday.minusDays(1), sunday);
+        for (DailyWorkSummaryRow r : overrides.effective(enterCd, calculated)) {
             if (r.workedMinutes() != null && r.workedMinutes() > 0) {
                 actualRows.add(r);
                 if (!r.workDate().isBefore(monday)) {

@@ -53,10 +53,12 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
     private final WorkPeriodGuard periods;
     private final PayrollInputWriter payrollInputs;
     private final OvertimeCompensationService compensations;
+    private final WorkSummaryOverrideService overrides;
 
     public AttendanceMonthCloseService(AttendanceMonthCloseMapper mapper, WorkHoursService workHours,
             EmployeeRepository employees, WorkPeriodGuard periods, PayrollInputWriter payrollInputs,
-            OvertimeCompensationService compensations) {
+            OvertimeCompensationService compensations, WorkSummaryOverrideService overrides) {
+        this.overrides = overrides;
         this.mapper = mapper;
         this.workHours = workHours;
         this.employees = employees;
@@ -130,7 +132,9 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         }
         Map<Long, List<DailyWorkSummaryRow>> byEmp = new LinkedHashMap<>();
         targets.forEach(id -> byEmp.put(id, new ArrayList<>()));
-        for (DailyWorkSummaryRow r : mapper.findMonthRows(enterCd, monthStart, monthEnd)) {
+        // 담당자 수정 값이 있으면 그 값, 없으면 계산값(#315). 확정본과 급여 입력 원장이 같은 유효 값을 쓴다.
+        for (DailyWorkSummaryRow r : overrides.effective(enterCd,
+                mapper.findMonthRows(enterCd, monthStart, monthEnd))) {
             EmploymentPeriod period = employmentPeriods.get(r.empId());
             if (period != null && period.includes(r.workDate())) {
                 byEmp.get(r.empId()).add(r);

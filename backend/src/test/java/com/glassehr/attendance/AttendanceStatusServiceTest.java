@@ -24,6 +24,7 @@ import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.org.OrgDeptService;
 import com.glassehr.org.OrgDtos.DeptNode;
 import com.glassehr.org.OrgDtos.OrgTree;
+import com.glassehr.workperiod.WorkPeriodGuard;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -52,11 +53,13 @@ class AttendanceStatusServiceTest {
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
     private final OrgDeptService org = mock(OrgDeptService.class);
     private final AttendanceRecordPolicyService recordPolicies = mock(AttendanceRecordPolicyService.class);
+    private final WorkSummaryOverrideStore store = mock(WorkSummaryOverrideStore.class);
     private AttendanceStatusService service;
 
     @BeforeEach
     void setUp() {
         service = new AttendanceStatusService(mapper, workHours, leaves, employees, org, recordPolicies,
+                new WorkSummaryOverrideService(store, mapper, employees, mock(WorkPeriodGuard.class)),
                 Clock.fixed(Instant.parse("2099-03-04T01:00:00Z"), WorkHoursService.SEOUL));
         DeptNode sub = new DeptNode(SUB, "D11", "가짜1팀", DEPT, null, 1, TODAY, null, List.of());
         DeptNode dept = new DeptNode(DEPT, "D10", "가짜본부", null, 1L, 1, TODAY, null, List.of(sub));
@@ -258,6 +261,22 @@ class AttendanceStatusServiceTest {
 
         assertThat(days.get(1).missingOut()).isFalse();
         assertThat(days.get(2).missingOut()).isFalse();
+    }
+
+    @Test
+    void 담당자_수정을_내_캘린더와_월합계에_반영한다() {
+        AuthUser me = user(1L, Set.of(Permission.EMP_READ_SELF), Set.of());
+        Employee e = emp(1L, "E1", DEPT, MARCH.atDay(1), null);
+        when(employees.findByEnterCdAndEmpId(ENTER, 1L)).thenReturn(Optional.of(e));
+        when(mapper.findRange(ENTER, 1L, MARCH.atDay(1), MARCH.atEndOfMonth()))
+                .thenReturn(List.of(summary(1L, TODAY, 540, 60)));
+        when(store.active(ENTER, Set.of(1L), TODAY, TODAY)).thenReturn(List.of(
+                new WorkSummaryOverrideStore.Entry(1, 1, TODAY, WorkSummaryOverrideItem.OVERTIME,
+                        90, 60, false, "수정", "MANUAL", "sys", TODAY.atTime(18, 0))));
+
+        var month = service.myMonth(me, MARCH);
+        assertThat(month.days().get(TODAY.getDayOfMonth() - 1).overtimeMinutes()).isEqualTo(90);
+        assertThat(month.totals().overtimeMinutes()).isEqualTo(90);
     }
 
     @Test

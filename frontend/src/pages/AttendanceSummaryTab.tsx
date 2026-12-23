@@ -1,13 +1,19 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { LuDownload, LuRefreshCw, LuSearch } from 'react-icons/lu';
-import { Badge, Card, CardHead, DateField, Segmented } from '../components/ui';
+import { LuDownload, LuRefreshCw, LuSearch, LuUpload } from 'react-icons/lu';
+import { Actions, Badge, Card, CardHead, DateField, Modal, Segmented } from '../components/ui';
+import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import { minutesText } from '../api/attendanceClose';
 import { saveFile } from '../api/employeeImport';
 import {
-  DAY_KIND_TEXT, monthRange, monthsBetween,
-  type Board, type BoardQuery, type BulkResult, type BulkTarget, type DailySummaryApi, type EmpBoard,
+  DAY_KIND_TEXT, OVERRIDE_ITEM_TEXT, monthRange, monthsBetween, overriddenCells,
+  type Board, type BoardCell, type BoardQuery, type BulkResult, type BulkTarget, type DailySummaryApi, type EmpBoard, type SummaryCell, type SummaryDay,
 } from '../api/dailySummaries';
 import { canRecalculateWorkSummary } from '../nav';
+
+const OVERRIDE_WORDING: ImportWording = {
+  title: '근무 집계 수정 가져오기', unit: '칸', fileLabel: '근무 집계 수정 파일',
+  undoNote: '가져온 수정은 날짜별 집계에서 칸마다 수정 취소해요.',
+};
 
 /**
  * 근태관리 > 근태 마감 > 근무 집계 탭 (#314). 저장된 일별 집계를 기간·부서(하위 포함)·사원 검색으로 보고, 엑셀(CSV)로 내려받고,
@@ -16,6 +22,9 @@ import { canRecalculateWorkSummary } from '../nav';
  * - 표의 선택 체크박스는 '선택한 사원' 모드에서만 보인다.
  * - 조회·내려받기는 EMP_READ_ALL(탭 자체 권한), 다시 계산은 EMP_WRITE 만 보인다(서버가 다시 막는다).
  * - 기간이 모두 마감된 달이면 다시 계산 버튼을 끄고 이유를 보여 준다. 일부만 마감이면 서버가 그 달을 건너뛰고 알려 준다.
+ * - #315 담당자 수정: 표의 값은 유효 값(수정 값 우선)이다. 고친 칸은 색으로 표시하고, 다시 계산해 계산값이 수정 당시와
+ *   달라졌으면 '계산값 변경됨'을 띄운다. 날짜별 집계에서 칸을 고치거나 수정 취소(사유 필수)하고, 엑셀로 한꺼번에 가져온다.
+ *   마감된 근태 월은 고칠 수 없다(마감 후 수정 요청 흐름). 수정은 EMP_WRITE 만 보인다(서버가 다시 막는다).
  */
 const TARGET_LABEL: Record<BulkTarget, string> = { ALL: '전체(법인 재직 사원)', SELECTED: '선택한 사원' };
 const PAGE_SIZE = 10;
@@ -45,6 +54,8 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<BulkResult | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [overriddenOnly, setOverriddenOnly] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   // 귀속월을 바꾸면 기간을 그 달로 되돌린다.
   useEffect(() => { const r = monthRange(month); setFrom(r.from); setTo(r.to); setResult(null); }, [month]);
@@ -67,7 +78,8 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
   const blockReason = rangeError
     ?? (allLocked ? `${locked.map(monthText).join('·')} 근태가 마감돼 계산할 수 없어요. 월 마감 탭에서 되돌린 뒤 계산해요.` : null)
     ?? (target === 'SELECTED' && selected.size === 0 ? '표에서 계산할 사원을 선택해 주세요' : null);
-  const employees = board?.employees ?? [];
+  const allEmployees = board?.employees ?? [];
+  const employees = overriddenOnly ? allEmployees.filter((e) => e.days.some((d) => d.overridden)) : allEmployees;
   // 조회 결과 안에서 가장 최근 계산 시각. 없으면 이 기간은 아직 계산한 적이 없다.
   const lastCalculatedAt = employees.reduce<string | null>(
     (latest, e) => e.days.reduce((l, d) => (d.calculatedAt && (!l || d.calculatedAt > l) ? d.calculatedAt : l), latest), null);
@@ -114,7 +126,12 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
         <CardHead
           title="근무 집계"
           sub="저장된 일별 집계를 사원별로 봐요"
-          right={<button type="button" className="btn btn--ghost" onClick={() => void exportFile()} disabled={!!rangeError || exporting}><LuDownload /> 엑셀 내려받기</button>}
+          right={(
+            <Actions label="근무 집계 동작">
+              {canRecalc && <button type="button" className="btn btn--ghost" onClick={() => setImportOpen(true)}><LuUpload /> 수정 엑셀 가져오기</button>}
+              <button type="button" className="btn btn--ghost" onClick={() => void exportFile()} disabled={!!rangeError || exporting}><LuDownload /> 엑셀 내려받기</button>
+            </Actions>
+          )}
         />
         <form className="form" onSubmit={submitSearch} aria-label="근무 집계 조건">
           <div className="form__row">
@@ -139,6 +156,7 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
           </div>
           <div className="btn-row">
             <label className="check"><input type="checkbox" checked={includeSub} onChange={(e) => setIncludeSub(e.target.checked)} /> 하위 부서 포함</label>
+            <label className="check"><input type="checkbox" checked={overriddenOnly} onChange={(e) => { setOverriddenOnly(e.target.checked); setOpen(null); }} /> 수정된 것만</label>
             <button type="submit" className="btn btn--primary">찾기</button>
           </div>
         </form>
@@ -185,7 +203,11 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
                     <tr key={e.empId}>
                       {picking && <td data-label="선택"><input type="checkbox" aria-label={`${e.name} 선택`} checked={selected.has(e.empId)} onChange={() => toggle(e.empId)} /></td>}
                       <td data-label="사번">{e.empNo}</td>
-                      <td data-label="이름" className="table__main">{e.name}</td>
+                      <td data-label="이름" className="table__main">
+                        {e.name}
+                        {e.days.some((d) => d.overridden) && <> <Badge tone="blue">수정됨</Badge></>}
+                        {e.days.some((d) => d.calcChanged) && <> <Badge tone="amber">계산값 변경됨</Badge></>}
+                      </td>
                       <td data-label="부서">{e.deptName ?? '—'}</td>
                       <td data-label="일수" className="num">{e.totals.days}</td>
                       <td data-label="소정" className="num">{mins(e.totals.contractMinutes)}</td>
@@ -212,7 +234,15 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
         )}
       </Card>
 
-      {open !== null && visibleEmployees.some((e) => e.empId === open) && <DaysCard emp={visibleEmployees.find((e) => e.empId === open)!} />}
+      {open !== null && visibleEmployees.some((e) => e.empId === open) && (
+        <DaysCard emp={visibleEmployees.find((e) => e.empId === open)!} overriddenOnly={overriddenOnly} canEdit={canRecalc}
+          lockedMonths={locked} api={api} toast={toast} onChanged={() => setReload((n) => n + 1)} />
+      )}
+      {canRecalc && (
+        <EmployeeImportDialog api={api.overrideImport} open={importOpen} wording={OVERRIDE_WORDING} canUndo={false}
+          onClose={() => setImportOpen(false)}
+          onDone={(r) => { toast(`근무 집계 수정 ${r.created}칸을 가져왔어요`); setReload((n) => n + 1); }} />
+      )}
     </>
   );
 }
@@ -236,33 +266,136 @@ function BulkResultView({ r }: { r: BulkResult }) {
   );
 }
 
-function DaysCard({ emp }: { emp: EmpBoard }) {
+const SOURCE_TEXT: Record<string, string> = { MANUAL: '수기', EXCEL: '엑셀' };
+const cellNote = (c: SummaryCell) =>
+  `${OVERRIDE_ITEM_TEXT[c.item]}: 계산값 ${minutesText(c.calcMinutes)} → 수정 값 ${mins(c.valueMinutes)} · 사유 ${c.reason ?? '—'} · `
+  + `${c.by ?? '—'} ${at(c.at)}(${SOURCE_TEXT[c.source ?? ''] ?? '—'})${c.calcChanged ? ' · 계산값 변경됨' : ''}`;
+
+/** 표의 한 칸. 고친 칸이면 색을 입히고, 계산값·수정 값·사유·수정자를 title 과 화면 읽기 문구로 보여 준다. */
+function ValueCell({ day, cell, label, value }: { day: SummaryDay; cell: BoardCell; label: string; value: number | null }) {
+  const cells = overriddenCells(day, cell);
+  if (cells.length === 0) return <td data-label={label} className="num">{mins(value)}</td>;
+  const note = cells.map(cellNote).join('\n');
+  const changed = cells.some((c) => c.calcChanged);
+  return (
+    <td data-label={label} className={`num summary-cell--overridden${changed ? ' summary-cell--changed' : ''}`} title={note}>
+      {mins(value)}<span className="sr-only"> (수정됨. {note})</span>
+    </td>
+  );
+}
+
+function DaysCard({ emp, overriddenOnly, canEdit, lockedMonths, api, toast, onChanged }: {
+  emp: EmpBoard; overriddenOnly: boolean; canEdit: boolean; lockedMonths: string[]; api: DailySummaryApi; toast: (text: string) => void; onChanged: () => void;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const days = overriddenOnly ? emp.days.filter((d) => d.overridden) : emp.days;
+  const editDay = emp.days.find((d) => d.date === editing) ?? null;
   return (
     <Card i={5}>
-      <CardHead title={`${emp.name} (${emp.empNo}) 날짜별 집계`} sub={emp.days.length ? `${emp.days.length}일` : '저장된 집계가 없어요. 다시 계산해 보세요'} />
-      {emp.days.length > 0 && (
+      <CardHead title={`${emp.name} (${emp.empNo}) 날짜별 집계`} sub={emp.days.length ? `${days.length}일` : '저장된 집계가 없어요. 다시 계산해 보세요'} />
+      {days.length > 0 && <p className="sm muted" role="note">색칠된 칸은 담당자가 고친 값이에요(계산값보다 우선). 테두리 칸은 고친 뒤 계산값이 바뀌었어요.</p>}
+      {days.length > 0 && (
         <div className="table-wrap">
           <table className="code-table table--cards" aria-label={`${emp.name} 날짜별 집계`}>
             <thead>
-              <tr><th>날짜</th><th>구분</th><th className="num">소정</th><th className="num">실근로</th><th className="num">연장</th><th className="num">야간</th><th className="num">휴일</th><th>계산 시각</th></tr>
+              <tr>
+                <th>날짜</th><th>구분</th><th className="num">소정</th><th className="num">실근로</th><th className="num">연장</th><th className="num">야간</th><th className="num">휴일</th><th>계산 시각</th>
+                {canEdit && <th />}
+              </tr>
             </thead>
             <tbody>
-              {emp.days.map((d) => (
+              {days.map((d) => (
                 <tr key={d.date}>
-                  <td data-label="날짜" className="table__main">{d.date}</td>
+                  <td data-label="날짜" className="table__main">
+                    {d.date}
+                    {d.overridden && <> <Badge tone="blue">수정됨</Badge></>}
+                    {d.calcChanged && <> <Badge tone="amber">계산값 변경됨</Badge></>}
+                  </td>
                   <td data-label="구분">{DAY_KIND_TEXT[d.dayKind] ?? d.dayKind}{d.leaveKind ? ` · ${d.leaveKind}` : ''}</td>
                   <td data-label="소정" className="num">{mins(d.contractMinutes)}</td>
-                  <td data-label="실근로" className="num">{mins(d.workedMinutes)}</td>
-                  <td data-label="연장" className="num">{mins(d.overtimeMinutes)}</td>
-                  <td data-label="야간" className="num">{mins(d.nightMinutes)}</td>
-                  <td data-label="휴일" className="num">{mins(d.holidayMinutes)}</td>
+                  <ValueCell day={d} cell="worked" label="실근로" value={d.workedMinutes} />
+                  <ValueCell day={d} cell="overtime" label="연장" value={d.overtimeMinutes} />
+                  <ValueCell day={d} cell="night" label="야간" value={d.nightMinutes} />
+                  <ValueCell day={d} cell="holiday" label="휴일" value={d.holidayMinutes} />
                   <td data-label="계산 시각">{at(d.calculatedAt)}</td>
+                  {canEdit && (
+                    <td>
+                      <button type="button" className="btn btn--ghost" aria-label={`${d.date} 고치기`} onClick={() => setEditing(d.date)}>고치기</button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+      {canEdit && editDay && (
+        <OverrideModal emp={emp} day={editDay} locked={lockedMonths.includes(editDay.date.slice(0, 7))} api={api} toast={toast}
+          onClose={() => setEditing(null)} onChanged={onChanged} />
+      )}
     </Card>
+  );
+}
+
+/** 한 날의 항목별 계산값·수정 값을 보고, 수정 값을 저장하거나 수정 취소(계산값으로 되돌림)한다. 사유는 둘 다 필수. */
+function OverrideModal({ emp, day, locked, api, toast, onClose, onChanged }: {
+  emp: EmpBoard; day: SummaryDay; locked: boolean; api: DailySummaryApi; toast: (text: string) => void; onClose: () => void; onChanged: () => void;
+}) {
+  const cells = day.items ?? [];
+  const [item, setItem] = useState(cells[0]?.item ?? 'WORKED');
+  const cur = cells.find((c) => c.item === item) ?? null;
+  const [minutes, setMinutes] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const value = Number(minutes);
+  const invalid = minutes.trim() === '' || !Number.isInteger(value) || value < 0 ? '값(분)을 0 이상의 정수로 써 주세요'
+    : !reason.trim() ? '사유를 써 주세요' : null;
+
+  const run = async (f: () => Promise<SummaryCell>, done: string) => {
+    setBusy(true); setError(null);
+    try { await f(); toast(done); setMinutes(''); setReason(''); onChanged(); } catch (e) { setError(errText(e, '저장하지 못했어요')); } finally { setBusy(false); }
+  };
+  const save = () => { if (!invalid) void run(() => api.setOverride({ empId: emp.empId, date: day.date, item, minutes: value, reason: reason.trim() }), '수정 값을 저장했어요'); };
+  const cancel = () => { if (reason.trim()) void run(() => api.cancelOverride({ empId: emp.empId, date: day.date, item, reason: reason.trim() }), '계산값으로 되돌렸어요'); };
+
+  return (
+    <Modal open onClose={onClose} title={`${emp.name} ${day.date} 근무 집계 고치기`}>
+      <ul className="summary-override-list sm" aria-label="항목별 값">
+        {cells.map((c) => (
+          <li key={c.item}>
+            <strong>{OVERRIDE_ITEM_TEXT[c.item]}</strong> 계산값 {minutesText(c.calcMinutes)}
+            {c.valueMinutes !== null && <> · <Badge tone="blue">수정 값 {minutesText(c.valueMinutes)}</Badge> {c.reason} · {c.by ?? '—'} {at(c.at)}</>}
+            {c.calcChanged && <> <Badge tone="amber">계산값 변경됨</Badge></>}
+          </li>
+        ))}
+      </ul>
+      {locked ? (
+        <p className="badge badge--amber summary-override-form" role="note">{monthText(day.date.slice(0, 7))} 근태가 마감돼 고칠 수 없어요. 마감 후 수정 요청을 내 주세요.</p>
+      ) : (
+        <div className="form summary-override-form">
+          <label className="field">
+            <span className="field__label">항목</span>
+            <select className="input" aria-label="항목" value={item} onChange={(e) => setItem(e.target.value as SummaryCell['item'])}>
+              {cells.map((c) => <option key={c.item} value={c.item}>{OVERRIDE_ITEM_TEXT[c.item]}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">값(분)</span>
+            <input className="input" aria-label="값(분)" inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value)} placeholder={cur ? String(cur.valueMinutes ?? cur.calcMinutes) : ''} />
+          </label>
+          <label className="field">
+            <span className="field__label">사유</span>
+            <input className="input" aria-label="사유" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+          </label>
+          {error && <p className="badge badge--red" role="alert">{error}</p>}
+          <Actions label="근무 집계 고치기 동작"
+            primary={<button type="button" className="btn btn--primary" disabled={!!invalid || busy} onClick={save}>수정 저장</button>}>
+            {cur?.valueMinutes != null && <button type="button" className="btn btn--ghost" disabled={!reason.trim() || busy} onClick={cancel}>수정 취소</button>}
+          </Actions>
+          {invalid && <p className="sm muted" role="note">{invalid}</p>}
+        </div>
+      )}
+    </Modal>
   );
 }

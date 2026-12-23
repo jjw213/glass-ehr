@@ -13,6 +13,8 @@ import com.glassehr.approval.ApprovalException;
 import com.glassehr.attendance.DailyWorkSummaryMapper;
 import com.glassehr.attendance.DailyWorkSummaryRow;
 import com.glassehr.attendance.WorkPatternRepository;
+import com.glassehr.attendance.WorkSummaryOverrideService;
+import com.glassehr.attendance.WorkSummaryOverrideStore;
 import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.legalrate.LegalRateItem;
 import com.glassehr.legalrate.LegalRateRow;
@@ -170,7 +172,8 @@ class WeeklyOvertimeLimitFixtureTest {
         when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(eq("C001"), anyLong(), any(), any(), any()))
                 .thenReturn(items(approvedSpec).stream().map(WeeklyOvertimeLimitFixtureTest::request).toList());
         OvertimeLimitChecker checker = new OvertimeLimitChecker(seededRates(seedRows()), summaries, requests,
-                mock(WorkPatternRepository.class));
+                mock(WorkPatternRepository.class),
+                new WorkSummaryOverrideService(mock(WorkSummaryOverrideStore.class), summaries, null, null));
         OvertimeRequest target = request(newSpec);
         assertThat(target.getWorkDate().with(java.time.DayOfWeek.MONDAY)).isEqualTo(LocalDate.parse(weekStart));
 

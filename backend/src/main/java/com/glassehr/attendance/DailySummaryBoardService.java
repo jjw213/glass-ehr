@@ -49,23 +49,31 @@ public class DailySummaryBoardService {
     private final EmployeeRepository employees;
     private final OrgDeptService org;
     private final WorkPeriodGuard periods;
+    private final WorkSummaryOverrideService overrides;
 
     public DailySummaryBoardService(DailyWorkSummaryMapper mapper, WorkHoursService workHours,
-            EmployeeRepository employees, OrgDeptService org, WorkPeriodGuard periods) {
+            EmployeeRepository employees, OrgDeptService org, WorkPeriodGuard periods,
+            WorkSummaryOverrideService overrides) {
         this.mapper = mapper;
         this.workHours = workHours;
         this.employees = employees;
         this.org = org;
         this.periods = periods;
+        this.overrides = overrides;
     }
 
     public record DeptOption(long deptId, String name, Long parentId) {
     }
 
-    /** 하루. holidayMinutes = 휴일근로 8시간 이내 + 초과 합계. */
+    /**
+     * 하루. 시간 값은 유효 값(담당자 수정 값이 있으면 그 값, 없으면 계산값 — #315). holidayMinutes = 휴일근로 8시간 이내 +
+     * 초과 합계. items = 항목별 계산값·수정 값·사유·수정자, overridden = 수정된 칸이 있음, calcChanged = 수정한 뒤
+     * 다시 계산해 계산값이 달라진 칸이 있음.
+     */
     public record Day(LocalDate date, String dayKind, Integer contractMinutes, Integer workedMinutes,
             Integer overtimeMinutes, Integer nightMinutes, Integer holidayMinutes, String leaveKind, String issues,
-            LocalDateTime calculatedAt) {
+            LocalDateTime calculatedAt, List<WorkSummaryOverrideService.Cell> items, boolean overridden,
+            boolean calcChanged) {
     }
 
     public record Totals(int contractMinutes, int workedMinutes, int overtimeMinutes, int nightMinutes,
@@ -124,6 +132,8 @@ public class DailySummaryBoardService {
             targets.add(e);
         }
         Map<Long, List<DailyWorkSummaryRow>> rows = rowsByEmp(enterCd, targets, from, to);
+        Map<WorkSummaryOverrideService.Key, Map<WorkSummaryOverrideItem, WorkSummaryOverrideStore.Entry>> active =
+                overrides.active(enterCd, rows.values().stream().flatMap(List::stream).toList());
         List<EmpBoard> out = new ArrayList<>();
         for (Employee e : targets) {
             List<Day> days = new ArrayList<>();
@@ -132,13 +142,18 @@ public class DailySummaryBoardService {
             int overtime = 0;
             int night = 0;
             int holiday = 0;
-            for (DailyWorkSummaryRow r : rows.getOrDefault(e.getEmpId(), List.of())) {
-                if (!employedOn(e, r.workDate())) {
+            for (DailyWorkSummaryRow calc : rows.getOrDefault(e.getEmpId(), List.of())) {
+                if (!employedOn(e, calc.workDate())) {
                     continue;
                 }
+                Map<WorkSummaryOverrideItem, WorkSummaryOverrideStore.Entry> m =
+                        active.get(new WorkSummaryOverrideService.Key(calc.empId(), calc.workDate()));
+                DailyWorkSummaryRow r = m == null ? calc : WorkSummaryOverrideService.apply(calc, m);
+                List<WorkSummaryOverrideService.Cell> cells = WorkSummaryOverrideService.cells(calc, m);
                 int hol = n(r.holidayMinutes()) + n(r.holidayExcessMinutes());
                 days.add(new Day(r.workDate(), r.dayKind(), r.contractMinutes(), r.workedMinutes(),
-                        r.overtimeMinutes(), r.nightMinutes(), hol, r.leaveKind(), r.issues(), r.calculatedAt()));
+                        r.overtimeMinutes(), r.nightMinutes(), hol, r.leaveKind(), r.issues(), r.calculatedAt(),
+                        cells, m != null, cells.stream().anyMatch(WorkSummaryOverrideService.Cell::calcChanged)));
                 contract += n(r.contractMinutes());
                 worked += n(r.workedMinutes());
                 overtime += n(r.overtimeMinutes());
@@ -157,7 +172,7 @@ public class DailySummaryBoardService {
     public Export export(String enterCd, LocalDate from, LocalDate to, Long deptId, boolean includeSub, String q) {
         Board b = board(enterCd, from, to, deptId, includeSub, q);
         StringBuilder sb = new StringBuilder("﻿");
-        sb.append("사번,성명,부서,일자,근무구분,소정(분),실근로(분),연장(분),야간(분),휴일(분),휴가,계산 시각\r\n");
+        sb.append("사번,성명,부서,일자,근무구분,소정(분),실근로(분),연장(분),야간(분),휴일(분),휴가,계산 시각,수정 항목\r\n");
         for (EmpBoard e : b.employees()) {
             for (Day d : e.days()) {
                 sb.append(EmployeeCsv.cell(e.empNo())).append(',')
@@ -172,6 +187,9 @@ public class DailySummaryBoardService {
                         .append(num(d.holidayMinutes())).append(',')
                         .append(EmployeeCsv.cell(d.leaveKind())).append(',')
                         .append(d.calculatedAt() == null ? "" : d.calculatedAt().toString().replace('T', ' '))
+                        .append(',')
+                        .append(EmployeeCsv.cell(String.join(" ", d.items().stream()
+                                .filter(c -> c.valueMinutes() != null).map(c -> c.item().label()).toList())))
                         .append("\r\n");
             }
         }

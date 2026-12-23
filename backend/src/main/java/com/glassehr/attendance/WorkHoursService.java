@@ -73,6 +73,7 @@ public class WorkHoursService {
     private final WorkPeriodGuard periods;
     private final AttendanceRecordPolicyService recordPolicies;
     private final AttendanceExceptionRequestRepository exceptions;
+    private final WorkSummaryOverrideService overrides;
     private final Clock clock;
 
     /** 간주 실적의 승인된 결근 신청(#285): 그날 근무일정 구간을 빼고 일별 판정이 결근으로 본다. */
@@ -85,16 +86,16 @@ public class WorkHoursService {
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
             WorkPolicyService policies, WorkPeriodGuard periods, AttendanceRecordPolicyService recordPolicies,
-            AttendanceExceptionRequestRepository exceptions) {
+            AttendanceExceptionRequestRepository exceptions, WorkSummaryOverrideService overrides) {
         this(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules, employees, policies, periods,
-                recordPolicies, exceptions, Clock.system(SEOUL));
+                recordPolicies, exceptions, overrides, Clock.system(SEOUL));
     }
 
     WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
             WorkPolicyService policies, WorkPeriodGuard periods, AttendanceRecordPolicyService recordPolicies,
-            AttendanceExceptionRequestRepository exceptions, Clock clock) {
+            AttendanceExceptionRequestRepository exceptions, WorkSummaryOverrideService overrides, Clock clock) {
         this.recordPolicies = recordPolicies;
         this.exceptions = exceptions;
         this.periods = periods;
@@ -107,6 +108,7 @@ public class WorkHoursService {
         this.overtimes = overtimes;
         this.legalRules = legalRules;
         this.employees = employees;
+        this.overrides = overrides;
         this.clock = clock;
     }
 
@@ -114,7 +116,7 @@ public class WorkHoursService {
     public List<DailyWorkSummaryRow> find(String enterCd, long empId, LocalDate from, LocalDate to) {
         checkRange(from, to);
         requireEmployee(enterCd, empId);
-        return mapper.findRange(enterCd, empId, from, to);
+        return overrides.effective(enterCd, mapper.findRange(enterCd, empId, from, to));
     }
 
     /** 세션 현재 법인 사원만. 다른 법인 사원은 존재 여부를 드러내지 않고 404(#125·#126). */

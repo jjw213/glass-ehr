@@ -221,3 +221,85 @@ describe('근태 마감 탭 페이지', () => {
     expect(urls.some((u) => u.includes('/daily-summaries/board?from=2099-02-01&to=2099-02-28'))).toBe(true);
   });
 });
+
+describe('근무 집계 담당자 수정 (#315)', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+
+  const render = async (api: DailySummaryApi, permissions: string[], toast: (t: string) => void = () => {}) => {
+    await act(async () => root.render(<AttendanceSummaryTab api={api} toast={toast} permissions={permissions} month="2099-03" />));
+    await flush();
+  };
+  const type = (label: string, value: string) => act(async () => {
+    const el = document.querySelector(`[aria-label="${label}"]`) as HTMLInputElement | HTMLSelectElement;
+    const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+  });
+
+  it('API 는 수정·취소·가져오기 경로를 부르고 법인 코드를 보내지 않는다', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await httpDailySummaryApi.setOverride({ empId: 1, date: '2099-03-02', item: 'OVERTIME', minutes: 30, reason: '가짜 사유' });
+    await httpDailySummaryApi.cancelOverride({ empId: 1, date: '2099-03-02', item: 'OVERTIME', reason: '가짜 사유' });
+    await httpDailySummaryApi.overrideImport.preview(new File(['a'], 'a.csv'));
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map((c) => `${c[1].method} ${c[0]}`)).toEqual([
+      'POST /api/attendance/daily-summaries/overrides', 'POST /api/attendance/daily-summaries/overrides/cancel', 'POST /api/imports/work-summary-overrides/preview',
+    ]);
+    expect(calls.every((c) => !c[0].includes('enterCd') && !String(c[1].body ?? '').includes('enterCd'))).toBe(true);
+  });
+
+  it('칸을 고치면 수정 값이 우선하고 색으로 표시되며, 수정 취소로 계산값에 돌아간다', async () => {
+    const api = createMockDailySummaryApi({ employees: [EMP_A, EMP_B] });
+    const toast = vi.fn();
+    await render(api, ['EMP_READ_ALL', 'EMP_WRITE'], toast);
+    await click(button(host, '날짜 보기'));
+    await click(button(host, '고치기'));
+    await type('항목', 'OVERTIME');
+    await type('값(분)', '120');
+    expect(button(document.body, '수정 저장').disabled).toBe(true); // 사유 필수
+    await type('사유', '가짜 출장 보정');
+    await click(button(document.body, '수정 저장'));
+    await flush();
+    expect(toast).toHaveBeenCalledWith('수정 값을 저장했어요');
+    const cell = host.querySelector('[aria-label="가짜사원A 날짜별 집계"] td[data-label="연장"]')!;
+    expect(cell.className).toContain('summary-cell--overridden');
+    expect(cell.textContent).toContain('2시간');
+    expect(cell.getAttribute('title')).toContain('계산값 1시간');
+    expect(cell.getAttribute('title')).toContain('가짜 출장 보정');
+    expect(host.querySelector('[aria-label="사원별 근무 합계"]')!.textContent).toContain('수정됨');
+
+    // '수정된 것만' 필터: 수정 없는 사원B 는 빠진다
+    await click([...host.querySelectorAll('label.check')].find((l) => l.textContent?.includes('수정된 것만'))!.querySelector('input')!);
+    expect(host.querySelector('[aria-label="사원별 근무 합계"]')!.textContent).not.toContain('가짜사원B');
+
+    await click(button(host, '날짜 보기'));
+    await click(button(host, '고치기'));
+    await type('항목', 'OVERTIME');
+    await type('사유', '가짜 원복');
+    await click(button(document.body, '수정 취소'));
+    await flush();
+    expect(toast).toHaveBeenCalledWith('계산값으로 되돌렸어요');
+    expect(host.querySelector('[aria-label="사원별 근무 합계"]')).toBeNull(); // 수정된 사원이 없어졌다
+  });
+
+  it('마감된 근태 월은 고칠 수 없고 마감 후 수정 요청을 안내한다', async () => {
+    const api = createMockDailySummaryApi({ employees: [EMP_A], lockedMonths: ['2099-03'] });
+    await render(api, ['EMP_READ_ALL', 'EMP_WRITE']);
+    await click(button(host, '날짜 보기'));
+    await click(button(host, '고치기'));
+    expect(document.body.textContent).toContain('마감 후 수정 요청');
+    expect(button(document.body, '수정 저장')).toBeUndefined();
+    await expect(api.setOverride({ empId: 1, date: '2099-03-02', item: 'WORKED', minutes: 1, reason: 'x' })).rejects.toThrow('마감');
+  });
+
+  it('조회 권한만 있으면 고치기·수정 엑셀 가져오기가 보이지 않는다', async () => {
+    await render(createMockDailySummaryApi({ employees: [EMP_A] }), ['EMP_READ_ALL']);
+    expect(button(host, '수정 엑셀 가져오기')).toBeUndefined();
+    await click(button(host, '날짜 보기'));
+    expect(button(host, '고치기')).toBeUndefined();
+  });
+});
