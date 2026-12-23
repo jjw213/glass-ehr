@@ -10,7 +10,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.glassehr.auth.PrivacyAccessLog;
+import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.TestAuth;
+import com.glassehr.document.DocumentDtos.IssueView;
+import com.glassehr.document.DocumentService;
+import org.springframework.http.HttpStatus;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +35,28 @@ class AnnualLeavePromotionControllerTest {
 
     @MockitoBean
     private AnnualLeavePromotionService service;
+
+    @MockitoBean
+    private PrivacyAccessLogger privacyLog;
+
+    private static final String PDF = "/api/attendance/annual-leave-promotions/notices/7/pdf";
+
+    @Test
+    void 통지문_다운로드는_발급_대상_사원을_기록한다() throws Exception {
+        IssueView issue = new IssueView(9L, "TEST", 1L, 1L, null, null, 5L, null, null, null, null, null, null);
+        when(service.noticePdf(any(), eq(7L))).thenReturn(new DocumentService.Download(issue, new byte[]{1}));
+        mvc.perform(get(PDF)).andExpect(status().isOk());
+        verify(privacyLog).log(any(), eq(5L), eq(PrivacyAccessLog.Item.EMP_PERSONAL),
+                eq(PrivacyAccessLog.Action.DOWNLOAD), eq(PrivacyAccessLog.Result.SUCCESS), eq(PDF));
+    }
+
+    @Test
+    void 다른_사원의_통지문_다운로드_거부를_기록한다() throws Exception {
+        when(service.noticePdf(any(), eq(7L))).thenThrow(new AttendanceException(HttpStatus.FORBIDDEN, "거부", List.of()));
+        mvc.perform(get(PDF).header("X-Actor-Id", "emp1")).andExpect(status().isForbidden());
+        verify(privacyLog).log(any(), eq(null), eq(PrivacyAccessLog.Item.EMP_PERSONAL),
+                eq(PrivacyAccessLog.Action.DOWNLOAD), eq(PrivacyAccessLog.Result.DENIED), eq(PDF));
+    }
 
     @Test
     void 인사담당은_미통지자_목록을_본다() throws Exception {

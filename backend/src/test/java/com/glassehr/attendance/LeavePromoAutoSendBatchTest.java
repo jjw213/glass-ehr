@@ -43,6 +43,8 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -191,8 +193,12 @@ class LeavePromoAutoSendBatchTest {
                 any(), anyString(), any());
     }
 
-    @Test
-    void 자동_발송이면_2차_지정_통보가_가능해진_첫_실행에_담당자에게_초안_확인을_알리고_자동_확정하지_않는다() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void 자동_발송이면_2차_지정_통보가_가능해진_첫_실행에_담당자에게_초안_확인을_알리고_자동_확정하지_않는다(boolean excluded) {
+        if (excluded) {
+            when(settings.coverage(eq(C), any(), any())).thenReturn(new Coverage(true, Set.of(99L)));
+        }
         LocalDate reply = S.firstNoticeTo().plusDays(10);
         when(notices.findFrom(eq(C), any())).thenReturn(List.of(new NoticeRow(91L, EMP, "ONE_YEAR_OR_MORE", USE_END,
                 "FIRST", 3, 1, null, null, "", "ELECTRONIC", LocalDateTime.of(2099, 7, 1, 5, 0), "SYSTEM_AUTO",

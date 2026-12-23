@@ -153,12 +153,15 @@ public class LeavePromoAutoSendBatch {
             }
             List<NoticeRow> rows = byEmp.getOrDefault(e.getEmpId(), List.of());
             for (Batch b : batches) {
-                if (b.unused().signum() <= 0 || !coverage.covers(e.getEmpId(), b.track())) {
+                if (b.unused().signum() <= 0) {
                     continue;
                 }
                 NoticeRow first = find(rows, b, Stage.FIRST);
                 Schedule s = b.schedule();
                 if (first == null) {
+                    if (!coverage.covers(e.getEmpId(), b.track())) {
+                        continue;
+                    }
                     if (setting.sendMode() == SendMode.AUTO) {
                         sent += autoFirst(enterCd, e, b, today, now, alerts);
                     } else if (within(today, s.firstNoticeTo(), setting.remindDays())) {

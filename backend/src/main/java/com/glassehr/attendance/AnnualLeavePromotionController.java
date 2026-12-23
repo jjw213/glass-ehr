@@ -7,11 +7,15 @@ import com.glassehr.attendance.AnnualLeavePromotionDtos.SendRequest;
 import com.glassehr.attendance.AnnualLeavePromotionDtos.TargetView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.PrivacyAccessLog;
+import com.glassehr.auth.PrivacyAccessLogger;
+import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
 import com.glassehr.document.DocumentService;
 import com.glassehr.tenant.TenantModules;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -45,8 +49,10 @@ import org.springframework.web.bind.annotation.RestController;
 public class AnnualLeavePromotionController {
 
     private final AnnualLeavePromotionService service;
+    private final PrivacyAccessLogger privacyLog;
 
-    public AnnualLeavePromotionController(AnnualLeavePromotionService service) {
+    public AnnualLeavePromotionController(AnnualLeavePromotionService service, PrivacyAccessLogger privacyLog) {
+        this.privacyLog = privacyLog;
         this.service = service;
     }
 
@@ -95,9 +101,23 @@ public class AnnualLeavePromotionController {
 
     /** 통지문 PDF 보관본(#303, 본인 또는 전체 조회 권한). */
     @RequiresPermission
+    @PrivacyAudit(item = PrivacyAccessLog.Item.EMP_PERSONAL, action = PrivacyAccessLog.Action.DOWNLOAD)
     @GetMapping("/api/attendance/annual-leave-promotions/notices/{noticeId}/pdf")
-    public ResponseEntity<byte[]> noticePdf(@PathVariable long noticeId, AuthUser user) {
-        DocumentService.Download d = service.noticePdf(user, noticeId);
+    public ResponseEntity<byte[]> noticePdf(@PathVariable long noticeId, AuthUser user,
+            HttpServletRequest http) {
+        DocumentService.Download d;
+        try {
+            d = service.noticePdf(user, noticeId);
+        } catch (AttendanceException e) {
+            if (e.status() == HttpStatus.FORBIDDEN || e.status() == HttpStatus.NOT_FOUND) {
+                privacyLog.log(user, null, PrivacyAccessLog.Item.EMP_PERSONAL, PrivacyAccessLog.Action.DOWNLOAD,
+                        e.status() == HttpStatus.FORBIDDEN ? PrivacyAccessLog.Result.DENIED
+                                : PrivacyAccessLog.Result.NOT_FOUND, http.getRequestURI());
+            }
+            throw e;
+        }
+        privacyLog.log(user, d.issue().empId(), PrivacyAccessLog.Item.EMP_PERSONAL, PrivacyAccessLog.Action.DOWNLOAD,
+                PrivacyAccessLog.Result.SUCCESS, http.getRequestURI());
         return ResponseEntity.ok()
                 .contentType(MediaType.APPLICATION_PDF)
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
