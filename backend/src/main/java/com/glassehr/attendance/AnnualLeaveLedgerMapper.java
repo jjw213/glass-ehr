@@ -25,6 +25,27 @@ public interface AnnualLeaveLedgerMapper {
     EffectiveBasisSetting findFirstSetting(@Param("enterCd") String enterCd, @Param("from") LocalDate from,
             @Param("to") LocalDate to);
 
+    /** 사원별 마지막 반영 결과를 넣거나 덮어쓴다(V112, #346). */
+    int upsertSyncResult(@Param("enterCd") String enterCd, @Param("row") SyncResultRow row);
+
+    SyncResultRow findSyncResult(@Param("enterCd") String enterCd, @Param("empId") long empId);
+
+    /**
+     * 반영 결과 목록, 사번 순. filter: ISSUES(보류·실패·불일치) / CONFLICT / DONE / UNRESOLVED / FAILED / SKIPPED / ALL.
+     */
+    List<SyncResultRow> findSyncResults(@Param("enterCd") String enterCd, @Param("filter") String filter,
+            @Param("offset") int offset, @Param("limit") int limit);
+
+    int countSyncResults(@Param("enterCd") String enterCd, @Param("filter") String filter);
+
+    /**
+     * 반영 결과 한 행(V112). 보류 사유·불일치 내용은 줄바꿈으로 이어 저장한다. empNo·empName 은 조회 때만 채운다.
+     */
+    record SyncResultRow(long empId, String empNo, String empName, LocalDate runDate, String status,
+            String unresolvedReason, int conflictCount, String conflicts, String failureReason, String updatedBy,
+            LocalDateTime updatedAt) {
+    }
+
     /**
      * 원장 한 행. 일수 = daysNum / daysDen.
      *
