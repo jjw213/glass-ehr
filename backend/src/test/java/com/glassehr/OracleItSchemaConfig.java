@@ -751,6 +751,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V114__enter_image.sql")).execute(dataSource);
         }
+        Integer typeDetail = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_TYPE_DETAIL'", Integer.class);
+        if (typeDetail == null || typeDetail == 0) {
+            // #373: 근태 구분 코드별 속성과 처리방식 WORK
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V116__attendance_type_detail.sql")).execute(dataSource);
+        }
         // #343: 휴가 부여 관리 화면 메뉴·화면 권한 행. 스크립트가 이미 있는 행을 건너뛰므로 매번 돌려도 된다.
         new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V111__leave_grants_screen.sql"))
                 .execute(dataSource);

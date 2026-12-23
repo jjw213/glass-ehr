@@ -14,6 +14,7 @@ import com.glassehr.code.AttendanceCodeDtos.AttendanceCodeUpdateRequest;
 import com.glassehr.code.AttendanceCodeDtos.AttendanceCodeView;
 import com.glassehr.code.AttendanceCodeDtos.LeaveDetailRequest;
 import com.glassehr.code.AttendanceCodeDtos.LegalValue;
+import com.glassehr.code.AttendanceCodeDtos.WorkDetailRequest;
 import com.glassehr.legalrate.LegalRateRow;
 import com.glassehr.legalrate.LegalRateService;
 import java.math.BigDecimal;
@@ -40,6 +41,7 @@ class AttendanceCodeServiceTest {
     private CommonCodeRepository codes;
     private CodeUsageRepository usages;
     private AttendanceLeaveTypeRepository leaves;
+    private AttendanceTypeDetailRepository works;
     private LegalRateService legalRates;
     private AttendanceCodeService service;
 
@@ -54,9 +56,11 @@ class AttendanceCodeServiceTest {
         Clock clock = Clock.fixed(Instant.parse("2026-11-25T00:00:00Z"), ZoneId.of("UTC"));
         CommonCodeService common = new CommonCodeService(groups, codes, usages,
                 new AppointmentTypeRules(mock(AppointmentTypeRuleRepository.class), codes), clock);
-        service = new AttendanceCodeService(common, codes, leaves, legalRates, clock);
+        works = mock(AttendanceTypeDetailRepository.class);
+        service = new AttendanceCodeService(common, codes, leaves, works, legalRates, clock);
         when(codes.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         when(leaves.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(works.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
         for (String g : CodeGroups.ATTENDANCE) {
             CodeGroup group = new CodeGroup(E, g, g, null, 0, true, true, T0).withEditPage("attendanceCodes");
             when(groups.findByEnterCdAndGroupCode(E, g)).thenReturn(Optional.of(group));
@@ -126,14 +130,149 @@ class AttendanceCodeServiceTest {
         }
     }
 
+    private static WorkDetailRequest work(String recognition, boolean day, boolean half, boolean hour, boolean exempt) {
+        return new WorkDetailRequest(recognition, day, half, hour, exempt, true, false, true, " 현장 ");
+    }
+
     @Test
     void 근태_구분은_그룹_처리방식만_받고_휴가_설정이_없다() {
-        var trip = new AttendanceCodeCreateRequest("SITE", "현장 출장", null, 50, true, "BUSINESS_TRIP", null);
+        // #373: 근무 인정 구분은 처리방식 WORK 하나이고 동작은 코드 속성이 정한다(옛 BUSINESS_TRIP 등은 V116 에서 WORK 로 합침)
+        var trip = new AttendanceCodeCreateRequest("SITE", "현장 출장", null, 50, true, "WORK", null,
+                work("SCHEDULE", true, true, false, true));
         AttendanceCodeView v = service.create(E, CodeGroups.ATTENDANCE_TYPE, trip);
         assertThat(v.leave()).isNull();
+        assertThat(v.work().workRecognition()).isEqualTo("SCHEDULE");
+        assertThat(v.work().recordExempt()).isTrue();
+        assertThat(v.work().displayName()).isEqualTo("현장");
 
         var wrong = new AttendanceCodeCreateRequest("W", "w", null, 1, true, "COMPANY", null);
         assertThatThrownBy(() -> service.create(E, CodeGroups.ATTENDANCE_TYPE, wrong)).isInstanceOf(CodeException.class);
+        var oldName = new AttendanceCodeCreateRequest("O", "o", null, 1, true, "BUSINESS_TRIP", null,
+                work("SCHEDULE", true, false, false, false));
+        assertThatThrownBy(() -> service.create(E, CodeGroups.ATTENDANCE_TYPE, oldName)).isInstanceOf(CodeException.class);
+    }
+
+    @Test
+    void 근무_인정_구분은_속성이_꼭_있고_사용_단위가_하나는_있어야_한다() {
+        var noWork = new AttendanceCodeCreateRequest("A", "a", null, 1, true, "WORK", null);
+        var noUnit = new AttendanceCodeCreateRequest("B", "b", null, 1, true, "WORK", null,
+                work("RECORD", false, false, false, false));
+        var badRecognition = new AttendanceCodeCreateRequest("C", "c", null, 1, true, "WORK", null,
+                work("SOMETIMES", true, false, false, false));
+        var exceptionWithWork = new AttendanceCodeCreateRequest("D", "d", null, 1, true, "ABSENT", null,
+                work("RECORD", true, false, false, false));
+        var leaveWithWork = new AttendanceCodeCreateRequest("E1", "e", null, 1, true, "COMPANY", dayOnly(true, null),
+                work("RECORD", true, false, false, false));
+        for (var req : List.of(noWork, noUnit, badRecognition, exceptionWithWork)) {
+            assertThatThrownBy(() -> service.create(E, CodeGroups.ATTENDANCE_TYPE, req))
+                    .isInstanceOfSatisfying(CodeException.class,
+                            e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        assertThatThrownBy(() -> service.create(E, LEAVE, leaveWithWork)).isInstanceOf(CodeException.class);
+        verify(works, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void 예외_신청_구분은_속성_없이_지금처럼_추가한다() {
+        var outing = new AttendanceCodeCreateRequest("SHORT_OUT", "짧은 외출", null, 150, true, "OUTING", null);
+        AttendanceCodeView v = service.create(E, CodeGroups.ATTENDANCE_TYPE, outing);
+        assertThat(v.processType()).isEqualTo("OUTING");
+        assertThat(v.work()).isNull();
+        verify(works, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void 근태_구분_속성을_고치고_예외_신청_구분으로_바꾸면_속성을_지운다() {
+        CommonCode c = new CommonCode(E, CodeGroups.ATTENDANCE_TYPE, "DISPATCH", "파견", null, 50, false, "WORK", T0);
+        when(codes.findByEnterCdAndGroupCodeAndCode(E, CodeGroups.ATTENDANCE_TYPE, "DISPATCH"))
+                .thenReturn(Optional.of(c));
+        AttendanceTypeDetail stored = new AttendanceTypeDetail(E, "DISPATCH", T0);
+        stored.change(WorkRecognition.SCHEDULE, true, false, false, true, true, false, true, "파견", T0);
+        when(works.findByEnterCdAndCode(E, "DISPATCH")).thenReturn(Optional.of(stored));
+
+        AttendanceCodeView v = service.update(E, CodeGroups.ATTENDANCE_TYPE, "DISPATCH",
+                new AttendanceCodeUpdateRequest("파견", null, 50, true, "WORK", null, work("RECORD", true, true, true, false)));
+        assertThat(v.active()).isTrue();
+        assertThat(v.work().workRecognition()).isEqualTo("RECORD");
+        assertThat(v.work().unitHour()).isTrue();
+        assertThat(v.work().recordExempt()).isFalse();
+
+        AttendanceCodeView absent = service.update(E, CodeGroups.ATTENDANCE_TYPE, "DISPATCH",
+                new AttendanceCodeUpdateRequest("파견", null, 50, true, "ABSENT", null));
+        assertThat(absent.work()).isNull();
+        verify(works).delete(stored);
+    }
+
+    @Test
+    void 기본_예외_신청_코드는_속성을_받지_않는다() {
+        CommonCode late = new CommonCode(E, CodeGroups.ATTENDANCE_TYPE, "LATE", "지각", null, 120, true, "LATE", T0)
+                .markSystem();
+        when(codes.findByEnterCdAndGroupCodeAndCode(E, CodeGroups.ATTENDANCE_TYPE, "LATE")).thenReturn(Optional.of(late));
+        assertThatThrownBy(() -> service.update(E, CodeGroups.ATTENDANCE_TYPE, "LATE",
+                new AttendanceCodeUpdateRequest("지각", null, 120, true, "LATE", null,
+                        work("RECORD", true, false, false, false))))
+                .isInstanceOf(CodeException.class);
+        AttendanceCodeView v = service.update(E, CodeGroups.ATTENDANCE_TYPE, "LATE",
+                new AttendanceCodeUpdateRequest("늦은 출근", null, 120, true, "LATE", null));
+        assertThat(v.name()).isEqualTo("늦은 출근");
+        assertThat(v.work()).isNull();
+    }
+
+    @Test
+    void 근태_구분을_삭제하면_속성도_지운다() {
+        CommonCode c = new CommonCode(E, CodeGroups.ATTENDANCE_TYPE, "DAY_DUTY", "당직", null, 70, false, "WORK", T0);
+        when(codes.findByEnterCdAndGroupCodeAndCode(E, CodeGroups.ATTENDANCE_TYPE, "DAY_DUTY"))
+                .thenReturn(Optional.of(c));
+        AttendanceTypeDetail d = new AttendanceTypeDetail(E, "DAY_DUTY", T0);
+        d.change(WorkRecognition.NONE, false, false, true, false, true, false, false, "당직", T0);
+        when(works.findByEnterCdAndCode(E, "DAY_DUTY")).thenReturn(Optional.of(d));
+
+        service.delete(E, CodeGroups.ATTENDANCE_TYPE, "DAY_DUTY");
+
+        verify(works).delete(d);
+        verify(codes).delete(c);
+    }
+
+    @Test
+    void 같은_이름_코드를_휴가_종류와_근태_구분에서_함께_켜면_경고한다() {
+        when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(E, CodeGroups.ATTENDANCE_TYPE))
+                .thenReturn(List.of(
+                        new CommonCode(E, CodeGroups.ATTENDANCE_TYPE, "HEALTH_CHECKUP", "건강검진", null, 92, true, "WORK", T0),
+                        new CommonCode(E, CodeGroups.ATTENDANCE_TYPE, "CIVIC_DUTY", "공민권 행사", null, 91, true, "WORK", T0),
+                        new CommonCode(E, CodeGroups.ATTENDANCE_TYPE, "MILITARY_TRAINING", "훈련(예비군·민방위)", null,
+                                90, false, "WORK", T0)));
+        when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(E, LEAVE))
+                .thenReturn(List.of(
+                        new CommonCode(E, LEAVE, "HEALTH_CHECKUP", "건강검진", null, 160, true, "COMPANY", T0),
+                        new CommonCode(E, LEAVE, "CIVIC_DUTY", "공민권 행사", null, 150, false, "COMPANY", T0),
+                        new CommonCode(E, LEAVE, "MILITARY_TRAINING", "훈련(예비군·민방위)", null, 140, true, "COMPANY", T0)));
+        when(usages.countsByCode(any(), any())).thenReturn(Map.of());
+
+        Map<String, Boolean> warn = service.list(E, CodeGroups.ATTENDANCE_TYPE).stream()
+                .collect(java.util.stream.Collectors.toMap(AttendanceCodeView::code,
+                        AttendanceCodeView::sameNameActiveElsewhere));
+        assertThat(warn).containsEntry("HEALTH_CHECKUP", true).containsEntry("CIVIC_DUTY", false)
+                .containsEntry("MILITARY_TRAINING", false);
+        assertThat(service.list(E, LEAVE).stream().filter(AttendanceCodeView::sameNameActiveElsewhere)
+                .map(AttendanceCodeView::code)).containsExactly("HEALTH_CHECKUP");
+    }
+
+    @Test
+    void 근태_구분_속성은_세션_법인_것만_읽는다() {
+        AttendanceTypeDetail mine = new AttendanceTypeDetail(E, "REMOTE", T0);
+        mine.change(WorkRecognition.RECORD, true, false, false, false, true, false, false, "재택", T0);
+        when(works.findByEnterCd(E)).thenReturn(List.of(mine));
+        when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(E, CodeGroups.ATTENDANCE_TYPE))
+                .thenReturn(List.of(new CommonCode(E, CodeGroups.ATTENDANCE_TYPE, "REMOTE", "재택", null, 30, true,
+                        "WORK", T0)));
+        when(usages.countsByCode(any(), any())).thenReturn(Map.of());
+
+        assertThat(service.list(E, CodeGroups.ATTENDANCE_TYPE).get(0).work().displayName()).isEqualTo("재택");
+        verify(works).findByEnterCd(E);
+        verify(works, never()).findByEnterCd("C002");
+        assertThat(service.workDetail("C002", "REMOTE")).isEmpty();
+        assertThatThrownBy(() -> service.list("C002", CodeGroups.ATTENDANCE_TYPE))
+                .isInstanceOfSatisfying(CodeException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
     }
 
     @Test

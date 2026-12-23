@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuPencil, LuPlus, LuRefreshCw, LuShieldAlert, LuTrash2 } from 'react-icons/lu';
 import { Badge, Card, CardHead, Modal, PageHead, Toggle, cx } from '../components/ui';
 import {
-  attendanceCodeApi, ATTENDANCE_GROUPS, PROCESS_TYPES, USER_LEAVE_PROCESS_TYPES, processLabel, validateLeave,
+  attendanceCodeApi, ATTENDANCE_GROUPS, PROCESS_TYPES, USER_LEAVE_PROCESS_TYPES, WORK_RECOGNITIONS, processLabel, validateLeave,
+  validateWork, workRecognitionLabel,
   type AttendanceCode, type AttendanceCodeApi, type AttendanceGroup, type LeaveDetail, type LeaveDetailInput, type LegalValue,
+  type WorkDetail, type WorkRecognition,
 } from '../api/attendanceCodes';
 import { codeApi, MAX_SORT_ORDER, validateCode, type CodeApi } from '../api/codes';
 import { invalidateCodes } from '../hooks/useCodes';
@@ -39,7 +41,32 @@ interface Draft {
   code: string; name: string; description: string; sortOrder: string; active: boolean; processType: string;
   unitDay: boolean; unitHalfDay: boolean; unitQuarterDay: boolean; unitHour: boolean; paid: boolean | null; proofRequired: boolean;
   annualLimit: string; displayName: string; hideReason: boolean; minConsecutive: string; maxConsecutive: string;
+  /** 근태 구분(처리방식 WORK) 속성(#373) */
+  work: WorkDetail;
 }
+/** 새 근태 구분의 기본 속성: 출퇴근 기록대로·종일·결재 필요. */
+const DEFAULT_WORK: WorkDetail = {
+  workRecognition: 'RECORD', unitDay: true, unitHalfDay: false, unitHour: false, recordExempt: false,
+  approvalRequired: true, proofRequired: false, placeRequired: false, displayName: null,
+};
+type WorkFlag = 'unitDay' | 'unitHalfDay' | 'unitHour' | 'recordExempt' | 'approvalRequired' | 'proofRequired' | 'placeRequired';
+const WORK_UNITS: { key: WorkFlag; label: string; hint: string }[] = [
+  { key: 'unitDay', label: '종일', hint: '하루 전체' },
+  { key: 'unitHalfDay', label: '반일', hint: '오전·오후' },
+  { key: 'unitHour', label: '시간', hint: '시작·끝 시각을 입력해요' },
+];
+const WORK_OPTIONS: { key: WorkFlag; label: string; hint: string }[] = [
+  { key: 'recordExempt', label: '출퇴근 기록 면제', hint: '미출근·퇴근 누락으로 표시하지 않아요' },
+  { key: 'approvalRequired', label: '신청·결재 필요', hint: '' },
+  { key: 'proofRequired', label: '증빙 필요', hint: '' },
+  { key: 'placeRequired', label: '장소 입력', hint: '출장지 등' },
+];
+const workText = (w: WorkDetail) => [
+  workRecognitionLabel(w.workRecognition),
+  WORK_UNITS.filter((u) => w[u.key]).map((u) => u.label).join('·'),
+  ...WORK_OPTIONS.filter((o) => w[o.key]).map((o) => o.label),
+  w.displayName ? `근태표 '${w.displayName}'` : null,
+].filter(Boolean).join(' · ');
 type Editing = { mode: 'create' } | { mode: 'edit'; code: AttendanceCode };
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -49,7 +76,7 @@ const emptyDraft = (group: AttendanceGroup, sortOrder: number): Draft => ({
   code: '', name: '', description: '', sortOrder: String(sortOrder), active: true,
   processType: group === 'LEAVE_TYPE' ? 'COMPANY' : PROCESS_TYPES.ATTENDANCE_TYPE[0].value,
   unitDay: true, unitHalfDay: false, unitQuarterDay: false, unitHour: false, paid: true, proofRequired: false, annualLimit: '',
-  displayName: '', hideReason: true, minConsecutive: '', maxConsecutive: '',
+  displayName: '', hideReason: true, minConsecutive: '', maxConsecutive: '', work: DEFAULT_WORK,
 });
 const numText = (n: number | null | undefined) => (n == null ? '' : String(n));
 const draftOf = (c: AttendanceCode): Draft => ({
@@ -58,6 +85,7 @@ const draftOf = (c: AttendanceCode): Draft => ({
   unitHour: c.leave?.unitHour ?? false, paid: c.leave?.paid ?? null, proofRequired: c.leave?.proofRequired ?? false,
   annualLimit: numText(c.leave?.annualLimitDays), displayName: c.leave?.displayName ?? '', hideReason: c.leave?.hideReason ?? true,
   minConsecutive: numText(c.leave?.minConsecutiveDays), maxConsecutive: numText(c.leave?.maxConsecutiveDays),
+  work: c.work ?? DEFAULT_WORK,
 });
 const numOrNull = (s: string) => (s.trim() === '' ? null : Number(s));
 const decimalOnly = (s: string) => s.replace(/[^0-9.]/g, '');
@@ -128,9 +156,12 @@ export function AttendanceCodeManager({ api, usageApi, toast, canWrite = true, c
       displayName: draft.displayName.trim() || null, hideReason: draft.hideReason,
       minConsecutiveDays: numOrNull(draft.minConsecutive), maxConsecutiveDays: numOrNull(draft.maxConsecutive),
     } : null;
-    const input = { name: draft.name, description: draft.description.trim() || null, sortOrder, active: draft.active, processType: draft.processType, leave };
+    const work: WorkDetail | null = !isLeave && draft.processType === 'WORK'
+      ? { ...draft.work, displayName: draft.work.displayName?.trim() || null } : null;
+    const input = { name: draft.name, description: draft.description.trim() || null, sortOrder, active: draft.active, processType: draft.processType, leave, work };
     const err = validateCode(editing.mode === 'create' ? { ...input, code: draft.code } : input)
-      ?? (leave && validateLeave(draft.processType, leave, !!editingSystem));
+      ?? (leave && validateLeave(draft.processType, leave, !!editingSystem))
+      ?? (work && validateWork(work));
     if (err) { setFormError(err); return; }
     setSaving(true);
     try {
@@ -171,14 +202,14 @@ export function AttendanceCodeManager({ api, usageApi, toast, canWrite = true, c
     <>
       <PageHead
         title="근태코드 관리"
-        sub="휴가 종류와 근태 구분(출장·외근·재택·교육)을 관리해요. 연차·법정휴가는 법령 기준값을 따라요"
+        sub="휴가 종류와 근태 구분(출장·외근·재택·교육 등)을 관리해요. 연차·법정휴가는 법령 기준값을 따라요"
         right={<button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>}
       />
 
       <Card i={1}>
         <CardHead
           title={ATTENDANCE_GROUPS.find((g) => g.group === group)!.label}
-          sub={isLeave ? '연차·법정휴가는 기본 코드라 삭제할 수 없어요. 회사 약정휴가·무급휴가를 추가할 수 있어요' : '근무로 인정되는(근로시간에 넣는) 구분이에요'}
+          sub={isLeave ? '연차·법정휴가는 기본 코드라 삭제할 수 없어요. 회사 약정휴가·무급휴가를 추가할 수 있어요' : '근무 인정 구분은 코드마다 근무 인정 방식·사용 단위·출퇴근 기록 면제를 정해요. 예시 코드는 켜서 쓰거나 지워도 돼요'}
           right={canWrite && <button className="btn btn--primary" onClick={openCreate} disabled={codes === null}><LuPlus /> 코드 추가</button>}
         />
         <div className="emp-tabs" role="tablist" aria-label="근태코드 그룹">
@@ -195,7 +226,7 @@ export function AttendanceCodeManager({ api, usageApi, toast, canWrite = true, c
           <div className="table-wrap">
           <table className="code-table table--cards">
             <thead>
-              <tr><th>순서</th><th>코드값</th><th>코드명</th><th>처리방식</th>{isLeave && <th className="hide-sm">설정</th>}<th>사용 중</th><th /></tr>
+              <tr><th>순서</th><th>코드값</th><th>코드명</th><th>처리방식</th><th className="hide-sm">설정</th><th>사용 중</th><th /></tr>
             </thead>
             <tbody>
               {codes.map((c) => {
@@ -204,8 +235,15 @@ export function AttendanceCodeManager({ api, usageApi, toast, canWrite = true, c
                   <tr key={c.code} className={cx(!c.active && 'off')}>
                     <td className="num" data-label="순서">{c.sortOrder}</td>
                     <td data-label="코드값"><code>{c.code}</code></td>
-                    <td className="table__main">{c.name} {c.system && <Badge tone="blue">기본</Badge>} {!c.active && <Badge tone="amber">사용 중지</Badge>}</td>
+                    <td className="table__main">{c.name} {c.system && <Badge tone="blue">기본</Badge>} {!c.active && <Badge tone="amber">사용 중지</Badge>}
+                      {c.sameNameActiveElsewhere && (
+                        <span title={`같은 이름 코드를 ${isLeave ? '근태 구분' : '휴가 종류'}에서도 쓰고 있어요. 한쪽만 켜 주세요`}>
+                          <Badge tone="red">{isLeave ? '근태 구분' : '휴가 종류'}에도 켜짐</Badge>
+                        </span>
+                      )}
+                    </td>
                     <td data-label="처리방식">{processLabel(group, c.processType)}</td>
+                    {!isLeave && <td className="hide-sm muted sm">{c.work && workText(c.work)}</td>}
                     {isLeave && (
                       <td className="hide-sm muted sm">
                         {c.leave && [
@@ -265,6 +303,46 @@ export function AttendanceCodeManager({ api, usageApi, toast, canWrite = true, c
             <span className="field__label">설명 (선택)</span>
             <textarea className="input" rows={2} value={draft.description} maxLength={500} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
           </label>
+
+          {!isLeave && draft.processType === 'WORK' && (
+            <>
+              <label className="field">
+                <span className="field__label">근무 인정 방식</span>
+                <select className="input" aria-label="근무 인정 방식" value={draft.work.workRecognition}
+                  onChange={(e) => setDraft({ ...draft, work: { ...draft.work, workRecognition: e.target.value as WorkRecognition } })}>
+                  {WORK_RECOGNITIONS.map((w) => <option key={w.value} value={w.value}>{w.label}</option>)}
+                </select>
+                <span className="muted sm">{WORK_RECOGNITIONS.find((w) => w.value === draft.work.workRecognition)?.hint}</span>
+              </label>
+              <div className="field">
+                <span className="field__label">사용 단위 (하나 이상)</span>
+                <ul className="settings-list">
+                  {WORK_UNITS.map((u) => (
+                    <li key={u.key}>
+                      <div className="grow"><strong>{u.label}</strong> <span className="muted sm">{u.hint}</span></div>
+                      <Toggle checked={draft.work[u.key]} onChange={(v) => setDraft({ ...draft, work: { ...draft.work, [u.key]: v } })} label={`${u.label} 단위 사용`} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="field">
+                <span className="field__label">신청·기록</span>
+                <ul className="settings-list">
+                  {WORK_OPTIONS.map((o) => (
+                    <li key={o.key}>
+                      <div className="grow"><strong>{o.label}</strong> {o.hint && <span className="muted sm">{o.hint}</span>}</div>
+                      <Toggle checked={draft.work[o.key]} onChange={(v) => setDraft({ ...draft, work: { ...draft.work, [o.key]: v } })} label={o.label} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <label className="field">
+                <span className="field__label">근태 현황·근태표에 보일 이름 (비우면 코드명)</span>
+                <input className="input" aria-label="근태표 표시 이름" value={draft.work.displayName ?? ''} maxLength={50} placeholder="예: 출장"
+                  onChange={(e) => setDraft({ ...draft, work: { ...draft.work, displayName: e.target.value } })} />
+              </label>
+            </>
+          )}
 
           {isLeave && (
             <>

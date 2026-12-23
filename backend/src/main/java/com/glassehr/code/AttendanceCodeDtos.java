@@ -43,13 +43,51 @@ public final class AttendanceCodeDtos {
     }
 
     /**
+     * 근태 구분(처리방식 WORK) 코드별 속성(#373).
+     *
+     * @param workRecognition SCHEDULE(근무일정대로 인정·간주)·RECORD(출퇴근 기록대로)·NONE(근무로 보지 않음)
+     * @param recordExempt    출퇴근 기록 면제(미출근·퇴근 누락 표시 안 함)
+     * @param displayName     근태 현황·근태표 칸 이름. null = 코드명
+     */
+    public record WorkDetail(String workRecognition, boolean unitDay, boolean unitHalfDay, boolean unitHour,
+            boolean recordExempt, boolean approvalRequired, boolean proofRequired, boolean placeRequired,
+            String displayName) {
+    }
+
+    /** 근태 구분 속성 입력. */
+    public record WorkDetailRequest(
+            @NotNull(message = "근무 인정 방식을 골라 주세요")
+            @Pattern(regexp = "SCHEDULE|RECORD|NONE", message = "근무 인정 방식은 SCHEDULE·RECORD·NONE 중 하나예요")
+            String workRecognition,
+            @NotNull(message = "종일 사용 여부를 정해 주세요") Boolean unitDay,
+            @NotNull(message = "반일 사용 여부를 정해 주세요") Boolean unitHalfDay,
+            @NotNull(message = "시간 단위 사용 여부를 정해 주세요") Boolean unitHour,
+            @NotNull(message = "출퇴근 기록 면제 여부를 정해 주세요") Boolean recordExempt,
+            @NotNull(message = "신청·결재 필요 여부를 정해 주세요") Boolean approvalRequired,
+            @NotNull(message = "증빙 필요 여부를 정해 주세요") Boolean proofRequired,
+            @NotNull(message = "장소 입력 여부를 정해 주세요") Boolean placeRequired,
+            @Size(max = 50, message = "표시 이름은 50자 이내로 써 주세요")
+            String displayName) {
+    }
+
+    /**
      * 근태코드 한 줄.
      *
      * @param system     기본 코드(삭제 불가)
      * @param leave      휴가 종류(LEAVE_TYPE)의 상세 설정. 근태 구분은 null
+     * @param work       근태 구분(처리방식 WORK)의 속성. 그 밖에는 null(#373)
+     * @param sameNameActiveElsewhere 사용 중이고, 다른 그룹(휴가 종류↔근태 구분)에도 같은 이름의 사용 중 코드가 있음(#373 경고)
      */
     public record AttendanceCodeView(String groupCode, String code, String name, String description, int sortOrder,
-            boolean active, boolean system, String processType, boolean inUse, long usageCount, LeaveDetail leave) {
+            boolean active, boolean system, String processType, boolean inUse, long usageCount, LeaveDetail leave,
+            WorkDetail work, boolean sameNameActiveElsewhere) {
+
+        public AttendanceCodeView(String groupCode, String code, String name, String description, int sortOrder,
+                boolean active, boolean system, String processType, boolean inUse, long usageCount,
+                LeaveDetail leave) {
+            this(groupCode, code, name, description, sortOrder, active, system, processType, inUse, usageCount, leave,
+                    null, false);
+        }
     }
 
     /** 휴가 종류 상세 설정 입력. 성별 제한·법정 근거는 마이그레이션으로만 정한다. */
@@ -105,7 +143,14 @@ public final class AttendanceCodeDtos {
             Boolean active,
             @NotBlank(message = "처리방식을 골라 주세요")
             String processType,
-            @Valid LeaveDetailRequest leave) {
+            @Valid LeaveDetailRequest leave,
+            /* 근태 구분(처리방식 WORK)의 속성(#373). WORK 이면 꼭 있어야 하고 그 밖에는 없어야 한다. */
+            @Valid WorkDetailRequest work) {
+
+        public AttendanceCodeCreateRequest(String code, String name, String description, Integer sortOrder,
+                Boolean active, String processType, LeaveDetailRequest leave) {
+            this(code, name, description, sortOrder, active, processType, leave, null);
+        }
     }
 
     /** 근태코드 수정. 코드값은 바꾸지 않는다. 기본 코드는 처리방식·유급·한도를 바꿀 수 없다. */
@@ -123,6 +168,13 @@ public final class AttendanceCodeDtos {
             Boolean active,
             @NotBlank(message = "처리방식을 골라 주세요")
             String processType,
-            @Valid LeaveDetailRequest leave) {
+            @Valid LeaveDetailRequest leave,
+            /* 근태 구분(처리방식 WORK)의 속성(#373). */
+            @Valid WorkDetailRequest work) {
+
+        public AttendanceCodeUpdateRequest(String name, String description, Integer sortOrder, Boolean active,
+                String processType, LeaveDetailRequest leave) {
+            this(name, description, sortOrder, active, processType, leave, null);
+        }
     }
 }
