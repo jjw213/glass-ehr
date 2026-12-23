@@ -212,6 +212,13 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                     }
                     if (closed(date) || (out != null && closed(out.toLocalDate()))) {
                         row.error(YearMonth.from(date) + " 근태가 마감되어 가져올 수 없어요");
+                    } else {
+                        // 다시 가져오면 같은 날의 기존 가져오기 기록(자정 넘긴 퇴근 포함)을 지우므로 그 달도 열려 있어야 한다.
+                        store.importedMonths(enterCd, e.getEmpId(), date).stream()
+                                .filter(m -> locked.computeIfAbsent(m,
+                                        k -> periods.isLocked(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, k)))
+                                .findFirst()
+                                .ifPresent(m -> row.error(m + " 근태가 마감되어 이 날의 기존 가져오기 기록을 바꿀 수 없어요"));
                     }
                     int policy = conflictPolicy.computeIfAbsent(date,
                             d -> settings.value(enterCd, EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT, d));

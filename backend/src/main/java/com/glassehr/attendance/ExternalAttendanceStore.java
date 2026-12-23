@@ -116,6 +116,13 @@ public class ExternalAttendanceStore {
                 + " AND import_date = ?", enterCd, empId, Date.valueOf(importDate));
     }
 
+    /** 다시 가져오면 지워질 그 사원·날짜의 기존 가져오기 기록의 근무일(자정 넘긴 퇴근 포함) 달. */
+    public List<java.time.YearMonth> importedMonths(String enterCd, long empId, LocalDate importDate) {
+        return jdbc.query("SELECT DISTINCT TRUNC(work_date, 'MM') FROM attendance_punch WHERE enter_cd = ?"
+                + " AND emp_id = ? AND source = 'IMPORT' AND import_date = ?", (rs, i) -> java.time.YearMonth.from(
+                        rs.getDate(1).toLocalDate()), enterCd, empId, Date.valueOf(importDate));
+    }
+
     /** 가져온 출퇴근 한 건. work_date 는 punched_at 의 날짜(V021 ck_punch_work_date_same). */
     public long insertImported(String enterCd, long empId, AttendancePunch.Type type, LocalDateTime punchedAt,
             LocalDate importDate, String actor, LocalDateTime now) {

@@ -160,6 +160,19 @@ class ExternalAttendanceImportTargetTest {
     }
 
     @Test
+    void 다시_가져오면_지워질_기존_자정넘김_퇴근의_달이_마감되었으면_거부한다() {
+        // 기존 IMPORT: 1/31 22:00 ~ 2/1 06:00. 2월은 마감, 1월은 열림. 1/31 22:00~23:00 으로 다시 가져오면 2/1 퇴근을 지우게 된다.
+        when(periods.isLocked("C001", WorkPeriodKind.ATTENDANCE_MONTH, YearMonth.of(2026, 2))).thenReturn(true);
+        when(store.importedMonths("C001", 1L, LocalDate.of(2026, 1, 31)))
+                .thenReturn(List.of(YearMonth.of(2026, 1), YearMonth.of(2026, 2)));
+        Preview p = svc.preview(target, "C001", file(
+                row("X0001", "2026-01-31", "출근", "22:00", "23:00"),
+                row("X0001", "2026-01-30", "출근", "09:00", "18:00")));
+        assertThat(p.rows().get(0).errors()).anyMatch(s -> s.contains("2026-02") && s.contains("기존 가져오기"));
+        assertThat(p.rows().get(1).errors()).isEmpty();
+    }
+
+    @Test
     void 휴가_칸과_대조용_분_형식을_검사한다() {
         Preview p = svc.preview(target, "C001", file(
                 String.join(",", "X0001", "2026-11-02", "출근", "09:00", "18:00", "", "반반차", "", "", "", "", "", ""),

@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -30,8 +31,12 @@ public class ExternalAttendanceMappingService {
     private final EmployeeRepository employees;
     private final Clock clock;
 
-    public ExternalAttendanceMappingService(ExternalAttendanceStore store, EmployeeRepository employees,
-            Clock clock) {
+    @Autowired
+    public ExternalAttendanceMappingService(ExternalAttendanceStore store, EmployeeRepository employees) {
+        this(store, employees, Clock.system(ZoneId.of("Asia/Seoul")));
+    }
+
+    ExternalAttendanceMappingService(ExternalAttendanceStore store, EmployeeRepository employees, Clock clock) {
         this.store = store;
         this.employees = employees;
         this.clock = clock.withZone(ZoneId.of("Asia/Seoul"));
