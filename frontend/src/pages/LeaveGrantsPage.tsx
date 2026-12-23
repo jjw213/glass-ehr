@@ -22,7 +22,7 @@ import { LeaveLedgerTab } from './LeaveLedgerTab';
 export const canManageLeaveGrants = (permissions: readonly string[]) => permissions.includes('LEAVE_GRANT_MANAGE');
 
 /**
- * 근태관리 > 휴가 부여 관리(#343). 탭 화면: [발생 규칙], [직원별 부여·잔여](#344). 수동 부여 탭은 뒤 이슈.
+ * 근태관리 > 휴가 부여 관리(#343). 탭 화면: [발생 규칙], [직원별 부여·잔여](#344, 수동 부여·조정·CSV 일괄 부여 #345).
  * 서버: LeaveGrantController(#160). 규칙은 회사 약정휴가·무급휴가에만 쓰고, 법정 연차는 근로기준법 제60조 계산으로 따로 발생한다.
  */
 export function LeaveGrantsPage() {
@@ -63,7 +63,8 @@ export function LeaveGrantManager(props: {
         ))}
       </div>
       {tab === 'rules' && <GrantRulesTab {...props} />}
-      {tab === 'ledger' && <LeaveLedgerTab api={props.api} codeApi={props.codeApi} toast={props.toast} orgApi={props.orgApi} today={props.today} />}
+      {tab === 'ledger' && <LeaveLedgerTab api={props.api} codeApi={props.codeApi} toast={props.toast} orgApi={props.orgApi} today={props.today}
+        canWrite={props.canWrite} />}
     </>
   );
 }

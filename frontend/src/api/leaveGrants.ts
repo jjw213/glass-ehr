@@ -4,6 +4,7 @@
  * (근로기준법 제60조 계산으로 연차 원장이 자동 발생).
  */
 import { IN_USE_MESSAGE, type UsagePage, type UsageSummary } from './codes';
+import { upload } from './employeeImport';
 import { call } from './http';
 import { EMPTY_TARGET_RULE, type TargetRule } from './targetRules';
 import { ApiError } from './types';
@@ -52,6 +53,23 @@ export interface LedgerEntry {
   memo: string | null; createdBy: string | null;
 }
 export interface LedgerView { empId: number; grants: GrantBalance[]; entries: LedgerEntry[] }
+/** 수동 부여(#345). 백엔드 LeaveGrantService.GrantRequest. validTo 필수, 일수는 0.5일 단위(서버가 검사). */
+export interface GrantInput { empId: number; leaveTypeCode: string; days: number; validFrom: string; validTo: string; memo: string | null }
+/** 발생분 조정. days 양수 = 더하기, 음수 = 빼기. memo(사유) 필수. 백엔드 LeaveGrantService.AdjustRequest */
+export interface AdjustInput { days: number; memo: string }
+/** CSV 일괄 부여 결과. 백엔드 LeaveGrantService.ImportResult. 틀린 행이 있으면 400 이고 하나도 넣지 않는다. */
+export interface GrantImportResult { granted: number }
+
+/** CSV 일괄 부여 머리줄(백엔드 LeaveGrantService.IMPORT_HEADER). */
+export const GRANT_IMPORT_HEADER = '사번,휴가코드,일수,시작일,종료일,메모';
+/** UTF-8 BOM(엑셀이 한글 CSV 를 알아보게). 소스에 보이지 않는 글자를 직접 쓰지 않으려고 코드값으로 만든다. */
+const BOM = String.fromCharCode(0xfeff);
+export const stripBom = (s: string) => (s.startsWith(BOM) ? s.slice(1) : s);
+/** 양식 파일: UTF-8 BOM(엑셀 한글) + 머리줄 + 예시 주석 줄(첫 칸이 # 이면 서버가 건너뛴다, ImportCsv.COMMENT). */
+export function grantImportTemplate(): Blob {
+  const example = '#E0001,CONDOLENCE,3,2027-01-01,2027-12-31,예시 줄이에요(첫 칸이 #이면 올려도 등록되지 않아요)';
+  return new Blob([`${BOM}${GRANT_IMPORT_HEADER}\r\n${example}\r\n`], { type: 'text/csv;charset=utf-8' });
+}
 
 export interface LeaveGrantApi {
   rules(): Promise<LeaveGrantRule[]>;
@@ -62,6 +80,9 @@ export interface LeaveGrantApi {
   usageRows(ruleId: number, table: string, page: number): Promise<UsagePage>;
   ledgerSummary(query: LedgerSummaryQuery): Promise<LedgerSummaryPage>;
   ledger(empId: number): Promise<LedgerView>;
+  grant(input: GrantInput): Promise<LedgerEntry>;
+  adjust(grantId: number, input: AdjustInput): Promise<LedgerEntry>;
+  importGrants(file: File): Promise<GrantImportResult>;
 }
 
 const BASE = '/attendance/leave-grant-rules';
@@ -85,7 +106,20 @@ export const httpLeaveGrantApi: LeaveGrantApi = {
   usageRows: (ruleId, table, page) => call('GET', `${BASE}/${ruleId}/usages?table=${encodeURIComponent(table)}&page=${page}`),
   ledgerSummary: (q) => call('GET', `${LEDGER_BASE}/summary?${summaryParams(q)}`),
   ledger: (empId) => call('GET', `${LEDGER_BASE}?empId=${empId}`),
+  grant: (input) => call('POST', `${LEDGER_BASE}/grants`, input),
+  adjust: (grantId, input) => call('POST', `${LEDGER_BASE}/grants/${grantId}/adjust`, input),
+  importGrants: (file) => upload(`${LEDGER_BASE}/grants/import`, file),
 };
+
+/**
+ * CSV 일괄 부여 400 문구("틀린 행이 2개 있어 하나도 넣지 않았어요. 2행: 없는 사번이에요 / 3행: …")를
+ * 요약과 줄별 오류로 나눈다. 형식이 다르면(머리줄 오류 등) 문구 전체를 요약으로 둔다.
+ */
+export function splitImportError(message: string): { summary: string; rows: string[] } {
+  const m = /^(.+?요\.)\s+(\d+행: [\s\S]*)$/.exec(message);
+  if (!m) return { summary: message, rows: [] };
+  return { summary: m[1], rows: m[2].split(' / ') };
+}
 
 /** 원장 일수 문자열("11/2", "-1") → 화면 표시("5.5", "-1"). 휴가 일수라 금액 계산이 아니다. */
 export function daysText(s: string): string {
@@ -185,6 +219,7 @@ export function createMockLeaveGrantApi(opts: {
   const usages = structuredClone(opts.usages ?? { 1: [{ empNo: 'E0001', name: '김예시', date: '2026-03-02' }] });
   const rowsVisible = opts.rowsVisible ?? true;
   let nextId = Math.max(0, ...rules.map((r) => r.ruleId)) + 1;
+  let nextEntryId = Math.max(0, ...Object.values(ledgers).flatMap((l) => l.entries.map((e) => e.entryId))) + 1;
   const find = (id: number) => {
     const r = rules.find((x) => x.ruleId === id);
     if (!r) throw new ApiError(404, '휴가 발생 규칙이 없어요');
@@ -247,8 +282,87 @@ export function createMockLeaveGrantApi(opts: {
       if (!summaryRows.some((r) => r.empId === empId)) throw new ApiError(404, '사원이 없어요');
       return structuredClone(ledgers[empId] ?? { empId, grants: [], entries: [] });
     },
+    async grant(input) {
+      return structuredClone(addGrant(input, 'MANUAL'));
+    },
+    async adjust(grantId, input) {
+      const l = Object.values(ledgers).find((x) => x.grants.some((g) => g.grantId === grantId));
+      const g = l?.grants.find((x) => x.grantId === grantId);
+      if (!l || !g) throw new ApiError(404, '발생분이 없어요');
+      if (!Number.isFinite(input.days) || input.days === 0) throw new ApiError(400, '조정 일수를 0이 아닌 값으로 넣어 주세요');
+      if (!input.memo.trim()) throw new ApiError(400, '조정 사유를 넣어 주세요');
+      if (!isHalfDays(input.days)) throw new ApiError(400, '일수는 0.5일 단위로 넣어 주세요');
+      if (g.expired) throw new ApiError(409, '소멸된 발생분은 조정할 수 없어요');
+      const d = Math.round(input.days * 2);
+      if (halves(g.remaining) + d < 0) throw new ApiError(409, `남은 일수(${g.remaining}일)보다 많이 줄일 수 없어요`);
+      g.granted = fromHalves(halves(g.granted) + d);
+      g.remaining = fromHalves(halves(g.remaining) + d);
+      const e: LedgerEntry = { entryId: nextEntryId++, leaveTypeCode: g.leaveTypeCode, entryType: 'ADJUST', source: 'MANUAL', grantId,
+        ruleId: null, requestId: null, entryDate: today(), days: fromHalves(d), validFrom: null, validTo: null, memo: input.memo.trim(), createdBy: 'demo' };
+      l.entries.push(e);
+      bumpSummary(l.empId, g.leaveTypeCode, d);
+      return structuredClone(e);
+    },
+    async importGrants(file) {
+      const lines = stripBom(await readText(file)).split(/\r?\n/);
+      if (lines[0]?.split(',').slice(0, 6).map((s) => s.trim()).join(',') !== GRANT_IMPORT_HEADER) {
+        throw new ApiError(400, `첫 줄은 ${GRANT_IMPORT_HEADER} 이어야 해요`);
+      }
+      const parsed: GrantInput[] = [];
+      const errors: string[] = [];
+      lines.slice(1).forEach((line, i) => {
+        const c = line.split(',').map((s) => s.trim());
+        if (c.every((s) => !s) || c[0].startsWith('#')) return;
+        const emp = summaryRows.find((r) => r.empNo === c[0]);
+        const days = Number(c[2]);
+        if (c.length < 5) errors.push(`${i + 2}행: 칸이 모자라요`);
+        else if (!emp) errors.push(`${i + 2}행: 없는 사번이에요`);
+        else if (!c[2] || !isHalfDays(days) || days <= 0) errors.push(`${i + 2}행: 일수는 0.5일 단위 양수로 넣어 주세요`);
+        else if (!DATE.test(c[3]) || !DATE.test(c[4]) || c[4] < c[3]) errors.push(`${i + 2}행: 시작일·종료일을 YYYY-MM-DD 로 넣어 주세요`);
+        else parsed.push({ empId: emp.empId, leaveTypeCode: c[1], days, validFrom: c[3], validTo: c[4], memo: c[5] || null });
+      });
+      if (errors.length > 0) throw new ApiError(400, `틀린 행이 ${errors.length}개 있어 하나도 넣지 않았어요. ${errors.join(' / ')}`);
+      if (parsed.length === 0) throw new ApiError(400, '넣을 행이 없어요');
+      parsed.forEach((p) => addGrant(p, 'IMPORT'));
+      return { granted: parsed.length };
+    },
   };
+
+  function addGrant(input: GrantInput, source: 'MANUAL' | 'IMPORT'): LedgerEntry {
+    if (!summaryRows.some((r) => r.empId === input.empId)) throw new ApiError(404, '사원이 없어요');
+    if (!input.leaveTypeCode) throw new ApiError(400, '휴가 종류를 골라 주세요');
+    if (!(input.days > 0) || !isHalfDays(input.days)) throw new ApiError(400, '일수는 0.5일 단위 양수로 넣어 주세요');
+    if (!DATE.test(input.validFrom) || !DATE.test(input.validTo)) throw new ApiError(400, '시작일·종료일을 YYYY-MM-DD 로 넣어 주세요');
+    if (input.validTo < input.validFrom) throw new ApiError(400, '종료일은 시작일과 같거나 뒤여야 해요');
+    const l = (ledgers[input.empId] ??= { empId: input.empId, grants: [], entries: [] });
+    const d = fromHalves(Math.round(input.days * 2));
+    const e: LedgerEntry = { entryId: nextEntryId++, leaveTypeCode: input.leaveTypeCode, entryType: 'GRANT', source, grantId: null, ruleId: null,
+      requestId: null, entryDate: today(), days: d, validFrom: input.validFrom, validTo: input.validTo, memo: input.memo, createdBy: 'demo' };
+    l.entries.push(e);
+    l.grants.push({ grantId: e.entryId, leaveTypeCode: input.leaveTypeCode, validFrom: input.validFrom, validTo: input.validTo,
+      granted: d, used: '0', remaining: d, expired: false });
+    bumpSummary(input.empId, input.leaveTypeCode, Math.round(input.days * 2));
+    return e;
+  }
+  function bumpSummary(empId: number, code: string, h: number) {
+    const row = summaryRows.find((r) => r.empId === empId)!;
+    let t = row.leaves.find((x) => x.leaveTypeCode === code);
+    if (!t) { t = { leaveTypeCode: code, granted: '0', used: '0', remaining: '0', pending: '0' }; row.leaves.push(t); }
+    t.granted = fromHalves(halves(t.granted) + h);
+    t.remaining = fromHalves(halves(t.remaining) + h);
+  }
 }
+
+/** 원장 분수 문자열("9/2") ↔ 반일 단위 정수(가짜 백엔드 전용, 휴가 일수라 금액 아님). */
+const halves = (s: string) => { const [n, d] = s.split('/'); return Math.round((Number(n) / Number(d ?? 1)) * 2); };
+const fromHalves = (h: number) => (h % 2 === 0 ? String(h / 2) : `${h}/2`);
+/** 파일 내용을 글자로(가짜 백엔드·테스트용). 화면 테스트 환경(jsdom)의 Blob 에는 text() 가 없어 FileReader 를 쓴다. */
+export const readText = (b: Blob) => new Promise<string>((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result));
+  r.onerror = () => reject(r.error);
+  r.readAsText(b);
+});
 
 /** 데모 직원별 요약·원장(명백한 가짜 사원). */
 const DEMO_SUMMARY: LedgerSummaryRow[] = [
