@@ -70,6 +70,10 @@ public class WorkPattern {
     @Column(name = "use_yn", nullable = false)
     private Boolean active;
 
+    /** 1주 시작 요일 덮어쓰기(#355, V112, ISO 1=월~7=일). null 이면 법인 기본값(EnterSettingKey.WEEK_START_DAY). */
+    @Column(name = "week_start_dow")
+    private Integer weekStartDow;
+
     @Column(name = "note")
     private String note;
 
@@ -110,6 +114,17 @@ public class WorkPattern {
         this.dayTypes = spec.dayTypes();
         this.dailyContractMinutes = computed.dailyContractMinutes();
         this.weeklyContractMinutes = computed.weeklyContractMinutes();
+    }
+
+    public Integer getWeekStartDow() {
+        return weekStartDow;
+    }
+
+    void changeWeekStartDow(Integer weekStartDow) {
+        if (weekStartDow != null && (weekStartDow < 1 || weekStartDow > 7)) {
+            throw new IllegalArgumentException("1주 시작 요일은 1(월)~7(일)이어야 해요: " + weekStartDow);
+        }
+        this.weekStartDow = weekStartDow;
     }
 
     void changeWorkerType(WorkerType workerType) {

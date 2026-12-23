@@ -740,6 +740,13 @@ public class OracleItSchemaConfig {
         // #343: 휴가 부여 관리 화면 메뉴·화면 권한 행. 스크립트가 이미 있는 행을 건너뛰므로 매번 돌려도 된다.
         new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V111__leave_grants_screen.sql"))
                 .execute(dataSource);
+        Integer weekStart = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'WORK_PATTERN' AND column_name = 'WEEK_START_DOW'", Integer.class);
+        if (weekStart == null || weekStart == 0) {
+            // #355: 근무유형별 1주 시작 요일
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V112__work_pattern_week_start.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

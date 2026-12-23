@@ -55,18 +55,21 @@ public class AttendanceStatusService {
     private final OrgDeptService org;
     private final AttendanceRecordPolicyService recordPolicies;
     private final WorkSummaryOverrideService overrides;
+    private final WeekStartService weekStarts;
     private final Clock clock;
 
     @Autowired
     public AttendanceStatusService(DailyWorkSummaryMapper mapper, WorkHoursService workHours, LeaveService leaves,
             EmployeeRepository employees, OrgDeptService org, AttendanceRecordPolicyService recordPolicies,
-            WorkSummaryOverrideService overrides) {
-        this(mapper, workHours, leaves, employees, org, recordPolicies, overrides, Clock.system(WorkHoursService.SEOUL));
+            WorkSummaryOverrideService overrides, WeekStartService weekStarts) {
+        this(mapper, workHours, leaves, employees, org, recordPolicies, overrides, weekStarts,
+                Clock.system(WorkHoursService.SEOUL));
     }
 
     AttendanceStatusService(DailyWorkSummaryMapper mapper, WorkHoursService workHours, LeaveService leaves,
             EmployeeRepository employees, OrgDeptService org, AttendanceRecordPolicyService recordPolicies,
-            WorkSummaryOverrideService overrides, Clock clock) {
+            WorkSummaryOverrideService overrides, WeekStartService weekStarts, Clock clock) {
+        this.weekStarts = weekStarts;
         this.mapper = mapper;
         this.workHours = workHours;
         this.leaves = leaves;
@@ -440,13 +443,18 @@ public class AttendanceStatusService {
         Map<LocalDate, AttendanceRecordPolicyService.VersionView> modes =
                 recordPolicies.versionsByDate(enterCd, empId, from, end);
         java.util.Set<LocalDate> targets = new java.util.HashSet<>();
+        // 그 사원의 1주 시작일(#355 법인 설정 주 시작 요일·근무유형 덮어쓰기). 주마다 한 번만 계산한다.
         java.util.Set<LocalDate> mondays = new java.util.TreeSet<>();
+        WeekBoundary boundary = null;
         for (LocalDate d = from; !d.isAfter(end); d = d.plusDays(1)) {
             AttendanceRecordPolicyService.VersionView v = modes.get(d);
             if (!saved.contains(d) && v != null
                     && v.recordMode() == AttendanceRecordPolicyService.RecordMode.SCHEDULE) {
                 targets.add(d);
-                mondays.add(d.with(java.time.DayOfWeek.MONDAY));
+                if (boundary == null) {
+                    boundary = weekStarts.boundary(enterCd, empId);
+                }
+                mondays.add(boundary.weekOf(d).start());
             }
         }
         Map<LocalDate, DailyWorkSummaryRow> out = new HashMap<>();

@@ -12,7 +12,6 @@ import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -34,7 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 일별 근로시간 집계 저장·재계산(#29). 원자료(출퇴근 기록·근무유형 배정·휴일 달력·승인된 휴가)를 모아
  * {@link WorkHoursCalculator}로 계산하고 attendance_daily_summary(V023)에 다시 쓴다. 설계: docs/work-hours-design.md
  *
- * <p>1주 연장(근로기준법 제50조 제1항)이 주 전체에 걸리므로, 요청 기간을 월요일~일요일로 넓혀 계산·저장한다.
+ * <p>1주 연장(근로기준법 제50조 제1항)이 주 전체에 걸리므로, 요청 기간을 그 사원의 1주 경계({@link WeekStartService},
+ * 법인 설정 주 시작 요일 #355)로 넓혀 계산·저장한다.
  *
  * <p>일별 근무 실적(#285): 날마다 그날 적용되는 근태 실적 기준 정책({@link AttendanceRecordPolicyService#versionsByDate})
  * 으로 실근로 구간을 만든다. 간주(SCHEDULE)는 근무일정 + 승인된 연장·휴일근로 신청, 타각(PUNCH)은 출퇴근 기록 + 정책의
@@ -74,6 +74,7 @@ public class WorkHoursService {
     private final AttendanceRecordPolicyService recordPolicies;
     private final AttendanceExceptionRequestRepository exceptions;
     private final WorkSummaryOverrideService overrides;
+    private final WeekStartService weekStarts;
     private final Clock clock;
 
     /** 간주 실적의 승인된 결근 신청(#285): 그날 근무일정 구간을 빼고 일별 판정이 결근으로 본다. */
@@ -86,16 +87,19 @@ public class WorkHoursService {
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
             WorkPolicyService policies, WorkPeriodGuard periods, AttendanceRecordPolicyService recordPolicies,
-            AttendanceExceptionRequestRepository exceptions, WorkSummaryOverrideService overrides) {
+            AttendanceExceptionRequestRepository exceptions, WorkSummaryOverrideService overrides,
+            WeekStartService weekStarts) {
         this(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules, employees, policies, periods,
-                recordPolicies, exceptions, overrides, Clock.system(SEOUL));
+                recordPolicies, exceptions, overrides, weekStarts, Clock.system(SEOUL));
     }
 
     WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
             WorkPolicyService policies, WorkPeriodGuard periods, AttendanceRecordPolicyService recordPolicies,
-            AttendanceExceptionRequestRepository exceptions, WorkSummaryOverrideService overrides, Clock clock) {
+            AttendanceExceptionRequestRepository exceptions, WorkSummaryOverrideService overrides,
+            WeekStartService weekStarts, Clock clock) {
+        this.weekStarts = weekStarts;
         this.recordPolicies = recordPolicies;
         this.exceptions = exceptions;
         this.periods = periods;
@@ -127,7 +131,7 @@ public class WorkHoursService {
     }
 
     /**
-     * [from, to]를 주 단위(월~일)로 넓혀 다시 계산하고 그 기간 행을 지운 뒤 새로 넣는다. 넓힌 기간의 결과를 돌려준다.
+     * [from, to]를 그 사원의 1주 단위(#355 주 시작 요일)로 넓혀 다시 계산하고 그 기간 행을 지운 뒤 새로 넣는다. 넓힌 기간의 결과를 돌려준다.
      * 기준값이 없으면 LegalRateException(409) — 아무 행도 바꾸지 않는다.
      */
     @Transactional
@@ -140,12 +144,12 @@ public class WorkHoursService {
         for (YearMonth m = YearMonth.from(from); !m.isAfter(YearMonth.from(to)); m = m.plusMonths(1)) {
             periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, m);
         }
-        LocalDate weekStart = from.with(DayOfWeek.MONDAY);
-        LocalDate weekEnd = to.with(DayOfWeek.SUNDAY);
+        List<WeekBoundary.WeekRange> weeks = weekStarts.weeksCovering(enterCd, empId, from, to);
+        LocalDate weekStart = weeks.get(0).start();
+        LocalDate weekEnd = weeks.get(weeks.size() - 1).end();
         Set<LocalDate> holidayDates = holidays.holidayDates(enterCd, weekStart, weekEnd.plusDays(2));
         Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate = new HashMap<>();
-        List<DailyWorkSummaryRow> rows = compute(enterCd, empId, weekStart, weekEnd, holidayDates, appliedByDate,
-                actor);
+        List<DailyWorkSummaryRow> rows = compute(enterCd, empId, weeks, holidayDates, appliedByDate, actor);
         // 주 단위로 넓힌 날 중 마감된 월(앞뒤 월)의 행은 그대로 두고 열린 월의 행만 바꾼다.
         Set<YearMonth> locked = new HashSet<>();
         for (YearMonth m = YearMonth.from(weekStart); !m.isAfter(YearMonth.from(weekEnd)); m = m.plusMonths(1)) {
@@ -175,23 +179,29 @@ public class WorkHoursService {
      * 같은 법인 여러 사원의 같은 주 계산에 함께 쓰는 자료(휴일 달력·legal_rate 기준값). {@link #weekInputs}로 만든다.
      * 휴일 달력은 법인마다 다르므로 enterCd 법인 사원에게만 쓴다(#125).
      */
-    public record WeekInputs(String enterCd, LocalDate monday, Set<LocalDate> holidayDates,
-            Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate) {
+    public record WeekInputs(String enterCd, LocalDate date, LocalDate weekStart, LocalDate weekEnd,
+            Set<LocalDate> holidayDates, Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate) {
+        /** 기준일 = 법인 주 시작일인 묶음(테스트·단순 호출용). */
+        public WeekInputs(String enterCd, LocalDate weekStart, Set<LocalDate> holidayDates,
+                Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate) {
+            this(enterCd, weekStart, weekStart, weekStart.plusDays(6), holidayDates, appliedByDate);
+        }
     }
 
     /**
-     * {@code date}가 속한 주(월~일)의 enterCd 법인 공유 자료를 한 번 읽는다. 기준값이 없으면 LegalRateException(409).
+     * {@code date}가 속한 주의 enterCd 법인 공유 자료를 한 번 읽는다. weekStart·weekEnd 는 법인 기준 1주(#355)이고,
+     * 근무유형으로 시작 요일을 덮어쓴 사원도 계산할 수 있게 휴일 달력은 date 앞뒤 7일(+다음 날 2일)을 읽는다. 기준값이 없으면 LegalRateException(409).
      * 읽기 전용이라 그 예외로 호출한 쪽 트랜잭션을 롤백 전용으로 만들지 않는다(근태 현황이 잡아서 비워 둔다, #333).
      */
     @Transactional(readOnly = true, noRollbackFor = com.glassehr.legalrate.LegalRateException.class)
     public WeekInputs weekInputs(String enterCd, LocalDate date) {
-        LocalDate monday = date.with(DayOfWeek.MONDAY);
+        WeekBoundary.WeekRange week = weekStarts.weekOf(enterCd, date);
         Map<LocalDate, WorkHoursLegalRules.Applied> applied = new HashMap<>();
-        for (int i = 0; i < 7; i++) {
-            applied.put(monday.plusDays(i), legalRules.asOf(monday.plusDays(i)));
+        for (LocalDate d = week.start(); !d.isAfter(week.end()); d = d.plusDays(1)) {
+            applied.put(d, legalRules.asOf(d));
         }
-        return new WeekInputs(enterCd, monday, holidays.holidayDates(enterCd, monday, monday.plusDays(8)),
-                Map.copyOf(applied));
+        return new WeekInputs(enterCd, date, week.start(), week.end(),
+                holidays.holidayDates(enterCd, date.minusDays(6), date.plusDays(8)), Map.copyOf(applied));
     }
 
     /**
@@ -201,19 +211,22 @@ public class WorkHoursService {
      */
     @Transactional(readOnly = true, noRollbackFor = com.glassehr.legalrate.LegalRateException.class)
     public List<DailyWorkSummaryRow> computeWeek(long empId, WeekInputs week) {
-        return compute(week.enterCd(), empId, week.monday(), week.monday().plusDays(6), week.holidayDates(),
+        // week.date()가 속한 그 사원의 1주(근무유형 덮어쓰기 포함, #355).
+        WeekBoundary.WeekRange range = weekStarts.weekOf(week.enterCd(), empId, week.date());
+        return compute(week.enterCd(), empId, List.of(range), week.holidayDates(),
                 new HashMap<>(week.appliedByDate()), PREVIEW_ACTOR);
     }
 
     /** 저장하지 않는 계산 결과의 calculatedBy 값. */
     static final String PREVIEW_ACTOR = "PREVIEW";
 
-    private List<DailyWorkSummaryRow> compute(String enterCd, long empId, LocalDate weekStart, LocalDate weekEnd,
+    private List<DailyWorkSummaryRow> compute(String enterCd, long empId, List<WeekBoundary.WeekRange> weeks,
             Set<LocalDate> holidayDates, Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate, String actor) {
-        Set<LocalDate> approvedOvertime = overtimes.approvedDates(enterCd, empId, weekStart, weekEnd);
+        Set<LocalDate> approvedOvertime = overtimes.approvedDates(enterCd, empId, weeks.get(0).start(),
+                weeks.get(weeks.size() - 1).end());
         LocalDateTime now = LocalDateTime.now(clock.withZone(SEOUL)).truncatedTo(ChronoUnit.MICROS);
         List<DailyWorkSummaryRow> rows = new ArrayList<>();
-        for (WeekCalc week : calculateWeeks(enterCd, empId, weekStart, weekEnd, holidayDates, appliedByDate)) {
+        for (WeekCalc week : calculateWeeks(enterCd, empId, weeks, holidayDates, appliedByDate)) {
             List<Meta> metas = week.metas();
             List<DayResult> results = week.raw();
             int otWeek = 0;
@@ -249,9 +262,11 @@ public class WorkHoursService {
     private record WeekCalc(List<DayInput> inputs, List<Meta> metas, List<DayResult> raw) {
     }
 
-    /** [weekStart, weekEnd] 주마다 출퇴근 짝짓기·승인 정정·근무 정책·근무유형 휴게로 입력을 만들어 분류한다(저장 안 함). */
-    private List<WeekCalc> calculateWeeks(String enterCd, long empId, LocalDate weekStart, LocalDate weekEnd,
+    /** 주({@code weeks}, 날짜순·연속)마다 출퇴근 짝짓기·승인 정정·근무 정책·근무유형 휴게로 입력을 만들어 분류한다(저장 안 함). */
+    private List<WeekCalc> calculateWeeks(String enterCd, long empId, List<WeekBoundary.WeekRange> weeks,
             Set<LocalDate> holidayDates, Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate) {
+        LocalDate weekStart = weeks.get(0).start();
+        LocalDate weekEnd = weeks.get(weeks.size() - 1).end();
         Employee employee = employees.findByEnterCdAndEmpId(enterCd, empId)
                 .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + empId));
         // 다음 근무일 첫 출근까지 봐야 마지막 날 야간 근무의 퇴근을 찾는다.
@@ -283,11 +298,10 @@ public class WorkHoursService {
         // 날짜별 계산기는 각 행 안에서만 구간을 합치므로, 전날부터 이어진 근로와 다음 날 근무가 겹치면
         // 같은 시각이 두 번 집계된다. 먼저 귀속된 날의 구간을 유지하고 뒤 날짜의 중복 구간을 제거한다.
         List<Interval> claimedWork = new ArrayList<>();
-        for (LocalDate monday = weekStart; !monday.isAfter(weekEnd); monday = monday.plusWeeks(1)) {
+        for (WeekBoundary.WeekRange weekRange : weeks) {
             List<DayInput> inputs = new ArrayList<>(7);
             List<Meta> metas = new ArrayList<>(7);
-            for (int i = 0; i < 7; i++) {
-                LocalDate d = monday.plusDays(i);
+            for (LocalDate d = weekRange.start(); !d.isAfter(weekRange.end()); d = d.plusDays(1)) {
                 Optional<WorkPattern> pattern = patternOn(assignList, patternById, d);
                 Set<String> issues = new LinkedHashSet<>();
                 if (pattern.isEmpty()) {
@@ -693,11 +707,11 @@ public class WorkHoursService {
     @Transactional(readOnly = true, noRollbackFor = com.glassehr.legalrate.LegalRateException.class)
     public Map<LocalDate, WorkSpan> workSpansByDate(String enterCd, long empId, LocalDate from, LocalDate to) {
         checkRange(from, to);
-        LocalDate weekStart = from.with(DayOfWeek.MONDAY);
-        LocalDate weekEnd = to.with(DayOfWeek.SUNDAY);
-        Set<LocalDate> holidayDates = holidays.holidayDates(enterCd, weekStart, weekEnd.plusDays(2));
+        List<WeekBoundary.WeekRange> weeks = weekStarts.weeksCovering(enterCd, empId, from, to);
+        Set<LocalDate> holidayDates = holidays.holidayDates(enterCd, weeks.get(0).start(),
+                weeks.get(weeks.size() - 1).end().plusDays(2));
         Map<LocalDate, WorkSpan> out = new HashMap<>();
-        for (WeekCalc week : calculateWeeks(enterCd, empId, weekStart, weekEnd, holidayDates, new HashMap<>())) {
+        for (WeekCalc week : calculateWeeks(enterCd, empId, weeks, holidayDates, new HashMap<>())) {
             for (int i = 0; i < week.inputs().size(); i++) {
                 DayInput in = week.inputs().get(i);
                 if (in.workDate().isBefore(from) || in.workDate().isAfter(to)) {

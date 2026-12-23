@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 주 52시간 모니터링(#31). 이번 주(서울 기준 오늘이 속한 월~일)를 저장 없이 계산해 본인 게이지와 부서별 표를 만든다.
+ * 주 52시간 모니터링(#31). 이번 주(서울 기준 오늘이 속한 1주, 시작 요일은 법인 설정 — {@link WeekStartService}, #355)를 저장 없이 계산해 본인 게이지와 부서별 표를 만든다.
  * 한도는 legal_rate(근로기준법 제50조 제1항 WEEKLY_STANDARD_WORK_HOURS, 제53조 제1항 WEEKLY_OVERTIME_LIMIT_HOURS)를
  * 그 주 월요일 기준으로 읽고, 경고 기준(남은 분)은 법인 설정 {@link EnterSettingKey#WEEKLY_HOURS_WARN_REMAIN_MINUTES}(#131).
  * 판정 규칙: {@link WeeklyHoursMonitor}. 설계: docs/weekly-hours-monitor-design.md
@@ -85,8 +85,13 @@ public class WeeklyHoursService {
                 .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + user.empId()));
         LocalDate today = LocalDate.now(clock);
         WorkHoursService.WeekInputs week = workHours.weekInputs(e.getEnterCd(), today);
-        Limits limits = limits(e.getEnterCd(), week.monday());
-        return new MyWeek(week.monday(), week.monday().plusDays(6), today, limits, empWeek(e, week, limits));
+        // 본인 주는 근무유형 덮어쓰기까지 반영한 그 사원의 1주(#355). 계산 결과의 첫날·끝날이 그 주다.
+        List<DailyWorkSummaryRow> rows = workHours.computeWeek(e.getEmpId(), week);
+        LocalDate start = rows.isEmpty() ? week.weekStart() : rows.get(0).workDate();
+        LocalDate end = rows.isEmpty() ? week.weekEnd() : rows.get(rows.size() - 1).workDate();
+        Limits limits = limits(e.getEnterCd(), start);
+        return new MyWeek(start, end, today, limits, new EmpWeek(e.getEmpId(), e.getEmpNo(), e.getName(),
+                e.getCurrentDeptId(), WeeklyHoursMonitor.judge(rows, limits)));
     }
 
     /**
@@ -97,8 +102,9 @@ public class WeeklyHoursService {
     public TeamWeek team(AuthUser user) {
         LocalDate today = LocalDate.now(clock);
         WorkHoursService.WeekInputs week = workHours.weekInputs(user.enterCd(), today);
-        LocalDate monday = week.monday();
-        LocalDate sunday = monday.plusDays(6);
+        // 표 머리의 이번 주는 법인 기준 1주(#355). 근무유형으로 시작 요일을 덮어쓴 사원은 그 사원의 주로 계산된다.
+        LocalDate monday = week.weekStart();
+        LocalDate sunday = week.weekEnd();
         Limits limits = limits(user.enterCd(), monday);
         Map<Long, String> deptNames = new HashMap<>();
         collectNames(org.tree(user.enterCd(), today).roots(), deptNames);

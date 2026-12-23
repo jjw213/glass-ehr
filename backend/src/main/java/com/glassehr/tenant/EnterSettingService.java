@@ -170,6 +170,20 @@ public class EnterSettingService {
         return out;
     }
 
+    /** 그 법인의 한 키 이력(적용시작일 오름차순). 이력 전체로 경계를 정하는 계산(#355 주 시작 요일)용. */
+    @Transactional(readOnly = true)
+    public List<SettingEntry> entries(String enterCd, EnterSettingKey key) {
+        Objects.requireNonNull(enterCd, "enterCd");
+        return repo.findByEnterCd(enterCd).stream().filter(e -> e.key().equals(key.name()))
+                .map(e -> new SettingEntry(e.effectiveFrom(), e.value(), e.updatedBy(), e.updatedAt()))
+                .sorted(java.util.Comparator.comparing(SettingEntry::effectiveFrom)).toList();
+    }
+
+    /** 법인 값이 없을 때 쓰는 기본값. 기본값이 없는 키면 IllegalStateException. */
+    public int defaultOf(EnterSettingKey key) {
+        return defaultValue(key);
+    }
+
     /**
      * 그 적용시작일의 값을 등록하거나 고친다. 바뀔 때마다 변경 이력을 남긴다(같은 값이면 아무것도 하지 않는다).
      * 과거 적용시작일도 받는다(입력 실수 정정). 그 날짜 뒤 계산은 다시 하면 새 값으로 판정된다.

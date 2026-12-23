@@ -1,6 +1,5 @@
 package com.glassehr.attendance;
 
-import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -199,8 +198,9 @@ public final class WorkHoursCalculator {
     }
 
     /**
-     * 한 주(월요일~일요일, 같은 주 안의 날만)를 계산한다. 1일 계산 뒤, 연장이 아닌 평일 실근로를 날짜순으로 더해
-     * 1주 기준시간(근로기준법 제50조 제1항)을 넘는 분을 그날의 연장으로 옮긴다(제56조 제1항).
+     * 한 주(같은 1주 경계 안의 날만, 경계는 호출하는 쪽이 {@link WeekStartService}로 정한다 — #355)를 계산한다.
+     * 1주는 휴일을 포함한 7일(근로기준법 제2조 제1항 제7호)이므로 첫날부터 7일 안의 날만 받는다. 1일 계산 뒤, 연장이 아닌
+     * 평일 실근로를 날짜순으로 더해 1주 기준시간(제50조 제1항)을 넘는 분을 그날의 연장으로 옮긴다(제56조 제1항).
      * 1주 기준시간은 그 주 첫 입력일의 적용값을 쓴다.
      */
     public static List<DayResult> calculateWeek(List<DayInput> days) {
@@ -209,11 +209,11 @@ public final class WorkHoursCalculator {
             return List.of();
         }
         List<DayInput> sorted = days.stream().sorted(Comparator.comparing(DayInput::workDate)).toList();
-        LocalDate monday = sorted.get(0).workDate().with(DayOfWeek.MONDAY);
+        LocalDate first = sorted.get(0).workDate();
         for (int i = 0; i < sorted.size(); i++) {
             LocalDate d = sorted.get(i).workDate();
-            if (!d.with(DayOfWeek.MONDAY).equals(monday)) {
-                throw new IllegalArgumentException("한 주(월~일)의 날만 넣어 주세요: " + d);
+            if (d.isAfter(first.plusDays(6))) {
+                throw new IllegalArgumentException("한 주(7일 안)의 날만 넣어 주세요: " + d);
             }
             if (i > 0 && d.equals(sorted.get(i - 1).workDate())) {
                 throw new IllegalArgumentException("같은 날이 두 번 들어왔어요: " + d);
