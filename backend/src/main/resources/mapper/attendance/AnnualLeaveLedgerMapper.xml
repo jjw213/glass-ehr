@@ -132,7 +132,9 @@
     SELECT r.emp_id, e.emp_no, e.emp_name, r.run_date, r.status, r.unresolved_reason, r.conflict_count, r.conflicts,
            r.failure_reason, r.updated_by, r.updated_at
     <include refid="syncResultFrom"/>
-     ORDER BY e.emp_no, r.emp_id
+     <!-- #347: 전체를 봐도 담당자가 처리할 보류·실패·불일치를 먼저 보여 준다 -->
+     ORDER BY CASE WHEN r.status IN ('UNRESOLVED', 'FAILED') OR r.conflict_count &gt; 0 THEN 0 ELSE 1 END,
+              e.emp_no, r.emp_id
     OFFSET #{offset} ROWS FETCH NEXT #{limit} ROWS ONLY
   </select>
 

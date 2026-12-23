@@ -17,12 +17,14 @@ import { canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 import { CodeUsageModal } from './CodesPage';
 import { LeaveLedgerTab } from './LeaveLedgerTab';
+import { AnnualLeaveTab } from './AnnualLeaveTab';
+import { annualLeaveLedgerApi, type AnnualLeaveLedgerApi } from '../api/annualLeaveLedger';
 
 /** 메뉴·API 권한(서버 LeaveGrantController 와 같은 LEAVE_GRANT_MANAGE). 메뉴 표시용이며 실제 차단은 서버가 한다. */
 export const canManageLeaveGrants = (permissions: readonly string[]) => permissions.includes('LEAVE_GRANT_MANAGE');
 
 /**
- * 근태관리 > 휴가 부여 관리(#343). 탭 화면: [발생 규칙], [직원별 부여·잔여](#344, 수동 부여·조정·CSV 일괄 부여 #345).
+ * 근태관리 > 휴가 부여 관리(#343). 탭 화면: [발생 규칙], [직원별 부여·잔여](#344, 수동 부여·조정·CSV 일괄 부여 #345), [연차](반영 결과·연차 원장·한 사원 다시 반영 #347).
  * 서버: LeaveGrantController(#160). 규칙은 회사 약정휴가·무급휴가에만 쓰고, 법정 연차는 근로기준법 제60조 계산으로 따로 발생한다.
  */
 export function LeaveGrantsPage() {
@@ -44,14 +46,16 @@ export function LeaveGrantsPage() {
   );
 }
 
-type Tab = 'rules' | 'ledger';
-const TABS: { id: Tab; label: string }[] = [{ id: 'rules', label: '발생 규칙' }, { id: 'ledger', label: '직원별 부여·잔여' }];
+type Tab = 'rules' | 'ledger' | 'annual';
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'rules', label: '발생 규칙' }, { id: 'ledger', label: '직원별 부여·잔여' }, { id: 'annual', label: '연차' },
+];
 
 /** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. canWrite·canDelete = leaveGrants 화면 저장·삭제 권한. */
 export function LeaveGrantManager(props: {
   api: LeaveGrantApi; codeApi: Pick<AttendanceCodeApi, 'list'>; toast: (text: string) => void;
   canWrite?: boolean; canDelete?: boolean; today?: string;
-  targetApi?: TargetRuleApi; orgApi?: OrgApi; commonCodeApi?: CodeApi;
+  targetApi?: TargetRuleApi; orgApi?: OrgApi; commonCodeApi?: CodeApi; annualApi?: AnnualLeaveLedgerApi;
 }) {
   const [tab, setTab] = useState<Tab>('rules');
   return (
@@ -65,6 +69,7 @@ export function LeaveGrantManager(props: {
       {tab === 'rules' && <GrantRulesTab {...props} />}
       {tab === 'ledger' && <LeaveLedgerTab api={props.api} codeApi={props.codeApi} toast={props.toast} orgApi={props.orgApi} today={props.today}
         canWrite={props.canWrite} />}
+      {tab === 'annual' && <AnnualLeaveTab api={props.annualApi ?? annualLeaveLedgerApi} toast={props.toast} canWrite={props.canWrite} />}
     </>
   );
 }
