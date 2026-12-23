@@ -23,7 +23,10 @@ CREATE TABLE annual_leave_sync_result (
     CONSTRAINT pk_al_sync_result PRIMARY KEY (enter_cd, emp_id),
     CONSTRAINT fk_al_sync_result_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT ck_al_sync_result_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
-    CONSTRAINT fk_al_sync_result_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),
+    -- 배치가 입사 전 사원(SKIPPED)에게도 결과를 남기므로, 가져오기 되돌리기·데모 데이터 지우기 같은 사원 삭제를
+    -- 막지 않도록 사원과 함께 지운다. 업무 데이터가 아니라 다시 계산되는 실행 결과다.
+    CONSTRAINT fk_al_sync_result_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id)
+        ON DELETE CASCADE,
     CONSTRAINT ck_al_sync_result_status CHECK (status IN ('DONE', 'UNRESOLVED', 'FAILED', 'SKIPPED')),
     CONSTRAINT ck_al_sync_result_date CHECK (run_date = TRUNC(run_date)),
     CONSTRAINT ck_al_sync_result_conflict CHECK (conflict_count >= 0)

@@ -99,6 +99,11 @@ class EmployeeImportOracleTest {
         List<Long> ids = jdbc.queryForList("SELECT ref_id FROM import_batch_item WHERE enter_cd = ? AND batch_id = ?"
                 + " ORDER BY seq", Long.class, A, c.batchId());
         assertThat(ids).hasSize(2);
+        // #346 매일 연차 배치가 입사 전 사원에게도 반영 결과(SKIPPED)를 남겨도 되돌리기는 막히지 않는다.
+        for (long id : ids) {
+            jdbc.update("INSERT INTO annual_leave_sync_result (enter_cd, emp_id, run_date, status, updated_by)"
+                    + " VALUES (?, ?, TRUNC(SYSDATE), 'SKIPPED', 'annual-leave-batch')", A, id);
+        }
 
         // 다른 법인 세션으로는 이 묶음이 없는 것과 같다(404).
         assertThatThrownBy(() -> imports.undo(target, "ZZNONE", c.batchId(), HR))
@@ -109,6 +114,8 @@ class EmployeeImportOracleTest {
         assertThat(rrnRows()).isEqualTo(rrnBefore);
         for (long id : ids) {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE emp_id = ?", Integer.class, id)).isZero();
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM annual_leave_sync_result WHERE emp_id = ?",
+                    Integer.class, id)).isZero();
         }
         // 두 번 되돌릴 수 없다.
         assertThatThrownBy(() -> imports.undo(target, A, c.batchId(), HR))
