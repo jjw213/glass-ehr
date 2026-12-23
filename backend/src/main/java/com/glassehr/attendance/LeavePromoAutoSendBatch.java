@@ -9,7 +9,11 @@ import com.glassehr.attendance.LeavePromoSettingService.Coverage;
 import com.glassehr.attendance.LeavePromoSettingService.SecondDateRule;
 import com.glassehr.attendance.LeavePromoSettingService.SendMode;
 import com.glassehr.attendance.LeavePromoSettingService.Setting;
+import com.glassehr.attendance.LeavePromoSettingRepository.PendingAlert;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.AuthUserResolver;
+import com.glassehr.auth.Permission;
+import com.glassehr.message.MessageService;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.legalrate.LegalRateException;
@@ -47,7 +51,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *       MANUAL 이면 기한 remind_days 일 전부터 담당자에게 알린다(EVEN_DRAFT 면 균등 배분 초안 안내).</li>
  *   <li>MANUAL 의 1차 촉구도 기한 remind_days 일 전부터 담당자에게 알린다. 발송 실패·기준값 없음도 알린다.</li>
  * </ul>
- * 알림은 사내 메시지(LEAVE_PROMO_ALERT)로 근태 담당(인사 역할 HR)에게 실행마다 한 통으로 묶어 보낸다.
+ * 알림은 사내 메시지(LEAVE_PROMO_ALERT)로 근태 담당(인사 역할 HR)에게 본문 길이에 맞게 묶어 보낸다.
  * 묶음·종류마다 leave_promo_auto_log 에 한 번만 남겨 재실행해도 중복 알림이 없다.
  */
 @Configuration(proxyBeanMethods = false)
@@ -64,7 +68,6 @@ public class LeavePromoAutoSendBatch {
     static final String NO_RATE = "NO_RATE";
     /** 기준값 없음 기록의 묶음 자리(트랙 모름). 사용기간 자리는 실행 월 1일이라 같은 달에는 한 번만 알린다. */
     static final String ANY_TRACK = "ANY";
-    private static final int MAX_LINES = 30;
     private static final Logger log = LoggerFactory.getLogger(LeavePromoAutoSendBatch.class);
 
     /** 한 번 실행 결과(법인 하나). */
@@ -80,21 +83,22 @@ public class LeavePromoAutoSendBatch {
     private final MessageRepository messages;
     private final ApproverResolver.Directory directory;
     private final TransactionTemplate transactions;
+    private final AuthUserResolver auth;
     private final Clock clock;
 
     @Autowired
     public LeavePromoAutoSendBatch(EnterCompanyRepository enters, EmployeeRepository employees,
             AnnualLeavePromotionMapper notices, AnnualLeavePromotionService promotions,
             LeavePromoSettingService settings, LeavePromoSettingRepository repo, MessageRepository messages,
-            ApproverResolver.Directory directory, PlatformTransactionManager manager) {
-        this(enters, employees, notices, promotions, settings, repo, messages, directory, manager,
+            ApproverResolver.Directory directory, AuthUserResolver auth, PlatformTransactionManager manager) {
+        this(enters, employees, notices, promotions, settings, repo, messages, directory, auth, manager,
                 Clock.system(PunchDtos.SEOUL));
     }
 
     LeavePromoAutoSendBatch(EnterCompanyRepository enters, EmployeeRepository employees,
             AnnualLeavePromotionMapper notices, AnnualLeavePromotionService promotions,
             LeavePromoSettingService settings, LeavePromoSettingRepository repo, MessageRepository messages,
-            ApproverResolver.Directory directory, PlatformTransactionManager manager, Clock clock) {
+            ApproverResolver.Directory directory, AuthUserResolver auth, PlatformTransactionManager manager, Clock clock) {
         this.enters = enters;
         this.employees = employees;
         this.notices = notices;
@@ -103,6 +107,7 @@ public class LeavePromoAutoSendBatch {
         this.repo = repo;
         this.messages = messages;
         this.directory = directory;
+        this.auth = auth;
         this.transactions = new TransactionTemplate(manager);
         this.clock = clock;
     }
@@ -136,7 +141,7 @@ public class LeavePromoAutoSendBatch {
             byEmp.computeIfAbsent(r.empId(), k -> new ArrayList<>()).add(r);
         }
         int sent = 0;
-        List<Alert> alerts = new ArrayList<>();
+        List<Long> alerts = new ArrayList<>();
         for (Employee e : employees.findByEnterCdAndRetireDateIsNullOrderByEmpNoAsc(enterCd)) {
             List<Batch> batches;
             try {
@@ -174,11 +179,11 @@ public class LeavePromoAutoSendBatch {
                 }
             }
         }
-        notify(enterCd, alerts, now);
+        notify(enterCd, now);
         return new Result(sent, alerts.size());
     }
 
-    private int autoFirst(String enterCd, Employee e, Batch b, LocalDate today, LocalDateTime now, List<Alert> alerts) {
+    private int autoFirst(String enterCd, Employee e, Batch b, LocalDate today, LocalDateTime now, List<Long> alerts) {
         Schedule s = b.schedule();
         // 근로기준법 제61조 제1항 제1호·제2항 제1호: 통지 가능 기간 밖이면 보내지 않는다(기간 전에는 기다리고, 지나면 미통지자 목록).
         if (today.isBefore(s.firstNoticeFrom()) || today.isAfter(s.firstNoticeTo())) {
@@ -220,11 +225,8 @@ public class LeavePromoAutoSendBatch {
         return null;
     }
 
-    private record Alert(long logId, String line) {
-    }
-
     private void logOnce(String enterCd, Employee e, String track, LocalDate useEnd, String action, LocalDate today,
-            Long noticeId, String detail, LocalDateTime now, List<Alert> alerts) {
+            Long noticeId, String detail, LocalDateTime now, List<Long> alerts) {
         if (repo.autoLogged(enterCd, e.getEmpId(), track, useEnd, action)) {
             return;
         }
@@ -232,43 +234,64 @@ public class LeavePromoAutoSendBatch {
         try {
             long id = transactions.execute(st -> repo.insertAutoLog(enterCd, e.getEmpId(), track, useEnd, action,
                     today, noticeId, d, now));
-            alerts.add(new Alert(id, e.getEmpNo() + " " + e.getName() + " — " + d));
+            alerts.add(id);
         } catch (DuplicateKeyException ex) {
             // 동시에 실행된 다른 배치가 먼저 남겼다
         }
     }
 
-    /** 담당자(인사 역할 HR)마다 한 통. 보내는 사람은 다른 HR, 없으면 받는 사람의 부서장(메시지는 대화방 참여자만, V040). */
-    private void notify(String enterCd, List<Alert> alerts, LocalDateTime now) {
-        if (alerts.isEmpty()) {
-            return;
-        }
-        StringBuilder body = new StringBuilder("[연차 사용 촉진 알림] 처리할 일 ").append(alerts.size()).append("건\n");
-        alerts.stream().limit(MAX_LINES).forEach(a -> body.append("- ").append(a.line()).append('\n'));
-        if (alerts.size() > MAX_LINES) {
-            body.append("외 ").append(alerts.size() - MAX_LINES).append("건은 근태관리 > 연차 사용 촉진에서 확인해 주세요.");
-        }
-        List<Long> hrs = directory.activeWithRole(enterCd, AuthUser.ROLE_HR).stream().sorted().toList();
-        long ref = alerts.getFirst().logId();
-        for (long to : hrs) {
-            Optional<Long> from = hrs.stream().filter(id -> id != to).findFirst()
-                    .or(() -> directory.deptOf(enterCd, to, now.toLocalDate())
-                            .flatMap(dept -> directory.dept(enterCd, dept, now.toLocalDate()))
-                            .map(ApproverResolver.DeptInfo::headEmpId)
-                            .filter(id -> id != null && id != to));
-            if (from.isEmpty()) {
-                log.info("연차 촉진 알림 보낼 사람 없음 enterCd={} to={}", enterCd, to);
-                continue;
-            }
-            try {
-                transactions.executeWithoutResult(st -> {
+    private boolean canReadAll(String enterCd, long empId) {
+        return repo.activeLogin(enterCd, empId)
+                .flatMap(login -> auth.resolve(enterCd, login, enterCd, null))
+                .filter(user -> user.has(Permission.EMP_READ_ALL)).isPresent();
+    }
+
+    /** 기한이 지난 미전달 건도 재시도한다. 모든 메시지와 전달 완료 시각을 함께 커밋한다. */
+    private void notify(String enterCd, LocalDateTime now) {
+        try {
+            transactions.executeWithoutResult(st -> {
+                List<PendingAlert> pending = repo.lockPendingAlerts(enterCd);
+                if (pending.isEmpty()) {
+                    return;
+                }
+                List<Long> hrs = directory.activeWithRole(enterCd, AuthUser.ROLE_HR).stream()
+                        .filter(id -> canReadAll(enterCd, id)).sorted().toList();
+                if (hrs.isEmpty()) {
+                    return;
+                }
+                for (long to : hrs) {
+                    Optional<Long> from = hrs.stream().filter(id -> id != to).findFirst()
+                            .or(() -> directory.deptOf(enterCd, to, now.toLocalDate())
+                                    .flatMap(dept -> directory.dept(enterCd, dept, now.toLocalDate()))
+                                    .map(ApproverResolver.DeptInfo::headEmpId)
+                                    .filter(id -> id != to && canReadAll(enterCd, id)));
+                    if (from.isEmpty()) {
+                        return; // 권한 있는 HR이 한 명뿐이고 부서장도 참여할 수 없다.
+                    }
                     long thread = messages.findOrCreateDirectThread(enterCd, to, from.get());
-                    messages.insertSystemMessage(enterCd, thread, from.get(), body.toString().strip(), now, MSG_KIND,
-                            ref);
-                });
-            } catch (RuntimeException ex) {
-                log.warn("연차 촉진 알림 실패 enterCd={} to={}: {}", enterCd, to, ex.getClass().getSimpleName());
-            }
+                    sendAlerts(enterCd, thread, from.get(), pending, now);
+                }
+                repo.markDelivered(enterCd, pending, now);
+            });
+        } catch (RuntimeException ex) {
+            log.warn("연차 촉진 알림 실패 enterCd={}: {}", enterCd, ex.getClass().getSimpleName());
         }
+    }
+
+    private void sendAlerts(String enterCd, long thread, long from, List<PendingAlert> pending, LocalDateTime now) {
+        String header = "[연차 사용 촉진 알림] 처리할 일 총 " + pending.size() + "건";
+        StringBuilder body = new StringBuilder(header);
+        long ref = pending.getFirst().logId();
+        for (PendingAlert alert : pending) {
+            String line = "\n- " + alert.line();
+            // 사번(12자)·이름(100자)·상세(500자)는 한 줄씩 온전히 들어간다.
+            if (body.length() + line.length() > MessageService.MAX_TEXT_LENGTH) {
+                messages.insertSystemMessage(enterCd, thread, from, body.toString(), now, MSG_KIND, ref);
+                body.setLength(header.length());
+                ref = alert.logId();
+            }
+            body.append(line);
+        }
+        messages.insertSystemMessage(enterCd, thread, from, body.toString(), now, MSG_KIND, ref);
     }
 }

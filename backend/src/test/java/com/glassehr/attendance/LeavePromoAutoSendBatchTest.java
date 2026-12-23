@@ -23,7 +23,13 @@ import com.glassehr.attendance.LeavePromoSettingService.Coverage;
 import com.glassehr.attendance.LeavePromoSettingService.SecondDateRule;
 import com.glassehr.attendance.LeavePromoSettingService.SendMode;
 import com.glassehr.attendance.LeavePromoSettingService.Setting;
+import com.glassehr.attendance.LeavePromoSettingRepository.PendingAlert;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.AuthUserResolver;
+import com.glassehr.auth.Permission;
+import java.util.Optional;
+import java.util.stream.IntStream;
+import org.mockito.ArgumentCaptor;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.legalrate.LegalRateException;
@@ -61,13 +67,15 @@ class LeavePromoAutoSendBatchTest {
     private final LeavePromoSettingRepository repo = mock(LeavePromoSettingRepository.class);
     private final MessageRepository messages = mock(MessageRepository.class);
     private final ApproverResolver.Directory directory = mock(ApproverResolver.Directory.class);
+    private final AuthUserResolver auth = mock(AuthUserResolver.class);
+    private final List<PendingAlert> pending = List.of(new PendingAlert(1L, "E0005 가짜사원 — 기한"));
     private final Employee e = mock(Employee.class);
 
     @BeforeEach
     void setUp() {
         when(e.getEmpId()).thenReturn(EMP);
-        when(e.getEmpNo()).thenReturn("E0005");
-        when(e.getName()).thenReturn("가짜사원");
+        account(10L, true);
+        account(11L, true);
         when(employees.findByEnterCdAndRetireDateIsNullOrderByEmpNoAsc(C)).thenReturn(List.of(e));
         when(promotions.batches(eq(C), eq(EMP), any())).thenReturn(List.of(B));
         when(settings.coverage(eq(C), any(), any())).thenReturn(new Coverage(true, null));
@@ -76,6 +84,14 @@ class LeavePromoAutoSendBatchTest {
         when(repo.insertAutoLog(eq(C), anyLong(), anyString(), any(), anyString(), any(), any(), anyString(), any()))
                 .thenReturn(1L);
         setting(true, SendMode.AUTO);
+    }
+
+    private void account(long id, boolean allowed) {
+        String login = "test" + id;
+        when(repo.activeLogin(C, id)).thenReturn(Optional.of(login));
+        AuthUser user = mock(AuthUser.class);
+        when(user.has(Permission.EMP_READ_ALL)).thenReturn(allowed);
+        when(auth.resolve(C, login, C, null)).thenReturn(Optional.of(user));
     }
 
     private void setting(boolean enabled, SendMode mode) {
@@ -87,7 +103,7 @@ class LeavePromoAutoSendBatchTest {
         Clock clock = Clock.fixed(day.atTime(5, 0).atZone(ZoneId.of("Asia/Seoul")).toInstant(),
                 ZoneId.of("Asia/Seoul"));
         return new LeavePromoAutoSendBatch(mock(EnterCompanyRepository.class), employees, notices, promotions, settings,
-                repo, messages, directory, mock(PlatformTransactionManager.class), clock);
+                repo, messages, directory, auth, mock(PlatformTransactionManager.class), clock);
     }
 
     @Test
@@ -148,6 +164,7 @@ class LeavePromoAutoSendBatchTest {
         setting(true, SendMode.MANUAL);
         LocalDate to = S.firstNoticeTo();
         assertThat(at(to.minusDays(8)).run(C).alerts()).isZero();
+        when(repo.lockPendingAlerts(C)).thenReturn(pending).thenReturn(List.of());
         assertThat(at(to.minusDays(7)).run(C).alerts()).isEqualTo(1);
         verify(repo).insertAutoLog(eq(C), eq(EMP), eq("ONE_YEAR_OR_MORE"), eq(USE_END), eq("FIRST_REMIND"), any(),
                 any(), anyString(), any());
@@ -194,5 +211,46 @@ class LeavePromoAutoSendBatchTest {
         assertThat(LeavePromoAutoSendBatch.within(d, d, 7)).isTrue();
         assertThat(LeavePromoAutoSendBatch.within(d.plusDays(1), d, 7)).isFalse();
         assertThat(LeavePromoAutoSendBatch.within(d, d, 0)).isFalse();
+    }
+
+    @Test
+    void 전사_조회_권한이_없는_HR과_부서장은_대화방에_참여하지_않는다() {
+        when(repo.lockPendingAlerts(C)).thenReturn(pending);
+        account(11L, false);
+        account(12L, false);
+        when(directory.deptOf(eq(C), eq(10L), any())).thenReturn(Optional.of(3L));
+        when(directory.dept(eq(C), eq(3L), any())).thenReturn(Optional.of(new ApproverResolver.DeptInfo(12L, null)));
+        var batch = at(USE_END);
+        batch.run(C);
+        verify(messages, never()).findOrCreateDirectThread(any(), anyLong(), anyLong());
+        verify(repo, never()).markDelivered(any(), any(), any());
+        account(12L, true);
+        batch.run(C);
+        verify(messages).findOrCreateDirectThread(C, 10L, 12L);
+        verify(repo).markDelivered(eq(C), eq(pending), any());
+    }
+
+    @Test
+    void 기한이_지나도_저장에_실패한_알림을_재시도한다() {
+        when(repo.lockPendingAlerts(C)).thenReturn(pending);
+        when(messages.insertSystemMessage(eq(C), anyLong(), anyLong(), any(), any(), any(), anyLong()))
+                .thenThrow(new IllegalStateException()).thenReturn(42L);
+        at(USE_END).run(C);
+        verify(repo, never()).markDelivered(any(), any(), any());
+        at(USE_END.plusDays(1)).run(C);
+        verify(repo).markDelivered(eq(C), eq(pending), any());
+    }
+
+    @Test
+    void 긴_알림은_제목과_줄바꿈까지_천자_이내로_나눠_모두_보낸다() {
+        var rows = IntStream.rangeClosed(1, 30)
+                .mapToObj(i -> new PendingAlert(i, "E0005 가짜사원 — 1차 촉구 기한 2099-07-10 (" + i + ")")).toList();
+        when(repo.lockPendingAlerts(C)).thenReturn(rows);
+        at(USE_END).run(C);
+        var bodies = ArgumentCaptor.forClass(String.class);
+        verify(messages, times(2)).insertSystemMessage(eq(C), anyLong(), eq(11L), bodies.capture(), any(), any(), anyLong());
+        assertThat(bodies.getAllValues()).allSatisfy(body -> assertThat(body.length()).isLessThanOrEqualTo(1000));
+        assertThat(bodies.getAllValues().stream().flatMap(body -> body.lines().skip(1)).toList())
+                .containsExactlyElementsOf(rows.stream().map(row -> "- " + row.line()).toList());
     }
 }

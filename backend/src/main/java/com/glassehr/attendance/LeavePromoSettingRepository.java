@@ -12,7 +12,7 @@ import org.springframework.stereotype.Repository;
 
 /**
  * leave_promo_setting·leave_promo_setting_hist·leave_promo_auto_log(V109, #303). 모든 쿼리는 enter_cd 조건을 건다.
- * 변경 기록·자동 발송 기록은 추가만.
+ * 자동 발송 기록은 알림 전달 시각만 갱신한다.
  */
 @Repository
 public class LeavePromoSettingRepository {
@@ -136,5 +136,34 @@ public class LeavePromoSettingRepository {
 
     private static String yn(boolean b) {
         return b ? "Y" : "N";
+    }
+
+    public record PendingAlert(long logId, String line) {
+    }
+
+    public Optional<String> activeLogin(String enterCd, long empId) {
+        return jdbc.queryForList("SELECT login_id FROM app_user WHERE enter_cd = ? AND emp_id = ? AND active_yn = 'Y'",
+                String.class, enterCd, empId).stream().findFirst();
+    }
+
+    public List<PendingAlert> lockPendingAlerts(String enterCd) {
+        return jdbc.query("""
+                SELECT l.log_id, e.emp_no, e.emp_name, l.detail
+                  FROM leave_promo_auto_log l
+                  JOIN employee e ON e.enter_cd = l.enter_cd AND e.emp_id = l.emp_id
+                 WHERE l.enter_cd = ? AND l.action <> 'FIRST_SENT' AND l.delivered_at IS NULL
+                 ORDER BY l.log_id
+                   FOR UPDATE OF l.delivered_at SKIP LOCKED
+                """, (rs, i) -> new PendingAlert(rs.getLong(1),
+                rs.getString(2) + " " + rs.getString(3) + " — " + rs.getString(4)), enterCd);
+    }
+
+    public void markDelivered(String enterCd, List<PendingAlert> alerts, LocalDateTime now) {
+        jdbc.batchUpdate("UPDATE leave_promo_auto_log SET delivered_at = ? WHERE enter_cd = ? AND log_id = ?",
+                alerts, 100, (ps, alert) -> {
+                    ps.setTimestamp(1, Timestamp.valueOf(now));
+                    ps.setString(2, enterCd);
+                    ps.setLong(3, alert.logId());
+                });
     }
 }

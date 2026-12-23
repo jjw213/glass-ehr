@@ -80,6 +80,7 @@ CREATE TABLE leave_promo_auto_log (
     run_date       DATE               NOT NULL,
     notice_id      NUMBER(15),
     detail         VARCHAR2(500 CHAR),
+    delivered_at   TIMESTAMP(6), -- 담당자 메시지 저장 완료 시각(FIRST_SENT 제외)
     created_at     TIMESTAMP(6)       NOT NULL,
 
     CONSTRAINT pk_lp_auto_log PRIMARY KEY (enter_cd, log_id),

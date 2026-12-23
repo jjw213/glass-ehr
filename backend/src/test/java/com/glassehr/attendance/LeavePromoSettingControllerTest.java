@@ -64,4 +64,12 @@ class LeavePromoSettingControllerTest {
                 "\"remindDays\":61"))).andExpect(status().isBadRequest());
         verify(service, never()).save(any(), any());
     }
+
+    @Test
+    void 사용할_수_없는_통지문_양식은_400() throws Exception {
+        when(service.save(any(), any())).thenThrow(AttendanceException.badRequest("사용할 수 없는 양식"));
+        mvc.perform(put(URL).contentType(MediaType.APPLICATION_JSON)
+                .content(BODY.replace("}", ",\"firstTemplateId\":999999999}")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("사용할 수 없는 양식"));
+    }
 }
