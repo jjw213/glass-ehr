@@ -14,7 +14,7 @@ import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
 /**
- * 외부 근태 가져오기(#356, V112) 저장소. 모든 쿼리는 법인 조건을 건다.
+ * 외부 근태 가져오기(#356, V113) 저장소. 모든 쿼리는 법인 조건을 건다.
  * 출퇴근 원시 기록(attendance_punch)은 웹·휴대폰 기록을 지우지 않는다 — 여기서 지우는 것은 source = 'IMPORT' 행뿐이다.
  */
 @Repository

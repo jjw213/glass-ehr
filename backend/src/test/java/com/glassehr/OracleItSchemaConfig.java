@@ -745,7 +745,7 @@ public class OracleItSchemaConfig {
         if (extImport == null || extImport == 0) {
             // #356: 외부 근태 가져오기(출퇴근 IMPORT·매핑·대조 행)
             new ResourceDatabasePopulator(new ClassPathResource(
-                    "db/oracle/V112__external_attendance_import.sql")).execute(dataSource);
+                    "db/oracle/V113__external_attendance_import.sql")).execute(dataSource);
         }
         return new Applied();
     }

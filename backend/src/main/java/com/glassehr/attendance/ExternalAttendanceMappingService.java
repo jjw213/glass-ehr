@@ -22,7 +22,7 @@ public class ExternalAttendanceMappingService {
     public static final String LEAVE_TYPE = "LEAVE_TYPE";
     public static final String ATTENDANCE_TYPE = "ATTENDANCE_TYPE";
     static final Set<String> KINDS = Set.of(WORK_TYPE, LEAVE_TYPE, ATTENDANCE_TYPE);
-    /** 근무구분 매핑 대상(V112 ck_att_import_code_map_work). */
+    /** 근무구분 매핑 대상(V113 ck_att_import_code_map_work). */
     static final Set<String> WORK_TYPE_TARGETS = Set.of("WORK", "HOLIDAY_WORK", "LEAVE", "ABSENT", "OFF");
     static final int MAX_EXT_LENGTH = 50;
 
