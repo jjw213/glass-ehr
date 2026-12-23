@@ -119,6 +119,7 @@ public class TrialDemoData {
             for (Long empId : emps) {
                 jdbc.update("DELETE FROM attendance_daily_summary WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
                 jdbc.update("DELETE FROM attendance_punch WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
+                // #346 연차 반영 결과(annual_leave_sync_result)는 V112 의 ON DELETE CASCADE 로 사원과 함께 지워진다.
                 removed += jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
             }
             for (Long deptId : ids(enterCd, "DEPT")) {

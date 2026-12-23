@@ -71,4 +71,73 @@
      ORDER BY valid_from, setting_id
      FETCH FIRST 1 ROWS ONLY
   </select>
+
+  <!-- V112(#346) 반영 결과. 순서는 SyncResultRow 레코드 구성요소 순서와 같다 -->
+  <resultMap id="syncResult" type="com.glassehr.attendance.AnnualLeaveLedgerMapper$SyncResultRow">
+    <constructor>
+      <arg column="emp_id" javaType="_long"/>
+      <arg column="emp_no" javaType="java.lang.String"/>
+      <arg column="emp_name" javaType="java.lang.String"/>
+      <arg column="run_date" javaType="java.time.LocalDate"/>
+      <arg column="status" javaType="java.lang.String"/>
+      <arg column="unresolved_reason" javaType="java.lang.String"/>
+      <arg column="conflict_count" javaType="_int"/>
+      <arg column="conflicts" javaType="java.lang.String"/>
+      <arg column="failure_reason" javaType="java.lang.String"/>
+      <arg column="updated_by" javaType="java.lang.String"/>
+      <arg column="updated_at" javaType="java.time.LocalDateTime"/>
+    </constructor>
+  </resultMap>
+
+  <insert id="upsertSyncResult">
+    MERGE INTO annual_leave_sync_result t
+    USING (SELECT #{enterCd} AS enter_cd, #{row.empId} AS emp_id FROM dual) s
+       ON (t.enter_cd = s.enter_cd AND t.emp_id = s.emp_id)
+     WHEN MATCHED THEN UPDATE SET
+          t.run_date = #{row.runDate, jdbcType=DATE}, t.status = #{row.status},
+          t.unresolved_reason = #{row.unresolvedReason, jdbcType=CLOB}, t.conflict_count = #{row.conflictCount},
+          t.conflicts = #{row.conflicts, jdbcType=CLOB}, t.failure_reason = #{row.failureReason, jdbcType=VARCHAR},
+          t.updated_by = #{row.updatedBy}, t.updated_at = #{row.updatedAt, jdbcType=TIMESTAMP}
+     WHEN NOT MATCHED THEN INSERT (
+          enter_cd, emp_id, run_date, status, unresolved_reason, conflict_count, conflicts, failure_reason,
+          updated_by, updated_at)
+     VALUES (
+          #{enterCd}, #{row.empId}, #{row.runDate, jdbcType=DATE}, #{row.status},
+          #{row.unresolvedReason, jdbcType=CLOB}, #{row.conflictCount}, #{row.conflicts, jdbcType=CLOB},
+          #{row.failureReason, jdbcType=VARCHAR}, #{row.updatedBy}, #{row.updatedAt, jdbcType=TIMESTAMP})
+  </insert>
+
+  <sql id="syncResultFrom">
+      FROM annual_leave_sync_result r
+      JOIN employee e ON e.enter_cd = r.enter_cd AND e.emp_id = r.emp_id
+     WHERE r.enter_cd = #{enterCd}
+    <choose>
+      <when test="filter == 'ISSUES'">AND (r.status IN ('UNRESOLVED', 'FAILED') OR r.conflict_count &gt; 0)</when>
+      <when test="filter == 'CONFLICT'">AND r.conflict_count &gt; 0</when>
+      <when test="filter == 'ALL'"></when>
+      <otherwise>AND r.status = #{filter}</otherwise>
+    </choose>
+  </sql>
+
+  <select id="findSyncResult" resultMap="syncResult">
+    SELECT r.emp_id, e.emp_no, e.emp_name, r.run_date, r.status, r.unresolved_reason, r.conflict_count, r.conflicts,
+           r.failure_reason, r.updated_by, r.updated_at
+      FROM annual_leave_sync_result r
+      JOIN employee e ON e.enter_cd = r.enter_cd AND e.emp_id = r.emp_id
+     WHERE r.enter_cd = #{enterCd}
+       AND r.emp_id = #{empId}
+  </select>
+
+  <select id="findSyncResults" resultMap="syncResult">
+    SELECT r.emp_id, e.emp_no, e.emp_name, r.run_date, r.status, r.unresolved_reason, r.conflict_count, r.conflicts,
+           r.failure_reason, r.updated_by, r.updated_at
+    <include refid="syncResultFrom"/>
+     ORDER BY e.emp_no, r.emp_id
+    OFFSET #{offset} ROWS FETCH NEXT #{limit} ROWS ONLY
+  </select>
+
+  <select id="countSyncResults" resultType="_int">
+    SELECT COUNT(*)
+    <include refid="syncResultFrom"/>
+  </select>
 </mapper>

@@ -523,6 +523,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V079__annual_leave_ledger.sql"))
                     .execute(dataSource);
         }
+        Integer annualLeaveSyncResult = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ANNUAL_LEAVE_SYNC_RESULT'", Integer.class);
+        if (annualLeaveSyncResult == null || annualLeaveSyncResult == 0) {
+            // #346: 연차 원장 반영 결과(사원별 마지막 결과)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V112__annual_leave_sync_result.sql"))
+                    .execute(dataSource);
+        }
         Integer leaveRequest = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEAVE_REQUEST'", Integer.class);
         if (leaveRequest == null || leaveRequest == 0) {

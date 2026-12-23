@@ -204,6 +204,10 @@ class TrialOracleTest {
                 .andExpect(jsonPath("$[0].name").value(org.hamcrest.Matchers.startsWith("예시사원")));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_punch WHERE enter_cd = ?", Integer.class,
                 TrialService.enterCdOf(id))).isEqualTo(7 * TrialDemoData.PUNCH_DAYS * 2);
+        // #346 매일 연차 배치가 데모 사원 반영 결과(보류 등)를 남겨도 데모 데이터 지우기는 막히지 않는다.
+        jdbc.update("INSERT INTO annual_leave_sync_result (enter_cd, emp_id, run_date, status, updated_by)"
+                + " SELECT enter_cd, emp_id, TRUNC(SYSDATE), 'UNRESOLVED', 'annual-leave-batch' FROM employee"
+                + " WHERE enter_cd = ?", TrialService.enterCdOf(id));
 
         // 정식 전환 후 데모 데이터 지우기.
         mvc.perform(get("/api/ops/tenants/" + TrialService.tenantIdOf(id) + "/demo-data").cookie(ops))
@@ -212,6 +216,8 @@ class TrialOracleTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.removedEmployees").value(7));
         mvc.perform(get("/api/employees").cookie(customer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM annual_leave_sync_result WHERE enter_cd = ?",
+                Integer.class, TrialService.enterCdOf(id))).isZero();
         mvc.perform(csrf(delete("/api/ops/tenants/" + TrialService.tenantIdOf(id) + "/demo-data")).cookie(ops))
                 .andExpect(status().isConflict());
     }
