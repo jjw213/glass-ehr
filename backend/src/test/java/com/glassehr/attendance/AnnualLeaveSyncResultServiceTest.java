@@ -153,6 +153,18 @@ class AnnualLeaveSyncResultServiceTest {
     }
 
     @Test
+    void 다시_반영_결과_저장이_실패하면_이전_결과를_돌려주지_않고_오류() {
+        when(ledger.sync(A, EMP_A, TODAY)).thenReturn(outcome("DONE", List.of(), List.of()))
+                .thenThrow(new IllegalStateException("원장 오류"));
+        service.syncAndRecord(A, EMP_A, TODAY, AnnualLeaveLedgerService.BATCH_ACTOR);
+        doThrow(new RuntimeException("db")).when(mapper).upsertSyncResult(anyString(), any());
+
+        assertThatThrownBy(() -> service.resync(user(A), EMP_A)).isInstanceOf(IllegalStateException.class)
+                .hasMessage("연차 반영 결과를 저장하지 못했어요");
+        assertThat(table.get(A + "|" + EMP_A).status()).isEqualTo("DONE");
+    }
+
+    @Test
     void 다른_법인_사원은_다시_반영도_원장_조회도_404() {
         assertThatThrownBy(() -> service.resync(user(A), EMP_B))
                 .isInstanceOfSatisfying(AttendanceException.class,

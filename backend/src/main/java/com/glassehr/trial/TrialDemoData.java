@@ -119,6 +119,8 @@ public class TrialDemoData {
             for (Long empId : emps) {
                 jdbc.update("DELETE FROM attendance_daily_summary WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
                 jdbc.update("DELETE FROM attendance_punch WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
+                // #346 매일 연차 배치가 남긴 반영 결과(근무유형 없는 데모 사원은 보류). 업무 데이터가 아니라 함께 지운다.
+                jdbc.update("DELETE FROM annual_leave_sync_result WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
                 removed += jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
             }
             for (Long deptId : ids(enterCd, "DEPT")) {

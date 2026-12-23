@@ -87,18 +87,10 @@ public class AnnualLeaveSyncResultService {
 
     /**
      * 한 사원을 반영하고 결과를 남긴다. 트랜잭션을 걸지 않는다: sync 가 실패해 되돌려져도 FAILED 결과는 남아야 한다.
-     * 결과 저장이 실패하면 로그만 남기고 계산 결과는 그대로 돌려준다.
+     * 배치용: 결과 저장이 실패하면 로그만 남기고 계산 결과는 그대로 돌려준다(다음 사원을 막지 않는다).
      */
     public SyncResultRow syncAndRecord(String enterCd, long empId, LocalDate today, String actor) {
-        SyncResultRow row;
-        try {
-            AnnualLeaveLedgerService.Outcome o = ledger.sync(enterCd, empId, today);
-            row = new SyncResultRow(empId, null, null, today, o.status(), join(o.unresolved()), o.conflicts().size(),
-                    join(o.conflicts()), null, actor, LocalDateTime.now(clock));
-        } catch (RuntimeException ex) {
-            row = new SyncResultRow(empId, null, null, today, FAILED, null, 0, null, failureReason(ex), actor,
-                    LocalDateTime.now(clock));
-        }
+        SyncResultRow row = run(enterCd, empId, today, actor);
         try {
             mapper.upsertSyncResult(enterCd, row);
         } catch (RuntimeException ex) {
@@ -107,11 +99,19 @@ public class AnnualLeaveSyncResultService {
         return row;
     }
 
-    /** 한 사원 다시 반영(LEAVE_GRANT_MANAGE). 세션 법인 사원이 아니면 404. */
+    /**
+     * 한 사원 다시 반영(LEAVE_GRANT_MANAGE). 세션 법인 사원이 아니면 404.
+     * 이번 결과 저장이 실패하면 오류로 돌려준다: 이전 실행 결과를 이번 결과처럼 보여 주지 않는다.
+     */
     public SyncResultView resync(AuthUser user, long empId) {
         String enterCd = user.enterCd();
         requireEmployee(enterCd, empId);
-        syncAndRecord(enterCd, empId, LocalDate.now(clock), user.loginId());
+        SyncResultRow row = run(enterCd, empId, LocalDate.now(clock), user.loginId());
+        try {
+            mapper.upsertSyncResult(enterCd, row);
+        } catch (RuntimeException ex) {
+            throw new IllegalStateException("연차 반영 결과를 저장하지 못했어요", ex);
+        }
         SyncResultRow saved = mapper.findSyncResult(enterCd, empId);
         if (saved == null) {
             throw new IllegalStateException("연차 반영 결과를 저장하지 못했어요");
@@ -170,6 +170,18 @@ public class AnnualLeaveSyncResultService {
                 r.inputNote(), r.createdBy(), r.createdAt())).toList();
         SyncResultRow last = mapper.findSyncResult(enterCd, empId);
         return new AnnualLedgerView(empId, balances, entries, last == null ? null : view(last));
+    }
+
+    /** sync 를 부르고 결과 행을 만든다. 예외는 FAILED 행으로 바꾼다(원장 쓰기는 sync 트랜잭션과 함께 되돌려진다). */
+    private SyncResultRow run(String enterCd, long empId, LocalDate today, String actor) {
+        try {
+            AnnualLeaveLedgerService.Outcome o = ledger.sync(enterCd, empId, today);
+            return new SyncResultRow(empId, null, null, today, o.status(), join(o.unresolved()), o.conflicts().size(),
+                    join(o.conflicts()), null, actor, LocalDateTime.now(clock));
+        } catch (RuntimeException ex) {
+            return new SyncResultRow(empId, null, null, today, FAILED, null, 0, null, failureReason(ex), actor,
+                    LocalDateTime.now(clock));
+        }
     }
 
     private void requireEmployee(String enterCd, long empId) {
