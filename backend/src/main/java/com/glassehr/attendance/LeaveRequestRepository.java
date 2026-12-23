@@ -38,6 +38,10 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, Long
     List<LeaveRequest> findByEnterCdAndEmpIdAndProcessTypeAndStatusOrderByRequestIdAsc(String enterCd, long empId,
             LeaveRequest.ProcessType processType, LeaveRequest.Status status);
 
+    /** 법인 내 지정 사원들의 상태·처리방식별 신청(직원별 휴가 요약의 결재 중 일수, #344). */
+    List<LeaveRequest> findByEnterCdAndEmpIdInAndStatusAndProcessTypeIn(String enterCd, Collection<Long> empIds,
+            LeaveRequest.Status status, Collection<LeaveRequest.ProcessType> processTypes);
+
     /** 한 사원의 신청 이력, 시작일 최근 먼저. */
     List<LeaveRequest> findByEnterCdAndEmpIdAndStartDateLessThanEqualAndEndDateGreaterThanEqualOrderByStartDateDescRequestIdDesc(
             String enterCd, long empId, LocalDate to, LocalDate from);

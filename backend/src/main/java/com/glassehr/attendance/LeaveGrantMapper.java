@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -43,6 +44,10 @@ public interface LeaveGrantMapper {
 
     /** 한 사원의 원장(종류 지정 시 그 종류만), 날짜·ID 순. */
     List<EntryRow> findEntries(@Param("enterCd") String enterCd, @Param("empId") long empId,
+            @Param("leaveTypeCode") String leaveTypeCode);
+
+    /** 법인 내 지정 사원들의 원장(종류 지정 시 그 종류만), 사원·날짜·ID 순. 직원별 요약 목록(#344)용. */
+    List<EntryRow> findEntriesByEmpIds(@Param("enterCd") String enterCd, @Param("empIds") Set<Long> empIds,
             @Param("leaveTypeCode") String leaveTypeCode);
 
     /** 발생 행 하나(법인 조건). */

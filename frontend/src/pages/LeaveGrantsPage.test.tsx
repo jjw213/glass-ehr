@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockAttendanceCodeApi } from '../api/attendanceCodes';
 import { createMockCodeApi } from '../api/codes';
-import { createMockLeaveGrantApi, validateRule, type LeaveGrantRuleInput } from '../api/leaveGrants';
+import { createMockLeaveGrantApi, daysText, entrySourceLabel, validateRule, type LeaveGrantRuleInput } from '../api/leaveGrants';
 import { createMockOrgApi } from '../api/org';
 import { createMockTargetRuleApi } from '../api/targetRules';
 import { navGroupsFor } from '../nav';
@@ -188,5 +188,75 @@ describe('LeaveGrantManager 발생 규칙 탭', () => {
     expect(host.textContent).toContain('1건');
     expect(host.querySelector('[aria-label="휴가 원장 목록"]')).toBeNull();
     expect(host.textContent).toContain('건수만 보여 드려요');
+  });
+});
+
+describe('daysText·entrySourceLabel', () => {
+  it('분수 일수를 소수로 보여 주고 원장 출처를 구분한다', () => {
+    expect(daysText('11/2')).toBe('5.5');
+    expect(daysText('-1')).toBe('-1');
+    expect(entrySourceLabel({ entryType: 'GRANT', source: 'RULE' })).toBe('규칙 배치');
+    expect(entrySourceLabel({ entryType: 'GRANT', source: 'MANUAL' })).toBe('수동 부여');
+    expect(entrySourceLabel({ entryType: 'GRANT', source: 'IMPORT' })).toBe('CSV 일괄');
+    expect(entrySourceLabel({ entryType: 'ADJUST', source: 'MANUAL' })).toBe('조정');
+    expect(entrySourceLabel({ entryType: 'USE', source: 'LEAVE' })).toBe('사용');
+    expect(entrySourceLabel({ entryType: 'EXPIRE', source: 'BATCH' })).toBe('소멸');
+  });
+});
+
+describe('LeaveGrantManager 직원별 부여·잔여 탭', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+  async function mount() {
+    const api = createMockLeaveGrantApi();
+    const summary = vi.spyOn(api, 'ledgerSummary');
+    await act(async () => {
+      root.render(<LeaveGrantManager api={api} codeApi={createMockAttendanceCodeApi()} toast={vi.fn()} today="2026-12-23"
+        targetApi={createMockTargetRuleApi()} orgApi={createMockOrgApi()} commonCodeApi={createMockCodeApi()} />);
+    });
+    await flush();
+    await act(async () => { buttonByText(host, '직원별 부여·잔여').click(); });
+    await flush();
+    await flush();
+    return { api, summary };
+  }
+
+  it('직원별 부여·사용·잔여와 결재 중을 보여 주고 행을 누르면 원장 상세가 열린다', async () => {
+    const { summary } = await mount();
+    expect(summary).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'EMPLOYED', page: 0 }));
+    expect(host.textContent).toContain('김예시');
+    expect(host.textContent).toContain('부여 5 · 사용 0.5 · 잔여 4.5');
+    expect(host.textContent).toContain('결재 중 1');
+    expect(host.textContent).toContain('부여 없음');
+    expect(host.textContent).toContain('총 2명');
+
+    await act(async () => { host.querySelector<HTMLElement>('[aria-label="김예시 원장 보기"]')!.click(); });
+    await flush();
+    const grants = document.querySelector('[aria-label="발생분별 잔여"]')!;
+    expect(grants.textContent).toContain('2026-03-02 ~ 2027-03-01');
+    expect(grants.textContent).toContain('사용 가능');
+    const entries = document.querySelector('[aria-label="원장 기록"]')!;
+    expect([...entries.querySelectorAll('tbody tr')].map((r) => r.textContent)).toEqual([
+      expect.stringContaining('규칙 배치'), expect.stringContaining('사용'),
+    ]);
+  });
+
+  it('이름·사번 검색과 재직 상태 조건으로 다시 조회한다', async () => {
+    const { summary } = await mount();
+    const input = host.querySelector<HTMLInputElement>('[aria-label="이름·사번 검색"]')!;
+    await act(async () => { type(input, 'E0002'); });
+    await act(async () => { host.querySelector<HTMLFormElement>('form[role="search"]')!.requestSubmit(); });
+    await flush();
+    expect(summary).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'E0002', page: 0 }));
+    expect(host.textContent).toContain('이예시');
+    expect(host.textContent).not.toContain('김예시');
+
+    await act(async () => { pick(host.querySelector<HTMLSelectElement>('[aria-label="재직 상태"]')!, 'RETIRED'); });
+    await flush();
+    expect(summary).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'RETIRED' }));
+    expect(host.textContent).toContain('조건에 맞는 직원이 없어요');
   });
 });
