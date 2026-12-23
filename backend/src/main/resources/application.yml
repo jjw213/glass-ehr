@@ -96,6 +96,13 @@ glassehr:
   agreement:
     expiry-alert-days: ${AGREEMENT_EXPIRY_ALERT_DAYS:30}
     max-file-bytes: ${AGREEMENT_MAX_FILE_BYTES:10485760}
+  # 법인 이미지(#370, 회사 로고·직인) 상한. 법정 수치가 아니라 운영 값이다. 증명서(A4, 300dpi) 머리의 로고·직인은
+  # 가로세로 수백 px 이면 충분하고, 2000px·1MB 면 인쇄 품질을 지키면서 DB(BLOB)·문서 생성 부담을 작게 둔다.
+  # 가로세로는 픽셀을 풀기 전에 확인한다(압축 폭탄 방지). 크기는 다시 인코딩한 저장 결과에도 적용한다.
+  enter-image:
+    max-bytes: ${ENTER_IMAGE_MAX_BYTES:1048576}
+    max-width: ${ENTER_IMAGE_MAX_WIDTH:2000}
+    max-height: ${ENTER_IMAGE_MAX_HEIGHT:2000}
   # 주 52시간 모니터링(#31) 경고 기준: 주간 한도(legal_rate 제50조 제1항 + 제53조 제1항)까지 남은 분이 이 값 이하이면
   # 본인·부서장 화면에 '한도 근접'으로 강조한다. 법정 수치가 아니라 회사 운영 설정이다(기본 240분 = 4시간).
   attendance:
