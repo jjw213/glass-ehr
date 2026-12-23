@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.glassehr.attendance.LeaveGrantMapper.EntryRow;
@@ -75,16 +76,16 @@ class LeaveLedgerSummaryServiceTest {
         a.add(g2);
         a.add(entry(1, "REFRESH", "EXPIRE", "BATCH", g2.entryId, 2, 1));
         a.add(entry(2, "SUMMER", "GRANT", "IMPORT", null, 3, 1));
-        when(mapper.findCorpEntries(eq(A), any())).thenReturn(a);
+        when(mapper.findEntriesByEmpIds(eq(A), any(), any())).thenReturn(a);
         List<EntryRow> b = List.of(entry(9, "REFRESH", "GRANT", "RULE", null, 9, 1));
-        when(mapper.findCorpEntries(eq(B), any())).thenReturn(b);
+        when(mapper.findEntriesByEmpIds(eq(B), any(), any())).thenReturn(b);
 
         LeaveRequest pending = mock(LeaveRequest.class);
         when(pending.getEmpId()).thenReturn(1L);
         when(pending.getLeaveTypeCode()).thenReturn("REFRESH");
         when(pending.getDaysNum()).thenReturn(1L);
         when(pending.getDaysDen()).thenReturn(1L);
-        when(requests.findByEnterCdAndStatusAndProcessTypeIn(eq(A), eq(LeaveRequest.Status.IN_PROGRESS), any()))
+        when(requests.findByEnterCdAndEmpIdInAndStatusAndProcessTypeIn(eq(A), any(), eq(LeaveRequest.Status.IN_PROGRESS), any()))
                 .thenReturn(List.of(pending));
     }
 
@@ -142,9 +143,9 @@ class LeaveLedgerSummaryServiceTest {
     @Test
     void 휴가_종류를_넘기면_그_종류만_원장에서_읽는다() {
         summary(new SummaryQuery("SUMMER", null, null, null, 0, 50));
-        verify(mapper).findCorpEntries(A, "SUMMER");
+        verify(mapper).findEntriesByEmpIds(A, Set.of(1L, 2L), "SUMMER");
         summary(new SummaryQuery(" ", null, null, null, 0, 50));
-        verify(mapper).findCorpEntries(eq(A), isNull());
+        verify(mapper).findEntriesByEmpIds(eq(A), any(), isNull());
     }
 
     @Test
@@ -152,9 +153,13 @@ class LeaveLedgerSummaryServiceTest {
         SummaryPage p = summary(new SummaryQuery(null, null, "ALL", null, 1, 2));
         assertThat(p.total()).isEqualTo(3);
         assertThat(p.rows()).extracting(SummaryRow::empNo).containsExactly("E003");
+        verify(mapper).findEntriesByEmpIds(A, Set.of(3L), null);
+        verify(requests).findByEnterCdAndEmpIdInAndStatusAndProcessTypeIn(A, Set.of(3L),
+                LeaveRequest.Status.IN_PROGRESS, List.of(LeaveRequest.ProcessType.COMPANY, LeaveRequest.ProcessType.UNPAID));
         SummaryPage empty = summary(new SummaryQuery(null, null, "ALL", null, 5, 2));
         assertThat(empty.rows()).isEmpty();
         assertThat(empty.total()).isEqualTo(3);
+        verifyNoMoreInteractions(mapper, requests);
     }
 
     @Test
@@ -162,8 +167,8 @@ class LeaveLedgerSummaryServiceTest {
         SummaryPage a = summary(new SummaryQuery(null, null, "ALL", null, 0, 50));
         assertThat(a.rows()).extracting(SummaryRow::empNo).doesNotContain("X009");
         verify(employees, never()).findByEnterCdOrderByEmpNoAsc(B);
-        verify(mapper, never()).findCorpEntries(eq(B), any());
-        verify(mapper, never()).findCorpEntries(eq(B), anyString());
+        verify(mapper, never()).findEntriesByEmpIds(eq(B), any(), any());
+        verify(mapper, never()).findEntriesByEmpIds(eq(B), any(), anyString());
 
         SummaryPage b = service.summary(user(B), new SummaryQuery(null, null, null, null, 0, 50));
         assertThat(b.rows()).extracting(SummaryRow::empNo).containsExactly("X009");

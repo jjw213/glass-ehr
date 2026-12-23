@@ -94,15 +94,14 @@ public class LeaveLedgerSummaryService {
         Set<Long> ids = new HashSet<>();
         slice.forEach(e -> ids.add(e.getEmpId()));
         Map<Long, List<EntryRow>> byEmp = new HashMap<>();
-        for (EntryRow r : mapper.findCorpEntries(enterCd, type)) {
-            if (ids.contains(r.empId)) {
-                byEmp.computeIfAbsent(r.empId, k -> new ArrayList<>()).add(r);
-            }
+        for (EntryRow r : mapper.findEntriesByEmpIds(enterCd, ids, type)) {
+            byEmp.computeIfAbsent(r.empId, k -> new ArrayList<>()).add(r);
         }
         Map<Long, Map<String, LeaveDays>> pending = new HashMap<>();
-        for (LeaveRequest r : requests.findByEnterCdAndStatusAndProcessTypeIn(enterCd, LeaveRequest.Status.IN_PROGRESS,
+        for (LeaveRequest r : requests.findByEnterCdAndEmpIdInAndStatusAndProcessTypeIn(enterCd, ids,
+                LeaveRequest.Status.IN_PROGRESS,
                 List.of(LeaveRequest.ProcessType.COMPANY, LeaveRequest.ProcessType.UNPAID))) {
-            if (!ids.contains(r.getEmpId()) || (type != null && !type.equals(r.getLeaveTypeCode()))) {
+            if (type != null && !type.equals(r.getLeaveTypeCode())) {
                 continue;
             }
             pending.computeIfAbsent(r.getEmpId(), k -> new HashMap<>())

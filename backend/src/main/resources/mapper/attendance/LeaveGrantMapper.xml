@@ -114,10 +114,12 @@
      ORDER BY entry_date, entry_id
   </select>
 
-  <select id="findCorpEntries" resultType="com.glassehr.attendance.LeaveGrantMapper$EntryRow">
+  <select id="findEntriesByEmpIds" resultType="com.glassehr.attendance.LeaveGrantMapper$EntryRow">
     SELECT <include refid="entryCols"/>
       FROM leave_ledger
      WHERE enter_cd = #{enterCd}
+       AND emp_id IN
+       <foreach collection="empIds" item="empId" open="(" separator="," close=")">#{empId}</foreach>
        <if test="leaveTypeCode != null">AND leave_type_code = #{leaveTypeCode}</if>
      ORDER BY emp_id, entry_date, entry_id
   </select>

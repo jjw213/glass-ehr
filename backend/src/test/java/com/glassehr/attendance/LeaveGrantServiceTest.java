@@ -462,8 +462,9 @@ class LeaveGrantServiceTest {
         }
 
         @Override
-        public List<EntryRow> findCorpEntries(String enterCd, String leaveTypeCode) {
-            return entries.stream().filter(r -> leaveTypeCode == null || leaveTypeCode.equals(r.leaveTypeCode))
+        public List<EntryRow> findEntriesByEmpIds(String enterCd, Set<Long> empIds, String leaveTypeCode) {
+            return entries.stream().filter(r -> empIds.contains(r.empId))
+                    .filter(r -> leaveTypeCode == null || leaveTypeCode.equals(r.leaveTypeCode))
                     .sorted(Comparator.comparingLong((EntryRow r) -> r.empId).thenComparing(r -> r.entryDate)
                             .thenComparingLong(r -> r.entryId))
                     .toList();
