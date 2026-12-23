@@ -130,6 +130,12 @@ public class DocumentService {
         if (kindOf(t) == DocKind.USE_CERT) {
             throw DocumentException.badRequest("사용증명서는 퇴직 처리에서 기재 항목을 선택해 발급해 주세요");
         }
+        if (kindOf(t) == DocKind.LABOR_CONTRACT) {
+            throw DocumentException.badRequest("근로계약서는 사원 근로계약에서 전자 교부로 발급해 주세요");
+        }
+        if (kindOf(t) == DocKind.HR_CARD) {
+            throw DocumentException.badRequest("인사기록카드는 인사정보 화면에서 출력해 주세요");
+        }
         return issueWith(enterCd, t, req.empId(), req.purpose(), Map.of(), actor, now());
     }
 
@@ -169,6 +175,49 @@ public class DocumentService {
                 .toList();
         return issueWith(enterCd, activeTemplate(enterCd, DocKind.USE_CERT, actor, at), empId, purpose,
                 Map.of("cert.requestedOn", requestedOn, "cert.rows", list), actor, at);
+    }
+
+    /**
+     * 근로계약서 PDF 발급(#296). 근로계약 전자 교부({@code ContractEDeliveryService#deliver})가 같은 트랜잭션에서 부른다.
+     * contract 는 {@link DocKind#LABOR_CONTRACT} 의 {@code contract.*} 치환 값.
+     */
+    @Transactional
+    public IssueView issueLaborContract(String enterCd, long empId, Map<String, Object> contract, String actor) {
+        LocalDateTime at = now();
+        return issueWith(enterCd, activeTemplate(enterCd, DocKind.LABOR_CONTRACT, actor, at), empId, null, contract,
+                actor, at);
+    }
+
+    /** 발급본 PDF 원문. 다른 법인이면 빈 값. */
+    public java.util.Optional<byte[]> pdfOf(String enterCd, long issueId) {
+        return store.issuePdf(enterCd, issueId);
+    }
+
+    /**
+     * 보관하지 않는 문서 PDF(#295 인사기록카드). 그 종류의 사용 중 양식(없으면 기본 양식을 만든다)의 오늘 버전으로
+     * 문서마다 치환하고, 여러 문서는 쪽을 나눠 한 PDF 로 만든다. 발급 기록·문서 번호·PDF 를 남기지 않으므로
+     * 출력 기록은 부르는 쪽이 남긴다.
+     */
+    @Transactional
+    public byte[] renderUnstored(String enterCd, DocKind kind, List<Map<String, Object>> docs, String title,
+            String actor) {
+        if (docs.isEmpty()) {
+            throw DocumentException.badRequest("출력할 문서가 없어요");
+        }
+        LocalDateTime at = now();
+        DocumentStore.Template t = activeTemplate(enterCd, kind, actor, at);
+        DocumentStore.Version v = store.versionAt(enterCd, t.templateId(), at.toLocalDate())
+                .orElseThrow(() -> DocumentException.conflict("오늘 적용되는 양식 버전이 없어요"));
+        StringBuilder body = new StringBuilder();
+        try {
+            for (int i = 0; i < docs.size(); i++) {
+                body.append(i == 0 ? "<div>" : "<div style=\"page-break-before: always;\">")
+                        .append(DocTemplateEngine.render(v.bodyHtml(), docs.get(i), Map.of())).append("</div>");
+            }
+        } catch (TemplateException e) {
+            throw DocumentException.conflict("양식을 치환하지 못했어요: " + e.getMessage());
+        }
+        return pdf.render(title, body.toString());
     }
 
     /** 사용증명서 기재 항목 한 줄(항목 이름·값). */
@@ -246,8 +295,14 @@ public class DocumentService {
                 d.put("employee.retireDate", emp.retireDate() != null && !emp.retireDate().isAfter(today)
                         ? emp.retireDate() : "현재");
             }
+            case LABOR_CONTRACT -> {
+                // 계약 내용(contract.*)은 부르는 쪽이 넘긴다
+            }
             case USE_CERT -> {
                 // 기재 항목(cert.rows)·청구일은 부르는 쪽이 넘긴다(근로기준법 제39조 제2항: 요구한 사항만)
+            }
+            case HR_CARD -> {
+                // 발급하지 않는다(issue 에서 막음). 값은 인사기록카드 출력(HrCardService)이 채운다.
             }
         }
         return d;
@@ -259,23 +314,29 @@ public class DocumentService {
 
     /** 내 발급 기록(셀프 발급과 인사 담당자 발급 모두). */
     public List<IssueView> myIssues(String enterCd, long empId) {
-        return issues(enterCd, empId);
+        // 계약서는 전용 경로에서만 교부 상태를 검사하고 첫 열람을 기록한다.
+        return store.issues(enterCd, empId).stream()
+                .filter(i -> !DocKind.LABOR_CONTRACT.name().equals(i.kind()))
+                .map(DocumentService::view).toList();
     }
 
     /** 내 문서 내려받기. 다른 사원·다른 법인 문서는 404(존재 여부를 드러내지 않음). */
     public Download myDownload(String enterCd, long empId, long issueId) {
-        Download d = download(enterCd, issueId);
-        if (d.issue().empId() != empId) {
-            throw DocumentException.notFound("발급 문서가 없어요: " + issueId);
-        }
-        return d;
+        DocumentStore.Issue issue = store.issue(enterCd, issueId)
+                .filter(i -> i.empId() == empId && !DocKind.LABOR_CONTRACT.name().equals(i.kind()))
+                .orElseThrow(() -> DocumentException.notFound("발급 문서가 없어요: " + issueId));
+        return download(enterCd, issue);
     }
 
     /** 내려받기용 발급 기록과 PDF. 다른 법인이면 404. */
     public Download download(String enterCd, long issueId) {
         DocumentStore.Issue i = store.issue(enterCd, issueId)
                 .orElseThrow(() -> DocumentException.notFound("발급 문서가 없어요: " + issueId));
-        return new Download(view(i), store.issuePdf(enterCd, issueId).orElseThrow());
+        return download(enterCd, i);
+    }
+
+    private Download download(String enterCd, DocumentStore.Issue i) {
+        return new Download(view(i), store.issuePdf(enterCd, i.issueId()).orElseThrow());
     }
 
     public record Download(IssueView issue, byte[] pdf) {
@@ -314,7 +375,7 @@ public class DocumentService {
         return b.toString();
     }
 
-    static String sha256(byte[] bytes) {
+    public static String sha256(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException e) {

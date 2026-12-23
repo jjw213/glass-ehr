@@ -133,6 +133,41 @@ class PunchServiceTest {
     }
 
     @Test
+    void 타각_즉시_집계는_근무_시작일로_부르고_재집계가_실패해도_타각은_성공한다() {
+        // #313: 출근·퇴근은 그날, 오늘 앞선 출근이 없는 새벽 퇴근은 전날(근무 시작일).
+        WorkSummaryBatchService batch = mock(WorkSummaryBatchService.class);
+        service = new PunchService(punches, employees, assignments, periodGuard, null, null, null, null, batch,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        service.punch(ENTER, 5L, "emp1", new PunchRequest(Type.OUT, null));
+        verify(batch).onPunch(ENTER, 5L, TODAY.minusDays(1), "emp1");
+        service.punch(ENTER, 5L, "emp1", new PunchRequest(Type.IN, null));
+        service.punch(ENTER, 5L, "emp1", new PunchRequest(Type.OUT, null));
+        verify(batch, org.mockito.Mockito.times(2)).onPunch(ENTER, 5L, TODAY, "emp1");
+
+        // 실제 즉시 집계 서비스: 옵션 켠 타각 정책인데 재집계가 실패해도 타각은 저장·성공한다.
+        AttendanceRecordPolicyService policies = mock(AttendanceRecordPolicyService.class);
+        when(policies.resolve(ENTER, 5L, TODAY)).thenReturn(new AttendanceRecordPolicyService.Applied(5L, TODAY, 1L,
+                false, new AttendanceRecordPolicyService.VersionView(LocalDate.of(2099, 1, 1), "타각", 1, null,
+                        AttendanceRecordPolicyService.RecordMode.PUNCH,
+                        AttendanceRecordPolicyService.MissingPunch.ABSENT, false, 0, false, 0, false, true, null,
+                        "sys", null, true, 100, true)));
+        WorkHoursService workHours = mock(WorkHoursService.class);
+        when(workHours.recalculate(ENTER, 5L, TODAY, TODAY, "emp1")).thenThrow(new IllegalStateException("실패"));
+        org.springframework.transaction.PlatformTransactionManager tm =
+                mock(org.springframework.transaction.PlatformTransactionManager.class);
+        when(tm.getTransaction(any())).thenReturn(mock(org.springframework.transaction.TransactionStatus.class));
+        WorkSummaryBatchService real = new WorkSummaryBatchService(mock(WorkSummaryBatchStore.class),
+                mock(DailySummaryBoardService.class), workHours, policies, periodGuard, tm, Clock.systemUTC());
+        service = new PunchService(punches, employees, assignments, periodGuard, null, null, null, null, real,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        int before = stored.size();
+        PunchView v = service.punch(ENTER, 5L, "emp1", new PunchRequest(Type.IN, null));
+        assertThat(v.workDate()).isEqualTo(TODAY);
+        assertThat(stored).hasSize(before + 1);
+        verify(workHours).recalculate(ENTER, 5L, TODAY, TODAY, "emp1");
+    }
+
+    @Test
     void 근태_월이_마감되면_그_월_출퇴근을_기록하지_않는다() {
         // docs/common-parts-design.md 5.2: 근태 CLOSED 면 그 월 출퇴근 기록 수정 409.
         when(periodGuard.lockPunchWindow(ENTER, YearMonth.of(2099, 3)))

@@ -206,6 +206,10 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM leave_request_day WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM leave_request WHERE enter_cd = ?", other);
         // 근태 실적 기준 정책 사례(#310)가 만든 정책
+        // 근무 집계 배치 사례(#313)가 만든 설정·실행 기록
+        jdbc.update("DELETE FROM work_summary_batch_setting_log WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM work_summary_batch_setting WHERE enter_cd = ?", other);
+        jdbc.update("DELETE FROM work_summary_batch_run WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM attendance_record_policy_log WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM attendance_record_policy_ver WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM attendance_record_policy WHERE enter_cd = ?", other);
@@ -358,6 +362,14 @@ class TenantIsolationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"SELECTED\",\"empIds\":[" + otherEmp + "],\"from\":\"2099-03-01\",\"to\":\"2099-03-31\"}"))
                 .andExpect(status().isNotFound()); // #314 근무 집계 일괄 재계산
+        // #313 근무 집계 배치: 다른 고객사 법인의 설정·실행 기록은 보이지 않는다.
+        jdbc.update("INSERT INTO work_summary_batch_setting (enter_cd, use_yn, run_times, updated_by) VALUES (?, 'N',"
+                + " '05:17', 'it')", other);
+        jdbc.update("INSERT INTO work_summary_batch_run (enter_cd, target_date, slot_time, started_at, status)"
+                + " VALUES (?, DATE '2099-03-01', '05:17', SYSTIMESTAMP, 'DONE')", other);
+        mvc.perform(get("/api/attendance/work-summary-batch").cookie(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.setting.times").value(Matchers.not(Matchers.hasItem("05:17"))))
+                .andExpect(jsonPath("$.runs[*].slot").value(Matchers.not(Matchers.hasItem("05:17"))));
         // #292 가족·학력·자격: 다른 고객사 법인 사원의 기록에 붙으면 404, 기록은 생기지 않는다.
         mvc.perform(get("/api/employees/" + otherEmp + "/family-records").cookie(s))
                 .andExpect(status().isNotFound());
@@ -367,6 +379,14 @@ class TenantIsolationTest {
                 .andExpect(status().isNotFound());
         mvc.perform(get("/api/employees/" + otherEmp + "/record-changes").cookie(s))
                 .andExpect(status().isNotFound());
+        mvc.perform(get("/api/employees/" + otherEmp + "/contract-deliveries").cookie(s))
+                .andExpect(status().isNotFound()); // #296 근로계약서 전자 교부 기록
+        // #295 인사기록카드 PDF: 한 사람·일괄 모두 다른 고객사 법인 사원이면 404, 출력 기록은 남지 않는다.
+        mvc.perform(get("/api/employees/" + otherEmp + "/hr-card").cookie(s)).andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/hr-cards/print")).cookie(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"empIds\":[" + otherEmp + "],\"output\":\"MERGED\"}")).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hr_card_print_log WHERE emp_id = ?", Integer.class,
+                otherEmp)).isZero();
         mvc.perform(csrf(post("/api/employees/" + otherEmp + "/licenses")).cookie(s)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"licenseTypeCode\":\"LICENSE_TYPE\",\"licenseName\":\"IT 자격\"}"))

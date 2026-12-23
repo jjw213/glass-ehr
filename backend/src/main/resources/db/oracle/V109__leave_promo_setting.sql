@@ -1,4 +1,4 @@
--- V108 (#303): 연차 사용 촉진 법인별 설정과 변경 기록, 자동 발송 배치 기록.
+-- V109 (#303): 연차 사용 촉진 법인별 설정과 변경 기록, 자동 발송 배치 기록.
 --
 -- 법정 기한·일수는 설정 대상이 아니다(legal_rate 의 ANNUAL_LEAVE_PROMO_* 그대로, V081). 회사가 고르는 선택지만 둔다.
 -- 1. leave_promo_setting: 법인·적용시작일마다 한 행. 그 날짜의 설정 = effective_from <= 날짜 중 가장 늦은 행.
@@ -83,4 +83,4 @@ COMMENT ON TABLE leave_promo_auto_log IS '연차 사용 촉진 자동 발송 배
 ALTER TABLE msg_message DROP CONSTRAINT ck_msg_message_kind;
 ALTER TABLE msg_message ADD CONSTRAINT ck_msg_message_kind
     CHECK (msg_kind IN ('USER', 'SUPPORT_LOGIN_START', 'SUPPORT_LOGIN_END', 'LEAVE_PROMO_REFUSAL',
-        'LEAVE_PROMO_REMIND', 'LEAVE_PROMO_ALERT'));
+        'LEAVE_PROMO_REMIND', 'CONTRACT_DELIVERY', 'CONTRACT_DELIVERY_REMIND', 'LEAVE_PROMO_ALERT'));

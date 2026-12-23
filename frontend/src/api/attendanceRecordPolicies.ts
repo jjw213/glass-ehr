@@ -22,6 +22,8 @@ export interface PolicyRequest {
   active: boolean; effectiveFrom: string; changeReason: string | null;
   /** 휴대폰 GPS 타각(#73): 사업장 반경 밖 기록 허용(기본 허용)과 정확도 기준(m, 기본 100). 없으면 서버 기본값. */
   gpsOutsideAllowed?: boolean; gpsAccuracyLimitM?: number;
+  /** 타각 시 바로 개인 집계(#313, 타각 정책만). 없으면 끔. */
+  aggregateOnPunch?: boolean;
 }
 /** 휴대폰 GPS 정확도 기준 기본값·범위(m). backend AttendanceRecordPolicyService 와 같다(회사 운영 설정). */
 export const GPS_ACCURACY_DEFAULT_M = 100;
@@ -107,6 +109,7 @@ export function validatePolicy(r: PolicyRequest, isDefault: boolean, minEffectiv
   const punch = r.recordMode === 'PUNCH';
   if (punch && !r.missingPunch) return '타각 정책은 미타각 처리를 골라 주세요';
   if (!punch && (r.missingPunch || r.lateAuto || r.earlyLeaveAuto)) return '간주 정책에는 미타각 처리·지각·조퇴 자동 판정을 쓸 수 없어요';
+  if (!punch && r.aggregateOnPunch) return '간주 정책에는 타각 시 바로 개인 집계를 쓸 수 없어요';
   for (const [on, m, label] of [[r.lateAuto, r.lateGraceMinutes, '지각'], [r.earlyLeaveAuto, r.earlyLeaveGraceMinutes, '조퇴']] as const) {
     if (on && (!Number.isInteger(m) || m < 0 || m > 240)) return `${label} 허용 분은 0~240분으로 적어 주세요`;
   }

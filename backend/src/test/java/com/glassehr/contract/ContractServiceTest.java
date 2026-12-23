@@ -64,6 +64,7 @@ class ContractServiceTest {
     private EmploymentContractRepository contracts;
     private EmployeeRepository employees;
     private ContractService service;
+    private final ContractEDeliveryRepository eDeliveries = mock(ContractEDeliveryRepository.class);
 
     private Employee emp(long id, LocalDate hire, LocalDate retire) {
         Employee e = mock(Employee.class);
@@ -156,7 +157,7 @@ class ContractServiceTest {
         emp(1, HIRE, null);
         service = new ContractService(contracts, employees, codes, useLimit,
                 EnterSettingTestSupport.defaults(Map.of(EnterSettingKey.CONTRACT_EXPIRY_ALERT_DAYS, 30,
-                        EnterSettingKey.CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS, 60)), CLOCK);
+                        EnterSettingKey.CONTRACT_FIXED_TERM_LIMIT_ALERT_DAYS, 60)), eDeliveries, CLOCK);
     }
 
     private static ContractRequest req(String type, LocalDate start, LocalDate end) {
@@ -232,6 +233,8 @@ class ContractServiceTest {
         long first = service.create("C001", 1, req("REGULAR", HIRE, null)).contractId();
         service.create("C001", 1, req("REGULAR", LocalDate.of(2025, 3, 1), null));
         assertThat(store.get(first).getEndDate()).isEqualTo(LocalDate.of(2025, 2, 28));
+        verify(eDeliveries).voidPending(org.mockito.ArgumentMatchers.eq("C001"), org.mockito.ArgumentMatchers.eq(first),
+                any());
         // 같은 날이나 앞에 시작하는 계약으로는 끝내지 않는다
         assertThat(status(() -> service.create("C001", 1, req("REGULAR", LocalDate.of(2025, 3, 1), null)))).isEqualTo(409);
     }
@@ -475,5 +478,13 @@ class ContractServiceTest {
     @Test
     void 예외_상태_코드() {
         assertThat(ContractException.conflict("x").status()).isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void 교부일_기록_전_수정하면_확인_대기_전자_교부를_무효로_한다() {
+        long id = service.create("C001", 1, req("REGULAR", HIRE, null)).contractId();
+        service.update("C001", id, req("REGULAR", HIRE, null));
+        verify(eDeliveries).voidPending(org.mockito.ArgumentMatchers.eq("C001"), org.mockito.ArgumentMatchers.eq(id),
+                any());
     }
 }

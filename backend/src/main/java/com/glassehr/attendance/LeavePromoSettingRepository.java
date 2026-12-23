@@ -11,7 +11,7 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 /**
- * leave_promo_setting·leave_promo_setting_hist·leave_promo_auto_log(V108, #303). 모든 쿼리는 enter_cd 조건을 건다.
+ * leave_promo_setting·leave_promo_setting_hist·leave_promo_auto_log(V109, #303). 모든 쿼리는 enter_cd 조건을 건다.
  * 변경 기록·자동 발송 기록은 추가만.
  */
 @Repository

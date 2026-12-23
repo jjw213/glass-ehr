@@ -202,6 +202,14 @@ class AttendanceRecordPolicyServiceTest {
                 "DEEM_PRESENT", true, 10, true, 5, true, true, "지각 판정 시작", "hr1",
                 TODAY.atStartOfDay(), null)));
 
+        // #313 타각 정책에는 타각 시 바로 개인 집계를 켤 수 있다
+        LocalDate later = LocalDate.of(2027, 2, 1);
+        service.change(hr, 2L, new PolicyRequest("현장직", 3, null, RecordMode.PUNCH, MissingPunch.DEEM_PRESENT, null,
+                null, null, null, null, true, later, null, null, null, true));
+        verify(store).insertVersion(eq(ENTER), eq(new VersionRow(2L, false, later, "현장직", 3, null, "PUNCH",
+                "DEEM_PRESENT", false, 0, false, 0, false, true, null, "hr1", TODAY.atStartOfDay(), null, true,
+                AttendanceRecordPolicyService.DEFAULT_GPS_ACCURACY_LIMIT_M, true)));
+
         when(store.hasVersion(ENTER, 2L, from)).thenReturn(true);
         assertThatThrownBy(() -> service.change(hr, 2L, req(from, RecordMode.SCHEDULE, null)))
                 .isInstanceOfSatisfying(AttendanceException.class,
@@ -240,6 +248,9 @@ class AttendanceRecordPolicyServiceTest {
                 241, null, null, null, null, from, null)));
         assertBad(() -> service.create(hr, new PolicyRequest("타각", null, null, RecordMode.PUNCH, MissingPunch.ABSENT,
                 null, null, null, null, null, null, from, null)));
+        // #313 타각 시 바로 개인 집계는 타각 정책만(간주 정책에 켜면 400)
+        assertBad(() -> service.create(hr, new PolicyRequest("간주", 1, null, RecordMode.SCHEDULE, null, null, null,
+                null, null, null, null, from, null, null, null, true)));
         // 기본 정책은 대상·우선순위 없이, 끌 수 없음
         when(store.isDefault(ENTER, 1L)).thenReturn(Optional.of(true));
         assertBad(() -> service.change(hr, 1L, req(from, RecordMode.SCHEDULE, null)));

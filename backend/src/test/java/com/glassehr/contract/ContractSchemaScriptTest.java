@@ -33,6 +33,17 @@ class ContractSchemaScriptTest {
     }
 
     @Test
+    void 교부와_재알림_코드가_메시지_열과_허용_목록에_맞는다() throws IOException {
+        String sql = read("db/oracle/V107__contract_e_delivery.sql");
+        Matcher width = Pattern.compile("msg_kind VARCHAR2\\((\\d+) CHAR\\)").matcher(sql);
+        assertThat(width.find()).isTrue();
+        for (String kind : List.of(ContractEDeliveryService.MSG_KIND, ContractEDeliveryService.REMIND_KIND)) {
+            assertThat(kind.length()).isLessThanOrEqualTo(Integer.parseInt(width.group(1)));
+            assertThat(sql).contains("'" + kind + "'");
+        }
+    }
+
+    @Test
     void DDL에_중괄호가_없다() throws IOException {
         // Oracle JDBC 가 {..}를 SQL92 escape 로 해석한다(V006 참고).
         assertThat(ddl()).doesNotContain("{").doesNotContain("}");

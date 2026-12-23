@@ -634,6 +634,9 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .badge--blue { background: rgba(96, 165, 250, 0.24); color: #c7dcff; }
 .record-shadow { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; }
 .record-preview { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+/* 근무 집계 배치 실행 시각 목록(#313): 휴대폰 폭에서 줄바꿈 */
+.batch-times { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 0 0 8px; }
+.batch-times > li { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 12px; border-radius: 999px; background: var(--glass-bg, rgba(255,255,255,.4)); }
 /* 문단으로 쓰는 안내 배지(p.badge, role=note 등)는 긴 문장이 줄바꿈되게. nowrap 이면 가로 스크롤이 생겼다 */
 p.badge { display: block; height: auto; min-height: 22px; padding: 6px 11px; border-radius: 12px; white-space: normal; line-height: 1.5; overflow-wrap: anywhere; }
 

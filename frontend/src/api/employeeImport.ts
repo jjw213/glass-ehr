@@ -78,6 +78,13 @@ export async function download(path: string, fallback: string): Promise<Download
   return { blob: await res.blob(), filename: filenameOf(res.headers.get('Content-Disposition'), fallback) };
 }
 
+/** JSON 본문을 POST 하고 파일을 받는다(인사기록카드 일괄 출력 #295). */
+export async function downloadPost(path: string, body: unknown, fallback: string): Promise<DownloadedFile> {
+  const res = await send(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) return fail(res);
+  return { blob: await res.blob(), filename: filenameOf(res.headers.get('Content-Disposition'), fallback) };
+}
+
 async function upload<T>(path: string, file: File): Promise<T> {
   const form = new FormData();
   form.append('file', file);

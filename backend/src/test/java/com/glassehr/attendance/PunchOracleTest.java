@@ -72,6 +72,20 @@ class PunchOracleTest {
     }
 
     @Test
+    void 월요일_출근보다_앞선_퇴근은_일요일_재집계_대상이다() {
+        long emp = employee();
+        em.flush();
+        WorkSummaryBatchStore store = new WorkSummaryBatchStore(jdbc);
+        LocalDate monday = LocalDate.of(2099, 3, 2);
+        String insert = "INSERT INTO attendance_punch (enter_cd, emp_id, punch_type, punched_at, work_date,"
+                + " source, created_by) VALUES ('C001', ?, ?, ?, ?, 'WEB', 'it')";
+        jdbc.update(insert, emp, "IN", monday.minusDays(1).atTime(22, 0), monday.minusDays(1));
+        jdbc.update(insert, emp, "OUT", monday.atTime(6, 0), monday);
+        jdbc.update(insert, emp, "IN", monday.atTime(22, 0), monday);
+        assertThat(store.hasOvernightOut("C001", monday)).isTrue();
+    }
+
+    @Test
     void 출근_퇴근을_기록하고_오늘_요약을_읽는다() {
         long emp = employee();
         PunchView in = service.punch("C001", emp, "it-emp", new PunchRequest(AttendancePunch.Type.IN, null));
