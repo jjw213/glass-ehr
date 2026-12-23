@@ -150,6 +150,13 @@ public class ExternalAttendanceStore {
                         rs.getDate(2).toLocalDate()), enterCd, batchId);
     }
 
+    /** 묶음이 넣고 아직 남아 있는 가져온 기록의 근무일(자정 넘긴 퇴근 포함) 달. */
+    public List<java.time.YearMonth> batchMonths(String enterCd, long batchId) {
+        return jdbc.query("SELECT DISTINCT TRUNC(work_date, 'MM') FROM attendance_punch WHERE enter_cd = ?"
+                + " AND import_batch_id = ? AND source = 'IMPORT'", (rs, i) -> java.time.YearMonth.from(
+                        rs.getDate(1).toLocalDate()), enterCd, batchId);
+    }
+
     public int deleteBatch(String enterCd, long batchId) {
         jdbc.update("DELETE FROM att_import_row WHERE enter_cd = ? AND batch_id = ?", enterCd, batchId);
         return jdbc.update("DELETE FROM attendance_punch WHERE enter_cd = ? AND import_batch_id = ?"

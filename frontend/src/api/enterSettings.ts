@@ -61,6 +61,8 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'PASSWORD_MIN_LENGTH', label: '비밀번호 최소 길이', group: '운영 설정', unit: '자', min: 8, max: 64, defaultValue: 8 },
   // #296: 근로계약서 전자 교부 미확인 재알림(3일 간격) 최대 횟수, 0 = 재알림 안 함
   { key: 'CONTRACT_EDELIVERY_REMIND_MAX', label: '근로계약서 미확인 재알림 최대 횟수', group: '운영 설정', unit: '회', min: 0, max: 30, defaultValue: 3 },
+  // #356: 외부 근태 가져오기에서 같은 날 직접 찍은 기록과 가져온 기록이 함께 있을 때
+  { key: 'ATTENDANCE_IMPORT_PUNCH_CONFLICT', label: '가져온 출퇴근과 직접 찍은 기록이 겹칠 때(0=가져온 기록 사용, 1=직접 찍은 기록 우선, 2=오류)', group: '운영 설정', unit: '', min: 0, max: 2, defaultValue: 0 },
 ];
 
 /** 데모 모드·테스트용 메모리 구현. today 기준으로 오늘 값을 고른다. */

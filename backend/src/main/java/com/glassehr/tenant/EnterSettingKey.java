@@ -58,7 +58,13 @@ public enum EnterSettingKey {
      * 근로계약서 전자 교부 미확인 재알림 최대 횟수(#296, 3일 간격). 0 이면 재알림하지 않는다. 법정 수치가 아니라 운영 설정이다.
      */
     CONTRACT_EDELIVERY_REMIND_MAX("glassehr.contract.e-delivery-remind-max", "근로계약서 미확인 재알림 최대 횟수", "회",
-            0, 30);
+            0, 30),
+    /**
+     * 외부 근태 가져오기(#356)에서 같은 날 직접 찍은 웹·모바일 기록과 가져온 기록이 함께 있을 때. 회사가 정하는 운영 설정이다.
+     * 0 = 가져온 기록 사용(직접 찍은 기록은 남기고 집계에서 뺌), 1 = 직접 찍은 기록 우선(가져온 행 건너뜀), 2 = 그 행을 오류로 막음.
+     */
+    ATTENDANCE_IMPORT_PUNCH_CONFLICT("glassehr.attendance.import-punch-conflict",
+            "가져온 출퇴근과 직접 찍은 기록이 겹칠 때(0=가져온 기록 사용, 1=직접 찍은 기록 우선, 2=오류)", "", 0, 2);
 
     final String property;
     final String label;
