@@ -41,8 +41,9 @@ public class WorkSummaryOverrideStore {
         KeyHolder key = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("INSERT INTO work_summary_override (enter_cd, emp_id,"
-                    + " work_date, item, value_minutes, calc_minutes, cancel_yn, reason, source, created_by)"
-                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", new String[] {"override_id"});
+                    + " work_date, item, value_minutes, calc_minutes, cancel_yn, reason, source, created_by, created_at)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                    + " CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Seoul' AS TIMESTAMP))", new String[] {"override_id"});
             ps.setString(1, enterCd);
             ps.setLong(2, empId);
             ps.setDate(3, Date.valueOf(date));

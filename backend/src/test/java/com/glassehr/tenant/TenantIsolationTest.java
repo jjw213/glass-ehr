@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.glassehr.attendance.WorkSummaryOverrideItem;
+import com.glassehr.attendance.WorkSummaryOverrideStore;
 import com.glassehr.auth.AuthInterceptor;
 import com.glassehr.auth.LoginService;
 import com.jayway.jsonpath.JsonPath;
@@ -1057,6 +1059,23 @@ class TenantIsolationTest {
                 .param("from", "2020-03-01").param("to", "2020-03-31")).andExpect(status().isNotFound());
         mvc.perform(get("/api/attendance/leaves/balance").cookie(t1).param("empId", String.valueOf(otherEmp)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 집계_수정과_취소_이력은_서울_시각으로_저장한다() {
+        var store = new WorkSummaryOverrideStore(jdbc);
+        var date = java.time.LocalDate.of(2099, 3, 2);
+        String now = "SELECT CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Seoul' AS TIMESTAMP) FROM dual";
+        var before = jdbc.queryForObject(now, java.sql.Timestamp.class).toLocalDateTime();
+        try {
+            store.insert(A, adminEmp, date, WorkSummaryOverrideItem.WORKED, 540, 480, false, "정정", "MANUAL", "it");
+            store.insert(A, adminEmp, date, WorkSummaryOverrideItem.WORKED, null, 480, true, "취소", "MANUAL", "it");
+            var after = jdbc.queryForObject(now, java.sql.Timestamp.class).toLocalDateTime();
+            assertThat(store.history(A, adminEmp, date)).hasSize(2)
+                    .allSatisfy(entry -> assertThat(entry.createdAt()).isBetween(before, after));
+        } finally {
+            jdbc.update("DELETE FROM work_summary_override WHERE enter_cd = ? AND emp_id = ?", A, adminEmp);
+        }
     }
 
     @Test

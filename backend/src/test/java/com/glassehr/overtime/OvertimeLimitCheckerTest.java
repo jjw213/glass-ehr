@@ -13,6 +13,9 @@ import com.glassehr.attendance.DailyWorkSummaryMapper;
 import com.glassehr.attendance.DailyWorkSummaryRow;
 import com.glassehr.attendance.WorkPattern;
 import com.glassehr.attendance.WorkPatternRepository;
+import com.glassehr.attendance.WorkSummaryOverrideItem;
+import com.glassehr.attendance.WorkSummaryOverrideService;
+import com.glassehr.attendance.WorkSummaryOverrideStore;
 import com.glassehr.attendance.WorkPatternRules;
 import com.glassehr.attendance.WorkerType;
 import com.glassehr.legalrate.LegalRateException;
@@ -44,6 +47,7 @@ class OvertimeLimitCheckerTest {
     DailyWorkSummaryMapper summaries;
     OvertimeRequestRepository requests;
     WorkPatternRepository patterns;
+    WorkSummaryOverrideStore store;
     OvertimeLimitChecker checker;
 
     static LegalRateRow rate(String code, int hours) {
@@ -56,7 +60,9 @@ class OvertimeLimitCheckerTest {
         summaries = mock(DailyWorkSummaryMapper.class);
         requests = mock(OvertimeRequestRepository.class);
         patterns = mock(WorkPatternRepository.class);
-        checker = new OvertimeLimitChecker(legalRates, summaries, requests, patterns);
+        store = mock(WorkSummaryOverrideStore.class);
+        checker = new OvertimeLimitChecker(legalRates, summaries, requests, patterns,
+                new WorkSummaryOverrideService(store, summaries, null, null));
         when(legalRates.getEffective(eq(LegalRateItem.WEEKLY_OVERTIME_LIMIT_HOURS), any(LocalDate.class)))
                 .thenReturn(rate("WEEKLY_OVERTIME_LIMIT_HOURS", 1));
         when(legalRates.getEffective(eq(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS), any(LocalDate.class)))
@@ -64,6 +70,20 @@ class OvertimeLimitCheckerTest {
         when(summaries.findRange(any(), anyLong(), any(), any())).thenReturn(List.of());
         when(requests.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(any(), anyLong(), any(), any(), any()))
                 .thenReturn(List.of());
+    }
+
+    @Test
+    void workedOverrideBlocksApprovalUntilCancelled() {
+        when(summaries.findRange(ENTER, EMP, MON.minusDays(1), MON.plusDays(6)))
+                .thenReturn(List.of(actual(MON, "WORKDAY", 120)));
+        var change = new WorkSummaryOverrideStore.Entry(1, EMP, MON, WorkSummaryOverrideItem.WORKED,
+                121, 120, false, "정정", "MANUAL", "test", MON.atTime(18, 5));
+        when(store.active(eq(ENTER), any(), eq(MON), eq(MON))).thenReturn(List.of(change)).thenReturn(List.of());
+        var target = req(1, OvertimeRequest.Kind.OVERTIME, MON.plusDays(1), 60);
+
+        assertThatThrownBy(() -> checker.check(ENTER, target)).isInstanceOf(ApprovalException.class)
+                .hasMessageContaining("한도");
+        assertThat(checker.check(ENTER, target).weeklyWorkedMinutes()).isEqualTo(180);
     }
 
     static OvertimeRequest req(long id, OvertimeRequest.Kind kind, LocalDate d, int minutes) {
