@@ -100,6 +100,22 @@
        AND plan_submitted_at IS NULL
   </update>
 
+  <update id="setDocIssue">
+    UPDATE annual_leave_promo_notice
+       SET doc_issue_id = #{issueId}
+     WHERE enter_cd = #{enterCd}
+       AND notice_id = #{noticeId}
+       AND doc_issue_id IS NULL
+  </update>
+
+  <select id="findDocIssue" resultType="java.lang.Long">
+    SELECT doc_issue_id
+      FROM annual_leave_promo_notice
+     WHERE enter_cd = #{enterCd}
+       AND notice_id = #{noticeId}
+       AND doc_issue_id IS NOT NULL
+  </select>
+
   <insert id="insertDate">
     INSERT INTO annual_leave_promo_date (enter_cd, notice_id, use_date)
     VALUES (#{enterCd}, #{noticeId}, #{useDate, jdbcType=DATE})

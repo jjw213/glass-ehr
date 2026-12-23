@@ -43,6 +43,7 @@ class LeavePromoRefusalServiceTest {
     private MessageRepository messages;
     private ApproverResolver.Directory directory;
     private LeavePromoRefusalService service;
+    private LeavePromoSettingService settings;
 
     @BeforeEach
     void setUp() {
@@ -52,8 +53,10 @@ class LeavePromoRefusalServiceTest {
         messages = mock(MessageRepository.class);
         directory = mock(ApproverResolver.Directory.class);
         Clock clock = Clock.fixed(Instant.parse("2026-12-22T00:30:00Z"), PunchDtos.SEOUL);
+        settings = mock(LeavePromoSettingService.class);
+        when(settings.current(eq(ENTER), any())).thenReturn(LeavePromoSettingService.Setting.DEFAULT);
         service = new LeavePromoRefusalService(promotions, refusals, employees, mock(AttendancePunchRepository.class),
-                messages, directory, clock);
+                messages, directory, settings, clock);
         when(directory.activeWithRole(ENTER, AuthUser.ROLE_HR)).thenReturn(Set.of(90L));
         when(messages.findOrCreateDirectThread(eq(ENTER), anyLong(), anyLong())).thenReturn(500L);
     }
@@ -131,6 +134,19 @@ class LeavePromoRefusalServiceTest {
 
         assertThatThrownBy(() -> service.acknowledge(user(2L), 11L))
                 .isInstanceOf(AttendanceException.class).hasMessageContaining("찾을 수 없어요");
+    }
+
+    @Test
+    void 회사_설정에서_노무수령_거부_통지를_끄면_타각에도_남기지_않고_수동_통지는_409() {
+        designate(1L);
+        when(settings.current(eq(ENTER), any())).thenReturn(new LeavePromoSettingService.Setting(DAY, true, true, null,
+                false, LeavePromoSettingService.SendMode.MANUAL, LeavePromoSettingService.SecondDateRule.MANUAL_ONLY,
+                7, null, null, "hr1", null));
+        assertThat(service.onPunchIn(ENTER, 1L, "u1", DAY, AT, 1000L)).isEmpty();
+        when(employees.findByEnterCdAndEmpId(ENTER, 1L)).thenReturn(Optional.of(mock(com.glassehr.employee.Employee.class)));
+        assertThatThrownBy(() -> service.manual(user(90L), 1L)).isInstanceOfSatisfying(AttendanceException.class,
+                e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT));
+        verify(refusals, never()).insert(anyString(), any());
     }
 
     @Test

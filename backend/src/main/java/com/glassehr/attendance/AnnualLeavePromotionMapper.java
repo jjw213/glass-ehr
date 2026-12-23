@@ -39,6 +39,13 @@ public interface AnnualLeavePromotionMapper {
     int markPlanSubmitted(@Param("enterCd") String enterCd, @Param("noticeId") long noticeId,
             @Param("submittedAt") LocalDateTime submittedAt);
 
+    /** 통지문 PDF 보관본 연결(#303, V109). 이미 연결돼 있으면 0(바꾸지 않는다). */
+    int setDocIssue(@Param("enterCd") String enterCd, @Param("noticeId") long noticeId,
+            @Param("issueId") long issueId);
+
+    /** 통지의 통지문 PDF 보관본(doc_issue). 통지가 없거나 보관본이 없으면 빈 값. */
+    Optional<Long> findDocIssue(@Param("enterCd") String enterCd, @Param("noticeId") long noticeId);
+
     int insertDate(@Param("enterCd") String enterCd, @Param("noticeId") long noticeId,
             @Param("useDate") LocalDate useDate);
 

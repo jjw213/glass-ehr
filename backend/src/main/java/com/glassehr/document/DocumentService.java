@@ -136,6 +136,9 @@ public class DocumentService {
         if (kindOf(t) == DocKind.HR_CARD) {
             throw DocumentException.badRequest("인사기록카드는 인사정보 화면에서 출력해 주세요");
         }
+        if (kindOf(t) == DocKind.LEAVE_PROMO_FIRST || kindOf(t) == DocKind.LEAVE_PROMO_SECOND) {
+            throw DocumentException.badRequest("연차 사용 촉진 통지문은 연차 사용 촉진 화면에서 통지를 보낼 때 만들어져요");
+        }
         return issueWith(enterCd, t, req.empId(), req.purpose(), Map.of(), actor, now());
     }
 
@@ -186,6 +189,37 @@ public class DocumentService {
         LocalDateTime at = now();
         return issueWith(enterCd, activeTemplate(enterCd, DocKind.LABOR_CONTRACT, actor, at), empId, null, contract,
                 actor, at);
+    }
+
+    /**
+     * 연차 사용 촉진 통지문 PDF 발급·보관(#303). 통지 발송({@code AnnualLeavePromotionService})이 같은 트랜잭션에서 부른다.
+     * templateId 는 회사 설정에서 고른 양식(null = 그 종류의 사용 중 양식, 없으면 기본 양식). 고른 양식이 다른 종류이거나
+     * 사용 안 함이면 409(다른 양식으로 몰래 바꾸지 않는다). promo 는 {@code promo.*} 치환 값.
+     */
+    @Transactional
+    public IssueView issueLeavePromoNotice(String enterCd, DocKind kind, Long templateId, long empId,
+            Map<String, Object> promo, String actor) {
+        if (kind != DocKind.LEAVE_PROMO_FIRST && kind != DocKind.LEAVE_PROMO_SECOND) {
+            throw new IllegalArgumentException("연차 사용 촉진 통지문 종류가 아니에요: " + kind);
+        }
+        LocalDateTime at = now();
+        DocumentStore.Template t;
+        if (templateId == null) {
+            t = activeTemplate(enterCd, kind, actor, at);
+        } else {
+            t = load(enterCd, templateId);
+            if (kindOf(t) != kind || !t.use()) {
+                throw DocumentException.conflict("설정에서 고른 " + kind.label() + " 양식을 쓸 수 없어요(종류가 다르거나 사용 안 함)."
+                        + " 연차 사용 촉진 설정에서 양식을 다시 골라 주세요");
+            }
+        }
+        return issueWith(enterCd, t, empId, null, promo, actor, at);
+    }
+
+    /** 그 종류의 법인 양식 목록(사용 안 함 포함). 설정 화면의 양식 선택용. */
+    public List<TemplateView> templatesOf(String enterCd, DocKind kind) {
+        return store.templates(enterCd).stream().filter(t -> kind.name().equals(t.kind()))
+                .map(DocumentService::view).toList();
     }
 
     /** 발급본 PDF 원문. 다른 법인이면 빈 값. */
@@ -300,6 +334,9 @@ public class DocumentService {
             }
             case USE_CERT -> {
                 // 기재 항목(cert.rows)·청구일은 부르는 쪽이 넘긴다(근로기준법 제39조 제2항: 요구한 사항만)
+            }
+            case LEAVE_PROMO_FIRST, LEAVE_PROMO_SECOND -> {
+                // 미사용 일수·기한·지정일(promo.*)은 연차 사용 촉진 통지 발송이 넘긴다
             }
             case HR_CARD -> {
                 // 발급하지 않는다(issue 에서 막음). 값은 인사기록카드 출력(HrCardService)이 채운다.

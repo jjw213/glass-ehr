@@ -9,6 +9,8 @@
  * - 일수는 서버가 분수 문자열("12", "3/2")로 준다.
  */
 import { call } from './http';
+import { download, type DownloadedFile } from './employeeImport';
+import type { TargetRule } from './targetRules';
 
 export type PromotionTrack = 'ONE_YEAR_OR_MORE' | 'UNDER_ONE_YEAR' | 'UNDER_ONE_YEAR_LATE';
 export type PromotionStage = 'FIRST' | 'SECOND';
@@ -65,15 +67,75 @@ export interface RefusalApi {
   manualRefusal(empId: number): Promise<RefusalNotice>;
 }
 
-export interface LeavePromotionApi extends Partial<RefusalApi> {
+/**
+ * 연차 사용 촉진 법인별 설정 (#303). 법정 기한·일수는 설정하지 않는다(서버 legal_rate).
+ * 변경은 적용 시작일 행으로 남고(오늘 이후만), 저장마다 변경 기록이 쌓인다. 행이 없으면 기본값(사용·담당자 발송).
+ */
+export type SendMode = 'MANUAL' | 'AUTO';
+export type SecondDateRule = 'MANUAL_ONLY' | 'EVEN_DRAFT';
+export const SEND_MODE_LABEL: Record<SendMode, string> = {
+  MANUAL: '담당자 발송', AUTO: '자동 발송(1차 촉구를 기간 첫날 전자 통지)',
+};
+export const SECOND_RULE_LABEL: Record<SecondDateRule, string> = {
+  MANUAL_ONLY: '담당자가 날짜 지정', EVEN_DRAFT: '남은 기간 균등 배분 초안 → 담당자 확인 후 발송',
+};
+export const AUTO_ACTION_LABEL: Record<string, string> = {
+  FIRST_SENT: '1차 자동 발송', FIRST_FAILED: '1차 자동 발송 실패', FIRST_REMIND: '1차 기한 알림',
+  SECOND_REMIND: '2차 통보 알림', NO_RATE: '기준값 없음',
+};
+
+export interface PromoSetting {
+  effectiveFrom: string | null; enabled: boolean; underOneYear: boolean; targetRule: TargetRule | null;
+  refusalNotice: boolean; sendMode: SendMode; secondDateRule: SecondDateRule; remindDays: number;
+  /** 1차·2차 통지문 문서 양식(null = 그 종류의 사용 중 양식, 없으면 기본 양식). */
+  firstTemplateId: number | null; secondTemplateId: number | null;
+  updatedBy: string | null; updatedAt: string | null;
+}
+/** 통지문 양식 선택지(문서 양식 엔진 #221). */
+export interface PromoTemplateOption { templateId: number; name: string; use: boolean }
+export interface PromoSettingChange {
+  histId: number; effectiveFrom: string; oldJson: string | null; newJson: string; changedBy: string; changedAt: string;
+}
+export interface PromoAutoLog {
+  logId: number; empId: number; track: string; useEndDate: string; action: string; runDate: string;
+  noticeId: number | null; detail: string | null; createdAt: string;
+}
+export interface PromoSettingsView {
+  current: PromoSetting; rows: PromoSetting[]; changes: PromoSettingChange[]; autoLogs: PromoAutoLog[];
+  firstTemplates: PromoTemplateOption[]; secondTemplates: PromoTemplateOption[];
+}
+export type PromoSettingInput = Omit<PromoSetting, 'effectiveFrom' | 'updatedBy' | 'updatedAt'> & { effectiveFrom: string };
+export interface SecondDraft { empId: number; track: PromotionTrack; useEndDate: string; unusedDays: string; dates: string[] }
+
+export const DEFAULT_PROMO_SETTING: PromoSetting = {
+  effectiveFrom: null, enabled: true, underOneYear: true, targetRule: null, refusalNotice: true,
+  sendMode: 'MANUAL', secondDateRule: 'MANUAL_ONLY', remindDays: 7, firstTemplateId: null, secondTemplateId: null,
+  updatedBy: null, updatedAt: null,
+};
+
+export interface PromoSettingApi {
+  settings(): Promise<PromoSettingsView>;
+  saveSettings(input: PromoSettingInput): Promise<PromoSetting>;
+  secondDraft(empId: number, track: PromotionTrack, useEndDate: string): Promise<SecondDraft>;
+}
+
+export interface LeavePromotionApi extends Partial<RefusalApi>, Partial<PromoSettingApi> {
   forEmployee(empId: number): Promise<PromotionTarget[]>;
   targets(overdueOnly: boolean): Promise<PromotionTarget[]>;
   send(input: SendInput): Promise<PromotionNotice>;
   receive(noticeId: number, receivedDate?: string): Promise<PromotionNotice>;
   submitPlan(noticeId: number, useDates: string[]): Promise<PromotionNotice>;
+  /** 통지문 PDF 보관본(#303). 양식 연결 전 통지는 서버가 404. */
+  noticePdf?(noticeId: number): Promise<DownloadedFile>;
 }
 
-export const httpLeavePromotionApi: LeavePromotionApi & RefusalApi = {
+export const httpLeavePromotionApi: LeavePromotionApi & RefusalApi & PromoSettingApi = {
+  noticePdf: (noticeId) => download(`/attendance/annual-leave-promotions/notices/${noticeId}/pdf`,
+    `leave-promotion-notice-${noticeId}.pdf`),
+  settings: () => call('GET', '/attendance/annual-leave-promotions/settings'),
+  saveSettings: (input) => call('PUT', '/attendance/annual-leave-promotions/settings', input),
+  secondDraft: (empId, track, useEndDate) => call('GET', `/attendance/annual-leave-promotions/second-draft?empId=${empId}`
+    + `&track=${track}&useEndDate=${encodeURIComponent(useEndDate)}`),
   refusalMine: () => call('GET', '/attendance/leave-promotion-refusals/mine'),
   ackRefusal: (refusalId) => call('POST', `/attendance/leave-promotion-refusals/${refusalId}/ack`, {}),
   refusalDay: (date) => call('GET', `/attendance/leave-promotion-refusals?date=${encodeURIComponent(date)}`),
@@ -174,5 +236,25 @@ export function createMockRefusalApi(rows: DesignatedDayRow[] = [], mine: Refusa
   };
 }
 
+/** 데모·테스트용 설정 메모리 API. 적용 시작일 검사·초안 계산은 서버가 하고, 여기서는 고정 가짜 초안을 준다. */
+export function createMockPromoSettingApi(initial: PromoSetting = DEFAULT_PROMO_SETTING,
+  firstTemplates: PromoTemplateOption[] = [], secondTemplates: PromoTemplateOption[] = []): PromoSettingApi {
+  let current = { ...initial };
+  let rows: PromoSetting[] = initial.effectiveFrom ? [current] : [];
+  const changes: PromoSettingChange[] = [];
+  return {
+    settings: async () => ({ current, rows, changes, autoLogs: [], firstTemplates, secondTemplates }),
+    saveSettings: async (input) => {
+      const saved: PromoSetting = { ...input, updatedBy: 'mock', updatedAt: '2099-01-01T09:00:00+09:00' };
+      changes.unshift({ histId: changes.length + 1, effectiveFrom: input.effectiveFrom, oldJson: null,
+        newJson: JSON.stringify(input), changedBy: 'mock', changedAt: '2099-01-01T09:00:00+09:00' });
+      rows = [saved, ...rows.filter((r) => r.effectiveFrom !== input.effectiveFrom)];
+      current = saved;
+      return saved;
+    },
+    secondDraft: async (empId, track, useEndDate) => ({ empId, track, useEndDate, unusedDays: '1', dates: [useEndDate] }),
+  };
+}
+
 export const leavePromotionApi: LeavePromotionApi = import.meta.env.VITE_API === 'mock'
-  ? { ...createMockLeavePromotionApi(), ...createMockRefusalApi() } : httpLeavePromotionApi;
+  ? { ...createMockLeavePromotionApi(), ...createMockRefusalApi(), ...createMockPromoSettingApi() } : httpLeavePromotionApi;

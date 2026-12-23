@@ -724,6 +724,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V108__work_summary_batch.sql")).execute(dataSource);
         }
+        Integer promoSetting = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEAVE_PROMO_SETTING'", Integer.class);
+        if (promoSetting == null || promoSetting == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V109__leave_promo_setting.sql")).execute(dataSource);
+        }
         Integer override = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'WORK_SUMMARY_OVERRIDE'", Integer.class);
         if (override == null || override == 0) {

@@ -2,7 +2,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  canSubmitPlan, createMockLeavePromotionApi, createMockRefusalApi, parseDates, type PromotionNotice, type PromotionTarget, type RefusalNotice,
+  canSubmitPlan, createMockLeavePromotionApi, createMockPromoSettingApi, createMockRefusalApi, DEFAULT_PROMO_SETTING, parseDates,
+  type PromotionNotice, type PromotionTarget, type RefusalNotice,
 } from '../api/leavePromotion';
 import { LeavePromoRefusalNotice } from '../components/LeavePromoRefusalNotice';
 import { navFor } from '../nav';
@@ -160,6 +161,141 @@ describe('LeavePromotionWorkspace', () => {
     await flush();
     expect(host.textContent).toContain('가짜사원');
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === '수동 통지')).toBe(false);
+  });
+
+  it('촉진 제도를 끄면 대상 목록·통지 버튼을 숨기고 미사용수당 안내를 보여 준다 (#303)', async () => {
+    const api = { ...createMockLeavePromotionApi([target()]), ...createMockRefusalApi([
+      { empId: 5, empNo: 'E0005', name: '지정일사원', firstInAt: null, notice: null },
+    ]), ...createMockPromoSettingApi({ ...DEFAULT_PROMO_SETTING, effectiveFrom: '2099-01-01', enabled: false }) };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite />));
+    await flush();
+    expect(host.textContent).toContain('미사용수당은 면제되지 않아요');
+    expect(host.textContent).not.toContain('가짜사원');
+    expect(host.textContent).not.toContain('지정일사원');
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === '1차 촉구')).toBe(false);
+  });
+
+  it('노무수령 거부 통지를 끄면 지정일 출근 현황을 숨긴다 (#303)', async () => {
+    const api = { ...createMockLeavePromotionApi([target()]), ...createMockRefusalApi([
+      { empId: 5, empNo: 'E0005', name: '지정일사원', firstInAt: null, notice: null },
+    ]), ...createMockPromoSettingApi({ ...DEFAULT_PROMO_SETTING, effectiveFrom: '2099-01-01', refusalNotice: false }) };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite />));
+    await flush();
+    expect(host.textContent).toContain('가짜사원');
+    expect(host.textContent).not.toContain('지정일사원');
+  });
+
+  it('예약일을 선택하고 알림 일수만 바꾸면 예약된 자동 발송과 대상 설정을 유지한다 (#303)', async () => {
+    const settings = createMockPromoSettingApi();
+    const scheduled = { ...DEFAULT_PROMO_SETTING, effectiveFrom: '2099-07-12', sendMode: 'AUTO' as const, underOneYear: false, remindDays: 3 };
+    const view = await settings.settings();
+    vi.spyOn(settings, 'settings').mockResolvedValue({ ...view, rows: [scheduled] });
+    const save = vi.spyOn(settings, 'saveSettings');
+    const api = { ...createMockLeavePromotionApi([]), ...settings };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite />));
+    await flush();
+    click('설정');
+    const enter = (label: string, value: string) => act(() => {
+      const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    enter('적용 시작일', scheduled.effectiveFrom);
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="사전 알림 일수"]')?.value).toBe('3');
+    enter('사전 알림 일수', '5');
+    click('설정 저장');
+    await flush();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({
+      effectiveFrom: scheduled.effectiveFrom, sendMode: 'AUTO', underOneYear: false, remindDays: 5,
+    }));
+  });
+
+  it('설정 탭에서 발송 방식을 바꿔 적용 시작일과 함께 저장하고 변경 기록을 보여 준다 (#303)', async () => {
+    const settings = createMockPromoSettingApi();
+    const save = vi.spyOn(settings, 'saveSettings');
+    const api = { ...createMockLeavePromotionApi([]), ...settings };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite />));
+    await flush();
+    click('설정');
+    await flush();
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="발송 방식"]');
+    if (!select) throw new Error('발송 방식 없음');
+    act(() => {
+      select.value = 'AUTO';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    click('설정 저장');
+    await flush();
+    expect(save).toHaveBeenCalledWith({
+      effectiveFrom: TODAY, enabled: true, underOneYear: true, targetRule: null, refusalNotice: true,
+      sendMode: 'AUTO', secondDateRule: 'MANUAL_ONLY', remindDays: 7, firstTemplateId: null, secondTemplateId: null,
+    });
+    expect(host.querySelector('table[aria-label="설정 변경 기록"]')?.textContent).toContain(TODAY);
+  });
+
+  it('사원은 받은 통지의 통지문 PDF 보관본을 내려받는다 (#303)', async () => {
+    const noticePdf = vi.fn().mockRejectedValue(new Error('이 통지에는 보관된 통지문 PDF 가 없어요(양식 연결 전 통지)'));
+    const api = { ...createMockLeavePromotionApi([target({ overdue: null, firstNotice: notice() })]), noticePdf };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={5} today={TODAY} canRead={false} canWrite={false} />));
+    await flush();
+    click('통지문 PDF');
+    await flush();
+    expect(noticePdf).toHaveBeenCalledWith(7);
+    expect(host.textContent).toContain('보관된 통지문 PDF 가 없어요');
+  });
+
+  it('설정 탭에서 1차·2차 통지문 양식을 고르고 사용 안 함 양식은 고를 수 없다 (#303)', async () => {
+    const settings = createMockPromoSettingApi(DEFAULT_PROMO_SETTING,
+      [{ templateId: 11, name: '기본 연차 사용 촉진 1차 통지문', use: true }, { templateId: 12, name: '옛 1차 양식', use: false }],
+      [{ templateId: 21, name: '기본 연차 사용 촉진 2차 통지문', use: true }]);
+    const save = vi.spyOn(settings, 'saveSettings');
+    const api = { ...createMockLeavePromotionApi([]), ...settings };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite />));
+    await flush();
+    click('설정');
+    await flush();
+    const first = host.querySelector<HTMLSelectElement>('select[aria-label="1차 촉구 통지문 양식"]')!;
+    const second = host.querySelector<HTMLSelectElement>('select[aria-label="2차 지정 통보 통지문 양식"]')!;
+    expect(first.querySelector<HTMLOptionElement>('option[value="12"]')?.disabled).toBe(true);
+    act(() => {
+      first.value = '11';
+      first.dispatchEvent(new Event('change', { bubbles: true }));
+      second.value = '21';
+      second.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    click('설정 저장');
+    await flush();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ firstTemplateId: 11, secondTemplateId: 21 }));
+  });
+
+  it('쓰기 권한이 없으면 설정을 보기만 하고 저장 버튼이 없다 (#303)', async () => {
+    const api = { ...createMockLeavePromotionApi([]), ...createMockPromoSettingApi() };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite={false} />));
+    await flush();
+    click('설정');
+    await flush();
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="발송 방식"]')?.disabled).toBe(true);
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === '설정 저장')).toBe(false);
+  });
+
+  it('균등 배분 규칙이면 2차 지정 통보 입력칸에 초안을 채우고 담당자가 확인해 보낸다 (#303)', async () => {
+    const base = createMockLeavePromotionApi([target({ overdue: null, secondRequired: true, firstNotice: notice({ receivedAt: '2099-07-02T10:00:00+09:00' }) })]);
+    const send = vi.spyOn(base, 'send');
+    const settings = createMockPromoSettingApi({ ...DEFAULT_PROMO_SETTING, effectiveFrom: '2099-01-01', secondDateRule: 'EVEN_DRAFT' });
+    const draft = vi.spyOn(settings, 'secondDraft').mockResolvedValue({
+      empId: 5, track: 'ONE_YEAR_OR_MORE', useEndDate: '2099-12-31', unusedDays: '2', dates: ['2099-11-02', '2099-12-01'],
+    });
+    const prompt = vi.spyOn(window, 'prompt').mockImplementation((_m, d) => d ?? null);
+    const api = { ...base, ...settings };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite />));
+    await flush();
+    click('전체 대상');
+    await flush();
+    click('2차 지정 통보');
+    await flush();
+    expect(draft).toHaveBeenCalledWith(5, 'ONE_YEAR_OR_MORE', '2099-12-31');
+    expect(prompt.mock.calls[0][1]).toBe('2099-11-02, 2099-12-01');
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ stage: 'SECOND', useDates: ['2099-11-02', '2099-12-01'] }));
   });
 });
 
