@@ -32,13 +32,20 @@ export function GrantForm({ api, choices, emp, today, onDone, onCancel }: {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const searchSeq = useRef(0);
   const search = async () => {
+    const seq = ++searchSeq.current;
+    setPicked(null);
+    setFound(null);
     setError(null);
     try {
       const p = await api.ledgerSummary({ q: q.trim(), status: 'EMPLOYED', page: 0, size: 20 });
+      if (seq !== searchSeq.current) return;
       setFound(p.rows);
       if (p.rows.length === 1) setPicked(p.rows[0]);
-    } catch (e) { setError(errText(e, '직원을 찾지 못했어요')); }
+    } catch (e) {
+      if (seq === searchSeq.current) setError(errText(e, '직원을 찾지 못했어요'));
+    }
   };
 
   const submit = async (e: FormEvent) => {
@@ -71,7 +78,7 @@ export function GrantForm({ api, choices, emp, today, onDone, onCancel }: {
             <div className="btn-row">
               <input className="input" aria-label="부여할 직원 검색" placeholder="이름·사번" value={q} onChange={(e) => setQ(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void search(); } }} />
-              <button type="button" className="btn btn--ghost" onClick={() => void search()}><LuSearch /> 찾기</button>
+              <Actions><button type="button" className="btn btn--ghost" onClick={() => void search()}><LuSearch /> 찾기</button></Actions>
             </div>
             {found !== null && (found.length === 0 ? <span className="muted sm">찾은 직원이 없어요</span> : (
               <select className="input" aria-label="부여할 직원" value={picked?.empId ?? ''}

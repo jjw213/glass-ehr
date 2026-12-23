@@ -324,6 +324,27 @@ describe('LeaveGrantManager 수동 부여·조정·CSV 일괄 부여(#345)', () 
     expect(host.textContent).toContain('경조사 부여 2 · 사용 0 · 잔여 2');
   });
 
+  it.each(['없는직원', 'E000'])('재검색 결과가 없거나 여러 명이면 이전 직원에게 부여하지 않는다 (%s)', async (query) => {
+    const { api } = await mount();
+    const grant = vi.spyOn(api, 'grant');
+    await act(async () => { buttonByText(host, '부여').click(); });
+    const search = async (keyword: string) => {
+      await act(async () => { type(q('[aria-label="부여할 직원 검색"]'), keyword); });
+      await act(async () => { buttonByText(document.body, '찾기').click(); });
+      await flush();
+    };
+    await search('이예시');
+    expect(q<HTMLSelectElement>('[aria-label="부여할 직원"]').value).toBe('2');
+    await act(async () => { type(q('[aria-label="부여 일수"]'), '2'); });
+    await act(async () => { type(q('[aria-label="종료일"]'), '2027-06-30'); });
+    await search(query);
+    if (query === '없는직원') expect(document.body.textContent).toContain('찾은 직원이 없어요');
+    else expect(q<HTMLSelectElement>('[aria-label="부여할 직원"]').value).toBe('');
+    await submitForm('휴가 부여');
+    expect(q('[role="alert"]').textContent).toBe('직원을 골라 주세요');
+    expect(grant).not.toHaveBeenCalled();
+  });
+
   it('원장 상세에서 부여를 열면 직원이 미리 채워지고, 서버 오류 문구를 그대로 보여 준다', async () => {
     const { api } = await mount();
     vi.spyOn(api, 'grant').mockRejectedValueOnce(new Error('사용하지 않는 휴가 종류예요'));
