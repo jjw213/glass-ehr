@@ -181,12 +181,24 @@ class ExternalAttendanceImportTargetTest {
         when(settings.value(eq("C001"), eq(EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT), any())).thenReturn(2);
         assertThat(svc.preview(target, "C001", f).rows().get(0).errors()).anyMatch(s -> s.contains("직접 찍은"));
 
-        // 1: 직접 찍은 기록 우선 — 가져온 행은 건너뛴다.
+        // 1: 직접 찍은 기록 우선 — 가져온 행은 건너뛰고, 이전에 가져온 기록이 있으면 지워 집계가 직접 기록을 쓰게 한다.
         when(settings.value(eq("C001"), eq(EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT), any())).thenReturn(1);
         Confirmed c = svc.confirm(target, "C001", f, "ext.csv", ACTOR);
         assertThat(c.labels().get(0)).contains("건너뜀");
-        verify(store, never()).deleteImported(anyString(), anyLong(), any());
+        verify(store).deleteImported("C001", 1L, LocalDate.of(2026, 11, 2));
         verify(store, never()).insertImported(anyString(), anyLong(), any(), any(), any(), anyString(), any());
+        verify(board).recalculateBulk(eq("C001"), eq(List.of(1L)), eq(LocalDate.of(2026, 11, 2)),
+                eq(LocalDate.of(2026, 11, 2)), eq("hr1"));
+    }
+
+    @Test
+    void 근무구분이_없거나_매핑이_없고_출근시각도_없는_행은_행별_오류로_돌려준다() {
+        Preview p = svc.preview(target, "C001", file(
+                row("X0001", "2026-11-02", "", "", ""),
+                row("X0001", "2026-11-03", "야간조", "", "")));
+        assertThat(p.confirmable()).isFalse();
+        assertThat(p.rows().get(0).errors()).anyMatch(s -> s.contains("근무구분을 써"));
+        assertThat(p.rows().get(1).errors()).anyMatch(s -> s.contains("매핑 없는 근무구분"));
     }
 
     @Test

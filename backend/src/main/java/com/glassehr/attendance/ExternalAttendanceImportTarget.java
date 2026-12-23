@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -93,7 +94,13 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
     private final DailySummaryBoardService board;
     private final Clock clock;
 
+    @Autowired
     public ExternalAttendanceImportTarget(ExternalAttendanceStore store, EmployeeRepository employees,
+            WorkPeriodGuard periods, EnterSettingService settings, DailySummaryBoardService board) {
+        this(store, employees, periods, settings, board, Clock.system(ZoneId.of("Asia/Seoul")));
+    }
+
+    ExternalAttendanceImportTarget(ExternalAttendanceStore store, EmployeeRepository employees,
             WorkPeriodGuard periods, EnterSettingService settings, DailySummaryBoardService board, Clock clock) {
         this.store = store;
         this.employees = employees;
@@ -179,7 +186,7 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                 if (date != null) {
                     in = time(row, IN_TIME, date, false);
                     out = time(row, OUT_TIME, date, true);
-                    if (row.text(IN_TIME) == null && STORED_WORK_TYPES.contains(workType)) {
+                    if (row.text(IN_TIME) == null && workType != null && STORED_WORK_TYPES.contains(workType)) {
                         row.error("출근시각을 써 주세요");
                     }
                     if (in != null && out != null && !out.isAfter(in)) {
@@ -314,7 +321,9 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
             if (policy == CONFLICT_ERROR) {
                 throw new DataImportException(HttpStatus.CONFLICT, label + ": 이 날 직접 찍은 출퇴근 기록이 있어요");
             }
-            // 직접 찍은 기록 우선: 가져온 행은 건너뛴다(이전 가져오기 기록도 그대로 둔다).
+            // 직접 찍은 기록 우선: 가져온 행은 건너뛰고 이전 가져오기 기록도 지워, 집계가 직접 찍은 기록을 쓰게 한다
+            // (가져온 기록이 남아 있으면 집계 조회(DailyWorkSummaryMapper notOverriddenByImport)가 직접 기록을 뺀다).
+            store.deleteImported(enterCd, item.empId(), item.date());
             return new Applied(item.empId(), label + " 건너뜀(직접 찍은 기록 우선)", item.empId());
         }
         // 같은 사원·날짜를 다시 가져오면 이전 가져오기 기록만 바꾼다.

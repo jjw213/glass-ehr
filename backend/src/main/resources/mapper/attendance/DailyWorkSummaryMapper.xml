@@ -114,16 +114,35 @@
 
   <!--
     #356 외부 근태 가져오기: 가져온 기록(IMPORT)이 있는 사원·날짜는 웹·휴대폰으로 직접 찍은 기록을 남겨 두되 집계에서 뺀다
-    (법인 설정 ATTENDANCE_IMPORT_PUNCH_CONFLICT 0 = 외부 시스템이 원장). 1(직접 찍은 기록 우선)·2(오류)는 확정할 때
-    가져온 행을 건너뛰거나 막으므로 같은 날 두 출처가 함께 남지 않는다.
+    (법인 설정 ATTENDANCE_IMPORT_PUNCH_CONFLICT 0 = 외부 시스템이 원장). 1(직접 찍은 기록 우선)은 확정할 때 가져온 행을
+    건너뛰고 그 날의 이전 가져오기 기록도 지우며, 2(오류)는 확정을 막는다.
+    자정을 넘긴 근무: 가져온 D일 근무(출근부터 24시간 안)에 귀속되는 D+1일의 직접 퇴근도 뺀다. 집계 짝짓기
+    (WorkHoursService.pairShift)가 D+1일 출근보다 앞선 퇴근을 D일 근무의 퇴근으로 보므로 같은 기준을 쓴다.
   -->
   <sql id="notOverriddenByImport">
-       AND (source = 'IMPORT' OR NOT EXISTS (
+       AND (source = 'IMPORT' OR (NOT EXISTS (
             SELECT 1 FROM attendance_punch i
              WHERE i.enter_cd = attendance_punch.enter_cd
                AND i.emp_id = attendance_punch.emp_id
                AND i.source = 'IMPORT'
-               AND i.import_date = attendance_punch.work_date))
+               AND i.import_date = attendance_punch.work_date)
+        AND NOT (punch_type = 'OUT'
+            AND EXISTS (
+                SELECT 1 FROM attendance_punch i
+                 WHERE i.enter_cd = attendance_punch.enter_cd
+                   AND i.emp_id = attendance_punch.emp_id
+                   AND i.source = 'IMPORT'
+                   AND i.punch_type = 'IN'
+                   AND i.import_date = attendance_punch.work_date - 1
+                   AND i.punched_at &lt; attendance_punch.punched_at
+                   AND i.punched_at + INTERVAL '1' DAY &gt;= attendance_punch.punched_at)
+            AND NOT EXISTS (
+                SELECT 1 FROM attendance_punch n
+                 WHERE n.enter_cd = attendance_punch.enter_cd
+                   AND n.emp_id = attendance_punch.emp_id
+                   AND n.punch_type = 'IN'
+                   AND n.work_date = attendance_punch.work_date
+                   AND n.punched_at &lt; attendance_punch.punched_at))))
   </sql>
 
   <resultMap id="punch" type="com.glassehr.attendance.DailyWorkSummaryMapper$PunchRecord">

@@ -40,8 +40,17 @@ class PunchSchemaScriptTest {
                 .getContentAsString(StandardCharsets.UTF_8).lines().map(l -> l.replaceFirst("--.*$", ""))
                 .collect(Collectors.joining("\n"));
         assertThat(v095).doesNotContain("{").doesNotContain("}")
-                .contains("source IN (" + quotedList(AttendancePunch.Source.values()) + ")")
+                .contains("source IN ('WEB', 'MOBILE_WEB', 'IOS', 'ANDROID')")
                 .contains("geo_status IN (" + quotedList(AttendancePunch.GeoStatus.values()) + ")");
+    }
+
+    /** #356: 기록 경로 제약은 V113 에서 다시 넓혔다(IMPORT). 최신 제약이 enum 과 같아야 한다. */
+    @Test
+    void V113_기록경로는_DB와_enum이_같다() throws IOException {
+        String v113 = new ClassPathResource("db/oracle/V113__external_attendance_import.sql")
+                .getContentAsString(StandardCharsets.UTF_8).lines().map(l -> l.replaceFirst("--.*$", ""))
+                .collect(Collectors.joining("\n"));
+        assertThat(v113).contains("source IN (" + quotedList(AttendancePunch.Source.values()) + ")");
     }
 
     @Test
