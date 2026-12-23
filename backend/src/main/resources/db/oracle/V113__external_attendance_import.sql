@@ -75,6 +75,7 @@ CREATE TABLE att_import_row (
     holiday_minutes  NUMBER(5),
 
     CONSTRAINT pk_att_import_row PRIMARY KEY (enter_cd, batch_id, row_no),
+    CONSTRAINT fk_att_import_row_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_att_import_row_batch FOREIGN KEY (enter_cd, batch_id) REFERENCES import_batch (enter_cd, batch_id),
     CONSTRAINT fk_att_import_row_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),
     CONSTRAINT ck_att_import_row_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
