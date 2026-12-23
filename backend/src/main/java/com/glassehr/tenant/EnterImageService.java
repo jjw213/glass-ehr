@@ -3,7 +3,6 @@ package com.glassehr.tenant;
 import com.glassehr.tenant.EnterImageStore.Content;
 import com.glassehr.tenant.EnterImageStore.LogRow;
 import com.glassehr.tenant.EnterImageStore.Meta;
-import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -233,12 +232,10 @@ public class EnterImageService {
         // PNG 는 투명도를 살리고, JPEG 는 RGB 로 맞춘다(팔레트·회색조 등 원본 색 모델에 기대지 않음).
         BufferedImage target = new BufferedImage(img.getWidth(), img.getHeight(),
                 format == Format.PNG ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
-        Graphics2D g = target.createGraphics();
-        try {
-            g.drawImage(img, 0, 0, null);
-        } finally {
-            g.dispose();
-        }
+        // Graphics2D 대신 픽셀 복사: 그래픽 환경(폰트 라이브러리 등)이 없는 서버에서도 돈다.
+        int w = img.getWidth();
+        int h = img.getHeight();
+        target.setRGB(0, 0, w, h, img.getRGB(0, 0, w, h, null, 0, w), 0, w);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageWriter writer = ImageIO.getImageWritersByFormatName(format.imageIoName).next();
         try (ImageOutputStream ios = ImageIO.createImageOutputStream(out)) {
