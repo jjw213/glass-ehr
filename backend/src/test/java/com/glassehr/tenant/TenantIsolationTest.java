@@ -865,6 +865,15 @@ class TenantIsolationTest {
                     Integer.class, other)).isZero();
             mvc.perform(get("/api/attendance/annual-leave-promotions/settings").cookie(t1)).andExpect(status().isOk())
                     .andExpect(jsonPath("$.rows[0].effectiveFrom").value("2099-01-01"));
+            // 통지문 양식은 세션 법인 양식만 고른다(목록에 없는 양식 = 400). 다른 법인·없는 통지의 PDF = 404.
+            mvc.perform(csrf(put("/api/attendance/annual-leave-promotions/settings")).cookie(t1)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"effectiveFrom\":\"2099-01-01\",\"enabled\":false,\"underOneYear\":true,"
+                            + "\"refusalNotice\":true,\"sendMode\":\"MANUAL\",\"secondDateRule\":\"MANUAL_ONLY\","
+                            + "\"remindDays\":7,\"firstTemplateId\":999999999}"))
+                    .andExpect(status().isBadRequest());
+            mvc.perform(get("/api/attendance/annual-leave-promotions/notices/999999999/pdf").cookie(t1))
+                    .andExpect(status().isNotFound());
         } finally {
             jdbc.update("DELETE FROM leave_promo_setting_hist WHERE enter_cd = ? AND effective_from = DATE '2099-01-01'", A);
             jdbc.update("DELETE FROM leave_promo_setting WHERE enter_cd = ? AND effective_from = DATE '2099-01-01'", A);

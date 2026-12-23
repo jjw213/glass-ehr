@@ -38,8 +38,11 @@ class LeavePromoSettingControllerTest {
 
     @Test
     void 근태_담당은_설정을_보고_저장한다() throws Exception {
-        when(service.view(any())).thenReturn(new SettingsView(Setting.DEFAULT, List.of(), List.of(), List.of()));
-        mvc.perform(get(URL)).andExpect(status().isOk()).andExpect(jsonPath("$.current.enabled").value(true));
+        when(service.view(any())).thenReturn(new SettingsView(Setting.DEFAULT, List.of(), List.of(), List.of(),
+                List.of(new LeavePromoSettingService.TemplateOption(11L, "기본 연차 사용 촉진 1차 통지문", true)),
+                List.of()));
+        mvc.perform(get(URL)).andExpect(status().isOk()).andExpect(jsonPath("$.current.enabled").value(true))
+                .andExpect(jsonPath("$.firstTemplates[0].templateId").value(11));
         when(service.save(any(), any())).thenReturn(Setting.DEFAULT);
         mvc.perform(put(URL).contentType(MediaType.APPLICATION_JSON).content(BODY)).andExpect(status().isOk());
         verify(service).save(any(), any());

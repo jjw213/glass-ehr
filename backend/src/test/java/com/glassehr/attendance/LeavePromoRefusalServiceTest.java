@@ -141,7 +141,7 @@ class LeavePromoRefusalServiceTest {
         designate(1L);
         when(settings.current(eq(ENTER), any())).thenReturn(new LeavePromoSettingService.Setting(DAY, true, true, null,
                 false, LeavePromoSettingService.SendMode.MANUAL, LeavePromoSettingService.SecondDateRule.MANUAL_ONLY,
-                7, "hr1", null));
+                7, null, null, "hr1", null));
         assertThat(service.onPunchIn(ENTER, 1L, "u1", DAY, AT, 1000L)).isEmpty();
         when(employees.findByEnterCdAndEmpId(ENTER, 1L)).thenReturn(Optional.of(mock(com.glassehr.employee.Employee.class)));
         assertThatThrownBy(() -> service.manual(user(90L), 1L)).isInstanceOfSatisfying(AttendanceException.class,

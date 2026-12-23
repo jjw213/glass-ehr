@@ -18,6 +18,9 @@ import com.glassehr.attendance.LeavePromoSettingService.SaveRequest;
 import com.glassehr.attendance.LeavePromoSettingService.Setting;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.TestAuthUsers;
+import com.glassehr.document.DocKind;
+import com.glassehr.document.DocumentDtos.TemplateView;
+import com.glassehr.document.DocumentService;
 import com.glassehr.target.TargetEvaluator;
 import com.glassehr.target.TargetRule;
 import java.time.Clock;
@@ -38,7 +41,8 @@ class LeavePromoSettingServiceTest {
 
     private final LeavePromoSettingRepository repo = mock(LeavePromoSettingRepository.class);
     private final TargetEvaluator targets = mock(TargetEvaluator.class);
-    private final LeavePromoSettingService svc = new LeavePromoSettingService(repo, targets,
+    private final DocumentService documents = mock(DocumentService.class);
+    private final LeavePromoSettingService svc = new LeavePromoSettingService(repo, targets, documents,
             Clock.fixed(TODAY.atTime(9, 0).atZone(ZoneId.of("Asia/Seoul")).toInstant(), ZoneId.of("Asia/Seoul")));
     private final AuthUser hr = TestAuthUsers.user("hr1", TestAuthUsers.HR_EMP, Set.of("HR", "EMPLOYEE"), Set.of(),
             "127.0.0.1");
@@ -46,20 +50,51 @@ class LeavePromoSettingServiceTest {
             "127.0.0.1");
 
     private static Row row(LocalDate from, boolean enabled) {
-        return new Row(from, enabled, true, null, true, "MANUAL", "MANUAL_ONLY", 7, "hr1",
+        return new Row(from, enabled, true, null, true, "MANUAL", "MANUAL_ONLY", 7, null, null, "hr1",
                 LocalDateTime.of(2099, 1, 1, 9, 0));
     }
 
     private static SaveRequest req(LocalDate from, boolean enabled, boolean underOneYear) {
         return new SaveRequest(from, enabled, underOneYear, null, true, LeavePromoSettingService.SendMode.MANUAL,
-                LeavePromoSettingService.SecondDateRule.MANUAL_ONLY, 7);
+                LeavePromoSettingService.SecondDateRule.MANUAL_ONLY, 7, null, null);
+    }
+
+    private static SaveRequest tpl(LocalDate from, Long first, Long second) {
+        return new SaveRequest(from, true, true, null, true, LeavePromoSettingService.SendMode.MANUAL,
+                LeavePromoSettingService.SecondDateRule.MANUAL_ONLY, 7, first, second);
+    }
+
+    private static TemplateView template(long id, DocKind kind, boolean use) {
+        return new TemplateView(id, kind.name(), kind.label(), "양식" + id, use, LocalDateTime.of(2099, 1, 1, 9, 0));
+    }
+
+    @Test
+    void 통지문_양식은_같은_법인의_같은_종류_사용_중_양식만_고르고_변경_기록에_남긴다() {
+        when(documents.templatesOf(C, DocKind.LEAVE_PROMO_FIRST)).thenReturn(List.of(
+                template(11L, DocKind.LEAVE_PROMO_FIRST, true), template(12L, DocKind.LEAVE_PROMO_FIRST, false)));
+        when(documents.templatesOf(C, DocKind.LEAVE_PROMO_SECOND)).thenReturn(List.of(
+                template(21L, DocKind.LEAVE_PROMO_SECOND, true)));
+        // 사용 안 함 양식·다른 종류 양식·다른 법인 양식(목록에 없음)은 400
+        for (SaveRequest bad : List.of(tpl(TODAY, 12L, null), tpl(TODAY, 21L, null), tpl(TODAY, null, 11L),
+                tpl(TODAY, 999L, null))) {
+            assertThatThrownBy(() -> svc.save(hr, bad)).isInstanceOfSatisfying(AttendanceException.class,
+                    e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        verify(repo, never()).insert(any(), any());
+
+        when(repo.lock(C, TODAY)).thenReturn(Optional.of(row(TODAY, true)));
+        Setting s = svc.save(hr, tpl(TODAY, 11L, 21L));
+        assertThat(s.firstTemplateId()).isEqualTo(11L);
+        assertThat(s.secondTemplateId()).isEqualTo(21L);
+        verify(repo).insertChange(eq(C), eq(TODAY), anyString(),
+                org.mockito.ArgumentMatchers.contains("\"firstTemplateId\":11"), eq("hr1"), any());
     }
 
     @Test
     void 발송_방식만_바꿔도_변경_기록을_남긴다() {
         when(repo.lock(C, TODAY)).thenReturn(Optional.of(row(TODAY, true)));
         Setting s = svc.save(hr, new SaveRequest(TODAY, true, true, null, true, LeavePromoSettingService.SendMode.AUTO,
-                LeavePromoSettingService.SecondDateRule.EVEN_DRAFT, 3));
+                LeavePromoSettingService.SecondDateRule.EVEN_DRAFT, 3, null, null));
         assertThat(s.sendMode()).isEqualTo(LeavePromoSettingService.SendMode.AUTO);
         assertThat(s.remindDays()).isEqualTo(3);
         verify(repo).update(eq(C), any());
@@ -117,7 +152,7 @@ class LeavePromoSettingServiceTest {
         when(targets.targets(C, rule, TODAY)).thenReturn(List.of(5L));
         Coverage c = svc.coverage(C, new Setting(TODAY, true, false, rule, true,
                 LeavePromoSettingService.SendMode.MANUAL, LeavePromoSettingService.SecondDateRule.MANUAL_ONLY, 7, null,
-                null), TODAY);
+                null, null, null), TODAY);
         assertThat(c.covers(5L, Track.ONE_YEAR_OR_MORE)).isTrue();
         assertThat(c.covers(6L, Track.ONE_YEAR_OR_MORE)).isFalse();
         assertThat(c.covers(5L, Track.UNDER_ONE_YEAR)).isFalse();

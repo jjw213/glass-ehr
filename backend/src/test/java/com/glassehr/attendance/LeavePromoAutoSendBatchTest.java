@@ -80,7 +80,7 @@ class LeavePromoAutoSendBatchTest {
 
     private void setting(boolean enabled, SendMode mode) {
         when(settings.current(eq(C), any())).thenReturn(new Setting(LocalDate.of(2099, 1, 1), enabled, true, null,
-                true, mode, SecondDateRule.EVEN_DRAFT, 7, "hr1", null));
+                true, mode, SecondDateRule.EVEN_DRAFT, 7, null, null, "hr1", null));
     }
 
     private LeavePromoAutoSendBatch at(LocalDate day) {

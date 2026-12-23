@@ -203,9 +203,44 @@ describe('LeavePromotionWorkspace', () => {
     await flush();
     expect(save).toHaveBeenCalledWith({
       effectiveFrom: TODAY, enabled: true, underOneYear: true, targetRule: null, refusalNotice: true,
-      sendMode: 'AUTO', secondDateRule: 'MANUAL_ONLY', remindDays: 7,
+      sendMode: 'AUTO', secondDateRule: 'MANUAL_ONLY', remindDays: 7, firstTemplateId: null, secondTemplateId: null,
     });
     expect(host.querySelector('table[aria-label="설정 변경 기록"]')?.textContent).toContain(TODAY);
+  });
+
+  it('사원은 받은 통지의 통지문 PDF 보관본을 내려받는다 (#303)', async () => {
+    const noticePdf = vi.fn().mockRejectedValue(new Error('이 통지에는 보관된 통지문 PDF 가 없어요(양식 연결 전 통지)'));
+    const api = { ...createMockLeavePromotionApi([target({ overdue: null, firstNotice: notice() })]), noticePdf };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={5} today={TODAY} canRead={false} canWrite={false} />));
+    await flush();
+    click('통지문 PDF');
+    await flush();
+    expect(noticePdf).toHaveBeenCalledWith(7);
+    expect(host.textContent).toContain('보관된 통지문 PDF 가 없어요');
+  });
+
+  it('설정 탭에서 1차·2차 통지문 양식을 고르고 사용 안 함 양식은 고를 수 없다 (#303)', async () => {
+    const settings = createMockPromoSettingApi(DEFAULT_PROMO_SETTING,
+      [{ templateId: 11, name: '기본 연차 사용 촉진 1차 통지문', use: true }, { templateId: 12, name: '옛 1차 양식', use: false }],
+      [{ templateId: 21, name: '기본 연차 사용 촉진 2차 통지문', use: true }]);
+    const save = vi.spyOn(settings, 'saveSettings');
+    const api = { ...createMockLeavePromotionApi([]), ...settings };
+    await act(async () => root.render(<LeavePromotionWorkspace api={api} empId={null} today={TODAY} canRead canWrite />));
+    await flush();
+    click('설정');
+    await flush();
+    const first = host.querySelector<HTMLSelectElement>('select[aria-label="1차 촉구 통지문 양식"]')!;
+    const second = host.querySelector<HTMLSelectElement>('select[aria-label="2차 지정 통보 통지문 양식"]')!;
+    expect(first.querySelector<HTMLOptionElement>('option[value="12"]')?.disabled).toBe(true);
+    act(() => {
+      first.value = '11';
+      first.dispatchEvent(new Event('change', { bubbles: true }));
+      second.value = '21';
+      second.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    click('설정 저장');
+    await flush();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ firstTemplateId: 11, secondTemplateId: 21 }));
   });
 
   it('쓰기 권한이 없으면 설정을 보기만 하고 저장 버튼이 없다 (#303)', async () => {

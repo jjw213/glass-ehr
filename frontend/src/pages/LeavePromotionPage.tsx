@@ -8,8 +8,10 @@ import {
   AUTO_ACTION_LABEL, canSubmitPlan, CHANNEL_LABEL, DEFAULT_PROMO_SETTING, leavePromotionApi, METHOD_LABEL, OVERDUE_LABEL,
   parseDates, SECOND_RULE_LABEL, SEND_MODE_LABEL, STAGE_LABEL, TRACK_LABEL,
   type DeliveryMethod, type DesignatedDayRow, type LeavePromotionApi, type PromoSetting, type PromoSettingInput,
-  type PromoSettingsView, type PromotionNotice, type PromotionTarget, type SecondDateRule, type SendMode,
+  type PromoSettingsView, type PromoTemplateOption, type PromotionNotice, type PromotionTarget, type SecondDateRule,
+  type SendMode,
 } from '../api/leavePromotion';
+import { saveFile } from '../api/employeeImport';
 import { useData } from '../state/store';
 
 /**
@@ -82,11 +84,30 @@ const TABS = ['촉진 대상', '설정'] as const;
 const toInput = (s: PromoSetting, today: string): PromoSettingInput => ({
   effectiveFrom: today, enabled: s.enabled, underOneYear: s.underOneYear, targetRule: s.targetRule,
   refusalNotice: s.refusalNotice, sendMode: s.sendMode, secondDateRule: s.secondDateRule, remindDays: s.remindDays,
+  firstTemplateId: s.firstTemplateId, secondTemplateId: s.secondTemplateId,
 });
+
+/** 통지문 양식 선택. 빈 값 = 사용 중 양식(없으면 발송 때 기본 양식을 만든다). 사용 안 함 양식은 고를 수 없다. */
+function TemplateSelect({ label, options, value, disabled, onChange }: {
+  label: string; options: PromoTemplateOption[]; value: number | null; disabled: boolean; onChange: (v: number | null) => void;
+}) {
+  return (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      <select className="input" aria-label={label} value={value ?? ''} disabled={disabled}
+        onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}>
+        <option value="">사용 중 양식 (없으면 기본 양식)</option>
+        {options.map((o) => (
+          <option key={o.templateId} value={o.templateId} disabled={!o.use}>{o.name}{o.use ? '' : ' (사용 안 함)'}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 /**
  * 법인별 촉진 설정. 법정 기한·일수는 설정하지 않는다(legal_rate). 저장은 적용 시작일 행으로 남고(오늘 이후만) 변경 기록이 쌓인다.
- * 통지문 양식(문서 양식 엔진)·PDF 보관은 후속 이슈로 나눈다.
+ * 통지문 양식은 문서 양식 엔진(#221)의 '연차 사용 촉진 1차·2차 통지문' 양식에서 고르고, 발송 때 PDF 로 보관한다.
  */
 function PromoSettingsTab({ api, view, today, canWrite, onSaved }: {
   api: LeavePromotionApi; view: PromoSettingsView; today: string; canWrite: boolean; onSaved: () => void;
@@ -156,6 +177,11 @@ function PromoSettingsTab({ api, view, today, canWrite, onSaved }: {
             <input type="checkbox" aria-label="노무수령 거부 통지 사용" checked={f.refusalNotice} disabled={disabled} onChange={(e) => set({ refusalNotice: e.target.checked })} />
             <span className="field__label">지정일 출근 시 노무수령 거부 통지</span>
           </label>
+          <TemplateSelect label="1차 촉구 통지문 양식" options={view.firstTemplates} value={f.firstTemplateId} disabled={disabled}
+            onChange={(v) => set({ firstTemplateId: v })} />
+          <TemplateSelect label="2차 지정 통보 통지문 양식" options={view.secondTemplates} value={f.secondTemplateId} disabled={disabled}
+            onChange={(v) => set({ secondTemplateId: v })} />
+          <p className="muted sm">양식은 문서 양식 화면에서 고칠 수 있어요. 통지를 보낼 때 고른 양식으로 통지문 PDF 를 만들어 보관해요</p>
           <label className="field">
             <span className="field__label">적용 시작일</span>
             <DateField value={f.effectiveFrom} onChange={(v) => set({ effectiveFrom: v })} min={today} aria-label="적용 시작일" />
@@ -335,6 +361,9 @@ function MyNotices({ api, empId, today, version, onDone }: {
       <p><Badge tone={n.stage === 'FIRST' ? 'blue' : 'amber'}>{STAGE_LABEL[n.stage]}</Badge> {METHOD_LABEL[n.deliveryMethod]} · 발송 {n.sentAt.slice(0, 10)}
         {n.receivedAt ? ` · 수신 ${n.receivedAt.slice(0, 10)}` : ' · 수신 확인 전'}</p>
       <pre className="muted sm" style={{ whiteSpace: 'pre-wrap' }}>{n.noticeText}</pre>
+      {api.noticePdf && (
+        <button className="btn" type="button" disabled={busy} onClick={() => void run(async () => { if (api.noticePdf) saveFile(await api.noticePdf(n.noticeId)); })}>통지문 PDF</button>
+      )}
       {n.receivedAt == null && n.deliveryMethod === 'ELECTRONIC' && (
         <button className="btn btn--primary" type="button" disabled={busy} onClick={() => void run(() => api.receive(n.noticeId))}>수신 확인</button>
       )}

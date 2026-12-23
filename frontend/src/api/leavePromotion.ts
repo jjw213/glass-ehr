@@ -9,6 +9,7 @@
  * - 일수는 서버가 분수 문자열("12", "3/2")로 준다.
  */
 import { call } from './http';
+import { download, type DownloadedFile } from './employeeImport';
 import type { TargetRule } from './targetRules';
 
 export type PromotionTrack = 'ONE_YEAR_OR_MORE' | 'UNDER_ONE_YEAR' | 'UNDER_ONE_YEAR_LATE';
@@ -86,8 +87,12 @@ export const AUTO_ACTION_LABEL: Record<string, string> = {
 export interface PromoSetting {
   effectiveFrom: string | null; enabled: boolean; underOneYear: boolean; targetRule: TargetRule | null;
   refusalNotice: boolean; sendMode: SendMode; secondDateRule: SecondDateRule; remindDays: number;
+  /** 1차·2차 통지문 문서 양식(null = 그 종류의 사용 중 양식, 없으면 기본 양식). */
+  firstTemplateId: number | null; secondTemplateId: number | null;
   updatedBy: string | null; updatedAt: string | null;
 }
+/** 통지문 양식 선택지(문서 양식 엔진 #221). */
+export interface PromoTemplateOption { templateId: number; name: string; use: boolean }
 export interface PromoSettingChange {
   histId: number; effectiveFrom: string; oldJson: string | null; newJson: string; changedBy: string; changedAt: string;
 }
@@ -97,13 +102,15 @@ export interface PromoAutoLog {
 }
 export interface PromoSettingsView {
   current: PromoSetting; rows: PromoSetting[]; changes: PromoSettingChange[]; autoLogs: PromoAutoLog[];
+  firstTemplates: PromoTemplateOption[]; secondTemplates: PromoTemplateOption[];
 }
 export type PromoSettingInput = Omit<PromoSetting, 'effectiveFrom' | 'updatedBy' | 'updatedAt'> & { effectiveFrom: string };
 export interface SecondDraft { empId: number; track: PromotionTrack; useEndDate: string; unusedDays: string; dates: string[] }
 
 export const DEFAULT_PROMO_SETTING: PromoSetting = {
   effectiveFrom: null, enabled: true, underOneYear: true, targetRule: null, refusalNotice: true,
-  sendMode: 'MANUAL', secondDateRule: 'MANUAL_ONLY', remindDays: 7, updatedBy: null, updatedAt: null,
+  sendMode: 'MANUAL', secondDateRule: 'MANUAL_ONLY', remindDays: 7, firstTemplateId: null, secondTemplateId: null,
+  updatedBy: null, updatedAt: null,
 };
 
 export interface PromoSettingApi {
@@ -118,9 +125,13 @@ export interface LeavePromotionApi extends Partial<RefusalApi>, Partial<PromoSet
   send(input: SendInput): Promise<PromotionNotice>;
   receive(noticeId: number, receivedDate?: string): Promise<PromotionNotice>;
   submitPlan(noticeId: number, useDates: string[]): Promise<PromotionNotice>;
+  /** 통지문 PDF 보관본(#303). 양식 연결 전 통지는 서버가 404. */
+  noticePdf?(noticeId: number): Promise<DownloadedFile>;
 }
 
 export const httpLeavePromotionApi: LeavePromotionApi & RefusalApi & PromoSettingApi = {
+  noticePdf: (noticeId) => download(`/attendance/annual-leave-promotions/notices/${noticeId}/pdf`,
+    `leave-promotion-notice-${noticeId}.pdf`),
   settings: () => call('GET', '/attendance/annual-leave-promotions/settings'),
   saveSettings: (input) => call('PUT', '/attendance/annual-leave-promotions/settings', input),
   secondDraft: (empId, track, useEndDate) => call('GET', `/attendance/annual-leave-promotions/second-draft?empId=${empId}`
@@ -226,12 +237,13 @@ export function createMockRefusalApi(rows: DesignatedDayRow[] = [], mine: Refusa
 }
 
 /** 데모·테스트용 설정 메모리 API. 적용 시작일 검사·초안 계산은 서버가 하고, 여기서는 고정 가짜 초안을 준다. */
-export function createMockPromoSettingApi(initial: PromoSetting = DEFAULT_PROMO_SETTING): PromoSettingApi {
+export function createMockPromoSettingApi(initial: PromoSetting = DEFAULT_PROMO_SETTING,
+  firstTemplates: PromoTemplateOption[] = [], secondTemplates: PromoTemplateOption[] = []): PromoSettingApi {
   let current = { ...initial };
   let rows: PromoSetting[] = initial.effectiveFrom ? [current] : [];
   const changes: PromoSettingChange[] = [];
   return {
-    settings: async () => ({ current, rows, changes, autoLogs: [] }),
+    settings: async () => ({ current, rows, changes, autoLogs: [], firstTemplates, secondTemplates }),
     saveSettings: async (input) => {
       const saved: PromoSetting = { ...input, updatedBy: 'mock', updatedAt: '2099-01-01T09:00:00+09:00' };
       changes.unshift({ histId: changes.length + 1, effectiveFrom: input.effectiveFrom, oldJson: null,

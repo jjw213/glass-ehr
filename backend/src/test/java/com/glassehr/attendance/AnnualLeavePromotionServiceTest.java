@@ -27,6 +27,10 @@ import com.glassehr.attendance.WorkHoursCalculator.DayKind;
 import com.glassehr.attendance.WorkHoursService.ScheduledDay;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.TestAuthUsers;
+import com.glassehr.document.DocKind;
+import com.glassehr.document.DocumentDtos.IssueView;
+import com.glassehr.document.DocumentException;
+import com.glassehr.document.DocumentService;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import java.time.Clock;
@@ -62,6 +66,10 @@ class AnnualLeavePromotionServiceTest {
     private final LeaveRequestDayRepository leaveRequestDays = mock(LeaveRequestDayRepository.class);
     private final Employee employee = mock(Employee.class);
     private final LeavePromoSettingService settings = mock(LeavePromoSettingService.class);
+    private final DocumentService documents = mock(DocumentService.class);
+    private static final IssueView ISSUE = new IssueView(501L, "DOC-20990705-AAAA", 11L, 12L, "LEAVE_PROMO_FIRST",
+            "연차 사용 촉진 1차 통지문", EMP, "E0005", "가짜사원", null, "0".repeat(64), "hr1",
+            LocalDateTime.of(2099, 7, 5, 9, 0));
 
     private final AuthUser hr = TestAuthUsers.user("hr1", TestAuthUsers.HR_EMP, Set.of("HR", "EMPLOYEE"), Set.of(),
             "127.0.0.1");
@@ -81,6 +89,7 @@ class AnnualLeavePromotionServiceTest {
         when(rates.scheduleOf(eq(Track.ONE_YEAR_OR_MORE), any(), any())).thenAnswer(inv -> Optional.of(
                 AnnualLeavePromotionRules.schedule(Track.ONE_YEAR_OR_MORE, inv.getArgument(2), STUB)));
         when(mapper.findDates(any(), anyLong())).thenReturn(List.of());
+        when(documents.issueLeavePromoNotice(eq(C), any(), any(), anyLong(), any(), any())).thenReturn(ISSUE);
         when(settings.current(eq(C), any())).thenReturn(LeavePromoSettingService.Setting.DEFAULT);
         when(settings.coverage(eq(C), any(), any())).thenReturn(new LeavePromoSettingService.Coverage(true, null));
         when(workHours.scheduledDays(eq(C), eq(EMP), any(), any())).thenAnswer(inv -> {
@@ -94,7 +103,7 @@ class AnnualLeavePromotionServiceTest {
         Clock clock = Clock.fixed(LocalDate.of(2099, month, day).atTime(9, 0).atZone(ZoneId.of("Asia/Seoul"))
                 .toInstant(), ZoneId.of("Asia/Seoul"));
         return new AnnualLeavePromotionService(mapper, rates, usage, employees, workHours, leaveRequests,
-                leaveRequestDays, settings, clock);
+                leaveRequestDays, settings, documents, clock);
     }
 
     /** 회사 설정(#303) 스텁: 기본은 Setting.DEFAULT(사용·1년 미만 적용·전체). */
@@ -105,7 +114,7 @@ class AnnualLeavePromotionServiceTest {
     private void setting(boolean enabled, boolean underOneYear, java.util.Set<Long> emps,
             LeavePromoSettingService.SecondDateRule rule) {
         LeavePromoSettingService.Setting s = new LeavePromoSettingService.Setting(LocalDate.of(2099, 1, 1), enabled,
-                underOneYear, null, true, LeavePromoSettingService.SendMode.MANUAL, rule, 7, "hr1", null);
+                underOneYear, null, true, LeavePromoSettingService.SendMode.MANUAL, rule, 7, null, null, "hr1", null);
         when(settings.current(eq(C), any())).thenReturn(s);
         when(settings.coverage(eq(C), eq(s), any())).thenReturn(new LeavePromoSettingService.Coverage(underOneYear,
                 emps));
@@ -146,6 +155,10 @@ class AnnualLeavePromotionServiceTest {
         verify(mapper).insert(eq(C), row.capture());
         assertThat(row.getValue().deliveryMethod()).isEqualTo("ELECTRONIC");
         assertThat(row.getValue().sentBy()).isEqualTo("SYSTEM_AUTO");
+        // 자동 발송도 통지문 PDF 를 만들어 보관한다
+        verify(documents).issueLeavePromoNotice(eq(C), eq(DocKind.LEAVE_PROMO_FIRST), any(), eq(EMP), any(),
+                eq("SYSTEM_AUTO"));
+        verify(mapper).setDocIssue(C, 91L, 501L);
         assertThatThrownBy(() -> at(6, 30).sendFirstAuto(C, EMP, Track.ONE_YEAR_OR_MORE, USE_END, "SYSTEM_AUTO"))
                 .isInstanceOf(AttendanceException.class);
     }
@@ -224,6 +237,55 @@ class AnnualLeavePromotionServiceTest {
         assertThat(saved.noticeText()).contains("12일").contains("근로기준법 제61조").contains("2099-10-31");
         assertThat(saved.sentBy()).isEqualTo("hr1");
         assertThat(v.noticeId()).isEqualTo(7L);
+        // 설정 양식이 없으면(null) 사용 중·기본 양식으로 통지문 PDF 를 만들고 통지에 연결한다
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Map<String, Object>> fields = ArgumentCaptor.forClass(java.util.Map.class);
+        verify(documents).issueLeavePromoNotice(eq(C), eq(DocKind.LEAVE_PROMO_FIRST), org.mockito.ArgumentMatchers.isNull(),
+                eq(EMP), fields.capture(), eq("hr1"));
+        assertThat(fields.getValue()).containsEntry("promo.useEndDate", USE_END).containsEntry("promo.unusedDays", "12")
+                .containsEntry("promo.replyDays", 10);
+        verify(mapper).setDocIssue(C, 7L, 501L);
+    }
+
+    @Test
+    void 통지문은_설정에서_고른_양식으로_만들고_양식을_못_쓰면_통지도_남기지_않는다() {
+        LeavePromoSettingService.Setting s = new LeavePromoSettingService.Setting(LocalDate.of(2099, 1, 1), true, true,
+                null, true, LeavePromoSettingService.SendMode.MANUAL,
+                LeavePromoSettingService.SecondDateRule.MANUAL_ONLY, 7, 11L, 21L, "hr1", null);
+        when(settings.current(eq(C), any())).thenReturn(s);
+        when(settings.coverage(eq(C), eq(s), any())).thenReturn(new LeavePromoSettingService.Coverage(true, null));
+        when(mapper.findOne(C, EMP, "ONE_YEAR_OR_MORE", USE_END, "FIRST"))
+                .thenAnswer(inv -> Optional.of(first("ELECTRONIC", null, null, null)));
+        SendRequest req = new SendRequest(EMP, Track.ONE_YEAR_OR_MORE, USE_END, Stage.FIRST, DeliveryMethod.ELECTRONIC,
+                null);
+        at(7, 5).send(hr, req);
+        verify(documents).issueLeavePromoNotice(eq(C), eq(DocKind.LEAVE_PROMO_FIRST), eq(11L), eq(EMP), any(),
+                eq("hr1"));
+
+        when(documents.issueLeavePromoNotice(eq(C), any(), eq(11L), anyLong(), any(), any()))
+                .thenThrow(new DocumentException(org.springframework.http.HttpStatus.CONFLICT, "양식을 쓸 수 없어요"));
+        assertThatThrownBy(() -> at(7, 5).send(hr, req)).isInstanceOfSatisfying(AttendanceException.class,
+                e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void 통지문_PDF는_본인이나_전체_조회_권한만_받고_보관본이_없으면_404() {
+        NoticeRow n = first("ELECTRONIC", null, null, null);
+        when(mapper.findNotice(C, 7L)).thenReturn(Optional.of(n));
+        when(mapper.findDocIssue(C, 7L)).thenReturn(Optional.of(501L));
+        DocumentService.Download d = new DocumentService.Download(ISSUE, new byte[] {1});
+        when(documents.download(C, 501L)).thenReturn(d);
+        assertThat(at(7, 5).noticePdf(self, 7L)).isSameAs(d);
+        assertThat(at(7, 5).noticePdf(hr, 7L)).isSameAs(d);
+        AuthUser other = TestAuthUsers.user("emp2", EMP + 100, Set.of("EMPLOYEE"), Set.of(), "127.0.0.1");
+        assertThatThrownBy(() -> at(7, 5).noticePdf(other, 7L)).isInstanceOfSatisfying(AttendanceException.class,
+                e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.FORBIDDEN));
+        when(mapper.findDocIssue(C, 7L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> at(7, 5).noticePdf(hr, 7L)).isInstanceOfSatisfying(AttendanceException.class,
+                e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.NOT_FOUND));
+        when(mapper.findNotice(C, 8L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> at(7, 5).noticePdf(hr, 8L)).isInstanceOfSatisfying(AttendanceException.class,
+                e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.NOT_FOUND));
     }
 
     @Test
