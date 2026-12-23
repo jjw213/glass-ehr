@@ -56,6 +56,12 @@ class EnterSettingServiceTest {
         // #161 연장근로 보상 방식(0=가산수당)·사원 선택(0=불가)도 0~1 범위
         m.put(EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, 0);
         m.put(EnterSettingKey.OVERTIME_COMP_EMP_CHOICE, 0);
+        // #371 문서 로고·직인 표시·셀프 발급 직인 포함도 0~1 범위
+        for (EnterSettingKey k : EnterSettingKey.values()) {
+            if (k.name().startsWith("DOC_LOGO_") || k.name().startsWith("DOC_SEAL_")) {
+                m.put(k, 1);
+            }
+        }
         return m;
     }
 
