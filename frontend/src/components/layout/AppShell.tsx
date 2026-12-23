@@ -23,6 +23,7 @@ import { AppointmentsPage } from '../../pages/AppointmentsPage';
 import { OvertimePage } from '../../pages/OvertimePage';
 import { LeavePage } from '../../pages/LeavePage';
 import { LeavePromotionPage } from '../../pages/LeavePromotionPage';
+import { LeaveGrantsPage } from '../../pages/LeaveGrantsPage';
 import { ApprovalInboxPage } from '../../pages/ApprovalInboxPage';
 import { AttendanceCodesPage } from '../../pages/AttendanceCodesPage';
 import { EnterSettingsPage } from '../../pages/EnterSettingsPage';
@@ -72,6 +73,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   attendanceExceptions: AttendanceExceptionsPage,
   leaves: LeavePage,
   leavePromotion: LeavePromotionPage,
+  leaveGrants: LeaveGrantsPage,
   attendanceCodes: AttendanceCodesPage,
   enterSettings: EnterSettingsPage,
   enterCompanies: EnterCompaniesPage,

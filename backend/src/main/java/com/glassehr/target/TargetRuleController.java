@@ -49,9 +49,10 @@ public class TargetRuleController {
     public record SiteOption(String code, String name) {
     }
 
+    // 휴가 발생 규칙 대상 편집(#343)도 사업장·미리보기를 쓴다. 사원 이름은 preview 의 maySeeNames 로 따로 가린다.
     @GetMapping("/sites")
     @RequiresPermission(value = {Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.CODE_WRITE,
-            Permission.ATTENDANCE_RECORD_POLICY_ADMIN}, orViewScreen = "forms")
+            Permission.ATTENDANCE_RECORD_POLICY_ADMIN, Permission.LEAVE_GRANT_MANAGE}, orViewScreen = "forms")
     public List<SiteOption> sites(AuthUser user) {
         return sites.findByEnterCdAndActiveTrueOrderBySiteCode(user.enterCd()).stream()
                 .map(s -> new SiteOption(s.getSiteCode(), s.getSiteName())).toList();
@@ -64,7 +65,7 @@ public class TargetRuleController {
 
     @PostMapping("/preview")
     @RequiresPermission(value = {Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.CODE_WRITE,
-            Permission.ATTENDANCE_RECORD_POLICY_ADMIN}, orViewScreen = "forms")
+            Permission.ATTENDANCE_RECORD_POLICY_ADMIN, Permission.LEAVE_GRANT_MANAGE}, orViewScreen = "forms")
     public TargetPreview preview(@Valid @RequestBody PreviewRequest req, AuthUser user) {
         LocalDate date = req.date() != null ? req.date() : org.today();
         int page = req.page() != null ? req.page() : 0;
