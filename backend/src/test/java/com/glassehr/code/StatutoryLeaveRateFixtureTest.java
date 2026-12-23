@@ -120,7 +120,8 @@ class StatutoryLeaveRateFixtureTest {
         });
         CommonCodeService common = new CommonCodeService(groups, codes, mock(CodeUsageRepository.class),
                 new AppointmentTypeRules(mock(AppointmentTypeRuleRepository.class), codes), clock);
-        return new AttendanceCodeService(common, codes, leaves, rates, clock);
+        return new AttendanceCodeService(common, codes, leaves, mock(AttendanceTypeDetailRepository.class), rates,
+                clock);
     }
 
     @ParameterizedTest(name = "{0}")
