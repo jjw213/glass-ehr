@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LuRefreshCw, LuRotateCw } from 'react-icons/lu';
 import {
   ANNUAL_ENTRY_LABEL, accrualKindText, LEAVE_BASIS_LABEL, SYNC_FILTERS, syncReasons, syncStatusBadge,
@@ -41,7 +41,7 @@ export function AnnualLeaveTab({ api, toast, canWrite = true }: {
   const [ledger, setLedger] = useState<AnnualLedgerView | null>(null);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [ledgerReload, setLedgerReload] = useState(0);
-  const [syncing, setSyncing] = useState(false);
+  const [syncingEmp, setSyncingEmp] = useState<number | null>(null);
   const [justSynced, setJustSynced] = useState(false);
 
   const fail = useCallback((e: unknown) => toast(errText(e, '알 수 없는 오류가 발생했어요')), [toast]);
@@ -62,24 +62,30 @@ export function AnnualLeaveTab({ api, toast, canWrite = true }: {
   }, [api, empId, ledgerReload]);
 
   const pages = data ? Math.max(1, Math.ceil(data.total / data.size)) : 1;
-  const open = (r: SyncResult) => { setJustSynced(false); setSelected(r); };
-  const close = useCallback(() => { setSelected(null); setJustSynced(false); }, []);
+  /** 지금 열려 있는 상세의 사원. 다시 반영 응답이 늦게 와도 그사이 닫거나 다른 사원을 열었으면 상세를 덮어쓰지 않는다. */
+  const openEmp = useRef<number | null>(null);
+  const open = (r: SyncResult) => { openEmp.current = r.empId; setJustSynced(false); setSelected(r); };
+  const close = useCallback(() => { openEmp.current = null; setSelected(null); setJustSynced(false); }, []);
   const resync = async () => {
     if (!selected) return;
-    setSyncing(true);
+    const target = selected.empId;
+    setSyncingEmp(target);
     try {
-      const r = await api.sync(selected.empId);
-      setSelected(r);
-      setJustSynced(true);
+      const r = await api.sync(target);
       toast(`${r.empName} 연차를 다시 반영했어요: ${syncStatusBadge(r).text}`);
-      setLedgerReload((n) => n + 1);
       setReload((n) => n + 1);
+      if (openEmp.current === target) {
+        setSelected(r);
+        setJustSynced(true);
+        setLedgerReload((n) => n + 1);
+      }
     } catch (e) {
       fail(e);
     } finally {
-      setSyncing(false);
+      setSyncingEmp((cur) => (cur === target ? null : cur));
     }
   };
+  const syncing = syncingEmp !== null && syncingEmp === selected?.empId;
   /** 서버는 발생일·행 순으로 주므로 화면에서 원장 날짜 순으로 다시 늘어놓는다. */
   const entries = ledger ? [...ledger.entries].sort((a, b) => a.entryDate.localeCompare(b.entryDate) || a.entryId - b.entryId) : [];
   /** 상세에 보여 줄 마지막 결과: 방금 다시 반영했으면 그 응답, 아니면 원장 조회의 lastSync. */

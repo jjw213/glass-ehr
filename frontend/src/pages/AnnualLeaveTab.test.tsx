@@ -48,6 +48,7 @@ describe('LeaveGrantManager 연차 탭', () => {
 
   async function mount(opts: Parameters<typeof createMockAnnualLeaveLedgerApi>[0] = {}, canWrite = true) {
     const annualApi = createMockAnnualLeaveLedgerApi(opts);
+    const realSync = annualApi.sync.bind(annualApi);
     const sync = vi.spyOn(annualApi, 'sync');
     const toast = vi.fn();
     await act(async () => {
@@ -56,7 +57,7 @@ describe('LeaveGrantManager 연차 탭', () => {
     });
     await flush();
     await click([...host.querySelectorAll('[role="tab"]')].find((t) => t.textContent === '연차')!);
-    return { toast, sync };
+    return { toast, sync, realSync };
   }
   const click = async (b: Element) => { await act(async () => { (b as HTMLElement).click(); }); await flush(); await flush(); };
   const names = () => [...host.querySelectorAll('table[aria-label="연차 반영 결과"] tbody .table__main')].map((c) => c.textContent);
@@ -112,6 +113,37 @@ describe('LeaveGrantManager 연차 탭', () => {
     expect(result.textContent).toContain('반영함');
     expect(result.textContent).toContain('2026-12-24');
     expect(names()).toEqual(['박가짜', '최데모']);
+  });
+
+  it('다시 반영 중에 창을 닫고 다른 사원을 열면 늦게 온 응답이 그 사원 상세를 덮어쓰지 않는다', async () => {
+    const { toast, sync, realSync } = await mount({ syncOutcome: { 2: { status: 'DONE', unresolved: [] } } });
+    let release: () => void = () => {};
+    sync.mockImplementationOnce((id) => new Promise((res) => { release = () => res(realSync(id)); }));
+    await click(host.querySelector('[aria-label="이샘플 연차 원장 보기"]')!);
+    await click(buttonByText(modal(), '다시 반영')!);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    await flush();
+    await click(host.querySelector('[aria-label="박가짜 연차 원장 보기"]')!);
+    expect(buttonByText(modal(), '다시 반영')!.hasAttribute('disabled')).toBe(false);
+    await act(async () => { release(); });
+    await flush(); await flush();
+    expect(toast).toHaveBeenCalledWith('이샘플 연차를 다시 반영했어요: 반영함');
+    expect(modal().textContent).toContain('박가짜');
+    expect(modal().textContent).not.toContain('이샘플');
+    expect(modal().textContent).not.toContain('방금 다시 반영한 결과');
+  });
+
+  it('다시 반영 중에 창을 닫기만 하면 응답이 와도 창이 다시 열리지 않는다', async () => {
+    const { sync, realSync } = await mount({ syncOutcome: { 2: { status: 'DONE', unresolved: [] } } });
+    let release: () => void = () => {};
+    sync.mockImplementationOnce((id) => new Promise((res) => { release = () => res(realSync(id)); }));
+    await click(host.querySelector('[aria-label="이샘플 연차 원장 보기"]')!);
+    await click(buttonByText(modal(), '다시 반영')!);
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    await flush();
+    await act(async () => { release(); });
+    await flush(); await flush();
+    expect(document.querySelector('[role="dialog"][aria-label*="이샘플"]')).toBeNull();
   });
 
   it('저장 권한이 없으면 다시 반영 버튼을 숨긴다', async () => {
