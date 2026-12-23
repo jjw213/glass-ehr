@@ -1060,6 +1060,37 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 월근태_API는_수정과_취소를_각각_변경분으로_반환한다() throws Exception {
+        String raw = JsonPath.read(issueKey(session("T001", A, adminId), "IT 근태 키", "\"ATTENDANCE_READ\""), "$.apiKey");
+        try {
+            jdbc.update("""
+                    INSERT INTO attendance_daily_summary (enter_cd, emp_id, work_date, day_kind, contract_minutes,
+                        break_minutes, worked_minutes, recognized_minutes, regular_minutes, extra_minutes,
+                        overtime_minutes, night_minutes, holiday_minutes, holiday_excess_minutes, overtime_rate,
+                        night_rate, holiday_rate, holiday_excess_rate, calculated_by, calculated_at)
+                    VALUES (?, ?, DATE '2099-03-02', 'WORKDAY', 480, 60, 540, 540, 480, 0, 60, 0, 0, 0,
+                            0, 0, 0, 0, 'it', TIMESTAMP '2099-03-02 18:00:00')
+                    """, A, adminEmp);
+            String edit = """
+                    INSERT INTO work_summary_override (enter_cd, emp_id, work_date, item, value_minutes,
+                        cancel_yn, reason, source, created_by, created_at)
+                    VALUES (?, ?, DATE '2099-03-02', 'OVERTIME', ?, ?, '테스트', 'MANUAL', 'it', ?)
+                    """;
+            jdbc.update(edit, A, adminEmp, 90, "N", java.sql.Timestamp.valueOf("2099-03-02 19:00:00"));
+            mvc.perform(get("/open-api/v1/attendance/monthly").param("month", "2099-03")
+                    .param("updatedSince", "2099-03-02T18:00:00+09:00").header("Authorization", "Bearer " + raw))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].overtimeMinutes").value(90));
+            jdbc.update(edit, A, adminEmp, null, "Y", java.sql.Timestamp.valueOf("2099-03-02 20:00:00"));
+            mvc.perform(get("/open-api/v1/attendance/monthly").param("month", "2099-03")
+                    .param("updatedSince", "2099-03-02T19:00:00+09:00").header("Authorization", "Bearer " + raw))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].overtimeMinutes").value(60));
+        } finally {
+            jdbc.update("DELETE FROM work_summary_override WHERE enter_cd = ? AND emp_id = ?", A, adminEmp);
+            jdbc.update("DELETE FROM attendance_daily_summary WHERE enter_cd = ? AND emp_id = ?", A, adminEmp);
+        }
+    }
+
+    @Test
     void API_키_범위_밖_항목은_내주지_않는다() throws Exception {
         Cookie t1 = session("T001", A, adminId);
         String raw = JsonPath.read(issueKey(t1, "IT 범위 키", "\"ORG_READ\""), "$.apiKey");
