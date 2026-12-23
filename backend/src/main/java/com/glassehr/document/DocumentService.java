@@ -259,8 +259,7 @@ public class DocumentService {
         }
         LocalDateTime at = now();
         DocumentStore.Template t = activeTemplate(enterCd, kind, actor, at);
-        DocumentStore.Version v = store.versionAt(enterCd, t.templateId(), at.toLocalDate())
-                .orElseThrow(() -> DocumentException.conflict("오늘 적용되는 양식 버전이 없어요"));
+        DocumentStore.Version v = currentVersion(enterCd, t.templateId(), kind, actor, at);
         Map<String, DocTemplateEngine.ImageMark> images = companyImages.of(enterCd, kind, false, at.toLocalDate());
         StringBuilder body = new StringBuilder();
         try {
@@ -298,13 +297,38 @@ public class DocumentService {
         return load(enterCd, id);
     }
 
+    /**
+     * 오늘 적용되는 양식 버전. 이미지 칸을 넣기 전(#371 이전) 기본 양식을 고치지 않고 쓰는 양식이면 이미지 칸이 든
+     * 지금 기본 양식을 오늘부터 적용하는 새 버전으로 넣는다. 고객사가 고친 양식·지난 버전·과거 발급본은 그대로 둔다.
+     */
+    private DocumentStore.Version currentVersion(String enterCd, long templateId, DocKind kind, String actor,
+            LocalDateTime at) {
+        LocalDate today = at.toLocalDate();
+        DocumentStore.Version v = versionToday(enterCd, templateId, today);
+        String legacy = kind.legacyDefaultBody();
+        if (legacy == null || !legacy.equals(v.bodyHtml())) {
+            return v;
+        }
+        store.lockEnter(enterCd); // 같은 법인의 동시 발급이 새 버전을 둘 넣지 않게
+        v = versionToday(enterCd, templateId, today);
+        if (!legacy.equals(v.bodyHtml()) || store.versionFromExists(enterCd, templateId, today)) {
+            return v;
+        }
+        store.insertVersion(enterCd, templateId, kind.defaultBody(), today, actor, at);
+        return versionToday(enterCd, templateId, today);
+    }
+
+    private DocumentStore.Version versionToday(String enterCd, long templateId, LocalDate today) {
+        return store.versionAt(enterCd, templateId, today)
+                .orElseThrow(() -> DocumentException.conflict("오늘 적용되는 양식 버전이 없어요"));
+    }
+
     private IssueView issueWith(String enterCd, DocumentStore.Template t, long empId, String rawPurpose,
             Map<String, Object> extra, boolean selfIssued, String actor, LocalDateTime at) {
         DocKind kind = kindOf(t);
         long templateId = t.templateId();
         LocalDate today = at.toLocalDate();
-        DocumentStore.Version v = store.versionAt(enterCd, templateId, today)
-                .orElseThrow(() -> DocumentException.conflict("오늘 적용되는 양식 버전이 없어요"));
+        DocumentStore.Version v = currentVersion(enterCd, templateId, kind, actor, at);
         DocumentStore.EmployeeFacts emp = store.employeeFacts(enterCd, empId, today)
                 .orElseThrow(() -> DocumentException.notFound("사원이 없어요: " + empId));
         String purpose = rawPurpose == null || rawPurpose.isBlank() ? null : rawPurpose.strip();

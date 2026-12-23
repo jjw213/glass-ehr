@@ -300,6 +300,17 @@ public enum DocKind {
         return defaultBody;
     }
 
+    /**
+     * 이미지 칸을 넣기 전(#371 이전) 기본 양식 본문. 이미지 칸이 없는 종류는 null. 지금 기본 본문에서 로고 자리와
+     * 직인 자리만 뺀 것과 같다. 이 본문을 그대로 쓰는 법인 양식에는 새 기본 양식 버전을 준다({@code DocumentService}).
+     */
+    public String legacyDefaultBody() {
+        if (logoSetting == null) {
+            return null;
+        }
+        return defaultBody.replace(LOGO_HEAD, "").replace(" {{company.seal}}", "");
+    }
+
     /** 이름이 등록된 종류가 아니면 null. */
     public static DocKind parse(String name) {
         for (DocKind k : values()) {

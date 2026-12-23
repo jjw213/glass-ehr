@@ -248,6 +248,76 @@ class DocCompanyImageTest {
         assertThat(text(pdf)).contains("인 사 기 록 카 드");
     }
 
+    // ---------------------------------------------------------------- 이전 기본 양식
+
+    /** #371 이전 재직증명서 기본 양식 본문(그때 코드 그대로). */
+    private static final String OLD_EMPLOYMENT_CERT =
+            "<h1 style=\"text-align: center; letter-spacing: 8pt;\">재 직 증 명 서</h1>"
+            + "<table border=\"1\" cellpadding=\"6\">"
+            + "<tr><th>성명</th><td>{{employee.name}}</td></tr>"
+            + "<tr><th>사원번호</th><td>{{employee.empNo}}</td></tr>"
+            + "{{#if employee.deptName}}<tr><th>소속</th><td>{{employee.deptName}}</td></tr>{{/if}}"
+            + "{{#if employee.position}}<tr><th>직위</th><td>{{employee.position}}</td></tr>{{/if}}"
+            + "<tr><th>입사일</th><td>{{employee.hireDate}}</td></tr>"
+            + "{{#if document.purpose}}<tr><th>용도</th><td>{{document.purpose}}</td></tr>{{/if}}"
+            + "</table>"
+            + "<p>위 사람은 현재 당사에 재직하고 있음을 증명합니다.</p>"
+            + "<p style=\"text-align: center;\">{{document.issueDate}}</p>"
+            + "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}}</p>"
+            + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}}</p>";
+
+    @Test
+    void 이전_기본_양식_본문은_이미지_칸을_넣기_전_본문과_같다() {
+        assertThat(DocKind.EMPLOYMENT_CERT.legacyDefaultBody()).isEqualTo(OLD_EMPLOYMENT_CERT);
+        assertThat(DocKind.HR_CARD.legacyDefaultBody()).doesNotContain("company.")
+                .endsWith("<p style=\"font-size: 8pt;\">{{enter.name}} · 출력일 {{document.issueDate}}"
+                        + " · 출력자 {{document.printedBy}}</p>");
+        assertThat(DocKind.LABOR_CONTRACT.legacyDefaultBody()).isNull();
+    }
+
+    private static DocumentStore.Version ver(long id, String body, LocalDate from) {
+        return new DocumentStore.Version(id, 20L, (int) id, body, from, "u1", AT);
+    }
+
+    @Test
+    void 이전_기본_양식을_그대로_쓰는_법인은_오늘부터_이미지_칸이_든_새_버전으로_발급한다() throws Exception {
+        certTemplate(DocKind.EMPLOYMENT_CERT);
+        DocumentStore.Version old = ver(30L, OLD_EMPLOYMENT_CERT, DocumentService.DEFAULT_FROM);
+        when(store.versionAt(A, 20L, TODAY)).thenReturn(Optional.of(old), Optional.of(old),
+                Optional.of(ver(30L, DocKind.EMPLOYMENT_CERT.defaultBody(), TODAY)));
+        current.set(Map.of("logo", mark(40, 20)));
+
+        service.issue(A, 20L, new IssueRequest(5L, null), "u1");
+
+        verify(store).insertVersion(A, 20L, DocKind.EMPLOYMENT_CERT.defaultBody(), TODAY, "u1", AT);
+        assertThat(images(issuedPdfs(1).get(0))).containsExactly("40x20");
+    }
+
+    @Test
+    void 고객사가_고친_양식에는_새_버전을_넣지_않는다() {
+        certTemplate(DocKind.EMPLOYMENT_CERT);
+        when(store.versionAt(A, 20L, TODAY)).thenReturn(Optional.of(ver(30L,
+                OLD_EMPLOYMENT_CERT.replace("재 직 증 명 서", "재직증명서"), DocumentService.DEFAULT_FROM)));
+
+        service.issue(A, 20L, new IssueRequest(5L, null), "u1");
+
+        verify(store, never()).insertVersion(anyString(), anyLong(), anyString(), any(), anyString(), any());
+    }
+
+    @Test
+    void 인사기록카드도_이전_기본_양식이면_새_버전을_넣는다() {
+        when(store.activeTemplateId(A, "HR_CARD")).thenReturn(Optional.of(20L));
+        when(store.template(A, 20L)).thenReturn(Optional.of(new DocumentStore.Template(20L, "HR_CARD", "기본", true, AT)));
+        DocumentStore.Version old = ver(30L, DocKind.HR_CARD.legacyDefaultBody(), DocumentService.DEFAULT_FROM);
+        when(store.versionAt(A, 20L, TODAY)).thenReturn(Optional.of(old), Optional.of(old),
+                Optional.of(ver(31L, DocKind.HR_CARD.defaultBody(), TODAY)));
+
+        service.renderUnstored(A, DocKind.HR_CARD, List.of(new HashMap<>(Map.of("employee.name", "예시사원",
+                "employee.empNo", "E005", "enter.name", "예시회사"))), "인사기록카드", "u1");
+
+        verify(store).insertVersion(A, 20L, DocKind.HR_CARD.defaultBody(), TODAY, "u1", AT);
+    }
+
     // ---------------------------------------------------------------- 법인 설정
 
     private final EnterImageService imageService = mock(EnterImageService.class);
