@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons';
-import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuMapPin, LuChartColumn, LuFileText, LuPanelsTopLeft, LuFolder } from 'react-icons/lu';
+import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuMapPin, LuChartColumn, LuFileText, LuPanelsTopLeft, LuFolder, LuGift } from 'react-icons/lu';
 import type { MyMenu } from './api/menus';
 import type { Role } from './api/types';
 import type { PageId } from './state/store';
@@ -90,6 +90,8 @@ export const NAV: NavItem[] = [
   { id: 'agreements', label: '서면합의서 관리', short: '합의서', icon: LuSignature, module: 'attendance', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   // 근태 마감(#301·#314): 탭(근무 집계·월 마감) 중 하나라도 볼 수 있으면 보인다.
   { id: 'attendanceClosing', label: '근태 마감', short: '근태마감', icon: LuLock, module: 'attendance', permission: ATTENDANCE_CLOSING_MENU },
+  // 휴가 발생 규칙·회사 휴가 원장(#343). 서버 LeaveGrantController 와 같은 LEAVE_GRANT_MANAGE.
+  { id: 'leaveGrants', label: '휴가 부여 관리', short: '휴가부여', icon: LuGift, module: 'attendance', permission: 'LEAVE_GRANT_MANAGE' },
   { id: 'attendanceCodes', label: '근태코드 관리', short: '근태코드', icon: LuListTree, module: 'attendance', roles: ['HR', 'ADMIN'], permission: 'CODE_WRITE' },
   // 급여관리
   { id: 'payroll', label: '급여명세서', short: '급여', icon: LuWallet, module: 'payroll', top: true },

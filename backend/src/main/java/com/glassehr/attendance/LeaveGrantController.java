@@ -41,7 +41,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequiresModule(TenantModules.ATTENDANCE)
 @RequestMapping("/api/attendance")
-@Screen("leaves") // 휴가 원장·발생 규칙. 아직 전용 화면이 없어 휴가 신청 화면으로 둔다(관리는 LEAVE_GRANT_MANAGE 그대로, #249)
+@Screen("leaveGrants") // 근태관리 > 휴가 부여 관리(#343). 관리는 LEAVE_GRANT_MANAGE 그대로
 public class LeaveGrantController {
 
     private final LeaveGrantService service;
@@ -106,6 +106,7 @@ public class LeaveGrantController {
     }
 
     @RequiresPermission
+    @Screen({"leaveGrants", "leaves"}) // 본인 원장은 휴가 신청 화면에서도 읽는다
     @GetMapping("/leave-ledger")
     public LedgerView ledger(@RequestParam long empId, AuthUser user) {
         return service.ledger(user, empId);

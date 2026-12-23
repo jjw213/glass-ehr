@@ -125,6 +125,9 @@ public final class ScreenCatalog {
                     r("HR,ADMIN", "EMP_WRITE", Permission.EMP_WRITE)),
             s("attendanceClosing", "근태 마감", "근태마감", TenantModules.ATTENDANCE, false,
                     r("", "ATTENDANCE_CLOSE,ATTENDANCE_CLOSE_REVERT,EMP_READ_ALL", null)),
+            // 휴가 발생 규칙·회사 휴가 원장(#343). 행은 V111(V098 초기값 표 다음에 생긴 화면)
+            s("leaveGrants", "휴가 부여 관리", "휴가부여", TenantModules.ATTENDANCE, false,
+                    r("", "LEAVE_GRANT_MANAGE", null)),
             s("attendanceCodes", "근태코드 관리", "근태코드", TenantModules.ATTENDANCE, false,
                     r("HR,ADMIN", "CODE_WRITE", Permission.CODE_WRITE)),
             s("payroll", "급여명세서", "급여", TenantModules.PAYROLL, false, OPEN),
