@@ -11,10 +11,15 @@
 --    second_date_rule   2차 지정 통보 날짜: MANUAL_ONLY(담당자 지정만) / EVEN_DRAFT(남은 기간 균등 배분 초안을
 --                       만들어 담당자 확인 후 발송, 자동 확정 금지)
 --    remind_days        통지 기한 며칠 전에 담당자에게 사내 메시지로 미리 알릴지(기본 7)
+--    first_template_id / second_template_id
+--                       1차·2차 통지문 문서 양식(doc_template, 종류 LEAVE_PROMO_FIRST/SECOND). NULL = 그 종류의
+--                       사용 중 양식(없으면 기본 양식). 같은 법인 양식만(FK enter_cd 포함).
 -- 2. leave_promo_setting_hist: 저장 때마다 이전·새 값 JSON. 추가만 한다(old_json NULL = 그 적용시작일 신규).
 -- 3. leave_promo_auto_log: 자동 발송 배치가 한 일(1차 자동 발송·담당자 알림·실패·기준값 없음).
 --    묶음(사원·트랙·사용기간 마지막 날)·종류마다 한 번만(재실행해도 중복 발송·중복 알림 없음).
 -- 4. msg_message.msg_kind 에 LEAVE_PROMO_ALERT(담당자 알림, ref_id = log_id)를 더한다.
+-- 5. annual_leave_promo_notice.doc_issue_id: 통지를 보낼 때 양식으로 만든 통지문 PDF 보관본(doc_issue). 이 열이 생기기
+--    전 통지는 NULL(통지문 원문은 notice_text 에 그대로 남아 있다).
 -- 정규식에 중괄호를 쓰지 않는다(V006). 법정 수치 없음.
 
 CREATE TABLE leave_promo_setting (
@@ -27,6 +32,8 @@ CREATE TABLE leave_promo_setting (
     send_mode           VARCHAR2(10 CHAR)  DEFAULT 'MANUAL' NOT NULL,
     second_date_rule    VARCHAR2(12 CHAR)  DEFAULT 'MANUAL_ONLY' NOT NULL,
     remind_days         NUMBER(3)          DEFAULT 7 NOT NULL,
+    first_template_id   NUMBER(15),
+    second_template_id  NUMBER(15),
     updated_by          VARCHAR2(50 CHAR)  NOT NULL,
     updated_at          TIMESTAMP(6)       NOT NULL,
 
@@ -38,7 +45,11 @@ CREATE TABLE leave_promo_setting (
         AND refusal_yn IN ('Y', 'N')),
     CONSTRAINT ck_lp_setting_mode CHECK (send_mode IN ('MANUAL', 'AUTO')
         AND second_date_rule IN ('MANUAL_ONLY', 'EVEN_DRAFT')),
-    CONSTRAINT ck_lp_setting_remind CHECK (remind_days BETWEEN 0 AND 60)
+    CONSTRAINT ck_lp_setting_remind CHECK (remind_days BETWEEN 0 AND 60),
+    CONSTRAINT fk_lp_setting_tpl1 FOREIGN KEY (enter_cd, first_template_id)
+        REFERENCES doc_template (enter_cd, template_id),
+    CONSTRAINT fk_lp_setting_tpl2 FOREIGN KEY (enter_cd, second_template_id)
+        REFERENCES doc_template (enter_cd, template_id)
 );
 COMMENT ON TABLE leave_promo_setting IS '연차 사용 촉진 법인별 설정(적용시작일 이력, #303)';
 
@@ -79,6 +90,10 @@ CREATE TABLE leave_promo_auto_log (
         'SECOND_REMIND', 'NO_RATE'))
 );
 COMMENT ON TABLE leave_promo_auto_log IS '연차 사용 촉진 자동 발송 배치 기록(#303). 묶음·종류마다 한 번';
+
+ALTER TABLE annual_leave_promo_notice ADD (doc_issue_id NUMBER(15));
+ALTER TABLE annual_leave_promo_notice ADD CONSTRAINT fk_al_promo_notice_doc
+    FOREIGN KEY (enter_cd, doc_issue_id) REFERENCES doc_issue (enter_cd, issue_id);
 
 ALTER TABLE msg_message DROP CONSTRAINT ck_msg_message_kind;
 ALTER TABLE msg_message ADD CONSTRAINT ck_msg_message_kind

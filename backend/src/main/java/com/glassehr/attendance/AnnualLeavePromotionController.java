@@ -10,10 +10,16 @@ import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
+import com.glassehr.document.DocumentService;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -30,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/attendance/annual-leave-promotions/notices — 1차 촉구·2차 지정 통보 발송(인사담당)</li>
  *   <li>POST /api/attendance/annual-leave-promotions/notices/{id}/receipt — 수신 확인(서면: 인사담당, 전자: 본인)</li>
  *   <li>POST /api/attendance/annual-leave-promotions/notices/{id}/plan — 사원의 사용 시기 제출(본인)</li>
+ *   <li>GET  /api/attendance/annual-leave-promotions/notices/{id}/pdf — 통지문 PDF 보관본(#303)</li>
  * </ul>
  */
 @RestController
@@ -84,5 +91,17 @@ public class AnnualLeavePromotionController {
     @PostMapping("/api/attendance/annual-leave-promotions/notices/{noticeId}/plan")
     public NoticeView submitPlan(@PathVariable long noticeId, @Valid @RequestBody PlanRequest req, AuthUser user) {
         return service.submitPlan(user, noticeId, req);
+    }
+
+    /** 통지문 PDF 보관본(#303, 본인 또는 전체 조회 권한). */
+    @RequiresPermission
+    @GetMapping("/api/attendance/annual-leave-promotions/notices/{noticeId}/pdf")
+    public ResponseEntity<byte[]> noticePdf(@PathVariable long noticeId, AuthUser user) {
+        DocumentService.Download d = service.noticePdf(user, noticeId);
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename("연차촉진통지_" + d.issue().docNo() + ".pdf", StandardCharsets.UTF_8).build().toString())
+                .body(d.pdf());
     }
 }

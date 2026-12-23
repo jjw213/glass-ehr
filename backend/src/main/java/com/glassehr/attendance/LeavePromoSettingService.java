@@ -7,6 +7,8 @@ import com.glassehr.attendance.AnnualLeavePromotionRules.Track;
 import com.glassehr.attendance.LeavePromoSettingRepository.Row;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.document.DocKind;
+import com.glassehr.document.DocumentService;
 import com.glassehr.target.TargetEvaluator;
 import com.glassehr.target.TargetRule;
 import com.glassehr.target.TargetRuleException;
@@ -47,17 +49,25 @@ public class LeavePromoSettingService {
     /** 담당자 사전 알림 기본 일수(통지 기한 며칠 전). 회사 선택값이며 법정 수치가 아니다. */
     public static final int DEFAULT_REMIND_DAYS = 7;
 
-    /** 한 날짜에 적용되는 설정. effectiveFrom null = 저장된 행 없음(기본값). targetRule null = 전체. */
+    /**
+     * 한 날짜에 적용되는 설정. effectiveFrom null = 저장된 행 없음(기본값). targetRule null = 전체.
+     * first/secondTemplateId = 1차·2차 통지문 문서 양식(null = 그 종류의 사용 중 양식, 없으면 기본 양식).
+     */
     public record Setting(LocalDate effectiveFrom, boolean enabled, boolean underOneYear, TargetRule targetRule,
             boolean refusalNotice, SendMode sendMode, SecondDateRule secondDateRule, int remindDays,
-            String updatedBy, LocalDateTime updatedAt) {
+            Long firstTemplateId, Long secondTemplateId, String updatedBy, LocalDateTime updatedAt) {
         public static final Setting DEFAULT = new Setting(null, true, true, null, true, SendMode.MANUAL,
-                SecondDateRule.MANUAL_ONLY, DEFAULT_REMIND_DAYS, null, null);
+                SecondDateRule.MANUAL_ONLY, DEFAULT_REMIND_DAYS, null, null, null, null);
     }
 
     public record SaveRequest(@NotNull LocalDate effectiveFrom, @NotNull Boolean enabled, @NotNull Boolean underOneYear,
             TargetRule targetRule, @NotNull Boolean refusalNotice, @NotNull SendMode sendMode,
-            @NotNull SecondDateRule secondDateRule, @NotNull @Min(0) @Max(60) Integer remindDays) {
+            @NotNull SecondDateRule secondDateRule, @NotNull @Min(0) @Max(60) Integer remindDays,
+            Long firstTemplateId, Long secondTemplateId) {
+    }
+
+    /** 통지문 양식 선택지 한 개(문서 양식 엔진, #221). */
+    public record TemplateOption(long templateId, String name, boolean use) {
     }
 
     public record ChangeView(long histId, LocalDate effectiveFrom, String oldJson, String newJson, String changedBy,
@@ -68,9 +78,12 @@ public class LeavePromoSettingService {
             LocalDate runDate, Long noticeId, String detail, OffsetDateTime createdAt) {
     }
 
-    /** 설정 화면: 오늘 적용 중인 설정, 적용시작일 행 전체(늦은 것부터), 변경 기록, 자동 발송 기록. */
+    /**
+     * 설정 화면: 오늘 적용 중인 설정, 적용시작일 행 전체(늦은 것부터), 변경 기록, 자동 발송 기록,
+     * 1차·2차 통지문 양식 선택지(법인 양식이 없으면 빈 목록 — 그때는 발송 시 기본 양식을 만든다).
+     */
     public record SettingsView(Setting current, List<Setting> rows, List<ChangeView> changes,
-            List<AutoLogView> autoLogs) {
+            List<AutoLogView> autoLogs, List<TemplateOption> firstTemplates, List<TemplateOption> secondTemplates) {
     }
 
     /**
@@ -87,16 +100,20 @@ public class LeavePromoSettingService {
 
     private final LeavePromoSettingRepository repo;
     private final TargetEvaluator targets;
+    private final DocumentService documents;
     private final Clock clock;
 
     @Autowired
-    public LeavePromoSettingService(LeavePromoSettingRepository repo, TargetEvaluator targets) {
-        this(repo, targets, Clock.system(PunchDtos.SEOUL));
+    public LeavePromoSettingService(LeavePromoSettingRepository repo, TargetEvaluator targets,
+            DocumentService documents) {
+        this(repo, targets, documents, Clock.system(PunchDtos.SEOUL));
     }
 
-    LeavePromoSettingService(LeavePromoSettingRepository repo, TargetEvaluator targets, Clock clock) {
+    LeavePromoSettingService(LeavePromoSettingRepository repo, TargetEvaluator targets, DocumentService documents,
+            Clock clock) {
         this.repo = repo;
         this.targets = targets;
+        this.documents = documents;
         this.clock = clock;
     }
 
@@ -126,7 +143,26 @@ public class LeavePromoSettingService {
                 .map(l -> new AutoLogView(l.logId(), l.empId(), l.track(), l.useEndDate(), l.action(), l.runDate(),
                         l.noticeId(), l.detail(), PunchDtos.seoul(l.createdAt())))
                 .toList();
-        return new SettingsView(current(enterCd, today()), rows, changes, logs);
+        return new SettingsView(current(enterCd, today()), rows, changes, logs,
+                options(enterCd, DocKind.LEAVE_PROMO_FIRST), options(enterCd, DocKind.LEAVE_PROMO_SECOND));
+    }
+
+    private List<TemplateOption> options(String enterCd, DocKind kind) {
+        return documents.templatesOf(enterCd, kind).stream()
+                .map(t -> new TemplateOption(t.templateId(), t.name(), t.use())).toList();
+    }
+
+    /** 고른 양식이 이 법인의 그 종류·사용 중 양식인지. 다른 법인 양식은 존재를 드러내지 않고 같은 400. */
+    private void checkTemplate(String enterCd, Long templateId, DocKind kind) {
+        if (templateId == null) {
+            return;
+        }
+        boolean ok = documents.templatesOf(enterCd, kind).stream()
+                .anyMatch(t -> t.templateId() == templateId && t.use());
+        if (!ok) {
+            throw AttendanceException.badRequest(kind.label() + "으로 쓸 수 있는 양식이 아니에요(사용 중인 같은 종류 양식만): "
+                    + templateId);
+        }
     }
 
     /**
@@ -147,9 +183,12 @@ public class LeavePromoSettingService {
         } catch (TargetRuleException e) {
             throw AttendanceException.badRequest(e.getMessage());
         }
+        checkTemplate(enterCd, req.firstTemplateId(), DocKind.LEAVE_PROMO_FIRST);
+        checkTemplate(enterCd, req.secondTemplateId(), DocKind.LEAVE_PROMO_SECOND);
         LocalDateTime now = LocalDateTime.now(clock.withZone(PunchDtos.SEOUL));
         Row next = new Row(req.effectiveFrom(), req.enabled(), req.underOneYear(), ruleJson, req.refusalNotice(),
-                req.sendMode().name(), req.secondDateRule().name(), req.remindDays(), user.loginId(), now);
+                req.sendMode().name(), req.secondDateRule().name(), req.remindDays(), req.firstTemplateId(),
+                req.secondTemplateId(), user.loginId(), now);
         Row old = repo.lock(enterCd, req.effectiveFrom()).orElse(null);
         if (old == null) {
             try {
@@ -170,7 +209,9 @@ public class LeavePromoSettingService {
     private static boolean sameValues(Row a, Row b) {
         return a.enabled() == b.enabled() && a.underOneYear() == b.underOneYear() && a.refusal() == b.refusal()
                 && Objects.equals(a.targetRule(), b.targetRule()) && a.sendMode().equals(b.sendMode())
-                && a.secondDateRule().equals(b.secondDateRule()) && a.remindDays() == b.remindDays();
+                && a.secondDateRule().equals(b.secondDateRule()) && a.remindDays() == b.remindDays()
+                && Objects.equals(a.firstTemplateId(), b.firstTemplateId())
+                && Objects.equals(a.secondTemplateId(), b.secondTemplateId());
     }
 
     private static String snapshot(Row r) {
@@ -182,6 +223,8 @@ public class LeavePromoSettingService {
         m.put("sendMode", r.sendMode());
         m.put("secondDateRule", r.secondDateRule());
         m.put("remindDays", r.remindDays());
+        m.put("firstTemplateId", r.firstTemplateId());
+        m.put("secondTemplateId", r.secondTemplateId());
         try {
             return JSON.writeValueAsString(m);
         } catch (JsonProcessingException e) {
@@ -193,7 +236,7 @@ public class LeavePromoSettingService {
         TargetRule rule = r.targetRule() == null ? null : targets.fromJson(r.targetRule());
         return new Setting(r.effectiveFrom(), r.enabled(), r.underOneYear(), rule, r.refusal(),
                 SendMode.valueOf(r.sendMode()), SecondDateRule.valueOf(r.secondDateRule()), r.remindDays(),
-                r.updatedBy(), r.updatedAt());
+                r.firstTemplateId(), r.secondTemplateId(), r.updatedBy(), r.updatedAt());
     }
 
     private LocalDate today() {

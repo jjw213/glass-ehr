@@ -16,6 +16,9 @@ import com.glassehr.attendance.AnnualLeavePromotionRules.WorkerType;
 import com.glassehr.attendance.WorkHoursCalculator.DayKind;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.document.DocKind;
+import com.glassehr.document.DocumentException;
+import com.glassehr.document.DocumentService;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import java.time.Clock;
@@ -62,22 +65,24 @@ public class AnnualLeavePromotionService {
     private final LeaveRequestRepository leaveRequests;
     private final LeaveRequestDayRepository leaveRequestDays;
     private final LeavePromoSettingService settings;
+    private final DocumentService documents;
     private final Clock clock;
 
     @Autowired
     public AnnualLeavePromotionService(AnnualLeavePromotionMapper notices, AnnualLeavePromotionLegalRates rates,
             AnnualLeaveUsage annual, EmployeeRepository employees, WorkHoursService workHours,
             LeaveRequestRepository leaveRequests, LeaveRequestDayRepository leaveRequestDays,
-            LeavePromoSettingService settings) {
-        this(notices, rates, annual, employees, workHours, leaveRequests, leaveRequestDays, settings,
+            LeavePromoSettingService settings, DocumentService documents) {
+        this(notices, rates, annual, employees, workHours, leaveRequests, leaveRequestDays, settings, documents,
                 Clock.system(PunchDtos.SEOUL));
     }
 
     AnnualLeavePromotionService(AnnualLeavePromotionMapper notices, AnnualLeavePromotionLegalRates rates,
             AnnualLeaveUsage annual, EmployeeRepository employees, WorkHoursService workHours,
             LeaveRequestRepository leaveRequests, LeaveRequestDayRepository leaveRequestDays,
-            LeavePromoSettingService settings, Clock clock) {
+            LeavePromoSettingService settings, DocumentService documents, Clock clock) {
         this.settings = settings;
+        this.documents = documents;
         this.notices = notices;
         this.rates = rates;
         this.annual = annual;
@@ -208,7 +213,71 @@ public class AnnualLeavePromotionService {
         for (LocalDate d : dates) {
             notices.insertDate(enterCd, saved.noticeId(), d);
         }
+        if (req.stage() == Stage.FIRST) {
+            archive(enterCd, saved.noticeId(), empId, DocKind.LEAVE_PROMO_FIRST, setting.firstTemplateId(),
+                    firstFields(b), user.loginId());
+        } else {
+            archive(enterCd, saved.noticeId(), empId, DocKind.LEAVE_PROMO_SECOND, setting.secondTemplateId(),
+                    secondFields(b, dates), user.loginId());
+        }
         return view(enterCd, saved);
+    }
+
+    /**
+     * 통지문 PDF 를 회사 설정의 양식(없으면 사용 중·기본 양식)으로 만들어 문서 발급 기록(doc_issue)에 보관하고 통지에 연결한다(#303).
+     * 근로기준법 제61조: 촉구·지정 통보는 서면이어야 하므로 발송 당시 통지문 원본을 보존한다. 같은 트랜잭션이라 PDF 를
+     * 만들지 못하면 통지도 남지 않는다.
+     */
+    private void archive(String enterCd, long noticeId, long empId, DocKind kind, Long templateId,
+            Map<String, Object> fields, String actor) {
+        try {
+            long issueId = documents.issueLeavePromoNotice(enterCd, kind, templateId, empId, fields, actor).issueId();
+            notices.setDocIssue(enterCd, noticeId, issueId);
+        } catch (DocumentException e) {
+            throw new AttendanceException(e.status(), e.getMessage(), List.of());
+        }
+    }
+
+    /** 1차 통지문 양식 치환 값({@link DocKind#LEAVE_PROMO_FIRST}). 회신 일수·기한은 legal_rate 로 계산한 일정 그대로. */
+    static Map<String, Object> firstFields(Batch b) {
+        Schedule s = b.schedule();
+        Map<String, Object> m = new HashMap<>();
+        m.put("promo.useEndDate", b.useEndDate());
+        m.put("promo.unusedDays", b.unused().toString());
+        m.put("promo.replyDays", s.replyDays());
+        m.put("promo.secondDeadline", s.secondNoticeDeadline());
+        m.put("promo.noticeFrom", s.firstNoticeFrom());
+        m.put("promo.noticeTo", s.firstNoticeTo());
+        return m;
+    }
+
+    /** 2차 통지문 양식 치환 값({@link DocKind#LEAVE_PROMO_SECOND}). */
+    static Map<String, Object> secondFields(Batch b, List<LocalDate> dates) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("promo.useEndDate", b.useEndDate());
+        m.put("promo.unusedDays", b.unused().toString());
+        m.put("promo.useDates", String.join(", ", dates.stream().map(LocalDate::toString).toList()));
+        return m;
+    }
+
+    /**
+     * 통지문 PDF 보관본(#303). 본인 또는 전체 조회 권한. 다른 법인 통지·보관본이 없는 통지(양식 연결 전 통지)는 404.
+     */
+    @Transactional(readOnly = true)
+    public DocumentService.Download noticePdf(AuthUser user, long noticeId) {
+        String enterCd = user.enterCd();
+        NoticeRow n = notices.findNotice(enterCd, noticeId)
+                .orElseThrow(() -> AttendanceException.notFound("통지가 없어요: " + noticeId));
+        if (!user.isSelf(n.empId()) && !user.has(Permission.EMP_READ_ALL)) {
+            throw new AttendanceException(HttpStatus.FORBIDDEN, "다른 사원의 연차 사용 촉진 통지를 볼 권한이 없어요", List.of());
+        }
+        long issueId = notices.findDocIssue(enterCd, noticeId)
+                .orElseThrow(() -> AttendanceException.notFound("이 통지에는 보관된 통지문 PDF 가 없어요(양식 연결 전 통지)"));
+        try {
+            return documents.download(enterCd, issueId);
+        } catch (DocumentException e) {
+            throw new AttendanceException(e.status(), e.getMessage(), List.of());
+        }
     }
 
     /**
@@ -239,7 +308,11 @@ public class AnnualLeavePromotionService {
                 b.unused().numerator(), b.unused().denominator(), s.firstNoticeFrom(), s.firstNoticeTo(),
                 firstText(e, b), DeliveryMethod.ELECTRONIC.name(), now, actor, null, null, null, null);
         notices.insert(enterCd, row);
-        return notices.findOne(enterCd, empId, row.track(), row.useEndDate(), row.stage()).orElseThrow().noticeId();
+        long noticeId = notices.findOne(enterCd, empId, row.track(), row.useEndDate(), row.stage()).orElseThrow()
+                .noticeId();
+        archive(enterCd, noticeId, empId, DocKind.LEAVE_PROMO_FIRST, settings.current(enterCd, today).firstTemplateId(),
+                firstFields(b), actor);
+        return noticeId;
     }
 
     /** 2차 지정 통보 날짜 초안. 담당자가 확인·수정해 {@link #send}로 보낸다(자동 확정 금지). */

@@ -184,7 +184,51 @@ public enum DocKind {
             + "<tr><th>주 소정근로시간</th><td>{{contract.weeklyHours}}</td><th>계약서 교부일</th>"
             + "<td>{{contract.deliveredDate}}</td></tr>"
             + "</table>"
-            + "<p style=\"font-size: 8pt;\">{{enter.name}} · 출력일 {{document.issueDate}} · 출력자 {{document.printedBy}}</p>");
+            + "<p style=\"font-size: 8pt;\">{{enter.name}} · 출력일 {{document.issueDate}} · 출력자 {{document.printedBy}}</p>"),
+
+    /**
+     * 연차 유급휴가 사용 촉진 1차 촉구 통지문(#303). 연차 사용 촉진 통지를 보낼 때만 발급·보관한다(일반 발급 아님).
+     * 근로기준법 제61조 제1항 제1호·제2항 제1호: 미사용 휴가 일수를 알려 주고 사용 시기를 정하여 통보하도록 서면 촉구 —
+     * 미사용 일수·사용기간 끝·회신 기한(일수는 legal_rate 값)은 양식에서 뺄 수 없다.
+     */
+    LEAVE_PROMO_FIRST("연차 사용 촉진 1차 통지문", new DocTemplateEngine.FieldSpec(
+            Set.of("employee.name", "employee.empNo", "enter.name", "document.no", "document.issueDate",
+                    "promo.useEndDate", "promo.unusedDays", "promo.replyDays", "promo.secondDeadline",
+                    "promo.noticeFrom", "promo.noticeTo"),
+            Map.of(),
+            Set.of("employee.name", "enter.name", "document.no", "promo.useEndDate", "promo.unusedDays",
+                    "promo.replyDays"),
+            Set.of()), false,
+            "<h1 style=\"text-align: center;\">연차 유급휴가 사용 촉진 통지(1차)</h1>"
+            + "<p>{{employee.name}} ({{employee.empNo}}) 님</p>"
+            + "<p>사용기간이 {{promo.useEndDate}}에 끝나는 연차 유급휴가 중 사용하지 않은 일수는 {{promo.unusedDays}}일입니다.</p>"
+            + "<p>근로기준법 제61조에 따라 이 통지를 받은 날의 다음 날부터 {{promo.replyDays}}일 이내에 사용하지 않은 휴가의"
+            + " 사용 시기를 정하여 회사에 알려 주시기 바랍니다.</p>"
+            + "{{#if promo.secondDeadline}}<p>기한까지 알려 주지 않으면 회사가 {{promo.secondDeadline}}까지 사용 시기를 정하여"
+            + " 서면으로 알려 드립니다.</p>{{/if}}"
+            + "<p style=\"text-align: center;\">{{document.issueDate}}</p>"
+            + "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}}</p>"
+            + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}}</p>"),
+
+    /**
+     * 연차 유급휴가 사용 시기 지정 통보(2차) 통지문(#303). 근로기준법 제61조 제1항 제2호·제2항 제2호: 사용자가 사용 시기를
+     * 정하여 서면 통보 — 지정한 사용 시기와 미사용 일수는 양식에서 뺄 수 없다.
+     */
+    LEAVE_PROMO_SECOND("연차 사용 촉진 2차 통지문", new DocTemplateEngine.FieldSpec(
+            Set.of("employee.name", "employee.empNo", "enter.name", "document.no", "document.issueDate",
+                    "promo.useEndDate", "promo.unusedDays", "promo.useDates"),
+            Map.of(),
+            Set.of("employee.name", "enter.name", "document.no", "promo.useEndDate", "promo.unusedDays",
+                    "promo.useDates"),
+            Set.of()), false,
+            "<h1 style=\"text-align: center;\">연차 유급휴가 사용 시기 지정 통보(2차)</h1>"
+            + "<p>{{employee.name}} ({{employee.empNo}}) 님</p>"
+            + "<p>1차 촉구에 대해 사용 시기를 알려 주지 않아 근로기준법 제61조에 따라 사용기간이 {{promo.useEndDate}}에 끝나는"
+            + " 미사용 연차 {{promo.unusedDays}}일의 사용 시기를 다음과 같이 정하여 알려 드립니다.</p>"
+            + "<p style=\"font-weight: bold;\">{{promo.useDates}}</p>"
+            + "<p style=\"text-align: center;\">{{document.issueDate}}</p>"
+            + "<p style=\"text-align: center; font-weight: bold;\">{{enter.name}}</p>"
+            + "<p style=\"font-size: 8pt;\">문서번호 {{document.no}}</p>");
 
     private final String label;
     private final DocTemplateEngine.FieldSpec spec;

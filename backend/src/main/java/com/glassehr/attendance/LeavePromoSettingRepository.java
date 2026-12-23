@@ -17,10 +17,13 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class LeavePromoSettingRepository {
 
-    /** 한 적용시작일의 설정. targetRule 은 대상자 조건 JSON(null = 전체). */
+    /**
+     * 한 적용시작일의 설정. targetRule 은 대상자 조건 JSON(null = 전체).
+     * first/secondTemplateId 는 1차·2차 통지문 양식(null = 그 종류의 사용 중 양식).
+     */
     public record Row(LocalDate effectiveFrom, boolean enabled, boolean underOneYear, String targetRule,
-            boolean refusal, String sendMode, String secondDateRule, int remindDays, String updatedBy,
-            LocalDateTime updatedAt) {
+            boolean refusal, String sendMode, String secondDateRule, int remindDays, Long firstTemplateId,
+            Long secondTemplateId, String updatedBy, LocalDateTime updatedAt) {
     }
 
     /** 변경 기록 한 행. oldJson null = 그 적용시작일 신규. */
@@ -34,10 +37,11 @@ public class LeavePromoSettingRepository {
     }
 
     private static final String COLS = "effective_from, enabled_yn, under_one_year_yn, target_rule, refusal_yn,"
-            + " send_mode, second_date_rule, remind_days, updated_by, updated_at";
+            + " send_mode, second_date_rule, remind_days, first_template_id, second_template_id, updated_by, updated_at";
     private static final RowMapper<Row> ROW = (rs, i) -> new Row(rs.getDate(1).toLocalDate(),
             "Y".equals(rs.getString(2)), "Y".equals(rs.getString(3)), rs.getString(4), "Y".equals(rs.getString(5)),
-            rs.getString(6), rs.getString(7), rs.getInt(8), rs.getString(9), rs.getTimestamp(10).toLocalDateTime());
+            rs.getString(6), rs.getString(7), rs.getInt(8), rs.getObject(9, Long.class), rs.getObject(10, Long.class),
+            rs.getString(11), rs.getTimestamp(12).toLocalDateTime());
 
     private final JdbcTemplate jdbc;
 
@@ -65,19 +69,19 @@ public class LeavePromoSettingRepository {
     }
 
     public void insert(String enterCd, Row r) {
-        jdbc.update("INSERT INTO leave_promo_setting (enter_cd, " + COLS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        jdbc.update("INSERT INTO leave_promo_setting (enter_cd, " + COLS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 enterCd, Date.valueOf(r.effectiveFrom()), yn(r.enabled()), yn(r.underOneYear()), r.targetRule(),
-                yn(r.refusal()), r.sendMode(), r.secondDateRule(), r.remindDays(), r.updatedBy(),
-                Timestamp.valueOf(r.updatedAt()));
+                yn(r.refusal()), r.sendMode(), r.secondDateRule(), r.remindDays(), r.firstTemplateId(),
+                r.secondTemplateId(), r.updatedBy(), Timestamp.valueOf(r.updatedAt()));
     }
 
     public void update(String enterCd, Row r) {
         jdbc.update("UPDATE leave_promo_setting SET enabled_yn = ?, under_one_year_yn = ?, target_rule = ?,"
-                + " refusal_yn = ?, send_mode = ?, second_date_rule = ?, remind_days = ?, updated_by = ?, updated_at = ?"
-                + " WHERE enter_cd = ? AND effective_from = ?",
+                + " refusal_yn = ?, send_mode = ?, second_date_rule = ?, remind_days = ?, first_template_id = ?,"
+                + " second_template_id = ?, updated_by = ?, updated_at = ? WHERE enter_cd = ? AND effective_from = ?",
                 yn(r.enabled()), yn(r.underOneYear()), r.targetRule(), yn(r.refusal()), r.sendMode(),
-                r.secondDateRule(), r.remindDays(), r.updatedBy(), Timestamp.valueOf(r.updatedAt()), enterCd,
-                Date.valueOf(r.effectiveFrom()));
+                r.secondDateRule(), r.remindDays(), r.firstTemplateId(), r.secondTemplateId(), r.updatedBy(),
+                Timestamp.valueOf(r.updatedAt()), enterCd, Date.valueOf(r.effectiveFrom()));
     }
 
     public void insertChange(String enterCd, LocalDate effectiveFrom, String oldJson, String newJson, String actor,
