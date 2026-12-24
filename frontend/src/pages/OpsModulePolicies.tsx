@@ -22,10 +22,13 @@ export function ModulePolicyTable({ api, tenantId, onFail }: {
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState<OpsModulePolicy | null>(null);
 
+  const initial = useCallback(
+    (p: OpsModulePolicy) => (tenantId === null ? p.value : (p.tenantValue ?? '')), [tenantId]);
+  // 최초 조회: 모든 행의 입력칸을 서버 값으로 채운다.
   const show = useCallback((list: OpsModulePolicy[]) => {
     setRows(list);
-    setDraft(Object.fromEntries(list.map((p) => [rowKey(p), tenantId === null ? p.value : (p.tenantValue ?? '')])));
-  }, [tenantId]);
+    setDraft(Object.fromEntries(list.map((p) => [rowKey(p), initial(p)])));
+  }, [initial]);
   useEffect(() => { api.modulePolicies(tenantId).then(show, onFail); }, [api, tenantId, show, onFail]);
 
   if (rows === null) return <p className="muted">불러오는 중…</p>;
@@ -36,7 +39,11 @@ export function ModulePolicyTable({ api, tenantId, onFail }: {
     setBusy(true);
     setMsg(null);
     try {
-      show(await api.setModulePolicy(tenantId, p.moduleId, p.policyKey, raw === '' ? null : raw));
+      const list = await api.setModulePolicy(tenantId, p.moduleId, p.policyKey, raw === '' ? null : raw);
+      // 한 행 저장 뒤에는 그 행의 입력칸만 서버 값으로 맞추고, 다른 행의 저장 전 입력은 그대로 둔다.
+      setRows(list);
+      const saved = list.find((x) => rowKey(x) === rowKey(p));
+      if (saved) setDraft((d) => ({ ...d, [rowKey(p)]: initial(saved) }));
       setMsg(raw === '' ? '덮어쓰기를 비워 기본값을 따라요' : '정책을 저장했어요');
     } catch (ex) {
       if (ex instanceof ApiError && ex.status === 401) { onFail(ex); return; }

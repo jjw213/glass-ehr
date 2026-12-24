@@ -447,6 +447,26 @@ describe('OpsApp', () => {
     expect(api.setModulePolicy).toHaveBeenLastCalledWith(null, 'payroll', 'SENSITIVE_AFTER_READONLY', 'DELETE');
   });
 
+  it('모듈 정책: 한 행을 저장해도 다른 행의 저장 전 입력은 그대로 남는다 (#414)', async () => {
+    policyDefaults = {}; policyTenant = {};
+    const api = fakeApi(true);
+    await mount(api);
+    const tab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((b) => b.textContent === '모듈 정책')!;
+    await act(async () => { tab.click(); });
+    await flush();
+    const exportLabel = '급여관리 급여 미구독 시 급여 연계 자료 내보내기';
+    const exp = () => q<HTMLSelectElement>(`[aria-label="${exportLabel}"]`);
+    await act(async () => { exp().value = 'Y'; exp().dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="급여관리 해지 후 읽기 전용 기간"]'), '30'); });
+    await act(async () => { q<HTMLButtonElement>('[aria-label="급여관리 해지 후 읽기 전용 기간 저장"]').click(); });
+    await flush();
+    expect(api.setModulePolicy).toHaveBeenCalledWith(null, 'payroll', 'READONLY_DAYS', '30');
+    expect(exp().value).toBe('Y');
+    await act(async () => { q<HTMLButtonElement>(`[aria-label="${exportLabel} 저장"]`).click(); });
+    await flush();
+    expect(api.setModulePolicy).toHaveBeenLastCalledWith(null, 'payroll', 'EXPORT_WITHOUT_PAYROLL', 'Y');
+  });
+
   it('고객사 상세 모듈 정책: 덮어쓰면 출처가 고객사, 비우면 기본값을 따른다 (#414)', async () => {
     policyDefaults = { 'payroll.READONLY_DAYS': '30' }; policyTenant = {};
     const api = fakeApi(true);
