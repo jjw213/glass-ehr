@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEMO_PHOTO_LIMITS, demoBackgroundApi, type BackgroundApi, type MyPhotoView, type PhotoRef } from '../api/display';
+import { DEMO_PHOTO_LIMITS, demoBackgroundApi, loginPhoto, type BackgroundApi, type MyPhotoView, type PhotoRef } from '../api/display';
 import { BackgroundPhotoCard, ScenePicker, type SceneOption } from './BackgroundPhoto';
 import { Scene } from './Scene';
 
@@ -32,6 +32,37 @@ function renderPicker(api: BackgroundApi, opts: { locked?: boolean; onPick?: () 
     <ScenePicker api={api} scenes={scenes} editable={!opts.locked} locked={!!opts.locked} refresh={opts.refresh ?? (async () => {})} toast={() => {}} />,
   ));
 }
+
+describe('로그인 화면 배경 적용 순서 (#412)', () => {
+  const DEFAULT: PhotoRef = { url: '/api/auth/default-login-background/d1', smallUrl: '/api/auth/default-login-background/d1?size=small', focus: 'center', dim: 65 };
+  const TENANT_LOGIN = { photo: { ...PHOTO, url: '/api/auth/login-background/t1' }, blur: false };
+  const TENANT_APP = { photo: { ...PHOTO, url: '/api/auth/login-background/a1' }, blur: true };
+
+  it('회사 코드 입력 전(고객사 배경 모름)에는 서비스 기본 배경을 선명하게 깐다', () => {
+    expect(loginPhoto(null, DEFAULT)).toEqual({ photo: DEFAULT, sharp: true });
+  });
+  it('고객사 배경이 있으면 기본 배경보다 고객사 배경(로그인 배경 선명 → 앱 배경 흐리게)', () => {
+    expect(loginPhoto(TENANT_LOGIN, DEFAULT)).toEqual({ photo: TENANT_LOGIN.photo, sharp: true });
+    expect(loginPhoto(TENANT_APP, DEFAULT)).toEqual({ photo: TENANT_APP.photo, sharp: false });
+  });
+  it('고객사가 정해졌지만 배경이 없으면(204=null) 기본 배경', () => {
+    expect(loginPhoto(null, DEFAULT)?.photo).toBe(DEFAULT);
+  });
+  it('기본 배경도 없거나 지우면 장면(null)', () => {
+    expect(loginPhoto(null, null)).toBeNull();
+  });
+  it('데모 API 는 기본 배경이 없다', async () => {
+    expect(await demoBackgroundApi.defaultLogin()).toBeNull();
+  });
+  it('기본 배경 사진을 못 불러오면 onPhotoError 로 장면으로 돌아갈 주소를 알린다', () => {
+    const onErr = vi.fn();
+    act(() => root.render(<Scene mode="login" variant="sunset" photo={DEFAULT} sharp onPhotoError={onErr} />));
+    const img = host.querySelector('img')!;
+    act(() => { img.dispatchEvent(new Event('error')); });
+    expect(onErr).toHaveBeenCalledWith(DEFAULT.url);
+    expect(host.querySelector('.scene--sharp')).toBeTruthy();
+  });
+});
 
 describe('ScenePicker 내 사진 (#391)', () => {
   it('허용이면 장면과 나란히 내 사진 칸과 올리기 버튼이 있다', async () => {

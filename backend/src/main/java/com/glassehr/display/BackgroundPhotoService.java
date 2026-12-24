@@ -281,6 +281,66 @@ public class BackgroundPhotoService {
         return tenantId != null && enterCd != null && gate.allows(enterCd) && tenantId.equals(gate.tenantOf(enterCd));
     }
 
+    // ---------------------------------------------------------------- 서비스 기본 로그인 배경(#412)
+
+    /** 운영자 콘솔의 기본 로그인 배경 칸. photo 가 null 이면 없음(로그인 화면은 장면). */
+    public record ServiceView(PhotoRef photo, Limits limits) {
+    }
+
+    @Transactional(readOnly = true)
+    public ServiceView service() {
+        return new ServiceView(store.service().map(this::serviceRef).orElse(null), limits());
+    }
+
+    /**
+     * 올리기·바꾸기(raw 가 있으면) 또는 초점·어둡게 하기만 바꾸기. 회사 배경과 같은 처리기·검사를 쓴다.
+     * 부르는 쪽(운영자 API)이 운영자 세션을 확인하고 감사 기록을 남긴다. 돌려주는 값은 저장 뒤 내용 해시.
+     */
+    @Transactional
+    public String saveService(byte[] raw, String focus, Integer dim, String actor) {
+        String f = checkFocus(focus);
+        int d = checkDim(dim);
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (raw == null) {
+            if (store.styleService(f, d, actor, now) == 0) {
+                throw new ImageException(HttpStatus.NOT_FOUND, "올린 기본 로그인 배경이 없어요");
+            }
+            return store.service().map(Meta::sha256).orElse(null);
+        }
+        BackgroundPhotoProcessor.Processed p = processor.process(raw);
+        String sha = sha256(p.large());
+        store.saveService(p, sha, f, d, actor, now);
+        log.info("서비스 기본 로그인 배경 저장 by={} sha={}", actor, sha);
+        return sha;
+    }
+
+    /** 지우기. 돌려주는 값은 지운 사진의 내용 해시(감사 기록용). */
+    @Transactional
+    public String deleteService(String actor) {
+        String sha = store.service().map(Meta::sha256)
+                .orElseThrow(() -> new ImageException(HttpStatus.NOT_FOUND, "올린 기본 로그인 배경이 없어요"));
+        store.deleteService();
+        log.info("서비스 기본 로그인 배경 지움 by={} sha={}", actor, sha);
+        return sha;
+    }
+
+    /** 로그인 전 기본 배경(회사 코드 입력 전·고객사 배경 없음). 고객사 정보는 담지 않는다. 없으면 빈 값(204). */
+    @Transactional(readOnly = true)
+    public Optional<PhotoRef> serviceLogin() {
+        return store.service().map(this::serviceRef);
+    }
+
+    /** 기본 배경 본문. 해시가 지금 사진과 맞을 때만(옛 주소는 404). */
+    @Transactional(readOnly = true)
+    public byte[] serviceContent(String sha, boolean small) {
+        return store.serviceContent(sha, small).orElseThrow(BackgroundPhotoService::notFound);
+    }
+
+    private PhotoRef serviceRef(Meta m) {
+        String base = "/api/auth/default-login-background/" + m.sha256();
+        return new PhotoRef(base, base + "?size=small", m.focus(), Math.max(minDim, m.dim()));
+    }
+
     // ---------------------------------------------------------------- 정리
 
     /** 퇴직 처리하면 그 사원 계정의 개인 사진을 지운다(퇴직 처리와 같은 트랜잭션). */

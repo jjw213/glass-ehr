@@ -10,6 +10,7 @@ import {
 } from '../api/ops';
 import { MODULES, MODULE_OPTIONS } from '../nav';
 import { Actions, DateField } from '../components/ui';
+import { DefaultLoginBackgroundCard } from '../components/BackgroundPhoto';
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '-');
 const time = (iso: string) => iso.slice(0, 19).replace('T', ' ');
@@ -486,19 +487,23 @@ function TrialApplications({ api, onFail }: { api: OpsApi; onFail: (ex: unknown)
 }
 
 function OpsHome({ api, loginId, onLogout }: { api: OpsApi; loginId: string; onLogout: () => void }) {
-  const [tab, setTab] = useState<'tenants' | 'trials' | 'audit'>('tenants');
+  const [tab, setTab] = useState<'tenants' | 'trials' | 'audit' | 'loginBg'>('tenants');
   const [selected, setSelected] = useState<string | null>(null);
   const [tenants, setTenants] = useState<OpsTenantRow[] | null>(null);
   const [logs, setLogs] = useState<OpsAuditEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const fail = useCallback((ex: unknown) => {
     if (ex instanceof ApiError && ex.status === 401) { onLogout(); return; }
+    setNotice(null);
     setError(ex instanceof ApiError ? ex.message : '불러오지 못했어요');
   }, [onLogout]);
+  const toast = useCallback((t: string) => { setError(null); setNotice(t); }, []);
 
   useEffect(() => {
     setError(null);
+    setNotice(null);
     if (tab === 'tenants') { if (selected === null) api.tenants().then(setTenants, fail); }
     else if (tab === 'audit') api.auditLogs().then(setLogs, fail);
   }, [api, tab, fail, selected]);
@@ -518,9 +523,14 @@ function OpsHome({ api, loginId, onLogout }: { api: OpsApi; loginId: string; onL
         <button role="tab" aria-selected={tab === 'tenants'} className="glass pill" onClick={() => setTab('tenants')}>고객사 목록</button>
         <button role="tab" aria-selected={tab === 'trials'} className="glass pill" onClick={() => setTab('trials')}>무료체험 신청</button>
         <button role="tab" aria-selected={tab === 'audit'} className="glass pill" onClick={() => setTab('audit')}>감사 기록</button>
+        <button role="tab" aria-selected={tab === 'loginBg'} className="glass pill" onClick={() => setTab('loginBg')}>기본 로그인 배경</button>
       </nav>
       {error && <p className="badge badge--red" role="alert">{error}</p>}
-      {tab === 'trials' ? (
+      {notice && <p className="badge" role="status">{notice}</p>}
+      {tab === 'loginBg' ? (
+        <DefaultLoginBackgroundCard load={api.loginBackground} save={api.saveLoginBackground}
+          remove={api.removeLoginBackground} onFail={fail} toast={toast} />
+      ) : tab === 'trials' ? (
         <TrialApplications api={api} onFail={fail} />
       ) : tab === 'tenants' && selected !== null ? (
         <TenantDetail api={api} tenantId={selected} onClose={() => setSelected(null)} onFail={fail} />

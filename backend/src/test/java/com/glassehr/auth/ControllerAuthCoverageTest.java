@@ -74,6 +74,8 @@ class ControllerAuthCoverageTest {
                 "PasswordResetController.available", "PasswordResetController.request",
                 "PasswordResetController.rule", "PasswordResetController.confirm",
                 // 로그인 화면 배경(#391) — 고객사는 로그인 전 식별(회사 코드)로만 정하고 그 법인 배경만 준다
-                "BackgroundPhotoController.login", "BackgroundPhotoController.loginContent");
+                "BackgroundPhotoController.login", "BackgroundPhotoController.loginContent",
+                // 서비스 기본 로그인 배경(#412) — 서비스 단위 한 장, 고객사 정보 없음
+                "BackgroundPhotoController.defaultLogin", "BackgroundPhotoController.defaultLoginContent");
     }
 }

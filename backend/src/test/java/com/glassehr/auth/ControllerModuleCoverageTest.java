@@ -98,6 +98,8 @@ class ControllerModuleCoverageTest {
                 "PasswordResetController.available", "PasswordResetController.request",
                 "PasswordResetController.rule", "PasswordResetController.confirm",
                 // 로그인 화면 배경(#391) — 공개 API, 고객사는 로그인 전 식별로만 정한다
-                "BackgroundPhotoController.login", "BackgroundPhotoController.loginContent");
+                "BackgroundPhotoController.login", "BackgroundPhotoController.loginContent",
+                // 서비스 기본 로그인 배경(#412) — 공개 API, 고객사·모듈과 무관한 서비스 단위 한 장
+                "BackgroundPhotoController.defaultLogin", "BackgroundPhotoController.defaultLoginContent");
     }
 }

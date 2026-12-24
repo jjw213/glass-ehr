@@ -1,5 +1,10 @@
 // 운영자(서비스 제공자) 콘솔 API (#176). 고객사 로그인과 따로인 /api/ops 아래를 쓴다.
 import { call } from './http';
+import { upload } from './employeeImport';
+import type { PhotoLimits, PhotoRef, PhotoStyle } from './display';
+
+/** 서비스 기본 로그인 배경(#412). photo=null 이면 등록 안 됨(로그인 화면은 장면). */
+export interface OpsLoginBackground { photo: PhotoRef | null; limits: PhotoLimits }
 
 export type TenantStatus = 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'TERMINATED';
 
@@ -99,6 +104,10 @@ export interface OpsApi {
   termination(tenantId: string): Promise<OpsTermination>;
   terminate(tenantId: string, reason: string): Promise<OpsTermination>;
   createExport(tenantId: string, includeRrn: boolean): Promise<OpsExportCreated>;
+  /** 서비스 기본 로그인 배경 (#412). file 이 null 이면 초점·어둡게 하기만 바꾼다. */
+  loginBackground(): Promise<OpsLoginBackground>;
+  saveLoginBackground(file: Blob | null, style: PhotoStyle): Promise<OpsLoginBackground>;
+  removeLoginBackground(): Promise<OpsLoginBackground>;
 }
 
 /** 내보내기 파일 기록 (#181). 파일은 내려받거나 만료되면 지운다. */
@@ -181,6 +190,9 @@ export const httpOpsApi: OpsApi = {
   termination: (id) => call('GET', `/ops/tenants/${enc(id)}/termination`),
   terminate: (id, reason) => call('POST', `/ops/tenants/${enc(id)}/terminate`, { reason }),
   createExport: (id, includeRrn) => call('POST', `/ops/tenants/${enc(id)}/exports`, { includeRrn }),
+  loginBackground: () => call('GET', '/ops/login-background'),
+  saveLoginBackground: (file, style) => upload('/ops/login-background', file, { focus: style.focus, dim: String(style.dim) }),
+  removeLoginBackground: () => call('DELETE', '/ops/login-background'),
 };
 
 export const TRIAL_STATUS_LABEL: Record<OpsTrialApplication['status'], string> = {
@@ -223,4 +235,5 @@ export const OPS_ACTION_LABEL: Record<string, string> = {
   TRIAL_EXPIRE: '체험 만료 정지', TRIAL_DEMO_CLEAR: '데모 데이터 지우기',
   TENANT_TERMINATE: '계약 해지', TENANT_TERMINATION_VIEW: '해지 정보 조회', TENANT_EXPORT_CREATE: '데이터 내보내기',
   TENANT_EXPORT_DOWNLOAD: '내보내기 내려받음', TENANT_DESTROY: '데이터 파기',
+  SERVICE_BACKGROUND_SAVE: '기본 로그인 배경 변경', SERVICE_BACKGROUND_DELETE: '기본 로그인 배경 지우기',
 };

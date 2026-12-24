@@ -281,3 +281,73 @@ export function BackgroundPhotoCard({ api, toast, onChanged }: { api: Background
     </Card>
   );
 }
+
+/** 서비스 기본 로그인 배경 한 장(#412). photo=null 이면 등록 안 됨. */
+export interface ServicePhotoView { photo: PhotoRef | null; limits: PhotoLimits }
+
+/**
+ * 운영자 콘솔 > 기본 로그인 배경(#412). 회사 코드 입력 전 첫 로그인 화면과 고객사 배경이 없는 로그인 화면에 깔린다.
+ * 서비스 운영자만 쓴다(서버가 운영자 세션·TOTP 를 다시 확인한다). 미리보기·초점·어둡게 하기는 회사 배경과 같은 부품을 쓴다.
+ */
+export function DefaultLoginBackgroundCard({ load, save, remove, onFail, toast }: {
+  load: () => Promise<ServicePhotoView>;
+  save: (file: Blob | null, style: PhotoStyle) => Promise<ServicePhotoView>;
+  remove: () => Promise<ServicePhotoView>;
+  onFail: (e: unknown) => void;
+  toast: (t: string) => void;
+}) {
+  const [data, setData] = useState<ServicePhotoView | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const input = useRef<HTMLInputElement | null>(null);
+  const { draft, busy, close, pickFile, adjust, run } = usePhotoDraft(toast);
+
+  useEffect(() => {
+    let alive = true;
+    load().then((d) => { if (alive) setData(d); }, onFail);
+    return () => { alive = false; };
+  }, [load, onFail]);
+
+  const apply = (style: PhotoStyle) => {
+    if (!draft) return;
+    void run(async () => {
+      try { setData(await save(draft.blob, style)); toast('기본 로그인 배경을 적용했어요'); close(); } catch (e) { onFail(e); }
+    });
+  };
+  const confirmRemove = () => void run(async () => {
+    try { setData(await remove()); toast('기본 로그인 배경을 지웠어요'); setDeleting(false); } catch (e) { onFail(e); }
+  });
+  const p = data?.photo ?? null;
+
+  return (
+    <section className="enter-image" aria-label="기본 로그인 배경">
+      <h2 className="enter-image__title">기본 로그인 배경</h2>
+      <p className="muted sm">
+        회사 코드를 넣기 전 첫 로그인 화면과, 로그인 배경을 정하지 않은 고객사의 로그인 화면에 깔려요. 비워 두면 노을 장면이에요.
+        {data && ` PNG·JPG, 긴 변 ${data.limits.maxLongSide}px·${sizeText(data.limits.maxBytes)} 이하로 줄여 올려요. 위치 정보는 지워서 저장해요`}
+      </p>
+      {data === null ? <p className="muted" role="status">불러오는 중…</p> : (
+        <>
+          <div className="enter-image__preview enter-image__preview--photo">
+            {p ? <img src={p.smallUrl} alt="기본 로그인 배경 미리보기" style={{ objectPosition: focusPosition(p.focus) }} />
+              : <span className="muted sm">등록된 사진이 없어요 (노을 장면)</span>}
+          </div>
+          {p && <p className="muted sm">초점 {focusLabel(p.focus)} · 어둡게 {p.dim}%</p>}
+          <FileInput label="기본 로그인 배경 파일" inputRef={(el) => { input.current = el; }}
+            onFile={(f) => void pickFile(f, data.limits, p ?? { focus: 'center', dim: data.limits.minDim })} />
+          <Actions label="기본 로그인 배경 동작"
+            primary={<button className="btn btn--primary" disabled={busy} onClick={() => input.current?.click()}>{p ? '바꾸기' : '올리기'}</button>}>
+            {p && <button className="btn btn--ghost" disabled={busy} onClick={() => setDeleting(true)}>지우기</button>}
+            {p && <button className="btn btn--ghost" disabled={busy} onClick={() => adjust(p)}>조절</button>}
+          </Actions>
+          <PhotoPreviewModal draft={draft} limits={data.limits} title="기본 로그인 배경 미리보기" busy={busy} onApply={apply} onCancel={close} />
+        </>
+      )}
+      <Modal open={deleting} onClose={() => setDeleting(false)} locked={busy} title="기본 로그인 배경 지우기">
+        <p>지우면 회사 코드 입력 전 로그인 화면과 배경이 없는 고객사 로그인 화면이 노을 장면으로 돌아가요.</p>
+        <Actions className="form__actions" primary={<button className="btn btn--primary" disabled={busy} onClick={confirmRemove}>{busy ? <Working text="지우는 중" /> : '지우기'}</button>}>
+          <button className="btn btn--ghost" disabled={busy} onClick={() => setDeleting(false)}>취소</button>
+        </Actions>
+      </Modal>
+    </section>
+  );
+}
