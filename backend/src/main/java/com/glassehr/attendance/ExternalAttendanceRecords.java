@@ -136,6 +136,11 @@ public class ExternalAttendanceRecords {
                 .anyMatch(r -> r.getImportBatchId() == null);
     }
 
+    /** 가져올 휴가가 Glass HR 에서 신청한 근태 구분과 겹치는 이유(없으면 null, #399 리뷰). */
+    String leaveTypeOverlap(String enterCd, long empId, LocalDate date, LeaveKind leave) {
+        return typeRequests.importLeaveOverlap(enterCd, empId, date, leave);
+    }
+
     /** 가져올 근태 구분이 Glass HR 에서 신청한 휴가·근태 구분과 겹치는 이유(없으면 null, #399 리뷰). */
     String typeOverlap(String enterCd, long empId, LocalDate date, WorkRecognition.Unit unit,
             AttendanceTypeRequest.HalfPart half) {

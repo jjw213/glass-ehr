@@ -348,6 +348,28 @@ class ExternalAttendanceImportTargetTest {
         assertThat(r.get(4).errors()).anyMatch(s -> s.contains("신청한 근태 구분과 겹쳐요"));
     }
 
+    @Test
+    void 가져올_휴가가_직접_신청한_근태_구분과_겹치면_거부하고_근태단위가_잘못된_행은_행_오류만_낸다() {
+        stubLeave("ANNUAL", LeaveRequest.ProcessType.ANNUAL, true);
+        when(records.plan(eq("C001"), eq(1L), any(), any(), any())).thenReturn(new ExternalAttendanceRecords.Planned(
+                WorkHoursCalculator.LeaveKind.HALF_DAY_AM, 240, AnnualLeaveFiscalYear.LeaveDays.of(1)));
+        when(records.pools(eq("C001"), eq(1L), any())).thenAnswer(inv -> null);
+        when(records.leaveTypeOverlap("C001", 1L, LocalDate.of(2026, 11, 2),
+                WorkHoursCalculator.LeaveKind.HALF_DAY_AM)).thenReturn("이 날 Glass HR 에서 신청한 근태 구분과 휴가가 겹쳐요");
+        when(store.attendanceTypeUnits("C001", "BUSINESS_TRIP"))
+                .thenReturn(Optional.of(new ExternalAttendanceStore.TypeUnits(true, true, true)));
+        List<DataImportService.RowResult> r = svc.preview(target, "C001", file(
+                // 0 근태구분 열 없이 오전반차만 — 이미 신청한 종일 근태 구분과 겹침
+                String.join(",", "X0001", "2026-11-02", "출근", "13:00", "18:00", "ANNUAL", "오전반차", "", "", "", "",
+                        "", "", "", "", "", "", "", ""),
+                // 1 유효한 근태구분 코드 + 잘못된 근태단위 — 요청 전체가 아니라 이 행만 오류
+                String.join(",", "X0001", "2026-11-03", "출근", "09:00", "18:00", "", "", "", "", "", "", "", "",
+                        "", "", "", "BUSINESS_TRIP", "반나절", ""))).rows();
+        assertThat(r.get(0).errors()).anyMatch(s -> s.contains("근태 구분과 휴가가 겹쳐요"));
+        assertThat(r.get(1).errors()).anyMatch(s -> s.contains("근태단위"));
+        verify(records, never()).typeOverlap(any(), anyLong(), any(), any(), any());
+    }
+
     private static String typeRow(String date, String leaveUnit, String leaveMin, String attUnit, String attMin) {
         return String.join(",", "X0001", date, "출근", "13:00", "18:00", "ANNUAL", leaveUnit, leaveMin, "", "", "",
                 "", "", "", "", "", "BUSINESS_TRIP", attUnit, attMin);

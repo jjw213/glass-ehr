@@ -242,11 +242,56 @@ class AttendanceTypeRequestServiceTest {
         when(hour.getUnit()).thenReturn(WorkRecognition.Unit.HOUR);
         when(hour.getStartMin()).thenReturn(600);
         when(hour.getEndMin()).thenReturn(660);
-        when(requests.findOverlapping(ENTER, EMP, MON, MON, AttendanceTypeRequestService.ACTIVE))
-                .thenReturn(List.of(hour));
+        when(hour.getFromDate()).thenReturn(MON);
+        when(hour.getToDate()).thenReturn(MON);
+        when(requests.findOverlapping(ENTER, EMP, MON.minusDays(1), MON.plusDays(1),
+                AttendanceTypeRequestService.ACTIVE)).thenReturn(List.of(hour));
         when(leaveRequests.findOverlapping(eq(ENTER), eq(List.of(EMP)), any(), any(), any())).thenReturn(List.of());
         // 가져온 시간 단위는 시각이 없어 같은 날 시간 신청과 겹친다고 본다.
         assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.HOUR, null)).contains("근태 구분");
+    }
+
+    @Test
+    void 가져오기_겹침은_자정을_넘겨_이어지는_전날_신청도_본다() {
+        // 주간 근무일정 09:00~18:00. 전날 26:00~34:00(= 오늘 02:00~10:00) 시간 신청은 오늘 근무일정과 겹친다.
+        when(workHours.scheduleSpans(eq(ENTER), eq(EMP), any(), any())).thenAnswer(inv -> {
+            LocalDate from = inv.getArgument(2);
+            LocalDate to = inv.getArgument(3);
+            java.util.Map<LocalDate, WorkHoursCalculator.Interval> spans = new java.util.HashMap<>();
+            from.datesUntil(to.plusDays(1)).forEach(d -> spans.put(d, new WorkHoursCalculator.Interval(
+                    d.atTime(9, 0), d.atTime(18, 0))));
+            return spans;
+        });
+        when(leaveRequests.findOverlapping(eq(ENTER), eq(List.of(EMP)), any(), any(), any())).thenReturn(List.of());
+        AttendanceTypeRequest prev = new AttendanceTypeRequest(ENTER, EMP, "T1", MON.minusDays(1), MON.minusDays(1),
+                WorkRecognition.Unit.HOUR, null, 26 * 60, 34 * 60, null, "가짜사유", null, null, MON.atStartOfDay());
+        when(requests.findOverlapping(ENTER, EMP, MON.minusDays(1), MON.plusDays(1),
+                AttendanceTypeRequestService.ACTIVE)).thenReturn(List.of(prev));
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.DAY, null)).contains("근태 구분");
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.HALF_DAY,
+                AttendanceTypeRequest.HalfPart.PM)).contains("근태 구분");
+
+        // 전날 20:00~24:00 은 오늘 근무일정(09:00~)에 닿지 않는다.
+        AttendanceTypeRequest evening = new AttendanceTypeRequest(ENTER, EMP, "T1", MON.minusDays(1),
+                MON.minusDays(1), WorkRecognition.Unit.HOUR, null, 20 * 60, 24 * 60, null, "가짜사유", null, null,
+                MON.atStartOfDay());
+        when(requests.findOverlapping(ENTER, EMP, MON.minusDays(1), MON.plusDays(1),
+                AttendanceTypeRequestService.ACTIVE)).thenReturn(List.of(evening));
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.DAY, null)).isNull();
+    }
+
+    @Test
+    void 가져올_휴가는_같은_날_근태_구분_신청과_휴가_신청과_같은_기준으로_겹침을_본다() {
+        when(requests.findOverlapping(ENTER, EMP, MON, MON, AttendanceTypeRequestService.ACTIVE))
+                .thenReturn(List.of(existing(WorkRecognition.Unit.DAY, null, null, null)));
+        assertThat(service.importLeaveOverlap(ENTER, EMP, MON, LeaveKind.HALF_DAY_AM)).contains("근태 구분");
+
+        when(requests.findOverlapping(ENTER, EMP, MON, MON, AttendanceTypeRequestService.ACTIVE))
+                .thenReturn(List.of(existing(WorkRecognition.Unit.HALF_DAY, AttendanceTypeRequest.HalfPart.PM,
+                        null, null)));
+        assertThat(service.importLeaveOverlap(ENTER, EMP, MON, LeaveKind.HALF_DAY_AM)).isNull();
+        assertThat(service.importLeaveOverlap(ENTER, EMP, MON, LeaveKind.HALF_DAY_PM)).contains("근태 구분");
+        assertThat(service.importLeaveOverlap(ENTER, EMP, MON, LeaveKind.FULL_DAY)).contains("근태 구분");
     }
 
     @Test

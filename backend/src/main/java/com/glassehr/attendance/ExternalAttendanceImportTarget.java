@@ -336,7 +336,8 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                         default -> units.get().halfDay();
                     }) {
                         row.error("근태구분 " + typeText + "은(는) 이 근태단위로 쓸 수 없어요(근태코드 사용 단위)");
-                    } else {
+                    } else if (typeUnit != null) {
+                        // 근태단위가 잘못된 행은 코드를 정하지 않아 뒤의 겹침 검사를 건너뛴다(#399 리뷰).
                         typeCode = code;
                     }
                 }
@@ -435,6 +436,12 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                 }
                 if (records.hasOwnLeave(enterCd, empId, date)) {
                     row.error("이 날 Glass HR 에서 신청한 휴가가 있어요");
+                    return;
+                }
+                // 이미 신청한 근태 구분과 겹치면 집계가 휴가 구간까지 근로로 다시 채워 실근로·연장이 부푼다(#399 리뷰).
+                String typeOverlap = records.leaveTypeOverlap(enterCd, empId, date, planned.kind());
+                if (typeOverlap != null) {
+                    row.error(typeOverlap);
                     return;
                 }
                 if (planned == null || !leave.ledger()

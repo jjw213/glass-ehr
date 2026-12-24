@@ -283,9 +283,31 @@ public class AttendanceTypeRequestService {
                 .anyMatch(d -> date.equals(d.getLeaveDate()) && leaveOverlaps(d.getLeaveKind(), unit, half))) {
             return "이 날 Glass HR 에서 신청한 휴가와 근태구분이 겹쳐요";
         }
-        for (AttendanceTypeRequest r : requests.findOverlapping(enterCd, empId, date, date, ACTIVE)) {
-            if (typeOverlaps(r, unit, half, 0, 2880)) {
+        // 앞뒤 하루 신청도 자정을 넘겨 겹칠 수 있다(신청 검사와 같다, #399 리뷰). 가져온 근태 구분은 반일·시간도 시각 없이
+        // 그날 근무일정 안을 덮으므로 이웃 날짜와는 근무일정 구간(종일과 같은 구간)으로 비교한다.
+        Map<LocalDate, Interval> spans = null;
+        for (AttendanceTypeRequest r : requests.findOverlapping(enterCd, empId, date.minusDays(1), date.plusDays(1),
+                ACTIVE)) {
+            boolean sameDay = !r.getFromDate().isAfter(date) && !r.getToDate().isBefore(date);
+            if (!sameDay && spans == null) {
+                spans = workHours.scheduleSpans(enterCd, empId, date.minusDays(1), date.plusDays(1));
+            }
+            if (sameDay ? typeOverlaps(r, unit, half, 0, 2880)
+                    : adjacentOverlap(r, WorkRecognition.Unit.DAY, date, date, null, null, spans)) {
                 return "이 날 Glass HR 에서 신청한 근태 구분과 겹쳐요";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 외부 근태 가져오기(#357)로 넣을 그 날 휴가가 결재 중·승인 근태 구분 신청과 겹치는 이유(없으면 null). 휴가 신청
+     * ({@link LeaveService}의 근태 구분 겹침 검사)과 같은 기준({@link #leaveOverlaps})이다(#399 리뷰).
+     */
+    String importLeaveOverlap(String enterCd, long empId, LocalDate date, LeaveKind leave) {
+        for (AttendanceTypeRequest t : requests.findOverlapping(enterCd, empId, date, date, ACTIVE)) {
+            if (leaveOverlaps(leave, t.getUnit(), t.getHalfPart())) {
+                return "이 날 Glass HR 에서 신청한 근태 구분과 휴가가 겹쳐요";
             }
         }
         return null;
