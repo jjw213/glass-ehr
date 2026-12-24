@@ -226,6 +226,92 @@ class PunchLogServiceTest {
         return e;
     }
 
+    // ---------------------------------------------------------------- 좌표 열람(#395)
+
+    private static PunchLogMapper.PunchLocationRow loc(long punchId, long emp, long dept, boolean kept) {
+        return new PunchLogMapper.PunchLocationRow(punchId, emp, dept, "MOBILE_WEB", 850, 20,
+                MON.atTime(9, 0, 30), kept ? new java.math.BigDecimal("1.234567") : null,
+                kept ? new java.math.BigDecimal("2.345678") : null);
+    }
+
+    private static HttpStatus statusOf(Throwable e) {
+        return ((AttendanceException) e).status();
+    }
+
+    @Test
+    void 좌표_열람_권한이_없으면_다른_사람_좌표는_403() {
+        when(mapper.findLocation(ENTER, 7L)).thenReturn(loc(7, 2L, SUB, true));
+        AuthUser hr = user(1L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        assertThatThrownBy(() -> service.location(hr, 7L, "이의 신청 확인"))
+                .satisfies(e -> assertThat(statusOf(e)).isEqualTo(HttpStatus.FORBIDDEN));
+        // 없는 타각도 권한이 없으면 403(있는지 알려 주지 않는다)
+        assertThatThrownBy(() -> service.location(hr, 99L, "이의 신청 확인"))
+                .satisfies(e -> assertThat(statusOf(e)).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test
+    void 사유가_없거나_2자_미만_200자_초과면_열리지_않는다() {
+        when(mapper.findLocation(ENTER, 7L)).thenReturn(loc(7, 2L, SUB, true));
+        AuthUser hr = user(1L, Set.of(Permission.EMP_READ_ALL, Permission.PUNCH_LOCATION_VIEW), Set.of());
+        for (String bad : new String[] {null, "", "  가 ", "가".repeat(201)}) {
+            assertThatThrownBy(() -> service.location(hr, 7L, bad))
+                    .satisfies(e -> assertThat(statusOf(e)).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        PunchLogService.LocationView v = service.location(hr, 7L, "  반경 밖 이의 확인 ");
+        assertThat(v.status()).isEqualTo("AVAILABLE");
+        assertThat(v.latitude()).isEqualByComparingTo("1.234567");
+        assertThat(v.longitude()).isEqualByComparingTo("2.345678");
+        assertThat(v.accuracyM()).isEqualTo(20);
+        assertThat(v.distanceM()).isEqualTo(850);
+        assertThat(v.measuredAt()).isEqualTo(MON.atTime(9, 0, 30));
+        assertThat(v.logEmpId()).isEqualTo(2L);
+        assertThat(v.reason()).isEqualTo("반경 밖 이의 확인");
+        assertThat(service.location(hr, 7L, "가".repeat(200)).reason()).hasSize(200);
+    }
+
+    @Test
+    void 부서장은_권한이_있어도_맡은_부서_밖_사원_좌표는_403() {
+        when(mapper.findLocation(ENTER, 7L)).thenReturn(loc(7, 2L, SUB, true));
+        when(mapper.findLocation(ENTER, 8L)).thenReturn(loc(8, 3L, OTHER, true));
+        AuthUser head = user(1L, Set.of(Permission.EMP_READ_DEPT, Permission.PUNCH_LOCATION_VIEW), Set.of(DEPT, SUB));
+        assertThat(service.location(head, 7L, "부정 타각 조사").logEmpId()).isEqualTo(2L);
+        assertThatThrownBy(() -> service.location(head, 8L, "부정 타각 조사"))
+                .satisfies(e -> assertThat(statusOf(e)).isEqualTo(HttpStatus.FORBIDDEN));
+        // 조회 범위 권한 없이 좌표 권한만 있으면 다른 사람은 못 본다
+        AuthUser only = user(1L, Set.of(Permission.PUNCH_LOCATION_VIEW), Set.of());
+        assertThatThrownBy(() -> service.location(only, 7L, "부정 타각 조사"))
+                .satisfies(e -> assertThat(statusOf(e)).isEqualTo(HttpStatus.FORBIDDEN));
+    }
+
+    @Test
+    void 다른_법인_타각은_권한이_있어도_찾지_않는다() {
+        // 매퍼는 로그인 법인으로만 찾는다 — 다른 법인 타각 id 는 null
+        AuthUser hr = user(1L, Set.of(Permission.EMP_READ_ALL, Permission.PUNCH_LOCATION_VIEW), Set.of());
+        assertThatThrownBy(() -> service.location(hr, 7L, "이의 신청 확인"))
+                .satisfies(e -> assertThat(statusOf(e)).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(mapper).findLocation(ENTER, 7L);
+    }
+
+    @Test
+    void 본인은_권한_사유_없이_보고_조회_기록_대상이_아니다() {
+        when(mapper.findLocation(ENTER, 7L)).thenReturn(loc(7, 2L, SUB, true));
+        PunchLogService.LocationView v = service.location(user(2L, Set.of(), Set.of()), 7L, null);
+        assertThat(v.status()).isEqualTo("AVAILABLE");
+        assertThat(v.logEmpId()).isNull();
+    }
+
+    @Test
+    void 보관_기간이_지나_지워진_좌표는_PURGED_처음부터_없으면_NONE() {
+        when(mapper.findLocation(ENTER, 7L)).thenReturn(loc(7, 2L, SUB, false));
+        when(mapper.findLocation(ENTER, 9L)).thenReturn(new PunchLogMapper.PunchLocationRow(9L, 2L, SUB, "WEB",
+                null, null, null, null, null));
+        AuthUser hr = user(1L, Set.of(Permission.EMP_READ_ALL, Permission.PUNCH_LOCATION_VIEW), Set.of());
+        PunchLogService.LocationView purged = service.location(hr, 7L, "이의 신청 확인");
+        assertThat(purged.status()).isEqualTo("PURGED");
+        assertThat(purged.latitude()).isNull();
+        assertThat(service.location(hr, 9L, "이의 신청 확인").status()).isEqualTo("NONE");
+    }
+
     private static AuthUser user(Long empId, Set<Permission> ps, Set<Long> managed) {
         return new AuthUser("TN1", ENTER, ENTER, "u", empId, Set.of("EMPLOYEE"), ps, managed, "127.0.0.1");
     }

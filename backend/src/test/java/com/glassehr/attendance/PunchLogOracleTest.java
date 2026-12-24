@@ -43,7 +43,6 @@ class PunchLogOracleTest {
 
     @Autowired
     private jakarta.persistence.EntityManager em;
-
     private long employee(String name) {
         return employees.create("C001", new EmployeeCreateRequest("S01", name, "F", LocalDate.of(1880, 1, 1),
                 "가상시 예시구 샘플로 0", null, "시험", null, LocalDate.of(1903, 1, 1), null, null, null, "REGULAR", 2400,
@@ -151,6 +150,45 @@ class PunchLogOracleTest {
         assertThat(mine(rows, Set.of(a))).extracting(PunchLogRow::correctedYn).containsExactly("Y", "Y");
         assertThat(mine(rows, Set.of(b))).extracting(PunchLogRow::correctedYn).containsExactly("N", "N");
         assertThat(mine(rows, Set.of(c))).extracting(PunchLogRow::correctedYn).containsExactly("Y");
+    }
+
+    @Test
+    void 좌표_원문을_한_건씩_읽고_지워졌으면_null_다른_법인은_찾지_않는다() {
+        long a = employee("예시좌표가");
+        punch(a, AttendancePunch.Type.IN, D.atTime(9, 0), null, AttendancePunch.Source.MOBILE_WEB,
+                AttendancePunch.GeoStatus.OUTSIDE, 850, 20, false);
+        punch(a, AttendancePunch.Type.OUT, D.atTime(18, 0), null, AttendancePunch.Source.MOBILE_WEB,
+                AttendancePunch.GeoStatus.INSIDE, 15, 10, false);
+        em.flush();
+        List<PunchLogRow> rows = mapper.search("C001", null, null, a, null, D, D, null, null, null, null, null);
+        long out = rows.get(0).punchId();
+        long in = rows.get(1).punchId();
+        // 가짜 좌표(바다 한가운데). 출근 좌표만 남아 있고 퇴근 좌표는 보관 기간이 지나 지워진 상태
+        jdbc.update("INSERT INTO attendance_punch_location (enter_cd, punch_id, latitude, longitude, purge_after)"
+                + " VALUES ('C001', ?, 1.234567, 2.345678, DATE '2099-04-01')", in);
+
+        PunchLogMapper.PunchLocationRow kept = mapper.findLocation("C001", in);
+        assertThat(kept.empId()).isEqualTo(a);
+        assertThat(kept.latitude()).isEqualByComparingTo("1.234567");
+        assertThat(kept.longitude()).isEqualByComparingTo("2.345678");
+        assertThat(kept.accuracyM()).isEqualTo(20);
+        assertThat(kept.distanceM()).isEqualTo(850);
+        assertThat(kept.measuredAt()).isEqualTo(D.atTime(9, 0));
+        PunchLogMapper.PunchLocationRow purged = mapper.findLocation("C001", out);
+        assertThat(purged.latitude()).isNull();
+        assertThat(purged.accuracyM()).isEqualTo(10);
+        // 다른 법인 세션에서는 같은 타각 id 로도 찾지 않는다(격리)
+        assertThat(mapper.findLocation("C002", in)).isNull();
+
+        // 조회 기록 칸(V123): 사유·타각 id 와 항목 PUNCH_LOCATION 을 저장할 수 있다
+        // (엔티티 매핑은 ddl-auto: validate 가 확인한다. 기록기는 REQUIRES_NEW 라 롤백되지 않아 여기선 SQL 로 넣는다)
+        jdbc.update("""
+                INSERT INTO privacy_access_log (enter_cd, accessor_enter_cd, accessor_id, target_emp_id, item_code,
+                    action_code, result, client_ip, request_path, accessed_at, reason, target_punch_id)
+                VALUES ('C001', 'C001', 'it-hr', ?, 'PUNCH_LOCATION', 'VIEW', 'SUCCESS', '127.0.0.1', '/it', SYSTIMESTAMP,
+                    '반경 밖 이의 확인', ?)""", a, in);
+        assertThat(jdbc.queryForObject("SELECT reason FROM privacy_access_log WHERE target_punch_id = ?",
+                String.class, in)).isEqualTo("반경 밖 이의 확인");
     }
 
     private void correction(long emp, LocalDate workDate, LocalDateTime in, LocalDateTime out) {

@@ -116,6 +116,58 @@ public class PunchLogService {
         return new Export(file, sb.toString(), others(user, rows));
     }
 
+    /**
+     * 좌표 열람 결과 한 건(#395). status: AVAILABLE(좌표 있음) / PURGED(보관 기간이 지나 지워짐) / NONE(처음부터 좌표가 없는
+     * 타각 — 웹·가져오기·측정 실패). distanceM 은 타각 때 판정한 사업장 기준점까지 거리.
+     * logEmpId: 조회 기록을 남길 대상 사원(본인 열람이면 null — 기록하지 않는다).
+     */
+    public record LocationView(long punchId, long empId, String status, java.math.BigDecimal latitude,
+            java.math.BigDecimal longitude, Integer accuracyM, LocalDateTime measuredAt, Integer distanceM,
+            @com.fasterxml.jackson.annotation.JsonIgnore Long logEmpId,
+            @com.fasterxml.jackson.annotation.JsonIgnore String reason) {
+    }
+
+    /**
+     * 타각 한 건의 좌표 원문 열람(#395). 본인 타각은 권한·사유 없이 본다(조회 기록 없음). 다른 사람 타각은
+     * {@code PUNCH_LOCATION_VIEW}가 있어야 하고(없으면 403), 범위는 목록과 같다 — 전체 조회 권한은 법인 전체, 부서장은 맡은
+     * 부서·하위부서의 현재 소속 사원만(밖이면 403). 사유는 앞뒤 공백을 뺀 2~200자 필수(아니면 400).
+     * 다른 법인 타각은 찾지 않는다(404). 한 번에 한 건만 연다.
+     */
+    @Transactional(readOnly = true)
+    public LocationView location(AuthUser user, long punchId, String reason) {
+        PunchLogMapper.PunchLocationRow row = mapper.findLocation(user.enterCd(), punchId);
+        boolean mayViewOthers = user.has(Permission.PUNCH_LOCATION_VIEW);
+        if (row == null) {
+            if (!mayViewOthers) {
+                throw forbidden("타각 좌표를 볼 권한이 없어요");
+            }
+            throw new AttendanceException(HttpStatus.NOT_FOUND, "타각 기록을 찾을 수 없어요", List.of());
+        }
+        boolean self = user.empId() != null && user.empId().equals(row.empId());
+        String why = null;
+        if (!self) {
+            if (!mayViewOthers) {
+                throw forbidden("타각 좌표를 볼 권한이 없어요");
+            }
+            boolean all = user.has(Permission.EMP_READ_ALL);
+            boolean inDept = user.has(Permission.EMP_READ_DEPT) && row.deptId() != null
+                    && user.managedDeptIds().contains(row.deptId());
+            if (!all && !inDept) {
+                throw forbidden("이 사원의 타각 좌표를 볼 권한이 없어요");
+            }
+            why = reason == null ? "" : reason.strip();
+            // 이슈 #395: 사유 필수 2~200자(회사 운영 규칙, 법정 수치 아님)
+            if (why.length() < 2 || why.length() > 200) {
+                throw bad("열람 사유를 2~200자로 적어 주세요");
+            }
+        }
+        String status = row.latitude() != null ? "AVAILABLE"
+                // 단말 정확도가 있으면 측정해 좌표를 받은 타각 — 좌표 행이 없으면 보관 기간 배치가 지운 것
+                : row.accuracyM() != null ? "PURGED" : "NONE";
+        return new LocationView(row.punchId(), row.empId(), status, row.latitude(), row.longitude(), row.accuracyM(),
+                row.measuredAt(), row.distanceM(), self ? null : row.empId(), why);
+    }
+
     // ---------------------------------------------------------------- 내부
 
     private record Resolved(String scope, List<DeptOption> options, Map<Long, String> deptNames, Set<Long> deptIds,

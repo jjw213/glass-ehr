@@ -19,6 +19,9 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -64,6 +67,29 @@ public class PunchLogController {
                     http.getRequestURI());
         }
         return p;
+    }
+
+    /** 좌표 열람 요청 본문(#395). 본인 타각이면 사유를 안 받아도 된다. */
+    public record LocationRequest(String reason) {
+    }
+
+    /**
+     * 타각 한 건의 좌표 원문(#395). 다른 사람 타각은 PUNCH_LOCATION_VIEW·범위·사유를 서비스가 검사하고, 열 때마다 개인정보 조회
+     * 기록(PUNCH_LOCATION·VIEW, 사유·타각 id·접속 IP)을 남긴 뒤 돌려준다. 본인 타각은 기록하지 않는다. 사유가 URL·접속 로그에
+     * 남지 않게 POST 본문으로 받는다. 응답은 저장하지 않게(no-store) 한다.
+     */
+    @RequiresPermission
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PUNCH_LOCATION, action = PrivacyAccessLog.Action.VIEW)
+    @Screen(value = "attendanceStatus", action = com.glassehr.auth.ScreenAction.VIEW)
+    @PostMapping("/{punchId}/location")
+    public ResponseEntity<PunchLogService.LocationView> location(@PathVariable long punchId,
+            @RequestBody(required = false) LocationRequest body, AuthUser user, HttpServletRequest http) {
+        PunchLogService.LocationView v = service.location(user, punchId, body == null ? null : body.reason());
+        if (v.logEmpId() != null) {
+            privacyLog.logWithReason(user, v.logEmpId(), v.punchId(), v.reason(), PrivacyAccessLog.Item.PUNCH_LOCATION,
+                    PrivacyAccessLog.Result.SUCCESS, http.getRequestURI());
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(v);
     }
 
     @RequiresPermission
