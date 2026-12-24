@@ -1,0 +1,147 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMockPayItemApi, itemsForMonth, limitText, validatePayItem, type PayItemSave } from '../api/payItems';
+import { createMockPayrollInputApi } from '../api/payrollInputs';
+import { createMockEmployeeSearchApi } from '../api/employeeSearch';
+import { navGroupsFor } from '../nav';
+import { PayItemManager } from './PayItemsPage';
+import { PayrollInputLedger } from './PayrollInputsPage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** #297 급여항목 관리 화면. 항목·날짜는 모두 가짜 값(2099년). */
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const button = (host: ParentNode, text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!;
+function setValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
+  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+  el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+}
+const field = (root: ParentNode, label: string) =>
+  [...root.querySelectorAll('label.field')].find((l) => l.querySelector('.field__label')?.textContent?.startsWith(label))!
+    .querySelector('input, select, textarea') as HTMLInputElement;
+const rows = (host: HTMLElement) => [...host.querySelectorAll('[aria-label="급여항목 목록"] tbody tr')];
+
+const save = (p: Partial<PayItemSave> = {}): PayItemSave => ({
+  itemCode: 'MEAL_PAY', itemName: '식대', itemKind: 'PAY', taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false,
+  averageWage: false, use: true, effectiveFrom: '2099-01-01', effectiveTo: null, ...p,
+});
+
+describe('급여항목 메뉴·검사', () => {
+  it('PAYROLL_CLOSE 권한이 있을 때만 급여관리 아래에 보인다', () => {
+    const items = (perms: string[]) => navGroupsFor('ADMIN', perms).find((g) => g.module.id === 'payroll')?.items.map((n) => n.id) ?? [];
+    expect(items(['PAYROLL_CLOSE'])).toContain('payItems');
+    expect(items(['EMP_WRITE'])).not.toContain('payItems');
+  });
+  it('기본값은 과세, 비과세는 종류 필수, 공제는 과세 구분·포함 여부 없음, 기간 순서', () => {
+    expect(validatePayItem(save(), true)).toBeNull();
+    expect(validatePayItem(save({ itemCode: 'meal' }), true)).toContain('항목 코드');
+    expect(validatePayItem(save({ itemCode: 'meal' }), false)).toBeNull();
+    expect(validatePayItem(save({ taxType: 'NONTAX' }), true)).toContain('비과세 종류');
+    expect(validatePayItem(save({ itemKind: 'DEDUCT', insurance: true }), true)).toContain('공제 항목');
+    expect(validatePayItem(save({ effectiveTo: '2098-12-31' }), true)).toContain('종료일');
+    expect(validatePayItem(save({ itemName: ' ' }), true)).toContain('이름');
+  });
+  it('귀속월 말일에 적용되는 사용 중인 버전만 원장 항목으로 쓴다', () => {
+    const v = [
+      { ...save({ effectiveTo: '2099-03-30' }), payItemId: 1 },
+      { ...save({ effectiveFrom: '2099-03-31' }), payItemId: 2 },
+      { ...save({ itemCode: 'OFF', use: false }), payItemId: 3 },
+    ];
+    expect(itemsForMonth(v, '2099-03').map((i) => i.payItemId)).toEqual([2]);
+    expect(itemsForMonth(v, '2099-02').map((i) => i.payItemId)).toEqual([1]);
+  });
+  it('비과세 한도 표시: 한도 없음·미등록·월/연 금액', () => {
+    const k = { kindCode: 'K', kindName: 'k', legalBasis: 'b', limitPeriod: 'MONTH' as const, limitItemCode: 'L', limitWon: 200000, limitMissing: false };
+    expect(limitText(k)).toBe('월 200,000원');
+    expect(limitText({ ...k, limitPeriod: 'YEAR' })).toBe('연 200,000원');
+    expect(limitText({ ...k, limitWon: null, limitMissing: true })).toBe('한도 미등록');
+    expect(limitText({ ...k, limitItemCode: null, limitPeriod: null, limitWon: null })).toBe('한도 없음');
+  });
+});
+
+describe('PayItemManager', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+
+  it('새 항목은 과세로 등록되고, 같은 코드의 겹치는 기간은 서버 오류를 보여 준다', async () => {
+    const api = createMockPayItemApi();
+    const toast = vi.fn();
+    act(() => root.render(<PayItemManager api={api} toast={toast} asOf="2099-03-01" />));
+    await flush();
+    expect(rows(host)).toHaveLength(2);
+    act(() => button(host, '신규 등록').click());
+    const dlg = document.querySelector('[aria-label="급여항목 저장"]')!;
+    expect((field(dlg, '과세 구분') as unknown as HTMLSelectElement).value).toBe('TAXABLE');
+    act(() => { setValue(field(dlg, '항목 코드'), 'meal_pay'); setValue(field(dlg, '항목 이름'), '식대'); setValue(field(dlg, '적용 시작일'), '2099-01-01'); });
+    await act(async () => { button(dlg, '저장').click(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('저장했어요');
+    const created = (await api.list()).find((i) => i.itemCode === 'MEAL_PAY')!;
+    expect(created).toMatchObject({ taxType: 'TAXABLE', nontaxKind: null });
+
+    // 같은 코드의 새 기간이 기존 기간과 겹치면 409 문구
+    const row = rows(host).find((r) => r.textContent?.includes('MEAL_PAY'))!;
+    act(() => button(row, '새 기간').click());
+    const dlg2 = document.querySelector('[aria-label="급여항목 저장"]')!;
+    expect(field(dlg2, '항목 코드').disabled).toBe(true);
+    act(() => setValue(field(dlg2, '적용 시작일'), '2099-06-01'));
+    await act(async () => { button(dlg2, '저장').click(); });
+    await flush();
+    expect(dlg2.querySelector('[role="alert"]')?.textContent).toContain('겹쳐요');
+  });
+
+  it('비과세를 고르면 종류를 골라야 저장된다', async () => {
+    const api = createMockPayItemApi();
+    act(() => root.render(<PayItemManager api={api} toast={vi.fn()} asOf="2099-03-01" />));
+    await flush();
+    act(() => button(host, '신규 등록').click());
+    const dlg = document.querySelector('[aria-label="급여항목 저장"]')!;
+    act(() => { setValue(field(dlg, '항목 코드'), 'TUITION'); setValue(field(dlg, '항목 이름'), '본인 학자금'); });
+    act(() => setValue(field(dlg, '과세 구분'), 'NONTAX'));
+    await act(async () => { button(dlg, '저장').click(); });
+    expect(dlg.querySelector('[role="alert"]')?.textContent).toContain('비과세 종류');
+    act(() => setValue(field(dlg, '비과세 종류'), 'DEMO_NONTAX'));
+    await act(async () => { button(dlg, '저장').click(); });
+    await flush();
+    expect((await api.list()).find((i) => i.itemCode === 'TUITION')).toMatchObject({ taxType: 'NONTAX', nontaxKind: 'DEMO_NONTAX' });
+  });
+
+  it('권한이 없으면 신규·수정·삭제 버튼이 없다', async () => {
+    act(() => root.render(<PayItemManager api={createMockPayItemApi()} toast={vi.fn()} canWrite={false} canDelete={false} />));
+    await flush();
+    expect(button(host, '신규 등록')).toBeUndefined();
+    expect(button(host, '삭제')).toBeUndefined();
+  });
+
+  it('급여 입력 원장 수기 입력에서 급여항목을 금액 항목으로 고를 수 있다', async () => {
+    const inputs = createMockPayrollInputApi();
+    const manual = vi.spyOn(inputs, 'manual');
+    const empSearch = createMockEmployeeSearchApi([{
+      empId: 1, empNo: 'F1', name: '가짜사원1', currentDeptId: null, jobGradeCode: null,
+      jobTitleCode: null, employmentTypeCode: 'REGULAR', hireDate: '2099-01-01', retireDate: null,
+    }], {});
+    act(() => root.render(<PayrollInputLedger api={inputs} toast={vi.fn()} initialMonth="2099-03" payItems={createMockPayItemApi()}
+      employeeSearchApi={empSearch} />));
+    await flush();
+    act(() => button(host, '수기 입력').click());
+    const dlg = document.querySelector('[aria-label="수기 입력"]')!;
+    expect([...(field(dlg, '항목') as unknown as HTMLSelectElement).options].map((o) => o.value)).toContain('BASE_PAY');
+    // 사원 칸: 사원 선택 부품(#393)에서 사번으로 찾아 고른다.
+    const find = dlg.querySelector<HTMLInputElement>('input[aria-label="사원 사원 찾기"]')!;
+    await act(async () => { find.focus(); setValue(find, 'F1'); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    const pick = [...dlg.querySelectorAll('.emp-picker__row')].find((l) => l.textContent?.includes('가짜사원1(F1)'))!;
+    await act(async () => pick.querySelector('input')!.click());
+    act(() => {
+      setValue(field(dlg, '항목'), 'BASE_PAY');
+      setValue(field(dlg, '금액'), '100000'); setValue(field(dlg, '근거') as HTMLInputElement, '누락분');
+    });
+    await act(async () => { button(dlg, '넣기').click(); });
+    await flush();
+    expect(manual).toHaveBeenCalledWith(expect.objectContaining({ itemCode: 'BASE_PAY', value: 100000 }));
+  });
+});

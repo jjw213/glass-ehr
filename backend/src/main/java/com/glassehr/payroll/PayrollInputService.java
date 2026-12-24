@@ -77,8 +77,11 @@ public class PayrollInputService {
         String enterCd = user.enterCd();
         employees.findByEnterCdAndEmpId(enterCd, req.empId())
                 .orElseThrow(() -> PayrollInputException.notFound("사원을 찾을 수 없어요"));
-        PayrollInputItem item = PayrollInputItem.of(req.itemCode())
-                .orElseThrow(() -> PayrollInputException.badRequest("모르는 급여 입력 항목이에요: " + req.itemCode()));
+        if (req.itemCode() == null || req.itemCode().isBlank()) {
+            throw PayrollInputException.badRequest("급여 입력 항목을 골라 주세요");
+        }
+        // 시스템 수량 항목(근태 집계 등)이 아니면 급여항목 관리(#297)의 금액 항목이어야 한다(Writer 가 검사).
+        PayrollInputItem item = PayrollInputItem.of(req.itemCode()).orElse(null);
         YearMonth payMonth = month(req.payMonth());
         YearMonth original = req.originalMonth() == null || req.originalMonth().isBlank() ? payMonth
                 : month(req.originalMonth());
@@ -88,8 +91,11 @@ public class PayrollInputService {
         if (req.value() < 0 && original.equals(payMonth)) {
             throw PayrollInputException.badRequest("음수 값은 앞 달 소급 조정에서만 넣을 수 있어요");
         }
-        Result r = writer.put(enterCd, req.empId(), payMonth, item, req.value(), PayrollInputSource.MANUAL,
-                PayrollInputStore.month(original), req.reason(), user.loginId());
+        Result r = item != null
+                ? writer.put(enterCd, req.empId(), payMonth, item, req.value(), PayrollInputSource.MANUAL,
+                        PayrollInputStore.month(original), req.reason(), user.loginId())
+                : writer.putPayItem(enterCd, req.empId(), payMonth, req.itemCode().strip(), req.value(),
+                        PayrollInputSource.MANUAL, PayrollInputStore.month(original), req.reason(), user.loginId());
         if (r.inputId() == null) {
             throw PayrollInputException.badRequest("넣을 값이 없어요(0)");
         }
