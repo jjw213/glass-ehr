@@ -3,6 +3,7 @@ import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, 
 import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler, SUPPORT_ENDED } from '../api/http';
 import { approvalApi, type DocSummary } from '../api/overtime';
 import { menuApi, type MyMenu } from '../api/menus';
+import { DEFAULT_DISPLAY, displayApi, type DisplayPref, type PhotoRef } from '../api/display';
 import { moduleEnabled } from '../nav';
 
 const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
@@ -35,6 +36,16 @@ interface Store {
   page: PageId; go: (p: PageId) => void;
   night: boolean; setNight: (v: boolean) => void;
   scene: SceneId; setScene: (s: SceneId) => void;
+  /** 배경 장면·야간 모드를 함께 바꾸고 서버에 저장한다(#390). 고정·사용자 지원 중이면 바꾸지 않고 안내만 한다. */
+  setDisplay: (d: { scene: SceneId; night: boolean }) => void;
+  /** 회사가 디자인을 고정했나(#390, 설정 화면 안내). */
+  displayLocked: boolean;
+  /** 지금 화면 설정을 바꿀 수 있나(고정·사용자 지원 중이면 false). */
+  displayEditable: boolean;
+  /** 깔 배경 사진(#391, 서버가 회사 고정·허용·내 선택으로 정한 것). 없으면 장면. */
+  photo: PhotoRef | null;
+  /** 배경 사진을 올리거나 바꾼 뒤 서버의 화면 설정을 다시 받는다(#391). */
+  refreshDisplay: () => Promise<void>;
   toasts: Toast[]; toast: (text: string) => void;
 
   /* actions → server */
@@ -67,8 +78,34 @@ const readHash = (): PageId => {
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<Bootstrap | null>(null);
   const [page, setPage] = useState<PageId>(readHash);
-  const [night, setNight] = useState(false);
-  const [scene, setScene] = useState<SceneId>('sunset');
+  const [night, setNightState] = useState(DEFAULT_DISPLAY.night);
+  const [scene, setSceneState] = useState<SceneId>(DEFAULT_DISPLAY.scene);
+  const [displayLocked, setDisplayLocked] = useState(DEFAULT_DISPLAY.locked);
+  const [displayEditable, setDisplayEditable] = useState(DEFAULT_DISPLAY.editable);
+  const [photo, setPhoto] = useState<PhotoRef | null>(null);
+  // 연달아 바꿀 때(장면 → 야간) 앞 값을 덮어쓰지 않도록 최신 값을 따로 들고 있는다.
+  const displayRef = useRef<DisplayPref>(DEFAULT_DISPLAY);
+  /** 서버가 정한 화면 설정을 그대로 적용한다(#390). */
+  const applyDisplay = useCallback((d: DisplayPref) => {
+    displayRef.current = d;
+    setSceneState(d.scene); setNightState(d.night); setDisplayLocked(d.locked); setDisplayEditable(d.editable);
+    setPhoto(d.photo ?? null);
+  }, []);
+  // 마지막으로 서버에서 읽었거나 저장에 성공한 값. 저장 실패 시 이 값으로 되돌린다(낙관적 값으로 되돌리면 서버와 어긋날 수 있다).
+  const displayConfirmedRef = useRef<DisplayPref>(DEFAULT_DISPLAY);
+  // 세션 세대 번호. 로그인·로그아웃·세션 만료·초기 데이터 재조회 때 올려, 앞 세션에서 걸어 둔 저장 작업을 보내지도 적용하지도 않게 한다.
+  const displayGenRef = useRef(0);
+  /** 세션이 바뀌어 서버 값으로 다시 시작한다: 대기 중인 저장을 무효화하고 확인된 값으로 둔다. */
+  const resetDisplay = useCallback((d: DisplayPref) => {
+    displayGenRef.current += 1;
+    displayConfirmedRef.current = d;
+    applyDisplay(d);
+  }, [applyDisplay]);
+  /** 초기 데이터와 화면 설정을 한 번에 넣어 기본 배경이 잠깐 보였다 바뀌지 않게 한다(#390). */
+  const applyBoot = useCallback((boot: Bootstrap) => {
+    resetDisplay(boot.display ?? DEFAULT_DISPLAY);
+    setData(boot);
+  }, [resetDisplay]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [enterSwitching, setEnterSwitching] = useState(false);
   const lostRef = useRef<() => void>(() => {});
@@ -99,8 +136,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!signedInRef.current) return;
     signedInRef.current = false;
     setExpectedEnter(null);
+    resetDisplay(DEFAULT_DISPLAY);
     setData(null); lostRef.current(); toast('세션이 만료됐어요. 다시 로그인해 주세요');
-  }, [toast]);
+  }, [toast, resetDisplay]);
   useEffect(() => {
     setUnauthorizedHandler(sessionLost);
     return () => setUnauthorizedHandler(null);
@@ -124,8 +162,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // 사용자는 서버가 세션 쿠키로 식별한다(#76). 역할·권한은 서버가 DB에서 읽으므로 화면 값은 메뉴 표시에만 쓴다.
     signedInRef.current = true;
     setExpectedEnter(boot.me.enterCd);
-    setData(boot);
-  }, []);
+    applyBoot(boot);
+  }, [applyBoot]);
 
   const restoreSession = useCallback(async () => {
     // 데모 API 는 브라우저 서버 세션이 없고 bootstrap 이 항상 샘플 데이터를 돌려준다. 자동 복원하면
@@ -145,7 +183,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       signedInRef.current = true;
       setExpectedEnter(boot.me.enterCd);
-      setData(boot);
+      applyBoot(boot);
       return true;
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) {
@@ -155,7 +193,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       restoringSessionRef.current = false;
     }
-  }, [toast]);
+  }, [toast, applyBoot]);
 
   const reloadChangedSession = useCallback(async () => {
     setEnterSwitching(true);
@@ -163,7 +201,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     try {
       const boot = await api.bootstrap();
       setExpectedEnter(boot.me.enterCd);
-      setData(boot);
+      applyBoot(boot);
     } catch {
       signedInRef.current = false;
       setExpectedEnter(null);
@@ -173,7 +211,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       setEnterSwitching(false);
     }
-  }, [toast]);
+  }, [toast, applyBoot]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -203,7 +241,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setData(null);
       const boot = await api.bootstrap();
       setExpectedEnter(boot.me.enterCd);
-      setData(boot);
+      applyBoot(boot);
       toast(`${boot.me.enterName}(으)로 바꿨어요`);
       return true;
     } catch (e) {
@@ -222,7 +260,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       setEnterSwitching(false);
     }
-  }, [broadcastSessionChange, sessionLost, toast]);
+  }, [broadcastSessionChange, sessionLost, toast, applyBoot]);
 
   const refreshSession = useCallback(async () => {
     setEnterSwitching(true);
@@ -234,7 +272,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const boot = await api.bootstrap();
       signedInRef.current = true;
       setExpectedEnter(boot.me.enterCd);
-      setData(boot);
+      applyBoot(boot);
       return true;
     } catch {
       signedInRef.current = false;
@@ -246,7 +284,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } finally {
       setEnterSwitching(false);
     }
-  }, [broadcastSessionChange, toast]);
+  }, [broadcastSessionChange, toast, applyBoot]);
 
   useEffect(() => {
     // 서버가 만료·권한 변경으로 지원 전환을 끝낸 경우에도 버튼으로 종료했을 때와 같은
@@ -261,10 +299,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     signedInRef.current = false;
+    displayGenRef.current += 1; // 로그아웃 요청 전에 대기 중인 저장을 막는다
     setExpectedEnter(null);
     try { await api.logout(); } catch { /* already gone */ }
+    resetDisplay(DEFAULT_DISPLAY);
     setData(null);
-  }, []);
+  }, [resetDisplay]);
 
   // 결재 대기(#79): Spring 공통 결재함(GET /api/approvals/inbox)의 내 차례 문서. 화면을 옮길 때마다 다시 받아
   // 결재함에서 승인·반려한 결과가 배지·홈 카드에 반영된다. 결재 모듈이 꺼졌으면 부르지 않는다(403 방지).
@@ -312,18 +352,54 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void guard(() => api.markRead(threadId));
   }, [guard]);
 
+  // 화면 설정 저장은 바꾼 순서대로 하나씩 보낸다. 병렬로 보내면 늦게 끝난 앞 요청이 마지막 선택을 서버에서 덮어쓸 수 있다.
+  const displaySaveRef = useRef<Promise<void>>(Promise.resolve());
+  // 바꿀 때마다 늘리는 순번. 응답을 화면에 적용할지는 값이 아니라 이 순번으로 판단한다(같은 값으로 돌아온 경우 대비).
+  const displaySeqRef = useRef(0);
+  const setDisplay = useCallback((next: { scene: SceneId; night: boolean }) => {
+    const prev = displayRef.current;
+    if (!prev.editable) {
+      toast(prev.locked ? '회사에서 정한 디자인을 쓰고 있어요' : '사용자 지원 중에는 화면 설정을 바꿀 수 없어요');
+      return;
+    }
+    if (prev.scene === next.scene && prev.night === next.night) return;
+    // 바로 바꿔 보여 주고 서버에 저장한다. 실패하면 이전 값으로 되돌린다.
+    applyDisplay({ ...prev, ...next });
+    const gen = displayGenRef.current;
+    const seq = ++displaySeqRef.current;
+    const run = async () => {
+      if (gen !== displayGenRef.current) return; // 세션이 바뀌었으면 앞 사용자의 선택을 새 세션으로 보내지 않는다
+      const saved = await guard(() => displayApi.save(next));
+      if (gen !== displayGenRef.current) return; // 응답이 오는 사이 세션이 바뀌었으면 적용하지 않는다
+      if (saved) displayConfirmedRef.current = saved;
+      if (seq !== displaySeqRef.current) return; // 그사이 또 바꿨으면 뒤 요청 결과에 맡긴다
+      applyDisplay(saved ?? displayConfirmedRef.current);
+    };
+    displaySaveRef.current = displaySaveRef.current.then(run, run);
+  }, [applyDisplay, guard, toast]);
+  const setNight = useCallback((v: boolean) => setDisplay({ scene: displayRef.current.scene, night: v }), [setDisplay]);
+  const setScene = useCallback((v: SceneId) => setDisplay({ scene: v, night: displayRef.current.night }), [setDisplay]);
+  const refreshDisplay = useCallback(async () => {
+    const gen = displayGenRef.current;
+    await displaySaveRef.current; // 대기 중인 장면 저장이 끝난 뒤 받는다
+    const d = await guard(() => displayApi.my());
+    if (!d || gen !== displayGenRef.current) return;
+    displayConfirmedRef.current = d;
+    applyDisplay(d);
+  }, [applyDisplay, guard]);
+
   const deptMap = useMemo(() => new Map((data?.depts ?? []).map((d) => [d.id, d] as const)), [data?.depts]);
   const dept = useCallback((id: string) => deptMap.get(id), [deptMap]);
 
   const value = useMemo<Store>(() => ({
     data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
-    page, go, night, setNight, scene, setScene, toasts, toast,
+    page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, photo, refreshDisplay, toasts, toast,
     send, loadMessages, markRead, refreshThreads,
     pendingApprovals, refreshApprovals,
     pendingCount: pendingApprovals.length,
     unreadCount: data?.threads.reduce((s, t) => s + t.unread, 0) ?? 0,
     menu, refreshMenu,
-  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, scene, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals, menu, refreshMenu]);
+  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, photo, refreshDisplay, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals, menu, refreshMenu]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
