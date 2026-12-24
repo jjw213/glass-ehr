@@ -62,6 +62,29 @@ describe('EmployeePicker', () => {
     expect(host.textContent).toContain('찾는 사원이 없어요');
   });
 
+  it('폼 안의 검색 칸에서 Enter 를 눌러도 폼을 제출하지 않고 검색만 한다', async () => {
+    let submitted = 0;
+    await act(async () => {
+      root.render(
+        <form onSubmit={(e) => { e.preventDefault(); submitted += 1; }}>
+          <EmployeePicker label="대상" value={[1]} onChange={() => {}} api={createMockEmployeeSearchApi(MANY, NAMES)} />
+          <button type="submit">저장</button>
+        </form>,
+      );
+    });
+    const input = host.querySelector<HTMLInputElement>('[aria-label="대상 사원 찾기"]')!;
+    await act(async () => { input.focus(); type(input, '가짜사원778'); });
+    let ev!: KeyboardEvent;
+    await act(async () => {
+      ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      input.dispatchEvent(ev);
+    });
+    expect(ev.defaultPrevented).toBe(true);
+    await wait();
+    expect(submitted).toBe(0);
+    expect(rows()).toEqual(['가짜사원778(F0778)가짜2팀']);
+  });
+
   it('신청서 사원 칸은 이름으로 골라 사원 ID 숫자 하나로 저장한다', async () => {
     const fields: FormField[] = [{ key: 'proxy', label: '업무 대행자', type: 'EMPLOYEE', required: true } as FormField];
     let values: Record<string, unknown> = {};

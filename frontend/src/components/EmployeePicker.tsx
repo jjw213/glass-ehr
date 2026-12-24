@@ -3,7 +3,8 @@
  * 결과 상자는 높이가 고정(.list-box)이고 안에서만 스크롤한다. 한 번에 50명씩 불러오고 "더 보기"로 이어 받는다.
  * 볼 수 있는 범위(전체·관할 부서·본인)는 서버(GET /api/employees/search)가 거른다.
  *
- * 키보드: 검색 칸(Tab) → 결과의 체크 칸(Tab·Space) → 더 보기. 이름표의 ✕ 버튼(Enter·Space)으로 뺀다. 검색 칸에서 Esc 는 결과 상자를 닫는다.
+ * 키보드: 검색 칸(Tab) → 결과의 체크 칸(Tab·Space) → 더 보기. 이름표의 ✕ 버튼(Enter·Space)으로 뺀다. 검색 칸에서 Esc 는 결과 상자를 닫고,
+ * Enter 는 상위 폼을 제출하지 않고 바로 검색한다(급여 수기 입력처럼 폼 안에 있을 때 다른 사원을 찾다가 저장되지 않게).
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import {
@@ -133,7 +134,10 @@ export function EmployeePicker({
           aria-label={inputId ? undefined : `${label} 사원 찾기`} aria-expanded={open} aria-controls={`${autoId}-box`}
           value={q} onFocus={() => setOpen(true)}
           onChange={(e) => { setQ(e.target.value); setOpen(true); }}
-          onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); setOpen(false); } }} />
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && open) { e.preventDefault(); setOpen(false); }
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); setOpen(true); void load(0, q); }
+          }} />
         {multiple && <span className="muted sm nowrap">{value.length}명 고름</span>}
       </div>
       {open && (
