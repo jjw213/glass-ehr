@@ -18,6 +18,10 @@ export interface PrivacyLogRow {
   result: string;
   clientIp: string | null;
   requestPath: string | null;
+  /** 열람 사유(타각 좌표처럼 사유를 받는 열람만, #395). */
+  reason?: string | null;
+  /** 어느 타각의 좌표인지(항목 PUNCH_LOCATION 만, #395). */
+  targetPunchId?: number | null;
 }
 
 export interface PrivacyLogPage { from: string; to: string; rows: PrivacyLogRow[]; truncated: boolean }
@@ -51,7 +55,7 @@ export const httpPrivacyLogApi: PrivacyLogApi = {
 /* ---------- 화면 표시 ---------- */
 
 export const ITEM_LABEL: Record<string, string> = {
-  RRN: '주민등록번호', EMP_PERSONAL: '인적사항', EMP_LIST: '사원 목록 파일',
+  RRN: '주민등록번호', EMP_PERSONAL: '인적사항', EMP_LIST: '사원 목록 파일', PUNCH_LOCATION: '타각 좌표',
 };
 export const ACTION_LABEL: Record<string, string> = { VIEW: '조회', DOWNLOAD: '다운로드' };
 export const RESULT_LABEL: Record<string, string> = { SUCCESS: '성공', DENIED: '거부', NOT_FOUND: '대상 없음' };

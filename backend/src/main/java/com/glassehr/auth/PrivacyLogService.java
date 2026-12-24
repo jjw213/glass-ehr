@@ -38,7 +38,8 @@ public class PrivacyLogService {
      */
     public record LogRow(String source, LocalDateTime accessedAt, String accessorId, String accessorRoles,
             Long targetEmpId, String item, String action, String purpose, String result, String clientIp,
-            String requestPath, Long supportId, String subjectLoginId, String note) {
+            String requestPath, Long supportId, String subjectLoginId, String note, String reason,
+            Long targetPunchId) {
     }
 
     /** 지원 전환 중 열람 표시(docs/support-login-design.md 4.3). 평소엔 null. */
@@ -68,13 +69,13 @@ public class PrivacyLogService {
             rows.add(new LogRow("PRIVACY", l.getAccessedAt(), l.getAccessorId(), l.getAccessorRoles(),
                     l.getTargetEmpId(), l.getItem().name(), l.getAction().name(), null, l.getResult().name(),
                     l.getClientIp(), l.getRequestPath(), l.getSupportId(), l.getSubjectLoginId(),
-                    supportNote(l.getSupportId(), l.getSubjectLoginId())));
+                    supportNote(l.getSupportId(), l.getSubjectLoginId()), l.getReason(), l.getTargetPunchId()));
         }
         for (RrnAccessLog l : rrnLogs.search(enterCd, start, end, who, targetEmpId, page)) {
             rows.add(new LogRow("RRN", l.getAccessedAt(), l.getAccessorId(), l.getAccessorRole(), l.getEmpId(),
                     PrivacyAccessLog.Item.RRN.name(), PrivacyAccessLog.Action.VIEW.name(), l.getPurpose().name(),
                     l.getResult().name(), l.getClientIp(), null, l.getSupportId(), l.getSubjectLoginId(),
-                    supportNote(l.getSupportId(), l.getSubjectLoginId())));
+                    supportNote(l.getSupportId(), l.getSubjectLoginId()), null, null));
         }
         rows.sort(Comparator.comparing(LogRow::accessedAt).reversed());
         boolean truncated = rows.size() > MAX_ROWS;

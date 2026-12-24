@@ -202,6 +202,83 @@ describe('AttendanceStatusPage (#40)', () => {
     expect(toast).toHaveBeenLastCalledWith('내려받았어요. 내려받기 기록이 남아요');
   });
 
+  it('위치 보기: 권한이 없으면 본인 타각에만 버튼이 있고 사유 없이 바로 연다 (#395)', async () => {
+    data.me.permissions = ['EMP_READ_ALL'];
+    const api = createMockAttendanceStatusApi();
+    const orig = api.punches.bind(api);
+    vi.spyOn(api, 'punches').mockImplementation((q, p) => orig({ ...q, from: '2099-03-01', to: '2099-03-08' }, p));
+    const loc = vi.spyOn(api, 'punchLocation');
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '타각 기록').click());
+    await flush();
+    const rows = [...host.querySelectorAll('table[aria-label="타각 기록"] tbody tr')];
+    // 좌표가 있는 행: 2·3(본인), 4(다른 사원). 권한이 없으면 4번엔 버튼이 없다
+    expect(rows.map((r) => r.textContent?.includes('위치 보기'))).toEqual([false, true, true, false, false]);
+    await act(async () => [...rows[1].querySelectorAll('button')].find((b) => b.textContent === '위치 보기')!.click());
+    await flush();
+    expect(loc).toHaveBeenCalledWith(2, null);
+    expect(host.querySelector('textarea[aria-label="열람 사유"]')).toBeNull();
+    const dl = host.querySelector('[aria-label="타각 좌표"]')!;
+    expect(dl.textContent).toContain('1.234567');
+    expect(dl.textContent).toContain('2099-03-02 09:10:00');
+    expect(dl.textContent).toContain('40m');
+    // 외부 지도 링크는 없다
+    expect(host.querySelector('[role=dialog] a, .modal a')).toBeNull();
+  });
+
+  it('위치 보기: PUNCH_LOCATION_VIEW 가 있으면 다른 사원도 사유(2자 이상) 입력 뒤에만 열고, 지워진 좌표는 안내한다 (#395)', async () => {
+    data.me.permissions = ['EMP_READ_ALL', 'PUNCH_LOCATION_VIEW'];
+    const api = createMockAttendanceStatusApi();
+    const orig = api.punches.bind(api);
+    vi.spyOn(api, 'punches').mockImplementation((q, p) => orig({ ...q, from: '2099-03-01', to: '2099-03-08' }, p));
+    const loc = vi.spyOn(api, 'punchLocation').mockResolvedValue({
+      punchId: 4, empId: 2, status: 'PURGED', latitude: null, longitude: null, accuracyM: 300, measuredAt: '2099-03-02T08:40:00', distanceM: 120,
+    });
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '타각 기록').click());
+    await flush();
+    const rows = [...host.querySelectorAll('table[aria-label="타각 기록"] tbody tr')];
+    expect(rows.map((r) => r.textContent?.includes('위치 보기'))).toEqual([false, true, true, true, false]);
+    await act(async () => [...rows[3].querySelectorAll('button')].find((b) => b.textContent === '위치 보기')!.click());
+    expect(loc).not.toHaveBeenCalled();
+    const area = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="열람 사유"]')!;
+    const setValue = (v: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, v);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await setValue(' 가 ');
+    expect(button(host, '위치 열기').disabled).toBe(true);
+    await setValue('반경 밖 이의 확인');
+    expect(button(host, '위치 열기').disabled).toBe(false);
+    await act(async () => button(host, '위치 열기').click());
+    await flush();
+    expect(loc).toHaveBeenCalledWith(4, '반경 밖 이의 확인');
+    expect(host.textContent).toContain('보관 기간이 지나 지워졌어요');
+    expect(button(host, '좌표 복사')).toBeUndefined();
+  });
+
+  it('위치 보기: 서버가 거절하면(403·범위 밖) 오류를 보여 준다 (#395)', async () => {
+    data.me.permissions = ['EMP_READ_ALL', 'PUNCH_LOCATION_VIEW'];
+    const api = createMockAttendanceStatusApi();
+    const orig = api.punches.bind(api);
+    vi.spyOn(api, 'punches').mockImplementation((q, p) => orig({ ...q, from: '2099-03-01', to: '2099-03-08' }, p));
+    vi.spyOn(api, 'punchLocation').mockRejectedValue(new Error('볼 수 없는 사원이에요'));
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '타각 기록').click());
+    await flush();
+    const rows = [...host.querySelectorAll('table[aria-label="타각 기록"] tbody tr')];
+    await act(async () => [...rows[3].querySelectorAll('button')].find((b) => b.textContent === '위치 보기')!.click());
+    const area = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="열람 사유"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '부정 타각 조사');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button(host, '위치 열기').click());
+    await flush();
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('볼 수 없는 사원이에요');
+    expect(css).toContain('.att-punch-location');
+  });
+
   it('타각 조건은 쿼리로 바뀌고, 이번 주는 월~일이다 (#394)', () => {
     expect(punchQueryString({ from: '2099-03-01', to: '2099-03-31', deptId: 10, source: 'WEB', geo: ['OUTSIDE', 'UNCERTAIN'], check: 'ANY' }))
       .toBe('from=2099-03-01&to=2099-03-31&deptId=10&source=WEB&geo=OUTSIDE&geo=UNCERTAIN&check=ANY');

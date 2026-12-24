@@ -100,6 +100,47 @@ class PunchLogControllerTest {
     }
 
     @Test
+    void 좌표를_열면_사유와_타각_id를_조회_기록에_남기고_응답은_저장하지_않는다() throws Exception {
+        when(service.location(any(AuthUser.class), eq(7L), eq("반경 밖 이의 확인"))).thenReturn(
+                new PunchLogService.LocationView(7L, 2L, "AVAILABLE", new java.math.BigDecimal("1.234567"),
+                        new java.math.BigDecimal("2.345678"), 20, D.atTime(9, 0), 850, 2L, "반경 밖 이의 확인"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(PATH + "/7/location")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"반경 밖 이의 확인\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.latitude").value(1.234567))
+                .andExpect(jsonPath("$.status").value("AVAILABLE"))
+                .andExpect(jsonPath("$.logEmpId").doesNotExist())
+                .andExpect(jsonPath("$.reason").doesNotExist())
+                .andExpect(header().string("Cache-Control", Matchers.containsString("no-store")));
+        verify(privacyLog).logWithReason(any(AuthUser.class), eq(2L), eq(7L), eq("반경 밖 이의 확인"),
+                eq(PrivacyAccessLog.Item.PUNCH_LOCATION), eq(PrivacyAccessLog.Result.SUCCESS),
+                eq(PATH + "/7/location"));
+    }
+
+    @Test
+    void 좌표_권한이_없으면_403이고_조회_기록은_남기지_않는다() throws Exception {
+        when(service.location(any(AuthUser.class), eq(7L), any())).thenThrow(new AttendanceException(
+                org.springframework.http.HttpStatus.FORBIDDEN, "타각 좌표를 볼 권한이 없어요", List.of()));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(PATH + "/7/location")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"반경 밖 이의 확인\"}"))
+                .andExpect(status().isForbidden());
+        verify(privacyLog, never()).logWithReason(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 본인_좌표는_조회_기록을_남기지_않는다() throws Exception {
+        when(service.location(any(AuthUser.class), eq(7L), any())).thenReturn(new PunchLogService.LocationView(7L,
+                1L, "PURGED", null, null, 20, D.atTime(9, 0), 850, null, null));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(PATH + "/7/location")
+                        .header("X-Actor-Id", "emp1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PURGED"));
+        verify(privacyLog, never()).logWithReason(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void 범위_밖이면_서비스의_403을_그대로_준다() throws Exception {
         when(service.search(any(AuthUser.class), any(), anyInt())).thenThrow(new AttendanceException(
                 org.springframework.http.HttpStatus.FORBIDDEN, "이 부서의 타각 기록을 볼 권한이 없어요", List.of()));

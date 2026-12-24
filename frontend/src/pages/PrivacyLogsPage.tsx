@@ -139,7 +139,7 @@ export function PrivacyLogViewer({ api, today }: { api: PrivacyLogApi; today: st
         ) : page ? (
           <table className="code-table">
             <thead>
-              <tr><th>일시</th><th>조회한 사람</th><th className="hide-sm">역할</th><th>대상 사원</th><th>항목</th><th>행위</th><th>결과</th><th className="hide-sm">접속 IP</th></tr>
+              <tr><th>일시</th><th>조회한 사람</th><th className="hide-sm">역할</th><th>대상 사원</th><th>항목</th><th>행위</th><th>결과</th><th>사유</th><th className="hide-sm">접속 IP</th></tr>
             </thead>
             <tbody>
               {page.rows.map((r, i) => (
@@ -148,9 +148,10 @@ export function PrivacyLogViewer({ api, today }: { api: PrivacyLogApi; today: st
                   <td>{r.accessorId}</td>
                   <td className="hide-sm">{r.accessorRoles ?? ''}</td>
                   <td>{r.targetEmpId ?? '-'}</td>
-                  <td>{labelOf(ITEM_LABEL, r.item)}{r.purpose ? ` (${labelOf(PURPOSE_LABEL, r.purpose)})` : ''}</td>
+                  <td>{labelOf(ITEM_LABEL, r.item)}{r.purpose ? ` (${labelOf(PURPOSE_LABEL, r.purpose)})` : ''}{r.targetPunchId != null ? ` · 타각 ${r.targetPunchId}` : ''}</td>
                   <td>{labelOf(ACTION_LABEL, r.action)}</td>
                   <td><Badge tone={r.result === 'SUCCESS' ? 'green' : r.result === 'DENIED' ? 'red' : 'amber'}>{labelOf(RESULT_LABEL, r.result)}</Badge></td>
+                  <td>{r.reason ?? ''}</td>
                   <td className="hide-sm">{r.clientIp ?? ''}</td>
                 </tr>
               ))}

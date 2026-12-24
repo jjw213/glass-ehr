@@ -42,6 +42,14 @@ public class PrivacyAccessLogger {
         logs.save(row(user, targetEmpId, item, action, result, requestPath, LocalDateTime.now(clock)));
     }
 
+    /** 사유를 받아 여는 열람 한 건(타각 좌표, #395). 사유·타각 id 를 함께 남긴다. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void logWithReason(AuthUser user, Long targetEmpId, Long targetPunchId, String reason,
+            PrivacyAccessLog.Item item, PrivacyAccessLog.Result result, String requestPath) {
+        logs.save(row(user, targetEmpId, item, PrivacyAccessLog.Action.VIEW, result, requestPath,
+                LocalDateTime.now(clock)).withReason(reason, targetPunchId));
+    }
+
     /** 다운로드처럼 대상이 여럿이면 대상마다 한 행(같은 시각). */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void logEach(AuthUser user, List<Long> targetEmpIds, PrivacyAccessLog.Item item,

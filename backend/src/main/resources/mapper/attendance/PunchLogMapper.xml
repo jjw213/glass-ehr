@@ -90,6 +90,31 @@
     </if>
   </select>
 
+  <!-- 좌표 열람(#395): 타각 한 건 + 좌표 원문(지워졌으면 NULL). 순서는 PunchLocationRow 와 같다. -->
+  <resultMap id="location" type="com.glassehr.attendance.PunchLogMapper$PunchLocationRow">
+    <constructor>
+      <arg column="punch_id" javaType="java.lang.Long"/>
+      <arg column="emp_id" javaType="java.lang.Long"/>
+      <arg column="current_dept_id" javaType="java.lang.Long"/>
+      <arg column="source" javaType="java.lang.String"/>
+      <arg column="distance_m" javaType="java.lang.Integer"/>
+      <arg column="accuracy_m" javaType="java.lang.Integer"/>
+      <arg column="measured_at" javaType="java.time.LocalDateTime"/>
+      <arg column="latitude" javaType="java.math.BigDecimal"/>
+      <arg column="longitude" javaType="java.math.BigDecimal"/>
+    </constructor>
+  </resultMap>
+
+  <select id="findLocation" resultMap="location">
+    SELECT p.punch_id, p.emp_id, e.current_dept_id, p.source, p.distance_m, p.accuracy_m, p.measured_at,
+           l.latitude, l.longitude
+      FROM attendance_punch p
+      JOIN employee e ON e.enter_cd = p.enter_cd AND e.emp_id = p.emp_id
+      LEFT JOIN attendance_punch_location l ON l.enter_cd = p.enter_cd AND l.punch_id = p.punch_id
+     WHERE p.enter_cd = #{enterCd}
+       AND p.punch_id = #{punchId}
+  </select>
+
   <select id="count" resultType="_int">
     SELECT COUNT(*)
     <include refid="from"/>

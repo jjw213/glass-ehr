@@ -33,6 +33,17 @@ public interface PunchLogMapper {
      * 정정 시각을 쓴다(원시 기록 자체는 바뀌지 않는다, V076). 근무일은 집계와 같이 귀속 근무일이다 — 자정을 넘긴 퇴근은 출근한
      * 근무일의 정정으로 판정한다.
      */
+    /**
+     * 좌표 열람용 타각 한 건(#395). 좌표 원문(attendance_punch_location)이 보관 기간이 지나 지워졌으면 latitude·longitude 가
+     * null 이다. 법인은 {@code enterCd}로 거른다(다른 법인 타각은 null).
+     */
+    PunchLocationRow findLocation(@Param("enterCd") String enterCd, @Param("punchId") long punchId);
+
+    record PunchLocationRow(Long punchId, Long empId, Long deptId, String source, Integer distanceM,
+            Integer accuracyM, LocalDateTime measuredAt, java.math.BigDecimal latitude,
+            java.math.BigDecimal longitude) {
+    }
+
     record PunchLogRow(Long punchId, Long empId, String empNo, String empName, Long deptId, LocalDate workDate,
             LocalDateTime punchedAt, String type, String source, String geoStatus, Integer distanceM,
             Integer accuracyM, String mockedYn, String check, String correctedYn) {

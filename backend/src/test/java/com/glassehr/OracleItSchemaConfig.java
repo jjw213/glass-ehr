@@ -818,6 +818,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V122__work_pattern_week_start.sql")).execute(dataSource);
         }
+        Integer punchLocView = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'PRIVACY_ACCESS_LOG' AND column_name = 'TARGET_PUNCH_ID'", Integer.class);
+        if (punchLocView == null || punchLocView == 0) {
+            // #395: 타각 좌표 열람 권한·조회 기록(사유·타각)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V123__punch_location_view.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
