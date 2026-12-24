@@ -694,7 +694,8 @@ class WorkHoursServiceTest {
         service = new WorkHoursService(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules,
                 employees, policies, periodGuard, recordPolicies, exceptions,
                 new WorkSummaryOverrideService(mock(WorkSummaryOverrideStore.class), mapper, employees, periodGuard),
-                workTypes, clock);
+                workTypes, new WeekStartService(com.glassehr.tenant.EnterSettingTestSupport.defaults(Map.of()),
+                        assignments, patterns), clock);
         Employee employee = mock(Employee.class);
         when(employee.getHireDate()).thenReturn(LocalDate.of(2099, 1, 1));
         when(employees.findByEnterCdAndEmpId(ENTER, EMP)).thenReturn(Optional.of(employee));
@@ -732,6 +733,22 @@ class WorkHoursServiceTest {
         assertThat(rows.get(5).dayKind()).isEqualTo("OFFDAY");
         assertThat(rows.get(6).dayKind()).isEqualTo("HOLIDAY");
         assertThat(rows.get(0).workedMinutes()).isZero();
+    }
+
+    @Test
+    void 시작_요일_전환으로_생긴_7일_미만_주는_기준_미확인이라_집계를_저장하지_않는다() {
+        // #355 리뷰: 짧은 주 1주 기준시간 적용 기준이 미확인(work-hours-week-start-transition-pending.csv)이라 409로 막는다.
+        WeekStartService weekStarts = mock(WeekStartService.class);
+        LocalDate wed = MON.plusDays(2);
+        when(weekStarts.weeksCovering(ENTER, EMP, wed, wed))
+                .thenReturn(List.of(new WeekBoundary.WeekRange(MON, MON.plusDays(2))));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "weekStarts", weekStarts);
+
+        assertThatThrownBy(() -> service.recalculate(ENTER, EMP, wed, wed, "hr1"))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.getMessage()).contains("7일 미만 주"));
+        verify(mapper, never()).deleteRange(any(), anyLong(), any(), any());
+        verify(mapper, never()).insert(any(), any());
     }
 
     @Test

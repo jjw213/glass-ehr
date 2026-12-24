@@ -141,6 +141,10 @@ glassehr:
   # 본인·부서장 화면에 '한도 근접'으로 강조한다. 법정 수치가 아니라 회사 운영 설정이다(기본 240분 = 4시간).
   attendance:
     weekly-hours-warn-remain-minutes: ${WEEKLY_HOURS_WARN_REMAIN_MINUTES:240}
+    # 1주 시작 요일(#355, 1=월 … 7=일)과 시작 요일을 바꾸는 주의 처리(0=바꾼 날짜부터 새 주, 1=다음 새 주 시작일부터).
+    # 근로기준법은 1주의 시작 요일을 정하지 않는다(제2조 제1항 제7호). 법인별 값은 회사 설정 화면에서 바꾼다.
+    week-start-day: ${WEEK_START_DAY:1}
+    week-start-transition: ${WEEK_START_TRANSITION:0}
     # 외부 근태 가져오기(#356): 같은 날 직접 찍은 웹·모바일 기록과 가져온 기록이 함께 있을 때.
     # 0 = 가져온 기록 사용(직접 찍은 기록은 남기고 집계에서 뺌, 외부 시스템이 원장), 1 = 직접 찍은 기록 우선(가져온 행 건너뜀), 2 = 오류로 막음.
     import-punch-conflict: ${ATTENDANCE_IMPORT_PUNCH_CONFLICT:0}

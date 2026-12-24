@@ -62,7 +62,8 @@ class OvertimeLimitCheckerTest {
         patterns = mock(WorkPatternRepository.class);
         store = mock(WorkSummaryOverrideStore.class);
         checker = new OvertimeLimitChecker(legalRates, summaries, requests, patterns,
-                new WorkSummaryOverrideService(store, summaries, null, null));
+                new WorkSummaryOverrideService(store, summaries, null, null),
+                com.glassehr.attendance.WeekStartTestSupport.mondayStart());
         when(legalRates.getEffective(eq(LegalRateItem.WEEKLY_OVERTIME_LIMIT_HOURS), any(LocalDate.class)))
                 .thenReturn(rate("WEEKLY_OVERTIME_LIMIT_HOURS", 1));
         when(legalRates.getEffective(eq(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS), any(LocalDate.class)))
@@ -84,6 +85,21 @@ class OvertimeLimitCheckerTest {
         assertThatThrownBy(() -> checker.check(ENTER, target)).isInstanceOf(ApprovalException.class)
                 .hasMessageContaining("한도");
         assertThat(checker.check(ENTER, target).weeklyWorkedMinutes()).isEqualTo(180);
+    }
+
+    @Test
+    void 시작_요일_전환으로_생긴_7일_미만_주의_연장은_기준_미확인이라_승인하지_않는다() {
+        // #355 리뷰: 짧은 주 1주 연장 한도 적용 기준이 미확인이라 409로 막는다.
+        var weekStarts = mock(com.glassehr.attendance.WeekStartService.class);
+        when(weekStarts.weekOf(ENTER, EMP, MON.plusDays(1)))
+                .thenReturn(new com.glassehr.attendance.WeekBoundary.WeekRange(MON, MON.plusDays(1)));
+        ReflectionTestUtils.setField(checker, "weekStarts", weekStarts);
+
+        assertThatThrownBy(() -> checker.check(ENTER, req(1, OvertimeRequest.Kind.OVERTIME, MON.plusDays(1), 10)))
+                .isInstanceOfSatisfying(ApprovalException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).contains("7일 미만 주");
+                });
     }
 
     static OvertimeRequest req(long id, OvertimeRequest.Kind kind, LocalDate d, int minutes) {
@@ -159,7 +175,7 @@ class OvertimeLimitCheckerTest {
         assertThat(checker.check(ENTER,reflected).weeklyWorkedMinutes()).isEqualTo(150);
         assertThat(checker.check(ENTER,req(3, OvertimeRequest.Kind.OVERTIME, MON.plusDays(2), 30)).weeklyWorkedMinutes())
                 .isEqualTo(180);
-        assertThat(OvertimeLimitChecker.weekWorked(MON, Map.of(MON, 10), Map.of(MON, 30, MON.plusDays(7), 99)))
+        assertThat(OvertimeLimitChecker.weekWorked(MON, MON.plusDays(6), Map.of(MON, 10), Map.of(MON, 30, MON.plusDays(7), 99)))
                 .isEqualTo(40);
     }
 

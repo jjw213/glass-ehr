@@ -99,6 +99,7 @@ public class WorkPatternService {
                 : workerTypes.classifyPattern(enterCd, null, r.weeklyContractMinutes(), today());
         WorkPattern p = new WorkPattern(enterCd, req.patternCode(), req.patternName().strip(), req.spec(), r, type,
                 req.usesFullTimeBaseline(), req.active() == null || req.active(), blankToNull(req.note()), now());
+        p.changeWeekStartDow(req.weekStartDow());
         WorkPattern saved = patterns.save(p);
         if (saved.isFullTimeBaseline()) {
             reclassifyPatterns(enterCd);
@@ -125,6 +126,15 @@ public class WorkPatternService {
             }
             WorkPatternRules.Result r = requireValid(req.spec(), today());
             p.applySpec(req.spec(), r);
+        }
+        if (!java.util.Objects.equals(p.getWeekStartDow(), req.weekStartDow())) {
+            // 근무유형의 시작 요일에는 적용시작일 이력이 없다. 배정된 유형을 바꾸면 지난 주 경계까지 바뀌므로(#355)
+            // 새 근무유형을 만들어 적용 시작일로 다시 배정하게 한다 — 그 주는 바뀌기 전 경계를 끝까지 쓴다(WeekBoundary).
+            if (assigned) {
+                throw AttendanceException.conflict(
+                        "사원에게 배정된 근무유형은 1주 시작 요일을 바꿀 수 없어요. 새 근무유형을 만들어 다시 배정해 주세요");
+            }
+            p.changeWeekStartDow(req.weekStartDow());
         }
         boolean baselineChanged = p.isFullTimeBaseline() != fullTimeBaseline;
         if (specChanged || baselineChanged) {

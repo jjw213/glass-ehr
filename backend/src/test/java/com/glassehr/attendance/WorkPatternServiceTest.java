@@ -233,6 +233,27 @@ class WorkPatternServiceTest {
     }
 
     @Test
+    void 일주_시작_요일_덮어쓰기는_만들_때_저장하고_배정된_유형은_바꿀_수_없다() {
+        // #355: 근무유형의 1주 시작 요일(7=일). 비우면 법인 기본값.
+        WorkPatternRequest sun = new WorkPatternRequest("SUN", "일요일 시작", 540, 945, 720, 45,
+                "HWWWWWO", null, true, null, 7);
+        assertThat(service.create(ENTER, sun).weekStartDow()).isEqualTo(7);
+
+        WorkPattern p = pattern(3, true);
+        when(patterns.findForUpdate(ENTER, 3)).thenReturn(Optional.of(p));
+        WorkPatternRequest toSun = new WorkPatternRequest("DAY", "주간", 540, 945, 720, 45, "WWWWWOH", null, true,
+                null, 7);
+        when(assignments.existsByEnterCdAndPatternId(ENTER, 3L)).thenReturn(true);
+        assertThatThrownBy(() -> service.update(ENTER, 3, toSun))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(p.getWeekStartDow()).isNull();
+
+        when(assignments.existsByEnterCdAndPatternId(ENTER, 3L)).thenReturn(false);
+        assertThat(service.update(ENTER, 3, toSun).weekStartDow()).isEqualTo(7);
+    }
+
+    @Test
     void 배정_안_된_유형은_시각을_바꾸면_다시_검사한다() {
         WorkPattern p = pattern(3, true);
         when(patterns.findForUpdate(ENTER, 3)).thenReturn(Optional.of(p));

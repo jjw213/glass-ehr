@@ -3,13 +3,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/types';
 import { createMockWeeklyHoursApi, formatHours, gaugePercent, type WeeklyHoursApi } from '../api/weeklyHours';
-import { WeeklyHoursWidget } from './WeeklyHoursWidget';
+import { WeeklyHoursWidget, dayText } from './WeeklyHoursWidget';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 describe('주간 근로시간 표시 계산', () => {
+  it('주 범위에 요일을 붙여 회사 설정의 시작 요일이 보이게 한다(#355)', () => {
+    // 2026-11-01은 일요일, 2026-11-07은 토요일 → 일요일 시작 주
+    expect(`${dayText('2026-11-01')} ~ ${dayText('2026-11-07')}`).toBe('2026-11-01(일) ~ 2026-11-07(토)');
+    expect(dayText('2026-11-02')).toBe('2026-11-02(월)');
+  });
   it('분을 시간으로 보여 준다', () => {
     expect(formatHours(3150)).toBe('52시간 30분');
     expect(formatHours(2400)).toBe('40시간');

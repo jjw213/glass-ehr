@@ -377,20 +377,19 @@ public class FlexibleWorkService {
         if (to.isBefore(from)) {
             return out;
         }
-        for (LocalDate d = from; !d.isAfter(to); d = d.plusWeeks(1)) {
-            for (DailyWorkSummaryRow r : workHours.computeWeek(empId, workHours.weekInputs(enterCd, d))) {
+        // 주 길이는 법인 설정 주 시작 요일 변경 주에서 7일보다 짧을 수 있으므로(#355) 계산된 주의 다음 날부터 이어 간다.
+        for (LocalDate d = from; !d.isAfter(to); ) {
+            List<DailyWorkSummaryRow> week = workHours.computeWeek(empId, workHours.weekInputs(enterCd, d));
+            LocalDate next = d.plusDays(1);
+            for (DailyWorkSummaryRow r : week) {
                 if (!r.workDate().isBefore(from) && !r.workDate().isAfter(to)) {
                     out.put(r.workDate(), r);
                 }
-            }
-        }
-        // 마지막 주가 위 반복에서 빠지는 경우(시작 요일보다 앞선 요일로 끝날 때)
-        if (!out.containsKey(to)) {
-            for (DailyWorkSummaryRow r : workHours.computeWeek(empId, workHours.weekInputs(enterCd, to))) {
-                if (!r.workDate().isBefore(from) && !r.workDate().isAfter(to)) {
-                    out.put(r.workDate(), r);
+                if (!r.workDate().isBefore(next)) {
+                    next = r.workDate().plusDays(1);
                 }
             }
+            d = next;
         }
         return out;
     }

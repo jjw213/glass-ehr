@@ -127,6 +127,25 @@ describe('WorkPatternManager', () => {
     expect((await api.list()).map((r) => r.patternCode)).toContain('NIGHT');
   });
 
+  it('1주 시작 요일을 덮어쓰면 함께 저장하고 목록에 보인다, 비우면 회사 설정(#355)', async () => {
+    const api = createMockWorkPatternApi();
+    const create = vi.spyOn(api, 'create');
+    await mount(api);
+    await act(async () => { buttonByText(host, '근무유형 추가').click(); });
+    const inputs = host.querySelectorAll<HTMLInputElement>('.modal input.input');
+    const select = byLabel(host, '1주 시작 요일') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    await act(async () => {
+      type(inputs[0], 'SUNWK'); type(inputs[1], '일요일 시작 주');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, '7');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => { host.querySelector<HTMLFormElement>('.modal form')!.requestSubmit(); });
+    await flush();
+    expect(create.mock.calls[0][0].weekStartDow).toBe(7);
+    expect(host.textContent).toContain('1주 일요일 시작');
+  });
+
   it('통상근로자 비교 기준을 등록하고 기존 지정 상태를 표시한다', async () => {
     const api = createMockWorkPatternApi();
     await mount(api);

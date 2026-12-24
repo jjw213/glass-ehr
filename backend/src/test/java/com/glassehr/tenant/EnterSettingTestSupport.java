@@ -31,6 +31,8 @@ public final class EnterSettingTestSupport {
         m.put(EnterSettingKey.COMP_LEAVE_VALID_DAYS, 365);
         m.put(EnterSettingKey.PASSWORD_MIN_LENGTH, 8);
         m.put(EnterSettingKey.CONTRACT_EDELIVERY_REMIND_MAX, 3);
+        m.put(EnterSettingKey.WEEK_START_DAY, 1);
+        m.put(EnterSettingKey.WEEK_START_TRANSITION, 0);
         m.put(EnterSettingKey.OVERTIME_REQUEST_TIMING, 0);
         m.put(EnterSettingKey.OVERTIME_POST_DEADLINE_DAYS, 7);
         m.put(EnterSettingKey.OVERTIME_POST_NO_RECORD, 0);

@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 주 52시간 모니터링(#31). 이번 주(서울 기준 오늘이 속한 월~일)를 저장 없이 계산해 본인 게이지와 부서별 표를 만든다.
+ * 주 52시간 모니터링(#31). 이번 주(서울 기준 오늘이 속한 1주, 시작 요일은 법인 설정 — {@link WeekStartService}, #355)를 저장 없이 계산해 본인 게이지와 부서별 표를 만든다.
  * 한도는 legal_rate(근로기준법 제50조 제1항 WEEKLY_STANDARD_WORK_HOURS, 제53조 제1항 WEEKLY_OVERTIME_LIMIT_HOURS)를
  * 그 주 월요일 기준으로 읽고, 경고 기준(남은 분)은 법인 설정 {@link EnterSettingKey#WEEKLY_HOURS_WARN_REMAIN_MINUTES}(#131).
  * 판정 규칙: {@link WeeklyHoursMonitor}. 설계: docs/weekly-hours-monitor-design.md
@@ -85,8 +85,12 @@ public class WeeklyHoursService {
                 .orElseThrow(() -> AttendanceException.notFound("사원이 없어요: " + user.empId()));
         LocalDate today = LocalDate.now(clock);
         WorkHoursService.WeekInputs week = workHours.weekInputs(e.getEnterCd(), today);
-        Limits limits = limits(e.getEnterCd(), week.monday());
-        return new MyWeek(week.monday(), week.monday().plusDays(6), today, limits, empWeek(e, week, limits, today));
+        // 본인 주는 근무유형 덮어쓰기까지 반영한 그 사원의 1주(#355). 계산 결과의 첫날·끝날이 그 주다.
+        List<DailyWorkSummaryRow> all = workHours.computeWeek(e.getEmpId(), week);
+        LocalDate start = all.isEmpty() ? week.weekStart() : all.get(0).workDate();
+        LocalDate end = all.isEmpty() ? week.weekEnd() : all.get(all.size() - 1).workDate();
+        Limits limits = limits(e.getEnterCd(), start);
+        return new MyWeek(start, end, today, limits, toEmpWeek(e, all, limits, today));
     }
 
     /**
@@ -97,8 +101,9 @@ public class WeeklyHoursService {
     public TeamWeek team(AuthUser user) {
         LocalDate today = LocalDate.now(clock);
         WorkHoursService.WeekInputs week = workHours.weekInputs(user.enterCd(), today);
-        LocalDate monday = week.monday();
-        LocalDate sunday = monday.plusDays(6);
+        // 표 머리의 이번 주는 법인 기준 1주(#355). 근무유형으로 시작 요일을 덮어쓴 사원은 그 사원의 주로 계산된다.
+        LocalDate monday = week.weekStart();
+        LocalDate sunday = week.weekEnd();
         Limits limits = limits(user.enterCd(), monday);
         Map<Long, String> deptNames = new HashMap<>();
         collectNames(org.tree(user.enterCd(), today).roots(), deptNames);
@@ -128,13 +133,16 @@ public class WeeklyHoursService {
     }
 
     /**
-     * 그 주 월요일부터 오늘까지만 더한다. computeWeek 는 월~일을 모두 계산하는데, 간주(SCHEDULE, #285) 날은
+     * 그 주 첫날(#355 주 시작 요일)부터 오늘까지만 더한다. computeWeek 는 1주 7일을 모두 계산하는데, 간주(SCHEDULE, #285) 날은
      * 근무일정만으로 근무시간이 나오므로 오지 않은 날까지 더하면 주 첫날부터 그 주 일정 전체가 누적으로 보인다.
      * 앞날을 빼도 지난 날의 연장 구분은 바뀌지 않는다(주 기준 초과는 날짜 순으로 쌓인다).
      */
     private EmpWeek empWeek(Employee e, WorkHoursService.WeekInputs week, Limits limits, LocalDate today) {
-        List<DailyWorkSummaryRow> rows = workHours.computeWeek(e.getEmpId(), week).stream()
-                .filter(r -> !r.workDate().isAfter(today)).toList();
+        return toEmpWeek(e, workHours.computeWeek(e.getEmpId(), week), limits, today);
+    }
+
+    private EmpWeek toEmpWeek(Employee e, List<DailyWorkSummaryRow> all, Limits limits, LocalDate today) {
+        List<DailyWorkSummaryRow> rows = all.stream().filter(r -> !r.workDate().isAfter(today)).toList();
         Week w = WeeklyHoursMonitor.judge(rows, limits);
         return new EmpWeek(e.getEmpId(), e.getEmpNo(), e.getName(), e.getCurrentDeptId(), w);
     }
