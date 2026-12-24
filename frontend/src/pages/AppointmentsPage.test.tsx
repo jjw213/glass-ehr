@@ -10,6 +10,7 @@ import { createMockCodeApi, type Code, type CodeApi, type ReasonRule } from '../
 import { CODE_GROUPS, CODES, LEAVE_OF_ABSENCE_CODES, LEAVE_OF_ABSENCE_GROUP } from '../data/codes';
 import { createMockEmployeeApi, type DeptNode, type EmployeeApi } from '../api/employees';
 import { EMP_SEED } from '../data/employees';
+import { createMockEmployeeSearchApi } from '../api/employeeSearch';
 import { canManageAppointments, canScreen, navFor } from '../nav';
 import { AppointmentWorkspace } from './AppointmentsPage';
 
@@ -120,7 +121,8 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
   async function mount(api: AppointmentApi, employees: EmployeeApi = createMockEmployeeApi({ employees: EMP_SEED }), codes: CodeApi = createMockCodeApi(),
     can: { canWrite?: boolean; canDelete?: boolean } = {}) {
     await act(async () => {
-      root.render(<AppointmentWorkspace api={api} employees={employees} codes={codes} today={TODAY} {...can} />);
+      root.render(<AppointmentWorkspace api={api} employees={employees} codes={codes} today={TODAY} {...can}
+        employeeSearch={createMockEmployeeSearchApi(EMP_SEED)} />);
     });
     await flush();
   }
@@ -144,7 +146,18 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     expect(buttons().sort()).toEqual(['삭제', '취소 발령', '확정'].sort());
   });
   const form = () => host.querySelector<HTMLFormElement>('form[aria-label="발령 등록"]')!;
-  const pick = async (name: string) => { await act(async () => { host.querySelector<HTMLInputElement>(`input[aria-label="${name} 선택"]`)!.click(); }); };
+  // 사원 선택 부품(#393): 검색 칸에 사번을 넣고 결과 상자에서 고른다.
+  const searchRows = async (needle: string) => {
+    const find = host.querySelector<HTMLInputElement>('input[aria-label="대상 사원 사원 찾기"]')!;
+    await act(async () => { find.focus(); type(find, needle); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    return [...host.querySelectorAll<HTMLLabelElement>('.emp-picker__row')];
+  };
+  const pick = async (e: { name: string; empNo: string }) => {
+    const row = (await searchRows(e.empNo)).find((l) => l.textContent?.includes(`${e.name}(${e.empNo})`))!;
+    await act(async () => { row.querySelector('input')!.click(); });
+  };
+  const chips = () => host.querySelector('[aria-label="대상 사원 고른 사원"]')?.textContent ?? '';
   const submit = async () => { await act(async () => { form().requestSubmit(); }); await flush(); };
   const rowsText = () => [...host.querySelectorAll('.appt-table tbody tr')].map((r) => r.textContent ?? '');
 
@@ -159,13 +172,13 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     await mount(api, employees);
 
     expect(list).toHaveBeenCalledWith(true);
-    expect(host.querySelector(`input[aria-label="${retiring.name} 선택"]`)).toBeTruthy();
-    expect(host.querySelector(`input[aria-label="${retired.name} 선택"]`)).toBeNull();
     expect(rowsText()[0]).toContain(`${retired.name}(${retired.empNo})`);
+    expect((await searchRows(retiring.empNo)).some((l) => l.textContent?.includes(retiring.name))).toBe(true);
+    expect((await searchRows(retired.empNo)).some((l) => l.textContent?.includes(retired.name))).toBe(false);
 
     await act(async () => { type(fieldOf(form(), '발령일'), '2025-06-30'); });
     await flush();
-    expect(host.querySelector(`input[aria-label="${retired.name} 선택"]`)).toBeTruthy();
+    expect((await searchRows(retired.empNo)).some((l) => l.textContent?.includes(retired.name))).toBe(true);
   });
 
   it('발령일이 바뀌면 그 날짜의 조직을 조회해 발령 부서 선택지를 갱신한다', async () => {
@@ -198,8 +211,8 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     const bulk = vi.spyOn(api, 'bulk');
     await mount(api, undefined, createMockCodeApi({ groups: [...CODE_GROUPS, LEAVE_OF_ABSENCE_GROUP], codes: [...CODES, ...LEAVE_OF_ABSENCE_CODES] }));
 
-    await pick(a.name);
-    await pick(b.name);
+    await pick(a);
+    await pick(b);
     await act(async () => { choose(fieldOf(form(), '발령 유형'), 'LEAVE'); });
     await act(async () => { choose(fieldOf(form(), '휴직 유형'), 'PARENTAL_LEAVE'); });
     await act(async () => {
@@ -221,8 +234,8 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     expect(items[1].textContent).toContain('실패');
     expect(items[1].textContent).toContain(`사원이 없어요: ${b.empId}`);
     // 성공한 사원은 선택이 풀리고 실패한 사원만 남는다
-    expect(host.querySelector<HTMLInputElement>(`input[aria-label="${a.name} 선택"]`)!.checked).toBe(false);
-    expect(host.querySelector<HTMLInputElement>(`input[aria-label="${b.name} 선택"]`)!.checked).toBe(true);
+    expect(chips()).not.toContain(a.name);
+    expect(chips()).toContain(b.name);
     // 목록이 새로 고쳐져 확정된 발령이 보인다
     expect(rowsText()).toHaveLength(1);
     expect(rowsText()[0]).toContain('확정');
@@ -233,7 +246,7 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     const api = createMockAppointmentApi();
     const bulk = vi.spyOn(api, 'bulk');
     await mount(api);
-    await pick(active[0].name);
+    await pick(active[0]);
     await act(async () => {
       choose(fieldOf(form(), '발령 유형'), 'RETURN');
       type(fieldOf(form(), '발령일'), '2026-02-30');
@@ -251,7 +264,7 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     await mount(api);
     await submit();
     expect(form().querySelector('[role="alert"]')?.textContent).toBe('발령할 사원을 선택해 주세요');
-    await pick(active[0].name);
+    await pick(active[0]);
     await act(async () => { choose(fieldOf(form(), '발령 유형'), 'TRANSFER'); });
     await submit();
     expect(form().querySelector('[role="alert"]')?.textContent).toBe(`발령 사유를 입력해 주세요(${LAW})`);

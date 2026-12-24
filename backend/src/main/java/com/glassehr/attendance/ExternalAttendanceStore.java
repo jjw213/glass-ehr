@@ -6,7 +6,9 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -273,5 +275,38 @@ public class ExternalAttendanceStore {
         jdbc.batchUpdate("INSERT INTO att_import_row (enter_cd, batch_id, row_no, emp_id, work_date, work_type,"
                 + " contract_minutes, basic_minutes, overtime_minutes, night_minutes, holiday_minutes)"
                 + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", args);
+    }
+
+    // ---------------------------------------------------------------- 대조(#358)
+
+    /** 외부 근태 묶음 상태(APPLIED/UNDONE). 다른 법인·다른 대상 묶음이면 빈 값. */
+    public Optional<String> batchStatus(String enterCd, long batchId) {
+        return jdbc.queryForList("SELECT status FROM import_batch WHERE enter_cd = ? AND target = ? AND batch_id = ?",
+                String.class, enterCd, ExternalAttendanceImportTarget.KEY, batchId).stream().findFirst();
+    }
+
+    /** 묶음의 대조용 행(행 번호 순). */
+    public List<ReconRow> reconRows(String enterCd, long batchId) {
+        return jdbc.query("SELECT row_no, emp_id, work_date, work_type, contract_minutes, basic_minutes,"
+                + " overtime_minutes, night_minutes, holiday_minutes FROM att_import_row"
+                + " WHERE enter_cd = ? AND batch_id = ? ORDER BY row_no",
+                (rs, i) -> new ReconRow(rs.getInt(1), rs.getLong(2), rs.getDate(3).toLocalDate(), rs.getString(4),
+                        rs.getObject(5, Integer.class), rs.getObject(6, Integer.class),
+                        rs.getObject(7, Integer.class), rs.getObject(8, Integer.class),
+                        rs.getObject(9, Integer.class)), enterCd, batchId);
+    }
+
+    /** 같은 사원·날짜를 나중에 적용 중인 다른 묶음으로 다시 가져온 경우: 사원·날짜 → 가장 나중 묶음 번호. */
+    public Map<EmpDate, Long> laterBatches(String enterCd, long batchId) {
+        Map<EmpDate, Long> out = new HashMap<>();
+        jdbc.query("SELECT r.emp_id, r.work_date, MAX(o.batch_id) FROM att_import_row r"
+                + " JOIN att_import_row o ON o.enter_cd = r.enter_cd AND o.emp_id = r.emp_id"
+                + " AND o.work_date = r.work_date AND o.batch_id > r.batch_id"
+                + " JOIN import_batch b ON b.enter_cd = o.enter_cd AND b.batch_id = o.batch_id AND b.status = 'APPLIED'"
+                + " WHERE r.enter_cd = ? AND r.batch_id = ? GROUP BY r.emp_id, r.work_date",
+                rs -> {
+                    out.put(new EmpDate(rs.getLong(1), rs.getDate(2).toLocalDate()), rs.getLong(3));
+                }, enterCd, batchId);
+        return out;
     }
 }

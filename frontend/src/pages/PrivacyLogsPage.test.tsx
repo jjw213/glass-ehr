@@ -88,6 +88,15 @@ describe('PrivacyLogViewer', () => {
     expect(trs[2]).toContain('인적사항');
   });
 
+  it('타각 좌표 열람은 항목·타각 번호·사유를 함께 보여 준다 (#395)', async () => {
+    const api = createMockPrivacyLogApi([row({ accessedAt: '2026-11-12T11:00:00', item: 'PUNCH_LOCATION', targetPunchId: 77, reason: '반경 밖 이의 확인', requestPath: '/api/attendance/status/punches/77/location' })]);
+    await act(async () => { root.render(<PrivacyLogViewer api={api} today="2026-11-13" />); });
+    await flush();
+    const tr = host.querySelector('tbody tr')!.textContent ?? '';
+    expect(tr).toContain('타각 좌표 · 타각 77');
+    expect(tr).toContain('반경 밖 이의 확인');
+  });
+
   it('조회한 사람으로 거른다', async () => {
     const api = createMockPrivacyLogApi(ROWS);
     await act(async () => { root.render(<PrivacyLogViewer api={api} today="2026-11-13" />); });

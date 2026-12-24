@@ -11,7 +11,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
-/** pay_item·payroll_nontax_kind(V123) 읽기·쓰기. pay_item 조회는 모두 법인 조건을 붙인다. */
+/** pay_item·payroll_nontax_kind(V124) 읽기·쓰기. pay_item 조회는 모두 법인 조건을 붙인다. */
 @Repository
 public class PayItemStore {
 

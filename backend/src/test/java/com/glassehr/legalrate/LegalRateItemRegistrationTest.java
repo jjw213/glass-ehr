@@ -60,7 +60,7 @@ class LegalRateItemRegistrationTest {
             "db/oracle/V005__legal_rate_items_hr_attendance_ext.sql",
             "db/oracle/V015__legal_rate_items_work_pattern.sql",
             "db/oracle/V060__regular_headcount_calc.sql",
-            "db/oracle/V123__pay_item.sql");
+            "db/oracle/V124__pay_item.sql");
 
     private static Map<String, String[]> registeredItems() throws IOException {
         return registeredItems(ITEM_MIGRATIONS);

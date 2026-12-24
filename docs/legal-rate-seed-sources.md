@@ -1,5 +1,33 @@
 # #7 기준값 시행일 교정
 
+## #297 근로소득 비과세 한도 (2026-12-24)
+
+`legal_rate_payroll_nontax.sql`과 `payroll-nontax-limit.csv`의 원문 확인일은 2026-12-24이다. 금액은 원 단위이며 시작일을 포함하고 다음 시작일은 제외한다. 최초 행 이전은 미확인 구간이다.
+
+| 종류 | 적용 시작일 | 한도 | 근거 원문 |
+|---|---|---:|---|
+| `MEAL` 식사대 | 현행 | 월 | [소득세법 제12조제3호러목(식사 기타 음식물 미제공)](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1001059372) |
+| `NONTAX_MEAL_MONTHLY_LIMIT` | 1996-08-22 | 50,000 | [구 소득세법 시행령 제17조의2제2호, 대통령령 제15138호 부칙 제1항](https://www.law.go.kr/lsRvsDocListP.do?lsId=003956) |
+| `NONTAX_MEAL_MONTHLY_LIMIT` | 2004-01-01 | 100,000 | [구 소득세법 시행령 제17조의2제2호, 대통령령 제18173호 부칙 제1조·제2조](https://www.law.go.kr/lsRvsDocListP.do?lsId=003956) |
+| `NONTAX_MEAL_MONTHLY_LIMIT` | 2023-01-01 | 200,000 | [소득세법 제12조제3호러목, 법률 제18975호 부칙 제1조·제2조(받는 날 기준)](https://www.law.go.kr/lsRvsDocListP.do?lsId=001565) |
+| `CAR_ALLOWANCE` 자가운전보조금 | 현행 | 월 | [소득세법 제12조제3호자목·소득세법 시행령 제12조제3호(본인 소유·본인 명의 임차 차량 직접 운전, 업무상 시내출장 등 실제 여비 대신 사내 지급기준에 따라 지급)](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1028395329) |
+| `NONTAX_CAR_ALLOWANCE_MONTHLY_LIMIT` | 1991-01-01 | 200,000 | [구 소득세법 시행령 제8조제3호, 대통령령 제13194호 부칙 제1조·제2조](https://www.law.go.kr/lsRvsDocListP.do?lsId=003956) |
+| `CHILDCARE` 보육수당 | 현행 | 월 | [소득세법 제12조제3호머목2)(과세기간 개시일 기준 6세 이하, 2026년부터 해당 자녀 1명당)](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033237287) |
+| `NONTAX_CHILDCARE_MONTHLY_LIMIT` | 2004-01-01 | 100,000 | [구 소득세법 제12조제4호더목, 법률 제7006호 부칙 제1조·제2조](https://www.law.go.kr/lsRvsDocListP.do?lsId=001565) |
+| `NONTAX_CHILDCARE_MONTHLY_LIMIT` | 2024-01-01 | 200,000 | [구 소득세법 제12조제3호머목, 법률 제19933호 부칙 제1조·제2조제3항(지급일 기준)](https://www.law.go.kr/lsRvsDocListP.do?lsId=001565) |
+| `NONTAX_CHILDCARE_MONTHLY_LIMIT` | 2026-01-01 | 200,000 | [소득세법 제12조제3호머목2), 법률 제21221호 부칙 제1조·제3조(지급일 기준, 해당 자녀 1명당)](https://www.law.go.kr/lsRvsDocListP.do?lsId=001565) |
+| `PRODUCTION_OVERTIME` 생산직 연장·야간·휴일근로수당(광산·일용 제외) | 현행 | 연 | [소득세법 제12조제3호더목·소득세법 시행령 제17조제1항·제2항제1호(요건 충족 시 통상임금에 더하여 받는 급여, 광산·일용근로자 제외)](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1031479889) |
+| `NONTAX_PRODUCTION_OVERTIME_ANNUAL_LIMIT` | 1990-01-01 | 1,800,000 | [구 소득세법 시행령 제12조의3제2항, 대통령령 제12877호 부칙 제1조·제2조](https://www.law.go.kr/lsRvsDocListP.do?lsId=003956) |
+| `NONTAX_PRODUCTION_OVERTIME_ANNUAL_LIMIT` | 1994-01-01 | 2,400,000 | [구 소득세법 시행령 제12조의3제2항, 대통령령 제14083호 부칙 제1조·제2조](https://www.law.go.kr/lsRvsDocListP.do?lsId=003956) |
+| `SELF_TUITION` 본인 학자금 | 현행 | 정액 없음 | [소득세법 제12조제3호아목·소득세법 시행령 제11조제1호~제3호(요건 충족 시 해당 과세기간 납입할 금액 한도)](https://www.law.go.kr/LSW/lsSideInfoP.do?docCls=jo&joBrNo=00&joNo=0011&lsiSeq=290841&urlMode=lsScJoRltInfoR) |
+| `BIRTH_SUPPORT` 출산지원금 | 현행 | 정액 없음 | [소득세법 제12조제3호머목1)(특수관계인 제외, 출생 후 2년 이내 최대 두 차례 등 요건 충족 시 전액), 법률 제20615호 부칙 제1조·제3조](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033237287) |
+
+보육수당은 2025년까지 월 총액 기준이다. 2026-01-01 이후 지급분은 적격 자녀 1명당 금액을 조회한다. 요건을 갖춘 출산지원금은 별도 종류다. [법률 제20615호 부칙 제3조](https://www.law.go.kr/lsRvsDocListP.do?lsId=001565)에 따라 시행 이후 확정신고·연말정산부터 적용하며, 2021년 이후 출생 자녀에 대한 2024년 지급분도 본문 특례를 확인한다.
+
+빈 주기와 빈 금액은 일률적인 원화 한도가 없음을 뜻한다. 본인 학자금은 해당 과세기간 납입할 금액까지만 인정한다. 생산직의 광산·일용근로자는 해당 급여총액이 대상이므로 일반 연 한도를 적용하지 않는다.
+
+CSV는 날짜별 한도만 조회한다. 위 식사대 조문에 따른 2026년 한 달 지급액 경계는 199,999원·200,000원·200,001원이며 비과세액은 각각 199,999원·200,000원·200,000원이다. 생산직 일반 대상자의 연 누계가 2,399,999원·2,400,000원·2,400,001원이면 위 시행령 제17조제2항제1호에 따라 각각 2,399,999원·2,400,000원·2,400,000원까지 인정한다.
+
 ## #158 단시간ㆍ초단시간근로자 기준값 (2026-11-26)
 
 | 코드ㆍfixture 값 | 값ㆍ산식 | 근거 원문 |

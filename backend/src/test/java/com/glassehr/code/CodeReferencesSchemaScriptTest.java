@@ -37,7 +37,7 @@ class CodeReferencesSchemaScriptTest {
             "attendance_punch.site_code", "work_site_geofence.site_code",
             // 법령 기준값 항목(legal_rate_item, 전 법인 공통)
             "legal_rate_item.item_code", "legal_rate.item_code",
-            // 비과세 종류 사전(V123, 법령 데이터)과 그 한도 legal_rate 항목, 급여항목 코드(pay_item, 법인이 정하는 항목 키)
+            // 비과세 종류 사전(V124, 법령 데이터)과 그 한도 legal_rate 항목, 급여항목 코드(pay_item, 법인이 정하는 항목 키)
             "payroll_nontax_kind.kind_code", "payroll_nontax_kind.limit_item_code", "pay_item.item_code",
             // 역할·권한(app_role·app_permission, 전 법인 공통)
             "app_role.role_code", "app_permission.perm_code", "app_role_permission.role_code",

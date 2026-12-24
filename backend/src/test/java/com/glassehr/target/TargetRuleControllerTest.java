@@ -77,6 +77,19 @@ class TargetRuleControllerTest {
     }
 
     @Test
+    void 명단은_이름_사번으로_찾고_다음_쪽을_부를_수_있다() throws Exception {
+        when(evaluator.preview(eq("C001"), any(TargetRule.class), eq(D), eq(1), eq(50), eq(true), eq("E01")))
+                .thenReturn(new TargetPreview(D, 300, 60, 1, 50,
+                        List.of(new TargetPreview.Item(51L, "E0151", "가짜사원", 10L, "인사팀"))));
+        mvc.perform(post("/api/target-rules/preview").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rule\":{\"version\":1},\"date\":\"2099-01-31\",\"page\":1,\"q\":\"E01\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(300))
+                .andExpect(jsonPath("$.matched").value(60))
+                .andExpect(jsonPath("$.items[0].empNo").value("E0151"));
+    }
+
+    @Test
     void 날짜를_빼면_오늘_기준() throws Exception {
         when(org.today()).thenReturn(D);
         when(evaluator.preview(any(), any(), any(), anyInt(), anyInt(), eq(true)))

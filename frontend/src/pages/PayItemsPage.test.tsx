@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPayItemApi, itemsForMonth, limitText, validatePayItem, type PayItemSave } from '../api/payItems';
 import { createMockPayrollInputApi } from '../api/payrollInputs';
+import { createMockEmployeeSearchApi } from '../api/employeeSearch';
 import { navGroupsFor } from '../nav';
 import { PayItemManager } from './PayItemsPage';
 import { PayrollInputLedger } from './PayrollInputsPage';
@@ -119,13 +120,24 @@ describe('PayItemManager', () => {
   it('급여 입력 원장 수기 입력에서 급여항목을 금액 항목으로 고를 수 있다', async () => {
     const inputs = createMockPayrollInputApi();
     const manual = vi.spyOn(inputs, 'manual');
-    act(() => root.render(<PayrollInputLedger api={inputs} toast={vi.fn()} initialMonth="2099-03" payItems={createMockPayItemApi()} />));
+    const empSearch = createMockEmployeeSearchApi([{
+      empId: 1, empNo: 'F1', name: '가짜사원1', currentDeptId: null, jobGradeCode: null,
+      jobTitleCode: null, employmentTypeCode: 'REGULAR', hireDate: '2099-01-01', retireDate: null,
+    }], {});
+    act(() => root.render(<PayrollInputLedger api={inputs} toast={vi.fn()} initialMonth="2099-03" payItems={createMockPayItemApi()}
+      employeeSearchApi={empSearch} />));
     await flush();
     act(() => button(host, '수기 입력').click());
     const dlg = document.querySelector('[aria-label="수기 입력"]')!;
     expect([...(field(dlg, '항목') as unknown as HTMLSelectElement).options].map((o) => o.value)).toContain('BASE_PAY');
+    // 사원 칸: 사원 선택 부품(#393)에서 사번으로 찾아 고른다.
+    const find = dlg.querySelector<HTMLInputElement>('input[aria-label="사원 사원 찾기"]')!;
+    await act(async () => { find.focus(); setValue(find, 'F1'); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    const pick = [...dlg.querySelectorAll('.emp-picker__row')].find((l) => l.textContent?.includes('가짜사원1(F1)'))!;
+    await act(async () => pick.querySelector('input')!.click());
     act(() => {
-      setValue(field(dlg, '사원'), '1'); setValue(field(dlg, '항목'), 'BASE_PAY');
+      setValue(field(dlg, '항목'), 'BASE_PAY');
       setValue(field(dlg, '금액'), '100000'); setValue(field(dlg, '근거') as HTMLInputElement, '누락분');
     });
     await act(async () => { button(dlg, '넣기').click(); });

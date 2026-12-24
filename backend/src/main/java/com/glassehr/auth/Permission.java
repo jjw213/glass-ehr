@@ -45,5 +45,7 @@ public enum Permission {
     /** 휴가 발생 규칙 관리·수동/일괄 부여·조정 — 관리자·인사(V084, #160) */
     LEAVE_GRANT_MANAGE,
     /** 근태 실적 기준(간주·타각 정책) 관리 — 관리자·인사(V089, #284) */
-    ATTENDANCE_RECORD_POLICY_ADMIN
+    ATTENDANCE_RECORD_POLICY_ADMIN,
+    /** 타각 좌표 원문 열람(사유 필수, 한 건씩, 조회 기록) — 기본 역할에 없음, 역할·권한 화면에서 부여(V123, #395) */
+    PUNCH_LOCATION_VIEW
 }

@@ -625,6 +625,17 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .att-detail div { flex-direction: row; justify-content: space-between; }
 .att-totals dt, .att-detail dt { font-size: calc(12px * var(--fs, 1)); color: var(--text-2); }
 .att-totals dd, .att-detail dd { margin: 0; font-variant-numeric: tabular-nums; }
+/* 타각 기록(#394): 날짜 상세의 그날 타각, 빠른 필터·내려받기 줄 */
+.att-punch-day__title { font-size: calc(13px * var(--fs, 1)); margin: 16px 0 6px; }
+.att-punch-day { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.att-punch-day li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.att-punch-marks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.att-punch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
+.att-punch-bar .seg { flex: 0 1 auto; min-width: 0; }
+/* 타각 좌표 원문(#395): 항목·값 두 열, 좁은 폭에서도 값이 줄바꿈되게 */
+.att-punch-location { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 12px 0; }
+.att-punch-location dt { color: var(--muted, inherit); }
+.att-punch-location dd { margin: 0; overflow-wrap: anywhere; }
 .att-today { list-style: none; padding: 0; margin: 0 0 12px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .att-today li { display: flex; flex-direction: column; align-items: center; padding: 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); }
 .att-today strong { font-size: calc(22px * var(--fs, 1)); font-variant-numeric: tabular-nums; }
@@ -947,6 +958,19 @@ input[type='date'] { color-scheme: dark; }
 /* people */
 .toolbar { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
 .toolbar .chips { margin-bottom: 0; }
+/* 이름·사번 검색 칸 + 검색 버튼: 칸이 남는 폭을 쓰고 버튼은 같은 줄 끝에 */
+.toolbar form[role="search"] { flex-wrap: nowrap; }
+.toolbar form[role="search"] > .input { flex: 1 1 auto; min-width: 0; }
+.toolbar form[role="search"] > .btn { flex: none; }
+/* 넓은 화면(PC)에서는 조회 조건을 한 줄에 나란히 놓아 목록이 위로 올라오게 한다. 휴대폰은 지금처럼 세로 */
+@media (min-width: 900px) {
+  .toolbar.btn-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .toolbar.btn-row > select.input, .toolbar.btn-row > input.input { flex: 1 1 170px; width: auto; min-width: 0; max-width: 280px; }
+  .toolbar.btn-row > form[role="search"] { flex: 1 1 260px; max-width: 380px; }
+  .form.form--filters { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: var(--gap-field) 14px; }
+  .form.form--filters > .field { flex: 1 1 180px; min-width: 0; max-width: 260px; margin: 0; }
+  .form.form--filters > .actions, .form.form--filters > .btn { flex: none; margin-left: auto; align-self: flex-end; }
+}
 .search { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; border-radius: 16px; max-width: var(--search-max); }
 .search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: #fff; font-size: calc(14.5px * var(--fs, 1)); }
 .search input::placeholder { color: rgba(255, 255, 255, 0.55); }
@@ -1190,8 +1214,6 @@ select.input option { color: #1a1a1a; }
 .appt-actions { display: flex; gap: var(--gap-btn); flex-wrap: wrap; justify-content: flex-end; }
 .appt-pick { border: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .appt-pick__all { display: flex; align-items: center; gap: 8px; font-size: calc(13.5px * var(--fs, 1)); }
-.appt-pick__list { list-style: none; max-height: 220px; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 12px; padding: 4px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); }
-.appt-pick__list label { display: flex; align-items: center; gap: 6px; font-size: calc(13.5px * var(--fs, 1)); padding: 6px 4px; cursor: pointer; }
 .appt-result { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
 .appt-result__list { list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: calc(13.5px * var(--fs, 1)); }
 .appt-result__list li { padding: 6px 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
@@ -1360,7 +1382,6 @@ select.input option { color: #1a1a1a; }
   .appt-filters > .input { flex: 1 1 100%; }
   .appt-filters > .picker { flex: 1 1 100%; }
   .appt-table .appt-actions { order: 4; flex: 1 0 100%; justify-content: flex-end; }
-  .appt-pick__list { grid-template-columns: minmax(0, 1fr); }
   .emp-rows > div { grid-template-columns: 96px 1fr; }
   .emp-tabs button { font-size: calc(12.5px * var(--fs, 1)); }
   .emp-timeline li { grid-template-columns: 86px auto; }
@@ -1503,6 +1524,28 @@ select.input option { color: #1a1a1a; }
 .list-box {
   max-height: 260px; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px;
   border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 12px; background: rgba(255, 255, 255, 0.05);
+}
+/* 사원·조직 선택 공통 부품(#393): 고른 사람 이름표 + 높이 고정 결과 상자 */
+.emp-picker, .org-picker { display: grid; gap: 8px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.emp-picker__chips { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.emp-picker__chips.list-box { max-height: 160px; }
+.emp-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 4px 3px 10px; font-size: calc(13px * var(--fs, 1));
+  border-radius: 999px; background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.emp-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.emp-chip__x { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 2px 6px; border-radius: 999px; font: inherit; }
+.emp-chip__x:focus-visible, .org-picker__twist:focus-visible { outline: 2px solid currentColor; }
+.emp-picker__find { display: flex; align-items: center; gap: var(--gap-btn); }
+.emp-picker__find > .input { flex: 1 1 0; min-width: 0; }
+.emp-picker__box { display: grid; gap: 4px; align-content: start; }
+.emp-picker__row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.emp-picker__box > .btn, .target-preview__more { justify-self: end; }
+.org-picker__tree { list-style: none; margin: 0; display: grid; gap: 2px; align-content: start; }
+.org-picker__node { display: flex; align-items: center; gap: 4px; }
+.org-picker__twist {
+  flex: none; width: 24px; height: 24px; display: inline-grid; place-items: center;
+  border: 0; background: transparent; color: inherit; cursor: pointer; border-radius: 6px;
 }
 /* 신청서 양식 버전 목록 */
 .form-versions { list-style: none; padding: 0; margin: var(--gap-field) 0 0; display: grid; gap: var(--gap-btn); }

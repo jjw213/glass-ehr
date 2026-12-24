@@ -2,6 +2,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockCodeApi } from '../api/codes';
+import { createMockEmployeeSearchApi, type EmployeeSearchApi } from '../api/employeeSearch';
 import { createMockOrgApi, type OrgApi } from '../api/org';
 import { EMPTY_TARGET_RULE, type TargetPreview, type TargetRule, type TargetRuleApi } from '../api/targetRules';
 import { TargetRuleEditor } from './TargetRuleEditor';
@@ -28,7 +29,10 @@ describe('TargetRuleEditor', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-  async function mount(initial: TargetRule = EMPTY_TARGET_RULE, preview?: TargetRuleApi['preview'], orgApi: OrgApi = createMockOrgApi()) {
+  async function mount(
+    initial: TargetRule = EMPTY_TARGET_RULE, preview?: TargetRuleApi['preview'], orgApi: OrgApi = createMockOrgApi(),
+    searchApi: EmployeeSearchApi = createMockEmployeeSearchApi(),
+  ) {
     const api: TargetRuleApi = {
       sites: async () => [{ code: 'S01', name: '본사(예시)' }, { code: 'S02', name: '지사(예시)' }],
       preview: vi.fn(preview ?? (async (_rule, date): Promise<TargetPreview> => ({
@@ -40,7 +44,7 @@ describe('TargetRuleEditor', () => {
     latest = initial;
     function Host() {
       const [v, setV] = useState(initial);
-      return <TargetRuleEditor value={v} onChange={(n) => { latest = n; setV(n); }} date={DATE} api={api} orgApi={orgApi} codeApi={codeApi} />;
+      return <TargetRuleEditor value={v} onChange={(n) => { latest = n; setV(n); }} date={DATE} api={api} orgApi={orgApi} codeApi={codeApi} searchApi={searchApi} />;
     }
     await act(async () => { root.render(<Host />); });
     await flush();
@@ -106,47 +110,96 @@ describe('TargetRuleEditor', () => {
     expect(latest.groups[0].rules[0].values).toEqual(['S01']);
   });
 
+  /** 사원 선택 부품의 검색 칸을 열고(초점) 검색어를 넣은 뒤 결과가 올 때까지 기다린다. */
+  const search = async (title: string, q = '') => {
+    const input = host.querySelector<HTMLInputElement>(`[aria-label="${title} 사원 찾기"]`)!;
+    await act(async () => { input.focus(); });
+    if (q) await act(async () => { type(input, q); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    await flush();
+  };
+  const resultBox = (title: string) => host.querySelector<HTMLElement>(`[aria-label="${title} 검색 결과"]`)!;
+  const pickIn = (title: string, text: string) =>
+    [...resultBox(title).querySelectorAll('label')].find((l) => l.textContent?.includes(text))!.querySelector('input')!;
+
   it('개별 포함·제외는 한쪽에만 들어간다', async () => {
     await mount();
-    await act(async () => { select(labelled<HTMLSelectElement>('항상 포함에 넣을 사원'), '1'); });
-    await click(button('항상 포함에 추가'));
+    await search('항상 포함');
+    await act(async () => { pickIn('항상 포함', 'S01-2018-001').click(); });
     expect(latest.include).toEqual([1]);
-    await act(async () => { select(labelled<HTMLSelectElement>('항상 제외에 넣을 사원'), '1'); });
-    await click(button('항상 제외에 추가'));
+    await search('항상 제외');
+    await act(async () => { pickIn('항상 제외', 'S01-2018-001').click(); });
     expect(latest).toMatchObject({ include: [], exclude: [1] });
-    await click(host.querySelector<HTMLButtonElement>('button[aria-label^="항상 제외에서 예시사원01("]')!);
+    await click(host.querySelector<HTMLButtonElement>('button[aria-label^="항상 제외에서 "][aria-label$="(S01-2018-001) 빼기"]')!);
     expect(latest.exclude).toEqual([]);
   });
 
-  it('개별 포함·제외 사원 목록에는 기준일 전에 퇴직한 사원도 보인다', async () => {
-    const orgApi = createMockOrgApi();
-    orgApi.employees = vi.fn(async () => [{
+  it('개별 포함·제외 사원 검색에는 기준일 전에 퇴직한 사원도 보인다', async () => {
+    const searchApi = createMockEmployeeSearchApi([{
       empId: 99, empNo: 'E099', name: '예시퇴직자', currentDeptId: null, jobGradeCode: null,
       jobTitleCode: null, employmentTypeCode: 'REGULAR', hireDate: '2020-01-01', retireDate: '2025-12-31',
-    }]);
-    await mount(EMPTY_TARGET_RULE, undefined, orgApi);
-
-    const include = labelled<HTMLSelectElement>('항상 포함에 넣을 사원');
-    const exclude = labelled<HTMLSelectElement>('항상 제외에 넣을 사원');
-    expect([...include.options].some((o) => o.value === '99' && o.textContent === '예시퇴직자(E099)')).toBe(true);
-    expect([...exclude.options].some((o) => o.value === '99' && o.textContent === '예시퇴직자(E099)')).toBe(true);
+    }], {});
+    await mount(EMPTY_TARGET_RULE, undefined, createMockOrgApi(), searchApi);
+    await search('항상 포함');
+    await search('항상 제외');
+    expect(resultBox('항상 포함').textContent).toContain('예시퇴직자(E099)');
+    expect(resultBox('항상 제외').textContent).toContain('예시퇴직자(E099)');
+    expect(searchApi.calls.every((c) => c.includeRetired === true && c.hiredBy === DATE)).toBe(true);
   });
 
-  it('사원이 많으면 이름·사번으로 찾아 고르고, 긴 미리보기 명단은 상자 안에 보인다', async () => {
-    const orgApi = createMockOrgApi();
-    orgApi.employees = vi.fn(async () => Array.from({ length: 40 }, (_, i) => ({
-      empId: i + 1, empNo: `E${String(i + 1).padStart(3, '0')}`, name: `가짜사원${i + 1}`, currentDeptId: null, jobGradeCode: null,
+  it('사원이 많으면 이름·사번으로 찾아 고르고, 긴 미리보기 명단은 상자 안에서 찾고 더 볼 수 있다', async () => {
+    const many = Array.from({ length: 1000 }, (_, i) => ({
+      empId: i + 1, empNo: `E${String(i + 1).padStart(4, '0')}`, name: `가짜사원${i + 1}`, currentDeptId: null, jobGradeCode: null,
       jobTitleCode: null, employmentTypeCode: 'REGULAR', hireDate: '2020-01-01', retireDate: null,
-    })));
-    await mount(EMPTY_TARGET_RULE, async (_r, date) => ({
-      date, count: 40, page: 0, size: 50,
-      items: Array.from({ length: 40 }, (_, i) => ({ empId: i + 1, empNo: `E${i + 1}`, name: `가짜사원${i + 1}`, deptId: null, deptName: null })),
-    }), orgApi);
-    await act(async () => { type(host.querySelector<HTMLInputElement>('[aria-label="항상 포함 사원 찾기"]')!, 'e037'); });
-    const picker = labelled<HTMLSelectElement>('항상 포함에 넣을 사원');
-    expect([...picker.options].map((o) => o.value)).toEqual(['', '37']);
+    }));
+    const preview = vi.fn(async (_r: TargetRule, date: string, page = 0, size = 50, q = ''): Promise<TargetPreview> => {
+      const hits = many.filter((e) => !q || e.name.includes(q) || e.empNo.toLowerCase().includes(q.toLowerCase()));
+      return {
+        date, count: many.length, matched: hits.length, page, size,
+        items: hits.slice(page * size, page * size + size).map((e) => ({ empId: e.empId, empNo: e.empNo, name: e.name, deptId: null, deptName: null })),
+      };
+    });
+    await mount(EMPTY_TARGET_RULE, preview, createMockOrgApi(), createMockEmployeeSearchApi(many, {}));
+    await search('항상 포함');
+    // 1,000명이어도 결과 상자에는 50명만 그리고, 상자는 높이 고정(.list-box)이다.
+    expect(resultBox('항상 포함').classList.contains('list-box')).toBe(true);
+    expect(resultBox('항상 포함').querySelectorAll('input')).toHaveLength(50);
+    await click(button('더 보기 (950명 남음)'));
+    expect(resultBox('항상 포함').querySelectorAll('input')).toHaveLength(100);
+    await search('항상 포함', 'e0037');
+    expect([...resultBox('항상 포함').querySelectorAll('label')].map((l) => l.textContent)).toEqual(['가짜사원37(E0037)']);
+    await act(async () => { pickIn('항상 포함', 'E0037').click(); });
+    expect(latest.include).toEqual([37]);
+
     await click(button('기준 대상자 미리보기'));
-    expect(host.querySelectorAll('.target-preview__list.list-box li')).toHaveLength(40);
+    expect(host.querySelectorAll('.target-preview__list.list-box li')).toHaveLength(50);
+    await click(button('더 보기 (50/1,000명)'));
+    expect(host.querySelectorAll('.target-preview__list li')).toHaveLength(100);
+    expect(preview).toHaveBeenLastCalledWith(latest, DATE, 1, 50, '');
+    const find = host.querySelector<HTMLInputElement>('[aria-label="대상자 명단 찾기"]')!;
+    // 검색어를 입력만 하고 찾기 전에 더 보기를 누르면, 지금 명단에 적용된 검색어(없음)로 이어 받는다.
+    await act(async () => { type(find, 'E0999'); });
+    await click(button('더 보기 (100/1,000명)'));
+    expect(preview).toHaveBeenLastCalledWith(latest, DATE, 2, 50, '');
+    expect(host.querySelectorAll('.target-preview__list li')).toHaveLength(150);
+    await click(button('찾기'));
+    expect([...host.querySelectorAll('.target-preview__list li')].map((l) => l.textContent)).toEqual(['가짜사원999 · E0999']);
+    expect(host.textContent).toContain('1,000명이 대상이에요');
+  });
+
+  it('사원 선택은 키보드만으로 고르고 뺄 수 있다', async () => {
+    await mount();
+    await search('항상 포함', '예시');
+    const first = resultBox('항상 포함').querySelector<HTMLInputElement>('input')!;
+    await act(async () => { first.focus(); first.click(); }); // Space 는 체크 칸 click 으로 처리된다
+    expect(latest.include).toHaveLength(1);
+    const remove = host.querySelector<HTMLButtonElement>('button[aria-label^="항상 포함에서 "]')!;
+    expect(remove.tagName).toBe('BUTTON');
+    await act(async () => { remove.focus(); remove.click(); });
+    expect(latest.include).toEqual([]);
+    const input = host.querySelector<HTMLInputElement>('[aria-label="항상 포함 사원 찾기"]')!;
+    await act(async () => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(host.querySelector('[aria-label="항상 포함 검색 결과"]')).toBeNull();
   });
 
   it('미리보기는 기준일로 인원 수와 명단을 보이고, 형식 오류면 서버를 부르지 않는다', async () => {

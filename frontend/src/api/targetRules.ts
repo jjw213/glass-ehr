@@ -44,19 +44,25 @@ export const EMPTY_TARGET_RULE: TargetRule = { version: 1, groups: [], include: 
 
 export interface TargetPreviewItem { empId: number; empNo: string; name: string; deptId: number | null; deptName: string | null }
 /** items 는 전체 사원 조회 권한이 없으면 null(인원만). */
-export interface TargetPreview { date: string; count: number; page: number; size: number; items: TargetPreviewItem[] | null }
+export interface TargetPreview {
+  date: string; count: number; page: number; size: number; items: TargetPreviewItem[] | null;
+  /** 검색어에 맞는 대상자 수(검색어가 없으면 count). 없으면 count 로 본다. */
+  matched?: number;
+}
 
 /** 사업장 선택지(GET /api/target-rules/sites, 사용 중인 사업장만). */
 export interface SiteOption { code: string; name: string }
 
 export interface TargetRuleApi {
-  preview(rule: TargetRule, date: string, page?: number, size?: number): Promise<TargetPreview>;
+  /** q 를 주면 대상자 중 이름·사번이 맞는 사람만 명단에 담는다(count 는 그대로 전체 대상 수, matched 는 맞는 수, #393). */
+  preview(rule: TargetRule, date: string, page?: number, size?: number, q?: string): Promise<TargetPreview>;
   /** 없으면 사업장 목록 없이 이미 고른 코드만 보인다(테스트용 가짜 API). */
   sites?(): Promise<SiteOption[]>;
 }
 
 export const httpTargetRuleApi: TargetRuleApi = {
-  preview: (rule, date, page = 0, size = 50) => call('POST', '/target-rules/preview', { rule, date, page, size }),
+  preview: (rule, date, page = 0, size = 50, q) =>
+    call('POST', '/target-rules/preview', { rule, date, page, size, ...(q?.trim() ? { q: q.trim() } : {}) }),
   sites: () => call('GET', '/target-rules/sites'),
 };
 
@@ -107,15 +113,17 @@ export function createMockTargetRuleApi(): TargetRuleApi {
     async sites() {
       return [{ code: 'S01', name: '본사(예시)' }, { code: 'S02', name: '지사(예시)' }];
     },
-    async preview(rule, date, page = 0, size = 50) {
-      const matched = DEMO_EMPLOYEES.filter((e) => !rule.exclude.includes(e.empId) && (
+    async preview(rule, date, page = 0, size = 50, q = '') {
+      const all = DEMO_EMPLOYEES.filter((e) => !rule.exclude.includes(e.empId) && (
         rule.include.includes(e.empId)
         || (e.hireDate <= date && (rule.groups.length === 0 || rule.groups.some((g) => g.rules.every((r) => ok(e, r, date)))))
       ));
-      const items = matched.slice(page * size, page * size + size).map((e) => ({
+      const needle = q.trim().toLowerCase();
+      const hits = needle ? all.filter((e) => `${e.name} ${e.empNo}`.toLowerCase().includes(needle)) : all;
+      const items = hits.slice(page * size, page * size + size).map((e) => ({
         empId: e.empId, empNo: e.empNo, name: e.name, deptId: e.currentDeptId, deptName: null,
       }));
-      return { date, count: matched.length, page, size, items };
+      return { date, count: all.length, matched: hits.length, page, size, items };
     },
   };
 }

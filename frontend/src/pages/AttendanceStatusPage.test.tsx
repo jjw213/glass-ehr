@@ -2,7 +2,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppData } from '../api';
-import { createMockAttendanceStatusApi } from '../api/attendanceStatus';
+import { createMockAttendanceStatusApi, punchQueryString, weekOf } from '../api/attendanceStatus';
+import { seoulToday } from '../lib/orgTree';
 import css from '../styles/global.css?raw';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,7 +39,7 @@ describe('AttendanceStatusPage (#40)', () => {
     expect(host.querySelector('[aria-label^="2099-03-03"]')?.textContent).toContain('연차');
     expect(host.querySelector('.att-totals')?.textContent).toContain('1일');
     // 팀 권한이 없으면 팀 탭이 없다
-    expect(host.querySelector('[role=tablist]')).toBeNull();
+    expect(button(host, '팀 현황')).toBeUndefined();
 
     await act(async () => day2.click());
     const detail = host.querySelector('[aria-label="일별 상세"]')!;
@@ -143,6 +144,179 @@ describe('AttendanceStatusPage (#40)', () => {
     const halfDayCell = host.querySelectorAll('.att-month tbody tr')[1].querySelectorAll('td')[2];
     expect(halfDayCell.textContent).toContain('4:00 (0:30)');
     expect(halfDayCell.textContent).toContain('연차');
+  });
+
+  it('내 달력 날짜 상세: 그날 내 타각 목록과 GPS 판정을 보여 준다 (#394)', async () => {
+    const api = createMockAttendanceStatusApi();
+    const spy = vi.spyOn(api, 'punches');
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label^="2099-03-02"]')!.click());
+    await flush();
+    expect(spy).toHaveBeenLastCalledWith({ from: '2099-03-02', to: '2099-03-02', empId: 1 }, 0);
+    const list = host.querySelector('[aria-label="그날 타각"]')!;
+    expect(list.querySelectorAll('li')).toHaveLength(3);
+    expect(list.textContent).toContain('08:55 출근');
+    expect(list.textContent).toContain('반경 밖');
+    expect(list.textContent).toContain('거리 850m');
+    expect(list.textContent).toContain('중복 출근');
+    expect(list.textContent).not.toContain('가상직원B');
+  });
+
+  it('타각 기록 탭: 첫 화면은 이번 주, 빠른 필터·출처 필터·쪽 넘기기·CSV (#394)', async () => {
+    data.me.permissions = ['EMP_READ_ALL'];
+    const api = createMockAttendanceStatusApi();
+    const orig = api.punches.bind(api);
+    // 가짜 데이터는 2099-03 이라 기간만 바꿔서 돌려준다(요청 조건은 그대로 확인).
+    const spy = vi.spyOn(api, 'punches').mockImplementation((q, p) => orig({ ...q, from: '2099-03-01', to: '2099-03-08' }, p));
+    const save = vi.fn();
+    await act(async () => root.render(<AttendanceStatusPage api={api} save={save} />));
+    await act(async () => button(host, '타각 기록').click());
+    await flush();
+    expect(spy.mock.calls[0][0]).toMatchObject(weekOf(seoulToday()));
+    const table = () => host.querySelector('table[aria-label="타각 기록"]')!;
+    expect(table().querySelectorAll('tbody tr')).toHaveLength(5);
+    expect(table().textContent).toContain('위치 조작 의심');
+    expect(table().textContent).toContain('정정 반영');
+    expect(table().classList.contains('table--cards')).toBe(true);
+    // 휴대폰 카드 첫 줄 = 사원·날짜
+    expect(table().querySelector('tbody tr td.table__main')?.textContent).toContain('데모사원');
+    expect(table().querySelector('tbody tr td.table__main')?.textContent).toContain('2099-03-02');
+
+    await act(async () => button(host, '반경 밖·정확도 미달만').click());
+    await flush();
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ geo: ['OUTSIDE', 'UNCERTAIN'] }), 0);
+    expect([...table().querySelectorAll('tbody tr')].map((r) => r.querySelector('td:nth-child(5)')?.textContent)).toEqual(['반경 밖', '정확도 미달']);
+
+    const sel = host.querySelector<HTMLSelectElement>('select[aria-label="출처"]')!;
+    await act(async () => { sel.value = 'MOBILE'; sel.dispatchEvent(new Event('change', { bubbles: true })); });
+    await flush();
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'MOBILE', geo: ['OUTSIDE', 'UNCERTAIN'] }), 0);
+    expect(table().querySelectorAll('tbody tr')).toHaveLength(2);
+
+    const exportSpy = vi.spyOn(api, 'exportPunches');
+    await act(async () => button(host, '내려받기').click());
+    await flush();
+    expect(exportSpy).toHaveBeenCalledWith(expect.objectContaining({ source: 'MOBILE', geo: ['OUTSIDE', 'UNCERTAIN'] }));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenLastCalledWith('내려받았어요. 내려받기 기록이 남아요');
+  });
+
+  it('위치 보기: 권한이 없으면 본인 타각에만 버튼이 있고 사유 없이 바로 연다 (#395)', async () => {
+    data.me.permissions = ['EMP_READ_ALL'];
+    const api = createMockAttendanceStatusApi();
+    const orig = api.punches.bind(api);
+    vi.spyOn(api, 'punches').mockImplementation((q, p) => orig({ ...q, from: '2099-03-01', to: '2099-03-08' }, p));
+    const loc = vi.spyOn(api, 'punchLocation');
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '타각 기록').click());
+    await flush();
+    const rows = [...host.querySelectorAll('table[aria-label="타각 기록"] tbody tr')];
+    // 좌표가 있는 행: 2·3(본인), 4(다른 사원). 권한이 없으면 4번엔 버튼이 없다
+    expect(rows.map((r) => r.textContent?.includes('위치 보기'))).toEqual([false, true, true, false, false]);
+    await act(async () => [...rows[1].querySelectorAll('button')].find((b) => b.textContent === '위치 보기')!.click());
+    await flush();
+    expect(loc).toHaveBeenCalledWith(2, null);
+    expect(host.querySelector('textarea[aria-label="열람 사유"]')).toBeNull();
+    const dl = host.querySelector('[aria-label="타각 좌표"]')!;
+    expect(dl.textContent).toContain('1.234567');
+    expect(dl.textContent).toContain('2099-03-02 09:10:00');
+    expect(dl.textContent).toContain('40m');
+    // 외부 지도 링크는 없다
+    expect(host.querySelector('[role=dialog] a, .modal a')).toBeNull();
+  });
+
+  it('위치 보기: PUNCH_LOCATION_VIEW 가 있으면 다른 사원도 사유(2자 이상) 입력 뒤에만 열고, 지워진 좌표는 안내한다 (#395)', async () => {
+    data.me.permissions = ['EMP_READ_ALL', 'PUNCH_LOCATION_VIEW'];
+    const api = createMockAttendanceStatusApi();
+    const orig = api.punches.bind(api);
+    vi.spyOn(api, 'punches').mockImplementation((q, p) => orig({ ...q, from: '2099-03-01', to: '2099-03-08' }, p));
+    const loc = vi.spyOn(api, 'punchLocation').mockResolvedValue({
+      punchId: 4, empId: 2, status: 'PURGED', latitude: null, longitude: null, accuracyM: 300, measuredAt: '2099-03-02T08:40:00', distanceM: 120,
+    });
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '타각 기록').click());
+    await flush();
+    const rows = [...host.querySelectorAll('table[aria-label="타각 기록"] tbody tr')];
+    expect(rows.map((r) => r.textContent?.includes('위치 보기'))).toEqual([false, true, true, true, false]);
+    await act(async () => [...rows[3].querySelectorAll('button')].find((b) => b.textContent === '위치 보기')!.click());
+    expect(loc).not.toHaveBeenCalled();
+    const area = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="열람 사유"]')!;
+    const setValue = (v: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, v);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await setValue(' 가 ');
+    expect(button(host, '위치 열기').disabled).toBe(true);
+    await setValue('반경 밖 이의 확인');
+    expect(button(host, '위치 열기').disabled).toBe(false);
+    await act(async () => button(host, '위치 열기').click());
+    await flush();
+    expect(loc).toHaveBeenCalledWith(4, '반경 밖 이의 확인');
+    expect(host.textContent).toContain('보관 기간이 지나 지워졌어요');
+    expect(button(host, '좌표 복사')).toBeUndefined();
+  });
+
+  it('위치 보기: 서버가 거절하면(403·범위 밖) 오류를 보여 준다 (#395)', async () => {
+    data.me.permissions = ['EMP_READ_ALL', 'PUNCH_LOCATION_VIEW'];
+    const api = createMockAttendanceStatusApi();
+    const orig = api.punches.bind(api);
+    vi.spyOn(api, 'punches').mockImplementation((q, p) => orig({ ...q, from: '2099-03-01', to: '2099-03-08' }, p));
+    vi.spyOn(api, 'punchLocation').mockRejectedValue(new Error('볼 수 없는 사원이에요'));
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '타각 기록').click());
+    await flush();
+    const rows = [...host.querySelectorAll('table[aria-label="타각 기록"] tbody tr')];
+    await act(async () => [...rows[3].querySelectorAll('button')].find((b) => b.textContent === '위치 보기')!.click());
+    const area = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="열람 사유"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '부정 타각 조사');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button(host, '위치 열기').click());
+    await flush();
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('볼 수 없는 사원이에요');
+    expect(css).toContain('.att-punch-location');
+  });
+
+  it('타각 조건은 쿼리로 바뀌고, 이번 주는 월~일이다 (#394)', () => {
+    expect(punchQueryString({ from: '2099-03-01', to: '2099-03-31', deptId: 10, source: 'WEB', geo: ['OUTSIDE', 'UNCERTAIN'], check: 'ANY' }))
+      .toBe('from=2099-03-01&to=2099-03-31&deptId=10&source=WEB&geo=OUTSIDE&geo=UNCERTAIN&check=ANY');
+    expect(punchQueryString({ from: '2099-03-01', to: '2099-03-01', empId: 1 })).toBe('from=2099-03-01&to=2099-03-01&empId=1');
+    expect(weekOf('2099-03-04')).toEqual({ from: '2099-03-02', to: '2099-03-08' });
+    expect(weekOf('2099-03-08')).toEqual({ from: '2099-03-02', to: '2099-03-08' });
+    expect(weekOf('2099-03-02')).toEqual({ from: '2099-03-02', to: '2099-03-08' });
+  });
+
+  it('팀 권한이 없는 사원도 타각 기록 탭에서 본인 기록을 조회·내려받는다 (#394)', async () => {
+    const api = createMockAttendanceStatusApi();
+    const spy = vi.spyOn(api, 'punches');
+    const exportSpy = vi.spyOn(api, 'exportPunches');
+    const save = vi.fn();
+    await act(async () => root.render(<AttendanceStatusPage api={api} save={save} />));
+    await flush();
+    expect(button(host, '팀 현황')).toBeUndefined();
+    await act(async () => button(host, '타각 기록').click());
+    await flush();
+    // 범위는 서버가 본인으로 가른다: 화면은 empId·deptId 없이 조건만 보낸다.
+    expect(spy.mock.calls[0][0]).toMatchObject({ ...weekOf(seoulToday()), deptId: null });
+    expect(spy.mock.calls[0][0]).not.toHaveProperty('empId');
+    expect(host.querySelector('select[aria-label="출처"]')).not.toBeNull();
+    await act(async () => button(host, '내려받기').click());
+    await flush();
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('사원 정보가 없는 계정은 팀 권한이 없으면 타각 기록 탭이 없다 (#394)', async () => {
+    data.me.empId = null;
+    try {
+      await act(async () => root.render(<AttendanceStatusPage api={createMockAttendanceStatusApi()} />));
+      await flush();
+      expect(button(host, '타각 기록')).toBeUndefined();
+    } finally {
+      data.me.empId = 1;
+    }
   });
 
   it('엑셀 내려받기: 서버 파일을 저장하고(서버가 다운로드 로그를 남김), 거절되면 오류를 알린다', async () => {

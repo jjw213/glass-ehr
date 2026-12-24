@@ -818,12 +818,19 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V122__work_pattern_week_start.sql")).execute(dataSource);
         }
+        Integer punchLocView = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'PRIVACY_ACCESS_LOG' AND column_name = 'TARGET_PUNCH_ID'", Integer.class);
+        if (punchLocView == null || punchLocView == 0) {
+            // #395: 타각 좌표 열람 권한·조회 기록(사유·타각)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V123__punch_location_view.sql")).execute(dataSource);
+        }
         Integer payItem = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_ITEM'", Integer.class);
         if (payItem == null || payItem == 0) {
             // #297: 급여항목 마스터·비과세 종류 사전·legal_rate 단위 WON
             new ResourceDatabasePopulator(new ClassPathResource(
-                    "db/oracle/V123__pay_item.sql")).execute(dataSource);
+                    "db/oracle/V124__pay_item.sql")).execute(dataSource);
         }
         return new Applied();
     }

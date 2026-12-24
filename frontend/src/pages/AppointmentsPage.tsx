@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { LuRefreshCw, LuSearch, LuShieldAlert } from 'react-icons/lu';
+import { LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
+import { employeeSearchApi, type EmployeeSearchApi } from '../api/employeeSearch';
+import { EmployeePicker } from '../components/EmployeePicker';
 import { Actions, Badge, Card, CardHead, DateField, Modal, PageHead, cx, vars } from '../components/ui';
 import {
   APPT_STATUS_LABEL, appointmentApi, BULK_MAX, cancelLabel, LEAVE_OF_ABSENCE_TYPE, reasonLabel, registerTypes, toAppointmentBody, typeFields, validateAppointment,
@@ -45,8 +47,9 @@ const CONFIRMED_FILTERS: Array<{ id: ConfirmedFilter; label: string; value: bool
 
 /** 화면 본문. 스토어 없이 api 만 받아서 테스트할 수 있다. today 는 Asia/Seoul 'YYYY-MM-DD'. */
 /** canWrite = 등록·일반 발령 확정 버튼, canDelete = 미확정 삭제·취소 발령 등록 및 확정 버튼(화면 권한, 기본은 모두 보임). */
-export function AppointmentWorkspace({ api, employees, codes, today, canWrite = true, canDelete = true }: {
+export function AppointmentWorkspace({ api, employees, codes, today, canWrite = true, canDelete = true, employeeSearch = employeeSearchApi }: {
   api: AppointmentApi; employees: EmployeeApi; codes: CodeApi; today: string; canWrite?: boolean; canDelete?: boolean;
+  employeeSearch?: EmployeeSearchApi;
 }) {
   const grade = useCodes(CODE_GROUP.JOB_GRADE, codes);
   const title = useCodes(CODE_GROUP.JOB_TITLE, codes);
@@ -83,7 +86,7 @@ export function AppointmentWorkspace({ api, employees, codes, today, canWrite = 
       {baseError && <p className="badge badge--red" role="alert">{baseError}</p>}
       {appt.error && <p className="badge badge--red" role="alert">{appt.error}</p>}
       {canWrite && (
-        <RegisterCard api={api} employees={employees} emps={emps} types={registerable} grades={grade.codes} titles={title.codes} retireReasons={retire.codes}
+        <RegisterCard api={api} employees={employees} search={employeeSearch} emps={emps} types={registerable} grades={grade.codes} titles={title.codes} retireReasons={retire.codes}
           leaveTypes={leaveType.codes} today={today} empName={empName} onDone={() => setReload((n) => n + 1)} />
       )}
       <ListCard api={api} canWrite={canWrite} canDelete={canDelete} depts={depts} types={appt.codes} typeName={appt.nameOf} leaveTypeName={leaveType.nameOf} empName={empName} describe={describe} reload={reload} onChanged={() => setReload((n) => n + 1)} />
@@ -232,12 +235,11 @@ function CancelForm({ appt, empName, typeName, onSubmit, onCancel }: {
 
 interface CodeOption { code: string; name: string }
 
-function RegisterCard({ api, employees, emps, types, grades, titles, retireReasons, leaveTypes, today, empName, onDone }: {
-  api: AppointmentApi; employees: EmployeeApi; emps: EmployeeSummary[]; types: Code[]; grades: CodeOption[]; titles: CodeOption[]; retireReasons: CodeOption[];
-  leaveTypes: CodeOption[];
+function RegisterCard({ api, employees, search, emps, types, grades, titles, retireReasons, leaveTypes, today, empName, onDone }: {
+  api: AppointmentApi; employees: EmployeeApi; search: EmployeeSearchApi; emps: EmployeeSummary[]; types: Code[]; grades: CodeOption[]; titles: CodeOption[];
+  retireReasons: CodeOption[]; leaveTypes: CodeOption[];
   today: string; empName: (id: number) => string; onDone: () => void;
 }) {
-  const [q, setQ] = useState('');
   const [picked, setPicked] = useState<number[]>([]);
   const [type, setType] = useState('');
   const [date, setDate] = useState(today);
@@ -273,16 +275,6 @@ function RegisterCard({ api, employees, emps, types, grades, titles, retireReaso
     return () => { alive = false; };
   }, [date, employees]);
 
-  const eligible = useMemo(() => emps.filter((e) => isEmployedOn(e, date)), [date, emps]);
-
-  const shown = useMemo(() => {
-    const s = q.trim();
-    return s ? eligible.filter((e) => e.name.includes(s) || e.empNo.includes(s)) : eligible;
-  }, [eligible, q]);
-  const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
-  const allShown = shown.length > 0 && shown.every((e) => picked.includes(e.empId));
-  const toggleAll = () => setPicked((p) => (allShown ? p.filter((id) => !shown.some((e) => e.empId === id)) : [...new Set([...p, ...shown.map((e) => e.empId)])]));
-
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!e.currentTarget.checkValidity()) { e.currentTarget.reportValidity(); return; }
@@ -315,20 +307,10 @@ function RegisterCard({ api, employees, emps, types, grades, titles, retireReaso
     <Card i={1}>
       <CardHead title="발령 등록" sub="여러 사원을 고르면 같은 유형·발령일·사유로 한 번에 등록해요. 한 사원이 실패해도 나머지는 등록돼요" />
       <form className="form appt-form" onSubmit={submit} noValidate aria-label="발령 등록">
+        {/* #393: 발령일에 재직한 사원만 서버에서 이름·사번·부서로 찾아 여러 명 고른다(50명씩 나눠 받음). */}
         <fieldset className="field appt-pick" aria-label="발령 대상 사원">
           <legend className="field__label">대상 사원 ({picked.length}명 선택)</legend>
-          <label className="glass search">
-            <LuSearch />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름 또는 사번" aria-label="대상 사원 검색" />
-          </label>
-          <label className="appt-pick__all"><input type="checkbox" checked={allShown} onChange={toggleAll} /> 보이는 사원 모두 선택</label>
-          <ul className="appt-pick__list">
-            {shown.map((e) => (
-              <li key={e.empId}>
-                <label><input type="checkbox" checked={picked.includes(e.empId)} onChange={() => toggle(e.empId)} aria-label={`${e.name} 선택`} /> {e.name} <code>{e.empNo}</code></label>
-              </li>
-            ))}
-          </ul>
+          <EmployeePicker label="대상 사원" value={picked} onChange={setPicked} employedOn={date} api={search} />
         </fieldset>
         <label className="field">
           <span className="field__label">발령 유형</span>

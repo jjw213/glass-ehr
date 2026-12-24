@@ -1,39 +1,49 @@
 import { useEffect, useState } from 'react';
-import { LuChevronLeft, LuChevronRight, LuDownload } from 'react-icons/lu';
-import { Badge, Card, CardHead, PageHead, Segmented, cx } from '../components/ui';
+import { LuChevronLeft, LuChevronRight, LuCopy, LuDownload } from 'react-icons/lu';
+import { Badge, Card, CardHead, Modal, PageHead, Segmented, cx } from '../components/ui';
+import { Actions } from '../components/ui/Actions';
+import { DateField } from '../components/ui/DateFields';
 import {
-  DAY_KIND_LABEL, TODAY_LABEL, attendanceStatusApi, firstWeekday, hm, shiftMonth, timeOf,
-  type AttendanceStatusApi, type CalendarDay, type LeaveMark, type MyMonth, type TeamMonth, type TeamToday, type TodayStatus,
+  CHECK_LABEL, DAY_KIND_LABEL, GEO_LABEL, SOURCE_LABEL, TODAY_LABEL, attendanceStatusApi, firstWeekday, hm, shiftMonth, timeOf, weekOf,
+  type AttendanceStatusApi, type CalendarDay, type GeoStatus, type LeaveMark, type MyMonth, type PunchCheck, type PunchPage, type PunchQuery,
+  type PunchLocation, type PunchRow, type PunchSourceFilter, type TeamMonth, type TeamToday, type TodayStatus,
 } from '../api/attendanceStatus';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
 import { canSeeDashboard } from '../api/types';
 import { seoulToday } from '../lib/orgTree';
 import { useData, useStore } from '../state/store';
 
-const TABS = ['내 근태', '팀 현황'] as const;
+const TABS = ['내 근태', '팀 현황', '타각 기록'] as const;
 type Tab = (typeof TABS)[number];
+/** 팀 조회 권한이 없는 사원은 팀 현황만 빼고, 타각 기록은 서버가 본인 범위로 보여 준다(#394). */
+const SELF_TABS: readonly Tab[] = ['내 근태', '타각 기록'];
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 const STATUS_TONE: Record<TodayStatus, 'green' | 'blue' | 'amber' | 'red' | 'neutral'> = { WORKING: 'green', DONE: 'blue', LEAVE: 'amber', NOT_IN: 'red', OFF: 'neutral' };
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const leaveText = (l: LeaveMark) => `${l.typeName}${l.status === 'APPROVED' ? '' : ' (결재 중)'}`;
 
 /**
- * 근태 현황(#40). 내 월간 캘린더는 누구나, 팀 현황(오늘·월간 표·CSV)은 전체 조회 권한(인사)·부서장만 본다.
+ * 근태 현황(#40). 내 월간 캘린더와 타각 기록(#394, 팀 권한이 없으면 서버가 본인 것만)은 누구나, 팀 현황(오늘·월간 표·CSV)은 전체 조회 권한(인사)·부서장만 본다.
  * 서버가 권한·부서 범위를 다시 검사하고, CSV 내려받기는 서버가 대상 사원마다 개인정보 다운로드 로그를 남긴다.
  * 근무·연장 시간은 서버에 저장된 일별 집계(#32~#39)를 그대로 보여 준다(화면에서 다시 계산하지 않음).
  */
 export function AttendanceStatusPage({ api = attendanceStatusApi, save = saveFile }: { api?: AttendanceStatusApi; save?: (f: DownloadedFile) => void }) {
   const { me } = useData();
   const team = canSeeDashboard(me.permissions);
+  // 사원 정보가 없는 계정(시스템 관리자 등)은 본인 타각이 없으니, 팀 권한도 없으면 탭을 두지 않는다.
+  const tabs: readonly Tab[] = team ? TABS : me.empId != null ? SELF_TABS : [];
   const [tab, setTab] = useState<Tab>('내 근태');
   return (
     <>
       <PageHead
         title="근태 현황"
-        sub={team ? '내 월간 근태와 부서원의 오늘·월간 근태를 확인하세요' : '월간 출퇴근·휴가·연장근로를 확인하세요'}
-        right={team ? <Segmented options={TABS} value={tab} onChange={setTab} small /> : undefined}
+        sub={team ? '내 월간 근태와 부서원의 오늘·월간 근태를 확인하세요' : '월간 출퇴근·휴가·연장근로와 타각 기록을 확인하세요'}
+        right={tabs.length > 1 ? <Segmented options={tabs} value={tab} onChange={setTab} small /> : undefined}
       />
-      {team && tab === '팀 현황' ? <TeamStatus api={api} save={save} /> : <MyCalendar api={api} />}
+      {team && tab === '팀 현황' ? <TeamStatus api={api} save={save} />
+        : tabs.includes('타각 기록') && tab === '타각 기록'
+          ? <PunchLog api={api} save={save} canViewLocation={canViewPunchLocation(me.permissions)} selfEmpId={me.empId} />
+        : <MyCalendar api={api} empId={me.empId} />}
     </>
   );
 }
@@ -50,7 +60,7 @@ function MonthNav({ month, onChange }: { month: string; onChange: (m: string) =>
 
 // ---------------------------------------------------------------- 개인 캘린더
 
-function MyCalendar({ api }: { api: AttendanceStatusApi }) {
+function MyCalendar({ api, empId }: { api: AttendanceStatusApi; empId: number | null }) {
   const [month, setMonth] = useState(() => seoulToday().slice(0, 7));
   const [data, setData] = useState<MyMonth | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +110,7 @@ function MyCalendar({ api }: { api: AttendanceStatusApi }) {
           )}
       </Card>
       <Card i={2} className="att-day-card">
-        {day ? <DayDetail d={day} /> : <CardHead title="일별 상세" sub="캘린더에서 날짜를 누르세요" />}
+        {day ? <DayDetail d={day} api={api} empId={empId} /> : <CardHead title="일별 상세" sub="캘린더에서 날짜를 누르세요" />}
       </Card>
     </div>
   );
@@ -116,8 +126,20 @@ function dayLabel(d: CalendarDay) {
   return p.join(', ');
 }
 
-function DayDetail({ d }: { d: CalendarDay }) {
+function DayDetail({ d, api, empId }: { d: CalendarDay; api: AttendanceStatusApi; empId: number | null }) {
   const row = (k: string, v: string) => <div><dt>{k}</dt><dd>{v || '—'}</dd></div>;
+  const [punches, setPunches] = useState<PunchRow[] | null>(null);
+  const [punchError, setPunchError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setPunches(null); setPunchError(null);
+    // 사원 정보가 없는 계정(시스템 관리자 등)은 타각이 없다.
+    if (empId == null) { setPunches([]); return () => { alive = false; }; }
+    // 본인 것만(empId): 법인 전체 조회 권한자도 내 달력에서는 내 타각만 본다.
+    api.punches({ from: d.date, to: d.date, empId }, 0)
+      .then((p) => { if (alive) setPunches(p.rows); }, (e: unknown) => { if (alive) setPunchError(errText(e, '타각 기록을 불러오지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, d.date, empId]);
   return (
     <>
       <CardHead title={`${d.date} 상세`} sub={d.dayKind ? DAY_KIND_LABEL[d.dayKind] ?? d.dayKind : undefined} />
@@ -134,7 +156,273 @@ function DayDetail({ d }: { d: CalendarDay }) {
         ? <p className="muted sm att-note" role="note">{PROVISIONAL_NOTE}</p>
         : !d.calculated && (d.firstIn || d.lastOut) && <p className="muted sm">아직 일별 집계 전이에요. 집계가 끝나면 근무시간이 표시돼요</p>}
       {d.issues && <p className="badge badge--amber" role="note">확인 필요: {d.issues}</p>}
+      <h3 className="att-punch-day__title">그날 타각</h3>
+      {punchError ? <p className="badge badge--red" role="alert">{punchError}</p>
+        : !punches ? <p className="muted sm">불러오는 중…</p>
+        : punches.length === 0 ? <p className="muted sm">타각 기록이 없어요</p>
+        : (
+          <ul className="att-punch-day" aria-label="그날 타각">
+            {punches.map((p) => (
+              <li key={p.punchId}>
+                <strong className="num">{p.punchedAt.slice(11, 16)}</strong> {p.type === 'IN' ? '출근' : '퇴근'}
+                <span className="muted sm"> · {SOURCE_LABEL[p.source] ?? p.source}</span>
+                <PunchMarks p={p} />
+              </li>
+            ))}
+          </ul>
+        )}
     </>
+  );
+}
+
+const GEO_TONE: Record<GeoStatus, 'green' | 'red' | 'amber' | 'neutral'> = {
+  INSIDE: 'green', OUTSIDE: 'red', UNCERTAIN: 'amber', NO_CONSENT: 'neutral', UNAVAILABLE: 'neutral', NO_SITE: 'neutral',
+};
+
+/** GPS 판정·거리·정확도·조작 의심·점검·정정 표시. 좌표 원문은 없다. */
+function PunchMarks({ p }: { p: PunchRow }) {
+  return (
+    <span className="att-punch-marks">
+      {p.geoStatus && <Badge tone={GEO_TONE[p.geoStatus]}>{GEO_LABEL[p.geoStatus]}</Badge>}
+      {p.distanceM != null && <span className="muted sm">거리 {p.distanceM}m</span>}
+      {p.accuracyM != null && <span className="muted sm">정확도 {p.accuracyM}m</span>}
+      {p.mocked && <Badge tone="red">위치 조작 의심</Badge>}
+      {p.check && <Badge tone="amber">{CHECK_LABEL[p.check] ?? p.check}</Badge>}
+      {p.corrected && <Badge tone="blue">정정 반영</Badge>}
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------- 타각 기록(#394)
+
+const QUICK = ['전체', '반경 밖·정확도 미달만'] as const;
+const SOURCE_OPTIONS: Array<[PunchSourceFilter | '', string]> = [['', '출처 전체'], ['WEB', '웹'], ['MOBILE', '휴대폰'], ['IMPORT', '외부 가져오기']];
+const CHECK_OPTIONS: Array<[PunchCheck | '', string]> = [['', '점검 전체'], ['ANY', '점검 있는 것'], ['DUPLICATE_IN', '중복 출근'], ['OUT_WITHOUT_IN', '출근 없는 퇴근']];
+
+/**
+ * 타각 원본 목록. 첫 화면은 이번 주(월~일)·내가 볼 수 있는 범위(서버가 법인 전체·맡은 부서·본인으로 가린다).
+ * 다른 사람 기록 조회·내려받기는 서버가 사원마다 개인정보 조회 기록을 남긴다.
+ */
+function PunchLog({ api, save, canViewLocation, selfEmpId }: {
+  api: AttendanceStatusApi; save: (f: DownloadedFile) => void; canViewLocation: boolean; selfEmpId: number | null;
+}) {
+  const { toast } = useStore();
+  const [locationOf, setLocationOf] = useState<PunchRow | null>(null);
+  const [range, setRange] = useState(() => weekOf(seoulToday()));
+  const [deptId, setDeptId] = useState<number | null>(null);
+  const [source, setSource] = useState<PunchSourceFilter | ''>('');
+  const [check, setCheck] = useState<PunchCheck | ''>('');
+  const [quick, setQuick] = useState<(typeof QUICK)[number]>('전체');
+  const [page, setPage] = useState(0);
+  const [data, setData] = useState<PunchPage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const query: PunchQuery = {
+    from: range.from, to: range.to, deptId, source: source || null, check: check || null,
+    geo: quick === '전체' ? undefined : ['OUTSIDE', 'UNCERTAIN'],
+  };
+  const key = JSON.stringify(query);
+
+  useEffect(() => {
+    let alive = true;
+    setData(null); setError(null);
+    api.punches(JSON.parse(key) as PunchQuery, page)
+      .then((p) => { if (alive) setData(p); }, (e: unknown) => { if (alive) setError(errText(e, '타각 기록을 불러오지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, key, page]);
+
+  const change = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(0); };
+  const download = async () => {
+    setBusy(true);
+    try {
+      save(await api.exportPunches(query));
+      toast('내려받았어요. 내려받기 기록이 남아요');
+    } catch (e) {
+      toast(errText(e, '내려받지 못했어요'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+
+  return (
+    <Card i={1}>
+      <CardHead title="타각 기록" sub="출퇴근 원본과 휴대폰 GPS 판정이에요. 기간은 최대 1개월까지 볼 수 있어요" />
+      <div className="form form--filters" role="group" aria-label="타각 기록 조회 조건">
+        <label className="field">
+          <span className="field__label">시작 날짜</span>
+          <DateField aria-label="시작 날짜" value={range.from} onChange={(v) => change(setRange)({ ...range, from: v })} />
+        </label>
+        <label className="field">
+          <span className="field__label">끝 날짜</span>
+          <DateField aria-label="끝 날짜" value={range.to} onChange={(v) => change(setRange)({ ...range, to: v })} />
+        </label>
+        {data && data.depts.length > 0 && (
+          <label className="field">
+            <span className="field__label">부서</span>
+            <select className="input" aria-label="부서" value={deptId ?? ''} onChange={(e) => change(setDeptId)(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">{data.scope === 'ALL' ? '법인 전체' : '맡은 부서 전체'}</option>
+              {data.depts.map((d) => <option key={d.deptId} value={d.deptId}>{d.name}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="field">
+          <span className="field__label">출처</span>
+          <select className="input" aria-label="출처" value={source} onChange={(e) => change(setSource)(e.target.value as PunchSourceFilter | '')}>
+            {SOURCE_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field__label">점검</span>
+          <select className="input" aria-label="점검" value={check} onChange={(e) => change(setCheck)(e.target.value as PunchCheck | '')}>
+            {CHECK_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="att-punch-bar">
+        <Segmented options={QUICK} value={quick} onChange={change(setQuick)} small label="GPS 빠른 필터" />
+        <Actions>
+          <button type="button" className="btn btn--ghost" disabled={busy || !data} onClick={download}><LuDownload /> 엑셀(CSV) 내려받기</button>
+        </Actions>
+      </div>
+      {error ? <p className="badge badge--red" role="alert">{error}</p>
+        : !data ? <p className="muted">불러오는 중…</p>
+        : data.rows.length === 0 ? <p className="muted">조건에 맞는 타각 기록이 없어요</p>
+        : (
+          <>
+            <p className="muted sm">{data.total}건</p>
+            <div className="table-wrap">
+              <table className="code-table table--cards" aria-label="타각 기록">
+                <thead><tr><th>사원 · 근무일</th><th>시각</th><th>구분</th><th>출처</th><th>GPS 판정</th><th>거리(m)</th><th>정확도(m)</th><th>표시</th><th><span className="sr-only">위치</span></th></tr></thead>
+                <tbody>
+                  {data.rows.map((p) => (
+                    <tr key={p.punchId}>
+                      <td className="table__main">{p.empName} <span className="muted sm">{p.empNo} · {p.workDate}</span></td>
+                      <td className="num" data-label="시각">{p.punchedAt.slice(11, 19)}</td>
+                      <td data-label="구분">{p.type === 'IN' ? '출근' : '퇴근'}</td>
+                      <td data-label="출처">{SOURCE_LABEL[p.source] ?? p.source}</td>
+                      <td data-label="GPS 판정">{p.geoStatus ? <Badge tone={GEO_TONE[p.geoStatus]}>{GEO_LABEL[p.geoStatus]}</Badge> : '—'}</td>
+                      <td className="num" data-label="거리(m)">{p.distanceM ?? '—'}</td>
+                      <td className="num" data-label="정확도(m)">{p.accuracyM ?? '—'}</td>
+                      <td data-label="표시">
+                        {p.mocked && <Badge tone="red">위치 조작 의심</Badge>}
+                        {p.check && <> <Badge tone="amber">{CHECK_LABEL[p.check] ?? p.check}</Badge></>}
+                        {p.corrected && <> <Badge tone="blue">정정 반영</Badge></>}
+                      </td>
+                      <td className="table__actions">
+                        {p.accuracyM != null && (canViewLocation || (selfEmpId != null && p.empId === selfEmpId)) && (
+                          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setLocationOf(p)}>위치 보기</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {pages > 1 && (
+              <Actions label="쪽 넘기기">
+                <span className="muted sm">{page + 1} / {pages}쪽</span>
+                <button type="button" className="btn btn--ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>이전</button>
+                <button type="button" className="btn btn--ghost" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>다음</button>
+              </Actions>
+            )}
+          </>
+        )}
+      {locationOf && (
+        <PunchLocationDialog api={api} punch={locationOf} self={selfEmpId != null && locationOf.empId === selfEmpId}
+          onClose={() => setLocationOf(null)} />
+      )}
+    </Card>
+  );
+}
+
+/** 타각 좌표 열람 권한(#395). 기본 역할에는 없고 역할·권한 화면에서 준다. 버튼 표시용이며 실제 차단은 서버가 한다(403). */
+export const canViewPunchLocation = (permissions: readonly string[]) => permissions.includes('PUNCH_LOCATION_VIEW');
+
+/** 이슈 #395: 열람 사유 2~200자(서버도 같은 기준으로 다시 검사). */
+const REASON_MIN = 2;
+const REASON_MAX = 200;
+
+/**
+ * 타각 한 건의 좌표 원문(#395). 다른 사람 타각은 사유를 받은 뒤에만 열고, 열 때마다 서버가 개인정보 조회 기록을 남긴다.
+ * 본인 타각은 사유 없이 바로 연다(기록 없음). 좌표가 외부 서비스로 나가지 않게 지도·외부 링크 없이 복사 버튼만 둔다.
+ */
+function PunchLocationDialog({ api, punch, self, onClose }: { api: AttendanceStatusApi; punch: PunchRow; self: boolean; onClose: () => void }) {
+  const { toast } = useStore();
+  const [reason, setReason] = useState('');
+  const [loc, setLoc] = useState<PunchLocation | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const trimmed = reason.trim();
+  const reasonOk = trimmed.length >= REASON_MIN && trimmed.length <= REASON_MAX;
+
+  const open = async (why: string | null) => {
+    setBusy(true); setError(null);
+    try {
+      setLoc(await api.punchLocation(punch.punchId, why));
+    } catch (e) {
+      setError(errText(e, '위치를 불러오지 못했어요'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (self) void open(null);
+    // 본인 타각은 열자마자 한 번만 불러온다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const coords = loc?.latitude != null && loc.longitude != null ? `${loc.latitude.toFixed(6)}, ${loc.longitude.toFixed(6)}` : null;
+  const copy = async () => {
+    if (!coords) return;
+    try {
+      await navigator.clipboard.writeText(coords);
+      toast('좌표를 복사했어요');
+    } catch {
+      toast('복사하지 못했어요');
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title="타각 위치">
+      <p className="muted sm">{punch.empName} · {punch.workDate} {punch.punchedAt.slice(11, 19)} {punch.type === 'IN' ? '출근' : '퇴근'}</p>
+      {error && <p className="badge badge--red" role="alert">{error}</p>}
+      {!loc && !self && (
+        <form className="form" onSubmit={(e) => { e.preventDefault(); if (reasonOk && !busy) void open(trimmed); }}>
+          <label className="field">
+            <span className="field__label">열람 사유 (필수, {REASON_MIN}~{REASON_MAX}자)</span>
+            <textarea className="input" aria-label="열람 사유" rows={3} maxLength={REASON_MAX} value={reason}
+              placeholder="예: 반경 밖 판정 이의 신청 확인" onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <p className="muted sm">좌표 원문은 개인위치정보예요. 열 때마다 누가·언제·어느 타각을·왜 봤는지 개인정보 조회 기록에 남아요.</p>
+          <Actions>
+            <button type="button" className="btn btn--ghost" onClick={onClose}>닫기</button>
+            <button type="submit" className="btn btn--primary" disabled={!reasonOk || busy}>위치 열기</button>
+          </Actions>
+        </form>
+      )}
+      {!loc && self && !error && <p className="muted">불러오는 중…</p>}
+      {loc && (
+        <>
+          {loc.status === 'PURGED' ? <p className="badge badge--amber" role="status">보관 기간이 지나 지워졌어요</p>
+            : loc.status === 'NONE' ? <p className="muted" role="status">이 타각에는 저장된 좌표가 없어요</p>
+            : (
+              <dl className="att-punch-location" aria-label="타각 좌표">
+                <dt>위도</dt><dd className="num">{loc.latitude?.toFixed(6)}</dd>
+                <dt>경도</dt><dd className="num">{loc.longitude?.toFixed(6)}</dd>
+                <dt>정확도</dt><dd className="num">{loc.accuracyM == null ? '—' : `${loc.accuracyM}m`}</dd>
+                <dt>측정 시각</dt><dd className="num">{loc.measuredAt ? loc.measuredAt.replace('T', ' ').slice(0, 19) : '—'}</dd>
+                <dt>사업장 기준점까지</dt><dd className="num">{loc.distanceM == null ? '—' : `${loc.distanceM}m`}</dd>
+              </dl>
+            )}
+          <Actions>
+            <button type="button" className="btn btn--ghost" onClick={onClose}>닫기</button>
+            {coords && <button type="button" className="btn btn--primary" onClick={copy}><LuCopy /> 좌표 복사</button>}
+          </Actions>
+        </>
+      )}
+    </Modal>
   );
 }
 

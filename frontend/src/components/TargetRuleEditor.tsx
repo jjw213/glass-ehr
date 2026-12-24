@@ -6,10 +6,13 @@
  * 키보드: 모든 조작은 기본 button·select·input·checkbox 로만 한다(Tab·Space·Enter).
  * 조건·묶음을 추가하면 새 조건의 항목 선택으로, 지우면 바로 앞 조건(없으면 "묶음 추가")으로 초점을 옮긴다.
  */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { codeApi as defaultCodeApi, type CodeApi } from '../api/codes';
+import { employeeSearchApi as defaultSearchApi, type EmployeeSearchApi } from '../api/employeeSearch';
 import { flattenDepts, type FlatDept } from '../api/employees';
-import { orgApi as defaultOrgApi, type EmployeeSummary, type OrgApi } from '../api/org';
+import { orgApi as defaultOrgApi, type OrgApi } from '../api/org';
+import { EmployeePicker } from './EmployeePicker';
+import { OrgTreePicker } from './OrgTreePicker';
 import {
   EMP_STATUS_LABEL, TARGET_CODE_GROUP, TARGET_FIELD_LABEL, TARGET_FIELDS, TENURE_UNIT_LABEL, targetRuleApi as defaultTargetApi,
   validateTargetRule, type SiteOption, type TargetField, type TargetPreview, type TargetRule, type TargetRuleApi, type TargetRuleItem, type TenureUnit,
@@ -24,8 +27,13 @@ export interface TargetRuleEditorProps {
   api?: TargetRuleApi;
   orgApi?: OrgApi;
   codeApi?: CodeApi;
+  /** 개별 포함·제외 사원 검색(#393, 서버에서 50명씩). */
+  searchApi?: EmployeeSearchApi;
   disabled?: boolean;
 }
+
+/** 미리보기 명단을 한 번에 받는 수. 더 보기로 이어 받는다. */
+const PREVIEW_PAGE = 50;
 
 const TENURE_OP_LABEL = { GTE: '이상', LT: '미만' } as const;
 
@@ -142,68 +150,39 @@ function RuleRow({ rule, index, groupIndex, depts, sites, codes, disabled, onCha
         <Checklist {...list} options={Object.entries(EMP_STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
       )}
       {rule.field === 'DEPT' && (
-        <Checklist {...list} options={depts.map((d) => ({ value: d.deptCode, label: d.name, depth: d.depth }))}>
+        <OrgTreePicker label={`${name} 조직`} depts={depts} values={values} disabled={disabled} onToggle={list.onToggle}>
           <label className="check">
             <input type="checkbox" disabled={disabled} checked={rule.includeChildren ?? false}
               onChange={(e) => onChange({ ...rule, includeChildren: e.target.checked })} />
             하위 조직 포함
           </label>
-        </Checklist>
+        </OrgTreePicker>
       )}
     </li>
   );
 }
 
-function EmpList({ title, ids, employees, onChange, disabled }: {
-  title: string; ids: number[]; employees: EmployeeSummary[]; onChange: (ids: number[]) => void; disabled?: boolean;
+/** 개별 포함·제외. 기준일까지 입사한 사람을 퇴직자까지 찾는다(기준일 전에 퇴직한 사원도 넣거나 뺄 수 있게). */
+function EmpList({ title, ids, date, api, onChange, disabled }: {
+  title: string; ids: number[]; date: string; api: EmployeeSearchApi; onChange: (ids: number[]) => void; disabled?: boolean;
 }) {
-  const id = useId();
-  const [pick, setPick] = useState('');
-  const [q, setQ] = useState('');
-  const long = employees.length > LONG_LIST;
-  const byId = useMemo(() => new Map(employees.map((e) => [e.empId, e])), [employees]);
-  const label = (empId: number) => { const e = byId.get(empId); return e ? `${e.name}(${e.empNo})` : `사원 ${empId}`; };
-  const candidates = employees.filter((e) => !ids.includes(e.empId) && (!long || !q.trim() || matches(`${e.name} ${e.empNo}`, q)));
   return (
     <fieldset className="target-emps">
       <legend className="field__label">{title}{ids.length > 0 && ` ${ids.length}명`}</legend>
-      {long && (
-        <input className="input" type="search" placeholder="이름·사번으로 찾기" aria-label={`${title} 사원 찾기`} value={q} disabled={disabled}
-          onChange={(e) => { setQ(e.target.value); setPick(''); }} />
-      )}
-      <div className="target-rule__head">
-        <label className="sr-only" htmlFor={id}>{title}에 넣을 사원</label>
-        <select id={id} className="input" value={pick} disabled={disabled} onChange={(e) => setPick(e.target.value)}>
-          <option value="">{long && q.trim() ? `사원 고르기 (${candidates.length}명)` : '사원 고르기'}</option>
-          {candidates.map((e) => (
-            <option key={e.empId} value={e.empId}>{e.name}({e.empNo})</option>
-          ))}
-        </select>
-        <button type="button" className="btn btn--ghost" disabled={disabled || pick === ''}
-          onClick={() => { onChange([...ids, Number(pick)]); setPick(''); }}>{title}에 추가</button>
-      </div>
-      {ids.length > 0 && (
-        <ul className={ids.length > LONG_LIST ? 'target-emps__list list-box' : 'target-emps__list'}>
-          {ids.map((empId) => (
-            <li key={empId}>
-              {label(empId)}
-              <button type="button" className="btn btn--ghost" aria-label={`${title}에서 ${label(empId)} 빼기`} disabled={disabled}
-                onClick={() => onChange(ids.filter((x) => x !== empId))}>✕</button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <EmployeePicker label={title} value={ids} onChange={onChange} hiredBy={date} includeRetired api={api} disabled={disabled} />
     </fieldset>
   );
 }
 
 export function TargetRuleEditor({
-  value, onChange, date, api = defaultTargetApi, orgApi = defaultOrgApi, codeApi = defaultCodeApi, disabled,
+  value, onChange, date, api = defaultTargetApi, orgApi = defaultOrgApi, codeApi = defaultCodeApi, searchApi = defaultSearchApi, disabled,
 }: TargetRuleEditorProps) {
   const [depts, setDepts] = useState<FlatDept[]>([]);
   const [sites, setSites] = useState<SiteOption[]>([]);
-  const [employees, setEmployees] = useState<EmployeeSummary[]>([]);
   const [preview, setPreview] = useState<TargetPreview | null>(null);
+  const [previewQ, setPreviewQ] = useState('');
+  /** 지금 보이는 명단에 실제로 적용된 검색어. 더 보기는 입력 중인 previewQ 가 아니라 이 값으로 이어 받는다. */
+  const [appliedQ, setAppliedQ] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fieldRefs = useRef(new Map<string, HTMLSelectElement>());
@@ -214,10 +193,6 @@ export function TargetRuleEditor({
   useEffect(() => {
     let alive = true;
     orgApi.tree(date).then((t) => { if (alive) setDepts(flattenDepts(t.roots)); }, () => { if (alive) setDepts([]); });
-    orgApi.employees().then(
-      (l) => { if (alive) setEmployees(l.filter((e) => e.hireDate <= date)); },
-      () => { if (alive) setEmployees([]); },
-    );
     return () => { alive = false; };
   }, [orgApi, date]);
 
@@ -231,6 +206,8 @@ export function TargetRuleEditor({
   useEffect(() => {
     previewRequest.current += 1;
     setPreview(null);
+    setPreviewQ('');
+    setAppliedQ('');
     setError(null);
     setBusy(false);
   }, [value, date]);
@@ -262,15 +239,18 @@ export function TargetRuleEditor({
     setGroups(value.groups.map((g, i) => (i === gi ? { rules } : g)), `${gi}-${Math.max(0, ri - 1)}`);
   };
 
-  const runPreview = async () => {
+  /** page 0 이면 명단을 새로 받고, 아니면(더 보기) 뒤에 붙인다. q 는 명단 안 이름·사번 검색(#393). */
+  const runPreview = async (page = 0, q = '') => {
     const msg = validateTargetRule(value);
     if (msg) { setError(msg); setPreview(null); return; }
     const request = ++previewRequest.current;
     setBusy(true);
     setError(null);
     try {
-      const result = await api.preview(value, date);
-      if (request === previewRequest.current) setPreview(result);
+      const result = page === 0 && !q.trim() ? await api.preview(value, date) : await api.preview(value, date, page, PREVIEW_PAGE, q);
+      if (request !== previewRequest.current) return;
+      if (page === 0) setAppliedQ(q);
+      setPreview((prev) => (page === 0 || !prev?.items || !result.items ? result : { ...result, items: [...prev.items, ...result.items] }));
     } catch (e) {
       if (request === previewRequest.current) setError(e instanceof Error ? e.message : '미리보기를 불러오지 못했어요');
     } finally {
@@ -303,33 +283,48 @@ export function TargetRuleEditor({
         {value.groups.length === 0 ? '조건 묶음 추가' : '또는 조건 묶음 추가'}
       </button>
 
-      <EmpList title="항상 포함" ids={value.include} employees={employees} disabled={disabled}
+      <EmpList title="항상 포함" ids={value.include} date={date} api={searchApi} disabled={disabled}
         onChange={(include) => onChange({ ...value, include, exclude: value.exclude.filter((x) => !include.includes(x)) })} />
-      <EmpList title="항상 제외" ids={value.exclude} employees={employees} disabled={disabled}
+      <EmpList title="항상 제외" ids={value.exclude} date={date} api={searchApi} disabled={disabled}
         onChange={(exclude) => onChange({ ...value, exclude, include: value.include.filter((x) => !exclude.includes(x)) })} />
 
       <div className="target-preview">
-        <button type="button" className="btn btn--primary" disabled={busy} onClick={runPreview}>
-          {busy ? '확인 중…' : `${date} 기준 대상자 미리보기`}
+        <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { setPreviewQ(''); void runPreview(); }}>
+          {busy && !preview ? '확인 중…' : `${date} 기준 대상자 미리보기`}
         </button>
         {error && <p className="badge badge--red" role="alert">{error}</p>}
         <div aria-live="polite">
           {preview && (
+            <p><strong>{preview.count.toLocaleString('ko-KR')}명</strong>이 대상이에요({preview.date} 기준).</p>
+          )}
+        </div>
+        {preview && (preview.items === null
+          ? <p className="muted">명단은 전체 사원 조회 권한이 있을 때만 보여요.</p>
+          : (
             <>
-              <p><strong>{preview.count.toLocaleString('ko-KR')}명</strong>이 대상이에요({preview.date} 기준).</p>
-              {preview.items === null
-                ? <p className="muted">명단은 전체 사원 조회 권한이 있을 때만 보여요.</p>
-                : preview.items.length > 0 && (
+              {(preview.count > LONG_LIST || previewQ || appliedQ) && (
+                <div className="target-rule__find">
+                  <input className="input" type="search" placeholder="이름·사번으로 찾기 (Enter)" aria-label="대상자 명단 찾기" value={previewQ}
+                    onChange={(e) => setPreviewQ(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void runPreview(0, previewQ); } }} />
+                  <button type="button" className="btn btn--ghost" disabled={busy} onClick={() => { void runPreview(0, previewQ); }}>찾기</button>
+                </div>
+              )}
+              {preview.items.length > 0
+                ? (
                   <ul className={preview.items.length > LONG_LIST ? 'target-preview__list list-box' : 'target-preview__list'}>
                     {preview.items.map((e) => <li key={e.empId}>{e.name} · {e.empNo}{e.deptName ? ` · ${e.deptName}` : ''}</li>)}
                   </ul>
-                )}
-              {preview.items !== null && preview.count > preview.items.length && (
-                <p className="muted">앞 {preview.items.length}명만 보여요.</p>
+                )
+                : appliedQ.trim() !== '' && <p className="muted">찾는 대상자가 없어요</p>}
+              {(preview.matched ?? preview.count) > preview.items.length && (
+                <button type="button" className="btn btn--ghost target-preview__more" disabled={busy}
+                  onClick={() => { void runPreview(Math.ceil(preview.items!.length / PREVIEW_PAGE), appliedQ); }}>
+                  더 보기 ({preview.items.length.toLocaleString('ko-KR')}/{(preview.matched ?? preview.count).toLocaleString('ko-KR')}명)
+                </button>
               )}
             </>
-          )}
-        </div>
+          ))}
       </div>
     </section>
   );

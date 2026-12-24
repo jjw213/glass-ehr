@@ -106,7 +106,7 @@ export function PrivacyLogViewer({ api, today }: { api: PrivacyLogApi; today: st
 
       <Card i={1}>
         <CardHead title="조회 조건" sub="기간은 한 번에 1년까지 볼 수 있어요" right={<LuShieldCheck className="muted" />} />
-        <form className="form" onSubmit={submit} noValidate aria-label="로그 조회 조건">
+        <form className="form form--filters" onSubmit={submit} noValidate aria-label="로그 조회 조건">
           <label className="field">
             <span className="field__label">시작 날짜</span>
             <input className="input" type="date" value={draft.from} onChange={set('from')} />
@@ -139,7 +139,7 @@ export function PrivacyLogViewer({ api, today }: { api: PrivacyLogApi; today: st
         ) : page ? (
           <table className="code-table">
             <thead>
-              <tr><th>일시</th><th>조회한 사람</th><th className="hide-sm">역할</th><th>대상 사원</th><th>항목</th><th>행위</th><th>결과</th><th className="hide-sm">접속 IP</th></tr>
+              <tr><th>일시</th><th>조회한 사람</th><th className="hide-sm">역할</th><th>대상 사원</th><th>항목</th><th>행위</th><th>결과</th><th>사유</th><th className="hide-sm">접속 IP</th></tr>
             </thead>
             <tbody>
               {page.rows.map((r, i) => (
@@ -148,9 +148,10 @@ export function PrivacyLogViewer({ api, today }: { api: PrivacyLogApi; today: st
                   <td>{r.accessorId}</td>
                   <td className="hide-sm">{r.accessorRoles ?? ''}</td>
                   <td>{r.targetEmpId ?? '-'}</td>
-                  <td>{labelOf(ITEM_LABEL, r.item)}{r.purpose ? ` (${labelOf(PURPOSE_LABEL, r.purpose)})` : ''}</td>
+                  <td>{labelOf(ITEM_LABEL, r.item)}{r.purpose ? ` (${labelOf(PURPOSE_LABEL, r.purpose)})` : ''}{r.targetPunchId != null ? ` · 타각 ${r.targetPunchId}` : ''}</td>
                   <td>{labelOf(ACTION_LABEL, r.action)}</td>
                   <td><Badge tone={r.result === 'SUCCESS' ? 'green' : r.result === 'DENIED' ? 'red' : 'amber'}>{labelOf(RESULT_LABEL, r.result)}</Badge></td>
+                  <td>{r.reason ?? ''}</td>
                   <td className="hide-sm">{r.clientIp ?? ''}</td>
                 </tr>
               ))}
