@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react';
 import { LuChevronLeft, LuChevronRight, LuDownload } from 'react-icons/lu';
 import { Badge, Card, CardHead, PageHead, Segmented, cx } from '../components/ui';
+import { Actions } from '../components/ui/Actions';
+import { DateField } from '../components/ui/DateFields';
 import {
-  DAY_KIND_LABEL, TODAY_LABEL, attendanceStatusApi, firstWeekday, hm, shiftMonth, timeOf,
-  type AttendanceStatusApi, type CalendarDay, type LeaveMark, type MyMonth, type TeamMonth, type TeamToday, type TodayStatus,
+  CHECK_LABEL, DAY_KIND_LABEL, GEO_LABEL, SOURCE_LABEL, TODAY_LABEL, attendanceStatusApi, firstWeekday, hm, shiftMonth, timeOf, weekOf,
+  type AttendanceStatusApi, type CalendarDay, type GeoStatus, type LeaveMark, type MyMonth, type PunchCheck, type PunchPage, type PunchQuery,
+  type PunchRow, type PunchSourceFilter, type TeamMonth, type TeamToday, type TodayStatus,
 } from '../api/attendanceStatus';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
 import { canSeeDashboard } from '../api/types';
 import { seoulToday } from '../lib/orgTree';
 import { useData, useStore } from '../state/store';
 
-const TABS = ['내 근태', '팀 현황'] as const;
+const TABS = ['내 근태', '팀 현황', '타각 기록'] as const;
 type Tab = (typeof TABS)[number];
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 const STATUS_TONE: Record<TodayStatus, 'green' | 'blue' | 'amber' | 'red' | 'neutral'> = { WORKING: 'green', DONE: 'blue', LEAVE: 'amber', NOT_IN: 'red', OFF: 'neutral' };
@@ -33,7 +36,9 @@ export function AttendanceStatusPage({ api = attendanceStatusApi, save = saveFil
         sub={team ? '내 월간 근태와 부서원의 오늘·월간 근태를 확인하세요' : '월간 출퇴근·휴가·연장근로를 확인하세요'}
         right={team ? <Segmented options={TABS} value={tab} onChange={setTab} small /> : undefined}
       />
-      {team && tab === '팀 현황' ? <TeamStatus api={api} save={save} /> : <MyCalendar api={api} />}
+      {team && tab === '팀 현황' ? <TeamStatus api={api} save={save} />
+        : team && tab === '타각 기록' ? <PunchLog api={api} save={save} />
+        : <MyCalendar api={api} empId={me.empId} />}
     </>
   );
 }
@@ -50,7 +55,7 @@ function MonthNav({ month, onChange }: { month: string; onChange: (m: string) =>
 
 // ---------------------------------------------------------------- 개인 캘린더
 
-function MyCalendar({ api }: { api: AttendanceStatusApi }) {
+function MyCalendar({ api, empId }: { api: AttendanceStatusApi; empId: number | null }) {
   const [month, setMonth] = useState(() => seoulToday().slice(0, 7));
   const [data, setData] = useState<MyMonth | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +105,7 @@ function MyCalendar({ api }: { api: AttendanceStatusApi }) {
           )}
       </Card>
       <Card i={2} className="att-day-card">
-        {day ? <DayDetail d={day} /> : <CardHead title="일별 상세" sub="캘린더에서 날짜를 누르세요" />}
+        {day ? <DayDetail d={day} api={api} empId={empId} /> :<CardHead title="일별 상세" sub="캘린더에서 날짜를 누르세요" />}
       </Card>
     </div>
   );
@@ -116,8 +121,20 @@ function dayLabel(d: CalendarDay) {
   return p.join(', ');
 }
 
-function DayDetail({ d }: { d: CalendarDay }) {
+function DayDetail({ d, api, empId }: { d: CalendarDay; api: AttendanceStatusApi; empId: number | null }) {
   const row = (k: string, v: string) => <div><dt>{k}</dt><dd>{v || '—'}</dd></div>;
+  const [punches, setPunches] = useState<PunchRow[] | null>(null);
+  const [punchError, setPunchError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setPunches(null); setPunchError(null);
+    // 사원 정보가 없는 계정(시스템 관리자 등)은 타각이 없다.
+    if (empId == null) { setPunches([]); return () => { alive = false; }; }
+    // 본인 것만(empId): 법인 전체 조회 권한자도 내 달력에서는 내 타각만 본다.
+    api.punches({ from: d.date, to: d.date, empId }, 0)
+      .then((p) => { if (alive) setPunches(p.rows); }, (e: unknown) => { if (alive) setPunchError(errText(e, '타각 기록을 불러오지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, d.date, empId]);
   return (
     <>
       <CardHead title={`${d.date} 상세`} sub={d.dayKind ? DAY_KIND_LABEL[d.dayKind] ?? d.dayKind : undefined} />
@@ -134,7 +151,172 @@ function DayDetail({ d }: { d: CalendarDay }) {
         ? <p className="muted sm att-note" role="note">{PROVISIONAL_NOTE}</p>
         : !d.calculated && (d.firstIn || d.lastOut) && <p className="muted sm">아직 일별 집계 전이에요. 집계가 끝나면 근무시간이 표시돼요</p>}
       {d.issues && <p className="badge badge--amber" role="note">확인 필요: {d.issues}</p>}
+      <h3 className="att-punch-day__title">그날 타각</h3>
+      {punchError ? <p className="badge badge--red" role="alert">{punchError}</p>
+        : !punches ? <p className="muted sm">불러오는 중…</p>
+        : punches.length === 0 ? <p className="muted sm">타각 기록이 없어요</p>
+        : (
+          <ul className="att-punch-day" aria-label="그날 타각">
+            {punches.map((p) => (
+              <li key={p.punchId}>
+                <strong className="num">{p.punchedAt.slice(11, 16)}</strong> {p.type === 'IN' ? '출근' : '퇴근'}
+                <span className="muted sm"> · {SOURCE_LABEL[p.source] ?? p.source}</span>
+                <PunchMarks p={p} />
+              </li>
+            ))}
+          </ul>
+        )}
     </>
+  );
+}
+
+const GEO_TONE: Record<GeoStatus, 'green' | 'red' | 'amber' | 'neutral'> = {
+  INSIDE: 'green', OUTSIDE: 'red', UNCERTAIN: 'amber', NO_CONSENT: 'neutral', UNAVAILABLE: 'neutral', NO_SITE: 'neutral',
+};
+
+/** GPS 판정·거리·정확도·조작 의심·점검·정정 표시. 좌표 원문은 없다. */
+function PunchMarks({ p }: { p: PunchRow }) {
+  return (
+    <span className="att-punch-marks">
+      {p.geoStatus && <Badge tone={GEO_TONE[p.geoStatus]}>{GEO_LABEL[p.geoStatus]}</Badge>}
+      {p.distanceM != null && <span className="muted sm">거리 {p.distanceM}m</span>}
+      {p.accuracyM != null && <span className="muted sm">정확도 {p.accuracyM}m</span>}
+      {p.mocked && <Badge tone="red">위치 조작 의심</Badge>}
+      {p.check && <Badge tone="amber">{CHECK_LABEL[p.check] ?? p.check}</Badge>}
+      {p.corrected && <Badge tone="blue">정정 반영</Badge>}
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------- 타각 기록(#394)
+
+const QUICK = ['전체', '반경 밖·정확도 미달만'] as const;
+const SOURCE_OPTIONS: Array<[PunchSourceFilter | '', string]> = [['', '출처 전체'], ['WEB', '웹'], ['MOBILE', '휴대폰'], ['IMPORT', '외부 가져오기']];
+const CHECK_OPTIONS: Array<[PunchCheck | '', string]> = [['', '점검 전체'], ['ANY', '점검 있는 것'], ['DUPLICATE_IN', '중복 출근'], ['OUT_WITHOUT_IN', '출근 없는 퇴근']];
+
+/**
+ * 타각 원본 목록. 첫 화면은 이번 주(월~일)·내가 볼 수 있는 범위(서버가 법인 전체·맡은 부서·본인으로 가린다).
+ * 다른 사람 기록 조회·내려받기는 서버가 사원마다 개인정보 조회 기록을 남긴다.
+ */
+function PunchLog({ api, save }: { api: AttendanceStatusApi; save: (f: DownloadedFile) => void }) {
+  const { toast } = useStore();
+  const [range, setRange] = useState(() => weekOf(seoulToday()));
+  const [deptId, setDeptId] = useState<number | null>(null);
+  const [source, setSource] = useState<PunchSourceFilter | ''>('');
+  const [check, setCheck] = useState<PunchCheck | ''>('');
+  const [quick, setQuick] = useState<(typeof QUICK)[number]>('전체');
+  const [page, setPage] = useState(0);
+  const [data, setData] = useState<PunchPage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const query: PunchQuery = {
+    from: range.from, to: range.to, deptId, source: source || null, check: check || null,
+    geo: quick === '전체' ? undefined : ['OUTSIDE', 'UNCERTAIN'],
+  };
+  const key = JSON.stringify(query);
+
+  useEffect(() => {
+    let alive = true;
+    setData(null); setError(null);
+    api.punches(JSON.parse(key) as PunchQuery, page)
+      .then((p) => { if (alive) setData(p); }, (e: unknown) => { if (alive) setError(errText(e, '타각 기록을 불러오지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, key, page]);
+
+  const change = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(0); };
+  const download = async () => {
+    setBusy(true);
+    try {
+      save(await api.exportPunches(query));
+      toast('내려받았어요. 내려받기 기록이 남아요');
+    } catch (e) {
+      toast(errText(e, '내려받지 못했어요'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+
+  return (
+    <Card i={1}>
+      <CardHead title="타각 기록" sub="출퇴근 원본과 휴대폰 GPS 판정이에요. 기간은 최대 1개월까지 볼 수 있어요" />
+      <div className="form form--filters" role="group" aria-label="타각 기록 조회 조건">
+        <label className="field">
+          <span className="field__label">시작 날짜</span>
+          <DateField aria-label="시작 날짜" value={range.from} onChange={(v) => change(setRange)({ ...range, from: v })} />
+        </label>
+        <label className="field">
+          <span className="field__label">끝 날짜</span>
+          <DateField aria-label="끝 날짜" value={range.to} onChange={(v) => change(setRange)({ ...range, to: v })} />
+        </label>
+        {data && data.depts.length > 0 && (
+          <label className="field">
+            <span className="field__label">부서</span>
+            <select className="input" aria-label="부서" value={deptId ?? ''} onChange={(e) => change(setDeptId)(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">{data.scope === 'ALL' ? '법인 전체' : '맡은 부서 전체'}</option>
+              {data.depts.map((d) => <option key={d.deptId} value={d.deptId}>{d.name}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="field">
+          <span className="field__label">출처</span>
+          <select className="input" aria-label="출처" value={source} onChange={(e) => change(setSource)(e.target.value as PunchSourceFilter | '')}>
+            {SOURCE_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field__label">점검</span>
+          <select className="input" aria-label="점검" value={check} onChange={(e) => change(setCheck)(e.target.value as PunchCheck | '')}>
+            {CHECK_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="att-punch-bar">
+        <Segmented options={QUICK} value={quick} onChange={change(setQuick)} small label="GPS 빠른 필터" />
+        <Actions>
+          <button type="button" className="btn btn--ghost" disabled={busy || !data} onClick={download}><LuDownload /> 엑셀(CSV) 내려받기</button>
+        </Actions>
+      </div>
+      {error ? <p className="badge badge--red" role="alert">{error}</p>
+        : !data ? <p className="muted">불러오는 중…</p>
+        : data.rows.length === 0 ? <p className="muted">조건에 맞는 타각 기록이 없어요</p>
+        : (
+          <>
+            <p className="muted sm">{data.total}건</p>
+            <div className="table-wrap">
+              <table className="code-table table--cards" aria-label="타각 기록">
+                <thead><tr><th>사원 · 근무일</th><th>시각</th><th>구분</th><th>출처</th><th>GPS 판정</th><th>거리(m)</th><th>정확도(m)</th><th>표시</th></tr></thead>
+                <tbody>
+                  {data.rows.map((p) => (
+                    <tr key={p.punchId}>
+                      <td className="table__main">{p.empName} <span className="muted sm">{p.empNo} · {p.workDate}</span></td>
+                      <td className="num" data-label="시각">{p.punchedAt.slice(11, 19)}</td>
+                      <td data-label="구분">{p.type === 'IN' ? '출근' : '퇴근'}</td>
+                      <td data-label="출처">{SOURCE_LABEL[p.source] ?? p.source}</td>
+                      <td data-label="GPS 판정">{p.geoStatus ? <Badge tone={GEO_TONE[p.geoStatus]}>{GEO_LABEL[p.geoStatus]}</Badge> : '—'}</td>
+                      <td className="num" data-label="거리(m)">{p.distanceM ?? '—'}</td>
+                      <td className="num" data-label="정확도(m)">{p.accuracyM ?? '—'}</td>
+                      <td data-label="표시">
+                        {p.mocked && <Badge tone="red">위치 조작 의심</Badge>}
+                        {p.check && <> <Badge tone="amber">{CHECK_LABEL[p.check] ?? p.check}</Badge></>}
+                        {p.corrected && <> <Badge tone="blue">정정 반영</Badge></>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {pages > 1 && (
+              <Actions label="쪽 넘기기">
+                <span className="muted sm">{page + 1} / {pages}쪽</span>
+                <button type="button" className="btn btn--ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>이전</button>
+                <button type="button" className="btn btn--ghost" disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>다음</button>
+              </Actions>
+            )}
+          </>
+        )}
+    </Card>
   );
 }
 
