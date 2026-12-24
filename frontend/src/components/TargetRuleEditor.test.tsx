@@ -177,7 +177,11 @@ describe('TargetRuleEditor', () => {
     expect(host.querySelectorAll('.target-preview__list li')).toHaveLength(100);
     expect(preview).toHaveBeenLastCalledWith(latest, DATE, 1, 50, '');
     const find = host.querySelector<HTMLInputElement>('[aria-label="대상자 명단 찾기"]')!;
+    // 검색어를 입력만 하고 찾기 전에 더 보기를 누르면, 지금 명단에 적용된 검색어(없음)로 이어 받는다.
     await act(async () => { type(find, 'E0999'); });
+    await click(button('더 보기 (100/1,000명)'));
+    expect(preview).toHaveBeenLastCalledWith(latest, DATE, 2, 50, '');
+    expect(host.querySelectorAll('.target-preview__list li')).toHaveLength(150);
     await click(button('찾기'));
     expect([...host.querySelectorAll('.target-preview__list li')].map((l) => l.textContent)).toEqual(['가짜사원999 · E0999']);
     expect(host.textContent).toContain('1,000명이 대상이에요');

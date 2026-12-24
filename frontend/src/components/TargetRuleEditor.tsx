@@ -181,6 +181,8 @@ export function TargetRuleEditor({
   const [sites, setSites] = useState<SiteOption[]>([]);
   const [preview, setPreview] = useState<TargetPreview | null>(null);
   const [previewQ, setPreviewQ] = useState('');
+  /** 지금 보이는 명단에 실제로 적용된 검색어. 더 보기는 입력 중인 previewQ 가 아니라 이 값으로 이어 받는다. */
+  const [appliedQ, setAppliedQ] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fieldRefs = useRef(new Map<string, HTMLSelectElement>());
@@ -205,6 +207,7 @@ export function TargetRuleEditor({
     previewRequest.current += 1;
     setPreview(null);
     setPreviewQ('');
+    setAppliedQ('');
     setError(null);
     setBusy(false);
   }, [value, date]);
@@ -246,6 +249,7 @@ export function TargetRuleEditor({
     try {
       const result = page === 0 && !q.trim() ? await api.preview(value, date) : await api.preview(value, date, page, PREVIEW_PAGE, q);
       if (request !== previewRequest.current) return;
+      if (page === 0) setAppliedQ(q);
       setPreview((prev) => (page === 0 || !prev?.items || !result.items ? result : { ...result, items: [...prev.items, ...result.items] }));
     } catch (e) {
       if (request === previewRequest.current) setError(e instanceof Error ? e.message : '미리보기를 불러오지 못했어요');
@@ -298,7 +302,7 @@ export function TargetRuleEditor({
           ? <p className="muted">명단은 전체 사원 조회 권한이 있을 때만 보여요.</p>
           : (
             <>
-              {(preview.count > LONG_LIST || previewQ) && (
+              {(preview.count > LONG_LIST || previewQ || appliedQ) && (
                 <div className="target-rule__find">
                   <input className="input" type="search" placeholder="이름·사번으로 찾기 (Enter)" aria-label="대상자 명단 찾기" value={previewQ}
                     onChange={(e) => setPreviewQ(e.target.value)}
@@ -312,10 +316,10 @@ export function TargetRuleEditor({
                     {preview.items.map((e) => <li key={e.empId}>{e.name} · {e.empNo}{e.deptName ? ` · ${e.deptName}` : ''}</li>)}
                   </ul>
                 )
-                : previewQ.trim() !== '' && <p className="muted">찾는 대상자가 없어요</p>}
+                : appliedQ.trim() !== '' && <p className="muted">찾는 대상자가 없어요</p>}
               {(preview.matched ?? preview.count) > preview.items.length && (
                 <button type="button" className="btn btn--ghost target-preview__more" disabled={busy}
-                  onClick={() => { void runPreview(Math.ceil(preview.items!.length / PREVIEW_PAGE), previewQ); }}>
+                  onClick={() => { void runPreview(Math.ceil(preview.items!.length / PREVIEW_PAGE), appliedQ); }}>
                   더 보기 ({preview.items.length.toLocaleString('ko-KR')}/{(preview.matched ?? preview.count).toLocaleString('ko-KR')}명)
                 </button>
               )}
