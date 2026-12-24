@@ -1,5 +1,6 @@
 package com.glassehr.attendance;
 
+import com.glassehr.attendance.AnnualLeaveAllocator.Pool;
 import com.glassehr.dataimport.DataImportException;
 import com.glassehr.dataimport.ImportColumn;
 import com.glassehr.dataimport.ImportRow;
@@ -33,14 +34,16 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
 /**
- * 외부 근태 가져오기 1(#356): 기존 근태시스템에서 내려받은 일별 근무 데이터(사원 × 날짜 한 행)를 출퇴근 기록(source IMPORT)으로
+ * 외부 근태 가져오기(#356·#357): 기존 근태시스템에서 내려받은 일별 근무 데이터(사원 × 날짜 한 행)를 Glass HR 기록으로
  * 저장한다. 데이터 가져오기 공통(#206: 양식 → 미리보기 → 확정 → 묶음 되돌리기)을 쓴다.
  * <ul>
  *   <li>근무 시간 집계는 Glass HR 규칙 하나로 한다: 확정 뒤 가져온 사원·기간을 기존 재계산({@link DailySummaryBoardService#recalculateBulk})으로
  *       다시 계산한다(마감 월 제외). 외부 시스템이 계산한 분(대조용 열)은 att_import_row 에만 남긴다(가져오기 3 대조용).</li>
- *   <li>이 단계에서는 근무구분이 출근(WORK)·휴일근무(HOLIDAY_WORK)인 행만 저장한다. 휴가·결근·휴무 행과 휴가 칸이 있는 행은
- *       "가져오기 2 이후 지원" 오류로 확정을 막는다.</li>
- *   <li>같은 사원·날짜를 다시 가져오면 이전 가져오기 기록(IMPORT)만 지우고 새로 넣는다. 웹·휴대폰 기록은 지우지 않는다.</li>
+ *   <li>근무구분별 기록(#357): 출근·휴일근무 = 출퇴근 기록(source IMPORT), 간주 = 그 날을 근무일정대로 인정(att_import_day,
+ *       출퇴근 시각은 쓰지 않는다), 휴가 = 승인된 가져온 휴가(결재 없음, 잔여 차감은 법인 설정), 결근 = 승인된 근태 예외 신청(ABSENT),
+ *       휴무 = 기록 없음. 근태구분 열 = 근태 구분 사용 기록(attendance_type_use), 휴게 열 = 그 날 휴게(없으면 근무유형 휴게),
+ *       연장승인 열 = 승인된 연장·휴일근로 신청(법인 설정).</li>
+ *   <li>같은 사원·날짜를 다시 가져오면 이전 가져오기 기록만 지우거나 취소하고 새로 넣는다. 직접 찍은 기록·직접 신청한 건은 그대로 둔다.</li>
  * </ul>
  */
 @Component
@@ -59,26 +62,52 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
             "근태시스템의 사번(매핑이 없으면 Glass HR 사번으로 찾아요)", "X0001", true);
     static final ImportColumn WORK_DATE = new ImportColumn("날짜", true, "근무일 YYYY-MM-DD", "2099-03-02", true);
     static final ImportColumn WORK_TYPE = new ImportColumn("근무구분", true,
-            "출근·휴일근무(또는 매핑한 외부 코드). 휴가·결근·휴무는 가져오기 2 이후 지원", "출근", true);
-    static final ImportColumn IN_TIME = new ImportColumn("출근시각", false, "HH:MM", "09:00", true);
+            "출근·휴일근무·간주·휴가·결근·휴무(또는 매핑한 외부 코드)", "출근", true);
+    static final ImportColumn IN_TIME = new ImportColumn("출근시각", false, "HH:MM. 간주 날은 써도 실적에 쓰지 않아요", "09:00",
+            true);
     static final ImportColumn OUT_TIME = new ImportColumn("퇴근시각", false,
             "HH:MM. 자정을 넘기면 '익일 02:30' 또는 '26:30'", "18:00", true);
-    static final ImportColumn LEAVE_TYPE = new ImportColumn("휴가종류", false, "가져오기 2 이후 지원", "", false);
-    static final ImportColumn LEAVE_UNIT = new ImportColumn("휴가단위", false, "종일·오전반차·오후반차·시간", "", false);
+    static final ImportColumn LEAVE_TYPE = new ImportColumn("휴가종류", false,
+            "휴가종류(또는 매핑한 외부 코드). 반차·시간 휴가는 근무구분 출근·간주와 함께 써요", "", true);
+    static final ImportColumn LEAVE_UNIT = new ImportColumn("휴가단위", false, "종일·오전반차·오후반차·시간", "", true);
     static final ImportColumn LEAVE_MINUTES = new ImportColumn("휴가시간(분)", false, "휴가단위가 시간일 때 분", "", false);
     static final ImportColumn CONTRACT_MIN = new ImportColumn("소정(분)", false, "대조용(선택) 0~1440", "", false);
     static final ImportColumn BASIC_MIN = new ImportColumn("기본(분)", false, "대조용(선택) 0~1440", "", false);
     static final ImportColumn OVERTIME_MIN = new ImportColumn("연장(분)", false, "대조용(선택) 0~1440", "", false);
     static final ImportColumn NIGHT_MIN = new ImportColumn("야간(분)", false, "대조용(선택) 0~1440", "", false);
     static final ImportColumn HOLIDAY_MIN = new ImportColumn("휴일(분)", false, "대조용(선택) 0~1440", "", false);
+    static final ImportColumn BREAK_START = new ImportColumn("휴게시작", false,
+            "HH:MM(선택). 비우면 근무유형 휴게를 써요", "", false);
+    static final ImportColumn BREAK_END = new ImportColumn("휴게끝", false, "HH:MM(선택). 자정을 넘기면 '익일 00:30'", "",
+            false);
+    static final ImportColumn OT_APPROVED = new ImportColumn("연장승인", false,
+            "Y면 승인된 연장·휴일근로 신청으로 함께 등록(법인 설정)", "", true);
+    static final ImportColumn ATT_TYPE = new ImportColumn("근태구분", false,
+            "출장·외근·재택·교육 등 근태 구분 코드(또는 매핑한 외부 코드)", "", true);
+    static final ImportColumn ATT_UNIT = new ImportColumn("근태단위", false, "종일·오전반일·오후반일·시간(비우면 종일)", "",
+            false);
+    static final ImportColumn ATT_MINUTES = new ImportColumn("근태시간(분)", false, "근태단위가 시간일 때 분", "", false);
+    // 가져오기 1 양식에 #357 열을 뒤에 붙인다(예전 파일도 그대로 올릴 수 있다).
     private static final List<ImportColumn> COLUMNS = List.of(EXT_EMP_NO, WORK_DATE, WORK_TYPE, IN_TIME, OUT_TIME,
-            LEAVE_TYPE, LEAVE_UNIT, LEAVE_MINUTES, CONTRACT_MIN, BASIC_MIN, OVERTIME_MIN, NIGHT_MIN, HOLIDAY_MIN);
+            LEAVE_TYPE, LEAVE_UNIT, LEAVE_MINUTES, CONTRACT_MIN, BASIC_MIN, OVERTIME_MIN, NIGHT_MIN, HOLIDAY_MIN,
+            BREAK_START, BREAK_END, OT_APPROVED, ATT_TYPE, ATT_UNIT, ATT_MINUTES);
+
+    static final String WORK = "WORK";
+    static final String HOLIDAY_WORK = "HOLIDAY_WORK";
+    static final String DEEMED = "DEEMED";
+    static final String LEAVE = "LEAVE";
+    static final String ABSENT = "ABSENT";
+    static final String OFF = "OFF";
 
     /** 매핑 없이도 알아보는 Glass HR 근무구분 이름. */
-    static final Map<String, String> BUILTIN_WORK_TYPES = Map.of("출근", "WORK", "휴일근무", "HOLIDAY_WORK",
-            "휴가", "LEAVE", "결근", "ABSENT", "휴무", "OFF");
-    static final Set<String> STORED_WORK_TYPES = Set.of("WORK", "HOLIDAY_WORK");
-    static final Set<String> LEAVE_UNITS = Set.of("종일", "오전반차", "오후반차", "시간");
+    static final Map<String, String> BUILTIN_WORK_TYPES = Map.of("출근", WORK, "휴일근무", HOLIDAY_WORK, "간주", DEEMED,
+            "휴가", LEAVE, "결근", ABSENT, "휴무", OFF);
+    /** 출퇴근 시각이 꼭 있어야 하는 근무구분. */
+    static final Set<String> PUNCH_WORK_TYPES = Set.of(WORK, HOLIDAY_WORK);
+    static final Map<String, LeaveRequest.Unit> LEAVE_UNITS = Map.of("종일", LeaveRequest.Unit.DAY,
+            "오전반차", LeaveRequest.Unit.HALF_AM, "오후반차", LeaveRequest.Unit.HALF_PM, "시간", LeaveRequest.Unit.HOUR);
+    static final Map<String, String> TYPE_UNITS = Map.of("종일", "DAY", "오전반일", "HALF_AM", "오후반일", "HALF_PM",
+            "시간", "HOUR");
 
     private static final Pattern TIME = Pattern.compile("^(익일\\s*|\\+1\\s*)?(\\d{1,2}):(\\d{2})$");
     private static final int MAX_MINUTES = 1440;
@@ -87,33 +116,46 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
     static final int CONFLICT_DIRECT_FIRST = 1;
     static final int CONFLICT_ERROR = 2;
 
+    /** 법인 설정 ATTENDANCE_IMPORT_OVERTIME_APPROVAL. */
+    static final int OT_IMPORT = 0;
+    static final int OT_NO_FLAG = 2;
+
     private final ExternalAttendanceStore store;
     private final EmployeeRepository employees;
     private final WorkPeriodGuard periods;
     private final EnterSettingService settings;
     private final DailySummaryBoardService board;
+    private final ExternalAttendanceRecords records;
     private final Clock clock;
 
     @Autowired
     public ExternalAttendanceImportTarget(ExternalAttendanceStore store, EmployeeRepository employees,
-            WorkPeriodGuard periods, EnterSettingService settings, DailySummaryBoardService board) {
-        this(store, employees, periods, settings, board, Clock.system(ZoneId.of("Asia/Seoul")));
+            WorkPeriodGuard periods, EnterSettingService settings, DailySummaryBoardService board,
+            ExternalAttendanceRecords records) {
+        this(store, employees, periods, settings, board, records, Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     ExternalAttendanceImportTarget(ExternalAttendanceStore store, EmployeeRepository employees,
-            WorkPeriodGuard periods, EnterSettingService settings, DailySummaryBoardService board, Clock clock) {
+            WorkPeriodGuard periods, EnterSettingService settings, DailySummaryBoardService board,
+            ExternalAttendanceRecords records, Clock clock) {
         this.store = store;
         this.employees = employees;
         this.periods = periods;
         this.settings = settings;
         this.board = board;
+        this.records = records;
         this.clock = clock.withZone(ZoneId.of("Asia/Seoul"));
     }
 
-    /** 검사를 통과한 한 행. out 은 없을 수 있다(퇴근 미기록). */
+    /**
+     * 검사를 통과한 한 행. out 은 없을 수 있다(퇴근 미기록). leave 가 있으면 휴가(leaveUnit·leaveMinutes), typeCode 가
+     * 있으면 근태 구분 사용(typeUnit DAY·HALF_AM·HALF_PM·HOUR, typeMinutes), breakStart·breakEnd 는 행의 휴게.
+     */
     public record Item(long empId, String empNo, LocalDate date, String workType, LocalDateTime in,
             LocalDateTime out, Integer contractMinutes, Integer basicMinutes, Integer overtimeMinutes,
-            Integer nightMinutes, Integer holidayMinutes) {
+            Integer nightMinutes, Integer holidayMinutes, ExternalAttendanceRecords.LeaveSpec leave,
+            LeaveRequest.Unit leaveUnit, Integer leaveMinutes, String typeCode, String typeUnit, Integer typeMinutes,
+            LocalDateTime breakStart, LocalDateTime breakEnd, boolean overtimeApproved) {
     }
 
     @Override
@@ -141,15 +183,20 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
         Map<String, Optional<Employee>> byExt = new HashMap<>();
         Map<String, String> workTypeMap = new HashMap<>();
         Map<String, String> leaveTypeMap = new HashMap<>();
+        Map<String, String> attTypeMap = new HashMap<>();
         for (ExternalAttendanceStore.CodeMap m : store.codeMaps(enterCd)) {
             if (ExternalAttendanceMappingService.WORK_TYPE.equals(m.kind())) {
                 workTypeMap.put(m.extValue(), m.targetValue());
             } else if (ExternalAttendanceMappingService.LEAVE_TYPE.equals(m.kind())) {
                 leaveTypeMap.put(m.extValue(), m.targetValue());
+            } else {
+                attTypeMap.put(m.extValue(), m.targetValue());
             }
         }
         Map<YearMonth, Boolean> locked = new HashMap<>();
         Map<LocalDate, Integer> conflictPolicy = new HashMap<>();
+        // 같은 파일의 휴가는 사원·종류별 발생분에 차례로 담아 잔여를 본다.
+        Map<String, List<Pool>> pools = new HashMap<>();
         Set<String> seen = new HashSet<>();
         Set<Long> empIds = new HashSet<>();
         List<ImportRow> dated = new ArrayList<>();
@@ -173,20 +220,21 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                     workType = workTypeMap.getOrDefault(workTypeText, BUILTIN_WORK_TYPES.get(workTypeText));
                     if (workType == null) {
                         row.error("매핑 없는 근무구분이에요: " + workTypeText + " (근무구분 매핑을 먼저 저장해 주세요)");
-                    } else if (!STORED_WORK_TYPES.contains(workType)) {
-                        row.error("근무구분 " + workTypeText + "(휴가·결근·휴무)은 가져오기 2 이후 지원해요");
                     }
                 }
-                checkLeave(enterCd, row, leaveTypeMap);
                 Integer[] recon = {minutes(row, CONTRACT_MIN), minutes(row, BASIC_MIN), minutes(row, OVERTIME_MIN),
                     minutes(row, NIGHT_MIN), minutes(row, HOLIDAY_MIN)};
 
                 LocalDateTime in = null;
                 LocalDateTime out = null;
+                LocalDateTime breakStart = null;
+                LocalDateTime breakEnd = null;
+                boolean hasTime = row.text(IN_TIME) != null || row.text(OUT_TIME) != null;
                 if (date != null) {
                     in = time(row, IN_TIME, date, false);
                     out = time(row, OUT_TIME, date, true);
-                    if (row.text(IN_TIME) == null && workType != null && STORED_WORK_TYPES.contains(workType)) {
+                    if (row.text(IN_TIME) == null && ((workType != null && PUNCH_WORK_TYPES.contains(workType))
+                            || (LEAVE.equals(workType) && row.text(OUT_TIME) != null))) {
                         row.error("출근시각을 써 주세요");
                     }
                     if (in != null && out != null && !out.isAfter(in)) {
@@ -195,6 +243,110 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                     if (in != null && out != null && ChronoUnit.MINUTES.between(in, out) > MAX_MINUTES) {
                         row.error("출근부터 퇴근까지 24시간을 넘을 수 없어요");
                     }
+                    breakStart = time(row, BREAK_START, date, true);
+                    breakEnd = time(row, BREAK_END, date, true);
+                    if ((row.text(BREAK_START) == null) != (row.text(BREAK_END) == null)) {
+                        row.error("휴게시작과 휴게끝을 함께 써 주세요");
+                    } else if (breakStart != null && breakEnd != null && !breakEnd.isAfter(breakStart)) {
+                        row.error("휴게끝이 휴게시작보다 앞이에요");
+                    }
+                }
+                if ((ABSENT.equals(workType) || OFF.equals(workType)) && hasTime) {
+                    row.error("근무구분 " + workTypeText + "에는 출퇴근시각을 쓰지 않아요");
+                }
+
+                // 휴가
+                String leaveText = row.text(LEAVE_TYPE);
+                String leaveUnitText = row.text(LEAVE_UNIT);
+                Integer leaveMinutes = minutes(row, LEAVE_MINUTES);
+                LeaveRequest.Unit leaveUnit = leaveUnitText == null ? null : LEAVE_UNITS.get(leaveUnitText);
+                if (leaveUnitText != null && leaveUnit == null) {
+                    row.error("휴가단위는 종일·오전반차·오후반차·시간 중 하나로 써 주세요");
+                }
+                if (leaveText == null && (leaveUnitText != null || row.text(LEAVE_MINUTES) != null)) {
+                    row.error("휴가종류를 써 주세요");
+                }
+                if (leaveText != null && leaveUnitText == null) {
+                    row.error("휴가단위를 써 주세요");
+                }
+                if (LEAVE.equals(workType) && leaveText == null) {
+                    row.error("근무구분이 휴가면 휴가종류를 써 주세요");
+                }
+                if (leaveText != null && (ABSENT.equals(workType) || OFF.equals(workType)
+                        || HOLIDAY_WORK.equals(workType))) {
+                    row.error("근무구분 " + workTypeText + "에는 휴가를 함께 쓸 수 없어요");
+                }
+                // 휴가 단위와 시간이 맞아야 한다.
+                if (leaveUnit == LeaveRequest.Unit.HOUR && row.text(LEAVE_MINUTES) == null) {
+                    row.error("휴가단위가 시간이면 휴가시간(분)을 써 주세요");
+                }
+                if (leaveUnit != null && leaveUnit != LeaveRequest.Unit.HOUR && row.text(LEAVE_MINUTES) != null) {
+                    row.error("휴가시간(분)은 휴가단위가 시간일 때만 써요");
+                }
+                if (leaveUnit == LeaveRequest.Unit.DAY && (hasTime || (workType != null && PUNCH_WORK_TYPES.contains(workType))
+                        || DEEMED.equals(workType))) {
+                    row.error("같은 날 종일 휴가와 출퇴근(근무)을 함께 기록할 수 없어요");
+                }
+                ExternalAttendanceRecords.LeaveSpec leave = null;
+                if (leaveText != null && leaveUnit != null && row.errors().isEmpty()) {
+                    String code = leaveTypeMap.get(leaveText);
+                    if (code == null && !store.commonCodeExists(enterCd, ExternalAttendanceMappingService.LEAVE_TYPE,
+                            leaveText)) {
+                        row.error("매핑 없는 휴가종류예요: " + leaveText + " (휴가종류 매핑을 먼저 저장해 주세요)");
+                    } else {
+                        try {
+                            leave = records.leaveSpec(enterCd, code == null ? leaveText : code, leaveUnit);
+                        } catch (AttendanceException ex) {
+                            row.error(ex.getMessage());
+                        }
+                    }
+                }
+
+                // 근태구분(출장·외근·재택·교육 등)
+                String typeText = row.text(ATT_TYPE);
+                String typeUnitText = row.text(ATT_UNIT);
+                Integer typeMinutes = minutes(row, ATT_MINUTES);
+                String typeCode = null;
+                String typeUnit = null;
+                if (typeText == null && (typeUnitText != null || row.text(ATT_MINUTES) != null)) {
+                    row.error("근태구분을 써 주세요");
+                }
+                if (typeText != null) {
+                    typeUnit = typeUnitText == null ? "DAY" : TYPE_UNITS.get(typeUnitText);
+                    if (typeUnit == null) {
+                        row.error("근태단위는 종일·오전반일·오후반일·시간 중 하나로 써 주세요");
+                    }
+                    if ("HOUR".equals(typeUnit) != (row.text(ATT_MINUTES) != null)) {
+                        row.error("근태시간(분)은 근태단위가 시간일 때만, 반드시 써 주세요");
+                    } else if ("HOUR".equals(typeUnit) && typeMinutes != null && typeMinutes < 1) {
+                        row.error("근태시간(분)은 1분 이상으로 써 주세요");
+                    }
+                    if (ABSENT.equals(workType) || OFF.equals(workType) || leaveUnit == LeaveRequest.Unit.DAY) {
+                        row.error("근무구분 " + workTypeText + "(종일 휴가 포함)에는 근태구분을 함께 쓸 수 없어요");
+                    }
+                    String code = attTypeMap.getOrDefault(typeText, typeText);
+                    Optional<ExternalAttendanceStore.TypeUnits> units = store.attendanceTypeUnits(enterCd, code);
+                    if (units.isEmpty()) {
+                        row.error("매핑 없는 근태구분이에요: " + typeText + " (근태구분 매핑을 먼저 저장해 주세요)");
+                    } else if (typeUnit != null && !switch (typeUnit) {
+                        case "DAY" -> units.get().day();
+                        case "HOUR" -> units.get().hour();
+                        default -> units.get().halfDay();
+                    }) {
+                        row.error("근태구분 " + typeText + "은(는) 이 근태단위로 쓸 수 없어요(근태코드 사용 단위)");
+                    } else {
+                        typeCode = code;
+                    }
+                }
+
+                // 연장·휴일근로 승인 열
+                String otText = row.text(OT_APPROVED);
+                boolean otApproved = "Y".equalsIgnoreCase(otText);
+                if (otText != null && !otApproved && !"N".equalsIgnoreCase(otText)) {
+                    row.error("연장승인은 Y 또는 N으로 써 주세요");
+                }
+                if (otApproved && (row.text(IN_TIME) == null || row.text(OUT_TIME) == null || DEEMED.equals(workType))) {
+                    row.error("연장승인이 Y면 출근·퇴근시각이 있는 출근·휴일근무 행이어야 해요");
                 }
 
                 Employee e = extNo == null ? null : byExt.computeIfAbsent(extNo, no -> find(enterCd, no)).orElse(null);
@@ -222,8 +374,19 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                     }
                     int policy = conflictPolicy.computeIfAbsent(date,
                             d -> settings.value(enterCd, EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT, d));
-                    if (policy == CONFLICT_ERROR && store.hasDirectPunch(enterCd, e.getEmpId(), date)) {
+                    if (policy == CONFLICT_ERROR && in != null && !DEEMED.equals(workType)
+                            && store.hasDirectPunch(enterCd, e.getEmpId(), date)) {
                         row.error("이 날 직접 찍은 출퇴근 기록이 있어요(법인 설정: 오류로 막음)");
+                    }
+                    if (DEEMED.equals(workType)) {
+                        boolean onlyPolicy = settings.value(enterCd, EnterSettingKey.ATTENDANCE_IMPORT_DEEMED, date) == 1;
+                        String problem = records.deemedProblem(enterCd, e.getEmpId(), date, onlyPolicy);
+                        if (problem != null) {
+                            row.error(problem);
+                        }
+                    }
+                    if (leave != null) {
+                        checkLeave(row, e.getEmpId(), date, leave, leaveUnit, leaveMinutes);
                     }
                 }
                 if (date != null) {
@@ -235,8 +398,47 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                 }
                 return row.errors().isEmpty()
                         ? new Item(e.getEmpId(), e.getEmpNo(), date, workType, in, out, recon[0], recon[1],
-                                recon[2], recon[3], recon[4])
+                                recon[2], recon[3], recon[4], leave, leaveUnit, leaveMinutes, typeCode, typeUnit,
+                                "HOUR".equals(typeUnit) ? typeMinutes : null, breakStart, breakEnd, otApproved)
                         : null;
+            }
+
+            /** 휴가일(소정근로일)·직접 신청한 휴가와 겹침·잔여(법인 설정: 차감할 때만, 부족하면 거부 또는 경고). */
+            private void checkLeave(ImportRow row, long empId, LocalDate date, ExternalAttendanceRecords.LeaveSpec leave,
+                    LeaveRequest.Unit unit, Integer minutes) {
+                ExternalAttendanceRecords.Planned planned;
+                try {
+                    planned = records.plan(enterCd, empId, date, unit, minutes);
+                } catch (AttendanceException ex) {
+                    row.error(ex.getMessage());
+                    return;
+                }
+                if (records.hasOwnLeave(enterCd, empId, date)) {
+                    row.error("이 날 Glass HR 에서 신청한 휴가가 있어요");
+                    return;
+                }
+                if (planned == null || !leave.ledger()
+                        || settings.value(enterCd, EnterSettingKey.ATTENDANCE_IMPORT_LEAVE_DEDUCT, date) != 0) {
+                    return;
+                }
+                String key = empId + "|" + leave.code();
+                if (!pools.containsKey(key)) {
+                    pools.put(key, records.pools(enterCd, empId, leave));
+                }
+                List<Pool> p = pools.get(key);
+                if (p == null) {
+                    return;
+                }
+                AnnualLeaveAllocator.Result res = AnnualLeaveAllocator.allocate(p,
+                        List.of(new AnnualLeaveAllocator.Day(date, planned.days())));
+                if (!res.ok()) {
+                    String msg = leave.name() + " 잔여일수가 부족해요(" + res.shortage() + "일 모자라요, 결재 중인 신청 포함)";
+                    if (settings.value(enterCd, EnterSettingKey.ATTENDANCE_IMPORT_LEAVE_SHORTAGE, date) == 0) {
+                        row.error(msg);
+                    } else {
+                        row.warn(msg + " — 법인 설정에 따라 확정할 수 있고, 남은 만큼만 차감해요");
+                    }
+                }
             }
 
             private boolean closed(LocalDate d) {
@@ -266,25 +468,6 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
         return employees.findByEnterCdAndEmpNo(enterCd, extNo);
     }
 
-    private void checkLeave(String enterCd, ImportRow row, Map<String, String> leaveTypeMap) {
-        String leaveType = row.text(LEAVE_TYPE);
-        String unit = row.text(LEAVE_UNIT);
-        Integer leaveMinutes = minutes(row, LEAVE_MINUTES);
-        if (unit != null && !LEAVE_UNITS.contains(unit)) {
-            row.error("휴가단위는 종일·오전반차·오후반차·시간 중 하나로 써 주세요");
-        }
-        if ("시간".equals(unit) && leaveMinutes == null && row.text(LEAVE_MINUTES) == null) {
-            row.error("휴가단위가 시간이면 휴가시간(분)을 써 주세요");
-        }
-        if (leaveType != null && !leaveTypeMap.containsKey(leaveType)
-                && !store.commonCodeExists(enterCd, ExternalAttendanceMappingService.LEAVE_TYPE, leaveType)) {
-            row.error("매핑 없는 휴가종류예요: " + leaveType + " (휴가종류 매핑을 먼저 저장해 주세요)");
-        }
-        if (leaveType != null || unit != null || leaveMinutes != null) {
-            row.error("휴가 기록은 가져오기 2 이후 지원해요");
-        }
-    }
-
     private static Integer minutes(ImportRow row, ImportColumn c) {
         Integer v = row.integer(c);
         if (v != null && (v < 0 || v > MAX_MINUTES)) {
@@ -294,7 +477,7 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
         return v;
     }
 
-    /** HH:MM. 퇴근시각만 자정 넘김('익일 HH:MM', '+1 HH:MM', 24:00~47:59)을 허용한다. */
+    /** HH:MM. 자정 넘김('익일 HH:MM', '+1 HH:MM', 24:00~47:59)은 allowNextDay 일 때만 허용한다. */
     static LocalDateTime time(ImportRow row, ImportColumn c, LocalDate date, boolean allowNextDay) {
         String s = row.text(c);
         if (s == null) {
@@ -323,18 +506,23 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
         // 마감 월·재직 기간·사번은 확정 트랜잭션 안에서 검사기가 다시 본다(DataImportService.confirm).
         LocalDateTime now = LocalDateTime.now(clock);
         String label = item.empNo() + " " + item.date();
+        // 같은 사원·날짜를 다시 가져오면 이전 가져오기 기록만 바꾼다(휴가는 잔여 복원, 결근·연장 승인은 취소).
+        records.cancelLeavesOn(enterCd, item.empId(), item.date(), now);
+        store.clearImportedDay(enterCd, item.empId(), item.date());
+        store.deleteImported(enterCd, item.empId(), item.date());
+        // 간주 날은 출퇴근 시각을 실적에 쓰지 않으므로 저장하지 않는다. 휴가·결근 등 나머지 기록은 확정 뒤(afterConfirm) 묶음 번호와 함께 넣는다.
+        if (item.in() == null || DEEMED.equals(item.workType())) {
+            return new Applied(item.empId(), label, item.empId());
+        }
         int policy = settings.value(enterCd, EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT, item.date());
         if (policy != CONFLICT_USE_IMPORT && store.hasDirectPunch(enterCd, item.empId(), item.date())) {
             if (policy == CONFLICT_ERROR) {
                 throw new DataImportException(HttpStatus.CONFLICT, label + ": 이 날 직접 찍은 출퇴근 기록이 있어요");
             }
-            // 직접 찍은 기록 우선: 가져온 행은 건너뛰고 이전 가져오기 기록도 지워, 집계가 직접 찍은 기록을 쓰게 한다
+            // 직접 찍은 기록 우선: 가져온 출퇴근은 넣지 않아(이전 가져오기 기록도 위에서 지웠다) 집계가 직접 찍은 기록을 쓴다
             // (가져온 기록이 남아 있으면 집계 조회(DailyWorkSummaryMapper notOverriddenByImport)가 직접 기록을 뺀다).
-            store.deleteImported(enterCd, item.empId(), item.date());
-            return new Applied(item.empId(), label + " 건너뜀(직접 찍은 기록 우선)", item.empId());
+            return new Applied(item.empId(), label + " 출퇴근 건너뜀(직접 찍은 기록 우선)", item.empId());
         }
-        // 같은 사원·날짜를 다시 가져오면 이전 가져오기 기록만 바꾼다.
-        store.deleteImported(enterCd, item.empId(), item.date());
         store.insertImported(enterCd, item.empId(), AttendancePunch.Type.IN, item.in(), item.date(),
                 actor.actorId(), now);
         if (item.out() != null) {
@@ -357,8 +545,46 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                     it.holidayMinutes()));
         }
         store.insertRows(enterCd, batchId, rows);
+        LocalDateTime now = LocalDateTime.now(clock);
+        for (Item it : items) {
+            record(enterCd, batchId, it, actor.actorId(), now);
+        }
         recalculate(enterCd, items.stream().map(it -> new ExternalAttendanceStore.EmpDate(it.empId(), it.date()))
                 .toList(), actor);
+    }
+
+    /** 한 행의 휴가·결근·근태 구분·연장 승인·가져온 날 속성을 묶음 번호와 함께 넣는다. */
+    private void record(String enterCd, long batchId, Item it, String actor, LocalDateTime now) {
+        LocalDate d = it.date();
+        if (it.leave() != null) {
+            boolean deduct = settings.value(enterCd, EnterSettingKey.ATTENDANCE_IMPORT_LEAVE_DEDUCT, d) == 0;
+            boolean allowShort = settings.value(enterCd, EnterSettingKey.ATTENDANCE_IMPORT_LEAVE_SHORTAGE, d) == 1;
+            records.createLeave(enterCd, it.empId(), d, it.leave(), it.leaveUnit(), it.leaveMinutes(), batchId,
+                    deduct, allowShort, actor, now);
+        }
+        if (ABSENT.equals(it.workType())) {
+            store.insertAbsence(enterCd, it.empId(), d, batchId, actor, now);
+        }
+        if (it.typeCode() != null) {
+            store.insertTypeUse(enterCd, it.empId(), d, it.typeCode(), it.typeUnit(), it.typeMinutes(), batchId,
+                    actor, now);
+        }
+        int ot = settings.value(enterCd, EnterSettingKey.ATTENDANCE_IMPORT_OVERTIME_APPROVAL, d);
+        if (ot == OT_IMPORT && it.overtimeApproved() && it.in() != null && it.out() != null) {
+            // 휴일근무는 출근~퇴근 전체, 출근은 근무일정 종업(없으면 출근) 뒤부터 퇴근까지를 승인된 신청으로 둔다.
+            boolean holiday = HOLIDAY_WORK.equals(it.workType());
+            LocalDateTime start = it.in();
+            LocalDateTime scheduledEnd = holiday ? null : records.scheduledEnd(enterCd, it.empId(), d);
+            if (scheduledEnd != null && scheduledEnd.isAfter(start)) {
+                start = scheduledEnd;
+            }
+            if (start.isBefore(it.out()) && start.isBefore(d.plusDays(1).atStartOfDay())) {
+                store.insertOvertime(enterCd, it.empId(), holiday ? "HOLIDAY" : "OVERTIME", start, it.out(), batchId,
+                        now);
+            }
+        }
+        store.insertImportDay(enterCd, it.empId(), d, batchId, DEEMED.equals(it.workType()), it.breakStart(),
+                it.breakEnd(), ot == OT_NO_FLAG, actor, now);
     }
 
     @Override
@@ -370,6 +596,8 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                 throw new DataImportException(HttpStatus.CONFLICT, m + " 근태가 마감되어 되돌릴 수 없어요");
             }
         }
+        // 가져온 휴가는 원장에 사용 취소 행을 더해 잔여를 되돌리고, 결근·연장 승인은 취소, 나머지 가져온 기록은 지운다.
+        records.cancelLeavesOfBatch(enterCd, batchId, LocalDateTime.now(clock));
         store.deleteBatch(enterCd, batchId);
         recalculate(enterCd, dates, actor);
     }

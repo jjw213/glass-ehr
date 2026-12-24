@@ -827,7 +827,7 @@ public class LeaveService {
         return new LeaveDays(s.movePointRight(scale).longValueExact(), BigDecimal.TEN.pow(scale).longValueExact());
     }
 
-    private static LeaveRequest.ProcessType processType(CommonCode code) {
+    static LeaveRequest.ProcessType processType(CommonCode code) {
         String p = code.getProcessType();
         if ("ANNUAL".equals(p) || "STATUTORY".equals(p) || "COMPANY".equals(p) || "UNPAID".equals(p)) {
             return LeaveRequest.ProcessType.valueOf(p);
@@ -836,7 +836,7 @@ public class LeaveService {
     }
 
     /** 연차는 유급휴가(근로기준법 제60조 제1항). 약정휴가는 설정, 무급휴가는 무급. 법정휴가는 날마다 따로 정한다. */
-    private static boolean paid(LeaveRequest.ProcessType process, AttendanceLeaveType setting, CommonCode code) {
+    static boolean paid(LeaveRequest.ProcessType process, AttendanceLeaveType setting, CommonCode code) {
         return switch (process) {
             case ANNUAL -> true;
             case UNPAID, STATUTORY -> false;

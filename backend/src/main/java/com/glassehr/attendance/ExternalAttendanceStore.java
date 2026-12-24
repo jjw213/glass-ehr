@@ -150,24 +150,115 @@ public class ExternalAttendanceStore {
                 + " AND import_batch_id IS NULL", batchId, enterCd);
     }
 
-    /** 묶음이 넣고 아직 남아 있는 가져온 기록의 사원·날짜. */
+    /** 묶음이 넣은 사원·날짜(남은 가져온 출퇴근 + 묶음의 행. 휴가·결근·간주 날은 출퇴근이 없다, #357). */
     public List<EmpDate> batchDates(String enterCd, long batchId) {
-        return jdbc.query("SELECT DISTINCT emp_id, import_date FROM attendance_punch WHERE enter_cd = ?"
-                + " AND import_batch_id = ? AND source = 'IMPORT'", (rs, i) -> new EmpDate(rs.getLong(1),
-                        rs.getDate(2).toLocalDate()), enterCd, batchId);
+        return jdbc.query("SELECT emp_id, import_date FROM attendance_punch WHERE enter_cd = ?"
+                + " AND import_batch_id = ? AND source = 'IMPORT'"
+                + " UNION SELECT emp_id, work_date FROM att_import_row WHERE enter_cd = ? AND batch_id = ?",
+                (rs, i) -> new EmpDate(rs.getLong(1), rs.getDate(2).toLocalDate()), enterCd, batchId, enterCd,
+                batchId);
     }
 
-    /** 묶음이 넣고 아직 남아 있는 가져온 기록의 근무일(자정 넘긴 퇴근 포함) 달. */
+    /** 묶음이 넣은 근무일(자정 넘긴 퇴근 포함)의 달. */
     public List<java.time.YearMonth> batchMonths(String enterCd, long batchId) {
-        return jdbc.query("SELECT DISTINCT TRUNC(work_date, 'MM') FROM attendance_punch WHERE enter_cd = ?"
-                + " AND import_batch_id = ? AND source = 'IMPORT'", (rs, i) -> java.time.YearMonth.from(
-                        rs.getDate(1).toLocalDate()), enterCd, batchId);
+        return jdbc.query("SELECT TRUNC(work_date, 'MM') FROM attendance_punch WHERE enter_cd = ?"
+                + " AND import_batch_id = ? AND source = 'IMPORT'"
+                + " UNION SELECT TRUNC(work_date, 'MM') FROM att_import_row WHERE enter_cd = ? AND batch_id = ?",
+                (rs, i) -> java.time.YearMonth.from(rs.getDate(1).toLocalDate()), enterCd, batchId, enterCd,
+                batchId);
     }
 
+    /**
+     * 묶음 되돌리기: 가져온 출퇴근·행·근태 구분 사용·가져온 날 속성은 지우고, 가져온 승인 결근·연장 신청은 취소(CANCELED)로
+     * 바꾼다(신청 이력은 남긴다). 가져온 휴가는 원장 사용 취소가 필요해 {@link ExternalAttendanceRecords}가 되돌린다.
+     */
     public int deleteBatch(String enterCd, long batchId) {
         jdbc.update("DELETE FROM att_import_row WHERE enter_cd = ? AND batch_id = ?", enterCd, batchId);
+        jdbc.update("DELETE FROM attendance_type_use WHERE enter_cd = ? AND import_batch_id = ?", enterCd, batchId);
+        jdbc.update("DELETE FROM att_import_day WHERE enter_cd = ? AND batch_id = ?", enterCd, batchId);
+        jdbc.update("UPDATE attendance_exception_request SET status = 'CANCELED' WHERE enter_cd = ?"
+                + " AND import_batch_id = ? AND status = 'APPROVED'", enterCd, batchId);
+        jdbc.update("UPDATE overtime_request SET status = 'CANCELED' WHERE enter_cd = ? AND import_batch_id = ?"
+                + " AND status = 'APPROVED'", enterCd, batchId);
         return jdbc.update("DELETE FROM attendance_punch WHERE enter_cd = ? AND import_batch_id = ?"
                 + " AND source = 'IMPORT'", enterCd, batchId);
+    }
+
+    // ---------------------------------------------------------------- 가져오기 2(#357, V119)
+
+    /** 근태 구분 코드의 사용 단위(attendance_type_detail). 사용 중인 근태 구분 코드가 아니면 비어 있다. */
+    public record TypeUnits(boolean day, boolean halfDay, boolean hour) {
+    }
+
+    public Optional<TypeUnits> attendanceTypeUnits(String enterCd, String code) {
+        return jdbc.query("SELECT d.unit_day_yn, d.unit_half_day_yn, d.unit_hour_yn FROM attendance_type_detail d"
+                + " JOIN common_code c ON c.enter_cd = d.enter_cd AND c.group_code = 'ATTENDANCE_TYPE'"
+                + " AND c.code = d.code WHERE d.enter_cd = ? AND d.code = ? AND c.use_yn = 'Y'",
+                (rs, i) -> new TypeUnits("Y".equals(rs.getString(1)), "Y".equals(rs.getString(2)),
+                        "Y".equals(rs.getString(3))), enterCd, code).stream().findFirst();
+    }
+
+    /**
+     * 같은 사원·날짜를 다시 가져올 때 이전 가져오기가 넣은 결근·연장 승인은 취소하고, 근태 구분 사용·가져온 날 속성은
+     * 지운다(직접 신청한 건은 건드리지 않는다).
+     */
+    public void clearImportedDay(String enterCd, long empId, LocalDate date) {
+        Date d = Date.valueOf(date);
+        jdbc.update("UPDATE attendance_exception_request SET status = 'CANCELED' WHERE enter_cd = ? AND emp_id = ?"
+                + " AND work_date = ? AND import_batch_id IS NOT NULL AND status = 'APPROVED'", enterCd, empId, d);
+        jdbc.update("UPDATE overtime_request SET status = 'CANCELED' WHERE enter_cd = ? AND emp_id = ?"
+                + " AND work_date = ? AND import_batch_id IS NOT NULL AND status = 'APPROVED'", enterCd, empId, d);
+        jdbc.update("DELETE FROM attendance_type_use WHERE enter_cd = ? AND emp_id = ? AND work_date = ?"
+                + " AND source = 'IMPORT'", enterCd, empId, d);
+        jdbc.update("DELETE FROM att_import_day WHERE enter_cd = ? AND emp_id = ? AND work_date = ?", enterCd, empId,
+                d);
+    }
+
+    /** 승인된 결근(근태 예외 신청 ABSENT, 결재 없이). 코드는 그 법인의 결근 처리방식 근태 구분 코드(없으면 ABSENT). */
+    public void insertAbsence(String enterCd, long empId, LocalDate date, long batchId, String actor,
+            LocalDateTime now) {
+        String code = jdbc.queryForList("SELECT code FROM common_code WHERE enter_cd = ? AND group_code ="
+                + " 'ATTENDANCE_TYPE' AND process_type = 'ABSENT' ORDER BY code", String.class, enterCd).stream()
+                .findFirst().orElse("ABSENT");
+        jdbc.update("INSERT INTO attendance_exception_request (enter_cd, emp_id, work_date, exception_kind,"
+                + " exception_code, reason, registered_by, status, requested_at, decided_at, import_batch_id)"
+                + " VALUES (?, ?, ?, 'ABSENT', ?, ?, ?, 'APPROVED', ?, ?, ?)", enterCd, empId, Date.valueOf(date),
+                code, ExternalAttendanceRecords.REASON, actor, Timestamp.valueOf(now), Timestamp.valueOf(now),
+                batchId);
+    }
+
+    /** 승인된 연장·휴일근로 신청(결재 없이, 휴게 0분, 보상 방식은 기본 가산수당). kind = OVERTIME·HOLIDAY. */
+    public void insertOvertime(String enterCd, long empId, String kind, LocalDateTime start, LocalDateTime end,
+            long batchId, LocalDateTime now) {
+        long planned = java.time.Duration.between(start, end).toMinutes();
+        jdbc.update("INSERT INTO overtime_request (enter_cd, emp_id, work_kind, work_date, start_at, end_at,"
+                + " break_minutes, planned_minutes, reason, status, requested_at, decided_at, import_batch_id)"
+                + " VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'APPROVED', ?, ?, ?)", enterCd, empId, kind,
+                Date.valueOf(start.toLocalDate()), Timestamp.valueOf(start), Timestamp.valueOf(end), planned,
+                ExternalAttendanceRecords.REASON, Timestamp.valueOf(now), Timestamp.valueOf(now), batchId);
+    }
+
+    /** 근태 구분 사용 기록(source IMPORT). unit = DAY·HALF_AM·HALF_PM·HOUR(minutes 필수). */
+    public void insertTypeUse(String enterCd, long empId, LocalDate date, String code, String unit, Integer minutes,
+            long batchId, String actor, LocalDateTime now) {
+        jdbc.update("INSERT INTO attendance_type_use (enter_cd, emp_id, work_date, attendance_type_code, use_unit,"
+                + " use_minutes, source, import_batch_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 'IMPORT',"
+                + " ?, ?, ?)", enterCd, empId, Date.valueOf(date), code, unit, minutes, batchId, actor,
+                Timestamp.valueOf(now));
+    }
+
+    /** 가져온 날 속성(간주·행의 휴게·연장 미승인 표시 생략). 사원·날짜당 한 행. */
+    public void insertImportDay(String enterCd, long empId, LocalDate date, long batchId, boolean deemed,
+            LocalDateTime breakStart, LocalDateTime breakEnd, boolean overtimeApproved, String actor,
+            LocalDateTime now) {
+        jdbc.update("DELETE FROM att_import_day WHERE enter_cd = ? AND emp_id = ? AND work_date = ?", enterCd, empId,
+                Date.valueOf(date));
+        jdbc.update("INSERT INTO att_import_day (enter_cd, emp_id, work_date, batch_id, deemed_yn, break_start_at,"
+                + " break_end_at, overtime_approved_yn, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                enterCd, empId, Date.valueOf(date), batchId, deemed ? "Y" : "N",
+                breakStart == null ? null : Timestamp.valueOf(breakStart),
+                breakEnd == null ? null : Timestamp.valueOf(breakEnd), overtimeApproved ? "Y" : "N", actor,
+                Timestamp.valueOf(now));
     }
 
     public void insertRows(String enterCd, long batchId, List<ReconRow> rows) {

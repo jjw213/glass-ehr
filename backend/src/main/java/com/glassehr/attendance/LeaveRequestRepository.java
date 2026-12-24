@@ -45,4 +45,12 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, Long
     /** 한 사원의 신청 이력, 시작일 최근 먼저. */
     List<LeaveRequest> findByEnterCdAndEmpIdAndStartDateLessThanEqualAndEndDateGreaterThanEqualOrderByStartDateDescRequestIdDesc(
             String enterCd, long empId, LocalDate to, LocalDate from);
+
+    /** 외부 근태 가져오기(#357): 한 묶음이 넣은 상태별 휴가. */
+    List<LeaveRequest> findByEnterCdAndImportBatchIdAndStatus(String enterCd, Long importBatchId,
+            LeaveRequest.Status status);
+
+    /** 외부 근태 가져오기(#357): 같은 사원·날짜를 다시 가져올 때 이전에 가져온 휴가(하루짜리). */
+    List<LeaveRequest> findByEnterCdAndEmpIdAndStartDateAndStatusAndImportBatchIdIsNotNull(String enterCd,
+            long empId, LocalDate startDate, LeaveRequest.Status status);
 }

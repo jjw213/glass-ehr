@@ -587,12 +587,18 @@ public class LeaveGrantService {
         return pools;
     }
 
-    /** 휴가 신청 검사: 원장 잔여에서 결재 중 같은 종류 신청(신청 순)을 먼저 빼고 이번 신청일을 담는다. */
-    void check(String enterCd, long empId, CommonCode code, List<Day> wanted) {
-        List<Pool> pools = pools(enterCd, empId, code.getCode());
-        for (LeaveRequest r : pending(enterCd, empId, code.getCode())) {
+    /** 원장 잔여에서 결재 중 같은 종류 신청(신청 순)이 잡아 둔 일수를 뺀 발생분(외부 근태 가져오기 잔여 검사도 쓴다, #357). */
+    List<Pool> poolsAfterPending(String enterCd, long empId, String leaveTypeCode) {
+        List<Pool> pools = pools(enterCd, empId, leaveTypeCode);
+        for (LeaveRequest r : pending(enterCd, empId, leaveTypeCode)) {
             AnnualLeaveAllocator.allocate(pools, annual.daysOf(enterCd, r.getRequestId()));
         }
+        return pools;
+    }
+
+    /** 휴가 신청 검사: 원장 잔여에서 결재 중 같은 종류 신청(신청 순)을 먼저 빼고 이번 신청일을 담는다. */
+    void check(String enterCd, long empId, CommonCode code, List<Day> wanted) {
+        List<Pool> pools = poolsAfterPending(enterCd, empId, code.getCode());
         AnnualLeaveAllocator.Result res = AnnualLeaveAllocator.allocate(pools, wanted);
         if (!res.ok()) {
             throw AttendanceException.conflict(code.getCodeName() + " 잔여일수가 부족해요: " + res.shortDate()

@@ -51,6 +51,22 @@ public interface DailyWorkSummaryMapper {
     record CorrectedShift(LocalDate workDate, java.time.LocalDateTime inAt, java.time.LocalDateTime outAt) {
     }
 
+    /** 외부 근태 가져오기(#357, V119 att_import_day)의 가져온 날 속성. */
+    List<ImportDay> findImportDays(@Param("enterCd") String enterCd, @Param("empId") long empId,
+            @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /** 근태 구분 사용 기록(#357, V119 attendance_type_use)과 그 코드의 근무 인정 방식(V116 work_recognition). */
+    List<TypeUse> findTypeUses(@Param("enterCd") String enterCd, @Param("empId") long empId,
+            @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    record ImportDay(LocalDate workDate, String deemedYn, java.time.LocalDateTime breakStartAt,
+            java.time.LocalDateTime breakEndAt, String overtimeApprovedYn) {
+    }
+
+    /** useUnit DAY·HALF_AM·HALF_PM·HOUR, workRecognition SCHEDULE·RECORD·NONE. */
+    record TypeUse(LocalDate workDate, String useUnit, Integer useMinutes, String workRecognition) {
+    }
+
     /** 출퇴근 기록 중 집계에 쓰는 값. type 은 {@link AttendancePunch.Type} 이름(IN/OUT). */
     record PunchRecord(String type, java.time.LocalDateTime punchedAt, LocalDate workDate) {
         boolean isIn() {

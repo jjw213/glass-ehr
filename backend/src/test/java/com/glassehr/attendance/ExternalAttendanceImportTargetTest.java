@@ -51,6 +51,7 @@ class ExternalAttendanceImportTargetTest {
     private WorkPeriodGuard periods;
     private EnterSettingService settings;
     private DailySummaryBoardService board;
+    private ExternalAttendanceRecords records;
     private ExternalAttendanceImportTarget target;
     private DataImportService svc;
     private String header;
@@ -76,7 +77,8 @@ class ExternalAttendanceImportTargetTest {
         when(settings.value(eq("C001"), eq(EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT), any())).thenReturn(0);
         when(board.recalculateBulk(anyString(), any(), any(), any(), anyString())).thenReturn(
                 new DailySummaryBoardService.BulkResult(2, 2, 0, 0, List.of(), List.of(), List.of()));
-        target = new ExternalAttendanceImportTarget(store, employees, periods, settings, board,
+        records = mock(ExternalAttendanceRecords.class);
+        target = new ExternalAttendanceImportTarget(store, employees, periods, settings, board, records,
                 Clock.fixed(TODAY.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant(), ZoneId.of("Asia/Seoul")));
         svc = new DataImportService(mock(ImportBatchStore.class));
         header = new String(ImportCsv.template(target.columns()), StandardCharsets.UTF_8).replace("﻿", "")
@@ -93,7 +95,123 @@ class ExternalAttendanceImportTargetTest {
     }
 
     private static String row(String ext, String date, String type, String in, String out) {
-        return String.join(",", ext, date, type, in, out, "", "", "", "", "", "", "", "");
+        return String.join(",", ext, date, type, in, out, "", "", "", "", "", "", "", "", "", "", "", "", "", "");
+    }
+
+    /** #357 열 포함: 휴가종류·휴가단위·휴가시간(분) … 휴게시작·휴게끝·연장승인·근태구분·근태단위·근태시간(분). */
+    private static String row2(String ext, String date, String type, String in, String out, String leave,
+            String unit, String leaveMin, String ot, String attType) {
+        return String.join(",", ext, date, type, in, out, leave, unit, leaveMin, "", "", "", "", "", "", "", ot,
+                attType, "", "");
+    }
+
+    private void stubLeave(String code, LeaveRequest.ProcessType p, boolean paid) {
+        when(store.commonCodeExists("C001", "LEAVE_TYPE", code)).thenReturn(true);
+        for (LeaveRequest.Unit u : LeaveRequest.Unit.values()) {
+            when(records.leaveSpec("C001", code, u)).thenReturn(
+                    new ExternalAttendanceRecords.LeaveSpec(code, code, p, paid, p == LeaveRequest.ProcessType.ANNUAL));
+        }
+    }
+
+    @Test
+    void 출근_간주_연차_반차_보상휴가_결근_출장_휴일근무가_섞인_파일을_기록한다() {
+        stubLeave("ANNUAL", LeaveRequest.ProcessType.ANNUAL, true);
+        stubLeave("COMP_LEAVE", LeaveRequest.ProcessType.COMPANY, true);
+        stubLeave("UNPAID_LEAVE", LeaveRequest.ProcessType.UNPAID, false);
+        when(records.plan(eq("C001"), eq(1L), any(), any(), any())).thenReturn(new ExternalAttendanceRecords.Planned(
+                WorkHoursCalculator.LeaveKind.FULL_DAY, 480, AnnualLeaveFiscalYear.LeaveDays.of(1)));
+        when(records.pools(eq("C001"), eq(1L), any())).thenAnswer(inv -> null); // 잔여 검사는 따로 본다
+        when(store.attendanceTypeUnits("C001", "BUSINESS_TRIP"))
+                .thenReturn(Optional.of(new ExternalAttendanceStore.TypeUnits(true, true, false)));
+        when(records.scheduledEnd("C001", 1L, LocalDate.of(2026, 11, 2))).thenReturn(LocalDateTime.of(2026, 11, 2, 18, 0));
+        byte[] f = file(
+                row2("X0001", "2026-11-02", "출근", "09:00", "20:00", "", "", "", "Y", ""),        // 연장 승인 18~20시
+                row2("X0001", "2026-11-03", "간주", "07:00", "23:00", "", "", "", "", ""),       // 시각은 쓰지 않음
+                row2("X0001", "2026-11-04", "휴가", "", "", "ANNUAL", "종일", "", "", ""),
+                row2("X0001", "2026-11-05", "출근", "14:00", "18:00", "ANNUAL", "오전반차", "", "", ""),
+                row2("X0001", "2026-11-06", "휴가", "", "", "COMP_LEAVE", "종일", "", "", ""),     // 보상휴가(제57조)
+                row2("X0001", "2026-11-09", "결근", "", "", "", "", "", "", ""),
+                row2("X0001", "2026-11-10", "출근", "09:00", "18:00", "", "", "", "", "BUSINESS_TRIP"),
+                row2("X0001", "2026-11-14", "휴일근무", "10:00", "15:00", "", "", "", "Y", ""),
+                row2("X0001", "2026-11-11", "휴가", "", "", "UNPAID_LEAVE", "종일", "", "", ""));
+        Preview p = svc.preview(target, "C001", f);
+        assertThat(p.confirmable()).as("%s", p.rows()).isTrue();
+
+        svc.confirm(target, "C001", f, "ext.csv", ACTOR);
+        // 간주 날은 출퇴근을 저장하지 않고 가져온 날 속성에 간주로 남긴다.
+        verify(store, never()).insertImported(anyString(), eq(1L), any(), any(), eq(LocalDate.of(2026, 11, 3)),
+                anyString(), any());
+        verify(store).insertImportDay(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 3)), anyLong(), eq(true), any(),
+                any(), eq(false), eq("hr1"), any());
+        // 휴가: 연차 종일·오전반차, 보상휴가, 무급휴가 — 결재 없이 승인, 잔여 차감(기본 설정 0).
+        verify(records).createLeave(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 4)), argThat(s -> s.paid()),
+                eq(LeaveRequest.Unit.DAY), any(), anyLong(), eq(true), eq(false), eq("hr1"), any());
+        verify(records).createLeave(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 5)), any(),
+                eq(LeaveRequest.Unit.HALF_AM), any(), anyLong(), eq(true), eq(false), eq("hr1"), any());
+        verify(records).createLeave(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 6)),
+                argThat(s -> s.code().equals("COMP_LEAVE")), eq(LeaveRequest.Unit.DAY), any(), anyLong(), eq(true),
+                eq(false), eq("hr1"), any());
+        verify(records).createLeave(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 11)), argThat(s -> !s.paid()),
+                eq(LeaveRequest.Unit.DAY), any(), anyLong(), eq(true), eq(false), eq("hr1"), any());
+        // 반차 날은 나머지 반일 출퇴근을 함께 저장한다.
+        verify(store).insertImported(eq("C001"), eq(1L), eq(AttendancePunch.Type.IN),
+                eq(LocalDateTime.of(2026, 11, 5, 14, 0)), eq(LocalDate.of(2026, 11, 5)), eq("hr1"), any());
+        verify(store).insertAbsence(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 9)), anyLong(), eq("hr1"), any());
+        verify(store).insertTypeUse(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 10)), eq("BUSINESS_TRIP"),
+                eq("DAY"), eq(null), anyLong(), eq("hr1"), any());
+        // 연장: 근무일정 종업(18시)부터 퇴근까지, 휴일근무는 출근~퇴근 전체.
+        verify(store).insertOvertime(eq("C001"), eq(1L), eq("OVERTIME"), eq(LocalDateTime.of(2026, 11, 2, 18, 0)),
+                eq(LocalDateTime.of(2026, 11, 2, 20, 0)), anyLong(), any());
+        verify(store).insertOvertime(eq("C001"), eq(1L), eq("HOLIDAY"), eq(LocalDateTime.of(2026, 11, 14, 10, 0)),
+                eq(LocalDateTime.of(2026, 11, 14, 15, 0)), anyLong(), any());
+        // 다시 가져오기 대비: 같은 날의 이전 가져온 휴가·결근·연장은 먼저 되돌린다.
+        verify(records).cancelLeavesOn(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 4)), any());
+        verify(store).clearImportedDay("C001", 1L, LocalDate.of(2026, 11, 9));
+    }
+
+    @Test
+    void 연장_승인_설정이_가져오지_않음이면_신청을_만들지_않고_미승인_표시_안함이면_날에_표시한다() {
+        byte[] f = file(row2("X0001", "2026-11-14", "휴일근무", "10:00", "15:00", "", "", "", "Y", ""));
+        when(settings.value(eq("C001"), eq(EnterSettingKey.ATTENDANCE_IMPORT_OVERTIME_APPROVAL), any())).thenReturn(1);
+        svc.confirm(target, "C001", f, "ext.csv", ACTOR);
+        when(settings.value(eq("C001"), eq(EnterSettingKey.ATTENDANCE_IMPORT_OVERTIME_APPROVAL), any())).thenReturn(2);
+        svc.confirm(target, "C001", f, "ext.csv", ACTOR);
+        verify(store, never()).insertOvertime(anyString(), anyLong(), anyString(), any(), any(), anyLong(), any());
+        verify(store).insertImportDay(eq("C001"), eq(1L), any(), anyLong(), eq(false), any(), any(), eq(true),
+                anyString(), any());
+    }
+
+    @Test
+    void 미리보기는_잔여_부족_단위_시간_불일치_간주_근무일정_없음_종일휴가와_출퇴근을_검사한다() {
+        stubLeave("ANNUAL", LeaveRequest.ProcessType.ANNUAL, true);
+        when(records.plan(eq("C001"), eq(1L), any(), any(), any())).thenReturn(new ExternalAttendanceRecords.Planned(
+                WorkHoursCalculator.LeaveKind.FULL_DAY, 480, AnnualLeaveFiscalYear.LeaveDays.of(1)));
+        when(records.pools(eq("C001"), eq(1L), any())).thenAnswer(inv -> new java.util.ArrayList<>()); // 잔여 0일
+        when(records.deemedProblem("C001", 1L, LocalDate.of(2026, 11, 3), false)).thenReturn("간주인데 이 날 배정된 근무유형이 없어요");
+        byte[] f = file(
+                row2("X0001", "2026-11-02", "휴가", "", "", "ANNUAL", "종일", "", "", ""),            // 0 잔여 부족
+                row2("X0001", "2026-11-03", "간주", "", "", "", "", "", "", ""),                     // 1 근무일정 없음
+                row2("X0001", "2026-11-04", "출근", "09:00", "18:00", "ANNUAL", "종일", "", "", ""),  // 2 종일 + 출퇴근
+                row2("X0001", "2026-11-05", "출근", "09:00", "18:00", "ANNUAL", "시간", "", "", ""),  // 3 시간인데 분 없음
+                row2("X0001", "2026-11-06", "출근", "14:00", "18:00", "ANNUAL", "오전반차", "120", "", "")); // 4 반차 + 분
+        List<DataImportService.RowResult> r = svc.preview(target, "C001", f).rows();
+        assertThat(r.get(0).errors()).anyMatch(s -> s.contains("잔여일수가 부족"));
+        assertThat(r.get(1).errors()).anyMatch(s -> s.contains("근무유형이 없어요"));
+        assertThat(r.get(2).errors()).anyMatch(s -> s.contains("종일 휴가와 출퇴근"));
+        assertThat(r.get(3).errors()).anyMatch(s -> s.contains("휴가시간(분)을 써"));
+        assertThat(r.get(4).errors()).anyMatch(s -> s.contains("시간일 때만"));
+
+        // 법인 설정 '경고 후 확정 허용': 잔여 부족은 경고로 바뀐다.
+        when(settings.value(eq("C001"), eq(EnterSettingKey.ATTENDANCE_IMPORT_LEAVE_SHORTAGE), any())).thenReturn(1);
+        DataImportService.RowResult warned = svc.preview(target, "C001", file(row2("X0001", "2026-11-02", "휴가", "",
+                "", "ANNUAL", "종일", "", "", ""))).rows().get(0);
+        assertThat(warned.errors()).isEmpty();
+        assertThat(warned.warnings()).anyMatch(s -> s.contains("잔여일수가 부족"));
+        // 차감 없이 기록만: 잔여를 보지 않는다.
+        when(settings.value(eq("C001"), eq(EnterSettingKey.ATTENDANCE_IMPORT_LEAVE_SHORTAGE), any())).thenReturn(0);
+        when(settings.value(eq("C001"), eq(EnterSettingKey.ATTENDANCE_IMPORT_LEAVE_DEDUCT), any())).thenReturn(1);
+        assertThat(svc.preview(target, "C001", file(row2("X0001", "2026-11-02", "휴가", "", "", "ANNUAL", "종일", "",
+                "", ""))).confirmable()).isTrue();
     }
 
     private byte[] file(String... rows) {
@@ -134,7 +252,7 @@ class ExternalAttendanceImportTargetTest {
                 row("Y0001", "2026-11-02", "출근", "09:00", "18:00"),        // 0 다른 법인(또는 없는) 사번
                 row("X0001", "2026-10-30", "출근", "09:00", "18:00"),        // 1 마감된 달
                 row("X0001", "2026-11-03", "야간조", "09:00", "18:00"),       // 2 매핑 없는 근무구분
-                row("X0001", "2026-11-04", "휴가", "", ""),                  // 3 가져오기 2 이후 지원
+                row("X0001", "2026-11-04", "휴가", "", ""),                  // 3 휴가인데 휴가종류 없음(#357)
                 row("X0001", "2026-11-05", "출근", "22:00", "06:00"),        // 4 퇴근 < 출근(자정 넘김 표시 없음)
                 row("X0001", "2026-11-06", "출근", "9시", "18:00"),          // 5 시각 형식
                 row("X0001", "2026-11-09", "출근", "09:00", "18:00"),        // 6
@@ -146,7 +264,7 @@ class ExternalAttendanceImportTargetTest {
         assertThat(r.get(0).errors()).anyMatch(s -> s.contains("없는 사번"));
         assertThat(r.get(1).errors()).anyMatch(s -> s.contains("마감"));
         assertThat(r.get(2).errors()).anyMatch(s -> s.contains("매핑 없는 근무구분"));
-        assertThat(r.get(3).errors()).anyMatch(s -> s.contains("가져오기 2 이후"));
+        assertThat(r.get(3).errors()).anyMatch(s -> s.contains("휴가종류를 써"));
         assertThat(r.get(4).errors()).anyMatch(s -> s.contains("앞이에요"));
         assertThat(r.get(5).errors()).anyMatch(s -> s.contains("형식"));
         assertThat(r.get(6).errors()).isEmpty();
@@ -221,6 +339,8 @@ class ExternalAttendanceImportTargetTest {
                 new ExternalAttendanceStore.EmpDate(1L, LocalDate.of(2026, 11, 5))));
         when(store.batchMonths("C001", 7L)).thenReturn(List.of(YearMonth.of(2026, 11)));
         target.undoBatch("C001", 7L, List.of(), ACTOR);
+        // 가져온 휴가는 원장 사용 취소로 잔여를 되돌리고, 결근·연장 승인·출퇴근은 묶음으로 취소·삭제한다.
+        verify(records).cancelLeavesOfBatch(eq("C001"), eq(7L), any());
         verify(store).deleteBatch("C001", 7L);
         verify(board).recalculateBulk("C001", List.of(1L), LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 5), "hr1");
 
