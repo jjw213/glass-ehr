@@ -238,8 +238,12 @@ public class AttendanceTypeRequestService {
                 }
             }
         }
-        for (AttendanceTypeRequest r : requests.findOverlapping(enterCd, empId, from, to, ACTIVE)) {
-            if (typeOverlaps(r, unit, half, startMin, endMin)) {
+        // 시간 단위는 다음 날 23:59(2879분)까지 이어질 수 있어 앞뒤 하루의 신청도 조회해 절대 시각으로 비교한다.
+        for (AttendanceTypeRequest r : requests.findOverlapping(enterCd, empId, from.minusDays(1), to.plusDays(1),
+                ACTIVE)) {
+            boolean sameDays = !r.getFromDate().isAfter(to) && !r.getToDate().isBefore(from);
+            if (sameDays ? typeOverlaps(r, unit, half, startMin, endMin)
+                    : adjacentHoursOverlap(r, unit, from, startMin, endMin)) {
                 LocalDate at = r.getFromDate().isAfter(from) ? r.getFromDate() : from;
                 throw AttendanceException.conflict(at + "에 결재 중이거나 승인된 다른 근태 구분과 겹쳐요");
             }
@@ -272,6 +276,19 @@ public class AttendanceTypeRequestService {
             return r.getStartMin() < endMin && startMin < r.getEndMin();
         }
         return true; // 반일과 시간: 근무일정 없이 가릴 수 없어 겹친다고 본다.
+    }
+
+    /**
+     * 앞뒤 하루의 시간 단위 신청끼리 자정을 넘겨 겹치는지. 근무일 0시부터의 분에 날짜 차이(1440분)를 더한 절대 시각으로
+     * 비교한다. 종일·반일은 그날 근무일정 안에서만 인정되어 이웃 날짜의 시간과 겹치지 않는다고 본다.
+     */
+    static boolean adjacentHoursOverlap(AttendanceTypeRequest r, WorkRecognition.Unit unit, LocalDate date,
+            Integer startMin, Integer endMin) {
+        if (unit != WorkRecognition.Unit.HOUR || r.getUnit() != WorkRecognition.Unit.HOUR) {
+            return false;
+        }
+        long offset = ChronoUnit.DAYS.between(date, r.getFromDate()) * 1440L;
+        return r.getStartMin() + offset < endMin && startMin < r.getEndMin() + offset;
     }
 
     /**

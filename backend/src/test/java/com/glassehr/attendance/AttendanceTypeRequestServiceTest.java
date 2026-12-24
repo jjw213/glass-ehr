@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -126,6 +127,33 @@ class AttendanceTypeRequestServiceTest {
                 .satisfies(ex -> assertThat(((AttendanceException) ex).status()).isEqualTo(HttpStatus.CONFLICT));
         // 끝과 시작이 맞닿으면 겹치지 않는다
         service.create(me, req(WorkRecognition.Unit.HOUR, null, 15 * 60, 16 * 60));
+        verify(approvals).submit(eq(ENTER), any(), anyLong(), anyString(), eq(EMP));
+    }
+
+    @Test
+    void 자정을_넘는_시간_신청은_이웃_날짜_신청과도_겹침을_검사한다() {
+        // 전날 22:00~다음 날 02:00 = 오늘 00:00~02:00 이라 오늘 01:00~03:00 과 겹친다
+        AttendanceTypeRequest prev = new AttendanceTypeRequest(ENTER, EMP, "T1", MON.minusDays(1), MON.minusDays(1),
+                WorkRecognition.Unit.HOUR, null, 22 * 60, 26 * 60, null, "가짜사유", null, null, MON.atStartOfDay());
+        when(requests.findOverlapping(ENTER, EMP, MON.minusDays(1), MON.plusDays(1),
+                AttendanceTypeRequestService.ACTIVE)).thenReturn(List.of(prev));
+        assertThatThrownBy(() -> service.create(me, req(WorkRecognition.Unit.HOUR, null, 60, 3 * 60)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("근태 구분");
+        // 맞닿으면(02:00 시작) 겹치지 않고, 이웃 날짜의 시간 신청은 종일 신청과 겹치지 않는다
+        service.create(me, req(WorkRecognition.Unit.HOUR, null, 2 * 60, 4 * 60));
+        service.create(me, req(WorkRecognition.Unit.DAY, null, null, null));
+        verify(approvals, times(2)).submit(eq(ENTER), any(), anyLong(), anyString(), eq(EMP));
+    }
+
+    @Test
+    void 오늘_자정을_넘는_시간_신청은_다음_날_신청과_겹치면_거부() {
+        AttendanceTypeRequest next = new AttendanceTypeRequest(ENTER, EMP, "T1", MON.plusDays(1), MON.plusDays(1),
+                WorkRecognition.Unit.HOUR, null, 0, 4 * 60, null, "가짜사유", null, null, MON.atStartOfDay());
+        when(requests.findOverlapping(ENTER, EMP, MON.minusDays(1), MON.plusDays(1),
+                AttendanceTypeRequestService.ACTIVE)).thenReturn(List.of(next));
+        assertThatThrownBy(() -> service.create(me, req(WorkRecognition.Unit.HOUR, null, 22 * 60, 26 * 60)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("근태 구분");
+        service.create(me, req(WorkRecognition.Unit.HOUR, null, 20 * 60, 24 * 60));
         verify(approvals).submit(eq(ENTER), any(), anyLong(), anyString(), eq(EMP));
     }
 
