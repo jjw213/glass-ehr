@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createMockPayrollInputApi, httpPayrollInputApi, sourceKind, validateManual, type ManualForm,
 } from '../api/payrollInputs';
+import { createMockEmployeeSearchApi } from '../api/employeeSearch';
+import type { EmployeeSummary } from '../api/org';
 import { canManagePayrollInputs, navGroupsFor } from '../nav';
 import { PayrollInputLedger } from './PayrollInputsPage';
 
@@ -89,10 +91,16 @@ describe('PayrollInputLedger', () => {
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
   const render = async (api = createMockPayrollInputApi()) => {
-    await act(async () => root.render(<PayrollInputLedger api={api} toast={toast} initialMonth="2099-03" />));
+    await act(async () => root.render(<PayrollInputLedger api={api} toast={toast} initialMonth="2099-03" employeeSearchApi={empSearch} />));
     await flush();
     return api;
   };
+  // 사원 선택 부품(#393)용 가짜 사원 두 명.
+  const fakeEmp = (empId: number): EmployeeSummary => ({
+    empId, empNo: `F${empId}`, name: `가짜사원${empId}`, currentDeptId: null, jobGradeCode: null,
+    jobTitleCode: null, employmentTypeCode: 'REGULAR', hireDate: '2099-01-01', retireDate: null,
+  });
+  const empSearch = createMockEmployeeSearchApi([fakeEmp(1), fakeEmp(2)], {});
 
   it('목록·단계·근태 마감을 보여 주고 사원·항목·출처로 거른다', async () => {
     await render();
@@ -133,8 +141,14 @@ describe('PayrollInputLedger', () => {
     const manual = vi.spyOn(api, 'manual');
     await act(async () => button(host, '수기 입력').click());
     const dlg = host.querySelector<HTMLFormElement>('form[aria-label="수기 입력"]')!;
+    // 사원 칸: 검색 칸에서 사번으로 찾아 고른다(#393).
+    const find = dlg.querySelector<HTMLInputElement>('input[aria-label="사원 사원 찾기"]')!;
+    await act(async () => { find.focus(); setValue(find, 'F2'); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    const pick = [...dlg.querySelectorAll('.emp-picker__row')].find((l) => l.textContent?.includes('가짜사원2(F2)'))!;
+    await act(async () => pick.querySelector('input')!.click());
+    expect(dlg.textContent).toContain('가짜사원2(F2)');
     await act(async () => {
-      setValue(field(dlg, '사원'), '2');
       setValue(field(dlg, '금액'), '1000');
       setValue(field(dlg, '수량'), '30');
       setValue(field(dlg, '근거'), '누락 연장근로');

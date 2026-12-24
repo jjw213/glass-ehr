@@ -12,6 +12,7 @@ import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 대상자 조건 API(docs/common-parts-design.md 1.5).
  * <ul>
- *   <li>POST /api/target-rules/preview — 본문 {@code {rule, date, page, size}} → 기준일 대상 수와 사원 목록(사번·이름·소속, 페이지).</li>
+ *   <li>POST /api/target-rules/preview — 본문 {@code {rule, date, page, size, q}} → 기준일 대상 수와 사원 목록(사번·이름·소속, 페이지).</li>
  *   <li>GET /api/target-rules/sites — 조건 편집 화면에서 고를 사용 중인 사업장 목록(코드·이름).</li>
  * </ul>
  * 조건을 설정하는 화면(공통코드·사원·급여 설정·양식)을 쓰는 사람만 부른다. 명단은 전체 사원 조회 권한이 있을 때만, 없으면 인원만.
@@ -60,7 +61,7 @@ public class TargetRuleController {
 
     /** 미리보기 요청. date 생략 시 서울 기준 오늘, size 기본 50(최대 200). */
     public record PreviewRequest(TargetRule rule, LocalDate date, @Min(0) Integer page,
-            @Min(1) @Max(200) Integer size) {
+            @Min(1) @Max(200) Integer size, @Size(max = 100) String q) {
     }
 
     @PostMapping("/preview")
@@ -71,6 +72,10 @@ public class TargetRuleController {
         int page = req.page() != null ? req.page() : 0;
         int size = req.size() != null ? req.size() : 50;
         boolean maySeeNames = user.hasAny(Permission.EMP_READ_ALL, Permission.ATTENDANCE_RECORD_POLICY_ADMIN);
-        return evaluator.preview(user.enterCd(), req.rule(), date, page, size, maySeeNames);
+        if (req.q() == null || req.q().isBlank()) {
+            return evaluator.preview(user.enterCd(), req.rule(), date, page, size, maySeeNames);
+        }
+        // 이름·사번 검색(#393). 명단을 못 보는 사람에게는 어차피 items 가 없다.
+        return evaluator.preview(user.enterCd(), req.rule(), date, page, size, maySeeNames, req.q());
     }
 }
