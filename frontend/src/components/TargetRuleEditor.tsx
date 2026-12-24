@@ -40,17 +40,33 @@ interface ChecklistProps {
   name: string; values: string[]; disabled?: boolean; onToggle: (v: string, on: boolean) => void; children?: ReactNode;
 }
 
+/** 이보다 길면 검색 칸을 붙이고 상자 안에서만 스크롤한다(사원·조직이 많아도 화면이 길어지지 않게). */
+const LONG_LIST = 12;
+const matches = (text: string, q: string) => text.toLowerCase().includes(q.trim().toLowerCase());
+
 function Checklist({ name, options, values, disabled, onToggle, children }: ChecklistProps & { options: Option[] }) {
+  const [q, setQ] = useState('');
+  const long = options.length > LONG_LIST;
+  const shown = long && q.trim() ? options.filter((o) => matches(o.label, q)) : options;
   return (
     <fieldset className="target-rule__values">
       <legend className="sr-only">{name} 값</legend>
       {options.length === 0 && <p className="muted">고를 수 있는 값이 없어요</p>}
-      {options.map((o) => (
-        <label key={o.value} className="check" style={o.depth ? { paddingLeft: o.depth * 16 } : undefined}>
-          <input type="checkbox" disabled={disabled} checked={values.includes(o.value)} onChange={(e) => onToggle(o.value, e.target.checked)} />
-          {o.label}
-        </label>
-      ))}
+      {long && (
+        <div className="target-rule__find">
+          <input className="input" type="search" placeholder="이름으로 찾기" aria-label={`${name} 값 찾기`} value={q} onChange={(e) => setQ(e.target.value)} />
+          <span className="muted sm nowrap">{values.length}개 고름</span>
+        </div>
+      )}
+      <div className={long ? 'target-rule__options list-box' : 'target-rule__options'}>
+        {shown.map((o) => (
+          <label key={o.value} className="check" style={o.depth ? { paddingLeft: o.depth * 16 } : undefined}>
+            <input type="checkbox" disabled={disabled} checked={values.includes(o.value)} onChange={(e) => onToggle(o.value, e.target.checked)} />
+            {o.label}
+          </label>
+        ))}
+        {long && shown.length === 0 && <p className="muted">찾는 값이 없어요</p>}
+      </div>
       {children}
     </fieldset>
   );
@@ -143,16 +159,23 @@ function EmpList({ title, ids, employees, onChange, disabled }: {
 }) {
   const id = useId();
   const [pick, setPick] = useState('');
+  const [q, setQ] = useState('');
+  const long = employees.length > LONG_LIST;
   const byId = useMemo(() => new Map(employees.map((e) => [e.empId, e])), [employees]);
   const label = (empId: number) => { const e = byId.get(empId); return e ? `${e.name}(${e.empNo})` : `사원 ${empId}`; };
+  const candidates = employees.filter((e) => !ids.includes(e.empId) && (!long || !q.trim() || matches(`${e.name} ${e.empNo}`, q)));
   return (
     <fieldset className="target-emps">
-      <legend className="field__label">{title}</legend>
+      <legend className="field__label">{title}{ids.length > 0 && ` ${ids.length}명`}</legend>
+      {long && (
+        <input className="input" type="search" placeholder="이름·사번으로 찾기" aria-label={`${title} 사원 찾기`} value={q} disabled={disabled}
+          onChange={(e) => { setQ(e.target.value); setPick(''); }} />
+      )}
       <div className="target-rule__head">
         <label className="sr-only" htmlFor={id}>{title}에 넣을 사원</label>
         <select id={id} className="input" value={pick} disabled={disabled} onChange={(e) => setPick(e.target.value)}>
-          <option value="">사원 고르기</option>
-          {employees.filter((e) => !ids.includes(e.empId)).map((e) => (
+          <option value="">{long && q.trim() ? `사원 고르기 (${candidates.length}명)` : '사원 고르기'}</option>
+          {candidates.map((e) => (
             <option key={e.empId} value={e.empId}>{e.name}({e.empNo})</option>
           ))}
         </select>
@@ -160,7 +183,7 @@ function EmpList({ title, ids, employees, onChange, disabled }: {
           onClick={() => { onChange([...ids, Number(pick)]); setPick(''); }}>{title}에 추가</button>
       </div>
       {ids.length > 0 && (
-        <ul className="target-emps__list">
+        <ul className={ids.length > LONG_LIST ? 'target-emps__list list-box' : 'target-emps__list'}>
           {ids.map((empId) => (
             <li key={empId}>
               {label(empId)}
@@ -297,7 +320,7 @@ export function TargetRuleEditor({
               {preview.items === null
                 ? <p className="muted">명단은 전체 사원 조회 권한이 있을 때만 보여요.</p>
                 : preview.items.length > 0 && (
-                  <ul className="target-preview__list">
+                  <ul className={preview.items.length > LONG_LIST ? 'target-preview__list list-box' : 'target-preview__list'}>
                     {preview.items.map((e) => <li key={e.empId}>{e.name} · {e.empNo}{e.deptName ? ` · ${e.deptName}` : ''}</li>)}
                   </ul>
                 )}

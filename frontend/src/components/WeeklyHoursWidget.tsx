@@ -13,6 +13,7 @@ const TONE: Record<WeeklyStatus, 'green' | 'amber' | 'red'> = { NORMAL: 'green',
  * - 개인: 이번 주 누적 근로시간 게이지(한도 = 근로기준법 제50조 제1항 + 제53조 제1항, 서버가 legal_rate 에서 읽음).
  *   한도 근접·초과면 본인에게 경고 문구를 보여 준다.
  * - 부서장·인사: 부서별 표에서 한도 근접·초과자를 위로 올리고 강조한다. /team 이 403 이면 표를 숨긴다.
+ *   부서는 접어 두고 근접·초과자가 있는 부서(또는 부서가 하나뿐일 때)만 펼친다 — 사원이 많아도 화면이 길어지지 않게.
  * 모바일(≤899px)에서는 표가 사원별 카드로 바뀐다(global.css).
  */
 export function WeeklyHoursWidget({ api = defaultApi, i = 0, refreshKey = 0 }: { api?: WeeklyHoursApi; i?: number; refreshKey?: number }) {
@@ -85,8 +86,8 @@ export function WeeklyHoursWidget({ api = defaultApi, i = 0, refreshKey = 0 }: {
           </p>
           {team.departments.length === 0 && <p className="muted sm">볼 수 있는 사원이 없어요</p>}
           {team.departments.map((d) => (
-            <div key={d.deptId ?? 'none'} className="weekly-hours__dept">
-              <h4 className="sm">{d.deptName} <span className="muted">근접 {d.nearCount} · 초과 {d.overCount}</span></h4>
+            <details key={d.deptId ?? 'none'} className="weekly-hours__dept" open={team.departments.length === 1 || d.nearCount + d.overCount > 0}>
+              <summary className="sm">{d.deptName} <span className="muted">{d.employees.length}명 · 근접 {d.nearCount} · 초과 {d.overCount}</span></summary>
               <div className="table-wrap">
                 <table className="weekly-table table--cards">
                   <thead>
@@ -105,7 +106,7 @@ export function WeeklyHoursWidget({ api = defaultApi, i = 0, refreshKey = 0 }: {
                   </tbody>
                 </table>
               </div>
-            </div>
+            </details>
           ))}
         </section>
       )}
