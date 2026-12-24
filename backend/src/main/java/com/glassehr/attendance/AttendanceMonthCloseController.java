@@ -6,6 +6,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.PrivacyAccessLog;
 import com.glassehr.auth.PrivacyAccessLogger;
+import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
@@ -72,6 +73,8 @@ public class AttendanceMonthCloseController {
 
     @RequiresPermission(Permission.ATTENDANCE_CLOSE)
     @GetMapping("/{month}/payroll-export")
+    // 로그인 안 함·권한 없음으로 막힌 다운로드 시도도 개인정보 조회 로그(DENIED)로 남긴다(EmployeeController.export 와 같음).
+    @PrivacyAudit(item = PrivacyAccessLog.Item.EMP_LIST, action = PrivacyAccessLog.Action.DOWNLOAD)
     public ResponseEntity<byte[]> payrollExport(@PathVariable String month,
             @RequestParam(defaultValue = "MINUTE") String unit,
             @RequestParam(defaultValue = "false") boolean externalNo, AuthUser user, HttpServletRequest http) {
