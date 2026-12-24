@@ -1,10 +1,13 @@
 import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
-import { LuArrowDown, LuArrowUp, LuGripVertical, LuShieldAlert, LuTrash2 } from 'react-icons/lu';
+import { LuArrowDown, LuArrowUp, LuGripVertical, LuRefreshCw, LuShieldAlert, LuTrash2 } from 'react-icons/lu';
 import type { CodeApi } from '../api/codes';
 import {
-  APPROVER_KIND_LABEL, emptyField, EMPTY_TARGET_RULE, FIELD_TYPE_LABEL, FIELD_TYPES, formApi as defaultFormApi, LIMIT_PERIOD_LABEL, needsRef,
-  type ApproverKind, type FieldType, type FormApi, type FormCondition, type FormField, type FormLimitRule, type FormView, type LimitPeriod, type TemplateStep, type TemplateView, type VersionView,
+  AMOUNT_SOURCE_LABEL, APPROVER_KIND_LABEL, emptyField, EMPTY_TARGET_RULE, FIELD_TYPE_LABEL, FIELD_TYPES, formApi as defaultFormApi, formVariable, LIMIT_PERIOD_LABEL, MONTH_RULE_LABEL, needsRef, payrollLinkWarning,
+  type AmountSource, type ApproverKind, type FieldType, type FormApi, type FormCondition, type FormField, type FormLimitRule, type FormView, type LimitPeriod, type ManagedRequest, type MonthRule,
+  type PayDirection, type PayItemOption, type PayrollLinkRule, type TemplateStep, type TemplateView, type VersionView,
 } from '../api/forms';
+import { shortDateTime } from '../api/overtime';
+import { FORM_STATUS_LABEL, STATUS_TONE } from './FormRequestsPage';
 import type { TargetRule, TargetRuleApi } from '../api/targetRules';
 import type { OrgApi } from '../api/org';
 import { FormFieldsInput } from '../components/FormFields';
@@ -17,7 +20,7 @@ import { useData } from '../state/store';
 /**
  * 전자결재 > 신청서 양식 관리(#218, docs/common-parts-design.md 4장). 관리자·인사(CODE_WRITE, 서버 `/api/forms` 와 같은 권한)가
  * 칸을 끌어 놓아 양식을 만들고, 미리보기로 사원 화면을 확인한 뒤 버전으로 게시하고, 결재선(CUSTOM:양식 키)을 연결한다.
- * 게시한 버전은 고치지 않는다(4.5) — 칸을 바꾸면 새 버전으로 게시한다. 연계는 1차로 '없음'만(결정 필요 9).
+ * 게시한 버전은 고치지 않는다(4.5) — 칸을 바꾸면 새 버전으로 게시한다. 승인 후 연계는 '없음' 또는 '급여'(#298).
  */
 export function FormBuilderPage() {
   const { me } = useData();
@@ -132,6 +135,8 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
   const [busy, setBusy] = useState(false);
   /** 끌고 있는 동안 놓을 자리(칸 번호, 맨 끝은 fields.length). 표시만 하고 동작은 onDrop 이 정한다. */
   const [dropAt, setDropAt] = useState<number | null>(null);
+  const [link, setLink] = useState<PayrollLinkRule | null>(form.currentVersion?.payrollLink ?? null);
+  const [payItems, setPayItems] = useState<PayItemOption[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -139,10 +144,17 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
       if (!alive) return;
       setVersions(v);
       // 게시 전 양식은 가장 최근 버전(앞으로 적용될 것)을 편집 시작점으로 쓴다.
-      if (!form.currentVersion && v[0]) setFields(v[0].fields);
+      if (!form.currentVersion && v[0]) { setFields(v[0].fields); setLink(v[0].payrollLink ?? null); }
     }, () => { if (alive) setVersions([]); });
     return () => { alive = false; };
   }, [api, form.formId, form.currentVersion]);
+
+  useEffect(() => {
+    let alive = true;
+    api.payItems().then((l) => { if (alive) setPayItems(l); }, () => { if (alive) setPayItems([]); });
+    return () => { alive = false; };
+  }, [api]);
+  const linkWarning = payrollLinkWarning(link, fields, payItems);
 
   const run = async (job: () => Promise<string>, fallback: string) => {
     setBusy(true); setMsg(null);
@@ -157,8 +169,11 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
     if (!(input instanceof HTMLInputElement) || !input.reportValidity() || !from) return;
     const err = checkFields(fields);
     if (err) { setMsg({ ok: false, text: err }); return; }
+    if (linkWarning) { setMsg({ ok: false, text: linkWarning }); return; }
     void run(async () => {
-      const v = await api.createVersion(form.formId, { effectiveFrom: from, fields, linkType: 'NONE' });
+      const v = await api.createVersion(form.formId, link
+        ? { effectiveFrom: from, fields, linkType: 'PAYROLL', payrollLink: link }
+        : { effectiveFrom: from, fields, linkType: 'NONE' });
       setVersions((l) => [v, ...l]);
       return `${v.versionNo}번째 버전을 ${v.effectiveFrom}부터 쓰도록 게시했어요`;
     }, '게시하지 못했어요');
@@ -260,24 +275,30 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
       </Card>
 
       <Card i={5}>
-        <CardHead title="게시" sub="게시한 버전은 고칠 수 없어요. 칸을 바꾸면 새 버전으로 게시하고, 지난 신청서는 그때 버전으로 보여요" />
+        <CardHead title="게시" sub="게시한 버전은 고칠 수 없어요. 칸·급여 연계를 바꾸면 새 버전으로 게시하고, 지난 신청서는 그때 버전으로 보여요" />
+        <div className="form-stack">
+          <h4 className="subhead">승인 후 급여 연계(최종 승인되면 급여 입력 원장에 한 줄을 쌓아요. 과세 처리는 급여항목을 따라요)</h4>
+          <PayrollLinkEditor value={link} onChange={setLink} fields={fields} items={payItems} />
+          {linkWarning && <p className="badge badge--amber" role="alert">{linkWarning}</p>}
+        </div>
         <div className="toolbar">
           <label ref={startLabel} className="field"><span className="field__label">적용 시작일</span>
             <DateField required min={today} value={from} onChange={setFrom} />
           </label>
-          <span className="muted">승인 후 연계: 없음</span>
           {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>} />}
         </div>
         {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
         <ul className="form-versions" aria-label="버전">
           {versions.map((v) => (
-            <li key={v.versionId}>{v.versionNo}번째 버전 · {v.effectiveFrom}부터 · 칸 {v.fields.length}개
+            <li key={v.versionId}>{v.versionNo}번째 버전 · {v.effectiveFrom}부터 · 칸 {v.fields.length}개 · {v.linkType === 'PAYROLL' ? '급여 연계' : '연계 없음'}
               {form.currentVersion?.versionId === v.versionId && <> <Badge tone="green">지금 쓰는 버전</Badge></>}</li>
           ))}
         </ul>
       </Card>
 
       <ApprovalLine api={api} requestType={form.requestType} today={today} canWrite={canWrite} />
+
+      <LinkedRequests api={api} formId={form.formId} canWrite={canWrite} />
     </>
   );
 }
@@ -334,6 +355,189 @@ function LimitEditor({ value, onChange, fields }: { value: FormLimitRule | null;
         </div>
       )}
     </>
+  );
+}
+
+const ITEM_FIELD_TYPES: FieldType[] = ['SELECT', 'TEXT'];
+const AMOUNT_FIELD_TYPES: FieldType[] = ['MONEY', 'NUMBER'];
+const DIRECTION_LABEL: Record<PayDirection, string> = { PAY: '지급', DEDUCT: '공제' };
+const itemLabel = (i: PayItemOption) => `${i.itemName}(${i.itemCode})${i.taxType === 'NONTAX' ? ' · 비과세' : ''}`;
+/** 매핑 'value=항목코드' 한 줄씩(선택지가 없는 칸). */
+const mapText = (m: Record<string, string> | null) => Object.entries(m ?? {}).map(([k, v]) => `${k}=${v}`).join('\n');
+const parseMap = (s: string) => Object.fromEntries(s.split('\n').map((l) => l.split('=').map((x) => x.trim())).filter(([k, v]) => k && v));
+
+/**
+ * 급여 연계 설정(#298). 급여항목은 고정 하나 또는 양식 칸 값별 매핑(예: 대상=본인 → 본인 학자금, 자녀 → 자녀 학자금).
+ * 금액은 양식 금액 칸·고정 금액·계산식(양식 숫자·금액 칸을 FORM_칸키 변수로), 반영 월은 승인월·다음 달·날짜 칸이 가리키는 달.
+ * 사내 운영 설정이고 법정 기준값이 아니다. 서버가 게시 때 항목 존재·지급/공제 구분·비과세 확인 칸을 다시 검사한다.
+ */
+export function PayrollLinkEditor({ value, onChange, fields, items }: {
+  value: PayrollLinkRule | null; onChange: (v: PayrollLinkRule | null) => void; fields: FormField[]; items: PayItemOption[];
+}) {
+  const set = (p: Partial<PayrollLinkRule>) => value && onChange({ ...value, ...p });
+  const kindItems = value ? items.filter((i) => i.itemKind === value.direction) : [];
+  const mapField = value?.itemField ? fields.find((f) => f.key === value.itemField) : undefined;
+  const numberFields = fields.filter((f) => AMOUNT_FIELD_TYPES.includes(f.type));
+  const itemSelect = (code: string | null, onPick: (c: string | null) => void, label: string) => (
+    <select className="input" aria-label={label} value={code ?? ''} onChange={(e) => onPick(e.target.value || null)}>
+      <option value="">고르세요</option>
+      {kindItems.map((i) => <option key={i.itemCode} value={i.itemCode}>{itemLabel(i)}</option>)}
+    </select>
+  );
+  return (
+    <>
+      <label className="check"><input type="checkbox" checked={!!value}
+        onChange={(e) => onChange(e.target.checked ? {
+          direction: 'PAY', itemCode: null, itemField: null, itemMap: null,
+          amountSource: 'FIELD', amountField: fields.find((f) => f.type === 'MONEY')?.key ?? null, fixedAmount: null, formula: null,
+          monthRule: 'NEXT_MONTH', monthField: null,
+        } : null)} /> 급여 연계 사용</label>
+      {value && (
+        <div className="form-builder__pair">
+          <label className="field"><span className="field__label">지급/공제</span>
+            <select className="input" value={value.direction} onChange={(e) => set({ direction: e.target.value as PayDirection, itemCode: null, itemMap: value.itemField ? {} : null })}>
+              {(Object.keys(DIRECTION_LABEL) as PayDirection[]).map((d) => <option key={d} value={d}>{DIRECTION_LABEL[d]}</option>)}
+            </select>
+          </label>
+          <label className="field"><span className="field__label">급여항목 정하는 방법</span>
+            <select className="input" value={value.itemField === null ? 'FIXED' : 'MAP'}
+              onChange={(e) => set(e.target.value === 'FIXED' ? { itemField: null, itemMap: null } : { itemCode: null, itemField: fields.find((f) => ITEM_FIELD_TYPES.includes(f.type))?.key ?? '', itemMap: {} })}>
+              <option value="FIXED">고정 항목 하나</option>
+              <option value="MAP">양식 칸 값별로 다른 항목</option>
+            </select>
+          </label>
+          {value.itemField === null ? (
+            <label className="field"><span className="field__label">급여항목</span>
+              {itemSelect(value.itemCode, (c) => set({ itemCode: c }), '급여항목')}
+            </label>
+          ) : (
+            <>
+              <label className="field"><span className="field__label">항목을 가를 칸</span>
+                <select className="input" value={value.itemField} onChange={(e) => set({ itemField: e.target.value, itemMap: {} })}>
+                  <option value="">고르세요</option>
+                  {fields.filter((f) => ITEM_FIELD_TYPES.includes(f.type)).map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+                </select>
+              </label>
+              {mapField?.options?.length ? mapField.options.map((o) => (
+                <label key={o.value} className="field"><span className="field__label">{o.label} →</span>
+                  {itemSelect(value.itemMap?.[o.value] ?? null, (c) => {
+                    const next = { ...(value.itemMap ?? {}) };
+                    if (c) next[o.value] = c; else delete next[o.value];
+                    set({ itemMap: next });
+                  }, `${o.label} 급여항목`)}
+                </label>
+              )) : mapField && (
+                <label className="field"><span className="field__label">칸 값=항목 코드(한 줄에 하나)</span>
+                  <textarea className="input" rows={3} placeholder={'SELF=SELF_EDU\nCHILD=SCHOOL_AID'} defaultValue={mapText(value.itemMap)}
+                    onChange={(e) => set({ itemMap: parseMap(e.target.value) })} />
+                </label>
+              )}
+            </>
+          )}
+          <label className="field"><span className="field__label">금액 출처</span>
+            <select className="input" value={value.amountSource} onChange={(e) => set({ amountSource: e.target.value as AmountSource })}>
+              {(Object.keys(AMOUNT_SOURCE_LABEL) as AmountSource[]).map((s) => <option key={s} value={s}>{AMOUNT_SOURCE_LABEL[s]}</option>)}
+            </select>
+          </label>
+          {value.amountSource === 'FIELD' && (
+            <label className="field"><span className="field__label">금액 칸</span>
+              <select className="input" value={value.amountField ?? ''} onChange={(e) => set({ amountField: e.target.value || null })}>
+                <option value="">고르세요</option>
+                {numberFields.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+              </select>
+            </label>
+          )}
+          {value.amountSource === 'FIXED' && (
+            <label className="field"><span className="field__label">고정 금액(원)</span>
+              <input className="input" type="number" step={1} min={1} value={value.fixedAmount ?? ''} onChange={(e) => set({ fixedAmount: numOrNull(e.target.value) })} />
+            </label>
+          )}
+          {value.amountSource === 'FORMULA' && (
+            <label className="field"><span className="field__label">계산식(원 단위로 끊어요)</span>
+              <input className="input" maxLength={500} value={value.formula ?? ''} onChange={(e) => set({ formula: e.target.value })}
+                placeholder={numberFields[0] ? `${formVariable(numberFields[0].key)} * 0.5` : '숫자·금액 칸을 먼저 넣어 주세요'} />
+              <span className="muted sm">쓸 수 있는 변수: {numberFields.map((f) => formVariable(f.key)).join(', ') || '없음'}</span>
+            </label>
+          )}
+          <label className="field"><span className="field__label">반영 월</span>
+            <select className="input" value={value.monthRule} onChange={(e) => set({ monthRule: e.target.value as MonthRule })}>
+              {(Object.keys(MONTH_RULE_LABEL) as MonthRule[]).map((m) => <option key={m} value={m}>{MONTH_RULE_LABEL[m]}</option>)}
+            </select>
+          </label>
+          {value.monthRule === 'FIELD' && (
+            <label className="field"><span className="field__label">날짜 칸(조건 없는 필수 칸)</span>
+              <select className="input" value={value.monthField ?? ''} onChange={(e) => set({ monthField: e.target.value || null })}>
+                <option value="">고르세요</option>
+                {fields.filter((f) => f.type === 'DATE' && f.required && !f.showIf?.length && !f.requiredIf?.length)
+                  .map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * 이 양식의 신청서와 승인 후 취소(#298). 반영 월 급여가 마감 전이면 원장 줄을 취소하고, 마감 후면 다음 열린 급여 월에
+ * 반대 금액 정산 줄을 넣는다(서버가 판단).
+ */
+function LinkedRequests({ api, formId, canWrite }: { api: FormApi; formId: number; canWrite: boolean }) {
+  const [rows, setRows] = useState<ManagedRequest[] | null>(null);
+  const [reload, setReload] = useState(0);
+  const [target, setTarget] = useState<number | null>(null);
+  const [reason, setReason] = useState('');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    api.requests(formId).then((l) => { if (alive) setRows(l); }, (e: unknown) => { if (alive) { setRows([]); setMsg({ ok: false, text: errorOf(e, '신청서를 불러오지 못했어요') }); } });
+    return () => { alive = false; };
+  }, [api, formId, reload]);
+  const cancel = async () => {
+    if (target === null) return;
+    setBusy(true); setMsg(null);
+    try {
+      await api.cancelRequest(formId, target, reason.trim());
+      setMsg({ ok: true, text: '승인을 취소했어요. 급여 입력 원장 줄을 취소하거나 마감된 달이면 다음 급여에 정산 줄을 넣었어요' });
+      setTarget(null); setReason(''); setReload((n) => n + 1);
+    } catch (e) { setMsg({ ok: false, text: errorOf(e, '취소하지 못했어요') }); } finally { setBusy(false); }
+  };
+  return (
+    <Card i={7} className="emp-list">
+      <CardHead title="신청서 · 승인 후 취소" sub="승인 건을 취소하면 급여 연계 줄도 함께 취소·정산돼요"
+        right={<button type="button" className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="신청서 새로 고침"><LuRefreshCw /></button>} />
+      {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
+      {target !== null && canWrite && (
+        <div className="toolbar">
+          <label className="field"><span className="field__label">취소 사유(신청서 {target})</span>
+            <input className="input" maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </label>
+          <Actions primary={<button type="button" className="glass pill" disabled={busy || !reason.trim()} onClick={() => void cancel()}>취소 확정</button>}>
+            <button type="button" className="btn btn--ghost" onClick={() => setTarget(null)}>닫기</button>
+          </Actions>
+        </div>
+      )}
+      {rows === null ? <p className="muted">불러오는 중…</p> : rows.length === 0 ? <p className="muted">신청서가 없어요</p> : (
+        <div className="table-wrap">
+          <table className="emp-table table--cards">
+            <thead><tr><th>제목</th><th>사원</th><th>상신</th><th>상태</th><th aria-label="동작" /></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.requestId}>
+                  <td className="table__main"><strong>{r.title}</strong>{r.cancelReason && <span className="muted sm"> · 취소 사유: {r.cancelReason}</span>}</td>
+                  <td className="num" data-label="사원">{r.empId}</td>
+                  <td className="num" data-label="상신">{shortDateTime(r.submittedAt)}</td>
+                  <td><Badge tone={STATUS_TONE[r.status]}>{FORM_STATUS_LABEL[r.status]}</Badge></td>
+                  <td>{canWrite && r.status === 'APPROVED' && <button type="button" className="btn btn--ghost" onClick={() => { setTarget(r.requestId); setReason(''); }}>승인 후 취소</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }
 

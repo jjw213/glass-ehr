@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockCodeApi } from '../api/codes';
-import { collectValues, CONDOLENCE_FIELDS, createMockFormApi, visibleFields, type FormField } from '../api/forms';
+import { collectValues, CONDOLENCE_FIELDS, createMockFormApi, MOCK_PAY_ITEMS, payrollLinkWarning, visibleFields, type FormField } from '../api/forms';
 import { createMockOrgApi } from '../api/org';
 import { createMockApis } from '../api/overtime';
 import { createMockTargetRuleApi } from '../api/targetRules';
@@ -178,6 +178,71 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     await flush();
     expect(fieldList().querySelectorAll('li').length).toBe(CONDOLENCE_FIELDS.length);
     for (const t of ['새 양식', '설정 저장', '새 버전 게시', '결재선 저장']) expect(() => button(t)).toThrow();
+  });
+
+  const render = async (api = createMockFormApi({ today: TODAY })) => {
+    await act(async () => {
+      root.render(<FormBuilder api={api} codeApi={createMockCodeApi()} orgApi={createMockOrgApi()} targetApi={createMockTargetRuleApi()} today={TODAY} />);
+    });
+    await flush();
+    return api;
+  };
+  const enableLink = () => act(async () => {
+    const l = Array.from(host.querySelectorAll('label.check')).find((x) => x.textContent?.includes('급여 연계 사용'));
+    (l!.querySelector('input') as HTMLInputElement).click();
+  });
+
+  it('급여 연계(#298): 칸 값별 항목 매핑·고정 금액으로 PAYROLL 버전을 게시한다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    const save = vi.spyOn(api, 'createVersion');
+    await render(api);
+    await enableLink();
+    await act(async () => { setValue(control('급여항목 정하는 방법'), 'MAP'); });
+    expect((control('항목을 가를 칸') as HTMLSelectElement).value).toBe('kind');
+    await act(async () => { setValue(control('본인 결혼'), 'SELF_EDU'); });
+    await act(async () => { setValue(control('자녀 결혼'), 'SCHOOL_AID'); });
+    await act(async () => { setValue(control('금액 출처'), 'FIXED'); });
+    await act(async () => { setValue(control('고정 금액'), '100000'); });
+    await act(async () => { button('새 버전 게시').click(); });
+    await flush();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][1]).toMatchObject({
+      linkType: 'PAYROLL',
+      payrollLink: { direction: 'PAY', itemCode: null, itemField: 'kind', itemMap: { MARRIAGE_SELF: 'SELF_EDU', MARRIAGE_CHILD: 'SCHOOL_AID' }, amountSource: 'FIXED', fixedAmount: 100000, monthRule: 'NEXT_MONTH' },
+    });
+    expect(host.textContent).toContain('급여 연계');
+  });
+
+  it('급여 연계(#298): 비과세 항목으로 가는데 필수 결재자 확인 칸이 없으면 경고하고 게시하지 않는다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    const save = vi.spyOn(api, 'createVersion');
+    await render(api);
+    await enableLink();
+    await act(async () => { setValue(host.querySelector('select[aria-label="급여항목"]') as HTMLSelectElement, 'NONTAX_SAMPLE'); });
+    expect(host.querySelector('.badge--amber')?.textContent).toContain('비과세 급여항목(비과세 예시 항목)');
+    await act(async () => { button('새 버전 게시').click(); });
+    await flush();
+    expect(save).not.toHaveBeenCalled();
+    // 필수 결재자 확인 칸이 있으면 경고가 사라진다
+    const check: FormField = { ...CONDOLENCE_FIELDS[1], key: 'taxFree', label: '비과세 요건 확인', type: 'APPROVER_CHECK', required: true };
+    expect(payrollLinkWarning({ direction: 'PAY', itemCode: 'NONTAX_SAMPLE', itemField: null, itemMap: null, amountSource: 'FIXED', amountField: null, fixedAmount: 1, formula: null, monthRule: 'NEXT_MONTH', monthField: null },
+      [...CONDOLENCE_FIELDS, check], MOCK_PAY_ITEMS)).toBeNull();
+  });
+
+  it('승인 후 취소(#298): 승인된 신청서만 사유를 적어 취소하고 상태가 바뀐다', async () => {
+    const api = createMockFormApi({ today: TODAY, registerApproval: (_t, _r, onStatus) => onStatus('APPROVED', `${TODAY}T10:00:00`) });
+    await api.submit(1, { kind: 'MARRIAGE_SELF', eventDate: TODAY });
+    const cancel = vi.spyOn(api, 'cancelRequest');
+    await render(api);
+    await act(async () => { button('승인 후 취소').click(); });
+    expect(button('취소 확정').disabled).toBe(true);
+    await act(async () => { setValue(control('취소 사유'), '중복 신청'); });
+    await act(async () => { button('취소 확정').click(); });
+    await flush();
+    expect(cancel).toHaveBeenCalledWith(1, expect.any(Number), '중복 신청');
+    expect(host.textContent).toContain('취소 사유: 중복 신청');
+    expect((await api.requests(1))[0].status).toBe('CANCELLED');
+    expect(() => button('승인 후 취소')).toThrow();
   });
 
   it('신청서 화면 저장 권한이 없으면 신청 버튼 대신 안내를 보인다(#250)', async () => {

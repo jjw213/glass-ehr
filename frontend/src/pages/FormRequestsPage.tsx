@@ -20,8 +20,8 @@ export function FormRequestsPage() {
 }
 
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-export const FORM_STATUS_LABEL: Record<FormRequestStatus, string> = { IN_PROGRESS: '결재 중', APPROVED: '승인', REJECTED: '반려', WITHDRAWN: '회수' };
-const STATUS_TONE: Record<FormRequestStatus, 'amber' | 'green' | 'red' | 'neutral'> = { IN_PROGRESS: 'amber', APPROVED: 'green', REJECTED: 'red', WITHDRAWN: 'neutral' };
+export const FORM_STATUS_LABEL: Record<FormRequestStatus, string> = { IN_PROGRESS: '결재 중', APPROVED: '승인', REJECTED: '반려', WITHDRAWN: '회수', CANCELLED: '승인 후 취소' };
+export const STATUS_TONE: Record<FormRequestStatus, 'amber' | 'green' | 'red' | 'neutral'> = { IN_PROGRESS: 'amber', APPROVED: 'green', REJECTED: 'red', WITHDRAWN: 'neutral', CANCELLED: 'neutral' };
 
 export function FormRequests({ api = defaultFormApi, codeApi, canWrite = true }: { api?: FormApi; codeApi?: CodeApi; canWrite?: boolean }) {
   const [forms, setForms] = useState<AvailableForm[] | null>(null);
