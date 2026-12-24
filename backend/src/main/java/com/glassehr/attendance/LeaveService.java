@@ -222,6 +222,17 @@ public class LeaveService {
                 }
             }
         }
+        // 외부 근태 가져오기(#357)로 넣은 근태 구분(attendance_type_use)도 같은 기준으로 본다 — 가져온 뒤 신청해도 거부해야
+        // 집계가 휴가 구간을 근태 구분 근무로 다시 채우지 않는다(#399 리뷰). 가져온 시간 단위는 시각이 없어 그날 모두 겹친다.
+        for (DailyWorkSummaryMapper.TypeUse u : workHours.typeUses(enterCd, empId, start, end)) {
+            for (PlannedDay p : planned) {
+                if (p.date().equals(u.workDate()) && AttendanceTypeRequestService.leaveOverlaps(p.kind(),
+                        ExternalAttendanceImportTarget.recognitionUnit(u.useUnit()),
+                        ExternalAttendanceImportTarget.halfPart(u.useUnit()))) {
+                    throw AttendanceException.conflict(p.date() + "에 외부 근태 가져오기로 넣은 근태 구분과 겹쳐요");
+                }
+            }
+        }
         LeaveDays total = planned.stream().map(PlannedDay::days).reduce(LeaveDays.ZERO, LeaveDays::plus);
         checkConsecutive(enterCd, empId, code, setting, planned.getFirst().date(), planned.getLast().date(), total,
                 null);

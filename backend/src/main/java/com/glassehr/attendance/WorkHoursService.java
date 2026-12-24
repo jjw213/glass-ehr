@@ -921,6 +921,12 @@ public class WorkHoursService {
         return days;
     }
 
+    /** 외부 근태 가져오기(#357)로 넣은 근태 구분 사용 기록(휴가 신청 겹침 검사용). */
+    @Transactional(readOnly = true)
+    public List<DailyWorkSummaryMapper.TypeUse> typeUses(String enterCd, long empId, LocalDate from, LocalDate to) {
+        return mapper.findTypeUses(enterCd, empId, from, to);
+    }
+
     /**
      * [from, to](양 끝 포함) 근무유형이 배정된 소정근로일마다 근무일정 구간(시업~종업 절대 시각, 자정을 넘으면 다음 날까지,
      * {@link #deemedWork}와 같음). 근태 구분(#374)이 이웃 날짜 신청과 자정을 넘겨 겹치는지 볼 때 쓴다. 사원은 enterCd

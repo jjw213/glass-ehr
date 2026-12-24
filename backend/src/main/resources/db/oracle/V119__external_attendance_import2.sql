@@ -61,6 +61,12 @@ ALTER TABLE overtime_request ADD CONSTRAINT ck_overtime_request_status
 ALTER TABLE overtime_request ADD CONSTRAINT ck_overtime_request_canceled
     CHECK (status <> 'CANCELED' OR import_batch_id IS NOT NULL);
 CREATE INDEX ix_overtime_request_import_batch ON overtime_request (enter_cd, import_batch_id);
+-- 가져온 연장 승인은 자정 넘긴 근무일정(예: 22:00~익일 06:00)의 종업 뒤부터라 시작이 근로일 다음 날일 수 있다(#399 리뷰).
+-- 직접 신청은 기존대로 근로일 안에서 시작한다.
+ALTER TABLE overtime_request DROP CONSTRAINT ck_overtime_request_range;
+ALTER TABLE overtime_request ADD CONSTRAINT ck_overtime_request_range CHECK (end_at > start_at
+    AND start_at >= work_date
+    AND (start_at < work_date + 1 OR (import_batch_id IS NOT NULL AND start_at < work_date + 2)));
 
 -- 4) 근태 구분 사용 기록(출장·외근·재택·교육 등, 공통코드 ATTENDANCE_TYPE + attendance_type_detail).
 --    근무 인정은 코드 속성(work_recognition)대로 집계가 계산한다. 지금은 가져오기(IMPORT)만 넣는다.

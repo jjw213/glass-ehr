@@ -492,7 +492,7 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
     }
 
     /** 근태단위(DAY·HALF_AM·HALF_PM·HOUR)를 신청 단위로. */
-    private static WorkRecognition.Unit recognitionUnit(String typeUnit) {
+    static WorkRecognition.Unit recognitionUnit(String typeUnit) {
         return switch (typeUnit) {
             case "DAY" -> WorkRecognition.Unit.DAY;
             case "HOUR" -> WorkRecognition.Unit.HOUR;
@@ -500,7 +500,7 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
         };
     }
 
-    private static AttendanceTypeRequest.HalfPart halfPart(String typeUnit) {
+    static AttendanceTypeRequest.HalfPart halfPart(String typeUnit) {
         return switch (typeUnit) {
             case "HALF_AM" -> AttendanceTypeRequest.HalfPart.AM;
             case "HALF_PM" -> AttendanceTypeRequest.HalfPart.PM;
@@ -626,9 +626,10 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
             if (scheduledEnd != null && scheduledEnd.isAfter(start)) {
                 start = scheduledEnd;
             }
-            if (start.isBefore(it.out()) && start.isBefore(d.plusDays(1).atStartOfDay())) {
-                store.insertOvertime(enterCd, it.empId(), holiday ? "HOLIDAY" : "OVERTIME", start, it.out(), batchId,
-                        now);
+            // 자정을 넘긴 근무일정(예: 22:00~익일 06:00)은 승인 시작이 다음 날이어도 그 행의 근로일(d)에 귀속한다(#399 리뷰).
+            if (start.isBefore(it.out())) {
+                store.insertOvertime(enterCd, it.empId(), holiday ? "HOLIDAY" : "OVERTIME", d, start, it.out(),
+                        batchId, now);
             }
         }
         store.insertImportDay(enterCd, it.empId(), d, batchId, DEEMED.equals(it.workType()), it.breakStart(),

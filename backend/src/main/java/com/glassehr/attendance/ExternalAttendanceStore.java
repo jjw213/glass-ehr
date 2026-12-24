@@ -227,14 +227,17 @@ public class ExternalAttendanceStore {
                 batchId);
     }
 
-    /** 승인된 연장·휴일근로 신청(결재 없이, 휴게 0분, 보상 방식은 기본 가산수당). kind = OVERTIME·HOLIDAY. */
-    public void insertOvertime(String enterCd, long empId, String kind, LocalDateTime start, LocalDateTime end,
-            long batchId, LocalDateTime now) {
+    /**
+     * 승인된 연장·휴일근로 신청(결재 없이, 휴게 0분, 보상 방식은 기본 가산수당). kind = OVERTIME·HOLIDAY. workDate 는 가져온
+     * 행의 근로일이다(자정 넘긴 근무일정이면 start 가 다음 날일 수 있다, V119 ck_overtime_request_range).
+     */
+    public void insertOvertime(String enterCd, long empId, String kind, LocalDate workDate, LocalDateTime start,
+            LocalDateTime end, long batchId, LocalDateTime now) {
         long planned = java.time.Duration.between(start, end).toMinutes();
         jdbc.update("INSERT INTO overtime_request (enter_cd, emp_id, work_kind, work_date, start_at, end_at,"
                 + " break_minutes, planned_minutes, reason, status, requested_at, decided_at, import_batch_id)"
                 + " VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, 'APPROVED', ?, ?, ?)", enterCd, empId, kind,
-                Date.valueOf(start.toLocalDate()), Timestamp.valueOf(start), Timestamp.valueOf(end), planned,
+                Date.valueOf(workDate), Timestamp.valueOf(start), Timestamp.valueOf(end), planned,
                 ExternalAttendanceRecords.REASON, Timestamp.valueOf(now), Timestamp.valueOf(now), batchId);
     }
 

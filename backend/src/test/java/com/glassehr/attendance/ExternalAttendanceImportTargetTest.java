@@ -161,13 +161,24 @@ class ExternalAttendanceImportTargetTest {
         verify(store).insertTypeUse(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 10)), eq("BUSINESS_TRIP"),
                 eq("DAY"), eq(null), anyLong(), eq("hr1"), any());
         // 연장: 근무일정 종업(18시)부터 퇴근까지, 휴일근무는 출근~퇴근 전체.
-        verify(store).insertOvertime(eq("C001"), eq(1L), eq("OVERTIME"), eq(LocalDateTime.of(2026, 11, 2, 18, 0)),
-                eq(LocalDateTime.of(2026, 11, 2, 20, 0)), anyLong(), any());
-        verify(store).insertOvertime(eq("C001"), eq(1L), eq("HOLIDAY"), eq(LocalDateTime.of(2026, 11, 14, 10, 0)),
-                eq(LocalDateTime.of(2026, 11, 14, 15, 0)), anyLong(), any());
+        verify(store).insertOvertime(eq("C001"), eq(1L), eq("OVERTIME"), eq(LocalDate.of(2026, 11, 2)),
+                eq(LocalDateTime.of(2026, 11, 2, 18, 0)), eq(LocalDateTime.of(2026, 11, 2, 20, 0)), anyLong(), any());
+        verify(store).insertOvertime(eq("C001"), eq(1L), eq("HOLIDAY"), eq(LocalDate.of(2026, 11, 14)),
+                eq(LocalDateTime.of(2026, 11, 14, 10, 0)), eq(LocalDateTime.of(2026, 11, 14, 15, 0)), anyLong(), any());
         // 다시 가져오기 대비: 같은 날의 이전 가져온 휴가·결근·연장은 먼저 되돌린다.
         verify(records).cancelLeavesOn(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 4)), any());
         verify(store).clearImportedDay("C001", 1L, LocalDate.of(2026, 11, 9));
+    }
+
+    @Test
+    void 자정_넘긴_근무일정의_연장_승인은_다음_날_시작이어도_그_근로일로_저장한다() {
+        // 근무일정 22:00~익일 06:00, 출근 22:00·퇴근 익일 08:00 → 승인 구간 익일 06:00~08:00, 근로일은 11-02(#399 리뷰).
+        LocalDate d = LocalDate.of(2026, 11, 2);
+        when(records.scheduledEnd("C001", 1L, d)).thenReturn(LocalDateTime.of(2026, 11, 3, 6, 0));
+        byte[] f = file(row2("X0001", "2026-11-02", "출근", "22:00", "익일 08:00", "", "", "", "Y", ""));
+        svc.confirm(target, "C001", f, "ext.csv", ACTOR);
+        verify(store).insertOvertime(eq("C001"), eq(1L), eq("OVERTIME"), eq(d), eq(LocalDateTime.of(2026, 11, 3, 6, 0)),
+                eq(LocalDateTime.of(2026, 11, 3, 8, 0)), anyLong(), any());
     }
 
     @Test
@@ -177,7 +188,8 @@ class ExternalAttendanceImportTargetTest {
         svc.confirm(target, "C001", f, "ext.csv", ACTOR);
         when(settings.value(eq("C001"), eq(EnterSettingKey.ATTENDANCE_IMPORT_OVERTIME_APPROVAL), any())).thenReturn(2);
         svc.confirm(target, "C001", f, "ext.csv", ACTOR);
-        verify(store, never()).insertOvertime(anyString(), anyLong(), anyString(), any(), any(), anyLong(), any());
+        verify(store, never()).insertOvertime(anyString(), anyLong(), anyString(), any(), any(), any(), anyLong(),
+                any());
         verify(store).insertImportDay(eq("C001"), eq(1L), any(), anyLong(), eq(false), any(), any(), eq(true),
                 anyString(), any());
     }
