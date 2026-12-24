@@ -71,7 +71,11 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
     public record Checklist(YearMonth month, String stage, List<CheckItem> items, int blocking) {
     }
 
-    public record CloseView(Checklist checklist, List<CloseHead> closes) {
+    /** payrollExport = 급여 연계 자료 내려받기 허용(#427, 화면이 버튼을 보일지). 서버도 내려받을 때 다시 검사한다. */
+    public record CloseView(Checklist checklist, List<CloseHead> closes, boolean payrollExport) {
+        public CloseView withPayrollExport(boolean allowed) {
+            return new CloseView(checklist, closes, allowed);
+        }
     }
 
     /** 급여 모듈용 확정 데이터. */
@@ -80,7 +84,7 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
 
     @Transactional(readOnly = true)
     public CloseView view(String enterCd, YearMonth month) {
-        return new CloseView(checklist(enterCd, month), mapper.heads(enterCd, month(month)));
+        return new CloseView(checklist(enterCd, month), mapper.heads(enterCd, month(month)), false);
     }
 
     /** 마감 전 점검 목록(저장된 일별 집계 기준 — 마감 때는 다시 계산한 뒤 한 번 더 본다). */
@@ -152,7 +156,7 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         }
         byEmp.forEach((empId, rows) -> {
             MonthlyAttendanceTotals t = MonthlyAttendanceTotals.sum(empId, rows);
-            mapper.insertEmp(enterCd, m, seq, t);
+            mapper.insertEmp(enterCd, m, seq, t, MonthlyAttendanceDays.count(rows));
             Map<LocalDate, DailyWorkSummaryRow> byDate = new LinkedHashMap<>();
             rows.forEach(r -> byDate.put(r.workDate(), r));
             MonthlyAttendanceTotals payable = deductCompLeave(t, byDate,
