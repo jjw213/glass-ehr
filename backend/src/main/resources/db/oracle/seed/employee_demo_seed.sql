@@ -150,11 +150,17 @@ INSERT INTO form_def (enter_cd, form_key, form_name, target_rule, limit_rule, us
     VALUES ('C001', 'SCHOOL_AID', '자녀 학자금 신청', NULL,
         '{"period":"YEAR","maxCount":2,"maxAmount":2000000,"amountField":"amount","perField":"childName"}',
         'Y', 'seed', 'seed');
-INSERT INTO form_def_version (enter_cd, form_id, version_no, fields_json, link_type, effective_from, created_by)
+-- 급여 연계 예시(#298, V125): 승인되면 다음 달 급여 입력 원장에 '자녀 학자금' 지급 줄(신청 금액)을 쌓는다.
+-- 데모 급여항목은 과세(TAXABLE)로 둔다. 비과세 여부는 법인이 급여항목 관리에서 정하고 여기서 판단하지 않는다.
+INSERT INTO pay_item (enter_cd, item_code, item_name, item_kind, tax_type, effective_from, created_by)
+    VALUES ('C001', 'SCHOOL_AID', '자녀 학자금', 'PAY', 'TAXABLE', DATE '2026-01-01', 'seed');
+INSERT INTO form_def_version (enter_cd, form_id, version_no, fields_json, link_type, link_rule, effective_from,
+        created_by)
     SELECT 'C001', form_id, 1, TO_CLOB('[{"key":"childName","label":"자녀 이름","type":"TEXT","required":true,"min":null,"max":null,"maxLength":50,"options":null,"codeGroup":null,"showIf":null,"requiredIf":null},')
         || '{"key":"amount","label":"신청 금액","type":"MONEY","required":true,"min":null,"max":null,"maxLength":null,"options":null,"codeGroup":null,"showIf":null,"requiredIf":null},'
         || '{"key":"taxFreeCheck","label":"비과세 요건 확인","type":"APPROVER_CHECK","required":false,"min":null,"max":null,"maxLength":null,"options":null,"codeGroup":null,"showIf":null,"requiredIf":null}]',
-        'NONE', DATE '2026-01-01', 'seed'
+        'PAYROLL', '{"direction":"PAY","itemCode":"SCHOOL_AID","amountSource":"FIELD","amountField":"amount","monthRule":"NEXT_MONTH"}',
+        DATE '2026-01-01', 'seed'
     FROM form_def WHERE enter_cd = 'C001' AND form_key = 'SCHOOL_AID';
 INSERT INTO approval_template (enter_cd, request_type, valid_from, valid_to, created_by)
     VALUES ('C001', 'CUSTOM:SCHOOL_AID', DATE '2026-01-01', NULL, 'seed');
