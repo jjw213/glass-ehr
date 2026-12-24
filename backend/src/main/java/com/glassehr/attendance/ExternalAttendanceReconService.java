@@ -90,14 +90,13 @@ public class ExternalAttendanceReconService {
     }
 
     /** 같은 사원·날짜의 외부 값(항목별 합, 빈 칸이면 null). holidayWork = 외부가 휴일근무·휴무로 본 날. */
-    record External(long empId, LocalDate date, boolean holidayWork, Map<Item, Integer> values) {
+    /** holidayWork = 근무구분 HOLIDAY_WORK(휴일근무), offDay = 근무구분 OFF(휴무). */
+    record External(long empId, LocalDate date, boolean holidayWork, boolean offDay, Map<Item, Integer> values) {
     }
 
     /** 원인 추정에 쓰는 Glass HR 쪽 사실. unitMinutes = 근무정책 인정 단위(분). */
     record Glass(DailyWorkSummaryRow row, int unitMinutes, Long laterBatchId) {
     }
-
-    private static final Set<String> HOLIDAY_WORK_TYPES = Set.of("HOLIDAY_WORK", "OFF");
 
     private final ExternalAttendanceStore store;
     private final DailyWorkSummaryMapper summaries;
@@ -235,8 +234,9 @@ public class ExternalAttendanceReconService {
             add(values, Item.OVERTIME, r.overtimeMinutes());
             add(values, Item.NIGHT, r.nightMinutes());
             add(values, Item.HOLIDAY, r.holidayMinutes());
-            boolean holidayWork = (prev != null && prev.holidayWork()) || HOLIDAY_WORK_TYPES.contains(r.workType());
-            out.put(key, new External(r.empId(), r.workDate(), holidayWork, values));
+            boolean holidayWork = (prev != null && prev.holidayWork()) || "HOLIDAY_WORK".equals(r.workType());
+            boolean offDay = (prev != null && prev.offDay()) || "OFF".equals(r.workType());
+            out.put(key, new External(r.empId(), r.workDate(), holidayWork, offDay, values));
         }
         return new ArrayList<>(out.values());
     }
@@ -265,7 +265,9 @@ public class ExternalAttendanceReconService {
      * 다른 칸의 추정 원인. 앞에서부터 처음 맞는 것 하나.
      * <ol>
      *   <li>집계 없음 → 나중 묶음이 같은 날을 덮어씀</li>
-     *   <li>휴일 여부: 외부가 휴일근무·휴무(또는 휴일 분이 있음)로 본 날과 Glass HR 의 근무일/휴일(day_kind)이 다름(야간 제외)</li>
+     *   <li>휴일 여부(야간 제외): 외부 휴일근무(또는 휴일 분이 있음)와 Glass HR day_kind=HOLIDAY 가 다르거나,
+     *       외부가 휴무(OFF)로 본 날이 Glass HR 휴무일(OFFDAY)이 아님. Glass HR 휴무일(OFFDAY)은 휴일이 아니어서
+     *       그날 근로는 평일 근로로 집계된다(WorkHoursCalculator.DayKind) — 외부 WORK 와 같은 분류로 본다.</li>
      *   <li>연장 미승인: 외부 연장·휴일 분이 더 많고 Glass HR 집계에 연장 미승인(OVERTIME_NOT_APPROVED) 표시</li>
      *   <li>인정 단위: 근무정책 인정 단위가 1분보다 크고 차이가 그 단위보다 작음</li>
      *   <li>휴게: 기본·연장·휴일 합(근로시간)이 다르고 그 차이가 Glass HR 휴게 분 이내</li>
@@ -281,8 +283,9 @@ public class ExternalAttendanceReconService {
             return Cause.SUPERSEDED;
         }
         boolean extHoliday = x.holidayWork() || n(x.values().get(Item.HOLIDAY)) > 0;
-        boolean glassHoliday = !"WORKDAY".equals(r.dayKind());
-        if (item != Item.NIGHT && extHoliday != glassHoliday) {
+        boolean glassHoliday = "HOLIDAY".equals(r.dayKind());
+        boolean offDayMismatch = x.offDay() && !extHoliday && !"OFFDAY".equals(r.dayKind());
+        if (item != Item.NIGHT && (extHoliday != glassHoliday || offDayMismatch)) {
             return Cause.HOLIDAY_KIND;
         }
         int ext = n(x.values().get(item));

@@ -168,6 +168,29 @@ class ExternalAttendanceReconServiceTest {
     }
 
     @Test
+    void 휴무일은_휴일이_아니다() {
+        // Glass HR 휴무일(OFFDAY) 근로는 평일 근로 — 외부 WORK 와 분류가 같으니 다른 원인(연장 미승인)을 본다.
+        External w = ext("WORK", 0, 480, 120, 0, 0);
+        Glass off = new Glass(row(D1, "OFFDAY", 0, 60, 480, 0, 0, 0, "OVERTIME_NOT_APPROVED"), 1, null);
+        assertThat(ExternalAttendanceReconService.cause(w, off, Item.OVERTIME)).isEqualTo(Cause.OVERTIME_NOT_APPROVED);
+        // 인정 단위 차이도 휴일 여부로 덮지 않는다.
+        External r = ext("WORK", 0, 480, 67, 0, 0);
+        Glass offUnit = new Glass(row(D1, "OFFDAY", 0, 60, 480, 60, 0, 0, null), 15, null);
+        assertThat(ExternalAttendanceReconService.cause(r, offUnit, Item.OVERTIME)).isEqualTo(Cause.ROUNDING);
+        // 외부 휴일근무인데 Glass HR 은 휴무일 → 휴일 여부 차이.
+        External hw = ext("HOLIDAY_WORK", 0, 0, 0, 0, 480);
+        assertThat(ExternalAttendanceReconService.cause(hw, off, Item.HOLIDAY)).isEqualTo(Cause.HOLIDAY_KIND);
+        // 외부 휴무(OFF)는 Glass HR 휴무일과 같고, 근무일·휴일과는 다르다.
+        External o = ext("OFF", 0, 0, 0, 0, 0);
+        Glass offEmpty = new Glass(row(D1, "OFFDAY", 0, 0, 0, 0, 30, 0, null), 1, null);
+        assertThat(ExternalAttendanceReconService.cause(o, offEmpty, Item.BASIC)).isNotEqualTo(Cause.HOLIDAY_KIND);
+        Glass work = new Glass(row(D1, "WORKDAY", 480, 60, 480, 0, 0, 0, null), 1, null);
+        assertThat(ExternalAttendanceReconService.cause(o, work, Item.BASIC)).isEqualTo(Cause.HOLIDAY_KIND);
+        Glass hol = new Glass(row(D1, "HOLIDAY", 0, 60, 0, 0, 0, 480, null), 1, null);
+        assertThat(ExternalAttendanceReconService.cause(o, hol, Item.HOLIDAY)).isEqualTo(Cause.HOLIDAY_KIND);
+    }
+
+    @Test
     void 원인_연장_미승인() {
         External x = ext("WORK", 480, 480, 120, 0, 0);
         Glass g = new Glass(row(D1, "WORKDAY", 480, 60, 480, 0, 0, 0, "LATE,OVERTIME_NOT_APPROVED"), 1, null);
@@ -198,6 +221,7 @@ class ExternalAttendanceReconServiceTest {
                 new ReconRow(2, 1L, D1, "HOLIDAY_WORK", 240, 240, 30, null, null)));
         assertThat(m).hasSize(1);
         assertThat(m.get(0).holidayWork()).isTrue();
+        assertThat(m.get(0).offDay()).isFalse();
         assertThat(m.get(0).values()).containsEntry(Item.BASIC, 480).containsEntry(Item.OVERTIME, 30)
                 .doesNotContainKey(Item.NIGHT);
     }
