@@ -88,7 +88,9 @@ export const httpBackgroundApi: BackgroundApi = {
   login: async (enterCd) => (await call<LoginBackground | undefined>('GET', `/auth/login-background?enterCd=${encodeURIComponent(enterCd)}`)) ?? null,
 };
 
-const DEMO_LIMITS: PhotoLimits = { minDim: 55, maxDim: 90, maxBytes: 8 * 1024 * 1024, maxLongSide: 2560 };
+/** 데모 상한. 서버 application.yml(glassehr.background-photo) 기본값과 같다. */
+export const DEMO_PHOTO_LIMITS: PhotoLimits = { minDim: 65, maxDim: 90, maxBytes: 8 * 1024 * 1024, maxLongSide: 2560 };
+const DEMO_LIMITS = DEMO_PHOTO_LIMITS;
 
 /** 데모: 사진은 다루지 않는다(올리기는 안내만). */
 export const demoBackgroundApi: BackgroundApi = {

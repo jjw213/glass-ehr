@@ -1,16 +1,24 @@
 import type { SceneId } from '../state/store';
+import type { PhotoRef } from '../api/display';
+import { focusPosition } from '../lib/backgroundPhoto';
 
 /**
  * Full-screen background: a big window looking out over hills at sunset.
- * Pure CSS/SVG, so no image download is needed. To use a photo instead,
- * put it in src/assets and set `background-image` on .scene__photo in global.css.
+ * Pure CSS/SVG, so no image download is needed.
  *
- * mode="login" → blurred, zoomed and dimmed. mode="app" → sharp.
+ * 배경 사진(#391): photo 가 있으면 .scene__photo 자리에 사진을 깔고 창틀·바닥은 숨긴다(CSS .scene--photo).
+ * 흰 글자가 읽히게 사진 위에 검은 막(dim%, 서버가 최소값 이상으로 준다)을 깐다. 휴대폰 폭에서는 작은 것을 받는다.
+ * 사진을 못 불러오면 onPhotoError 를 불러 부모가 photo 를 빼고 고른 장면으로 돌아간다.
+ *
+ * mode="login" → blurred, zoomed and dimmed. mode="app" → sharp. sharp=true 면 로그인에서도 흐리게 하지 않는다(회사 로그인 배경).
  * The CSS transition between the two is the "scene change" after login.
  */
-export function Scene({ mode, variant }: { mode: 'login' | 'app'; variant: SceneId }) {
+export function Scene({ mode, variant, photo, sharp, onPhotoError }: {
+  mode: 'login' | 'app'; variant: SceneId; photo?: PhotoRef | null; sharp?: boolean; onPhotoError?: (url: string) => void;
+}) {
+  const cls = `scene scene--${mode} scene--${variant}${photo ? ' scene--photo' : ''}${photo && sharp ? ' scene--sharp' : ''}`;
   return (
-    <div className={`scene scene--${mode} scene--${variant}`} aria-hidden>
+    <div className={cls} aria-hidden>
       <div className="scene__inner">
         <div className="scene__sky" />
         <div className="scene__stars" />
@@ -22,7 +30,18 @@ export function Scene({ mode, variant }: { mode: 'login' | 'app'; variant: Scene
         </svg>
         <div className="scene__lights" />
         <div className="scene__haze" />
-        <div className="scene__photo" />
+        <div className="scene__photo">
+          {photo && (
+            <>
+              <picture>
+                <source media="(max-width: 768px)" srcSet={photo.smallUrl} />
+                <img src={photo.url} alt="" style={{ objectPosition: focusPosition(photo.focus) }}
+                  onError={() => onPhotoError?.(photo.url)} />
+              </picture>
+              <div className="scene__dim" style={{ opacity: Math.min(90, Math.max(0, photo.dim)) / 100 }} />
+            </>
+          )}
+        </div>
         <div className="scene__frame">
           <i style={{ left: '7%' }} /><i style={{ left: '33%' }} /><i style={{ left: '59%' }} /><i style={{ left: '85%' }} />
           <b className="top" /><b className="sill" />

@@ -86,7 +86,7 @@ public class BackgroundPhotoService {
     @Autowired
     public BackgroundPhotoService(BackgroundPhotoStore store, BackgroundPhotoProcessor processor,
             EnterSettingService settings, EnterCompanyGate gate,
-            @Value("${glassehr.background-photo.min-dim-pct:55}") int minDim) {
+            @Value("${glassehr.background-photo.min-dim-pct:65}") int minDim) {
         this(store, processor, settings, gate, minDim, Clock.system(SEOUL));
     }
 
