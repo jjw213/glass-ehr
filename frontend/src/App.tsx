@@ -10,12 +10,13 @@ import { httpOpsApi, isOpsPath } from './api/ops';
 import { TrialSignup } from './pages/TrialSignup';
 import { applyTrial, isTrialPath } from './api/trial';
 import { ResetPassword } from './pages/ResetPassword';
+import type { LoginBackground } from './api/display';
 import { httpPasswordResetApi, isResetPasswordPath } from './api/passwordReset';
 
 type Phase = 'loading' | 'login' | 'app';
 
 function Root() {
-  const { scene, night, data, enterSwitching, restoreSession, refreshSession, signOut, onSessionLost, toast } = useStore();
+  const { scene, night, photo, data, enterSwitching, restoreSession, refreshSession, signOut, onSessionLost, toast } = useStore();
   const [phase, setPhase] = useState<Phase>('loading');
   const [intro, setIntro] = useState(true);   // cursor intro only on first entry
   const [loginKey, setLoginKey] = useState(0);
@@ -41,11 +42,17 @@ function Root() {
   }, [restoreSession]);
 
   const inApp = phase === 'app' && !!data;
+  // 배경 사진(#391): 앱에서는 서버가 정한 사진, 로그인 화면에서는 고른 법인의 로그인 배경. 못 불러온 주소는 빼고 장면으로 돌아간다.
+  const [loginBg, setLoginBg] = useState<LoginBackground | null>(null);
+  const [badUrl, setBadUrl] = useState<string | null>(null);
+  const wanted = inApp ? photo : loginBg?.photo ?? null;
+  const shown = wanted && wanted.url !== badUrl ? wanted : null;
 
   return (
     <SessionCtx.Provider value={{ logout }}>
-      <div className={night ? 'theme night' : 'theme'}>
-        <Scene mode={inApp ? 'app' : 'login'} variant={night ? 'night' : scene} />
+      <div className={`theme${night ? ' night' : ''}${shown ? ' has-photo' : ''}`}>
+        <Scene mode={inApp ? 'app' : 'login'} variant={night ? 'night' : scene} photo={shown}
+          sharp={!inApp && !!loginBg && !loginBg.blur} onPhotoError={setBadUrl} />
         {phase === 'loading' ? (
           <main role="status" aria-live="polite">로그인 상태를 확인하는 중이에요…</main>
         ) : phase === 'app' && enterSwitching ? (
@@ -61,7 +68,7 @@ function Root() {
             <AppShell />
           </>
         ) : (
-          <LoginScreen key={loginKey} intro={intro} onLogin={() => setPhase('app')} />
+          <LoginScreen key={loginKey} intro={intro} onLogin={() => setPhase('app')} onBackground={setLoginBg} />
         )}
       </div>
     </SessionCtx.Provider>

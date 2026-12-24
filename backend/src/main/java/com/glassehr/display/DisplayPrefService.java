@@ -31,7 +31,17 @@ public class DisplayPrefService {
      * @param locked   회사가 디자인을 고정했나(설정 화면에 "회사에서 정한 디자인을 쓰고 있어요")
      * @param editable 지금 세션에서 바꿀 수 있나(고정·지원 전환이면 false)
      */
-    public record DisplayView(String scene, boolean night, boolean locked, boolean editable) {
+    public record DisplayView(String scene, boolean night, boolean locked, boolean editable,
+            BackgroundPhotoService.PhotoRef photo) {
+
+        /** 배경 사진 없이(장면만). */
+        public DisplayView(String scene, boolean night, boolean locked, boolean editable) {
+            this(scene, night, locked, editable, null);
+        }
+
+        DisplayView withPhoto(BackgroundPhotoService.PhotoRef p) {
+            return new DisplayView(scene, night, locked, editable, p);
+        }
     }
 
     public record SaveRequest(String scene, Boolean night) {
@@ -65,8 +75,22 @@ public class DisplayPrefService {
         this.clock = clock;
     }
 
+    /** 배경 사진(#391). 단위 테스트처럼 없으면 사진 없이 장면만 준다. */
+    private BackgroundPhotoService photos;
+
+    @Autowired(required = false)
+    void setPhotos(BackgroundPhotoService photos) {
+        this.photos = photos;
+    }
+
+    /** 적용할 화면 설정. 배경 사진이 있으면 photo 에 담는다(사진을 못 불러오면 화면이 scene 으로 돌아간다). */
     @Transactional(readOnly = true)
     public DisplayView view(AuthUser user) {
+        DisplayView v = sceneView(user);
+        return photos == null ? v : v.withPhoto(photos.effective(user));
+    }
+
+    private DisplayView sceneView(AuthUser user) {
         String enterCd = user.enterCd();
         boolean locked = settings.valueToday(enterCd, EnterSettingKey.DESIGN_PERSONAL_ALLOWED) == 0;
         String companyScene = SCENES.get(settings.valueToday(enterCd, EnterSettingKey.DESIGN_SCENE));

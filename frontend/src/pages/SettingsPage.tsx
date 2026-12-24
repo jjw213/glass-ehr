@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { LuLogOut, LuPlay, LuMoon, LuBell, LuMessageCircle, LuPalette } from 'react-icons/lu';
-import { Card, CardHead, PageHead, Toggle, Avatar, cx } from '../components/ui';
+import { Card, CardHead, PageHead, Toggle, Avatar } from '../components/ui';
+import { ScenePicker } from '../components/BackgroundPhoto';
+import { backgroundApi } from '../api/display';
 import { useData, useStore, type SceneId } from '../state/store';
 import { useSession } from '../state/session';
 import { useSupport } from '../state/support';
@@ -14,7 +16,7 @@ const SCENES: { id: SceneId; name: string }[] = [
 ];
 
 export function SettingsPage() {
-  const { night, setNight, scene, setDisplay, displayLocked, displayEditable, toast, dept, refreshSession } = useStore();
+  const { night, setNight, scene, setDisplay, displayLocked, displayEditable, refreshDisplay, toast, dept, refreshSession } = useStore();
   const { me: ME } = useData();
   const { logout } = useSession();
   const [notiApproval, setNotiApproval] = useState(true);
@@ -32,14 +34,12 @@ export function SettingsPage() {
           {/* 회사가 디자인을 고정했으면(#390) 개인 값은 지우지 않고 적용만 하지 않는다. 지원 전환 중에도 바꿀 수 없다. */}
           {displayLocked && <p className="muted sm display-note" role="status">회사에서 정한 디자인을 쓰고 있어요</p>}
           {!displayLocked && support && <p className="muted sm display-note" role="status">사용자 지원 중에는 화면 설정을 바꿀 수 없어요</p>}
-          <div className="scenes">
-            {SCENES.map((s) => (
-              <button key={s.id} disabled={!displayEditable} className={cx('scene-thumb', `thumb--${s.id}`, (night ? 'night' : scene) === s.id && 'active')} onClick={() => setDisplay(s.id === 'night' ? { scene, night: true } : { scene: s.id, night: false })}>
-                <span className="scene-thumb__img" />
-                <span>{s.name}</span>
-              </button>
-            ))}
-          </div>
+          {/* 내 사진(#391)은 장면과 나란히 고른다. 회사 고정·장면 선택만 허용이면 칸을 숨긴다. */}
+          <ScenePicker api={backgroundApi} editable={displayEditable} locked={displayLocked} refresh={refreshDisplay} toast={toast}
+            scenes={SCENES.map((s) => ({
+              id: s.id, name: s.name, active: (night ? 'night' : scene) === s.id,
+              onPick: () => setDisplay(s.id === 'night' ? { scene, night: true } : { scene: s.id, night: false }),
+            }))} />
         </Card>
 
         <Card i={2}>

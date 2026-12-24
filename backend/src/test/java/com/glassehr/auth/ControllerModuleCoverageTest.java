@@ -96,6 +96,8 @@ class ControllerModuleCoverageTest {
                 "MyPasswordController.rule", "MyPasswordController.change",
                 // 로그인 화면 비밀번호 찾기(#257) — 공개 API, 아직 세션이 없다
                 "PasswordResetController.available", "PasswordResetController.request",
-                "PasswordResetController.rule", "PasswordResetController.confirm");
+                "PasswordResetController.rule", "PasswordResetController.confirm",
+                // 로그인 화면 배경(#391) — 공개 API, 고객사는 로그인 전 식별로만 정한다
+                "BackgroundPhotoController.login", "BackgroundPhotoController.loginContent");
     }
 }
