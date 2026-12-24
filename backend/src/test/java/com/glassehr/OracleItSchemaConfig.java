@@ -779,6 +779,14 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V120__background_photo.sql")).execute(dataSource);
         }
+        Integer displayTheme = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'USER_DISPLAY_PREF' AND column_name = 'ACCENT'",
+                Integer.class);
+        if (displayTheme == null || displayTheme == 0) {
+            // #392: 화면 테마(강조색·유리 진하기·글자 크기) 열, 배경 값 NULL 허용
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V121__user_display_theme.sql")).execute(dataSource);
+        }
         // #343: 휴가 부여 관리 화면 메뉴·화면 권한 행. 스크립트가 이미 있는 행을 건너뛰므로 매번 돌려도 된다.
         new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V111__leave_grants_screen.sql"))
                 .execute(dataSource);
