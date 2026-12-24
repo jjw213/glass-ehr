@@ -397,22 +397,40 @@ public class TargetEvaluator {
      */
     public TargetPreview preview(String enterCd, TargetRule rule, LocalDate date, int page, int size,
             boolean withItems) {
+        return preview(enterCd, rule, date, page, size, withItems, null);
+    }
+
+    /**
+     * 미리보기. {@code q}(이름·사번 부분 일치, 대소문자 무시)를 주면 명단만 거르고 {@code count}는 전체 대상 수 그대로,
+     * {@code matched}는 거른 수(#393 대상자 명단 검색·더 보기).
+     */
+    public TargetPreview preview(String enterCd, TargetRule rule, LocalDate date, int page, int size,
+            boolean withItems, String q) {
         validate(enterCd, rule);
         List<Subject> all = evaluate(enterCd, rule, date);
         if (!withItems) {
             return new TargetPreview(date, all.size(), page, size, null);
         }
+        String needle = q == null ? "" : q.trim().toLowerCase(java.util.Locale.ROOT);
+        List<Subject> hits = needle.isEmpty() ? all : all.stream()
+                .filter(s -> s.name().toLowerCase(java.util.Locale.ROOT).contains(needle)
+                        || s.empNo().toLowerCase(java.util.Locale.ROOT).contains(needle))
+                .toList();
         Map<Long, String> deptNames = deptHists.findEffectiveOn(enterCd, date).stream()
                 .collect(Collectors.toMap(OrgDeptHist::getDeptId, OrgDeptHist::getDeptName, (a, b) -> a));
-        List<TargetPreview.Item> items = all.stream().skip((long) page * size).limit(size)
+        List<TargetPreview.Item> items = hits.stream().skip((long) page * size).limit(size)
                 .map(s -> new TargetPreview.Item(s.empId(), s.empNo(), s.name(), s.deptId(),
                         s.deptId() == null ? null : deptNames.get(s.deptId())))
                 .toList();
-        return new TargetPreview(date, all.size(), page, size, items);
+        return new TargetPreview(date, all.size(), hits.size(), page, size, items);
     }
 
-    /** 미리보기 응답. {@code items}는 권한이 없으면 null. */
-    public record TargetPreview(LocalDate date, int count, int page, int size, List<Item> items) {
+    /** 미리보기 응답. {@code items}는 권한이 없으면 null. {@code matched}는 검색어에 맞는 수(검색어가 없으면 count). */
+    public record TargetPreview(LocalDate date, int count, int matched, int page, int size, List<Item> items) {
+        public TargetPreview(LocalDate date, int count, int page, int size, List<Item> items) {
+            this(date, count, count, page, size, items);
+        }
+
         public record Item(long empId, String empNo, String name, Long deptId, String deptName) {
         }
     }
