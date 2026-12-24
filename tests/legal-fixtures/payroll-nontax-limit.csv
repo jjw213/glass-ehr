@@ -1,0 +1,27 @@
+kind_code,as_of,limit_period,expected_limit_won,출처,검증일
+MEAL,1996-08-22,MONTH,50000,"구 소득세법 시행령 제17조의2제2호, 대통령령 제15138호 부칙 제1항 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956",2026-12-24
+MEAL,2003-12-31,MONTH,50000,"구 소득세법 시행령 제17조의2제2호, 대통령령 제15138호 부칙 제1항 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956",2026-12-24
+MEAL,2004-01-01,MONTH,100000,"구 소득세법 시행령 제17조의2제2호, 대통령령 제18173호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956",2026-12-24
+MEAL,2022-12-31,MONTH,100000,"구 소득세법 시행령 제17조의2제2호, 대통령령 제18173호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956",2026-12-24
+MEAL,2023-01-01,MONTH,200000,"소득세법 제12조제3호러목, 법률 제18975호 부칙 제1조·제2조(받는 날 기준) | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565",2026-12-24
+MEAL,2024-02-29,MONTH,200000,"소득세법 제12조제3호러목, 법률 제18975호 부칙 제1조·제2조(받는 날 기준) | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565",2026-12-24
+MEAL,2026-11-30,MONTH,200000,"소득세법 제12조제3호러목, 법률 제18975호 부칙 제1조·제2조(받는 날 기준) | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565 | 소득세법 제12조제3호러목(식사 기타 음식물 미제공) https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1001059372",2026-12-24
+CAR_ALLOWANCE,1991-01-01,MONTH,200000,"구 소득세법 시행령 제8조제3호, 대통령령 제13194호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956",2026-12-24
+CAR_ALLOWANCE,2024-02-29,MONTH,200000,"구 소득세법 시행령 제8조제3호, 대통령령 제13194호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956",2026-12-24
+CAR_ALLOWANCE,2026-11-30,MONTH,200000,"구 소득세법 시행령 제8조제3호, 대통령령 제13194호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956 | 소득세법 제12조제3호자목·소득세법 시행령 제12조제3호(본인 소유·본인 명의 임차 차량 직접 운전, 업무상 시내출장 등 실제 여비 대신 사내 지급기준에 따라 지급) https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1028395329",2026-12-24
+CHILDCARE,2004-01-01,MONTH,100000,"구 소득세법 제12조제4호더목, 법률 제7006호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565",2026-12-24
+CHILDCARE,2023-12-31,MONTH,100000,"구 소득세법 제12조제4호더목, 법률 제7006호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565",2026-12-24
+CHILDCARE,2024-01-01,MONTH,200000,"구 소득세법 제12조제3호머목, 법률 제19933호 부칙 제1조·제2조제3항(지급일 기준) | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565",2026-12-24
+CHILDCARE,2024-02-29,MONTH,200000,"구 소득세법 제12조제3호머목, 법률 제19933호 부칙 제1조·제2조제3항(지급일 기준) | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565",2026-12-24
+CHILDCARE,2025-01-01,MONTH,200000,"구 소득세법 제12조제3호머목, 법률 제19933호 부칙 제1조·제2조제3항(지급일 기준) | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565 | 소득세법 제12조제3호머목2)(과세기간 개시일 기준 6세 이하, 2026년부터 해당 자녀 1명당) https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033237287",2026-12-24
+CHILDCARE,2025-12-31,MONTH,200000,"구 소득세법 제12조제3호머목, 법률 제19933호 부칙 제1조·제2조제3항(지급일 기준) | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565 | 소득세법 제12조제3호머목2)(과세기간 개시일 기준 6세 이하, 2026년부터 해당 자녀 1명당) https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033237287",2026-12-24
+CHILDCARE,2026-01-01,MONTH,200000,"소득세법 제12조제3호머목2), 법률 제21221호 부칙 제1조·제3조(지급일 기준, 해당 자녀 1명당) | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565 | 소득세법 제12조제3호머목2)(과세기간 개시일 기준 6세 이하, 2026년부터 해당 자녀 1명당) https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033237287",2026-12-24
+CHILDCARE,2026-11-30,MONTH,200000,"소득세법 제12조제3호머목2), 법률 제21221호 부칙 제1조·제3조(지급일 기준, 해당 자녀 1명당) | https://www.law.go.kr/lsRvsDocListP.do?lsId=001565 | 소득세법 제12조제3호머목2)(과세기간 개시일 기준 6세 이하, 2026년부터 해당 자녀 1명당) https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033237287",2026-12-24
+PRODUCTION_OVERTIME,1990-01-01,YEAR,1800000,"구 소득세법 시행령 제12조의3제2항, 대통령령 제12877호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956",2026-12-24
+PRODUCTION_OVERTIME,1993-12-31,YEAR,1800000,"구 소득세법 시행령 제12조의3제2항, 대통령령 제12877호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956",2026-12-24
+PRODUCTION_OVERTIME,1994-01-01,YEAR,2400000,"구 소득세법 시행령 제12조의3제2항, 대통령령 제14083호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956",2026-12-24
+PRODUCTION_OVERTIME,2024-02-29,YEAR,2400000,"구 소득세법 시행령 제12조의3제2항, 대통령령 제14083호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956",2026-12-24
+PRODUCTION_OVERTIME,2025-12-31,YEAR,2400000,"구 소득세법 시행령 제12조의3제2항, 대통령령 제14083호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956 | 소득세법 제12조제3호더목·소득세법 시행령 제17조제1항·제2항제1호(요건 충족 시 통상임금에 더하여 받는 급여, 광산·일용근로자 제외) https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1031479889",2026-12-24
+PRODUCTION_OVERTIME,2026-01-01,YEAR,2400000,"구 소득세법 시행령 제12조의3제2항, 대통령령 제14083호 부칙 제1조·제2조 | https://www.law.go.kr/lsRvsDocListP.do?lsId=003956 | 소득세법 제12조제3호더목·소득세법 시행령 제17조제1항·제2항제1호(요건 충족 시 통상임금에 더하여 받는 급여, 광산·일용근로자 제외) https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1031479889",2026-12-24
+SELF_TUITION,2026-11-30,,,"소득세법 제12조제3호아목·소득세법 시행령 제11조제1호~제3호(요건 충족 시 해당 과세기간 납입할 금액 한도) | https://www.law.go.kr/LSW/lsSideInfoP.do?docCls=jo&joBrNo=00&joNo=0011&lsiSeq=290841&urlMode=lsScJoRltInfoR",2026-12-24
+BIRTH_SUPPORT,2026-11-30,,,"소득세법 제12조제3호머목1)(특수관계인 제외, 출생 후 2년 이내 최대 두 차례 등 요건 충족 시 전액), 법률 제20615호 부칙 제1조·제3조 | https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033237287",2026-12-24
