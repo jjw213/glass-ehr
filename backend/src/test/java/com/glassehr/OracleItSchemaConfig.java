@@ -825,6 +825,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V123__punch_location_view.sql")).execute(dataSource);
         }
+        Integer payItem = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_ITEM'", Integer.class);
+        if (payItem == null || payItem == 0) {
+            // #297: 급여항목 마스터·비과세 종류 사전·legal_rate 단위 WON
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V124__pay_item.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

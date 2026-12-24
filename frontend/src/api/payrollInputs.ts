@@ -29,10 +29,11 @@ export type PeriodKind = 'ATTENDANCE_MONTH' | 'PAYROLL_MONTH';
 export interface PeriodView { kind: PeriodKind; kindLabel: string; month: string; stage: string; stages: string[]; locked: boolean }
 
 /**
- * 원장 항목(서버 PayrollInputItem 과 같은 목록·단위). 항목 목록 API 가 없어 여기 둔다. unit 이 null 이면 금액(원) 항목.
- * 급여 항목 관리가 생기면 서버 목록으로 바꾼다.
+ * 시스템 수량 항목(서버 PayrollInputItem 과 같은 목록·단위). unit 이 null 이면 금액(원) 항목.
+ * 금액 항목은 급여항목 관리(#297, `/api/pay-items`)의 지급·공제 항목을 화면이 더한다.
  */
-export const INPUT_ITEMS: { code: string; label: string; unit: string | null }[] = [
+export interface InputItem { code: string; label: string; unit: string | null }
+export const INPUT_ITEMS: InputItem[] = [
   { code: 'OVERTIME_MIN', label: '연장근로', unit: 'MINUTE' },
   { code: 'NIGHT_MIN', label: '야간근로', unit: 'MINUTE' },
   { code: 'HOLIDAY_MIN', label: '휴일근로(8시간 이내)', unit: 'MINUTE' },
@@ -74,10 +75,10 @@ export interface ManualForm { empId: string; itemCode: string; retro: boolean; o
  * 수기 입력 검사(서버 PayrollInputService·Writer 와 같은 기준). 금액과 수량 중 하나만, 항목 단위에 맞는 칸, 정수,
  * 음수는 소급 조정만, 소급 원래 월은 귀속월보다 앞, 근거 필수(500자). 통과하면 요청, 아니면 오류 문구.
  */
-export function validateManual(f: ManualForm, payMonth: string): ManualRequest | string {
+export function validateManual(f: ManualForm, payMonth: string, items: InputItem[] = INPUT_ITEMS): ManualRequest | string {
   const empId = Number(f.empId);
   if (!f.empId.trim() || !Number.isInteger(empId) || empId <= 0) return '사원을 골라 주세요';
-  const item = INPUT_ITEMS.find((i) => i.code === f.itemCode);
+  const item = items.find((i) => i.code === f.itemCode);
   if (!item) return '항목을 골라 주세요';
   const amount = f.amount.trim(), quantity = f.quantity.trim();
   if ((amount === '') === (quantity === '')) return '금액과 수량 중 하나만 입력해 주세요';

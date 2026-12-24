@@ -1081,6 +1081,28 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 급여항목은_세션_법인_것만_보이고_다른_고객사_항목은_고치거나_지울_수_없다() throws Exception {
+        // #297: T002 법인의 급여항목을 T001 관리자가 보거나 수정·삭제할 수 없다(404).
+        jdbc.update("INSERT INTO pay_item (enter_cd, item_code, item_name, item_kind, effective_from, created_by)"
+                + " VALUES (?, 'IT_OTHER_PAY', 'IT 다른 고객사 항목', 'PAY', DATE '2098-01-01', ?)", other, otherId);
+        Long id = jdbc.queryForObject("SELECT pay_item_id FROM pay_item WHERE enter_cd = ? AND item_code = 'IT_OTHER_PAY'",
+                Long.class, other);
+        try {
+            Cookie t1 = session("T001", A, adminId);
+            assertThat(body(mvc.perform(get("/api/pay-items").cookie(t1)).andExpect(status().isOk())))
+                    .doesNotContain("IT 다른 고객사 항목");
+            mvc.perform(csrf(put("/api/pay-items/" + id)).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"itemName\":\"가로채기\",\"itemKind\":\"PAY\",\"effectiveFrom\":\"2098-01-01\"}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(delete("/api/pay-items/" + id)).cookie(t1)).andExpect(status().isNotFound());
+            assertThat(jdbc.queryForObject("SELECT item_name FROM pay_item WHERE pay_item_id = ?", String.class, id))
+                    .isEqualTo("IT 다른 고객사 항목");
+        } finally {
+            jdbc.update("DELETE FROM pay_item WHERE enter_cd = ? AND item_code = 'IT_OTHER_PAY'", other);
+        }
+    }
+
+    @Test
     void 근태_정정은_다른_고객사_사원에게_직권으로_넣거나_이력을_볼_수_없다() throws Exception {
         // #32: T001 관리자가 T002 법인 사원 번호로 직권 정정·이력 조회 → 없는 사원(404), 행이 생기지 않는다.
         Cookie t1 = session("T001", A, adminId);

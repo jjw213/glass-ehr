@@ -31,11 +31,14 @@ public class PayrollInputWriter {
     private final PayrollInputStore store;
     private final WorkPeriodGuard periods;
     private final WorkPeriodStore periodStore;
+    private final PayItemService payItems;
 
-    public PayrollInputWriter(PayrollInputStore store, WorkPeriodGuard periods, WorkPeriodStore periodStore) {
+    public PayrollInputWriter(PayrollInputStore store, WorkPeriodGuard periods, WorkPeriodStore periodStore,
+            PayItemService payItems) {
         this.store = store;
         this.periods = periods;
         this.periodStore = periodStore;
+        this.payItems = payItems;
     }
 
     public enum Outcome { INSERTED, REPLACED, UNCHANGED, CANCELLED, NOTHING }
@@ -50,6 +53,23 @@ public class PayrollInputWriter {
     @Transactional
     public Result put(String enterCd, long empId, YearMonth payMonth, PayrollInputItem item, long value,
             PayrollInputSource source, String sourceRef, String reason, String actor) {
+        return write(enterCd, empId, payMonth, item, item.name(), value, source, sourceRef, reason, actor);
+    }
+
+    /**
+     * 급여항목 관리(#297, pay_item)의 금액 항목을 원장에 넣는다(원 정수). 귀속월 말일에 적용되는 사용 중인 버전이 없으면 400.
+     * 그 버전을 잠가 같은 코드의 기간 변경·삭제와 줄 세운다(원장 참조 무결성).
+     */
+    @Transactional
+    public Result putPayItem(String enterCd, long empId, YearMonth payMonth, String payItemCode, long amount,
+            PayrollInputSource source, String sourceRef, String reason, String actor) {
+        payItems.lockForLedger(enterCd, payItemCode, payMonth);
+        return write(enterCd, empId, payMonth, null, payItemCode, amount, source, sourceRef, reason, actor);
+    }
+
+    /** item 이 null 이면 급여항목 금액 행(code). */
+    private Result write(String enterCd, long empId, YearMonth payMonth, PayrollInputItem item, String code,
+            long value, PayrollInputSource source, String sourceRef, String reason, String actor) {
         String ref = sourceRef == null ? "" : sourceRef.strip();
         if (ref.isEmpty() || ref.length() > REF_MAX) {
             throw PayrollInputException.badRequest("출처 ID는 1~" + REF_MAX + "자여야 해요");
@@ -66,7 +86,7 @@ public class PayrollInputWriter {
         }
         // 마감된 귀속월이면 409. 급여 월 행을 잠가 단계 변경·같은 월 다른 쓰기와 줄 세운다.
         periods.requireOpen(enterCd, WorkPeriodKind.PAYROLL_MONTH, payMonth);
-        Optional<Row> existing = store.findActive(enterCd, empId, payMonth, source, ref, item.name());
+        Optional<Row> existing = store.findActive(enterCd, empId, payMonth, source, ref, code);
         if (existing.isPresent() && existing.get().value() == value && Objects.equals(existing.get().reason(), why)) {
             return new Result(Outcome.UNCHANGED, existing.get().inputId());
         }
@@ -78,7 +98,8 @@ public class PayrollInputWriter {
         if (value == 0) {
             result = new Result(Outcome.CANCELLED, existing.get().inputId());
         } else {
-            long id = store.insert(enterCd, empId, payMonth, item, value, source, ref, why, actor);
+            long id = item != null ? store.insert(enterCd, empId, payMonth, item, value, source, ref, why, actor)
+                    : store.insertAmount(enterCd, empId, payMonth, code, value, source, ref, why, actor);
             result = new Result(existing.isPresent() ? Outcome.REPLACED : Outcome.INSERTED, id);
         }
         invalidateCalculation(enterCd, payMonth, actor);
