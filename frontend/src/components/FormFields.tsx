@@ -1,15 +1,17 @@
 import { useEffect, useId, useState } from 'react';
 import { codeApi as defaultCodeApi, type Code, type CodeApi } from '../api/codes';
 import { normalizeFormValues, visibleFields, type CheckMark, type FormField } from '../api/forms';
+import type { EmployeeSearchApi } from '../api/employeeSearch';
+import { EmployeePicker } from './EmployeePicker';
 import { DateField, TimeField, won } from './ui';
 
 /**
  * 신청서 칸 그리기(#218). 양식 칸 정의(docs/common-parts-design.md 4.1)에서 입력 화면을 자동으로 만든다.
  * 관리자 미리보기와 사원 신청 화면이 같은 부품을 쓴다. 숨은 칸(showIf)은 그리지 않고, requiredIf 는 필수 표시만 바꾼다.
  */
-export function FormFieldsInput({ fields, values, onChange, codeApi = defaultCodeApi, disabled }: {
+export function FormFieldsInput({ fields, values, onChange, codeApi = defaultCodeApi, employeeSearchApi, disabled }: {
   fields: FormField[]; values: Record<string, unknown>; onChange: (next: Record<string, unknown>) => void;
-  codeApi?: CodeApi; disabled?: boolean;
+  codeApi?: CodeApi; employeeSearchApi?: EmployeeSearchApi; disabled?: boolean;
 }) {
   const [codes, setCodes] = useState<Record<string, Code[]>>({});
   const groups = [...new Set(fields.filter((f) => f.type === 'SELECT' && !f.options?.length && f.codeGroup).map((f) => f.codeGroup!))].sort().join(',');
@@ -26,6 +28,7 @@ export function FormFieldsInput({ fields, values, onChange, codeApi = defaultCod
     <div className="form-fields">
       {visibleFields(fields, normalized).map(({ field, required }) => (
         <FieldInput key={field.key} field={field} required={required} value={normalized[field.key]} disabled={disabled}
+          employeeSearchApi={employeeSearchApi}
           choices={field.options?.length ? field.options : (codes[field.codeGroup ?? ''] ?? []).map((c) => ({ value: c.code, label: c.name }))}
           onChange={(v) => set(field.key, v)} />
       ))}
@@ -37,9 +40,9 @@ type Range = { from: string; to: string };
 const rangeOf = (v: unknown): Range => (v && typeof v === 'object' ? { from: '', to: '', ...(v as Partial<Range>) } : { from: '', to: '' });
 const intOrEmpty = (s: string) => (s === '' ? '' : Number.isSafeInteger(Number(s)) ? Number(s) : s);
 
-function FieldInput({ field, required, value, onChange, choices, disabled }: {
+function FieldInput({ field, required, value, onChange, choices, disabled, employeeSearchApi }: {
   field: FormField; required: boolean; value: unknown; onChange: (v: unknown) => void;
-  choices: { value: string; label: string }[]; disabled?: boolean;
+  choices: { value: string; label: string }[]; disabled?: boolean; employeeSearchApi?: EmployeeSearchApi;
 }) {
   const id = useId();
   const label = <span className="field__label">{field.label}{required && <span aria-hidden="true"> *</span>}</span>;
@@ -51,6 +54,16 @@ function FieldInput({ field, required, value, onChange, choices, disabled }: {
         <input id={id} type="checkbox" disabled={disabled} checked={value === true} onChange={(e) => onChange(e.target.checked)} />
         <span>{field.label}{required && ' *'}</span>
       </label>
+    );
+  }
+  if (field.type === 'EMPLOYEE') {
+    // 사원 칸(#393): 이름·사번·부서로 찾아 한 명을 고른다. 저장 값은 예전처럼 사원 ID 숫자 하나다.
+    return (
+      <fieldset className="field">
+        <legend className="field__label">{field.label}{required && ' *'}</legend>
+        <EmployeePicker label={field.label} multiple={false} required={required} disabled={disabled} api={employeeSearchApi}
+          value={typeof value === 'number' ? [value] : []} onChange={(ids) => onChange(ids[0] ?? '')} />
+      </fieldset>
     );
   }
   if (field.type === 'DATE_RANGE' || field.type === 'TIME_RANGE') {
@@ -89,9 +102,6 @@ function FieldInput({ field, required, value, onChange, choices, disabled }: {
           {choices.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       );
-      break;
-    case 'EMPLOYEE':
-      control = <input {...common} type="number" step={1} placeholder="사원 ID" value={str} onChange={(e) => onChange(intOrEmpty(e.target.value))} />;
       break;
     default:
       control = <input {...common} type="text" maxLength={field.maxLength ?? 200} value={str} onChange={(e) => onChange(e.target.value)} />;
