@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { themeClass, themeStyle } from './theme';
 import { Scene } from './components/Scene';
 import { LoginScreen } from './components/auth/LoginScreen';
@@ -79,13 +79,26 @@ function Root() {
   );
 }
 
+/**
+ * 로그인 전 공개 화면(무료체험 신청·비밀번호 재설정)의 틀. 앱과 같은 테마 변수·밤 배경 위에 유리 카드로 띄운다.
+ * 예전에는 테마 밖에 그려서 입력 칸·체크박스·간격이 하나도 적용되지 않았다(2026-12-25).
+ */
+function PublicFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="theme night public-frame">
+      <Scene mode="login" variant="night" />
+      <div className="public-frame__body">{children}</div>
+    </div>
+  );
+}
+
 export default function App() {
   // 운영자 콘솔(/ops)은 고객사 화면·세션과 따로다(#176). 고객사 저장소(StoreProvider)를 띄우지 않는다.
   if (isOpsPath(window.location.pathname)) return <OpsApp api={httpOpsApi} />;
   // 무료체험 신청(/trial, #178)은 로그인 전 공개 화면이다. 고객사 저장소를 띄우지 않는다.
-  if (isTrialPath(window.location.pathname)) return <TrialSignup apply={applyTrial} />;
+  if (isTrialPath(window.location.pathname)) return <PublicFrame><TrialSignup apply={applyTrial} /></PublicFrame>;
   // 비밀번호 재설정 메일 링크(/reset-password?token=…, #257)도 로그인 전 공개 화면이다.
-  if (isResetPasswordPath(window.location.pathname)) return <ResetPassword api={httpPasswordResetApi} />;
+  if (isResetPasswordPath(window.location.pathname)) return <PublicFrame><ResetPassword api={httpPasswordResetApi} /></PublicFrame>;
   return (
     <StoreProvider>
       <Root />

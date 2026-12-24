@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LuImage } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, Modal } from '../components/ui';
+import { Actions, Badge, Card, CardHead, Modal, Working } from '../components/ui';
 import {
   ACTION_LABEL, checkImageFile, sizeText, type EnterImage, type EnterImageApi, type EnterImageOverview, type ImageKind,
 } from '../api/enterImages';
@@ -111,7 +111,7 @@ export function EnterImageCard({ api, toast }: { api: EnterImageApi; toast: (tex
               <Actions label={`${img.label} 이미지 동작`}
                 primary={
                   <button className="btn btn--primary" disabled={busy !== null} onClick={() => inputs.current[img.kind]?.click()}>
-                    {busy === img.kind ? '처리 중…' : img.present ? '바꾸기' : '올리기'}
+                    {busy === img.kind ? <Working text="올리는 중" /> : img.present ? '바꾸기' : '올리기'}
                   </button>
                 }>
                 {img.present && (
