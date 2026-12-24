@@ -27,21 +27,6 @@ function useDefaultLoginPhoto(): PhotoRef | null {
   return photo;
 }
 
-/**
- * 로그인 전 공개 화면(무료체험 신청·비밀번호 재설정) 뒤 배경. 기본 로그인 배경이 있으면 깔고, 없거나 못 불러오면 지금처럼 아무것도 깔지 않는다.
- */
-function PublicFrame({ children }: { children: ReactNode }) {
-  const fallback = useDefaultLoginPhoto();
-  const [badUrl, setBadUrl] = useState<string | null>(null);
-  const shown = fallback && fallback.url !== badUrl ? fallback : null;
-  return (
-    <div className={shown ? 'public-frame has-photo' : 'public-frame'}>
-      {shown && <Scene mode="login" variant="sunset" photo={shown} sharp onPhotoError={setBadUrl} />}
-      {children}
-    </div>
-  );
-}
-
 function Root() {
   const { scene, night, photo, data, enterSwitching, restoreSession, refreshSession, signOut, onSessionLost, toast, theme, themePreview } = useStore();
   // 설정 화면에서 고르는 중이면 미리 보기, 아니면 저장된 테마(#392)
@@ -111,11 +96,15 @@ function Root() {
 /**
  * 로그인 전 공개 화면(무료체험 신청·비밀번호 재설정)의 틀. 앱과 같은 테마 변수·밤 배경 위에 유리 카드로 띄운다.
  * 예전에는 테마 밖에 그려서 입력 칸·체크박스·간격이 하나도 적용되지 않았다(2026-12-25).
+ * 서비스 기본 로그인 배경(#412)이 있으면 그 사진을 깔고, 없거나 못 불러오면 밤 장면.
  */
 function PublicFrame({ children }: { children: ReactNode }) {
+  const fallback = useDefaultLoginPhoto();
+  const [badUrl, setBadUrl] = useState<string | null>(null);
+  const shown = fallback && fallback.url !== badUrl ? fallback : null;
   return (
-    <div className="theme night public-frame">
-      <Scene mode="login" variant="night" />
+    <div className={shown ? 'theme night public-frame has-photo' : 'theme night public-frame'}>
+      <Scene mode="login" variant="night" photo={shown} sharp={!!shown} onPhotoError={setBadUrl} />
       <div className="public-frame__body">{children}</div>
     </div>
   );

@@ -141,6 +141,21 @@ describe('App 로그아웃', () => {
       expect(sceneProps.photo).toBeNull();
       expect(host.textContent).toBe('login');
     });
+
+    it('로그인 전 공개 화면(무료체험)도 기본 배경을 깔고, 못 불러오면 밤 장면', async () => {
+      window.history.pushState(null, '', '/trial');
+      try {
+        defaultLogin.mockResolvedValue(DEFAULT_BG);
+        await act(async () => { root.render(<App />); });
+        expect(host.querySelector('.public-frame.has-photo')).not.toBeNull();
+        expect(sceneProps.photo).toEqual(DEFAULT_BG);
+        await act(async () => { sceneProps.onPhotoError?.(DEFAULT_BG.url); });
+        expect(sceneProps.photo).toBeNull();
+        expect(host.querySelector('.public-frame.has-photo')).toBeNull();
+      } finally {
+        window.history.pushState(null, '', '/');
+      }
+    });
   });
 
   describe('첫 로그인 비밀번호 변경 강제(#256)', () => {

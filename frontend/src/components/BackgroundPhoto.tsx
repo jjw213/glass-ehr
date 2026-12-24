@@ -332,7 +332,6 @@ export function DefaultLoginBackgroundCard({ load, save, remove, onFail, toast }
               : <span className="muted sm">등록된 사진이 없어요 (노을 장면)</span>}
           </div>
           {p && <p className="muted sm">초점 {focusLabel(p.focus)} · 어둡게 {p.dim}%</p>}
-          {busy && <p className="muted sm" role="status">처리 중…</p>}
           <FileInput label="기본 로그인 배경 파일" inputRef={(el) => { input.current = el; }}
             onFile={(f) => void pickFile(f, data.limits, p ?? { focus: 'center', dim: data.limits.minDim })} />
           <Actions label="기본 로그인 배경 동작"
@@ -343,10 +342,10 @@ export function DefaultLoginBackgroundCard({ load, save, remove, onFail, toast }
           <PhotoPreviewModal draft={draft} limits={data.limits} title="기본 로그인 배경 미리보기" busy={busy} onApply={apply} onCancel={close} />
         </>
       )}
-      <Modal open={deleting} onClose={() => setDeleting(false)} title="기본 로그인 배경 지우기">
+      <Modal open={deleting} onClose={() => setDeleting(false)} locked={busy} title="기본 로그인 배경 지우기">
         <p>지우면 회사 코드 입력 전 로그인 화면과 배경이 없는 고객사 로그인 화면이 노을 장면으로 돌아가요.</p>
-        <Actions className="form__actions" primary={<button className="btn btn--primary" disabled={busy} onClick={confirmRemove}>지우기</button>}>
-          <button className="btn btn--ghost" onClick={() => setDeleting(false)}>취소</button>
+        <Actions className="form__actions" primary={<button className="btn btn--primary" disabled={busy} onClick={confirmRemove}>{busy ? <Working text="지우는 중" /> : '지우기'}</button>}>
+          <button className="btn btn--ghost" disabled={busy} onClick={() => setDeleting(false)}>취소</button>
         </Actions>
       </Modal>
     </section>
