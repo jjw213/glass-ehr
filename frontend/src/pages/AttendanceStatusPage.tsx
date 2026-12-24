@@ -105,7 +105,7 @@ function MyCalendar({ api, empId }: { api: AttendanceStatusApi; empId: number | 
           )}
       </Card>
       <Card i={2} className="att-day-card">
-        {day ? <DayDetail d={day} api={api} empId={empId} /> :<CardHead title="일별 상세" sub="캘린더에서 날짜를 누르세요" />}
+        {day ? <DayDetail d={day} api={api} empId={empId} /> : <CardHead title="일별 상세" sub="캘린더에서 날짜를 누르세요" />}
       </Card>
     </div>
   );
