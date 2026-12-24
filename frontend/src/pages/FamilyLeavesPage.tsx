@@ -291,7 +291,7 @@ function BalanceCard({ api, today, version }: { api: FamilyLeaveApi; today: stri
   return (
     <Card i={3}>
       <CardHead title="남은 사용 가능 기간" sub="승인된 신청과 실제 휴직 발령(조기 복직 반영)으로 계산해요" />
-      <form className="form" onSubmit={submit} noValidate aria-label="남은 기간 조회">
+      <form className="form form--filters" onSubmit={submit} noValidate aria-label="남은 기간 조회">
         <label className="field">
           <span className="field__label">사원 ID(empId)</span>
           <input className="input" inputMode="numeric" value={empId} onChange={(e) => setEmpId(e.target.value)} autoComplete="off" />

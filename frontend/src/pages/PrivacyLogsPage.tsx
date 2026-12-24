@@ -106,7 +106,7 @@ export function PrivacyLogViewer({ api, today }: { api: PrivacyLogApi; today: st
 
       <Card i={1}>
         <CardHead title="조회 조건" sub="기간은 한 번에 1년까지 볼 수 있어요" right={<LuShieldCheck className="muted" />} />
-        <form className="form" onSubmit={submit} noValidate aria-label="로그 조회 조건">
+        <form className="form form--filters" onSubmit={submit} noValidate aria-label="로그 조회 조건">
           <label className="field">
             <span className="field__label">시작 날짜</span>
             <input className="input" type="date" value={draft.from} onChange={set('from')} />
