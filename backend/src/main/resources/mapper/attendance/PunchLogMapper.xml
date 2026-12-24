@@ -81,7 +81,7 @@
                                                                      AND i.punch_type = 'IN'
                                                                      AND i.work_date &lt;&gt; c.work_date
                                                                      AND i.punched_at &gt; c.in_at
-                                                                     AND i.punched_at &lt; p.punched_at)))))
+                                                                     AND i.punched_at &lt; p.punched_at))))))
                 THEN 'Y' ELSE 'N' END AS corrected_yn
     <include refid="from"/>
      ORDER BY p.punched_at DESC, p.punch_id DESC
