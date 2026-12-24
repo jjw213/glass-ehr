@@ -947,6 +947,19 @@ input[type='date'] { color-scheme: dark; }
 /* people */
 .toolbar { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
 .toolbar .chips { margin-bottom: 0; }
+/* 이름·사번 검색 칸 + 검색 버튼: 칸이 남는 폭을 쓰고 버튼은 같은 줄 끝에 */
+.toolbar form[role="search"] { flex-wrap: nowrap; }
+.toolbar form[role="search"] > .input { flex: 1 1 auto; min-width: 0; }
+.toolbar form[role="search"] > .btn { flex: none; }
+/* 넓은 화면(PC)에서는 조회 조건을 한 줄에 나란히 놓아 목록이 위로 올라오게 한다. 휴대폰은 지금처럼 세로 */
+@media (min-width: 900px) {
+  .toolbar.btn-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .toolbar.btn-row > select.input, .toolbar.btn-row > input.input { flex: 1 1 170px; width: auto; min-width: 0; max-width: 280px; }
+  .toolbar.btn-row > form[role="search"] { flex: 1 1 260px; max-width: 380px; }
+  .form.form--filters { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: var(--gap-field) 14px; }
+  .form.form--filters > .field { flex: 1 1 180px; min-width: 0; max-width: 260px; margin: 0; }
+  .form.form--filters > .actions, .form.form--filters > .btn { flex: none; margin-left: auto; align-self: flex-end; }
+}
 .search { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; border-radius: 16px; max-width: var(--search-max); }
 .search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: #fff; font-size: calc(14.5px * var(--fs, 1)); }
 .search input::placeholder { color: rgba(255, 255, 255, 0.55); }
