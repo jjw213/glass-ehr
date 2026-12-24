@@ -86,7 +86,7 @@ public class WeeklyHoursService {
         LocalDate today = LocalDate.now(clock);
         WorkHoursService.WeekInputs week = workHours.weekInputs(e.getEnterCd(), today);
         Limits limits = limits(e.getEnterCd(), week.monday());
-        return new MyWeek(week.monday(), week.monday().plusDays(6), today, limits, empWeek(e, week, limits));
+        return new MyWeek(week.monday(), week.monday().plusDays(6), today, limits, empWeek(e, week, limits, today));
     }
 
     /**
@@ -111,7 +111,7 @@ public class WeeklyHoursService {
             if (!employed || !user.canSeeEmployee(e.getEmpId(), e.getCurrentDeptId())) {
                 continue;
             }
-            byDept.computeIfAbsent(e.getCurrentDeptId(), k -> new ArrayList<>()).add(empWeek(e, week, limits));
+            byDept.computeIfAbsent(e.getCurrentDeptId(), k -> new ArrayList<>()).add(empWeek(e, week, limits, today));
         }
         Comparator<EmpWeek> order = Comparator.comparingInt((EmpWeek w) -> -w.week().status().ordinal())
                 .thenComparing(EmpWeek::empNo);
@@ -127,8 +127,15 @@ public class WeeklyHoursService {
         return new TeamWeek(monday, sunday, today, limits, near, over, depts);
     }
 
-    private EmpWeek empWeek(Employee e, WorkHoursService.WeekInputs week, Limits limits) {
-        Week w = WeeklyHoursMonitor.judge(workHours.computeWeek(e.getEmpId(), week), limits);
+    /**
+     * 그 주 월요일부터 오늘까지만 더한다. computeWeek 는 월~일을 모두 계산하는데, 간주(SCHEDULE, #285) 날은
+     * 근무일정만으로 근무시간이 나오므로 오지 않은 날까지 더하면 주 첫날부터 그 주 일정 전체가 누적으로 보인다.
+     * 앞날을 빼도 지난 날의 연장 구분은 바뀌지 않는다(주 기준 초과는 날짜 순으로 쌓인다).
+     */
+    private EmpWeek empWeek(Employee e, WorkHoursService.WeekInputs week, Limits limits, LocalDate today) {
+        List<DailyWorkSummaryRow> rows = workHours.computeWeek(e.getEmpId(), week).stream()
+                .filter(r -> !r.workDate().isAfter(today)).toList();
+        Week w = WeeklyHoursMonitor.judge(rows, limits);
         return new EmpWeek(e.getEmpId(), e.getEmpNo(), e.getName(), e.getCurrentDeptId(), w);
     }
 
