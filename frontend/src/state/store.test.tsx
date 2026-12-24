@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../api';
 import { call, setExpectedEnter, SUPPORT_ENDED } from '../api/http';
 import { DEMO_TENANT_CODE, mockApi } from '../api/mock';
+import { displayApi, type DisplayPref } from '../api/display';
 import { shouldRestoreServerSession, StoreProvider, useStore } from './store';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -192,5 +193,78 @@ describe('StoreProvider 법인 전환', () => {
     expect(api.bootstrap).toHaveBeenCalledTimes(2);
     expect(host.querySelector('output')?.textContent).toBe('hr');
     expect(host.querySelector('p')?.textContent).toBe('C001|idle');
+  });
+});
+
+describe('StoreProvider 화면 설정(#390)', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    host = document.createElement('div');
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    setExpectedEnter(null);
+    vi.restoreAllMocks();
+  });
+
+  function Probe() {
+    const { data, login, scene, night, displayLocked, setDisplay, setNight, toasts } = useStore();
+    return (
+      <>
+        <p>{data ? 'in' : 'out'}|{scene}|{night ? 'night' : 'day'}|{displayLocked ? 'locked' : 'free'}</p>
+        <output>{toasts.map((t) => t.text).join(',')}</output>
+        <button onClick={() => void login('C001', 'hr', '1234')}>login</button>
+        <button onClick={() => setDisplay({ scene: 'dawn', night: false })}>dawn</button>
+        <button onClick={() => setNight(true)}>night</button>
+      </>
+    );
+  }
+
+  async function signIn(display: DisplayPref) {
+    await mockApi.enterTenantCode(DEMO_TENANT_CODE);
+    await mockApi.login('C001', 'hr', '1234');
+    const boot = { ...(await mockApi.bootstrap()), display };
+    vi.spyOn(api, 'login').mockResolvedValue();
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(boot);
+    await act(async () => { root.render(<StoreProvider><Probe /></StoreProvider>); });
+    expect(host.querySelector('p')?.textContent).toBe('out|sunset|day|free');
+    await act(async () => { host.querySelectorAll('button')[0].click(); });
+  }
+
+  it('로그인 초기 데이터의 저장된 장면·야간 모드를 화면 데이터와 함께 적용한다', async () => {
+    await signIn({ scene: 'dawn', night: true, locked: false, editable: true });
+    expect(host.querySelector('p')?.textContent).toBe('in|dawn|night|free');
+  });
+
+  it('바꾸면 서버에 저장하고, 연달아 바꿔도 앞 값을 덮어쓰지 않는다', async () => {
+    const save = vi.spyOn(displayApi, 'save').mockImplementation(async (p) => ({ ...p, locked: false, editable: true }));
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await act(async () => { host.querySelectorAll('button')[1].click(); });
+    await act(async () => { host.querySelectorAll('button')[2].click(); });
+    expect(save).toHaveBeenNthCalledWith(1, { scene: 'dawn', night: false });
+    expect(save).toHaveBeenNthCalledWith(2, { scene: 'dawn', night: true });
+    expect(host.querySelector('p')?.textContent).toBe('in|dawn|night|free');
+  });
+
+  it('저장에 실패하면 이전 값으로 되돌리고 알린다', async () => {
+    vi.spyOn(displayApi, 'save').mockRejectedValue(new ApiError(409, '회사에서 정한 디자인을 쓰고 있어요'));
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await act(async () => { host.querySelectorAll('button')[1].click(); });
+    expect(host.querySelector('p')?.textContent).toBe('in|sunset|day|free');
+    expect(host.querySelector('output')?.textContent).toContain('회사에서 정한 디자인을 쓰고 있어요');
+  });
+
+  it('회사가 고정하면 회사 값을 쓰고 바꾸지 않는다', async () => {
+    const save = vi.spyOn(displayApi, 'save');
+    await signIn({ scene: 'night', night: false, locked: true, editable: false });
+    expect(host.querySelector('p')?.textContent).toBe('in|night|day|locked');
+    await act(async () => { host.querySelectorAll('button')[1].click(); });
+    expect(save).not.toHaveBeenCalled();
+    expect(host.querySelector('p')?.textContent).toBe('in|night|day|locked');
+    expect(host.querySelector('output')?.textContent).toContain('회사에서 정한 디자인을 쓰고 있어요');
   });
 });

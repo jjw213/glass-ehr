@@ -14,7 +14,7 @@ const SCENES: { id: SceneId; name: string }[] = [
 ];
 
 export function SettingsPage() {
-  const { night, setNight, scene, setScene, toast, dept, refreshSession } = useStore();
+  const { night, setNight, scene, setDisplay, displayLocked, displayEditable, toast, dept, refreshSession } = useStore();
   const { me: ME } = useData();
   const { logout } = useSession();
   const [notiApproval, setNotiApproval] = useState(true);
@@ -29,9 +29,12 @@ export function SettingsPage() {
       <div className="grid grid--settings">
         <Card i={1} className="span-2">
           <CardHead title="배경 장면" sub="유리 카드 뒤로 보이는 풍경을 골라요" right={<LuPalette className="muted" />} />
+          {/* 회사가 디자인을 고정했으면(#390) 개인 값은 지우지 않고 적용만 하지 않는다. 지원 전환 중에도 바꿀 수 없다. */}
+          {displayLocked && <p className="muted sm display-note" role="status">회사에서 정한 디자인을 쓰고 있어요</p>}
+          {!displayLocked && support && <p className="muted sm display-note" role="status">사용자 지원 중에는 화면 설정을 바꿀 수 없어요</p>}
           <div className="scenes">
             {SCENES.map((s) => (
-              <button key={s.id} className={cx('scene-thumb', `thumb--${s.id}`, (night ? 'night' : scene) === s.id && 'active')} onClick={() => { if (s.id === 'night') setNight(true); else { setNight(false); setScene(s.id); } }}>
+              <button key={s.id} disabled={!displayEditable} className={cx('scene-thumb', `thumb--${s.id}`, (night ? 'night' : scene) === s.id && 'active')} onClick={() => setDisplay(s.id === 'night' ? { scene, night: true } : { scene: s.id, night: false })}>
                 <span className="scene-thumb__img" />
                 <span>{s.name}</span>
               </button>

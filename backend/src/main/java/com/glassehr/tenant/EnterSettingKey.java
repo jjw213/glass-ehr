@@ -88,7 +88,15 @@ public enum EnterSettingKey {
             0, 1, "문서 로고·직인"),
     /** 사원 셀프 발급 문서에도 직인을 넣는지(#371, 1 = 포함, 0 = 담당자 발급에만). 위 종류별 직인 표시가 켜진 문서에만 적용. */
     DOC_SEAL_SELF_ISSUE("glassehr.document-image.seal-self-issue", "셀프 발급에 직인 포함(1=포함, 0=담당자 발급에만)", "",
-            0, 1, "문서 로고·직인");
+            0, 1, "문서 로고·직인"),
+    /*
+     * 화면 디자인 회사 기본값(#390). 사용자가 자기 값을 정하지 않았으면 이 값, 고정이면 모든 사용자에게 이 값을 쓴다
+     * ({@code com.glassehr.display.DisplayPrefService}). 법령 요구가 아니라 회사 설정이다.
+     */
+    DESIGN_SCENE("glassehr.design.scene", "기본 배경 장면(0=노을, 1=새벽, 2=밤)", "", 0, 2, "화면 디자인"),
+    DESIGN_NIGHT("glassehr.design.night", "기본 야간 모드(1=켬, 0=끔)", "", 0, 1, "화면 디자인"),
+    DESIGN_PERSONAL_ALLOWED("glassehr.design.personal-allowed", "개인 변경 허용(1=허용, 0=회사 디자인으로 고정)", "",
+            0, 1, "화면 디자인");
 
     final String property;
     final String label;
