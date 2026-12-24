@@ -736,6 +736,22 @@ class WorkHoursServiceTest {
     }
 
     @Test
+    void 시작_요일_전환으로_생긴_7일_미만_주는_기준_미확인이라_집계를_저장하지_않는다() {
+        // #355 리뷰: 짧은 주 1주 기준시간 적용 기준이 미확인(work-hours-week-start-transition-pending.csv)이라 409로 막는다.
+        WeekStartService weekStarts = mock(WeekStartService.class);
+        LocalDate wed = MON.plusDays(2);
+        when(weekStarts.weeksCovering(ENTER, EMP, wed, wed))
+                .thenReturn(List.of(new WeekBoundary.WeekRange(MON, MON.plusDays(2))));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "weekStarts", weekStarts);
+
+        assertThatThrownBy(() -> service.recalculate(ENTER, EMP, wed, wed, "hr1"))
+                .isInstanceOfSatisfying(AttendanceException.class,
+                        e -> assertThat(e.getMessage()).contains("7일 미만 주"));
+        verify(mapper, never()).deleteRange(any(), anyLong(), any(), any());
+        verify(mapper, never()).insert(any(), any());
+    }
+
+    @Test
     void 연장근로_실적에_승인된_사전_신청이_없으면_확인_표시를_남긴다() {
         LocalDate wed = MON.plusDays(2);
         punchesAre(punch(AttendancePunch.Type.IN, wed.atTime(9, 0)), punch(AttendancePunch.Type.OUT, wed.atTime(20, 0)));

@@ -79,6 +79,10 @@ public class OvertimeLimitChecker {
         LocalDate workDate = target.getWorkDate();
         // 그 사원의 1주(#355). 시작 요일 변경 주는 7일보다 짧을 수 있다.
         WeekBoundary.WeekRange week = weekStarts.weekOf(enterCd, target.getEmpId(), workDate);
+        // 7일 미만 주는 근로기준법 제53조 제1항 1주 연장 한도 적용 기준이 미확인이라 승인하지 않는다(409).
+        if (week.isShort()) {
+            throw new ApprovalException(HttpStatus.CONFLICT, WeekBoundary.shortWeekMessage(week));
+        }
         LocalDate monday = week.start();
         LocalDate sunday = week.end();
         Integer limit = limitMinutes(workDate);

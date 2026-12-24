@@ -89,4 +89,11 @@ class WeekBoundaryTest {
     void 주는_7일을_넘을_수_없다() {
         assertThatThrownBy(() -> new WeekRange(d(1), d(8))).isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void 일곱_날보다_짧은_주만_짧은_주다() {
+        assertThat(range(1, 7).isShort()).isFalse();
+        assertThat(range(2, 3).isShort()).isTrue();
+        assertThat(range(4, 4).isShort()).isTrue();
+    }
 }

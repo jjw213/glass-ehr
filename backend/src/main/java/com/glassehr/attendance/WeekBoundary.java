@@ -37,6 +37,21 @@ public final class WeekBoundary {
         public boolean contains(LocalDate d) {
             return !d.isBefore(start) && !d.isAfter(end);
         }
+
+        /**
+         * 7일 미만 주(시작 요일 전환·근무유형 변경으로 생김). 근로기준법 제2조 제1항 제7호의 "1주 = 7일"과 달라 제50조 제1항
+         * 1주 기준시간·제53조 제1항 1주 연장 한도를 어떻게 적용할지 미확인이다
+         * (tests/legal-fixtures/work-hours-week-start-transition-pending.csv 기대값 비어 있음). 확인 전에는 집계 저장·연장 승인을 막는다.
+         */
+        public boolean isShort() {
+            return end.isBefore(start.plusDays(6));
+        }
+    }
+
+    /** 짧은 주 안내 문구(집계·연장 승인 차단에 함께 쓴다). */
+    public static String shortWeekMessage(WeekRange w) {
+        return w.start() + " ~ " + w.end() + " 은 주 시작 요일 변경으로 생긴 7일 미만 주예요. 이 주의 1주 기준시간·연장 한도"
+                + " 적용 기준이 아직 확인되지 않아 근무 집계와 연장근로 승인을 할 수 없어요. 관리자에게 문의해 주세요";
     }
 
     /** 근무유형 배정 구간의 시작 요일 덮어쓰기. toExclusive 가 null 이면 끝이 없다. */

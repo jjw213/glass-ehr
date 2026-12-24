@@ -161,6 +161,12 @@ public class WorkHoursService {
             periods.requireOpen(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, m);
         }
         List<WeekBoundary.WeekRange> weeks = weekStarts.weeksCovering(enterCd, empId, from, to);
+        // 7일 미만 주(#355 전환 주)는 근로기준법 제50조 제1항 1주 기준시간 적용 기준이 미확인이라 저장하지 않는다(409).
+        for (WeekBoundary.WeekRange w : weeks) {
+            if (w.isShort()) {
+                throw AttendanceException.conflict(WeekBoundary.shortWeekMessage(w));
+            }
+        }
         LocalDate weekStart = weeks.get(0).start();
         LocalDate weekEnd = weeks.get(weeks.size() - 1).end();
         Set<LocalDate> holidayDates = holidays.holidayDates(enterCd, weekStart, weekEnd.plusDays(2));

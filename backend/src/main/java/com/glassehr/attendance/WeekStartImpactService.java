@@ -8,6 +8,7 @@ import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,7 +37,12 @@ public class WeekStartImpactService {
     private final WorkPeriodGuard periods;
     private final Clock clock;
 
-    public WeekStartImpactService(WeekStartService weekStarts, WorkPeriodGuard periods, Clock clock) {
+    @Autowired
+    public WeekStartImpactService(WeekStartService weekStarts, WorkPeriodGuard periods) {
+        this(weekStarts, periods, Clock.system(java.time.ZoneId.of("Asia/Seoul")));
+    }
+
+    WeekStartImpactService(WeekStartService weekStarts, WorkPeriodGuard periods, Clock clock) {
         this.weekStarts = weekStarts;
         this.periods = periods;
         this.clock = clock;
@@ -59,7 +65,8 @@ public class WeekStartImpactService {
         }
         StringBuilder msg = new StringBuilder();
         msg.append(from).append(" ~ ").append(today).append(" 의 저장된 근무 집계를 다시 계산해야 해요. ")
-                .append("근태 마감 > 근무 집계에서 일괄 다시 계산을 해 주세요.");
+                .append("근태 마감 > 근무 집계에서 일괄 다시 계산을 해 주세요.")
+                .append(" 전환으로 생긴 7일 미만 주는 기준이 확인될 때까지 계산·연장 승인이 막혀요.");
         if (!locked.isEmpty()) {
             msg.append(" 마감된 달(").append(String.join(", ", locked.stream().map(YearMonth::toString).toList()))
                     .append(")은 건너뛰어요.");
