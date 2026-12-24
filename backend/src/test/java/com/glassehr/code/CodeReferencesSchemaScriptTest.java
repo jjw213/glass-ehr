@@ -39,6 +39,8 @@ class CodeReferencesSchemaScriptTest {
             "legal_rate_item.item_code", "legal_rate.item_code",
             // 비과세 종류 사전(V124, 법령 데이터)과 그 한도 legal_rate 항목, 급여항목 코드(pay_item, 법인이 정하는 항목 키)
             "payroll_nontax_kind.kind_code", "payroll_nontax_kind.limit_item_code", "pay_item.item_code",
+            // 사원별 고정 수당(V128, #415): 급여항목 pay_item 코드
+            "pay_emp_fixed_item.item_code",
             // 역할·권한(app_role·app_permission, 전 법인 공통)
             "app_role.role_code", "app_permission.perm_code", "app_role_permission.role_code",
             "app_role_permission.perm_code", "app_user_role.role_code",
