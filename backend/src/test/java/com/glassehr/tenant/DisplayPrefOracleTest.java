@@ -6,6 +6,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.display.DisplayPrefService;
 import com.glassehr.display.DisplayPrefService.DisplayView;
 import com.glassehr.display.DisplayPrefService.SaveRequest;
+import com.glassehr.display.DisplayPrefService.Theme;
+import com.glassehr.display.DisplayPrefService.ThemeRequest;
 import com.glassehr.tenant.EnterSettingService.UpdateRequest;
 import java.math.BigDecimal;
 import java.util.Set;
@@ -55,11 +57,36 @@ class DisplayPrefOracleTest {
         settings.update(enterCd, key, new UpdateRequest(settings.today(), BigDecimal.valueOf(value)), "zz-it");
     }
 
+    private static final Theme BASE = new Theme("#ff7a2f", "normal", "normal");
+
+    private static DisplayView dv(String scene, boolean night, boolean locked, boolean editable) {
+        return new DisplayView(scene, night, locked, editable, BASE, BASE);
+    }
+
+    @Test
+    void 테마만_저장해도_배경은_회사_기본값_배경을_저장해도_테마는_그대로() {
+        // V121(#392): 테마만 저장하면 scene·night_yn 은 NULL(회사 기본값)
+        service.saveTheme(user(A), new ThemeRequest("#3b82f6", "strong", "large"));
+        DisplayView v = service.view(user(A));
+        assertThat(v.scene()).isEqualTo("sunset");
+        assertThat(v.theme()).isEqualTo(new Theme("#3b82f6", "strong", "large"));
+        assertThat(service.view(user(B)).theme()).as("다른 법인의 같은 아이디").isEqualTo(BASE);
+
+        service.save(user(A), new SaveRequest("night", true));
+        assertThat(service.view(user(A)).theme()).isEqualTo(new Theme("#3b82f6", "strong", "large"));
+
+        setting(A, "DESIGN_ACCENT", 0x0a2b4c);
+        service.saveTheme(user(A), new ThemeRequest(null, null, null)); // 기본값으로
+        assertThat(service.view(user(A)).theme()).isEqualTo(new Theme("#0a2b4c", "normal", "normal"));
+        assertThat(service.view(user(A)).savedTheme()).as("기본값으로 저장하면 저장된 개인 테마가 없다").isNull();
+        assertThat(service.view(user(A)).scene()).isEqualTo("night");
+    }
+
     @Test
     void 저장한_값을_다시_읽고_다른_법인의_같은_아이디와_섞이지_않는다() {
         service.save(user(A), new SaveRequest("dawn", true));
-        assertThat(service.view(user(A))).isEqualTo(new DisplayView("dawn", true, false, true));
-        assertThat(service.view(user(B))).isEqualTo(new DisplayView("sunset", false, false, true));
+        assertThat(service.view(user(A))).isEqualTo(dv("dawn", true, false, true));
+        assertThat(service.view(user(B))).isEqualTo(dv("sunset", false, false, true));
 
         service.save(user(A), new SaveRequest("night", false));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM user_display_pref WHERE login_id = ?", Integer.class, ID))
@@ -74,12 +101,12 @@ class DisplayPrefOracleTest {
         setting(B, "DESIGN_SCENE", 2);
         setting(B, "DESIGN_PERSONAL_ALLOWED", 0);
 
-        assertThat(service.view(user(B))).isEqualTo(new DisplayView("night", false, true, false));
-        assertThat(service.view(user(A))).isEqualTo(new DisplayView("dawn", false, false, true));
+        assertThat(service.view(user(B))).isEqualTo(dv("night", false, true, false));
+        assertThat(service.view(user(A))).isEqualTo(dv("dawn", false, false, true));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM user_display_pref WHERE enter_cd = ? AND login_id = ?",
                 Integer.class, B, ID)).as("고정해도 개인 값은 지우지 않는다").isEqualTo(1);
 
         setting(B, "DESIGN_PERSONAL_ALLOWED", 1);
-        assertThat(service.view(user(B))).isEqualTo(new DisplayView("dawn", true, false, true));
+        assertThat(service.view(user(B))).isEqualTo(dv("dawn", true, false, true));
     }
 }
