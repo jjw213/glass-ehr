@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../api';
 import { call, setExpectedEnter, SUPPORT_ENDED } from '../api/http';
 import { DEMO_TENANT_CODE, mockApi } from '../api/mock';
-import { displayApi, type DisplayPref } from '../api/display';
+import { DEFAULT_THEME, displayApi, type DisplayPref } from '../api/display';
+
+const T = { theme: DEFAULT_THEME, companyTheme: DEFAULT_THEME };
 import { shouldRestoreServerSession, StoreProvider, useStore } from './store';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -212,16 +214,20 @@ describe('StoreProvider 화면 설정(#390)', () => {
   });
 
   function Probe() {
-    const { data, login, signOut, scene, night, displayLocked, setDisplay, setNight, toasts } = useStore();
+    const { data, login, signOut, scene, night, displayLocked, setDisplay, setNight, toasts, theme, themePreview, setThemePreview, saveTheme } = useStore();
+    const blue = { accent: '#3b82f6', glass: 'strong', fontSize: 'large' } as const;
     return (
       <>
         <p>{data ? 'in' : 'out'}|{scene}|{night ? 'night' : 'day'}|{displayLocked ? 'locked' : 'free'}</p>
+        <i>{(themePreview ?? theme).accent}|{theme.accent}</i>
         <output>{toasts.map((t) => t.text).join(',')}</output>
         <button onClick={() => void login('C001', 'hr', '1234')}>login</button>
         <button onClick={() => setDisplay({ scene: 'dawn', night: false })}>dawn</button>
         <button onClick={() => setNight(true)}>night</button>
         <button onClick={() => void signOut()}>logout</button>
         <button onClick={() => setNight(false)}>day</button>
+        <button onClick={() => setThemePreview(blue)}>preview</button>
+        <button onClick={() => void saveTheme(blue)}>saveTheme</button>
       </>
     );
   }
@@ -238,13 +244,13 @@ describe('StoreProvider 화면 설정(#390)', () => {
   }
 
   it('로그인 초기 데이터의 저장된 장면·야간 모드를 화면 데이터와 함께 적용한다', async () => {
-    await signIn({ scene: 'dawn', night: true, locked: false, editable: true });
+    await signIn({ scene: 'dawn', night: true, locked: false, editable: true, ...T });
     expect(host.querySelector('p')?.textContent).toBe('in|dawn|night|free');
   });
 
   it('바꾸면 서버에 저장하고, 연달아 바꿔도 앞 값을 덮어쓰지 않는다', async () => {
-    const save = vi.spyOn(displayApi, 'save').mockImplementation(async (p) => ({ ...p, locked: false, editable: true }));
-    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    const save = vi.spyOn(displayApi, 'save').mockImplementation(async (p) => ({ ...p, locked: false, editable: true, ...T }));
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true, ...T });
     await act(async () => { host.querySelectorAll('button')[1].click(); });
     await act(async () => { host.querySelectorAll('button')[2].click(); });
     expect(save).toHaveBeenNthCalledWith(1, { scene: 'dawn', night: false });
@@ -256,9 +262,9 @@ describe('StoreProvider 화면 설정(#390)', () => {
     const pending: Array<() => void> = [];
     let stored: { scene: string; night: boolean } | null = null;
     const save = vi.spyOn(displayApi, 'save').mockImplementation((p) => new Promise((resolve) => {
-      pending.push(() => { stored = p; resolve({ ...p, locked: false, editable: true }); });
+      pending.push(() => { stored = p; resolve({ ...p, locked: false, editable: true, ...T }); });
     }));
-    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true, ...T });
     await act(async () => { host.querySelectorAll('button')[1].click(); });
     await act(async () => { host.querySelectorAll('button')[2].click(); });
     // 첫 요청이 끝나기 전에는 두 번째 요청을 보내지 않는다.
@@ -274,7 +280,7 @@ describe('StoreProvider 화면 설정(#390)', () => {
 
   it('저장에 실패하면 이전 값으로 되돌리고 알린다', async () => {
     vi.spyOn(displayApi, 'save').mockRejectedValue(new ApiError(409, '회사에서 정한 디자인을 쓰고 있어요'));
-    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true, ...T });
     await act(async () => { host.querySelectorAll('button')[1].click(); });
     expect(host.querySelector('p')?.textContent).toBe('in|sunset|day|free');
     expect(host.querySelector('output')?.textContent).toContain('회사에서 정한 디자인을 쓰고 있어요');
@@ -285,7 +291,7 @@ describe('StoreProvider 화면 설정(#390)', () => {
     const save = vi.spyOn(displayApi, 'save').mockImplementation(() => new Promise((_, reject) => {
       pending.push(() => reject(new ApiError(500, '저장 실패')));
     }));
-    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true, ...T });
     await act(async () => { host.querySelectorAll('button')[1].click(); });
     await act(async () => { host.querySelectorAll('button')[2].click(); });
     expect(host.querySelector('p')?.textContent).toBe('in|dawn|night|free');
@@ -298,9 +304,9 @@ describe('StoreProvider 화면 설정(#390)', () => {
   it('앞 저장이 성공하고 뒤 저장이 실패하면 성공한 값으로 되돌린다', async () => {
     const pending: Array<(ok: boolean) => void> = [];
     vi.spyOn(displayApi, 'save').mockImplementation((p) => new Promise((resolve, reject) => {
-      pending.push((ok) => (ok ? resolve({ ...p, locked: false, editable: true }) : reject(new ApiError(500, '저장 실패'))));
+      pending.push((ok) => (ok ? resolve({ ...p, locked: false, editable: true, ...T }) : reject(new ApiError(500, '저장 실패'))));
     }));
-    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true, ...T });
     await act(async () => { host.querySelectorAll('button')[1].click(); });
     await act(async () => { host.querySelectorAll('button')[2].click(); });
     await act(async () => { pending[0](true); });
@@ -315,10 +321,10 @@ describe('StoreProvider 화면 설정(#390)', () => {
       pending.push((ok) => {
         if (!ok) { reject(new ApiError(500, '저장 실패')); return; }
         stored = p;
-        resolve({ ...p, locked: false, editable: true });
+        resolve({ ...p, locked: false, editable: true, ...T });
       });
     }));
-    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true, ...T });
     // 새벽 → 야간 켜기 → 야간 끄기(첫 요청과 같은 값으로 돌아옴)
     await act(async () => { host.querySelectorAll('button')[1].click(); });
     await act(async () => { host.querySelectorAll('button')[2].click(); });
@@ -336,9 +342,9 @@ describe('StoreProvider 화면 설정(#390)', () => {
     const pending: Array<() => void> = [];
     vi.spyOn(api, 'logout').mockResolvedValue();
     const save = vi.spyOn(displayApi, 'save').mockImplementation((p) => new Promise((resolve) => {
-      pending.push(() => resolve({ ...p, locked: false, editable: true }));
+      pending.push(() => resolve({ ...p, locked: false, editable: true, ...T }));
     }));
-    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true, ...T });
     await act(async () => { host.querySelectorAll('button')[1].click(); });
     await act(async () => { host.querySelectorAll('button')[2].click(); });
     await act(async () => { host.querySelectorAll('button')[3].click(); });
@@ -353,11 +359,35 @@ describe('StoreProvider 화면 설정(#390)', () => {
 
   it('회사가 고정하면 회사 값을 쓰고 바꾸지 않는다', async () => {
     const save = vi.spyOn(displayApi, 'save');
-    await signIn({ scene: 'night', night: false, locked: true, editable: false });
+    await signIn({ scene: 'night', night: false, locked: true, editable: false, ...T });
     expect(host.querySelector('p')?.textContent).toBe('in|night|day|locked');
     await act(async () => { host.querySelectorAll('button')[1].click(); });
     expect(save).not.toHaveBeenCalled();
     expect(host.querySelector('p')?.textContent).toBe('in|night|day|locked');
     expect(host.querySelector('output')?.textContent).toContain('회사에서 정한 디자인을 쓰고 있어요');
+  });
+
+  it('테마(#392)는 고르면 미리 보이기만 하고, 저장하면 회사 값과 같은 항목을 null 로 보내 남긴다', async () => {
+    const company = { accent: '#ff7a2f', glass: 'strong', fontSize: 'normal' } as const;
+    const saveTheme = vi.spyOn(displayApi, 'saveTheme').mockImplementation(async (t) => ({
+      scene: 'sunset', night: false, locked: false, editable: true, companyTheme: company,
+      theme: { accent: t.accent ?? company.accent, glass: t.glass ?? company.glass, fontSize: t.fontSize ?? company.fontSize },
+    }));
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true, theme: company, companyTheme: company });
+    const btn = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name)!;
+    await act(async () => { btn('preview').click(); });
+    expect(host.querySelector('i')?.textContent).toBe('#3b82f6|#ff7a2f');
+    expect(saveTheme).not.toHaveBeenCalled();
+    await act(async () => { btn('saveTheme').click(); });
+    expect(saveTheme).toHaveBeenCalledWith({ accent: '#3b82f6', glass: null, fontSize: 'large' });
+    expect(host.querySelector('i')?.textContent).toBe('#3b82f6|#3b82f6');
+  });
+
+  it('회사가 고정하면 테마도 저장하지 않는다', async () => {
+    const saveTheme = vi.spyOn(displayApi, 'saveTheme');
+    await signIn({ scene: 'night', night: false, locked: true, editable: false, ...T });
+    await act(async () => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'saveTheme')!.click(); });
+    expect(saveTheme).not.toHaveBeenCalled();
+    expect(host.querySelector('i')?.textContent).toBe('#ff7a2f|#ff7a2f');
   });
 });

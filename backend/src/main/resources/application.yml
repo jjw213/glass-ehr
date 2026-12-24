@@ -105,9 +105,13 @@ glassehr:
     max-height: ${ENTER_IMAGE_MAX_HEIGHT:2000}
   # 화면 디자인 제품 기본값(#390). 법인 설정(enter_setting '화면 디자인' 묶음)으로 회사 기본값을 바꾼다.
   # scene: 0 = 노을, 1 = 새벽, 2 = 밤. night: 1 = 야간 모드. personal-allowed: 1 = 개인 변경 허용, 0 = 회사 디자인으로 고정.
+  # accent(#392): 기본 강조색 RGB 정수(16742959 = #ff7a2f 노을 주황). glass: 0 = 투명, 1 = 보통, 2 = 진하게. font-size: 0 = 보통, 1 = 크게.
   design:
     scene: 0
     night: 0
+    accent: 16742959
+    glass: 1
+    font-size: 0
     personal-allowed: 1
     photo-allowed: 1
   # 배경 사진(#391, 회사 앱·로그인 배경과 개인 사진). 법정 수치가 아니라 운영 값이다.
