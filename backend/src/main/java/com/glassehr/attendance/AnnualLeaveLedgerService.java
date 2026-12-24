@@ -127,6 +127,7 @@ public class AnnualLeaveLedgerService {
             switch (r.entryType()) {
                 case "ACCRUAL" -> accrued.put(key(r), r);
                 case "USE" -> used.merge(key(r), days(r), LeaveDays::plus);
+                case "USE_CANCEL" -> used.merge(key(r), LeaveDays.ZERO.minus(days(r)), LeaveDays::plus); // V119
                 case "EXPIRE" -> expired.add(key(r));
                 case "SETTLEMENT" -> settled = true;
                 default -> throw new IllegalStateException("원장 종류를 알 수 없어요: " + r.entryType());

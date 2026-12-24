@@ -28,7 +28,8 @@ public class OvertimeRequest {
     public enum Kind { OVERTIME, HOLIDAY }
 
     /** V025 ck_overtime_request_status 와 같다. */
-    public enum Status { IN_PROGRESS, APPROVED, REJECTED, WITHDRAWN }
+    /** V025·V119. CANCELED 는 되돌린 가져온 승인 건(#357). */
+    public enum Status { IN_PROGRESS, APPROVED, REJECTED, WITHDRAWN, CANCELED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

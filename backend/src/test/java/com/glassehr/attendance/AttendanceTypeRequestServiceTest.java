@@ -221,6 +221,111 @@ class AttendanceTypeRequestServiceTest {
     }
 
     @Test
+    void 외부_근태_가져오기로_넣은_근태_구분과_겹치면_거부하고_반대쪽_반일과는_겹치지_않는다() {
+        // #399 리뷰: 종일 SCHEDULE 을 가져온 뒤 같은 날 종일 NONE 을 신청하면 집계가 가져온 구간을 다시 채운다
+        when(workHours.typeUses(eq(ENTER), eq(EMP), any(), any())).thenReturn(List.of(
+                new DailyWorkSummaryMapper.TypeUse(MON, "DAY", null, "SCHEDULE", "N")));
+        assertThatThrownBy(() -> service.create(me, req(WorkRecognition.Unit.DAY, null, null, null)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("외부 근태 가져오기");
+        assertThatThrownBy(() -> service.create(me, req(WorkRecognition.Unit.HOUR, null, 9 * 60, 10 * 60)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("외부 근태 가져오기");
+
+        when(workHours.typeUses(eq(ENTER), eq(EMP), any(), any())).thenReturn(List.of(
+                new DailyWorkSummaryMapper.TypeUse(MON, "HALF_AM", null, "SCHEDULE", "N")));
+        assertThatThrownBy(() -> service.create(me,
+                req(WorkRecognition.Unit.HALF_DAY, AttendanceTypeRequest.HalfPart.AM, null, null)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("외부 근태 가져오기");
+        service.create(me, req(WorkRecognition.Unit.HALF_DAY, AttendanceTypeRequest.HalfPart.PM, null, null));
+        verify(approvals).submit(eq(ENTER), any(), anyLong(), anyString(), eq(EMP));
+    }
+
+    @Test
+    void 야간_근무일정의_전날_가져온_근태_구분은_오늘_새벽_시간_신청과_겹치면_거부() {
+        nightSchedule();
+        when(workHours.typeUses(eq(ENTER), eq(EMP), any(), any())).thenReturn(List.of(
+                new DailyWorkSummaryMapper.TypeUse(MON.minusDays(1), "HOUR", 60, "SCHEDULE", "N")));
+        // 전날 가져온 구분 = 전날 근무일정 22:00~오늘 07:00 을 덮어 오늘 00:00~02:00 과 겹친다
+        assertThatThrownBy(() -> service.create(me, req(WorkRecognition.Unit.HOUR, null, 0, 2 * 60)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("외부 근태 가져오기");
+        service.create(me, req(WorkRecognition.Unit.HOUR, null, 7 * 60, 8 * 60));
+        verify(approvals).submit(eq(ENTER), any(), anyLong(), anyString(), eq(EMP));
+    }
+
+    @Test
+    void 가져오기_겹침은_직접_신청한_휴가_근태구분만_보고_가져온_휴가는_뺀다() {
+        LeaveRequest own = mock(LeaveRequest.class);
+        when(own.getRequestId()).thenReturn(5L);
+        when(own.getImportBatchId()).thenReturn(null); // mock 기본값 0L 이 아닌, 직접 신청(묶음 번호 없음)
+        LeaveRequest imported = mock(LeaveRequest.class);
+        when(imported.getImportBatchId()).thenReturn(9L);
+        when(leaveRequests.findOverlapping(eq(ENTER), eq(List.of(EMP)), any(), any(), any()))
+                .thenReturn(List.of(own, imported));
+        LeaveRequestDay day = mock(LeaveRequestDay.class);
+        when(day.getLeaveDate()).thenReturn(MON);
+        when(day.getLeaveKind()).thenReturn(LeaveKind.HALF_DAY_AM);
+        when(leaveDays.findDays(eq(ENTER), eq(List.of(5L)), any(), any())).thenReturn(List.of(day));
+
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.DAY, null)).contains("휴가");
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.HALF_DAY,
+                AttendanceTypeRequest.HalfPart.PM)).isNull();
+
+        AttendanceTypeRequest hour = mock(AttendanceTypeRequest.class);
+        when(hour.getUnit()).thenReturn(WorkRecognition.Unit.HOUR);
+        when(hour.getStartMin()).thenReturn(600);
+        when(hour.getEndMin()).thenReturn(660);
+        when(hour.getFromDate()).thenReturn(MON);
+        when(hour.getToDate()).thenReturn(MON);
+        when(requests.findOverlapping(ENTER, EMP, MON.minusDays(1), MON.plusDays(1),
+                AttendanceTypeRequestService.ACTIVE)).thenReturn(List.of(hour));
+        when(leaveRequests.findOverlapping(eq(ENTER), eq(List.of(EMP)), any(), any(), any())).thenReturn(List.of());
+        // 가져온 시간 단위는 시각이 없어 같은 날 시간 신청과 겹친다고 본다.
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.HOUR, null)).contains("근태 구분");
+    }
+
+    @Test
+    void 가져오기_겹침은_자정을_넘겨_이어지는_전날_신청도_본다() {
+        // 주간 근무일정 09:00~18:00. 전날 26:00~34:00(= 오늘 02:00~10:00) 시간 신청은 오늘 근무일정과 겹친다.
+        when(workHours.scheduleSpans(eq(ENTER), eq(EMP), any(), any())).thenAnswer(inv -> {
+            LocalDate from = inv.getArgument(2);
+            LocalDate to = inv.getArgument(3);
+            java.util.Map<LocalDate, WorkHoursCalculator.Interval> spans = new java.util.HashMap<>();
+            from.datesUntil(to.plusDays(1)).forEach(d -> spans.put(d, new WorkHoursCalculator.Interval(
+                    d.atTime(9, 0), d.atTime(18, 0))));
+            return spans;
+        });
+        when(leaveRequests.findOverlapping(eq(ENTER), eq(List.of(EMP)), any(), any(), any())).thenReturn(List.of());
+        AttendanceTypeRequest prev = new AttendanceTypeRequest(ENTER, EMP, "T1", MON.minusDays(1), MON.minusDays(1),
+                WorkRecognition.Unit.HOUR, null, 26 * 60, 34 * 60, null, "가짜사유", null, null, MON.atStartOfDay());
+        when(requests.findOverlapping(ENTER, EMP, MON.minusDays(1), MON.plusDays(1),
+                AttendanceTypeRequestService.ACTIVE)).thenReturn(List.of(prev));
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.DAY, null)).contains("근태 구분");
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.HALF_DAY,
+                AttendanceTypeRequest.HalfPart.PM)).contains("근태 구분");
+
+        // 전날 20:00~24:00 은 오늘 근무일정(09:00~)에 닿지 않는다.
+        AttendanceTypeRequest evening = new AttendanceTypeRequest(ENTER, EMP, "T1", MON.minusDays(1),
+                MON.minusDays(1), WorkRecognition.Unit.HOUR, null, 20 * 60, 24 * 60, null, "가짜사유", null, null,
+                MON.atStartOfDay());
+        when(requests.findOverlapping(ENTER, EMP, MON.minusDays(1), MON.plusDays(1),
+                AttendanceTypeRequestService.ACTIVE)).thenReturn(List.of(evening));
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.DAY, null)).isNull();
+    }
+
+    @Test
+    void 가져올_휴가는_같은_날_근태_구분_신청과_휴가_신청과_같은_기준으로_겹침을_본다() {
+        when(requests.findOverlapping(ENTER, EMP, MON, MON, AttendanceTypeRequestService.ACTIVE))
+                .thenReturn(List.of(existing(WorkRecognition.Unit.DAY, null, null, null)));
+        assertThat(service.importLeaveOverlap(ENTER, EMP, MON, LeaveKind.HALF_DAY_AM)).contains("근태 구분");
+
+        when(requests.findOverlapping(ENTER, EMP, MON, MON, AttendanceTypeRequestService.ACTIVE))
+                .thenReturn(List.of(existing(WorkRecognition.Unit.HALF_DAY, AttendanceTypeRequest.HalfPart.PM,
+                        null, null)));
+        assertThat(service.importLeaveOverlap(ENTER, EMP, MON, LeaveKind.HALF_DAY_AM)).isNull();
+        assertThat(service.importLeaveOverlap(ENTER, EMP, MON, LeaveKind.HALF_DAY_PM)).contains("근태 구분");
+        assertThat(service.importLeaveOverlap(ENTER, EMP, MON, LeaveKind.FULL_DAY)).contains("근태 구분");
+    }
+
+    @Test
     void 마감된_달은_신청을_받지_않는다() {
         doThrow(new WorkPeriodException(HttpStatus.CONFLICT, "마감"))
                 .when(periods).requireBefore(eq(ENTER), eq(WorkPeriodKind.ATTENDANCE_MONTH), eq(YearMonth.of(2099, 3)),
@@ -242,5 +347,17 @@ class AttendanceTypeRequestServiceTest {
         assertThatThrownBy(() -> service.cancel(me, 11L, new CancelRequest("가짜사유")))
                 .isInstanceOf(WorkPeriodException.class);
         verify(cancels, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void 시간_휴가는_오전반일_오후반일_근태구분과도_겹친다() {
+        // 시간 휴가는 근무일정 끝에서 빼므로 길면 앞 반까지 침범한다(#399 리뷰).
+        assertThat(AttendanceTypeRequestService.leaveOverlaps(LeaveKind.HOURS, WorkRecognition.Unit.HALF_DAY,
+                AttendanceTypeRequest.HalfPart.AM)).isTrue();
+        assertThat(AttendanceTypeRequestService.leaveOverlaps(LeaveKind.HOURS, WorkRecognition.Unit.HALF_DAY,
+                AttendanceTypeRequest.HalfPart.PM)).isTrue();
+        // 서로 다른 반의 반차·반일은 그대로 함께 쓸 수 있다.
+        assertThat(AttendanceTypeRequestService.leaveOverlaps(LeaveKind.HALF_DAY_PM, WorkRecognition.Unit.HALF_DAY,
+                AttendanceTypeRequest.HalfPart.AM)).isFalse();
     }
 }

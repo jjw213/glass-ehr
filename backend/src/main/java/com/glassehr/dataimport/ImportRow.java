@@ -20,6 +20,7 @@ public final class ImportRow {
     private final List<String> cells;
     private final Map<ImportColumn, Integer> index;
     private final List<String> errors = new ArrayList<>();
+    private final List<String> warnings = new ArrayList<>();
 
     ImportRow(int rowNo, List<String> cells, Map<ImportColumn, Integer> index) {
         this.rowNo = rowNo;
@@ -38,6 +39,15 @@ public final class ImportRow {
 
     public void error(String message) {
         errors.add(message);
+    }
+
+    /** 확정을 막지 않는 경고(#357 휴가 잔여 부족 '경고 후 확정 허용' 등). */
+    public List<String> warnings() {
+        return warnings;
+    }
+
+    public void warn(String message) {
+        warnings.add(message);
     }
 
     /** 빈 칸은 null. 앞뒤 공백은 뗀다. */
