@@ -69,6 +69,33 @@ describe('EnterSettingManager', () => {
     await flush();
   };
 
+  it('1주 시작 요일을 저장하면 다시 계산할 기간을 안내한다(#355)', async () => {
+    const { api } = await mount();
+    const impact = vi.spyOn(api, 'weekStartImpact');
+    await act(async () => { button('1주 시작 요일(1=월 … 7=일) 수정').click(); });
+    await act(async () => {
+      type(host.querySelector<HTMLInputElement>('[aria-label="적용 시작일"]')!, '2099-05-06');
+      type(host.querySelector<HTMLInputElement>('[aria-label="값"]')!, '7');
+    });
+    await submitModal();
+    expect(impact).toHaveBeenCalledWith('2099-05-06');
+    expect(host.textContent).toContain('1주 시작 요일이 바뀌었어요');
+    expect(host.textContent).toContain('2099-05-06 ~ 2099-06-01 의 저장된 근무 집계를 다시 계산해야 해요');
+  });
+
+  it('다른 설정을 저장하면 주 시작 요일 안내를 부르지 않는다', async () => {
+    const { api } = await mount();
+    const impact = vi.spyOn(api, 'weekStartImpact');
+    await act(async () => { button('상시근로자 수 수정').click(); });
+    await act(async () => {
+      type(host.querySelector<HTMLInputElement>('[aria-label="적용 시작일"]')!, '2099-03-01');
+      type(host.querySelector<HTMLInputElement>('[aria-label="값"]')!, '12');
+    });
+    await submitModal();
+    expect(impact).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain('1주 시작 요일이 바뀌었어요');
+  });
+
   it('미등록 표시(상시근로자 수는 기본값 없음, #171) → 상시근로자 수 수정 → 오늘 값·이력 반영', async () => {
     const { api, toast } = await mount();
     const firstRow = () => host.querySelector('tbody tr')!.textContent!;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuPencil, LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Badge, Card, CardHead, Modal, PageHead, TimeField, Toggle, cx } from '../components/ui';
-import { WORKER_TYPE_LABEL, WORKER_TYPE_NOTICE } from '../api/workPatterns';
+import { WEEK_START_OPTIONS, WORKER_TYPE_LABEL, WORKER_TYPE_NOTICE } from '../api/workPatterns';
 import {
   DAY_TYPE_LABEL, WEEKDAYS, contractMinutes, duration, parseHm, toHm, validateWorkPattern, workPatternApi,
   type DayType, type Violation, type WorkPattern, type WorkPatternApi, type WorkPatternInput,
@@ -29,12 +29,14 @@ export function WorkPatternsPage() {
 interface Draft {
   patternCode: string; patternName: string; start: string; end: string;
   breakStart: string; breakMinutes: string; dayTypes: DayType[]; fullTimeBaseline: boolean; active: boolean; note: string;
+  /** '' = 회사 설정을 따른다, '1'~'7' = 월~일 (#355) */
+  weekStartDow: string;
 }
 type Editing = { mode: 'create' } | { mode: 'edit'; row: WorkPattern };
 
 const emptyDraft = (): Draft => ({
   patternCode: '', patternName: '', start: '09:00', end: '18:00', breakStart: '12:00', breakMinutes: '60',
-  dayTypes: ['W', 'W', 'W', 'W', 'W', 'O', 'H'], fullTimeBaseline: false, active: true, note: '',
+  dayTypes: ['W', 'W', 'W', 'W', 'W', 'O', 'H'], fullTimeBaseline: false, active: true, note: '', weekStartDow: '',
 });
 const NEXT: Record<DayType, DayType> = { W: 'O', O: 'H', H: 'W' };
 
@@ -49,12 +51,14 @@ function toInput(d: Draft): WorkPatternInput | string {
   return {
     patternCode: d.patternCode, patternName: d.patternName, workStartMin: start, workEndMin: end,
     breakStartMin: breakStart, breakMinutes, dayTypes: d.dayTypes.join(''), fullTimeBaseline: d.fullTimeBaseline,
-    active: d.active, note: d.note.trim() || null,
+    active: d.active, note: d.note.trim() || null, weekStartDow: d.weekStartDow === '' ? null : Number(d.weekStartDow),
   };
 }
 
 const dayTypesText = (s: string) =>
   [...s].map((c, i) => (c === 'W' ? null : `${WEEKDAYS[i]} ${DAY_TYPE_LABEL[c as DayType]}`)).filter(Boolean).join(' · ');
+/** 근무유형의 1주 시작 요일(#355). 덮어쓰지 않았으면 빈 문자열. */
+const weekStartText = (dow: number | null | undefined) => (dow ? ` · 1주 ${WEEKDAYS[dow - 1]}요일 시작` : '');
 
 /** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. canWrite = workPatterns 저장 권한(#249, 없으면 추가·수정 버튼 숨김). */
 export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkPatternApi; toast: (text: string) => void; canWrite?: boolean }) {
@@ -84,6 +88,7 @@ export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkP
     patternCode: r.patternCode, patternName: r.patternName, start: toHm(r.workStartMin), end: toHm(r.workEndMin),
     breakStart: r.breakStartMin === null ? '' : toHm(r.breakStartMin), breakMinutes: String(r.breakMinutes),
     dayTypes: [...r.dayTypes] as DayType[], fullTimeBaseline: r.fullTimeBaseline, active: r.active, note: r.note ?? '',
+    weekStartDow: r.weekStartDow ? String(r.weekStartDow) : '',
   });
   const close = useCallback(() => setEditing(null), []);
 
@@ -166,7 +171,7 @@ export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkP
                       <span className="muted sm">미지정</span>
                     )}
                   </td>
-                  <td className="hide-sm muted sm">{dayTypesText(r.dayTypes)}</td>
+                  <td className="hide-sm muted sm">{dayTypesText(r.dayTypes)}{weekStartText(r.weekStartDow)}</td>
                   <td className="code-table__actions btn-row">
                     {canWrite && <button className="btn btn--ghost icon-only" onClick={() => openEdit(r)} aria-label={`${r.patternName} 수정`}><LuPencil /></button>}
                   </td>
@@ -228,6 +233,14 @@ export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkP
               ))}
             </div>
           </div>
+          <label className="field">
+            <span className="field__label">1주 시작 요일 (비우면 회사 설정을 따라요)</span>
+            <select className="input" aria-label="1주 시작 요일" value={draft.weekStartDow} disabled={locked}
+              onChange={(e) => setDraft({ ...draft, weekStartDow: e.target.value })}>
+              <option value="">회사 설정 따르기</option>
+              {WEEK_START_OPTIONS.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
+            </select>
+          </label>
           <div className="form__row">
             <div className="field">
               <span className="field__label">통상근로자 비교 기준</span>

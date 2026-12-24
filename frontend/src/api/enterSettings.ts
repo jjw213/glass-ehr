@@ -22,16 +22,31 @@ export interface SettingChange {
 }
 export interface SettingUpdate { effectiveFrom: string; value: number }
 
+/**
+ * 1주 시작 요일 설정 변경 안내(#355). 백엔드 WeekStartImpactService.Impact. from~to 의 저장된 근무 집계를 다시 계산해야 하고,
+ * lockedMonths(근태 마감된 달)는 건너뛴다. recalcNeeded=false 면 다시 계산할 집계가 없다.
+ */
+export interface WeekStartImpact {
+  effectiveFrom: string; from: string; to: string; recalcNeeded: boolean;
+  openMonths: string[]; lockedMonths: string[]; message: string;
+}
+/** 저장하면 주 경계가 바뀌는 설정. 저장 뒤 영향 기간을 안내한다. */
+export const WEEK_START_KEYS = ['WEEK_START_DAY', 'WEEK_START_TRANSITION'];
+
 export interface EnterSettingApi {
   list(): Promise<EnterSetting[]>;
   update(key: string, input: SettingUpdate): Promise<EnterSetting>;
   history(): Promise<SettingChange[]>;
+  /** 없으면(근태 모듈 없음·테스트) 안내하지 않는다. */
+  weekStartImpact?(effectiveFrom: string): Promise<WeekStartImpact>;
 }
 
 export const httpEnterSettingApi: EnterSettingApi = {
   list: () => call('GET', '/enter-settings'),
   update: (key, input) => call('PUT', `/enter-settings/${encodeURIComponent(key)}`, input),
   history: () => call('GET', '/enter-settings/history'),
+  weekStartImpact: (effectiveFrom) =>
+    call('GET', `/attendance/week-start/impact?effectiveFrom=${encodeURIComponent(effectiveFrom)}`),
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -72,6 +87,9 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'ATTENDANCE_IMPORT_DEEMED', label: '가져온 간주 날(0=그 날만 간주 인정, 1=근무정책이 간주인 사원만 허용)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
   { key: 'ATTENDANCE_IMPORT_LEAVE_DEDUCT', label: '가져온 휴가의 잔여(0=잔여에서 차감, 1=차감 없이 기록만)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
   { key: 'ATTENDANCE_IMPORT_LEAVE_SHORTAGE', label: '가져온 휴가의 잔여가 모자랄 때(0=그 행 거부, 1=경고 후 확정 허용)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
+  // #355: 1주 시작 요일(근로기준법 제2조 제1항 제7호는 시작 요일을 정하지 않음 — 취업규칙에 따른 회사 설정)
+  { key: 'WEEK_START_DAY', label: '1주 시작 요일(1=월 … 7=일)', group: '운영 설정', unit: '', min: 1, max: 7, defaultValue: 1 },
+  { key: 'WEEK_START_TRANSITION', label: '시작 요일 변경 주 처리(0=바꾼 날짜부터 새 주, 1=다음 새 주 시작일부터)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
   // #371: 문서 종류별 법인 로고·직인 표시(1=표시, 0=안 함)와 셀프 발급 직인 포함. 서버 EnterSettingKey 와 같은 값.
   { key: 'DOC_LOGO_EMPLOYMENT_CERT', label: '재직증명서 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
   { key: 'DOC_SEAL_EMPLOYMENT_CERT', label: '재직증명서 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
@@ -114,6 +132,13 @@ export function createMockEnterSettingApi(today: () => string = () => new Date()
       return view(s);
     },
     history: async () => [...changes],
+    // 데모에는 저장된 집계·마감이 없으므로 기간만 안내한다.
+    weekStartImpact: async (effectiveFrom) => ({
+      effectiveFrom, from: effectiveFrom, to: today(), recalcNeeded: effectiveFrom <= today(), openMonths: [], lockedMonths: [],
+      message: effectiveFrom <= today()
+        ? `${effectiveFrom} ~ ${today()} 의 저장된 근무 집계를 다시 계산해야 해요.`
+        : `적용 시작일이 아직 오지 않아 다시 계산할 집계가 없어요. ${effectiveFrom}부터 새 주 경계로 계산해요.`,
+    }),
   };
 }
 
