@@ -8,6 +8,7 @@ import { cx } from '../ui';
 import { usePrefersReducedMotion } from '../../hooks/useMediaQuery';
 import { useStore } from '../../state/store';
 import { DEMO_TENANT_CODE } from '../../api/mock';
+import { backgroundApi, type LoginBackground } from '../../api/display';
 import { api, SHOW_DEMO_HINT, type EnterCompany, type TenantInfo } from '../../api';
 import {
   clearLastTenantCode, initialEnter, readLastEnter, readLastTenantCode, saveLastEnter, saveLastTenantCode,
@@ -18,6 +19,8 @@ interface Props {
   intro: boolean;
   /** called after the card has animated out */
   onLogin: () => void;
+  /** 고른 법인의 로그인 배경(#391). 주면 법인이 바뀔 때마다 받아 알려 준다(없거나 못 받으면 null). */
+  onBackground?: (bg: LoginBackground | null) => void;
 }
 
 /** 서버 SSO 콜백이 돌려준 실패 코드(SsoController)를 안내 문장으로. 없으면 빈 문자열. */
@@ -35,7 +38,7 @@ export function ssoErrorMessage(code: string | null): string {
   }
 }
 
-export function LoginScreen({ intro, onLogin }: Props) {
+export function LoginScreen({ intro, onLogin, onBackground }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const builderRef = useRef<CursorBuilder | null>(null);
@@ -115,6 +118,15 @@ export function LoginScreen({ intro, onLogin }: Props) {
     }).catch(() => { if (alive) setCompanies([]); });
     return () => { alive = false; };
   }, [tenant]);
+
+  // 로그인 배경(#391): 회사 코드로 정한 고객사의 법인일 때만 서버가 준다. 못 받으면 장면으로 둔다.
+  useEffect(() => {
+    if (!onBackground) return;
+    if (!tenant || !enterCd) { onBackground(null); return; }
+    let alive = true;
+    backgroundApi.login(enterCd).then((bg) => { if (alive) onBackground(bg); }, () => { if (alive) onBackground(null); });
+    return () => { alive = false; };
+  }, [tenant, enterCd, onBackground]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
