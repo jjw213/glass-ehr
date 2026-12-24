@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { LuRefreshCw } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, PageHead, Segmented, TimeField } from '../components/ui';
 import { REASON_MAX, STATUS_LABEL, STATUS_TONE } from '../api/overtime';
@@ -6,7 +6,9 @@ import {
   DEFAULT_CODES, EXCEPTION_KIND_LABEL, EXCEPTION_STATUS_LABEL, exceptionApi, fmtMin, MINUTES_MAX, validateException,
   type CodeOption, type ExceptionApi, type ExceptionInput, type ExceptionView,
 } from '../api/attendanceExceptions';
+import { typeRequestApi, type TypeRequestApi } from '../api/attendanceTypeRequests';
 import { useData } from '../state/store';
+import { TypeRequestWorkspace } from './AttendanceTypeRequestsPanel';
 
 /**
  * 근태 예외 신청(결근·지각·조퇴·외출, #285·#286, 모든 사원). 일정 기준(간주) 실적인 직원은 출퇴근 기록 없이 근무일정대로
@@ -16,8 +18,12 @@ import { useData } from '../state/store';
  */
 export function AttendanceExceptionsPage() {
   const { me } = useData();
-  return <AttendanceExceptionsWorkspace api={exceptionApi} canProxy={me.permissions.includes('EMP_WRITE')} />;
+  return <AttendanceExceptionsWorkspace api={exceptionApi} typeApi={typeRequestApi} canProxy={me.permissions.includes('EMP_WRITE')} />;
 }
+
+/** 신청 종류: 근태 예외(#285·#286) / 근태 구분(출장·외근·재택·교육 등, #374). */
+const KINDS = ['근태 예외', '출장·외근 등'] as const;
+type Kind = (typeof KINDS)[number];
 
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const emptyInput = (code: CodeOption | undefined, empId: number | null): ExceptionInput => ({
@@ -26,9 +32,10 @@ const emptyInput = (code: CodeOption | undefined, empId: number | null): Excepti
 const TABS = ['내 신청', '대리 등록'] as const;
 type Tab = (typeof TABS)[number];
 
-export function AttendanceExceptionsWorkspace({ api, canProxy = false }: { api: ExceptionApi; canProxy?: boolean }) {
+export function AttendanceExceptionsWorkspace({ api, typeApi, canProxy = false }: { api: ExceptionApi; typeApi?: TypeRequestApi; canProxy?: boolean }) {
   const [codes, setCodes] = useState<CodeOption[]>([]);
   const [tab, setTab] = useState<Tab>('내 신청');
+  const [kind, setKind] = useState<Kind>('근태 예외');
 
   useEffect(() => {
     let alive = true;
@@ -38,14 +45,23 @@ export function AttendanceExceptionsWorkspace({ api, canProxy = false }: { api: 
 
   return (
     <>
-      <PageHead title="근태 예외 신청" sub="일정 기준으로 출근이 처리되는 날의 결근·지각·조퇴·외출을 신청해요. 승인되면 근무 실적에 반영돼요" />
+      <PageHead title="근태 예외 신청" sub={kind === '근태 예외'
+        ? '일정 기준으로 출근이 처리되는 날의 결근·지각·조퇴·외출을 신청해요. 승인되면 근무 실적에 반영돼요'
+        : '출장·외근·재택·교육 등을 신청해요. 승인되면 근태 구분의 근무 인정 방식대로 근무 실적에 반영돼요'} />
+      {typeApi && <Segmented options={KINDS} value={kind} onChange={setKind} label="신청 종류" />}
       {canProxy && <Segmented options={TABS} value={tab} onChange={setTab} label="신청 대상" />}
-      {tab === '내 신청' ? <Workspace api={api} codes={codes} empId={null} /> : <ProxyWorkspace api={api} codes={codes} />}
+      {kind === '출장·외근 등' && typeApi ? (
+        tab === '내 신청' ? <TypeRequestWorkspace api={typeApi} empId={null} />
+          : <ProxyWorkspace render={(empId) => <TypeRequestWorkspace key={empId} api={typeApi} empId={empId} />} />
+      ) : (
+        tab === '내 신청' ? <Workspace api={api} codes={codes} empId={null} />
+          : <ProxyWorkspace render={(empId) => <Workspace key={empId} api={api} codes={codes} empId={empId} />} />
+      )}
     </>
   );
 }
 
-function ProxyWorkspace({ api, codes }: { api: ExceptionApi; codes: CodeOption[] }) {
+function ProxyWorkspace({ render }: { render: (empId: number) => ReactNode }) {
   const [text, setText] = useState('');
   const [empId, setEmpId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -69,7 +85,7 @@ function ProxyWorkspace({ api, codes }: { api: ExceptionApi; codes: CodeOption[]
         </form>
         {error && <p className="badge badge--red" role="alert">{error}</p>}
       </Card>
-      {empId !== null && <Workspace key={empId} api={api} codes={codes} empId={empId} />}
+      {empId !== null && render(empId)}
     </>
   );
 }
