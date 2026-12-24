@@ -57,6 +57,7 @@ class WorkHoursServiceTest {
     private WorkPeriodGuard periodGuard;
     private AttendanceRecordPolicyService recordPolicies;
     private AttendanceExceptionRequestRepository exceptions;
+    private final ApprovedWorkTypes workTypes = mock(ApprovedWorkTypes.class);
 
     // --- 일별 근무 실적(#285): 근태 실적 기준 정책별 ---
 
@@ -493,7 +494,8 @@ class WorkHoursServiceTest {
         exceptions = mock(AttendanceExceptionRequestRepository.class);
         service = new WorkHoursService(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules,
                 employees, policies, periodGuard, recordPolicies, exceptions,
-                new WorkSummaryOverrideService(mock(WorkSummaryOverrideStore.class), mapper, employees, periodGuard), clock);
+                new WorkSummaryOverrideService(mock(WorkSummaryOverrideStore.class), mapper, employees, periodGuard),
+                workTypes, clock);
         Employee employee = mock(Employee.class);
         when(employee.getHireDate()).thenReturn(LocalDate.of(2099, 1, 1));
         when(employees.findByEnterCdAndEmpId(ENTER, EMP)).thenReturn(Optional.of(employee));

@@ -55,18 +55,21 @@ public class AttendanceStatusService {
     private final OrgDeptService org;
     private final AttendanceRecordPolicyService recordPolicies;
     private final WorkSummaryOverrideService overrides;
+    private final ApprovedWorkTypes workTypes;
     private final Clock clock;
 
     @Autowired
     public AttendanceStatusService(DailyWorkSummaryMapper mapper, WorkHoursService workHours, LeaveService leaves,
             EmployeeRepository employees, OrgDeptService org, AttendanceRecordPolicyService recordPolicies,
-            WorkSummaryOverrideService overrides) {
-        this(mapper, workHours, leaves, employees, org, recordPolicies, overrides, Clock.system(WorkHoursService.SEOUL));
+            WorkSummaryOverrideService overrides, ApprovedWorkTypes workTypes) {
+        this(mapper, workHours, leaves, employees, org, recordPolicies, overrides, workTypes,
+                Clock.system(WorkHoursService.SEOUL));
     }
 
     AttendanceStatusService(DailyWorkSummaryMapper mapper, WorkHoursService workHours, LeaveService leaves,
             EmployeeRepository employees, OrgDeptService org, AttendanceRecordPolicyService recordPolicies,
-            WorkSummaryOverrideService overrides, Clock clock) {
+            WorkSummaryOverrideService overrides, ApprovedWorkTypes workTypes, Clock clock) {
+        this.workTypes = workTypes;
         this.mapper = mapper;
         this.workHours = workHours;
         this.leaves = leaves;
@@ -109,8 +112,9 @@ public class AttendanceStatusService {
     /** 오늘 상태. 휴가는 출퇴근 기록이 없을 때만(반차 후 출근하면 근무 중·퇴근). */
     public enum TodayStatus { WORKING, DONE, LEAVE, NOT_IN, OFF }
 
+    /** typeName = 그날 승인된 근태 구분(#374) 표시 이름(여럿이면 ·로 잇는다). 없으면 null. */
     public record EmpToday(long empId, String empNo, String name, TodayStatus status, LocalDateTime firstIn,
-            LocalDateTime lastOut, String leaveName) {
+            LocalDateTime lastOut, String leaveName, String typeName) {
     }
 
     public record TeamToday(LocalDate date, Long deptId, String deptName, List<DeptOption> depts,
@@ -119,11 +123,11 @@ public class AttendanceStatusService {
 
     /**
      * 팀 월간 표 한 칸. leaveName 은 가린 이름일 수 있다. missingOut = 출근만 있고 퇴근 기록이 없음.
-     * provisional = 저장된 집계가 없는 간주 날의 미확정 값(#333).
+     * provisional = 저장된 집계가 없는 간주 날의 미확정 값(#333). typeName = 그날 승인된 근태 구분(#374) 표시 이름.
      */
     public record TeamDay(LocalDate date, String dayKind, Integer workedMinutes, Integer overtimeMinutes,
             String leaveName, boolean leavePending, LocalDateTime firstIn, LocalDateTime lastOut,
-            boolean missingOut, boolean provisional) {
+            boolean missingOut, boolean provisional, String typeName) {
     }
 
     public record EmpMonth(long empId, String empNo, String name, List<TeamDay> days, Totals totals) {
@@ -228,6 +232,8 @@ public class AttendanceStatusService {
                 todayRows.put(r.empId(), r);
             }
         }
+        Map<Long, Map<LocalDate, List<ApprovedWorkTypes.Day>>> typesToday =
+                members.isEmpty() ? Map.of() : workTypes.ofEmps(user.enterCd(), ids(members), today, today);
         Map<TodayStatus, Integer> counts = new EnumMap<>(TodayStatus.class);
         for (TodayStatus s : TodayStatus.values()) {
             counts.put(s, 0);
@@ -236,6 +242,8 @@ public class AttendanceStatusService {
         for (Employee e : members) {
             LocalDateTime[] io = inOut.get(e.getEmpId());
             TeamLeaveView leave = leaveToday.get(e.getEmpId());
+            List<ApprovedWorkTypes.Day> types = typesToday.getOrDefault(e.getEmpId(), Map.of())
+                    .getOrDefault(today, List.of());
             TodayStatus st;
             if ("IN".equals(lastTypes.get(e.getEmpId())) && io != null && io[0] != null) {
                 st = TodayStatus.WORKING;
@@ -246,16 +254,28 @@ public class AttendanceStatusService {
             } else if (isWorkday(user.enterCd(), e.getEmpId(), today)) {
                 DailyWorkSummaryRow row = todayRows.get(e.getEmpId());
                 boolean absentRequest = row != null && hasIssue(row, WorkHoursService.ISSUE_EXCEPTION_ABSENT);
-                st = deemed(user.enterCd(), e.getEmpId(), today, row) && !absentRequest
+                // 출퇴근 기록 면제 근태 구분(#374, 출장 등)이 승인된 날은 기록이 없어도 미출근이 아니다.
+                st = (deemed(user.enterCd(), e.getEmpId(), today, row) && !absentRequest) || recordExempt(types)
                         ? TodayStatus.WORKING : TodayStatus.NOT_IN;
             } else {
                 st = TodayStatus.OFF;
             }
             counts.merge(st, 1, Integer::sum);
             rows.add(new EmpToday(e.getEmpId(), e.getEmpNo(), e.getName(), st, io == null ? null : io[0],
-                    io == null ? null : io[1], leave == null ? null : leave.leaveTypeName()));
+                    io == null ? null : io[1], leave == null ? null : leave.leaveTypeName(), typeName(types)));
         }
         return new TeamToday(today, scope.deptId(), scope.deptName(), scope.options(), counts, rows);
+    }
+
+    /** 그날 승인된 근태 구분 중 출퇴근 기록 면제 코드가 있는지(#374). */
+    static boolean recordExempt(List<ApprovedWorkTypes.Day> types) {
+        return types.stream().anyMatch(ApprovedWorkTypes.Day::recordExempt);
+    }
+
+    /** 그날 승인된 근태 구분 표시 이름(여럿이면 ·로 잇는다). 없으면 null. */
+    static String typeName(List<ApprovedWorkTypes.Day> types) {
+        return types.isEmpty() ? null
+                : String.join("·", types.stream().map(ApprovedWorkTypes.Day::name).distinct().toList());
     }
 
     /** 한 부서의 월간 표. 그달에 재직한 사원만. */
@@ -291,6 +311,9 @@ public class AttendanceStatusService {
             }
         }
 
+        Map<Long, Map<LocalDate, List<ApprovedWorkTypes.Day>>> typeMap =
+                members.isEmpty() ? Map.of() : workTypes.ofEmps(user.enterCd(), ids, from, to);
+
         List<EmpMonth> rows = new ArrayList<>();
         // 같은 법인·같은 주의 휴일 달력·기준값은 사원마다 다시 읽지 않는다.
         Map<LocalDate, WorkHoursService.WeekInputs> weekCache = new HashMap<>();
@@ -308,18 +331,21 @@ public class AttendanceStatusService {
                 DailyWorkSummaryRow s = es.get(d);
                 WorkHoursService.Shift io = eio.get(d);
                 TeamLeaveView l = el.get(d);
+                List<ApprovedWorkTypes.Day> types = typeMap.getOrDefault(e.getEmpId(), Map.of())
+                        .getOrDefault(d, List.of());
                 boolean approved = l != null && APPROVED.equals(l.status());
                 if (approved) {
                     leaveDays++;
                 }
                 // 오늘은 아직 근무 중일 수 있어 퇴근 누락으로 보지 않는다.
                 // 간주(#285) 날은 퇴근 기록이 없어도 근무일정대로 인정하므로 누락으로 보지 않는다.
+                // 출퇴근 기록 면제 근태 구분(#374)이 승인된 날도 누락으로 보지 않는다.
                 boolean missingOut = io != null && io.start() != null && io.end() == null && d.isBefore(today)
-                        && !deemed(user.enterCd(), e.getEmpId(), d, s);
+                        && !recordExempt(types) && !deemed(user.enterCd(), e.getEmpId(), d, s);
                 days.add(new TeamDay(d, s == null ? null : s.dayKind(), s == null ? null : s.workedMinutes(),
                         s == null ? null : s.overtimeMinutes(), l == null ? null : l.leaveTypeName(),
                         l != null && !approved, io == null ? null : io.start(), io == null ? null : io.end(), missingOut,
-                        prov.containsKey(d)));
+                        prov.containsKey(d), typeName(types)));
             }
             rows.add(new EmpMonth(e.getEmpId(), e.getEmpNo(), e.getName(), days,
                     new Totals(sum(es.values(), DailyWorkSummaryRow::workedMinutes),

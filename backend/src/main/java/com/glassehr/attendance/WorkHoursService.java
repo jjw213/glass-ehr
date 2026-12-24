@@ -7,6 +7,7 @@ import com.glassehr.attendance.WorkHoursCalculator.DayKind;
 import com.glassehr.attendance.WorkHoursCalculator.DayResult;
 import com.glassehr.attendance.WorkHoursCalculator.Interval;
 import com.glassehr.attendance.WorkHoursCalculator.Leave;
+import com.glassehr.code.WorkRecognition;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.workperiod.WorkPeriodGuard;
@@ -74,7 +75,18 @@ public class WorkHoursService {
     private final AttendanceRecordPolicyService recordPolicies;
     private final AttendanceExceptionRequestRepository exceptions;
     private final WorkSummaryOverrideService overrides;
+    private final ApprovedWorkTypes workTypes;
     private final Clock clock;
+
+    /**
+     * 승인된 근태 구분(#374) 중 근무 인정 방식이 '간주'(근무일정대로)인 구분이 그날에 있음. 일별 판정이 출근 기록이 없어도
+     * 출근으로 본다.
+     */
+    static final String ISSUE_WORK_TYPE_SCHEDULE = "WORK_TYPE_SCHEDULE";
+    /** 출퇴근 기록 면제 근태 구분(#374)이 승인된 날 빼는 기록 누락·지각·조퇴 표시. */
+    static final Set<String> RECORD_ISSUES = Set.of(ISSUE_MISSING_OUT, WorkPolicyRules.ISSUE_OUT_SET_TO_SCHEDULE,
+            WorkPolicyRules.ISSUE_OUT_CONFIRM_REQUESTED, ISSUE_MISSING_PUNCH_DEEMED, ISSUE_MISSING_PUNCH_REVIEW,
+            ISSUE_LATE, ISSUE_EARLY_LEAVE);
 
     /** 간주 실적의 승인된 결근 신청(#285): 그날 근무일정 구간을 빼고 일별 판정이 결근으로 본다. */
     static final String ISSUE_EXCEPTION_ABSENT = "EXCEPTION_ABSENT";
@@ -86,16 +98,19 @@ public class WorkHoursService {
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
             WorkPolicyService policies, WorkPeriodGuard periods, AttendanceRecordPolicyService recordPolicies,
-            AttendanceExceptionRequestRepository exceptions, WorkSummaryOverrideService overrides) {
+            AttendanceExceptionRequestRepository exceptions, WorkSummaryOverrideService overrides,
+            ApprovedWorkTypes workTypes) {
         this(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules, employees, policies, periods,
-                recordPolicies, exceptions, overrides, Clock.system(SEOUL));
+                recordPolicies, exceptions, overrides, workTypes, Clock.system(SEOUL));
     }
 
     WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
             WorkPatternRepository patterns, HolidayService holidays, ApprovedLeaveProvider leaves,
             ApprovedOvertimeProvider overtimes, WorkHoursLegalRules legalRules, EmployeeRepository employees,
             WorkPolicyService policies, WorkPeriodGuard periods, AttendanceRecordPolicyService recordPolicies,
-            AttendanceExceptionRequestRepository exceptions, WorkSummaryOverrideService overrides, Clock clock) {
+            AttendanceExceptionRequestRepository exceptions, WorkSummaryOverrideService overrides,
+            ApprovedWorkTypes workTypes, Clock clock) {
+        this.workTypes = workTypes;
         this.recordPolicies = recordPolicies;
         this.exceptions = exceptions;
         this.periods = periods;
@@ -278,6 +293,8 @@ public class WorkHoursService {
                 empId, weekStart, weekEnd, List.of(AttendanceExceptionRequest.Status.APPROVED))) {
             approvedExceptions.computeIfAbsent(x.getWorkDate(), k -> new ArrayList<>()).add(x);
         }
+        // 승인된 근태 구분(#374): 출장·외근·재택·교육 등. 코드 속성의 근무 인정 방식대로 그날 구간을 바꾼다.
+        Map<LocalDate, List<ApprovedWorkTypes.Day>> typesByDate = workTypes.of(enterCd, empId, weekStart, weekEnd);
 
         List<WeekCalc> out = new ArrayList<>();
         // 날짜별 계산기는 각 행 안에서만 구간을 합치므로, 전날부터 이어진 근로와 다음 날 근무가 겹치면
@@ -330,6 +347,18 @@ public class WorkHoursService {
                     if (recordPolicy != null && deemed != null && employed) {
                         punchPolicy(recordPolicy, shift, deemed, work, issues);
                     }
+                }
+                List<ApprovedWorkTypes.Day> types = employed && deemed != null
+                        ? typesByDate.getOrDefault(d, List.of()) : List.of();
+                if (!types.isEmpty()) {
+                    List<TypeCover> covers = new ArrayList<>();
+                    for (ApprovedWorkTypes.Day t : types) {
+                        Interval c = typeCovered(t, pattern.get().spec(), d, breaks, contract);
+                        if (c != null && t.recognition() != null) {
+                            covers.add(new TypeCover(c, t.recognition(), t.recordExempt()));
+                        }
+                    }
+                    work = applyWorkTypes(work, covers, shift, deemed, issues);
                 }
                 work = excludeClaimedWork(work, claimedWork);
                 claimedWork.addAll(actualWork(work, breaks));
@@ -516,6 +545,82 @@ public class WorkHoursService {
             }
         }
         return s.isBefore(e) ? excludeClaimedWork(List.of(new Interval(s, e)), outings) : List.of();
+    }
+
+    /** 근태 구분(#374) 하루 몫이 덮는 구간과 그 코드의 근무 인정 방식·출퇴근 기록 면제. */
+    record TypeCover(Interval covered, WorkRecognition recognition, boolean recordExempt) {
+    }
+
+    /**
+     * 근태 구분 하루 몫이 덮는 절대 시각 구간. 종일은 근무일정 구간(시업~종업), 반일은 소정근로 분의 절반(내림,
+     * {@link WorkRecognition#recognizedMinutes}와 같음)을 휴게가 아닌 분으로 앞(AM)이나 뒤(PM)에서 잡고(반차와 같은 방식,
+     * {@link #deemedWork}), 시간은 신청한 시각 구간이다(회사 운영 신청 — 법정 수치 없음). 남는 구간이 없으면 null.
+     */
+    static Interval typeCovered(ApprovedWorkTypes.Day t, WorkPatternRules.Spec spec, LocalDate d,
+            List<Interval> breaks, int contractMinutes) {
+        return switch (t.unit()) {
+            case DAY -> deemedWork(spec, d, breaks, null);
+            case HALF_DAY -> {
+                // 앞 반을 덮으려면 나머지(뒤)를 반차처럼 빼고, 뒤 반을 덮으려면 나머지(앞)를 뺀다.
+                int other = contractMinutes - contractMinutes / 2;
+                WorkHoursCalculator.LeaveKind cut = t.half() == AttendanceTypeRequest.HalfPart.AM
+                        ? WorkHoursCalculator.LeaveKind.HALF_DAY_PM : WorkHoursCalculator.LeaveKind.HALF_DAY_AM;
+                yield deemedWork(spec, d, breaks, new Leave(cut, other, true));
+            }
+            case HOUR -> new Interval(d.atStartOfDay().plusMinutes(t.startMin()),
+                    d.atStartOfDay().plusMinutes(t.endMin()));
+        };
+    }
+
+    /**
+     * 그날 근로 구간에 승인된 근태 구분(#374)을 반영한다. 구분이 덮는 구간의 기존 근로(간주 근무일정·출퇴근 기록)를 먼저
+     * 빼고 근무 인정 방식대로 다시 채운다.
+     * <ul>
+     *   <li>간주(SCHEDULE): 덮는 구간 전체를 근로로 본다(출퇴근 기록과 관계없음). {@link #ISSUE_WORK_TYPE_SCHEDULE}.</li>
+     *   <li>기록대로(RECORD): 덮는 구간 안의 출퇴근 기록(원래 출근~퇴근)만 근로로 본다. 기록이 없으면 0.</li>
+     *   <li>근무로 보지 않음(NONE): 덮는 구간은 0.</li>
+     * </ul>
+     * 덮는 구간이 근무일정 시업·종업을 포함하면 지각·조퇴 표시를 빼고, 출퇴근 기록 면제 코드면 기록 누락 표시도 뺀다.
+     * 휴게는 집계가 뺀다(회사 운영 신청 — 법정 수치 없음).
+     */
+    static List<Interval> applyWorkTypes(List<Interval> work, List<TypeCover> covers, Shift shift, Interval schedule,
+            Set<String> issues) {
+        if (covers.isEmpty()) {
+            return work;
+        }
+        List<Interval> out = excludeClaimedWork(work, covers.stream().map(TypeCover::covered).toList());
+        for (TypeCover c : covers) {
+            Interval cov = c.covered();
+            switch (c.recognition()) {
+                case SCHEDULE -> {
+                    out.add(cov);
+                    issues.add(ISSUE_WORK_TYPE_SCHEDULE);
+                }
+                case RECORD -> {
+                    if (shift.start() != null && shift.end() != null) {
+                        LocalDateTime s = shift.start().isAfter(cov.start()) ? shift.start() : cov.start();
+                        LocalDateTime e = shift.end().isBefore(cov.end()) ? shift.end() : cov.end();
+                        if (s.isBefore(e)) {
+                            out.add(new Interval(s, e));
+                        }
+                    }
+                }
+                case NONE -> {
+                    // 덮는 구간은 근로가 아니다.
+                }
+            }
+            if (!cov.start().isAfter(schedule.start())) {
+                issues.remove(ISSUE_LATE);
+            }
+            if (!cov.end().isBefore(schedule.end())) {
+                issues.remove(ISSUE_EARLY_LEAVE);
+            }
+            if (c.recordExempt()) {
+                issues.removeAll(RECORD_ISSUES);
+            }
+        }
+        out.sort(java.util.Comparator.comparing(Interval::start));
+        return out;
     }
 
     private static boolean inBreak(LocalDateTime t, List<Interval> breaks) {

@@ -845,7 +845,8 @@ public class LeaveService {
         };
     }
 
-    private static LeaveRequest.Proof proof(LeaveDtos.ProofUpload upload) {
+    /** 증빙 파일 검증(PDF·PNG·JPG, 크기 상한). 근태 구분 신청(#374)도 같은 규칙을 쓴다. */
+    static LeaveRequest.Proof proof(LeaveDtos.ProofUpload upload) {
         if (upload == null) {
             return null;
         }

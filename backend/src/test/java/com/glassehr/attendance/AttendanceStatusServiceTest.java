@@ -50,6 +50,7 @@ class AttendanceStatusServiceTest {
     private final DailyWorkSummaryMapper mapper = mock(DailyWorkSummaryMapper.class);
     private final WorkHoursService workHours = mock(WorkHoursService.class);
     private final LeaveService leaves = mock(LeaveService.class);
+    private final ApprovedWorkTypes workTypes = mock(ApprovedWorkTypes.class);
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
     private final OrgDeptService org = mock(OrgDeptService.class);
     private final AttendanceRecordPolicyService recordPolicies = mock(AttendanceRecordPolicyService.class);
@@ -59,7 +60,7 @@ class AttendanceStatusServiceTest {
     @BeforeEach
     void setUp() {
         service = new AttendanceStatusService(mapper, workHours, leaves, employees, org, recordPolicies,
-                new WorkSummaryOverrideService(store, mapper, employees, mock(WorkPeriodGuard.class)),
+                new WorkSummaryOverrideService(store, mapper, employees, mock(WorkPeriodGuard.class)), workTypes,
                 Clock.fixed(Instant.parse("2099-03-04T01:00:00Z"), WorkHoursService.SEOUL));
         DeptNode sub = new DeptNode(SUB, "D11", "가짜1팀", DEPT, null, 1, TODAY, null, List.of());
         DeptNode dept = new DeptNode(DEPT, "D10", "가짜본부", null, 1L, 1, TODAY, null, List.of(sub));
