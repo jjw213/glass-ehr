@@ -81,7 +81,7 @@ function ProxyWorkspace({ render }: { render: (empId: number) => ReactNode }) {
             <span className="field__label">사원 ID</span>
             <input className="input" inputMode="numeric" value={text} onChange={(e) => setText(e.target.value)} />
           </label>
-          <Actions className="ot-form__wide" primary={<button className="glass pill" type="submit">불러오기</button>} />
+          <Actions className="ot-form__wide" queryPrimary primary={<button className="glass pill" type="submit">불러오기</button>} />
         </form>
         {error && <p className="badge badge--red" role="alert">{error}</p>}
       </Card>

@@ -50,6 +50,7 @@ import { trialDaysLeft } from '../../api/trial';
 import { seoulToday } from '../../lib/orgTree';
 import { SupportBanner } from '../SupportBanner';
 import { SupportCtx } from '../../state/support';
+import { ReadOnlyBanner, ReadOnlyCtx, readOnlyOf } from '../../state/readOnly';
 
 const PAGES: Record<PageId, () => JSX.Element> = {
   home: HomePage,
@@ -123,6 +124,8 @@ export function AppShell() {
   const [entering, setEntering] = useState(true);
   useEffect(() => { const t = setTimeout(() => setEntering(false), 2200); return () => clearTimeout(t); }, []);
   const support = data?.me.support ?? null;
+  // 해지 뒤 읽기 전용 기간(#428): 안내 띠를 보이고 공통 버튼 묶음의 저장·추가 버튼을 숨긴다(차단은 서버 403).
+  const readOnly = offMod ? null : readOnlyOf(page, data?.me.readOnlyModules);
   return (
     <SupportCtx.Provider value={support}>
     <div className={`shell ${mobile ? 'shell--mobile' : 'shell--desktop'}${entering ? ' entering' : ''}`}>
@@ -132,8 +135,11 @@ export function AppShell() {
       <TrialBanner trialEndsAt={data?.me.trialEndsAt ?? null} />
       {/* key → remount on page change, which replays the staggered rise animation.
           법인을 바꾸면(#120) 화면이 직접 부르는 API(출퇴근·사원 목록 등)도 새 법인으로 다시 불러오게 다시 그린다. */}
-      <main key={`${data?.me.enterCd ?? ''}:${page}`} className="page">
-        {offMod ? <ModuleOffPage module={offMod} /> : <Page />}
+      <main key={`${data?.me.enterCd ?? ''}:${page}`} className={readOnly ? 'page page--readonly' : 'page'}>
+        <ReadOnlyBanner info={readOnly} />
+        <ReadOnlyCtx.Provider value={readOnly}>
+          {offMod ? <ModuleOffPage module={offMod} /> : <Page />}
+        </ReadOnlyCtx.Provider>
       </main>
       <Toasts />
     </div>

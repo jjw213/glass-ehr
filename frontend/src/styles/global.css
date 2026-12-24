@@ -674,6 +674,16 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   font-size: calc(11.5px * var(--fs, 1)); font-weight: 650; white-space: nowrap; background: rgba(255, 255, 255, 0.14);
 }
 .badge--green { background: rgba(74, 222, 128, 0.2); color: #b6f5cc; }
+/* 읽기 전용 모듈(#428): 화면 위 안내(긴 문장이라 줄바꿈, 아래 제목과 띄움)와 메뉴의 작은 표시 */
+.readonly-banner {
+  height: auto; min-height: 22px; padding: 6px 12px; margin: 0 0 14px; line-height: 1.5; white-space: normal;
+  border-radius: 12px; background: rgba(251, 191, 36, 0.18); color: #fde68a;
+}
+.readonly-tag {
+  flex: none; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-style: normal; font-weight: 650;
+  font-size: calc(10.5px * var(--fs, 1)); letter-spacing: 0; white-space: nowrap;
+  background: rgba(251, 191, 36, 0.2); color: #fde68a;
+}
 .badge--red { background: rgba(248, 113, 113, 0.24); color: #fecaca; }
 .badge--amber { background: rgba(251, 191, 36, 0.22); color: #fde68a; }
 .badge--blue { background: rgba(96, 165, 250, 0.24); color: #c7dcff; }
