@@ -751,6 +751,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V114__enter_image.sql")).execute(dataSource);
         }
+        Integer typeDetail = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_TYPE_DETAIL'", Integer.class);
+        if (typeDetail == null || typeDetail == 0) {
+            // #373: 근태 구분 코드별 속성과 처리방식 WORK
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V116__attendance_type_detail.sql")).execute(dataSource);
+        }
         // #343: 휴가 부여 관리 화면 메뉴·화면 권한 행. 스크립트가 이미 있는 행을 건너뛰므로 매번 돌려도 된다.
         new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V111__leave_grants_screen.sql"))
                 .execute(dataSource);
@@ -760,6 +767,13 @@ public class OracleItSchemaConfig {
             // #372: 연장·휴일근로 사후 신청 구분
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V115__overtime_post_request.sql"))
                     .execute(dataSource);
+        }
+        Integer extImport = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATT_IMPORT_CODE_MAP'", Integer.class);
+        if (extImport == null || extImport == 0) {
+            // #356: 외부 근태 가져오기(출퇴근 IMPORT·매핑·대조 행)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V113__external_attendance_import.sql")).execute(dataSource);
         }
         return new Applied();
     }

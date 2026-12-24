@@ -35,6 +35,7 @@ public final class EnterSettingTestSupport {
         m.put(EnterSettingKey.OVERTIME_POST_DEADLINE_DAYS, 7);
         m.put(EnterSettingKey.OVERTIME_POST_NO_RECORD, 0);
         m.put(EnterSettingKey.OVERTIME_POST_APPROVAL_LINE, 0);
+        m.put(EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT, 0);
         m.putAll(values);
         // 기본 mock 저장소는 findEffective 에 Optional.empty() 를 돌려준다 = 법인 값 없음 → 기본값.
         return new EnterSettingService(repo, m, Clock.systemUTC());

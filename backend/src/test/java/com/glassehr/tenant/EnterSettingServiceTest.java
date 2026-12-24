@@ -61,6 +61,14 @@ class EnterSettingServiceTest {
         m.put(EnterSettingKey.OVERTIME_POST_NO_RECORD, 0);
         m.put(EnterSettingKey.OVERTIME_POST_APPROVAL_LINE, 0);
         m.put(EnterSettingKey.OVERTIME_POST_DEADLINE_DAYS, 7);
+        // #356 외부 근태 가져오기 겹침 처리(0~2)
+        m.put(EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT, 0);
+        // #371 문서 로고·직인 표시·셀프 발급 직인 포함도 0~1 범위
+        for (EnterSettingKey k : EnterSettingKey.values()) {
+            if (k.name().startsWith("DOC_LOGO_") || k.name().startsWith("DOC_SEAL_")) {
+                m.put(k, 1);
+            }
+        }
         return m;
     }
 

@@ -76,7 +76,37 @@ public enum EnterSettingKey {
      * 신청 유형 '연장·휴일근로(사후)'에 정한 결재선을 쓴다. 기본 0.
      */
     OVERTIME_POST_APPROVAL_LINE("glassehr.overtime.post-approval-line", "사후 신청 결재선(0=사전과 같음, 1=사후용 따로)",
-            "", 0, 1, Groups.OVERTIME, 1, false);
+            "", 0, 1, Groups.OVERTIME, 1, false),
+    /**
+     * 외부 근태 가져오기(#356)에서 같은 날 직접 찍은 웹·모바일 기록과 가져온 기록이 함께 있을 때. 회사가 정하는 운영 설정이다.
+     * 0 = 가져온 기록 사용(직접 찍은 기록은 남기고 집계에서 뺌), 1 = 직접 찍은 기록 우선(가져온 행 건너뜀), 2 = 그 행을 오류로 막음.
+     */
+    ATTENDANCE_IMPORT_PUNCH_CONFLICT("glassehr.attendance.import-punch-conflict",
+            "가져온 출퇴근과 직접 찍은 기록이 겹칠 때(0=가져온 기록 사용, 1=직접 찍은 기록 우선, 2=오류)", "", 0, 2),
+    /*
+     * 문서 종류별 법인 로고·직인 표시(#371, 1 = 표시, 0 = 표시 안 함). 법령 요구가 아니라 회사 설정이다.
+     * 이미지 칸이 있는 문서 종류({@code DocKind#logoSetting}·{@code DocKind#sealSetting})마다 한 쌍을 둔다 — 새 문서 종류가
+     * 이미지 칸을 쓰면 여기 키를 더하고 그 종류에 연결한다. 기본: 증명서는 로고·직인 켬, 인사기록카드는 로고만 켬.
+     */
+    DOC_LOGO_EMPLOYMENT_CERT("glassehr.document-image.logo-employment-cert", "재직증명서 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_EMPLOYMENT_CERT("glassehr.document-image.seal-employment-cert", "재직증명서 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_LOGO_CAREER_CERT("glassehr.document-image.logo-career-cert", "경력증명서 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_CAREER_CERT("glassehr.document-image.seal-career-cert", "경력증명서 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_LOGO_USE_CERT("glassehr.document-image.logo-use-cert", "사용증명서 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_USE_CERT("glassehr.document-image.seal-use-cert", "사용증명서 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_LOGO_HR_CARD("glassehr.document-image.logo-hr-card", "인사기록카드 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_HR_CARD("glassehr.document-image.seal-hr-card", "인사기록카드 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    /** 사원 셀프 발급 문서에도 직인을 넣는지(#371, 1 = 포함, 0 = 담당자 발급에만). 위 종류별 직인 표시가 켜진 문서에만 적용. */
+    DOC_SEAL_SELF_ISSUE("glassehr.document-image.seal-self-issue", "셀프 발급에 직인 포함(1=포함, 0=담당자 발급에만)", "",
+            0, 1, "문서 로고·직인");
 
     /**
      * 화면 묶음 이름(#372 연장·휴일근로 신청). enum 상수 인자에서 쓸 수 있도록 중첩 클래스에 둔다
@@ -102,6 +132,10 @@ public enum EnterSettingKey {
 
     EnterSettingKey(String property, String label, String unit, int min, int max) {
         this(property, label, unit, min, max, "운영 설정", 1, false);
+    }
+
+    EnterSettingKey(String property, String label, String unit, int min, int max, String group) {
+        this(property, label, unit, min, max, group, 1, false);
     }
 
     EnterSettingKey(String property, String label, String unit, int min, int max, String group, long propertyScale,

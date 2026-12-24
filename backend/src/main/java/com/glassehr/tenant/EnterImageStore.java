@@ -1,5 +1,6 @@
 package com.glassehr.tenant;
 
+import java.io.ByteArrayInputStream;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -57,29 +58,44 @@ public class EnterImageStore {
                 String.class, enterCd, kind).isEmpty();
     }
 
-    /** 있으면 바꾸고 없으면 넣는다. */
+    /**
+     * 있으면 바꾸고 없으면 넣는다. 부르기 전에 {@link #lockExisting} 으로 행을 잠근다.
+     * <p>MERGE 한 문장에 이미지 본문을 두 번 묶으면 Oracle 이 수 KB 넘는 바이트 값을 LONG 으로 묶어
+     * ORA-24816·ORA-01461 등으로 거부한다(작은 테스트 그림은 통과하고 실제 로고에서 500, 2026-12-24).
+     * UPDATE·INSERT 를 나눠 본문은 한 번만, BLOB 스트림으로 묶는다.
+     */
     public void upsert(String enterCd, String kind, String mimeType, int width, int height, byte[] bytes,
             String sha256, String actor, LocalDateTime now) {
-        jdbc.update("MERGE INTO enter_image t USING (SELECT ? enter_cd, ? image_kind FROM dual) s"
-                + " ON (t.enter_cd = s.enter_cd AND t.image_kind = s.image_kind)"
-                + " WHEN MATCHED THEN UPDATE SET content = ?, mime_type = ?, width_px = ?, height_px = ?, byte_size = ?,"
-                + " sha256 = ?, uploaded_by = ?, uploaded_at = ?"
-                + " WHEN NOT MATCHED THEN INSERT (enter_cd, image_kind, content, mime_type, width_px, height_px, byte_size,"
-                + " sha256, uploaded_by, uploaded_at) VALUES (s.enter_cd, s.image_kind, ?, ?, ?, ?, ?, ?, ?, ?)",
+        int updated = jdbc.update("UPDATE enter_image SET content = ?, mime_type = ?, width_px = ?, height_px = ?,"
+                + " byte_size = ?, sha256 = ?, uploaded_by = ?, uploaded_at = ? WHERE enter_cd = ? AND image_kind = ?",
+                ps -> {
+                    ps.setBinaryStream(1, new ByteArrayInputStream(bytes), bytes.length);
+                    ps.setString(2, mimeType);
+                    ps.setInt(3, width);
+                    ps.setInt(4, height);
+                    ps.setLong(5, bytes.length);
+                    ps.setString(6, sha256);
+                    ps.setString(7, actor);
+                    ps.setTimestamp(8, Timestamp.valueOf(now));
+                    ps.setString(9, enterCd);
+                    ps.setString(10, kind);
+                });
+        if (updated > 0) {
+            return;
+        }
+        jdbc.update("INSERT INTO enter_image (enter_cd, image_kind, content, mime_type, width_px, height_px, byte_size,"
+                + " sha256, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 ps -> {
                     ps.setString(1, enterCd);
                     ps.setString(2, kind);
-                    int i = 3;
-                    for (int round = 0; round < 2; round++) {
-                        ps.setBytes(i++, bytes);
-                        ps.setString(i++, mimeType);
-                        ps.setInt(i++, width);
-                        ps.setInt(i++, height);
-                        ps.setLong(i++, bytes.length);
-                        ps.setString(i++, sha256);
-                        ps.setString(i++, actor);
-                        ps.setTimestamp(i++, Timestamp.valueOf(now));
-                    }
+                    ps.setBinaryStream(3, new ByteArrayInputStream(bytes), bytes.length);
+                    ps.setString(4, mimeType);
+                    ps.setInt(5, width);
+                    ps.setInt(6, height);
+                    ps.setLong(7, bytes.length);
+                    ps.setString(8, sha256);
+                    ps.setString(9, actor);
+                    ps.setTimestamp(10, Timestamp.valueOf(now));
                 });
     }
 

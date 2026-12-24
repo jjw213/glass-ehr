@@ -83,6 +83,33 @@ class EnterImageOracleTest {
                 + " AND client_ip = '198.51.100.1'", Integer.class, A)).isEqualTo(3);
     }
 
+    /** 실제 로고 크기(수백 KB): 픽셀이 제각각이라 PNG 가 거의 압축되지 않는다. 작은 단색 그림만으로는 못 잡던 500(2026-12-24). */
+    private static byte[] noisyPng(int w, int h, long seed) throws IOException {
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        java.util.Random r = new java.util.Random(seed);
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                img.setRGB(x, y, r.nextInt(0x1000000));
+            }
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", out);
+        return out.toByteArray();
+    }
+
+    @Test
+    void 수백_KB_이미지도_올리고_바꿀_수_있다() throws IOException {
+        byte[] first = noisyPng(400, 400, 1);
+        byte[] second = noisyPng(380, 380, 2);
+        assertThat(first.length).isGreaterThan(100_000);
+        service.upload(A, "LOGO", first, "it-big", "198.51.100.1");
+        service.upload(A, "LOGO", second, "it-big2", "198.51.100.1");
+
+        byte[] back = service.content(A, "LOGO").bytes();
+        assertThat(back.length).isGreaterThan(100_000);
+        assertThat(ImageIO.read(new ByteArrayInputStream(back)).getWidth()).isEqualTo(380);
+    }
+
     @Test
     void 법인_A_세션은_법인_B_이미지와_기록을_보지도_지우지도_못한다() throws IOException {
         jdbc.update("DELETE FROM enter_image WHERE enter_cd = ?", A);

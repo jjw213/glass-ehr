@@ -66,6 +66,18 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'OVERTIME_POST_DEADLINE_DAYS', label: '사후 신청 기한(근무일로부터)', group: '연장·휴일근로 신청', unit: '일', min: 0, max: 31, defaultValue: 7 },
   { key: 'OVERTIME_POST_NO_RECORD', label: '기록 없는 날 사후 신청(0=거부, 1=허용·경고)', group: '연장·휴일근로 신청', unit: '', min: 0, max: 1, defaultValue: 0 },
   { key: 'OVERTIME_POST_APPROVAL_LINE', label: '사후 신청 결재선(0=사전과 같음, 1=사후용 따로)', group: '연장·휴일근로 신청', unit: '', min: 0, max: 1, defaultValue: 0 },
+  // #356: 외부 근태 가져오기에서 같은 날 직접 찍은 기록과 가져온 기록이 함께 있을 때
+  { key: 'ATTENDANCE_IMPORT_PUNCH_CONFLICT', label: '가져온 출퇴근과 직접 찍은 기록이 겹칠 때(0=가져온 기록 사용, 1=직접 찍은 기록 우선, 2=오류)', group: '운영 설정', unit: '', min: 0, max: 2, defaultValue: 0 },
+  // #371: 문서 종류별 법인 로고·직인 표시(1=표시, 0=안 함)와 셀프 발급 직인 포함. 서버 EnterSettingKey 와 같은 값.
+  { key: 'DOC_LOGO_EMPLOYMENT_CERT', label: '재직증명서 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_SEAL_EMPLOYMENT_CERT', label: '재직증명서 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_LOGO_CAREER_CERT', label: '경력증명서 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_SEAL_CAREER_CERT', label: '경력증명서 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_LOGO_USE_CERT', label: '사용증명서 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_SEAL_USE_CERT', label: '사용증명서 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_LOGO_HR_CARD', label: '인사기록카드 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'DOC_SEAL_HR_CARD', label: '인사기록카드 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 0 },
+  { key: 'DOC_SEAL_SELF_ISSUE', label: '셀프 발급에 직인 포함(1=포함, 0=담당자 발급에만)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
 ];
 
 /** 데모 모드·테스트용 메모리 구현. today 기준으로 오늘 값을 고른다. */

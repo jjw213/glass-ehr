@@ -16,7 +16,7 @@ public final class DocumentDtos {
 
     /** 문서 종류와 쓸 수 있는 필드(양식 편집 화면용). */
     public record KindView(String kind, String label, List<String> fields, Map<String, List<String>> lists,
-            List<String> required, List<String> signSlots) {
+            List<String> required, List<String> signSlots, List<String> imageFields) {
     }
 
     public record TemplateCreateRequest(

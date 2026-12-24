@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { LuDownload, LuRefreshCw, LuSearch, LuUpload } from 'react-icons/lu';
+import { LuDownload, LuLink, LuRefreshCw, LuSearch, LuUpload } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, Segmented } from '../components/ui';
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
+import { ExternalAttendanceMaps } from '../components/ExternalAttendanceMaps';
+import { externalAttendanceApi, type ExternalAttendanceApi } from '../api/externalAttendance';
 import { minutesText } from '../api/attendanceClose';
 import { saveFile } from '../api/employeeImport';
 import {
@@ -13,6 +15,11 @@ import { canRecalculateWorkSummary } from '../nav';
 const OVERRIDE_WORDING: ImportWording = {
   title: '근무 집계 수정 가져오기', unit: '칸', fileLabel: '근무 집계 수정 파일',
   undoNote: '가져온 수정은 날짜별 집계에서 칸마다 수정 취소해요.',
+};
+/** #356 외부 근태 가져오기. 확정하면 서버가 대상 기간 근무 집계를 다시 계산한다(마감 월 제외). */
+const EXTERNAL_WORDING: ImportWording = {
+  title: '외부 근태 가져오기', unit: '건', fileLabel: '외부 근태 파일',
+  undoNote: '그 묶음으로 가져온 출퇴근 기록만 지우고 근무 집계를 다시 계산해요. 마감된 달이 걸린 묶음은 되돌릴 수 없어요.',
 };
 
 /**
@@ -34,8 +41,10 @@ const at = (t: string | null) => (t ? t.replace('T', ' ').slice(0, 16) : '—');
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const monthText = (m: string) => `${Number(m.slice(0, 4))}년 ${Number(m.slice(5, 7))}월`;
 
-export function AttendanceSummaryTab({ api, toast, permissions, month }: {
+export function AttendanceSummaryTab({ api, toast, permissions, month, external = externalAttendanceApi }: {
   api: DailySummaryApi; toast: (text: string) => void; permissions: readonly string[]; month: string;
+  /** #356 외부 근태 가져오기·매핑. 가져오기·매핑 저장은 EMP_WRITE, 매핑 보기는 탭 권한(EMP_READ_ALL). */
+  external?: ExternalAttendanceApi;
 }) {
   const canRecalc = canRecalculateWorkSummary(permissions);
   const [from, setFrom] = useState(() => monthRange(month).from);
@@ -56,6 +65,8 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
   const [exporting, setExporting] = useState(false);
   const [overriddenOnly, setOverriddenOnly] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [externalOpen, setExternalOpen] = useState(false);
+  const [mapsOpen, setMapsOpen] = useState(false);
 
   // 귀속월을 바꾸면 기간을 그 달로 되돌린다.
   useEffect(() => { const r = monthRange(month); setFrom(r.from); setTo(r.to); setResult(null); }, [month]);
@@ -128,6 +139,8 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
           sub="저장된 일별 집계를 사원별로 봐요"
           right={(
             <Actions label="근무 집계 동작">
+              <button type="button" className="btn btn--ghost" onClick={() => setMapsOpen(true)}><LuLink /> 외부 근태 매핑</button>
+              {canRecalc && <button type="button" className="btn btn--ghost" onClick={() => setExternalOpen(true)}><LuUpload /> 외부 근태 가져오기</button>}
               {canRecalc && <button type="button" className="btn btn--ghost" onClick={() => setImportOpen(true)}><LuUpload /> 수정 엑셀 가져오기</button>}
               <button type="button" className="btn btn--ghost" onClick={() => void exportFile()} disabled={!!rangeError || exporting}><LuDownload /> 엑셀 내려받기</button>
             </Actions>
@@ -243,6 +256,12 @@ export function AttendanceSummaryTab({ api, toast, permissions, month }: {
           onClose={() => setImportOpen(false)}
           onDone={(r) => { toast(`근무 집계 수정 ${r.created}칸을 가져왔어요`); setReload((n) => n + 1); }} />
       )}
+      {canRecalc && (
+        <EmployeeImportDialog api={external.importApi} open={externalOpen} wording={EXTERNAL_WORDING}
+          onClose={() => setExternalOpen(false)} onUndone={() => setReload((n) => n + 1)}
+          onDone={(r) => { toast(`외부 근태 ${r.created}건을 가져오고 근무 집계를 다시 계산했어요`); setReload((n) => n + 1); }} />
+      )}
+      <ExternalAttendanceMaps api={external} open={mapsOpen} onClose={() => setMapsOpen(false)} canEdit={canRecalc} />
     </>
   );
 }

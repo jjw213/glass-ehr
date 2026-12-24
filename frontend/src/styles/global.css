@@ -170,7 +170,7 @@ button, input, textarea { font-family: inherit; }
 @keyframes sweep { to { transform: translateX(110%); visibility: hidden; } }
 
 /* ---------- 4. login / intro ---------- */
-.login { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 72px 20px 40px; overflow-y: auto; }
+.login { position: fixed; inset: 0; z-index: 10; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 72px 20px 40px; overflow-y: auto; }
 .intro-canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 30; }
 .login__brand {
   position: fixed; top: calc(20px + env(safe-area-inset-top)); left: 22px; z-index: 11;
@@ -566,6 +566,8 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .grid { display: grid; gap: var(--gap-card); margin-bottom: var(--gap-card); }
 /* .grid 밖에서 카드를 그냥 쌓아도 세로 간격을 둔다 */
 .page > .card:not(:last-child) { margin-bottom: var(--gap-card); }
+/* 카드 사이에 놓인 화면 탭도 아래 카드에 붙지 않게 */
+.page > .seg { margin-bottom: var(--gap-card); }
 .grid--stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .grid--home { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid--att { grid-template-columns: 1.15fr 1fr; }
@@ -604,7 +606,14 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .att-month { font-size: 12px; }
 .att-month th, .att-month td { white-space: nowrap; padding: 6px 4px; text-align: center; }
 .att-month .off { opacity: 0.6; }
-.att-month__name { position: sticky; left: 0; z-index: 1; background: rgba(30, 30, 40, 0.85); text-align: left; }
+/* 고정 열은 불투명해야 밑으로 지나가는 날짜·시간이 비치지 않는다. 카드 색과 이어지게 옅은 보라빛 */
+.att-month__name { position: sticky; left: 0; z-index: 1; text-align: left; }
+.att-month .att-month__name {
+  padding-inline: 10px; text-align: left; background: #5d4f60; box-shadow: 8px 0 10px -8px rgba(0, 0, 0, 0.55);
+}
+.att-month thead .att-month__name { border-top-left-radius: 10px; }
+.att-month tbody tr:last-child .att-month__name { border-bottom-left-radius: 10px; }
+.theme.night .att-month .att-month__name { background: #1c2236; }
 .att-month__warn { color: #f5b041; font-weight: 700; margin-left: 2px; }
 .grid--pay { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid--people { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
@@ -632,7 +641,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .badge--red { background: rgba(248, 113, 113, 0.24); color: #fecaca; }
 .badge--amber { background: rgba(251, 191, 36, 0.22); color: #fde68a; }
 .badge--blue { background: rgba(96, 165, 250, 0.24); color: #c7dcff; }
-.record-shadow { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; }
+.record-shadow { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
 .record-preview { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 /* 근무 집계 배치 실행 시각 목록(#313): 휴대폰 폭에서 줄바꿈 */
 .batch-times { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 0 0 8px; }
@@ -788,7 +797,9 @@ input[type='date'] { color-scheme: dark; }
 .weekly-hours__warn--near { background: rgba(251, 191, 36, 0.16); }
 .weekly-hours__warn--over { background: rgba(248, 113, 113, 0.2); font-weight: 600; }
 .weekly-hours__team { margin-top: 14px; }
-.weekly-hours__dept h4 { margin: 12px 0 6px; }
+.weekly-hours__dept { border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.weekly-hours__team > p { margin-bottom: 10px; }
+.weekly-hours__dept > summary { padding: 12px 4px; cursor: pointer; font-weight: 600; }
 .weekly-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .weekly-table th, .weekly-table td { padding: 8px 6px; text-align: left; border-top: 1px solid rgba(255, 255, 255, 0.1); }
 .weekly-table__row--near { background: rgba(251, 191, 36, 0.12); }
@@ -947,6 +958,8 @@ input[type='date'] { color-scheme: dark; }
 .dept strong { font-size: 15px; padding: 0 4px; }
 .dept > span { padding: 0 4px; }
 .dept__foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 0 4px; gap: 6px; }
+/* 외부 근태 매핑 창(#356): 안내 글·탭·입력·표 사이를 띄운다. */
+.ext-att-maps { display: grid; gap: 12px; min-width: 0; }
 .stack { display: flex; }
 .stack .avatar + .avatar { margin-left: -8px; }
 .stack .avatar { box-shadow: 0 0 0 2px rgba(40, 30, 26, 0.7); }
@@ -999,7 +1012,11 @@ input[type='date'] { color-scheme: dark; }
 .code-table td, .emp-table td, .weekly-table td { word-break: keep-all; }
 .code-table td.num, .emp-table td.num, .code-table code, .emp-table code, .nowrap { white-space: nowrap; }
 /* 입력·검색창이 카드 밖으로 나가지 않게: fieldset 기본 min-width(min-content) 해제, 입력은 칸 폭까지만 */
+/* 브라우저 기본 테두리(검은 네모)·안쪽 여백도 없앤다. 테두리가 필요한 묶음은 자기 클래스에서 다시 준다 */
 fieldset { min-width: 0; }
+fieldset { border: 0; padding: 0; margin: 0; }
+fieldset > legend { padding: 0; }
+fieldset.field > legend { margin-bottom: 7px; }
 .input { max-width: 100%; }
 .code-empty { padding: 18px 4px; }
 
@@ -1402,7 +1419,12 @@ select.input option { color: #1a1a1a; }
 .target-rule { display: grid; gap: 6px; }
 .target-rule__head, .target-group__actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .target-group__actions { justify-content: flex-end; } /* 동작 버튼 오른쪽(#336) */
-.target-rule__values { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.target-rule__values { display: grid; gap: 8px; }
+.target-rule__options { display: flex; flex-wrap: wrap; gap: 6px 14px; min-width: 0; }
+.target-rule__find { display: flex; align-items: center; gap: var(--gap-btn); }
+.target-rule__find > .input { flex: 1 1 0; min-width: 0; }
+.target-emps__list > li { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-btn); }
+.target-preview__list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); font-size: 13.5px; }
 .target-rule__num { width: 90px; }
 .target-preview { display: grid; gap: 8px; }
 /* #270: grid fieldset 안 legend 가 좁아져 한 자씩 꺾이지 않게 한 줄로, 버튼은 내용 너비 */
@@ -1413,7 +1435,17 @@ select.input option { color: #1a1a1a; }
 
 /* 카드 안 소제목과 세로 입력 묶음(#270) */
 .subhead { margin: 0; font-size: 14px; font-weight: 600; }
-.form-stack { display: grid; gap: var(--gap-field); }
+.form-stack, .form-grid, .form-fields { display: grid; gap: var(--gap-field); min-width: 0; }
+.form-fields > .check { justify-self: start; }
+.form-grid + p { margin-top: var(--gap-field); }
+/* 긴 사원·조직 목록: 화면을 늘리지 않고 상자 안에서만 스크롤한다 */
+.list-box {
+  max-height: 260px; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 12px; background: rgba(255, 255, 255, 0.05);
+}
+/* 신청서 양식 버전 목록 */
+.form-versions { list-style: none; padding: 0; margin: var(--gap-field) 0 0; display: grid; gap: var(--gap-btn); }
+.form-versions li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--gap-btn); }
 /* 신청서 기간 칸(#263): 시작 ~ 끝 선택 부품이 한 줄을 반씩 나눠 쓴다 */
 .range-field { display: flex; align-items: center; gap: var(--gap-btn); min-width: 0; }
 .range-field > .picker { flex: 1 1 0; }

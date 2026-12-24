@@ -121,13 +121,15 @@ export function SsoSettingsForm({ api, toast }: { api: SsoApi; toast: (text: str
             </label>
             <fieldset className="field" aria-label="사용자 연결 방식">
               <span className="field__label">사용자 연결 방식</span>
-              <label className="sm">
+              <label className="check sm">
                 <input type="radio" name="matchBy" aria-label="이메일로 연결" checked={form.matchBy === 'EMAIL'}
-                  onChange={() => set('matchBy', 'EMAIL')} /> 회사 이메일(사원 정보의 회사 이메일과 같아야 해요)
+                  onChange={() => set('matchBy', 'EMAIL')} />
+                <span>회사 이메일(사원 정보의 회사 이메일과 같아야 해요)</span>
               </label>
-              <label className="sm">
+              <label className="check sm">
                 <input type="radio" name="matchBy" aria-label="사번으로 연결" checked={form.matchBy === 'EMP_NO'}
-                  onChange={() => set('matchBy', 'EMP_NO')} /> 사번(ID 토큰 클레임)
+                  onChange={() => set('matchBy', 'EMP_NO')} />
+                <span>사번(ID 토큰 클레임)</span>
               </label>
             </fieldset>
             {form.matchBy === 'EMP_NO' && (
@@ -142,13 +144,13 @@ export function SsoSettingsForm({ api, toast }: { api: SsoApi; toast: (text: str
               <input className="input" aria-label="허용 이메일 도메인" value={form.domains} placeholder="example.com"
                 onChange={(e) => set('domains', e.target.value)} />
             </label>
-            <label className="sm">
+            <label className="check sm">
               <input type="checkbox" aria-label="SSO 켜기" checked={form.enabled} onChange={(e) => set('enabled', e.target.checked)} />
-              {' '}로그인 화면에 "회사 계정으로 로그인" 버튼을 보여요
+              <span>로그인 화면에 "회사 계정으로 로그인" 버튼을 보여요</span>
             </label>
-            <label className="sm">
+            <label className="check sm">
               <input type="checkbox" aria-label="SSO 강제" checked={form.enforced} onChange={(e) => set('enforced', e.target.checked)} />
-              {' '}비밀번호 로그인 끄기(SSO 강제) — 아래 비상용 그룹 관리자 1명만 비밀번호로 로그인할 수 있어요
+              <span>비밀번호 로그인 끄기(SSO 강제) — 아래 비상용 그룹 관리자 1명만 비밀번호로 로그인할 수 있어요</span>
             </label>
             <label className="field">
               <span className="field__label">비상용 그룹 관리자 — 법인 코드</span>

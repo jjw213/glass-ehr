@@ -103,10 +103,25 @@ glassehr:
     max-bytes: ${ENTER_IMAGE_MAX_BYTES:1048576}
     max-width: ${ENTER_IMAGE_MAX_WIDTH:2000}
     max-height: ${ENTER_IMAGE_MAX_HEIGHT:2000}
+  # 문서 종류별 법인 로고·직인 표시 기본값(#371, 1 = 표시, 0 = 안 함). 법인 설정(enter_setting)으로 바꾼다. 회사 운영 설정.
+  # seal-self-issue: 1 이면 사원 셀프 발급 문서에도 직인을 넣고, 0 이면 담당자 발급에만 넣는다.
+  document-image:
+    logo-employment-cert: 1
+    seal-employment-cert: 1
+    logo-career-cert: 1
+    seal-career-cert: 1
+    logo-use-cert: 1
+    seal-use-cert: 1
+    logo-hr-card: 1
+    seal-hr-card: 0
+    seal-self-issue: 1
   # 주 52시간 모니터링(#31) 경고 기준: 주간 한도(legal_rate 제50조 제1항 + 제53조 제1항)까지 남은 분이 이 값 이하이면
   # 본인·부서장 화면에 '한도 근접'으로 강조한다. 법정 수치가 아니라 회사 운영 설정이다(기본 240분 = 4시간).
   attendance:
     weekly-hours-warn-remain-minutes: ${WEEKLY_HOURS_WARN_REMAIN_MINUTES:240}
+    # 외부 근태 가져오기(#356): 같은 날 직접 찍은 웹·모바일 기록과 가져온 기록이 함께 있을 때.
+    # 0 = 가져온 기록 사용(직접 찍은 기록은 남기고 집계에서 뺌, 외부 시스템이 원장), 1 = 직접 찍은 기록 우선(가져온 행 건너뜀), 2 = 오류로 막음.
+    import-punch-conflict: ${ATTENDANCE_IMPORT_PUNCH_CONFLICT:0}
   # 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 감사 기록용 회사 설정이다. 법인별 값은 회사 설정 화면에서 바꾼다.
   appointment:
     cancel-reason-required: ${APPOINTMENT_CANCEL_REASON_REQUIRED:1}
