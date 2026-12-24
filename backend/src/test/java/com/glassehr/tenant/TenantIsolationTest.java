@@ -1175,6 +1175,44 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 급여_연계_자료는_세션_법인의_마감_확정본만_내보낸다() throws Exception {
+        // #427: 다른 고객사(T002) 법인이 마감한 달이라도 세션 법인(C001)이 마감하지 않았으면 409, 마감하면 C001 사원만.
+        Cookie t1 = session("T001", A, adminId);
+        String period = "INSERT INTO work_period (enter_cd, period_kind, period_month, stage, updated_by)"
+                + " VALUES (?, 'ATTENDANCE_MONTH', '209904', 'CLOSED', 'it')";
+        String head = "INSERT INTO attendance_month_close (enter_cd, period_month, close_seq, emp_count, closed_by)"
+                + " VALUES (?, '209904', 1, 1, 'it')";
+        String row = "INSERT INTO attendance_month_close_emp (enter_cd, period_month, close_seq, emp_id, scheduled_days,"
+                + " worked_days, leave_minutes, recognized_minutes, regular_minutes, extra_minutes, overtime_minutes,"
+                + " night_minutes, holiday_minutes, holiday_excess_minutes) VALUES (?, '209904', 1, ?, 20, 20, 0, 9600,"
+                + " 9600, 0, 0, 0, 0, 0)";
+        String otherNo = jdbc.queryForObject("SELECT emp_no FROM employee WHERE enter_cd = ? AND emp_id = ?",
+                String.class, other, otherEmp);
+        String adminNo = jdbc.queryForObject("SELECT emp_no FROM employee WHERE enter_cd = ? AND emp_id = ?",
+                String.class, A, adminEmp);
+        try {
+            jdbc.update(period, other);
+            jdbc.update(head, other);
+            jdbc.update(row, other, otherEmp);
+            mvc.perform(get("/api/attendance/month-close/2099-04/payroll-export").cookie(t1))
+                    .andExpect(status().isConflict());
+            jdbc.update(period, A);
+            jdbc.update(head, A);
+            jdbc.update(row, A, adminEmp);
+            String csv = mvc.perform(get("/api/attendance/month-close/2099-04/payroll-export").cookie(t1))
+                    .andExpect(status().isOk()).andReturn().getResponse()
+                    .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            assertThat(csv).contains(adminNo + ",").doesNotContain(otherNo + ",");
+        } finally {
+            for (String enter : List.of(A, other)) {
+                jdbc.update("DELETE FROM attendance_month_close_emp WHERE enter_cd = ? AND period_month = '209904'", enter);
+                jdbc.update("DELETE FROM attendance_month_close WHERE enter_cd = ? AND period_month = '209904'", enter);
+                jdbc.update("DELETE FROM work_period WHERE enter_cd = ? AND period_month = '209904'", enter);
+            }
+        }
+    }
+
+    @Test
     void API_키_범위_밖_항목은_내주지_않는다() throws Exception {
         Cookie t1 = session("T001", A, adminId);
         String raw = JsonPath.read(issueKey(t1, "IT 범위 키", "\"ORG_READ\""), "$.apiKey");

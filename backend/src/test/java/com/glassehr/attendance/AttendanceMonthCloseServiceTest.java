@@ -154,7 +154,7 @@ class AttendanceMonthCloseServiceTest {
         verify(workHours, never()).recalculate(eq(ENTER), eq(5L), any(), any(), anyString());
         verify(mapper).insertHead(ENTER, "202611", 2, 3, "hr1", 9L);
         ArgumentCaptor<MonthlyAttendanceTotals> totals = ArgumentCaptor.forClass(MonthlyAttendanceTotals.class);
-        verify(mapper, org.mockito.Mockito.times(3)).insertEmp(eq(ENTER), eq("202611"), eq(2), totals.capture());
+        verify(mapper, org.mockito.Mockito.times(3)).insertEmp(eq(ENTER), eq("202611"), eq(2), totals.capture(), any());
         assertThat(totals.getAllValues()).containsExactly(
                 new MonthlyAttendanceTotals(1, 1, 1, 0, 540, 480, 0, 60, 0, 0, 0),
                 new MonthlyAttendanceTotals(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
@@ -183,7 +183,7 @@ class AttendanceMonthCloseServiceTest {
         service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
 
         ArgumentCaptor<MonthlyAttendanceTotals> totals = ArgumentCaptor.forClass(MonthlyAttendanceTotals.class);
-        verify(mapper).insertEmp(eq(ENTER), eq("202611"), eq(1), totals.capture());
+        verify(mapper).insertEmp(eq(ENTER), eq("202611"), eq(1), totals.capture(), any());
         assertThat(totals.getValue().overtimeMinutes()).isEqualTo(90);
         verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.OVERTIME_MIN, 90, PayrollInputSource.ATTENDANCE,
                 "202611", "근태 월 마감 202611", "hr1");

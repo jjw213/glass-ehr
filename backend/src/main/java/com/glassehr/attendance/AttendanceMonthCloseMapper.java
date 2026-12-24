@@ -22,10 +22,26 @@ public interface AttendanceMonthCloseMapper {
     record CloseHead(int closeSeq, int empCount, String closedBy, Long closedEmpId, LocalDateTime closedAt) {
     }
 
-    /** 확정된 사원 한 명의 월 합계(분·일). */
+    /**
+     * 확정된 사원 한 명의 월 합계(분·일). 일수(absentDays~partialLeaveDays, #427 V128)는 V128 전에 확정된 행이면 null.
+     */
     record ClosedEmp(Long empId, String empNo, String empName, int scheduledDays, int workedDays, int leaveMinutes,
             int recognizedMinutes, int regularMinutes, int extraMinutes, int overtimeMinutes, int nightMinutes,
-            int holidayMinutes, int holidayExcessMinutes) {
+            int holidayMinutes, int holidayExcessMinutes, Integer absentDays, Integer halfAbsentDays, Integer lateDays,
+            Integer earlyLeaveDays, Integer leaveDays, Integer partialLeaveDays) {
+
+        /** 일수가 없는 확정본(V128 전) — 테스트 자료용. */
+        public ClosedEmp(Long empId, String empNo, String empName, int scheduledDays, int workedDays,
+                int leaveMinutes, int recognizedMinutes, int regularMinutes, int extraMinutes, int overtimeMinutes,
+                int nightMinutes, int holidayMinutes, int holidayExcessMinutes) {
+            this(empId, empNo, empName, scheduledDays, workedDays, leaveMinutes, recognizedMinutes, regularMinutes,
+                    extraMinutes, overtimeMinutes, nightMinutes, holidayMinutes, holidayExcessMinutes, null, null, null,
+                    null, null, null);
+        }
+    }
+
+    /** 외부 사번 매핑(V113 att_import_emp_map) 한 건. */
+    record ExtEmpNo(Long empId, String extEmpNo) {
     }
 
     /** [from, to] 근무일의 결재 중(IN_PROGRESS) 근태 정정. */
@@ -59,7 +75,7 @@ public interface AttendanceMonthCloseMapper {
             @Param("empCount") int empCount, @Param("closedBy") String closedBy, @Param("closedEmpId") Long closedEmpId);
 
     int insertEmp(@Param("enterCd") String enterCd, @Param("month") String month, @Param("seq") int seq,
-            @Param("t") MonthlyAttendanceTotals t);
+            @Param("t") MonthlyAttendanceTotals t, @Param("d") MonthlyAttendanceDays d);
 
     /** 그 월 마감 머리 행 전부(close_seq 순) — 재마감 이력. */
     List<CloseHead> heads(@Param("enterCd") String enterCd, @Param("month") String month);
@@ -67,4 +83,7 @@ public interface AttendanceMonthCloseMapper {
     /** 한 마감의 사원별 합계(사번 순). empId 가 있으면 그 사원만. */
     List<ClosedEmp> closedEmps(@Param("enterCd") String enterCd, @Param("month") String month, @Param("seq") int seq,
             @Param("empId") Long empId);
+
+    /** 그 법인 외부 사번 매핑(사원마다 가장 작은 외부 사번 하나, #427 급여 연계 자료). */
+    List<ExtEmpNo> extEmpNos(@Param("enterCd") String enterCd);
 }
