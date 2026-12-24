@@ -40,6 +40,19 @@
       <arg column="night_minutes" javaType="_int"/>
       <arg column="holiday_minutes" javaType="_int"/>
       <arg column="holiday_excess_minutes" javaType="_int"/>
+      <arg column="absent_days" javaType="java.lang.Integer"/>
+      <arg column="half_absent_days" javaType="java.lang.Integer"/>
+      <arg column="late_days" javaType="java.lang.Integer"/>
+      <arg column="early_leave_days" javaType="java.lang.Integer"/>
+      <arg column="leave_days" javaType="java.lang.Integer"/>
+      <arg column="partial_leave_days" javaType="java.lang.Integer"/>
+    </constructor>
+  </resultMap>
+
+  <resultMap id="extEmpNo" type="com.glassehr.attendance.AttendanceMonthCloseMapper$ExtEmpNo">
+    <constructor>
+      <arg column="emp_id" javaType="java.lang.Long"/>
+      <arg column="ext_emp_no" javaType="java.lang.String"/>
     </constructor>
   </resultMap>
 
@@ -129,11 +142,13 @@
   <insert id="insertEmp">
     INSERT INTO attendance_month_close_emp (
         enter_cd, period_month, close_seq, emp_id, scheduled_days, worked_days, leave_minutes, recognized_minutes,
-        regular_minutes, extra_minutes, overtime_minutes, night_minutes, holiday_minutes, holiday_excess_minutes)
+        regular_minutes, extra_minutes, overtime_minutes, night_minutes, holiday_minutes, holiday_excess_minutes,
+        absent_days, half_absent_days, late_days, early_leave_days, leave_days, partial_leave_days)
     VALUES (
         #{enterCd}, #{month}, #{seq}, #{t.empId}, #{t.scheduledDays}, #{t.workedDays}, #{t.leaveMinutes},
         #{t.recognizedMinutes}, #{t.regularMinutes}, #{t.extraMinutes}, #{t.overtimeMinutes}, #{t.nightMinutes},
-        #{t.holidayMinutes}, #{t.holidayExcessMinutes})
+        #{t.holidayMinutes}, #{t.holidayExcessMinutes}, #{d.absentDays}, #{d.halfAbsentDays}, #{d.lateDays},
+        #{d.earlyLeaveDays}, #{d.leaveDays}, #{d.partialLeaveDays})
   </insert>
 
   <select id="heads" resultMap="head">
@@ -145,7 +160,8 @@
 
   <select id="closedEmps" resultMap="closedEmp">
     SELECT c.emp_id, e.emp_no, e.emp_name, c.scheduled_days, c.worked_days, c.leave_minutes, c.recognized_minutes,
-           c.regular_minutes, c.extra_minutes, c.overtime_minutes, c.night_minutes, c.holiday_minutes, c.holiday_excess_minutes
+           c.regular_minutes, c.extra_minutes, c.overtime_minutes, c.night_minutes, c.holiday_minutes, c.holiday_excess_minutes,
+           c.absent_days, c.half_absent_days, c.late_days, c.early_leave_days, c.leave_days, c.partial_leave_days
       FROM attendance_month_close_emp c
       JOIN employee e ON e.enter_cd = c.enter_cd AND e.emp_id = c.emp_id
      WHERE c.enter_cd = #{enterCd}
@@ -153,5 +169,12 @@
        AND c.close_seq = #{seq}
        <if test="empId != null">AND c.emp_id = #{empId}</if>
      ORDER BY e.emp_no
+  </select>
+
+  <select id="extEmpNos" resultMap="extEmpNo">
+    SELECT emp_id, MIN(ext_emp_no) AS ext_emp_no
+      FROM att_import_emp_map
+     WHERE enter_cd = #{enterCd}
+     GROUP BY emp_id
   </select>
 </mapper>
