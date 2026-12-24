@@ -94,6 +94,15 @@ class PayItemServiceTest {
     }
 
     @Test
+    void 등록은_법인_행을_먼저_잠그고_같은_코드_버전을_읽는다() {
+        service.create(HR, req("MEAL", null, null, JAN, null));
+        var order = org.mockito.Mockito.inOrder(store);
+        order.verify(store).lockEnter(ENTER);
+        order.verify(store).lockCode(ENTER, "MEAL");
+        order.verify(store).insert(eq(ENTER), any(), eq("pay1"));
+    }
+
+    @Test
     void 코드_형식과_시스템_입력_항목_코드는_거부한다() {
         assertThatThrownBy(() -> service.create(HR, req("meal", null, null, JAN, null)))
                 .isInstanceOf(PayrollInputException.class);

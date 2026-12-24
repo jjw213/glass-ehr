@@ -75,6 +75,8 @@ public class PayItemService {
             throw PayrollInputException.badRequest("근태 집계가 쓰는 시스템 입력 항목 코드예요: " + code);
         }
         Row row = validated(0L, code, req);
+        // 아직 없는 코드는 lockCode 가 잠글 행이 없다. 법인 행을 먼저 잠가 같은 코드의 최초 동시 등록이 기간 검사를 함께 통과하지 않게 한다.
+        store.lockEnter(enterCd);
         List<Row> versions = store.lockCode(enterCd, code);
         checkSiblings(row, versions);
         long id = store.insert(enterCd, row, user.loginId());

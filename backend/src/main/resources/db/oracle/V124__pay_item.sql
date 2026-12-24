@@ -77,7 +77,7 @@ CREATE TABLE pay_item (
         AND ordinary_wage_yn = 'N' AND average_wage_yn = 'N'))
 );
 
-CREATE INDEX ix_pay_item_code ON pay_item (enter_cd, item_code, effective_from);
+-- (enter_cd, item_code, effective_from) 조회는 uq_pay_item_from 의 인덱스를 쓴다(같은 열 인덱스를 또 만들면 ORA-01408).
 
 INSERT INTO menu_item (enter_cd, screen_id, group_id, sort_order)
 SELECT g.enter_cd, 'payItems', g.group_id,

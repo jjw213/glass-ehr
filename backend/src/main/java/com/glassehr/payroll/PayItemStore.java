@@ -49,6 +49,14 @@ public class PayItemStore {
                 PayItemStore::map, enterCd, id).stream().findFirst();
     }
 
+    /**
+     * 법인 행을 잠근다. 아직 없는 코드의 최초 등록은 잠글 pay_item 행이 없어 lockCode 만으로는 줄 서지 않으므로,
+     * 등록은 이 잠금을 먼저 잡아 같은 법인의 동시 등록을 줄 세운다(잠금 순서: enter_company → pay_item).
+     */
+    public void lockEnter(String enterCd) {
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE", String.class, enterCd);
+    }
+
     /** 같은 코드의 모든 버전을 잠가 읽는다(버전 추가·변경·삭제와 원장 쓰기를 줄 세운다). */
     public List<Row> lockCode(String enterCd, String code) {
         return jdbc.query("SELECT " + COLUMNS + " FROM pay_item WHERE enter_cd = ? AND item_code = ?"
