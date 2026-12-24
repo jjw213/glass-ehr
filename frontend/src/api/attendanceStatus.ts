@@ -86,7 +86,18 @@ export interface PunchRow {
 /** scope: ALL(법인 전체)·DEPT(맡은 부서)·SELF(본인). */
 export interface PunchPage { rows: PunchRow[]; total: number; page: number; pageSize: number; scope: 'ALL' | 'DEPT' | 'SELF'; depts: DeptOption[] }
 
+/**
+ * 타각 한 건의 좌표 원문(#395). status: AVAILABLE(좌표 있음)·PURGED(보관 기간이 지나 지워짐)·NONE(좌표가 없는 타각).
+ * distanceM 은 타각 때 판정한 사업장 기준점까지 거리.
+ */
+export interface PunchLocation {
+  punchId: number; empId: number; status: 'AVAILABLE' | 'PURGED' | 'NONE';
+  latitude: number | null; longitude: number | null; accuracyM: number | null; measuredAt: string | null; distanceM: number | null;
+}
+
 export interface AttendanceStatusApi {
+  /** 좌표 열람(#395). 다른 사람 타각은 사유 필수(2~200자)·PUNCH_LOCATION_VIEW, 열 때마다 서버가 조회 기록을 남긴다. */
+  punchLocation(punchId: number, reason: string | null): Promise<PunchLocation>;
   mine(month: string): Promise<MyMonth>;
   teamToday(deptId: number | null): Promise<TeamToday>;
   teamMonth(deptId: number | null, month: string): Promise<TeamMonth>;
@@ -109,6 +120,7 @@ export function punchQueryString(q: PunchQuery): string {
 }
 
 export const httpAttendanceStatusApi: AttendanceStatusApi = {
+  punchLocation: (punchId, reason) => call('POST', `/attendance/status/punches/${punchId}/location`, { reason }),
   mine: (month) => call('GET', `/attendance/status/me?month=${month}`),
   teamToday: (deptId) => call('GET', `/attendance/status/team/today${deptId == null ? '' : `?deptId=${deptId}`}`),
   teamMonth: (deptId, month) => call('GET', `/attendance/status/team/month?${deptQuery(deptId)}month=${month}`),
@@ -222,6 +234,17 @@ export function createMockAttendanceStatusApi(): AttendanceStatusApi {
         ...rows.map((r) => [r.workDate, r.punchedAt.replace('T', ' '), r.empNo, r.empName, r.type === 'IN' ? '출근' : '퇴근',
           SOURCE_LABEL[r.source] ?? r.source, r.geoStatus ? GEO_LABEL[r.geoStatus] : '', r.distanceM ?? '', r.accuracyM ?? ''].join(','))].join('\r\n');
       return { blob: new Blob([csv], { type: 'text/csv' }), filename: `punches-${q.from}-${q.to}.csv` };
+    },
+    async punchLocation(punchId) {
+      const r = mockPunches.find((p) => p.punchId === punchId);
+      if (!r || r.accuracyM == null) {
+        return { punchId, empId: r?.empId ?? 0, status: 'NONE', latitude: null, longitude: null, accuracyM: null, measuredAt: null, distanceM: null } satisfies PunchLocation;
+      }
+      // 데모: 퇴근 기록은 보관 기간이 지나 지워진 것으로 보여 준다. 좌표는 명백한 가짜 값(바다 한가운데)
+      if (r.type === 'OUT') {
+        return { punchId, empId: r.empId, status: 'PURGED', latitude: null, longitude: null, accuracyM: r.accuracyM, measuredAt: r.punchedAt, distanceM: r.distanceM } satisfies PunchLocation;
+      }
+      return { punchId, empId: r.empId, status: 'AVAILABLE', latitude: 1.234567, longitude: 2.345678, accuracyM: r.accuracyM, measuredAt: r.punchedAt, distanceM: r.distanceM } satisfies PunchLocation;
     },
   };
 }
