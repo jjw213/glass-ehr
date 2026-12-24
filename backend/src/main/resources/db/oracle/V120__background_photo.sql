@@ -43,6 +43,7 @@ CREATE TABLE user_background (
     updated_at      TIMESTAMP(6)        NOT NULL,
 
     CONSTRAINT pk_user_background PRIMARY KEY (enter_cd, login_id),
+    CONSTRAINT fk_user_background_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_user_background_user FOREIGN KEY (enter_cd, login_id)
         REFERENCES app_user (enter_cd, login_id) ON DELETE CASCADE,
     CONSTRAINT ck_user_background_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),

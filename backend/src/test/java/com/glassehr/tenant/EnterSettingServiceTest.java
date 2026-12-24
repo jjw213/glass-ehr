@@ -73,6 +73,8 @@ class EnterSettingServiceTest {
         m.put(EnterSettingKey.DESIGN_SCENE, 0);
         m.put(EnterSettingKey.DESIGN_NIGHT, 0);
         m.put(EnterSettingKey.DESIGN_PERSONAL_ALLOWED, 1);
+        // #391 개인 사진 허용 0~1
+        m.put(EnterSettingKey.DESIGN_PHOTO_ALLOWED, 1);
         return m;
     }
 
