@@ -34,12 +34,13 @@
 
 ### 1.3 읽기 전용 상태
 - 지금 모듈 구독은 켜짐/꺼짐(+하위 옵션 기간)뿐이고 "읽기 전용" 상태가 없다(`Tenant.Status`는 고객사 단위 `TRIAL`·`ACTIVE`·`SUSPENDED`·`TERMINATED`).
+- 비슷한 선례는 결재 하나: 모듈이 꺼진 결재 문서를 "조회만" 허용한다(`approval.ApprovalService`).
 - 해지 뒤 지난 명세서·급여대장 조회는 보존 의무(8장) 때문에 필요할 수 있다 → **결정 필요 D2**(7.3과 같이 정함).
 
 ### 1.4 구조 테스트
 - ArchUnit 같은 라이브러리는 저장소에 없다. 덜 만들기 원칙에 따라 새 의존을 더하지 않고, **소스 스캔 단위 테스트** 하나로 검사한다(`PayrollBoundaryTest`, 급여 첫 구현 이슈에서 추가).
   - `src/main/java/com/glassehr/**` 중 `payroll` 밖 파일의 `import com.glassehr.payroll.` 줄을 모아, 허용 목록(`PayrollInputWriter`·`PayrollInputItem`·`PayrollInputSource`·`PayrollInputWriter.*` 결과 타입)만 있는지 본다.
-  - 급여 컨트롤러(`com.glassehr.payroll.*Controller`)가 클래스 또는 모든 메서드에 `@RequiresModule(TenantModules.PAYROLL)`을 갖는지 리플렉션으로 본다.
+  - 모든 API에 모듈이 붙었는지는 이미 `auth.ControllerModuleCoverageTest`가 본다. 급여 패키지 컨트롤러의 모듈 값이 `PAYROLL`인지만 그 테스트에 사례로 더한다.
 - 미구독 동작은 기존 고객사 격리·모듈 구독 테스트 방식으로 "PAYROLL 꺼짐 고객사에서 근태 마감·사원 등록이 성공" 사례를 더한다.
 
 ---
@@ -192,7 +193,8 @@
 - 비과세 한도는 이미 이 방식(`payroll_nontax_kind.limit_item_code` → legal_rate, 단위 WON, #297).
 - 정답은 `tests/legal-fixtures/`만. 없으면 `needs_legal_data`로 요청.
 
-### 5.2 legal_rate에 둘 항목 이름 (값 없음, 키는 구현 이슈에서 `legal_rate_item`에 등록)
+### 5.2 legal_rate에 둘 항목 이름 (값 없음, 키는 구현 이슈에서 `legal_rate_item`·`LegalRateItem`에 등록)
+지금 보험·최저임금 키는 없고 `seed/legal_rate_seed.TODO.sql`에 후보 이름만 있다. 가산율(`OVERTIME_PREMIUM_RATE` 등)과 비과세 한도(`NONTAX_*`)는 이미 있다. 조회는 `LegalRateService.getEffective`.
 - 국민연금: 근로자 부담 요율, 기준소득월액 하한·상한
 - 건강보험: 근로자 부담 요율, 보수월액 하한·상한(또는 보험료 하한·상한)
 - 장기요양보험: 요율(건강보험료 대비 또는 보수 대비 — 고시 형식 확인)
@@ -233,7 +235,9 @@
 - 법인별: `external_code`(파일의 열 이름·코드) → `pay_item.item_code`. 지급·공제 종류와 과세 구분은 우리 항목 것을 쓴다.
 - 매핑 없는 열이 있으면 가져오기 전체를 거부하고 목록을 보여 준다(부분 반영 없음).
 
-### 6.2 가져오기 (`pay_ext_batch`·`pay_ext_row`)
+### 6.2 가져오기 (`pay_ext_row`, 묶음은 공통 `import_batch`)
+- 범용 가져오기 부품(`dataimport.ImportTarget`, `import_batch`)의 구현체 하나로 만든다(외부 근태 `ExternalAttendanceImportTarget`과 같은 방식). 외부 사번 매핑이 필요하면 `att_import_emp_map` 같은 매핑 테이블을 급여 쪽에 둔다.
+- 외부 근태(V113)는 "외부 값은 대조용, 계산은 Glass HR 하나"가 원칙이지만, 외부 급여 결과는 EXTERNAL 차수에서 **확정값**이 된다는 점이 다르다(6.4).
 - 묶음 = 차수 하나. 행 = 사원·항목·금액(원 정수). 사원 식별은 사번. 다시 올리면 새 묶음으로 바꾸고 이전 묶음은 이력.
 - 금액은 파일 행 그대로 저장하되 로그·오류 문구에는 금액을 쓰지 않는다(행 번호·항목명만).
 
@@ -276,14 +280,14 @@
 ### 8.1 정한 것
 - 임금명세서는 근로기준법 제48조 제2항, 임금대장(급여대장)은 같은 조 제1항, 보존은 제42조에 근거한다(조문 번호는 `docs/SPEC.md`·공통 6.2에서 이미 참조).
 - 기재사항 목록은 **이 문서에서 확정하지 않는다**. 근로기준법 시행령의 임금대장 기재사항 조문과 임금명세서 기재사항 조문, 보존 대상 서류·기간 조문을 **원문 미확인**(2026-12-25 law.go.kr 본문 열람 실패, 근로기준법 현행 시행 2026-12-10, 시행령 현행 시행 2026-12-08까지만 확인). 명세서 구현 이슈에서 원문을 확인해 필수 필드 목록을 코드에 두고 PR에 조문을 적는다.
-- 문서 양식은 공통 6장 부품을 쓴다: 문서 종류 `PAYSLIP`의 필수 치환 필드가 양식에 없으면 저장 거부(6.2), 발급 PDF는 버전·해시와 함께 보관(6.3).
+- 문서 양식은 공통 6장 부품(`document.DocumentService`·`DocKind`, `doc_template`·`doc_issue` V087)을 쓴다: `DocKind`에 명세서 종류를 더하고 필수 치환 필드가 양식에 없으면 저장 거부(6.2), 발급 PDF는 `doc_issue`(PDF·SHA-256)로 보관(6.3).
 
 ### 8.2 데이터가 있어야 하는 항목 (원문 확인 후 대조할 후보)
 기재사항이 무엇이든 아래 데이터는 4.5 결과에서 뽑을 수 있게 설계한다: 사원 성명·식별(사번, 생년월일 — 주민번호는 마스킹 값만), 지급일, 임금 총액, 항목별 지급 금액, 항목별 계산 방법(`pay_result_item.basis_text`), 근로일수·근로시간·연장·야간·휴일 시간(원장 수량), 공제 항목별 금액, 실지급액. 원문 확인 시 빠진 것이 있으면 결과 테이블에 더한다.
 
 ### 8.3 보존
 - 대상: 급여대장(`pay_result`·`pay_result_item` 귀속월 확정본), 발급된 명세서 PDF, 계산에 쓴 원장 행·설정 버전.
-- 보존 기간·기산일은 법령 수치라 legal_rate(키 예: 임금대장 보존 기간)로 받는다. 파기는 고객사 해지 파기 이슈와 함께.
+- 보존 기간·기산일은 법령 수치라 legal_rate(키 예: 임금대장 보존 기간)로 받는다. 근로자 명부의 `EMPLOYEE_RECORD_RETENTION_YEARS`·`employee.RecordRetentionCalculator`와 같은 방식으로 계산한다. 파기는 고객사 해지 파기 이슈와 함께.
 - 확정 뒤 행은 고치지 않는다(소급은 새 차수). 물리 삭제 없음.
 
 ### 8.4 교부
