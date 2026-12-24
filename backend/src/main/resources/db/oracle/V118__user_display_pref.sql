@@ -13,8 +13,11 @@ CREATE TABLE user_display_pref (
     updated_at      TIMESTAMP(6)        NOT NULL,
 
     CONSTRAINT pk_user_display_pref PRIMARY KEY (enter_cd, login_id),
+    CONSTRAINT fk_user_display_pref_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_user_display_pref_user FOREIGN KEY (enter_cd, login_id)
         REFERENCES app_user (enter_cd, login_id) ON DELETE CASCADE,
+    CONSTRAINT ck_user_display_pref_enter
+        CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_user_display_pref_scene CHECK (scene IN ('sunset', 'dawn', 'night')),
     CONSTRAINT ck_user_display_pref_night CHECK (night_yn IN ('Y', 'N'))
 );
