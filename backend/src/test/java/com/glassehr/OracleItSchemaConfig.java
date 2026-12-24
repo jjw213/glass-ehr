@@ -523,6 +523,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V079__annual_leave_ledger.sql"))
                     .execute(dataSource);
         }
+        Integer annualLeaveSyncResult = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ANNUAL_LEAVE_SYNC_RESULT'", Integer.class);
+        if (annualLeaveSyncResult == null || annualLeaveSyncResult == 0) {
+            // #346: 연차 원장 반영 결과(사원별 마지막 결과)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V112__annual_leave_sync_result.sql"))
+                    .execute(dataSource);
+        }
         Integer leaveRequest = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'LEAVE_REQUEST'", Integer.class);
         if (leaveRequest == null || leaveRequest == 0) {
@@ -737,15 +744,79 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V110__work_summary_override.sql")).execute(dataSource);
         }
+        Integer enterImage = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ENTER_IMAGE'", Integer.class);
+        if (enterImage == null || enterImage == 0) {
+            // #370: 법인 이미지(로고·직인)와 올리기·바꾸기·지우기 기록
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V114__enter_image.sql")).execute(dataSource);
+        }
+        Integer typeDetail = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_TYPE_DETAIL'", Integer.class);
+        if (typeDetail == null || typeDetail == 0) {
+            // #373: 근태 구분 코드별 속성과 처리방식 WORK
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V116__attendance_type_detail.sql")).execute(dataSource);
+        }
+        Integer typeRequest = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_TYPE_REQUEST'", Integer.class);
+        if (typeRequest == null || typeRequest == 0) {
+            // #374: 근태 구분 신청·취소 요청
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V117__attendance_type_request.sql")).execute(dataSource);
+        }
+        Integer displayPref = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'USER_DISPLAY_PREF'", Integer.class);
+        if (displayPref == null || displayPref == 0) {
+            // #390: 사용자별 화면 설정(배경 장면·야간 모드)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V118__user_display_pref.sql")).execute(dataSource);
+        }
+        Integer bgPhoto = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'USER_BACKGROUND'", Integer.class);
+        if (bgPhoto == null || bgPhoto == 0) {
+            // #391: 배경 사진(회사 앱·로그인, 개인)과 화면 설정의 내 사진 사용 여부
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V120__background_photo.sql")).execute(dataSource);
+        }
+        Integer displayTheme = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'USER_DISPLAY_PREF' AND column_name = 'ACCENT'",
+                Integer.class);
+        if (displayTheme == null || displayTheme == 0) {
+            // #392: 화면 테마(강조색·유리 진하기·글자 크기) 열, 배경 값 NULL 허용
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V121__user_display_theme.sql")).execute(dataSource);
+        }
         // #343: 휴가 부여 관리 화면 메뉴·화면 권한 행. 스크립트가 이미 있는 행을 건너뛰므로 매번 돌려도 된다.
         new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V111__leave_grants_screen.sql"))
                 .execute(dataSource);
+        Integer overtimePost = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'OVERTIME_REQUEST' AND column_name = 'POST_YN'", Integer.class);
+        if (overtimePost == null || overtimePost == 0) {
+            // #372: 연장·휴일근로 사후 신청 구분
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V115__overtime_post_request.sql"))
+                    .execute(dataSource);
+        }
+        Integer extImport = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATT_IMPORT_CODE_MAP'", Integer.class);
+        if (extImport == null || extImport == 0) {
+            // #356: 외부 근태 가져오기(출퇴근 IMPORT·매핑·대조 행)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V113__external_attendance_import.sql")).execute(dataSource);
+        }
+        Integer extImport2 = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATT_IMPORT_DAY'", Integer.class);
+        if (extImport2 == null || extImport2 == 0) {
+            // #357: 외부 근태 가져오기 2(시간 단위 휴가·원장 사용 취소·근태 구분 사용 기록·가져온 날 속성)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V119__external_attendance_import2.sql")).execute(dataSource);
+        }
         Integer weekStart = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
                 + " WHERE table_name = 'WORK_PATTERN' AND column_name = 'WEEK_START_DOW'", Integer.class);
         if (weekStart == null || weekStart == 0) {
             // #355: 근무유형별 1주 시작 요일
             new ResourceDatabasePopulator(new ClassPathResource(
-                    "db/oracle/V112__work_pattern_week_start.sql")).execute(dataSource);
+                    "db/oracle/V122__work_pattern_week_start.sql")).execute(dataSource);
         }
         return new Applied();
     }

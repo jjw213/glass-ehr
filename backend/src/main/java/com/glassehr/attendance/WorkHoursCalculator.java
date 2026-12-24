@@ -53,7 +53,9 @@ public final class WorkHoursCalculator {
 
     /** 승인된 휴가의 종류. */
     public enum LeaveKind {
-        FULL_DAY, HALF_DAY_AM, HALF_DAY_PM
+        FULL_DAY, HALF_DAY_AM, HALF_DAY_PM,
+        /** 시간 단위 휴가(V119, #357). 근무일정 끝에서 휴가 분만큼 뺀다. */
+        HOURS
     }
 
     /** 반개구간 [start, end). */

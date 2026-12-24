@@ -98,6 +98,7 @@ public class LeaveService {
     private final StatutoryLeaveLegalRates statutoryRates;
     private final FamilyLeaveService familyLeave;
     private final LeaveGrantService grants;
+    private final AttendanceTypeRequestRepository typeRequests;
     private final Clock clock;
 
     @Autowired
@@ -105,16 +106,17 @@ public class LeaveService {
             EmployeeRepository employees, CommonCodeRepository codes, AttendanceLeaveTypeRepository leaveTypes,
             WorkHoursService workHours, AnnualLeaveUsage annual, ApprovalService approvals, WorkPeriodGuard periods,
             StatutoryLeaveLegalRates statutoryRates, @Lazy FamilyLeaveService familyLeave,
-            LeaveGrantService grants) {
+            LeaveGrantService grants, AttendanceTypeRequestRepository typeRequests) {
         this(requests, days, employees, codes, leaveTypes, workHours, annual, approvals, periods, statutoryRates,
-                familyLeave, grants, Clock.system(PunchDtos.SEOUL));
+                familyLeave, grants, typeRequests, Clock.system(PunchDtos.SEOUL));
     }
 
     LeaveService(LeaveRequestRepository requests, LeaveRequestDayRepository days, EmployeeRepository employees,
             CommonCodeRepository codes, AttendanceLeaveTypeRepository leaveTypes, WorkHoursService workHours,
             AnnualLeaveUsage annual, ApprovalService approvals, WorkPeriodGuard periods,
             StatutoryLeaveLegalRates statutoryRates, FamilyLeaveService familyLeave, LeaveGrantService grants,
-            Clock clock) {
+            AttendanceTypeRequestRepository typeRequests, Clock clock) {
+        this.typeRequests = typeRequests;
         this.grants = grants;
         this.statutoryRates = statutoryRates;
         this.familyLeave = familyLeave;
@@ -146,6 +148,10 @@ public class LeaveService {
         // 출산전후휴가는 연속한 달력일로 쓰는 휴가라 일수 상한을 legal_rate 총일수로 검사한다(checkMaternity).
         if (!MATERNITY.equals(req.leaveTypeCode()) && ChronoUnit.DAYS.between(start, end) >= MAX_REQUEST_DAYS) {
             throw AttendanceException.badRequest("한 번에 " + MAX_REQUEST_DAYS + "일 이내로 신청해 주세요");
+        }
+        if (req.unit() == LeaveRequest.Unit.HOUR) {
+            // 시간 단위는 지금 외부 근태 가져오기(#357)만 넣는다. 신청 화면의 시간 단위 신청은 따로 만든다.
+            throw AttendanceException.badRequest("시간 단위 휴가는 아직 신청할 수 없어요");
         }
         boolean half = req.unit() != LeaveRequest.Unit.DAY;
         if (half && !start.equals(end)) {
@@ -203,6 +209,27 @@ public class LeaveService {
                     overlapping.stream().map(LeaveRequest::getRequestId).toList(), start, end)) {
                 if (dates.contains(d.getLeaveDate())) {
                     throw AttendanceException.conflict(d.getLeaveDate() + "에 결재 중이거나 승인된 휴가가 있어요");
+                }
+            }
+        }
+        // 근태 구분 신청(#374)과 같은 겹침 규칙을 휴가 쪽에서도 검사한다 — 신청 순서와 관계없이 거부(#397 리뷰).
+        for (AttendanceTypeRequest t : typeRequests.findOverlapping(enterCd, empId, start, end,
+                AttendanceTypeRequestService.ACTIVE)) {
+            for (PlannedDay p : planned) {
+                if (!p.date().isBefore(t.getFromDate()) && !p.date().isAfter(t.getToDate())
+                        && AttendanceTypeRequestService.leaveOverlaps(p.kind(), t.getUnit(), t.getHalfPart())) {
+                    throw AttendanceException.conflict(p.date() + "에 결재 중이거나 승인된 근태 구분 신청과 겹쳐요");
+                }
+            }
+        }
+        // 외부 근태 가져오기(#357)로 넣은 근태 구분(attendance_type_use)도 같은 기준으로 본다 — 가져온 뒤 신청해도 거부해야
+        // 집계가 휴가 구간을 근태 구분 근무로 다시 채우지 않는다(#399 리뷰). 가져온 시간 단위는 시각이 없어 그날 모두 겹친다.
+        for (DailyWorkSummaryMapper.TypeUse u : workHours.typeUses(enterCd, empId, start, end)) {
+            for (PlannedDay p : planned) {
+                if (p.date().equals(u.workDate()) && AttendanceTypeRequestService.leaveOverlaps(p.kind(),
+                        ExternalAttendanceImportTarget.recognitionUnit(u.useUnit()),
+                        ExternalAttendanceImportTarget.halfPart(u.useUnit()))) {
+                    throw AttendanceException.conflict(p.date() + "에 외부 근태 가져오기로 넣은 근태 구분과 겹쳐요");
                 }
             }
         }
@@ -823,7 +850,7 @@ public class LeaveService {
         return new LeaveDays(s.movePointRight(scale).longValueExact(), BigDecimal.TEN.pow(scale).longValueExact());
     }
 
-    private static LeaveRequest.ProcessType processType(CommonCode code) {
+    static LeaveRequest.ProcessType processType(CommonCode code) {
         String p = code.getProcessType();
         if ("ANNUAL".equals(p) || "STATUTORY".equals(p) || "COMPANY".equals(p) || "UNPAID".equals(p)) {
             return LeaveRequest.ProcessType.valueOf(p);
@@ -832,7 +859,7 @@ public class LeaveService {
     }
 
     /** 연차는 유급휴가(근로기준법 제60조 제1항). 약정휴가는 설정, 무급휴가는 무급. 법정휴가는 날마다 따로 정한다. */
-    private static boolean paid(LeaveRequest.ProcessType process, AttendanceLeaveType setting, CommonCode code) {
+    static boolean paid(LeaveRequest.ProcessType process, AttendanceLeaveType setting, CommonCode code) {
         return switch (process) {
             case ANNUAL -> true;
             case UNPAID, STATUTORY -> false;
@@ -845,7 +872,8 @@ public class LeaveService {
         };
     }
 
-    private static LeaveRequest.Proof proof(LeaveDtos.ProofUpload upload) {
+    /** 증빙 파일 검증(PDF·PNG·JPG, 크기 상한). 근태 구분 신청(#374)도 같은 규칙을 쓴다. */
+    static LeaveRequest.Proof proof(LeaveDtos.ProofUpload upload) {
         if (upload == null) {
             return null;
         }

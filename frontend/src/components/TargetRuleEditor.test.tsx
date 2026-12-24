@@ -132,6 +132,23 @@ describe('TargetRuleEditor', () => {
     expect([...exclude.options].some((o) => o.value === '99' && o.textContent === '예시퇴직자(E099)')).toBe(true);
   });
 
+  it('사원이 많으면 이름·사번으로 찾아 고르고, 긴 미리보기 명단은 상자 안에 보인다', async () => {
+    const orgApi = createMockOrgApi();
+    orgApi.employees = vi.fn(async () => Array.from({ length: 40 }, (_, i) => ({
+      empId: i + 1, empNo: `E${String(i + 1).padStart(3, '0')}`, name: `가짜사원${i + 1}`, currentDeptId: null, jobGradeCode: null,
+      jobTitleCode: null, employmentTypeCode: 'REGULAR', hireDate: '2020-01-01', retireDate: null,
+    })));
+    await mount(EMPTY_TARGET_RULE, async (_r, date) => ({
+      date, count: 40, page: 0, size: 50,
+      items: Array.from({ length: 40 }, (_, i) => ({ empId: i + 1, empNo: `E${i + 1}`, name: `가짜사원${i + 1}`, deptId: null, deptName: null })),
+    }), orgApi);
+    await act(async () => { type(host.querySelector<HTMLInputElement>('[aria-label="항상 포함 사원 찾기"]')!, 'e037'); });
+    const picker = labelled<HTMLSelectElement>('항상 포함에 넣을 사원');
+    expect([...picker.options].map((o) => o.value)).toEqual(['', '37']);
+    await click(button('기준 대상자 미리보기'));
+    expect(host.querySelectorAll('.target-preview__list.list-box li')).toHaveLength(40);
+  });
+
   it('미리보기는 기준일로 인원 수와 명단을 보이고, 형식 오류면 서버를 부르지 않는다', async () => {
     const api = await mount({ version: 1, groups: [{ rules: [{ field: 'JOB_GRADE', op: 'IN', values: [] }] }], include: [], exclude: [] });
     await click(button('기준 대상자 미리보기'));

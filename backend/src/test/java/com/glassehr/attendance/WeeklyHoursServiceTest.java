@@ -73,6 +73,34 @@ class WeeklyHoursServiceTest {
         assertThatThrownBy(() -> service.limits("C001", MON)).isInstanceOf(IllegalStateException.class);
     }
 
+    /** 간주 정책은 앞날도 근무일정대로 계산되므로, 누적은 오늘(수)까지만 더한다. */
+    @Test
+    void 이번_주_누적은_오늘까지만_더한다() {
+        WorkHoursService workHours = mock(WorkHoursService.class);
+        EmployeeRepository employees = mock(EmployeeRepository.class);
+        WeeklyHoursService svc = new WeeklyHoursService(workHours, rates, employees, mock(OrgDeptService.class),
+                EnterSettingTestSupport.defaults(Map.of(EnterSettingKey.WEEKLY_HOURS_WARN_REMAIN_MINUTES, 90)),
+                Clock.fixed(Instant.parse("2099-03-04T01:00:00Z"), WorkHoursService.SEOUL));
+        com.glassehr.employee.Employee e = mock(com.glassehr.employee.Employee.class);
+        when(e.getEmpId()).thenReturn(1L);
+        when(e.getEnterCd()).thenReturn("C001");
+        when(employees.findByEnterCdAndEmpId("C001", 1L)).thenReturn(Optional.of(e));
+        LocalDate wed = MON.plusDays(2);
+        WorkHoursService.WeekInputs week = new WorkHoursService.WeekInputs("C001", MON, java.util.Set.of(), Map.of());
+        when(workHours.weekInputs("C001", wed)).thenReturn(week);
+        when(workHours.computeWeek(1L, week)).thenReturn(MON.datesUntil(MON.plusDays(5)).map(d ->
+                new DailyWorkSummaryRow(1L, d, "WORKDAY", 1L, 480, null, 0, d.atTime(9, 0), d.atTime(18, 0), 60,
+                        480, 480, 480, 0, 0, 0, 0, 0, null, null, null, null, null, "PREVIEW", d.atTime(0, 0)))
+                .toList());
+        when(rates.getEffective(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS, MON)).thenReturn(row(LegalRateItem.WEEKLY_STANDARD_WORK_HOURS, "10"));
+        when(rates.getEffective(LegalRateItem.WEEKLY_OVERTIME_LIMIT_HOURS, MON)).thenReturn(row(LegalRateItem.WEEKLY_OVERTIME_LIMIT_HOURS, "2.5"));
+        AuthUser user = mock(AuthUser.class);
+        when(user.empId()).thenReturn(1L);
+        when(user.enterCd()).thenReturn("C001");
+
+        assertThat(svc.mine(user).me().week().workedMinutes()).isEqualTo(3 * 480);
+    }
+
     @Test
     void 사원과_연결되지_않은_계정은_내_주간을_못_본다() {
         AuthUser user = mock(AuthUser.class);

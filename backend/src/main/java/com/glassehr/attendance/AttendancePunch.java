@@ -30,8 +30,9 @@ public class AttendancePunch {
     /**
      * 기록 경로. V095 ck_punch_source 와 같다. WEB = 기존 웹 버튼, MOBILE_WEB = 휴대폰 브라우저 GPS(#73),
      * IOS·ANDROID = 나중의 앱(API 칸만 두고 지금은 받지 않는다). 관리자 대리 입력은 정정 이슈에서 추가한다.
+     * IMPORT = 외부 근태 가져오기(#356, V113). 가져오기 확정으로만 저장하고 출퇴근 요청으로는 받지 않는다.
      */
-    public enum Source { WEB, MOBILE_WEB, IOS, ANDROID }
+    public enum Source { WEB, MOBILE_WEB, IOS, ANDROID, IMPORT }
 
     /**
      * 휴대폰 GPS 판정(#73, V095 ck_punch_geo_status). WEB 기록은 null.

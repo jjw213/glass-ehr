@@ -98,6 +98,22 @@ describe('EmployeeImportDialog (엑셀 일괄 등록)', () => {
     expect(api.confirm).not.toHaveBeenCalled();
   });
 
+  it('경고가 있는 행은 정상 대신 경고 내용을 보여 준다', async () => {
+    const warned: ImportPreview = {
+      ...OK,
+      rows: [{ ...OK.rows[0], warnings: ['연차 잔여일수가 부족해요(1일 모자라요)'] }, OK.rows[1]],
+    };
+    const api = fakeApi({ preview: vi.fn(async () => warned) });
+    await mount(api);
+    await pick();
+    const rows = [...host.querySelectorAll('tbody tr')];
+    expect(rows[0].textContent).toContain('확인 필요');
+    expect(rows[0].textContent).toContain('연차 잔여일수가 부족해요');
+    expect(rows[0].textContent).not.toContain('정상');
+    expect(rows[1].textContent).toContain('정상');
+    expect(confirmButton().disabled).toBe(false);
+  });
+
   it('오류가 없으면 같은 파일로 확정한다', async () => {
     const api = fakeApi();
     const { onDone } = await mount(api);

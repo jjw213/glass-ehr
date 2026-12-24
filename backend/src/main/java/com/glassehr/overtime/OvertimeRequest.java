@@ -1,6 +1,8 @@
 package com.glassehr.overtime;
 
+import com.glassehr.code.YnConverter;
 import jakarta.persistence.Column;
+import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -11,6 +13,8 @@ import jakarta.persistence.Table;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * 연장·휴일근로 사전 신청(#30). 테이블: V025 overtime_request.
@@ -24,7 +28,8 @@ public class OvertimeRequest {
     public enum Kind { OVERTIME, HOLIDAY }
 
     /** V025 ck_overtime_request_status 와 같다. */
-    public enum Status { IN_PROGRESS, APPROVED, REJECTED, WITHDRAWN }
+    /** V025·V119. CANCELED 는 되돌린 가져온 승인 건(#357). */
+    public enum Status { IN_PROGRESS, APPROVED, REJECTED, WITHDRAWN, CANCELED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -79,6 +84,19 @@ public class OvertimeRequest {
     @Column(name = "comp_agreement_id", updatable = false)
     private Long compAgreementId;
 
+    /** 사후 신청(#372, V115). 근로를 시작한 뒤에 낸 신청이면 true. */
+    // V115 DDL의 CHAR(1)과 Hibernate 스키마 검증의 JDBC 타입을 맞춘다.
+    @Convert(converter = YnConverter.class)
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "post_yn", nullable = false, updatable = false)
+    private Boolean post = false;
+
+    /** 사후 신청인데 그 날 출퇴근 기록이 없어 범위를 확인하지 못함(#372, V115). 결재 화면 경고용. */
+    @Convert(converter = YnConverter.class)
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "no_record_yn", nullable = false, updatable = false)
+    private Boolean noRecord = false;
+
     protected OvertimeRequest() {
     }
 
@@ -112,6 +130,20 @@ public class OvertimeRequest {
         }
         this.compMethod = method;
         this.compAgreementId = agreementId;
+    }
+
+    /** 저장 전에 사후 신청 표시를 한다. 기록 없음은 사후 신청에만 붙는다(V115 ck_overtime_request_norec). */
+    void markPost(boolean noRecord) {
+        this.post = true;
+        this.noRecord = noRecord;
+    }
+
+    public boolean isPost() {
+        return Boolean.TRUE.equals(post);
+    }
+
+    public boolean isNoRecord() {
+        return Boolean.TRUE.equals(noRecord);
     }
 
     public CompensationMethod getCompMethod() {

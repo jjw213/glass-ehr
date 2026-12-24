@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changesPath, createMockMenuApi, httpMenuApi, type ChangePage, type ChangeQuery, type MenuApi } from '../api/menus';
 import { createMockTenantRoleApi } from '../api/tenantRoles';
-import { MenuChangeLogPanel, summarize } from './MenuChangeLogPanel';
+import { MenuChangeLogPanel, summarize, summarizeOrder } from './MenuChangeLogPanel';
 import { MenuManager } from './MenusPage';
 import { TenantRoleManager } from './TenantRolesPage';
 
@@ -40,6 +40,18 @@ describe('변경 기록 API', () => {
     expect(summarize({ label: null, hidden: true })).toBe('label: 기본 · hidden: true');
     expect(summarize(['hr:VIEW', 'hr:WRITE'])).toBe('hr:VIEW, hr:WRITE');
     expect(summarize([])).toBe('(없음)');
+  });
+
+  it('메뉴 순서 기록은 달라진 구간만 화면 이름으로 보여 준다', () => {
+    const name = (id: number) => ({ 1: '홈', 2: '인사관리' })[id] ?? `대메뉴 ${id}`;
+    const before = [{ groupId: 1, screenIds: ['home'] }, { groupId: 2, screenIds: ['people', 'org', 'appointments', 'retirements'] }];
+    expect(summarizeOrder(before, [before[0], { groupId: 2, screenIds: ['people', 'appointments', 'org', 'retirements'] }], name))
+      .toEqual(['인사관리: 조직도 › 인사발령', '인사관리: 인사발령 › 조직도']);
+    // 다른 대메뉴로 옮기고 대메뉴 순서도 바꿈
+    expect(summarizeOrder(before, [{ groupId: 2, screenIds: ['people', 'appointments', 'retirements'] }, { groupId: 1, screenIds: ['home', 'org'] }], name))
+      .toEqual(['대메뉴: 홈 › 인사관리 / 인사관리: 조직도 / 홈: (없음)', '대메뉴: 인사관리 › 홈 / 인사관리: (없음) / 홈: 조직도']);
+    expect(summarizeOrder(before, before, name)).toEqual(['바뀐 순서 없음', '바뀐 순서 없음']);
+    expect(summarizeOrder(null, before, name)).toBeNull();
   });
 });
 

@@ -60,6 +60,47 @@ public enum EnterSettingKey {
     CONTRACT_EDELIVERY_REMIND_MAX("glassehr.contract.e-delivery-remind-max", "근로계약서 미확인 재알림 최대 횟수", "회",
             0, 30),
     /**
+     * 연장·휴일근로 신청 시점(#372, 0 = 사전 신청만, 1 = 사후 신청도 허용). 회사 운영 설정이다(기본 0).
+     * 사후 신청도 당사자 합의(근로기준법 제53조 제1항)의 증빙이며, 1주 한도 검사는 사전과 똑같이 승인 때 한다.
+     */
+    OVERTIME_REQUEST_TIMING("glassehr.overtime.request-timing", "신청 시점(0=사전만, 1=사후도 허용)", "", 0, 1,
+            Groups.OVERTIME, 1, false),
+    /** 사후 신청 기한(#372): 근무일로부터 이 일수 이내. 0 이면 근무일 당일만. 회사 운영 설정이다(기본 7). */
+    OVERTIME_POST_DEADLINE_DAYS("glassehr.overtime.post-deadline-days", "사후 신청 기한(근무일로부터)", "일", 0, 31,
+            Groups.OVERTIME, 1, false),
+    /** 출퇴근 기록이 없는 날의 사후 신청(#372, 0 = 거부, 1 = 허용하되 결재 화면에 "기록 없음" 경고). 기본 0. */
+    OVERTIME_POST_NO_RECORD("glassehr.overtime.post-no-record", "기록 없는 날 사후 신청(0=거부, 1=허용·경고)", "", 0, 1,
+            Groups.OVERTIME, 1, false),
+    /**
+     * 사후 신청 결재선(#372, 0 = 사전 신청과 같은 결재선, 1 = 사후 신청용 결재선). 1 이면 공통 결재의 결재선 지정에서
+     * 신청 유형 '연장·휴일근로(사후)'에 정한 결재선을 쓴다. 기본 0.
+     */
+    OVERTIME_POST_APPROVAL_LINE("glassehr.overtime.post-approval-line", "사후 신청 결재선(0=사전과 같음, 1=사후용 따로)",
+            "", 0, 1, Groups.OVERTIME, 1, false),
+    /**
+     * 외부 근태 가져오기(#356)에서 같은 날 직접 찍은 웹·모바일 기록과 가져온 기록이 함께 있을 때. 회사가 정하는 운영 설정이다.
+     * 0 = 가져온 기록 사용(직접 찍은 기록은 남기고 집계에서 뺌), 1 = 직접 찍은 기록 우선(가져온 행 건너뜀), 2 = 그 행을 오류로 막음.
+     */
+    ATTENDANCE_IMPORT_PUNCH_CONFLICT("glassehr.attendance.import-punch-conflict",
+            "가져온 출퇴근과 직접 찍은 기록이 겹칠 때(0=가져온 기록 사용, 1=직접 찍은 기록 우선, 2=오류)", "", 0, 2),
+    /*
+     * 외부 근태 가져오기 2(#357). 회사가 정하는 운영 설정이다(법정 수치 아님).
+     * 연장 승인: 0 = 승인 열이 Y 면 승인된 연장·휴일근로 신청으로 함께 등록, 1 = 가져오지 않음(Glass HR 에서 따로 승인),
+     *            2 = 신청은 만들지 않고 가져온 날은 연장 미승인 표시를 하지 않음.
+     * 간주: 0 = 그 날만 간주로 인정(근무정책 무관), 1 = Glass HR 근무정책(실적 방식)이 간주인 사원만 허용.
+     * 연차 잔여: 0 = 연차·회사 휴가 원장에서 차감, 1 = 차감 없이 기록만.
+     * 잔여 부족: 0 = 그 행 거부, 1 = 경고 후 확정 허용(담을 수 있는 만큼만 차감).
+     */
+    ATTENDANCE_IMPORT_OVERTIME_APPROVAL("glassehr.attendance.import-overtime-approval",
+            "가져온 연장·휴일근로 승인(0=승인 열 Y면 승인된 신청으로 등록, 1=가져오지 않음, 2=가져온 날은 미승인 표시 안 함)", "",
+            0, 2),
+    ATTENDANCE_IMPORT_DEEMED("glassehr.attendance.import-deemed",
+            "가져온 간주 날(0=그 날만 간주 인정, 1=근무정책이 간주인 사원만 허용)", "", 0, 1),
+    ATTENDANCE_IMPORT_LEAVE_DEDUCT("glassehr.attendance.import-leave-deduct",
+            "가져온 휴가의 잔여(0=잔여에서 차감, 1=차감 없이 기록만)", "", 0, 1),
+    ATTENDANCE_IMPORT_LEAVE_SHORTAGE("glassehr.attendance.import-leave-shortage",
+            "가져온 휴가의 잔여가 모자랄 때(0=그 행 거부, 1=경고 후 확정 허용)", "", 0, 1),
+    /**
      * 1주의 시작 요일(#355, ISO 요일 1 = 월 … 7 = 일, 기본 1). 근로기준법 제2조 제1항 제7호는 1주를 "휴일을 포함한 7일"로만
      * 정하고 시작 요일은 정하지 않으므로 취업규칙에 따른 회사 설정이다. 근무유형에서 덮어쓸 수 있다(work_pattern.week_start_dow).
      * 계산: {@link com.glassehr.attendance.WeekStartService}.
@@ -70,7 +111,60 @@ public enum EnterSettingKey {
      * 요일부터 적용). {@link #WEEK_START_DAY} 를 바꿀 때 같은 적용시작일로 함께 저장한다. 기본 0.
      */
     WEEK_START_TRANSITION("glassehr.attendance.week-start-transition",
-            "시작 요일 변경 주 처리(0=바꾼 날짜부터 새 주, 1=다음 새 주 시작일부터)", "", 0, 1);
+            "시작 요일 변경 주 처리(0=바꾼 날짜부터 새 주, 1=다음 새 주 시작일부터)", "", 0, 1),
+    /*
+     * 문서 종류별 법인 로고·직인 표시(#371, 1 = 표시, 0 = 표시 안 함). 법령 요구가 아니라 회사 설정이다.
+     * 이미지 칸이 있는 문서 종류({@code DocKind#logoSetting}·{@code DocKind#sealSetting})마다 한 쌍을 둔다 — 새 문서 종류가
+     * 이미지 칸을 쓰면 여기 키를 더하고 그 종류에 연결한다. 기본: 증명서는 로고·직인 켬, 인사기록카드는 로고만 켬.
+     */
+    DOC_LOGO_EMPLOYMENT_CERT("glassehr.document-image.logo-employment-cert", "재직증명서 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_EMPLOYMENT_CERT("glassehr.document-image.seal-employment-cert", "재직증명서 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_LOGO_CAREER_CERT("glassehr.document-image.logo-career-cert", "경력증명서 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_CAREER_CERT("glassehr.document-image.seal-career-cert", "경력증명서 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_LOGO_USE_CERT("glassehr.document-image.logo-use-cert", "사용증명서 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_USE_CERT("glassehr.document-image.seal-use-cert", "사용증명서 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_LOGO_HR_CARD("glassehr.document-image.logo-hr-card", "인사기록카드 로고 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    DOC_SEAL_HR_CARD("glassehr.document-image.seal-hr-card", "인사기록카드 직인 표시(1=표시, 0=안 함)", "",
+            0, 1, "문서 로고·직인"),
+    /** 사원 셀프 발급 문서에도 직인을 넣는지(#371, 1 = 포함, 0 = 담당자 발급에만). 위 종류별 직인 표시가 켜진 문서에만 적용. */
+    DOC_SEAL_SELF_ISSUE("glassehr.document-image.seal-self-issue", "셀프 발급에 직인 포함(1=포함, 0=담당자 발급에만)", "",
+            0, 1, "문서 로고·직인"),
+    /*
+     * 화면 디자인 회사 기본값(#390). 사용자가 자기 값을 정하지 않았으면 이 값, 고정이면 모든 사용자에게 이 값을 쓴다
+     * ({@code com.glassehr.display.DisplayPrefService}). 법령 요구가 아니라 회사 설정이다.
+     */
+    DESIGN_SCENE("glassehr.design.scene", "기본 배경 장면(0=노을, 1=새벽, 2=밤)", "", 0, 2, "화면 디자인"),
+    DESIGN_NIGHT("glassehr.design.night", "기본 야간 모드(1=켬, 0=끔)", "", 0, 1, "화면 디자인"),
+    /** 기본 강조색(#392). RGB 를 한 정수(0xRRGGBB)로 둔다. 회사 설정 화면은 색 고르기로 보여 준다. */
+    DESIGN_ACCENT("glassehr.design.accent", "기본 강조색", "", 0, 0xFFFFFF, "화면 디자인"),
+    DESIGN_GLASS("glassehr.design.glass", "기본 유리 진하기(0=투명, 1=보통, 2=진하게)", "", 0, 2, "화면 디자인"),
+    DESIGN_FONT_SIZE("glassehr.design.font-size", "기본 글자 크기(0=보통, 1=크게)", "", 0, 1, "화면 디자인"),
+    DESIGN_PERSONAL_ALLOWED("glassehr.design.personal-allowed", "개인 변경 허용(1=허용, 0=회사 디자인으로 고정)", "",
+            0, 1, "화면 디자인"),
+    /**
+     * 개인 배경 사진 허용(#391). 1=허용(기본), 0=장면 선택만 허용. 개인 변경 허용이 0(회사 디자인 고정)이면 이 값과 관계없이
+     * 회사 배경을 쓴다({@code com.glassehr.display.BackgroundPhotoService}). 법령 요구가 아니라 회사 설정이다.
+     */
+    DESIGN_PHOTO_ALLOWED("glassehr.design.photo-allowed", "개인 배경 사진 허용(1=허용, 0=장면 선택만 허용)", "", 0, 1,
+            "화면 디자인");
+
+    /**
+     * 화면 묶음 이름(#372 연장·휴일근로 신청). enum 상수 인자에서 쓸 수 있도록 중첩 클래스에 둔다
+     * (enum 자신의 static 필드는 상수보다 뒤에 선언돼 앞에서 참조할 수 없다).
+     */
+    static final class Groups {
+        static final String OVERTIME = "연장·휴일근로 신청";
+
+        private Groups() {
+        }
+    }
 
     final String property;
     final String label;
@@ -85,6 +179,10 @@ public enum EnterSettingKey {
 
     EnterSettingKey(String property, String label, String unit, int min, int max) {
         this(property, label, unit, min, max, "운영 설정", 1, false);
+    }
+
+    EnterSettingKey(String property, String label, String unit, int min, int max, String group) {
+        this(property, label, unit, min, max, group, 1, false);
     }
 
     EnterSettingKey(String property, String label, String unit, int min, int max, String group, long propertyScale,

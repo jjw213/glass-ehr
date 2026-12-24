@@ -50,6 +50,7 @@ class AttendanceStatusServiceTest {
     private final DailyWorkSummaryMapper mapper = mock(DailyWorkSummaryMapper.class);
     private final WorkHoursService workHours = mock(WorkHoursService.class);
     private final LeaveService leaves = mock(LeaveService.class);
+    private final ApprovedWorkTypes workTypes = mock(ApprovedWorkTypes.class);
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
     private final OrgDeptService org = mock(OrgDeptService.class);
     private final AttendanceRecordPolicyService recordPolicies = mock(AttendanceRecordPolicyService.class);
@@ -59,8 +60,9 @@ class AttendanceStatusServiceTest {
     @BeforeEach
     void setUp() {
         service = new AttendanceStatusService(mapper, workHours, leaves, employees, org, recordPolicies,
-                new WorkSummaryOverrideService(store, mapper, employees, mock(WorkPeriodGuard.class)),
-                WeekStartTestSupport.mondayStart(), Clock.fixed(Instant.parse("2099-03-04T01:00:00Z"), WorkHoursService.SEOUL));
+                new WorkSummaryOverrideService(store, mapper, employees, mock(WorkPeriodGuard.class)), workTypes,
+                WeekStartTestSupport.mondayStart(),
+                Clock.fixed(Instant.parse("2099-03-04T01:00:00Z"), WorkHoursService.SEOUL));
         DeptNode sub = new DeptNode(SUB, "D11", "가짜1팀", DEPT, null, 1, TODAY, null, List.of());
         DeptNode dept = new DeptNode(DEPT, "D10", "가짜본부", null, 1L, 1, TODAY, null, List.of(sub));
         DeptNode other = new DeptNode(OTHER, "D20", "가짜다른부", null, null, 2, TODAY, null, List.of());
@@ -261,6 +263,93 @@ class AttendanceStatusServiceTest {
 
         assertThat(days.get(1).missingOut()).isFalse();
         assertThat(days.get(2).missingOut()).isFalse();
+    }
+
+    /** 승인된 근태 구분(#374) 하루 몫. 가짜 코드. */
+    private static ApprovedWorkTypes.Day typeDay(String name, boolean recordExempt) {
+        return new ApprovedWorkTypes.Day(1L, "T1", name, com.glassehr.code.WorkRecognition.SCHEDULE,
+                com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, recordExempt);
+    }
+
+    @Test
+    void 출퇴근_기록_면제_근태_구분이_승인된_날은_기록이_없어도_미출근이_아니고_이름을_보인다() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        LocalDate hire = LocalDate.of(2099, 1, 1);
+        List<Employee> team = List.of(emp(1L, "E1", DEPT, hire, null), emp(2L, "E2", DEPT, hire, null),
+                emp(3L, "E3", DEPT, hire, null));
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, DEPT)).thenReturn(team);
+        when(leaves.team(hr, DEPT, TODAY, TODAY)).thenReturn(new TeamView(DEPT, TODAY, TODAY, List.of()));
+        // 1: 출장(면제) 승인 / 2: 면제 아닌 외근 승인 / 3: 없음
+        when(workTypes.ofEmps(eq(ENTER), any(), eq(TODAY), eq(TODAY))).thenReturn(Map.of(
+                1L, Map.of(TODAY, List.of(typeDay("출장", true))),
+                2L, Map.of(TODAY, List.of(typeDay("외근", false)))));
+
+        AttendanceStatusService.TeamToday t = service.teamToday(hr, DEPT);
+
+        assertThat(t.employees()).extracting(AttendanceStatusService.EmpToday::status).containsExactly(
+                TodayStatus.WORKING, TodayStatus.NOT_IN, TodayStatus.NOT_IN);
+        assertThat(t.employees()).extracting(AttendanceStatusService.EmpToday::typeName)
+                .containsExactly("출장", "외근", null);
+    }
+
+    @Test
+    void 출퇴근_기록_면제_근태_구분이_승인된_날은_월간_표에서_퇴근_누락으로_보지_않는다() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        Employee one = emp(1L, "E1", SUB, LocalDate.of(2099, 1, 1), null);
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, SUB)).thenReturn(List.of(one));
+        LocalDate from = MARCH.atDay(1);
+        LocalDate to = MARCH.atEndOfMonth();
+        LocalDate d2 = LocalDate.of(2099, 3, 2);
+        LocalDate d3 = LocalDate.of(2099, 3, 3);
+        when(mapper.findPunchesForEmps(ENTER, List.of(1L), from, to.plusDays(1))).thenReturn(List.of(
+                new EmpPunch(1L, "IN", d2.atTime(9, 0), d2), new EmpPunch(1L, "IN", d3.atTime(9, 0), d3)));
+        when(leaves.team(hr, SUB, from, to)).thenReturn(new TeamView(SUB, from, to, List.of()));
+        when(workTypes.ofEmps(eq(ENTER), any(), eq(from), eq(to)))
+                .thenReturn(Map.of(1L, Map.of(d2, List.of(typeDay("출장", true)))));
+
+        List<AttendanceStatusService.TeamDay> days = service.teamMonth(hr, SUB, MARCH).employees().get(0).days();
+
+        assertThat(days.get(1).missingOut()).isFalse();
+        assertThat(days.get(1).typeName()).isEqualTo("출장");
+        assertThat(days.get(2).missingOut()).isTrue();
+        assertThat(days.get(2).typeName()).isNull();
+    }
+
+    @Test
+    void 앞_반일_기록_면제_구분은_집계가_남긴_퇴근_누락을_월간_표에_그대로_보인다() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        Employee one = emp(1L, "E1", SUB, LocalDate.of(2099, 1, 1), null);
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, SUB)).thenReturn(List.of(one));
+        LocalDate from = MARCH.atDay(1);
+        LocalDate to = MARCH.atEndOfMonth();
+        LocalDate d2 = LocalDate.of(2099, 3, 2);
+        LocalDate d3 = LocalDate.of(2099, 3, 3);
+        LocalDate d1 = LocalDate.of(2099, 3, 1);
+        // 2일: 앞 반일 출장, 집계가 퇴근 누락 유지 / 3일: 뒤 반일 출장, 집계가 퇴근 누락 뺌
+        // 1일: 앞 반일 출장, 집계 없음 → 종업을 덮는지 알 수 없어 누락으로 본다
+        when(mapper.findRangeForEmps(ENTER, List.of(1L), from, to)).thenReturn(List.of(
+                withMode(summary(1L, d2, 240, 0), "PUNCH", "MISSING_OUT"),
+                withMode(summary(1L, d3, 480, 0), "PUNCH", "WORK_TYPE_SCHEDULE")));
+        when(mapper.findPunchesForEmps(ENTER, List.of(1L), from, to.plusDays(1))).thenReturn(List.of(
+                new EmpPunch(1L, "IN", d2.atTime(9, 0), d2), new EmpPunch(1L, "IN", d3.atTime(9, 0), d3),
+                new EmpPunch(1L, "IN", d1.atTime(9, 0), d1)));
+        when(leaves.team(hr, SUB, from, to)).thenReturn(new TeamView(SUB, from, to, List.of()));
+        when(workTypes.ofEmps(eq(ENTER), any(), eq(from), eq(to))).thenReturn(Map.of(1L, Map.of(
+                d2, List.of(halfDay(AttendanceTypeRequest.HalfPart.AM)),
+                d3, List.of(halfDay(AttendanceTypeRequest.HalfPart.PM)),
+                d1, List.of(halfDay(AttendanceTypeRequest.HalfPart.AM)))));
+
+        List<AttendanceStatusService.TeamDay> days = service.teamMonth(hr, SUB, MARCH).employees().get(0).days();
+
+        assertThat(days.get(1).missingOut()).isTrue();
+        assertThat(days.get(2).missingOut()).isFalse();
+        assertThat(days.get(0).missingOut()).isTrue();
+    }
+
+    /** 기록 면제 반일 근태 구분(#374) 하루 몫. 가짜 코드. */
+    private static ApprovedWorkTypes.Day halfDay(AttendanceTypeRequest.HalfPart half) {
+        return new ApprovedWorkTypes.Day(1L, "T1", "출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                com.glassehr.code.WorkRecognition.Unit.HALF_DAY, half, null, null, true);
     }
 
     @Test

@@ -5,7 +5,13 @@ import { enterSettingApi, validateSetting, type EnterSetting, type EnterSettingA
 import {
   tenantSettingApi, validateTenantSetting, type TenantSetting, type TenantSettingApi, type TenantSettings,
 } from '../api/tenantSettings';
+import { enterImageApi, type EnterImageApi } from '../api/enterImages';
 import { canManageEnterCompanies, canManageEnterSettings } from '../nav';
+import { EnterImageCard } from './EnterImageCard';
+import { BackgroundPhotoCard } from '../components/BackgroundPhoto';
+import {
+  ACCENT_SETTING_KEY, ON_ACCENT_LIGHT, backgroundApi, hexToRgb, onAccent, rgbToHex, type BackgroundApi,
+} from '../api/display';
 import { useData, useStore } from '../state/store';
 
 /**
@@ -15,7 +21,7 @@ import { useData, useStore } from '../state/store';
  */
 export function EnterSettingsPage() {
   const { me } = useData();
-  const { toast } = useStore();
+  const { toast, refreshDisplay } = useStore();
   if (!canManageEnterSettings(me.role, me.permissions)) {
     return (
       <>
@@ -27,8 +33,23 @@ export function EnterSettingsPage() {
     );
   }
   return (
-    <EnterSettingManager api={enterSettingApi} toast={toast}
+    <EnterSettingManager api={enterSettingApi} toast={toast} imageApi={enterImageApi}
+      photoApi={backgroundApi} onPhotoChanged={() => void refreshDisplay()}
       tenantApi={canManageEnterCompanies(me.permissions) ? tenantSettingApi : undefined} />
+  );
+}
+
+/** 강조색 설정은 #rrggbb 로, 나머지는 숫자 그대로 보여 준다(#392). */
+const settingText = (key: string, v: number) => (key === ACCENT_SETTING_KEY ? rgbToHex(v) : String(v));
+
+/** 회사 강조색 견본과 그 위 자동 글자색(#392). */
+function AccentValue({ n }: { n: number }) {
+  const hex = rgbToHex(n);
+  const on = onAccent(hex);
+  return (
+    <span className="badge" style={{ background: hex, color: on }}>
+      {hex} · 글자 {on === ON_ACCENT_LIGHT ? '흰색' : '검정'}
+    </span>
   );
 }
 
@@ -116,9 +137,14 @@ export function TenantSettingCard({ api, toast }: { api: TenantSettingApi; toast
   );
 }
 
-/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. tenantApi 가 있으면(그룹 관리자) 고객사 설정도 보인다. */
-export function EnterSettingManager({ api, toast, tenantApi }: {
-  api: EnterSettingApi; toast: (text: string) => void; tenantApi?: TenantSettingApi;
+/**
+ * 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. tenantApi 가 있으면(그룹 관리자) 고객사 설정도 보인다.
+ * imageApi 가 있으면 회사 이미지(로고·직인, #370) 묶음도 보인다.
+ */
+export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi, onPhotoChanged }: {
+  api: EnterSettingApi; toast: (text: string) => void; tenantApi?: TenantSettingApi; imageApi?: EnterImageApi;
+  /** 회사 배경 사진(#391). 바꾸면 onPhotoChanged 로 내 화면도 다시 받는다. */
+  photoApi?: BackgroundApi; onPhotoChanged?: () => void;
 }) {
   const [settings, setSettings] = useState<EnterSetting[] | null>(null);
   const [history, setHistory] = useState<SettingChange[] | null>(null);
@@ -190,10 +216,10 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
                   <td className="num">
                     {s.value === null
                       ? <Badge tone="red">미등록</Badge>
-                      : <>{s.value}{s.unit} {s.effectiveFrom === null && <Badge tone="blue">기본값</Badge>}</>}
+                      : <>{s.key === ACCENT_SETTING_KEY ? <AccentValue n={s.value} /> : <>{s.value}{s.unit}</>} {s.effectiveFrom === null && <Badge tone="blue">기본값</Badge>}</>}
                   </td>
                   <td className="hide-sm muted sm">
-                    {s.entries.length === 0 ? '—' : s.entries.map((e) => `${e.effectiveFrom}부터 ${e.value}${s.unit}`).join(' · ')}
+                    {s.entries.length === 0 ? '—' : s.entries.map((e) => `${e.effectiveFrom}부터 ${settingText(s.key, e.value)}${s.unit}`).join(' · ')}
                   </td>
                   <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost icon-only" onClick={() => openEdit(s)} aria-label={`${s.label} 수정`}><LuPencil /></button>
@@ -206,6 +232,10 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
           ))
         )}
       </Card>
+
+      {imageApi && <EnterImageCard api={imageApi} toast={toast} />}
+
+      {photoApi && <BackgroundPhotoCard api={photoApi} toast={toast} onChanged={onPhotoChanged} />}
 
       {tenantApi && <TenantSettingCard api={tenantApi} toast={toast} />}
 
@@ -227,7 +257,7 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
                     <td className="sm nowrap" data-label="변경 시각">{c.changedAt.replace('T', ' ').slice(0, 16)}</td>
                     <td className="table__main">{c.label}</td>
                     <td data-label="적용 시작일">{c.effectiveFrom}</td>
-                    <td data-label="값">{c.oldValue === null ? `새로 등록 ${c.newValue}` : `${c.oldValue} → ${c.newValue}`}{unitOf(c.key)}</td>
+                    <td data-label="값">{c.oldValue === null ? `새로 등록 ${settingText(c.key, c.newValue)}` : `${settingText(c.key, c.oldValue)} → ${settingText(c.key, c.newValue)}`}{unitOf(c.key)}</td>
                     <td className="hide-sm" data-label="변경자">{c.changedBy}</td>
                   </tr>
                 ))}
@@ -245,7 +275,15 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
           </label>
           <label className="field">
             <span className="field__label">값 ({editing ? `${editing.min}~${editing.max}${editing.unit}, ${editing.defaultValue === null ? '기본값 없음' : `기본값 ${editing.defaultValue}${editing.unit}`}` : ''})</span>
-            <input className="input" inputMode="numeric" aria-label="값" value={value} onChange={(e) => setValue(e.target.value)} />
+            {editing?.key === ACCENT_SETTING_KEY ? (
+              // 회사 강조색(#392): 로고 색에 맞춰 직접 고른다. 그 위 글자는 흰색·검정 중 대비가 큰 쪽을 자동으로 쓴다.
+              <span className="enter-accent">
+                <input type="color" aria-label="값" value={rgbToHex(Number(value) || 0)} onChange={(e) => setValue(String(hexToRgb(e.target.value)))} />
+                <AccentValue n={Number(value) || 0} />
+              </span>
+            ) : (
+              <input className="input" inputMode="numeric" aria-label="값" value={value} onChange={(e) => setValue(e.target.value)} />
+            )}
           </label>
           {formError && <p className="badge badge--red" role="alert">{formError}</p>}
           <div className="form__actions">

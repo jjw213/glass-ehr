@@ -186,6 +186,13 @@ public class EnterCompanyAdminService {
                 + " proof_required_yn, annual_limit_days, gender_limit, legal_basis, unit_quarter_day_yn, display_name,"
                 + " hide_reason_yn, min_consecutive_days, max_consecutive_days FROM attendance_leave_type"
                 + " WHERE enter_cd = ?", enterCd, source));
+        // 근태 구분 코드별 속성(#373, V116)
+        copied.put("attendance_type_detail", jdbc.update("INSERT INTO attendance_type_detail (enter_cd, group_code,"
+                + " code, work_recognition, unit_day_yn, unit_half_day_yn, unit_hour_yn, record_exempt_yn,"
+                + " approval_required_yn, proof_required_yn, place_required_yn, display_name) SELECT ?, group_code, code,"
+                + " work_recognition, unit_day_yn, unit_half_day_yn, unit_hour_yn, record_exempt_yn, approval_required_yn,"
+                + " proof_required_yn, place_required_yn, display_name FROM attendance_type_detail WHERE enter_cd = ?",
+                enterCd, source));
         // 휴직 유형별 연차 출근율 처리 규칙(#115, V078)
         copied.put("hr_leave_attendance_rule", jdbc.update("INSERT INTO hr_leave_attendance_rule (enter_cd, process_type,"
                 + " attendance_treatment, legal_basis) SELECT ?, process_type, attendance_treatment, legal_basis"

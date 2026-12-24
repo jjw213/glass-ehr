@@ -29,6 +29,7 @@ const fieldOf = (form: ParentNode, label: string) =>
 
 const leaveCode = (code: string, name: string, processType: string, over: Partial<NonNullable<AttendanceCode['leave']>> = {}): AttendanceCode => ({
   groupCode: 'LEAVE_TYPE', code, name, description: null, sortOrder: 1, active: true, system: false, processType, inUse: false, usageCount: 0,
+  work: null, sameNameActiveElsewhere: false,
   leave: {
     unitDay: true, unitHalfDay: false, unitHour: false, paid: true, proofRequired: false, annualLimitDays: null, genderLimit: null,
     legalBasis: null, legalValues: [], unitQuarterDay: false, displayName: null, hideReason: true, minConsecutiveDays: null,

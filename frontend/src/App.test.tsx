@@ -15,6 +15,9 @@ vi.mock('./state/store', () => ({
   useStore: () => ({
     scene: 'default',
     night: false,
+    theme: { accent: '#ff7a2f', glass: 'normal', fontSize: 'normal' },
+    themePreview: null,
+    photo: null,
     data: DATA,
     enterSwitching: false,
     signOut,

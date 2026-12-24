@@ -9,6 +9,7 @@ import { formApi as defaultFormApi, type FormApi, type FormRequestDetail } from 
 import type { OvertimeRequestView } from '../api/overtime';
 import { proofUrl, UNIT_LABEL, type LeaveView } from '../api/leave';
 import { EXCEPTION_KIND_LABEL, fmtMin, type ExceptionCancelView, type ExceptionView } from '../api/attendanceExceptions';
+import { periodOf, typeProofUrl, type TypeCancelView, type TypeRequestView } from '../api/attendanceTypeRequests';
 import { ApproverChecks, FormValuesView } from '../components/FormFields';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 import { useData, useStore } from '../state/store';
@@ -26,6 +27,28 @@ const isExceptionDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: 
 /** 승인된 근태 예외 신청의 취소(#286). */
 const isExceptionCancelDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: ExceptionCancelView } =>
   doc.summary.requestType === 'ATTENDANCE_EXCEPTION_CANCEL' && !!doc.requestDetail && 'cancelId' in doc.requestDetail;
+
+/** 근태 구분 신청(출장·외근 등, #374). */
+const isTypeDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: TypeRequestView } =>
+  doc.summary.requestType === 'ATTENDANCE_TYPE_REQUEST' && !!doc.requestDetail && 'fromDate' in doc.requestDetail;
+/** 승인된 근태 구분 신청의 취소(#374). */
+const isTypeCancelDetail = (doc: DocDetail): doc is DocDetail & { requestDetail: TypeCancelView } =>
+  doc.summary.requestType === 'ATTENDANCE_TYPE_CANCEL' && !!doc.requestDetail && 'cancelId' in doc.requestDetail;
+
+function TypeDetail({ v }: { v: TypeRequestView }) {
+  return (
+    <section aria-label="신청 내용">
+      <h4>신청 내용</h4>
+      <dl>
+        <dt>구분</dt><dd>{v.code}</dd>
+        <dt>기간</dt><dd>{periodOf(v)}</dd>
+        {v.place && <><dt>장소</dt><dd>{v.place}</dd></>}
+        <dt>사유</dt><dd>{v.reason}</dd>
+        {v.hasProof && <><dt>증빙</dt><dd><a href={typeProofUrl(v.requestId)}>{v.proofFileName ?? '증빙 파일'}</a></dd></>}
+      </dl>
+    </section>
+  );
+}
 
 function ExceptionDetail({ v }: { v: ExceptionView }) {
   return (
@@ -188,10 +211,16 @@ function DocModal({ api, formApi, approvalId, canWrite, onClose, onChanged }: {
               <h4>신청 내용</h4>
               <dl>
                 <dt>근로 구분</dt><dd>{WORK_KIND_LABEL[doc.requestDetail.workKind]}</dd>
+                <dt>신청 시점</dt><dd>{doc.requestDetail.post
+                  ? <><Badge tone="amber">사후 신청</Badge> <span className="muted">근로를 시작한 뒤에 낸 신청이에요</span></>
+                  : '사전 신청'}</dd>
                 <dt>예정 시간</dt><dd>{shortDateTime(doc.requestDetail.startAt)}–{shortDateTime(doc.requestDetail.endAt)} ({hm(doc.requestDetail.plannedMinutes)})</dd>
                 <dt>휴게 시간</dt><dd>{hm(doc.requestDetail.breakMinutes)}</dd>
                 <dt>신청 사유</dt><dd>{doc.requestDetail.reason}</dd>
               </dl>
+              {doc.requestDetail.noRecord && (
+                <p className="badge badge--amber" role="note">기록 없음: 그 날 출퇴근 기록이 없어 신청 시간을 기록과 맞춰 보지 못했어요</p>
+              )}
             </section>
           )}
           {isExceptionDetail(doc) && <ExceptionDetail v={doc.requestDetail} />}
@@ -202,6 +231,16 @@ function DocModal({ api, formApi, approvalId, canWrite, onClose, onChanged }: {
                 <dl><dt>취소 사유</dt><dd>{doc.requestDetail.reason}</dd></dl>
               </section>
               <ExceptionDetail v={doc.requestDetail.request} />
+            </>
+          )}
+          {isTypeDetail(doc) && <TypeDetail v={doc.requestDetail} />}
+          {isTypeCancelDetail(doc) && (
+            <>
+              <section aria-label="취소 요청">
+                <h4>취소 요청</h4>
+                <dl><dt>취소 사유</dt><dd>{doc.requestDetail.reason}</dd></dl>
+              </section>
+              <TypeDetail v={doc.requestDetail.request} />
             </>
           )}
           {doc.requestDetail && isLeaveDetail(doc.requestDetail) && (

@@ -20,8 +20,8 @@ export const PROCESS_TYPES: Record<AttendanceGroup, { value: string; label: stri
     { value: 'COMPANY', label: '회사 약정휴가' }, { value: 'UNPAID', label: '무급휴가' },
   ],
   ATTENDANCE_TYPE: [
-    { value: 'BUSINESS_TRIP', label: '출장' }, { value: 'OUTSIDE_WORK', label: '외근' },
-    { value: 'REMOTE', label: '재택' }, { value: 'EDUCATION', label: '교육' },
+    // 근무 인정 구분(#373, V116). 동작은 코드별 속성(work: 근무 인정 방식·단위·기록 면제 등)이 정한다.
+    { value: 'WORK', label: '근무 인정(코드 속성대로)' },
     // 근태 예외 신청 구분(#286, V103). 근태 예외 신청 화면에서 고른다.
     { value: 'ABSENT', label: '결근(예외 신청)' }, { value: 'LATE', label: '지각(예외 신청)' },
     { value: 'EARLY_LEAVE', label: '조퇴(예외 신청)' }, { value: 'OUTING', label: '외출(예외 신청)' },
@@ -52,14 +52,39 @@ export interface LeaveDetail {
   unitQuarterDay: boolean; displayName: string | null; hideReason: boolean;
   minConsecutiveDays: number | null; maxConsecutiveDays: number | null;
 }
+/** 근무 인정 방식(백엔드 WorkRecognition). */
+export type WorkRecognition = 'SCHEDULE' | 'RECORD' | 'NONE';
+export const WORK_RECOGNITIONS: { value: WorkRecognition; label: string; hint: string }[] = [
+  { value: 'SCHEDULE', label: '근무일정대로 인정', hint: '출퇴근 기록과 관계없이 그날 근무일정 시간을 근무로 봐요(간주)' },
+  { value: 'RECORD', label: '출퇴근 기록대로', hint: '출퇴근 기록으로 계산한 시간만 근무로 봐요' },
+  { value: 'NONE', label: '근무로 보지 않음', hint: '근무 시간에 넣지 않아요' },
+];
+export const workRecognitionLabel = (v: string) => WORK_RECOGNITIONS.find((w) => w.value === v)?.label ?? v;
+
+/**
+ * 근태 구분(처리방식 WORK) 코드별 속성(#373). 백엔드 AttendanceCodeDtos.WorkDetail 과 같다.
+ * @property recordExempt 출퇴근 기록 면제(미출근·퇴근 누락으로 표시하지 않음)
+ * @property displayName 근태 현황·근태표 칸 이름. null = 코드명
+ */
+export interface WorkDetail {
+  workRecognition: WorkRecognition; unitDay: boolean; unitHalfDay: boolean; unitHour: boolean; recordExempt: boolean;
+  approvalRequired: boolean; proofRequired: boolean; placeRequired: boolean; displayName: string | null;
+}
+/**
+ * @property sameNameActiveElsewhere 같은 이름 코드가 다른 그룹(휴가 종류↔근태 구분)에서도 사용 중(#373 경고).
+ *   훈련·공민권 행사·건강검진은 회사가 한쪽만 켜서 쓴다.
+ */
 export interface AttendanceCode {
   groupCode: string; code: string; name: string; description: string | null; sortOrder: number; active: boolean;
   system: boolean; processType: string; inUse: boolean; usageCount: number; leave: LeaveDetail | null;
+  work: WorkDetail | null; sameNameActiveElsewhere: boolean;
 }
 export type LeaveDetailInput = Pick<LeaveDetail, 'unitDay' | 'unitHalfDay' | 'unitHour' | 'paid' | 'proofRequired' | 'annualLimitDays'
   | 'unitQuarterDay' | 'displayName' | 'hideReason' | 'minConsecutiveDays' | 'maxConsecutiveDays'>;
 export interface AttendanceCodeUpdate {
   name: string; description: string | null; sortOrder: number; active: boolean; processType: string; leave: LeaveDetailInput | null;
+  /** 근태 구분(처리방식 WORK)일 때만 둔다(#373). */
+  work?: WorkDetail | null;
 }
 export interface AttendanceCodeCreate extends AttendanceCodeUpdate { code: string }
 
@@ -100,6 +125,14 @@ export function validateLeave(processType: string, d: LeaveDetailInput, system: 
   return days(d.annualLimitDays, '연간 한도');
 }
 
+/** 근태 구분 속성 입력 검사. 백엔드 WorkDetailRequest·AttendanceCodeService.saveWork 와 같은 규칙. */
+export function validateWork(d: WorkDetail): string | null {
+  if (!WORK_RECOGNITIONS.some((w) => w.value === d.workRecognition)) return '근무 인정 방식을 골라 주세요';
+  if (!d.unitDay && !d.unitHalfDay && !d.unitHour) return '사용 단위(종일·반일·시간)를 하나 이상 골라 주세요';
+  if ((d.displayName?.trim().length ?? 0) > 50) return '표시 이름은 50자 이내로 써 주세요';
+  return null;
+}
+
 const clean = (s: string | null) => (s && s.trim() ? s.trim() : null);
 /** 표시 이름·사유 숨김·반반차·연속 일수(#162). 기본 코드도 회사가 정한다(백엔드 AttendanceCodeService.applyUsage). */
 const usage = (d: LeaveDetailInput) => ({
@@ -114,7 +147,10 @@ export function createMockAttendanceCodeApi(opts: { usages?: Record<string, Usag
   const count = (g: string, code: string) => (usages[`${g}/${code}`] ?? []).reduce((n, t) => n + t.count, 0);
   const withUsage = (c: AttendanceCode): AttendanceCode => {
     const usageCount = count(c.groupCode, c.code);
-    return { ...structuredClone(c), inUse: usageCount > 0, usageCount };
+    // 같은 이름 코드를 다른 그룹에서도 켰는지(#373, 백엔드 activeNamesInOtherGroup).
+    const sameNameActiveElsewhere = c.active
+      && codes.some((o) => o.groupCode !== c.groupCode && o.active && o.name.trim() === c.name.trim());
+    return { ...structuredClone(c), inUse: usageCount > 0, usageCount, sameNameActiveElsewhere };
   };
   const find = (g: string, code: string) => {
     const found = codes.find((c) => c.groupCode === g && c.code === code);
@@ -140,6 +176,17 @@ export function createMockAttendanceCodeApi(opts: { usages?: Record<string, Usag
     }
     return { ...d, ...usage(d), genderLimit: cur?.genderLimit ?? null, legalBasis: cur?.legalBasis ?? null, legalValues: cur?.legalValues ?? [] };
   };
+  /** 근태 구분 속성(#373). 처리방식 WORK 이면 꼭 있고, 예외 신청 구분·휴가 종류에는 없다(백엔드 saveWork). */
+  const workOf = (g: AttendanceGroup, input: AttendanceCodeUpdate): WorkDetail | null => {
+    const w = input.work ?? null;
+    if (g === 'LEAVE_TYPE' || input.processType !== 'WORK') {
+      if (w) throw new ApiError(400, g === 'LEAVE_TYPE' ? '휴가 종류에는 근무 인정 속성을 두지 않아요' : '근태 예외 신청 구분에는 근무 인정 속성을 두지 않아요');
+      return null;
+    }
+    if (!w) throw new ApiError(400, '근무 인정 방식·사용 단위 같은 근태 구분 속성을 입력해 주세요');
+    check(validateWork(w));
+    return { ...w, displayName: clean(w.displayName) };
+  };
   return {
     async list(g) {
       return codes.filter((c) => c.groupCode === g)
@@ -152,6 +199,7 @@ export function createMockAttendanceCodeApi(opts: { usages?: Record<string, Usag
       const created: AttendanceCode = {
         groupCode: g, code: input.code, name: input.name.trim(), description: clean(input.description), sortOrder: input.sortOrder,
         active: input.active, system: false, processType: input.processType, inUse: false, usageCount: 0, leave: leaveOf(g, input, false, null),
+        work: workOf(g, input), sameNameActiveElsewhere: false,
       };
       codes = [...codes, created];
       return withUsage(created);
@@ -164,7 +212,7 @@ export function createMockAttendanceCodeApi(opts: { usages?: Record<string, Usag
       } else requireProcess(g, input.processType);
       const next: AttendanceCode = {
         ...cur, name: input.name.trim(), description: clean(input.description), sortOrder: input.sortOrder, active: input.active,
-        processType: input.processType, leave: leaveOf(g, input, cur.system, cur.leave),
+        processType: input.processType, leave: leaveOf(g, input, cur.system, cur.leave), work: workOf(g, input),
       };
       codes = codes.map((c) => (c === cur ? next : c));
       return withUsage(next);

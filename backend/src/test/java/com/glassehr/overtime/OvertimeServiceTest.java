@@ -389,7 +389,10 @@ class OvertimeServiceTest {
         String s = new ClassPathResource("db/oracle/V025__overtime_request.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
         assertThat(s).contains("work_kind IN (" + quoted(OvertimeRequest.Kind.values()) + ")");
-        assertThat(s).contains("status IN (" + quoted(OvertimeRequest.Status.values()) + ")");
+        // CANCELED(가져온 연장 되돌림)는 V119 가 status CHECK 를 바꿔 더한다(#357).
+        String v119 = new ClassPathResource("db/oracle/V119__external_attendance_import2.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        assertThat(v119).contains("status IN (" + quoted(OvertimeRequest.Status.values()) + ")");
         assertThat(s).contains("auth_kind IN (" + quoted(SpecialOvertimeAuth.Kind.values()) + ")");
         assertThat(s).doesNotContain("{");
     }

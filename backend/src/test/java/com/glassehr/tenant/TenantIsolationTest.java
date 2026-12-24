@@ -364,6 +364,13 @@ class TenantIsolationTest {
         mvc.perform(get("/api/attendance/leave-ledger/summary").param("status", "ALL").param("size", "200")
                 .param("q", "").cookie(s)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.rows[?(@.empId == " + otherEmp + ")]").isEmpty());
+        // #346 법정 연차 원장 조회·한 사원 다시 반영·반영 결과 목록: 다른 고객사 법인 사원은 404, 목록에도 없다.
+        mvc.perform(get("/api/attendance/annual-leave-ledger/" + otherEmp).cookie(s)).andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/attendance/annual-leave-ledger/" + otherEmp + "/sync")).cookie(s))
+                .andExpect(status().isNotFound());
+        mvc.perform(get("/api/attendance/annual-leave-ledger/sync-results").param("status", "ALL")
+                .param("size", "200").cookie(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.rows[?(@.empId == " + otherEmp + ")]").isEmpty());
         mvc.perform(csrf(post("/api/attendance/daily-summaries/recalculate-bulk")).cookie(s)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"SELECTED\",\"empIds\":[" + otherEmp + "],\"from\":\"2099-03-01\",\"to\":\"2099-03-31\"}"))

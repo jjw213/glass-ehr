@@ -86,12 +86,11 @@ public class WeeklyHoursService {
         LocalDate today = LocalDate.now(clock);
         WorkHoursService.WeekInputs week = workHours.weekInputs(e.getEnterCd(), today);
         // 본인 주는 근무유형 덮어쓰기까지 반영한 그 사원의 1주(#355). 계산 결과의 첫날·끝날이 그 주다.
-        List<DailyWorkSummaryRow> rows = workHours.computeWeek(e.getEmpId(), week);
-        LocalDate start = rows.isEmpty() ? week.weekStart() : rows.get(0).workDate();
-        LocalDate end = rows.isEmpty() ? week.weekEnd() : rows.get(rows.size() - 1).workDate();
+        List<DailyWorkSummaryRow> all = workHours.computeWeek(e.getEmpId(), week);
+        LocalDate start = all.isEmpty() ? week.weekStart() : all.get(0).workDate();
+        LocalDate end = all.isEmpty() ? week.weekEnd() : all.get(all.size() - 1).workDate();
         Limits limits = limits(e.getEnterCd(), start);
-        return new MyWeek(start, end, today, limits, new EmpWeek(e.getEmpId(), e.getEmpNo(), e.getName(),
-                e.getCurrentDeptId(), WeeklyHoursMonitor.judge(rows, limits)));
+        return new MyWeek(start, end, today, limits, toEmpWeek(e, all, limits, today));
     }
 
     /**
@@ -117,7 +116,7 @@ public class WeeklyHoursService {
             if (!employed || !user.canSeeEmployee(e.getEmpId(), e.getCurrentDeptId())) {
                 continue;
             }
-            byDept.computeIfAbsent(e.getCurrentDeptId(), k -> new ArrayList<>()).add(empWeek(e, week, limits));
+            byDept.computeIfAbsent(e.getCurrentDeptId(), k -> new ArrayList<>()).add(empWeek(e, week, limits, today));
         }
         Comparator<EmpWeek> order = Comparator.comparingInt((EmpWeek w) -> -w.week().status().ordinal())
                 .thenComparing(EmpWeek::empNo);
@@ -133,8 +132,18 @@ public class WeeklyHoursService {
         return new TeamWeek(monday, sunday, today, limits, near, over, depts);
     }
 
-    private EmpWeek empWeek(Employee e, WorkHoursService.WeekInputs week, Limits limits) {
-        Week w = WeeklyHoursMonitor.judge(workHours.computeWeek(e.getEmpId(), week), limits);
+    /**
+     * 그 주 첫날(#355 주 시작 요일)부터 오늘까지만 더한다. computeWeek 는 1주 7일을 모두 계산하는데, 간주(SCHEDULE, #285) 날은
+     * 근무일정만으로 근무시간이 나오므로 오지 않은 날까지 더하면 주 첫날부터 그 주 일정 전체가 누적으로 보인다.
+     * 앞날을 빼도 지난 날의 연장 구분은 바뀌지 않는다(주 기준 초과는 날짜 순으로 쌓인다).
+     */
+    private EmpWeek empWeek(Employee e, WorkHoursService.WeekInputs week, Limits limits, LocalDate today) {
+        return toEmpWeek(e, workHours.computeWeek(e.getEmpId(), week), limits, today);
+    }
+
+    private EmpWeek toEmpWeek(Employee e, List<DailyWorkSummaryRow> all, Limits limits, LocalDate today) {
+        List<DailyWorkSummaryRow> rows = all.stream().filter(r -> !r.workDate().isAfter(today)).toList();
+        Week w = WeeklyHoursMonitor.judge(rows, limits);
         return new EmpWeek(e.getEmpId(), e.getEmpNo(), e.getName(), e.getCurrentDeptId(), w);
     }
 

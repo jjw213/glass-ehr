@@ -135,6 +135,10 @@ public class MobileGpsService {
         if (src == Source.IOS || src == Source.ANDROID) {
             throw AttendanceException.badRequest(NOT_APP);
         }
+        if (src == Source.IMPORT) {
+            // #356: 가져온 기록은 외부 근태 가져오기 확정으로만 만든다.
+            throw AttendanceException.badRequest("가져온 기록은 출퇴근 버튼으로 남길 수 없어요");
+        }
         long empId = e.getEmpId();
         VersionView v = gpsPolicy(enterCd, empId, today);
         if (v == null) {

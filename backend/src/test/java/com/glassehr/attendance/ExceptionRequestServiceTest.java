@@ -60,6 +60,7 @@ class ExceptionRequestServiceTest {
     private AttendanceRecordPolicyService policies;
     private WorkPeriodStore periodStore;
     private ExceptionRequestService service;
+    private final AttendanceTypeRequestRepository typeRequests = mock(AttendanceTypeRequestRepository.class);
 
     private final AuthUser self = new AuthUser("T001", ENTER, ENTER, "user5", 5L, Set.of(),
             Set.of(Permission.EMP_READ_SELF), Set.of(), "127.0.0.1");
@@ -129,7 +130,21 @@ class ExceptionRequestServiceTest {
         when(periodStore.stage(any(), any(), any())).thenReturn(Optional.empty());
         when(periodStore.lockStage(any(), any(), any(), any())).thenReturn("OPEN");
         service = new ExceptionRequestService(requests, cancels, codes, employees, approvals, policies,
-                new WorkPeriodGuard(periodStore), Clock.fixed(NOW, ZoneOffset.UTC));
+                new WorkPeriodGuard(periodStore), typeRequests, Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    @Test
+    void 같은_날_근태_구분_신청이_있으면_결근_신청을_거부한다() {
+        AttendanceTypeRequest trip = new AttendanceTypeRequest(ENTER, 5L, "BIZ_TRIP", DAY, DAY,
+                com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, "부산", "출장", null, null,
+                DAY.atStartOfDay());
+        when(typeRequests.findOverlapping(ENTER, 5L, DAY, DAY, AttendanceTypeRequestService.ACTIVE))
+                .thenReturn(List.of(trip));
+        assertThatThrownBy(() -> service.create(self, req("ABSENT", null, "개인 사정")))
+                .isInstanceOf(AttendanceException.class)
+                .extracting(x -> ((AttendanceException) x).status()).isEqualTo(HttpStatus.CONFLICT);
+        // 지각은 근태 구분과 함께 둘 수 있다(근태 구분 쪽 검사도 결근만 본다).
+        assertThat(service.create(self, req("LATE", 30, "병원")).approvalId()).isEqualTo(300L);
     }
 
     private AttendanceExceptionRequest approvedRequest() {

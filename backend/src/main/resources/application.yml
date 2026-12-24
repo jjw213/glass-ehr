@@ -96,6 +96,47 @@ glassehr:
   agreement:
     expiry-alert-days: ${AGREEMENT_EXPIRY_ALERT_DAYS:30}
     max-file-bytes: ${AGREEMENT_MAX_FILE_BYTES:10485760}
+  # 법인 이미지(#370, 회사 로고·직인) 상한. 법정 수치가 아니라 운영 값이다. 증명서(A4, 300dpi) 머리의 로고·직인은
+  # 가로세로 수백 px 이면 충분하고, 2000px·1MB 면 인쇄 품질을 지키면서 DB(BLOB)·문서 생성 부담을 작게 둔다.
+  # 가로세로는 픽셀을 풀기 전에 확인한다(압축 폭탄 방지). 크기는 다시 인코딩한 저장 결과에도 적용한다.
+  enter-image:
+    max-bytes: ${ENTER_IMAGE_MAX_BYTES:1048576}
+    max-width: ${ENTER_IMAGE_MAX_WIDTH:2000}
+    max-height: ${ENTER_IMAGE_MAX_HEIGHT:2000}
+  # 화면 디자인 제품 기본값(#390). 법인 설정(enter_setting '화면 디자인' 묶음)으로 회사 기본값을 바꾼다.
+  # scene: 0 = 노을, 1 = 새벽, 2 = 밤. night: 1 = 야간 모드. personal-allowed: 1 = 개인 변경 허용, 0 = 회사 디자인으로 고정.
+  # accent(#392): 기본 강조색 RGB 정수(16742959 = #ff7a2f 노을 주황). glass: 0 = 투명, 1 = 보통, 2 = 진하게. font-size: 0 = 보통, 1 = 크게.
+  design:
+    scene: 0
+    night: 0
+    accent: 16742959
+    glass: 1
+    font-size: 0
+    personal-allowed: 1
+    photo-allowed: 1
+  # 배경 사진(#391, 회사 앱·로그인 배경과 개인 사진). 법정 수치가 아니라 운영 값이다.
+  # 브라우저가 올리기 전에 긴 변 2560px(QHD 화면 너비) 이하로 줄여 보내고, 서버는 같은 상한과 용량을 다시 검사한다.
+  # min-dim-pct: 사진 위 어두운 막의 최소값(%). 거의 흰 사진(#FFFFFF)에 검은 막 65% 를 깔면 배경 밝기가 sRGB 0.35 로
+  # 흰 글자와 흐린 흰 글자(--text-2, 72%) 대비가 4.5:1 을 넘는다(WCAG 2.1 성공 기준 1.4.3 '명도 대비(최소)').
+  # 사진을 쓰면 글래스 카드도 어둡게 깐다. 계산·검증: frontend/src/lib/backgroundPhoto.ts(테스트 포함).
+  # 용량을 키우면 spring.servlet.multipart 한도(11MB)도 함께 키운다.
+  background-photo:
+    max-bytes: ${BACKGROUND_PHOTO_MAX_BYTES:8388608}
+    max-long-side: ${BACKGROUND_PHOTO_MAX_LONG_SIDE:2560}
+    min-dim-pct: ${BACKGROUND_PHOTO_MIN_DIM_PCT:65}
+    cleanup-cron: ${BACKGROUND_PHOTO_CLEANUP_CRON:0 20 3 * * *}
+  # 문서 종류별 법인 로고·직인 표시 기본값(#371, 1 = 표시, 0 = 안 함). 법인 설정(enter_setting)으로 바꾼다. 회사 운영 설정.
+  # seal-self-issue: 1 이면 사원 셀프 발급 문서에도 직인을 넣고, 0 이면 담당자 발급에만 넣는다.
+  document-image:
+    logo-employment-cert: 1
+    seal-employment-cert: 1
+    logo-career-cert: 1
+    seal-career-cert: 1
+    logo-use-cert: 1
+    seal-use-cert: 1
+    logo-hr-card: 1
+    seal-hr-card: 0
+    seal-self-issue: 1
   # 주 52시간 모니터링(#31) 경고 기준: 주간 한도(legal_rate 제50조 제1항 + 제53조 제1항)까지 남은 분이 이 값 이하이면
   # 본인·부서장 화면에 '한도 근접'으로 강조한다. 법정 수치가 아니라 회사 운영 설정이다(기본 240분 = 4시간).
   attendance:
@@ -104,6 +145,17 @@ glassehr:
     # 근로기준법은 1주의 시작 요일을 정하지 않는다(제2조 제1항 제7호). 법인별 값은 회사 설정 화면에서 바꾼다.
     week-start-day: ${WEEK_START_DAY:1}
     week-start-transition: ${WEEK_START_TRANSITION:0}
+    # 외부 근태 가져오기(#356): 같은 날 직접 찍은 웹·모바일 기록과 가져온 기록이 함께 있을 때.
+    # 0 = 가져온 기록 사용(직접 찍은 기록은 남기고 집계에서 뺌, 외부 시스템이 원장), 1 = 직접 찍은 기록 우선(가져온 행 건너뜀), 2 = 오류로 막음.
+    import-punch-conflict: ${ATTENDANCE_IMPORT_PUNCH_CONFLICT:0}
+    # 외부 근태 가져오기 2(#357). 연장 승인 0 = 승인 열 Y면 승인된 신청 등록, 1 = 가져오지 않음, 2 = 가져온 날 미승인 표시 안 함.
+    import-overtime-approval: ${ATTENDANCE_IMPORT_OVERTIME_APPROVAL:0}
+    # 간주 0 = 그 날만 간주 인정, 1 = 근무정책 실적 방식이 간주인 사원만.
+    import-deemed: ${ATTENDANCE_IMPORT_DEEMED:0}
+    # 휴가 잔여 0 = 원장에서 차감, 1 = 차감 없이 기록만.
+    import-leave-deduct: ${ATTENDANCE_IMPORT_LEAVE_DEDUCT:0}
+    # 잔여 부족 0 = 그 행 거부, 1 = 경고 후 확정 허용.
+    import-leave-shortage: ${ATTENDANCE_IMPORT_LEAVE_SHORTAGE:0}
   # 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 감사 기록용 회사 설정이다. 법인별 값은 회사 설정 화면에서 바꾼다.
   appointment:
     cancel-reason-required: ${APPOINTMENT_CANCEL_REASON_REQUIRED:1}
@@ -114,6 +166,12 @@ glassehr:
     comp-default-method: ${OVERTIME_COMP_DEFAULT_METHOD:0}
     comp-emp-choice: ${OVERTIME_COMP_EMP_CHOICE:0}
     comp-leave-valid-days: ${COMP_LEAVE_VALID_DAYS:365}
+    # 연장·휴일근로 신청 시점(#372). request-timing: 0 = 사전만, 1 = 사후도 허용. post-deadline-days: 사후 신청 기한(근무일로부터 일수).
+    # post-no-record: 출퇴근 기록 없는 날 사후 신청 0 = 거부, 1 = 허용·경고. post-approval-line: 0 = 사전과 같은 결재선, 1 = 사후용 결재선.
+    request-timing: ${OVERTIME_REQUEST_TIMING:0}
+    post-deadline-days: ${OVERTIME_POST_DEADLINE_DAYS:7}
+    post-no-record: ${OVERTIME_POST_NO_RECORD:0}
+    post-approval-line: ${OVERTIME_POST_APPROVAL_LINE:0}
   # 로그인(#76). 비밀번호가 이 횟수만큼 연속으로 틀리면 lock-duration 동안 잠근다. 법정 수치가 아니라 운영 설정이다
   # (개인정보의 안전성 확보조치 기준은 '일정 횟수 이상 인증 실패 시 접근 제한'만 요구한다, docs/auth-design.md 8장).
   # demo-password 는 개발·시연용 데모 계정(DemoAccountSeeder) 비밀번호다. 운영에서는 비워 둔다.

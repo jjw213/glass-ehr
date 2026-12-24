@@ -59,6 +59,34 @@ class EnterSettingServiceTest {
         // #355 주 시작 요일(1~7, 기본 월요일)·변경 주 처리(0~1)
         m.put(EnterSettingKey.WEEK_START_DAY, 1);
         m.put(EnterSettingKey.WEEK_START_TRANSITION, 0);
+        // #372 연장근로 신청 시점·기록 없는 날·사후 결재선(0/1), 사후 신청 기한(0~31)
+        m.put(EnterSettingKey.OVERTIME_REQUEST_TIMING, 0);
+        m.put(EnterSettingKey.OVERTIME_POST_NO_RECORD, 0);
+        m.put(EnterSettingKey.OVERTIME_POST_APPROVAL_LINE, 0);
+        m.put(EnterSettingKey.OVERTIME_POST_DEADLINE_DAYS, 7);
+        // #356 외부 근태 가져오기 겹침 처리(0~2)
+        m.put(EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT, 0);
+        // #357 외부 근태 가져오기 2(0~2, 0~1)
+        m.put(EnterSettingKey.ATTENDANCE_IMPORT_OVERTIME_APPROVAL, 0);
+        m.put(EnterSettingKey.ATTENDANCE_IMPORT_DEEMED, 0);
+        m.put(EnterSettingKey.ATTENDANCE_IMPORT_LEAVE_DEDUCT, 0);
+        m.put(EnterSettingKey.ATTENDANCE_IMPORT_LEAVE_SHORTAGE, 0);
+        // #371 문서 로고·직인 표시·셀프 발급 직인 포함도 0~1 범위
+        for (EnterSettingKey k : EnterSettingKey.values()) {
+            if (k.name().startsWith("DOC_LOGO_") || k.name().startsWith("DOC_SEAL_")) {
+                m.put(k, 1);
+            }
+        }
+        // #390 화면 디자인(장면 0~2, 야간·개인 변경 허용 0~1)
+        m.put(EnterSettingKey.DESIGN_SCENE, 0);
+        m.put(EnterSettingKey.DESIGN_NIGHT, 0);
+        m.put(EnterSettingKey.DESIGN_PERSONAL_ALLOWED, 1);
+        // #391 개인 사진 허용 0~1
+        m.put(EnterSettingKey.DESIGN_PHOTO_ALLOWED, 1);
+        // #392 테마(강조색 RGB 정수 #ff7a2f, 유리 보통, 글자 보통)
+        m.put(EnterSettingKey.DESIGN_ACCENT, 0xff7a2f);
+        m.put(EnterSettingKey.DESIGN_GLASS, 1);
+        m.put(EnterSettingKey.DESIGN_FONT_SIZE, 0);
         return m;
     }
 

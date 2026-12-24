@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createMockApis, hm, minutesBetween, plannedMinutes, seoulNowLocal, toOvertimeBody, validateOvertime,
-  type OvertimeInput,
+  type OvertimeInput, type OvertimeRequestView,
 } from '../api/overtime';
 import { navFor } from '../nav';
 import { ApprovalInbox } from './ApprovalInboxPage';
@@ -48,6 +48,22 @@ describe('연장·휴일근로 신청 입력 검사', () => {
     expect(validateOvertime({ ...base, reason: 'x'.repeat(501) }, NOW)).toBe('사유는 500자 이내로 써 주세요');
     expect(validateOvertime(base, NOW)).toBeNull();
     expect(toOvertimeBody(base).reason).toBe('마감');
+  });
+
+  it('사후 허용 법인(#372)은 기한 안의 끝난 근로를 받는다', () => {
+    const post = { postAllowed: true, postDeadlineDays: 7 };
+    const past = { ...base, startAt: '2099-03-09T19:00', endAt: '2099-03-09T21:00', breakMinutes: 0 };
+    expect(validateOvertime(past, NOW)).toBe('사전 신청만 할 수 있어요. 시작 시각을 지금 이후로 정해 주세요');
+    expect(validateOvertime(past, NOW, post)).toBeNull();
+    // 경계: 3월 3일(오늘 − 7일)은 받고 3월 2일은 거부
+    expect(validateOvertime({ ...past, startAt: '2099-03-03T19:00', endAt: '2099-03-03T21:00' }, NOW, post)).toBeNull();
+    expect(validateOvertime({ ...past, startAt: '2099-03-02T19:00', endAt: '2099-03-02T21:00' }, NOW, post))
+      .toBe('사후 신청은 근무일로부터 7일 이내(2099-03-03부터)만 할 수 있어요');
+    // 끝나지 않은 근로
+    expect(validateOvertime({ ...past, startAt: '2099-03-10T07:00', endAt: '2099-03-10T10:00' }, NOW, post))
+      .toBe('사후 신청은 끝난 근로만 신청할 수 있어요. 종료 시각을 지금 이전으로 정해 주세요');
+    // 월을 넘는 기한
+    expect(validateOvertime({ ...past, startAt: '2099-02-28T19:00', endAt: '2099-02-28T21:00' }, '2099-03-01T09:00', post)).toBeNull();
   });
 
   it('지금 시각은 Asia/Seoul 기준이다', () => {
@@ -96,6 +112,39 @@ describe('신청 화면과 결재함', () => {
     expect(row.textContent).toContain('휴일근로');
     expect(row.textContent).toContain('4시간');
     expect(row.textContent).toContain('결재 중');
+  });
+
+  it('사전만 법인은 사후 안내가 없고, 사후 허용 법인은 기한 안내와 사전/사후 구분을 보여 준다', async () => {
+    const pre = createMockApis().overtime;
+    await act(async () => { root.render(<OvertimeWorkspace api={pre} now={() => NOW} />); });
+    await flush();
+    expect(host.querySelector('.ot-form__note')).toBeNull();
+
+    const { overtime } = createMockApis(undefined, { postAllowed: true, postDeadlineDays: 7 });
+    const view: OvertimeRequestView = {
+      requestId: 1, empId: 1, workKind: 'OVERTIME', workDate: '2099-03-09', startAt: '2099-03-09T19:00:00', endAt: '2099-03-09T21:00:00',
+      breakMinutes: 0, plannedMinutes: 120, reason: '장애 대응', status: 'IN_PROGRESS', requestedAt: '2099-03-10T09:00:00', decidedAt: null,
+      approvalId: 2, compMethod: 'PREMIUM', post: true, noRecord: true,
+    };
+    const create = vi.spyOn(overtime, 'create').mockResolvedValue(view);
+    vi.spyOn(overtime, 'mine').mockResolvedValueOnce([]).mockResolvedValue([view]);
+    await act(async () => { root.render(<OvertimeWorkspace api={overtime} now={() => NOW} />); });
+    await flush();
+    expect(host.querySelector('.ot-form__note')?.textContent).toContain('근무일로부터 7일 이내(2099-03-03부터)');
+    const form = host.querySelector<HTMLFormElement>('form')!;
+    await act(async () => {
+      type(form.querySelector<HTMLInputElement>('input[aria-label="시작 날짜"]')!, '2099-03-09');
+      type(form.querySelector<HTMLInputElement>('input[aria-label="시작 시각"]')!, '19:00');
+      type(form.querySelector<HTMLInputElement>('input[aria-label="종료 날짜"]')!, '2099-03-09');
+      type(form.querySelector<HTMLInputElement>('input[aria-label="종료 시각"]')!, '21:00');
+      type(fieldOf(form, '사유'), '장애 대응');
+    });
+    await act(async () => { form.requestSubmit(); });
+    await flush();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ startAt: '2099-03-09T19:00', endAt: '2099-03-09T21:00' }));
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('사후 신청했어요');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('기록 없음');
+    expect(host.querySelector('tbody tr td[data-label="신청 시점"]')?.textContent).toBe('사후');
   });
 
   it('입력이 틀리면 서버에 보내지 않고, 서버 오류는 그대로 보인다', async () => {

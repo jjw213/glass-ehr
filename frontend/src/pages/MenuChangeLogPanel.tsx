@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { LuRefreshCw } from 'react-icons/lu';
 import { CHANGE_KINDS, type ChangeKind, type ChangePage, type ChangeQuery, type ChangeValue, type MenuApi } from '../api/menus';
 import { Actions, Card, CardHead, DateField } from '../components/ui';
+import { NAV } from '../nav';
 
 /** 전후 JSON 을 한 줄 글로. null = 없음(추가·삭제). */
 export function summarize(v: ChangeValue): string {
@@ -11,6 +12,38 @@ export function summarize(v: ChangeValue): string {
     return Object.entries(v).map(([k, x]) => `${k}: ${typeof x === 'object' && x !== null ? `[${summarize(x)}]` : x === null ? '기본' : String(x)}`).join(' · ');
   }
   return String(v);
+}
+
+interface GroupOrder { groupId: number; screenIds: string[] }
+const isOrder = (v: unknown): v is GroupOrder[] =>
+  Array.isArray(v) && (v as unknown[]).every((x) => {
+    const o = x as Partial<GroupOrder> | null;
+    return typeof o === 'object' && o !== null && typeof o.groupId === 'number' && Array.isArray(o.screenIds);
+  });
+const screenName = (id: string) => NAV.find((n) => n.id === id)?.label ?? id;
+
+/** 두 목록에서 앞뒤로 같은 부분을 뺀, 실제로 달라진 구간. */
+function changedSpan<T>(a: T[], b: T[]): [T[], T[]] {
+  let s = 0;
+  while (s < a.length && s < b.length && a[s] === b[s]) s += 1;
+  let e = 0;
+  while (e < a.length - s && e < b.length - s && a[a.length - 1 - e] === b[b.length - 1 - e]) e += 1;
+  return [a.slice(s, a.length - e), b.slice(s, b.length - e)];
+}
+
+/** 메뉴 순서 전후에서 달라진 곳만 화면 이름으로. 서버는 전체 순서를 남기므로 그대로 보이면 길고 읽기 어렵다. */
+export function summarizeOrder(before: ChangeValue, after: ChangeValue, groupName: (id: number) => string): [string, string] | null {
+  if (!isOrder(before) || !isOrder(after)) return null;
+  const lines: [string, string][] = [];
+  const text = (names: string[]) => (names.length ? names.join(' › ') : '(없음)');
+  const [gb, ga] = changedSpan(before.map((g) => g.groupId), after.map((g) => g.groupId));
+  if (gb.length || ga.length) lines.push([`대메뉴: ${text(gb.map(groupName))}`, `대메뉴: ${text(ga.map(groupName))}`]);
+  for (const g of after) {
+    const [sb, sa] = changedSpan(before.find((x) => x.groupId === g.groupId)?.screenIds ?? [], g.screenIds);
+    if (sb.length || sa.length) lines.push([`${groupName(g.groupId)}: ${text(sb.map(screenName))}`, `${groupName(g.groupId)}: ${text(sa.map(screenName))}`]);
+  }
+  if (!lines.length) return ['바뀐 순서 없음', '바뀐 순서 없음'];
+  return [lines.map((l) => l[0]).join(' / '), lines.map((l) => l[1]).join(' / ')];
 }
 
 const fmtTime = (iso: string) => iso.replace('T', ' ').slice(0, 19);
@@ -27,6 +60,7 @@ export function MenuChangeLogPanel({ api, defaultKind = '' }: { api: MenuApi; de
   const [data, setData] = useState<ChangePage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [groupNames, setGroupNames] = useState<Record<number, string>>({});
 
   useEffect(() => {
     let alive = true;
@@ -37,6 +71,18 @@ export function MenuChangeLogPanel({ api, defaultKind = '' }: { api: MenuApi; de
     ).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [api, query, reload]);
+
+  // 순서 기록에는 대메뉴 번호만 있어 지금 이름을 찾아 쓴다. 지워졌거나 못 읽으면 번호로 보인다.
+  const hasOrder = data?.items.some((r) => r.targetKind === 'MENU_ORDER') ?? false;
+  useEffect(() => {
+    if (!hasOrder) return;
+    let alive = true;
+    api.admin().then(
+      (m) => { if (alive) setGroupNames(Object.fromEntries(m.groups.map((g) => [g.groupId, g.name]))); },
+      () => { /* 이름 없이 번호로 보인다 */ },
+    );
+    return () => { alive = false; };
+  }, [api, hasOrder]);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -82,16 +128,19 @@ export function MenuChangeLogPanel({ api, defaultKind = '' }: { api: MenuApi; de
               <tr><th>일시</th><th>바꾼 사람</th><th>종류</th><th>대상</th><th>전</th><th>후</th></tr>
             </thead>
             <tbody>
-              {data.items.map((r) => (
+              {data.items.map((r) => {
+                const order = r.targetKind === 'MENU_ORDER' ? summarizeOrder(r.before, r.after, (id) => groupNames[id] ?? `대메뉴 ${id}`) : null;
+                return (
                 <tr key={r.logId}>
                   <td className="nowrap table__main" data-label="일시">{fmtTime(r.changedAt)}</td>
                   <td data-label="바꾼 사람">{r.actorLoginId} <span className="muted sm">({r.actorEnterCd})</span></td>
                   <td data-label="종류">{CHANGE_KINDS[r.targetKind] ?? r.targetKind}</td>
-                  <td data-label="대상">{r.targetKey}</td>
-                  <td data-label="전">{summarize(r.before)}</td>
-                  <td data-label="후">{summarize(r.after)}</td>
+                  <td data-label="대상">{order ? '전체' : r.targetKey}</td>
+                  <td data-label="전">{order ? order[0] : summarize(r.before)}</td>
+                  <td data-label="후">{order ? order[1] : summarize(r.after)}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         ) : null}
