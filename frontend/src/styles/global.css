@@ -958,6 +958,8 @@ input[type='date'] { color-scheme: dark; }
 .dept strong { font-size: 15px; padding: 0 4px; }
 .dept > span { padding: 0 4px; }
 .dept__foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 0 4px; gap: 6px; }
+/* 외부 근태 매핑 창(#356): 안내 글·탭·입력·표 사이를 띄운다. */
+.ext-att-maps { display: grid; gap: 12px; min-width: 0; }
 .stack { display: flex; }
 .stack .avatar + .avatar { margin-left: -8px; }
 .stack .avatar { box-shadow: 0 0 0 2px rgba(40, 30, 26, 0.7); }

@@ -105,6 +105,11 @@ public class DataImportService {
         }
         long batchId = batches.create(enterCd, target.key(), fileName(fileName), items.size(), actor.actorId());
         batches.addItems(enterCd, batchId, items);
+        try {
+            target.afterConfirm(enterCd, batchId, p.items(), rows.stream().map(RowResult::rowNo).toList(), actor);
+        } catch (DataImportException e) {
+            throw new DataImportException(e.status(), e.getMessage() + " (아무 행도 등록하지 않았어요)");
+        }
         return new Confirmed(batchId, items.size(), items.stream().map(Item::refLabel).toList());
     }
 
@@ -131,7 +136,7 @@ public class DataImportService {
         }
         List<Item> items = batches.items(enterCd, batchId);
         try {
-            target.undoBatch(enterCd, items.stream()
+            target.undoBatch(enterCd, batchId, items.stream()
                     .map(it -> new ImportTarget.UndoItem(it.rowNo(), it.refId(), it.refLabel())).toList(), actor);
         } catch (DataImportException e) {
             throw new DataImportException(e.status(), e.getMessage() + " (아무것도 되돌리지 않았어요)");
@@ -204,8 +209,8 @@ public class DataImportService {
         if (dataRows.isEmpty() && fileErrors.isEmpty()) {
             fileErrors.add("등록할 행이 없어요");
         }
-        if (dataRows.size() > MAX_ROWS) {
-            fileErrors.add("한 번에 " + MAX_ROWS + "행까지 올릴 수 있어요(지금 " + dataRows.size() + "행). 파일을 나눠 주세요");
+        if (dataRows.size() > target.maxRows()) {
+            fileErrors.add("한 번에 " + target.maxRows() + "행까지 올릴 수 있어요(지금 " + dataRows.size() + "행). 파일을 나눠 주세요");
         }
         if (!fileErrors.isEmpty()) {
             return fail(fileErrors, dataRows.size(), shown);
