@@ -6,6 +6,7 @@ import { DASHBOARD, DEMO_LOGIN_ID, DEMO_THREADS, PAYSLIPS } from '../data/mock';
 import { EMP_DEPT_TREE } from '../data/employees';
 import { DEMO_EMPLOYEES } from '../data/org';
 import { toDepts, toSessionUser } from './bootstrap';
+import { demoDisplayApi } from './display';
 import { messageError } from './messages';
 import {
   ApiError, type Api, type AuthMe, type ChatMessage, type DashboardSummary, type EnterCompany,
@@ -125,6 +126,7 @@ export const mockApi: Api = {
       me: toSessionUser(auth, self, DEMO_COMPANIES), depts: toDepts(EMP_DEPT_TREE), dashboard,
       payslips: clone(PAYSLIPS), threads: listThreads(),
       companies: clone(DEMO_COMPANIES),
+      display: await demoDisplayApi.my(),
     };
   },
   async threads() { await wait(80); return listThreads(); },

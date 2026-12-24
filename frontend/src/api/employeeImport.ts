@@ -86,9 +86,11 @@ export async function downloadPost(path: string, body: unknown, fallback: string
   return { blob: await res.blob(), filename: filenameOf(res.headers.get('Content-Disposition'), fallback) };
 }
 
-export async function upload<T>(path: string, file: File): Promise<T> {
+/** multipart 로 file(없으면 빼고)과 fields(배경 사진 초점·어둡게 하기 등, #391)를 보낸다. */
+export async function upload<T>(path: string, file: Blob | null, fields: Record<string, string> = {}): Promise<T> {
   const form = new FormData();
-  form.append('file', file);
+  if (file) form.append('file', file, file instanceof File ? file.name : 'photo.jpg');
+  Object.entries(fields).forEach(([k, v]) => form.append(k, v));
   const res = await send(path, { method: 'POST', body: form });
   if (!res.ok) return fail(res);
   return res.json() as Promise<T>;

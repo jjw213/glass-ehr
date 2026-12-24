@@ -3,6 +3,7 @@
  * 메시지 대화방(/api/threads, #80)은 Spring 에서 받는다. Node /api/bootstrap 은 더 부르지 않는다(결재·휴가는 #79에서 Spring 으로 옮김).
  * 급여명세는 급여 모듈 전까지 쓰지 않는다(#81: payslips=null → 급여 화면 '준비 중').
  */
+import type { DisplayPref } from './display';
 import { flattenDepts, seoulToday, type DeptNode, type EmployeeSummary, type OrgTree } from './employees';
 import {
   canSeeDashboard, canSwitchEnter, DEPT_COLORS, menuRole,
@@ -58,10 +59,12 @@ export async function loadAppData(get: Get): Promise<AppData> {
   ]);
   // 사원 목록은 권한에 맞게 서버가 거른다(일반 사원은 본인만). 요약은 볼 권한이 있을 때만 부른다(없으면 403).
   // 그룹 관리자의 전환 목록은 세션 고객사의 법인만 주는 /auth/switch-enters 에서 받는다(#152).
-  const [list, dashboard, companies] = await Promise.all([
+  // 화면 설정(#390)은 첫 화면부터 저장한 배경으로 그리도록 함께 받는다. 실패해도 로그인은 이어 가고 제품 기본값을 쓴다.
+  const [list, dashboard, companies, display] = await Promise.all([
     auth.empId == null ? Promise.resolve<EmployeeSummary[]>([]) : get<EmployeeSummary[]>('/employees'),
     canSeeDashboard(auth.permissions) ? get<DashboardSummary>('/dashboard/summary') : Promise.resolve(null),
     get<EnterCompany[]>(canSwitchEnter(auth.permissions) ? '/auth/switch-enters' : '/enter-companies'),
+    get<DisplayPref>('/me/display').catch(() => undefined),
   ]);
   const self = list.find((e) => e.empId === auth.empId);
   // 급여명세서는 급여 모듈에서 새로 만든다(#81). 휴가·결재는 화면이 Spring API를 직접 부른다(#79).
@@ -70,5 +73,6 @@ export async function loadAppData(get: Get): Promise<AppData> {
     depts: toDepts(tree.roots),
     dashboard,
     payslips: null, threads, companies,
+    ...(display ? { display } : {}),
   };
 }

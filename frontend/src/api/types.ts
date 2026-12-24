@@ -1,5 +1,6 @@
 import type { ChatMessage, MessagePage, MessageThread } from './messages';
 import type { SupportStatus } from './supportLogin';
+import type { DisplayPref } from './display';
 
 export type { ChatMessage, MessagePage, MessageThread, ThreadMember } from './messages';
 
@@ -93,6 +94,8 @@ export interface AppData {
   payslips: Payslip[] | null;
   /** 사용 중 법인 목록(#120). 상단 법인 이름과 그룹 관리자 법인 전환 메뉴에 쓴다. */
   companies: EnterCompany[];
+  /** 내 화면 설정(#390, GET /api/me/display). 없으면(받지 못함·비밀번호 변경 세션) 제품 기본값. */
+  display?: DisplayPref;
 }
 
 /** 요약 API 를 볼 수 있는 권한(서버 DashboardController 와 같게). */

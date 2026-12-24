@@ -72,11 +72,11 @@ public class EnterImageService {
     }
 
     /** 받는 형식. 매직 바이트로만 판정한다. */
-    enum Format {
+    public enum Format {
         PNG("image/png", "png", new byte[] {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}),
         JPEG("image/jpeg", "jpeg", new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF});
 
-        final String mimeType;
+        public final String mimeType;
         final String imageIoName;
         private final byte[] magic;
 
@@ -86,7 +86,7 @@ public class EnterImageService {
             this.magic = magic;
         }
 
-        static Optional<Format> detect(byte[] b) {
+        public static Optional<Format> detect(byte[] b) {
             for (Format f : values()) {
                 if (b.length >= f.magic.length && Arrays.equals(b, 0, f.magic.length, f.magic, 0, f.magic.length)) {
                     return Optional.of(f);
@@ -207,24 +207,28 @@ public class EnterImageService {
     private record Encoded(byte[] bytes, int width, int height) {
     }
 
-    /** 머리에서 가로세로를 먼저 확인하고, 픽셀을 풀어 같은 형식으로 다시 쓴다(메타데이터 없이). */
-    private Encoded reencode(byte[] raw, Format format, Kind k) {
-        BufferedImage img;
+    /** 픽셀을 풀기 전 머리에서 읽은 가로세로 검사. 넘으면 {@link ImageException} 을 던진다. */
+    @FunctionalInterface
+    public interface HeaderCheck {
+        void check(int width, int height);
+    }
+
+    /**
+     * 머리에서 가로세로를 먼저 읽어 {@code check} 로 확인한 뒤에만 픽셀을 푼다(압축 폭탄 방지).
+     * 배경 사진(#391)도 이 검사를 함께 쓴다. 못 읽으면 {@code unreadable} 이 만든 예외를 던진다.
+     */
+    public static BufferedImage decode(byte[] raw, Format format, HeaderCheck check,
+            java.util.function.Supplier<ImageException> unreadable) {
         try (ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(raw))) {
             Iterator<ImageReader> readers = ImageIO.getImageReadersByFormatName(format.imageIoName);
             if (in == null || !readers.hasNext()) {
-                throw unreadable(k);
+                throw unreadable.get();
             }
             ImageReader reader = readers.next();
             try {
                 reader.setInput(in, true, true);
-                int w = reader.getWidth(0);
-                int h = reader.getHeight(0);
-                if (w > maxWidth || h > maxHeight) {
-                    throw new ImageException(HttpStatus.BAD_REQUEST, k.label + " 이미지는 가로 " + maxWidth + "px, 세로 "
-                            + maxHeight + "px 이하만 올릴 수 있어요(올린 이미지 " + w + "×" + h + "px)");
-                }
-                img = reader.read(0);
+                check.check(reader.getWidth(0), reader.getHeight(0));
+                return reader.read(0);
             } finally {
                 reader.dispose();
             }
@@ -233,12 +237,18 @@ public class EnterImageService {
                 throw ie;
             }
             // 머리만 맞고 몸통이 깨진 파일, ImageIO 가 못 읽는 CMYK JPEG 등
-            throw unreadable(k);
+            throw unreadable.get();
         }
+    }
+
+    /**
+     * 픽셀만 새 그림(PNG 는 ARGB, JPEG 는 RGB)에 옮겨 메타데이터 없이 다시 쓴다. 원본의 EXIF(위치 정보 포함)·텍스트 청크·ICC 는
+     * 옮기지 않는다. Graphics2D 대신 픽셀 복사: 그래픽 환경(폰트 라이브러리 등)이 없는 서버에서도 돈다.
+     */
+    public static byte[] encode(BufferedImage img, Format format, float jpegQuality) {
         // PNG 는 투명도를 살리고, JPEG 는 RGB 로 맞춘다(팔레트·회색조 등 원본 색 모델에 기대지 않음).
         BufferedImage target = new BufferedImage(img.getWidth(), img.getHeight(),
                 format == Format.PNG ? BufferedImage.TYPE_INT_ARGB : BufferedImage.TYPE_INT_RGB);
-        // Graphics2D 대신 픽셀 복사: 그래픽 환경(폰트 라이브러리 등)이 없는 서버에서도 돈다.
         int w = img.getWidth();
         int h = img.getHeight();
         target.setRGB(0, 0, w, h, img.getRGB(0, 0, w, h, null, 0, w), 0, w);
@@ -249,7 +259,7 @@ public class EnterImageService {
             ImageWriteParam param = writer.getDefaultWriteParam();
             if (format == Format.JPEG) {
                 param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
-                param.setCompressionQuality(JPEG_QUALITY);
+                param.setCompressionQuality(jpegQuality);
             }
             // 메타데이터 null = 원본 메타데이터를 옮기지 않는다.
             writer.write(null, new IIOImage(target, null, null), param);
@@ -258,7 +268,19 @@ public class EnterImageService {
         } finally {
             writer.dispose();
         }
-        byte[] clean = out.toByteArray();
+        return out.toByteArray();
+    }
+
+    /** 머리에서 가로세로를 먼저 확인하고, 픽셀을 풀어 같은 형식으로 다시 쓴다(메타데이터 없이). */
+    private Encoded reencode(byte[] raw, Format format, Kind k) {
+        BufferedImage img = decode(raw, format, (w, h) -> {
+            if (w > maxWidth || h > maxHeight) {
+                throw new ImageException(HttpStatus.BAD_REQUEST, k.label + " 이미지는 가로 " + maxWidth + "px, 세로 "
+                        + maxHeight + "px 이하만 올릴 수 있어요(올린 이미지 " + w + "×" + h + "px)");
+            }
+        }, () -> unreadable(k));
+        BufferedImage target = img;
+        byte[] clean = encode(img, format, JPEG_QUALITY);
         if (clean.length > maxBytes) {
             // 다시 인코딩하면서 커진 경우(예: 강하게 압축된 JPEG). 상한은 저장 크기에도 지킨다.
             throw new ImageException(HttpStatus.PAYLOAD_TOO_LARGE, k.label + " 이미지가 다시 저장하면 "
@@ -281,7 +303,7 @@ public class EnterImageService {
         return new LogView(r.logId(), r.kind(), label, r.action(), r.byteSize(), r.actedBy(), r.actedAt());
     }
 
-    static String sha256(byte[] b) {
+    public static String sha256(byte[] b) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(b));
         } catch (NoSuchAlgorithmException e) {

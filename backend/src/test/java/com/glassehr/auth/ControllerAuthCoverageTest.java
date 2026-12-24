@@ -72,6 +72,8 @@ class ControllerAuthCoverageTest {
                 "SsoController.start", "SsoController.callback",
                 // 로그인 화면 비밀번호 찾기(#257) — 고객사는 로그인 전 식별로만, 계정은 메일 토큰으로만 정한다
                 "PasswordResetController.available", "PasswordResetController.request",
-                "PasswordResetController.rule", "PasswordResetController.confirm");
+                "PasswordResetController.rule", "PasswordResetController.confirm",
+                // 로그인 화면 배경(#391) — 고객사는 로그인 전 식별(회사 코드)로만 정하고 그 법인 배경만 준다
+                "BackgroundPhotoController.login", "BackgroundPhotoController.loginContent");
     }
 }
