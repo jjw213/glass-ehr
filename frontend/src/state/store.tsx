@@ -348,6 +348,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   // 화면 설정 저장은 바꾼 순서대로 하나씩 보낸다. 병렬로 보내면 늦게 끝난 앞 요청이 마지막 선택을 서버에서 덮어쓸 수 있다.
   const displaySaveRef = useRef<Promise<void>>(Promise.resolve());
+  // 바꿀 때마다 늘리는 순번. 응답을 화면에 적용할지는 값이 아니라 이 순번으로 판단한다(같은 값으로 돌아온 경우 대비).
+  const displaySeqRef = useRef(0);
   const setDisplay = useCallback((next: { scene: SceneId; night: boolean }) => {
     const prev = displayRef.current;
     if (!prev.editable) {
@@ -358,13 +360,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     // 바로 바꿔 보여 주고 서버에 저장한다. 실패하면 이전 값으로 되돌린다.
     applyDisplay({ ...prev, ...next });
     const gen = displayGenRef.current;
+    const seq = ++displaySeqRef.current;
     const run = async () => {
       if (gen !== displayGenRef.current) return; // 세션이 바뀌었으면 앞 사용자의 선택을 새 세션으로 보내지 않는다
       const saved = await guard(() => displayApi.save(next));
       if (gen !== displayGenRef.current) return; // 응답이 오는 사이 세션이 바뀌었으면 적용하지 않는다
       if (saved) displayConfirmedRef.current = saved;
-      const cur = displayRef.current;
-      if (cur.scene !== next.scene || cur.night !== next.night) return; // 그사이 또 바꿨으면 뒤 요청 결과에 맡긴다
+      if (seq !== displaySeqRef.current) return; // 그사이 또 바꿨으면 뒤 요청 결과에 맡긴다
       applyDisplay(saved ?? displayConfirmedRef.current);
     };
     displaySaveRef.current = displaySaveRef.current.then(run, run);

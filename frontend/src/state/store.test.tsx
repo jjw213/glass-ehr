@@ -221,6 +221,7 @@ describe('StoreProvider 화면 설정(#390)', () => {
         <button onClick={() => setDisplay({ scene: 'dawn', night: false })}>dawn</button>
         <button onClick={() => setNight(true)}>night</button>
         <button onClick={() => void signOut()}>logout</button>
+        <button onClick={() => setNight(false)}>day</button>
       </>
     );
   }
@@ -304,6 +305,30 @@ describe('StoreProvider 화면 설정(#390)', () => {
     await act(async () => { host.querySelectorAll('button')[2].click(); });
     await act(async () => { pending[0](true); });
     await act(async () => { pending[1](false); });
+    expect(host.querySelector('p')?.textContent).toBe('in|dawn|day|free');
+  });
+
+  it('같은 값으로 돌아오는 동안 앞 요청만 실패해도 마지막 선택을 되돌리지 않는다', async () => {
+    const pending: Array<(ok: boolean) => void> = [];
+    let stored: { scene: string; night: boolean } | null = null;
+    vi.spyOn(displayApi, 'save').mockImplementation((p) => new Promise((resolve, reject) => {
+      pending.push((ok) => {
+        if (!ok) { reject(new ApiError(500, '저장 실패')); return; }
+        stored = p;
+        resolve({ ...p, locked: false, editable: true });
+      });
+    }));
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    // 새벽 → 야간 켜기 → 야간 끄기(첫 요청과 같은 값으로 돌아옴)
+    await act(async () => { host.querySelectorAll('button')[1].click(); });
+    await act(async () => { host.querySelectorAll('button')[2].click(); });
+    await act(async () => { host.querySelectorAll('button')[4].click(); });
+    expect(host.querySelector('p')?.textContent).toBe('in|dawn|day|free');
+    await act(async () => { pending[0](false); });
+    expect(host.querySelector('p')?.textContent).toBe('in|dawn|day|free');
+    await act(async () => { pending[1](true); });
+    await act(async () => { pending[2](true); });
+    expect(stored).toEqual({ scene: 'dawn', night: false });
     expect(host.querySelector('p')?.textContent).toBe('in|dawn|day|free');
   });
 
