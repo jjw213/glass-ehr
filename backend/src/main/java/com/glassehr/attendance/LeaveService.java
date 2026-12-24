@@ -98,6 +98,7 @@ public class LeaveService {
     private final StatutoryLeaveLegalRates statutoryRates;
     private final FamilyLeaveService familyLeave;
     private final LeaveGrantService grants;
+    private final AttendanceTypeRequestRepository typeRequests;
     private final Clock clock;
 
     @Autowired
@@ -105,16 +106,17 @@ public class LeaveService {
             EmployeeRepository employees, CommonCodeRepository codes, AttendanceLeaveTypeRepository leaveTypes,
             WorkHoursService workHours, AnnualLeaveUsage annual, ApprovalService approvals, WorkPeriodGuard periods,
             StatutoryLeaveLegalRates statutoryRates, @Lazy FamilyLeaveService familyLeave,
-            LeaveGrantService grants) {
+            LeaveGrantService grants, AttendanceTypeRequestRepository typeRequests) {
         this(requests, days, employees, codes, leaveTypes, workHours, annual, approvals, periods, statutoryRates,
-                familyLeave, grants, Clock.system(PunchDtos.SEOUL));
+                familyLeave, grants, typeRequests, Clock.system(PunchDtos.SEOUL));
     }
 
     LeaveService(LeaveRequestRepository requests, LeaveRequestDayRepository days, EmployeeRepository employees,
             CommonCodeRepository codes, AttendanceLeaveTypeRepository leaveTypes, WorkHoursService workHours,
             AnnualLeaveUsage annual, ApprovalService approvals, WorkPeriodGuard periods,
             StatutoryLeaveLegalRates statutoryRates, FamilyLeaveService familyLeave, LeaveGrantService grants,
-            Clock clock) {
+            AttendanceTypeRequestRepository typeRequests, Clock clock) {
+        this.typeRequests = typeRequests;
         this.grants = grants;
         this.statutoryRates = statutoryRates;
         this.familyLeave = familyLeave;
@@ -203,6 +205,16 @@ public class LeaveService {
                     overlapping.stream().map(LeaveRequest::getRequestId).toList(), start, end)) {
                 if (dates.contains(d.getLeaveDate())) {
                     throw AttendanceException.conflict(d.getLeaveDate() + "에 결재 중이거나 승인된 휴가가 있어요");
+                }
+            }
+        }
+        // 근태 구분 신청(#374)과 같은 겹침 규칙을 휴가 쪽에서도 검사한다 — 신청 순서와 관계없이 거부(#397 리뷰).
+        for (AttendanceTypeRequest t : typeRequests.findOverlapping(enterCd, empId, start, end,
+                AttendanceTypeRequestService.ACTIVE)) {
+            for (PlannedDay p : planned) {
+                if (!p.date().isBefore(t.getFromDate()) && !p.date().isAfter(t.getToDate())
+                        && AttendanceTypeRequestService.leaveOverlaps(p.kind(), t.getUnit(), t.getHalfPart())) {
+                    throw AttendanceException.conflict(p.date() + "에 결재 중이거나 승인된 근태 구분 신청과 겹쳐요");
                 }
             }
         }

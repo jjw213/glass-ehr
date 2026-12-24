@@ -27,6 +27,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -310,6 +311,47 @@ class WorkHoursServiceTest {
                 com.glassehr.code.WorkRecognition.Unit.HOUR, null, 14 * 60, 18 * 60, false))));
         // 09:00~14:00, 휴게 60분 → 240분
         assertThat(service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0).workedMinutes()).isEqualTo(240);
+    }
+
+    @Test
+    void 시간_단위_간주는_소정근로_분까지만_인정한다() {
+        // 근로기준법 제58조 제1항: 08:00~20:00 출장(간주) 신청이어도 소정근로 480분까지만(#397 리뷰).
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        workTypesAre(Map.of(MON, List.of(workType("출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                com.glassehr.code.WorkRecognition.Unit.HOUR, null, 8 * 60, 20 * 60, true))));
+        DailyWorkSummaryRow mon = service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0);
+        assertThat(mon.workedMinutes()).isEqualTo(480);
+        assertThat(mon.overtimeMinutes() + mon.extraMinutes()).isZero();
+    }
+
+    @Test
+    void 간주_상한은_휴게를_건너뛰고_앞에서부터_센다() {
+        LocalDate d = MON;
+        WorkHoursCalculator.Interval cov = new WorkHoursCalculator.Interval(d.atTime(8, 0), d.atTime(20, 0));
+        List<WorkHoursCalculator.Interval> breaks = List.of(
+                new WorkHoursCalculator.Interval(d.atTime(12, 0), d.atTime(13, 0)));
+        // 08:00~12:00 240분 + 휴게 + 13:00~17:00 240분
+        assertThat(WorkHoursService.capWork(cov, breaks, 480).end()).isEqualTo(d.atTime(17, 0));
+        // 상한보다 짧으면 그대로
+        assertThat(WorkHoursService.capWork(cov, breaks, 900)).isEqualTo(cov);
+        assertThat(WorkHoursService.capWork(cov, breaks, 0)).isNull();
+    }
+
+    @Test
+    void 기록대로_인정하는_종일_구분은_지각_조퇴_표시를_남기고_기록_면제면_뺀다() {
+        LocalDate d = MON;
+        WorkHoursCalculator.Interval schedule = new WorkHoursCalculator.Interval(d.atTime(9, 0), d.atTime(18, 0));
+        WorkHoursService.Shift shift = new WorkHoursService.Shift(d.atTime(10, 0), d.atTime(17, 0));
+        Set<String> issues = new java.util.HashSet<>(Set.of(WorkHoursService.ISSUE_LATE,
+                WorkHoursService.ISSUE_EARLY_LEAVE));
+        WorkHoursService.applyWorkTypes(new ArrayList<>(List.of(new WorkHoursCalculator.Interval(d.atTime(10, 0),
+                d.atTime(17, 0)))), List.of(new WorkHoursService.TypeCover(schedule, schedule,
+                        com.glassehr.code.WorkRecognition.RECORD, false)), shift, schedule, issues);
+        assertThat(issues).contains(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
+
+        WorkHoursService.applyWorkTypes(new ArrayList<>(), List.of(new WorkHoursService.TypeCover(schedule, schedule,
+                com.glassehr.code.WorkRecognition.RECORD, true)), shift, schedule, issues);
+        assertThat(issues).doesNotContain(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
     }
 
     @Test

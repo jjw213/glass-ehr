@@ -355,7 +355,11 @@ public class WorkHoursService {
                     for (ApprovedWorkTypes.Day t : types) {
                         Interval c = typeCovered(t, pattern.get().spec(), d, breaks, contract);
                         if (c != null && t.recognition() != null) {
-                            covers.add(new TypeCover(c, t.recognition(), t.recordExempt()));
+                            // 근로기준법 제58조 제1항: 간주는 소정근로시간까지만 — 시간 단위 신청 구간이 길어도
+                            // 휴게 제외 소정근로 분(contract)을 넘겨 인정하지 않는다(WorkRecognition#recognizedMinutes 와 같다).
+                            Interval credited = t.recognition() == WorkRecognition.SCHEDULE
+                                    && t.unit() == WorkRecognition.Unit.HOUR ? capWork(c, breaks, contract) : c;
+                            covers.add(new TypeCover(c, credited, t.recognition(), t.recordExempt()));
                         }
                     }
                     work = applyWorkTypes(work, covers, shift, deemed, issues);
@@ -547,8 +551,41 @@ public class WorkHoursService {
         return s.isBefore(e) ? excludeClaimedWork(List.of(new Interval(s, e)), outings) : List.of();
     }
 
-    /** 근태 구분(#374) 하루 몫이 덮는 구간과 그 코드의 근무 인정 방식·출퇴근 기록 면제. */
-    record TypeCover(Interval covered, WorkRecognition recognition, boolean recordExempt) {
+    /**
+     * 근태 구분(#374) 하루 몫이 덮는 구간, 간주(SCHEDULE)일 때 근로로 채우는 구간(소정근로 상한 적용, 없으면 null),
+     * 그 코드의 근무 인정 방식·출퇴근 기록 면제.
+     */
+    record TypeCover(Interval covered, Interval credited, WorkRecognition recognition, boolean recordExempt) {
+    }
+
+    /**
+     * 구간 앞에서부터 휴게가 아닌 분을 maxMinutes 까지만 남긴 구간(근로기준법 제58조 제1항: 간주는 소정근로시간까지).
+     * 휴게가 아닌 분이 maxMinutes 이하면 구간 그대로, maxMinutes 가 0 이하면 null.
+     */
+    static Interval capWork(Interval cov, List<Interval> breaks, int maxMinutes) {
+        if (maxMinutes <= 0) {
+            return null;
+        }
+        List<Interval> inside = breaks.stream()
+                .filter(b -> b.start().isBefore(cov.end()) && b.end().isAfter(cov.start()))
+                .sorted(java.util.Comparator.comparing(Interval::start))
+                .toList();
+        LocalDateTime t = cov.start();
+        long left = maxMinutes;
+        for (Interval b : inside) {
+            if (b.start().isAfter(t)) {
+                long gap = ChronoUnit.MINUTES.between(t, b.start());
+                if (gap >= left) {
+                    return new Interval(cov.start(), t.plusMinutes(left));
+                }
+                left -= gap;
+            }
+            if (b.end().isAfter(t)) {
+                t = b.end();
+            }
+        }
+        LocalDateTime end = t.plusMinutes(left);
+        return new Interval(cov.start(), end.isBefore(cov.end()) ? end : cov.end());
     }
 
     /**
@@ -576,11 +613,13 @@ public class WorkHoursService {
      * 그날 근로 구간에 승인된 근태 구분(#374)을 반영한다. 구분이 덮는 구간의 기존 근로(간주 근무일정·출퇴근 기록)를 먼저
      * 빼고 근무 인정 방식대로 다시 채운다.
      * <ul>
-     *   <li>간주(SCHEDULE): 덮는 구간 전체를 근로로 본다(출퇴근 기록과 관계없음). {@link #ISSUE_WORK_TYPE_SCHEDULE}.</li>
+     *   <li>간주(SCHEDULE): 덮는 구간을 근로로 본다(출퇴근 기록과 관계없음). 시간 단위는 소정근로 분까지만
+     *       ({@link TypeCover#credited}). {@link #ISSUE_WORK_TYPE_SCHEDULE}.</li>
      *   <li>기록대로(RECORD): 덮는 구간 안의 출퇴근 기록(원래 출근~퇴근)만 근로로 본다. 기록이 없으면 0.</li>
      *   <li>근무로 보지 않음(NONE): 덮는 구간은 0.</li>
      * </ul>
-     * 덮는 구간이 근무일정 시업·종업을 포함하면 지각·조퇴 표시를 빼고, 출퇴근 기록 면제 코드면 기록 누락 표시도 뺀다.
+     * 덮는 구간이 근무일정 시업·종업을 포함하면 지각·조퇴 표시를 뺀다. 단 기록대로(RECORD)이면서 기록 면제가 아닌 코드는
+     * 기록으로 지각·조퇴를 판단하므로 남긴다. 출퇴근 기록 면제 코드면 기록 누락 표시도 뺀다.
      * 휴게는 집계가 뺀다(회사 운영 신청 — 법정 수치 없음).
      */
     static List<Interval> applyWorkTypes(List<Interval> work, List<TypeCover> covers, Shift shift, Interval schedule,
@@ -593,7 +632,9 @@ public class WorkHoursService {
             Interval cov = c.covered();
             switch (c.recognition()) {
                 case SCHEDULE -> {
-                    out.add(cov);
+                    if (c.credited() != null) {
+                        out.add(c.credited());
+                    }
                     issues.add(ISSUE_WORK_TYPE_SCHEDULE);
                 }
                 case RECORD -> {
@@ -609,10 +650,12 @@ public class WorkHoursService {
                     // 덮는 구간은 근로가 아니다.
                 }
             }
-            if (!cov.start().isAfter(schedule.start())) {
+            // 기록대로 인정하고 기록 면제도 아니면 지각·조퇴는 출퇴근 기록으로 판단한 그대로 둔다(#397 리뷰).
+            boolean byRecord = c.recognition() == WorkRecognition.RECORD && !c.recordExempt();
+            if (!byRecord && !cov.start().isAfter(schedule.start())) {
                 issues.remove(ISSUE_LATE);
             }
-            if (!cov.end().isBefore(schedule.end())) {
+            if (!byRecord && !cov.end().isBefore(schedule.end())) {
                 issues.remove(ISSUE_EARLY_LEAVE);
             }
             if (c.recordExempt()) {
