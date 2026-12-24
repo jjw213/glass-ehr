@@ -3,9 +3,10 @@ import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal, MonthField, PageHead, Segmented, cx } from '../components/ui';
 import {
   INPUT_ITEMS, REASON_MAX, SOURCE_LABEL, STAGE_LABEL, UNIT_LABEL, dashMonth, itemLabel, payrollInputApi, sourceKind, validateManual, valueText,
-  type CollectResult, type ManualForm, type PayrollInputApi, type PayrollInputRow, type PeriodView, type SourceKind,
+  type CollectResult, type InputItem, type ManualForm, type PayrollInputApi, type PayrollInputRow, type PeriodView, type SourceKind,
 } from '../api/payrollInputs';
 import type { EmployeeSummary } from '../api/employees';
+import { itemsForMonth, KIND_LABEL, payItemApi, type PayItem, type PayItemApi } from '../api/payItems';
 import { seoulToday } from '../api/employees';
 import { canManagePayrollInputs, canScreen, moduleEnabled } from '../nav';
 import { useData, useStore } from '../state/store';
@@ -30,7 +31,7 @@ export function PayrollInputsPage() {
     );
   }
   return <PayrollInputLedger api={payrollInputApi} toast={toast} attendanceLinked={moduleEnabled('attendance', me.modules)}
-    canWrite={canScreen(me.screens, 'payrollInputs', 'WRITE')} canDelete={canScreen(me.screens, 'payrollInputs', 'DELETE')} />;
+    canWrite={canScreen(me.screens, 'payrollInputs', 'WRITE')} canDelete={canScreen(me.screens, 'payrollInputs', 'DELETE')} payItems={payItemApi} />;
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -70,9 +71,11 @@ function StageLine({ p, label }: { p: PeriodView | null | 'error'; label: string
 /**
  * canWrite = 수기 입력·보상휴가 반영(화면 저장), canDelete = 취소(화면 삭제, 설계 3.4). 버튼 표시용이며 서버가 다시 막는다.
  * attendanceLinked = 고객사가 근태 모듈을 쓰는지(#287). 안 쓰면 근태 월 단계를 부르지 않고 "근태 연계 없음"으로 보인다.
+ * payItems = 급여항목 관리(#297). 귀속월 말일에 적용되는 사용 중인 지급·공제 항목을 금액 항목으로 더한다(서버가 다시 검사).
  */
-export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, canDelete = true, attendanceLinked = true }: {
+export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, canDelete = true, attendanceLinked = true, payItems }: {
   api: PayrollInputApi; toast: (text: string) => void; initialMonth?: string; canWrite?: boolean; canDelete?: boolean; attendanceLinked?: boolean;
+  payItems?: PayItemApi;
 }) {
   const [month, setMonth] = useState(initialMonth ?? seoulToday().slice(0, 7));
   const [showCancelled, setShowCancelled] = useState(false);
@@ -93,6 +96,21 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [collected, setCollected] = useState<CollectResult | null>(null);
+  const [masterItems, setMasterItems] = useState<PayItem[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    payItems?.list().then((r) => { if (alive) setMasterItems(r); }, () => { if (alive) setMasterItems([]); });
+    return () => { alive = false; };
+  }, [payItems]);
+
+  /** 시스템 수량 항목 + 귀속월에 쓰는 급여항목(금액). 지난 행의 이름은 기간과 무관하게 마스터 이름으로 보인다. */
+  const items = useMemo<InputItem[]>(() => [
+    ...INPUT_ITEMS,
+    ...itemsForMonth(masterItems, month).map((i) => ({ code: i.itemCode, label: `${i.itemName}(${KIND_LABEL[i.itemKind]})`, unit: null })),
+  ], [masterItems, month]);
+  const label = useCallback((code: string) =>
+    items.find((i) => i.code === code)?.label ?? masterItems.find((i) => i.itemCode === code)?.itemName ?? itemLabel(code), [items, masterItems]);
 
   useEffect(() => {
     let alive = true;
@@ -163,7 +181,7 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
   const submitManual = async (e: FormEvent) => {
     e.preventDefault();
     if (!form) return;
-    const req = validateManual(form, month);
+    const req = validateManual(form, month, items);
     if (typeof req === 'string') { setFormError(req); return; }
     setBusy(true);
     try {
@@ -213,7 +231,7 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
   };
 
   const set = (patch: Partial<ManualForm>) => setForm((f) => (f ? { ...f, ...patch } : f));
-  const formItem = form ? INPUT_ITEMS.find((i) => i.code === form.itemCode) : undefined;
+  const formItem = form ? items.find((i) => i.code === form.itemCode) : undefined;
 
   return (
     <>
@@ -255,7 +273,7 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
           </select>
           <select className="input" aria-label="항목 필터" value={fItem} onChange={(e) => setFItem(e.target.value)}>
             <option value="">항목 전체</option>
-            {INPUT_ITEMS.map((i) => <option key={i.code} value={i.code}>{i.label}</option>)}
+            {items.map((i) => <option key={i.code} value={i.code}>{i.label}</option>)}
           </select>
           <select className="input" aria-label="출처 필터" value={fSource} onChange={(e) => setFSource(e.target.value)}>
             <option value="">출처 전체</option>
@@ -278,7 +296,7 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
                     return (
                       <tr key={r.inputId} className={cx(r.status === 'CANCELLED' && 'off')}>
                         <td className="table__main">{empName(r.empId)}</td>
-                        <td data-label="항목">{itemLabel(r.itemCode)}</td>
+                        <td data-label="항목">{label(r.itemCode)}</td>
                         <td data-label="값" className="num">{valueText(r)}</td>
                         <td data-label="출처">{SOURCE_LABEL[kind]}{kind === 'RETRO' && <span className="muted sm"> ({dashMonth(r.sourceRef)}분)</span>}</td>
                         <td data-label="근거">{r.reason ?? '—'}</td>
@@ -307,7 +325,7 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
                   {totals.flatMap(([empId, byItem]) => [...byItem.entries()].map(([code, t]) => (
                     <tr key={`${empId}-${code}`}>
                       <td className="table__main">{empName(empId)}</td>
-                      <td data-label="항목">{itemLabel(code)}</td>
+                      <td data-label="항목">{label(code)}</td>
                       <td data-label="합계" className="num">{valueText(t)}</td>
                     </tr>
                   )))}
@@ -335,7 +353,7 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
             <label className="field">
               <span className="field__label">항목</span>
               <select className="input" value={form.itemCode} onChange={(e) => set({ itemCode: e.target.value })}>
-                {INPUT_ITEMS.map((i) => <option key={i.code} value={i.code}>{i.label}</option>)}
+                {items.map((i) => <option key={i.code} value={i.code}>{i.label}</option>)}
               </select>
             </label>
             <label className="sm">
@@ -372,7 +390,7 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
       <Modal open={cancelling !== null} onClose={() => setCancelling(null)} title="원장 값 취소">
         {cancelling && (
           <form className="form" onSubmit={(e) => void submitCancel(e)} noValidate aria-label="원장 값 취소">
-            <p className="sm">{empName(cancelling.empId)} · {itemLabel(cancelling.itemCode)} {valueText(cancelling)} ({SOURCE_LABEL[sourceKind(cancelling)]})을 취소할까요?</p>
+            <p className="sm">{empName(cancelling.empId)} · {label(cancelling.itemCode)} {valueText(cancelling)} ({SOURCE_LABEL[sourceKind(cancelling)]})을 취소할까요?</p>
             {AUTO_NOTICE[sourceKind(cancelling)] && <p className="muted sm" role="note">{AUTO_NOTICE[sourceKind(cancelling)]}</p>}
             <label className="field">
               <span className="field__label">취소 사유</span>

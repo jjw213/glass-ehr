@@ -38,6 +38,8 @@ class TenantSchemaScriptTest {
      * tenant_module_option(#283)은 tenant_module 아래 고객사 단위 옵션 구독이다.
      */
     static final Set<String> COMMON = Set.of("legal_rate_item", "legal_rate", "legal_scope_item", "legal_scope",
+            // 비과세 종류 사전(V123, #297): legal_rate_item 처럼 법령 데이터, 전 고객사 공통
+            "payroll_nontax_kind",
             "app_role", "app_permission",
             "app_role_permission", "spring_session", "spring_session_attributes", "enter_company", "tenant",
             "tenant_module", "tenant_module_option", "tenant_key", "ops_account", "ops_audit_log", "tenant_role", "tenant_role_permission",
