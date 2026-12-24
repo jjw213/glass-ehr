@@ -73,6 +73,10 @@ class EnterSettingServiceTest {
         m.put(EnterSettingKey.DESIGN_SCENE, 0);
         m.put(EnterSettingKey.DESIGN_NIGHT, 0);
         m.put(EnterSettingKey.DESIGN_PERSONAL_ALLOWED, 1);
+        // #392 테마(강조색 RGB 정수 #ff7a2f, 유리 보통, 글자 보통)
+        m.put(EnterSettingKey.DESIGN_ACCENT, 0xff7a2f);
+        m.put(EnterSettingKey.DESIGN_GLASS, 1);
+        m.put(EnterSettingKey.DESIGN_FONT_SIZE, 0);
         return m;
     }
 

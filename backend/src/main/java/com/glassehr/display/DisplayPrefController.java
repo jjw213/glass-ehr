@@ -8,6 +8,7 @@ import com.glassehr.auth.ScreenExempt;
 import com.glassehr.display.DisplayPrefService.DisplayException;
 import com.glassehr.display.DisplayPrefService.DisplayView;
 import com.glassehr.display.DisplayPrefService.SaveRequest;
+import com.glassehr.display.DisplayPrefService.ThemeRequest;
 import com.glassehr.tenant.TenantModules;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
  * <ul>
  *   <li>GET /api/me/display — 적용할 배경 장면·야간 모드와 회사 고정 여부(로그인 뒤 초기 데이터에서 부름)</li>
  *   <li>PUT /api/me/display {scene, night} — 내 값 저장. 회사가 고정했으면 409, 지원 전환 중이면 403</li>
+ *   <li>PUT /api/me/display/theme {accent, glass, fontSize} — 내 테마 저장(#392, null = 회사 기본값). 409·403 같음</li>
  * </ul>
  * 회사 기본값·고정은 회사 설정 화면의 '화면 디자인' 묶음(법인 설정 API, EMP_WRITE)에서 바꾼다.
  */
@@ -51,6 +53,15 @@ public class DisplayPrefController {
     @ScreenExempt("내 화면 설정 저장(설정 화면·모바일 메뉴 공통)")
     public DisplayView save(@RequestBody(required = false) SaveRequest req, AuthUser user) {
         return service.save(user, req);
+    }
+
+    @RequiresModule(TenantModules.HOME)
+    @RequiresPermission
+    @BlockedDuringSupport
+    @PutMapping("/api/me/display/theme")
+    @ScreenExempt("내 화면 테마 저장(설정 화면)")
+    public DisplayView saveTheme(@RequestBody(required = false) ThemeRequest req, AuthUser user) {
+        return service.saveTheme(user, req);
     }
 
     @ExceptionHandler(DisplayException.class)

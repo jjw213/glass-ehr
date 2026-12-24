@@ -113,6 +113,10 @@ public enum EnterSettingKey {
      */
     DESIGN_SCENE("glassehr.design.scene", "기본 배경 장면(0=노을, 1=새벽, 2=밤)", "", 0, 2, "화면 디자인"),
     DESIGN_NIGHT("glassehr.design.night", "기본 야간 모드(1=켬, 0=끔)", "", 0, 1, "화면 디자인"),
+    /** 기본 강조색(#392). RGB 를 한 정수(0xRRGGBB)로 둔다. 회사 설정 화면은 색 고르기로 보여 준다. */
+    DESIGN_ACCENT("glassehr.design.accent", "기본 강조색", "", 0, 0xFFFFFF, "화면 디자인"),
+    DESIGN_GLASS("glassehr.design.glass", "기본 유리 진하기(0=투명, 1=보통, 2=진하게)", "", 0, 2, "화면 디자인"),
+    DESIGN_FONT_SIZE("glassehr.design.font-size", "기본 글자 크기(0=보통, 1=크게)", "", 0, 1, "화면 디자인"),
     DESIGN_PERSONAL_ALLOWED("glassehr.design.personal-allowed", "개인 변경 허용(1=허용, 0=회사 디자인으로 고정)", "",
             0, 1, "화면 디자인");
 
