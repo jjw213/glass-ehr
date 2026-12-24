@@ -5,7 +5,9 @@ import { enterSettingApi, validateSetting, type EnterSetting, type EnterSettingA
 import {
   tenantSettingApi, validateTenantSetting, type TenantSetting, type TenantSettingApi, type TenantSettings,
 } from '../api/tenantSettings';
+import { enterImageApi, type EnterImageApi } from '../api/enterImages';
 import { canManageEnterCompanies, canManageEnterSettings } from '../nav';
+import { EnterImageCard } from './EnterImageCard';
 import { useData, useStore } from '../state/store';
 
 /**
@@ -27,7 +29,7 @@ export function EnterSettingsPage() {
     );
   }
   return (
-    <EnterSettingManager api={enterSettingApi} toast={toast}
+    <EnterSettingManager api={enterSettingApi} toast={toast} imageApi={enterImageApi}
       tenantApi={canManageEnterCompanies(me.permissions) ? tenantSettingApi : undefined} />
   );
 }
@@ -116,9 +118,12 @@ export function TenantSettingCard({ api, toast }: { api: TenantSettingApi; toast
   );
 }
 
-/** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. tenantApi 가 있으면(그룹 관리자) 고객사 설정도 보인다. */
-export function EnterSettingManager({ api, toast, tenantApi }: {
-  api: EnterSettingApi; toast: (text: string) => void; tenantApi?: TenantSettingApi;
+/**
+ * 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. tenantApi 가 있으면(그룹 관리자) 고객사 설정도 보인다.
+ * imageApi 가 있으면 회사 이미지(로고·직인, #370) 묶음도 보인다.
+ */
+export function EnterSettingManager({ api, toast, tenantApi, imageApi }: {
+  api: EnterSettingApi; toast: (text: string) => void; tenantApi?: TenantSettingApi; imageApi?: EnterImageApi;
 }) {
   const [settings, setSettings] = useState<EnterSetting[] | null>(null);
   const [history, setHistory] = useState<SettingChange[] | null>(null);
@@ -206,6 +211,8 @@ export function EnterSettingManager({ api, toast, tenantApi }: {
           ))
         )}
       </Card>
+
+      {imageApi && <EnterImageCard api={imageApi} toast={toast} />}
 
       {tenantApi && <TenantSettingCard api={tenantApi} toast={toast} />}
 

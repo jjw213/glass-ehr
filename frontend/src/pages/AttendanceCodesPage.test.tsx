@@ -74,10 +74,55 @@ describe('AttendanceCodeManager', () => {
   it('휴가 종류·근태 구분 탭', async () => {
     await mount();
     expect([...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['휴가 종류', '근태 구분']);
-    expect(codesShown()).toEqual(['ANNUAL', 'MATERNITY', 'SPOUSE_MATERNITY', 'MENSTRUAL', 'FAMILY_CARE', 'INFERTILITY_TREATMENT', 'CONDOLENCE', 'SICK', 'FOUNDATION_DAY']);
+    expect(codesShown()).toEqual(['ANNUAL', 'MATERNITY', 'SPOUSE_MATERNITY', 'MENSTRUAL', 'FAMILY_CARE', 'INFERTILITY_TREATMENT', 'CONDOLENCE', 'SICK', 'FOUNDATION_DAY',
+      'MILITARY_TRAINING', 'CIVIC_DUTY', 'HEALTH_CHECKUP']);
     await act(async () => { buttonByText(host, '근태 구분').click(); });
     await flush();
-    expect(codesShown()).toEqual(['BUSINESS_TRIP', 'OUTSIDE_WORK', 'REMOTE', 'EDUCATION']);
+    expect(codesShown()).toEqual(['BUSINESS_TRIP', 'OUTSIDE_WORK', 'REMOTE', 'EDUCATION', 'DISPATCH', 'FLEX_START', 'DAY_DUTY', 'NIGHT_DUTY',
+      'MILITARY_TRAINING', 'CIVIC_DUTY', 'HEALTH_CHECKUP']);
+  });
+
+  it('근태 구분 속성 편집과 사용자 코드 추가 (#373)', async () => {
+    const { api } = await mount();
+    await act(async () => { buttonByText(host, '근태 구분').click(); });
+    await flush();
+    const tripRow = [...host.querySelectorAll('tbody tr')].find((r) => r.textContent?.includes('BUSINESS_TRIP'))!;
+    expect(tripRow.textContent).toContain('근무일정대로 인정 · 종일·반일 · 출퇴근 기록 면제');
+
+    await act(async () => { buttonByText(host, '코드 추가').click(); });
+    const inputs = host.querySelectorAll<HTMLInputElement>('.modal input.input');
+    await act(async () => {
+      type(inputs[0], 'site_visit');
+      type(inputs[1], '현장 방문');
+      type(host.querySelector<HTMLInputElement>('[aria-label="근태표 표시 이름"]')!, '현장');
+    });
+    const recog = host.querySelector<HTMLSelectElement>('[aria-label="근무 인정 방식"]')!;
+    await act(async () => { recog.value = 'SCHEDULE'; recog.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { button('출퇴근 기록 면제').click(); });
+    await submitModal();
+    const created = (await api.list('ATTENDANCE_TYPE')).find((c) => c.code === 'SITE_VISIT')!;
+    expect(created).toMatchObject({ processType: 'WORK', leave: null });
+    expect(created.work).toMatchObject({ workRecognition: 'SCHEDULE', unitDay: true, recordExempt: true, displayName: '현장' });
+
+    // 단위를 모두 끄면 저장하지 않는다
+    await act(async () => { button('현장 방문 수정').click(); });
+    await act(async () => { button('종일 단위 사용').click(); });
+    await submitModal();
+    expect(host.querySelector('.modal [role="alert"]')!.textContent).toContain('사용 단위');
+  });
+
+  it('같은 이름 코드를 양쪽에서 켜면 경고 배지 (#373)', async () => {
+    const api = createMockAttendanceCodeApi();
+    const leaveCode = (await api.list('LEAVE_TYPE')).find((c) => c.code === 'HEALTH_CHECKUP')!;
+    const attCode = (await api.list('ATTENDANCE_TYPE')).find((c) => c.code === 'HEALTH_CHECKUP')!;
+    const on = (c: typeof attCode) => ({ name: c.name, description: c.description, sortOrder: c.sortOrder, active: true, processType: c.processType });
+    await api.update('LEAVE_TYPE', 'HEALTH_CHECKUP', { ...on(leaveCode), leave: leaveCode.leave });
+    await api.update('ATTENDANCE_TYPE', 'HEALTH_CHECKUP', { ...on(attCode), leave: null, work: attCode.work });
+    await act(async () => { root.render(<AttendanceCodeManager api={api} usageApi={createMockCodeApi()} toast={vi.fn()} />); });
+    await flush();
+    await flush();
+    const row = [...host.querySelectorAll('tbody tr')].find((r) => r.textContent?.includes('HEALTH_CHECKUP'))!;
+    expect(row.textContent).toContain('근태 구분에도 켜짐');
   });
 
   it('휴대폰에서 행당 카드로 바뀌는 표(#260): 칸 이름은 data-label, 코드명이 주 칸', async () => {

@@ -1005,6 +1005,17 @@ fieldset { min-width: 0; }
 .input { max-width: 100%; }
 .code-empty { padding: 18px 4px; }
 
+/* 회사 이미지(로고·직인, #370): 넓으면 두 칸, 휴대폰 폭에서는 한 칸 */
+.enter-image-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
+.enter-image { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.enter-image__title { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+.enter-image__preview {
+  display: flex; align-items: center; justify-content: center; height: 140px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.85); overflow: hidden; font-size: 28px;
+}
+.enter-image__preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.enter-image-log { margin-top: 16px; }
+
 /* 근무유형 관리 (#25) */
 .day-types { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
 .day-types .btn { padding: 8px 0; line-height: 1.25; justify-content: center; text-align: center; }
