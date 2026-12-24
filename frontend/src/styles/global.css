@@ -303,6 +303,8 @@ button, input, textarea { font-family: inherit; }
 td.btn-row, th.btn-row { display: table-cell; }
 /* 첫 로그인 비밀번호 변경 화면(#256): 메뉴 없이 가운데 카드 하나. 휴대폰 폭에서는 양옆 여백만 둔다 */
 .forced-password { position: relative; z-index: 1; width: min(480px, calc(100% - 32px)); margin: 10vh auto; }
+/* 로그인 전 공개 화면(#412): 기본 로그인 배경(.scene, z-index 0) 위에 본문을 올린다. */
+.public-frame > main { position: relative; z-index: 1; }
 .temp-password { font-size: calc(20px * var(--fs, 1)); letter-spacing: .06em; word-break: break-all; user-select: all; }
 td.btn-row > * + *, th.btn-row > * + * { margin-left: var(--gap-btn); }
 /* 버튼은 내용 너비. 전체 폭은 .btn--block 으로 명시한 곳만 */

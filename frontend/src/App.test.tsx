@@ -3,6 +3,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSession } from './state/session';
 import type { MyPasswordRule } from './api/myPassword';
+import type { LoginBackground, PhotoRef } from './api/display';
+
+const DEFAULT_BG: PhotoRef = { url: '/api/auth/default-login-background/d1', smallUrl: '/api/auth/default-login-background/d1?size=small', focus: 'center', dim: 65 };
+const TENANT: PhotoRef = { url: '/api/auth/login-background/a1?enterCd=E1', smallUrl: '/api/auth/login-background/a1?size=small', focus: 'top', dim: 70 };
 
 const signOut = vi.fn<() => Promise<void>>();
 const restoreSession = vi.fn<() => Promise<boolean>>();
@@ -35,9 +39,22 @@ vi.mock('./api/myPassword', async (orig) => ({
   httpMyPasswordApi: { rule: async () => RULE, change: (c: string, n: string) => change(c, n) },
 }));
 
-vi.mock('./components/Scene', () => ({ Scene: () => null }));
+// 기본 로그인 배경(#412): 공개 조회 결과와 Scene 에 넘긴 값을 본다.
+const defaultLogin = vi.fn<() => Promise<PhotoRef | null>>(async () => null);
+vi.mock('./api/display', async (orig) => {
+  const m = await orig<typeof import('./api/display')>();
+  return { ...m, backgroundApi: { ...m.demoBackgroundApi, defaultLogin: () => defaultLogin() } };
+});
+let sceneProps: { photo?: PhotoRef | null; sharp?: boolean; onPhotoError?: (u: string) => void } = {};
+vi.mock('./components/Scene', () => ({ Scene: (p: typeof sceneProps) => { sceneProps = p; return null; } }));
 vi.mock('./components/auth/LoginScreen', () => ({
-  LoginScreen: ({ onLogin }: { onLogin: () => void }) => <button onClick={onLogin}>login</button>,
+  LoginScreen: ({ onLogin, onBackground }: { onLogin: () => void; onBackground?: (bg: LoginBackground | null) => void }) => (
+    <>
+      <button onClick={onLogin}>login</button>
+      <button aria-label="고객사 앱 배경" onClick={() => onBackground?.({ photo: TENANT, blur: true })} />
+      <button aria-label="고객사 배경 없음" onClick={() => onBackground?.(null)} />
+    </>
+  ),
 }));
 vi.mock('./components/layout/AppShell', () => ({
   AppShell: () => {
@@ -87,6 +104,43 @@ describe('App 로그아웃', () => {
 
     expect(restoreSession).toHaveBeenCalledOnce();
     expect(host.textContent).toBe('logout');
+  });
+
+  describe('로그인 화면 기본 배경 적용 순서(#412)', () => {
+    const click = (label: string) => act(() => { host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click(); });
+    beforeEach(() => { restoreSession.mockResolvedValue(false); defaultLogin.mockReset(); });
+
+    it('회사 코드 입력 전에는 기본 배경 → 고객사 배경이 생기면 고객사 배경 → 없으면 다시 기본 배경', async () => {
+      defaultLogin.mockResolvedValue(DEFAULT_BG);
+      await act(async () => { root.render(<App />); });
+      expect(sceneProps.photo).toEqual(DEFAULT_BG);
+      expect(sceneProps.sharp).toBe(true);
+      await click('고객사 앱 배경');
+      expect(sceneProps.photo).toEqual(TENANT);
+      expect(sceneProps.sharp).toBe(false);
+      await click('고객사 배경 없음');
+      expect(sceneProps.photo).toEqual(DEFAULT_BG);
+    });
+
+    it('기본 배경이 없으면(204) 장면, 사진을 못 불러와도 장면', async () => {
+      defaultLogin.mockResolvedValue(null);
+      await act(async () => { root.render(<App />); });
+      expect(sceneProps.photo).toBeNull();
+      act(() => root.unmount());
+      root = createRoot(host);
+      defaultLogin.mockResolvedValue(DEFAULT_BG);
+      await act(async () => { root.render(<App />); });
+      expect(sceneProps.photo).toEqual(DEFAULT_BG);
+      await act(async () => { sceneProps.onPhotoError?.(DEFAULT_BG.url); });
+      expect(sceneProps.photo).toBeNull();
+    });
+
+    it('기본 배경 조회가 실패해도 장면으로 로그인 화면을 연다', async () => {
+      defaultLogin.mockRejectedValue(new Error('network'));
+      await act(async () => { root.render(<App />); });
+      expect(sceneProps.photo).toBeNull();
+      expect(host.textContent).toBe('login');
+    });
   });
 
   describe('첫 로그인 비밀번호 변경 강제(#256)', () => {

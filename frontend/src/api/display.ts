@@ -187,6 +187,8 @@ export interface BackgroundApi {
   removeCompany(kind: CompanyPhotoKind): Promise<CompanyPhotoView>;
   /** 로그인 전: 회사 코드로 정한 고객사의 법인일 때만. 없으면 null. */
   login(enterCd: string): Promise<LoginBackground | null>;
+  /** 로그인 전: 서비스 기본 로그인 배경(#412, 운영자가 정한다). 고객사 정보 없음. 없으면 null. */
+  defaultLogin(): Promise<PhotoRef | null>;
 }
 
 const styleFields = (s: PhotoStyle) => ({ focus: s.focus, dim: String(s.dim) });
@@ -201,6 +203,7 @@ export const httpBackgroundApi: BackgroundApi = {
   removeCompany: (kind) => call('DELETE', `/enter-backgrounds/${kind}`),
   // 204(배경 없음)면 call 이 undefined 를 준다.
   login: async (enterCd) => (await call<LoginBackground | undefined>('GET', `/auth/login-background?enterCd=${encodeURIComponent(enterCd)}`)) ?? null,
+  defaultLogin: async () => (await call<PhotoRef | undefined>('GET', '/auth/default-login-background')) ?? null,
 };
 
 /** 데모 상한. 서버 application.yml(glassehr.background-photo) 기본값과 같다. */
@@ -217,6 +220,18 @@ export const demoBackgroundApi: BackgroundApi = {
   saveCompany: async () => { throw new ApiError(400, '데모에서는 사진을 올릴 수 없어요'); },
   removeCompany: async () => { throw new ApiError(404, '올린 배경 사진이 없어요'); },
   login: async () => null,
+  defaultLogin: async () => null,
 };
 
 export const backgroundApi: BackgroundApi = import.meta.env.VITE_API === 'mock' ? demoBackgroundApi : httpBackgroundApi;
+
+/**
+ * 로그인 전 화면 배경 적용 순서(#412).
+ * 1. 회사 코드로 고객사가 정해지고 그 법인 배경이 있으면: 고객사 로그인 배경(선명) → 고객사 앱 배경(흐리게)
+ * 2. 고객사 배경이 없거나 회사 코드 입력 전: 서비스 기본 로그인 배경(선명)
+ * 3. 기본 배경도 없으면 null = 장면(노을 등). 사진을 못 불러오면 부모가 그 주소를 빼고 장면으로 돌아간다.
+ */
+export function loginPhoto(tenant: LoginBackground | null, fallback: PhotoRef | null): { photo: PhotoRef; sharp: boolean } | null {
+  if (tenant) return { photo: tenant.photo, sharp: !tenant.blur };
+  return fallback ? { photo: fallback, sharp: true } : null;
+}

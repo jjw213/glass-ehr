@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { httpOpsApi, isOpsPath, validateOpsLogin, validateStatusChange, type OpsApi } from '../api/ops';
+import { OPS_ACTION_LABEL, httpOpsApi, isOpsPath, validateOpsLogin, validateStatusChange, type OpsApi } from '../api/ops';
+import type { PhotoRef } from '../api/display';
 import { ApiError } from '../api/types';
 import { OpsApp } from './OpsConsole';
 
@@ -14,6 +15,56 @@ function type(el: HTMLInputElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value);
   el.dispatchEvent(new Event('input', { bubbles: true }));
 }
+
+const LIMITS = { minDim: 65, maxDim: 90, maxBytes: 8 * 1024 * 1024, maxLongSide: 2560 };
+let loginBgPhoto: PhotoRef | null = null;
+
+describe('기본 로그인 배경 칸 (#412)', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; loginBgPhoto = null; });
+  const btn = (t: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === t);
+
+  it('운영자 메뉴에서 미리보기·바꾸기·조절·지우기를 하고 지우면 장면 안내로 돌아간다', async () => {
+    loginBgPhoto = { url: '/api/auth/default-login-background/abc', smallUrl: '/api/auth/default-login-background/abc?size=small', focus: 'top', dim: 70 };
+    const api = fakeApi(true);
+    act(() => root.render(<OpsApp api={api} />));
+    await flush();
+    act(() => btn('기본 로그인 배경')!.click());
+    await flush();
+    expect(api.loginBackground).toHaveBeenCalled();
+    expect(document.querySelector('img[alt="기본 로그인 배경 미리보기"]')).toBeTruthy();
+    expect(btn('바꾸기')).toBeTruthy();
+    act(() => btn('조절')!.click());
+    expect(document.body.textContent).toContain('휴대폰');
+    act(() => btn('적용')!.click());
+    await flush();
+    expect(api.saveLoginBackground).toHaveBeenCalledWith(null, { focus: 'top', dim: 70 });
+    act(() => btn('지우기')!.click());
+    const confirm = [...document.querySelectorAll('button')].filter((b) => b.textContent?.trim() === '지우기').pop()!;
+    act(() => confirm.click());
+    await flush();
+    expect(api.removeLoginBackground).toHaveBeenCalled();
+    expect(document.body.textContent).toContain('등록된 사진이 없어요 (노을 장면)');
+    expect(btn('올리기')).toBeTruthy();
+  });
+
+  it('운영자 세션이 끊기면(401) 운영자 로그인 화면으로 간다', async () => {
+    const api = fakeApi(true);
+    api.loginBackground = vi.fn(async () => { throw new ApiError(401, '운영자 로그인이 필요해요'); });
+    act(() => root.render(<OpsApp api={api} />));
+    await flush();
+    act(() => btn('기본 로그인 배경')!.click());
+    await flush();
+    expect(document.querySelector('[aria-label="기본 로그인 배경"]')).toBeNull();
+  });
+
+  it('감사 기록에 기본 로그인 배경 변경·지우기 이름이 있다', () => {
+    expect(OPS_ACTION_LABEL.SERVICE_BACKGROUND_SAVE).toBe('기본 로그인 배경 변경');
+    expect(OPS_ACTION_LABEL.SERVICE_BACKGROUND_DELETE).toBe('기본 로그인 배경 지우기');
+  });
+});
 
 function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> } {
   let session = loggedIn;
@@ -61,6 +112,9 @@ function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> 
     clearDemo: vi.fn(async () => ({ removedEmployees: 5 })),
     termination: vi.fn(async (id: string) => termination(id, terminated)),
     terminate: vi.fn(async (id: string) => { terminated = true; return termination(id, true); }),
+    loginBackground: vi.fn(async () => ({ photo: loginBgPhoto, limits: LIMITS })),
+    saveLoginBackground: vi.fn(async () => ({ photo: loginBgPhoto, limits: LIMITS })),
+    removeLoginBackground: vi.fn(async () => { loginBgPhoto = null; return { photo: null, limits: LIMITS }; }),
     createExport: vi.fn(async () => ({
       exportId: 3, downloadPath: '/api/ops/tenant-exports/tok123', password: 'Pw-only-once-23456789',
       expiresAt: '2026-12-04T10:00:00', tableCount: 40, rowCount: 120, attachCount: 2, fileBytes: 5000,
