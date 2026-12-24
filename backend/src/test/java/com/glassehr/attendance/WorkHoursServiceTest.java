@@ -346,12 +346,65 @@ class WorkHoursServiceTest {
                 WorkHoursService.ISSUE_EARLY_LEAVE));
         WorkHoursService.applyWorkTypes(new ArrayList<>(List.of(new WorkHoursCalculator.Interval(d.atTime(10, 0),
                 d.atTime(17, 0)))), List.of(new WorkHoursService.TypeCover(schedule, schedule,
-                        com.glassehr.code.WorkRecognition.RECORD, false)), shift, schedule, issues);
+                        com.glassehr.code.WorkRecognition.RECORD, false)), shift, schedule, issues, null);
         assertThat(issues).contains(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
 
         WorkHoursService.applyWorkTypes(new ArrayList<>(), List.of(new WorkHoursService.TypeCover(schedule, schedule,
-                com.glassehr.code.WorkRecognition.RECORD, true)), shift, schedule, issues);
+                com.glassehr.code.WorkRecognition.RECORD, true)), shift, schedule, issues, null);
         assertThat(issues).doesNotContain(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
+    }
+
+    @Test
+    void 반일_기록_면제는_남은_근무_구간으로_지각_조퇴를_다시_판정한다() {
+        // 09:00~18:00 일정, 앞 반일 출장 09:00~14:00(기록 면제), 실제 15:00~17:00 → 14:00 기준 지각, 18:00 기준 조퇴(#397 리뷰)
+        LocalDate d = MON;
+        WorkHoursCalculator.Interval schedule = new WorkHoursCalculator.Interval(d.atTime(9, 0), d.atTime(18, 0));
+        WorkHoursCalculator.Interval am = new WorkHoursCalculator.Interval(d.atTime(9, 0), d.atTime(14, 0));
+        WorkHoursService.Shift shift = new WorkHoursService.Shift(d.atTime(15, 0), d.atTime(17, 0));
+        AttendanceRecordPolicyService.VersionView rules = recordPolicy(
+                AttendanceRecordPolicyService.RecordMode.PUNCH, AttendanceRecordPolicyService.MissingPunch.ABSENT,
+                true, 0, true, 0);
+        Set<String> issues = new java.util.HashSet<>(Set.of(WorkHoursService.ISSUE_LATE,
+                WorkHoursService.ISSUE_EARLY_LEAVE));
+        WorkHoursService.applyWorkTypes(new ArrayList<>(List.of(new WorkHoursCalculator.Interval(d.atTime(15, 0),
+                d.atTime(17, 0)))), List.of(new WorkHoursService.TypeCover(am, am,
+                        com.glassehr.code.WorkRecognition.SCHEDULE, true)), shift, schedule, issues, rules);
+        assertThat(issues).contains(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
+
+        // 14:00 출근·18:00 퇴근이면 둘 다 없다
+        Set<String> onTime = new java.util.HashSet<>(Set.of(WorkHoursService.ISSUE_LATE));
+        WorkHoursService.applyWorkTypes(new ArrayList<>(), List.of(new WorkHoursService.TypeCover(am, am,
+                com.glassehr.code.WorkRecognition.SCHEDULE, true)),
+                new WorkHoursService.Shift(d.atTime(14, 0), d.atTime(18, 0)), schedule, onTime, rules);
+        assertThat(onTime).doesNotContain(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
+
+        // 뒤 반일 기록 면제면 퇴근 누락 표시는 빼고, 앞 반일 기록 면제면 남긴다
+        WorkHoursCalculator.Interval pm = new WorkHoursCalculator.Interval(d.atTime(14, 0), d.atTime(18, 0));
+        WorkHoursService.Shift inOnly = new WorkHoursService.Shift(d.atTime(9, 0), null);
+        Set<String> pmIssues = new java.util.HashSet<>(Set.of(WorkHoursService.ISSUE_MISSING_OUT));
+        WorkHoursService.applyWorkTypes(new ArrayList<>(), List.of(new WorkHoursService.TypeCover(pm, pm,
+                com.glassehr.code.WorkRecognition.SCHEDULE, true)), inOnly, schedule, pmIssues, rules);
+        assertThat(pmIssues).doesNotContain(WorkHoursService.ISSUE_MISSING_OUT);
+        Set<String> amIssues = new java.util.HashSet<>(Set.of(WorkHoursService.ISSUE_MISSING_OUT));
+        WorkHoursService.applyWorkTypes(new ArrayList<>(), List.of(new WorkHoursService.TypeCover(am, am,
+                com.glassehr.code.WorkRecognition.SCHEDULE, true)), inOnly, schedule, amIssues, rules);
+        assertThat(amIssues).contains(WorkHoursService.ISSUE_MISSING_OUT);
+    }
+
+    @Test
+    void 간주_종일_출장과_승인된_외출이_겹치면_외출_차감을_유지한다() {
+        // 09:00~18:00(휴게 60분) + 15:00~16:00 외출 + 종일 출장(간주) → 480 − 60 = 420분(#397 리뷰)
+        recordPolicyIs(d -> SCHEDULE);
+        AttendanceExceptionRequest outing = new AttendanceExceptionRequest(ENTER, EMP, MON, "OUTING",
+                AttendanceExceptionRequest.Kind.OUTING, null, 15 * 60, 16 * 60, "사유", null, MON.atStartOfDay());
+        outing.decide(AttendanceExceptionRequest.Status.APPROVED, MON.atStartOfDay());
+        when(exceptions.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(any(), anyLong(), any(), any(), any()))
+                .thenReturn(List.of(outing));
+        workTypesAre(Map.of(MON, List.of(workType("출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, true))));
+        DailyWorkSummaryRow mon = service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0);
+        assertThat(mon.workedMinutes()).isEqualTo(420);
+        assertThat(mon.issues()).contains(WorkHoursService.ISSUE_OUTING);
     }
 
     @Test
