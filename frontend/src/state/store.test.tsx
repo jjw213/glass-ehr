@@ -250,6 +250,26 @@ describe('StoreProvider 화면 설정(#390)', () => {
     expect(host.querySelector('p')?.textContent).toBe('in|dawn|night|free');
   });
 
+  it('앞 저장이 끝나기 전에 또 바꾸면 앞 요청이 끝난 뒤에 보내 마지막 선택이 서버에 남는다', async () => {
+    const pending: Array<() => void> = [];
+    let stored: { scene: string; night: boolean } | null = null;
+    const save = vi.spyOn(displayApi, 'save').mockImplementation((p) => new Promise((resolve) => {
+      pending.push(() => { stored = p; resolve({ ...p, locked: false, editable: true }); });
+    }));
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await act(async () => { host.querySelectorAll('button')[1].click(); });
+    await act(async () => { host.querySelectorAll('button')[2].click(); });
+    // 첫 요청이 끝나기 전에는 두 번째 요청을 보내지 않는다.
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('p')?.textContent).toBe('in|dawn|night|free');
+    await act(async () => { pending[0](); });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenNthCalledWith(2, { scene: 'dawn', night: true });
+    await act(async () => { pending[1](); });
+    expect(stored).toEqual({ scene: 'dawn', night: true });
+    expect(host.querySelector('p')?.textContent).toBe('in|dawn|night|free');
+  });
+
   it('저장에 실패하면 이전 값으로 되돌리고 알린다', async () => {
     vi.spyOn(displayApi, 'save').mockRejectedValue(new ApiError(409, '회사에서 정한 디자인을 쓰고 있어요'));
     await signIn({ scene: 'sunset', night: false, locked: false, editable: true });

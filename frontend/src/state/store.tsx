@@ -335,6 +335,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void guard(() => api.markRead(threadId));
   }, [guard]);
 
+  // 화면 설정 저장은 바꾼 순서대로 하나씩 보낸다. 병렬로 보내면 늦게 끝난 앞 요청이 마지막 선택을 서버에서 덮어쓸 수 있다.
+  const displaySaveRef = useRef<Promise<void>>(Promise.resolve());
   const setDisplay = useCallback((next: { scene: SceneId; night: boolean }) => {
     const prev = displayRef.current;
     if (!prev.editable) {
@@ -344,12 +346,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (prev.scene === next.scene && prev.night === next.night) return;
     // 바로 바꿔 보여 주고 서버에 저장한다. 실패하면 이전 값으로 되돌린다.
     applyDisplay({ ...prev, ...next });
-    void (async () => {
+    const run = async () => {
       const saved = await guard(() => displayApi.save(next));
       const cur = displayRef.current;
-      if (cur.scene !== next.scene || cur.night !== next.night) return; // 그사이 또 바꿨으면 그 결과에 맡긴다
+      if (cur.scene !== next.scene || cur.night !== next.night) return; // 그사이 또 바꿨으면 뒤 요청 결과에 맡긴다
       applyDisplay(saved ?? prev);
-    })();
+    };
+    displaySaveRef.current = displaySaveRef.current.then(run, run);
   }, [applyDisplay, guard, toast]);
   const setNight = useCallback((v: boolean) => setDisplay({ scene: displayRef.current.scene, night: v }), [setDisplay]);
   const setScene = useCallback((v: SceneId) => setDisplay({ scene: v, night: displayRef.current.night }), [setDisplay]);
