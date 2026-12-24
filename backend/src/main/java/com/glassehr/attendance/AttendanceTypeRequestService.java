@@ -269,6 +269,28 @@ public class AttendanceTypeRequestService {
         return (leave == LeaveKind.HALF_DAY_AM) == (half == AttendanceTypeRequest.HalfPart.AM);
     }
 
+    /**
+     * 외부 근태 가져오기(#357)로 넣을 그 날 근태 구분이 Glass HR 에서 신청한(가져오지 않은) 결재 중·승인 휴가·근태 구분과
+     * 겹치는 이유(없으면 null). 겹침 기준은 신청 검사({@link #checkOverlaps})와 같다. 가져온 휴가는 다시 가져오면 바뀌므로
+     * 빼고(같은 행의 휴가는 가져오기 검사기가 본다), 가져온 시간 단위는 시각 없이 시업부터 덮으므로 같은 날 시간 단위
+     * 신청과는 모두 겹친다고 본다(0분~다음 날 24:00 = 2880분).
+     */
+    String importOverlap(String enterCd, long empId, LocalDate date, WorkRecognition.Unit unit,
+            AttendanceTypeRequest.HalfPart half) {
+        List<Long> own = leaveRequests.findOverlapping(enterCd, List.of(empId), LEAVE_ACTIVE, date, date).stream()
+                .filter(r -> r.getImportBatchId() == null).map(LeaveRequest::getRequestId).toList();
+        if (!own.isEmpty() && leaveDays.findDays(enterCd, own, date, date).stream()
+                .anyMatch(d -> date.equals(d.getLeaveDate()) && leaveOverlaps(d.getLeaveKind(), unit, half))) {
+            return "이 날 Glass HR 에서 신청한 휴가와 근태구분이 겹쳐요";
+        }
+        for (AttendanceTypeRequest r : requests.findOverlapping(enterCd, empId, date, date, ACTIVE)) {
+            if (typeOverlaps(r, unit, half, 0, 2880)) {
+                return "이 날 Glass HR 에서 신청한 근태 구분과 겹쳐요";
+            }
+        }
+        return null;
+    }
+
     static boolean typeOverlaps(AttendanceTypeRequest r, WorkRecognition.Unit unit,
             AttendanceTypeRequest.HalfPart half, Integer startMin, Integer endMin) {
         WorkRecognition.Unit other = r.getUnit();

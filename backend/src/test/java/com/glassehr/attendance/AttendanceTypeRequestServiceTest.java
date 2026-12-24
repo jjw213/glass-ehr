@@ -221,6 +221,35 @@ class AttendanceTypeRequestServiceTest {
     }
 
     @Test
+    void 가져오기_겹침은_직접_신청한_휴가_근태구분만_보고_가져온_휴가는_뺀다() {
+        LeaveRequest own = mock(LeaveRequest.class);
+        when(own.getRequestId()).thenReturn(5L);
+        when(own.getImportBatchId()).thenReturn(null); // mock 기본값 0L 이 아닌, 직접 신청(묶음 번호 없음)
+        LeaveRequest imported = mock(LeaveRequest.class);
+        when(imported.getImportBatchId()).thenReturn(9L);
+        when(leaveRequests.findOverlapping(eq(ENTER), eq(List.of(EMP)), any(), any(), any()))
+                .thenReturn(List.of(own, imported));
+        LeaveRequestDay day = mock(LeaveRequestDay.class);
+        when(day.getLeaveDate()).thenReturn(MON);
+        when(day.getLeaveKind()).thenReturn(LeaveKind.HALF_DAY_AM);
+        when(leaveDays.findDays(eq(ENTER), eq(List.of(5L)), any(), any())).thenReturn(List.of(day));
+
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.DAY, null)).contains("휴가");
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.HALF_DAY,
+                AttendanceTypeRequest.HalfPart.PM)).isNull();
+
+        AttendanceTypeRequest hour = mock(AttendanceTypeRequest.class);
+        when(hour.getUnit()).thenReturn(WorkRecognition.Unit.HOUR);
+        when(hour.getStartMin()).thenReturn(600);
+        when(hour.getEndMin()).thenReturn(660);
+        when(requests.findOverlapping(ENTER, EMP, MON, MON, AttendanceTypeRequestService.ACTIVE))
+                .thenReturn(List.of(hour));
+        when(leaveRequests.findOverlapping(eq(ENTER), eq(List.of(EMP)), any(), any(), any())).thenReturn(List.of());
+        // 가져온 시간 단위는 시각이 없어 같은 날 시간 신청과 겹친다고 본다.
+        assertThat(service.importOverlap(ENTER, EMP, MON, WorkRecognition.Unit.HOUR, null)).contains("근태 구분");
+    }
+
+    @Test
     void 마감된_달은_신청을_받지_않는다() {
         doThrow(new WorkPeriodException(HttpStatus.CONFLICT, "마감"))
                 .when(periods).requireBefore(eq(ENTER), eq(WorkPeriodKind.ATTENDANCE_MONTH), eq(YearMonth.of(2099, 3)),

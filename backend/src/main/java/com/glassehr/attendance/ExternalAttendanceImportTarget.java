@@ -1,6 +1,7 @@
 package com.glassehr.attendance;
 
 import com.glassehr.attendance.AnnualLeaveAllocator.Pool;
+import com.glassehr.code.WorkRecognition;
 import com.glassehr.dataimport.DataImportException;
 import com.glassehr.dataimport.ImportColumn;
 import com.glassehr.dataimport.ImportRow;
@@ -340,6 +341,17 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                     }
                 }
 
+                // 같은 행의 반차·시간 휴가와 근태구분이 겹치면 집계가 휴가 구간까지 근로로 다시 채워 실근로·연장이 부풀므로
+                // 신청과 같은 기준(AttendanceTypeRequestService#leaveOverlaps)으로 막는다. 시간 휴가는 근무일정 끝에서
+                // 빼 분이 길면 앞 반과도 겹칠 수 있어 근태구분과 함께 쓸 수 없게 한다(#399 리뷰).
+                if (typeCode != null && leaveUnit != null && leaveUnit != LeaveRequest.Unit.DAY
+                        && (leaveUnit == LeaveRequest.Unit.HOUR || AttendanceTypeRequestService.leaveOverlaps(
+                                leaveUnit == LeaveRequest.Unit.HALF_AM ? WorkHoursCalculator.LeaveKind.HALF_DAY_AM
+                                        : WorkHoursCalculator.LeaveKind.HALF_DAY_PM,
+                                recognitionUnit(typeUnit), halfPart(typeUnit)))) {
+                    row.error("같은 날 휴가와 근태구분이 겹쳐요(오전반차와 오후반일처럼 서로 다른 반만 함께 쓸 수 있어요)");
+                }
+
                 // 연장·휴일근로 승인 열
                 String otText = row.text(OT_APPROVED);
                 boolean otApproved = "Y".equalsIgnoreCase(otText);
@@ -388,6 +400,13 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                     }
                     if (leave != null) {
                         checkLeave(row, e.getEmpId(), date, leave, leaveUnit, leaveMinutes);
+                    }
+                    if (typeCode != null) {
+                        String overlap = records.typeOverlap(enterCd, e.getEmpId(), date, recognitionUnit(typeUnit),
+                                halfPart(typeUnit));
+                        if (overlap != null) {
+                            row.error(overlap);
+                        }
                     }
                 }
                 if (date != null) {
@@ -462,6 +481,23 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                     }
                 }
             }
+        };
+    }
+
+    /** 근태단위(DAY·HALF_AM·HALF_PM·HOUR)를 신청 단위로. */
+    private static WorkRecognition.Unit recognitionUnit(String typeUnit) {
+        return switch (typeUnit) {
+            case "DAY" -> WorkRecognition.Unit.DAY;
+            case "HOUR" -> WorkRecognition.Unit.HOUR;
+            default -> WorkRecognition.Unit.HALF_DAY;
+        };
+    }
+
+    private static AttendanceTypeRequest.HalfPart halfPart(String typeUnit) {
+        return switch (typeUnit) {
+            case "HALF_AM" -> AttendanceTypeRequest.HalfPart.AM;
+            case "HALF_PM" -> AttendanceTypeRequest.HalfPart.PM;
+            default -> null;
         };
     }
 

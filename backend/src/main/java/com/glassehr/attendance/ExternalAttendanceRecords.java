@@ -9,6 +9,7 @@ import com.glassehr.code.AttendanceLeaveTypeRepository;
 import com.glassehr.code.CodeGroups;
 import com.glassehr.code.CommonCode;
 import com.glassehr.code.CommonCodeRepository;
+import com.glassehr.code.WorkRecognition;
 import com.glassehr.dataimport.DataImportException;
 import com.glassehr.employee.EmployeeRepository;
 import java.time.LocalDate;
@@ -47,11 +48,12 @@ public class ExternalAttendanceRecords {
     private final AnnualLeaveUsage annual;
     private final LeaveGrantService grants;
     private final AttendanceRecordPolicyService recordPolicies;
+    private final AttendanceTypeRequestService typeRequests;
 
     public ExternalAttendanceRecords(CommonCodeRepository codes, AttendanceLeaveTypeRepository leaveTypes,
             LeaveRequestRepository requests, LeaveRequestDayRepository days, EmployeeRepository employees,
             WorkHoursService workHours, LeaveService leaveService, AnnualLeaveUsage annual, LeaveGrantService grants,
-            AttendanceRecordPolicyService recordPolicies) {
+            AttendanceRecordPolicyService recordPolicies, AttendanceTypeRequestService typeRequests) {
         this.codes = codes;
         this.leaveTypes = leaveTypes;
         this.requests = requests;
@@ -62,6 +64,7 @@ public class ExternalAttendanceRecords {
         this.annual = annual;
         this.grants = grants;
         this.recordPolicies = recordPolicies;
+        this.typeRequests = typeRequests;
     }
 
     /** 휴가 종류 코드의 처리 방식. 쓸 수 없으면 {@link AttendanceException}(문구를 미리보기 오류로 쓴다). */
@@ -131,6 +134,12 @@ public class ExternalAttendanceRecords {
         return requests.findOverlapping(enterCd, List.of(empId),
                 Set.of(LeaveRequest.Status.IN_PROGRESS, LeaveRequest.Status.APPROVED), date, date).stream()
                 .anyMatch(r -> r.getImportBatchId() == null);
+    }
+
+    /** 가져올 근태 구분이 Glass HR 에서 신청한 휴가·근태 구분과 겹치는 이유(없으면 null, #399 리뷰). */
+    String typeOverlap(String enterCd, long empId, LocalDate date, WorkRecognition.Unit unit,
+            AttendanceTypeRequest.HalfPart half) {
+        return typeRequests.importOverlap(enterCd, empId, date, unit, half);
     }
 
     /**

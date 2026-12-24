@@ -12,6 +12,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.glassehr.code.WorkRecognition;
 import com.glassehr.dataimport.DataImportException;
 import com.glassehr.dataimport.DataImportService;
 import com.glassehr.dataimport.DataImportService.Confirmed;
@@ -321,6 +322,35 @@ class ExternalAttendanceImportTargetTest {
                         "")));
         assertThat(p.rows().get(0).errors()).anyMatch(s -> s.contains("휴가단위"));
         assertThat(p.rows().get(1).errors()).anyMatch(s -> s.contains("연장(분)"));
+    }
+
+    @Test
+    void 같은_행의_반차_시간휴가와_근태구분이_겹치거나_직접_신청과_겹치면_거부한다() {
+        stubLeave("ANNUAL", LeaveRequest.ProcessType.ANNUAL, true);
+        when(records.plan(eq("C001"), eq(1L), any(), any(), any())).thenReturn(new ExternalAttendanceRecords.Planned(
+                WorkHoursCalculator.LeaveKind.HALF_DAY_AM, 240, AnnualLeaveFiscalYear.LeaveDays.of(1)));
+        when(records.pools(eq("C001"), eq(1L), any())).thenAnswer(inv -> null); // 잔여 검사는 따로 본다
+        when(store.attendanceTypeUnits("C001", "BUSINESS_TRIP"))
+                .thenReturn(Optional.of(new ExternalAttendanceStore.TypeUnits(true, true, true)));
+        when(records.typeOverlap("C001", 1L, LocalDate.of(2026, 11, 6), WorkRecognition.Unit.DAY, null))
+                .thenReturn("이 날 Glass HR 에서 신청한 근태 구분과 겹쳐요");
+        List<DataImportService.RowResult> r = svc.preview(target, "C001", file(
+                typeRow("2026-11-02", "오전반차", "", "종일", ""),        // 0 반차 + 종일 구분
+                typeRow("2026-11-03", "오전반차", "", "오전반일", ""),     // 1 같은 반
+                typeRow("2026-11-04", "시간", "120", "오후반일", ""),      // 2 시간 휴가 + 구분
+                typeRow("2026-11-05", "오전반차", "", "오후반일", ""),     // 3 서로 다른 반 — 통과
+                String.join(",", "X0001", "2026-11-06", "출근", "09:00", "18:00", "", "", "", "", "", "", "", "",
+                        "", "", "", "BUSINESS_TRIP", "종일", ""))).rows();  // 4 직접 신청과 겹침
+        assertThat(r.get(0).errors()).anyMatch(s -> s.contains("휴가와 근태구분이 겹쳐요"));
+        assertThat(r.get(1).errors()).anyMatch(s -> s.contains("휴가와 근태구분이 겹쳐요"));
+        assertThat(r.get(2).errors()).anyMatch(s -> s.contains("휴가와 근태구분이 겹쳐요"));
+        assertThat(r.get(3).errors()).isEmpty();
+        assertThat(r.get(4).errors()).anyMatch(s -> s.contains("신청한 근태 구분과 겹쳐요"));
+    }
+
+    private static String typeRow(String date, String leaveUnit, String leaveMin, String attUnit, String attMin) {
+        return String.join(",", "X0001", date, "출근", "13:00", "18:00", "ANNUAL", leaveUnit, leaveMin, "", "", "",
+                "", "", "", "", "", "BUSINESS_TRIP", attUnit, attMin);
     }
 
     @Test
