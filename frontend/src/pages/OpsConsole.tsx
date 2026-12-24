@@ -11,6 +11,7 @@ import {
 import { MODULES, MODULE_OPTIONS } from '../nav';
 import { Actions, DateField } from '../components/ui';
 import { DefaultLoginBackgroundCard } from '../components/BackgroundPhoto';
+import { ModulePolicyTable } from './OpsModulePolicies';
 
 const day = (iso: string | null) => (iso ? iso.slice(0, 10) : '-');
 const time = (iso: string) => iso.slice(0, 19).replace('T', ' ');
@@ -216,6 +217,8 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
         </tbody>
       </table>
       </div>
+      <h3>모듈 정책</h3>
+      <ModulePolicyTable api={api} tenantId={d.tenantId} onFail={onFail} />
       <DemoData api={api} tenantId={d.tenantId} status={d.status} onFail={onFail} />
       <Termination api={api} tenantId={d.tenantId} onChanged={() => void load()} onFail={onFail} />
     </section>
@@ -487,7 +490,7 @@ function TrialApplications({ api, onFail }: { api: OpsApi; onFail: (ex: unknown)
 }
 
 function OpsHome({ api, loginId, onLogout }: { api: OpsApi; loginId: string; onLogout: () => void }) {
-  const [tab, setTab] = useState<'tenants' | 'trials' | 'audit' | 'loginBg'>('tenants');
+  const [tab, setTab] = useState<'tenants' | 'trials' | 'audit' | 'loginBg' | 'policies'>('tenants');
   const [selected, setSelected] = useState<string | null>(null);
   const [tenants, setTenants] = useState<OpsTenantRow[] | null>(null);
   const [logs, setLogs] = useState<OpsAuditEntry[] | null>(null);
@@ -524,10 +527,13 @@ function OpsHome({ api, loginId, onLogout }: { api: OpsApi; loginId: string; onL
         <button role="tab" aria-selected={tab === 'trials'} className="glass pill" onClick={() => setTab('trials')}>무료체험 신청</button>
         <button role="tab" aria-selected={tab === 'audit'} className="glass pill" onClick={() => setTab('audit')}>감사 기록</button>
         <button role="tab" aria-selected={tab === 'loginBg'} className="glass pill" onClick={() => setTab('loginBg')}>기본 로그인 배경</button>
+        <button role="tab" aria-selected={tab === 'policies'} className="glass pill" onClick={() => setTab('policies')}>모듈 정책</button>
       </nav>
       {error && <p className="badge badge--red" role="alert">{error}</p>}
       {notice && <p className="badge" role="status">{notice}</p>}
-      {tab === 'loginBg' ? (
+      {tab === 'policies' ? (
+        <ModulePolicyTable api={api} tenantId={null} onFail={fail} />
+      ) : tab === 'loginBg' ? (
         <DefaultLoginBackgroundCard load={api.loginBackground} save={api.saveLoginBackground}
           remove={api.removeLoginBackground} onFail={fail} toast={toast} />
       ) : tab === 'trials' ? (
