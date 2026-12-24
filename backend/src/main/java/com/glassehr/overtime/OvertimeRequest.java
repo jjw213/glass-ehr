@@ -13,6 +13,8 @@ import jakarta.persistence.Table;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 /**
  * 연장·휴일근로 사전 신청(#30). 테이블: V025 overtime_request.
@@ -82,12 +84,15 @@ public class OvertimeRequest {
     private Long compAgreementId;
 
     /** 사후 신청(#372, V115). 근로를 시작한 뒤에 낸 신청이면 true. */
+    // V115 DDL의 CHAR(1)과 Hibernate 스키마 검증의 JDBC 타입을 맞춘다.
     @Convert(converter = YnConverter.class)
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "post_yn", nullable = false, updatable = false)
     private Boolean post = false;
 
     /** 사후 신청인데 그 날 출퇴근 기록이 없어 범위를 확인하지 못함(#372, V115). 결재 화면 경고용. */
     @Convert(converter = YnConverter.class)
+    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "no_record_yn", nullable = false, updatable = false)
     private Boolean noRecord = false;
 

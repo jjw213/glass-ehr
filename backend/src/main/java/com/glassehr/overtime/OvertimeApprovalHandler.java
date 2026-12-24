@@ -129,12 +129,17 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
         // 같은 사원의 최종 승인들을 공통 사원 행 잠금으로 직렬화한 뒤 승인 합계를 조회한다.
         Employee emp = employees.findForUpdate(enterCd, r.getEmpId())
                 .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + r.getEmpId()));
+        if (r.isPost()) {
+            // #372 리뷰: 사후 신청은 타각 즉시 집계가 꺼져 있거나 배치 전이면 저장된 집계에 실근로가 빠져 있을 수 있다.
+            // 1주 한도(근로기준법 제53조 제1항)를 최신 실근로로 검사하도록 그 주를 먼저 다시 계산한다.
+            recalculate(enterCd, r);
+        }
         limits.check(enterCd, r);
         r.decide(OvertimeRequest.Status.APPROVED, LocalDateTime.now(clock));
         // #161: 보상휴가·휴일대체는 합의가 아직 유효한지 다시 보고(아니면 승인 되돌림), 보상휴가 발생 내역을 만든다.
         compensation.onApproved(enterCd, r, emp.getSiteCode());
         if (r.isPost()) {
-            // #372: 사후 신청은 근무일 집계가 이미 있을 수 있어, 승인된 연장근로를 반영하도록 그 날(주 단위로 넓혀)
+            // #372: 승인된 연장근로(간주 방식은 승인 신청 구간이 실근로가 된다)를 반영하도록 그 날(주 단위로 넓혀)
             // 다시 계산한다. 근무일 월은 위에서 열려 있음을 확인했다.
             recalculate(enterCd, r);
         }

@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -13,7 +14,6 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.approval.ApprovalService;
-import com.glassehr.attendance.WorkHoursCalculator.Interval;
 import com.glassehr.attendance.WorkHoursService;
 import com.glassehr.attendance.WorkPolicyRules;
 import com.glassehr.attendance.WorkPolicyService;
@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -95,14 +96,9 @@ class OvertimePostRequestTest {
         }
     }
 
+    /** 근무일 day 의 실제 출퇴근 기록(원시 타각 + 승인 정정). in 이 null 이면 기록 없음. */
     private void record(LocalDate day, LocalDateTime in, LocalDateTime out) {
-        WorkHoursService.WorkSpan span = in == null ? null
-                : new WorkHoursService.WorkSpan(new Interval(in, out), List.of(), null, null, 0);
-        java.util.Map<LocalDate, WorkHoursService.WorkSpan> m = new java.util.HashMap<>();
-        if (span != null) {
-            m.put(day, span);
-        }
-        when(workHours.workSpansByDate(any(), eq(EMP), eq(day), eq(day))).thenReturn(m);
+        when(workHours.currentShift(any(), eq(EMP), eq(day))).thenReturn(new WorkHoursService.Shift(in, out));
     }
 
     private static AuthUser user(String enterCd) {
@@ -132,7 +128,7 @@ class OvertimePostRequestTest {
                 user(ENTER));
         assertThat(v.post()).isFalse();
         verify(approvals).submit(ENTER, "OVERTIME", 11L, "연장근로 2099-03-10 19:00~21:00", EMP);
-        verify(workHours, never()).workSpansByDate(any(), anyLong(), any(), any());
+        verify(workHours, never()).currentShift(any(), anyLong(), any());
     }
 
     @Test
@@ -171,10 +167,32 @@ class OvertimePostRequestTest {
     @Test
     void 출퇴근_기록_밖의_시간은_거부한다() {
         assertThatThrownBy(() -> service.create(req(YESTERDAY.atTime(21, 0), YESTERDAY.atTime(23, 0)), user(ENTER)))
-                .hasMessageContaining("출퇴근 기록(09:00~22:00) 밖");
+                .hasMessageContaining("출퇴근 기록(3/9 09:00~3/9 22:00) 밖");
         assertThatThrownBy(() -> service.create(req(YESTERDAY.atTime(8, 0), YESTERDAY.atTime(10, 0)), user(ENTER)))
                 .hasMessageContaining("밖");
         verify(requests, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void 간주_방식이어도_집계_구간이_아니라_실제_출퇴근_기록으로_확인한다() {
+        // 간주(SCHEDULE) 집계 구간은 근무일정(09:00~18:00)이지만 실제 기록은 09:00~22:00. 일정 밖 19:00~21:00도 받는다.
+        var v = service.create(req(YESTERDAY.atTime(19, 0), YESTERDAY.atTime(21, 0)), user(ENTER));
+        assertThat(v.noRecord()).isFalse();
+        verify(workHours, never()).workSpansByDate(any(), anyLong(), any(), any());
+    }
+
+    @Test
+    void 자정을_넘긴_전날_근무_안의_시간은_기록_안으로_받는다() {
+        // 3/7 20:00 출근 ~ 3/8 04:00 퇴근(전날 출근일에 귀속). 3/8 자체 기록은 없다.
+        LocalDate day = LocalDate.of(2099, 3, 8);
+        record(day.minusDays(1), day.minusDays(1).atTime(20, 0), day.atTime(4, 0));
+        record(day, null, null);
+        var v = service.create(req(day.atTime(1, 0), day.atTime(3, 0)), user(ENTER));
+        assertThat(v.post()).isTrue();
+        assertThat(v.noRecord()).isFalse();
+        // 전날 근무 밖(04:00 이후)은 거부
+        assertThatThrownBy(() -> service.create(req(day.atTime(3, 0), day.atTime(5, 0)), user(ENTER)))
+                .hasMessageContaining("밖");
     }
 
     @Test
@@ -231,8 +249,11 @@ class OvertimePostRequestTest {
         post.markPost(false);
         when(requests.findForUpdate(ENTER, 11L)).thenReturn(Optional.of(post));
         handler.onApproved(ENTER, 11L);
-        verify(limits).check(ENTER, post);
-        verify(workHours).recalculate(ENTER, EMP, YESTERDAY, YESTERDAY, "OVERTIME-null");
+        // 한도 검사 전에 최신 실근로로 다시 계산하고(리뷰), 승인 뒤 승인 신청을 반영해 한 번 더 계산한다.
+        InOrder order = inOrder(workHours, limits);
+        order.verify(workHours).recalculate(ENTER, EMP, YESTERDAY, YESTERDAY, "OVERTIME-null");
+        order.verify(limits).check(ENTER, post);
+        order.verify(workHours).recalculate(ENTER, EMP, YESTERDAY, YESTERDAY, "OVERTIME-null");
 
         OvertimeRequest pre = new OvertimeRequest(ENTER, EMP, OvertimeRequest.Kind.OVERTIME,
                 LocalDateTime.of(2099, 3, 11, 19, 0), LocalDateTime.of(2099, 3, 11, 21, 0), 0, "사유",

@@ -11,11 +11,9 @@ import com.glassehr.overtime.OvertimeDtos.AuthRequest;
 import com.glassehr.overtime.OvertimeDtos.AuthView;
 import com.glassehr.overtime.OvertimeDtos.CreateRequest;
 import com.glassehr.overtime.OvertimeDtos.RequestView;
-import com.glassehr.attendance.WorkHoursCalculator;
 import com.glassehr.attendance.WorkHoursService;
 import com.glassehr.attendance.WorkPolicyRules;
 import com.glassehr.attendance.WorkPolicyService;
-import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.tenant.EnterSettingKey;
 import com.glassehr.tenant.EnterSettingService;
 import com.glassehr.workperiod.WorkPeriodGuard;
@@ -45,6 +43,7 @@ public class OvertimeService {
     /** 내 신청 목록 최대 건수(운영 보호용). */
     static final int LIST_LIMIT = 200;
     private static final DateTimeFormatter HM = DateTimeFormatter.ofPattern("HH:mm");
+    private static final DateTimeFormatter RANGE = DateTimeFormatter.ofPattern("M/d HH:mm");
     private static final List<OvertimeRequest.Status> ACTIVE =
             List.of(OvertimeRequest.Status.IN_PROGRESS, OvertimeRequest.Status.APPROVED);
 
@@ -178,8 +177,9 @@ public class OvertimeService {
      *   <li>근무일이 오늘로부터 사후 신청 기한(OVERTIME_POST_DEADLINE_DAYS) 안</li>
      *   <li>근로가 끝난 시간만(끝나지 않은 근로는 기록 범위를 확인할 수 없다)</li>
      *   <li>근무일 월의 근태가 마감되지 않음</li>
-     *   <li>신청 시간이 그 날 근태 집계가 본 근무 구간(출퇴근 기록, 실적 방식이 일정이면 간주 일정) 안.
-     *       구간이 없으면 OVERTIME_POST_NO_RECORD 가 1 일 때만 받고 "기록 없음" 표시</li>
+     *   <li>신청 시간이 근무일 또는 전날(자정을 넘긴 계속근로)의 실제 출퇴근 기록(첫 출근~마지막 퇴근) 안.
+     *       실적 방식이 간주(일정)여도 실제 기록으로 본다. 기록이 없으면 OVERTIME_POST_NO_RECORD 가 1 일 때만 받고
+     *       "기록 없음" 표시</li>
      * </ol>
      *
      * @return 기록 없음 표시 여부
@@ -199,28 +199,24 @@ public class OvertimeService {
             throw new ApprovalException(HttpStatus.CONFLICT, month + " 근태가 마감되어 사후 신청할 수 없어요."
                     + " 마감 후 수정 요청을 내 주세요");
         }
-        WorkHoursService.WorkSpan span;
-        try {
-            span = workHours.workSpansByDate(enterCd, emp, workDate, workDate).get(workDate);
-        } catch (LegalRateException e) {
-            throw new ApprovalException(HttpStatus.CONFLICT, "법령 기준값(" + e.itemCode() + ", " + e.asOfDate()
-                    + " 적용)을 찾지 못해 출퇴근 기록을 확인할 수 없어요. 관리자에게 기준값 입력을 요청해 주세요");
-        }
-        List<WorkHoursCalculator.Interval> works = span == null ? List.of() : span.works();
-        if (works.isEmpty()) {
+        // 실제 출퇴근 기록(원시 타각 + 승인 정정, 첫 출근~마지막 퇴근)으로 확인한다. 집계 구간은 쓰지 않는다 —
+        // 간주(SCHEDULE) 방식의 집계 구간은 근무일정 + 승인된 신청이라 실제 기록이 아니다(#372 리뷰).
+        // 자정을 넘긴 계속근로는 전날 출근일에 붙으므로 전날 근무도 본다(#372 리뷰).
+        List<WorkHoursService.Shift> shifts = java.util.stream.Stream.of(workDate.minusDays(1), workDate)
+                .map(d -> workHours.currentShift(enterCd, emp, d))
+                .filter(s -> s != null && s.start() != null && s.end() != null)
+                .toList();
+        if (shifts.isEmpty()) {
             if (settings.value(enterCd, EnterSettingKey.OVERTIME_POST_NO_RECORD, today) != 1) {
                 throw bad(workDate + " 출퇴근 기록이 없어 사후 신청할 수 없어요. 근태 정정을 먼저 신청해 주세요");
             }
             return true;
         }
-        // 외출 등으로 구간이 나뉘어도 첫 출근~마지막 퇴근 안이면 받는다(중간 휴게는 신청의 휴게시간으로 뺀다).
-        LocalDateTime from = works.stream().map(WorkHoursCalculator.Interval::start).min(LocalDateTime::compareTo)
-                .orElseThrow();
-        LocalDateTime to = works.stream().map(WorkHoursCalculator.Interval::end).max(LocalDateTime::compareTo)
-                .orElseThrow();
-        if (start.isBefore(from) || end.isAfter(to)) {
-            throw bad("신청 시간이 " + workDate + " 출퇴근 기록(" + from.format(HM) + "~" + to.format(HM)
-                    + ") 밖이에요. 기록 안의 시간만 사후 신청할 수 있어요");
+        // 외출 등이 있어도 첫 출근~마지막 퇴근 안이면 받는다(중간 휴게는 신청의 휴게시간으로 뺀다).
+        if (shifts.stream().noneMatch(s -> !start.isBefore(s.start()) && !end.isAfter(s.end()))) {
+            String ranges = String.join(", ", shifts.stream()
+                    .map(s -> s.start().format(RANGE) + "~" + s.end().format(RANGE)).toList());
+            throw bad("신청 시간이 출퇴근 기록(" + ranges + ") 밖이에요. 기록 안의 시간만 사후 신청할 수 있어요");
         }
         return false;
     }

@@ -563,7 +563,7 @@ public class WorkHoursService {
     }
 
     /** 근무일 하루의 출근·퇴근. 퇴근을 못 찾으면 end = null. */
-    record Shift(LocalDateTime start, LocalDateTime end) {
+    public record Shift(LocalDateTime start, LocalDateTime end) {
     }
 
     /**
