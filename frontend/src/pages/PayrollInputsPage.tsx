@@ -6,6 +6,8 @@ import {
   type CollectResult, type ManualForm, type PayrollInputApi, type PayrollInputRow, type PeriodView, type SourceKind,
 } from '../api/payrollInputs';
 import type { EmployeeSummary } from '../api/employees';
+import { employeeSearchApi as defaultEmployeeSearchApi, type EmployeeSearchApi } from '../api/employeeSearch';
+import { EmployeePicker } from '../components/EmployeePicker';
 import { seoulToday } from '../api/employees';
 import { canManagePayrollInputs, canScreen, moduleEnabled } from '../nav';
 import { useData, useStore } from '../state/store';
@@ -71,8 +73,11 @@ function StageLine({ p, label }: { p: PeriodView | null | 'error'; label: string
  * canWrite = 수기 입력·보상휴가 반영(화면 저장), canDelete = 취소(화면 삭제, 설계 3.4). 버튼 표시용이며 서버가 다시 막는다.
  * attendanceLinked = 고객사가 근태 모듈을 쓰는지(#287). 안 쓰면 근태 월 단계를 부르지 않고 "근태 연계 없음"으로 보인다.
  */
-export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, canDelete = true, attendanceLinked = true }: {
+export function PayrollInputLedger({
+  api, toast, initialMonth, canWrite = true, canDelete = true, attendanceLinked = true, employeeSearchApi = defaultEmployeeSearchApi,
+}: {
   api: PayrollInputApi; toast: (text: string) => void; initialMonth?: string; canWrite?: boolean; canDelete?: boolean; attendanceLinked?: boolean;
+  employeeSearchApi?: EmployeeSearchApi;
 }) {
   const [month, setMonth] = useState(initialMonth ?? seoulToday().slice(0, 7));
   const [showCancelled, setShowCancelled] = useState(false);
@@ -321,17 +326,12 @@ export function PayrollInputLedger({ api, toast, initialMonth, canWrite = true, 
       <Modal open={form !== null} onClose={() => setForm(null)} title="수기 입력">
         {form && (
           <form className="form" onSubmit={(e) => void submitManual(e)} noValidate aria-label="수기 입력">
-            <label className="field">
-              <span className="field__label">사원</span>
-              {emps.length > 0 ? (
-                <select className="input" value={form.empId} onChange={(e) => set({ empId: e.target.value })}>
-                  <option value="">사원 고르기</option>
-                  {emps.map((x) => <option key={x.empId} value={String(x.empId)}>{x.name}({x.empNo})</option>)}
-                </select>
-              ) : (
-                <input className="input" inputMode="numeric" placeholder="사원 ID" value={form.empId} onChange={(e) => set({ empId: e.target.value })} />
-              )}
-            </label>
+            {/* #393: 사원이 많아도 이름·사번·부서로 서버에서 찾아 한 명을 고른다. */}
+            <fieldset className="field">
+              <legend className="field__label">사원</legend>
+              <EmployeePicker label="사원" multiple={false} includeRetired api={employeeSearchApi}
+                value={form.empId ? [Number(form.empId)] : []} onChange={(ids) => set({ empId: ids.length ? String(ids[0]) : '' })} />
+            </fieldset>
             <label className="field">
               <span className="field__label">항목</span>
               <select className="input" value={form.itemCode} onChange={(e) => set({ itemCode: e.target.value })}>

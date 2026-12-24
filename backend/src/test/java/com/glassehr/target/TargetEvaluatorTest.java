@@ -263,6 +263,17 @@ class TargetEvaluatorTest {
     }
 
     @Test
+    void 미리보기_명단은_이름_사번으로_거르고_전체_수는_그대로() {
+        TargetPreview hit = evaluator.preview(E, rule(group(dept(true, "D100"))), D, 0, 50, true, " e0002 ");
+        assertThat(hit.count()).isEqualTo(2);
+        assertThat(hit.matched()).isEqualTo(1);
+        assertThat(hit.items()).extracting(TargetPreview.Item::empId).containsExactly(2L);
+        TargetPreview none = evaluator.preview(E, rule(group(dept(true, "D100"))), D, 0, 50, true, "없는이름");
+        assertThat(none.matched()).isZero();
+        assertThat(none.items()).isEmpty();
+    }
+
+    @Test
     void 미리보기도_다른_법인_사원은_거부한다() {
         assertThatThrownBy(() -> evaluator.preview(E, new TargetRule(1, List.of(), List.of(9999L), List.of()), D, 0,
                 50, true)).isInstanceOf(TargetRuleException.class);

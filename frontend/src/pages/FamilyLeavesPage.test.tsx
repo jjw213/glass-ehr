@@ -7,6 +7,8 @@ import {
 } from '../api/familyLeaves';
 import type { WorkPattern } from '../api/workPatterns';
 import { canManageFamilyLeaves, navFor } from '../nav';
+import { createMockEmployeeSearchApi } from '../api/employeeSearch';
+import type { EmployeeSummary } from '../api/org';
 import { FamilyLeaveWorkspace } from './FamilyLeavesPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,6 +45,22 @@ const balance: Balance = {
   familyCareLeave: { year: 2026, limitDays: null, usedDays: 0, remainingDays: null },
   notes: ['법령 기준값(PARENTAL_LEAVE_MAX_MONTHS, 2026-11-18 기준)이 없어 확인하지 못했어요'],
 };
+
+// 사원 선택 부품(#393)용 가짜 사원.
+const fakeEmp = (empId: number): EmployeeSummary => ({
+  empId, empNo: `F${empId}`, name: `가짜사원${empId}`, currentDeptId: null, jobGradeCode: null,
+  jobTitleCode: null, employmentTypeCode: 'REGULAR', hireDate: '2099-01-01', retireDate: null,
+});
+const empSearch = createMockEmployeeSearchApi([fakeEmp(1), fakeEmp(2)], {});
+
+/** 사원 칸 검색 칸에서 사번으로 찾아 고른다(#393). */
+async function pickEmployee(form: HTMLFormElement, empNo: string) {
+  const find = form.querySelector<HTMLInputElement>('input[aria-label="사원 사원 찾기"]')!;
+  await act(async () => { find.focus(); type(find, empNo); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+  const row = [...form.querySelectorAll('.emp-picker__row')].find((l) => l.textContent?.includes(`(${empNo})`))!;
+  await act(async () => row.querySelector('input')!.click());
+}
 
 const pattern = { patternId: 4, patternName: '단축 6시간', weeklyContractMinutes: 1800, active: true } as WorkPattern;
 
@@ -105,10 +123,10 @@ describe('육아·가족돌봄 휴직 화면', () => {
 
   it('단축을 고르면 근무유형을 받고, 저장하면 경고를 보여 준다', async () => {
     const api = fakeApi();
-    act(() => root.render(<FamilyLeaveWorkspace api={api} patterns={[pattern]} today="2026-11-18" />));
+    act(() => root.render(<FamilyLeaveWorkspace api={api} employeeSearchApi={empSearch}patterns={[pattern]} today="2026-11-18" />));
     await flush();
     const form = host.querySelector('form[aria-label="휴직 신청 입력"]') as HTMLFormElement;
-    act(() => type(form.querySelector('input') as HTMLInputElement, '1'));
+    await pickEmployee(form, 'F1');
     act(() => choose(form.querySelector('select[aria-label="종류"]') as HTMLSelectElement, 'CHILDCARE_REDUCED_HOURS'));
     act(() => type(form.querySelector('input[aria-label="자녀 구분"]') as HTMLInputElement, '첫째'));
     act(() => type(form.querySelector('input[aria-label="자녀 생년월일"]') as HTMLInputElement, '2024-01-01'));
@@ -132,19 +150,19 @@ describe('육아·가족돌봄 휴직 화면', () => {
 
   it('화면 저장 권한이 없으면 신청 입력·승인·반려를, 삭제 권한이 없으면 취소를 숨긴다(#249)', async () => {
     const api = fakeApi();
-    act(() => root.render(<FamilyLeaveWorkspace api={api} patterns={[]} today="2026-11-18" canWrite={false} canDelete />));
+    act(() => root.render(<FamilyLeaveWorkspace api={api} employeeSearchApi={empSearch}patterns={[]} today="2026-11-18" canWrite={false} canDelete />));
     await flush();
     const labels = () => Array.from(host.querySelectorAll('table[aria-label="승인 대기 목록"] button')).map((b) => b.textContent);
     expect(host.querySelector('form[aria-label="휴직 신청 입력"]')).toBeNull();
     expect(labels()).toEqual(['취소']);
-    act(() => root.render(<FamilyLeaveWorkspace api={api} patterns={[]} today="2026-11-18" canWrite canDelete={false} />));
+    act(() => root.render(<FamilyLeaveWorkspace api={api} employeeSearchApi={empSearch}patterns={[]} today="2026-11-18" canWrite canDelete={false} />));
     await flush();
     expect(labels()).toEqual(['승인', '반려']);
   });
 
   it('승인 대기 목록에서 승인하면 목록을 다시 읽는다', async () => {
     const api = fakeApi();
-    act(() => root.render(<FamilyLeaveWorkspace api={api} patterns={[]} today="2026-11-18" />));
+    act(() => root.render(<FamilyLeaveWorkspace api={api} employeeSearchApi={empSearch}patterns={[]} today="2026-11-18" />));
     await flush();
     expect(api.search).toHaveBeenCalledWith('REQUESTED');
     const table = host.querySelector('table[aria-label="승인 대기 목록"]') as HTMLTableElement;
@@ -158,7 +176,7 @@ describe('육아·가족돌봄 휴직 화면', () => {
   it('반려는 사유가 없으면 보내지 않는다', async () => {
     const api = fakeApi();
     const prompt = vi.spyOn(window, 'prompt').mockReturnValueOnce('').mockReturnValueOnce(' 서류 미비 ');
-    act(() => root.render(<FamilyLeaveWorkspace api={api} patterns={[]} today="2026-11-18" />));
+    act(() => root.render(<FamilyLeaveWorkspace api={api} employeeSearchApi={empSearch}patterns={[]} today="2026-11-18" />));
     await flush();
     const reject = () => Array.from(host.querySelectorAll('table[aria-label="승인 대기 목록"] button')).find((b) => b.textContent === '반려') as HTMLButtonElement;
     act(() => reject().click());
@@ -172,10 +190,10 @@ describe('육아·가족돌봄 휴직 화면', () => {
 
   it('남은 기간을 자녀별로 보여 주고 기준값이 없으면 안내한다', async () => {
     const api = fakeApi();
-    act(() => root.render(<FamilyLeaveWorkspace api={api} patterns={[]} today="2026-11-18" />));
+    act(() => root.render(<FamilyLeaveWorkspace api={api} employeeSearchApi={empSearch}patterns={[]} today="2026-11-18" />));
     await flush();
     const form = host.querySelector('form[aria-label="남은 기간 조회"]') as HTMLFormElement;
-    act(() => type(form.querySelector('input') as HTMLInputElement, '1'));
+    await pickEmployee(form, 'F1');
     act(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     await flush();
     expect(api.balance).toHaveBeenCalledWith(1, '2026-11-18');
