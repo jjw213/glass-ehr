@@ -109,6 +109,17 @@ glassehr:
     scene: 0
     night: 0
     personal-allowed: 1
+    photo-allowed: 1
+  # 배경 사진(#391, 회사 앱·로그인 배경과 개인 사진). 법정 수치가 아니라 운영 값이다.
+  # 브라우저가 올리기 전에 긴 변 2560px(QHD 화면 너비) 이하로 줄여 보내고, 서버는 같은 상한과 용량을 다시 검사한다.
+  # min-dim-pct: 사진 위 어두운 막의 최소값(%). 거의 흰 사진(#FFFFFF)에 검은 막 55% 를 깔면 배경 밝기가 sRGB 0.45 로
+  # 흰 글자 대비가 4.5:1 을 넘는다(WCAG 2.1 성공 기준 1.4.3 '명도 대비(최소)'). 사진을 쓰면 글래스 카드도 어둡게 깐다.
+  # 용량을 키우면 spring.servlet.multipart 한도(11MB)도 함께 키운다.
+  background-photo:
+    max-bytes: ${BACKGROUND_PHOTO_MAX_BYTES:8388608}
+    max-long-side: ${BACKGROUND_PHOTO_MAX_LONG_SIDE:2560}
+    min-dim-pct: ${BACKGROUND_PHOTO_MIN_DIM_PCT:55}
+    cleanup-cron: ${BACKGROUND_PHOTO_CLEANUP_CRON:0 20 3 * * *}
   # 문서 종류별 법인 로고·직인 표시 기본값(#371, 1 = 표시, 0 = 안 함). 법인 설정(enter_setting)으로 바꾼다. 회사 운영 설정.
   # seal-self-issue: 1 이면 사원 셀프 발급 문서에도 직인을 넣고, 0 이면 담당자 발급에만 넣는다.
   document-image:
