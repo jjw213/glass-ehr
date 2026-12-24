@@ -30,7 +30,8 @@ public interface PunchLogMapper {
 
     /**
      * 타각 한 건. {@code corrected}: 그 사원·근무일에 승인된 근태 정정(attendance_correction)이 있어 집계가 이 원시 기록 대신
-     * 정정 시각을 쓴다(원시 기록 자체는 바뀌지 않는다, V076).
+     * 정정 시각을 쓴다(원시 기록 자체는 바뀌지 않는다, V076). 근무일은 집계와 같이 귀속 근무일이다 — 자정을 넘긴 퇴근은 출근한
+     * 근무일의 정정으로 판정한다.
      */
     record PunchLogRow(Long punchId, Long empId, String empNo, String empName, Long deptId, LocalDate workDate,
             LocalDateTime punchedAt, String type, String source, String geoStatus, Integer distanceM,

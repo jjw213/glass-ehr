@@ -118,12 +118,47 @@ class PunchLogOracleTest {
         assertThat(mapper.search("C001", Set.of(-1L), b, null, null, D, D.plusDays(1), null, null, null, null, null))
                 .extracting(PunchLogRow::empId).containsOnly(b);
         // 쪽 나눔
-        assertThat(mapper.search("C001", null, null, a, null, D, D, null, null, null, 1, 2)).hasSize(1);
+        assertThat(mapper.search("C001", null, null, a, null, D, D, null, null, null, 2, 2)).hasSize(1);
 
         // 다른 법인 세션에서는 같은 사원·기간이어도 보이지 않는다(격리)
         assertThat(mapper.search("C002", null, null, null, a, D, D.plusDays(1), null, null, null, null, null))
                 .isEmpty();
         assertThat(mapper.count("C002", null, null, a, null, D, D.plusDays(1), null, null, null)).isZero();
+    }
+
+    @Test
+    void 자정을_넘긴_퇴근은_출근한_근무일의_정정으로_표시한다() {
+        long a = employee("예시야간가");
+        long b = employee("예시야간나");
+        long c = employee("예시야간다");
+        for (long e : List.of(a, b)) {
+            punch(e, AttendancePunch.Type.IN, D.atTime(22, 0), null, AttendancePunch.Source.WEB, null, null, null,
+                    false);
+            punch(e, AttendancePunch.Type.OUT, D.plusDays(1).atTime(6, 0), null, AttendancePunch.Source.WEB, null,
+                    null, null, false);
+        }
+        // 원시 출근 없이 정정만 있는 날의 자정 넘긴 퇴근
+        punch(c, AttendancePunch.Type.OUT, D.plusDays(1).atTime(6, 0), null, AttendancePunch.Source.WEB, null, null,
+                null, false);
+        em.flush();
+        correction(a, D, D.atTime(21, 0), D.plusDays(1).atTime(6, 0)); // 출근한 근무일(D)의 정정
+        correction(b, D.plusDays(1), D.plusDays(1).atTime(22, 0), D.plusDays(2).atTime(6, 0)); // 다음 날 정정만
+        correction(c, D, D.atTime(22, 0), D.plusDays(1).atTime(6, 0));
+
+        List<PunchLogRow> rows = mapper.search("C001", null, null, null, null, D, D.plusDays(1), null, null, null,
+                null, null);
+        // 최근 시각 순: 퇴근(다음 날 06:00), 출근(D 22:00)
+        assertThat(mine(rows, Set.of(a))).extracting(PunchLogRow::correctedYn).containsExactly("Y", "Y");
+        assertThat(mine(rows, Set.of(b))).extracting(PunchLogRow::correctedYn).containsExactly("N", "N");
+        assertThat(mine(rows, Set.of(c))).extracting(PunchLogRow::correctedYn).containsExactly("Y");
+    }
+
+    private void correction(long emp, LocalDate workDate, LocalDateTime in, LocalDateTime out) {
+        jdbc.update("""
+                INSERT INTO attendance_correction (enter_cd, emp_id, work_date, in_at, out_at, reason, origin, status,
+                    requested_by, requested_at, decided_at)
+                VALUES ('C001', ?, ?, ?, ?, '가짜 정정', 'HR_DIRECT', 'APPROVED', 'it-hr', SYSTIMESTAMP, SYSTIMESTAMP)""",
+                emp, java.sql.Date.valueOf(workDate), java.sql.Timestamp.valueOf(in), java.sql.Timestamp.valueOf(out));
     }
 
     private static List<PunchLogRow> mine(List<PunchLogRow> rows, Set<Long> emps) {

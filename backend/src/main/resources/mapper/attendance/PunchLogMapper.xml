@@ -60,9 +60,28 @@
   <select id="search" resultMap="row">
     SELECT p.punch_id, p.emp_id, e.emp_no, e.emp_name, e.current_dept_id, p.work_date, p.punched_at, p.punch_type,
            p.source, p.geo_status, p.distance_m, p.accuracy_m, p.mocked_yn, p.punch_check,
+           <!-- 정정 반영 여부는 집계(WorkHoursService.pairShift)가 쓰는 귀속 근무일로 판정한다.
+                출근: 그 타각의 근무일. 퇴근: 자정을 넘긴 퇴근은 앞 근무일에 귀속되므로, 24시간 안의 직전 출근의 근무일,
+                또는 24시간 안에 시작한 승인 정정이 있고 그 사이에 다른 근무일 출근이 없으면 그 정정의 근무일. -->
            CASE WHEN EXISTS (SELECT 1 FROM attendance_correction c
-                              WHERE c.enter_cd = p.enter_cd AND c.emp_id = p.emp_id
-                                AND c.work_date = p.work_date AND c.status = 'APPROVED')
+                              WHERE c.enter_cd = p.enter_cd AND c.emp_id = p.emp_id AND c.status = 'APPROVED'
+                                AND (   (p.punch_type = 'IN' AND c.work_date = p.work_date)
+                                     OR (p.punch_type = 'OUT'
+                                         AND (c.work_date = NVL((SELECT MAX(i.work_date) KEEP (DENSE_RANK LAST ORDER BY i.punched_at)
+                                                                   FROM attendance_punch i
+                                                                  WHERE i.enter_cd = p.enter_cd AND i.emp_id = p.emp_id
+                                                                    AND i.punch_type = 'IN'
+                                                                    AND i.punched_at &lt; p.punched_at
+                                                                    AND i.punched_at &gt;= p.punched_at - INTERVAL '1' DAY),
+                                                                p.work_date)
+                                              OR (c.in_at &lt; p.punched_at
+                                                  AND c.in_at &gt;= p.punched_at - INTERVAL '1' DAY
+                                                  AND NOT EXISTS (SELECT 1 FROM attendance_punch i
+                                                                   WHERE i.enter_cd = p.enter_cd AND i.emp_id = p.emp_id
+                                                                     AND i.punch_type = 'IN'
+                                                                     AND i.work_date &lt;&gt; c.work_date
+                                                                     AND i.punched_at &gt; c.in_at
+                                                                     AND i.punched_at &lt; p.punched_at)))))
                 THEN 'Y' ELSE 'N' END AS corrected_yn
     <include refid="from"/>
      ORDER BY p.punched_at DESC, p.punch_id DESC
