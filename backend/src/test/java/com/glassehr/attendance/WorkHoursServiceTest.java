@@ -314,6 +314,35 @@ class WorkHoursServiceTest {
     }
 
     @Test
+    void 가져온_근무_아님_구분은_출퇴근_기록이_있어도_덮는_구간을_0으로_한다() {
+        // #399 리뷰: 09~18시 출근 행에 종일 NONE 구분을 가져오면 실근로 0.
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        punchesAre(punch(AttendancePunch.Type.IN, MON.atTime(9, 0)), punch(AttendancePunch.Type.OUT, MON.atTime(18, 0)));
+        when(mapper.findTypeUses(eq(ENTER), eq(EMP), any(), any())).thenReturn(List.of(
+                new DailyWorkSummaryMapper.TypeUse(MON, "DAY", null, "NONE", "N")));
+        assertThat(service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0).workedMinutes()).isZero();
+    }
+
+    @Test
+    void 간주_정책에서도_가져온_반일_근무_아님_구분을_뺀다() {
+        recordPolicyIs(d -> SCHEDULE);
+        when(mapper.findTypeUses(eq(ENTER), eq(EMP), any(), any())).thenReturn(List.of(
+                new DailyWorkSummaryMapper.TypeUse(MON, "HALF_PM", null, "NONE", "N")));
+        // 근무일정 480분 중 뒤 절반(240분)을 뺀다.
+        assertThat(service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0).workedMinutes()).isEqualTo(240);
+    }
+
+    @Test
+    void 가져온_종일_간주_구분은_출퇴근_기록_없이_근무일정을_인정한다() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        when(mapper.findTypeUses(eq(ENTER), eq(EMP), any(), any())).thenReturn(List.of(
+                new DailyWorkSummaryMapper.TypeUse(MON, "DAY", null, "SCHEDULE", "Y")));
+        DailyWorkSummaryRow mon = service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0);
+        assertThat(mon.workedMinutes()).isEqualTo(480);
+        assertThat(mon.issues()).isEqualTo(WorkHoursService.ISSUE_WORK_TYPE_SCHEDULE);
+    }
+
+    @Test
     void 시간_단위_간주는_소정근로_분까지만_인정한다() {
         // 근로기준법 제58조 제1항: 08:00~20:00 출장(간주) 신청이어도 소정근로 480분까지만(#397 리뷰).
         recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));

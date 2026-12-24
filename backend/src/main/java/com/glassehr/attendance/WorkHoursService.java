@@ -228,7 +228,13 @@ public class WorkHoursService {
 
     private List<DailyWorkSummaryRow> compute(String enterCd, long empId, LocalDate weekStart, LocalDate weekEnd,
             Set<LocalDate> holidayDates, Map<LocalDate, WorkHoursLegalRules.Applied> appliedByDate, String actor) {
-        Set<LocalDate> approvedOvertime = overtimes.approvedDates(enterCd, empId, weekStart, weekEnd);
+        Set<LocalDate> approvedOvertime = new HashSet<>(overtimes.approvedDates(enterCd, empId, weekStart, weekEnd));
+        // 외부 근태 가져오기(#357): 법인 설정이 '가져온 날은 연장 미승인 표시 안 함'이면 가져올 때 표시해 둔다.
+        for (DailyWorkSummaryMapper.ImportDay d : mapper.findImportDays(enterCd, empId, weekStart, weekEnd)) {
+            if ("Y".equals(d.overtimeApprovedYn())) {
+                approvedOvertime.add(d.workDate());
+            }
+        }
         LocalDateTime now = LocalDateTime.now(clock.withZone(SEOUL)).truncatedTo(ChronoUnit.MICROS);
         List<DailyWorkSummaryRow> rows = new ArrayList<>();
         for (WeekCalc week : calculateWeeks(enterCd, empId, weekStart, weekEnd, holidayDates, appliedByDate)) {
@@ -296,6 +302,15 @@ public class WorkHoursService {
                 empId, weekStart, weekEnd, List.of(AttendanceExceptionRequest.Status.APPROVED))) {
             approvedExceptions.computeIfAbsent(x.getWorkDate(), k -> new ArrayList<>()).add(x);
         }
+        // 외부 근태 가져오기(#357): 가져온 날의 간주·휴게, 근태 구분 사용 기록(출장·교육 등)의 근무 인정 방식.
+        Map<LocalDate, DailyWorkSummaryMapper.ImportDay> importDays = new HashMap<>();
+        for (DailyWorkSummaryMapper.ImportDay x : mapper.findImportDays(enterCd, empId, weekStart, weekEnd)) {
+            importDays.put(x.workDate(), x);
+        }
+        Map<LocalDate, List<DailyWorkSummaryMapper.TypeUse>> typeUses = new HashMap<>();
+        for (DailyWorkSummaryMapper.TypeUse x : mapper.findTypeUses(enterCd, empId, weekStart, weekEnd)) {
+            typeUses.computeIfAbsent(x.workDate(), k -> new ArrayList<>()).add(x);
+        }
         // 승인된 근태 구분(#374): 출장·외근·재택·교육 등. 코드 속성의 근무 인정 방식대로 그날 구간을 바꾼다.
         Map<LocalDate, List<ApprovedWorkTypes.Day>> typesByDate = workTypes.of(enterCd, empId, weekStart, weekEnd);
 
@@ -319,6 +334,12 @@ public class WorkHoursService {
                 WorkPolicyRules.Policy policy = resolved.forPattern(pattern.map(WorkPattern::getPatternId).orElse(null));
                 Shift shift = pairShift(punchList, corrected, d);
                 List<Interval> breaks = new ArrayList<>(pattern.map(p -> scheduledBreaks(p.spec(), d)).orElse(List.of()));
+                DailyWorkSummaryMapper.ImportDay imported = importDays.get(d);
+                if (imported != null && imported.breakStartAt() != null) {
+                    // 가져온 행에 휴게 시작·끝이 있으면 근무유형 휴게 대신 쓴다.
+                    breaks = new ArrayList<>(List.of(new Interval(imported.breakStartAt(), imported.breakEndAt())));
+                }
+                List<DailyWorkSummaryMapper.TypeUse> uses = typeUses.getOrDefault(d, List.of());
                 Leave leave = leaveByDate.get(d);
                 // 소정근로일에 근무일정대로 일한 구간(승인된 반차 부분을 뺌). 종일 휴가면 null.
                 Interval deemed = scheduledDay ? deemedWork(pattern.get().spec(), d, breaks, leave) : null;
@@ -330,7 +351,11 @@ public class WorkHoursService {
                 Set<String> exceptionIssues = new LinkedHashSet<>();
                 boolean employed = !d.isBefore(employee.getHireDate())
                         && (employee.getRetireDate() == null || !d.isAfter(employee.getRetireDate()));
-                if (recordPolicy != null && recordPolicy.recordMode() == AttendanceRecordPolicyService.RecordMode.SCHEDULE) {
+                // 가져온 간주 날(#357)은 그 날만 간주로 계산한다. 가져온 근태 구분은 아래에서 신청 구분과 같이
+                // 코드의 근무 인정 방식(간주·기록대로·근무 아님)으로 반영한다.
+                boolean scheduleDay = imported != null && "Y".equals(imported.deemedYn());
+                if (scheduleDay || (recordPolicy != null
+                        && recordPolicy.recordMode() == AttendanceRecordPolicyService.RecordMode.SCHEDULE)) {
                     // 간주(#285): 출퇴근 기록과 관계없이 근무일정의 소정근로시간대로 일한 것으로 본다. 휴일·휴무일·
                     // 종일 휴가는 근무일정 구간이 없다. 승인된 근태 예외 신청(결근·지각·조퇴)으로 근무일정 구간을 빼고,
                     // 승인된 연장·휴일근로 신청(#30)의 시각 구간을 실근로로 더한다.
@@ -361,8 +386,18 @@ public class WorkHoursService {
                 }
                 List<ApprovedWorkTypes.Day> types = employed && deemed != null
                         ? typesByDate.getOrDefault(d, List.of()) : List.of();
-                if (!types.isEmpty()) {
+                List<DailyWorkSummaryMapper.TypeUse> importedTypes = employed && deemed != null ? uses : List.of();
+                if (!types.isEmpty() || !importedTypes.isEmpty()) {
                     List<TypeCover> covers = new ArrayList<>();
+                    // 가져온 근태 구분(#357): 덮는 구간은 근무일정의 그 부분(종일·반일·시업부터 시간)이고 휴게 제외
+                    // 소정근로 분을 넘지 않으므로 간주여도 그대로 인정한다(근로기준법 제58조 제1항).
+                    for (DailyWorkSummaryMapper.TypeUse u : importedTypes) {
+                        Interval c = importedCovered(pattern.get(), d, breaks, u);
+                        if (c != null && u.workRecognition() != null) {
+                            covers.add(new TypeCover(c, c, WorkRecognition.valueOf(u.workRecognition()),
+                                    "Y".equals(u.recordExemptYn())));
+                        }
+                    }
                     for (ApprovedWorkTypes.Day t : types) {
                         Interval c = typeCovered(t, pattern.get().spec(), d, breaks, contract);
                         if (c != null && t.recognition() != null) {
@@ -502,6 +537,40 @@ public class WorkHoursService {
      * 뒤(오후 반차)에서 빼고, 뺀 뒤 경계에 걸친 휴게는 넘긴다. 종일 휴가거나 남는 구간이 없으면 null.
      * 간주 실적과 타각 정책의 미타각 출근 간주·지각·조퇴 기준으로 쓴다(#285, 회사 운영 설정 — 법정 수치 없음).
      */
+    /**
+     * 가져온 근태 구분(#357)이 덮는 근무일정 부분. 종일 = 근무일정 전체, 오전반일 = 앞 절반, 오후반일 = 뒤 절반
+     * (신청 구분 {@link #typeCovered}와 같은 절반), 시간 = 시업부터 그 분만큼(휴게 제외, 소정근로 분까지).
+     * 근무일정 계산은 반차와 같은 {@link #deemedWork}로 나머지를 뺀다(회사 운영 설정 — 법정 수치 없음).
+     */
+    static Interval importedCovered(WorkPattern pattern, LocalDate d, List<Interval> breaks,
+            DailyWorkSummaryMapper.TypeUse u) {
+        int contract = pattern.getDailyContractMinutes();
+        int other = contract - contract / 2;
+        Leave rest = switch (u.useUnit()) {
+            case "HALF_AM" -> new Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_PM, other, true);
+            case "HALF_PM" -> new Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_AM, other, true);
+            case "HOUR" -> u.useMinutes() == null || u.useMinutes() >= contract ? null
+                    : new Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_PM, contract - u.useMinutes(), true);
+            default -> null;
+        };
+        return deemedWork(pattern.spec(), d, breaks, rest);
+    }
+
+    /** 그 날 근무일정의 종업 시각(근무유형이 없거나 소정근로일이 아니면 null). 외부 근태 가져오기의 승인 연장 시작(#357). */
+    public LocalDateTime scheduledEnd(String enterCd, long empId, LocalDate d) {
+        List<EmpWorkPattern> assignList = assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId);
+        Map<Long, WorkPattern> patternById = new HashMap<>();
+        for (EmpWorkPattern a : assignList) {
+            patterns.findByEnterCdAndPatternId(enterCd, a.getPatternId()).ifPresent(p -> patternById.put(p.getPatternId(), p));
+        }
+        Optional<WorkPattern> pattern = patternOn(assignList, patternById, d);
+        if (pattern.isEmpty() || dayKind(pattern, holidays.holidayDates(enterCd, d, d.plusDays(1)), d) != DayKind.WORKDAY) {
+            return null;
+        }
+        Interval schedule = deemedWork(pattern.get().spec(), d, List.of(), null);
+        return schedule == null ? null : schedule.end();
+    }
+
     static Interval deemedWork(WorkPatternRules.Spec spec, LocalDate d, List<Interval> breaks, Leave leave) {
         LocalDateTime s = d.atStartOfDay().plusMinutes(spec.workStartMin());
         LocalDateTime e = s.plusMinutes(WorkPatternRules.spanMinutes(spec.workStartMin(), spec.workEndMin()));
@@ -850,6 +919,12 @@ public class WorkHoursService {
             days.add(new ScheduledDay(d, kind, pattern.isPresent(), contract));
         }
         return days;
+    }
+
+    /** 외부 근태 가져오기(#357)로 넣은 근태 구분 사용 기록(휴가 신청 겹침 검사용). */
+    @Transactional(readOnly = true)
+    public List<DailyWorkSummaryMapper.TypeUse> typeUses(String enterCd, long empId, LocalDate from, LocalDate to) {
+        return mapper.findTypeUses(enterCd, empId, from, to);
     }
 
     /**

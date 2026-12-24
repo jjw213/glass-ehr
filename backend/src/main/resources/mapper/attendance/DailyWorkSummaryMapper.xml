@@ -171,6 +171,47 @@
                    AND n.punched_at &lt; attendance_punch.punched_at))))
   </sql>
 
+  <!-- 외부 근태 가져오기(#357, V119) -->
+  <resultMap id="importDay" type="com.glassehr.attendance.DailyWorkSummaryMapper$ImportDay">
+    <constructor>
+      <arg column="work_date" javaType="java.time.LocalDate"/>
+      <arg column="deemed_yn" javaType="java.lang.String"/>
+      <arg column="break_start_at" javaType="java.time.LocalDateTime"/>
+      <arg column="break_end_at" javaType="java.time.LocalDateTime"/>
+      <arg column="overtime_approved_yn" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+
+  <select id="findImportDays" resultMap="importDay">
+    SELECT work_date, deemed_yn, break_start_at, break_end_at, overtime_approved_yn
+      FROM att_import_day
+     WHERE enter_cd = #{enterCd}
+       AND emp_id = #{empId}
+       AND work_date &gt;= #{from, jdbcType=DATE}
+       AND work_date &lt;= #{to, jdbcType=DATE}
+  </select>
+
+  <resultMap id="typeUse" type="com.glassehr.attendance.DailyWorkSummaryMapper$TypeUse">
+    <constructor>
+      <arg column="work_date" javaType="java.time.LocalDate"/>
+      <arg column="use_unit" javaType="java.lang.String"/>
+      <arg column="use_minutes" javaType="java.lang.Integer"/>
+      <arg column="work_recognition" javaType="java.lang.String"/>
+      <arg column="record_exempt_yn" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+
+  <select id="findTypeUses" resultMap="typeUse">
+    SELECT u.work_date, u.use_unit, u.use_minutes, d.work_recognition, d.record_exempt_yn
+      FROM attendance_type_use u
+      JOIN attendance_type_detail d ON d.enter_cd = u.enter_cd AND d.code = u.attendance_type_code
+     WHERE u.enter_cd = #{enterCd}
+       AND u.emp_id = #{empId}
+       AND u.work_date &gt;= #{from, jdbcType=DATE}
+       AND u.work_date &lt;= #{to, jdbcType=DATE}
+     ORDER BY u.work_date, u.use_id
+  </select>
+
   <resultMap id="punch" type="com.glassehr.attendance.DailyWorkSummaryMapper$PunchRecord">
     <constructor>
       <arg column="punch_type" javaType="java.lang.String"/>

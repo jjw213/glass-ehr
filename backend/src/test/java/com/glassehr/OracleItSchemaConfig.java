@@ -804,6 +804,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V113__external_attendance_import.sql")).execute(dataSource);
         }
+        Integer extImport2 = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATT_IMPORT_DAY'", Integer.class);
+        if (extImport2 == null || extImport2 == 0) {
+            // #357: 외부 근태 가져오기 2(시간 단위 휴가·원장 사용 취소·근태 구분 사용 기록·가져온 날 속성)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V119__external_attendance_import2.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

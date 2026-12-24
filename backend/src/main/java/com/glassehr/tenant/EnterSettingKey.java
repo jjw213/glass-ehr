@@ -84,6 +84,23 @@ public enum EnterSettingKey {
     ATTENDANCE_IMPORT_PUNCH_CONFLICT("glassehr.attendance.import-punch-conflict",
             "가져온 출퇴근과 직접 찍은 기록이 겹칠 때(0=가져온 기록 사용, 1=직접 찍은 기록 우선, 2=오류)", "", 0, 2),
     /*
+     * 외부 근태 가져오기 2(#357). 회사가 정하는 운영 설정이다(법정 수치 아님).
+     * 연장 승인: 0 = 승인 열이 Y 면 승인된 연장·휴일근로 신청으로 함께 등록, 1 = 가져오지 않음(Glass HR 에서 따로 승인),
+     *            2 = 신청은 만들지 않고 가져온 날은 연장 미승인 표시를 하지 않음.
+     * 간주: 0 = 그 날만 간주로 인정(근무정책 무관), 1 = Glass HR 근무정책(실적 방식)이 간주인 사원만 허용.
+     * 연차 잔여: 0 = 연차·회사 휴가 원장에서 차감, 1 = 차감 없이 기록만.
+     * 잔여 부족: 0 = 그 행 거부, 1 = 경고 후 확정 허용(담을 수 있는 만큼만 차감).
+     */
+    ATTENDANCE_IMPORT_OVERTIME_APPROVAL("glassehr.attendance.import-overtime-approval",
+            "가져온 연장·휴일근로 승인(0=승인 열 Y면 승인된 신청으로 등록, 1=가져오지 않음, 2=가져온 날은 미승인 표시 안 함)", "",
+            0, 2),
+    ATTENDANCE_IMPORT_DEEMED("glassehr.attendance.import-deemed",
+            "가져온 간주 날(0=그 날만 간주 인정, 1=근무정책이 간주인 사원만 허용)", "", 0, 1),
+    ATTENDANCE_IMPORT_LEAVE_DEDUCT("glassehr.attendance.import-leave-deduct",
+            "가져온 휴가의 잔여(0=잔여에서 차감, 1=차감 없이 기록만)", "", 0, 1),
+    ATTENDANCE_IMPORT_LEAVE_SHORTAGE("glassehr.attendance.import-leave-shortage",
+            "가져온 휴가의 잔여가 모자랄 때(0=그 행 거부, 1=경고 후 확정 허용)", "", 0, 1),
+    /*
      * 문서 종류별 법인 로고·직인 표시(#371, 1 = 표시, 0 = 표시 안 함). 법령 요구가 아니라 회사 설정이다.
      * 이미지 칸이 있는 문서 종류({@code DocKind#logoSetting}·{@code DocKind#sealSetting})마다 한 쌍을 둔다 — 새 문서 종류가
      * 이미지 칸을 쓰면 여기 키를 더하고 그 종류에 연결한다. 기본: 증명서는 로고·직인 켬, 인사기록카드는 로고만 켬.

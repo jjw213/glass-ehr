@@ -597,6 +597,23 @@ class LeaveServiceTest {
     }
 
     @Test
+    void 외부_근태_가져오기로_넣은_근태_구분과_겹치는_휴가는_거부하고_다른_반은_받는다() {
+        // 화요일 종일 출장을 먼저 가져온 뒤의 직접 신청(#399 리뷰) — 가져온 뒤 신청해도 신청 테이블과 같은 기준으로 막는다.
+        LocalDate tue = MON.plusDays(1);
+        LocalDate wed = MON.plusDays(3); // 목요일(수요일은 이 테스트의 휴일)
+        when(workHours.typeUses(eq(ENTER), eq(5L), any(), any())).thenReturn(List.of(
+                new DailyWorkSummaryMapper.TypeUse(tue, "DAY", null, "SCHEDULE", "N"),
+                new DailyWorkSummaryMapper.TypeUse(wed, "HALF_AM", null, "SCHEDULE", "N")));
+        assertThatThrownBy(() -> service.request(self, req("AL", LeaveRequest.Unit.HALF_AM, tue, tue)))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT))
+                .hasMessageContaining("외부 근태 가져오기");
+        assertThatThrownBy(() -> service.request(self, req("AL", LeaveRequest.Unit.HALF_AM, wed, wed)))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+        assertThat(service.request(self, req("AL", LeaveRequest.Unit.HALF_PM, wed, wed)).days()).isEqualTo("1/2");
+        assertThat(service.request(self, req("AL", LeaveRequest.Unit.DAY, MON, MON)).days()).isEqualTo("1");
+    }
+
+    @Test
     void 허용하지_않는_단위는_400() {
         assertThatThrownBy(() -> service.request(self, req("FAM", LeaveRequest.Unit.HALF_AM, MON, MON)))
                 .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
