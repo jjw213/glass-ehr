@@ -28,7 +28,9 @@ public class PrivacyAccessLog {
         /** 사원 목록 파일 */
         EMP_LIST,
         /** 주민등록번호 */
-        RRN
+        RRN,
+        /** 타각 좌표 원문(위도·경도, #395). 사유·타각 id 를 함께 남긴다 */
+        PUNCH_LOCATION
     }
 
     /** V013 ck_privacy_log_action 과 같아야 함. */
@@ -95,7 +97,22 @@ public class PrivacyAccessLog {
     @Column(name = "subject_login_id", updatable = false)
     private String subjectLoginId;
 
+    /** 열람 사유(타각 좌표처럼 사유를 받는 열람만, V123). 평소엔 null. */
+    @Column(name = "reason", updatable = false)
+    private String reason;
+
+    /** 어느 타각의 좌표인지(항목 PUNCH_LOCATION 만, V123). 평소엔 null. */
+    @Column(name = "target_punch_id", updatable = false)
+    private Long targetPunchId;
+
     protected PrivacyAccessLog() {
+    }
+
+    /** 사유·타각 id 를 함께 남기는 행(#395). */
+    PrivacyAccessLog withReason(String reason, Long targetPunchId) {
+        this.reason = cut(reason, 200);
+        this.targetPunchId = targetPunchId;
+        return this;
     }
 
     PrivacyAccessLog(String enterCd, String accessorEnterCd, String accessorId, String accessorRoles,
@@ -177,6 +194,14 @@ public class PrivacyAccessLog {
 
     public Long getSupportId() {
         return supportId;
+    }
+
+    public String getReason() {
+        return reason;
+    }
+
+    public Long getTargetPunchId() {
+        return targetPunchId;
     }
 
     public String getSubjectLoginId() {
