@@ -632,6 +632,10 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .att-punch-marks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .att-punch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
 .att-punch-bar .seg { flex: 0 1 auto; min-width: 0; }
+/* 타각 좌표 원문(#395): 항목·값 두 열, 좁은 폭에서도 값이 줄바꿈되게 */
+.att-punch-location { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 12px 0; }
+.att-punch-location dt { color: var(--muted, inherit); }
+.att-punch-location dd { margin: 0; overflow-wrap: anywhere; }
 .att-today { list-style: none; padding: 0; margin: 0 0 12px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .att-today li { display: flex; flex-direction: column; align-items: center; padding: 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); }
 .att-today strong { font-size: calc(22px * var(--fs, 1)); font-variant-numeric: tabular-nums; }

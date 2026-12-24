@@ -16,5 +16,5 @@ ALTER TABLE privacy_access_log ADD (
     target_punch_id NUMBER(15)
 );
 ALTER TABLE privacy_access_log DROP CONSTRAINT ck_privacy_log_item;
-ALTER TABLE privacy_access_log ADD CONSTRAINT ck_privacy_log_item
-    CHECK (item_code IN ('EMP_PERSONAL', 'EMP_LIST', 'RRN', 'PUNCH_LOCATION'));
+-- 한 줄로 둔다: AuthSchemaScriptTest 가 이 CHECK 값을 PrivacyAccessLog.Item 과 비교한다.
+ALTER TABLE privacy_access_log ADD CONSTRAINT ck_privacy_log_item CHECK (item_code IN ('EMP_PERSONAL', 'EMP_LIST', 'RRN', 'PUNCH_LOCATION'));
