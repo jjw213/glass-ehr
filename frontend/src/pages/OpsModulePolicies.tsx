@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '../api/types';
 import {
   POLICY_LABEL, POLICY_SOURCE_LABEL, policyValueLabel, validatePolicyDays,
-  type ModulePolicyKey, type OpsApi, type OpsModulePolicy,
+  type OpsApi, type OpsModulePolicy,
 } from '../api/ops';
 import { MODULES } from '../nav';
 import { Actions, Modal } from '../components/ui';
