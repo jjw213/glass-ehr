@@ -50,11 +50,12 @@ public class AuthController {
      * trialEndsAt = 무료체험(TRIAL) 고객사의 체험 종료 시각(#178, 화면 배너 안내). 체험이 아니면 null.
      * support = 사용자 지원 전환 중이면 관리자·대상자 이름과 남은 시간(#197). 이때 나머지 값은 대상자 기준. 평소엔 null.
      * screens = 현재 법인에서 화면별로 할 수 있는 동작(#247, 화면 id → VIEW·WRITE·DELETE). 버튼 표시용이며 차단은 서버가 한다.
+     * readOnlyModules = 해지 뒤 읽기 전용 기간인 모듈 → 마지막 날(#428). modules(켜짐)에는 없다. 화면은 메뉴에 보이되 쓰기 버튼을 숨긴다.
      */
     public record Me(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
             List<String> roles, List<String> permissions, List<Long> managedDeptIds, List<String> modules,
             List<String> options, LocalDateTime trialEndsAt, SupportContext.Status support,
-            Map<String, List<String>> screens, boolean passwordMustChange) {
+            Map<String, List<String>> screens, boolean passwordMustChange, Map<String, java.time.LocalDate> readOnlyModules) {
     }
 
     /**
@@ -71,7 +72,8 @@ public class AuthController {
                 List.copyOf(modules.enabledModules(user.tenantId())), List.copyOf(modules.enabledOptions(user.tenantId())),
                 trialEndsAt(user.tenantId()),
                 user.support() == null ? null : user.support().status(user.loginId(), LocalDateTime.now(SEOUL)),
-                screens(user), AuthInterceptor.passwordMustChange(req));
+                screens(user), AuthInterceptor.passwordMustChange(req),
+                new java.util.LinkedHashMap<>(modules.readOnlyModules(user.tenantId())));
     }
 
     private static Map<String, List<String>> screens(AuthUser user) {

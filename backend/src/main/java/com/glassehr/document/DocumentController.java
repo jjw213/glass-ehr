@@ -193,6 +193,7 @@ public class DocumentController {
 
     @RequiresPermission(Permission.EMP_READ_ALL)
     @PostMapping(value = "/api/document-issues/verify", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @com.glassehr.auth.ReadOnlyQuery
     public VerifyView verify(@RequestParam("file") MultipartFile file, AuthUser user) throws IOException {
         return service.verify(user.enterCd(), file.getBytes());
     }

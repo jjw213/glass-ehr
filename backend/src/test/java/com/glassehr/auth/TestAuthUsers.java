@@ -161,6 +161,7 @@ public class TestAuthUsers {
 
         private final Set<String> off = ConcurrentHashMap.newKeySet();
         private final Set<String> optionsOff = ConcurrentHashMap.newKeySet();
+        private final java.util.Map<String, java.time.LocalDate> readOnly = new ConcurrentHashMap<>();
 
         public void disable(String moduleId) {
             if (TenantModules.isRequired(moduleId)) {
@@ -177,6 +178,7 @@ public class TestAuthUsers {
         public void reset() {
             off.clear();
             optionsOff.clear();
+            readOnly.clear();
         }
 
         /** 켜진 옵션. 부모 모듈이 꺼지면 빠진다(DbTenantModuleResolver 와 같은 규칙). */
@@ -184,7 +186,8 @@ public class TestAuthUsers {
         public Set<String> enabledOptions(String tenantId) {
             Set<String> on = new LinkedHashSet<>();
             for (String o : TenantModuleOptions.ALL) {
-                if (!optionsOff.contains(o) && !off.contains(TenantModuleOptions.moduleOf(o))) {
+                String parent = TenantModuleOptions.moduleOf(o);
+                if (!optionsOff.contains(o) && !off.contains(parent) && !readOnly.containsKey(parent)) {
                     on.add(o);
                 }
             }
@@ -195,7 +198,27 @@ public class TestAuthUsers {
         public Set<String> enabledModules(String tenantId) {
             Set<String> on = new LinkedHashSet<>(TenantModules.ALL);
             on.removeAll(off);
+            on.removeAll(readOnly.keySet());
             return on;
+        }
+
+        /** 모듈을 읽기 전용으로(#428, until = 읽기 전용 마지막 날). 켜진 모듈·옵션에서는 빠진다. */
+        public void readOnly(String moduleId, java.time.LocalDate until) {
+            if (TenantModules.isRequired(moduleId)) {
+                throw new IllegalArgumentException("필수 모듈은 읽기 전용이 될 수 없어요: " + moduleId);
+            }
+            readOnly.put(moduleId, until);
+        }
+
+        @Override
+        public java.util.Map<String, java.time.LocalDate> readOnlyModules(String tenantId) {
+            java.util.Map<String, java.time.LocalDate> out = new java.util.LinkedHashMap<>();
+            for (String m : TenantModules.ALL) {
+                if (readOnly.containsKey(m) && !off.contains(m)) {
+                    out.put(m, readOnly.get(m));
+                }
+            }
+            return out;
         }
     }
 }

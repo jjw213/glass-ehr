@@ -84,9 +84,53 @@ class TenantModuleOracleTest {
         jdbc.update("DELETE FROM privacy_access_log WHERE enter_cd = ? OR accessor_enter_cd = ?", ent, ent);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", ent);
         jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ?", tenant);
+        jdbc.update("DELETE FROM tenant_module_policy WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant_role WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant WHERE tenant_id = ?", tenant);
+    }
+
+    private void readOnlyDays(String module, int days) {
+        jdbc.update("INSERT INTO tenant_module_policy (tenant_id, module_id, policy_key, policy_value, updated_by)"
+                + " VALUES (?, ?, 'READONLY_DAYS', ?, 'it')", tenant, module, String.valueOf(days));
+    }
+
+    @Test
+    void 종료일_다음_날부터_정책_기간_동안_읽기_전용이고_그_뒤_꺼진다() {
+        // #428: 급여 종료일 2026-02-28, 읽기 전용 30일 → 3/1 ~ 3/30
+        jdbc.update("UPDATE tenant_module SET ends_at = DATE '2026-02-28' WHERE tenant_id = ? AND module_id = 'payroll'",
+                tenant);
+        readOnlyDays(TenantModules.PAYROLL, 30);
+        java.time.LocalDate last = java.time.LocalDate.of(2026, 3, 30);
+        assertThat(resolver.enabledModules(tenant, java.time.LocalDate.of(2026, 2, 28))).contains(TenantModules.PAYROLL);
+        assertThat(resolver.readOnlyModules(tenant, java.time.LocalDate.of(2026, 2, 28))).doesNotContainKey("payroll");
+        assertThat(resolver.enabledModules(tenant, java.time.LocalDate.of(2026, 3, 1))).doesNotContain("payroll");
+        assertThat(resolver.readOnlyModules(tenant, java.time.LocalDate.of(2026, 3, 1))).containsEntry("payroll", last);
+        assertThat(resolver.readOnlyModules(tenant, last)).containsEntry("payroll", last);
+        assertThat(resolver.readOnlyModules(tenant, last.plusDays(1))).doesNotContainKey("payroll");
+        // 부모가 읽기 전용이면 하위 옵션도 꺼짐
+        assertThat(resolver.enabledOptions(tenant, java.time.LocalDate.of(2026, 3, 1)))
+                .noneMatch(o -> TenantModules.PAYROLL.equals(TenantModuleOptions.moduleOf(o)));
+        // 재구독: 데이터·행 그대로 켜짐
+        jdbc.update("UPDATE tenant_module SET started_at = DATE '2026-03-10', ends_at = NULL"
+                + " WHERE tenant_id = ? AND module_id = 'payroll'", tenant);
+        assertThat(resolver.enabledModules(tenant, java.time.LocalDate.of(2026, 3, 10))).contains("payroll");
+        assertThat(resolver.readOnlyModules(tenant, java.time.LocalDate.of(2026, 3, 10))).isEmpty();
+    }
+
+    @Test
+    void 바로_끈_모듈은_끈_날부터_읽기_전용이고_기간_0일이면_바로_꺼진다() {
+        java.time.LocalDate off = java.time.LocalDate.of(2026, 5, 10);
+        jdbc.update("UPDATE tenant_module SET disabled_on = ? WHERE tenant_id = ? AND module_id = 'attendance'",
+                java.sql.Date.valueOf(off), tenant);
+        // 기간 0일(초기값): 지금과 같다
+        assertThat(resolver.readOnlyModules(tenant, off)).isEmpty();
+        readOnlyDays(TenantModules.ATTENDANCE, 10);
+        assertThat(resolver.readOnlyModules(tenant, off.minusDays(1))).isEmpty();
+        assertThat(resolver.readOnlyModules(tenant, off)).containsEntry("attendance", off.plusDays(9));
+        assertThat(resolver.readOnlyModules(tenant, off.plusDays(9))).containsKey("attendance");
+        assertThat(resolver.readOnlyModules(tenant, off.plusDays(10))).isEmpty();
+        assertThat(resolver.enabledModules(tenant, off)).doesNotContain("attendance");
     }
 
     private Cookie login() throws Exception {
