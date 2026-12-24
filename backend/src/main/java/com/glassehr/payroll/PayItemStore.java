@@ -1,0 +1,134 @@
+package com.glassehr.payroll;
+
+import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Repository;
+
+/** pay_item·payroll_nontax_kind(V123) 읽기·쓰기. pay_item 조회는 모두 법인 조건을 붙인다. */
+@Repository
+public class PayItemStore {
+
+    private static final String COLUMNS = "pay_item_id, item_code, item_name, item_kind, tax_type, nontax_kind,"
+            + " insurance_yn, ordinary_wage_yn, average_wage_yn, use_yn, effective_from, effective_to";
+
+    private final JdbcTemplate jdbc;
+
+    public PayItemStore(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** 급여항목 한 버전. effectiveTo 는 적용 마지막 날(포함), null 이면 계속. */
+    public record Row(long payItemId, String itemCode, String itemName, String itemKind, String taxType,
+            String nontaxKind, boolean insurance, boolean ordinaryWage, boolean averageWage, boolean use,
+            LocalDate effectiveFrom, LocalDate effectiveTo) {
+
+        public boolean covers(LocalDate day) {
+            return !day.isBefore(effectiveFrom) && (effectiveTo == null || !day.isAfter(effectiveTo));
+        }
+    }
+
+    /** 비과세 종류 사전 한 행. 한도가 없는 종류는 limitItemCode·limitPeriod 가 null. */
+    public record NontaxKind(String kindCode, String kindName, String legalBasis, String limitItemCode,
+            String limitPeriod) {
+    }
+
+    public List<Row> list(String enterCd) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM pay_item WHERE enter_cd = ? ORDER BY item_code, effective_from",
+                PayItemStore::map, enterCd);
+    }
+
+    public Optional<Row> find(String enterCd, long id) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM pay_item WHERE enter_cd = ? AND pay_item_id = ?",
+                PayItemStore::map, enterCd, id).stream().findFirst();
+    }
+
+    /** 같은 코드의 모든 버전을 잠가 읽는다(버전 추가·변경·삭제와 원장 쓰기를 줄 세운다). */
+    public List<Row> lockCode(String enterCd, String code) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM pay_item WHERE enter_cd = ? AND item_code = ?"
+                + " ORDER BY effective_from FOR UPDATE", PayItemStore::map, enterCd, code);
+    }
+
+    public long insert(String enterCd, Row r, String actor) {
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            var ps = con.prepareStatement("INSERT INTO pay_item (enter_cd, item_code, item_name, item_kind, tax_type,"
+                    + " nontax_kind, insurance_yn, ordinary_wage_yn, average_wage_yn, use_yn, effective_from,"
+                    + " effective_to, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    new String[] {"pay_item_id"});
+            ps.setString(1, enterCd);
+            ps.setString(2, r.itemCode());
+            bindAttributes(ps, 3, r);
+            ps.setString(13, actor);
+            return ps;
+        }, keys);
+        return keys.getKey().longValue();
+    }
+
+    public int update(String enterCd, Row r, String actor) {
+        return jdbc.update(con -> {
+            var ps = con.prepareStatement("UPDATE pay_item SET item_name = ?, item_kind = ?, tax_type = ?,"
+                    + " nontax_kind = ?, insurance_yn = ?, ordinary_wage_yn = ?, average_wage_yn = ?, use_yn = ?,"
+                    + " effective_from = ?, effective_to = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
+                    + " WHERE enter_cd = ? AND pay_item_id = ?");
+            bindAttributes(ps, 1, r);
+            ps.setString(11, actor);
+            ps.setString(12, enterCd);
+            ps.setLong(13, r.payItemId());
+            return ps;
+        });
+    }
+
+    public int delete(String enterCd, long id) {
+        return jdbc.update("DELETE FROM pay_item WHERE enter_cd = ? AND pay_item_id = ?", enterCd, id);
+    }
+
+    /** 급여 입력 원장에서 이 코드를 쓴 귀속월(YYYYMM, 취소 행 포함 — 이력도 항목을 가리킨다). */
+    public List<String> ledgerMonths(String enterCd, String code) {
+        return jdbc.queryForList("SELECT DISTINCT pay_month FROM payroll_input WHERE enter_cd = ? AND item_code = ?"
+                + " ORDER BY pay_month", String.class, enterCd, code);
+    }
+
+    public List<NontaxKind> nontaxKinds() {
+        return jdbc.query("SELECT kind_code, kind_name, legal_basis, limit_item_code, limit_period"
+                + " FROM payroll_nontax_kind ORDER BY sort_order, kind_code",
+                (rs, n) -> new NontaxKind(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getString(5)));
+    }
+
+    public Optional<NontaxKind> nontaxKind(String code) {
+        return nontaxKinds().stream().filter(k -> k.kindCode().equals(code)).findFirst();
+    }
+
+    private static void bindAttributes(java.sql.PreparedStatement ps, int start, Row r) throws SQLException {
+        ps.setString(start, r.itemName());
+        ps.setString(start + 1, r.itemKind());
+        ps.setString(start + 2, r.taxType());
+        ps.setString(start + 3, r.nontaxKind());
+        ps.setString(start + 4, yn(r.insurance()));
+        ps.setString(start + 5, yn(r.ordinaryWage()));
+        ps.setString(start + 6, yn(r.averageWage()));
+        ps.setString(start + 7, yn(r.use()));
+        ps.setDate(start + 8, Date.valueOf(r.effectiveFrom()));
+        ps.setDate(start + 9, r.effectiveTo() == null ? null : Date.valueOf(r.effectiveTo()));
+    }
+
+    private static String yn(boolean b) {
+        return b ? "Y" : "N";
+    }
+
+    private static Row map(ResultSet rs, int n) throws SQLException {
+        Date to = rs.getDate("effective_to");
+        return new Row(rs.getLong("pay_item_id"), rs.getString("item_code"), rs.getString("item_name"),
+                rs.getString("item_kind"), rs.getString("tax_type"), rs.getString("nontax_kind"),
+                "Y".equals(rs.getString("insurance_yn")), "Y".equals(rs.getString("ordinary_wage_yn")),
+                "Y".equals(rs.getString("average_wage_yn")), "Y".equals(rs.getString("use_yn")),
+                rs.getDate("effective_from").toLocalDate(), to == null ? null : to.toLocalDate());
+    }
+}

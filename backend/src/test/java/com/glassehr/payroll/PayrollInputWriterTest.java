@@ -37,6 +37,7 @@ class PayrollInputWriterTest {
     private WorkPeriodGuard guard;
     private WorkPeriodStore periodStore;
     private PayrollInputWriter writer;
+    private PayItemService payItems;
 
     private static Row row(long id, long minutes, String source, String ref, String reason) {
         return new Row(id, 1L, "202611", "OVERTIME_MIN", null, minutes, "MINUTE", source, ref, reason, "ACTIVE", "hr1",
@@ -48,9 +49,28 @@ class PayrollInputWriterTest {
         store = mock(PayrollInputStore.class);
         guard = mock(WorkPeriodGuard.class);
         periodStore = mock(WorkPeriodStore.class);
-        writer = new PayrollInputWriter(store, guard, periodStore);
+        payItems = mock(PayItemService.class);
+        writer = new PayrollInputWriter(store, guard, periodStore, payItems);
         when(periodStore.lockStage(eq(ENTER), eq(PAY), any(), anyString())).thenReturn("INPUT");
         when(store.findActive(any(), anyLong(), any(), any(), any(), any())).thenReturn(Optional.empty());
+    }
+
+    @Test
+    void 급여항목_금액은_귀속월에_쓰는_항목을_잠가_확인한_뒤_금액_행으로_넣는다() {
+        when(store.insertAmount(ENTER, 1L, NOV, "MEAL", 100000, PayrollInputSource.MANUAL, "202611", "식대", "hr1"))
+                .thenReturn(30L);
+        Result r = writer.putPayItem(ENTER, 1L, NOV, "MEAL", 100000, PayrollInputSource.MANUAL, "202611", "식대", "hr1");
+        assertThat(r).isEqualTo(new Result(Outcome.INSERTED, 30L));
+        verify(payItems).lockForLedger(ENTER, "MEAL", NOV);
+        verify(store).findActive(ENTER, 1L, NOV, PayrollInputSource.MANUAL, "202611", "MEAL");
+    }
+
+    @Test
+    void 급여항목_관리에_없는_코드는_원장에_넣지_않는다() {
+        when(payItems.lockForLedger(ENTER, "NO_SUCH", NOV)).thenThrow(PayrollInputException.badRequest("없음"));
+        assertThatThrownBy(() -> writer.putPayItem(ENTER, 1L, NOV, "NO_SUCH", 1000, PayrollInputSource.MANUAL,
+                "202611", "x", "hr1")).isInstanceOf(PayrollInputException.class);
+        verify(store, never()).insertAmount(any(), anyLong(), any(), any(), anyLong(), any(), any(), any(), any());
     }
 
     @Test

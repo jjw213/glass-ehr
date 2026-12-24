@@ -79,8 +79,20 @@ class PayrollInputServiceTest {
                 .isInstanceOf(PayrollInputException.class);
         assertThatThrownBy(() -> service.manual(HR, new ManualRequest(7L, "2026-11", "NIGHT_MIN", 60L, "2026-12", "x")))
                 .isInstanceOf(PayrollInputException.class);
+        // 시스템 항목이 아닌 코드는 급여항목 관리 금액 항목으로 Writer 에 넘기고, 없으면 Writer 가 400 을 낸다(#297).
+        when(writer.putPayItem(any(), anyLong(), any(), eq("NO_SUCH"), anyLong(), any(), any(), any(), any()))
+                .thenThrow(PayrollInputException.badRequest("급여항목 관리에 없는 항목"));
         assertThatThrownBy(() -> service.manual(HR, new ManualRequest(7L, "2026-11", "NO_SUCH", 60L, null, "x")))
                 .isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test
+    void 시스템_항목이_아닌_코드는_급여항목_금액으로_넣는다() {
+        when(writer.putPayItem(ENTER, 7L, NOV, "MEAL", 100000, PayrollInputSource.MANUAL, "202611", "식대", "hr1"))
+                .thenReturn(new Result(Outcome.INSERTED, 22L));
+        service.manual(HR, new ManualRequest(7L, "2026-11", " MEAL ", 100000L, null, "식대"));
+        verify(writer).putPayItem(ENTER, 7L, NOV, "MEAL", 100000, PayrollInputSource.MANUAL, "202611", "식대", "hr1");
+        verify(writer, never()).put(any(), anyLong(), any(), any(), anyLong(), any(), any(), any(), any());
     }
 
     @Test

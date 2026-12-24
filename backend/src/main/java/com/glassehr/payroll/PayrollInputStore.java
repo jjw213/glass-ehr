@@ -82,6 +82,19 @@ public class PayrollInputStore {
 
     public long insert(String enterCd, long empId, YearMonth payMonth, PayrollInputItem item, long value,
             PayrollInputSource source, String sourceRef, String reason, String actor) {
+        return insert(enterCd, empId, payMonth, item.name(), item.unit(), value, source, sourceRef, reason, actor);
+    }
+
+    /** 급여항목 관리(pay_item) 금액 항목 행(원 정수). */
+    public long insertAmount(String enterCd, long empId, YearMonth payMonth, String itemCode, long amount,
+            PayrollInputSource source, String sourceRef, String reason, String actor) {
+        return insert(enterCd, empId, payMonth, itemCode, null, amount, source, sourceRef, reason, actor);
+    }
+
+    /** unit 이 null 이면 금액(원), 있으면 수량. */
+    private long insert(String enterCd, long empId, YearMonth payMonth, String itemCode, String unit, long value,
+            PayrollInputSource source, String sourceRef, String reason, String actor) {
+        boolean amount = unit == null;
         KeyHolder keys = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("INSERT INTO payroll_input (enter_cd, emp_id, pay_month,"
@@ -90,10 +103,10 @@ public class PayrollInputStore {
             ps.setString(1, enterCd);
             ps.setLong(2, empId);
             ps.setString(3, month(payMonth));
-            ps.setString(4, item.name());
-            ps.setObject(5, item.isAmount() ? value : null);
-            ps.setObject(6, item.isAmount() ? null : value);
-            ps.setString(7, item.unit());
+            ps.setString(4, itemCode);
+            ps.setObject(5, amount ? value : null);
+            ps.setObject(6, amount ? null : value);
+            ps.setString(7, unit);
             ps.setString(8, source.name());
             ps.setString(9, sourceRef);
             ps.setString(10, reason);

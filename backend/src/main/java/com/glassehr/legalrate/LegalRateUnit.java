@@ -39,6 +39,9 @@ public final class LegalRateUnit {
     /** 비율(조문 표기 "2분의 1" → 0.5). V060 에서 추가. */
     public static final String RATIO = "RATIO";
 
+    /** 원 단위 정수 금액(비과세 한도 등, 조문 표기 그대로). V123 에서 추가. */
+    public static final String WON = "WON";
+
     private LegalRateUnit() {
     }
 }
