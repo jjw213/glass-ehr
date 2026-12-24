@@ -188,10 +188,16 @@ function DocModal({ api, formApi, approvalId, canWrite, onClose, onChanged }: {
               <h4>신청 내용</h4>
               <dl>
                 <dt>근로 구분</dt><dd>{WORK_KIND_LABEL[doc.requestDetail.workKind]}</dd>
+                <dt>신청 시점</dt><dd>{doc.requestDetail.post
+                  ? <><Badge tone="amber">사후 신청</Badge> <span className="muted">근로를 시작한 뒤에 낸 신청이에요</span></>
+                  : '사전 신청'}</dd>
                 <dt>예정 시간</dt><dd>{shortDateTime(doc.requestDetail.startAt)}–{shortDateTime(doc.requestDetail.endAt)} ({hm(doc.requestDetail.plannedMinutes)})</dd>
                 <dt>휴게 시간</dt><dd>{hm(doc.requestDetail.breakMinutes)}</dd>
                 <dt>신청 사유</dt><dd>{doc.requestDetail.reason}</dd>
               </dl>
+              {doc.requestDetail.noRecord && (
+                <p className="badge badge--amber" role="note">기록 없음: 그 날 출퇴근 기록이 없어 신청 시간을 기록과 맞춰 보지 못했어요</p>
+              )}
             </section>
           )}
           {isExceptionDetail(doc) && <ExceptionDetail v={doc.requestDetail} />}

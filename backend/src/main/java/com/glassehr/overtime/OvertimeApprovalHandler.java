@@ -84,11 +84,9 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     public RequestView requestDetail(String enterCd, long requestRef) {
         OvertimeRequest r = requests.findByEnterCdAndRequestId(enterCd, requestRef)
                 .orElseThrow(() -> new IllegalStateException("연장·휴일근로 신청이 없어요: " + requestRef));
-        RequestView v = view(r);
+        RequestView v = RequestView.of(r, null);
         String warn = warning(enterCd, r);
-        return warn == null ? v : new RequestView(v.requestId(), v.empId(), v.workKind(), v.workDate(), v.startAt(),
-                v.endAt(), v.breakMinutes(), v.plannedMinutes(), v.reason(), v.status(), v.requestedAt(),
-                v.decidedAt(), v.approvalId(), v.compMethod(), warn);
+        return warn == null ? v : v.withWarning(warn);
     }
 
     /** #291: 근로일이 신청자의 연차 사용 시기 지정일이면 경고. 결재는 이 값이 있으면 승인 사유를 요구한다. */
@@ -131,10 +129,31 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
         // 같은 사원의 최종 승인들을 공통 사원 행 잠금으로 직렬화한 뒤 승인 합계를 조회한다.
         Employee emp = employees.findForUpdate(enterCd, r.getEmpId())
                 .orElseThrow(() -> new IllegalStateException("사원이 없어요: " + r.getEmpId()));
+        if (r.isPost()) {
+            // #372 리뷰: 사후 신청은 타각 즉시 집계가 꺼져 있거나 배치 전이면 저장된 집계에 실근로가 빠져 있을 수 있다.
+            // 1주 한도(근로기준법 제53조 제1항)를 최신 실근로로 검사하도록 그 주를 먼저 다시 계산한다.
+            recalculate(enterCd, r);
+        }
         limits.check(enterCd, r);
         r.decide(OvertimeRequest.Status.APPROVED, LocalDateTime.now(clock));
         // #161: 보상휴가·휴일대체는 합의가 아직 유효한지 다시 보고(아니면 승인 되돌림), 보상휴가 발생 내역을 만든다.
         compensation.onApproved(enterCd, r, emp.getSiteCode());
+        if (r.isPost()) {
+            // #372: 승인된 연장근로(간주 방식은 승인 신청 구간이 실근로가 된다)를 반영하도록 그 날(주 단위로 넓혀)
+            // 다시 계산한다. 근무일 월은 위에서 열려 있음을 확인했다.
+            recalculate(enterCd, r);
+        }
+    }
+
+    private void recalculate(String enterCd, OvertimeRequest r) {
+        try {
+            workHours.recalculate(enterCd, r.getEmpId(), r.getWorkDate(), r.getWorkDate(),
+                    "OVERTIME-" + r.getRequestId());
+        } catch (com.glassehr.legalrate.LegalRateException e) {
+            throw new com.glassehr.approval.ApprovalException(org.springframework.http.HttpStatus.CONFLICT,
+                    "법령 기준값(" + e.itemCode() + ", " + e.asOfDate() + " 적용)을 찾지 못해 근로시간을 다시 계산할 수 없어요."
+                            + " 관리자에게 기준값 입력을 요청해 주세요");
+        }
     }
 
     @Override
@@ -159,11 +178,5 @@ public class OvertimeApprovalHandler implements ApprovalCompletionHandler {
     private OvertimeRequest lock(String enterCd, long id) {
         return requests.findForUpdate(enterCd, id)
                 .orElseThrow(() -> new IllegalStateException("연장·휴일근로 신청이 없어요: " + id));
-    }
-
-    private static RequestView view(OvertimeRequest r) {
-        return new RequestView(r.getRequestId(), r.getEmpId(), r.getWorkKind(), r.getWorkDate(), r.getStartAt(),
-                r.getEndAt(), r.getBreakMinutes(), r.getPlannedMinutes(), r.getReason(), r.getStatus(),
-                r.getRequestedAt(), r.getDecidedAt(), null, r.getCompMethod(), null);
     }
 }

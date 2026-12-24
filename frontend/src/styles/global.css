@@ -1104,6 +1104,8 @@ select.input option { color: #1a1a1a; }
 /* 연장·휴일근로 신청·결재함 (#30) */
 .ot-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .ot-form__wide { grid-column: 1 / -1; }
+/* 사후 신청 기한 안내(#372): 위 카드 제목·아래 입력칸과 띄운다 */
+.ot-form__note { margin: 0 0 12px; overflow-wrap: anywhere; }
 .ot-form__foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 /* 날짜+시각 한 쌍(#262): 칸이 좁으면 시각이 아랫줄로 내려가 가로로 넘치지 않는다 */
 .datetime-pair { display: flex; flex-wrap: wrap; gap: var(--gap-field); min-width: 0; }

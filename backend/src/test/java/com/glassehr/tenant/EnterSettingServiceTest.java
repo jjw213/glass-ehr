@@ -56,6 +56,11 @@ class EnterSettingServiceTest {
         // #161 연장근로 보상 방식(0=가산수당)·사원 선택(0=불가)도 0~1 범위
         m.put(EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, 0);
         m.put(EnterSettingKey.OVERTIME_COMP_EMP_CHOICE, 0);
+        // #372 연장근로 신청 시점·기록 없는 날·사후 결재선(0/1), 사후 신청 기한(0~31)
+        m.put(EnterSettingKey.OVERTIME_REQUEST_TIMING, 0);
+        m.put(EnterSettingKey.OVERTIME_POST_NO_RECORD, 0);
+        m.put(EnterSettingKey.OVERTIME_POST_APPROVAL_LINE, 0);
+        m.put(EnterSettingKey.OVERTIME_POST_DEADLINE_DAYS, 7);
         // #356 외부 근태 가져오기 겹침 처리(0~2)
         m.put(EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT, 0);
         // #371 문서 로고·직인 표시·셀프 발급 직인 포함도 0~1 범위
