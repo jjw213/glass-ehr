@@ -37,7 +37,9 @@ export interface DeptOption { deptId: number; name: string }
 
 export type TodayStatus = 'WORKING' | 'DONE' | 'LEAVE' | 'NOT_IN' | 'OFF';
 
-export interface EmpToday { empId: number; empNo: string; name: string; status: TodayStatus; firstIn: string | null; lastOut: string | null; leaveName: string | null }
+export interface EmpToday { empId: number; empNo: string; name: string; status: TodayStatus; firstIn: string | null; lastOut: string | null; leaveName: string | null;
+  /** 그날 승인된 근태 구분(출장·외근 등, #374) 표시 이름. 여럿이면 ·로 잇는다. */
+  typeName?: string | null }
 
 export interface TeamToday { date: string; deptId: number | null; deptName: string | null; depts: DeptOption[]; counts: Record<TodayStatus, number>; employees: EmpToday[] }
 
@@ -53,6 +55,8 @@ export interface TeamDay {
   missingOut: boolean;
   /** 저장된 집계가 없는 간주 날의 미확정(계산 전) 값(#333). */
   provisional?: boolean;
+  /** 그날 승인된 근태 구분(출장·외근 등, #374) 표시 이름. */
+  typeName?: string | null;
 }
 
 export interface EmpMonth { empId: number; empNo: string; name: string; days: TeamDay[]; totals: Totals }

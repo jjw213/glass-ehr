@@ -10,6 +10,7 @@ import { call } from './http';
 import type { FormRequestDetail } from './forms';
 import type { LeaveView } from './leave';
 import type { ExceptionCancelView, ExceptionView } from './attendanceExceptions';
+import type { TypeCancelView, TypeRequestView } from './attendanceTypeRequests';
 
 export type WorkKind = 'OVERTIME' | 'HOLIDAY';
 export type RequestStatus = 'IN_PROGRESS' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
@@ -98,8 +99,10 @@ export interface LogView {
 export interface DocDetail {
   summary: DocSummary;
   /** 신청 유형별 상세. 연장근로(OVERTIME)는 OvertimeRequestView, 사용자 신청서(CUSTOM:*)는 FormRequestDetail(#218), 휴가(LEAVE)는 LeaveView(#34),
-   *  근태 예외(ATTENDANCE_EXCEPTION)는 ExceptionView(#285), 그 취소(ATTENDANCE_EXCEPTION_CANCEL)는 ExceptionCancelView(#286). */
-  requestDetail: OvertimeRequestView | FormRequestDetail | LeaveView | ExceptionView | ExceptionCancelView | null;
+   *  근태 예외(ATTENDANCE_EXCEPTION)는 ExceptionView(#285), 그 취소(ATTENDANCE_EXCEPTION_CANCEL)는 ExceptionCancelView(#286),
+   *  근태 구분(ATTENDANCE_TYPE_REQUEST)은 TypeRequestView, 그 취소(ATTENDANCE_TYPE_CANCEL)는 TypeCancelView(#374). */
+  requestDetail: OvertimeRequestView | FormRequestDetail | LeaveView | ExceptionView | ExceptionCancelView
+    | TypeRequestView | TypeCancelView | null;
   steps: StepView[];
   history: LogView[];
   canAct: boolean;
