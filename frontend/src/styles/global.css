@@ -975,6 +975,9 @@ input[type='date'] { color-scheme: dark; }
 .scene-thumb__img { height: 88px; border-radius: 16px; border: 2px solid rgba(255, 255, 255, 0.15); transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s; }
 .scene-thumb:hover .scene-thumb__img { transform: translateY(-2px); }
 .scene-thumb.active .scene-thumb__img { border-color: #fff; box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.2); }
+.scene-thumb:disabled { cursor: default; opacity: 0.6; }
+.scene-thumb:disabled:hover .scene-thumb__img { transform: none; }
+.display-note { margin: 0 0 var(--gap-field, 12px); }
 .thumb--sunset .scene-thumb__img { background: linear-gradient(180deg, #1f2d4a, #a8737e 45%, #f7cf96 68%, #574560 70%, #33283b 82%, #2b211c 84%); }
 .thumb--dawn .scene-thumb__img { background: linear-gradient(180deg, #17254a, #8e8fbf 45%, #f8d6c4 68%, #4b5683 70%, #2b3258 82%, #2b211c 84%); }
 .thumb--night .scene-thumb__img { background: linear-gradient(180deg, #03050f, #1b2a55 60%, #141b36 70%, #0b1024 82%, #2b211c 84%); }

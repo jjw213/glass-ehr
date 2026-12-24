@@ -69,6 +69,10 @@ class EnterSettingServiceTest {
                 m.put(k, 1);
             }
         }
+        // #390 화면 디자인(장면 0~2, 야간·개인 변경 허용 0~1)
+        m.put(EnterSettingKey.DESIGN_SCENE, 0);
+        m.put(EnterSettingKey.DESIGN_NIGHT, 0);
+        m.put(EnterSettingKey.DESIGN_PERSONAL_ALLOWED, 1);
         return m;
     }
 

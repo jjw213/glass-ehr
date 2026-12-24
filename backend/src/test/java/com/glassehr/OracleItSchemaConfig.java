@@ -765,6 +765,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V117__attendance_type_request.sql")).execute(dataSource);
         }
+        Integer displayPref = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'USER_DISPLAY_PREF'", Integer.class);
+        if (displayPref == null || displayPref == 0) {
+            // #390: 사용자별 화면 설정(배경 장면·야간 모드)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V118__user_display_pref.sql")).execute(dataSource);
+        }
         // #343: 휴가 부여 관리 화면 메뉴·화면 권한 행. 스크립트가 이미 있는 행을 건너뛰므로 매번 돌려도 된다.
         new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V111__leave_grants_screen.sql"))
                 .execute(dataSource);
