@@ -37,13 +37,26 @@ public class FormStore {
         }
     }
 
+    /** linkRule = 급여 연계 설정 JSON(#298, V125). 연계 없음이면 null. */
     public record Version(long versionId, long formId, int versionNo, String fieldsJson, String linkType,
-            LocalDate effectiveFrom, String createdBy, LocalDateTime createdAt) {
+            LocalDate effectiveFrom, String createdBy, LocalDateTime createdAt, String linkRule) {
+
+        public Version(long versionId, long formId, int versionNo, String fieldsJson, String linkType,
+                LocalDate effectiveFrom, String createdBy, LocalDateTime createdAt) {
+            this(versionId, formId, versionNo, fieldsJson, linkType, effectiveFrom, createdBy, createdAt, null);
+        }
     }
 
     /** checksJson = 결재자 확인 칸 기록(#294, V105). 칸 키 → 체크 여부·결재자·시각. */
     public record Request(long requestId, long formId, long versionId, long empId, String title, String valuesJson,
-            String status, LocalDateTime submittedAt, LocalDateTime decidedAt, String checksJson) {
+            String status, LocalDateTime submittedAt, LocalDateTime decidedAt, String checksJson,
+            String cancelledBy, LocalDateTime cancelledAt, String cancelReason) {
+
+        public Request(long requestId, long formId, long versionId, long empId, String title, String valuesJson,
+                String status, LocalDateTime submittedAt, LocalDateTime decidedAt, String checksJson) {
+            this(requestId, formId, versionId, empId, title, valuesJson, status, submittedAt, decidedAt, checksJson,
+                    null, null, null);
+        }
 
         public Request(long requestId, long formId, long versionId, long empId, String title, String valuesJson,
                 String status, LocalDateTime submittedAt, LocalDateTime decidedAt) {
@@ -54,9 +67,9 @@ public class FormStore {
     private static final String FORM_COLS = "form_id, form_key, form_name, target_rule, use_yn, updated_at,"
             + " limit_rule";
     private static final String VER_COLS = "version_id, form_id, version_no, fields_json, link_type, effective_from,"
-            + " created_by, created_at";
+            + " created_by, created_at, link_rule";
     private static final String REQ_COLS = "request_id, form_id, version_id, emp_id, title, values_json, status,"
-            + " submitted_at, decided_at, checks_json";
+            + " submitted_at, decided_at, checks_json, cancelled_by, cancelled_at, cancel_reason";
 
     private static FormDef form(ResultSet rs, int i) throws SQLException {
         return new FormDef(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
@@ -65,14 +78,16 @@ public class FormStore {
 
     private static Version version(ResultSet rs, int i) throws SQLException {
         return new Version(rs.getLong(1), rs.getLong(2), rs.getInt(3), rs.getString(4), rs.getString(5),
-                rs.getDate(6).toLocalDate(), rs.getString(7), rs.getTimestamp(8).toLocalDateTime());
+                rs.getDate(6).toLocalDate(), rs.getString(7), rs.getTimestamp(8).toLocalDateTime(), rs.getString(9));
     }
 
     private static Request request(ResultSet rs, int i) throws SQLException {
         Timestamp decided = rs.getTimestamp(9);
+        Timestamp cancelled = rs.getTimestamp(12);
         return new Request(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getString(5),
                 rs.getString(6), rs.getString(7), rs.getTimestamp(8).toLocalDateTime(),
-                decided == null ? null : decided.toLocalDateTime(), rs.getString(10));
+                decided == null ? null : decided.toLocalDateTime(), rs.getString(10), rs.getString(11),
+                cancelled == null ? null : cancelled.toLocalDateTime(), rs.getString(13));
     }
 
     // ---------------------------------------------------------------- 양식
@@ -151,21 +166,23 @@ public class FormStore {
                 FormStore::version, enterCd, formId, java.sql.Date.valueOf(date)).stream().findFirst();
     }
 
+    /** linkRule = 연계 종류 PAYROLL 의 설정 JSON(#298), 연계 없음이면 null. */
     public long insertVersion(String enterCd, long formId, int versionNo, String fieldsJson, String linkType,
-            LocalDate effectiveFrom, String by, LocalDateTime now) {
+            String linkRule, LocalDate effectiveFrom, String by, LocalDateTime now) {
         KeyHolder kh = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("INSERT INTO form_def_version (enter_cd, form_id,"
-                    + " version_no, fields_json, link_type, effective_from, created_by, created_at)"
-                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", new String[] {"version_id"});
+                    + " version_no, fields_json, link_type, link_rule, effective_from, created_by, created_at)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", new String[] {"version_id"});
             ps.setString(1, enterCd);
             ps.setLong(2, formId);
             ps.setInt(3, versionNo);
             ps.setString(4, fieldsJson);
             ps.setString(5, linkType);
-            ps.setDate(6, java.sql.Date.valueOf(effectiveFrom));
-            ps.setString(7, by);
-            ps.setTimestamp(8, Timestamp.valueOf(now));
+            ps.setString(6, linkRule);
+            ps.setDate(7, java.sql.Date.valueOf(effectiveFrom));
+            ps.setString(8, by);
+            ps.setTimestamp(9, Timestamp.valueOf(now));
             return ps;
         }, kh);
         return kh.getKey().longValue();
@@ -220,6 +237,19 @@ public class FormStore {
         }
         return jdbc.queryForList(sql + " AND submitted_at >= ? AND submitted_at < ? ORDER BY request_id",
                 String.class, enterCd, formId, empId, Timestamp.valueOf(from), Timestamp.valueOf(to));
+    }
+
+    /** 양식 하나의 신청서(관리 화면, #298 승인 후 취소). 최근 200건. */
+    public List<Request> requestsOfForm(String enterCd, long formId) {
+        return jdbc.query("SELECT " + REQ_COLS + " FROM form_request WHERE enter_cd = ? AND form_id = ?"
+                + " ORDER BY request_id DESC FETCH FIRST 200 ROWS ONLY", FormStore::request, enterCd, formId);
+    }
+
+    /** 승인된 신청서만 승인 후 취소로 바꾼다(#298). 바뀐 행 수. */
+    public int cancel(String enterCd, long requestId, String by, String reason, LocalDateTime now) {
+        return jdbc.update("UPDATE form_request SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = ?,"
+                + " cancel_reason = ? WHERE enter_cd = ? AND request_id = ? AND status = 'APPROVED'", by,
+                Timestamp.valueOf(now), reason, enterCd, requestId);
     }
 
     /** 결재자 확인 칸 기록을 바꾼다(진행 중일 때만). 바뀐 행 수. */
