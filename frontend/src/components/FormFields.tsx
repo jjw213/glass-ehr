@@ -47,8 +47,9 @@ function FieldInput({ field, required, value, onChange, choices, disabled }: {
   const common = { id, className: 'input', disabled, required, 'aria-required': required };
   if (field.type === 'CHECKBOX') {
     return (
-      <label className="field" htmlFor={id}>
-        <input id={id} type="checkbox" disabled={disabled} checked={value === true} onChange={(e) => onChange(e.target.checked)} /> {field.label}{required && ' *'}
+      <label className="check" htmlFor={id}>
+        <input id={id} type="checkbox" disabled={disabled} checked={value === true} onChange={(e) => onChange(e.target.checked)} />
+        <span>{field.label}{required && ' *'}</span>
       </label>
     );
   }
