@@ -6,6 +6,8 @@ import {
   familyLeaveApi, KIND_LABEL, remainingText, STATUS_LABEL, toFamilyLeaveBody, usedText, validateFamilyLeave,
   type Balance, type FamilyLeave, type FamilyLeaveApi, type LeaveKind,
 } from '../api/familyLeaves';
+import { employeeSearchApi as defaultEmployeeSearchApi, type EmployeeSearchApi } from '../api/employeeSearch';
+import { EmployeePicker } from '../components/EmployeePicker';
 import { duration, workPatternApi, type WorkPattern } from '../api/workPatterns';
 import { canManageFamilyLeaves, canScreen } from '../nav';
 import { useData } from '../state/store';
@@ -49,25 +51,28 @@ const KINDS = Object.keys(KIND_LABEL) as LeaveKind[];
  * 화면 본문. 스토어 없이 api 만 받아서 테스트할 수 있다.
  * canWrite = familyLeaves 저장 권한(신청 입력·승인·반려), canDelete = 삭제 권한(신청 취소)(#249). 없으면 숨긴다.
  */
-export function FamilyLeaveWorkspace({ api, patterns, today, canWrite = true, canDelete = true }: {
+export function FamilyLeaveWorkspace({
+  api, patterns, today, canWrite = true, canDelete = true, employeeSearchApi = defaultEmployeeSearchApi,
+}: {
   api: FamilyLeaveApi; patterns: WorkPattern[]; today: string; canWrite?: boolean; canDelete?: boolean;
+  employeeSearchApi?: EmployeeSearchApi;
 }) {
   const [version, setVersion] = useState(0);
   const bump = () => setVersion((v) => v + 1);
   return (
     <>
       <PageHead title="육아·가족돌봄 휴직" sub="육아휴직·육아기 근로시간 단축·가족돌봄휴직 신청을 입력하고 승인해요. 승인하면 인사발령·근무유형이 자동으로 바뀌어요" />
-      {canWrite && <RequestCard api={api} patterns={patterns} today={today} onDone={bump} />}
+      {canWrite && <RequestCard api={api} patterns={patterns} today={today} onDone={bump} employeeSearchApi={employeeSearchApi} />}
       <PendingCard api={api} patterns={patterns} version={version} onDone={bump} canWrite={canWrite} canDelete={canDelete} />
-      <BalanceCard api={api} today={today} version={version} />
+      <BalanceCard api={api} today={today} version={version} employeeSearchApi={employeeSearchApi} />
     </>
   );
 }
 
 // ---------------------------------------------------------------- 신청 입력
 
-function RequestCard({ api, patterns, today, onDone }: {
-  api: FamilyLeaveApi; patterns: WorkPattern[]; today: string; onDone: () => void;
+function RequestCard({ api, patterns, today, onDone, employeeSearchApi }: {
+  api: FamilyLeaveApi; patterns: WorkPattern[]; today: string; onDone: () => void; employeeSearchApi: EmployeeSearchApi;
 }) {
   const [empId, setEmpId] = useState('');
   const [kind, setKind] = useState<LeaveKind>('PARENTAL_LEAVE');
@@ -110,10 +115,12 @@ function RequestCard({ api, patterns, today, onDone }: {
     <Card i={1}>
       <CardHead title="신청 입력" sub="근로자가 낸 서면 신청을 입력해요. 기간·분할 횟수·주 근로시간 한도는 서버가 법령 기준값으로 확인해요" />
       <form className="form" onSubmit={submit} noValidate aria-label="휴직 신청 입력">
-        <label className="field">
-          <span className="field__label">사원 ID(empId)</span>
-          <input className="input" inputMode="numeric" value={empId} onChange={(e) => setEmpId(e.target.value)} autoComplete="off" />
-        </label>
+        {/* #393: 사원 ID 숫자 대신 이름·사번·부서로 서버에서 찾아 한 명을 고른다(퇴직자 포함). */}
+        <fieldset className="field">
+          <legend className="field__label">사원</legend>
+          <EmployeePicker label="사원" multiple={false} includeRetired api={employeeSearchApi}
+            value={empId ? [Number(empId)] : []} onChange={(ids) => setEmpId(ids.length ? String(ids[0]) : '')} />
+        </fieldset>
         <label className="field">
           <span className="field__label">종류</span>
           <select className="input" value={kind} onChange={(e) => setKind(e.target.value as LeaveKind)} aria-label="종류">
@@ -256,7 +263,9 @@ function PendingCard({ api, patterns, version, onDone, canWrite, canDelete }: {
 
 // ---------------------------------------------------------------- 남은 기간
 
-function BalanceCard({ api, today, version }: { api: FamilyLeaveApi; today: string; version: number }) {
+function BalanceCard({ api, today, version, employeeSearchApi }: {
+  api: FamilyLeaveApi; today: string; version: number; employeeSearchApi: EmployeeSearchApi;
+}) {
   const [empId, setEmpId] = useState('');
   const [asOf, setAsOf] = useState(today);
   const [shown, setShown] = useState<number | null>(null);
@@ -283,7 +292,7 @@ function BalanceCard({ api, today, version }: { api: FamilyLeaveApi; today: stri
     e.preventDefault();
     if (!e.currentTarget.reportValidity()) return;
     const id = Number(empId.trim());
-    if (!Number.isInteger(id) || id <= 0) { setError('사원 ID(숫자)를 입력해 주세요'); return; }
+    if (!Number.isInteger(id) || id <= 0) { setError('사원을 골라 주세요'); return; }
     setShown(id);
   };
 
@@ -292,10 +301,12 @@ function BalanceCard({ api, today, version }: { api: FamilyLeaveApi; today: stri
     <Card i={3}>
       <CardHead title="남은 사용 가능 기간" sub="승인된 신청과 실제 휴직 발령(조기 복직 반영)으로 계산해요" />
       <form className="form" onSubmit={submit} noValidate aria-label="남은 기간 조회">
-        <label className="field">
-          <span className="field__label">사원 ID(empId)</span>
-          <input className="input" inputMode="numeric" value={empId} onChange={(e) => setEmpId(e.target.value)} autoComplete="off" />
-        </label>
+        {/* #393: 사원 ID 숫자 대신 이름·사번·부서로 서버에서 찾아 한 명을 고른다(퇴직자 포함). */}
+        <fieldset className="field">
+          <legend className="field__label">사원</legend>
+          <EmployeePicker label="사원" multiple={false} includeRetired api={employeeSearchApi}
+            value={empId ? [Number(empId)] : []} onChange={(ids) => setEmpId(ids.length ? String(ids[0]) : '')} />
+        </fieldset>
         <label className="field">
           <span className="field__label">기준일</span>
           <DateField value={asOf} onChange={setAsOf} aria-label="기준일" />
