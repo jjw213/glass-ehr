@@ -221,6 +221,37 @@ class AttendanceTypeRequestServiceTest {
     }
 
     @Test
+    void 외부_근태_가져오기로_넣은_근태_구분과_겹치면_거부하고_반대쪽_반일과는_겹치지_않는다() {
+        // #399 리뷰: 종일 SCHEDULE 을 가져온 뒤 같은 날 종일 NONE 을 신청하면 집계가 가져온 구간을 다시 채운다
+        when(workHours.typeUses(eq(ENTER), eq(EMP), any(), any())).thenReturn(List.of(
+                new DailyWorkSummaryMapper.TypeUse(MON, "DAY", null, "SCHEDULE", "N")));
+        assertThatThrownBy(() -> service.create(me, req(WorkRecognition.Unit.DAY, null, null, null)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("외부 근태 가져오기");
+        assertThatThrownBy(() -> service.create(me, req(WorkRecognition.Unit.HOUR, null, 9 * 60, 10 * 60)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("외부 근태 가져오기");
+
+        when(workHours.typeUses(eq(ENTER), eq(EMP), any(), any())).thenReturn(List.of(
+                new DailyWorkSummaryMapper.TypeUse(MON, "HALF_AM", null, "SCHEDULE", "N")));
+        assertThatThrownBy(() -> service.create(me,
+                req(WorkRecognition.Unit.HALF_DAY, AttendanceTypeRequest.HalfPart.AM, null, null)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("외부 근태 가져오기");
+        service.create(me, req(WorkRecognition.Unit.HALF_DAY, AttendanceTypeRequest.HalfPart.PM, null, null));
+        verify(approvals).submit(eq(ENTER), any(), anyLong(), anyString(), eq(EMP));
+    }
+
+    @Test
+    void 야간_근무일정의_전날_가져온_근태_구분은_오늘_새벽_시간_신청과_겹치면_거부() {
+        nightSchedule();
+        when(workHours.typeUses(eq(ENTER), eq(EMP), any(), any())).thenReturn(List.of(
+                new DailyWorkSummaryMapper.TypeUse(MON.minusDays(1), "HOUR", 60, "SCHEDULE", "N")));
+        // 전날 가져온 구분 = 전날 근무일정 22:00~오늘 07:00 을 덮어 오늘 00:00~02:00 과 겹친다
+        assertThatThrownBy(() -> service.create(me, req(WorkRecognition.Unit.HOUR, null, 0, 2 * 60)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("외부 근태 가져오기");
+        service.create(me, req(WorkRecognition.Unit.HOUR, null, 7 * 60, 8 * 60));
+        verify(approvals).submit(eq(ENTER), any(), anyLong(), anyString(), eq(EMP));
+    }
+
+    @Test
     void 가져오기_겹침은_직접_신청한_휴가_근태구분만_보고_가져온_휴가는_뺀다() {
         LeaveRequest own = mock(LeaveRequest.class);
         when(own.getRequestId()).thenReturn(5L);
