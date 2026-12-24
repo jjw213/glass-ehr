@@ -74,6 +74,8 @@ class PayrollInputWriterTest {
                 "FORM:9:CANCEL", "정산", "hr1");
         assertThat(r).isEqualTo(new Result(Outcome.INSERTED, 31L));
         verify(guard).requireOpen(ENTER, PAY, NOV);
+        verify(payItems).lockForSettlement(ENTER, "SCHOOL_AID", NOV);
+        verify(payItems, never()).lockForLedger(any(), any(), any());
         assertThatThrownBy(() -> writer.settlePayItem(ENTER, 1L, NOV, "SCHOOL_AID", 1000, PayrollInputSource.REQUEST,
                 "FORM:9:CANCEL", "정산", "hr1")).isInstanceOf(PayrollInputException.class);
         assertThatThrownBy(() -> writer.settlePayItem(ENTER, 1L, NOV, "SCHOOL_AID", -1000, PayrollInputSource.REQUEST,

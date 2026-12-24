@@ -119,9 +119,22 @@ public class PayItemService {
      */
     @Transactional
     public Row lockForLedger(String enterCd, String code, YearMonth payMonth) {
+        return lockCovering(enterCd, code, payMonth, true);
+    }
+
+    /**
+     * 승인 후 취소 정산용(#298): 귀속월 말일에 적용되는 버전을 사용 여부와 관계없이 잠가 돌려준다. 없으면 400.
+     * 사용 중지는 신규 지급만 막는다 — 이미 지급한 금액을 되돌리는 정산까지 막으면 항목을 다시 켜야만 환수할 수 있다.
+     */
+    @Transactional
+    public Row lockForSettlement(String enterCd, String code, YearMonth payMonth) {
+        return lockCovering(enterCd, code, payMonth, false);
+    }
+
+    private Row lockCovering(String enterCd, String code, YearMonth payMonth, boolean requireUse) {
         LocalDate day = payMonth.atEndOfMonth();
         return store.lockCode(enterCd, code).stream().filter(v -> v.covers(day)).findFirst()
-                .filter(Row::use)
+                .filter(v -> !requireUse || v.use())
                 .orElseThrow(() -> PayrollInputException.badRequest("급여항목 관리에 " + payMonth
                         + " 귀속월에 쓰는 항목이 없어요: " + code));
     }

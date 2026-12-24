@@ -80,7 +80,8 @@ public class PayrollInputWriter {
         if (reason == null || reason.isBlank()) {
             throw PayrollInputException.badRequest("정산 줄은 근거를 적어 주세요");
         }
-        payItems.lockForLedger(enterCd, payItemCode, payMonth);
+        // 사용 중지된 항목도 기존 지급분은 되돌릴 수 있어야 하므로 사용 여부는 보지 않는다(버전 존재 확인·잠금만).
+        payItems.lockForSettlement(enterCd, payItemCode, payMonth);
         return write(enterCd, empId, payMonth, null, payItemCode, amount, source, sourceRef, reason, actor, true);
     }
 

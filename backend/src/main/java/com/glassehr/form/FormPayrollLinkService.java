@@ -154,6 +154,11 @@ public class FormPayrollLinkService {
             throw new ApprovalException(HttpStatus.BAD_REQUEST, "급여항목 " + code + "의 지급/공제 구분이 양식 급여 연계"
                     + " 설정과 달라 원장에 넣지 못했어요. 양식 설정을 확인해 주세요");
         }
+        // 게시 뒤 급여항목이 비과세로 바뀌었을 수 있으므로, 반영 월의 실제 항목 기준으로 확인 칸을 다시 본다.
+        if ("NONTAX".equals(item.taxType()) && !FormPayrollLink.hasRequiredApproverCheck(fields)) {
+            throw new ApprovalException(HttpStatus.BAD_REQUEST, "급여항목 " + code + "이 비과세인데 이 양식에는 승인자가"
+                    + " 비과세 요건을 확인하는 필수 결재자 확인 칸이 없어 원장에 넣지 못했어요. 양식을 고쳐 다시 게시해 주세요");
+        }
         writer.putPayItem(ev.enterCd(), ev.empId(), target, code, amount, PayrollInputSource.REQUEST,
                 REF_PREFIX + ev.requestId(), null, ACTOR);
     }

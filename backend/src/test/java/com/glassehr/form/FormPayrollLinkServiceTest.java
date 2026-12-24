@@ -137,6 +137,16 @@ class FormPayrollLinkServiceTest {
     }
 
     @Test
+    void 게시_뒤_비과세로_바뀐_항목은_확인_칸_없는_양식이면_승인을_막는다() {
+        when(payItems.lockForLedger(eq(A), any(), any())).thenReturn(item("SCHOOL_AID_CHILD", "PAY", "NONTAX"));
+        assertThatThrownBy(() -> service.onApproved(approved("CHILD", 300000)))
+                .isInstanceOfSatisfying(ApprovalException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST))
+                .hasMessageContaining("비과세");
+        verifyNoInteractions(writer);
+    }
+
+    @Test
     void 마감_전_취소는_원장_줄을_취소한다() {
         when(inputs.activeBySource(A, PayrollInputSource.REQUEST, "FORM:100")).thenReturn(List.of(ledger("202612")));
         service.cancel(admin, 1L, 100L, new CancelRequest("중복 신청"));
