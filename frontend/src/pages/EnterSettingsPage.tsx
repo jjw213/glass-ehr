@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuPencil, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Badge, Card, CardHead, DateField, Modal, PageHead } from '../components/ui';
-import { enterSettingApi, validateSetting, type EnterSetting, type EnterSettingApi, type SettingChange } from '../api/enterSettings';
+import {
+  enterSettingApi, validateSetting, WEEK_START_KEYS, type EnterSetting, type EnterSettingApi, type SettingChange,
+  type WeekStartImpact,
+} from '../api/enterSettings';
 import {
   tenantSettingApi, validateTenantSetting, type TenantSetting, type TenantSettingApi, type TenantSettings,
 } from '../api/tenantSettings';
@@ -154,6 +157,7 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
   const [value, setValue] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [impact, setImpact] = useState<WeekStartImpact | null>(null);
 
   const fail = useCallback((e: unknown) => toast(errText(e, '알 수 없는 오류가 발생했어요')), [toast]);
 
@@ -180,6 +184,10 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
       setEditing(null);
       setReload((n) => n + 1);
       toast(`${editing.label}을(를) 저장했어요`);
+      // #355: 주 경계가 바뀌면 다시 계산할 기간(마감 월 제외)을 안내한다. 안내를 못 받아도 저장은 끝났다.
+      if (WEEK_START_KEYS.includes(editing.key) && api.weekStartImpact) {
+        api.weekStartImpact(effectiveFrom).then(setImpact, fail);
+      }
     } catch (ex) {
       setFormError(errText(ex, '저장하지 못했어요'));
     } finally {
@@ -196,6 +204,13 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
         sub="지금 법인의 운영 설정이에요. 상시근로자 수는 규모별 법령 적용 기준(적용 최소 상시근로자 수)과 비교해요"
         right={<button className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>}
       />
+
+      {impact && (
+        <Card i={1}>
+          <CardHead title="1주 시작 요일이 바뀌었어요" sub={impact.message}
+            right={<button className="btn btn--ghost" onClick={() => setImpact(null)}>닫기</button>} />
+        </Card>
+      )}
 
       <Card i={1}>
         <CardHead title="설정" sub="적용 시작일별로 값을 둬요. 과거 날짜로 다시 계산하면 그 날짜의 값을 써요" />

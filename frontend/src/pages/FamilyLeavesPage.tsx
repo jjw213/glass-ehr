@@ -300,7 +300,7 @@ function BalanceCard({ api, today, version, employeeSearchApi }: {
   return (
     <Card i={3}>
       <CardHead title="남은 사용 가능 기간" sub="승인된 신청과 실제 휴직 발령(조기 복직 반영)으로 계산해요" />
-      <form className="form" onSubmit={submit} noValidate aria-label="남은 기간 조회">
+      <form className="form form--filters" onSubmit={submit} noValidate aria-label="남은 기간 조회">
         {/* #393: 사원 ID 숫자 대신 이름·사번·부서로 서버에서 찾아 한 명을 고른다(퇴직자 포함). */}
         <fieldset className="field">
           <legend className="field__label">사원</legend>

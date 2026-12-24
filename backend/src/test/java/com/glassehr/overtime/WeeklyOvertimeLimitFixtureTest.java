@@ -173,7 +173,8 @@ class WeeklyOvertimeLimitFixtureTest {
                 .thenReturn(items(approvedSpec).stream().map(WeeklyOvertimeLimitFixtureTest::request).toList());
         OvertimeLimitChecker checker = new OvertimeLimitChecker(seededRates(seedRows()), summaries, requests,
                 mock(WorkPatternRepository.class),
-                new WorkSummaryOverrideService(mock(WorkSummaryOverrideStore.class), summaries, null, null));
+                new WorkSummaryOverrideService(mock(WorkSummaryOverrideStore.class), summaries, null, null),
+                com.glassehr.attendance.WeekStartTestSupport.mondayStart());
         OvertimeRequest target = request(newSpec);
         assertThat(target.getWorkDate().with(java.time.DayOfWeek.MONDAY)).isEqualTo(LocalDate.parse(weekStart));
 

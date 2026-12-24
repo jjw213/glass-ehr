@@ -120,7 +120,7 @@ class WorkHoursFixtureTest {
     }
 
     /** fixture 날 성격 → 엔진 날 성격. 주휴일·공휴일·회사휴일은 모두 휴일(근로기준법 제55조·제56조 제2항). */
-    private static DayKind dayKind(String s) {
+    static DayKind dayKind(String s) {
         return switch (s) {
             case "WORKDAY" -> DayKind.WORKDAY;
             case "OFF_DAY" -> DayKind.OFFDAY;
@@ -130,12 +130,12 @@ class WorkHoursFixtureTest {
     }
 
     /** "HH:mm" 은 근무일 시각, 날짜가 붙은 ISO 는 그대로. */
-    private static LocalDateTime endTime(LocalDate workDate, String s) {
+    static LocalDateTime endTime(LocalDate workDate, String s) {
         return s.contains("T") ? LocalDateTime.parse(s) : workDate.atTime(LocalTime.parse(s));
     }
 
     /** 휴게 시각이 출근 시각보다 이르면 다음 날(자정을 넘는 근무의 휴게)이다. */
-    private static List<Interval> breaks(LocalDate workDate, LocalDateTime start, String s) {
+    static List<Interval> breaks(LocalDate workDate, LocalDateTime start, String s) {
         List<Interval> out = new ArrayList<>();
         if (s.isBlank()) {
             return out;

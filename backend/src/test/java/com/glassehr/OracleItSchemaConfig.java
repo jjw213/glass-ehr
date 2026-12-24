@@ -811,6 +811,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V119__external_attendance_import2.sql")).execute(dataSource);
         }
+        Integer weekStart = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'WORK_PATTERN' AND column_name = 'WEEK_START_DOW'", Integer.class);
+        if (weekStart == null || weekStart == 0) {
+            // #355: 근무유형별 1주 시작 요일
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V122__work_pattern_week_start.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

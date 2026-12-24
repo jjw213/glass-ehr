@@ -31,7 +31,14 @@ export interface WorkPatternInput extends WorkPatternSpec {
   fullTimeBaseline: boolean;
   active: boolean;
   note: string | null;
+  /**
+   * 1주 시작 요일 덮어쓰기(#355, 1=월 … 7=일). null·없음 = 회사 설정(WEEK_START_DAY)을 따른다.
+   * 배정된 근무유형은 바꿀 수 없다(시작 요일에는 적용시작일 이력이 없어서 새 근무유형으로 다시 배정한다).
+   */
+  weekStartDow?: number | null;
 }
+/** 1주 시작 요일 선택지. 값은 ISO 요일(1=월 … 7=일). */
+export const WEEK_START_OPTIONS = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ value: n, label: `${WEEKDAYS[n - 1]}요일` }));
 export interface WorkPattern extends WorkPatternInput {
   patternId: number;
   dailyContractMinutes: number;
@@ -164,6 +171,7 @@ export function createMockWorkPatternApi(): WorkPatternApi {
       if (!cur) throw new ApiError(404, `근무유형이 없어요: ${id}`);
       if (cur.patternCode !== i.patternCode) throw new ApiError(400, '근무유형 코드는 바꿀 수 없어요');
       if (cur.assigned && !sameSpec(cur, i)) throw new ApiError(409, '사원에게 배정된 근무유형은 시각·휴게·요일을 바꿀 수 없어요. 새 근무유형을 만들어 다시 배정해 주세요');
+      if (cur.assigned && (cur.weekStartDow ?? null) !== (i.weekStartDow ?? null)) throw new ApiError(409, '사원에게 배정된 근무유형은 1주 시작 요일을 바꿀 수 없어요. 새 근무유형을 만들어 다시 배정해 주세요');
       const { daily, weekly } = contractMinutes(i);
       const next: WorkPattern = { ...cur, ...i, patternName: i.patternName.trim(), note: clean(i.note), dailyContractMinutes: daily, weeklyContractMinutes: weekly };
       rows = rows.map((r) => (r === cur ? next : r));

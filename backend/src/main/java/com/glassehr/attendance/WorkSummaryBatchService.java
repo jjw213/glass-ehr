@@ -7,7 +7,6 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -193,8 +192,9 @@ public class WorkSummaryBatchService {
     /** 선점한 실행 하나: 대상일을 재직 사원 전체로 다시 집계하고 실행 기록을 끝낸다. */
     void runSlot(String enterCd, LocalDate target, long runId) {
         try {
-            // 재계산은 월~일로 확장된다. 월요일 새벽 퇴근만 이전 주 일요일을 따로 포함해야 한다.
-            LocalDate from = target.getDayOfWeek() == DayOfWeek.MONDAY && store.hasOvernightOut(enterCd, target)
+            // 재계산은 사원의 1주로 확장된다(시작 요일은 법인 설정·근무유형마다 다르다, #355). 새벽 퇴근이 있으면
+            // 대상일이 주 시작일인 사원도 전날(이전 주 마지막 날)을 다시 집계하도록 전날을 늘 포함한다.
+            LocalDate from = store.hasOvernightOut(enterCd, target)
                     ? target.minusDays(1) : target;
             BulkResult r = board.recalculateBulk(enterCd, null, from, target, ACTOR);
             String msg = r.skippedMonths().isEmpty() ? null : "마감된 근태 월이라 건너뜀: " + r.skippedMonths();

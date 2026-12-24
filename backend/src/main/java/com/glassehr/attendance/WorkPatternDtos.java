@@ -22,7 +22,16 @@ public final class WorkPatternDtos {
     public record WorkPatternView(long patternId, String patternCode, String patternName, int workStartMin,
             int workEndMin, Integer breakStartMin, int breakMinutes, String dayTypes, int dailyContractMinutes,
             int weeklyContractMinutes, WorkerType workerType, boolean fullTimeBaseline, boolean active, String note,
-            boolean assigned) {
+            boolean assigned, Integer weekStartDow) {
+
+        public WorkPatternView(long patternId, String patternCode, String patternName, int workStartMin,
+                int workEndMin, Integer breakStartMin, int breakMinutes, String dayTypes, int dailyContractMinutes,
+                int weeklyContractMinutes, WorkerType workerType, boolean fullTimeBaseline, boolean active,
+                String note, boolean assigned) {
+            this(patternId, patternCode, patternName, workStartMin, workEndMin, breakStartMin, breakMinutes, dayTypes,
+                    dailyContractMinutes, weeklyContractMinutes, workerType, fullTimeBaseline, active, note, assigned,
+                    null);
+        }
 
         public WorkPatternView(long patternId, String patternCode, String patternName, int workStartMin,
                 int workEndMin, Integer breakStartMin, int breakMinutes, String dayTypes, int dailyContractMinutes,
@@ -36,7 +45,7 @@ public final class WorkPatternDtos {
             return new WorkPatternView(p.getPatternId(), p.getPatternCode(), p.getPatternName(), s.workStartMin(),
                     s.workEndMin(), s.breakStartMin(), s.breakMinutes(), s.dayTypes(), p.getDailyContractMinutes(),
                     p.getWeeklyContractMinutes(), p.getWorkerType(), p.isFullTimeBaseline(), p.isActive(), p.getNote(),
-                    assigned);
+                    assigned, p.getWeekStartDow());
         }
     }
 
@@ -70,7 +79,18 @@ public final class WorkPatternDtos {
             Boolean fullTimeBaseline,
             Boolean active,
             @Size(max = 500, message = "비고는 500자 이내로 써 주세요")
-            String note) {
+            String note,
+            /** 1주 시작 요일 덮어쓰기(#355, ISO 1=월~7=일). null 이면 법인 기본값(WEEK_START_DAY). */
+            @Min(value = 1, message = "1주 시작 요일이 올바르지 않아요")
+            @Max(value = 7, message = "1주 시작 요일이 올바르지 않아요")
+            Integer weekStartDow) {
+
+        public WorkPatternRequest(String patternCode, String patternName, Integer workStartMin, Integer workEndMin,
+                Integer breakStartMin, Integer breakMinutes, String dayTypes, Boolean fullTimeBaseline,
+                Boolean active, String note) {
+            this(patternCode, patternName, workStartMin, workEndMin, breakStartMin, breakMinutes, dayTypes,
+                    fullTimeBaseline, active, note, null);
+        }
 
         public WorkPatternRequest(String patternCode, String patternName, Integer workStartMin, Integer workEndMin,
                 Integer breakStartMin, Integer breakMinutes, String dayTypes, Boolean active, String note) {

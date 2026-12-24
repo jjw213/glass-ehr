@@ -56,6 +56,9 @@ class EnterSettingServiceTest {
         // #161 연장근로 보상 방식(0=가산수당)·사원 선택(0=불가)도 0~1 범위
         m.put(EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, 0);
         m.put(EnterSettingKey.OVERTIME_COMP_EMP_CHOICE, 0);
+        // #355 주 시작 요일(1~7, 기본 월요일)·변경 주 처리(0~1)
+        m.put(EnterSettingKey.WEEK_START_DAY, 1);
+        m.put(EnterSettingKey.WEEK_START_TRANSITION, 0);
         // #372 연장근로 신청 시점·기록 없는 날·사후 결재선(0/1), 사후 신청 기한(0~31)
         m.put(EnterSettingKey.OVERTIME_REQUEST_TIMING, 0);
         m.put(EnterSettingKey.OVERTIME_POST_NO_RECORD, 0);

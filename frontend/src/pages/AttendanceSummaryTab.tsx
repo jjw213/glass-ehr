@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { LuDownload, LuLink, LuRefreshCw, LuSearch, LuUpload } from 'react-icons/lu';
+import { LuDownload, LuLink, LuRefreshCw, LuScale, LuSearch, LuUpload } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, Segmented } from '../components/ui';
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import { ExternalAttendanceMaps } from '../components/ExternalAttendanceMaps';
+import { ExternalAttendanceRecon } from '../components/ExternalAttendanceRecon';
 import { externalAttendanceApi, type ExternalAttendanceApi } from '../api/externalAttendance';
 import { minutesText } from '../api/attendanceClose';
 import { saveFile } from '../api/employeeImport';
@@ -67,6 +68,7 @@ export function AttendanceSummaryTab({ api, toast, permissions, month, external 
   const [importOpen, setImportOpen] = useState(false);
   const [externalOpen, setExternalOpen] = useState(false);
   const [mapsOpen, setMapsOpen] = useState(false);
+  const [reconOpen, setReconOpen] = useState(false);
 
   // 귀속월을 바꾸면 기간을 그 달로 되돌린다.
   useEffect(() => { const r = monthRange(month); setFrom(r.from); setTo(r.to); setResult(null); }, [month]);
@@ -140,6 +142,7 @@ export function AttendanceSummaryTab({ api, toast, permissions, month, external 
           right={(
             <Actions label="근무 집계 동작">
               <button type="button" className="btn btn--ghost" onClick={() => setMapsOpen(true)}><LuLink /> 외부 근태 매핑</button>
+              {canRecalc && <button type="button" className="btn btn--ghost" onClick={() => setReconOpen(true)}><LuScale /> 외부 근태 대조</button>}
               {canRecalc && <button type="button" className="btn btn--ghost" onClick={() => setExternalOpen(true)}><LuUpload /> 외부 근태 가져오기</button>}
               {canRecalc && <button type="button" className="btn btn--ghost" onClick={() => setImportOpen(true)}><LuUpload /> 수정 엑셀 가져오기</button>}
               <button type="button" className="btn btn--ghost" onClick={() => void exportFile()} disabled={!!rangeError || exporting}><LuDownload /> 엑셀 내려받기</button>
@@ -262,6 +265,7 @@ export function AttendanceSummaryTab({ api, toast, permissions, month, external 
           onDone={(r) => { toast(`외부 근태 ${r.created}건을 가져오고 근무 집계를 다시 계산했어요`); setReload((n) => n + 1); }} />
       )}
       <ExternalAttendanceMaps api={external} open={mapsOpen} onClose={() => setMapsOpen(false)} canEdit={canRecalc} />
+      {canRecalc && <ExternalAttendanceRecon api={external} open={reconOpen} onClose={() => setReconOpen(false)} />}
     </>
   );
 }

@@ -9,6 +9,13 @@ import {
 const TONE: Record<WeeklyStatus, 'green' | 'amber' | 'red'> = { NORMAL: 'green', NEAR: 'amber', OVER: 'red' };
 
 /**
+ * 'YYYY-MM-DD(요일)'. 1주 시작 요일은 회사 설정·근무유형마다 달라서(#355) 주 범위에 요일을 붙여 보여 준다.
+ * 날짜만 있는 값이라 UTC 정오로 요일을 계산한다(시간대에 따라 하루 밀리지 않게).
+ */
+const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토'] as const;
+export const dayText = (iso: string) => `${iso}(${WEEKDAY[new Date(`${iso}T12:00:00Z`).getUTCDay()]})`;
+
+/**
  * 대시보드 주 52시간 위젯 (#31).
  * - 개인: 이번 주 누적 근로시간 게이지(한도 = 근로기준법 제50조 제1항 + 제53조 제1항, 서버가 legal_rate 에서 읽음).
  *   한도 근접·초과면 본인에게 경고 문구를 보여 준다.
@@ -46,7 +53,7 @@ export function WeeklyHoursWidget({ api = defaultApi, i = 0, refreshKey = 0 }: {
     <Card i={i} className="span-2 weekly-hours">
       <CardHead
         title="이번 주 근로시간"
-        sub={range ? `${range.weekStart} ~ ${range.weekEnd} · 소정 + 연장 + 휴일` : '소정 + 연장 + 휴일'}
+        sub={range ? `${dayText(range.weekStart)} ~ ${dayText(range.weekEnd)} · 소정 + 연장 + 휴일` : '소정 + 연장 + 휴일'}
         right={w && <Badge tone={TONE[w.status]}>{STATUS_LABEL[w.status]}</Badge>}
       />
       {mineError && <p className="muted sm" role="alert">{mineError}</p>}

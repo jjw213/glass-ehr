@@ -100,6 +100,18 @@ public enum EnterSettingKey {
             "가져온 휴가의 잔여(0=잔여에서 차감, 1=차감 없이 기록만)", "", 0, 1),
     ATTENDANCE_IMPORT_LEAVE_SHORTAGE("glassehr.attendance.import-leave-shortage",
             "가져온 휴가의 잔여가 모자랄 때(0=그 행 거부, 1=경고 후 확정 허용)", "", 0, 1),
+    /**
+     * 1주의 시작 요일(#355, ISO 요일 1 = 월 … 7 = 일, 기본 1). 근로기준법 제2조 제1항 제7호는 1주를 "휴일을 포함한 7일"로만
+     * 정하고 시작 요일은 정하지 않으므로 취업규칙에 따른 회사 설정이다. 근무유형에서 덮어쓸 수 있다(work_pattern.week_start_dow).
+     * 계산: {@link com.glassehr.attendance.WeekStartService}.
+     */
+    WEEK_START_DAY("glassehr.attendance.week-start-day", "1주 시작 요일(1=월 … 7=일)", "", 1, 7),
+    /**
+     * 시작 요일을 바꾸는 주의 처리(#355, 0 = 바꾼 날짜부터 새 주를 시작하고 직전 주는 짧은 주, 1 = 바꾼 날짜 뒤 첫 새 시작
+     * 요일부터 적용). {@link #WEEK_START_DAY} 를 바꿀 때 같은 적용시작일로 함께 저장한다. 기본 0.
+     */
+    WEEK_START_TRANSITION("glassehr.attendance.week-start-transition",
+            "시작 요일 변경 주 처리(0=바꾼 날짜부터 새 주, 1=다음 새 주 시작일부터)", "", 0, 1),
     /*
      * 문서 종류별 법인 로고·직인 표시(#371, 1 = 표시, 0 = 표시 안 함). 법령 요구가 아니라 회사 설정이다.
      * 이미지 칸이 있는 문서 종류({@code DocKind#logoSetting}·{@code DocKind#sealSetting})마다 한 쌍을 둔다 — 새 문서 종류가

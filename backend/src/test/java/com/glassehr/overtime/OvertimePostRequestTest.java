@@ -75,7 +75,8 @@ class OvertimePostRequestTest {
         periods = mock(WorkPeriodGuard.class);
         workHours = mock(WorkHoursService.class);
         service = new OvertimeService(requests, mock(SpecialOvertimeAuthRepository.class), approvals, employees,
-                policies, compensation, null, settings, periods, workHours, CLOCK);
+                policies, compensation, null, settings, periods, workHours,
+                com.glassehr.attendance.WeekStartTestSupport.mondayStart(), CLOCK);
         when(employees.findForUpdate(any(), eq(EMP))).thenReturn(Optional.of(mock(Employee.class)));
         when(requests.saveAndFlush(any())).thenAnswer(inv -> {
             saved = inv.getArgument(0);
