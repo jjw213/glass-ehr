@@ -35,11 +35,11 @@ public class LeaveRequest {
             SplitReason prenatalSplitReason) {
     }
 
-    /** V080 ck_leave_request_unit. */
-    public enum Unit { DAY, HALF_AM, HALF_PM }
+    /** V080·V119 ck_leave_request_unit. HOUR 시간 단위(#357, 지금은 외부 근태 가져오기만 넣는다). */
+    public enum Unit { DAY, HALF_AM, HALF_PM, HOUR }
 
-    /** V080 ck_leave_request_status. */
-    public enum Status { IN_PROGRESS, APPROVED, REJECTED, WITHDRAWN }
+    /** V080·V119 ck_leave_request_status. CANCELED 는 되돌린 가져온 휴가(#357). */
+    public enum Status { IN_PROGRESS, APPROVED, REJECTED, WITHDRAWN, CANCELED }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -112,6 +112,10 @@ public class LeaveRequest {
 
     @Column(name = "decided_at")
     private LocalDateTime decidedAt;
+
+    /** 외부 근태 가져오기 묶음(V119, #357). 가져온 휴가만 값이 있다. */
+    @Column(name = "import_batch_id")
+    private Long importBatchId;
 
     @Column(name = "due_date", updatable = false)
     private LocalDate dueDate;
@@ -203,6 +207,21 @@ public class LeaveRequest {
         this.decidedAt = at;
     }
 
+    /** 외부 근태 가져오기(#357): 결재 없이 승인 상태로 만들고 묶음 번호를 남긴다. */
+    void approveImported(long batchId, LocalDateTime at) {
+        decide(Status.APPROVED, null, at);
+        this.importBatchId = batchId;
+    }
+
+    /** 가져온 승인 휴가를 되돌린다(묶음 되돌리기·같은 날 다시 가져오기). */
+    void cancelImported() {
+        if (importBatchId == null || status != Status.APPROVED) {
+            throw new IllegalStateException("가져온 승인 휴가만 취소할 수 있어요: " + requestId);
+        }
+        this.status = Status.CANCELED;
+    }
+
+    public Long getImportBatchId() { return importBatchId; }
     public boolean isPaid() { return Boolean.TRUE.equals(paid); }
     public boolean hasProof() { return proofSha256 != null; }
     public Long getRequestId() { return requestId; }

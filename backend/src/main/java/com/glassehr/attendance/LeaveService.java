@@ -147,6 +147,10 @@ public class LeaveService {
         if (!MATERNITY.equals(req.leaveTypeCode()) && ChronoUnit.DAYS.between(start, end) >= MAX_REQUEST_DAYS) {
             throw AttendanceException.badRequest("한 번에 " + MAX_REQUEST_DAYS + "일 이내로 신청해 주세요");
         }
+        if (req.unit() == LeaveRequest.Unit.HOUR) {
+            // 시간 단위는 지금 외부 근태 가져오기(#357)만 넣는다. 신청 화면의 시간 단위 신청은 따로 만든다.
+            throw AttendanceException.badRequest("시간 단위 휴가는 아직 신청할 수 없어요");
+        }
         boolean half = req.unit() != LeaveRequest.Unit.DAY;
         if (half && !start.equals(end)) {
             throw AttendanceException.badRequest("반차는 하루만 신청할 수 있어요");

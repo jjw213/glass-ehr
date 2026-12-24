@@ -122,6 +122,14 @@ glassehr:
     # 외부 근태 가져오기(#356): 같은 날 직접 찍은 웹·모바일 기록과 가져온 기록이 함께 있을 때.
     # 0 = 가져온 기록 사용(직접 찍은 기록은 남기고 집계에서 뺌, 외부 시스템이 원장), 1 = 직접 찍은 기록 우선(가져온 행 건너뜀), 2 = 오류로 막음.
     import-punch-conflict: ${ATTENDANCE_IMPORT_PUNCH_CONFLICT:0}
+    # 외부 근태 가져오기 2(#357). 연장 승인 0 = 승인 열 Y면 승인된 신청 등록, 1 = 가져오지 않음, 2 = 가져온 날 미승인 표시 안 함.
+    import-overtime-approval: ${ATTENDANCE_IMPORT_OVERTIME_APPROVAL:0}
+    # 간주 0 = 그 날만 간주 인정, 1 = 근무정책 실적 방식이 간주인 사원만.
+    import-deemed: ${ATTENDANCE_IMPORT_DEEMED:0}
+    # 휴가 잔여 0 = 원장에서 차감, 1 = 차감 없이 기록만.
+    import-leave-deduct: ${ATTENDANCE_IMPORT_LEAVE_DEDUCT:0}
+    # 잔여 부족 0 = 그 행 거부, 1 = 경고 후 확정 허용.
+    import-leave-shortage: ${ATTENDANCE_IMPORT_LEAVE_SHORTAGE:0}
   # 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 감사 기록용 회사 설정이다. 법인별 값은 회사 설정 화면에서 바꾼다.
   appointment:
     cancel-reason-required: ${APPOINTMENT_CANCEL_REASON_REQUIRED:1}

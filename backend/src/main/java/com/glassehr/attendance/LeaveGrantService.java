@@ -602,6 +602,30 @@ public class LeaveGrantService {
 
     /** 승인된 신청의 휴가일을 발생분에 나눠 USE 행으로 남긴다. 모자라면 아무것도 쓰지 않고 결과를 돌려준다. */
     AnnualLeaveAllocator.Result recordUse(LeaveRequest r, LocalDateTime now) {
+        return recordUse(r, now, false);
+    }
+
+    /**
+     * 가져온 휴가를 되돌릴 때(#357) 그 신청의 USE 행마다 같은 발생분·일수의 사용 취소(USE_CANCEL) 행을 더한다(추가만, V084).
+     * 호출 측이 사원 행을 잠근다. 더한 행 수.
+     */
+    int cancelUse(LeaveRequest r, LocalDateTime now) {
+        int n = 0;
+        for (EntryRow u : mapper.findEntries(r.getEnterCd(), r.getEmpId(), r.getLeaveTypeCode())) {
+            if ("USE".equals(u.entryType) && r.getRequestId().equals(u.requestId)) {
+                EntryRow x = entry(r.getEmpId(), r.getLeaveTypeCode(), "USE_CANCEL", "LEAVE", u.grantId, u.entryDate,
+                        new LeaveDays(u.daysNum, u.daysDen), "가져온 휴가 되돌리기", "LEAVE-" + r.getRequestId());
+                x.requestId = r.getRequestId();
+                x.createdAt = now;
+                mapper.insertEntry(r.getEnterCd(), x);
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** allowShort 가 true 면 모자라도 담을 수 있는 만큼은 USE 행으로 남긴다(외부 근태 가져오기, #357). */
+    AnnualLeaveAllocator.Result recordUse(LeaveRequest r, LocalDateTime now, boolean allowShort) {
         String enterCd = r.getEnterCd();
         List<Pool> pools = pools(enterCd, r.getEmpId(), r.getLeaveTypeCode());
         AnnualLeaveAllocator.Result result = null;
@@ -616,7 +640,7 @@ public class LeaveGrantService {
         if (result == null) {
             result = AnnualLeaveAllocator.allocate(pools, annual.daysOf(enterCd, r.getRequestId()));
         }
-        if (!result.ok()) {
+        if (!result.ok() && !allowShort) {
             return result;
         }
         for (AnnualLeaveAllocator.Use u : result.uses()) {
@@ -853,6 +877,7 @@ public class LeaveGrantService {
             LeaveDays d = new LeaveDays(r.daysNum, r.daysDen);
             switch (r.entryType) {
                 case "USE" -> b.used = b.used.plus(d);
+                case "USE_CANCEL" -> b.used = b.used.minus(d); // V119(#357): 가져온 휴가를 되돌린 사용 취소
                 case "ADJUST" -> b.adjusted = b.adjusted.plus(d);
                 case "EXPIRE" -> {
                     b.expired = true;

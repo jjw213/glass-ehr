@@ -77,6 +77,9 @@ final class AnnualLeaveAllocator {
             switch (r.entryType()) {
                 case "ACCRUAL" -> accrued.put(key, r);
                 case "USE" -> used.merge(key, new LeaveDays(r.daysNum(), r.daysDen()), LeaveDays::plus);
+                // V119(#357): 가져온 휴가를 되돌린 사용 취소
+                case "USE_CANCEL" -> used.merge(key, LeaveDays.ZERO.minus(new LeaveDays(r.daysNum(), r.daysDen())),
+                        LeaveDays::plus);
                 case "EXPIRE" -> expired.add(key);
                 default -> { /* SETTLEMENT: 사용 대상 아님 */ }
             }
