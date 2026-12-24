@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { themeClass, themeStyle } from './theme';
 import { Scene } from './components/Scene';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { ForcedPasswordChange } from './components/auth/ForcedPasswordChange';
@@ -15,7 +16,9 @@ import { httpPasswordResetApi, isResetPasswordPath } from './api/passwordReset';
 type Phase = 'loading' | 'login' | 'app';
 
 function Root() {
-  const { scene, night, data, enterSwitching, restoreSession, refreshSession, signOut, onSessionLost, toast } = useStore();
+  const { scene, night, data, enterSwitching, restoreSession, refreshSession, signOut, onSessionLost, toast, theme, themePreview } = useStore();
+  // 설정 화면에서 고르는 중이면 미리 보기, 아니면 저장된 테마(#392)
+  const shown = themePreview ?? theme;
   const [phase, setPhase] = useState<Phase>('loading');
   const [intro, setIntro] = useState(true);   // cursor intro only on first entry
   const [loginKey, setLoginKey] = useState(0);
@@ -44,7 +47,7 @@ function Root() {
 
   return (
     <SessionCtx.Provider value={{ logout }}>
-      <div className={night ? 'theme night' : 'theme'}>
+      <div className={themeClass(night, shown)} style={themeStyle(shown)}>
         <Scene mode={inApp ? 'app' : 'login'} variant={night ? 'night' : scene} />
         {phase === 'loading' ? (
           <main role="status" aria-live="polite">로그인 상태를 확인하는 중이에요…</main>

@@ -3,7 +3,7 @@ import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, 
 import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler, SUPPORT_ENDED } from '../api/http';
 import { approvalApi, type DocSummary } from '../api/overtime';
 import { menuApi, type MyMenu } from '../api/menus';
-import { DEFAULT_DISPLAY, displayApi, type DisplayPref } from '../api/display';
+import { DEFAULT_DISPLAY, DEFAULT_THEME, displayApi, themeToSave, type DisplayPref, type Theme } from '../api/display';
 import { moduleEnabled } from '../nav';
 
 const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
@@ -42,6 +42,12 @@ interface Store {
   displayLocked: boolean;
   /** 지금 화면 설정을 바꿀 수 있나(고정·사용자 지원 중이면 false). */
   displayEditable: boolean;
+  /** 저장된(서버가 정한) 테마와 회사 기본 테마(#392). */
+  theme: Theme; companyTheme: Theme;
+  /** 설정 화면에서 고르는 중인 테마(저장 전 미리 보기). null = 저장된 테마를 보여 준다. */
+  themePreview: Theme | null; setThemePreview: (t: Theme | null) => void;
+  /** 테마를 저장한다(회사 값과 같은 항목은 회사 기본값 따름). 저장했으면 true. */
+  saveTheme: (t: Theme) => Promise<boolean>;
   toasts: Toast[]; toast: (text: string) => void;
 
   /* actions → server */
@@ -80,10 +86,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [displayEditable, setDisplayEditable] = useState(DEFAULT_DISPLAY.editable);
   // 연달아 바꿀 때(장면 → 야간) 앞 값을 덮어쓰지 않도록 최신 값을 따로 들고 있는다.
   const displayRef = useRef<DisplayPref>(DEFAULT_DISPLAY);
-  /** 서버가 정한 화면 설정을 그대로 적용한다(#390). */
-  const applyDisplay = useCallback((d: DisplayPref) => {
+  const [theme, setThemeState] = useState<Theme>(DEFAULT_THEME);
+  const [companyTheme, setCompanyTheme] = useState<Theme>(DEFAULT_THEME);
+  const [themePreview, setThemePreview] = useState<Theme | null>(null);
+  /** 서버가 정한 화면 설정을 그대로 적용한다(#390). 테마가 없는 응답(이전 서버)은 제품 기본 테마(#392). */
+  const applyDisplay = useCallback((raw: DisplayPref) => {
+    const d: DisplayPref = { ...raw, theme: raw.theme ?? DEFAULT_THEME, companyTheme: raw.companyTheme ?? DEFAULT_THEME };
     displayRef.current = d;
     setSceneState(d.scene); setNightState(d.night); setDisplayLocked(d.locked); setDisplayEditable(d.editable);
+    setThemeState(d.theme); setCompanyTheme(d.companyTheme);
   }, []);
   // 마지막으로 서버에서 읽었거나 저장에 성공한 값. 저장 실패 시 이 값으로 되돌린다(낙관적 값으로 되돌리면 서버와 어긋날 수 있다).
   const displayConfirmedRef = useRef<DisplayPref>(DEFAULT_DISPLAY);
@@ -93,6 +104,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const resetDisplay = useCallback((d: DisplayPref) => {
     displayGenRef.current += 1;
     displayConfirmedRef.current = d;
+    setThemePreview(null);
     applyDisplay(d);
   }, [applyDisplay]);
   /** 초기 데이터와 화면 설정을 한 번에 넣어 기본 배경이 잠깐 보였다 바뀌지 않게 한다(#390). */
@@ -371,6 +383,30 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
     displaySaveRef.current = displaySaveRef.current.then(run, run);
   }, [applyDisplay, guard, toast]);
+  /** 테마 저장(#392). 배경 저장과 같은 줄에 세워 응답이 서로 덮어쓰지 않게 한다. */
+  const saveTheme = useCallback((next: Theme) => new Promise<boolean>((resolve) => {
+    const prev = displayRef.current;
+    if (!prev.editable) {
+      toast(prev.locked ? '회사에서 정한 디자인을 쓰고 있어요' : '사용자 지원 중에는 화면 설정을 바꿀 수 없어요');
+      resolve(false);
+      return;
+    }
+    applyDisplay({ ...prev, theme: next });
+    setThemePreview(null);
+    const body = themeToSave(next, prev.companyTheme);
+    const gen = displayGenRef.current;
+    const seq = ++displaySeqRef.current;
+    const run = async () => {
+      if (gen !== displayGenRef.current) { resolve(false); return; }
+      const saved = await guard(() => displayApi.saveTheme(body));
+      resolve(saved !== undefined);
+      if (gen !== displayGenRef.current) return;
+      if (saved) displayConfirmedRef.current = saved;
+      if (seq !== displaySeqRef.current) return;
+      applyDisplay(saved ?? displayConfirmedRef.current);
+    };
+    displaySaveRef.current = displaySaveRef.current.then(run, run);
+  }), [applyDisplay, guard, toast]);
   const setNight = useCallback((v: boolean) => setDisplay({ scene: displayRef.current.scene, night: v }), [setDisplay]);
   const setScene = useCallback((v: SceneId) => setDisplay({ scene: v, night: displayRef.current.night }), [setDisplay]);
 
@@ -379,13 +415,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Store>(() => ({
     data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
-    page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, toasts, toast,
+    page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable,
+    theme, companyTheme, themePreview, setThemePreview, saveTheme, toasts, toast,
     send, loadMessages, markRead, refreshThreads,
     pendingApprovals, refreshApprovals,
     pendingCount: pendingApprovals.length,
     unreadCount: data?.threads.reduce((s, t) => s + t.unread, 0) ?? 0,
     menu, refreshMenu,
-  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals, menu, refreshMenu]);
+  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, theme, companyTheme, themePreview, saveTheme, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals, menu, refreshMenu]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
