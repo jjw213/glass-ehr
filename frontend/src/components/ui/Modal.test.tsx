@@ -94,6 +94,29 @@ describe('Modal 끌어 닫기', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(panel().style.transform).toBe('translateY(0px)');
   });
+
+  it('처리 중(locked)이면 끌어도 시트가 내려가지 않고, Esc·바깥 누르기로도 닫히지 않는다', () => {
+    act(() => root.render(<Modal open locked onClose={onClose} title="새 정책"><p>내용</p></Modal>));
+    fire(grab(), 'pointerdown', 100, 0);
+    fire(grab(), 'pointermove', 300, 300);
+    fire(grab(), 'pointerup', 300, 300);
+    wait(500);
+    expect(panel().style.transform).toBe('');
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    act(() => { (host.querySelector('.modal') as HTMLElement).click(); });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('내려가는 사이 처리 중이 되면 닫지 않고 제자리로 돌아온다', () => {
+    fire(grab(), 'pointerdown', 100, 0);
+    fire(grab(), 'pointermove', 300, 300);
+    fire(grab(), 'pointerup', 300, 300);
+    expect(panel().style.transform).toBe('translateY(100%)');
+    act(() => root.render(<Modal open locked onClose={onClose} title="새 정책"><p>내용</p></Modal>));
+    wait(200);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(panel().style.transform).toBe('translateY(0px)');
+  });
 });
 
 describe('Modal 위치', () => {

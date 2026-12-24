@@ -58,7 +58,7 @@ export function PhotoPreviewModal({ draft, limits, title, busy, onApply, onCance
     </figure>
   );
   return (
-    <Modal open={draft !== null} onClose={busy ? () => {} : onCancel} title={title}>
+    <Modal open={draft !== null} onClose={onCancel} locked={busy} title={title}>
       <div className="photo-preview" aria-label="배경 사진 미리보기">
         {device('phone', '휴대폰')}
         {device('pc', 'PC')}
