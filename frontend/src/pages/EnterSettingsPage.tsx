@@ -8,7 +8,10 @@ import {
 import { enterImageApi, type EnterImageApi } from '../api/enterImages';
 import { canManageEnterCompanies, canManageEnterSettings } from '../nav';
 import { EnterImageCard } from './EnterImageCard';
-import { ACCENT_SETTING_KEY, ON_ACCENT_LIGHT, onAccent, rgbToHex, hexToRgb } from '../api/display';
+import { BackgroundPhotoCard } from '../components/BackgroundPhoto';
+import {
+  ACCENT_SETTING_KEY, ON_ACCENT_LIGHT, backgroundApi, hexToRgb, onAccent, rgbToHex, type BackgroundApi,
+} from '../api/display';
 import { useData, useStore } from '../state/store';
 
 /**
@@ -18,7 +21,7 @@ import { useData, useStore } from '../state/store';
  */
 export function EnterSettingsPage() {
   const { me } = useData();
-  const { toast } = useStore();
+  const { toast, refreshDisplay } = useStore();
   if (!canManageEnterSettings(me.role, me.permissions)) {
     return (
       <>
@@ -31,6 +34,7 @@ export function EnterSettingsPage() {
   }
   return (
     <EnterSettingManager api={enterSettingApi} toast={toast} imageApi={enterImageApi}
+      photoApi={backgroundApi} onPhotoChanged={() => void refreshDisplay()}
       tenantApi={canManageEnterCompanies(me.permissions) ? tenantSettingApi : undefined} />
   );
 }
@@ -137,8 +141,10 @@ export function TenantSettingCard({ api, toast }: { api: TenantSettingApi; toast
  * 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. tenantApi 가 있으면(그룹 관리자) 고객사 설정도 보인다.
  * imageApi 가 있으면 회사 이미지(로고·직인, #370) 묶음도 보인다.
  */
-export function EnterSettingManager({ api, toast, tenantApi, imageApi }: {
+export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi, onPhotoChanged }: {
   api: EnterSettingApi; toast: (text: string) => void; tenantApi?: TenantSettingApi; imageApi?: EnterImageApi;
+  /** 회사 배경 사진(#391). 바꾸면 onPhotoChanged 로 내 화면도 다시 받는다. */
+  photoApi?: BackgroundApi; onPhotoChanged?: () => void;
 }) {
   const [settings, setSettings] = useState<EnterSetting[] | null>(null);
   const [history, setHistory] = useState<SettingChange[] | null>(null);
@@ -228,6 +234,8 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi }: {
       </Card>
 
       {imageApi && <EnterImageCard api={imageApi} toast={toast} />}
+
+      {photoApi && <BackgroundPhotoCard api={photoApi} toast={toast} onChanged={onPhotoChanged} />}
 
       {tenantApi && <TenantSettingCard api={tenantApi} toast={toast} />}
 

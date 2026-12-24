@@ -118,7 +118,13 @@ public enum EnterSettingKey {
     DESIGN_GLASS("glassehr.design.glass", "기본 유리 진하기(0=투명, 1=보통, 2=진하게)", "", 0, 2, "화면 디자인"),
     DESIGN_FONT_SIZE("glassehr.design.font-size", "기본 글자 크기(0=보통, 1=크게)", "", 0, 1, "화면 디자인"),
     DESIGN_PERSONAL_ALLOWED("glassehr.design.personal-allowed", "개인 변경 허용(1=허용, 0=회사 디자인으로 고정)", "",
-            0, 1, "화면 디자인");
+            0, 1, "화면 디자인"),
+    /**
+     * 개인 배경 사진 허용(#391). 1=허용(기본), 0=장면 선택만 허용. 개인 변경 허용이 0(회사 디자인 고정)이면 이 값과 관계없이
+     * 회사 배경을 쓴다({@code com.glassehr.display.BackgroundPhotoService}). 법령 요구가 아니라 회사 설정이다.
+     */
+    DESIGN_PHOTO_ALLOWED("glassehr.design.photo-allowed", "개인 배경 사진 허용(1=허용, 0=장면 선택만 허용)", "", 0, 1,
+            "화면 디자인");
 
     /**
      * 화면 묶음 이름(#372 연장·휴일근로 신청). enum 상수 인자에서 쓸 수 있도록 중첩 클래스에 둔다

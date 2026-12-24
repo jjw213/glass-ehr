@@ -3,7 +3,7 @@ import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, 
 import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler, SUPPORT_ENDED } from '../api/http';
 import { approvalApi, type DocSummary } from '../api/overtime';
 import { menuApi, type MyMenu } from '../api/menus';
-import { DEFAULT_DISPLAY, DEFAULT_THEME, displayApi, themeToSave, type DisplayPref, type Theme } from '../api/display';
+import { DEFAULT_DISPLAY, DEFAULT_THEME, displayApi, themeToSave, type DisplayPref, type PhotoRef, type Theme } from '../api/display';
 import { moduleEnabled } from '../nav';
 
 const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
@@ -48,6 +48,10 @@ interface Store {
   themePreview: Theme | null; setThemePreview: (t: Theme | null) => void;
   /** 테마를 저장한다(회사 값과 같은 항목은 회사 기본값 따름). 저장했으면 true. */
   saveTheme: (t: Theme) => Promise<boolean>;
+  /** 깔 배경 사진(#391, 서버가 회사 고정·허용·내 선택으로 정한 것). 없으면 장면. */
+  photo: PhotoRef | null;
+  /** 배경 사진을 올리거나 바꾼 뒤 서버의 화면 설정을 다시 받는다(#391). */
+  refreshDisplay: () => Promise<void>;
   toasts: Toast[]; toast: (text: string) => void;
 
   /* actions → server */
@@ -84,6 +88,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [scene, setSceneState] = useState<SceneId>(DEFAULT_DISPLAY.scene);
   const [displayLocked, setDisplayLocked] = useState(DEFAULT_DISPLAY.locked);
   const [displayEditable, setDisplayEditable] = useState(DEFAULT_DISPLAY.editable);
+  const [photo, setPhoto] = useState<PhotoRef | null>(null);
   // 연달아 바꿀 때(장면 → 야간) 앞 값을 덮어쓰지 않도록 최신 값을 따로 들고 있는다.
   const displayRef = useRef<DisplayPref>(DEFAULT_DISPLAY);
   const [theme, setThemeState] = useState<Theme>(DEFAULT_THEME);
@@ -95,6 +100,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     displayRef.current = d;
     setSceneState(d.scene); setNightState(d.night); setDisplayLocked(d.locked); setDisplayEditable(d.editable);
     setThemeState(d.theme); setCompanyTheme(d.companyTheme);
+    setPhoto(d.photo ?? null);
   }, []);
   // 마지막으로 서버에서 읽었거나 저장에 성공한 값. 저장 실패 시 이 값으로 되돌린다(낙관적 값으로 되돌리면 서버와 어긋날 수 있다).
   const displayConfirmedRef = useRef<DisplayPref>(DEFAULT_DISPLAY);
@@ -409,20 +415,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }), [applyDisplay, guard, toast]);
   const setNight = useCallback((v: boolean) => setDisplay({ scene: displayRef.current.scene, night: v }), [setDisplay]);
   const setScene = useCallback((v: SceneId) => setDisplay({ scene: v, night: displayRef.current.night }), [setDisplay]);
+  const refreshDisplay = useCallback(async () => {
+    const gen = displayGenRef.current;
+    await displaySaveRef.current; // 대기 중인 장면 저장이 끝난 뒤 받는다
+    const d = await guard(() => displayApi.my());
+    if (!d || gen !== displayGenRef.current) return;
+    displayConfirmedRef.current = d;
+    applyDisplay(d);
+  }, [applyDisplay, guard]);
 
   const deptMap = useMemo(() => new Map((data?.depts ?? []).map((d) => [d.id, d] as const)), [data?.depts]);
   const dept = useCallback((id: string) => deptMap.get(id), [deptMap]);
 
   const value = useMemo<Store>(() => ({
     data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
-    page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable,
+    page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, photo, refreshDisplay,
     theme, companyTheme, themePreview, setThemePreview, saveTheme, toasts, toast,
     send, loadMessages, markRead, refreshThreads,
     pendingApprovals, refreshApprovals,
     pendingCount: pendingApprovals.length,
     unreadCount: data?.threads.reduce((s, t) => s + t.unread, 0) ?? 0,
     menu, refreshMenu,
-  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, theme, companyTheme, themePreview, saveTheme, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals, menu, refreshMenu]);
+  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, photo, refreshDisplay, theme, companyTheme, themePreview, saveTheme, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals, menu, refreshMenu]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

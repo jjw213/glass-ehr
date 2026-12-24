@@ -772,6 +772,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V118__user_display_pref.sql")).execute(dataSource);
         }
+        Integer bgPhoto = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'USER_BACKGROUND'", Integer.class);
+        if (bgPhoto == null || bgPhoto == 0) {
+            // #391: 배경 사진(회사 앱·로그인, 개인)과 화면 설정의 내 사진 사용 여부
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V120__background_photo.sql")).execute(dataSource);
+        }
         Integer displayTheme = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'USER_DISPLAY_PREF' AND column_name = 'ACCENT'",
                 Integer.class);

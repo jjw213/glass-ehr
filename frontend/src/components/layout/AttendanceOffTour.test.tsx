@@ -32,6 +32,10 @@ const stable = {
   menu: null, refreshMenu: vi.fn(), toasts: [], night: false, setNight: vi.fn(), scene: 'aurora', setScene: vi.fn(),
   enterSwitching: false, switchEnter: vi.fn(async () => true), refreshSession: vi.fn(async () => true), signOut: vi.fn(async () => undefined),
   onSessionLost: vi.fn(),
+  theme: { accent: '#ff7a2f', glass: 'normal', fontSize: 'normal' },
+  companyTheme: { accent: '#ff7a2f', glass: 'normal', fontSize: 'normal' },
+  themePreview: null, setThemePreview: vi.fn(), saveTheme: vi.fn(async () => true),
+  displayLocked: false, displayEditable: true, setDisplay: vi.fn(), photo: null, refreshDisplay: vi.fn(async () => undefined),
 };
 let current: typeof stable & { page: PageId } = { ...stable, page };
 const store = () => (current.page === page ? current : (current = { ...stable, page }));
