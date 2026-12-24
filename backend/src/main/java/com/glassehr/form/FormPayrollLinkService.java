@@ -1,0 +1,220 @@
+package com.glassehr.form;
+
+import com.glassehr.approval.ApprovalException;
+import com.glassehr.auth.AuthUser;
+import com.glassehr.form.FormPayrollLink.Rule;
+import com.glassehr.form.FormSchema.Field;
+import com.glassehr.form.FormSchema.InvalidException;
+import com.glassehr.payroll.PayItemService;
+import com.glassehr.payroll.PayItemStore;
+import com.glassehr.payroll.PayrollInputSource;
+import com.glassehr.payroll.PayrollInputStore;
+import com.glassehr.payroll.PayrollInputWriter;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.event.EventListener;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 신청서 양식 급여 연계(#298, docs/common-parts-design.md 4.4). 연계 종류 PAYROLL 버전의 신청서가 최종 승인되면
+ * 결재와 같은 트랜잭션에서 급여 입력 원장에 지급·공제 한 줄(출처 REQUEST, 출처 ID {@code FORM:<신청서 ID>})을 쌓는다.
+ * 과세 처리는 급여항목 관리(pay_item)의 과세 구분을 따른다. 법인은 이벤트(결재 문서 법인)·세션에서만 꺼낸다.
+ * <ul>
+ *   <li>반영 월이 이미 마감됐으면 다음 열린 급여 월로 넘긴다.</li>
+ *   <li>승인 후 취소: 원장 줄의 귀속월이 열려 있으면 그 줄을 취소하고, 마감됐으면 다음 열린 급여 월에
+ *       반대 금액 정산 줄({@code FORM:<신청서 ID>:CANCEL})을 넣는다.</li>
+ * </ul>
+ */
+@Service
+public class FormPayrollLinkService {
+
+    static final String REF_PREFIX = "FORM:";
+    static final String CANCEL_SUFFIX = ":CANCEL";
+    static final String ACTOR = "form-link";
+    static final int REASON_MAX = 300;
+    /** 반영 월이 마감됐을 때 다음 열린 달을 찾는 최대 개월 수. */
+    static final int OPEN_MONTH_SEARCH = 24;
+
+    /** 양식 빌더에서 고를 급여항목(오늘 적용 버전). */
+    public record PayItemOption(String itemCode, String itemName, String itemKind, String taxType) {
+    }
+
+    /** 양식 관리 화면의 신청서 한 건(승인 후 취소용). */
+    public record ManagedRequest(long requestId, long empId, String title, String status, LocalDateTime submittedAt,
+            LocalDateTime decidedAt, String cancelledBy, LocalDateTime cancelledAt, String cancelReason) {
+
+        static ManagedRequest of(FormStore.Request r) {
+            return new ManagedRequest(r.requestId(), r.empId(), r.title(), r.status(), r.submittedAt(), r.decidedAt(),
+                    r.cancelledBy(), r.cancelledAt(), r.cancelReason());
+        }
+    }
+
+    public record CancelRequest(String reason) {
+    }
+
+    private final FormStore store;
+    private final PayItemStore payItemStore;
+    private final PayItemService payItems;
+    private final PayrollInputWriter writer;
+    private final PayrollInputStore inputs;
+    private final WorkPeriodGuard periods;
+    private final Clock clock;
+
+    @Autowired
+    public FormPayrollLinkService(FormStore store, PayItemStore payItemStore, PayItemService payItems,
+            PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods) {
+        this(store, payItemStore, payItems, writer, inputs, periods, Clock.system(ZoneId.of("Asia/Seoul")));
+    }
+
+    FormPayrollLinkService(FormStore store, PayItemStore payItemStore, PayItemService payItems,
+            PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods, Clock clock) {
+        this.store = store;
+        this.payItemStore = payItemStore;
+        this.payItems = payItems;
+        this.writer = writer;
+        this.inputs = inputs;
+        this.periods = periods;
+        this.clock = clock;
+    }
+
+    // ---------------------------------------------------------------- 양식 설정
+
+    /**
+     * 새 버전의 연계 설정 검증. 항목이 급여항목 관리에 있고(적용시작일 이후 쓰는 버전), 지급/공제 구분이 같아야 한다.
+     * 비과세 항목으로 가는 양식은 필수 결재자 확인 칸(#294)이 없으면 저장하지 않는다(승인자가 비과세 요건을 확인하게).
+     */
+    public void check(String enterCd, Rule rule, List<Field> fields, LocalDate effectiveFrom) {
+        FormPayrollLink.validate(rule, fields);
+        List<PayItemStore.Row> all = payItemStore.list(enterCd);
+        for (String code : FormPayrollLink.itemCodes(rule)) {
+            List<PayItemStore.Row> rows = all.stream().filter(r -> r.itemCode().equals(code))
+                    .filter(r -> r.effectiveTo() == null || !r.effectiveTo().isBefore(effectiveFrom)).toList();
+            if (rows.isEmpty()) {
+                throw new InvalidException("급여항목 관리에 " + effectiveFrom + " 이후 쓰는 항목이 없어요: " + code);
+            }
+            if (rows.stream().anyMatch(r -> !r.itemKind().equals(rule.direction().name()))) {
+                throw new InvalidException("급여항목 " + code + "의 지급/공제 구분이 연계 설정("
+                        + (rule.direction() == FormPayrollLink.Direction.PAY ? "지급" : "공제") + ")과 달라요");
+            }
+            if (rows.stream().anyMatch(r -> "NONTAX".equals(r.taxType()))
+                    && !FormPayrollLink.hasRequiredApproverCheck(fields)) {
+                throw new InvalidException("비과세 급여항목(" + code + ")으로 가는 양식은 승인자가 비과세 요건을 확인하도록"
+                        + " 필수 결재자 확인 칸을 넣어 주세요");
+            }
+        }
+    }
+
+    /** 양식 빌더용 급여항목: 오늘 적용되는 사용 중 버전. */
+    @Transactional(readOnly = true)
+    public List<PayItemOption> payItems(AuthUser user) {
+        LocalDate today = LocalDate.now(clock);
+        return payItemStore.list(user.enterCd()).stream().filter(r -> r.use() && r.covers(today))
+                .map(r -> new PayItemOption(r.itemCode(), r.itemName(), r.itemKind(), r.taxType())).toList();
+    }
+
+    // ---------------------------------------------------------------- 승인 시 원장 생성
+
+    /** 최종 승인(결재와 같은 트랜잭션). 실패하면 예외로 승인도 되돌린다. */
+    @EventListener
+    public void onApproved(FormRequestApprovedEvent ev) {
+        if (!FormPayrollLink.LINK_TYPE.equals(ev.linkType())) {
+            return;
+        }
+        FormStore.Version v = store.version(ev.enterCd(), ev.versionId())
+                .orElseThrow(() -> new IllegalStateException("신청서 버전이 없어요: " + ev.versionId()));
+        Rule rule = FormPayrollLink.fromJson(v.linkRule());
+        List<Field> fields = FormSchema.fieldsFromJson(v.fieldsJson());
+        Map<String, Object> values = ev.values();
+        String code;
+        long amount;
+        YearMonth month;
+        try {
+            code = FormPayrollLink.item(rule, values);
+            amount = FormPayrollLink.amount(rule, fields, values);
+            month = FormPayrollLink.month(rule, values, LocalDate.now(clock));
+        } catch (InvalidException e) {
+            throw new ApprovalException(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+        if (amount == 0) {
+            return;
+        }
+        YearMonth target = firstOpen(ev.enterCd(), month);
+        PayItemStore.Row item = payItems.lockForLedger(ev.enterCd(), code, target);
+        if (!item.itemKind().equals(rule.direction().name())) {
+            throw new ApprovalException(HttpStatus.BAD_REQUEST, "급여항목 " + code + "의 지급/공제 구분이 양식 급여 연계"
+                    + " 설정과 달라 원장에 넣지 못했어요. 양식 설정을 확인해 주세요");
+        }
+        writer.putPayItem(ev.enterCd(), ev.empId(), target, code, amount, PayrollInputSource.REQUEST,
+                REF_PREFIX + ev.requestId(), null, ACTOR);
+    }
+
+    // ---------------------------------------------------------------- 승인 후 취소
+
+    @Transactional(readOnly = true)
+    public List<ManagedRequest> requests(AuthUser user, long formId) {
+        requireForm(user.enterCd(), formId);
+        return store.requestsOfForm(user.enterCd(), formId).stream().map(ManagedRequest::of).toList();
+    }
+
+    /**
+     * 승인된 신청서를 취소한다. 원장 줄 귀속월이 열려 있으면 줄 취소, 마감됐으면 다음 열린 급여 월에 반대 금액 정산 줄.
+     * 다른 법인 양식·신청서는 404, 승인 상태가 아니면 409.
+     */
+    @Transactional
+    public ManagedRequest cancel(AuthUser user, long formId, long requestId, CancelRequest req) {
+        String enterCd = user.enterCd();
+        requireForm(enterCd, formId);
+        String reason = req == null || req.reason() == null ? "" : req.reason().strip();
+        if (reason.isEmpty() || reason.length() > REASON_MAX) {
+            throw new ApprovalException(HttpStatus.BAD_REQUEST, "취소 사유를 " + REASON_MAX + "자 이내로 적어 주세요");
+        }
+        FormStore.Request r = store.lockRequest(enterCd, requestId).filter(x -> x.formId() == formId)
+                .orElseThrow(() -> new ApprovalException(HttpStatus.NOT_FOUND,
+                        "신청서(" + requestId + ")를 찾을 수 없어요"));
+        if (store.cancel(enterCd, requestId, user.loginId(), reason, LocalDateTime.now(clock)) != 1) {
+            throw new ApprovalException(HttpStatus.CONFLICT, "승인된 신청서만 취소할 수 있어요");
+        }
+        String ref = REF_PREFIX + requestId;
+        for (PayrollInputStore.Row row : inputs.activeBySource(enterCd, PayrollInputSource.REQUEST, ref)) {
+            YearMonth month = YearMonth.parse(row.payMonth().substring(0, 4) + "-" + row.payMonth().substring(4));
+            if (!periods.isLocked(enterCd, WorkPeriodKind.PAYROLL_MONTH, month)) {
+                writer.cancel(enterCd, row.inputId(), "신청서 승인 후 취소: " + reason, user.loginId());
+            } else {
+                YearMonth next = firstOpen(enterCd, month.plusMonths(1));
+                writer.settlePayItem(enterCd, row.empId(), next, row.itemCode(), -row.amount(),
+                        PayrollInputSource.REQUEST, ref + CANCEL_SUFFIX,
+                        "신청서 승인 후 취소 정산(원래 귀속월 " + row.payMonth() + "): " + reason, user.loginId());
+            }
+        }
+        return ManagedRequest.of(store.request(enterCd, r.requestId()).orElseThrow());
+    }
+
+    // ---------------------------------------------------------------- 내부
+
+    /** month 부터 마감되지 않은 첫 급여 월. */
+    private YearMonth firstOpen(String enterCd, YearMonth month) {
+        YearMonth m = month;
+        for (int i = 0; i < OPEN_MONTH_SEARCH; i++) {
+            if (!periods.isLocked(enterCd, WorkPeriodKind.PAYROLL_MONTH, m)) {
+                return m;
+            }
+            m = m.plusMonths(1);
+        }
+        throw new ApprovalException(HttpStatus.CONFLICT, month + " 이후 열린 급여 월이 없어 급여 입력 원장에 넣지 못했어요");
+    }
+
+    private void requireForm(String enterCd, long formId) {
+        store.form(enterCd, formId).orElseThrow(() -> new ApprovalException(HttpStatus.NOT_FOUND,
+                "양식(" + formId + ")을 찾을 수 없어요"));
+    }
+}

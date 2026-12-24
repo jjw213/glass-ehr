@@ -53,7 +53,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FormService {
 
-    static final Set<String> LINK_TYPES = Set.of("NONE");
+    static final Set<String> LINK_TYPES = Set.of("NONE", FormPayrollLink.LINK_TYPE);
     private static final Pattern FORM_KEY = Pattern.compile("^[A-Z][A-Z0-9_]{0,19}$");
 
     private final FormStore store;
@@ -64,20 +64,23 @@ public class FormService {
     private final CommonCodeRepository codes;
     private final EmployeeRepository employees;
     private final SettingUsageService usages;
+    private final FormPayrollLinkService payrollLink;
     private final Clock clock;
 
     @Autowired
     public FormService(FormStore store, FormRequestApprovalHandler handler, ApprovalService approvals,
             TargetEvaluator targets, CodeGroupRepository codeGroups, CommonCodeRepository codes,
-            EmployeeRepository employees, SettingUsageService usages) {
-        this(store, handler, approvals, targets, codeGroups, codes, employees, usages,
+            EmployeeRepository employees, SettingUsageService usages, FormPayrollLinkService payrollLink) {
+        this(store, handler, approvals, targets, codeGroups, codes, employees, usages, payrollLink,
                 Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     FormService(FormStore store, FormRequestApprovalHandler handler, ApprovalService approvals,
             TargetEvaluator targets, CodeGroupRepository codeGroups, CommonCodeRepository codes,
-            EmployeeRepository employees, SettingUsageService usages, Clock clock) {
+            EmployeeRepository employees, SettingUsageService usages, FormPayrollLinkService payrollLink,
+            Clock clock) {
         this.usages = usages;
+        this.payrollLink = payrollLink;
         this.store = store;
         this.handler = handler;
         this.approvals = approvals;
@@ -188,14 +191,21 @@ public class FormService {
         }
         String linkType = req.linkType() == null ? "NONE" : req.linkType();
         if (!LINK_TYPES.contains(linkType)) {
-            // 결정 필요 9: 급여 입력 원장 등 연계 대상이 아직 없어 1차는 '연계 없음'만 받는다.
-            throw bad("아직 지원하지 않는 연계 종류예요: " + linkType);
+            throw bad("지원하지 않는 연계 종류예요: " + linkType);
+        }
+        if ("NONE".equals(linkType) && req.payrollLink() != null) {
+            throw bad("급여 연계 설정은 연계 종류가 급여(PAYROLL)일 때만 보낼 수 있어요");
         }
         List<Field> fields = req.fields();
+        String linkRule = null;
         try {
             FormSchema.validateDefinition(fields, g -> codeGroups.existsByEnterCdAndGroupCode(enterCd, g));
             FormStore.FormDef f = store.form(enterCd, formId).orElseThrow(() -> notFound(formId));
             FormLimit.checkFields(FormLimit.fromJson(f.limitRule()), fields);
+            if (FormPayrollLink.LINK_TYPE.equals(linkType)) {
+                payrollLink.check(enterCd, req.payrollLink(), fields, req.effectiveFrom());
+                linkRule = FormPayrollLink.toJson(req.payrollLink());
+            }
         } catch (InvalidException e) {
             throw bad(e.getMessage());
         }
@@ -205,7 +215,8 @@ public class FormService {
                     req.effectiveFrom() + "에 시작하는 버전이 이미 있어요. 다른 날짜로 새 버전을 만들어 주세요");
         }
         int no = existing.stream().mapToInt(FormStore.Version::versionNo).max().orElse(0) + 1;
-        long id = store.insertVersion(enterCd, formId, no, FormSchema.toJson(fields), linkType, req.effectiveFrom(),
+        long id = store.insertVersion(enterCd, formId, no, FormSchema.toJson(fields), linkType, linkRule,
+                req.effectiveFrom(),
                 user.loginId(), LocalDateTime.now(clock));
         return VersionView.of(store.version(enterCd, id).orElseThrow());
     }

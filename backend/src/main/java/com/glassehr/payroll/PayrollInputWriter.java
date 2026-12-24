@@ -53,7 +53,7 @@ public class PayrollInputWriter {
     @Transactional
     public Result put(String enterCd, long empId, YearMonth payMonth, PayrollInputItem item, long value,
             PayrollInputSource source, String sourceRef, String reason, String actor) {
-        return write(enterCd, empId, payMonth, item, item.name(), value, source, sourceRef, reason, actor);
+        return write(enterCd, empId, payMonth, item, item.name(), value, source, sourceRef, reason, actor, false);
     }
 
     /**
@@ -64,12 +64,29 @@ public class PayrollInputWriter {
     public Result putPayItem(String enterCd, long empId, YearMonth payMonth, String payItemCode, long amount,
             PayrollInputSource source, String sourceRef, String reason, String actor) {
         payItems.lockForLedger(enterCd, payItemCode, payMonth);
-        return write(enterCd, empId, payMonth, null, payItemCode, amount, source, sourceRef, reason, actor);
+        return write(enterCd, empId, payMonth, null, payItemCode, amount, source, sourceRef, reason, actor, false);
     }
 
-    /** item 이 null 이면 급여항목 금액 행(code). */
+    /**
+     * 승인 후 취소 정산(#298, 설계 3.2): 원래 귀속월이 마감돼 그 줄을 취소할 수 없을 때, 다음 열린 귀속월에
+     * 같은 출처 종류로 반대 금액(음수) 줄을 넣는다. amount 는 음수, 근거 필수.
+     */
+    @Transactional
+    public Result settlePayItem(String enterCd, long empId, YearMonth payMonth, String payItemCode, long amount,
+            PayrollInputSource source, String sourceRef, String reason, String actor) {
+        if (amount >= 0) {
+            throw PayrollInputException.badRequest("정산 줄은 반대 금액(음수)이어야 해요");
+        }
+        if (reason == null || reason.isBlank()) {
+            throw PayrollInputException.badRequest("정산 줄은 근거를 적어 주세요");
+        }
+        payItems.lockForLedger(enterCd, payItemCode, payMonth);
+        return write(enterCd, empId, payMonth, null, payItemCode, amount, source, sourceRef, reason, actor, true);
+    }
+
+    /** item 이 null 이면 급여항목 금액 행(code). settlement = 승인 후 취소 정산(음수 허용). */
     private Result write(String enterCd, long empId, YearMonth payMonth, PayrollInputItem item, String code,
-            long value, PayrollInputSource source, String sourceRef, String reason, String actor) {
+            long value, PayrollInputSource source, String sourceRef, String reason, String actor, boolean settlement) {
         String ref = sourceRef == null ? "" : sourceRef.strip();
         if (ref.isEmpty() || ref.length() > REF_MAX) {
             throw PayrollInputException.badRequest("출처 ID는 1~" + REF_MAX + "자여야 해요");
@@ -81,7 +98,7 @@ public class PayrollInputWriter {
         if (why != null && why.length() > REASON_MAX) {
             throw PayrollInputException.badRequest("근거는 " + REASON_MAX + "자까지 적을 수 있어요");
         }
-        if (value < 0 && source != PayrollInputSource.MANUAL) {
+        if (value < 0 && source != PayrollInputSource.MANUAL && !settlement) {
             throw PayrollInputException.badRequest("음수 값은 수기 소급 조정에서만 넣을 수 있어요");
         }
         // 마감된 귀속월이면 409. 급여 월 행을 잠가 단계 변경·같은 월 다른 쓰기와 줄 세운다.

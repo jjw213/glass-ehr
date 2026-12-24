@@ -50,6 +50,13 @@ public class PayrollInputStore {
                 enterCd, empId, month(payMonth), source.name(), sourceRef, itemCode).stream().findFirst();
     }
 
+    /** 한 출처(종류 + 출처 ID)의 ACTIVE 행 전부(신청서 승인 후 취소, #298). */
+    public List<Row> activeBySource(String enterCd, PayrollInputSource source, String sourceRef) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM payroll_input WHERE enter_cd = ? AND source_type = ?"
+                + " AND source_ref = ? AND status = 'ACTIVE' ORDER BY input_id", PayrollInputStore::map,
+                enterCd, source.name(), sourceRef);
+    }
+
     public Optional<Row> find(String enterCd, long inputId) {
         return jdbc.query("SELECT " + COLUMNS + " FROM payroll_input WHERE enter_cd = ? AND input_id = ?",
                 PayrollInputStore::map, enterCd, inputId).stream().findFirst();

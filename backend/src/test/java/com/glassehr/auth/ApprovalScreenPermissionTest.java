@@ -113,16 +113,20 @@ class ApprovalScreenPermissionTest {
 
     @Test
     void 양식은_조회_저장_삭제를_나눠_검사하고_작업_권한_없이도_화면_권한이면_된다() throws Exception {
-        FormController c = new FormController(null);
+        FormController c = new FormController(null, null);
         AuthUser view = user(Set.of(), Map.of("forms", VIEW));
         assertThat(call(view, c, "forms", "GET")).isEqualTo(200);
         assertThat(call(view, c, "versions", "GET")).isEqualTo(200);
         assertThat(call(view, c, "usages", "GET")).isEqualTo(200);
+        assertThat(call(view, c, "payItems", "GET")).isEqualTo(200);
+        assertThat(call(view, c, "requests", "GET")).isEqualTo(200);
         assertThat(call(view, c, "create", "POST")).isEqualTo(403);
         assertThat(call(view, c, "update", "PUT")).isEqualTo(403);
         assertThat(call(view, c, "createVersion", "POST")).isEqualTo(403);
+        assertThat(call(view, c, "cancel", "POST")).as("승인 후 취소(#298)는 양식 저장 권한").isEqualTo(403);
 
         AuthUser write = user(Set.of(), Map.of("forms", WRITE));
+        assertThat(call(write, c, "cancel", "POST")).isEqualTo(200);
         assertThat(call(write, c, "create", "POST")).isEqualTo(200);
         assertThat(call(write, c, "update", "PUT")).isEqualTo(200);
         assertThat(call(write, c, "createVersion", "POST")).isEqualTo(200);
@@ -135,7 +139,7 @@ class ApprovalScreenPermissionTest {
 
     @Test
     void 신청서는_신청서_화면_조회로_보고_제출은_저장_권한() throws Exception {
-        FormController c = new FormController(null);
+        FormController c = new FormController(null, null);
         AuthUser view = user(Set.of(), Map.of("formRequests", VIEW));
         assertThat(call(view, c, "available", "GET")).isEqualTo(200);
         assertThat(call(view, c, "mine", "GET")).isEqualTo(200);
