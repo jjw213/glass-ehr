@@ -78,6 +78,7 @@ class DisplayPrefOracleTest {
         setting(A, "DESIGN_ACCENT", 0x0a2b4c);
         service.saveTheme(user(A), new ThemeRequest(null, null, null)); // 기본값으로
         assertThat(service.view(user(A)).theme()).isEqualTo(new Theme("#0a2b4c", "normal", "normal"));
+        assertThat(service.view(user(A)).savedTheme()).as("기본값으로 저장하면 저장된 개인 테마가 없다").isNull();
         assertThat(service.view(user(A)).scene()).isEqualTo("night");
     }
 

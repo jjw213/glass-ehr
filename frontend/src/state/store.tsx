@@ -3,7 +3,7 @@ import { api, ApiError, type AppData as Bootstrap, type ChatMessage, type Dept, 
 import { setExpectedEnter, setSupportEndedHandler, setUnauthorizedHandler, SUPPORT_ENDED } from '../api/http';
 import { approvalApi, type DocSummary } from '../api/overtime';
 import { menuApi, type MyMenu } from '../api/menus';
-import { DEFAULT_DISPLAY, DEFAULT_THEME, displayApi, themeToSave, type DisplayPref, type PhotoRef, type Theme } from '../api/display';
+import { DEFAULT_DISPLAY, DEFAULT_THEME, displayApi, themeToSave, type DisplayPref, type PhotoRef, type Theme, type ThemeSave } from '../api/display';
 import { moduleEnabled } from '../nav';
 
 const SESSION_CHANGE_CHANNEL = 'glass-ehr-session-change';
@@ -44,6 +44,8 @@ interface Store {
   displayEditable: boolean;
   /** 저장된(서버가 정한) 테마와 회사 기본 테마(#392). */
   theme: Theme; companyTheme: Theme;
+  /** 서버에 저장된 내 테마 원본(null 값 = 회사 기본값 따름). null = 저장 안 함, undefined = 이전 서버라 모름. */
+  savedTheme: ThemeSave | null | undefined;
   /** 설정 화면에서 고르는 중인 테마(저장 전 미리 보기). null = 저장된 테마를 보여 준다. */
   themePreview: Theme | null; setThemePreview: (t: Theme | null) => void;
   /** 테마를 저장한다(회사 값과 같은 항목은 회사 기본값 따름). 저장했으면 true. */
@@ -94,12 +96,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(DEFAULT_THEME);
   const [companyTheme, setCompanyTheme] = useState<Theme>(DEFAULT_THEME);
   const [themePreview, setThemePreview] = useState<Theme | null>(null);
+  const [savedTheme, setSavedTheme] = useState<ThemeSave | null | undefined>(null);
   /** 서버가 정한 화면 설정을 그대로 적용한다(#390). 테마가 없는 응답(이전 서버)은 제품 기본 테마(#392). */
   const applyDisplay = useCallback((raw: DisplayPref) => {
     const d: DisplayPref = { ...raw, theme: raw.theme ?? DEFAULT_THEME, companyTheme: raw.companyTheme ?? DEFAULT_THEME };
     displayRef.current = d;
     setSceneState(d.scene); setNightState(d.night); setDisplayLocked(d.locked); setDisplayEditable(d.editable);
-    setThemeState(d.theme); setCompanyTheme(d.companyTheme);
+    setThemeState(d.theme); setCompanyTheme(d.companyTheme); setSavedTheme(d.savedTheme);
     setPhoto(d.photo ?? null);
   }, []);
   // 마지막으로 서버에서 읽었거나 저장에 성공한 값. 저장 실패 시 이 값으로 되돌린다(낙관적 값으로 되돌리면 서버와 어긋날 수 있다).
@@ -397,9 +400,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       resolve(false);
       return;
     }
-    applyDisplay({ ...prev, theme: next });
-    setThemePreview(null);
     const body = themeToSave(next, prev.companyTheme);
+    applyDisplay({ ...prev, theme: next, savedTheme: body });
+    setThemePreview(null);
     const gen = displayGenRef.current;
     const seq = ++displaySeqRef.current;
     const run = async () => {
@@ -430,13 +433,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Store>(() => ({
     data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, onSessionLost: (fn) => { lostRef.current = fn; }, dept,
     page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, photo, refreshDisplay,
-    theme, companyTheme, themePreview, setThemePreview, saveTheme, toasts, toast,
+    theme, companyTheme, savedTheme, themePreview, setThemePreview, saveTheme, toasts, toast,
     send, loadMessages, markRead, refreshThreads,
     pendingApprovals, refreshApprovals,
     pendingCount: pendingApprovals.length,
     unreadCount: data?.threads.reduce((s, t) => s + t.unread, 0) ?? 0,
     menu, refreshMenu,
-  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, photo, refreshDisplay, theme, companyTheme, themePreview, saveTheme, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals, menu, refreshMenu]);
+  }), [data, login, restoreSession, switchEnter, refreshSession, enterSwitching, signOut, dept, page, go, night, setNight, scene, setScene, setDisplay, displayLocked, displayEditable, photo, refreshDisplay, theme, companyTheme, savedTheme, themePreview, saveTheme, toasts, toast, send, loadMessages, markRead, refreshThreads, pendingApprovals, refreshApprovals, menu, refreshMenu]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

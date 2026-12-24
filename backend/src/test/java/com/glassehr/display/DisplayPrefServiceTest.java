@@ -79,6 +79,7 @@ class DisplayPrefServiceTest {
         DisplayView v = service.view(user("ZA", "ZA", "fake-a"));
         assertThat(v.theme()).isEqualTo(new Theme("#3b82f6", "strong", "large"));
         assertThat(v.companyTheme()).isEqualTo(companyTheme);
+        assertThat(v.savedTheme()).as("저장된 원본(null = 회사 기본값 따름)").isEqualTo(new ThemeRequest("#3b82f6", null, "large"));
         // 테마만 저장해 배경 값이 비어 있으면 배경은 회사 기본값
         when(repo.find("ZA", "fake-a")).thenReturn(Optional.of(new Pref(null, null)));
         assertThat(service.view(user("ZA", "ZA", "fake-a")).scene()).isEqualTo("sunset");

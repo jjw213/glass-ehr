@@ -50,6 +50,8 @@ export interface PhotoRef { url: string; smallUrl: string; focus: PhotoFocus; di
 export interface DisplayPref {
   scene: DisplayScene; night: boolean; locked: boolean; editable: boolean; theme: Theme; companyTheme: Theme;
   photo?: PhotoRef | null;
+  /** 내 행에 저장된 테마 원본(값이 null 이면 회사 기본값 따름). null = 저장한 적 없음, 없으면(이전 서버) 모름. */
+  savedTheme?: ThemeSave | null;
 }
 
 /** 서버를 못 부를 때·받기 전 쓰는 제품 기본값. */
@@ -80,6 +82,24 @@ export function themeToSave(t: Theme, company: Theme): ThemeSave {
     glass: t.glass === company.glass ? null : t.glass,
     fontSize: t.fontSize === company.fontSize ? null : t.fontSize,
   };
+}
+
+/**
+ * 고르는 테마를 저장하면 서버 값이 바뀌나. 표시값이 같아도 저장된 원본이 다르면(예: 개인 파랑을 명시 저장했는데 회사도 파랑)
+ * '회사 기본값 따르기'(null)로 돌릴 수 있어야 하므로 원본끼리 비교한다. saved 를 모르면(이전 서버) 표시값으로 비교한다.
+ */
+export function themeChanged(draft: Theme, theme: Theme, company: Theme, saved: ThemeSave | null | undefined): boolean {
+  if (saved === undefined) {
+    return draft.accent !== theme.accent || draft.glass !== theme.glass || draft.fontSize !== theme.fontSize;
+  }
+  const next = themeToSave(draft, company);
+  const s = saved ?? { accent: null, glass: null, fontSize: null };
+  return next.accent !== s.accent || next.glass !== s.glass || next.fontSize !== s.fontSize;
+}
+
+/** 저장된 내 테마 원본에 명시 값이 하나라도 있나(있으면 '기본값으로'로 회사 기본값 따르기로 돌릴 수 있다). */
+export function hasSavedTheme(saved: ThemeSave | null | undefined): boolean {
+  return !!saved && (saved.accent !== null || saved.glass !== null || saved.fontSize !== null);
 }
 
 /* ---- 강조색 대비(WCAG 2.x 상대 휘도·대비율). 강조색 위 글자·체크 표시는 흰색·검정 중 대비가 큰 쪽을 쓴다 ---- */
@@ -135,7 +155,7 @@ export function createMockDisplayApi(initial: DisplayPref = DEFAULT_DISPLAY): Di
     async saveTheme(t) {
       if (cur.locked) throw new ApiError(409, '회사에서 정한 디자인을 쓰고 있어요');
       const c = cur.companyTheme;
-      cur = { ...cur, theme: { accent: t.accent ?? c.accent, glass: t.glass ?? c.glass, fontSize: t.fontSize ?? c.fontSize } };
+      cur = { ...cur, theme: { accent: t.accent ?? c.accent, glass: t.glass ?? c.glass, fontSize: t.fontSize ?? c.fontSize }, savedTheme: t };
       return { ...cur };
     },
   };

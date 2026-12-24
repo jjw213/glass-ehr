@@ -3,7 +3,7 @@ import { LuLogOut, LuPlay, LuMoon, LuBell, LuMessageCircle, LuPalette, LuCheck }
 import { Card, CardHead, PageHead, Toggle, Avatar, Segmented, cx } from '../components/ui';
 import { Actions } from '../components/ui/Actions';
 import { ScenePicker } from '../components/BackgroundPhoto';
-import { ACCENTS, FONT_SIZES, GLASS_LEVELS, backgroundApi, onAccent, type Theme } from '../api/display';
+import { ACCENTS, FONT_SIZES, GLASS_LEVELS, backgroundApi, hasSavedTheme, onAccent, themeChanged, type Theme } from '../api/display';
 import { useData, useStore, type SceneId } from '../state/store';
 import { useSession } from '../state/session';
 import { useSupport } from '../state/support';
@@ -23,7 +23,7 @@ const sameTheme = (a: Theme, b: Theme) => a.accent === b.accent && a.glass === b
  * `기본값으로` 는 회사 기본값(회사가 안 정했으면 제품 기본값)을 미리 보여 준다. 화면을 떠나면 미리 보기를 버린다.
  */
 function ThemeCard() {
-  const { theme, companyTheme, themePreview, setThemePreview, saveTheme, displayEditable } = useStore();
+  const { theme, companyTheme, savedTheme, themePreview, setThemePreview, saveTheme, displayEditable } = useStore();
   const draft = themePreview ?? theme;
   useEffect(() => () => setThemePreview(null), [setThemePreview]);
   const pick = (t: Partial<Theme>) => setThemePreview({ ...draft, ...t });
@@ -33,6 +33,9 @@ function ThemeCard() {
   const accents = ACCENTS.some((a) => a.color === companyTheme.accent)
     ? ACCENTS : [{ color: companyTheme.accent, name: '회사 색' }, ...ACCENTS];
   const [saving, setSaving] = useState(false);
+  // 표시값이 같아도 저장된 원본(명시 값 ↔ 회사 기본값 따름)이 다르면 저장할 수 있다. 고르지 않은 상태에선 저장할 것이 없다.
+  const canSave = themePreview !== null && themeChanged(draft, theme, companyTheme, savedTheme);
+  const canReset = !sameTheme(draft, companyTheme) || (themePreview === null && hasSavedTheme(savedTheme));
 
   return (
     <Card i={2} className="span-2">
@@ -67,9 +70,9 @@ function ThemeCard() {
       </div>
       {displayEditable && (
         <Actions label="화면 테마"
-          primary={<button type="button" className="btn btn--primary" disabled={saving || sameTheme(draft, theme)}
+          primary={<button type="button" className="btn btn--primary" disabled={saving || !canSave}
             onClick={async () => { setSaving(true); await saveTheme(draft); setSaving(false); }}>저장</button>}>
-          <button type="button" className="btn btn--ghost" disabled={sameTheme(draft, companyTheme)} onClick={() => setThemePreview(companyTheme)}>기본값으로</button>
+          <button type="button" className="btn btn--ghost" disabled={!canReset} onClick={() => setThemePreview(companyTheme)}>기본값으로</button>
         </Actions>
       )}
     </Card>

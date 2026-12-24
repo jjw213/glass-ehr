@@ -50,18 +50,20 @@ public class DisplayPrefService {
      * @param theme        적용할 테마
      * @param companyTheme 회사 기본 테마('기본값으로' 미리 보기)
      * @param photo        적용할 배경 사진(#391, 없으면 null)
+     * @param savedTheme   내 행에 저장된 테마 값 그대로(값이 null 이면 회사 기본값 따름, 행이 없거나 셋 다 null 이거나 고정·지원 중이면 null).
+     *                     표시값이 회사 기본값과 같아도 '기본값으로'(셋 다 null) 저장이 필요한지 화면이 알 수 있게 준다.
      */
     public record DisplayView(String scene, boolean night, boolean locked, boolean editable, Theme theme,
-            Theme companyTheme, BackgroundPhotoService.PhotoRef photo) {
+            Theme companyTheme, BackgroundPhotoService.PhotoRef photo, ThemeRequest savedTheme) {
 
-        /** 배경 사진 없이(장면·테마만). */
+        /** 배경 사진·저장된 테마 원본 없이(장면·테마만). */
         public DisplayView(String scene, boolean night, boolean locked, boolean editable, Theme theme,
                 Theme companyTheme) {
-            this(scene, night, locked, editable, theme, companyTheme, null);
+            this(scene, night, locked, editable, theme, companyTheme, null, null);
         }
 
         DisplayView withPhoto(BackgroundPhotoService.PhotoRef p) {
-            return new DisplayView(scene, night, locked, editable, theme, companyTheme, p);
+            return new DisplayView(scene, night, locked, editable, theme, companyTheme, p, savedTheme);
         }
     }
 
@@ -127,11 +129,16 @@ public class DisplayPrefService {
         Optional<Pref> mine = repo.find(user.homeEnterCd(), user.loginId());
         String scene = mine.map(Pref::scene).orElse(companyScene);
         boolean night = mine.map(Pref::night).orElse(companyNight);
-        Theme theme = repo.findTheme(user.homeEnterCd(), user.loginId())
+        Optional<ThemePref> myTheme = repo.findTheme(user.homeEnterCd(), user.loginId());
+        Theme theme = myTheme
                 .map(t -> new Theme(or(t.accent(), company.accent()), or(t.glass(), company.glass()),
                         or(t.fontSize(), company.fontSize())))
                 .orElse(company);
-        return new DisplayView(scene, night, false, true, theme, company);
+        // 셋 다 null(배경만 저장했거나 '기본값으로')이면 행이 없는 것과 같다.
+        ThemeRequest saved = myTheme
+                .filter(t -> t.accent() != null || t.glass() != null || t.fontSize() != null)
+                .map(t -> new ThemeRequest(t.accent(), t.glass(), t.fontSize())).orElse(null);
+        return new DisplayView(scene, night, false, true, theme, company, null, saved);
     }
 
     @Transactional

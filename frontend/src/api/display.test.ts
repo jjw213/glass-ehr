@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACCENTS, DEFAULT_THEME, ON_ACCENT_DARK, ON_ACCENT_LIGHT, contrast, hexToRgb, onAccent, rgbToHex, safeAccent, themeToSave,
+  hasSavedTheme, themeChanged,
 } from './display';
 
 // WCAG 2.x: 본문 글자 4.5:1(1.4.3), 체크 표시 같은 UI 그래픽 3:1(1.4.11)
@@ -50,6 +51,24 @@ describe('테마 저장 값(#392)', () => {
     expect(themeToSave({ accent: '#3b82f6', glass: 'normal', fontSize: 'large' }, company))
       .toEqual({ accent: null, glass: 'normal', fontSize: 'large' });
     expect(themeToSave(company, company)).toEqual({ accent: null, glass: null, fontSize: null });
+  });
+
+  it('개인 파랑을 명시 저장했고 회사도 파랑이 되면, 표시값이 같아도 회사 기본값 따르기로 저장할 수 있다', () => {
+    const company = { accent: '#3b82f6', glass: 'normal', fontSize: 'normal' } as const;
+    const saved = { accent: '#3b82f6', glass: null, fontSize: null };
+    expect(hasSavedTheme(saved)).toBe(true);
+    expect(themeChanged(company, company, company, saved)).toBe(true);
+    // 이미 회사 기본값을 따르고 있으면 바뀔 것이 없다
+    expect(hasSavedTheme({ accent: null, glass: null, fontSize: null })).toBe(false);
+    expect(hasSavedTheme(null)).toBe(false);
+    expect(themeChanged(company, company, company, { accent: null, glass: null, fontSize: null })).toBe(false);
+    expect(themeChanged(company, company, company, null)).toBe(false);
+  });
+
+  it('저장된 원본을 모르면(이전 서버) 표시값으로 비교한다', () => {
+    const company = { accent: '#3b82f6', glass: 'normal', fontSize: 'normal' } as const;
+    expect(themeChanged(company, company, company, undefined)).toBe(false);
+    expect(themeChanged({ ...company, glass: 'strong' }, company, company, undefined)).toBe(true);
   });
 
   it('회사 강조색 RGB 정수와 #rrggbb 를 서로 바꾼다', () => {

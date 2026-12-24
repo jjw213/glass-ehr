@@ -57,8 +57,6 @@ button, input, textarea { font-family: inherit; }
 /* 유리 진하기(#392): 투명 / 보통(클래스 없음) / 진하게(거의 불투명한 어두운 유리라 흰 글자가 가장 잘 읽힌다) */
 .theme.glass-clear { --glass: rgba(255, 255, 255, 0.06); --glass-hover: rgba(255, 255, 255, 0.11); --blur: 10px; }
 .theme.night.glass-clear { --glass: rgba(16, 20, 34, 0.22); --glass-hover: rgba(28, 34, 54, 0.32); }
-.theme.glass-strong { --glass: rgba(26, 22, 20, 0.88); --glass-hover: rgba(40, 34, 31, 0.92); --blur: 30px; }
-.theme.night.glass-strong { --glass: rgba(14, 17, 28, 0.9); --glass-hover: rgba(26, 31, 48, 0.93); }
 .theme.font-large { --fs: 1.15; }
 /* 배경 사진(#391): 밝은 사진에서도 카드 안 흰 글자가 4.5:1 이상이도록 유리를 어둡게 깐다.
    --glass 는 lib/backgroundPhoto.ts PHOTO_GLASS 와 같은 값(대비 테스트가 이 값으로 계산한다). */
@@ -67,6 +65,10 @@ button, input, textarea { font-family: inherit; }
   --glass-hover: rgba(28, 34, 54, 0.55);
   --glass-border: rgba(255, 255, 255, 0.16);
 }
+/* '진하게'는 사진 위에서도 그대로(사진용 0.45 보다 진해 대비가 더 좋다). 그래서 .has-photo 뒤에 둔다.
+   '투명'은 밝은 사진에서 대비가 무너지므로 사진 위에선 .has-photo 값을 쓴다. */
+.theme.glass-strong { --glass: rgba(26, 22, 20, 0.88); --glass-hover: rgba(40, 34, 31, 0.92); --blur: 30px; }
+.theme.night.glass-strong { --glass: rgba(14, 17, 28, 0.9); --glass-hover: rgba(26, 31, 48, 0.93); }
 .theme.has-photo .login-card { --glass: rgba(16, 20, 34, 0.5); }
 
 .muted { color: var(--text-2); }
