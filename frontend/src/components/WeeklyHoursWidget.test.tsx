@@ -41,6 +41,21 @@ describe('WeeklyHoursWidget', () => {
     expect(host.querySelectorAll('.weekly-table tbody tr')).toHaveLength(3);
   });
 
+  it('부서가 여럿이면 근접·초과자가 있는 부서만 펼친다', async () => {
+    const base = createMockWeeklyHoursApi();
+    const api: WeeklyHoursApi = {
+      mine: base.mine,
+      async team() {
+        const t = await base.team();
+        const d = t.departments[0];
+        return { ...t, departments: [{ ...d, deptId: 901, deptName: '가팀', nearCount: 1, overCount: 0 }, { ...d, deptId: 902, deptName: '나팀', nearCount: 0, overCount: 0 }] };
+      },
+    };
+    act(() => root.render(<WeeklyHoursWidget api={api} />));
+    await flush();
+    expect([...host.querySelectorAll('details')].map((x) => x.open)).toEqual([true, false]);
+  });
+
   it('본인이 한도 근접이면 경고 문구를 보여 준다', async () => {
     const base = createMockWeeklyHoursApi();
     const api: WeeklyHoursApi = {

@@ -18,6 +18,11 @@ public interface ImportTarget<T> {
 
     List<ImportColumn> columns();
 
+    /** 한 파일 최대 행 수(운영 값). 사원 × 날짜처럼 한 번에 올릴 양이 많은 대상만 늘린다(#356). */
+    default int maxRows() {
+        return DataImportService.MAX_ROWS;
+    }
+
     /** 한 번 검사·확정에 쓰는 검사기. 파일 안 중복(같은 주민등록번호 등)을 보려고 실행마다 새로 만든다. */
     Checker<T> checker(String enterCd);
 
@@ -27,6 +32,18 @@ public interface ImportTarget<T> {
 
     /** 한 행 저장. 검사 뒤 다른 변경과 엇갈려 실패하면 {@link DataImportException}. */
     Applied apply(String enterCd, T item, RequestActor actor);
+
+    /**
+     * 모든 행을 저장하고 묶음(import_batch)을 만든 뒤 같은 트랜잭션에서 한 번 부른다(#356). 저장한 건에 묶음 번호를 잇거나
+     * 묶음 단위 후처리(다시 계산 등)가 필요한 대상이 재정의한다. rowNos 는 items 와 같은 순서의 파일 줄 번호.
+     */
+    default void afterConfirm(String enterCd, long batchId, List<T> items, List<Integer> rowNos, RequestActor actor) {
+    }
+
+    /** 묶음 되돌리기. 묶음 번호가 필요한 대상(#356)이 재정의한다. 기본은 {@link #undoBatch(String, List, RequestActor)}. */
+    default void undoBatch(String enterCd, long batchId, List<UndoItem> items, RequestActor actor) {
+        undoBatch(enterCd, items, actor);
+    }
 
     /**
      * 저장한 한 건을 지운다(되돌리기). 가져온 뒤 다른 데이터가 그 건을 쓰고 있으면 {@link DataImportException}(409)을

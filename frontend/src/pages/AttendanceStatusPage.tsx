@@ -210,8 +210,8 @@ function TeamStatus({ api, save }: { api: AttendanceStatusApi; save: (f: Downloa
                       <td className="hide-sm"><code>{e.empNo}</code></td>
                       <td className="table__main">{e.name}</td>
                       <td><Badge tone={STATUS_TONE[e.status]}>{e.status === 'LEAVE' && e.leaveName ? e.leaveName : TODAY_LABEL[e.status]}</Badge></td>
-                      <td className="num" data-label="출근">{timeOf(e.firstIn)}</td>
-                      <td className="num" data-label="퇴근">{timeOf(e.lastOut)}</td>
+                      <td className="num" data-label="출근">{timeOf(e.firstIn) || '—'}</td>
+                      <td className="num" data-label="퇴근">{timeOf(e.lastOut) || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -228,7 +228,7 @@ function TeamStatus({ api, save }: { api: AttendanceStatusApi; save: (f: Downloa
           right={(
             <div className="toolbar">
               <MonthNav month={month} onChange={setMonth} />
-              <button type="button" className="btn" disabled={busy || !table} onClick={download}><LuDownload /> 엑셀(CSV) 내려받기</button>
+              <button type="button" className="btn btn--ghost" disabled={busy || !table} onClick={download}><LuDownload /> 엑셀(CSV) 내려받기</button>
             </div>
           )}
         />

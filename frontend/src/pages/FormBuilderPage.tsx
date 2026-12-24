@@ -269,7 +269,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
           {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>} />}
         </div>
         {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
-        <ul aria-label="버전">
+        <ul className="form-versions" aria-label="버전">
           {versions.map((v) => (
             <li key={v.versionId}>{v.versionNo}번째 버전 · {v.effectiveFrom}부터 · 칸 {v.fields.length}개
               {form.currentVersion?.versionId === v.versionId && <> <Badge tone="green">지금 쓰는 버전</Badge></>}</li>

@@ -100,7 +100,7 @@ export function GeofenceManager({ api, toast }: { api: GeofenceApi; toast: (text
       {data && (
         <Card i={1}>
           <CardHead title="사업장 기준점" sub={`${data.today} 기준 · 기본 반경 ${data.defaultRadiusM}m`} right={<LuMapPin className="muted" />} />
-          <table className="code-table" aria-label="사업장 기준점">
+          <table className="code-table table--cards" aria-label="사업장 기준점">
             <thead><tr><th>사업장</th><th>위도</th><th>경도</th><th className="num">반경</th><th>적용</th><th /></tr></thead>
             <tbody>
               {data.sites.map((s) => {
@@ -108,12 +108,12 @@ export function GeofenceManager({ api, toast }: { api: GeofenceApi; toast: (text
                 const next = data.geofences.find((g) => g.siteCode === s.siteCode && g.validFrom > data.today);
                 return (
                   <tr key={s.siteCode}>
-                    <td>{s.siteName} <span className="muted sm">{s.siteCode}</span></td>
-                    <td>{cur ? cur.latitude : '—'}</td>
-                    <td>{cur ? cur.longitude : '—'}</td>
-                    <td className="num">{cur ? `${cur.radiusM}m` : '—'}</td>
-                    <td className="sm">{cur ? `${cur.validFrom}부터` : '미등록(반경 판정 안 함)'}{next && <> · {next.validFrom}부터 바뀜</>}</td>
-                    <td><button className="btn btn--ghost" onClick={() => edit(s.siteCode)}>{cur ? '변경' : '등록'}</button></td>
+                    <td className="table__main">{s.siteName} <span className="muted sm">{s.siteCode}</span></td>
+                    <td className="num" data-label="위도">{cur ? cur.latitude : '—'}</td>
+                    <td className="num" data-label="경도">{cur ? cur.longitude : '—'}</td>
+                    <td className="num" data-label="반경">{cur ? `${cur.radiusM}m` : '—'}</td>
+                    <td className="sm" data-label="적용">{cur ? `${cur.validFrom}부터` : '미등록(반경 판정 안 함)'}{next && <> · {next.validFrom}부터 바뀜</>}</td>
+                    <td className="btn-row"><button className="btn btn--ghost" onClick={() => edit(s.siteCode)}>{cur ? '변경' : '등록'}</button></td>
                   </tr>
                 );
               })}

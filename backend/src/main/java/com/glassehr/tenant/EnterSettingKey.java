@@ -59,6 +59,12 @@ public enum EnterSettingKey {
      */
     CONTRACT_EDELIVERY_REMIND_MAX("glassehr.contract.e-delivery-remind-max", "근로계약서 미확인 재알림 최대 횟수", "회",
             0, 30),
+    /**
+     * 외부 근태 가져오기(#356)에서 같은 날 직접 찍은 웹·모바일 기록과 가져온 기록이 함께 있을 때. 회사가 정하는 운영 설정이다.
+     * 0 = 가져온 기록 사용(직접 찍은 기록은 남기고 집계에서 뺌), 1 = 직접 찍은 기록 우선(가져온 행 건너뜀), 2 = 그 행을 오류로 막음.
+     */
+    ATTENDANCE_IMPORT_PUNCH_CONFLICT("glassehr.attendance.import-punch-conflict",
+            "가져온 출퇴근과 직접 찍은 기록이 겹칠 때(0=가져온 기록 사용, 1=직접 찍은 기록 우선, 2=오류)", "", 0, 2),
     /*
      * 문서 종류별 법인 로고·직인 표시(#371, 1 = 표시, 0 = 표시 안 함). 법령 요구가 아니라 회사 설정이다.
      * 이미지 칸이 있는 문서 종류({@code DocKind#logoSetting}·{@code DocKind#sealSetting})마다 한 쌍을 둔다 — 새 문서 종류가

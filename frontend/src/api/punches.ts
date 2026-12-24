@@ -24,7 +24,7 @@ export interface Punch {
 /** 휴대폰 GPS 출퇴근(#73) 판정. 웹 기록은 null. INSIDE 밖은 관리자 확인 대상. */
 export type GeoStatus = 'INSIDE' | 'OUTSIDE' | 'UNCERTAIN' | 'NO_CONSENT' | 'UNAVAILABLE' | 'NO_SITE';
 /** 기록 경로. IOS·ANDROID 는 나중의 앱용 칸(지금은 보내지 않는다). */
-export type PunchSource = 'WEB' | 'MOBILE_WEB' | 'IOS' | 'ANDROID';
+export type PunchSource = 'WEB' | 'MOBILE_WEB' | 'IOS' | 'ANDROID' | 'IMPORT';
 
 export interface Punch {
   punchId: number;
