@@ -272,6 +272,24 @@ public class AttendanceStatusService {
         return types.stream().anyMatch(ApprovedWorkTypes.Day::recordExempt);
     }
 
+    /**
+     * 기록 면제 근태 구분(#374)이 그날 퇴근 기록 의무를 없애는지. 집계가 있으면 집계가 판정한 퇴근 누락
+     * ({@link WorkHoursService#applyWorkTypes} — 면제 구간이 종업 쪽을 덮을 때만 뺀다)을 그대로 따른다.
+     * 집계가 없으면 종업을 덮는 게 확실한 종일·뒤 반일 면제만 면제로 본다(#397 리뷰).
+     */
+    static boolean exemptOut(List<ApprovedWorkTypes.Day> types, DailyWorkSummaryRow row) {
+        if (!recordExempt(types)) {
+            return false;
+        }
+        if (row != null) {
+            return !hasIssue(row, WorkHoursService.ISSUE_MISSING_OUT);
+        }
+        return types.stream().filter(ApprovedWorkTypes.Day::recordExempt)
+                .anyMatch(t -> t.unit() == com.glassehr.code.WorkRecognition.Unit.DAY
+                        || (t.unit() == com.glassehr.code.WorkRecognition.Unit.HALF_DAY
+                                && t.half() == AttendanceTypeRequest.HalfPart.PM));
+    }
+
     /** 그날 승인된 근태 구분 표시 이름(여럿이면 ·로 잇는다). 없으면 null. */
     static String typeName(List<ApprovedWorkTypes.Day> types) {
         return types.isEmpty() ? null
@@ -339,9 +357,9 @@ public class AttendanceStatusService {
                 }
                 // 오늘은 아직 근무 중일 수 있어 퇴근 누락으로 보지 않는다.
                 // 간주(#285) 날은 퇴근 기록이 없어도 근무일정대로 인정하므로 누락으로 보지 않는다.
-                // 출퇴근 기록 면제 근태 구분(#374)이 승인된 날도 누락으로 보지 않는다.
+                // 출퇴근 기록 면제 근태 구분(#374)이 종업 쪽을 덮는 날도 누락으로 보지 않는다(exemptOut).
                 boolean missingOut = io != null && io.start() != null && io.end() == null && d.isBefore(today)
-                        && !recordExempt(types) && !deemed(user.enterCd(), e.getEmpId(), d, s);
+                        && !exemptOut(types, s) && !deemed(user.enterCd(), e.getEmpId(), d, s);
                 days.add(new TeamDay(d, s == null ? null : s.dayKind(), s == null ? null : s.workedMinutes(),
                         s == null ? null : s.overtimeMinutes(), l == null ? null : l.leaveTypeName(),
                         l != null && !approved, io == null ? null : io.start(), io == null ? null : io.end(), missingOut,

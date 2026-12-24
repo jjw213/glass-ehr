@@ -315,6 +315,43 @@ class AttendanceStatusServiceTest {
     }
 
     @Test
+    void 앞_반일_기록_면제_구분은_집계가_남긴_퇴근_누락을_월간_표에_그대로_보인다() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        Employee one = emp(1L, "E1", SUB, LocalDate.of(2099, 1, 1), null);
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, SUB)).thenReturn(List.of(one));
+        LocalDate from = MARCH.atDay(1);
+        LocalDate to = MARCH.atEndOfMonth();
+        LocalDate d2 = LocalDate.of(2099, 3, 2);
+        LocalDate d3 = LocalDate.of(2099, 3, 3);
+        LocalDate d1 = LocalDate.of(2099, 3, 1);
+        // 2일: 앞 반일 출장, 집계가 퇴근 누락 유지 / 3일: 뒤 반일 출장, 집계가 퇴근 누락 뺌
+        // 1일: 앞 반일 출장, 집계 없음 → 종업을 덮는지 알 수 없어 누락으로 본다
+        when(mapper.findRangeForEmps(ENTER, List.of(1L), from, to)).thenReturn(List.of(
+                withMode(summary(1L, d2, 240, 0), "PUNCH", "MISSING_OUT"),
+                withMode(summary(1L, d3, 480, 0), "PUNCH", "WORK_TYPE_SCHEDULE")));
+        when(mapper.findPunchesForEmps(ENTER, List.of(1L), from, to.plusDays(1))).thenReturn(List.of(
+                new EmpPunch(1L, "IN", d2.atTime(9, 0), d2), new EmpPunch(1L, "IN", d3.atTime(9, 0), d3),
+                new EmpPunch(1L, "IN", d1.atTime(9, 0), d1)));
+        when(leaves.team(hr, SUB, from, to)).thenReturn(new TeamView(SUB, from, to, List.of()));
+        when(workTypes.ofEmps(eq(ENTER), any(), eq(from), eq(to))).thenReturn(Map.of(1L, Map.of(
+                d2, List.of(halfDay(AttendanceTypeRequest.HalfPart.AM)),
+                d3, List.of(halfDay(AttendanceTypeRequest.HalfPart.PM)),
+                d1, List.of(halfDay(AttendanceTypeRequest.HalfPart.AM)))));
+
+        List<AttendanceStatusService.TeamDay> days = service.teamMonth(hr, SUB, MARCH).employees().get(0).days();
+
+        assertThat(days.get(1).missingOut()).isTrue();
+        assertThat(days.get(2).missingOut()).isFalse();
+        assertThat(days.get(0).missingOut()).isTrue();
+    }
+
+    /** 기록 면제 반일 근태 구분(#374) 하루 몫. 가짜 코드. */
+    private static ApprovedWorkTypes.Day halfDay(AttendanceTypeRequest.HalfPart half) {
+        return new ApprovedWorkTypes.Day(1L, "T1", "출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                com.glassehr.code.WorkRecognition.Unit.HALF_DAY, half, null, null, true);
+    }
+
+    @Test
     void 담당자_수정을_내_캘린더와_월합계에_반영한다() {
         AuthUser me = user(1L, Set.of(Permission.EMP_READ_SELF), Set.of());
         Employee e = emp(1L, "E1", DEPT, MARCH.atDay(1), null);
