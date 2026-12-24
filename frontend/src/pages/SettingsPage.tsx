@@ -1,6 +1,8 @@
-import { useState } from 'react';
-import { LuLogOut, LuPlay, LuMoon, LuBell, LuMessageCircle, LuPalette } from 'react-icons/lu';
-import { Card, CardHead, PageHead, Toggle, Avatar, cx } from '../components/ui';
+import { useEffect, useState } from 'react';
+import { LuLogOut, LuPlay, LuMoon, LuBell, LuMessageCircle, LuPalette, LuCheck } from 'react-icons/lu';
+import { Card, CardHead, PageHead, Toggle, Avatar, Segmented, cx } from '../components/ui';
+import { Actions } from '../components/ui/Actions';
+import { ACCENTS, FONT_SIZES, GLASS_LEVELS, onAccent, type Theme } from '../api/display';
 import { useData, useStore, type SceneId } from '../state/store';
 import { useSession } from '../state/session';
 import { useSupport } from '../state/support';
@@ -12,6 +14,66 @@ const SCENES: { id: SceneId; name: string }[] = [
   { id: 'dawn', name: '새벽' },
   { id: 'night', name: '밤' },
 ];
+
+const sameTheme = (a: Theme, b: Theme) => a.accent === b.accent && a.glass === b.glass && a.fontSize === b.fontSize;
+
+/**
+ * 화면 테마(#392): 강조색·유리 진하기·글자 크기. 고르는 즉시 미리 보이고(store.themePreview), 저장을 눌러야 남는다.
+ * `기본값으로` 는 회사 기본값(회사가 안 정했으면 제품 기본값)을 미리 보여 준다. 화면을 떠나면 미리 보기를 버린다.
+ */
+function ThemeCard() {
+  const { theme, companyTheme, themePreview, setThemePreview, saveTheme, displayEditable } = useStore();
+  const draft = themePreview ?? theme;
+  useEffect(() => () => setThemePreview(null), [setThemePreview]);
+  const pick = (t: Partial<Theme>) => setThemePreview({ ...draft, ...t });
+  const glassName = GLASS_LEVELS.find((g) => g.id === draft.glass)?.name ?? '보통';
+  const fontName = FONT_SIZES.find((f) => f.id === draft.fontSize)?.name ?? '보통';
+  // 회사가 로고 색으로 정한 강조색이 목록에 없으면 그 색도 고를 수 있게 앞에 보여 준다.
+  const accents = ACCENTS.some((a) => a.color === companyTheme.accent)
+    ? ACCENTS : [{ color: companyTheme.accent, name: '회사 색' }, ...ACCENTS];
+  const [saving, setSaving] = useState(false);
+
+  return (
+    <Card i={2} className="span-2">
+      <CardHead title="화면 테마" sub="강조색·유리 진하기·글자 크기를 골라요. 저장해야 다음에도 남아요" />
+      <div className="theme-form">
+        <div className="field">
+          <span className="field__label" id="accent-label">강조색</span>
+          <div className="accent-swatches" role="radiogroup" aria-labelledby="accent-label">
+            {accents.map((a) => (
+              <button key={a.color} type="button" role="radio" aria-checked={draft.accent === a.color} aria-label={a.name} title={a.name}
+                disabled={!displayEditable} className={cx('accent-swatch', draft.accent === a.color && 'on')}
+                style={{ background: a.color, color: onAccent(a.color) }} onClick={() => pick({ accent: a.color })}>
+                {draft.accent === a.color && <LuCheck aria-hidden />}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="field">
+          <span className="field__label">유리 진하기</span>
+          {displayEditable
+            ? <Segmented label="유리 진하기" options={GLASS_LEVELS.map((g) => g.name)} value={glassName}
+              onChange={(n) => pick({ glass: GLASS_LEVELS.find((g) => g.name === n)?.id ?? 'normal' })} />
+            : <span className="muted">{glassName}</span>}
+        </div>
+        <div className="field">
+          <span className="field__label">글자 크기</span>
+          {displayEditable
+            ? <Segmented label="글자 크기" options={FONT_SIZES.map((f) => f.name)} value={fontName}
+              onChange={(n) => pick({ fontSize: FONT_SIZES.find((f) => f.name === n)?.id ?? 'normal' })} />
+            : <span className="muted">{fontName}</span>}
+        </div>
+      </div>
+      {displayEditable && (
+        <Actions label="화면 테마"
+          primary={<button type="button" className="btn btn--primary" disabled={saving || sameTheme(draft, theme)}
+            onClick={async () => { setSaving(true); await saveTheme(draft); setSaving(false); }}>저장</button>}>
+          <button type="button" className="btn btn--ghost" disabled={sameTheme(draft, companyTheme)} onClick={() => setThemePreview(companyTheme)}>기본값으로</button>
+        </Actions>
+      )}
+    </Card>
+  );
+}
 
 export function SettingsPage() {
   const { night, setNight, scene, setDisplay, displayLocked, displayEditable, toast, dept, refreshSession } = useStore();
@@ -41,6 +103,8 @@ export function SettingsPage() {
             ))}
           </div>
         </Card>
+
+        <ThemeCard />
 
         <Card i={2}>
           <CardHead title="내 계정" />

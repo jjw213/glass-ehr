@@ -93,6 +93,15 @@ export function onAccent(accent: string): string {
   return contrast(accent, ON_ACCENT_LIGHT) >= contrast(accent, ON_ACCENT_DARK) ? ON_ACCENT_LIGHT : ON_ACCENT_DARK;
 }
 
+/** 회사 설정 DESIGN_ACCENT 는 RGB 정수(0~16777215)로 저장한다. 화면에서는 #rrggbb 로 보여 준다. */
+export const ACCENT_SETTING_KEY = 'DESIGN_ACCENT';
+export function rgbToHex(n: number): string {
+  return `#${Math.max(0, Math.min(0xffffff, Math.trunc(n))).toString(16).padStart(6, '0')}`;
+}
+export function hexToRgb(hex: string): number {
+  return Number.parseInt(hex.slice(1), 16);
+}
+
 /** 서버 값이 이상하면 제품 기본 강조색. */
 export function safeAccent(accent: string | undefined): string {
   return accent && HEX.test(accent) ? accent.toLowerCase() : DEFAULT_THEME.accent;

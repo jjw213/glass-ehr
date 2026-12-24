@@ -8,6 +8,7 @@ import {
 import { enterImageApi, type EnterImageApi } from '../api/enterImages';
 import { canManageEnterCompanies, canManageEnterSettings } from '../nav';
 import { EnterImageCard } from './EnterImageCard';
+import { ACCENT_SETTING_KEY, ON_ACCENT_LIGHT, onAccent, rgbToHex, hexToRgb } from '../api/display';
 import { useData, useStore } from '../state/store';
 
 /**
@@ -31,6 +32,20 @@ export function EnterSettingsPage() {
   return (
     <EnterSettingManager api={enterSettingApi} toast={toast} imageApi={enterImageApi}
       tenantApi={canManageEnterCompanies(me.permissions) ? tenantSettingApi : undefined} />
+  );
+}
+
+/** 강조색 설정은 #rrggbb 로, 나머지는 숫자 그대로 보여 준다(#392). */
+const settingText = (key: string, v: number) => (key === ACCENT_SETTING_KEY ? rgbToHex(v) : String(v));
+
+/** 회사 강조색 견본과 그 위 자동 글자색(#392). */
+function AccentValue({ n }: { n: number }) {
+  const hex = rgbToHex(n);
+  const on = onAccent(hex);
+  return (
+    <span className="badge" style={{ background: hex, color: on }}>
+      {hex} · 글자 {on === ON_ACCENT_LIGHT ? '흰색' : '검정'}
+    </span>
   );
 }
 
@@ -195,10 +210,10 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi }: {
                   <td className="num">
                     {s.value === null
                       ? <Badge tone="red">미등록</Badge>
-                      : <>{s.value}{s.unit} {s.effectiveFrom === null && <Badge tone="blue">기본값</Badge>}</>}
+                      : <>{s.key === ACCENT_SETTING_KEY ? <AccentValue n={s.value} /> : <>{s.value}{s.unit}</>} {s.effectiveFrom === null && <Badge tone="blue">기본값</Badge>}</>}
                   </td>
                   <td className="hide-sm muted sm">
-                    {s.entries.length === 0 ? '—' : s.entries.map((e) => `${e.effectiveFrom}부터 ${e.value}${s.unit}`).join(' · ')}
+                    {s.entries.length === 0 ? '—' : s.entries.map((e) => `${e.effectiveFrom}부터 ${settingText(s.key, e.value)}${s.unit}`).join(' · ')}
                   </td>
                   <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost icon-only" onClick={() => openEdit(s)} aria-label={`${s.label} 수정`}><LuPencil /></button>
@@ -234,7 +249,7 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi }: {
                     <td className="sm nowrap" data-label="변경 시각">{c.changedAt.replace('T', ' ').slice(0, 16)}</td>
                     <td className="table__main">{c.label}</td>
                     <td data-label="적용 시작일">{c.effectiveFrom}</td>
-                    <td data-label="값">{c.oldValue === null ? `새로 등록 ${c.newValue}` : `${c.oldValue} → ${c.newValue}`}{unitOf(c.key)}</td>
+                    <td data-label="값">{c.oldValue === null ? `새로 등록 ${settingText(c.key, c.newValue)}` : `${settingText(c.key, c.oldValue)} → ${settingText(c.key, c.newValue)}`}{unitOf(c.key)}</td>
                     <td className="hide-sm" data-label="변경자">{c.changedBy}</td>
                   </tr>
                 ))}
@@ -252,7 +267,15 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi }: {
           </label>
           <label className="field">
             <span className="field__label">값 ({editing ? `${editing.min}~${editing.max}${editing.unit}, ${editing.defaultValue === null ? '기본값 없음' : `기본값 ${editing.defaultValue}${editing.unit}`}` : ''})</span>
-            <input className="input" inputMode="numeric" aria-label="값" value={value} onChange={(e) => setValue(e.target.value)} />
+            {editing?.key === ACCENT_SETTING_KEY ? (
+              // 회사 강조색(#392): 로고 색에 맞춰 직접 고른다. 그 위 글자는 흰색·검정 중 대비가 큰 쪽을 자동으로 쓴다.
+              <span className="enter-accent">
+                <input type="color" aria-label="값" value={rgbToHex(Number(value) || 0)} onChange={(e) => setValue(String(hexToRgb(e.target.value)))} />
+                <AccentValue n={Number(value) || 0} />
+              </span>
+            ) : (
+              <input className="input" inputMode="numeric" aria-label="값" value={value} onChange={(e) => setValue(e.target.value)} />
+            )}
           </label>
           {formError && <p className="badge badge--red" role="alert">{formError}</p>}
           <div className="form__actions">
