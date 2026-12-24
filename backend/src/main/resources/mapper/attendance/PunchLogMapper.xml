@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.glassehr.attendance.PunchLogMapper">
+
+  <!-- 순서는 PunchLogRow 레코드 구성요소 순서와 같다. 좌표 원문(attendance_punch_location)은 읽지 않는다(#394). -->
+  <resultMap id="row" type="com.glassehr.attendance.PunchLogMapper$PunchLogRow">
+    <constructor>
+      <arg column="punch_id" javaType="java.lang.Long"/>
+      <arg column="emp_id" javaType="java.lang.Long"/>
+      <arg column="emp_no" javaType="java.lang.String"/>
+      <arg column="emp_name" javaType="java.lang.String"/>
+      <arg column="current_dept_id" javaType="java.lang.Long"/>
+      <arg column="work_date" javaType="java.time.LocalDate"/>
+      <arg column="punched_at" javaType="java.time.LocalDateTime"/>
+      <arg column="punch_type" javaType="java.lang.String"/>
+      <arg column="source" javaType="java.lang.String"/>
+      <arg column="geo_status" javaType="java.lang.String"/>
+      <arg column="distance_m" javaType="java.lang.Integer"/>
+      <arg column="accuracy_m" javaType="java.lang.Integer"/>
+      <arg column="mocked_yn" javaType="java.lang.String"/>
+      <arg column="punch_check" javaType="java.lang.String"/>
+      <arg column="corrected_yn" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+
+  <sql id="from">
+      FROM attendance_punch p
+      JOIN employee e ON e.enter_cd = p.enter_cd AND e.emp_id = p.emp_id
+     WHERE p.enter_cd = #{enterCd}
+       AND p.work_date &gt;= #{from, jdbcType=DATE}
+       AND p.work_date &lt;= #{to, jdbcType=DATE}
+    <choose>
+      <when test="deptIds != null and deptIds.size() > 0">
+       AND (e.current_dept_id IN
+            <foreach collection="deptIds" item="d" open="(" separator="," close=")">#{d}</foreach>
+            <if test="orEmpId != null">OR p.emp_id = #{orEmpId}</if>)
+      </when>
+      <when test="deptIds != null">
+       AND p.emp_id = #{orEmpId, jdbcType=NUMERIC}
+      </when>
+      <when test="onlyEmpId != null">
+       AND p.emp_id = #{onlyEmpId}
+      </when>
+    </choose>
+    <if test="empId != null">
+       AND p.emp_id = #{empId}
+    </if>
+    <if test="sources != null and sources.size() > 0">
+       AND p.source IN <foreach collection="sources" item="s" open="(" separator="," close=")">#{s}</foreach>
+    </if>
+    <if test="geos != null and geos.size() > 0">
+       AND p.geo_status IN <foreach collection="geos" item="g" open="(" separator="," close=")">#{g}</foreach>
+    </if>
+    <choose>
+      <when test="check == 'ANY'">AND p.punch_check IS NOT NULL</when>
+      <when test="check != null">AND p.punch_check = #{check}</when>
+    </choose>
+  </sql>
+
+  <select id="search" resultMap="row">
+    SELECT p.punch_id, p.emp_id, e.emp_no, e.emp_name, e.current_dept_id, p.work_date, p.punched_at, p.punch_type,
+           p.source, p.geo_status, p.distance_m, p.accuracy_m, p.mocked_yn, p.punch_check,
+           CASE WHEN EXISTS (SELECT 1 FROM attendance_correction c
+                              WHERE c.enter_cd = p.enter_cd AND c.emp_id = p.emp_id
+                                AND c.work_date = p.work_date AND c.status = 'APPROVED')
+                THEN 'Y' ELSE 'N' END AS corrected_yn
+    <include refid="from"/>
+     ORDER BY p.punched_at DESC, p.punch_id DESC
+    <if test="limit != null">
+    OFFSET #{offset} ROWS FETCH NEXT #{limit} ROWS ONLY
+    </if>
+  </select>
+
+  <select id="count" resultType="_int">
+    SELECT COUNT(*)
+    <include refid="from"/>
+  </select>
+</mapper>
