@@ -19,7 +19,10 @@ export interface EmployeeSearchPage { items: EmployeeSearchItem[]; total: number
 export interface EmployeeSearchQuery {
   q?: string; deptId?: number | null; includeChildren?: boolean; includeRetired?: boolean;
   /** 이 날짜(YYYY-MM-DD)까지 입사한 사람만 */
-  hiredBy?: string; page?: number; size?: number;
+  hiredBy?: string;
+  /** 이 날짜(YYYY-MM-DD)에 재직한 사람만(입사일 ≤ 날짜 ≤ 퇴직일). 지금은 퇴직한 사람도 그날 재직했으면 나온다. */
+  employedOn?: string;
+  page?: number; size?: number;
 }
 
 export interface EmployeeSearchApi {
@@ -35,6 +38,7 @@ function queryString(query: EmployeeSearchQuery): string {
   if (query.includeChildren === false) p.set('includeChildren', 'false');
   if (query.includeRetired) p.set('includeRetired', 'true');
   if (query.hiredBy) p.set('hiredBy', query.hiredBy);
+  if (query.employedOn) p.set('employedOn', query.employedOn);
   p.set('page', String(query.page ?? 0));
   p.set('size', String(query.size ?? EMPLOYEE_PAGE_SIZE));
   return p.toString();
@@ -72,7 +76,10 @@ export function createMockEmployeeSearchApi(
       const page = query.page ?? 0;
       const size = query.size ?? EMPLOYEE_PAGE_SIZE;
       const needle = (query.q ?? '').trim().toLowerCase();
-      const hits = seen.filter((e) => (query.includeRetired || !e.retireDate)
+      const on = query.employedOn;
+      const hits = seen.filter((e) => (on
+        ? e.hireDate <= on && (e.retireDate === null || on <= e.retireDate)
+        : (query.includeRetired || !e.retireDate))
         && (!query.hiredBy || e.hireDate <= query.hiredBy)
         && (query.deptId == null || e.currentDeptId === query.deptId)
         && (!needle || [e.name, e.empNo, e.currentDeptId == null ? '' : deptNames[e.currentDeptId] ?? '']

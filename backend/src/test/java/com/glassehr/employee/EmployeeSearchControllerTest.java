@@ -153,4 +153,20 @@ class EmployeeSearchControllerTest {
                 .andExpect(jsonPath("$.total").value(1000));
         verify(service, never()).list(any(), eq(true));
     }
+
+    @Test
+    void 기준일에_재직한_사원만_찾는다_퇴직자는_퇴직일까지() throws Exception {
+        EmployeeSummary retired = new EmployeeSummary(2001, "R0001", "가짜퇴직자", 10L, "STAFF", null,
+                "REGULAR", HIRE, LocalDate.of(2095, 6, 30));
+        EmployeeSummary active = new EmployeeSummary(2002, "R0002", "가짜재직자", 10L, "STAFF", null,
+                "REGULAR", HIRE, null);
+        when(service.list(eq("C001"), eq(true))).thenReturn(List.of(retired, active));
+        mvc.perform(get("/api/employees/search").param("employedOn", "2095-06-30"))
+                .andExpect(jsonPath("$.total").value(2));
+        mvc.perform(get("/api/employees/search").param("employedOn", "2095-07-01"))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].empNo").value("R0002"));
+        mvc.perform(get("/api/employees/search").param("employedOn", "2090-03-01"))
+                .andExpect(jsonPath("$.total").value(0));
+    }
 }

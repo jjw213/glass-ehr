@@ -1167,8 +1167,6 @@ select.input option { color: #1a1a1a; }
 .appt-actions { display: flex; gap: var(--gap-btn); flex-wrap: wrap; justify-content: flex-end; }
 .appt-pick { border: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .appt-pick__all { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
-.appt-pick__list { list-style: none; max-height: 220px; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 12px; padding: 4px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); }
-.appt-pick__list label { display: flex; align-items: center; gap: 6px; font-size: 13.5px; padding: 6px 4px; cursor: pointer; }
 .appt-result { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
 .appt-result__list { list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; }
 .appt-result__list li { padding: 6px 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
@@ -1337,7 +1335,6 @@ select.input option { color: #1a1a1a; }
   .appt-filters > .input { flex: 1 1 100%; }
   .appt-filters > .picker { flex: 1 1 100%; }
   .appt-table .appt-actions { order: 4; flex: 1 0 100%; justify-content: flex-end; }
-  .appt-pick__list { grid-template-columns: minmax(0, 1fr); }
   .emp-rows > div { grid-template-columns: 96px 1fr; }
   .emp-tabs button { font-size: 12.5px; }
   .emp-timeline li { grid-template-columns: 86px auto; }

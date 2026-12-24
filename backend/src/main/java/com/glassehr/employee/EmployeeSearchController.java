@@ -32,7 +32,7 @@ import org.springframework.web.bind.annotation.RestController;
  * {@link AuthUser#canSeeEmployee}(전체·관할 부서·본인). 범위 밖 사원은 검색 결과·건수·ids 조회 어디에도 나오지 않는다.
  *
  * <ul>
- *   <li>GET /api/employees/search?q=&amp;deptId=&amp;includeChildren=true&amp;includeRetired=false&amp;hiredBy=&amp;page=0&amp;size=50</li>
+ *   <li>GET /api/employees/search?q=&amp;deptId=&amp;includeChildren=true&amp;includeRetired=false&amp;hiredBy=&amp;employedOn=&amp;page=0&amp;size=50</li>
  *   <li>GET /api/employees/search?ids=1,2,3 — 이미 고른 사원의 이름표용(범위 밖 id 는 빠진다)</li>
  * </ul>
  */
@@ -73,6 +73,7 @@ public class EmployeeSearchController {
             @RequestParam(name = "includeChildren", defaultValue = "true") boolean includeChildren,
             @RequestParam(name = "includeRetired", defaultValue = "false") boolean includeRetired,
             @RequestParam(name = "hiredBy", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate hiredBy,
+            @RequestParam(name = "employedOn", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate employedOn,
             @RequestParam(name = "ids", required = false) List<Long> ids,
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "" + DEFAULT_SIZE) int size,
@@ -95,6 +96,11 @@ public class EmployeeSearchController {
             if (hiredBy != null) {
                 filter = filter.and(e -> !e.hireDate().isAfter(hiredBy));
             }
+            // 발령일처럼 그날 재직한 사람(입사일 ≤ 기준일 ≤ 퇴직일)만. 과거 날짜면 지금은 퇴직한 사람도 들어간다.
+            if (employedOn != null) {
+                filter = filter.and(e -> !e.hireDate().isAfter(employedOn)
+                        && (e.retireDate() == null || !employedOn.isAfter(e.retireDate())));
+            }
             if (deptId != null) {
                 Set<Long> scope = includeChildren ? subtree(depts, deptId) : Set.of(deptId);
                 filter = filter.and(e -> e.currentDeptId() != null && scope.contains(e.currentDeptId()));
@@ -105,7 +111,8 @@ public class EmployeeSearchController {
                         || (e.currentDeptId() != null && contains(names.get(e.currentDeptId()), needle)));
             }
         }
-        List<EmployeeSummary> hits = service.list(user.enterCd(), includeRetired || byIds).stream().filter(filter).toList();
+        List<EmployeeSummary> hits = service.list(user.enterCd(), includeRetired || byIds || employedOn != null)
+                .stream().filter(filter).toList();
         List<Item> items = hits.stream().skip((long) p * s).limit(s)
                 .map(e -> new Item(e.empId(), e.empNo(), e.name(), e.currentDeptId(),
                         e.currentDeptId() == null ? null : names.get(e.currentDeptId()), e.jobGradeCode(),

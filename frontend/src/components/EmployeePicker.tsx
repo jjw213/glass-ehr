@@ -19,6 +19,8 @@ export interface EmployeePickerProps {
   multiple?: boolean;
   /** 이 날짜(YYYY-MM-DD)까지 입사한 사람만 찾는다. */
   hiredBy?: string;
+  /** 이 날짜(YYYY-MM-DD)에 재직한 사람만 찾는다(발령일 등). */
+  employedOn?: string;
   includeRetired?: boolean;
   /** 결과에서 숨길 사원(다른 목록에 이미 든 사람 등). */
   hidden?: number[];
@@ -36,7 +38,7 @@ const DEBOUNCE_MS = 250;
 const employeeLabel = (e: Pick<EmployeeSearchItem, 'name' | 'empNo'>) => `${e.name}(${e.empNo})`;
 
 export function EmployeePicker({
-  label, value, onChange, multiple = true, hiredBy, includeRetired, hidden, disabled, required, api = defaultApi, inputId,
+  label, value, onChange, multiple = true, hiredBy, employedOn, includeRetired, hidden, disabled, required, api = defaultApi, inputId,
 }: EmployeePickerProps) {
   const autoId = useId();
   const id = inputId ?? `${autoId}-q`;
@@ -72,7 +74,7 @@ export function EmployeePicker({
     setBusy(true);
     setError(null);
     try {
-      const res = await api.search({ q: query, hiredBy, includeRetired, page: nextPage, size: EMPLOYEE_PAGE_SIZE });
+      const res = await api.search({ q: query, hiredBy, employedOn, includeRetired, page: nextPage, size: EMPLOYEE_PAGE_SIZE });
       if (r !== request.current) return;
       remember(res.items);
       setItems((prev) => (nextPage === 0 ? res.items : [...prev, ...res.items]));
@@ -92,7 +94,7 @@ export function EmployeePicker({
     return () => clearTimeout(t);
     // load 는 매 렌더 새로 만들어지므로 넣지 않는다(조건이 바뀔 때만 다시 받는다).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, q, hiredBy, includeRetired, api]);
+  }, [open, q, hiredBy, employedOn, includeRetired, api]);
 
   const nameOf = (empId: number) => { const e = known.get(empId); return e ? employeeLabel(e) : `사원 ${empId}`; };
   const toggle = (empId: number, on: boolean) => {
