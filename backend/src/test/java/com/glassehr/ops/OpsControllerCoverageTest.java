@@ -52,7 +52,7 @@ class OpsControllerCoverageTest {
                 }
             }
         }
-        assertThat(opsHandlers).isGreaterThanOrEqualTo(5);
+        assertThat(opsHandlers).isGreaterThanOrEqualTo(8);
         assertThat(wrong).isEmpty();
         // 운영자 세션 없이 부를 수 있는 운영자 API 는 로그인·로그아웃과, 해지 고객사가 받는 1회·24시간 내보내기
         // 링크(#181, 추측 불가 토큰·해시 저장·암호 zip)뿐이다.

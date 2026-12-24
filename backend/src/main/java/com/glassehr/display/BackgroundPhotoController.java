@@ -11,6 +11,7 @@ import com.glassehr.auth.ScreenExempt;
 import com.glassehr.display.BackgroundPhotoService.CompanyView;
 import com.glassehr.display.BackgroundPhotoService.LoginView;
 import com.glassehr.display.BackgroundPhotoService.MyView;
+import com.glassehr.display.BackgroundPhotoService.PhotoRef;
 import com.glassehr.tenant.EnterImageService.ImageException;
 import com.glassehr.tenant.TenantIdentifier;
 import com.glassehr.tenant.TenantModules;
@@ -166,6 +167,23 @@ public class BackgroundPhotoController {
     public ResponseEntity<byte[]> loginContent(@PathVariable String enterCd, @PathVariable String sha,
             @RequestParam(value = "size", required = false) String size, HttpServletRequest req) {
         return jpeg(service.loginContent(tenants.tenantIdOf(req), enterCd, sha, "small".equals(size)), IMMUTABLE_PRIVATE);
+    }
+
+    /** 서비스 기본 로그인 배경(#412, 회사 코드 입력 전·고객사 배경 없음). 고객사 정보 없음, 없으면 204. */
+    @GetMapping("/api/auth/default-login-background")
+    @PublicApi
+    public ResponseEntity<PhotoRef> defaultLogin() {
+        return service.serviceLogin()
+                .map(v -> ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(v))
+                .orElseGet(() -> ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build());
+    }
+
+    /** 기본 로그인 배경 본문. 주소에 내용 해시가 있어 로그인 배경 본문과 같이 1년 캐시한다. */
+    @GetMapping("/api/auth/default-login-background/{sha}")
+    @PublicApi
+    public ResponseEntity<byte[]> defaultLoginContent(@PathVariable String sha,
+            @RequestParam(value = "size", required = false) String size) {
+        return jpeg(service.serviceContent(sha, "small".equals(size)), IMMUTABLE_PRIVATE);
     }
 
     private static ResponseEntity<byte[]> jpeg(byte[] body, CacheControl cache) {

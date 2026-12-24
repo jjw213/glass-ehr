@@ -832,6 +832,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V124__pay_item.sql")).execute(dataSource);
         }
+        Integer serviceBg = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SERVICE_BACKGROUND'", Integer.class);
+        if (serviceBg == null || serviceBg == 0) {
+            // #412: 서비스 기본 로그인 배경·운영자 감사 작업 종류
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V126__service_background.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

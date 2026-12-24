@@ -85,6 +85,49 @@ public class BackgroundPhotoStore {
         return jdbc.update("DELETE FROM enter_background WHERE enter_cd = ? AND bg_kind = ?", enterCd, kind);
     }
 
+    // ---------------------------------------------------------------- 서비스 기본(#412, V126 service_background)
+
+    /** 서비스 기본 로그인 배경 정보. 고객사·법인 키 없음(운영자만 바꾼다). */
+    public Optional<Meta> service() {
+        return jdbc.query("SELECT sha256, width_px, height_px, focus_pos, dim_pct, uploaded_at FROM service_background"
+                + " WHERE bg_kind = 'LOGIN'", (rs, i) -> meta(rs, "uploaded_at")).stream().findFirst();
+    }
+
+    public Optional<byte[]> serviceContent(String sha256, boolean small) {
+        return jdbc.query("SELECT " + col(small) + " FROM service_background WHERE bg_kind = 'LOGIN' AND sha256 = ?",
+                (rs, i) -> rs.getBytes(1), sha256).stream().findFirst();
+    }
+
+    public void saveService(BackgroundPhotoProcessor.Processed p, String sha256, String focus, int dim, String actor,
+            LocalDateTime now) {
+        int updated = jdbc.update("UPDATE service_background SET large_jpeg = ?, small_jpeg = ?, sha256 = ?, width_px = ?,"
+                + " height_px = ?, focus_pos = ?, dim_pct = ?, uploaded_by = ?, uploaded_at = ? WHERE bg_kind = 'LOGIN'",
+                ps -> {
+                    bindPhoto(ps, 1, p, sha256, focus, dim);
+                    ps.setString(8, actor);
+                    ps.setTimestamp(9, Timestamp.valueOf(now));
+                });
+        if (updated > 0) {
+            return;
+        }
+        jdbc.update("INSERT INTO service_background (large_jpeg, small_jpeg, sha256, width_px, height_px, focus_pos,"
+                + " dim_pct, uploaded_by, uploaded_at, bg_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'LOGIN')", ps -> {
+                    bindPhoto(ps, 1, p, sha256, focus, dim);
+                    ps.setString(8, actor);
+                    ps.setTimestamp(9, Timestamp.valueOf(now));
+                });
+    }
+
+    /** 사진은 그대로 두고 초점·어둡게 하기만 바꾼다. 바뀐 행 수(0 이면 사진 없음). */
+    public int styleService(String focus, int dim, String actor, LocalDateTime now) {
+        return jdbc.update("UPDATE service_background SET focus_pos = ?, dim_pct = ?, uploaded_by = ?, uploaded_at = ?"
+                + " WHERE bg_kind = 'LOGIN'", focus, dim, actor, Timestamp.valueOf(now));
+    }
+
+    public int deleteService() {
+        return jdbc.update("DELETE FROM service_background WHERE bg_kind = 'LOGIN'");
+    }
+
     // ---------------------------------------------------------------- 개인
 
     public Optional<Meta> user(String enterCd, String loginId) {

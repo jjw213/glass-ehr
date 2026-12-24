@@ -187,6 +187,67 @@ class BackgroundPhotoServiceTest {
         assertThat(service.effective(user("ZA", "fake-a")).dim()).isEqualTo(55);
     }
 
+    // ---------------------------------------------------------------- 서비스 기본 로그인 배경(#412)
+
+    @Test
+    void 기본_로그인_배경은_같은_처리기로_위치_정보를_지우고_PNG_JPEG가_아니면_거부한다() throws IOException {
+        byte[] gps = BackgroundPhotoProcessorTest.withExif(jpeg(), 6);
+        String sha = service.saveService(gps, "bottom", 70, "fake-ops");
+        org.mockito.ArgumentCaptor<BackgroundPhotoProcessor.Processed> saved =
+                org.mockito.ArgumentCaptor.forClass(BackgroundPhotoProcessor.Processed.class);
+        verify(store).saveService(saved.capture(), eq(sha), eq("bottom"), eq(70), eq("fake-ops"), any());
+        byte[] mark = "FAKE-GPS-MARK".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        assertThat(BackgroundPhotoProcessorTest.contains(gps, mark)).isTrue();
+        assertThat(BackgroundPhotoProcessorTest.contains(saved.getValue().large(), mark)).isFalse();
+        assertThat(BackgroundPhotoProcessorTest.contains(saved.getValue().small(), mark)).isFalse();
+        // 회전 적용: 40×20 → 20×40, 해시는 다시 인코딩한 큰 것의 내용 해시.
+        assertThat(saved.getValue().width()).isEqualTo(20);
+        assertThat(sha).isEqualTo(com.glassehr.tenant.EnterImageService.sha256(saved.getValue().large()));
+
+        assertThatThrownBy(() -> service.saveService("GIF89a-fake".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                "center", 60, "fake-ops"))
+                .isInstanceOfSatisfying(ImageException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.UNSUPPORTED_MEDIA_TYPE));
+        assertThatThrownBy(() -> service.saveService(jpeg(), "center", 54, "fake-ops"))
+                .isInstanceOfSatisfying(ImageException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        verify(store).saveService(any(), anyString(), anyString(), anyInt(), anyString(), any());
+    }
+
+    @Test
+    void 기본_로그인_배경_조절은_사진이_있어야_하고_지우면_해시를_돌려준다() {
+        when(store.styleService(anyString(), anyInt(), anyString(), any())).thenReturn(0);
+        when(store.service()).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.saveService(null, "top", 60, "fake-ops"))
+                .isInstanceOfSatisfying(ImageException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThatThrownBy(() -> service.deleteService("fake-ops"))
+                .isInstanceOfSatisfying(ImageException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(store, never()).deleteService();
+
+        when(store.service()).thenReturn(Optional.of(meta(SHA)));
+        when(store.styleService("top", 60, "fake-ops", LocalDateTime.of(2026, 12, 24, 9, 0))).thenReturn(1);
+        assertThat(service.saveService(null, "top", 60, "fake-ops")).isEqualTo(SHA);
+        assertThat(service.deleteService("fake-ops")).isEqualTo(SHA);
+        verify(store).deleteService();
+    }
+
+    @Test
+    void 공개_기본_배경_정보에는_고객사_정보가_없고_본문은_지금_해시만() {
+        when(store.service()).thenReturn(Optional.empty());
+        when(store.serviceContent(anyString(), anyBoolean())).thenReturn(Optional.empty());
+        assertThat(service.serviceLogin()).isEmpty();
+
+        when(store.service()).thenReturn(Optional.of(new Meta(SHA, 1, 1, "top", 10, AT)));
+        when(store.serviceContent(SHA, true)).thenReturn(Optional.of(new byte[] {7}));
+        var ref = service.serviceLogin().orElseThrow();
+        assertThat(ref.url()).isEqualTo("/api/auth/default-login-background/" + SHA);
+        assertThat(ref.smallUrl()).isEqualTo("/api/auth/default-login-background/" + SHA + "?size=small");
+        assertThat(ref.dim()).isEqualTo(55); // 예전 낮은 값도 최소값으로
+        assertThat(service.serviceContent(SHA, true)).containsExactly(7);
+        assertThatThrownBy(() -> service.serviceContent("b".repeat(64), false))
+                .isInstanceOfSatisfying(ImageException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(store, never()).company(anyString(), anyString());
+    }
+
     @Test
     void 퇴직_처리하면_그_사원_계정의_개인_사진을_지운다() {
         service.onRetired(WebhookEvent.of("ZA", WebhookEventType.EMPLOYEE_RETIRED, 7L, 7L));
