@@ -2,6 +2,9 @@ package com.glassehr.attendance;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.PrivacyAccessLog;
+import com.glassehr.auth.PrivacyAccessLogger;
+import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
@@ -11,6 +14,7 @@ import com.glassehr.dataimport.ImportBatchStore.BatchView;
 import com.glassehr.dataimport.DataImportService.Confirmed;
 import com.glassehr.dataimport.DataImportService.Preview;
 import com.glassehr.tenant.TenantModules;
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -36,6 +40,7 @@ import org.springframework.web.multipart.MultipartFile;
  * <ul>
  *   <li>GET  /api/imports/external-attendance/template · POST preview · POST confirm — 일별 근태 파일 가져오기</li>
  *   <li>GET  /api/imports/external-attendance/batches · POST batches/{batchId}/undo — 묶음 기록·되돌리기(가져온 출퇴근만 지움)</li>
+ *   <li>GET  /api/imports/external-attendance/batches/{batchId}/reconciliation(/export) — 근무 집계 대조표(#358)</li>
  *   <li>GET/PUT/DELETE /api/attendance/external-import/emp-maps — 외부 사번 → 사원 매핑</li>
  *   <li>GET/PUT/DELETE /api/attendance/external-import/code-maps — 외부 근무구분·휴가종류·근태구분 → Glass HR 코드 매핑</li>
  * </ul>
@@ -48,12 +53,42 @@ public class ExternalAttendanceController {
     private final ExternalAttendanceImportTarget target;
     private final ExternalAttendanceMappingService mappings;
     private final DataImportService imports;
+    private final ExternalAttendanceReconService recon;
+    private final PrivacyAccessLogger privacyLog;
 
     public ExternalAttendanceController(ExternalAttendanceImportTarget target,
-            ExternalAttendanceMappingService mappings, DataImportService imports) {
+            ExternalAttendanceMappingService mappings, DataImportService imports,
+            ExternalAttendanceReconService recon, PrivacyAccessLogger privacyLog) {
         this.target = target;
         this.mappings = mappings;
         this.imports = imports;
+        this.recon = recon;
+        this.privacyLog = privacyLog;
+    }
+
+    /** 근무 집계 대조표(#358): 묶음의 외부 값과 지금 Glass HR 집계가 다른 칸만. 저장하지 않고 볼 때 계산한다. */
+    @RequiresPermission(Permission.EMP_READ_ALL)
+    @GetMapping("/api/imports/external-attendance/batches/{batchId}/reconciliation")
+    public ResponseEntity<ExternalAttendanceReconService.Recon> reconciliation(@PathVariable long batchId,
+            AuthUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(recon.recon(user.enterCd(), batchId));
+    }
+
+    /** 대조표 CSV. 대상 사원마다 다운로드 로그(로그를 못 남기면 파일도 나가지 않음). */
+    @RequiresPermission(Permission.EMP_READ_ALL)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.EMP_LIST, action = PrivacyAccessLog.Action.DOWNLOAD)
+    @GetMapping("/api/imports/external-attendance/batches/{batchId}/reconciliation/export")
+    public ResponseEntity<byte[]> reconciliationExport(@PathVariable long batchId, AuthUser user,
+            HttpServletRequest http) {
+        ExternalAttendanceReconService.Export x = recon.export(user.enterCd(), batchId);
+        privacyLog.logEach(user, x.empIds(), PrivacyAccessLog.Item.EMP_LIST, PrivacyAccessLog.Action.DOWNLOAD,
+                http.getRequestURI());
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(x.fileName()).build().toString())
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(x.csv().getBytes(StandardCharsets.UTF_8));
     }
 
     public record EmpMapRequest(String extEmpNo, String empNo) {
