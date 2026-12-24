@@ -7,7 +7,7 @@
  * 법인은 세션의 현재 법인(요청에 넣지 않는다). 조회 EMP_READ_ALL, 저장·삭제·가져오기 EMP_WRITE(서버가 다시 막는다).
  */
 import { call } from './http';
-import { download, upload, type ImportApi, type ImportBatch, type ImportConfirmed, type ImportPreview } from './employeeImport';
+import { download, upload, type DownloadedFile, type ImportApi, type ImportBatch, type ImportConfirmed, type ImportPreview } from './employeeImport';
 
 export interface ExtEmpMap { extEmpNo: string; empId: number; empNo: string; name: string; updatedBy: string; updatedAt: string }
 /** kind: WORK_TYPE 근무구분 | LEAVE_TYPE 휴가종류 | ATTENDANCE_TYPE 근태구분 */
@@ -28,7 +28,22 @@ export interface ExternalAttendanceApi {
   codeMaps(): Promise<ExtCodeMap[]>;
   saveCodeMap(kind: ExtCodeKind, extValue: string, targetValue: string): Promise<ExtCodeMap[]>;
   deleteCodeMap(kind: ExtCodeKind, extValue: string): Promise<ExtCodeMap[]>;
+  /** 근무 집계 대조표(#358). 서버가 볼 때마다 계산한다. */
+  reconciliation(batchId: number): Promise<Recon>;
+  exportReconciliation(batchId: number): Promise<DownloadedFile>;
 }
+
+/** 대조 항목·추정 원인(서버 ExternalAttendanceReconService.Item·Cause). */
+export type ReconItem = 'CONTRACT' | 'BASIC' | 'OVERTIME' | 'NIGHT' | 'HOLIDAY';
+export type ReconCause = 'NO_SUMMARY' | 'SUPERSEDED' | 'HOLIDAY_KIND' | 'OVERTIME_NOT_APPROVED' | 'ROUNDING' | 'BREAK' | 'WEEK_BOUNDARY' | 'UNKNOWN';
+/** 다른 칸 하나. diffMinutes = 외부 - Glass HR, glassMinutes 가 null 이면 그날 집계가 없다. */
+export interface ReconDiff {
+  empId: number; empNo: string; name: string; date: string; item: ReconItem; itemLabel: string;
+  externalMinutes: number; glassMinutes: number | null; diffMinutes: number; cause: ReconCause; causeLabel: string;
+}
+export interface ReconItemSum { item: ReconItem; itemLabel: string; externalMinutes: number; glassMinutes: number; diffMinutes: number }
+export interface ReconEmpTotal { empId: number; empNo: string; name: string; diffDays: number; items: ReconItemSum[] }
+export interface Recon { batchId: number; comparedDays: number; diffs: ReconDiff[]; totals: ReconEmpTotal[] }
 
 const IMPORT_BASE = '/imports/external-attendance';
 const MAP_BASE = '/attendance/external-import';
@@ -47,6 +62,8 @@ export const httpExternalAttendanceApi: ExternalAttendanceApi = {
   codeMaps: () => call<ExtCodeMap[]>('GET', `${MAP_BASE}/code-maps`),
   saveCodeMap: (kind, extValue, targetValue) => call<ExtCodeMap[]>('PUT', `${MAP_BASE}/code-maps`, { kind, extValue, targetValue }),
   deleteCodeMap: (kind, extValue) => call<ExtCodeMap[]>('DELETE', `${MAP_BASE}/code-maps?${new URLSearchParams({ kind, extValue })}`),
+  reconciliation: (batchId) => call<Recon>('GET', `${IMPORT_BASE}/batches/${batchId}/reconciliation`),
+  exportReconciliation: (batchId) => download(`${IMPORT_BASE}/batches/${batchId}/reconciliation/export`, `external-attendance-recon-${batchId}.csv`),
 };
 
 /** 데모·테스트용. 사원 매핑은 사번 목록(empNo → 이름)에 있는 사번만 받는다. 가져오기는 파일을 검사하지 않는다. */
@@ -95,6 +112,11 @@ export function createMemoryExternalAttendanceApi(employees: Record<string, stri
       codes = codes.filter((m) => !(m.kind === kind && m.extValue === extValue));
       return codes;
     },
+    reconciliation: async (batchId) => ({ batchId, comparedDays: 0, diffs: [], totals: [] }),
+    exportReconciliation: async (batchId) => ({
+      blob: new Blob(['﻿사번,이름,날짜,항목,외부(분),Glass HR(분),차이(분),추정 원인\r\n'], { type: 'text/csv' }),
+      filename: `external-attendance-recon-${batchId}.csv`,
+    }),
   };
 }
 
