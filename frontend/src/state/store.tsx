@@ -85,11 +85,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     displayRef.current = d;
     setSceneState(d.scene); setNightState(d.night); setDisplayLocked(d.locked); setDisplayEditable(d.editable);
   }, []);
+  // 마지막으로 서버에서 읽었거나 저장에 성공한 값. 저장 실패 시 이 값으로 되돌린다(낙관적 값으로 되돌리면 서버와 어긋날 수 있다).
+  const displayConfirmedRef = useRef<DisplayPref>(DEFAULT_DISPLAY);
+  // 세션 세대 번호. 로그인·로그아웃·세션 만료·초기 데이터 재조회 때 올려, 앞 세션에서 걸어 둔 저장 작업을 보내지도 적용하지도 않게 한다.
+  const displayGenRef = useRef(0);
+  /** 세션이 바뀌어 서버 값으로 다시 시작한다: 대기 중인 저장을 무효화하고 확인된 값으로 둔다. */
+  const resetDisplay = useCallback((d: DisplayPref) => {
+    displayGenRef.current += 1;
+    displayConfirmedRef.current = d;
+    applyDisplay(d);
+  }, [applyDisplay]);
   /** 초기 데이터와 화면 설정을 한 번에 넣어 기본 배경이 잠깐 보였다 바뀌지 않게 한다(#390). */
   const applyBoot = useCallback((boot: Bootstrap) => {
-    applyDisplay(boot.display ?? DEFAULT_DISPLAY);
+    resetDisplay(boot.display ?? DEFAULT_DISPLAY);
     setData(boot);
-  }, [applyDisplay]);
+  }, [resetDisplay]);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [enterSwitching, setEnterSwitching] = useState(false);
   const lostRef = useRef<() => void>(() => {});
@@ -120,9 +130,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!signedInRef.current) return;
     signedInRef.current = false;
     setExpectedEnter(null);
-    applyDisplay(DEFAULT_DISPLAY);
+    resetDisplay(DEFAULT_DISPLAY);
     setData(null); lostRef.current(); toast('세션이 만료됐어요. 다시 로그인해 주세요');
-  }, [toast, applyDisplay]);
+  }, [toast, resetDisplay]);
   useEffect(() => {
     setUnauthorizedHandler(sessionLost);
     return () => setUnauthorizedHandler(null);
@@ -283,11 +293,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     signedInRef.current = false;
+    displayGenRef.current += 1; // 로그아웃 요청 전에 대기 중인 저장을 막는다
     setExpectedEnter(null);
     try { await api.logout(); } catch { /* already gone */ }
-    applyDisplay(DEFAULT_DISPLAY);
+    resetDisplay(DEFAULT_DISPLAY);
     setData(null);
-  }, [applyDisplay]);
+  }, [resetDisplay]);
 
   // 결재 대기(#79): Spring 공통 결재함(GET /api/approvals/inbox)의 내 차례 문서. 화면을 옮길 때마다 다시 받아
   // 결재함에서 승인·반려한 결과가 배지·홈 카드에 반영된다. 결재 모듈이 꺼졌으면 부르지 않는다(403 방지).
@@ -346,11 +357,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (prev.scene === next.scene && prev.night === next.night) return;
     // 바로 바꿔 보여 주고 서버에 저장한다. 실패하면 이전 값으로 되돌린다.
     applyDisplay({ ...prev, ...next });
+    const gen = displayGenRef.current;
     const run = async () => {
+      if (gen !== displayGenRef.current) return; // 세션이 바뀌었으면 앞 사용자의 선택을 새 세션으로 보내지 않는다
       const saved = await guard(() => displayApi.save(next));
+      if (gen !== displayGenRef.current) return; // 응답이 오는 사이 세션이 바뀌었으면 적용하지 않는다
+      if (saved) displayConfirmedRef.current = saved;
       const cur = displayRef.current;
       if (cur.scene !== next.scene || cur.night !== next.night) return; // 그사이 또 바꿨으면 뒤 요청 결과에 맡긴다
-      applyDisplay(saved ?? prev);
+      applyDisplay(saved ?? displayConfirmedRef.current);
     };
     displaySaveRef.current = displaySaveRef.current.then(run, run);
   }, [applyDisplay, guard, toast]);

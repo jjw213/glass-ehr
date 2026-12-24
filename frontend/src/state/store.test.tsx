@@ -212,7 +212,7 @@ describe('StoreProvider 화면 설정(#390)', () => {
   });
 
   function Probe() {
-    const { data, login, scene, night, displayLocked, setDisplay, setNight, toasts } = useStore();
+    const { data, login, signOut, scene, night, displayLocked, setDisplay, setNight, toasts } = useStore();
     return (
       <>
         <p>{data ? 'in' : 'out'}|{scene}|{night ? 'night' : 'day'}|{displayLocked ? 'locked' : 'free'}</p>
@@ -220,6 +220,7 @@ describe('StoreProvider 화면 설정(#390)', () => {
         <button onClick={() => void login('C001', 'hr', '1234')}>login</button>
         <button onClick={() => setDisplay({ scene: 'dawn', night: false })}>dawn</button>
         <button onClick={() => setNight(true)}>night</button>
+        <button onClick={() => void signOut()}>logout</button>
       </>
     );
   }
@@ -276,6 +277,53 @@ describe('StoreProvider 화면 설정(#390)', () => {
     await act(async () => { host.querySelectorAll('button')[1].click(); });
     expect(host.querySelector('p')?.textContent).toBe('in|sunset|day|free');
     expect(host.querySelector('output')?.textContent).toContain('회사에서 정한 디자인을 쓰고 있어요');
+  });
+
+  it('앞 저장이 끝나기 전에 연달아 바꾼 두 요청이 모두 실패하면 마지막으로 서버에서 확인한 값으로 되돌린다', async () => {
+    const pending: Array<() => void> = [];
+    const save = vi.spyOn(displayApi, 'save').mockImplementation(() => new Promise((_, reject) => {
+      pending.push(() => reject(new ApiError(500, '저장 실패')));
+    }));
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await act(async () => { host.querySelectorAll('button')[1].click(); });
+    await act(async () => { host.querySelectorAll('button')[2].click(); });
+    expect(host.querySelector('p')?.textContent).toBe('in|dawn|night|free');
+    await act(async () => { pending[0](); });
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => { pending[1](); });
+    expect(host.querySelector('p')?.textContent).toBe('in|sunset|day|free');
+  });
+
+  it('앞 저장이 성공하고 뒤 저장이 실패하면 성공한 값으로 되돌린다', async () => {
+    const pending: Array<(ok: boolean) => void> = [];
+    vi.spyOn(displayApi, 'save').mockImplementation((p) => new Promise((resolve, reject) => {
+      pending.push((ok) => (ok ? resolve({ ...p, locked: false, editable: true }) : reject(new ApiError(500, '저장 실패'))));
+    }));
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await act(async () => { host.querySelectorAll('button')[1].click(); });
+    await act(async () => { host.querySelectorAll('button')[2].click(); });
+    await act(async () => { pending[0](true); });
+    await act(async () => { pending[1](false); });
+    expect(host.querySelector('p')?.textContent).toBe('in|dawn|day|free');
+  });
+
+  it('로그아웃하면 앞 세션에서 대기 중인 저장을 보내지 않고 이전 응답도 적용하지 않는다', async () => {
+    const pending: Array<() => void> = [];
+    vi.spyOn(api, 'logout').mockResolvedValue();
+    const save = vi.spyOn(displayApi, 'save').mockImplementation((p) => new Promise((resolve) => {
+      pending.push(() => resolve({ ...p, locked: false, editable: true }));
+    }));
+    await signIn({ scene: 'sunset', night: false, locked: false, editable: true });
+    await act(async () => { host.querySelectorAll('button')[1].click(); });
+    await act(async () => { host.querySelectorAll('button')[2].click(); });
+    await act(async () => { host.querySelectorAll('button')[3].click(); });
+    expect(host.querySelector('p')?.textContent).toBe('out|sunset|day|free');
+    // 다른 계정으로 다시 로그인한 뒤 앞 세션의 첫 응답이 늦게 도착한다.
+    await act(async () => { host.querySelectorAll('button')[0].click(); });
+    expect(host.querySelector('p')?.textContent).toBe('in|sunset|day|free');
+    await act(async () => { pending[0](); });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('p')?.textContent).toBe('in|sunset|day|free');
   });
 
   it('회사가 고정하면 회사 값을 쓰고 바꾸지 않는다', async () => {
