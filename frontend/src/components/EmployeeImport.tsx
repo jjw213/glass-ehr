@@ -134,9 +134,14 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
                       <td className="num table__main" data-label="행">{r.rowNo}</td>
                       {preview.shownColumns.map((c) => <td key={c} data-label={c}>{r.values[c] ?? ''}</td>)}
                       <td>
-                        {r.errors.length === 0 ? <Badge tone="green">정상</Badge> : (
+                        {r.errors.length > 0 ? (
                           <ul className="import-errors">{r.errors.map((m) => <li key={m}>{m}</li>)}</ul>
-                        )}
+                        ) : (r.warnings?.length ?? 0) > 0 ? (
+                          <>
+                            <Badge tone="amber">확인 필요</Badge>
+                            <ul className="import-errors">{r.warnings!.map((m) => <li key={m}>{m}</li>)}</ul>
+                          </>
+                        ) : <Badge tone="green">정상</Badge>}
                       </td>
                     </tr>
                   ))}

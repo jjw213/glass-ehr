@@ -68,6 +68,10 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'OVERTIME_POST_APPROVAL_LINE', label: '사후 신청 결재선(0=사전과 같음, 1=사후용 따로)', group: '연장·휴일근로 신청', unit: '', min: 0, max: 1, defaultValue: 0 },
   // #356: 외부 근태 가져오기에서 같은 날 직접 찍은 기록과 가져온 기록이 함께 있을 때
   { key: 'ATTENDANCE_IMPORT_PUNCH_CONFLICT', label: '가져온 출퇴근과 직접 찍은 기록이 겹칠 때(0=가져온 기록 사용, 1=직접 찍은 기록 우선, 2=오류)', group: '운영 설정', unit: '', min: 0, max: 2, defaultValue: 0 },
+  { key: 'ATTENDANCE_IMPORT_OVERTIME_APPROVAL', label: '가져온 연장·휴일근로 승인(0=승인 열 Y면 승인된 신청으로 등록, 1=가져오지 않음, 2=가져온 날은 미승인 표시 안 함)', group: '운영 설정', unit: '', min: 0, max: 2, defaultValue: 0 },
+  { key: 'ATTENDANCE_IMPORT_DEEMED', label: '가져온 간주 날(0=그 날만 간주 인정, 1=근무정책이 간주인 사원만 허용)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
+  { key: 'ATTENDANCE_IMPORT_LEAVE_DEDUCT', label: '가져온 휴가의 잔여(0=잔여에서 차감, 1=차감 없이 기록만)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
+  { key: 'ATTENDANCE_IMPORT_LEAVE_SHORTAGE', label: '가져온 휴가의 잔여가 모자랄 때(0=그 행 거부, 1=경고 후 확정 허용)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
   // #371: 문서 종류별 법인 로고·직인 표시(1=표시, 0=안 함)와 셀프 발급 직인 포함. 서버 EnterSettingKey 와 같은 값.
   { key: 'DOC_LOGO_EMPLOYMENT_CERT', label: '재직증명서 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
   { key: 'DOC_SEAL_EMPLOYMENT_CERT', label: '재직증명서 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },

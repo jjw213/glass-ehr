@@ -70,7 +70,10 @@ public final class CodeReferences {
             // 근태 구분 신청(#374 V117)도 신청한 근태코드를 남긴다.
             Map.entry(CodeGroups.ATTENDANCE_TYPE, List.of(new Ref("attendance_exception_request", "근태 예외 신청",
                     List.of("exception_code"), "work_date", "근무일"),
-                    new Ref("attendance_type_request", "근태 구분 신청", List.of("type_code"), "from_date", "시작일"))),
+                    new Ref("attendance_type_request", "근태 구분 신청", List.of("type_code"), "from_date", "시작일"),
+                    // 근태 구분 사용 기록(#357 V119, 출장·외근·재택·교육 등)
+                    new Ref("attendance_type_use", "근태 구분 사용 기록", List.of("attendance_type_code"), "work_date",
+                            "근무일"))),
             Map.entry(CodeGroups.FAMILY_RELATION,
                     List.of(new Ref("hr_family", "가족 정보", List.of("relation_code"), "birth_date", "생년월일"))),
             Map.entry(CodeGroups.SCHOOL_TYPE, List.of(new Ref("hr_education", "학력 정보", List.of("school_type_code"),

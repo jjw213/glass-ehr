@@ -149,6 +149,10 @@ public class LeaveService {
         if (!MATERNITY.equals(req.leaveTypeCode()) && ChronoUnit.DAYS.between(start, end) >= MAX_REQUEST_DAYS) {
             throw AttendanceException.badRequest("한 번에 " + MAX_REQUEST_DAYS + "일 이내로 신청해 주세요");
         }
+        if (req.unit() == LeaveRequest.Unit.HOUR) {
+            // 시간 단위는 지금 외부 근태 가져오기(#357)만 넣는다. 신청 화면의 시간 단위 신청은 따로 만든다.
+            throw AttendanceException.badRequest("시간 단위 휴가는 아직 신청할 수 없어요");
+        }
         boolean half = req.unit() != LeaveRequest.Unit.DAY;
         if (half && !start.equals(end)) {
             throw AttendanceException.badRequest("반차는 하루만 신청할 수 있어요");
@@ -215,6 +219,17 @@ public class LeaveService {
                 if (!p.date().isBefore(t.getFromDate()) && !p.date().isAfter(t.getToDate())
                         && AttendanceTypeRequestService.leaveOverlaps(p.kind(), t.getUnit(), t.getHalfPart())) {
                     throw AttendanceException.conflict(p.date() + "에 결재 중이거나 승인된 근태 구분 신청과 겹쳐요");
+                }
+            }
+        }
+        // 외부 근태 가져오기(#357)로 넣은 근태 구분(attendance_type_use)도 같은 기준으로 본다 — 가져온 뒤 신청해도 거부해야
+        // 집계가 휴가 구간을 근태 구분 근무로 다시 채우지 않는다(#399 리뷰). 가져온 시간 단위는 시각이 없어 그날 모두 겹친다.
+        for (DailyWorkSummaryMapper.TypeUse u : workHours.typeUses(enterCd, empId, start, end)) {
+            for (PlannedDay p : planned) {
+                if (p.date().equals(u.workDate()) && AttendanceTypeRequestService.leaveOverlaps(p.kind(),
+                        ExternalAttendanceImportTarget.recognitionUnit(u.useUnit()),
+                        ExternalAttendanceImportTarget.halfPart(u.useUnit()))) {
+                    throw AttendanceException.conflict(p.date() + "에 외부 근태 가져오기로 넣은 근태 구분과 겹쳐요");
                 }
             }
         }
@@ -835,7 +850,7 @@ public class LeaveService {
         return new LeaveDays(s.movePointRight(scale).longValueExact(), BigDecimal.TEN.pow(scale).longValueExact());
     }
 
-    private static LeaveRequest.ProcessType processType(CommonCode code) {
+    static LeaveRequest.ProcessType processType(CommonCode code) {
         String p = code.getProcessType();
         if ("ANNUAL".equals(p) || "STATUTORY".equals(p) || "COMPANY".equals(p) || "UNPAID".equals(p)) {
             return LeaveRequest.ProcessType.valueOf(p);
@@ -844,7 +859,7 @@ public class LeaveService {
     }
 
     /** 연차는 유급휴가(근로기준법 제60조 제1항). 약정휴가는 설정, 무급휴가는 무급. 법정휴가는 날마다 따로 정한다. */
-    private static boolean paid(LeaveRequest.ProcessType process, AttendanceLeaveType setting, CommonCode code) {
+    static boolean paid(LeaveRequest.ProcessType process, AttendanceLeaveType setting, CommonCode code) {
         return switch (process) {
             case ANNUAL -> true;
             case UNPAID, STATUTORY -> false;

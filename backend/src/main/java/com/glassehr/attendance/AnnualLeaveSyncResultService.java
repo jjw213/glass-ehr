@@ -149,6 +149,7 @@ public class AnnualLeaveSyncResultService {
             switch (r.entryType()) {
                 case "ACCRUAL" -> accruals.put(key(r), r);
                 case "USE" -> used.merge(key(r), days(r), LeaveDays::plus);
+                case "USE_CANCEL" -> used.merge(key(r), LeaveDays.ZERO.minus(days(r)), LeaveDays::plus); // V119
                 case "EXPIRE" -> expired.merge(key(r), days(r), LeaveDays::plus);
                 default -> {
                     // SETTLEMENT: 발생분에 묶이지 않는 퇴직 정산 행. 목록에만 보인다.

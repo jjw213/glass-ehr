@@ -44,7 +44,10 @@ public class DataImportService {
     }
 
     /** 한 행 검사 결과. rowNo 는 파일의 줄 번호(머리글이 1행). values 는 보여 줄 열(머리글 이름 → 칸 글자)만. */
-    public record RowResult(int rowNo, Map<String, String> values, List<String> errors) {
+    public record RowResult(int rowNo, Map<String, String> values, List<String> errors, List<String> warnings) {
+        public RowResult(int rowNo, Map<String, String> values, List<String> errors) {
+            this(rowNo, values, errors, List.of());
+        }
     }
 
     /** 미리보기. fileErrors(머리글·행 수 등)나 행 오류가 하나라도 있으면 확정할 수 없다. */
@@ -247,7 +250,7 @@ public class DataImportService {
                     values.put(c.label(), row.text(c));
                 }
             }
-            results.add(new RowResult(row.rowNo(), values, List.copyOf(row.errors())));
+            results.add(new RowResult(row.rowNo(), values, List.copyOf(row.errors()), List.copyOf(row.warnings())));
         }
         return new Parsed<>(new Preview(dataRows.size(), errorRows, errorRows == 0, fileErrors, shown, results),
                 items);
