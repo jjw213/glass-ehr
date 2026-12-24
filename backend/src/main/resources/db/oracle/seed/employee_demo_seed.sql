@@ -175,3 +175,15 @@ INSERT INTO approval_template (enter_cd, request_type, valid_from, valid_to, cre
 INSERT INTO approval_template_step (enter_cd, template_id, step_no, approver_kind, approver_ref, skip_if_self)
     SELECT 'C001', template_id, 1, 'DEPT_HEAD', NULL, 'Y' FROM approval_template
     WHERE enter_cd = 'C001' AND request_type = 'ATTENDANCE_EXCEPTION_CANCEL';
+
+-- 근태 구분 신청(출장·외근·재택·교육 등, #374 V117)과 그 취소 결재선: 소속 부서장 1단계(본인이 부서장이면 건너뜀)
+INSERT INTO approval_template (enter_cd, request_type, valid_from, valid_to, created_by)
+    VALUES ('C001', 'ATTENDANCE_TYPE_REQUEST', DATE '2026-01-01', NULL, 'seed');
+INSERT INTO approval_template_step (enter_cd, template_id, step_no, approver_kind, approver_ref, skip_if_self)
+    SELECT 'C001', template_id, 1, 'DEPT_HEAD', NULL, 'Y' FROM approval_template
+    WHERE enter_cd = 'C001' AND request_type = 'ATTENDANCE_TYPE_REQUEST';
+INSERT INTO approval_template (enter_cd, request_type, valid_from, valid_to, created_by)
+    VALUES ('C001', 'ATTENDANCE_TYPE_CANCEL', DATE '2026-01-01', NULL, 'seed');
+INSERT INTO approval_template_step (enter_cd, template_id, step_no, approver_kind, approver_ref, skip_if_self)
+    SELECT 'C001', template_id, 1, 'DEPT_HEAD', NULL, 'Y' FROM approval_template
+    WHERE enter_cd = 'C001' AND request_type = 'ATTENDANCE_TYPE_CANCEL';

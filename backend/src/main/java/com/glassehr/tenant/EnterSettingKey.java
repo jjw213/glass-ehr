@@ -60,6 +60,24 @@ public enum EnterSettingKey {
     CONTRACT_EDELIVERY_REMIND_MAX("glassehr.contract.e-delivery-remind-max", "근로계약서 미확인 재알림 최대 횟수", "회",
             0, 30),
     /**
+     * 연장·휴일근로 신청 시점(#372, 0 = 사전 신청만, 1 = 사후 신청도 허용). 회사 운영 설정이다(기본 0).
+     * 사후 신청도 당사자 합의(근로기준법 제53조 제1항)의 증빙이며, 1주 한도 검사는 사전과 똑같이 승인 때 한다.
+     */
+    OVERTIME_REQUEST_TIMING("glassehr.overtime.request-timing", "신청 시점(0=사전만, 1=사후도 허용)", "", 0, 1,
+            Groups.OVERTIME, 1, false),
+    /** 사후 신청 기한(#372): 근무일로부터 이 일수 이내. 0 이면 근무일 당일만. 회사 운영 설정이다(기본 7). */
+    OVERTIME_POST_DEADLINE_DAYS("glassehr.overtime.post-deadline-days", "사후 신청 기한(근무일로부터)", "일", 0, 31,
+            Groups.OVERTIME, 1, false),
+    /** 출퇴근 기록이 없는 날의 사후 신청(#372, 0 = 거부, 1 = 허용하되 결재 화면에 "기록 없음" 경고). 기본 0. */
+    OVERTIME_POST_NO_RECORD("glassehr.overtime.post-no-record", "기록 없는 날 사후 신청(0=거부, 1=허용·경고)", "", 0, 1,
+            Groups.OVERTIME, 1, false),
+    /**
+     * 사후 신청 결재선(#372, 0 = 사전 신청과 같은 결재선, 1 = 사후 신청용 결재선). 1 이면 공통 결재의 결재선 지정에서
+     * 신청 유형 '연장·휴일근로(사후)'에 정한 결재선을 쓴다. 기본 0.
+     */
+    OVERTIME_POST_APPROVAL_LINE("glassehr.overtime.post-approval-line", "사후 신청 결재선(0=사전과 같음, 1=사후용 따로)",
+            "", 0, 1, Groups.OVERTIME, 1, false),
+    /**
      * 외부 근태 가져오기(#356)에서 같은 날 직접 찍은 웹·모바일 기록과 가져온 기록이 함께 있을 때. 회사가 정하는 운영 설정이다.
      * 0 = 가져온 기록 사용(직접 찍은 기록은 남기고 집계에서 뺌), 1 = 직접 찍은 기록 우선(가져온 행 건너뜀), 2 = 그 행을 오류로 막음.
      */
@@ -97,6 +115,17 @@ public enum EnterSettingKey {
     DESIGN_NIGHT("glassehr.design.night", "기본 야간 모드(1=켬, 0=끔)", "", 0, 1, "화면 디자인"),
     DESIGN_PERSONAL_ALLOWED("glassehr.design.personal-allowed", "개인 변경 허용(1=허용, 0=회사 디자인으로 고정)", "",
             0, 1, "화면 디자인");
+
+    /**
+     * 화면 묶음 이름(#372 연장·휴일근로 신청). enum 상수 인자에서 쓸 수 있도록 중첩 클래스에 둔다
+     * (enum 자신의 static 필드는 상수보다 뒤에 선언돼 앞에서 참조할 수 없다).
+     */
+    static final class Groups {
+        static final String OVERTIME = "연장·휴일근로 신청";
+
+        private Groups() {
+        }
+    }
 
     final String property;
     final String label;

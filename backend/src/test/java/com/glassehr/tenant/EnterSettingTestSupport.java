@@ -31,6 +31,10 @@ public final class EnterSettingTestSupport {
         m.put(EnterSettingKey.COMP_LEAVE_VALID_DAYS, 365);
         m.put(EnterSettingKey.PASSWORD_MIN_LENGTH, 8);
         m.put(EnterSettingKey.CONTRACT_EDELIVERY_REMIND_MAX, 3);
+        m.put(EnterSettingKey.OVERTIME_REQUEST_TIMING, 0);
+        m.put(EnterSettingKey.OVERTIME_POST_DEADLINE_DAYS, 7);
+        m.put(EnterSettingKey.OVERTIME_POST_NO_RECORD, 0);
+        m.put(EnterSettingKey.OVERTIME_POST_APPROVAL_LINE, 0);
         m.put(EnterSettingKey.ATTENDANCE_IMPORT_PUNCH_CONFLICT, 0);
         m.putAll(values);
         // 기본 mock 저장소는 findEffective 에 Optional.empty() 를 돌려준다 = 법인 값 없음 → 기본값.

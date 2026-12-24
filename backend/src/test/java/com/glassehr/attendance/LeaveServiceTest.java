@@ -70,6 +70,7 @@ class LeaveServiceTest {
     private LeaveService service;
     private StatutoryLeaveLegalRates rates;
     private FamilyLeaveService familyLeave;
+    private final AttendanceTypeRequestRepository typeRequests = mock(AttendanceTypeRequestRepository.class);
     private Employee emp;
     private final List<LeaveRequestDay> savedDays = new ArrayList<>();
 
@@ -111,7 +112,7 @@ class LeaveServiceTest {
         when(emp.getGender()).thenReturn("F");
         service = new LeaveService(requests, days, employees, codes, leaveTypes, workHours,
                 new AnnualLeaveUsage(ledger, requests, days), approvals, new WorkPeriodGuard(store), rates,
-                familyLeave, mock(LeaveGrantService.class), Clock.fixed(NOW, ZoneOffset.UTC));
+                familyLeave, mock(LeaveGrantService.class), typeRequests, Clock.fixed(NOW, ZoneOffset.UTC));
         leaveType("AL", "연차", "ANNUAL", null, false, null);
         leaveType("FAM", "경조사", "COMPANY", true, false, new BigDecimal("2"));
         leaveType("SICK", "병가", "UNPAID", false, true, null);
@@ -577,6 +578,22 @@ class LeaveServiceTest {
         assertThat(savedDays.get(0).getLeaveMinutes()).isEqualTo(240);
         assertThatThrownBy(() -> service.request(self, req("AL", LeaveRequest.Unit.HALF_AM, MON, MON.plusDays(1))))
                 .satisfies(t -> assertStatus(t, HttpStatus.BAD_REQUEST));
+    }
+
+    @Test
+    void 같은_날_근태_구분_신청과_겹치는_휴가는_거부하고_다른_반은_받는다() {
+        // 화요일 오전 반일 출장(결재 중·승인) — 근태 구분 신청 쪽 겹침 규칙과 같다(#397 리뷰).
+        LocalDate tue = MON.plusDays(1);
+        AttendanceTypeRequest trip = new AttendanceTypeRequest(ENTER, 5L, "BIZ_TRIP", tue, tue,
+                com.glassehr.code.WorkRecognition.Unit.HALF_DAY, AttendanceTypeRequest.HalfPart.AM, null, null,
+                "부산", "출장", null, null, MON.atStartOfDay());
+        when(typeRequests.findOverlapping(eq(ENTER), eq(5L), any(), any(), eq(AttendanceTypeRequestService.ACTIVE)))
+                .thenReturn(List.of(trip));
+        assertThatThrownBy(() -> service.request(self, req("AL", LeaveRequest.Unit.DAY, MON, tue)))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> service.request(self, req("AL", LeaveRequest.Unit.HALF_AM, tue, tue)))
+                .satisfies(t -> assertStatus(t, HttpStatus.CONFLICT));
+        assertThat(service.request(self, req("AL", LeaveRequest.Unit.HALF_PM, tue, tue)).days()).isEqualTo("1/2");
     }
 
     @Test

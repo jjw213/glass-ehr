@@ -758,6 +758,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V116__attendance_type_detail.sql")).execute(dataSource);
         }
+        Integer typeRequest = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATTENDANCE_TYPE_REQUEST'", Integer.class);
+        if (typeRequest == null || typeRequest == 0) {
+            // #374: 근태 구분 신청·취소 요청
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V117__attendance_type_request.sql")).execute(dataSource);
+        }
         Integer displayPref = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'USER_DISPLAY_PREF'", Integer.class);
         if (displayPref == null || displayPref == 0) {
@@ -768,6 +775,13 @@ public class OracleItSchemaConfig {
         // #343: 휴가 부여 관리 화면 메뉴·화면 권한 행. 스크립트가 이미 있는 행을 건너뛰므로 매번 돌려도 된다.
         new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V111__leave_grants_screen.sql"))
                 .execute(dataSource);
+        Integer overtimePost = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'OVERTIME_REQUEST' AND column_name = 'POST_YN'", Integer.class);
+        if (overtimePost == null || overtimePost == 0) {
+            // #372: 연장·휴일근로 사후 신청 구분
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V115__overtime_post_request.sql"))
+                    .execute(dataSource);
+        }
         Integer extImport = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'ATT_IMPORT_CODE_MAP'", Integer.class);
         if (extImport == null || extImport == 0) {

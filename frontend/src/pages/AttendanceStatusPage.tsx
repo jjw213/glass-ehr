@@ -209,7 +209,10 @@ function TeamStatus({ api, save }: { api: AttendanceStatusApi; save: (f: Downloa
                     <tr key={e.empId}>
                       <td className="hide-sm"><code>{e.empNo}</code></td>
                       <td className="table__main">{e.name}</td>
-                      <td><Badge tone={STATUS_TONE[e.status]}>{e.status === 'LEAVE' && e.leaveName ? e.leaveName : TODAY_LABEL[e.status]}</Badge></td>
+                      <td>
+                        <Badge tone={STATUS_TONE[e.status]}>{e.status === 'LEAVE' && e.leaveName ? e.leaveName : TODAY_LABEL[e.status]}</Badge>
+                        {e.typeName && <> <Badge tone="neutral">{e.typeName}</Badge></>}
+                      </td>
                       <td className="num" data-label="출근">{timeOf(e.firstIn) || '—'}</td>
                       <td className="num" data-label="퇴근">{timeOf(e.lastOut) || '—'}</td>
                     </tr>
@@ -224,7 +227,7 @@ function TeamStatus({ api, save }: { api: AttendanceStatusApi; save: (f: Downloa
       <Card i={2}>
         <CardHead
           title="월간 근태표"
-          sub="칸: 근무시간(연장) · 휴가 · ! 퇴근 기록 없음"
+          sub="칸: 근무시간(연장) · 휴가·근태 구분 · ! 퇴근 기록 없음"
           right={(
             <div className="toolbar">
               <MonthNav month={month} onChange={setMonth} />
@@ -250,6 +253,7 @@ function TeamStatus({ api, save }: { api: AttendanceStatusApi; save: (f: Downloa
                       <td key={d.date} className={cx('num', d.dayKind !== 'WORKDAY' && d.dayKind && 'off', d.provisional && 'provisional')} title={`${e.name} ${d.date}${d.provisional ? ' 미확정(계산 전)' : ''}`}>
                         {d.workedMinutes ? <>{hm(d.workedMinutes)}{d.overtimeMinutes ? <span className="att-cal__ot"> ({hm(d.overtimeMinutes)})</span> : null}</> : null}
                         {d.leaveName ? <span className={cx('att-cal__leave', d.leavePending && 'pending')}>{d.leaveName}</span> : null}
+                        {d.typeName ? <span className="att-cal__leave">{d.typeName}</span> : null}
                         {d.missingOut && <span className="att-month__warn" aria-label="퇴근 기록 없음">!</span>}
                       </td>
                     ))}
