@@ -351,9 +351,9 @@ public class WorkHoursService {
                 Set<String> exceptionIssues = new LinkedHashSet<>();
                 boolean employed = !d.isBefore(employee.getHireDate())
                         && (employee.getRetireDate() == null || !d.isAfter(employee.getRetireDate()));
-                // 가져온 간주 날(#357)과 종일 '근무일정대로 인정' 근태 구분(출장 등)도 그 날만 간주로 계산한다.
-                boolean scheduleDay = (imported != null && "Y".equals(imported.deemedYn()))
-                        || uses.stream().anyMatch(u -> "DAY".equals(u.useUnit()) && "SCHEDULE".equals(u.workRecognition()));
+                // 가져온 간주 날(#357)은 그 날만 간주로 계산한다. 가져온 근태 구분은 아래에서 신청 구분과 같이
+                // 코드의 근무 인정 방식(간주·기록대로·근무 아님)으로 반영한다.
+                boolean scheduleDay = imported != null && "Y".equals(imported.deemedYn());
                 if (scheduleDay || (recordPolicy != null
                         && recordPolicy.recordMode() == AttendanceRecordPolicyService.RecordMode.SCHEDULE)) {
                     // 간주(#285): 출퇴근 기록과 관계없이 근무일정의 소정근로시간대로 일한 것으로 본다. 휴일·휴무일·
@@ -383,21 +383,21 @@ public class WorkHoursService {
                     if (recordPolicy != null && deemed != null && employed) {
                         punchPolicy(recordPolicy, shift, deemed, work, issues);
                     }
-                    // 반일·시간 '근무일정대로 인정' 근태 구분(#357): 근무일정의 그 부분을 실근로로 더한다(겹치면 계산기가 합친다).
-                    if (scheduledDay && employed) {
-                        for (DailyWorkSummaryMapper.TypeUse u : uses) {
-                            Interval part = "SCHEDULE".equals(u.workRecognition())
-                                    ? schedulePart(pattern.get(), d, breaks, u) : null;
-                            if (part != null) {
-                                work.add(part);
-                            }
-                        }
-                    }
                 }
                 List<ApprovedWorkTypes.Day> types = employed && deemed != null
                         ? typesByDate.getOrDefault(d, List.of()) : List.of();
-                if (!types.isEmpty()) {
+                List<DailyWorkSummaryMapper.TypeUse> importedTypes = employed && deemed != null ? uses : List.of();
+                if (!types.isEmpty() || !importedTypes.isEmpty()) {
                     List<TypeCover> covers = new ArrayList<>();
+                    // 가져온 근태 구분(#357): 덮는 구간은 근무일정의 그 부분(종일·반일·시업부터 시간)이고 휴게 제외
+                    // 소정근로 분을 넘지 않으므로 간주여도 그대로 인정한다(근로기준법 제58조 제1항).
+                    for (DailyWorkSummaryMapper.TypeUse u : importedTypes) {
+                        Interval c = importedCovered(pattern.get(), d, breaks, u);
+                        if (c != null && u.workRecognition() != null) {
+                            covers.add(new TypeCover(c, c, WorkRecognition.valueOf(u.workRecognition()),
+                                    "Y".equals(u.recordExemptYn())));
+                        }
+                    }
                     for (ApprovedWorkTypes.Day t : types) {
                         Interval c = typeCovered(t, pattern.get().spec(), d, breaks, contract);
                         if (c != null && t.recognition() != null) {
@@ -538,19 +538,20 @@ public class WorkHoursService {
      * 간주 실적과 타각 정책의 미타각 출근 간주·지각·조퇴 기준으로 쓴다(#285, 회사 운영 설정 — 법정 수치 없음).
      */
     /**
-     * 반일·시간 근태 구분이 덮는 근무일정 부분(#357). 오전반일 = 앞 절반, 오후반일 = 뒤 절반, 시간 = 시업부터 그 분만큼
-     * (휴게 제외). 근무일정 계산은 반차와 같은 {@link #deemedWork}로 나머지를 뺀다. 종일은 null(간주로 따로 계산).
+     * 가져온 근태 구분(#357)이 덮는 근무일정 부분. 종일 = 근무일정 전체, 오전반일 = 앞 절반, 오후반일 = 뒤 절반
+     * (신청 구분 {@link #typeCovered}와 같은 절반), 시간 = 시업부터 그 분만큼(휴게 제외, 소정근로 분까지).
+     * 근무일정 계산은 반차와 같은 {@link #deemedWork}로 나머지를 뺀다(회사 운영 설정 — 법정 수치 없음).
      */
-    static Interval schedulePart(WorkPattern pattern, LocalDate d, List<Interval> breaks,
+    static Interval importedCovered(WorkPattern pattern, LocalDate d, List<Interval> breaks,
             DailyWorkSummaryMapper.TypeUse u) {
         int contract = pattern.getDailyContractMinutes();
-        int half = contract - contract / 2;
+        int other = contract - contract / 2;
         Leave rest = switch (u.useUnit()) {
-            case "HALF_AM" -> new Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_PM, half, false);
-            case "HALF_PM" -> new Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_AM, half, false);
+            case "HALF_AM" -> new Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_PM, other, true);
+            case "HALF_PM" -> new Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_AM, other, true);
             case "HOUR" -> u.useMinutes() == null || u.useMinutes() >= contract ? null
-                    : new Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_PM, contract - u.useMinutes(), false);
-            default -> new Leave(WorkHoursCalculator.LeaveKind.FULL_DAY, contract, false);
+                    : new Leave(WorkHoursCalculator.LeaveKind.HALF_DAY_PM, contract - u.useMinutes(), true);
+            default -> null;
         };
         return deemedWork(pattern.spec(), d, breaks, rest);
     }

@@ -94,6 +94,24 @@ public class AnnualLeaveUsage {
      * 가져온 휴가를 되돌릴 때(#357) 그 신청의 USE 행마다 같은 발생분·일수의 사용 취소(USE_CANCEL) 행을 더한다.
      * 원장은 추가만 한다(V079). 호출 측이 사원 행을 잠근다. 더한 행 수.
      */
+    /**
+     * 확정 전 잔여 검사(#357): 다시 가져오면 되돌릴 신청 r 의 USE 행을 같은 발생분 잔여에 돌려놓는다({@link #cancelUse}와
+     * 같은 행을 쓴다). 원장은 바꾸지 않는다.
+     */
+    void restoreUse(LeaveRequest r, List<Pool> pools) {
+        String by = "LEAVE-" + r.getRequestId();
+        for (LedgerRow u : ledger.findEntries(r.getEnterCd(), r.getEmpId())) {
+            if ("USE".equals(u.entryType()) && by.equals(u.createdBy())) {
+                for (Pool p : pools) {
+                    if (p.accrualKind.equals(u.accrualKind()) && p.grantDate.equals(u.grantDate())) {
+                        p.remaining = p.remaining.plus(new LeaveDays(u.daysNum(), u.daysDen()));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     int cancelUse(LeaveRequest r, LocalDateTime now) {
         String by = "LEAVE-" + r.getRequestId();
         int n = 0;

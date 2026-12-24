@@ -197,11 +197,12 @@
       <arg column="use_unit" javaType="java.lang.String"/>
       <arg column="use_minutes" javaType="java.lang.Integer"/>
       <arg column="work_recognition" javaType="java.lang.String"/>
+      <arg column="record_exempt_yn" javaType="java.lang.String"/>
     </constructor>
   </resultMap>
 
   <select id="findTypeUses" resultMap="typeUse">
-    SELECT u.work_date, u.use_unit, u.use_minutes, d.work_recognition
+    SELECT u.work_date, u.use_unit, u.use_minutes, d.work_recognition, d.record_exempt_yn
       FROM attendance_type_use u
       JOIN attendance_type_detail d ON d.enter_cd = u.enter_cd AND d.code = u.attendance_type_code
      WHERE u.enter_cd = #{enterCd}

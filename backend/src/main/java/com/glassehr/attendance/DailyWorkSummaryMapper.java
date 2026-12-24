@@ -63,8 +63,9 @@ public interface DailyWorkSummaryMapper {
             java.time.LocalDateTime breakEndAt, String overtimeApprovedYn) {
     }
 
-    /** useUnit DAY·HALF_AM·HALF_PM·HOUR, workRecognition SCHEDULE·RECORD·NONE. */
-    record TypeUse(LocalDate workDate, String useUnit, Integer useMinutes, String workRecognition) {
+    /** useUnit DAY·HALF_AM·HALF_PM·HOUR, workRecognition SCHEDULE·RECORD·NONE, recordExemptYn 출퇴근 기록 면제(Y/N). */
+    record TypeUse(LocalDate workDate, String useUnit, Integer useMinutes, String workRecognition,
+            String recordExemptYn) {
     }
 
     /** 출퇴근 기록 중 집계에 쓰는 값. type 은 {@link AttendancePunch.Type} 이름(IN/OUT). */

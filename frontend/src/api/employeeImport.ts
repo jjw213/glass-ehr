@@ -6,7 +6,8 @@ import { csrfHeader, notifyIfUnauthorized } from './http';
 import { ApiError } from './types';
 
 /** 행 확인용 값은 서버가 정한 열(shownColumns)만 온다. 주민등록번호·주소 등은 오지 않는다. */
-export interface ImportRow { rowNo: number; values: Record<string, string | null>; errors: string[] }
+/** warnings: 확정은 막지 않지만 담당자가 봐야 하는 내용(예: 외부 근태 가져오기의 휴가 잔여 부족 경고). */
+export interface ImportRow { rowNo: number; values: Record<string, string | null>; errors: string[]; warnings?: string[] }
 export interface ImportPreview {
   totalRows: number; errorRows: number; confirmable: boolean; fileErrors: string[]; shownColumns: string[]; rows: ImportRow[];
 }

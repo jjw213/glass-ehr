@@ -214,6 +214,29 @@ class ExternalAttendanceImportTargetTest {
                 "", ""))).confirmable()).isTrue();
     }
 
+    @Test
+    void 잔여_검사는_다시_가져오면_되돌릴_가져온_휴가의_차감분을_돌려놓고_본다() {
+        // #399 리뷰: 잔여 1일을 이전에 가져온 종일 연차가 소진했어도 같은 행은 다시 올릴 수 있다.
+        stubLeave("ANNUAL", LeaveRequest.ProcessType.ANNUAL, true);
+        when(records.plan(eq("C001"), eq(1L), any(), any(), any())).thenReturn(new ExternalAttendanceRecords.Planned(
+                WorkHoursCalculator.LeaveKind.FULL_DAY, 480, AnnualLeaveFiscalYear.LeaveDays.of(1)));
+        AnnualLeaveAllocator.Pool used = new AnnualLeaveAllocator.Pool("HIRE", "ANNUAL", LocalDate.of(2026, 1, 1),
+                LocalDate.of(2026, 12, 31), AnnualLeaveFiscalYear.LeaveDays.of(1), AnnualLeaveFiscalYear.LeaveDays.of(1));
+        when(records.pools(eq("C001"), eq(1L), any())).thenAnswer(inv -> new java.util.ArrayList<>(List.of(used)));
+        byte[] f = file(row2("X0001", "2026-11-02", "휴가", "", "", "ANNUAL", "종일", "", "", ""));
+        assertThat(svc.preview(target, "C001", f).rows().get(0).errors()).anyMatch(s -> s.contains("잔여일수가 부족"));
+
+        org.mockito.Mockito.doAnswer(inv -> {
+            List<AnnualLeaveAllocator.Pool> p = inv.getArgument(4);
+            p.get(0).remaining = p.get(0).remaining.plus(AnnualLeaveFiscalYear.LeaveDays.of(1));
+            return null;
+        }).when(records).restoreLeavesOn(eq("C001"), eq(1L), eq(LocalDate.of(2026, 11, 2)), any(), any());
+        used.remaining = AnnualLeaveFiscalYear.LeaveDays.ZERO;
+        DataImportService.RowResult again = svc.preview(target, "C001", f).rows().get(0);
+        assertThat(again.errors()).isEmpty();
+        assertThat(again.warnings()).isEmpty();
+    }
+
     private byte[] file(String... rows) {
         return ("﻿" + header + "\r\n" + String.join("\r\n", rows) + "\r\n").getBytes(StandardCharsets.UTF_8);
     }

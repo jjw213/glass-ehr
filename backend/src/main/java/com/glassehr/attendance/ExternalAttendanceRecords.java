@@ -186,6 +186,24 @@ public class ExternalAttendanceRecords {
         return list.size();
     }
 
+    /**
+     * 확정 전 잔여 검사용: 그 날 다시 가져오면 {@link #cancelLeavesOn}이 되돌릴 가져온 휴가(같은 종류)의 차감분을
+     * pools 에 돌려놓는다. 원장은 바꾸지 않는다(#399 리뷰).
+     */
+    void restoreLeavesOn(String enterCd, long empId, LocalDate date, LeaveSpec spec, List<Pool> pools) {
+        for (LeaveRequest r : requests.findByEnterCdAndEmpIdAndStartDateAndStatusAndImportBatchIdIsNotNull(
+                enterCd, empId, date, LeaveRequest.Status.APPROVED)) {
+            if (!spec.code().equals(r.getLeaveTypeCode())) {
+                continue;
+            }
+            if (r.getProcessType() == LeaveRequest.ProcessType.ANNUAL) {
+                annual.restoreUse(r, pools);
+            } else {
+                grants.restoreUse(r, pools);
+            }
+        }
+    }
+
     /** 묶음 되돌리기: 그 묶음이 넣고 아직 남아 있는 가져온 휴가를 되돌린다. */
     int cancelLeavesOfBatch(String enterCd, long batchId, LocalDateTime now) {
         List<LeaveRequest> list = requests.findByEnterCdAndImportBatchIdAndStatus(enterCd, batchId,

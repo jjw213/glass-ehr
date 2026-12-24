@@ -197,6 +197,7 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
         Map<LocalDate, Integer> conflictPolicy = new HashMap<>();
         // 같은 파일의 휴가는 사원·종류별 발생분에 차례로 담아 잔여를 본다.
         Map<String, List<Pool>> pools = new HashMap<>();
+        Set<String> restored = new HashSet<>();
         Set<String> seen = new HashSet<>();
         Set<Long> empIds = new HashSet<>();
         List<ImportRow> dated = new ArrayList<>();
@@ -428,6 +429,10 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                 List<Pool> p = pools.get(key);
                 if (p == null) {
                     return;
+                }
+                // 확정하면 이 날 이전에 가져온 같은 종류 휴가를 되돌리고 잔여를 복원한다 — 검사에도 먼저 돌려놓는다(#399 리뷰).
+                if (restored.add(key + "|" + date)) {
+                    records.restoreLeavesOn(enterCd, empId, date, leave, p);
                 }
                 AnnualLeaveAllocator.Result res = AnnualLeaveAllocator.allocate(p,
                         List.of(new AnnualLeaveAllocator.Day(date, planned.days())));

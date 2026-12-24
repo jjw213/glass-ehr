@@ -21,6 +21,10 @@ CREATE INDEX ix_leave_request_import_batch ON leave_request (enter_cd, import_ba
 ALTER TABLE leave_request_day DROP CONSTRAINT ck_leave_request_day_kind;
 ALTER TABLE leave_request_day ADD CONSTRAINT ck_leave_request_day_kind
     CHECK (leave_kind IN ('FULL_DAY', 'HALF_DAY_AM', 'HALF_DAY_PM', 'HOURS'));
+-- 일별 집계도 시간 단위 휴가(HOURS)를 저장한다(WorkHoursCalculator.LeaveKind).
+ALTER TABLE attendance_daily_summary DROP CONSTRAINT ck_daily_summary_leave_kind;
+ALTER TABLE attendance_daily_summary ADD CONSTRAINT ck_daily_summary_leave_kind
+    CHECK (leave_kind IS NULL OR leave_kind IN ('FULL_DAY', 'HALF_DAY_AM', 'HALF_DAY_PM', 'HOURS'));
 
 -- 2) 연차 원장·회사 휴가 원장: 사용 취소(USE_CANCEL). 취소하는 USE 행과 같은 발생분·일수(양수)를 남긴다.
 ALTER TABLE annual_leave_ledger DROP CONSTRAINT ck_al_ledger_type;
