@@ -15,29 +15,33 @@ import { useData, useStore } from '../state/store';
 
 const TABS = ['내 근태', '팀 현황', '타각 기록'] as const;
 type Tab = (typeof TABS)[number];
+/** 팀 조회 권한이 없는 사원은 팀 현황만 빼고, 타각 기록은 서버가 본인 범위로 보여 준다(#394). */
+const SELF_TABS: readonly Tab[] = ['내 근태', '타각 기록'];
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 const STATUS_TONE: Record<TodayStatus, 'green' | 'blue' | 'amber' | 'red' | 'neutral'> = { WORKING: 'green', DONE: 'blue', LEAVE: 'amber', NOT_IN: 'red', OFF: 'neutral' };
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const leaveText = (l: LeaveMark) => `${l.typeName}${l.status === 'APPROVED' ? '' : ' (결재 중)'}`;
 
 /**
- * 근태 현황(#40). 내 월간 캘린더는 누구나, 팀 현황(오늘·월간 표·CSV)은 전체 조회 권한(인사)·부서장만 본다.
+ * 근태 현황(#40). 내 월간 캘린더와 타각 기록(#394, 팀 권한이 없으면 서버가 본인 것만)은 누구나, 팀 현황(오늘·월간 표·CSV)은 전체 조회 권한(인사)·부서장만 본다.
  * 서버가 권한·부서 범위를 다시 검사하고, CSV 내려받기는 서버가 대상 사원마다 개인정보 다운로드 로그를 남긴다.
  * 근무·연장 시간은 서버에 저장된 일별 집계(#32~#39)를 그대로 보여 준다(화면에서 다시 계산하지 않음).
  */
 export function AttendanceStatusPage({ api = attendanceStatusApi, save = saveFile }: { api?: AttendanceStatusApi; save?: (f: DownloadedFile) => void }) {
   const { me } = useData();
   const team = canSeeDashboard(me.permissions);
+  // 사원 정보가 없는 계정(시스템 관리자 등)은 본인 타각이 없으니, 팀 권한도 없으면 탭을 두지 않는다.
+  const tabs: readonly Tab[] = team ? TABS : me.empId != null ? SELF_TABS : [];
   const [tab, setTab] = useState<Tab>('내 근태');
   return (
     <>
       <PageHead
         title="근태 현황"
-        sub={team ? '내 월간 근태와 부서원의 오늘·월간 근태를 확인하세요' : '월간 출퇴근·휴가·연장근로를 확인하세요'}
-        right={team ? <Segmented options={TABS} value={tab} onChange={setTab} small /> : undefined}
+        sub={team ? '내 월간 근태와 부서원의 오늘·월간 근태를 확인하세요' : '월간 출퇴근·휴가·연장근로와 타각 기록을 확인하세요'}
+        right={tabs.length > 1 ? <Segmented options={tabs} value={tab} onChange={setTab} small /> : undefined}
       />
       {team && tab === '팀 현황' ? <TeamStatus api={api} save={save} />
-        : team && tab === '타각 기록' ? <PunchLog api={api} save={save} />
+        : tabs.includes('타각 기록') && tab === '타각 기록' ? <PunchLog api={api} save={save} />
         : <MyCalendar api={api} empId={me.empId} />}
     </>
   );

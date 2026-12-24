@@ -39,7 +39,7 @@ describe('AttendanceStatusPage (#40)', () => {
     expect(host.querySelector('[aria-label^="2099-03-03"]')?.textContent).toContain('연차');
     expect(host.querySelector('.att-totals')?.textContent).toContain('1일');
     // 팀 권한이 없으면 팀 탭이 없다
-    expect(host.querySelector('[role=tablist]')).toBeNull();
+    expect(button(host, '팀 현황')).toBeUndefined();
 
     await act(async () => day2.click());
     const detail = host.querySelector('[aria-label="일별 상세"]')!;
@@ -211,10 +211,35 @@ describe('AttendanceStatusPage (#40)', () => {
     expect(weekOf('2099-03-02')).toEqual({ from: '2099-03-02', to: '2099-03-08' });
   });
 
-  it('타각 기록 탭은 팀 권한이 없으면 없다 (#394)', async () => {
-    await act(async () => root.render(<AttendanceStatusPage api={createMockAttendanceStatusApi()} />));
+  it('팀 권한이 없는 사원도 타각 기록 탭에서 본인 기록을 조회·내려받는다 (#394)', async () => {
+    const api = createMockAttendanceStatusApi();
+    const spy = vi.spyOn(api, 'punches');
+    const exportSpy = vi.spyOn(api, 'exportPunches');
+    const save = vi.fn();
+    await act(async () => root.render(<AttendanceStatusPage api={api} save={save} />));
     await flush();
-    expect(button(host, '타각 기록')).toBeUndefined();
+    expect(button(host, '팀 현황')).toBeUndefined();
+    await act(async () => button(host, '타각 기록').click());
+    await flush();
+    // 범위는 서버가 본인으로 가른다: 화면은 empId·deptId 없이 조건만 보낸다.
+    expect(spy.mock.calls[0][0]).toMatchObject({ ...weekOf(seoulToday()), deptId: null });
+    expect(spy.mock.calls[0][0]).not.toHaveProperty('empId');
+    expect(host.querySelector('select[aria-label="출처"]')).not.toBeNull();
+    await act(async () => button(host, '내려받기').click());
+    await flush();
+    expect(exportSpy).toHaveBeenCalledTimes(1);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('사원 정보가 없는 계정은 팀 권한이 없으면 타각 기록 탭이 없다 (#394)', async () => {
+    data.me.empId = null;
+    try {
+      await act(async () => root.render(<AttendanceStatusPage api={createMockAttendanceStatusApi()} />));
+      await flush();
+      expect(button(host, '타각 기록')).toBeUndefined();
+    } finally {
+      data.me.empId = 1;
+    }
   });
 
   it('엑셀 내려받기: 서버 파일을 저장하고(서버가 다운로드 로그를 남김), 거절되면 오류를 알린다', async () => {
