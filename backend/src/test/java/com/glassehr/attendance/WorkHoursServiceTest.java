@@ -27,6 +27,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -57,6 +58,7 @@ class WorkHoursServiceTest {
     private WorkPeriodGuard periodGuard;
     private AttendanceRecordPolicyService recordPolicies;
     private AttendanceExceptionRequestRepository exceptions;
+    private final ApprovedWorkTypes workTypes = mock(ApprovedWorkTypes.class);
 
     // --- 일별 근무 실적(#285): 근태 실적 기준 정책별 ---
 
@@ -248,6 +250,175 @@ class WorkHoursServiceTest {
         assertThat(rows.get(2).workedMinutes()).isEqualTo(300);
         assertThat(rows.get(2).issues()).contains(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
         assertThat(rows.get(3).workedMinutes()).isEqualTo(480);
+    }
+
+    // --- 근태 구분 신청(#374): 코드 속성의 근무 인정 방식대로 ---
+
+    private static ApprovedWorkTypes.Day workType(String name, com.glassehr.code.WorkRecognition recognition,
+            com.glassehr.code.WorkRecognition.Unit unit, AttendanceTypeRequest.HalfPart half, Integer startMin,
+            Integer endMin, boolean recordExempt) {
+        return new ApprovedWorkTypes.Day(1L, "T1", name, recognition, unit, half, startMin, endMin, recordExempt);
+    }
+
+    private void workTypesAre(Map<LocalDate, List<ApprovedWorkTypes.Day>> byDate) {
+        when(workTypes.of(eq(ENTER), eq(EMP), any(), any())).thenReturn(byDate);
+    }
+
+    @Test
+    void 출장_간주_종일_외근_기록대로_시간_반일_출장과_반일_근무가_섞인_주의_집계() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        LocalDate tue = MON.plusDays(1);
+        LocalDate wed = MON.plusDays(2);
+        LocalDate thu = MON.plusDays(3);
+        LocalDate fri = MON.plusDays(4);
+        punchesAre(
+                // 화: 09:00~16:00 근무, 13:00~18:00 외근(기록대로) → 기록대로 09:00~16:00
+                punch(AttendancePunch.Type.IN, tue.atTime(9, 0)), punch(AttendancePunch.Type.OUT, tue.atTime(16, 0)),
+                // 수: 오전 반일 출장(간주) + 오후 14:00~18:00 근무
+                punch(AttendancePunch.Type.IN, wed.atTime(14, 0)), punch(AttendancePunch.Type.OUT, wed.atTime(18, 0)),
+                punch(AttendancePunch.Type.IN, fri.atTime(9, 0)), punch(AttendancePunch.Type.OUT, fri.atTime(18, 0)));
+        workTypesAre(Map.of(
+                MON, List.of(workType("출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                        com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, true)),
+                tue, List.of(workType("외근", com.glassehr.code.WorkRecognition.RECORD,
+                        com.glassehr.code.WorkRecognition.Unit.HOUR, null, 13 * 60, 18 * 60, false)),
+                wed, List.of(workType("출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                        com.glassehr.code.WorkRecognition.Unit.HALF_DAY, AttendanceTypeRequest.HalfPart.AM, null, null,
+                        true)),
+                // 목: 외근(기록대로) 종일인데 출퇴근 기록이 없으면 0
+                thu, List.of(workType("외근", com.glassehr.code.WorkRecognition.RECORD,
+                        com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, false))));
+
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+
+        // 월: 출장(간주·종일) 기록 없이 근무일정 09:00~18:00, 휴게 60분 → 480분
+        assertThat(rows.get(0).workedMinutes()).isEqualTo(480);
+        assertThat(rows.get(0).issues()).isEqualTo(WorkHoursService.ISSUE_WORK_TYPE_SCHEDULE);
+        // 화: 09:00~16:00, 휴게 60분 → 360분
+        assertThat(rows.get(1).workedMinutes()).isEqualTo(360);
+        // 수: 반일 출장 09:00~14:00(휴게 제외 240분) + 근무 14:00~18:00 240분 → 480분, 지각 표시 없음
+        assertThat(rows.get(2).workedMinutes()).isEqualTo(480);
+        assertThat(rows.get(2).issues()).isEqualTo(WorkHoursService.ISSUE_WORK_TYPE_SCHEDULE);
+        assertThat(rows.get(3).workedMinutes()).isZero();
+        assertThat(rows.get(4).workedMinutes()).isEqualTo(480);
+        assertThat(rows.stream().mapToInt(DailyWorkSummaryRow::workedMinutes).sum()).isEqualTo(480 * 3 + 360);
+    }
+
+    @Test
+    void 근무로_보지_않는_근태_구분은_덮는_구간을_0으로_한다() {
+        recordPolicyIs(d -> SCHEDULE);
+        workTypesAre(Map.of(MON, List.of(workType("교육", com.glassehr.code.WorkRecognition.NONE,
+                com.glassehr.code.WorkRecognition.Unit.HOUR, null, 14 * 60, 18 * 60, false))));
+        // 09:00~14:00, 휴게 60분 → 240분
+        assertThat(service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0).workedMinutes()).isEqualTo(240);
+    }
+
+    @Test
+    void 시간_단위_간주는_소정근로_분까지만_인정한다() {
+        // 근로기준법 제58조 제1항: 08:00~20:00 출장(간주) 신청이어도 소정근로 480분까지만(#397 리뷰).
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        workTypesAre(Map.of(MON, List.of(workType("출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                com.glassehr.code.WorkRecognition.Unit.HOUR, null, 8 * 60, 20 * 60, true))));
+        DailyWorkSummaryRow mon = service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0);
+        assertThat(mon.workedMinutes()).isEqualTo(480);
+        assertThat(mon.overtimeMinutes() + mon.extraMinutes()).isZero();
+    }
+
+    @Test
+    void 간주_상한은_휴게를_건너뛰고_앞에서부터_센다() {
+        LocalDate d = MON;
+        WorkHoursCalculator.Interval cov = new WorkHoursCalculator.Interval(d.atTime(8, 0), d.atTime(20, 0));
+        List<WorkHoursCalculator.Interval> breaks = List.of(
+                new WorkHoursCalculator.Interval(d.atTime(12, 0), d.atTime(13, 0)));
+        // 08:00~12:00 240분 + 휴게 + 13:00~17:00 240분
+        assertThat(WorkHoursService.capWork(cov, breaks, 480).end()).isEqualTo(d.atTime(17, 0));
+        // 상한보다 짧으면 그대로
+        assertThat(WorkHoursService.capWork(cov, breaks, 900)).isEqualTo(cov);
+        assertThat(WorkHoursService.capWork(cov, breaks, 0)).isNull();
+    }
+
+    @Test
+    void 기록대로_인정하는_종일_구분은_지각_조퇴_표시를_남기고_기록_면제면_뺀다() {
+        LocalDate d = MON;
+        WorkHoursCalculator.Interval schedule = new WorkHoursCalculator.Interval(d.atTime(9, 0), d.atTime(18, 0));
+        WorkHoursService.Shift shift = new WorkHoursService.Shift(d.atTime(10, 0), d.atTime(17, 0));
+        Set<String> issues = new java.util.HashSet<>(Set.of(WorkHoursService.ISSUE_LATE,
+                WorkHoursService.ISSUE_EARLY_LEAVE));
+        WorkHoursService.applyWorkTypes(new ArrayList<>(List.of(new WorkHoursCalculator.Interval(d.atTime(10, 0),
+                d.atTime(17, 0)))), List.of(new WorkHoursService.TypeCover(schedule, schedule,
+                        com.glassehr.code.WorkRecognition.RECORD, false)), shift, schedule, issues, null);
+        assertThat(issues).contains(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
+
+        WorkHoursService.applyWorkTypes(new ArrayList<>(), List.of(new WorkHoursService.TypeCover(schedule, schedule,
+                com.glassehr.code.WorkRecognition.RECORD, true)), shift, schedule, issues, null);
+        assertThat(issues).doesNotContain(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
+    }
+
+    @Test
+    void 반일_기록_면제는_남은_근무_구간으로_지각_조퇴를_다시_판정한다() {
+        // 09:00~18:00 일정, 앞 반일 출장 09:00~14:00(기록 면제), 실제 15:00~17:00 → 14:00 기준 지각, 18:00 기준 조퇴(#397 리뷰)
+        LocalDate d = MON;
+        WorkHoursCalculator.Interval schedule = new WorkHoursCalculator.Interval(d.atTime(9, 0), d.atTime(18, 0));
+        WorkHoursCalculator.Interval am = new WorkHoursCalculator.Interval(d.atTime(9, 0), d.atTime(14, 0));
+        WorkHoursService.Shift shift = new WorkHoursService.Shift(d.atTime(15, 0), d.atTime(17, 0));
+        AttendanceRecordPolicyService.VersionView rules = recordPolicy(
+                AttendanceRecordPolicyService.RecordMode.PUNCH, AttendanceRecordPolicyService.MissingPunch.ABSENT,
+                true, 0, true, 0);
+        Set<String> issues = new java.util.HashSet<>(Set.of(WorkHoursService.ISSUE_LATE,
+                WorkHoursService.ISSUE_EARLY_LEAVE));
+        WorkHoursService.applyWorkTypes(new ArrayList<>(List.of(new WorkHoursCalculator.Interval(d.atTime(15, 0),
+                d.atTime(17, 0)))), List.of(new WorkHoursService.TypeCover(am, am,
+                        com.glassehr.code.WorkRecognition.SCHEDULE, true)), shift, schedule, issues, rules);
+        assertThat(issues).contains(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
+
+        // 14:00 출근·18:00 퇴근이면 둘 다 없다
+        Set<String> onTime = new java.util.HashSet<>(Set.of(WorkHoursService.ISSUE_LATE));
+        WorkHoursService.applyWorkTypes(new ArrayList<>(), List.of(new WorkHoursService.TypeCover(am, am,
+                com.glassehr.code.WorkRecognition.SCHEDULE, true)),
+                new WorkHoursService.Shift(d.atTime(14, 0), d.atTime(18, 0)), schedule, onTime, rules);
+        assertThat(onTime).doesNotContain(WorkHoursService.ISSUE_LATE, WorkHoursService.ISSUE_EARLY_LEAVE);
+
+        // 뒤 반일 기록 면제면 퇴근 누락 표시는 빼고, 앞 반일 기록 면제면 남긴다
+        WorkHoursCalculator.Interval pm = new WorkHoursCalculator.Interval(d.atTime(14, 0), d.atTime(18, 0));
+        WorkHoursService.Shift inOnly = new WorkHoursService.Shift(d.atTime(9, 0), null);
+        Set<String> pmIssues = new java.util.HashSet<>(Set.of(WorkHoursService.ISSUE_MISSING_OUT));
+        WorkHoursService.applyWorkTypes(new ArrayList<>(), List.of(new WorkHoursService.TypeCover(pm, pm,
+                com.glassehr.code.WorkRecognition.SCHEDULE, true)), inOnly, schedule, pmIssues, rules);
+        assertThat(pmIssues).doesNotContain(WorkHoursService.ISSUE_MISSING_OUT);
+        Set<String> amIssues = new java.util.HashSet<>(Set.of(WorkHoursService.ISSUE_MISSING_OUT));
+        WorkHoursService.applyWorkTypes(new ArrayList<>(), List.of(new WorkHoursService.TypeCover(am, am,
+                com.glassehr.code.WorkRecognition.SCHEDULE, true)), inOnly, schedule, amIssues, rules);
+        assertThat(amIssues).contains(WorkHoursService.ISSUE_MISSING_OUT);
+    }
+
+    @Test
+    void 간주_종일_출장과_승인된_외출이_겹치면_외출_차감을_유지한다() {
+        // 09:00~18:00(휴게 60분) + 15:00~16:00 외출 + 종일 출장(간주) → 480 − 60 = 420분(#397 리뷰)
+        recordPolicyIs(d -> SCHEDULE);
+        AttendanceExceptionRequest outing = new AttendanceExceptionRequest(ENTER, EMP, MON, "OUTING",
+                AttendanceExceptionRequest.Kind.OUTING, null, 15 * 60, 16 * 60, "사유", null, MON.atStartOfDay());
+        outing.decide(AttendanceExceptionRequest.Status.APPROVED, MON.atStartOfDay());
+        when(exceptions.findByEnterCdAndEmpIdAndWorkDateBetweenAndStatusIn(any(), anyLong(), any(), any(), any()))
+                .thenReturn(List.of(outing));
+        workTypesAre(Map.of(MON, List.of(workType("출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, true))));
+        DailyWorkSummaryRow mon = service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0);
+        assertThat(mon.workedMinutes()).isEqualTo(420);
+        assertThat(mon.issues()).contains(WorkHoursService.ISSUE_OUTING);
+    }
+
+    @Test
+    void 근태_구분_승인을_취소하면_집계가_원래대로_돌아온다() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        workTypesAre(Map.of(MON, List.of(workType("출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, true))));
+        assertThat(service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0).workedMinutes()).isEqualTo(480);
+
+        // 취소 승인 후에는 승인된 근태 구분이 없다
+        workTypesAre(Map.of());
+        DailyWorkSummaryRow mon = service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0);
+        assertThat(mon.workedMinutes()).isZero();
+        assertThat(mon.issues()).isNull();
     }
 
     @Test
@@ -493,7 +664,8 @@ class WorkHoursServiceTest {
         exceptions = mock(AttendanceExceptionRequestRepository.class);
         service = new WorkHoursService(mapper, assignments, patterns, holidays, leaves, overtimes, legalRules,
                 employees, policies, periodGuard, recordPolicies, exceptions,
-                new WorkSummaryOverrideService(mock(WorkSummaryOverrideStore.class), mapper, employees, periodGuard), clock);
+                new WorkSummaryOverrideService(mock(WorkSummaryOverrideStore.class), mapper, employees, periodGuard),
+                workTypes, clock);
         Employee employee = mock(Employee.class);
         when(employee.getHireDate()).thenReturn(LocalDate.of(2099, 1, 1));
         when(employees.findByEnterCdAndEmpId(ENTER, EMP)).thenReturn(Optional.of(employee));

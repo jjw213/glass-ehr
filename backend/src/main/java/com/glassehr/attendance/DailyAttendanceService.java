@@ -155,6 +155,10 @@ public class DailyAttendanceService {
         if (row.workStart() != null) {
             return DayStatus.PRESENT;
         }
+        if (hasIssue(row, WorkHoursService.ISSUE_WORK_TYPE_SCHEDULE)) {
+            // 승인된 근태 구분(#374) 중 근무일정대로 인정(출장·교육 등): 출퇴근 기록이 없어도 출근이다.
+            return DayStatus.PRESENT;
+        }
         if (hasIssue(row, WorkHoursService.ISSUE_MISSING_PUNCH_DEEMED)) {
             // 타각 정책 미타각 '출근 간주'(#285)
             return DayStatus.PRESENT;

@@ -54,19 +54,23 @@ public class ExceptionRequestService {
     private final ApprovalService approvals;
     private final AttendanceRecordPolicyService recordPolicies;
     private final WorkPeriodGuard periods;
+    private final AttendanceTypeRequestRepository typeRequests;
     private final Clock clock;
 
     @Autowired
     public ExceptionRequestService(AttendanceExceptionRequestRepository requests,
             AttendanceExceptionCancelRepository cancels, CommonCodeRepository codes, EmployeeRepository employees,
-            ApprovalService approvals, AttendanceRecordPolicyService recordPolicies, WorkPeriodGuard periods) {
-        this(requests, cancels, codes, employees, approvals, recordPolicies, periods, Clock.system(PunchDtos.SEOUL));
+            ApprovalService approvals, AttendanceRecordPolicyService recordPolicies, WorkPeriodGuard periods,
+            AttendanceTypeRequestRepository typeRequests) {
+        this(requests, cancels, codes, employees, approvals, recordPolicies, periods, typeRequests,
+                Clock.system(PunchDtos.SEOUL));
     }
 
     ExceptionRequestService(AttendanceExceptionRequestRepository requests,
             AttendanceExceptionCancelRepository cancels, CommonCodeRepository codes, EmployeeRepository employees,
             ApprovalService approvals, AttendanceRecordPolicyService recordPolicies, WorkPeriodGuard periods,
-            Clock clock) {
+            AttendanceTypeRequestRepository typeRequests, Clock clock) {
+        this.typeRequests = typeRequests;
         this.requests = requests;
         this.cancels = cancels;
         this.codes = codes;
@@ -165,6 +169,11 @@ public class ExceptionRequestService {
                 throw AttendanceException.conflict(outing ? "이 근무일에 결재 중이거나 승인된 외출 시각과 겹쳐요"
                         : "이 근무일에 결재 중이거나 승인된 같은(또는 결근) 신청이 있어요");
             }
+        }
+        // 결근은 근태 구분 신청(#374, 출장 등)과 같은 날 함께 둘 수 없다 — 근태 구분 쪽 검사와 짝(#397 리뷰).
+        if (absent && !typeRequests.findOverlapping(enterCd, empId, workDate, workDate,
+                AttendanceTypeRequestService.ACTIVE).isEmpty()) {
+            throw AttendanceException.conflict("이 근무일에 결재 중이거나 승인된 근태 구분 신청(출장 등)이 있어요");
         }
         AttendanceExceptionRequest saved = requests.saveAndFlush(new AttendanceExceptionRequest(enterCd, empId,
                 workDate, code.getCode(), kind, usesMinutes ? req.minutes() : null,
