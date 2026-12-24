@@ -157,6 +157,49 @@ class AttendanceTypeRequestServiceTest {
         verify(approvals).submit(eq(ENTER), any(), anyLong(), anyString(), eq(EMP));
     }
 
+    /** 야간 근무일정 22:00~다음 날 07:00 — 날마다 근무일정 구간. */
+    private void nightSchedule() {
+        when(workHours.scheduleSpans(eq(ENTER), eq(EMP), any(), any())).thenAnswer(inv -> {
+            LocalDate from = inv.getArgument(2);
+            LocalDate to = inv.getArgument(3);
+            java.util.Map<LocalDate, WorkHoursCalculator.Interval> spans = new java.util.HashMap<>();
+            from.datesUntil(to.plusDays(1)).forEach(d -> spans.put(d, new WorkHoursCalculator.Interval(
+                    d.atTime(22, 0), d.plusDays(1).atTime(7, 0))));
+            return spans;
+        });
+    }
+
+    @Test
+    void 야간_근무일정의_전날_종일_신청은_오늘_새벽_시간_신청과_겹치면_거부() {
+        nightSchedule();
+        AttendanceTypeRequest prev = new AttendanceTypeRequest(ENTER, EMP, "T1", MON.minusDays(1), MON.minusDays(1),
+                WorkRecognition.Unit.DAY, null, null, null, null, "가짜사유", null, null, MON.atStartOfDay());
+        when(requests.findOverlapping(ENTER, EMP, MON.minusDays(1), MON.plusDays(1),
+                AttendanceTypeRequestService.ACTIVE)).thenReturn(List.of(prev));
+        // 전날 종일 = 전날 22:00~오늘 07:00 이라 오늘 00:00~02:00 과 겹친다
+        assertThatThrownBy(() -> service.create(me, req(WorkRecognition.Unit.HOUR, null, 0, 2 * 60)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("근태 구분");
+        // 07:00 에 맞닿으면 겹치지 않고, 오늘 종일(오늘 22:00~)도 전날 종일과 겹치지 않는다
+        service.create(me, req(WorkRecognition.Unit.HOUR, null, 7 * 60, 8 * 60));
+        service.create(me, req(WorkRecognition.Unit.DAY, null, null, null));
+        verify(approvals, times(2)).submit(eq(ENTER), any(), anyLong(), anyString(), eq(EMP));
+    }
+
+    @Test
+    void 야간_근무일정의_오늘_종일_반일_신청은_다음_날_새벽_시간_신청과_겹치면_거부() {
+        nightSchedule();
+        AttendanceTypeRequest next = new AttendanceTypeRequest(ENTER, EMP, "T1", MON.plusDays(1), MON.plusDays(1),
+                WorkRecognition.Unit.HOUR, null, 0, 2 * 60, null, "가짜사유", null, null, MON.atStartOfDay());
+        when(requests.findOverlapping(ENTER, EMP, MON.minusDays(1), MON.plusDays(1),
+                AttendanceTypeRequestService.ACTIVE)).thenReturn(List.of(next));
+        assertThatThrownBy(() -> service.create(me, req(WorkRecognition.Unit.DAY, null, null, null)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("근태 구분");
+        assertThatThrownBy(() -> service.create(me,
+                req(WorkRecognition.Unit.HALF_DAY, AttendanceTypeRequest.HalfPart.PM, null, null)))
+                .isInstanceOf(AttendanceException.class).hasMessageContaining("근태 구분");
+        verify(approvals, never()).submit(any(), any(), anyLong(), anyString(), anyLong());
+    }
+
     @Test
     void 같은_날_휴가와_겹치면_거부하고_반대쪽_반차와는_겹치지_않는다() {
         LeaveRequest leave = mock(LeaveRequest.class);

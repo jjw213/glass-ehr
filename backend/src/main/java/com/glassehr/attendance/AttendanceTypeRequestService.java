@@ -7,6 +7,7 @@ import com.glassehr.attendance.AttendanceTypeRequestDtos.CodeOption;
 import com.glassehr.attendance.AttendanceTypeRequestDtos.CreateRequest;
 import com.glassehr.attendance.AttendanceTypeRequestDtos.TypeRequestView;
 import com.glassehr.attendance.WorkHoursCalculator.DayKind;
+import com.glassehr.attendance.WorkHoursCalculator.Interval;
 import com.glassehr.attendance.WorkHoursCalculator.LeaveKind;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
@@ -238,12 +239,17 @@ public class AttendanceTypeRequestService {
                 }
             }
         }
-        // 시간 단위는 다음 날 23:59(2879분)까지 이어질 수 있어 앞뒤 하루의 신청도 조회해 절대 시각으로 비교한다.
+        // 시간 단위(다음 날 23:59 = 2879분까지)와 야간 근무일정의 종일·반일은 자정을 넘어 이어질 수 있어 앞뒤 하루의
+        // 신청도 조회해 절대 시각으로 비교한다.
+        Map<LocalDate, Interval> spans = null;
         for (AttendanceTypeRequest r : requests.findOverlapping(enterCd, empId, from.minusDays(1), to.plusDays(1),
                 ACTIVE)) {
             boolean sameDays = !r.getFromDate().isAfter(to) && !r.getToDate().isBefore(from);
+            if (!sameDays && spans == null) {
+                spans = workHours.scheduleSpans(enterCd, empId, from.minusDays(1), to.plusDays(1));
+            }
             if (sameDays ? typeOverlaps(r, unit, half, startMin, endMin)
-                    : adjacentHoursOverlap(r, unit, from, startMin, endMin)) {
+                    : adjacentOverlap(r, unit, from, to, startMin, endMin, spans)) {
                 LocalDate at = r.getFromDate().isAfter(from) ? r.getFromDate() : from;
                 throw AttendanceException.conflict(at + "에 결재 중이거나 승인된 다른 근태 구분과 겹쳐요");
             }
@@ -279,16 +285,28 @@ public class AttendanceTypeRequestService {
     }
 
     /**
-     * 앞뒤 하루의 시간 단위 신청끼리 자정을 넘겨 겹치는지. 근무일 0시부터의 분에 날짜 차이(1440분)를 더한 절대 시각으로
-     * 비교한다. 종일·반일은 그날 근무일정 안에서만 인정되어 이웃 날짜의 시간과 겹치지 않는다고 본다.
+     * 기간이 맞닿은 이웃 날짜 신청과 자정을 넘겨 겹치는지. 맞닿은 두 날(앞 신청의 끝 날과 뒤 신청의 첫 날)에 각 신청이 덮는
+     * 절대 시각 구간을 비교한다. 시간은 근무일 0시부터 신청한 분, 종일은 그날 근무일정 구간(spans — 집계
+     * {@link WorkHoursService#typeCovered}가 종일을 근무일정으로 덮어 야간 일정이면 다음 날 새벽까지 이어진다), 반일은
+     * 앞·뒤 반 경계를 휴게까지 따져야 해 같은 날 반일·시간 비교({@link #typeOverlaps})처럼 근무일정 전체로 넓게 본다.
+     * 근무일정이 없는 날(소정근로일이 아니거나 근무유형 미배정)의 종일·반일은 덮는 구간이 없다.
      */
-    static boolean adjacentHoursOverlap(AttendanceTypeRequest r, WorkRecognition.Unit unit, LocalDate date,
-            Integer startMin, Integer endMin) {
-        if (unit != WorkRecognition.Unit.HOUR || r.getUnit() != WorkRecognition.Unit.HOUR) {
-            return false;
+    static boolean adjacentOverlap(AttendanceTypeRequest r, WorkRecognition.Unit unit, LocalDate from, LocalDate to,
+            Integer startMin, Integer endMin, Map<LocalDate, Interval> spans) {
+        boolean before = r.getToDate().isBefore(from);
+        Interval other = covered(r.getUnit(), before ? r.getToDate() : r.getFromDate(), r.getStartMin(),
+                r.getEndMin(), spans);
+        Interval mine = covered(unit, before ? from : to, startMin, endMin, spans);
+        return other != null && mine != null
+                && other.start().isBefore(mine.end()) && mine.start().isBefore(other.end());
+    }
+
+    private static Interval covered(WorkRecognition.Unit unit, LocalDate d, Integer startMin, Integer endMin,
+            Map<LocalDate, Interval> spans) {
+        if (unit == WorkRecognition.Unit.HOUR) {
+            return new Interval(d.atStartOfDay().plusMinutes(startMin), d.atStartOfDay().plusMinutes(endMin));
         }
-        long offset = ChronoUnit.DAYS.between(date, r.getFromDate()) * 1440L;
-        return r.getStartMin() + offset < endMin && startMin < r.getEndMin() + offset;
+        return spans.get(d);
     }
 
     /**

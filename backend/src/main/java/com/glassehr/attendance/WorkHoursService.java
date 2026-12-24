@@ -841,11 +841,7 @@ public class WorkHoursService {
     public List<ScheduledDay> scheduledDays(String enterCd, long empId, LocalDate from, LocalDate to) {
         Set<LocalDate> holidayDates = holidays.holidayDates(enterCd, from, to.plusDays(1));
         List<EmpWorkPattern> assignList = assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId);
-        Map<Long, WorkPattern> patternById = new HashMap<>();
-        for (EmpWorkPattern a : assignList) {
-            patternById.computeIfAbsent(a.getPatternId(), id -> patterns.findByEnterCdAndPatternId(enterCd, id)
-                    .orElseThrow(() -> new IllegalStateException("배정된 근무유형이 없어요: " + id)));
-        }
+        Map<Long, WorkPattern> patternById = patternsById(enterCd, assignList);
         List<ScheduledDay> days = new ArrayList<>();
         for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
             Optional<WorkPattern> pattern = patternOn(assignList, patternById, d);
@@ -854,6 +850,38 @@ public class WorkHoursService {
             days.add(new ScheduledDay(d, kind, pattern.isPresent(), contract));
         }
         return days;
+    }
+
+    /**
+     * [from, to](양 끝 포함) 근무유형이 배정된 소정근로일마다 근무일정 구간(시업~종업 절대 시각, 자정을 넘으면 다음 날까지,
+     * {@link #deemedWork}와 같음). 근태 구분(#374)이 이웃 날짜 신청과 자정을 넘겨 겹치는지 볼 때 쓴다. 사원은 enterCd
+     * 법인 사원이어야 한다(호출하는 쪽이 확인).
+     */
+    @Transactional(readOnly = true)
+    public Map<LocalDate, Interval> scheduleSpans(String enterCd, long empId, LocalDate from, LocalDate to) {
+        Set<LocalDate> holidayDates = holidays.holidayDates(enterCd, from, to.plusDays(1));
+        List<EmpWorkPattern> assignList = assignments.findByEnterCdAndEmpIdOrderByValidFromAsc(enterCd, empId);
+        Map<Long, WorkPattern> patternById = patternsById(enterCd, assignList);
+        Map<LocalDate, Interval> spans = new HashMap<>();
+        for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+            Optional<WorkPattern> pattern = patternOn(assignList, patternById, d);
+            if (pattern.isPresent() && dayKind(pattern, holidayDates, d) == DayKind.WORKDAY) {
+                Interval span = deemedWork(pattern.get().spec(), d, List.of(), null);
+                if (span != null) {
+                    spans.put(d, span);
+                }
+            }
+        }
+        return spans;
+    }
+
+    private Map<Long, WorkPattern> patternsById(String enterCd, List<EmpWorkPattern> assignList) {
+        Map<Long, WorkPattern> patternById = new HashMap<>();
+        for (EmpWorkPattern a : assignList) {
+            patternById.computeIfAbsent(a.getPatternId(), id -> patterns.findByEnterCdAndPatternId(enterCd, id)
+                    .orElseThrow(() -> new IllegalStateException("배정된 근무유형이 없어요: " + id)));
+        }
+        return patternById;
     }
 
     /**
