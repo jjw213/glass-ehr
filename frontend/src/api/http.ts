@@ -53,6 +53,8 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: s
     res = await fetch('/api' + path, {
       method,
       credentials: 'same-origin',
+      // 서버 데이터는 늘 새로 받는다. 캐시 헤더가 없는 응답을 브라우저가 다시 쓰면 저장 직후 화면이 옛 값으로 남는다(2026-12-25)
+      cache: 'no-store',
       headers,
       body: hasBody ? (typeof body === 'string' ? body : JSON.stringify(body ?? {})) : undefined,
     });

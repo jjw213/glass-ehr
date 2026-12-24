@@ -33,7 +33,8 @@ export function Scene({ mode, variant, photo, sharp, onPhotoError }: {
         <div className="scene__photo">
           {photo && (
             <>
-              <picture>
+              {/* 주소가 바뀌면 새로 그린다: 일부 휴대폰 브라우저는 source 의 srcset 만 바뀌면 이전 사진을 그대로 둔다(2026-12-25) */}
+              <picture key={photo.url}>
                 <source media="(max-width: 768px)" srcSet={photo.smallUrl} />
                 <img src={photo.url} alt="" style={{ objectPosition: focusPosition(photo.focus) }}
                   onError={() => onPhotoError?.(photo.url)} />

@@ -1,6 +1,7 @@
 // 무료체험 신청 화면 (#178). 주소 /trial 로 들어오는 로그인 전 공개 화면이다. 고객사 세션·저장소를 쓰지 않는다.
 import { useState, type FormEvent } from 'react';
 import { ApiError } from '../api/types';
+import { Working } from '../components/ui';
 import {
   HEADCOUNT_BANDS, TRIAL_CONSENT, validateTrialForm, type TrialApplyResult, type TrialForm,
 } from '../api/trial';
@@ -40,27 +41,27 @@ export function TrialSignup({ apply }: { apply: (f: TrialForm) => Promise<TrialA
 
   if (done) {
     return (
-      <main className="ops-login" aria-label="무료체험 신청 완료">
+      <main className="ops-login glass" aria-label="무료체험 신청 완료">
         <h1>무료체험 신청을 받았어요</h1>
         {done.status === 'CREATED' ? (
           <p>체험 회사를 만들었어요. 체험은 {done.trialEndsAt?.slice(0, 10)}까지예요.</p>
         ) : (
           <p>운영자가 확인한 뒤 체험 회사를 만들어요. 승인되면 아래 정보로 로그인할 수 있어요.</p>
         )}
-        <dl>
+        <dl className="public-dl">
           <dt>회사 코드</dt><dd><strong>{done.companyCode}</strong></dd>
           <dt>회사(법인) 코드</dt><dd>{done.enterCd}</dd>
           <dt>아이디</dt><dd>{done.loginId}</dd>
           <dt>비밀번호</dt><dd>신청할 때 정한 비밀번호</dd>
         </dl>
         <p className="muted sm">회사 코드를 꼭 적어 두세요. 체험 회사에는 예시 사원·조직·출퇴근 데이터가 들어 있어요.</p>
-        <a className="btn" href="/">로그인 화면으로</a>
+        <div className="form__actions"><a className="btn btn--primary" href="/">로그인 화면으로</a></div>
       </main>
     );
   }
 
   return (
-    <main className="ops-login">
+    <main className="ops-login glass">
       <h1>Glass HR 무료체험 신청</h1>
       <form className="form" onSubmit={(e) => void submit(e)} noValidate aria-label="무료체험 신청">
         <label className="field">
@@ -102,23 +103,25 @@ export function TrialSignup({ apply }: { apply: (f: TrialForm) => Promise<TrialA
             value={confirm} onChange={(e) => setConfirm(e.target.value)} />
         </label>
 
-        <section aria-label="개인정보 수집·이용 안내">
+        <section className="consent" aria-label="개인정보 수집·이용 안내">
           <h2>개인정보 수집·이용 동의 (필수)</h2>
-          <dl>
+          <dl className="public-dl">
             <dt>수집 항목</dt><dd>{TRIAL_CONSENT.items}</dd>
             <dt>이용 목적</dt><dd>{TRIAL_CONSENT.purpose}</dd>
             <dt>보유 기간</dt><dd>{TRIAL_CONSENT.retention}</dd>
           </dl>
           <p className="muted sm">{TRIAL_CONSENT.refusal}</p>
-          <label>
+          <label className="check">
             <input type="checkbox" aria-label="개인정보 수집·이용 동의" checked={f.privacyConsent}
               onChange={(e) => set('privacyConsent', e.target.checked)} /> 위 내용에 동의해요
           </label>
         </section>
 
         {error && <p className="badge badge--red" role="alert">{error}</p>}
-        <button className="btn" type="submit" disabled={busy}>무료체험 신청</button>
-        <a className="muted sm" href="/">이미 계정이 있어요 · 로그인</a>
+        <div className="form__actions">
+          <button className="btn btn--primary" type="submit" disabled={busy}>{busy ? <Working text="신청하는 중" /> : '무료체험 신청'}</button>
+        </div>
+        <a className="muted sm public-link" href="/">이미 계정이 있어요 · 로그인</a>
       </form>
     </main>
   );

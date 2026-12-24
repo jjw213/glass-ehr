@@ -178,7 +178,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     signedInRef.current = true;
     setExpectedEnter(boot.me.enterCd);
     applyBoot(boot);
-  }, [applyBoot]);
+    // 로그인 화면에서 들어오면 늘 홈에서 시작한다(주소에 남아 있던 이전 화면으로 가지 않게, 2026-12-25).
+    // 새로 고침으로 세션을 되살릴 때(restoreSession)는 보던 화면을 그대로 둔다.
+    go('home');
+  }, [applyBoot, go]);
 
   const restoreSession = useCallback(async () => {
     // 데모 API 는 브라우저 서버 세션이 없고 bootstrap 이 항상 샘플 데이터를 돌려준다. 자동 복원하면

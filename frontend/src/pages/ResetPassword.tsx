@@ -58,7 +58,7 @@ export function ResetPassword({ api }: { api: PasswordResetApi }) {
 
   if (done) {
     return (
-      <main className="ops-login" aria-label="비밀번호 재설정 완료">
+      <main className="ops-login glass" aria-label="비밀번호 재설정 완료">
         <h1>비밀번호를 바꿨어요</h1>
         <p role="status">새 비밀번호로 다시 로그인해 주세요. 다른 기기의 로그인도 모두 끝냈어요.</p>
         <Actions primary={toLogin} />
@@ -67,7 +67,7 @@ export function ResetPassword({ api }: { api: PasswordResetApi }) {
   }
 
   return (
-    <main className="ops-login">
+    <main className="ops-login glass">
       <h1>새 비밀번호 정하기</h1>
       {rule === undefined ? (
         <p className="muted" role="status">링크를 확인하는 중이에요…</p>
