@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LuImage } from 'react-icons/lu';
-import { Actions, Card, CardHead, Modal, Segmented, cx } from './ui';
+import { Actions, Card, CardHead, Modal, Segmented, Working, cx } from './ui';
 import { sizeText } from '../api/enterImages';
 import type {
   BackgroundApi, CompanyPhotoKind, CompanyPhotoView, MyPhotoView, PhotoFocus, PhotoLimits, PhotoRef, PhotoStyle,
@@ -58,7 +58,7 @@ export function PhotoPreviewModal({ draft, limits, title, busy, onApply, onCance
     </figure>
   );
   return (
-    <Modal open={draft !== null} onClose={onCancel} title={title}>
+    <Modal open={draft !== null} onClose={busy ? () => {} : onCancel} title={title}>
       <div className="photo-preview" aria-label="배경 사진 미리보기">
         {device('phone', '휴대폰')}
         {device('pc', 'PC')}
@@ -77,7 +77,7 @@ export function PhotoPreviewModal({ draft, limits, title, busy, onApply, onCance
         </label>
       </div>
       <Actions className="form__actions" label="미리보기 동작"
-        primary={<button className="btn btn--primary" disabled={busy} onClick={() => onApply(style)}>{busy ? '처리 중…' : '적용'}</button>}>
+        primary={<button className="btn btn--primary" disabled={busy} onClick={() => onApply(style)}>{busy ? <Working text="적용 중" /> : '적용'}</button>}>
         <button className="btn btn--ghost" disabled={busy} onClick={onCancel}>취소</button>
       </Actions>
     </Modal>

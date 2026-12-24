@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useStore } from '../../state/store';
 import { avatarText } from '../../lib/avatarText';
 
@@ -168,7 +169,13 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   const dragHandlers = { onPointerDown: onDragStart, onPointerMove: onDragMove, onPointerUp: onDragEnd, onPointerCancel: onDragEnd };
 
   if (!open) return null;
-  return (
+  /*
+   * 창은 화면 맨 위(테마 루트)에 그린다. 유리 카드(backdrop-filter) 안에 그리면 position: fixed 가 화면이 아니라 그 카드
+   * 기준이 되어, 창이 카드 크기에 갇히고 위쪽 바에 가려지거나 아래 버튼이 잘렸다(2026-12-25 배경 사진 미리보기).
+   * 날짜 고르기(DateFields)와 같은 방식이다. 테마 루트가 없으면(부품 단위 테스트 등) 예전처럼 그 자리에 그린다.
+   */
+  const host = document.querySelector('.theme');
+  const sheet = (
     <div className="modal" onClick={onClose}>
       <div ref={panelRef} className="glass modal__panel" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div ref={grabRef} className="modal__grab" data-testid="modal-grab" aria-hidden {...dragHandlers} />
@@ -176,6 +183,20 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
         {children}
       </div>
     </div>
+  );
+  return host ? createPortal(sheet, host) : sheet;
+}
+
+/**
+ * 처리 중 표시: '적용 중' 뒤 점이 . → .. → ... 으로 돌아 기다리는 중임을 알린다. 점 자리는 늘 차지해 버튼 폭이 흔들리지 않는다.
+ * 움직임 줄이기 설정이면 점 세 개를 그대로 둔다(CSS). 화면 낭독기에는 글자만 한 번 읽힌다.
+ */
+export function Working({ text }: { text: string }) {
+  return (
+    <span className="working" role="status">
+      {text}
+      <span className="working__dots" aria-hidden><i>.</i><i>.</i><i>.</i></span>
+    </span>
   );
 }
 

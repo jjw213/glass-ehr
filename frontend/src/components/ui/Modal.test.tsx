@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Modal } from './index';
+import { Modal, Working } from './index';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -93,5 +93,42 @@ describe('Modal 끌어 닫기', () => {
     wait(500);
     expect(onClose).not.toHaveBeenCalled();
     expect(panel().style.transform).toBe('translateY(0px)');
+  });
+});
+
+describe('Modal 위치', () => {
+  it('테마 루트가 있으면 유리 카드 안에서 열어도 테마 루트 바로 아래에 그린다(카드에 갇히지 않게)', () => {
+    const theme = document.createElement('div');
+    theme.className = 'theme';
+    const card = document.createElement('div');
+    card.className = 'glass card';
+    theme.appendChild(card);
+    document.body.appendChild(theme);
+    const root = createRoot(card);
+    const onClose = vi.fn();
+    act(() => root.render(<Modal open onClose={onClose} title="미리보기"><button>적용</button></Modal>));
+    const modal = theme.querySelector(':scope > .modal');
+    expect(modal).not.toBeNull();
+    expect(card.querySelector('.modal')).toBeNull();
+    // 바깥(어두운 막)을 누르면 닫힌다: 포털이어도 이벤트가 그대로 온다
+    act(() => { (modal as HTMLElement).click(); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    theme.remove();
+  });
+});
+
+describe('Working', () => {
+  it('글자 뒤에 점 세 자리를 두고 상태로 알린다', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    act(() => root.render(<Working text="적용 중" />));
+    const el = host.querySelector('[role="status"]')!;
+    expect(el.textContent).toBe('적용 중...');
+    expect(el.querySelectorAll('.working__dots i')).toHaveLength(3);
+    expect(el.querySelector('.working__dots')!.getAttribute('aria-hidden')).toBe('true');
+    act(() => root.unmount());
+    host.remove();
   });
 });
