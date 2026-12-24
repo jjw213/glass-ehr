@@ -545,7 +545,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
   display: inline-flex; align-items: center; gap: 2px; padding: 3px 6px; border-radius: 6px;
   font: 600 calc(10.5px * var(--fs, 1))/1 ui-monospace, Menlo, monospace; background: rgba(255, 255, 255, 0.14); color: var(--text-2);
 }
-.sheet__list { position: relative; flex: 1; overflow-y: auto; overflow-x: hidden; padding: 0 2px 6px; margin: 0 -2px; scrollbar-width: none; }
+.sheet__list { position: relative; flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 0 2px 6px; margin: 0 -2px; scrollbar-width: none; }
 .s-section { font-size: calc(10.5px * var(--fs, 1)); font-weight: 700; letter-spacing: 0.08em; color: var(--text-3); padding: 14px 12px 6px; }
 .s-hl {
   position: absolute; left: 2px; right: 2px; top: 0; z-index: 0; border-radius: 14px; pointer-events: none;
@@ -985,8 +985,11 @@ input[type='date'] { color-scheme: dark; }
 }
 .drawer__panel {
   --glass: rgba(42, 34, 30, 0.55); position: relative; width: min(400px, 100%); height: 100%;
-  padding: 20px; border-radius: 28px 0 0 28px; overflow-y: auto; animation: slideL 0.45s cubic-bezier(0.2, 0.9, 0.3, 1);
+  padding: 20px; border-radius: 28px 0 0 28px; overflow-y: auto; overscroll-behavior: contain; animation: slideL 0.45s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
+/* 창·상세 위젯·메뉴가 열려 있으면 뒤 화면은 스크롤하지 않는다. 위젯 안 스크롤이 끝까지 가도 뒤 목록이 따라 움직이던 문제(2026-12-25) */
+html:has(.drawer), html:has(.modal), html:has(.sheet.open) { overflow: hidden; }
+body:has(.drawer), body:has(.modal), body:has(.sheet.open) { overflow: hidden; overscroll-behavior: none; }
 .theme.night .drawer__panel { --glass: rgba(16, 20, 34, 0.7); }
 .drawer__close { position: absolute; top: 16px; right: 16px; z-index: 2; border: 0; background: rgba(255, 255, 255, 0.14); }
 .profile-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 30px 10px 22px; border-radius: 20px; margin-bottom: 12px; }
@@ -1064,9 +1067,35 @@ input[type='date'] { color-scheme: dark; }
 .photo-preview__card span { color: rgba(255, 255, 255, 0.72); }
 .photo-preview__controls { margin-top: var(--gap-field); }
 .photo-preview__controls input[type='range'] { width: 100%; accent-color: var(--accent); }
+/* 처리 중 점 . → .. → ... (Working) */
+.working { display: inline-flex; align-items: baseline; }
+.working__dots { display: inline-flex; width: 1.2em; }
+.working__dots i { font-style: normal; }
+.working__dots i:nth-child(2) { animation: workDot2 1.2s steps(1, end) infinite; }
+.working__dots i:nth-child(3) { animation: workDot3 1.2s steps(1, end) infinite; }
+@keyframes workDot2 { 0% { opacity: 0; } 33.333% { opacity: 1; } }
+@keyframes workDot3 { 0% { opacity: 0; } 66.666% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .working__dots i { animation: none !important; opacity: 1; } }
 .enter-image__preview--photo img { width: 100%; height: 100%; max-width: none; object-fit: cover; }
 .me { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
-.me strong, .me span { display: block; }
+/* 로그인 전 공개 화면(무료체험 신청·비밀번호 재설정): 밤 배경 위 가운데 유리 카드 */
+.public-frame__body {
+  position: relative; z-index: 1; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center;
+  padding: calc(32px + env(safe-area-inset-top)) 16px calc(32px + env(safe-area-inset-bottom));
+}
+.public-frame .ops-login {
+  --glass: rgba(16, 20, 34, 0.62); width: min(480px, 100%); padding: 28px 24px; border-radius: var(--radius);
+  display: flex; flex-direction: column; gap: var(--gap-field);
+}
+.public-frame .ops-login h1 { font-size: calc(22px * var(--fs, 1)); font-weight: 700; letter-spacing: -0.03em; }
+.public-frame .consent { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; padding: 14px; border-radius: 16px; background: rgba(255, 255, 255, 0.06); }
+.public-frame .consent h2 { font-size: calc(15px * var(--fs, 1)); font-weight: 700; }
+.public-dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; font-size: calc(13.5px * var(--fs, 1)); }
+.public-dl dt { color: var(--text-2); white-space: nowrap; }
+.public-dl dd { margin: 0; word-break: keep-all; }
+.public-link { align-self: center; text-decoration: underline; }
+/* 이름·부서·아이디만 한 줄씩. 아바타(.avatar 도 span)까지 block 이 되면 글자가 원 왼쪽 위로 쏠렸다(2026-12-25) */
+.me strong, .me span:not(.avatar) { display: block; }
 .settings-list { list-style: none; }
 .settings-list li { display: flex; align-items: center; gap: 14px; padding: 14px 2px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
 .settings-list li:last-child { border-bottom: 0; }
@@ -1424,6 +1453,13 @@ select.input option { color: #1a1a1a; }
 
 /* 휴대폰(≤640px) 반응형 틀(#260) */
 @media (max-width: 640px) {
+  /* 배경 사진 미리보기: 두 화면을 한 줄에 작게 놓아 아래 적용·취소 버튼이 스크롤 없이 보이게 한다(2026-12-25) */
+  .photo-preview { flex-wrap: nowrap; gap: 12px; }
+  .photo-preview__device--phone .photo-preview__screen { width: 78px; border-radius: 12px; border-width: 2px; }
+  .photo-preview__device--pc { flex: 1; min-width: 0; }
+  .photo-preview__device--pc .photo-preview__screen { width: 100%; border-width: 2px; }
+  .photo-preview__card { left: 8%; right: 8%; padding: 5px 7px; border-radius: 7px; font-size: calc(9px * var(--fs, 1)); }
+  .photo-preview__device--phone .photo-preview__card span { display: none; }
   /* 내비게이션: 레일 대신 상단 띠 + 덮개 메뉴. 본문은 화면 전체 폭(좌우 12px) */
   .rail, .rail-tip { display: none; }
   .m-bar { display: flex; }

@@ -391,3 +391,28 @@ describe('StoreProvider 화면 설정(#390)', () => {
     expect(host.querySelector('i')?.textContent).toBe('#ff7a2f|#ff7a2f');
   });
 });
+
+describe('로그인 뒤 첫 화면', () => {
+  it('로그인 화면에서 들어오면 주소에 남은 이전 화면이 아니라 홈에서 시작한다', async () => {
+    window.location.hash = 'people';
+    await mockApi.enterTenantCode(DEMO_TENANT_CODE);
+    await mockApi.login('C001', 'hr', '1234');
+    const boot = await mockApi.bootstrap();
+    vi.spyOn(api, 'login').mockResolvedValue();
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(boot);
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    function Probe() {
+      const { page, login } = useStore();
+      return (<><output>{page}</output><button onClick={() => void login('C001', 'hr', '1234')}>login</button></>);
+    }
+    await act(async () => { root.render(<StoreProvider><Probe /></StoreProvider>); });
+    expect(host.querySelector('output')?.textContent).toBe('people');
+    await act(async () => { host.querySelector('button')!.click(); });
+    expect(host.querySelector('output')?.textContent).toBe('home');
+    expect(window.location.hash).toBe('#home');
+    act(() => root.unmount());
+    vi.restoreAllMocks();
+    window.location.hash = '';
+  });
+});

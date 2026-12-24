@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useStore } from '../../state/store';
 import { avatarText } from '../../lib/avatarText';
 
@@ -113,18 +114,25 @@ const SHEET_CLOSE_PX = 100;
 const SHEET_FLICK_SPEED = 0.6;
 const SHEET_FLICK_MIN_PX = 24;
 
-export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+/**
+ * locked: 처리 중(저장·업로드 등)이라 닫으면 안 될 때 true. Esc·바깥 누르기·끌어 닫기를 모두 막는다.
+ * 콜백만 빈 함수로 바꾸면 끌어 닫기 애니메이션이 먼저 돌아 창이 화면 밖으로 사라진 채 남기 때문이다.
+ */
+export function Modal({ open, onClose, title, children, locked = false }: { open: boolean; onClose: () => void; title: string; children: ReactNode; locked?: boolean }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const grabRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; y: number; t: number; dy: number } | null>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+  const close = () => { if (!lockedRef.current) onClose(); };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || locked) return;
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, locked]);
   useEffect(() => () => { if (closeTimer.current) clearTimeout(closeTimer.current); }, []);
 
   /*
@@ -139,7 +147,7 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   };
   const onDragStart = (e: ReactPointerEvent<HTMLElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (closeTimer.current) return;
+    if (closeTimer.current || lockedRef.current) return;
     // 넓은 화면(가운데 창)에서는 손잡이가 숨겨져 있고, 그때는 제목을 끌어도 아무 일도 하지 않는다.
     if (!grabRef.current || getComputedStyle(grabRef.current).display === 'none') return;
     drag.current = { id: e.pointerId, y: e.clientY, t: performance.now(), dy: 0 };
@@ -158,9 +166,14 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
     drag.current = null;
     const elapsed = Math.max(1, performance.now() - d.t);
     const flick = d.dy >= SHEET_FLICK_MIN_PX && d.dy / elapsed >= SHEET_FLICK_SPEED;
-    if (e.type !== 'pointercancel' && (d.dy >= SHEET_CLOSE_PX || flick)) {
+    if (e.type !== 'pointercancel' && !lockedRef.current && (d.dy >= SHEET_CLOSE_PX || flick)) {
       setPanel('translateY(100%)', 'transform 0.2s ease-in');
-      closeTimer.current = setTimeout(() => { closeTimer.current = null; onClose(); }, 200);
+      closeTimer.current = setTimeout(() => {
+        closeTimer.current = null;
+        // 내려가는 사이 처리 중이 되었으면 닫지 않고 제자리로 돌린다(창이 화면 밖에 남지 않게).
+        if (lockedRef.current) setPanel('translateY(0px)', 'transform 0.2s ease-out');
+        else onClose();
+      }, 200);
     } else {
       setPanel('translateY(0px)', 'transform 0.2s ease-out');
     }
@@ -168,14 +181,34 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
   const dragHandlers = { onPointerDown: onDragStart, onPointerMove: onDragMove, onPointerUp: onDragEnd, onPointerCancel: onDragEnd };
 
   if (!open) return null;
-  return (
-    <div className="modal" onClick={onClose}>
+  /*
+   * 창은 화면 맨 위(테마 루트)에 그린다. 유리 카드(backdrop-filter) 안에 그리면 position: fixed 가 화면이 아니라 그 카드
+   * 기준이 되어, 창이 카드 크기에 갇히고 위쪽 바에 가려지거나 아래 버튼이 잘렸다(2026-12-25 배경 사진 미리보기).
+   * 날짜 고르기(DateFields)와 같은 방식이다. 테마 루트가 없으면(부품 단위 테스트 등) 예전처럼 그 자리에 그린다.
+   */
+  const host = document.querySelector('.theme');
+  const sheet = (
+    <div className="modal" onClick={close}>
       <div ref={panelRef} className="glass modal__panel" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div ref={grabRef} className="modal__grab" data-testid="modal-grab" aria-hidden {...dragHandlers} />
         <h3 className="modal__title" {...dragHandlers}>{title}</h3>
         {children}
       </div>
     </div>
+  );
+  return host ? createPortal(sheet, host) : sheet;
+}
+
+/**
+ * 처리 중 표시: '적용 중' 뒤 점이 . → .. → ... 으로 돌아 기다리는 중임을 알린다. 점 자리는 늘 차지해 버튼 폭이 흔들리지 않는다.
+ * 움직임 줄이기 설정이면 점 세 개를 그대로 둔다(CSS). 화면 낭독기에는 글자만 한 번 읽힌다.
+ */
+export function Working({ text }: { text: string }) {
+  return (
+    <span className="working" role="status">
+      {text}
+      <span className="working__dots" aria-hidden><i>.</i><i>.</i><i>.</i></span>
+    </span>
   );
 }
 
