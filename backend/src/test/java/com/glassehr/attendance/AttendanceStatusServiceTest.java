@@ -264,6 +264,56 @@ class AttendanceStatusServiceTest {
         assertThat(days.get(2).missingOut()).isFalse();
     }
 
+    /** 승인된 근태 구분(#374) 하루 몫. 가짜 코드. */
+    private static ApprovedWorkTypes.Day typeDay(String name, boolean recordExempt) {
+        return new ApprovedWorkTypes.Day(1L, "T1", name, com.glassehr.code.WorkRecognition.SCHEDULE,
+                com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, recordExempt);
+    }
+
+    @Test
+    void 출퇴근_기록_면제_근태_구분이_승인된_날은_기록이_없어도_미출근이_아니고_이름을_보인다() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        LocalDate hire = LocalDate.of(2099, 1, 1);
+        List<Employee> team = List.of(emp(1L, "E1", DEPT, hire, null), emp(2L, "E2", DEPT, hire, null),
+                emp(3L, "E3", DEPT, hire, null));
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, DEPT)).thenReturn(team);
+        when(leaves.team(hr, DEPT, TODAY, TODAY)).thenReturn(new TeamView(DEPT, TODAY, TODAY, List.of()));
+        // 1: 출장(면제) 승인 / 2: 면제 아닌 외근 승인 / 3: 없음
+        when(workTypes.ofEmps(eq(ENTER), any(), eq(TODAY), eq(TODAY))).thenReturn(Map.of(
+                1L, Map.of(TODAY, List.of(typeDay("출장", true))),
+                2L, Map.of(TODAY, List.of(typeDay("외근", false)))));
+
+        AttendanceStatusService.TeamToday t = service.teamToday(hr, DEPT);
+
+        assertThat(t.employees()).extracting(AttendanceStatusService.EmpToday::status).containsExactly(
+                TodayStatus.WORKING, TodayStatus.NOT_IN, TodayStatus.NOT_IN);
+        assertThat(t.employees()).extracting(AttendanceStatusService.EmpToday::typeName)
+                .containsExactly("출장", "외근", null);
+    }
+
+    @Test
+    void 출퇴근_기록_면제_근태_구분이_승인된_날은_월간_표에서_퇴근_누락으로_보지_않는다() {
+        AuthUser hr = user(9L, Set.of(Permission.EMP_READ_ALL), Set.of());
+        Employee one = emp(1L, "E1", SUB, LocalDate.of(2099, 1, 1), null);
+        when(employees.findByEnterCdAndCurrentDeptIdOrderByEmpNoAsc(ENTER, SUB)).thenReturn(List.of(one));
+        LocalDate from = MARCH.atDay(1);
+        LocalDate to = MARCH.atEndOfMonth();
+        LocalDate d2 = LocalDate.of(2099, 3, 2);
+        LocalDate d3 = LocalDate.of(2099, 3, 3);
+        when(mapper.findPunchesForEmps(ENTER, List.of(1L), from, to.plusDays(1))).thenReturn(List.of(
+                new EmpPunch(1L, "IN", d2.atTime(9, 0), d2), new EmpPunch(1L, "IN", d3.atTime(9, 0), d3)));
+        when(leaves.team(hr, SUB, from, to)).thenReturn(new TeamView(SUB, from, to, List.of()));
+        when(workTypes.ofEmps(eq(ENTER), any(), eq(from), eq(to)))
+                .thenReturn(Map.of(1L, Map.of(d2, List.of(typeDay("출장", true)))));
+
+        List<AttendanceStatusService.TeamDay> days = service.teamMonth(hr, SUB, MARCH).employees().get(0).days();
+
+        assertThat(days.get(1).missingOut()).isFalse();
+        assertThat(days.get(1).typeName()).isEqualTo("출장");
+        assertThat(days.get(2).missingOut()).isTrue();
+        assertThat(days.get(2).typeName()).isNull();
+    }
+
     @Test
     void 담당자_수정을_내_캘린더와_월합계에_반영한다() {
         AuthUser me = user(1L, Set.of(Permission.EMP_READ_SELF), Set.of());

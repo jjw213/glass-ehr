@@ -251,6 +251,81 @@ class WorkHoursServiceTest {
         assertThat(rows.get(3).workedMinutes()).isEqualTo(480);
     }
 
+    // --- 근태 구분 신청(#374): 코드 속성의 근무 인정 방식대로 ---
+
+    private static ApprovedWorkTypes.Day workType(String name, com.glassehr.code.WorkRecognition recognition,
+            com.glassehr.code.WorkRecognition.Unit unit, AttendanceTypeRequest.HalfPart half, Integer startMin,
+            Integer endMin, boolean recordExempt) {
+        return new ApprovedWorkTypes.Day(1L, "T1", name, recognition, unit, half, startMin, endMin, recordExempt);
+    }
+
+    private void workTypesAre(Map<LocalDate, List<ApprovedWorkTypes.Day>> byDate) {
+        when(workTypes.of(eq(ENTER), eq(EMP), any(), any())).thenReturn(byDate);
+    }
+
+    @Test
+    void 출장_간주_종일_외근_기록대로_시간_반일_출장과_반일_근무가_섞인_주의_집계() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        LocalDate tue = MON.plusDays(1);
+        LocalDate wed = MON.plusDays(2);
+        LocalDate thu = MON.plusDays(3);
+        LocalDate fri = MON.plusDays(4);
+        punchesAre(
+                // 화: 09:00~16:00 근무, 13:00~18:00 외근(기록대로) → 기록대로 09:00~16:00
+                punch(AttendancePunch.Type.IN, tue.atTime(9, 0)), punch(AttendancePunch.Type.OUT, tue.atTime(16, 0)),
+                // 수: 오전 반일 출장(간주) + 오후 14:00~18:00 근무
+                punch(AttendancePunch.Type.IN, wed.atTime(14, 0)), punch(AttendancePunch.Type.OUT, wed.atTime(18, 0)),
+                punch(AttendancePunch.Type.IN, fri.atTime(9, 0)), punch(AttendancePunch.Type.OUT, fri.atTime(18, 0)));
+        workTypesAre(Map.of(
+                MON, List.of(workType("출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                        com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, true)),
+                tue, List.of(workType("외근", com.glassehr.code.WorkRecognition.RECORD,
+                        com.glassehr.code.WorkRecognition.Unit.HOUR, null, 13 * 60, 18 * 60, false)),
+                wed, List.of(workType("출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                        com.glassehr.code.WorkRecognition.Unit.HALF_DAY, AttendanceTypeRequest.HalfPart.AM, null, null,
+                        true)),
+                // 목: 외근(기록대로) 종일인데 출퇴근 기록이 없으면 0
+                thu, List.of(workType("외근", com.glassehr.code.WorkRecognition.RECORD,
+                        com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, false))));
+
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+
+        // 월: 출장(간주·종일) 기록 없이 근무일정 09:00~18:00, 휴게 60분 → 480분
+        assertThat(rows.get(0).workedMinutes()).isEqualTo(480);
+        assertThat(rows.get(0).issues()).isEqualTo(WorkHoursService.ISSUE_WORK_TYPE_SCHEDULE);
+        // 화: 09:00~16:00, 휴게 60분 → 360분
+        assertThat(rows.get(1).workedMinutes()).isEqualTo(360);
+        // 수: 반일 출장 09:00~14:00(휴게 제외 240분) + 근무 14:00~18:00 240분 → 480분, 지각 표시 없음
+        assertThat(rows.get(2).workedMinutes()).isEqualTo(480);
+        assertThat(rows.get(2).issues()).isEqualTo(WorkHoursService.ISSUE_WORK_TYPE_SCHEDULE);
+        assertThat(rows.get(3).workedMinutes()).isZero();
+        assertThat(rows.get(4).workedMinutes()).isEqualTo(480);
+        assertThat(rows.stream().mapToInt(DailyWorkSummaryRow::workedMinutes).sum()).isEqualTo(480 * 3 + 360);
+    }
+
+    @Test
+    void 근무로_보지_않는_근태_구분은_덮는_구간을_0으로_한다() {
+        recordPolicyIs(d -> SCHEDULE);
+        workTypesAre(Map.of(MON, List.of(workType("교육", com.glassehr.code.WorkRecognition.NONE,
+                com.glassehr.code.WorkRecognition.Unit.HOUR, null, 14 * 60, 18 * 60, false))));
+        // 09:00~14:00, 휴게 60분 → 240분
+        assertThat(service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0).workedMinutes()).isEqualTo(240);
+    }
+
+    @Test
+    void 근태_구분_승인을_취소하면_집계가_원래대로_돌아온다() {
+        recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
+        workTypesAre(Map.of(MON, List.of(workType("출장", com.glassehr.code.WorkRecognition.SCHEDULE,
+                com.glassehr.code.WorkRecognition.Unit.DAY, null, null, null, true))));
+        assertThat(service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0).workedMinutes()).isEqualTo(480);
+
+        // 취소 승인 후에는 승인된 근태 구분이 없다
+        workTypesAre(Map.of());
+        DailyWorkSummaryRow mon = service.recalculate(ENTER, EMP, MON, MON, "hr1").get(0);
+        assertThat(mon.workedMinutes()).isZero();
+        assertThat(mon.issues()).isNull();
+    }
+
     @Test
     void 타각_정책인_날은_승인된_예외_신청을_반영하지_않는다() {
         recordPolicyIs(d -> punchPolicy(AttendanceRecordPolicyService.MissingPunch.ABSENT));
