@@ -46,6 +46,12 @@ class PunchLogControllerTest {
     @MockitoBean
     private PunchLogService service;
 
+    /** TestAuth의 조회 기록 mock은 테스트끼리 공유되므로 매번 호출 기록을 비운다. */
+    @org.junit.jupiter.api.BeforeEach
+    void clearLog() {
+        org.mockito.Mockito.clearInvocations(privacyLog);
+    }
+
     private static PunchLogService.PunchView view(long id, long empId, String geo) {
         LocalDateTime at = D.atTime(9, 0);
         return new PunchLogService.PunchView(id, empId, "E00" + empId, "가짜" + empId, "가짜팀", D, at, "IN",
