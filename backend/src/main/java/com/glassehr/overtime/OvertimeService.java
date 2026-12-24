@@ -202,9 +202,13 @@ public class OvertimeService {
         // 실제 출퇴근 기록(원시 타각 + 승인 정정, 첫 출근~마지막 퇴근)으로 확인한다. 집계 구간은 쓰지 않는다 —
         // 간주(SCHEDULE) 방식의 집계 구간은 근무일정 + 승인된 신청이라 실제 기록이 아니다(#372 리뷰).
         // 자정을 넘긴 계속근로는 전날 출근일에 붙으므로 전날 근무도 본다(#372 리뷰).
+        // 단, 전날 근무는 근무일 0시를 넘겨 이어진 경우만 본다 — 무관한 전날 주간 근무가 근무일의 "기록 없음"
+        // 판단을 막지 않게 한다(#372 리뷰).
+        LocalDateTime dayStart = workDate.atStartOfDay();
         List<WorkHoursService.Shift> shifts = java.util.stream.Stream.of(workDate.minusDays(1), workDate)
                 .map(d -> workHours.currentShift(enterCd, emp, d))
                 .filter(s -> s != null && s.start() != null && s.end() != null)
+                .filter(s -> s.end().isAfter(dayStart))
                 .toList();
         if (shifts.isEmpty()) {
             if (settings.value(enterCd, EnterSettingKey.OVERTIME_POST_NO_RECORD, today) != 1) {

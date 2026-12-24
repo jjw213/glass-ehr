@@ -219,6 +219,23 @@ class OvertimePostRequestTest {
     }
 
     @Test
+    void 근무일로_이어지지_않는_전날_근무는_기록_없음_판단을_막지_않는다() {
+        // 3/8 09:00~18:00 주간 근무만 있고 3/9 기록은 없다. 허용 설정이면 3/9 신청은 기록 없음으로 받는다.
+        LocalDate day = LocalDate.of(2099, 3, 9);
+        record(day.minusDays(1), day.minusDays(1).atTime(9, 0), day.minusDays(1).atTime(18, 0));
+        record(day, null, null);
+        setting(ENTER, Map.of(EnterSettingKey.OVERTIME_REQUEST_TIMING, 1, EnterSettingKey.OVERTIME_POST_DEADLINE_DAYS, 7,
+                EnterSettingKey.OVERTIME_POST_NO_RECORD, 1));
+        var v = service.create(req(day.atTime(19, 0), day.atTime(21, 0)), user(ENTER));
+        assertThat(v.noRecord()).isTrue();
+
+        // 기본 설정(기록 없음 거부)이면 범위 밖이 아니라 기록 없음으로 거부한다.
+        setting(ENTER, Map.of(EnterSettingKey.OVERTIME_REQUEST_TIMING, 1, EnterSettingKey.OVERTIME_POST_DEADLINE_DAYS, 7));
+        assertThatThrownBy(() -> service.create(req(day.atTime(19, 0), day.atTime(21, 0)), user(ENTER)))
+                .hasMessageContaining("출퇴근 기록이 없어");
+    }
+
+    @Test
     void 사후_결재선을_따로_쓰는_법인은_사후_유형으로_올린다() {
         setting(ENTER, Map.of(EnterSettingKey.OVERTIME_REQUEST_TIMING, 1, EnterSettingKey.OVERTIME_POST_DEADLINE_DAYS, 7,
                 EnterSettingKey.OVERTIME_POST_APPROVAL_LINE, 1));

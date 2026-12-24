@@ -295,3 +295,4 @@
 - 2026-12-24: #370 법인 이미지(회사 로고·직인) — V114 `enter_image`(법인·종류별 현재 한 장, 서버가 다시 인코딩한 PNG·JPEG만)·`enter_image_log`(올리기/바꾸기/지우기, 누가·언제·IP·SHA-256, 추가만). 매직 바이트로 형식 판정(SVG·GIF 거부), 크기·가로세로 상한은 운영 값 `glassehr.enter-image.*`(1MB·2000px, 가로세로는 픽셀을 풀기 전 확인). API `/api/enter-images`(EMP_WRITE, @Screen `enterSettings`, 세션 법인; 증명서 출력은 서버 안에서 `EnterImageService.content`). 회사 설정 화면에 '회사 이미지' 묶음(미리보기·올리기·바꾸기·지우기·기록). 서비스·컨트롤러·Oracle 격리 테스트, 화면 테스트 추가.
 - 2026-12-24: #370 PR #384 CI 반영 — Oracle IT 스키마 설정(`OracleItSchemaConfig`)에 V114 `enter_image` 적용을 추가(테이블 없음 ORA-00942로 EnterCompany·EnterImage Oracle 테스트 실패).
 - 2026-12-24: #372 PR #386 리뷰·CI 반영 — `post_yn`·`no_record_yn` 매핑에 `@JdbcTypeCode(CHAR)`(Oracle 스키마 검증 실패 수정). 사후 신청 기록 확인을 집계 구간 대신 실제 출퇴근 기록(원시 타각+승인 정정)으로 하고 전날 출근한 자정 넘긴 근무도 봄(간주 방식 사원도 일정 밖 사후 신청 가능). 사후 승인은 1주 한도 검사 전에 그 주를 다시 계산해 최신 실근로로 검사.
+- 2026-12-24: #372 PR #386 리뷰 반영 — 사후 신청 기록 확인에서 전날 근무는 근무일 0시를 넘겨 이어진 경우만 포함(무관한 전날 주간 근무가 기록 없음 허용을 막던 문제). 테스트 1건 추가.
