@@ -22,7 +22,7 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
         CorrectionController.class, LeaveController.class, AttendanceMonthCloseController.class,
         AnnualLeavePromotionController.class, LeavePromoSettingController.class, LeavePromoRefusalController.class, LeaveGrantController.class,
         AttendanceRecordPolicyController.class, WorkHoursController.class, MobileGpsController.class,
-        WorkSummaryOverrideController.class, AnnualLeaveLedgerController.class})
+        WorkSummaryOverrideController.class, AnnualLeaveLedgerController.class, PunchLogController.class})
 public class AttendanceErrorHandler {
 
     /** 근무 집계 수정 가져오기 확정 거부(#315): 422 + 행별 오류(미리보기와 같은 형식). */

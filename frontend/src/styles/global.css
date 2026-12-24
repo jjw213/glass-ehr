@@ -625,6 +625,13 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .att-detail div { flex-direction: row; justify-content: space-between; }
 .att-totals dt, .att-detail dt { font-size: calc(12px * var(--fs, 1)); color: var(--text-2); }
 .att-totals dd, .att-detail dd { margin: 0; font-variant-numeric: tabular-nums; }
+/* 타각 기록(#394): 날짜 상세의 그날 타각, 빠른 필터·내려받기 줄 */
+.att-punch-day__title { font-size: calc(13px * var(--fs, 1)); margin: 16px 0 6px; }
+.att-punch-day { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.att-punch-day li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.att-punch-marks { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.att-punch-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0; }
+.att-punch-bar .seg { flex: 0 1 auto; min-width: 0; }
 .att-today { list-style: none; padding: 0; margin: 0 0 12px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .att-today li { display: flex; flex-direction: column; align-items: center; padding: 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.06); }
 .att-today strong { font-size: calc(22px * var(--fs, 1)); font-variant-numeric: tabular-nums; }
