@@ -348,4 +348,16 @@ class AttendanceTypeRequestServiceTest {
                 .isInstanceOf(WorkPeriodException.class);
         verify(cancels, never()).saveAndFlush(any());
     }
+
+    @Test
+    void 시간_휴가는_오전반일_오후반일_근태구분과도_겹친다() {
+        // 시간 휴가는 근무일정 끝에서 빼므로 길면 앞 반까지 침범한다(#399 리뷰).
+        assertThat(AttendanceTypeRequestService.leaveOverlaps(LeaveKind.HOURS, WorkRecognition.Unit.HALF_DAY,
+                AttendanceTypeRequest.HalfPart.AM)).isTrue();
+        assertThat(AttendanceTypeRequestService.leaveOverlaps(LeaveKind.HOURS, WorkRecognition.Unit.HALF_DAY,
+                AttendanceTypeRequest.HalfPart.PM)).isTrue();
+        // 서로 다른 반의 반차·반일은 그대로 함께 쓸 수 있다.
+        assertThat(AttendanceTypeRequestService.leaveOverlaps(LeaveKind.HALF_DAY_PM, WorkRecognition.Unit.HALF_DAY,
+                AttendanceTypeRequest.HalfPart.AM)).isFalse();
+    }
 }

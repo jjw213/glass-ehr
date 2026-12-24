@@ -346,10 +346,11 @@ public class ExternalAttendanceImportTarget implements ImportTarget<ExternalAtte
                 // 신청과 같은 기준(AttendanceTypeRequestService#leaveOverlaps)으로 막는다. 시간 휴가는 근무일정 끝에서
                 // 빼 분이 길면 앞 반과도 겹칠 수 있어 근태구분과 함께 쓸 수 없게 한다(#399 리뷰).
                 if (typeCode != null && leaveUnit != null && leaveUnit != LeaveRequest.Unit.DAY
-                        && (leaveUnit == LeaveRequest.Unit.HOUR || AttendanceTypeRequestService.leaveOverlaps(
-                                leaveUnit == LeaveRequest.Unit.HALF_AM ? WorkHoursCalculator.LeaveKind.HALF_DAY_AM
+                        && AttendanceTypeRequestService.leaveOverlaps(
+                                leaveUnit == LeaveRequest.Unit.HOUR ? WorkHoursCalculator.LeaveKind.HOURS
+                                        : leaveUnit == LeaveRequest.Unit.HALF_AM ? WorkHoursCalculator.LeaveKind.HALF_DAY_AM
                                         : WorkHoursCalculator.LeaveKind.HALF_DAY_PM,
-                                recognitionUnit(typeUnit), halfPart(typeUnit)))) {
+                                recognitionUnit(typeUnit), halfPart(typeUnit))) {
                     row.error("같은 날 휴가와 근태구분이 겹쳐요(오전반차와 오후반일처럼 서로 다른 반만 함께 쓸 수 있어요)");
                 }
 

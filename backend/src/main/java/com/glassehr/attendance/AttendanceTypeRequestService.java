@@ -286,8 +286,12 @@ public class AttendanceTypeRequestService {
         }
     }
 
+    /**
+     * 휴가와 근태 구분이 같은 날 겹치는지. 시간 휴가(HOURS)는 근무일정 끝에서 휴가 분만큼 빼므로 분이 길면 앞 반까지
+     * 침범한다. 시각 없이 저장되어 어느 반을 덮는지 알 수 없으니 종일처럼 모든 근태 구분과 겹친다고 본다(#399 리뷰).
+     */
     static boolean leaveOverlaps(LeaveKind leave, WorkRecognition.Unit unit, AttendanceTypeRequest.HalfPart half) {
-        if (leave == LeaveKind.FULL_DAY || unit != WorkRecognition.Unit.HALF_DAY) {
+        if (leave == LeaveKind.FULL_DAY || leave == LeaveKind.HOURS || unit != WorkRecognition.Unit.HALF_DAY) {
             return true;
         }
         return (leave == LeaveKind.HALF_DAY_AM) == (half == AttendanceTypeRequest.HalfPart.AM);
