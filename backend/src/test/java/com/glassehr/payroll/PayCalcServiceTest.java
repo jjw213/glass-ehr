@@ -91,8 +91,8 @@ class PayCalcServiceTest {
         when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1), null,
                 false, false, false)));
         when(store.nextVersion(ENTER, 1L)).thenReturn(2L);
-        when(settings.value(ENTER, EnterSettingKey.PAY_PRORATION_METHOD, DAY)).thenReturn(1);
-        when(settings.value(ENTER, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, DAY)).thenReturn(12540);
+        when(settings.value(eq(ENTER), eq(EnterSettingKey.PAY_PRORATION_METHOD), any())).thenReturn(1);
+        when(settings.value(eq(ENTER), eq(EnterSettingKey.PAY_MONTHLY_STD_MINUTES), any())).thenReturn(12540);
         when(empInfo.fixedItems(ENTER, null)).thenReturn(List.of());
         when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY", 2_508_000L,
                 LocalDate.of(2020, 1, 1), null, null, null)));
@@ -178,7 +178,7 @@ class PayCalcServiceTest {
     @Test
     void 지급일에_간이세액표가_없으면_세액은_비우고_경고() {
         when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
-        when(incomeTaxes.table(any())).thenReturn(Optional.empty());
+        org.mockito.Mockito.doReturn(Optional.empty()).when(incomeTaxes).table(any());
 
         service.calculate(user, 1L);
 
@@ -310,7 +310,7 @@ class PayCalcServiceTest {
     }
 
     private void rate(LegalRateItem item, String value) {
-        when(legalRates.getEffective(item, DAY)).thenReturn(new LegalRateRow(item.name(), LocalDate.of(2018, 3, 20),
+        when(legalRates.getEffective(eq(item), any())).thenReturn(new LegalRateRow(item.name(), LocalDate.of(2018, 3, 20),
                 null, new BigDecimal(value), "PERCENT", "근로기준법 제56조", null));
     }
 
