@@ -298,12 +298,29 @@ public class OpsTenantService {
             }
             return;
         }
-        List<LocalDate> lastOn = jdbc.query("SELECT enabled, started_at, ends_at, disabled_on FROM tenant_module"
-                + " WHERE tenant_id = ? AND module_id = ?", (rs, i) -> DbTenantModuleResolver.lastOnDay(
-                        "Y".equals(rs.getString("enabled")), day(rs.getDate("started_at")), day(rs.getDate("ends_at")),
-                        day(rs.getDate("disabled_on"))), tenantId, moduleId);
-        LocalDate last = lastOn.isEmpty() ? null : lastOn.get(0);
+        List<LocalDate[]> rows = jdbc.query("SELECT enabled, started_at, ends_at, disabled_on FROM tenant_module"
+                + " WHERE tenant_id = ? AND module_id = ?", (rs, i) -> {
+                    boolean on = "Y".equals(rs.getString("enabled"));
+                    LocalDate oldStart = day(rs.getDate("started_at"));
+                    return new LocalDate[] { on ? oldStart : null, DbTenantModuleResolver.lastOnDay(on, oldStart,
+                            day(rs.getDate("ends_at")), day(rs.getDate("disabled_on"))) };
+                }, tenantId, moduleId);
+        LocalDate runningSince = rows.isEmpty() ? null : rows.get(0)[0];
+        LocalDate last = rows.isEmpty() ? null : rows.get(0)[1];
         if (last == null || !last.isBefore(today)) {
+            // 쓰는 중(재구독 뒤 포함)에 시작일을 뒤로 미루면, 옛 시작일 ~ 새 시작일 전날도 쓰지 않는 기간이 된다.
+            // 재구독 전 빈 기간(가장 최근 것)이 이미 끝났더라도(어제까지) 새 시작일 전날까지 늘린다(#430 리뷰).
+            // 재구독한 적이 없으면(빈 기간 없음) 남길 것이 없다 — 첫 시작일 전은 원래 집계 대상이 아니다.
+            if (runningSince != null && start.isAfter(runningSince)) {
+                List<LocalDate[]> latest = jdbc.query("SELECT off_from, off_to FROM tenant_module_gap"
+                        + " WHERE tenant_id = ? AND module_id = ? ORDER BY off_from DESC",
+                        (rs, i) -> new LocalDate[] { day(rs.getDate(1)), day(rs.getDate(2)) }, tenantId, moduleId);
+                if (!latest.isEmpty() && latest.get(0)[1].isBefore(start.minusDays(1))) {
+                    jdbc.update("UPDATE tenant_module_gap SET off_to = ? WHERE tenant_id = ? AND module_id = ?"
+                            + " AND off_from = ?", Date.valueOf(start.minusDays(1)), tenantId, moduleId,
+                            Date.valueOf(latest.get(0)[0]));
+                }
+            }
             return; // 끝난 적 없음·아직 쓰는 중
         }
         LocalDate offFrom = last.plusDays(1);

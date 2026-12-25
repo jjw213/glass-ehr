@@ -271,6 +271,31 @@ class OpsTenantManageOracleTest {
     }
 
     @Test
+    void 오늘_시작으로_재구독한_뒤_시작일을_미래로_미루면_빈_기간을_늘린다() throws Exception {
+        // #430 리뷰: 오늘-10일에 끝난 근태를 오늘 시작으로 다시 켜면 빈 기간은 끝 다음 날 ~ 어제.
+        Cookie ops = opsSession();
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        LocalDate end = today.minusDays(10);
+        jdbc.update("UPDATE tenant_module SET enabled = 'Y', started_at = ?, ends_at = ?, disabled_on = NULL"
+                + " WHERE tenant_id = ? AND module_id = 'attendance'", java.sql.Date.valueOf(end.minusDays(100)),
+                java.sql.Date.valueOf(end), tenant);
+        String gapSql = "SELECT TO_CHAR(off_from, 'YYYY-MM-DD') || '~' || TO_CHAR(off_to, 'YYYY-MM-DD')"
+                + " FROM tenant_module_gap WHERE tenant_id = ? AND module_id = 'attendance'";
+        putModule(ops, "attendance", "{\"enabled\":true,\"startedAt\":\"" + today + "\"}").andExpect(status().isOk());
+        assertThat(jdbc.queryForList(gapSql, String.class, tenant))
+                .containsExactly(end.plusDays(1) + "~" + today.minusDays(1));
+        // 같은 날 시작일을 오늘+20일로 미루면 새로 쓰지 않게 된 오늘 ~ 오늘+19일도 빈 기간에 들어간다.
+        putModule(ops, "attendance", "{\"enabled\":true,\"startedAt\":\"" + today.plusDays(20) + "\"}")
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForList(gapSql, String.class, tenant))
+                .containsExactly(end.plusDays(1) + "~" + today.plusDays(19));
+        // 시작일을 생략하고 다시 저장해도(시작일 그대로) 빈 기간은 바뀌지 않는다.
+        putModule(ops, "attendance", "{\"enabled\":true}").andExpect(status().isOk());
+        assertThat(jdbc.queryForList(gapSql, String.class, tenant))
+                .containsExactly(end.plusDays(1) + "~" + today.plusDays(19));
+    }
+
+    @Test
     void 고객사_상세에_법인_사원_수_최근_로그인_모듈이_나오고_조회도_기록된다() throws Exception {
         customerLogin().andExpect(status().isOk());
         Cookie ops = opsSession();
