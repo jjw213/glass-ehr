@@ -122,6 +122,18 @@ function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> 
       else policyTenant[`${moduleId}.${key}`] = value;
       return policyRows(id);
     }),
+    moduleTermination: vi.fn(async (_id: string, moduleId: string) => ({
+      moduleId, enabled: true, startedAt: '2026-01-01', endsAt: null, readOnlyDays: 30, readOnlyUntil: null,
+      pending: [{ key: 'ATTENDANCE_OPEN_MONTHS', label: '마감 안 된 근태 월', count: 2 }], pendingTotal: 2,
+    })),
+    scheduleModuleEnd: vi.fn(async (_id: string, moduleId: string, endsAt: string) => ({
+      moduleId, enabled: true, startedAt: '2026-01-01', endsAt, readOnlyDays: 30, readOnlyUntil: '2027-03-02',
+      pending: [{ key: 'ATTENDANCE_OPEN_MONTHS', label: '마감 안 된 근태 월', count: 2 }], pendingTotal: 2,
+    })),
+    cancelModuleEnd: vi.fn(async (_id: string, moduleId: string) => ({
+      moduleId, enabled: true, startedAt: '2026-01-01', endsAt: null, readOnlyDays: 30, readOnlyUntil: null,
+      pending: [], pendingTotal: 0,
+    })),
     createExport: vi.fn(async () => ({
       exportId: 3, downloadPath: '/api/ops/tenant-exports/tok123', password: 'Pw-only-once-23456789',
       expiresAt: '2026-12-04T10:00:00', tableCount: 40, rowCount: 120, attachCount: 2, fileBytes: 5000,
@@ -265,6 +277,43 @@ describe('OpsApp', () => {
     expect(api.changeStatus).toHaveBeenCalledWith('T001', 'TRIAL', '체험 전환', '2099-12-02T23:59:59');
   });
 
+  it('모듈 해지 예약(#429): 진행 중 작업 건수를 경고하고, 알고 진행을 골라야 예약하며, 사유를 넣어 취소한다', async () => {
+    const api = fakeApi(true);
+    await mount(api);
+    await act(async () => { q<HTMLButtonElement>('[aria-label="예시고객사 A 상세"]').click(); });
+    await flush();
+    const rows = q('[aria-label="모듈 목록"]').querySelectorAll('tbody tr');
+    // 필수 모듈(인사)에는 해지 예약 버튼이 없다
+    expect([...rows[0].querySelectorAll('button')].some((b) => b.textContent === '해지 예약')).toBe(false);
+    await act(async () => { [...rows[1].querySelectorAll('button')].find((b) => b.textContent === '해지 예약')!.click(); });
+    await flush();
+    expect(api.moduleTermination).toHaveBeenCalledWith('T001', 'attendance');
+    const panel = q('[aria-label="모듈 해지 예약"]');
+    expect(q('[aria-label="진행 중 작업"]').textContent).toContain('마감 안 된 근태 월 2건');
+    const save = () => [...panel.querySelectorAll('button')].find((b) => b.textContent === '해지 예약' || b.textContent === '종료일 바꾸기')!;
+
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="종료일"]'), '2027-01-31'); });
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="해지 예약 사유"]'), '고객 요청'); });
+    expect(save().disabled).toBe(true); // 알고 진행을 고르지 않음
+    await act(async () => { q<HTMLInputElement>('[aria-label="알고 진행"]').click(); });
+    expect(save().disabled).toBe(false);
+    await act(async () => { save().click(); });
+    await flush();
+    expect(api.scheduleModuleEnd).toHaveBeenCalledWith('T001', 'attendance', '2027-01-31', '고객 요청', true);
+    expect(panel.textContent).toContain('종료 예정 2027-01-31');
+    expect(panel.textContent).toContain('2027-03-02까지 조회만');
+
+    const cancel = () => [...panel.querySelectorAll('button')].find((b) => b.textContent?.trim() === '예약 취소')!;
+    await act(async () => { cancel().click(); });
+    expect(api.cancelModuleEnd).not.toHaveBeenCalled(); // 사유 없음
+    expect(panel.textContent).toContain('사유를 입력해 주세요');
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="해지 예약 사유"]'), '계속 사용'); });
+    await act(async () => { cancel().click(); });
+    await flush();
+    expect(api.cancelModuleEnd).toHaveBeenCalledWith('T001', 'attendance', '계속 사용');
+    expect(panel.textContent).toContain('해지 예약 없음');
+  });
+
   it('고객사 상세: 사유 없이 상태를 바꾸지 않고, 사유를 넣으면 바꾸며, 필수 모듈은 끄기 버튼이 없다', async () => {
     const api = fakeApi(true);
     await mount(api);
@@ -287,7 +336,8 @@ describe('OpsApp', () => {
 
     const rows = q('[aria-label="모듈 목록"]').querySelectorAll('tbody tr');
     expect(rows[0].querySelector('button')).toBeNull();
-    await act(async () => { rows[1].querySelector('button')!.click(); });
+    const offBtn = [...rows[1].querySelectorAll('button')].find((b) => b.textContent === '끄기')!;
+    await act(async () => { offBtn.click(); });
     await flush();
     expect(api.setModule).toHaveBeenCalledWith('T001', 'attendance', false, '2026-01-01', null);
 

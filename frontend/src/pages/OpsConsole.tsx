@@ -5,7 +5,7 @@ import { ApiError } from '../api/types';
 import {
   OPS_ACTION_LABEL, TENANT_STATUS_LABEL, TRIAL_STATUS_LABEL, validateOpsLogin, validateStatusChange,
   type OpsApi, type OpsAuditEntry, type OpsExportCreated, type OpsTenantDetail, type OpsTenantRow,
-  type OpsTermination, type OpsTrialApplication,
+  type OpsModuleTermination, type OpsTermination, type OpsTrialApplication,
   type SettableTenantStatus, type TenantStatus,
 } from '../api/ops';
 import { MODULES, MODULE_OPTIONS } from '../nav';
@@ -78,6 +78,7 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
   const [trialEnd, setTrialEnd] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [ending, setEnding] = useState<string | null>(null);
 
   const load = useCallback(() => api.tenant(tenantId).then(setD, onFail), [api, tenantId, onFail]);
   useEffect(() => { void load(); }, [load]);
@@ -173,6 +174,9 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
               <td data-label="상태">{m.enabled ? '켜짐' : '꺼짐'}</td>
               <td data-label="기간">{m.startedAt ?? '-'} ~ {m.endsAt ?? ''}</td>
               <td className="code-table__actions btn-row">
+                {!m.required && m.enabled && (
+                  <button className="btn btn--ghost" disabled={busy} onClick={() => setEnding(m.moduleId)}>해지 예약</button>
+                )}
                 {!m.required && (
                   <button className="btn btn--ghost" disabled={busy}
                     onClick={() => void run(() => api.setModule(d.tenantId, m.moduleId, !m.enabled,
@@ -187,6 +191,10 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
         </tbody>
       </table>
       </div>
+      {ending && (
+        <ModuleEndPanel key={ending} api={api} tenantId={d.tenantId} moduleId={ending} onFail={onFail}
+          onClose={() => setEnding(null)} onChanged={() => void load()} />
+      )}
 
       <h3>모듈 옵션</h3>
       <div className="table-wrap">
@@ -221,6 +229,101 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
       <ModulePolicyTable api={api} tenantId={d.tenantId} onFail={onFail} />
       <DemoData api={api} tenantId={d.tenantId} status={d.status} onFail={onFail} />
       <Termination api={api} tenantId={d.tenantId} onChanged={() => void load()} onFail={onFail} />
+    </section>
+  );
+}
+
+/**
+ * 모듈 하나 해지 예약 (#429): 종료일 지정·변경·취소(종료일 전까지, 사유 필수). 진행 중 작업(건수만)이 있으면
+ * 경고하고 '알고 진행'을 골라야 저장한다. 종료일 다음 날부터 읽기 전용(#428)·꺼짐은 서버가 정한다.
+ */
+function ModuleEndPanel({ api, tenantId, moduleId, onClose, onChanged, onFail }: {
+  api: OpsApi; tenantId: string; moduleId: string; onClose: () => void; onChanged: () => void; onFail: (ex: unknown) => void;
+}) {
+  const [t, setT] = useState<OpsModuleTermination | null>(null);
+  const [endsAt, setEndsAt] = useState('');
+  const [reason, setReason] = useState('');
+  const [ack, setAck] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const show = useCallback((r: OpsModuleTermination) => { setT(r); setEndsAt(r.endsAt ?? ''); }, []);
+  useEffect(() => {
+    api.moduleTermination(tenantId, moduleId).then(show, (ex: unknown) => {
+      if (ex instanceof ApiError && ex.status !== 401) setMsg(ex.message); else onFail(ex);
+    });
+  }, [api, tenantId, moduleId, show, onFail]);
+
+  const run = async (work: () => Promise<OpsModuleTermination>, done: string) => {
+    if (!reason.trim()) { setMsg('사유를 입력해 주세요'); return; }
+    setBusy(true);
+    setMsg(null);
+    try {
+      show(await work());
+      setReason('');
+      setAck(false);
+      setMsg(done);
+      onChanged();
+    } catch (ex) {
+      if (ex instanceof ApiError && ex.status === 401) { onFail(ex); return; }
+      setMsg(ex instanceof ApiError ? ex.message : '저장하지 못했어요');
+      // 그사이 진행 중 작업이 생겼을 수 있어 건수를 다시 읽는다.
+      if (ex instanceof ApiError && ex.status === 409) void api.moduleTermination(tenantId, moduleId).then(setT, () => undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const label = MODULE_LABEL[moduleId] ?? moduleId;
+  const pending = t?.pending.filter((p) => p.count > 0) ?? [];
+  return (
+    <section className="form" aria-label="모듈 해지 예약">
+      <h3>{label} 해지 예약</h3>
+      {t === null ? <p className="muted">{msg ?? '불러오는 중…'}</p> : (
+        <>
+          <p>
+            {t.endsAt ? <>종료 예정 <strong>{t.endsAt}</strong></> : '해지 예약 없음'}
+            {' · '}읽기 전용 기간 {t.readOnlyDays}일{t.readOnlyUntil && <> ({t.readOnlyUntil}까지 조회만)</>}
+          </p>
+          {pending.length > 0 ? (
+            <div className="badge badge--amber" role="alert" aria-label="진행 중 작업">
+              진행 중인 작업이 있어요: {pending.map((p) => `${p.label} ${p.count}건`).join(', ')}.
+              {' '}고객사가 종료일 전에 끝내도록 안내해 주세요.
+            </div>
+          ) : <p className="muted sm">진행 중인 작업이 없어요.</p>}
+          <label className="field">
+            <span className="field__label">종료일 (이날까지 사용)</span>
+            <DateField aria-label="종료일" value={endsAt} onChange={setEndsAt} />
+          </label>
+          <label className="field">
+            <span className="field__label">사유 (필수)</span>
+            <input className="input" aria-label="해지 예약 사유" maxLength={150} value={reason}
+              onChange={(e) => setReason(e.target.value)} />
+          </label>
+          {pending.length > 0 && (
+            <label className="field field--check">
+              <input type="checkbox" aria-label="알고 진행" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+              <span>진행 중인 작업이 있는 것을 알고 진행해요</span>
+            </label>
+          )}
+          {msg && <p className="badge" role="status">{msg}</p>}
+          <Actions primary={
+            <button className="btn" disabled={busy || !endsAt || (pending.length > 0 && !ack)}
+              onClick={() => void run(() => api.scheduleModuleEnd(tenantId, moduleId, endsAt, reason.trim(), ack),
+                t.endsAt ? '종료일을 바꿨어요' : '해지를 예약했어요')}>
+              {t.endsAt ? '종료일 바꾸기' : '해지 예약'}
+            </button>
+          }>
+            <button className="btn btn--ghost" onClick={onClose}>닫기</button>
+            {t.endsAt && (
+              <button className="btn btn--ghost" disabled={busy}
+                onClick={() => void run(() => api.cancelModuleEnd(tenantId, moduleId, reason.trim()), '해지 예약을 취소했어요')}>
+                예약 취소
+              </button>
+            )}
+          </Actions>
+        </>
+      )}
     </section>
   );
 }

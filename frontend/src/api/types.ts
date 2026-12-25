@@ -29,6 +29,8 @@ export interface AuthMe {
   readOnlyModules?: Record<string, string>;
   /** 민감정보 삭제 안내 중인 모듈 → 지우는 날(YYYY-MM-DD, #432). 고객사 관리자에게만 값이 있다 */
   sensitivePurges?: Record<string, string>;
+  /** 해지 예약된 모듈의 종료 예정일·읽기 전용 마지막 날·남은 할 일 건수(#429). 고객사 관리자에게만 값이 있다 */
+  moduleEndings?: ModuleEnding[];
   /** 무료체험(TRIAL) 고객사의 체험 종료 시각(서울, ISO, #178). 체험이 아니면 null */
   trialEndsAt?: string | null;
   /** 지원 전환 중이면 관리자·대상자 이름과 남은 시간(#197). 이때 나머지 값은 대상자 기준. 평소엔 null */
@@ -37,6 +39,17 @@ export interface AuthMe {
   screens?: Record<string, string[]>;
   /** 관리자가 정해 준 비밀번호로 들어와 먼저 바꿔야 하는 세션(#256). true 면 서버가 내 정보·비밀번호 변경 말고는 403 */
   passwordMustChange?: boolean;
+}
+
+/**
+ * 해지 예약된 모듈 하나(#429). endsAt = 종료 예정일(이날까지 그대로 씀), readOnlyUntil = 조회만 되는 마지막 날
+ * (null 이면 종료일 다음 날 바로 꺼짐), pending = 종료 전에 끝낼 일의 종류별 건수(개인정보 없음).
+ */
+export interface ModuleEnding {
+  moduleId: string;
+  endsAt: string;
+  readOnlyUntil: string | null;
+  pending: { key: string; label: string; count: number }[];
 }
 
 /** Spring GET /api/enter-companies (#118). 로그인 전에도 부를 수 있는 사용 중 법인 목록. */
@@ -70,6 +83,8 @@ export interface SessionUser {
   readOnlyModules?: Record<string, string>;
   /** 민감정보 삭제 안내(#432): 모듈 → 지우는 날. 고객사 관리자에게만 있고 화면 위 띠로 안내한다 */
   sensitivePurges?: Record<string, string>;
+  /** 해지 예약 안내(#429). 고객사 관리자에게만 있고 화면 위 띠로 안내한다 */
+  moduleEndings?: ModuleEnding[];
   /** 고객사가 켠 모듈 하위 옵션(#283). 옵션 전용 메뉴·설정은 nav.ts optionEnabled 로 숨긴다 */
   options?: string[];
   /** 무료체험 종료 시각(#178). 체험 고객사만 값이 있고 화면 위 배너로 안내한다 */

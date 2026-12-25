@@ -49,6 +49,7 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, c
       ? { readOnlyModules: auth.readOnlyModules } : {}),
     ...(auth.sensitivePurges && Object.keys(auth.sensitivePurges).length > 0
       ? { sensitivePurges: auth.sensitivePurges } : {}),
+    ...(auth.moduleEndings && auth.moduleEndings.length > 0 ? { moduleEndings: auth.moduleEndings } : {}),
     trialEndsAt: auth.trialEndsAt,
     screens: auth.screens,
     support: auth.support,
