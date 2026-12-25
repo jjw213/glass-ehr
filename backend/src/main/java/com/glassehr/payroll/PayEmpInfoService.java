@@ -349,6 +349,10 @@ public class PayEmpInfoService {
         if (child < 0 || child > COUNT_MAX) {
             throw PayrollInputException.badRequest("자녀 수는 0 이상 정수로 넣어 주세요");
         }
+        // 소득세법 시행령 별표 2 제3호: 공제 자녀는 "공제대상가족 중" 자녀이므로 가족 수를 넘을 수 없다.
+        if (child > r.familyCount()) {
+            throw PayrollInputException.badRequest("자녀 수는 공제대상 가족 수보다 많을 수 없어요");
+        }
         // 원천징수 비율 선택지는 법령 데이터로 확인할 값이라 여기서 목록을 정하지 않는다(설계 2.3). 열 형식만 본다.
         Integer ratio = r.withholdingRatio();
         if (ratio != null && (ratio <= 0 || ratio > COUNT_MAX)) {
