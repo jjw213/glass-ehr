@@ -203,6 +203,7 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
             </p>
           )}
           {consent && <p className="muted sm" style={{ whiteSpace: 'pre-line' }}>{consent.text}</p>}
+          {consent?.textChangedOn && <p className="muted sm">문안 변경일: {consent.textChangedOn}</p>}
           <Actions primary={<button className="btn btn--primary" disabled={busy || !consent?.text.trim()} onClick={() => void changeConsent(true)}>동의</button>} />
           <p className="muted sm">동의하지 않아도 출퇴근은 기록할 수 있어요(위치 없이 기록되고 관리자 확인 대상이 돼요).</p>
         </div>

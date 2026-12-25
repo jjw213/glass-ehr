@@ -103,13 +103,16 @@ class PunchLogControllerTest {
     void 좌표를_열면_사유와_타각_id를_조회_기록에_남기고_응답은_저장하지_않는다() throws Exception {
         when(service.location(any(AuthUser.class), eq(7L), eq("반경 밖 이의 확인"))).thenReturn(
                 new PunchLogService.LocationView(7L, 2L, "AVAILABLE", new java.math.BigDecimal("1.234567"),
-                        new java.math.BigDecimal("2.345678"), 20, D.atTime(9, 0), 850, 2L, "반경 밖 이의 확인"));
+                        new java.math.BigDecimal("2.345678"), 20, D.atTime(9, 0), 850, true,
+                        new PunchLogService.SiteCircle(1.23, 2.34, 300), 2L, "반경 밖 이의 확인"));
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(PATH + "/7/location")
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"반경 밖 이의 확인\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.latitude").value(1.234567))
                 .andExpect(jsonPath("$.status").value("AVAILABLE"))
+                .andExpect(jsonPath("$.mapEnabled").value(true))
+                .andExpect(jsonPath("$.site.radiusM").value(300))
                 .andExpect(jsonPath("$.logEmpId").doesNotExist())
                 .andExpect(jsonPath("$.reason").doesNotExist())
                 .andExpect(header().string("Cache-Control", Matchers.containsString("no-store")));
@@ -132,7 +135,7 @@ class PunchLogControllerTest {
     @Test
     void 본인_좌표는_조회_기록을_남기지_않는다() throws Exception {
         when(service.location(any(AuthUser.class), eq(7L), any())).thenReturn(new PunchLogService.LocationView(7L,
-                1L, "PURGED", null, null, 20, D.atTime(9, 0), 850, null, null));
+                1L, "PURGED", null, null, 20, D.atTime(9, 0), 850, false, null, null, null));
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(PATH + "/7/location")
                         .header("X-Actor-Id", "emp1"))
                 .andExpect(status().isOk())

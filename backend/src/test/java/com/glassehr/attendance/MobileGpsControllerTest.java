@@ -41,7 +41,7 @@ class MobileGpsControllerTest {
     @Test
     void 사원은_본인_동의만_하고_사업장_기준점은_못_본다() throws Exception {
         when(service.setConsent(eq(TestAuthUsers.C001), eq(TestAuthUsers.EMP_EMP), eq(true), any()))
-                .thenReturn(new ConsentView("v1", "문안", true, null, List.of()));
+                .thenReturn(new ConsentView("v1", "문안", true, null, List.of(), null));
         mvc.perform(post("/api/attendance/location-consent").header("X-Actor-Id", "emp1")
                         .contentType(MediaType.APPLICATION_JSON).content("{\"agree\":true,\"empId\":100}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.agreed").value(true));

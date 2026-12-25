@@ -27,6 +27,8 @@ import com.glassehr.attendance.PunchDtos.Location;
 import com.glassehr.attendance.PunchDtos.PunchRequest;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.employee.Employee;
+import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -50,11 +52,12 @@ class MobileGpsServiceTest {
     private final MobileGpsStore store = mock(MobileGpsStore.class);
     private final AttendanceRecordPolicyService policies = mock(AttendanceRecordPolicyService.class);
     private final Employee emp = mock(Employee.class);
+    private final EnterSettingService settings = mock(EnterSettingService.class);
     private MobileGpsService service;
 
     @BeforeEach
     void setUp() {
-        service = new MobileGpsService(store, policies, Clock.fixed(Instant.parse("2099-03-02T00:30:00Z"), ZoneOffset.UTC));
+        service = new MobileGpsService(store, policies, settings, Clock.fixed(Instant.parse("2099-03-02T00:30:00Z"), ZoneOffset.UTC));
         when(emp.getEmpId()).thenReturn(5L);
         when(emp.getSiteCode()).thenReturn("S01");
         when(store.retention(ENTER)).thenReturn(new Retention(30, 3, false));
@@ -158,6 +161,23 @@ class MobileGpsServiceTest {
         verify(store).insertConsent(ENTER, 5L, "v1", "WITHDRAW", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
         assertThatThrownBy(() -> service.setConsent(ENTER, null, true, null)).isInstanceOf(AttendanceException.class);
         assertThat(service.consent(ENTER, 5L).text()).contains("위도·경도·정확도·측정 시각").contains("거부");
+    }
+
+    @Test
+    void 타각_위치_지도를_켠_법인에서만_동의_문안에_지도_제공자_전달_문장과_바뀐_날짜가_붙는다() {
+        when(store.consentHistory(ENTER, 5L)).thenReturn(List.of());
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(0);
+        MobileGpsService.ConsentView off = service.consent(ENTER, 5L);
+        assertThat(off.text()).isEqualTo(MobileGpsService.CONSENT_TEXT).doesNotContain("OpenStreetMap");
+        assertThat(off.textChangedOn()).isNull();
+
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
+        MobileGpsService.ConsentView on = service.consent(ENTER, 5L);
+        assertThat(on.text()).startsWith(MobileGpsService.CONSENT_TEXT)
+                .endsWith("관리자가 타각 위치를 지도로 볼 때 지도 제공자(OpenStreetMap)에 좌표가 전달돼요.");
+        assertThat(on.textChangedOn()).isEqualTo(LocalDate.of(2026, 12, 26));
+        // 다시 동의를 받을지는 질문으로 남겼으므로 문안 버전은 그대로
+        assertThat(on.version()).isEqualTo(MobileGpsService.CONSENT_VERSION);
     }
 
     // ------------------------------------------------------------------ 판정

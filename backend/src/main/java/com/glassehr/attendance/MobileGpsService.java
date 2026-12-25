@@ -13,6 +13,8 @@ import com.glassehr.attendance.PunchDtos.PunchRequest;
 import com.glassehr.attendance.PunchDtos.RetryView;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.employee.Employee;
+import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingService;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -52,6 +54,14 @@ public class MobileGpsService {
             + " 남깁니다. 동의 이력은 퇴직 후 회사가 정한 기간(기본 3년) 동안 보관합니다.\n"
             + "4. 동의를 거부하거나 언제든 철회할 수 있습니다. 거부·철회해도 출퇴근 기록은 할 수 있으며, 위치 확인이 없는"
             + " 기록은 관리자 확인 대상이 됩니다.";
+    /**
+     * 타각 위치 지도(#448)를 켠 법인에서만 문안 끝에 붙이는 문장. 문안 버전은 올리지 않았다 — 이 문장이 붙은 뒤 첫 타각 때
+     * 다시 동의를 받을지는 법률 검토가 필요해 이슈에서 정하지 않았다(질문으로 남김).
+     */
+    public static final String CONSENT_MAP_NOTICE =
+            "5. 관리자가 타각 위치를 지도로 볼 때 지도 제공자(OpenStreetMap)에 좌표가 전달돼요.";
+    /** 지도 안내 문장이 문안에 들어간 날(#448). 설정이 켜진 법인의 문안에 함께 보여 준다. */
+    public static final LocalDate CONSENT_MAP_NOTICE_SINCE = LocalDate.of(2026, 12, 26);
 
     /** 회사 설정 기본값(사람 답변 2026-12-12). V095 DEFAULT 와 같다. 법정 기준값 아님. */
     static final int DEFAULT_COORD_RETENTION_DAYS = 30;
@@ -69,16 +79,20 @@ public class MobileGpsService {
 
     private final MobileGpsStore store;
     private final AttendanceRecordPolicyService policies;
+    private final EnterSettingService settings;
     private final Clock clock;
 
     @Autowired
-    public MobileGpsService(MobileGpsStore store, AttendanceRecordPolicyService policies) {
-        this(store, policies, Clock.system(PunchDtos.SEOUL));
+    public MobileGpsService(MobileGpsStore store, AttendanceRecordPolicyService policies,
+            EnterSettingService settings) {
+        this(store, policies, settings, Clock.system(PunchDtos.SEOUL));
     }
 
-    MobileGpsService(MobileGpsStore store, AttendanceRecordPolicyService policies, Clock clock) {
+    MobileGpsService(MobileGpsStore store, AttendanceRecordPolicyService policies, EnterSettingService settings,
+            Clock clock) {
         this.store = store;
         this.policies = policies;
+        this.settings = settings;
         this.clock = clock;
     }
 
@@ -93,8 +107,9 @@ public class MobileGpsService {
         }
     }
 
+    /** textChangedOn: 문안이 마지막으로 바뀐 날(지도 안내 문장이 붙은 법인만, 아니면 null). */
     public record ConsentView(String version, String text, boolean agreed, LocalDateTime actedAt,
-            List<ConsentRow> history) {
+            List<ConsentRow> history, LocalDate textChangedOn) {
     }
 
     public record GeofenceRequest(String siteCode, Double latitude, Double longitude, Integer radiusM,
@@ -247,7 +262,9 @@ public class MobileGpsService {
         List<ConsentRow> history = store.consentHistory(enterCd, id);
         ConsentRow last = history.isEmpty() ? null : history.get(0);
         boolean agreed = last != null && "AGREE".equals(last.action()) && CONSENT_VERSION.equals(last.version());
-        return new ConsentView(CONSENT_VERSION, CONSENT_TEXT, agreed, last == null ? null : last.actedAt(), history);
+        boolean map = settings.valueToday(enterCd, EnterSettingKey.ATTENDANCE_PUNCH_MAP) == 1;
+        return new ConsentView(CONSENT_VERSION, map ? CONSENT_TEXT + "\n" + CONSENT_MAP_NOTICE : CONSENT_TEXT, agreed,
+                last == null ? null : last.actedAt(), history, map ? CONSENT_MAP_NOTICE_SINCE : null);
     }
 
     /** 동의(agree=true) 또는 철회(false). 지금 상태와 같으면 이력을 더하지 않는다. */

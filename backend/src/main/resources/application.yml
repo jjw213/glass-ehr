@@ -156,6 +156,8 @@ glassehr:
     import-leave-deduct: ${ATTENDANCE_IMPORT_LEAVE_DEDUCT:0}
     # 잔여 부족 0 = 그 행 거부, 1 = 경고 후 확정 허용.
     import-leave-shortage: ${ATTENDANCE_IMPORT_LEAVE_SHORTAGE:0}
+    # 타각 위치 지도 표시(#448). 0 = 끔(좌표를 외부로 보내지 않음), 1 = OpenStreetMap 지도·외부 지도 앱 버튼 표시.
+    punch-map: ${ATTENDANCE_PUNCH_MAP:0}
   # 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 감사 기록용 회사 설정이다. 법인별 값은 회사 설정 화면에서 바꾼다.
   appointment:
     cancel-reason-required: ${APPOINTMENT_CANCEL_REASON_REQUIRED:1}

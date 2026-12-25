@@ -91,6 +91,11 @@ export interface LocationConsent {
   agreed: boolean;
   actedAt: string | null;
   history: { consentId: number; version: string; action: 'AGREE' | 'WITHDRAW'; actedAt: string }[];
+  /**
+   * 문안이 바뀐 날(#448). 회사 설정 '타각 위치 지도 표시'를 켠 법인은 서버가 문안 끝에 지도 제공자(OpenStreetMap) 전달
+   * 문장을 붙이고 그 날짜를 준다. 끈 법인은 null. 옛 서버 응답에는 없을 수 있다.
+   */
+  textChangedOn?: string | null;
 }
 
 export interface PunchApi {

@@ -9,6 +9,8 @@ import com.glassehr.employee.EmployeeCsv;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.org.OrgDeptService;
 import com.glassehr.org.OrgDtos.DeptNode;
+import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingService;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -46,11 +48,16 @@ public class PunchLogService {
     private final PunchLogMapper mapper;
     private final EmployeeRepository employees;
     private final OrgDeptService org;
+    private final EnterSettingService settings;
+    private final MobileGpsStore gpsStore;
 
-    public PunchLogService(PunchLogMapper mapper, EmployeeRepository employees, OrgDeptService org) {
+    public PunchLogService(PunchLogMapper mapper, EmployeeRepository employees, OrgDeptService org,
+            EnterSettingService settings, MobileGpsStore gpsStore) {
         this.mapper = mapper;
         this.employees = employees;
         this.org = org;
+        this.settings = settings;
+        this.gpsStore = gpsStore;
     }
 
     /** 찾기 조건. source: WEB / MOBILE / IMPORT, check: DUPLICATE_IN / OUT_WITHOUT_IN / ANY(점검 있는 것 전부). */
@@ -120,11 +127,18 @@ public class PunchLogService {
      * 좌표 열람 결과 한 건(#395). status: AVAILABLE(좌표 있음) / PURGED(보관 기간이 지나 지워짐) / NONE(처음부터 좌표가 없는
      * 타각 — 웹·가져오기·측정 실패). distanceM 은 타각 때 판정한 사업장 기준점까지 거리.
      * logEmpId: 조회 기록을 남길 대상 사원(본인 열람이면 null — 기록하지 않는다).
+     * mapEnabled: 법인 설정 {@link EnterSettingKey#ATTENDANCE_PUNCH_MAP}이 켜져 있고 좌표가 있을 때만 true(#448) — 화면은
+     * 이때만 외부 지도 타일·지도 앱 링크를 쓴다. site: 그 근무일에 판정에 쓴 사업장 기준점·반경(지도가 켜졌고 있을 때만).
      */
     public record LocationView(long punchId, long empId, String status, java.math.BigDecimal latitude,
             java.math.BigDecimal longitude, Integer accuracyM, LocalDateTime measuredAt, Integer distanceM,
+            boolean mapEnabled, SiteCircle site,
             @com.fasterxml.jackson.annotation.JsonIgnore Long logEmpId,
             @com.fasterxml.jackson.annotation.JsonIgnore String reason) {
+    }
+
+    /** 사업장 기준점과 허용 반경(m). */
+    public record SiteCircle(double latitude, double longitude, int radiusM) {
     }
 
     /**
@@ -164,8 +178,16 @@ public class PunchLogService {
         String status = row.latitude() != null ? "AVAILABLE"
                 // 단말 정확도가 있으면 측정해 좌표를 받은 타각 — 좌표 행이 없으면 보관 기간 배치가 지운 것
                 : row.accuracyM() != null ? "PURGED" : "NONE";
+        // #448: 지도는 좌표가 있을 때만. 끈 법인은 지금과 같이 숫자·복사만(사업장 좌표도 보내지 않는다).
+        boolean map = "AVAILABLE".equals(status)
+                && settings.valueToday(user.enterCd(), EnterSettingKey.ATTENDANCE_PUNCH_MAP) == 1;
+        SiteCircle site = null;
+        if (map && row.siteCode() != null && row.workDate() != null) {
+            site = gpsStore.geofenceOn(user.enterCd(), row.siteCode(), row.workDate())
+                    .map(g -> new SiteCircle(g.latitude(), g.longitude(), g.radiusM())).orElse(null);
+        }
         return new LocationView(row.punchId(), row.empId(), status, row.latitude(), row.longitude(), row.accuracyM(),
-                row.measuredAt(), row.distanceM(), self ? null : row.empId(), why);
+                row.measuredAt(), row.distanceM(), map, site, self ? null : row.empId(), why);
     }
 
     // ---------------------------------------------------------------- 내부

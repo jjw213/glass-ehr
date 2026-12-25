@@ -20,6 +20,8 @@ import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.org.OrgDeptService;
 import com.glassehr.org.OrgDtos.DeptNode;
 import com.glassehr.org.OrgDtos.OrgTree;
+import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingService;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -42,11 +44,13 @@ class PunchLogServiceTest {
     private final PunchLogMapper mapper = mock(PunchLogMapper.class);
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
     private final OrgDeptService org = mock(OrgDeptService.class);
+    private final EnterSettingService settings = mock(EnterSettingService.class);
+    private final MobileGpsStore gpsStore = mock(MobileGpsStore.class);
     private PunchLogService service;
 
     @BeforeEach
     void setUp() {
-        service = new PunchLogService(mapper, employees, org);
+        service = new PunchLogService(mapper, employees, org, settings, gpsStore);
         DeptNode sub = new DeptNode(SUB, "D11", "가짜1팀", DEPT, null, 1, MON, null, List.of());
         DeptNode dept = new DeptNode(DEPT, "D10", "가짜본부", null, 1L, 1, MON, null, List.of(sub));
         DeptNode other = new DeptNode(OTHER, "D20", "가짜다른부", null, null, 2, MON, null, List.of());
@@ -231,7 +235,7 @@ class PunchLogServiceTest {
     private static PunchLogMapper.PunchLocationRow loc(long punchId, long emp, long dept, boolean kept) {
         return new PunchLogMapper.PunchLocationRow(punchId, emp, dept, "MOBILE_WEB", 850, 20,
                 MON.atTime(9, 0, 30), kept ? new java.math.BigDecimal("1.234567") : null,
-                kept ? new java.math.BigDecimal("2.345678") : null);
+                kept ? new java.math.BigDecimal("2.345678") : null, "S01", MON);
     }
 
     private static HttpStatus statusOf(Throwable e) {
@@ -304,12 +308,49 @@ class PunchLogServiceTest {
     void 보관_기간이_지나_지워진_좌표는_PURGED_처음부터_없으면_NONE() {
         when(mapper.findLocation(ENTER, 7L)).thenReturn(loc(7, 2L, SUB, false));
         when(mapper.findLocation(ENTER, 9L)).thenReturn(new PunchLogMapper.PunchLocationRow(9L, 2L, SUB, "WEB",
-                null, null, null, null, null));
+                null, null, null, null, null, null, MON));
         AuthUser hr = user(1L, Set.of(Permission.EMP_READ_ALL, Permission.PUNCH_LOCATION_VIEW), Set.of());
+        // #448: 지도를 켠 법인이어도 좌표가 없거나 지워졌으면 지도를 그리지 않는다
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
         PunchLogService.LocationView purged = service.location(hr, 7L, "이의 신청 확인");
         assertThat(purged.status()).isEqualTo("PURGED");
         assertThat(purged.latitude()).isNull();
-        assertThat(service.location(hr, 9L, "이의 신청 확인").status()).isEqualTo("NONE");
+        assertThat(purged.mapEnabled()).isFalse();
+        assertThat(purged.site()).isNull();
+        PunchLogService.LocationView none = service.location(hr, 9L, "이의 신청 확인");
+        assertThat(none.status()).isEqualTo("NONE");
+        assertThat(none.mapEnabled()).isFalse();
+        verify(gpsStore, never()).geofenceOn(any(), any(), any());
+    }
+
+    // ---------------------------------------------------------------- 타각 위치 지도(#448)
+
+    @Test
+    void 지도_설정을_끄면_mapEnabled_false_이고_사업장_좌표도_보내지_않는다() {
+        when(mapper.findLocation(ENTER, 7L)).thenReturn(loc(7, 2L, SUB, true));
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(0);
+        AuthUser hr = user(1L, Set.of(Permission.EMP_READ_ALL, Permission.PUNCH_LOCATION_VIEW), Set.of());
+        PunchLogService.LocationView v = service.location(hr, 7L, "이의 신청 확인");
+        assertThat(v.mapEnabled()).isFalse();
+        assertThat(v.site()).isNull();
+        verify(gpsStore, never()).geofenceOn(any(), any(), any());
+    }
+
+    @Test
+    void 지도_설정을_켜면_그_근무일_사업장_기준점과_반경을_함께_보낸다() {
+        when(mapper.findLocation(ENTER, 7L)).thenReturn(loc(7, 2L, SUB, true));
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
+        when(gpsStore.geofenceOn(ENTER, "S01", MON)).thenReturn(Optional.of(new MobileGpsStore.GeofenceRow(1, "S01",
+                1.23, 2.34, 300, MON, null, "admin", MON.atStartOfDay())));
+        AuthUser hr = user(1L, Set.of(Permission.EMP_READ_ALL, Permission.PUNCH_LOCATION_VIEW), Set.of());
+        PunchLogService.LocationView v = service.location(hr, 7L, "이의 신청 확인");
+        assertThat(v.mapEnabled()).isTrue();
+        assertThat(v.site()).isEqualTo(new PunchLogService.SiteCircle(1.23, 2.34, 300));
+        // 사업장 좌표가 없으면 지도는 켜고 반경 원만 뺀다
+        when(gpsStore.geofenceOn(ENTER, "S01", MON)).thenReturn(Optional.empty());
+        PunchLogService.LocationView noSite = service.location(hr, 7L, "이의 신청 확인");
+        assertThat(noSite.mapEnabled()).isTrue();
+        assertThat(noSite.site()).isNull();
     }
 
     private static AuthUser user(Long empId, Set<Permission> ps, Set<Long> managed) {

@@ -301,6 +301,25 @@ describe('대시보드 출퇴근 위젯', () => {
     expect(buttonByText(host, '동의').disabled).toBe(false);
   });
 
+  it('타각 위치 지도를 켠 법인에서만 동의 문안에 지도 제공자 전달 문장과 변경일을 보인다 (#448)', async () => {
+    const off = createMockPunchApi(() => T0, { ...GPS });
+    await act(async () => root.render(<PunchWidget api={off} now={() => T0} phone locate={vi.fn()} />));
+    await flush();
+    const box = () => host.querySelector('[aria-label="위치정보 수집 동의"]')?.textContent ?? '';
+    expect(box()).not.toContain('OpenStreetMap');
+    expect(box()).not.toContain('문안 변경일');
+
+    const on = createMockPunchApi(() => T0, { ...GPS });
+    const base = await on.consent!();
+    on.consent = vi.fn(async () => ({ ...base,
+      text: `${base.text}\n5. 관리자가 타각 위치를 지도로 볼 때 지도 제공자(OpenStreetMap)에 좌표가 전달돼요.`, textChangedOn: '2026-12-26' }));
+    await act(async () => root.render(<></>));
+    await act(async () => root.render(<PunchWidget api={on} now={() => T0} phone locate={vi.fn()} />));
+    await flush();
+    expect(box()).toContain('지도 제공자(OpenStreetMap)에 좌표가 전달돼요');
+    expect(box()).toContain('문안 변경일: 2026-12-26');
+  });
+
   it('동의 전에는 위치를 요청하지 않고 위치 없이 기록한다 (#73)', async () => {
     const api = createMockPunchApi(() => T0, { ...GPS });
     const locate = vi.fn(async () => ({ location: LOC, error: null }));
