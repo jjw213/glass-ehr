@@ -167,8 +167,9 @@ public class PayCalcService {
         Map<Long, List<LeavePeriodView>> leaves = appointments.leavePeriods(enterCd, month.atDay(1), day).stream()
                 .collect(Collectors.groupingBy(LeavePeriodView::empId));
 
-        store.deleteRun(enterCd, runId);
+        // 버전은 이전 결과를 지우기 전에 구한다(지운 뒤에는 MAX 가 없어 늘 1). 차수 잠금을 쥔 상태라 사이에 끼어들지 않는다.
         long version = store.nextVersion(enterCd, runId);
+        store.deleteRun(enterCd, runId);
         for (Target t : targets) {
             List<PayCalcEngine.Warning> extra = new ArrayList<>(common);
             Long wage = null;

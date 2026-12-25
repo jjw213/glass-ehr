@@ -891,6 +891,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V134__hr_appointment_new_hire.sql"))
                     .execute(dataSource);
         }
+        Integer payResult = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RESULT'",
+                Integer.class);
+        if (payResult == null || payResult == 0) {
+            // #417: 급여항목 계산 방식 칸과 계산 결과·경고
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V135__pay_calc.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

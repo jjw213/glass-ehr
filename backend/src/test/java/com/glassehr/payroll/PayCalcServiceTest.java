@@ -115,6 +115,8 @@ class PayCalcServiceTest {
         assertThat(amount(r, "OT_PAY")).isEqualTo(18_000L);
         assertThat(amount(r, "BONUS_X")).isEqualTo(30_000L);
         var order = inOrder(store);
+        // 다음 버전은 이전 결과를 지우기 전에 구한다(지운 뒤면 늘 1)
+        order.verify(store).nextVersion(ENTER, 1L);
         order.verify(store).deleteRun(ENTER, 1L);
         order.verify(store).insert(eq(ENTER), eq(1L), any(), any(), eq(2L), eq("hr"));
     }

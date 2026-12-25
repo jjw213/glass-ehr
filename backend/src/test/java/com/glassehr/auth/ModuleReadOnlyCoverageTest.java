@@ -41,7 +41,9 @@ class ModuleReadOnlyCoverageTest {
      */
     private static final Set<String> WRITE_FLOW = Set.of("EmployeeImportController.preview",
             "DataImportController.preview", "ExternalAttendanceController.preview",
-            "WorkSummaryOverrideController.preview", "PayEmpInfoController.importPreview");
+            "WorkSummaryOverrideController.preview", "PayEmpInfoController.importPreview",
+            // 급여 차수 계산(#417): 경로는 calculate 지만 계산 결과(pay_result)를 지우고 다시 저장하는 쓰기
+            "PayRunController.calculate");
 
     /** GET 이고 이름은 바꾸는 말이지만 조회만 하는 API(사유). */
     private static final Set<String> GET_NOT_CHANGING = Set.of(

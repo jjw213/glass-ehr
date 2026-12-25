@@ -102,6 +102,51 @@ class PayCalcEngineTest {
         assertThat(pr.partial()).isFalse();
     }
 
+    @Test
+    void 일할_대상_식이_일할_대상_기본급을_참조해도_비율은_한_번만() {
+        Proration pr = Proration.calendarDays(YearMonth.of(2026, 6), LocalDate.of(2026, 6, 16), null, 0);
+        assertThat(pr.paidDays()).isEqualTo(15);
+        assertThat(pr.baseDays()).isEqualTo(30);
+        Item allow = new Item("ALLOW", "수당", CalcMethod.FORMULA, "round(ITEM_BASE / 10, 0)", null, true,
+                "TAXABLE", null, true);
+        Item flat = new Item("FLAT", "정액 식", CalcMethod.FORMULA, "round(ITEM_BASE / 10, 0)", null, false,
+                "TAXABLE", null, false);
+        Result r = PayCalcEngine.calculate(List.of(wage(true), allow, flat), emp(2_000_000L, Map.of(), pr, null),
+                RATES, Map.of());
+        assertThat(line(r, "BASE").amount()).isEqualTo(1_000_000);
+        // 월 200,000 × 15/30 = 100,000 (일할된 기본급을 다시 일할해 50,000 이 되면 안 됨)
+        assertThat(line(r, "ALLOW").amount()).isEqualTo(100_000);
+        // 일할 대상이 아닌 식은 참조 항목의 실제 지급액(1,000,000)으로 계산
+        assertThat(line(r, "FLAT").amount()).isEqualTo(100_000);
+    }
+
+    @Test
+    void 일할_중_식_항목의_통상임금은_일할_전_월_금액으로_합산() {
+        Proration pr = Proration.calendarDays(YearMonth.of(2026, 6), LocalDate.of(2026, 6, 16), null, 0);
+        Item allow = new Item("ALLOW", "수당", CalcMethod.FORMULA, "round(ITEM_BASE / 10, 0)", null, true,
+                "TAXABLE", null, false);
+        Map<String, List<Ledger>> ledger = Map.of("OVERTIME_MIN", List.of(new Ledger(11L, null, 60L)));
+        // 통상임금 = 기본급 1,900,000 + 수당 190,000(일할 전 월 금액) = 2,090,000 ÷ 209시간 = 시급 10,000
+        Result r = PayCalcEngine.calculate(List.of(wage(true), allow, premium("OT", Premium.OVERTIME)),
+                emp(1_900_000L, ledger, pr, 12_540L), RATES, Map.of());
+        assertThat(line(r, "ALLOW").amount()).isEqualTo(95_000);
+        assertThat(line(r, "OT").amount()).isEqualTo(15_000);
+    }
+
+    @Test
+    void 통상임금_항목을_계산하지_못하면_가산수당도_보류() {
+        Map<String, List<Ledger>> ledger = Map.of("OVERTIME_MIN", List.of(new Ledger(11L, null, 60L)));
+        Item ordFormula = new Item("ORD_X", "통상시급 식", CalcMethod.FORMULA, "round(ORDINARY_HOURLY_WAGE, 0)", null,
+                false, "TAXABLE", null, false);
+        Result r = PayCalcEngine.calculate(List.of(wage(false), premium("OT", Premium.OVERTIME), ordFormula),
+                emp(null, ledger, Proration.full(30), 12_540L), RATES, Map.of());
+        assertThat(r.lines()).isEmpty();
+        assertThat(r.warnings()).extracting(PayCalcEngine.Warning::itemCode).containsExactlyInAnyOrder("BASE", "OT", "ORD_X");
+        assertThat(r.warnings()).allMatch(w -> w.code().equals("SOURCE_MISSING"));
+        assertThat(r.warnings().stream().filter(w -> "OT".equals(w.itemCode())).findFirst().orElseThrow().message())
+                .contains("BASE");
+    }
+
     // --- 가산수당(산술) · 근태 미구독 + 수기·엑셀 원장 ---
 
     @Test

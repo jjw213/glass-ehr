@@ -41,6 +41,8 @@ class CodeReferencesSchemaScriptTest {
             "payroll_nontax_kind.kind_code", "payroll_nontax_kind.limit_item_code", "pay_item.item_code",
             // 사원별 고정 수당(V130, #415): 급여항목 pay_item 코드
             "pay_emp_fixed_item.item_code",
+            // 급여 계산 결과(V135, #417): 급여항목 pay_item 코드와 계산 경고 종류(코드 상수)
+            "pay_result_item.item_code", "pay_result_warning.item_code", "pay_result_warning.warn_code",
             // 역할·권한(app_role·app_permission, 전 법인 공통)
             "app_role.role_code", "app_permission.perm_code", "app_role_permission.role_code",
             "app_role_permission.perm_code", "app_user_role.role_code",

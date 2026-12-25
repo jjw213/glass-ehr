@@ -217,11 +217,17 @@ final class PayCalcEngine {
                     compute(it, compiled.get(code));
                 }
             }
-            computeOrdinary(byCode, needsOrdinary);
+            List<String> ordinaryFailed = computeOrdinary(byCode, needsOrdinary);
             // 2차: 통상임금을 쓰는 항목(가산수당 등)
             for (String code : order) {
                 Item it = byCode.get(code);
                 if (it != null && !failed.contains(code) && needsOrdinary.contains(code)) {
+                    if (!ordinaryFailed.isEmpty()) {
+                        // 통상임금 구성 항목이 빠진 합계로 통상시급을 내면 과소 지급이 정상 결과로 남는다 → 계산 보류
+                        fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 통상임금 포함 항목 "
+                                + String.join(", ", ordinaryFailed) + " 을(를) 계산하지 못해 통상임금을 낼 수 없어요");
+                        continue;
+                    }
                     compute(it, compiled.get(code));
                 }
             }
@@ -256,22 +262,34 @@ final class PayCalcEngine {
         /**
          * 통상임금(월) = 통상임금 포함 항목의 일할 전 월 금액 합계, 통상시급 = 월 통상임금 ÷ 월 기준시간.
          * 근로기준법 시행령 제6조(통상임금). 월 기준시간은 법인 설정에서 받는다(이슈 #417).
+         * 통상임금 포함 항목 중 계산에 실패한 항목이 있으면 그 코드 목록을 돌려주고 통상임금을 확정하지 않는다
+         * (빠진 합계로 가산수당을 내면 과소 지급이 정상 결과로 저장된다).
          */
-        private void computeOrdinary(Map<String, Item> byCode, Set<String> needsOrdinary) {
+        private List<String> computeOrdinary(Map<String, Item> byCode, Set<String> needsOrdinary) {
             if (needsOrdinary.isEmpty()) {
-                return;
+                return List.of();
             }
+            List<String> missing = new ArrayList<>();
             BigDecimal sum = BigDecimal.ZERO;
             for (Item it : byCode.values()) {
-                if (it.ordinaryWage() && fullAmount.containsKey(it.code())) {
+                if (!it.ordinaryWage()) {
+                    continue;
+                }
+                if (failed.contains(it.code())) {
+                    missing.add(it.code());
+                } else if (fullAmount.containsKey(it.code())) {
                     sum = sum.add(fullAmount.get(it.code()));
                 }
+            }
+            if (!missing.isEmpty()) {
+                return missing;
             }
             ordinaryMonthly = sum;
             if (emp.monthlyStdMinutes() != null && emp.monthlyStdMinutes() > 0) {
                 ordinaryHourly = sum.multiply(SIXTY).divide(BigDecimal.valueOf(emp.monthlyStdMinutes()), SCALE,
                         RoundingMode.HALF_UP);
             }
+            return List.of();
         }
 
         private void compute(Item it, Formula formula) {
@@ -335,10 +353,19 @@ final class PayCalcEngine {
             put(it, raw, minutes, basis, ids(rows), RoundingMode.CEILING);
         }
 
+        /**
+         * 식 항목. ITEM_ 참조는 두 경로로 읽는다: 일할 전 월 금액(fullAmount)으로 낸 값이 이 항목의 월 금액(통상임금 합산용)이고,
+         * 일할 대상 항목이면 그 월 금액에 재직 비율을 한 번만 곱한다. 일할 대상이 아닌 항목은 참조 항목의 실제 지급액(Line)으로
+         * 지급액을 낸다. 이미 일할된 지급액을 읽고 다시 일할하면 비율이 두 번 적용된다(이슈 #417 리뷰).
+         */
         private void formula(Item it, Formula f) {
+            boolean partial = emp.proration().partial();
+            FormulaResult full;
             FormulaResult r;
             try {
-                r = f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider())));
+                full = f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider(true))));
+                r = it.prorate() || !partial ? full
+                        : f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider(false))));
             } catch (FormulaException e) {
                 String code = e.code() == FormulaException.Code.VARIABLE_UNAVAILABLE ? "SOURCE_MISSING" : "FORMULA_FAILED";
                 String msg = code.equals("SOURCE_MISSING") ? "이 항목 값의 출처가 없어요: " + e.getMessage() : e.getMessage();
@@ -359,7 +386,12 @@ final class PayCalcEngine {
                 basis.append(')');
             }
             // 식 결과는 원 정수로 검사됨(Formula: 원 단위 처리는 식에 floor·round 로 명시, 공통 2.3).
-            prorated(it, r.value(), null, basis.toString(), ids);
+            if (r == full) {
+                prorated(it, full.value(), null, basis.toString(), ids);
+            } else {
+                fullAmount.put(it.code(), full.value());
+                put(it, r.value(), null, basis.toString(), ids, RoundingMode.DOWN);
+            }
         }
 
         private FormulaVariableProvider payrollProvider() {
@@ -391,13 +423,18 @@ final class PayCalcEngine {
             });
         }
 
-        private FormulaVariableProvider itemProvider() {
+        /** full = true 면 참조 항목의 일할 전 월 금액, false 면 실제 지급액. 계산 못 한 항목은 출처 없음. */
+        private FormulaVariableProvider itemProvider(boolean full) {
             return provider(FormulaVariable.Source.PAYROLL_ITEM, name -> {
                 if (!name.startsWith(FormulaVariable.ITEM_PREFIX)) {
                     return Optional.empty();
                 }
-                Line l = lines.get(name.substring(FormulaVariable.ITEM_PREFIX.length()));
-                return l == null ? Optional.empty() : Optional.of(BigDecimal.valueOf(l.amount()));
+                String ref = name.substring(FormulaVariable.ITEM_PREFIX.length());
+                Line l = lines.get(ref);
+                if (l == null) {
+                    return Optional.empty();
+                }
+                return full ? Optional.ofNullable(fullAmount.get(ref)) : Optional.of(BigDecimal.valueOf(l.amount()));
             });
         }
 
