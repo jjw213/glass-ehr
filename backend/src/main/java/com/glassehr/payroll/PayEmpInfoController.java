@@ -10,6 +10,10 @@ import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
 import com.glassehr.auth.ScreenAction;
+import com.glassehr.dataimport.DataImportService;
+import com.glassehr.dataimport.ImportBatchStore.BatchView;
+import com.glassehr.dataimport.DataImportService.Confirmed;
+import com.glassehr.dataimport.DataImportService.Preview;
 import com.glassehr.payroll.PayEmpAccountService.AccountRequest;
 import com.glassehr.payroll.PayEmpAccountService.Reveal;
 import com.glassehr.payroll.PayEmpInfoService.Detail;
@@ -26,13 +30,18 @@ import com.glassehr.payroll.PayEmpInfoStore.TaxFamily;
 import com.glassehr.payroll.PayEmpInfoStore.Wage;
 import com.glassehr.tenant.TenantModules;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -44,6 +53,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 급여관리 &gt; 사원 급여 정보 API(#415). 법인은 세션에서만, 다른 법인 자원은 404. 급여 담당 권한(PAYROLL_CLOSE)으로 읽고 쓴다.
@@ -53,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/pay-emp-info/{empId}/{wages|fixed-items|tax-families|insurances|accounts} — 새 적용 기간</li>
  *   <li>PUT·DELETE /api/pay-emp-info/{kind}/{id} — 버전 수정·삭제</li>
  *   <li>POST /api/pay-emp-info/accounts/{id}/reveal {reason} — 계좌번호 원문(사유 필수, 조회 로그 PAY_ACCOUNT, no-store)</li>
+ *   <li>GET /api/pay-emp-info/import/template · POST preview · POST confirm · GET batches — 엑셀(CSV) 일괄 가져오기</li>
  * </ul>
  */
 @RestController
@@ -66,12 +77,16 @@ public class PayEmpInfoController {
     private final PayEmpInfoService service;
     private final PayEmpAccountService accounts;
     private final PrivacyAccessLogger privacyLog;
+    private final PayEmpInfoImportTarget importTarget;
+    private final DataImportService imports;
 
     public PayEmpInfoController(PayEmpInfoService service, PayEmpAccountService accounts,
-            PrivacyAccessLogger privacyLog) {
+            PrivacyAccessLogger privacyLog, PayEmpInfoImportTarget importTarget, DataImportService imports) {
         this.service = service;
         this.accounts = accounts;
         this.privacyLog = privacyLog;
+        this.importTarget = importTarget;
+        this.imports = imports;
     }
 
     /** 원문 보기 요청. 사유가 URL·접속 로그에 남지 않게 본문으로 받는다. */
@@ -206,6 +221,44 @@ public class PayEmpInfoController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable String kind, @PathVariable long id, AuthUser user) {
         service.delete(user, kindOf(kind), id);
+    }
+
+    // ---- 엑셀(CSV) 일괄 가져오기(데이터 가져오기 공통 #206). 급여 모듈·이 화면 권한이라 인사 가져오기와 따로 둔다 ----
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @Screen(value = "payEmpInfo", action = ScreenAction.WRITE)
+    @GetMapping("/import/template")
+    public ResponseEntity<byte[]> importTemplate() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(importTarget.templateFileName()).build().toString())
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(imports.template(importTarget));
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @Screen(value = "payEmpInfo", action = ScreenAction.WRITE)
+    @PostMapping(value = "/import/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<Preview> importPreview(@RequestParam("file") MultipartFile file, AuthUser user)
+            throws IOException {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(imports.preview(importTarget, user.enterCd(), file.getBytes()));
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "payEmpInfo", action = ScreenAction.WRITE)
+    @PostMapping(value = "/import/confirm", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public Confirmed importConfirm(@RequestParam("file") MultipartFile file, AuthUser user) throws IOException {
+        return imports.confirm(importTarget, user.enterCd(), file.getBytes(), file.getOriginalFilename(),
+                user.toActor());
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/import/batches")
+    public List<BatchView> importBatches(AuthUser user) {
+        return imports.batches(importTarget, user.enterCd());
     }
 
     static Kind kindOf(String path) {

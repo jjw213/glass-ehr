@@ -132,10 +132,22 @@ public class PayEmpInfoService {
 
     @Transactional
     public Wage createWage(AuthUser user, long empId, WageRequest req) {
-        String enterCd = lockEmp(user, empId);
+        return createWage(user.enterCd(), user.loginId(), empId, req);
+    }
+
+    /** 가져오기(#415)도 쓰는 저장. enterCd 는 세션 법인. */
+    @Transactional
+    public Wage createWage(String enterCd, String actor, long empId, WageRequest req) {
+        lockEmp(enterCd, empId);
+        Wage w = checkWage(enterCd, empId, req);
+        return store.wage(enterCd, store.insertWage(enterCd, w, actor)).orElseThrow();
+    }
+
+    /** 저장 전 검사(형식·겹침). 가져오기 미리보기도 쓴다. */
+    Wage checkWage(String enterCd, long empId, WageRequest req) {
         Wage w = validWage(0L, empId, req);
         noOverlap(w, store.wages(enterCd, empId), x -> true, "임금");
-        return store.wage(enterCd, store.insertWage(enterCd, w, user.loginId())).orElseThrow();
+        return w;
     }
 
     @Transactional
@@ -175,10 +187,20 @@ public class PayEmpInfoService {
 
     @Transactional
     public TaxFamily createTaxFamily(AuthUser user, long empId, TaxFamilyRequest req) {
-        String enterCd = lockEmp(user, empId);
+        return createTaxFamily(user.enterCd(), user.loginId(), empId, req);
+    }
+
+    @Transactional
+    public TaxFamily createTaxFamily(String enterCd, String actor, long empId, TaxFamilyRequest req) {
+        lockEmp(enterCd, empId);
+        TaxFamily t = checkTaxFamily(enterCd, empId, req);
+        return store.taxFamily(enterCd, store.insertTaxFamily(enterCd, t, actor)).orElseThrow();
+    }
+
+    TaxFamily checkTaxFamily(String enterCd, long empId, TaxFamilyRequest req) {
         TaxFamily t = validTax(0L, empId, req);
         noOverlap(t, store.taxFamilies(enterCd, empId), x -> true, "공제대상 가족 수");
-        return store.taxFamily(enterCd, store.insertTaxFamily(enterCd, t, user.loginId())).orElseThrow();
+        return t;
     }
 
     @Transactional
@@ -233,7 +255,10 @@ public class PayEmpInfoService {
     // ---- 공통 ----
 
     String lockEmp(AuthUser user, long empId) {
-        String enterCd = user.enterCd();
+        return lockEmp(user.enterCd(), empId);
+    }
+
+    String lockEmp(String enterCd, long empId) {
         requireEmp(enterCd, empId);
         store.lockEmployee(enterCd, empId);
         return enterCd;
