@@ -56,6 +56,8 @@ export interface PayEmpInfoApi {
   list(asOf: string, missingOnly: boolean): Promise<Summary[]>;
   detail(empId: number, asOf: string): Promise<Detail>;
   create<K extends Kind>(empId: number, kind: K, req: SaveMap[K]): Promise<unknown>;
+  /** 기존 이력 수정(종료일로 기간을 끝낼 때). 계좌는 accountNo 를 비우면 번호를 그대로 둔다. */
+  update<K extends Kind>(kind: K, id: number, req: SaveMap[K]): Promise<unknown>;
   remove(kind: Kind, id: number): Promise<void>;
   /** 계좌번호 원문. 사유 2~200자. */
   reveal(accountId: number, reason: string): Promise<{ accountId: number; accountNo: string }>;
@@ -114,6 +116,7 @@ export const httpPayEmpInfoApi: PayEmpInfoApi = {
   list: (asOf, missingOnly) => call('GET', `/pay-emp-info?asOf=${asOf}&missingOnly=${missingOnly}`),
   detail: (empId, asOf) => call('GET', `/pay-emp-info/${empId}?asOf=${asOf}`),
   create: (empId, kind, req) => call('POST', `/pay-emp-info/${empId}/${kind}`, req),
+  update: (kind, id, req) => call('PUT', `/pay-emp-info/${kind}/${id}`, req),
   remove: (kind, id) => call('DELETE', `/pay-emp-info/${kind}/${id}`),
   reveal: (accountId, reason) => call('POST', `/pay-emp-info/accounts/${accountId}/reveal`, { reason }),
   banks: async () => ((await codeApi.activeCodes(['PAY_BANK'])).PAY_BANK ?? []).map((c) => ({ code: c.code, name: c.name })),
@@ -176,6 +179,29 @@ export function createMockPayEmpInfoApi(): PayEmpInfoApi {
         rows.accounts.push({ ...rest, id, empId, accountNoMasked: '*'.repeat(Math.max(0, digits.length - 4)) + digits.slice(-4) });
       } else {
         rows[kind].push({ ...(req as unknown as Period & Record<string, unknown>), id, empId });
+      }
+      return { id };
+    },
+    async update(kind, id, req) {
+      const cur = rows[kind].find((r) => r.id === id);
+      if (!cur) throw new ApiError(404, '급여 정보를 찾을 수 없어요');
+      const keepNo = kind === 'accounts' && !(req as AccountSave).accountNo;
+      const err = keepNo ? periodErr(req) : validateSave(kind, req);
+      if (err) throw new ApiError(400, err);
+      const same = (r: Record<string, unknown>) => (kind === 'fixed-items' ? r.itemCode === (req as FixedItemSave).itemCode
+        : kind === 'insurances' ? r.insurance === (req as InsuranceSave).insurance : true);
+      const clash = rows[kind].find((r) => r.id !== id && r.empId === cur.empId && same(r) && overlaps(r, req));
+      if (clash) throw new ApiError(409, `다른 적용 기간(${clash.effectiveFrom}~${clash.effectiveTo ?? ''})과 겹쳐요`);
+      if (kind === 'accounts') {
+        const { accountNo, ...rest } = req as AccountSave;
+        Object.assign(cur, rest);
+        if (!keepNo) {
+          const digits = accountNo.replace(/[-\s]/g, '');
+          plain.set(id, digits);
+          cur.accountNoMasked = '*'.repeat(Math.max(0, digits.length - 4)) + digits.slice(-4);
+        }
+      } else {
+        Object.assign(cur, req);
       }
       return { id };
     },

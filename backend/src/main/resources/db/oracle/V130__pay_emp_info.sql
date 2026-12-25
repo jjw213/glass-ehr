@@ -150,8 +150,9 @@ CREATE TABLE pay_emp_account (
 CREATE INDEX ix_pay_emp_acct_key ON pay_emp_account (enter_cd, key_version);
 
 -- 은행 공통코드 그룹(#415). 지급 계좌의 은행. 관리자가 코드를 추가·삭제한다.
+-- 정렬순서 100: 휴직 유형(90) 뒤에 온다(같은 값이면 그룹 순서가 코드 이름에 기대게 된다).
 INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order, system_yn)
-    SELECT enter_cd, 'PAY_BANK', '은행', '급여 지급 계좌의 은행. 관리자가 쓰는 은행을 코드로 넣는다', 90, 'Y' FROM enter_company;
+    SELECT enter_cd, 'PAY_BANK', '은행', '급여 지급 계좌의 은행. 관리자가 쓰는 은행을 코드로 넣는다', 100, 'Y' FROM enter_company;
 
 ALTER TABLE privacy_access_log DROP CONSTRAINT ck_privacy_log_item;
 -- 한 줄로 둔다: AuthSchemaScriptTest 가 이 CHECK 값을 PrivacyAccessLog.Item 과 비교한다.

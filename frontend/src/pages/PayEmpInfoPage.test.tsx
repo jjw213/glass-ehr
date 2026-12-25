@@ -91,6 +91,38 @@ describe('사원 급여 정보 화면', () => {
     expect(again.textContent).toContain('겹쳐요');
   });
 
+  it('기존 임금 이력의 종료일을 넣어 끝낸 뒤 다음 기간을 넣을 수 있다', async () => {
+    await render();
+    await act(async () => { button(rows(host, '사원 급여 정보 목록')[0] as HTMLElement, '상세').click(); });
+    await flush();
+    await act(async () => { button(rows(host, '임금 이력')[0] as HTMLElement, '종료일').click(); });
+    const end = document.querySelector('form[aria-label="적용 종료일 저장"]') as HTMLFormElement;
+    await act(async () => { setValue(field(end, '적용 종료일'), '2098-12-31'); });
+    await act(async () => { end.requestSubmit(); });
+    await flush();
+    expect(end.textContent).toContain('시작일과 같거나 뒤');
+    await act(async () => { setValue(field(end, '적용 종료일'), '2099-05-31'); });
+    await act(async () => { end.requestSubmit(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('종료일을 저장했어요');
+    expect(rows(host, '임금 이력')[0].textContent).toContain('2099-01-01 ~ 2099-05-31');
+
+    await act(async () => { button(host, '새 적용 기간').click(); });
+    const form = document.querySelector('form[aria-label="급여 정보 저장"]') as HTMLFormElement;
+    await act(async () => { setValue(field(form, '금액'), '2'); setValue(field(form, '적용 시작일'), '2099-06-01'); });
+    await act(async () => { form.requestSubmit(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('저장했어요');
+    expect(rows(host, '임금 이력')).toHaveLength(2);
+  });
+
+  it('계좌 종료일 수정은 계좌번호를 다시 받지 않고 그대로 둔다', async () => {
+    await api.update('accounts', 4, { bankCode: 'BANK_A', accountNo: '', holderName: '예시사원01', effectiveFrom: '2099-01-01', effectiveTo: '2099-05-31' });
+    const d = await api.detail(1, '2099-06-01');
+    expect(d.accounts[0]).toMatchObject({ accountNoMasked: '*******0000', effectiveTo: '2099-05-31' });
+    expect((await api.reveal(4, '확인 사유')).accountNo).toBe('00000000000');
+  });
+
   it('계좌 원문은 사유를 적어야 열리고 30초 뒤 다시 가린다', async () => {
     await render();
     await act(async () => { button(rows(host, '사원 급여 정보 목록')[0] as HTMLElement, '상세').click(); });

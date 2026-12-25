@@ -59,6 +59,19 @@ const blank = (kind: Kind, day: string): SaveMap[Kind] => {
   }
 };
 
+type HistoryRow = { id: number; effectiveFrom: string; effectiveTo: string | null };
+/** 기존 이력을 그대로 다시 보내는 수정 요청(종료일만 바꾼다). 계좌번호는 비워 보내 서버가 번호를 그대로 둔다. */
+const toSave = (kind: Kind, row: HistoryRow): SaveMap[Kind] => {
+  if (kind !== 'accounts') {
+    const rest: Record<string, unknown> = { ...row };
+    delete rest.id;
+    delete rest.empId;
+    return rest as unknown as SaveMap[Kind];
+  }
+  const a = row as Account;
+  return { bankCode: a.bankCode, accountNo: '', holderName: a.holderName, effectiveFrom: a.effectiveFrom, effectiveTo: a.effectiveTo };
+};
+
 export function PayEmpInfoManager({ api, toast, canWrite = true, canDelete = true }: {
   api: PayEmpInfoApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean;
 }) {
@@ -154,6 +167,8 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
   const [editing, setEditing] = useState<{ kind: Kind; form: SaveMap[Kind] } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<{ kind: Kind; id: number; label: string } | null>(null);
+  const [ending, setEnding] = useState<{ kind: Kind; id: number; label: string; req: SaveMap[Kind]; to: string } | null>(null);
+  const [endError, setEndError] = useState<string | null>(null);
   const [revealing, setRevealing] = useState<Account | null>(null);
   const [shown, setShown] = useState<{ id: number; no: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -195,10 +210,28 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
     hide.current = setTimeout(() => setShown(null), REVEAL_MS);
   };
 
-  const rowActions = (kind: Kind, id: number, label: string, extra?: ReactNode) => (
+  const confirmEnd = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!ending) return;
+    if (!ending.to) { setEndError('적용 종료일을 넣어 주세요'); return; }
+    const req = { ...ending.req, effectiveTo: ending.to } as SaveMap[Kind];
+    if (req.effectiveTo! < req.effectiveFrom) { setEndError('적용 종료일은 시작일과 같거나 뒤여야 해요'); return; }
+    setBusy(true);
+    try {
+      await api.update(ending.kind, ending.id, req);
+      setEnding(null);
+      toast('종료일을 저장했어요');
+      setReload((n) => n + 1);
+    } catch (ex) { setEndError(errText(ex, '종료일을 저장하지 못했어요')); } finally { setBusy(false); }
+  };
+
+  const rowActions = (kind: Kind, row: HistoryRow, label: string, extra?: ReactNode) => (
     <td className="btn-row code-table__actions">
       {extra}
-      {canDelete && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting({ kind, id, label })}>삭제</button>}
+      {canWrite && <button type="button" className="glass pill" disabled={busy} onClick={() => {
+        setEnding({ kind, id: row.id, label, req: toSave(kind, row), to: row.effectiveTo ?? '' }); setEndError(null);
+      }}>종료일</button>}
+      {canDelete && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting({ kind, id: row.id, label })}>삭제</button>}
     </td>
   );
   const kind = TAB_KIND[tab];
@@ -228,7 +261,7 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
                     <tr key={w.id}>
                       <td className="table__main">{WAGE_LABEL[w.wageType]}</td><td data-label="금액">{won(w.amount)}</td>
                       <td data-label="적용 기간">{period(w)}</td><td data-label="사유">{w.reason ?? ''}</td>
-                      {rowActions('wages', w.id, `${WAGE_LABEL[w.wageType]} ${period(w)}`)}
+                      {rowActions('wages', w, `${WAGE_LABEL[w.wageType]} ${period(w)}`)}
                     </tr>
                   ))}
                 </History>
@@ -248,7 +281,7 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
                 {d.fixedItems.map((x) => (
                   <tr key={x.id}>
                     <td className="table__main">{x.itemCode}</td><td data-label="금액">{won(x.amount)}</td><td data-label="적용 기간">{period(x)}</td>
-                    {rowActions('fixed-items', x.id, `${x.itemCode} ${period(x)}`)}
+                    {rowActions('fixed-items', x, `${x.itemCode} ${period(x)}`)}
                   </tr>
                 ))}
               </History>
@@ -259,7 +292,7 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
                   <tr key={t.id}>
                     <td className="table__main">{t.familyCount}명</td><td data-label="자녀 수">{t.childCount}명</td>
                     <td data-label="원천징수 비율">{t.withholdingRatio == null ? '기본' : `${t.withholdingRatio}%`}</td><td data-label="적용 기간">{period(t)}</td>
-                    {rowActions('tax-families', t.id, period(t))}
+                    {rowActions('tax-families', t, period(t))}
                   </tr>
                 ))}
               </History>
@@ -270,7 +303,7 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
                   <tr key={i.id}>
                     <td className="table__main">{INSURANCE_LABEL[i.insurance]}</td><td data-label="상태">{STATUS_LABEL[i.status]}</td>
                     <td data-label="취득·상실일">{i.eventDate}</td><td data-label="신고 기준 금액">{won(i.baseAmount)}</td><td data-label="적용 기간">{period(i)}</td>
-                    {rowActions('insurances', i.id, `${INSURANCE_LABEL[i.insurance]} ${period(i)}`)}
+                    {rowActions('insurances', i, `${INSURANCE_LABEL[i.insurance]} ${period(i)}`)}
                   </tr>
                 ))}
               </History>
@@ -282,7 +315,7 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
                     <td className="table__main">{bankName(a.bankCode)}</td>
                     <td data-label="계좌번호">{shown?.id === a.id ? shown.no : a.accountNoMasked}</td>
                     <td data-label="예금주">{a.holderName}</td><td data-label="적용 기간">{period(a)}</td>
-                    {rowActions('accounts', a.id, `${bankName(a.bankCode)} ${a.accountNoMasked}`,
+                    {rowActions('accounts', a, `${bankName(a.bankCode)} ${a.accountNoMasked}`,
                       shown?.id === a.id
                         ? <button type="button" className="glass pill" onClick={() => setShown(null)}>가리기</button>
                         : <button type="button" className="glass pill" onClick={() => setRevealing(a)}>원문 보기</button>)}
@@ -359,6 +392,21 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <div className="form__actions">
               <button type="button" className="glass pill" onClick={() => setEditing(null)}>닫기</button>
+              <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={ending !== null} onClose={() => setEnding(null)} title="적용 종료일">
+        {ending && (
+          <form className="form" onSubmit={(e) => void confirmEnd(e)} noValidate aria-label="적용 종료일 저장">
+            <p className="sm">{ending.label} 이력을 이 날짜(포함)까지 적용하고 끝내요. 다음 기간은 그다음 날부터 새 적용 기간으로 넣어 주세요.</p>
+            <Field label="적용 종료일"><input className="input" type="date" value={ending.to}
+              onChange={(e) => setEnding((x) => (x ? { ...x, to: e.target.value } : x))} /></Field>
+            {endError && <p className="badge badge--red" role="alert">{endError}</p>}
+            <div className="form__actions">
+              <button type="button" className="glass pill" onClick={() => setEnding(null)}>닫기</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
             </div>
           </form>

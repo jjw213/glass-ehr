@@ -342,12 +342,19 @@ public class PayEmpInfoStore {
         return n == null ? 0 : n;
     }
 
-    /** account_id 가 after 보다 큰, 지금 키 버전이 아닌 고객사 계좌 암호문을 limit 개까지 잠가 읽는다. */
+    /**
+     * account_id 가 after 보다 큰, 지금 키 버전이 아닌 고객사 계좌 암호문을 limit 개까지 잠가 읽는다.
+     * Oracle 은 행 제한 절(FETCH FIRST)과 FOR UPDATE 를 한 SELECT 에 함께 쓸 수 없어서, 대상 id 를 서브쿼리로 먼저 고른 뒤
+     * 바깥 SELECT 에서 그 행만 잠근다. 고른 뒤 잠그기 전에 다른 쪽이 바꿨을 수 있어 키 버전 조건을 바깥에서도 다시 본다.
+     */
     public List<Cipher> lockAccountsNotOnForTenant(String tenantId, int keyVersion, long after, int limit) {
         return jdbc.query("SELECT account_id, enter_cd, emp_id, account_no_enc, key_version FROM pay_emp_account"
+                + " WHERE enter_cd IN (SELECT enter_cd FROM enter_company WHERE tenant_id = ?)"
+                + " AND account_id IN (SELECT account_id FROM pay_emp_account"
                 + " WHERE" + IN_TENANT + " AND key_version <> ? AND account_id > ? ORDER BY account_id"
-                + " FETCH FIRST " + Math.max(1, limit) + " ROWS ONLY FOR UPDATE", PayEmpInfoStore::cipher, tenantId,
-                keyVersion, after);
+                + " FETCH FIRST " + Math.max(1, limit) + " ROWS ONLY)"
+                + " AND key_version <> ? ORDER BY account_id FOR UPDATE", PayEmpInfoStore::cipher, tenantId,
+                tenantId, keyVersion, after, keyVersion);
     }
 
     /** 삭제. table 은 이 클래스의 상수 표 이름만 받는다(호출자 입력을 SQL 에 넣지 않는다). */
