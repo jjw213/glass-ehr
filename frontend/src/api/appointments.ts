@@ -68,10 +68,16 @@ export interface AppointmentView {
 export interface NewHireInput {
   name: string; gender: '' | 'M' | 'F'; birthDate: string; siteCode: string; employmentTypeCode: string;
   workLocationCode: string; address: string; jobDescription: string; workEmail: string;
+  /** 계약기간. 기간제 고용형태(isFixedTermType)일 때만 입력받는다 */
+  contractStartDate: string; contractEndDate: string;
 }
+
+/** 고용형태 처리방식이 기간제인지(백엔드 CodeSysTypes.EmploymentType.fixedTerm 과 같다). */
+export const isFixedTermType = (sysType: string | null | undefined) => sysType === 'FIXED_TERM' || sysType === 'FIXED_TERM_PART_TIME';
 
 export const emptyNewHire = (): NewHireInput => ({
   name: '', gender: '', birthDate: '', siteCode: 'S01', employmentTypeCode: '', workLocationCode: '', address: '', jobDescription: '', workEmail: '',
+  contractStartDate: '', contractEndDate: '',
 });
 
 /** 서버 EmployeeCreateRequest 형식(입사일 = 발령일, 소속·직급·직책·주민등록번호 없음). */
@@ -79,16 +85,22 @@ export function toNewHireEmployee(n: NewHireInput, effectiveDate: string): Emplo
   return {
     siteCode: n.siteCode.trim().toUpperCase(), name: n.name, gender: n.gender, birthDate: n.birthDate, address: n.address,
     careerHistory: null, jobDescription: n.jobDescription, jobFamilyCode: null, hireDate: effectiveDate, renewalDate: null,
-    contractStartDate: null, contractEndDate: null, employmentTypeCode: n.employmentTypeCode, weeklyContractMinutes: null,
+    contractStartDate: n.contractStartDate || null, contractEndDate: n.contractEndDate || null, employmentTypeCode: n.employmentTypeCode, weeklyContractMinutes: null,
     workLocationCode: n.workLocationCode || null, employmentNote: null, otherNote: null, deptId: null, jobGradeCode: null,
     jobTitleCode: null, rrn: null, workEmail: n.workEmail.trim() || null,
   };
 }
 
-/** 신규 입사자 입력 검사: 사원 등록 규칙(validateEmployee) + 입사 발령은 부서·직급 필수(서버 AppointmentService.resolve 와 같음). */
-export function validateNewHire(n: NewHireInput, i: AppointmentInput): string | null {
+/**
+ * 신규 입사자 입력 검사: 사원 등록 규칙(validateEmployee) + 입사 발령은 부서·직급 필수(서버 AppointmentService.resolve 와 같음).
+ * employmentSysType 은 고른 고용형태의 처리방식이다(기간제면 계약기간 필수).
+ */
+export function validateNewHire(n: NewHireInput, i: AppointmentInput, employmentSysType?: string | null): string | null {
   const err = validateEmployee(toNewHireEmployee(n, i.effectiveDate));
   if (err) return err;
+  // 기간제법 제2조 제1호: 기간제근로자는 기간의 정함이 있는 근로계약 → 계약기간 필수(서버 EmployeeService.validate 와 같음)
+  if (isFixedTermType(employmentSysType) && (!n.contractStartDate || !n.contractEndDate)) return '기간제 근로자는 계약기간(시작일·종료일)을 입력해 주세요';
+  if (n.contractEndDate && !n.contractStartDate) return '계약 종료일을 쓰려면 계약 시작일도 입력해 주세요';
   if (n.birthDate >= i.effectiveDate) return '생년월일은 입사일(발령일)보다 앞이어야 해요';
   if (i.afterDeptId === null) return '입사 발령은 소속 부서를 선택해 주세요';
   if (!i.afterJobGradeCode) return '입사 발령은 직급을 선택해 주세요';

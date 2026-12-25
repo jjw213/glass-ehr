@@ -114,6 +114,15 @@ describe('발령 입력 검사·요청 본문', () => {
     expect(validateNewHire({ ...n, birthDate: '2026-12-01' }, hire)).toBe('생년월일은 입사일(발령일)보다 앞이어야 해요');
     expect(validateNewHire(n, { ...hire, afterDeptId: null })).toBe('입사 발령은 소속 부서를 선택해 주세요');
     expect(validateNewHire(n, { ...hire, afterJobGradeCode: null })).toBe('입사 발령은 직급을 선택해 주세요');
+    // 기간제(·단시간) 고용형태는 계약기간이 있어야 한다(서버 EmployeeService.validate 와 같음)
+    const fixed = { ...n, employmentTypeCode: 'FIXED_TERM' };
+    expect(validateNewHire(fixed, hire, 'FIXED_TERM')).toBe('기간제 근로자는 계약기간(시작일·종료일)을 입력해 주세요');
+    expect(validateNewHire({ ...fixed, contractStartDate: '2026-12-01' }, hire, 'FIXED_TERM_PART_TIME')).toBe('기간제 근로자는 계약기간(시작일·종료일)을 입력해 주세요');
+    expect(validateNewHire({ ...fixed, contractStartDate: '2026-12-01', contractEndDate: '2027-11-30' }, hire, 'FIXED_TERM')).toBeNull();
+    expect(validateNewHire({ ...fixed, contractStartDate: '2026-12-01', contractEndDate: '2026-11-30' }, hire, 'FIXED_TERM')).toBe('계약 종료일이 시작일보다 빨라요');
+    expect(toNewHireEmployee({ ...fixed, contractStartDate: '2026-12-01', contractEndDate: '2027-11-30' }, '2026-12-01'))
+      .toMatchObject({ contractStartDate: '2026-12-01', contractEndDate: '2027-11-30' });
+    expect(toNewHireEmployee(n, '2026-12-01')).toMatchObject({ contractStartDate: null, contractEndDate: null });
     expect(toNewHireEmployee({ ...n, siteCode: 's02', workEmail: ' ' }, '2026-12-01')).toMatchObject({
       siteCode: 'S02', hireDate: '2026-12-01', deptId: null, jobGradeCode: null, jobTitleCode: null, rrn: null, workEmail: null,
     });
@@ -346,10 +355,28 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     await flush();
     await act(async () => { choose(fieldOf(form(), '발령 부서'), dept); choose(fieldOf(form(), '발령 직급'), grade); });
     expect(byText(form(), 'button', '신규 입사 발령 등록')).toBeTruthy();
+
+    // 기간제 고용형태를 고르면 계약기간 칸이 나오고, 비우면 막는다. 기간제가 아니면 칸이 없다
+    expect(byText(form(), '.field__label', '계약 시작일')).toBeUndefined();
+    await act(async () => { choose(fieldOf(form(), '고용형태'), 'FIXED_TERM'); });
+    expect(byText(form(), '.field__label', '계약 종료일')).toBeTruthy();
+    await submit();
+    expect(form().querySelector('[role="alert"]')?.textContent).toBe('기간제 근로자는 계약기간(시작일·종료일)을 입력해 주세요');
+    expect(newHire).not.toHaveBeenCalled();
+    await act(async () => { type(fieldOf(form(), '계약 시작일'), '2026-12-01'); type(fieldOf(form(), '계약 종료일'), '2027-11-30'); });
+    await act(async () => { choose(fieldOf(form(), '고용형태'), empType); });
+    expect(byText(form(), '.field__label', '계약 시작일')).toBeUndefined();
+    await act(async () => { choose(fieldOf(form(), '고용형태'), 'FIXED_TERM'); });
+    // 기간제가 아닌 형태로 바꿨을 때 계약기간을 비웠으므로 다시 입력한다
+    expect(fieldOf(form(), '계약 시작일').value).toBe('');
+    await act(async () => { type(fieldOf(form(), '계약 시작일'), '2026-12-01'); type(fieldOf(form(), '계약 종료일'), '2027-11-30'); });
     await submit();
 
     expect(newHire).toHaveBeenCalledWith(
-      expect.objectContaining({ name: '예시입사자', gender: 'F', hireDate: '2026-12-01', deptId: null, jobGradeCode: null, rrn: null, workEmail: 'New.Hire@example.com' }),
+      expect.objectContaining({
+        name: '예시입사자', gender: 'F', hireDate: '2026-12-01', deptId: null, jobGradeCode: null, rrn: null, workEmail: 'New.Hire@example.com',
+        employmentTypeCode: 'FIXED_TERM', contractStartDate: '2026-12-01', contractEndDate: '2027-11-30',
+      }),
       expect.objectContaining({ apptTypeCode: 'HIRE', effectiveDate: '2026-12-01', afterDeptId: Number(dept), afterJobGradeCode: grade }),
     );
     expect(host.querySelector('[role="status"]')?.textContent).toContain('예시입사자 신규 입사자를 등록하고 입사 발령');

@@ -4,7 +4,7 @@ import { employeeSearchApi, type EmployeeSearchApi } from '../api/employeeSearch
 import { EmployeePicker } from '../components/EmployeePicker';
 import { Actions, Badge, Card, CardHead, DateField, Modal, PageHead, cx, vars } from '../components/ui';
 import {
-  APPT_STATUS_LABEL, appointmentApi, BULK_MAX, cancelLabel, emptyNewHire, LEAVE_OF_ABSENCE_TYPE, reasonLabel, registerTypes, toAppointmentBody,
+  APPT_STATUS_LABEL, appointmentApi, BULK_MAX, cancelLabel, emptyNewHire, isFixedTermType, LEAVE_OF_ABSENCE_TYPE, reasonLabel, registerTypes, toAppointmentBody,
   toNewHireEmployee, typeFields, validateAppointment, validateNewHire,
   type AppointmentApi, type AppointmentFilter, type AppointmentInput, type AppointmentView, type BulkResult, type NewHireInput, type Snapshot,
 } from '../api/appointments';
@@ -243,7 +243,7 @@ interface CodeOption { code: string; name: string }
 
 function RegisterCard({ api, employees, search, emps, types, grades, titles, retireReasons, leaveTypes, employmentTypes = [], locations = [], today, empName, onDone }: {
   api: AppointmentApi; employees: EmployeeApi; search: EmployeeSearchApi; emps: EmployeeSummary[]; types: Code[]; grades: CodeOption[]; titles: CodeOption[];
-  retireReasons: CodeOption[]; leaveTypes: CodeOption[]; employmentTypes?: CodeOption[]; locations?: CodeOption[];
+  retireReasons: CodeOption[]; leaveTypes: CodeOption[]; employmentTypes?: (CodeOption & { sysType?: string | null })[]; locations?: CodeOption[];
   today: string; empName: (id: number) => string; onDone: () => void;
 }) {
   const [picked, setPicked] = useState<number[]>([]);
@@ -273,6 +273,8 @@ function RegisterCard({ api, employees, search, emps, types, grades, titles, ret
   const f = typeFields(selected?.sysType);
   const isHire = selected?.sysType === 'HIRE';
   const isNewHire = isHire && hireMode === 'NEW';
+  const hireSysType = employmentTypes.find((c) => c.code === hire.employmentTypeCode)?.sysType ?? null;
+  const hireFixedTerm = isFixedTermType(hireSysType);
 
   useEffect(() => {
     let alive = true;
@@ -298,7 +300,7 @@ function RegisterCard({ api, employees, search, emps, types, grades, titles, ret
       leaveTypeCode: leaveTypeCode || null,
     };
     if (isNewHire) {
-      const err = validateAppointment(input, selected) ?? validateNewHire(hire, input);
+      const err = validateAppointment(input, selected) ?? validateNewHire(hire, input, hireSysType);
       if (err) { setError(err); return; }
       setBusy(true);
       setError(null);
@@ -389,11 +391,24 @@ function RegisterCard({ api, employees, search, emps, types, grades, titles, ret
               <label className="field"><span className="field__label">생년월일</span>
                 <DateField value={hire.birthDate} onChange={setH('birthDate')} /></label>
               <label className="field"><span className="field__label">고용형태</span>
-                <select className="input" value={hire.employmentTypeCode} onChange={(e) => setH('employmentTypeCode')(e.target.value)}>
+                <select className="input" value={hire.employmentTypeCode} onChange={(e) => {
+                  const code = e.target.value;
+                  // 기간제가 아닌 고용형태로 바꾸면 숨겨지는 계약기간을 비운다(보이지 않는 값을 보내지 않는다)
+                  const fixed = isFixedTermType(employmentTypes.find((c) => c.code === code)?.sysType);
+                  setHire((cur) => ({ ...cur, employmentTypeCode: code, ...(fixed ? {} : { contractStartDate: '', contractEndDate: '' }) }));
+                }}>
                   <option value="">선택</option>
                   {employmentTypes.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
                 </select></label>
             </div>
+            {hireFixedTerm && (
+              <div className="form__row">
+                <label className="field"><span className="field__label">계약 시작일</span>
+                  <DateField value={hire.contractStartDate} onChange={setH('contractStartDate')} /></label>
+                <label className="field"><span className="field__label">계약 종료일</span>
+                  <DateField value={hire.contractEndDate} onChange={setH('contractEndDate')} /></label>
+              </div>
+            )}
             <div className="form__row">
               <label className="field"><span className="field__label">사업장코드</span>
                 <input className="input" value={hire.siteCode} maxLength={3} placeholder="S01" autoComplete="off" onChange={(e) => setH('siteCode')(e.target.value)} /></label>
