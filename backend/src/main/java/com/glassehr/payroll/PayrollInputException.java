@@ -28,6 +28,10 @@ public class PayrollInputException extends RuntimeException {
         return new PayrollInputException(HttpStatus.NOT_FOUND, message);
     }
 
+    static PayrollInputException forbidden(String message) {
+        return new PayrollInputException(HttpStatus.FORBIDDEN, message);
+    }
+
     static PayrollInputException conflict(String message) {
         return new PayrollInputException(HttpStatus.CONFLICT, message);
     }

@@ -44,7 +44,7 @@ public class WorkPeriodService {
     }
 
     /** 법인의 고객사가 근태 모듈을 쓰는지. 모르면(고객사 없음·주입 전) 쓰는 것으로 본다. */
-    boolean attendanceLinked(String enterCd) {
+    public boolean attendanceLinked(String enterCd) {
         if (companies == null || modules == null) {
             return true;
         }
