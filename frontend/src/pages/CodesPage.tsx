@@ -299,7 +299,7 @@ export function CodeManager({ api, toast, modules }: { api: CodeApi; toast: (tex
             <p className="muted code-empty">등록된 코드가 없어요</p>
           ) : (
             <div className="table-wrap">
-            <table className="code-table table--cards">
+            <table className="code-table code-table--codes table--cards">
               <thead>
                 <tr><th>순서</th><th>코드값</th><th>코드명</th>{hasSysType && <th>처리방식</th>}{isAppt && <th>사유 규칙</th>}<th className="hide-sm">설명</th><th>사용처</th><th>사용</th><th /></tr>
               </thead>

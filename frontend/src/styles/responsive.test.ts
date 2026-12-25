@@ -80,7 +80,9 @@ describe('신청서 양식 빌더·대상자 조건 (#270)', () => {
 describe('공통코드 카드 (휴대폰, 2026-12-25)', () => {
   it('사용처·사용 토글·수정/삭제를 맨 아래 한 줄로 모으고 토글부터 오른쪽에 붙인다', () => {
     const phone = css.slice(css.indexOf('@media (max-width: 640px) {'));
-    expect(phone).toContain('.code-table.table--cards td.code-table__actions { order: 10; flex: 0 0 auto;');
-    expect(phone).toContain('.code-table.table--cards td.code-table__toggle { margin-left: auto; }');
+    expect(phone).toContain('.code-table--codes.table--cards td.code-table__actions { order: 10; flex: 0 0 auto;');
+    expect(phone).toContain('.code-table--codes.table--cards td.code-table__toggle { margin-left: auto; }');
+    // 근무 패턴·휴일·급여 입력 등 다른 code-table 카드의 버튼 줄(flex: 1 0 100%)은 건드리지 않는다
+    expect(phone).not.toContain('.code-table.table--cards td.code-table__actions');
   });
 });

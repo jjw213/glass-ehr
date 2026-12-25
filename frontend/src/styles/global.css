@@ -1509,16 +1509,16 @@ select.input option { color: #1a1a1a; }
   .table--cards td.table__main { order: -1; flex: 1 1 100%; }
   .table--cards td.btn-row { display: flex; flex: 1 0 100%; justify-content: flex-end; gap: var(--gap-btn); }
   .table--cards td.btn-row > * + * { margin-left: 0; }
-  /* 공통코드 카드(2026-12-25): 1줄 코드명 / 2줄 순서·코드값·처리방식·사유 규칙 / 맨 아래 줄 왼쪽 사용처, 오른쪽 사용 토글·수정·삭제.
+  /* 공통코드 카드(2026-12-25, .code-table--codes 로 공통코드 관리 화면만): 1줄 코드명 / 2줄 순서·코드값·처리방식·사유 규칙 / 맨 아래 줄 왼쪽 사용처, 오른쪽 사용 토글·수정·삭제.
      예전에는 사용처 버튼·토글·버튼이 칸 폭에 따라 제각각 줄바꿈돼 줄마다 모양이 달랐다 */
-  .code-table.table--cards tbody tr { row-gap: 6px; }
-  .code-table.table--cards td.code-table__usage,
-  .code-table.table--cards td.code-table__toggle,
-  .code-table.table--cards td.code-table__actions { order: 10; flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-  .code-table.table--cards td.code-table__toggle { margin-left: auto; }
-  .code-table.table--cards td.code-table__usage::before,
-  .code-table.table--cards td.code-table__toggle::before { white-space: nowrap; }
-  .code-table.table--cards td.code-table__actions:empty { display: none; }
+  .code-table--codes.table--cards tbody tr { row-gap: 6px; }
+  .code-table--codes.table--cards td.code-table__usage,
+  .code-table--codes.table--cards td.code-table__toggle,
+  .code-table--codes.table--cards td.code-table__actions { order: 10; flex: 0 0 auto; display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+  .code-table--codes.table--cards td.code-table__toggle { margin-left: auto; }
+  .code-table--codes.table--cards td.code-table__usage::before,
+  .code-table--codes.table--cards td.code-table__toggle::before { white-space: nowrap; }
+  .code-table--codes.table--cards td.code-table__actions:empty { display: none; }
   /* 설정: 한 열, 장면 3칸은 칸 폭 안에서, 버튼은 같은 너비로 한 줄 */
   .scenes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .grid--settings .form__actions > .btn { flex: 1 1 0; min-width: 0; }
