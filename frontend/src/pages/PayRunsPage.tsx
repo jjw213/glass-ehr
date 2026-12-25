@@ -3,8 +3,8 @@ import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import {
-  CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
-  type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind,
+  CALCULABLE, CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
+  type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind,
 } from '../api/payRuns';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
 import { seoulToday } from '../api/employees';
@@ -14,7 +14,7 @@ import { useData, useStore } from '../state/store';
 /**
  * 급여관리 > 급여 차수 (#416). 서버 `/api/pay-runs` 와 같은 PAYROLL_CLOSE + 화면 권한(payRuns). 되돌리기는
  * PAYROLL_CLOSE_REVERT. 정기 차수 단계는 급여 월과 함께 움직이고(설계 3.3 D4), 상여·기타 차수는 자기 단계만 가진다.
- * 금액·계좌는 보이지 않는다. 실제 차단은 서버가 한다.
+ * 계좌는 보이지 않는다. 금액은 '계산 결과' 탭(#417)에서만 보인다. 실제 차단은 서버가 한다.
  */
 export function PayRunsPage() {
   const { me } = useData();
@@ -34,7 +34,8 @@ export function PayRunsPage() {
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-const TABS = ['대상자', '점검', '단계 이력'] as const;
+const TABS = ['대상자', '점검', '계산 결과', '단계 이력'] as const;
+const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 type Tab = typeof TABS[number];
 const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
@@ -59,6 +60,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [calc, setCalc] = useState<CalcResult | null>(null);
   // 조회 기간(귀속월). 기본은 서버 기본과 같은 다음 달까지 최근 12개월. 범위 밖 차수도 기간을 바꿔 열 수 있다.
   const [range, setRange] = useState(() => {
     const to = addMonths(day.slice(0, 7), 1);
@@ -75,9 +77,30 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
     return () => { alive = false; };
   }, [api, reload, range.from, range.to, rangeOk]);
 
+  // 계산 결과는 탭을 열 때만 불러온다(금액 조회라 서버가 조회 로그를 남긴다).
+  const selectedId = selected?.runId;
+  useEffect(() => {
+    if (tab !== '계산 결과' || selectedId == null) return undefined;
+    let alive = true;
+    api.results(selectedId).then((r) => { if (alive) setCalc(r); }, (e) => { if (alive) { setCalc(null); setActionError(errText(e, '계산 결과를 불러오지 못했어요')); } });
+    return () => { alive = false; };
+  }, [api, tab, selectedId]);
+
   const refresh = () => setReload((n) => n + 1);
+  const calculate = async (id: number) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      setCalc(await api.calculate(id));
+      setTab('계산 결과');
+      toast('지급 항목을 계산했어요');
+    } catch (e) {
+      setActionError(errText(e, '계산하지 못했어요'));
+    } finally { setBusy(false); }
+  };
   const open = async (id: number) => {
     setActionError(null);
+    setCalc(null);
     try { setSelected(await api.detail(id)); } catch (e) { toast(errText(e, '차수를 열지 못했어요')); }
   };
   /** 상세에서 한 동작을 하고 결과로 바꾼다. 실패 문구는 상세 카드에 보인다. */
@@ -239,6 +262,8 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
                   onClick={() => { setReason(''); setFormError(null); setReverting(true); }}>되돌리기</button>}
                 {canWrite && s.editable && <button type="button" className="glass pill" disabled={busy}
                   onClick={() => void act(() => api.reloadTargets(s.runId), '대상자 명단을 다시 불러왔어요')}>명단 다시 불러오기</button>}
+                {canWrite && s.runKind === 'REGULAR' && CALCULABLE.includes(s.stage) && <button type="button" className="glass pill" disabled={busy}
+                  onClick={() => void calculate(s.runId)}>{calc?.calcVersion ? '다시 계산' : '지급 항목 계산'}</button>}
                 {canWrite && s.editable && <button type="button" className="glass pill" disabled={busy} onClick={() => openEdit(s)}>수정</button>}
                 {canDelete && s.editable && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting(true)}>삭제</button>}
               </Actions>
@@ -281,6 +306,39 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
                   <li key={c.code}><Badge tone={c.level === 'BLOCK' ? 'red' : 'amber'}>{c.level === 'BLOCK' ? '진행 막음' : '경고'}</Badge> {c.message}</li>
                 ))}
               </ul>
+            ))}
+            {tab === '계산 결과' && (!calc || calc.calcVersion == null ? <p className="muted code-empty">{calc ? '아직 계산하지 않았어요' : '불러오는 중이에요…'}</p> : (
+              <div className="section-stack">
+                <p className="muted sm">{calc.empCount}명 · 경고 {calc.warningCount}건 · 계산 {calc.calculatedAt?.replace('T', ' ').slice(0, 16) ?? '—'} {calc.calculatedBy ?? ''}</p>
+                {calc.results.map((r) => {
+                  const t = s.targets.find((x) => x.empId === r.empId);
+                  return (
+                    <div key={r.empId} className="table-wrap section-stack">
+                      <p className="sm"><strong>{t?.name ?? `사원 ${r.empId}`}</strong> <span className="muted">{t?.empNo ?? ''}</span>
+                        {' · '}지급 {won(r.gross)} · 과세 {won(r.taxable)} · 비과세 {won(r.nontax)}</p>
+                      {r.warnings.length > 0 && (
+                        <ul aria-label="계산 경고">
+                          {r.warnings.map((w, i) => <li key={i}><Badge tone="amber">경고</Badge> {w.itemCode ? `${w.itemCode}: ` : ''}{w.message}</li>)}
+                        </ul>
+                      )}
+                      <table className="code-table table--cards" aria-label={`${t?.name ?? r.empId} 지급 항목`}>
+                        <thead><tr><th>항목</th><th>금액</th><th>과세</th><th>비과세</th><th>계산 근거</th></tr></thead>
+                        <tbody>
+                          {r.lines.map((l) => (
+                            <tr key={l.itemCode}>
+                              <td className="table__main">{l.itemName} <span className="muted sm">{l.itemCode}</span></td>
+                              <td data-label="금액">{won(l.amount)}</td>
+                              <td data-label="과세">{won(l.taxable)}</td>
+                              <td data-label="비과세">{won(l.nontax)}</td>
+                              <td data-label="계산 근거" className="sm">{l.basis}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })}
+              </div>
             ))}
             {tab === '단계 이력' && (s.history.length === 0 ? <p className="muted code-empty">아직 단계를 바꾼 적이 없어요</p> : (
               <div className="table-wrap">

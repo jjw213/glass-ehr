@@ -107,6 +107,32 @@ describe('PayRunManager', () => {
     expect(host.textContent).toContain('근태 정정 반영');
   });
 
+  it('정기 차수는 지급 항목을 계산해 항목별 금액·근거·출처 없음 경고를 보이고, 확정 뒤에는 계산 버튼이 없고 서버도 거부한다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    const toast = vi.fn();
+    act(() => root.render(<PayRunManager api={api} toast={toast} today="2099-03-10" />));
+    await flush();
+    act(() => button(rows(host)[0], '열기')!.click());
+    await flush();
+    await act(async () => button(host, '지급 항목 계산')!.click());
+    await flush();
+    expect(toast).toHaveBeenCalledWith('지급 항목을 계산했어요');
+    expect(host.textContent).toContain('2명 · 경고 1건');
+    expect(host.textContent).toContain('이 항목 값의 출처가 없어요');
+    expect(host.textContent).toContain('월 임금 2800000');
+    expect(button(host, '다시 계산')).toBeDefined();
+
+    await api.advance(run.runId, 'INPUT');
+    await api.advance(run.runId, 'CALCULATED');
+    await expect(api.calculate(run.runId)).rejects.toThrow('다시 계산할 수 없어요');
+    act(() => button(rows(host)[0], '열기')!.click());
+    await flush();
+    expect(button(host, '다시 계산')).toBeUndefined();
+    expect(button(host, '지급 항목 계산')).toBeUndefined();
+  });
+
   it('대상자 명단에 휴직 표시와 점검 경고가 보이고, 명단이 비면 진행할 수 없다', async () => {
     const api = createMockPayRunApi();
     await api.saveSetting({ startMonth: '2099-01' });

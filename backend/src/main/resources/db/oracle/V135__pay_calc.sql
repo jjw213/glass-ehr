@@ -42,6 +42,8 @@ CREATE TABLE pay_result (
     calculated_at TIMESTAMP(6)      DEFAULT SYSTIMESTAMP NOT NULL,
 
     CONSTRAINT pk_pay_result PRIMARY KEY (enter_cd, run_id, emp_id),
+    CONSTRAINT ck_pay_result_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_result_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_result_target FOREIGN KEY (enter_cd, run_id, emp_id)
         REFERENCES pay_run_target (enter_cd, run_id, emp_id) ON DELETE CASCADE,
     CONSTRAINT ck_pay_result_sum CHECK (gross = taxable + nontax)
@@ -63,6 +65,8 @@ CREATE TABLE pay_result_item (
     input_ids   VARCHAR2(4000 CHAR),
 
     CONSTRAINT pk_pay_result_item PRIMARY KEY (enter_cd, run_id, emp_id, item_code),
+    CONSTRAINT ck_pay_result_item_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_result_item_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_result_item_result FOREIGN KEY (enter_cd, run_id, emp_id)
         REFERENCES pay_result (enter_cd, run_id, emp_id) ON DELETE CASCADE,
     CONSTRAINT ck_pay_result_item_sum CHECK (amount = taxable + nontax)
@@ -81,6 +85,8 @@ CREATE TABLE pay_result_warning (
     message   VARCHAR2(500 CHAR) NOT NULL,
 
     CONSTRAINT pk_pay_result_warning PRIMARY KEY (enter_cd, run_id, emp_id, seq),
+    CONSTRAINT ck_pay_result_warning_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_result_warning_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_result_warning_result FOREIGN KEY (enter_cd, run_id, emp_id)
         REFERENCES pay_result (enter_cd, run_id, emp_id) ON DELETE CASCADE
 );

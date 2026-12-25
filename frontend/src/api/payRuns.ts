@@ -1,7 +1,7 @@
 /**
  * 급여 차수와 단계 API (#416). 백엔드: PayRunController(`/api/pay-runs`, PAYROLL_CLOSE, 되돌리기는 PAYROLL_CLOSE_REVERT).
  * 법인은 세션의 현재 법인. 정기 차수 단계는 서버가 급여 월(work_period PAYROLL_MONTH)과 함께 움직인다(설계 3.3 D4).
- * 금액·계좌는 이 API 에 없다.
+ * 계좌는 이 API 에 없다. 금액은 지급 항목 계산 결과(calculate·results, #417)에만 있다.
  */
 import { call } from './http';
 import type { TargetRule } from './targetRules';
@@ -41,6 +41,20 @@ export interface PayRunSave {
 
 export interface PaySetting { startMonth: string | null }
 
+/**
+ * 지급 항목 계산 결과(#417, PayCalcService.ResultView). 금액은 원 단위 정수. basis 는 식과 쓴 값(계산 근거).
+ * 다른 사람 급여라 서버가 조회할 때마다 대상자별 조회 로그를 남긴다.
+ */
+export interface CalcLine { itemCode: string; itemName: string; amount: number; quantity: number | null; taxable: number; nontax: number; nontaxKind: string | null; basis: string }
+export interface CalcWarning { itemCode: string | null; code: string; message: string }
+export interface CalcEmpResult { empId: number; gross: number; taxable: number; nontax: number; lines: CalcLine[]; warnings: CalcWarning[] }
+export interface CalcResult {
+  runId: number; stage: RunStage; calcVersion: number | null; calculatedAt: string | null; calculatedBy: string | null;
+  empCount: number; warningCount: number; results: CalcEmpResult[];
+}
+/** 지급 항목을 계산할 수 있는 단계(서버 PayCalcService.CALCULABLE). 확정 뒤에는 서버가 409 로 거부한다. */
+export const CALCULABLE: RunStage[] = ['INPUT', 'CALCULATED'];
+
 /** 저장 전 검사(서버 PayRunService 와 같은 기준). 통과하면 null, 아니면 문구. */
 /** 'YYYY-MM' 에 n 달을 더한다(차수 조회 기간). */
 export function addMonths(ym: string, n: number): string {
@@ -77,6 +91,8 @@ export interface PayRunApi {
   revert(id: number, from: RunStage, reason: string): Promise<PayRunDetail>;
   setting(): Promise<PaySetting>;
   saveSetting(s: PaySetting): Promise<PaySetting>;
+  calculate(id: number): Promise<CalcResult>;
+  results(id: number): Promise<CalcResult>;
 }
 
 export const httpPayRunApi: PayRunApi = {
@@ -96,6 +112,8 @@ export const httpPayRunApi: PayRunApi = {
   revert: (id, from, reason) => call('POST', `/pay-runs/${id}/revert`, { from, reason }),
   setting: () => call('GET', '/pay-runs/setting'),
   saveSetting: (s) => call('PUT', '/pay-runs/setting', s),
+  calculate: (id) => call('POST', `/pay-runs/${id}/calculate`),
+  results: (id) => call('GET', `/pay-runs/${id}/results`),
 };
 
 const STAGES: RunStage[] = ['INPUT', 'CALCULATED', 'CONFIRMED', 'PAID'];
@@ -105,6 +123,7 @@ export function createMockPayRunApi(): PayRunApi {
   let seq = 1;
   let setting: PaySetting = { startMonth: null };
   const runs: PayRunDetail[] = [];
+  const calc = new Map<number, CalcResult>();
   const demoTargets: RunTarget[] = [
     { empId: 1, empNo: 'D0001', name: '가나다', hireDate: '2099-01-01', retireDate: null, joined: false, retired: false, onLeave: false },
     { empId: 2, empNo: 'D0002', name: '라마바', hireDate: '2099-01-01', retireDate: null, joined: false, retired: false, onLeave: true },
@@ -193,6 +212,28 @@ export function createMockPayRunApi(): PayRunApi {
     },
     async setting() { return { ...setting }; },
     async saveSetting(s) { setting = { ...s }; return { ...setting }; },
+    async calculate(id) {
+      const r = find(id);
+      if (r.runKind !== 'REGULAR') throw new ApiError(409, '상여·기타 차수의 지급 항목 계산은 아직 지원하지 않아요');
+      if (!CALCULABLE.includes(r.stage)) throw new ApiError(409, `차수가 ${r.stage} 단계라 다시 계산할 수 없어요. 확정을 되돌린 뒤 계산해 주세요`);
+      if (r.targets.length === 0) throw new ApiError(409, '대상자 명단이 비어 있어 계산할 수 없어요. 명단을 다시 불러와 주세요');
+      // 가짜 금액(데모). 실제 계산은 서버 PayCalcEngine 이 한다.
+      const results: CalcEmpResult[] = r.targets.map((t) => ({
+        empId: t.empId, gross: 3_000_000, taxable: 2_800_000, nontax: 200_000,
+        lines: [
+          { itemCode: 'BASE', itemName: '기본급', amount: 2_800_000, quantity: null, taxable: 2_800_000, nontax: 0, nontaxKind: null, basis: '월 임금 2800000' },
+          { itemCode: 'MEAL', itemName: '식대', amount: 200_000, quantity: null, taxable: 0, nontax: 200_000, nontaxKind: 'MEAL', basis: '고정 200000' },
+        ],
+        warnings: t.onLeave ? [{ itemCode: 'OT_PAY', code: 'NO_SOURCE', message: '이 항목 값의 출처가 없어요(그 달 원장 입력 없음)' }] : [],
+      }));
+      calc.set(id, { runId: id, stage: r.stage, calcVersion: (calc.get(id)?.calcVersion ?? 0) + 1, calculatedAt: '2099-01-01T00:00:00',
+        calculatedBy: 'demo', empCount: results.length, warningCount: results.reduce((n, e) => n + e.warnings.length, 0), results });
+      return structuredClone(calc.get(id)!);
+    },
+    async results(id) {
+      const r = find(id);
+      return structuredClone(calc.get(id) ?? { runId: id, stage: r.stage, calcVersion: null, calculatedAt: null, calculatedBy: null, empCount: 0, warningCount: 0, results: [] });
+    },
   };
 }
 

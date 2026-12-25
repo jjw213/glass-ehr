@@ -146,7 +146,7 @@ class PayCalcServiceTest {
     @Test
     void 가산율_legal_rate가_없으면_가산수당은_계산하지_않고_경고() {
         when(legalRates.getEffective(LegalRateItem.NIGHT_PREMIUM_RATE, DAY))
-                .thenThrow(new LegalRateException("NIGHT_PREMIUM_RATE 값 없음"));
+                .thenThrow(mock(LegalRateException.class));
         when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(ledger(100L, "OVERTIME_MIN", null, 60L,
                 "FILE")));
 
