@@ -180,6 +180,19 @@ class IncomeTaxFixtureTest {
         BigDecimal belowTable = BigDecimal.valueOf(BANDS.get(0).from() - 1);
         assertThatThrownBy(() -> IncomeTaxCalculator.monthly(table(d), params(d), belowTable, 1, 0, null))
                 .isInstanceOf(TaxInputException.class).extracting("code").isEqualTo("TAX_TABLE_NO_ROW");
+        // 별표 2 제3호: 공제 자녀는 공제대상가족 중 자녀 — 자녀 수가 가족 수보다 많으면 계산하지 않는다.
+        assertThatThrownBy(() -> IncomeTaxCalculator.monthly(table(d), params(d), BigDecimal.valueOf(3_000_000), 1, 3,
+                null)).isInstanceOf(TaxInputException.class).extracting("code").isEqualTo("TAX_CHILD_EXCEEDS_FAMILY");
+    }
+
+    @Test
+    void 비율을_신청하지_않으면_간이세액표_세액에_비율을_곱하지_않는다() {
+        // 시행령 제194조제1항 본문: 미신청이면 표 세액 그대로 — 선택지 100% 를 신청한 것과 결과가 같아야 한다.
+        LocalDate d = LocalDate.parse("2026-03-31");
+        Tax none = IncomeTaxCalculator.monthly(table(d), params(d), BigDecimal.valueOf(3_000_000), 1, 0, null);
+        Tax hundred = IncomeTaxCalculator.monthly(table(d), params(d), BigDecimal.valueOf(3_000_000), 1, 0, 100);
+        assertThat(none.incomeTax()).isEqualTo(hundred.incomeTax());
+        assertThat(none.basis()).doesNotContain("×");
     }
 
     @Test

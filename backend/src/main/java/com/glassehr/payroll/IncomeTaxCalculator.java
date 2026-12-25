@@ -20,7 +20,9 @@ import java.util.function.Function;
  *       표 상한(1,000만원 정액 행)을 넘으면 같은 호의 산식: 1,000만원 행의 해당 가족 세액 + 구간 가산액
  *       + (월급여 − 구간 하한) × (계수) × 세율. 구간은 하한 초과·다음 하한 이하.</li>
  *   <li>자녀 공제: 같은 별표 제3호가~다목. 공제대상 자녀(8세 이상 20세 이하) 1명·2명 정액, 2명 초과 1명당 추가. 공제 뒤 0 미만은 0.</li>
- *   <li>원천징수 비율: 소득세법 시행령 제194조제1항 — 기본 100%, 근로자 신청 시 legal_rate 선택지(80·120) 중 하나.</li>
+ *   <li>자녀 공제 대상은 같은 별표 제3호의 "공제대상가족 중" 자녀이므로 자녀 수가 공제대상 가족 수보다 많으면 계산하지 않는다.</li>
+ *   <li>원천징수 비율: 소득세법 시행령 제194조제1항 — 본문은 간이세액표 세액 그대로(비율을 곱하지 않음), 근로자가 신청한
+ *       경우에만 legal_rate 선택지(INCOME_TAX_WITHHOLDING_RATIO_*) 중 하나를 곱한다. 미신청 사원에 쓰는 별도 기본 비율 값은 없다.</li>
  *   <li>끝수: 국고금 관리법 제47조제1항 — 국고금 10원 미만 버림(INCOME_TAX_TRUNCATE_UNIT).</li>
  *   <li>소액부징수: 소득세법 제86조제1호 — 원천징수 세액이 기준(INCOME_TAX_SMALL_AMOUNT_EXEMPT) 미만이면 징수하지 않는다.</li>
  *   <li>지방소득세: 지방세법 제103조의13제1항 — 원천징수 소득세의 10%(LOCAL_INCOME_TAX_RATE). 끝수는 지방회계법 제55조 본문이
@@ -116,17 +118,15 @@ public final class IncomeTaxCalculator {
         }
     }
 
-    /** 매월분 근로소득세·지방소득세. ratioPct 가 null 이면 기본 100%(시행령 제194조제1항). */
+    /** 매월분 근로소득세·지방소득세. ratioPct 가 null 이면 신청 비율 없음 = 간이세액표 세액 그대로(시행령 제194조제1항 본문). */
     public static Tax monthly(Table table, Params p, BigDecimal taxableMonthly, int familyCount, int childCount,
             Integer ratioPct) {
-        int ratio = ratio(p, ratioPct);
         BigDecimal base = tableTax(table, p, taxableMonthly, familyCount);
+        checkChildren(familyCount, childCount);
         long child = childDeduction(p, childCount);
         // 별표 2 제3호: 자녀 공제 뒤 0 미만이면 0.
         BigDecimal afterChild = base.subtract(BigDecimal.valueOf(child)).max(BigDecimal.ZERO);
-        // 시행령 제194조제1항: 간이세액표 세액 × 선택 비율.
-        BigDecimal withRatio = afterChild.multiply(BigDecimal.valueOf(ratio)).divide(HUNDRED);
-        long income = truncate(withRatio, p.truncateUnit());
+        long income = truncate(applyRatio(p, afterChild, ratioPct), p.truncateUnit());
         boolean exempt = income < p.smallAmountExempt();
         if (exempt) {
             income = 0; // 소득세법 제86조제1호: 소액부징수
@@ -134,7 +134,7 @@ public final class IncomeTaxCalculator {
         long local = local(p, income);
         String basis = "간이세액표 " + base.setScale(0, RoundingMode.DOWN).toPlainString() + "원(가족 " + familyCount
                 + "명)" + (child > 0 ? " − 자녀 공제 " + child + "원(" + childCount + "명)" : "")
-                + (ratio != 100 ? " × " + ratio + "%" : "")
+                + (ratioPct != null ? " × " + ratioPct + "%" : "")
                 + (exempt ? ", 소액부징수" : "") + ", 지방소득세 " + p.localRatePct().stripTrailingZeros().toPlainString()
                 + "%";
         return new Tax(income, local, basis);
@@ -179,19 +179,33 @@ public final class IncomeTaxCalculator {
 
     private static Tax monthlyBeforeExempt(Table table, Params p, BigDecimal taxable, int family, int children,
             Integer ratioPct) {
-        int ratio = ratio(p, ratioPct);
         BigDecimal base = tableTax(table, p, taxable, family);
+        checkChildren(family, children);
         BigDecimal after = base.subtract(BigDecimal.valueOf(childDeduction(p, children))).max(BigDecimal.ZERO);
-        long income = truncate(after.multiply(BigDecimal.valueOf(ratio)).divide(HUNDRED), p.truncateUnit());
+        long income = truncate(applyRatio(p, after, ratioPct), p.truncateUnit());
         return new Tax(income, 0, "");
     }
 
-    private static int ratio(Params p, Integer ratioPct) {
-        int ratio = ratioPct == null ? 100 : ratioPct;
-        if (!p.ratioOptions().contains(ratio)) {
-            throw new TaxInputException("TAX_RATIO_INVALID", "원천징수 비율 " + ratio + "%는 법령 선택지에 없어요");
+    /**
+     * 소득세법 시행령 제194조제1항: 본문은 간이세액표 세액 그대로, 근로자가 신청한 경우에만 선택 비율을 곱한다.
+     * 신청 비율은 지급일의 legal_rate 선택지에 있어야 한다.
+     */
+    private static BigDecimal applyRatio(Params p, BigDecimal amount, Integer ratioPct) {
+        if (ratioPct == null) {
+            return amount;
         }
-        return ratio;
+        if (!p.ratioOptions().contains(ratioPct)) {
+            throw new TaxInputException("TAX_RATIO_INVALID", "원천징수 비율 " + ratioPct + "%는 법령 선택지에 없어요");
+        }
+        return amount.multiply(BigDecimal.valueOf(ratioPct)).divide(HUNDRED);
+    }
+
+    /** 별표 2 제3호: 공제 자녀는 "공제대상가족 중" 자녀라 공제대상 가족 수를 넘을 수 없다. */
+    private static void checkChildren(int family, int children) {
+        if (children > family) {
+            throw new TaxInputException("TAX_CHILD_EXCEEDS_FAMILY",
+                    "자녀 수 " + children + "명이 공제대상 가족 수 " + family + "명보다 많아요");
+        }
     }
 
     /** 별표 2 제6호 세액(자녀 공제·비율 전). 표 상한 초과는 산식. */
