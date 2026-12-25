@@ -18,6 +18,12 @@ public class AppointmentErrorHandler {
         return body(e.status(), e.getMessage());
     }
 
+    /** 퇴직 발령 확정이 근로자 명부 퇴직일을 채울 때(2026-12-26) 사원 쪽 검사(퇴직사유 없음·퇴직일 어긋남 등)를 그대로 알린다. */
+    @ExceptionHandler(com.glassehr.employee.EmployeeException.class)
+    ResponseEntity<Map<String, String>> employee(com.glassehr.employee.EmployeeException e) {
+        return body(e.status(), e.getMessage());
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ResponseEntity<Map<String, String>> invalid(MethodArgumentNotValidException e) {
         String msg = e.getBindingResult().getFieldErrors().stream()

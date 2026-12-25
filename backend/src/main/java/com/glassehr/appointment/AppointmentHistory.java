@@ -25,6 +25,9 @@ import java.util.stream.Collectors;
  *   <li>기준일까지 이력이 없으면 가장 앞선 확정 발령(취소된 것 포함)의 이전 값. 확정 발령이 하나도 없으면 사원 행 값,
  *       재직상태는 퇴직일 기준(퇴직일 당일까지는 재직).</li>
  *   <li>입사일 전 날짜는 값이 없다.</li>
+ *   <li>퇴직 발령(2026-12-26): 사원 퇴직일이 발령일과 같으면(법인 설정 '발령일이 퇴직일') 퇴직일 다음 날부터 퇴직으로 본다.
+ *       퇴직일이 발령일 전날이거나 비어 있으면 발령일부터 퇴직. 근로자 명부 퇴직일(당일까지 재직)과 재직상태가 하루도
+ *       어긋나지 않게 한다({@link #applyDate}).</li>
  * </ul>
  */
 final class AppointmentHistory {
@@ -98,10 +101,10 @@ final class AppointmentHistory {
         }
         HrAppointment lastOnOrBefore = null;
         for (HrAppointment a : active) {
-            if (a.getEffectiveDate().isAfter(date)) {
-                break;
+            // 퇴직 발령은 반영일이 발령일 다음 날일 수 있어 끝까지 본다(퇴직 뒤 발령은 막혀 있어 순서는 바뀌지 않는다)
+            if (!applyDate(a).isAfter(date)) {
+                lastOnOrBefore = a;
             }
-            lastOnOrBefore = a;
         }
         if (lastOnOrBefore != null) {
             return Optional.of(lastOnOrBefore.after());
@@ -120,7 +123,7 @@ final class AppointmentHistory {
         LocalDate start = date.isBefore(employee.getHireDate()) ? employee.getHireDate() : date;
         java.util.Set<LocalDate> points = new java.util.TreeSet<>();
         points.add(start);
-        active.stream().map(HrAppointment::getEffectiveDate).filter(d -> d.isAfter(start)).forEach(points::add);
+        active.stream().map(this::applyDate).filter(d -> d.isAfter(start)).forEach(points::add);
         return points.stream().anyMatch(d -> stateOn(d)
                 .filter(s -> Objects.equals(s.deptId(), deptId) && s.status() != EmpStatus.RETIRED).isPresent());
     }
@@ -142,7 +145,7 @@ final class AppointmentHistory {
                 HrAppointment next = active.get(j);
                 AppointmentType nextType = typeOf(next);
                 if (nextType == AppointmentType.RETURN || nextType == AppointmentType.RETIREMENT) {
-                    LocalDate dayBefore = next.getEffectiveDate().minusDays(1);
+                    LocalDate dayBefore = applyDate(next).minusDays(1);
                     if (!dayBefore.isAfter(end)) {
                         end = dayBefore;
                         endedBy = next.getApptId();
@@ -160,6 +163,18 @@ final class AppointmentHistory {
             }
         }
         return out;
+    }
+
+    /**
+     * 발령의 이후 값이 적용되는 첫날. 퇴직 발령이고 사원 퇴직일이 발령일과 같으면(퇴직일 당일까지 재직) 다음 날,
+     * 그 밖에는 발령일.
+     */
+    LocalDate applyDate(HrAppointment a) {
+        LocalDate d = a.getEffectiveDate();
+        if (typeOf(a) == AppointmentType.RETIREMENT && d.equals(employee.getRetireDate())) {
+            return d.plusDays(1);
+        }
+        return d;
     }
 
     /** 발령의 처리방식. 코드가 목록에 없으면(삭제는 참조 중이면 막힌다) null. */

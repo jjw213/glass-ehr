@@ -407,6 +407,8 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
             return new Applied(v.apptId(), item.empNo() + " " + v.apptNo(), item.empId());
         } catch (AppointmentException e) {
             throw new DataImportException(e.status(), item.empNo() + ": " + e.getMessage());
+        } catch (EmployeeException e) {
+            throw new DataImportException(e.status(), item.empNo() + ": " + e.getMessage());
         }
     }
 

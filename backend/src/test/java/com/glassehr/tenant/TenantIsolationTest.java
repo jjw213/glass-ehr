@@ -390,6 +390,9 @@ class TenantIsolationTest {
 
         // 조회·수정: 다른 고객사 법인의 사원 ID 로 부르면 404, 데이터는 그대로.
         mvc.perform(get("/api/employees/" + otherEmp).cookie(s)).andExpect(status().isNotFound());
+        // 2026-12-26 조직도 기준일 소속: 세션 법인 사원만, 다른 고객사 법인 사원은 행으로도 안 나온다.
+        mvc.perform(get("/api/employees/assignments").param("date", "2026-12-26").cookie(s)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.empId == " + otherEmp + ")]").isEmpty());
         mvc.perform(get("/api/attendance/leave-ledger").param("empId", String.valueOf(otherEmp)).cookie(s))
                 .andExpect(status().isNotFound()); // #160 휴가 원장
         // #344 직원별 부여·잔여 목록: 세션 법인 사원만, 다른 고객사 법인 사원은 행으로도 안 나온다.

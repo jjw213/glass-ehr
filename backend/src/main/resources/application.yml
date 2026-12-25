@@ -159,6 +159,8 @@ glassehr:
   # 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 감사 기록용 회사 설정이다. 법인별 값은 회사 설정 화면에서 바꾼다.
   appointment:
     cancel-reason-required: ${APPOINTMENT_CANCEL_REASON_REQUIRED:1}
+    # 퇴직 발령일 기준(회사 설정): 0 = 발령일이 퇴직일(마지막 근무일, 다음 날부터 퇴직), 1 = 발령일부터 퇴직(퇴직일은 전날)
+    retire-date-mode: ${APPOINTMENT_RETIRE_DATE_MODE:0}
   # 입사·퇴직 때 로그인 계정 처리(#445). 회사 설정이며 법인별 값은 회사 설정 화면(인사)에서 바꾼다.
   # auto-create: 1 = 입사 시 자동 만들기. login-id-rule: 0 = 사번, 1 = 회사 이메일 앞부분.
   # retire-action: 0 = 퇴직일 다음 날 사용 중지·세션 종료, 1 = 관리자가 직접.

@@ -19,8 +19,11 @@ import com.glassehr.employee.EmployeeDtos.RrnReveal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -67,6 +70,31 @@ public class EmployeeController {
         this.service = service;
         this.rrns = rrns;
         this.privacyLog = privacyLog;
+    }
+
+    /** 기준일 소속(조직도 과거·미래 날짜, 2026-12-26). 발령 쪽이 사원 서비스를 쓰므로 생성자 대신 setter 로 받는다. */
+    private com.glassehr.appointment.AppointmentService appointments;
+
+    @Autowired(required = false)
+    void setAppointments(com.glassehr.appointment.AppointmentService appointments) {
+        this.appointments = appointments;
+    }
+
+    /**
+     * 기준일의 소속·직급·직책·재직상태(확정 발령 이력 기준). 조직도가 과거·미래 날짜를 볼 때 '지금 소속' 대신 그날 소속으로
+     * 부서원을 센다(2026-12-26 저장소 주인 결정). 볼 수 있는 사원(사원 목록과 같은 범위)만 돌려준다.
+     */
+    @GetMapping("/assignments")
+    @Screen({"home", "people", "org", "appointments", "retirements"})
+    @RequiresPermission({Permission.EMP_READ_ALL, Permission.EMP_READ_DEPT, Permission.EMP_READ_SELF,
+            Permission.ATTENDANCE_RECORD_POLICY_ADMIN})
+    public List<com.glassehr.appointment.AppointmentDtos.AssignmentView> assignments(
+            @RequestParam(name = "date") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, AuthUser user) {
+        if (appointments == null) {
+            return List.of();
+        }
+        var states = appointments.assignmentsOn(user.enterCd(), date);
+        return visible(user, true).stream().map(e -> states.get(e.empId())).filter(java.util.Objects::nonNull).toList();
     }
 
     private List<EmployeeSummary> visible(AuthUser user, boolean includeRetired) {

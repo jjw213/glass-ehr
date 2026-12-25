@@ -98,6 +98,27 @@ class EmployeeControllerTest {
                 PrivacyAccessLog.Result.SUCCESS, http.getRequestURI());
     }
 
+    @Test
+    void 기준일_소속은_볼_수_있는_사원만_돌려준다() {
+        // 2026-12-26 조직도 과거·미래 날짜: 그날 소속(발령 이력)으로 센다. 사원 목록과 같은 범위만
+        var controller = new EmployeeController(service, rrns, mock(PrivacyAccessLogger.class));
+        var appts = mock(com.glassehr.appointment.AppointmentService.class);
+        controller.setAppointments(appts);
+        var user = mock(AuthUser.class);
+        when(user.enterCd()).thenReturn("C001");
+        when(user.canSeeEmployee(1L, 10L)).thenReturn(true);
+        when(service.list("C001", true)).thenReturn(List.of(
+                new EmployeeSummary(1, "S01-2026-001", "예시사원", 10L, "STAFF", "MEMBER", "REGULAR", HIRE, null),
+                new EmployeeSummary(2, "S01-2026-002", "다른부서", 20L, "STAFF", "MEMBER", "REGULAR", HIRE, null)));
+        LocalDate d = LocalDate.of(2026, 12, 26);
+        var a1 = new com.glassehr.appointment.AppointmentDtos.AssignmentView(1, d, 30L, "STAFF", "MEMBER",
+                com.glassehr.appointment.EmpStatus.RETIRED);
+        var a2 = new com.glassehr.appointment.AppointmentDtos.AssignmentView(2, d, 20L, "STAFF", "MEMBER",
+                com.glassehr.appointment.EmpStatus.ACTIVE);
+        when(appts.assignmentsOn("C001", d)).thenReturn(java.util.Map.of(1L, a1, 2L, a2));
+        assertThat(controller.assignments(d, user)).containsExactly(a1);
+    }
+
     private static final String UPDATE_BODY = """
             {"name":"예시사원","gender":"F","birthDate":"1999-01-01","address":"가상시 예시구 샘플로 1",
              "jobDescription":"개발","employmentTypeCode":"REGULAR"%s}""";

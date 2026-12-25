@@ -654,4 +654,59 @@ class AppointmentServiceTest {
         assertThat(service.search("C001", null, null, null, null, DEPT_FUTURE)).isEmpty();
         assertStatus(() -> service.listByEmployee("C001", 99), HttpStatus.NOT_FOUND, "사원");
     }
+    // ---------------------------------------------------------------- 퇴직 발령 → 퇴직일(2026-12-26)
+
+    private AppointmentService serviceWithRetireMode(int mode) {
+        com.glassehr.tenant.EnterSettingService settings = ApptTypeTestCodes.settings(1);
+        when(settings.valueToday(any(), org.mockito.ArgumentMatchers.eq(com.glassehr.tenant.EnterSettingKey.HR_RETIRE_APPT_DATE_MODE)))
+                .thenReturn(mode);
+        CommonCodeRepository codes = (CommonCodeRepository) ReflectionTestUtils.getField(service, "codes");
+        OrgDeptRepository depts = (OrgDeptRepository) ReflectionTestUtils.getField(service, "depts");
+        return new AppointmentService(appointments, mock(HrAppointmentCancelRepository.class), employees, codes, depts,
+                apptNos, mock(com.glassehr.org.OrgWriteLock.class), fake.rules(codes), settings, CLOCK);
+    }
+
+    @Test
+    void 퇴직_발령_확정은_법인_설정_기준으로_근로자_명부_퇴직일을_채운다() {
+        fake.retireReason("VOLUNTARY", "VOLUNTARY");
+        for (int mode : new int[] {0, 1}) {
+            AppointmentService s = serviceWithRetireMode(mode);
+            com.glassehr.employee.EmployeeService hires = mock(com.glassehr.employee.EmployeeService.class);
+            s.setHires(hires);
+            long empId = 10 + mode;
+            emp(empId, null);
+            AppointmentView v = s.create("C001", empId, retire("VOLUNTARY", null));
+            s.confirm("C001", v.apptId());
+            // 0 = 발령일이 퇴직일(마지막 근무일), 1 = 발령일부터 퇴직이라 퇴직일은 전날
+            org.mockito.Mockito.verify(hires).retireByAppointment("C001", empId, mode == 0 ? D : D.minusDays(1), "VOLUNTARY");
+        }
+    }
+
+    @Test
+    void 퇴직일이_발령일과_같으면_다음_날부터_퇴직이고_전날이면_발령일부터_퇴직이다() {
+        // 근로자 명부 퇴직일(당일까지 재직)과 발령 이력의 재직상태가 하루도 어긋나지 않는다
+        emp(20, D);
+        service.confirm("C001", service.create("C001", 20, req("RETIREMENT", D, null, null, null)).apptId());
+        assertThat(service.assignmentOn("C001", 20, D).empStatus()).isEqualTo(EmpStatus.ACTIVE);
+        assertThat(service.assignmentOn("C001", 20, D.plusDays(1)).empStatus()).isEqualTo(EmpStatus.RETIRED);
+
+        // '발령일부터 퇴직' 기준으로 퇴직 처리가 먼저 된 사원(퇴직일 = 발령일 전날)도 발령을 낼 수 있다
+        emp(21, D.minusDays(1));
+        service.confirm("C001", service.create("C001", 21, req("RETIREMENT", D, null, null, null)).apptId());
+        assertThat(service.assignmentOn("C001", 21, D.minusDays(1)).empStatus()).isEqualTo(EmpStatus.ACTIVE);
+        assertThat(service.assignmentOn("C001", 21, D).empStatus()).isEqualTo(EmpStatus.RETIRED);
+        // 그보다 뒤 날짜는 여전히 막는다
+        emp(22, D.minusDays(2));
+        assertStatus(() -> service.create("C001", 22, req("RETIREMENT", D, null, null, null)), HttpStatus.BAD_REQUEST, "퇴직일");
+    }
+
+    @Test
+    void 퇴직일을_못_채운_예전_퇴직_발령은_매일_반영에서_채운다() {
+        fake.retireReason("VOLUNTARY", "VOLUNTARY");
+        service.confirm("C001", service.create("C001", 1, retire("VOLUNTARY", null)).apptId());
+        com.glassehr.employee.EmployeeService hires = mock(com.glassehr.employee.EmployeeService.class);
+        service.setHires(hires);
+        service.syncEmployee("C001", 1);
+        org.mockito.Mockito.verify(hires).retireByAppointment("C001", 1L, D, "VOLUNTARY");
+    }
 }

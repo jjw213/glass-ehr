@@ -281,6 +281,39 @@ public class EmployeeService {
         return EmployeeView.of(e, rrns.masked(enterCd, empId).orElse(null));
     }
 
+    /**
+     * 퇴직 발령 확정으로 근로자 명부 퇴직일·사유·보존기한을 채운다(2026-12-26). 이미 같은 퇴직일로 퇴직 처리돼 있으면 그대로 두고,
+     * 다른 퇴직일이면 409(퇴직 처리 화면에서 넣은 값과 어긋나지 않게). 퇴직사유는 근로자 명부 기재사항(시행령 제20조)이라 필수다.
+     */
+    @Transactional
+    public void retireByAppointment(String enterCd, long empId, LocalDate retireDate, String reasonCode) {
+        Employee e = loadForUpdate(enterCd, empId);
+        if (e.isRetired()) {
+            if (!e.getRetireDate().equals(retireDate)) {
+                throw EmployeeException.conflict("이미 퇴직일 " + e.getRetireDate() + "로 퇴직 처리된 사원이에요. 이 발령의 퇴직일("
+                        + retireDate + ")과 맞춰 주세요");
+            }
+            return;
+        }
+        if (reasonCode == null || reasonCode.isBlank()) {
+            throw EmployeeException.badRequest("퇴직 발령을 확정하려면 퇴직사유를 선택해 주세요(근로자 명부 기재사항)");
+        }
+        retire(enterCd, empId, new RetirementRequest(retireDate, reasonCode, null));
+    }
+
+    /**
+     * 퇴직 발령 취소 확정으로 그 발령이 채운 퇴직일을 되돌린다(2026-12-26). 퇴직일이 다르면(퇴직 처리 화면에서 따로 넣었으면)
+     * 건드리지 않는다. 퇴직 처리(체크리스트) 기록이 있는지는 호출자가 먼저 검사한다.
+     */
+    @Transactional
+    public void undoRetirementByAppointment(String enterCd, long empId, LocalDate retireDate) {
+        Employee e = loadForUpdate(enterCd, empId);
+        if (retireDate.equals(e.getRetireDate())) {
+            e.cancelRetirement(now());
+            employees.saveAndFlush(e);
+        }
+    }
+
     // ---------------------------------------------------------------- 검사
 
     /** 그 법인 사원만. 다른 법인 사원 ID 는 없는 사원과 같은 404(존재 여부를 드러내지 않음, docs/tenant-design.md 5.2). */

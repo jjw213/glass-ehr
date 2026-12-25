@@ -225,6 +225,15 @@ public class Employee {
         this.updatedAt = now;
     }
 
+    /** 퇴직 발령을 취소해 그 발령으로 채운 퇴직일·사유·보존기한을 되돌린다(2026-12-26). 퇴직 처리 화면 기록은 호출자가 막는다. */
+    void cancelRetirement(LocalDateTime now) {
+        this.retireDate = null;
+        this.retireReasonCode = null;
+        this.retireReasonDetail = null;
+        this.recordRetentionUntil = null;
+        this.updatedAt = now;
+    }
+
     public String getEmpStatus() {
         return empStatus;
     }

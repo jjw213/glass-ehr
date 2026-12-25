@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { LuChevronDown, LuFolderTree, LuMove, LuPlus, LuUser, LuUsers } from 'react-icons/lu';
 import { Badge, Card, CardHead, DateField, Modal, PageHead, cx } from '../components/ui';
 import { codeApi, CODE_GROUP, type CodeApi } from '../api/codes';
-import { MAX_DEPT_SORT_ORDER, orgApi, validateDept, type DeptNode, type DeptView, type EmployeeSummary, type OrgApi, type OrgTree } from '../api/org';
+import { MAX_DEPT_SORT_ORDER, orgApi, validateDept, type Assignment, type DeptNode, type DeptView, type EmployeeSummary, type OrgApi, type OrgTree } from '../api/org';
 import { useCodes } from '../hooks/useCodes';
 import { useIsMobile } from '../hooks/useMediaQuery';
-import { findDept, flatten, headcounts, membersByDept, nextDay, seoulToday, selfAndDescendants } from '../lib/orgTree';
+import { findDept, flatten, headcounts, membersByAssignment, membersByDept, nextDay, seoulToday, selfAndDescendants } from '../lib/orgTree';
 import { canManageOrg, canScreen } from '../nav';
 import type { Role } from '../api/types';
 import { useData, useStore } from '../state/store';
@@ -81,12 +81,25 @@ export function OrgChart({ api, codes, role, permissions = [], screens, toast, m
     return () => { alive = false; };
   }, [api, reload, empRetry, fail]);
   const retryEmployees = useCallback(() => setEmpRetry((n) => n + 1), []);
+
+  // 과거·미래 기준일은 그날 소속(발령 이력)으로 센다(2026-12-26). 못 받으면 지금 소속으로 세고 안내 문구로 알린다.
+  const [assignments, setAssignments] = useState<{ date: string; list: Assignment[] } | 'loading' | 'failed' | null>(null);
+  useEffect(() => {
+    if (date === today || !api.assignments) { setAssignments(null); return; }
+    let alive = true;
+    setAssignments('loading');
+    api.assignments(date).then((list) => { if (alive) setAssignments({ date, list }); }, () => { if (alive) setAssignments('failed'); });
+    return () => { alive = false; };
+  }, [api, date, today, reload]);
+  const history = typeof assignments === 'object' && assignments !== null && assignments.date === date ? assignments.list : null;
+  const byHistory = history !== null;
   /** 기준일 변경. 사원 목록을 못 받은 상태였으면 같이 다시 시도한다 */
   const changeDate = (d: string) => { setDate(d); if (empFailed) retryEmployees(); };
 
   const roots = useMemo(() => tree?.roots ?? [], [tree]);
   const flat = useMemo(() => flatten(roots), [roots]);
-  const members = useMemo(() => membersByDept(employees ?? [], date), [employees, date]);
+  const members = useMemo(() => (history ? membersByAssignment(employees ?? [], history) : membersByDept(employees ?? [], date)),
+    [employees, date, history]);
   const counts = useMemo(() => headcounts(roots, members), [roots, members]);
   const empReady = employees !== null;
   const total = useMemo(() => roots.reduce((s, r) => s + (counts.get(r.deptId)?.total ?? 0), 0), [roots, counts]);
@@ -276,7 +289,11 @@ export function OrgChart({ api, codes, role, permissions = [], screens, toast, m
             )}
             {date !== today && (
               <p className="muted sm org-note">
-                인원은 기준일에 재직 중인 사원을 지금 소속 부서로 센 값이에요. 인사발령 이력이 연결되면 그날의 소속으로 바뀌어요.
+                {byHistory
+                  ? '인원은 기준일의 인사발령 이력으로 그날 소속 부서에 센 값이에요(퇴직 발령 반영).'
+                  : assignments === 'loading'
+                    ? '그날 소속을 불러오는 중이에요…'
+                    : '인원은 기준일에 재직 중인 사원을 지금 소속 부서로 센 값이에요. 그날 소속을 불러오지 못했어요.'}
               </p>
             )}
           </Card>
