@@ -75,6 +75,31 @@ class AppointmentControllerTest {
     }
 
     @Test
+    void 신규_입사자_발령은_201이고_사원_정보가_빠지면_400() throws Exception {
+        // #446: 법인은 세션(C001)에서만 꺼낸다
+        when(service.createNewHire(eq("C001"), any(), any())).thenReturn(view(false));
+        String emp = """
+                {"siteCode":"S01","name":"예시입사자","gender":"M","birthDate":"2000-02-29","address":"가상시 예시구 샘플로 3",
+                 "jobDescription":"영업 지원","hireDate":"2026-12-01","employmentTypeCode":"REGULAR"}""";
+        String appt = """
+                {"apptTypeCode":"HIRE","effectiveDate":"2026-12-01","afterDeptId":10,"afterJobGradeCode":"STAFF"}""";
+        mvc.perform(post("/api/appointments/new-hire").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employee\":" + emp + ",\"appointment\":" + appt + "}"))
+                .andExpect(status().isCreated());
+        ArgumentCaptor<AppointmentDtos.NewHireRequest> req = ArgumentCaptor.forClass(AppointmentDtos.NewHireRequest.class);
+        verify(service).createNewHire(eq("C001"), req.capture(), any());
+        assertThat(req.getValue().employee().name()).isEqualTo("예시입사자");
+        assertThat(req.getValue().appointment().afterDeptId()).isEqualTo(10L);
+
+        mvc.perform(post("/api/appointments/new-hire").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"appointment\":" + appt + "}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/appointments/new-hire").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employee\":" + emp.replace("\"name\":\"예시입사자\",", "") + ",\"appointment\":" + appt + "}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void 사유_필수_여부는_요청_검사가_아니라_서비스의_유형별_규칙이_정한다() throws Exception {
         // #142: @NotBlank 를 지웠다. 필수인 유형(휴직 등)은 서비스가 400 을 낸다
         when(service.create(eq("C001"), anyLong(), any()))

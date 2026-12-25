@@ -884,6 +884,13 @@ public class OracleItSchemaConfig {
         }
         // #444: 로그인 계정 감사 종류(제약을 지우고 다시 만든다)와 화면 메뉴·권한 행(있으면 건너뛴다). 매번 돌려도 된다.
         new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V133__app_user_admin.sql")).execute(dataSource);
+        Integer newHire = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'HR_APPOINTMENT' AND column_name = 'NEW_HIRE_YN'", Integer.class);
+        if (newHire == null || newHire == 0) {
+            // #446: 신규 입사자와 함께 만든 입사 발령 표시
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V134__hr_appointment_new_hire.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

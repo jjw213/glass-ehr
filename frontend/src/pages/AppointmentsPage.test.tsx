@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import css from '../styles/global.css?raw';
 import {
-  createMockAppointmentApi, reasonLabel, searchQuery, toAppointmentBody, validateAppointment,
+  createMockAppointmentApi, emptyNewHire, hireDraftFromApplicant, reasonLabel, searchQuery, toAppointmentBody, toNewHireEmployee, validateAppointment, validateNewHire,
   type AppointmentApi, type AppointmentInput,
 } from '../api/appointments';
 import { createMockCodeApi, type Code, type CodeApi, type ReasonRule } from '../api/codes';
@@ -103,6 +103,22 @@ describe('발령 입력 검사·요청 본문', () => {
     expect(toAppointmentBody({ ...base, apptTypeCode: 'LEAVE' }, 'LEAVE').leaveTypeCode).toBe('PERSONAL');
     expect(toAppointmentBody({ ...base, apptTypeCode: 'TITLE_CHANGE', afterJobTitleCode: '' }, 'TITLE_CHANGE').afterJobTitleCode).toBeNull();
     expect(toAppointmentBody({ ...base, apptTypeCode: 'REWARD' }, 'RECORD_ONLY')).toMatchObject({ afterDeptId: null, afterJobGradeCode: null, leaveStartDate: null });
+  });
+
+  it('신규 입사자(#446): 사원 등록 규칙과 입사 발령 부서·직급을 검사하고, 합격자 정보로 입력을 미리 채운다', () => {
+    const hire = { ...base, apptTypeCode: 'HIRE', effectiveDate: '2026-12-01' };
+    const n = { ...emptyNewHire(), name: '예시입사자', gender: 'M' as const, birthDate: '2000-02-29', employmentTypeCode: 'REGULAR', address: '가상시 예시구 샘플로 3', jobDescription: '영업 지원' };
+    expect(validateNewHire(n, hire)).toBeNull();
+    expect(validateNewHire({ ...n, name: ' ' }, hire)).toBe('성명을 입력해 주세요');
+    expect(validateNewHire({ ...n, siteCode: 'X1' }, hire)).toBe('사업장코드는 S01 형식이에요');
+    expect(validateNewHire({ ...n, birthDate: '2026-12-01' }, hire)).toBe('생년월일은 입사일(발령일)보다 앞이어야 해요');
+    expect(validateNewHire(n, { ...hire, afterDeptId: null })).toBe('입사 발령은 소속 부서를 선택해 주세요');
+    expect(validateNewHire(n, { ...hire, afterJobGradeCode: null })).toBe('입사 발령은 직급을 선택해 주세요');
+    expect(toNewHireEmployee({ ...n, siteCode: 's02', workEmail: ' ' }, '2026-12-01')).toMatchObject({
+      siteCode: 'S02', hireDate: '2026-12-01', deptId: null, jobGradeCode: null, jobTitleCode: null, rrn: null, workEmail: null,
+    });
+    expect(hireDraftFromApplicant({ name: ' 예시합격자 ', birthDate: '1999-01-01', gender: 'F', employmentTypeCode: 'REGULAR' }))
+      .toEqual({ ...emptyNewHire(), name: '예시합격자', birthDate: '1999-01-01', gender: 'F', employmentTypeCode: 'REGULAR' });
   });
 
   it('목록 조회는 입력한 조건만 쿼리에 담는다', () => {
@@ -287,7 +303,8 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
 
     const options = [...fieldOf(form(), '발령 유형').querySelectorAll('option')].map((o) => o.textContent);
     expect(options).toEqual(expect.arrayContaining(['강등', '포상']));
-    expect(options).not.toContain('입사');   // 입사 처리방식은 사원 등록 때 만든다
+    // #446: 입사 처리방식도 이 화면에서 고른다(신규 입사자 사원을 함께 만들거나, 등록한 사원을 고른다)
+    expect(options).toContain('입사');
 
     await act(async () => { choose(fieldOf(form(), '발령 유형'), 'DEMOTION'); });
     expect(byText(form(), '.field__label', '발령 직급')).toBeTruthy();
@@ -297,6 +314,61 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
     expect(byText(form(), '.field__label', '발령 직급')).toBeUndefined();
     expect(byText(form(), '.field__label', '발령 부서')).toBeUndefined();
     expect(byText(form(), '.field__label', '발령 사유 (선택)')).toBeTruthy();
+  });
+
+  it('입사 발령(#446): 신규 입사자 정보를 받아 사원과 입사 발령을 함께 저장하고, 이미 등록한 사원 방식도 남아 있다', async () => {
+    const api = createMockAppointmentApi();
+    const newHire = vi.spyOn(api, 'newHire');
+    const bulk = vi.spyOn(api, 'bulk');
+    await mount(api);
+    await act(async () => { choose(fieldOf(form(), '발령 유형'), 'HIRE'); });
+    // 신규 입사자가 기본: 사원 선택 대신 입사자 정보, 주민등록번호 칸은 없다
+    expect(host.querySelector('input[aria-label="대상 사원 사원 찾기"]')).toBeNull();
+    expect(form().textContent).not.toContain('주민등록번호 (');
+    const dept = fieldOf(form(), '발령 부서').querySelectorAll('option')[1].getAttribute('value')!;
+    const grade = fieldOf(form(), '발령 직급').querySelectorAll('option')[1].getAttribute('value')!;
+    const empType = fieldOf(form(), '고용형태').querySelectorAll('option')[1].getAttribute('value')!;
+
+    await submit();
+    expect(form().querySelector('[role="alert"]')?.textContent).toBe('성명을 입력해 주세요');
+    expect(newHire).not.toHaveBeenCalled();
+
+    await act(async () => {
+      type(fieldOf(form(), '성명'), '예시입사자');
+      choose(fieldOf(form(), '성별'), 'F');
+      type(fieldOf(form(), '생년월일'), '2000-02-29');
+      choose(fieldOf(form(), '고용형태'), empType);
+      type(fieldOf(form(), '주소'), '가상시 예시구 샘플로 3');
+      type(fieldOf(form(), '종사 업무'), '영업 지원');
+      type(fieldOf(form(), '회사 이메일 (선택)'), 'New.Hire@example.com');
+      type(fieldOf(form(), '발령일 (입사일)'), '2026-12-01');
+    });
+    await flush();
+    await act(async () => { choose(fieldOf(form(), '발령 부서'), dept); choose(fieldOf(form(), '발령 직급'), grade); });
+    expect(byText(form(), 'button', '신규 입사 발령 등록')).toBeTruthy();
+    await submit();
+
+    expect(newHire).toHaveBeenCalledWith(
+      expect.objectContaining({ name: '예시입사자', gender: 'F', hireDate: '2026-12-01', deptId: null, jobGradeCode: null, rrn: null, workEmail: 'New.Hire@example.com' }),
+      expect.objectContaining({ apptTypeCode: 'HIRE', effectiveDate: '2026-12-01', afterDeptId: Number(dept), afterJobGradeCode: grade }),
+    );
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('예시입사자 신규 입사자를 등록하고 입사 발령');
+    expect(rowsText()).toHaveLength(1);
+    expect(rowsText()[0]).toContain('미확정');
+    // 입력은 비워져 다음 입사자를 바로 넣을 수 있다
+    expect(fieldOf(form(), '성명').value).toBe('');
+
+    // 이미 등록한 사원 방식: 사원을 골라 기존 일괄 등록으로 보낸다
+    await act(async () => { byText(form(), 'label', '이미 등록한 사원').querySelector('input')!.click(); });
+    expect(host.querySelector('input[aria-label="대상 사원 사원 찾기"]')).not.toBeNull();
+    expect(byText(form(), '.field__label', '성명')).toBeUndefined();
+    await pick(active[0]);
+    await act(async () => { type(fieldOf(form(), '발령일'), '2026-12-01'); });
+    await flush();
+    await act(async () => { choose(fieldOf(form(), '발령 부서'), dept); choose(fieldOf(form(), '발령 직급'), grade); });
+    await submit();
+    expect(bulk).toHaveBeenCalledWith([active[0].empId], expect.objectContaining({ apptTypeCode: 'HIRE' }), false);
+    expect(newHire).toHaveBeenCalledTimes(1);
   });
 
   it('미확정 발령을 확정하고, 확정 발령은 사유를 적어 취소 발령을 만든다', async () => {

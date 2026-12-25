@@ -6,14 +6,18 @@
  */
 import { APPT_DEFAULT_RULES, CODES } from '../data/codes';
 import type { Code } from './codes';
+import { toCreateBody, validateEmployee, type EmployeeCreate } from './employees';
 import { call } from './http';
 import { ApiError } from './types';
 
 /** 발령유형 처리방식(백엔드 CodeSysTypes.AppointmentType). 발령코드는 관리자가 더할 수 있고 로직은 이 값을 본다. */
 export type ApptSysType = 'HIRE' | 'TRANSFER' | 'GRADE_CHANGE' | 'TITLE_CHANGE' | 'LEAVE' | 'RETURN' | 'RETIREMENT' | 'RECORD_ONLY';
 
-/** 화면에서 등록하는 발령코드. 입사 처리방식 발령은 사원 등록 때 만들어진다. */
-export const registerTypes = (codes: Code[]) => codes.filter((c) => c.sysType !== 'HIRE');
+/**
+ * 화면에서 등록하는 발령코드. #446부터 입사 처리방식도 고를 수 있다: 신규 입사자 정보와 함께 사원을 만들거나(채용 → 발령),
+ * 인사정보에서 이미 등록한 사원을 골라 입사 발령을 낸다.
+ */
+export const registerTypes = (codes: Code[]) => codes;
 
 /** 처리방식마다 입력하는 이후 값(백엔드 CodeSysTypes.AppointmentType.changes 와 같다). */
 export const typeFields = (sysType: string | null | undefined) => ({
@@ -52,6 +56,61 @@ export interface AppointmentView {
   cancelOfApptId: number | null;
   /** 이 발령을 되돌리는 취소 발령 ID(미확정 포함) */
   cancelledByApptId: number | null;
+  /** 신규 입사자 정보와 함께 사원을 만든 입사 발령(#446). 확정 전에 지우면 사원도 지워진다. */
+  newHire?: boolean;
+}
+
+/**
+ * 신규 입사자 정보(#446). 사원 등록(EmployeeCreate)의 근로자 명부 항목 중 이 화면에서 받는 것.
+ * 입사일은 발령일, 소속·직급·직책은 발령 칸 값이다(확정 때 반영). 주민등록번호는 받지 않는다(인사정보의 보호 흐름에서 입력).
+ * 연락처(전화) 칸은 사원 정보에 아직 없어서 받지 않는다.
+ */
+export interface NewHireInput {
+  name: string; gender: '' | 'M' | 'F'; birthDate: string; siteCode: string; employmentTypeCode: string;
+  workLocationCode: string; address: string; jobDescription: string; workEmail: string;
+}
+
+export const emptyNewHire = (): NewHireInput => ({
+  name: '', gender: '', birthDate: '', siteCode: 'S01', employmentTypeCode: '', workLocationCode: '', address: '', jobDescription: '', workEmail: '',
+});
+
+/** 서버 EmployeeCreateRequest 형식(입사일 = 발령일, 소속·직급·직책·주민등록번호 없음). */
+export function toNewHireEmployee(n: NewHireInput, effectiveDate: string): EmployeeCreate {
+  return {
+    siteCode: n.siteCode.trim().toUpperCase(), name: n.name, gender: n.gender, birthDate: n.birthDate, address: n.address,
+    careerHistory: null, jobDescription: n.jobDescription, jobFamilyCode: null, hireDate: effectiveDate, renewalDate: null,
+    contractStartDate: null, contractEndDate: null, employmentTypeCode: n.employmentTypeCode, weeklyContractMinutes: null,
+    workLocationCode: n.workLocationCode || null, employmentNote: null, otherNote: null, deptId: null, jobGradeCode: null,
+    jobTitleCode: null, rrn: null, workEmail: n.workEmail.trim() || null,
+  };
+}
+
+/** 신규 입사자 입력 검사: 사원 등록 규칙(validateEmployee) + 입사 발령은 부서·직급 필수(서버 AppointmentService.resolve 와 같음). */
+export function validateNewHire(n: NewHireInput, i: AppointmentInput): string | null {
+  const err = validateEmployee(toNewHireEmployee(n, i.effectiveDate));
+  if (err) return err;
+  if (n.birthDate >= i.effectiveDate) return '생년월일은 입사일(발령일)보다 앞이어야 해요';
+  if (i.afterDeptId === null) return '입사 발령은 소속 부서를 선택해 주세요';
+  if (!i.afterJobGradeCode) return '입사 발령은 직급을 선택해 주세요';
+  return null;
+}
+
+/** 채용 모듈의 합격자 정보(나중에 채용 모듈이 정한다). 이 화면 입력을 미리 채우는 데 쓰는 항목만. */
+export interface ApplicantForHire {
+  name: string; birthDate?: string | null; gender?: 'M' | 'F' | null; address?: string | null;
+  jobDescription?: string | null; employmentTypeCode?: string | null; siteCode?: string | null;
+}
+
+/**
+ * 채용 모듈 연결점(#446): 합격자 정보로 신규 입사자 입력을 미리 채운다. 지금은 화면에서 쓰지 않는다.
+ * 회사 이메일은 입사 뒤 회사가 정하는 값이라 비워 둔다(지원서의 개인 이메일을 옮기지 않는다).
+ */
+export function hireDraftFromApplicant(a: ApplicantForHire): NewHireInput {
+  return {
+    ...emptyNewHire(),
+    name: a.name.trim(), birthDate: a.birthDate ?? '', gender: a.gender ?? '', address: a.address?.trim() ?? '',
+    jobDescription: a.jobDescription?.trim() ?? '', employmentTypeCode: a.employmentTypeCode ?? '', siteCode: a.siteCode ?? 'S01',
+  };
 }
 
 export interface AppointmentInput {
@@ -83,6 +142,8 @@ export interface AppointmentApi {
   remove(apptId: number): Promise<void>;
   /** 등록(한 명이어도 이것을 쓴다). confirm 이면 바로 확정. 실패한 사원만 되돌리고 사원별 결과를 준다. */
   bulk(empIds: number[], input: AppointmentInput, confirm: boolean): Promise<BulkResult>;
+  /** 신규 입사자 사원 + 미확정 입사 발령을 한 묶음으로 저장(#446). 사번은 서버가 매긴다. */
+  newHire(employee: EmployeeCreate, input: AppointmentInput): Promise<AppointmentView>;
 }
 
 /** 원 발령의 취소 상태. 취소 발령이 확정돼야 '취소됨'. 조회 조건 때문에 취소 발령이 목록에 없으면 상태를 단정하지 않는다. */
@@ -155,6 +216,7 @@ export const httpAppointmentApi: AppointmentApi = {
   cancel: (apptId, reason) => call('POST', `/appointments/${apptId}/cancel`, { reason: reason?.trim() || null }),
   remove: async (apptId) => { await call('DELETE', `/appointments/${apptId}`); },
   bulk: (empIds, input, confirm) => call('POST', '/appointments/bulk', { empIds, appointment: wire(input), confirm }),
+  newHire: (employee, input) => call('POST', '/appointments/new-hire', { employee: toCreateBody(employee), appointment: wire(input) }),
 };
 
 /** 데모 발령코드(시드 APPOINTMENT_TYPE + 처리방식 기본 사유 규칙) */
@@ -169,6 +231,7 @@ const demoApptTypes = () => CODES.filter((c) => c.groupCode === 'APPOINTMENT_TYP
 export function createMockAppointmentApi(seed: AppointmentView[] = [], knownEmpIds?: number[], types: Code[] = demoApptTypes()): AppointmentApi {
   let rows = structuredClone(seed);
   let seq = rows.reduce((m, r) => Math.max(m, r.apptId), 0);
+  let empSeq = 900000;
   const now = () => new Date().toISOString().slice(0, 19);
   const find = (id: number) => {
     const a = rows.find((r) => r.apptId === id);
@@ -222,6 +285,17 @@ export function createMockAppointmentApi(seed: AppointmentView[] = [], knownEmpI
       if (a.confirmed) throw new ApiError(409, '확정된 발령은 삭제할 수 없어요. 취소 발령을 등록해 주세요');
       rows = rows.filter((r) => r.apptId !== id);
       for (const r of rows) if (r.cancelledByApptId === id) r.cancelledByApptId = null;
+    },
+    newHire: async (employee, input) => {
+      const type = types.find((t) => t.code === input.apptTypeCode && t.active);
+      if (type?.sysType !== 'HIRE') throw new ApiError(400, '신규 입사자는 입사 처리방식 발령으로만 등록할 수 있어요');
+      const err = validateEmployee(employee);
+      if (err) throw new ApiError(400, err);
+      const empId = ++empSeq;
+      knownEmpIds?.push(empId);
+      const v = make(empId, input);
+      v.newHire = true;
+      return structuredClone(v);
     },
     bulk: async (empIds, input, doConfirm) => {
       const items: BulkItemResult[] = [];

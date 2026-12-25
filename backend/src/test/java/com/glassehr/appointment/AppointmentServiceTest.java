@@ -184,6 +184,101 @@ class AppointmentServiceTest {
         });
     }
 
+    // ---------------------------------------------------------------- 신규 입사자 입사 발령(#446)
+
+    private static final LocalDate NEW_HIRE = LocalDate.of(2026, 12, 1);
+
+    private static com.glassehr.employee.EmployeeDtos.EmployeeCreateRequest newHireEmp(LocalDate hireDate) {
+        return new com.glassehr.employee.EmployeeDtos.EmployeeCreateRequest("S01", "예시입사자", "M",
+                LocalDate.of(2000, 2, 29), "가상시 예시구 샘플로 3", null, "영업 지원", null, hireDate, null, null, null,
+                "REGULAR", 2400, "HQ", null, null, null, null, null, null, null);
+    }
+
+    /** 사원 서비스 가짜: 만들면 입사일 NEW_HIRE, 소속 없는 사원 2를 넣고, 지우면 뺀다. */
+    private com.glassehr.employee.EmployeeService hires() {
+        com.glassehr.employee.EmployeeService hires = mock(com.glassehr.employee.EmployeeService.class);
+        when(hires.createForHireAppointment(any(), any(), any())).thenAnswer(inv -> {
+            Employee e = mock(Employee.class);
+            when(e.getEnterCd()).thenReturn(inv.<String>getArgument(0));
+            when(e.getEmpId()).thenReturn(2L);
+            when(e.getHireDate()).thenReturn(inv.<com.glassehr.employee.EmployeeDtos.EmployeeCreateRequest>getArgument(1)
+                    .hireDate());
+            when(e.getEmpStatus()).thenReturn("ACTIVE");
+            emps.put(2L, e);
+            com.glassehr.employee.EmployeeDtos.EmployeeView v = mock(com.glassehr.employee.EmployeeDtos.EmployeeView.class);
+            when(v.empId()).thenReturn(2L);
+            return v;
+        });
+        doAnswer(inv -> emps.remove(inv.<Long>getArgument(1))).when(hires).deleteHireCandidate(any(), anyLong());
+        service.setHires(hires);
+        return hires;
+    }
+
+    @Test
+    void 신규_입사자_발령은_사원과_미확정_입사발령을_함께_만들고_확정하면_재직으로_반영한다() {
+        hires();
+        AppointmentView v = service.createNewHire("C001", new AppointmentDtos.NewHireRequest(newHireEmp(NEW_HIRE),
+                req("HIRE", NEW_HIRE, DEPT_A, "STAFF", "MEMBER")), null);
+        assertThat(v.empId()).isEqualTo(2L);
+        assertThat(v.newHire()).isTrue();
+        assertThat(v.confirmed()).isFalse();
+        assertThat(v.before()).isEqualTo(new HrAppointment.Snapshot(null, null, null, null));
+        assertThat(v.after()).isEqualTo(new HrAppointment.Snapshot(DEPT_A, "STAFF", "MEMBER", EmpStatus.ACTIVE));
+
+        AppointmentView c = service.confirm("C001", v.apptId());
+        assertThat(c.confirmed()).isTrue();
+        assertThat(c.newHire()).isTrue();
+        // 입사일(발령일)이 오늘 뒤라 사원 현재 값은 그날 매일 반영 작업이 바꾼다(기존 입사 발령과 같음)
+        assertThat(service.assignmentOn("C001", 2, NEW_HIRE).deptId()).isEqualTo(DEPT_A);
+        assertThat(service.assignmentOn("C001", 2, NEW_HIRE).empStatus()).isEqualTo(EmpStatus.ACTIVE);
+        // 확정한 발령은 지울 수 없다 → 사원도 남는다
+        assertStatus(() -> service.delete("C001", v.apptId()), HttpStatus.CONFLICT, "지울 수 없어요");
+        assertThat(emps).containsKey(2L);
+    }
+
+    @Test
+    void 신규_입사자_발령은_입사_처리방식이고_입사일이_발령일과_같아야_한다() {
+        com.glassehr.employee.EmployeeService hires = hires();
+        assertStatus(() -> service.createNewHire("C001", new AppointmentDtos.NewHireRequest(newHireEmp(NEW_HIRE),
+                req("TRANSFER", NEW_HIRE, DEPT_A, null, null)), null), HttpStatus.BAD_REQUEST, "입사 처리방식");
+        assertStatus(() -> service.createNewHire("C001", new AppointmentDtos.NewHireRequest(newHireEmp(NEW_HIRE),
+                req("HIRE", NEW_HIRE.plusDays(1), DEPT_A, "STAFF", null)), null), HttpStatus.BAD_REQUEST, "같아야");
+        verify(hires, never()).createForHireAppointment(any(), any(), any());
+        // 발령 칸 검사(직급 없음)가 실패하면 예외로 트랜잭션 전체(만든 사원 포함)가 되돌려진다
+        assertStatus(() -> service.createNewHire("C001", new AppointmentDtos.NewHireRequest(newHireEmp(NEW_HIRE),
+                req("HIRE", NEW_HIRE, DEPT_A, null, null)), null), HttpStatus.BAD_REQUEST, "직급");
+        assertThat(store).isEmpty();
+    }
+
+    @Test
+    void 확정_전_신규_입사_발령을_지우면_사원도_지우고_기존_사원_입사발령은_사원을_남긴다() {
+        com.glassehr.employee.EmployeeService hires = hires();
+        AppointmentView v = service.createNewHire("C001", new AppointmentDtos.NewHireRequest(newHireEmp(NEW_HIRE),
+                req("HIRE", NEW_HIRE, DEPT_A, "STAFF", null)), null);
+        service.delete("C001", v.apptId());
+        verify(hires).deleteHireCandidate("C001", 2L);
+        assertThat(emps).doesNotContainKey(2L);
+        assertThat(store).isEmpty();
+
+        // 이미 등록한 사원(1)에게 낸 입사 발령: 기존 방식 유지, 지워도 사원은 그대로
+        AppointmentView old = service.create("C001", 1, req("HIRE", HIRE, DEPT_A, "STAFF", null));
+        assertThat(old.newHire()).isFalse();
+        service.delete("C001", old.apptId());
+        verify(hires, never()).deleteHireCandidate("C001", 1L);
+        assertThat(emps).containsKey(1L);
+    }
+
+    @Test
+    void 다른_법인_신규_입사_발령은_지울_수_없다() {
+        hires();
+        AppointmentView v = service.createNewHire("C001", new AppointmentDtos.NewHireRequest(newHireEmp(NEW_HIRE),
+                req("HIRE", NEW_HIRE, DEPT_A, "STAFF", null)), null);
+        when(appointments.findEmpIdByApptId(any(), anyLong())).thenAnswer(inv -> "C001".equals(inv.getArgument(0))
+                ? Optional.ofNullable(store.get(inv.<Long>getArgument(1))).map(HrAppointment::getEmpId) : Optional.empty());
+        assertStatus(() -> service.delete("C002", v.apptId()), HttpStatus.NOT_FOUND, "");
+        assertThat(emps).containsKey(2L);
+    }
+
     // ---------------------------------------------------------------- 등록
 
     @Test
