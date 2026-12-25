@@ -46,8 +46,18 @@ class EmployeeImportOracleTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private EmployeeService employeeService;
+
     @AfterEach
     void tearDown() {
+        // #445 테스트가 중간에 실패해도 자동 계정이 남아 사원 삭제가 FK 로 막히지 않게 먼저 지운다.
+        for (long id : jdbc.queryForList("SELECT emp_id FROM employee WHERE enter_cd = ? AND emp_name LIKE ?",
+                Long.class, A, NAME_PREFIX + "%")) {
+            jdbc.update("UPDATE app_user SET password_hash = NULL, password_changed_at = NULL"
+                    + " WHERE enter_cd = ? AND emp_id = ?", A, id);
+            employeeService.discardAutoAccountForImportUndo(A, id);
+        }
         jdbc.update("DELETE FROM import_batch_item WHERE batch_id IN (SELECT batch_id FROM import_batch WHERE created_by = ?)",
                 HR.actorId());
         jdbc.update("DELETE FROM import_batch WHERE created_by = ?", HR.actorId());
@@ -135,7 +145,9 @@ class EmployeeImportOracleTest {
         long id = jdbc.queryForObject("SELECT ref_id FROM import_batch_item WHERE enter_cd = ? AND batch_id = ?",
                 Long.class, A, c.batchId());
         // 본인이 첫 비밀번호를 정한 계정은 이미 쓰인 계정이라 지우지 않는다(#445).
-        jdbc.update("UPDATE app_user SET password_hash = 'x' WHERE enter_cd = ? AND emp_id = ?", A, id);
+        // ck_app_user_pw_changed: 비밀번호가 있으면 변경 시각도 있어야 한다.
+        jdbc.update("UPDATE app_user SET password_hash = 'x', password_changed_at = SYSTIMESTAMP"
+                + " WHERE enter_cd = ? AND emp_id = ?", A, id);
 
         assertThatThrownBy(() -> imports.undo(target, A, c.batchId(), HR))
                 .isInstanceOfSatisfying(DataImportException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
@@ -143,7 +155,8 @@ class EmployeeImportOracleTest {
         assertThat(employees()).isEqualTo(empBefore + 1);
 
         // 정리: 비밀번호를 지우면 쓰지 않은 자동 계정이라 되돌릴 수 있다.
-        jdbc.update("UPDATE app_user SET password_hash = NULL WHERE enter_cd = ? AND emp_id = ?", A, id);
+        jdbc.update("UPDATE app_user SET password_hash = NULL, password_changed_at = NULL"
+                + " WHERE enter_cd = ? AND emp_id = ?", A, id);
         assertThat(imports.undo(target, A, c.batchId(), HR).status()).isEqualTo("UNDONE");
         assertThat(accounts(id)).isZero();
         assertThat(employees()).isEqualTo(empBefore);

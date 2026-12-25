@@ -61,6 +61,8 @@ class AccountAutoServiceTest {
     private String loginId;
     private boolean active;
     private String block;
+    private boolean keep;
+    private LocalDate retireDate;
     private boolean notice;
     private final List<String> inserted = new ArrayList<>();
 
@@ -98,6 +100,7 @@ class AccountAutoServiceTest {
                 when(rs.getString(4)).thenReturn(empStatus);
                 when(rs.getDate(5)).thenReturn(Date.valueOf(hireDate));
                 when(rs.getString(6)).thenReturn(workEmail);
+                when(rs.getDate(7)).thenReturn(retireDate == null ? null : Date.valueOf(retireDate));
             } else if (sql.contains("FROM app_user")) {
                 if (loginId == null) {
                     return List.of();
@@ -105,6 +108,7 @@ class AccountAutoServiceTest {
                 when(rs.getString(1)).thenReturn(loginId);
                 when(rs.getString(2)).thenReturn(active ? "Y" : "N");
                 when(rs.getString(3)).thenReturn(block);
+                when(rs.getString(4)).thenReturn(keep ? "Y" : "N");
             } else if (sql.contains("FROM enter_company")) {
                 when(rs.getString(1)).thenReturn("T001");
             } else {
@@ -123,6 +127,8 @@ class AccountAutoServiceTest {
             } else if (sql.startsWith("UPDATE app_user SET active_yn")) {
                 active = "Y".equals(args[0]);
                 block = (String) args[1];
+            } else if (sql.startsWith("UPDATE app_user SET retire_keep_yn = 'N'")) {
+                keep = false;
             } else if (sql.contains("first_pw_notice_yn = 'Y'")) {
                 notice = true;
             }
@@ -274,12 +280,70 @@ class AccountAutoServiceTest {
     }
 
     @Test
+    void 발령_없이_퇴직_처리_화면에서_퇴직일만_기록해도_다음_날_막는다() {
+        // 확정 발령 이력이 있으면 재직상태는 ACTIVE 로 남고 퇴직일만 기록된다(RetirementService → EmployeeService.retire).
+        loginId = "S01-2612-001";
+        active = true;
+        empStatus = "ACTIVE";
+        retireDate = TODAY;
+        assertThat(service(TODAY).reconcile(ENT, EMP)).isFalse(); // 퇴직일 당일은 재직
+        assertThat(active).isTrue();
+
+        when(sessionRepo.findByPrincipalName(ENT + ":S01-2612-001")).thenReturn(Map.of("s1", mock(Session.class)));
+        assertThat(service(TODAY.plusDays(1)).reconcile(ENT, EMP)).isTrue();
+        assertThat(active).isFalse();
+        assertThat(block).isEqualTo(AccountAutoService.RETIRED);
+        verify(sessionRepo).deleteById("s1");
+        // 막힌 뒤 재직상태가 ACTIVE 여도 다시 켜지 않는다.
+        assertThat(service(TODAY.plusDays(2)).reconcile(ENT, EMP)).isFalse();
+        assertThat(active).isFalse();
+    }
+
+    @Test
+    void 관리자가_퇴직으로_막힌_계정을_다시_사용하면_다시_막지_않는다() {
+        AppUser u = new AppUser(ENT, "S01-2612-001", EMP, false, java.util.Set.of());
+        org.springframework.test.util.ReflectionTestUtils.setField(u, "autoBlockCode", AccountAutoService.RETIRED);
+        u.setActive(true);
+        assertThat(u.isRetireKeep()).isTrue();
+        assertThat(u.getAutoBlockCode()).isNull();
+
+        loginId = "S01-2612-001";
+        active = true;
+        keep = true;
+        empStatus = "RETIRED";
+        assertThat(service(TODAY).reconcile(ENT, EMP)).isFalse();
+        assertThat(active).isTrue();
+        verify(sessionRepo, never()).deleteById(anyString());
+    }
+
+    @Test
+    void 관리자가_막히지_않은_계정을_다시_사용하면_퇴직_자동_막기에서_빼지_않는다() {
+        AppUser u = new AppUser(ENT, "S01-2612-001", EMP, false, java.util.Set.of());
+        u.setActive(true);
+        assertThat(u.isRetireKeep()).isFalse();
+    }
+
+    @Test
+    void 다시_재직이_되면_관리자_유지_표시를_지워_다음_퇴직에는_막는다() {
+        loginId = "S01-2612-001";
+        active = true;
+        keep = true;
+        empStatus = "ACTIVE";
+        service(TODAY).reconcile(ENT, EMP);
+        assertThat(keep).isFalse();
+
+        empStatus = "RETIRED";
+        assertThat(service(TODAY.plusDays(1)).reconcile(ENT, EMP)).isTrue();
+        assertThat(active).isFalse();
+    }
+
+    @Test
     void 아이디로_쓸_수_없는_값은_거른다() {
         AccountAutoService s = service(TODAY);
         setting(EnterSettingKey.HR_ACCOUNT_LOGIN_ID_RULE, 1);
-        assertThat(s.loginId(ENT, new AccountAutoService.Emp(EMP, "S01-2612-001", "가", "ACTIVE", TODAY, "a/b@x.invalid")))
-                .isNull();
-        assertThat(s.loginId(ENT, new AccountAutoService.Emp(EMP, "S01-2612-001", "가", "ACTIVE", TODAY, null)))
+        assertThat(s.loginId(ENT, new AccountAutoService.Emp(EMP, "S01-2612-001", "가", "ACTIVE", TODAY, "a/b@x.invalid",
+                null))).isNull();
+        assertThat(s.loginId(ENT, new AccountAutoService.Emp(EMP, "S01-2612-001", "가", "ACTIVE", TODAY, null, null)))
                 .isEqualTo("S01-2612-001");
     }
 }

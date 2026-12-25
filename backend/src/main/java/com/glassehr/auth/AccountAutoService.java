@@ -39,7 +39,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  *       발령 없는 퇴직일은 다음 날부터 재직상태가 퇴직이 된다(AppointmentHistory) — 퇴직 발령일 당일은 계정을 막지 않는다.
  *       퇴직이면 설정 {@link EnterSettingKey#HR_ACCOUNT_RETIRE_ACTION}
  *       = 0 일 때 사용 중지(RETIRED)하고 세션을 끊는다. 퇴직으로 막힌 계정은 복직·재입사·퇴직 취소로 재직 상태가 되면 다시 켠다
- *       (새 사번 재입사는 새 사원이라 {@link #onHired}가 새 계정을 만든다). 관리자가 직접 바꾼 계정은 건드리지 않는다.</li>
+ *       (새 사번 재입사는 새 사원이라 {@link #onHired}가 새 계정을 만든다). 관리자가 직접 바꾼 계정은 건드리지 않는다 —
+ *       퇴직으로 막힌 계정을 관리자가 다시 사용하면 retire_keep_yn = Y 로 남겨 다시 막지 않는다. 발령 없이 퇴직 처리 화면에서
+ *       퇴직일만 기록한 사원도 퇴직일 다음 날부터 퇴직으로 본다.</li>
  *   <li>변경은 {@link MenuChangeLog}(APP_USER)에 주체 SYSTEM 으로 남긴다.</li>
  * </ul>
  */
@@ -55,11 +57,16 @@ public class AccountAutoService {
 
     public enum Outcome { CREATED, CREATED_BEFORE_HIRE, OFF, EXISTS, RETIRED_EMP, LOGIN_ID_TAKEN }
 
-    record Emp(long empId, String empNo, String empName, String status, LocalDate hireDate, String workEmail) {
+    record Emp(long empId, String empNo, String empName, String status, LocalDate hireDate, String workEmail,
+            LocalDate retireDate) {
     }
 
-    private record Account(String loginId, boolean active, String blockCode) {
+    private record Account(String loginId, boolean active, String blockCode, boolean retireKeep) {
     }
+
+    private static final String ACCOUNT_COLS = "u.login_id, u.active_yn, u.auto_block_code, u.retire_keep_yn";
+    private static final org.springframework.jdbc.core.RowMapper<Account> ACCOUNT = (rs, i) -> new Account(
+            rs.getString(1), "Y".equals(rs.getString(2)), rs.getString(3), "Y".equals(rs.getString(4)));
 
     /** 감사 기록 값. 비밀번호·토큰·메일 주소 없음. */
     record AutoSnap(String loginId, Long empId, boolean active, String reason) {
@@ -139,14 +146,13 @@ public class AccountAutoService {
      */
     @Transactional
     public void discardForImportUndo(String enterCd, long empId) {
-        List<Account> autos = jdbc.query("SELECT u.login_id, u.active_yn, u.auto_block_code FROM app_user u"
+        List<Account> autos = jdbc.query("SELECT " + ACCOUNT_COLS + " FROM app_user u"
                 + " WHERE u.enter_cd = ? AND u.emp_id = ? AND u.auto_created_yn = 'Y' AND u.password_hash IS NULL"
                 + " AND NOT EXISTS (SELECT 1 FROM app_user_role r WHERE r.enter_cd = u.enter_cd AND r.login_id = u.login_id)"
                 // SSO 강제 계정은 비밀번호 없이 로그인하므로 로그인 성공 기록이 있으면 쓴 계정으로 본다(#445 리뷰)
                 + " AND NOT EXISTS (SELECT 1 FROM login_access_log l WHERE l.enter_cd = u.enter_cd"
                 + " AND l.login_id = u.login_id AND l.event_code = 'LOGIN_SUCCESS')"
-                + " FOR UPDATE", (rs, i) -> new Account(rs.getString(1), "Y".equals(rs.getString(2)), rs.getString(3)),
-                enterCd, empId);
+                + " FOR UPDATE", ACCOUNT, enterCd, empId);
         for (Account a : autos) {
             jdbc.update("DELETE FROM password_reset_token WHERE enter_cd = ? AND login_id = ?", enterCd, a.loginId());
             jdbc.update("DELETE FROM password_reset_request WHERE enter_cd = ? AND login_id = ?", enterCd, a.loginId());
@@ -185,8 +191,17 @@ public class AccountAutoService {
         }
         Account a = acc.get();
         Emp e = found.get();
-        boolean retired = RETIRED.equals(e.status());
         LocalDate today = LocalDate.now(clock);
+        // 퇴직 처리 화면(RetirementService)은 퇴직일만 기록하고 재직상태는 바꾸지 않는다. 확정 발령 이력이 있으면
+        // AppointmentHistory.stateOn 이 마지막 발령 상태(재직)를 돌려주므로 퇴직일 다음 날부터는 퇴직일로도 퇴직으로 본다
+        // (HrStatsService 와 같은 기준, #445 리뷰). 퇴직일 뒤로는 발령할 수 없어 복직으로 다시 재직이 될 수 없다.
+        boolean retiredByDate = e.retireDate() != null && e.retireDate().isBefore(today);
+        boolean retired = RETIRED.equals(e.status()) || retiredByDate;
+        if (!retired && a.retireKeep()) {
+            // 다시 재직이 되면 관리자의 '퇴직자 계정 유지' 결정은 끝난다 — 다음 퇴직 때는 다시 자동으로 막는다.
+            jdbc.update("UPDATE app_user SET retire_keep_yn = 'N' WHERE enter_cd = ? AND login_id = ?", enterCd,
+                    a.loginId());
+        }
         if (BEFORE_HIRE.equals(a.blockCode()) && !retired && !e.hireDate().isAfter(today)) {
             setActive(enterCd, a, empId, true, null, "HIRE_DATE");
             firstPassword(enterCd, e, a.loginId());
@@ -197,8 +212,10 @@ public class AccountAutoService {
             return true;
         }
         // 퇴직 발령은 발령일부터 재직상태가 RETIRED 지만, 설정('퇴직일 다음 날 사용 중지')대로 발령일 당일은 막지 않고
-        // 다음 날 매일 반영이 막는다(#445 리뷰).
-        if (retired && a.active() && !retirementEffectiveToday(enterCd, empId, today)
+        // 다음 날 매일 반영이 막는다(#445 리뷰). 관리자가 퇴직으로 막힌 계정을 다시 사용으로 바꿨으면(retire_keep_yn)
+        // 관리자 결정이 우선이라 막지 않는다.
+        if (retired && a.active() && !a.retireKeep()
+                && (retiredByDate || !retirementEffectiveToday(enterCd, empId, today))
                 && settings.valueToday(enterCd, EnterSettingKey.HR_ACCOUNT_RETIRE_ACTION) == 0) {
             setActive(enterCd, a, empId, false, RETIRED, RETIRED);
             afterCommit(() -> AdminPasswordResetController.endSessions(sessions, enterCd, a.loginId()));
@@ -268,11 +285,13 @@ public class AccountAutoService {
     }
 
     private Optional<Emp> employee(String enterCd, long empId) {
-        List<Emp> rows = jdbc.query("SELECT emp_id, emp_no, emp_name, emp_status, hire_date, work_email FROM employee"
-                + " WHERE enter_cd = ? AND emp_id = ?", (rs, i) -> {
+        List<Emp> rows = jdbc.query("SELECT emp_id, emp_no, emp_name, emp_status, hire_date, work_email, retire_date"
+                + " FROM employee WHERE enter_cd = ? AND emp_id = ?", (rs, i) -> {
                     Date hire = rs.getDate(5);
+                    Date retire = rs.getDate(7);
                     return new Emp(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
-                            hire == null ? null : hire.toLocalDate(), rs.getString(6));
+                            hire == null ? null : hire.toLocalDate(), rs.getString(6),
+                            retire == null ? null : retire.toLocalDate());
                 }, enterCd, empId);
         return rows.stream().findFirst();
     }
@@ -292,18 +311,16 @@ public class AccountAutoService {
     }
 
     private Optional<Account> account(String enterCd, long empId) {
-        return accountRows("SELECT login_id, active_yn, auto_block_code FROM app_user WHERE enter_cd = ? AND emp_id = ?",
-                enterCd, empId);
+        return accountRows("", enterCd, empId);
     }
 
     private Optional<Account> accountForUpdate(String enterCd, long empId) {
-        return accountRows("SELECT login_id, active_yn, auto_block_code FROM app_user WHERE enter_cd = ? AND emp_id = ?"
-                + " FOR UPDATE", enterCd, empId);
+        return accountRows(" FOR UPDATE", enterCd, empId);
     }
 
-    private Optional<Account> accountRows(String sql, String enterCd, long empId) {
-        return jdbc.query(sql, (rs, i) -> new Account(rs.getString(1), "Y".equals(rs.getString(2)), rs.getString(3)),
-                enterCd, empId).stream().findFirst();
+    private Optional<Account> accountRows(String suffix, String enterCd, long empId) {
+        return jdbc.query("SELECT " + ACCOUNT_COLS + " FROM app_user u WHERE u.enter_cd = ? AND u.emp_id = ?" + suffix,
+                ACCOUNT, enterCd, empId).stream().findFirst();
     }
 
     private String tenantOf(String enterCd) {
