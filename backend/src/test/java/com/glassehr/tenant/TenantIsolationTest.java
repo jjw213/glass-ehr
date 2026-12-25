@@ -546,6 +546,27 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 로그인_계정_관리는_세션_법인만이고_다른_고객사_사원_계정은_404() throws Exception {
+        // #444: 목록에 T002 사원·계정이 없고, T002 사원으로 만들기·T002 계정 사용 중지·잠금 풀기는 404.
+        mvc.perform(get("/api/admin/app-users").cookie(session("T001", A, adminId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.loginId == '" + otherId + "')]").isEmpty())
+                .andExpect(jsonPath("$[?(@.empId == " + otherEmp + ")]").isEmpty());
+        mvc.perform(csrf(post("/api/admin/app-users")).cookie(session("T001", A, adminId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"empId\":" + otherEmp + ",\"loginId\":\"iti-x\"}]}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/admin/app-users/" + otherId + "/deactivate")).cookie(session("T001", A, adminId)))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/admin/app-users/" + otherId + "/unlock")).cookie(session("T001", A, adminId)))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT active_yn FROM app_user WHERE enter_cd = ? AND login_id = ?",
+                String.class, other, otherId)).isEqualTo("Y");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE emp_id = ?", Integer.class, otherEmp))
+                .isZero();
+    }
+
+    @Test
     void 비밀번호_찾기_토큰은_발급된_고객사_법인에서만_쓰고_다른_고객사_토큰으론_바꿀_수_없다() throws Exception {
         // #257: T001 법인 계정인데 고객사가 T002 로 적힌 토큰(다른 고객사에서 발급된 것으로 본다)은 무효, 비밀번호는 그대로다.
         String token = "x".repeat(43);
