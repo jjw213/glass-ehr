@@ -76,7 +76,7 @@ class PayRunServiceTest {
         when(guard.stage(eq(ENTER), eq(PAY), any())).thenReturn("INPUT");
         when(guard.lockStage(eq(ENTER), eq(PAY), any())).thenReturn("INPUT");
         when(guard.stage(eq(ENTER), eq(WorkPeriodKind.ATTENDANCE_MONTH), any())).thenReturn("OPEN");
-        when(workPeriods.attendanceLinked(ENTER)).thenReturn(true);
+        when(workPeriods.attendanceLinked(eq(ENTER), any())).thenReturn(true);
         when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(emps);
         // 차수 저장 대역: insert 한 행을 find 가 돌려준다.
         when(store.insert(eq(ENTER), any(), anyString())).thenAnswer(inv -> {
@@ -299,7 +299,7 @@ class PayRunServiceTest {
 
     @Test
     void 근태_미구독_고객사도_차수를_만들고_근태_마감_경고가_없다() {
-        when(workPeriods.attendanceLinked(ENTER)).thenReturn(false);
+        when(workPeriods.attendanceLinked(eq(ENTER), any())).thenReturn(false);
         emp(1L, LocalDate.of(2020, 1, 1), null);
         when(store.targets(eq(ENTER), anyLong())).thenReturn(List.of(new Target(1L, LocalDate.of(2020, 1, 1), null,
                 false, false, false)));

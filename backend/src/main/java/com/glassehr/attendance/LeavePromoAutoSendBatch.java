@@ -20,6 +20,8 @@ import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.message.MessageRepository;
 import com.glassehr.tenant.EnterCompany;
 import com.glassehr.tenant.EnterCompanyRepository;
+import com.glassehr.tenant.ModuleWindow;
+import com.glassehr.tenant.TenantModules;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -112,10 +114,21 @@ public class LeavePromoAutoSendBatch {
         this.clock = clock;
     }
 
+    private ModuleWindow window;
+
+    @Autowired(required = false)
+    void setModuleWindow(ModuleWindow window) {
+        this.window = window;
+    }
+
     @Scheduled(cron = "${glassehr.leave-promo-auto.cron:0 0 5 * * *}", zone = "Asia/Seoul")
     public void daily() {
         int sent = 0;
         for (EnterCompany e : enters.findByActiveTrueOrderByEnterCdAsc()) {
+            // 근태를 쓰지 않는(해지 뒤 읽기 전용 포함, #430) 고객사는 사용 촉진을 새로 보내지 않는다.
+            if (window != null && !window.enabled(e.getEnterCd(), TenantModules.ATTENDANCE)) {
+                continue;
+            }
             try {
                 sent += run(e.getEnterCd()).sent();
             } catch (RuntimeException ex) {

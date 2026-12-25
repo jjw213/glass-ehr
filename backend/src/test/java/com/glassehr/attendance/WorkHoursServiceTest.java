@@ -108,6 +108,77 @@ class WorkHoursServiceTest {
     }
 
     @Test
+    void 근태_종료일_뒤와_재구독_전_빈_기간은_집계_행을_만들지_않는다() {
+        // #430: 수요일(3/4) 종료, 3/6(금)~3/7(토)는 재구독 전 빈 기간이었다고 둔다. 간주 정책이라도 결근·근무를 만들지 않는다.
+        recordPolicyIs(d -> SCHEDULE);
+        com.glassehr.tenant.EnterCompanyGate companies = mock(com.glassehr.tenant.EnterCompanyGate.class);
+        when(companies.tenantOf(ENTER)).thenReturn("T002");
+        LocalDate wed = MON.plusDays(2);
+        service.setModuleWindow(new com.glassehr.tenant.ModuleWindow(companies,
+                new com.glassehr.tenant.TenantModuleResolver() {
+                    @Override
+                    public java.util.Set<String> enabledModules(String tenantId) {
+                        return java.util.Set.of("hr");
+                    }
+
+                    @Override
+                    public LocalDate lastOnDay(String tenantId, String moduleId) {
+                        return wed;
+                    }
+                }));
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+        assertThat(rows).extracting(DailyWorkSummaryRow::workDate).containsExactly(MON, MON.plusDays(1), wed);
+        verify(mapper, times(3)).insert(eq(ENTER), any());
+
+        service.setModuleWindow(new com.glassehr.tenant.ModuleWindow(companies,
+                new com.glassehr.tenant.TenantModuleResolver() {
+                    @Override
+                    public java.util.Set<String> enabledModules(String tenantId) {
+                        return java.util.Set.of("hr", "attendance");
+                    }
+
+                    @Override
+                    public List<com.glassehr.tenant.ModuleGap> gaps(String tenantId, String moduleId) {
+                        return List.of(new com.glassehr.tenant.ModuleGap(MON.plusDays(4), MON.plusDays(5)));
+                    }
+                }));
+        assertThat(service.recalculate(ENTER, EMP, MON, MON, "hr1")).extracting(DailyWorkSummaryRow::workDate)
+                .containsExactly(MON, MON.plusDays(1), wed, MON.plusDays(3), MON.plusDays(6));
+    }
+
+    @Test
+    void 재구독_전_빈_날의_간주_근무는_주간_누계에_넣지_않는다() {
+        // #430 리뷰: 월요일이 빈 기간이고 화요일부터 재구독. 화~금 간주 4일(1,920분) + 토요일(휴무일) 승인 근로 240분은
+        // 1주 기준시간(2,400분) 안이므로 연장이 아니다. 빈 월요일의 간주 480분을 누계에 넣으면 토요일이 연장으로 잘못 분류된다.
+        recordPolicyIs(d -> SCHEDULE);
+        LocalDate sat = MON.plusDays(5);
+        when(overtimes.approvedWork(ENTER, EMP, MON, MON.plusDays(6))).thenReturn(List.of(
+                new ApprovedOvertimeProvider.ApprovedWork(sat, sat.atTime(14, 0), sat.atTime(18, 0), 0)));
+        com.glassehr.tenant.EnterCompanyGate companies = mock(com.glassehr.tenant.EnterCompanyGate.class);
+        when(companies.tenantOf(ENTER)).thenReturn("T002");
+        service.setModuleWindow(new com.glassehr.tenant.ModuleWindow(companies,
+                new com.glassehr.tenant.TenantModuleResolver() {
+                    @Override
+                    public java.util.Set<String> enabledModules(String tenantId) {
+                        return java.util.Set.of("hr", "attendance");
+                    }
+
+                    @Override
+                    public List<com.glassehr.tenant.ModuleGap> gaps(String tenantId, String moduleId) {
+                        return List.of(new com.glassehr.tenant.ModuleGap(MON, MON));
+                    }
+                }));
+
+        List<DailyWorkSummaryRow> rows = service.recalculate(ENTER, EMP, MON, MON, "hr1");
+
+        assertThat(rows).extracting(DailyWorkSummaryRow::workDate).doesNotContain(MON);
+        DailyWorkSummaryRow saturday = rows.stream().filter(r -> r.workDate().equals(sat)).findFirst().orElseThrow();
+        assertThat(saturday.workedMinutes()).isEqualTo(240);
+        assertThat(saturday.overtimeMinutes()).isZero();
+        assertThat(saturday.extraMinutes()).isEqualTo(240);
+    }
+
+    @Test
     void 간주_정책은_퇴직일_이후의_근로를_집계하지_않는다() {
         recordPolicyIs(d -> SCHEDULE);
         Employee employee = employees.findByEnterCdAndEmpId(ENTER, EMP).orElseThrow();

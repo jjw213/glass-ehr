@@ -3,6 +3,7 @@ package com.glassehr.attendance;
 import com.glassehr.attendance.WorkSummaryOverrideService.Cell;
 import com.glassehr.attendance.WorkSummaryOverrideStore.Entry;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.FinalCloseWrite;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
@@ -11,6 +12,7 @@ import com.glassehr.auth.ScreenAction;
 import com.glassehr.dataimport.DataImportService;
 import com.glassehr.dataimport.DataImportService.Confirmed;
 import com.glassehr.dataimport.DataImportService.Preview;
+import com.glassehr.tenant.ModuleWindow;
 import com.glassehr.tenant.TenantModules;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -18,7 +20,9 @@ import jakarta.validation.constraints.NotNull;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
@@ -75,16 +79,40 @@ public class WorkSummaryOverrideController {
             @NotBlank(message = "사유를 써 주세요") String reason) {
     }
 
+    private ModuleWindow window;
+
+    /** 근태만 중간 해지(#430) 판정. 주입 전(단위 테스트)에는 늘 근태를 쓰는 것으로 본다. */
+    @Autowired(required = false)
+    void setModuleWindow(ModuleWindow window) {
+        this.window = window;
+    }
+
+    /**
+     * 읽기 전용 기간(#430)의 담당자 수정은 마지막 달 마감용 — 종료일이 속한 달, 종료일까지의 날만. 종료일 뒤 날짜는 집계하지
+     * 않으므로 고칠 것도 없다.
+     */
+    private void requireFinalCloseDate(String enterCd, LocalDate date) {
+        if (window != null && !window.enabled(enterCd, TenantModules.ATTENDANCE)
+                && (!window.finalCloseAllowed(enterCd, TenantModules.ATTENDANCE, YearMonth.from(date))
+                        || window.offDays(enterCd, TenantModules.ATTENDANCE).test(date))) {
+            throw new AttendanceException(HttpStatus.FORBIDDEN, ModuleWindow.FINAL_CLOSE_REFUSAL, List.of());
+        }
+    }
+
     @RequiresPermission(Permission.EMP_WRITE)
+    @FinalCloseWrite
     @PostMapping("/api/attendance/daily-summaries/overrides")
     public Cell set(@Valid @RequestBody SetRequest req, AuthUser user) {
+        requireFinalCloseDate(user.enterCd(), req.date());
         return service.set(user.enterCd(), req.empId(), req.date(), req.item(), req.minutes(), req.reason(),
                 WorkSummaryOverrideService.MANUAL, user.loginId());
     }
 
     @RequiresPermission(Permission.EMP_WRITE)
+    @FinalCloseWrite
     @PostMapping("/api/attendance/daily-summaries/overrides/cancel")
     public Cell cancel(@Valid @RequestBody CancelRequest req, AuthUser user) {
+        requireFinalCloseDate(user.enterCd(), req.date());
         return service.cancel(user.enterCd(), req.empId(), req.date(), req.item(), req.reason(), user.loginId());
     }
 

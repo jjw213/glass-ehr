@@ -1,6 +1,8 @@
 package com.glassehr.attendance;
 
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.tenant.ModuleWindow;
+import com.glassehr.tenant.TenantModules;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashMap;
@@ -8,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -34,6 +37,13 @@ public class LeaveGrantDailyBatch {
         this.employees = employees;
     }
 
+    private ModuleWindow window;
+
+    @Autowired(required = false)
+    void setModuleWindow(ModuleWindow window) {
+        this.window = window;
+    }
+
     @Scheduled(cron = "${glassehr.leave-grant.batch-cron:0 40 0 * * *}", zone = "Asia/Seoul")
     public void run() {
         LocalDate today = LocalDate.now(SEOUL);
@@ -42,7 +52,13 @@ public class LeaveGrantDailyBatch {
         int granted = 0;
         int expired = 0;
         int failed = 0;
+        Map<String, Boolean> attendanceOn = new HashMap<>();
         for (EmployeeRepository.EmpKey key : employees.findAllByOrderByEnterCdAscEmpIdAsc()) {
+            // 근태를 쓰지 않는(해지 뒤 읽기 전용 포함, #430) 고객사는 휴가를 새로 만들지 않는다.
+            if (window != null && !attendanceOn.computeIfAbsent(key.getEnterCd(),
+                    e -> window.enabled(e, TenantModules.ATTENDANCE))) {
+                continue;
+            }
             try {
                 LeaveGrantService.SyncResult r = service.sync(key.getEnterCd(), key.getEmpId(), today, targetCache);
                 granted += r.granted() + r.carried();
