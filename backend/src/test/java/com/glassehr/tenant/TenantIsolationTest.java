@@ -1217,6 +1217,10 @@ class TenantIsolationTest {
             mvc.perform(csrf(post("/api/pay-runs/" + id + "/advance")).cookie(t1)
                     .contentType(MediaType.APPLICATION_JSON).content("{\"from\":\"INPUT\"}"))
                     .andExpect(status().isNotFound());
+            // #417: 다른 고객사 차수 계산·결과 조회도 404
+            mvc.perform(csrf(post("/api/pay-runs/" + id + "/calculate")).cookie(t1))
+                    .andExpect(status().isNotFound());
+            mvc.perform(get("/api/pay-runs/" + id + "/results").cookie(t1)).andExpect(status().isNotFound());
             mvc.perform(csrf(delete("/api/pay-runs/" + id)).cookie(t1)).andExpect(status().isNotFound());
             assertThat(jdbc.queryForObject("SELECT run_name FROM pay_run WHERE enter_cd = ? AND run_id = ?",
                     String.class, other, id)).isEqualTo("IT 다른 고객사 차수");

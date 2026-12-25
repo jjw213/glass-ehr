@@ -16,7 +16,8 @@ import org.springframework.stereotype.Repository;
 public class PayItemStore {
 
     private static final String COLUMNS = "pay_item_id, item_code, item_name, item_kind, tax_type, nontax_kind,"
-            + " insurance_yn, ordinary_wage_yn, average_wage_yn, use_yn, effective_from, effective_to";
+            + " insurance_yn, ordinary_wage_yn, average_wage_yn, use_yn, effective_from, effective_to,"
+            + " calc_method, formula, premium_kind, prorate_yn";
 
     private final JdbcTemplate jdbc;
 
@@ -24,10 +25,22 @@ public class PayItemStore {
         this.jdbc = jdbc;
     }
 
-    /** 급여항목 한 버전. effectiveTo 는 적용 마지막 날(포함), null 이면 계속. */
+    /**
+     * 급여항목 한 버전. effectiveTo 는 적용 마지막 날(포함), null 이면 계속. calcMethod·formula·premiumKind·prorate 는
+     * 지급 항목 계산 방식(V135, #417 — {@link PayCalcEngine.CalcMethod}).
+     */
     public record Row(long payItemId, String itemCode, String itemName, String itemKind, String taxType,
             String nontaxKind, boolean insurance, boolean ordinaryWage, boolean averageWage, boolean use,
-            LocalDate effectiveFrom, LocalDate effectiveTo) {
+            LocalDate effectiveFrom, LocalDate effectiveTo, String calcMethod, String formula, String premiumKind,
+            boolean prorate) {
+
+        /** 계산 방식을 정하지 않은 항목(원장 금액 INPUT, V135 기본값). */
+        public Row(long payItemId, String itemCode, String itemName, String itemKind, String taxType,
+                String nontaxKind, boolean insurance, boolean ordinaryWage, boolean averageWage, boolean use,
+                LocalDate effectiveFrom, LocalDate effectiveTo) {
+            this(payItemId, itemCode, itemName, itemKind, taxType, nontaxKind, insurance, ordinaryWage, averageWage,
+                    use, effectiveFrom, effectiveTo, "INPUT", null, null, false);
+        }
 
         public boolean covers(LocalDate day) {
             return !day.isBefore(effectiveFrom) && (effectiveTo == null || !day.isAfter(effectiveTo));
@@ -68,12 +81,13 @@ public class PayItemStore {
         jdbc.update(con -> {
             var ps = con.prepareStatement("INSERT INTO pay_item (enter_cd, item_code, item_name, item_kind, tax_type,"
                     + " nontax_kind, insurance_yn, ordinary_wage_yn, average_wage_yn, use_yn, effective_from,"
-                    + " effective_to, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    + " effective_to, calc_method, formula, premium_kind, prorate_yn, created_by)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     new String[] {"pay_item_id"});
             ps.setString(1, enterCd);
             ps.setString(2, r.itemCode());
             bindAttributes(ps, 3, r);
-            ps.setString(13, actor);
+            ps.setString(17, actor);
             return ps;
         }, keys);
         return keys.getKey().longValue();
@@ -83,12 +97,12 @@ public class PayItemStore {
         return jdbc.update(con -> {
             var ps = con.prepareStatement("UPDATE pay_item SET item_name = ?, item_kind = ?, tax_type = ?,"
                     + " nontax_kind = ?, insurance_yn = ?, ordinary_wage_yn = ?, average_wage_yn = ?, use_yn = ?,"
-                    + " effective_from = ?, effective_to = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
-                    + " WHERE enter_cd = ? AND pay_item_id = ?");
+                    + " effective_from = ?, effective_to = ?, calc_method = ?, formula = ?, premium_kind = ?, prorate_yn = ?,"
+                    + " updated_by = ?, updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND pay_item_id = ?");
             bindAttributes(ps, 1, r);
-            ps.setString(11, actor);
-            ps.setString(12, enterCd);
-            ps.setLong(13, r.payItemId());
+            ps.setString(15, actor);
+            ps.setString(16, enterCd);
+            ps.setLong(17, r.payItemId());
             return ps;
         });
     }
@@ -132,6 +146,10 @@ public class PayItemStore {
         ps.setString(start + 7, yn(r.use()));
         ps.setDate(start + 8, Date.valueOf(r.effectiveFrom()));
         ps.setDate(start + 9, r.effectiveTo() == null ? null : Date.valueOf(r.effectiveTo()));
+        ps.setString(start + 10, r.calcMethod());
+        ps.setString(start + 11, r.formula());
+        ps.setString(start + 12, r.premiumKind());
+        ps.setString(start + 13, yn(r.prorate()));
     }
 
     private static String yn(boolean b) {
@@ -144,6 +162,8 @@ public class PayItemStore {
                 rs.getString("item_kind"), rs.getString("tax_type"), rs.getString("nontax_kind"),
                 "Y".equals(rs.getString("insurance_yn")), "Y".equals(rs.getString("ordinary_wage_yn")),
                 "Y".equals(rs.getString("average_wage_yn")), "Y".equals(rs.getString("use_yn")),
-                rs.getDate("effective_from").toLocalDate(), to == null ? null : to.toLocalDate());
+                rs.getDate("effective_from").toLocalDate(), to == null ? null : to.toLocalDate(),
+                rs.getString("calc_method"), rs.getString("formula"), rs.getString("premium_kind"),
+                "Y".equals(rs.getString("prorate_yn")));
     }
 }

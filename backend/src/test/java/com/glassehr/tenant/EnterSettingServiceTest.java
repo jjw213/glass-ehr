@@ -47,7 +47,7 @@ class EnterSettingServiceTest {
     private static Map<EnterSettingKey, Integer> defaults() {
         Map<EnterSettingKey, Integer> m = new EnumMap<>(EnterSettingKey.class);
         for (EnterSettingKey k : EnterSettingKey.values()) {
-            if (k != EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT) {
+            if (k.property != null) { // 기본값을 두지 않는 키(상시근로자 수·월 기준시간)는 넣지 않는다
                 m.put(k, 30);
             }
         }
@@ -58,6 +58,8 @@ class EnterSettingServiceTest {
         m.put(EnterSettingKey.OVERTIME_COMP_EMP_CHOICE, 0);
         // #355 주 시작 요일(1~7, 기본 월요일)·변경 주 처리(0~1)
         m.put(EnterSettingKey.WEEK_START_DAY, 1);
+        // #417 급여 일할 방식(1=달력 일수만)
+        m.put(EnterSettingKey.PAY_PRORATION_METHOD, 1);
         m.put(EnterSettingKey.WEEK_START_TRANSITION, 0);
         // #372 연장근로 신청 시점·기록 없는 날·사후 결재선(0/1), 사후 신청 기한(0~31)
         m.put(EnterSettingKey.OVERTIME_REQUEST_TIMING, 0);
