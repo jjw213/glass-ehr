@@ -26,6 +26,18 @@ SELECT e.enter_cd, e.emp_id,
    AND e.hire_date IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM pay_emp_wage w WHERE w.enter_cd = e.enter_cd AND w.emp_id = e.emp_id);
 
+-- 지급 항목 계산 방식(#417): 기본급은 임금 이력(일할), 연장근로수당은 원장 연장 분 × 통상시급 × 법정 가산율(legal_rate).
+-- 항목 코드·이름은 데모용. 이미 같은 코드가 있으면 건드리지 않는다.
+INSERT INTO pay_item (enter_cd, item_code, item_name, item_kind, tax_type, nontax_kind, insurance_yn, ordinary_wage_yn,
+                      average_wage_yn, use_yn, effective_from, effective_to, calc_method, formula, premium_kind, prorate_yn,
+                      created_by)
+SELECT 'C001', v.code, v.name, 'PAY', 'TAXABLE', NULL, 'Y', v.ord, 'Y', 'Y', DATE '2000-01-01', NULL, v.method, NULL,
+       v.premium, v.prorate, 'demo-seed'
+  FROM (SELECT 'DEMO_BASE_PAY' AS code, '기본급(데모)' AS name, 'Y' AS ord, 'WAGE' AS method, NULL AS premium,
+               'Y' AS prorate FROM dual
+        UNION ALL SELECT 'DEMO_OT_PAY', '연장근로수당(데모)', 'N', 'PREMIUM', 'OVERTIME_MIN', 'N' FROM dual) v
+ WHERE NOT EXISTS (SELECT 1 FROM pay_item p WHERE p.enter_cd = 'C001' AND p.item_code = v.code);
+
 -- 공제대상 가족 수: 1명, 자녀 0명, 원천징수 비율은 고르지 않음(기본).
 INSERT INTO pay_emp_tax_family (enter_cd, emp_id, family_count, child_count, effective_from, created_by)
 SELECT e.enter_cd, e.emp_id, 1, 0, e.hire_date, 'demo-seed'

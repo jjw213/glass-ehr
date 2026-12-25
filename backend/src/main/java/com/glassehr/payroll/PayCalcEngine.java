@@ -1,0 +1,548 @@
+package com.glassehr.payroll;
+
+import com.glassehr.formula.Formula;
+import com.glassehr.formula.FormulaException;
+import com.glassehr.formula.FormulaItemOrder;
+import com.glassehr.formula.FormulaResult;
+import com.glassehr.formula.FormulaVariable;
+import com.glassehr.formula.FormulaVariableProvider;
+import com.glassehr.formula.FormulaVariables;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * 급여 계산 1단계: 지급 항목(#417, 급여 설계 4.1의 1~5). 사원 한 명·차수 하나의 입력(원장·사원 급여 정보에서 읽은 값)만 받아
+ * 항목별 금액·계산 근거·과세/비과세를 낸다. DB·Spring 을 모르는 순수 계산이라 법령 fixture 테스트가 그대로 부른다.
+ *
+ * <ul>
+ *   <li>값의 출처가 없으면(원장 행 없음·식 변수 없음·기준시간 없음) 그 항목은 결과에 넣지 않고 경고를 남긴다 — 0 으로 조용히
+ *       계산하지 않는다(이슈 #417, 설계 2.2).</li>
+ *   <li>중간 계산은 BigDecimal, 원 단위 처리는 항목마다 마지막에 한 번만 한다(설계 4.2).</li>
+ * </ul>
+ */
+final class PayCalcEngine {
+
+    /** 시급 환산 등 중간 나눗셈 자릿수. 원 단위 처리 전 누적 오차를 없앨 만큼 크게 둔다(설계 4.2: 중간 반올림 금지). */
+    private static final int SCALE = 12;
+    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
+    private static final BigDecimal SIXTY = BigDecimal.valueOf(60);
+
+    private PayCalcEngine() {
+    }
+
+    /** 항목 계산 방식(pay_item.calc_method). */
+    enum CalcMethod {
+        /** 사원 임금 이력(pay_emp_wage)의 월 금액. */
+        WAGE,
+        /** 사원 고정 수당(pay_emp_fixed_item) 금액. 사원에게 없으면 항목을 만들지 않는다(대상 아님). */
+        FIXED,
+        /** 그 달 원장 금액 행(putPayItem) 합계. */
+        INPUT,
+        /** 계산식(공통 2장). */
+        FORMULA,
+        /** 원장 분(연장·야간·휴일·보상휴가 소멸) × 통상시급 × 가산(근로기준법 제56조). */
+        PREMIUM
+    }
+
+    /** 가산수당 종류: 원장 항목({@link PayrollInputItem})과 1:1. */
+    enum Premium {
+        /** 근로기준법 제56조 제1항: 연장근로 = 통상임금 100% + 가산율(OVERTIME_PREMIUM_RATE). */
+        OVERTIME(PayrollInputItem.OVERTIME_MIN, true),
+        /** 근로기준법 제56조 제3항: 야간근로 = 가산율만(NIGHT_PREMIUM_RATE). 시간 자체 임금은 소정·연장·휴일 쪽에서 준다. */
+        NIGHT(PayrollInputItem.NIGHT_MIN, false),
+        /** 근로기준법 제56조 제2항 제1호: 휴일근로 기준시간 이내 = 100% + HOLIDAY_PREMIUM_RATE. */
+        HOLIDAY(PayrollInputItem.HOLIDAY_MIN, true),
+        /** 근로기준법 제56조 제2항 제2호: 휴일근로 기준시간 초과 = 100% + HOLIDAY_EXCESS_PREMIUM_RATE. */
+        HOLIDAY_EXCESS(PayrollInputItem.HOLIDAY_EXCESS_MIN, true),
+        /**
+         * 근로기준법 제57조: 보상휴가 기한 경과 미사용분. 원장 분에 이미 제56조 가산이 반영돼 있어(설계 4.1 3단계,
+         * CompLeaveCalculator) 가산을 다시 곱하지 않는다 = 100%.
+         */
+        COMP_LEAVE_EXPIRED(PayrollInputItem.COMP_LEAVE_EXPIRED_MIN, true);
+
+        final PayrollInputItem input;
+        final boolean includesBase;
+
+        Premium(PayrollInputItem input, boolean includesBase) {
+            this.input = input;
+            this.includesBase = includesBase;
+        }
+    }
+
+    /** 지급 항목 하나(그 귀속월에 적용되는 pay_item 버전). */
+    record Item(String code, String name, CalcMethod method, String formula, Premium premium,
+                boolean ordinaryWage, String taxType, String nontaxKind, boolean prorate) {
+    }
+
+    /**
+     * 가산율(legal_rate, 퍼센트). premiumApplies 가 false 면(legal_scope OVERTIME_PREMIUM 미적용 규모) 가산율을 0 으로 본다
+     * — 근로기준법 제11조·시행령 제7조 별표 1.
+     */
+    record Rates(BigDecimal overtimePct, BigDecimal nightPct, BigDecimal holidayPct, BigDecimal holidayExcessPct,
+                 boolean premiumApplies) {
+
+        BigDecimal pct(Premium p) {
+            if (!premiumApplies) {
+                return BigDecimal.ZERO;
+            }
+            return switch (p) {
+                case OVERTIME -> overtimePct;
+                case NIGHT -> nightPct;
+                case HOLIDAY -> holidayPct;
+                case HOLIDAY_EXCESS -> holidayExcessPct;
+                case COMP_LEAVE_EXPIRED -> BigDecimal.ZERO;
+            };
+        }
+    }
+
+    /** 원장 행 하나. 금액 행은 amount, 수량 행(분)은 quantity. */
+    record Ledger(long inputId, Long amount, Long quantity) {
+    }
+
+    /** 일할 비율 = 지급 일수 ÷ 기준 일수(방식은 법인 설정, 설계 4.3). paidDays == baseDays 면 일할하지 않는다. */
+    record Proration(int paidDays, int baseDays, String basis) {
+        static Proration full(int days) {
+            return new Proration(days, days, "");
+        }
+
+        /**
+         * 달력 일수 방식(설계 4.3 ①): 그 달 달력 일수 중 재직 일수(입사일·퇴사일 포함)에서 무급 휴직 일수를 뺀 날.
+         * 퇴사일은 재직 마지막 날로 본다(pay_run_target.retire_date 와 같은 뜻).
+         */
+        static Proration calendarDays(java.time.YearMonth month, java.time.LocalDate hire, java.time.LocalDate retire,
+                                      int unpaidLeaveDays) {
+            java.time.LocalDate first = month.atDay(1);
+            java.time.LocalDate last = month.atEndOfMonth();
+            java.time.LocalDate from = hire != null && hire.isAfter(first) ? hire : first;
+            java.time.LocalDate to = retire != null && retire.isBefore(last) ? retire : last;
+            int employed = from.isAfter(to) ? 0 : (int) java.time.temporal.ChronoUnit.DAYS.between(from, to) + 1;
+            int paid = Math.max(0, employed - Math.max(0, unpaidLeaveDays));
+            StringBuilder basis = new StringBuilder("달력 일수");
+            if (!from.equals(first)) {
+                basis.append(", 입사 ").append(from);
+            }
+            if (!to.equals(last)) {
+                basis.append(", 퇴사 ").append(to);
+            }
+            if (unpaidLeaveDays > 0) {
+                basis.append(", 무급 휴직 ").append(unpaidLeaveDays).append("일");
+            }
+            return new Proration(paid, month.lengthOfMonth(), basis.toString());
+        }
+
+        boolean partial() {
+            return paidDays != baseDays;
+        }
+    }
+
+    /** 비과세 한도(종류별). limitWon == null 이고 missing 이 아니면 한도 없음. used = 같은 한도 기간에 이미 쓴 비과세 금액. */
+    record NontaxLimit(Long limitWon, boolean missing, long used) {
+    }
+
+    /** 사원 한 명의 계산 입력. monthlyWage 는 WAGE 항목 금액(없으면 null), monthlyStdMinutes 는 통상임금 산정 월 기준시간(분). */
+    record EmpInput(long empId, Long monthlyWage, String wageBasis, Map<String, Long> fixedAmounts,
+                    Map<String, List<Ledger>> ledger, Proration proration, Long monthlyStdMinutes) {
+    }
+
+    record Line(String code, String name, long amount, Long quantity, String basis, List<Long> inputIds,
+                long taxable, long nontax) {
+    }
+
+    record Warning(String itemCode, String code, String message) {
+    }
+
+    record Result(long empId, List<Line> lines, List<Warning> warnings, long gross, long taxable, long nontax) {
+    }
+
+    static Result calculate(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits) {
+        return new Run(items, emp, rates, limits).run();
+    }
+
+    private static final class Run {
+        private final List<Item> items;
+        private final EmpInput emp;
+        private final Rates rates;
+        private final Map<String, NontaxLimit> limits;
+        private final Map<String, BigDecimal> fullAmount = new HashMap<>();
+        private final Map<String, Line> lines = new LinkedHashMap<>();
+        private final List<Warning> warnings = new ArrayList<>();
+        private final Set<String> failed = new HashSet<>();
+        private BigDecimal ordinaryMonthly;
+        private BigDecimal ordinaryHourly;
+
+        Run(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits) {
+            this.items = items;
+            this.emp = emp;
+            this.rates = rates;
+            this.limits = limits;
+        }
+
+        Result run() {
+            Map<String, Formula> compiled = new LinkedHashMap<>();
+            Map<String, Item> byCode = new LinkedHashMap<>();
+            for (Item it : items) {
+                byCode.put(it.code(), it);
+                if (it.method() == CalcMethod.FORMULA) {
+                    try {
+                        compiled.put(it.code(), Formula.compile(it.formula(), FormulaVariable.Unit.WON));
+                    } catch (FormulaException e) {
+                        fail(it, "FORMULA_INVALID", "계산식 오류: " + e.getMessage());
+                    }
+                } else {
+                    // 식이 아닌 항목도 ITEM_ 참조 대상이라 순서 계산에 넣는다(참조 없음 = 먼저 계산).
+                    compiled.put(it.code(), Formula.compile("0", FormulaVariable.Unit.WON));
+                }
+            }
+            List<String> order;
+            try {
+                order = FormulaItemOrder.order(compiled);
+            } catch (FormulaException e) {
+                warnings.add(new Warning(null, "ORDER_INVALID", "항목 계산 순서를 정할 수 없어요: " + e.getMessage()));
+                return result();
+            }
+            Set<String> needsOrdinary = needsOrdinary(order, byCode, compiled);
+            // 1차: 통상임금이 필요 없는 항목(고정 급여·수당, 근태를 읽지 않는 식)
+            for (String code : order) {
+                Item it = byCode.get(code);
+                if (it != null && !failed.contains(code) && !needsOrdinary.contains(code)) {
+                    compute(it, compiled.get(code));
+                }
+            }
+            List<String> ordinaryFailed = computeOrdinary(byCode, needsOrdinary);
+            // 2차: 통상임금을 쓰는 항목(가산수당 등)
+            for (String code : order) {
+                Item it = byCode.get(code);
+                if (it != null && !failed.contains(code) && needsOrdinary.contains(code)) {
+                    if (!ordinaryFailed.isEmpty()) {
+                        // 통상임금 구성 항목이 빠진 합계로 통상시급을 내면 과소 지급이 정상 결과로 남는다 → 계산 보류
+                        fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 통상임금 포함 항목 "
+                                + String.join(", ", ordinaryFailed) + " 을(를) 계산하지 못해 통상임금을 낼 수 없어요");
+                        continue;
+                    }
+                    compute(it, compiled.get(code));
+                }
+            }
+            splitNontax(byCode);
+            return result();
+        }
+
+        private Set<String> needsOrdinary(List<String> order, Map<String, Item> byCode, Map<String, Formula> compiled) {
+            Set<String> needs = new HashSet<>();
+            for (String code : order) {
+                Item it = byCode.get(code);
+                if (it == null) {
+                    continue;
+                }
+                boolean need = it.method() == CalcMethod.PREMIUM;
+                if (it.method() == CalcMethod.FORMULA && compiled.containsKey(code) && !failed.contains(code)) {
+                    Formula f = compiled.get(code);
+                    need = f.variables().contains(FormulaVariable.ORDINARY_MONTHLY_WAGE.name())
+                            || f.variables().contains(FormulaVariable.ORDINARY_HOURLY_WAGE.name())
+                            || f.itemRefs().stream().anyMatch(needs::contains);
+                }
+                if (need) {
+                    needs.add(code);
+                    if (it.ordinaryWage()) {
+                        fail(it, "ORDINARY_CYCLE", "통상임금 항목이 통상임금으로 계산돼요. 통상임금 포함을 끄거나 식을 고쳐 주세요");
+                    }
+                }
+            }
+            return needs;
+        }
+
+        /**
+         * 통상임금(월) = 통상임금 포함 항목의 일할 전 월 금액 합계, 통상시급 = 월 통상임금 ÷ 월 기준시간.
+         * 근로기준법 시행령 제6조(통상임금). 월 기준시간은 법인 설정에서 받는다(이슈 #417).
+         * 통상임금 포함 항목 중 계산에 실패한 항목이 있으면 그 코드 목록을 돌려주고 통상임금을 확정하지 않는다
+         * (빠진 합계로 가산수당을 내면 과소 지급이 정상 결과로 저장된다).
+         */
+        private List<String> computeOrdinary(Map<String, Item> byCode, Set<String> needsOrdinary) {
+            if (needsOrdinary.isEmpty()) {
+                return List.of();
+            }
+            List<String> missing = new ArrayList<>();
+            BigDecimal sum = BigDecimal.ZERO;
+            for (Item it : byCode.values()) {
+                if (!it.ordinaryWage()) {
+                    continue;
+                }
+                if (failed.contains(it.code())) {
+                    missing.add(it.code());
+                } else if (fullAmount.containsKey(it.code())) {
+                    sum = sum.add(fullAmount.get(it.code()));
+                }
+            }
+            if (!missing.isEmpty()) {
+                return missing;
+            }
+            ordinaryMonthly = sum;
+            if (emp.monthlyStdMinutes() != null && emp.monthlyStdMinutes() > 0) {
+                ordinaryHourly = sum.multiply(SIXTY).divide(BigDecimal.valueOf(emp.monthlyStdMinutes()), SCALE,
+                        RoundingMode.HALF_UP);
+            }
+            return List.of();
+        }
+
+        private void compute(Item it, Formula formula) {
+            switch (it.method()) {
+                case WAGE -> {
+                    if (emp.monthlyWage() == null) {
+                        fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 귀속월에 적용되는 임금 이력이 없어요");
+                        return;
+                    }
+                    prorated(it, BigDecimal.valueOf(emp.monthlyWage()), null, emp.wageBasis(), List.of());
+                }
+                case FIXED -> {
+                    Long amount = emp.fixedAmounts().get(it.code());
+                    if (amount != null) {
+                        prorated(it, BigDecimal.valueOf(amount), null, "사원 고정 수당", List.of());
+                    }
+                }
+                case INPUT -> {
+                    List<Ledger> rows = rows(it.code());
+                    if (rows.isEmpty()) {
+                        fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 그 달 원장 입력이 없어요");
+                        return;
+                    }
+                    long sum = 0;
+                    for (Ledger r : rows) {
+                        sum += r.amount() == null ? 0 : r.amount();
+                    }
+                    // 원장 금액은 이미 원 단위로 입력된 값이라 일할하지 않는다(입력한 사람이 그 달 금액으로 넣음).
+                    put(it, BigDecimal.valueOf(sum), null, "원장 " + rows.size() + "건 합계", ids(rows), RoundingMode.UNNECESSARY);
+                }
+                case FORMULA -> formula(it, formula);
+                case PREMIUM -> premium(it);
+            }
+        }
+
+        private void premium(Item it) {
+            Premium p = it.premium();
+            if (rates == null) {
+                // 값을 지어내지 않는다: 가산율(legal_rate)·상시근로자 수(법인 설정)가 없으면 0 대신 이 항목만 보류한다.
+                fail(it, "RATE_MISSING", "가산수당 기준(가산율 legal_rate 또는 상시근로자 수 설정)이 없어 이 항목을 계산하지 않았어요");
+                return;
+            }
+            List<Ledger> rows = rows(p.input.name());
+            if (rows.isEmpty()) {
+                fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 그 달 원장에 " + p.input.name() + " 입력이 없어요");
+                return;
+            }
+            if (ordinaryHourly == null) {
+                fail(it, "STD_HOURS_MISSING", "통상임금 산정 월 기준시간이 없어 통상시급을 낼 수 없어요");
+                return;
+            }
+            long minutes = 0;
+            for (Ledger r : rows) {
+                minutes += r.quantity() == null ? 0 : r.quantity();
+            }
+            BigDecimal pct = (p.includesBase ? HUNDRED : BigDecimal.ZERO).add(rates.pct(p));
+            // 분 ÷ 60 × 통상시급(= 월 통상임금 × 60 ÷ 월 기준분, 시행령 제6조 제2항 제4호) × (100% + 가산율)
+            // = 월 통상임금 × 분 × 배율 ÷ (월 기준분 × 100). 시급을 먼저 나누면 순환소수 오차가 남으므로 곱셈을 모두 마친 뒤
+            // 나눗셈 한 번으로 계산한다(설계 4.2, legal-fixtures payroll-overtime-premium.csv fractional_hourly).
+            BigDecimal raw = ordinaryMonthly.multiply(BigDecimal.valueOf(minutes)).multiply(pct)
+                    .divide(BigDecimal.valueOf(emp.monthlyStdMinutes()).multiply(HUNDRED), SCALE, RoundingMode.HALF_UP);
+            String basis = minutes + "분 ÷ 60 × 통상시급 " + plain(ordinaryHourly.setScale(2, RoundingMode.HALF_UP))
+                    + "원(월 통상임금 " + plain(ordinaryMonthly) + "원 ÷ " + plain(BigDecimal.valueOf(emp.monthlyStdMinutes())
+                    .divide(SIXTY, 2, RoundingMode.HALF_UP)) + "시간) × " + plain(pct) + "%";
+            // 원 미만 올림: 제56조는 가산한 금액 "이상"을 지급하라고 정하므로 원 미만을 버려 법정 금액보다 적게 주지 않는다.
+            put(it, raw, minutes, basis, ids(rows), RoundingMode.CEILING);
+        }
+
+        /**
+         * 식 항목. ITEM_ 참조는 두 경로로 읽는다: 일할 전 월 금액(fullAmount)으로 낸 값이 이 항목의 월 금액(통상임금 합산용)이고,
+         * 일할 대상 항목이면 그 월 금액에 재직 비율을 한 번만 곱한다. 일할 대상이 아닌 항목은 참조 항목의 실제 지급액(Line)으로
+         * 지급액을 낸다. 이미 일할된 지급액을 읽고 다시 일할하면 비율이 두 번 적용된다(이슈 #417 리뷰).
+         */
+        private void formula(Item it, Formula f) {
+            boolean partial = emp.proration().partial();
+            FormulaResult full;
+            FormulaResult r;
+            try {
+                full = f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider(true))));
+                r = it.prorate() || !partial ? full
+                        : f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider(false))));
+            } catch (FormulaException e) {
+                String code = e.code() == FormulaException.Code.VARIABLE_UNAVAILABLE ? "SOURCE_MISSING" : "FORMULA_FAILED";
+                String msg = code.equals("SOURCE_MISSING") ? "이 항목 값의 출처가 없어요: " + e.getMessage() : e.getMessage();
+                fail(it, code, msg);
+                return;
+            }
+            List<Long> ids = new ArrayList<>();
+            for (String v : f.variables()) {
+                if (v.startsWith(FormulaVariable.INPUT_PREFIX)) {
+                    ids.addAll(ids(rows(v.substring(FormulaVariable.INPUT_PREFIX.length()))));
+                }
+            }
+            StringBuilder basis = new StringBuilder(f.source());
+            if (!r.variables().isEmpty()) {
+                basis.append(" (");
+                r.variables().forEach((k, v) -> basis.append(k).append('=').append(plain(v)).append(", "));
+                basis.setLength(basis.length() - 2);
+                basis.append(')');
+            }
+            // 식 결과는 원 정수로 검사됨(Formula: 원 단위 처리는 식에 floor·round 로 명시, 공통 2.3).
+            if (r == full) {
+                prorated(it, full.value(), null, basis.toString(), ids);
+            } else {
+                fullAmount.put(it.code(), full.value());
+                put(it, r.value(), null, basis.toString(), ids, RoundingMode.DOWN);
+            }
+        }
+
+        private FormulaVariableProvider payrollProvider() {
+            return provider(FormulaVariable.Source.PAYROLL, name -> {
+                if (FormulaVariable.ORDINARY_MONTHLY_WAGE.name().equals(name)) {
+                    return Optional.ofNullable(ordinaryMonthly);
+                }
+                if (FormulaVariable.ORDINARY_HOURLY_WAGE.name().equals(name)) {
+                    return Optional.ofNullable(ordinaryHourly);
+                }
+                return Optional.empty();
+            });
+        }
+
+        private FormulaVariableProvider inputProvider() {
+            return provider(FormulaVariable.Source.PAYROLL_INPUT, name -> {
+                if (!name.startsWith(FormulaVariable.INPUT_PREFIX)) {
+                    return Optional.empty();
+                }
+                List<Ledger> rows = rows(name.substring(FormulaVariable.INPUT_PREFIX.length()));
+                if (rows.isEmpty()) {
+                    return Optional.empty();
+                }
+                long sum = 0;
+                for (Ledger r : rows) {
+                    sum += r.amount() != null ? r.amount() : (r.quantity() == null ? 0 : r.quantity());
+                }
+                return Optional.of(BigDecimal.valueOf(sum));
+            });
+        }
+
+        /** full = true 면 참조 항목의 일할 전 월 금액, false 면 실제 지급액. 계산 못 한 항목은 출처 없음. */
+        private FormulaVariableProvider itemProvider(boolean full) {
+            return provider(FormulaVariable.Source.PAYROLL_ITEM, name -> {
+                if (!name.startsWith(FormulaVariable.ITEM_PREFIX)) {
+                    return Optional.empty();
+                }
+                String ref = name.substring(FormulaVariable.ITEM_PREFIX.length());
+                Line l = lines.get(ref);
+                if (l == null) {
+                    return Optional.empty();
+                }
+                return full ? Optional.ofNullable(fullAmount.get(ref)) : Optional.of(BigDecimal.valueOf(l.amount()));
+            });
+        }
+
+        private static FormulaVariableProvider provider(FormulaVariable.Source source,
+                                                        java.util.function.Function<String, Optional<BigDecimal>> fn) {
+            return new FormulaVariableProvider() {
+                @Override
+                public FormulaVariable.Source source() {
+                    return source;
+                }
+
+                @Override
+                public Optional<BigDecimal> value(String name) {
+                    return fn.apply(name);
+                }
+            };
+        }
+
+        /**
+         * 일할 대상 항목이면 월 금액 × 지급 일수 ÷ 기준 일수. 원 미만은 버린다: 일할은 법정 산식이 없는 회사 계산이고(설계 4.3 D5),
+         * 원 단위 처리는 곱셈·나눗셈을 마친 뒤 한 번만 한다(설계 4.2).
+         */
+        private void prorated(Item it, BigDecimal monthly, Long quantity, String basis, List<Long> inputIds) {
+            fullAmount.put(it.code(), monthly);
+            Proration pr = emp.proration();
+            if (it.prorate() && pr.partial()) {
+                BigDecimal raw = monthly.multiply(BigDecimal.valueOf(pr.paidDays()))
+                        .divide(BigDecimal.valueOf(pr.baseDays()), SCALE, RoundingMode.HALF_UP);
+                put(it, raw, quantity, basis + " × " + pr.paidDays() + "/" + pr.baseDays() + "일(" + pr.basis() + ")",
+                        inputIds, RoundingMode.DOWN);
+            } else {
+                put(it, monthly, quantity, basis, inputIds, RoundingMode.DOWN);
+            }
+        }
+
+        private void put(Item it, BigDecimal raw, Long quantity, String basis, List<Long> inputIds, RoundingMode mode) {
+            long amount = raw.setScale(0, mode).longValueExact();
+            fullAmount.putIfAbsent(it.code(), BigDecimal.valueOf(amount));
+            lines.put(it.code(), new Line(it.code(), it.name(), amount, quantity, basis, inputIds, amount, 0));
+        }
+
+        /**
+         * 과세·비과세 나누기(설계 4.1 5단계). 비과세 종류별 한도(legal_rate, 소득세법 시행령 — 종류마다 payroll_nontax_kind.legal_basis)
+         * 까지만 비과세, 초과분은 과세. 같은 종류 여러 항목은 항목 순서대로 한도를 나눠 쓴다. 한도 값이 없으면 전액 과세로 두고 경고한다.
+         */
+        private void splitNontax(Map<String, Item> byCode) {
+            Map<String, Long> remain = new HashMap<>();
+            for (Line l : new ArrayList<>(lines.values())) {
+                Item it = byCode.get(l.code());
+                if (!"NONTAX".equals(it.taxType()) || it.nontaxKind() == null) {
+                    continue;
+                }
+                NontaxLimit lim = limits.get(it.nontaxKind());
+                if (lim == null || lim.missing()) {
+                    warnings.add(new Warning(it.code(), "NONTAX_LIMIT_MISSING",
+                            "비과세 한도 기준값이 없어 전액 과세로 계산했어요: " + it.nontaxKind()));
+                    continue;
+                }
+                long nontax;
+                if (lim.limitWon() == null) {
+                    nontax = l.amount();
+                } else {
+                    long left = remain.computeIfAbsent(it.nontaxKind(), k -> Math.max(0, lim.limitWon() - lim.used()));
+                    nontax = Math.min(left, Math.max(0, l.amount()));
+                    remain.put(it.nontaxKind(), left - nontax);
+                }
+                lines.put(l.code(), new Line(l.code(), l.name(), l.amount(), l.quantity(), l.basis(), l.inputIds(),
+                        l.amount() - nontax, nontax));
+            }
+        }
+
+        private List<Ledger> rows(String code) {
+            List<Ledger> rows = emp.ledger().get(code);
+            return rows == null ? List.of() : rows;
+        }
+
+        private static List<Long> ids(List<Ledger> rows) {
+            List<Long> ids = new ArrayList<>();
+            for (Ledger r : rows) {
+                ids.add(r.inputId());
+            }
+            return ids;
+        }
+
+        private void fail(Item it, String code, String message) {
+            failed.add(it.code());
+            warnings.add(new Warning(it.code(), code, message));
+        }
+
+        private Result result() {
+            long gross = 0;
+            long taxable = 0;
+            long nontax = 0;
+            for (Line l : lines.values()) {
+                gross += l.amount();
+                taxable += l.taxable();
+                nontax += l.nontax();
+            }
+            return new Result(emp.empId(), List.copyOf(lines.values()), List.copyOf(warnings), gross, taxable, nontax);
+        }
+
+        private static String plain(BigDecimal v) {
+            return v.stripTrailingZeros().toPlainString();
+        }
+    }
+}

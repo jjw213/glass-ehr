@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented, cx } from '../components/ui';
 import {
-  KIND_LABEL, TAX_LABEL, limitText, payItemApi, validatePayItem,
-  type ItemKind, type NontaxKind, type PayItem, type PayItemApi, type PayItemSave, type TaxType,
+  CALC_METHOD_LABEL, KIND_LABEL, PREMIUM_LABEL, TAX_LABEL, limitText, payItemApi, validatePayItem,
+  type CalcMethod, type ItemKind, type NontaxKind, type PayItem, type PayItemApi, type PayItemSave, type PremiumKind, type TaxType,
 } from '../api/payItems';
 import { seoulToday } from '../api/employees';
 import { canManagePayrollInputs, canScreen } from '../nav';
@@ -39,7 +39,10 @@ type KindFilter = typeof KIND_FILTER[number];
 const blank = (): PayItemSave => ({
   itemCode: '', itemName: '', itemKind: 'PAY', taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false,
   averageWage: false, use: true, effectiveFrom: seoulToday(), effectiveTo: null,
+  calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false,
 });
+const METHODS = Object.keys(CALC_METHOD_LABEL) as CalcMethod[];
+const PREMIUMS = Object.keys(PREMIUM_LABEL) as PremiumKind[];
 
 /** 편집 창 상태. id 가 null 이면 새로 만든다(newVersion 이면 같은 코드의 새 적용 기간). */
 interface Editing { id: number | null; form: PayItemSave; newVersion: boolean }
@@ -84,15 +87,24 @@ export function PayItemManager({ api, toast, canWrite = true, canDelete = true, 
 
   const set = (patch: Partial<PayItemSave>) => setEditing((e) => (e ? { ...e, form: { ...e.form, ...patch } } : e));
   const setKind = (k: ItemKind) => set(k === 'DEDUCT'
-    ? { itemKind: k, taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false, averageWage: false }
+    ? { itemKind: k, taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false, averageWage: false,
+      calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false }
     : { itemKind: k });
+  // 계산 방식을 바꾸면 그 방식에 맞지 않는 칸을 비운다(서버 PayItemService 검사와 같은 기준).
+  const setMethod = (m: CalcMethod) => set({
+    calcMethod: m, formula: m === 'FORMULA' ? editing?.form.formula ?? '' : null,
+    premiumKind: m === 'PREMIUM' ? editing?.form.premiumKind ?? null : null,
+    prorate: m === 'INPUT' || m === 'PREMIUM' ? false : editing?.form.prorate ?? false,
+    ...(m === 'PREMIUM' ? { ordinaryWage: false } : {}),
+  });
   const setTax = (t: TaxType) => set({ taxType: t, nontaxKind: t === 'NONTAX' ? editing?.form.nontaxKind ?? null : null });
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!editing) return;
     const isNew = editing.id === null;
-    const f = { ...editing.form, itemCode: editing.form.itemCode.trim(), itemName: editing.form.itemName.trim(), effectiveTo: editing.form.effectiveTo || null };
+    const f = { ...editing.form, itemCode: editing.form.itemCode.trim(), itemName: editing.form.itemName.trim(), effectiveTo: editing.form.effectiveTo || null,
+      formula: editing.form.formula?.trim() || null };
     const err = validatePayItem(f, isNew && !editing.newVersion);
     if (err) { setFormError(err); return; }
     setBusy(true);
@@ -145,12 +157,17 @@ export function PayItemManager({ api, toast, canWrite = true, canDelete = true, 
             {shown.length === 0 ? <p className="muted code-empty">{items ? '등록된 급여항목이 없어요' : '불러오는 중이에요…'}</p> : (
               <div className="table-wrap">
                 <table className="code-table table--cards" aria-label="급여항목 목록">
-                  <thead><tr><th>코드·이름</th><th>구분</th><th>과세</th><th>포함</th><th>적용 기간</th><th>사용</th><th /></tr></thead>
+                  <thead><tr><th>코드·이름</th><th>구분</th><th>계산</th><th>과세</th><th>포함</th><th>적용 기간</th><th>사용</th><th /></tr></thead>
                   <tbody>
                     {shown.map((i) => (
                       <tr key={i.payItemId} className={cx(!i.use && 'off')}>
                         <td className="table__main">{i.itemName} <span className="muted sm">{i.itemCode}</span></td>
                         <td data-label="구분">{KIND_LABEL[i.itemKind]}</td>
+                        <td data-label="계산">
+                          {CALC_METHOD_LABEL[i.calcMethod]}
+                          {i.premiumKind && <span className="muted sm"> {PREMIUM_LABEL[i.premiumKind]}</span>}
+                          {i.prorate && <span className="muted sm"> · 일할</span>}
+                        </td>
                         <td data-label="과세">
                           {i.itemKind === 'DEDUCT' ? '—' : i.taxType === 'NONTAX'
                             ? <><Badge tone="blue">비과세</Badge> <span className="sm">{kindName(i.nontaxKind)}</span></>
@@ -231,8 +248,34 @@ export function PayItemManager({ api, toast, canWrite = true, canDelete = true, 
                 )}
                 <p className="muted sm">기본은 과세예요. 요건을 갖춘 경우만 비과세 종류를 골라 주세요(예: 같은 학자금도 본인·자녀에 따라 다를 수 있어요).</p>
                 <label className="sm"><input type="checkbox" checked={f.insurance} onChange={(e) => set({ insurance: e.target.checked })} /> 4대보험 산정 포함</label>
-                <label className="sm"><input type="checkbox" checked={f.ordinaryWage} onChange={(e) => set({ ordinaryWage: e.target.checked })} /> 통상임금 포함</label>
+                <label className="sm"><input type="checkbox" checked={f.ordinaryWage} disabled={f.calcMethod === 'PREMIUM'} onChange={(e) => set({ ordinaryWage: e.target.checked })} /> 통상임금 포함</label>
                 <label className="sm"><input type="checkbox" checked={f.averageWage} onChange={(e) => set({ averageWage: e.target.checked })} /> 평균임금 포함</label>
+                <label className="field">
+                  <span className="field__label">계산 방식</span>
+                  <select className="input" value={f.calcMethod} onChange={(e) => setMethod(e.target.value as CalcMethod)}>
+                    {METHODS.map((m) => <option key={m} value={m}>{CALC_METHOD_LABEL[m]}</option>)}
+                  </select>
+                </label>
+                {f.calcMethod === 'FORMULA' && (
+                  <label className="field">
+                    <span className="field__label">계산식</span>
+                    <textarea className="input" maxLength={1000} value={f.formula ?? ''}
+                      onChange={(e) => set({ formula: e.target.value })} />
+                  </label>
+                )}
+                {f.calcMethod === 'PREMIUM' && (
+                  <label className="field">
+                    <span className="field__label">원장 분 항목</span>
+                    <select className="input" value={f.premiumKind ?? ''} onChange={(e) => set({ premiumKind: (e.target.value || null) as PremiumKind | null })}>
+                      <option value="">항목 고르기</option>
+                      {PREMIUMS.map((p) => <option key={p} value={p}>{PREMIUM_LABEL[p]}</option>)}
+                    </select>
+                  </label>
+                )}
+                {f.calcMethod !== 'INPUT' && f.calcMethod !== 'PREMIUM' && (
+                  <label className="sm"><input type="checkbox" checked={f.prorate} onChange={(e) => set({ prorate: e.target.checked })} /> 중도 입·퇴사·무급 휴직 일할</label>
+                )}
+                <p className="muted sm">가산수당은 원장의 분 × 통상시급 × 법정 가산율로 계산해요. 원장 금액·가산수당은 그 달 원장에 입력이 없으면 경고를 띄워요.</p>
               </>
             )}
             <label className="field">

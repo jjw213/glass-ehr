@@ -13,7 +13,20 @@ export type TaxType = 'TAXABLE' | 'NONTAX' | 'REDUCED';
 export interface PayItem {
   payItemId: number; itemCode: string; itemName: string; itemKind: ItemKind; taxType: TaxType; nontaxKind: string | null;
   insurance: boolean; ordinaryWage: boolean; averageWage: boolean; use: boolean; effectiveFrom: string; effectiveTo: string | null;
+  /** 지급 항목 계산 방식(#417, 서버 PayCalcEngine.CalcMethod). 공제는 INPUT 만. */
+  calcMethod: CalcMethod; formula: string | null; premiumKind: PremiumKind | null; prorate: boolean;
 }
+
+export type CalcMethod = 'WAGE' | 'FIXED' | 'INPUT' | 'FORMULA' | 'PREMIUM';
+/** 가산수당이 읽는 원장 분 항목(서버 PayrollInputItem). */
+export type PremiumKind = 'OVERTIME_MIN' | 'NIGHT_MIN' | 'HOLIDAY_MIN' | 'HOLIDAY_EXCESS_MIN' | 'COMP_LEAVE_EXPIRED_MIN';
+export const CALC_METHOD_LABEL: Record<CalcMethod, string> = {
+  WAGE: '임금(연봉·월급)', FIXED: '고정 수당', INPUT: '원장 금액', FORMULA: '계산식', PREMIUM: '가산수당',
+};
+export const PREMIUM_LABEL: Record<PremiumKind, string> = {
+  OVERTIME_MIN: '연장근로', NIGHT_MIN: '야간근로', HOLIDAY_MIN: '휴일근로(8시간 이내)', HOLIDAY_EXCESS_MIN: '휴일근로(8시간 초과)',
+  COMP_LEAVE_EXPIRED_MIN: '보상휴가 기한 경과 미사용',
+};
 
 /** itemCode 는 새로 만들 때만 쓴다(수정에서는 서버가 보지 않는다). */
 export type PayItemSave = Omit<PayItem, 'payItemId'>;
@@ -44,6 +57,11 @@ export function validatePayItem(f: PayItemSave, isNew: boolean): string | null {
   if (f.itemKind === 'DEDUCT' && (f.taxType !== 'TAXABLE' || f.insurance || f.ordinaryWage || f.averageWage)) {
     return '공제 항목에는 과세 구분·4대보험·통상임금·평균임금을 정하지 않아요';
   }
+  if (f.itemKind === 'DEDUCT' && f.calcMethod !== 'INPUT') return '공제 항목은 계산 방식을 정하지 않아요(원장 금액)';
+  if (f.calcMethod === 'FORMULA' && (!f.formula?.trim() || f.formula.trim().length > 1000)) return '계산식을 1~1000자로 적어 주세요';
+  if (f.calcMethod === 'PREMIUM' && !f.premiumKind) return '가산수당은 원장의 연장·야간·휴일·휴일 초과·보상휴가 소멸 분 중 하나를 골라 주세요';
+  if (f.calcMethod === 'PREMIUM' && f.ordinaryWage) return '가산수당은 통상임금으로 계산하므로 통상임금 포함으로 둘 수 없어요';
+  if (f.prorate && (f.calcMethod === 'INPUT' || f.calcMethod === 'PREMIUM')) return '원장 금액·가산수당 항목은 일할하지 않아요(그 달 값 그대로)';
   if (!f.effectiveFrom) return '적용 시작일을 넣어 주세요';
   if (f.effectiveTo && f.effectiveTo < f.effectiveFrom) return '적용 종료일은 시작일과 같거나 뒤여야 해요';
   return null;
@@ -83,9 +101,11 @@ export function createMockPayItemApi(): PayItemApi {
   let seq = 3;
   const items: PayItem[] = [
     { payItemId: 1, itemCode: 'BASE_PAY', itemName: '기본급', itemKind: 'PAY', taxType: 'TAXABLE', nontaxKind: null, insurance: true,
-      ordinaryWage: true, averageWage: true, use: true, effectiveFrom: '2099-01-01', effectiveTo: null },
+      ordinaryWage: true, averageWage: true, use: true, effectiveFrom: '2099-01-01', effectiveTo: null,
+      calcMethod: 'WAGE', formula: null, premiumKind: null, prorate: true },
     { payItemId: 2, itemCode: 'UNION_FEE', itemName: '노조회비', itemKind: 'DEDUCT', taxType: 'TAXABLE', nontaxKind: null, insurance: false,
-      ordinaryWage: false, averageWage: false, use: true, effectiveFrom: '2099-01-01', effectiveTo: null },
+      ordinaryWage: false, averageWage: false, use: true, effectiveFrom: '2099-01-01', effectiveTo: null,
+      calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false },
   ];
   const kinds: NontaxKind[] = [
     { kindCode: 'DEMO_NONTAX', kindName: '데모 비과세 종류', legalBasis: '데모(법령 데이터 시드 전)', limitPeriod: 'MONTH',
