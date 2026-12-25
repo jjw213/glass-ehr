@@ -8,7 +8,7 @@ import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
-/** pay_result·pay_result_item·pay_result_warning(V135, #417) 읽기·쓰기. 모든 조회에 법인 조건을 붙인다. */
+/** pay_result(세액 칸 V138, #419)·pay_result_item·pay_result_warning(V135, #417) 읽기·쓰기. 모든 조회에 법인 조건을 붙인다. */
 @Repository
 public class PayCalcStore {
 
@@ -21,7 +21,7 @@ public class PayCalcStore {
     }
 
     public record ResultRow(long empId, long gross, long taxable, long nontax, int warningCount, long calcVersion,
-            String calculatedBy, LocalDateTime calculatedAt) {
+            String calculatedBy, LocalDateTime calculatedAt, Long incomeTax, Long localTax, String taxBasis) {
     }
 
     public record ItemRow(long empId, String itemCode, String itemName, int sortSeq, long amount, Long quantity,
@@ -56,11 +56,14 @@ public class PayCalcStore {
         return v == null ? 0L : v;
     }
 
+    /** tax 가 null 이면 세액 칸을 비운다(계산하지 못함, 경고 행에 사유). */
     public void insert(String enterCd, long runId, PayCalcEngine.Result r, List<String> nontaxKinds,
-            long version, String actor) {
-        jdbc.update("INSERT INTO pay_result (enter_cd, run_id, emp_id, gross, taxable, nontax, warning_count,"
-                + " calc_version, calculated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, runId, r.empId(),
-                r.gross(), r.taxable(), r.nontax(), r.warnings().size(), version, actor);
+            IncomeTaxCalculator.Tax tax, long version, String actor) {
+        jdbc.update("INSERT INTO pay_result (enter_cd, run_id, emp_id, gross, taxable, nontax, income_tax, local_tax,"
+                + " tax_basis, warning_count, calc_version, calculated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                enterCd, runId, r.empId(), r.gross(), r.taxable(), r.nontax(), tax == null ? null : tax.incomeTax(),
+                tax == null ? null : tax.localTax(), tax == null ? null : cut(tax.basis(), 500), r.warnings().size(),
+                version, actor);
         int seq = 0;
         for (PayCalcEngine.Line l : r.lines()) {
             String ids = l.inputIds().isEmpty() ? null
@@ -82,9 +85,30 @@ public class PayCalcStore {
 
     public List<ResultRow> results(String enterCd, long runId) {
         return jdbc.query("SELECT emp_id, gross, taxable, nontax, warning_count, calc_version, calculated_by,"
-                + " calculated_at FROM pay_result WHERE enter_cd = ? AND run_id = ? ORDER BY emp_id",
+                + " calculated_at, income_tax, local_tax, tax_basis FROM pay_result WHERE enter_cd = ? AND run_id = ?"
+                + " ORDER BY emp_id",
                 (rs, n) -> new ResultRow(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getInt(5),
-                        rs.getLong(6), rs.getString(7), rs.getTimestamp(8).toLocalDateTime()), enterCd, runId);
+                        rs.getLong(6), rs.getString(7), rs.getTimestamp(8).toLocalDateTime(),
+                        rs.getObject(9) == null ? null : rs.getLong(9), rs.getObject(10) == null ? null : rs.getLong(10),
+                        rs.getString(11)), enterCd, runId);
+    }
+
+    /** 연간 누계 한 묶음: 차수 계산 방식(INTERNAL·EXTERNAL)별 합계. 세액 합계는 세액이 있는 행만 더한다. */
+    public record YearTotalRow(String calcMode, long taxable, long nontax, long incomeTax, long localTax, int runCount) {
+    }
+
+    /**
+     * 사원의 귀속 연도 확정 결과 합계(설계 6.5). 확정(CONFIRMED)·지급(PAID) 차수만 더한다 — 계산 중인 차수는 바뀔 수 있다.
+     * 외부 결과도 확정 시 pay_result 로 옮기므로(설계 6.4) 차수의 calc_mode 로 출처를 나눈다.
+     */
+    public List<YearTotalRow> yearTotals(String enterCd, long empId, int year) {
+        return jdbc.query("SELECT r.calc_mode, NVL(SUM(p.taxable), 0), NVL(SUM(p.nontax), 0),"
+                + " NVL(SUM(p.income_tax), 0), NVL(SUM(p.local_tax), 0), COUNT(*)"
+                + " FROM pay_result p JOIN pay_run r ON r.enter_cd = p.enter_cd AND r.run_id = p.run_id"
+                + " WHERE p.enter_cd = ? AND p.emp_id = ? AND r.pay_month BETWEEN ? AND ?"
+                + " AND r.stage IN ('CONFIRMED', 'PAID') GROUP BY r.calc_mode ORDER BY r.calc_mode",
+                (rs, n) -> new YearTotalRow(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5),
+                        rs.getInt(6)), enterCd, empId, year + "01", year + "12");
     }
 
     public List<ItemRow> items(String enterCd, long runId) {

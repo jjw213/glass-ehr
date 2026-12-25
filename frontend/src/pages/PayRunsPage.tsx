@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
+import { PayOpeningCard } from '../components/PayOpeningCard';
+import { payOpeningApi } from '../api/payOpening';
 import {
   CALCULABLE, CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
   type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind,
@@ -19,6 +21,7 @@ import { useData, useStore } from '../state/store';
 export function PayRunsPage() {
   const { me } = useData();
   const { toast } = useStore();
+  const [openingReload, setOpeningReload] = useState(0);
   if (!canManagePayrollInputs(me.permissions) || !canScreen(me.screens, 'payRuns', 'VIEW')) {
     return (
       <>
@@ -29,8 +32,16 @@ export function PayRunsPage() {
       </>
     );
   }
-  return <PayRunManager api={payRunApi} toast={toast} canWrite={canScreen(me.screens, 'payRuns', 'WRITE')}
-    canDelete={canScreen(me.screens, 'payRuns', 'DELETE')} canRevert={me.permissions.includes('PAYROLL_CLOSE_REVERT')} />;
+  const canWrite = canScreen(me.screens, 'payRuns', 'WRITE');
+  const canDelete = canScreen(me.screens, 'payRuns', 'DELETE');
+  return (
+    <>
+      <PayRunManager api={payRunApi} toast={toast} canWrite={canWrite} canDelete={canDelete}
+        canRevert={me.permissions.includes('PAYROLL_CLOSE_REVERT')} onStartMonthSaved={() => setOpeningReload((n) => n + 1)} />
+      {/* #422: 급여 준비 순서 안내와 중간 구독 기초 데이터 가져오기. 시작 월을 저장하면 다시 조회한다. */}
+      <PayOpeningCard api={payOpeningApi} canWrite={canWrite} canDelete={canDelete} reloadKey={openingReload} />
+    </>
+  );
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -41,8 +52,10 @@ const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', P
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
 interface Editing { id: number | null; form: PayRunSave; useRule: boolean }
 
-export function PayRunManager({ api, toast, canWrite = true, canDelete = true, canRevert = false, today }: {
+export function PayRunManager({ api, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
   api: PayRunApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; canRevert?: boolean; today?: string;
+  /** 시작 귀속월 저장 성공 뒤 호출(#422: 같은 화면의 준비 순서 안내를 다시 조회). */
+  onStartMonthSaved?: () => void;
 }) {
   const day = today ?? seoulToday();
   const [runs, setRuns] = useState<PayRun[] | null>(null);
@@ -166,6 +179,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
     try {
       const s = await api.saveSetting({ startMonth: settingMonth });
       setStartMonth(s.startMonth);
+      onStartMonthSaved?.();
       setSettingOpen(false);
       toast('급여 시작 귀속월을 저장했어요');
     } catch (ex) {
