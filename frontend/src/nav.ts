@@ -98,6 +98,8 @@ export const NAV: NavItem[] = [
   { id: 'payrollInputs', label: '급여 입력 원장', short: '입력원장', icon: LuNotebookPen, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 급여항목(지급·공제) 마스터(#297). 서버 `/api/pay-items` 와 같은 PAYROLL_CLOSE.
   { id: 'payItems', label: '급여항목 관리', short: '급여항목', icon: LuListTree, module: 'payroll', permission: 'PAYROLL_CLOSE' },
+  // 급여 차수와 단계(#416). 서버 `/api/pay-runs` 와 같은 PAYROLL_CLOSE(되돌리기는 PAYROLL_CLOSE_REVERT).
+  { id: 'payRuns', label: '급여 차수', short: '급여차수', icon: LuCalendarCheck, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 전자결재
   // 전자결재 = Spring 공통 결재함(#79). 옛 Node 결재 화면과 따로 있던 '결재함' 메뉴를 하나로 합쳤다.
   { id: 'approvals', label: '전자결재', short: '결재', icon: LuFileCheck, module: 'approval', top: true },

@@ -1,0 +1,380 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
+import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
+import { TargetRuleEditor } from '../components/TargetRuleEditor';
+import {
+  CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, payRunApi, validatePayRun,
+  type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind,
+} from '../api/payRuns';
+import { EMPTY_TARGET_RULE } from '../api/targetRules';
+import { seoulToday } from '../api/employees';
+import { canManagePayrollInputs, canScreen } from '../nav';
+import { useData, useStore } from '../state/store';
+
+/**
+ * 급여관리 > 급여 차수 (#416). 서버 `/api/pay-runs` 와 같은 PAYROLL_CLOSE + 화면 권한(payRuns). 되돌리기는
+ * PAYROLL_CLOSE_REVERT. 정기 차수 단계는 급여 월과 함께 움직이고(설계 3.3 D4), 상여·기타 차수는 자기 단계만 가진다.
+ * 금액·계좌는 보이지 않는다. 실제 차단은 서버가 한다.
+ */
+export function PayRunsPage() {
+  const { me } = useData();
+  const { toast } = useStore();
+  if (!canManagePayrollInputs(me.permissions) || !canScreen(me.screens, 'payRuns', 'VIEW')) {
+    return (
+      <>
+        <PageHead title="급여 차수" />
+        <Card i={1}>
+          <CardHead title="급여 담당자만 볼 수 있어요" sub="급여 마감 권한이 있는 계정으로 관리해요" right={<LuShieldAlert className="muted" />} />
+        </Card>
+      </>
+    );
+  }
+  return <PayRunManager api={payRunApi} toast={toast} canWrite={canScreen(me.screens, 'payRuns', 'WRITE')}
+    canDelete={canScreen(me.screens, 'payRuns', 'DELETE')} canRevert={me.permissions.includes('PAYROLL_CLOSE_REVERT')} />;
+}
+
+const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
+const TABS = ['대상자', '점검', '단계 이력'] as const;
+type Tab = typeof TABS[number];
+const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
+
+/** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
+interface Editing { id: number | null; form: PayRunSave; useRule: boolean }
+
+export function PayRunManager({ api, toast, canWrite = true, canDelete = true, canRevert = false, today }: {
+  api: PayRunApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; canRevert?: boolean; today?: string;
+}) {
+  const day = today ?? seoulToday();
+  const [runs, setRuns] = useState<PayRun[] | null>(null);
+  const [startMonth, setStartMonth] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [selected, setSelected] = useState<PayRunDetail | null>(null);
+  const [tab, setTab] = useState<Tab>('대상자');
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [settingOpen, setSettingOpen] = useState(false);
+  const [settingMonth, setSettingMonth] = useState('');
+  const [reverting, setReverting] = useState(false);
+  const [reason, setReason] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoadError(null);
+    api.list().then((r) => { if (alive) setRuns(r); }, (e) => { if (alive) { setRuns([]); setLoadError(errText(e, '급여 차수를 불러오지 못했어요')); } });
+    api.setting().then((s) => { if (alive) setStartMonth(s.startMonth); }, () => { if (alive) setStartMonth(null); });
+    return () => { alive = false; };
+  }, [api, reload]);
+
+  const refresh = () => setReload((n) => n + 1);
+  const open = async (id: number) => {
+    setActionError(null);
+    try { setSelected(await api.detail(id)); } catch (e) { toast(errText(e, '차수를 열지 못했어요')); }
+  };
+  /** 상세에서 한 동작을 하고 결과로 바꾼다. 실패 문구는 상세 카드에 보인다. */
+  const act = async (fn: () => Promise<PayRunDetail>, done: string) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      setSelected(await fn());
+      toast(done);
+      refresh();
+      return true;
+    } catch (e) {
+      setActionError(errText(e, '처리하지 못했어요'));
+      return false;
+    } finally { setBusy(false); }
+  };
+
+  const openNew = () => {
+    const month = day.slice(0, 7);
+    setEditing({ id: null, useRule: false, form: {
+      payMonth: startMonth && month < startMonth ? startMonth : month, runKind: 'REGULAR', runName: '', payDate: '', calcMode: 'INTERNAL', targetRule: null,
+    } });
+    setFormError(null);
+  };
+  const openEdit = (r: PayRunDetail) => {
+    setEditing({ id: r.runId, useRule: r.targetRule != null, form: {
+      payMonth: r.payMonth, runKind: r.runKind, runName: r.runName, payDate: r.payDate, calcMode: r.calcMode, targetRule: r.targetRule,
+    } });
+    setFormError(null);
+  };
+  const set = (patch: Partial<PayRunSave>) => setEditing((e) => (e ? { ...e, form: { ...e.form, ...patch } } : e));
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    const f: PayRunSave = { ...editing.form, runName: editing.form.runName.trim(), targetRule: editing.useRule ? editing.form.targetRule ?? EMPTY_TARGET_RULE : null };
+    const err = validatePayRun(f, startMonth);
+    if (err) { setFormError(err); return; }
+    setBusy(true);
+    try {
+      const saved = editing.id === null ? await api.create(f) : await api.update(editing.id, f);
+      setEditing(null);
+      setSelected(saved);
+      toast('저장했어요');
+      refresh();
+    } catch (ex) {
+      setFormError(errText(ex, '저장하지 못했어요'));
+    } finally { setBusy(false); }
+  };
+
+  const saveSetting = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!/^\d{4}-\d{2}$/.test(settingMonth)) { setFormError('급여 시작 귀속월을 골라 주세요'); return; }
+    setBusy(true);
+    try {
+      const s = await api.saveSetting({ startMonth: settingMonth });
+      setStartMonth(s.startMonth);
+      setSettingOpen(false);
+      toast('급여 시작 귀속월을 저장했어요');
+    } catch (ex) {
+      setFormError(errText(ex, '저장하지 못했어요'));
+    } finally { setBusy(false); }
+  };
+
+  const confirmDelete = async () => {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await api.remove(selected.runId);
+      setSelected(null);
+      toast('삭제했어요');
+      refresh();
+    } catch (ex) {
+      setActionError(errText(ex, '삭제하지 못했어요'));
+    } finally { setDeleting(false); setBusy(false); }
+  };
+
+  const submitRevert = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selected) return;
+    if (!reason.trim()) { setFormError('되돌리는 사유를 적어 주세요'); return; }
+    const ok = await act(() => api.revert(selected.runId, selected.stage, reason.trim()), '한 단계 되돌렸어요');
+    if (ok) setReverting(false);
+  };
+
+  const s = selected;
+  const idx = s ? s.stages.indexOf(s.stage) : -1;
+  const next = s && idx >= 0 && idx < s.stages.length - 1 ? s.stages[idx + 1] : null;
+  const prev = s && idx > 0 && s.stage !== 'PAID' ? s.stages[idx - 1] : null;
+  const blocked = s?.stage === 'INPUT' && s.checks.some((c) => c.level === 'BLOCK');
+  const f = editing?.form;
+
+  return (
+    <>
+      <PageHead title="급여 차수" sub="급여를 지급하는 단위예요. 입력 → 계산 → 확정 → 지급 순서로 진행하고, 확정 뒤에는 고칠 수 없어요" />
+      <Card i={1}>
+        <CardHead
+          title="차수 목록"
+          sub={startMonth ? `급여 시작 귀속월 ${startMonth}` : '급여 시작 귀속월을 먼저 정해 주세요'}
+          right={
+            <Actions primary={canWrite && <button type="button" className="btn btn--primary" disabled={busy || !startMonth} onClick={openNew}><LuPlus /> 신규 차수</button>}>
+              <button type="button" className="glass pill" onClick={refresh} aria-label="새로고침"><LuRefreshCw /></button>
+              {canWrite && <button type="button" className="glass pill" disabled={busy}
+                onClick={() => { setSettingMonth(startMonth ?? day.slice(0, 7)); setFormError(null); setSettingOpen(true); }}>시작 월 설정</button>}
+            </Actions>
+          }
+        />
+        {loadError && <p className="badge badge--red" role="alert">{loadError}</p>}
+        <div className="section-stack">
+          {(runs ?? []).length === 0 ? <p className="muted code-empty">{runs ? '최근 12개월에 만든 차수가 없어요' : '불러오는 중이에요…'}</p> : (
+            <div className="table-wrap">
+              <table className="code-table table--cards" aria-label="급여 차수 목록">
+                <thead><tr><th>귀속월·차수</th><th>종류</th><th>지급일</th><th>계산 방식</th><th>단계</th><th /></tr></thead>
+                <tbody>
+                  {(runs ?? []).map((r) => (
+                    <tr key={r.runId}>
+                      <td className="table__main">{r.payMonth} {r.runSeq}차 <span className="muted sm">{r.runName}</span></td>
+                      <td data-label="종류">{RUN_KIND_LABEL[r.runKind]}</td>
+                      <td data-label="지급일">{r.payDate}</td>
+                      <td data-label="계산 방식">{CALC_MODE_LABEL[r.calcMode]}</td>
+                      <td data-label="단계"><Badge tone={STAGE_TONE[r.stage]}>{STAGE_LABEL[r.stage]}</Badge></td>
+                      <td className="btn-row code-table__actions">
+                        <button type="button" className="glass pill" onClick={() => void open(r.runId)}>열기</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </Card>
+
+      {s && (
+        <Card i={2}>
+          <CardHead
+            title={`${s.payMonth} ${s.runSeq}차 ${s.runName}`}
+            sub={`${RUN_KIND_LABEL[s.runKind]} · 지급일 ${s.payDate} · ${CALC_MODE_LABEL[s.calcMode]}${s.runKind === 'REGULAR' ? ' · 급여 월과 함께 진행' : ''}`}
+            right={
+              <Actions primary={canWrite && next && (
+                <button type="button" className="btn btn--primary" disabled={busy || blocked}
+                  onClick={() => void act(() => api.advance(s.runId, s.stage), `${STAGE_LABEL[next]} 단계로 진행했어요`)}>
+                  {STAGE_LABEL[next]}(으)로 진행
+                </button>
+              )}>
+                {canRevert && prev && <button type="button" className="glass pill" disabled={busy}
+                  onClick={() => { setReason(''); setFormError(null); setReverting(true); }}>되돌리기</button>}
+                {canWrite && s.editable && <button type="button" className="glass pill" disabled={busy}
+                  onClick={() => void act(() => api.reloadTargets(s.runId), '대상자 명단을 다시 불러왔어요')}>명단 다시 불러오기</button>}
+                {canWrite && s.editable && <button type="button" className="glass pill" disabled={busy} onClick={() => openEdit(s)}>수정</button>}
+                {canDelete && s.editable && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting(true)}>삭제</button>}
+              </Actions>
+            }
+          />
+          <div className="section-stack">
+            <ol className="btn-row" aria-label="단계">
+              {s.stages.map((st) => (
+                <li key={st}><Badge tone={st === s.stage ? STAGE_TONE[st] ?? 'blue' : undefined}>{STAGE_LABEL[st]}{st === s.stage ? ' (현재)' : ''}</Badge></li>
+              ))}
+            </ol>
+            {!s.editable && <p className="muted sm" role="note">입력 단계가 아니라 차수·대상자를 고칠 수 없어요. 고치려면 되돌리기 권한자가 사유를 적어 입력 단계로 되돌려야 해요.</p>}
+            {actionError && <p className="badge badge--red" role="alert">{actionError}</p>}
+            <Segmented small options={TABS} value={tab} onChange={setTab} label="차수 상세 탭" />
+            {tab === '대상자' && (s.targets.length === 0 ? <p className="muted code-empty">대상자 명단이 비어 있어요</p> : (
+              <div className="table-wrap">
+                <p className="muted sm">{s.targetCount}명 · 불러온 시각 {s.targetsLoadedAt?.replace('T', ' ').slice(0, 16) ?? '—'}</p>
+                <table className="code-table table--cards" aria-label="대상자 명단">
+                  <thead><tr><th>사원</th><th>입사일</th><th>퇴사일</th><th>표시</th></tr></thead>
+                  <tbody>
+                    {s.targets.map((t) => (
+                      <tr key={t.empId}>
+                        <td className="table__main">{t.name ?? '—'} <span className="muted sm">{t.empNo ?? ''}</span></td>
+                        <td data-label="입사일">{t.hireDate}</td>
+                        <td data-label="퇴사일">{t.retireDate ?? ''}</td>
+                        <td data-label="표시" className="btn-row">
+                          {t.joined && <Badge tone="blue">당월 입사</Badge>}
+                          {t.retired && <Badge tone="amber">당월 퇴사</Badge>}
+                          {t.onLeave && <Badge tone="amber">휴직</Badge>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+            {tab === '점검' && (s.checks.length === 0 ? <p className="muted code-empty">빠진 정보가 없어요</p> : (
+              <ul className="section-stack" aria-label="점검 결과">
+                {s.checks.map((c) => (
+                  <li key={c.code}><Badge tone={c.level === 'BLOCK' ? 'red' : 'amber'}>{c.level === 'BLOCK' ? '진행 막음' : '경고'}</Badge> {c.message}</li>
+                ))}
+              </ul>
+            ))}
+            {tab === '단계 이력' && (s.history.length === 0 ? <p className="muted code-empty">아직 단계를 바꾼 적이 없어요</p> : (
+              <div className="table-wrap">
+                <table className="code-table table--cards" aria-label="단계 이력">
+                  <thead><tr><th>시각</th><th>동작</th><th>단계</th><th>사유</th><th>처리자</th></tr></thead>
+                  <tbody>
+                    {s.history.map((h, i) => (
+                      <tr key={i}>
+                        <td className="table__main">{h.actedAt.replace('T', ' ').slice(0, 16)}</td>
+                        <td data-label="동작">{h.action === 'REVERT' ? '되돌리기' : '진행'}</td>
+                        <td data-label="단계">{STAGE_LABEL[h.fromStage]} → {STAGE_LABEL[h.toStage]}</td>
+                        <td data-label="사유">{h.reason ?? ''}</td>
+                        <td data-label="처리자">{h.actorLoginId}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      <Modal open={editing !== null} onClose={() => setEditing(null)} title={editing?.id != null ? '급여 차수 수정' : '급여 차수 만들기'}>
+        {editing && f && (
+          <form className="form" onSubmit={(e) => void submit(e)} noValidate aria-label="급여 차수 저장">
+            <label className="field">
+              <span className="field__label">귀속월</span>
+              <input className="input" type="month" value={f.payMonth} min={startMonth ?? undefined} disabled={editing.id !== null}
+                onChange={(e) => set({ payMonth: e.target.value })} />
+            </label>
+            <label className="field">
+              <span className="field__label">종류</span>
+              <select className="input" value={f.runKind} disabled={editing.id !== null} onChange={(e) => set({ runKind: e.target.value as RunKind })}>
+                <option value="REGULAR">정기</option><option value="BONUS">상여</option><option value="OTHER">기타</option>
+              </select>
+            </label>
+            <label className="field">
+              <span className="field__label">차수 이름</span>
+              <input className="input" maxLength={100} value={f.runName} placeholder="예: 12월 정기 급여" onChange={(e) => set({ runName: e.target.value })} />
+            </label>
+            <label className="field">
+              <span className="field__label">지급일</span>
+              <input className="input" type="date" value={f.payDate} onChange={(e) => set({ payDate: e.target.value })} />
+            </label>
+            <label className="field">
+              <span className="field__label">계산 방식</span>
+              <select className="input" value={f.calcMode} disabled={editing.id !== null} onChange={() => set({ calcMode: 'INTERNAL' })}>
+                <option value="INTERNAL">우리 계산</option>
+                <option value="EXTERNAL" disabled>외부 결과 확정 (준비 중)</option>
+              </select>
+            </label>
+            <label className="sm">
+              <input type="checkbox" checked={editing.useRule}
+                onChange={(e) => setEditing({ ...editing, useRule: e.target.checked, form: { ...f, targetRule: e.target.checked ? f.targetRule ?? EMPTY_TARGET_RULE : null } })} />
+              {' '}대상자 조건 지정 (끄면 귀속월 재직자 전체)
+            </label>
+            {editing.useRule && (
+              <TargetRuleEditor value={f.targetRule ?? EMPTY_TARGET_RULE} onChange={(r) => set({ targetRule: r })} date={`${f.payMonth}-01`} />
+            )}
+            {formError && <p className="badge badge--red" role="alert">{formError}</p>}
+            <div className="form__actions">
+              <button type="button" className="glass pill" onClick={() => setEditing(null)}>닫기</button>
+              <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={settingOpen} onClose={() => setSettingOpen(false)} title="급여 시작 귀속월">
+        <form className="form" onSubmit={(e) => void saveSetting(e)} noValidate aria-label="급여 시작 귀속월 저장">
+          <p className="muted sm">이 달부터 차수를 만들 수 있어요. 그 전 달은 만들 수 없어요.</p>
+          <label className="field">
+            <span className="field__label">시작 귀속월</span>
+            <input className="input" type="month" value={settingMonth} onChange={(e) => setSettingMonth(e.target.value)} />
+          </label>
+          {formError && <p className="badge badge--red" role="alert">{formError}</p>}
+          <div className="form__actions">
+            <button type="button" className="glass pill" onClick={() => setSettingOpen(false)}>닫기</button>
+            <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={reverting} onClose={() => setReverting(false)} title="한 단계 되돌리기">
+        {s && prev && (
+          <form className="form" onSubmit={(e) => void submitRevert(e)} noValidate aria-label="되돌리기">
+            <p className="sm">{STAGE_LABEL[s.stage]} → {STAGE_LABEL[prev]}(으)로 되돌려요.{s.runKind === 'REGULAR' ? ' 정기 차수라 급여 월 단계도 함께 되돌아가요.' : ''}</p>
+            <label className="field">
+              <span className="field__label">사유</span>
+              <textarea className="input" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+            </label>
+            {(formError || actionError) && <p className="badge badge--red" role="alert">{formError ?? actionError}</p>}
+            <div className="form__actions">
+              <button type="button" className="glass pill" onClick={() => setReverting(false)}>닫기</button>
+              <button type="submit" className="btn btn--primary" disabled={busy}>되돌리기</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <Modal open={deleting} onClose={() => setDeleting(false)} title="급여 차수 삭제">
+        {s && (
+          <div className="form">
+            <p className="sm">{s.payMonth} {s.runSeq}차 {s.runName} 차수를 삭제할까요? 입력 단계에서만 지울 수 있어요.</p>
+            <div className="form__actions">
+              <button type="button" className="glass pill" onClick={() => setDeleting(false)}>닫기</button>
+              <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void confirmDelete()}>삭제하기</button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}
