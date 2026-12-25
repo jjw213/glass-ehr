@@ -25,7 +25,8 @@ export interface PeriodDetail extends PeriodView { history: HistRow[] }
 export interface CheckItem { kind: string; refId: number | null; empId: number; empNo: string; empName: string; workDate: string; resolved: boolean }
 export interface CloseRow { closeSeq: number; empCount: number; closedBy: string; closedEmpId: number | null; closedAt: string }
 /** payrollExport = 급여 연계 자료 내려받기 허용(#427: 급여 구독이면 항상, 아니면 운영자 정책). 서버가 내려받을 때 다시 막는다. */
-export interface CloseView { checklist: { month: string; stage: string; items: CheckItem[]; blocking: boolean }; closes: CloseRow[]; payrollExport?: boolean }
+/** checklist.notice = 근태 종료 뒤 마지막 달 마감 안내(#430). 없으면 null·생략. */
+export interface CloseView { checklist: { month: string; stage: string; items: CheckItem[]; blocking: boolean; notice?: string | null }; closes: CloseRow[]; payrollExport?: boolean }
 
 /** 급여 연계 자료 시간 표시: 분 정수 / 시간 소수(서버 PayrollLinkExportService.Unit) */
 export type PayrollExportUnit = 'MINUTE' | 'HOUR';

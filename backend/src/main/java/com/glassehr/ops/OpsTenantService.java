@@ -1,5 +1,6 @@
 package com.glassehr.ops;
 
+import com.glassehr.tenant.DbTenantModuleResolver;
 import com.glassehr.tenant.ModuleEndings;
 import com.glassehr.tenant.ModulePendingWork;
 import com.glassehr.tenant.ModulePolicies;
@@ -252,6 +253,9 @@ public class OpsTenantService {
         // 끈 날(disabled_on, V129 #428): 켜짐 → 꺼짐으로 바뀔 때만 오늘로 둔다. 이미 꺼진 행을 다시 저장해도 끈 날은
         // 그대로(읽기 전용 기간이 늘어나지 않게), 켜면 비운다(재구독하면 데이터 그대로 켜짐).
         Date today = Date.valueOf(LocalDate.now(clock));
+        if (enabled) {
+            recordGap(tenantId, moduleId, start, LocalDate.now(clock));
+        }
         String mergeSql = "MERGE INTO tenant_module m USING (SELECT ? AS tenant_id, ? AS module_id FROM dual) s"
                 + " ON (m.tenant_id = s.tenant_id AND m.module_id = s.module_id)"
                 + " WHEN MATCHED THEN UPDATE SET disabled_on = CASE WHEN ? = 'Y' THEN NULL"
@@ -270,11 +274,43 @@ public class OpsTenantService {
     }
 
     /**
+     * 재구독(#430): 이미 끝난 모듈을 다시 켜면 마지막으로 켜져 있던 날 다음 날 ~ 다시 켜지는 날 전날을 비어 있는 기간
+     * (tenant_module_gap, V137)으로 남긴다. 근태는 이 기간을 집계하지 않는다 — 출퇴근 기록이 없다고 결근으로 만들지 않는다.
+     * 다시 켜지는 날 = 새 시작일이 오늘 뒤면 그날, 아니면 오늘(시작일을 생략하면 옛 시작일이 그대로 남기 때문).
+     */
+    private void recordGap(String tenantId, String moduleId, LocalDate start, LocalDate today) {
+        List<LocalDate> lastOn = jdbc.query("SELECT enabled, started_at, ends_at, disabled_on FROM tenant_module"
+                + " WHERE tenant_id = ? AND module_id = ?", (rs, i) -> DbTenantModuleResolver.lastOnDay(
+                        "Y".equals(rs.getString("enabled")), day(rs.getDate("started_at")), day(rs.getDate("ends_at")),
+                        day(rs.getDate("disabled_on"))), tenantId, moduleId);
+        LocalDate last = lastOn.isEmpty() ? null : lastOn.get(0);
+        if (last == null || !last.isBefore(today)) {
+            return; // 끝난 적 없음·아직 쓰는 중
+        }
+        LocalDate offFrom = last.plusDays(1);
+        LocalDate offTo = (start.isAfter(today) ? start : today).minusDays(1);
+        if (offTo.isBefore(offFrom)) {
+            return;
+        }
+        jdbc.update("INSERT INTO tenant_module_gap (tenant_id, module_id, off_from, off_to) VALUES (?, ?, ?, ?)",
+                tenantId, moduleId, Date.valueOf(offFrom), Date.valueOf(offTo));
+    }
+
+    /**
      * 모듈 해지 예약 화면 데이터(#429). endsAt = 지금 종료일(없으면 예약 없음), readOnlyUntil = 지금 종료일 기준 읽기 전용
      * 마지막 날(정책 0일이면 null), pending = 진행 중 작업 건수(개인정보 없음).
      */
     public record Termination(String moduleId, boolean enabled, LocalDate startedAt, LocalDate endsAt, int readOnlyDays,
-            LocalDate readOnlyUntil, List<ModulePendingWork.Item> pending, long pendingTotal) {
+            LocalDate readOnlyUntil, List<ModulePendingWork.Item> pending, long pendingTotal, List<String> warnings) {
+    }
+
+    /** 근태 읽기 전용 기간이 0일일 때 해지 예약 화면 경고(#430). */
+    public static final String NO_FINAL_CLOSE_WARNING = "읽기 전용 기간이 0일이라 종료일 다음 날부터 근태 월 마감을 할 수"
+            + " 없어요. 종료일이 속한 달의 근태 마감은 종료일까지 끝내 주세요";
+
+    static List<String> warnings(String moduleId, int readOnlyDays) {
+        return TenantModules.ATTENDANCE.equals(moduleId) && readOnlyDays <= 0 ? List.of(NO_FINAL_CLOSE_WARNING)
+                : List.of();
     }
 
     /** 진행 중 작업이 있는데 운영자가 확인(acknowledged)하지 않았다(409). 건수를 함께 돌려준다. */
@@ -309,7 +345,8 @@ public class OpsTenantService {
         int days = Math.max(0, policies.policy(tenantId, moduleId).readOnlyDays());
         LocalDate endsAt = s == null ? null : s.endsAt();
         return new Termination(moduleId, s != null && s.enabled(), s == null ? null : s.startedAt(), endsAt, days,
-                endsAt == null ? null : endings.readOnlyUntil(tenantId, moduleId, endsAt), pending, total(pending));
+                endsAt == null ? null : endings.readOnlyUntil(tenantId, moduleId, endsAt), pending, total(pending),
+                warnings(moduleId, days));
     }
 
     /**

@@ -212,6 +212,7 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
 
       <Card i={3}>
         <CardHead title="마감 전 점검" sub={close ? (blockers.length ? `처리할 항목 ${blockers.length}건` : '마감을 막는 항목이 없어요') : '불러오는 중…'} />
+        {close?.checklist.notice && <p className="badge badge--amber" role="note">{close.checklist.notice}</p>}
         {blockers.length > 0 && (
           <div className="table-wrap">
             <table className="code-table table--cards" aria-label="마감 차단 항목">
