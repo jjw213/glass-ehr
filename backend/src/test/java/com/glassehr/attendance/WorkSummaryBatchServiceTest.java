@@ -144,6 +144,50 @@ class WorkSummaryBatchServiceTest {
     }
 
     @Test
+    void 근태_해지_뒤에도_종료일까지의_집계는_배치가_저장한다() {
+        // #430 리뷰: 종료일(TARGET) 다음 날 03:00 배치는 종료일을 집계해 둬야 마지막 달 마감 전에 담당자 수정을 할 수 있다.
+        EnterCompanyRepository enters = mock(EnterCompanyRepository.class);
+        EnterCompany company = mock(EnterCompany.class);
+        when(company.getEnterCd()).thenReturn(ENTER);
+        when(enters.findByActiveTrueOrderByEnterCdAsc()).thenReturn(List.of(company));
+        WorkSummaryBatchService batch = mock(WorkSummaryBatchService.class);
+        LocalDateTime now = RUN_DAY.atTime(3, 0);
+        when(batch.now()).thenReturn(now);
+        com.glassehr.tenant.EnterCompanyGate companies = mock(com.glassehr.tenant.EnterCompanyGate.class);
+        when(companies.tenantOf(ENTER)).thenReturn("T002");
+        LocalDate[] lastOn = {TARGET};
+        WorkSummaryBatchScheduler scheduler = new WorkSummaryBatchScheduler(enters, batch);
+        scheduler.setModuleWindow(new com.glassehr.tenant.ModuleWindow(companies,
+                new com.glassehr.tenant.TenantModuleResolver() {
+                    @Override
+                    public Set<String> enabledModules(String tenantId) {
+                        return Set.of("hr");
+                    }
+
+                    @Override
+                    public LocalDate lastOnDay(String tenantId, String moduleId) {
+                        return lastOn[0];
+                    }
+                }));
+
+        scheduler.tick();
+        verify(batch).runDue(ENTER, null, now, TARGET);
+        verify(batch, never()).runDue(eq(ENTER), any(), any());
+
+        // 종료일을 모르면(근태를 쓴 적 없음) 집계하지 않는다.
+        lastOn[0] = null;
+        scheduler.tick();
+        verify(batch, times(1)).runDue(eq(ENTER), any(), any(), any());
+
+        // 서비스: 대상일이 종료일 뒤인 슬롯은 건너뛰고, 종료일까지는 실행한다.
+        setting(true, "03:00");
+        assertThat(service.runDue(ENTER, null, RUN_DAY.plusDays(1).atTime(3, 0), TARGET)).isZero();
+        verify(workHours, never()).recalculate(any(), anyLong(), any(), any(), any());
+        assertThat(service.runDue(ENTER, null, now, TARGET)).isEqualTo(1);
+        verify(workHours).recalculate(ENTER, 1L, TARGET, TARGET, WorkSummaryBatchService.ACTOR);
+    }
+
+    @Test
     void 자정을_넘긴_폴링은_직전_폴링_이후의_슬롯을_각_실행일_기준으로_집계한다() {
         setting(true, "00:01,23:57,23:59");
         LocalDateTime previous = RUN_DAY.atTime(23, 57);
