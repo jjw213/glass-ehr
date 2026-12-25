@@ -1,5 +1,26 @@
 # #7 기준값 시행일 교정
 
+## #419 근로소득 원천징수 (2026-12-25)
+
+두 SQL과 두 CSV의 원문 확인일은 2026-12-25이다. [2024.2.29. 부칙 제14조](https://www.law.go.kr/lsRvsDocListP.do?lsId=003956)와 [2026.2.27. 부칙 제15조](https://www.law.go.kr/LSW/lsInfoR.do?ancYnChk=0&efYd=20260701&lsiSeq=286211)는 각각 2024-03-01, 2026-03-01 이후 **원천징수하는 경우**부터 적용한다. CSV는 지급일에 원천징수하는 사례다. 공통 기준의 2024-03-01은 두 판의 지원 시작일이다. 그 이전 연혁은 미확인이다.
+
+| 근거 | 기준 |
+|---|---|
+| [소득세법 시행령 별표 2 제3호가~다목·제6호(2024)](https://www.law.go.kr/LSW/flDownload.do?bylClsCd=110201&flSeq=148117819&gubun=) | 8~20세 공제대상 자녀 1명 12,500원, 2명 29,160원, 이후 1명당 25,000원 추가 |
+| [같은 별표 제3호가~다목·제6호(2026)](https://www.law.go.kr/LSW/flDownload.do?bylClsCd=110201&flSeq=164357181) | 같은 연령에 20,830원, 45,830원, 이후 1명당 33,330원 추가. 두 판 모두 공제 후 최저 0원 |
+| [소득세법 시행령 제194조제1항](https://www.law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1032472721) | 기본 100%, 신청 시 80% 또는 120% |
+| [소득세법 제86조제1호](https://law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1021862057) | 1,000원 미만 부징수. 55,150 − 54,160 = 990원, 1,240 × 80% = 992원은 부징수, 1,250 × 80% = 1,000원은 징수 |
+| [지방세법 제103조의13제1항](https://www.law.go.kr/LSW/lsLinkProc.do?joLnkStr=%EC%A0%9C103%EC%A1%B0%EC%9D%9813&lsNm=%EC%A7%80%EB%B0%A9%EC%84%B8%EB%B2%95&mode=11) | 거주자 원천징수 소득세의 10% |
+| [국고금 관리법 제47조제1항](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1031067671) / [지방회계법 제55조 본문](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1033382405) | 국고금 10원 미만 버림. 지방 수입은 10원 미만 버림 가능. 개인별 특별징수 시 강제 여부 미확인. CSV는 지방세 끝수가 없는 사례만 수록 |
+
+제6호 두 판 모두 646구간과 1,000만원 정액 행 × 가족 1~11명이다. table_id 자동 생성 전제다. INCOME_TAX_TABLE_OVER_1~6은 하한 FROM 초과, 다음 하한 이하 순이다. 1,000만원 해당 가족 세액에 ADD와 (급여 − FROM) × FACTOR × RATE를 더한다. PERCENT는 각각 100으로 나누며 4~6구간은 FACTOR를 곱하지 않는다. 1구간 ADD 25,000원은 정액 행에는 적용하지 않는다.
+
+### 상여 fixture 해석
+
+[소득세법 제136조제1항제1~3호](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033243607)의 “이미 원천징수하여 납부한 세액(가산세액은 제외한다)”을 차감한다. 기간 말 지급 행은 매월 과세급여 200만원, 본인 1명, 자녀 없음, 100%, 매월 19,520원 기납부를 전제한다. 상여 월할액 100만원을 더한 300만원 세액 74,350원에서 19,520원을 뺀 뒤 기간 월수를 곱한 상여 추가세액이다. 기간이 없으면 연초 또는 직전 상여 다음 달부터 지급월까지이며 최대 1년, 월 미만 올림이다. [시행령 제195조제1항제1·2호](https://www.law.go.kr/LSW/lsLinkCommonInfo.do?chrClsCd=010202&lspttninfSeq=126794)에 따라 마지막 달 외 지급분은 기간이 없는 것으로 보고 같은 달 기간이 다른 상여는 기간 월수를 평균해 올린다.
+
+[소득세법 시행규칙 제91조제3항](https://www.law.go.kr/LSW/lsLinkProc.do?chrClsCd=010202&datClsCd=010102&gubun=admRul&joNo=009100000&lsNm=%EC%86%8C%EB%93%9D%EC%84%B8%EB%B2%95+%EC%8B%9C%ED%96%89%EA%B7%9C%EC%B9%99&mode=10)은 “상여등의 금액과 그 지급대상기간이 사전에 정하여져 있는 경우”에 “매월분 소득세를 징수할 수 있다”고 한다. 중간 지급도 포함한다. 출처가 ‘사전확정 월별 선택’인 행은 매월 급여에 월할액을 합산한 **월 전체세액** 74,350원이다. 두 방식은 CSV의 출처 첫 구절로 구분한다.
+
 ## #297 근로소득 비과세 한도 (2026-12-24)
 
 `legal_rate_payroll_nontax.sql`과 `payroll-nontax-limit.csv`의 원문 확인일은 2026-12-24이다. 금액은 원 단위이며 시작일을 포함하고 다음 시작일은 제외한다. 최초 행 이전은 미확인 구간이다.
