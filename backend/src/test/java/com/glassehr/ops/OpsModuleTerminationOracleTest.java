@@ -60,6 +60,8 @@ class OpsModuleTerminationOracleTest {
     private String enter;
     private String userId;
     private String endsAt;
+    private String otherTenant;
+    private String otherEnter;
 
     @BeforeEach
     void setUp() {
@@ -69,6 +71,8 @@ class OpsModuleTerminationOracleTest {
         tenant = "IM" + suffix;
         slug = "it-opsm-" + suffix.toLowerCase();
         enter = "ZM" + suffix;
+        otherTenant = "IN" + suffix;
+        otherEnter = "ZN" + suffix;
         userId = "it-opsmu-" + suffix.toLowerCase();
         endsAt = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(20).toString();
         jdbc.update("INSERT INTO tenant (tenant_id, tenant_name, slug, status) VALUES (?, ?, ?, 'ACTIVE')",
@@ -95,6 +99,12 @@ class OpsModuleTerminationOracleTest {
         jdbc.update("DELETE FROM login_access_log WHERE enter_cd = ?", enter);
         jdbc.update("DELETE FROM pay_run WHERE enter_cd = ?", enter);
         jdbc.update("DELETE FROM work_period WHERE enter_cd = ?", enter);
+        jdbc.update("DELETE FROM attendance_daily_summary WHERE enter_cd IN (?, ?)", enter, otherEnter);
+        jdbc.update("DELETE FROM employee WHERE enter_cd IN (?, ?)", enter, otherEnter);
+        jdbc.update("DELETE FROM biz_site WHERE enter_cd IN (?, ?)", enter, otherEnter);
+        jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", otherEnter);
+        jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ?", otherTenant);
+        jdbc.update("DELETE FROM tenant WHERE tenant_id = ?", otherTenant);
         jdbc.update("DELETE FROM app_user_role WHERE enter_cd = ?", enter);
         jdbc.update("DELETE FROM app_user WHERE enter_cd = ?", enter);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", enter);
@@ -270,5 +280,51 @@ class OpsModuleTerminationOracleTest {
                 + " WHERE c.tenant_id = 'T001' AND r.stage <> 'PAID'", Long.class);
         mvc.perform(get("/api/ops/tenants/T001/modules/payroll/termination").cookie(ops)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.pendingTotal").value(t001.intValue()));
+    }
+
+    private void insertEmployee(String enterCd, Long empId) {
+        jdbc.update("INSERT INTO biz_site (enter_cd, site_code, site_name) VALUES (?, 'S01', 'IT 본사(예시)')", enterCd);
+        String cols = "enter_cd, emp_no, site_code, emp_name, gender, birth_date, address, job_description, hire_date,"
+                + " employment_type_code";
+        String vals = "?, 'IT01', 'S01', '예시사원해지', 'M', DATE '1880-01-01', '가상시 예시구 샘플로 0', '시험',"
+                + " DATE '1903-01-01', 'REGULAR'";
+        if (empId == null) {
+            jdbc.update("INSERT INTO employee (" + cols + ") VALUES (" + vals + ")", enterCd);
+        } else {
+            jdbc.update("INSERT INTO employee (emp_id, " + cols + ") VALUES (?, " + vals + ")", empId, enterCd);
+        }
+    }
+
+    @Test
+    void 다른_고객사에_같은_사원_ID의_근태_집계가_있어도_이_고객사_월로_세지_않는다() throws Exception {
+        // 이 고객사 법인 사원과 같은 emp_id 를 가진 다른 고객사 법인 사원의 근태 집계만 있다.
+        insertEmployee(enter, null);
+        Long empId = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd = ?", Long.class, enter);
+        jdbc.update("INSERT INTO tenant (tenant_id, tenant_name, slug, status) VALUES (?, ?, ?, 'ACTIVE')",
+                otherTenant, "IT 다른 고객사(예시)", "it-opsn-" + otherTenant.toLowerCase());
+        jdbc.update("INSERT INTO tenant_module (tenant_id, module_id, enabled, started_at)"
+                + " VALUES (?, ?, 'Y', DATE '2026-01-01')", otherTenant, TenantModules.ATTENDANCE);
+        jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
+                + " VALUES (?, ?, ?, 'Y', 0, ?)", otherEnter, "IT 다른 법인(예시)",
+                "96" + String.format("%08d", (long) (Math.random() * 100_000_000L)), otherTenant);
+        insertEmployee(otherEnter, empId);
+        jdbc.update("""
+                INSERT INTO attendance_daily_summary (enter_cd, emp_id, work_date, day_kind, contract_minutes,
+                    break_minutes, worked_minutes, recognized_minutes, regular_minutes, extra_minutes,
+                    overtime_minutes, night_minutes, holiday_minutes, holiday_excess_minutes, overtime_rate,
+                    night_rate, holiday_rate, holiday_excess_rate, calculated_by, calculated_at)
+                VALUES (?, ?, DATE '1903-03-02', 'WORKDAY', 480, 60, 540, 540, 480, 0, 60, 0, 0, 0,
+                        0, 0, 0, 0, 'it', TIMESTAMP '1903-03-02 18:00:00')
+                """, otherEnter, empId);
+
+        Cookie ops = opsSession();
+        mvc.perform(get("/api/ops/tenants/" + tenant + "/modules/attendance/termination").cookie(ops))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.pending[0].key").value("ATTENDANCE_OPEN_MONTHS"))
+                .andExpect(jsonPath("$.pending[0].count").value(0));
+        mvc.perform(get("/api/ops/tenants/" + otherTenant + "/modules/attendance/termination").cookie(ops))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.pending[0].count").value(1));
+        // 이 고객사는 진행 중 작업이 없으므로 확인 없이 예약된다(불필요한 409 없음).
+        schedule(ops, "attendance", "{\"endsAt\":\"" + endsAt + "\",\"reason\":\"근태 해지\"}")
+                .andExpect(status().isOk());
     }
 }

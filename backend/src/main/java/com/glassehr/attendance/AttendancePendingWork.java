@@ -32,8 +32,10 @@ public class AttendancePendingWork implements ModulePendingWork {
     @Override
     public List<Item> pending(String tenantId, LocalDate today) {
         Long n = jdbc.queryForObject("SELECT COUNT(*) FROM ("
-                + " SELECT e.enter_cd, TO_CHAR(s.work_date, 'YYYYMM') AS m FROM attendance_daily_summary s"
-                + "   JOIN employee e ON e.emp_id = s.emp_id JOIN enter_company c ON c.enter_cd = e.enter_cd"
+                // 집계 행의 법인(s.enter_cd)으로 고객사를 가린다. emp_id 만으로 사원을 조인하면 다른 법인에 같은
+                // emp_id 가 있을 때 그 법인 집계까지 섞인다(V036 이후 사원 키는 (enter_cd, emp_id)).
+                + " SELECT s.enter_cd, TO_CHAR(s.work_date, 'YYYYMM') AS m FROM attendance_daily_summary s"
+                + "   JOIN enter_company c ON c.enter_cd = s.enter_cd"
                 + "   WHERE c.tenant_id = ? AND s.work_date <= ?"
                 + " UNION"
                 + " SELECT w.enter_cd, TO_CHAR(w.period_month) FROM work_period w"
