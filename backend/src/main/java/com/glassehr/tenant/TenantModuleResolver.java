@@ -2,6 +2,7 @@ package com.glassehr.tenant;
 
 import java.time.LocalDate;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -27,6 +28,19 @@ public interface TenantModuleResolver {
     /** 오늘 읽기 전용인 모듈 → 읽기 전용 마지막 날(#428). 읽기 전용을 모르는 구현은 없음. */
     default Map<String, LocalDate> readOnlyModules(String tenantId) {
         return Map.of();
+    }
+
+    /**
+     * 모듈이 마지막으로 켜져 있던(종료 예약이면 켜져 있을) 날(#430). 끝이 없거나 모르면 null. 근태만 중간 해지한 고객사의
+     * 마지막 달 마감·급여 연계 판정에 쓴다. 모르는 구현은 null.
+     */
+    default LocalDate lastOnDay(String tenantId, String moduleId) {
+        return null;
+    }
+
+    /** 다시 구독하기 전 비어 있던 기간(#430, 오래된 순). 모르는 구현은 없음. */
+    default List<ModuleGap> gaps(String tenantId, String moduleId) {
+        return List.of();
     }
 
     /** 화면에 보이는 모듈 = 켜짐 + 읽기 전용({@link TenantModules#ALL} 순서). 메뉴용. */

@@ -10,6 +10,8 @@ import com.glassehr.attendance.WorkHoursCalculator.Leave;
 import com.glassehr.code.WorkRecognition;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.tenant.ModuleWindow;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
@@ -26,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -96,6 +99,14 @@ public class WorkHoursService {
     static final String ISSUE_EXCEPTION_ABSENT = "EXCEPTION_ABSENT";
     /** 간주 실적의 승인된 외출 신청(#286): 외출 시각 구간을 근무일정 구간에서 뺐음. */
     static final String ISSUE_OUTING = "OUTING";
+
+    private ModuleWindow window;
+
+    /** 근태를 쓰지 않은 날(#430) 판정. 주입 전(단위 테스트)에는 모든 날을 집계한다. */
+    @Autowired(required = false)
+    void setModuleWindow(ModuleWindow window) {
+        this.window = window;
+    }
 
     @Autowired
     public WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
@@ -190,6 +201,12 @@ public class WorkHoursService {
                 }
             }
             rows = rows.stream().filter(r -> !locked.contains(YearMonth.from(r.workDate()))).toList();
+        }
+        // 근태를 쓰지 않은 날(#430: 종료일 뒤·재구독 전 빈 기간)은 집계 행을 만들지 않는다 — 출퇴근 기록이 없다고 결근으로
+        // 만들지 않는다. 그 날의 옛 행은 위에서 지운 그대로 둔다(그 날은 calculateWeeks 에서 근로 없는 날로 계산했다).
+        if (window != null) {
+            Predicate<LocalDate> off = window.offDays(enterCd, TenantModules.ATTENDANCE);
+            rows = rows.stream().filter(r -> !off.test(r.workDate())).toList();
         }
         for (DailyWorkSummaryRow row : rows) {
             mapper.insert(enterCd, row);
@@ -334,6 +351,9 @@ public class WorkHoursService {
         // 승인된 근태 구분(#374): 출장·외근·재택·교육 등. 코드 속성의 근무 인정 방식대로 그날 구간을 바꾼다.
         Map<LocalDate, List<ApprovedWorkTypes.Day>> typesByDate = workTypes.of(enterCd, empId, weekStart, weekEnd);
 
+        // 근태를 쓰지 않은 날(#430: 종료일 뒤·재구독 전 빈 기간)은 근로가 없는 날로 계산한다. 근무일정의 간주 근무가
+        // 주간 누계(1주 기준시간)에 들어가 남은 날의 연장근로가 잘못 분류되지 않도록 계산 입력에서부터 뺀다.
+        Predicate<LocalDate> moduleOff = window == null ? x -> false : window.offDays(enterCd, TenantModules.ATTENDANCE);
         List<WeekCalc> out = new ArrayList<>();
         // 날짜별 계산기는 각 행 안에서만 구간을 합치므로, 전날부터 이어진 근로와 다음 날 근무가 겹치면
         // 같은 시각이 두 번 집계된다. 먼저 귀속된 날의 구간을 유지하고 뒤 날짜의 중복 구간을 제거한다.
@@ -369,7 +389,8 @@ public class WorkHoursService {
                 // 다시 빼고 남긴다(#397 리뷰).
                 List<Interval> exceptionCuts = new ArrayList<>();
                 Set<String> exceptionIssues = new LinkedHashSet<>();
-                boolean employed = !d.isBefore(employee.getHireDate())
+                boolean moduleOffDay = moduleOff.test(d);
+                boolean employed = !moduleOffDay && !d.isBefore(employee.getHireDate())
                         && (employee.getRetireDate() == null || !d.isAfter(employee.getRetireDate()));
                 // 가져온 간주 날(#357)은 그 날만 간주로 계산한다. 가져온 근태 구분은 아래에서 신청 구분과 같이
                 // 코드의 근무 인정 방식(간주·기록대로·근무 아님)으로 반영한다.
@@ -437,6 +458,9 @@ public class WorkHoursService {
                         work = excludeClaimedWork(work, exceptionCuts);
                     }
                     issues.addAll(exceptionIssues);
+                }
+                if (moduleOffDay) {
+                    work = new ArrayList<>();
                 }
                 work = excludeClaimedWork(work, claimedWork);
                 claimedWork.addAll(actualWork(work, breaks));

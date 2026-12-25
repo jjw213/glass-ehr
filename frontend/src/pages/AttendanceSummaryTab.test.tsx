@@ -5,6 +5,7 @@ import { createMockDailySummaryApi, httpDailySummaryApi, monthRange, monthsBetwe
 import { canRecalculateWorkSummary, canViewWorkSummary, navGroupsFor } from '../nav';
 import { AttendanceClosing } from './AttendanceClosingPage';
 import { AttendanceSummaryTab } from './AttendanceSummaryTab';
+import { ReadOnlyCtx } from '../state/readOnly';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -284,6 +285,19 @@ describe('근무 집계 담당자 수정 (#315)', () => {
     await flush();
     expect(toast).toHaveBeenCalledWith('계산값으로 되돌렸어요');
     expect(host.querySelector('[aria-label="사원별 근무 합계"]')).toBeNull(); // 수정된 사원이 없어졌다
+  });
+
+  it('근태 읽기 전용 기간에도 마지막 달 마감용 수정 저장 버튼은 보인다(#430, 범위는 서버가 검사)', async () => {
+    const api = createMockDailySummaryApi({ employees: [EMP_A] });
+    await act(async () => root.render(
+      <ReadOnlyCtx.Provider value={{ module: 'attendance', until: '2099-12-31' }}>
+        <AttendanceSummaryTab api={api} toast={() => {}} permissions={['EMP_READ_ALL', 'EMP_WRITE']} month="2099-03" />
+      </ReadOnlyCtx.Provider>,
+    ));
+    await flush();
+    await click(button(host, '날짜 보기'));
+    await click(button(host, '고치기'));
+    expect(button(document.body, '수정 저장')).toBeDefined();
   });
 
   it('마감된 근태 월은 고칠 수 없고 마감 후 수정 요청을 안내한다', async () => {

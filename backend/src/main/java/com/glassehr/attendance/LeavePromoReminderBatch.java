@@ -6,6 +6,8 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.message.MessageRepository;
 import com.glassehr.tenant.EnterCompany;
 import com.glassehr.tenant.EnterCompanyRepository;
+import com.glassehr.tenant.ModuleWindow;
+import com.glassehr.tenant.TenantModules;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -66,6 +68,13 @@ public class LeavePromoReminderBatch {
         this.transactions = new TransactionTemplate(manager);
     }
 
+    private ModuleWindow window;
+
+    @Autowired(required = false)
+    void setModuleWindow(ModuleWindow window) {
+        this.window = window;
+    }
+
     @Scheduled(cron = "${glassehr.leave-promo-reminder.eve-cron:0 0 18 * * *}", zone = "Asia/Seoul")
     public void eve() {
         LocalDateTime now = now();
@@ -85,6 +94,10 @@ public class LeavePromoReminderBatch {
     private void runAll(LocalDate target, boolean eve, LocalDateTime now) {
         int sent = 0;
         for (EnterCompany e : enters.findByActiveTrueOrderByEnterCdAsc()) {
+            // 근태를 쓰지 않는(해지 뒤 읽기 전용 포함, #430) 고객사는 지정일 안내를 새로 보내지 않는다.
+            if (window != null && !window.enabled(e.getEnterCd(), TenantModules.ATTENDANCE)) {
+                continue;
+            }
             try {
                 sent += remind(e.getEnterCd(), target, eve, now);
             } catch (RuntimeException ex) {

@@ -175,6 +175,8 @@ export interface OpsModuleTermination {
   readOnlyUntil: string | null;
   pending: PendingWorkItem[];
   pendingTotal: number;
+  /** 운영자 경고(#430: 근태 읽기 전용 0일이면 종료 뒤 마지막 달 마감 불가). 옛 응답은 없을 수 있다. */
+  warnings?: string[];
 }
 
 /** 내보내기 파일 기록 (#181). 파일은 내려받거나 만료되면 지운다. */

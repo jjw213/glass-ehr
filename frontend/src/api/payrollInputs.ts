@@ -26,7 +26,11 @@ export interface CollectResult { month: string; asOf: string; outcomes: Partial<
 
 export type PeriodKind = 'ATTENDANCE_MONTH' | 'PAYROLL_MONTH';
 /** locked = 그 단계부터 바꿀 수 없음(급여는 CONFIRMED 이상, 근태는 CLOSED). */
-export interface PeriodView { kind: PeriodKind; kindLabel: string; month: string; stage: string; stages: string[]; locked: boolean }
+export interface PeriodView {
+  kind: PeriodKind; kindLabel: string; month: string; stage: string; stages: string[]; locked: boolean;
+  /** 급여 월만: 그 달 근태 연계 여부(#430: 근태 종료일이 속한 달까지 true, 그 뒤 false). 근태 월·옛 응답은 없음. */
+  attendanceLinked?: boolean | null;
+}
 
 /**
  * 시스템 수량 항목(서버 PayrollInputItem 과 같은 목록·단위). unit 이 null 이면 금액(원) 항목.

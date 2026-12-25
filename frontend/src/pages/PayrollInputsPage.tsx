@@ -10,6 +10,7 @@ import { itemsForMonth, KIND_LABEL, payItemApi, type PayItem, type PayItemApi } 
 import { employeeSearchApi as defaultEmployeeSearchApi, type EmployeeSearchApi } from '../api/employeeSearch';
 import { EmployeePicker } from '../components/EmployeePicker';
 import { seoulToday } from '../api/employees';
+import { visibleModules } from '../api/bootstrap';
 import { canManagePayrollInputs, canScreen, moduleEnabled } from '../nav';
 import { useData, useStore } from '../state/store';
 
@@ -32,7 +33,7 @@ export function PayrollInputsPage() {
       </>
     );
   }
-  return <PayrollInputLedger api={payrollInputApi} toast={toast} attendanceLinked={moduleEnabled('attendance', me.modules)}
+  return <PayrollInputLedger api={payrollInputApi} toast={toast} attendanceLinked={moduleEnabled('attendance', visibleModules(me))}
     canWrite={canScreen(me.screens, 'payrollInputs', 'WRITE')} canDelete={canScreen(me.screens, 'payrollInputs', 'DELETE')} payItems={payItemApi} />;
 }
 
@@ -72,7 +73,7 @@ function StageLine({ p, label }: { p: PeriodView | null | 'error'; label: string
 
 /**
  * canWrite = 수기 입력·보상휴가 반영(화면 저장), canDelete = 취소(화면 삭제, 설계 3.4). 버튼 표시용이며 서버가 다시 막는다.
- * attendanceLinked = 고객사가 근태 모듈을 쓰는지(#287). 안 쓰면 근태 월 단계를 부르지 않고 "근태 연계 없음"으로 보인다.
+ * attendanceLinked = 고객사가 근태 모듈을 쓰는지(#287, 읽기 전용 포함 #430). 안 쓰거나 급여 월 응답이 연계 없음(근태 종료 뒤 달)이면 근태 월 단계를 부르지 않고 "근태 연계 없음"으로 보인다.
  * payItems = 급여항목 관리(#297). 귀속월 말일에 적용되는 사용 중인 지급·공제 항목을 금액 항목으로 더한다(서버가 다시 검사).
  */
 export function PayrollInputLedger({
@@ -87,6 +88,8 @@ export function PayrollInputLedger({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [payroll, setPayroll] = useState<PeriodView | null | 'error'>(null);
   const [attendance, setAttendance] = useState<PeriodView | null | 'error'>(null);
+  // 근태를 쓰는(읽기 전용 포함) 고객사라도 근태 종료 뒤 달은 서버가 연계 없음으로 답한다(#430).
+  const linked = attendanceLinked && !(payroll !== null && payroll !== 'error' && payroll.attendanceLinked === false);
   const [emps, setEmps] = useState<EmployeeSummary[]>([]);
   const [reload, setReload] = useState(0);
   const [view, setView] = useState<View>('목록');
@@ -256,10 +259,12 @@ export function PayrollInputLedger({
           }
         />
         <StageLine p={payroll} label="급여" />
-        {attendanceLinked
+        {linked
           ? <StageLine p={attendance} label="근태" />
-          : <p className="sm" role="note"><Badge>근태 연계 없음</Badge> <span className="muted">근태 모듈을 쓰지 않아 수기 입력분으로 급여를 계산해요</span></p>}
-        {attendanceLinked && attendance !== null && attendance !== 'error' && (
+          : <p className="sm" role="note"><Badge>근태 연계 없음</Badge> <span className="muted">{attendanceLinked
+            ? '근태 사용이 끝난 뒤의 달이라 엑셀·수기 입력분으로 급여를 계산해요'
+            : '근태 모듈을 쓰지 않아 수기 입력분으로 급여를 계산해요'}</span></p>}
+        {linked && attendance !== null && attendance !== 'error' && (
           <p className="sm">{attendance.stage === 'CLOSED'
             ? <Badge tone="green">근태 마감됨</Badge>
             : <><Badge tone="amber">근태 마감 전</Badge> <span className="muted">근태를 마감하면 연장·야간·휴일근로 분이 자동으로 들어와요</span></>}</p>

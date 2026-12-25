@@ -2,10 +2,15 @@ package com.glassehr.attendance;
 
 import com.glassehr.attendance.AnnualLeaveLedgerMapper.SyncResultRow;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.tenant.ModuleWindow;
+import com.glassehr.tenant.TenantModules;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.HashMap;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -33,6 +38,13 @@ public class AnnualLeaveDailyBatch {
         this.employees = employees;
     }
 
+    private ModuleWindow window;
+
+    @Autowired(required = false)
+    void setModuleWindow(ModuleWindow window) {
+        this.window = window;
+    }
+
     @Scheduled(cron = "${glassehr.annual-leave.batch-cron:0 30 0 * * *}", zone = "Asia/Seoul")
     public void run() {
         run(LocalDate.now(SEOUL));
@@ -43,7 +55,13 @@ public class AnnualLeaveDailyBatch {
         int unresolved = 0;
         int failed = 0;
         int conflicted = 0;
+        Map<String, Boolean> attendanceOn = new HashMap<>();
         for (EmployeeRepository.EmpKey key : employees.findAllByOrderByEnterCdAscEmpIdAsc()) {
+            // 근태를 쓰지 않는(해지 뒤 읽기 전용 포함, #430) 고객사는 연차를 새로 만들지 않는다.
+            if (window != null && !attendanceOn.computeIfAbsent(key.getEnterCd(),
+                    e -> window.enabled(e, TenantModules.ATTENDANCE))) {
+                continue;
+            }
             Long empId = key.getEmpId();
             // 한 사원 실패로 나머지를 멈추지 않는다. 실패는 결과 테이블에 사원 ID와 사유만 남긴다(개인정보 없음)
             SyncResultRow r = service.syncAndRecord(key.getEnterCd(), empId, today, AnnualLeaveLedgerService.BATCH_ACTOR);
