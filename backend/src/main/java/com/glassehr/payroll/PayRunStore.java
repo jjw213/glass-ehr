@@ -141,6 +141,17 @@ public class PayRunStore {
         return n != null && n > 0;
     }
 
+    /**
+     * 그 귀속월에 중간 구독 기초 데이터(올해 누계 또는 최근 임금 기간, V139 #422)가 있는가. 있으면 같은 달을 두 번 세게 되어 차수를 만들지 않는다.
+     */
+    public boolean openingExists(String enterCd, YearMonth month) {
+        Integer n = jdbc.queryForObject("SELECT (SELECT COUNT(*) FROM pay_opening_month WHERE enter_cd = ? AND pay_month = ?)"
+                + " + (SELECT COUNT(*) FROM pay_opening_wage WHERE enter_cd = ? AND period_from <= ? AND period_to >= ?)"
+                + " FROM dual", Integer.class, enterCd, month.format(YYYYMM), enterCd,
+                java.sql.Date.valueOf(month.atEndOfMonth()), java.sql.Date.valueOf(month.atDay(1)));
+        return n != null && n > 0;
+    }
+
     public void addHist(String enterCd, long runId, String action, String from, String to, String reason,
             String actor, Long actorEmpId) {
         jdbc.update("INSERT INTO pay_run_hist (enter_cd, run_id, action, from_stage, to_stage, reason,"
