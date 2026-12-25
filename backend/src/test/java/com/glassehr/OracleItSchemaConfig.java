@@ -869,6 +869,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V130__pay_emp_info.sql")).execute(dataSource);
         }
+        Integer payRun = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RUN'",
+                Integer.class);
+        if (payRun == null || payRun == 0) {
+            // #416: 급여 차수와 단계
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V131__pay_run.sql")).execute(dataSource);
+        }
         Integer sensitivePurge = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SENSITIVE_PURGE'", Integer.class);
         if (sensitivePurge == null || sensitivePurge == 0) {

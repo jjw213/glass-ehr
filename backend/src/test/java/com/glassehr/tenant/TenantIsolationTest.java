@@ -1103,6 +1103,33 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 급여_차수는_세션_법인_것만_보이고_다른_고객사_차수는_보거나_바꿀_수_없다() throws Exception {
+        // #416: T002 법인의 급여 차수를 T001 관리자가 보거나 수정·진행·되돌리기·삭제할 수 없다(404).
+        jdbc.update("INSERT INTO pay_run (enter_cd, pay_month, run_seq, run_kind, run_name, pay_date, created_by)"
+                + " VALUES (?, '209801', 1, 'BONUS', 'IT 다른 고객사 차수', DATE '2098-01-25', ?)", other, otherId);
+        Long id = jdbc.queryForObject("SELECT run_id FROM pay_run WHERE enter_cd = ? AND pay_month = '209801'",
+                Long.class, other);
+        try {
+            Cookie t1 = session("T001", A, adminId);
+            assertThat(body(mvc.perform(get("/api/pay-runs?from=2097-01&to=2099-01").cookie(t1))
+                    .andExpect(status().isOk()))).doesNotContain("IT 다른 고객사 차수");
+            mvc.perform(get("/api/pay-runs/" + id).cookie(t1)).andExpect(status().isNotFound());
+            mvc.perform(csrf(put("/api/pay-runs/" + id)).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"runName\":\"가로채기\",\"payDate\":\"2098-01-25\"}")).andExpect(status().isNotFound());
+            mvc.perform(csrf(post("/api/pay-runs/" + id + "/targets/reload")).cookie(t1))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(post("/api/pay-runs/" + id + "/advance")).cookie(t1)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"from\":\"INPUT\"}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(delete("/api/pay-runs/" + id)).cookie(t1)).andExpect(status().isNotFound());
+            assertThat(jdbc.queryForObject("SELECT run_name FROM pay_run WHERE enter_cd = ? AND run_id = ?",
+                    String.class, other, id)).isEqualTo("IT 다른 고객사 차수");
+        } finally {
+            jdbc.update("DELETE FROM pay_run WHERE enter_cd = ? AND pay_month = '209801'", other);
+        }
+    }
+
+    @Test
     void 사원_급여_정보는_다른_고객사_사원_것을_보거나_고치거나_계좌_원문을_볼_수_없다() throws Exception {
         // #415: T002 법인 사원의 임금 이력·지급 계좌를 T001 관리자가 상세·수정·삭제·원문 보기 → 404, 값 불변.
         jdbc.update("INSERT INTO pay_emp_wage (enter_cd, emp_id, wage_type, amount, effective_from, created_by)"

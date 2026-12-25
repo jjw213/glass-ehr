@@ -32,13 +32,15 @@ public class PayrollInputWriter {
     private final WorkPeriodGuard periods;
     private final WorkPeriodStore periodStore;
     private final PayItemService payItems;
+    private final PayRunStore payRuns;
 
     public PayrollInputWriter(PayrollInputStore store, WorkPeriodGuard periods, WorkPeriodStore periodStore,
-            PayItemService payItems) {
+            PayItemService payItems, PayRunStore payRuns) {
         this.store = store;
         this.periods = periods;
         this.periodStore = periodStore;
         this.payItems = payItems;
+        this.payRuns = payRuns;
     }
 
     public enum Outcome { INSERTED, REPLACED, UNCHANGED, CANCELLED, NOTHING }
@@ -133,6 +135,8 @@ public class PayrollInputWriter {
         if ("CALCULATED".equals(stage)) {
             periodStore.changeStage(enterCd, WorkPeriodKind.PAYROLL_MONTH, month, "REVERT", stage,
                     WorkPeriodKind.PAYROLL_MONTH.firstStage(), INVALIDATED, actor, null);
+            // 정기 차수 단계는 급여 월과 함께 움직인다(설계 3.3 D4, #416).
+            payRuns.syncRegularStage(enterCd, month, WorkPeriodKind.PAYROLL_MONTH.firstStage(), actor);
         }
     }
 }

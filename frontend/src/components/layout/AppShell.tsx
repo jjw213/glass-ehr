@@ -39,6 +39,7 @@ import { WorkSiteGeofencesPage } from '../../pages/WorkSiteGeofencesPage';
 import { PayrollInputsPage } from '../../pages/PayrollInputsPage';
 import { PayItemsPage } from '../../pages/PayItemsPage';
 import { PayEmpInfoPage } from '../../pages/PayEmpInfoPage';
+import { PayRunsPage } from '../../pages/PayRunsPage';
 import { AttendanceExceptionsPage } from '../../pages/AttendanceExceptionsPage';
 import { AttendanceClosingPage } from '../../pages/AttendanceClosingPage';
 import { HrStatsPage } from '../../pages/HrStatsPage';
@@ -91,6 +92,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   payrollInputs: PayrollInputsPage,
   payItems: PayItemsPage,
   payEmpInfo: PayEmpInfoPage,
+  payRuns: PayRunsPage,
   attendanceClosing: AttendanceClosingPage,
   hrStats: () => <HrStatsPage />,
   certificates: CertificatesPage,

@@ -1,0 +1,195 @@
+package com.glassehr.payroll;
+
+import java.sql.Date;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.stereotype.Repository;
+
+/** pay_setting·pay_run·pay_run_hist·pay_run_target(V131) 읽기·쓰기. 모든 조회에 법인 조건을 붙인다. 금액 없음. */
+@Repository
+public class PayRunStore {
+
+    static final DateTimeFormatter YYYYMM = DateTimeFormatter.ofPattern("yyyyMM");
+    private static final String COLUMNS = "run_id, pay_month, run_seq, run_kind, run_name, pay_date, calc_mode, stage,"
+            + " target_rule, targets_loaded_at";
+
+    private final JdbcTemplate jdbc;
+
+    public PayRunStore(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** 차수 한 행. targetRule 은 대상자 조건 JSON(공통 target 부품 저장 형식), 없으면 null(귀속월 재직자 전체). */
+    public record Run(long runId, YearMonth payMonth, int runSeq, String runKind, String runName, LocalDate payDate,
+            String calcMode, String stage, String targetRule, LocalDateTime targetsLoadedAt) {
+    }
+
+    /** 고정한 대상자 한 명. 금액·계좌 없음. */
+    public record Target(long empId, LocalDate hireDate, LocalDate retireDate, boolean joined, boolean retired,
+            boolean onLeave) {
+    }
+
+    public record Hist(String action, String fromStage, String toStage, String reason, String actorLoginId,
+            LocalDateTime actedAt) {
+    }
+
+    public Optional<YearMonth> startMonth(String enterCd) {
+        return jdbc.queryForList("SELECT start_month FROM pay_setting WHERE enter_cd = ?", String.class, enterCd)
+                .stream().findFirst().map(s -> YearMonth.parse(s, YYYYMM));
+    }
+
+    public void saveStartMonth(String enterCd, YearMonth month, String actor) {
+        String m = month.format(YYYYMM);
+        int n = jdbc.update("UPDATE pay_setting SET start_month = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
+                + " WHERE enter_cd = ?", m, actor, enterCd);
+        if (n == 0) {
+            jdbc.update("INSERT INTO pay_setting (enter_cd, start_month, updated_by) VALUES (?, ?, ?)", enterCd, m,
+                    actor);
+        }
+    }
+
+    /** 법인 행을 잠가 같은 법인의 차수 만들기·시작 월 변경을 줄 세운다(순번·정기 하나 검사). */
+    public void lockEnter(String enterCd) {
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE", String.class, enterCd);
+    }
+
+    public List<Run> list(String enterCd, YearMonth from, YearMonth to) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM pay_run WHERE enter_cd = ? AND pay_month BETWEEN ? AND ?"
+                + " ORDER BY pay_month DESC, run_seq", PayRunStore::map, enterCd, from.format(YYYYMM),
+                to.format(YYYYMM));
+    }
+
+    public Optional<Run> find(String enterCd, long runId) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM pay_run WHERE enter_cd = ? AND run_id = ?", PayRunStore::map,
+                enterCd, runId).stream().findFirst();
+    }
+
+    public Optional<Run> lock(String enterCd, long runId) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM pay_run WHERE enter_cd = ? AND run_id = ? FOR UPDATE",
+                PayRunStore::map, enterCd, runId).stream().findFirst();
+    }
+
+    public Optional<Run> regular(String enterCd, YearMonth month) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM pay_run WHERE enter_cd = ? AND pay_month = ?"
+                + " AND run_kind = 'REGULAR'", PayRunStore::map, enterCd, month.format(YYYYMM)).stream().findFirst();
+    }
+
+    public int nextSeq(String enterCd, YearMonth month) {
+        Integer max = jdbc.queryForObject("SELECT MAX(run_seq) FROM pay_run WHERE enter_cd = ? AND pay_month = ?",
+                Integer.class, enterCd, month.format(YYYYMM));
+        return max == null ? 1 : max + 1;
+    }
+
+    public long insert(String enterCd, Run r, String actor) {
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            var ps = con.prepareStatement("INSERT INTO pay_run (enter_cd, pay_month, run_seq, run_kind, run_name,"
+                    + " pay_date, calc_mode, stage, target_rule, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    new String[] {"run_id"});
+            ps.setString(1, enterCd);
+            ps.setString(2, r.payMonth().format(YYYYMM));
+            ps.setInt(3, r.runSeq());
+            ps.setString(4, r.runKind());
+            ps.setString(5, r.runName());
+            ps.setDate(6, Date.valueOf(r.payDate()));
+            ps.setString(7, r.calcMode());
+            ps.setString(8, r.stage());
+            ps.setString(9, r.targetRule());
+            ps.setString(10, actor);
+            return ps;
+        }, keys);
+        return keys.getKey().longValue();
+    }
+
+    /** 이름·지급일·대상자 조건 수정. 조건이 바뀌면 부르는 쪽이 명단을 다시 불러온다. */
+    public void update(String enterCd, long runId, String runName, LocalDate payDate, String targetRule,
+            String actor) {
+        jdbc.update("UPDATE pay_run SET run_name = ?, pay_date = ?, target_rule = ?, updated_by = ?,"
+                + " updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND run_id = ?", runName, Date.valueOf(payDate),
+                targetRule, actor, enterCd, runId);
+    }
+
+    public void delete(String enterCd, long runId) {
+        jdbc.update("DELETE FROM pay_run WHERE enter_cd = ? AND run_id = ?", enterCd, runId);
+    }
+
+    public void setStage(String enterCd, long runId, String stage, String actor) {
+        jdbc.update("UPDATE pay_run SET stage = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
+                + " WHERE enter_cd = ? AND run_id = ?", stage, actor, enterCd, runId);
+    }
+
+    /** 귀속월 정기 차수 단계를 급여 월 단계에 맞춘다(정기 차수가 없으면 아무것도 하지 않는다). */
+    public void syncRegularStage(String enterCd, YearMonth month, String stage, String actor) {
+        jdbc.update("UPDATE pay_run SET stage = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
+                + " WHERE enter_cd = ? AND pay_month = ? AND run_kind = 'REGULAR'", stage, actor, enterCd,
+                month.format(YYYYMM));
+    }
+
+    public boolean existsBefore(String enterCd, YearMonth month) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_run WHERE enter_cd = ? AND pay_month < ?",
+                Integer.class, enterCd, month.format(YYYYMM));
+        return n != null && n > 0;
+    }
+
+    public void addHist(String enterCd, long runId, String action, String from, String to, String reason,
+            String actor, Long actorEmpId) {
+        jdbc.update("INSERT INTO pay_run_hist (enter_cd, run_id, action, from_stage, to_stage, reason,"
+                + " actor_login_id, actor_emp_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", enterCd, runId, action, from, to,
+                reason, actor, actorEmpId);
+    }
+
+    public List<Hist> history(String enterCd, long runId) {
+        return jdbc.query("SELECT action, from_stage, to_stage, reason, actor_login_id, acted_at FROM pay_run_hist"
+                + " WHERE enter_cd = ? AND run_id = ? ORDER BY acted_at DESC, hist_id DESC",
+                (rs, i) -> new Hist(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getString(5), rs.getTimestamp(6).toLocalDateTime()), enterCd, runId);
+    }
+
+    public List<Target> targets(String enterCd, long runId) {
+        return jdbc.query("SELECT emp_id, hire_date, retire_date, joined_yn, retired_yn, on_leave_yn"
+                + " FROM pay_run_target WHERE enter_cd = ? AND run_id = ? ORDER BY emp_id",
+                (rs, i) -> new Target(rs.getLong(1), rs.getDate(2).toLocalDate(), toLocalDate(rs.getDate(3)),
+                        "Y".equals(rs.getString(4)), "Y".equals(rs.getString(5)), "Y".equals(rs.getString(6))),
+                enterCd, runId);
+    }
+
+    /** 명단을 지우고 다시 넣는다(다시 불러오기). */
+    public void replaceTargets(String enterCd, long runId, List<Target> targets) {
+        jdbc.update("DELETE FROM pay_run_target WHERE enter_cd = ? AND run_id = ?", enterCd, runId);
+        jdbc.batchUpdate("INSERT INTO pay_run_target (enter_cd, run_id, emp_id, hire_date, retire_date, joined_yn,"
+                + " retired_yn, on_leave_yn) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", targets, 500, (ps, t) -> {
+                    ps.setString(1, enterCd);
+                    ps.setLong(2, runId);
+                    ps.setLong(3, t.empId());
+                    ps.setDate(4, Date.valueOf(t.hireDate()));
+                    ps.setDate(5, t.retireDate() == null ? null : Date.valueOf(t.retireDate()));
+                    ps.setString(6, t.joined() ? "Y" : "N");
+                    ps.setString(7, t.retired() ? "Y" : "N");
+                    ps.setString(8, t.onLeave() ? "Y" : "N");
+                });
+        jdbc.update("UPDATE pay_run SET targets_loaded_at = SYSTIMESTAMP WHERE enter_cd = ? AND run_id = ?", enterCd,
+                runId);
+    }
+
+    private static Run map(ResultSet rs, int i) throws SQLException {
+        Timestamp loaded = rs.getTimestamp("targets_loaded_at");
+        return new Run(rs.getLong("run_id"), YearMonth.parse(rs.getString("pay_month"), YYYYMM), rs.getInt("run_seq"),
+                rs.getString("run_kind"), rs.getString("run_name"), rs.getDate("pay_date").toLocalDate(),
+                rs.getString("calc_mode"), rs.getString("stage"), rs.getString("target_rule"),
+                loaded == null ? null : loaded.toLocalDateTime());
+    }
+
+    private static LocalDate toLocalDate(Date d) {
+        return d == null ? null : d.toLocalDate();
+    }
+}
