@@ -49,6 +49,12 @@ export function addMonths(ym: string, n: number): string {
   return `${String(Math.floor(t / 12)).padStart(4, '0')}-${String((t % 12) + 1).padStart(2, '0')}`;
 }
 
+/** 귀속월 말일(YYYY-MM-DD). 서버 PayRunService.loadTargets 가 대상자 조건을 이 날짜로 본다. */
+export function monthEnd(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+}
+
 export function validatePayRun(f: PayRunSave, startMonth: string | null): string | null {
   if (!/^\d{4}-\d{2}$/.test(f.payMonth)) return '귀속월을 골라 주세요';
   if (startMonth && f.payMonth < startMonth) return `급여 시작 귀속월(${startMonth}) 전 달은 차수를 만들 수 없어요`;

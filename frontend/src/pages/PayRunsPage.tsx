@@ -3,7 +3,7 @@ import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import {
-  CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, payRunApi, validatePayRun,
+  CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
   type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind,
 } from '../api/payRuns';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
@@ -339,7 +339,11 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
               {' '}대상자 조건 지정 (끄면 귀속월 재직자 전체)
             </label>
             {editing.useRule && (
-              <TargetRuleEditor value={f.targetRule ?? EMPTY_TARGET_RULE} onChange={(r) => set({ targetRule: r })} date={`${f.payMonth}-01`} />
+              <>
+                {/* 명단은 귀속월 말일 기준으로 조건을 본다(PayRunService.loadTargets). 미리보기도 같은 날짜로 맞춘다. */}
+                <TargetRuleEditor value={f.targetRule ?? EMPTY_TARGET_RULE} onChange={(r) => set({ targetRule: r })} date={monthEnd(f.payMonth)} />
+                <p className="sm">미리보기는 귀속월 말일 기준이에요. 월 중 퇴사자는 저장할 때 마지막 재직일 기준으로 조건을 봐서 명단에 들어갈 수 있어요.</p>
+              </>
             )}
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <div className="form__actions">

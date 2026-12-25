@@ -134,6 +134,9 @@ public class TestAuthUsers {
                     Set.of(HEAD_DEPT, HEAD_SUB_DEPT), ip));
             case "record1" -> Optional.of(new AuthUser("T001", C001, C001, "record1", null, Set.of("RECORD_ADMIN"),
                     Set.of(Permission.ATTENDANCE_RECORD_POLICY_ADMIN), Set.of(), ip));
+            // 급여 차수 담당만(#416): 사원 전체 조회 권한 없이 PAYROLL_CLOSE 하나.
+            case "payclose1" -> Optional.of(new AuthUser("T001", C001, C001, "payclose1", null, Set.of("PAY_CLOSE"),
+                    Set.of(Permission.PAYROLL_CLOSE), Set.of(), ip));
             default -> Optional.empty();
         };
     }

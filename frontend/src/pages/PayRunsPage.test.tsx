@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addMonths, createMockPayRunApi, validatePayRun, type PayRunSave } from '../api/payRuns';
+import { addMonths, createMockPayRunApi, monthEnd, validatePayRun, type PayRunSave } from '../api/payRuns';
 import { navGroupsFor } from '../nav';
 import { PayRunManager } from './PayRunsPage';
 
@@ -123,6 +123,10 @@ describe('PayRunManager', () => {
   it('기본 조회 기간 밖 귀속월 차수도 조회 기간을 바꿔 다시 열 수 있다', async () => {
     expect(addMonths('2099-01', -1)).toBe('2098-12');
     expect(addMonths('2099-12', 1)).toBe('2100-01');
+    // 미리보기 기준일은 명단 산정과 같은 귀속월 말일(윤년 2월 포함)
+    expect(monthEnd('2096-02')).toBe('2096-02-29');
+    expect(monthEnd('2099-02')).toBe('2099-02-28');
+    expect(monthEnd('2099-04')).toBe('2099-04-30');
     const api = createMockPayRunApi();
     await api.saveSetting({ startMonth: '2098-01' });
     await api.create(save({ payMonth: '2098-01', runName: '오래된 정기', payDate: '2098-01-25' }));
