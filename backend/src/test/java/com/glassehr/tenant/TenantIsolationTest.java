@@ -1273,6 +1273,35 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 급여_기초_데이터는_다른_고객사_묶음을_보거나_되돌릴_수_없다() throws Exception {
+        // #422: T002 법인의 기초 데이터(올해 누계)와 그 가져오기 묶음을 T001 관리자가 안내 개수·묶음 목록에서 보거나 되돌리지 못한다(404).
+        jdbc.update("INSERT INTO pay_opening_month (enter_cd, emp_id, pay_month, taxable, created_by)"
+                + " VALUES (?, ?, '209801', 1, ?)", other, otherEmp, otherId);
+        jdbc.update("INSERT INTO import_batch (enter_cd, target, file_name, row_count, status, created_by, created_at)"
+                + " VALUES (?, 'PAY_OPENING_MONTH', 'it-opening-b.csv', 1, 'APPLIED', ?, SYSTIMESTAMP)", other, otherId);
+        Long batchId = jdbc.queryForObject("SELECT MAX(batch_id) FROM import_batch WHERE enter_cd = ?"
+                + " AND target = 'PAY_OPENING_MONTH'", Long.class, other);
+        try {
+            Cookie t1 = session("T001", A, adminId);
+            mvc.perform(get("/api/pay-opening/readiness").cookie(t1)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.openingMonths").value(0));
+            assertThat(body(mvc.perform(get("/api/pay-opening/months/import/batches").cookie(t1))
+                    .andExpect(status().isOk()))).doesNotContain("it-opening-b.csv");
+            mvc.perform(csrf(post("/api/pay-opening/months/import/batches/" + batchId + "/undo")).cookie(t1))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(post("/api/pay-opening/wages/import/batches/" + batchId + "/undo")).cookie(t1))
+                    .andExpect(status().isNotFound());
+            assertThat(jdbc.queryForObject("SELECT status FROM import_batch WHERE batch_id = ?", String.class,
+                    batchId)).isEqualTo("APPLIED");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_opening_month WHERE enter_cd = ?",
+                    Integer.class, other)).isEqualTo(1);
+        } finally {
+            jdbc.update("DELETE FROM import_batch WHERE batch_id = ?", batchId);
+            jdbc.update("DELETE FROM pay_opening_month WHERE enter_cd = ?", other);
+        }
+    }
+
+    @Test
     void 근태_정정은_다른_고객사_사원에게_직권으로_넣거나_이력을_볼_수_없다() throws Exception {
         // #32: T001 관리자가 T002 법인 사원 번호로 직권 정정·이력 조회 → 없는 사원(404), 행이 생기지 않는다.
         Cookie t1 = session("T001", A, adminId);

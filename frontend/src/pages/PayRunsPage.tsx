@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
+import { PayOpeningCard } from '../components/PayOpeningCard';
+import { payOpeningApi } from '../api/payOpening';
 import {
   CALCULABLE, CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
   type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind,
@@ -29,8 +31,16 @@ export function PayRunsPage() {
       </>
     );
   }
-  return <PayRunManager api={payRunApi} toast={toast} canWrite={canScreen(me.screens, 'payRuns', 'WRITE')}
-    canDelete={canScreen(me.screens, 'payRuns', 'DELETE')} canRevert={me.permissions.includes('PAYROLL_CLOSE_REVERT')} />;
+  const canWrite = canScreen(me.screens, 'payRuns', 'WRITE');
+  const canDelete = canScreen(me.screens, 'payRuns', 'DELETE');
+  return (
+    <>
+      <PayRunManager api={payRunApi} toast={toast} canWrite={canWrite} canDelete={canDelete}
+        canRevert={me.permissions.includes('PAYROLL_CLOSE_REVERT')} />
+      {/* #422: 급여 준비 순서 안내와 중간 구독 기초 데이터 가져오기 */}
+      <PayOpeningCard api={payOpeningApi} canWrite={canWrite} canDelete={canDelete} />
+    </>
+  );
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);

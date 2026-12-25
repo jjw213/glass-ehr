@@ -42,6 +42,8 @@ class ModuleReadOnlyCoverageTest {
     private static final Set<String> WRITE_FLOW = Set.of("EmployeeImportController.preview",
             "DataImportController.preview", "ExternalAttendanceController.preview",
             "WorkSummaryOverrideController.preview", "PayEmpInfoController.importPreview",
+            // 급여 기초 데이터 가져오기 미리보기(#422)
+            "PayOpeningController.preview",
             // 급여 차수 계산(#417): 경로는 calculate 지만 계산 결과(pay_result)를 지우고 다시 저장하는 쓰기
             "PayRunController.calculate");
 
