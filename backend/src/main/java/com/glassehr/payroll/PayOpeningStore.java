@@ -48,13 +48,7 @@ public class PayOpeningStore {
                 .map(PayOpeningStore::parse);
     }
 
-    /** 그 귀속월에 기초 데이터(올해 누계)가 있는가 — 같은 달에 차수를 만들지 못하게 한다. */
-    public boolean monthExists(String enterCd, YearMonth month) {
-        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_opening_month WHERE enter_cd = ? AND pay_month = ?",
-                Integer.class, enterCd, ym(month));
-        return n != null && n > 0;
-    }
-
+    /** 그 사원·귀속월에 기초 데이터(올해 누계)가 이미 있는가. */
     public boolean monthExists(String enterCd, long empId, YearMonth month) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_opening_month WHERE enter_cd = ? AND emp_id = ?"
                 + " AND pay_month = ?", Integer.class, enterCd, empId, ym(month));
