@@ -296,6 +296,26 @@ class OpsTenantManageOracleTest {
     }
 
     @Test
+    void 과거_빈_기간_뒤_정상_사용_중에_시작일을_미루면_새로_빈_날만_따로_남긴다() throws Exception {
+        // #430 리뷰: 옛 빈 기간(오늘-40 ~ 오늘-31) 뒤 오늘-30부터 쓰는 중에(같은 날 껐다 켠 경우 포함) 시작일을
+        // 오늘+5로 미루면, 정상 사용한 오늘-30 ~ 어제는 빈 기간에 넣지 않고 오늘 ~ 오늘+4만 새로 남긴다.
+        Cookie ops = opsSession();
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        jdbc.update("UPDATE tenant_module SET enabled = 'Y', started_at = ?, ends_at = NULL, disabled_on = NULL"
+                + " WHERE tenant_id = ? AND module_id = 'attendance'", java.sql.Date.valueOf(today.minusDays(30)),
+                tenant);
+        jdbc.update("INSERT INTO tenant_module_gap (tenant_id, module_id, off_from, off_to)"
+                + " VALUES (?, 'attendance', ?, ?)", tenant, java.sql.Date.valueOf(today.minusDays(40)),
+                java.sql.Date.valueOf(today.minusDays(31)));
+        String gapSql = "SELECT TO_CHAR(off_from, 'YYYY-MM-DD') || '~' || TO_CHAR(off_to, 'YYYY-MM-DD')"
+                + " FROM tenant_module_gap WHERE tenant_id = ? AND module_id = 'attendance' ORDER BY off_from";
+        putModule(ops, "attendance", "{\"enabled\":true,\"startedAt\":\"" + today.plusDays(5) + "\"}")
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForList(gapSql, String.class, tenant)).containsExactly(
+                today.minusDays(40) + "~" + today.minusDays(31), today + "~" + today.plusDays(4));
+    }
+
+    @Test
     void 고객사_상세에_법인_사원_수_최근_로그인_모듈이_나오고_조회도_기록된다() throws Exception {
         customerLogin().andExpect(status().isOk());
         Cookie ops = opsSession();

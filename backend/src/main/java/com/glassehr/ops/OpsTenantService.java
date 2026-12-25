@@ -308,17 +308,27 @@ public class OpsTenantService {
         LocalDate runningSince = rows.isEmpty() ? null : rows.get(0)[0];
         LocalDate last = rows.isEmpty() ? null : rows.get(0)[1];
         if (last == null || !last.isBefore(today)) {
-            // 쓰는 중(재구독 뒤 포함)에 시작일을 뒤로 미루면, 옛 시작일 ~ 새 시작일 전날도 쓰지 않는 기간이 된다.
-            // 재구독 전 빈 기간(가장 최근 것)이 이미 끝났더라도(어제까지) 새 시작일 전날까지 늘린다(#430 리뷰).
+            // 쓰는 중(재구독 뒤 포함)에 시작일을 뒤로 미루면, 새로 쓰지 않게 된 날 = max(옛 시작일, 오늘) ~ 새 시작일 전날.
+            // 오늘 전은 실제로 켜져 있던 날이라 빈 기간에 넣지 않는다. 가장 최근 빈 기간이 그 바로 전날에 끝나 현재 구독에
+            // 이어질 때만 늘리고, 아니면(과거 빈 기간 뒤 정상 사용) 새로 빈 날만 따로 남긴다(#430 리뷰).
             // 재구독한 적이 없으면(빈 기간 없음) 남길 것이 없다 — 첫 시작일 전은 원래 집계 대상이 아니다.
-            if (runningSince != null && start.isAfter(runningSince)) {
+            // (끝이 오늘 이후인 빈 기간은 위에서 처리하고 돌아갔으므로 남은 빈 기간은 모두 어제까지 끝나 겹치지 않는다.)
+            LocalDate newFrom = runningSince == null || runningSince.isBefore(today) ? today : runningSince;
+            LocalDate newTo = start.minusDays(1);
+            if (runningSince != null && !newTo.isBefore(newFrom)) {
                 List<LocalDate[]> latest = jdbc.query("SELECT off_from, off_to FROM tenant_module_gap"
                         + " WHERE tenant_id = ? AND module_id = ? ORDER BY off_from DESC",
                         (rs, i) -> new LocalDate[] { day(rs.getDate(1)), day(rs.getDate(2)) }, tenantId, moduleId);
-                if (!latest.isEmpty() && latest.get(0)[1].isBefore(start.minusDays(1))) {
+                if (latest.isEmpty()) {
+                    return;
+                }
+                if (latest.get(0)[1].equals(newFrom.minusDays(1))) {
                     jdbc.update("UPDATE tenant_module_gap SET off_to = ? WHERE tenant_id = ? AND module_id = ?"
-                            + " AND off_from = ?", Date.valueOf(start.minusDays(1)), tenantId, moduleId,
+                            + " AND off_from = ?", Date.valueOf(newTo), tenantId, moduleId,
                             Date.valueOf(latest.get(0)[0]));
+                } else {
+                    jdbc.update("INSERT INTO tenant_module_gap (tenant_id, module_id, off_from, off_to)"
+                            + " VALUES (?, ?, ?, ?)", tenantId, moduleId, Date.valueOf(newFrom), Date.valueOf(newTo));
                 }
             }
             return; // 끝난 적 없음·아직 쓰는 중
