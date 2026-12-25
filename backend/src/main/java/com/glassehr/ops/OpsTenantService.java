@@ -279,6 +279,25 @@ public class OpsTenantService {
      * 다시 켜지는 날 = 새 시작일이 오늘 뒤면 그날, 아니면 오늘(시작일을 생략하면 옛 시작일이 그대로 남기 때문).
      */
     private void recordGap(String tenantId, String moduleId, LocalDate start, LocalDate today) {
+        LocalDate reopen = start.isAfter(today) ? start : today;
+        // 미래 시작일로 재구독하면서 미리 남긴 빈 기간(끝이 오늘 이후)이 있으면, 시작일이 바뀐 만큼 그 끝을 다시 맞춘다.
+        // 시작일을 앞당겼는데 옛 빈 기간을 두면 실제로 켜진 날의 출퇴근까지 집계에서 빠진다(#430 리뷰).
+        List<LocalDate> pending = jdbc.query("SELECT off_from FROM tenant_module_gap WHERE tenant_id = ?"
+                + " AND module_id = ? AND off_to >= ?", (rs, i) -> day(rs.getDate(1)), tenantId, moduleId,
+                Date.valueOf(today));
+        if (!pending.isEmpty()) {
+            for (LocalDate from : pending) {
+                if (reopen.minusDays(1).isBefore(from)) {
+                    jdbc.update("DELETE FROM tenant_module_gap WHERE tenant_id = ? AND module_id = ? AND off_from = ?",
+                            tenantId, moduleId, Date.valueOf(from));
+                } else {
+                    jdbc.update("UPDATE tenant_module_gap SET off_to = ? WHERE tenant_id = ? AND module_id = ?"
+                            + " AND off_from = ?", Date.valueOf(reopen.minusDays(1)), tenantId, moduleId,
+                            Date.valueOf(from));
+                }
+            }
+            return;
+        }
         List<LocalDate> lastOn = jdbc.query("SELECT enabled, started_at, ends_at, disabled_on FROM tenant_module"
                 + " WHERE tenant_id = ? AND module_id = ?", (rs, i) -> DbTenantModuleResolver.lastOnDay(
                         "Y".equals(rs.getString("enabled")), day(rs.getDate("started_at")), day(rs.getDate("ends_at")),
@@ -288,7 +307,7 @@ public class OpsTenantService {
             return; // 끝난 적 없음·아직 쓰는 중
         }
         LocalDate offFrom = last.plusDays(1);
-        LocalDate offTo = (start.isAfter(today) ? start : today).minusDays(1);
+        LocalDate offTo = reopen.minusDays(1);
         if (offTo.isBefore(offFrom)) {
             return;
         }
