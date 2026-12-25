@@ -121,7 +121,9 @@ class ModuleReadOnlyCoverageTest {
                 // 발급 문서 진위 확인(파일 해시 대조)
                 "DocumentController.verify",
                 // 타각 좌표 원문 열람 — 열람 기록만 남긴다
-                "PunchLogController.location");
+                "PunchLogController.location",
+                // 근태 실적 기준 적용 인원·겹침 계산(저장 없음)
+                "AttendanceRecordPolicyController.coverage");
         assertThat(changesState).isEmpty();
     }
 }

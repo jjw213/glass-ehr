@@ -355,3 +355,4 @@
 - 2026-12-25: PR #438 리뷰·CI 반영 — Oracle 통합 테스트 스키마(`OracleItSchemaConfig`)에 V128 적용 추가(ORA-00904 수정), 급여 연계 자료 다운로드에 `@PrivacyAudit(EMP_LIST, DOWNLOAD)`를 붙여 로그인 안 함·권한 없음 거부도 DENIED 로그로 남김. 백엔드 테스트 통과(Oracle 통합 로컬 건너뜀).
 - 2026-12-25: PR #439 리뷰·CI 반영 — `OracleItSchemaConfig`에 V129 적용 추가(ORA-00904 수정), 운영자가 날짜 없이 모듈을 끄면 기존 시작일을 보존해 읽기 전용 기간이 사라지지 않게 함(`OpsTenantService.setModule`). 백엔드 테스트 통과(Oracle 통합 로컬 건너뜀).
 - 2026-12-25: PR #439 리뷰 반영 — 읽기 전용 화면에서도 데이터를 바꾸지 않는 primary 버튼(월 마감 급여 연계 자료 내려받기, 근태 예외·유형 신청 새로 고침, 메뉴 변경 이력·계정 접근 조회)은 보이도록 `queryPrimary` 지정, 테스트 추가. 프론트 테스트·tsc·build 통과.
+- 2026-12-25: PR #439 리뷰 반영 — 근태 실적 기준 적용 범위 조회(`POST /api/attendance/record-policies/coverage`)에 `@ReadOnlyQuery`(읽기 전용에서도 적용 인원·겹침 조회), 메시지 모듈 읽기 전용이면 메시지 화면의 자동 읽음 처리·입력칸을 끔. 백엔드 auth·attendance, 프론트 전체 테스트·lint·build 통과.
