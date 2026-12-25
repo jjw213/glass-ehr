@@ -130,12 +130,7 @@ public class EmployeeImportTarget implements ImportTarget<EmployeeCreateRequest>
                     .toList();
             beanErrors.forEach(row::error);
             if (parsedOk && beanErrors.isEmpty()) {
-                checkSite(enterCd, req.siteCode(), row);
-                try {
-                    employees.checkCreate(enterCd, req);
-                } catch (EmployeeException e) {
-                    row.error(e.getMessage());
-                }
+                checkNewEmployee(enterCd, req, row);
             }
             if (req.rrn() != null) {
                 Integer first = rrnRows.putIfAbsent(req.rrn(), row.rowNo());
@@ -159,6 +154,18 @@ public class EmployeeImportTarget implements ImportTarget<EmployeeCreateRequest>
         } catch (IllegalArgumentException e) {
             row.error(e.getMessage()); // Rrn.parse 메시지에는 값이 없다
             return null;
+        }
+    }
+
+    /**
+     * 형식 검사를 통과한 입사 등록 한 행의 사업장·명부 검사(저장 없음). 일괄 발령 가져오기의 신규 입사자 행(#447)도 같은 검사를 쓴다.
+     */
+    public void checkNewEmployee(String enterCd, EmployeeCreateRequest req, ImportRow row) {
+        checkSite(enterCd, req.siteCode(), row);
+        try {
+            employees.checkCreate(enterCd, req);
+        } catch (EmployeeException e) {
+            row.error(e.getMessage());
         }
     }
 

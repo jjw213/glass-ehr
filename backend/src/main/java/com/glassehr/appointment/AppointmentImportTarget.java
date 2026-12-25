@@ -15,7 +15,11 @@ import com.glassehr.dataimport.ImportColumn;
 import com.glassehr.dataimport.ImportRow;
 import com.glassehr.dataimport.ImportTarget;
 import com.glassehr.dataimport.ImportTarget.UndoItem;
+import com.glassehr.appointment.AppointmentDtos.NewHireRequest;
 import com.glassehr.employee.Employee;
+import com.glassehr.employee.EmployeeDtos.EmployeeCreateRequest;
+import com.glassehr.employee.EmployeeException;
+import com.glassehr.employee.EmployeeImportTarget;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.employee.RequestActor;
 import com.glassehr.org.OrgWriteLock;
@@ -25,11 +29,13 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -48,6 +54,9 @@ import org.springframework.stereotype.Component;
  *       (AppointmentHistory) 입사 발령 없이 넣은 지난 전보·승진의 이전 값이 틀어진다.</li>
  *   <li>사원 현재 정보와 일치 검사: 한 사원의 마지막 행까지 반영한 소속·직급·직책·재직상태가 사원의 지금 값과 같아야 한다.
  *       다르면 그 사원의 마지막 행을 오류로 막는다(가져오기가 사원 현재 정보를 바꾸지 않게).</li>
+ *   <li>신규 입사자(#447): 사번이 비어 있고 발령유형이 입사인 행은 신규 입사자 칸으로 사원을 만들고(#446 신규 입사 발령과 같은 경로)
+ *       그 입사 발령을 확정한다. 다른 행과 같은 확정 트랜잭션이고, 묶음 되돌리기 때 함께 만든 사원도 지운다
+ *       (다른 데이터가 붙었으면 거부). 같은 파일 안 성명+생년월일이 같은 신규 입사자는 경고한다.</li>
  * </ul>
  * 법인은 세션 현재 법인만 쓴다. 다른 법인 사번은 없는 사번과 같다.
  */
@@ -56,7 +65,8 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
 
     public static final String KEY = "APPOINTMENT";
 
-    static final ImportColumn EMP_NO = col("사번", true, "이미 등록된 사원의 사번", "S0120260001", true);
+    static final ImportColumn EMP_NO = new ImportColumn("사번", false,
+            "이미 등록된 사원은 필수. 신규 입사자(발령유형 입사)는 비우고 아래 신규 입사자 칸을 써 주세요", "S0120260001", true);
     static final ImportColumn TYPE = col("발령유형", true, "공통코드 발령유형의 코드 또는 이름", "HIRE", true);
     static final ImportColumn DATE = col("발령일", true, "YYYY-MM-DD. 오늘 이전 날짜만", "2020-03-02", true);
     static final ImportColumn DEPT_ID = col("발령후부서ID", false, "입사·전보 발령은 필수(숫자)", "10", false);
@@ -71,16 +81,44 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
     static final ImportColumn RETIRE_REASON = col("퇴직사유", false, "공통코드 퇴직사유의 코드 또는 이름. 퇴직 발령만", "",
             false);
 
-    static final List<ImportColumn> COLUMNS = List.of(EMP_NO, TYPE, DATE, DEPT_ID, GRADE, TITLE, REASON, LEAVE_START,
-            LEAVE_END, LEAVE_TYPE, RETIRE_REASON);
+    // 신규 입사자 칸(#447). 사번을 비운 입사 발령 행에만 쓴다. 근로자 명부 항목은 사원 일괄 등록과 같은 이름·규칙이고,
+    // 입사일은 발령일, 소속·직급·직책은 발령후 칸을 쓴다. 주민등록번호는 받지 않는다(인사정보의 보호 흐름에서 입력, #446과 같음).
+    static final ImportColumn SITE_CODE = newHire("사업장코드", "필수. 사업장 코드", false);
+    static final ImportColumn NAME = newHire("성명", "필수", true);
+    static final ImportColumn GENDER = newHire("성별(M/F)", "필수. M 또는 F", false);
+    static final ImportColumn BIRTH_DATE = newHire("생년월일", "필수. YYYY-MM-DD", false);
+    static final ImportColumn ADDRESS = newHire("주소", "필수. 쉼표가 있으면 칸 전체를 따옴표로 감싸 주세요", false);
+    static final ImportColumn JOB_DESCRIPTION = newHire("종사업무", "필수", false);
+    static final ImportColumn EMPLOYMENT_TYPE = newHire("고용형태코드", "필수. 공통코드 고용형태의 코드 또는 이름", false);
+    static final ImportColumn WORK_LOCATION = newHire("근무지코드", "공통코드 근무지의 코드 또는 이름", false);
+    static final ImportColumn CONTRACT_START = newHire("계약시작일", "YYYY-MM-DD. 기간제는 필수", false);
+    static final ImportColumn CONTRACT_END = newHire("계약종료일", "YYYY-MM-DD. 기간제는 필수", false);
+    static final ImportColumn WEEKLY_MINUTES = newHire("1주소정근로시간(분)", "분 단위 정수", false);
+
+    static final List<ImportColumn> NEW_HIRE_COLUMNS = List.of(SITE_CODE, NAME, GENDER, BIRTH_DATE, ADDRESS,
+            JOB_DESCRIPTION, EMPLOYMENT_TYPE, WORK_LOCATION, CONTRACT_START, CONTRACT_END, WEEKLY_MINUTES);
+
+    static final List<ImportColumn> COLUMNS = java.util.stream.Stream.concat(
+            java.util.stream.Stream.of(EMP_NO, TYPE, DATE, DEPT_ID, GRADE, TITLE, REASON, LEAVE_START, LEAVE_END,
+                    LEAVE_TYPE, RETIRE_REASON),
+            NEW_HIRE_COLUMNS.stream()).toList();
 
     private static ImportColumn col(String label, boolean required, String description, String example,
             boolean shown) {
         return new ImportColumn(label, required, required ? "필수. " + description : description, example, shown);
     }
 
-    /** 검사를 통과한 한 행: 사원과 발령 등록 요청. */
-    public record Item(long empId, String empNo, AppointmentRequest request) {
+    private static ImportColumn newHire(String label, String description, boolean shown) {
+        return new ImportColumn(label, false, "신규 입사자만(사번을 비운 입사 행). " + description, "", shown);
+    }
+
+    /**
+     * 검사를 통과한 한 행: 사원과 발령 등록 요청. 신규 입사자 행(#447)은 empId·empNo 가 null 이고 newHire 에 사원 정보가 있다.
+     */
+    public record Item(Long empId, String empNo, AppointmentRequest request, EmployeeCreateRequest newHire) {
+        public Item(long empId, String empNo, AppointmentRequest request) {
+            this(Long.valueOf(empId), empNo, request, null);
+        }
     }
 
     private final AppointmentService appointments;
@@ -90,19 +128,21 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
     private final Validator validator;
     private final OrgWriteLock orgLock;
     private final JdbcTemplate jdbc;
+    private final EmployeeImportTarget employeeImports;
     private final Clock clock;
 
     @Autowired
     public AppointmentImportTarget(AppointmentService appointments, EmployeeRepository employees,
             AppointmentTypeRules apptTypes, CommonCodeRepository codes, Validator validator, OrgWriteLock orgLock,
-            JdbcTemplate jdbc) {
-        this(appointments, employees, apptTypes, codes, validator, orgLock, jdbc,
+            JdbcTemplate jdbc, EmployeeImportTarget employeeImports) {
+        this(appointments, employees, apptTypes, codes, validator, orgLock, jdbc, employeeImports,
                 Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     AppointmentImportTarget(AppointmentService appointments, EmployeeRepository employees,
             AppointmentTypeRules apptTypes, CommonCodeRepository codes, Validator validator, OrgWriteLock orgLock,
-            JdbcTemplate jdbc, Clock clock) {
+            JdbcTemplate jdbc, EmployeeImportTarget employeeImports, Clock clock) {
+        this.employeeImports = employeeImports;
         this.appointments = appointments;
         this.employees = employees;
         this.apptTypes = apptTypes;
@@ -153,6 +193,8 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
         ImportCodes codeOf = new ImportCodes(codes, enterCd);
         LocalDate today = LocalDate.now(clock);
         Map<String, Optional<EmpState>> byNo = new LinkedHashMap<>();
+        Map<String, Integer> newHirePeople = new HashMap<>();
+        int[] newHires = new int[1]; // 오류 없는 신규 입사자 행 수
         return new Checker<>() {
             @Override
             public Item check(ImportRow row) {
@@ -165,8 +207,12 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
                         row.date(LEAVE_START), row.date(LEAVE_END),
                         codeOf.resolve(row, RETIRE_REASON, CodeGroups.RETIREMENT_REASON, "퇴직사유"),
                         codeOf.resolve(row, LEAVE_TYPE, CodeGroups.LEAVE_OF_ABSENCE_TYPE, "휴직 유형"));
-                if (empNo == null) {
-                    row.error("사번을 써 주세요");
+                boolean newHireCells = NEW_HIRE_COLUMNS.stream().anyMatch(c -> row.text(c) != null);
+                if (empNo == null && !newHireCells) {
+                    row.error("사번을 써 주세요. 신규 입사자는 사번을 비우고 입사 발령과 신규 입사자 칸을 써 주세요");
+                }
+                if (empNo != null && newHireCells) {
+                    row.error("사번이 있는 행에는 신규 입사자 칸(성명 등)을 비워 주세요. 신규 입사자는 사번을 비워 주세요");
                 }
                 if (row.errors().isEmpty()) {
                     validator.validate(req).stream().map(ConstraintViolation::getMessage).sorted()
@@ -184,6 +230,20 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
                         row.error("사용하지 않는 발령유형이에요: " + typeCode);
                     }
                     type = code.map(ApptCode::type).orElse(null);
+                }
+                if (empNo == null) {
+                    if (!row.errors().isEmpty() || type == null) {
+                        return null;
+                    }
+                    if (type != AppointmentType.HIRE) {
+                        row.error("사번을 비울 수 있는 건 신규 입사자의 입사 발령뿐이에요. 기존 사원은 사번을 써 주세요");
+                        return null;
+                    }
+                    EmployeeCreateRequest emp = newHire(enterCd, codeOf, row, req, newHirePeople);
+                    if (row.errors().isEmpty()) {
+                        newHires[0]++;
+                    }
+                    return new Item(null, null, req, emp);
                 }
                 EmpState st = empNo == null ? null : byNo.computeIfAbsent(empNo, no -> load(enterCd, no)).orElse(null);
                 if (empNo != null && st == null) {
@@ -209,7 +269,42 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
                     o.filter(st -> !st.broken && st.fromFile).ifPresent(AppointmentImportTarget::matchCurrent);
                 }
             }
+
+            /** 확정하면 함께 만들 신규 사원 수(#447, 오류 없는 신규 입사자 행). 기존 사원 발령은 전체 행 수로 보인다. */
+            @Override
+            public List<String> summary() {
+                return newHires[0] == 0 ? List.of() : List.of("신규 사원 " + newHires[0] + "명 생성");
+            }
         };
+    }
+
+    /**
+     * 신규 입사자 행(#447): 사번을 비운 입사 발령. 사원 정보 형식·명부 검사는 사원 일괄 등록과 같은 검사
+     * ({@link EmployeeImportTarget#checkNewEmployee})를 쓰고, 입사일은 발령일로 둔다(#446 과 같음). 소속·직급·직책은 발령 칸에만 쓴다.
+     * 같은 파일 안에서 성명+생년월일이 같은 신규 입사자는 같은 사람을 두 번 올렸을 수 있어 경고한다(동명이인이 있을 수 있어 막지는 않음).
+     */
+    private EmployeeCreateRequest newHire(String enterCd, ImportCodes codeOf, ImportRow row, AppointmentRequest req,
+            Map<String, Integer> people) {
+        EmployeeCreateRequest emp = new EmployeeCreateRequest(row.text(SITE_CODE), row.text(NAME), row.text(GENDER),
+                row.date(BIRTH_DATE), row.text(ADDRESS), null, row.text(JOB_DESCRIPTION), null, req.effectiveDate(),
+                null, row.date(CONTRACT_START), row.date(CONTRACT_END),
+                codeOf.resolve(row, EMPLOYMENT_TYPE, CodeGroups.EMPLOYMENT_TYPE, "고용형태"),
+                row.integer(WEEKLY_MINUTES),
+                codeOf.resolve(row, WORK_LOCATION, CodeGroups.WORK_LOCATION, "근무지"), null, null, null, null, null,
+                null);
+        if (row.errors().isEmpty()) {
+            validator.validate(emp).stream().map(ConstraintViolation::getMessage).sorted().forEach(row::error);
+        }
+        if (row.errors().isEmpty()) {
+            employeeImports.checkNewEmployee(enterCd, emp, row);
+        }
+        if (emp.name() != null && emp.birthDate() != null) {
+            Integer first = people.putIfAbsent(emp.name() + "\u0000" + emp.birthDate(), row.rowNo());
+            if (first != null) {
+                row.warn(first + "행과 성명·생년월일이 같아요. 같은 사람을 두 번 올리지 않았는지 확인해 주세요");
+            }
+        }
+        return emp;
     }
 
     private Optional<EmpState> load(String enterCd, String empNo) {
@@ -292,6 +387,20 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
 
     @Override
     public Applied apply(String enterCd, Item item, RequestActor actor) {
+        if (item.newHire() != null) {
+            // 신규 입사자(#447): 사원 + 입사 발령을 #446 과 같은 경로로 만들고 바로 확정한다. 같은 확정 트랜잭션이라 실패하면 모두 되돌린다.
+            try {
+                AppointmentView created = appointments.createNewHire(enterCd,
+                        new NewHireRequest(item.newHire(), item.request()), actor);
+                AppointmentView v = appointments.confirm(enterCd, created.apptId());
+                String empNo = employees.findByEnterCdAndEmpId(enterCd, v.empId()).map(Employee::getEmpNo).orElse("신규");
+                return new Applied(v.apptId(), empNo + " " + v.apptNo(), v.empId());
+            } catch (AppointmentException e) {
+                throw new DataImportException(e.status(), "신규 입사자: " + e.getMessage());
+            } catch (EmployeeException e) {
+                throw new DataImportException(e.status(), "신규 입사자: " + e.getMessage());
+            }
+        }
         try {
             AppointmentView created = appointments.create(enterCd, item.empId(), item.request());
             AppointmentView v = appointments.confirm(enterCd, created.apptId());
@@ -313,25 +422,47 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
         if (emp.isEmpty()) {
             throw new DataImportException(HttpStatus.CONFLICT, "발령이 이미 없어요");
         }
-        long empId = emp.get(0);
-        jdbc.queryForList("SELECT emp_id FROM employee WHERE enter_cd = ? AND emp_id = ? FOR UPDATE", Long.class,
-                enterCd, empId);
-        Integer later = jdbc.queryForObject("SELECT COUNT(*) FROM hr_appointment WHERE enter_cd = ? AND emp_id = ?"
-                + " AND appt_id > ?", Integer.class, enterCd, empId, apptId);
-        if (later != null && later > 0) {
-            throw new DataImportException(HttpStatus.CONFLICT,
-                    "가져온 뒤 이 사원에게 다른 발령이 등록돼 되돌릴 수 없어요");
-        }
-        try {
-            jdbc.update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", enterCd, apptId);
-        } catch (DataIntegrityViolationException e) {
-            throw new DataImportException(HttpStatus.CONFLICT,
-                    "가져온 뒤 이 발령에 취소 발령·휴직 신청 등이 연결돼 되돌릴 수 없어요");
-        }
-        appointments.syncEmployee(enterCd, empId);
+        undoEmployee(enterCd, emp.get(0), List.of(apptId),
+                message -> new DataImportException(HttpStatus.CONFLICT, message));
     }
 
-    /** 같은 사원의 가져온 발령을 모두 지운 뒤 현재 정보를 한 번만 다시 맞춘다. */
+    /**
+     * 한 사원의 가져온 발령을 모두 지운 뒤 현재 정보를 한 번만 다시 맞춘다. 가져오기가 함께 만든 신규 사원(#447, new_hire_yn = Y)이면
+     * 현재 정보를 맞추는 대신 그 사원도 지운다. 가져온 뒤 계정·근태·계약·주민등록번호 등 다른 데이터가 그 사원을 가리키면 FK 가 막으므로
+     * 409 로 거부한다(그 데이터는 지우지 않는다). 사번 순번은 되돌리지 않는다(사원 가져오기 되돌리기·#446 과 같음).
+     */
+    private void undoEmployee(String enterCd, long empId, List<Long> apptIds,
+            Function<String, DataImportException> conflict) {
+        jdbc.queryForList("SELECT emp_id FROM employee WHERE enter_cd = ? AND emp_id = ? FOR UPDATE", Long.class,
+                enterCd, empId);
+        long newestImportedId = apptIds.stream().mapToLong(Long::longValue).max().orElseThrow();
+        Integer later = jdbc.queryForObject("SELECT COUNT(*) FROM hr_appointment WHERE enter_cd = ? AND emp_id = ?"
+                + " AND appt_id > ?", Integer.class, enterCd, empId, newestImportedId);
+        if (later != null && later > 0) {
+            throw conflict.apply("가져온 뒤 이 사원에게 다른 발령이 등록돼 되돌릴 수 없어요");
+        }
+        boolean newHire = apptIds.stream().anyMatch(id -> jdbc.queryForList(
+                "SELECT new_hire_yn FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", String.class, enterCd, id)
+                .contains("Y"));
+        try {
+            for (long id : apptIds) {
+                jdbc.update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", enterCd, id);
+            }
+        } catch (DataIntegrityViolationException e) {
+            throw conflict.apply("가져온 뒤 이 발령에 취소 발령·휴직 신청 등이 연결돼 되돌릴 수 없어요");
+        }
+        if (!newHire) {
+            appointments.syncEmployee(enterCd, empId);
+            return;
+        }
+        try {
+            jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
+        } catch (DataIntegrityViolationException e) {
+            throw conflict.apply("가져오기로 만든 신규 사원에게 계정·근태·계약·주민등록번호 등 다른 데이터가 생겨 되돌릴 수 없어요");
+        }
+    }
+
+    /** 같은 사원의 가져온 발령을 모두 지운 뒤 현재 정보를 한 번만 다시 맞춘다(신규 사원이면 사원도 지운다, #447). */
     @Override
     public void undoBatch(String enterCd, List<UndoItem> items, RequestActor actor) {
         Map<Long, List<UndoItem>> byEmployee = new LinkedHashMap<>();
@@ -345,25 +476,9 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
             byEmployee.computeIfAbsent(emp.get(0), ignored -> new ArrayList<>()).add(item);
         }
         for (Map.Entry<Long, List<UndoItem>> entry : byEmployee.entrySet()) {
-            long empId = entry.getKey();
             List<UndoItem> employeeItems = entry.getValue();
-            jdbc.queryForList("SELECT emp_id FROM employee WHERE enter_cd = ? AND emp_id = ? FOR UPDATE", Long.class,
-                    enterCd, empId);
-            long newestImportedId = employeeItems.stream().mapToLong(UndoItem::refId).max().orElseThrow();
-            Integer later = jdbc.queryForObject("SELECT COUNT(*) FROM hr_appointment WHERE enter_cd = ? AND emp_id = ?"
-                    + " AND appt_id > ?", Integer.class, enterCd, empId, newestImportedId);
-            if (later != null && later > 0) {
-                throw undoError(employeeItems.get(0), "가져온 뒤 이 사원에게 다른 발령이 등록돼 되돌릴 수 없어요");
-            }
-            try {
-                for (UndoItem item : employeeItems) {
-                    jdbc.update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", enterCd,
-                            item.refId());
-                }
-            } catch (DataIntegrityViolationException e) {
-                throw undoError(employeeItems.get(0), "가져온 뒤 이 발령에 취소 발령·휴직 신청 등이 연결돼 되돌릴 수 없어요");
-            }
-            appointments.syncEmployee(enterCd, empId);
+            undoEmployee(enterCd, entry.getKey(), employeeItems.stream().map(UndoItem::refId).toList(),
+                    message -> undoError(employeeItems.get(0), message));
         }
     }
 
