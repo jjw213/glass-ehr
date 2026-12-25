@@ -99,6 +99,20 @@ public class ModulePolicies {
                 Integer.parseInt(v.get(READONLY_DAYS)), DELETE.equals(v.get(SENSITIVE_AFTER_READONLY)));
     }
 
+    /**
+     * 지금 적용되는 값을 정한 운영자 아이디(고객사 행 → 기본값 행). 초기값이면 null. 민감정보 삭제 감사 기록용(#432).
+     */
+    public String setBy(String tenantId, String moduleId, String policyKey) {
+        List<String> t = jdbc.queryForList("SELECT updated_by FROM tenant_module_policy WHERE tenant_id = ?"
+                + " AND module_id = ? AND policy_key = ?", String.class, tenantId, moduleId, policyKey);
+        if (!t.isEmpty()) {
+            return t.get(0);
+        }
+        List<String> d = jdbc.queryForList("SELECT updated_by FROM module_policy_default WHERE module_id = ?"
+                + " AND policy_key = ?", String.class, moduleId, policyKey);
+        return d.isEmpty() ? null : d.get(0);
+    }
+
     /** 화면용 목록. tenantId 가 null 이면 전체 기본값 화면. 없는 고객사는 비어 있음. */
     public Optional<List<Item>> items(String tenantId) {
         if (tenantId != null && !tenantExists(tenantId)) {

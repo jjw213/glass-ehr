@@ -869,6 +869,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V130__pay_emp_info.sql")).execute(dataSource);
         }
+        Integer sensitivePurge = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SENSITIVE_PURGE'", Integer.class);
+        if (sensitivePurge == null || sensitivePurge == 0) {
+            // #432: 읽기 전용 기간 뒤 민감정보 삭제 안내·실행 기록, 운영자 감사 동작
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V132__sensitive_purge.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
