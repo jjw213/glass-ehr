@@ -84,8 +84,8 @@ public class AppUser {
 
     // V136(#445 리뷰). 퇴직으로 자동으로 막힌 계정을 관리자가 다시 사용으로 바꾸면 Y — 이후 퇴직 자동 막기에서 뺀다.
     // 사원이 다시 재직 상태가 되면 매일 반영(AccountAutoService.reconcile)이 N 으로 되돌린다.
+    // DDL 이 VARCHAR2(1 CHAR) 라 CHAR 지정 없이 기본(VARCHAR) 매핑을 쓴다(ddl-auto=validate).
     @Convert(converter = YnConverter.class)
-    @JdbcTypeCode(SqlTypes.CHAR)
     @Column(name = "retire_keep_yn", nullable = false, length = 1)
     private boolean retireKeep;
 
