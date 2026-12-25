@@ -7,7 +7,12 @@ import { EMPLOYEE_PAGE_SIZE, type EmployeeSearchApi, type EmployeeSearchItem } f
 import { ApiError } from './types';
 
 export type AccountFilter = 'ALL' | 'NONE' | 'ACTIVE' | 'INACTIVE' | 'LOCKED';
-export type FirstPasswordMethod = 'MAIL' | 'TEMP';
+/** SSO = SSO 강제 고객사라 비밀번호 없이 만들었다(회사 계정으로만 로그인). */
+export type FirstPasswordMethod = 'MAIL' | 'TEMP' | 'SSO';
+
+export const METHOD_LABEL: Record<FirstPasswordMethod, string> = {
+  MAIL: '설정 메일 발송', TEMP: '임시 비밀번호', SSO: '회사 계정(SSO) 로그인',
+};
 
 export const FILTER_LABEL: Record<AccountFilter, string> = {
   ALL: '전체', NONE: '계정 없음', ACTIVE: '사용 중', INACTIVE: '사용 중지', LOCKED: '잠김',
@@ -85,7 +90,7 @@ const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"
 /** 만든 결과 표(CSV, 엑셀용 BOM). 임시 비밀번호가 들어 있어 한 번만 내려받게 한다. */
 export function createdCsv(rows: CreatedAccount[]): string {
   const lines = [['사번', '이름', '아이디', '첫 비밀번호', '임시 비밀번호'].join(',')];
-  rows.forEach((r) => lines.push([r.empNo, r.empName, r.loginId, r.method === 'MAIL' ? '설정 메일 발송' : '임시 비밀번호',
+  rows.forEach((r) => lines.push([r.empNo, r.empName, r.loginId, METHOD_LABEL[r.method],
     r.temporaryPassword ?? ''].map(csvCell).join(',')));
   return '﻿' + lines.join('\r\n') + '\r\n';
 }

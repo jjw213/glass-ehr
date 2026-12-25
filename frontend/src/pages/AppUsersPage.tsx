@@ -239,7 +239,8 @@ export function AppUserManager({ api, resetPassword, toast, myLoginId, canWrite 
                     <tr key={r.loginId}>
                       <td className="table__main">{r.empName} <span className="muted sm">{r.empNo}</span></td>
                       <td data-label="아이디">{r.loginId}</td>
-                      <td data-label="첫 비밀번호">{r.method === 'MAIL' ? '설정 메일을 보냈어요' : <code>{r.temporaryPassword}</code>}</td>
+                      <td data-label="첫 비밀번호">{r.method === 'MAIL' ? '설정 메일을 보냈어요'
+                        : r.method === 'SSO' ? '회사 계정(SSO)으로 로그인해요' : <code>{r.temporaryPassword}</code>}</td>
                     </tr>
                   ))}
                 </tbody>

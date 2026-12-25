@@ -129,4 +129,33 @@ class AppUserAdminServiceTest {
                 AppUserAdminService.Method.TEMP, "Secret-Temp-123");
         assertThat(c.toString()).doesNotContain("Secret-Temp-123");
     }
+
+    @Test
+    void SSO_강제_고객사면_설정_링크도_임시_비밀번호도_없이_만들고_SSO로_안내한다() throws Exception {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        PasswordResetService resets = mock(PasswordResetService.class);
+        AppUserAdminService s = new AppUserAdminService(jdbc, users, mock(PasswordPolicy.class), resets, roles,
+                mock(OrgDeptService.class), changes, Clock.fixed(Instant.parse("2026-12-20T00:00:00Z"),
+                        ZoneId.of("Asia/Seoul")));
+        java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+        when(rs.getLong(1)).thenReturn(7L);
+        when(rs.getString(2)).thenReturn("S01-2026-007");
+        when(rs.getString(3)).thenReturn("가짜사원");
+        when(rs.getString(4)).thenReturn("ACTIVE");
+        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq("C001"), eq(7L)))
+                .thenAnswer(inv -> List.of(inv.<org.springframework.jdbc.core.RowMapper<?>>getArgument(1).mapRow(rs, 0)));
+        when(resets.passwordAllowed("T001", "C001", "S01-2026-007")).thenReturn(false);
+
+        AppUserAdminService.CreateResult r = s.create(ADMIN,
+                new AppUserAdminService.CreateRequest(List.of(new AppUserAdminService.CreateItem(7L, null))));
+
+        assertThat(r.created()).singleElement().satisfies(c -> {
+            assertThat(c.method()).isEqualTo(AppUserAdminService.Method.SSO);
+            assertThat(c.temporaryPassword()).isNull();
+        });
+        assertThat(r.mails()).isEmpty();
+        verify(resets, never()).setupMail(any(), any(), any(), any());
+        verify(jdbc).update(org.mockito.ArgumentMatchers.contains("password_must_change_yn) VALUES"), eq("C001"),
+                eq("S01-2026-007"), eq(7L));
+    }
 }

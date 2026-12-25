@@ -335,6 +335,19 @@ class PasswordResetServiceTest {
     }
 
     @Test
+    void SSO_강제_고객사의_새_계정에는_쓸_수_없는_설정_링크를_만들지_않고_비상용_계정은_만든다() {
+        service.setPasswordLogin((t, e, l) -> "breakglass".equals(l));
+        assertThat(service.passwordAllowed("T001", "C001", "newbie")).isFalse();
+        assertThat(service.setupMail("T001", "C001", "newbie", 1L)).isEmpty();
+        assertThat(store.tokens).isEmpty();
+        assertThat(service.passwordAllowed(null, "C001", "newbie")).isTrue();
+
+        assertThat(service.passwordAllowed("T001", "C001", "breakglass")).isTrue();
+        assertThat(service.setupMail("T001", "C001", "breakglass", 1L)).isPresent();
+        assertThat(store.tokens).hasSize(1);
+    }
+
+    @Test
     void SMTP_미설정이면_꺼짐_503() {
         PasswordResetMailer off = mailer("");
         PasswordResetService s = new PasswordResetService(users, store, off, companies, enterCompanies, tenants, policy,

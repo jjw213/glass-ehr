@@ -30,7 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       기본 역할은 일반 직원(EMPLOYEE, 자동 역할이라 따로 넣지 않는다 — V013 ck_app_user_role_assignable).</li>
  *   <li>첫 비밀번호: 회사 이메일이 있고 메일 발송이 켜져 있으면 비밀번호 찾기와 같은 1회용 링크 메일
  *       ({@link PasswordResetService#setupMail}), 아니면 법인 규칙에 맞는 임시 비밀번호를 응답에 한 번만 담고 첫 로그인 때
- *       바꾸게 한다(#256 과 같은 생성기).</li>
+ *       바꾸게 한다(#256 과 같은 생성기). SSO 강제 고객사(#205)의 비상용 아닌 계정은 비밀번호를 쓸 수 없으므로 링크·임시
+ *       비밀번호 없이 만들고 회사 계정(SSO) 로그인을 안내한다.</li>
  *   <li>사용 중지·다시 사용·잠금 풀기. 자기 계정 사용 중지와 고객사의 마지막 사용 중 그룹 관리자 사용 중지는 막는다
  *       (역할 회수와 같은 규칙, {@link TenantRoleService#otherActiveGroupAdmins}).</li>
  *   <li>모든 변경은 {@link MenuChangeLog}(APP_USER)에 누가·언제·대상·무엇을 남긴다. 비밀번호·토큰·메일 주소는 남기지 않는다
@@ -47,8 +48,8 @@ public class AppUserAdminService {
 
     public enum Filter { ALL, NONE, ACTIVE, INACTIVE, LOCKED }
 
-    /** 첫 비밀번호 방식. MAIL = 설정 링크 메일, TEMP = 임시 비밀번호. */
-    public enum Method { MAIL, TEMP }
+    /** 첫 비밀번호 방식. MAIL = 설정 링크 메일, TEMP = 임시 비밀번호, SSO = 비밀번호 없음(회사 계정으로만 로그인). */
+    public enum Method { MAIL, TEMP, SSO }
 
     public static class AccountException extends RuntimeException {
         private final HttpStatus status;
@@ -230,13 +231,16 @@ public class AppUserAdminService {
             if (!seenIds.add(loginId) || users.find(ent, loginId).isPresent()) {
                 throw new AccountException(HttpStatus.CONFLICT, "이미 쓰는 아이디예요: " + loginId);
             }
-            Optional<PasswordResetMailer.Mail> mail = resets.setupMail(admin.tenantId(), ent, loginId, emp.empId());
+            // #205: SSO 강제 고객사는 비상용 계정만 비밀번호를 쓴다. 링크도 임시 비밀번호도 쓸 수 없으니 비밀번호 없이 만든다.
+            boolean sso = !resets.passwordAllowed(admin.tenantId(), ent, loginId);
+            Optional<PasswordResetMailer.Mail> mail = sso ? Optional.empty()
+                    : resets.setupMail(admin.tenantId(), ent, loginId, emp.empId());
             String temp = null;
-            if (mail.isPresent()) {
-                // 비밀번호 없이 만들고(로그인 불가, NO_PASSWORD) 링크에서 본인이 정한다.
+            if (sso || mail.isPresent()) {
+                // 비밀번호 없이 만든다(비밀번호 로그인 불가, NO_PASSWORD). 메일이면 링크에서 본인이 정하고, SSO 면 회사 계정으로 들어온다.
                 jdbc.update("INSERT INTO app_user (enter_cd, login_id, emp_id, active_yn, password_must_change_yn)"
                         + " VALUES (?, ?, ?, 'Y', 'N')", ent, loginId, emp.empId());
-                mails.add(mail.get());
+                mail.ifPresent(mails::add);
             } else {
                 temp = AdminPasswordResetService.temporaryPassword(
                         Math.max(AdminPasswordResetService.TEMP_MIN_LENGTH, policy.minLength(ent)), loginId);
@@ -244,7 +248,7 @@ public class AppUserAdminService {
                         + " password_changed_at, password_must_change_yn) VALUES (?, ?, ?, 'Y', ?, ?, 'Y')", ent, loginId,
                         emp.empId(), LoginService.hash(temp), Timestamp.valueOf(now));
             }
-            Method method = mail.isPresent() ? Method.MAIL : Method.TEMP;
+            Method method = sso ? Method.SSO : mail.isPresent() ? Method.MAIL : Method.TEMP;
             changes.record(admin, MenuChangeLog.APP_USER, loginId, null,
                     new AccountSnap(loginId, emp.empId(), true, method.name()));
             created.add(new Created(emp.empId(), emp.empNo(), emp.empName(), loginId, method, temp));

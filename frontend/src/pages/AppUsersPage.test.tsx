@@ -41,9 +41,11 @@ describe('로그인 계정 메뉴·검사', () => {
     const csv = createdCsv([
       { empId: 2, empNo: 'E002', empName: '가짜직원', loginId: 'E002', method: 'TEMP', temporaryPassword: 'Mock-1' },
       { empId: 4, empNo: 'E004', empName: '가짜메일', loginId: 'mail4', method: 'MAIL', temporaryPassword: null },
+      { empId: 5, empNo: 'E005', empName: '가짜회사계정', loginId: 'sso5', method: 'SSO', temporaryPassword: null },
     ]);
     expect(csv).toContain('E002,가짜직원,E002,임시 비밀번호,Mock-1');
     expect(csv).toContain('E004,가짜메일,mail4,설정 메일 발송,');
+    expect(csv).toContain('E005,가짜회사계정,sso5,회사 계정(SSO) 로그인,');
   });
 });
 
