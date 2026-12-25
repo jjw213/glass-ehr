@@ -226,19 +226,33 @@ public class OpsTenantService {
         if (TenantModules.isRequired(moduleId) && (!enabled || endsAt != null)) {
             throw new InvalidException("필수 모듈은 끄거나 종료일을 둘 수 없어요");
         }
-        LocalDate start = startedAt != null ? startedAt : LocalDate.now(clock);
+        // 시작일을 생략하면 기존 행의 시작일을 그대로 둔다(#428: 끌 때 시작일을 오늘로 덮으면 마지막 사용일보다 늦어져
+        // 읽기 전용 기간 없이 바로 꺼진다). 행이 없을 때만 오늘(Asia/Seoul).
+        LocalDate start = startedAt;
+        if (start == null) {
+            start = jdbc.query("SELECT started_at FROM tenant_module WHERE tenant_id = ? AND module_id = ?",
+                    rs -> rs.next() ? day(rs.getDate(1)) : null, tenantId, moduleId);
+        }
+        if (start == null) {
+            start = LocalDate.now(clock);
+        }
         if (endsAt != null && endsAt.isBefore(start)) {
             throw new InvalidException("종료일은 시작일보다 앞설 수 없어요");
         }
+        // 끈 날(disabled_on, V129 #428): 켜짐 → 꺼짐으로 바뀔 때만 오늘로 둔다. 이미 꺼진 행을 다시 저장해도 끈 날은
+        // 그대로(읽기 전용 기간이 늘어나지 않게), 켜면 비운다(재구독하면 데이터 그대로 켜짐).
+        Date today = Date.valueOf(LocalDate.now(clock));
         String mergeSql = "MERGE INTO tenant_module m USING (SELECT ? AS tenant_id, ? AS module_id FROM dual) s"
                 + " ON (m.tenant_id = s.tenant_id AND m.module_id = s.module_id)"
-                + " WHEN MATCHED THEN UPDATE SET enabled = ?, started_at = ?, ends_at = ?, updated_at = SYSTIMESTAMP"
+                + " WHEN MATCHED THEN UPDATE SET disabled_on = CASE WHEN ? = 'Y' THEN NULL"
+                + " WHEN m.enabled = 'Y' THEN ? ELSE m.disabled_on END,"
+                + " enabled = ?, started_at = ?, ends_at = ?, updated_at = SYSTIMESTAMP"
                 + " WHEN NOT MATCHED THEN INSERT (tenant_id, module_id, enabled, started_at, ends_at)"
                 + " VALUES (s.tenant_id, s.module_id, ?, ?, ?)";
         jdbc.update(mergeSql,
-                new Object[] { tenantId, moduleId, yn(enabled), Date.valueOf(start), date(endsAt),
+                new Object[] { tenantId, moduleId, yn(enabled), today, yn(enabled), Date.valueOf(start), date(endsAt),
                         yn(enabled), Date.valueOf(start), date(endsAt) },
-                new int[] { Types.VARCHAR, Types.VARCHAR, Types.CHAR, Types.DATE, Types.DATE,
+                new int[] { Types.VARCHAR, Types.VARCHAR, Types.CHAR, Types.DATE, Types.CHAR, Types.DATE, Types.DATE,
                         Types.CHAR, Types.DATE, Types.DATE });
         audit.record(user.loginId(), tenantId, OpsAudit.Action.TENANT_MODULE_CHANGE,
                 moduleId + " " + (enabled ? "켬" : "끔") + " " + start + "~" + (endsAt == null ? "" : endsAt), clientIp);

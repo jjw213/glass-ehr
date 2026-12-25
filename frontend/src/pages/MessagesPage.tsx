@@ -5,6 +5,7 @@ import { useData, useStore } from '../state/store';
 import { useIsMobile } from '../hooks/useMediaQuery';
 import { useSupportBlocked } from '../state/support';
 import { canScreen } from '../nav';
+import { useReadOnly } from '../state/readOnly';
 import { seoulToday } from '../api/employees';
 import {
   formatMessageTime, isSystemMessage, MAX_MESSAGE_LENGTH, mergeMessages, messageError, threadDept, threadTitle, type ChatMessage,
@@ -29,7 +30,9 @@ function MessagesView() {
   const { send, loadMessages, markRead, refreshThreads, toast, dept } = useStore();
   const { threads, me } = useData();
   // 보내기·읽음 표시는 메시지 화면 저장 권한(#250). 없으면 입력칸을 숨기고 읽음 처리를 부르지 않는다(서버가 다시 막는다).
-  const canWrite = canScreen(me.screens, 'messages', 'WRITE');
+  // 메시지 모듈이 읽기 전용이면(#428) 대화 조회만 하고 보내기·자동 읽음 처리를 하지 않는다(서버가 403 으로 막는다).
+  const readOnly = useReadOnly();
+  const canWrite = canScreen(me.screens, 'messages', 'WRITE') && !readOnly;
   const mobile = useIsMobile();
   const [selId, setSelId] = useState<number | null>(mobile ? null : threads[0]?.id ?? null);
   const [msgs, setMsgs] = useState<ChatMessage[]>([]);

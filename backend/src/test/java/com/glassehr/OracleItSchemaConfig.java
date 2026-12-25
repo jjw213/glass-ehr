@@ -854,6 +854,14 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V128__attendance_close_day_counts.sql")).execute(dataSource);
         }
+        Integer disabledOn = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'TENANT_MODULE'"
+                        + " AND column_name = 'DISABLED_ON'", Integer.class);
+        if (disabledOn == null || disabledOn == 0) {
+            // #428: 모듈을 바로 끈 날(읽기 전용 기간 시작)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V129__tenant_module_disabled_on.sql")).execute(dataSource);
+        }
         Integer payEmpInfo = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_EMP_WAGE'", Integer.class);
         if (payEmpInfo == null || payEmpInfo == 0) {

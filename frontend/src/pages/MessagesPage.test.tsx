@@ -19,6 +19,7 @@ vi.mock('../state/store', () => ({ useStore: () => store, useData: () => data })
 vi.mock('../hooks/useMediaQuery', () => ({ useIsMobile: () => false }));
 
 const { MessagesPage } = await import('./MessagesPage');
+const { ReadOnlyCtx } = await import('../state/readOnly');
 
 const THREADS: MessageThread[] = [
   { id: 5, members: [{ empId: 8, name: '가짜상대', deptId: 3 }], preview: '두 번째', lastSentAt: '2099-03-02T09:01:00', unread: 1 },
@@ -58,6 +59,16 @@ describe('MessagesPage', () => {
     expect(text).toContain('첫 번째');
     expect(text).toContain('이전 메시지 보기');
     expect(store.markRead).toHaveBeenCalledWith(5);
+  });
+
+  it('#428 메시지 모듈이 읽기 전용이면 대화는 보이고 읽음 처리·입력칸은 없다', async () => {
+    act(() => root.render(
+      <ReadOnlyCtx.Provider value={{ module: 'messages', until: '2099-12-31' }}><MessagesPage /></ReadOnlyCtx.Provider>,
+    ));
+    await flush();
+    expect(host.textContent).toContain('첫 번째');
+    expect(store.markRead).not.toHaveBeenCalled();
+    expect(host.querySelector('form')).toBeNull();
   });
 
   it('#200 지원 전환 시스템 알림은 말풍선 대신 카드로 그리고, 그 방에서 보낸 답장은 그대로 보낸다', async () => {

@@ -88,6 +88,7 @@ public class WorkPatternController {
     @RequiresPermission
     @ScreenExempt("저장 없는 근무유형 법정 기준 검사(개인정보 없음, 지금처럼 로그인 사용자 모두, #249)")
     @PostMapping("/work-patterns/check")
+    @com.glassehr.auth.ReadOnlyQuery
     public Map<String, Object> check(@Valid @RequestBody WorkPatternRequest req) {
         WorkPatternRules.Result r = service.check(req.spec());
         Map<String, Object> m = new LinkedHashMap<>();

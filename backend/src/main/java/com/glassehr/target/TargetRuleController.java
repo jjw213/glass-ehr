@@ -65,6 +65,7 @@ public class TargetRuleController {
     }
 
     @PostMapping("/preview")
+    @com.glassehr.auth.ReadOnlyQuery
     @RequiresPermission(value = {Permission.EMP_READ_ALL, Permission.EMP_WRITE, Permission.CODE_WRITE,
             Permission.ATTENDANCE_RECORD_POLICY_ADMIN, Permission.LEAVE_GRANT_MANAGE}, orViewScreen = "forms")
     public TargetPreview preview(@Valid @RequestBody PreviewRequest req, AuthUser user) {
