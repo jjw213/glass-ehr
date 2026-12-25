@@ -330,12 +330,14 @@ public class PayEmpInfoStore {
 
     /** 고객사(소속 모든 법인)의 계좌 행 수. 키 교체 진행률용. */
     public long countAccountsForTenant(String tenantId) {
-        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_account WHERE" + IN_TENANT, Long.class, tenantId);
+        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_account"
+                + " WHERE enter_cd IN (SELECT enter_cd FROM enter_company WHERE tenant_id = ?)", Long.class, tenantId);
         return n == null ? 0 : n;
     }
 
     public long countAccountsNotOnForTenant(String tenantId, int keyVersion) {
-        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_account WHERE" + IN_TENANT
+        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_account"
+                + " WHERE enter_cd IN (SELECT enter_cd FROM enter_company WHERE tenant_id = ?)"
                 + " AND key_version <> ?", Long.class, tenantId, keyVersion);
         return n == null ? 0 : n;
     }
