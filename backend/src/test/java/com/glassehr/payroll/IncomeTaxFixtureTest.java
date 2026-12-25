@@ -102,13 +102,19 @@ class IncomeTaxFixtureTest {
     }
 
     static Params params(LocalDate payDate) {
-        List<String> ratioKeys = RATES.stream().map(Rate::key)
-                .filter(k -> k.startsWith(IncomeTaxCalculator.RATIO_KEY_PREFIX)).distinct().toList();
-        return IncomeTaxCalculator.params(key -> {
-            List<Rate> hit = RATES.stream().filter(x -> x.key().equals(key) && x.period().covers(payDate)).toList();
-            assertThat(hit.size()).as(key + " @ " + payDate).isLessThanOrEqualTo(1);
-            return hit.stream().findFirst().map(Rate::value);
-        }, ratioKeys);
+        return IncomeTaxCalculator.params(key -> rate(key, payDate), ratioKeys());
+    }
+
+    /** 시드 legal_rate 값(기준일에 유효한 행, 겹치면 실패). 서비스 테스트의 LegalRateService 목도 이 값을 쓴다. */
+    static Optional<BigDecimal> rate(String key, LocalDate asOf) {
+        List<Rate> hit = RATES.stream().filter(x -> x.key().equals(key) && x.period().covers(asOf)).toList();
+        assertThat(hit.size()).as(key + " @ " + asOf).isLessThanOrEqualTo(1);
+        return hit.stream().findFirst().map(Rate::value);
+    }
+
+    static List<String> ratioKeys() {
+        return RATES.stream().map(Rate::key).filter(k -> k.startsWith(IncomeTaxCalculator.RATIO_KEY_PREFIX))
+                .distinct().toList();
     }
 
     static Stream<Arguments> monthlyCases() throws IOException {

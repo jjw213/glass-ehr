@@ -897,6 +897,13 @@ public class OracleItSchemaConfig {
             // #417: 급여항목 계산 방식 칸과 계산 결과·경고
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V135__pay_calc.sql")).execute(dataSource);
         }
+        Integer incomeTax = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INCOME_TAX_TABLE'", Integer.class);
+        if (incomeTax == null || incomeTax == 0) {
+            // #419: 간이세액표와 계산 결과 세액 칸
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V138__pay_income_tax.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
