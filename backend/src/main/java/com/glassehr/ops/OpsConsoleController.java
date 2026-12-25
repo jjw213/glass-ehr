@@ -13,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -123,6 +124,67 @@ public class OpsConsoleController {
         try {
             return ResponseEntity.ok(tenants.setOption(tenantId, optionKey, body.enabled(), body.startedAt(),
                     body.endsAt(), user, req.getRemoteAddr()));
+        } catch (OpsTenantService.NotFoundException e) {
+            return error(HttpStatus.NOT_FOUND, e.getMessage());
+        } catch (OpsTenantService.InvalidException e) {
+            return error(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+    }
+
+    /** 해지 예약 요청(#429). acknowledged = 진행 중 작업이 있어도 알고 진행. */
+    public record TerminationRequest(LocalDate endsAt, String reason, Boolean acknowledged) {
+    }
+
+    /** 해지 예약 취소 요청(#429). */
+    public record CancelRequest(String reason) {
+    }
+
+    /** 모듈 해지 예약 확인(#429): 지금 종료일·읽기 전용 기간·진행 중 작업 건수. 조회도 감사 기록에 남긴다. */
+    @GetMapping("/api/ops/tenants/{tenantId}/modules/{moduleId}/termination")
+    public ResponseEntity<?> termination(@PathVariable String tenantId, @PathVariable String moduleId, OpsUser user,
+            HttpServletRequest req) {
+        try {
+            OpsTenantService.Termination t = tenants.termination(tenantId, moduleId);
+            audit.record(user.loginId(), tenantId, OpsAudit.Action.TENANT_DETAIL_VIEW, "해지 예약 확인 " + moduleId,
+                    req.getRemoteAddr());
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(t);
+        } catch (OpsTenantService.NotFoundException e) {
+            return error(HttpStatus.NOT_FOUND, e.getMessage());
+        } catch (OpsTenantService.InvalidException e) {
+            return error(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+    }
+
+    /**
+     * 모듈 해지 예약·종료일 변경(#429). 사유 필수. 진행 중 작업이 있는데 acknowledged 가 없으면 409 와 건수
+     * ({@code {error, pending}}). 필수 모듈 400.
+     */
+    @PutMapping("/api/ops/tenants/{tenantId}/modules/{moduleId}/termination")
+    public ResponseEntity<?> scheduleTermination(@PathVariable String tenantId, @PathVariable String moduleId,
+            @RequestBody(required = false) TerminationRequest body, OpsUser user, HttpServletRequest req) {
+        if (body == null) {
+            return error(HttpStatus.BAD_REQUEST, "종료일과 사유를 입력해 주세요");
+        }
+        try {
+            return ResponseEntity.ok(tenants.scheduleEnd(tenantId, moduleId, body.endsAt(), body.reason(),
+                    Boolean.TRUE.equals(body.acknowledged()), user, req.getRemoteAddr()));
+        } catch (OpsTenantService.PendingWorkException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).cacheControl(CacheControl.noStore())
+                    .body(Map.of("error", e.getMessage(), "pending", e.pending()));
+        } catch (OpsTenantService.NotFoundException e) {
+            return error(HttpStatus.NOT_FOUND, e.getMessage());
+        } catch (OpsTenantService.InvalidException e) {
+            return error(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+    }
+
+    /** 모듈 해지 예약 취소(#429). 종료일 전까지, 사유 필수. */
+    @PostMapping("/api/ops/tenants/{tenantId}/modules/{moduleId}/termination/cancel")
+    public ResponseEntity<?> cancelTermination(@PathVariable String tenantId, @PathVariable String moduleId,
+            @RequestBody(required = false) CancelRequest body, OpsUser user, HttpServletRequest req) {
+        try {
+            return ResponseEntity.ok(tenants.cancelEnd(tenantId, moduleId, body == null ? null : body.reason(), user,
+                    req.getRemoteAddr()));
         } catch (OpsTenantService.NotFoundException e) {
             return error(HttpStatus.NOT_FOUND, e.getMessage());
         } catch (OpsTenantService.InvalidException e) {
