@@ -1,0 +1,379 @@
+package com.glassehr.payroll;
+
+import com.glassehr.auth.AuthUser;
+import com.glassehr.payroll.PayEmpInfoStore.Account;
+import com.glassehr.payroll.PayEmpInfoStore.ContractWage;
+import com.glassehr.payroll.PayEmpInfoStore.Emp;
+import com.glassehr.payroll.PayEmpInfoStore.FixedItem;
+import com.glassehr.payroll.PayEmpInfoStore.Insurance;
+import com.glassehr.payroll.PayEmpInfoStore.Kind;
+import com.glassehr.payroll.PayEmpInfoStore.Period;
+import com.glassehr.payroll.PayEmpInfoStore.TaxFamily;
+import com.glassehr.payroll.PayEmpInfoStore.Wage;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 사원 급여 정보(#415, docs/payroll-design.md 2장). 임금 형태·금액, 고정 수당, 공제대상 가족 수·원천징수 비율,
+ * 보험별 상태·신고 기준 금액의 적용 기간 이력. 법인은 세션에서만 꺼내고 다른 법인 자원은 404.
+ * <ul>
+ *   <li>같은 사원·같은 종류(고정 수당은 항목 코드, 보험은 보험 종류별)의 적용 기간은 겹칠 수 없다(pay_item 과 같은 방식).</li>
+ *   <li>근로계약의 임금은 참고로 보여 주기만 하고 이 이력에 자동 반영하지 않는다(설계 2.1, 급여 → 다른 모듈은 읽기만).</li>
+ *   <li>법정 수치(보험 기준 금액 상하한, 원천징수 비율 선택지, 가족 수 정의)는 여기서 검사하지 않는다. 계산 이슈가
+ *       legal_rate 로 확인한다. 여기서는 형식(0 이상 정수, 원 단위)만 본다.</li>
+ *   <li>오류 문구에 금액·계좌를 넣지 않는다.</li>
+ * </ul>
+ */
+@Service
+public class PayEmpInfoService {
+
+    /** NUMBER(15) 원 정수 상한. 법정 수치가 아니라 열 크기. */
+    static final long AMOUNT_MAX = 999_999_999_999_999L;
+    static final Set<String> WAGE_TYPES = Set.of("ANNUAL", "MONTHLY", "DAILY", "HOURLY");
+    static final Set<String> INSURANCES = Set.of("NATIONAL_PENSION", "HEALTH", "LONG_TERM_CARE", "EMPLOYMENT",
+            "INDUSTRIAL_ACCIDENT");
+    static final Set<String> INSURANCE_STATUSES = Set.of("ACQUIRED", "LOST", "EXEMPT");
+    private static final Pattern CODE = Pattern.compile("^[A-Z][A-Z0-9_]*$");
+    private static final int TEXT_MAX = 200;
+    private static final int REF_MAX = 50;
+    /** NUMBER(3) 열 크기. */
+    private static final int COUNT_MAX = 999;
+
+    private final PayEmpInfoStore store;
+    private final PayItemStore items;
+
+    public PayEmpInfoService(PayEmpInfoStore store, PayItemStore items) {
+        this.store = store;
+        this.items = items;
+    }
+
+    public record WageRequest(String wageType, Long amount, LocalDate effectiveFrom, LocalDate effectiveTo,
+            String reason, String sourceRef) {
+    }
+
+    public record FixedItemRequest(String itemCode, Long amount, LocalDate effectiveFrom, LocalDate effectiveTo) {
+    }
+
+    public record TaxFamilyRequest(Integer familyCount, Integer childCount, Integer withholdingRatio,
+            LocalDate effectiveFrom, LocalDate effectiveTo) {
+    }
+
+    public record InsuranceRequest(String insurance, String status, Long baseAmount, LocalDate eventDate,
+            LocalDate effectiveFrom, LocalDate effectiveTo, String reason) {
+    }
+
+    /**
+     * 목록 한 행(기준일 값). missing = 기준일에 덮는 버전이 없는 종류(WAGE·ACCOUNT·TAX_FAMILY·INSURANCE).
+     * 금액은 목록에 싣지 않는다 — 금액은 사원마다 조회 로그를 남기는 상세에서만 보인다.
+     */
+    public record Summary(long empId, String empNo, String empName, String wageType, String bankCode,
+            String accountNoMasked, Integer familyCount, int insuranceCount, int fixedItemCount,
+            List<String> missing) {
+    }
+
+    /** 상세: 모든 이력과 기준일 값, 근로계약 임금(참고). */
+    public record Detail(long empId, String empNo, String empName, LocalDate asOf, List<Wage> wages,
+            List<FixedItem> fixedItems, List<TaxFamily> taxFamilies, List<Insurance> insurances,
+            List<Account> accounts, List<ContractWage> contractWages, List<String> missing) {
+    }
+
+    @Transactional(readOnly = true)
+    public List<Summary> list(AuthUser user, LocalDate asOf, boolean missingOnly) {
+        String enterCd = user.enterCd();
+        Map<Long, List<Wage>> wages = byEmp(store.wages(enterCd, null));
+        Map<Long, List<FixedItem>> fixed = byEmp(store.fixedItems(enterCd, null));
+        Map<Long, List<TaxFamily>> taxes = byEmp(store.taxFamilies(enterCd, null));
+        Map<Long, List<Insurance>> ins = byEmp(store.insurances(enterCd, null));
+        Map<Long, List<Account>> accts = byEmp(store.accounts(enterCd, null));
+        List<Summary> out = new ArrayList<>();
+        for (Emp e : store.employeesOn(enterCd, asOf)) {
+            Optional<Wage> w = on(wages.get(e.empId()), asOf);
+            Optional<Account> a = on(accts.get(e.empId()), asOf);
+            Optional<TaxFamily> t = on(taxes.get(e.empId()), asOf);
+            List<Insurance> i = allOn(ins.get(e.empId()), asOf);
+            List<String> missing = missing(w.isPresent(), a.isPresent(), t.isPresent(), !i.isEmpty());
+            if (missingOnly && missing.isEmpty()) {
+                continue;
+            }
+            out.add(new Summary(e.empId(), e.empNo(), e.empName(), w.map(Wage::wageType).orElse(null),
+                    a.map(Account::bankCode).orElse(null),
+                    a.map(Account::accountNoMasked).orElse(null), t.map(TaxFamily::familyCount).orElse(null),
+                    (int) i.stream().filter(x -> "ACQUIRED".equals(x.status())).count(),
+                    allOn(fixed.get(e.empId()), asOf).size(), missing));
+        }
+        return out;
+    }
+
+    @Transactional(readOnly = true)
+    public Detail detail(AuthUser user, long empId, LocalDate asOf) {
+        String enterCd = user.enterCd();
+        Emp e = requireEmp(enterCd, empId);
+        List<Wage> w = store.wages(enterCd, empId);
+        List<TaxFamily> t = store.taxFamilies(enterCd, empId);
+        List<Insurance> i = store.insurances(enterCd, empId);
+        List<Account> a = store.accounts(enterCd, empId);
+        List<String> missing = missing(on(w, asOf).isPresent(), on(a, asOf).isPresent(), on(t, asOf).isPresent(),
+                !allOn(i, asOf).isEmpty());
+        return new Detail(e.empId(), e.empNo(), e.empName(), asOf, w, store.fixedItems(enterCd, empId), t, i, a,
+                store.contractWages(enterCd, empId), missing);
+    }
+
+    // ---- 임금 ----
+
+    @Transactional
+    public Wage createWage(AuthUser user, long empId, WageRequest req) {
+        String enterCd = lockEmp(user, empId);
+        Wage w = validWage(0L, empId, req);
+        noOverlap(w, store.wages(enterCd, empId), x -> true, "임금");
+        return store.wage(enterCd, store.insertWage(enterCd, w, user.loginId())).orElseThrow();
+    }
+
+    @Transactional
+    public Wage updateWage(AuthUser user, long id, WageRequest req) {
+        String enterCd = user.enterCd();
+        Wage cur = store.wage(enterCd, id).orElseThrow(PayEmpInfoService::notFound);
+        lockEmp(user, cur.empId());
+        Wage w = validWage(id, cur.empId(), req);
+        noOverlap(w, store.wages(enterCd, cur.empId()), x -> x.id() != id, "임금");
+        store.updateWage(enterCd, w, user.loginId());
+        return store.wage(enterCd, id).orElseThrow();
+    }
+
+    // ---- 고정 수당 ----
+
+    @Transactional
+    public FixedItem createFixedItem(AuthUser user, long empId, FixedItemRequest req) {
+        String enterCd = lockEmp(user, empId);
+        FixedItem f = validFixed(enterCd, 0L, empId, req);
+        noOverlap(f, store.fixedItems(enterCd, empId), x -> x.itemCode().equals(f.itemCode()), "같은 고정 수당");
+        return store.fixedItem(enterCd, store.insertFixedItem(enterCd, f, user.loginId())).orElseThrow();
+    }
+
+    @Transactional
+    public FixedItem updateFixedItem(AuthUser user, long id, FixedItemRequest req) {
+        String enterCd = user.enterCd();
+        FixedItem cur = store.fixedItem(enterCd, id).orElseThrow(PayEmpInfoService::notFound);
+        lockEmp(user, cur.empId());
+        FixedItem f = validFixed(enterCd, id, cur.empId(), req);
+        noOverlap(f, store.fixedItems(enterCd, cur.empId()),
+                x -> x.id() != id && x.itemCode().equals(f.itemCode()), "같은 고정 수당");
+        store.updateFixedItem(enterCd, f, user.loginId());
+        return store.fixedItem(enterCd, id).orElseThrow();
+    }
+
+    // ---- 공제대상 가족 수 ----
+
+    @Transactional
+    public TaxFamily createTaxFamily(AuthUser user, long empId, TaxFamilyRequest req) {
+        String enterCd = lockEmp(user, empId);
+        TaxFamily t = validTax(0L, empId, req);
+        noOverlap(t, store.taxFamilies(enterCd, empId), x -> true, "공제대상 가족 수");
+        return store.taxFamily(enterCd, store.insertTaxFamily(enterCd, t, user.loginId())).orElseThrow();
+    }
+
+    @Transactional
+    public TaxFamily updateTaxFamily(AuthUser user, long id, TaxFamilyRequest req) {
+        String enterCd = user.enterCd();
+        TaxFamily cur = store.taxFamily(enterCd, id).orElseThrow(PayEmpInfoService::notFound);
+        lockEmp(user, cur.empId());
+        TaxFamily t = validTax(id, cur.empId(), req);
+        noOverlap(t, store.taxFamilies(enterCd, cur.empId()), x -> x.id() != id, "공제대상 가족 수");
+        store.updateTaxFamily(enterCd, t, user.loginId());
+        return store.taxFamily(enterCd, id).orElseThrow();
+    }
+
+    // ---- 보험 ----
+
+    @Transactional
+    public Insurance createInsurance(AuthUser user, long empId, InsuranceRequest req) {
+        String enterCd = lockEmp(user, empId);
+        Insurance i = validInsurance(0L, empId, req);
+        noOverlap(i, store.insurances(enterCd, empId), x -> x.insurance().equals(i.insurance()), "같은 보험");
+        return store.insurance(enterCd, store.insertInsurance(enterCd, i, user.loginId())).orElseThrow();
+    }
+
+    @Transactional
+    public Insurance updateInsurance(AuthUser user, long id, InsuranceRequest req) {
+        String enterCd = user.enterCd();
+        Insurance cur = store.insurance(enterCd, id).orElseThrow(PayEmpInfoService::notFound);
+        lockEmp(user, cur.empId());
+        Insurance i = validInsurance(id, cur.empId(), req);
+        noOverlap(i, store.insurances(enterCd, cur.empId()),
+                x -> x.id() != id && x.insurance().equals(i.insurance()), "같은 보험");
+        store.updateInsurance(enterCd, i, user.loginId());
+        return store.insurance(enterCd, id).orElseThrow();
+    }
+
+    /** 이력 한 버전 삭제(계좌 포함). 다른 법인·없는 id 는 404. */
+    @Transactional
+    public void delete(AuthUser user, Kind kind, long id) {
+        String enterCd = user.enterCd();
+        Optional<? extends Period> cur = switch (kind) {
+            case WAGE -> store.wage(enterCd, id);
+            case FIXED_ITEM -> store.fixedItem(enterCd, id);
+            case TAX_FAMILY -> store.taxFamily(enterCd, id);
+            case INSURANCE -> store.insurance(enterCd, id);
+            case ACCOUNT -> store.account(enterCd, id);
+        };
+        Period p = cur.orElseThrow(PayEmpInfoService::notFound);
+        lockEmp(user, p.empId());
+        store.delete(enterCd, kind, id);
+    }
+
+    // ---- 공통 ----
+
+    String lockEmp(AuthUser user, long empId) {
+        String enterCd = user.enterCd();
+        requireEmp(enterCd, empId);
+        store.lockEmployee(enterCd, empId);
+        return enterCd;
+    }
+
+    private Emp requireEmp(String enterCd, long empId) {
+        return store.employee(enterCd, empId)
+                .orElseThrow(() -> PayrollInputException.notFound("사원을 찾을 수 없어요"));
+    }
+
+    static PayrollInputException notFound() {
+        return PayrollInputException.notFound("급여 정보를 찾을 수 없어요");
+    }
+
+    static <T extends Period> void noOverlap(T row, List<T> existing, Predicate<T> sameKind, String label) {
+        for (T o : existing) {
+            if (!sameKind.test(o)) {
+                continue;
+            }
+            boolean oEndsBefore = o.effectiveTo() != null && o.effectiveTo().isBefore(row.effectiveFrom());
+            boolean rowEndsBefore = row.effectiveTo() != null && row.effectiveTo().isBefore(o.effectiveFrom());
+            if (!oEndsBefore && !rowEndsBefore) {
+                throw PayrollInputException.conflict(label + "의 다른 적용 기간(" + o.effectiveFrom() + "~"
+                        + (o.effectiveTo() == null ? "" : o.effectiveTo()) + ")과 겹쳐요");
+            }
+        }
+    }
+
+    static void period(LocalDate from, LocalDate to) {
+        if (from == null) {
+            throw PayrollInputException.badRequest("적용 시작일을 넣어 주세요");
+        }
+        if (to != null && to.isBefore(from)) {
+            throw PayrollInputException.badRequest("적용 종료일은 시작일과 같거나 뒤여야 해요");
+        }
+    }
+
+    static long amount(Long v, String label) {
+        if (v == null || v < 0 || v > AMOUNT_MAX) {
+            throw PayrollInputException.badRequest(label + "은(는) 0 이상 원 단위 정수로 넣어 주세요");
+        }
+        return v;
+    }
+
+    static String text(String v, int max, String label) {
+        String s = v == null ? null : v.strip();
+        if (s == null || s.isEmpty()) {
+            return null;
+        }
+        if (s.length() > max) {
+            throw PayrollInputException.badRequest(label + "은(는) " + max + "자까지 적어 주세요");
+        }
+        return s;
+    }
+
+    private Wage validWage(long id, long empId, WageRequest r) {
+        if (r == null || r.wageType() == null || !WAGE_TYPES.contains(r.wageType())) {
+            throw PayrollInputException.badRequest("임금 형태는 연봉·월급·일급·시급 중 하나예요");
+        }
+        long amt = amount(r.amount(), "임금 금액");
+        period(r.effectiveFrom(), r.effectiveTo());
+        return new Wage(id, empId, r.wageType(), amt, r.effectiveFrom(), r.effectiveTo(),
+                text(r.reason(), TEXT_MAX, "변경 사유"), text(r.sourceRef(), REF_MAX, "근거 번호"));
+    }
+
+    private FixedItem validFixed(String enterCd, long id, long empId, FixedItemRequest r) {
+        String code = r == null || r.itemCode() == null ? "" : r.itemCode().strip();
+        if (!CODE.matcher(code).matches()) {
+            throw PayrollInputException.badRequest("고정 수당의 급여항목 코드를 골라 주세요");
+        }
+        // 고정 수당은 급여항목 관리에 지급(PAY) 항목으로 등록된 코드만(급여 모듈 안 읽기).
+        boolean pay = items.list(enterCd).stream()
+                .anyMatch(v -> v.itemCode().equals(code) && PayItemService.PAY.equals(v.itemKind()));
+        if (!pay) {
+            throw PayrollInputException.badRequest("급여항목 관리에 지급 항목으로 등록된 코드가 아니에요: " + code);
+        }
+        long amt = amount(r.amount(), "고정 수당 금액");
+        period(r.effectiveFrom(), r.effectiveTo());
+        return new FixedItem(id, empId, code, amt, r.effectiveFrom(), r.effectiveTo());
+    }
+
+    private TaxFamily validTax(long id, long empId, TaxFamilyRequest r) {
+        if (r == null || r.familyCount() == null || r.familyCount() < 0 || r.familyCount() > COUNT_MAX) {
+            throw PayrollInputException.badRequest("공제대상 가족 수는 0 이상 정수로 넣어 주세요");
+        }
+        int child = r.childCount() == null ? 0 : r.childCount();
+        if (child < 0 || child > COUNT_MAX) {
+            throw PayrollInputException.badRequest("자녀 수는 0 이상 정수로 넣어 주세요");
+        }
+        // 원천징수 비율 선택지는 법령 데이터로 확인할 값이라 여기서 목록을 정하지 않는다(설계 2.3). 열 형식만 본다.
+        Integer ratio = r.withholdingRatio();
+        if (ratio != null && (ratio <= 0 || ratio > COUNT_MAX)) {
+            throw PayrollInputException.badRequest("원천징수 비율은 % 단위 양의 정수로 넣어 주세요");
+        }
+        period(r.effectiveFrom(), r.effectiveTo());
+        return new TaxFamily(id, empId, r.familyCount(), child, ratio, r.effectiveFrom(), r.effectiveTo());
+    }
+
+    private Insurance validInsurance(long id, long empId, InsuranceRequest r) {
+        if (r == null || r.insurance() == null || !INSURANCES.contains(r.insurance())) {
+            throw PayrollInputException.badRequest("보험 종류를 골라 주세요");
+        }
+        if (r.status() == null || !INSURANCE_STATUSES.contains(r.status())) {
+            throw PayrollInputException.badRequest("보험 상태는 취득·상실·적용 제외 중 하나예요");
+        }
+        Long base = r.baseAmount() == null ? null : amount(r.baseAmount(), "신고 기준 금액");
+        if (r.eventDate() == null) {
+            throw PayrollInputException.badRequest("취득·상실·변경일을 넣어 주세요");
+        }
+        period(r.effectiveFrom(), r.effectiveTo());
+        return new Insurance(id, empId, r.insurance(), r.status(), base, r.eventDate(), r.effectiveFrom(),
+                r.effectiveTo(), text(r.reason(), TEXT_MAX, "사유"));
+    }
+
+    static <T extends Period> Optional<T> on(List<T> rows, LocalDate day) {
+        return rows == null ? Optional.empty() : rows.stream().filter(r -> r.covers(day)).findFirst();
+    }
+
+    static <T extends Period> List<T> allOn(List<T> rows, LocalDate day) {
+        return rows == null ? List.of() : rows.stream().filter(r -> r.covers(day)).toList();
+    }
+
+    private static <T extends Period> Map<Long, List<T>> byEmp(List<T> rows) {
+        return rows.stream().collect(Collectors.groupingBy(Period::empId));
+    }
+
+    private static List<String> missing(boolean wage, boolean account, boolean tax, boolean insurance) {
+        List<String> m = new ArrayList<>();
+        if (!wage) {
+            m.add("WAGE");
+        }
+        if (!account) {
+            m.add("ACCOUNT");
+        }
+        if (!tax) {
+            m.add("TAX_FAMILY");
+        }
+        if (!insurance) {
+            m.add("INSURANCE");
+        }
+        return m.stream().filter(Objects::nonNull).toList();
+    }
+}

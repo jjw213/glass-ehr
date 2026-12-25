@@ -12,6 +12,8 @@
 --      애플리케이션에서 암호화해 account_no_enc 에만 둔다(개인정보 보호법 제29조 안전조치). 화면용은 뒤 4자리만 남긴
 --      account_no_masked. 키 교체 시 RrnKeyMigration 이 이 표도 새 키로 옮긴 뒤에만 옛 키를 파기한다.
 --   6. 공통코드 그룹 PAY_BANK(은행). 은행 목록은 관리자가 공통코드 관리에서 넣는다(기본 코드 없음).
+--   7. 개인정보 조회 기록(privacy_access_log) 항목 PAY_INFO(급여 정보 상세)·PAY_ACCOUNT(계좌번호 원문, 사유 포함) 추가.
+--   8. 화면 payEmpInfo(급여관리 > 사원 급여 정보) 메뉴와 화면 권한(PAYROLL_CLOSE 가진 역할, V124 와 같은 방식).
 
 CREATE TABLE pay_emp_wage (
     enter_cd        VARCHAR2(10 CHAR)  NOT NULL,
@@ -150,3 +152,24 @@ CREATE INDEX ix_pay_emp_acct_key ON pay_emp_account (enter_cd, key_version);
 -- 은행 공통코드 그룹(#415). 지급 계좌의 은행. 관리자가 코드를 추가·삭제한다.
 INSERT INTO common_code_group (enter_cd, group_code, group_name, description, sort_order, system_yn)
     SELECT enter_cd, 'PAY_BANK', '은행', '급여 지급 계좌의 은행. 관리자가 쓰는 은행을 코드로 넣는다', 90, 'Y' FROM enter_company;
+
+ALTER TABLE privacy_access_log DROP CONSTRAINT ck_privacy_log_item;
+-- 한 줄로 둔다: AuthSchemaScriptTest 가 이 CHECK 값을 PrivacyAccessLog.Item 과 비교한다.
+ALTER TABLE privacy_access_log ADD CONSTRAINT ck_privacy_log_item CHECK (item_code IN ('EMP_PERSONAL', 'EMP_LIST', 'RRN', 'PUNCH_LOCATION', 'PAY_INFO', 'PAY_ACCOUNT'));
+
+INSERT INTO menu_item (enter_cd, screen_id, group_id, sort_order)
+SELECT g.enter_cd, 'payEmpInfo', g.group_id,
+       NVL((SELECT MAX(m.sort_order) FROM menu_item m WHERE m.enter_cd = g.enter_cd AND m.group_id = g.group_id), 0) + 10
+FROM menu_group g
+WHERE g.icon_key = 'payroll'
+  AND NOT EXISTS (SELECT 1 FROM menu_item i WHERE i.enter_cd = g.enter_cd AND i.screen_id = 'payEmpInfo');
+
+INSERT INTO role_screen_perm (enter_cd, role_code, screen_id, view_yn, write_yn, delete_yn)
+SELECT e.enter_cd, r.role_code, 'payEmpInfo', 'Y', 'Y', 'Y'
+FROM enter_company e
+JOIN tenant_role r ON r.tenant_id = e.tenant_id
+WHERE EXISTS (SELECT 1 FROM tenant_role_permission p WHERE p.tenant_id = r.tenant_id
+              AND p.role_code = r.role_code AND p.perm_code = 'PAYROLL_CLOSE')
+  AND EXISTS (SELECT 1 FROM role_screen_perm x WHERE x.enter_cd = e.enter_cd)
+  AND NOT EXISTS (SELECT 1 FROM role_screen_perm y WHERE y.enter_cd = e.enter_cd AND y.role_code = r.role_code
+                  AND y.screen_id = 'payEmpInfo');
