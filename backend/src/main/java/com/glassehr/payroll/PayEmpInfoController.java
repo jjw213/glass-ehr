@@ -6,6 +6,7 @@ import com.glassehr.auth.Permission;
 import com.glassehr.auth.PrivacyAccessLog;
 import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.PrivacyAudit;
+import com.glassehr.auth.ReadOnlyQuery;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
@@ -197,6 +198,9 @@ public class PayEmpInfoController {
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
     @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_ACCOUNT, action = PrivacyAccessLog.Action.VIEW)
+    // 계좌를 바꾸지 않고 열람 기록만 남기는 원문 조회라 화면 조회 권한으로 판단하고, 급여 모듈 읽기 전용에서도 허용한다.
+    @Screen(value = "payEmpInfo", action = ScreenAction.VIEW)
+    @ReadOnlyQuery
     @PostMapping("/accounts/{id:[0-9]+}/reveal")
     public ResponseEntity<Map<String, Object>> reveal(@PathVariable long id,
             @RequestBody(required = false) RevealRequest body, AuthUser user, HttpServletRequest http) {

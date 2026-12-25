@@ -124,6 +124,8 @@ class ModuleReadOnlyCoverageTest {
                 "DocumentController.verify",
                 // 타각 좌표 원문 열람 — 열람 기록만 남긴다
                 "PunchLogController.location",
+                // 사원 급여 계좌 원문 열람 — 열람 기록만 남긴다(#415)
+                "PayEmpInfoController.reveal",
                 // 근태 실적 기준 적용 인원·겹침 계산(저장 없음)
                 "AttendanceRecordPolicyController.coverage");
         assertThat(changesState).isEmpty();
