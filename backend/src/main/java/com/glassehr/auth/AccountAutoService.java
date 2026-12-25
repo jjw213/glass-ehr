@@ -79,18 +79,22 @@ public class AccountAutoService {
     private final PasswordResetMailer mailer;
     private final MessageRepository messages;
     private final MenuChangeLog changes;
+    /** 마지막 그룹 관리자 보호. TenantRoleService → 조직 → 발령 → 이 서비스로 이어지는 순환을 피하려고 쓸 때 꺼낸다. */
+    private final ObjectProvider<TenantRoleService> roles;
     private final ObjectProvider<FindByIndexNameSessionRepository<? extends Session>> sessions;
     private final Clock clock;
 
     @Autowired
     public AccountAutoService(JdbcTemplate jdbc, AppUserRepository users, EnterSettingService settings,
             PasswordResetService resets, PasswordResetMailer mailer, MessageRepository messages, MenuChangeLog changes,
+            ObjectProvider<TenantRoleService> roles,
             ObjectProvider<FindByIndexNameSessionRepository<? extends Session>> sessions) {
-        this(jdbc, users, settings, resets, mailer, messages, changes, sessions, Clock.system(SEOUL));
+        this(jdbc, users, settings, resets, mailer, messages, changes, roles, sessions, Clock.system(SEOUL));
     }
 
     AccountAutoService(JdbcTemplate jdbc, AppUserRepository users, EnterSettingService settings,
             PasswordResetService resets, PasswordResetMailer mailer, MessageRepository messages, MenuChangeLog changes,
+            ObjectProvider<TenantRoleService> roles,
             ObjectProvider<FindByIndexNameSessionRepository<? extends Session>> sessions, Clock clock) {
         this.jdbc = jdbc;
         this.users = users;
@@ -99,6 +103,7 @@ public class AccountAutoService {
         this.mailer = mailer;
         this.messages = messages;
         this.changes = changes;
+        this.roles = roles;
         this.sessions = sessions;
         this.clock = clock.withZone(SEOUL);
     }
@@ -181,15 +186,10 @@ public class AccountAutoService {
      */
     @Transactional
     public boolean reconcile(String enterCd, long empId) {
-        Optional<Account> acc = accountForUpdate(enterCd, empId);
-        if (acc.isEmpty()) {
-            return false;
-        }
         Optional<Emp> found = employee(enterCd, empId);
         if (found.isEmpty()) {
             return false;
         }
-        Account a = acc.get();
         Emp e = found.get();
         LocalDate today = LocalDate.now(clock);
         // 퇴직 처리 화면(RetirementService)은 퇴직일만 기록하고 재직상태는 바꾸지 않는다. 확정 발령 이력이 있으면
@@ -197,6 +197,20 @@ public class AccountAutoService {
         // (HrStatsService 와 같은 기준, #445 리뷰). 퇴직일 뒤로는 발령할 수 없어 복직으로 다시 재직이 될 수 없다.
         boolean retiredByDate = e.retireDate() != null && e.retireDate().isBefore(today);
         boolean retired = RETIRED.equals(e.status()) || retiredByDate;
+        String tenantId = null;
+        if (retired) {
+            // 마지막 그룹 관리자 검사가 계정 사용 중지·역할 회수와 엇갈리지 않게 같은 고객사 행으로 직렬화한다(#445 리뷰).
+            // 그쪽과 같은 순서(고객사 → 계정)로 잠가 교착을 피한다.
+            tenantId = tenantOf(enterCd);
+            if (tenantId != null) {
+                roles.getObject().lockTenant(tenantId);
+            }
+        }
+        Optional<Account> acc = accountForUpdate(enterCd, empId);
+        if (acc.isEmpty()) {
+            return false;
+        }
+        Account a = acc.get();
         if (!retired && a.retireKeep()) {
             // 다시 재직이 되면 관리자의 '퇴직자 계정 유지' 결정은 끝난다 — 다음 퇴직 때는 다시 자동으로 막는다.
             jdbc.update("UPDATE app_user SET retire_keep_yn = 'N' WHERE enter_cd = ? AND login_id = ?", enterCd,
@@ -217,11 +231,40 @@ public class AccountAutoService {
         if (retired && a.active() && !a.retireKeep()
                 && (retiredByDate || !retirementEffectiveToday(enterCd, empId, today))
                 && settings.valueToday(enterCd, EnterSettingKey.HR_ACCOUNT_RETIRE_ACTION) == 0) {
+            if (lastGroupAdmin(tenantId, enterCd, a.loginId())) {
+                // 마지막 그룹 관리자를 막으면 고객사에서 계정·역할을 관리할 수 없게 된다. 계정 사용 중지·역할 회수와 같은 규칙
+                // (TenantRoleService.otherActiveGroupAdmins)으로 막지 않고, 다른 계정에 그룹 관리자를 주도록 안내한다.
+                log.warn("퇴직자 계정이 마지막 그룹 관리자라 자동으로 막지 않았어요 enterCd={} empId={}", enterCd, empId);
+                lastAdminNotice(enterCd, e, a.loginId());
+                return false;
+            }
             setActive(enterCd, a, empId, false, RETIRED, RETIRED);
             afterCommit(() -> AdminPasswordResetController.endSessions(sessions, enterCd, a.loginId()));
             return true;
         }
         return false;
+    }
+
+    /** 그룹 관리자 역할이 있고, 그 계정을 빼면 고객사에 사용 중 그룹 관리자가 없는지. 호출자가 고객사 행을 잠근다. */
+    private boolean lastGroupAdmin(String tenantId, String enterCd, String loginId) {
+        Integer mine = jdbc.queryForObject("SELECT COUNT(*) FROM app_user_role WHERE enter_cd = ? AND login_id = ?"
+                + " AND role_code = ?", Integer.class, enterCd, loginId, AuthUser.ROLE_GROUP_ADMIN);
+        return mine != null && mine > 0
+                && (tenantId == null || roles.getObject().otherActiveGroupAdmins(tenantId, enterCd, loginId) == 0);
+    }
+
+    static final String LAST_ADMIN_PREFIX = "[퇴직자 계정 자동 막기 보류]";
+
+    /** 마지막 그룹 관리자라 막지 못했다는 안내. 매일 반영이 같은 안내를 되풀이하지 않게 이미 남겼으면 보내지 않는다. */
+    private void lastAdminNotice(String enterCd, Emp e, String loginId) {
+        Integer sent = jdbc.queryForObject("SELECT COUNT(*) FROM msg_message WHERE enter_cd = ? AND msg_kind = ?"
+                + " AND ref_id = ? AND body LIKE ?", Integer.class, enterCd, MSG_KIND, e.empId(), LAST_ADMIN_PREFIX + "%");
+        if (sent != null && sent > 0) {
+            return;
+        }
+        notifyManagers(enterCd, e, LAST_ADMIN_PREFIX + " " + e.empName() + "(" + e.empNo() + ")은 퇴직했지만 로그인 계정(아이디 "
+                + loginId + ")이 고객사의 마지막 그룹 관리자라 자동으로 사용 중지하지 않았어요. 시스템관리 > 로그인 계정에서 "
+                + "다른 계정에 그룹 관리자를 준 뒤 이 계정을 사용 중지해 주세요.");
     }
 
     private void setActive(String enterCd, Account a, long empId, boolean active, String block, String reason) {

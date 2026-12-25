@@ -51,6 +51,7 @@ class AccountAutoServiceTest {
     private final PasswordResetMailer mailer = mock(PasswordResetMailer.class);
     private final MessageRepository messages = mock(MessageRepository.class);
     private final MenuChangeLog changes = mock(MenuChangeLog.class);
+    private final TenantRoleService roles = mock(TenantRoleService.class);
     @SuppressWarnings("unchecked")
     private final FindByIndexNameSessionRepository<Session> sessionRepo = mock(FindByIndexNameSessionRepository.class);
 
@@ -70,7 +71,9 @@ class AccountAutoServiceTest {
     private AccountAutoService service(LocalDate today) {
         ObjectProvider<FindByIndexNameSessionRepository<? extends Session>> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn((FindByIndexNameSessionRepository) sessionRepo);
-        return new AccountAutoService(jdbc, users, settings, resets, mailer, messages, changes, provider,
+        ObjectProvider<TenantRoleService> roleProvider = mock(ObjectProvider.class);
+        when(roleProvider.getObject()).thenReturn(roles);
+        return new AccountAutoService(jdbc, users, settings, resets, mailer, messages, changes, roleProvider, provider,
                 Clock.fixed(today.atStartOfDay(ZoneId.of("Asia/Seoul")).plusHours(1).toInstant(), ZoneId.of("Asia/Seoul")));
     }
 
@@ -296,6 +299,37 @@ class AccountAutoServiceTest {
         verify(sessionRepo).deleteById("s1");
         // 막힌 뒤 재직상태가 ACTIVE 여도 다시 켜지 않는다.
         assertThat(service(TODAY.plusDays(2)).reconcile(ENT, EMP)).isFalse();
+        assertThat(active).isFalse();
+    }
+
+    @Test
+    void 마지막_그룹_관리자는_퇴직해도_자동으로_막지_않고_한_번_안내한다() {
+        // 계정 사용 중지·역할 회수와 같은 규칙(TenantRoleService.otherActiveGroupAdmins)으로 고객사 잠금을 지킨다(#445 리뷰).
+        loginId = "S01-2612-001";
+        active = true;
+        empStatus = "RETIRED";
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("FROM app_user_role"), eq(Integer.class),
+                any(Object[].class))).thenReturn(1);
+        when(roles.otherActiveGroupAdmins("T001", ENT, "S01-2612-001")).thenReturn(0);
+
+        assertThat(service(TODAY).reconcile(ENT, EMP)).isFalse();
+        assertThat(active).isTrue();
+        verify(roles).lockTenant("T001");
+        verify(sessionRepo, never()).deleteById(anyString());
+        verify(messages).insertSystemMessage(eq(ENT), eq(99L), eq(EMP),
+                org.mockito.ArgumentMatchers.startsWith(AccountAutoService.LAST_ADMIN_PREFIX), any(),
+                eq(AccountAutoService.MSG_KIND), eq(EMP));
+
+        // 이미 안내했으면 매일 반영이 되풀이하지 않는다.
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("FROM msg_message"), eq(Integer.class),
+                any(Object[].class))).thenReturn(1);
+        assertThat(service(TODAY.plusDays(1)).reconcile(ENT, EMP)).isFalse();
+        verify(messages, org.mockito.Mockito.times(1)).insertSystemMessage(anyString(), anyLong(), anyLong(),
+                anyString(), any(), anyString(), anyLong());
+
+        // 다른 사용 중 그룹 관리자가 생기면 막는다.
+        when(roles.otherActiveGroupAdmins("T001", ENT, "S01-2612-001")).thenReturn(1);
+        assertThat(service(TODAY.plusDays(2)).reconcile(ENT, EMP)).isTrue();
         assertThat(active).isFalse();
     }
 

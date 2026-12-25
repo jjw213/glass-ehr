@@ -146,7 +146,9 @@ class EmployeeImportOracleTest {
                 Long.class, A, c.batchId());
         // 본인이 첫 비밀번호를 정한 계정은 이미 쓰인 계정이라 지우지 않는다(#445).
         // ck_app_user_pw_changed: 비밀번호가 있으면 변경 시각도 있어야 한다.
-        jdbc.update("UPDATE app_user SET password_hash = 'x', password_changed_at = SYSTIMESTAMP"
+        // ck_app_user_pw_hash: BCrypt 형식이어야 한다(가짜 값).
+        jdbc.update("UPDATE app_user SET password_hash = '$2a$10$fakefakefakefake'"
+                + ", password_changed_at = SYSTIMESTAMP"
                 + " WHERE enter_cd = ? AND emp_id = ?", A, id);
 
         assertThatThrownBy(() -> imports.undo(target, A, c.batchId(), HR))
