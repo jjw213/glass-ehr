@@ -223,6 +223,10 @@ public class AppUserAdminService {
                 throw new AccountException(HttpStatus.BAD_REQUEST,
                         "아이디는 공백 없이 1~" + MAX_LOGIN_ID + "자로 입력해 주세요 (" + emp.empName() + ")");
             }
+            if (!pathSafe(loginId)) {
+                throw new AccountException(HttpStatus.BAD_REQUEST,
+                        "아이디에는 / \\ ; % 를 쓸 수 없어요 (" + emp.empName() + ")");
+            }
             if (!seenIds.add(loginId) || users.find(ent, loginId).isPresent()) {
                 throw new AccountException(HttpStatus.CONFLICT, "이미 쓰는 아이디예요: " + loginId);
             }
@@ -283,6 +287,16 @@ public class AppUserAdminService {
         users.save(u);
         changes.record(admin, MenuChangeLog.APP_USER, loginId, new LockSnap(loginId, wasLocked),
                 new LockSnap(loginId, false));
+    }
+
+    /**
+     * 관리 API 는 아이디를 경로({@code /api/admin/app-users/{loginId}/...})로 받는다. 내장 Tomcat·Spring Security 는 인코딩된
+     * 경로 구분자(%2F·%5C)·세미콜론·%25 와 . / .. 세그먼트를 요청 단계에서 거부하므로, 그런 아이디로 만들면 사용 중지·잠금 풀기·
+     * 비밀번호 초기화를 할 수 없다. 만들 때 막는다.
+     */
+    static boolean pathSafe(String loginId) {
+        return !".".equals(loginId) && !"..".equals(loginId)
+                && loginId.chars().noneMatch(c -> c == '/' || c == '\\' || c == ';' || c == '%');
     }
 
     private AppUser account(String ent, String loginId) {

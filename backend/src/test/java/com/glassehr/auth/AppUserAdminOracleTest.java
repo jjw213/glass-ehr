@@ -192,8 +192,10 @@ class AppUserAdminOracleTest {
         login(tempNo, temp).andExpect(status().isOk());
 
         // 잠금 풀기: 실패 횟수 0, 잠금 해제.
-        jdbc.update("UPDATE app_user SET failed_login_count = 5, locked_until = SYSTIMESTAMP + INTERVAL '1' HOUR"
-                + " WHERE enter_cd = ? AND login_id = ?", ENT, tempNo);
+        // locked_until 은 앱이 Asia/Seoul 시각으로 쓰는 값이다. DB 서버 시간대(CI 는 UTC)의 SYSTIMESTAMP 를 쓰면 9시간 어긋난다.
+        jdbc.update("UPDATE app_user SET failed_login_count = 5, locked_until = ? WHERE enter_cd = ? AND login_id = ?",
+                java.sql.Timestamp.valueOf(java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).plusHours(1)),
+                ENT, tempNo);
         mvc.perform(get("/api/admin/app-users").param("filter", "LOCKED").param("q", tempNo).cookie(admin))
                 .andExpect(jsonPath("$[0].loginId").value(tempNo));
         mvc.perform(csrf(post("/api/admin/app-users/" + tempNo + "/unlock")).cookie(admin))

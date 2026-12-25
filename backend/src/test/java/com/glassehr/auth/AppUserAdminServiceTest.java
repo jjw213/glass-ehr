@@ -115,6 +115,15 @@ class AppUserAdminServiceTest {
     }
 
     @Test
+    void 관리_API_경로로_넘길_수_없는_아이디는_만들지_않는다() {
+        assertThat(AppUserAdminService.pathSafe("S01-2026-001")).isTrue();
+        assertThat(AppUserAdminService.pathSafe("kim.minsu")).isTrue();
+        for (String bad : List.of("a/b", "a\\b", "a;b", "a%2Fb", ".", "..")) {
+            assertThat(AppUserAdminService.pathSafe(bad)).as(bad).isFalse();
+        }
+    }
+
+    @Test
     void 만든_결과_문자열에_임시_비밀번호가_없다() {
         AppUserAdminService.Created c = new AppUserAdminService.Created(1L, "S01-2026-001", "예시", "S01-2026-001",
                 AppUserAdminService.Method.TEMP, "Secret-Temp-123");

@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMockAppUserApi, createdCsv, validateLoginId } from '../api/appUsers';
+import { accountCandidateSearch, createMockAppUserApi, createdCsv, validateLoginId } from '../api/appUsers';
 import { navGroupsFor } from '../nav';
 import { AppUserManager } from './AppUsersPage';
 
@@ -23,6 +23,19 @@ describe('로그인 계정 메뉴·검사', () => {
     expect(validateLoginId('E002')).toBeNull();
     expect(validateLoginId('a b')).toContain('공백');
     expect(validateLoginId('x'.repeat(51))).toContain('50자');
+    // 관리 API 경로로 넘길 수 없는 문자(사용 중지·잠금 풀기가 400 으로 막힌다)
+    for (const bad of ['a/b', 'a\\b', 'a;b', 'a%2Fb', '.', '..']) expect(validateLoginId(bad)).toContain('쓸 수 없어요');
+    expect(validateLoginId('kim.minsu')).toBeNull();
+  });
+  it('계정 만들기 사원 선택은 인사 검색 대신 계정 관리 API 의 계정 없음 목록에서 찾는다', async () => {
+    const api = createMockAppUserApi();
+    const list = vi.spyOn(api, 'list');
+    const picker = accountCandidateSearch(api);
+    const page = await picker.search({ q: '가짜' });
+    expect(list).toHaveBeenCalledWith('NONE', '가짜');
+    expect(page.items.map((e) => e.name)).toEqual(['가짜직원']);
+    expect(page.total).toBe(1);
+    expect((await picker.byIds([2])).map((e) => e.empNo)).toEqual(['E002']);
   });
   it('결과 표는 임시 비밀번호와 메일 발송을 구분한다', () => {
     const csv = createdCsv([

@@ -3,6 +3,7 @@
  * 비밀번호 초기화는 기존 `/api/admin/users/{loginId}/password-reset`(tenantRoles API)을 쓴다.
  */
 import { call } from './http';
+import { EMPLOYEE_PAGE_SIZE, type EmployeeSearchApi, type EmployeeSearchItem } from './employeeSearch';
 import { ApiError } from './types';
 
 export type AccountFilter = 'ALL' | 'NONE' | 'ACTIVE' | 'INACTIVE' | 'LOCKED';
@@ -53,7 +54,30 @@ export const httpAppUserApi: AppUserApi = {
 export function validateLoginId(loginId: string): string | null {
   const v = loginId.trim();
   if (!v) return null;
-  return v.length > 50 || /\s/.test(v) ? '아이디는 공백 없이 1~50자로 입력해 주세요' : null;
+  if (v.length > 50 || /\s/.test(v)) return '아이디는 공백 없이 1~50자로 입력해 주세요';
+  // 관리 API 가 아이디를 경로로 받으므로 서버가 경로에서 거부하는 문자는 만들 때 막는다(서버 AppUserAdminService.pathSafe).
+  return /[/\\;%]/.test(v) || v === '.' || v === '..' ? '아이디에는 / \\ ; % 를 쓸 수 없어요' : null;
+}
+
+/**
+ * 계정 만들기의 사원 선택(EmployeePicker)용 검색. 인사 조회 권한이 필요한 /api/employees/search 대신 계정 관리 API 의
+ * "계정 없음" 목록(현재 법인의 퇴직 아닌 사원)에서 찾는다 — 계정 관리 권한만 있어도 고를 수 있고 범위가 만들기 API 와 같다.
+ */
+export function accountCandidateSearch(api: AppUserApi): EmployeeSearchApi {
+  const toItem = (r: AccountRow): EmployeeSearchItem => ({
+    empId: r.empId!, empNo: r.empNo ?? '', name: r.empName ?? '', deptId: null, deptName: r.deptName,
+    jobGradeCode: null, hireDate: '', retireDate: null,
+  });
+  return {
+    async search({ q = '', page = 0, size = EMPLOYEE_PAGE_SIZE }) {
+      const all = (await api.list('NONE', q)).filter((r) => r.empId !== null).map(toItem);
+      return { items: all.slice(page * size, (page + 1) * size), total: all.length, page, size };
+    },
+    async byIds(ids) {
+      const want = new Set(ids);
+      return (await api.list('ALL', '')).filter((r) => r.empId !== null && want.has(r.empId)).map(toItem);
+    },
+  };
 }
 
 const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
@@ -100,6 +124,8 @@ export function createMockAppUserApi(opts: {
         const row = next.find((r) => r.empId === it.empId) ?? fail(404, '지금 법인에서 그 사원을 찾을 수 없어요');
         if (row.loginId) fail(409, `${row.empName}(${row.empNo})은 이미 로그인 계정이 있어요`);
         const loginId = it.loginId?.trim() || row.empNo!;
+        const invalid = validateLoginId(loginId);
+        if (invalid) fail(400, invalid);
         if (next.some((r) => r.loginId === loginId)) fail(409, `이미 쓰는 아이디예요: ${loginId}`);
         const mail = emails.has(it.empId);
         Object.assign(row, { loginId, active: true, locked: false, passwordMustChange: !mail, roles: [] });

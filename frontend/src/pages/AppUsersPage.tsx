@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuDownload, LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
 import { EmployeePicker } from '../components/EmployeePicker';
 import {
-  EMP_STATUS_LABEL, FILTER_LABEL, appUserApi, createdCsv, validateLoginId,
+  EMP_STATUS_LABEL, FILTER_LABEL, accountCandidateSearch, appUserApi, createdCsv, validateLoginId,
   type AccountFilter, type AccountRow, type AppUserApi, type CreatedAccount,
 } from '../api/appUsers';
 import { tenantRoleApi } from '../api/tenantRoles';
@@ -73,7 +73,8 @@ export function AppUserManager({ api, resetPassword, toast, myLoginId, canWrite 
 
   const refresh = () => setReload((n) => n + 1);
   const known = new Map((rows ?? []).filter((r) => r.empId !== null).map((r) => [r.empId!, r]));
-  const withAccount = (rows ?? []).filter((r) => r.empId !== null && r.loginId !== null).map((r) => r.empId!);
+  // 사원 선택은 인사 조회 권한 대신 계정 관리 API 의 "계정 없음" 목록에서 찾는다(만들기 API 와 같은 권한·범위).
+  const pickerApi = useMemo(() => accountCandidateSearch(api), [api]);
 
   const openCreate = (empIds: number[]) => { setCreating(empIds); setLoginIds({}); setFormError(null); };
 
@@ -189,7 +190,7 @@ export function AppUserManager({ api, resetPassword, toast, myLoginId, canWrite 
           <form className="form" onSubmit={(e) => void submitCreate(e)} noValidate aria-label="로그인 계정 만들기">
             <div className="field">
               <span className="field__label">사원</span>
-              <EmployeePicker label="계정 만들 사원" value={creating} hidden={withAccount}
+              <EmployeePicker label="계정 만들 사원" value={creating} api={pickerApi}
                 onChange={(ids) => setCreating(ids)} />
             </div>
             {creating.length > 0 && (
