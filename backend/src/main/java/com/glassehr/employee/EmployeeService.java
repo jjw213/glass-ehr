@@ -103,14 +103,51 @@ public class EmployeeService {
     /** enterCd 는 로그인 세션의 현재 법인(AuthUser.enterCd). 사업장·공통코드·사번 순번을 이 법인 안에서 찾는다(#121). */
     @Transactional
     public EmployeeView create(String enterCd, EmployeeCreateRequest req, RequestActor actor) {
+        return create(enterCd, req, actor, new InitialAssignment(req.deptId(), blankToNull(req.jobGradeCode()),
+                blankToNull(req.jobTitleCode())));
+    }
+
+    /**
+     * 인사발령 화면의 신규 입사자 입사 발령(#446)이 함께 만드는 사원. 사번·명부 검사는 {@link #create}와 같다.
+     * 소속·직급·직책은 입사 발령 확정 때 반영하므로 여기서는 비워 두고, 주민등록번호는 받지 않는다(인사정보 보호 흐름에서 입력).
+     * 확정 전에는 소속이 없는 사원이고, 입사일이 오늘 뒤면 화면에 입사예정으로 보인다.
+     */
+    @Transactional
+    public EmployeeView createForHireAppointment(String enterCd, EmployeeCreateRequest req, RequestActor actor) {
+        if (req.rrn() != null) {
+            throw EmployeeException.badRequest("주민등록번호는 인사정보 화면에서 입력해 주세요");
+        }
+        if (req.deptId() != null || blankToNull(req.jobGradeCode()) != null || blankToNull(req.jobTitleCode()) != null) {
+            throw EmployeeException.badRequest("신규 입사자의 소속·직급·직책은 발령 칸에 입력해 주세요");
+        }
+        return create(enterCd, req, actor, new InitialAssignment(null, null, null));
+    }
+
+    /**
+     * 확정 전 신규 입사자 입사 발령을 지울 때 함께 만든 사원을 지운다(#446). 근로기준법 제42조 보존 대상은 근로를 시작한
+     * 근로자의 서류이므로, 확정 전에 잘못 등록한 입사예정자 행은 지울 수 있다고 본다(입사 확정된 사원은 지우지 않는다).
+     * 그사이 계정·근태·계약·주민등록번호 등 다른 데이터가 이 사원을 가리키면 FK 가 막으므로 409 로 거부한다(그 데이터는 지우지 않는다).
+     * 사번 순번은 되돌리지 않는다(지운 사번을 다른 사원에게 다시 주지 않음, 가져오기 되돌리기와 같음).
+     */
+    @Transactional
+    public void deleteHireCandidate(String enterCd, long empId) {
+        Employee e = load(enterCd, empId);
+        try {
+            employees.delete(e);
+            employees.flush();
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            throw EmployeeException.conflict("이 입사예정 사원(" + e.getEmpNo() + ")에 계정·근태·계약·주민등록번호 등 다른 데이터가"
+                    + " 이미 연결되어 지울 수 없어요. 연결된 데이터를 먼저 정리하거나 발령을 확정해 주세요");
+        }
+    }
+
+    private EmployeeView create(String enterCd, EmployeeCreateRequest req, RequestActor actor, InitialAssignment first) {
         BasicInfo info = basicInfo(req.name(), req.gender(), req.birthDate(), req.address(), req.careerHistory(),
                 req.jobDescription(), req.jobFamilyCode(), req.renewalDate(), req.contractStartDate(),
                 req.contractEndDate(), req.employmentTypeCode(), req.weeklyContractMinutes(), req.workLocationCode(),
                 req.employmentNote(), req.otherNote());
         validate(enterCd, info, req.hireDate());
         String workEmail = workEmail(enterCd, req.workEmail(), 0L);
-        InitialAssignment first = new InitialAssignment(req.deptId(), blankToNull(req.jobGradeCode()),
-                blankToNull(req.jobTitleCode()));
         if (first.deptId() != null) {
             // 부서 폐지(OrgDeptService.close)와 같은 조직 쓰기 잠금을 잡아, 폐지 검사와 입사 등록이 엇갈려 둘 다 통과하지 않게 한다.
             orgLock.acquire();

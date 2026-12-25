@@ -7,6 +7,7 @@ import com.glassehr.appointment.AppointmentDtos.BulkAppointmentRequest;
 import com.glassehr.appointment.AppointmentDtos.BulkAppointmentResult;
 import com.glassehr.appointment.AppointmentDtos.CancelRequest;
 import com.glassehr.appointment.AppointmentDtos.LeavePeriodView;
+import com.glassehr.appointment.AppointmentDtos.NewHireRequest;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.RequiresModule;
@@ -36,7 +37,8 @@ import org.springframework.web.bind.annotation.RestController;
  * <ul>
  *   <li>GET    /api/employees/{empId}/appointments — 사원의 발령 이력(발령일 순, 본인은 확정분만)</li>
  *   <li>POST   /api/employees/{empId}/appointments — 발령 등록(미확정)</li>
- *   <li>POST   /api/appointments/bulk — 일괄 발령(사원별 결과, 실패한 사원만 되돌림. 다른 법인 사원은 그 사원만 실패)</li>
+ *   <li>POST   /api/appointments/new-hire — 신규 입사자 사원 + 입사 발령(미확정) 한 묶음 등록(#446)</li>
+ *   <li>POST   /api/appointments/bulk —일괄 발령(사원별 결과, 실패한 사원만 되돌림. 다른 법인 사원은 그 사원만 실패)</li>
  *   <li>GET    /api/appointments?confirmed=&amp;type=&amp;from=&amp;to=&amp;deptId= — 발령 목록</li>
  *   <li>GET    /api/appointments/{apptId} — 발령 1건</li>
  *   <li>PUT    /api/appointments/{apptId} — 발령 수정(미확정만)</li>
@@ -89,6 +91,14 @@ public class AppointmentController {
     public AppointmentView create(@PathVariable long empId, @Valid @RequestBody AppointmentRequest req,
             AuthUser user) {
         return service.create(user.enterCd(), empId, req);
+    }
+
+    /** 신규 입사자 입사 발령(#446): 사원(입사예정, 소속 없음)과 미확정 입사 발령을 함께 만든다. 법인은 세션에서만. */
+    @RequiresPermission()
+    @PostMapping("/api/appointments/new-hire")
+    @ResponseStatus(HttpStatus.CREATED)
+    public AppointmentView createNewHire(@Valid @RequestBody NewHireRequest req, AuthUser user) {
+        return service.createNewHire(user.enterCd(), req, user.toActor());
     }
 
     @RequiresPermission(Permission.EMP_READ_ALL)

@@ -180,6 +180,8 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM tenant_slack_delivery WHERE tenant_id IN (SELECT tenant_id FROM tenant_slack_config"
                 + " WHERE updated_by IN (?, ?))", adminId, otherId);
         jdbc.update("DELETE FROM tenant_slack_config WHERE updated_by IN (?, ?)", adminId, otherId);
+        // 신규 입사자 입사 발령 사례(#446)가 넣은 발령
+        jdbc.update("DELETE FROM hr_appointment WHERE enter_cd = ?", other);
         // 데이터 가져오기 사례(#206)가 만든 묶음
         jdbc.update("DELETE FROM import_batch_item WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM import_batch WHERE enter_cd = ?", other);
@@ -342,6 +344,36 @@ class TenantIsolationTest {
                 .isEqualTo("ACTIVE");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_export WHERE tenant_id = ?", Integer.class, T002))
                 .isZero();
+    }
+
+    @Test
+    void 다른_고객사_법인의_신규_입사_발령은_확정_삭제할_수_없고_입사예정_사원도_남는다() throws Exception {
+        // #446: 확정 전 신규 입사 발령을 지우면 사원도 지우는 흐름이 다른 고객사 법인 발령에는 닿지 않는다(404)
+        String apptNo = "AP-1903-" + String.format("%06d", (long) (Math.random() * 1_000_000L));
+        jdbc.update("INSERT INTO hr_appointment (appt_no, appt_type_code, enter_cd, emp_id, effective_date,"
+                + " after_emp_status, reason, new_hire_yn) VALUES (?, 'HIRE', ?, ?, DATE '1903-01-01', 'ACTIVE',"
+                + " 'IT 신규 입사', 'Y')", apptNo, other, otherEmp);
+        long appt = jdbc.queryForObject("SELECT appt_id FROM hr_appointment WHERE appt_no = ?", Long.class, apptNo);
+        Cookie s = session("T001", A, adminId);
+        mvc.perform(csrf(delete("/api/appointments/" + appt)).cookie(s)).andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/appointments/" + appt + "/confirm")).cookie(s)).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hr_appointment WHERE appt_id = ? AND confirmed_yn = 'N'",
+                Integer.class, appt)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE emp_id = ?", Integer.class, otherEmp))
+                .isOne();
+        // 새로 만드는 사원·발령은 세션 법인(A)에만 생긴다: 다른 법인 부서로 입사 발령을 내면 거부되고 아무것도 남지 않는다
+        int before = jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE enter_cd = ?", Integer.class, A);
+        mvc.perform(csrf(post("/api/appointments/new-hire")).cookie(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"employee\":{\"siteCode\":\"S01\",\"name\":\"예시입사자격리\",\"gender\":\"M\","
+                        + "\"birthDate\":\"1880-01-01\",\"address\":\"가상시 예시구 샘플로 0\",\"jobDescription\":\"시험\","
+                        + "\"hireDate\":\"1903-01-01\",\"employmentTypeCode\":\"REGULAR\"},"
+                        + "\"appointment\":{\"apptTypeCode\":\"HIRE\",\"effectiveDate\":\"1903-01-01\","
+                        + "\"afterDeptId\":999999999,\"afterJobGradeCode\":\"STAFF\"}}"))
+                .andExpect(status().is4xxClientError());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE enter_cd = ?", Integer.class, A))
+                .isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE enter_cd = ?", Integer.class, other))
+                .isOne();
     }
 
     @Test

@@ -38,6 +38,9 @@ class AppointmentSchemaScriptTest {
         String v078 = new ClassPathResource("db/oracle/V078__leave_of_absence_type.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
         table += "\n" + v078.replace("ADD (leave_type_code", "ADD (\n    leave_type_code");
+        // new_hire_yn 은 V134(#446)가 추가했다
+        table += "\n" + new ClassPathResource("db/oracle/V134__hr_appointment_new_hire.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
         // enter_cd 는 V031(#118)이 추가했다(복합 FK 는 V035, #122).
         String v031 = new ClassPathResource("db/oracle/V031__enter_company_enter_cd.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
