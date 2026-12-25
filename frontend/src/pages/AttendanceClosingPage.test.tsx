@@ -197,6 +197,26 @@ describe('월 마감 탭', () => {
     expect(button(host, '급여 연계 자료')).toBeDefined();
   });
 
+  it('근태 읽기 전용 기간이라도 마지막 달 마감 안내가 있는 달은 다음 단계로 버튼을 보인다(#430)', async () => {
+    const base = createMockAttendanceCloseApi({ stage: 'REVIEW' });
+    const draw = async (notice: string | null) => {
+      const api = { ...base, closeView: async (m: string) => {
+        const v = await base.closeView(m);
+        return { ...v, checklist: { ...v.checklist, notice } };
+      } };
+      await act(async () => root.render(
+        <ReadOnlyCtx.Provider value={{ module: 'attendance', until: '2099-12-31' }}>
+          <AttendanceMonthCloseTab api={api} toast={toast} permissions={ALL} month="2099-03" onMonth={() => {}} today="2099-04-10" saveFile={vi.fn()} />
+        </ReadOnlyCtx.Provider>,
+      ));
+      await flush();
+    };
+    await draw(null);
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === '다음 단계로')).toBe(false);
+    await draw('마지막 달 마감 안내');
+    expect(button(host, '다음 단계로')).toBeDefined();
+  });
+
   it('되돌리기는 사유가 필수이고, 마감된 달에 급여가 입력 단계가 아니면 비활성 + 이유를 보인다', async () => {
     const api = await render(createMockAttendanceCloseApi({ stage: 'CLOSED', payrollStage: 'CALCULATED' }));
     const revert = button(host, '되돌리기');

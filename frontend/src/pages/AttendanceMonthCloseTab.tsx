@@ -190,7 +190,7 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
         <CardHead
           title={`${month} 근태 마감`}
           right={
-            <Actions primary={canAdvance && nextStage && (
+            <Actions finalClose={!!close?.checklist.notice} primary={canAdvance && nextStage && (
               <button type="button" className="btn btn--primary" disabled={busy} onClick={() => setAdvancing(true)}>다음 단계로</button>
             )}>
               {canRevert && (

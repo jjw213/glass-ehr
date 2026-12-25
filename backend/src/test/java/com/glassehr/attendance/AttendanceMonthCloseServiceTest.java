@@ -202,7 +202,15 @@ class AttendanceMonthCloseServiceTest {
         assertThat(c.blocking()).isEqualTo(1); // 퇴근 누락은 담당자 수정으로 고친 뒤 마감
         verify(mapper, never()).pendingCorrections(ENTER, FROM, TO);
 
+        // 원자료 정정은 읽기 전용으로 막히므로, 그 날의 담당자 수정이 타각 누락을 해소한다(리뷰 P1).
+        when(mapper.missingPunchReviews(ENTER, FROM, end)).thenReturn(List.of(item("MISSING_PUNCH_REVIEW", false)));
+        when(overrideStore.active(eq(ENTER), any(), eq(FROM), eq(end))).thenReturn(List.of(new WorkSummaryOverrideStore.Entry(
+                1L, 1L, LocalDate.of(2026, 11, 5), WorkSummaryOverrideItem.values()[0], 480, 0, false, "확인", "MANUAL",
+                "hr1", null)));
+        assertThat(service.checklist(ENTER, NOV).blocking()).isZero();
+
         when(mapper.missingOuts(ENTER, FROM, end)).thenReturn(List.of());
+        when(mapper.missingPunchReviews(ENTER, FROM, end)).thenReturn(List.of());
         Employee whole = emp(1, "2020-01-01", null);
         when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(whole));
         when(mapper.findMonthRows(ENTER, FROM, end)).thenReturn(List.of(

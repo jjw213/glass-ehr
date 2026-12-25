@@ -8,8 +8,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +82,18 @@ public class WorkSummaryOverrideService {
         for (Entry e : store.active(enterCd, empIds, from, to)) {
             out.computeIfAbsent(new Key(e.empId(), e.workDate()), k -> new EnumMap<>(WorkSummaryOverrideItem.class))
                     .put(e.item(), e);
+        }
+        return out;
+    }
+
+    /** 유효한(취소되지 않은) 담당자 수정이 하나라도 있는 사원·날짜. */
+    Set<Key> overriddenDays(String enterCd, Collection<Long> empIds, LocalDate from, LocalDate to) {
+        Set<Key> out = new HashSet<>();
+        if (empIds.isEmpty()) {
+            return out;
+        }
+        for (Entry e : store.active(enterCd, empIds, from, to)) {
+            out.add(new Key(e.empId(), e.workDate()));
         }
         return out;
     }

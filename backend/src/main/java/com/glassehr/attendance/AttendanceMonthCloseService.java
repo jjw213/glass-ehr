@@ -81,8 +81,11 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
     /** 결재 중 문서 점검 항목 종류(정정·휴가·예외 신청). 근태 종료 뒤에는 결재할 수 없어 마감을 막지 않는다(#430). */
     static final Set<String> APPROVAL_KINDS = Set.of("CORRECTION", "LEAVE", "EXCEPTION");
 
+    /** 타각 누락 점검 항목 종류. 근태 종료 뒤에는 그 날의 담당자 수정으로 해소한다(#430). */
+    static final Set<String> PUNCH_KINDS = Set.of("MISSING_OUT", "MISSING_PUNCH_REVIEW");
+
     static final String FINAL_CLOSE_NOTICE = "근태 사용이 끝나 결재 중인 근태 문서는 조회만 돼요. 승인되지 않은 신청은 반영하지 않고"
-            + " 마감하니, 필요한 날은 근무 집계에서 담당자 수정으로 고친 뒤 마감해 주세요";
+            + " 마감하니, 필요한 날은 근무 집계에서 담당자 수정으로 고친 뒤 마감해 주세요. 타각 누락도 그 날을 담당자 수정하면 해소돼요";
 
     private ModuleWindow window;
 
@@ -123,8 +126,17 @@ public class AttendanceMonthCloseService implements PeriodAdvanceListener {
         if (window != null && !window.enabled(enterCd, TenantModules.ATTENDANCE)) {
             // 근태 종료 뒤(#430): 결재 중 근태 문서는 #287 처럼 조회만 돼 승인·반려할 수 없다. 마지막 달 마감이 막히지
             // 않게 참고 항목으로 바꾸고 안내한다 — 승인되지 않은 신청은 반영하지 않는다.
-            notice = FINAL_CLOSE_NOTICE;
-            items.replaceAll(i -> APPROVAL_KINDS.contains(i.kind()) && !i.resolved()
+            // 안내는 마지막 달 마감을 할 수 있는 달(종료일이 속한 달까지)에만 — 화면은 이 값이 있을 때 읽기 전용이어도
+            // 마감 버튼을 보인다.
+            notice = window.finalCloseAllowed(enterCd, TenantModules.ATTENDANCE, month) ? FINAL_CLOSE_NOTICE : null;
+            // 타각 누락(퇴근 누락·누락 확인)은 원자료 정정·승인 API 가 읽기 전용으로 막혀 고칠 수 없다. 그 날에 담당자
+            // 수정(#315, 마감 확정본·급여 원장이 우선해 쓰는 값)이 있으면 담당자가 확인한 것으로 보고 해소한다.
+            Set<Long> missingEmps = new TreeSet<>();
+            items.stream().filter(i -> PUNCH_KINDS.contains(i.kind()) && !i.resolved())
+                    .forEach(i -> missingEmps.add(i.empId()));
+            Set<WorkSummaryOverrideService.Key> overridden = overrides.overriddenDays(enterCd, missingEmps, from, to);
+            items.replaceAll(i -> !i.resolved() && (APPROVAL_KINDS.contains(i.kind()) || PUNCH_KINDS.contains(i.kind())
+                    && overridden.contains(new WorkSummaryOverrideService.Key(i.empId(), i.workDate())))
                     ? new CheckItem(i.kind(), i.refId(), i.empId(), i.empNo(), i.empName(), i.workDate(), true)
                     : i);
         }
