@@ -58,9 +58,13 @@ class SupportLoginNoticeOracleTest {
     private long subjectEmp;
 
     private long employee(String name) {
-        return employees.create(C, new EmployeeCreateRequest("S01", name, "F", LocalDate.of(1880, 1, 1),
+        long id = employees.create(C, new EmployeeCreateRequest("S01", name, "F", LocalDate.of(1880, 1, 1),
                 "가상시 예시구 샘플로 0", null, "시험", null, LocalDate.of(1903, 1, 1), null, null, null, "REGULAR", 2400,
                 null, null, null, null, "STAFF", null, null), HR).empId();
+        // #445 입사 등록이 자동으로 만든 계정은 지운다: 이 테스트는 계정을 직접 만들고, '계정 없는 사원'을 센다.
+        // (속성으로 끄면 Spring 테스트 컨텍스트가 하나 더 생겨 CI 에서 뒤 Oracle 테스트의 컨텍스트 로딩이 실패했다)
+        employees.discardAutoAccountForImportUndo(C, id);
+        return id;
     }
 
     @BeforeEach

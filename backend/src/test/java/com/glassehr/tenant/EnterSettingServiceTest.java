@@ -89,6 +89,10 @@ class EnterSettingServiceTest {
         m.put(EnterSettingKey.DESIGN_ACCENT, 0xff7a2f);
         m.put(EnterSettingKey.DESIGN_GLASS, 1);
         m.put(EnterSettingKey.DESIGN_FONT_SIZE, 0);
+        // #445 입사·퇴직 계정 처리(모두 0~1)
+        m.put(EnterSettingKey.HR_ACCOUNT_AUTO_CREATE, 1);
+        m.put(EnterSettingKey.HR_ACCOUNT_LOGIN_ID_RULE, 0);
+        m.put(EnterSettingKey.HR_ACCOUNT_RETIRE_ACTION, 0);
         return m;
     }
 

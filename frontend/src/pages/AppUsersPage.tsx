@@ -157,6 +157,10 @@ export function AppUserManager({ api, resetPassword, toast, myLoginId, canWrite 
                         {r.loginId && (r.active ? <Badge tone="green">사용 중</Badge> : <Badge>사용 중지</Badge>)}
                         {r.locked && <Badge tone="red">잠김</Badge>}
                         {r.passwordMustChange && <Badge tone="blue">비밀번호 변경 필요</Badge>}
+                        {r.autoCreated && <Badge>자동으로 만듦</Badge>}
+                        {r.autoBlock === 'RETIRED' && <Badge tone="amber">퇴직으로 막힘</Badge>}
+                        {r.autoBlock === 'BEFORE_HIRE' && <Badge tone="amber">입사일에 사용</Badge>}
+                        {r.firstPasswordNeeded && <Badge tone="red">첫 비밀번호 안내 필요</Badge>}
                       </td>
                       <td data-label="마지막 로그인">{r.lastLoginAt ? r.lastLoginAt.replace('T', ' ').slice(0, 16) : r.loginId ? '—' : ''}</td>
                       <td data-label="역할">{r.loginId ? (r.roles.length ? r.roles.join(', ') : '일반 직원') : ''}</td>
