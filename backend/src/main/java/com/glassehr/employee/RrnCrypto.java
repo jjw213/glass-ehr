@@ -46,7 +46,7 @@ public class RrnCrypto {
 
     /** 키 설정이 없을 때. 메시지에 키 값을 넣지 않는다. */
     public static class KeyNotConfiguredException extends RuntimeException {
-        KeyNotConfiguredException(String message) {
+        public KeyNotConfiguredException(String message) {
             super(message);
         }
     }
