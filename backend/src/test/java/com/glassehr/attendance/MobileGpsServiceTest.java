@@ -204,6 +204,20 @@ class MobileGpsServiceTest {
         assertThat(service.consented(ENTER, 5L)).isTrue();
     }
 
+    @Test
+    void 지도를_켜서_v1_동의가_무효인_동안에도_철회는_기록한다() {
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
+        when(store.consentHistory(ENTER, 5L)).thenReturn(List.of());
+        consent("AGREE", "v1");
+        service.setConsent(ENTER, 5L, false, "127.0.0.1");
+        verify(store).insertConsent(ENTER, 5L, "v2", "WITHDRAW", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
+
+        // 지도를 다시 꺼도 마지막 이력이 철회라 위치를 받지 않는다
+        consent("WITHDRAW", "v2");
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(0);
+        assertThat(service.consented(ENTER, 5L)).isFalse();
+    }
+
     // ------------------------------------------------------------------ 판정
 
     @Test

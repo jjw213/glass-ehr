@@ -20,9 +20,20 @@ const fixed = (n: number) => n.toFixed(6);
 export const kakaoMapUrl = (lat: number, lng: number) =>
   `https://map.kakao.com/link/map/${encodeURIComponent('타각 위치')},${fixed(lat)},${fixed(lng)}`;
 
-/** 네이버 지도에서 열기(새 탭). 'c=경도,위도,확대,…' 형식으로 그 지점을 가운데 둔다. */
-export const naverMapUrl = (lat: number, lng: number) =>
-  `https://map.naver.com/p?c=${fixed(lng)},${fixed(lat)},17,0,0,0,dh`;
+/** 웹 메르카토르(EPSG:3857) 지구 반지름(m). */
+const MERCATOR_R = 6378137;
+
+/** 경위도(WGS84) → EPSG:3857 x·y(m). 네이버 지도 URL 의 중심 좌표는 경위도가 아니라 이 투영 좌표다. */
+export const toWebMercator = (lat: number, lng: number) => ({
+  x: (MERCATOR_R * lng * Math.PI) / 180,
+  y: MERCATOR_R * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)),
+});
+
+/** 네이버 지도에서 열기(새 탭). 'c=x,y,확대,…'(EPSG:3857) 형식으로 그 지점을 가운데 둔다. */
+export const naverMapUrl = (lat: number, lng: number) => {
+  const { x, y } = toWebMercator(lat, lng);
+  return `https://map.naver.com/p?c=${x.toFixed(2)},${y.toFixed(2)},17,0,0,0,dh`;
+};
 
 export function PunchLocationMap({ latitude, longitude, accuracyM, site }: {
   latitude: number; longitude: number; accuracyM: number | null; site: SiteCircle | null;

@@ -324,6 +324,33 @@ describe('대시보드 출퇴근 위젯', () => {
     expect(box()).toContain('동의서 문안이 바뀌어 다시 동의해야 위치가 기록돼요');
   });
 
+  it('화면을 연 동안 문안 버전이 바뀌면 새 문안을 다시 불러오고 그 전에는 동의를 막는다 (#448)', async () => {
+    vi.useFakeTimers();
+    const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const gps = { ...GPS };
+    const api = createMockPunchApi(() => T0, gps);
+    const base = await api.consent!();
+    await act(async () => root.render(<PunchWidget api={api} now={() => T0} phone locate={vi.fn()} />));
+    await tick(0);
+    const box = () => host.querySelector('[aria-label="위치정보 수집 동의"]')?.textContent ?? '';
+    expect(box()).toContain('(v1)');
+
+    // 관리자가 지도를 켜 문안이 v2 로 바뀜 → 다음 30초 갱신에서 버전이 달라진 것을 안다
+    let resolve!: (c: typeof base) => void;
+    api.consent = vi.fn(() => new Promise<typeof base>((r) => { resolve = r; }));
+    gps.consentVersion = 'v2';
+    await tick(30_000);
+    expect(api.consent).toHaveBeenCalledTimes(1);
+    expect(box()).not.toContain('(v1)');
+    expect(buttonByText(host, '동의').disabled).toBe(true);
+
+    await act(async () => resolve({ ...base, version: 'v2', text: `${base.text}\n5. 지도 제공자(OpenStreetMap)에 좌표가 전달돼요.` }));
+    await tick(0);
+    expect(box()).toContain('(v2)');
+    expect(box()).toContain('OpenStreetMap');
+    expect(buttonByText(host, '동의').disabled).toBe(false);
+  });
+
   it('동의 전에는 위치를 요청하지 않고 위치 없이 기록한다 (#73)', async () => {
     const api = createMockPunchApi(() => T0, { ...GPS });
     const locate = vi.fn(async () => ({ location: LOC, error: null }));

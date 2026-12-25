@@ -291,7 +291,11 @@ describe('AttendanceStatusPage (#40)', () => {
     expect(kakao.href).toContain('map.kakao.com');
     expect(kakao.href).toContain('1.234567,2.345678');
     expect(naver.href).toContain('map.naver.com');
-    expect(naver.href).toContain('2.345678,1.234567');
+    // 네이버 지도 URL 중심 좌표는 EPSG:3857(m) — 되돌리면 타각 경위도가 나와야 한다
+    const [x, y] = new URL(naver.href).searchParams.get('c')!.split(',').map(Number);
+    expect(x).toBeCloseTo(261119.7, 0);
+    expect((x / 6378137) * (180 / Math.PI)).toBeCloseTo(2.345678, 5);
+    expect((2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * (180 / Math.PI)).toBeCloseTo(1.234567, 5);
     expect(kakao.rel).toContain('noopener');
     expect(host.textContent).toContain('누를 때만 그 서비스로 좌표가 전달돼요');
     expect(button(host, '좌표 복사')).toBeDefined();

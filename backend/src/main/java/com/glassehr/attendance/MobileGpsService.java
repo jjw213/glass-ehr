@@ -291,12 +291,19 @@ public class MobileGpsService {
                 last == null ? null : last.actedAt(), history, map ? CONSENT_MAP_NOTICE_SINCE : null);
     }
 
-    /** 동의(agree=true) 또는 철회(false). 지금 상태와 같으면 이력을 더하지 않는다. */
+    /**
+     * 동의(agree=true) 또는 철회(false). 지금 상태와 같으면 이력을 더하지 않는다.
+     * 철회는 지금 문안 버전과 무관하게 마지막 이력이 AGREE 이면 남긴다 — 버전이 달라 동의가 무효인 동안 받은 철회를
+     * 버리면, 지도를 다시 껐을 때 옛 AGREE 가 되살아나 철회한 사원의 위치를 다시 받게 된다.
+     */
     @Transactional
     public ConsentView setConsent(String enterCd, Long empId, boolean agree, String ip) {
         long id = requireEmployee(empId);
-        if (consented(enterCd, id) != agree) {
-            store.insertConsent(enterCd, id, consentVersion(enterCd), agree ? "AGREE" : "WITHDRAW", now(), ip);
+        String required = consentVersion(enterCd);
+        ConsentRow last = store.latestConsent(enterCd, id).orElse(null);
+        boolean record = agree ? !agreedTo(last, required) : last != null && "AGREE".equals(last.action());
+        if (record) {
+            store.insertConsent(enterCd, id, required, agree ? "AGREE" : "WITHDRAW", now(), ip);
         }
         return consent(enterCd, id);
     }
