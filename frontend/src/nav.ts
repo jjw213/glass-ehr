@@ -114,6 +114,7 @@ export const NAV: NavItem[] = [
   { id: 'enterSettings', label: '회사 설정', short: '회사설정', icon: LuSlidersHorizontal, module: 'system', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   { id: 'enterCompanies', label: '법인 관리', short: '법인', icon: LuBuilding2, module: 'system', permission: 'ENTER_COMPANY_MANAGE' },
   { id: 'tenantRoles', label: '역할·권한', short: '역할', icon: LuShieldCheck, module: 'system', permission: 'ROLE_MANAGE' },
+  { id: 'appUsers', label: '로그인 계정', short: '계정', icon: LuLogIn, module: 'system', permission: 'ROLE_MANAGE' },
   { id: 'attendanceRecordPolicies', label: '근태 실적 기준', short: '실적기준', icon: LuClipboardCheck, module: 'system', needs: 'attendance', permission: 'ATTENDANCE_RECORD_POLICY_ADMIN' },
   // 휴대폰 GPS 출퇴근(#73)의 사업장 기준점·반경. 근태 실적 기준 담당자와 같은 권한
   { id: 'workSiteGeofences', label: '사업장 좌표·반경', short: '사업장좌표', icon: LuMapPin, module: 'system', needs: 'attendance', permission: 'ATTENDANCE_RECORD_POLICY_ADMIN' },

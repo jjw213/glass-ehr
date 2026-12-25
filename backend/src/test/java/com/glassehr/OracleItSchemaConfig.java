@@ -882,6 +882,8 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V132__sensitive_purge.sql")).execute(dataSource);
         }
+        // #444: 로그인 계정 감사 종류(제약을 지우고 다시 만든다)와 화면 메뉴·권한 행(있으면 건너뛴다). 매번 돌려도 된다.
+        new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V133__app_user_admin.sql")).execute(dataSource);
         return new Applied();
     }
 

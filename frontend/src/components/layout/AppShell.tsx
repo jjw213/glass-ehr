@@ -29,6 +29,7 @@ import { AttendanceCodesPage } from '../../pages/AttendanceCodesPage';
 import { EnterSettingsPage } from '../../pages/EnterSettingsPage';
 import { EnterCompaniesPage } from '../../pages/EnterCompaniesPage';
 import { TenantRolesPage } from '../../pages/TenantRolesPage';
+import { AppUsersPage } from '../../pages/AppUsersPage';
 import { ApiKeysPage } from '../../pages/ApiKeysPage';
 import { SsoSettingsPage } from '../../pages/SsoSettingsPage';
 import { TargetRulePreviewPage } from '../../pages/TargetRulePreviewPage';
@@ -82,6 +83,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   enterSettings: EnterSettingsPage,
   enterCompanies: EnterCompaniesPage,
   tenantRoles: TenantRolesPage,
+  appUsers: AppUsersPage,
   apiKeys: ApiKeysPage,
   sso: SsoSettingsPage,
   targetRules: TargetRulePreviewPage,

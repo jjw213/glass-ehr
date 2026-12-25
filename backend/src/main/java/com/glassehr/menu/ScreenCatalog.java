@@ -147,6 +147,8 @@ public final class ScreenCatalog {
                     r("HR,ADMIN", "EMP_WRITE", Permission.EMP_WRITE)),
             s("enterCompanies", "법인 관리", "법인", TenantModules.SYSTEM, false, r("", "ENTER_COMPANY_MANAGE", null)),
             s("tenantRoles", "역할·권한", "역할", TenantModules.SYSTEM, true, r("", "ROLE_MANAGE", null)),
+            // 로그인 계정 관리(#444). 역할·권한과 같은 권한. 행은 V133
+            s("appUsers", "로그인 계정", "계정", TenantModules.SYSTEM, false, r("", "ROLE_MANAGE", null)),
             s("attendanceRecordPolicies", "근태 실적 기준", "실적기준", TenantModules.SYSTEM, false,
                     r("", "ATTENDANCE_RECORD_POLICY_ADMIN", null)),
             s("workSiteGeofences", "사업장 좌표·반경", "사업장좌표", TenantModules.SYSTEM, false,
