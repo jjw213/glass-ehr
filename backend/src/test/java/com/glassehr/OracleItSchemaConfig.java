@@ -897,11 +897,32 @@ public class OracleItSchemaConfig {
             // #417: 급여항목 계산 방식 칸과 계산 결과·경고
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V135__pay_calc.sql")).execute(dataSource);
         }
+        Integer autoAccount = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'APP_USER' AND column_name = 'AUTO_BLOCK_CODE'", Integer.class);
+        if (autoAccount == null || autoAccount == 0) {
+            // #445: 자동 계정 표시·자동으로 막은 이유·첫 비밀번호 안내 필요, 계정 안내 메시지 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V136__app_user_auto.sql"))
+                    .execute(dataSource);
+        }
         Integer moduleGap = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_MODULE_GAP'", Integer.class);
         if (moduleGap == null || moduleGap == 0) {
             // #430: 모듈 재구독 전 비어 있던 기간
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V137__tenant_module_gap.sql"))
+                    .execute(dataSource);
+        }
+        Integer incomeTax = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INCOME_TAX_TABLE'", Integer.class);
+        if (incomeTax == null || incomeTax == 0) {
+            // #419: 간이세액표와 계산 결과 세액 칸
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V138__pay_income_tax.sql"))
+                    .execute(dataSource);
+        }
+        Integer opening = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_OPENING_MONTH'", Integer.class);
+        if (opening == null || opening == 0) {
+            // #422: 중간 구독 기초 데이터(올해 누계·최근 임금)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V139__pay_opening.sql"))
                     .execute(dataSource);
         }
         return new Applied();

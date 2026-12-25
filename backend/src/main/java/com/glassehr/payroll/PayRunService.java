@@ -158,6 +158,10 @@ public class PayRunService {
         if (month.isBefore(start)) {
             throw PayrollInputException.conflict("급여 시작 귀속월(" + start + ") 전 달은 차수를 만들 수 없어요");
         }
+        if (store.openingExists(enterCd, month)) {
+            // 기초 데이터(#422)를 넣은 달은 우리 차수와 겹치지 않게 한다(가져오기도 차수가 있는 달을 거부한다).
+            throw PayrollInputException.conflict(month + "에 기초 데이터가 있어 차수를 만들 수 없어요. 기초 데이터 묶음을 먼저 되돌려 주세요");
+        }
         if (REGULAR.equals(kind) && store.regular(enterCd, month).isPresent()) {
             throw PayrollInputException.conflict(month + " 정기 차수가 이미 있어요");
         }

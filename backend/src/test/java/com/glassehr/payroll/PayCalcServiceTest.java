@@ -59,6 +59,7 @@ class PayCalcServiceTest {
     private LegalScope scope;
     private EnterSettingService settings;
     private PayCalcService service;
+    private IncomeTaxStore incomeTaxes;
     private AuthUser user;
 
     @BeforeEach
@@ -73,8 +74,16 @@ class PayCalcServiceTest {
         scope = mock(LegalScope.class);
         settings = mock(EnterSettingService.class);
         PayItemService itemService = new PayItemService(items, legalRates);
+        incomeTaxes = mock(IncomeTaxStore.class);
         service = new PayCalcService(runs, store, items, itemService, empInfo, inputs, appointments, legalRates,
-                scope, settings, mock(WorkPeriodGuard.class));
+                scope, settings, mock(WorkPeriodGuard.class), incomeTaxes);
+        // 간이세액표·소득세 legal_rate 는 시드 텍스트 그대로(IncomeTaxFixtureTest 가 정답 fixture 로 검증한 값)
+        when(incomeTaxes.table(any())).thenAnswer(inv -> Optional.of(IncomeTaxFixtureTest.table(inv.getArgument(0))));
+        when(incomeTaxes.ratioKeys()).thenReturn(IncomeTaxFixtureTest.ratioKeys());
+        when(legalRates.findEffective(anyString(), any())).thenAnswer(inv -> IncomeTaxFixtureTest
+                .rate(inv.getArgument(0), inv.getArgument(1)).map(v -> new LegalRateRow(inv.getArgument(0),
+                        LocalDate.of(2024, 3, 1), null, v, "WON", "소득세법 시행령 별표 2", null)));
+        family(1, 0);
         user = mock(AuthUser.class);
         when(user.enterCd()).thenReturn(ENTER);
         when(user.loginId()).thenReturn("hr");
@@ -82,8 +91,8 @@ class PayCalcServiceTest {
         when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1), null,
                 false, false, false)));
         when(store.nextVersion(ENTER, 1L)).thenReturn(2L);
-        when(settings.value(ENTER, EnterSettingKey.PAY_PRORATION_METHOD, DAY)).thenReturn(1);
-        when(settings.value(ENTER, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, DAY)).thenReturn(12540);
+        when(settings.value(eq(ENTER), eq(EnterSettingKey.PAY_PRORATION_METHOD), any())).thenReturn(1);
+        when(settings.value(eq(ENTER), eq(EnterSettingKey.PAY_MONTHLY_STD_MINUTES), any())).thenReturn(12540);
         when(empInfo.fixedItems(ENTER, null)).thenReturn(List.of());
         when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY", 2_508_000L,
                 LocalDate.of(2020, 1, 1), null, null, null)));
@@ -118,7 +127,75 @@ class PayCalcServiceTest {
         // 다음 버전은 이전 결과를 지우기 전에 구한다(지운 뒤면 늘 1)
         order.verify(store).nextVersion(ENTER, 1L);
         order.verify(store).deleteRun(ENTER, 1L);
-        order.verify(store).insert(eq(ENTER), eq(1L), any(), any(), eq(2L), eq("hr"));
+        order.verify(store).insert(eq(ENTER), eq(1L), any(), any(), any(), eq(2L), eq("hr"));
+    }
+
+    @Test
+    void 과세_금액과_공제대상_가족_수로_소득세와_지방소득세를_저장한다() {
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
+        when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY", 3_140_000L,
+                LocalDate.of(2020, 1, 1), null, null, null)));
+        family(11, 0);
+
+        service.calculate(user, 1L);
+
+        // legal-fixtures payroll-income-tax.csv: 월 3,140,000원 가족 11명 → 소득세 3,200원·지방소득세 320원(2026-03-01 판)
+        IncomeTaxCalculator.Tax tax = savedTax();
+        assertThat(tax.incomeTax()).isEqualTo(3_200L);
+        assertThat(tax.localTax()).isEqualTo(320L);
+        assertThat(saved().warnings()).noneMatch(w -> w.code().startsWith("TAX_"));
+    }
+
+    @Test
+    void 세액표와_자녀_공제는_귀속월이_아니라_지급일_기준() {
+        when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY", 2_080_000L,
+                LocalDate.of(2020, 1, 1), null, null, null)));
+        when(inputs.list(eq(ENTER), any(), eq(null), eq(false))).thenReturn(List.of());
+        family(2, 1);
+        // 2월 귀속분을 3월 1일(2026.2.27. 개정 시행일 당일)에 지급 → 새 자녀 공제. fixture: 2026-03-01 → 0원, 2026-02-28 → 3,900원
+        run("INPUT", YearMonth.of(2026, 2), LocalDate.of(2026, 3, 1));
+        service.calculate(user, 1L);
+        assertThat(savedTax().incomeTax()).isZero();
+
+        org.mockito.Mockito.clearInvocations(store);
+        run("INPUT", YearMonth.of(2026, 2), LocalDate.of(2026, 2, 28));
+        service.calculate(user, 1L);
+        assertThat(savedTax().incomeTax()).isEqualTo(3_900L);
+        assertThat(savedTax().localTax()).isEqualTo(390L);
+    }
+
+    @Test
+    void 공제대상_가족_정보가_없으면_세액은_비우고_경고() {
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
+        when(empInfo.taxFamilies(ENTER, null)).thenReturn(List.of());
+
+        service.calculate(user, 1L);
+
+        assertThat(savedTax()).isNull();
+        assertThat(saved().warnings()).anyMatch(w -> w.code().equals("TAX_FAMILY_MISSING"));
+    }
+
+    @Test
+    void 지급일에_간이세액표가_없으면_세액은_비우고_경고() {
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
+        org.mockito.Mockito.doReturn(Optional.empty()).when(incomeTaxes).table(any());
+
+        service.calculate(user, 1L);
+
+        assertThat(savedTax()).isNull();
+        assertThat(saved().warnings()).anyMatch(w -> w.code().equals("TAX_TABLE_MISSING"));
+    }
+
+    @Test
+    void 법령_선택지에_없는_원천징수_비율이면_세액은_비우고_경고() {
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
+        when(empInfo.taxFamilies(ENTER, null)).thenReturn(List.of(new PayEmpInfoStore.TaxFamily(1L, 10L, 1, 0, 90,
+                LocalDate.of(2020, 1, 1), null)));
+
+        service.calculate(user, 1L);
+
+        assertThat(savedTax()).isNull();
+        assertThat(saved().warnings()).anyMatch(w -> w.code().equals("TAX_RATIO_INVALID"));
     }
 
     @Test
@@ -211,14 +288,29 @@ class PayCalcServiceTest {
     }
 
     private void run(String stage) {
-        Run run = new Run(1L, MONTH, 1, "REGULAR", "11월 정기", LocalDate.of(2026, 12, 10), "INTERNAL", stage, null,
+        run(stage, MONTH, LocalDate.of(2026, 12, 10));
+    }
+
+    private void run(String stage, YearMonth month, LocalDate payDate) {
+        Run run = new Run(1L, month, 1, "REGULAR", "정기", payDate, "INTERNAL", stage, null,
                 LocalDateTime.of(2026, 11, 30, 9, 0));
         when(runs.find(ENTER, 1L)).thenReturn(Optional.of(run));
         when(runs.lock(ENTER, 1L)).thenReturn(Optional.of(run));
     }
 
+    private void family(int familyCount, int children) {
+        when(empInfo.taxFamilies(ENTER, null)).thenReturn(List.of(new PayEmpInfoStore.TaxFamily(1L, 10L, familyCount,
+                children, null, LocalDate.of(2020, 1, 1), null)));
+    }
+
+    private IncomeTaxCalculator.Tax savedTax() {
+        ArgumentCaptor<IncomeTaxCalculator.Tax> c = ArgumentCaptor.forClass(IncomeTaxCalculator.Tax.class);
+        verify(store).insert(eq(ENTER), eq(1L), any(), any(), c.capture(), anyLong(), anyString());
+        return c.getValue();
+    }
+
     private void rate(LegalRateItem item, String value) {
-        when(legalRates.getEffective(item, DAY)).thenReturn(new LegalRateRow(item.name(), LocalDate.of(2018, 3, 20),
+        when(legalRates.getEffective(eq(item), any())).thenReturn(new LegalRateRow(item.name(), LocalDate.of(2018, 3, 20),
                 null, new BigDecimal(value), "PERCENT", "근로기준법 제56조", null));
     }
 
@@ -235,7 +327,7 @@ class PayCalcServiceTest {
 
     private PayCalcEngine.Result saved() {
         ArgumentCaptor<PayCalcEngine.Result> c = ArgumentCaptor.forClass(PayCalcEngine.Result.class);
-        verify(store).insert(eq(ENTER), eq(1L), c.capture(), any(), anyLong(), anyString());
+        verify(store).insert(eq(ENTER), eq(1L), c.capture(), any(), any(), anyLong(), anyString());
         return c.getValue();
     }
 

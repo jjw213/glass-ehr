@@ -5,6 +5,7 @@ import com.glassehr.appointment.AppointmentService;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.legalrate.LegalRateItem;
+import com.glassehr.legalrate.LegalRateRow;
 import com.glassehr.legalrate.LegalRateService;
 import com.glassehr.legalrate.LegalScope;
 import com.glassehr.legalrate.LegalScopeException;
@@ -21,6 +22,7 @@ import com.glassehr.payroll.PayCalcStore.ItemRow;
 import com.glassehr.payroll.PayCalcStore.ResultRow;
 import com.glassehr.payroll.PayCalcStore.WarningRow;
 import com.glassehr.payroll.PayEmpInfoStore.FixedItem;
+import com.glassehr.payroll.PayEmpInfoStore.TaxFamily;
 import com.glassehr.payroll.PayEmpInfoStore.Wage;
 import com.glassehr.payroll.PayRunStore.Run;
 import com.glassehr.payroll.PayRunStore.Target;
@@ -46,8 +48,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 급여 계산 1: 지급 항목(#417, docs/payroll-design.md 4.1의 1~5·4.3·4.5). 차수 대상자마다 {@link PayCalcEngine} 로 계산하고
- * 결과(항목별 금액·계산 근거·과세/비과세·경고)를 pay_result* 에 저장한다. 법인은 세션에서만 꺼낸다.
+ * 급여 계산 1: 지급 항목(#417, docs/payroll-design.md 4.1의 1~5·4.3·4.5)과 계산 3: 근로소득세·지방소득세(#419, 4.1의 7·8).
+ * 차수 대상자마다 {@link PayCalcEngine}·{@link IncomeTaxCalculator} 로 계산하고 결과(항목별 금액·계산 근거·과세/비과세·
+ * 세액·경고)를 pay_result* 에 저장한다. 법인은 세션에서만 꺼낸다.
  * <ul>
  *   <li>입력은 급여 원장(payroll_input)·사원 급여 정보(pay_emp_*)·차수 대상자(입·퇴사일)·휴직 발령 기간만 읽는다. 근태 모듈을
  *       부르지 않으므로 근태를 구독하지 않은 고객사도 엑셀·수기 원장으로 계산한다.</li>
@@ -75,10 +78,13 @@ public class PayCalcService {
     private final LegalScope scope;
     private final EnterSettingService settings;
     private final WorkPeriodGuard guard;
+    private final IncomeTaxStore incomeTaxes;
 
     public PayCalcService(PayRunStore runs, PayCalcStore store, PayItemStore items, PayItemService itemService,
             PayEmpInfoStore empInfo, PayrollInputStore inputs, AppointmentService appointments,
-            LegalRateService legalRates, LegalScope scope, EnterSettingService settings, WorkPeriodGuard guard) {
+            LegalRateService legalRates, LegalScope scope, EnterSettingService settings, WorkPeriodGuard guard,
+            IncomeTaxStore incomeTaxes) {
+        this.incomeTaxes = incomeTaxes;
         this.runs = runs;
         this.store = store;
         this.items = items;
@@ -99,8 +105,9 @@ public class PayCalcService {
     public record WarningView(String itemCode, String code, String message) {
     }
 
-    public record EmpResult(long empId, long gross, long taxable, long nontax, List<LineView> lines,
-            List<WarningView> warnings) {
+    /** incomeTax·localTax 가 null 이면 계산하지 못함(warnings 에 사유). */
+    public record EmpResult(long empId, long gross, long taxable, long nontax, Long incomeTax, Long localTax,
+            String taxBasis, List<LineView> lines, List<WarningView> warnings) {
     }
 
     public record ResultView(long runId, String stage, Long calcVersion, LocalDateTime calculatedAt,
@@ -161,6 +168,16 @@ public class PayCalcService {
         }
         Map<Long, List<LeavePeriodView>> leaves = appointments.leavePeriods(enterCd, month.atDay(1), day).stream()
                 .collect(Collectors.groupingBy(LeavePeriodView::empId));
+        // 소득세 기준일은 지급일: 간이세액표 개정 부칙(2024.2.29. 제14조·2026.2.27. 제15조)이 "시행 이후 원천징수하는 경우부터"
+        // 적용하고 원천징수는 지급할 때 한다(소득세법 제134조제1항). docs/DECISIONS.md #419.
+        LocalDate payDate = run.payDate();
+        TaxContext taxCtx = taxContext(payDate);
+        Map<Long, TaxFamily> families = new HashMap<>();
+        for (TaxFamily f : empInfo.taxFamilies(enterCd, null)) {
+            if (f.covers(payDate)) {
+                families.putIfAbsent(f.empId(), f);
+            }
+        }
 
         // 버전은 이전 결과를 지우기 전에 구한다(지운 뒤에는 MAX 가 없어 늘 1). 차수 잠금을 쥔 상태라 사이에 끼어들지 않는다.
         long version = store.nextVersion(enterCd, runId);
@@ -207,7 +224,14 @@ public class PayCalcService {
             versions.forEach(v -> kinds.put(v.itemCode(), v.nontaxKind()));
             List<String> lineKinds = r.lines().stream().map(l -> l.nontax() > 0 ? kinds.get(l.code()) : null)
                     .toList();
-            store.insert(enterCd, runId, r, lineKinds, version, user.loginId());
+            List<PayCalcEngine.Warning> taxWarnings = new ArrayList<>();
+            IncomeTaxCalculator.Tax tax = incomeTax(taxCtx, families.get(t.empId()), r.taxable(), taxWarnings);
+            if (!taxWarnings.isEmpty()) {
+                List<PayCalcEngine.Warning> all = new ArrayList<>(r.warnings());
+                all.addAll(taxWarnings);
+                r = new PayCalcEngine.Result(r.empId(), r.lines(), all, r.gross(), r.taxable(), r.nontax());
+            }
+            store.insert(enterCd, runId, r, lineKinds, tax, version, user.loginId());
         }
         return view(enterCd, runs.find(enterCd, runId).orElseThrow());
     }
@@ -251,6 +275,51 @@ public class PayCalcService {
                     pct(LegalRateItem.HOLIDAY_EXCESS_PREMIUM_RATE, day), applies));
         } catch (LegalRateException | LegalScopeException | EnterSettingMissingException e) {
             return Optional.empty();
+        }
+    }
+
+    /** 지급일의 간이세액표·legal_rate. 없으면 failure 에 경고 코드·문구(사원마다 같은 경고로 남긴다). */
+    record TaxContext(IncomeTaxCalculator.Table table, IncomeTaxCalculator.Params params, String failureCode,
+            String failure) {
+    }
+
+    private TaxContext taxContext(LocalDate payDate) {
+        Optional<IncomeTaxCalculator.Table> table = incomeTaxes.table(payDate);
+        if (table.isEmpty()) {
+            return new TaxContext(null, null, "TAX_TABLE_MISSING", "지급일 " + payDate + "에 유효한 간이세액표가 없어요");
+        }
+        try {
+            IncomeTaxCalculator.Params p = IncomeTaxCalculator.params(
+                    key -> legalRates.findEffective(key, payDate).map(LegalRateRow::rateValue), incomeTaxes.ratioKeys());
+            return new TaxContext(table.get(), p, null, null);
+        } catch (IncomeTaxCalculator.TaxInputException e) {
+            return new TaxContext(null, null, e.code(), e.getMessage());
+        } catch (LegalRateException e) {
+            return new TaxContext(null, null, "TAX_RATE_MISSING", "소득세 기준값을 읽지 못했어요");
+        }
+    }
+
+    /**
+     * 매월분 근로소득세·지방소득세(설계 4.1의 7·8). 과세 금액은 비과세를 뺀 월급여액(별표 2 제6호 "월급여액")이다.
+     * 공제대상 가족 정보가 없거나 계산할 수 없으면 0 으로 두지 않고 null + 경고(조용히 0 원천징수 금지).
+     */
+    static IncomeTaxCalculator.Tax incomeTax(TaxContext ctx, TaxFamily family, long taxable,
+            List<PayCalcEngine.Warning> warnings) {
+        if (ctx.failure() != null) {
+            warnings.add(new PayCalcEngine.Warning(null, ctx.failureCode(), ctx.failure()));
+            return null;
+        }
+        if (family == null) {
+            warnings.add(new PayCalcEngine.Warning(null, "TAX_FAMILY_MISSING",
+                    "지급일에 유효한 공제대상 가족 수가 없어 소득세를 계산하지 않았어요"));
+            return null;
+        }
+        try {
+            return IncomeTaxCalculator.monthly(ctx.table(), ctx.params(), BigDecimal.valueOf(taxable),
+                    family.familyCount(), family.childCount(), family.withholdingRatio());
+        } catch (IncomeTaxCalculator.TaxInputException e) {
+            warnings.add(new PayCalcEngine.Warning(null, e.code(), e.getMessage()));
+            return null;
         }
     }
 
@@ -328,8 +397,8 @@ public class PayCalcService {
         int warnCount = 0;
         for (ResultRow r : rows) {
             warnCount += r.warningCount();
-            out.add(new EmpResult(r.empId(), r.gross(), r.taxable(), r.nontax(),
-                    lines.getOrDefault(r.empId(), List.of()), warns.getOrDefault(r.empId(), List.of())));
+            out.add(new EmpResult(r.empId(), r.gross(), r.taxable(), r.nontax(), r.incomeTax(), r.localTax(),
+                    r.taxBasis(), lines.getOrDefault(r.empId(), List.of()), warns.getOrDefault(r.empId(), List.of())));
         }
         ResultRow head = rows.isEmpty() ? null : rows.get(0);
         return new ResultView(run.runId(), run.stage(), head == null ? null : head.calcVersion(),
