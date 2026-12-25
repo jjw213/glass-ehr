@@ -50,9 +50,16 @@ public class DataImportService {
         }
     }
 
-    /** 미리보기. fileErrors(머리글·행 수 등)나 행 오류가 하나라도 있으면 확정할 수 없다. */
+    /**
+     * 미리보기. fileErrors(머리글·행 수 등)나 행 오류가 하나라도 있으면 확정할 수 없다.
+     * summary 는 대상이 따로 알릴 요약(예: 일괄 발령의 '신규 사원 N명 생성', #447).
+     */
     public record Preview(int totalRows, int errorRows, boolean confirmable, List<String> fileErrors,
-            List<String> shownColumns, List<RowResult> rows) {
+            List<String> shownColumns, List<RowResult> rows, List<String> summary) {
+        public Preview(int totalRows, int errorRows, boolean confirmable, List<String> fileErrors,
+                List<String> shownColumns, List<RowResult> rows) {
+            this(totalRows, errorRows, confirmable, fileErrors, shownColumns, rows, List.of());
+        }
     }
 
     /** 확정 결과. 만든 건의 이름(사번 등, 파일 행 순서)과 되돌리기에 쓰는 묶음 번호. */
@@ -252,7 +259,7 @@ public class DataImportService {
             }
             results.add(new RowResult(row.rowNo(), values, List.copyOf(row.errors()), List.copyOf(row.warnings())));
         }
-        return new Parsed<>(new Preview(dataRows.size(), errorRows, errorRows == 0, fileErrors, shown, results),
-                items);
+        return new Parsed<>(new Preview(dataRows.size(), errorRows, errorRows == 0, fileErrors, shown, results,
+                List.copyOf(checker.summary())), items);
     }
 }

@@ -32,6 +32,7 @@ import com.glassehr.dataimport.ImportCsv;
 import com.glassehr.dataimport.ImportTarget.Applied;
 import com.glassehr.dataimport.ImportTarget.UndoItem;
 import com.glassehr.employee.Employee;
+import com.glassehr.employee.EmployeeImportTarget;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.employee.RequestActor;
 import com.glassehr.org.OrgWriteLock;
@@ -62,6 +63,7 @@ class AppointmentImportTargetTest {
     private EmployeeRepository employees;
     private JdbcTemplate jdbc;
     private OrgWriteLock orgLock;
+    private EmployeeImportTarget employeeImports;
     private AppointmentImportTarget target;
     private DataImportService svc;
 
@@ -114,8 +116,12 @@ class AppointmentImportTargetTest {
         when(appointments.listByEmployee("C001", 2L)).thenReturn(List.of(confirmed));
         when(appointments.assignmentOn("C001", 2L, LocalDate.of(2022, 1, 1)))
                 .thenReturn(new AssignmentView(2L, LocalDate.of(2022, 1, 1), 20L, "STAFF", null, EmpStatus.ACTIVE));
+        List<CommonCode> employmentTypes = List.of(code("REGULAR", "정규직", true));
+        when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc("C001", CodeGroups.EMPLOYMENT_TYPE))
+                .thenReturn(employmentTypes);
+        employeeImports = mock(EmployeeImportTarget.class);
         target = new AppointmentImportTarget(appointments, employees, apptTypes, codes,
-                Validation.buildDefaultValidatorFactory().getValidator(), orgLock, jdbc,
+                Validation.buildDefaultValidatorFactory().getValidator(), orgLock, jdbc, employeeImports,
                 Clock.fixed(TODAY.atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant(), ZoneId.of("Asia/Seoul")));
         svc = new DataImportService(mock(ImportBatchStore.class));
     }
@@ -143,6 +149,16 @@ class AppointmentImportTargetTest {
     /** 양식 열 순서: 사번,발령유형,발령일,발령후부서ID,발령후직급,발령후직책,사유,휴직시작일,휴직종료예정일,휴직유형,퇴직사유 */
     private static String row(String empNo, String type, String date, String dept, String grade, String reason) {
         return String.join(",", empNo, type, date, dept, grade, "", reason, "", "", "", "");
+    }
+
+    /**
+     * 신규 입사자 행(#447). 뒤 신규 입사자 칸 순서: 사업장코드,성명,성별(M/F),생년월일,주소,종사업무,고용형태코드,근무지코드,
+     * 계약시작일,계약종료일,1주소정근로시간(분). 이름·주소는 명백한 가짜 값.
+     */
+    private static String newHireRow(String empNo, String type, String date, String name, String gender,
+            String birth) {
+        return String.join(",", empNo, type, date, "10", "STAFF", "", "", "", "", "", "",
+                "S01", name, gender, birth, "가상시 예시구 샘플로 1", "개발", "REGULAR", "", "", "", "");
     }
 
     private static String leaveRow(String empNo, String date, String start, String end, String leaveType) {
@@ -220,6 +236,138 @@ class AppointmentImportTargetTest {
         assertThatThrownBy(() -> svc.confirm(target, "C001", f, "appt.csv", ACTOR))
                 .isInstanceOf(NotConfirmableException.class);
         verify(appointments, never()).create(anyString(), anyLong(), any());
+    }
+
+    @Test
+    void 신규_입사자와_기존_사원이_섞인_파일은_신규_사원_수를_따로_보이고_한_번에_확정한다() {
+        AppointmentView a = view(101L, "A-101");
+        when(appointments.create(eq("C001"), eq(1L), any())).thenReturn(a);
+        when(appointments.confirm("C001", 101L)).thenReturn(a);
+        AppointmentView hired = view(201L, "A-201");
+        when(hired.empId()).thenReturn(50L);
+        when(appointments.createNewHire(eq("C001"), any(), eq(ACTOR))).thenReturn(hired);
+        when(appointments.confirm("C001", 201L)).thenReturn(hired);
+        Employee created = employee(50L, "S01-2026-007", LocalDate.of(2026, 12, 1), 10L, "STAFF", "ACTIVE");
+        org.mockito.Mockito.doReturn(Optional.of(created)).when(employees).findByEnterCdAndEmpId("C001", 50L);
+        byte[] f = file(row("X0001", "HIRE", "2020-03-02", "10", "SENIOR", ""),
+                newHireRow("", "입사", "2026-12-01", "가상신입", "F", "1999-02-03"));
+
+        Preview p = svc.preview(target, "C001", f);
+        assertThat(p.confirmable()).as("%s", p.rows()).isTrue();
+        assertThat(p.summary()).containsExactly("신규 사원 1명 생성");
+        assertThat(p.rows().get(1).values()).containsEntry("성명", "가상신입");
+
+        Confirmed c = svc.confirm(target, "C001", f, "appt.csv", ACTOR);
+        assertThat(c.labels()).containsExactly("X0001 A-101", "S01-2026-007 A-201");
+        org.mockito.ArgumentCaptor<AppointmentDtos.NewHireRequest> req =
+                org.mockito.ArgumentCaptor.forClass(AppointmentDtos.NewHireRequest.class);
+        verify(appointments).createNewHire(eq("C001"), req.capture(), eq(ACTOR));
+        assertThat(req.getValue().employee().hireDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(req.getValue().employee().name()).isEqualTo("가상신입");
+        assertThat(req.getValue().employee().employmentTypeCode()).isEqualTo("REGULAR");
+        assertThat(req.getValue().employee().rrn()).isNull();
+        assertThat(req.getValue().employee().deptId()).isNull();
+        assertThat(req.getValue().appointment()).isEqualTo(new AppointmentRequest("HIRE", LocalDate.of(2026, 12, 1),
+                10L, "STAFF", null, null, null, null, null));
+        verify(appointments).confirm("C001", 201L);
+        verify(employeeImports, org.mockito.Mockito.atLeastOnce()).checkNewEmployee(eq("C001"), any(), any());
+    }
+
+    @Test
+    void 같은_파일_안_성명과_생년월일이_같은_신규_입사자는_경고하되_확정은_막지_않는다() {
+        Preview p = svc.preview(target, "C001", file(
+                newHireRow("", "HIRE", "2026-12-01", "가상중복", "M", "1990-01-01"),
+                newHireRow("", "HIRE", "2026-12-01", "가상중복", "M", "1990-01-01"),
+                newHireRow("", "HIRE", "2026-12-01", "가상중복", "M", "1991-01-01")));
+        assertThat(p.confirmable()).as("%s", p.rows()).isTrue();
+        assertThat(p.rows().get(0).warnings()).isEmpty();
+        assertThat(p.rows().get(1).warnings()).anyMatch(s -> s.contains("2행과 성명·생년월일이 같아요"));
+        assertThat(p.rows().get(2).warnings()).isEmpty();
+        assertThat(p.summary()).containsExactly("신규 사원 3명 생성");
+    }
+
+    @Test
+    void 신규_입사자_칸_오류_사례() {
+        org.mockito.Mockito.doAnswer(inv -> {
+            com.glassehr.dataimport.ImportRow r = inv.getArgument(2);
+            r.error("없는 사업장이에요: S01");
+            return null;
+        }).when(employeeImports).checkNewEmployee(eq("C001"), any(), any());
+        Preview p = svc.preview(target, "C001", file(
+                newHireRow("X0001", "HIRE", "2020-03-02", "가상", "F", "1999-01-01"),   // 사번과 신규 칸을 함께 씀
+                newHireRow("", "PROMO", "2026-12-01", "가상", "F", "1999-01-01"),       // 입사가 아닌데 사번 없음
+                newHireRow("", "HIRE", "2026-12-01", "가상", "X", "1999-01-01"),        // 성별 형식
+                newHireRow("", "HIRE", "2026-12-01", "", "F", "1999-01-01"),            // 성명 없음
+                newHireRow("", "HIRE", "2026-12-01", "가상", "F", "1999-02-30"),        // 생년월일 형식
+                row("", "HIRE", "2026-12-01", "10", "STAFF", ""),                       // 사번도 신규 칸도 없음
+                newHireRow("", "HIRE", "2026-12-01", "가상사업장", "F", "1999-01-01")));  // 사업장·명부 검사 실패
+        assertThat(p.confirmable()).isFalse();
+        assertThat(p.summary()).isEmpty();
+        assertThat(errors(p, 0)).anyMatch(s -> s.contains("사번이 있는 행에는 신규 입사자 칸"));
+        assertThat(errors(p, 1)).anyMatch(s -> s.contains("신규 입사자의 입사 발령뿐"));
+        assertThat(errors(p, 2)).anyMatch(s -> s.contains("성별은 M 또는 F"));
+        assertThat(errors(p, 3)).anyMatch(s -> s.contains("성명을 입력해 주세요"));
+        assertThat(errors(p, 4)).anyMatch(s -> s.contains("생년월일 날짜가 올바르지 않아요"));
+        assertThat(errors(p, 5)).anyMatch(s -> s.contains("사번을 써 주세요"));
+        assertThat(errors(p, 6)).anyMatch(s -> s.contains("없는 사업장"));
+    }
+
+    @Test
+    void 신규_사원을_만든_가져오기를_되돌리면_발령과_사원을_함께_지운다() {
+        when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_appointment"), eq(Long.class), eq("C001"),
+                anyLong())).thenAnswer(inv -> List.of(((Long) inv.getArgument(3)) == 9L ? 50L : 1L));
+        when(jdbc.queryForList(startsWith("SELECT new_hire_yn"), eq(String.class), eq("C001"), eq(9L)))
+                .thenReturn(List.of("Y"));
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM hr_appointment"), eq(Integer.class), eq("C001"),
+                anyLong(), anyLong())).thenReturn(0);
+
+        target.undoBatch("C001", List.of(new UndoItem(3, 9L, "S01-2026-007 A-9"),
+                new UndoItem(2, 7L, "X0001 A-7")), ACTOR);
+
+        InOrder order = inOrder(jdbc);
+        order.verify(jdbc).update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", "C001", 9L);
+        order.verify(jdbc).update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", "C001", 50L);
+        verify(appointments, never()).syncEmployee("C001", 50L);
+        verify(appointments).syncEmployee("C001", 1L);
+        verify(jdbc, never()).update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", "C001", 1L);
+    }
+
+    @Test
+    void 가져오기로_만든_신규_사원에_다른_데이터가_붙으면_되돌리지_않는다() {
+        when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_appointment"), eq(Long.class), eq("C001"), eq(9L)))
+                .thenReturn(List.of(50L));
+        when(jdbc.queryForList(startsWith("SELECT new_hire_yn"), eq(String.class), eq("C001"), eq(9L)))
+                .thenReturn(List.of("Y"));
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM hr_appointment"), eq(Integer.class), eq("C001"),
+                eq(50L), eq(9L))).thenReturn(0);
+        when(jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", "C001", 50L))
+                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("fk"));
+
+        assertThatThrownBy(() -> target.undoBatch("C001", List.of(new UndoItem(3, 9L, "S01-2026-007 A-9")), ACTOR))
+                .isInstanceOfSatisfying(DataImportException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).contains("3행(S01-2026-007 A-9)").contains("신규 사원");
+                });
+    }
+
+    @Test
+    void 가져오기로_만든_신규_사원이_보존기한_남은_퇴직자면_되돌리지_않는다() {
+        when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_appointment"), eq(Long.class), eq("C001"), eq(9L)))
+                .thenReturn(List.of(50L));
+        when(jdbc.queryForList(startsWith("SELECT CASE WHEN retire_date"), eq(Integer.class), eq("C001"), eq(50L)))
+                .thenReturn(List.of(1));
+        when(jdbc.queryForList(startsWith("SELECT new_hire_yn"), eq(String.class), eq("C001"), eq(9L)))
+                .thenReturn(List.of("Y"));
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM hr_appointment"), eq(Integer.class), eq("C001"),
+                eq(50L), eq(9L))).thenReturn(0);
+
+        assertThatThrownBy(() -> target.undoBatch("C001", List.of(new UndoItem(3, 9L, "S01-2026-007 A-9")), ACTOR))
+                .isInstanceOfSatisfying(DataImportException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).contains("3행(S01-2026-007 A-9)").contains("보존기한");
+                });
+        verify(jdbc, never()).update(startsWith("DELETE FROM hr_appointment"), any(Object[].class));
+        verify(jdbc, never()).update(startsWith("DELETE FROM employee"), any(Object[].class));
     }
 
     @Test
