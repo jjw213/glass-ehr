@@ -68,6 +68,11 @@ public class WorkPeriodService {
         if (lastOn != null && month.isAfter(YearMonth.from(lastOn))) {
             return false;
         }
+        // 재구독 전 빈 기간(#430)이 그 달 전체를 덮으면 근태 마감할 것이 없다 → 연계 없음.
+        if (modules.gaps(tenantId, TenantModules.ATTENDANCE).stream()
+                .anyMatch(g -> g.contains(month.atDay(1)) && g.contains(month.atEndOfMonth()))) {
+            return false;
+        }
         if (modules.enabledModules(tenantId).contains(TenantModules.ATTENDANCE)) {
             return true;
         }

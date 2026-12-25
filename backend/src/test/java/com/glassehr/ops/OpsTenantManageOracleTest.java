@@ -93,6 +93,7 @@ class OpsTenantManageOracleTest {
         jdbc.update("DELETE FROM app_user_role WHERE enter_cd = ?", enter);
         jdbc.update("DELETE FROM app_user WHERE enter_cd = ?", enter);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", enter);
+        jdbc.update("DELETE FROM tenant_module_gap WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant_role WHERE tenant_id = ?", tenant);
@@ -227,6 +228,25 @@ class OpsTenantManageOracleTest {
                 .andExpect(status().isOk());
         mvc.perform(get("/api/auth/me").cookie(customer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.modules").value(org.hamcrest.Matchers.hasItem("attendance")));
+    }
+
+    @Test
+    void 끝난_근태를_다시_켜면_비어_있던_기간을_남긴다() throws Exception {
+        // #430: 근태가 오늘-40일에 끝났다(종료일 지남). 시작일을 생략하고 다시 켜면 종료일 다음 날 ~ 어제가 빈 기간.
+        Cookie ops = opsSession();
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        LocalDate end = today.minusDays(40);
+        jdbc.update("UPDATE tenant_module SET enabled = 'Y', started_at = ?, ends_at = ?, disabled_on = NULL"
+                + " WHERE tenant_id = ? AND module_id = 'attendance'", java.sql.Date.valueOf(end.minusDays(100)),
+                java.sql.Date.valueOf(end), tenant);
+        putModule(ops, "attendance", "{\"enabled\":true}").andExpect(status().isOk());
+        assertThat(jdbc.queryForList("SELECT TO_CHAR(off_from, 'YYYY-MM-DD') || '~' || TO_CHAR(off_to, 'YYYY-MM-DD')"
+                + " FROM tenant_module_gap WHERE tenant_id = ? AND module_id = 'attendance'", String.class, tenant))
+                .containsExactly(end.plusDays(1) + "~" + today.minusDays(1));
+        // 이미 켜져 쓰는 중이면 다시 저장해도 빈 기간을 더 만들지 않는다.
+        putModule(ops, "attendance", "{\"enabled\":true}").andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_module_gap WHERE tenant_id = ?", Integer.class,
+                tenant)).isEqualTo(1);
     }
 
     @Test
