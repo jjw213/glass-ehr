@@ -65,6 +65,14 @@ public class EmployeeService {
         this.events = events;
     }
 
+    /** 신규 등록 때 로그인 계정 자동 만들기(#445). 단위 테스트처럼 주입하지 않으면 만들지 않는다. */
+    private com.glassehr.auth.AccountAutoService accounts;
+
+    @Autowired(required = false)
+    void setAccounts(com.glassehr.auth.AccountAutoService accounts) {
+        this.accounts = accounts;
+    }
+
     @Autowired
     public EmployeeService(EmployeeRepository employees, EmpNoGenerator empNos, CommonCodeRepository codes,
             OrgDeptRepository depts, RrnService rrns, RecordRetentionCalculator retention, OrgWriteLock orgLock) {
@@ -103,8 +111,21 @@ public class EmployeeService {
     /** enterCd 는 로그인 세션의 현재 법인(AuthUser.enterCd). 사업장·공통코드·사번 순번을 이 법인 안에서 찾는다(#121). */
     @Transactional
     public EmployeeView create(String enterCd, EmployeeCreateRequest req, RequestActor actor) {
-        return create(enterCd, req, actor, new InitialAssignment(req.deptId(), blankToNull(req.jobGradeCode()),
+        EmployeeView v = create(enterCd, req, actor, new InitialAssignment(req.deptId(), blankToNull(req.jobGradeCode()),
                 blankToNull(req.jobTitleCode())));
+        if (accounts != null) {
+            // #445: 인사정보 신규 등록이면 법인 설정대로 로그인 계정을 자동으로 만든다(입사일이 미래면 입사일에 사용).
+            accounts.onHired(enterCd, v.empId());
+        }
+        return v;
+    }
+
+    /** 사원 가져오기 되돌리기 전에 {@link #create}가 자동으로 만든(아직 쓰지 않은) 계정과 그 안내를 지운다(#445). */
+    @Transactional
+    public void discardAutoAccountForImportUndo(String enterCd, long empId) {
+        if (accounts != null) {
+            accounts.discardForImportUndo(enterCd, empId);
+        }
     }
 
     /**

@@ -24,6 +24,8 @@ export interface AccountRow {
   empId: number | null; empNo: string | null; empName: string | null; deptName: string | null; empStatus: string | null;
   loginId: string | null; active: boolean | null; locked: boolean | null; lastLoginAt: string | null;
   passwordMustChange: boolean | null; roles: string[];
+  /** #445: 입사 때 자동으로 만든 계정, 자동으로 막은 이유(BEFORE_HIRE 입사일 전·RETIRED 퇴직), 담당자 첫 비밀번호 안내 필요. */
+  autoCreated?: boolean | null; autoBlock?: string | null; firstPasswordNeeded?: boolean | null;
 }
 
 export interface CreateItem { empId: number; loginId?: string }

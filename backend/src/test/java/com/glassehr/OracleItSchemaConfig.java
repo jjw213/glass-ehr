@@ -897,6 +897,13 @@ public class OracleItSchemaConfig {
             // #417: 급여항목 계산 방식 칸과 계산 결과·경고
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V135__pay_calc.sql")).execute(dataSource);
         }
+        Integer autoAccount = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'APP_USER' AND column_name = 'AUTO_BLOCK_CODE'", Integer.class);
+        if (autoAccount == null || autoAccount == 0) {
+            // #445: 자동 계정 표시·자동으로 막은 이유·첫 비밀번호 안내 필요, 계정 안내 메시지 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V136__app_user_auto.sql"))
+                    .execute(dataSource);
+        }
         Integer incomeTax = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INCOME_TAX_TABLE'", Integer.class);
         if (incomeTax == null || incomeTax == 0) {

@@ -64,9 +64,14 @@ public class AppUserAdminService {
         }
     }
 
-    /** 목록 한 행. 계정이 없으면 loginId 이하가 null, 사원이 없는 계정이면 empId 이하가 null. */
+    /**
+     * 목록 한 행. 계정이 없으면 loginId 이하가 null, 사원이 없는 계정이면 empId 이하가 null.
+     * autoCreated = 입사 때 자동으로 만든 계정, autoBlock = 자동으로 막은 이유(BEFORE_HIRE 입사일 전·RETIRED 퇴직, #445),
+     * firstPasswordNeeded = 담당자가 첫 비밀번호를 안내해야 함(자동 계정인데 메일을 못 보냈고 아직 비밀번호가 없음).
+     */
     public record Row(Long empId, String empNo, String empName, String deptName, String empStatus, String loginId,
-            Boolean active, Boolean locked, LocalDateTime lastLoginAt, Boolean passwordMustChange, List<String> roles) {
+            Boolean active, Boolean locked, LocalDateTime lastLoginAt, Boolean passwordMustChange, List<String> roles,
+            Boolean autoCreated, String autoBlock, Boolean firstPasswordNeeded) {
     }
 
     public record CreateItem(Long empId, String loginId) {
@@ -149,11 +154,14 @@ public class AppUserAdminService {
                 }, ent);
         // 사원 기준(계정 유무 무관) + 사원 없이 만든 계정.
         List<Row> all = jdbc.query("SELECT e.emp_id, e.emp_no, e.emp_name, e.current_dept_id, e.emp_status,"
-                + " u.login_id, u.active_yn, u.locked_until, u.password_must_change_yn"
+                + " u.login_id, u.active_yn, u.locked_until, u.password_must_change_yn, u.auto_created_yn,"
+                + " u.auto_block_code, CASE WHEN u.first_pw_notice_yn = 'Y' AND u.password_hash IS NULL THEN 'Y' END"
                 + " FROM employee e LEFT JOIN app_user u ON u.enter_cd = e.enter_cd AND u.emp_id = e.emp_id"
                 + " WHERE e.enter_cd = ?"
                 + " UNION ALL SELECT NULL, NULL, NULL, NULL, NULL, u.login_id, u.active_yn, u.locked_until,"
-                + " u.password_must_change_yn FROM app_user u WHERE u.enter_cd = ? AND u.emp_id IS NULL"
+                + " u.password_must_change_yn, u.auto_created_yn, u.auto_block_code,"
+                + " CASE WHEN u.first_pw_notice_yn = 'Y' AND u.password_hash IS NULL THEN 'Y' END"
+                + " FROM app_user u WHERE u.enter_cd = ? AND u.emp_id IS NULL"
                 + " ORDER BY 2, 6", (rs, i) -> {
                     long empId = rs.getLong(1);
                     Long emp = rs.wasNull() ? null : empId;
@@ -166,7 +174,9 @@ public class AppUserAdminService {
                             loginId == null ? null : lockedUntil != null && lockedUntil.toLocalDateTime().isAfter(now),
                             loginId == null ? null : lastLogin.get(loginId),
                             loginId == null ? null : "Y".equals(rs.getString(9)),
-                            loginId == null ? List.of() : grants.getOrDefault(loginId, List.of()));
+                            loginId == null ? List.of() : grants.getOrDefault(loginId, List.of()),
+                            loginId == null ? null : "Y".equals(rs.getString(10)), rs.getString(11),
+                            loginId == null ? null : "Y".equals(rs.getString(12)));
                 }, ent, ent);
         Filter f = filter == null ? Filter.ALL : filter;
         String needle = q == null ? "" : q.strip().toLowerCase(Locale.ROOT);
