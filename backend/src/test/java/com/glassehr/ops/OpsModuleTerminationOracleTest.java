@@ -286,7 +286,8 @@ class OpsModuleTerminationOracleTest {
         jdbc.update("INSERT INTO biz_site (enter_cd, site_code, site_name) VALUES (?, 'S01', 'IT 본사(예시)')", enterCd);
         String cols = "enter_cd, emp_no, site_code, emp_name, gender, birth_date, address, job_description, hire_date,"
                 + " employment_type_code";
-        String vals = "?, 'IT01', 'S01', '예시사원해지', 'M', DATE '1880-01-01', '가상시 예시구 샘플로 0', '시험',"
+        // V009 ck_employee_emp_no(S00-0000-000 형식)와 ck_employee_emp_no_site(앞 세 글자 = site_code)를 지킨다.
+        String vals = "?, 'S01-1903-001', 'S01', '예시사원해지', 'M', DATE '1880-01-01', '가상시 예시구 샘플로 0', '시험',"
                 + " DATE '1903-01-01', 'REGULAR'";
         if (empId == null) {
             jdbc.update("INSERT INTO employee (" + cols + ") VALUES (" + vals + ")", enterCd);
