@@ -354,3 +354,4 @@
 - 2026-12-25: #427 근태 월 마감 급여 연계 자료 — V128(마감 확정본에 결근·반일 결근·지각·조퇴·종일/반차 휴가 일수, 이전 마감은 NULL=빈 칸), 근태 모듈 API `GET /api/attendance/month-close/{월}/payroll-export?unit=MINUTE|HOUR&externalNo=`(CSV·금액 없음, 급여 구독이면 항상·미구독은 `EXPORT_WITHOUT_PAYROLL` 정책, 막히면 403·마감 전 409, 사원별 다운로드 로그). 월 마감 화면 확정본 카드에 시간 표시·외부 사번 선택과 내려받기 버튼(허용일 때만). 백엔드·프론트 테스트·lint·build 통과(Oracle 통합 로컬 건너뜀).
 - 2026-12-25: PR #438 리뷰·CI 반영 — Oracle 통합 테스트 스키마(`OracleItSchemaConfig`)에 V128 적용 추가(ORA-00904 수정), 급여 연계 자료 다운로드에 `@PrivacyAudit(EMP_LIST, DOWNLOAD)`를 붙여 로그인 안 함·권한 없음 거부도 DENIED 로그로 남김. 백엔드 테스트 통과(Oracle 통합 로컬 건너뜀).
 - 2026-12-25: PR #439 리뷰·CI 반영 — `OracleItSchemaConfig`에 V129 적용 추가(ORA-00904 수정), 운영자가 날짜 없이 모듈을 끄면 기존 시작일을 보존해 읽기 전용 기간이 사라지지 않게 함(`OpsTenantService.setModule`). 백엔드 테스트 통과(Oracle 통합 로컬 건너뜀).
+- 2026-12-25: PR #439 리뷰 반영 — 읽기 전용 화면에서도 데이터를 바꾸지 않는 primary 버튼(월 마감 급여 연계 자료 내려받기, 근태 예외·유형 신청 새로 고침, 메뉴 변경 이력·계정 접근 조회)은 보이도록 `queryPrimary` 지정, 테스트 추가. 프론트 테스트·tsc·build 통과.

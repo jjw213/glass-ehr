@@ -186,7 +186,7 @@ export function SupportLoginLogViewer({ api = supportLoginApi, from, to }: {
           <label className="field"><span className="field__label">끝 날짜</span><DateField aria-label="끝 날짜" value={draft.to} onChange={(v) => setDraft((d) => ({ ...d, to: v }))} /></label>
           <label className="field"><span className="field__label">관리자(로그인 아이디)</span><input className="input" value={draft.actorLoginId} onChange={set('actorLoginId')} maxLength={50} autoComplete="off" /></label>
           <label className="field"><span className="field__label">대상자(로그인 아이디)</span><input className="input" value={draft.subjectLoginId} onChange={set('subjectLoginId')} maxLength={50} autoComplete="off" /></label>
-          <Actions primary={<button className="btn btn--primary" type="submit">조회</button>} />
+          <Actions queryPrimary primary={<button className="btn btn--primary" type="submit">조회</button>} />
         </form>
       </Card>
       <Card i={2}>
