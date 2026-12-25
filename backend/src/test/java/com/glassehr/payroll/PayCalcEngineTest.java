@@ -1,0 +1,258 @@
+package com.glassehr.payroll;
+
+import com.glassehr.payroll.PayCalcEngine.CalcMethod;
+import com.glassehr.payroll.PayCalcEngine.EmpInput;
+import com.glassehr.payroll.PayCalcEngine.Item;
+import com.glassehr.payroll.PayCalcEngine.Ledger;
+import com.glassehr.payroll.PayCalcEngine.Line;
+import com.glassehr.payroll.PayCalcEngine.NontaxLimit;
+import com.glassehr.payroll.PayCalcEngine.Premium;
+import com.glassehr.payroll.PayCalcEngine.Proration;
+import com.glassehr.payroll.PayCalcEngine.Rates;
+import com.glassehr.payroll.PayCalcEngine.Result;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 지급 항목 계산(#417). 일할 경계는 법정 값이 아닌 회사 계산이라 일반 테스트(설계 4.3), 비과세 한도 경계는
+ * tests/legal-fixtures/payroll-nontax-limit.csv 의 한도를 정답으로 쓴다. 가산율 숫자는 산술 확인용 입력값이고,
+ * 법정 가산수당 정답 검증은 가산수당 fixture 가 들어오면 별도 fixture 테스트로 한다.
+ */
+class PayCalcEngineTest {
+
+    private static final Rates RATES = new Rates(BigDecimal.valueOf(50), BigDecimal.valueOf(50),
+            BigDecimal.valueOf(50), BigDecimal.valueOf(100), true);
+
+    private static Item wage(boolean prorate) {
+        return new Item("BASE", "기본급", CalcMethod.WAGE, null, null, true, "TAXABLE", null, prorate);
+    }
+
+    private static Item premium(String code, Premium p) {
+        return new Item(code, code, CalcMethod.PREMIUM, null, p, false, "TAXABLE", null, false);
+    }
+
+    private static EmpInput emp(Long wage, Map<String, List<Ledger>> ledger, Proration pr, Long stdMinutes) {
+        return new EmpInput(1L, wage, "월급", Map.of(), ledger, pr, stdMinutes);
+    }
+
+    private static Line line(Result r, String code) {
+        return r.lines().stream().filter(l -> l.code().equals(code)).findFirst().orElseThrow();
+    }
+
+    // --- 일할 경계 ---
+
+    @Test
+    void 입사일이_말일이면_하루치() {
+        Proration pr = Proration.calendarDays(YearMonth.of(2026, 1), LocalDate.of(2026, 1, 31), null, 0);
+        assertThat(pr.paidDays()).isEqualTo(1);
+        assertThat(pr.baseDays()).isEqualTo(31);
+        Result r = PayCalcEngine.calculate(List.of(wage(true)), emp(3_100_000L, Map.of(), pr, null), RATES, Map.of());
+        assertThat(line(r, "BASE").amount()).isEqualTo(100_000);
+    }
+
+    @Test
+    void 퇴사일이_1일이면_하루치_원미만_절사() {
+        Proration pr = Proration.calendarDays(YearMonth.of(2026, 4), null, LocalDate.of(2026, 4, 1), 0);
+        assertThat(pr.paidDays()).isEqualTo(1);
+        Result r = PayCalcEngine.calculate(List.of(wage(true)), emp(1_000_000L, Map.of(), pr, null), RATES, Map.of());
+        // 1,000,000 × 1/30 = 33,333.33… → 원 미만 절사
+        assertThat(line(r, "BASE").amount()).isEqualTo(33_333);
+    }
+
+    @Test
+    void 윤년_2월29일_입사와_평년_2월() {
+        Proration leap = Proration.calendarDays(YearMonth.of(2028, 2), LocalDate.of(2028, 2, 29), null, 0);
+        assertThat(leap.paidDays()).isEqualTo(1);
+        assertThat(leap.baseDays()).isEqualTo(29);
+        Proration plain = Proration.calendarDays(YearMonth.of(2027, 2), LocalDate.of(2027, 2, 15), null, 0);
+        assertThat(plain.paidDays()).isEqualTo(14);
+        assertThat(plain.baseDays()).isEqualTo(28);
+    }
+
+    @Test
+    void 무급휴직_일수를_빼고_일할_대상_아닌_항목은_전액() {
+        Proration pr = Proration.calendarDays(YearMonth.of(2026, 6), null, null, 10);
+        Item fixed = new Item("TEAM", "직책수당", CalcMethod.FIXED, null, null, false, "TAXABLE", null, false);
+        EmpInput in = new EmpInput(1L, 3_000_000L, "월급", Map.of("TEAM", 200_000L), Map.of(), pr, null);
+        Result r = PayCalcEngine.calculate(List.of(wage(true), fixed), in, RATES, Map.of());
+        assertThat(line(r, "BASE").amount()).isEqualTo(2_000_000);
+        assertThat(line(r, "TEAM").amount()).isEqualTo(200_000);
+        assertThat(r.gross()).isEqualTo(2_200_000);
+    }
+
+    @Test
+    void 월_전체_재직이면_일할하지_않음() {
+        Proration pr = Proration.calendarDays(YearMonth.of(2026, 3), LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 31), 0);
+        assertThat(pr.partial()).isFalse();
+    }
+
+    // --- 가산수당(산술) · 근태 미구독 + 수기·엑셀 원장 ---
+
+    @Test
+    void 수기_엑셀_원장으로_가산수당과_원장_금액_항목을_계산() {
+        Map<String, List<Ledger>> ledger = Map.of(
+                "OVERTIME_MIN", List.of(new Ledger(11L, null, 90L)),        // 수기 입력
+                "NIGHT_MIN", List.of(new Ledger(12L, null, 60L)),           // 파일 가져오기
+                "HOLIDAY_MIN", List.of(new Ledger(13L, null, 480L)),
+                "HOLIDAY_EXCESS_MIN", List.of(new Ledger(14L, null, 60L)),
+                "BONUS_X", List.of(new Ledger(15L, 30_000L, null), new Ledger(16L, 20_000L, null)));
+        List<Item> items = List.of(wage(false),
+                premium("OT", Premium.OVERTIME), premium("NT", Premium.NIGHT),
+                premium("HD", Premium.HOLIDAY), premium("HX", Premium.HOLIDAY_EXCESS),
+                new Item("BONUS_X", "성과금", CalcMethod.INPUT, null, null, false, "TAXABLE", null, false));
+        // 통상임금 2,090,000 ÷ 기준 12,540분(209시간) = 시급 10,000
+        Result r = PayCalcEngine.calculate(items, emp(2_090_000L, ledger, Proration.full(31), 12_540L), RATES, Map.of());
+        assertThat(r.warnings()).isEmpty();
+        assertThat(line(r, "OT").amount()).isEqualTo(22_500);   // 1.5h × 10,000 × 150%
+        assertThat(line(r, "NT").amount()).isEqualTo(5_000);    // 1h × 10,000 × 50%
+        assertThat(line(r, "HD").amount()).isEqualTo(120_000);  // 8h × 10,000 × 150%
+        assertThat(line(r, "HX").amount()).isEqualTo(20_000);   // 1h × 10,000 × 200%
+        assertThat(line(r, "OT").inputIds()).containsExactly(11L);
+        assertThat(line(r, "OT").basis()).contains("90분").contains("150%");
+        assertThat(line(r, "BONUS_X").amount()).isEqualTo(50_000);
+        assertThat(line(r, "BONUS_X").inputIds()).containsExactly(15L, 16L);
+    }
+
+    @Test
+    void 가산_미적용_규모면_연장은_100퍼센트_야간은_0() {
+        Rates noScope = new Rates(BigDecimal.valueOf(50), BigDecimal.valueOf(50), BigDecimal.valueOf(50),
+                BigDecimal.valueOf(100), false);
+        Map<String, List<Ledger>> ledger = Map.of("OVERTIME_MIN", List.of(new Ledger(1L, null, 60L)),
+                "NIGHT_MIN", List.of(new Ledger(2L, null, 60L)));
+        Result r = PayCalcEngine.calculate(List.of(wage(false), premium("OT", Premium.OVERTIME), premium("NT", Premium.NIGHT)),
+                emp(2_090_000L, ledger, Proration.full(30), 12_540L), noScope, Map.of());
+        assertThat(line(r, "OT").amount()).isEqualTo(10_000);
+        assertThat(line(r, "NT").amount()).isZero();
+    }
+
+    @Test
+    void 보상휴가_소멸분은_가산을_다시_곱하지_않음_원미만_올림() {
+        Map<String, List<Ledger>> ledger = Map.of("COMP_LEAVE_EXPIRED_MIN", List.of(new Ledger(1L, null, 7L)));
+        Result r = PayCalcEngine.calculate(List.of(wage(false), premium("CL", Premium.COMP_LEAVE_EXPIRED)),
+                emp(2_090_000L, ledger, Proration.full(30), 12_540L), RATES, Map.of());
+        // 7분 ÷ 60 × 10,000 = 1,166.66… → 원 미만 올림
+        assertThat(line(r, "CL").amount()).isEqualTo(1_167);
+    }
+
+    @Test
+    void 통상임금은_일할_전_월_금액과_통상임금_포함_항목만_합산() {
+        Item meal = new Item("MEAL", "식대", CalcMethod.FIXED, null, null, false, "NONTAX", "MEAL", false);
+        Item team = new Item("TEAM", "직책수당", CalcMethod.FIXED, null, null, true, "TAXABLE", null, true);
+        Map<String, List<Ledger>> ledger = Map.of("OVERTIME_MIN", List.of(new Ledger(1L, null, 60L)));
+        EmpInput in = new EmpInput(1L, 1_881_000L, "월급", Map.of("MEAL", 200_000L, "TEAM", 209_000L), ledger,
+                Proration.calendarDays(YearMonth.of(2026, 6), LocalDate.of(2026, 6, 16), null, 0), 12_540L);
+        Result r = PayCalcEngine.calculate(List.of(wage(true), meal, team, premium("OT", Premium.OVERTIME)), in, RATES,
+                Map.of("MEAL", new NontaxLimit(200_000L, false, 0)));
+        // 통상임금 = 1,881,000 + 209,000 = 2,090,000 (식대 제외, 일할 전) → 시급 10,000
+        assertThat(line(r, "OT").amount()).isEqualTo(15_000);
+        assertThat(line(r, "BASE").amount()).isEqualTo(940_500);
+    }
+
+    @Test
+    void 식_항목은_원장과_앞_항목을_읽고_근거에_쓴_값을_남김() {
+        Item f = new Item("DUTY", "당직수당", CalcMethod.FORMULA, "INPUT_DUTY_CNT * 30000 + ITEM_BASE * 0", null,
+                false, "TAXABLE", null, false);
+        Map<String, List<Ledger>> ledger = Map.of("DUTY_CNT", List.of(new Ledger(7L, null, 3L)));
+        Result r = PayCalcEngine.calculate(List.of(f, wage(false)), emp(1_000_000L, ledger, Proration.full(30), null),
+                RATES, Map.of());
+        assertThat(line(r, "DUTY").amount()).isEqualTo(90_000);
+        assertThat(line(r, "DUTY").basis()).contains("INPUT_DUTY_CNT=3");
+        assertThat(line(r, "DUTY").inputIds()).containsExactly(7L);
+    }
+
+    // --- 출처 없음 경고 ---
+
+    @Test
+    void 근태_변수_원장이_없으면_0으로_계산하지_않고_경고() {
+        Item f = new Item("NIGHTX", "야간 식", CalcMethod.FORMULA, "round(INPUT_NIGHT_MIN / 60 * ORDINARY_HOURLY_WAGE, 0)",
+                null, false, "TAXABLE", null, false);
+        Item input = new Item("BONUS_X", "성과금", CalcMethod.INPUT, null, null, false, "TAXABLE", null, false);
+        Result r = PayCalcEngine.calculate(List.of(wage(false), premium("OT", Premium.OVERTIME), f, input),
+                emp(2_090_000L, Map.of(), Proration.full(30), 12_540L), RATES, Map.of());
+        assertThat(r.lines()).extracting(Line::code).containsExactly("BASE");
+        assertThat(r.warnings()).extracting(PayCalcEngine.Warning::itemCode).containsExactlyInAnyOrder("OT", "NIGHTX", "BONUS_X");
+        assertThat(r.warnings()).allSatisfy(w -> {
+            assertThat(w.code()).isEqualTo("SOURCE_MISSING");
+            assertThat(w.message()).startsWith("이 항목 값의 출처가 없어요");
+        });
+    }
+
+    @Test
+    void 월_기준시간이_없으면_가산수당_경고() {
+        Map<String, List<Ledger>> ledger = Map.of("OVERTIME_MIN", List.of(new Ledger(1L, null, 60L)));
+        Result r = PayCalcEngine.calculate(List.of(wage(false), premium("OT", Premium.OVERTIME)),
+                emp(2_090_000L, ledger, Proration.full(30), null), RATES, Map.of());
+        assertThat(r.warnings()).extracting(PayCalcEngine.Warning::code).containsExactly("STD_HOURS_MISSING");
+    }
+
+    // --- 비과세 한도 경계(정답: payroll-nontax-limit.csv) ---
+
+    static Stream<Arguments> monthlyLimits() throws IOException {
+        Path p = Path.of("../tests/legal-fixtures/payroll-nontax-limit.csv");
+        if (!Files.isRegularFile(p)) {
+            p = Path.of("tests/legal-fixtures/payroll-nontax-limit.csv");
+        }
+        List<String> rows = Files.readAllLines(p, StandardCharsets.UTF_8);
+        List<Arguments> out = new ArrayList<>();
+        for (String row : rows.subList(1, rows.size())) {
+            String[] c = row.split(",", 5);
+            if (c.length >= 4 && "MONTH".equals(c[2]) && !c[3].isBlank()) {
+                out.add(Arguments.of(c[0], c[1], Long.parseLong(c[3])));
+            }
+        }
+        assertThat(out).isNotEmpty();
+        return out.stream();
+    }
+
+    @ParameterizedTest(name = "{0} {1} 한도 {2}")
+    @MethodSource("monthlyLimits")
+    void 비과세_한도_경계_한도까지_비과세_초과분_과세(String kind, String asOf, long limit) {
+        Item a = new Item("NT1", "비과세1", CalcMethod.FIXED, null, null, false, "NONTAX", kind, false);
+        Item b = new Item("NT2", "비과세2", CalcMethod.FIXED, null, null, false, "NONTAX", kind, false);
+        Map<String, NontaxLimit> limits = Map.of(kind, new NontaxLimit(limit, false, 0));
+
+        Result exact = PayCalcEngine.calculate(List.of(a), new EmpInput(1L, null, null, Map.of("NT1", limit), Map.of(),
+                Proration.full(30), null), RATES, limits);
+        assertThat(exact.nontax()).isEqualTo(limit);
+        assertThat(exact.taxable()).isZero();
+
+        // 같은 종류 두 항목 합계가 한도 + 1원 → 1원 과세
+        Result over = PayCalcEngine.calculate(List.of(a, b), new EmpInput(1L, null, null,
+                Map.of("NT1", limit, "NT2", 1L), Map.of(), Proration.full(30), null), RATES, limits);
+        assertThat(over.nontax()).isEqualTo(limit);
+        assertThat(over.taxable()).isEqualTo(1);
+        assertThat(line(over, "NT2").taxable()).isEqualTo(1);
+    }
+
+    @Test
+    void 이미_쓴_한도와_한도값_없음() {
+        Item a = new Item("NT1", "비과세1", CalcMethod.FIXED, null, null, false, "NONTAX", "K", false);
+        EmpInput in = new EmpInput(1L, null, null, Map.of("NT1", 100L), Map.of(), Proration.full(30), null);
+        Result used = PayCalcEngine.calculate(List.of(a), in, RATES, Map.of("K", new NontaxLimit(150L, false, 80L)));
+        assertThat(used.nontax()).isEqualTo(70);
+        assertThat(used.taxable()).isEqualTo(30);
+
+        Result missing = PayCalcEngine.calculate(List.of(a), in, RATES, Map.of("K", new NontaxLimit(null, true, 0)));
+        assertThat(missing.taxable()).isEqualTo(100);
+        assertThat(missing.warnings()).extracting(PayCalcEngine.Warning::code).containsExactly("NONTAX_LIMIT_MISSING");
+
+        Result unlimited = PayCalcEngine.calculate(List.of(a), in, RATES, Map.of("K", new NontaxLimit(null, false, 0)));
+        assertThat(unlimited.nontax()).isEqualTo(100);
+    }
+}
