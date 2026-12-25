@@ -35,8 +35,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  *   <li>첫 비밀번호 안내는 계정 관리 화면(#444)과 같은 경로: SSO 강제면 안내 없음, 회사 이메일·메일 발송이 되면 설정 링크
  *       메일(트랜잭션이 끝난 뒤 발송), 아니면 비밀번호 없이 두고 담당자(인사 역할)에게 '첫 비밀번호 안내 필요' 메시지 —
  *       담당자가 계정 관리 화면의 비밀번호 초기화로 임시 비밀번호를 준다. 비밀번호·토큰은 여기서 남기지 않는다.</li>
- *   <li>맞추기({@link #reconcile}): 발령 확정 뒤와 매일 발령 반영 뒤({@code AppointmentDailySync}). 사원 재직상태는 퇴직일
- *       당일까지 재직이고 다음 날 퇴직이 된다(AppointmentHistory). 퇴직이면 설정 {@link EnterSettingKey#HR_ACCOUNT_RETIRE_ACTION}
+ *   <li>맞추기({@link #reconcile}): 발령 확정 뒤와 매일 발령 반영 뒤({@code AppointmentDailySync}). 퇴직 발령은 발령일부터,
+ *       발령 없는 퇴직일은 다음 날부터 재직상태가 퇴직이 된다(AppointmentHistory) — 퇴직 발령일 당일은 계정을 막지 않는다.
+ *       퇴직이면 설정 {@link EnterSettingKey#HR_ACCOUNT_RETIRE_ACTION}
  *       = 0 일 때 사용 중지(RETIRED)하고 세션을 끊는다. 퇴직으로 막힌 계정은 복직·재입사·퇴직 취소로 재직 상태가 되면 다시 켠다
  *       (새 사번 재입사는 새 사원이라 {@link #onHired}가 새 계정을 만든다). 관리자가 직접 바꾼 계정은 건드리지 않는다.</li>
  *   <li>변경은 {@link MenuChangeLog}(APP_USER)에 주체 SYSTEM 으로 남긴다.</li>
@@ -141,6 +142,9 @@ public class AccountAutoService {
         List<Account> autos = jdbc.query("SELECT u.login_id, u.active_yn, u.auto_block_code FROM app_user u"
                 + " WHERE u.enter_cd = ? AND u.emp_id = ? AND u.auto_created_yn = 'Y' AND u.password_hash IS NULL"
                 + " AND NOT EXISTS (SELECT 1 FROM app_user_role r WHERE r.enter_cd = u.enter_cd AND r.login_id = u.login_id)"
+                // SSO 강제 계정은 비밀번호 없이 로그인하므로 로그인 성공 기록이 있으면 쓴 계정으로 본다(#445 리뷰)
+                + " AND NOT EXISTS (SELECT 1 FROM login_access_log l WHERE l.enter_cd = u.enter_cd"
+                + " AND l.login_id = u.login_id AND l.event_code = 'LOGIN_SUCCESS')"
                 + " FOR UPDATE", (rs, i) -> new Account(rs.getString(1), "Y".equals(rs.getString(2)), rs.getString(3)),
                 enterCd, empId);
         for (Account a : autos) {
@@ -192,7 +196,9 @@ public class AccountAutoService {
             setActive(enterCd, a, empId, true, null, "REHIRED");
             return true;
         }
-        if (retired && a.active()
+        // 퇴직 발령은 발령일부터 재직상태가 RETIRED 지만, 설정('퇴직일 다음 날 사용 중지')대로 발령일 당일은 막지 않고
+        // 다음 날 매일 반영이 막는다(#445 리뷰).
+        if (retired && a.active() && !retirementEffectiveToday(enterCd, empId, today)
                 && settings.valueToday(enterCd, EnterSettingKey.HR_ACCOUNT_RETIRE_ACTION) == 0) {
             setActive(enterCd, a, empId, false, RETIRED, RETIRED);
             afterCommit(() -> AdminPasswordResetController.endSessions(sessions, enterCd, a.loginId()));
@@ -269,6 +275,20 @@ public class AccountAutoService {
                             hire == null ? null : hire.toLocalDate(), rs.getString(6));
                 }, enterCd, empId);
         return rows.stream().findFirst();
+    }
+
+    /**
+     * 오늘(또는 그 뒤) 효력이 나는 확정 퇴직 발령이 있는지. 취소 발령이 확정된 원 발령은 뺀다.
+     * 발령 없이 퇴직일만 있는 사원은 퇴직일 다음 날부터 RETIRED 라(AppointmentHistory) 여기서 걸리지 않는다.
+     */
+    private boolean retirementEffectiveToday(String enterCd, long empId, LocalDate today) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM hr_appointment a WHERE a.enter_cd = ? AND a.emp_id = ?"
+                + " AND a.confirmed_yn = 'Y' AND a.after_emp_status = 'RETIRED' AND a.effective_date >= ?"
+                + " AND NOT EXISTS (SELECT 1 FROM hr_appointment_cancel c JOIN hr_appointment x"
+                + " ON x.enter_cd = c.enter_cd AND x.appt_id = c.cancel_appt_id WHERE c.enter_cd = a.enter_cd"
+                + " AND x.enter_cd = a.enter_cd AND c.original_appt_id = a.appt_id AND x.confirmed_yn = 'Y')",
+                Integer.class, enterCd, empId, Date.valueOf(today));
+        return n != null && n > 0;
     }
 
     private Optional<Account> account(String enterCd, long empId) {

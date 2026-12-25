@@ -149,6 +149,31 @@ class EmployeeImportOracleTest {
         assertThat(employees()).isEqualTo(empBefore);
     }
 
+    @Test
+    void SSO로_로그인한_자동_계정은_비밀번호가_없어도_되돌리지_않는다() {
+        int empBefore = employees();
+        Confirmed c = imports.confirm(target, A, file(row("사", "REGULAR", "")), "it.csv", HR);
+        long id = jdbc.queryForObject("SELECT ref_id FROM import_batch_item WHERE enter_cd = ? AND batch_id = ?",
+                Long.class, A, c.batchId());
+        String loginId = jdbc.queryForObject("SELECT login_id FROM app_user WHERE enter_cd = ? AND emp_id = ?",
+                String.class, A, id);
+        // SSO 강제 계정은 비밀번호 없이 로그인한다. 로그인 성공 기록이 있으면 쓴 계정이다(#445 리뷰).
+        jdbc.update("INSERT INTO login_access_log (login_id, event_code, client_ip, occurred_at, enter_cd, auth_method)"
+                + " VALUES (?, 'LOGIN_SUCCESS', '127.0.0.1', SYSTIMESTAMP, ?, 'SSO')", loginId, A);
+        try {
+            assertThatThrownBy(() -> imports.undo(target, A, c.batchId(), HR))
+                    .isInstanceOfSatisfying(DataImportException.class,
+                            e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+            assertThat(accounts(id)).isEqualTo(1);
+            assertThat(employees()).isEqualTo(empBefore + 1);
+        } finally {
+            jdbc.update("DELETE FROM login_access_log WHERE enter_cd = ? AND login_id = ?", A, loginId);
+        }
+        // 정리: 기록이 없으면 쓰지 않은 자동 계정이라 되돌릴 수 있다.
+        assertThat(imports.undo(target, A, c.batchId(), HR).status()).isEqualTo("UNDONE");
+        assertThat(accounts(id)).isZero();
+    }
+
     private int accounts(long empId) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE enter_cd = ? AND emp_id = ?", Integer.class, A,
                 empId);

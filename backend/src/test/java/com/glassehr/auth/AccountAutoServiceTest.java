@@ -225,6 +225,24 @@ class AccountAutoServiceTest {
     }
 
     @Test
+    void 퇴직_발령일_당일에는_막지_않고_다음_날_막는다() {
+        loginId = "S01-2612-001";
+        active = true;
+        empStatus = "RETIRED"; // 퇴직 발령은 발령일부터 RETIRED(AppointmentHistory.stateOn)
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("FROM hr_appointment"), eq(Integer.class),
+                eq(ENT), eq(EMP), eq(Date.valueOf(TODAY)))).thenReturn(1);
+        assertThat(service(TODAY).reconcile(ENT, EMP)).isFalse();
+        assertThat(active).isTrue();
+        verify(sessionRepo, never()).deleteById(anyString());
+
+        when(jdbc.queryForObject(org.mockito.ArgumentMatchers.contains("FROM hr_appointment"), eq(Integer.class),
+                eq(ENT), eq(EMP), eq(Date.valueOf(TODAY.plusDays(1))))).thenReturn(0);
+        assertThat(service(TODAY.plusDays(1)).reconcile(ENT, EMP)).isTrue();
+        assertThat(active).isFalse();
+        assertThat(block).isEqualTo(AccountAutoService.RETIRED);
+    }
+
+    @Test
     void 퇴직_처리_설정이_수동이면_계정을_그대로_둔다() {
         setting(EnterSettingKey.HR_ACCOUNT_RETIRE_ACTION, 1);
         loginId = "S01-2612-001";
