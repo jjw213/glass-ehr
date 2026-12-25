@@ -130,6 +130,41 @@ public class AccountAutoService {
     }
 
     /**
+     * 사원 가져오기 되돌리기(#445 리뷰)에서 입사 등록이 자동으로 만든 계정과 그 안내만 지운다. 호출자 트랜잭션 안에서 부른다.
+     * 자동으로 만들었고(auto_created_yn = Y) 아직 비밀번호가 정해지지 않았고 역할이 없는 계정만 지운다 — 본인이 비밀번호를
+     * 정했거나 관리자가 역할을 준 계정은 남겨 두어 사원 삭제가 FK 로 막히게 한다(되돌리기 거부).
+     * 첫 비밀번호 안내 토큰·요청과 담당자 안내 대화방(그 사원의 계정 안내 메시지만 있는 방)도 함께 지운다.
+     * 감사 기록(menu_perm_change_log)은 남기고 삭제도 SYSTEM 주체로 기록한다.
+     */
+    @Transactional
+    public void discardForImportUndo(String enterCd, long empId) {
+        List<Account> autos = jdbc.query("SELECT u.login_id, u.active_yn, u.auto_block_code FROM app_user u"
+                + " WHERE u.enter_cd = ? AND u.emp_id = ? AND u.auto_created_yn = 'Y' AND u.password_hash IS NULL"
+                + " AND NOT EXISTS (SELECT 1 FROM app_user_role r WHERE r.enter_cd = u.enter_cd AND r.login_id = u.login_id)"
+                + " FOR UPDATE", (rs, i) -> new Account(rs.getString(1), "Y".equals(rs.getString(2)), rs.getString(3)),
+                enterCd, empId);
+        for (Account a : autos) {
+            jdbc.update("DELETE FROM password_reset_token WHERE enter_cd = ? AND login_id = ?", enterCd, a.loginId());
+            jdbc.update("DELETE FROM password_reset_request WHERE enter_cd = ? AND login_id = ?", enterCd, a.loginId());
+            jdbc.update("DELETE FROM app_user WHERE enter_cd = ? AND login_id = ?", enterCd, a.loginId());
+            record(enterCd, a.loginId(), new AutoSnap(a.loginId(), empId, a.active(), a.blockCode()), null);
+        }
+        List<Long> threads = jdbc.queryForList("SELECT m.thread_id FROM msg_thread_member m WHERE m.enter_cd = ?"
+                + " AND m.emp_id = ? AND EXISTS (SELECT 1 FROM msg_message x WHERE x.enter_cd = m.enter_cd"
+                + " AND x.thread_id = m.thread_id AND x.msg_kind = ? AND x.ref_id = ?)"
+                + " AND NOT EXISTS (SELECT 1 FROM msg_message x WHERE x.enter_cd = m.enter_cd AND x.thread_id = m.thread_id"
+                + " AND (x.msg_kind <> ? OR x.ref_id IS NULL OR x.ref_id <> ?))",
+                Long.class, enterCd, empId, MSG_KIND, empId, MSG_KIND, empId);
+        for (Long t : threads) {
+            jdbc.update("DELETE FROM msg_read WHERE enter_cd = ? AND thread_id = ?", enterCd, t);
+            jdbc.update("DELETE FROM msg_message WHERE enter_cd = ? AND thread_id = ?", enterCd, t);
+            jdbc.update("DELETE FROM msg_direct_thread WHERE enter_cd = ? AND thread_id = ?", enterCd, t);
+            jdbc.update("DELETE FROM msg_thread_member WHERE enter_cd = ? AND thread_id = ?", enterCd, t);
+            jdbc.update("DELETE FROM msg_thread WHERE enter_cd = ? AND thread_id = ?", enterCd, t);
+        }
+    }
+
+    /**
      * 사원 계정을 지금 재직 상태에 맞춘다(입사일 도래 사용, 퇴직 사용 중지·세션 종료, 복직·재입사 다시 사용).
      *
      * @return 바꿨으면 true

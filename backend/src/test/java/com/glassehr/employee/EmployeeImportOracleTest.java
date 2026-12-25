@@ -109,10 +109,16 @@ class EmployeeImportOracleTest {
         assertThatThrownBy(() -> imports.undo(target, "ZZNONE", c.batchId(), HR))
                 .isInstanceOfSatisfying(DataImportException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
 
+        // #445 기본 설정(자동 만들기 켬)이면 가져온 사원마다 계정이 자동으로 생긴다. 쓰기 전이면 되돌리기가 함께 지운다.
+        for (long id : ids) {
+            assertThat(accounts(id)).isEqualTo(1);
+        }
+
         assertThat(imports.undo(target, A, c.batchId(), HR).status()).isEqualTo("UNDONE");
         assertThat(employees()).isEqualTo(empBefore);
         assertThat(rrnRows()).isEqualTo(rrnBefore);
         for (long id : ids) {
+            assertThat(accounts(id)).isZero();
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE emp_id = ?", Integer.class, id)).isZero();
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM annual_leave_sync_result WHERE emp_id = ?",
                     Integer.class, id)).isZero();
@@ -120,5 +126,31 @@ class EmployeeImportOracleTest {
         // 두 번 되돌릴 수 없다.
         assertThatThrownBy(() -> imports.undo(target, A, c.batchId(), HR))
                 .isInstanceOfSatisfying(DataImportException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+    }
+
+    @Test
+    void 자동_계정에_비밀번호를_정했으면_되돌리지_않는다() {
+        int empBefore = employees();
+        Confirmed c = imports.confirm(target, A, file(row("삼", "REGULAR", "")), "it.csv", HR);
+        long id = jdbc.queryForObject("SELECT ref_id FROM import_batch_item WHERE enter_cd = ? AND batch_id = ?",
+                Long.class, A, c.batchId());
+        // 본인이 첫 비밀번호를 정한 계정은 이미 쓰인 계정이라 지우지 않는다(#445).
+        jdbc.update("UPDATE app_user SET password_hash = 'x' WHERE enter_cd = ? AND emp_id = ?", A, id);
+
+        assertThatThrownBy(() -> imports.undo(target, A, c.batchId(), HR))
+                .isInstanceOfSatisfying(DataImportException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(accounts(id)).isEqualTo(1);
+        assertThat(employees()).isEqualTo(empBefore + 1);
+
+        // 정리: 비밀번호를 지우면 쓰지 않은 자동 계정이라 되돌릴 수 있다.
+        jdbc.update("UPDATE app_user SET password_hash = NULL WHERE enter_cd = ? AND emp_id = ?", A, id);
+        assertThat(imports.undo(target, A, c.batchId(), HR).status()).isEqualTo("UNDONE");
+        assertThat(accounts(id)).isZero();
+        assertThat(employees()).isEqualTo(empBefore);
+    }
+
+    private int accounts(long empId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE enter_cd = ? AND emp_id = ?", Integer.class, A,
+                empId);
     }
 }

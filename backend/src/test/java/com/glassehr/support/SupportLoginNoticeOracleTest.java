@@ -29,7 +29,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * 시작 알림 즉시, 직접 종료·만료 자동 종료 각각 종료 알림 정확히 1건, 알림은 관리자–대상자 1:1 방에 관리자가 보낸 시스템 메시지라
  * 대상자가 답장하면 관리자에게 간다. 종료가 커밋된 뒤 알림을 넣으므로 테스트는 트랜잭션으로 감싸지 않고 직접 지운다.
  */
-@SpringBootTest
+// #445 입사 시 계정 자동 만들기는 끈다: 이 테스트는 계정을 직접 만들고, '계정 없는 사원'을 센다.
+@SpringBootTest(properties = "glassehr.hr-account.auto-create=0")
 @EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
 class SupportLoginNoticeOracleTest {
 

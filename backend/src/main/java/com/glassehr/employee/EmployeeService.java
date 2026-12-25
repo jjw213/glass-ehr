@@ -120,6 +120,14 @@ public class EmployeeService {
         return v;
     }
 
+    /** 사원 가져오기 되돌리기 전에 {@link #create}가 자동으로 만든(아직 쓰지 않은) 계정과 그 안내를 지운다(#445). */
+    @Transactional
+    public void discardAutoAccountForImportUndo(String enterCd, long empId) {
+        if (accounts != null) {
+            accounts.discardForImportUndo(enterCd, empId);
+        }
+    }
+
     /**
      * 인사발령 화면의 신규 입사자 입사 발령(#446)이 함께 만드는 사원. 사번·명부 검사는 {@link #create}와 같다.
      * 소속·직급·직책은 입사 발령 확정 때 반영하므로 여기서는 비워 두고, 주민등록번호는 받지 않는다(인사정보 보호 흐름에서 입력).
