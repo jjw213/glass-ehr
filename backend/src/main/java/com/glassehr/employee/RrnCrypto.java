@@ -198,6 +198,25 @@ public class RrnCrypto {
         return Rrn.parse(new String(gcmDecrypt(dek, aad(empId), sealed), StandardCharsets.US_ASCII));
     }
 
+    /**
+     * 주민등록번호가 아닌 고유식별·금융 정보(급여 지급 계좌번호 등, #415)를 고객사 DEK 로 암호화한다. 형식은 {@link #seal}과
+     * 같고, AAD 는 "data:" + context 라 다른 표·행으로 옮긴 암호문은 풀리지 않는다.
+     */
+    public byte[] sealData(byte[] dek, String context, byte[] plain) {
+        requireConfigured();
+        return gcmEncrypt(dek, dataAad(context), plain);
+    }
+
+    /** {@link #sealData} 로 암호화한 값을 같은 DEK·context 로 푼다. 맞지 않으면 예외. */
+    public byte[] openData(byte[] dek, String context, byte[] sealed) {
+        requireConfigured();
+        return gcmDecrypt(dek, dataAad(context), sealed);
+    }
+
+    private static byte[] dataAad(String context) {
+        return ("data:" + context).getBytes(StandardCharsets.UTF_8);
+    }
+
     /** 주어진 HMAC 키로 중복 검사용 HMAC-SHA256(32바이트). */
     public byte[] hash(byte[] key, Rrn rrn) {
         requireConfigured();
