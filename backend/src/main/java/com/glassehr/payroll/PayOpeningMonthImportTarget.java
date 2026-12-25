@@ -28,6 +28,8 @@ import org.springframework.stereotype.Component;
  *   <li>우리 급여 차수(단계 무관)가 있는 귀속월은 거부한다 — 같은 달을 두 번 세지 않게. 반대로 기초 데이터가 있는 달은 차수를 만들 수 없다
  *       ({@link PayRunService#create}). 끊겼다가 재구독한 고객사는 차수가 없는 빈 달만 채운다.</li>
  *   <li>이미 기초 데이터가 있는 사원·귀속월, 파일 안 같은 사원·귀속월, 아직 오지 않은 달은 거부한다.</li>
+ *   <li>그 사원이 대상인 같은 귀속 연도의 더 늦은 확정·지급 차수가 이미 있으면 거부한다(설계 7.1 확정 후 기초 데이터 잠금) —
+ *       넣으면 되돌리기도 막혀 잘못 올린 값을 고칠 수 없게 된다.</li>
  *   <li>금액 열은 미리보기에 보이지 않고(shown=false) 오류 문구에도 쓰지 않는다.</li>
  *   <li>되돌리기는 묶음 단위. 그 사원이 대상인 같은 귀속 연도의 더 늦은 확정·지급 차수가 있으면 거부한다 — 그 차수가 누계를 썼을 수 있다.</li>
  * </ul>
@@ -141,6 +143,10 @@ public class PayOpeningMonthImportTarget implements ImportTarget<PayOpeningMonth
                 row.error(empNo + " " + month + " 기초 데이터가 이미 있어요. 그 묶음을 되돌린 뒤 다시 올려 주세요");
                 return null;
             }
+            if (store.confirmedRunAfter(enterCd, empId, month, month.getYear())) {
+                row.error(empNo + " " + month + " 뒤에 같은 해 확정·지급한 급여 차수가 있어 기초 데이터를 넣을 수 없어요");
+                return null;
+            }
             return new Item(empNo, new Month(empId, month, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]));
         };
     }
@@ -155,6 +161,10 @@ public class PayOpeningMonthImportTarget implements ImportTarget<PayOpeningMonth
         }
         if (store.monthExists(enterCd, item.month().empId(), m)) {
             throw new DataImportException(HttpStatus.CONFLICT, item.empNo() + " " + m + " 기초 데이터가 이미 있어요");
+        }
+        if (store.confirmedRunAfter(enterCd, item.month().empId(), m, m.getYear())) {
+            throw new DataImportException(HttpStatus.CONFLICT,
+                    item.empNo() + " " + m + " 뒤에 같은 해 확정 차수가 생겼어요. 다시 확인해 주세요");
         }
         long id = store.insertMonth(enterCd, item.month(), actor.actorId());
         return new Applied(id, item.empNo() + " " + m, item.month().empId());

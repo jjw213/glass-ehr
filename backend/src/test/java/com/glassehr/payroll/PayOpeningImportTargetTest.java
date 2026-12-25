@@ -148,6 +148,30 @@ class PayOpeningImportTargetTest {
     }
 
     @Test
+    void 그_사원의_같은_해_뒤_확정_차수가_있으면_미리보기와_확정에서_거부한다() {
+        // 7월 차수가 이미 지급된 사원의 4월 누계는 넣으면 되돌릴 수 없으므로 처음부터 받지 않는다.
+        when(store.confirmedRunAfter(ENTER, 1L, YearMonth.of(2026, 4), 2026)).thenReturn(true);
+        byte[] f = csv(MONTH_HEADER, "X0001,2026-04,1,0,0,0,0,0,0,0", "X0002,2026-04,1,0,0,0,0,0,0,0");
+        Preview p = svc.preview(months, ENTER, f);
+        assertThat(p.confirmable()).isFalse();
+        assertThat(p.rows().get(0).errors()).anyMatch(e -> e.contains("확정·지급한 급여 차수"));
+        assertThat(p.rows().get(1).errors()).isEmpty();
+        assertThatThrownBy(() -> svc.confirm(months, ENTER, f, "opening.csv", ACTOR))
+                .isInstanceOf(DataImportService.NotConfirmableException.class);
+        verify(store, never()).insertMonth(any(), any(), any());
+    }
+
+    @Test
+    void 검사_뒤_그_사원의_뒤_확정_차수가_생기면_확정을_거부한다() {
+        when(store.confirmedRunAfter(ENTER, 1L, YearMonth.of(2026, 4), 2026)).thenReturn(false, true);
+        byte[] f = csv(MONTH_HEADER, "X0001,2026-04,1,0,0,0,0,0,0,0");
+        assertThatThrownBy(() -> svc.confirm(months, ENTER, f, "opening.csv", ACTOR))
+                .isInstanceOf(DataImportException.class)
+                .satisfies(e -> assertThat(((DataImportException) e).status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(store, never()).insertMonth(any(), any(), any());
+    }
+
+    @Test
     void 올해_누계_되돌리기는_그_뒤_확정_차수가_있으면_거부한다() {
         when(store.findMonth(ENTER, 101L)).thenReturn(Optional.of(new Month(1L, YearMonth.of(2026, 4), 0, 0, 0, 0, 0, 0,
                 0, 0)));
