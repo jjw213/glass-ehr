@@ -42,6 +42,8 @@ class TenantSchemaScriptTest {
             "payroll_nontax_kind",
             // 서비스 기본 로그인 배경(V126, #412): 운영자만 바꾸는 서비스 단위 한 장(고객사 정보 없음)
             "service_background",
+            // 모듈 구독 정책(V127, #414): 전체 기본값(서비스 단위)·고객사별 덮어쓰기(고객사 단위, tenant_id)
+            "module_policy_default", "tenant_module_policy",
             "app_role", "app_permission",
             "app_role_permission", "spring_session", "spring_session_attributes", "enter_company", "tenant",
             "tenant_module", "tenant_module_option", "tenant_key", "ops_account", "ops_audit_log", "tenant_role", "tenant_role_permission",

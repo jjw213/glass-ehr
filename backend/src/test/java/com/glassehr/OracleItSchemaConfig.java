@@ -839,6 +839,21 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V126__service_background.sql")).execute(dataSource);
         }
+        Integer modulePolicy = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_MODULE_POLICY'", Integer.class);
+        if (modulePolicy == null || modulePolicy == 0) {
+            // #414: 모듈 구독 정책(기본값·고객사 덮어쓰기)·운영자 감사 작업 종류
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V127__module_policy.sql")).execute(dataSource);
+        }
+        Integer closeDayCounts = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'ATTENDANCE_MONTH_CLOSE_EMP'"
+                        + " AND column_name = 'PARTIAL_LEAVE_DAYS'", Integer.class);
+        if (closeDayCounts == null || closeDayCounts == 0) {
+            // #427: 근태 월 마감 확정본 사원별 일수(급여 연계 자료 내보내기)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V128__attendance_close_day_counts.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
