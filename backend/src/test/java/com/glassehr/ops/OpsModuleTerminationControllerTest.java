@@ -51,6 +51,11 @@ class OpsModuleTerminationControllerTest {
         List<HandlerMethodArgumentResolver> resolvers = new ArrayList<>();
         new OpsWebConfig(accounts).addArgumentResolvers(resolvers);
         mvc = MockMvcBuilders.standaloneSetup(new OpsConsoleController(mock(JdbcTemplate.class), audit, tenants))
+                // 앱(Spring Boot)과 같이 날짜를 ISO 문자열로 내보낸다.
+                .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(
+                        org.springframework.http.converter.json.Jackson2ObjectMapperBuilder.json()
+                                .featuresToDisable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+                                .build()))
                 .addInterceptors(new OpsAuthInterceptor(accounts))
                 .setCustomArgumentResolvers(resolvers.toArray(new HandlerMethodArgumentResolver[0])).build();
     }
