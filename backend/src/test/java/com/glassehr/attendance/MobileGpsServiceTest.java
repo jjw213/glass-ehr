@@ -176,8 +176,32 @@ class MobileGpsServiceTest {
         assertThat(on.text()).startsWith(MobileGpsService.CONSENT_TEXT)
                 .endsWith("관리자가 타각 위치를 지도로 볼 때 지도 제공자(OpenStreetMap)에 좌표가 전달돼요.");
         assertThat(on.textChangedOn()).isEqualTo(LocalDate.of(2026, 12, 26));
-        // 다시 동의를 받을지는 질문으로 남겼으므로 문안 버전은 그대로
-        assertThat(on.version()).isEqualTo(MobileGpsService.CONSENT_VERSION);
+        // 사람 답변 2026-12-25: 지도를 켜면 문안 버전을 올려(v2) 다시 동의를 받는다
+        assertThat(off.version()).isEqualTo("v1");
+        assertThat(on.version()).isEqualTo("v2");
+    }
+
+    @Test
+    void 지도를_켠_법인은_v1_동의자에게_다시_동의를_받고_v2로_기록한다() {
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
+        ConsentRow v1 = new ConsentRow(1, "v1", "AGREE", LocalDateTime.of(2099, 3, 1, 9, 0));
+        when(store.consentHistory(ENTER, 5L)).thenReturn(List.of(v1));
+        consent("AGREE", "v1");
+        gpsPolicy(true);
+        assertThat(service.consent(ENTER, 5L).agreed()).isFalse();
+        assertThat(service.status(ENTER, 5L, TODAY).consented()).isFalse();
+        assertThat(service.status(ENTER, 5L, TODAY).consentVersion()).isEqualTo("v2");
+        // v1 동의만 있으면 위치를 받지 않는다(다음 타각 전에 다시 동의)
+        assertThat(service.decide(ENTER, emp, TODAY, mobile(37.5, 127.0, 10.0, null)).geo().status())
+                .isEqualTo(GeoStatus.NO_CONSENT);
+
+        service.setConsent(ENTER, 5L, true, "127.0.0.1");
+        verify(store).insertConsent(ENTER, 5L, "v2", "AGREE", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
+
+        // 지도를 다시 끄면 v2 동의(v1 문안을 포함)도 인정한다
+        consent("AGREE", "v2");
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(0);
+        assertThat(service.consented(ENTER, 5L)).isTrue();
     }
 
     // ------------------------------------------------------------------ 판정

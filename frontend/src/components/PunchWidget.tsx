@@ -202,6 +202,9 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
               동의서를 불러오지 못했어요. <button className="link" onClick={() => setConsentFailed(false)}>동의서 다시 불러오기</button>
             </p>
           )}
+          {consent?.history[0]?.action === 'AGREE' && consent.history[0].version !== consent.version && (
+            <p className="muted sm" role="status">동의서 문안이 바뀌어 다시 동의해야 위치가 기록돼요.</p>
+          )}
           {consent && <p className="muted sm" style={{ whiteSpace: 'pre-line' }}>{consent.text}</p>}
           {consent?.textChangedOn && <p className="muted sm">문안 변경일: {consent.textChangedOn}</p>}
           <Actions primary={<button className="btn btn--primary" disabled={busy || !consent?.text.trim()} onClick={() => void changeConsent(true)}>동의</button>} />

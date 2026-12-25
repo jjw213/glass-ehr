@@ -46,6 +46,8 @@ public class MobileGpsService {
 
     /** 동의서 문안 버전. 문안을 바꾸면 버전을 올리고, 사원은 다시 동의해야 위치를 보낸다. */
     public static final String CONSENT_VERSION = "v1";
+    /** 지도 안내 문장(#448)이 붙은 문안 버전. 타각 위치 지도를 켠 법인에서만 쓴다. */
+    public static final String CONSENT_VERSION_MAP = "v2";
     /** 동의서 문안 v1(사람 답변 2026-12-12: 수집 항목·목적·보유 기간·거부권·거부해도 기록 가능). */
     public static final String CONSENT_TEXT = "회사는 휴대폰 출퇴근 기록 때 아래와 같이 위치정보를 수집·이용합니다.\n"
             + "1. 수집 항목: 출퇴근 버튼을 누른 순간의 위도·경도·정확도·측정 시각(버튼을 누를 때만, 계속 추적하지 않음)\n"
@@ -55,8 +57,8 @@ public class MobileGpsService {
             + "4. 동의를 거부하거나 언제든 철회할 수 있습니다. 거부·철회해도 출퇴근 기록은 할 수 있으며, 위치 확인이 없는"
             + " 기록은 관리자 확인 대상이 됩니다.";
     /**
-     * 타각 위치 지도(#448)를 켠 법인에서만 문안 끝에 붙이는 문장. 문안 버전은 올리지 않았다 — 이 문장이 붙은 뒤 첫 타각 때
-     * 다시 동의를 받을지는 법률 검토가 필요해 이슈에서 정하지 않았다(질문으로 남김).
+     * 타각 위치 지도(#448)를 켠 법인에서만 문안 끝에 붙이는 문장. 이 문장이 붙은 문안은 {@link #CONSENT_VERSION_MAP} 이고,
+     * 바뀐 뒤 첫 타각 때 다시 동의를 받는다(사람 답변 2026-12-25: 설정을 켜면 문안 버전을 올려 다시 동의).
      */
     public static final String CONSENT_MAP_NOTICE =
             "5. 관리자가 타각 위치를 지도로 볼 때 지도 제공자(OpenStreetMap)에 좌표가 전달돼요.";
@@ -136,9 +138,9 @@ public class MobileGpsService {
     public MobileGpsView status(String enterCd, long empId, LocalDate date) {
         VersionView v = gpsPolicy(enterCd, empId, date);
         if (v == null) {
-            return new MobileGpsView(false, false, CONSENT_VERSION, null, true);
+            return new MobileGpsView(false, false, consentVersion(enterCd), null, true);
         }
-        return new MobileGpsView(true, consented(enterCd, empId), CONSENT_VERSION, v.gpsAccuracyLimitM(),
+        return new MobileGpsView(true, consented(enterCd, empId), consentVersion(enterCd), v.gpsAccuracyLimitM(),
                 v.gpsOutsideAllowed());
     }
 
@@ -251,9 +253,30 @@ public class MobileGpsService {
 
     // ------------------------------------------------------------------ 동의
 
+    /** 이 법인에 지금 보여 줄 문안 버전. 타각 위치 지도를 켜면 v2(지도 안내 문장 포함), 끄면 v1. */
+    String consentVersion(String enterCd) {
+        return mapOn(enterCd) ? CONSENT_VERSION_MAP : CONSENT_VERSION;
+    }
+
+    private boolean mapOn(String enterCd) {
+        return settings.valueToday(enterCd, EnterSettingKey.ATTENDANCE_PUNCH_MAP) == 1;
+    }
+
+    /**
+     * 마지막 이력이 지금 문안 버전의 AGREE 인지. 지도를 켠 법인은 v2 동의가 있어야 한다(v1 동의자는 다음 타각 전에 다시 동의).
+     * 지도를 다시 끄면 v1 문안은 v2 문안의 일부이므로 v2 동의도 인정한다.
+     */
+    private static boolean agreedTo(ConsentRow c, String required) {
+        if (c == null || !"AGREE".equals(c.action())) {
+            return false;
+        }
+        return required.equals(c.version())
+                || (CONSENT_VERSION.equals(required) && CONSENT_VERSION_MAP.equals(c.version()));
+    }
+
     boolean consented(String enterCd, long empId) {
-        return store.latestConsent(enterCd, empId)
-                .map(c -> "AGREE".equals(c.action()) && CONSENT_VERSION.equals(c.version())).orElse(false);
+        String required = consentVersion(enterCd);
+        return store.latestConsent(enterCd, empId).map(c -> agreedTo(c, required)).orElse(false);
     }
 
     @Transactional(readOnly = true)
@@ -261,9 +284,10 @@ public class MobileGpsService {
         long id = requireEmployee(empId);
         List<ConsentRow> history = store.consentHistory(enterCd, id);
         ConsentRow last = history.isEmpty() ? null : history.get(0);
-        boolean agreed = last != null && "AGREE".equals(last.action()) && CONSENT_VERSION.equals(last.version());
-        boolean map = settings.valueToday(enterCd, EnterSettingKey.ATTENDANCE_PUNCH_MAP) == 1;
-        return new ConsentView(CONSENT_VERSION, map ? CONSENT_TEXT + "\n" + CONSENT_MAP_NOTICE : CONSENT_TEXT, agreed,
+        boolean map = mapOn(enterCd);
+        String version = map ? CONSENT_VERSION_MAP : CONSENT_VERSION;
+        boolean agreed = agreedTo(last, version);
+        return new ConsentView(version, map ? CONSENT_TEXT + "\n" + CONSENT_MAP_NOTICE : CONSENT_TEXT, agreed,
                 last == null ? null : last.actedAt(), history, map ? CONSENT_MAP_NOTICE_SINCE : null);
     }
 
@@ -272,7 +296,7 @@ public class MobileGpsService {
     public ConsentView setConsent(String enterCd, Long empId, boolean agree, String ip) {
         long id = requireEmployee(empId);
         if (consented(enterCd, id) != agree) {
-            store.insertConsent(enterCd, id, CONSENT_VERSION, agree ? "AGREE" : "WITHDRAW", now(), ip);
+            store.insertConsent(enterCd, id, consentVersion(enterCd), agree ? "AGREE" : "WITHDRAW", now(), ip);
         }
         return consent(enterCd, id);
     }

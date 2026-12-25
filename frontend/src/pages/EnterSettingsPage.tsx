@@ -293,7 +293,7 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
         {mapConfirm ? (
           <div className="form" role="alertdialog" aria-label="타각 위치 지도 켜기 확인">
             <p>지도를 켜면 관리자가 타각 위치 창에서 좌표를 연 뒤 지도를 볼 때, 그 좌표가 외부 지도 제공자(OpenStreetMap)로 전달돼요.</p>
-            <p className="muted sm">카카오맵·네이버 지도 열기 버튼은 누를 때만 그 서비스로 좌표가 전달돼요. 직원 위치정보 동의 안내에도 이 내용이 더해져요.</p>
+            <p className="muted sm">카카오맵·네이버 지도 열기 버튼은 누를 때만 그 서비스로 좌표가 전달돼요. 직원 위치정보 동의 안내에도 이 내용이 더해지고, 직원은 다음 휴대폰 출퇴근 때 위치정보 동의를 다시 해야 위치가 기록돼요.</p>
             <div className="form__actions">
               <button type="button" className="btn btn--ghost" onClick={() => setMapConfirm(false)}>취소</button>
               <button type="button" className="btn btn--primary" disabled={saving} onClick={() => void submit(null, true)}>켜기</button>
