@@ -862,6 +862,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V129__tenant_module_disabled_on.sql")).execute(dataSource);
         }
+        Integer payEmpInfo = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_EMP_WAGE'", Integer.class);
+        if (payEmpInfo == null || payEmpInfo == 0) {
+            // #415: 사원 급여 정보(임금·고정 수당·가족 수·보험·지급 계좌), 조회 로그 항목, 화면
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V130__pay_emp_info.sql")).execute(dataSource);
+        }
         Integer payRun = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RUN'",
                 Integer.class);
         if (payRun == null || payRun == 0) {

@@ -38,6 +38,7 @@ import { AttendanceRecordPoliciesPage } from '../../pages/AttendanceRecordPolici
 import { WorkSiteGeofencesPage } from '../../pages/WorkSiteGeofencesPage';
 import { PayrollInputsPage } from '../../pages/PayrollInputsPage';
 import { PayItemsPage } from '../../pages/PayItemsPage';
+import { PayEmpInfoPage } from '../../pages/PayEmpInfoPage';
 import { PayRunsPage } from '../../pages/PayRunsPage';
 import { AttendanceExceptionsPage } from '../../pages/AttendanceExceptionsPage';
 import { AttendanceClosingPage } from '../../pages/AttendanceClosingPage';
@@ -90,6 +91,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   workSiteGeofences: WorkSiteGeofencesPage,
   payrollInputs: PayrollInputsPage,
   payItems: PayItemsPage,
+  payEmpInfo: PayEmpInfoPage,
   payRuns: PayRunsPage,
   attendanceClosing: AttendanceClosingPage,
   hrStats: () => <HrStatsPage />,

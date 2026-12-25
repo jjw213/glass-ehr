@@ -39,12 +39,12 @@ class CommonCodeOracleTest {
 
     @Test
     void 시드_그룹이_정렬순서대로_조회된다() {
-        // sort_order 기준으로 근태 다음에 인사기록(80~83), 휴직 유형(90)이 온다.
+        // sort_order 기준으로 근태 다음에 인사기록(80~83), 휴직 유형(90), 급여 은행(100, V130 #415)이 온다.
         List<String> allSeedGroups = List.of(CodeGroups.JOB_GRADE, CodeGroups.JOB_TITLE, CodeGroups.JOB_FAMILY,
                 CodeGroups.EMPLOYMENT_TYPE, CodeGroups.WORK_LOCATION, CodeGroups.RETIREMENT_REASON,
                 CodeGroups.APPOINTMENT_TYPE, CodeGroups.LEAVE_TYPE, CodeGroups.ATTENDANCE_TYPE,
                 CodeGroups.FAMILY_RELATION, CodeGroups.SCHOOL_TYPE, CodeGroups.GRADUATION_TYPE,
-                CodeGroups.LICENSE_TYPE, CodeGroups.LEAVE_OF_ABSENCE_TYPE);
+                CodeGroups.LICENSE_TYPE, CodeGroups.LEAVE_OF_ABSENCE_TYPE, CodeGroups.PAY_BANK);
         assertThat(service.listGroups(E)).extracting(CodeGroupView::groupCode).containsExactlyElementsOf(allSeedGroups);
     }
 
@@ -78,9 +78,18 @@ class CommonCodeOracleTest {
         for (var ref : CodeReferences.BY_GROUP.values().stream().flatMap(List::stream).toList()) {
             String group = CodeReferences.BY_GROUP.entrySet().stream().filter(en -> en.getValue().contains(ref))
                     .findFirst().orElseThrow().getKey();
-            String code = service.listCodes(E, group, true).get(0).code();
+            // 기본 코드가 없는 그룹(PAY_BANK: 관리자가 은행을 넣는다)은 시험용 코드를 잠깐 넣고 행 목록 SQL 을 돌린 뒤 지운다.
+            var codes = service.listCodes(E, group, true);
+            boolean temp = codes.isEmpty();
+            if (temp) {
+                service.create(E, group, new CodeCreateRequest("ZZ_IT_TEMP", "IT 임시 코드", null, 0, true, null));
+            }
+            String code = temp ? "ZZ_IT_TEMP" : codes.get(0).code();
             assertThat(service.usageRows(E, group, code, ref.table(), 0).rows()).hasSizeLessThanOrEqualTo(
                     CommonCodeService.USAGE_PAGE_SIZE);
+            if (temp) {
+                service.deleteCode(E, group, code);
+            }
         }
         // 사용자 그룹: 추가 → 코드 추가 → 코드 삭제 → 그룹 삭제
         service.createGroup(E, new CodeDtos.GroupCreateRequest("ZZ_IT_USER", "IT 사용자 그룹", null, 999, true));

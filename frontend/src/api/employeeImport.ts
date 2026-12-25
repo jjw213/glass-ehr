@@ -103,7 +103,7 @@ async function json<T>(path: string, method: 'GET' | 'POST'): Promise<T> {
 }
 
 /** base 아래 template·preview·confirm·batches 주소를 쓰는 가져오기 API. */
-function importApiAt(base: string, templateName: string): ImportApi {
+export function importApiAt(base: string, templateName: string): ImportApi {
   return {
     template: () => download(`${base}/template`, templateName),
     preview: (file) => upload(`${base}/preview`, file),

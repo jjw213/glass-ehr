@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons';
-import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuMapPin, LuChartColumn, LuFileText, LuPanelsTopLeft, LuFolder, LuGift } from 'react-icons/lu';
+import { LuIdCard, LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuMapPin, LuChartColumn, LuFileText, LuPanelsTopLeft, LuFolder, LuGift } from 'react-icons/lu';
 import type { MyMenu } from './api/menus';
 import type { Role } from './api/types';
 import type { PageId } from './state/store';
@@ -98,6 +98,8 @@ export const NAV: NavItem[] = [
   { id: 'payrollInputs', label: '급여 입력 원장', short: '입력원장', icon: LuNotebookPen, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 급여항목(지급·공제) 마스터(#297). 서버 `/api/pay-items` 와 같은 PAYROLL_CLOSE.
   { id: 'payItems', label: '급여항목 관리', short: '급여항목', icon: LuListTree, module: 'payroll', permission: 'PAYROLL_CLOSE' },
+  // 사원 급여 정보(#415). 서버 `/api/pay-emp-info` 와 같은 PAYROLL_CLOSE.
+  { id: 'payEmpInfo', label: '사원 급여 정보', short: '급여정보', icon: LuIdCard, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 급여 차수와 단계(#416). 서버 `/api/pay-runs` 와 같은 PAYROLL_CLOSE(되돌리기는 PAYROLL_CLOSE_REVERT).
   { id: 'payRuns', label: '급여 차수', short: '급여차수', icon: LuCalendarCheck, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 전자결재

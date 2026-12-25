@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionOperations;
@@ -43,14 +45,28 @@ public class RrnKeyMigration {
     private final TenantKeyRepository store;
     private final RrnCrypto crypto;
     private final TransactionOperations tx;
+    private final List<TenantKeyedData> others;
 
     public RrnKeyMigration(EmpRrnRepository rrns, TenantRrnKeys keys, TenantKeyRepository store, RrnCrypto crypto,
             TransactionOperations tx) {
+        this(rrns, keys, store, crypto, tx, List.of());
+    }
+
+    /** others: 같은 고객사 키로 암호화한 다른 표(급여 지급 계좌 등). 진행률·재암호화·옛 키 파기 판단에 함께 든다. */
+    @Autowired
+    public RrnKeyMigration(EmpRrnRepository rrns, TenantRrnKeys keys, TenantKeyRepository store, RrnCrypto crypto,
+            TransactionOperations tx, ObjectProvider<TenantKeyedData> others) {
+        this(rrns, keys, store, crypto, tx, others.orderedStream().toList());
+    }
+
+    public RrnKeyMigration(EmpRrnRepository rrns, TenantRrnKeys keys, TenantKeyRepository store, RrnCrypto crypto,
+            TransactionOperations tx, List<TenantKeyedData> others) {
         this.rrns = rrns;
         this.keys = keys;
         this.store = store;
         this.crypto = crypto;
         this.tx = tx;
+        this.others = List.copyOf(others);
     }
 
     public Progress progress(String tenantId) {
@@ -61,6 +77,11 @@ public class RrnKeyMigration {
         Integer active = keys.activeVersion(tenantId).orElse(null);
         long total = rrns.countForTenant(tenantId);
         long pending = active == null ? total : rrns.countPendingForTenant(tenantId, active);
+        for (TenantKeyedData d : others) {
+            long n = d.countForTenant(tenantId);
+            total += n;
+            pending += active == null ? n : d.countPendingForTenant(tenantId, active);
+        }
         return new Progress(tenantId, active, total, pending, failed);
     }
 
@@ -84,6 +105,22 @@ public class RrnKeyMigration {
             }
             after = r.lastEmpId();
             failed += r.failed();
+        }
+        // 같은 키로 암호화한 다른 표도 옮긴다. 하나라도 남으면 finish 가 옛 키를 파기하지 않는다.
+        for (TenantKeyedData d : others) {
+            long last = 0;
+            while (true) {
+                final long from = last;
+                TenantKeyedData.Batch b = tx.execute(s -> {
+                    store.lockTenant(tenantId);
+                    return d.reencrypt(tenantId, keys, keys.current(tenantId), from, BATCH);
+                });
+                if (b == null || b.rows() == 0) {
+                    break;
+                }
+                last = b.lastId();
+                failed += b.failed();
+            }
         }
         final int failures = failed;
         return tx.execute(s -> finish(tenantId, failures));

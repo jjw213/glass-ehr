@@ -1130,6 +1130,49 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 사원_급여_정보는_다른_고객사_사원_것을_보거나_고치거나_계좌_원문을_볼_수_없다() throws Exception {
+        // #415: T002 법인 사원의 임금 이력·지급 계좌를 T001 관리자가 상세·수정·삭제·원문 보기 → 404, 값 불변.
+        jdbc.update("INSERT INTO pay_emp_wage (enter_cd, emp_id, wage_type, amount, effective_from, created_by)"
+                + " VALUES (?, ?, 'MONTHLY', 1, DATE '2098-01-01', ?)", other, otherEmp, otherId);
+        jdbc.update("INSERT INTO pay_emp_account (enter_cd, emp_id, bank_code, account_no_enc, key_version,"
+                + " account_no_masked, holder_name, effective_from, created_by) VALUES (?, ?, 'IT_BANK',"
+                + " HEXTORAW('00112233445566778899AABBCCDDEEFF00112233445566778899'), 1, '****0000', 'IT 예금주',"
+                + " DATE '2098-01-01', ?)", other, otherEmp, otherId);
+        Long wageId = jdbc.queryForObject("SELECT wage_id FROM pay_emp_wage WHERE enter_cd = ? AND emp_id = ?",
+                Long.class, other, otherEmp);
+        Long acctId = jdbc.queryForObject("SELECT account_id FROM pay_emp_account WHERE enter_cd = ? AND emp_id = ?",
+                Long.class, other, otherEmp);
+        try {
+            Cookie t1 = session("T001", A, adminId);
+            assertThat(body(mvc.perform(get("/api/pay-emp-info").param("asOf", "2098-01-02").cookie(t1))
+                    .andExpect(status().isOk()))).doesNotContain("IT 예금주");
+            mvc.perform(get("/api/pay-emp-info/" + otherEmp).cookie(t1)).andExpect(status().isNotFound());
+            mvc.perform(csrf(post("/api/pay-emp-info/" + otherEmp + "/wages")).cookie(t1)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"wageType\":\"MONTHLY\",\"amount\":2,\"effectiveFrom\":\"2099-01-01\"}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(put("/api/pay-emp-info/wages/" + wageId)).cookie(t1)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"wageType\":\"ANNUAL\",\"amount\":2,\"effectiveFrom\":\"2098-01-01\"}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(delete("/api/pay-emp-info/accounts/" + acctId)).cookie(t1))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(post("/api/pay-emp-info/accounts/" + acctId + "/reveal")).cookie(t1)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"가로채기 시도\"}"))
+                    .andExpect(status().isNotFound());
+            assertThat(jdbc.queryForObject("SELECT wage_type FROM pay_emp_wage WHERE wage_id = ?", String.class,
+                    wageId)).isEqualTo("MONTHLY");
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_wage WHERE emp_id = ?", Integer.class,
+                    otherEmp)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_account WHERE account_id = ?",
+                    Integer.class, acctId)).isEqualTo(1);
+        } finally {
+            jdbc.update("DELETE FROM pay_emp_account WHERE enter_cd = ? AND emp_id = ?", other, otherEmp);
+            jdbc.update("DELETE FROM pay_emp_wage WHERE enter_cd = ? AND emp_id = ?", other, otherEmp);
+        }
+    }
+
+    @Test
     void 근태_정정은_다른_고객사_사원에게_직권으로_넣거나_이력을_볼_수_없다() throws Exception {
         // #32: T001 관리자가 T002 법인 사원 번호로 직권 정정·이력 조회 → 없는 사원(404), 행이 생기지 않는다.
         Cookie t1 = session("T001", A, adminId);
