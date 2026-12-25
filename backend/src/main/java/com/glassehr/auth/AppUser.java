@@ -153,6 +153,11 @@ public class AppUser {
         lockedUntil = null;
     }
 
+    /** 관리자가 사용 중지·다시 사용(#444). 사용 중지 계정은 로그인과 세션 요청이 거부된다(LoginService·AuthUserResolver). */
+    void setActive(boolean active) {
+        this.active = active;
+    }
+
     public String getEnterCd() {
         return enterCd;
     }

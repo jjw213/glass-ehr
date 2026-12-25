@@ -117,8 +117,9 @@ class MenuChangeLogTest {
                 .getContentAsString(StandardCharsets.UTF_8);
         assertThat(sql).doesNotContain("{").doesNotContain("}");
         assertThat(sql).containsIgnoringWhitespaces("changed_at TIMESTAMP(6) DEFAULT CAST(SYSTIMESTAMP AT TIME ZONE 'Asia/Seoul' AS TIMESTAMP) NOT NULL");
-        // 종류 제약은 V101(#256, PASSWORD_RESET 추가)이 마지막으로 다시 만든다 — 최신 제약이 코드의 종류를 모두 담아야 한다.
-        String latest = new ClassPathResource("db/oracle/V101__password_must_change.sql")
+        // 종류 제약은 V133(#444, APP_USER 추가)이 마지막으로 다시 만든다(이전: V101 PASSWORD_RESET)
+        // — 최신 제약이 코드의 종류를 모두 담아야 한다.
+        String latest = new ClassPathResource("db/oracle/V133__app_user_admin.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
         assertThat(latest).doesNotContain("{").doesNotContain("}");
         assertThat(latest).contains("ADD CONSTRAINT ck_menu_perm_change_kind");
