@@ -301,7 +301,7 @@ export function CodeManager({ api, toast, modules }: { api: CodeApi; toast: (tex
             <div className="table-wrap">
             <table className="code-table table--cards">
               <thead>
-                <tr><th>순서</th><th>코드값</th><th>코드명</th>{hasSysType && <th>처리방식</th>}{isAppt && <th>사유 규칙</th>}<th className="hide-sm">설명</th><th>사용 중</th><th>사용</th><th /></tr>
+                <tr><th>순서</th><th>코드값</th><th>코드명</th>{hasSysType && <th>처리방식</th>}{isAppt && <th>사유 규칙</th>}<th className="hide-sm">설명</th><th>사용처</th><th>사용</th><th /></tr>
               </thead>
               <tbody>
                 {visible.map((c) => {
@@ -319,12 +319,12 @@ export function CodeManager({ api, toast, modules }: { api: CodeApi; toast: (tex
                         </td>
                       )}
                       <td className="hide-sm muted sm">{c.description}</td>
-                      <td className="num" data-label="사용 중">
+                      <td className="num code-table__usage" data-label="사용처">
                         {c.inUse
-                          ? <button className="btn btn--ghost" onClick={() => setUsageTarget(c)} aria-label={`${c.name} 사용처`}>{c.usageCount}건</button>
-                          : <span className="muted">—</span>}
+                          ? <button className="btn btn--ghost btn--chip" onClick={() => setUsageTarget(c)} aria-label={`${c.name} 사용처`}>{c.usageCount}건</button>
+                          : <span className="muted">없음</span>}
                       </td>
-                      <td data-label="사용">
+                      <td className="code-table__toggle" data-label="사용">
                         {readOnly
                           ? <span className="muted sm">{c.active ? '사용' : '사용 안 함'}</span>
                           : <Toggle checked={c.active} onChange={(v) => void toggleActive(c, v)} label={`${c.name} 사용`} />}
