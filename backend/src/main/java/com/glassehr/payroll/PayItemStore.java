@@ -103,6 +103,13 @@ public class PayItemStore {
                 + " ORDER BY pay_month", String.class, enterCd, code);
     }
 
+    /** 사원 급여 정보의 고정 수당(pay_emp_fixed_item, #415)이 이 코드를 참조하는지(종료된 이력 포함). */
+    public boolean fixedItemUsed(String enterCd, String code) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_fixed_item WHERE enter_cd = ? AND item_code = ?"
+                + " AND ROWNUM = 1", Integer.class, enterCd, code);
+        return n != null && n > 0;
+    }
+
     public List<NontaxKind> nontaxKinds() {
         return jdbc.query("SELECT kind_code, kind_name, legal_basis, limit_item_code, limit_period"
                 + " FROM payroll_nontax_kind ORDER BY sort_order, kind_code",

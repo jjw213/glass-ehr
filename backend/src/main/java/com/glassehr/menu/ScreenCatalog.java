@@ -134,6 +134,8 @@ public final class ScreenCatalog {
             s("payrollInputs", "급여 입력 원장", "입력원장", TenantModules.PAYROLL, false, r("", "PAYROLL_CLOSE", null)),
             // 급여항목(지급·공제) 마스터(#297). 행은 V124(V098 초기값 표 다음에 생긴 화면)
             s("payItems", "급여항목 관리", "급여항목", TenantModules.PAYROLL, false, r("", "PAYROLL_CLOSE", null)),
+            // 사원 급여 정보(임금·계좌·가족 수·보험 이력, #415). 행은 V130(V098 초기값 표 다음에 생긴 화면)
+            s("payEmpInfo", "사원 급여 정보", "급여정보", TenantModules.PAYROLL, false, r("", "PAYROLL_CLOSE", null)),
             s("approvals", "전자결재", "결재", TenantModules.APPROVAL, false, OPEN),
             s("formRequests", "신청서", "신청서", TenantModules.APPROVAL, false, OPEN),
             s("forms", "신청서 양식 관리", "양식", TenantModules.APPROVAL, false, r("HR,ADMIN", "CODE_WRITE", Permission.CODE_WRITE)),

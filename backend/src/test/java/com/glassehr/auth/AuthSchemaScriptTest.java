@@ -127,9 +127,9 @@ class AuthSchemaScriptTest {
     @Test
     void 로그_CHECK_값은_enum과_같다() throws IOException {
         String sql = sql();
-        // 항목 CHECK 는 V123(#395, PUNCH_LOCATION 추가)이 다시 만든 것이 최종이다.
-        String v123 = new ClassPathResource("db/oracle/V123__punch_location_view.sql").getContentAsString(StandardCharsets.UTF_8);
-        assertThat(checkList(v123, "ck_privacy_log_item")).isEqualTo(names(PrivacyAccessLog.Item.class));
+        // 항목 CHECK 는 V130(#415, PAY_INFO·PAY_ACCOUNT 추가)이 다시 만든 것이 최종이다.
+        String v130 = new ClassPathResource("db/oracle/V130__pay_emp_info.sql").getContentAsString(StandardCharsets.UTF_8);
+        assertThat(checkList(v130, "ck_privacy_log_item")).isEqualTo(names(PrivacyAccessLog.Item.class));
         assertThat(checkList(sql, "ck_privacy_log_action")).isEqualTo(names(PrivacyAccessLog.Action.class));
         assertThat(checkList(sql, "ck_privacy_log_result")).isEqualTo(names(PrivacyAccessLog.Result.class));
     }

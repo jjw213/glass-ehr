@@ -41,10 +41,12 @@ class ModuleReadOnlyCoverageTest {
      */
     private static final Set<String> WRITE_FLOW = Set.of("EmployeeImportController.preview",
             "DataImportController.preview", "ExternalAttendanceController.preview",
-            "WorkSummaryOverrideController.preview");
+            "WorkSummaryOverrideController.preview", "PayEmpInfoController.importPreview");
 
     /** GET 이고 이름은 바꾸는 말이지만 조회만 하는 API(사유). */
-    private static final Set<String> GET_NOT_CHANGING = Set.of();
+    private static final Set<String> GET_NOT_CHANGING = Set.of(
+            // 사원 급여 정보 가져오기 양식 내려받기·가져오기 이력 목록(#415) — 이름만 import 로 시작하는 조회
+            "PayEmpInfoController.importTemplate", "PayEmpInfoController.importBatches");
 
     private static List<Class<?>> controllers() throws ClassNotFoundException {
         ClassPathScanningCandidateComponentProvider scan = new ClassPathScanningCandidateComponentProvider(false);
@@ -122,6 +124,8 @@ class ModuleReadOnlyCoverageTest {
                 "DocumentController.verify",
                 // 타각 좌표 원문 열람 — 열람 기록만 남긴다
                 "PunchLogController.location",
+                // 사원 급여 계좌 원문 열람 — 열람 기록만 남긴다(#415)
+                "PayEmpInfoController.reveal",
                 // 근태 실적 기준 적용 인원·겹침 계산(저장 없음)
                 "AttendanceRecordPolicyController.coverage");
         assertThat(changesState).isEmpty();

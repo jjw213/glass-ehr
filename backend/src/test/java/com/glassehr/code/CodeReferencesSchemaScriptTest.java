@@ -39,6 +39,8 @@ class CodeReferencesSchemaScriptTest {
             "legal_rate_item.item_code", "legal_rate.item_code",
             // 비과세 종류 사전(V124, 법령 데이터)과 그 한도 legal_rate 항목, 급여항목 코드(pay_item, 법인이 정하는 항목 키)
             "payroll_nontax_kind.kind_code", "payroll_nontax_kind.limit_item_code", "pay_item.item_code",
+            // 사원별 고정 수당(V130, #415): 급여항목 pay_item 코드
+            "pay_emp_fixed_item.item_code",
             // 역할·권한(app_role·app_permission, 전 법인 공통)
             "app_role.role_code", "app_permission.perm_code", "app_role_permission.role_code",
             "app_role_permission.perm_code", "app_user_role.role_code",
@@ -122,6 +124,8 @@ class CodeReferencesSchemaScriptTest {
         groups.add(CodeGroups.LEAVE_TYPE);
         // 근태 구분(근태코드)도 ALL 밖이다. 근태 예외 신청(V103, #286)이 참조한다
         groups.add(CodeGroups.ATTENDANCE_TYPE);
+        // 은행(V130, #415)도 ALL 밖이다(데모 코드는 시드로만 넣는다). 급여 지급 계좌가 참조한다
+        groups.add(CodeGroups.PAY_BANK);
         assertThat(CodeReferences.BY_GROUP.keySet()).containsExactlyInAnyOrderElementsOf(groups);
         assertThat(CodeReferences.of(CodeGroups.JOB_GRADE)).extracting(CodeReferences.Ref::table)
                 .containsExactly("employee", "hr_appointment");
