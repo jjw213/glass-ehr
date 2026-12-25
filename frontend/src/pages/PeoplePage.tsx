@@ -74,7 +74,7 @@ type RecordCodes = ReturnType<typeof useRecordCodes>;
 const RECORD_WORDING: Record<RecordImportKind, ImportWording> = {
   appointments: {
     title: '발령 이력 가져오기', unit: '건', fileLabel: '발령 이력 파일',
-    undoNote: '가져온 발령을 묶음째 지워요. 그 뒤 같은 사원에게 다른 발령이 생겼으면 되돌릴 수 없어요.',
+    undoNote: '가져온 발령을 묶음째 지워요. 함께 만든 신규 사원도 지워요. 그 뒤 같은 사원에게 다른 발령이나 데이터가 생겼으면 되돌릴 수 없어요.',
   },
   contracts: {
     title: '근로계약 가져오기', unit: '건', fileLabel: '근로계약 파일',

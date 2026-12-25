@@ -128,6 +128,13 @@ describe('EmployeeImportDialog (엑셀 일괄 등록)', () => {
     expect(api.batches).toHaveBeenCalledTimes(2);
   });
 
+  it('서버 요약(신규 사원 N명 생성)을 미리보기에 따로 보인다 (#447)', async () => {
+    await mount(fakeApi({ preview: vi.fn(async () => ({ ...OK, summary: ['신규 사원 1명 생성'] })) }));
+    await pick();
+    const summary = [...host.querySelectorAll('section[aria-label="미리보기"] .badge--blue')].map((b) => b.textContent);
+    expect(summary).toEqual(['신규 사원 1명 생성']);
+  });
+
   it('미리보기 표는 서버가 정한 열만 보인다', async () => {
     await mount(fakeApi());
     await pick();
