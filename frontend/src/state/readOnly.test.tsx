@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { Actions } from '../components/ui/Actions';
 import { visibleModules } from '../api/bootstrap';
-import { ReadOnlyBanner, ReadOnlyCtx, ReadOnlyTag, readOnlyDaysLeft, readOnlyLabel, readOnlyOf, SensitivePurgeBanner } from './readOnly';
+import { ModuleEndingBanner, ReadOnlyBanner,ReadOnlyCtx, ReadOnlyTag, readOnlyDaysLeft, readOnlyLabel, readOnlyOf, SensitivePurgeBanner } from './readOnly';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -73,5 +73,24 @@ describe('민감정보 삭제 안내 띠 (#432)', () => {
     unmount();
     expect(mount(<SensitivePurgeBanner purges={{}} />).host.textContent).toBe('');
     expect(mount(<SensitivePurgeBanner />).host.textContent).toBe('');
+  });
+});
+
+describe('모듈 해지 예정 안내 띠 (#429)', () => {
+  it('종료 예정일·읽기 전용 기간·남은 할 일 건수를 보이고, 없으면 그리지 않는다', () => {
+    const { host, unmount } = mount(<ModuleEndingBanner endings={[
+      { moduleId: 'payroll', endsAt: '2027-01-31', readOnlyUntil: '2027-03-02',
+        pending: [{ key: 'PAYROLL_OPEN_RUNS', label: '확정·지급 안 된 급여 차수', count: 1 }, { key: 'X', label: '빈 항목', count: 0 }] },
+      { moduleId: 'attendance', endsAt: '2027-01-31', readOnlyUntil: null, pending: [] },
+    ]} />);
+    const box = host.querySelector('[aria-label="모듈 해지 예정 안내"]')!;
+    expect(box.textContent).toContain('급여관리 해지 예정: 2027-01-31까지');
+    expect(box.textContent).toContain('2027-03-02까지는 조회만');
+    expect(box.textContent).toContain('확정·지급 안 된 급여 차수 1건');
+    expect(box.textContent).not.toContain('빈 항목');
+    expect(box.textContent).toContain('그 다음 날부터 메뉴가 꺼져요');
+    unmount();
+    expect(mount(<ModuleEndingBanner endings={[]} />).host.textContent).toBe('');
+    expect(mount(<ModuleEndingBanner />).host.textContent).toBe('');
   });
 });

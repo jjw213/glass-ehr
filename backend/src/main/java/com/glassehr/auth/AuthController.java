@@ -1,5 +1,6 @@
 package com.glassehr.auth;
 
+import com.glassehr.tenant.ModuleEndings;
 import com.glassehr.tenant.SensitivePurges;
 import com.glassehr.tenant.Tenant;
 import com.glassehr.tenant.TenantModuleResolver;
@@ -41,18 +42,20 @@ public class AuthController {
     private final ObjectProvider<TenantRepository> tenants;
 
     private final ObjectProvider<SensitivePurges> purges;
+    private final ObjectProvider<ModuleEndings> endings;
 
     public AuthController(PrivacyLogService logs, TenantModuleResolver modules, ObjectProvider<TenantRepository> tenants) {
-        this(logs, modules, tenants, null);
+        this(logs, modules, tenants, null, null);
     }
 
     @Autowired
     public AuthController(PrivacyLogService logs, TenantModuleResolver modules, ObjectProvider<TenantRepository> tenants,
-            ObjectProvider<SensitivePurges> purges) {
+            ObjectProvider<SensitivePurges> purges, ObjectProvider<ModuleEndings> endings) {
         this.logs = logs;
         this.modules = modules;
         this.tenants = tenants;
         this.purges = purges;
+        this.endings = endings;
     }
 
     /**
@@ -63,12 +66,13 @@ public class AuthController {
      * screens = 현재 법인에서 화면별로 할 수 있는 동작(#247, 화면 id → VIEW·WRITE·DELETE). 버튼 표시용이며 차단은 서버가 한다.
      * readOnlyModules = 해지 뒤 읽기 전용 기간인 모듈 → 마지막 날(#428). modules(켜짐)에는 없다. 화면은 메뉴에 보이되 쓰기 버튼을 숨긴다.
      * sensitivePurges = 민감정보 삭제 안내 중인 모듈 → 지우는 날(#432). 고객사 관리자(ADMIN·GROUP_ADMIN)에게만, 그 밖은 빈 값.
+     * moduleEndings = 해지 예약된 모듈의 종료 예정일·읽기 전용 마지막 날·남은 할 일 건수(#429). 고객사 관리자에게만, 그 밖은 빈 값.
      */
     public record Me(String tenantId, String enterCd, String homeEnterCd, String loginId, Long empId,
             List<String> roles, List<String> permissions, List<Long> managedDeptIds, List<String> modules,
             List<String> options, LocalDateTime trialEndsAt, SupportContext.Status support,
             Map<String, List<String>> screens, boolean passwordMustChange, Map<String, java.time.LocalDate> readOnlyModules,
-            Map<String, java.time.LocalDate> sensitivePurges) {
+            Map<String, java.time.LocalDate> sensitivePurges, List<ModuleEndings.Ending> moduleEndings) {
     }
 
     /**
@@ -86,7 +90,21 @@ public class AuthController {
                 trialEndsAt(user.tenantId()),
                 user.support() == null ? null : user.support().status(user.loginId(), LocalDateTime.now(SEOUL)),
                 screens(user), AuthInterceptor.passwordMustChange(req),
-                new java.util.LinkedHashMap<>(modules.readOnlyModules(user.tenantId())), sensitivePurges(user));
+                new java.util.LinkedHashMap<>(modules.readOnlyModules(user.tenantId())), sensitivePurges(user),
+                moduleEndings(user));
+    }
+
+    /** 모듈 해지 예약 안내(#429). 고객사 관리자만. 저장소가 없는 화면 테스트 슬라이스에서는 빈 값. */
+    private List<ModuleEndings.Ending> moduleEndings(AuthUser user) {
+        ModuleEndings e = endings == null ? null : endings.getIfAvailable();
+        if (e == null || !isTenantAdmin(user)) {
+            return List.of();
+        }
+        return e.scheduled(user.tenantId(), LocalDate.now(SEOUL));
+    }
+
+    private static boolean isTenantAdmin(AuthUser user) {
+        return user.roles().contains(AuthUser.ROLE_ADMIN) || user.roles().contains(AuthUser.ROLE_GROUP_ADMIN);
     }
 
     /** 민감정보 삭제 안내(#432). 고객사 관리자만. 저장소가 없는 화면 테스트 슬라이스에서는 빈 값. */

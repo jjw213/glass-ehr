@@ -556,6 +556,49 @@ class TenantIsolationTest {
     }
 
     @Test
+    void 모듈_해지_예약_안내는_자기_고객사_것만_보이고_진행_중_건수도_섞이지_않는다() throws Exception {
+        // #429: T002 급여 모듈만 종료 예정. 진행 중 차수는 T001·T002 에 하나씩 넣고 T002 안내에는 자기 1건만 보인다.
+        String endsAt = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).plusDays(15).toString();
+        java.util.List<java.util.Map<String, Object>> prev = jdbc.queryForList("SELECT enabled, started_at, ends_at"
+                + " FROM tenant_module WHERE tenant_id = ? AND module_id = 'payroll'", T002);
+        jdbc.update("MERGE INTO tenant_module m USING (SELECT ? AS tenant_id FROM dual) s"
+                + " ON (m.tenant_id = s.tenant_id AND m.module_id = 'payroll')"
+                + " WHEN MATCHED THEN UPDATE SET enabled = 'Y', started_at = DATE '2026-01-01', ends_at = TO_DATE(?, 'YYYY-MM-DD')"
+                + " WHEN NOT MATCHED THEN INSERT (tenant_id, module_id, enabled, started_at, ends_at)"
+                + " VALUES (s.tenant_id, 'payroll', 'Y', DATE '2026-01-01', TO_DATE(?, 'YYYY-MM-DD'))", T002, endsAt, endsAt);
+        String insertRun = "INSERT INTO pay_run (enter_cd, pay_month, run_seq, run_kind, run_name, pay_date, created_by)"
+                + " VALUES (?, '190301', 9, 'BONUS', 'IT 격리 상여(예시)', DATE '1903-01-25', 'it')";
+        jdbc.update(insertRun, A);
+        jdbc.update(insertRun, other);
+        try {
+            Cookie t1 = session("T001", A, adminId);
+            Cookie t2 = session(T002, other, otherId);
+            Cookie t2User = session(T002, other, thirdId);
+            mvc.perform(get("/api/auth/me").cookie(t2)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.moduleEndings.length()").value(1))
+                    .andExpect(jsonPath("$.moduleEndings[0].moduleId").value(TenantModules.PAYROLL))
+                    .andExpect(jsonPath("$.moduleEndings[0].endsAt").value(endsAt))
+                    .andExpect(jsonPath("$.moduleEndings[0].pending[0].count").value(1));
+            // 관리자가 아닌 사용자에게는 보이지 않는다.
+            mvc.perform(get("/api/auth/me").cookie(t2User)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.moduleEndings.length()").value(0));
+            // T001 관리자 안내에는 T002 의 종료 예정 모듈이 없다(T001 자체 예약이 있다면 그 종료일은 다르다).
+            mvc.perform(get("/api/auth/me").cookie(t1)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.moduleEndings[?(@.endsAt == '" + endsAt + "' && @.moduleId == 'payroll')]")
+                            .isEmpty());
+        } finally {
+            jdbc.update("DELETE FROM pay_run WHERE enter_cd IN (?, ?) AND pay_month = '190301' AND run_seq = 9", A, other);
+            if (prev.isEmpty()) {
+                jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ? AND module_id = 'payroll'", T002);
+            } else {
+                java.util.Map<String, Object> p = prev.get(0);
+                jdbc.update("UPDATE tenant_module SET enabled = ?, started_at = ?, ends_at = ? WHERE tenant_id = ?"
+                        + " AND module_id = 'payroll'", p.get("enabled"), p.get("started_at"), p.get("ends_at"), T002);
+            }
+        }
+    }
+
+    @Test
     void 내_비밀번호_변경은_세션_계정만_바꾸고_다른_고객사_계정은_그대로다() throws Exception {
         // #255: 법인·계정은 세션에서만 꺼낸다. T002 사용자가 바꿔도 T001 계정 비밀번호는 그대로다.
         Cookie t2 = session(T002, other, otherId);

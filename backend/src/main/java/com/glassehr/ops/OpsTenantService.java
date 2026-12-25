@@ -1,5 +1,8 @@
 package com.glassehr.ops;
 
+import com.glassehr.tenant.ModuleEndings;
+import com.glassehr.tenant.ModulePendingWork;
+import com.glassehr.tenant.ModulePolicies;
 import com.glassehr.tenant.TenantModuleOptions;
 import com.glassehr.tenant.TenantModules;
 import java.sql.Date;
@@ -63,10 +66,14 @@ public class OpsTenantService {
     private final JdbcTemplate jdbc;
     private final OpsAudit audit;
     private final Clock clock;
+    private final ModuleEndings endings;
+    private final ModulePolicies policies;
 
-    public OpsTenantService(JdbcTemplate jdbc, OpsAudit audit) {
+    public OpsTenantService(JdbcTemplate jdbc, OpsAudit audit, ModuleEndings endings, ModulePolicies policies) {
         this.jdbc = jdbc;
         this.audit = audit;
+        this.endings = endings;
+        this.policies = policies;
         this.clock = Clock.system(ZoneId.of("Asia/Seoul"));
     }
 
@@ -260,6 +267,153 @@ public class OpsTenantService {
         audit.record(user.loginId(), tenantId, OpsAudit.Action.TENANT_MODULE_CHANGE,
                 moduleId + " " + (enabled ? "켬" : "끔") + " " + start + "~" + (endsAt == null ? "" : endsAt), clientIp);
         return new ModuleRow(moduleId, TenantModules.isRequired(moduleId), enabled, start, endsAt);
+    }
+
+    /**
+     * 모듈 해지 예약 화면 데이터(#429). endsAt = 지금 종료일(없으면 예약 없음), readOnlyUntil = 지금 종료일 기준 읽기 전용
+     * 마지막 날(정책 0일이면 null), pending = 진행 중 작업 건수(개인정보 없음).
+     */
+    public record Termination(String moduleId, boolean enabled, LocalDate startedAt, LocalDate endsAt, int readOnlyDays,
+            LocalDate readOnlyUntil, List<ModulePendingWork.Item> pending, long pendingTotal) {
+    }
+
+    /** 진행 중 작업이 있는데 운영자가 확인(acknowledged)하지 않았다(409). 건수를 함께 돌려준다. */
+    public static class PendingWorkException extends RuntimeException {
+        private final transient List<ModulePendingWork.Item> pending;
+
+        public PendingWorkException(List<ModulePendingWork.Item> pending) {
+            super("진행 중인 작업이 있어요. 확인하고 진행하려면 '알고 진행'을 골라 주세요");
+            this.pending = List.copyOf(pending);
+        }
+
+        public List<ModulePendingWork.Item> pending() {
+            return pending;
+        }
+    }
+
+    private record ModuleState(boolean enabled, LocalDate startedAt, LocalDate endsAt) {
+    }
+
+    /** 해지 예약 확인(#429). 없는 고객사·모듈 404, 필수 모듈 400. */
+    public Termination termination(String tenantId, String moduleId) {
+        requireOptionalModule(moduleId);
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM tenant WHERE tenant_id = ?", Integer.class, tenantId);
+        if (n == null || n == 0) {
+            throw new NotFoundException("고객사를 찾을 수 없어요");
+        }
+        return termination(tenantId, moduleId, moduleState(tenantId, moduleId), LocalDate.now(clock));
+    }
+
+    private Termination termination(String tenantId, String moduleId, ModuleState s, LocalDate today) {
+        List<ModulePendingWork.Item> pending = endings.pending(tenantId, moduleId, today);
+        int days = Math.max(0, policies.policy(tenantId, moduleId).readOnlyDays());
+        LocalDate endsAt = s == null ? null : s.endsAt();
+        return new Termination(moduleId, s != null && s.enabled(), s == null ? null : s.startedAt(), endsAt, days,
+                endsAt == null ? null : endings.readOnlyUntil(tenantId, moduleId, endsAt), pending, total(pending));
+    }
+
+    /**
+     * 모듈 해지 예약·종료일 변경(#429). 켜져 있고 아직 끝나지 않은(종료일 전·당일) 선택 모듈만. 종료일은 오늘 이후(오늘 포함),
+     * 사유 필수. 진행 중 작업(마감 안 된 근태 월·확정·지급 안 된 급여 차수·결재 중 문서)이 있으면 acknowledged 가
+     * 있어야 진행한다(경고만, 막지 않음). 종료일 다음 날부터 읽기 전용(#428)·꺼짐은 DbTenantModuleResolver 가 정한다.
+     */
+    @Transactional
+    public Termination scheduleEnd(String tenantId, String moduleId, LocalDate endsAt, String reason,
+            boolean acknowledged, OpsUser user, String clientIp) {
+        requireOptionalModule(moduleId);
+        String why = reason(reason, "해지 예약 사유를 입력해 주세요");
+        if (endsAt == null) {
+            throw new InvalidException("종료일을 입력해 주세요");
+        }
+        lockTenant(tenantId);
+        LocalDate today = LocalDate.now(clock);
+        ModuleState s = requireNotEnded(moduleState(tenantId, moduleId), today);
+        if (endsAt.isBefore(today)) {
+            throw new InvalidException("종료일은 오늘이나 그 뒤여야 해요");
+        }
+        if (s.startedAt() != null && endsAt.isBefore(s.startedAt())) {
+            throw new InvalidException("종료일은 시작일보다 앞설 수 없어요");
+        }
+        List<ModulePendingWork.Item> pending = endings.pending(tenantId, moduleId, today);
+        long total = total(pending);
+        if (total > 0 && !acknowledged) {
+            throw new PendingWorkException(pending);
+        }
+        jdbc.update("UPDATE tenant_module SET ends_at = ?, updated_at = SYSTIMESTAMP WHERE tenant_id = ? AND module_id = ?",
+                Date.valueOf(endsAt), tenantId, moduleId);
+        audit.record(user.loginId(), tenantId, OpsAudit.Action.TENANT_MODULE_CHANGE,
+                moduleId + " 해지 예약 " + (s.endsAt() == null ? "" : s.endsAt() + "→") + endsAt
+                        + (total > 0 ? " (진행 중 " + total + "건 알고 진행)" : "") + ": " + why,
+                clientIp);
+        return termination(tenantId, moduleId, new ModuleState(true, s.startedAt(), endsAt), today);
+    }
+
+    /** 해지 예약 취소(#429). 종료일 전·당일까지만, 사유 필수. 종료일을 비워 계속 켜 둔다. */
+    @Transactional
+    public Termination cancelEnd(String tenantId, String moduleId, String reason, OpsUser user, String clientIp) {
+        requireOptionalModule(moduleId);
+        String why = reason(reason, "해지 예약을 취소하는 사유를 입력해 주세요");
+        lockTenant(tenantId);
+        LocalDate today = LocalDate.now(clock);
+        ModuleState s = requireNotEnded(moduleState(tenantId, moduleId), today);
+        if (s.endsAt() == null) {
+            throw new InvalidException("취소할 해지 예약이 없어요");
+        }
+        jdbc.update("UPDATE tenant_module SET ends_at = NULL, updated_at = SYSTIMESTAMP WHERE tenant_id = ? AND module_id = ?",
+                tenantId, moduleId);
+        audit.record(user.loginId(), tenantId, OpsAudit.Action.TENANT_MODULE_CHANGE,
+                moduleId + " 해지 예약 취소(" + s.endsAt() + "): " + why, clientIp);
+        return termination(tenantId, moduleId, new ModuleState(true, s.startedAt(), null), today);
+    }
+
+    private static void requireOptionalModule(String moduleId) {
+        if (!TenantModules.ALL.contains(moduleId)) {
+            throw new NotFoundException("없는 모듈이에요");
+        }
+        if (TenantModules.isRequired(moduleId)) {
+            throw new InvalidException("필수 모듈은 해지할 수 없어요");
+        }
+    }
+
+    private static String reason(String reason, String emptyMsg) {
+        String why = reason == null ? "" : reason.strip();
+        if (why.isEmpty()) {
+            throw new InvalidException(emptyMsg);
+        }
+        if (why.length() > MAX_REASON) {
+            throw new InvalidException("사유는 " + MAX_REASON + "자 이하로 입력해 주세요");
+        }
+        return why;
+    }
+
+    /** 고객사 행 잠금(setModule·SensitivePurgeJob 과 같은 잠금). 없으면 404. */
+    private void lockTenant(String tenantId) {
+        if (jdbc.queryForList("SELECT tenant_id FROM tenant WHERE tenant_id = ? FOR UPDATE", String.class, tenantId)
+                .isEmpty()) {
+            throw new NotFoundException("고객사를 찾을 수 없어요");
+        }
+    }
+
+    /** 켜져 있고 종료일이 지나지 않은 모듈만 예약·변경·취소할 수 있다(이슈: 종료일 전까지). */
+    private static ModuleState requireNotEnded(ModuleState s, LocalDate today) {
+        if (s == null || !s.enabled()) {
+            throw new InvalidException("켜져 있는 모듈만 해지 예약할 수 있어요");
+        }
+        if (s.endsAt() != null && s.endsAt().isBefore(today)) {
+            throw new InvalidException("이미 종료일이 지난 모듈이에요. 종료일 전까지만 바꿀 수 있어요");
+        }
+        return s;
+    }
+
+    private ModuleState moduleState(String tenantId, String moduleId) {
+        List<ModuleState> rows = jdbc.query("SELECT enabled, started_at, ends_at FROM tenant_module"
+                + " WHERE tenant_id = ? AND module_id = ?", (rs, i) -> new ModuleState("Y".equals(rs.getString("enabled")),
+                        day(rs.getDate("started_at")), day(rs.getDate("ends_at"))), tenantId, moduleId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private static long total(List<ModulePendingWork.Item> items) {
+        return items.stream().mapToLong(ModulePendingWork.Item::count).sum();
     }
 
     private static String yn(boolean b) {

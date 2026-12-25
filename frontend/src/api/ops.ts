@@ -149,6 +149,32 @@ export interface OpsApi {
   /** 모듈 구독 정책 (#414). tenantId 가 null 이면 전체 기본값. 고객사 값 null 은 덮어쓰기 지우기(기본값 따름). */
   modulePolicies(tenantId: string | null): Promise<OpsModulePolicy[]>;
   setModulePolicy(tenantId: string | null, moduleId: string, policyKey: ModulePolicyKey, value: string | null): Promise<OpsModulePolicy[]>;
+  /**
+   * 모듈 해지 예약 (#429). 확인(진행 중 작업 건수 포함), 종료일 지정·변경, 취소. 진행 중 작업이 있는데
+   * acknowledged 가 false 면 ApiError(409). 필수 모듈은 400.
+   */
+  moduleTermination(tenantId: string, moduleId: string): Promise<OpsModuleTermination>;
+  scheduleModuleEnd(tenantId: string, moduleId: string, endsAt: string, reason: string, acknowledged: boolean): Promise<OpsModuleTermination>;
+  cancelModuleEnd(tenantId: string, moduleId: string, reason: string): Promise<OpsModuleTermination>;
+}
+
+/** 모듈 진행 중 작업 한 종류의 건수 (#429). 개인정보 없이 건수만. */
+export interface PendingWorkItem {
+  key: string;
+  label: string;
+  count: number;
+}
+
+/** 모듈 해지 예약 상태 (#429). endsAt 이 null 이면 예약 없음. readOnlyUntil = 읽기 전용 마지막 날(0일 정책이면 null). */
+export interface OpsModuleTermination {
+  moduleId: string;
+  enabled: boolean;
+  startedAt: string | null;
+  endsAt: string | null;
+  readOnlyDays: number;
+  readOnlyUntil: string | null;
+  pending: PendingWorkItem[];
+  pendingTotal: number;
 }
 
 /** 내보내기 파일 기록 (#181). 파일은 내려받거나 만료되면 지운다. */
@@ -237,6 +263,11 @@ export const httpOpsApi: OpsApi = {
   modulePolicies: (id) => call('GET', id === null ? '/ops/module-policies' : `/ops/tenants/${enc(id)}/module-policies`),
   setModulePolicy: (id, moduleId, policyKey, value) =>
     call('PUT', `${id === null ? '/ops' : `/ops/tenants/${enc(id)}`}/module-policies/${enc(moduleId)}/${enc(policyKey)}`, { value }),
+  moduleTermination: (id, moduleId) => call('GET', `/ops/tenants/${enc(id)}/modules/${enc(moduleId)}/termination`),
+  scheduleModuleEnd: (id, moduleId, endsAt, reason, acknowledged) =>
+    call('PUT', `/ops/tenants/${enc(id)}/modules/${enc(moduleId)}/termination`, { endsAt, reason, acknowledged }),
+  cancelModuleEnd: (id, moduleId, reason) =>
+    call('POST', `/ops/tenants/${enc(id)}/modules/${enc(moduleId)}/termination/cancel`, { reason }),
 };
 
 export const TRIAL_STATUS_LABEL: Record<OpsTrialApplication['status'], string> = {
