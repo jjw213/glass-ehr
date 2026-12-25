@@ -180,6 +180,8 @@ class TenantIsolationTest {
         jdbc.update("DELETE FROM tenant_slack_delivery WHERE tenant_id IN (SELECT tenant_id FROM tenant_slack_config"
                 + " WHERE updated_by IN (?, ?))", adminId, otherId);
         jdbc.update("DELETE FROM tenant_slack_config WHERE updated_by IN (?, ?)", adminId, otherId);
+        // 신규 입사자 입사 발령 사례(#446)가 넣은 발령
+        jdbc.update("DELETE FROM hr_appointment WHERE enter_cd = ?", other);
         // 데이터 가져오기 사례(#206)가 만든 묶음
         jdbc.update("DELETE FROM import_batch_item WHERE enter_cd = ?", other);
         jdbc.update("DELETE FROM import_batch WHERE enter_cd = ?", other);
@@ -342,6 +344,36 @@ class TenantIsolationTest {
                 .isEqualTo("ACTIVE");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_export WHERE tenant_id = ?", Integer.class, T002))
                 .isZero();
+    }
+
+    @Test
+    void 다른_고객사_법인의_신규_입사_발령은_확정_삭제할_수_없고_입사예정_사원도_남는다() throws Exception {
+        // #446: 확정 전 신규 입사 발령을 지우면 사원도 지우는 흐름이 다른 고객사 법인 발령에는 닿지 않는다(404)
+        String apptNo = "AP-1903-" + String.format("%06d", (long) (Math.random() * 1_000_000L));
+        jdbc.update("INSERT INTO hr_appointment (appt_no, appt_type_code, enter_cd, emp_id, effective_date,"
+                + " after_emp_status, reason, new_hire_yn) VALUES (?, 'HIRE', ?, ?, DATE '1903-01-01', 'ACTIVE',"
+                + " 'IT 신규 입사', 'Y')", apptNo, other, otherEmp);
+        long appt = jdbc.queryForObject("SELECT appt_id FROM hr_appointment WHERE appt_no = ?", Long.class, apptNo);
+        Cookie s = session("T001", A, adminId);
+        mvc.perform(csrf(delete("/api/appointments/" + appt)).cookie(s)).andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/appointments/" + appt + "/confirm")).cookie(s)).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM hr_appointment WHERE appt_id = ? AND confirmed_yn = 'N'",
+                Integer.class, appt)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE emp_id = ?", Integer.class, otherEmp))
+                .isOne();
+        // 새로 만드는 사원·발령은 세션 법인(A)에만 생긴다: 다른 법인 부서로 입사 발령을 내면 거부되고 아무것도 남지 않는다
+        int before = jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE enter_cd = ?", Integer.class, A);
+        mvc.perform(csrf(post("/api/appointments/new-hire")).cookie(s).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"employee\":{\"siteCode\":\"S01\",\"name\":\"예시입사자격리\",\"gender\":\"M\","
+                        + "\"birthDate\":\"1880-01-01\",\"address\":\"가상시 예시구 샘플로 0\",\"jobDescription\":\"시험\","
+                        + "\"hireDate\":\"1903-01-01\",\"employmentTypeCode\":\"REGULAR\"},"
+                        + "\"appointment\":{\"apptTypeCode\":\"HIRE\",\"effectiveDate\":\"1903-01-01\","
+                        + "\"afterDeptId\":999999999,\"afterJobGradeCode\":\"STAFF\"}}"))
+                .andExpect(status().is4xxClientError());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE enter_cd = ?", Integer.class, A))
+                .isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE enter_cd = ?", Integer.class, other))
+                .isOne();
     }
 
     @Test
@@ -543,6 +575,27 @@ class TenantIsolationTest {
         mvc.perform(csrf(post("/api/admin/users/" + otherId + "/password-reset")).cookie(session("T001", A, adminId)))
                 .andExpect(status().isNotFound());
         login(T002, other, otherId).andExpect(status().isOk()).andExpect(jsonPath("$.passwordMustChange").value(false));
+    }
+
+    @Test
+    void 로그인_계정_관리는_세션_법인만이고_다른_고객사_사원_계정은_404() throws Exception {
+        // #444: 목록에 T002 사원·계정이 없고, T002 사원으로 만들기·T002 계정 사용 중지·잠금 풀기는 404.
+        mvc.perform(get("/api/admin/app-users").cookie(session("T001", A, adminId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.loginId == '" + otherId + "')]").isEmpty())
+                .andExpect(jsonPath("$[?(@.empId == " + otherEmp + ")]").isEmpty());
+        mvc.perform(csrf(post("/api/admin/app-users")).cookie(session("T001", A, adminId))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"items\":[{\"empId\":" + otherEmp + ",\"loginId\":\"iti-x\"}]}"))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/admin/app-users/" + otherId + "/deactivate")).cookie(session("T001", A, adminId)))
+                .andExpect(status().isNotFound());
+        mvc.perform(csrf(post("/api/admin/app-users/" + otherId + "/unlock")).cookie(session("T001", A, adminId)))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT active_yn FROM app_user WHERE enter_cd = ? AND login_id = ?",
+                String.class, other, otherId)).isEqualTo("Y");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE emp_id = ?", Integer.class, otherEmp))
+                .isZero();
     }
 
     @Test
@@ -1099,6 +1152,33 @@ class TenantIsolationTest {
                     .isEqualTo("IT 다른 고객사 항목");
         } finally {
             jdbc.update("DELETE FROM pay_item WHERE enter_cd = ? AND item_code = 'IT_OTHER_PAY'", other);
+        }
+    }
+
+    @Test
+    void 급여_차수는_세션_법인_것만_보이고_다른_고객사_차수는_보거나_바꿀_수_없다() throws Exception {
+        // #416: T002 법인의 급여 차수를 T001 관리자가 보거나 수정·진행·되돌리기·삭제할 수 없다(404).
+        jdbc.update("INSERT INTO pay_run (enter_cd, pay_month, run_seq, run_kind, run_name, pay_date, created_by)"
+                + " VALUES (?, '209801', 1, 'BONUS', 'IT 다른 고객사 차수', DATE '2098-01-25', ?)", other, otherId);
+        Long id = jdbc.queryForObject("SELECT run_id FROM pay_run WHERE enter_cd = ? AND pay_month = '209801'",
+                Long.class, other);
+        try {
+            Cookie t1 = session("T001", A, adminId);
+            assertThat(body(mvc.perform(get("/api/pay-runs?from=2097-01&to=2099-01").cookie(t1))
+                    .andExpect(status().isOk()))).doesNotContain("IT 다른 고객사 차수");
+            mvc.perform(get("/api/pay-runs/" + id).cookie(t1)).andExpect(status().isNotFound());
+            mvc.perform(csrf(put("/api/pay-runs/" + id)).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"runName\":\"가로채기\",\"payDate\":\"2098-01-25\"}")).andExpect(status().isNotFound());
+            mvc.perform(csrf(post("/api/pay-runs/" + id + "/targets/reload")).cookie(t1))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(post("/api/pay-runs/" + id + "/advance")).cookie(t1)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"from\":\"INPUT\"}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(delete("/api/pay-runs/" + id)).cookie(t1)).andExpect(status().isNotFound());
+            assertThat(jdbc.queryForObject("SELECT run_name FROM pay_run WHERE enter_cd = ? AND run_id = ?",
+                    String.class, other, id)).isEqualTo("IT 다른 고객사 차수");
+        } finally {
+            jdbc.update("DELETE FROM pay_run WHERE enter_cd = ? AND pay_month = '209801'", other);
         }
     }
 

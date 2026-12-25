@@ -198,6 +198,38 @@ public class PasswordResetService {
         return new RequestResult(Outcome.SENT, Optional.of(mail));
     }
 
+    /**
+     * 관리자가 새로 만든 계정(#444)의 첫 비밀번호 설정 링크. 비밀번호 찾기와 같은 토큰(해시만 저장·1회용·같은 유효 시간)과
+     * 같은 확인 화면({@code /reset-password})을 쓴다. 발송 기능이 꺼졌거나 회사 이메일이 없거나 고객사를 쓸 수 없으면 empty —
+     * 호출자는 임시 비밀번호로 대신한다. 발송은 호출자가 트랜잭션이 끝난 뒤 한다. 호출자 트랜잭션 안에서 부른다.
+     * SSO 강제 고객사의 비상용 아닌 계정이면 링크가 {@link #validRow} 에서 거부되므로 발급하지 않는다 — 호출자가
+     * {@link #passwordAllowed} 로 먼저 걸러 SSO 안내로 바꾼다.
+     */
+    public Optional<PasswordResetMailer.Mail> setupMail(String tenantId, String enterCd, String loginId, Long empId) {
+        if (!mailer.enabled() || tenantId == null || !passwordAllowed(tenantId, enterCd, loginId)) {
+            return Optional.empty();
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        Optional<Tenant> tenant = tenants.findById(tenantId);
+        Optional<String> email = store.workEmail(enterCd, empId);
+        if (tenant.isEmpty() || !tenant.get().usableAt(now) || email.isEmpty()) {
+            return Optional.empty();
+        }
+        String token = newToken();
+        store.replaceToken(sha256(token), tenantId, enterCd, loginId, now, now.plus(tokenValidity));
+        String enterName = enterCompanies.findById(enterCd).map(EnterCompany::getEnterName).orElse(enterCd);
+        return Optional.of(new PasswordResetMailer.Mail(email.get(), tenant.get().getTenantName(), enterName,
+                mailer.link(tenant.get().getSlug(), token), tokenValidity.toMinutes(), true));
+    }
+
+    /**
+     * 이 계정이 비밀번호로 로그인할 수 있는지(#205 SSO 강제 고객사는 비상용 계정만). 로그인·비밀번호 찾기·링크 확인과 같은
+     * 판정이다. 고객사가 없으면(단일 법인 운영) 비밀번호를 쓴다.
+     */
+    public boolean passwordAllowed(String tenantId, String enterCd, String loginId) {
+        return tenantId == null || passwordLogin.passwordAllowed(tenantId, enterCd, loginId);
+    }
+
     /** 링크가 아직 쓸 수 있으면 그 법인의 비밀번호 규칙. 아니면 400 INVALID_TOKEN. */
     @Transactional
     public Rule rule(String hostTenantId, String token) {

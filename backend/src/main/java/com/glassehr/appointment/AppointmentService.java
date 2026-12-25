@@ -21,6 +21,9 @@ import com.glassehr.code.CommonCodeId;
 import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.employee.EmployeeService;
+import com.glassehr.employee.RequestActor;
+import com.glassehr.appointment.AppointmentDtos.NewHireRequest;
 import com.glassehr.org.OrgDept;
 import com.glassehr.org.OrgDeptRepository;
 import com.glassehr.support.SupportActionContext;
@@ -85,6 +88,14 @@ public class AppointmentService {
     @Autowired
     void setEvents(ApplicationEventPublisher events) {
         this.events = events;
+    }
+
+    /** 신규 입사자 입사 발령(#446)이 사원을 만들고 지울 때 쓴다. 기존 단위 테스트처럼 주입하지 않으면 그 흐름만 쓸 수 없다. */
+    private EmployeeService hires;
+
+    @Autowired
+    void setHires(EmployeeService hires) {
+        this.hires = hires;
     }
 
     @Autowired
@@ -261,6 +272,30 @@ public class AppointmentService {
         return AppointmentView.of(a, null, null);
     }
 
+    /**
+     * 신규 입사자 입사 발령(#446, 채용 → 발령 흐름). 사원(사번은 기존 사번 규칙 {@code EmpNoGenerator}, 소속·직급·직책 없음)과
+     * 미확정 입사 발령을 한 트랜잭션으로 저장한다. 어느 쪽 검사가 실패해도 둘 다 남지 않는다.
+     * 입사일 = 발령일이고, 확정하면 기존 입사 발령 확정과 같이 사원에 소속·직급·직책·재직상태를 반영한다.
+     * 확정 전에 이 발령을 지우면({@link #delete}) 함께 만든 사원도 지운다.
+     */
+    @Transactional
+    public AppointmentView createNewHire(String enterCd, NewHireRequest req, RequestActor actor) {
+        AppointmentRequest appt = req.appointment();
+        if (requireType(enterCd, appt.apptTypeCode()).type() != AppointmentType.HIRE) {
+            throw AppointmentException.badRequest("신규 입사자는 입사 처리방식 발령으로만 등록할 수 있어요");
+        }
+        if (!appt.effectiveDate().equals(req.employee().hireDate())) {
+            throw AppointmentException.badRequest("신규 입사자의 입사일은 발령일(" + appt.effectiveDate() + ")과 같아야 해요");
+        }
+        long empId = hires.createForHireAppointment(enterCd, req.employee(), actor).empId();
+        Employee e = lockEmployee(enterCd, empId);
+        Content c = resolve(e, draftOf(appt), null);
+        String apptNo = apptNos.next(today().getYear());
+        HrAppointment a = appointments.saveAndFlush(new HrAppointment(e.getEnterCd(), apptNo, empId, c, true, now()));
+        events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.APPOINTMENT_CREATED, a.getApptId(), empId));
+        return AppointmentView.of(a, null, null);
+    }
+
     /** 미확정 발령만 고친다. 대상 사원은 바꾸지 않는다(다른 사원이면 지우고 새로 등록). 취소 발령은 고치지 않는다. */
     @Transactional
     public AppointmentView update(String enterCd, long apptId, AppointmentRequest req) {
@@ -353,10 +388,14 @@ public class AppointmentService {
         return AppointmentView.of(cancel, apptId, null);
     }
 
-    /** 미확정 발령만 지운다(잘못 등록한 경우). 확정된 발령은 이력으로 남긴다. 미확정 취소 발령은 연결도 함께 지운다. */
+    /**
+     * 미확정 발령만 지운다(잘못 등록한 경우). 확정된 발령은 이력으로 남긴다. 미확정 취소 발령은 연결도 함께 지운다.
+     * 신규 입사자와 함께 만든 입사 발령(#446)이면 그 사원도 지운다. 사원에 다른 데이터가 붙었으면 409 로 막고 발령도 남긴다.
+     */
     @Transactional
     public void delete(String enterCd, long apptId) {
-        lockEmployee(enterCd, empIdOf(enterCd, apptId));
+        long empId = empIdOf(enterCd, apptId);
+        lockEmployee(enterCd, empId);
         HrAppointment a = loadForUpdate(enterCd, apptId);
         requireUnconfirmed(a, "지울");
         // cancel_appt_id 는 전체에서 유일하다. 그 법인 연결인지 확인한 뒤 ID 로 지운다.
@@ -365,8 +404,12 @@ public class AppointmentService {
             cancels.delete(link.get());
             cancels.flush();
         }
+        boolean newHire = a.isNewHire();
         appointments.delete(a);
         appointments.flush();
+        if (newHire) {
+            hires.deleteHireCandidate(enterCd, empId);
+        }
     }
 
     /**

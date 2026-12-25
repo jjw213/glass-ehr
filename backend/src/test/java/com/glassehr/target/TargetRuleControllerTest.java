@@ -108,6 +108,20 @@ class TargetRuleControllerTest {
     }
 
     @Test
+    void 급여_담당자는_사업장과_인원_미리보기를_쓰되_명단은_못_본다() throws Exception {
+        when(sites.findByEnterCdAndActiveTrueOrderBySiteCode("C001")).thenReturn(List.of());
+        mvc.perform(get("/api/target-rules/sites").header("X-Actor-Id", "payclose1"))
+                .andExpect(status().isOk());
+        when(evaluator.preview(eq("C001"), any(TargetRule.class), eq(D), eq(0), eq(50), eq(false)))
+                .thenReturn(new TargetPreview(D, 3, 0, 50, null));
+        mvc.perform(post("/api/target-rules/preview").header("X-Actor-Id", "payclose1")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"rule\":{\"version\":1},\"date\":\"2099-01-31\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(3));
+        verify(evaluator).preview(eq("C001"), any(TargetRule.class), eq(D), eq(0), eq(50), eq(false));
+    }
+
+    @Test
     void 근태_실적_기준_담당자는_명단까지_미리본다() throws Exception {
         when(org.today()).thenReturn(D);
         when(evaluator.preview(eq("C001"), any(TargetRule.class), eq(D), eq(0), eq(50), eq(true)))

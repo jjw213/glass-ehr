@@ -44,7 +44,7 @@ public class WorkPeriodService {
     }
 
     /** 법인의 고객사가 근태 모듈을 쓰는지. 모르면(고객사 없음·주입 전) 쓰는 것으로 본다. */
-    boolean attendanceLinked(String enterCd) {
+    public boolean attendanceLinked(String enterCd) {
         if (companies == null || modules == null) {
             return true;
         }
@@ -61,6 +61,11 @@ public class WorkPeriodService {
             throw WorkPeriodException.forbidden(kind.label() + " 단계를 볼 권한이 없어요");
         }
         return view(user.enterCd(), kind, month);
+    }
+
+    /** 단계 이력(오래된 순, 모듈 내부용: 정기 급여 차수 화면이 부른다 #416). 권한은 부르는 쪽이 본다. */
+    public List<HistRow> history(String enterCd, WorkPeriodKind kind, YearMonth month) {
+        return store.history(enterCd, kind, month);
     }
 
     private PeriodView view(String enterCd, WorkPeriodKind kind, YearMonth month) {
@@ -127,6 +132,16 @@ public class WorkPeriodService {
         if (!user.has(kind.revertPermission())) {
             throw WorkPeriodException.forbidden(kind.label() + " 단계를 되돌릴 권한이 없어요");
         }
+        revert(user.enterCd(), kind, month, from, reason, user.loginId(), user.empId());
+        return view(user.enterCd(), kind, month);
+    }
+
+    /**
+     * 한 단계 되돌리기(모듈 내부용: 급여 차수 되돌리기가 부른다, #416). 권한은 부르는 쪽이 본다. 사유 필수, 새 단계를 돌려준다.
+     */
+    @Transactional
+    public String revert(String enterCd, WorkPeriodKind kind, YearMonth month, String from, String reason,
+            String actorLoginId, Long actorEmpId) {
         String why = reason == null ? "" : reason.strip();
         if (why.isEmpty()) {
             throw WorkPeriodException.badRequest("되돌리는 사유를 적어 주세요");
@@ -134,8 +149,7 @@ public class WorkPeriodService {
         if (why.length() > REASON_MAX) {
             throw WorkPeriodException.badRequest("사유는 " + REASON_MAX + "자까지 적을 수 있어요");
         }
-        String enterCd = user.enterCd();
-        String current = store.lockStage(enterCd, kind, month, user.loginId());
+        String current = store.lockStage(enterCd, kind, month, actorLoginId);
         requireCurrent(kind, current, from);
         int i = kind.indexOf(current);
         if (i == 0) {
@@ -146,15 +160,18 @@ public class WorkPeriodService {
         }
         if (kind == WorkPeriodKind.ATTENDANCE_MONTH && "CLOSED".equals(current)) {
             // 급여 월 행도 잠가 급여 계산 진행과 엇갈리지 않게 한다(급여 진행은 근태 단계를 이 잠금 뒤에 읽는다).
-            String payroll = store.lockStage(enterCd, WorkPeriodKind.PAYROLL_MONTH, month, user.loginId());
+            String payroll = store.lockStage(enterCd, WorkPeriodKind.PAYROLL_MONTH, month, actorLoginId);
             if (!WorkPeriodKind.PAYROLL_MONTH.firstStage().equals(payroll)) {
                 throw WorkPeriodException.conflict(month + " 급여 월이 " + payroll
                         + " 단계라 근태 마감을 되돌릴 수 없어요. 급여 월을 먼저 INPUT 으로 되돌려 주세요");
             }
         }
         String prev = kind.stages().get(i - 1);
-        store.changeStage(enterCd, kind, month, "REVERT", current, prev, why, user.loginId(), user.empId());
-        return view(enterCd, kind, month);
+        for (PeriodAdvanceListener l : listeners) {
+            l.beforeRevert(enterCd, kind, month, current, prev, actorLoginId, actorEmpId);
+        }
+        store.changeStage(enterCd, kind, month, "REVERT", current, prev, why, actorLoginId, actorEmpId);
+        return prev;
     }
 
     private static void requireCurrent(WorkPeriodKind kind, String current, String from) {

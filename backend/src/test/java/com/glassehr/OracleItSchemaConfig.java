@@ -869,12 +869,27 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V130__pay_emp_info.sql")).execute(dataSource);
         }
+        Integer payRun = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RUN'",
+                Integer.class);
+        if (payRun == null || payRun == 0) {
+            // #416: 급여 차수와 단계
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V131__pay_run.sql")).execute(dataSource);
+        }
         Integer sensitivePurge = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SENSITIVE_PURGE'", Integer.class);
         if (sensitivePurge == null || sensitivePurge == 0) {
             // #432: 읽기 전용 기간 뒤 민감정보 삭제 안내·실행 기록, 운영자 감사 동작
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V132__sensitive_purge.sql")).execute(dataSource);
+        }
+        // #444: 로그인 계정 감사 종류(제약을 지우고 다시 만든다)와 화면 메뉴·권한 행(있으면 건너뛴다). 매번 돌려도 된다.
+        new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V133__app_user_admin.sql")).execute(dataSource);
+        Integer newHire = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'HR_APPOINTMENT' AND column_name = 'NEW_HIRE_YN'", Integer.class);
+        if (newHire == null || newHire == 0) {
+            // #446: 신규 입사자와 함께 만든 입사 발령 표시
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V134__hr_appointment_new_hire.sql"))
+                    .execute(dataSource);
         }
         return new Applied();
     }

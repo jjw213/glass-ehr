@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @RequiresModule(TenantModules.SYSTEM)
-@Screen("tenantRoles")
+@Screen({"tenantRoles", "appUsers"})
 @BlockedDuringSupport
 public class AdminPasswordResetController {
 

@@ -417,7 +417,21 @@ public class TenantRoleService {
         return rs.wasNull() ? null : v;
     }
 
-    private static void collectNames(List<DeptNode> nodes, Map<Long, String> out) {
+    /**
+     * 그 계정을 뺀, 고객사의 사용 중 GROUP_ADMIN 계정 수(사용 중 법인 기준). 역할 회수와 계정 사용 중지(#444)가 같은 규칙으로
+     * 마지막 그룹 관리자를 지킨다. 호출자가 먼저 {@link #lockTenant} 로 고객사 행을 잠근다.
+     */
+    int otherActiveGroupAdmins(String tenantId, String enterCd, String loginId) {
+        Integer others = jdbc.queryForObject("SELECT COUNT(*) FROM app_user_role ur"
+                + " JOIN app_user u ON u.enter_cd = ur.enter_cd AND u.login_id = ur.login_id"
+                + " JOIN enter_company e ON e.enter_cd = ur.enter_cd"
+                + " WHERE e.tenant_id = ? AND ur.role_code = ? AND u.active_yn = 'Y' AND e.use_yn = 'Y'"
+                + " AND NOT (ur.enter_cd = ? AND ur.login_id = ?)", Integer.class,
+                tenantId, AuthUser.ROLE_GROUP_ADMIN, enterCd, loginId);
+        return others == null ? 0 : others;
+    }
+
+    static void collectNames(List<DeptNode> nodes, Map<Long, String> out) {
         for (DeptNode n : nodes) {
             out.put(n.deptId(), n.name());
             collectNames(n.children(), out);
@@ -454,16 +468,9 @@ public class TenantRoleService {
         if (has == null || has == 0) {
             throw new RoleException(HttpStatus.NOT_FOUND, "이 역할을 가진 계정이 아니에요");
         }
-        if (AuthUser.ROLE_GROUP_ADMIN.equals(role.roleCode())) {
-            Integer others = jdbc.queryForObject("SELECT COUNT(*) FROM app_user_role ur"
-                    + " JOIN app_user u ON u.enter_cd = ur.enter_cd AND u.login_id = ur.login_id"
-                    + " JOIN enter_company e ON e.enter_cd = ur.enter_cd"
-                    + " WHERE e.tenant_id = ? AND ur.role_code = ? AND u.active_yn = 'Y' AND e.use_yn = 'Y'"
-                    + " AND NOT (ur.enter_cd = ? AND ur.login_id = ?)", Integer.class,
-                    user.tenantId(), AuthUser.ROLE_GROUP_ADMIN, user.enterCd(), loginId);
-            if (others == null || others == 0) {
-                throw new RoleException(HttpStatus.CONFLICT, "마지막 그룹 관리자는 뺄 수 없어요. 다른 계정에 먼저 주세요");
-            }
+        if (AuthUser.ROLE_GROUP_ADMIN.equals(role.roleCode())
+                && otherActiveGroupAdmins(user.tenantId(), user.enterCd(), loginId) == 0) {
+            throw new RoleException(HttpStatus.CONFLICT, "마지막 그룹 관리자는 뺄 수 없어요. 다른 계정에 먼저 주세요");
         }
         jdbc.update("DELETE FROM app_user_role WHERE enter_cd = ? AND login_id = ? AND role_code = ?", user.enterCd(),
                 loginId, role.roleCode());

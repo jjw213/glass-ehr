@@ -29,6 +29,7 @@ import { AttendanceCodesPage } from '../../pages/AttendanceCodesPage';
 import { EnterSettingsPage } from '../../pages/EnterSettingsPage';
 import { EnterCompaniesPage } from '../../pages/EnterCompaniesPage';
 import { TenantRolesPage } from '../../pages/TenantRolesPage';
+import { AppUsersPage } from '../../pages/AppUsersPage';
 import { ApiKeysPage } from '../../pages/ApiKeysPage';
 import { SsoSettingsPage } from '../../pages/SsoSettingsPage';
 import { TargetRulePreviewPage } from '../../pages/TargetRulePreviewPage';
@@ -39,6 +40,7 @@ import { WorkSiteGeofencesPage } from '../../pages/WorkSiteGeofencesPage';
 import { PayrollInputsPage } from '../../pages/PayrollInputsPage';
 import { PayItemsPage } from '../../pages/PayItemsPage';
 import { PayEmpInfoPage } from '../../pages/PayEmpInfoPage';
+import { PayRunsPage } from '../../pages/PayRunsPage';
 import { AttendanceExceptionsPage } from '../../pages/AttendanceExceptionsPage';
 import { AttendanceClosingPage } from '../../pages/AttendanceClosingPage';
 import { HrStatsPage } from '../../pages/HrStatsPage';
@@ -81,6 +83,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   enterSettings: EnterSettingsPage,
   enterCompanies: EnterCompaniesPage,
   tenantRoles: TenantRolesPage,
+  appUsers: AppUsersPage,
   apiKeys: ApiKeysPage,
   sso: SsoSettingsPage,
   targetRules: TargetRulePreviewPage,
@@ -91,6 +94,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   payrollInputs: PayrollInputsPage,
   payItems: PayItemsPage,
   payEmpInfo: PayEmpInfoPage,
+  payRuns: PayRunsPage,
   attendanceClosing: AttendanceClosingPage,
   hrStats: () => <HrStatsPage />,
   certificates: CertificatesPage,

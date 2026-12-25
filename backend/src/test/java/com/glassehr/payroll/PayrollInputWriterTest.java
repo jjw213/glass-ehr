@@ -38,6 +38,7 @@ class PayrollInputWriterTest {
     private WorkPeriodStore periodStore;
     private PayrollInputWriter writer;
     private PayItemService payItems;
+    private PayRunStore payRuns;
 
     private static Row row(long id, long minutes, String source, String ref, String reason) {
         return new Row(id, 1L, "202611", "OVERTIME_MIN", null, minutes, "MINUTE", source, ref, reason, "ACTIVE", "hr1",
@@ -50,7 +51,8 @@ class PayrollInputWriterTest {
         guard = mock(WorkPeriodGuard.class);
         periodStore = mock(WorkPeriodStore.class);
         payItems = mock(PayItemService.class);
-        writer = new PayrollInputWriter(store, guard, periodStore, payItems);
+        payRuns = mock(PayRunStore.class);
+        writer = new PayrollInputWriter(store, guard, periodStore, payItems, payRuns);
         when(periodStore.lockStage(eq(ENTER), eq(PAY), any(), anyString())).thenReturn("INPUT");
         when(store.findActive(any(), anyLong(), any(), any(), any(), any())).thenReturn(Optional.empty());
     }
@@ -174,5 +176,7 @@ class PayrollInputWriterTest {
         writer.put(ENTER, 1L, NOV, OT, 60, ATT, "202611", "근태", "hr1");
         verify(periodStore).changeStage(ENTER, PAY, NOV, "REVERT", "CALCULATED", "INPUT",
                 PayrollInputWriter.INVALIDATED, "hr1", null);
+        // 정기 차수 단계도 함께 INPUT 으로(#416, 설계 3.3 D4)
+        verify(payRuns).syncRegularStage(ENTER, NOV, "INPUT", "hr1");
     }
 }
