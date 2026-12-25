@@ -412,7 +412,7 @@ function OverrideModal({ emp, day, locked, api, toast, onClose, onChanged }: {
             <input className="input" aria-label="사유" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
           </label>
           {error && <p className="badge badge--red" role="alert">{error}</p>}
-          <Actions label="근무 집계 고치기 동작"
+          <Actions label="근무 집계 고치기 동작" finalClose
             primary={<button type="button" className="btn btn--primary" disabled={!!invalid || busy} onClick={save}>수정 저장</button>}>
             {cur?.valueMinutes != null && <button type="button" className="btn btn--ghost" disabled={!reason.trim() || busy} onClick={cancel}>수정 취소</button>}
           </Actions>

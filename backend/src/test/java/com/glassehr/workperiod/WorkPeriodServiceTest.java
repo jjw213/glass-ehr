@@ -159,6 +159,73 @@ class WorkPeriodServiceTest {
                 .satisfies(e -> assertThat(status(e)).isEqualTo(HttpStatus.CONFLICT));
     }
 
+    /** 근태만 중간 해지(#430)한 고객사 대역: 근태 켜짐 여부·읽기 전용·마지막 켜진 날·빈 기간을 정한다. */
+    private record EndedAttendance(boolean on, boolean readOnly, LocalDate lastOn, List<com.glassehr.tenant.ModuleGap> gaps)
+            implements com.glassehr.tenant.TenantModuleResolver {
+        @Override
+        public Set<String> enabledModules(String tenantId) {
+            return on ? Set.of("home", "hr", "attendance", "payroll") : Set.of("home", "hr", "payroll");
+        }
+
+        @Override
+        public java.util.Map<String, LocalDate> readOnlyModules(String tenantId) {
+            return readOnly ? java.util.Map.of("attendance", lastOn.plusDays(30)) : java.util.Map.of();
+        }
+
+        @Override
+        public LocalDate lastOnDay(String tenantId, String moduleId) {
+            return lastOn;
+        }
+
+        @Override
+        public List<com.glassehr.tenant.ModuleGap> gaps(String tenantId, String moduleId) {
+            return gaps;
+        }
+    }
+
+    @Test
+    void 근태_월중_종료_마지막_달까지_연계하고_다음_달부터_연계_없음() {
+        com.glassehr.tenant.EnterCompanyGate companies = mock(com.glassehr.tenant.EnterCompanyGate.class);
+        when(companies.tenantOf(ENTER)).thenReturn("T002");
+        LocalDate end = LocalDate.of(2099, 3, 15);
+        YearMonth april = YearMonth.of(2099, 4);
+        // 종료 예약(아직 켜짐): 종료일이 속한 3월은 연계, 4월부터 연계 없음(미리 그렇게 본다)
+        service.setModuleLookup(companies, new EndedAttendance(true, false, end, List.of()));
+        assertThat(service.attendanceLinked(ENTER, MONTH)).isTrue();
+        assertThat(service.attendanceLinked(ENTER, april)).isFalse();
+
+        // 종료 뒤 읽기 전용 기간: 3월 급여는 3월 근태 마감을 기다린다(마지막 달 마감 → 원장 → 급여 계산)
+        service.setModuleLookup(companies, new EndedAttendance(false, true, end, List.of()));
+        assertThat(service.attendanceLinked(ENTER, MONTH)).isTrue();
+        when(store.lockStage(ENTER, PAY, MONTH, "sys")).thenReturn("INPUT");
+        when(store.stage(ENTER, ATT, MONTH)).thenReturn(Optional.of("REVIEW"));
+        assertThatThrownBy(() -> service.advance(ENTER, PAY, MONTH, "INPUT", "sys", null))
+                .satisfies(e -> assertThat(status(e)).isEqualTo(HttpStatus.CONFLICT));
+        when(store.stage(ENTER, ATT, MONTH)).thenReturn(Optional.of("CLOSED"));
+        assertThat(service.advance(ENTER, PAY, MONTH, "INPUT", "sys", null)).isEqualTo("CALCULATED");
+        // 4월 급여는 근태 마감 없이 계산한다(근태 연계 없음, 엑셀·수기 입력)
+        when(store.lockStage(ENTER, PAY, april, "sys")).thenReturn("INPUT");
+        assertThat(service.advance(ENTER, PAY, april, "INPUT", "sys", null)).isEqualTo("CALCULATED");
+
+        // 읽기 전용 0일로 마감 못 하고 꺼짐: 3월 급여가 마감을 기다리며 막히지 않는다
+        service.setModuleLookup(companies, new EndedAttendance(false, false, end, List.of()));
+        when(store.stage(ENTER, ATT, MONTH)).thenReturn(Optional.empty());
+        assertThat(service.attendanceLinked(ENTER, MONTH)).isFalse();
+    }
+
+    @Test
+    void 재구독_전_빈_기간이_덮은_달은_근태_연계_없음() {
+        com.glassehr.tenant.EnterCompanyGate companies = mock(com.glassehr.tenant.EnterCompanyGate.class);
+        when(companies.tenantOf(ENTER)).thenReturn("T002");
+        // 3/16~5/31 비어 있다가 6/1 재구독: 4·5월은 연계 없음, 종료 달(3월)·재구독 달(6월)은 연계
+        service.setModuleLookup(companies, new EndedAttendance(true, false, null,
+                List.of(new com.glassehr.tenant.ModuleGap(LocalDate.of(2099, 3, 16), LocalDate.of(2099, 5, 31)))));
+        assertThat(service.attendanceLinked(ENTER, MONTH)).isTrue();
+        assertThat(service.attendanceLinked(ENTER, YearMonth.of(2099, 4))).isFalse();
+        assertThat(service.attendanceLinked(ENTER, YearMonth.of(2099, 5))).isFalse();
+        assertThat(service.attendanceLinked(ENTER, YearMonth.of(2099, 6))).isTrue();
+    }
+
     @Test
     void 되돌리기는_감사_기록에_사유와_수행자를_남긴다() {
         when(store.lockStage(ENTER, ATT, MONTH, "hr1")).thenReturn("CLOSED");

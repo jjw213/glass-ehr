@@ -285,6 +285,9 @@ function ModuleEndPanel({ api, tenantId, moduleId, onClose, onChanged, onFail }:
             {t.endsAt ? <>종료 예정 <strong>{t.endsAt}</strong></> : '해지 예약 없음'}
             {' · '}읽기 전용 기간 {t.readOnlyDays}일{t.readOnlyUntil && <> ({t.readOnlyUntil}까지 조회만)</>}
           </p>
+          {(t.warnings ?? []).map((w) => (
+            <div key={w} className="badge badge--amber" role="alert" aria-label="해지 경고">{w}</div>
+          ))}
           {pending.length > 0 ? (
             <div className="badge badge--amber" role="alert" aria-label="진행 중 작업">
               진행 중인 작업이 있어요: {pending.map((p) => `${p.label} ${p.count}건`).join(', ')}.

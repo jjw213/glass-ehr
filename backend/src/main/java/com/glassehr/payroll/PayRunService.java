@@ -418,7 +418,7 @@ public class PayRunService {
         if (run.targetsLoadedAt() == null || rows.isEmpty()) {
             out.add(new Check("NO_TARGETS", "BLOCK", "대상자 명단이 비어 있어요"));
         }
-        if (workPeriods.attendanceLinked(enterCd)) {
+        if (workPeriods.attendanceLinked(enterCd, run.payMonth())) {
             String att = guard.stage(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, run.payMonth());
             if (!"CLOSED".equals(att)) {
                 out.add(new Check("ATTENDANCE_OPEN", REGULAR.equals(run.runKind()) ? "BLOCK" : "WARN",

@@ -136,6 +136,22 @@ describe('PayrollInputLedger', () => {
     expect(host.textContent).not.toContain('단계를 확인할 수 없어요');
   });
 
+  it('근태를 중간 해지한 고객사(#430)는 종료 뒤 달을 서버 응답대로 "근태 연계 없음, 엑셀·수기 입력"으로 보인다', async () => {
+    const api = createMockPayrollInputApi();
+    const original = api.period.bind(api);
+    vi.spyOn(api, 'period').mockImplementation(async (kind, month) => {
+      const p = await original(kind, month);
+      return kind === 'PAYROLL_MONTH' ? { ...p, attendanceLinked: false } : p;
+    });
+    await act(async () => root.render(<PayrollInputLedger api={api} toast={toast} initialMonth="2099-03" attendanceLinked />));
+    await flush();
+    expect(host.textContent).toContain('근태 연계 없음');
+    expect(host.textContent).toContain('엑셀·수기 입력분으로');
+    expect(host.querySelector('[aria-label="근태 단계"]')).toBeNull();
+    expect(host.textContent).not.toContain('근태 마감 전');
+    expect(host.textContent).not.toContain('근태 마감됨');
+  });
+
   it('수기 입력: 금액·수량 둘 다 넣거나 근거가 없으면 막고, 맞으면 넣은 뒤 다시 읽는다', async () => {
     const api = await render();
     const manual = vi.spyOn(api, 'manual');

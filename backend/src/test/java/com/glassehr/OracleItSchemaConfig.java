@@ -904,6 +904,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V136__app_user_auto.sql"))
                     .execute(dataSource);
         }
+        Integer moduleGap = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_MODULE_GAP'", Integer.class);
+        if (moduleGap == null || moduleGap == 0) {
+            // #430: 모듈 재구독 전 비어 있던 기간
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V137__tenant_module_gap.sql"))
+                    .execute(dataSource);
+        }
         Integer incomeTax = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INCOME_TAX_TABLE'", Integer.class);
         if (incomeTax == null || incomeTax == 0) {

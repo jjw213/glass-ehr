@@ -93,6 +93,7 @@ class OpsTenantManageOracleTest {
         jdbc.update("DELETE FROM app_user_role WHERE enter_cd = ?", enter);
         jdbc.update("DELETE FROM app_user WHERE enter_cd = ?", enter);
         jdbc.update("DELETE FROM enter_company WHERE enter_cd = ?", enter);
+        jdbc.update("DELETE FROM tenant_module_gap WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant_module WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant_role_permission WHERE tenant_id = ?", tenant);
         jdbc.update("DELETE FROM tenant_role WHERE tenant_id = ?", tenant);
@@ -227,6 +228,91 @@ class OpsTenantManageOracleTest {
                 .andExpect(status().isOk());
         mvc.perform(get("/api/auth/me").cookie(customer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.modules").value(org.hamcrest.Matchers.hasItem("attendance")));
+    }
+
+    @Test
+    void 끝난_근태를_다시_켜면_비어_있던_기간을_남긴다() throws Exception {
+        // #430: 근태가 오늘-40일에 끝났다(종료일 지남). 시작일을 생략하고 다시 켜면 종료일 다음 날 ~ 어제가 빈 기간.
+        Cookie ops = opsSession();
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        LocalDate end = today.minusDays(40);
+        jdbc.update("UPDATE tenant_module SET enabled = 'Y', started_at = ?, ends_at = ?, disabled_on = NULL"
+                + " WHERE tenant_id = ? AND module_id = 'attendance'", java.sql.Date.valueOf(end.minusDays(100)),
+                java.sql.Date.valueOf(end), tenant);
+        putModule(ops, "attendance", "{\"enabled\":true}").andExpect(status().isOk());
+        assertThat(jdbc.queryForList("SELECT TO_CHAR(off_from, 'YYYY-MM-DD') || '~' || TO_CHAR(off_to, 'YYYY-MM-DD')"
+                + " FROM tenant_module_gap WHERE tenant_id = ? AND module_id = 'attendance'", String.class, tenant))
+                .containsExactly(end.plusDays(1) + "~" + today.minusDays(1));
+        // 이미 켜져 쓰는 중이면 다시 저장해도 빈 기간을 더 만들지 않는다.
+        putModule(ops, "attendance", "{\"enabled\":true}").andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_module_gap WHERE tenant_id = ?", Integer.class,
+                tenant)).isEqualTo(1);
+    }
+
+    @Test
+    void 미래_시작일로_재구독한_뒤_시작일을_바꾸면_미리_남긴_빈_기간도_맞춘다() throws Exception {
+        // #430 리뷰: 오늘-10일에 끝난 근태를 오늘+20일 시작으로 다시 켜면 빈 기간은 끝 다음 날 ~ 시작 전날.
+        Cookie ops = opsSession();
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        LocalDate end = today.minusDays(10);
+        jdbc.update("UPDATE tenant_module SET enabled = 'Y', started_at = ?, ends_at = ?, disabled_on = NULL"
+                + " WHERE tenant_id = ? AND module_id = 'attendance'", java.sql.Date.valueOf(end.minusDays(100)),
+                java.sql.Date.valueOf(end), tenant);
+        String gapSql = "SELECT TO_CHAR(off_from, 'YYYY-MM-DD') || '~' || TO_CHAR(off_to, 'YYYY-MM-DD')"
+                + " FROM tenant_module_gap WHERE tenant_id = ? AND module_id = 'attendance'";
+        putModule(ops, "attendance", "{\"enabled\":true,\"startedAt\":\"" + today.plusDays(20) + "\"}")
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForList(gapSql, String.class, tenant))
+                .containsExactly(end.plusDays(1) + "~" + today.plusDays(19));
+        // 시작일을 오늘로 앞당기면 빈 기간은 어제까지로 줄어든다(오늘부터의 출퇴근은 집계).
+        putModule(ops, "attendance", "{\"enabled\":true,\"startedAt\":\"" + today + "\"}").andExpect(status().isOk());
+        assertThat(jdbc.queryForList(gapSql, String.class, tenant))
+                .containsExactly(end.plusDays(1) + "~" + today.minusDays(1));
+    }
+
+    @Test
+    void 오늘_시작으로_재구독한_뒤_시작일을_미래로_미루면_빈_기간을_늘린다() throws Exception {
+        // #430 리뷰: 오늘-10일에 끝난 근태를 오늘 시작으로 다시 켜면 빈 기간은 끝 다음 날 ~ 어제.
+        Cookie ops = opsSession();
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        LocalDate end = today.minusDays(10);
+        jdbc.update("UPDATE tenant_module SET enabled = 'Y', started_at = ?, ends_at = ?, disabled_on = NULL"
+                + " WHERE tenant_id = ? AND module_id = 'attendance'", java.sql.Date.valueOf(end.minusDays(100)),
+                java.sql.Date.valueOf(end), tenant);
+        String gapSql = "SELECT TO_CHAR(off_from, 'YYYY-MM-DD') || '~' || TO_CHAR(off_to, 'YYYY-MM-DD')"
+                + " FROM tenant_module_gap WHERE tenant_id = ? AND module_id = 'attendance'";
+        putModule(ops, "attendance", "{\"enabled\":true,\"startedAt\":\"" + today + "\"}").andExpect(status().isOk());
+        assertThat(jdbc.queryForList(gapSql, String.class, tenant))
+                .containsExactly(end.plusDays(1) + "~" + today.minusDays(1));
+        // 같은 날 시작일을 오늘+20일로 미루면 새로 쓰지 않게 된 오늘 ~ 오늘+19일도 빈 기간에 들어간다.
+        putModule(ops, "attendance", "{\"enabled\":true,\"startedAt\":\"" + today.plusDays(20) + "\"}")
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForList(gapSql, String.class, tenant))
+                .containsExactly(end.plusDays(1) + "~" + today.plusDays(19));
+        // 시작일을 생략하고 다시 저장해도(시작일 그대로) 빈 기간은 바뀌지 않는다.
+        putModule(ops, "attendance", "{\"enabled\":true}").andExpect(status().isOk());
+        assertThat(jdbc.queryForList(gapSql, String.class, tenant))
+                .containsExactly(end.plusDays(1) + "~" + today.plusDays(19));
+    }
+
+    @Test
+    void 과거_빈_기간_뒤_정상_사용_중에_시작일을_미루면_새로_빈_날만_따로_남긴다() throws Exception {
+        // #430 리뷰: 옛 빈 기간(오늘-40 ~ 오늘-31) 뒤 오늘-30부터 쓰는 중에(같은 날 껐다 켠 경우 포함) 시작일을
+        // 오늘+5로 미루면, 정상 사용한 오늘-30 ~ 어제는 빈 기간에 넣지 않고 오늘 ~ 오늘+4만 새로 남긴다.
+        Cookie ops = opsSession();
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        jdbc.update("UPDATE tenant_module SET enabled = 'Y', started_at = ?, ends_at = NULL, disabled_on = NULL"
+                + " WHERE tenant_id = ? AND module_id = 'attendance'", java.sql.Date.valueOf(today.minusDays(30)),
+                tenant);
+        jdbc.update("INSERT INTO tenant_module_gap (tenant_id, module_id, off_from, off_to)"
+                + " VALUES (?, 'attendance', ?, ?)", tenant, java.sql.Date.valueOf(today.minusDays(40)),
+                java.sql.Date.valueOf(today.minusDays(31)));
+        String gapSql = "SELECT TO_CHAR(off_from, 'YYYY-MM-DD') || '~' || TO_CHAR(off_to, 'YYYY-MM-DD')"
+                + " FROM tenant_module_gap WHERE tenant_id = ? AND module_id = 'attendance' ORDER BY off_from";
+        putModule(ops, "attendance", "{\"enabled\":true,\"startedAt\":\"" + today.plusDays(5) + "\"}")
+                .andExpect(status().isOk());
+        assertThat(jdbc.queryForList(gapSql, String.class, tenant)).containsExactly(
+                today.minusDays(40) + "~" + today.minusDays(31), today + "~" + today.plusDays(4));
     }
 
     @Test

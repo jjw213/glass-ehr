@@ -43,7 +43,7 @@ class OpsModuleTerminationControllerTest {
     private static final List<Item> PENDING = List.of(new Item("PAYROLL_OPEN_RUNS", "확정·지급 안 된 급여 차수", 2));
     private static final LocalDate ENDS = LocalDate.of(2027, 1, 31);
     private static final OpsTenantService.Termination T = new OpsTenantService.Termination("payroll", true,
-            LocalDate.of(2026, 1, 1), ENDS, 30, ENDS.plusDays(30), PENDING, 2);
+            LocalDate.of(2026, 1, 1), ENDS, 30, ENDS.plusDays(30), PENDING, 2, List.of());
 
     @BeforeEach
     void setUp() {
@@ -127,9 +127,11 @@ class OpsModuleTerminationControllerTest {
     @Test
     void 취소는_사유를_넘긴다() throws Exception {
         when(tenants.cancelEnd(eq("T-FAKE"), eq("attendance"), eq("계속 사용"), any(), any())).thenReturn(
-                new OpsTenantService.Termination("attendance", true, LocalDate.of(2026, 1, 1), null, 0, null, List.of(), 0));
+                new OpsTenantService.Termination("attendance", true, LocalDate.of(2026, 1, 1), null, 0, null, List.of(), 0,
+                        List.of(OpsTenantService.NO_FINAL_CLOSE_WARNING)));
         mvc.perform(json(post("/api/ops/tenants/T-FAKE/modules/attendance/termination/cancel"),
                 "{\"reason\":\"계속 사용\"}", opsSession())).andExpect(status().isOk())
-                .andExpect(jsonPath("$.endsAt").doesNotExist());
+                .andExpect(jsonPath("$.endsAt").doesNotExist())
+                .andExpect(jsonPath("$.warnings[0]").value(OpsTenantService.NO_FINAL_CLOSE_WARNING));
     }
 }
