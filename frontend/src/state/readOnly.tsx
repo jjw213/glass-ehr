@@ -43,6 +43,22 @@ export function ReadOnlyTag({ module, readOnlyModules }: { module: string; readO
 }
 
 /** 화면 위 안내. 저장·추가 버튼이 없는 이유와 끝나는 날을 알린다. */
+/**
+ * 민감정보 삭제 안내 띠(#432). 고객사 관리자에게만 서버가 값을 준다. 지우는 날 전에 다시 구독하거나
+ * 운영자가 정책을 '유지'로 바꾸면 지우지 않는다(서버가 실행 직전에 다시 확인).
+ */
+export function SensitivePurgeBanner({ purges }: { purges?: Readonly<Record<string, string>> }) {
+  const items = Object.entries(purges ?? {});
+  if (items.length === 0) return null;
+  return (
+    <p className="badge badge--red" role="alert" aria-label="민감정보 삭제 안내">
+      {items.map(([m, on]) => `${MODULES.find((x) => x.id === m)?.label ?? m} ${on}`).join(', ')}에
+      {' '}지급 계좌 같은 민감정보를 지워요. 급여대장·명세서 금액은 남아요.
+      {' '}지우지 않으려면 그 전에 다시 구독하거나 운영자에게 문의해 주세요.
+    </p>
+  );
+}
+
 export function ReadOnlyBanner({ info }: { info: ReadOnlyInfo | null }) {
   if (!info) return null;
   const label = MODULES.find((m) => m.id === info.module)?.label ?? info.module;

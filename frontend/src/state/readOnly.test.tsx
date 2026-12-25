@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { Actions } from '../components/ui/Actions';
 import { visibleModules } from '../api/bootstrap';
-import { ReadOnlyBanner, ReadOnlyCtx, ReadOnlyTag, readOnlyDaysLeft, readOnlyLabel, readOnlyOf } from './readOnly';
+import { ReadOnlyBanner, ReadOnlyCtx, ReadOnlyTag, readOnlyDaysLeft, readOnlyLabel, readOnlyOf, SensitivePurgeBanner } from './readOnly';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -61,5 +61,17 @@ describe('읽기 전용 모듈 화면 (#428)', () => {
     expect(host.querySelector('.readonly-tag')!.textContent).toMatch(/^읽기 전용 · \d+일 남음$/);
     expect(host.querySelector('[aria-label="읽기 전용 안내"]')!.textContent).toContain('2099-12-31까지 조회·내려받기만');
     unmount();
+  });
+});
+
+describe('민감정보 삭제 안내 띠 (#432)', () => {
+  it('안내 중인 모듈과 지우는 날을 보이고, 없으면 그리지 않는다', () => {
+    const { host, unmount } = mount(<SensitivePurgeBanner purges={{ payroll: '2027-02-08' }} />);
+    const p = host.querySelector('[aria-label="민감정보 삭제 안내"]')!;
+    expect(p.textContent).toContain('급여관리 2027-02-08에');
+    expect(p.textContent).toContain('다시 구독');
+    unmount();
+    expect(mount(<SensitivePurgeBanner purges={{}} />).host.textContent).toBe('');
+    expect(mount(<SensitivePurgeBanner />).host.textContent).toBe('');
   });
 });
