@@ -21,8 +21,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 /**
  * 읽기 전용 기간이 끝난 뒤 민감정보 삭제 배치(#432). 매일 한 번, 지울 칸({@link SensitiveFields})이 있는 모듈마다:
  * 모듈 정책 민감정보 '삭제'이고 꺼진 모듈이면 안내 7일 → 지우는 날 이후 첫 실행에서 삭제, 안내 중 재구독·정책 변경이면 취소.
- * 판단은 {@link SensitivePurges#plan}. 고객사마다 한 트랜잭션에서 고객사 행을 잠그고(정책 변경 {@code setTenant}·키 교체와
- * 같은 잠금) 정책·모듈 상태를 다시 읽은 뒤 지운다(실행 직전 재확인). 한 고객사가 실패해도 다른 고객사는 계속한다.
+ * 판단은 {@link SensitivePurges#plan}. 고객사마다 한 트랜잭션에서 고객사 행을 잠그고(고객사 정책 {@code setTenant}·전체
+ * 기본값 {@code setDefault}(모든 고객사 행 잠금)·모듈 켜기/끄기 {@code OpsTenantService.setModule}·키 교체와 같은 잠금)
+ * 정책·모듈 상태를 다시 읽은 뒤 지운다(상태 확인부터 삭제 완료까지 재구독·정책 변경과 직렬화). 한 고객사가 실패해도 다른 고객사는 계속한다.
  * 감사 기록(ops_audit_log)에 고객사·모듈·정책을 정한 사람·칸 종류별 건수를 남긴다(실행 시각 = occurred_at). 값은 남기지 않는다.
  * 운영자 안내는 운영 알림({@link OpsNotifier}), 고객사 관리자 안내는 로그인 데이터 {@code sensitivePurges}(화면 띠).
  */

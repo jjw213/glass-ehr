@@ -146,6 +146,10 @@ public class ModulePolicies {
         if (v == null) {
             throw new InvalidException("기본값은 비울 수 없어요");
         }
+        // 모든 고객사 행 잠금: 기본값(읽기 전용 일수·민감정보 처리)은 덮어쓰기가 없는 모든 고객사에 적용되므로, 고객사 행을
+        // 잠그고 판단·삭제하는 민감정보 삭제 배치(SensitivePurgeJob, #432)와 직렬화한다. 고객사 행을 먼저, 기본값 행을
+        // 나중에 잠근다(배치·setTenant 는 고객사 행 하나만 잠그므로 잠금 순서가 엇갈리지 않는다).
+        jdbc.queryForList("SELECT tenant_id FROM tenant FOR UPDATE", String.class);
         List<String> cur = jdbc.queryForList("SELECT policy_value FROM module_policy_default"
                 + " WHERE module_id = ? AND policy_key = ? FOR UPDATE", String.class, moduleId, policyKey);
         String before = cur.isEmpty() ? INITIAL.get(policyKey) : cur.get(0);
