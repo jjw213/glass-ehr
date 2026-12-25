@@ -219,8 +219,11 @@ public class OpsTenantService {
         if (!TenantModules.ALL.contains(moduleId)) {
             throw new NotFoundException("없는 모듈이에요");
         }
-        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM tenant WHERE tenant_id = ?", Integer.class, tenantId);
-        if (n == null || n == 0) {
+        // 고객사 행 잠금: 민감정보 삭제 배치(SensitivePurgeJob, #432)와 같은 잠금. 배치가 상태를 확인하고 지우는 사이에
+        // 재구독(켜기)·기간 변경이 끼어들지 못하게 한다.
+        List<String> locked = jdbc.queryForList("SELECT tenant_id FROM tenant WHERE tenant_id = ? FOR UPDATE",
+                String.class, tenantId);
+        if (locked.isEmpty()) {
             throw new NotFoundException("고객사를 찾을 수 없어요");
         }
         if (TenantModules.isRequired(moduleId) && (!enabled || endsAt != null)) {

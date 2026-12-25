@@ -52,7 +52,7 @@ import { trialDaysLeft } from '../../api/trial';
 import { seoulToday } from '../../lib/orgTree';
 import { SupportBanner } from '../SupportBanner';
 import { SupportCtx } from '../../state/support';
-import { ReadOnlyBanner, ReadOnlyCtx, readOnlyOf } from '../../state/readOnly';
+import { ReadOnlyBanner, ReadOnlyCtx, readOnlyOf, SensitivePurgeBanner } from '../../state/readOnly';
 
 const PAGES: Record<PageId, () => JSX.Element> = {
   home: HomePage,
@@ -137,6 +137,7 @@ export function AppShell() {
       {/* 지원 전환 중 띠(#199). 데스크톱·모바일(사이드바) 모두 화면 위에 보인다 */}
       <SupportBanner status={support} onEnded={() => void refreshSession()} />
       <TrialBanner trialEndsAt={data?.me.trialEndsAt ?? null} />
+      <SensitivePurgeBanner purges={data?.me.sensitivePurges} />
       {/* key → remount on page change, which replays the staggered rise animation.
           법인을 바꾸면(#120) 화면이 직접 부르는 API(출퇴근·사원 목록 등)도 새 법인으로 다시 불러오게 다시 그린다. */}
       <main key={`${data?.me.enterCd ?? ''}:${page}`} className={readOnly ? 'page page--readonly' : 'page'}>
