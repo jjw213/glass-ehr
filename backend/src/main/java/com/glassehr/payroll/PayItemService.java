@@ -25,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       같은 학자금도 본인 학자금은 소득세법 시행령 제11조 요건을 갖춘 경우 비과세, 자녀 학자금은 과세처럼 항목마다 정한다.</li>
  *   <li>비과세 한도는 종류에 등록된 legal_rate 항목(단위 WON)을 기준일로 읽는다. 값이 없으면 기본값 없이 실패한다.</li>
  *   <li>급여 입력 원장(payroll_input)이 이 코드를 쓴 귀속월은 계속 어떤 버전이 덮어야 한다. 덮지 못하게 되는 변경·삭제는 409.</li>
+ *   <li>사원 고정 수당(pay_emp_fixed_item)이 참조하는 코드는 지급/공제 구분을 바꾸거나 마지막 버전을 삭제할 수 없다(409).
+ *       고정 수당 저장도 같은 코드를 잠가(lockCode) 이 검사와 줄 선다.</li>
  * </ul>
  */
 @Service
@@ -95,6 +97,9 @@ public class PayItemService {
         if (!current.itemKind().equals(row.itemKind()) && !store.ledgerMonths(enterCd, current.itemCode()).isEmpty()) {
             throw PayrollInputException.conflict("급여 입력 원장이 쓰는 항목은 지급/공제 구분을 바꿀 수 없어요");
         }
+        if (!current.itemKind().equals(row.itemKind()) && store.fixedItemUsed(enterCd, current.itemCode())) {
+            throw PayrollInputException.conflict("사원 고정 수당이 쓰는 항목은 지급/공제 구분을 바꿀 수 없어요");
+        }
         List<Row> after = new ArrayList<>(others);
         after.add(row);
         requireLedgerCovered(enterCd, current.itemCode(), after);
@@ -110,6 +115,9 @@ public class PayItemService {
         List<Row> after = store.lockCode(enterCd, current.itemCode()).stream()
                 .filter(v -> v.payItemId() != id).toList();
         requireLedgerCovered(enterCd, current.itemCode(), after);
+        if (after.isEmpty() && store.fixedItemUsed(enterCd, current.itemCode())) {
+            throw PayrollInputException.conflict("사원 고정 수당이 쓰는 항목은 마지막 버전을 삭제할 수 없어요");
+        }
         store.delete(enterCd, id);
     }
 

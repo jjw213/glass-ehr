@@ -111,8 +111,9 @@ class PayEmpInfoServiceTest {
 
     @Test
     void 고정_수당은_지급_항목_코드만_받는다() {
-        when(items.list(ENTER)).thenReturn(List.of(new PayItemStore.Row(1L, "MEAL", "식대", "PAY", "TAXABLE", null,
-                false, false, false, true, JAN, null), new PayItemStore.Row(2L, "UNION", "조합비", "DEDUCT",
+        when(items.lockCode(ENTER, "MEAL")).thenReturn(List.of(new PayItemStore.Row(1L, "MEAL", "식대", "PAY",
+                "TAXABLE", null, false, false, false, true, JAN, null)));
+        when(items.lockCode(ENTER, "UNION")).thenReturn(List.of(new PayItemStore.Row(2L, "UNION", "조합비", "DEDUCT",
                 "TAXABLE", null, false, false, false, true, JAN, null)));
         assertThatThrownBy(() -> service.createFixedItem(user, 1L, new FixedItemRequest("UNION", 1L, JAN, null)))
                 .isInstanceOf(PayrollInputException.class);

@@ -330,8 +330,9 @@ public class PayEmpInfoService {
             throw PayrollInputException.badRequest("고정 수당의 급여항목 코드를 골라 주세요");
         }
         // 고정 수당은 급여항목 관리에 지급(PAY) 항목으로 등록된 코드만(급여 모듈 안 읽기).
-        boolean pay = items.list(enterCd).stream()
-                .anyMatch(v -> v.itemCode().equals(code) && PayItemService.PAY.equals(v.itemKind()));
+        // 코드의 버전을 잠가 읽어, 급여항목의 삭제·구분 변경(PayItemService)과 줄 세운다.
+        boolean pay = items.lockCode(enterCd, code).stream()
+                .anyMatch(v -> PayItemService.PAY.equals(v.itemKind()));
         if (!pay) {
             throw PayrollInputException.badRequest("급여항목 관리에 지급 항목으로 등록된 코드가 아니에요: " + code);
         }
