@@ -171,6 +171,16 @@ class PayRunServiceTest {
     }
 
     @Test
+    void 기초_데이터가_있는_달은_차수를_만들_수_없다() {
+        // #422: 중간 구독 기초 데이터와 우리 차수가 같은 달을 두 번 세지 않게 한다.
+        when(store.openingExists(ENTER, NOV)).thenReturn(true);
+        assertThatThrownBy(() -> service.create(user, req("REGULAR", "11월")))
+                .satisfies(t -> assertThat(status(t)).isEqualTo(HttpStatus.CONFLICT))
+                .hasMessageContaining("기초 데이터");
+        verify(store, never()).insert(any(), any(), any());
+    }
+
+    @Test
     void 시작_월은_이미_있는_차수보다_늦출_수_없다() {
         when(store.existsBefore(ENTER, YearMonth.of(2026, 12))).thenReturn(true);
         assertThatThrownBy(() -> service.saveSetting(user, new PayRunService.Setting(YearMonth.of(2026, 12))))

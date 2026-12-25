@@ -48,7 +48,8 @@ describe('PayRunManager', () => {
   it('시작 월을 정하기 전에는 차수를 만들 수 없고, 정하면 한 달에 두 차수를 만든다', async () => {
     const api = createMockPayRunApi();
     await expect(api.create(save())).rejects.toThrow('급여 시작 귀속월');
-    act(() => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    const onStartMonthSaved = vi.fn();
+    act(() => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" onStartMonthSaved={onStartMonthSaved} />));
     await flush();
     expect(button(host, '신규 차수')!.disabled).toBe(true);
 
@@ -58,6 +59,8 @@ describe('PayRunManager', () => {
     await act(async () => button(setting, '저장')!.click());
     await flush();
     expect(host.textContent).toContain('급여 시작 귀속월 2099-03');
+    // #422: 저장 성공을 알려 같은 화면의 준비 순서 안내가 다시 조회되게 한다.
+    expect(onStartMonthSaved).toHaveBeenCalledTimes(1);
 
     for (const [kind, name] of [['REGULAR', '3월 정기'], ['BONUS', '3월 상여']] as const) {
       act(() => button(host, '신규 차수')!.click());
