@@ -10,6 +10,8 @@ import com.glassehr.attendance.WorkHoursCalculator.Leave;
 import com.glassehr.code.WorkRecognition;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.tenant.ModuleWindow;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
@@ -26,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -96,6 +99,14 @@ public class WorkHoursService {
     static final String ISSUE_EXCEPTION_ABSENT = "EXCEPTION_ABSENT";
     /** 간주 실적의 승인된 외출 신청(#286): 외출 시각 구간을 근무일정 구간에서 뺐음. */
     static final String ISSUE_OUTING = "OUTING";
+
+    private ModuleWindow window;
+
+    /** 근태를 쓰지 않은 날(#430) 판정. 주입 전(단위 테스트)에는 모든 날을 집계한다. */
+    @Autowired(required = false)
+    void setModuleWindow(ModuleWindow window) {
+        this.window = window;
+    }
 
     @Autowired
     public WorkHoursService(DailyWorkSummaryMapper mapper, EmpWorkPatternRepository assignments,
@@ -190,6 +201,12 @@ public class WorkHoursService {
                 }
             }
             rows = rows.stream().filter(r -> !locked.contains(YearMonth.from(r.workDate()))).toList();
+        }
+        // 근태를 쓰지 않은 날(#430: 종료일 뒤·재구독 전 빈 기간)은 집계 행을 만들지 않는다 — 출퇴근 기록이 없다고 결근으로
+        // 만들지 않는다. 그 날의 옛 행은 위에서 지운 그대로 둔다(주 단위 계산은 앞뒤 날과 함께 했으므로 남은 날 값은 같다).
+        if (window != null) {
+            Predicate<LocalDate> off = window.offDays(enterCd, TenantModules.ATTENDANCE);
+            rows = rows.stream().filter(r -> !off.test(r.workDate())).toList();
         }
         for (DailyWorkSummaryRow row : rows) {
             mapper.insert(enterCd, row);

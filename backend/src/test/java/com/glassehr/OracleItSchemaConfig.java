@@ -897,6 +897,13 @@ public class OracleItSchemaConfig {
             // #417: 급여항목 계산 방식 칸과 계산 결과·경고
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V135__pay_calc.sql")).execute(dataSource);
         }
+        Integer moduleGap = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_MODULE_GAP'", Integer.class);
+        if (moduleGap == null || moduleGap == 0) {
+            // #430: 모듈 재구독 전 비어 있던 기간
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V137__tenant_module_gap.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

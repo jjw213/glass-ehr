@@ -310,7 +310,8 @@ public class AuthInterceptor implements HandlerInterceptor {
             boolean readOnly = modules.readOnlyModules(user.tenantId()).containsKey(module);
             if (!readOnly) {
                 moduleReject = MODULE_REJECT;
-            } else if (!isQuery(req, hm)) {
+            } else if (!isQuery(req, hm) && !hm.hasMethodAnnotation(FinalCloseWrite.class)) {
+                // 마지막 달 마감(#430)은 읽기 전용 기간에도 허용 — 종료일이 속한 달까지인지는 서비스가 본다.
                 moduleReject = MODULE_READ_ONLY_REJECT;
             }
         }

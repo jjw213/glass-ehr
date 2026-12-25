@@ -114,6 +114,28 @@ public class DbTenantModuleResolver implements TenantModuleResolver {
         return lastOn.get(0).plusDays(Math.max(0, policies.policy(tenantId, moduleId).readOnlyDays()));
     }
 
+    @Override
+    public LocalDate lastOnDay(String tenantId, String moduleId) {
+        if (tenantId == null || TenantModules.isRequired(moduleId)) {
+            return null;
+        }
+        List<LocalDate> lastOn = jdbc.query("SELECT enabled, started_at, ends_at, disabled_on FROM tenant_module"
+                + " WHERE tenant_id = ? AND module_id = ?", (rs, i) -> lastOnDay("Y".equals(rs.getString("enabled")),
+                        day(rs.getDate("started_at")), day(rs.getDate("ends_at")), day(rs.getDate("disabled_on"))),
+                tenantId, moduleId);
+        return lastOn.isEmpty() ? null : lastOn.get(0);
+    }
+
+    @Override
+    public List<ModuleGap> gaps(String tenantId, String moduleId) {
+        if (tenantId == null) {
+            return List.of();
+        }
+        return jdbc.query("SELECT off_from, off_to FROM tenant_module_gap WHERE tenant_id = ? AND module_id = ?"
+                + " ORDER BY off_from", (rs, i) -> new ModuleGap(day(rs.getDate(1)), day(rs.getDate(2))),
+                tenantId, moduleId);
+    }
+
     /**
      * 마지막으로 켜져 있던 날. 없으면 null(한 번도 켜진 적 없음·끝이 없음·끈 날을 모름).
      * <ul>
@@ -123,7 +145,7 @@ public class DbTenantModuleResolver implements TenantModuleResolver {
      *   <li>시작일이 마지막 날보다 늦으면(켜지기 전에 끝남) null</li>
      * </ul>
      */
-    static LocalDate lastOnDay(boolean enabled, LocalDate startedAt, LocalDate endsAt, LocalDate disabledOn) {
+    public static LocalDate lastOnDay(boolean enabled, LocalDate startedAt, LocalDate endsAt, LocalDate disabledOn) {
         LocalDate last;
         if (enabled) {
             last = endsAt;

@@ -2,9 +2,12 @@ package com.glassehr.attendance;
 
 import com.glassehr.tenant.EnterCompany;
 import com.glassehr.tenant.EnterCompanyRepository;
+import com.glassehr.tenant.ModuleWindow;
+import com.glassehr.tenant.TenantModules;
 import java.time.LocalDateTime;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -32,6 +35,13 @@ public class WorkSummaryBatchScheduler {
         this.batch = batch;
     }
 
+    private ModuleWindow window;
+
+    @Autowired(required = false)
+    void setModuleWindow(ModuleWindow window) {
+        this.window = window;
+    }
+
     @Scheduled(fixedDelayString = "${glassehr.work-summary-batch.poll-ms:300000}",
             initialDelayString = "${glassehr.work-summary-batch.initial-delay-ms:60000}")
     public void tick() {
@@ -40,6 +50,10 @@ public class WorkSummaryBatchScheduler {
         LocalDateTime previous = lastPoll;
         lastPoll = now;
         for (EnterCompany e : active) {
+            // 근태를 쓰지 않는(해지 뒤 읽기 전용 포함, #430) 고객사는 새로 집계하지 않는다. 마지막 달 마감은 마감이 다시 집계한다.
+            if (window != null && !window.enabled(e.getEnterCd(), TenantModules.ATTENDANCE)) {
+                continue;
+            }
             try {
                 batch.runDue(e.getEnterCd(), previous, now);
             } catch (RuntimeException ex) {
