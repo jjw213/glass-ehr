@@ -226,7 +226,16 @@ public class OpsTenantService {
         if (TenantModules.isRequired(moduleId) && (!enabled || endsAt != null)) {
             throw new InvalidException("필수 모듈은 끄거나 종료일을 둘 수 없어요");
         }
-        LocalDate start = startedAt != null ? startedAt : LocalDate.now(clock);
+        // 시작일을 생략하면 기존 행의 시작일을 그대로 둔다(#428: 끌 때 시작일을 오늘로 덮으면 마지막 사용일보다 늦어져
+        // 읽기 전용 기간 없이 바로 꺼진다). 행이 없을 때만 오늘(Asia/Seoul).
+        LocalDate start = startedAt;
+        if (start == null) {
+            start = jdbc.query("SELECT started_at FROM tenant_module WHERE tenant_id = ? AND module_id = ?",
+                    rs -> rs.next() ? day(rs.getDate(1)) : null, tenantId, moduleId);
+        }
+        if (start == null) {
+            start = LocalDate.now(clock);
+        }
         if (endsAt != null && endsAt.isBefore(start)) {
             throw new InvalidException("종료일은 시작일보다 앞설 수 없어요");
         }
