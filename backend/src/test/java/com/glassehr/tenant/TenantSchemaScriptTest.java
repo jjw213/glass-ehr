@@ -44,6 +44,8 @@ class TenantSchemaScriptTest {
             "service_background",
             // 모듈 구독 정책(V127, #414): 전체 기본값(서비스 단위)·고객사별 덮어쓰기(고객사 단위, tenant_id)
             "module_policy_default", "tenant_module_policy",
+            // 민감정보 삭제 안내·실행 기록(V132, #432): 고객사 단위(tenant_id), 운영 배치 기록
+            "sensitive_purge",
             "app_role", "app_permission",
             "app_role_permission", "spring_session", "spring_session_attributes", "enter_company", "tenant",
             "tenant_module", "tenant_module_option", "tenant_key", "ops_account", "ops_audit_log", "tenant_role", "tenant_role_permission",

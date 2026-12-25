@@ -6,6 +6,7 @@ import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,7 +18,8 @@ import org.springframework.stereotype.Component;
  * 행이 없으면 꺼진 것. 필수 모듈은 행과 상관없이 켠 것으로 본다(끌 수 없다, docs/saas-design.md 2.4).
  * tenant_module 은 고객사 단위 테이블이라 법인 조건이 없다(saas-design.md 2.1).
  * <p>읽기 전용(#428): 마지막으로 켜져 있던 날 다음 날부터 모듈 정책 {@code READONLY_DAYS}일 동안 조회만 된다. 기간이 끝나면
- * 꺼짐. 데이터는 어느 단계에서도 지우지 않는다(다시 켜면 그대로).
+ * 꺼짐. 데이터는 어느 단계에서도 지우지 않는다(다시 켜면 그대로). 예외: 모듈 정책 민감정보 '삭제'면 읽기 전용이 끝난 뒤
+ * 안내 7일을 거쳐 {@link SensitiveFields} 칸만 지운다(#432, ops.SensitivePurgeJob).
  */
 @Component
 public class DbTenantModuleResolver implements TenantModuleResolver {
@@ -92,6 +94,24 @@ public class DbTenantModuleResolver implements TenantModuleResolver {
             }
         }
         return out;
+    }
+
+    /**
+     * 그날 이미 꺼진(마지막 켜진 날이 지난) 모듈의 읽기 전용 마지막 날 = 마지막 켜진 날 + 기간(0일이면 마지막 켜진 날).
+     * 아직 켜져 있거나, 끈 날을 모르거나, 필수 모듈이면 null. 읽기 전용 기간 중이어도 돌려준다(#432 민감정보 삭제 안내).
+     */
+    public LocalDate readOnlyEnd(String tenantId, String moduleId, LocalDate date) {
+        if (tenantId == null || TenantModules.isRequired(moduleId)) {
+            return null;
+        }
+        List<LocalDate> lastOn = jdbc.query("SELECT enabled, started_at, ends_at, disabled_on FROM tenant_module"
+                + " WHERE tenant_id = ? AND module_id = ?", (rs, i) -> lastOnDay("Y".equals(rs.getString("enabled")),
+                        day(rs.getDate("started_at")), day(rs.getDate("ends_at")), day(rs.getDate("disabled_on"))),
+                tenantId, moduleId);
+        if (lastOn.isEmpty() || lastOn.get(0) == null || !date.isAfter(lastOn.get(0))) {
+            return null;
+        }
+        return lastOn.get(0).plusDays(Math.max(0, policies.policy(tenantId, moduleId).readOnlyDays()));
     }
 
     /**

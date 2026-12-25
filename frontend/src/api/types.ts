@@ -27,6 +27,8 @@ export interface AuthMe {
   options?: string[];
   /** 해지 뒤 읽기 전용 기간인 모듈 → 마지막 날(YYYY-MM-DD, #428). modules(켜짐)에는 없다 */
   readOnlyModules?: Record<string, string>;
+  /** 민감정보 삭제 안내 중인 모듈 → 지우는 날(YYYY-MM-DD, #432). 고객사 관리자에게만 값이 있다 */
+  sensitivePurges?: Record<string, string>;
   /** 무료체험(TRIAL) 고객사의 체험 종료 시각(서울, ISO, #178). 체험이 아니면 null */
   trialEndsAt?: string | null;
   /** 지원 전환 중이면 관리자·대상자 이름과 남은 시간(#197). 이때 나머지 값은 대상자 기준. 평소엔 null */
@@ -66,6 +68,8 @@ export interface SessionUser {
   modules?: string[];
   /** 읽기 전용 모듈 → 마지막 날(#428). 메뉴에 '읽기 전용'·남은 기간을 보이고 저장·추가 버튼(Actions primary)을 숨긴다 */
   readOnlyModules?: Record<string, string>;
+  /** 민감정보 삭제 안내(#432): 모듈 → 지우는 날. 고객사 관리자에게만 있고 화면 위 띠로 안내한다 */
+  sensitivePurges?: Record<string, string>;
   /** 고객사가 켠 모듈 하위 옵션(#283). 옵션 전용 메뉴·설정은 nav.ts optionEnabled 로 숨긴다 */
   options?: string[];
   /** 무료체험 종료 시각(#178). 체험 고객사만 값이 있고 화면 위 배너로 안내한다 */
