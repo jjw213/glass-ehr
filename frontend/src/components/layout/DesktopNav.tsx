@@ -5,6 +5,7 @@ import { useData, useStore } from '../../state/store';
 import { useSession } from '../../state/session';
 import { Avatar, cx } from '../ui';
 import { EnterSwitcher } from './EnterSwitcher';
+import { ReadOnlyTag, readOnlyLabel } from '../../state/readOnly';
 import { useMyPassword } from './MyPassword';
 
 export function DesktopNav() {
@@ -103,7 +104,7 @@ export function DesktopNav() {
               <button
                 className={cx('dock__btn', active && 'active', open && 'open')}
                 onClick={() => (single ? go(g.items[0].id) : setOpenMod((v) => (v === g.module.id ? null : g.module.id)))}
-                data-tip={single ? g.module.label : undefined}
+                data-tip={single ? g.module.label + (me.readOnlyModules?.[g.module.id] ? ` (${readOnlyLabel(me.readOnlyModules[g.module.id])})` : '') : undefined}
                 aria-label={g.module.label}
                 aria-haspopup={single ? undefined : 'menu'}
                 aria-expanded={single ? undefined : open}
@@ -114,7 +115,9 @@ export function DesktopNav() {
               </button>
               {open && (
                 <div className="dock__flyout" role="menu" aria-label={g.module.label}>
-                  <p className="dock__flyout-title">{g.module.label}</p>
+                  <p className="dock__flyout-title">
+                    {g.module.label} <ReadOnlyTag module={g.module.id} readOnlyModules={me.readOnlyModules} />
+                  </p>
                   {g.items.map((n) => (
                     <button
                       key={n.id}

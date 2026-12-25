@@ -209,6 +209,11 @@ class OpsTenantManageOracleTest {
         putModule(ops, "attendance", "{\"enabled\":false}").andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false));
         assertThat(audits("TENANT_MODULE_CHANGE")).isEqualTo(1);
+        // 날짜 없이 끄면 기존 시작일은 그대로, 끈 날만 오늘(#428: 읽기 전용 기간이 사라지지 않게).
+        assertThat(jdbc.queryForObject("SELECT TO_CHAR(started_at, 'YYYY-MM-DD') FROM tenant_module"
+                + " WHERE tenant_id = ? AND module_id = 'attendance'", String.class, tenant)).isEqualTo("2026-01-01");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tenant_module WHERE tenant_id = ?"
+                + " AND module_id = 'attendance' AND disabled_on IS NOT NULL", Integer.class, tenant)).isEqualTo(1);
         mvc.perform(get("/api/auth/me").cookie(customer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.modules").value(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.hasItem("attendance"))));

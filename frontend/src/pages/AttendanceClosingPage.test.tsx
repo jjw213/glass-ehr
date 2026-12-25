@@ -5,6 +5,7 @@ import { createMockAttendanceCloseApi, httpAttendanceCloseApi, recentMonths, val
 import { canAdvanceAttendanceClose, canRevertAttendanceClose, canViewAttendanceClose, navGroupsFor } from '../nav';
 import { AttendanceClosing, closingHref, readClosingQuery } from './AttendanceClosingPage';
 import { AttendanceMonthCloseTab } from './AttendanceMonthCloseTab';
+import { ReadOnlyCtx } from '../state/readOnly';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -184,6 +185,16 @@ describe('월 마감 탭', () => {
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === '급여 연계 자료')).toBe(false);
     await expect(createMockAttendanceCloseApi({ stage: 'REVIEW' }).payrollExport('2099-03', 'MINUTE', false)).rejects.toMatchObject({ status: 409 });
     await expect(createMockAttendanceCloseApi({ stage: 'CLOSED', payrollExport: false }).payrollExport('2099-03', 'MINUTE', false)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('근태 모듈이 읽기 전용이어도 급여 연계 자료 내려받기는 보인다(#428)', async () => {
+    await act(async () => root.render(
+      <ReadOnlyCtx.Provider value={{ module: 'attendance', until: '2099-12-31' }}>
+        <AttendanceMonthCloseTab api={createMockAttendanceCloseApi({ stage: 'CLOSED' })} toast={toast} permissions={ALL} month="2099-03" onMonth={() => {}} today="2099-04-10" saveFile={vi.fn()} />
+      </ReadOnlyCtx.Provider>,
+    ));
+    await flush();
+    expect(button(host, '급여 연계 자료')).toBeDefined();
   });
 
   it('되돌리기는 사유가 필수이고, 마감된 달에 급여가 입력 단계가 아니면 비활성 + 이유를 보인다', async () => {

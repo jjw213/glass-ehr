@@ -112,6 +112,7 @@ public class AttendanceRecordPolicyController {
     @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_ADMIN)
     @PostMapping("/coverage")
     @Screen(value = "attendanceRecordPolicies", action = ScreenAction.VIEW) // 저장 없는 적용 범위 계산(설계 3.4)
+    @com.glassehr.auth.ReadOnlyQuery // 읽기 전용 모듈에서도 적용 인원·겹침 조회(#428)
     public Coverage coverage(@RequestBody(required = false) CoverageRequest req, AuthUser user) {
         return service.coverage(user.enterCd(), req);
     }

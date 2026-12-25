@@ -82,6 +82,8 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     /** 구독하지 않은 모듈의 API(#154). */
     static final String MODULE_REJECT = "구독하지 않은 기능이에요";
+    /** 읽기 전용 모듈(해지 뒤 정책 기간, #428)의 쓰기 API. */
+    static final String MODULE_READ_ONLY_REJECT = "구독이 끝나 읽기 전용이에요. 조회와 내려받기만 할 수 있어요";
 
     private final AuthUserResolver resolver;
     private final PrivacyAccessLogger privacyLog;
@@ -189,6 +191,17 @@ public class AuthInterceptor implements HandlerInterceptor {
         return session != null && session.getAttribute(SESSION_LOGIN_ID) instanceof String id ? id : null;
     }
 
+    /**
+     * 읽기 전용 모듈에서 허용하는 조회인가(#428). GET·HEAD 는 조회({@link ChangesState} 가 붙은 것 빼고), 그 밖의 메서드는
+     * {@link ReadOnlyQuery} 가 붙은 것만 조회.
+     */
+    static boolean isQuery(HttpServletRequest req, HandlerMethod hm) {
+        if (!changesState(req)) {
+            return !hm.hasMethodAnnotation(ChangesState.class);
+        }
+        return hm.hasMethodAnnotation(ReadOnlyQuery.class);
+    }
+
     private static boolean changesState(HttpServletRequest req) {
         String m = req.getMethod();
         return !("GET".equals(m) || "HEAD".equals(m) || "OPTIONS".equals(m));
@@ -289,16 +302,28 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
         // 고객사가 구독하지 않은 모듈의 API 는 서버에서 막는다(#154, docs/saas-design.md 2.4 — 메뉴만 숨기지 않는다).
         // 모듈 하위 옵션(#283)도 같은 응답으로 막는다. 옵션 목록은 부모 모듈이 꺼지면 이미 빠져 있다.
+        // 읽기 전용 모듈(#428, 해지 뒤 정책 기간)은 조회만 허용하고 쓰기는 안내 문구와 함께 403. 옵션은 부모가 읽기 전용이면 꺼진 것.
         String module = moduleOf(hm);
         String option = optionOf(hm);
-        if ((module != null && !modules.enabledModules(user.tenantId()).contains(module))
-                || (option != null && !modules.enabledOptions(user.tenantId()).contains(option))) {
+        String moduleReject = null;
+        if (module != null && !modules.enabledModules(user.tenantId()).contains(module)) {
+            boolean readOnly = modules.readOnlyModules(user.tenantId()).containsKey(module);
+            if (!readOnly) {
+                moduleReject = MODULE_REJECT;
+            } else if (!isQuery(req, hm)) {
+                moduleReject = MODULE_READ_ONLY_REJECT;
+            }
+        }
+        if (moduleReject == null && option != null && !modules.enabledOptions(user.tenantId()).contains(option)) {
+            moduleReject = MODULE_REJECT;
+        }
+        if (moduleReject != null) {
             if (audit != null) {
                 privacyLog.log(user, targetEmpId(req), audit.item(), audit.action(), PrivacyAccessLog.Result.DENIED,
                         req.getRequestURI());
             }
             recordRejected(user, req, HttpStatus.FORBIDDEN, false);
-            return reject(res, HttpStatus.FORBIDDEN, MODULE_REJECT);
+            return reject(res, HttpStatus.FORBIDDEN, moduleReject);
         }
         // 전환 중 막는 동작은 권한 검사 바로 앞 이 한 곳에서 막는다(설계 3.2). 화면 버튼 비활성화는 보조다.
         if (user.support() != null && blockedDuringSupport(hm)) {

@@ -63,7 +63,7 @@ public class OpsConsoleController {
     public record StatusRequest(String status, LocalDateTime trialEndsAt, String reason) {
     }
 
-    /** 모듈 켜기/끄기 요청. startedAt 이 없으면 오늘. */
+    /** 모듈 켜기/끄기 요청. startedAt 이 없으면 기존 시작일, 처음이면 오늘. */
     public record ModuleRequest(Boolean enabled, LocalDate startedAt, LocalDate endsAt) {
     }
 

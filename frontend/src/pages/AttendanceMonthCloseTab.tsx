@@ -255,7 +255,7 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
             title="확정본"
             sub={confirmed ? `${confirmed.closeSeq}차 · ${at(confirmed.closedAt)}` : '불러오는 중…'}
             right={canPayrollExport && (
-              <Actions primary={<button type="button" className="btn btn--primary" disabled={exporting} onClick={() => void doPayrollExport()}>급여 연계 자료</button>} />
+              <Actions queryPrimary primary={<button type="button" className="btn btn--primary" disabled={exporting} onClick={() => void doPayrollExport()}>급여 연계 자료</button>} />
             )}
           />
           {canPayrollExport && (

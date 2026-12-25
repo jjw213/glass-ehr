@@ -205,10 +205,10 @@ public class MenuService {
 
     // ---- 사용자 API ----
 
-    /** 로그인 사용자의 메뉴(숨김·꺼진 모듈·조회 권한 없는 화면 제외, #247). */
+    /** 로그인 사용자의 메뉴(숨김·꺼진 모듈·조회 권한 없는 화면 제외, #247). 읽기 전용 모듈(#428)의 화면은 보인다. */
     @Transactional(readOnly = true)
     public MyMenu myMenu(AuthUser user) {
-        return toMyMenu(load(user.enterCd()), modules.enabledModules(user.tenantId()),
+        return toMyMenu(load(user.enterCd()), modules.visibleModules(user.tenantId()),
                 s -> user.can(s, ScreenAction.VIEW));
     }
 
