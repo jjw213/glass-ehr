@@ -64,8 +64,8 @@ public class AppUserAdminService {
         }
     }
 
-    /** 목록 한 행. 계정이 없으면 loginId 이하가 null, 사원이 없는 계정이면 empId 이하가 null. */
     /**
+     * 목록 한 행. 계정이 없으면 loginId 이하가 null, 사원이 없는 계정이면 empId 이하가 null.
      * autoCreated = 입사 때 자동으로 만든 계정, autoBlock = 자동으로 막은 이유(BEFORE_HIRE 입사일 전·RETIRED 퇴직, #445),
      * firstPasswordNeeded = 담당자가 첫 비밀번호를 안내해야 함(자동 계정인데 메일을 못 보냈고 아직 비밀번호가 없음).
      */

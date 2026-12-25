@@ -100,6 +100,10 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'DOC_LOGO_HR_CARD', label: '인사기록카드 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
   { key: 'DOC_SEAL_HR_CARD', label: '인사기록카드 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 0 },
   { key: 'DOC_SEAL_SELF_ISSUE', label: '셀프 발급에 직인 포함(1=포함, 0=담당자 발급에만)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  // #445: 입사·퇴직 때 로그인 계정 처리. 서버 EnterSettingKey.HR_ACCOUNT_* 와 같은 값.
+  { key: 'HR_ACCOUNT_AUTO_CREATE', label: '입사 시 로그인 계정 자동 만들기(1=켬, 0=끔)', group: '인사', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'HR_ACCOUNT_LOGIN_ID_RULE', label: '자동 계정 아이디(0=사번, 1=회사 이메일 앞부분)', group: '인사', unit: '', min: 0, max: 1, defaultValue: 0 },
+  { key: 'HR_ACCOUNT_RETIRE_ACTION', label: '퇴직 시 계정(0=퇴직일 다음 날 사용 중지, 1=직접 처리)', group: '인사', unit: '', min: 0, max: 1, defaultValue: 0 },
 ];
 
 /** 데모 모드·테스트용 메모리 구현. today 기준으로 오늘 값을 고른다. */

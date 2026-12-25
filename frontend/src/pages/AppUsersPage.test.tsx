@@ -131,6 +131,24 @@ describe('AppUserManager', () => {
     expect(document.body.textContent).toContain('Mock-Reset-2');
   });
 
+  it('자동으로 만든 계정과 퇴직으로 막힌 계정을 표시한다 (#445)', async () => {
+    const api = createMockAppUserApi({ rows: [
+      { empId: 8, empNo: 'E008', empName: '가짜자동', deptName: null, empStatus: 'ACTIVE', loginId: 'E008', active: true, locked: false, lastLoginAt: null, passwordMustChange: false, roles: [], autoCreated: true, autoBlock: null, firstPasswordNeeded: true },
+      { empId: 9, empNo: 'E009', empName: '가짜퇴사', deptName: null, empStatus: 'RETIRED', loginId: 'E009', active: false, locked: false, lastLoginAt: null, passwordMustChange: false, roles: [], autoCreated: false, autoBlock: 'RETIRED', firstPasswordNeeded: false },
+    ] });
+    render(api);
+    await flush();
+    act(() => button(host, '전체')!.click());
+    await flush();
+    const auto = rows(host).find((r) => r.textContent?.includes('가짜자동'))!;
+    expect(auto.textContent).toContain('자동으로 만듦');
+    expect(auto.textContent).toContain('첫 비밀번호 안내 필요');
+    expect(auto.textContent).not.toContain('퇴직으로 막힘');
+    const retired = rows(host).find((r) => r.textContent?.includes('가짜퇴사'))!;
+    expect(retired.textContent).toContain('퇴직으로 막힘');
+    expect(retired.textContent).not.toContain('자동으로 만듦');
+  });
+
   it('여러 명 결과는 한 번만 내려받는다', async () => {
     const api = createMockAppUserApi({ rows: [
       { empId: 5, empNo: 'E005', empName: '가짜오', deptName: null, empStatus: 'ACTIVE', loginId: null, active: null, locked: null, lastLoginAt: null, passwordMustChange: null, roles: [] },

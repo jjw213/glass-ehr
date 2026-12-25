@@ -68,7 +68,7 @@ public class EmployeeService {
     /** 신규 등록 때 로그인 계정 자동 만들기(#445). 단위 테스트처럼 주입하지 않으면 만들지 않는다. */
     private com.glassehr.auth.AccountAutoService accounts;
 
-    @Autowired
+    @Autowired(required = false)
     void setAccounts(com.glassehr.auth.AccountAutoService accounts) {
         this.accounts = accounts;
     }
