@@ -428,13 +428,16 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
 
     /**
      * 한 사원의 가져온 발령을 모두 지운 뒤 현재 정보를 한 번만 다시 맞춘다. 가져오기가 함께 만든 신규 사원(#447, new_hire_yn = Y)이면
-     * 현재 정보를 맞추는 대신 그 사원도 지운다. 가져온 뒤 계정·근태·계약·주민등록번호 등 다른 데이터가 그 사원을 가리키면 FK 가 막으므로
+     * 현재 정보를 맞추는 대신 그 사원도 지운다. 그 사원이 퇴직 처리돼 명부 보존기한이 남았으면 409 로 거부한다. 가져온 뒤
+     * 계정·근태·계약·주민등록번호 등 다른 데이터가 그 사원을 가리키면 FK 가 막으므로
      * 409 로 거부한다(그 데이터는 지우지 않는다). 사번 순번은 되돌리지 않는다(사원 가져오기 되돌리기·#446 과 같음).
      */
     private void undoEmployee(String enterCd, long empId, List<Long> apptIds,
             Function<String, DataImportException> conflict) {
-        jdbc.queryForList("SELECT emp_id FROM employee WHERE enter_cd = ? AND emp_id = ? FOR UPDATE", Long.class,
-                enterCd, empId);
+        // 사원 행을 잠그면서 퇴직 명부 보존기한이 남았는지 함께 본다(사원 가져오기 되돌리기와 같은 검사).
+        List<Integer> retained = jdbc.queryForList("SELECT CASE WHEN retire_date IS NOT NULL"
+                + " AND record_retention_until >= TRUNC(SYSDATE) THEN 1 ELSE 0 END"
+                + " FROM employee WHERE enter_cd = ? AND emp_id = ? FOR UPDATE", Integer.class, enterCd, empId);
         long newestImportedId = apptIds.stream().mapToLong(Long::longValue).max().orElseThrow();
         Integer later = jdbc.queryForObject("SELECT COUNT(*) FROM hr_appointment WHERE enter_cd = ? AND emp_id = ?"
                 + " AND appt_id > ?", Integer.class, enterCd, empId, newestImportedId);
@@ -444,6 +447,11 @@ public class AppointmentImportTarget implements ImportTarget<AppointmentImportTa
         boolean newHire = apptIds.stream().anyMatch(id -> jdbc.queryForList(
                 "SELECT new_hire_yn FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", String.class, enterCd, id)
                 .contains("Y"));
+        // 근로기준법 제42조: 근로자 명부는 보존기한(퇴직일 + legal_rate 보존 연수, EmployeeService.retire 가 저장)까지 보존한다.
+        // 퇴직 처리는 발령·참조 행을 만들지 않아 FK 로 막히지 않으므로, 보존기한이 남은 신규 사원은 지우지 않고 거부한다.
+        if (newHire && retained.contains(1)) {
+            throw conflict.apply("보존기한이 남은 퇴직 사원이라 되돌릴 수 없어요");
+        }
         try {
             for (long id : apptIds) {
                 jdbc.update("DELETE FROM hr_appointment WHERE enter_cd = ? AND appt_id = ?", enterCd, id);

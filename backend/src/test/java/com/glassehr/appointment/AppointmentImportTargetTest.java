@@ -351,6 +351,26 @@ class AppointmentImportTargetTest {
     }
 
     @Test
+    void 가져오기로_만든_신규_사원이_보존기한_남은_퇴직자면_되돌리지_않는다() {
+        when(jdbc.queryForList(startsWith("SELECT emp_id FROM hr_appointment"), eq(Long.class), eq("C001"), eq(9L)))
+                .thenReturn(List.of(50L));
+        when(jdbc.queryForList(startsWith("SELECT CASE WHEN retire_date"), eq(Integer.class), eq("C001"), eq(50L)))
+                .thenReturn(List.of(1));
+        when(jdbc.queryForList(startsWith("SELECT new_hire_yn"), eq(String.class), eq("C001"), eq(9L)))
+                .thenReturn(List.of("Y"));
+        when(jdbc.queryForObject(startsWith("SELECT COUNT(*) FROM hr_appointment"), eq(Integer.class), eq("C001"),
+                eq(50L), eq(9L))).thenReturn(0);
+
+        assertThatThrownBy(() -> target.undoBatch("C001", List.of(new UndoItem(3, 9L, "S01-2026-007 A-9")), ACTOR))
+                .isInstanceOfSatisfying(DataImportException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).contains("3행(S01-2026-007 A-9)").contains("보존기한");
+                });
+        verify(jdbc, never()).update(startsWith("DELETE FROM hr_appointment"), any(Object[].class));
+        verify(jdbc, never()).update(startsWith("DELETE FROM employee"), any(Object[].class));
+    }
+
+    @Test
     void 행별_오류_사례() {
         Preview p = svc.preview(target, "C001", file(
                 row("X9999", "HIRE", "2020-03-02", "10", "STAFF", ""),          // 없는 사번
