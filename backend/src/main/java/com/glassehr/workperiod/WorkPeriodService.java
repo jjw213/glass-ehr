@@ -63,6 +63,11 @@ public class WorkPeriodService {
         return view(user.enterCd(), kind, month);
     }
 
+    /** 단계 이력(오래된 순, 모듈 내부용: 정기 급여 차수 화면이 부른다 #416). 권한은 부르는 쪽이 본다. */
+    public List<HistRow> history(String enterCd, WorkPeriodKind kind, YearMonth month) {
+        return store.history(enterCd, kind, month);
+    }
+
     private PeriodView view(String enterCd, WorkPeriodKind kind, YearMonth month) {
         String stage = store.stage(enterCd, kind, month).orElse(kind.firstStage());
         return new PeriodView(kind, kind.label(), month, stage, kind.stages(), kind.isLocked(stage),

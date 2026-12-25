@@ -42,6 +42,13 @@ export interface PayRunSave {
 export interface PaySetting { startMonth: string | null }
 
 /** 저장 전 검사(서버 PayRunService 와 같은 기준). 통과하면 null, 아니면 문구. */
+/** 'YYYY-MM' 에 n 달을 더한다(차수 조회 기간). */
+export function addMonths(ym: string, n: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const t = y * 12 + (m - 1) + n;
+  return `${String(Math.floor(t / 12)).padStart(4, '0')}-${String((t % 12) + 1).padStart(2, '0')}`;
+}
+
 export function validatePayRun(f: PayRunSave, startMonth: string | null): string | null {
   if (!/^\d{4}-\d{2}$/.test(f.payMonth)) return '귀속월을 골라 주세요';
   if (startMonth && f.payMonth < startMonth) return `급여 시작 귀속월(${startMonth}) 전 달은 차수를 만들 수 없어요`;

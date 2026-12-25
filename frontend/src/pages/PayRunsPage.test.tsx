@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMockPayRunApi, validatePayRun, type PayRunSave } from '../api/payRuns';
+import { addMonths, createMockPayRunApi, validatePayRun, type PayRunSave } from '../api/payRuns';
 import { navGroupsFor } from '../nav';
 import { PayRunManager } from './PayRunsPage';
 
@@ -118,5 +118,27 @@ describe('PayRunManager', () => {
     expect(host.querySelectorAll('[aria-label="대상자 명단"] tbody tr')).toHaveLength(2);
     expect(host.textContent).toContain('휴직');
     expect(button(host, '계산(으)로 진행')!.disabled).toBe(false);
+  });
+
+  it('기본 조회 기간 밖 귀속월 차수도 조회 기간을 바꿔 다시 열 수 있다', async () => {
+    expect(addMonths('2099-01', -1)).toBe('2098-12');
+    expect(addMonths('2099-12', 1)).toBe('2100-01');
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2098-01' });
+    await api.create(save({ payMonth: '2098-01', runName: '오래된 정기', payDate: '2098-01-25' }));
+    await api.create(save({ payMonth: '2099-12', runName: '먼 정기', payDate: '2099-12-25' }));
+    act(() => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await flush();
+    // 기본: 다음 달(2099-04)까지 최근 12개월
+    expect(rows(host)).toHaveLength(0);
+    act(() => {
+      setValue(host.querySelector('[aria-label="조회 시작 귀속월"]') as HTMLInputElement, '2098-01');
+      setValue(host.querySelector('[aria-label="조회 끝 귀속월"]') as HTMLInputElement, '2099-12');
+    });
+    await flush();
+    expect(rows(host).map((r) => r.textContent)).toEqual([expect.stringContaining('먼 정기'), expect.stringContaining('오래된 정기')]);
+    act(() => button(rows(host)[0], '열기')!.click());
+    await flush();
+    expect(host.textContent).toContain('2099-12');
   });
 });

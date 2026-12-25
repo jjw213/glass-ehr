@@ -3,7 +3,7 @@ import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import {
-  CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, payRunApi, validatePayRun,
+  CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, payRunApi, validatePayRun,
   type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind,
 } from '../api/payRuns';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
@@ -37,7 +37,6 @@ const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
 const TABS = ['대상자', '점검', '단계 이력'] as const;
 type Tab = typeof TABS[number];
 const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
-
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
 interface Editing { id: number | null; form: PayRunSave; useRule: boolean }
 
@@ -60,14 +59,21 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // 조회 기간(귀속월). 기본은 서버 기본과 같은 다음 달까지 최근 12개월. 범위 밖 차수도 기간을 바꿔 열 수 있다.
+  const [range, setRange] = useState(() => {
+    const to = addMonths(day.slice(0, 7), 1);
+    return { from: addMonths(to, -12), to };
+  });
+  const rangeOk = /^\d{4}-\d{2}$/.test(range.from) && /^\d{4}-\d{2}$/.test(range.to) && range.from <= range.to;
 
   useEffect(() => {
+    if (!rangeOk) return undefined;
     let alive = true;
     setLoadError(null);
-    api.list().then((r) => { if (alive) setRuns(r); }, (e) => { if (alive) { setRuns([]); setLoadError(errText(e, '급여 차수를 불러오지 못했어요')); } });
+    api.list(range.from, range.to).then((r) => { if (alive) setRuns(r); }, (e) => { if (alive) { setRuns([]); setLoadError(errText(e, '급여 차수를 불러오지 못했어요')); } });
     api.setting().then((s) => { if (alive) setStartMonth(s.startMonth); }, () => { if (alive) setStartMonth(null); });
     return () => { alive = false; };
-  }, [api, reload]);
+  }, [api, reload, range.from, range.to, rangeOk]);
 
   const refresh = () => setReload((n) => n + 1);
   const open = async (id: number) => {
@@ -116,6 +122,10 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
       setEditing(null);
       setSelected(saved);
       toast('저장했어요');
+      // 조회 기간 밖 귀속월로 만들었으면 목록에 보이도록 기간을 넓힌다.
+      if (rangeOk && (saved.payMonth < range.from || saved.payMonth > range.to)) {
+        setRange((r) => ({ from: saved.payMonth < r.from ? saved.payMonth : r.from, to: saved.payMonth > r.to ? saved.payMonth : r.to }));
+      }
       refresh();
     } catch (ex) {
       setFormError(errText(ex, '저장하지 못했어요'));
@@ -179,9 +189,17 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             </Actions>
           }
         />
+        <div className="toolbar btn-row" role="group" aria-label="조회 기간" style={{ flexWrap: 'wrap' }}>
+          <input className="input" type="month" aria-label="조회 시작 귀속월" value={range.from}
+            onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} />
+          <span className="muted">~</span>
+          <input className="input" type="month" aria-label="조회 끝 귀속월" value={range.to}
+            onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} />
+        </div>
+        {!rangeOk && <p className="badge badge--red" role="alert">조회 시작 월이 끝 월보다 늦지 않게 골라 주세요</p>}
         {loadError && <p className="badge badge--red" role="alert">{loadError}</p>}
         <div className="section-stack">
-          {(runs ?? []).length === 0 ? <p className="muted code-empty">{runs ? '최근 12개월에 만든 차수가 없어요' : '불러오는 중이에요…'}</p> : (
+          {(runs ?? []).length === 0 ? <p className="muted code-empty">{runs ? `${range.from} ~ ${range.to} 에 만든 차수가 없어요` : '불러오는 중이에요…'}</p> : (
             <div className="table-wrap">
               <table className="code-table table--cards" aria-label="급여 차수 목록">
                 <thead><tr><th>귀속월·차수</th><th>종류</th><th>지급일</th><th>계산 방식</th><th>단계</th><th /></tr></thead>

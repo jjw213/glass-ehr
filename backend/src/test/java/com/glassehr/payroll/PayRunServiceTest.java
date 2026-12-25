@@ -74,6 +74,7 @@ class PayRunServiceTest {
         when(user.has(Permission.PAYROLL_CLOSE)).thenReturn(true);
         when(store.startMonth(ENTER)).thenReturn(Optional.of(YearMonth.of(2026, 10)));
         when(guard.stage(eq(ENTER), eq(PAY), any())).thenReturn("INPUT");
+        when(guard.lockStage(eq(ENTER), eq(PAY), any())).thenReturn("INPUT");
         when(guard.stage(eq(ENTER), eq(WorkPeriodKind.ATTENDANCE_MONTH), any())).thenReturn("OPEN");
         when(workPeriods.attendanceLinked(ENTER)).thenReturn(true);
         when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(emps);
@@ -136,9 +137,11 @@ class PayRunServiceTest {
 
     @Test
     void 정기_차수는_급여_월_단계에서_시작한다() {
-        when(guard.stage(ENTER, PAY, NOV)).thenReturn("CALCULATED");
+        // 급여 월 행을 잠그고 읽는다(급여 월 되돌리기와 엇갈려 단계가 어긋나지 않게).
+        when(guard.lockStage(ENTER, PAY, NOV)).thenReturn("CALCULATED");
         RunView regular = service.create(user, req("REGULAR", "11월 정기급여"));
         assertThat(regular.stage()).isEqualTo("CALCULATED");
+        verify(guard, never()).stage(ENTER, PAY, NOV);
         assertThat(regular.editable()).isFalse();
         // INPUT 이 아니면 명단을 만들지 않는다
         verify(store, never()).replaceTargets(any(), anyLong(), any());
@@ -243,6 +246,37 @@ class PayRunServiceTest {
         when(store.targets(ENTER, 1L)).thenReturn(List.of());
         assertThatThrownBy(() -> service.advance(user, 1L, "INPUT"))
                 .satisfies(t -> assertThat(status(t)).isEqualTo(HttpStatus.CONFLICT));
+        // 명단 수정과 같은 행 잠금을 잡은 뒤에 대상자 유무를 본다.
+        var order = org.mockito.Mockito.inOrder(store);
+        order.verify(store).lock(ENTER, 1L);
+        order.verify(store).targets(ENTER, 1L);
+    }
+
+    @Test
+    void 정기_차수_진행은_급여_월_행과_차수_행을_잠근_뒤_대상자를_본다() {
+        put(1L, "REGULAR", "INPUT");
+        when(store.targets(ENTER, 1L)).thenReturn(List.of());
+        assertThatThrownBy(() -> service.advance(user, 1L, "INPUT"))
+                .satisfies(t -> assertThat(status(t)).isEqualTo(HttpStatus.CONFLICT));
+        var order = org.mockito.Mockito.inOrder(guard, store);
+        order.verify(guard).lockStage(ENTER, PAY, NOV);
+        order.verify(store).lock(ENTER, 1L);
+        order.verify(store).targets(ENTER, 1L);
+        verify(workPeriods, never()).advance(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 정기_차수_단계_이력은_급여_월_이력을_최근_순으로_보인다() {
+        put(1L, "REGULAR", "INPUT");
+        when(workPeriods.history(ENTER, PAY, NOV)).thenReturn(List.of(
+                new com.glassehr.workperiod.WorkPeriodStore.HistRow(1L, "ADVANCE", "INPUT", "CALCULATED", null,
+                        "pay1", 9L, LocalDateTime.of(2026, 11, 20, 9, 0)),
+                new com.glassehr.workperiod.WorkPeriodStore.HistRow(2L, "REVERT", "CALCULATED", "INPUT", "정정",
+                        "pay2", 8L, LocalDateTime.of(2026, 11, 21, 9, 0))));
+        RunView v = service.detail(user, 1L);
+        assertThat(v.history()).extracting(h -> h.action() + ":" + h.reason() + ":" + h.actorLoginId())
+                .containsExactly("REVERT:정정:pay2", "ADVANCE:null:pay1");
+        verify(store, never()).history(any(), anyLong());
     }
 
     @Test

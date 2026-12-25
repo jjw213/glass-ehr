@@ -22,6 +22,7 @@ CREATE TABLE pay_setting (
     updated_at  TIMESTAMP(6)      DEFAULT SYSTIMESTAMP NOT NULL,
 
     CONSTRAINT pk_pay_setting PRIMARY KEY (enter_cd),
+    CONSTRAINT ck_pay_setting_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_pay_setting_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd)
 );
 
@@ -51,6 +52,7 @@ CREATE TABLE pay_run (
 
     CONSTRAINT pk_pay_run PRIMARY KEY (enter_cd, run_id),
     CONSTRAINT uq_pay_run_seq UNIQUE (enter_cd, pay_month, run_seq),
+    CONSTRAINT ck_pay_run_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_pay_run_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd)
 );
 
@@ -72,7 +74,9 @@ CREATE TABLE pay_run_hist (
     actor_emp_id   NUMBER(15),
     acted_at       TIMESTAMP(6)       DEFAULT SYSTIMESTAMP NOT NULL,
 
-    CONSTRAINT pk_pay_run_hist PRIMARY KEY (hist_id),
+    CONSTRAINT pk_pay_run_hist PRIMARY KEY (enter_cd, hist_id),
+    CONSTRAINT ck_pay_run_hist_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_run_hist_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_run_hist_run FOREIGN KEY (enter_cd, run_id) REFERENCES pay_run (enter_cd, run_id)
         ON DELETE CASCADE,
     -- 되돌리기는 사유 필수(공통 5.3).
@@ -95,6 +99,8 @@ CREATE TABLE pay_run_target (
         CONSTRAINT ck_pay_run_target_leave CHECK (on_leave_yn IN ('Y', 'N')),
 
     CONSTRAINT pk_pay_run_target PRIMARY KEY (enter_cd, run_id, emp_id),
+    CONSTRAINT ck_pay_run_target_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_run_target_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_run_target_run FOREIGN KEY (enter_cd, run_id) REFERENCES pay_run (enter_cd, run_id)
         ON DELETE CASCADE
 );

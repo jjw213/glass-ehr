@@ -162,7 +162,8 @@ public class PayRunService {
             throw PayrollInputException.conflict(month + " 정기 차수가 이미 있어요");
         }
         // 정기 차수는 급여 월 단계에서 시작한다(함께 움직임). 상여·기타는 INPUT.
-        String stage = REGULAR.equals(kind) ? guard.stage(enterCd, PAY, month) : INPUT;
+        // 급여 월 행을 잠그고 읽어, 근태·급여 마감 화면의 급여 월 진행·되돌리기와 줄 세운다(잠금 순서: 법인 → work_period).
+        String stage = REGULAR.equals(kind) ? guard.lockStage(enterCd, PAY, month) : INPUT;
         long id = store.insert(enterCd, new Run(0L, month, store.nextSeq(enterCd, month), kind, name, payDate, mode,
                 stage, rule, null), user.loginId());
         Run run = store.find(enterCd, id).orElseThrow();
@@ -210,16 +211,17 @@ public class PayRunService {
             throw PayrollInputException.forbidden("급여 차수 단계를 진행할 권한이 없어요");
         }
         String enterCd = user.enterCd();
-        Run run = find(enterCd, runId);
-        requireFrom(run, from);
-        if (INPUT.equals(run.stage()) && (run.targetsLoadedAt() == null || store.targets(enterCd, runId).isEmpty())) {
+        // 명단 수정(update·다시 불러오기)과 같은 잠금(work_period → pay_run 행)을 잡은 뒤 대상자 유무를 본다.
+        Run locked = lockRun(enterCd, runId);
+        requireFrom(locked, from);
+        if (INPUT.equals(locked.stage())
+                && (locked.targetsLoadedAt() == null || store.targets(enterCd, runId).isEmpty())) {
             throw PayrollInputException.conflict("대상자 명단이 비어 있어 진행할 수 없어요. 명단을 다시 불러와 주세요");
         }
-        if (REGULAR.equals(run.runKind())) {
+        if (REGULAR.equals(locked.runKind())) {
             // 정기 차수 = 급여 월 단계(work_period 잠금·근태 마감 검사·이력). 리스너가 pay_run.stage 를 맞춘다.
-            workPeriods.advance(enterCd, PAY, run.payMonth(), from, user.loginId(), user.empId());
+            workPeriods.advance(enterCd, PAY, locked.payMonth(), from, user.loginId(), user.empId());
         } else {
-            Run locked = lockCurrent(enterCd, runId, from);
             int i = STAGES.indexOf(locked.stage());
             if (i == STAGES.size() - 1) {
                 throw PayrollInputException.conflict("이미 마지막 단계(" + locked.stage() + ")예요");
@@ -273,8 +275,7 @@ public class PayRunService {
 
     /** 행을 잠그고 INPUT 단계인지 본다. 확정(또는 계산) 뒤에는 수정·삭제·다시 불러오기를 거부한다. */
     private Run lockEditable(String enterCd, long runId) {
-        Run run = store.lock(enterCd, runId)
-                .orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
+        Run run = lockRun(enterCd, runId);
         if (!INPUT.equals(run.stage())) {
             throw PayrollInputException.conflict("차수가 " + run.stage()
                     + " 단계라 고칠 수 없어요. 입력(INPUT) 단계로 되돌린 뒤 고쳐 주세요");
@@ -283,10 +284,22 @@ public class PayRunService {
     }
 
     private Run lockCurrent(String enterCd, long runId, String from) {
-        Run locked = store.lock(enterCd, runId)
-                .orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
+        Run locked = lockRun(enterCd, runId);
         requireFrom(locked, from);
         return locked;
+    }
+
+    /**
+     * 차수 행을 잠근다. 정기 차수는 먼저 그 귀속월 급여 월(work_period) 행을 잠가 급여 월 단계 변경과도 줄 세운다
+     * (잠금 순서 work_period → pay_run, {@link PayRunPeriodSync}와 같다). 종류·귀속월은 바뀌지 않으므로 먼저 읽어도 된다.
+     */
+    private Run lockRun(String enterCd, long runId) {
+        Run run = find(enterCd, runId);
+        if (REGULAR.equals(run.runKind())) {
+            guard.lockStage(enterCd, PAY, run.payMonth());
+        }
+        return store.lock(enterCd, runId)
+                .orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
     }
 
     private static void requireFrom(Run run, String from) {
@@ -377,7 +390,19 @@ public class PayRunService {
         TargetRule rule = run.targetRule() == null ? null : targets.fromJson(run.targetRule());
         return new RunView(run.runId(), run.payMonth(), run.runSeq(), run.runKind(), run.runName(), run.payDate(),
                 run.calcMode(), run.stage(), STAGES, INPUT.equals(run.stage()), rule, run.targetsLoadedAt(),
-                views.size(), views, checks(enterCd, run, rows), store.history(enterCd, run.runId()));
+                views.size(), views, checks(enterCd, run, rows), history(enterCd, run));
+    }
+
+    /** 단계 이력(최근 순). 정기 차수는 급여 월(work_period_hist) 이력, 상여·기타는 pay_run_hist. */
+    private List<Hist> history(String enterCd, Run run) {
+        if (!REGULAR.equals(run.runKind())) {
+            return store.history(enterCd, run.runId());
+        }
+        List<Hist> out = new ArrayList<>(workPeriods.history(enterCd, PAY, run.payMonth()).stream()
+                .map(h -> new Hist(h.action(), h.fromStage(), h.toStage(), h.reason(), h.actorLoginId(), h.actedAt()))
+                .toList());
+        java.util.Collections.reverse(out);
+        return out;
     }
 
     /**
