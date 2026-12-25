@@ -323,9 +323,11 @@ final class PayCalcEngine {
                 minutes += r.quantity() == null ? 0 : r.quantity();
             }
             BigDecimal pct = (p.includesBase ? HUNDRED : BigDecimal.ZERO).add(rates.pct(p));
-            // 분 ÷ 60 = 시간(공통 2.3) × 통상시급 × (100% + 가산율). 곱셈을 모두 마친 뒤 한 번만 원 단위 처리(설계 4.2).
-            BigDecimal raw = BigDecimal.valueOf(minutes).multiply(ordinaryHourly).multiply(pct)
-                    .divide(SIXTY.multiply(HUNDRED), SCALE, RoundingMode.HALF_UP);
+            // 분 ÷ 60 × 통상시급(= 월 통상임금 × 60 ÷ 월 기준분, 시행령 제6조 제2항 제4호) × (100% + 가산율)
+            // = 월 통상임금 × 분 × 배율 ÷ (월 기준분 × 100). 시급을 먼저 나누면 순환소수 오차가 남으므로 곱셈을 모두 마친 뒤
+            // 나눗셈 한 번으로 계산한다(설계 4.2, legal-fixtures payroll-overtime-premium.csv fractional_hourly).
+            BigDecimal raw = ordinaryMonthly.multiply(BigDecimal.valueOf(minutes)).multiply(pct)
+                    .divide(BigDecimal.valueOf(emp.monthlyStdMinutes()).multiply(HUNDRED), SCALE, RoundingMode.HALF_UP);
             String basis = minutes + "분 ÷ 60 × 통상시급 " + plain(ordinaryHourly.setScale(2, RoundingMode.HALF_UP))
                     + "원(월 통상임금 " + plain(ordinaryMonthly) + "원 ÷ " + plain(BigDecimal.valueOf(emp.monthlyStdMinutes())
                     .divide(SIXTY, 2, RoundingMode.HALF_UP)) + "시간) × " + plain(pct) + "%";
