@@ -1,0 +1,278 @@
+package com.glassehr.auth;
+
+import com.glassehr.menu.MenuChangeLog;
+import com.glassehr.message.MessageRepository;
+import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingService;
+import java.sql.Date;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.session.FindByIndexNameSessionRepository;
+import org.springframework.session.Session;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+/**
+ * 입사 때 로그인 계정 자동 만들기·퇴직 때 자동 막기(#445). 법인 설정(회사 설정 &gt; 인사)으로 켜고 끈다.
+ * <ul>
+ *   <li>만들기({@link #onHired}): 입사 발령 확정·인사정보 신규 등록 때. 설정 {@link EnterSettingKey#HR_ACCOUNT_AUTO_CREATE}
+ *       이 꺼졌거나, 그 사원 계정이 이미 있거나, 퇴직자면 건너뛴다. 아이디는 {@link EnterSettingKey#HR_ACCOUNT_LOGIN_ID_RULE}
+ *       (사번 / 회사 이메일 앞부분 — 이메일이 없으면 사번). 아이디가 이미 쓰이거나 쓸 수 없으면 만들지 않고 담당자에게 알린다.
+ *       입사일이 오늘 뒤면 사용 안 함(BEFORE_HIRE)으로 만들고 입사일에 {@link #reconcile}이 켠다.</li>
+ *   <li>첫 비밀번호 안내는 계정 관리 화면(#444)과 같은 경로: SSO 강제면 안내 없음, 회사 이메일·메일 발송이 되면 설정 링크
+ *       메일(트랜잭션이 끝난 뒤 발송), 아니면 비밀번호 없이 두고 담당자(인사 역할)에게 '첫 비밀번호 안내 필요' 메시지 —
+ *       담당자가 계정 관리 화면의 비밀번호 초기화로 임시 비밀번호를 준다. 비밀번호·토큰은 여기서 남기지 않는다.</li>
+ *   <li>맞추기({@link #reconcile}): 발령 확정 뒤와 매일 발령 반영 뒤({@code AppointmentDailySync}). 사원 재직상태는 퇴직일
+ *       당일까지 재직이고 다음 날 퇴직이 된다(AppointmentHistory). 퇴직이면 설정 {@link EnterSettingKey#HR_ACCOUNT_RETIRE_ACTION}
+ *       = 0 일 때 사용 중지(RETIRED)하고 세션을 끊는다. 퇴직으로 막힌 계정은 복직·재입사·퇴직 취소로 재직 상태가 되면 다시 켠다
+ *       (새 사번 재입사는 새 사원이라 {@link #onHired}가 새 계정을 만든다). 관리자가 직접 바꾼 계정은 건드리지 않는다.</li>
+ *   <li>변경은 {@link MenuChangeLog}(APP_USER)에 주체 SYSTEM 으로 남긴다.</li>
+ * </ul>
+ */
+@Service
+public class AccountAutoService {
+
+    private static final Logger log = LoggerFactory.getLogger(AccountAutoService.class);
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    static final String BEFORE_HIRE = "BEFORE_HIRE";
+    static final String RETIRED = "RETIRED";
+    static final String SYSTEM_ACTOR = "SYSTEM";
+    static final String MSG_KIND = "ACCOUNT_NOTICE";
+
+    public enum Outcome { CREATED, CREATED_BEFORE_HIRE, OFF, EXISTS, RETIRED_EMP, LOGIN_ID_TAKEN }
+
+    record Emp(long empId, String empNo, String empName, String status, LocalDate hireDate, String workEmail) {
+    }
+
+    private record Account(String loginId, boolean active, String blockCode) {
+    }
+
+    /** 감사 기록 값. 비밀번호·토큰·메일 주소 없음. */
+    record AutoSnap(String loginId, Long empId, boolean active, String reason) {
+    }
+
+    private final JdbcTemplate jdbc;
+    private final AppUserRepository users;
+    private final EnterSettingService settings;
+    private final PasswordResetService resets;
+    private final PasswordResetMailer mailer;
+    private final MessageRepository messages;
+    private final MenuChangeLog changes;
+    private final ObjectProvider<FindByIndexNameSessionRepository<? extends Session>> sessions;
+    private final Clock clock;
+
+    @Autowired
+    public AccountAutoService(JdbcTemplate jdbc, AppUserRepository users, EnterSettingService settings,
+            PasswordResetService resets, PasswordResetMailer mailer, MessageRepository messages, MenuChangeLog changes,
+            ObjectProvider<FindByIndexNameSessionRepository<? extends Session>> sessions) {
+        this(jdbc, users, settings, resets, mailer, messages, changes, sessions, Clock.system(SEOUL));
+    }
+
+    AccountAutoService(JdbcTemplate jdbc, AppUserRepository users, EnterSettingService settings,
+            PasswordResetService resets, PasswordResetMailer mailer, MessageRepository messages, MenuChangeLog changes,
+            ObjectProvider<FindByIndexNameSessionRepository<? extends Session>> sessions, Clock clock) {
+        this.jdbc = jdbc;
+        this.users = users;
+        this.settings = settings;
+        this.resets = resets;
+        this.mailer = mailer;
+        this.messages = messages;
+        this.changes = changes;
+        this.sessions = sessions;
+        this.clock = clock.withZone(SEOUL);
+    }
+
+    /** 입사(발령 확정·신규 등록) 때 계정을 자동으로 만든다. 호출자 트랜잭션 안에서 부른다. */
+    @Transactional
+    public Outcome onHired(String enterCd, long empId) {
+        if (settings.valueToday(enterCd, EnterSettingKey.HR_ACCOUNT_AUTO_CREATE) != 1) {
+            return Outcome.OFF;
+        }
+        Optional<Emp> found = employee(enterCd, empId);
+        if (found.isEmpty() || RETIRED.equals(found.get().status())) {
+            return Outcome.RETIRED_EMP;
+        }
+        Emp e = found.get();
+        if (account(enterCd, empId).isPresent()) {
+            return Outcome.EXISTS;
+        }
+        String loginId = loginId(enterCd, e);
+        if (loginId == null || users.find(enterCd, loginId).isPresent()) {
+            notifyManagers(enterCd, e, "[로그인 계정 자동 만들기 못 함] " + e.empName() + "(" + e.empNo()
+                    + ")의 아이디로 쓸 값" + (loginId == null ? "이 올바르지 않아" : "(" + loginId + ")을 이미 다른 계정이 써서")
+                    + " 계정을 자동으로 만들지 못했어요. 시스템관리 > 로그인 계정에서 다른 아이디로 만들어 주세요.");
+            return Outcome.LOGIN_ID_TAKEN;
+        }
+        LocalDate today = LocalDate.now(clock);
+        boolean beforeHire = e.hireDate().isAfter(today);
+        jdbc.update("INSERT INTO app_user (enter_cd, login_id, emp_id, active_yn, password_must_change_yn,"
+                + " auto_created_yn, auto_block_code) VALUES (?, ?, ?, ?, 'N', 'Y', ?)", enterCd, loginId, empId,
+                beforeHire ? "N" : "Y", beforeHire ? BEFORE_HIRE : null);
+        record(enterCd, loginId, null, new AutoSnap(loginId, empId, !beforeHire, beforeHire ? BEFORE_HIRE : "HIRE"));
+        if (beforeHire) {
+            return Outcome.CREATED_BEFORE_HIRE;
+        }
+        firstPassword(enterCd, e, loginId);
+        return Outcome.CREATED;
+    }
+
+    /**
+     * 사원 계정을 지금 재직 상태에 맞춘다(입사일 도래 사용, 퇴직 사용 중지·세션 종료, 복직·재입사 다시 사용).
+     *
+     * @return 바꿨으면 true
+     */
+    @Transactional
+    public boolean reconcile(String enterCd, long empId) {
+        Optional<Account> acc = accountForUpdate(enterCd, empId);
+        if (acc.isEmpty()) {
+            return false;
+        }
+        Optional<Emp> found = employee(enterCd, empId);
+        if (found.isEmpty()) {
+            return false;
+        }
+        Account a = acc.get();
+        Emp e = found.get();
+        boolean retired = RETIRED.equals(e.status());
+        LocalDate today = LocalDate.now(clock);
+        if (BEFORE_HIRE.equals(a.blockCode()) && !retired && !e.hireDate().isAfter(today)) {
+            setActive(enterCd, a, empId, true, null, "HIRE_DATE");
+            firstPassword(enterCd, e, a.loginId());
+            return true;
+        }
+        if (RETIRED.equals(a.blockCode()) && !retired) {
+            setActive(enterCd, a, empId, true, null, "REHIRED");
+            return true;
+        }
+        if (retired && a.active()
+                && settings.valueToday(enterCd, EnterSettingKey.HR_ACCOUNT_RETIRE_ACTION) == 0) {
+            setActive(enterCd, a, empId, false, RETIRED, RETIRED);
+            afterCommit(() -> AdminPasswordResetController.endSessions(sessions, enterCd, a.loginId()));
+            return true;
+        }
+        return false;
+    }
+
+    private void setActive(String enterCd, Account a, long empId, boolean active, String block, String reason) {
+        jdbc.update("UPDATE app_user SET active_yn = ?, auto_block_code = ? WHERE enter_cd = ? AND login_id = ?",
+                active ? "Y" : "N", block, enterCd, a.loginId());
+        record(enterCd, a.loginId(), new AutoSnap(a.loginId(), empId, a.active(), a.blockCode()),
+                new AutoSnap(a.loginId(), empId, active, reason));
+    }
+
+    /** 첫 비밀번호 안내(계정 관리 화면 #444 와 같은 판정). */
+    private void firstPassword(String enterCd, Emp e, String loginId) {
+        String tenantId = tenantOf(enterCd);
+        if (!resets.passwordAllowed(tenantId, enterCd, loginId)) {
+            return; // #205 SSO 강제: 회사 계정으로 로그인한다.
+        }
+        Optional<PasswordResetMailer.Mail> mail = resets.setupMail(tenantId, enterCd, loginId, e.empId());
+        if (mail.isPresent()) {
+            PasswordResetMailer.Mail m = mail.get();
+            afterCommit(() -> mailer.sendAsync(m));
+            return;
+        }
+        jdbc.update("UPDATE app_user SET first_pw_notice_yn = 'Y' WHERE enter_cd = ? AND login_id = ?", enterCd, loginId);
+        notifyManagers(enterCd, e, "[첫 비밀번호 안내 필요] " + e.empName() + "(" + e.empNo() + ")의 로그인 계정(아이디 "
+                + loginId + ")을 자동으로 만들었어요. 회사 이메일이 없거나 메일 발송이 꺼져 있어 안내 메일을 보내지 못했어요. "
+                + "시스템관리 > 로그인 계정에서 비밀번호 초기화로 임시 비밀번호를 만들어 본인에게 전해 주세요.");
+    }
+
+    /**
+     * 담당자(인사 역할, 사용 중 계정)에게 시스템 메시지. 1:1 대화방은 두 사원이어야 하므로 그 사원과의 방에 그 사원 이름으로
+     * 남긴다(본문에 비밀번호·토큰 없음). 알림 실패로 입사 처리를 막지 않는다.
+     */
+    private void notifyManagers(String enterCd, Emp e, String body) {
+        Set<Long> to = new TreeSet<>(users.findActiveEmpIdsWithRole(enterCd, AuthUser.ROLE_HR));
+        to.remove(e.empId());
+        LocalDateTime now = LocalDateTime.now(clock);
+        for (long hr : to) {
+            try {
+                long thread = messages.findOrCreateDirectThread(enterCd, hr, e.empId());
+                messages.insertSystemMessage(enterCd, thread, e.empId(), body, now, MSG_KIND, e.empId());
+            } catch (RuntimeException ex) {
+                log.warn("계정 안내 알림 실패 enterCd={} empId={}: {}", enterCd, e.empId(), ex.getClass().getSimpleName());
+            }
+        }
+    }
+
+    /** 아이디 규칙. 쓸 수 없는 값이면 null. */
+    String loginId(String enterCd, Emp e) {
+        String id = e.empNo();
+        if (settings.valueToday(enterCd, EnterSettingKey.HR_ACCOUNT_LOGIN_ID_RULE) == 1 && e.workEmail() != null) {
+            int at = e.workEmail().indexOf('@');
+            String local = (at < 0 ? e.workEmail() : e.workEmail().substring(0, at)).strip();
+            if (!local.isEmpty()) {
+                id = local;
+            }
+        }
+        if (id == null || id.isEmpty() || id.length() > AppUserAdminService.MAX_LOGIN_ID
+                || id.chars().anyMatch(Character::isWhitespace) || !AppUserAdminService.pathSafe(id)) {
+            return null;
+        }
+        return id;
+    }
+
+    private Optional<Emp> employee(String enterCd, long empId) {
+        List<Emp> rows = jdbc.query("SELECT emp_id, emp_no, emp_name, emp_status, hire_date, work_email FROM employee"
+                + " WHERE enter_cd = ? AND emp_id = ?", (rs, i) -> {
+                    Date hire = rs.getDate(5);
+                    return new Emp(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                            hire == null ? null : hire.toLocalDate(), rs.getString(6));
+                }, enterCd, empId);
+        return rows.stream().findFirst();
+    }
+
+    private Optional<Account> account(String enterCd, long empId) {
+        return accountRows("SELECT login_id, active_yn, auto_block_code FROM app_user WHERE enter_cd = ? AND emp_id = ?",
+                enterCd, empId);
+    }
+
+    private Optional<Account> accountForUpdate(String enterCd, long empId) {
+        return accountRows("SELECT login_id, active_yn, auto_block_code FROM app_user WHERE enter_cd = ? AND emp_id = ?"
+                + " FOR UPDATE", enterCd, empId);
+    }
+
+    private Optional<Account> accountRows(String sql, String enterCd, long empId) {
+        return jdbc.query(sql, (rs, i) -> new Account(rs.getString(1), "Y".equals(rs.getString(2)), rs.getString(3)),
+                enterCd, empId).stream().findFirst();
+    }
+
+    private String tenantOf(String enterCd) {
+        return jdbc.query("SELECT tenant_id FROM enter_company WHERE enter_cd = ?", (rs, i) -> rs.getString(1), enterCd)
+                .stream().findFirst().orElse(null);
+    }
+
+    private void record(String enterCd, String loginId, AutoSnap before, AutoSnap after) {
+        AuthUser system = new AuthUser(tenantOf(enterCd), enterCd, enterCd, SYSTEM_ACTOR, null, Set.of(), Set.of(),
+                Set.of(), null);
+        changes.record(system, MenuChangeLog.APP_USER, loginId, before, after);
+    }
+
+    /** 트랜잭션이 커밋된 뒤 실행(메일·세션 종료). 트랜잭션 밖이면 바로. */
+    private static void afterCommit(Runnable r) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    r.run();
+                }
+            });
+        } else {
+            r.run();
+        }
+    }
+}

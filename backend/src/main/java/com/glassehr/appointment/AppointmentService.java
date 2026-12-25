@@ -98,6 +98,14 @@ public class AppointmentService {
         this.hires = hires;
     }
 
+    /** 입사·퇴직 때 로그인 계정 처리(#445). 기존 단위 테스트처럼 주입하지 않으면 계정을 건드리지 않는다. */
+    private com.glassehr.auth.AccountAutoService accounts;
+
+    @Autowired
+    void setAccounts(com.glassehr.auth.AccountAutoService accounts) {
+        this.accounts = accounts;
+    }
+
     @Autowired
     public AppointmentService(HrAppointmentRepository appointments, HrAppointmentCancelRepository cancels,
             EmployeeRepository employees, CommonCodeRepository codes, OrgDeptRepository depts,
@@ -352,7 +360,16 @@ public class AppointmentService {
         }
         a.confirm(c, now());
         appointments.saveAndFlush(a);
+        boolean hire = link.isEmpty() && storedType(enterCd, a) == AppointmentType.HIRE;
+        long empId = e.getEmpId();
         apply(e);
+        if (accounts != null) {
+            // #445: 입사 발령 확정이면 계정을 자동으로 만들고(법인 설정), 퇴직·복직·재입사·취소로 바뀐 재직 상태에 계정을 맞춘다.
+            if (hire) {
+                accounts.onHired(enterCd, empId);
+            }
+            accounts.reconcile(enterCd, empId);
+        }
         events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.APPOINTMENT_CONFIRMED, apptId, e.getEmpId()));
         return view(a);
     }

@@ -78,6 +78,10 @@ public class AppUser {
     @Column(name = "password_must_change_yn", nullable = false, length = 1)
     private boolean passwordMustChange;
 
+    // V136(#445). 자동으로 막아 둔 이유(BEFORE_HIRE·RETIRED). 관리자가 직접 사용 여부를 바꾸면 지운다(관리자 결정이 우선).
+    @Column(name = "auto_block_code", length = 20)
+    private String autoBlockCode;
+
     protected AppUser() {
     }
 
@@ -156,6 +160,11 @@ public class AppUser {
     /** 관리자가 사용 중지·다시 사용(#444). 사용 중지 계정은 로그인과 세션 요청이 거부된다(LoginService·AuthUserResolver). */
     void setActive(boolean active) {
         this.active = active;
+        this.autoBlockCode = null;
+    }
+
+    String getAutoBlockCode() {
+        return autoBlockCode;
     }
 
     public String getEnterCd() {

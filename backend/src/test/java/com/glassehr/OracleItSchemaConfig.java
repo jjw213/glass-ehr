@@ -891,6 +891,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V134__hr_appointment_new_hire.sql"))
                     .execute(dataSource);
         }
+        Integer autoAccount = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'APP_USER' AND column_name = 'AUTO_BLOCK_CODE'", Integer.class);
+        if (autoAccount == null || autoAccount == 0) {
+            // #445: 자동 계정 표시·자동으로 막은 이유·첫 비밀번호 안내 필요, 계정 안내 메시지 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V136__app_user_auto.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
