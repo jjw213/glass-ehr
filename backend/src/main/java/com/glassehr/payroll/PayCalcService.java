@@ -128,16 +128,11 @@ public class PayCalcService {
         List<PayItemStore.Row> versions = items.list(enterCd).stream()
                 .filter(r -> PayItemService.PAY.equals(r.itemKind()) && r.use() && r.covers(day)).toList();
         List<Item> calcItems = new ArrayList<>();
-        List<PayCalcEngine.Warning> common = new ArrayList<>();
         boolean needRates = versions.stream().anyMatch(r -> r.premiumKind() != null);
         Optional<Rates> rates = needRates ? rates(enterCd, day) : Optional.empty();
         for (PayItemStore.Row r : versions) {
-            if (r.premiumKind() != null && rates.isEmpty()) {
-                // 값을 지어내지 않는다: 가산율(legal_rate)·상시근로자 수(법인 설정)가 없으면 0 대신 경고.
-                common.add(new PayCalcEngine.Warning(r.itemCode(), "RATE_MISSING",
-                        "가산수당 기준(가산율 legal_rate 또는 상시근로자 수 설정)이 없어 이 항목을 계산하지 않았어요"));
-                continue;
-            }
+            // 가산율·상시근로자 수가 없어도 가산수당 항목은 의존 그래프에 남긴다. 빼면 이 항목을 ITEM_ 으로 참조하는 식까지
+            // 미등록 참조가 되어 순서 계산 전체가 실패한다. 엔진이 이 항목과 그 의존 항목만 보류한다(이슈 #417 리뷰).
             calcItems.add(item(r));
         }
         Map<String, NontaxLimit> baseLimits = new HashMap<>();
@@ -171,7 +166,7 @@ public class PayCalcService {
         long version = store.nextVersion(enterCd, runId);
         store.deleteRun(enterCd, runId);
         for (Target t : targets) {
-            List<PayCalcEngine.Warning> extra = new ArrayList<>(common);
+            List<PayCalcEngine.Warning> extra = new ArrayList<>();
             Long wage = null;
             String wageBasis = null;
             Optional<Wage> w = empInfo.wages(enterCd, t.empId()).stream().filter(x -> x.covers(day)).findFirst();

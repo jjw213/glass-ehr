@@ -327,6 +327,11 @@ final class PayCalcEngine {
 
         private void premium(Item it) {
             Premium p = it.premium();
+            if (rates == null) {
+                // 값을 지어내지 않는다: 가산율(legal_rate)·상시근로자 수(법인 설정)가 없으면 0 대신 이 항목만 보류한다.
+                fail(it, "RATE_MISSING", "가산수당 기준(가산율 legal_rate 또는 상시근로자 수 설정)이 없어 이 항목을 계산하지 않았어요");
+                return;
+            }
             List<Ledger> rows = rows(p.input.name());
             if (rows.isEmpty()) {
                 fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 그 달 원장에 " + p.input.name() + " 입력이 없어요");

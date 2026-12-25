@@ -186,6 +186,7 @@ export function createMockPayRunApi(): PayRunApi {
       const r = find(id);
       editableOrThrow(r);
       load(r);
+      calc.delete(id); // 서버처럼 대상자를 바꾸면 계산 결과도 지운다(결과 ON DELETE CASCADE)
       return withChecks(r);
     },
     async advance(id, from) {

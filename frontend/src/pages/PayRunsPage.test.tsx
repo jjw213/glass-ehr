@@ -133,6 +133,22 @@ describe('PayRunManager', () => {
     expect(button(host, '지급 항목 계산')).toBeUndefined();
   });
 
+  it('계산 결과 탭에서 명단을 다시 불러오면 지워진 이전 계산 결과를 계속 보이지 않는다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    await api.create(save());
+    act(() => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await flush();
+    act(() => button(rows(host)[0], '열기')!.click());
+    await flush();
+    await act(async () => button(host, '지급 항목 계산')!.click());
+    await flush();
+    expect(host.textContent).toContain('월 임금 2800000');
+    await act(async () => button(host, '명단 다시 불러오기')!.click());
+    await flush();
+    expect(host.textContent).not.toContain('월 임금 2800000');
+  });
+
   it('대상자 명단에 휴직 표시와 점검 경고가 보이고, 명단이 비면 진행할 수 없다', async () => {
     const api = createMockPayRunApi();
     await api.saveSetting({ startMonth: '2099-01' });

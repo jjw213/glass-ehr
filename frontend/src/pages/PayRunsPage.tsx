@@ -61,6 +61,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [calc, setCalc] = useState<CalcResult | null>(null);
+  const [calcReload, setCalcReload] = useState(0);
   // 조회 기간(귀속월). 기본은 서버 기본과 같은 다음 달까지 최근 12개월. 범위 밖 차수도 기간을 바꿔 열 수 있다.
   const [range, setRange] = useState(() => {
     const to = addMonths(day.slice(0, 7), 1);
@@ -84,7 +85,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
     let alive = true;
     api.results(selectedId).then((r) => { if (alive) setCalc(r); }, (e) => { if (alive) { setCalc(null); setActionError(errText(e, '계산 결과를 불러오지 못했어요')); } });
     return () => { alive = false; };
-  }, [api, tab, selectedId]);
+  }, [api, tab, selectedId, calcReload]);
 
   const refresh = () => setReload((n) => n + 1);
   const calculate = async (id: number) => {
@@ -109,6 +110,9 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
     setActionError(null);
     try {
       setSelected(await fn());
+      // 명단 다시 불러오기 등은 서버 계산 결과를 지운다(대상자 삭제 → 결과 CASCADE). 화면의 이전 결과를 버리고 다시 조회한다.
+      setCalc(null);
+      setCalcReload((n) => n + 1);
       toast(done);
       refresh();
       return true;

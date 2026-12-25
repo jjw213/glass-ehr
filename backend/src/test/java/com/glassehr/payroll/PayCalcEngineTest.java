@@ -121,6 +121,21 @@ class PayCalcEngineTest {
     }
 
     @Test
+    void 가산율이_없으면_가산수당과_그_참조_항목만_보류하고_나머지는_계산() {
+        Item ref = new Item("OT_BONUS", "연장 연동", CalcMethod.FORMULA, "round(ITEM_OT / 10, 0)", null, false,
+                "TAXABLE", null, false);
+        Map<String, List<Ledger>> ledger = Map.of("OVERTIME_MIN", List.of(new Ledger(11L, null, 60L)));
+        Result r = PayCalcEngine.calculate(List.of(wage(false), premium("OT", Premium.OVERTIME), ref),
+                emp(2_000_000L, ledger, Proration.full(30), 12_540L), null, Map.of());
+        assertThat(r.warnings()).noneMatch(w -> "ORDER_INVALID".equals(w.code()));
+        assertThat(line(r, "BASE").amount()).isEqualTo(2_000_000);
+        assertThat(r.lines()).noneMatch(l -> "OT".equals(l.code()) || "OT_BONUS".equals(l.code()));
+        assertThat(r.warnings()).anyMatch(w -> "OT".equals(w.itemCode()) && "RATE_MISSING".equals(w.code()));
+        assertThat(r.warnings()).anyMatch(w -> "OT_BONUS".equals(w.itemCode()));
+        assertThat(r.gross()).isEqualTo(2_000_000);
+    }
+
+    @Test
     void 일할_중_식_항목의_통상임금은_일할_전_월_금액으로_합산() {
         Proration pr = Proration.calendarDays(YearMonth.of(2026, 6), LocalDate.of(2026, 6, 16), null, 0);
         Item allow = new Item("ALLOW", "수당", CalcMethod.FORMULA, "round(ITEM_BASE / 10, 0)", null, true,
