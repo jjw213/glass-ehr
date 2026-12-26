@@ -51,14 +51,14 @@ public class EmpNoGenerator {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public String next(String enterCd, String siteCode, LocalDate hireDate) {
+        EmpNoRule rule = rules.find(enterCd);
+        if (!rule.bySite()) {
+            rules.lockEnter(enterCd);   // 여러 사업장 일괄 등록과 단건 등록 모두 법인 → 사업장 순서로 잠근다
+        }
         BizSite site = sites.findForUpdate(enterCd, siteCode)
                 .orElseThrow(() -> EmployeeException.badRequest("사업장이 없어요: " + siteCode));
         if (!site.isActive()) {
             throw EmployeeException.badRequest("사용하지 않는 사업장이에요: " + siteCode);
-        }
-        EmpNoRule rule = rules.find(enterCd);
-        if (!rule.bySite()) {
-            rules.lockEnter(enterCd);   // 사업장이 다른 두 등록이 같은 범위 행을 처음 만드는 일을 막는다
         }
         String scopeSite = rule.bySite() ? siteCode : ANY_SITE;
         int year = hireDate.getYear();

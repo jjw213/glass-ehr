@@ -92,7 +92,7 @@ class EmployeeOracleTest {
         EmployeeView a = service.create("C001", req(null, null), HR);
         assertThatThrownBy(() -> jdbc.update("UPDATE employee SET record_retention_until = DATE '1990-01-01' WHERE emp_id = ?",
                 a.empId())).isInstanceOf(DataIntegrityViolationException.class);
-        assertThatThrownBy(() -> jdbc.update("UPDATE employee SET emp_no = 'S01-1902-1' WHERE emp_id = ?", a.empId()))
+        assertThatThrownBy(() -> jdbc.update("UPDATE employee SET emp_no = 'S01-1902/1' WHERE emp_id = ?", a.empId()))
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 

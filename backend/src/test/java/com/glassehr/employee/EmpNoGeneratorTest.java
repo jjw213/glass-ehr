@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -80,9 +81,11 @@ class EmpNoGeneratorTest {
 
     private final Map<String, Employee> existing = new HashMap<>();
 
+    private final BizSiteRepository ruleSites = mock(BizSiteRepository.class);
+    private final EmpNoRules rules = mock(EmpNoRules.class);
+
     private EmpNoGenerator withRule(EmpNoRule rule) {
-        BizSiteRepository sites = mock(BizSiteRepository.class);
-        when(sites.findForUpdate(eq(E), anyString()))
+        when(ruleSites.findForUpdate(eq(E), anyString()))
                 .thenAnswer(inv -> Optional.ofNullable(siteStore.get(inv.<String>getArgument(1))));
         EmpNoSeqRepository seqs = mock(EmpNoSeqRepository.class);
         when(seqs.findForUpdate(eq(E), anyString(), anyInt()))
@@ -95,9 +98,8 @@ class EmpNoGeneratorTest {
         EmployeeRepository employees = mock(EmployeeRepository.class);
         when(employees.findByEnterCdAndEmpNo(eq(E), anyString()))
                 .thenAnswer(inv -> Optional.ofNullable(existing.get(inv.<String>getArgument(1))));
-        EmpNoRules rules = mock(EmpNoRules.class);
         when(rules.find(E)).thenReturn(rule);
-        return new EmpNoGenerator(sites, seqs, rules, employees);
+        return new EmpNoGenerator(ruleSites, seqs, rules, employees);
     }
 
     @Test
@@ -106,6 +108,11 @@ class EmpNoGeneratorTest {
         assertThat(g.next(E, "S01", LocalDate.of(2025, 3, 2))).isEqualTo("2025001");
         assertThat(g.next(E, "S02", LocalDate.of(2025, 7, 1))).isEqualTo("2025002");
         assertThat(g.next(E, "S01", LocalDate.of(2026, 1, 2))).isEqualTo("2026001");
+        var locks = inOrder(rules, ruleSites);
+        locks.verify(rules).lockEnter(E);
+        locks.verify(ruleSites).findForUpdate(E, "S01");
+        locks.verify(rules).lockEnter(E);
+        locks.verify(ruleSites).findForUpdate(E, "S02");
         assertThat(seqStore).containsKeys("*/2025", "*/2026");
     }
 
