@@ -214,7 +214,8 @@ public class AnnualLeaveLedgerService {
         }
 
         int settlements = 0;
-        if (fyStart != null && lastWork != null && lastWork.isBefore(today) && !settled) {
+        if (fyStart != null && lastWork != null && lastWork.isBefore(today) && !settled
+                && (cut == null || !lastWork.isBefore(cut))) {
             // 퇴직 정산: 입사일 기준 − 회계연도 기준. 양수면 부족분, 음수는 차감하지 않는다(AnnualLeaveFiscalYear#settlement).
             AnnualLeaveFiscalYear.Settlement s = AnnualLeaveFiscalYear.settlement(hire, fyStart, lastWork, lastWork,
                     att, rates::asOf);

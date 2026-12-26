@@ -101,6 +101,7 @@ public class AnnualLeaveCutoverService implements AnnualLeaveCutover {
     @Transactional
     public CutoverView save(AuthUser user, CutoverRequest req) {
         String enterCd = user.enterCd();
+        lockCompany(enterCd);
         LocalDate next = req == null ? null : req.cutoverDate();
         LocalDate nextEff = next != null ? next : moduleStartDate(enterCd);
         LocalDate curEff = resolve(enterCd);
@@ -142,12 +143,14 @@ public class AnnualLeaveCutoverService implements AnnualLeaveCutover {
     @Transactional
     public OpeningView addOpening(AuthUser user, OpeningRequest req) {
         String enterCd = user.enterCd();
-        Employee emp = insertOpening(enterCd, user.loginId(), req);
+        lockCompany(enterCd);
+        Employee emp = insertOpening(enterCd, user.loginId(), req, resolve(enterCd));
         return openings(user).stream().filter(o -> o.empId() == emp.getEmpId()).findFirst()
                 .orElseThrow(() -> new IllegalStateException("잔여 연차를 저장하지 못했어요"));
     }
 
-    /** 여러 사람 넣기(엑셀에서 붙여 넣은 행). 행마다 따로 저장하고, 실패한 행은 사유를 돌려준다. */
+    /** 여러 사람 넣기(엑셀에서 붙여 넣은 행). 성공한 행을 함께 저장하고, 실패한 행은 사유를 돌려준다. */
+    @Transactional
     public List<OpeningResult> addOpenings(AuthUser user, List<OpeningRequest> rows) {
         if (rows == null || rows.isEmpty()) {
             throw AttendanceException.badRequest("넣을 행이 없어요");
@@ -155,10 +158,13 @@ public class AnnualLeaveCutoverService implements AnnualLeaveCutover {
         if (rows.size() > BULK_MAX) {
             throw AttendanceException.badRequest("한 번에 " + BULK_MAX + "행까지 넣을 수 있어요");
         }
+        String enterCd = user.enterCd();
+        lockCompany(enterCd);
+        LocalDate cut = resolve(enterCd);
         List<OpeningResult> out = new ArrayList<>();
         for (OpeningRequest r : rows) {
             try {
-                Employee e = insertOpening(user.enterCd(), user.loginId(), r);
+                Employee e = insertOpening(enterCd, user.loginId(), r, cut);
                 out.add(new OpeningResult(e.getEmpNo(), e.getEmpId(), true, null));
             } catch (AttendanceException | IllegalArgumentException ex) {
                 out.add(new OpeningResult(r == null ? null : r.empNo(), r == null ? null : r.empId(), false,
@@ -185,11 +191,15 @@ public class AnnualLeaveCutoverService implements AnnualLeaveCutover {
         }
     }
 
-    private Employee insertOpening(String enterCd, String actor, OpeningRequest req) {
+    // 시작일 설정이 아직 없어도 같은 법인의 시작일 변경과 잔여 입력을 직렬화한다.
+    private void lockCompany(String enterCd) {
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE", String.class, enterCd);
+    }
+
+    private Employee insertOpening(String enterCd, String actor, OpeningRequest req, LocalDate cut) {
         if (req == null) {
             throw AttendanceException.badRequest("값이 없어요");
         }
-        LocalDate cut = resolve(enterCd);
         if (cut == null) {
             throw AttendanceException.badRequest("연차 자동 계산 시작일을 먼저 정해 주세요");
         }

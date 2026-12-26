@@ -61,6 +61,24 @@ class AnnualLeaveCutoverServiceTest {
     }
 
     @Test
+    void 설정이_없어도_시작일_조회_전에_법인을_잠근다() {
+        when(user.enterCd()).thenReturn(C);
+        var s = new AnnualLeaveCutoverService(jdbc, ledger, employees);
+        var req = new AnnualLeaveCutoverService.OpeningRequest(null, "S01", "3", null, null);
+        var order = inOrder(jdbc);
+        s.save(user, new AnnualLeaveCutoverService.CutoverRequest(LocalDate.of(2026, 1, 1)));
+        assertThatThrownBy(() -> s.addOpening(user, req)).isInstanceOf(AttendanceException.class);
+        s.addOpenings(user, List.of(req, req));
+
+        for (int i = 0; i < 3; i++) {
+            order.verify(jdbc).queryForObject(contains("enter_company WHERE enter_cd = ? FOR UPDATE"),
+                    eq(String.class), eq(C));
+            order.verify(jdbc).query(contains("SELECT cutover_date"),
+                    org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<LocalDate>>any(), eq(C));
+        }
+    }
+
+    @Test
     void 일수는_정수_소수_분수로_받는다() {
         assertThat(AnnualLeaveCutoverService.parseDays("15")).isEqualTo(LeaveDays.of(15));
         assertThat(AnnualLeaveCutoverService.parseDays(" 7.5 ")).isEqualTo(new LeaveDays(15, 2));

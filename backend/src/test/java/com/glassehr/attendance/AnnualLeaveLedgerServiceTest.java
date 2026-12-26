@@ -253,6 +253,22 @@ class AnnualLeaveLedgerServiceTest {
     }
 
     @Test
+    void 회계연도_퇴직_정산은_시작일_당일_퇴직부터_생성한다() {
+        LocalDate cut = LocalDate.of(2026, 1, 1);
+        service = new AnnualLeaveLedgerService(mapper, employees, source, rates, new NoApprovedLeaveProvider(),
+                Clock.fixed(Instant.parse("2026-01-02T00:00:00Z"), ZoneId.of("Asia/Seoul")), company -> cut);
+        when(mapper.findSetting(eq(C), any())).thenReturn(new BasisSetting("FISCAL_YEAR", "0101"));
+        attendance(Set.of(), List.of());
+        LocalDate hire = LocalDate.of(2024, 7, 1);
+        employee(hire, LocalDate.of(2025, 8, 1));
+        assertThat(service.sync(C, EMP, cut.plusDays(1)).settlements()).isZero();
+        inserted(0);
+
+        employee(hire, cut);
+        assertThat(service.sync(C, EMP, cut.plusDays(1)).settlements()).isEqualTo(1);
+    }
+
+    @Test
     void 회계연도_기준_퇴직자는_정산을_한_번_남긴다() {
         employee(LocalDate.of(2025, 1, 1), LocalDate.of(2025, 3, 15));
         when(mapper.findSetting(eq(C), any())).thenReturn(new BasisSetting("FISCAL_YEAR", "0101"));
