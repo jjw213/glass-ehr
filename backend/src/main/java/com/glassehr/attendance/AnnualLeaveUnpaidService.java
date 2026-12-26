@@ -47,21 +47,21 @@ public class AnnualLeaveUnpaidService {
     private final AnnualLeavePromotionMapper promotions;
     private final AnnualLeavePromotionLegalRates rates;
     private final LeavePromoRefusalRepository refusals;
-    private final AttendancePunchRepository punches;
+    private final WorkHoursService workHours;
     private final EmployeeRepository employees;
 
     public AnnualLeaveUnpaidService(AnnualLeaveLedgerMapper ledger, AnnualLeavePromotionMapper promotions,
             AnnualLeavePromotionLegalRates rates, LeavePromoRefusalRepository refusals,
-            AttendancePunchRepository punches, EmployeeRepository employees) {
+            WorkHoursService workHours, EmployeeRepository employees) {
         this.ledger = ledger;
         this.promotions = promotions;
         this.rates = rates;
         this.refusals = refusals;
-        this.punches = punches;
+        this.workHours = workHours;
         this.employees = employees;
     }
 
-    /** 소멸일 또는 퇴직일이 from~to(양끝 포함)인 미사용 일수. 일수가 0 인 묶음은 뺀다. */
+    /** 소멸일 또는 퇴직일이 from~to(양끝 포함)인 미사용 일수. 퇴직 잔여 0일도 기존 급여 입력을 취소하도록 넘긴다. */
     @Transactional(readOnly = true)
     public List<UnpaidDays> unpaid(String enterCd, LocalDate from, LocalDate to) {
         List<UnpaidDays> out = new ArrayList<>();
@@ -89,10 +89,8 @@ public class AnnualLeaveUnpaidService {
         LocalDate retire = emp == null ? null : emp.getRetireDate();
         if (retire != null && !retire.isBefore(from) && !retire.isAfter(to)) {
             LeaveDays left = retireRemaining(rows, retire);
-            if (left.signum() > 0) {
-                out.add(new UnpaidDays(empId, KIND_RETIRE, "AL-RETIRE:" + retire, left.numerator(), left.denominator(),
-                        retire, false, "퇴직(" + retire + ")으로 쓰지 못한 연차"));
-            }
+            out.add(new UnpaidDays(empId, KIND_RETIRE, "AL-RETIRE:" + retire, left.numerator(), left.denominator(),
+                    retire, false, "퇴직(" + retire + ")으로 쓰지 못한 연차"));
         }
         return out;
     }
@@ -151,8 +149,7 @@ public class AnnualLeaveUnpaidService {
             return Optional.empty();
         }
         for (LocalDate d : promotions.findDates(enterCd, datesOf.noticeId())) {
-            boolean worked = punches.findByEnterCdAndEmpIdAndWorkDateOrderByPunchedAtAscPunchIdAsc(enterCd, empId, d)
-                    .stream().anyMatch(p -> p.getType() == AttendancePunch.Type.IN);
+            boolean worked = workHours.currentShift(enterCd, empId, d).start() != null;
             if (worked && (planned || refusals.findOne(enterCd, empId, d).isEmpty())) {
                 return Optional.empty();
             }

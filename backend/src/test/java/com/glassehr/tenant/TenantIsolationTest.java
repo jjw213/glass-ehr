@@ -1178,14 +1178,16 @@ class TenantIsolationTest {
                 .isEqualTo(1);
         jdbc.update("DELETE FROM work_period WHERE enter_cd = ? AND period_month = '209811'", A);
         // #426: 연차 미사용 일수 반영은 세션 법인 사원만 본다 — 다른 고객사 퇴직자의 남은 연차를 넣지 않는다.
-        jdbc.update("UPDATE employee SET retire_date = DATE '2026-11-15' WHERE emp_id = ?", otherEmp);
+        jdbc.update("UPDATE employee SET retire_date = DATE '2026-11-15', retire_reason_code = 'VOLUNTARY',"
+                + " record_retention_until = DATE '2029-11-15' WHERE emp_id = ?", otherEmp);
         try {
             mvc.perform(csrf(post("/api/payroll-inputs/2026-11/annual-leave-unused")).cookie(t1))
                     .andExpect(status().isOk());
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM payroll_input WHERE emp_id = ?"
                     + " AND item_code = 'ANNUAL_LEAVE_UNUSED_DAY'", Integer.class, otherEmp)).isZero();
         } finally {
-            jdbc.update("UPDATE employee SET retire_date = NULL WHERE emp_id = ?", otherEmp);
+            jdbc.update("UPDATE employee SET retire_date = NULL, retire_reason_code = NULL,"
+                    + " record_retention_until = NULL WHERE emp_id = ?", otherEmp);
             jdbc.update("DELETE FROM payroll_input WHERE enter_cd = ? AND item_code = 'ANNUAL_LEAVE_UNUSED_DAY'", A);
             jdbc.update("DELETE FROM work_period WHERE enter_cd = ? AND period_month = '202611'", A);
         }

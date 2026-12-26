@@ -38,10 +38,10 @@ class AnnualLeaveUnpaidServiceTest {
     private final AnnualLeavePromotionMapper promotions = mock(AnnualLeavePromotionMapper.class);
     private final AnnualLeavePromotionLegalRates rates = mock(AnnualLeavePromotionLegalRates.class);
     private final LeavePromoRefusalRepository refusals = mock(LeavePromoRefusalRepository.class);
-    private final AttendancePunchRepository punches = mock(AttendancePunchRepository.class);
+    private final WorkHoursService workHours = mock(WorkHoursService.class);
     private final EmployeeRepository employees = mock(EmployeeRepository.class);
     private final AnnualLeaveUnpaidService service = new AnnualLeaveUnpaidService(ledger, promotions, rates, refusals,
-            punches, employees);
+            workHours, employees);
     private final List<LedgerRow> rows = new ArrayList<>();
 
     @BeforeEach
@@ -50,8 +50,7 @@ class AnnualLeaveUnpaidServiceTest {
         when(ledger.findEntries(C, EMP)).thenReturn(rows);
         when(rates.trackOf(any(), any(), any())).thenReturn(Optional.of(Track.ONE_YEAR_OR_MORE));
         when(employees.findByEnterCdAndEmpId(C, EMP)).thenReturn(Optional.empty());
-        when(punches.findByEnterCdAndEmpIdAndWorkDateOrderByPunchedAtAscPunchIdAsc(eq(C), eq(EMP), any()))
-                .thenReturn(List.of());
+        when(workHours.currentShift(eq(C), eq(EMP), any())).thenReturn(new WorkHoursService.Shift(null, null));
         when(refusals.findOne(eq(C), eq(EMP), any())).thenReturn(Optional.empty());
         when(promotions.findByEmp(C, EMP)).thenReturn(List.of());
     }
@@ -119,10 +118,13 @@ class AnnualLeaveUnpaidServiceTest {
                 notice(11L, "FIRST", LocalDate.of(2098, 7, 1), LocalDate.of(2098, 7, 10), null),
                 notice(12L, "SECOND", LocalDate.of(2098, 10, 25), LocalDate.of(2098, 10, 31), null)));
         when(promotions.findDates(C, 12L)).thenReturn(List.of(DESIGNATED));
-        AttendancePunch in = new AttendancePunch(C, EMP, AttendancePunch.Type.IN, DESIGNATED.atTime(9, 0),
-                DESIGNATED.atTime(9, 0), null, AttendancePunch.Source.WEB, "emp");
-        when(punches.findByEnterCdAndEmpIdAndWorkDateOrderByPunchedAtAscPunchIdAsc(C, EMP, DESIGNATED))
-                .thenReturn(List.of(in));
+        when(workHours.currentShift(C, EMP, DESIGNATED))
+                .thenReturn(new WorkHoursService.Shift(DESIGNATED.atTime(9, 0), null));
+        assertThat(run()).singleElement().satisfies(u -> assertThat(u.promotionExempt()).isFalse());
+
+        // 원시 타각 없이 승인 정정으로 출퇴근이 확정된 경우에도 노무수령 거부 통지가 필요하다.
+        when(workHours.currentShift(C, EMP, DESIGNATED))
+                .thenReturn(new WorkHoursService.Shift(DESIGNATED.atTime(9, 0), DESIGNATED.atTime(18, 0)));
         assertThat(run()).singleElement().satisfies(u -> assertThat(u.promotionExempt()).isFalse());
 
         when(refusals.findOne(C, EMP, DESIGNATED)).thenReturn(Optional.of(new LeavePromoRefusalRepository.Row(1L,
@@ -169,6 +171,27 @@ class AnnualLeaveUnpaidServiceTest {
             assertThat(u.promotionExempt()).isFalse();
             assertThat(u.daysNum() * 1).isEqualTo(12 * u.daysDen());
             assertThat(u.ref()).isEqualTo("AL-RETIRE:" + retire);
+        });
+    }
+
+    @Test
+    void 퇴직_전_휴가_승인으로_잔여가_없어지면_같은_출처로_0일을_넘긴다() {
+        LocalDate retire = LocalDate.of(2099, 1, 15);
+        LocalDate grant = retire.minusDays(10);
+        Employee emp = mock(Employee.class);
+        when(emp.getRetireDate()).thenReturn(retire);
+        when(employees.findByEnterCdAndEmpId(C, EMP)).thenReturn(Optional.of(emp));
+        rows.add(new LedgerRow(1L, EMP, "ACCRUAL", "HIRE_DATE", "ANNUAL", grant, grant, 1, 1, null, null,
+                retire.plusMonths(1), null, null, null, null));
+        UnpaidDays before = run().get(0);
+        assertThat(before.daysNum()).isOne();
+        rows.add(new LedgerRow(2L, EMP, "USE", "HIRE_DATE", "ANNUAL", grant, retire.minusDays(1), 1, 1, null,
+                null, retire.plusMonths(1), null, null, null, null));
+        assertThat(run()).singleElement().satisfies(u -> {
+            assertThat(u.ref()).isEqualTo(before.ref());
+            assertThat(u.daysNum()).isZero();
+            assertThat(u.daysDen()).isPositive();
+            assertThat(u.promotionExempt()).isFalse();
         });
     }
 
