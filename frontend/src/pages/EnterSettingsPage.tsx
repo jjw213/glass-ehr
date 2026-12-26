@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { LuPencil, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { LuChevronLeft, LuChevronRight, LuPencil, LuRefreshCw, LuSearch, LuShieldAlert } from 'react-icons/lu';
 import { Badge, Card, CardHead, DateField, Modal, PageHead } from '../components/ui';
 import {
   enterSettingApi, validateSetting, PUNCH_MAP_KEY, WEEK_START_KEYS, type EnterSetting, type EnterSettingApi, type SettingChange,
@@ -140,6 +140,29 @@ export function TenantSettingCard({ api, toast }: { api: TenantSettingApi; toast
   );
 }
 
+/** 설정 묶음 말고 나눠 보기 쪽 이름(회사 설정 나눠 보기, 2026-12-26). */
+const PAGE_IMAGE = '회사 이미지';
+const PAGE_PHOTO = '배경 사진';
+const PAGE_TENANT = '고객사 설정';
+const PAGE_HISTORY = '변경 이력';
+
+/** 해시 `#enterSettings?group=…` 의 묶음 이름. 없으면 null(첫 묶음). */
+function readGroupParam(): string | null {
+  try {
+    const query = window.location.hash.split('?')[1];
+    return query ? new URLSearchParams(query).get('group') : null;
+  } catch { return null; }
+}
+
+/** 지금 묶음을 해시에 남긴다. 뒤로 가기 기록을 쌓지 않게 바꿔 쓴다. */
+function writeGroupParam(group: string) {
+  try {
+    const [pageId] = window.location.hash.slice(1).split('?');
+    const hash = `#${pageId || 'enterSettings'}?${new URLSearchParams({ group }).toString()}`;
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${hash}`);
+  } catch { /* 샌드박스 프레임 */ }
+}
+
 /**
  * 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. tenantApi 가 있으면(그룹 관리자) 고객사 설정도 보인다.
  * imageApi 가 있으면 회사 이미지(로고·직인, #370) 묶음도 보인다.
@@ -204,6 +227,26 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
 
   const unitOf = (key: string) => settings?.find((s) => s.key === key)?.unit ?? '';
 
+  /*
+   * 묶음별로 나눠 보기(2026-12-26 저장소 주인 요청: 설정이 너무 길다). 한 번에 한 묶음만 보여 주고 이전·다음·묶음 칩으로 옮긴다.
+   * 지금 묶음은 주소 해시(#enterSettings?group=…)에 남겨 새로 고침에도 유지한다. 검색어가 있으면 맞는 설정을 묶음 상관없이 모은다.
+   * 다른 묶음은 지우지 않고 hidden 으로 숨겨, 카드가 불러 둔 값과 입력 중 상태를 잃지 않게 한다.
+   */
+  const groups = useMemo(() => (settings ? [...new Set(settings.map((s) => s.group))] : []), [settings]);
+  const pages = useMemo(() => [
+    ...groups,
+    ...(imageApi ? [PAGE_IMAGE] : []), ...(photoApi ? [PAGE_PHOTO] : []), ...(tenantApi ? [PAGE_TENANT] : []), PAGE_HISTORY,
+  ], [groups, imageApi, photoApi, tenantApi]);
+  const [page, setPageState] = useState<string | null>(readGroupParam);
+  const current = page !== null && pages.includes(page) ? page : pages[0];
+  const index = pages.indexOf(current);
+  const setPage = (p: string) => { setPageState(p); writeGroupParam(p); };
+  const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
+  const matches = (s: EnterSetting) => !q || s.label.toLowerCase().includes(q) || s.group.toLowerCase().includes(q);
+  const showGroup = (g: string) => (q ? (settings ?? []).some((s) => s.group === g && matches(s)) : current === g);
+  const showPage = (p: string) => !q && current === p;
+
   return (
     <>
       <PageHead
@@ -219,21 +262,38 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
         </Card>
       )}
 
+      <div className="settings-pager__top">
+        <label className="glass search settings-pager__search">
+          <LuSearch aria-hidden />
+          <input type="search" placeholder="설정 이름 검색" aria-label="설정 이름 검색" value={query}
+            onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        {!q && (
+          <div className="chips settings-pager__chips" role="tablist" aria-label="설정 묶음">
+            {pages.map((p) => (
+              <button key={p} type="button" role="tab" aria-selected={p === current}
+                className={`btn btn--ghost btn--chip${p === current ? ' on' : ''}`} onClick={() => setPage(p)}>{p}</button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div hidden={settings !== null && !groups.some(showGroup)}>
       <Card i={1}>
-        <CardHead title="설정" sub="적용 시작일별로 값을 둬요. 과거 날짜로 다시 계산하면 그 날짜의 값을 써요" />
+        <CardHead title={q ? `'${query.trim()}' 검색 결과` : current} sub="적용 시작일별로 값을 둬요. 과거 날짜로 다시 계산하면 그 날짜의 값을 써요" />
         {settings === null ? (
           <p className="muted code-empty">불러오는 중…</p>
         ) : (
           // 묶음('규모', '운영 설정' #172)마다 표 하나.
           [...new Set(settings.map((s) => s.group))].map((g) => (
-          <div className="table-wrap" key={g}>
+          <div className="table-wrap" key={g} hidden={!showGroup(g)}>
           <table className="code-table table--fill" aria-label={g}>
             <thead>
               <tr><th>{g}</th><th>오늘 값</th><th className="hide-sm">적용 시작일별 값</th><th /></tr>
             </thead>
             <tbody>
               {settings.filter((s) => s.group === g).map((s) => (
-                <tr key={s.key}>
+                <tr key={s.key} hidden={!matches(s)}>
                   <td>{s.label}</td>
                   <td className="num">
                     {s.value === null
@@ -254,13 +314,15 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
           ))
         )}
       </Card>
+      </div>
 
-      {imageApi && <EnterImageCard api={imageApi} toast={toast} />}
+      {imageApi && <div hidden={!showPage(PAGE_IMAGE)}><EnterImageCard api={imageApi} toast={toast} /></div>}
 
-      {photoApi && <BackgroundPhotoCard api={photoApi} toast={toast} onChanged={onPhotoChanged} />}
+      {photoApi && <div hidden={!showPage(PAGE_PHOTO)}><BackgroundPhotoCard api={photoApi} toast={toast} onChanged={onPhotoChanged} /></div>}
 
-      {tenantApi && <TenantSettingCard api={tenantApi} toast={toast} />}
+      {tenantApi && <div hidden={!showPage(PAGE_TENANT)}><TenantSettingCard api={tenantApi} toast={toast} /></div>}
 
+      <div hidden={!showPage(PAGE_HISTORY)}>
       <Card i={2}>
         <CardHead title="변경 이력" sub="최근 것부터" />
         {history === null ? (
@@ -288,6 +350,17 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
           </div>
         )}
       </Card>
+      </div>
+
+      {!q && pages.length > 1 && (
+        <nav className="settings-pager" aria-label="설정 묶음 이동">
+          <span className="muted sm" aria-live="polite">{current} · {index + 1} / {pages.length}</span>
+          <div className="btn-row">
+            <button type="button" className="btn btn--ghost" disabled={index <= 0} onClick={() => setPage(pages[index - 1])}><LuChevronLeft /> 이전</button>
+            <button type="button" className="btn btn--primary" disabled={index >= pages.length - 1} onClick={() => setPage(pages[index + 1])}>다음 <LuChevronRight /></button>
+          </div>
+        </nav>
+      )}
 
       <Modal open={editing !== null} onClose={close} title={editing ? `${editing.label} 수정` : '설정 수정'}>
         {mapConfirm ? (

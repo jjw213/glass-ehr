@@ -75,7 +75,9 @@
 - `employee.emp_status`(V019, ACTIVE·ON_LEAVE·RETIRED)를 추가했다.
 - 사원 현재 소속·직급·직책·재직상태는 `EmployeeRepository.applyAppointment`(UPDATE 쿼리) 하나로만 바뀐다. 엔티티 컬럼은 `updatable = false`, 사원 수정 API에는 이 값이 없다.
 - 반영 시점: 발령(취소 포함) 확정 직후 같은 트랜잭션에서 오늘(서울) 기준 값으로, 그리고 매일 00:05(서울) `AppointmentDailySync`가 모든 사원을 사원별 트랜잭션으로 다시 맞춘다(미래 발령이 그날 반영됨). 설정: `glassehr.appointment.sync-cron`, `glassehr.appointment.sync-enabled`.
-- 퇴직 발령은 재직상태만 바꾼다. 근로자 명부의 퇴직일·사유·보존기한은 기존 퇴직 처리 API(`/api/employees/{id}/retire`)가 그대로 맡는다.
+- ~~퇴직 발령은 재직상태만 바꾼다. 근로자 명부의 퇴직일·사유·보존기한은 기존 퇴직 처리 API(`/api/employees/{id}/retire`)가 그대로 맡는다.~~
+  2026-12-26부터: 퇴직 발령을 확정하면 법인 설정 `HR_RETIRE_APPT_DATE_MODE`(0 = 발령일이 퇴직일·마지막 근무일(기본), 1 = 발령일부터 퇴직·퇴직일은 전날)로 근로자 명부 퇴직일을 정해 퇴직일·사유·보존기한을 같은 트랜잭션에서 채운다(퇴직사유 필수, 이미 다른 퇴직일이면 409). 확정 때의 설정값으로 정하고 바꿔도 다시 계산하지 않는다. 퇴직 발령의 취소 발령을 확정하면 그 발령이 채운 퇴직일을 되돌린다(퇴직 처리 체크리스트가 있으면 409). 이력의 재직상태는 퇴직일 다음 날부터 퇴직(`AppointmentHistory.applyDate`)이라 근로자 명부·조직도·인사정보·사원 검색이 하루도 어긋나지 않는다. 그 전에 확정돼 퇴직일이 빈 발령은 매일 반영(`syncEmployee`)이 채운다.
+  - 계기: 퇴직 발령 뒤 날짜의 조직도에 퇴직자가 계속 보였다(퇴직일로 재직을 판단하는 화면들).
 
 ### 6.3 취소 발령
 - `POST /api/appointments/{apptId}/cancel {reason}` → 미확정 취소 발령(새 `hr_appointment` 행). 유형·발령일·휴직일은 원 발령과 같고 이전·이후 값은 원 발령의 반대. 연결은 `hr_appointment_cancel`(원 발령당 하나, 유일 제약).
