@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuRefreshCw, LuShieldAlert, LuShieldCheck } from 'react-icons/lu';
-import { Badge, Card, CardHead, PageHead, Segmented } from '../components/ui';
+import { Badge, Card, CardHead, DateField, PageHead, Segmented } from '../components/ui';
 import { SupportLoginLogViewer } from './AccountAccessPage';
 import { seoulToday } from '../api/employees';
 import {
@@ -109,11 +109,11 @@ export function PrivacyLogViewer({ api, today }: { api: PrivacyLogApi; today: st
         <form className="form form--filters" onSubmit={submit} noValidate aria-label="로그 조회 조건">
           <label className="field">
             <span className="field__label">시작 날짜</span>
-            <input className="input" type="date" value={draft.from} onChange={set('from')} />
+            <DateField value={draft.from} onChange={(v) => setDraft((d) => ({ ...d, from: v }))} />
           </label>
           <label className="field">
             <span className="field__label">끝 날짜</span>
-            <input className="input" type="date" value={draft.to} onChange={set('to')} />
+            <DateField value={draft.to} onChange={(v) => setDraft((d) => ({ ...d, to: v }))} />
           </label>
           <label className="field">
             <span className="field__label">조회한 사람(로그인 아이디)</span>

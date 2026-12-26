@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LuPlus, LuX } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, TimeField } from '../components/ui';
+import { Actions, Badge, Card, CardHead, TimeField, ToggleLine } from '../components/ui';
 import {
   BATCH_MAX_TIMES, BATCH_STATUS_LABEL, validateTimes, type BatchView, type WorkSummaryBatchApi,
 } from '../api/workSummaryBatch';
@@ -57,10 +57,7 @@ export function WorkSummaryBatchCard({ api, toast }: { api: WorkSummaryBatchApi;
         sub="정한 시각마다 전날 하루의 근무 집계를 재직 사원 전체로 다시 계산해요. 마감된 근태 월은 건너뛰어요" />
       {view === null ? <p className="muted code-empty">불러오는 중…</p> : (
         <div className="form">
-          <label className="field">
-            <input type="checkbox" aria-label="근무 집계 배치 사용" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-            <span className="field__label">사용 (끄면 자동으로 다시 집계하지 않아요)</span>
-          </label>
+          <ToggleLine checked={enabled} onChange={setEnabled} label="근무 집계 배치 사용">사용 (끄면 자동으로 다시 집계하지 않아요)</ToggleLine>
           <div className="field">
             <span className="field__label">실행 시각 (서울 시각, 하루 1~{BATCH_MAX_TIMES}회)</span>
             <ul className="batch-times" aria-label="실행 시각">

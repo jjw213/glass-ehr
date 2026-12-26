@@ -251,11 +251,9 @@ button, input, textarea { font-family: inherit; }
 .input-wrap input::placeholder { color: rgba(255, 255, 255, 0.45); }
 /* 로그인 회사 선택(#120) */
 .input-wrap select { flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: 0; color: #fff; font-size: calc(15px * var(--fs, 1)); padding: 0 16px 0 42px; appearance: none; }
-.input-wrap select option { color: #111; }
 /* 상단·사이드바 현재 법인과 그룹 관리자 법인 전환(#120) */
 .enter-switch { display: inline-flex; align-items: center; gap: 6px; font-size: calc(13px * var(--fs, 1)); white-space: nowrap; }
 .enter-switch select { background: transparent; border: 0; color: inherit; font: inherit; max-width: 160px; }
-.enter-switch select option { color: #111; }
 .input-wrap__icon { position: absolute; left: 14px; font-size: calc(17px * var(--fs, 1)); opacity: 0.7; pointer-events: none; }
 .input-wrap__eye {
   position: absolute; right: 8px; width: 34px; height: 34px; border-radius: 10px; border: 0; background: none;
@@ -336,6 +334,11 @@ select.input {
   background-repeat: no-repeat; background-position: right 14px center;
 }
 .theme.night .input { background-color: rgba(10, 14, 26, 0.45); }
+/* 콤보박스 목록: 화면 전체가 color-scheme: dark 라 브라우저가 목록 바탕을 어둡게 그린다.
+   글자를 어둡게 두면 안 보이므로 바탕·글자를 함께 정한다(모든 select 공통) */
+select option, select optgroup { background-color: #2b2522; color: #fff; }
+.theme.night select option, .theme.night select optgroup { background-color: #161c2c; }
+select option:disabled { color: rgba(255, 255, 255, 0.45); }
 textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height: 1.5; }
 
 /* ---------- 5. desktop shell ---------- */
@@ -669,6 +672,10 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; line-height
 .card--click { cursor: pointer; }
 .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
 .card-head h3 { font-size: calc(15.5px * var(--fs, 1)); font-weight: 650; }
+/* 제목은 단어 중간에서 줄을 바꾸지 않고, 오른쪽 선택칸이 제목 자리를 다 차지하지 않게(신청서 '새 신청' 등) */
+.card-head h3 { word-break: keep-all; }
+.card-head > div:first-child { flex: 1 1 auto; min-width: 6em; }
+.card-head > select.input, .card-head > .picker { flex: 0 1 280px; width: auto; min-width: 0; }
 
 .chip-icon { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; font-size: calc(17px * var(--fs, 1)); flex: none; }
 .chip-icon.sm { width: 32px; height: 32px; border-radius: 10px; font-size: calc(13px * var(--fs, 1)); font-weight: 700; }
@@ -810,6 +817,23 @@ p.badge { display: block; height: auto; min-height: 22px; padding: 6px 11px; bor
 .form .seg { display: grid; width: 100%; }
 .form__row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .form__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+/* 동작 버튼 줄의 버튼 크기 통일: 유리 pill(닫기·새로고침 등)도 옆 .btn 과 같은 높이·모서리·글자 */
+:is(.form__actions, .actions) > .pill {
+  height: 44px; padding: 0 18px; border-radius: 14px; justify-content: center;
+  font-size: calc(14.5px * var(--fs, 1)); font-weight: 650;
+}
+:is(.form__actions, .actions) > .pill[aria-label]:not(:has(> :not(svg))) { width: 44px; padding: 0; }
+:is(.form__actions, .actions) > .btn.icon-only { width: 44px; }
+/* 체크박스·토글 한 줄: 입력칸 줄과 높이를 맞춘다 */
+.form__row > .check, .form__row > .toggle-line { align-self: end; min-height: 44px; }
+/* 켜고 끄는 설정 한 줄(토글 + 글자) */
+.toggle-line { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; color: var(--text-2); font-size: calc(14px * var(--fs, 1)); }
+.toggle-line > span { min-width: 0; }
+/* 버튼으로 연 아래쪽 목록으로 화면을 옮길 때(useRevealScroll) 상단 바에 가리지 않게 */
+.reveal-anchor { scroll-margin-top: 84px; }
+/* 함께 고를 수 있는 체크박스 몇 개를 한 줄에 */
+.check-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.form > .toggle-line, .form-stack > .toggle-line, .form-fields > .toggle-line { align-self: flex-start; justify-self: start; }
 input[type='date'] { color-scheme: dark; }
 
 .toasts {
@@ -988,10 +1012,22 @@ input[type='date'] { color-scheme: dark; }
 @media (min-width: 900px) {
   .toolbar.btn-row { flex-direction: row; flex-wrap: wrap; align-items: center; }
   .toolbar.btn-row > select.input, .toolbar.btn-row > input.input { flex: 1 1 170px; width: auto; min-width: 0; max-width: 280px; }
+  .toolbar.btn-row > .picker { flex: 0 1 180px; }
   .toolbar.btn-row > form[role="search"] { flex: 1 1 260px; max-width: 380px; }
   .form.form--filters { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: var(--gap-field) 14px; }
   .form.form--filters > .field { flex: 1 1 180px; min-width: 0; max-width: 260px; margin: 0; }
   .form.form--filters > .actions, .form.form--filters > .btn { flex: none; margin-left: auto; align-self: flex-end; }
+  .form.form--filters > .check, .form.form--filters > .toggle-line { flex: none; min-height: 44px; }
+  /* 입력칸이 많은 세로 폼(#UI 정리): PC 에서는 짧은 칸을 한 줄에 두 개씩. 넓은 칸(긴 글·묶음·안내·버튼)은 한 줄 전체 */
+  .form.form--grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
+  .form.form--grid > :not(.field), .form.form--grid > fieldset, .form.form--grid > .field--wide,
+  .form.form--grid > .field:has(textarea), .form.form--grid > .field:has(.emp-picker),
+  .form.form--grid > .field:has(.chips, .seg, ul, table, [role="group"], [role="radiogroup"]) { grid-column: 1 / -1; }
+  .form.form--grid > .check, .form.form--grid > .toggle-line { justify-self: start; }
+  .form.form--grid > .btn:not(.btn--block) { justify-self: end; }
+  .form.form--grid > .form__row { column-gap: 16px; }
+  /* 두 칸 폼이 든 창은 넓혀서 칸마다 날짜·코드가 잘리지 않게 */
+  .modal__panel:has(.form--grid) { width: min(680px, 100%); }
 }
 .search { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 14px; border-radius: 16px; max-width: var(--search-max); }
 .search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: #fff; font-size: calc(14.5px * var(--fs, 1)); }
@@ -1201,7 +1237,6 @@ fieldset.field > legend { margin-bottom: 7px; }
 /* 사원 목록·인사기록카드 (#15) */
 .emp-filters { display: flex; gap: 8px; flex-wrap: wrap; max-width: 520px; }
 .emp-filters select { flex: 1 1 160px; width: auto; }
-select.input option { color: #1a1a1a; }
 .import-history { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .import-history td:last-child { text-align: right; margin-left: auto; }
 .import-history td { overflow-wrap: anywhere; }
@@ -1232,12 +1267,12 @@ select.input option { color: #1a1a1a; }
 .emp-form { max-height: 70vh; overflow-y: auto; padding-right: 4px; }
 
 /* 인사발령 (#60) — 목록 표는 emp-table 을 그대로 써서 모바일에서도 한 건당 카드 한 장 */
-.appt-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-.appt-filters .input { width: auto; min-width: 130px; }
+.appt-filters { display: flex; flex-direction: row; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.appt-filters > .input { flex: 0 1 180px; width: auto; min-width: 130px; }
 /* 날짜 선택 부품(#261)은 필터 줄에서 고정 폭, 휴대폰에서는 한 줄 전체 */
 .appt-filters > .picker { flex: 0 1 170px; }
 .appt-filters > .picker .picker__input { width: 100%; min-width: 0; }
-.appt-filters .chips { margin: 0; }
+.appt-filters .chips { margin: 0; padding: 0; overflow: visible; }
 
 /* 연장·휴일근로 신청·결재함 (#30) */
 .ot-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 12px; }
@@ -1339,8 +1374,17 @@ select.input option { color: #1a1a1a; }
 .picker-pop__foot .btn { height: 36px; padding: 0 14px; font-size: calc(13.5px * var(--fs, 1)); }
 /* react-day-picker (스타일 없이 쓰고 여기서 모양을 입힌다) */
 .rdp-root { position: relative; }
-.rdp-month_caption { display: flex; align-items: center; height: 36px; padding: 0 6px; font-weight: 650; font-size: calc(15px * var(--fs, 1)); }
+.rdp-month_caption { display: flex; align-items: center; height: 36px; padding: 0 2px; font-weight: 650; font-size: calc(15px * var(--fs, 1)); }
 .rdp-nav { position: absolute; top: 0; right: 0; display: flex; gap: 4px; }
+/* 연·월 목록(captionLayout="dropdown"): 보이는 건 글자+화살표, 실제 select 는 그 위에 투명하게 겹친다 */
+.rdp-dropdowns { display: inline-flex; align-items: center; gap: 4px; position: relative; z-index: 1; }
+.rdp-dropdown_root { position: relative; display: inline-flex; align-items: center; border-radius: 10px; transition: background 0.15s; }
+.rdp-dropdown_root:hover, .rdp-dropdown_root:focus-within { background: rgba(255, 255, 255, 0.14); }
+.rdp-dropdown_root:focus-within { outline: 2px solid #fff; outline-offset: 1px; }
+.rdp-dropdown { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font: inherit; border: 0; appearance: none; }
+.rdp-dropdown_root .rdp-caption_label { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; pointer-events: none; }
+.rdp-dropdown_root .rdp-chevron { width: 12px; height: 12px; opacity: 0.8; }
+.rdp-vhidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .rdp-button_previous, .rdp-button_next {
   display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 10px; background: none; color: #fff; cursor: pointer;
 }

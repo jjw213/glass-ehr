@@ -168,7 +168,7 @@ describe('월 마감 탭', () => {
     await flush();
     const select = host.querySelector('[aria-label="급여 연계 자료 선택"] select') as HTMLSelectElement;
     await act(async () => { select.value = 'HOUR'; select.dispatchEvent(new Event('change', { bubbles: true })); });
-    await act(async () => (host.querySelector('[aria-label="급여 연계 자료 선택"] input[type=checkbox]') as HTMLInputElement).click());
+    await act(async () => (host.querySelector('[aria-label="급여 연계 자료 선택"] [role="switch"]') as HTMLButtonElement).click());
     await act(async () => button(host, '급여 연계 자료').click());
     await flush();
     expect(exp).toHaveBeenCalledWith('2099-03', 'HOUR', true);

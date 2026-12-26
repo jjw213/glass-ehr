@@ -70,11 +70,30 @@ export function Badge({ children, tone = 'neutral' }: { children: ReactNode; ton
   return <span className={`badge badge--${tone}`}>{children}</span>;
 }
 
-export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Toggle({ checked, onChange, label, disabled, id }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; id?: string;
+}) {
   return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} className={cx('toggle', checked && 'on')} onClick={() => onChange(!checked)}>
+    <button type="button" role="switch" id={id} aria-checked={checked} aria-label={label} disabled={disabled}
+      className={cx('toggle', checked && 'on')} onClick={() => onChange(!checked)}>
       <span />
     </button>
+  );
+}
+
+/**
+ * 켜고 끄는 설정 한 줄(토글 + 글자). 하나만 켜고 끄는 값은 체크박스 대신 이것을 쓴다.
+ * 여러 개를 함께 고르는 목록(고용형태·권한 등)과 동의·확인 표시는 체크박스를 그대로 쓴다.
+ * 글자를 눌러도 토글이 바뀐다(label 이 안의 버튼으로 클릭을 넘긴다).
+ */
+export function ToggleLine({ checked, onChange, label, disabled, children, className }: {
+  checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; children?: ReactNode; className?: string;
+}) {
+  return (
+    <label className={cx('toggle-line', className)}>
+      <Toggle checked={checked} onChange={onChange} label={label} disabled={disabled} />
+      <span>{children ?? label}</span>
+    </label>
   );
 }
 

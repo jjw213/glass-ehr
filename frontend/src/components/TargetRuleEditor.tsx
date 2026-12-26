@@ -18,6 +18,7 @@ import {
   validateTargetRule, type SiteOption, type TargetField, type TargetPreview, type TargetRule, type TargetRuleApi, type TargetRuleItem, type TenureUnit,
 } from '../api/targetRules';
 import { useCodes } from '../hooks/useCodes';
+import { ToggleLine } from './ui';
 
 export interface TargetRuleEditorProps {
   value: TargetRule;
@@ -151,11 +152,7 @@ function RuleRow({ rule, index, groupIndex, depts, sites, codes, disabled, onCha
       )}
       {rule.field === 'DEPT' && (
         <OrgTreePicker label={`${name} 조직`} depts={depts} values={values} disabled={disabled} onToggle={list.onToggle}>
-          <label className="check">
-            <input type="checkbox" disabled={disabled} checked={rule.includeChildren ?? false}
-              onChange={(e) => onChange({ ...rule, includeChildren: e.target.checked })} />
-            하위 조직 포함
-          </label>
+          <ToggleLine checked={rule.includeChildren ?? false} onChange={(v) => onChange({ ...rule, includeChildren: v })} label="하위 조직 포함" disabled={disabled} />
         </OrgTreePicker>
       )}
     </li>

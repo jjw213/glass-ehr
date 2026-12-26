@@ -292,7 +292,7 @@ export function HolidayCalendar({ api, toast, canManage, canDelete = canManage, 
       </Modal>
 
       <Modal open={dialog === 'substitute'} onClose={close} title="휴일 대체">
-        <form className="form" onSubmit={submitSubst} noValidate>
+        <form className="form form--grid" onSubmit={submitSubst} noValidate>
           <p className="muted sm">근로자대표와 서면으로 합의한 경우에만 공휴일을 특정한 근로일로 대체할 수 있어요(근로기준법 제55조 제2항 단서). 원래 공휴일은 근로일이 되고, 대신 쉬는 날이 유급휴일이 돼요.</p>
           <div className="form__row">
             <label className="field"><span className="field__label">대체할 공휴일</span>

@@ -11,6 +11,7 @@ import { seoulToday } from '../../lib/orgTree';
  * 글자로 직접 입력할 수도 있고(형식·범위가 맞을 때만 onChange), 버튼으로 유리 카드 팝오버를 연다.
  * 휴대폰 폭(599px 이하)에서는 아래에서 올라오는 시트로 연다.
  * 달력은 react-day-picker v9 를 스타일 없이 쓰고 모양은 global.css 의 .rdp-* 규칙으로 입힌다.
+ * 달력 머리의 연도·월은 목록에서 바로 고를 수 있다(생년월일처럼 먼 날짜도 몇 번에 고른다).
  */
 
 export type PickerFieldProps = {
@@ -217,6 +218,9 @@ function DatePanel({ value, min, max, required, commit }: PickerFieldProps & Pan
     if (maxDate && today > ymdOf(maxDate)) return maxDate;
     return todayDate;
   });
+  // 연·월 바로 고르기(생년월일처럼 먼 날짜): 범위가 없으면 100년 전 ~ 10년 뒤
+  const startMonth = minDate ?? new Date(todayDate.getFullYear() - 100, 0, 1);
+  const endMonth = maxDate ?? new Date(todayDate.getFullYear() + 10, 11, 1);
   const disabled: Matcher[] = [];
   if (minDate) disabled.push({ before: minDate });
   if (maxDate) disabled.push({ after: maxDate });
@@ -231,6 +235,9 @@ function DatePanel({ value, min, max, required, commit }: PickerFieldProps & Pan
         onSelect={(d: Date) => commit(ymdOf(d), true)}
         month={month}
         onMonthChange={setMonth}
+        captionLayout="dropdown"
+        startMonth={startMonth}
+        endMonth={endMonth}
         disabled={disabled}
         autoFocus
         modifiers={{ weekend: { dayOfWeek: [0, 6] } }}

@@ -15,7 +15,7 @@ const flush = () => act(async () => { for (let i = 0; i < 3; i++) await new Prom
 const byText = (sel: string, text: string) =>
   [...document.body.querySelectorAll<HTMLElement>(sel)].find((b) => b.textContent?.trim() === text);
 const label = (text: string) =>
-  [...document.body.querySelectorAll('label')].find((l) => l.textContent?.includes(text))?.querySelector('input') ?? null;
+  [...document.body.querySelectorAll('label')].find((l) => l.textContent?.includes(text))?.querySelector<HTMLElement>('input, [role="switch"]') ?? null;
 
 function fakeApi(): HrCardApi & { printOne: ReturnType<typeof vi.fn>; printMany: ReturnType<typeof vi.fn> } {
   return {

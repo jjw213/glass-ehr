@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { employeeSearchApi, type EmployeeSearchApi } from '../api/employeeSearch';
 import { EmployeePicker } from '../components/EmployeePicker';
-import { Actions, Badge, Card, CardHead, DateField, Modal, PageHead, cx, vars } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, PageHead, ToggleLine, cx, vars } from '../components/ui';
 import {
   APPT_STATUS_LABEL, appointmentApi, BULK_MAX, cancelLabel, emptyNewHire, isFixedTermType, LEAVE_OF_ABSENCE_TYPE, reasonLabel, registerTypes, toAppointmentBody,
   toNewHireEmployee, typeFields, validateAppointment, validateNewHire,
@@ -230,7 +230,7 @@ function CancelForm({ appt, empName, typeName, onSubmit, onCancel }: {
       </label>
       <p className="muted sm">회사 설정에 따라 취소 사유가 필수일 수 있어요(감사 기록용).</p>
       <div className="form__actions">
-        <button type="button" className="glass pill" onClick={onCancel}>닫기</button>
+        <button type="button" className="btn btn--ghost" onClick={onCancel}>닫기</button>
         <button type="submit" className="btn btn--primary">취소 발령 등록</button>
       </div>
     </form>
@@ -350,7 +350,7 @@ function RegisterCard({ api, employees, search, emps, types, grades, titles, ret
   return (
     <Card i={1}>
       <CardHead title="발령 등록" sub="여러 사원을 고르면 같은 유형·발령일·사유로 한 번에 등록해요. 한 사원이 실패해도 나머지는 등록돼요" />
-      <form className="form appt-form" onSubmit={submit} noValidate aria-label="발령 등록">
+      <form className="form form--grid appt-form" onSubmit={submit} noValidate aria-label="발령 등록">
         {/* #393: 발령일에 재직한 사원만 서버에서 이름·사번·부서로 찾아 여러 명 고른다(50명씩 나눠 받음). */}
         {!isNewHire && (
           <fieldset className="field appt-pick" aria-label="발령 대상 사원">
@@ -364,6 +364,17 @@ function RegisterCard({ api, employees, search, emps, types, grades, titles, ret
             <option value="">선택</option>
             {types.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
           </select>
+        </label>
+        <label className="field">
+          <span className="field__label">{isNewHire ? '발령일 (입사일)' : '발령일'}</span>
+          <DateField value={date} onChange={(next) => {
+            setDate(next);
+            setPicked((ids) => ids.filter((id) => {
+              const employee = emps.find((item) => item.empId === id);
+              return employee !== undefined && isEmployedOn(employee, next);
+            }));
+            setDept('');
+          }} />
         </label>
         {isHire && (
           <fieldset className="field" aria-label="입사자">
@@ -426,17 +437,6 @@ function RegisterCard({ api, employees, search, emps, types, grades, titles, ret
               <input className="input" type="email" value={hire.workEmail} maxLength={254} placeholder="name@company.example" autoComplete="off" onChange={(e) => setH('workEmail')(e.target.value)} /></label>
           </fieldset>
         )}
-        <label className="field">
-          <span className="field__label">{isNewHire ? '발령일 (입사일)' : '발령일'}</span>
-          <DateField value={date} onChange={(next) => {
-            setDate(next);
-            setPicked((ids) => ids.filter((id) => {
-              const employee = emps.find((item) => item.empId === id);
-              return employee !== undefined && isEmployedOn(employee, next);
-            }));
-            setDept('');
-          }} />
-        </label>
         {deptError && <p className="badge badge--red" role="alert">{deptError}</p>}
         {f.dept && (
           <label className="field">
@@ -497,7 +497,7 @@ function RegisterCard({ api, employees, search, emps, types, grades, titles, ret
           <span className="field__label">{reasonLabel(selected)}</span>
           <textarea className="input" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} rows={2} />
         </label>
-        <label className="appt-pick__all"><input type="checkbox" checked={confirmNow} onChange={(e) => setConfirmNow(e.target.checked)} /> 등록하면서 바로 확정</label>
+        <ToggleLine checked={confirmNow} onChange={setConfirmNow} label="등록하면서 바로 확정" />
         {error && <p className="badge badge--red" role="alert">{error}</p>}
         <div className="form__actions">
           <button type="submit" className="btn btn--primary" disabled={busy}>{isNewHire ? '신규 입사 발령 등록' : picked.length > 1 ? `${picked.length}명 일괄 발령` : '발령 등록'}</button>

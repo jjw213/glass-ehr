@@ -184,7 +184,7 @@ export function WorkPatternManager({ api, toast, canWrite = true }: { api: WorkP
       </Card>
 
       <Modal open={editing !== null} onClose={close} title={editing?.mode === 'edit' ? '근무유형 수정' : '근무유형 추가'}>
-        <form className="form" onSubmit={submit} noValidate>
+        <form className="form form--grid" onSubmit={submit} noValidate>
           {locked && (
             <p className="badge badge--amber" role="note">
               사원에게 배정된 근무유형이라 이름·사용 여부·비고만 바꿀 수 있어요. 시각을 바꾸려면 새 근무유형을 만들어 다시 배정해 주세요

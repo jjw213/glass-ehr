@@ -51,7 +51,7 @@ describe('TargetRulePreview 화면', () => {
     const byText = (t: string) => buttons().find((b) => b.textContent?.includes(t))!;
     expect(byText('모두 지우기').disabled).toBe(true);
 
-    const date = host.querySelector<HTMLInputElement>('input[type="date"]')!;
+    const date = host.querySelector<HTMLInputElement>('.picker input')!;
     expect(date.value).toBe('2026-12-01');
     act(() => setDate(date, '2026-06-30'));
     act(() => byText('2026-06-30 기준 대상자 미리보기').click());

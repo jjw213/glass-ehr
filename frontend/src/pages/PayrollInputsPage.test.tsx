@@ -211,7 +211,7 @@ describe('PayrollInputLedger', () => {
     expect(cancel).toHaveBeenCalledWith(1, '중복 적재');
     expect(listRows(host)).toHaveLength(1);
 
-    const toggle = [...host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')].find((c) => c.parentElement?.textContent?.includes('취소 건 보기'))!;
+    const toggle = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="취소 건 보기"]')!;
     await act(async () => toggle.click());
     await flush();
     expect(listRows(host)).toHaveLength(2);

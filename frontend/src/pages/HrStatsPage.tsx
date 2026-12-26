@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { LuDownload } from 'react-icons/lu';
-import { Badge, Card, CardHead, DateField, MonthField, PageHead, Segmented } from '../components/ui';
+import { Badge, Card, CardHead, DateField, MonthField, PageHead, Segmented, ToggleLine } from '../components/ui';
 import { codeApi as defaultCodeApi, CODE_GROUP, type Code, type CodeApi } from '../api/codes';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
 import { shiftMonth } from '../api/attendanceStatus';
@@ -121,56 +121,50 @@ export function HrStatsPage({ api = httpHrStatsApi, save = saveFile, codeApi = d
             </button>
           }
         />
-        <div className="form">
-          <div className="form__row">
-            <label className="field"><span className="field__label">기준일</span><DateField value={asOf} onChange={setAsOf} aria-label="기준일" /></label>
-            <label className="field">
-              <span className="field__label">부서</span>
-              <select className="input" aria-label="부서" value={deptId ?? ''} onChange={(e) => setDeptId(e.target.value ? Number(e.target.value) : null)}>
-                <option value="">전체 부서</option>
-                {(head?.deptOptions ?? []).map((d) => <option key={d.deptId} value={d.deptId}>{d.name}</option>)}
-              </select>
-            </label>
-            <label className="check"><input type="checkbox" checked={includeSub} onChange={(e) => setIncludeSub(e.target.checked)} /> 하위 부서 포함</label>
-          </div>
-          <div className="form__row">
-            <label className="field">
-              <span className="field__label">고용형태</span>
-              <select className="input" aria-label="고용형태" value={employmentTypeCode} onChange={(e) => setEmploymentType(e.target.value)}>
-                <option value="">전체</option>
-                {codeOptions(CODE_GROUP.EMPLOYMENT_TYPE).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </label>
-            <label className="field">
-              <span className="field__label">사업장</span>
-              <select className="input" aria-label="사업장" value={siteCode} onChange={(e) => setSiteCode(e.target.value)}>
-                <option value="">전체</option>
-                {(head?.siteOptions ?? []).map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
-              </select>
-            </label>
-            <label className="field">
-              <span className="field__label">성별</span>
-              <select className="input" aria-label="성별" value={gender} onChange={(e) => setGender(e.target.value as '' | 'M' | 'F')}>
-                {GENDERS.map((g) => <option key={g.label} value={g.value}>{g.label}</option>)}
-              </select>
-            </label>
-          </div>
-          <div className="form__row">
-            <label className="field">
-              <span className="field__label">직급</span>
-              <select className="input" aria-label="직급" value={gradeCode} onChange={(e) => setGradeCode(e.target.value)}>
-                <option value="">전체</option>
-                {codeOptions(CODE_GROUP.JOB_GRADE).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </label>
-            <label className="field">
-              <span className="field__label">직책</span>
-              <select className="input" aria-label="직책" value={titleCode} onChange={(e) => setTitleCode(e.target.value)}>
-                <option value="">전체</option>
-                {codeOptions(CODE_GROUP.JOB_TITLE).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </label>
-          </div>
+        <div className="form form--filters" role="group" aria-label="인원현황 조회 조건">
+          <label className="field"><span className="field__label">기준일</span><DateField value={asOf} onChange={setAsOf} aria-label="기준일" /></label>
+          <label className="field">
+            <span className="field__label">부서</span>
+            <select className="input" aria-label="부서" value={deptId ?? ''} onChange={(e) => setDeptId(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">전체 부서</option>
+              {(head?.deptOptions ?? []).map((d) => <option key={d.deptId} value={d.deptId}>{d.name}</option>)}
+            </select>
+          </label>
+          <ToggleLine checked={includeSub} onChange={setIncludeSub} label="하위 부서 포함" />
+          <label className="field">
+            <span className="field__label">고용형태</span>
+            <select className="input" aria-label="고용형태" value={employmentTypeCode} onChange={(e) => setEmploymentType(e.target.value)}>
+              <option value="">전체</option>
+              {codeOptions(CODE_GROUP.EMPLOYMENT_TYPE).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">사업장</span>
+            <select className="input" aria-label="사업장" value={siteCode} onChange={(e) => setSiteCode(e.target.value)}>
+              <option value="">전체</option>
+              {(head?.siteOptions ?? []).map((s) => <option key={s.code} value={s.code}>{s.name}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">성별</span>
+            <select className="input" aria-label="성별" value={gender} onChange={(e) => setGender(e.target.value as '' | 'M' | 'F')}>
+              {GENDERS.map((g) => <option key={g.label} value={g.value}>{g.label}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">직급</span>
+            <select className="input" aria-label="직급" value={gradeCode} onChange={(e) => setGradeCode(e.target.value)}>
+              <option value="">전체</option>
+              {codeOptions(CODE_GROUP.JOB_GRADE).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">직책</span>
+            <select className="input" aria-label="직책" value={titleCode} onChange={(e) => setTitleCode(e.target.value)}>
+              <option value="">전체</option>
+              {codeOptions(CODE_GROUP.JOB_TITLE).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </label>
         </div>
         {headError && <p className="badge badge--red" role="alert">{headError}</p>}
         {notice && <p className="badge badge--red" role="alert">{notice}</p>}
@@ -199,13 +193,11 @@ export function HrStatsPage({ api = httpHrStatsApi, save = saveFile, codeApi = d
             </button>
           }
         />
-        <div className="form">
-          <div className="form__row">
-            <label className="field"><span className="field__label">시작 월</span><MonthField value={from} onChange={setFrom} max={to || undefined} aria-label="시작 월" /></label>
-            <label className="field"><span className="field__label">끝 월</span><MonthField value={to} onChange={setTo} min={from || undefined} aria-label="끝 월" /></label>
-            <p className="sm muted">부서·하위 포함 조건은 위 기준일 인원현황과 같아요. 최장 24개월까지 볼 수 있어요.</p>
-          </div>
+        <div className="form form--filters" role="group" aria-label="기간 조회 조건">
+          <label className="field"><span className="field__label">시작 월</span><MonthField value={from} onChange={setFrom} max={to || undefined} aria-label="시작 월" /></label>
+          <label className="field"><span className="field__label">끝 월</span><MonthField value={to} onChange={setTo} min={from || undefined} aria-label="끝 월" /></label>
         </div>
+        <p className="sm muted">부서·하위 포함 조건은 위 기준일 인원현황과 같아요. 최장 24개월까지 볼 수 있어요.</p>
         {trendsRangeError && <p className="badge badge--red" role="alert">{trendsRangeError}</p>}
         {trendsError && <p className="badge badge--red" role="alert">{trendsError}</p>}
         {trends && (

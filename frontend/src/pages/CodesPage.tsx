@@ -354,7 +354,7 @@ export function CodeManager({ api, toast, modules }: { api: CodeApi; toast: (tex
           ? (editing.mode === 'edit' ? '코드그룹 수정' : '코드그룹 추가')
           : (editing?.mode === 'edit' ? '코드 수정' : `${current?.name ?? ''} 코드 추가`)}
       >
-        <form className="form" onSubmit={submit} noValidate>
+        <form className="form form--grid" onSubmit={submit} noValidate>
           <label className="field">
             <span className="field__label">{editing?.kind === 'group' ? '그룹코드' : '코드값'} (영문 대문자·숫자·밑줄, 추가 후 바꿀 수 없어요)</span>
             <input

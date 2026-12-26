@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuMapPin, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Card, CardHead, PageHead } from '../components/ui';
+import { Actions, Card, CardHead, DateField, PageHead } from '../components/ui';
 import { geofenceApi, geofenceOn, validateGeofence, type GeofenceApi, type GeofenceList } from '../api/geofences';
 import { canManageRecordPolicies } from '../nav';
 import { useData, useStore } from '../state/store';
@@ -129,7 +129,7 @@ export function GeofenceManager({ api, toast }: { api: GeofenceApi; toast: (text
               <label className="field"><span className="field__label">반경(m, 10~10000)</span>
                 <input className="input" inputMode="numeric" aria-label="반경" value={form.radiusM} onChange={(e) => setForm({ ...form, radiusM: e.target.value })} /></label>
               <label className="field"><span className="field__label">적용 시작일</span>
-                <input className="input" type="date" aria-label="적용 시작일" min={data.today} value={form.validFrom} onChange={(e) => setForm({ ...form, validFrom: e.target.value })} /></label>
+                <DateField aria-label="적용 시작일" min={data.today} value={form.validFrom} onChange={(v) => setForm({ ...form, validFrom: v })} /></label>
               {formError && <p className="sm" role="alert">{formError}</p>}
               <Actions primary={<button className="btn btn--primary" type="submit" disabled={busy}>저장</button>}>
                 <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>취소</button>

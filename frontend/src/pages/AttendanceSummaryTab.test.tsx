@@ -104,7 +104,7 @@ describe('근무 집계 탭 화면', () => {
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await flush();
-    await click(host.querySelector('input[type=checkbox]')!); // 하위 부서 포함 끄기
+    await click(host.querySelector('[role="switch"][aria-label="하위 부서 포함"]')!); // 하위 부서 포함 끄기
     await flush();
     const search = host.querySelector('input[placeholder="사번·이름"]') as HTMLInputElement;
     await act(async () => {
@@ -274,7 +274,7 @@ describe('근무 집계 담당자 수정 (#315)', () => {
     expect(host.querySelector('[aria-label="사원별 근무 합계"]')!.textContent).toContain('수정됨');
 
     // '수정된 것만' 필터: 수정 없는 사원B 는 빠진다
-    await click([...host.querySelectorAll('label.check')].find((l) => l.textContent?.includes('수정된 것만'))!.querySelector('input')!);
+    await click(host.querySelector('[role="switch"][aria-label="수정된 것만"]')!);
     expect(host.querySelector('[aria-label="사원별 근무 합계"]')!.textContent).not.toContain('가짜사원B');
 
     await click(button(host, '날짜 보기'));

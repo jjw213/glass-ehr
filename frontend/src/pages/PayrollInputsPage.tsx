@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, Modal, MonthField, PageHead, Segmented, cx } from '../components/ui';
+import { Actions, Badge, Card, CardHead, Modal, MonthField, PageHead, Segmented, ToggleLine, cx } from '../components/ui';
 import {
   INPUT_ITEMS, REASON_MAX, SOURCE_LABEL, STAGE_LABEL, UNIT_LABEL, dashMonth, itemLabel, payrollInputApi, sourceKind, validateManual, valueText,
   type AnnualLeaveCollectResult, type CollectResult, type InputItem, type ManualForm, type PayrollInputApi, type PayrollInputRow, type PeriodView, type SourceKind,
@@ -304,7 +304,7 @@ export function PayrollInputLedger({
             {(Object.keys(SOURCE_LABEL) as SourceKind[]).map((k) => <option key={k} value={k}>{SOURCE_LABEL[k]}</option>)}
           </select>
           {view === '목록' && (
-            <label className="sm"><input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} /> 취소 건 보기</label>
+            <ToggleLine checked={showCancelled} onChange={setShowCancelled} label="취소 건 보기" />
           )}
         </div>
         {loadError && <p className="badge badge--red" role="alert">{loadError}</p>}
@@ -375,23 +375,23 @@ export function PayrollInputLedger({
                 {items.map((i) => <option key={i.code} value={i.code}>{i.label}</option>)}
               </select>
             </label>
-            <label className="sm">
-              <input type="checkbox" checked={form.retro} onChange={(e) => set({ retro: e.target.checked, originalMonth: e.target.checked ? prevMonth(month) : '' })} /> 앞 달 소급 조정
-            </label>
+            <ToggleLine checked={form.retro} onChange={(v) => set({ retro: v, originalMonth: v ? prevMonth(month) : '' })} label="앞 달 소급 조정" />
             {form.retro && (
               <label className="field">
                 <span className="field__label">원래 월</span>
                 <MonthField value={form.originalMonth} max={prevMonth(month)} onChange={(v) => set({ originalMonth: v })} aria-label="원래 월" />
               </label>
             )}
-            <label className="field">
-              <span className="field__label">금액(원)</span>
-              <input className="input" inputMode="numeric" value={form.amount} onChange={(e) => set({ amount: e.target.value })} />
-            </label>
-            <label className="field">
-              <span className="field__label">수량{formItem?.unit ? `(${UNIT_LABEL[formItem.unit] ?? formItem.unit})` : ''}</span>
-              <input className="input" inputMode={formItem?.unit === 'DAY' ? 'decimal' : 'numeric'} value={form.quantity} onChange={(e) => set({ quantity: e.target.value })} />
-            </label>
+            <div className="form__row">
+              <label className="field">
+                <span className="field__label">금액(원)</span>
+                <input className="input" inputMode="numeric" value={form.amount} onChange={(e) => set({ amount: e.target.value })} />
+              </label>
+              <label className="field">
+                <span className="field__label">수량{formItem?.unit ? `(${UNIT_LABEL[formItem.unit] ?? formItem.unit})` : ''}</span>
+                <input className="input" inputMode={formItem?.unit === 'DAY' ? 'decimal' : 'numeric'} value={form.quantity} onChange={(e) => set({ quantity: e.target.value })} />
+              </label>
+            </div>
             {formItem?.unit === 'DAY' && <p className="muted sm">일수는 1.5 같은 소수나 11/6 같은 분수로도 넣을 수 있어요(근태를 쓰지 않으면 연차 미사용 일수를 여기서 넣어요).</p>}
             <p className="muted sm">금액과 수량 중 항목에 맞는 하나만 입력해요. 같은 사원·항목·월의 수기 값이 있으면 새 값으로 바뀌어요.{form.retro ? ' 소급 조정은 음수(차감)도 넣을 수 있어요.' : ''}</p>
             <label className="field">
@@ -400,7 +400,7 @@ export function PayrollInputLedger({
             </label>
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setForm(null)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setForm(null)}>닫기</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>넣기</button>
             </div>
           </form>
@@ -418,7 +418,7 @@ export function PayrollInputLedger({
             </label>
             {cancelError && <p className="badge badge--red" role="alert">{cancelError}</p>}
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setCancelling(null)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setCancelling(null)}>닫기</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>취소하기</button>
             </div>
           </form>
