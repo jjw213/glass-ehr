@@ -28,8 +28,15 @@ public class PasswordResetMailer {
     private static final Logger log = LoggerFactory.getLogger(PasswordResetMailer.class);
     static final String SLUG = "{slug}";
 
-    /** 보낼 메일 한 통. 링크에 토큰이 있어 toString 을 가린다. */
-    public record Mail(String to, String tenantName, String enterName, String link, long validMinutes) {
+    /**
+     * 보낼 메일 한 통. 링크에 토큰이 있어 toString 을 가린다. firstSetup = 관리자가 계정을 새로 만들어 보내는
+     * 첫 비밀번호 설정 안내(#444). 링크·토큰·만료 규칙은 비밀번호 찾기와 같고 문구만 다르다.
+     */
+    public record Mail(String to, String tenantName, String enterName, String link, long validMinutes, boolean firstSetup) {
+        public Mail(String to, String tenantName, String enterName, String link, long validMinutes) {
+            this(to, tenantName, enterName, link, validMinutes, false);
+        }
+
         @Override
         public String toString() {
             return "Mail[****]";
@@ -90,6 +97,14 @@ public class PasswordResetMailer {
         SimpleMailMessage m = new SimpleMailMessage();
         m.setFrom(from);
         m.setTo(mail.to());
+        if (mail.firstSetup()) {
+            m.setSubject("[" + company + "] Glass HR 계정 비밀번호 설정 안내");
+            m.setText(company + " Glass HR 로그인 계정이 만들어졌어요.\n\n"
+                    + "아래 링크에서 비밀번호를 정해 주세요. 링크는 " + mail.validMinutes() + "분 동안 한 번만 쓸 수 있어요.\n"
+                    + mail.link() + "\n\n"
+                    + "링크가 만료됐으면 로그인 화면의 비밀번호 찾기를 쓰거나 회사 관리자에게 초기화를 요청해 주세요.\n");
+            return m;
+        }
         m.setSubject("[" + company + "] 비밀번호 재설정 안내");
         m.setText(company + " Glass HR 비밀번호 재설정을 요청하셨어요.\n\n"
                 + "아래 링크에서 새 비밀번호를 정해 주세요. 링크는 " + mail.validMinutes() + "분 동안 한 번만 쓸 수 있어요.\n"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { DeptNode, EmployeeSummary } from '../api/org';
-import { findDept, flatten, headcounts, isEmployedOn, membersByDept, nextDay, seoulToday, selfAndDescendants } from './orgTree';
+import type { Assignment, DeptNode, EmployeeSummary } from '../api/org';
+import { findDept, flatten, headcounts, isEmployedOn, membersByAssignment, membersByDept, nextDay, seoulToday, selfAndDescendants } from './orgTree';
 
 const node = (deptId: number, name: string, children: DeptNode[] = []): DeptNode => ({
   deptId, deptCode: `D${deptId}`, name, parentDeptId: null, headEmpId: null, sortOrder: 10, validFrom: '2020-01-01', validTo: null, children,
@@ -19,6 +19,17 @@ describe('isEmployedOn', () => {
     expect(isEmployedOn(e, '2024-03-01')).toBe(true);
     expect(isEmployedOn(e, '2025-06-30')).toBe(true);
     expect(isEmployedOn(e, '2025-07-01')).toBe(false);
+  });
+});
+
+describe('membersByAssignment', () => {
+  const asg = (empId: number, date: string, deptId: number): Assignment => ({
+    empId, date, deptId, jobGradeCode: 'STAFF', jobTitleCode: 'MEMBER', empStatus: 'ACTIVE',
+  });
+  it('발령 이력이 재직이어도 근로자 명부 퇴직일 다음 날부터는 뺀다(퇴직 처리만 한 사원)', () => {
+    const e = emp(1, 1, '2020-01-01', '2026-12-31');
+    expect(membersByAssignment([e], [asg(1, '2026-12-31', 2)]).get(2)?.map((x) => x.empId)).toEqual([1]);
+    expect(membersByAssignment([e], [asg(1, '2027-01-01', 2)]).get(2)).toBeUndefined();
   });
 });
 

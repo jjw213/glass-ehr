@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuRefreshCw } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal, Toggle, cx } from '../components/ui';
 import {
-  ATTENDANCE_MONTH, CHECK_KIND_LABEL, CORRECTION_STATUS_LABEL, DAY_MAX, REASON_MAX, RESOLUTION_LABEL, minutesText, recentMonths, validateSchedule,
-  type AttendanceCloseApi, type CloseView, type Confirmed, type CorrectionRow, type CorrectionStatus, type PeriodDetail, type ScheduleView,
+  ATTENDANCE_MONTH, CHECK_KIND_LABEL, CORRECTION_STATUS_LABEL, DAY_MAX, PAYROLL_EXPORT_UNIT_LABEL, REASON_MAX, RESOLUTION_LABEL, minutesText, recentMonths, validateSchedule,
+  type AttendanceCloseApi, type CloseView, type Confirmed, type CorrectionRow, type CorrectionStatus, type PayrollExportUnit, type PeriodDetail, type ScheduleView,
 } from '../api/attendanceClose';
+import { saveFile as defaultSaveFile, type DownloadedFile } from '../api/employeeImport';
 import { STAGE_LABEL } from '../api/payrollInputs';
 import { canAdvanceAttendanceClose, canRevertAttendanceClose } from '../nav';
 
@@ -42,11 +43,12 @@ function StageLine({ p, label }: { p: PeriodDetail | null | 'error'; label: stri
 
 interface MonthRow { month: string; attendance: PeriodDetail | 'error'; payroll: PeriodDetail | 'error' }
 
-export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMonth, today, onShowSummary }: {
+export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMonth, today, onShowSummary, saveFile = defaultSaveFile }: {
   api: AttendanceCloseApi; toast: (text: string) => void; permissions: readonly string[];
   month: string; onMonth: (m: string) => void; today: string;
   /** 근무 집계 탭(#314)으로 같은 달을 골라 넘어간다. 그 탭 권한이 없으면 없다. */
   onShowSummary?: () => void;
+  saveFile?: (f: DownloadedFile) => void;
 }) {
   const canAdvance = canAdvanceAttendanceClose(permissions);
   const canRevert = canRevertAttendanceClose(permissions);
@@ -63,6 +65,10 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
   const [reverting, setReverting] = useState(false);
   const [revertReason, setRevertReason] = useState('');
   const [revertError, setRevertError] = useState<string | null>(null);
+  const [exportUnit, setExportUnit] = useState<PayrollExportUnit>('MINUTE');
+  const [exportExternalNo, setExportExternalNo] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -136,6 +142,18 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
     } finally { setBusy(false); }
   };
 
+  // 급여 연계 자료(#427): 마감된 달 + 허용된 회사(급여 구독 또는 운영자 정책) + 마감 담당만 버튼이 보인다. 서버가 다시 막는다.
+  const canPayrollExport = canAdvance && stage === 'CLOSED' && close?.payrollExport === true;
+  const doPayrollExport = async () => {
+    setExporting(true); setExportError(null);
+    try {
+      saveFile(await api.payrollExport(month, exportUnit, exportExternalNo));
+      toast(`${month} 급여 연계 자료를 내려받았어요`);
+    } catch (e) {
+      setExportError(errText(e, '급여 연계 자료를 내려받지 못했어요'));
+    } finally { setExporting(false); }
+  };
+
   const totals = useMemo(() => (confirmed?.employees ?? []).reduce((t, e) => ({
     overtime: t.overtime + e.overtimeMinutes, night: t.night + e.nightMinutes, holiday: t.holiday + e.holidayMinutes + e.holidayExcessMinutes,
   }), { overtime: 0, night: 0, holiday: 0 }), [confirmed]);
@@ -172,7 +190,7 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
         <CardHead
           title={`${month} 근태 마감`}
           right={
-            <Actions primary={canAdvance && nextStage && (
+            <Actions finalClose={!!close?.checklist.notice} primary={canAdvance && nextStage && (
               <button type="button" className="btn btn--primary" disabled={busy} onClick={() => setAdvancing(true)}>다음 단계로</button>
             )}>
               {canRevert && (
@@ -194,6 +212,7 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
 
       <Card i={3}>
         <CardHead title="마감 전 점검" sub={close ? (blockers.length ? `처리할 항목 ${blockers.length}건` : '마감을 막는 항목이 없어요') : '불러오는 중…'} />
+        {close?.checklist.notice && <p className="badge badge--amber" role="note">{close.checklist.notice}</p>}
         {blockers.length > 0 && (
           <div className="table-wrap">
             <table className="code-table table--cards" aria-label="마감 차단 항목">
@@ -233,7 +252,26 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
 
       {stage === 'CLOSED' && (
         <Card i={5}>
-          <CardHead title="확정본" sub={confirmed ? `${confirmed.closeSeq}차 · ${at(confirmed.closedAt)}` : '불러오는 중…'} />
+          <CardHead
+            title="확정본"
+            sub={confirmed ? `${confirmed.closeSeq}차 · ${at(confirmed.closedAt)}` : '불러오는 중…'}
+            right={canPayrollExport && (
+              <Actions queryPrimary primary={<button type="button" className="btn btn--primary" disabled={exporting} onClick={() => void doPayrollExport()}>급여 연계 자료</button>} />
+            )}
+          />
+          {canPayrollExport && (
+            <div className="btn-row" aria-label="급여 연계 자료 선택">
+              <label className="field">
+                <span className="field__label">시간 표시</span>
+                <select className="input" value={exportUnit} onChange={(e) => setExportUnit(e.target.value as PayrollExportUnit)}>
+                  {(Object.keys(PAYROLL_EXPORT_UNIT_LABEL) as PayrollExportUnit[]).map((u) => <option key={u} value={u}>{PAYROLL_EXPORT_UNIT_LABEL[u]}</option>)}
+                </select>
+              </label>
+              <label className="sm"><input type="checkbox" checked={exportExternalNo} onChange={(e) => setExportExternalNo(e.target.checked)} /> 외부 사번 사용</label>
+              <span className="muted sm">외부 급여 프로그램에 넣는 엑셀(CSV) 파일이에요. 마감 확정본의 일수·시간만 있고 금액은 없어요. 외부 사번이 없는 사원은 사번 그대로 나가요.</span>
+            </div>
+          )}
+          {exportError && <p className="badge badge--red" role="alert">{exportError}</p>}
           {confirmed && (
             <>
               <p className="sm" aria-label="확정본 요약">

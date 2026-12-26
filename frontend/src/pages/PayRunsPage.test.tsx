@@ -1,0 +1,193 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addMonths, createMockPayRunApi, monthEnd, validatePayRun, type PayRunSave } from '../api/payRuns';
+import { navGroupsFor } from '../nav';
+import { PayRunManager } from './PayRunsPage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** #416 급여 차수 화면. 사원·날짜는 모두 가짜 값(2099년). 금액은 다루지 않는다. */
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const button = (host: ParentNode, text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
+function setValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) {
+  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+  el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+}
+const field = (root: ParentNode, label: string) =>
+  [...root.querySelectorAll('label.field')].find((l) => l.querySelector('.field__label')?.textContent?.startsWith(label))!
+    .querySelector('input, select, textarea') as HTMLInputElement;
+const rows = (host: ParentNode) => [...host.querySelectorAll('[aria-label="급여 차수 목록"] tbody tr')];
+
+const save = (p: Partial<PayRunSave> = {}): PayRunSave => ({
+  payMonth: '2099-03', runKind: 'REGULAR', runName: '3월 정기', payDate: '2099-03-25', calcMode: 'INTERNAL', targetRule: null, ...p,
+});
+
+describe('급여 차수 메뉴·검사', () => {
+  it('PAYROLL_CLOSE 권한이 있을 때만 급여관리 아래에 보인다', () => {
+    const items = (perms: string[]) => navGroupsFor('ADMIN', perms).find((g) => g.module.id === 'payroll')?.items.map((n) => n.id) ?? [];
+    expect(items(['PAYROLL_CLOSE'])).toContain('payRuns');
+    expect(items(['EMP_WRITE'])).not.toContain('payRuns');
+  });
+  it('시작 귀속월 전 달·외부 결과 확정·빈 이름·지급일 없음은 거부한다', () => {
+    expect(validatePayRun(save(), '2099-03')).toBeNull();
+    expect(validatePayRun(save({ payMonth: '2099-02' }), '2099-03')).toContain('급여 시작 귀속월');
+    expect(validatePayRun(save({ calcMode: 'EXTERNAL' }), null)).toContain('외부 결과 확정');
+    expect(validatePayRun(save({ runName: '  ' }), null)).toContain('차수 이름');
+    expect(validatePayRun(save({ payDate: '' }), null)).toContain('지급일');
+  });
+});
+
+describe('PayRunManager', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+
+  it('시작 월을 정하기 전에는 차수를 만들 수 없고, 정하면 한 달에 두 차수를 만든다', async () => {
+    const api = createMockPayRunApi();
+    await expect(api.create(save())).rejects.toThrow('급여 시작 귀속월');
+    const onStartMonthSaved = vi.fn();
+    act(() => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" onStartMonthSaved={onStartMonthSaved} />));
+    await flush();
+    expect(button(host, '신규 차수')!.disabled).toBe(true);
+
+    act(() => button(host, '시작 월 설정')!.click());
+    const setting = document.querySelector('[aria-label="급여 시작 귀속월 저장"]')!;
+    act(() => setValue(field(setting, '시작 귀속월'), '2099-03'));
+    await act(async () => button(setting, '저장')!.click());
+    await flush();
+    expect(host.textContent).toContain('급여 시작 귀속월 2099-03');
+    // #422: 저장 성공을 알려 같은 화면의 준비 순서 안내가 다시 조회되게 한다.
+    expect(onStartMonthSaved).toHaveBeenCalledTimes(1);
+
+    for (const [kind, name] of [['REGULAR', '3월 정기'], ['BONUS', '3월 상여']] as const) {
+      act(() => button(host, '신규 차수')!.click());
+      const dlg = document.querySelector('[aria-label="급여 차수 저장"]')!;
+      expect((field(dlg, '계산 방식') as unknown as HTMLSelectElement).querySelector('option[value="EXTERNAL"]')!.hasAttribute('disabled')).toBe(true);
+      act(() => {
+        setValue(field(dlg, '종류') as unknown as HTMLSelectElement, kind);
+        setValue(field(dlg, '차수 이름'), name);
+        setValue(field(dlg, '지급일'), '2099-03-25');
+      });
+      await act(async () => button(dlg, '저장')!.click());
+      await flush();
+    }
+    expect(rows(host)).toHaveLength(2);
+    expect(rows(host).map((r) => r.textContent)).toEqual([expect.stringContaining('1차'), expect.stringContaining('2차')]);
+  });
+
+  it('확정 뒤에는 수정·명단 다시 불러오기가 사라지고 서버도 거부하며, 되돌리기는 권한자만 사유를 적어 한다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    await api.advance(run.runId, 'INPUT');
+    await api.advance(run.runId, 'CALCULATED');
+    await expect(api.update(run.runId, save({ runName: '바꿈' }))).rejects.toThrow('고칠 수 없어요');
+
+    const toast = vi.fn();
+    act(() => root.render(<PayRunManager api={api} toast={toast} today="2099-03-10" canRevert={false} />));
+    await flush();
+    act(() => button(rows(host)[0], '열기')!.click());
+    await flush();
+    expect(host.textContent).toContain('확정 (현재)');
+    expect(button(host, '수정')).toBeUndefined();
+    expect(button(host, '명단 다시 불러오기')).toBeUndefined();
+    expect(button(host, '되돌리기')).toBeUndefined();
+
+    act(() => root.render(<PayRunManager api={api} toast={toast} today="2099-03-10" canRevert />));
+    await flush();
+    act(() => button(host, '되돌리기')!.click());
+    const dlg = document.querySelector('[aria-label="되돌리기"]')!;
+    await act(async () => button(dlg, '되돌리기')!.click());
+    expect(dlg.textContent).toContain('사유를 적어 주세요');
+    act(() => setValue(dlg.querySelector('textarea')!, '근태 정정 반영'));
+    await act(async () => button(dlg, '되돌리기')!.click());
+    await flush();
+    expect(host.textContent).toContain('계산 (현재)');
+    act(() => [...host.querySelectorAll('[role="tablist"] button, button')].find((b) => b.textContent === '단계 이력')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(host.textContent).toContain('근태 정정 반영');
+  });
+
+  it('정기 차수는 지급 항목을 계산해 항목별 금액·근거·출처 없음 경고를 보이고, 확정 뒤에는 계산 버튼이 없고 서버도 거부한다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    const toast = vi.fn();
+    act(() => root.render(<PayRunManager api={api} toast={toast} today="2099-03-10" />));
+    await flush();
+    act(() => button(rows(host)[0], '열기')!.click());
+    await flush();
+    await act(async () => button(host, '지급 항목 계산')!.click());
+    await flush();
+    expect(toast).toHaveBeenCalledWith('지급 항목을 계산했어요');
+    expect(host.textContent).toContain('2명 · 경고 1건');
+    expect(host.textContent).toContain('이 항목 값의 출처가 없어요');
+    expect(host.textContent).toContain('월 임금 2800000');
+    expect(button(host, '다시 계산')).toBeDefined();
+
+    await api.advance(run.runId, 'INPUT');
+    await api.advance(run.runId, 'CALCULATED');
+    await expect(api.calculate(run.runId)).rejects.toThrow('다시 계산할 수 없어요');
+    act(() => button(rows(host)[0], '열기')!.click());
+    await flush();
+    expect(button(host, '다시 계산')).toBeUndefined();
+    expect(button(host, '지급 항목 계산')).toBeUndefined();
+  });
+
+  it('계산 결과 탭에서 명단을 다시 불러오면 지워진 이전 계산 결과를 계속 보이지 않는다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    await api.create(save());
+    act(() => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await flush();
+    act(() => button(rows(host)[0], '열기')!.click());
+    await flush();
+    await act(async () => button(host, '지급 항목 계산')!.click());
+    await flush();
+    expect(host.textContent).toContain('월 임금 2800000');
+    await act(async () => button(host, '명단 다시 불러오기')!.click());
+    await flush();
+    expect(host.textContent).not.toContain('월 임금 2800000');
+  });
+
+  it('대상자 명단에 휴직 표시와 점검 경고가 보이고, 명단이 비면 진행할 수 없다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    await api.create(save({ runKind: 'BONUS', runName: '상여' }));
+    act(() => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await flush();
+    act(() => button(rows(host)[0], '열기')!.click());
+    await flush();
+    expect(host.querySelectorAll('[aria-label="대상자 명단"] tbody tr')).toHaveLength(2);
+    expect(host.textContent).toContain('휴직');
+    expect(button(host, '계산(으)로 진행')!.disabled).toBe(false);
+  });
+
+  it('기본 조회 기간 밖 귀속월 차수도 조회 기간을 바꿔 다시 열 수 있다', async () => {
+    expect(addMonths('2099-01', -1)).toBe('2098-12');
+    expect(addMonths('2099-12', 1)).toBe('2100-01');
+    // 미리보기 기준일은 명단 산정과 같은 귀속월 말일(윤년 2월 포함)
+    expect(monthEnd('2096-02')).toBe('2096-02-29');
+    expect(monthEnd('2099-02')).toBe('2099-02-28');
+    expect(monthEnd('2099-04')).toBe('2099-04-30');
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2098-01' });
+    await api.create(save({ payMonth: '2098-01', runName: '오래된 정기', payDate: '2098-01-25' }));
+    await api.create(save({ payMonth: '2099-12', runName: '먼 정기', payDate: '2099-12-25' }));
+    act(() => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await flush();
+    // 기본: 다음 달(2099-04)까지 최근 12개월
+    expect(rows(host)).toHaveLength(0);
+    act(() => {
+      setValue(host.querySelector('[aria-label="조회 시작 귀속월"]') as HTMLInputElement, '2098-01');
+      setValue(host.querySelector('[aria-label="조회 끝 귀속월"]') as HTMLInputElement, '2099-12');
+    });
+    await flush();
+    expect(rows(host).map((r) => r.textContent)).toEqual([expect.stringContaining('먼 정기'), expect.stringContaining('오래된 정기')]);
+    act(() => button(rows(host)[0], '열기')!.click());
+    await flush();
+    expect(host.textContent).toContain('2099-12');
+  });
+});

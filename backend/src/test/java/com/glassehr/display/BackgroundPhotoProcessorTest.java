@@ -35,7 +35,7 @@ class BackgroundPhotoProcessorTest {
     }
 
     /** SOI 바로 뒤에 EXIF APP1(Orientation + GPS 위도, 가짜 좌표)을 끼운다. 휴대폰 사진과 같은 구조. */
-    private static byte[] withExif(byte[] jpeg, int orientation) {
+    static byte[] withExif(byte[] jpeg, int orientation) {
         ByteArrayOutputStream tiff = new ByteArrayOutputStream();
         writeAscii(tiff, "MM");
         u16(tiff, 42);
@@ -82,7 +82,7 @@ class BackgroundPhotoProcessorTest {
         u16(o, (int) (v & 0xFFFF));
     }
 
-    private static boolean contains(byte[] hay, byte[] needle) {
+    static boolean contains(byte[] hay, byte[] needle) {
         outer:
         for (int i = 0; i + needle.length <= hay.length; i++) {
             for (int j = 0; j < needle.length; j++) {

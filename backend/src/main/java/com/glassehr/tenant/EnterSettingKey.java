@@ -101,6 +101,12 @@ public enum EnterSettingKey {
     ATTENDANCE_IMPORT_LEAVE_SHORTAGE("glassehr.attendance.import-leave-shortage",
             "가져온 휴가의 잔여가 모자랄 때(0=그 행 거부, 1=경고 후 확정 허용)", "", 0, 1),
     /**
+     * 타각 위치 지도 표시(#448, 0 = 끔(기본), 1 = 켬). 켜면 타각 위치 창에 OpenStreetMap 지도와 카카오맵·네이버 지도 열기
+     * 버튼을 보이고, 위치정보 동의 문안에 지도 제공자 전달 문장을 더한다({@code MobileGpsService#consent}).
+     * 끄면 좌표가 외부로 나가지 않는다(복사 버튼만). 법령 요구가 아니라 회사 설정이다(사용자 결정 2026-12-25).
+     */
+    ATTENDANCE_PUNCH_MAP("glassehr.attendance.punch-map", "타각 위치 지도 표시(1=켬, 0=끔)", "", 0, 1),
+    /**
      * 1주의 시작 요일(#355, ISO 요일 1 = 월 … 7 = 일, 기본 1). 근로기준법 제2조 제1항 제7호는 1주를 "휴일을 포함한 7일"로만
      * 정하고 시작 요일은 정하지 않으므로 취업규칙에 따른 회사 설정이다. 근무유형에서 덮어쓸 수 있다(work_pattern.week_start_dow).
      * 계산: {@link com.glassehr.attendance.WeekStartService}.
@@ -153,7 +159,44 @@ public enum EnterSettingKey {
      * 회사 배경을 쓴다({@code com.glassehr.display.BackgroundPhotoService}). 법령 요구가 아니라 회사 설정이다.
      */
     DESIGN_PHOTO_ALLOWED("glassehr.design.photo-allowed", "개인 배경 사진 허용(1=허용, 0=장면 선택만 허용)", "", 0, 1,
-            "화면 디자인");
+            "화면 디자인"),
+    /**
+     * 입사 시 로그인 계정 자동 만들기(#445, 1 = 켬(기본), 0 = 끔). 입사 발령 확정·인사정보 신규 등록 때 만든다
+     * ({@code com.glassehr.auth.AccountAutoService}). 법령 요구가 아니라 회사 설정이다.
+     */
+    HR_ACCOUNT_AUTO_CREATE("glassehr.hr-account.auto-create", "입사 시 로그인 계정 자동 만들기(1=켬, 0=끔)", "", 0, 1,
+            Groups.HR),
+    /** 자동 계정 아이디 규칙(#445, 0 = 사번(기본), 1 = 회사 이메일 앞부분 — 회사 이메일이 없으면 사번). */
+    HR_ACCOUNT_LOGIN_ID_RULE("glassehr.hr-account.login-id-rule", "자동 계정 아이디(0=사번, 1=회사 이메일 앞부분)", "", 0,
+            1, Groups.HR),
+    /** 퇴직 시 계정 처리(#445, 0 = 퇴직일 다음 날 사용 중지·세션 종료(기본), 1 = 관리자가 직접). */
+    HR_ACCOUNT_RETIRE_ACTION("glassehr.hr-account.retire-action", "퇴직 시 계정(0=퇴직일 다음 날 사용 중지, 1=직접 처리)",
+            "", 0, 1, Groups.HR),
+    /**
+     * 퇴직 발령일 기준(2026-12-26 저장소 주인 결정: 회사마다 달라 설정으로). 0 = 발령일이 퇴직일(마지막 근무일)이고 다음 날부터
+     * 퇴직(기본), 1 = 발령일부터 퇴직이고 퇴직일은 발령일 전날. 퇴직 발령을 확정할 때의 값으로 근로자 명부 퇴직일을 정하고
+     * ({@code AppointmentService#confirm}), 바꿔도 이미 확정된 발령의 퇴직일은 다시 계산하지 않는다.
+     */
+    HR_RETIRE_APPT_DATE_MODE("glassehr.appointment.retire-date-mode", "퇴직 발령일 기준(0=발령일이 퇴직일, 1=발령일부터 퇴직)",
+            "", 0, 1, Groups.HR),
+    /**
+     * 통상임금 산정 월 기준시간(분, #417). 월급 통상임금 → 시간급 환산의 나눗수(근로기준법 시행령 제6조 제2항 제4호의
+     * "월의 통상임금 산정 기준시간 수")로, 소정근로시간·유급 처리 시간에 따라 회사가 정한다. 근무유형에는 월 기준시간 칸이
+     * 없어 법인 설정만 쓴다. 기본값을 두지 않는다: 값이 없으면 가산수당 항목은 0 대신 경고로 남긴다.
+     */
+    PAY_MONTHLY_STD_MINUTES(null, "통상임금 산정 월 기준시간", "분", 1, 44_640, "급여", 1, false),
+    /** 중도 입·퇴사·무급 휴직 일할 방식(#417, 1 = 달력 일수, 설계 4.3 D5 추천안). 회사 운영 설정이다. */
+    PAY_PRORATION_METHOD("glassehr.payroll.proration-method", "일할 방식(1=달력 일수)", "", 1, 1, "급여"),
+    /**
+     * 통상임금 산정 1일 소정근로시간(분, #426). 일급 통상임금 = 시간급 × 1일 소정근로시간(근로기준법 시행령 제6조 제2항
+     * 제2호·제4호). 소정근로시간은 회사·근로계약이 정해 기본값을 두지 않는다(없으면 연차 미사용 수당을 경고로 남김).
+     */
+    PAY_DAILY_STD_MINUTES(null, "통상임금 산정 1일 소정근로시간", "분", 1, 1_440, "급여", 1, false),
+    /**
+     * 연차 미사용 수당의 1일 임금(#426). 근로기준법 제60조 제5항: 연차 유급휴가 기간은 취업규칙 등에서 정하는 통상임금 또는
+     * 평균임금을 지급한다 — 회사가 정하므로 기본값을 두지 않는다. 1 = 통상임금, 2 = 평균임금(AverageWageService).
+     */
+    PAY_ANNUAL_LEAVE_DAILY_WAGE(null, "연차 미사용 수당 1일 임금(1=통상임금, 2=평균임금)", "", 1, 2, "급여", 1, false);
 
     /**
      * 화면 묶음 이름(#372 연장·휴일근로 신청). enum 상수 인자에서 쓸 수 있도록 중첩 클래스에 둔다
@@ -161,6 +204,7 @@ public enum EnterSettingKey {
      */
     static final class Groups {
         static final String OVERTIME = "연장·휴일근로 신청";
+        static final String HR = "인사";
 
         private Groups() {
         }

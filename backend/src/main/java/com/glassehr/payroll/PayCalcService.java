@@ -1,0 +1,505 @@
+package com.glassehr.payroll;
+
+import com.glassehr.appointment.AppointmentDtos.LeavePeriodView;
+import com.glassehr.appointment.AppointmentService;
+import com.glassehr.auth.AuthUser;
+import com.glassehr.legalrate.LegalRateException;
+import com.glassehr.legalrate.LegalRateItem;
+import com.glassehr.legalrate.LegalRateRow;
+import com.glassehr.legalrate.LegalRateService;
+import com.glassehr.legalrate.LegalScope;
+import com.glassehr.legalrate.LegalScopeException;
+import com.glassehr.legalrate.LegalScopeKey;
+import com.glassehr.payroll.PayCalcEngine.AverageDaily;
+import com.glassehr.payroll.PayCalcEngine.CalcMethod;
+import com.glassehr.payroll.PayCalcEngine.DailyWage;
+import com.glassehr.payroll.PayCalcEngine.EmpInput;
+import com.glassehr.payroll.PayCalcEngine.Item;
+import com.glassehr.payroll.PayCalcEngine.Ledger;
+import com.glassehr.payroll.PayCalcEngine.NontaxLimit;
+import com.glassehr.payroll.PayCalcEngine.Premium;
+import com.glassehr.payroll.PayCalcEngine.Proration;
+import com.glassehr.payroll.PayCalcEngine.Rates;
+import com.glassehr.payroll.PayCalcStore.ItemRow;
+import com.glassehr.payroll.PayCalcStore.ResultRow;
+import com.glassehr.payroll.PayCalcStore.WarningRow;
+import com.glassehr.payroll.PayEmpInfoStore.FixedItem;
+import com.glassehr.payroll.PayEmpInfoStore.TaxFamily;
+import com.glassehr.payroll.PayEmpInfoStore.Wage;
+import com.glassehr.payroll.PayRunStore.Run;
+import com.glassehr.payroll.PayRunStore.Target;
+import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingMissingException;
+import com.glassehr.tenant.EnterSettingService;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 급여 계산 1: 지급 항목(#417, docs/payroll-design.md 4.1의 1~5·4.3·4.5)과 계산 3: 근로소득세·지방소득세(#419, 4.1의 7·8).
+ * 차수 대상자마다 {@link PayCalcEngine}·{@link IncomeTaxCalculator} 로 계산하고 결과(항목별 금액·계산 근거·과세/비과세·
+ * 세액·경고)를 pay_result* 에 저장한다. 법인은 세션에서만 꺼낸다.
+ * <ul>
+ *   <li>입력은 급여 원장(payroll_input)·사원 급여 정보(pay_emp_*)·차수 대상자(입·퇴사일)·휴직 발령 기간만 읽는다. 근태 모듈을
+ *       부르지 않으므로 근태를 구독하지 않은 고객사도 엑셀·수기 원장으로 계산한다.</li>
+ *   <li>기준일은 귀속월 말일(항목 버전·legal_rate·법인 설정, 공통 1.3). 가산율은 legal_rate, 규모는 LegalScope OVERTIME_PREMIUM.</li>
+ *   <li>다시 계산하면 이 차수의 이전 결과를 지우고 다시 넣는다. INPUT·CALCULATED 단계에서만 계산하고 확정(CONFIRMED) 뒤에는 거부.</li>
+ *   <li>정기 차수만 계산한다. 상여·기타 차수의 지급 항목은 같은 달 원장을 정기와 나눠 써야 해 후속 이슈로 둔다.</li>
+ * </ul>
+ */
+@Service
+public class PayCalcService {
+
+    /** 연봉 → 월 금액 나눗수: 1년 = 12개월(달력 단위, 법정 수치 아님). 설계 D3 ① 추천안(연봉 ÷ 12, 원 미만 절사). */
+    private static final BigDecimal MONTHS_PER_YEAR = BigDecimal.valueOf(12);
+    private static final WorkPeriodKind PAY = WorkPeriodKind.PAYROLL_MONTH;
+    private static final List<String> CALCULABLE = List.of("INPUT", "CALCULATED");
+
+    private final PayRunStore runs;
+    private final PayCalcStore store;
+    private final PayItemStore items;
+    private final PayItemService itemService;
+    private final PayEmpInfoStore empInfo;
+    private final PayrollInputStore inputs;
+    private final AppointmentService appointments;
+    private final LegalRateService legalRates;
+    private final LegalScope scope;
+    private final EnterSettingService settings;
+    private final WorkPeriodGuard guard;
+    private final IncomeTaxStore incomeTaxes;
+    private final AverageWageService averageWages;
+
+    public PayCalcService(PayRunStore runs, PayCalcStore store, PayItemStore items, PayItemService itemService,
+            PayEmpInfoStore empInfo, PayrollInputStore inputs, AppointmentService appointments,
+            LegalRateService legalRates, LegalScope scope, EnterSettingService settings, WorkPeriodGuard guard,
+            IncomeTaxStore incomeTaxes, AverageWageService averageWages) {
+        this.incomeTaxes = incomeTaxes;
+        this.averageWages = averageWages;
+        this.runs = runs;
+        this.store = store;
+        this.items = items;
+        this.itemService = itemService;
+        this.empInfo = empInfo;
+        this.inputs = inputs;
+        this.appointments = appointments;
+        this.legalRates = legalRates;
+        this.scope = scope;
+        this.settings = settings;
+        this.guard = guard;
+    }
+
+    public record LineView(String itemCode, String itemName, long amount, Long quantity, long taxable, long nontax,
+            String nontaxKind, String basis) {
+    }
+
+    public record WarningView(String itemCode, String code, String message) {
+    }
+
+    /** incomeTax·localTax 가 null 이면 계산하지 못함(warnings 에 사유). */
+    public record EmpResult(long empId, long gross, long taxable, long nontax, Long incomeTax, Long localTax,
+            String taxBasis, List<LineView> lines, List<WarningView> warnings) {
+    }
+
+    public record ResultView(long runId, String stage, Long calcVersion, LocalDateTime calculatedAt,
+            String calculatedBy, int empCount, int warningCount, List<EmpResult> results) {
+    }
+
+    /** 차수 대상자 전원을 계산해 결과를 바꾼다. */
+    @Transactional
+    public ResultView calculate(AuthUser user, long runId) {
+        return calculate(user, runId, Map.of());
+    }
+
+    public record ManualWage(LocalDate from, LocalDate to, Long amount) {}
+
+    /** 사원별 산정 기간 전체 임금(연차수당 제외)과 과거 지급 차수별 퇴직 발생 여부. */
+    public record AverageInput(List<ManualWage> manualWages, Map<Long, Boolean> fromSeparation) {}
+
+    @Transactional
+    public ResultView calculate(AuthUser user, long runId, Map<Long, AverageInput> inputsByEmp) {
+        String enterCd = user.enterCd();
+        Run run = lock(enterCd, runId);
+        if (!PayRunService.REGULAR.equals(run.runKind())) {
+            throw PayrollInputException.conflict("상여·기타 차수의 지급 항목 계산은 아직 지원하지 않아요");
+        }
+        if (!CALCULABLE.contains(run.stage())) {
+            throw PayrollInputException.conflict("차수가 " + run.stage()
+                    + " 단계라 다시 계산할 수 없어요. 확정을 되돌린 뒤 계산해 주세요");
+        }
+        List<Target> targets = runs.targets(enterCd, runId);
+        if (run.targetsLoadedAt() == null || targets.isEmpty()) {
+            throw PayrollInputException.conflict("대상자 명단이 비어 있어 계산할 수 없어요. 명단을 다시 불러와 주세요");
+        }
+        if (!targets.stream().map(Target::empId).collect(Collectors.toSet()).containsAll(inputsByEmp.keySet())
+                || inputsByEmp.values().stream().anyMatch(v -> v == null)) {
+            throw PayrollInputException.badRequest("평균임금 입력 대상자를 확인해 주세요");
+        }
+        YearMonth month = run.payMonth();
+        LocalDate day = month.atEndOfMonth();
+        List<PayItemStore.Row> versions = items.list(enterCd).stream()
+                .filter(r -> PayItemService.PAY.equals(r.itemKind()) && r.use() && r.covers(day)).toList();
+        List<Item> calcItems = new ArrayList<>();
+        boolean needRates = versions.stream().anyMatch(r -> r.premiumKind() != null);
+        Optional<Rates> rates = needRates ? rates(enterCd, day) : Optional.empty();
+        for (PayItemStore.Row r : versions) {
+            // 가산율·상시근로자 수가 없어도 가산수당 항목은 의존 그래프에 남긴다. 빼면 이 항목을 ITEM_ 으로 참조하는 식까지
+            // 미등록 참조가 되어 순서 계산 전체가 실패한다. 엔진이 이 항목과 그 의존 항목만 보류한다(이슈 #417 리뷰).
+            calcItems.add(item(r));
+        }
+        Map<String, NontaxLimit> baseLimits = new HashMap<>();
+        Map<String, String> limitPeriods = new HashMap<>();
+        for (PayItemStore.Row r : versions) {
+            if (r.nontaxKind() != null && !limitPeriods.containsKey(r.nontaxKind())) {
+                limitPeriods.put(r.nontaxKind(), "");
+                try {
+                    PayItemService.NontaxLimit l = itemService.nontaxLimit(r.nontaxKind(), day);
+                    baseLimits.put(r.nontaxKind(), new NontaxLimit(l.limitWon(), false, 0));
+                    limitPeriods.put(r.nontaxKind(), l.limitPeriod() == null ? "" : l.limitPeriod());
+                } catch (LegalRateException | IllegalStateException e) {
+                    baseLimits.put(r.nontaxKind(), new NontaxLimit(null, true, 0));
+                }
+            }
+        }
+        Long stdMinutes = setting(enterCd, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, day);
+        Long method = setting(enterCd, EnterSettingKey.PAY_PRORATION_METHOD, day);
+        Long dailyStdMinutes = setting(enterCd, EnterSettingKey.PAY_DAILY_STD_MINUTES, day);
+        Long dailyWageSetting = setting(enterCd, EnterSettingKey.PAY_ANNUAL_LEAVE_DAILY_WAGE, day);
+        DailyWage dailyWage = dailyWageSetting == null ? null
+                : dailyWageSetting == 2L ? DailyWage.AVERAGE : DailyWage.ORDINARY;
+        Map<Long, List<FixedItem>> fixed = empInfo.fixedItems(enterCd, null).stream()
+                .collect(Collectors.groupingBy(FixedItem::empId));
+        Map<Long, Map<String, List<Ledger>>> ledger = new HashMap<>();
+        for (PayrollInputStore.Row r : inputs.list(enterCd, month, null, false)) {
+            ledger.computeIfAbsent(r.empId(), k -> new HashMap<>())
+                    .computeIfAbsent(r.itemCode(), k -> new ArrayList<>())
+                    .add(new Ledger(r.inputId(), r.amount(), r.quantity(), r.quantityDen()));
+        }
+        Map<Long, List<LeavePeriodView>> leaves = appointments.leavePeriods(enterCd, month.atDay(1), day).stream()
+                .collect(Collectors.groupingBy(LeavePeriodView::empId));
+        // 소득세 기준일은 지급일: 간이세액표 개정 부칙(2024.2.29. 제14조·2026.2.27. 제15조)이 "시행 이후 원천징수하는 경우부터"
+        // 적용하고 원천징수는 지급할 때 한다(소득세법 제134조제1항). docs/DECISIONS.md #419.
+        LocalDate payDate = run.payDate();
+        TaxContext taxCtx = taxContext(payDate);
+        Map<Long, TaxFamily> families = new HashMap<>();
+        for (TaxFamily f : empInfo.taxFamilies(enterCd, null)) {
+            if (f.covers(payDate)) {
+                families.putIfAbsent(f.empId(), f);
+            }
+        }
+
+        // 버전은 이전 결과를 지우기 전에 구한다(지운 뒤에는 MAX 가 없어 늘 1). 차수 잠금을 쥔 상태라 사이에 끼어들지 않는다.
+        long version = store.nextVersion(enterCd, runId);
+        store.deleteRun(enterCd, runId);
+        for (Target t : targets) {
+            boolean carry = t.retireDate() != null && t.retireDate().isBefore(month.atDay(1));
+            LocalDate wageDay = carry ? t.retireDate() : day;
+            List<PayCalcEngine.Warning> extra = new ArrayList<>();
+            Long wage = null;
+            String wageBasis = null;
+            Optional<Wage> w = empInfo.wages(enterCd, t.empId()).stream().filter(x -> x.covers(wageDay)).findFirst();
+            if (w.isPresent()) {
+                switch (w.get().wageType()) {
+                    case "MONTHLY" -> {
+                        wage = w.get().amount();
+                        wageBasis = "월급";
+                    }
+                    case "ANNUAL" -> {
+                        // 설계 D3 ① 추천안: 연봉 ÷ 12, 원 미만 절사(법정 산식 없음 — 회사 임금 정함). D3 결정 시 바뀔 수 있다.
+                        wage = BigDecimal.valueOf(w.get().amount()).divide(MONTHS_PER_YEAR, 0, RoundingMode.DOWN)
+                                .longValueExact();
+                        wageBasis = "연봉 " + w.get().amount() + "원 ÷ 12(원 미만 절사)";
+                    }
+                    default -> extra.add(new PayCalcEngine.Warning(null, "WAGE_TYPE_UNSUPPORTED",
+                            "일급·시급 사원의 월 임금 계산은 아직 지원하지 않아요"));
+                }
+            }
+            Map<String, Long> fixedAmounts = new HashMap<>();
+            for (FixedItem f : fixed.getOrDefault(t.empId(), List.of())) {
+                if (!f.covers(wageDay)) continue;
+                fixedAmounts.merge(f.itemCode(), f.amount(), Long::sum);
+            }
+            Proration pr = carry ? Proration.full(month.lengthOfMonth())
+                    : proration(month, t, leaves.getOrDefault(t.empId(), List.of()), method, extra);
+            Map<String, NontaxLimit> limits = new HashMap<>();
+            baseLimits.forEach((kind, base) -> limits.put(kind, base.missing() || base.limitWon() == null ? base
+                    : new NontaxLimit(base.limitWon(), false,
+                            used(enterCd, t.empId(), kind, runId, month, limitPeriods.get(kind)))));
+            Map<String, List<Ledger>> empLedger = ledger.getOrDefault(t.empId(), Map.of());
+            EmpInput in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
+                    dailyStdMinutes, dailyWage, null);
+            if (dailyWage == DailyWage.AVERAGE
+                    && empLedger.containsKey(PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY.name())) {
+                PayCalcStore.WageResultRow current = null;
+                if (t.retireDate() != null && month.equals(YearMonth.from(t.retireDate()))) {
+                    // 근로기준법 제2조 제1항 제6호: 연차수당을 보류한 채 퇴직월 산입 임금을 먼저 계산한다.
+                    var preliminary = PayCalcEngine.calculate(calcItems, in, rates.orElse(null), limits);
+                    long amount = preliminary.lines().stream()
+                            .filter(line -> versions.stream().anyMatch(v -> v.averageWage()
+                                    && v.itemCode().equals(line.code())))
+                            .mapToLong(PayCalcEngine.Line::amount).sum();
+                    current = new PayCalcStore.WageResultRow(runId, PayrollInputStore.month(month), run.runKind(),
+                            run.calcMode(), run.payDate(), amount, 0);
+                }
+                in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
+                        dailyStdMinutes, dailyWage, averageDaily(enterCd, t, month, current, inputsByEmp.get(t.empId())));
+            }
+            PayCalcEngine.Result r = PayCalcEngine.calculate(calcItems, in, rates.orElse(null), limits, carry);
+            if (!extra.isEmpty()) {
+                List<PayCalcEngine.Warning> all = new ArrayList<>(extra);
+                all.addAll(r.warnings());
+                r = new PayCalcEngine.Result(r.empId(), r.lines(), all, r.gross(), r.taxable(), r.nontax());
+            }
+            Map<String, String> kinds = new HashMap<>();
+            versions.forEach(v -> kinds.put(v.itemCode(), v.nontaxKind()));
+            List<String> lineKinds = r.lines().stream().map(l -> l.nontax() > 0 ? kinds.get(l.code()) : null)
+                    .toList();
+            List<PayCalcEngine.Warning> taxWarnings = new ArrayList<>();
+            IncomeTaxCalculator.Tax tax = incomeTax(taxCtx, families.get(t.empId()), r.taxable(), taxWarnings);
+            if (!taxWarnings.isEmpty()) {
+                List<PayCalcEngine.Warning> all = new ArrayList<>(r.warnings());
+                all.addAll(taxWarnings);
+                r = new PayCalcEngine.Result(r.empId(), r.lines(), all, r.gross(), r.taxable(), r.nontax());
+            }
+            store.insert(enterCd, runId, r, lineKinds, tax, version, user.loginId());
+        }
+        return view(enterCd, runs.find(enterCd, runId).orElseThrow());
+    }
+
+    /** 저장된 계산 결과(금액 포함). 컨트롤러가 대상자마다 개인정보 조회 로그를 남긴다. */
+    @Transactional(readOnly = true)
+    public ResultView results(AuthUser user, long runId) {
+        String enterCd = user.enterCd();
+        Run run = runs.find(enterCd, runId)
+                .orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
+        return view(enterCd, run);
+    }
+
+    /**
+     * 가산율(퍼센트)과 규모 적용 여부로 엔진 가산율을 만든다. 근로기준법 제56조 제1항(연장)·제2항 제1호·제2호(휴일 8시간
+     * 이내·초과)·제3항(야간), 제11조·시행령 제7조 별표 1(규모: 미적용이면 가산 0 → 연장·휴일 100%, 야간 0).
+     */
+    static Rates rates(BigDecimal overtime, BigDecimal night, BigDecimal holiday, BigDecimal holidayExcess,
+            boolean applies) {
+        return new Rates(overtime, night, holiday, holidayExcess, applies);
+    }
+
+    // ---- 내부 ----
+
+    private Run lock(String enterCd, long runId) {
+        Run run = runs.find(enterCd, runId)
+                .orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
+        if (PayRunService.REGULAR.equals(run.runKind())) {
+            // 급여 월 단계 변경(진행·되돌리기)과 줄 세운다. 잠금 순서 work_period → pay_run(PayRunService 와 같음).
+            guard.lockStage(enterCd, PAY, run.payMonth());
+        }
+        return runs.lock(enterCd, runId)
+                .orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
+    }
+
+    private Optional<Rates> rates(String enterCd, LocalDate day) {
+        try {
+            boolean applies = scope.applies(LegalScopeKey.OVERTIME_PREMIUM, enterCd, day);
+            return Optional.of(rates(pct(LegalRateItem.OVERTIME_PREMIUM_RATE, day),
+                    pct(LegalRateItem.NIGHT_PREMIUM_RATE, day), pct(LegalRateItem.HOLIDAY_PREMIUM_RATE, day),
+                    pct(LegalRateItem.HOLIDAY_EXCESS_PREMIUM_RATE, day), applies));
+        } catch (LegalRateException | LegalScopeException | EnterSettingMissingException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** 지급일의 간이세액표·legal_rate. 없으면 failure 에 경고 코드·문구(사원마다 같은 경고로 남긴다). */
+    record TaxContext(IncomeTaxCalculator.Table table, IncomeTaxCalculator.Params params, String failureCode,
+            String failure) {
+    }
+
+    private TaxContext taxContext(LocalDate payDate) {
+        Optional<IncomeTaxCalculator.Table> table = incomeTaxes.table(payDate);
+        if (table.isEmpty()) {
+            return new TaxContext(null, null, "TAX_TABLE_MISSING", "지급일 " + payDate + "에 유효한 간이세액표가 없어요");
+        }
+        try {
+            IncomeTaxCalculator.Params p = IncomeTaxCalculator.params(
+                    key -> legalRates.findEffective(key, payDate).map(LegalRateRow::rateValue), incomeTaxes.ratioKeys());
+            return new TaxContext(table.get(), p, null, null);
+        } catch (IncomeTaxCalculator.TaxInputException e) {
+            return new TaxContext(null, null, e.code(), e.getMessage());
+        } catch (LegalRateException e) {
+            return new TaxContext(null, null, "TAX_RATE_MISSING", "소득세 기준값을 읽지 못했어요");
+        }
+    }
+
+    /**
+     * 매월분 근로소득세·지방소득세(설계 4.1의 7·8). 과세 금액은 비과세를 뺀 월급여액(별표 2 제6호 "월급여액")이다.
+     * 공제대상 가족 정보가 없거나 계산할 수 없으면 0 으로 두지 않고 null + 경고(조용히 0 원천징수 금지).
+     */
+    static IncomeTaxCalculator.Tax incomeTax(TaxContext ctx, TaxFamily family, long taxable,
+            List<PayCalcEngine.Warning> warnings) {
+        if (ctx.failure() != null) {
+            warnings.add(new PayCalcEngine.Warning(null, ctx.failureCode(), ctx.failure()));
+            return null;
+        }
+        if (family == null) {
+            warnings.add(new PayCalcEngine.Warning(null, "TAX_FAMILY_MISSING",
+                    "지급일에 유효한 공제대상 가족 수가 없어 소득세를 계산하지 않았어요"));
+            return null;
+        }
+        try {
+            return IncomeTaxCalculator.monthly(ctx.table(), ctx.params(), BigDecimal.valueOf(taxable),
+                    family.familyCount(), family.childCount(), family.withholdingRatio());
+        } catch (IncomeTaxCalculator.TaxInputException e) {
+            warnings.add(new PayCalcEngine.Warning(null, e.code(), e.getMessage()));
+            return null;
+        }
+    }
+
+    /**
+     * 연차 미사용 수당용 평균임금 1일분(#426, 제2조 제2항 비교 전). 사유 발생일: 귀속월 말까지 퇴직했으면 퇴직일 다음 날
+     * (근로관계가 끝나 수당 지급 사유가 생긴 날), 아니면 귀속월 1일(그 달 지급하는 수당의 직전 3개월 — PR 에 확인 요청).
+     * 제외 기간은 발령 휴직 제안(propose)을 그대로 쓰고, 상여 차수가 있어 지급대상기간을 확정해야 하는 등 '확인 필요'면
+     * 수당을 보류한다(조용히 다른 값으로 계산하지 않는다). 통상임금 일급 비교는 엔진이 한다(ORDINARY_MISSING 은 무시).
+     */
+    private AverageDaily averageDaily(String enterCd, Target t, YearMonth month,
+            PayCalcStore.WageResultRow current, AverageInput input) {
+        LocalDate occurrence = t.retireDate() != null
+                && !t.retireDate().isAfter(month.atEndOfMonth()) ? t.retireDate().plusDays(1) : month.atDay(1);
+        try {
+            AverageWageService.Proposal p = averageWages.propose(enterCd, t.empId(), occurrence);
+            List<AverageWageCalculator.Exclusion> exclusions = p.exclusions().stream()
+                    .map(AverageWageService.SuggestedExclusion::exclusion).toList();
+            List<AverageWageCalculator.WageSegment> wages = null;
+            if (input != null && input.manualWages() != null) {
+                wages = new ArrayList<>();
+                for (ManualWage w : input.manualWages()) {
+                    if (w == null || w.from() == null || w.to() == null || w.from().isAfter(w.to())
+                            || w.amount() == null || w.amount() < 0 || p.period() == null
+                            || w.from().isBefore(p.period().from()) || w.to().isAfter(p.period().to())) {
+                        return new AverageDaily(null, null, "산정 기간 안의 임금 기간과 금액을 확인해 주세요");
+                    }
+                    wages.add(new AverageWageCalculator.WageSegment(w.from(), w.to(), w.amount(),
+                            AverageWageCalculator.Source.MANUAL, "급여 계산 직접 입력"));
+                }
+            }
+            List<AverageWageCalculator.LeavePay> leavePays = new ArrayList<>();
+            if (p.period() != null) {
+                LocalDate start = p.period().occurrenceUsed().minusMonths(AverageWageCalculator.LOOKBACK_MONTHS);
+                for (var pay : store.leavePayments(enterCd, t.empId(), start, p.period().to())) {
+                    Boolean separation = input == null || input.fromSeparation() == null ? null
+                            : input.fromSeparation().get(pay.runId());
+                    if (separation == null) {
+                        return new AverageDaily(null, null, "차수 " + pay.runId()
+                                + " 연차수당이 퇴직으로 발생했는지 확인해 주세요");
+                    }
+                    leavePays.add(new AverageWageCalculator.LeavePay(pay.payDate(), pay.amount(), separation));
+                }
+            }
+            AverageWageCalculator.Result r = averageWages.calculate(enterCd, t.empId(),
+                    new AverageWageService.Request(occurrence, exclusions, wages, null, leavePays, null), current);
+            List<String> problems = r.issues().stream().filter(i -> !"ORDINARY_MISSING".equals(i.code()))
+                    .map(AverageWageCalculator.Issue::message).toList();
+            if (!problems.isEmpty() || r.averageDaily() == null) {
+                return new AverageDaily(null, null, problems.isEmpty() ? "평균임금이 없어요" : String.join(" ", problems));
+            }
+            return new AverageDaily(r.averageDaily(), "사유 발생일 " + occurrence + ", 임금 총액 ÷ " + r.totalDays()
+                    + "일, 근로기준법 제2조 제1항 제6호", null);
+        } catch (PayrollInputException e) {
+            return new AverageDaily(null, null, e.getMessage());
+        }
+    }
+
+    private BigDecimal pct(LegalRateItem item, LocalDate day) {
+        return legalRates.getEffective(item, day).rateValue();
+    }
+
+    private Long setting(String enterCd, EnterSettingKey key, LocalDate day) {
+        try {
+            return (long) settings.value(enterCd, key, day);
+        } catch (EnterSettingMissingException e) {
+            return null;
+        }
+    }
+
+    private static Item item(PayItemStore.Row r) {
+        Premium premium = r.premiumKind() == null ? null : Arrays.stream(Premium.values())
+                .filter(p -> p.input.name().equals(r.premiumKind())).findFirst().orElse(null);
+        return new Item(r.itemCode(), r.itemName(), CalcMethod.valueOf(r.calcMethod()), r.formula(), premium,
+                r.ordinaryWage(), r.taxType(), r.nontaxKind(), r.prorate());
+    }
+
+    /**
+     * 일할(설계 4.3, 방식은 법인 설정 PAY_PRORATION_METHOD — 1 = 달력 일수만 있음). 무급 휴직 일수는 그 달 재직 구간과 겹치는
+     * 휴직 발령 기간(종료일이 없으면 복귀 예정일, 둘 다 없으면 월말까지)이다.
+     */
+    private static Proration proration(YearMonth month, Target t, List<LeavePeriodView> leaves, Long method,
+            List<PayCalcEngine.Warning> warnings) {
+        if (method == null || method != 1L) {
+            warnings.add(new PayCalcEngine.Warning(null, "PRORATION_METHOD_UNKNOWN",
+                    "일할 방식 설정이 없어 일할하지 않았어요"));
+            return Proration.full(month.lengthOfMonth());
+        }
+        LocalDate first = month.atDay(1);
+        LocalDate last = month.atEndOfMonth();
+        LocalDate from = t.hireDate() != null && t.hireDate().isAfter(first) ? t.hireDate() : first;
+        LocalDate to = t.retireDate() != null && t.retireDate().isBefore(last) ? t.retireDate() : last;
+        boolean[] off = new boolean[month.lengthOfMonth() + 1];
+        for (LeavePeriodView l : leaves) {
+            LocalDate end = l.endDate() != null ? l.endDate() : l.plannedEndDate();
+            LocalDate s = l.startDate().isAfter(from) ? l.startDate() : from;
+            LocalDate e = end == null || end.isAfter(to) ? to : end;
+            for (LocalDate d = s; !d.isAfter(e); d = d.plusDays(1)) {
+                off[d.getDayOfMonth()] = true;
+            }
+        }
+        int unpaid = 0;
+        for (boolean b : off) {
+            unpaid += b ? 1 : 0;
+        }
+        return Proration.calendarDays(month, t.hireDate(), t.retireDate(), unpaid);
+    }
+
+    private long used(String enterCd, long empId, String kind, long runId, YearMonth month, String period) {
+        if ("YEAR".equals(period)) {
+            return store.usedNontax(enterCd, empId, kind, runId, YearMonth.of(month.getYear(), 1),
+                    YearMonth.of(month.getYear(), 12));
+        }
+        return store.usedNontax(enterCd, empId, kind, runId, month, month);
+    }
+
+    private ResultView view(String enterCd, Run run) {
+        List<ResultRow> rows = store.results(enterCd, run.runId());
+        Map<Long, List<LineView>> lines = new LinkedHashMap<>();
+        for (ItemRow i : store.items(enterCd, run.runId())) {
+            lines.computeIfAbsent(i.empId(), k -> new ArrayList<>()).add(new LineView(i.itemCode(), i.itemName(),
+                    i.amount(), i.quantity(), i.taxable(), i.nontax(), i.nontaxKind(), i.basisText()));
+        }
+        Map<Long, List<WarningView>> warns = new LinkedHashMap<>();
+        for (WarningRow w : store.warnings(enterCd, run.runId())) {
+            warns.computeIfAbsent(w.empId(), k -> new ArrayList<>())
+                    .add(new WarningView(w.itemCode(), w.warnCode(), w.message()));
+        }
+        List<EmpResult> out = new ArrayList<>();
+        int warnCount = 0;
+        for (ResultRow r : rows) {
+            warnCount += r.warningCount();
+            out.add(new EmpResult(r.empId(), r.gross(), r.taxable(), r.nontax(), r.incomeTax(), r.localTax(),
+                    r.taxBasis(), lines.getOrDefault(r.empId(), List.of()), warns.getOrDefault(r.empId(), List.of())));
+        }
+        ResultRow head = rows.isEmpty() ? null : rows.get(0);
+        return new ResultView(run.runId(), run.stage(), head == null ? null : head.calcVersion(),
+                head == null ? null : head.calculatedAt(), head == null ? null : head.calculatedBy(), rows.size(),
+                warnCount, out);
+    }
+}

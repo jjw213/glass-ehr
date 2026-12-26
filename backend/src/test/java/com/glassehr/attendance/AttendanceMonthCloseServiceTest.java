@@ -154,7 +154,7 @@ class AttendanceMonthCloseServiceTest {
         verify(workHours, never()).recalculate(eq(ENTER), eq(5L), any(), any(), anyString());
         verify(mapper).insertHead(ENTER, "202611", 2, 3, "hr1", 9L);
         ArgumentCaptor<MonthlyAttendanceTotals> totals = ArgumentCaptor.forClass(MonthlyAttendanceTotals.class);
-        verify(mapper, org.mockito.Mockito.times(3)).insertEmp(eq(ENTER), eq("202611"), eq(2), totals.capture());
+        verify(mapper, org.mockito.Mockito.times(3)).insertEmp(eq(ENTER), eq("202611"), eq(2), totals.capture(), any());
         assertThat(totals.getAllValues()).containsExactly(
                 new MonthlyAttendanceTotals(1, 1, 1, 0, 540, 480, 0, 60, 0, 0, 0),
                 new MonthlyAttendanceTotals(2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
@@ -165,6 +165,63 @@ class AttendanceMonthCloseServiceTest {
         verify(payrollInputs).put(ENTER, 3L, NOV, PayrollInputItem.NIGHT_MIN, 30, PayrollInputSource.ATTENDANCE,
                 "202611", "근태 월 마감 202611", "hr1");
         verify(payrollInputs).put(ENTER, 2L, NOV, PayrollInputItem.OVERTIME_MIN, 0, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
+    }
+
+    @Test
+    void 근태_월중_종료_뒤_읽기_전용_기간에_종료일까지만_집계해_마지막_달을_마감하고_원장에_넣는다() {
+        // #430: 11/15 종료, 지금은 읽기 전용. 결재 중 근태 문서는 조회만 되므로 마감을 막지 않고 안내만 한다.
+        LocalDate end = LocalDate.of(2026, 11, 15);
+        com.glassehr.tenant.EnterCompanyGate companies = mock(com.glassehr.tenant.EnterCompanyGate.class);
+        when(companies.tenantOf(ENTER)).thenReturn("T002");
+        service.setModuleWindow(new com.glassehr.tenant.ModuleWindow(companies,
+                new com.glassehr.tenant.TenantModuleResolver() {
+                    @Override
+                    public java.util.Set<String> enabledModules(String tenantId) {
+                        return java.util.Set.of("hr", "payroll");
+                    }
+
+                    @Override
+                    public java.util.Map<String, LocalDate> readOnlyModules(String tenantId) {
+                        return java.util.Map.of("attendance", end.plusDays(30));
+                    }
+
+                    @Override
+                    public LocalDate lastOnDay(String tenantId, String moduleId) {
+                        return end;
+                    }
+                }));
+        when(mapper.pendingCorrections(ENTER, FROM, end)).thenReturn(List.of(item("CORRECTION", false)));
+        when(mapper.pendingLeaves(ENTER, FROM, end)).thenReturn(List.of(item("LEAVE", false)));
+        when(mapper.pendingExceptions(ENTER, FROM, end)).thenReturn(List.of());
+        when(mapper.missingOuts(ENTER, FROM, end)).thenReturn(List.of(item("MISSING_OUT", false)));
+        when(mapper.missingPunchReviews(ENTER, FROM, end)).thenReturn(List.of());
+
+        AttendanceMonthCloseService.Checklist c = service.checklist(ENTER, NOV);
+        assertThat(c.notice()).isEqualTo(AttendanceMonthCloseService.FINAL_CLOSE_NOTICE);
+        assertThat(c.blocking()).isEqualTo(1); // 퇴근 누락은 담당자 수정으로 고친 뒤 마감
+        verify(mapper, never()).pendingCorrections(ENTER, FROM, TO);
+
+        // 원자료 정정은 읽기 전용으로 막히므로, 그 날의 담당자 수정이 타각 누락을 해소한다(리뷰 P1).
+        when(mapper.missingPunchReviews(ENTER, FROM, end)).thenReturn(List.of(item("MISSING_PUNCH_REVIEW", false)));
+        when(overrideStore.active(eq(ENTER), any(), eq(FROM), eq(end))).thenReturn(List.of(new WorkSummaryOverrideStore.Entry(
+                1L, 1L, LocalDate.of(2026, 11, 5), WorkSummaryOverrideItem.values()[0], 480, 0, false, "확인", "MANUAL",
+                "hr1", null)));
+        assertThat(service.checklist(ENTER, NOV).blocking()).isZero();
+
+        when(mapper.missingOuts(ENTER, FROM, end)).thenReturn(List.of());
+        when(mapper.missingPunchReviews(ENTER, FROM, end)).thenReturn(List.of());
+        Employee whole = emp(1, "2020-01-01", null);
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(whole));
+        when(mapper.findMonthRows(ENTER, FROM, end)).thenReturn(List.of(
+                MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 60, 0, 0, 0)));
+        when(mapper.maxCloseSeq(ENTER, "202611")).thenReturn(0);
+
+        service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
+
+        verify(workHours).recalculate(ENTER, 1L, FROM, end, "hr1");
+        verify(workHours, never()).recalculate(ENTER, 1L, FROM, TO, "hr1");
+        verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.OVERTIME_MIN, 60, PayrollInputSource.ATTENDANCE,
                 "202611", "근태 월 마감 202611", "hr1");
     }
 
@@ -183,7 +240,7 @@ class AttendanceMonthCloseServiceTest {
         service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
 
         ArgumentCaptor<MonthlyAttendanceTotals> totals = ArgumentCaptor.forClass(MonthlyAttendanceTotals.class);
-        verify(mapper).insertEmp(eq(ENTER), eq("202611"), eq(1), totals.capture());
+        verify(mapper).insertEmp(eq(ENTER), eq("202611"), eq(1), totals.capture(), any());
         assertThat(totals.getValue().overtimeMinutes()).isEqualTo(90);
         verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.OVERTIME_MIN, 90, PayrollInputSource.ATTENDANCE,
                 "202611", "근태 월 마감 202611", "hr1");

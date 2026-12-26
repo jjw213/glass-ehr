@@ -37,8 +37,16 @@ export interface EmployeeSummary {
   jobTitleCode: string | null; employmentTypeCode: string; hireDate: string; retireDate: string | null;
 }
 
+/** 기준일 소속(확정 발령 이력 기준, 2026-12-26). 백엔드 GET /api/employees/assignments?date= (볼 수 있는 사원만). */
+export interface Assignment {
+  empId: number; date: string; deptId: number | null; jobGradeCode: string | null; jobTitleCode: string | null;
+  empStatus: 'ACTIVE' | 'ON_LEAVE' | 'RETIRED';
+}
+
 export interface OrgApi {
   tree(date: string): Promise<OrgTree>;
+  /** 기준일 소속. 없으면(예전 가짜) 조직도가 지금 소속으로 센다. */
+  assignments?(date: string): Promise<Assignment[]>;
   /** 퇴직자 포함 전체. 기준일 재직 여부는 화면에서 거른다(과거 조직도용). */
   employees(): Promise<EmployeeSummary[]>;
   createDept(input: DeptCreate): Promise<DeptView>;
@@ -48,6 +56,7 @@ export interface OrgApi {
 export const httpOrgApi: OrgApi = {
   tree: (date) => call('GET', `/org/tree?date=${encodeURIComponent(date)}`),
   employees: () => call('GET', '/employees?includeRetired=true'),
+  assignments: (date) => call('GET', `/employees/assignments?date=${encodeURIComponent(date)}`),
   createDept: (input) => call('POST', '/org/depts', input),
   changeDept: (deptId, input) => call('PUT', `/org/depts/${deptId}`, input),
 };
@@ -127,6 +136,13 @@ export function createMockOrgApi(): OrgApi {
       return { baseDate: date, roots: sortNodes(live.filter((x) => x.h.parentDeptId === null || !ids.has(x.h.parentDeptId)).map(node)) };
     },
     async employees() { return employees.map((e) => ({ ...e })); },
+    // 데모에는 발령 이력이 없어 입사일·퇴직일과 지금 소속으로 흉내 낸다(퇴직일 당일까지 재직)
+    async assignments(date) {
+      return employees.filter((e) => e.hireDate <= date).map((e) => ({
+        empId: e.empId, date, deptId: e.currentDeptId, jobGradeCode: e.jobGradeCode, jobTitleCode: e.jobTitleCode,
+        empStatus: e.retireDate !== null && e.retireDate < date ? 'RETIRED' as const : 'ACTIVE' as const,
+      }));
+    },
     async createDept(input) {
       check(input);
       if (depts.some((d) => d.deptCode === input.deptCode)) throw new ApiError(409, `이미 있는 부서코드예요: ${input.deptCode}`);

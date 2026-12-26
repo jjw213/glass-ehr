@@ -32,6 +32,8 @@ export interface WeekStartImpact {
 }
 /** 저장하면 주 경계가 바뀌는 설정. 저장 뒤 영향 기간을 안내한다. */
 export const WEEK_START_KEYS = ['WEEK_START_DAY', 'WEEK_START_TRANSITION'];
+/** 타각 위치 지도 표시(#448). 켜면 좌표가 외부 지도 제공자로 가므로 회사 설정 화면이 켜기 전에 확인을 받는다. */
+export const PUNCH_MAP_KEY = 'ATTENDANCE_PUNCH_MAP';
 
 export interface EnterSettingApi {
   list(): Promise<EnterSetting[]>;
@@ -87,6 +89,8 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'ATTENDANCE_IMPORT_DEEMED', label: '가져온 간주 날(0=그 날만 간주 인정, 1=근무정책이 간주인 사원만 허용)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
   { key: 'ATTENDANCE_IMPORT_LEAVE_DEDUCT', label: '가져온 휴가의 잔여(0=잔여에서 차감, 1=차감 없이 기록만)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
   { key: 'ATTENDANCE_IMPORT_LEAVE_SHORTAGE', label: '가져온 휴가의 잔여가 모자랄 때(0=그 행 거부, 1=경고 후 확정 허용)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
+  // #448: 타각 위치 지도(켜면 OpenStreetMap 지도·외부 지도 앱 버튼). 서버 EnterSettingKey.ATTENDANCE_PUNCH_MAP 과 같은 값.
+  { key: PUNCH_MAP_KEY, label: '타각 위치 지도 표시(1=켬, 0=끔)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
   // #355: 1주 시작 요일(근로기준법 제2조 제1항 제7호는 시작 요일을 정하지 않음 — 취업규칙에 따른 회사 설정)
   { key: 'WEEK_START_DAY', label: '1주 시작 요일(1=월 … 7=일)', group: '운영 설정', unit: '', min: 1, max: 7, defaultValue: 1 },
   { key: 'WEEK_START_TRANSITION', label: '시작 요일 변경 주 처리(0=바꾼 날짜부터 새 주, 1=다음 새 주 시작일부터)', group: '운영 설정', unit: '', min: 0, max: 1, defaultValue: 0 },
@@ -100,6 +104,10 @@ const SEED: Omit<EnterSetting, 'value' | 'effectiveFrom' | 'entries'>[] = [
   { key: 'DOC_LOGO_HR_CARD', label: '인사기록카드 로고 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
   { key: 'DOC_SEAL_HR_CARD', label: '인사기록카드 직인 표시(1=표시, 0=안 함)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 0 },
   { key: 'DOC_SEAL_SELF_ISSUE', label: '셀프 발급에 직인 포함(1=포함, 0=담당자 발급에만)', group: '문서 로고·직인', unit: '', min: 0, max: 1, defaultValue: 1 },
+  // #445: 입사·퇴직 때 로그인 계정 처리. 서버 EnterSettingKey.HR_ACCOUNT_* 와 같은 값.
+  { key: 'HR_ACCOUNT_AUTO_CREATE', label: '입사 시 로그인 계정 자동 만들기(1=켬, 0=끔)', group: '인사', unit: '', min: 0, max: 1, defaultValue: 1 },
+  { key: 'HR_ACCOUNT_LOGIN_ID_RULE', label: '자동 계정 아이디(0=사번, 1=회사 이메일 앞부분)', group: '인사', unit: '', min: 0, max: 1, defaultValue: 0 },
+  { key: 'HR_ACCOUNT_RETIRE_ACTION', label: '퇴직 시 계정(0=퇴직일 다음 날 사용 중지, 1=직접 처리)', group: '인사', unit: '', min: 0, max: 1, defaultValue: 0 },
 ];
 
 /** 데모 모드·테스트용 메모리 구현. today 기준으로 오늘 값을 고른다. */

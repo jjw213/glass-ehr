@@ -29,6 +29,7 @@ import { AttendanceCodesPage } from '../../pages/AttendanceCodesPage';
 import { EnterSettingsPage } from '../../pages/EnterSettingsPage';
 import { EnterCompaniesPage } from '../../pages/EnterCompaniesPage';
 import { TenantRolesPage } from '../../pages/TenantRolesPage';
+import { AppUsersPage } from '../../pages/AppUsersPage';
 import { ApiKeysPage } from '../../pages/ApiKeysPage';
 import { SsoSettingsPage } from '../../pages/SsoSettingsPage';
 import { TargetRulePreviewPage } from '../../pages/TargetRulePreviewPage';
@@ -38,6 +39,8 @@ import { AttendanceRecordPoliciesPage } from '../../pages/AttendanceRecordPolici
 import { WorkSiteGeofencesPage } from '../../pages/WorkSiteGeofencesPage';
 import { PayrollInputsPage } from '../../pages/PayrollInputsPage';
 import { PayItemsPage } from '../../pages/PayItemsPage';
+import { PayEmpInfoPage } from '../../pages/PayEmpInfoPage';
+import { PayRunsPage } from '../../pages/PayRunsPage';
 import { AttendanceExceptionsPage } from '../../pages/AttendanceExceptionsPage';
 import { AttendanceClosingPage } from '../../pages/AttendanceClosingPage';
 import { HrStatsPage } from '../../pages/HrStatsPage';
@@ -50,6 +53,7 @@ import { trialDaysLeft } from '../../api/trial';
 import { seoulToday } from '../../lib/orgTree';
 import { SupportBanner } from '../SupportBanner';
 import { SupportCtx } from '../../state/support';
+import { ModuleEndingBanner, ReadOnlyBanner, ReadOnlyCtx, readOnlyOf, SensitivePurgeBanner } from '../../state/readOnly';
 
 const PAGES: Record<PageId, () => JSX.Element> = {
   home: HomePage,
@@ -79,6 +83,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   enterSettings: EnterSettingsPage,
   enterCompanies: EnterCompaniesPage,
   tenantRoles: TenantRolesPage,
+  appUsers: AppUsersPage,
   apiKeys: ApiKeysPage,
   sso: SsoSettingsPage,
   targetRules: TargetRulePreviewPage,
@@ -88,6 +93,8 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   workSiteGeofences: WorkSiteGeofencesPage,
   payrollInputs: PayrollInputsPage,
   payItems: PayItemsPage,
+  payEmpInfo: PayEmpInfoPage,
+  payRuns: PayRunsPage,
   attendanceClosing: AttendanceClosingPage,
   hrStats: () => <HrStatsPage />,
   certificates: CertificatesPage,
@@ -123,6 +130,8 @@ export function AppShell() {
   const [entering, setEntering] = useState(true);
   useEffect(() => { const t = setTimeout(() => setEntering(false), 2200); return () => clearTimeout(t); }, []);
   const support = data?.me.support ?? null;
+  // 해지 뒤 읽기 전용 기간(#428): 안내 띠를 보이고 공통 버튼 묶음의 저장·추가 버튼을 숨긴다(차단은 서버 403).
+  const readOnly = offMod ? null : readOnlyOf(page, data?.me.readOnlyModules);
   return (
     <SupportCtx.Provider value={support}>
     <div className={`shell ${mobile ? 'shell--mobile' : 'shell--desktop'}${entering ? ' entering' : ''}`}>
@@ -130,10 +139,15 @@ export function AppShell() {
       {/* 지원 전환 중 띠(#199). 데스크톱·모바일(사이드바) 모두 화면 위에 보인다 */}
       <SupportBanner status={support} onEnded={() => void refreshSession()} />
       <TrialBanner trialEndsAt={data?.me.trialEndsAt ?? null} />
+      <ModuleEndingBanner endings={data?.me.moduleEndings} />
+      <SensitivePurgeBanner purges={data?.me.sensitivePurges} />
       {/* key → remount on page change, which replays the staggered rise animation.
           법인을 바꾸면(#120) 화면이 직접 부르는 API(출퇴근·사원 목록 등)도 새 법인으로 다시 불러오게 다시 그린다. */}
-      <main key={`${data?.me.enterCd ?? ''}:${page}`} className="page">
-        {offMod ? <ModuleOffPage module={offMod} /> : <Page />}
+      <main key={`${data?.me.enterCd ?? ''}:${page}`} className={readOnly ? 'page page--readonly' : 'page'}>
+        <ReadOnlyBanner info={readOnly} />
+        <ReadOnlyCtx.Provider value={readOnly}>
+          {offMod ? <ModuleOffPage module={offMod} /> : <Page />}
+        </ReadOnlyCtx.Provider>
       </main>
       <Toasts />
     </div>

@@ -48,6 +48,14 @@ describe('validateManual', () => {
     expect(validateManual(form({ quantity: '1.5' }), '2099-03')).toContain('정수');
     expect(validateManual(form({ empId: '' }), '2099-03')).toContain('사원');
   });
+  it('연차 미사용 일수(일 단위)는 정수·소수·분수로 받아 분모를 함께 보낸다(#426)', () => {
+    const day = (quantity: string) => validateManual(form({ itemCode: 'ANNUAL_LEAVE_UNUSED_DAY', quantity }), '2099-03');
+    expect(day('2')).toEqual({ empId: 1, payMonth: '2099-03', itemCode: 'ANNUAL_LEAVE_UNUSED_DAY', value: 2, originalMonth: null, reason: '누락분' });
+    expect(day('1.5')).toMatchObject({ value: 15, valueDen: 10 });
+    expect(day('11/6')).toMatchObject({ value: 11, valueDen: 6 });
+    expect(day('1/0')).toContain('분수');
+    expect(day('1.23456')).toContain('분수');
+  });
   it('음수는 앞 달 소급 조정에서만, 원래 월은 귀속월보다 앞', () => {
     expect(validateManual(form({ quantity: '-30' }), '2099-03')).toContain('소급 조정에서만');
     expect(validateManual(form({ quantity: '-30', retro: true, originalMonth: '2099-03' }), '2099-03')).toContain('귀속월보다 앞');
@@ -70,13 +78,15 @@ describe('httpPayrollInputApi', () => {
     await httpPayrollInputApi.list('2099-03', true);
     await httpPayrollInputApi.cancel(7, '중복');
     await httpPayrollInputApi.collectCompLeave('2099-03');
+    await httpPayrollInputApi.collectAnnualLeave('2099-03');
     await httpPayrollInputApi.period('PAYROLL_MONTH', '2099-03');
     await httpPayrollInputApi.period('ATTENDANCE_MONTH', '2099-03');
     const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
     // 급여 월 단계는 급여 모듈 API(#287: 근태를 구독하지 않은 고객사도 403 없이), 근태 월은 작업 흐름 API
     expect(calls.map((c) => c[0])).toEqual([
       '/api/payroll-inputs/2099-03?includeCancelled=true', '/api/payroll-inputs/7/cancel',
-      '/api/payroll-inputs/2099-03/comp-leave-expired', '/api/payroll-inputs/2099-03/period',
+      '/api/payroll-inputs/2099-03/comp-leave-expired', '/api/payroll-inputs/2099-03/annual-leave-unused',
+      '/api/payroll-inputs/2099-03/period',
       '/api/work-periods/ATTENDANCE_MONTH/2099-03',
     ]);
     expect(JSON.parse(String(calls[1][1].body))).toEqual({ reason: '중복' });
@@ -134,6 +144,22 @@ describe('PayrollInputLedger', () => {
     expect(host.textContent).not.toContain('근태 마감 전');
     expect(host.textContent).not.toContain('근태 마감됨');
     expect(host.textContent).not.toContain('단계를 확인할 수 없어요');
+  });
+
+  it('근태를 중간 해지한 고객사(#430)는 종료 뒤 달을 서버 응답대로 "근태 연계 없음, 엑셀·수기 입력"으로 보인다', async () => {
+    const api = createMockPayrollInputApi();
+    const original = api.period.bind(api);
+    vi.spyOn(api, 'period').mockImplementation(async (kind, month) => {
+      const p = await original(kind, month);
+      return kind === 'PAYROLL_MONTH' ? { ...p, attendanceLinked: false } : p;
+    });
+    await act(async () => root.render(<PayrollInputLedger api={api} toast={toast} initialMonth="2099-03" attendanceLinked />));
+    await flush();
+    expect(host.textContent).toContain('근태 연계 없음');
+    expect(host.textContent).toContain('엑셀·수기 입력분으로');
+    expect(host.querySelector('[aria-label="근태 단계"]')).toBeNull();
+    expect(host.textContent).not.toContain('근태 마감 전');
+    expect(host.textContent).not.toContain('근태 마감됨');
   });
 
   it('수기 입력: 금액·수량 둘 다 넣거나 근거가 없으면 막고, 맞으면 넣은 뒤 다시 읽는다', async () => {
@@ -238,6 +264,22 @@ describe('PayrollInputLedger', () => {
     await act(async () => button(host, '보상휴가 기한 경과분 반영').click());
     await flush();
     expect(host.querySelector('[role=status]')?.textContent).toBe('보상휴가 기한 경과분 반영(기준일 2099-03-31): 새로 넣음 2건 · 그대로 1건 · 다른 달에 이미 반영 1건');
+  });
+
+  it('연차 미사용 일수 반영 결과에 제61조 촉진 완료 제외 건수를 보여 준다', async () => {
+    const api = createMockPayrollInputApi();
+    vi.spyOn(api, 'collectAnnualLeave').mockResolvedValueOnce({ month: '2099-03', asOf: '2099-03-31', outcomes: { INSERTED: 2 }, skippedPosted: 0, promotionExempt: 1 });
+    await render(api);
+    await act(async () => button(host, '연차 미사용 일수 반영').click());
+    await flush();
+    expect(host.querySelector('[role=status]')?.textContent).toBe('연차 미사용 일수 반영(기준일 2099-03-31): 새로 넣음 2건 · 사용 촉진 완료로 제외 1건(근로기준법 제61조)');
+  });
+
+  it('근태 미구독이면 연차 미사용 일수를 분수로 수기 입력하고 합계는 일수로 보여 준다', async () => {
+    const api = createMockPayrollInputApi();
+    await api.manual({ empId: 1, payMonth: '2099-03', itemCode: 'ANNUAL_LEAVE_UNUSED_DAY', value: 3, valueDen: 2, originalMonth: null, reason: '연차 1.5일 미사용' });
+    await render(api);
+    expect(listRows(host).find((r) => r.textContent?.includes('연차 미사용'))?.textContent).toContain('1.5일');
   });
 
   it('사원별 합계: 사원·항목별로 유효 값을 더한다', async () => {

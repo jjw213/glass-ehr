@@ -33,6 +33,22 @@
      ORDER BY grant_date, entry_id
   </select>
 
+  <!-- #426: 연차 미사용 수당 대상 사원(소멸 행이 from~to 이거나 퇴직일이 from~to 인 사원). -->
+  <select id="findUnpaidCandidates" resultType="long">
+    SELECT DISTINCT l.emp_id
+      FROM annual_leave_ledger l
+     WHERE l.enter_cd = #{enterCd}
+       AND l.entry_type = 'EXPIRE'
+       AND l.entry_date BETWEEN #{from} AND #{to}
+    UNION
+    SELECT e.emp_id
+      FROM employee e
+     WHERE e.enter_cd = #{enterCd}
+       AND e.retire_date IS NOT NULL
+       AND e.retire_date BETWEEN #{from} AND #{to}
+     ORDER BY emp_id
+  </select>
+
   <insert id="insert">
     INSERT INTO annual_leave_ledger (
         enter_cd, emp_id, entry_type, leave_basis, accrual_kind, grant_date, entry_date, days_num, days_den,

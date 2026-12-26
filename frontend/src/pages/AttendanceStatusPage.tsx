@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { LuChevronLeft, LuChevronRight, LuCopy, LuDownload } from 'react-icons/lu';
+import { LuChevronLeft, LuChevronRight, LuCopy, LuDownload, LuExternalLink } from 'react-icons/lu';
 import { Badge, Card, CardHead, Modal, PageHead, Segmented, cx } from '../components/ui';
+import { PunchLocationMap, kakaoMapUrl, naverMapUrl } from '../components/PunchLocationMap';
 import { Actions } from '../components/ui/Actions';
 import { DateField } from '../components/ui/DateFields';
 import {
@@ -346,7 +347,9 @@ const REASON_MAX = 200;
 
 /**
  * 타각 한 건의 좌표 원문(#395). 다른 사람 타각은 사유를 받은 뒤에만 열고, 열 때마다 서버가 개인정보 조회 기록을 남긴다.
- * 본인 타각은 사유 없이 바로 연다(기록 없음). 좌표가 외부 서비스로 나가지 않게 지도·외부 링크 없이 복사 버튼만 둔다.
+ * 본인 타각은 사유 없이 바로 연다(기록 없음). 기본은 좌표가 외부 서비스로 나가지 않게 지도·외부 링크 없이 복사 버튼만 둔다.
+ * 회사 설정 '타각 위치 지도 표시'를 켠 법인(서버 응답 mapEnabled, #448)만 좌표를 연 뒤 OpenStreetMap 지도와
+ * 카카오맵·네이버 지도 열기 버튼을 보인다.
  */
 function PunchLocationDialog({ api, punch, self, onClose }: { api: AttendanceStatusApi; punch: PunchRow; self: boolean; onClose: () => void }) {
   const { toast } = useStore();
@@ -374,6 +377,8 @@ function PunchLocationDialog({ api, punch, self, onClose }: { api: AttendanceSta
   }, []);
 
   const coords = loc?.latitude != null && loc.longitude != null ? `${loc.latitude.toFixed(6)}, ${loc.longitude.toFixed(6)}` : null;
+  // #448: 좌표가 있을 때(AVAILABLE)만. 지워졌거나(PURGED) 없으면(NONE) 지도·외부 버튼 없음
+  const showMap = loc?.status === 'AVAILABLE' && loc.mapEnabled && coords != null;
   const copy = async () => {
     if (!coords) return;
     try {
@@ -416,8 +421,20 @@ function PunchLocationDialog({ api, punch, self, onClose }: { api: AttendanceSta
                 <dt>사업장 기준점까지</dt><dd className="num">{loc.distanceM == null ? '—' : `${loc.distanceM}m`}</dd>
               </dl>
             )}
+          {showMap && loc.latitude != null && loc.longitude != null && (
+            <>
+              <PunchLocationMap latitude={loc.latitude} longitude={loc.longitude} accuracyM={loc.accuracyM} site={loc.site} />
+              <p className="muted sm">카카오맵·네이버 지도 버튼은 누를 때만 그 서비스로 좌표가 전달돼요.</p>
+            </>
+          )}
           <Actions>
             <button type="button" className="btn btn--ghost" onClick={onClose}>닫기</button>
+            {showMap && loc.latitude != null && loc.longitude != null && (
+              <>
+                <a className="btn btn--ghost" href={kakaoMapUrl(loc.latitude, loc.longitude)} target="_blank" rel="noopener noreferrer"><LuExternalLink /> 카카오맵에서 열기</a>
+                <a className="btn btn--ghost" href={naverMapUrl(loc.latitude, loc.longitude)} target="_blank" rel="noopener noreferrer"><LuExternalLink /> 네이버 지도에서 열기</a>
+              </>
+            )}
             {coords && <button type="button" className="btn btn--primary" onClick={copy}><LuCopy /> 좌표 복사</button>}
           </Actions>
         </>

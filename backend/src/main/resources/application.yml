@@ -156,9 +156,24 @@ glassehr:
     import-leave-deduct: ${ATTENDANCE_IMPORT_LEAVE_DEDUCT:0}
     # 잔여 부족 0 = 그 행 거부, 1 = 경고 후 확정 허용.
     import-leave-shortage: ${ATTENDANCE_IMPORT_LEAVE_SHORTAGE:0}
+    # 타각 위치 지도 표시(#448). 0 = 끔(좌표를 외부로 보내지 않음), 1 = OpenStreetMap 지도·외부 지도 앱 버튼 표시.
+    punch-map: ${ATTENDANCE_PUNCH_MAP:0}
   # 취소 발령 사유 필수 여부(#142, 1 = 필수, 0 = 선택). 감사 기록용 회사 설정이다. 법인별 값은 회사 설정 화면에서 바꾼다.
   appointment:
     cancel-reason-required: ${APPOINTMENT_CANCEL_REASON_REQUIRED:1}
+    # 퇴직 발령일 기준(회사 설정): 0 = 발령일이 퇴직일(마지막 근무일, 다음 날부터 퇴직), 1 = 발령일부터 퇴직(퇴직일은 전날)
+    retire-date-mode: ${APPOINTMENT_RETIRE_DATE_MODE:0}
+  # 입사·퇴직 때 로그인 계정 처리(#445). 회사 설정이며 법인별 값은 회사 설정 화면(인사)에서 바꾼다.
+  # auto-create: 1 = 입사 시 자동 만들기. login-id-rule: 0 = 사번, 1 = 회사 이메일 앞부분.
+  # retire-action: 0 = 퇴직일 다음 날 사용 중지·세션 종료, 1 = 관리자가 직접.
+  hr-account:
+    auto-create: ${HR_ACCOUNT_AUTO_CREATE:1}
+    login-id-rule: ${HR_ACCOUNT_LOGIN_ID_RULE:0}
+    retire-action: ${HR_ACCOUNT_RETIRE_ACTION:0}
+  # 급여 계산(#417). 중도 입·퇴사·무급 휴직 일할 방식: 1 = 달력 일수(설계 4.3 D5 추천안). 회사 운영 설정이다.
+  # 통상임금 산정 월 기준시간(PAY_MONTHLY_STD_MINUTES)은 기본값을 두지 않는다(법인이 정해야 가산수당을 계산한다).
+  payroll:
+    proration-method: ${PAY_PRORATION_METHOD:1}
   # 연장·야간·휴일근로 보상 방식(#161). 회사 운영 설정이며 법인별 값은 회사 설정 화면에서 바꾼다.
   # comp-default-method: 0 = 가산수당(근로기준법 제56조), 1 = 보상휴가(제57조, 근로자대표 서면합의가 있어야 켤 수 있음).
   # comp-emp-choice: 1 이면 사원이 신청할 때 보상 방식을 고를 수 있다. comp-leave-valid-days: 보상휴가 사용기한(근로일부터 일수).

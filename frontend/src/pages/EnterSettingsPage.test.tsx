@@ -83,6 +83,35 @@ describe('EnterSettingManager', () => {
     expect(host.textContent).toContain('2099-05-06 ~ 2099-06-01 의 저장된 근무 집계를 다시 계산해야 해요');
   });
 
+  it('타각 위치 지도를 켤 때는 외부 지도 제공자 전달 확인 창을 거쳐야 저장된다(#448)', async () => {
+    const { api } = await mount();
+    const update = vi.spyOn(api, 'update');
+    const edit = () => act(async () => { button('타각 위치 지도 표시(1=켬, 0=끔) 수정').click(); });
+    await edit();
+    await act(async () => {
+      type(host.querySelector<HTMLInputElement>('[aria-label="적용 시작일"]')!, '2099-06-01');
+      type(host.querySelector<HTMLInputElement>('[aria-label="값"]')!, '1');
+    });
+    await submitModal();
+    expect(update).not.toHaveBeenCalled();
+    const confirm = host.querySelector('[aria-label="타각 위치 지도 켜기 확인"]')!;
+    expect(confirm.textContent).toContain('외부 지도 제공자(OpenStreetMap)로 전달돼요');
+    // 취소하면 저장하지 않고 입력 창으로 돌아간다
+    await act(async () => { [...confirm.querySelectorAll('button')].find((b) => b.textContent === '취소')!.click(); });
+    expect(update).not.toHaveBeenCalled();
+    expect(host.querySelector('.modal form')).not.toBeNull();
+    await submitModal();
+    await act(async () => { [...host.querySelectorAll('.modal button')].find((b) => b.textContent === '켜기')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await flush();
+    expect(update).toHaveBeenCalledWith('ATTENDANCE_PUNCH_MAP', { effectiveFrom: '2099-06-01', value: 1 });
+    // 끌 때는 확인 없이 저장
+    await edit();
+    await act(async () => { type(host.querySelector<HTMLInputElement>('[aria-label="값"]')!, '0'); });
+    await submitModal();
+    expect(host.querySelector('[aria-label="타각 위치 지도 켜기 확인"]')).toBeNull();
+    expect(update).toHaveBeenLastCalledWith('ATTENDANCE_PUNCH_MAP', expect.objectContaining({ value: 0 }));
+  });
+
   it('다른 설정을 저장하면 주 시작 요일 안내를 부르지 않는다', async () => {
     const { api } = await mount();
     const impact = vi.spyOn(api, 'weekStartImpact');
@@ -154,6 +183,41 @@ describe('EnterSettingManager', () => {
     await submitModal();
     expect(host.querySelector('[role="alert"]')!.textContent).toContain('사이 정수');
     expect(await api.history()).toEqual([]);
+  });
+
+  it('묶음별로 나눠 보고 이전·다음·칩으로 옮기며 해시에 남긴다, 검색은 묶음 상관없이 모은다(2026-12-26)', async () => {
+    window.location.hash = 'enterSettings';
+    await mount();
+    const tableShown = (g: string) => !host.querySelector(`[aria-label="${g}"]`)!.closest('[hidden]');
+    const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]')];
+    const first = tabs()[0].textContent!;
+    const second = tabs()[1].textContent!;
+    expect(tabs().at(-1)!.textContent).toBe('변경 이력');
+    expect(tableShown(first)).toBe(true);
+    expect(tableShown(second)).toBe(false);
+    const prev = [...host.querySelectorAll<HTMLButtonElement>('.settings-pager button')].find((b) => b.textContent?.includes('이전'))!;
+    const next = [...host.querySelectorAll<HTMLButtonElement>('.settings-pager button')].find((b) => b.textContent?.includes('다음'))!;
+    expect(prev.disabled).toBe(true);
+    await act(async () => { next.click(); });
+    expect(tableShown(second)).toBe(true);
+    expect(tableShown(first)).toBe(false);
+    expect(window.location.hash.startsWith('#enterSettings?')).toBe(true);
+    expect(new URLSearchParams(window.location.hash.split('?')[1]).get('group')).toBe(second);
+    expect(host.querySelector('.settings-pager')!.textContent).toContain(`2 / ${tabs().length}`);
+    // 마지막 쪽(변경 이력)으로: 다음 버튼이 잠긴다
+    await act(async () => { tabs().at(-1)!.click(); });
+    const historyCard = () => [...host.querySelectorAll('.card')].find((c) => c.textContent?.includes('최근 것부터'))!;
+    expect(historyCard().closest('[hidden]')).toBeNull();
+    expect([...host.querySelectorAll<HTMLButtonElement>('.settings-pager button')].find((b) => b.textContent?.includes('다음'))!.disabled).toBe(true);
+    // 검색: 칩·쪽 이동을 숨기고 맞는 설정만 모은다
+    await act(async () => { type(host.querySelector<HTMLInputElement>('input[aria-label="설정 이름 검색"]')!, '주 52시간'); });
+    expect(host.querySelector('[role="tablist"]')).toBeNull();
+    expect(host.querySelector('.settings-pager')).toBeNull();
+    expect(tableShown('운영 설정')).toBe(true);
+    const visibleRows = [...host.querySelectorAll('[aria-label="운영 설정"] tbody tr')].filter((r) => !r.hasAttribute('hidden'));
+    expect(visibleRows.map((r) => r.textContent)).toEqual([expect.stringContaining('주 52시간 근접 경고 기준')]);
+    expect(historyCard().closest('[hidden]')).not.toBeNull();
+    window.location.hash = '';
   });
 
   it('운영 설정 묶음이 따로 보이고, 고객사 설정은 tenantApi 가 있을 때(그룹 관리자)만 보인다', async () => {

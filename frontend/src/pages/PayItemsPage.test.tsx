@@ -25,7 +25,8 @@ const rows = (host: HTMLElement) => [...host.querySelectorAll('[aria-label="급�
 
 const save = (p: Partial<PayItemSave> = {}): PayItemSave => ({
   itemCode: 'MEAL_PAY', itemName: '식대', itemKind: 'PAY', taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false,
-  averageWage: false, use: true, effectiveFrom: '2099-01-01', effectiveTo: null, ...p,
+  averageWage: false, use: true, effectiveFrom: '2099-01-01', effectiveTo: null,
+  calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false, ...p,
 });
 
 describe('급여항목 메뉴·검사', () => {
@@ -42,6 +43,15 @@ describe('급여항목 메뉴·검사', () => {
     expect(validatePayItem(save({ itemKind: 'DEDUCT', insurance: true }), true)).toContain('공제 항목');
     expect(validatePayItem(save({ effectiveTo: '2098-12-31' }), true)).toContain('종료일');
     expect(validatePayItem(save({ itemName: ' ' }), true)).toContain('이름');
+  });
+  it('계산 방식 검사(#417): 공제는 원장 금액만, 계산식·가산수당 필수 칸, 가산수당은 통상임금 제외·일할 안 함', () => {
+    expect(validatePayItem(save({ calcMethod: 'WAGE', prorate: true }), true)).toBeNull();
+    expect(validatePayItem(save({ itemKind: 'DEDUCT', calcMethod: 'FIXED' }), true)).toContain('공제 항목');
+    expect(validatePayItem(save({ calcMethod: 'FORMULA', formula: ' ' }), true)).toContain('계산식');
+    expect(validatePayItem(save({ calcMethod: 'PREMIUM' }), true)).toContain('가산수당');
+    expect(validatePayItem(save({ calcMethod: 'PREMIUM', premiumKind: 'OVERTIME_MIN', ordinaryWage: true }), true)).toContain('통상임금');
+    expect(validatePayItem(save({ calcMethod: 'PREMIUM', premiumKind: 'OVERTIME_MIN', prorate: true }), true)).toContain('일할');
+    expect(validatePayItem(save({ calcMethod: 'PREMIUM', premiumKind: 'NIGHT_MIN' }), true)).toBeNull();
   });
   it('귀속월 말일에 적용되는 사용 중인 버전만 원장 항목으로 쓴다', () => {
     const v = [

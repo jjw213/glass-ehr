@@ -99,6 +99,28 @@ describe('OrgChart', () => {
     expect($('[aria-label="인사팀(예시) 부서원"]')).toBeNull();
   });
 
+  it('과거·미래 기준일은 그날 소속(발령 이력)으로 부서원을 세고 퇴직 발령이 난 사람은 뺀다', async () => {
+    // 2026-12-26: 퇴직 발령 뒤 날짜에도 퇴직자가 보이던 문제. 서버 기준일 소속으로 센다
+    const base = createMockOrgApi();
+    const all = await base.employees();
+    const [moved, retired] = all.filter((e) => e.currentDeptId === 3 && e.retireDate === null);
+    const api: OrgApi = {
+      ...base,
+      assignments: async (date) => all.filter((e) => e.hireDate <= date).map((e) => ({
+        empId: e.empId, date, jobGradeCode: e.jobGradeCode, jobTitleCode: e.jobTitleCode,
+        deptId: e.empId === moved.empId ? 8 : e.currentDeptId,
+        empStatus: e.empId === retired.empId ? 'RETIRED' as const : 'ACTIVE' as const,
+      })),
+    };
+    await mount({ api });
+    const todayDept3 = Number(count(3)!.replace('명', ''));
+    const todayDept8 = Number(count(8)!.replace('명', ''));
+    await setDate('2027-01-01');
+    expect(count(3)).toBe(`${todayDept3 - 2}명`);
+    expect(count(8)).toBe(`${todayDept8 + 1}명`);
+    expect($('.org-note')?.textContent).toContain('인사발령 이력');
+  });
+
   it('기준일을 바꾸면 그날의 조직도와 인원을 보인다', async () => {
     const api = createMockOrgApi();
     // 2026-06-01 개발2팀을 경영지원본부 아래로 옮긴 이력

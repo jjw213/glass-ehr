@@ -123,8 +123,9 @@ public class RetirementService {
         boolean dismissal = type == RetirementReason.DISMISSAL;
         validateNotice(req, dismissal);
 
-        // 근로자 명부 퇴직일·사유·보존기한(근로기준법 제42조) — 사원 잠금·중복 퇴직·사유 코드 검사 포함
-        employeeService.retire(enterCd, req.empId(),
+        // 근로자 명부 퇴직일·사유·보존기한(근로기준법 제42조) — 사원 잠금·중복 퇴직·사유 코드 검사 포함.
+        // 퇴직 발령 확정이 같은 퇴직일로 먼저 기록했으면 그 기록을 유지한다(2026-12-26)
+        employeeService.retireForCase(enterCd, req.empId(),
                 new EmployeeDtos.RetirementRequest(req.retireDate(), reason, req.reasonDetail()));
         if (cases.existsByEnterCdAndEmpId(enterCd, req.empId())) {
             throw RetirementException.conflict("이미 퇴직 처리가 등록된 사원이에요");

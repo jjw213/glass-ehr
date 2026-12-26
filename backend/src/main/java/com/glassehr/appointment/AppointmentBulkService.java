@@ -60,6 +60,9 @@ public class AppointmentBulkService {
                 items.add(new BulkItemResult(empId, true, v, null));
             } catch (AppointmentException e) {
                 items.add(new BulkItemResult(empId, false, null, e.getMessage()));
+            } catch (com.glassehr.employee.EmployeeException e) {
+                // 퇴직 발령 확정의 근로자 명부 검사(퇴직사유 없음 등, 2026-12-26)
+                items.add(new BulkItemResult(empId, false, null, e.getMessage()));
             } catch (RuntimeException e) {
                 log.warn("일괄 발령 처리 실패 empId={}", empId, e);
                 items.add(new BulkItemResult(empId, false, null, "처리하지 못했어요. 잠시 뒤 이 사원만 다시 시도해 주세요"));

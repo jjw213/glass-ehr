@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { LuChevronRight, LuChevronLeft, LuChevronDown, LuSearch, LuSun, LuMoon, LuLogOut, LuCommand, LuMenu, LuBell, LuKeyRound } from 'react-icons/lu';
 import { groupIdOf, navById, navGroupsFor, type NavGroup, type NavItem } from '../../nav';
+import { ReadOnlyTag } from '../../state/readOnly';
 
 const SettingsIcon = navById('settings').icon;
 import { useData, useStore } from '../../state/store';
@@ -169,6 +170,7 @@ export function MobileSidebar() {
         >
           <g.module.icon className="s-item__icon" />
           <span className="s-item__label">{g.module.label}</span>
+          <ReadOnlyTag module={g.module.id} readOnlyModules={me.readOnlyModules} />
           {badgeFor(n.id) > 0 && <span className={cx('s-item__badge', n.id === 'messages' && 'hot')}>{badgeFor(n.id)}</span>}
         </button>
       );
@@ -186,6 +188,7 @@ export function MobileSidebar() {
         >
           <g.module.icon className="s-item__icon" />
           <span className="s-item__label">{g.module.label}</span>
+          <ReadOnlyTag module={g.module.id} readOnlyModules={me.readOnlyModules} />
           {!isOpen && count > 0 && <span className="s-item__badge">{count}</span>}
           <LuChevronDown className={cx('s-item__chev', isOpen && 'up')} />
         </button>

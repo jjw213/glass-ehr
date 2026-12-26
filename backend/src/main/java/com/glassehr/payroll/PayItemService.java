@@ -1,6 +1,9 @@
 package com.glassehr.payroll;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.formula.Formula;
+import com.glassehr.formula.FormulaException;
+import com.glassehr.formula.FormulaVariable;
 import com.glassehr.legalrate.LegalRateException;
 import com.glassehr.legalrate.LegalRateRow;
 import com.glassehr.legalrate.LegalRateService;
@@ -10,6 +13,7 @@ import com.glassehr.payroll.PayItemStore.Row;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -25,6 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
  *       같은 학자금도 본인 학자금은 소득세법 시행령 제11조 요건을 갖춘 경우 비과세, 자녀 학자금은 과세처럼 항목마다 정한다.</li>
  *   <li>비과세 한도는 종류에 등록된 legal_rate 항목(단위 WON)을 기준일로 읽는다. 값이 없으면 기본값 없이 실패한다.</li>
  *   <li>급여 입력 원장(payroll_input)이 이 코드를 쓴 귀속월은 계속 어떤 버전이 덮어야 한다. 덮지 못하게 되는 변경·삭제는 409.</li>
+ *   <li>사원 고정 수당(pay_emp_fixed_item)이 참조하는 코드는 지급/공제 구분을 바꾸거나 마지막 버전을 삭제할 수 없다(409).
+ *       고정 수당 저장도 같은 코드를 잠가(lockCode) 이 검사와 줄 선다.</li>
  * </ul>
  */
 @Service
@@ -38,6 +44,7 @@ public class PayItemService {
     private static final Pattern CODE = Pattern.compile("^[A-Z][A-Z0-9_]*$");
     private static final int CODE_MAX = 50;
     private static final int NAME_MAX = 100;
+    private static final int FORMULA_MAX = 1000;
 
     private final PayItemStore store;
     private final LegalRateService legalRates;
@@ -50,7 +57,15 @@ public class PayItemService {
     /** 저장 요청. 과세 구분이 비어 있으면 과세. 수정에서는 itemCode 를 보지 않는다(코드는 바꿀 수 없다). */
     public record SaveRequest(String itemCode, String itemName, String itemKind, String taxType, String nontaxKind,
             Boolean insurance, Boolean ordinaryWage, Boolean averageWage, Boolean use, LocalDate effectiveFrom,
-            LocalDate effectiveTo) {
+            LocalDate effectiveTo, String calcMethod, String formula, String premiumKind, Boolean prorate) {
+
+        /** 계산 방식 없이 보내는 요청(원장 금액 INPUT). */
+        public SaveRequest(String itemCode, String itemName, String itemKind, String taxType, String nontaxKind,
+                Boolean insurance, Boolean ordinaryWage, Boolean averageWage, Boolean use, LocalDate effectiveFrom,
+                LocalDate effectiveTo) {
+            this(itemCode, itemName, itemKind, taxType, nontaxKind, insurance, ordinaryWage, averageWage, use,
+                    effectiveFrom, effectiveTo, null, null, null, null);
+        }
     }
 
     /** 비과세 종류와 기준일의 한도. 한도가 없는 종류는 limitPeriod·limitWon 이 null. 한도 값이 아직 없으면 limitMissing. */
@@ -95,6 +110,9 @@ public class PayItemService {
         if (!current.itemKind().equals(row.itemKind()) && !store.ledgerMonths(enterCd, current.itemCode()).isEmpty()) {
             throw PayrollInputException.conflict("급여 입력 원장이 쓰는 항목은 지급/공제 구분을 바꿀 수 없어요");
         }
+        if (!current.itemKind().equals(row.itemKind()) && store.fixedItemUsed(enterCd, current.itemCode())) {
+            throw PayrollInputException.conflict("사원 고정 수당이 쓰는 항목은 지급/공제 구분을 바꿀 수 없어요");
+        }
         List<Row> after = new ArrayList<>(others);
         after.add(row);
         requireLedgerCovered(enterCd, current.itemCode(), after);
@@ -110,6 +128,9 @@ public class PayItemService {
         List<Row> after = store.lockCode(enterCd, current.itemCode()).stream()
                 .filter(v -> v.payItemId() != id).toList();
         requireLedgerCovered(enterCd, current.itemCode(), after);
+        if (after.isEmpty() && store.fixedItemUsed(enterCd, current.itemCode())) {
+            throw PayrollInputException.conflict("사원 고정 수당이 쓰는 항목은 마지막 버전을 삭제할 수 없어요");
+        }
         store.delete(enterCd, id);
     }
 
@@ -219,8 +240,50 @@ public class PayItemService {
         if (req.effectiveTo() != null && req.effectiveTo().isBefore(req.effectiveFrom())) {
             throw PayrollInputException.badRequest("적용 종료일은 시작일과 같거나 뒤여야 해요");
         }
+        // 계산 방식(#417, 설계 4.1). 비어 있으면 원장 금액(INPUT). 공제 항목은 다음 이슈에서 계산하므로 INPUT 만.
+        String method = req.calcMethod() == null || req.calcMethod().isBlank() ? "INPUT" : req.calcMethod();
+        PayCalcEngine.CalcMethod cm;
+        try {
+            cm = PayCalcEngine.CalcMethod.valueOf(method);
+        } catch (IllegalArgumentException e) {
+            throw PayrollInputException.badRequest("계산 방식은 임금·고정 수당·원장 금액·계산식·가산수당 중 하나예요");
+        }
+        if (DEDUCT.equals(kind) && cm != PayCalcEngine.CalcMethod.INPUT) {
+            throw PayrollInputException.badRequest("공제 항목은 계산 방식을 정하지 않아요(원장 금액)");
+        }
+        String formula = req.formula() == null || req.formula().isBlank() ? null : req.formula().strip();
+        String premium = req.premiumKind() == null || req.premiumKind().isBlank() ? null : req.premiumKind();
+        if (cm == PayCalcEngine.CalcMethod.FORMULA) {
+            if (formula == null || formula.length() > FORMULA_MAX) {
+                throw PayrollInputException.badRequest("계산식을 1~" + FORMULA_MAX + "자로 적어 주세요");
+            }
+            try {
+                Formula.compile(formula, FormulaVariable.Unit.WON);
+            } catch (FormulaException e) {
+                throw PayrollInputException.badRequest("계산식 오류: " + e.getMessage());
+            }
+        } else if (formula != null) {
+            throw PayrollInputException.badRequest("계산식은 계산 방식이 계산식일 때만 적어요");
+        }
+        if (cm == PayCalcEngine.CalcMethod.PREMIUM) {
+            boolean known = premium != null && Arrays.stream(PayCalcEngine.Premium.values())
+                    .anyMatch(p -> p.input.name().equals(premium));
+            if (!known) {
+                throw PayrollInputException.badRequest(
+                        "가산수당은 원장의 연장·야간·휴일·휴일 초과·보상휴가 소멸 분 중 하나를 골라 주세요");
+            }
+            if (ord) {
+                throw PayrollInputException.badRequest("가산수당은 통상임금으로 계산하므로 통상임금 포함으로 둘 수 없어요");
+            }
+        } else if (premium != null) {
+            throw PayrollInputException.badRequest("원장 분 항목은 계산 방식이 가산수당일 때만 골라요");
+        }
+        boolean prorate = Boolean.TRUE.equals(req.prorate());
+        if (prorate && (cm == PayCalcEngine.CalcMethod.INPUT || cm == PayCalcEngine.CalcMethod.PREMIUM)) {
+            throw PayrollInputException.badRequest("원장 금액·가산수당 항목은 일할하지 않아요(그 달 값 그대로)");
+        }
         return new Row(id, code, name, kind, tax, nontax, ins, ord, avg, req.use() == null || req.use(),
-                req.effectiveFrom(), req.effectiveTo());
+                req.effectiveFrom(), req.effectiveTo(), cm.name(), formula, premium, prorate);
     }
 
     private static void checkSiblings(Row row, List<Row> others) {

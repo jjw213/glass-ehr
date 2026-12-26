@@ -26,7 +26,8 @@ class ScreenRuleSyncTest {
     /** nav.ts 에서 상수로 쓴 permission(문자열이 아닌 것)의 값. */
     private static final String ATTENDANCE_CLOSING_MENU = "ATTENDANCE_CLOSE,ATTENDANCE_CLOSE_REVERT,EMP_READ_ALL";
     /** V098 다음에 코드에 더한 화면. 기존 법인 행은 그 화면의 마이그레이션이 넣는다(leaveGrants = V111). */
-    private static final List<String> ADDED_AFTER_V098 = List.of("leaveGrants", "payItems");
+    private static final List<String> ADDED_AFTER_V098 = List.of("leaveGrants", "payItems", "payEmpInfo", "payRuns",
+            "appUsers");
 
     private static String sorted(String csv) {
         return String.join(",", new TreeSet<>(Arrays.stream(csv.split(",")).map(String::strip)
@@ -100,6 +101,42 @@ class ScreenRuleSyncTest {
         String sql = new ClassPathResource("db/oracle/V124__pay_item.sql").getContentAsString(StandardCharsets.UTF_8);
         assertThat(sql).contains("p.perm_code = 'PAYROLL_CLOSE'").contains("'payItems', 'Y', 'Y', 'Y'")
                 .contains("g.icon_key = 'payroll'").doesNotContain("{").doesNotContain("}");
+    }
+
+    /** V130(#415): 사원 급여 정보 화면 권한은 PAYROLL_CLOSE 역할에만, 저장·삭제 추가 권한 없음(= 카탈로그 규칙). */
+    @Test
+    void V130_사원_급여_정보_화면_권한은_카탈로그_규칙과_같다() throws IOException {
+        ScreenDef s = ScreenCatalog.find("payEmpInfo").orElseThrow();
+        assertThat(s.rule().rolesCsv()).isEmpty();
+        assertThat(s.rule().permsCsv()).isEqualTo("PAYROLL_CLOSE");
+        assertThat(s.rule().writePerm()).isNull();
+        String sql = new ClassPathResource("db/oracle/V130__pay_emp_info.sql").getContentAsString(StandardCharsets.UTF_8);
+        assertThat(sql).contains("p.perm_code = 'PAYROLL_CLOSE'").contains("'payEmpInfo', 'Y', 'Y', 'Y'")
+                .contains("g.icon_key = 'payroll'").doesNotContain("{").doesNotContain("}");
+    }
+
+    /** V131(#416): 급여 차수 화면 권한은 PAYROLL_CLOSE 역할에만, 저장·삭제 추가 권한 없음(= 카탈로그 규칙). */
+    @Test
+    void V131_급여_차수_화면_권한은_카탈로그_규칙과_같다() throws IOException {
+        ScreenDef s = ScreenCatalog.find("payRuns").orElseThrow();
+        assertThat(s.rule().rolesCsv()).isEmpty();
+        assertThat(s.rule().permsCsv()).isEqualTo("PAYROLL_CLOSE");
+        assertThat(s.rule().writePerm()).isNull();
+        String sql = new ClassPathResource("db/oracle/V131__pay_run.sql").getContentAsString(StandardCharsets.UTF_8);
+        assertThat(sql).contains("p.perm_code = 'PAYROLL_CLOSE'").contains("'payRuns', 'Y', 'Y', 'Y'")
+                .contains("g.icon_key = 'payroll'");
+    }
+
+    /** V133(#444): 로그인 계정 화면 권한은 ROLE_MANAGE 역할에만(역할·권한 화면과 같음), 시스템관리 대메뉴 끝. */
+    @Test
+    void V133_로그인_계정_화면_권한은_카탈로그_규칙과_같다() throws IOException {
+        ScreenDef s = ScreenCatalog.find("appUsers").orElseThrow();
+        assertThat(s.rule().rolesCsv()).isEmpty();
+        assertThat(s.rule().permsCsv()).isEqualTo("ROLE_MANAGE");
+        assertThat(s.rule().writePerm()).isNull();
+        String sql = new ClassPathResource("db/oracle/V133__app_user_admin.sql").getContentAsString(StandardCharsets.UTF_8);
+        assertThat(sql).contains("p.perm_code = 'ROLE_MANAGE'").contains("'appUsers', 'Y', 'Y', 'Y'")
+                .contains("g.icon_key = 'system'").contains("'APP_USER'");
     }
 
     private static String dash(String v) {

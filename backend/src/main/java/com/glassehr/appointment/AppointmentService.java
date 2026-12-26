@@ -21,6 +21,9 @@ import com.glassehr.code.CommonCodeId;
 import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.employee.EmployeeService;
+import com.glassehr.employee.RequestActor;
+import com.glassehr.appointment.AppointmentDtos.NewHireRequest;
 import com.glassehr.org.OrgDept;
 import com.glassehr.org.OrgDeptRepository;
 import com.glassehr.support.SupportActionContext;
@@ -85,6 +88,30 @@ public class AppointmentService {
     @Autowired
     void setEvents(ApplicationEventPublisher events) {
         this.events = events;
+    }
+
+    /** 신규 입사자 입사 발령(#446)이 사원을 만들고 지울 때 쓴다. 기존 단위 테스트처럼 주입하지 않으면 그 흐름만 쓸 수 없다. */
+    private EmployeeService hires;
+
+    @Autowired
+    void setHires(EmployeeService hires) {
+        this.hires = hires;
+    }
+
+    /** 퇴직 처리(체크리스트, #18) 기록 확인용. 퇴직 발령 취소가 그 기록을 남겨 둔 채 퇴직일만 지우지 않게 한다. */
+    private com.glassehr.retirement.RetirementCaseRepository retirementCases;
+
+    @Autowired(required = false)
+    void setRetirementCases(com.glassehr.retirement.RetirementCaseRepository retirementCases) {
+        this.retirementCases = retirementCases;
+    }
+
+    /** 입사·퇴직 때 로그인 계정 처리(#445). 기존 단위 테스트처럼 주입하지 않으면 계정을 건드리지 않는다. */
+    private com.glassehr.auth.AccountAutoService accounts;
+
+    @Autowired(required = false)
+    void setAccounts(com.glassehr.auth.AccountAutoService accounts) {
+        this.accounts = accounts;
     }
 
     @Autowired
@@ -261,6 +288,30 @@ public class AppointmentService {
         return AppointmentView.of(a, null, null);
     }
 
+    /**
+     * 신규 입사자 입사 발령(#446, 채용 → 발령 흐름). 사원(사번은 기존 사번 규칙 {@code EmpNoGenerator}, 소속·직급·직책 없음)과
+     * 미확정 입사 발령을 한 트랜잭션으로 저장한다. 어느 쪽 검사가 실패해도 둘 다 남지 않는다.
+     * 입사일 = 발령일이고, 확정하면 기존 입사 발령 확정과 같이 사원에 소속·직급·직책·재직상태를 반영한다.
+     * 확정 전에 이 발령을 지우면({@link #delete}) 함께 만든 사원도 지운다.
+     */
+    @Transactional
+    public AppointmentView createNewHire(String enterCd, NewHireRequest req, RequestActor actor) {
+        AppointmentRequest appt = req.appointment();
+        if (requireType(enterCd, appt.apptTypeCode()).type() != AppointmentType.HIRE) {
+            throw AppointmentException.badRequest("신규 입사자는 입사 처리방식 발령으로만 등록할 수 있어요");
+        }
+        if (!appt.effectiveDate().equals(req.employee().hireDate())) {
+            throw AppointmentException.badRequest("신규 입사자의 입사일은 발령일(" + appt.effectiveDate() + ")과 같아야 해요");
+        }
+        long empId = hires.createForHireAppointment(enterCd, req.employee(), actor).empId();
+        Employee e = lockEmployee(enterCd, empId);
+        Content c = resolve(e, draftOf(appt), null);
+        String apptNo = apptNos.next(today().getYear());
+        HrAppointment a = appointments.saveAndFlush(new HrAppointment(e.getEnterCd(), apptNo, empId, c, true, now()));
+        events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.APPOINTMENT_CREATED, a.getApptId(), empId));
+        return AppointmentView.of(a, null, null);
+    }
+
     /** 미확정 발령만 고친다. 대상 사원은 바꾸지 않는다(다른 사원이면 지우고 새로 등록). 취소 발령은 고치지 않는다. */
     @Transactional
     public AppointmentView update(String enterCd, long apptId, AppointmentRequest req) {
@@ -315,9 +366,34 @@ public class AppointmentService {
                         + last.getApptNo() + ", " + last.getEffectiveDate() + ")이 있어요. 그 발령을 먼저 취소해 주세요");
             }
         }
+        AppointmentType confirmedType = storedType(enterCd, a);
+        long empId = e.getEmpId();
+        if (link.isPresent() && confirmedType == AppointmentType.RETIREMENT) {
+            requireNoRetirementCase(enterCd, empId);
+        }
         a.confirm(c, now());
         appointments.saveAndFlush(a);
+        boolean hire = link.isEmpty() && confirmedType == AppointmentType.HIRE;
+        if (confirmedType == AppointmentType.RETIREMENT && hires != null) {
+            // 2026-12-26: 퇴직 발령이 재직상태만 바꾸고 근로자 명부 퇴직일을 비워 두어, 퇴직일로 재직을 보는 조직도·인사정보에
+            // 계속 재직으로 나왔다. 확정 때 법인 설정 기준으로 퇴직일·사유·보존기한을 함께 채우고, 취소 확정이면 되돌린다.
+            if (link.isEmpty()) {
+                hires.retireByAppointment(enterCd, empId, retireDateOf(enterCd, a.getEffectiveDate()), a.getRetireReasonCode(),
+                        a.getApptId());
+            } else {
+                // 이 발령이 직접 채운 퇴직 기록만 되돌린다(먼저 있던 기록을 재사용했으면 그대로 둔다)
+                hires.undoRetirementByAppointment(enterCd, empId, link.get().getOriginalApptId());
+            }
+            e = lockEmployee(enterCd, empId);
+        }
         apply(e);
+        if (accounts != null) {
+            // #445: 입사 발령 확정이면 계정을 자동으로 만들고(법인 설정), 퇴직·복직·재입사·취소로 바뀐 재직 상태에 계정을 맞춘다.
+            if (hire) {
+                accounts.onHired(enterCd, empId);
+            }
+            accounts.reconcile(enterCd, empId);
+        }
         events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.APPOINTMENT_CONFIRMED, apptId, e.getEmpId()));
         return view(a);
     }
@@ -353,10 +429,14 @@ public class AppointmentService {
         return AppointmentView.of(cancel, apptId, null);
     }
 
-    /** 미확정 발령만 지운다(잘못 등록한 경우). 확정된 발령은 이력으로 남긴다. 미확정 취소 발령은 연결도 함께 지운다. */
+    /**
+     * 미확정 발령만 지운다(잘못 등록한 경우). 확정된 발령은 이력으로 남긴다. 미확정 취소 발령은 연결도 함께 지운다.
+     * 신규 입사자와 함께 만든 입사 발령(#446)이면 그 사원도 지운다. 사원에 다른 데이터가 붙었으면 409 로 막고 발령도 남긴다.
+     */
     @Transactional
     public void delete(String enterCd, long apptId) {
-        lockEmployee(enterCd, empIdOf(enterCd, apptId));
+        long empId = empIdOf(enterCd, apptId);
+        lockEmployee(enterCd, empId);
         HrAppointment a = loadForUpdate(enterCd, apptId);
         requireUnconfirmed(a, "지울");
         // cancel_appt_id 는 전체에서 유일하다. 그 법인 연결인지 확인한 뒤 ID 로 지운다.
@@ -365,19 +445,36 @@ public class AppointmentService {
             cancels.delete(link.get());
             cancels.flush();
         }
+        boolean newHire = a.isNewHire();
         appointments.delete(a);
         appointments.flush();
+        if (newHire) {
+            hires.deleteHireCandidate(enterCd, empId);
+        }
     }
 
     /**
      * 사원 현재 값(소속·직급·직책·재직상태)을 오늘(서울) 기준 발령 이력으로 맞춘다. 미래 날짜 발령을 그날 반영하려고
      * 매일 부른다({@link AppointmentDailySync}). 입사일 전 사원은 건드리지 않는다.
+     * 퇴직일 반영(2026-12-26) 전에 확정된 퇴직 발령이 있고 근로자 명부 퇴직일이 비었으면 지금 법인 설정 기준으로 채운다(퇴직사유가
+     * 있을 때만, 없으면 그대로 두고 화면에서 확인).
      *
      * @return 값이 바뀌었으면 true
      */
     @Transactional
     public boolean syncEmployee(String enterCd, long empId) {
-        return apply(lockEmployee(enterCd, empId));
+        Employee e = lockEmployee(enterCd, empId);
+        if (hires != null && e.getRetireDate() == null) {
+            Optional<HrAppointment> retired = history(e, null).retirement();
+            if (retired.isPresent() && retired.get().getRetireReasonCode() != null) {
+                hires.retireByAppointment(enterCd, empId, retireDateOf(enterCd, retired.get().getEffectiveDate()),
+                        retired.get().getRetireReasonCode(), retired.get().getApptId());
+                e = lockEmployee(enterCd, empId);
+                apply(e);
+                return true;
+            }
+        }
+        return apply(e);
     }
 
     // ---------------------------------------------------------------- 반영·이력
@@ -398,6 +495,18 @@ public class AppointmentService {
         }
         return employees.applyAppointment(e.getEnterCd(), e.getEmpId(), s.deptId(), s.jobGradeCode(),
                 s.jobTitleCode(), s.status().name(), now()) > 0;
+    }
+
+    /** 법인 설정 '퇴직 발령일 기준'으로 퇴직 발령일 → 근로자 명부 퇴직일(당일까지 재직). */
+    private LocalDate retireDateOf(String enterCd, LocalDate effectiveDate) {
+        int mode = settings == null ? 0 : settings.valueToday(enterCd, EnterSettingKey.HR_RETIRE_APPT_DATE_MODE);
+        return mode == 1 ? effectiveDate.minusDays(1) : effectiveDate;
+    }
+
+    private void requireNoRetirementCase(String enterCd, long empId) {
+        if (retirementCases != null && retirementCases.existsByEnterCdAndEmpId(enterCd, empId)) {
+            throw AppointmentException.conflict("퇴직 처리(체크리스트)가 등록된 사원이라 퇴직 발령을 취소할 수 없어요. 퇴직 처리 기록을 먼저 정리해 주세요");
+        }
     }
 
     /** 사원의 발령 이력. excludeId 는 계산에서 뺄 발령(수정·확정 중인 자기 자신). */
@@ -504,13 +613,17 @@ public class AppointmentService {
         } else if (date.isBefore(e.getHireDate())) {
             throw AppointmentException.badRequest("발령일은 입사일(" + e.getHireDate() + ") 이후여야 해요");
         }
-        if (e.getRetireDate() != null && date.isAfter(e.getRetireDate())) {
+        // 퇴직 처리로 퇴직일이 먼저 들어간 사원의 퇴직 발령은 '발령일부터 퇴직' 기준이면 퇴직일 다음 날이 발령일이다
+        boolean retirementNextDay = type == AppointmentType.RETIREMENT && e.getRetireDate() != null
+                && date.equals(e.getRetireDate().plusDays(1));
+        if (e.getRetireDate() != null && date.isAfter(e.getRetireDate()) && !retirementNextDay) {
             throw AppointmentException.badRequest("퇴직일(" + e.getRetireDate() + ") 뒤로는 발령할 수 없어요");
         }
 
         // 발령일 기준 이력 값(같은 날 앞서 확정된 발령까지 반영). 입사일 이후임을 위에서 검사했다
+        // 퇴직일 다음 날 퇴직 발령이면 그날은 이미 퇴직으로 계산되므로 마지막 재직일(퇴직일) 기준 값을 이전 값으로 쓴다
         Snapshot before = type == AppointmentType.HIRE ? Snapshot.NONE
-                : history.stateOn(date).orElseThrow(() -> AppointmentException.badRequest(
+                : history.stateOn(retirementNextDay ? e.getRetireDate() : date).orElseThrow(() -> AppointmentException.badRequest(
                         "발령일은 입사일(" + e.getHireDate() + ") 이후여야 해요"));
         EmpStatus afterStatus = afterStatus(type, before.status());
 

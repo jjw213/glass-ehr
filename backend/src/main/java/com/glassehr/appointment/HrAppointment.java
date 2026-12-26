@@ -98,6 +98,11 @@ public class HrAppointment {
     @Column(name = "confirmed_at")
     private LocalDateTime confirmedAt;
 
+    /** 인사발령 화면에서 신규 입사자 정보와 함께 사원을 만든 입사 발령(#446, V134). 확정 전에 지우면 사원도 지운다. */
+    @Convert(converter = YnConverter.class)
+    @Column(name = "new_hire_yn", nullable = false, updatable = false)
+    private boolean newHire;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -128,6 +133,11 @@ public class HrAppointment {
     }
 
     HrAppointment(String enterCd, String apptNo, long empId, Content c, LocalDateTime now) {
+        this(enterCd, apptNo, empId, c, false, now);
+    }
+
+    HrAppointment(String enterCd, String apptNo, long empId, Content c, boolean newHire, LocalDateTime now) {
+        this.newHire = newHire;
         this.enterCd = enterCd;
         this.apptNo = apptNo;
         this.empId = empId;
@@ -228,6 +238,10 @@ public class HrAppointment {
 
     public LocalDate getLeaveEndDate() {
         return leaveEndDate;
+    }
+
+    public boolean isNewHire() {
+        return newHire;
     }
 
     public boolean isConfirmed() {

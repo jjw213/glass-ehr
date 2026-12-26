@@ -44,6 +44,11 @@ public class WorkPeriodGuard {
         store.lockAttendancePolicyBoundary(enterCd);
     }
 
+    /** 기간 행을 잠그고(없으면 첫 단계로 만든다) 현재 단계를 돌려준다. 트랜잭션이 끝날 때까지 단계 변경과 줄 선다. */
+    public String lockStage(String enterCd, WorkPeriodKind kind, YearMonth month) {
+        return store.lockStage(enterCd, kind, month, LOCK_ACTOR);
+    }
+
     /** 그 월이 잠겼으면 409. */
     public void requireOpen(String enterCd, WorkPeriodKind kind, YearMonth month) {
         // 쓰기 트랜잭션이 끝날 때까지 단계 변경과 같은 기간 행 잠금을 유지한다.

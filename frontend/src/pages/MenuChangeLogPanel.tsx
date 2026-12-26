@@ -111,7 +111,7 @@ export function MenuChangeLogPanel({ api, defaultKind = '' }: { api: MenuApi; de
               {(Object.keys(CHANGE_KINDS) as ChangeKind[]).map((k) => <option key={k} value={k}>{CHANGE_KINDS[k]}</option>)}
             </select>
           </label>
-          <Actions primary={<button className="btn btn--primary" type="submit" disabled={loading}>조회</button>}>
+          <Actions queryPrimary primary={<button className="btn btn--primary" type="submit" disabled={loading}>조회</button>}>
             <button className="btn btn--ghost" type="button" onClick={() => setReload((n) => n + 1)} aria-label="새로 고침"><LuRefreshCw /> 새로 고침</button>
           </Actions>
         </form>

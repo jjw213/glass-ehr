@@ -2,7 +2,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { httpOpsApi, isOpsPath, validateOpsLogin, validateStatusChange, type OpsApi } from '../api/ops';
+import { OPS_ACTION_LABEL, httpOpsApi, isOpsPath, validateOpsLogin, validateStatusChange, type ModulePolicyKey, type OpsApi } from '../api/ops';
+import type { PhotoRef } from '../api/display';
 import { ApiError } from '../api/types';
 import { OpsApp } from './OpsConsole';
 
@@ -14,6 +15,57 @@ function type(el: HTMLInputElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value);
   el.dispatchEvent(new Event('input', { bubbles: true }));
 }
+
+const LIMITS = { minDim: 65, maxDim: 90, maxBytes: 8 * 1024 * 1024, maxLongSide: 2560 };
+let loginBgPhoto: PhotoRef | null = null;
+
+describe('기본 로그인 배경 칸 (#412)', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; loginBgPhoto = null; });
+  const btn = (t: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === t);
+
+  it('운영자 메뉴에서 미리보기·바꾸기·조절·지우기를 하고 지우면 장면 안내로 돌아간다', async () => {
+    loginBgPhoto = { url: '/api/auth/default-login-background/abc', smallUrl: '/api/auth/default-login-background/abc?size=small', focus: 'top', dim: 70 };
+    const api = fakeApi(true);
+    act(() => root.render(<OpsApp api={api} />));
+    await flush();
+    act(() => btn('기본 로그인 배경')!.click());
+    await flush();
+    expect(api.loginBackground).toHaveBeenCalled();
+    expect(document.querySelector('img[alt="기본 로그인 배경 미리보기"]')).toBeTruthy();
+    expect(btn('바꾸기')).toBeTruthy();
+    act(() => btn('조절')!.click());
+    expect(document.body.textContent).toContain('휴대폰');
+    act(() => btn('적용')!.click());
+    await flush();
+    expect(api.saveLoginBackground).toHaveBeenCalledWith(null, { focus: 'top', dim: 70 });
+    act(() => btn('지우기')!.click());
+    const confirm = [...document.querySelectorAll('button')].filter((b) => b.textContent?.trim() === '지우기').pop()!;
+    act(() => confirm.click());
+    await flush();
+    expect(api.removeLoginBackground).toHaveBeenCalled();
+    expect(document.body.textContent).toContain('등록된 사진이 없어요 (노을 장면)');
+    expect(btn('올리기')).toBeTruthy();
+  });
+
+  it('운영자 세션이 끊기면(401) 운영자 로그인 화면으로 간다', async () => {
+    const api = fakeApi(true);
+    api.loginBackground = vi.fn(async () => { throw new ApiError(401, '운영자 로그인이 필요해요'); });
+    act(() => root.render(<OpsApp api={api} />));
+    await flush();
+    act(() => btn('기본 로그인 배경')!.click());
+    await flush();
+    expect(document.querySelector('[aria-label="기본 로그인 배경"]')).toBeNull();
+  });
+
+  it('감사 기록에 기본 로그인 배경 변경·지우기 이름이 있다', () => {
+    expect(OPS_ACTION_LABEL.MODULE_POLICY_CHANGE).toBe('모듈 정책 변경');
+    expect(OPS_ACTION_LABEL.SERVICE_BACKGROUND_SAVE).toBe('기본 로그인 배경 변경');
+    expect(OPS_ACTION_LABEL.SERVICE_BACKGROUND_DELETE).toBe('기본 로그인 배경 지우기');
+  });
+});
 
 function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> } {
   let session = loggedIn;
@@ -61,6 +113,27 @@ function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> 
     clearDemo: vi.fn(async () => ({ removedEmployees: 5 })),
     termination: vi.fn(async (id: string) => termination(id, terminated)),
     terminate: vi.fn(async (id: string) => { terminated = true; return termination(id, true); }),
+    loginBackground: vi.fn(async () => ({ photo: loginBgPhoto, limits: LIMITS })),
+    saveLoginBackground: vi.fn(async () => ({ photo: loginBgPhoto, limits: LIMITS })),
+    removeLoginBackground: vi.fn(async () => { loginBgPhoto = null; return { photo: null, limits: LIMITS }; }),
+    modulePolicies: vi.fn(async (id: string | null) => policyRows(id)),
+    setModulePolicy: vi.fn(async (id: string | null, moduleId: string, key: string, value: string | null) => {
+      if (id === null) policyDefaults[`${moduleId}.${key}`] = value ?? '';
+      else policyTenant[`${moduleId}.${key}`] = value;
+      return policyRows(id);
+    }),
+    moduleTermination: vi.fn(async (_id: string, moduleId: string) => ({
+      moduleId, enabled: true, startedAt: '2026-01-01', endsAt: null, readOnlyDays: 30, readOnlyUntil: null,
+      pending: [{ key: 'ATTENDANCE_OPEN_MONTHS', label: '마감 안 된 근태 월', count: 2 }], pendingTotal: 2,
+    })),
+    scheduleModuleEnd: vi.fn(async (_id: string, moduleId: string, endsAt: string) => ({
+      moduleId, enabled: true, startedAt: '2026-01-01', endsAt, readOnlyDays: 30, readOnlyUntil: '2027-03-02',
+      pending: [{ key: 'ATTENDANCE_OPEN_MONTHS', label: '마감 안 된 근태 월', count: 2 }], pendingTotal: 2,
+    })),
+    cancelModuleEnd: vi.fn(async (_id: string, moduleId: string) => ({
+      moduleId, enabled: true, startedAt: '2026-01-01', endsAt: null, readOnlyDays: 30, readOnlyUntil: null,
+      pending: [], pendingTotal: 0,
+    })),
     createExport: vi.fn(async () => ({
       exportId: 3, downloadPath: '/api/ops/tenant-exports/tok123', password: 'Pw-only-once-23456789',
       expiresAt: '2026-12-04T10:00:00', tableCount: 40, rowCount: 120, attachCount: 2, fileBytes: 5000,
@@ -69,6 +142,23 @@ function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> 
 }
 
 let terminated = false;
+
+// 모듈 정책 가짜 저장소 (#414). 서버처럼 고객사 값이 있으면 고객사, 없으면 기본값, 그것도 없으면 초기값.
+let policyDefaults: Record<string, string> = {};
+let policyTenant: Record<string, string | null> = {};
+const POLICY_INITIAL: Array<[string, ModulePolicyKey, string]> = [
+  ['payroll', 'EXPORT_WITHOUT_PAYROLL', 'N'], ['payroll', 'READONLY_DAYS', '0'], ['payroll', 'SENSITIVE_AFTER_READONLY', 'KEEP'],
+];
+function policyRows(id: string | null) {
+  return POLICY_INITIAL.map(([moduleId, policyKey, initial]) => {
+    const k = `${moduleId}.${policyKey}`;
+    const def = policyDefaults[k];
+    const tv = id === null ? null : (policyTenant[k] ?? null);
+    const defaultSource = def === undefined ? 'INITIAL' as const : 'DEFAULT' as const;
+    return { moduleId, policyKey, defaultValue: def ?? initial, defaultSource, tenantValue: tv,
+      value: tv ?? def ?? initial, source: tv !== null ? 'TENANT' as const : defaultSource };
+  });
+}
 
 function termination(tenantId: string, done: boolean) {
   return {
@@ -187,6 +277,43 @@ describe('OpsApp', () => {
     expect(api.changeStatus).toHaveBeenCalledWith('T001', 'TRIAL', '체험 전환', '2099-12-02T23:59:59');
   });
 
+  it('모듈 해지 예약(#429): 진행 중 작업 건수를 경고하고, 알고 진행을 골라야 예약하며, 사유를 넣어 취소한다', async () => {
+    const api = fakeApi(true);
+    await mount(api);
+    await act(async () => { q<HTMLButtonElement>('[aria-label="예시고객사 A 상세"]').click(); });
+    await flush();
+    const rows = q('[aria-label="모듈 목록"]').querySelectorAll('tbody tr');
+    // 필수 모듈(인사)에는 해지 예약 버튼이 없다
+    expect([...rows[0].querySelectorAll('button')].some((b) => b.textContent === '해지 예약')).toBe(false);
+    await act(async () => { [...rows[1].querySelectorAll('button')].find((b) => b.textContent === '해지 예약')!.click(); });
+    await flush();
+    expect(api.moduleTermination).toHaveBeenCalledWith('T001', 'attendance');
+    const panel = q('[aria-label="모듈 해지 예약"]');
+    expect(q('[aria-label="진행 중 작업"]').textContent).toContain('마감 안 된 근태 월 2건');
+    const save = () => [...panel.querySelectorAll('button')].find((b) => b.textContent === '해지 예약' || b.textContent === '종료일 바꾸기')!;
+
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="종료일"]'), '2027-01-31'); });
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="해지 예약 사유"]'), '고객 요청'); });
+    expect(save().disabled).toBe(true); // 알고 진행을 고르지 않음
+    await act(async () => { q<HTMLInputElement>('[aria-label="알고 진행"]').click(); });
+    expect(save().disabled).toBe(false);
+    await act(async () => { save().click(); });
+    await flush();
+    expect(api.scheduleModuleEnd).toHaveBeenCalledWith('T001', 'attendance', '2027-01-31', '고객 요청', true);
+    expect(panel.textContent).toContain('종료 예정 2027-01-31');
+    expect(panel.textContent).toContain('2027-03-02까지 조회만');
+
+    const cancel = () => [...panel.querySelectorAll('button')].find((b) => b.textContent?.trim() === '예약 취소')!;
+    await act(async () => { cancel().click(); });
+    expect(api.cancelModuleEnd).not.toHaveBeenCalled(); // 사유 없음
+    expect(panel.textContent).toContain('사유를 입력해 주세요');
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="해지 예약 사유"]'), '계속 사용'); });
+    await act(async () => { cancel().click(); });
+    await flush();
+    expect(api.cancelModuleEnd).toHaveBeenCalledWith('T001', 'attendance', '계속 사용');
+    expect(panel.textContent).toContain('해지 예약 없음');
+  });
+
   it('고객사 상세: 사유 없이 상태를 바꾸지 않고, 사유를 넣으면 바꾸며, 필수 모듈은 끄기 버튼이 없다', async () => {
     const api = fakeApi(true);
     await mount(api);
@@ -209,7 +336,8 @@ describe('OpsApp', () => {
 
     const rows = q('[aria-label="모듈 목록"]').querySelectorAll('tbody tr');
     expect(rows[0].querySelector('button')).toBeNull();
-    await act(async () => { rows[1].querySelector('button')!.click(); });
+    const offBtn = [...rows[1].querySelectorAll('button')].find((b) => b.textContent === '끄기')!;
+    await act(async () => { offBtn.click(); });
     await flush();
     expect(api.setModule).toHaveBeenCalledWith('T001', 'attendance', false, '2026-01-01', null);
 
@@ -325,6 +453,96 @@ describe('OpsApp', () => {
     expect(link).toContain('/api/ops/tenant-exports/tok123');
     expect(link).toContain('Pw-only-once-23456789');
     confirm.mockRestore();
+  });
+
+  it('모듈 정책 탭: 초기값을 보여 주고, 기본값을 바꾸며, 삭제로 바꿀 때는 확인을 거친다 (#414)', async () => {
+    policyDefaults = {}; policyTenant = {};
+    const api = fakeApi(true);
+    await mount(api);
+    const tab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((b) => b.textContent === '모듈 정책')!;
+    await act(async () => { tab.click(); });
+    await flush();
+    expect(api.modulePolicies).toHaveBeenCalledWith(null);
+    const table = () => q('[aria-label="모듈 정책 목록"]');
+    expect(table().textContent).toContain('막음');
+    expect(table().textContent).toContain('0일');
+    expect(table().textContent).toContain('초기값');
+
+    // 읽기 전용 기간: 잘못된 값은 보내지 않는다
+    const days = q<HTMLInputElement>('[aria-label="급여관리 해지 후 읽기 전용 기간"]');
+    const saveDays = () => q<HTMLButtonElement>('[aria-label="급여관리 해지 후 읽기 전용 기간 저장"]');
+    await act(async () => { type(days, '-1'); });
+    await act(async () => { saveDays().click(); });
+    expect(api.setModulePolicy).not.toHaveBeenCalled();
+    await act(async () => { type(days, '30'); });
+    await act(async () => { saveDays().click(); });
+    await flush();
+    expect(api.setModulePolicy).toHaveBeenCalledWith(null, 'payroll', 'READONLY_DAYS', '30');
+    expect(table().textContent).toContain('30일');
+    expect(table().textContent).toContain('기본값');
+
+    // 민감정보 삭제: 확인 창에서 취소하면 저장하지 않고, 확인하면 저장한다
+    const sensLabel = '급여관리 읽기 전용 기간 뒤 민감정보(지급 계좌 등)';
+    const sens = q<HTMLSelectElement>(`[aria-label="${sensLabel}"]`);
+    await act(async () => { sens.value = 'DELETE'; sens.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { q<HTMLButtonElement>(`[aria-label="${sensLabel} 저장"]`).click(); });
+    expect(document.body.textContent).toContain('되돌릴 수 없어요');
+    expect(api.setModulePolicy).toHaveBeenCalledTimes(1);
+    const btn = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === text)!;
+    await act(async () => { btn('취소').click(); });
+    expect(api.setModulePolicy).toHaveBeenCalledTimes(1);
+    await act(async () => { q<HTMLButtonElement>(`[aria-label="${sensLabel} 저장"]`).click(); });
+    await act(async () => { btn('삭제로 바꾸기').click(); });
+    await flush();
+    expect(api.setModulePolicy).toHaveBeenLastCalledWith(null, 'payroll', 'SENSITIVE_AFTER_READONLY', 'DELETE');
+  });
+
+  it('모듈 정책: 한 행을 저장해도 다른 행의 저장 전 입력은 그대로 남는다 (#414)', async () => {
+    policyDefaults = {}; policyTenant = {};
+    const api = fakeApi(true);
+    await mount(api);
+    const tab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((b) => b.textContent === '모듈 정책')!;
+    await act(async () => { tab.click(); });
+    await flush();
+    const exportLabel = '급여관리 급여 미구독 시 급여 연계 자료 내보내기';
+    const exp = () => q<HTMLSelectElement>(`[aria-label="${exportLabel}"]`);
+    await act(async () => { exp().value = 'Y'; exp().dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => { type(q<HTMLInputElement>('[aria-label="급여관리 해지 후 읽기 전용 기간"]'), '30'); });
+    await act(async () => { q<HTMLButtonElement>('[aria-label="급여관리 해지 후 읽기 전용 기간 저장"]').click(); });
+    await flush();
+    expect(api.setModulePolicy).toHaveBeenCalledWith(null, 'payroll', 'READONLY_DAYS', '30');
+    expect(exp().value).toBe('Y');
+    await act(async () => { q<HTMLButtonElement>(`[aria-label="${exportLabel} 저장"]`).click(); });
+    await flush();
+    expect(api.setModulePolicy).toHaveBeenLastCalledWith(null, 'payroll', 'EXPORT_WITHOUT_PAYROLL', 'Y');
+  });
+
+  it('고객사 상세 모듈 정책: 덮어쓰면 출처가 고객사, 비우면 기본값을 따른다 (#414)', async () => {
+    policyDefaults = { 'payroll.READONLY_DAYS': '30' }; policyTenant = {};
+    const api = fakeApi(true);
+    await mount(api);
+    await act(async () => { q<HTMLButtonElement>('[aria-label="예시고객사 A 상세"]').click(); });
+    await flush();
+    await flush();
+    expect(api.modulePolicies).toHaveBeenCalledWith('T001');
+    const days = () => q<HTMLInputElement>('[aria-label="급여관리 해지 후 읽기 전용 기간"]');
+    const row = () => days().closest('tr')!;
+    expect(days().value).toBe('');
+    expect(row().textContent).toContain('30일');
+    expect(row().textContent).toContain('기본값');
+    const save = () => q<HTMLButtonElement>('[aria-label="급여관리 해지 후 읽기 전용 기간 저장"]');
+    await act(async () => { type(days(), '90'); });
+    await act(async () => { save().click(); });
+    await flush();
+    expect(api.setModulePolicy).toHaveBeenCalledWith('T001', 'payroll', 'READONLY_DAYS', '90');
+    expect(row().textContent).toContain('90일');
+    expect(row().textContent).toContain('고객사');
+    await act(async () => { type(days(), ''); });
+    await act(async () => { save().click(); });
+    await flush();
+    expect(api.setModulePolicy).toHaveBeenLastCalledWith('T001', 'payroll', 'READONLY_DAYS', null);
+    expect(row().textContent).toContain('30일');
+    expect(row().textContent).toContain('기본값');
   });
 
   it('파기된 고객사는 파기 확인서(테이블별 건수·백업 안내)를 보여 주고 내보내기 버튼이 없다', async () => {

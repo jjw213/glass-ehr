@@ -81,6 +81,64 @@ class AppointmentOracleTest {
                 });
     }
 
+    private AppointmentView newHire(String name, long dept) {
+        return service.createNewHire("C001", new AppointmentDtos.NewHireRequest(new EmployeeCreateRequest("S01", name,
+                "M", LocalDate.of(1880, 2, 29), "가상시 예시구 샘플로 0", null, "시험", null, D0, null, null, null,
+                "REGULAR", 2400, null, null, null, null, null, null, null),
+                new AppointmentRequest("HIRE", D0, dept, "STAFF", null, null, null, null)), HR);
+    }
+
+    private long itDept(String code) {
+        return orgs.create("C001", new com.glassehr.org.OrgDtos.DeptCreateRequest(code, "예시 입사 부서", null, null, 0, D0,
+                "IT 가상 부서")).deptId();
+    }
+
+    @Test
+    void 신규_입사자_발령은_입사예정_사원과_발령을_만들고_사번이_겹치지_않고_확정하면_반영된다() {
+        // #446
+        long dept = itDept("IT_NEW_HIRE_A");
+        AppointmentView a = newHire("예시입사자가", dept);
+        AppointmentView b = newHire("예시입사자나", dept);
+        assertThat(a.newHire()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT new_hire_yn FROM hr_appointment WHERE appt_id = ?", String.class,
+                a.apptId())).isEqualTo("Y");
+        String noA = jdbc.queryForObject("SELECT emp_no FROM employee WHERE emp_id = ?", String.class, a.empId());
+        String noB = jdbc.queryForObject("SELECT emp_no FROM employee WHERE emp_id = ?", String.class, b.empId());
+        assertThat(noA).isNotEqualTo(noB).startsWith("S01-1903-");
+        // 확정 전: 소속 없음
+        assertThat(jdbc.queryForObject("SELECT current_dept_id FROM employee WHERE emp_id = ?", Long.class, a.empId()))
+                .isNull();
+        service.confirm("C001", a.apptId());
+        assertThat(jdbc.queryForObject("SELECT current_dept_id FROM employee WHERE emp_id = ?", Long.class, a.empId()))
+                .isEqualTo(dept);
+        assertThat(jdbc.queryForObject("SELECT emp_status FROM employee WHERE emp_id = ?", String.class, a.empId()))
+                .isEqualTo("ACTIVE");
+    }
+
+    @Test
+    void 확정_전_신규_입사_발령을_지우면_사원도_지우고_다른_데이터가_붙었으면_막는다() {
+        long dept = itDept("IT_NEW_HIRE_B");
+        AppointmentView a = newHire("예시입사자다", dept);
+        service.delete("C001", a.apptId());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE emp_id = ?", Integer.class, a.empId()))
+                .isZero();
+
+        // 기존 사원 입사 발령은 지워도 사원이 남는다(회귀)
+        long emp = employee();
+        AppointmentView old = service.create("C001", emp, new AppointmentRequest("HIRE", D0, dept, "STAFF", null, null,
+                null, null));
+        service.delete("C001", old.apptId());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM employee WHERE emp_id = ?", Integer.class, emp)).isOne();
+
+        // 입사예정 사원에 다른 발령이 붙으면 FK 가 막아 409, 발령도 남는다(마지막에 둔다: 실패한 flush 뒤라 롤백만 한다)
+        AppointmentView b = newHire("예시입사자라", dept);
+        service.create("C001", b.empId(), new AppointmentRequest("TRANSFER", D0.plusDays(3), itDept("IT_NEW_HIRE_C"),
+                null, null, "IT 전보", null, null));
+        assertThatThrownBy(() -> service.delete("C001", b.apptId()))
+                .isInstanceOfSatisfying(com.glassehr.employee.EmployeeException.class,
+                        e -> assertThat(e.status()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT));
+    }
+
     @Test
     void DB는_빈_사유와_휴직일_없는_휴직과_확정일시_없는_확정을_거부한다() {
         long emp = employee();

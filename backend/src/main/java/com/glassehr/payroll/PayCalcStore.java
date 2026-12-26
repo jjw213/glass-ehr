@@ -1,0 +1,192 @@
+package com.glassehr.payroll;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.stream.Collectors;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+/** pay_result(세액 칸 V138, #419)·pay_result_item·pay_result_warning(V135, #417) 읽기·쓰기. 모든 조회에 법인 조건을 붙인다. */
+@Repository
+public class PayCalcStore {
+
+    private static final DateTimeFormatter YYYYMM = DateTimeFormatter.ofPattern("yyyyMM");
+
+    private final JdbcTemplate jdbc;
+
+    public PayCalcStore(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public record ResultRow(long empId, long gross, long taxable, long nontax, int warningCount, long calcVersion,
+            String calculatedBy, LocalDateTime calculatedAt, Long incomeTax, Long localTax, String taxBasis) {
+    }
+
+    public record ItemRow(long empId, String itemCode, String itemName, int sortSeq, long amount, Long quantity,
+            long taxable, long nontax, String nontaxKind, String basisText) {
+    }
+
+    public record WarningRow(long empId, int seq, String itemCode, String warnCode, String message) {
+    }
+
+    /** 다음 계산 버전(차수 안에서 1, 2, …). */
+    public long nextVersion(String enterCd, long runId) {
+        Long v = jdbc.queryForObject("SELECT NVL(MAX(calc_version), 0) + 1 FROM pay_result WHERE enter_cd = ?"
+                + " AND run_id = ?", Long.class, enterCd, runId);
+        return v == null ? 1L : v;
+    }
+
+    /** 이전 결과를 지운다(항목·경고는 ON DELETE CASCADE). */
+    public void deleteRun(String enterCd, long runId) {
+        jdbc.update("DELETE FROM pay_result WHERE enter_cd = ? AND run_id = ?", enterCd, runId);
+    }
+
+    /**
+     * 같은 한도 기간(MONTH: 같은 귀속월, YEAR: 같은 해)에 다른 차수가 이미 쓴 비과세 금액(설계 4.1 5단계).
+     * 이 차수의 결과는 다시 계산하며 지우므로 빼고 센다.
+     */
+    public long usedNontax(String enterCd, long empId, String kind, long exceptRunId, YearMonth from, YearMonth to) {
+        Long v = jdbc.queryForObject("SELECT NVL(SUM(i.nontax), 0) FROM pay_result_item i"
+                + " JOIN pay_run r ON r.enter_cd = i.enter_cd AND r.run_id = i.run_id"
+                + " WHERE i.enter_cd = ? AND i.emp_id = ? AND i.nontax_kind = ? AND i.run_id <> ?"
+                + " AND r.pay_month BETWEEN ? AND ?", Long.class, enterCd, empId, kind, exceptRunId,
+                from.format(YYYYMM), to.format(YYYYMM));
+        return v == null ? 0L : v;
+    }
+
+    /** tax 가 null 이면 세액 칸을 비운다(계산하지 못함, 경고 행에 사유). */
+    public void insert(String enterCd, long runId, PayCalcEngine.Result r, List<String> nontaxKinds,
+            IncomeTaxCalculator.Tax tax, long version, String actor) {
+        jdbc.update("INSERT INTO pay_result (enter_cd, run_id, emp_id, gross, taxable, nontax, income_tax, local_tax,"
+                + " tax_basis, warning_count, calc_version, calculated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                enterCd, runId, r.empId(), r.gross(), r.taxable(), r.nontax(), tax == null ? null : tax.incomeTax(),
+                tax == null ? null : tax.localTax(), tax == null ? null : cut(tax.basis(), 500), r.warnings().size(),
+                version, actor);
+        int seq = 0;
+        for (PayCalcEngine.Line l : r.lines()) {
+            String ids = l.inputIds().isEmpty() ? null
+                    : l.inputIds().stream().map(String::valueOf).collect(Collectors.joining(","));
+            jdbc.update("INSERT INTO pay_result_item (enter_cd, run_id, emp_id, item_code, item_name, sort_seq,"
+                    + " amount, quantity, taxable, nontax, nontax_kind, basis_text, input_ids)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, runId, r.empId(), l.code(),
+                    l.name(), seq, l.amount(), l.quantity(), l.taxable(), l.nontax(), nontaxKinds.get(seq),
+                    cut(l.basis(), 1000), cut(ids, 4000));
+            seq++;
+        }
+        int w = 0;
+        for (PayCalcEngine.Warning x : r.warnings()) {
+            jdbc.update("INSERT INTO pay_result_warning (enter_cd, run_id, emp_id, seq, item_code, warn_code, message)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?)", enterCd, runId, r.empId(), w++, x.itemCode(), x.code(),
+                    cut(x.message(), 500));
+        }
+    }
+
+    public List<ResultRow> results(String enterCd, long runId) {
+        return jdbc.query("SELECT emp_id, gross, taxable, nontax, warning_count, calc_version, calculated_by,"
+                + " calculated_at, income_tax, local_tax, tax_basis FROM pay_result WHERE enter_cd = ? AND run_id = ?"
+                + " ORDER BY emp_id",
+                (rs, n) -> new ResultRow(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getInt(5),
+                        rs.getLong(6), rs.getString(7), rs.getTimestamp(8).toLocalDateTime(),
+                        rs.getObject(9) == null ? null : rs.getLong(9), rs.getObject(10) == null ? null : rs.getLong(10),
+                        rs.getString(11)), enterCd, runId);
+    }
+
+    /** 연간 누계 한 묶음: 차수 계산 방식(INTERNAL·EXTERNAL)별 합계. 세액 합계는 세액이 있는 행만 더한다. */
+    public record YearTotalRow(String calcMode, long taxable, long nontax, long incomeTax, long localTax, int runCount) {
+    }
+
+    /**
+     * 사원의 귀속 연도 확정 결과 합계(설계 6.5). 확정(CONFIRMED)·지급(PAID) 차수만 더한다 — 계산 중인 차수는 바뀔 수 있다.
+     * 외부 결과도 확정 시 pay_result 로 옮기므로(설계 6.4) 차수의 calc_mode 로 출처를 나눈다.
+     */
+    public List<YearTotalRow> yearTotals(String enterCd, long empId, int year) {
+        return jdbc.query("SELECT r.calc_mode, NVL(SUM(p.taxable), 0), NVL(SUM(p.nontax), 0),"
+                + " NVL(SUM(p.income_tax), 0), NVL(SUM(p.local_tax), 0), COUNT(*)"
+                + " FROM pay_result p JOIN pay_run r ON r.enter_cd = p.enter_cd AND r.run_id = p.run_id"
+                + " WHERE p.enter_cd = ? AND p.emp_id = ? AND r.pay_month BETWEEN ? AND ?"
+                + " AND r.stage IN ('CONFIRMED', 'PAID') GROUP BY r.calc_mode ORDER BY r.calc_mode",
+                (rs, n) -> new YearTotalRow(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5),
+                        rs.getInt(6)), enterCd, empId, year + "01", year + "12");
+    }
+
+    /**
+     * 평균임금 출처 한 행(#463): 확정·지급 차수의 사원 결과. wage 는 귀속월 말일에 적용되는 급여항목 버전이 평균임금
+     * 산입(pay_item.average_wage_yn = 'Y')인 지급 항목 금액만 더한 값이다(근로기준법 제2조제1항제6호 '임금의 총액' —
+     * 산입하지 않는 지급은 항목 설정으로 뺀다). unmatchedItems 는 그 달에 맞는 지급 항목 버전을 찾지 못한 결과 항목 수
+     * (산입 여부를 알 수 없어 호출자가 '확인 필요'로 돌린다).
+     */
+    public record WageResultRow(long runId, String payMonth, String runKind, String calcMode, LocalDate payDate,
+            long wage, int unmatchedItems) {
+    }
+
+    /** 귀속월 fromMonth~toMonth(YYYYMM) 의 상여 아닌(REGULAR·OTHER) 확정·지급 차수 결과. */
+    public List<WageResultRow> wageResults(String enterCd, long empId, String fromMonth, String toMonth) {
+        return jdbc.query(WAGE_RESULT_SQL + " AND r.run_kind <> 'BONUS' AND r.pay_month BETWEEN ? AND ?"
+                + WAGE_RESULT_GROUP + " ORDER BY r.pay_month, r.run_id", WAGE_RESULT_MAPPER, enterCd, empId,
+                fromMonth, toMonth);
+    }
+
+    /** 지급일이 from~to 인 상여(BONUS) 확정·지급 차수 결과. */
+    public List<WageResultRow> bonusResults(String enterCd, long empId, LocalDate from, LocalDate to) {
+        return jdbc.query(WAGE_RESULT_SQL + " AND r.run_kind = 'BONUS' AND r.pay_date BETWEEN ? AND ?"
+                + WAGE_RESULT_GROUP + " ORDER BY r.pay_date, r.run_id", WAGE_RESULT_MAPPER, enterCd, empId,
+                java.sql.Date.valueOf(from), java.sql.Date.valueOf(to));
+    }
+
+    record LeavePayment(long runId, LocalDate payDate, long amount) {}
+
+    List<LeavePayment> leavePayments(String enterCd, long empId, LocalDate from, LocalDate to) {
+        return jdbc.query("SELECT r.run_id, r.pay_date, SUM(i.amount)" + RESULT_ITEMS
+                + " AND v.premium_kind = 'ANNUAL_LEAVE_UNUSED_DAY' AND r.pay_date BETWEEN ? AND ?"
+                + " GROUP BY r.run_id, r.pay_date HAVING SUM(i.amount) <> 0 ORDER BY r.pay_date, r.run_id",
+                (rs, n) -> new LeavePayment(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getLong(3)),
+                enterCd, empId, java.sql.Date.valueOf(from), java.sql.Date.valueOf(to));
+    }
+
+    /** 항목 버전은 급여 계산과 같은 기준일(귀속월 말일, PayCalcService)로 고른다. */
+    private static final String RESULT_ITEMS = " FROM pay_result p JOIN pay_run r ON r.enter_cd = p.enter_cd AND r.run_id = p.run_id"
+            + " LEFT JOIN pay_result_item i ON i.enter_cd = p.enter_cd AND i.run_id = p.run_id AND i.emp_id = p.emp_id"
+            + " LEFT JOIN pay_item v ON v.enter_cd = i.enter_cd AND v.item_code = i.item_code AND v.item_kind = 'PAY'"
+            + " AND v.effective_from <= LAST_DAY(TO_DATE(r.pay_month, 'YYYYMM'))"
+            + " AND (v.effective_to IS NULL OR v.effective_to >= LAST_DAY(TO_DATE(r.pay_month, 'YYYYMM')))"
+            + " WHERE p.enter_cd = ? AND p.emp_id = ? AND r.stage IN ('CONFIRMED', 'PAID')";
+
+    // 고용노동부 답변 1350: 연차수당은 별도 가산하므로 월 임금과 중복 산입하지 않는다.
+    private static final String WAGE_RESULT_SQL = "SELECT r.run_id, r.pay_month, r.run_kind, r.calc_mode, r.pay_date,"
+            + " NVL(SUM(CASE WHEN v.average_wage_yn = 'Y' AND (v.premium_kind IS NULL"
+            + " OR v.premium_kind <> 'ANNUAL_LEAVE_UNUSED_DAY') THEN i.amount END), 0),"
+            + " COUNT(CASE WHEN i.item_code IS NOT NULL AND v.pay_item_id IS NULL THEN 1 END)"
+            + RESULT_ITEMS;
+
+    private static final String WAGE_RESULT_GROUP = " GROUP BY r.run_id, r.pay_month, r.run_kind, r.calc_mode,"
+            + " r.pay_date";
+
+    private static final org.springframework.jdbc.core.RowMapper<WageResultRow> WAGE_RESULT_MAPPER = (rs, n) ->
+            new WageResultRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                    rs.getDate(5).toLocalDate(), rs.getLong(6), rs.getInt(7));
+
+    public List<ItemRow> items(String enterCd, long runId) {
+        return jdbc.query("SELECT emp_id, item_code, item_name, sort_seq, amount, quantity, taxable, nontax,"
+                + " nontax_kind, basis_text FROM pay_result_item WHERE enter_cd = ? AND run_id = ?"
+                + " ORDER BY emp_id, sort_seq", (rs, n) -> {
+                    long q = rs.getLong(6);
+                    Long quantity = rs.wasNull() ? null : q;
+                    return new ItemRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getLong(5),
+                            quantity, rs.getLong(7), rs.getLong(8), rs.getString(9), rs.getString(10));
+                }, enterCd, runId);
+    }
+
+    public List<WarningRow> warnings(String enterCd, long runId) {
+        return jdbc.query("SELECT emp_id, seq, item_code, warn_code, message FROM pay_result_warning"
+                + " WHERE enter_cd = ? AND run_id = ? ORDER BY emp_id, seq",
+                (rs, n) -> new WarningRow(rs.getLong(1), rs.getInt(2), rs.getString(3), rs.getString(4),
+                        rs.getString(5)), enterCd, runId);
+    }
+
+    private static String cut(String s, int max) {
+        return s == null || s.length() <= max ? s : s.substring(0, max);
+    }
+}

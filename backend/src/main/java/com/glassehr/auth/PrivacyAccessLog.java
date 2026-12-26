@@ -30,7 +30,11 @@ public class PrivacyAccessLog {
         /** 주민등록번호 */
         RRN,
         /** 타각 좌표 원문(위도·경도, #395). 사유·타각 id 를 함께 남긴다 */
-        PUNCH_LOCATION
+        PUNCH_LOCATION,
+        /** 사원 급여 정보 상세(임금·고정 수당·가족 수·보험, #415) */
+        PAY_INFO,
+        /** 급여 지급 계좌번호 원문(#415). 사유를 함께 남긴다 */
+        PAY_ACCOUNT
     }
 
     /** V013 ck_privacy_log_action 과 같아야 함. */

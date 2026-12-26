@@ -40,6 +40,16 @@ class TenantSchemaScriptTest {
     static final Set<String> COMMON = Set.of("legal_rate_item", "legal_rate", "legal_scope_item", "legal_scope",
             // 비과세 종류 사전(V124, #297): legal_rate_item 처럼 법령 데이터, 전 고객사 공통
             "payroll_nontax_kind",
+            // 근로소득 간이세액표(V138, #419): 법령 데이터, 전 고객사 공통
+            "pay_income_tax_table",
+            // 서비스 기본 로그인 배경(V126, #412): 운영자만 바꾸는 서비스 단위 한 장(고객사 정보 없음)
+            "service_background",
+            // 모듈 구독 정책(V127, #414): 전체 기본값(서비스 단위)·고객사별 덮어쓰기(고객사 단위, tenant_id)
+            "module_policy_default", "tenant_module_policy",
+            // 민감정보 삭제 안내·실행 기록(V132, #432): 고객사 단위(tenant_id), 운영 배치 기록
+            "sensitive_purge",
+            // 모듈 재구독 전 빈 기간(V137, #430): tenant_module 아래 고객사 단위(tenant_id), 법인과 무관
+            "tenant_module_gap",
             "app_role", "app_permission",
             "app_role_permission", "spring_session", "spring_session_attributes", "enter_company", "tenant",
             "tenant_module", "tenant_module_option", "tenant_key", "ops_account", "ops_audit_log", "tenant_role", "tenant_role_permission",

@@ -1,5 +1,5 @@
 /** 조직도 화면(#13)의 순수 계산. 화면 없이 테스트한다. */
-import type { DeptNode, EmployeeSummary } from '../api/org';
+import type { Assignment, DeptNode, EmployeeSummary } from '../api/org';
 
 /** Asia/Seoul 기준 오늘 'YYYY-MM-DD' (AGENTS.md: 날짜는 서울 기준). */
 export const seoulToday = (now = new Date()) =>
@@ -21,6 +21,26 @@ export function membersByDept(employees: EmployeeSummary[], date: string): Map<n
     if (e.currentDeptId === null || !isEmployedOn(e, date)) continue;
     const l = out.get(e.currentDeptId);
     if (l) l.push(e); else out.set(e.currentDeptId, [e]);
+  }
+  for (const l of out.values()) l.sort((a, b) => (a.empNo < b.empNo ? -1 : a.empNo > b.empNo ? 1 : 0));
+  return out;
+}
+
+/**
+ * 기준일 부서별 재직자(발령 이력 기준, 2026-12-26). 그날 소속·직급·직책으로 바꿔 넣고, 퇴직·입사 전(값 없음)은 뺀다.
+ * 휴직자는 지금 소속 계산(membersByDept)과 같게 부서원으로 센다.
+ * 퇴직 발령 없이 퇴직 처리만 한 사원은 발령 이력이 재직으로 남으므로 근로자 명부 퇴직일(당일까지 재직)로도 뺀다.
+ */
+export function membersByAssignment(employees: EmployeeSummary[], assignments: Assignment[]): Map<number, EmployeeSummary[]> {
+  const byId = new Map(assignments.map((a) => [a.empId, a] as const));
+  const out = new Map<number, EmployeeSummary[]>();
+  for (const e of employees) {
+    const a = byId.get(e.empId);
+    if (!a || a.deptId === null || a.empStatus === 'RETIRED') continue;
+    if (e.retireDate !== null && e.retireDate < a.date) continue;
+    const row = { ...e, currentDeptId: a.deptId, jobGradeCode: a.jobGradeCode, jobTitleCode: a.jobTitleCode };
+    const l = out.get(a.deptId);
+    if (l) l.push(row); else out.set(a.deptId, [row]);
   }
   for (const l of out.values()) l.sort((a, b) => (a.empNo < b.empNo ? -1 : a.empNo > b.empNo ? 1 : 0));
   return out;

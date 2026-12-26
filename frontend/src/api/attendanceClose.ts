@@ -9,6 +9,7 @@ import { call } from './http';
 import { seoulToday } from './employees';
 import { demoWorkSummaries } from '../data/demoWorkSummaries';
 import { ApiError } from './types';
+import { download, type DownloadedFile } from './employeeImport';
 import type { PeriodKind, PeriodView } from './payrollInputs';
 
 export const ATTENDANCE_MONTH: PeriodKind = 'ATTENDANCE_MONTH';
@@ -23,7 +24,13 @@ export interface PeriodDetail extends PeriodView { history: HistRow[] }
 /** 마감 점검 항목(서버 CheckItem). resolved=false 인 항목이 남으면 마감이 거부된다. */
 export interface CheckItem { kind: string; refId: number | null; empId: number; empNo: string; empName: string; workDate: string; resolved: boolean }
 export interface CloseRow { closeSeq: number; empCount: number; closedBy: string; closedEmpId: number | null; closedAt: string }
-export interface CloseView { checklist: { month: string; stage: string; items: CheckItem[]; blocking: boolean }; closes: CloseRow[] }
+/** payrollExport = 급여 연계 자료 내려받기 허용(#427: 급여 구독이면 항상, 아니면 운영자 정책). 서버가 내려받을 때 다시 막는다. */
+/** checklist.notice = 근태 종료 뒤 마지막 달 마감 안내(#430). 없으면 null·생략. */
+export interface CloseView { checklist: { month: string; stage: string; items: CheckItem[]; blocking: boolean; notice?: string | null }; closes: CloseRow[]; payrollExport?: boolean }
+
+/** 급여 연계 자료 시간 표시: 분 정수 / 시간 소수(서버 PayrollLinkExportService.Unit) */
+export type PayrollExportUnit = 'MINUTE' | 'HOUR';
+export const PAYROLL_EXPORT_UNIT_LABEL: Record<PayrollExportUnit, string> = { MINUTE: '분', HOUR: '시간(소수)' };
 
 export interface ClosedEmp {
   empId: number; empNo: string; empName: string; scheduledDays: number; workedDays: number; leaveMinutes: number;
@@ -91,6 +98,8 @@ export interface AttendanceCloseApi {
   revert(month: string, from: string, reason: string): Promise<PeriodDetail>;
   closeView(month: string): Promise<CloseView>;
   confirmed(month: string): Promise<Confirmed>;
+  /** 급여 연계 자료 CSV(#427). 마감된 달만(아니면 409), 허용되지 않으면 403. 서버가 내려받기 기록을 남긴다. */
+  payrollExport(month: string, unit: PayrollExportUnit, externalNo: boolean): Promise<DownloadedFile>;
   corrections(status?: CorrectionStatus): Promise<CorrectionRow[]>;
   resolve(id: number, resolution: 'REVERT' | 'RETRO', note: string): Promise<CorrectionRow>;
   schedule(month?: string): Promise<ScheduleView>;
@@ -104,6 +113,7 @@ export const httpAttendanceCloseApi: AttendanceCloseApi = {
   revert: (month, from, reason) => call('POST', `/work-periods/${ATTENDANCE_MONTH}/${month}/revert`, { from, reason }),
   closeView: (month) => call('GET', `/attendance/month-close/${month}`),
   confirmed: (month) => call('GET', `/attendance/month-close/${month}/confirmed`),
+  payrollExport: (month, unit, externalNo) => download(`/attendance/month-close/${month}/payroll-export?unit=${unit}&externalNo=${externalNo}`, `payroll-link-${month}.csv`),
   corrections: (status) => call('GET', `/work-periods/corrections${status ? `?status=${status}` : ''}`),
   resolve: (id, resolution, note) => call('POST', `/work-periods/corrections/${id}/resolve`, { resolution, note }),
   schedule: (month) => call('GET', `/work-periods/${ATTENDANCE_MONTH}/schedule${month ? `?month=${month}` : ''}`),
@@ -113,9 +123,9 @@ export const httpAttendanceCloseApi: AttendanceCloseApi = {
 
 /**
  * 데모·테스트용. 사람은 모두 가짜(2099년). stage 는 근태 월 단계, payrollStage 는 같은 월 급여 단계,
- * blockers 는 마감 때 남아 있는 점검 항목(있으면 마감 거부 409).
+ * blockers 는 마감 때 남아 있는 점검 항목(있으면 마감 거부 409). payrollExport=false 면 급여 연계 자료가 막힌 회사(403).
  */
-export function createMockAttendanceCloseApi(opts: { stage?: string; payrollStage?: string; blockers?: CheckItem[]; demoToday?: string } = {}): AttendanceCloseApi {
+export function createMockAttendanceCloseApi(opts: { stage?: string; payrollStage?: string; blockers?: CheckItem[]; demoToday?: string; payrollExport?: boolean } = {}): AttendanceCloseApi {
   const stages = ['OPEN', 'REVIEW', 'CLOSED'];
   const payrollStages = ['INPUT', 'CALCULATED', 'CONFIRMED', 'PAID'];
   const state = new Map<string, string>();
@@ -184,7 +194,15 @@ export function createMockAttendanceCloseApi(opts: { stage?: string; payrollStag
       return view(ATTENDANCE_MONTH, month);
     },
     async closeView(month) {
-      return { checklist: { month, stage: stageOf(month), items: structuredClone(items), blocking: items.some((x) => !x.resolved) }, closes: structuredClone(closes.get(month) ?? []) };
+      return { checklist: { month, stage: stageOf(month), items: structuredClone(items), blocking: items.some((x) => !x.resolved) }, closes: structuredClone(closes.get(month) ?? []), payrollExport: opts.payrollExport ?? true };
+    },
+    async payrollExport(month, unit, externalNo) {
+      if (opts.payrollExport === false) throw new ApiError(403, '급여 연계 자료 내보내기가 허용되지 않은 회사예요');
+      if (stageOf(month) !== 'CLOSED') throw new ApiError(409, `${month} 근태 월이 마감(CLOSED)되지 않아 확정 데이터가 없어요`);
+      const t = (m: number) => (unit === 'HOUR' ? (m / 60).toFixed(2) : String(m)); // 데모 표시용
+      const lines = [`${externalNo ? '외부 사번' : '사번'},성명,귀속월,근로일수,연장근로시간(${unit === 'HOUR' ? '시간' : '분'})`,
+        ...employeesFor(month).map((e) => `${e.empNo},${e.empName},${month},${e.workedDays},${t(e.overtimeMinutes)}`)];
+      return { blob: new Blob(['﻿' + lines.join('\r\n') + '\r\n'], { type: 'text/csv' }), filename: `payroll-link-${month}.csv` };
     },
     async confirmed(month) {
       if (stageOf(month) !== 'CLOSED') throw new ApiError(409, '마감된 달만 확정본이 있어요');

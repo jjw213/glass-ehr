@@ -75,6 +75,11 @@ public interface ImportTarget<T> {
          */
         default void finish() {
         }
+
+        /** finish 뒤 미리보기에 따로 보여 줄 요약 문구(예: 일괄 발령의 '신규 사원 N명 생성', #447). 값(고유식별정보)은 넣지 않는다. */
+        default List<String> summary() {
+            return List.of();
+        }
     }
 
     /**

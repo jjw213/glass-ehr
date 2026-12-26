@@ -8,8 +8,10 @@ import { ApiError } from './types';
 /** 행 확인용 값은 서버가 정한 열(shownColumns)만 온다. 주민등록번호·주소 등은 오지 않는다. */
 /** warnings: 확정은 막지 않지만 담당자가 봐야 하는 내용(예: 외부 근태 가져오기의 휴가 잔여 부족 경고). */
 export interface ImportRow { rowNo: number; values: Record<string, string | null>; errors: string[]; warnings?: string[] }
+/** summary: 대상이 따로 알리는 요약(예: 일괄 발령의 '신규 사원 N명 생성', #447). */
 export interface ImportPreview {
   totalRows: number; errorRows: number; confirmable: boolean; fileErrors: string[]; shownColumns: string[]; rows: ImportRow[];
+  summary?: string[];
 }
 /** labels: 등록한 사번(파일 행 순서). batchId: 되돌리기에 쓰는 가져오기 묶음 번호. */
 export interface ImportConfirmed { batchId: number; created: number; labels: string[] }
@@ -103,7 +105,7 @@ async function json<T>(path: string, method: 'GET' | 'POST'): Promise<T> {
 }
 
 /** base 아래 template·preview·confirm·batches 주소를 쓰는 가져오기 API. */
-function importApiAt(base: string, templateName: string): ImportApi {
+export function importApiAt(base: string, templateName: string): ImportApi {
   return {
     template: () => download(`${base}/template`, templateName),
     preview: (file) => upload(`${base}/preview`, file),

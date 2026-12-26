@@ -82,6 +82,7 @@ public class PunchLogController {
     @PrivacyAudit(item = PrivacyAccessLog.Item.PUNCH_LOCATION, action = PrivacyAccessLog.Action.VIEW)
     @Screen(value = "attendanceStatus", action = com.glassehr.auth.ScreenAction.VIEW)
     @PostMapping("/{punchId}/location")
+    @com.glassehr.auth.ReadOnlyQuery
     public ResponseEntity<PunchLogService.LocationView> location(@PathVariable long punchId,
             @RequestBody(required = false) LocationRequest body, AuthUser user, HttpServletRequest http) {
         PunchLogService.LocationView v = service.location(user, punchId, body == null ? null : body.reason());

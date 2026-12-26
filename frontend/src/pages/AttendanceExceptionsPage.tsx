@@ -81,7 +81,7 @@ function ProxyWorkspace({ render }: { render: (empId: number) => ReactNode }) {
             <span className="field__label">사원 ID</span>
             <input className="input" inputMode="numeric" value={text} onChange={(e) => setText(e.target.value)} />
           </label>
-          <Actions className="ot-form__wide" primary={<button className="glass pill" type="submit">불러오기</button>} />
+          <Actions className="ot-form__wide" queryPrimary primary={<button className="glass pill" type="submit">불러오기</button>} />
         </form>
         {error && <p className="badge badge--red" role="alert">{error}</p>}
       </Card>
@@ -112,7 +112,7 @@ function Workspace({ api, codes, empId }: { api: ExceptionApi; codes: CodeOption
       <RequestForm api={api} codes={codes} empId={empId} onDone={refresh} />
       <Card i={2} className="emp-list">
         <CardHead title={empId === null ? '내 신청' : `사원 ${empId} 신청`} sub="근무일 최근 순이에요. 승인된 신청은 취소 결재를 올릴 수 있어요" right={
-          <Actions primary={<button className="glass pill" onClick={refresh} aria-label="새로 고침"><LuRefreshCw /></button>} />
+          <Actions queryPrimary primary={<button className="glass pill" onClick={refresh} aria-label="새로 고침"><LuRefreshCw /></button>} />
         } />
         {listError && <p className="badge badge--red" role="alert">{listError}</p>}
         {rows === null ? (

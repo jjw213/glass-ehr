@@ -5,6 +5,7 @@ import {
   deemedElapsed, elapsedMinutes, formatElapsed, getPunchLocation, isRetry, punchApi as defaultApi, seoulTime,
   type LocationConsent, type LocationResult, type Punch, type PunchApi, type PunchRetry, type PunchToday, type PunchType,
 } from '../api/punches';
+import { ApiError } from '../api/types';
 import { usePhoneScreen } from '../hooks/useMediaQuery';
 import { leavePromotionApi, type RefusalApi } from '../api/leavePromotion';
 import { LeavePromoRefusalNotice } from './LeavePromoRefusalNotice';
@@ -36,6 +37,8 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
   const [busy, setBusy] = useState(false);
   const [retryType, setRetryType] = useState<PunchType | null>(null);
   const [consent, setConsent] = useState<LocationConsent | null>(null);
+  // 동의서를 불러올 때의 문안 버전(today 의 mobileGps.consentVersion). 관리자가 지도를 켜고 끄면 버전이 바뀌므로 다시 불러온다.
+  const [consentFor, setConsentFor] = useState<string | null>(null);
   const [consentFailed, setConsentFailed] = useState(false);
   const saving = useRef(false);
   const loading = useRef(false);
@@ -82,16 +85,19 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
   const showPunch = gpsMode ? gpsButtons : showButtons;
 
   // 휴대폰 GPS 사원이 동의하지 않았으면 동의서 문안을 불러온다(위치는 요청하지 않는다).
+  // 문안 버전이 바뀌었으면 옛 문안은 보이지도, 동의 버튼을 켜지도 않는다(새 문안을 보여 준 뒤에만 동의 — #448).
+  const requiredVersion = gps?.consentVersion ?? null;
+  const currentConsent = consent && consentFor === requiredVersion ? consent : null;
   useEffect(() => {
-    if (!gpsButtons || gps?.consented || consent || consentFailed || !api.consent) return;
+    if (!gpsButtons || gps?.consented || currentConsent || consentFailed || !api.consent) return;
     let live = true;
     api.consent().then((c) => {
       if (!live) return;
-      if (c.text?.trim()) setConsent(c);
+      if (c.text?.trim()) { setConsent(c); setConsentFor(requiredVersion); }
       else setConsentFailed(true);
     }).catch(() => { if (live) setConsentFailed(true); });
     return () => { live = false; };
-  }, [gpsButtons, gps?.consented, consent, consentFailed, api]);
+  }, [gpsButtons, gps?.consented, requiredVersion, currentConsent, consentFailed, api]);
 
   const run = async (record: () => Promise<Punch | PunchRetry>, type: PunchType) => {
     if (saving.current) return;
@@ -128,13 +134,15 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
   }, type);
 
   const changeConsent = async (agree: boolean) => {
-    if (!api.setConsent || saving.current || (agree && !consent?.text.trim())) return;
+    if (!api.setConsent || saving.current || (agree && !currentConsent?.text.trim())) return;
     saving.current = true;
     setBusy(true);
     try {
-      const c = await api.setConsent(agree);
+      // 화면에 보여 준 문안 버전을 함께 보낸다. 그사이 문안이 바뀌었으면 서버가 저장하지 않고 409 로 돌려준다(#448).
+      const c = await api.setConsent(agree, currentConsent?.version);
       if (!alive.current) return;
       setConsent(c);
+      setConsentFor(c.version);
       setToday((prev) => prev?.mobileGps
         ? { ...prev, mobileGps: { ...prev.mobileGps, consented: c.agreed } }
         : prev);
@@ -142,7 +150,16 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
       setNotice(c.agreed ? '위치정보 수집에 동의했어요. 출퇴근 때만 위치를 한 번 확인해요' : '동의를 철회했어요. 이제 위치를 확인하지 않고 기록해요');
       await load();
     } catch (e) {
-      if (alive.current) setError(e instanceof Error ? e.message : '동의를 저장하지 못했어요');
+      if (!alive.current) return;
+      // 문안이 바뀌었으면 옛 문안을 내리고 오늘 상태(문안 버전)를 다시 읽어 새 문안을 불러온다.
+      // 다시 읽기가 오류 문구를 지우므로 안내는 그 뒤에 띄운다.
+      if (e instanceof ApiError && e.status === 409) {
+        setConsent(null);
+        setConsentFor(null);
+        await load();
+        if (!alive.current) return;
+      }
+      setError(e instanceof Error ? e.message : '동의를 저장하지 못했어요');
     } finally {
       saving.current = false;
       if (alive.current) setBusy(false);
@@ -196,14 +213,18 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
       )}
       {gpsButtons && !gps?.consented && (
         <div className="punch-widget__consent" aria-label="위치정보 수집 동의">
-          <p className="sm"><LuMapPin /> 위치정보 수집 동의 {consent && <span className="muted">({consent.version})</span>}</p>
+          <p className="sm"><LuMapPin /> 위치정보 수집 동의 {currentConsent && <span className="muted">({currentConsent.version})</span>}</p>
           {consentFailed && (
             <p role="alert" className="muted sm">
               동의서를 불러오지 못했어요. <button className="link" onClick={() => setConsentFailed(false)}>동의서 다시 불러오기</button>
             </p>
           )}
-          {consent && <p className="muted sm" style={{ whiteSpace: 'pre-line' }}>{consent.text}</p>}
-          <Actions primary={<button className="btn btn--primary" disabled={busy || !consent?.text.trim()} onClick={() => void changeConsent(true)}>동의</button>} />
+          {currentConsent?.history[0]?.action === 'AGREE' && currentConsent.history[0].version !== currentConsent.version && (
+            <p className="muted sm" role="status">동의서 문안이 바뀌어 다시 동의해야 위치가 기록돼요.</p>
+          )}
+          {currentConsent && <p className="muted sm" style={{ whiteSpace: 'pre-line' }}>{currentConsent.text}</p>}
+          {currentConsent?.textChangedOn && <p className="muted sm">문안 변경일: {currentConsent.textChangedOn}</p>}
+          <Actions primary={<button className="btn btn--primary" disabled={busy || !currentConsent?.text.trim()} onClick={() => void changeConsent(true)}>동의</button>} />
           <p className="muted sm">동의하지 않아도 출퇴근은 기록할 수 있어요(위치 없이 기록되고 관리자 확인 대상이 돼요).</p>
         </div>
       )}

@@ -4,6 +4,7 @@ import com.glassehr.approval.ApprovalException;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.FinalCloseWrite;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
@@ -73,6 +74,7 @@ public class WorkPeriodController {
 
     @RequiresPermission({Permission.ATTENDANCE_CLOSE, Permission.PAYROLL_CLOSE})
     @BlockedDuringSupport
+    @FinalCloseWrite // 근태만 중간 해지(#430): 읽기 전용 기간에도 종료일이 속한 달까지 마감(서비스가 달을 본다)
     @PostMapping("/{kind}/{month}/advance")
     public PeriodView advance(@PathVariable String kind, @PathVariable String month,
             @RequestBody StageRequest req, AuthUser user) {
@@ -81,6 +83,7 @@ public class WorkPeriodController {
 
     @RequiresPermission({Permission.ATTENDANCE_CLOSE_REVERT, Permission.PAYROLL_CLOSE_REVERT})
     @BlockedDuringSupport
+    @FinalCloseWrite
     @PostMapping("/{kind}/{month}/revert")
     public PeriodView revert(@PathVariable String kind, @PathVariable String month,
             @RequestBody StageRequest req, AuthUser user) {

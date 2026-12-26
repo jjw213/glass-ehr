@@ -130,12 +130,7 @@ public class EmployeeImportTarget implements ImportTarget<EmployeeCreateRequest>
                     .toList();
             beanErrors.forEach(row::error);
             if (parsedOk && beanErrors.isEmpty()) {
-                checkSite(enterCd, req.siteCode(), row);
-                try {
-                    employees.checkCreate(enterCd, req);
-                } catch (EmployeeException e) {
-                    row.error(e.getMessage());
-                }
+                checkNewEmployee(enterCd, req, row);
             }
             if (req.rrn() != null) {
                 Integer first = rrnRows.putIfAbsent(req.rrn(), row.rowNo());
@@ -162,6 +157,18 @@ public class EmployeeImportTarget implements ImportTarget<EmployeeCreateRequest>
         }
     }
 
+    /**
+     * 형식 검사를 통과한 입사 등록 한 행의 사업장·명부 검사(저장 없음). 일괄 발령 가져오기의 신규 입사자 행(#447)도 같은 검사를 쓴다.
+     */
+    public void checkNewEmployee(String enterCd, EmployeeCreateRequest req, ImportRow row) {
+        checkSite(enterCd, req.siteCode(), row);
+        try {
+            employees.checkCreate(enterCd, req);
+        } catch (EmployeeException e) {
+            row.error(e.getMessage());
+        }
+    }
+
     private void checkSite(String enterCd, String siteCode, ImportRow row) {
         BizSite site = sites.findByEnterCdAndSiteCode(enterCd, siteCode).orElse(null);
         if (site == null) {
@@ -182,7 +189,7 @@ public class EmployeeImportTarget implements ImportTarget<EmployeeCreateRequest>
     }
 
     /**
-     * 가져온 사원을 지운다. 입사 등록이 만든 행(employee, emp_rrn)만 지우고, 가져온 뒤 생긴 계정·발령·근태·결재·계약 등이
+     * 가져온 사원을 지운다. 입사 등록이 만든 행(employee, emp_rrn, 아직 쓰지 않은 자동 계정 #445)만 지우고, 가져온 뒤 생긴 계정·발령·근태·결재·계약 등이
      * 그 사원을 가리키면 FK 가 막으므로 409 로 거부한다(그 데이터를 함께 지우지 않는다).
      * 주민등록번호 열람 기록(rrn_access_log)은 지우지 않는다(개인정보 처리 기록은 남긴다).
      * 사번 순번(emp_no_seq)은 되돌리지 않는다 — 지운 사번을 다른 사원에게 다시 주지 않기 위해서다.
@@ -201,6 +208,8 @@ public class EmployeeImportTarget implements ImportTarget<EmployeeCreateRequest>
                 throw new DataImportException(HttpStatus.CONFLICT,
                         "보존기한이 남은 퇴직 사원이 포함되어 되돌릴 수 없어요");
             }
+            // #445: 가져오기(입사 등록)가 자동으로 만든 계정은 아직 쓰지 않았으면 함께 지운다. 쓴 계정은 FK 가 막는다.
+            employees.discardAutoAccountForImportUndo(enterCd, empId);
             jdbc.update("DELETE FROM emp_rrn WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
             int n = jdbc.update("DELETE FROM employee WHERE enter_cd = ? AND emp_id = ?", enterCd, empId);
             if (n == 0) {

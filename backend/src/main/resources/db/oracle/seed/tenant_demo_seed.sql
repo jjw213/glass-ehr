@@ -63,3 +63,8 @@ SELECT 'D001', p.role_code, p.screen_id, p.view_yn, p.write_yn, p.delete_yn
  WHERE p.enter_cd = 'C001'
    AND EXISTS (SELECT 1 FROM tenant_role r WHERE r.tenant_id = 'T002' AND r.role_code = p.role_code)
    AND NOT EXISTS (SELECT 1 FROM role_screen_perm d WHERE d.enter_cd = 'D001');
+
+-- D001 급여 시작 귀속월(#416): 근태를 구독하지 않은 고객사에서도 급여 차수를 만드는 시연용. V131 이후에만 넣는다.
+INSERT INTO pay_setting (enter_cd, start_month, updated_by)
+SELECT 'D001', '202601', 'demo-seed' FROM dual
+ WHERE NOT EXISTS (SELECT 1 FROM pay_setting s WHERE s.enter_cd = 'D001');

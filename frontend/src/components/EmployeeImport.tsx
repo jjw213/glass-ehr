@@ -122,6 +122,7 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
             <p>
               전체 {preview.totalRows}행 · 오류 {preview.errorRows}행{' '}
               {preview.confirmable ? <Badge tone="green">등록 가능</Badge> : <Badge tone="red">오류를 고쳐 다시 올려 주세요</Badge>}
+              {(preview.summary ?? []).map((s) => <span key={s}>{' '}<Badge tone="blue">{s}</Badge></span>)}
             </p>
           )}
           {preview.rows.length > 0 && (

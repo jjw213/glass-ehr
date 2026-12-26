@@ -21,6 +21,16 @@ export function toDepts(roots: DeptNode[]): Dept[] {
 }
 
 /**
+ * 화면에 보이는 모듈 = 켜짐 + 읽기 전용(#428, 해지 뒤 조회만). 서버 modules 가 없으면(이전 서버) 없음 = 모두 켠 것.
+ * 쓰기 차단은 서버(403)가 하고 화면은 저장·추가 버튼만 숨긴다.
+ */
+export function visibleModules(auth: Pick<AuthMe, 'modules' | 'readOnlyModules'>): string[] | undefined {
+  if (auth.modules == null) return undefined;
+  const ro = Object.keys(auth.readOnlyModules ?? {}).filter((m) => !auth.modules!.includes(m));
+  return ro.length > 0 ? [...auth.modules, ...ro] : auth.modules;
+}
+
+/**
  * 로그인 사용자. 사원과 연결되지 않은 계정(관리자 등)이거나 목록에 본인이 없으면 이름 대신 로그인 아이디.
  * 법인 이름은 사용 중 법인 목록에서 찾고, 없으면 코드를 보여 준다(#120).
  */
@@ -33,8 +43,13 @@ export function toSessionUser(auth: AuthMe, self: EmployeeSummary | undefined, c
     enterCd: auth.enterCd,
     enterName: companies.find((c) => c.enterCd === auth.enterCd)?.enterName ?? auth.enterCd,
     homeEnterCd: auth.homeEnterCd,
-    modules: auth.modules,
+    modules: visibleModules(auth),
     options: auth.options,
+    ...(auth.readOnlyModules && Object.keys(auth.readOnlyModules).length > 0
+      ? { readOnlyModules: auth.readOnlyModules } : {}),
+    ...(auth.sensitivePurges && Object.keys(auth.sensitivePurges).length > 0
+      ? { sensitivePurges: auth.sensitivePurges } : {}),
+    ...(auth.moduleEndings && auth.moduleEndings.length > 0 ? { moduleEndings: auth.moduleEndings } : {}),
     trialEndsAt: auth.trialEndsAt,
     screens: auth.screens,
     support: auth.support,
@@ -53,7 +68,7 @@ export async function loadAppData(get: Get): Promise<AppData> {
   const [tree, threads] = await Promise.all([
     get<OrgTree>(`/org/tree?date=${encodeURIComponent(seoulToday())}`),
     // 지원 전환 중에는 메신저 전체를 서버가 막는다(#197, 403) → 부르지 않는다. 메시지 화면 조회 권한이 없어도(#250) 부르지 않는다.
-    !auth.support && (auth.modules == null || auth.modules.includes('messages'))
+    !auth.support && (auth.modules == null || (visibleModules(auth) ?? []).includes('messages'))
       && (auth.screens == null || (auth.screens.messages ?? []).includes('VIEW'))
       ? get<MessageThread[]>('/threads') : Promise.resolve([]),
   ]);

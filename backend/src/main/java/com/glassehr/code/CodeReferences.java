@@ -82,7 +82,10 @@ public final class CodeReferences {
                     List.of(new Ref("hr_education", "학력 정보", List.of("graduate_type_code"), "grad_ym",
                             "졸업 연월"))),
             Map.entry(CodeGroups.LICENSE_TYPE,
-                    List.of(new Ref("hr_license", "자격 정보", List.of("license_type_code"), "acquired_date", "취득일"))));
+                    List.of(new Ref("hr_license", "자격 정보", List.of("license_type_code"), "acquired_date", "취득일"))),
+            // 급여 지급 계좌(#415 V130)의 은행
+            Map.entry(CodeGroups.PAY_BANK, List.of(new Ref("pay_emp_account", "급여 지급 계좌", List.of("bank_code"),
+                    "effective_from", "적용 시작일"))));
 
     private CodeReferences() {
     }

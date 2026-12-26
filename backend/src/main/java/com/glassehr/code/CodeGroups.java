@@ -45,6 +45,9 @@ public final class CodeGroups {
     /** 자격 종류(V094, #292). hr_license.license_type_code. */
     public static final String LICENSE_TYPE = "LICENSE_TYPE";
 
+    /** 은행(V130, #415). 급여 지급 계좌(pay_emp_account.bank_code). 기본 코드 없음 — ALL 과 따로 둔다. */
+    public static final String PAY_BANK = "PAY_BANK";
+
     /** 시드 파일 순서(V007 → V014 → V094)대로. */
     public static final List<String> ALL = List.of(JOB_GRADE, JOB_TITLE, JOB_FAMILY, EMPLOYMENT_TYPE, WORK_LOCATION,
             RETIREMENT_REASON, APPOINTMENT_TYPE, FAMILY_RELATION, SCHOOL_TYPE, GRADUATION_TYPE, LICENSE_TYPE);

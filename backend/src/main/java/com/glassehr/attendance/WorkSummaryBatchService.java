@@ -155,6 +155,14 @@ public class WorkSummaryBatchService {
     }
 
     int runDue(String enterCd, LocalDateTime previous, LocalDateTime now) {
+        return runDue(enterCd, previous, now, null);
+    }
+
+    /**
+     * lastTarget 이 있으면 대상일이 그날 이하인 슬롯만 실행한다(#430: 근태 해지 뒤 읽기 전용 기간에도 종료일까지의 집계는
+     * 저장해 둬야 마지막 달 마감 전에 담당자 수정으로 타각 누락을 고칠 수 있다).
+     */
+    int runDue(String enterCd, LocalDateTime previous, LocalDateTime now, LocalDate lastTarget) {
         Setting s = setting(enterCd);
         if (!s.enabled()) {
             return 0;
@@ -164,14 +172,18 @@ public class WorkSummaryBatchService {
         // fixedDelay에는 실행 시간도 더해지므로 실제 직전 폴링 이후의 슬롯을 실행일별로 확인한다.
         if (previous != null) {
             for (LocalDate day = previous.toLocalDate(); day.isBefore(today); day = day.plusDays(1)) {
-                ran += runDay(enterCd, s, day, previous, now);
+                ran += runDay(enterCd, s, day, previous, now, lastTarget);
             }
         }
-        return ran + runDay(enterCd, s, today, null, now);
+        return ran + runDay(enterCd, s, today, null, now, lastTarget);
     }
 
-    private int runDay(String enterCd, Setting s, LocalDate day, LocalDateTime after, LocalDateTime now) {
+    private int runDay(String enterCd, Setting s, LocalDate day, LocalDateTime after, LocalDateTime now,
+            LocalDate lastTarget) {
         LocalDate target = day.minusDays(1);
+        if (lastTarget != null && target.isAfter(lastTarget)) {
+            return 0;
+        }
         Set<String> done = new HashSet<>(store.claimedSlots(enterCd, target));
         int ran = 0;
         for (String slot : s.times()) {

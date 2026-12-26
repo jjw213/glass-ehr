@@ -839,6 +839,113 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V125__form_payroll_link.sql")).execute(dataSource);
         }
+        Integer serviceBg = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SERVICE_BACKGROUND'", Integer.class);
+        if (serviceBg == null || serviceBg == 0) {
+            // #412: 서비스 기본 로그인 배경·운영자 감사 작업 종류
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V126__service_background.sql")).execute(dataSource);
+        }
+        Integer modulePolicy = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_MODULE_POLICY'", Integer.class);
+        if (modulePolicy == null || modulePolicy == 0) {
+            // #414: 모듈 구독 정책(기본값·고객사 덮어쓰기)·운영자 감사 작업 종류
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V127__module_policy.sql")).execute(dataSource);
+        }
+        Integer closeDayCounts = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'ATTENDANCE_MONTH_CLOSE_EMP'"
+                        + " AND column_name = 'PARTIAL_LEAVE_DAYS'", Integer.class);
+        if (closeDayCounts == null || closeDayCounts == 0) {
+            // #427: 근태 월 마감 확정본 사원별 일수(급여 연계 자료 내보내기)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V128__attendance_close_day_counts.sql")).execute(dataSource);
+        }
+        Integer disabledOn = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'TENANT_MODULE'"
+                        + " AND column_name = 'DISABLED_ON'", Integer.class);
+        if (disabledOn == null || disabledOn == 0) {
+            // #428: 모듈을 바로 끈 날(읽기 전용 기간 시작)
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V129__tenant_module_disabled_on.sql")).execute(dataSource);
+        }
+        Integer payEmpInfo = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_EMP_WAGE'", Integer.class);
+        if (payEmpInfo == null || payEmpInfo == 0) {
+            // #415: 사원 급여 정보(임금·고정 수당·가족 수·보험·지급 계좌), 조회 로그 항목, 화면
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V130__pay_emp_info.sql")).execute(dataSource);
+        }
+        Integer payRun = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RUN'",
+                Integer.class);
+        if (payRun == null || payRun == 0) {
+            // #416: 급여 차수와 단계
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V131__pay_run.sql")).execute(dataSource);
+        }
+        Integer sensitivePurge = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SENSITIVE_PURGE'", Integer.class);
+        if (sensitivePurge == null || sensitivePurge == 0) {
+            // #432: 읽기 전용 기간 뒤 민감정보 삭제 안내·실행 기록, 운영자 감사 동작
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V132__sensitive_purge.sql")).execute(dataSource);
+        }
+        // #444: 로그인 계정 감사 종류(제약을 지우고 다시 만든다)와 화면 메뉴·권한 행(있으면 건너뛴다). 매번 돌려도 된다.
+        new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V133__app_user_admin.sql")).execute(dataSource);
+        Integer newHire = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'HR_APPOINTMENT' AND column_name = 'NEW_HIRE_YN'", Integer.class);
+        if (newHire == null || newHire == 0) {
+            // #446: 신규 입사자와 함께 만든 입사 발령 표시
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V134__hr_appointment_new_hire.sql"))
+                    .execute(dataSource);
+        }
+        Integer payResult = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RESULT'",
+                Integer.class);
+        if (payResult == null || payResult == 0) {
+            // #417: 급여항목 계산 방식 칸과 계산 결과·경고
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V135__pay_calc.sql")).execute(dataSource);
+        }
+        Integer autoAccount = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'APP_USER' AND column_name = 'AUTO_BLOCK_CODE'", Integer.class);
+        if (autoAccount == null || autoAccount == 0) {
+            // #445: 자동 계정 표시·자동으로 막은 이유·첫 비밀번호 안내 필요, 계정 안내 메시지 종류
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V136__app_user_auto.sql"))
+                    .execute(dataSource);
+        }
+        Integer moduleGap = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'TENANT_MODULE_GAP'", Integer.class);
+        if (moduleGap == null || moduleGap == 0) {
+            // #430: 모듈 재구독 전 비어 있던 기간
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V137__tenant_module_gap.sql"))
+                    .execute(dataSource);
+        }
+        Integer incomeTax = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INCOME_TAX_TABLE'", Integer.class);
+        if (incomeTax == null || incomeTax == 0) {
+            // #419: 간이세액표와 계산 결과 세액 칸
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V138__pay_income_tax.sql"))
+                    .execute(dataSource);
+        }
+        Integer opening = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_OPENING_MONTH'", Integer.class);
+        if (opening == null || opening == 0) {
+            // #422: 중간 구독 기초 데이터(올해 누계·최근 임금)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V139__pay_opening.sql"))
+                    .execute(dataSource);
+        }
+        Integer retireAppt = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'EMPLOYEE' AND column_name = 'RETIRE_APPT_ID'", Integer.class);
+        if (retireAppt == null || retireAppt == 0) {
+            // #462: 근로자 명부 퇴직 기록을 채운 퇴직 발령
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V140__employee_retire_appt.sql"))
+                    .execute(dataSource);
+        }
+        Integer quantityDen = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'PAYROLL_INPUT' AND column_name = 'QUANTITY_DEN'", Integer.class);
+        if (quantityDen == null || quantityDen == 0) {
+            // #426: 급여 입력 원장 분수 일수·연차 미사용 일수 계산 방식
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V141__payroll_input_days.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

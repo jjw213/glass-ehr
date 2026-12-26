@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons';
-import { LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuMapPin, LuChartColumn, LuFileText, LuPanelsTopLeft, LuFolder, LuGift } from 'react-icons/lu';
+import { LuIdCard, LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuMapPin, LuChartColumn, LuFileText, LuPanelsTopLeft, LuFolder, LuGift } from 'react-icons/lu';
 import type { MyMenu } from './api/menus';
 import type { Role } from './api/types';
 import type { PageId } from './state/store';
@@ -98,6 +98,10 @@ export const NAV: NavItem[] = [
   { id: 'payrollInputs', label: '급여 입력 원장', short: '입력원장', icon: LuNotebookPen, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 급여항목(지급·공제) 마스터(#297). 서버 `/api/pay-items` 와 같은 PAYROLL_CLOSE.
   { id: 'payItems', label: '급여항목 관리', short: '급여항목', icon: LuListTree, module: 'payroll', permission: 'PAYROLL_CLOSE' },
+  // 사원 급여 정보(#415). 서버 `/api/pay-emp-info` 와 같은 PAYROLL_CLOSE.
+  { id: 'payEmpInfo', label: '사원 급여 정보', short: '급여정보', icon: LuIdCard, module: 'payroll', permission: 'PAYROLL_CLOSE' },
+  // 급여 차수와 단계(#416). 서버 `/api/pay-runs` 와 같은 PAYROLL_CLOSE(되돌리기는 PAYROLL_CLOSE_REVERT).
+  { id: 'payRuns', label: '급여 차수', short: '급여차수', icon: LuCalendarCheck, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 전자결재
   // 전자결재 = Spring 공통 결재함(#79). 옛 Node 결재 화면과 따로 있던 '결재함' 메뉴를 하나로 합쳤다.
   { id: 'approvals', label: '전자결재', short: '결재', icon: LuFileCheck, module: 'approval', top: true },
@@ -110,6 +114,7 @@ export const NAV: NavItem[] = [
   { id: 'enterSettings', label: '회사 설정', short: '회사설정', icon: LuSlidersHorizontal, module: 'system', roles: ['HR', 'ADMIN'], permission: 'EMP_WRITE' },
   { id: 'enterCompanies', label: '법인 관리', short: '법인', icon: LuBuilding2, module: 'system', permission: 'ENTER_COMPANY_MANAGE' },
   { id: 'tenantRoles', label: '역할·권한', short: '역할', icon: LuShieldCheck, module: 'system', permission: 'ROLE_MANAGE' },
+  { id: 'appUsers', label: '로그인 계정', short: '계정', icon: LuLogIn, module: 'system', permission: 'ROLE_MANAGE' },
   { id: 'attendanceRecordPolicies', label: '근태 실적 기준', short: '실적기준', icon: LuClipboardCheck, module: 'system', needs: 'attendance', permission: 'ATTENDANCE_RECORD_POLICY_ADMIN' },
   // 휴대폰 GPS 출퇴근(#73)의 사업장 기준점·반경. 근태 실적 기준 담당자와 같은 권한
   { id: 'workSiteGeofences', label: '사업장 좌표·반경', short: '사업장좌표', icon: LuMapPin, module: 'system', needs: 'attendance', permission: 'ATTENDANCE_RECORD_POLICY_ADMIN' },

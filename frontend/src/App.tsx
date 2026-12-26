@@ -11,10 +11,21 @@ import { httpOpsApi, isOpsPath } from './api/ops';
 import { TrialSignup } from './pages/TrialSignup';
 import { applyTrial, isTrialPath } from './api/trial';
 import { ResetPassword } from './pages/ResetPassword';
-import type { LoginBackground } from './api/display';
+import { backgroundApi, loginPhoto, type LoginBackground, type PhotoRef } from './api/display';
 import { httpPasswordResetApi, isResetPasswordPath } from './api/passwordReset';
 
 type Phase = 'loading' | 'login' | 'app';
+
+/** 서비스 기본 로그인 배경(#412). 로그인 전 공개 조회라 고객사 정보가 없다. 못 받으면 null(장면). */
+function useDefaultLoginPhoto(): PhotoRef | null {
+  const [photo, setPhoto] = useState<PhotoRef | null>(null);
+  useEffect(() => {
+    let alive = true;
+    backgroundApi.defaultLogin().then((p) => { if (alive) setPhoto(p); }, () => { if (alive) setPhoto(null); });
+    return () => { alive = false; };
+  }, []);
+  return photo;
+}
 
 function Root() {
   const { scene, night, photo, data, enterSwitching, restoreSession, refreshSession, signOut, onSessionLost, toast, theme, themePreview } = useStore();
@@ -45,17 +56,20 @@ function Root() {
   }, [restoreSession]);
 
   const inApp = phase === 'app' && !!data;
-  // 배경 사진(#391): 앱에서는 서버가 정한 사진, 로그인 화면에서는 고른 법인의 로그인 배경. 못 불러온 주소는 빼고 장면으로 돌아간다.
+  // 배경 사진(#391): 앱에서는 서버가 정한 사진, 로그인 화면에서는 loginPhoto 순서(고른 법인의 배경 → 서비스 기본 배경(#412) → 장면).
+  // 못 불러온 주소는 빼고 장면으로 돌아간다.
   const [loginBg, setLoginBg] = useState<LoginBackground | null>(null);
+  const defaultPhoto = useDefaultLoginPhoto();
   const [badUrl, setBadUrl] = useState<string | null>(null);
-  const wanted = inApp ? photo : loginBg?.photo ?? null;
+  const onLogin = loginPhoto(loginBg, defaultPhoto);
+  const wanted = inApp ? photo : onLogin?.photo ?? null;
   const shown = wanted && wanted.url !== badUrl ? wanted : null;
 
   return (
     <SessionCtx.Provider value={{ logout }}>
       <div className={`${themeClass(night, shownTheme)}${shown ? ' has-photo' : ''}`} style={themeStyle(shownTheme)}>
         <Scene mode={inApp ? 'app' : 'login'} variant={night ? 'night' : scene} photo={shown}
-          sharp={!inApp && !!loginBg && !loginBg.blur} onPhotoError={setBadUrl} />
+          sharp={!inApp && !!onLogin?.sharp} onPhotoError={setBadUrl} />
 
         {phase === 'loading' ? (
           <main role="status" aria-live="polite">로그인 상태를 확인하는 중이에요…</main>
@@ -82,11 +96,15 @@ function Root() {
 /**
  * 로그인 전 공개 화면(무료체험 신청·비밀번호 재설정)의 틀. 앱과 같은 테마 변수·밤 배경 위에 유리 카드로 띄운다.
  * 예전에는 테마 밖에 그려서 입력 칸·체크박스·간격이 하나도 적용되지 않았다(2026-12-25).
+ * 서비스 기본 로그인 배경(#412)이 있으면 그 사진을 깔고, 없거나 못 불러오면 밤 장면.
  */
 function PublicFrame({ children }: { children: ReactNode }) {
+  const fallback = useDefaultLoginPhoto();
+  const [badUrl, setBadUrl] = useState<string | null>(null);
+  const shown = fallback && fallback.url !== badUrl ? fallback : null;
   return (
-    <div className="theme night public-frame">
-      <Scene mode="login" variant="night" />
+    <div className={shown ? 'theme night public-frame has-photo' : 'theme night public-frame'}>
+      <Scene mode="login" variant="night" photo={shown} sharp={!!shown} onPhotoError={setBadUrl} />
       <div className="public-frame__body">{children}</div>
     </div>
   );

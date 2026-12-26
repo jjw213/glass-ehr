@@ -47,17 +47,21 @@ class EnterSettingServiceTest {
     private static Map<EnterSettingKey, Integer> defaults() {
         Map<EnterSettingKey, Integer> m = new EnumMap<>(EnterSettingKey.class);
         for (EnterSettingKey k : EnterSettingKey.values()) {
-            if (k != EnterSettingKey.WORKPLACE_REGULAR_HEADCOUNT) {
+            if (k.property != null) { // 기본값을 두지 않는 키(상시근로자 수·월 기준시간)는 넣지 않는다
                 m.put(k, 30);
             }
         }
         // 0/1 설정(#142 취소 발령 사유 필수)은 0~1 범위 기본값
         m.put(EnterSettingKey.APPOINTMENT_CANCEL_REASON_REQUIRED, 1);
+        // 2026-12-26 퇴직 발령일 기준(0=발령일이 퇴직일, 1=발령일부터 퇴직)
+        m.put(EnterSettingKey.HR_RETIRE_APPT_DATE_MODE, 0);
         // #161 연장근로 보상 방식(0=가산수당)·사원 선택(0=불가)도 0~1 범위
         m.put(EnterSettingKey.OVERTIME_COMP_DEFAULT_METHOD, 0);
         m.put(EnterSettingKey.OVERTIME_COMP_EMP_CHOICE, 0);
         // #355 주 시작 요일(1~7, 기본 월요일)·변경 주 처리(0~1)
         m.put(EnterSettingKey.WEEK_START_DAY, 1);
+        // #417 급여 일할 방식(1=달력 일수만)
+        m.put(EnterSettingKey.PAY_PRORATION_METHOD, 1);
         m.put(EnterSettingKey.WEEK_START_TRANSITION, 0);
         // #372 연장근로 신청 시점·기록 없는 날·사후 결재선(0/1), 사후 신청 기한(0~31)
         m.put(EnterSettingKey.OVERTIME_REQUEST_TIMING, 0);
@@ -87,6 +91,12 @@ class EnterSettingServiceTest {
         m.put(EnterSettingKey.DESIGN_ACCENT, 0xff7a2f);
         m.put(EnterSettingKey.DESIGN_GLASS, 1);
         m.put(EnterSettingKey.DESIGN_FONT_SIZE, 0);
+        // #445 입사·퇴직 계정 처리(모두 0~1)
+        m.put(EnterSettingKey.HR_ACCOUNT_AUTO_CREATE, 1);
+        m.put(EnterSettingKey.HR_ACCOUNT_LOGIN_ID_RULE, 0);
+        m.put(EnterSettingKey.HR_ACCOUNT_RETIRE_ACTION, 0);
+        // #448 타각 위치 지도 표시 0~1
+        m.put(EnterSettingKey.ATTENDANCE_PUNCH_MAP, 0);
         return m;
     }
 

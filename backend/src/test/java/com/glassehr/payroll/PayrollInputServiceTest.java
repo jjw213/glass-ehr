@@ -5,11 +5,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.glassehr.attendance.AnnualLeaveUnpaidService;
+import com.glassehr.attendance.AnnualLeaveUnpaidService.UnpaidDays;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
 import com.glassehr.employee.Employee;
@@ -44,6 +47,7 @@ class PayrollInputServiceTest {
     private PayrollInputWriter writer;
     private EmployeeRepository employees;
     private OvertimeCompensationService compLeaves;
+    private AnnualLeaveUnpaidService annualLeaves;
     private PayrollInputService service;
 
     @BeforeEach
@@ -54,8 +58,10 @@ class PayrollInputServiceTest {
         compLeaves = mock(OvertimeCompensationService.class);
         Clock clock = Clock.fixed(LocalDate.of(2026, 12, 10).atStartOfDay(ZoneId.of("Asia/Seoul")).toInstant(),
                 ZoneId.of("Asia/Seoul"));
-        service = new PayrollInputService(store, writer, employees, compLeaves, clock);
+        annualLeaves = mock(AnnualLeaveUnpaidService.class);
+        service = new PayrollInputService(store, writer, employees, compLeaves, annualLeaves, clock);
         when(employees.findByEnterCdAndEmpId(ENTER, 7L)).thenReturn(Optional.of(mock(Employee.class)));
+        when(employees.findForUpdate(eq(ENTER), anyLong())).thenReturn(Optional.of(mock(Employee.class)));
         when(store.find(eq(ENTER), anyLong())).thenReturn(Optional.of(mock(Row.class)));
     }
 
@@ -132,5 +138,71 @@ class PayrollInputServiceTest {
         assertThat(service.collectExpiredCompLeave(HR, DEC).asOf()).isEqualTo(LocalDate.of(2026, 12, 10));
         assertThatThrownBy(() -> service.collectExpiredCompLeave(HR, YearMonth.of(2027, 1)))
                 .isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test
+    void 연차_미사용_일수는_촉진_완료분을_빼고_분수_일수로_넣는다() {
+        UnpaidDays expired = new UnpaidDays(7L, "EXPIRE", "AL-EXPIRE:11", 15, 2, LocalDate.of(2026, 11, 1), false,
+                "소멸");
+        UnpaidDays promoted = new UnpaidDays(8L, "EXPIRE", "AL-EXPIRE:12", 5, 1, LocalDate.of(2026, 11, 1), true,
+                "근로기준법 제61조");
+        UnpaidDays retired = new UnpaidDays(9L, "RETIRE", "AL-RETIRE:2026-11-15", 3, 1, LocalDate.of(2026, 11, 15),
+                false, "퇴직");
+        UnpaidDays posted = new UnpaidDays(10L, "EXPIRE", "AL-EXPIRE:13", 1, 1, LocalDate.of(2026, 10, 1), false, "소멸");
+        when(annualLeaves.unpaid(eq(ENTER), any(), eq(NOV.atEndOfMonth())))
+                .thenReturn(List.of(expired, promoted, retired, posted));
+        when(store.activeInOtherMonth(ENTER, 10L, NOV, PayrollInputSource.ATTENDANCE, "AL-EXPIRE:13",
+                "ANNUAL_LEAVE_UNUSED_DAY")).thenReturn(true);
+        when(writer.putDays(any(), anyLong(), any(), any(), anyLong(), anyLong(), any(), any(), any(), any()))
+                .thenReturn(new Result(Outcome.INSERTED, 5L));
+
+        PayrollInputService.AnnualLeaveCollectResult r = service.collectAnnualLeaveUnused(HR, NOV);
+
+        assertThat(r.outcomes()).containsEntry(Outcome.INSERTED, 2);
+        var order = inOrder(employees, store, writer);
+        for (UnpaidDays u : List.of(expired, retired)) {
+            order.verify(employees).findForUpdate(ENTER, u.empId());
+            order.verify(store).activeInOtherMonth(ENTER, u.empId(), NOV, PayrollInputSource.ATTENDANCE, u.ref(),
+                    "ANNUAL_LEAVE_UNUSED_DAY");
+            order.verify(writer).putDays(ENTER, u.empId(), NOV, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY,
+                    u.daysNum(), u.daysDen(), PayrollInputSource.ATTENDANCE, u.ref(), u.note(), "hr1");
+        }
+        assertThat(r.promotionExempt()).isEqualTo(1);
+        assertThat(r.skippedPosted()).isEqualTo(1);
+        verify(writer).putDays(ENTER, 7L, NOV, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY, 15, 2,
+                PayrollInputSource.ATTENDANCE, "AL-EXPIRE:11", "소멸", "hr1");
+        verify(writer).putDays(ENTER, 9L, NOV, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY, 3, 1,
+                PayrollInputSource.ATTENDANCE, "AL-RETIRE:2026-11-15", "퇴직", "hr1");
+        verify(writer, never()).putDays(any(), eq(8L), any(), any(), anyLong(), anyLong(), any(), any(), any(), any());
+        verify(writer, never()).putDays(any(), eq(10L), any(), any(), anyLong(), anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 근태_미구독이면_연차_미사용_일수를_수기로_분수까지_넣는다() {
+        when(writer.putDays(any(), anyLong(), any(), any(), anyLong(), anyLong(), any(), any(), any(), any()))
+                .thenReturn(new Result(Outcome.INSERTED, 5L));
+        service.manual(HR, new ManualRequest(7L, "2026-11", "ANNUAL_LEAVE_UNUSED_DAY", 3L, null, "연차 1.5일 미사용", 2L));
+        verify(writer).putDays(ENTER, 7L, NOV, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY, 3, 2,
+                PayrollInputSource.MANUAL, "202611", "연차 1.5일 미사용", "hr1");
+        // 분 단위 항목·급여항목 금액에는 분모를 받지 않는다.
+        assertThatThrownBy(() -> service.manual(HR, new ManualRequest(7L, "2026-11", "NIGHT_MIN", 3L, null, "x", 2L)))
+                .isInstanceOf(PayrollInputException.class);
+        assertThatThrownBy(() -> service.manual(HR, new ManualRequest(7L, "2026-11", "MEAL", 3L, null, "x", 2L)))
+                .isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test
+    void 촉진_면제로_바뀌면_같은달_기존_입력을_취소한다() {
+        String ref = "AL-EXPIRE:12";
+        when(annualLeaves.unpaid(eq(ENTER), any(), eq(NOV.atEndOfMonth()))).thenReturn(List.of(
+                new UnpaidDays(8L, "EXPIRE", ref, 5, 1, NOV.atDay(1), true, "촉진 완료")));
+        when(store.findActive(ENTER, 8L, NOV, PayrollInputSource.ATTENDANCE, ref, "ANNUAL_LEAVE_UNUSED_DAY"))
+                .thenReturn(Optional.of(mock(Row.class)));
+        when(writer.putDays(ENTER, 8L, NOV, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY, 0, 1,
+                PayrollInputSource.ATTENDANCE, ref, "촉진 완료", "hr1")).thenReturn(new Result(Outcome.CANCELLED, 5L));
+
+        var result = service.collectAnnualLeaveUnused(HR, NOV);
+        assertThat(result.promotionExempt()).isOne();
+        assertThat(result.outcomes()).containsEntry(Outcome.CANCELLED, 1);
     }
 }

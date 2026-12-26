@@ -1,6 +1,7 @@
 package com.glassehr.appointment;
 
 import com.glassehr.appointment.HrAppointment.Snapshot;
+import com.glassehr.employee.EmployeeDtos.EmployeeCreateRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -62,7 +63,17 @@ public final class AppointmentDtos {
             LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
             LocalDate leaveEndDate, boolean confirmed, LocalDateTime confirmedAt, LocalDateTime createdAt,
             LocalDateTime updatedAt, Long cancelOfApptId, Long cancelledByApptId, String retireReasonCode,
-            String leaveTypeCode) {
+            String leaveTypeCode, boolean newHire) {
+
+        public AppointmentView(long apptId, String apptNo, String apptTypeCode, long empId,
+                LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
+                LocalDate leaveEndDate, boolean confirmed, LocalDateTime confirmedAt, LocalDateTime createdAt,
+                LocalDateTime updatedAt, Long cancelOfApptId, Long cancelledByApptId, String retireReasonCode,
+                String leaveTypeCode) {
+            this(apptId, apptNo, apptTypeCode, empId, effectiveDate, before, after, reason, leaveStartDate,
+                    leaveEndDate, confirmed, confirmedAt, createdAt, updatedAt, cancelOfApptId, cancelledByApptId,
+                    retireReasonCode, leaveTypeCode, false);
+        }
 
         public AppointmentView(long apptId, String apptNo, String apptTypeCode, long empId,
                 LocalDate effectiveDate, Snapshot before, Snapshot after, String reason, LocalDate leaveStartDate,
@@ -94,8 +105,20 @@ public final class AppointmentDtos {
             return new AppointmentView(a.getApptId(), a.getApptNo(), a.getApptTypeCode(), a.getEmpId(),
                     a.getEffectiveDate(), a.before(), a.after(), a.getReason(), a.getLeaveStartDate(),
                     a.getLeaveEndDate(), a.isConfirmed(), a.getConfirmedAt(), a.getCreatedAt(), a.getUpdatedAt(),
-                    cancelOfApptId, cancelledByApptId, a.getRetireReasonCode(), a.getLeaveTypeCode());
+                    cancelOfApptId, cancelledByApptId, a.getRetireReasonCode(), a.getLeaveTypeCode(), a.isNewHire());
         }
+    }
+
+    /**
+     * 신규 입사자 입사 발령(#446). 사원 정보(근로자 명부 항목, {@link EmployeeCreateRequest})와 입사 발령을 한 묶음으로 저장한다.
+     * 사원의 입사일은 발령일과 같아야 하고, 소속·직급·직책은 발령 칸(appointment)에만 넣는다(확정 때 사원에 반영).
+     * 주민등록번호는 받지 않는다(인사정보의 보호 흐름에서 입력).
+     */
+    public record NewHireRequest(
+            @Valid @NotNull(message = "신규 입사자 정보를 입력해 주세요")
+            EmployeeCreateRequest employee,
+            @Valid @NotNull(message = "입사 발령 내용을 입력해 주세요")
+            AppointmentRequest appointment) {
     }
 
     /** 취소 발령 등록 요청. 사유 필수 여부는 법인 설정 APPOINTMENT_CANCEL_REASON_REQUIRED(기본 필수, 감사 기록용). */

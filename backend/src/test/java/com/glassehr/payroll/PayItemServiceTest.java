@@ -195,6 +195,33 @@ class PayItemServiceTest {
     }
 
     @Test
+    void 고정_수당이_쓰는_항목은_구분_변경과_마지막_버전_삭제가_409() {
+        Row old = row(1, "MEAL", "PAY", JAN, LocalDate.of(2026, 3, 31));
+        Row cur = row(2, "MEAL", "PAY", LocalDate.of(2026, 4, 1), null);
+        when(store.find(ENTER, 1L)).thenReturn(Optional.of(old));
+        when(store.find(ENTER, 2L)).thenReturn(Optional.of(cur));
+        when(store.ledgerMonths(ENTER, "MEAL")).thenReturn(List.of());
+        when(store.fixedItemUsed(ENTER, "MEAL")).thenReturn(true);
+        // 다른 버전이 남으면 삭제할 수 있다.
+        when(store.lockCode(ENTER, "MEAL")).thenReturn(List.of(old, cur));
+        service.delete(HR, 1L);
+        verify(store).delete(ENTER, 1L);
+        // 마지막 버전은 삭제할 수 없다.
+        when(store.lockCode(ENTER, "MEAL")).thenReturn(List.of(cur));
+        assertThatThrownBy(() -> service.delete(HR, 2L))
+                .isInstanceOfSatisfying(PayrollInputException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(store, never()).delete(ENTER, 2L);
+        // 지급을 공제로 바꿀 수 없다.
+        assertThatThrownBy(() -> service.update(HR, 2L,
+                new SaveRequest("MEAL", "식대", "DEDUCT", null, null, false, false, false, null,
+                        LocalDate.of(2026, 4, 1), null)))
+                .isInstanceOfSatisfying(PayrollInputException.class,
+                        e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(store, never()).update(any(), any(), any());
+    }
+
+    @Test
     void 원장_쓰기는_귀속월_말일에_적용되는_사용_중인_버전만() {
         Row old = row(1, "MEAL", "PAY", JAN, LocalDate.of(2026, 3, 31));
         Row off = new Row(2, "MEAL", "항목", "PAY", "TAXABLE", null, false, false, false, false,

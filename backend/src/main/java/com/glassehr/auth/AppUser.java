@@ -78,6 +78,17 @@ public class AppUser {
     @Column(name = "password_must_change_yn", nullable = false, length = 1)
     private boolean passwordMustChange;
 
+    // V136(#445). 자동으로 막아 둔 이유(BEFORE_HIRE·RETIRED). 관리자가 직접 사용 여부를 바꾸면 지운다(관리자 결정이 우선).
+    @Column(name = "auto_block_code", length = 20)
+    private String autoBlockCode;
+
+    // V136(#445 리뷰). 퇴직으로 자동으로 막힌 계정을 관리자가 다시 사용으로 바꾸면 Y — 이후 퇴직 자동 막기에서 뺀다.
+    // 사원이 다시 재직 상태가 되면 매일 반영(AccountAutoService.reconcile)이 N 으로 되돌린다.
+    // DDL 이 VARCHAR2(1 CHAR) 라 CHAR 지정 없이 기본(VARCHAR) 매핑을 쓴다(ddl-auto=validate).
+    @Convert(converter = YnConverter.class)
+    @Column(name = "retire_keep_yn", nullable = false, length = 1)
+    private boolean retireKeep;
+
     protected AppUser() {
     }
 
@@ -151,6 +162,23 @@ public class AppUser {
     void recordSuccess() {
         failedLoginCount = 0;
         lockedUntil = null;
+    }
+
+    /** 관리자가 사용 중지·다시 사용(#444). 사용 중지 계정은 로그인과 세션 요청이 거부된다(LoginService·AuthUserResolver). */
+    void setActive(boolean active) {
+        this.active = active;
+        if (active && AccountAutoService.RETIRED.equals(autoBlockCode)) {
+            this.retireKeep = true; // 관리자 결정이 우선: 다음 매일 반영이 다시 막지 않게 한다(#445 리뷰)
+        }
+        this.autoBlockCode = null;
+    }
+
+    boolean isRetireKeep() {
+        return retireKeep;
+    }
+
+    String getAutoBlockCode() {
+        return autoBlockCode;
     }
 
     public String getEnterCd() {

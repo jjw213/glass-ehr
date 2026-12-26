@@ -1,5 +1,10 @@
 // 운영자(서비스 제공자) 콘솔 API (#176). 고객사 로그인과 따로인 /api/ops 아래를 쓴다.
 import { call } from './http';
+import { upload } from './employeeImport';
+import type { PhotoLimits, PhotoRef, PhotoStyle } from './display';
+
+/** 서비스 기본 로그인 배경(#412). photo=null 이면 등록 안 됨(로그인 화면은 장면). */
+export interface OpsLoginBackground { photo: PhotoRef | null; limits: PhotoLimits }
 
 export type TenantStatus = 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'TERMINATED';
 
@@ -57,6 +62,44 @@ export interface OpsOptionRow {
   endsAt: string | null;
 }
 
+/** 모듈 구독 정책 키 (#414). 서버 ModulePolicies 와 같다. 내보내기는 급여 모듈에만 있다. */
+export type ModulePolicyKey = 'EXPORT_WITHOUT_PAYROLL' | 'READONLY_DAYS' | 'SENSITIVE_AFTER_READONLY';
+/** 값 출처: 초기값(운영자가 아직 안 정함) / 전체 기본값 / 고객사 덮어쓰기. */
+export type ModulePolicySource = 'INITIAL' | 'DEFAULT' | 'TENANT';
+
+/** 모듈 구독 정책 한 줄 (#414). tenantValue 는 고객사 화면에서 덮어쓴 값(비우면 null). value·source = 지금 적용되는 값. */
+export interface OpsModulePolicy {
+  moduleId: string;
+  policyKey: ModulePolicyKey;
+  defaultValue: string;
+  defaultSource: ModulePolicySource;
+  tenantValue: string | null;
+  value: string;
+  source: ModulePolicySource;
+}
+
+export const POLICY_LABEL: Record<ModulePolicyKey, string> = {
+  EXPORT_WITHOUT_PAYROLL: '급여 미구독 시 급여 연계 자료 내보내기',
+  READONLY_DAYS: '해지 후 읽기 전용 기간',
+  SENSITIVE_AFTER_READONLY: '읽기 전용 기간 뒤 민감정보(지급 계좌 등)',
+};
+
+export const POLICY_SOURCE_LABEL: Record<ModulePolicySource, string> = {
+  INITIAL: '초기값', DEFAULT: '기본값', TENANT: '고객사',
+};
+
+/** 정책 값을 화면 글자로. */
+export function policyValueLabel(key: ModulePolicyKey, value: string): string {
+  if (key === 'EXPORT_WITHOUT_PAYROLL') return value === 'Y' ? '허용' : '막음';
+  if (key === 'READONLY_DAYS') return `${value}일`;
+  return value === 'DELETE' ? '삭제' : '유지';
+}
+
+/** 읽기 전용 기간 입력 검사. 서버 ModulePolicies.MAX_READONLY_DAYS 와 같은 상한. 빈 값은 호출하는 쪽이 판단. */
+export function validatePolicyDays(value: string): string | null {
+  return /^\d{1,4}$/.test(value.trim()) && Number(value.trim()) <= 3650 ? null : '읽기 전용 기간은 0~3650일로 입력해 주세요';
+}
+
 /** 무료체험 신청 한 줄 (#178). 파기된 신청(purged)은 담당자 개인정보가 비어 있다. */
 export interface OpsTrialApplication {
   applicationId: number;
@@ -99,6 +142,41 @@ export interface OpsApi {
   termination(tenantId: string): Promise<OpsTermination>;
   terminate(tenantId: string, reason: string): Promise<OpsTermination>;
   createExport(tenantId: string, includeRrn: boolean): Promise<OpsExportCreated>;
+  /** 서비스 기본 로그인 배경 (#412). file 이 null 이면 초점·어둡게 하기만 바꾼다. */
+  loginBackground(): Promise<OpsLoginBackground>;
+  saveLoginBackground(file: Blob | null, style: PhotoStyle): Promise<OpsLoginBackground>;
+  removeLoginBackground(): Promise<OpsLoginBackground>;
+  /** 모듈 구독 정책 (#414). tenantId 가 null 이면 전체 기본값. 고객사 값 null 은 덮어쓰기 지우기(기본값 따름). */
+  modulePolicies(tenantId: string | null): Promise<OpsModulePolicy[]>;
+  setModulePolicy(tenantId: string | null, moduleId: string, policyKey: ModulePolicyKey, value: string | null): Promise<OpsModulePolicy[]>;
+  /**
+   * 모듈 해지 예약 (#429). 확인(진행 중 작업 건수 포함), 종료일 지정·변경, 취소. 진행 중 작업이 있는데
+   * acknowledged 가 false 면 ApiError(409). 필수 모듈은 400.
+   */
+  moduleTermination(tenantId: string, moduleId: string): Promise<OpsModuleTermination>;
+  scheduleModuleEnd(tenantId: string, moduleId: string, endsAt: string, reason: string, acknowledged: boolean): Promise<OpsModuleTermination>;
+  cancelModuleEnd(tenantId: string, moduleId: string, reason: string): Promise<OpsModuleTermination>;
+}
+
+/** 모듈 진행 중 작업 한 종류의 건수 (#429). 개인정보 없이 건수만. */
+export interface PendingWorkItem {
+  key: string;
+  label: string;
+  count: number;
+}
+
+/** 모듈 해지 예약 상태 (#429). endsAt 이 null 이면 예약 없음. readOnlyUntil = 읽기 전용 마지막 날(0일 정책이면 null). */
+export interface OpsModuleTermination {
+  moduleId: string;
+  enabled: boolean;
+  startedAt: string | null;
+  endsAt: string | null;
+  readOnlyDays: number;
+  readOnlyUntil: string | null;
+  pending: PendingWorkItem[];
+  pendingTotal: number;
+  /** 운영자 경고(#430: 근태 읽기 전용 0일이면 종료 뒤 마지막 달 마감 불가). 옛 응답은 없을 수 있다. */
+  warnings?: string[];
 }
 
 /** 내보내기 파일 기록 (#181). 파일은 내려받거나 만료되면 지운다. */
@@ -181,6 +259,17 @@ export const httpOpsApi: OpsApi = {
   termination: (id) => call('GET', `/ops/tenants/${enc(id)}/termination`),
   terminate: (id, reason) => call('POST', `/ops/tenants/${enc(id)}/terminate`, { reason }),
   createExport: (id, includeRrn) => call('POST', `/ops/tenants/${enc(id)}/exports`, { includeRrn }),
+  loginBackground: () => call('GET', '/ops/login-background'),
+  saveLoginBackground: (file, style) => upload('/ops/login-background', file, { focus: style.focus, dim: String(style.dim) }),
+  removeLoginBackground: () => call('DELETE', '/ops/login-background'),
+  modulePolicies: (id) => call('GET', id === null ? '/ops/module-policies' : `/ops/tenants/${enc(id)}/module-policies`),
+  setModulePolicy: (id, moduleId, policyKey, value) =>
+    call('PUT', `${id === null ? '/ops' : `/ops/tenants/${enc(id)}`}/module-policies/${enc(moduleId)}/${enc(policyKey)}`, { value }),
+  moduleTermination: (id, moduleId) => call('GET', `/ops/tenants/${enc(id)}/modules/${enc(moduleId)}/termination`),
+  scheduleModuleEnd: (id, moduleId, endsAt, reason, acknowledged) =>
+    call('PUT', `/ops/tenants/${enc(id)}/modules/${enc(moduleId)}/termination`, { endsAt, reason, acknowledged }),
+  cancelModuleEnd: (id, moduleId, reason) =>
+    call('POST', `/ops/tenants/${enc(id)}/modules/${enc(moduleId)}/termination/cancel`, { reason }),
 };
 
 export const TRIAL_STATUS_LABEL: Record<OpsTrialApplication['status'], string> = {
@@ -223,4 +312,6 @@ export const OPS_ACTION_LABEL: Record<string, string> = {
   TRIAL_EXPIRE: '체험 만료 정지', TRIAL_DEMO_CLEAR: '데모 데이터 지우기',
   TENANT_TERMINATE: '계약 해지', TENANT_TERMINATION_VIEW: '해지 정보 조회', TENANT_EXPORT_CREATE: '데이터 내보내기',
   TENANT_EXPORT_DOWNLOAD: '내보내기 내려받음', TENANT_DESTROY: '데이터 파기',
+  SERVICE_BACKGROUND_SAVE: '기본 로그인 배경 변경', SERVICE_BACKGROUND_DELETE: '기본 로그인 배경 지우기',
+  MODULE_POLICY_CHANGE: '모듈 정책 변경',
 };
