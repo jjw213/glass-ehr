@@ -6,6 +6,9 @@ import com.glassehr.auth.DemoAccountSeeder;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Base64;
 import java.util.List;
 import org.springframework.core.io.ClassPathResource;
@@ -63,11 +66,19 @@ class DemoDataOracleTest {
 
     // hr_current 전체 시드는 대상 중 한 항목만 있어도 중단한다. 근무 집계에 필요한 항목만 준비한다.
     private void seedWorkHoursRates() throws IOException {
+        // OracleLegalRateSchema는 데이터 등록용 V003을 생략한다. V004의 lock_item 전에 누락분만 등록한다.
+        String registration = new ClassPathResource("db/oracle/V003__legal_rate_items_hr_attendance.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
         String sql = new ClassPathResource("db/oracle/seed/legal_rate_hr_current.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
         for (String item : List.of("HOLIDAY_PREMIUM_THRESHOLD_HOURS", "NIGHT_WORK_START_HOUR", "NIGHT_WORK_END_HOUR",
                 "OVERTIME_PREMIUM_RATE", "NIGHT_PREMIUM_RATE", "HOLIDAY_PREMIUM_RATE", "HOLIDAY_EXCESS_PREMIUM_RATE")) {
             if (jdbc.queryForObject("SELECT COUNT(*) FROM legal_rate WHERE item_code = ?", Integer.class, item) == 0) {
+                if (jdbc.queryForObject("SELECT COUNT(*) FROM legal_rate_item WHERE item_code = ?", Integer.class, item) == 0) {
+                    int values = registration.indexOf("('" + item + "',");
+                    int start = registration.lastIndexOf("INSERT INTO legal_rate_item", values);
+                    jdbc.execute(registration.substring(start, registration.indexOf(';', values)));
+                }
                 String call = sql.lines().map(String::strip)
                         .filter(line -> line.startsWith("legal_rate_api.insert_period('" + item + "',"))
                         .findFirst().orElseThrow(() -> new IllegalStateException(item));
@@ -93,7 +104,28 @@ class DemoDataOracleTest {
         jdbc.update("INSERT INTO approval_template_step (enter_cd, template_id, step_no, approver_kind, approver_ref)"
                 + " SELECT enter_cd, template_id, 1, 'EMPLOYEE', '9999999999' FROM approval_template"
                 + " WHERE enter_cd = 'C001' AND request_type = 'DEMO_TEST'");
+        String payroll = new ClassPathResource("db/oracle/seed/payroll_demo_seed.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        int payItemStart = payroll.indexOf("INSERT INTO pay_item (");
+        jdbc.execute(payroll.substring(payItemStart, payroll.indexOf(';', payItemStart)));
         String tenant = jdbc.queryForObject("SELECT tenant_id FROM enter_company WHERE enter_cd = 'C001'", String.class);
+        // 최근 평일 중 월요일 공휴일을 화요일로 대체한다.
+        LocalDate monday = LocalDate.now(ZoneId.of("Asia/Seoul")).minusWeeks(2).with(DayOfWeek.MONDAY);
+        jdbc.update("""
+                INSERT INTO worker_rep_agreement (enter_cd, agreement_kind, title, rep_type, signed_date,
+                    effective_from, document_ref, created_by, updated_by)
+                VALUES ('C001', 'HOLIDAY_SUBSTITUTION', 'demo-test', 'MAJORITY_UNION', ?, ?, 'test', 'test', 'test')
+                """, monday.minusDays(1), monday.minusDays(1));
+        jdbc.update("""
+                INSERT INTO holiday (enter_cd, holiday_date, holiday_name, holiday_kind, source_ref, verified_date, created_by)
+                VALUES ('C001', ?, 'demo-original', 'PUBLIC', 'test', ?, 'test')
+                """, monday, monday);
+        jdbc.update("""
+                INSERT INTO holiday (enter_cd, holiday_date, holiday_name, holiday_kind, replaces_holiday_id, agreement_id, created_by)
+                SELECT h.enter_cd, ?, 'demo-replacement', 'REPLACEMENT', h.holiday_id, a.agreement_id, 'test'
+                FROM holiday h JOIN worker_rep_agreement a ON a.enter_cd = h.enter_cd
+                WHERE h.enter_cd = 'C001' AND h.holiday_name = 'demo-original' AND a.title = 'demo-test'
+                """, monday.plusDays(1));
         Integer holidaysBefore = jdbc.queryForObject("SELECT COUNT(*) FROM holiday WHERE enter_cd = 'C001'", Integer.class);
 
         DemoDataService.Result r = service.doRebuild("it-ops", tenant, new DemoDataService.Request("C001", List.of("admin"), null),
@@ -118,6 +150,9 @@ class DemoDataOracleTest {
                 .isEqualTo(holidaysBefore);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE enter_cd = 'C001' AND login_id = 'admin'",
                 Integer.class)).isLessThanOrEqualTo(1);
+        assertThat(jdbc.queryForList("""
+                SELECT DISTINCT work_date FROM attendance_punch WHERE enter_cd = 'C001' AND work_date IN (?, ?)
+                """, LocalDate.class, monday, monday.plusDays(1))).as(log).containsExactly(monday);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_punch WHERE enter_cd = 'C001'", Integer.class))
                 .as(log).isGreaterThan(500);
         assertThat(jdbc.queryForObject("""
@@ -137,6 +172,10 @@ class DemoDataOracleTest {
                 """, Integer.class)).as(log).isNotEmpty().containsOnly(0);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_account WHERE enter_cd = 'C001'",
                 Integer.class)).as(log).isGreaterThanOrEqualTo(24);
+        assertThat(jdbc.queryForList("""
+                SELECT item_code FROM pay_item WHERE enter_cd = 'C001' AND item_kind = 'PAY' AND use_yn = 'Y'
+                  AND (calc_method = 'WAGE' OR (calc_method = 'PREMIUM' AND premium_kind = 'OVERTIME_MIN'))
+                """, String.class)).as(log).containsExactlyInAnyOrder("DEMO_BASE_PAY", "DEMO_OT_PAY");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_item WHERE enter_cd = 'C001'"
                 + " AND item_code IN ('MEAL_ALLOW', 'CAR_ALLOW')", Integer.class)).as(log).isEqualTo(2);
     }

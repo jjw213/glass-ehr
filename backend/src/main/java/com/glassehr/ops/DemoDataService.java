@@ -4,6 +4,7 @@ import com.glassehr.appointment.AppointmentDtos.AppointmentRequest;
 import com.glassehr.appointment.AppointmentDtos.AppointmentView;
 import com.glassehr.appointment.AppointmentDtos.NewHireRequest;
 import com.glassehr.appointment.AppointmentService;
+import com.glassehr.attendance.HolidayService;
 import com.glassehr.attendance.WorkHoursService;
 import com.glassehr.attendance.WorkPatternDtos.AssignRequest;
 import com.glassehr.attendance.WorkPatternDtos.WorkPatternRequest;
@@ -35,6 +36,7 @@ import com.glassehr.payroll.PayEmpInfoService.TaxFamilyRequest;
 import com.glassehr.payroll.PayEmpInfoService.WageRequest;
 import com.glassehr.payroll.PayItemService;
 import com.glassehr.payroll.PayItemService.SaveRequest;
+import com.glassehr.payroll.PayItemStore;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -123,6 +125,7 @@ public class DemoDataService {
     private final PayEmpAccountService accounts;
     private final PayItemService payItems;
     private final WorkPatternService patterns;
+    private final HolidayService holidayService;
     private final WorkHoursService workHours;
     private final FormService forms;
     private final OpsAudit audit;
@@ -134,7 +137,7 @@ public class DemoDataService {
     public DemoDataService(JdbcTemplate jdbc, TenantDataTables tables, PlatformTransactionManager txm,
             AppointmentService appointments, EmpNoRuleService empNoRules, PayEmpInfoService payInfo,
             PayEmpAccountService accounts, PayItemService payItems, WorkPatternService patterns,
-            WorkHoursService workHours, FormService forms, OpsAudit audit, AccountAutoService accountAuto,
+            WorkHoursService workHours, HolidayService holidayService, FormService forms, OpsAudit audit, AccountAutoService accountAuto,
             @Value("${glassehr.auth.demo-password:}") String demoPassword) {
         this.jdbc = jdbc;
         this.tables = tables;
@@ -146,6 +149,7 @@ public class DemoDataService {
         this.payItems = payItems;
         this.patterns = patterns;
         this.workHours = workHours;
+        this.holidayService = holidayService;
         this.forms = forms;
         this.audit = audit;
         this.accountAuto = accountAuto;
@@ -494,6 +498,15 @@ public class DemoDataService {
             return n == null || n == 0;
         }
 
+        boolean sameCalculation(PayItemStore.Row row, SaveRequest request) {
+            if (!row.use() || !row.covers(today) || !"PAY".equals(row.itemKind())
+                    || !row.calcMethod().equals(request.calcMethod())) {
+                return false;
+            }
+            return "WAGE".equals(row.calcMethod())
+                    || ("PREMIUM".equals(row.calcMethod()) && row.premiumKind().equals(request.premiumKind()));
+        }
+
         String payItems() {
             LocalDate from = LocalDate.of(2015, 1, 1);
             List<SaveRequest> items = List.of(
@@ -518,8 +531,10 @@ public class DemoDataService {
             List<String> failed = new ArrayList<>();
             List<String> kinds = jdbc.queryForList("SELECT kind_code FROM payroll_nontax_kind", String.class);
             List<String> missing = new ArrayList<>();
+            var existing = payItems.list(user);
             for (SaveRequest r : items) {
-                if (!itemMissing(r.itemCode())) {
+                // payroll_demo_seed.sql 등에서 다른 코드로 등록한 임금·가산수당도 한 번만 계산한다.
+                if (existing.stream().anyMatch(row -> row.itemCode().equals(r.itemCode()) || sameCalculation(row, r))) {
                     continue;
                 }
                 if (r.nontaxKind() != null && !kinds.contains(r.nontaxKind())) {
@@ -626,9 +641,7 @@ public class DemoDataService {
         }
 
         String punches() {
-            Set<LocalDate> holidays = new HashSet<>(jdbc.queryForList("SELECT holiday_date FROM holiday WHERE enter_cd = ?"
-                    + " AND holiday_date BETWEEN ? AND ?", LocalDate.class, enterCd, Date.valueOf(today.minusDays(PUNCH_DAYS)),
-                    Date.valueOf(today)));
+            Set<LocalDate> holidays = holidayService.holidayDates(enterCd, today.minusDays(PUNCH_DAYS), today);
             int rows = 0;
             for (Emp e : DemoDataSet.EMPS) {
                 Long empId = empIds.get(e.name());
