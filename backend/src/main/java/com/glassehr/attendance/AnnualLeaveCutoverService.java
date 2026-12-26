@@ -172,7 +172,7 @@ public class AnnualLeaveCutoverService implements AnnualLeaveCutover {
     @Transactional
     public void deleteOpening(AuthUser user, long empId) {
         String enterCd = user.enterCd();
-        employees.findByEnterCdAndEmpId(enterCd, empId).orElseThrow(() -> AttendanceException.notFound("사원이 없어요"));
+        employees.findForUpdate(enterCd, empId).orElseThrow(() -> AttendanceException.notFound("사원이 없어요"));
         Integer refs = jdbc.queryForObject("SELECT COUNT(*) FROM annual_leave_ledger WHERE enter_cd = ? AND emp_id = ?"
                 + " AND accrual_kind = 'OPENING' AND entry_type <> 'ACCRUAL'", Integer.class, enterCd, empId);
         if (refs != null && refs > 0) {
@@ -209,6 +209,11 @@ public class AnnualLeaveCutoverService implements AnnualLeaveCutover {
         String note = req.note() == null || req.note().isBlank() ? null : req.note().strip();
         if (note != null && note.length() > 500) {
             throw AttendanceException.badRequest("메모는 500자까지 넣을 수 있어요");
+        }
+        if (days.signum() > 0 && AnnualLeaveAllocator.pools(ledger.findEntries(enterCd, emp.getEmpId())).stream()
+                .anyMatch(p -> !AnnualLeaveLedgerService.OPENING.equals(p.accrualKind)
+                        && p.grantDate.isBefore(cut) && p.usableOn(cut) && p.remaining.signum() > 0)) {
+            throw AttendanceException.conflict("시작일 이전 발생분에 사용 가능한 연차가 남아 있어 도입 잔여를 넣을 수 없어요");
         }
         BasisSetting setting = ledger.findSetting(enterCd, cut);
         String basis = setting == null ? AnnualLeaveLedgerService.HIRE_DATE : setting.leaveBasis();

@@ -3,7 +3,9 @@ package com.glassehr.attendance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -121,5 +123,57 @@ class AnnualLeaveCutoverServiceTest {
                 AnnualLeaveCutoverService.BULK_MAX + 1, new AnnualLeaveCutoverService.OpeningRequest(1L, null, "1", null, null));
         assertThatThrownBy(() -> s.addOpenings(user, many)).isInstanceOf(AttendanceException.class);
         verify(ledger, never()).insert(any(), any());
+    }
+
+    private LedgerRow entry(String type, LocalDate grant, LocalDate last, long num, long den) {
+        return new LedgerRow(null, 1L, type, "HIRE_DATE", "ANNUAL", grant, grant, num, den,
+                grant, grant, last, "test", null, "hr", null);
+    }
+
+    @Test
+    void 시작일에_사용_가능한_기존_잔여가_있으면_단건과_일괄_모두_거절한다() {
+        LocalDate cut = LocalDate.of(2026, 6, 1);
+        LocalDate grant = LocalDate.of(2026, 1, 1);
+        AnnualLeaveCutoverService s = service(cut);
+        emp(1L, "S01", grant.minusYears(2), null);
+        var req = new AnnualLeaveCutoverService.OpeningRequest(1L, null, "7.5", null, null);
+        when(ledger.findEntries(C, 1L)).thenReturn(List.of(
+                entry("ACCRUAL", grant, cut, 15, 1), entry("USE", grant, cut, 15, 2)));
+
+        assertThatThrownBy(() -> s.addOpening(user, req)).isInstanceOf(AttendanceException.class)
+                .hasMessageContaining("시작일 이전 발생분");
+        assertThat(s.addOpenings(user, List.of(req)).get(0).ok()).isFalse();
+        verify(ledger, never()).insert(any(), any());
+    }
+
+    @Test
+    void 전부_사용하거나_기한이_지난_발생분과_시작일_당일_발생분은_입력을_막지_않는다() {
+        LocalDate cut = LocalDate.of(2026, 6, 1);
+        LocalDate grant = LocalDate.of(2026, 1, 1);
+        AnnualLeaveCutoverService s = service(cut);
+        emp(1L, "S01", grant.minusYears(2), null);
+        var req = new AnnualLeaveCutoverService.OpeningRequest(1L, null, "3", null, null);
+        when(ledger.findEntries(C, 1L)).thenReturn(List.of(
+                entry("ACCRUAL", grant, cut, 3, 1), entry("USE", grant, cut, 3, 1),
+                entry("ACCRUAL", grant.minusYears(1), cut.minusDays(1), 1, 1),
+                entry("ACCRUAL", cut, cut.plusMonths(1), 1, 1)));
+
+        assertThat(s.addOpenings(user, List.of(req)).get(0).ok()).isTrue();
+        verify(ledger).insert(eq(C), any());
+    }
+
+    @Test
+    void 삭제는_사원_잠금_후_참조를_검사하고_참조가_있으면_거절한다() {
+        AnnualLeaveCutoverService s = service(LocalDate.of(2026, 6, 1));
+        Employee e = emp(1L, "S01", LocalDate.of(2020, 1, 1), null);
+        when(employees.findForUpdate(C, 1L)).thenReturn(Optional.of(e));
+        when(jdbc.queryForObject(contains("COUNT"), eq(Integer.class), eq(C), eq(1L))).thenReturn(1);
+
+        assertThatThrownBy(() -> s.deleteOpening(user, 1L)).isInstanceOf(AttendanceException.class)
+                .hasMessageContaining("사용·소멸");
+        var order = inOrder(employees, jdbc);
+        order.verify(employees).findForUpdate(C, 1L);
+        order.verify(jdbc).queryForObject(contains("COUNT"), eq(Integer.class), eq(C), eq(1L));
+        verify(jdbc, never()).update(contains("DELETE"), eq(C), eq(1L));
     }
 }
