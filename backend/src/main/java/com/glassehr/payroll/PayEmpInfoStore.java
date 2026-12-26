@@ -162,6 +162,19 @@ public class PayEmpInfoStore {
         return query(INS, INS_MAP, enterCd, empId);
     }
 
+    /** 4대보험 적용 제외 판단용(#418): 생년월일과 주 소정근로시간(분, 없으면 null). 사원 마스터를 읽기만 한다. */
+    public record InsuranceProfile(long empId, LocalDate birthDate, Integer weeklyContractMinutes) {
+    }
+
+    public List<InsuranceProfile> insuranceProfiles(String enterCd) {
+        return jdbc.query("SELECT emp_id, birth_date, weekly_contract_minutes FROM employee WHERE enter_cd = ?",
+                (rs, n) -> {
+                    int weekly = rs.getInt(3);
+                    return new InsuranceProfile(rs.getLong(1), rs.getDate(2).toLocalDate(),
+                            rs.wasNull() ? null : weekly);
+                }, enterCd);
+    }
+
     public List<Account> accounts(String enterCd, Long empId) {
         return query(ACCT, ACCT_MAP, enterCd, empId);
     }

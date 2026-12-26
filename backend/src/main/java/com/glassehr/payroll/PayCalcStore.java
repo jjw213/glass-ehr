@@ -179,6 +179,32 @@ public class PayCalcStore {
                 }, enterCd, runId);
     }
 
+    /** 4대보험 결과 한 행(V145, #418). employeeAmount = premium + settleAmount(원장 정산). */
+    public record InsuranceRow(long empId, String insurance, long baseApplied, long premium, long settleAmount,
+            long employeeAmount, long employerAmount, boolean exempt, String basisText) {
+    }
+
+    /** pay_result 행을 넣은 뒤 부른다(FK). */
+    public void insertInsurances(String enterCd, long runId, List<InsuranceRow> rows) {
+        for (InsuranceRow i : rows) {
+            jdbc.update("INSERT INTO pay_result_insurance (enter_cd, run_id, emp_id, insurance, base_applied, premium,"
+                    + " settle_amount, employee_amount, employer_amount, exempt_yn, basis_text)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, runId, i.empId(), i.insurance(),
+                    i.baseApplied(), i.premium(), i.settleAmount(), i.employeeAmount(), i.employerAmount(),
+                    i.exempt() ? "Y" : "N", cut(i.basisText(), 1000));
+        }
+    }
+
+    public List<InsuranceRow> insurances(String enterCd, long runId) {
+        return jdbc.query("SELECT emp_id, insurance, base_applied, premium, settle_amount, employee_amount,"
+                + " employer_amount, exempt_yn, basis_text FROM pay_result_insurance WHERE enter_cd = ? AND run_id = ?"
+                + " ORDER BY emp_id, CASE insurance WHEN 'NATIONAL_PENSION' THEN 1 WHEN 'HEALTH' THEN 2"
+                + " WHEN 'LONG_TERM_CARE' THEN 3 WHEN 'EMPLOYMENT' THEN 4 ELSE 5 END",
+                (rs, n) -> new InsuranceRow(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getLong(4),
+                        rs.getLong(5), rs.getLong(6), rs.getLong(7), "Y".equals(rs.getString(8)), rs.getString(9)),
+                enterCd, runId);
+    }
+
     public List<WarningRow> warnings(String enterCd, long runId) {
         return jdbc.query("SELECT emp_id, seq, item_code, warn_code, message FROM pay_result_warning"
                 + " WHERE enter_cd = ? AND run_id = ? ORDER BY emp_id, seq",

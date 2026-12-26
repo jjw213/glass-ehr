@@ -54,6 +54,11 @@ export const INPUT_ITEMS: InputItem[] = [
   { code: 'HOLIDAY_EXCESS_MIN', label: '휴일근로(8시간 초과)', unit: 'MINUTE' },
   { code: 'COMP_LEAVE_EXPIRED_MIN', label: '보상휴가 기한 경과 미사용', unit: 'MINUTE' },
   { code: 'ANNUAL_LEAVE_UNUSED_DAY', label: '연차 미사용', unit: 'DAY' },
+  // 4대보험 정산 금액(#418): 근로자 공제에 더한다. 환급은 음수.
+  { code: 'NATIONAL_PENSION_SETTLE', label: '국민연금 정산', unit: null },
+  { code: 'HEALTH_SETTLE', label: '건강보험 정산', unit: null },
+  { code: 'LONG_TERM_CARE_SETTLE', label: '장기요양보험 정산', unit: null },
+  { code: 'EMPLOYMENT_SETTLE', label: '고용보험 정산', unit: null },
 ];
 export const itemLabel = (code: string) => INPUT_ITEMS.find((i) => i.code === code)?.label ?? code;
 export const UNIT_LABEL: Record<string, string> = { MINUTE: '분', DAY: '일', COUNT: '건' };
