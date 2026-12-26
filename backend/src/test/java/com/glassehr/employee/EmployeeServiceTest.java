@@ -348,22 +348,56 @@ class EmployeeServiceTest {
         long id = service.create("C001", regular(), HR).empId();
         LocalDate retire = LocalDate.of(2026, 12, 31);
         when(retention.retentionUntil(retire)).thenReturn(LocalDate.of(2031, 12, 31));
-        assertStatus(() -> service.retireByAppointment("C001", id, retire, null), HttpStatus.BAD_REQUEST);
+        assertStatus(() -> service.retireByAppointment("C001", id, retire, null, 7L), HttpStatus.BAD_REQUEST);
 
-        service.retireByAppointment("C001", id, retire, "VOLUNTARY");
+        service.retireByAppointment("C001", id, retire, "VOLUNTARY", 7L);
         assertThat(service.get("C001", id).retireDate()).isEqualTo(retire);
         // 같은 퇴직일이면 그대로(퇴직 처리 화면에서 먼저 넣은 경우), 다르면 409
-        service.retireByAppointment("C001", id, retire, "VOLUNTARY");
-        assertStatus(() -> service.retireByAppointment("C001", id, retire.minusDays(1), "VOLUNTARY"), HttpStatus.CONFLICT);
+        service.retireByAppointment("C001", id, retire, "VOLUNTARY", 8L);
+        assertStatus(() -> service.retireByAppointment("C001", id, retire.minusDays(1), "VOLUNTARY", 8L), HttpStatus.CONFLICT);
 
-        // 퇴직일이 다르면 되돌리지 않고, 같으면 퇴직일·사유·보존기한을 모두 비운다
-        service.undoRetirementByAppointment("C001", id, retire.minusDays(1));
+        // 기록을 채운 발령이 아니면 되돌리지 않고, 그 발령이면 퇴직일·사유·보존기한을 모두 비운다
+        service.undoRetirementByAppointment("C001", id, 8L);
         assertThat(service.get("C001", id).retireDate()).isEqualTo(retire);
-        service.undoRetirementByAppointment("C001", id, retire);
+        service.undoRetirementByAppointment("C001", id, 7L);
         EmployeeView v = service.get("C001", id);
         assertThat(v.retireDate()).isNull();
         assertThat(v.retireReasonCode()).isNull();
         assertThat(v.recordRetentionUntil()).isNull();
+    }
+
+    @Test
+    void 퇴직_API로_먼저_넣은_기록은_같은_날짜_퇴직_발령을_취소해도_남는다() {
+        long id = service.create("C001", regular(), HR).empId();
+        LocalDate retire = LocalDate.of(2026, 12, 31);
+        when(retention.retentionUntil(retire)).thenReturn(LocalDate.of(2031, 12, 31));
+        service.retire("C001", id, new RetirementRequest(retire, "VOLUNTARY", "개인 사정"));
+        service.retireByAppointment("C001", id, retire, "VOLUNTARY", 7L);
+        service.undoRetirementByAppointment("C001", id, 7L);
+        EmployeeView v = service.get("C001", id);
+        assertThat(v.retireDate()).isEqualTo(retire);
+        assertThat(v.retireReasonCode()).isEqualTo("VOLUNTARY");
+        assertThat(v.recordRetentionUntil()).isEqualTo(LocalDate.of(2031, 12, 31));
+        // 발령이 채우지 않은 기록에는 퇴직 처리 등록도 예전처럼 409
+        assertStatus(() -> service.retireForCase("C001", id, new RetirementRequest(retire, "VOLUNTARY", null)),
+                HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void 퇴직_발령이_채운_기록에는_퇴직_처리를_더할_수_있다() {
+        long id = service.create("C001", regular(), HR).empId();
+        LocalDate retire = LocalDate.of(2026, 12, 31);
+        when(retention.retentionUntil(retire)).thenReturn(LocalDate.of(2031, 12, 31));
+        service.retireByAppointment("C001", id, retire, "VOLUNTARY", 7L);
+        // 퇴직일이나 사유가 발령과 다르면 409
+        assertStatus(() -> service.retireForCase("C001", id, new RetirementRequest(retire.minusDays(1), "VOLUNTARY", null)),
+                HttpStatus.CONFLICT);
+        assertStatus(() -> service.retireForCase("C001", id, new RetirementRequest(retire, "DISMISSAL", null)),
+                HttpStatus.CONFLICT);
+        EmployeeView v = service.retireForCase("C001", id, new RetirementRequest(retire, "VOLUNTARY", "개인 사정"));
+        assertThat(v.retireDate()).isEqualTo(retire);
+        assertThat(v.recordRetentionUntil()).isEqualTo(LocalDate.of(2031, 12, 31));
+        assertThat(service.get("C001", id).retireReasonDetail()).isEqualTo("개인 사정");
     }
 
     @Test

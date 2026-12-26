@@ -678,8 +678,20 @@ class AppointmentServiceTest {
             AppointmentView v = s.create("C001", empId, retire("VOLUNTARY", null));
             s.confirm("C001", v.apptId());
             // 0 = 발령일이 퇴직일(마지막 근무일), 1 = 발령일부터 퇴직이라 퇴직일은 전날
-            org.mockito.Mockito.verify(hires).retireByAppointment("C001", empId, mode == 0 ? D : D.minusDays(1), "VOLUNTARY");
+            org.mockito.Mockito.verify(hires).retireByAppointment("C001", empId, mode == 0 ? D : D.minusDays(1), "VOLUNTARY",
+                    v.apptId());
         }
+    }
+
+    @Test
+    void 퇴직_발령_뒤에_같은_날_전보를_확정해도_다음_날은_퇴직이다() {
+        // 발령일이 퇴직일이면 퇴직은 다음 날 반영되므로, 같은 날 나중에 확정한 전보가 퇴직 상태를 덮어쓰지 않는다
+        emp(30, D);
+        service.confirm("C001", service.create("C001", 30, req("RETIREMENT", D, null, null, null)).apptId());
+        service.confirm("C001", service.create("C001", 30, req("TRANSFER", D, DEPT_B, null, null)).apptId());
+        assertThat(service.assignmentOn("C001", 30, D).deptId()).isEqualTo(DEPT_B);
+        assertThat(service.assignmentOn("C001", 30, D).empStatus()).isEqualTo(EmpStatus.ACTIVE);
+        assertThat(service.assignmentOn("C001", 30, D.plusDays(1)).empStatus()).isEqualTo(EmpStatus.RETIRED);
     }
 
     @Test
@@ -703,10 +715,11 @@ class AppointmentServiceTest {
     @Test
     void 퇴직일을_못_채운_예전_퇴직_발령은_매일_반영에서_채운다() {
         fake.retireReason("VOLUNTARY", "VOLUNTARY");
-        service.confirm("C001", service.create("C001", 1, retire("VOLUNTARY", null)).apptId());
+        long apptId = service.create("C001", 1, retire("VOLUNTARY", null)).apptId();
+        service.confirm("C001", apptId);
         com.glassehr.employee.EmployeeService hires = mock(com.glassehr.employee.EmployeeService.class);
         service.setHires(hires);
         service.syncEmployee("C001", 1);
-        org.mockito.Mockito.verify(hires).retireByAppointment("C001", 1L, D, "VOLUNTARY");
+        org.mockito.Mockito.verify(hires).retireByAppointment("C001", 1L, D, "VOLUNTARY", apptId);
     }
 }

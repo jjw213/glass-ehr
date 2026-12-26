@@ -124,6 +124,10 @@ public class Employee {
     @Column(name = "record_retention_until")
     private LocalDate recordRetentionUntil;
 
+    /** 퇴직 기록을 직접 채운 퇴직 발령(V140). 퇴직 처리 화면·퇴직 API 로 넣었거나 발령이 기존 기록을 재사용했으면 null. */
+    @Column(name = "retire_appt_id")
+    private Long retireApptId;
+
     // 시행령 제20조: 그 밖에 필요한 사항
     @Column(name = "other_note")
     private String otherNote;
@@ -218,10 +222,17 @@ public class Employee {
      */
     void retire(LocalDate retireDate, String reasonCode, String reasonDetail, LocalDate retentionUntil,
             LocalDateTime now) {
+        retire(retireDate, reasonCode, reasonDetail, retentionUntil, null, now);
+    }
+
+    /** 퇴직 기록. apptId 는 이 기록을 직접 채운 퇴직 발령(그 발령 취소만 되돌릴 수 있다, 2026-12-26). */
+    void retire(LocalDate retireDate, String reasonCode, String reasonDetail, LocalDate retentionUntil, Long apptId,
+            LocalDateTime now) {
         this.retireDate = retireDate;
         this.retireReasonCode = reasonCode;
         this.retireReasonDetail = reasonDetail;
         this.recordRetentionUntil = retentionUntil;
+        this.retireApptId = apptId;
         this.updatedAt = now;
     }
 
@@ -231,7 +242,12 @@ public class Employee {
         this.retireReasonCode = null;
         this.retireReasonDetail = null;
         this.recordRetentionUntil = null;
+        this.retireApptId = null;
         this.updatedAt = now;
+    }
+
+    public Long getRetireApptId() {
+        return retireApptId;
     }
 
     public String getEmpStatus() {

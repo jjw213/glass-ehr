@@ -189,7 +189,7 @@ class RetirementServiceTest {
         RetirementView v = service.register("C001", req(" VOLUNTARY ", null, null, null), "hr1");
 
         ArgumentCaptor<EmployeeDtos.RetirementRequest> sent = ArgumentCaptor.forClass(EmployeeDtos.RetirementRequest.class);
-        verify(employeeService).retire(eq("C001"), eq(1L), sent.capture());
+        verify(employeeService).retireForCase(eq("C001"), eq(1L), sent.capture());
         assertThat(sent.getValue().reasonCode()).isEqualTo("VOLUNTARY");
         assertThat(sent.getValue().retireDate()).isEqualTo(RETIRE);
         verify(checker, never()).check(any(), any(), any(), any());
@@ -238,7 +238,7 @@ class RetirementServiceTest {
         // 근로기준법 제26조·제27조: 예고일·서면통지일 없으면 400
         assertStatus(() -> service.register("C001", req("MGMT_DISMISSAL", null, RETIRE.minusDays(1), null), "hr1"),
                 HttpStatus.BAD_REQUEST);
-        verify(employeeService, never()).retire(any(), anyLong(), any());
+        verify(employeeService, never()).retireForCase(any(), anyLong(), any());
 
         when(checker.check(any(), any(), any(), any())).thenReturn(new Result(NoticeCheck.OK, 10, 30, null, List.of()));
         RetirementView v = service.register("C001",
@@ -280,7 +280,7 @@ class RetirementServiceTest {
                 HttpStatus.BAD_REQUEST);
         assertStatus(() -> service.register("C001", req("DISMISSAL", RETIRE.minusDays(1), null, null), "hr1"),
                 HttpStatus.BAD_REQUEST);
-        verify(employeeService, never()).retire(any(), anyLong(), any());
+        verify(employeeService, never()).retireForCase(any(), anyLong(), any());
     }
 
     @Test
@@ -290,7 +290,7 @@ class RetirementServiceTest {
                 HttpStatus.BAD_REQUEST);
         assertStatus(() -> service.register("C001", req("DISMISSAL", RETIRE, RETIRE.plusDays(1), null), "hr1"),
                 HttpStatus.BAD_REQUEST);
-        verify(employeeService, never()).retire(any(), anyLong(), any());
+        verify(employeeService, never()).retireForCase(any(), anyLong(), any());
     }
 
     @Test
@@ -311,7 +311,7 @@ class RetirementServiceTest {
         RetirementView v = service.register("C001", req("DISMISSAL", notice, RETIRE.minusDays(2), null), "hr1");
 
         InOrder order = inOrder(employeeService, checker);
-        order.verify(employeeService).retire(eq("C001"), eq(1L), any());
+        order.verify(employeeService).retireForCase(eq("C001"), eq(1L), any());
         order.verify(checker).check(HIRE, notice, RETIRE, null);
         assertThat(v.notice().check()).isEqualTo(NoticeCheck.SHORT);
         assertThat(v.notice().shortfallDays()).isEqualTo(7);

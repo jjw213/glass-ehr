@@ -101,8 +101,10 @@ final class AppointmentHistory {
         }
         HrAppointment lastOnOrBefore = null;
         for (HrAppointment a : active) {
-            // 퇴직 발령은 반영일이 발령일 다음 날일 수 있어 끝까지 본다(퇴직 뒤 발령은 막혀 있어 순서는 바뀌지 않는다)
-            if (!applyDate(a).isAfter(date)) {
+            // 퇴직 발령은 반영일이 발령일 다음 날일 수 있어 끝까지 보고, 반영일이 가장 늦은 발령을 고른다(같으면 나중 확정).
+            // 퇴직 발령(발령일이 퇴직일) 뒤에 같은 날 전보를 확정해도 다음 날은 퇴직 상태가 된다.
+            if (!applyDate(a).isAfter(date)
+                    && (lastOnOrBefore == null || !applyDate(a).isBefore(applyDate(lastOnOrBefore)))) {
                 lastOnOrBefore = a;
             }
         }

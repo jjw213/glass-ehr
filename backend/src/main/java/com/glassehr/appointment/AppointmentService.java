@@ -378,12 +378,11 @@ public class AppointmentService {
             // 2026-12-26: 퇴직 발령이 재직상태만 바꾸고 근로자 명부 퇴직일을 비워 두어, 퇴직일로 재직을 보는 조직도·인사정보에
             // 계속 재직으로 나왔다. 확정 때 법인 설정 기준으로 퇴직일·사유·보존기한을 함께 채우고, 취소 확정이면 되돌린다.
             if (link.isEmpty()) {
-                hires.retireByAppointment(enterCd, empId, retireDateOf(enterCd, a.getEffectiveDate()), a.getRetireReasonCode());
+                hires.retireByAppointment(enterCd, empId, retireDateOf(enterCd, a.getEffectiveDate()), a.getRetireReasonCode(),
+                        a.getApptId());
             } else {
-                HrAppointment original = load(enterCd, link.get().getOriginalApptId());
-                LocalDate d = original.getEffectiveDate();
-                hires.undoRetirementByAppointment(enterCd, empId, d);
-                hires.undoRetirementByAppointment(enterCd, empId, d.minusDays(1));
+                // 이 발령이 직접 채운 퇴직 기록만 되돌린다(먼저 있던 기록을 재사용했으면 그대로 둔다)
+                hires.undoRetirementByAppointment(enterCd, empId, link.get().getOriginalApptId());
             }
             e = lockEmployee(enterCd, empId);
         }
@@ -469,7 +468,7 @@ public class AppointmentService {
             Optional<HrAppointment> retired = history(e, null).retirement();
             if (retired.isPresent() && retired.get().getRetireReasonCode() != null) {
                 hires.retireByAppointment(enterCd, empId, retireDateOf(enterCd, retired.get().getEffectiveDate()),
-                        retired.get().getRetireReasonCode());
+                        retired.get().getRetireReasonCode(), retired.get().getApptId());
                 e = lockEmployee(enterCd, empId);
                 apply(e);
                 return true;

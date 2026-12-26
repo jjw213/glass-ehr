@@ -262,6 +262,39 @@ public class EmployeeService {
         if (e.isRetired()) {
             throw EmployeeException.conflict("이미 퇴직 처리된 사원이에요(퇴직일 " + e.getRetireDate() + ")");
         }
+        return record(e, req, null);
+    }
+
+    /**
+     * 퇴직 처리(체크리스트, #18) 등록용 근로자 명부 기록. 퇴직 발령 확정이 이미 같은 퇴직일로 기록했으면(발령이 직접 채운 기록)
+     * 그 기록을 유지하고 상세 사유만 보탠다(2026-12-26: 발령 확정 → 퇴직 처리 순서도 되게). 퇴직사유가 발령과 다르면 409.
+     * 그 밖에는 {@link #retire}와 같다.
+     */
+    @Transactional
+    public EmployeeView retireForCase(String enterCd, long empId, RetirementRequest req) {
+        Employee e = loadForUpdate(enterCd, empId);
+        if (e.isRetired() && e.getRetireApptId() != null && e.getRetireDate().equals(req.retireDate())) {
+            String reason = req.reasonCode().strip();
+            if (!reason.equals(e.getRetireReasonCode())) {
+                throw EmployeeException.conflict("퇴직 발령의 퇴직사유(" + e.getRetireReasonCode() + ")와 같은 사유로 등록해 주세요");
+            }
+            String detail = blankToNull(req.reasonDetail());
+            if (detail != null) {
+                e.retire(e.getRetireDate(), reason, detail, e.getRecordRetentionUntil(), e.getRetireApptId(), now());
+                employees.saveAndFlush(e);
+            }
+            return EmployeeView.of(e, rrns.masked(enterCd, empId).orElse(null));
+        }
+        if (e.isRetired()) {
+            throw EmployeeException.conflict("이미 퇴직 처리된 사원이에요(퇴직일 " + e.getRetireDate() + ")");
+        }
+        return record(e, req, null);
+    }
+
+    /** 근로자 명부 퇴직 기록(시행령 제20조 기재사항, 근로기준법 제42조 보존기한). apptId = 기록을 채운 퇴직 발령. */
+    private EmployeeView record(Employee e, RetirementRequest req, Long apptId) {
+        String enterCd = e.getEnterCd();
+        long empId = e.getEmpId();
         if (req.retireDate().isBefore(e.getHireDate())) {
             throw EmployeeException.badRequest("퇴직일은 입사일(" + e.getHireDate() + ") 이후여야 해요");
         }
@@ -275,7 +308,7 @@ public class EmployeeService {
                     "근로자 명부 보존 기간 기준값(legal_rate " + ex.itemCode() + ")이 " + req.retireDate()
                             + " 기준으로 등록되어 있지 않아 퇴직 처리를 할 수 없어요. 관리자에게 기준값 입력을 요청해 주세요");
         }
-        e.retire(req.retireDate(), reason, blankToNull(req.reasonDetail()), until, now());
+        e.retire(req.retireDate(), reason, blankToNull(req.reasonDetail()), until, apptId, now());
         employees.saveAndFlush(e);
         events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.EMPLOYEE_RETIRED, empId, empId));
         return EmployeeView.of(e, rrns.masked(enterCd, empId).orElse(null));
@@ -284,9 +317,10 @@ public class EmployeeService {
     /**
      * 퇴직 발령 확정으로 근로자 명부 퇴직일·사유·보존기한을 채운다(2026-12-26). 이미 같은 퇴직일로 퇴직 처리돼 있으면 그대로 두고,
      * 다른 퇴직일이면 409(퇴직 처리 화면에서 넣은 값과 어긋나지 않게). 퇴직사유는 근로자 명부 기재사항(시행령 제20조)이라 필수다.
+     * 직접 채운 경우에만 apptId 를 기록에 남겨, 그 발령 취소만 되돌리게 한다({@link #undoRetirementByAppointment}).
      */
     @Transactional
-    public void retireByAppointment(String enterCd, long empId, LocalDate retireDate, String reasonCode) {
+    public void retireByAppointment(String enterCd, long empId, LocalDate retireDate, String reasonCode, long apptId) {
         Employee e = loadForUpdate(enterCd, empId);
         if (e.isRetired()) {
             if (!e.getRetireDate().equals(retireDate)) {
@@ -298,17 +332,17 @@ public class EmployeeService {
         if (reasonCode == null || reasonCode.isBlank()) {
             throw EmployeeException.badRequest("퇴직 발령을 확정하려면 퇴직사유를 선택해 주세요(근로자 명부 기재사항)");
         }
-        retire(enterCd, empId, new RetirementRequest(retireDate, reasonCode, null));
+        record(e, new RetirementRequest(retireDate, reasonCode, null), apptId);
     }
 
     /**
-     * 퇴직 발령 취소 확정으로 그 발령이 채운 퇴직일을 되돌린다(2026-12-26). 퇴직일이 다르면(퇴직 처리 화면에서 따로 넣었으면)
-     * 건드리지 않는다. 퇴직 처리(체크리스트) 기록이 있는지는 호출자가 먼저 검사한다.
+     * 퇴직 발령 취소 확정으로 그 발령이 직접 채운 퇴직 기록을 되돌린다(2026-12-26). 퇴직 처리 화면·퇴직 API 로 먼저 넣은 기록을
+     * 발령이 재사용했으면(기록의 발령 ID 가 다르거나 없으면) 건드리지 않는다. 퇴직 처리(체크리스트) 기록이 있는지는 호출자가 먼저 검사한다.
      */
     @Transactional
-    public void undoRetirementByAppointment(String enterCd, long empId, LocalDate retireDate) {
+    public void undoRetirementByAppointment(String enterCd, long empId, long apptId) {
         Employee e = loadForUpdate(enterCd, empId);
-        if (retireDate.equals(e.getRetireDate())) {
+        if (e.isRetired() && Long.valueOf(apptId).equals(e.getRetireApptId())) {
             e.cancelRetirement(now());
             employees.saveAndFlush(e);
         }
