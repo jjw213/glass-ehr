@@ -4,11 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.glassehr.attendance.AnnualLeaveLedgerMapper.LedgerRow;
+import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.Permission;
 import com.glassehr.employee.EmployeeDtos.EmployeeCreateRequest;
 import com.glassehr.employee.EmployeeService;
 import com.glassehr.employee.RequestActor;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +41,9 @@ class AnnualLeaveLedgerOracleTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private AnnualLeaveCutoverService cutover;
 
     private long employee() {
         return employees.create("C001", new EmployeeCreateRequest("S01", "예시사원IT", "F", LocalDate.of(1880, 1, 1),
@@ -120,5 +127,41 @@ class AnnualLeaveLedgerOracleTest {
         assertThatThrownBy(() -> jdbc.update("INSERT INTO annual_leave_basis_setting (enter_cd, leave_basis,"
                 + " fiscal_year_start_mmdd, valid_from, created_by) VALUES ('C001', 'FISCAL_YEAR', '0229', DATE '2099-01-01', 'it')"))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void 시작일을_정하고_도입_시점_잔여_연차를_OPENING_으로_넣고_지운다() {
+        long emp = employee();   // 입사 2099-01-01
+        AuthUser hr = new AuthUser("T001", "C001", "C001", "it-hr", null, Set.of("HR"),
+                Set.of(Permission.LEAVE_GRANT_MANAGE), Set.of(), "127.0.0.1");
+        String empNo = jdbc.queryForObject("SELECT emp_no FROM employee WHERE enter_cd = 'C001' AND emp_id = ?",
+                String.class, emp);
+        LocalDate cut = LocalDate.of(2099, 6, 1);
+
+        AnnualLeaveCutoverService.CutoverView v = cutover.save(hr, new AnnualLeaveCutoverService.CutoverRequest(cut));
+        assertThat(v.cutoverDate()).isEqualTo(cut);
+        assertThat(v.source()).isEqualTo("SETTING");
+        assertThat(cutover.resolve("C001")).isEqualTo(cut);
+
+        List<AnnualLeaveCutoverService.OpeningResult> r = cutover.addOpenings(hr, List.of(
+                new AnnualLeaveCutoverService.OpeningRequest(null, empNo, "7.5", null, "IT")));
+        assertThat(r).singleElement().satisfies(x -> assertThat(x.ok()).as(x.message()).isTrue());
+        assertThat(mapper.findEntries("C001", emp)).singleElement().satisfies(x -> {
+            assertThat(x.accrualKind()).isEqualTo("OPENING");
+            assertThat(x.grantDate()).isEqualTo(LocalDate.of(2099, 5, 31));
+            assertThat(x.daysNum()).isEqualTo(15);
+            assertThat(x.daysDen()).isEqualTo(2);
+            assertThat(x.lastUsableDate()).isEqualTo(LocalDate.of(2100, 5, 31));
+        });
+        assertThat(cutover.openings(hr)).anyMatch(o -> o.empId() == emp && o.deletable() && o.days().equals("15/2"));
+        // 같은 사원 두 번은 안 되고, 잔여 연차가 있으면 시작일을 바꿀 수 없다
+        assertThat(cutover.addOpenings(hr, List.of(new AnnualLeaveCutoverService.OpeningRequest(emp, null, "1", null, null))))
+                .singleElement().satisfies(x -> assertThat(x.message()).contains("이미 잔여 연차"));
+        assertThatThrownBy(() -> cutover.save(hr, new AnnualLeaveCutoverService.CutoverRequest(cut.plusDays(1))))
+                .isInstanceOf(AttendanceException.class);
+
+        cutover.deleteOpening(hr, emp);
+        assertThat(mapper.findEntries("C001", emp)).isEmpty();
+        assertThat(cutover.save(hr, new AnnualLeaveCutoverService.CutoverRequest(null)).settingDate()).isNull();
     }
 }

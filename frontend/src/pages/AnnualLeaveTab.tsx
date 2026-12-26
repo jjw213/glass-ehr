@@ -7,6 +7,7 @@ import {
 import { daysText } from '../api/leaveGrants';
 import { Badge, Card, CardHead, Modal } from '../components/ui';
 import { Actions } from '../components/ui/Actions';
+import { AnnualLeaveCutoverCard } from './AnnualLeaveCutoverCard';
 
 const PAGE_SIZE = 50;
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -93,7 +94,8 @@ export function AnnualLeaveTab({ api, toast, canWrite = true }: {
 
   return (
     <>
-      <Card i={1}>
+      <AnnualLeaveCutoverCard api={api} toast={toast} canWrite={canWrite} onChanged={() => setReload((n) => n + 1)} />
+      <Card i={2}>
         <CardHead
           title="연차 반영 결과"
           sub="매일 배치가 근로기준법 제60조로 계산해 연차 원장에 반영한 결과예요. 보류·불일치·실패를 먼저 보여 줘요"

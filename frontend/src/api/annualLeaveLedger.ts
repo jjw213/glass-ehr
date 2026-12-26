@@ -33,10 +33,34 @@ export interface AnnualAccrual {
 }
 export interface AnnualLedgerView { empId: number; accruals: AnnualAccrual[]; entries: AnnualLedgerEntry[]; lastSync: SyncResult | null }
 
+/**
+ * 연차 자동 계산 시작일(도입일). source: SETTING 법인 설정 · MODULE 근태 모듈 사용 시작일 · NONE 없음(입사일부터 계산).
+ * 시작일 전 몫은 도입 시점 잔여 연차(OPENING)로 넣고, 시작일을 걸친 출근율 판단 기간은 시작일 전 평일을 출근으로 본다.
+ */
+export interface AnnualCutover {
+  cutoverDate: string | null; source: 'SETTING' | 'MODULE' | 'NONE'; settingDate: string | null;
+  moduleStartDate: string | null; openingCount: number;
+}
+/** 도입 시점 잔여 연차 한 사람. deletable = 아직 사용·소멸이 붙지 않음. */
+export interface AnnualOpening {
+  empId: number; empNo: string; empName: string; days: string; grantDate: string; lastUsableDate: string;
+  note: string | null; createdBy: string; createdAt: string | null; deletable: boolean;
+}
+/** 잔여 연차 넣기. 사원은 empId 또는 empNo. days 는 "15"·"7.5"·"11/6". 기한을 비우면 시작일부터 1년. */
+export interface AnnualOpeningInput { empId?: number; empNo?: string; days: string; lastUsableDate?: string | null; note?: string | null }
+export interface AnnualOpeningResult { empNo: string | null; empId: number | null; ok: boolean; message: string | null }
+
 export interface AnnualLeaveLedgerApi {
   syncResults(q: { status: SyncFilter; page: number; size: number }): Promise<SyncResultPage>;
   ledger(empId: number): Promise<AnnualLedgerView>;
   sync(empId: number): Promise<SyncResult>;
+  cutover(): Promise<AnnualCutover>;
+  /** null 이면 법인 설정을 지워 근태 모듈 사용 시작일을 쓴다. */
+  saveCutover(cutoverDate: string | null): Promise<AnnualCutover>;
+  openings(): Promise<AnnualOpening[]>;
+  addOpening(input: AnnualOpeningInput): Promise<AnnualOpening>;
+  addOpenings(rows: AnnualOpeningInput[]): Promise<AnnualOpeningResult[]>;
+  deleteOpening(empId: number): Promise<void>;
 }
 
 const BASE = '/attendance/annual-leave-ledger';
@@ -44,7 +68,32 @@ export const httpAnnualLeaveLedgerApi: AnnualLeaveLedgerApi = {
   syncResults: (q) => call('GET', `${BASE}/sync-results?status=${q.status}&page=${q.page}&size=${q.size}`),
   ledger: (empId) => call('GET', `${BASE}/${empId}`),
   sync: (empId) => call('POST', `${BASE}/${empId}/sync`),
+  cutover: () => call('GET', `${BASE}/cutover`),
+  saveCutover: (cutoverDate) => call('PUT', `${BASE}/cutover`, { cutoverDate }),
+  openings: () => call('GET', `${BASE}/openings`),
+  addOpening: (input) => call('POST', `${BASE}/openings`, input),
+  addOpenings: (rows) => call('POST', `${BASE}/openings/bulk`, rows),
+  deleteOpening: (empId) => call('DELETE', `${BASE}/openings/${empId}`),
 };
+
+/**
+ * 엑셀에서 복사해 붙여 넣은 줄 → 잔여 연차 행. 한 줄 = "사번 [탭·쉼표] 잔여일수 [사용 기한 YYYY-MM-DD] [메모]".
+ * 첫 줄이 머리글(사번)이면 건너뛴다. 형식이 틀린 줄은 errors 에 줄 번호와 함께 남긴다.
+ */
+export function parseOpeningPaste(text: string): { rows: AnnualOpeningInput[]; errors: string[] } {
+  const rows: AnnualOpeningInput[] = [];
+  const errors: string[] = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    const cells = line.split(line.includes('\t') ? '\t' : ',').map((c) => c.trim());
+    if (i === 0 && /사번|emp/i.test(cells[0] ?? '')) return;
+    const [empNo, days, last, ...rest] = cells;
+    if (!empNo || !days) { errors.push(`${i + 1}번째 줄: 사번과 잔여 일수를 넣어 주세요`); return; }
+    if (last && !/^\d{4}-\d{2}-\d{2}$/.test(last)) { errors.push(`${i + 1}번째 줄: 사용 기한은 YYYY-MM-DD 로 넣어 주세요`); return; }
+    rows.push({ empNo, days, lastUsableDate: last || null, note: rest.join(' ').trim() || null });
+  });
+  return { rows, errors };
+}
 
 export const SYNC_FILTERS: { value: SyncFilter; label: string }[] = [
   { value: 'ISSUES', label: '확인 필요(보류·불일치·실패)' },
@@ -79,6 +128,7 @@ export function syncReasons(r: SyncResult): string[] {
 export const LEAVE_BASIS_LABEL: Record<LeaveBasis, string> = { HIRE_DATE: '입사일 기준', FISCAL_YEAR: '회계연도 기준' };
 export const ACCRUAL_KIND_LABEL: Record<string, string> = {
   MONTHLY_FIRST_YEAR: '1년 미만 월 단위', ANNUAL: '연 단위', MONTHLY_LOW_ATTENDANCE: '출근율 80% 미만 월 단위', PRORATED: '비례 발생',
+  OPENING: '도입 시점 잔여',
 };
 export const ANNUAL_ENTRY_LABEL: Record<AnnualEntryType, string> = { ACCRUAL: '발생', USE: '사용', EXPIRE: '소멸', SETTLEMENT: '퇴직 정산' };
 export const accrualKindText = (k: string | null) => (k ? ACCRUAL_KIND_LABEL[k] ?? k : '');
@@ -86,9 +136,41 @@ export const accrualKindText = (k: string | null) => (k ? ACCRUAL_KIND_LABEL[k] 
 /** 화면 테스트·VITE_API=mock 용 가짜 백엔드. syncOutcome 이 있으면 다시 반영 결과를 그것으로 바꾼다. */
 export function createMockAnnualLeaveLedgerApi(opts: {
   results?: SyncResult[]; ledgers?: Record<number, AnnualLedgerView>; syncOutcome?: Record<number, Partial<SyncResult>>;
+  cutover?: Partial<AnnualCutover>; openings?: AnnualOpening[];
+  /** 잔여 연차를 넣을 수 있는 사원(사번 → 사번·이름·입사일). 없으면 결과 목록의 사원, 입사일 2020-01-01. */
+  employees?: { empId: number; empNo: string; empName: string; hireDate: string }[];
 } = {}): AnnualLeaveLedgerApi {
   let results = structuredClone(opts.results ?? DEMO_RESULTS);
   const ledgers = structuredClone(opts.ledgers ?? DEMO_LEDGERS);
+  const moduleStart = opts.cutover?.moduleStartDate === undefined ? '2026-01-01' : opts.cutover.moduleStartDate;
+  let setting: string | null = opts.cutover?.settingDate ?? null;
+  let openings: AnnualOpening[] = structuredClone(opts.openings ?? []);
+  const emps = opts.employees ?? results.map((r) => ({ empId: r.empId, empNo: r.empNo, empName: r.empName, hireDate: '2020-01-01' }));
+  const cutView = (): AnnualCutover => {
+    const eff = setting ?? moduleStart;
+    return { cutoverDate: eff, source: setting ? 'SETTING' : moduleStart ? 'MODULE' : 'NONE', settingDate: setting,
+      moduleStartDate: moduleStart, openingCount: openings.length };
+  };
+  const shift = (d: string, days: number) => {
+    const t = new Date(`${d}T00:00:00Z`);
+    t.setUTCDate(t.getUTCDate() + days);
+    return t.toISOString().slice(0, 10);
+  };
+  const add = (input: AnnualOpeningInput): AnnualOpening => {
+    const cut = cutView().cutoverDate;
+    if (!cut) throw new ApiError(400, '연차 자동 계산 시작일을 먼저 정해 주세요');
+    const e = emps.find((x) => (input.empId != null ? x.empId === input.empId : x.empNo === input.empNo));
+    if (!e) throw new ApiError(404, `사번이 없어요: ${input.empNo ?? input.empId}`);
+    if (e.hireDate >= cut) throw new ApiError(400, '시작일 뒤에 입사한 사원이라 연차가 자동으로 계산돼요');
+    if (!/^(\d{1,3}(\.\d{1,2})?|\d{1,4}\s*\/\s*\d{1,4})$/.test(input.days.trim())) throw new ApiError(400, '잔여 일수는 15, 7.5, 11/6 처럼 넣어 주세요');
+    if (openings.some((o) => o.empId === e.empId)) throw new ApiError(409, `이미 잔여 연차를 넣은 사원이에요(${e.empNo}). 지우고 다시 넣어 주세요`);
+    const last = input.lastUsableDate || shift(`${Number(cut.slice(0, 4)) + 1}${cut.slice(4)}`, -1);
+    if (last < cut) throw new ApiError(400, `사용 기한은 시작일(${cut}) 이후여야 해요`);
+    const o: AnnualOpening = { empId: e.empId, empNo: e.empNo, empName: e.empName, days: input.days.trim(), grantDate: shift(cut, -1),
+      lastUsableDate: last, note: input.note?.trim() || null, createdBy: 'admin', createdAt: '2026-12-26T10:00:00', deletable: true };
+    openings = [...openings, o].sort((a, b) => a.empNo.localeCompare(b.empNo));
+    return o;
+  };
   const find = (empId: number) => {
     const r = results.find((x) => x.empId === empId);
     if (!r) throw new ApiError(404, '사원이 없어요');
@@ -112,6 +194,34 @@ export function createMockAnnualLeaveLedgerApi(opts: {
         ...(opts.syncOutcome?.[empId] ?? {}) };
       results = results.map((x) => (x.empId === empId ? next : x));
       return structuredClone(next);
+    },
+    async cutover() { return cutView(); },
+    async saveCutover(date) {
+      const nextEff = date ?? moduleStart;
+      if (openings.length > 0 && nextEff !== cutView().cutoverDate) {
+        throw new ApiError(409, '도입 시점 잔여 연차가 있어서 시작일을 바꿀 수 없어요. 잔여 연차를 먼저 지워 주세요');
+      }
+      setting = date;
+      return cutView();
+    },
+    async openings() { return structuredClone(openings); },
+    async addOpening(input) { return structuredClone(add(input)); },
+    async addOpenings(rows) {
+      if (rows.length === 0) throw new ApiError(400, '넣을 행이 없어요');
+      return rows.map((r) => {
+        try {
+          const o = add(r);
+          return { empNo: o.empNo, empId: o.empId, ok: true, message: null };
+        } catch (e) {
+          return { empNo: r.empNo ?? null, empId: r.empId ?? null, ok: false, message: e instanceof Error ? e.message : '실패' };
+        }
+      });
+    },
+    async deleteOpening(empId) {
+      const o = openings.find((x) => x.empId === empId);
+      if (!o) throw new ApiError(404, '도입 시점 잔여 연차가 없어요');
+      if (!o.deletable) throw new ApiError(409, '이미 사용·소멸이 기록된 잔여 연차라 지울 수 없어요');
+      openings = openings.filter((x) => x.empId !== empId);
     },
   };
 }

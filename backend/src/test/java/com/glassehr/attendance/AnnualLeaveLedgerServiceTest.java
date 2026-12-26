@@ -285,4 +285,77 @@ class AnnualLeaveLedgerServiceTest {
         assertThat(AnnualLeaveLedgerService.hireFiscalYearStart(LocalDate.of(2025, 4, 1), apr))
                 .isEqualTo(LocalDate.of(2025, 4, 1));
     }
+
+    // ───── 연차 자동 계산 시작일(도입일, AnnualLeaveCutover) ─────
+
+    private AnnualLeaveLedgerService withCutover(LocalDate cut) {
+        return new AnnualLeaveLedgerService(mapper, employees, source, rates, new NoApprovedLeaveProvider(),
+                Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneId.of("Asia/Seoul")), enterCd -> cut);
+    }
+
+    @Test
+    void 시작일_전_입사자는_시작일부터만_집계를_읽고_시작일_전_발생은_만들지_않는다() {
+        employee(LocalDate.of(2018, 1, 2), null);
+        attendance(Set.of(), List.of());   // 시작일 뒤 집계: 1/1 휴일뿐(소정근로일 없음)
+
+        AnnualLeaveLedgerService.Outcome o = withCutover(LocalDate.of(2026, 1, 1)).sync(C, EMP, LocalDate.of(2026, 3, 1));
+
+        assertThat(o.status()).isEqualTo("DONE");
+        verify(source).load(C, EMP, LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 28));
+        List<LedgerRow> rows = inserted(1);
+        // 2025-01-02~2026-01-01 판단 기간: 시작일 전 평일은 출근으로 봐 출근율 충족 → 1/2 연 단위 발생
+        assertThat(rows.get(0).accrualKind()).isEqualTo("ANNUAL");
+        assertThat(rows.get(0).grantDate()).isEqualTo(LocalDate.of(2026, 1, 2));
+        assertThat(rows).noneMatch(r -> r.grantDate().isBefore(LocalDate.of(2026, 1, 1)));
+    }
+
+    @Test
+    void 시작일이_입사일보다_앞이면_예전처럼_입사일부터_계산한다() {
+        employee(LocalDate.of(2025, 1, 1), null);
+        attendance(Set.of(), List.of());
+
+        AnnualLeaveLedgerService.Outcome o = withCutover(LocalDate.of(2024, 6, 1)).sync(C, EMP, LocalDate.of(2025, 3, 2));
+
+        assertThat(o.accruals()).isEqualTo(2);
+        verify(source).load(C, EMP, LocalDate.of(2025, 1, 1), LocalDate.of(2025, 3, 1));
+    }
+
+    @Test
+    void 도입_시점_잔여_연차와_시작일_전_발생은_불일치로_알리지_않고_기한이_지나면_소멸한다() {
+        employee(LocalDate.of(2018, 1, 2), null);
+        attendance(Set.of(), List.of());
+        when(mapper.findEntries(C, EMP)).thenReturn(List.of(
+                new LedgerRow(1L, EMP, "ACCRUAL", "HIRE_DATE", "OPENING", LocalDate.of(2025, 12, 31),
+                        LocalDate.of(2025, 12, 31), 15, 2, LocalDate.of(2025, 12, 31), LocalDate.of(2025, 12, 31),
+                        LocalDate.of(2026, 1, 31), "도입 시점 잔여", null, "hr", null),
+                new LedgerRow(2L, EMP, "ACCRUAL", "HIRE_DATE", "ANNUAL", LocalDate.of(2025, 1, 2),
+                        LocalDate.of(2025, 1, 2), 15, 1, LocalDate.of(2024, 1, 2), LocalDate.of(2025, 1, 1),
+                        LocalDate.of(2026, 1, 1), "x", null, "t", null)));
+
+        AnnualLeaveLedgerService.Outcome o = withCutover(LocalDate.of(2026, 1, 1)).sync(C, EMP, LocalDate.of(2026, 3, 1));
+
+        assertThat(o.conflicts()).isEmpty();
+        List<LedgerRow> rows = inserted(3);
+        assertThat(rows).filteredOn(r -> r.entryType().equals("EXPIRE"))
+                .extracting(LedgerRow::accrualKind).containsExactlyInAnyOrder("OPENING", "ANNUAL");
+        assertThat(rows).filteredOn(r -> r.entryType().equals("EXPIRE") && r.accrualKind().equals("OPENING"))
+                .singleElement().satisfies(r -> {
+                    assertThat(r.daysNum()).isEqualTo(15);
+                    assertThat(r.daysDen()).isEqualTo(2);
+                    assertThat(r.entryDate()).isEqualTo(LocalDate.of(2026, 2, 1));
+                });
+    }
+
+    @Test
+    void 시작일_전_평일만_출근한_소정근로일로_더한다() {
+        Attendance base = new Attendance(Set.of(LocalDate.of(2026, 1, 5)), Set.of(LocalDate.of(2026, 1, 5)), List.of());
+        Attendance a = AnnualLeaveCutover.assumePresentBefore(base, LocalDate.of(2025, 12, 26), LocalDate.of(2025, 12, 31));
+
+        // 12/26(금), 12/29~31(월~수). 12/27·28 주말은 빼고, 시작일 뒤 결근은 그대로
+        assertThat(a.scheduledWorkDays()).containsExactlyInAnyOrder(LocalDate.of(2025, 12, 26), LocalDate.of(2025, 12, 29),
+                LocalDate.of(2025, 12, 30), LocalDate.of(2025, 12, 31), LocalDate.of(2026, 1, 5));
+        assertThat(a.absentDays()).containsExactly(LocalDate.of(2026, 1, 5));
+        assertThat(AnnualLeaveCutover.assumePresentBefore(base, LocalDate.of(2026, 1, 1), LocalDate.of(2025, 12, 31)))
+                .isSameAs(base);
+    }
 }

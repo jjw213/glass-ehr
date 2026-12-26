@@ -946,6 +946,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V141__payroll_input_days.sql"))
                     .execute(dataSource);
         }
+        Integer cutover = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'ANNUAL_LEAVE_CUTOVER'",
+                Integer.class);
+        if (cutover == null || cutover == 0) {
+            // 연차 자동 계산 시작일·도입 시점 잔여 연차(OPENING)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V142__annual_leave_cutover.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
