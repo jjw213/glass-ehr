@@ -88,8 +88,15 @@ class EmployeeSchemaScriptTest {
 
     @Test
     void 사번_마스킹_규칙은_DB와_코드가_같다() throws IOException {
-        assertThat(ddl()).contains("REGEXP_LIKE(emp_no, '" + EmpNoGenerator.EMP_NO_PATTERN + "', 'c')");
+        // V009 의 처음 형식(S01-2026-001)은 V143 이 법인별 사번 규칙으로 풀었다
         assertThat(ddl()).contains("emp_no                  VARCHAR2(12 CHAR)");
+        String v143 = new String(getClass().getResourceAsStream("/db/oracle/V143__emp_no_rule.sql").readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(v143).contains("REGEXP_LIKE(emp_no, '^[A-Za-z0-9][A-Za-z0-9._-]*$', 'c') AND LENGTH(emp_no) >= 2")
+                .contains("MODIFY (emp_no VARCHAR2(20 CHAR))").doesNotContain("{");
+        assertThat("S01-2026-001").matches(EmpNoGenerator.EMP_NO_PATTERN);
+        assertThat("2026001").matches(EmpNoGenerator.EMP_NO_PATTERN);
+        assertThat("-2026").doesNotMatch(EmpNoGenerator.EMP_NO_PATTERN);
         Matcher m = Pattern.compile("REGEXP_LIKE\\(rrn_masked, '([^']+)', 'c'\\)").matcher(ddl());
         assertThat(m.find()).isTrue();
         assertThat(Rrn.parse("000000-0000001").masked()).matches(m.group(1));

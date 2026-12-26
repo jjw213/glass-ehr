@@ -16,6 +16,8 @@ import {
   ACCENT_SETTING_KEY, ON_ACCENT_LIGHT, backgroundApi, hexToRgb, onAccent, rgbToHex, type BackgroundApi,
 } from '../api/display';
 import { useData, useStore } from '../state/store';
+import { empNoRuleApi, type EmpNoRuleApi } from '../api/empNoRule';
+import { EmpNoRuleCard } from './EmpNoRuleCard';
 
 /**
  * 시스템관리 > 회사 설정 (#131). 지금 로그인한 법인의 운영 설정(상시근로자 수·알림 일수·주 52시간 근접 기준)을
@@ -36,7 +38,7 @@ export function EnterSettingsPage() {
     );
   }
   return (
-    <EnterSettingManager api={enterSettingApi} toast={toast} imageApi={enterImageApi}
+    <EnterSettingManager api={enterSettingApi} toast={toast} imageApi={enterImageApi} empNoApi={empNoRuleApi}
       photoApi={backgroundApi} onPhotoChanged={() => void refreshDisplay()}
       tenantApi={canManageEnterCompanies(me.permissions) ? tenantSettingApi : undefined} />
   );
@@ -141,6 +143,7 @@ export function TenantSettingCard({ api, toast }: { api: TenantSettingApi; toast
 }
 
 /** 설정 묶음 말고 나눠 보기 쪽 이름(회사 설정 나눠 보기, 2026-12-26). */
+const PAGE_EMP_NO = '사번 규칙';
 const PAGE_IMAGE = '회사 이미지';
 const PAGE_PHOTO = '배경 사진';
 const PAGE_TENANT = '고객사 설정';
@@ -167,8 +170,10 @@ function writeGroupParam(group: string) {
  * 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. tenantApi 가 있으면(그룹 관리자) 고객사 설정도 보인다.
  * imageApi 가 있으면 회사 이미지(로고·직인, #370) 묶음도 보인다.
  */
-export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi, onPhotoChanged }: {
+export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi, onPhotoChanged, empNoApi }: {
   api: EnterSettingApi; toast: (text: string) => void; tenantApi?: TenantSettingApi; imageApi?: EnterImageApi;
+  /** 사번 규칙(V143). 있으면 '사번 규칙' 묶음이 보인다. */
+  empNoApi?: EmpNoRuleApi;
   /** 회사 배경 사진(#391). 바꾸면 onPhotoChanged 로 내 화면도 다시 받는다. */
   photoApi?: BackgroundApi; onPhotoChanged?: () => void;
 }) {
@@ -235,8 +240,9 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
   const groups = useMemo(() => (settings ? [...new Set(settings.map((s) => s.group))] : []), [settings]);
   const pages = useMemo(() => [
     ...groups,
+    ...(empNoApi ? [PAGE_EMP_NO] : []),
     ...(imageApi ? [PAGE_IMAGE] : []), ...(photoApi ? [PAGE_PHOTO] : []), ...(tenantApi ? [PAGE_TENANT] : []), PAGE_HISTORY,
-  ], [groups, imageApi, photoApi, tenantApi]);
+  ], [groups, imageApi, photoApi, tenantApi, empNoApi]);
   const [page, setPageState] = useState<string | null>(readGroupParam);
   const current = page !== null && pages.includes(page) ? page : pages[0];
   const index = pages.indexOf(current);
@@ -315,6 +321,8 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
         )}
       </Card>
       </div>
+
+      {empNoApi && <div hidden={!showPage(PAGE_EMP_NO)}><EmpNoRuleCard api={empNoApi} toast={toast} /></div>}
 
       {imageApi && <div hidden={!showPage(PAGE_IMAGE)}><EnterImageCard api={imageApi} toast={toast} /></div>}
 
