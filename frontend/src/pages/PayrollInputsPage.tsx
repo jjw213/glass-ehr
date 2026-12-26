@@ -3,7 +3,7 @@ import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, Modal, MonthField, PageHead, Segmented, cx } from '../components/ui';
 import {
   INPUT_ITEMS, REASON_MAX, SOURCE_LABEL, STAGE_LABEL, UNIT_LABEL, dashMonth, itemLabel, payrollInputApi, sourceKind, validateManual, valueText,
-  type CollectResult, type InputItem, type ManualForm, type PayrollInputApi, type PayrollInputRow, type PeriodView, type SourceKind,
+  type AnnualLeaveCollectResult, type CollectResult, type InputItem, type ManualForm, type PayrollInputApi, type PayrollInputRow, type PeriodView, type SourceKind,
 } from '../api/payrollInputs';
 import type { EmployeeSummary } from '../api/employees';
 import { itemsForMonth, KIND_LABEL, payItemApi, type PayItem, type PayItemApi } from '../api/payItems';
@@ -102,7 +102,7 @@ export function PayrollInputLedger({
   const [cancelReason, setCancelReason] = useState('');
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [collected, setCollected] = useState<CollectResult | null>(null);
+  const [collected, setCollected] = useState<{ title: string; r: CollectResult | AnnualLeaveCollectResult } | null>(null);
   const [masterItems, setMasterItems] = useState<PayItem[]>([]);
 
   useEffect(() => {
@@ -160,7 +160,8 @@ export function PayrollInputLedger({
       const byItem = m.get(r.empId) ?? new Map();
       const t = byItem.get(r.itemCode) ?? { amount: r.amount == null ? null : 0, quantity: r.quantity == null ? null : 0, unit: r.unit };
       if (r.amount != null) t.amount = (t.amount ?? 0) + r.amount;
-      if (r.quantity != null) t.quantity = (t.quantity ?? 0) + r.quantity;
+      // 분수 일수(#426)는 표시용 합계만 소수로 더한다(급여 계산은 서버가 분수로 정확히 한다).
+      if (r.quantity != null) t.quantity = (t.quantity ?? 0) + r.quantity / (r.quantityDen && r.quantityDen > 1 ? r.quantityDen : 1);
       byItem.set(r.itemCode, t);
       m.set(r.empId, byItem);
     }
@@ -224,17 +225,30 @@ export function PayrollInputLedger({
     setBusy(true);
     try {
       const r = await api.collectCompLeave(month);
-      setCollected(r);
+      setCollected({ title: '보상휴가 기한 경과분 반영', r });
       setReload((n) => n + 1);
     } catch (err) {
       fail(err, '보상휴가 기한 경과분을 반영하지 못했어요');
     } finally { setBusy(false); }
   };
 
-  const collectText = (r: CollectResult) => {
+  /** #426: 소멸 연차(근로기준법 제61조 촉진 완료분 제외)·퇴직 잔여 연차 일수를 원장에 넣는다. 금액은 급여 계산이 낸다. */
+  const collectAnnual = async () => {
+    setBusy(true);
+    try {
+      const r = await api.collectAnnualLeave(month);
+      setCollected({ title: '연차 미사용 일수 반영', r });
+      setReload((n) => n + 1);
+    } catch (err) {
+      fail(err, '연차 미사용 일수를 반영하지 못했어요');
+    } finally { setBusy(false); }
+  };
+
+  const collectText = ({ title, r }: { title: string; r: CollectResult | AnnualLeaveCollectResult }) => {
     const parts = Object.entries(OUTCOME_LABEL).filter(([k]) => (r.outcomes[k] ?? 0) > 0).map(([k, l]) => `${l} ${r.outcomes[k]}건`);
     if (r.skippedPosted > 0) parts.push(`다른 달에 이미 반영 ${r.skippedPosted}건`);
-    return `보상휴가 기한 경과분 반영(기준일 ${r.asOf}): ${parts.length ? parts.join(' · ') : '반영할 건이 없어요'}`;
+    if ('promotionExempt' in r && r.promotionExempt > 0) parts.push(`사용 촉진 완료로 제외 ${r.promotionExempt}건(근로기준법 제61조)`);
+    return `${title}(기준일 ${r.asOf}): ${parts.length ? parts.join(' · ') : '반영할 건이 없어요'}`;
   };
 
   const set = (patch: Partial<ManualForm>) => setForm((f) => (f ? { ...f, ...patch } : f));
@@ -255,6 +269,7 @@ export function PayrollInputLedger({
             <Actions primary={canWrite && <button type="button" className="btn btn--primary" disabled={locked || busy} onClick={openForm}><LuPlus /> 수기 입력</button>}>
               <button type="button" className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로고침"><LuRefreshCw /></button>
               {canWrite && <button type="button" className="glass pill" disabled={locked || busy} onClick={() => void collect()}>보상휴가 기한 경과분 반영</button>}
+              {canWrite && <button type="button" className="glass pill" disabled={locked || busy} onClick={() => void collectAnnual()}>연차 미사용 일수 반영</button>}
             </Actions>
           }
         />
@@ -375,8 +390,9 @@ export function PayrollInputLedger({
             </label>
             <label className="field">
               <span className="field__label">수량{formItem?.unit ? `(${UNIT_LABEL[formItem.unit] ?? formItem.unit})` : ''}</span>
-              <input className="input" inputMode="numeric" value={form.quantity} onChange={(e) => set({ quantity: e.target.value })} />
+              <input className="input" inputMode={formItem?.unit === 'DAY' ? 'decimal' : 'numeric'} value={form.quantity} onChange={(e) => set({ quantity: e.target.value })} />
             </label>
+            {formItem?.unit === 'DAY' && <p className="muted sm">일수는 1.5 같은 소수나 11/6 같은 분수로도 넣을 수 있어요(근태를 쓰지 않으면 연차 미사용 일수를 여기서 넣어요).</p>}
             <p className="muted sm">금액과 수량 중 항목에 맞는 하나만 입력해요. 같은 사원·항목·월의 수기 값이 있으면 새 값으로 바뀌어요.{form.retro ? ' 소급 조정은 음수(차감)도 넣을 수 있어요.' : ''}</p>
             <label className="field">
               <span className="field__label">근거</span>

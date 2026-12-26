@@ -11,18 +11,28 @@ import { httpEmployeeApi, type EmployeeSummary } from './employees';
 export type InputSource = 'ATTENDANCE' | 'COMP_LEAVE' | 'REQUEST' | 'WELFARE' | 'MANUAL' | 'FILE';
 export type InputStatus = 'ACTIVE' | 'CANCELLED';
 
-/** payMonth 는 YYYYMM. 금액 항목이면 amount(원), 수량 항목이면 quantity + unit. */
+/**
+ * payMonth 는 YYYYMM. 금액 항목이면 amount(원), 수량 항목이면 quantity + unit.
+ * quantityDen 은 수량 분모(#426 V141, 기본 1): 연차 일수는 분수라 수량 = quantity ÷ quantityDen. 옛 응답은 없음(= 1).
+ */
 export interface PayrollInputRow {
   inputId: number; empId: number; payMonth: string; itemCode: string; amount: number | null; quantity: number | null;
-  unit: string | null; sourceType: InputSource; sourceRef: string; reason: string | null; status: InputStatus;
+  quantityDen?: number; unit: string | null; sourceType: InputSource; sourceRef: string; reason: string | null; status: InputStatus;
   createdBy: string; createdAt: string | null; cancelledBy: string | null; cancelledAt: string | null; cancelReason: string | null;
 }
 
-/** originalMonth 가 있으면 그 달에 대한 소급 조정(귀속월보다 앞). value 는 항목 단위 정수(금액이면 원). */
-export interface ManualRequest { empId: number; payMonth: string; itemCode: string; value: number; originalMonth: string | null; reason: string }
+/**
+ * originalMonth 가 있으면 그 달에 대한 소급 조정(귀속월보다 앞). value 는 항목 단위 정수(금액이면 원).
+ * valueDen 은 일(DAY) 항목의 분수 분모(#426, 예: 1.5일 = value 3, valueDen 2). 정수 값이면 보내지 않는다.
+ */
+export interface ManualRequest {
+  empId: number; payMonth: string; itemCode: string; value: number; originalMonth: string | null; reason: string; valueDen?: number;
+}
 
 /** outcomes 키: INSERTED·REPLACED·UNCHANGED·CANCELLED·NOTHING(0건이면 키가 없다). skippedPosted = 다른 귀속월에 이미 들어간 건. */
 export interface CollectResult { month: string; asOf: string; outcomes: Partial<Record<string, number>>; skippedPosted: number }
+/** 연차 미사용 일수 반영 결과(#426). promotionExempt = 근로기준법 제61조 촉진 완료로 넣지 않은 소멸 건. */
+export interface AnnualLeaveCollectResult extends CollectResult { promotionExempt: number }
 
 export type PeriodKind = 'ATTENDANCE_MONTH' | 'PAYROLL_MONTH';
 /** locked = 그 단계부터 바꿀 수 없음(급여는 CONFIRMED 이상, 근태는 CLOSED). */
@@ -43,6 +53,7 @@ export const INPUT_ITEMS: InputItem[] = [
   { code: 'HOLIDAY_MIN', label: '휴일근로(8시간 이내)', unit: 'MINUTE' },
   { code: 'HOLIDAY_EXCESS_MIN', label: '휴일근로(8시간 초과)', unit: 'MINUTE' },
   { code: 'COMP_LEAVE_EXPIRED_MIN', label: '보상휴가 기한 경과 미사용', unit: 'MINUTE' },
+  { code: 'ANNUAL_LEAVE_UNUSED_DAY', label: '연차 미사용', unit: 'DAY' },
 ];
 export const itemLabel = (code: string) => INPUT_ITEMS.find((i) => i.code === code)?.label ?? code;
 export const UNIT_LABEL: Record<string, string> = { MINUTE: '분', DAY: '일', COUNT: '건' };
@@ -64,10 +75,24 @@ export const STAGE_LABEL: Record<string, string> = {
   INPUT: '입력', CALCULATED: '계산', CONFIRMED: '확정', PAID: '지급', OPEN: '진행', REVIEW: '검토', CLOSED: '마감',
 };
 
-/** 행 값 표시: 금액은 원, 수량은 단위. */
-export function valueText(r: Pick<PayrollInputRow, 'amount' | 'quantity' | 'unit'>) {
+/** 행 값 표시: 금액은 원, 수량은 단위. 분수 수량(연차 일수)은 소수 넷째 자리까지 보여 준다(표시만, 계산은 서버가 분수로). */
+export function valueText(r: Pick<PayrollInputRow, 'amount' | 'quantity' | 'unit' | 'quantityDen'>) {
   if (r.amount != null) return `${r.amount.toLocaleString('ko-KR')}원`;
-  return `${(r.quantity ?? 0).toLocaleString('ko-KR')}${r.unit ? UNIT_LABEL[r.unit] ?? r.unit : ''}`;
+  const q = (r.quantity ?? 0) / (r.quantityDen && r.quantityDen > 1 ? r.quantityDen : 1);
+  return `${q.toLocaleString('ko-KR', { maximumFractionDigits: 4 })}${r.unit ? UNIT_LABEL[r.unit] ?? r.unit : ''}`;
+}
+
+/** 소수(넷째 자리까지) 또는 분수(a/b) 일수 → 분자·분모. 형식이 맞지 않으면 null. */
+export function parseDays(raw: string): { value: number; den: number } | null {
+  const frac = /^(-?\d+)\/(\d+)$/.exec(raw);
+  if (frac) {
+    const den = Number(frac[2]);
+    return den > 0 ? { value: Number(frac[1]), den } : null;
+  }
+  const dec = /^(-?)(\d+)(?:\.(\d{1,4}))?$/.exec(raw);
+  if (!dec) return null;
+  const decimals = dec[3] ?? '';
+  return { value: Number(`${dec[1]}${dec[2]}${decimals}`), den: 10 ** decimals.length };
 }
 
 export const REASON_MAX = 500;
@@ -89,8 +114,19 @@ export function validateManual(f: ManualForm, payMonth: string, items: InputItem
   if (item.unit == null && quantity !== '') return `${item.label}은 금액(원)으로 입력해요`;
   if (item.unit != null && amount !== '') return `${item.label}은 수량(${UNIT_LABEL[item.unit] ?? item.unit})으로 입력해요`;
   const raw = amount || quantity;
-  if (!/^-?\d+$/.test(raw)) return '값은 정수로 입력해 주세요';
-  const value = Number(raw);
+  let value: number;
+  let valueDen: number | undefined;
+  if (item.unit === 'DAY') {
+    // #426: 연차 일수는 반일·회계연도 비례분이 있어 소수(1.5)나 분수(11/6)로 받는다.
+    const d = parseDays(raw);
+    if (!d) return '일수는 정수, 소수(넷째 자리까지) 또는 분수(예: 11/6)로 입력해 주세요';
+    if (!Number.isSafeInteger(d.value) || d.den > 1_000_000_000) return '값이 너무 커요';
+    value = d.value;
+    if (d.den !== 1) valueDen = d.den;
+  } else {
+    if (!/^-?\d+$/.test(raw)) return '값은 정수로 입력해 주세요';
+    value = Number(raw);
+  }
   if (!Number.isSafeInteger(value)) return '값이 너무 커요';
   if (value === 0) return '0은 넣을 수 없어요. 잘못 들어간 행은 취소해 주세요';
   let originalMonth: string | null = null;
@@ -104,7 +140,8 @@ export function validateManual(f: ManualForm, payMonth: string, items: InputItem
   const reason = f.reason.trim();
   if (!reason) return '근거를 적어 주세요';
   if (reason.length > REASON_MAX) return `근거는 ${REASON_MAX}자까지 적을 수 있어요`;
-  return { empId, payMonth, itemCode: item.code, value, originalMonth, reason };
+  return valueDen ? { empId, payMonth, itemCode: item.code, value, originalMonth, reason, valueDen }
+    : { empId, payMonth, itemCode: item.code, value, originalMonth, reason };
 }
 
 export interface PayrollInputApi {
@@ -112,6 +149,8 @@ export interface PayrollInputApi {
   manual(req: ManualRequest): Promise<PayrollInputRow>;
   cancel(inputId: number, reason: string): Promise<PayrollInputRow>;
   collectCompLeave(month: string): Promise<CollectResult>;
+  /** 소멸 연차(제61조 촉진 완료분 제외)·퇴직 잔여 연차 일수 반영(#426). */
+  collectAnnualLeave(month: string): Promise<AnnualLeaveCollectResult>;
   period(kind: PeriodKind, month: string): Promise<PeriodView>;
   /** 이름 표시·사원 고르기용. 사원 조회 권한이 없으면 실패할 수 있다(화면은 사원 ID 로 대신 보여 준다). */
   employees(): Promise<EmployeeSummary[]>;
@@ -122,6 +161,7 @@ export const httpPayrollInputApi: PayrollInputApi = {
   manual: (req) => call('POST', '/payroll-inputs', req),
   cancel: (inputId, reason) => call('POST', `/payroll-inputs/${inputId}/cancel`, { reason }),
   collectCompLeave: (month) => call('POST', `/payroll-inputs/${month}/comp-leave-expired`),
+  collectAnnualLeave: (month) => call('POST', `/payroll-inputs/${month}/annual-leave-unused`),
   // 급여 월 단계는 급여 모듈 API(#287: 근태를 구독하지 않은 고객사도 403 없이), 근태 월은 작업 흐름 API(근태 모듈)
   period: (kind, month) => call('GET', kind === 'PAYROLL_MONTH' ? `/payroll-inputs/${month}/period` : `/work-periods/${kind}/${month}`),
   employees: () => httpEmployeeApi.list(true),
@@ -156,7 +196,7 @@ export function createMockPayrollInputApi(opts: { payrollStage?: string; attenda
       const r = row({
         inputId: seq++, empId: req.empId, payMonth: ym(req.payMonth), itemCode: req.itemCode,
         amount: item?.unit == null ? req.value : null, quantity: item?.unit == null ? null : req.value, unit: item?.unit ?? null,
-        sourceType: 'MANUAL', sourceRef: ref, reason: req.reason, createdBy: 'demo',
+        quantityDen: req.valueDen ?? 1, sourceType: 'MANUAL', sourceRef: ref, reason: req.reason, createdBy: 'demo',
       });
       rows.push(r);
       return structuredClone(r);
@@ -171,6 +211,9 @@ export function createMockPayrollInputApi(opts: { payrollStage?: string; attenda
     },
     async collectCompLeave(month) {
       return { month, asOf: `${month}-28`, outcomes: {}, skippedPosted: 0 };
+    },
+    async collectAnnualLeave(month) {
+      return { month, asOf: `${month}-28`, outcomes: {}, skippedPosted: 0, promotionExempt: 0 };
     },
     async period(kind, month) {
       if (kind === 'PAYROLL_MONTH') {

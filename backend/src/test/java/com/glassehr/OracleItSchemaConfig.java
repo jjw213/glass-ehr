@@ -932,6 +932,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V140__employee_retire_appt.sql"))
                     .execute(dataSource);
         }
+        Integer quantityDen = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'PAYROLL_INPUT' AND column_name = 'QUANTITY_DEN'", Integer.class);
+        if (quantityDen == null || quantityDen == 0) {
+            // #426: 급여 입력 원장 분수 일수·연차 미사용 일수 계산 방식
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V141__payroll_input_days.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
