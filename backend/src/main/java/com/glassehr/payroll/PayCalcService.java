@@ -167,7 +167,7 @@ public class PayCalcService {
         DailyWage dailyWage = dailyWageSetting == null ? null
                 : dailyWageSetting == 2L ? DailyWage.AVERAGE : DailyWage.ORDINARY;
         Map<Long, List<FixedItem>> fixed = empInfo.fixedItems(enterCd, null).stream()
-                .filter(f -> f.covers(day)).collect(Collectors.groupingBy(FixedItem::empId));
+                .collect(Collectors.groupingBy(FixedItem::empId));
         Map<Long, Map<String, List<Ledger>>> ledger = new HashMap<>();
         for (PayrollInputStore.Row r : inputs.list(enterCd, month, null, false)) {
             ledger.computeIfAbsent(r.empId(), k -> new HashMap<>())
@@ -191,10 +191,12 @@ public class PayCalcService {
         long version = store.nextVersion(enterCd, runId);
         store.deleteRun(enterCd, runId);
         for (Target t : targets) {
+            boolean carry = t.retireDate() != null && t.retireDate().isBefore(month.atDay(1));
+            LocalDate wageDay = carry ? t.retireDate() : day;
             List<PayCalcEngine.Warning> extra = new ArrayList<>();
             Long wage = null;
             String wageBasis = null;
-            Optional<Wage> w = empInfo.wages(enterCd, t.empId()).stream().filter(x -> x.covers(day)).findFirst();
+            Optional<Wage> w = empInfo.wages(enterCd, t.empId()).stream().filter(x -> x.covers(wageDay)).findFirst();
             if (w.isPresent()) {
                 switch (w.get().wageType()) {
                     case "MONTHLY" -> {
@@ -213,9 +215,11 @@ public class PayCalcService {
             }
             Map<String, Long> fixedAmounts = new HashMap<>();
             for (FixedItem f : fixed.getOrDefault(t.empId(), List.of())) {
+                if (!f.covers(wageDay)) continue;
                 fixedAmounts.merge(f.itemCode(), f.amount(), Long::sum);
             }
-            Proration pr = proration(month, t, leaves.getOrDefault(t.empId(), List.of()), method, extra);
+            Proration pr = carry ? Proration.full(month.lengthOfMonth())
+                    : proration(month, t, leaves.getOrDefault(t.empId(), List.of()), method, extra);
             Map<String, NontaxLimit> limits = new HashMap<>();
             baseLimits.forEach((kind, base) -> limits.put(kind, base.missing() || base.limitWon() == null ? base
                     : new NontaxLimit(base.limitWon(), false,
@@ -239,7 +243,7 @@ public class PayCalcService {
                 in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
                         dailyStdMinutes, dailyWage, averageDaily(enterCd, t, month, current));
             }
-            PayCalcEngine.Result r = PayCalcEngine.calculate(calcItems, in, rates.orElse(null), limits);
+            PayCalcEngine.Result r = PayCalcEngine.calculate(calcItems, in, rates.orElse(null), limits, carry);
             if (!extra.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(extra);
                 all.addAll(r.warnings());
@@ -349,14 +353,14 @@ public class PayCalcService {
     }
 
     /**
-     * 연차 미사용 수당용 평균임금 1일분(#426, 제2조 제2항 비교 전). 사유 발생일: 그 귀속월 안에 퇴직했으면 퇴직일 다음 날
+     * 연차 미사용 수당용 평균임금 1일분(#426, 제2조 제2항 비교 전). 사유 발생일: 귀속월 말까지 퇴직했으면 퇴직일 다음 날
      * (근로관계가 끝나 수당 지급 사유가 생긴 날), 아니면 귀속월 1일(그 달 지급하는 수당의 직전 3개월 — PR 에 확인 요청).
      * 제외 기간은 발령 휴직 제안(propose)을 그대로 쓰고, 상여 차수가 있어 지급대상기간을 확정해야 하는 등 '확인 필요'면
      * 수당을 보류한다(조용히 다른 값으로 계산하지 않는다). 통상임금 일급 비교는 엔진이 한다(ORDINARY_MISSING 은 무시).
      */
     private AverageDaily averageDaily(String enterCd, Target t, YearMonth month,
             PayCalcStore.WageResultRow current) {
-        LocalDate occurrence = t.retireDate() != null && !t.retireDate().isBefore(month.atDay(1))
+        LocalDate occurrence = t.retireDate() != null
                 && !t.retireDate().isAfter(month.atEndOfMonth()) ? t.retireDate().plusDays(1) : month.atDay(1);
         try {
             AverageWageService.Proposal p = averageWages.propose(enterCd, t.empId(), occurrence);

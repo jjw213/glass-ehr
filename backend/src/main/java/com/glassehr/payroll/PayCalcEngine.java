@@ -192,7 +192,12 @@ final class PayCalcEngine {
     }
 
     static Result calculate(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits) {
-        return new Run(items, emp, rates, limits).run();
+        return calculate(items, emp, rates, limits, false);
+    }
+
+    static Result calculate(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits,
+            boolean annualLeaveOnly) {
+        return new Run(items, emp, rates, limits).run(annualLeaveOnly);
     }
 
     private static final class Run {
@@ -214,7 +219,7 @@ final class PayCalcEngine {
             this.limits = limits;
         }
 
-        Result run() {
+        Result run(boolean annualLeaveOnly) {
             Map<String, Formula> compiled = new LinkedHashMap<>();
             Map<String, Item> byCode = new LinkedHashMap<>();
             for (Item it : items) {
@@ -258,6 +263,12 @@ final class PayCalcEngine {
                     }
                     compute(it, compiled.get(code));
                 }
+            }
+            if (annualLeaveOnly) {
+                // 통상임금 산정에 쓴 월급·고정수당 등은 과거 퇴직자에게 다시 지급하지 않는다.
+                lines.keySet().removeIf(code -> byCode.get(code).premium() != Premium.ANNUAL_LEAVE_UNUSED);
+                warnings.removeIf(w -> w.itemCode() != null && byCode.containsKey(w.itemCode())
+                        && byCode.get(w.itemCode()).premium() != Premium.ANNUAL_LEAVE_UNUSED);
             }
             splitNontax(byCode);
             return result();

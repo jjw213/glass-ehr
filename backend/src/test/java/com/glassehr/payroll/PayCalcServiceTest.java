@@ -338,6 +338,29 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 이전달_퇴직자는_퇴직시_임금으로_연차수당만_지급한다() {
+        LocalDate retire = MONTH.atDay(1).minusDays(1);
+        LocalDate hire = LocalDate.of(2020, 1, 1);
+        when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, hire, retire, false, false, false)));
+        when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY",
+                2_508_000L, hire, retire, null, null)));
+        when(settings.value(ENTER, EnterSettingKey.PAY_ANNUAL_LEAVE_DAILY_WAGE, DAY)).thenReturn(1);
+        when(settings.value(ENTER, EnterSettingKey.PAY_DAILY_STD_MINUTES, DAY)).thenReturn(480);
+        when(items.list(ENTER)).thenReturn(List.of(item("BASE", "WAGE", null, true, true),
+                item("BONUS_X", "INPUT", null, false, false),
+                item("LEAVE", "PREMIUM", "ANNUAL_LEAVE_UNUSED_DAY", false, false)));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                ledger(100L, "ANNUAL_LEAVE_UNUSED_DAY", null, 1L, "ATTENDANCE"),
+                ledger(101L, "BONUS_X", 30000L, null, "MANUAL")));
+
+        service.calculate(user, 1L);
+
+        var result = saved();
+        assertThat(result.lines()).extracting(PayCalcEngine.Line::code).containsExactly("LEAVE");
+        assertThat(result.gross()).isEqualTo(96_000L);
+    }
+
+    @Test
     void 퇴직월_산입_임금만_전달하고_연차수당을_계산한다() {
         when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1), DAY,
                 false, false, false)));
