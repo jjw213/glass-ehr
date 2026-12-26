@@ -18,6 +18,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,7 +32,8 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>산정 기간 임금은 출처를 구분해 합친다.
  * <ul>
- *   <li>{@link Source#CALC}·{@link Source#EXTERNAL}: 확정(CONFIRMED)·지급(PAID) 급여 차수 결과(pay_result.gross).
+ *   <li>{@link Source#CALC}·{@link Source#EXTERNAL}: 확정(CONFIRMED)·지급(PAID) 급여 차수 결과 중 평균임금 산입 항목
+ *       (pay_item.average_wage_yn) 금액 합계.
  *       외부 결과도 확정 때 pay_result 로 옮기므로 차수 calc_mode 로 나눈다(설계 6.4). 상여(BONUS) 차수는 기간별 임금이
  *       아니라 상여금 후보로 돌린다(README: 가산액은 기간별 임금에 중복 입력하지 않음). 귀속월 = 그 달 근로분으로 보아
  *       한 달 행을 [그 달 1일(입사일이 늦으면 입사일), 말일(퇴직일이 빠르면 퇴직일)]로 만든다.</li>
@@ -99,7 +101,10 @@ public class AverageWageService {
             return new Proposal(null, List.of(), List.of(), suggested,
                     List.of(new Issue("NO_PERIOD", "사유 발생일 전에 산정할 근로 기간이 없습니다.")));
         }
-        return new Proposal(p, gather(enterCd, emp, p), bonusCandidates(enterCd, empId, p), suggested, List.of());
+        List<Issue> issues = new ArrayList<>();
+        List<WageSegment> wages = gather(enterCd, emp, p, issues);
+        List<Bonus> bonuses = bonusCandidates(enterCd, empId, p, issues);
+        return new Proposal(p, wages, bonuses, suggested, List.copyOf(issues));
     }
 
     @Transactional(readOnly = true)
@@ -116,9 +121,10 @@ public class AverageWageService {
         List<Bonus> bonuses = req.bonuses();
         if (p != null) {
             if (wages == null) {
-                wages = gather(enterCd, emp, p);
+                wages = gather(enterCd, emp, p, extra);
             }
-            if (bonuses == null && !bonusCandidates(enterCd, empId, p).isEmpty()) {
+            // 상여 항목 확인 문제는 호출자가 상여금 목록을 확정해 넘기면 해소되므로 여기서는 버린다.
+            if (bonuses == null && !bonusCandidates(enterCd, empId, p, new ArrayList<>()).isEmpty()) {
                 extra.add(new Issue("BONUS_UNCONFIRMED",
                         "직전 12개월에 상여 차수가 있습니다. 지급대상기간을 확정해 상여금 목록으로 넘겨 주세요."));
             }
@@ -154,15 +160,20 @@ public class AverageWageService {
         return new Issue("RATE_MISSING", day + " 에 적용할 기준값 " + PERIOD_MONTHS_KEY + " 이 없습니다.");
     }
 
-    /** 확정·지급 차수(같은 달·같은 출처는 합침)와 기초 데이터 최근 임금을 기간별 임금 행으로. */
-    List<WageSegment> gather(String enterCd, PayEmpInfoStore.Emp emp, Period p) {
+    /**
+     * 확정·지급 차수(같은 달·같은 출처는 합침)와 기초 데이터 최근 임금을 기간별 임금 행으로. 차수 결과는 평균임금 산입
+     * 항목만 더한 금액이다(PayCalcStore.WageResultRow). 산입 여부를 모르는 항목, 입력 일수와 달력 일수가 다른 기초
+     * 데이터는 issues 에 '확인 필요'로 남긴다.
+     */
+    List<WageSegment> gather(String enterCd, PayEmpInfoStore.Emp emp, Period p, List<Issue> issues) {
         Map<String, long[]> sums = new LinkedHashMap<>();
         Map<String, StringBuilder> refs = new LinkedHashMap<>();
         for (PayCalcStore.WageResultRow row : results.wageResults(enterCd, emp.empId(), p.from().format(YYYYMM),
                 p.to().format(YYYYMM))) {
             Source s = "EXTERNAL".equals(row.calcMode()) ? Source.EXTERNAL : Source.CALC;
             String key = row.payMonth() + ":" + s;
-            sums.computeIfAbsent(key, k -> new long[1])[0] += row.gross();
+            sums.computeIfAbsent(key, k -> new long[1])[0] += row.wage();
+            addUnmatched(row, issues);
             refs.computeIfAbsent(key, k -> new StringBuilder("차수")).append(' ').append(row.runId());
         }
         List<WageSegment> out = new ArrayList<>();
@@ -184,15 +195,34 @@ public class AverageWageService {
         }
         for (PayOpeningStore.Wage w : opening.wagesOverlapping(enterCd, emp.empId(), p.from(), p.to())) {
             out.add(new WageSegment(w.from(), w.to(), w.amount(), Source.OPENING, "기초 데이터"));
+            long calendar = ChronoUnit.DAYS.between(w.from(), w.to()) + 1;
+            if (w.days() != calendar) {
+                // 입력 일수가 짧으면 그 차이가 제외 기간(시행령 제2조제1항)일 수 있어 분모를 달력 일수로 확정하지 않는다.
+                issues.add(new Issue("OPENING_DAYS_MISMATCH", "기초 데이터 최근 임금 " + w.from() + "~" + w.to()
+                        + " 의 입력 일수(" + w.days() + "일)가 달력 일수(" + calendar
+                        + "일)와 다릅니다. 차이 나는 기간을 제외 기간으로 넣거나 기간별 임금을 직접 입력해 주세요."));
+            }
         }
         return out;
     }
 
     /** 직전 12개월(고용노동부예규 제96호 계약)에 지급된 상여 차수 결과. 지급대상기간은 호출자가 확정한다. */
-    private List<Bonus> bonusCandidates(String enterCd, long empId, Period p) {
+    private List<Bonus> bonusCandidates(String enterCd, long empId, Period p, List<Issue> issues) {
         LocalDate from = p.occurrenceUsed().minusMonths(AverageWageCalculator.LOOKBACK_MONTHS);
-        return results.bonusResults(enterCd, empId, from, p.to()).stream()
-                .map(r -> new Bonus(r.payDate(), r.gross(), null, null)).toList();
+        List<Bonus> out = new ArrayList<>();
+        for (PayCalcStore.WageResultRow r : results.bonusResults(enterCd, empId, from, p.to())) {
+            out.add(new Bonus(r.payDate(), r.wage(), null, null));
+            addUnmatched(r, issues);
+        }
+        return out;
+    }
+
+    private static void addUnmatched(PayCalcStore.WageResultRow row, List<Issue> issues) {
+        if (row.unmatchedItems() > 0) {
+            issues.add(new Issue("ITEM_UNMATCHED", "차수 " + row.runId() + " 결과에 귀속월 " + row.payMonth()
+                    + " 에 적용되는 지급 항목 설정이 없는 항목이 " + row.unmatchedItems()
+                    + "개 있어 평균임금 산입 여부를 알 수 없습니다. 급여항목 설정을 확인하거나 기간별 임금을 직접 입력해 주세요."));
+        }
     }
 
     /** 발령 휴직 중 시행령 제2조제1항 제4호·제5호에 맞는 유형만 [입사일, 사유 발생일 전날]로 잘라 제안. */

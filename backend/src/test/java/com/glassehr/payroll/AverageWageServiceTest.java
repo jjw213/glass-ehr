@@ -59,9 +59,44 @@ class AverageWageServiceTest {
         when(appointments.leavePeriods(anyString(), anyLong(), any(), any())).thenReturn(List.of());
     }
 
-    private static WageResultRow row(long runId, String month, String kind, String mode, long gross) {
+    private static WageResultRow row(long runId, String month, String kind, String mode, long wage) {
+        return row(runId, month, kind, mode, wage, 0);
+    }
+
+    private static WageResultRow row(long runId, String month, String kind, String mode, long wage, int unmatched) {
         return new WageResultRow(runId, month, kind, mode, LocalDate.parse(month.substring(0, 4) + "-"
-                + month.substring(4) + "-25"), gross);
+                + month.substring(4) + "-25"), wage, unmatched);
+    }
+
+    @Test
+    void itemWithoutVersionIsReview() {
+        when(results.wageResults(ENTER, 7L, "202507", "202509")).thenReturn(List.of(
+                row(10, "202507", "REGULAR", "INTERNAL", 3100000),
+                row(11, "202508", "REGULAR", "INTERNAL", 3100000, 1),
+                row(12, "202509", "REGULAR", "INTERNAL", 3000000)));
+
+        Result r = service.calculate(ENTER, 7L, request(List.of(), List.of()));
+
+        assertThat(r.needsReview()).isTrue();
+        assertThat(r.issues()).extracting(Issue::code).containsExactly("ITEM_UNMATCHED");
+        assertThat(r.periodWage()).isEqualTo(9200000);
+    }
+
+    @Test
+    void openingDaysShorterThanCalendarIsReview() {
+        when(opening.wagesOverlapping(ENTER, 7L, LocalDate.of(2025, 7, 1), LocalDate.of(2025, 9, 30)))
+                .thenReturn(List.of(new PayOpeningStore.Wage(7L, LocalDate.of(2025, 7, 1),
+                        LocalDate.of(2025, 7, 31), 21, 2100000)));
+        when(results.wageResults(ENTER, 7L, "202507", "202509")).thenReturn(List.of(
+                row(11, "202508", "REGULAR", "INTERNAL", 3100000),
+                row(12, "202509", "REGULAR", "INTERNAL", 3000000)));
+
+        Result r = service.calculate(ENTER, 7L, request(List.of(), List.of()));
+
+        assertThat(r.needsReview()).isTrue();
+        assertThat(r.issues()).extracting(Issue::code).containsExactly("OPENING_DAYS_MISMATCH");
+        assertThat(service.propose(ENTER, 7L, OCC).issues()).extracting(Issue::code)
+                .containsExactly("OPENING_DAYS_MISMATCH");
     }
 
     private static Request request(List<Exclusion> ex, List<Bonus> bonuses) {
