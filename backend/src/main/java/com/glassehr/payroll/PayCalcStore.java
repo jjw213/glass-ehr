@@ -1,5 +1,6 @@
 package com.glassehr.payroll;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
@@ -110,6 +111,48 @@ public class PayCalcStore {
                 (rs, n) -> new YearTotalRow(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5),
                         rs.getInt(6)), enterCd, empId, year + "01", year + "12");
     }
+
+    /**
+     * 평균임금 출처 한 행(#463): 확정·지급 차수의 사원 결과. wage 는 귀속월 말일에 적용되는 급여항목 버전이 평균임금
+     * 산입(pay_item.average_wage_yn = 'Y')인 지급 항목 금액만 더한 값이다(근로기준법 제2조제1항제6호 '임금의 총액' —
+     * 산입하지 않는 지급은 항목 설정으로 뺀다). unmatchedItems 는 그 달에 맞는 지급 항목 버전을 찾지 못한 결과 항목 수
+     * (산입 여부를 알 수 없어 호출자가 '확인 필요'로 돌린다).
+     */
+    public record WageResultRow(long runId, String payMonth, String runKind, String calcMode, LocalDate payDate,
+            long wage, int unmatchedItems) {
+    }
+
+    /** 귀속월 fromMonth~toMonth(YYYYMM) 의 상여 아닌(REGULAR·OTHER) 확정·지급 차수 결과. */
+    public List<WageResultRow> wageResults(String enterCd, long empId, String fromMonth, String toMonth) {
+        return jdbc.query(WAGE_RESULT_SQL + " AND r.run_kind <> 'BONUS' AND r.pay_month BETWEEN ? AND ?"
+                + WAGE_RESULT_GROUP + " ORDER BY r.pay_month, r.run_id", WAGE_RESULT_MAPPER, enterCd, empId,
+                fromMonth, toMonth);
+    }
+
+    /** 지급일이 from~to 인 상여(BONUS) 확정·지급 차수 결과. */
+    public List<WageResultRow> bonusResults(String enterCd, long empId, LocalDate from, LocalDate to) {
+        return jdbc.query(WAGE_RESULT_SQL + " AND r.run_kind = 'BONUS' AND r.pay_date BETWEEN ? AND ?"
+                + WAGE_RESULT_GROUP + " ORDER BY r.pay_date, r.run_id", WAGE_RESULT_MAPPER, enterCd, empId,
+                java.sql.Date.valueOf(from), java.sql.Date.valueOf(to));
+    }
+
+    /** 항목 버전은 급여 계산과 같은 기준일(귀속월 말일, PayCalcService)로 고른다. */
+    private static final String WAGE_RESULT_SQL = "SELECT r.run_id, r.pay_month, r.run_kind, r.calc_mode, r.pay_date,"
+            + " NVL(SUM(CASE WHEN v.average_wage_yn = 'Y' THEN i.amount END), 0),"
+            + " COUNT(CASE WHEN i.item_code IS NOT NULL AND v.pay_item_id IS NULL THEN 1 END)"
+            + " FROM pay_result p JOIN pay_run r ON r.enter_cd = p.enter_cd AND r.run_id = p.run_id"
+            + " LEFT JOIN pay_result_item i ON i.enter_cd = p.enter_cd AND i.run_id = p.run_id AND i.emp_id = p.emp_id"
+            + " LEFT JOIN pay_item v ON v.enter_cd = i.enter_cd AND v.item_code = i.item_code AND v.item_kind = 'PAY'"
+            + " AND v.effective_from <= LAST_DAY(TO_DATE(r.pay_month, 'YYYYMM'))"
+            + " AND (v.effective_to IS NULL OR v.effective_to >= LAST_DAY(TO_DATE(r.pay_month, 'YYYYMM')))"
+            + " WHERE p.enter_cd = ? AND p.emp_id = ? AND r.stage IN ('CONFIRMED', 'PAID')";
+
+    private static final String WAGE_RESULT_GROUP = " GROUP BY r.run_id, r.pay_month, r.run_kind, r.calc_mode,"
+            + " r.pay_date";
+
+    private static final org.springframework.jdbc.core.RowMapper<WageResultRow> WAGE_RESULT_MAPPER = (rs, n) ->
+            new WageResultRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                    rs.getDate(5).toLocalDate(), rs.getLong(6), rs.getInt(7));
 
     public List<ItemRow> items(String enterCd, long runId) {
         return jdbc.query("SELECT emp_id, item_code, item_name, sort_seq, amount, quantity, taxable, nontax,"
