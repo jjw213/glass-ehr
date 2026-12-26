@@ -819,10 +819,9 @@ p.badge { display: block; height: auto; min-height: 22px; padding: 6px 11px; bor
 .form__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
 /* 동작 버튼 줄의 버튼 크기 통일: 유리 pill(닫기·새로고침 등)도 옆 .btn 과 같은 높이·모서리·글자 */
 :is(.form__actions, .actions) > .pill {
-  height: 44px; padding: 0 18px; border-radius: 14px; justify-content: center;
+  height: 44px; padding: 0 14px; border-radius: 14px; justify-content: center;
   font-size: calc(14.5px * var(--fs, 1)); font-weight: 650;
 }
-:is(.form__actions, .actions) > .pill[aria-label]:not(:has(> :not(svg))) { width: 44px; padding: 0; }
 :is(.form__actions, .actions) > .btn.icon-only { width: 44px; }
 /* 체크박스·토글 한 줄: 입력칸 줄과 높이를 맞춘다 */
 .form__row > .check, .form__row > .toggle-line { align-self: end; min-height: 44px; }
@@ -833,7 +832,7 @@ p.badge { display: block; height: auto; min-height: 22px; padding: 6px 11px; bor
 .reveal-anchor { scroll-margin-top: 84px; }
 /* 함께 고를 수 있는 체크박스 몇 개를 한 줄에 */
 .check-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
-.form > .toggle-line, .form-stack > .toggle-line, .form-fields > .toggle-line { align-self: flex-start; justify-self: start; }
+.form > .toggle-line, .form-stack > .toggle-line, .form-fields > .toggle-line, .toolbar > .toggle-line { align-self: flex-start; justify-self: start; }
 input[type='date'] { color-scheme: dark; }
 
 .toasts {
