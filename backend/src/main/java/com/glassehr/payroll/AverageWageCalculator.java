@@ -194,8 +194,8 @@ public final class AverageWageCalculator {
         BigDecimal ratio = BigDecimal.valueOf(in.periodMonths());
         BigDecimal twelve = BigDecimal.valueOf(LOOKBACK_MONTHS);
 
-        // 상여금: 직전 12개월을 모두 근무하고 그 12개월에 제외 기간이 없을 때만 계약(README)이 있다.
-        boolean bonusContract = (in.hireDate() == null || !in.hireDate().isAfter(windowFrom))
+        // 상여금·연차수당 3/12: 직전 12개월을 모두 근무하고 그 12개월에 제외 기간이 없을 때만 계약(README)이 있다.
+        boolean additionContract = (in.hireDate() == null || !in.hireDate().isAfter(windowFrom))
                 && excludedDays(windowFrom, windowTo, exclusions) == 0;
         List<AdditionLine> bonusLines = new ArrayList<>();
         BigDecimal bonusSum = BigDecimal.ZERO;
@@ -209,7 +209,7 @@ public final class AverageWageCalculator {
                 why = "지급대상기간 미입력";
             } else if (b.targetTo().isAfter(b.targetFrom().plusMonths(LOOKBACK_MONTHS).minusDays(1))) {
                 why = "1년 넘는 주기 상여(넣는 방법 미확인)";
-            } else if (!bonusContract) {
+            } else if (!additionContract) {
                 why = "직전 12개월 중 미근무·제외 기간이 있음(넣는 방법 미확인)";
             }
             if (why != null) {
@@ -236,6 +236,13 @@ public final class AverageWageCalculator {
                 leaveLines.add(new AdditionLine(l.payDate(), l.amount(), false, BigDecimal.ZERO, "직전 12개월 밖 지급"));
                 continue;
             }
+            if (!additionContract) {
+                String why = "직전 12개월 중 미근무·제외 기간이 있음(넣는 방법 미확인)";
+                issues.add(new Issue("LEAVE_PAY_REVIEW", l.payDate() + " 지급 연차수당: " + why + "."));
+                leaveLines.add(new AdditionLine(l.payDate(), l.amount(), false, BigDecimal.ZERO, why));
+                continue;
+            }
+            // 고용노동부 답변(1350): 퇴직 전 지급사유가 생긴 연차수당 × 3/12
             BigDecimal add = div(BigDecimal.valueOf(l.amount()).multiply(ratio), twelve);
             leaveSum = leaveSum.add(add);
             leaveLines.add(new AdditionLine(l.payDate(), l.amount(), true, add, "× " + in.periodMonths() + "/12"));

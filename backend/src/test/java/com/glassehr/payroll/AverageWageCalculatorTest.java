@@ -166,6 +166,19 @@ class AverageWageCalculatorTest {
     }
 
     @Test
+    void leavePayWithExclusionInLookbackIsReview() {
+        Exclusion ex = new Exclusion(LocalDate.of(2025, 3, 1), LocalDate.of(2025, 3, 31),
+                ExclusionReason.MATERNITY);
+        Result r = calc(threeMonths(Source.CALC, Source.CALC, Source.CALC), null,
+                List.of(new LeavePay(LocalDate.of(2025, 1, 10), 368000, false)), List.of(ex), ORDINARY);
+
+        assertThat(codes(r)).containsExactly("LEAVE_PAY_REVIEW");
+        assertThat(r.needsReview()).isTrue();
+        assertThat(r.leaveAddition()).isEqualByComparingTo("0");
+        assertThat(r.leavePays()).extracting(l -> l.included()).containsExactly(false);
+    }
+
+    @Test
     void missingOrdinaryWageKeepsAverageButNeedsReview() {
         Result r = calc(threeMonths(Source.CALC, Source.CALC, Source.CALC), null, null, null, null);
 
