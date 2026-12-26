@@ -11,6 +11,9 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.appointment.AppointmentDtos.LeavePeriodView;
 import com.glassehr.appointment.AppointmentService;
+import com.glassehr.code.CodeGroups;
+import com.glassehr.code.CommonCode;
+import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.legalrate.LegalRateRow;
 import com.glassehr.legalrate.LegalRateService;
 import com.glassehr.payroll.AverageWageCalculator.Bonus;
@@ -43,8 +46,16 @@ class AverageWageServiceTest {
     private final PayOpeningStore opening = mock(PayOpeningStore.class);
     private final AppointmentService appointments = mock(AppointmentService.class);
     private final LegalRateService legalRates = mock(LegalRateService.class);
+    private final CommonCodeRepository codes = mock(CommonCodeRepository.class);
     private final AverageWageService service = new AverageWageService(empInfo, results, opening, appointments,
-            legalRates);
+            legalRates, codes);
+
+    private static CommonCode leaveType(String code, String processType) {
+        CommonCode c = mock(CommonCode.class);
+        when(c.getCode()).thenReturn(code);
+        when(c.getProcessType()).thenReturn(processType);
+        return c;
+    }
 
     @BeforeEach
     void setUp() {
@@ -176,6 +187,10 @@ class AverageWageServiceTest {
 
     @Test
     void proposesExclusionsFromLeaveHistoryAndBonusCandidates() {
+        List<CommonCode> types = List.of(leaveType("PARENTAL_LEAVE", "PARENTAL_LEAVE"),
+                leaveType("PERSONAL", "PERSONAL"));
+        when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(ENTER, CodeGroups.LEAVE_OF_ABSENCE_TYPE))
+                .thenReturn(types);
         when(appointments.leavePeriods(ENTER, 7L, LocalDate.of(2020, 1, 1), LocalDate.of(2025, 9, 30)))
                 .thenReturn(List.of(
                         new LeavePeriodView(7L, 101L, LocalDate.of(2025, 7, 1), LocalDate.of(2025, 12, 31),
@@ -195,6 +210,29 @@ class AverageWageServiceTest {
         assertThat(p.period().to()).isEqualTo(LocalDate.of(2025, 6, 30));
         assertThat(p.bonusCandidates()).extracting(Bonus::amount).containsExactly(3680000L);
         assertThat(p.bonusCandidates().get(0).targetFrom()).isNull();
+    }
+
+    @Test
+    void classifiesExclusionsByProcessTypeNotCode() {
+        // 법인이 만든 코드도 처리방식으로 분류하고, 기본 코드 이름이라도 처리방식이 다르면 제외하지 않는다.
+        List<CommonCode> types = List.of(leaveType("CHILDCARE_A", "PARENTAL_LEAVE"),
+                leaveType("INJURY_X", "WORK_INJURY"), leaveType("PARENTAL_LEAVE", "PERSONAL"));
+        when(codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(ENTER, CodeGroups.LEAVE_OF_ABSENCE_TYPE))
+                .thenReturn(types);
+        when(appointments.leavePeriods(ENTER, 7L, LocalDate.of(2020, 1, 1), LocalDate.of(2025, 9, 30)))
+                .thenReturn(List.of(
+                        new LeavePeriodView(7L, 201L, LocalDate.of(2025, 9, 1), LocalDate.of(2025, 9, 10),
+                                LocalDate.of(2025, 9, 10), null, "육아A", "CHILDCARE_A"),
+                        new LeavePeriodView(7L, 202L, LocalDate.of(2025, 8, 1), LocalDate.of(2025, 8, 5),
+                                LocalDate.of(2025, 8, 5), null, "재해", "INJURY_X"),
+                        new LeavePeriodView(7L, 203L, LocalDate.of(2025, 7, 1), LocalDate.of(2025, 7, 3),
+                                LocalDate.of(2025, 7, 3), null, "개인", "PARENTAL_LEAVE")));
+
+        Proposal p = service.propose(ENTER, 7L, OCC);
+
+        assertThat(p.exclusions()).extracting(e -> e.exclusion().reason()).containsExactly(
+                ExclusionReason.CHILDCARE_LEAVE, ExclusionReason.OCCUPATIONAL_INJURY);
+        assertThat(p.exclusions()).extracting(e -> e.leaveTypeCode()).containsExactly("CHILDCARE_A", "INJURY_X");
     }
 
     @Test

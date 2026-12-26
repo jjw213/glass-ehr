@@ -2,6 +2,9 @@ package com.glassehr.payroll;
 
 import com.glassehr.appointment.AppointmentDtos.LeavePeriodView;
 import com.glassehr.appointment.AppointmentService;
+import com.glassehr.code.CodeGroups;
+import com.glassehr.code.CommonCode;
+import com.glassehr.code.CommonCodeRepository;
 import com.glassehr.legalrate.LegalRateRow;
 import com.glassehr.legalrate.LegalRateService;
 import com.glassehr.payroll.AverageWageCalculator.Bonus;
@@ -20,6 +23,7 @@ import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +48,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 우리 차수가 있는 달을 이미 거부하므로(#422) 정상 흐름에서는 겹치지 않는다.
  *
  * <p>제외 기간(근로기준법 시행령 제2조제1항)은 발령 휴직 이력으로 제안만 하고({@link #propose}), 계산은 호출자가 확정한
- * 목록으로 한다. 제안: 휴직 유형 PARENTAL_LEAVE → 제5호 육아휴직, WORK_INJURY(업무상 재해 휴업) → 제4호. 수습·사용자 귀책
+ * 목록으로 한다. 제안: 휴직 유형 코드의 처리방식(공통코드 process_type)이 PARENTAL_LEAVE → 제5호 육아휴직,
+ * WORK_INJURY(업무상 재해 휴업) → 제4호. 수습·사용자 귀책
  * 휴업·출산전후휴가는 지금 읽을 자료가 없어 호출자가 직접 넣는다.
  * 통상임금 일급은 아직 급여 계산에 일급 값이 없어 호출자가 넘긴다(없으면 제2조제2항 비교를 '확인 필요'로 둠).
  */
@@ -77,14 +82,16 @@ public class AverageWageService {
     private final PayOpeningStore opening;
     private final AppointmentService appointments;
     private final LegalRateService legalRates;
+    private final CommonCodeRepository codes;
 
     public AverageWageService(PayEmpInfoStore empInfo, PayCalcStore results, PayOpeningStore opening,
-            AppointmentService appointments, LegalRateService legalRates) {
+            AppointmentService appointments, LegalRateService legalRates, CommonCodeRepository codes) {
         this.empInfo = empInfo;
         this.results = results;
         this.opening = opening;
         this.appointments = appointments;
         this.legalRates = legalRates;
+        this.codes = codes;
     }
 
     @Transactional(readOnly = true)
@@ -233,9 +240,23 @@ public class AverageWageService {
         if (first.isAfter(last)) {
             return List.of();
         }
+        List<LeavePeriodView> leaves = appointments.leavePeriods(enterCd, emp.empId(), first, last);
+        if (leaves.isEmpty()) {
+            return List.of();
+        }
+        // 법인이 만든 휴직 유형 코드(예: CHILDCARE_A)도 처리방식(process_type)으로 분류한다(AppointmentLeavePeriodSource 와 같음).
+        // 지금은 사용 안 함인 코드도 과거 발령에 남아 있을 수 있어 전부 읽는다.
+        Map<String, String> processTypes = new HashMap<>();
+        for (CommonCode c : codes.findByEnterCdAndGroupCodeOrderBySortOrderAscCodeAsc(enterCd,
+                CodeGroups.LEAVE_OF_ABSENCE_TYPE)) {
+            if (c.getProcessType() != null) {
+                processTypes.put(c.getCode(), c.getProcessType());
+            }
+        }
         List<SuggestedExclusion> out = new ArrayList<>();
-        for (LeavePeriodView v : appointments.leavePeriods(enterCd, emp.empId(), first, last)) {
-            ExclusionReason reason = switch (v.leaveTypeCode() == null ? "" : v.leaveTypeCode()) {
+        for (LeavePeriodView v : leaves) {
+            String processType = v.leaveTypeCode() == null ? null : processTypes.get(v.leaveTypeCode());
+            ExclusionReason reason = switch (processType == null ? "" : processType) {
                 case "PARENTAL_LEAVE" -> ExclusionReason.CHILDCARE_LEAVE;
                 case "WORK_INJURY" -> ExclusionReason.OCCUPATIONAL_INJURY;
                 default -> null;
