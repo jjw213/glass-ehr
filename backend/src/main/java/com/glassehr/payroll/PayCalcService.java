@@ -24,6 +24,8 @@ import com.glassehr.payroll.PayCalcStore.ItemRow;
 import com.glassehr.payroll.PayCalcStore.ResultRow;
 import com.glassehr.payroll.PayCalcStore.WarningRow;
 import com.glassehr.payroll.PayEmpInfoStore.FixedItem;
+import com.glassehr.payroll.PayEmpInfoStore.Insurance;
+import com.glassehr.payroll.PayEmpInfoStore.InsuranceProfile;
 import com.glassehr.payroll.PayEmpInfoStore.TaxFamily;
 import com.glassehr.payroll.PayEmpInfoStore.Wage;
 import com.glassehr.payroll.PayRunStore.Run;
@@ -40,11 +42,14 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -111,8 +116,18 @@ public class PayCalcService {
 
     /** incomeTax·localTax 가 null 이면 계산하지 못함(warnings 에 사유). */
     public record EmpResult(long empId, long gross, long taxable, long nontax, Long incomeTax, Long localTax,
-            String taxBasis, List<LineView> lines, List<WarningView> warnings) {
+            String taxBasis, List<LineView> lines, List<WarningView> warnings, List<InsuranceView> insurances) {
     }
+
+    /** 4대보험 결과(#418). employeeAmount = premium(근로자 보험료) + settleAmount(원장 정산 금액). */
+    public record InsuranceView(String insurance, long baseApplied, long premium, long settleAmount,
+            long employeeAmount, long employerAmount, boolean exempt, String basis) {
+    }
+
+    /** 고용안정·직업능력개발 사업주 요율 키(법인 설정 PAY_EI_STABILITY_TIER 1~4, seed/legal_rate_social_insurance.sql). */
+    private static final List<String> STABILITY_KEYS = List.of("EMPLOYMENT_STABILITY_EMPLOYER_RATE_LT150",
+            "EMPLOYMENT_STABILITY_EMPLOYER_RATE_PRIORITY_GE150", "EMPLOYMENT_STABILITY_EMPLOYER_RATE_150_999",
+            "EMPLOYMENT_STABILITY_EMPLOYER_RATE_GE1000_PUBLIC");
 
     public record ResultView(long runId, String stage, Long calcVersion, LocalDateTime calculatedAt,
             String calculatedBy, int empCount, int warningCount, List<EmpResult> results) {
@@ -211,6 +226,17 @@ public class PayCalcService {
             }
         }
 
+        // 4대보험(#418): 기준일은 귀속월 말일. 그 달 legal_rate 가 없으면 그 보험만 경고로 남긴다(지난 값으로 대신하지 않음).
+        Map<Long, List<Insurance>> insuranceRows = empInfo.insurances(enterCd, null).stream()
+                .collect(Collectors.groupingBy(Insurance::empId));
+        Map<Long, InsuranceProfile> profiles = empInfo.insuranceProfiles(enterCd).stream()
+                .collect(Collectors.toMap(InsuranceProfile::empId, p -> p));
+        Map<String, Optional<BigDecimal>> rateCache = new HashMap<>();
+        Function<String, Optional<BigDecimal>> insRates = key -> rateCache.computeIfAbsent(key,
+                k -> legalRates.findEffective(k, day).map(LegalRateRow::rateValue));
+        Long tier = setting(enterCd, EnterSettingKey.PAY_EI_STABILITY_TIER, day);
+        String stabilityKey = tier == null ? null : STABILITY_KEYS.get(tier.intValue() - 1);
+
         // 버전은 이전 결과를 지우기 전에 구한다(지운 뒤에는 MAX 가 없어 늘 1). 차수 잠금을 쥔 상태라 사이에 끼어들지 않는다.
         long version = store.nextVersion(enterCd, runId);
         store.deleteRun(enterCd, runId);
@@ -281,12 +307,16 @@ public class PayCalcService {
                     .toList();
             List<PayCalcEngine.Warning> taxWarnings = new ArrayList<>();
             IncomeTaxCalculator.Tax tax = incomeTax(taxCtx, families.get(t.empId()), r.taxable(), taxWarnings);
+            List<PayCalcStore.InsuranceRow> insRows = insurances(t, month,
+                    insuranceRows.getOrDefault(t.empId(), List.of()), profiles.get(t.empId()), empLedger, insRates,
+                    stabilityKey, taxWarnings);
             if (!taxWarnings.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(r.warnings());
                 all.addAll(taxWarnings);
                 r = new PayCalcEngine.Result(r.empId(), r.lines(), all, r.gross(), r.taxable(), r.nontax());
             }
             store.insert(enterCd, runId, r, lineKinds, tax, version, user.loginId());
+            store.insertInsurances(enterCd, runId, insRows);
         }
         return view(enterCd, runs.find(enterCd, runId).orElseThrow());
     }
@@ -490,6 +520,106 @@ public class PayCalcService {
         return store.usedNontax(enterCd, empId, kind, runId, month, month);
     }
 
+    /** 귀속월 기준 자격 상태. exempt 면 적용 제외 신고(EXEMPT). */
+    record InsuranceStatus(LocalDate acquire, LocalDate loss, Long base, boolean exempt) {
+    }
+
+    /**
+     * 신고 이력(pay_emp_insurance)에서 귀속월 말일까지의 자격 상태를 만든다. 이어진 ACQUIRED 의 첫 사건일이 취득일(뒤
+     * ACQUIRED 는 기준 금액 변경), LOST 사건일이 상실일, 마지막 행이 EXEMPT 면 적용 제외. 취득 이력이 없으면 null.
+     */
+    static InsuranceStatus insuranceStatus(List<Insurance> rows, YearMonth month) {
+        LocalDate day = month.atEndOfMonth();
+        List<Insurance> sorted = rows.stream()
+                .filter(i -> !(i.eventDate().isBefore(i.effectiveFrom()) ? i.eventDate() : i.effectiveFrom())
+                        .isAfter(day))
+                .sorted(Comparator.comparing(Insurance::effectiveFrom)).toList();
+        if (sorted.isEmpty()) {
+            return null;
+        }
+        LocalDate acquire = null;
+        LocalDate loss = null;
+        Long base = null;
+        String prev = null;
+        for (Insurance i : sorted) {
+            if ("ACQUIRED".equals(i.status())) {
+                if (!"ACQUIRED".equals(prev)) {
+                    acquire = i.eventDate();
+                    loss = null;
+                }
+                base = i.baseAmount();
+            } else if ("LOST".equals(i.status())) {
+                loss = i.eventDate();
+            }
+            prev = i.status();
+        }
+        if ("EXEMPT".equals(prev)) {
+            return new InsuranceStatus(null, null, null, true);
+        }
+        return acquire == null ? null : new InsuranceStatus(acquire, loss, base, false);
+    }
+
+    /**
+     * 사원 한 명의 4대보험(#418). 보험료는 {@link SocialInsuranceCalculator}, 원장 정산 금액(*_SETTLE)은 근로자 부담에 더한다.
+     * 자격 이력·기준 금액·그 달 기준값이 없으면 그 보험은 행을 만들지 않고 경고(0 원으로 저장하지 않는다). 금액은 경고에 쓰지 않는다.
+     */
+    static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
+            InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
+            String stabilityKey, List<PayCalcEngine.Warning> warnings) {
+        List<PayCalcStore.InsuranceRow> out = new ArrayList<>();
+        List<String> noInfo = new ArrayList<>();
+        for (SocialInsuranceCalculator.Kind kind : SocialInsuranceCalculator.Kind.values()) {
+            String code = kind.name();
+            long settle = ledger.getOrDefault(code + "_SETTLE", List.of()).stream().map(Ledger::amount)
+                    .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
+            List<Insurance> own = rows.stream().filter(i -> code.equals(i.insurance())).toList();
+            if (own.isEmpty() && kind == SocialInsuranceCalculator.Kind.LONG_TERM_CARE) {
+                // 노인장기요양보험법 제7조제3항: 장기요양보험 가입자는 건강보험 가입자다 — 따로 신고 행이 없으면 건강보험 자격을 쓴다.
+                own = rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
+            }
+            InsuranceStatus s = insuranceStatus(own, month);
+            if (s == null) {
+                noInfo.add(kind.label());
+                if (settle != 0) {
+                    warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_SETTLE_UNAPPLIED",
+                            kind.label() + " 자격 이력이 없어 정산 금액을 공제에 넣지 않았어요"));
+                }
+                continue;
+            }
+            if (s.exempt()) {
+                out.add(new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, true,
+                        "적용 제외 신고(사원 급여 정보)"));
+                continue;
+            }
+            if (s.base() == null) {
+                warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_BASE_MISSING",
+                        kind.label() + " 신고 기준 금액이 없어 계산하지 않았어요"));
+                continue;
+            }
+            var person = new SocialInsuranceCalculator.Person(s.base(), s.acquire(), s.loss(),
+                    profile == null ? null : profile.birthDate(), null,
+                    profile == null ? null : profile.weeklyContractMinutes());
+            try {
+                var p = SocialInsuranceCalculator.calculate(kind, month, person, rates, stabilityKey);
+                out.add(new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), p.employee(), settle,
+                        p.employee() + settle, p.employer(), p.exempt(), p.basis()));
+            } catch (SocialInsuranceCalculator.MissingRateException e) {
+                warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_RATE_MISSING",
+                        kind.label() + ": " + month + " 기준값(" + e.key() + ")이 없어 계산하지 않았어요"));
+            }
+        }
+        if (!noInfo.isEmpty()) {
+            warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_INFO_MISSING",
+                    String.join("·", noInfo) + " 자격 이력이 없어 계산하지 않았어요(사원 급여 정보에서 취득을 넣어 주세요)"));
+        }
+        if (t.retireDate() != null && !t.retireDate().isAfter(month.atEndOfMonth())
+                && rows.stream().noneMatch(i -> "LOST".equals(i.status()))) {
+            warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_LOSS_MISSING",
+                    "퇴직자인데 4대보험 상실 이력이 없어요. 상실을 넣은 뒤 다시 계산해 주세요"));
+        }
+        return out;
+    }
+
     private ResultView view(String enterCd, Run run) {
         List<ResultRow> rows = store.results(enterCd, run.runId());
         Map<Long, List<LineView>> lines = new LinkedHashMap<>();
@@ -502,12 +632,19 @@ public class PayCalcService {
             warns.computeIfAbsent(w.empId(), k -> new ArrayList<>())
                     .add(new WarningView(w.itemCode(), w.warnCode(), w.message()));
         }
+        Map<Long, List<InsuranceView>> ins = new LinkedHashMap<>();
+        for (PayCalcStore.InsuranceRow i : store.insurances(enterCd, run.runId())) {
+            ins.computeIfAbsent(i.empId(), k -> new ArrayList<>()).add(new InsuranceView(i.insurance(),
+                    i.baseApplied(), i.premium(), i.settleAmount(), i.employeeAmount(), i.employerAmount(), i.exempt(),
+                    i.basisText()));
+        }
         List<EmpResult> out = new ArrayList<>();
         int warnCount = 0;
         for (ResultRow r : rows) {
             warnCount += r.warningCount();
             out.add(new EmpResult(r.empId(), r.gross(), r.taxable(), r.nontax(), r.incomeTax(), r.localTax(),
-                    r.taxBasis(), lines.getOrDefault(r.empId(), List.of()), warns.getOrDefault(r.empId(), List.of())));
+                    r.taxBasis(), lines.getOrDefault(r.empId(), List.of()), warns.getOrDefault(r.empId(), List.of()),
+                    ins.getOrDefault(r.empId(), List.of())));
         }
         ResultRow head = rows.isEmpty() ? null : rows.get(0);
         return new ResultView(run.runId(), run.stage(), head == null ? null : head.calcVersion(),

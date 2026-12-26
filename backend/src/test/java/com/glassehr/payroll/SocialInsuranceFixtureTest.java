@@ -49,7 +49,7 @@ class SocialInsuranceFixtureTest {
         throw new IllegalStateException("파일을 찾을 수 없어요: " + relative);
     }
 
-    private static List<Rate> seedRates() throws IOException {
+    static List<Rate> seedRates() throws IOException {
         Matcher m = RATE_ROW.matcher(Files.readString(repoFile(SEED), StandardCharsets.UTF_8));
         List<Rate> rates = new ArrayList<>();
         while (m.find()) {

@@ -47,7 +47,15 @@ export interface PaySetting { startMonth: string | null }
  */
 export interface CalcLine { itemCode: string; itemName: string; amount: number; quantity: number | null; taxable: number; nontax: number; nontaxKind: string | null; basis: string }
 export interface CalcWarning { itemCode: string | null; code: string; message: string }
-export interface CalcEmpResult { empId: number; gross: number; taxable: number; nontax: number; lines: CalcLine[]; warnings: CalcWarning[] }
+/** 4대보험 결과(#418). employeeAmount = premium + settleAmount(원장 정산 금액). */
+export interface CalcInsurance {
+  insurance: 'NATIONAL_PENSION' | 'HEALTH' | 'LONG_TERM_CARE' | 'EMPLOYMENT'; baseApplied: number; premium: number;
+  settleAmount: number; employeeAmount: number; employerAmount: number; exempt: boolean; basis: string;
+}
+export const INSURANCE_LABEL: Record<CalcInsurance['insurance'], string> = {
+  NATIONAL_PENSION: '국민연금', HEALTH: '건강보험', LONG_TERM_CARE: '장기요양보험', EMPLOYMENT: '고용보험',
+};
+export interface CalcEmpResult { empId: number; gross: number; taxable: number; nontax: number; lines: CalcLine[]; warnings: CalcWarning[]; insurances: CalcInsurance[] }
 export interface CalcResult {
   runId: number; stage: RunStage; calcVersion: number | null; calculatedAt: string | null; calculatedBy: string | null;
   empCount: number; warningCount: number; results: CalcEmpResult[];
@@ -226,6 +234,8 @@ export function createMockPayRunApi(): PayRunApi {
           { itemCode: 'MEAL', itemName: '식대', amount: 200_000, quantity: null, taxable: 0, nontax: 200_000, nontaxKind: 'MEAL', basis: '고정 200000' },
         ],
         warnings: t.onLeave ? [{ itemCode: 'OT_PAY', code: 'NO_SOURCE', message: '이 항목 값의 출처가 없어요(그 달 원장 입력 없음)' }] : [],
+        // 4대보험 보험료는 법령 기준값(legal_rate)으로만 계산한다 — 서버 없는 데모에서는 수치를 만들지 않는다.
+        insurances: [],
       }));
       calc.set(id, { runId: id, stage: r.stage, calcVersion: (calc.get(id)?.calcVersion ?? 0) + 1, calculatedAt: '2099-01-01T00:00:00',
         calculatedBy: 'demo', empCount: results.length, warningCount: results.reduce((n, e) => n + e.warnings.length, 0), results });

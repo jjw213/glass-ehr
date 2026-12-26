@@ -139,7 +139,8 @@ export function validateManual(f: ManualForm, payMonth: string, items: InputItem
     if (!/^\d{4}-\d{2}$/.test(f.originalMonth)) return '소급 조정할 원래 월을 골라 주세요';
     if (f.originalMonth >= payMonth) return '소급 조정의 원래 월은 귀속월보다 앞이어야 해요';
     originalMonth = f.originalMonth;
-  } else if (value < 0) {
+  } else if (value < 0 && !item.code.endsWith('_SETTLE')) {
+    // 4대보험 정산(#418)은 환급이 그 달 공제에서 빠질 수 있어 음수를 받는다(서버 PayrollInputItem.settledInsurance).
     return '음수 값은 앞 달 소급 조정에서만 넣을 수 있어요';
   }
   const reason = f.reason.trim();
