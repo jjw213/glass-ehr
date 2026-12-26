@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -60,6 +61,7 @@ class PayrollInputServiceTest {
         annualLeaves = mock(AnnualLeaveUnpaidService.class);
         service = new PayrollInputService(store, writer, employees, compLeaves, annualLeaves, clock);
         when(employees.findByEnterCdAndEmpId(ENTER, 7L)).thenReturn(Optional.of(mock(Employee.class)));
+        when(employees.findForUpdate(eq(ENTER), anyLong())).thenReturn(Optional.of(mock(Employee.class)));
         when(store.find(eq(ENTER), anyLong())).thenReturn(Optional.of(mock(Row.class)));
     }
 
@@ -157,6 +159,14 @@ class PayrollInputServiceTest {
         PayrollInputService.AnnualLeaveCollectResult r = service.collectAnnualLeaveUnused(HR, NOV);
 
         assertThat(r.outcomes()).containsEntry(Outcome.INSERTED, 2);
+        var order = inOrder(employees, store, writer);
+        for (UnpaidDays u : List.of(expired, retired)) {
+            order.verify(employees).findForUpdate(ENTER, u.empId());
+            order.verify(store).activeInOtherMonth(ENTER, u.empId(), NOV, PayrollInputSource.ATTENDANCE, u.ref(),
+                    "ANNUAL_LEAVE_UNUSED_DAY");
+            order.verify(writer).putDays(ENTER, u.empId(), NOV, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY,
+                    u.daysNum(), u.daysDen(), PayrollInputSource.ATTENDANCE, u.ref(), u.note(), "hr1");
+        }
         assertThat(r.promotionExempt()).isEqualTo(1);
         assertThat(r.skippedPosted()).isEqualTo(1);
         verify(writer).putDays(ENTER, 7L, NOV, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY, 15, 2,

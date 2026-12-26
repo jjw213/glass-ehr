@@ -46,6 +46,7 @@
      WHERE e.enter_cd = #{enterCd}
        AND e.retire_date IS NOT NULL
        AND e.retire_date BETWEEN #{from} AND #{to}
+     ORDER BY emp_id
   </select>
 
   <insert id="insert">

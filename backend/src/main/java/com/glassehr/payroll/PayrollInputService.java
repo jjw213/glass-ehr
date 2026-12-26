@@ -167,7 +167,14 @@ public class PayrollInputService {
         Map<Outcome, Integer> outcomes = new EnumMap<>(Outcome.class);
         int skipped = 0;
         int exempt = 0;
+        Long lockedEmpId = null;
         for (UnpaidDays u : annualLeaves.unpaid(enterCd, ANNUAL_LEAVE_FROM, asOf)) {
+            // findUnpaidCandidates의 사원 번호 순으로 잠가 서로 다른 귀속월도 중복 검사부터 저장까지 직렬화한다.
+            if (lockedEmpId == null || lockedEmpId != u.empId()) {
+                employees.findForUpdate(enterCd, u.empId())
+                        .orElseThrow(() -> PayrollInputException.notFound("사원을 찾을 수 없어요"));
+                lockedEmpId = u.empId();
+            }
             if (u.promotionExempt()) {
                 exempt++;
                 // 근로기준법 제61조: 뒤늦게 촉진 완료가 확인되면 같은 귀속월의 기존 입력을 취소한다.
