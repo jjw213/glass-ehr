@@ -692,6 +692,8 @@ class AppointmentServiceTest {
         assertThat(service.assignmentOn("C001", 30, D).deptId()).isEqualTo(DEPT_B);
         assertThat(service.assignmentOn("C001", 30, D).empStatus()).isEqualTo(EmpStatus.ACTIVE);
         assertThat(service.assignmentOn("C001", 30, D.plusDays(1)).empStatus()).isEqualTo(EmpStatus.RETIRED);
+        // 퇴직 상태만 다음 날로 늦출 뿐, 같은 날 나중에 확정한 전보의 소속은 퇴직 뒤에도 유지한다(명부 마지막 소속)
+        assertThat(service.assignmentOn("C001", 30, D.plusDays(1)).deptId()).isEqualTo(DEPT_B);
     }
 
     @Test

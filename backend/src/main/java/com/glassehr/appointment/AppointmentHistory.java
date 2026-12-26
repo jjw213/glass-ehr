@@ -27,7 +27,8 @@ import java.util.stream.Collectors;
  *   <li>입사일 전 날짜는 값이 없다.</li>
  *   <li>퇴직 발령(2026-12-26): 사원 퇴직일이 발령일과 같으면(법인 설정 '발령일이 퇴직일') 퇴직일 다음 날부터 퇴직으로 본다.
  *       퇴직일이 발령일 전날이거나 비어 있으면 발령일부터 퇴직. 근로자 명부 퇴직일(당일까지 재직)과 재직상태가 하루도
- *       어긋나지 않게 한다({@link #applyDate}).</li>
+ *       어긋나지 않게 한다({@link #applyDate}). 이때 같은 날 나중에 확정한 발령의 소속·직급·직책은 퇴직 뒤에도
+ *       유지하고 재직상태만 퇴직으로 본다.</li>
  * </ul>
  */
 final class AppointmentHistory {
@@ -99,17 +100,24 @@ final class AppointmentHistory {
         if (date.isBefore(employee.getHireDate())) {
             return Optional.empty();
         }
-        HrAppointment lastOnOrBefore = null;
+        // 소속·직급·직책은 기준일까지 반영된 발령 중 순서상 마지막 것, 재직상태는 반영일이 가장 늦은 것(같으면 나중 확정).
+        // 퇴직 발령은 반영일이 발령일 다음 날일 수 있어, 퇴직 발령(발령일이 퇴직일) 뒤에 같은 날 전보를 확정하면
+        // 다음 날은 전보 뒤 소속 그대로 퇴직 상태가 된다.
+        HrAppointment lastByOrder = null;
+        HrAppointment lastByApply = null;
         for (HrAppointment a : active) {
-            // 퇴직 발령은 반영일이 발령일 다음 날일 수 있어 끝까지 보고, 반영일이 가장 늦은 발령을 고른다(같으면 나중 확정).
-            // 퇴직 발령(발령일이 퇴직일) 뒤에 같은 날 전보를 확정해도 다음 날은 퇴직 상태가 된다.
-            if (!applyDate(a).isAfter(date)
-                    && (lastOnOrBefore == null || !applyDate(a).isBefore(applyDate(lastOnOrBefore)))) {
-                lastOnOrBefore = a;
+            if (applyDate(a).isAfter(date)) {
+                continue;
+            }
+            lastByOrder = a;
+            if (lastByApply == null || !applyDate(a).isBefore(applyDate(lastByApply))) {
+                lastByApply = a;
             }
         }
-        if (lastOnOrBefore != null) {
-            return Optional.of(lastOnOrBefore.after());
+        if (lastByOrder != null) {
+            Snapshot org = lastByOrder.after();
+            return Optional.of(new Snapshot(org.deptId(), org.jobGradeCode(), org.jobTitleCode(),
+                    lastByApply.after().status()));
         }
         if (!confirmed.isEmpty() && confirmed.get(0).before().status() != null) {
             return Optional.of(confirmed.get(0).before());

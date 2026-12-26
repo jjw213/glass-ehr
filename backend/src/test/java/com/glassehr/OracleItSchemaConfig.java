@@ -925,6 +925,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V139__pay_opening.sql"))
                     .execute(dataSource);
         }
+        Integer retireAppt = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns "
+                + "WHERE table_name = 'EMPLOYEE' AND column_name = 'RETIRE_APPT_ID'", Integer.class);
+        if (retireAppt == null || retireAppt == 0) {
+            // #462: 근로자 명부 퇴직 기록을 채운 퇴직 발령
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V140__employee_retire_appt.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 
