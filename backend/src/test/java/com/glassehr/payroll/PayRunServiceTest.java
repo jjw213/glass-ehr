@@ -365,4 +365,19 @@ class PayRunServiceTest {
         service.create(user, req("REGULAR", "11월 정기"));
         verify(store).replaceTargets(ENTER, 1L, List.of(new Target(4L, hire, retire, false, false, false)));
     }
+
+    @Test
+    void 정기급여는_양식_승인_지급만_있는_퇴직자도_포함한다() {
+        LocalDate hire = LocalDate.of(2020, 1, 1);
+        LocalDate retire = NOV.atDay(1).minusDays(1);
+        emp(4L, hire, retire);
+        var row = mock(PayrollInputStore.Row.class);
+        when(row.empId()).thenReturn(4L);
+        when(row.sourceType()).thenReturn("REQUEST");
+        when(row.sourceRef()).thenReturn("FORM:42");
+        when(row.amount()).thenReturn(30_000L);
+        when(inputs.list(ENTER, NOV, null, false)).thenReturn(List.of(row));
+        service.create(user, req("REGULAR", "11월 정기"));
+        verify(store).replaceTargets(ENTER, 1L, List.of(new Target(4L, hire, retire, false, false, false)));
+    }
 }

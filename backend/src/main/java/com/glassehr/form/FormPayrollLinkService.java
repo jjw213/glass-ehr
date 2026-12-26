@@ -42,7 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class FormPayrollLinkService {
 
     private static final String DEDUCT_UNSUPPORTED = "급여 계산에서 공제 연계를 아직 지원하지 않아요";
-    static final String REF_PREFIX = "FORM:";
+    static final String REF_PREFIX = PayrollInputSource.FORM_REF_PREFIX;
     static final String CANCEL_SUFFIX = ":CANCEL";
     static final String ACTOR = "form-link";
     static final int REASON_MAX = 300;

@@ -458,4 +458,20 @@ class PayCalcServiceTest {
             assertThat(line.inputIds()).containsExactly(101L);
         });
     }
+
+    @Test
+    void 지난달_퇴직자에게_양식_승인액을_지급하고_수기_입력은_제외한다() {
+        when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1),
+                MONTH.atDay(1).minusDays(1), false, false, false)));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                new PayrollInputStore.Row(101L, 10L, "202611", "BONUS_X", 30_000L, null, null,
+                        "REQUEST", "FORM:42", null, "ACTIVE", "hr", LocalDateTime.of(2026, 11, 1, 9, 0),
+                        null, null, null),
+                ledger(102L, "BONUS_X", 50_000L, null, "MANUAL")));
+        service.calculate(user, 1L);
+        var result = saved();
+        assertThat(result.gross()).isEqualTo(30_000L);
+        assertThat(result.lines()).singleElement().satisfies(line ->
+                assertThat(line.inputIds()).containsExactly(101L));
+    }
 }

@@ -30,6 +30,13 @@ public class PayrollInputStore {
         this.jdbc = jdbc;
     }
 
+    static boolean isCarryRequest(Row row) {
+        return isRequestSettlement(row)
+                || (PayrollInputSource.REQUEST.name().equals(row.sourceType()) && row.amount() != null
+                        && row.amount() > 0 && row.sourceRef() != null
+                        && row.sourceRef().startsWith(PayrollInputSource.FORM_REF_PREFIX));
+    }
+
     static boolean isRequestSettlement(PayrollInputStore.Row row) {
         return PayrollInputSource.REQUEST.name().equals(row.sourceType()) && row.amount() != null && row.amount() < 0;
     }

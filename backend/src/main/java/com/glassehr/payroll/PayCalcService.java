@@ -196,7 +196,7 @@ public class PayCalcService {
             }
             ledger.computeIfAbsent(r.empId(), k -> new HashMap<>())
                     .computeIfAbsent(r.itemCode(), k -> new ArrayList<>())
-                    .add(new Ledger(r.inputId(), r.amount(), r.quantity(), r.quantityDen(), PayrollInputStore.isRequestSettlement(r)));
+                    .add(new Ledger(r.inputId(), r.amount(), r.quantity(), r.quantityDen(), PayrollInputStore.isCarryRequest(r)));
         }
         Map<Long, List<LeavePeriodView>> leaves = appointments.leavePeriods(enterCd, month.atDay(1), day).stream()
                 .collect(Collectors.groupingBy(LeavePeriodView::empId));

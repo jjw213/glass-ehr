@@ -110,7 +110,7 @@ final class PayCalcEngine {
     }
 
     /** 원장 행 하나. 금액 행은 amount, 수량 행은 quantity / quantityDen(분·건은 분모 1, 연차 일수는 분수 — V141). */
-    record Ledger(long inputId, Long amount, Long quantity, long quantityDen, boolean requestSettlement) {
+    record Ledger(long inputId, Long amount, Long quantity, long quantityDen, boolean carryRequest) {
         Ledger(long inputId, Long amount, Long quantity, long quantityDen) {
             this(inputId, amount, quantity, quantityDen, false);
         }
@@ -273,10 +273,10 @@ final class PayCalcEngine {
                 lines.keySet().removeIf(code -> byCode.get(code).premium() != Premium.ANNUAL_LEAVE_UNUSED);
                 warnings.removeIf(w -> w.itemCode() != null && byCode.containsKey(w.itemCode())
                         && byCode.get(w.itemCode()).premium() != Premium.ANNUAL_LEAVE_UNUSED);
-                // 같은 항목의 수기 입력·일반 승인액은 제외하고 마감 후 취소 정산만 복원한다.
+                // 같은 항목의 수기 입력은 제외하고 양식 승인 지급과 취소 정산을 복원한다.
                 for (Item it : items) {
                     if (it.method() == CalcMethod.INPUT) {
-                        List<Ledger> settlements = rows(it.code()).stream().filter(Ledger::requestSettlement).toList();
+                        List<Ledger> settlements = rows(it.code()).stream().filter(Ledger::carryRequest).toList();
                         if (!settlements.isEmpty()) {
                             inputAmount(it, settlements);
                         }
