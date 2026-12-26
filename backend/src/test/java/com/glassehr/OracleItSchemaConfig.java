@@ -953,6 +953,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V142__annual_leave_cutover.sql"))
                     .execute(dataSource);
         }
+        Integer empNoRule = jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'EMP_NO_RULE'",
+                Integer.class);
+        if (empNoRule == null || empNoRule == 0) {
+            // 법인별 사번 규칙(사번 형식 자유화)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V143__emp_no_rule.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
