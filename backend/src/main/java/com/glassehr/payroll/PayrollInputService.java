@@ -100,7 +100,8 @@ public class PayrollInputService {
         if (original.isAfter(payMonth)) {
             throw PayrollInputException.badRequest("소급 조정의 원래 월은 귀속월보다 앞이어야 해요");
         }
-        if (req.value() < 0 && original.equals(payMonth)) {
+        // 4대보험 정산은 환급(음수)이 그 달 공제에서 빠질 수 있다(#418).
+        if (req.value() < 0 && original.equals(payMonth) && (item == null || item.settledInsurance() == null)) {
             throw PayrollInputException.badRequest("음수 값은 앞 달 소급 조정에서만 넣을 수 있어요");
         }
         long den = req.valueDen() == null ? 1L : req.valueDen();

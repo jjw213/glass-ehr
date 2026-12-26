@@ -1,0 +1,186 @@
+package com.glassehr.payroll;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.glassehr.payroll.PayCalcEngine.Ledger;
+import com.glassehr.payroll.PayEmpInfoStore.Insurance;
+import com.glassehr.payroll.PayEmpInfoStore.InsuranceProfile;
+import com.glassehr.payroll.PayRunStore.Target;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 급여 계산의 4대보험 연결(#418): 신고 이력 → 자격 상태, 원장 정산 금액, 경고. 보험료 금액 자체의 정답은
+ * {@link SocialInsuranceFixtureTest}(tests/legal-fixtures/social-insurance-premium.csv)가 검증한다. 여기서는 계산기 결과를
+ * 그대로 옮기는지만 본다(법정 수치를 새로 쓰지 않는다).
+ */
+class PayCalcInsuranceTest {
+
+    private static final YearMonth MONTH = YearMonth.of(2026, 3);
+    private static final String STABILITY = "EMPLOYMENT_STABILITY_EMPLOYER_RATE_LT150";
+    private static final InsuranceProfile PROFILE = new InsuranceProfile(1L, LocalDate.of(1990, 5, 5), 2400);
+    private static final Target TARGET = new Target(1L, LocalDate.of(2024, 1, 1), null, false, false, false);
+
+    private static Function<String, Optional<BigDecimal>> rates() throws IOException {
+        return SocialInsuranceFixtureTest.withTestUnit(SocialInsuranceFixtureTest.seedRates(), MONTH.atEndOfMonth());
+    }
+
+    @Test
+    void 고용보험_끝수_단위가_없으면_저장하지_않고_경고한다() throws IOException {
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var rates = rates();
+        var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(3_000_123, MONTH.atDay(1)),
+                PROFILE, Map.of(), key -> "EMPLOYMENT_PREMIUM_TRUNC_UNIT".equals(key)
+                        ? Optional.empty() : rates.apply(key), STABILITY, warnings);
+        assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance)
+                .containsExactly("NATIONAL_PENSION", "HEALTH", "LONG_TERM_CARE");
+        assertThat(warnings).singleElement().satisfies(w -> {
+            assertThat(w.code()).isEqualTo("INSURANCE_RATE_MISSING");
+            assertThat(w.message()).contains("EMPLOYMENT_PREMIUM_TRUNC_UNIT");
+        });
+    }
+
+    @Test
+    void 다음달_장기요양_제외_신고는_이번달_건강보험_자격_대체에_영향이_없다() throws IOException {
+        var health = ins("HEALTH", "ACQUIRED", 3_000_000L, MONTH.atDay(1));
+        var future = ins("LONG_TERM_CARE", "EXEMPT", null, MONTH.plusMonths(1).atDay(1));
+        var rows = PayCalcService.insurances(TARGET, MONTH, List.of(health, future), PROFILE, Map.of(),
+                rates(), STABILITY, new ArrayList<>());
+        assertThat(rows).filteredOn(r -> r.insurance().equals("LONG_TERM_CARE"))
+                .singleElement().satisfies(r -> assertThat(r.premium()).isPositive());
+    }
+
+    @Test
+    void 사건일과_적용_시작일이_다르면_새_금액은_적용월부터_쓴다() {
+        LocalDate acquire = MONTH.minusMonths(1).atDay(1);
+        Insurance change = new Insurance(2L, 1L, "HEALTH", "ACQUIRED", 3_000_000L,
+                MONTH.atDay(1), MONTH.plusMonths(1).atDay(1), null, null);
+        var history = List.of(ins("HEALTH", "ACQUIRED", 2_000_000L, acquire), change);
+        assertThat(PayCalcService.insuranceStatus(history, MONTH))
+                .isEqualTo(new PayCalcService.InsuranceStatus(acquire, null, 2_000_000L, false));
+        assertThat(PayCalcService.insuranceStatus(history, MONTH.plusMonths(1)))
+                .isEqualTo(new PayCalcService.InsuranceStatus(acquire, null, 3_000_000L, false));
+        assertThat(PayCalcService.insuranceStatus(List.of(change), MONTH))
+                .isEqualTo(new PayCalcService.InsuranceStatus(MONTH.atDay(1), null, null, false));
+    }
+
+    private static Insurance ins(String kind, String status, Long base, LocalDate event) {
+        return new Insurance(1L, 1L, kind, status, base, event, event, null, null);
+    }
+
+    private static List<Insurance> allAcquired(long base, LocalDate acquire) {
+        return List.of(ins("NATIONAL_PENSION", "ACQUIRED", base, acquire), ins("HEALTH", "ACQUIRED", base, acquire),
+                ins("EMPLOYMENT", "ACQUIRED", base, acquire));
+    }
+
+    private static SocialInsuranceCalculator.Premium expected(SocialInsuranceCalculator.Kind kind, long base,
+            LocalDate acquire, LocalDate loss) throws IOException {
+        return SocialInsuranceCalculator.calculate(kind, MONTH, new SocialInsuranceCalculator.Person(base, acquire,
+                loss, PROFILE.birthDate(), null, PROFILE.weeklyContractMinutes()), rates(), STABILITY);
+    }
+
+    @Test
+    void 네_보험을_계산하고_장기요양은_건강보험_자격을_쓴다() throws IOException {
+        List<PayCalcEngine.Warning> warnings = new ArrayList<>();
+        LocalDate acquire = LocalDate.of(2024, 1, 1);
+        var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(3_000_000, acquire), PROFILE, Map.of(),
+                rates(), STABILITY, warnings);
+        assertThat(warnings).isEmpty();
+        assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance)
+                .containsExactly("NATIONAL_PENSION", "HEALTH", "LONG_TERM_CARE", "EMPLOYMENT");
+        for (PayCalcStore.InsuranceRow r : rows) {
+            var e = expected(SocialInsuranceCalculator.Kind.valueOf(r.insurance()), 3_000_000, acquire, null);
+            assertThat(r.premium()).isEqualTo(e.employee()).isPositive();
+            assertThat(r.employerAmount()).isEqualTo(e.employer());
+            assertThat(r.employeeAmount()).isEqualTo(r.premium());
+        }
+    }
+
+    @Test
+    void 정산_금액은_근로자_공제에_더하고_환급은_뺀다() throws IOException {
+        List<PayCalcEngine.Warning> warnings = new ArrayList<>();
+        Map<String, List<Ledger>> ledger = Map.of("HEALTH_SETTLE", List.of(new Ledger(1, 12_340L, null)),
+                "LONG_TERM_CARE_SETTLE", List.of(new Ledger(2, -1_000L, null), new Ledger(3, 300L, null)));
+        var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(3_000_000, LocalDate.of(2024, 1, 1)),
+                PROFILE, ledger, rates(), STABILITY, warnings);
+        var health = rows.stream().filter(r -> r.insurance().equals("HEALTH")).findFirst().orElseThrow();
+        assertThat(health.settleAmount()).isEqualTo(12_340L);
+        assertThat(health.employeeAmount()).isEqualTo(health.premium() + 12_340L);
+        var ltc = rows.stream().filter(r -> r.insurance().equals("LONG_TERM_CARE")).findFirst().orElseThrow();
+        assertThat(ltc.employeeAmount()).isEqualTo(ltc.premium() - 700L);
+    }
+
+    @Test
+    void 기준_금액_변경은_취득일을_바꾸지_않고_월중_상실을_반영한다() throws IOException {
+        LocalDate acquire = LocalDate.of(2026, 2, 10);
+        LocalDate change = LocalDate.of(2026, 3, 1);
+        LocalDate loss = LocalDate.of(2026, 3, 16);
+        List<Insurance> history = List.of(ins("NATIONAL_PENSION", "ACQUIRED", 2_000_000L, acquire),
+                new Insurance(2L, 1L, "NATIONAL_PENSION", "ACQUIRED", 2_500_000L, change, change, null, null),
+                ins("NATIONAL_PENSION", "LOST", null, loss));
+        var status = PayCalcService.insuranceStatus(history, MONTH);
+        assertThat(status).isEqualTo(new PayCalcService.InsuranceStatus(acquire, loss, 2_500_000L, false));
+        // 3월 2일 이후 상실: 상실일 전날이 3월이라 3월분 부과(국민연금법 제17조제1항).
+        var rows = PayCalcService.insurances(TARGET, MONTH, history, PROFILE, Map.of(), rates(), STABILITY,
+                new ArrayList<>());
+        var e = expected(SocialInsuranceCalculator.Kind.NATIONAL_PENSION, 2_500_000, acquire, loss);
+        assertThat(rows.get(0).premium()).isEqualTo(e.employee()).isPositive();
+    }
+
+    @Test
+    void 월중_취득은_그_달_미부과로_행을_남긴다() throws IOException {
+        var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(3_000_000, LocalDate.of(2026, 3, 2)),
+                PROFILE, Map.of(), rates(), STABILITY, new ArrayList<>());
+        assertThat(rows).hasSize(4).allSatisfy(r -> {
+            assertThat(r.premium()).isZero();
+            assertThat(r.employerAmount()).isZero();
+            assertThat(r.exempt()).isFalse();
+        });
+    }
+
+    @Test
+    void 적용_제외_신고는_제외로_남기고_자격_이력이_없으면_경고한다() throws IOException {
+        List<PayCalcEngine.Warning> warnings = new ArrayList<>();
+        LocalDate d = LocalDate.of(2024, 1, 1);
+        var rows = PayCalcService.insurances(TARGET, MONTH, List.of(ins("NATIONAL_PENSION", "EXEMPT", null, d)),
+                PROFILE, Map.of("EMPLOYMENT_SETTLE", List.of(new Ledger(1, 500L, null))), rates(), STABILITY,
+                warnings);
+        assertThat(rows).singleElement().satisfies(r -> {
+            assertThat(r.insurance()).isEqualTo("NATIONAL_PENSION");
+            assertThat(r.exempt()).isTrue();
+            assertThat(r.employeeAmount()).isZero();
+        });
+        assertThat(warnings).extracting(PayCalcEngine.Warning::code)
+                .containsExactlyInAnyOrder("INSURANCE_SETTLE_UNAPPLIED", "INSURANCE_INFO_MISSING");
+    }
+
+    @Test
+    void 그_달_기준값이_없거나_규모_구간이_없으면_그_보험만_경고한다() throws IOException {
+        List<PayCalcEngine.Warning> warnings = new ArrayList<>();
+        Function<String, Optional<BigDecimal>> base = rates();
+        Function<String, Optional<BigDecimal>> noHealth = k -> k.startsWith("HEALTH_PREMIUM_MAX") ? Optional.empty()
+                : base.apply(k);
+        var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(3_000_000, LocalDate.of(2024, 1, 1)),
+                PROFILE, Map.of(), noHealth, null, warnings);
+        assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance).containsExactly("NATIONAL_PENSION");
+        assertThat(warnings).extracting(PayCalcEngine.Warning::code).containsOnly("INSURANCE_RATE_MISSING")
+                .hasSize(3);
+    }
+
+    @Test
+    void 퇴직자에_상실_이력이_없으면_경고한다() throws IOException {
+        List<PayCalcEngine.Warning> warnings = new ArrayList<>();
+        Target retired = new Target(1L, LocalDate.of(2024, 1, 1), LocalDate.of(2026, 3, 20), false, true, false);
+        PayCalcService.insurances(retired, MONTH, allAcquired(3_000_000, LocalDate.of(2024, 1, 1)), PROFILE,
+                Map.of(), rates(), STABILITY, warnings);
+        assertThat(warnings).extracting(PayCalcEngine.Warning::code).contains("INSURANCE_LOSS_MISSING");
+    }
+}

@@ -54,6 +54,11 @@ export const INPUT_ITEMS: InputItem[] = [
   { code: 'HOLIDAY_EXCESS_MIN', label: '휴일근로(8시간 초과)', unit: 'MINUTE' },
   { code: 'COMP_LEAVE_EXPIRED_MIN', label: '보상휴가 기한 경과 미사용', unit: 'MINUTE' },
   { code: 'ANNUAL_LEAVE_UNUSED_DAY', label: '연차 미사용', unit: 'DAY' },
+  // 4대보험 정산 금액(#418): 근로자 공제에 더한다. 환급은 음수.
+  { code: 'NATIONAL_PENSION_SETTLE', label: '국민연금 정산', unit: null },
+  { code: 'HEALTH_SETTLE', label: '건강보험 정산', unit: null },
+  { code: 'LONG_TERM_CARE_SETTLE', label: '장기요양보험 정산', unit: null },
+  { code: 'EMPLOYMENT_SETTLE', label: '고용보험 정산', unit: null },
 ];
 export const itemLabel = (code: string) => INPUT_ITEMS.find((i) => i.code === code)?.label ?? code;
 export const UNIT_LABEL: Record<string, string> = { MINUTE: '분', DAY: '일', COUNT: '건' };
@@ -134,7 +139,8 @@ export function validateManual(f: ManualForm, payMonth: string, items: InputItem
     if (!/^\d{4}-\d{2}$/.test(f.originalMonth)) return '소급 조정할 원래 월을 골라 주세요';
     if (f.originalMonth >= payMonth) return '소급 조정의 원래 월은 귀속월보다 앞이어야 해요';
     originalMonth = f.originalMonth;
-  } else if (value < 0) {
+  } else if (value < 0 && !item.code.endsWith('_SETTLE')) {
+    // 4대보험 정산(#418)은 환급이 그 달 공제에서 빠질 수 있어 음수를 받는다(서버 PayrollInputItem.settledInsurance).
     return '음수 값은 앞 달 소급 조정에서만 넣을 수 있어요';
   }
   const reason = f.reason.trim();

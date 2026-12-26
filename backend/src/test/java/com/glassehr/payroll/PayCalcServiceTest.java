@@ -99,6 +99,10 @@ class PayCalcServiceTest {
         when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY", 2_508_000L,
                 LocalDate.of(2020, 1, 1), null, null, null)));
         when(appointments.leavePeriods(eq(ENTER), any(), any())).thenReturn(List.of());
+        // 4대보험(#418)은 PayCalcInsuranceTest 에서 본다. 여기서는 적용 제외 신고로 두어 지급·세액 경고만 보게 한다.
+        when(empInfo.insurances(ENTER, null)).thenReturn(java.util.stream.Stream.of("NATIONAL_PENSION", "HEALTH",
+                "LONG_TERM_CARE", "EMPLOYMENT").map(k -> new PayEmpInfoStore.Insurance(1L, 10L, k, "EXEMPT", null,
+                LocalDate.of(2020, 1, 1), LocalDate.of(2020, 1, 1), null, "테스트")).toList());
         rate(LegalRateItem.OVERTIME_PREMIUM_RATE, "50");
         rate(LegalRateItem.NIGHT_PREMIUM_RATE, "50");
         rate(LegalRateItem.HOLIDAY_PREMIUM_RATE, "50");
@@ -299,6 +303,18 @@ class PayCalcServiceTest {
 
         assertThatThrownBy(() -> service.calculate(user, 99L)).isInstanceOf(PayrollInputException.class)
                 .hasMessageContaining("찾을 수 없어요");
+    }
+
+    @Test
+    void 상여와_기타_차수는_월_보험료를_저장하기_전에_거부한다() {
+        for (String kind : List.of("BONUS", "OTHER")) {
+            Run run = new Run(2L, MONTH, 2, kind, kind, DAY, "INTERNAL", "INPUT", null, DAY.atStartOfDay());
+            when(runs.find(ENTER, 2L)).thenReturn(Optional.of(run));
+            when(runs.lock(ENTER, 2L)).thenReturn(Optional.of(run));
+            assertThatThrownBy(() -> service.calculate(user, 2L)).isInstanceOf(PayrollInputException.class)
+                    .hasMessageContaining("상여·기타");
+        }
+        verify(store, never()).insertInsurances(anyString(), anyLong(), any());
     }
 
     private void run(String stage) {

@@ -5,7 +5,7 @@ import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { PayOpeningCard } from '../components/PayOpeningCard';
 import { payOpeningApi } from '../api/payOpening';
 import {
-  CALCULABLE, CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
+  CALCULABLE, CALC_MODE_LABEL, INSURANCE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
   type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind,
 } from '../api/payRuns';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
@@ -351,6 +351,24 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
                           ))}
                         </tbody>
                       </table>
+                      {r.insurances.length > 0 && (
+                        <table className="code-table table--cards" aria-label={`${t?.name ?? r.empId} 4대보험`}>
+                          <thead><tr><th>보험</th><th>적용 기준</th><th>근로자 보험료</th><th>정산</th><th>근로자 공제</th><th>회사 부담</th><th>계산 근거</th></tr></thead>
+                          <tbody>
+                            {r.insurances.map((i) => (
+                              <tr key={i.insurance}>
+                                <td className="table__main">{INSURANCE_LABEL[i.insurance]} {i.exempt && <Badge tone="blue">적용 제외</Badge>}</td>
+                                <td data-label="적용 기준">{won(i.baseApplied)}</td>
+                                <td data-label="근로자 보험료">{won(i.premium)}</td>
+                                <td data-label="정산">{won(i.settleAmount)}</td>
+                                <td data-label="근로자 공제">{won(i.employeeAmount)}</td>
+                                <td data-label="회사 부담">{won(i.employerAmount)}</td>
+                                <td data-label="계산 근거" className="sm">{i.basis}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
                     </div>
                   );
                 })}
