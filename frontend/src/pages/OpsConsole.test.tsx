@@ -111,6 +111,9 @@ function fakeApi(loggedIn: boolean): OpsApi & { login: ReturnType<typeof vi.fn> 
     rejectTrial: vi.fn(async () => undefined),
     demoData: vi.fn(async () => ({ present: true })),
     clearDemo: vi.fn(async () => ({ removedEmployees: 5 })),
+    demoRebuildStatus: vi.fn(async () => ({ enabled: true })),
+    rebuildDemo: vi.fn(async (id: string, enterCd: string) => ({ tenantId: id, enterCd, deleted: { EMPLOYEE: 3, ORG_DEPT: 2 },
+      steps: [{ step: '부서 11개', ok: true, message: '11개' }, { step: '신청서 양식', ok: false, message: '양식 오류' }] })),
     termination: vi.fn(async (id: string) => termination(id, terminated)),
     terminate: vi.fn(async (id: string) => { terminated = true; return termination(id, true); }),
     loginBackground: vi.fn(async () => ({ photo: loginBgPhoto, limits: LIMITS })),
@@ -418,6 +421,44 @@ describe('OpsApp', () => {
     expect(api.clearDemo).toHaveBeenCalledWith('T001');
     expect(host.textContent).toContain('데모 사원 5명');
     confirm.mockRestore();
+  });
+
+  it('데모 데이터 다시 만들기: 확인 문구를 정확히 쳐야 실행되고 단계 결과를 보여 준다', async () => {
+    const api = fakeApi(true);
+    await mount(api);
+    await act(async () => { q<HTMLButtonElement>('[aria-label="예시고객사 A 상세"]').click(); });
+    await flush();
+    await flush();
+    const box = () => q('[aria-label="데모 데이터 다시 만들기"]');
+    const btn = () => Array.from(box().querySelectorAll('button')).find((b) => b.textContent === '지우고 다시 만들기')!;
+    expect(btn().disabled).toBe(true);
+    const input = q<HTMLInputElement>('[aria-label="데모 확인 문구"]');
+    const type = async (v: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, v);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    await type('T001');
+    expect(btn().disabled).toBe(true);
+    await type('T001 데모');
+    expect(btn().disabled).toBe(false);
+    await act(async () => { btn().click(); });
+    await flush();
+    expect(api.rebuildDemo).toHaveBeenCalledWith('T001', expect.any(String), 'T001 데모');
+    expect(box().textContent).toContain('5행을 지우고');
+    expect(box().textContent).toContain('실패 1단계');
+    expect(box().textContent).toContain('양식 오류');
+  });
+
+  it('데모 서버가 아니면 다시 만들기 카드를 숨긴다', async () => {
+    const api = fakeApi(true);
+    api.demoRebuildStatus = vi.fn(async () => ({ enabled: false }));
+    await mount(api);
+    await act(async () => { q<HTMLButtonElement>('[aria-label="예시고객사 A 상세"]').click(); });
+    await flush();
+    await flush();
+    expect(host.querySelector('[aria-label="데모 데이터 다시 만들기"]')).toBeNull();
   });
 
   it('해지: 사유가 있어야 하고 확인 후 해지, 내보내기 링크·암호는 만든 직후 한 번 보이며 주민번호 포함은 확인을 거친다', async () => {

@@ -138,6 +138,9 @@ export interface OpsApi {
   /** 데모 데이터가 남았는지·지우기 (#178, 정식 전환 때) */
   demoData(tenantId: string): Promise<{ present: boolean }>;
   clearDemo(tenantId: string): Promise<{ removedEmployees: number }>;
+  /** 데모 서버에서 사원·조직·업무 데이터를 지우고 데모 데이터를 다시 만든다(데모 계정 비밀번호가 있는 서버에서만). */
+  demoRebuildStatus(): Promise<{ enabled: boolean }>;
+  rebuildDemo(tenantId: string, enterCd: string, confirm: string): Promise<OpsDemoRebuildResult>;
   /** 계약 해지·데이터 내보내기·파기 확인서 (#181) */
   termination(tenantId: string): Promise<OpsTermination>;
   terminate(tenantId: string, reason: string): Promise<OpsTermination>;
@@ -211,6 +214,14 @@ export interface OpsDestructionCert {
   destroyedBy: string;
 }
 
+/** 데모 데이터 다시 만들기 결과: 지운 행 수(테이블별)와 단계별 성공·실패. */
+export interface OpsDemoRebuildResult {
+  tenantId: string;
+  enterCd: string;
+  deleted: Record<string, number>;
+  steps: { step: string; ok: boolean; message: string | null }[];
+}
+
 export interface OpsTermination {
   tenantId: string;
   status: TenantStatus;
@@ -256,6 +267,9 @@ export const httpOpsApi: OpsApi = {
   rejectTrial: (id, reason) => call('POST', `/ops/trial-applications/${id}/reject`, { reason }),
   demoData: (id) => call('GET', `/ops/tenants/${enc(id)}/demo-data`),
   clearDemo: (id) => call('DELETE', `/ops/tenants/${enc(id)}/demo-data`),
+  demoRebuildStatus: () => call('GET', '/ops/demo-rebuild'),
+  rebuildDemo: (id, enterCd, confirm) =>
+    call('POST', `/ops/tenants/${enc(id)}/demo-rebuild`, { enterCd, keepLogins: ['admin'], confirm }),
   termination: (id) => call('GET', `/ops/tenants/${enc(id)}/termination`),
   terminate: (id, reason) => call('POST', `/ops/tenants/${enc(id)}/terminate`, { reason }),
   createExport: (id, includeRrn) => call('POST', `/ops/tenants/${enc(id)}/exports`, { includeRrn }),

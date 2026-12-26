@@ -959,6 +959,12 @@ public class OracleItSchemaConfig {
             // 법인별 사번 규칙(사번 형식 자유화)
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V143__emp_no_rule.sql")).execute(dataSource);
         }
+        Integer demoAudit = jdbc.queryForObject("SELECT COUNT(*) FROM user_constraints WHERE constraint_name = 'CK_OPS_AUDIT_ACTION'"
+                + " AND INSTR(search_condition_vc, 'DEMO_DATA_REBUILD') > 0", Integer.class);
+        if (demoAudit == null || demoAudit == 0) {
+            // 운영자 감사 동작 DEMO_DATA_REBUILD
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V144__ops_demo_data.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
