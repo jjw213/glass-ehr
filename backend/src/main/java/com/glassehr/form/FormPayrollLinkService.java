@@ -2,6 +2,8 @@ package com.glassehr.form;
 
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.employee.Employee;
+import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.form.FormPayrollLink.Rule;
 import com.glassehr.form.FormSchema.Field;
 import com.glassehr.form.FormSchema.InvalidException;
@@ -76,19 +78,20 @@ public class FormPayrollLinkService {
     private final PayRunStore runs;
     private final EnterCompanyGate companies;
     private final TenantModuleResolver modules;
+    private final EmployeeRepository employees;
     private final Clock clock;
 
     @Autowired
     public FormPayrollLinkService(FormStore store, PayItemStore payItemStore, PayItemService payItems,
             PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods, PayRunStore runs,
-            EnterCompanyGate companies, TenantModuleResolver modules) {
-        this(store, payItemStore, payItems, writer, inputs, periods, runs, companies, modules,
+            EnterCompanyGate companies, TenantModuleResolver modules, EmployeeRepository employees) {
+        this(store, payItemStore, payItems, writer, inputs, periods, runs, companies, modules, employees,
                 Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     FormPayrollLinkService(FormStore store, PayItemStore payItemStore, PayItemService payItems,
             PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods, PayRunStore runs,
-            EnterCompanyGate companies, TenantModuleResolver modules, Clock clock) {
+            EnterCompanyGate companies, TenantModuleResolver modules, EmployeeRepository employees, Clock clock) {
         this.store = store;
         this.payItemStore = payItemStore;
         this.payItems = payItems;
@@ -98,6 +101,7 @@ public class FormPayrollLinkService {
         this.runs = runs;
         this.companies = companies;
         this.modules = modules;
+        this.employees = employees;
         this.clock = clock;
     }
 
@@ -174,6 +178,12 @@ public class FormPayrollLinkService {
         }
         requirePayrollEnabled(ev.enterCd());
         YearMonth target = firstOpen(ev.enterCd(), month);
+        LocalDate hireDate = employees.findByEnterCdAndEmpId(ev.enterCd(), ev.empId())
+                .map(Employee::getHireDate)
+                .orElseThrow(() -> new ApprovalException(HttpStatus.BAD_REQUEST, "신청자의 입사일을 확인할 수 없어요"));
+        if (hireDate.isAfter(target.atEndOfMonth())) {
+            throw new ApprovalException(HttpStatus.BAD_REQUEST, "급여 귀속월은 신청자의 입사월보다 빠를 수 없어요");
+        }
         PayItemStore.Row item = payItems.lockForLedger(ev.enterCd(), code, target);
         if (!item.itemKind().equals(rule.direction().name())) {
             throw new ApprovalException(HttpStatus.BAD_REQUEST, "급여항목 " + code + "의 지급/공제 구분이 양식 급여 연계"

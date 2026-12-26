@@ -13,6 +13,8 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.approval.ApprovalException;
 import com.glassehr.auth.AuthUser;
+import com.glassehr.employee.Employee;
+import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.form.FormPayrollLink.AmountSource;
 import com.glassehr.form.FormPayrollLink.Direction;
 import com.glassehr.form.FormPayrollLink.MonthRule;
@@ -75,8 +77,10 @@ class FormPayrollLinkServiceTest {
     final WorkPeriodGuard periods = mock(WorkPeriodGuard.class);
     final EnterCompanyGate companies = mock(EnterCompanyGate.class);
     final TenantModuleResolver modules = mock(TenantModuleResolver.class);
+    final EmployeeRepository employees = mock(EmployeeRepository.class);
+    final Employee applicant = mock(Employee.class);
     final FormPayrollLinkService service = new FormPayrollLinkService(store, payItemStore, payItems, writer, inputs,
-            periods, runs, companies, modules, CLOCK);
+            periods, runs, companies, modules, employees, CLOCK);
     final AuthUser admin = new AuthUser("T001", A, A, "hr1", 1L, Set.of("HR"), Set.of(), Set.of(), "ip");
 
     static PayItemStore.Row item(String code, String kind, String tax) {
@@ -96,6 +100,8 @@ class FormPayrollLinkServiceTest {
 
     @BeforeEach
     void setUp() {
+        when(employees.findByEnterCdAndEmpId(eq(A), anyLong())).thenReturn(Optional.of(applicant));
+        when(applicant.getHireDate()).thenReturn(LocalDate.of(2026, 1, 1));
         when(companies.tenantOf(A)).thenReturn("T001");
         when(modules.enabledModules("T001")).thenReturn(Set.of(TenantModules.PAYROLL));
         when(store.version(A, 10L)).thenReturn(Optional.of(VERSION));
@@ -136,14 +142,34 @@ class FormPayrollLinkServiceTest {
                 FormPayrollLinkService.ACTOR);
     }
 
-    @Test
-    void 입력한_날짜가_급여_시작월_전이면_시작월부터_열린_달을_찾는다() {
-        YearMonth start = YearMonth.of(2026, 11);
-        when(runs.startMonth(A)).thenReturn(Optional.of(start));
+    private void useDateRule() {
         Rule rule = new Rule(Direction.PAY, "SCHOOL_AID_CHILD", null, null, AmountSource.FIELD, "amount",
                 null, null, MonthRule.FIELD, "date");
         when(store.version(A, 10L)).thenReturn(Optional.of(new FormStore.Version(10, 1, 1, VERSION.fieldsJson(),
                 "PAYROLL", LocalDate.of(2026, 1, 1), "hr1", NOW, FormPayrollLink.toJson(rule))));
+    }
+
+    @Test
+    void 입사월_전은_거부하고_월말에_입사해도_입사월은_허용한다() {
+        useDateRule();
+        when(runs.startMonth(A)).thenReturn(Optional.of(DEC.minusMonths(2)));
+        when(applicant.getHireDate()).thenReturn(DEC.atEndOfMonth());
+        assertThatThrownBy(() -> service.onApproved(new FormRequestApprovedEvent(A, 100, 1, "SCHOOL", 10,
+                "PAYROLL", 5, Map.of("date", "2026-11-30", "amount", 300000))))
+                .isInstanceOf(ApprovalException.class).hasMessageContaining("입사월");
+        verifyNoInteractions(writer);
+
+        service.onApproved(new FormRequestApprovedEvent(A, 101, 1, "SCHOOL", 10, "PAYROLL", 5,
+                Map.of("date", "2026-12-01", "amount", 300000)));
+        verify(writer).putPayItem(A, 5, DEC, "SCHOOL_AID_CHILD", 300000, PayrollInputSource.REQUEST, "FORM:101",
+                null, FormPayrollLinkService.ACTOR);
+    }
+
+    @Test
+    void 입력한_날짜가_급여_시작월_전이면_시작월부터_열린_달을_찾는다() {
+        YearMonth start = YearMonth.of(2026, 11);
+        when(runs.startMonth(A)).thenReturn(Optional.of(start));
+        useDateRule();
         service.onApproved(new FormRequestApprovedEvent(A, 100, 1, "SCHOOL", 10, "PAYROLL", 5,
                 Map.of("date", "2026-10-31", "amount", 300000)));
         verify(writer).putPayItem(A, 5, start, "SCHOOL_AID_CHILD", 300000, PayrollInputSource.REQUEST, "FORM:100",
