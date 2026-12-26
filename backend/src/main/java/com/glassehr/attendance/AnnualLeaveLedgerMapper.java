@@ -18,6 +18,10 @@ public interface AnnualLeaveLedgerMapper {
 
     int insert(@Param("enterCd") String enterCd, @Param("row") LedgerRow row);
 
+    /** 소멸(EXPIRE) 행의 날짜나 근로자 명부 퇴직일이 from~to(양끝 포함)인 사원(#426 연차 미사용 수당 대상). */
+    List<Long> findUnpaidCandidates(@Param("enterCd") String enterCd, @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
+
     /** 기준일에 유효한 법인 산정 방식 설정(없으면 null = 입사일 기준). */
     BasisSetting findSetting(@Param("enterCd") String enterCd, @Param("date") LocalDate date);
 

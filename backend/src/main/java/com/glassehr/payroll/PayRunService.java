@@ -61,14 +61,18 @@ public class PayRunService {
     private final EmployeeRepository employees;
     private final AppointmentService appointments;
 
+    private final PayrollInputStore inputs;
+
     public PayRunService(PayRunStore store, WorkPeriodService workPeriods, WorkPeriodGuard guard,
-            TargetEvaluator targets, EmployeeRepository employees, AppointmentService appointments) {
+            TargetEvaluator targets, EmployeeRepository employees, AppointmentService appointments,
+            PayrollInputStore inputs) {
         this.store = store;
         this.workPeriods = workPeriods;
         this.guard = guard;
         this.targets = targets;
         this.employees = employees;
         this.appointments = appointments;
+        this.inputs = inputs;
     }
 
     /** 만들기·수정 요청. 수정은 payMonth·runKind·calcMode 를 보지 않는다. targetRule 이 null 이면 귀속월 재직자 전체. */
@@ -343,9 +347,14 @@ public class PayRunService {
         YearMonth month = run.payMonth();
         LocalDate first = month.atDay(1);
         LocalDate last = month.atEndOfMonth();
+        // 정기 차수에는 마감 뒤 이월된 연차 미사용 수당이 있는 과거 퇴직자도 같은 대상자 조건으로 선별한다.
+        Set<Long> carry = REGULAR.equals(run.runKind()) ? inputs.list(enterCd, month, null, false).stream()
+                .filter(r -> PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY.name().equals(r.itemCode()))
+                .map(PayrollInputStore.Row::empId).collect(Collectors.toSet()) : Set.of();
         Map<Long, Employee> inMonth = employees.findByEnterCdOrderByEmpNoAsc(enterCd).stream()
                 .filter(e -> e.getHireDate() != null && !e.getHireDate().isAfter(last)
-                        && (e.getRetireDate() == null || !e.getRetireDate().isBefore(first)))
+                        && (e.getRetireDate() == null || !e.getRetireDate().isBefore(first)
+                                || carry.contains(e.getEmpId())))
                 .collect(Collectors.toMap(Employee::getEmpId, Function.identity(), (a, b) -> a,
                         java.util.LinkedHashMap::new));
         Set<Long> picked = new LinkedHashSet<>();
@@ -376,7 +385,7 @@ public class PayRunService {
             Employee e = inMonth.get(id);
             LocalDate retire = e.getRetireDate();
             list.add(new Target(id, e.getHireDate(), retire, !e.getHireDate().isBefore(first),
-                    retire != null && !retire.isAfter(last), onLeave.contains(id)));
+                    retire != null && !retire.isBefore(first) && !retire.isAfter(last), onLeave.contains(id)));
         }
         store.replaceTargets(enterCd, run.runId(), list);
     }

@@ -1,5 +1,7 @@
 package com.glassehr.payroll;
 
+import com.glassehr.attendance.AnnualLeaveUnpaidService;
+import com.glassehr.attendance.AnnualLeaveUnpaidService.UnpaidDays;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.overtime.OvertimeCompensationService;
@@ -36,26 +38,36 @@ public class PayrollInputService {
     private final PayrollInputWriter writer;
     private final EmployeeRepository employees;
     private final OvertimeCompensationService compLeaves;
+    private final AnnualLeaveUnpaidService annualLeaves;
     private final Clock clock;
 
     @Autowired
     public PayrollInputService(PayrollInputStore store, PayrollInputWriter writer, EmployeeRepository employees,
-            OvertimeCompensationService compLeaves) {
-        this(store, writer, employees, compLeaves, Clock.system(SEOUL));
+            OvertimeCompensationService compLeaves, AnnualLeaveUnpaidService annualLeaves) {
+        this(store, writer, employees, compLeaves, annualLeaves, Clock.system(SEOUL));
     }
 
     PayrollInputService(PayrollInputStore store, PayrollInputWriter writer, EmployeeRepository employees,
-            OvertimeCompensationService compLeaves, Clock clock) {
+            OvertimeCompensationService compLeaves, AnnualLeaveUnpaidService annualLeaves, Clock clock) {
         this.store = store;
         this.writer = writer;
         this.employees = employees;
         this.compLeaves = compLeaves;
+        this.annualLeaves = annualLeaves;
         this.clock = clock;
     }
 
-    /** 수기 입력. originalMonth 가 없으면 그 달 값, 있으면 그 월에 대한 소급 조정(귀속월보다 앞이어야 함). */
+    /**
+     * 수기 입력. originalMonth 가 없으면 그 달 값, 있으면 그 월에 대한 소급 조정(귀속월보다 앞이어야 함).
+     * valueDen 은 일(DAY) 항목의 분수 일수 분모(#426, 예: 1.5일 = value 3, valueDen 2). 없으면 1.
+     */
     public record ManualRequest(Long empId, String payMonth, String itemCode, Long value, String originalMonth,
-            String reason) {
+            String reason, Long valueDen) {
+
+        public ManualRequest(Long empId, String payMonth, String itemCode, Long value, String originalMonth,
+                String reason) {
+            this(empId, payMonth, itemCode, value, originalMonth, reason, null);
+        }
     }
 
     public record CancelRequest(String reason) {
@@ -91,7 +103,14 @@ public class PayrollInputService {
         if (req.value() < 0 && original.equals(payMonth)) {
             throw PayrollInputException.badRequest("음수 값은 앞 달 소급 조정에서만 넣을 수 있어요");
         }
-        Result r = item != null
+        long den = req.valueDen() == null ? 1L : req.valueDen();
+        if (den != 1L && (item == null || !"DAY".equals(item.unit()))) {
+            throw PayrollInputException.badRequest("분수 값은 일 단위 항목에만 넣을 수 있어요");
+        }
+        Result r = item != null && "DAY".equals(item.unit())
+                ? writer.putDays(enterCd, req.empId(), payMonth, item, req.value(), den, PayrollInputSource.MANUAL,
+                        PayrollInputStore.month(original), req.reason(), user.loginId())
+                : item != null
                 ? writer.put(enterCd, req.empId(), payMonth, item, req.value(), PayrollInputSource.MANUAL,
                         PayrollInputStore.month(original), req.reason(), user.loginId())
                 : writer.putPayItem(enterCd, req.empId(), payMonth, req.itemCode().strip(), req.value(),
@@ -133,6 +152,67 @@ public class PayrollInputService {
             outcomes.merge(r.outcome(), 1, Integer::sum);
         }
         return new CollectResult(month, asOf, outcomes, skipped);
+    }
+
+    /**
+     * 연차 미사용 일수를 귀속월 원장에 넣는다(#426). 귀속월 말일(오늘이 더 이르면 오늘)까지 소멸한 연차(근로기준법 제60조
+     * 제7항)와 퇴직으로 쓰지 못한 연차 중 아직 다른 귀속월에 넣지 않은 것만 넣는다(보상휴가 반영과 같은 규칙 — 늦게 발견한
+     * 것은 열린 다음 귀속월로). 근로기준법 제61조로 보상 의무가 없는 소멸분(촉진 완료)은 넣지 않고 promotionExempt 로 센다.
+     * 근태를 구독하지 않아 연차 원장이 비어 있으면 넣을 것이 없다 — 일수는 수기·엑셀로 넣는다.
+     */
+    @Transactional
+    public AnnualLeaveCollectResult collectAnnualLeaveUnused(AuthUser user, YearMonth month) {
+        String enterCd = user.enterCd();
+        LocalDate asOf = asOf(month);
+        Map<Outcome, Integer> outcomes = new EnumMap<>(Outcome.class);
+        int skipped = 0;
+        int exempt = 0;
+        Long lockedEmpId = null;
+        for (UnpaidDays u : annualLeaves.unpaid(enterCd, ANNUAL_LEAVE_FROM, asOf)) {
+            // findUnpaidCandidates의 사원 번호 순으로 잠가 서로 다른 귀속월도 중복 검사부터 저장까지 직렬화한다.
+            if (lockedEmpId == null || lockedEmpId != u.empId()) {
+                employees.findForUpdate(enterCd, u.empId())
+                        .orElseThrow(() -> PayrollInputException.notFound("사원을 찾을 수 없어요"));
+                lockedEmpId = u.empId();
+            }
+            if (u.promotionExempt()) {
+                exempt++;
+                // 근로기준법 제61조: 뒤늦게 촉진 완료가 확인되면 같은 귀속월의 기존 입력을 취소한다.
+                if (store.findActive(enterCd, u.empId(), month, PayrollInputSource.ATTENDANCE, u.ref(),
+                        PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY.name()).isPresent()) {
+                    Result cancelled = writer.putDays(enterCd, u.empId(), month, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY,
+                            0, 1, PayrollInputSource.ATTENDANCE, u.ref(), u.note(), user.loginId());
+                    outcomes.merge(cancelled.outcome(), 1, Integer::sum);
+                }
+                continue;
+            }
+            if (store.activeInOtherMonth(enterCd, u.empId(), month, PayrollInputSource.ATTENDANCE, u.ref(),
+                    PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY.name())) {
+                skipped++;
+                continue;
+            }
+            Result r = writer.putDays(enterCd, u.empId(), month, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY,
+                    u.daysNum(), u.daysDen(), PayrollInputSource.ATTENDANCE, u.ref(), u.note(), user.loginId());
+            outcomes.merge(r.outcome(), 1, Integer::sum);
+        }
+        return new AnnualLeaveCollectResult(month, asOf, outcomes, skipped, exempt);
+    }
+
+    /** 연차 반영 결과. promotionExempt = 제61조 촉진 완료로 넣지 않은 소멸 묶음 수. */
+    public record AnnualLeaveCollectResult(YearMonth month, LocalDate asOf, Map<Outcome, Integer> outcomes,
+            int skippedPosted, int promotionExempt) {
+    }
+
+    /** 연차 원장 조회 하한(제한 없음과 같음 — 보상휴가 반영처럼 아직 넣지 않은 과거 소멸분도 다음 귀속월로 넣는다). */
+    private static final LocalDate ANNUAL_LEAVE_FROM = LocalDate.of(1900, 1, 1);
+
+    private LocalDate asOf(YearMonth month) {
+        LocalDate today = LocalDate.now(clock);
+        LocalDate asOf = month.atEndOfMonth().isBefore(today) ? month.atEndOfMonth() : today;
+        if (asOf.isBefore(month.atDay(1))) {
+            throw PayrollInputException.badRequest("아직 시작하지 않은 귀속월이에요");
+        }
+        return asOf;
     }
 
     static YearMonth month(String s) {

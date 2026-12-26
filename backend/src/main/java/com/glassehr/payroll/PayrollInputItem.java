@@ -17,7 +17,12 @@ public enum PayrollInputItem {
     /** 휴일근로 8시간 초과 분(근로기준법 제56조 제2항 제2호) — 근태 월 마감 확정본 */
     HOLIDAY_EXCESS_MIN("휴일근로(8시간 초과)", "MINUTE"),
     /** 사용기한이 지난 미사용 보상휴가 분(근로기준법 제57조: 임금 지급을 갈음한 휴가라 미사용분은 임금으로 지급) */
-    COMP_LEAVE_EXPIRED_MIN("보상휴가 기한 경과 미사용", "MINUTE");
+    COMP_LEAVE_EXPIRED_MIN("보상휴가 기한 경과 미사용", "MINUTE"),
+    /**
+     * 연차 미사용 일수(#426): 사용 기간이 지나 소멸한 연차(근로기준법 제60조 제7항, 제61조 촉진 완료분 제외)와 퇴직으로
+     * 쓰지 못한 연차. 분수 일수라 quantity / quantity_den 으로 넣는다(V141).
+     */
+    ANNUAL_LEAVE_UNUSED_DAY("연차 미사용", "DAY");
 
     private final String label;
     private final String unit;

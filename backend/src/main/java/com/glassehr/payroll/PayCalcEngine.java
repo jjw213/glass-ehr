@@ -67,7 +67,12 @@ final class PayCalcEngine {
          * 근로기준법 제57조: 보상휴가 기한 경과 미사용분. 원장 분에 이미 제56조 가산이 반영돼 있어(설계 4.1 3단계,
          * CompLeaveCalculator) 가산을 다시 곱하지 않는다 = 100%.
          */
-        COMP_LEAVE_EXPIRED(PayrollInputItem.COMP_LEAVE_EXPIRED_MIN, true);
+        COMP_LEAVE_EXPIRED(PayrollInputItem.COMP_LEAVE_EXPIRED_MIN, true),
+        /**
+         * 연차 미사용 수당(#426): 원장 일수 × 1일 임금. 근로기준법 제60조 제5항(통상임금 또는 평균임금, 법인 설정
+         * PAY_ANNUAL_LEAVE_DAILY_WAGE). 가산 없음 = 100%. 가산율(legal_rate)이 없어도 계산한다.
+         */
+        ANNUAL_LEAVE_UNUSED(PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY, true);
 
         final PayrollInputItem input;
         final boolean includesBase;
@@ -99,13 +104,26 @@ final class PayCalcEngine {
                 case NIGHT -> nightPct;
                 case HOLIDAY -> holidayPct;
                 case HOLIDAY_EXCESS -> holidayExcessPct;
-                case COMP_LEAVE_EXPIRED -> BigDecimal.ZERO;
+                case COMP_LEAVE_EXPIRED, ANNUAL_LEAVE_UNUSED -> BigDecimal.ZERO;
             };
         }
     }
 
-    /** 원장 행 하나. 금액 행은 amount, 수량 행(분)은 quantity. */
-    record Ledger(long inputId, Long amount, Long quantity) {
+    /** 원장 행 하나. 금액 행은 amount, 수량 행은 quantity / quantityDen(분·건은 분모 1, 연차 일수는 분수 — V141). */
+    record Ledger(long inputId, Long amount, Long quantity, long quantityDen) {
+        Ledger(long inputId, Long amount, Long quantity) {
+            this(inputId, amount, quantity, 1L);
+        }
+    }
+
+    /** 연차 미사용 수당 1일 임금 방식(법인 설정 PAY_ANNUAL_LEAVE_DAILY_WAGE: 1 = 통상임금, 2 = 평균임금). */
+    enum DailyWage { ORDINARY, AVERAGE }
+
+    /**
+     * 평균임금 1일분(AverageWageService, 근로기준법 제2조 제1항 제6호) — 제2조 제2항 통상임금 비교 전 값. problem 이 있으면
+     * 계산하지 못한 것(확인 필요)이라 연차 미사용 수당을 보류한다.
+     */
+    record AverageDaily(BigDecimal daily, String basis, String problem) {
     }
 
     /** 일할 비율 = 지급 일수 ÷ 기준 일수(방식은 법인 설정, 설계 4.3). paidDays == baseDays 면 일할하지 않는다. */
@@ -149,8 +167,18 @@ final class PayCalcEngine {
     }
 
     /** 사원 한 명의 계산 입력. monthlyWage 는 WAGE 항목 금액(없으면 null), monthlyStdMinutes 는 통상임금 산정 월 기준시간(분). */
+    /**
+     * dailyStdMinutes 는 1일 소정근로시간(분, 일급 통상임금용), dailyWage 는 연차 미사용 수당 1일 임금 방식(없으면 null =
+     * 설정 없음), averageDaily 는 평균임금 방식일 때 서비스가 구한 평균임금 1일분.
+     */
     record EmpInput(long empId, Long monthlyWage, String wageBasis, Map<String, Long> fixedAmounts,
-                    Map<String, List<Ledger>> ledger, Proration proration, Long monthlyStdMinutes) {
+                    Map<String, List<Ledger>> ledger, Proration proration, Long monthlyStdMinutes,
+                    Long dailyStdMinutes, DailyWage dailyWage, AverageDaily averageDaily) {
+
+        EmpInput(long empId, Long monthlyWage, String wageBasis, Map<String, Long> fixedAmounts,
+                 Map<String, List<Ledger>> ledger, Proration proration, Long monthlyStdMinutes) {
+            this(empId, monthlyWage, wageBasis, fixedAmounts, ledger, proration, monthlyStdMinutes, null, null, null);
+        }
     }
 
     record Line(String code, String name, long amount, Long quantity, String basis, List<Long> inputIds,
@@ -164,7 +192,12 @@ final class PayCalcEngine {
     }
 
     static Result calculate(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits) {
-        return new Run(items, emp, rates, limits).run();
+        return calculate(items, emp, rates, limits, false);
+    }
+
+    static Result calculate(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits,
+            boolean annualLeaveOnly) {
+        return new Run(items, emp, rates, limits).run(annualLeaveOnly);
     }
 
     private static final class Run {
@@ -186,7 +219,7 @@ final class PayCalcEngine {
             this.limits = limits;
         }
 
-        Result run() {
+        Result run(boolean annualLeaveOnly) {
             Map<String, Formula> compiled = new LinkedHashMap<>();
             Map<String, Item> byCode = new LinkedHashMap<>();
             for (Item it : items) {
@@ -230,6 +263,12 @@ final class PayCalcEngine {
                     }
                     compute(it, compiled.get(code));
                 }
+            }
+            if (annualLeaveOnly) {
+                // 통상임금 산정에 쓴 월급·고정수당 등은 과거 퇴직자에게 다시 지급하지 않는다.
+                lines.keySet().removeIf(code -> byCode.get(code).premium() != Premium.ANNUAL_LEAVE_UNUSED);
+                warnings.removeIf(w -> w.itemCode() != null && byCode.containsKey(w.itemCode())
+                        && byCode.get(w.itemCode()).premium() != Premium.ANNUAL_LEAVE_UNUSED);
             }
             splitNontax(byCode);
             return result();
@@ -327,6 +366,10 @@ final class PayCalcEngine {
 
         private void premium(Item it) {
             Premium p = it.premium();
+            if (p == Premium.ANNUAL_LEAVE_UNUSED) {
+                annualLeave(it);
+                return;
+            }
             if (rates == null) {
                 // 값을 지어내지 않는다: 가산율(legal_rate)·상시근로자 수(법인 설정)가 없으면 0 대신 이 항목만 보류한다.
                 fail(it, "RATE_MISSING", "가산수당 기준(가산율 legal_rate 또는 상시근로자 수 설정)이 없어 이 항목을 계산하지 않았어요");
@@ -356,6 +399,83 @@ final class PayCalcEngine {
                     .divide(SIXTY, 2, RoundingMode.HALF_UP)) + "시간) × " + plain(pct) + "%";
             // 원 미만 올림: 제56조는 가산한 금액 "이상"을 지급하라고 정하므로 원 미만을 버려 법정 금액보다 적게 주지 않는다.
             put(it, raw, minutes, basis, ids(rows), RoundingMode.CEILING);
+        }
+
+        /**
+         * 연차 미사용 수당(#426) = 원장 일수 × 1일 임금. 근로기준법 제60조 제5항: 통상임금 또는 평균임금(법인 설정).
+         * <ul>
+         *   <li>통상임금: 1일 통상임금 = 통상시급 × 1일 소정근로시간(시행령 제6조 제2항 제2호·제4호)
+         *       = 월 통상임금 × 1일 기준분 ÷ 월 기준분.</li>
+         *   <li>평균임금: 평균임금 1일분(제2조 제1항 제6호). 제2조 제2항: 통상임금보다 적으면 통상임금을 평균임금으로 한다 —
+         *       그래서 이 방식도 1일 통상임금이 있어야 한다.</li>
+         * </ul>
+         * 일수는 분수(회계연도 비례분·반일)라 행마다 분모를 맞춰 정확히 더하고, 곱셈을 모두 마친 뒤 나눗셈 한 번(설계 4.2).
+         * 원 미만 올림: 제60조 제5항의 임금보다 적게 주지 않도록(가산수당과 같은 처리).
+         */
+        private void annualLeave(Item it) {
+            List<Ledger> rows = rows(it.premium().input.name());
+            if (rows.isEmpty()) {
+                fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 그 달 원장에 연차 미사용 일수 입력이 없어요");
+                return;
+            }
+            if (emp.dailyWage() == null) {
+                fail(it, "SETTING_MISSING", "연차 미사용 수당 1일 임금(통상임금/평균임금) 법인 설정이 없어 계산하지 않았어요");
+                return;
+            }
+            if (ordinaryMonthly == null || emp.monthlyStdMinutes() == null || emp.monthlyStdMinutes() <= 0
+                    || emp.dailyStdMinutes() == null || emp.dailyStdMinutes() <= 0) {
+                fail(it, "STD_HOURS_MISSING", "통상임금 산정 월 기준시간 또는 1일 소정근로시간 설정이 없어 1일 통상임금을 낼 수 없어요");
+                return;
+            }
+            // 일수 합계 = num / den (분모의 최소공배수로 맞춘 정확한 분수)
+            java.math.BigInteger den = java.math.BigInteger.ONE;
+            for (Ledger r : rows) {
+                java.math.BigInteger d = java.math.BigInteger.valueOf(Math.max(1L, r.quantityDen()));
+                den = den.divide(den.gcd(d)).multiply(d);
+            }
+            java.math.BigInteger num = java.math.BigInteger.ZERO;
+            for (Ledger r : rows) {
+                long q = r.quantity() == null ? 0 : r.quantity();
+                java.math.BigInteger d = java.math.BigInteger.valueOf(Math.max(1L, r.quantityDen()));
+                num = num.add(java.math.BigInteger.valueOf(q).multiply(den.divide(d)));
+            }
+            BigDecimal days = new BigDecimal(num).divide(new BigDecimal(den), SCALE, RoundingMode.HALF_UP);
+            String daysText = plain(days.setScale(4, RoundingMode.HALF_UP)) + "일";
+            BigDecimal stdMonthly = BigDecimal.valueOf(emp.monthlyStdMinutes());
+            BigDecimal stdDaily = BigDecimal.valueOf(emp.dailyStdMinutes());
+            // 1일 통상임금(분수 그대로) = 월 통상임금 × 1일 기준분 ÷ 월 기준분
+            BigDecimal ordinaryDailyNum = ordinaryMonthly.multiply(stdDaily);
+            String ordinaryText = "1일 통상임금 " + plain(ordinaryDailyNum.divide(stdMonthly, 2, RoundingMode.HALF_UP))
+                    + "원(월 통상임금 " + plain(ordinaryMonthly) + "원 × " + plain(stdDaily.divide(SIXTY, 2, RoundingMode.HALF_UP))
+                    + "시간 ÷ " + plain(stdMonthly.divide(SIXTY, 2, RoundingMode.HALF_UP)) + "시간)";
+            BigDecimal raw;
+            String basis;
+            if (emp.dailyWage() == DailyWage.ORDINARY) {
+                raw = ordinaryDailyNum.multiply(new BigDecimal(num))
+                        .divide(stdMonthly.multiply(new BigDecimal(den)), SCALE, RoundingMode.HALF_UP);
+                basis = daysText + " × " + ordinaryText;
+            } else {
+                AverageDaily avg = emp.averageDaily();
+                if (avg == null || avg.problem() != null || avg.daily() == null) {
+                    fail(it, "AVERAGE_WAGE_UNAVAILABLE", "평균임금을 계산하지 못해 연차 미사용 수당을 보류했어요"
+                            + (avg == null || avg.problem() == null ? "" : ": " + avg.problem()));
+                    return;
+                }
+                // 제2조 제2항 비교: 평균임금 × 월 기준분 < 월 통상임금 × 1일 기준분 이면 통상임금(나눗셈 없이 비교)
+                boolean ordinaryApplied = avg.daily().multiply(stdMonthly).compareTo(ordinaryDailyNum) < 0;
+                if (ordinaryApplied) {
+                    raw = ordinaryDailyNum.multiply(new BigDecimal(num))
+                            .divide(stdMonthly.multiply(new BigDecimal(den)), SCALE, RoundingMode.HALF_UP);
+                    basis = daysText + " × " + ordinaryText + " — 평균임금 " + plain(avg.daily().setScale(2,
+                            RoundingMode.HALF_UP)) + "원이 통상임금보다 적어 통상임금 적용(근로기준법 제2조 제2항)";
+                } else {
+                    raw = avg.daily().multiply(new BigDecimal(num))
+                            .divide(new BigDecimal(den), SCALE, RoundingMode.HALF_UP);
+                    basis = daysText + " × 1일 평균임금 " + plain(avg.daily().setScale(2, RoundingMode.HALF_UP)) + "원("
+                            + avg.basis() + ")";
+                }
+            }
+            put(it, raw, null, basis, ids(rows), RoundingMode.CEILING);
         }
 
         /**
@@ -420,11 +540,18 @@ final class PayCalcEngine {
                 if (rows.isEmpty()) {
                     return Optional.empty();
                 }
-                long sum = 0;
+                BigDecimal sum = BigDecimal.ZERO;
                 for (Ledger r : rows) {
-                    sum += r.amount() != null ? r.amount() : (r.quantity() == null ? 0 : r.quantity());
+                    if (r.amount() != null) {
+                        sum = sum.add(BigDecimal.valueOf(r.amount()));
+                    } else if (r.quantity() != null) {
+                        // 분수 수량(연차 일수)은 분자 ÷ 분모. 분모 1 이면 정수 그대로.
+                        sum = sum.add(r.quantityDen() <= 1 ? BigDecimal.valueOf(r.quantity())
+                                : BigDecimal.valueOf(r.quantity()).divide(BigDecimal.valueOf(r.quantityDen()), SCALE,
+                                        RoundingMode.HALF_UP));
+                    }
                 }
-                return Optional.of(BigDecimal.valueOf(sum));
+                return Optional.of(sum);
             });
         }
 

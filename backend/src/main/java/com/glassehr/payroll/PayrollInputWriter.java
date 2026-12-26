@@ -55,7 +55,26 @@ public class PayrollInputWriter {
     @Transactional
     public Result put(String enterCd, long empId, YearMonth payMonth, PayrollInputItem item, long value,
             PayrollInputSource source, String sourceRef, String reason, String actor) {
-        return write(enterCd, empId, payMonth, item, item.name(), value, source, sourceRef, reason, actor);
+        return write(enterCd, empId, payMonth, item, item.name(), value, 1L, source, sourceRef, reason, actor);
+    }
+
+    /**
+     * 일(DAY) 수량 항목에 분수 일수 num / den 을 넣는다(#426 연차 미사용 일수 — 회계연도 비례분·반일 사용이 분수라서).
+     * 기약분수로 줄여 저장해 같은 값의 재처리를 UNCHANGED 로 본다. 일 단위가 아닌 항목이나 분모 0 이하는 400.
+     */
+    @Transactional
+    public Result putDays(String enterCd, long empId, YearMonth payMonth, PayrollInputItem item, long num, long den,
+            PayrollInputSource source, String sourceRef, String reason, String actor) {
+        if (!"DAY".equals(item.unit())) {
+            throw PayrollInputException.badRequest("분수 수량은 일 단위 항목에만 넣을 수 있어요");
+        }
+        if (den <= 0) {
+            throw PayrollInputException.badRequest("일수 분모는 1 이상이어야 해요");
+        }
+        long g = java.math.BigInteger.valueOf(num).gcd(java.math.BigInteger.valueOf(den)).longValue();
+        long n = g == 0 ? 0 : num / g;
+        long d = g == 0 ? 1 : den / g;
+        return write(enterCd, empId, payMonth, item, item.name(), n, d, source, sourceRef, reason, actor);
     }
 
     /**
@@ -66,12 +85,12 @@ public class PayrollInputWriter {
     public Result putPayItem(String enterCd, long empId, YearMonth payMonth, String payItemCode, long amount,
             PayrollInputSource source, String sourceRef, String reason, String actor) {
         payItems.lockForLedger(enterCd, payItemCode, payMonth);
-        return write(enterCd, empId, payMonth, null, payItemCode, amount, source, sourceRef, reason, actor);
+        return write(enterCd, empId, payMonth, null, payItemCode, amount, 1L, source, sourceRef, reason, actor);
     }
 
-    /** item 이 null 이면 급여항목 금액 행(code). */
+    /** item 이 null 이면 급여항목 금액 행(code). den 은 수량 분모(정수 수량·금액은 1). */
     private Result write(String enterCd, long empId, YearMonth payMonth, PayrollInputItem item, String code,
-            long value, PayrollInputSource source, String sourceRef, String reason, String actor) {
+            long value, long den, PayrollInputSource source, String sourceRef, String reason, String actor) {
         String ref = sourceRef == null ? "" : sourceRef.strip();
         if (ref.isEmpty() || ref.length() > REF_MAX) {
             throw PayrollInputException.badRequest("출처 ID는 1~" + REF_MAX + "자여야 해요");
@@ -89,7 +108,8 @@ public class PayrollInputWriter {
         // 마감된 귀속월이면 409. 급여 월 행을 잠가 단계 변경·같은 월 다른 쓰기와 줄 세운다.
         periods.requireOpen(enterCd, WorkPeriodKind.PAYROLL_MONTH, payMonth);
         Optional<Row> existing = store.findActive(enterCd, empId, payMonth, source, ref, code);
-        if (existing.isPresent() && existing.get().value() == value && Objects.equals(existing.get().reason(), why)) {
+        if (existing.isPresent() && existing.get().value() == value && existing.get().quantityDen() == den
+                && Objects.equals(existing.get().reason(), why)) {
             return new Result(Outcome.UNCHANGED, existing.get().inputId());
         }
         if (existing.isEmpty() && value == 0) {
@@ -100,7 +120,9 @@ public class PayrollInputWriter {
         if (value == 0) {
             result = new Result(Outcome.CANCELLED, existing.get().inputId());
         } else {
-            long id = item != null ? store.insert(enterCd, empId, payMonth, item, value, source, ref, why, actor)
+            long id = item != null && den != 1L
+                    ? store.insert(enterCd, empId, payMonth, item, value, den, source, ref, why, actor)
+                    : item != null ? store.insert(enterCd, empId, payMonth, item, value, source, ref, why, actor)
                     : store.insertAmount(enterCd, empId, payMonth, code, value, source, ref, why, actor);
             result = new Result(existing.isPresent() ? Outcome.REPLACED : Outcome.INSERTED, id);
         }

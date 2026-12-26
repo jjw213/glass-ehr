@@ -148,8 +148,9 @@ public class PayRunController {
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
     @PostMapping("/{id:[0-9]+}/calculate")
-    public ResponseEntity<ResultView> calculate(@PathVariable long id, AuthUser user, HttpServletRequest http) {
-        return logged(calc.calculate(user, id), user, http);
+    public ResponseEntity<ResultView> calculate(@PathVariable long id, AuthUser user, HttpServletRequest http,
+            @RequestBody(required = false) java.util.Map<Long, PayCalcService.AverageInput> inputs) {
+        return logged(inputs == null ? calc.calculate(user, id) : calc.calculate(user, id, inputs), user, http);
     }
 
     /** 저장된 계산 결과(#417). 다른 사람 급여라 대상자마다 개인정보 조회 로그(docs/auth-design.md)를 남긴다. */
