@@ -27,6 +27,8 @@ import com.glassehr.attendance.PunchDtos.Location;
 import com.glassehr.attendance.PunchDtos.PunchRequest;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.employee.Employee;
+import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingService;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -36,6 +38,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 /** 휴대폰 GPS 출퇴근 판정·동의·사업장 기준점(#73). 좌표는 가짜 값(서울 근처 임의 지점). */
 class MobileGpsServiceTest {
@@ -50,11 +53,12 @@ class MobileGpsServiceTest {
     private final MobileGpsStore store = mock(MobileGpsStore.class);
     private final AttendanceRecordPolicyService policies = mock(AttendanceRecordPolicyService.class);
     private final Employee emp = mock(Employee.class);
+    private final EnterSettingService settings = mock(EnterSettingService.class);
     private MobileGpsService service;
 
     @BeforeEach
     void setUp() {
-        service = new MobileGpsService(store, policies, Clock.fixed(Instant.parse("2099-03-02T00:30:00Z"), ZoneOffset.UTC));
+        service = new MobileGpsService(store, policies, settings, Clock.fixed(Instant.parse("2099-03-02T00:30:00Z"), ZoneOffset.UTC));
         when(emp.getEmpId()).thenReturn(5L);
         when(emp.getSiteCode()).thenReturn("S01");
         when(store.retention(ENTER)).thenReturn(new Retention(30, 3, false));
@@ -149,15 +153,78 @@ class MobileGpsServiceTest {
     void 동의와_철회는_상태가_바뀔_때만_이력을_더한다() {
         when(store.latestConsent(ENTER, 5L)).thenReturn(Optional.empty());
         when(store.consentHistory(ENTER, 5L)).thenReturn(List.of());
-        service.setConsent(ENTER, 5L, false, "127.0.0.1");
+        service.setConsent(ENTER, 5L, false, null, "127.0.0.1");
         verify(store, never()).insertConsent(any(), anyLong(), any(), any(), any(), any());
-        service.setConsent(ENTER, 5L, true, "127.0.0.1");
+        service.setConsent(ENTER, 5L, true, "v1", "127.0.0.1");
         verify(store).insertConsent(ENTER, 5L, "v1", "AGREE", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
         consent("AGREE", "v1");
-        service.setConsent(ENTER, 5L, false, "127.0.0.1");
+        service.setConsent(ENTER, 5L, false, null, "127.0.0.1");
         verify(store).insertConsent(ENTER, 5L, "v1", "WITHDRAW", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
-        assertThatThrownBy(() -> service.setConsent(ENTER, null, true, null)).isInstanceOf(AttendanceException.class);
+        assertThatThrownBy(() -> service.setConsent(ENTER, null, true, "v1", null)).isInstanceOf(AttendanceException.class);
         assertThat(service.consent(ENTER, 5L).text()).contains("위도·경도·정확도·측정 시각").contains("거부");
+    }
+
+    @Test
+    void 타각_위치_지도를_켠_법인에서만_동의_문안에_지도_제공자_전달_문장과_바뀐_날짜가_붙는다() {
+        when(store.consentHistory(ENTER, 5L)).thenReturn(List.of());
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(0);
+        MobileGpsService.ConsentView off = service.consent(ENTER, 5L);
+        assertThat(off.text()).isEqualTo(MobileGpsService.CONSENT_TEXT).doesNotContain("OpenStreetMap");
+        assertThat(off.textChangedOn()).isNull();
+
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
+        MobileGpsService.ConsentView on = service.consent(ENTER, 5L);
+        assertThat(on.text()).startsWith(MobileGpsService.CONSENT_TEXT)
+                .endsWith("관리자가 타각 위치를 지도로 볼 때 지도 제공자(OpenStreetMap)에 좌표가 전달돼요.");
+        assertThat(on.textChangedOn()).isEqualTo(LocalDate.of(2026, 12, 26));
+        // 사람 답변 2026-12-25: 지도를 켜면 문안 버전을 올려(v2) 다시 동의를 받는다
+        assertThat(off.version()).isEqualTo("v1");
+        assertThat(on.version()).isEqualTo("v2");
+    }
+
+    @Test
+    void 지도를_켠_법인은_v1_동의자에게_다시_동의를_받고_v2로_기록한다() {
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
+        ConsentRow v1 = new ConsentRow(1, "v1", "AGREE", LocalDateTime.of(2099, 3, 1, 9, 0));
+        when(store.consentHistory(ENTER, 5L)).thenReturn(List.of(v1));
+        consent("AGREE", "v1");
+        gpsPolicy(true);
+        assertThat(service.consent(ENTER, 5L).agreed()).isFalse();
+        assertThat(service.status(ENTER, 5L, TODAY).consented()).isFalse();
+        assertThat(service.status(ENTER, 5L, TODAY).consentVersion()).isEqualTo("v2");
+        // v1 동의만 있으면 위치를 받지 않는다(다음 타각 전에 다시 동의)
+        assertThat(service.decide(ENTER, emp, TODAY, mobile(37.5, 127.0, 10.0, null)).geo().status())
+                .isEqualTo(GeoStatus.NO_CONSENT);
+
+        // 화면에 v1 문안이 떠 있는 사이 지도가 켜졌으면 동의를 기록하지 않고 409 로 새 문안을 받게 한다
+        assertThatThrownBy(() -> service.setConsent(ENTER, 5L, true, "v1", "127.0.0.1"))
+                .isInstanceOf(AttendanceException.class)
+                .satisfies(e -> assertThat(((AttendanceException) e).status()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> service.setConsent(ENTER, 5L, true, null, "127.0.0.1"))
+                .isInstanceOf(AttendanceException.class);
+        verify(store, never()).insertConsent(any(), anyLong(), any(), eq("AGREE"), any(), any());
+
+        service.setConsent(ENTER, 5L, true, "v2", "127.0.0.1");
+        verify(store).insertConsent(ENTER, 5L, "v2", "AGREE", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
+
+        // 지도를 다시 끄면 v2 동의(v1 문안을 포함)도 인정한다
+        consent("AGREE", "v2");
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(0);
+        assertThat(service.consented(ENTER, 5L)).isTrue();
+    }
+
+    @Test
+    void 지도를_켜서_v1_동의가_무효인_동안에도_철회는_기록한다() {
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
+        when(store.consentHistory(ENTER, 5L)).thenReturn(List.of());
+        consent("AGREE", "v1");
+        service.setConsent(ENTER, 5L, false, "v1", "127.0.0.1");
+        verify(store).insertConsent(ENTER, 5L, "v2", "WITHDRAW", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
+
+        // 지도를 다시 꺼도 마지막 이력이 철회라 위치를 받지 않는다
+        consent("WITHDRAW", "v2");
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(0);
+        assertThat(service.consented(ENTER, 5L)).isFalse();
     }
 
     // ------------------------------------------------------------------ 판정

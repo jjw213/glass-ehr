@@ -41,7 +41,7 @@ public interface PunchLogMapper {
 
     record PunchLocationRow(Long punchId, Long empId, Long deptId, String source, Integer distanceM,
             Integer accuracyM, LocalDateTime measuredAt, java.math.BigDecimal latitude,
-            java.math.BigDecimal longitude) {
+            java.math.BigDecimal longitude, String siteCode, LocalDate workDate) {
     }
 
     record PunchLogRow(Long punchId, Long empId, String empNo, String empName, Long deptId, LocalDate workDate,

@@ -83,6 +83,35 @@ describe('EnterSettingManager', () => {
     expect(host.textContent).toContain('2099-05-06 ~ 2099-06-01 의 저장된 근무 집계를 다시 계산해야 해요');
   });
 
+  it('타각 위치 지도를 켤 때는 외부 지도 제공자 전달 확인 창을 거쳐야 저장된다(#448)', async () => {
+    const { api } = await mount();
+    const update = vi.spyOn(api, 'update');
+    const edit = () => act(async () => { button('타각 위치 지도 표시(1=켬, 0=끔) 수정').click(); });
+    await edit();
+    await act(async () => {
+      type(host.querySelector<HTMLInputElement>('[aria-label="적용 시작일"]')!, '2099-06-01');
+      type(host.querySelector<HTMLInputElement>('[aria-label="값"]')!, '1');
+    });
+    await submitModal();
+    expect(update).not.toHaveBeenCalled();
+    const confirm = host.querySelector('[aria-label="타각 위치 지도 켜기 확인"]')!;
+    expect(confirm.textContent).toContain('외부 지도 제공자(OpenStreetMap)로 전달돼요');
+    // 취소하면 저장하지 않고 입력 창으로 돌아간다
+    await act(async () => { [...confirm.querySelectorAll('button')].find((b) => b.textContent === '취소')!.click(); });
+    expect(update).not.toHaveBeenCalled();
+    expect(host.querySelector('.modal form')).not.toBeNull();
+    await submitModal();
+    await act(async () => { [...host.querySelectorAll('.modal button')].find((b) => b.textContent === '켜기')!.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await flush();
+    expect(update).toHaveBeenCalledWith('ATTENDANCE_PUNCH_MAP', { effectiveFrom: '2099-06-01', value: 1 });
+    // 끌 때는 확인 없이 저장
+    await edit();
+    await act(async () => { type(host.querySelector<HTMLInputElement>('[aria-label="값"]')!, '0'); });
+    await submitModal();
+    expect(host.querySelector('[aria-label="타각 위치 지도 켜기 확인"]')).toBeNull();
+    expect(update).toHaveBeenLastCalledWith('ATTENDANCE_PUNCH_MAP', expect.objectContaining({ value: 0 }));
+  });
+
   it('다른 설정을 저장하면 주 시작 요일 안내를 부르지 않는다', async () => {
     const { api } = await mount();
     const impact = vi.spyOn(api, 'weekStartImpact');

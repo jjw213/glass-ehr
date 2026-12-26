@@ -101,6 +101,12 @@ public enum EnterSettingKey {
     ATTENDANCE_IMPORT_LEAVE_SHORTAGE("glassehr.attendance.import-leave-shortage",
             "가져온 휴가의 잔여가 모자랄 때(0=그 행 거부, 1=경고 후 확정 허용)", "", 0, 1),
     /**
+     * 타각 위치 지도 표시(#448, 0 = 끔(기본), 1 = 켬). 켜면 타각 위치 창에 OpenStreetMap 지도와 카카오맵·네이버 지도 열기
+     * 버튼을 보이고, 위치정보 동의 문안에 지도 제공자 전달 문장을 더한다({@code MobileGpsService#consent}).
+     * 끄면 좌표가 외부로 나가지 않는다(복사 버튼만). 법령 요구가 아니라 회사 설정이다(사용자 결정 2026-12-25).
+     */
+    ATTENDANCE_PUNCH_MAP("glassehr.attendance.punch-map", "타각 위치 지도 표시(1=켬, 0=끔)", "", 0, 1),
+    /**
      * 1주의 시작 요일(#355, ISO 요일 1 = 월 … 7 = 일, 기본 1). 근로기준법 제2조 제1항 제7호는 1주를 "휴일을 포함한 7일"로만
      * 정하고 시작 요일은 정하지 않으므로 취업규칙에 따른 회사 설정이다. 근무유형에서 덮어쓸 수 있다(work_pattern.week_start_dow).
      * 계산: {@link com.glassehr.attendance.WeekStartService}.

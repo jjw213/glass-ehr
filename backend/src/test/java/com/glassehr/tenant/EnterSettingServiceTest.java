@@ -93,6 +93,8 @@ class EnterSettingServiceTest {
         m.put(EnterSettingKey.HR_ACCOUNT_AUTO_CREATE, 1);
         m.put(EnterSettingKey.HR_ACCOUNT_LOGIN_ID_RULE, 0);
         m.put(EnterSettingKey.HR_ACCOUNT_RETIRE_ACTION, 0);
+        // #448 타각 위치 지도 표시 0~1
+        m.put(EnterSettingKey.ATTENDANCE_PUNCH_MAP, 0);
         return m;
     }
 

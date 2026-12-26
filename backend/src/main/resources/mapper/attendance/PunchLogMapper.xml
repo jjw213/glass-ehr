@@ -102,12 +102,15 @@
       <arg column="measured_at" javaType="java.time.LocalDateTime"/>
       <arg column="latitude" javaType="java.math.BigDecimal"/>
       <arg column="longitude" javaType="java.math.BigDecimal"/>
+      <arg column="site_code" javaType="java.lang.String"/>
+      <arg column="work_date" javaType="java.time.LocalDate"/>
     </constructor>
   </resultMap>
 
+  <!-- #448: site_code·work_date 는 지도에 그 날 판정 기준점·반경을 함께 그리려고 꺼낸다. -->
   <select id="findLocation" resultMap="location">
     SELECT p.punch_id, p.emp_id, e.current_dept_id, p.source, p.distance_m, p.accuracy_m, p.measured_at,
-           l.latitude, l.longitude
+           l.latitude, l.longitude, p.site_code, p.work_date
       FROM attendance_punch p
       JOIN employee e ON e.enter_cd = p.enter_cd AND e.emp_id = p.emp_id
       LEFT JOIN attendance_punch_location l ON l.enter_cd = p.enter_cd AND l.punch_id = p.punch_id

@@ -93,6 +93,10 @@ export interface PunchPage { rows: PunchRow[]; total: number; page: number; page
 export interface PunchLocation {
   punchId: number; empId: number; status: 'AVAILABLE' | 'PURGED' | 'NONE';
   latitude: number | null; longitude: number | null; accuracyM: number | null; measuredAt: string | null; distanceM: number | null;
+  /** #448: 회사 설정 '타각 위치 지도 표시'가 켜졌고 좌표가 있을 때만 true. 이때만 지도·외부 지도 앱 버튼을 보인다. */
+  mapEnabled: boolean;
+  /** 그 근무일 판정에 쓴 사업장 기준점·허용 반경(지도가 켜졌고 등록돼 있을 때만). */
+  site: { latitude: number; longitude: number; radiusM: number } | null;
 }
 
 export interface AttendanceStatusApi {
@@ -238,13 +242,14 @@ export function createMockAttendanceStatusApi(): AttendanceStatusApi {
     async punchLocation(punchId) {
       const r = mockPunches.find((p) => p.punchId === punchId);
       if (!r || r.accuracyM == null) {
-        return { punchId, empId: r?.empId ?? 0, status: 'NONE', latitude: null, longitude: null, accuracyM: null, measuredAt: null, distanceM: null } satisfies PunchLocation;
+        return { punchId, empId: r?.empId ?? 0, status: 'NONE', latitude: null, longitude: null, accuracyM: null, measuredAt: null, distanceM: null, mapEnabled: false, site: null } satisfies PunchLocation;
       }
       // 데모: 퇴근 기록은 보관 기간이 지나 지워진 것으로 보여 준다. 좌표는 명백한 가짜 값(바다 한가운데)
       if (r.type === 'OUT') {
-        return { punchId, empId: r.empId, status: 'PURGED', latitude: null, longitude: null, accuracyM: r.accuracyM, measuredAt: r.punchedAt, distanceM: r.distanceM } satisfies PunchLocation;
+        return { punchId, empId: r.empId, status: 'PURGED', latitude: null, longitude: null, accuracyM: r.accuracyM, measuredAt: r.punchedAt, distanceM: r.distanceM, mapEnabled: false, site: null } satisfies PunchLocation;
       }
-      return { punchId, empId: r.empId, status: 'AVAILABLE', latitude: 1.234567, longitude: 2.345678, accuracyM: r.accuracyM, measuredAt: r.punchedAt, distanceM: r.distanceM } satisfies PunchLocation;
+      // 데모 법인은 지도 설정 기본값(끔)과 같이 지도 없이 보여 준다(#448)
+      return { punchId, empId: r.empId, status: 'AVAILABLE', latitude: 1.234567, longitude: 2.345678, accuracyM: r.accuracyM, measuredAt: r.punchedAt, distanceM: r.distanceM, mapEnabled: false, site: null } satisfies PunchLocation;
     },
   };
 }
