@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '../api/types';
 import {
   OPS_ACTION_LABEL, TENANT_STATUS_LABEL, TRIAL_STATUS_LABEL, validateOpsLogin, validateStatusChange,
-  type OpsApi, type OpsAuditEntry, type OpsExportCreated, type OpsTenantDetail, type OpsTenantRow,
+  type OpsApi, type OpsAuditEntry, type OpsDemoRebuildResult, type OpsExportCreated, type OpsTenantDetail, type OpsTenantRow,
   type OpsModuleTermination, type OpsTermination, type OpsTrialApplication,
   type SettableTenantStatus, type TenantStatus,
 } from '../api/ops';
@@ -228,6 +228,7 @@ function TenantDetail({ api, tenantId, onClose, onFail }: {
       <h3>모듈 정책</h3>
       <ModulePolicyTable api={api} tenantId={d.tenantId} onFail={onFail} />
       <DemoData api={api} tenantId={d.tenantId} status={d.status} onFail={onFail} />
+      <DemoRebuild api={api} tenantId={d.tenantId} enters={d.enters} onFail={onFail} />
       <Termination api={api} tenantId={d.tenantId} onChanged={() => void load()} onFail={onFail} />
     </section>
   );
@@ -497,6 +498,80 @@ function DemoData({ api, tenantId, status, onFail }: {
       )}
       {msg && <p className="badge" role="status">{msg}</p>}
       {present && <button className="btn btn--ghost" disabled={busy} onClick={() => void clear()}>데모 데이터 지우기</button>}
+    </section>
+  );
+}
+
+/**
+ * 데모 데이터 다시 만들기(데모 서버 전용). 사원·조직·출퇴근·급여 차수 등을 지우고 연도+순번 사번의 데모 사원과 발령·가족·
+ * 급여 정보·출퇴근·신청서 양식을 넣는다. 공휴일·공통코드·설정·메뉴·역할·admin 계정은 남는다. 확인 문구를 직접 쳐야 한다.
+ */
+function DemoRebuild({ api, tenantId, enters, onFail }: {
+  api: OpsApi; tenantId: string; enters: OpsTenantDetail['enters']; onFail: (ex: unknown) => void;
+}) {
+  const [enabled, setEnabled] = useState(false);
+  const [enterCd, setEnterCd] = useState(enters[0]?.enterCd ?? '');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [result, setResult] = useState<OpsDemoRebuildResult | null>(null);
+  useEffect(() => {
+    api.demoRebuildStatus().then((r) => setEnabled(r.enabled), () => setEnabled(false));
+  }, [api]);
+  if (!enabled || enters.length === 0) return null;
+  const phrase = `${tenantId} 데모`;
+
+  const run = async () => {
+    setBusy(true);
+    setMsg(null);
+    setResult(null);
+    try {
+      const r = await api.rebuildDemo(tenantId, enterCd, confirm);
+      setResult(r);
+      const failed = r.steps.filter((s) => !s.ok).length;
+      const rows = Object.values(r.deleted).reduce((a, b) => a + b, 0);
+      setMsg(`${rows}행을 지우고 데모 데이터를 만들었어요${failed ? ` (실패 ${failed}단계)` : ''}`);
+      setConfirm('');
+    } catch (ex) {
+      if (ex instanceof ApiError && ex.status === 401) { onFail(ex); return; }
+      setMsg(ex instanceof ApiError ? ex.message : '만들지 못했어요');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section aria-label="데모 데이터 다시 만들기">
+      <h3>데모 데이터 다시 만들기</h3>
+      <p className="muted sm">
+        사원·조직·출퇴근·휴가·결재·급여 차수와 admin 밖의 계정을 모두 지우고, 시험용 사원 26명과 발령·가족·급여 정보·
+        최근 출퇴근·신청서 양식을 새로 넣어요. 공휴일·공통코드·회사 설정·메뉴·역할은 남아요. 되돌릴 수 없어요.
+      </p>
+      <div className="form__row">
+        {enters.length > 1 && (
+          <label>법인
+            <select value={enterCd} onChange={(e) => setEnterCd(e.target.value)}>
+              {enters.map((x) => <option key={x.enterCd} value={x.enterCd}>{x.enterName} ({x.enterCd})</option>)}
+            </select>
+          </label>
+        )}
+        <label>확인 문구 <span className="muted sm">‘{phrase}’ 입력</span>
+          <input aria-label="데모 확인 문구" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder={phrase} />
+        </label>
+      </div>
+      <Actions>
+        <button className="btn btn--primary" disabled={busy || confirm.trim() !== phrase} onClick={() => void run()}>
+          {busy ? '만드는 중…' : '지우고 다시 만들기'}
+        </button>
+      </Actions>
+      {msg && <p className="badge" role="status">{msg}</p>}
+      {result && (
+        <ul className="sm" aria-label="데모 단계 결과">
+          {result.steps.map((s) => (
+            <li key={s.step}>{s.ok ? '✓' : '✕'} {s.step}{s.message ? ` — ${s.message}` : ''}</li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

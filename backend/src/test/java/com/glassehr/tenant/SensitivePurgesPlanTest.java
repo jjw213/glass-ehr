@@ -96,7 +96,8 @@ class SensitivePurgesPlanTest {
 
     @Test
     void V132_감사_동작_CHECK는_OpsAudit_Action과_같다() throws IOException {
-        String sql = new ClassPathResource("db/oracle/V132__sensitive_purge.sql").getContentAsString(StandardCharsets.UTF_8);
+        // 감사 동작 CHECK 는 V144(데모 데이터 다시 만들기)가 마지막으로 다시 만들었다
+        String sql = new ClassPathResource("db/oracle/V144__ops_demo_data.sql").getContentAsString(StandardCharsets.UTF_8);
         String check = sql.substring(sql.indexOf("ADD CONSTRAINT ck_ops_audit_action"));
         for (String a : Arrays.stream(OpsAudit.Action.values()).map(Enum::name).toList()) {
             assertThat(check).contains("'" + a + "'");
