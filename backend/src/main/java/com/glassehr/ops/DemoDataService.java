@@ -9,6 +9,7 @@ import com.glassehr.attendance.WorkPatternDtos.AssignRequest;
 import com.glassehr.attendance.WorkPatternDtos.WorkPatternRequest;
 import com.glassehr.attendance.WorkPatternDtos.WorkPatternView;
 import com.glassehr.attendance.WorkPatternService;
+import com.glassehr.auth.AccountAutoService;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.LoginService;
 import com.glassehr.auth.Permission;
@@ -125,6 +126,7 @@ public class DemoDataService {
     private final WorkHoursService workHours;
     private final FormService forms;
     private final OpsAudit audit;
+    private final AccountAutoService accountAuto;
     private final String demoPassword;
     private final Clock clock;
 
@@ -132,7 +134,7 @@ public class DemoDataService {
     public DemoDataService(JdbcTemplate jdbc, TenantDataTables tables, PlatformTransactionManager txm,
             AppointmentService appointments, EmpNoRuleService empNoRules, PayEmpInfoService payInfo,
             PayEmpAccountService accounts, PayItemService payItems, WorkPatternService patterns,
-            WorkHoursService workHours, FormService forms, OpsAudit audit,
+            WorkHoursService workHours, FormService forms, OpsAudit audit, AccountAutoService accountAuto,
             @Value("${glassehr.auth.demo-password:}") String demoPassword) {
         this.jdbc = jdbc;
         this.tables = tables;
@@ -146,6 +148,7 @@ public class DemoDataService {
         this.workHours = workHours;
         this.forms = forms;
         this.audit = audit;
+        this.accountAuto = accountAuto;
         this.demoPassword = demoPassword == null ? "" : demoPassword;
         this.clock = Clock.system(ZoneId.of("Asia/Seoul"));
     }
@@ -717,6 +720,8 @@ public class DemoDataService {
                 if (e.login() == null || empId == null) {
                     continue;
                 }
+                // 입사 확정 때 생긴 미사용 계정과 안내를 정리해 사원별 유일 제약을 지킨다.
+                accountAuto.discardForImportUndo(enterCd, empId);
                 Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM app_user WHERE enter_cd = ? AND login_id = ?",
                         Integer.class, enterCd, e.login());
                 if (exists != null && exists > 0) {

@@ -24,7 +24,7 @@ class DemoDataServiceTest {
 
     private DemoDataService service(String password) {
         return new DemoDataService(jdbc, tables, mock(PlatformTransactionManager.class), null, null, null, null, null, null,
-                null, null, mock(OpsAudit.class), password);
+                null, null, mock(OpsAudit.class), null, password);
     }
 
     @Test

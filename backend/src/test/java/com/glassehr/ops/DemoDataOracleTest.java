@@ -2,6 +2,7 @@ package com.glassehr.ops;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.glassehr.auth.DemoAccountSeeder;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -15,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -26,12 +28,18 @@ import org.springframework.transaction.annotation.Transactional;
 @EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
 class DemoDataOracleTest {
 
+    // 시작 시 테스트 트랜잭션 밖에서 계정을 생성하지 않는다.
+    @MockitoBean
+    private DemoAccountSeeder seeder;
+
     // 급여 계좌 암호화용으로 테스트 컨텍스트에서만 쓸 키를 만든다.
     @DynamicPropertySource
     static void keys(DynamicPropertyRegistry registry) {
         SecureRandom random = new SecureRandom();
         String enc = Base64.getEncoder().encodeToString(random.generateSeed(32));
         String hmac = Base64.getEncoder().encodeToString(random.generateSeed(32));
+        String demoPassword = Base64.getEncoder().encodeToString(random.generateSeed(24));
+        registry.add("glassehr.auth.demo-password", () -> demoPassword);
         registry.add("glassehr.rrn.enc-keys", () -> "1:" + enc);
         registry.add("glassehr.rrn.current-key-version", () -> "1");
         registry.add("glassehr.rrn.hmac-key", () -> hmac);
@@ -53,11 +61,26 @@ class DemoDataOracleTest {
         }
     }
 
+    // hr_current 전체 시드는 대상 중 한 항목만 있어도 중단한다. 근무 집계에 필요한 항목만 준비한다.
+    private void seedWorkHoursRates() throws IOException {
+        String sql = new ClassPathResource("db/oracle/seed/legal_rate_hr_current.sql")
+                .getContentAsString(StandardCharsets.UTF_8);
+        for (String item : List.of("HOLIDAY_PREMIUM_THRESHOLD_HOURS", "NIGHT_WORK_START_HOUR", "NIGHT_WORK_END_HOUR",
+                "OVERTIME_PREMIUM_RATE", "NIGHT_PREMIUM_RATE", "HOLIDAY_PREMIUM_RATE", "HOLIDAY_EXCESS_PREMIUM_RATE")) {
+            if (jdbc.queryForObject("SELECT COUNT(*) FROM legal_rate WHERE item_code = ?", Integer.class, item) == 0) {
+                String call = sql.lines().map(String::strip)
+                        .filter(line -> line.startsWith("legal_rate_api.insert_period('" + item + "',"))
+                        .findFirst().orElseThrow(() -> new IllegalStateException(item));
+                jdbc.execute("BEGIN " + call + " END;");
+            }
+        }
+    }
+
     @Test
     void 고객사_데이터를_지우고_데모_사원_발령_급여정보_출퇴근을_만든다() throws IOException {
         seed("work_pattern", "DAILY_STANDARD_WORK_HOURS");
         seed("part_time", "SHORT_TIME_WORKER_WEEKLY_HOURS_THRESHOLD");
-        seed("hr_current", "ANNUAL_LEAVE_BASE_DAYS");
+        seedWorkHoursRates();
         seed("payroll_nontax", "NONTAX_MEAL_MONTHLY_LIMIT");
         // 퇴직 발령 흐름용 가상 입력(RecordRetentionCalculatorTest와 동일, 법령 정답값 아님).
         if (jdbc.queryForObject("SELECT COUNT(*) FROM legal_rate WHERE item_code = 'EMPLOYEE_RECORD_RETENTION_YEARS'",
@@ -78,6 +101,10 @@ class DemoDataOracleTest {
         String log = String.join("\n", r.steps().stream().map(s -> (s.ok() ? "OK  " : "FAIL") + " " + s.step() + " — "
                 + s.message()).toList());
 
+        assertThat(jdbc.queryForList("""
+                SELECT login_id FROM app_user WHERE enter_cd = 'C001' AND emp_id IS NOT NULL
+                  AND active_yn = 'Y' AND password_hash IS NOT NULL AND login_id IN ('hr', 'payroll', 'head', 'emp')
+                """, String.class)).as(log).containsExactlyInAnyOrder("hr", "payroll", "head", "emp");
         assertThat(r.steps()).as(log).filteredOn(s -> s.step().startsWith("사원 ") && s.ok()).hasSizeGreaterThanOrEqualTo(24);
         assertThat(r.steps()).as(log).filteredOn(s -> s.step().equals("부서 11개") || s.step().startsWith("사번 규칙")
                 || s.step().equals("가족·학력·자격") || s.step().equals("부서장")).allMatch(DemoDataService.StepResult::ok);
