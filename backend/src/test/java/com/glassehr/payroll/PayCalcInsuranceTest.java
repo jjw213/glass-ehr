@@ -33,6 +33,20 @@ class PayCalcInsuranceTest {
         return SocialInsuranceFixtureTest.lookup(SocialInsuranceFixtureTest.seedRates(), MONTH.atEndOfMonth());
     }
 
+    @Test
+    void 사건일과_적용_시작일이_다르면_새_금액은_적용월부터_쓴다() {
+        LocalDate acquire = MONTH.minusMonths(1).atDay(1);
+        Insurance change = new Insurance(2L, 1L, "HEALTH", "ACQUIRED", 3_000_000L,
+                MONTH.atDay(1), MONTH.plusMonths(1).atDay(1), null, null);
+        var history = List.of(ins("HEALTH", "ACQUIRED", 2_000_000L, acquire), change);
+        assertThat(PayCalcService.insuranceStatus(history, MONTH))
+                .isEqualTo(new PayCalcService.InsuranceStatus(acquire, null, 2_000_000L, false));
+        assertThat(PayCalcService.insuranceStatus(history, MONTH.plusMonths(1)))
+                .isEqualTo(new PayCalcService.InsuranceStatus(acquire, null, 3_000_000L, false));
+        assertThat(PayCalcService.insuranceStatus(List.of(change), MONTH))
+                .isEqualTo(new PayCalcService.InsuranceStatus(MONTH.atDay(1), null, null, false));
+    }
+
     private static Insurance ins(String kind, String status, Long base, LocalDate event) {
         return new Insurance(1L, 1L, kind, status, base, event, event, null, null);
     }

@@ -533,8 +533,7 @@ public class PayCalcService {
     static InsuranceStatus insuranceStatus(List<Insurance> rows, YearMonth month) {
         LocalDate day = month.atEndOfMonth();
         List<Insurance> sorted = rows.stream()
-                .filter(i -> !(i.eventDate().isBefore(i.effectiveFrom()) ? i.eventDate() : i.effectiveFrom())
-                        .isAfter(day))
+                .filter(i -> !i.eventDate().isAfter(day))
                 .sorted(Comparator.comparing(Insurance::effectiveFrom)).toList();
         if (sorted.isEmpty()) {
             return null;
@@ -548,8 +547,12 @@ public class PayCalcService {
                 if (!"ACQUIRED".equals(prev)) {
                     acquire = i.eventDate();
                     loss = null;
+                    base = null;
                 }
-                base = i.baseAmount();
+                // 자격은 사건일에 변하지만 신고 금액은 적용 시작일부터 쓴다.
+                if (!i.effectiveFrom().isAfter(day)) {
+                    base = i.baseAmount();
+                }
             } else if ("LOST".equals(i.status())) {
                 loss = i.eventDate();
             }

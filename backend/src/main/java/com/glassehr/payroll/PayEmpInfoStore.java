@@ -168,11 +168,8 @@ public class PayEmpInfoStore {
 
     public List<InsuranceProfile> insuranceProfiles(String enterCd) {
         return jdbc.query("SELECT emp_id, birth_date, weekly_contract_minutes FROM employee WHERE enter_cd = ?",
-                (rs, n) -> {
-                    int weekly = rs.getInt(3);
-                    return new InsuranceProfile(rs.getLong(1), rs.getDate(2).toLocalDate(),
-                            rs.wasNull() ? null : weekly);
-                }, enterCd);
+                (rs, n) -> new InsuranceProfile(rs.getLong(1), rs.getDate(2).toLocalDate(),
+                        rs.getObject(3, Integer.class)), enterCd);
     }
 
     public List<Account> accounts(String enterCd, Long empId) {

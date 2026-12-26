@@ -305,6 +305,18 @@ class PayCalcServiceTest {
                 .hasMessageContaining("찾을 수 없어요");
     }
 
+    @Test
+    void 상여와_기타_차수는_월_보험료를_저장하기_전에_거부한다() {
+        for (String kind : List.of("BONUS", "OTHER")) {
+            Run run = new Run(2L, MONTH, 2, kind, kind, DAY, "INTERNAL", "INPUT", null, DAY.atStartOfDay());
+            when(runs.find(ENTER, 2L)).thenReturn(Optional.of(run));
+            when(runs.lock(ENTER, 2L)).thenReturn(Optional.of(run));
+            assertThatThrownBy(() -> service.calculate(user, 2L)).isInstanceOf(PayrollInputException.class)
+                    .hasMessageContaining("상여·기타");
+        }
+        verify(store, never()).insertInsurances(anyString(), anyLong(), any());
+    }
+
     private void run(String stage) {
         run(stage, MONTH, LocalDate.of(2026, 12, 10));
     }
