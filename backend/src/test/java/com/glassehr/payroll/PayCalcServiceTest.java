@@ -20,6 +20,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -385,5 +386,47 @@ class PayCalcServiceTest {
 
         assertThat(current.getValue().wage()).isEqualTo(2_508_000L);
         assertThat(amount(saved(), "LEAVE")).isEqualTo(120000L);
+    }
+
+    private void midMonthRetirement() {
+        LocalDate end = MONTH.atDay(15);
+        LocalDate occ = end.plusDays(1);
+        when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1), end,
+                false, false, false)));
+        when(settings.value(ENTER, EnterSettingKey.PAY_ANNUAL_LEAVE_DAILY_WAGE, DAY)).thenReturn(2);
+        when(settings.value(ENTER, EnterSettingKey.PAY_DAILY_STD_MINUTES, DAY)).thenReturn(480);
+        when(items.list(ENTER)).thenReturn(List.of(item("BASE", "WAGE", null, true, true),
+                item("LEAVE", "PREMIUM", "ANNUAL_LEAVE_UNUSED_DAY", false, false)));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                ledger(100L, "ANNUAL_LEAVE_UNUSED_DAY", null, 1L, "ATTENDANCE")));
+        var period = new AverageWageCalculator.Period(occ, occ.minusMonths(3), end, false);
+        when(averages.propose(ENTER, 10L, occ)).thenReturn(
+                new AverageWageService.Proposal(period, List.of(), List.of(), List.of(), List.of()));
+        when(store.leavePayments(ENTER, 10L, occ.minusYears(1), end)).thenReturn(
+                List.of(new PayCalcStore.LeavePayment(9L, occ.minusMonths(6), 368000L)));
+    }
+
+    @Test
+    void 월중퇴직_직접입력한_기간임금과_과거_소멸수당을_전달한다() {
+        midMonthRetirement();
+        var input = new PayCalcService.AverageInput(List.of(
+                new PayCalcService.ManualWage(LocalDate.of(2026, 8, 16), MONTH.atDay(15), 11040000L)),
+                Map.of(9L, false));
+        when(averages.calculate(eq(ENTER), eq(10L), any(), any())).thenAnswer(inv -> {
+            AverageWageService.Request req = inv.getArgument(2);
+            return AverageWageCalculator.calculate(new AverageWageCalculator.Input(req.occurrenceDate(),
+                    LocalDate.of(2020, 1, 1), 3, req.manualWages(), req.bonuses(), req.leavePays(),
+                    req.exclusions(), null));
+        });
+        service.calculate(user, 1L, Map.of(10L, input));
+        assertThat(amount(saved(), "LEAVE")).isEqualTo(121000L);
+    }
+
+    @Test
+    void 과거_연차수당_발생사유가_미확인이면_보류한다() {
+        midMonthRetirement();
+        service.calculate(user, 1L);
+        assertThat(saved().warnings()).anyMatch(w -> w.message().contains("차수 9"));
+        verify(averages, never()).calculate(anyString(), anyLong(), any(), any());
     }
 }

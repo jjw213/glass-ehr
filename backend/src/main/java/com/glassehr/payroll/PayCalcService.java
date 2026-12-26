@@ -121,6 +121,16 @@ public class PayCalcService {
     /** 차수 대상자 전원을 계산해 결과를 바꾼다. */
     @Transactional
     public ResultView calculate(AuthUser user, long runId) {
+        return calculate(user, runId, Map.of());
+    }
+
+    public record ManualWage(LocalDate from, LocalDate to, Long amount) {}
+
+    /** 사원별 산정 기간 전체 임금(연차수당 제외)과 과거 지급 차수별 퇴직 발생 여부. */
+    public record AverageInput(List<ManualWage> manualWages, Map<Long, Boolean> fromSeparation) {}
+
+    @Transactional
+    public ResultView calculate(AuthUser user, long runId, Map<Long, AverageInput> inputsByEmp) {
         String enterCd = user.enterCd();
         Run run = lock(enterCd, runId);
         if (!PayRunService.REGULAR.equals(run.runKind())) {
@@ -133,6 +143,10 @@ public class PayCalcService {
         List<Target> targets = runs.targets(enterCd, runId);
         if (run.targetsLoadedAt() == null || targets.isEmpty()) {
             throw PayrollInputException.conflict("대상자 명단이 비어 있어 계산할 수 없어요. 명단을 다시 불러와 주세요");
+        }
+        if (!targets.stream().map(Target::empId).collect(Collectors.toSet()).containsAll(inputsByEmp.keySet())
+                || inputsByEmp.values().stream().anyMatch(v -> v == null)) {
+            throw PayrollInputException.badRequest("평균임금 입력 대상자를 확인해 주세요");
         }
         YearMonth month = run.payMonth();
         LocalDate day = month.atEndOfMonth();
@@ -241,7 +255,7 @@ public class PayCalcService {
                             run.calcMode(), run.payDate(), amount, 0);
                 }
                 in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
-                        dailyStdMinutes, dailyWage, averageDaily(enterCd, t, month, current));
+                        dailyStdMinutes, dailyWage, averageDaily(enterCd, t, month, current, inputsByEmp.get(t.empId())));
             }
             PayCalcEngine.Result r = PayCalcEngine.calculate(calcItems, in, rates.orElse(null), limits, carry);
             if (!extra.isEmpty()) {
@@ -359,15 +373,41 @@ public class PayCalcService {
      * 수당을 보류한다(조용히 다른 값으로 계산하지 않는다). 통상임금 일급 비교는 엔진이 한다(ORDINARY_MISSING 은 무시).
      */
     private AverageDaily averageDaily(String enterCd, Target t, YearMonth month,
-            PayCalcStore.WageResultRow current) {
+            PayCalcStore.WageResultRow current, AverageInput input) {
         LocalDate occurrence = t.retireDate() != null
                 && !t.retireDate().isAfter(month.atEndOfMonth()) ? t.retireDate().plusDays(1) : month.atDay(1);
         try {
             AverageWageService.Proposal p = averageWages.propose(enterCd, t.empId(), occurrence);
             List<AverageWageCalculator.Exclusion> exclusions = p.exclusions().stream()
                     .map(AverageWageService.SuggestedExclusion::exclusion).toList();
+            List<AverageWageCalculator.WageSegment> wages = null;
+            if (input != null && input.manualWages() != null) {
+                wages = new ArrayList<>();
+                for (ManualWage w : input.manualWages()) {
+                    if (w == null || w.from() == null || w.to() == null || w.from().isAfter(w.to())
+                            || w.amount() == null || w.amount() < 0 || p.period() == null
+                            || w.from().isBefore(p.period().from()) || w.to().isAfter(p.period().to())) {
+                        return new AverageDaily(null, null, "산정 기간 안의 임금 기간과 금액을 확인해 주세요");
+                    }
+                    wages.add(new AverageWageCalculator.WageSegment(w.from(), w.to(), w.amount(),
+                            AverageWageCalculator.Source.MANUAL, "급여 계산 직접 입력"));
+                }
+            }
+            List<AverageWageCalculator.LeavePay> leavePays = new ArrayList<>();
+            if (p.period() != null) {
+                LocalDate start = p.period().occurrenceUsed().minusMonths(AverageWageCalculator.LOOKBACK_MONTHS);
+                for (var pay : store.leavePayments(enterCd, t.empId(), start, p.period().to())) {
+                    Boolean separation = input == null || input.fromSeparation() == null ? null
+                            : input.fromSeparation().get(pay.runId());
+                    if (separation == null) {
+                        return new AverageDaily(null, null, "차수 " + pay.runId()
+                                + " 연차수당이 퇴직으로 발생했는지 확인해 주세요");
+                    }
+                    leavePays.add(new AverageWageCalculator.LeavePay(pay.payDate(), pay.amount(), separation));
+                }
+            }
             AverageWageCalculator.Result r = averageWages.calculate(enterCd, t.empId(),
-                    new AverageWageService.Request(occurrence, exclusions, null, null, null, null), current);
+                    new AverageWageService.Request(occurrence, exclusions, wages, null, leavePays, null), current);
             List<String> problems = r.issues().stream().filter(i -> !"ORDINARY_MISSING".equals(i.code()))
                     .map(AverageWageCalculator.Issue::message).toList();
             if (!problems.isEmpty() || r.averageDaily() == null) {

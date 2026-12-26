@@ -136,16 +136,30 @@ public class PayCalcStore {
                 java.sql.Date.valueOf(from), java.sql.Date.valueOf(to));
     }
 
+    record LeavePayment(long runId, LocalDate payDate, long amount) {}
+
+    List<LeavePayment> leavePayments(String enterCd, long empId, LocalDate from, LocalDate to) {
+        return jdbc.query("SELECT r.run_id, r.pay_date, SUM(i.amount)" + RESULT_ITEMS
+                + " AND v.premium_kind = 'ANNUAL_LEAVE_UNUSED_DAY' AND r.pay_date BETWEEN ? AND ?"
+                + " GROUP BY r.run_id, r.pay_date HAVING SUM(i.amount) <> 0 ORDER BY r.pay_date, r.run_id",
+                (rs, n) -> new LeavePayment(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getLong(3)),
+                enterCd, empId, java.sql.Date.valueOf(from), java.sql.Date.valueOf(to));
+    }
+
     /** 항목 버전은 급여 계산과 같은 기준일(귀속월 말일, PayCalcService)로 고른다. */
-    private static final String WAGE_RESULT_SQL = "SELECT r.run_id, r.pay_month, r.run_kind, r.calc_mode, r.pay_date,"
-            + " NVL(SUM(CASE WHEN v.average_wage_yn = 'Y' THEN i.amount END), 0),"
-            + " COUNT(CASE WHEN i.item_code IS NOT NULL AND v.pay_item_id IS NULL THEN 1 END)"
-            + " FROM pay_result p JOIN pay_run r ON r.enter_cd = p.enter_cd AND r.run_id = p.run_id"
+    private static final String RESULT_ITEMS = " FROM pay_result p JOIN pay_run r ON r.enter_cd = p.enter_cd AND r.run_id = p.run_id"
             + " LEFT JOIN pay_result_item i ON i.enter_cd = p.enter_cd AND i.run_id = p.run_id AND i.emp_id = p.emp_id"
             + " LEFT JOIN pay_item v ON v.enter_cd = i.enter_cd AND v.item_code = i.item_code AND v.item_kind = 'PAY'"
             + " AND v.effective_from <= LAST_DAY(TO_DATE(r.pay_month, 'YYYYMM'))"
             + " AND (v.effective_to IS NULL OR v.effective_to >= LAST_DAY(TO_DATE(r.pay_month, 'YYYYMM')))"
             + " WHERE p.enter_cd = ? AND p.emp_id = ? AND r.stage IN ('CONFIRMED', 'PAID')";
+
+    // 고용노동부 답변 1350: 연차수당은 별도 가산하므로 월 임금과 중복 산입하지 않는다.
+    private static final String WAGE_RESULT_SQL = "SELECT r.run_id, r.pay_month, r.run_kind, r.calc_mode, r.pay_date,"
+            + " NVL(SUM(CASE WHEN v.average_wage_yn = 'Y' AND (v.premium_kind IS NULL"
+            + " OR v.premium_kind <> 'ANNUAL_LEAVE_UNUSED_DAY') THEN i.amount END), 0),"
+            + " COUNT(CASE WHEN i.item_code IS NOT NULL AND v.pay_item_id IS NULL THEN 1 END)"
+            + RESULT_ITEMS;
 
     private static final String WAGE_RESULT_GROUP = " GROUP BY r.run_id, r.pay_month, r.run_kind, r.calc_mode,"
             + " r.pay_date";
