@@ -971,6 +971,12 @@ input[type='date'] { color-scheme: dark; }
 .doc__amount strong { font-size: calc(18px * var(--fs, 1)); font-variant-numeric: tabular-nums; }
 .doc__body { line-height: 1.75; color: rgba(255, 255, 255, 0.9); margin-bottom: 14px; }
 .doc__file { display: inline-flex; gap: 6px; align-items: center; font-size: calc(13px * var(--fs, 1)); padding: 7px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.08); margin-bottom: 20px; }
+/* 가져오기 단계 목록(사원·누계 가져오기, 휴가 일괄 부여): 번호가 상자 밖으로 나가지 않게 안쪽 여백, 버튼은 글 아래 왼쪽 */
+.import-steps { display: grid; gap: 16px; margin: 0 0 16px; padding-left: 1.6em; line-height: 1.55; }
+.import-steps > li { padding-left: 4px; }
+.import-steps > li::marker { font-weight: 700; color: var(--text-2); }
+.import-steps .actions { justify-content: flex-start; margin: 10px 0 0; }
+.import-steps .pill { height: 40px; padding: 0 14px; border-radius: 14px; font-size: calc(14px * var(--fs, 1)); font-weight: 650; cursor: pointer; }
 .steps { list-style: none; display: flex; align-items: center; flex-wrap: wrap; row-gap: 10px; margin: 10px 0 22px; }
 .steps li { display: flex; align-items: center; gap: 8px; font-size: calc(13.5px * var(--fs, 1)); }
 .steps li + li::before { content: ''; width: 26px; height: 2px; background: rgba(255, 255, 255, 0.25); margin: 0 10px; }
@@ -1080,8 +1086,9 @@ body:has(.drawer), body:has(.modal), body:has(.sheet.open) { overflow: hidden; o
 
 /* settings */
 .scenes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.scene-thumb { background: none; border: 0; color: #fff; cursor: pointer; display: flex; flex-direction: column; gap: 8px; font-size: calc(13px * var(--fs, 1)); font-weight: 600; }
-.scene-thumb__img { height: 88px; border-radius: 16px; border: 2px solid rgba(255, 255, 255, 0.15); transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s; }
+.scene-thumb { background: none; border: 0; padding: 0; width: 100%; min-width: 0; color: #fff; cursor: pointer; display: flex; flex-direction: column; align-items: stretch; gap: 8px; text-align: left; font-size: calc(13px * var(--fs, 1)); font-weight: 600; }
+/* Safari: 내용 없는 span 이 버튼(flex) 안에서 폭 0 으로 줄어 테두리만 보이던 문제(2026-12-27) → 폭을 직접 준다 */
+.scene-thumb__img { display: block; width: 100%; height: 88px; border-radius: 16px; border: 2px solid rgba(255, 255, 255, 0.15); transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s; }
 .scene-thumb:hover .scene-thumb__img { transform: translateY(-2px); }
 .scene-thumb.active .scene-thumb__img { border-color: #fff; box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.2); }
 .scene-thumb:disabled { cursor: default; opacity: 0.6; }
