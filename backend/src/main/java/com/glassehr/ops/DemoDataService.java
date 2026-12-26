@@ -6,6 +6,8 @@ import com.glassehr.appointment.AppointmentDtos.NewHireRequest;
 import com.glassehr.appointment.AppointmentService;
 import com.glassehr.attendance.WorkHoursService;
 import com.glassehr.attendance.WorkPatternDtos.AssignRequest;
+import com.glassehr.attendance.WorkPatternDtos.WorkPatternRequest;
+import com.glassehr.attendance.WorkPatternDtos.WorkPatternView;
 import com.glassehr.attendance.WorkPatternService;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.LoginService;
@@ -35,7 +37,6 @@ import com.glassehr.payroll.PayItemService.SaveRequest;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -176,7 +177,7 @@ public class DemoDataService {
             throw new RebuildException(400, "그 고객사의 법인이 아니에요: " + enterCd);
         }
         List<String> keep = req.keepLogins() == null || req.keepLogins().isEmpty() ? List.of("admin") : req.keepLogins();
-        Map<String, Long> deleted = tx.execute(s -> wipe(tenantId, enters, keep));
+        Map<String, Long> deleted = tx.execute(s -> wipe(tenantId, enters, keep, enterCd));
         List<StepResult> steps = new ArrayList<>();
         Loader l = new Loader(tenantId, enterCd, steps);
         l.load();
@@ -218,7 +219,7 @@ public class DemoDataService {
         return out;
     }
 
-    Map<String, Long> wipe(String tenantId, List<String> enters, List<String> keepLogins) {
+    Map<String, Long> wipe(String tenantId, List<String> enters, List<String> keepLogins, String targetEnter) {
         Map<String, TenantDataTables.Table> byName = new LinkedHashMap<>();
         tables.tables().forEach(x -> byName.put(x.name(), x));
         List<TenantDataTables.ForeignKey> fks = tables.foreignKeys(byName.keySet());
@@ -268,10 +269,21 @@ public class DemoDataService {
                 }
             }
         }
+        // 사원을 다시 만들지 않는 같은 고객사의 다른 법인은 사원 지정 단계를 부서장으로 초기화한다.
+        for (String other : enters) {
+            if (!other.equals(targetEnter)) {
+                resetEmployeeSteps(other);
+            }
+        }
         return deleted;
     }
 
     // ───────────────────────────── 만들기 ─────────────────────────────
+
+    private int resetEmployeeSteps(String enterCd) {
+        return jdbc.update("UPDATE approval_template_step SET approver_kind = 'DEPT_HEAD', approver_ref = NULL"
+                + " WHERE enter_cd = ? AND approver_kind = 'EMPLOYEE'", enterCd);
+    }
 
     private final class Loader {
         final String tenantId;
@@ -283,6 +295,7 @@ public class DemoDataService {
         final Map<String, Long> deptIds = new LinkedHashMap<>();
         final Map<String, Long> empIds = new LinkedHashMap<>();
         final Map<String, String> empNos = new LinkedHashMap<>();
+        final Map<Long, WorkPatternView> assigned = new LinkedHashMap<>();
         String site;
 
         Loader(String tenantId, String enterCd, List<StepResult> steps) {
@@ -314,6 +327,15 @@ public class DemoDataService {
             for (Emp e : DemoDataSet.EMPS) {
                 step("사원 " + e.name() + " 입사·발령", () -> employee(e));
             }
+            step("결재선 사원 재연결", () -> {
+                Emp hr = DemoDataSet.EMPS.stream().filter(e -> "hr".equals(e.login())).findFirst().orElseThrow();
+                Long approver = empIds.get(hr.name());
+                if (approver == null) {
+                    return resetEmployeeSteps(enterCd) + "건 부서장으로 초기화";
+                }
+                return jdbc.update("UPDATE approval_template_step SET approver_ref = ?"
+                        + " WHERE enter_cd = ? AND approver_kind = 'EMPLOYEE'", Long.toString(approver), enterCd) + "건";
+            });
             step("부서장", this::heads);
             step("가족·학력·자격", this::records);
             step("급여항목", this::payItems);
@@ -382,13 +404,12 @@ public class DemoDataService {
             LocalDate cEnd = cStart == null ? null : e.hire().plusYears(1).minusDays(1);
             EmployeeCreateRequest emp = new EmployeeCreateRequest(site, e.name(), e.gender(), e.birth(), address, null,
                     e.job(), e.family(), e.hire(), null, cStart, cEnd, e.empType(), e.weeklyMin(), "HQ", null, null,
-                    deptIds.get(e.dept()), e.hireGrade(), e.hireTitle(), null);
+                    null, null, null, null);
             AppointmentRequest hire = new AppointmentRequest(code(AppointmentType.HIRE), e.hire(), deptIds.get(e.dept()),
                     e.hireGrade(), e.hireTitle(), "신규 입사", null, null);
             AppointmentView v = appointments.createNewHire(enterCd, new NewHireRequest(emp, hire), actor);
             appointments.confirm(enterCd, v.apptId());
             long empId = v.empId();
-            empIds.put(e.name(), empId);
             empNos.put(e.name(), jdbc.queryForObject("SELECT emp_no FROM employee WHERE enter_cd = ? AND emp_id = ?",
                     String.class, enterCd, empId));
             jdbc.update("UPDATE employee SET work_email = ? WHERE enter_cd = ? AND emp_id = ?",
@@ -412,6 +433,7 @@ public class DemoDataService {
                 appointments.confirm(enterCd, a.apptId());
                 n++;
             }
+            empIds.put(e.name(), empId);
             return empNos.get(e.name()) + " · 발령 " + n + "건";
         }
 
@@ -491,8 +513,14 @@ public class DemoDataService {
                     new SaveRequest("CLUB_FEE", "사내 동호회비", "DEDUCT", null, null, false, false, false, true, from, null));
             List<String> added = new ArrayList<>();
             List<String> failed = new ArrayList<>();
+            List<String> kinds = jdbc.queryForList("SELECT kind_code FROM payroll_nontax_kind", String.class);
+            List<String> missing = new ArrayList<>();
             for (SaveRequest r : items) {
                 if (!itemMissing(r.itemCode())) {
+                    continue;
+                }
+                if (r.nontaxKind() != null && !kinds.contains(r.nontaxKind())) {
+                    missing.add(r.itemName());
                     continue;
                 }
                 try {
@@ -502,7 +530,8 @@ public class DemoDataService {
                     failed.add(r.itemName() + "(" + ex.getMessage() + ")");
                 }
             }
-            return "추가 " + added + (failed.isEmpty() ? "" : " · 실패 " + failed);
+            return "추가 " + added + (missing.isEmpty() ? "" : " · 비과세 종류 미등록으로 제외 " + missing)
+                    + (failed.isEmpty() ? "" : " · 실패 " + failed);
         }
 
         String payInfo(Emp e) {
@@ -533,11 +562,11 @@ public class DemoDataService {
                 fixed.add("TITLE_ALLOW");
                 payInfo.createFixedItem(user, empId, new FixedItemRequest("TITLE_ALLOW", 300_000L, from, null));
             }
-            if (e.annual() > 0) {
+            if (e.annual() > 0 && !itemMissing("MEAL_ALLOW")) {
                 payInfo.createFixedItem(user, empId, new FixedItemRequest("MEAL_ALLOW", 200_000L, from, null));
                 fixed.add("MEAL_ALLOW");
             }
-            if ("SALES".equals(e.family()) && e.annual() > 0) {
+            if ("SALES".equals(e.family()) && e.annual() > 0 && !itemMissing("CAR_ALLOW")) {
                 payInfo.createFixedItem(user, empId, new FixedItemRequest("CAR_ALLOW", 200_000L, from, null));
                 fixed.add("CAR_ALLOW");
             }
@@ -555,10 +584,14 @@ public class DemoDataService {
         }
 
         String workPatterns() {
-            List<Long> ids = jdbc.queryForList("SELECT pattern_id FROM work_pattern WHERE enter_cd = ? AND use_yn = 'Y'"
-                    + " ORDER BY CASE WHEN full_time_baseline_yn = 'Y' THEN 0 ELSE 1 END, pattern_id", Long.class, enterCd);
-            if (ids.isEmpty()) {
-                throw new IllegalStateException("사용 중인 근무유형이 없어요. 근무유형을 하나 만든 뒤 다시 실행해 주세요");
+            Map<Integer, WorkPatternView> byMinutes = new LinkedHashMap<>();
+            Set<String> codes = new HashSet<>();
+            for (WorkPatternView p : patterns.list(enterCd)) {
+                codes.add(p.patternCode());
+                if (p.active() && p.workStartMin() < p.workEndMin()
+                        && (p.fullTimeBaseline() || !byMinutes.containsKey(p.weeklyContractMinutes()))) {
+                    byMinutes.put(p.weeklyContractMinutes(), p);
+                }
             }
             int n = 0;
             for (Emp e : DemoDataSet.EMPS) {
@@ -566,7 +599,20 @@ public class DemoDataService {
                 if (empId == null) {
                     continue;
                 }
-                patterns.assign(enterCd, empId, new AssignRequest(ids.get(0), e.hire(), "입사 시 기본 근무유형"), ACTOR);
+                WorkPatternView pattern = byMinutes.computeIfAbsent(e.weeklyMin(), minutes -> {
+                    String base = "DEMO_" + minutes;
+                    String code = base;
+                    for (int i = 2; !codes.add(code); i++) {
+                        code = base + "_" + i;
+                    }
+                    boolean part = "PART_TIME".equals(e.empType());
+                    int start = (part ? 13 : 9) * 60;
+                    int rest = part ? 30 : 60;
+                    return patterns.create(enterCd, new WorkPatternRequest(code, part ? "데모 오후" : "데모 주간",
+                            start, start + minutes / 5 + rest, (part ? 15 : 12) * 60, rest, "WWWWWOH", true, null));
+                });
+                patterns.assign(enterCd, empId, new AssignRequest(pattern.patternId(), e.hire(), "입사 시 기본 근무유형"), ACTOR);
+                assigned.put(empId, pattern);
                 n++;
             }
             return n + "명";
@@ -583,7 +629,8 @@ public class DemoDataService {
             int rows = 0;
             for (Emp e : DemoDataSet.EMPS) {
                 Long empId = empIds.get(e.name());
-                if (empId == null || !punchable(e)) {
+                WorkPatternView pattern = assigned.get(empId);
+                if (pattern == null || !punchable(e)) {
                     continue;
                 }
                 int idx = DemoDataSet.EMPS.indexOf(e);
@@ -591,7 +638,7 @@ public class DemoDataService {
                         .findFirst().orElse(null);
                 for (LocalDate day = today.minusDays(PUNCH_DAYS); day.isBefore(today); day = day.plusDays(1)) {
                     if (day.isBefore(e.hire()) || (leaveFrom != null && !day.isBefore(leaveFrom))
-                            || day.getDayOfWeek() == DayOfWeek.SATURDAY || day.getDayOfWeek() == DayOfWeek.SUNDAY
+                            || pattern.dayTypes().charAt(day.getDayOfWeek().getValue() - 1) != 'W'
                             || holidays.contains(day)) {
                         continue;
                     }
@@ -599,10 +646,12 @@ public class DemoDataService {
                     if (seed < 2) {
                         continue;   // 가끔 결근(기록 없음) — 근태 확인 시연용
                     }
-                    boolean part = "PART_TIME".equals(e.empType());
-                    int inMin = (part ? 13 * 60 : 8 * 60 + 40) + (seed % 25) + (seed > 95 ? 25 : 0);   // 가끔 지각
-                    int outBase = part ? 17 * 60 + 5 : 18 * 60 + 5;
-                    int outMin = outBase + (seed % 20) + (seed % 7 == 0 ? 90 + seed % 60 : 0);   // 주 1회 꼴 연장근로
+                    int inMin = pattern.workStartMin();
+                    int outMin = pattern.workEndMin();
+                    if (!"PART_TIME".equals(e.empType())) {
+                        inMin = Math.max(0, inMin - 20 + seed % 25 + (seed > 95 ? 25 : 0));
+                        outMin = Math.min(1439, outMin + 5 + seed % 20 + (seed % 7 == 0 ? 90 + seed % 60 : 0));
+                    }
                     punch(empId, "IN", day, day.atStartOfDay().plusMinutes(inMin));
                     punch(empId, "OUT", day, day.atStartOfDay().plusMinutes(outMin));
                     rows += 2;

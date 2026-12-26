@@ -2,12 +2,19 @@ package com.glassehr.ops;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.List;
+import org.springframework.core.io.ClassPathResource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -19,14 +26,50 @@ import org.springframework.transaction.annotation.Transactional;
 @EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
 class DemoDataOracleTest {
 
+    // 급여 계좌 암호화용으로 테스트 컨텍스트에서만 쓸 키를 만든다.
+    @DynamicPropertySource
+    static void keys(DynamicPropertyRegistry registry) {
+        SecureRandom random = new SecureRandom();
+        String enc = Base64.getEncoder().encodeToString(random.generateSeed(32));
+        String hmac = Base64.getEncoder().encodeToString(random.generateSeed(32));
+        registry.add("glassehr.rrn.enc-keys", () -> "1:" + enc);
+        registry.add("glassehr.rrn.current-key-version", () -> "1");
+        registry.add("glassehr.rrn.hmac-key", () -> hmac);
+    }
+
     @Autowired
     private DemoDataService service;
 
     @Autowired
     private JdbcTemplate jdbc;
 
+    // SQL*Plus 명령과 COMMIT을 제외하고 기존 시드의 PL/SQL 블록만 테스트 트랜잭션에서 실행한다.
+    private void seed(String name, String item) throws IOException {
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM legal_rate WHERE item_code = ?", Integer.class, item) == 0) {
+            String sql = new ClassPathResource("db/oracle/seed/legal_rate_" + name + ".sql")
+                    .getContentAsString(StandardCharsets.UTF_8);
+            int start = sql.indexOf("\nDECLARE");
+            jdbc.execute(sql.substring(start < 0 ? sql.indexOf("\nBEGIN") : start, sql.lastIndexOf("END;") + 4));
+        }
+    }
+
     @Test
-    void 고객사_데이터를_지우고_데모_사원_발령_급여정보_출퇴근을_만든다() {
+    void 고객사_데이터를_지우고_데모_사원_발령_급여정보_출퇴근을_만든다() throws IOException {
+        seed("work_pattern", "DAILY_STANDARD_WORK_HOURS");
+        seed("part_time", "SHORT_TIME_WORKER_WEEKLY_HOURS_THRESHOLD");
+        seed("hr_current", "ANNUAL_LEAVE_BASE_DAYS");
+        seed("payroll_nontax", "NONTAX_MEAL_MONTHLY_LIMIT");
+        // 퇴직 발령 흐름용 가상 입력(RecordRetentionCalculatorTest와 동일, 법령 정답값 아님).
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM legal_rate WHERE item_code = 'EMPLOYEE_RECORD_RETENTION_YEARS'",
+                Integer.class) == 0) {
+            jdbc.execute("BEGIN legal_rate_api.insert_period('EMPLOYEE_RECORD_RETENTION_YEARS', DATE '2000-01-01',"
+                    + " NULL, 7, 'YEARS', 'test', 'https://example.com/test', 'test'); END;");
+        }
+        jdbc.update("INSERT INTO approval_template (enter_cd, request_type, valid_from, created_by)"
+                + " VALUES ('C001', 'DEMO_TEST', DATE '2020-01-01', 'test')");
+        jdbc.update("INSERT INTO approval_template_step (enter_cd, template_id, step_no, approver_kind, approver_ref)"
+                + " SELECT enter_cd, template_id, 1, 'EMPLOYEE', '9999999999' FROM approval_template"
+                + " WHERE enter_cd = 'C001' AND request_type = 'DEMO_TEST'");
         String tenant = jdbc.queryForObject("SELECT tenant_id FROM enter_company WHERE enter_cd = 'C001'", String.class);
         Integer holidaysBefore = jdbc.queryForObject("SELECT COUNT(*) FROM holiday WHERE enter_cd = 'C001'", Integer.class);
 
@@ -50,5 +93,24 @@ class DemoDataOracleTest {
                 Integer.class)).isLessThanOrEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM attendance_punch WHERE enter_cd = 'C001'", Integer.class))
                 .as(log).isGreaterThan(500);
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM approval_template_step s
+                JOIN approval_template t ON t.enter_cd = s.enter_cd AND t.template_id = s.template_id
+                JOIN employee e ON e.enter_cd = s.enter_cd AND TO_CHAR(e.emp_id) = s.approver_ref
+                WHERE s.enter_cd = 'C001' AND t.request_type = 'DEMO_TEST' AND e.emp_name = '박지훈'
+                """, Integer.class)).as(log).isOne();
+        assertThat(jdbc.queryForList("""
+                SELECT (CAST(p.punched_at AS DATE) - p.work_date) * 1440
+                       - CASE p.punch_type WHEN 'IN' THEN w.work_start_min ELSE w.work_end_min END
+                FROM employee e JOIN emp_work_pattern a ON a.enter_cd = e.enter_cd AND a.emp_id = e.emp_id
+                JOIN work_pattern w ON w.enter_cd = a.enter_cd AND w.pattern_id = a.pattern_id
+                JOIN attendance_punch p ON p.enter_cd = e.enter_cd AND p.emp_id = e.emp_id
+                WHERE e.enter_cd = 'C001' AND e.emp_name = '고은지' AND w.weekly_contract_minutes = 1200
+                  AND w.daily_contract_minutes = 240
+                """, Integer.class)).as(log).isNotEmpty().containsOnly(0);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_account WHERE enter_cd = 'C001'",
+                Integer.class)).as(log).isGreaterThanOrEqualTo(24);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_item WHERE enter_cd = 'C001'"
+                + " AND item_code IN ('MEAL_ALLOW', 'CAR_ALLOW')", Integer.class)).as(log).isEqualTo(2);
     }
 }
