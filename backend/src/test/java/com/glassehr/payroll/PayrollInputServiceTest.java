@@ -180,4 +180,19 @@ class PayrollInputServiceTest {
         assertThatThrownBy(() -> service.manual(HR, new ManualRequest(7L, "2026-11", "MEAL", 3L, null, "x", 2L)))
                 .isInstanceOf(PayrollInputException.class);
     }
+
+    @Test
+    void 촉진_면제로_바뀌면_같은달_기존_입력을_취소한다() {
+        String ref = "AL-EXPIRE:12";
+        when(annualLeaves.unpaid(eq(ENTER), any(), eq(NOV.atEndOfMonth()))).thenReturn(List.of(
+                new UnpaidDays(8L, "EXPIRE", ref, 5, 1, NOV.atDay(1), true, "촉진 완료")));
+        when(store.findActive(ENTER, 8L, NOV, PayrollInputSource.ATTENDANCE, ref, "ANNUAL_LEAVE_UNUSED_DAY"))
+                .thenReturn(Optional.of(mock(Row.class)));
+        when(writer.putDays(ENTER, 8L, NOV, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY, 0, 1,
+                PayrollInputSource.ATTENDANCE, ref, "촉진 완료", "hr1")).thenReturn(new Result(Outcome.CANCELLED, 5L));
+
+        var result = service.collectAnnualLeaveUnused(HR, NOV);
+        assertThat(result.promotionExempt()).isOne();
+        assertThat(result.outcomes()).containsEntry(Outcome.CANCELLED, 1);
+    }
 }

@@ -221,11 +221,24 @@ public class PayCalcService {
                     : new NontaxLimit(base.limitWon(), false,
                             used(enterCd, t.empId(), kind, runId, month, limitPeriods.get(kind)))));
             Map<String, List<Ledger>> empLedger = ledger.getOrDefault(t.empId(), Map.of());
-            AverageDaily avg = dailyWage == DailyWage.AVERAGE
-                    && empLedger.containsKey(PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY.name())
-                    ? averageDaily(enterCd, t, month) : null;
             EmpInput in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
-                    dailyStdMinutes, dailyWage, avg);
+                    dailyStdMinutes, dailyWage, null);
+            if (dailyWage == DailyWage.AVERAGE
+                    && empLedger.containsKey(PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY.name())) {
+                PayCalcStore.WageResultRow current = null;
+                if (t.retireDate() != null && month.equals(YearMonth.from(t.retireDate()))) {
+                    // 근로기준법 제2조 제1항 제6호: 연차수당을 보류한 채 퇴직월 산입 임금을 먼저 계산한다.
+                    var preliminary = PayCalcEngine.calculate(calcItems, in, rates.orElse(null), limits);
+                    long amount = preliminary.lines().stream()
+                            .filter(line -> versions.stream().anyMatch(v -> v.averageWage()
+                                    && v.itemCode().equals(line.code())))
+                            .mapToLong(PayCalcEngine.Line::amount).sum();
+                    current = new PayCalcStore.WageResultRow(runId, PayrollInputStore.month(month), run.runKind(),
+                            run.calcMode(), run.payDate(), amount, 0);
+                }
+                in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
+                        dailyStdMinutes, dailyWage, averageDaily(enterCd, t, month, current));
+            }
             PayCalcEngine.Result r = PayCalcEngine.calculate(calcItems, in, rates.orElse(null), limits);
             if (!extra.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(extra);
@@ -341,7 +354,8 @@ public class PayCalcService {
      * 제외 기간은 발령 휴직 제안(propose)을 그대로 쓰고, 상여 차수가 있어 지급대상기간을 확정해야 하는 등 '확인 필요'면
      * 수당을 보류한다(조용히 다른 값으로 계산하지 않는다). 통상임금 일급 비교는 엔진이 한다(ORDINARY_MISSING 은 무시).
      */
-    private AverageDaily averageDaily(String enterCd, Target t, YearMonth month) {
+    private AverageDaily averageDaily(String enterCd, Target t, YearMonth month,
+            PayCalcStore.WageResultRow current) {
         LocalDate occurrence = t.retireDate() != null && !t.retireDate().isBefore(month.atDay(1))
                 && !t.retireDate().isAfter(month.atEndOfMonth()) ? t.retireDate().plusDays(1) : month.atDay(1);
         try {
@@ -349,7 +363,7 @@ public class PayCalcService {
             List<AverageWageCalculator.Exclusion> exclusions = p.exclusions().stream()
                     .map(AverageWageService.SuggestedExclusion::exclusion).toList();
             AverageWageCalculator.Result r = averageWages.calculate(enterCd, t.empId(),
-                    new AverageWageService.Request(occurrence, exclusions, null, null, null, null));
+                    new AverageWageService.Request(occurrence, exclusions, null, null, null, null), current);
             List<String> problems = r.issues().stream().filter(i -> !"ORDINARY_MISSING".equals(i.code()))
                     .map(AverageWageCalculator.Issue::message).toList();
             if (!problems.isEmpty() || r.averageDaily() == null) {

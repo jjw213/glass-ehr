@@ -170,6 +170,13 @@ public class PayrollInputService {
         for (UnpaidDays u : annualLeaves.unpaid(enterCd, ANNUAL_LEAVE_FROM, asOf)) {
             if (u.promotionExempt()) {
                 exempt++;
+                // 근로기준법 제61조: 뒤늦게 촉진 완료가 확인되면 같은 귀속월의 기존 입력을 취소한다.
+                if (store.findActive(enterCd, u.empId(), month, PayrollInputSource.ATTENDANCE, u.ref(),
+                        PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY.name()).isPresent()) {
+                    Result cancelled = writer.putDays(enterCd, u.empId(), month, PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY,
+                            0, 1, PayrollInputSource.ATTENDANCE, u.ref(), u.note(), user.loginId());
+                    outcomes.merge(cancelled.outcome(), 1, Integer::sum);
+                }
                 continue;
             }
             if (store.activeInOtherMonth(enterCd, u.empId(), month, PayrollInputSource.ATTENDANCE, u.ref(),

@@ -109,13 +109,17 @@ public class AverageWageService {
                     List.of(new Issue("NO_PERIOD", "사유 발생일 전에 산정할 근로 기간이 없습니다.")));
         }
         List<Issue> issues = new ArrayList<>();
-        List<WageSegment> wages = gather(enterCd, emp, p, issues);
+        List<WageSegment> wages = gather(enterCd, emp, p, issues, null);
         List<Bonus> bonuses = bonusCandidates(enterCd, empId, p, issues);
         return new Proposal(p, wages, bonuses, suggested, List.copyOf(issues));
     }
 
     @Transactional(readOnly = true)
     public Result calculate(String enterCd, long empId, Request req) {
+        return calculate(enterCd, empId, req, null);
+    }
+
+    Result calculate(String enterCd, long empId, Request req, PayCalcStore.WageResultRow current) {
         PayEmpInfoStore.Emp emp = employee(enterCd, empId);
         List<Exclusion> exclusions = req.exclusions() == null ? List.of() : req.exclusions();
         Optional<Integer> months = periodMonths(req.occurrenceDate());
@@ -128,7 +132,7 @@ public class AverageWageService {
         List<Bonus> bonuses = req.bonuses();
         if (p != null) {
             if (wages == null) {
-                wages = gather(enterCd, emp, p, extra);
+                wages = gather(enterCd, emp, p, extra, current);
             }
             // 상여 항목 확인 문제는 호출자가 상여금 목록을 확정해 넘기면 해소되므로 여기서는 버린다.
             if (bonuses == null && !bonusCandidates(enterCd, empId, p, new ArrayList<>()).isEmpty()) {
@@ -172,11 +176,17 @@ public class AverageWageService {
      * 항목만 더한 금액이다(PayCalcStore.WageResultRow). 산입 여부를 모르는 항목, 입력 일수와 달력 일수가 다른 기초
      * 데이터는 issues 에 '확인 필요'로 남긴다.
      */
-    List<WageSegment> gather(String enterCd, PayEmpInfoStore.Emp emp, Period p, List<Issue> issues) {
+    List<WageSegment> gather(String enterCd, PayEmpInfoStore.Emp emp, Period p, List<Issue> issues,
+            PayCalcStore.WageResultRow current) {
         Map<String, long[]> sums = new LinkedHashMap<>();
         Map<String, StringBuilder> refs = new LinkedHashMap<>();
-        for (PayCalcStore.WageResultRow row : results.wageResults(enterCd, emp.empId(), p.from().format(YYYYMM),
-                p.to().format(YYYYMM))) {
+        String first = p.from().format(YYYYMM);
+        String last = p.to().format(YYYYMM);
+        var rows = new ArrayList<>(results.wageResults(enterCd, emp.empId(), first, last));
+        if (current != null && current.payMonth().compareTo(first) >= 0 && current.payMonth().compareTo(last) <= 0) {
+            rows.add(current);
+        }
+        for (PayCalcStore.WageResultRow row : rows) {
             Source s = "EXTERNAL".equals(row.calcMode()) ? Source.EXTERNAL : Source.CALC;
             String key = row.payMonth() + ":" + s;
             sums.computeIfAbsent(key, k -> new long[1])[0] += row.wage();

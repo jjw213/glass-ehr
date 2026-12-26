@@ -59,6 +59,7 @@ class PayCalcServiceTest {
     private LegalScope scope;
     private EnterSettingService settings;
     private PayCalcService service;
+    private final AverageWageService averages = mock(AverageWageService.class);
     private IncomeTaxStore incomeTaxes;
     private AuthUser user;
 
@@ -76,7 +77,7 @@ class PayCalcServiceTest {
         PayItemService itemService = new PayItemService(items, legalRates);
         incomeTaxes = mock(IncomeTaxStore.class);
         service = new PayCalcService(runs, store, items, itemService, empInfo, inputs, appointments, legalRates,
-                scope, settings, mock(WorkPeriodGuard.class), incomeTaxes, mock(AverageWageService.class));
+                scope, settings, mock(WorkPeriodGuard.class), incomeTaxes, averages);
         // 간이세액표·소득세 legal_rate 는 시드 텍스트 그대로(IncomeTaxFixtureTest 가 정답 fixture 로 검증한 값)
         when(incomeTaxes.table(any())).thenAnswer(inv -> Optional.of(IncomeTaxFixtureTest.table(inv.getArgument(0))));
         when(incomeTaxes.ratioKeys()).thenReturn(IncomeTaxFixtureTest.ratioKeys());
@@ -334,5 +335,32 @@ class PayCalcServiceTest {
     private static long amount(PayCalcEngine.Result r, String code) {
         return new ArrayList<>(r.lines()).stream().filter(l -> l.code().equals(code)).findFirst().orElseThrow()
                 .amount();
+    }
+
+    @Test
+    void 퇴직월_산입_임금만_전달하고_연차수당을_계산한다() {
+        when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1), DAY,
+                false, false, false)));
+        when(settings.value(ENTER, EnterSettingKey.PAY_ANNUAL_LEAVE_DAILY_WAGE, DAY)).thenReturn(2);
+        when(settings.value(ENTER, EnterSettingKey.PAY_DAILY_STD_MINUTES, DAY)).thenReturn(480);
+        when(items.list(ENTER)).thenReturn(List.of(
+                new PayItemStore.Row(1L, "BASE", "BASE", "PAY", "TAXABLE", null, false, true, true, true,
+                        LocalDate.of(2020, 1, 1), null, "WAGE", null, null, true),
+                item("BONUS_X", "INPUT", null, false, false),
+                item("LEAVE", "PREMIUM", "ANNUAL_LEAVE_UNUSED_DAY", false, false)));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                ledger(100L, "ANNUAL_LEAVE_UNUSED_DAY", null, 1L, "ATTENDANCE"),
+                ledger(101L, "BONUS_X", 30000L, null, "MANUAL")));
+        when(averages.propose(ENTER, 10L, DAY.plusDays(1))).thenReturn(
+                new AverageWageService.Proposal(null, List.of(), List.of(), List.of(), List.of()));
+        var average = mock(AverageWageCalculator.Result.class);
+        when(average.averageDaily()).thenReturn(BigDecimal.valueOf(120000));
+        var current = ArgumentCaptor.forClass(PayCalcStore.WageResultRow.class);
+        when(averages.calculate(eq(ENTER), eq(10L), any(), current.capture())).thenReturn(average);
+
+        service.calculate(user, 1L);
+
+        assertThat(current.getValue().wage()).isEqualTo(2_508_000L);
+        assertThat(amount(saved(), "LEAVE")).isEqualTo(120000L);
     }
 }

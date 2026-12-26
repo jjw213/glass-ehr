@@ -251,4 +251,16 @@ class AverageWageServiceTest {
                 .isInstanceOfSatisfying(PayrollInputException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
     }
+
+    @Test
+    void 퇴직월_계산중인_임금을_같은달_확정분과_합산한다() {
+        when(results.wageResults(ENTER, 7L, "202507", "202509")).thenReturn(List.of(
+                row(10, "202507", "REGULAR", "INTERNAL", 3100000),
+                row(11, "202508", "REGULAR", "INTERNAL", 3100000),
+                row(12, "202509", "OTHER", "INTERNAL", 100000)));
+        Result r = service.calculate(ENTER, 7L, request(List.of(), List.of()),
+                row(13, "202509", "REGULAR", "INTERNAL", 2900000));
+        assertThat(r.periodWage()).isEqualTo(9200000);
+        assertThat(r.issues()).extracting(Issue::code).doesNotContain("MISSING_WAGE", "OVERLAP");
+    }
 }
