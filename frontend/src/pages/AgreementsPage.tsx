@@ -248,7 +248,7 @@ export function AgreementManager({ api, toast, save, canWrite = true, canDelete 
       </Card>
 
       <Modal open={editing !== null} onClose={close} title={editing?.mode === 'edit' ? '합의서 수정' : '합의서 등록'}>
-        <form className="form" onSubmit={submit} noValidate>
+        <form className="form form--grid" onSubmit={submit} noValidate>
           <label className="field">
             <span className="field__label">합의 유형 {editing?.mode === 'edit' && '(등록 후 바꿀 수 없어요)'}</span>
             <select className="input" aria-label="합의 유형" value={draft.agreementType} disabled={editing?.mode === 'edit'}

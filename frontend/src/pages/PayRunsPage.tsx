@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead, Segmented, ToggleLine } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { PayOpeningCard } from '../components/PayOpeningCard';
 import { payOpeningApi } from '../api/payOpening';
@@ -231,11 +231,9 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
           }
         />
         <div className="toolbar btn-row" role="group" aria-label="조회 기간" style={{ flexWrap: 'wrap' }}>
-          <input className="input" type="month" aria-label="조회 시작 귀속월" value={range.from}
-            onChange={(e) => setRange((r) => ({ ...r, from: e.target.value }))} />
+          <MonthField aria-label="조회 시작 귀속월" value={range.from} onChange={(v) => setRange((r) => ({ ...r, from: v }))} />
           <span className="muted">~</span>
-          <input className="input" type="month" aria-label="조회 끝 귀속월" value={range.to}
-            onChange={(e) => setRange((r) => ({ ...r, to: e.target.value }))} />
+          <MonthField aria-label="조회 끝 귀속월" value={range.to} onChange={(v) => setRange((r) => ({ ...r, to: v }))} />
         </div>
         {!rangeOk && <p className="badge badge--red" role="alert">조회 시작 월이 끝 월보다 늦지 않게 골라 주세요</p>}
         {loadError && <p className="badge badge--red" role="alert">{loadError}</p>}
@@ -385,8 +383,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
           <form className="form" onSubmit={(e) => void submit(e)} noValidate aria-label="급여 차수 저장">
             <label className="field">
               <span className="field__label">귀속월</span>
-              <input className="input" type="month" value={f.payMonth} min={startMonth ?? undefined} disabled={editing.id !== null}
-                onChange={(e) => set({ payMonth: e.target.value })} />
+              <MonthField value={f.payMonth} min={startMonth ?? undefined} disabled={editing.id !== null} onChange={(v) => set({ payMonth: v })} />
             </label>
             <label className="field">
               <span className="field__label">종류</span>
@@ -400,7 +397,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             </label>
             <label className="field">
               <span className="field__label">지급일</span>
-              <input className="input" type="date" value={f.payDate} onChange={(e) => set({ payDate: e.target.value })} />
+              <DateField value={f.payDate} onChange={(v) => set({ payDate: v })} />
             </label>
             <label className="field">
               <span className="field__label">계산 방식</span>
@@ -409,11 +406,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
                 <option value="EXTERNAL" disabled>외부 결과 확정 (준비 중)</option>
               </select>
             </label>
-            <label className="sm">
-              <input type="checkbox" checked={editing.useRule}
-                onChange={(e) => setEditing({ ...editing, useRule: e.target.checked, form: { ...f, targetRule: e.target.checked ? f.targetRule ?? EMPTY_TARGET_RULE : null } })} />
-              {' '}대상자 조건 지정 (끄면 귀속월 재직자 전체)
-            </label>
+            <ToggleLine checked={editing.useRule} onChange={(v) => setEditing({ ...editing, useRule: v, form: { ...f, targetRule: v ? f.targetRule ?? EMPTY_TARGET_RULE : null } })} label="대상자 조건 지정 (끄면 귀속월 재직자 전체)" className="sm" />
             {editing.useRule && (
               <>
                 {/* 명단은 귀속월 말일 기준으로 조건을 본다(PayRunService.loadTargets). 미리보기도 같은 날짜로 맞춘다. */}
@@ -423,7 +416,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             )}
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setEditing(null)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setEditing(null)}>닫기</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
             </div>
           </form>
@@ -435,11 +428,11 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
           <p className="muted sm">이 달부터 차수를 만들 수 있어요. 그 전 달은 만들 수 없어요.</p>
           <label className="field">
             <span className="field__label">시작 귀속월</span>
-            <input className="input" type="month" value={settingMonth} onChange={(e) => setSettingMonth(e.target.value)} />
+            <MonthField value={settingMonth} onChange={setSettingMonth} />
           </label>
           {formError && <p className="badge badge--red" role="alert">{formError}</p>}
           <div className="form__actions">
-            <button type="button" className="glass pill" onClick={() => setSettingOpen(false)}>닫기</button>
+            <button type="button" className="btn btn--ghost" onClick={() => setSettingOpen(false)}>닫기</button>
             <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
           </div>
         </form>
@@ -455,7 +448,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             </label>
             {(formError || actionError) && <p className="badge badge--red" role="alert">{formError ?? actionError}</p>}
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setReverting(false)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setReverting(false)}>닫기</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>되돌리기</button>
             </div>
           </form>
@@ -467,7 +460,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
           <div className="form">
             <p className="sm">{s.payMonth} {s.runSeq}차 {s.runName} 차수를 삭제할까요? 입력 단계에서만 지울 수 있어요.</p>
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setDeleting(false)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setDeleting(false)}>닫기</button>
               <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void confirmDelete()}>삭제하기</button>
             </div>
           </div>

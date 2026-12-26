@@ -5,7 +5,7 @@ import { saveFile, type DownloadedFile } from '../api/employeeImport';
 import {
   daysText, grantImportTemplate, splitImportError, type GrantBalance, type GrantImportResult, type LeaveGrantApi, type LedgerSummaryRow,
 } from '../api/leaveGrants';
-import { Actions, Badge, Modal } from '../components/ui';
+import { Actions, Badge, DateField, Modal } from '../components/ui';
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const decimalOnly = (s: string) => s.replace(/[^0-9.]/g, '');
@@ -70,7 +70,7 @@ export function GrantForm({ api, choices, emp, today, onDone, onCancel }: {
   };
 
   return (
-    <form className="form" onSubmit={submit} noValidate aria-label="휴가 부여">
+    <form className="form form--grid" onSubmit={submit} noValidate aria-label="휴가 부여">
       <div className="field">
         <span className="field__label">직원</span>
         {emp ? <p className="table__main">{emp.empName}({emp.empNo})</p> : (
@@ -106,11 +106,11 @@ export function GrantForm({ api, choices, emp, today, onDone, onCancel }: {
       <div className="form__row">
         <label className="field">
           <span className="field__label">시작일 (YYYY-MM-DD)</span>
-          <input className="input" type="date" aria-label="시작일" value={validFrom} onChange={(e) => setValidFrom(e.target.value)} />
+          <DateField aria-label="시작일" value={validFrom} onChange={setValidFrom} />
         </label>
         <label className="field">
           <span className="field__label">종료일 (YYYY-MM-DD)</span>
-          <input className="input" type="date" aria-label="종료일" value={validTo} onChange={(e) => setValidTo(e.target.value)} />
+          <DateField aria-label="종료일" value={validTo} onChange={setValidTo} />
         </label>
       </div>
       <label className="field">
@@ -246,7 +246,7 @@ export function GrantImportDialog({ api, open, onClose, onDone, save = saveFile 
         </section>
       )}
       <div className="form__actions">
-        <button type="button" className="glass pill" onClick={close}>닫기</button>
+        <button type="button" className="btn btn--ghost" onClick={close}>닫기</button>
         <button type="button" className="btn btn--primary" onClick={() => void submit()} disabled={busy || !file}>{busy ? '올리는 중…' : '올려서 부여'}</button>
       </div>
     </Modal>

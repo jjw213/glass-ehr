@@ -223,7 +223,7 @@ function CancelButton({ api, row, onDone }: { api: TypeRequestApi; row: TypeRequ
         <input className="input" maxLength={REASON_MAX} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       <Actions primary={<button className="glass pill" type="submit" disabled={busy}>{busy ? '요청 중…' : '취소 결재 올리기'}</button>}>
-        <button className="glass pill" type="button" onClick={() => setOpen(false)}>닫기</button>
+        <button className="btn btn--ghost" type="button" onClick={() => setOpen(false)}>닫기</button>
       </Actions>
       {error && <p className="badge badge--red" role="alert">{error}</p>}
     </form>

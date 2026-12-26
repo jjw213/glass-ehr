@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuShieldAlert } from 'react-icons/lu';
-import { Card, CardHead, PageHead } from '../components/ui';
+import { Card, CardHead, PageHead, ToggleLine } from '../components/ui';
 import { parseDomains, ssoApi, validateSso, type SaveSso, type SsoAdminView, type SsoApi, type SsoMatchBy } from '../api/sso';
 import { canManageEnterCompanies } from '../nav';
 import { useData, useStore } from '../state/store';
@@ -104,7 +104,7 @@ export function SsoSettingsForm({ api, toast }: { api: SsoApi; toast: (text: str
       <Card i={1}>
         <CardHead title="OIDC 설정" sub={view ? `발급자에 등록할 콜백 주소: ${view.redirectUri}` : '불러오는 중…'} />
         {view && (
-          <form className="form" onSubmit={(e) => void submit(e)} noValidate>
+          <form className="form form--grid" onSubmit={(e) => void submit(e)} noValidate>
             <label className="field">
               <span className="field__label">발급자(issuer) 주소</span>
               <input className="input" aria-label="발급자 주소" value={form.issuer} placeholder="https://login.example.com"
@@ -144,14 +144,8 @@ export function SsoSettingsForm({ api, toast }: { api: SsoApi; toast: (text: str
               <input className="input" aria-label="허용 이메일 도메인" value={form.domains} placeholder="example.com"
                 onChange={(e) => set('domains', e.target.value)} />
             </label>
-            <label className="check sm">
-              <input type="checkbox" aria-label="SSO 켜기" checked={form.enabled} onChange={(e) => set('enabled', e.target.checked)} />
-              <span>로그인 화면에 "회사 계정으로 로그인" 버튼을 보여요</span>
-            </label>
-            <label className="check sm">
-              <input type="checkbox" aria-label="SSO 강제" checked={form.enforced} onChange={(e) => set('enforced', e.target.checked)} />
-              <span>비밀번호 로그인 끄기(SSO 강제) — 아래 비상용 그룹 관리자 1명만 비밀번호로 로그인할 수 있어요</span>
-            </label>
+            <ToggleLine checked={form.enabled} onChange={(v) => set('enabled', v)} label="SSO 켜기" className="sm">로그인 화면에 "회사 계정으로 로그인" 버튼을 보여요</ToggleLine>
+            <ToggleLine checked={form.enforced} onChange={(v) => set('enforced', v)} label="SSO 강제" className="sm">비밀번호 로그인 끄기(SSO 강제) — 아래 비상용 그룹 관리자 1명만 비밀번호로 로그인할 수 있어요</ToggleLine>
             <label className="field">
               <span className="field__label">비상용 그룹 관리자 — 법인 코드</span>
               <input className="input" aria-label="비상용 법인 코드" value={form.breakGlassEnterCd}

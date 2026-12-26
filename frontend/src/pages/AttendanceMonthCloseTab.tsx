@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuRefreshCw } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, Modal, Toggle, cx } from '../components/ui';
+import { Actions, Badge, Card, CardHead, cx, Modal, Toggle, ToggleLine } from '../components/ui';
 import {
   ATTENDANCE_MONTH, CHECK_KIND_LABEL, CORRECTION_STATUS_LABEL, DAY_MAX, PAYROLL_EXPORT_UNIT_LABEL, REASON_MAX, RESOLUTION_LABEL, minutesText, recentMonths, validateSchedule,
   type AttendanceCloseApi, type CloseView, type Confirmed, type CorrectionRow, type CorrectionStatus, type PayrollExportUnit, type PeriodDetail, type ScheduleView,
@@ -267,7 +267,7 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
                   {(Object.keys(PAYROLL_EXPORT_UNIT_LABEL) as PayrollExportUnit[]).map((u) => <option key={u} value={u}>{PAYROLL_EXPORT_UNIT_LABEL[u]}</option>)}
                 </select>
               </label>
-              <label className="sm"><input type="checkbox" checked={exportExternalNo} onChange={(e) => setExportExternalNo(e.target.checked)} /> 외부 사번 사용</label>
+              <ToggleLine checked={exportExternalNo} onChange={setExportExternalNo} label="외부 사번 사용" className="sm" />
               <span className="muted sm">외부 급여 프로그램에 넣는 엑셀(CSV) 파일이에요. 마감 확정본의 일수·시간만 있고 금액은 없어요. 외부 사번이 없는 사원은 사번 그대로 나가요.</span>
             </div>
           )}
@@ -308,7 +308,7 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
           <p className="sm">{month} 근태를 {stageText(stage ?? '')}에서 <strong>{stageText(nextStage ?? '')}</strong>(으)로 넘길까요?</p>
           {nextStage && ADVANCE_NOTICE[nextStage] && <p className="muted sm" role="note">{ADVANCE_NOTICE[nextStage]}</p>}
           <div className="form__actions">
-            <button type="button" className="glass pill" onClick={() => setAdvancing(false)}>닫기</button>
+            <button type="button" className="btn btn--ghost" onClick={() => setAdvancing(false)}>닫기</button>
             <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void doAdvance()}>넘기기</button>
           </div>
         </div>
@@ -323,7 +323,7 @@ export function AttendanceMonthCloseTab({ api, toast, permissions, month, onMont
           </label>
           {revertError && <p className="badge badge--red" role="alert">{revertError}</p>}
           <div className="form__actions">
-            <button type="button" className="glass pill" onClick={() => setReverting(false)}>닫기</button>
+            <button type="button" className="btn btn--ghost" onClick={() => setReverting(false)}>닫기</button>
             <button type="submit" className="btn btn--primary" disabled={busy}>되돌리기</button>
           </div>
         </form>
@@ -419,7 +419,7 @@ function CorrectionsCard({ api, toast }: { api: AttendanceCloseApi; toast: (text
             </label>
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setTarget(null)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setTarget(null)}>닫기</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>처리하기</button>
             </div>
           </form>

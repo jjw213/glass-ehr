@@ -301,7 +301,7 @@ export function OrgChart({ api, codes, role, permissions = [], screens, toast, m
       </div>
 
       <Modal open={editing !== null} onClose={close} title={editing?.mode === 'move' ? `${editing.node.name} 이동` : '부서 추가'}>
-        <form className="form" onSubmit={submit}>
+        <form className="form form--grid" onSubmit={submit}>
           {editing?.mode === 'create' && (
             <>
               <label className="field">

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented, cx } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, PageHead, Segmented, Toggle, ToggleLine, cx } from '../components/ui';
 import {
   CALC_METHOD_LABEL, KIND_LABEL, PREMIUM_LABEL, TAX_LABEL, limitText, payItemApi, validatePayItem,
   type CalcMethod, type ItemKind, type NontaxKind, type PayItem, type PayItemApi, type PayItemSave, type PremiumKind, type TaxType,
@@ -213,7 +213,7 @@ export function PayItemManager({ api, toast, canWrite = true, canDelete = true, 
 
       <Modal open={editing !== null} onClose={() => setEditing(null)} title={editing?.id != null ? '급여항목 수정' : editing?.newVersion ? '새 적용 기간' : '급여항목 등록'}>
         {editing && f && (
-          <form className="form" onSubmit={(e) => void submit(e)} noValidate aria-label="급여항목 저장">
+          <form className="form form--grid" onSubmit={(e) => void submit(e)} noValidate aria-label="급여항목 저장">
             <label className="field">
               <span className="field__label">항목 코드</span>
               <input className="input" value={f.itemCode} disabled={editing.id !== null || editing.newVersion} placeholder="예: MEAL_PAY"
@@ -247,9 +247,11 @@ export function PayItemManager({ api, toast, canWrite = true, canDelete = true, 
                   </label>
                 )}
                 <p className="muted sm">기본은 과세예요. 요건을 갖춘 경우만 비과세 종류를 골라 주세요(예: 같은 학자금도 본인·자녀에 따라 다를 수 있어요).</p>
-                <label className="sm"><input type="checkbox" checked={f.insurance} onChange={(e) => set({ insurance: e.target.checked })} /> 4대보험 산정 포함</label>
-                <label className="sm"><input type="checkbox" checked={f.ordinaryWage} disabled={f.calcMethod === 'PREMIUM'} onChange={(e) => set({ ordinaryWage: e.target.checked })} /> 통상임금 포함</label>
-                <label className="sm"><input type="checkbox" checked={f.averageWage} onChange={(e) => set({ averageWage: e.target.checked })} /> 평균임금 포함</label>
+                <div className="check-row" role="group" aria-label="산정 포함">
+                  <label className="check"><input type="checkbox" checked={f.insurance} onChange={(e) => set({ insurance: e.target.checked })} /> 4대보험 산정 포함</label>
+                  <label className="check"><input type="checkbox" checked={f.ordinaryWage} disabled={f.calcMethod === 'PREMIUM'} onChange={(e) => set({ ordinaryWage: e.target.checked })} /> 통상임금 포함</label>
+                  <label className="check"><input type="checkbox" checked={f.averageWage} onChange={(e) => set({ averageWage: e.target.checked })} /> 평균임금 포함</label>
+                </div>
                 <label className="field">
                   <span className="field__label">계산 방식</span>
                   <select className="input" value={f.calcMethod} onChange={(e) => setMethod(e.target.value as CalcMethod)}>
@@ -273,23 +275,26 @@ export function PayItemManager({ api, toast, canWrite = true, canDelete = true, 
                   </label>
                 )}
                 {f.calcMethod !== 'INPUT' && f.calcMethod !== 'PREMIUM' && (
-                  <label className="sm"><input type="checkbox" checked={f.prorate} onChange={(e) => set({ prorate: e.target.checked })} /> 중도 입·퇴사·무급 휴직 일할</label>
+                  <ToggleLine checked={f.prorate} onChange={(v) => set({ prorate: v })} label="중도 입·퇴사·무급 휴직 일할" />
                 )}
                 <p className="muted sm">가산수당은 원장의 분 × 통상시급 × 법정 가산율로 계산해요. 원장 금액·가산수당은 그 달 원장에 입력이 없으면 경고를 띄워요.</p>
               </>
             )}
             <label className="field">
               <span className="field__label">적용 시작일</span>
-              <input className="input" type="date" value={f.effectiveFrom} onChange={(e) => set({ effectiveFrom: e.target.value })} />
+              <DateField value={f.effectiveFrom} onChange={(v) => set({ effectiveFrom: v })} required />
             </label>
             <label className="field">
               <span className="field__label">적용 종료일</span>
-              <input className="input" type="date" value={f.effectiveTo ?? ''} onChange={(e) => set({ effectiveTo: e.target.value || null })} />
+              <DateField value={f.effectiveTo ?? ''} min={f.effectiveFrom || undefined} onChange={(v) => set({ effectiveTo: v || null })} />
             </label>
-            <label className="sm"><input type="checkbox" checked={f.use} onChange={(e) => set({ use: e.target.checked })} /> 사용</label>
+            <div className="field">
+              <span className="field__label">사용 여부</span>
+              <Toggle checked={f.use} onChange={(v) => set({ use: v })} label="사용 여부" />
+            </div>
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setEditing(null)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setEditing(null)}>닫기</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
             </div>
           </form>
@@ -301,7 +306,7 @@ export function PayItemManager({ api, toast, canWrite = true, canDelete = true, 
           <div className="form">
             <p className="sm">{deleting.itemName}({deleting.effectiveFrom} ~ {deleting.effectiveTo ?? ''}) 버전을 삭제할까요? 급여 입력 원장이 쓰는 달이 빠지면 삭제할 수 없어요 — 그때는 사용 안 함으로 바꿔 주세요.</p>
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setDeleting(null)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setDeleting(null)}>닫기</button>
               <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void confirmDelete()}>삭제하기</button>
             </div>
           </div>
