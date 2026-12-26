@@ -210,6 +210,57 @@ class PayCalcEngineTest {
         assertThat(line(r, "CL").amount()).isEqualTo(1_167);
     }
 
+    // --- 연차 미사용 수당(#426): 월 통상임금 2,090,000 ÷ 209시간 = 시급 10,000, 1일 8시간 → 1일 통상임금 80,000 ---
+
+    private static Result annualLeave(List<Ledger> rows, PayCalcEngine.DailyWage dw, PayCalcEngine.AverageDaily avg,
+                                      Rates rates) {
+        EmpInput in = new EmpInput(1L, 2_090_000L, "월급", Map.of(), Map.of("ANNUAL_LEAVE_UNUSED_DAY", rows),
+                Proration.full(30), 12_540L, 480L, dw, avg);
+        return PayCalcEngine.calculate(List.of(wage(false), premium("AL", Premium.ANNUAL_LEAVE_UNUSED)), in, rates,
+                Map.of());
+    }
+
+    @Test
+    void 연차_미사용_수당_통상임금_분수_일수_원미만_올림_가산율_없어도_계산() {
+        // 3/2 + 1/3 = 11/6 일 × 80,000 = 146,666.66… → 원 미만 올림
+        Result r = annualLeave(List.of(new Ledger(1L, null, 3L, 2L), new Ledger(2L, null, 1L, 3L)),
+                PayCalcEngine.DailyWage.ORDINARY, null, null);
+        assertThat(line(r, "AL").amount()).isEqualTo(146_667);
+        assertThat(line(r, "AL").inputIds()).containsExactly(1L, 2L);
+        assertThat(line(r, "AL").basis()).contains("1일 통상임금 80000원");
+    }
+
+    @Test
+    void 연차_미사용_수당_평균임금이_통상임금보다_크면_평균임금() {
+        Result r = annualLeave(List.of(new Ledger(1L, null, 2L, 1L)), PayCalcEngine.DailyWage.AVERAGE,
+                new PayCalcEngine.AverageDaily(new BigDecimal("100000.5"), "테스트", null), RATES);
+        assertThat(line(r, "AL").amount()).isEqualTo(200_001);
+    }
+
+    @Test
+    void 연차_미사용_수당_평균임금이_통상임금보다_적으면_통상임금_제2조_제2항() {
+        Result r = annualLeave(List.of(new Ledger(1L, null, 2L, 1L)), PayCalcEngine.DailyWage.AVERAGE,
+                new PayCalcEngine.AverageDaily(new BigDecimal("70000"), "테스트", null), RATES);
+        assertThat(line(r, "AL").amount()).isEqualTo(160_000);
+        assertThat(line(r, "AL").basis()).contains("제2조 제2항");
+    }
+
+    @Test
+    void 연차_미사용_수당은_설정_평균임금_기준시간이_없으면_0_대신_보류() {
+        List<Ledger> rows = List.of(new Ledger(1L, null, 1L, 1L));
+        assertThat(annualLeave(rows, null, null, RATES).warnings())
+                .anyMatch(w -> "AL".equals(w.itemCode()) && "SETTING_MISSING".equals(w.code()));
+        Result avg = annualLeave(rows, PayCalcEngine.DailyWage.AVERAGE,
+                new PayCalcEngine.AverageDaily(null, null, "상여 지급대상기간 확인 필요"), RATES);
+        assertThat(avg.warnings()).anyMatch(w -> "AVERAGE_WAGE_UNAVAILABLE".equals(w.code())
+                && w.message().contains("상여"));
+        assertThat(avg.lines()).noneMatch(l -> l.code().equals("AL"));
+        EmpInput noDaily = new EmpInput(1L, 2_090_000L, "월급", Map.of(), Map.of("ANNUAL_LEAVE_UNUSED_DAY", rows),
+                Proration.full(30), 12_540L, null, PayCalcEngine.DailyWage.ORDINARY, null);
+        assertThat(PayCalcEngine.calculate(List.of(wage(false), premium("AL", Premium.ANNUAL_LEAVE_UNUSED)), noDaily,
+                RATES, Map.of()).warnings()).anyMatch(w -> "STD_HOURS_MISSING".equals(w.code()));
+    }
+
     @Test
     void 통상임금은_일할_전_월_금액과_통상임금_포함_항목만_합산() {
         Item meal = new Item("MEAL", "식대", CalcMethod.FIXED, null, null, false, "NONTAX", "MEAL", false);

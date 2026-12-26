@@ -34,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/payroll-inputs — 수기 입력·소급 조정(마감된 귀속월이면 409)</li>
  *   <li>POST /api/payroll-inputs/{id}/cancel — 취소(사유 필수, 마감된 귀속월이면 409)</li>
  *   <li>POST /api/payroll-inputs/{month}/comp-leave-expired — 보상휴가 기한 경과 미사용분 반영</li>
+ *   <li>POST /api/payroll-inputs/{month}/annual-leave-unused — 연차 미사용 일수 반영(#426)</li>
  * </ul>
  * 근태 연장·야간·휴일 분은 근태 월 마감(REVIEW → CLOSED) 때 자동으로 들어간다.
  * 화면 권한은 급여 입력 원장(payrollInputs, #250). 조회·수기 입력·보상휴가 반영은 HTTP 메서드대로, 취소는 기록을 무효로
@@ -91,5 +92,14 @@ public class PayrollInputController {
     @PostMapping("/{month}/comp-leave-expired")
     public CollectResult collectCompLeave(@PathVariable String month, AuthUser user) {
         return service.collectExpiredCompLeave(user, PayrollInputService.month(month));
+    }
+
+    /** 연차 미사용 일수 반영(#426): 소멸 연차(제61조 촉진 완료분 제외)·퇴직 잔여 연차. */
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PostMapping("/{month}/annual-leave-unused")
+    public PayrollInputService.AnnualLeaveCollectResult collectAnnualLeave(@PathVariable String month,
+            AuthUser user) {
+        return service.collectAnnualLeaveUnused(user, PayrollInputService.month(month));
     }
 }
