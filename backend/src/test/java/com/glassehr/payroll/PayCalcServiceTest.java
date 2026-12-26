@@ -111,6 +111,18 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 사용중지_항목은_신청서_취소_정산만_계산한다() {
+        when(items.list(ENTER)).thenReturn(List.of(item("BASE", "WAGE", null, true, true),
+                new PayItemStore.Row(2, "BONUS_X", "상여", "PAY", "TAXABLE", null, false, false,
+                        false, false, DAY, null)));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                ledger(101L, "BONUS_X", -30_000L, null, "REQUEST"),
+                ledger(102L, "BONUS_X", 50_000L, null, "MANUAL")));
+        service.calculate(user, 1L);
+        assertThat(amount(saved(), "BONUS_X")).isEqualTo(-30_000L);
+    }
+
+    @Test
     void 근태_미구독_고객사도_수기_엑셀_원장으로_계산하고_이전_결과를_바꾼다() {
         // 근태 마감 없이 엑셀(FILE)로 넣은 연장 분 60분, 수기(MANUAL)로 넣은 금액 행
         when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
@@ -428,5 +440,38 @@ class PayCalcServiceTest {
         service.calculate(user, 1L);
         assertThat(saved().warnings()).anyMatch(w -> w.message().contains("차수 9"));
         verify(averages, never()).calculate(anyString(), anyLong(), any(), any());
+    }
+
+    @Test
+    void 지난달_퇴직자는_같은_항목의_신청서_정산만_환수한다() {
+        when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1),
+                MONTH.atDay(1).minusDays(1), false, false, false)));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                ledger(101L, "BONUS_X", -30_000L, null, "REQUEST"),
+                ledger(102L, "BONUS_X", 50_000L, null, "MANUAL"),
+                ledger(103L, "BONUS_X", 10_000L, null, "REQUEST")));
+        service.calculate(user, 1L);
+        var result = saved();
+        assertThat(result.gross()).isEqualTo(-30_000L);
+        assertThat(result.lines()).singleElement().satisfies(line -> {
+            assertThat(line.code()).isEqualTo("BONUS_X");
+            assertThat(line.inputIds()).containsExactly(101L);
+        });
+    }
+
+    @Test
+    void 지난달_퇴직자에게_양식_승인액을_지급하고_수기_입력은_제외한다() {
+        when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1),
+                MONTH.atDay(1).minusDays(1), false, false, false)));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                new PayrollInputStore.Row(101L, 10L, "202611", "BONUS_X", 30_000L, null, null,
+                        "REQUEST", "FORM:42", null, "ACTIVE", "hr", LocalDateTime.of(2026, 11, 1, 9, 0),
+                        null, null, null),
+                ledger(102L, "BONUS_X", 50_000L, null, "MANUAL")));
+        service.calculate(user, 1L);
+        var result = saved();
+        assertThat(result.gross()).isEqualTo(30_000L);
+        assertThat(result.lines()).singleElement().satisfies(line ->
+                assertThat(line.inputIds()).containsExactly(101L));
     }
 }

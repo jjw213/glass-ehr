@@ -41,19 +41,28 @@ public final class FormDtos {
     public record CheckMark(boolean checked, long empId, String at) {
     }
 
-    /** 새 버전. linkType 생략 = NONE. 만든 버전은 고치지 않는다(4.5). */
-    public record CreateVersionRequest(LocalDate effectiveFrom, List<Field> fields, String linkType) {
+    /**
+     * 새 버전. linkType 생략 = NONE. PAYROLL 이면 payrollLink(급여 연계 설정, #298)가 있어야 한다.
+     * 만든 버전은 칸·연계 설정 모두 고치지 않는다(4.5).
+     */
+    public record CreateVersionRequest(LocalDate effectiveFrom, List<Field> fields, String linkType,
+            FormPayrollLink.Rule payrollLink) {
+
+        public CreateVersionRequest(LocalDate effectiveFrom, List<Field> fields, String linkType) {
+            this(effectiveFrom, fields, linkType, null);
+        }
     }
 
     public record SubmitRequest(Long formId, Map<String, JsonNode> values) {
     }
 
     public record VersionView(long versionId, int versionNo, LocalDate effectiveFrom, List<Field> fields,
-            String linkType, String createdBy, LocalDateTime createdAt) {
+            String linkType, String createdBy, LocalDateTime createdAt, FormPayrollLink.Rule payrollLink) {
 
         static VersionView of(FormStore.Version v) {
             return new VersionView(v.versionId(), v.versionNo(), v.effectiveFrom(),
-                    FormSchema.fieldsFromJson(v.fieldsJson()), v.linkType(), v.createdBy(), v.createdAt());
+                    FormSchema.fieldsFromJson(v.fieldsJson()), v.linkType(), v.createdBy(), v.createdAt(),
+                    FormPayrollLink.fromJson(v.linkRule()));
         }
     }
 

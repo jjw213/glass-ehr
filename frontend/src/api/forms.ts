@@ -30,11 +30,47 @@ export interface FormField {
   showIf: FormCondition[] | null; requiredIf: FormCondition[] | null;
 }
 
-export type LinkType = 'NONE';
+export type LinkType = 'NONE' | 'PAYROLL';
+
+/**
+ * 급여 연계 설정(#298, 서버 FormPayrollLink.Rule). 최종 승인되면 급여 입력 원장에 출처 = 신청서로 지급 한 줄을 쌓는다.
+ * 급여항목은 itemCode(고정) 또는 itemField + itemMap(칸 값 → 항목 코드) 중 하나. 과세 처리는 급여항목을 따른다.
+ * 사내 복리후생 운영 설정이며 법정 기준값이 아니다.
+ */
+export type PayDirection = 'PAY' | 'DEDUCT';
+export type AmountSource = 'FIELD' | 'FIXED' | 'FORMULA';
+export type MonthRule = 'APPROVAL_MONTH' | 'NEXT_MONTH' | 'FIELD';
+export const AMOUNT_SOURCE_LABEL: Record<AmountSource, string> = { FIELD: '양식 금액 칸', FIXED: '고정 금액', FORMULA: '계산식' };
+export const MONTH_RULE_LABEL: Record<MonthRule, string> = { APPROVAL_MONTH: '승인한 달 급여', NEXT_MONTH: '승인한 다음 달 급여', FIELD: '날짜 칸이 가리키는 달 급여' };
+export interface PayrollLinkRule {
+  direction: PayDirection; itemCode: string | null; itemField: string | null; itemMap: Record<string, string> | null;
+  amountSource: AmountSource; amountField: string | null; fixedAmount: number | null; formula: string | null;
+  monthRule: MonthRule; monthField: string | null;
+}
+/** 급여 연계에서 고를 급여항목(오늘 적용 버전). taxType NONTAX = 비과세. */
+export interface PayItemOption { itemCode: string; itemName: string; itemKind: PayDirection; taxType: string }
+/** 계산식에서 양식 칸을 부르는 변수(서버 FormulaVariable.FORM_PREFIX). */
+export const formVariable = (fieldKey: string) => `FORM_${fieldKey.toUpperCase()}`;
+
+/** 비과세 항목으로 가는데 필수 결재자 확인 칸이 없으면 안내(서버도 같은 조건으로 게시를 막는다). */
+export function payrollLinkWarning(rule: PayrollLinkRule | null, fields: FormField[], items: PayItemOption[]): string | null {
+  if (!rule) return null;
+  if (rule.direction === 'DEDUCT') return '급여 계산에서 공제 연계를 아직 지원하지 않아요';
+  const codes = new Set([rule.itemCode, ...Object.values(rule.itemMap ?? {})].filter((c): c is string => !!c));
+  const nonTax = items.filter((i) => codes.has(i.itemCode) && i.taxType === 'NONTAX');
+  if (!nonTax.length || fields.some((f) => f.type === 'APPROVER_CHECK' && f.required)) return null;
+  return `비과세 급여항목(${nonTax.map((i) => i.itemName).join(', ')})으로 가는 양식은 승인자가 비과세 요건을 확인하도록 필수 '결재자 확인' 칸을 넣어 주세요`;
+}
 
 export interface VersionView {
   versionId: number; versionNo: number; effectiveFrom: string; fields: FormField[]; linkType: LinkType;
-  createdBy: string; createdAt: string;
+  createdBy: string; createdAt: string; payrollLink?: PayrollLinkRule | null;
+}
+
+/** 양식 관리 화면의 신청서 한 건(승인 후 취소용, #298). */
+export interface ManagedRequest {
+  requestId: number; empId: number; title: string; status: FormRequestStatus; submittedAt: string; decidedAt: string | null;
+  cancelledBy: string | null; cancelledAt: string | null; cancelReason: string | null;
 }
 
 /**
@@ -60,7 +96,8 @@ export interface AvailableForm {
   limit: FormLimitRule | null; usages: FormLimitUsage[];
 }
 
-export type FormRequestStatus = 'IN_PROGRESS' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
+/** CANCELLED = 승인 후 취소(#298). */
+export type FormRequestStatus = 'IN_PROGRESS' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | 'CANCELLED';
 
 export interface FormRequestSummary { requestId: number; formId: number; title: string; status: FormRequestStatus; submittedAt: string; decidedAt: string | null }
 
@@ -85,7 +122,13 @@ export interface FormApi {
   create(input: { formKey: string; name: string; target: TargetRule | null; limit?: FormLimitRule | null }): Promise<FormView>;
   update(formId: number, input: { name: string; target: TargetRule | null; use: boolean; limit: FormLimitRule | null }): Promise<FormView>;
   versions(formId: number): Promise<VersionView[]>;
-  createVersion(formId: number, input: { effectiveFrom: string; fields: FormField[]; linkType: LinkType }): Promise<VersionView>;
+  createVersion(formId: number, input: { effectiveFrom: string; fields: FormField[]; linkType: LinkType; payrollLink?: PayrollLinkRule | null }): Promise<VersionView>;
+  /** 급여 연계 항목(#298). */
+  payItems(): Promise<PayItemOption[]>;
+  /** 양식 하나의 신청서(최근 200건). */
+  requests(formId: number): Promise<ManagedRequest[]>;
+  /** 승인 후 취소: 반영 월 마감 전이면 원장 줄 취소, 마감 후면 다음 열린 급여 월에 반대 금액 정산 줄(서버). */
+  cancelRequest(formId: number, requestId: number, reason: string): Promise<ManagedRequest>;
   templates(requestType: string): Promise<TemplateView[]>;
   createTemplate(input: { requestType: string; validFrom: string; steps: TemplateStep[] }): Promise<TemplateView>;
   available(): Promise<AvailableForm[]>;
@@ -102,6 +145,9 @@ export const httpFormApi: FormApi = {
   update: (formId, input) => call('PUT', `/forms/${formId}`, input),
   versions: (formId) => call('GET', `/forms/${formId}/versions`),
   createVersion: (formId, input) => call('POST', `/forms/${formId}/versions`, input),
+  payItems: () => call('GET', '/forms/pay-items'),
+  requests: (formId) => call('GET', `/forms/${formId}/requests`),
+  cancelRequest: (formId, requestId, reason) => call('POST', `/forms/${formId}/requests/${requestId}/cancel`, { reason }),
   templates: (requestType) => call('GET', `/approvals/templates?requestType=${encodeURIComponent(requestType)}`),
   createTemplate: (input) => call('POST', '/approvals/templates', input),
   available: () => call('GET', '/form-requests/available'),
@@ -248,6 +294,13 @@ export const CONDOLENCE_FIELDS: FormField[] = [
 
 // ---- 메모리 구현(VITE_API=mock 데모·테스트). 서버처럼 버전은 고치지 않고 새로 만든다. ----
 
+/** 데모 급여항목. 과세 구분은 가상 회사 설정 예시이며 법령 판단이 아니다(실제는 급여항목 관리에서 정한다). */
+export const MOCK_PAY_ITEMS: PayItemOption[] = [
+  { itemCode: 'SCHOOL_AID', itemName: '자녀 학자금', itemKind: 'PAY', taxType: 'TAXABLE' },
+  { itemCode: 'SELF_EDU', itemName: '본인 학자금', itemKind: 'PAY', taxType: 'TAXABLE' },
+  { itemCode: 'NONTAX_SAMPLE', itemName: '비과세 예시 항목', itemKind: 'PAY', taxType: 'NONTAX' },
+];
+
 export function createMockFormApi(opts: {
   today?: string;
   empId?: number;
@@ -261,7 +314,8 @@ export function createMockFormApi(opts: {
   const versions: (VersionView & { formId: number })[] = [];
   const templates: TemplateView[] = [];
   const requests: FormRequestDetail[] = [];
-  const current = (formId: number) => versions.filter((v) => v.formId === formId && v.effectiveFrom <= today)
+  const cancels = new Map<number, { by: string; at: string; reason: string }>();
+  const current =(formId: number) => versions.filter((v) => v.formId === formId && v.effectiveFrom <= today)
     .sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom))[0] ?? null;
   const view = (f: Omit<FormView, 'currentVersion'>): FormView => structuredClone({ ...f, currentVersion: current(f.formId) });
   /** 한도에 세는 신청서 값: 같은 양식·이 사원·진행 중·승인, 기간 안(신청일 기준). 반려·회수는 세지 않는다. */
@@ -297,15 +351,35 @@ export function createMockFormApi(opts: {
       return view(f);
     },
     versions: async (formId) => structuredClone(versions.filter((v) => v.formId === formId)).reverse(),
-    createVersion: async (formId, { effectiveFrom, fields, linkType }) => {
+    createVersion: async (formId, { effectiveFrom, fields, linkType, payrollLink = null }) => {
       find(formId);
       if (effectiveFrom < today) throw new Error('적용 시작일은 오늘 이후여야 해요');
       if (!fields.length) throw new Error('칸을 하나 이상 넣어 주세요');
       const mine = versions.filter((v) => v.formId === formId);
       if (mine.some((v) => v.effectiveFrom === effectiveFrom)) throw new Error('같은 적용 시작일 버전이 이미 있어요');
-      const v = { formId, versionId: ++seq, versionNo: mine.length + 1, effectiveFrom, fields: structuredClone(fields), linkType, createdBy: 'demo', createdAt: stamp() };
+      if (linkType === 'PAYROLL') {
+        if (!payrollLink) throw new Error('급여 연계 설정을 보내 주세요');
+        const warn = payrollLinkWarning(payrollLink, fields, MOCK_PAY_ITEMS);
+        if (warn) throw new Error(warn);
+      }
+      const v = { formId, versionId: ++seq, versionNo: mine.length + 1, effectiveFrom, fields: structuredClone(fields), linkType,
+        payrollLink: linkType === 'PAYROLL' ? structuredClone(payrollLink) : null, createdBy: 'demo', createdAt: stamp() };
       versions.push(v);
       return structuredClone(v);
+    },
+    payItems: async () => structuredClone(MOCK_PAY_ITEMS),
+    requests: async (formId) => requests.filter((r) => r.formId === formId).map((r) => ({
+      requestId: r.requestId, empId: r.empId, title: r.title, status: r.status, submittedAt: r.submittedAt, decidedAt: r.decidedAt,
+      cancelledBy: cancels.get(r.requestId)?.by ?? null, cancelledAt: cancels.get(r.requestId)?.at ?? null, cancelReason: cancels.get(r.requestId)?.reason ?? null,
+    })).reverse(),
+    cancelRequest: async (formId, requestId, reason) => {
+      const r = requests.find((x) => x.requestId === requestId && x.formId === formId);
+      if (!r) throw new Error('신청서를 찾을 수 없어요');
+      if (!reason.trim() || reason.trim().length > 300) throw new Error('취소 사유를 300자 이내로 적어 주세요');
+      if (r.status !== 'APPROVED') throw new Error('승인된 신청서만 취소할 수 있어요');
+      r.status = 'CANCELLED';
+      cancels.set(requestId, { by: 'demo', at: stamp(), reason: reason.trim() });
+      return { requestId, empId: r.empId, title: r.title, status: r.status, submittedAt: r.submittedAt, decidedAt: r.decidedAt, cancelledBy: 'demo', cancelledAt: stamp(), cancelReason: reason.trim() };
     },
     templates: async (requestType) => structuredClone(templates.filter((t) => t.requestType === requestType)),
     createTemplate: async ({ requestType, validFrom, steps }) => {

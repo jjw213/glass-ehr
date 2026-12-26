@@ -63,7 +63,7 @@ class FormLimitServiceTest {
             mock(org.springframework.context.ApplicationEventPublisher.class), CLOCK);
     final FormService service = new FormService(store, handler, approvals, targets, mock(CodeGroupRepository.class),
             mock(CommonCodeRepository.class), mock(EmployeeRepository.class),
-            new SettingUsageService(mock(CodeUsageRepository.class)), CLOCK);
+            new SettingUsageService(mock(CodeUsageRepository.class)), mock(FormPayrollLinkService.class), CLOCK);
     final AuthUser emp = user(5L);
     final AuthUser approver = user(7L);
 

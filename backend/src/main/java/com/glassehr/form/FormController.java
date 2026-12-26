@@ -35,6 +35,8 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>GET  /api/forms · POST /api/forms · PUT /api/forms/{id} — 양식(신청서 양식 관리 화면)</li>
  *   <li>DELETE /api/forms/{id} — 신청서 없는 양식만 삭제, GET /api/forms/{id}/usages — 사용처(#223)</li>
  *   <li>GET  /api/forms/{id}/versions · POST /api/forms/{id}/versions — 버전(만든 버전은 고치지 않음)</li>
+ *   <li>GET  /api/forms/pay-items — 급여 연계 항목, GET /api/forms/{id}/requests · POST .../requests/{rid}/cancel —
+ *       신청서 목록과 승인 후 취소(#298)</li>
  *   <li>GET  /api/form-requests/available — 오늘 쓸 수 있는 양식</li>
  *   <li>POST /api/form-requests — 제출(서버 검증 후 결재 올리기)</li>
  *   <li>GET  /api/form-requests/mine · /api/form-requests/{id} — 내 신청서(제출 당시 버전으로 보임)</li>
@@ -49,9 +51,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class FormController {
 
     private final FormService service;
+    private final FormPayrollLinkService payrollLink;
 
-    public FormController(FormService service) {
+    public FormController(FormService service, FormPayrollLinkService payrollLink) {
         this.service = service;
+        this.payrollLink = payrollLink;
     }
 
     @RequiresPermission
@@ -104,6 +108,30 @@ public class FormController {
     public VersionView createVersion(@PathVariable long formId, @RequestBody CreateVersionRequest req,
             AuthUser user) {
         return service.createVersion(user, formId, req);
+    }
+
+    /** 급여 연계에서 고를 급여항목(오늘 적용 버전, #298). */
+    @RequiresPermission
+    @GetMapping("/api/forms/pay-items")
+    public List<FormPayrollLinkService.PayItemOption> payItems(AuthUser user) {
+        return payrollLink.payItems(user);
+    }
+
+    /** 양식 하나의 신청서(최근 200건, 승인 후 취소용, #298). */
+    @RequiresPermission
+    @GetMapping("/api/forms/{formId}/requests")
+    public List<FormPayrollLinkService.ManagedRequest> requests(@PathVariable long formId, AuthUser user) {
+        return payrollLink.requests(user, formId);
+    }
+
+    /** 승인 후 취소(#298): 원장 줄 취소 또는 다음 열린 급여 월에 반대 금액 정산 줄. */
+    @RequiresPermission
+    @BlockedDuringSupport
+    @Screen(value = "forms", action = ScreenAction.WRITE)
+    @PostMapping("/api/forms/{formId}/requests/{requestId}/cancel")
+    public FormPayrollLinkService.ManagedRequest cancel(@PathVariable long formId, @PathVariable long requestId,
+            @RequestBody FormPayrollLinkService.CancelRequest req, AuthUser user) {
+        return payrollLink.cancel(user, formId, requestId, req);
     }
 
     @RequiresPermission

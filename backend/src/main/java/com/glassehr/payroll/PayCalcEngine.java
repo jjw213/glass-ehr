@@ -110,7 +110,11 @@ final class PayCalcEngine {
     }
 
     /** 원장 행 하나. 금액 행은 amount, 수량 행은 quantity / quantityDen(분·건은 분모 1, 연차 일수는 분수 — V141). */
-    record Ledger(long inputId, Long amount, Long quantity, long quantityDen) {
+    record Ledger(long inputId, Long amount, Long quantity, long quantityDen, boolean carryRequest) {
+        Ledger(long inputId, Long amount, Long quantity, long quantityDen) {
+            this(inputId, amount, quantity, quantityDen, false);
+        }
+
         Ledger(long inputId, Long amount, Long quantity) {
             this(inputId, amount, quantity, 1L);
         }
@@ -196,8 +200,8 @@ final class PayCalcEngine {
     }
 
     static Result calculate(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits,
-            boolean annualLeaveOnly) {
-        return new Run(items, emp, rates, limits).run(annualLeaveOnly);
+            boolean carry) {
+        return new Run(items, emp, rates, limits).run(carry);
     }
 
     private static final class Run {
@@ -219,7 +223,7 @@ final class PayCalcEngine {
             this.limits = limits;
         }
 
-        Result run(boolean annualLeaveOnly) {
+        Result run(boolean carry) {
             Map<String, Formula> compiled = new LinkedHashMap<>();
             Map<String, Item> byCode = new LinkedHashMap<>();
             for (Item it : items) {
@@ -264,11 +268,20 @@ final class PayCalcEngine {
                     compute(it, compiled.get(code));
                 }
             }
-            if (annualLeaveOnly) {
+            if (carry) {
                 // 통상임금 산정에 쓴 월급·고정수당 등은 과거 퇴직자에게 다시 지급하지 않는다.
                 lines.keySet().removeIf(code -> byCode.get(code).premium() != Premium.ANNUAL_LEAVE_UNUSED);
                 warnings.removeIf(w -> w.itemCode() != null && byCode.containsKey(w.itemCode())
                         && byCode.get(w.itemCode()).premium() != Premium.ANNUAL_LEAVE_UNUSED);
+                // 같은 항목의 수기 입력은 제외하고 양식 승인 지급과 취소 정산을 복원한다.
+                for (Item it : items) {
+                    if (it.method() == CalcMethod.INPUT) {
+                        List<Ledger> settlements = rows(it.code()).stream().filter(Ledger::carryRequest).toList();
+                        if (!settlements.isEmpty()) {
+                            inputAmount(it, settlements);
+                        }
+                    }
+                }
             }
             splitNontax(byCode);
             return result();
@@ -331,6 +344,15 @@ final class PayCalcEngine {
             return List.of();
         }
 
+        private void inputAmount(Item it, List<Ledger> rows) {
+            long sum = 0;
+            for (Ledger r : rows) {
+                sum += r.amount() == null ? 0 : r.amount();
+            }
+            // 원장 금액은 이미 원 단위로 입력된 값이라 일할하지 않는다(입력한 사람이 그 달 금액으로 넣음).
+            put(it, BigDecimal.valueOf(sum), null, "원장 " + rows.size() + "건 합계", ids(rows), RoundingMode.UNNECESSARY);
+        }
+
         private void compute(Item it, Formula formula) {
             switch (it.method()) {
                 case WAGE -> {
@@ -352,12 +374,7 @@ final class PayCalcEngine {
                         fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 그 달 원장 입력이 없어요");
                         return;
                     }
-                    long sum = 0;
-                    for (Ledger r : rows) {
-                        sum += r.amount() == null ? 0 : r.amount();
-                    }
-                    // 원장 금액은 이미 원 단위로 입력된 값이라 일할하지 않는다(입력한 사람이 그 달 금액으로 넣음).
-                    put(it, BigDecimal.valueOf(sum), null, "원장 " + rows.size() + "건 합계", ids(rows), RoundingMode.UNNECESSARY);
+                    inputAmount(it, rows);
                 }
                 case FORMULA -> formula(it, formula);
                 case PREMIUM -> premium(it);

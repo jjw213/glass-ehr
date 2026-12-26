@@ -235,6 +235,17 @@ class PayItemServiceTest {
     }
 
     @Test
+    void 취소_정산은_사용_중지된_버전도_잠가_쓴다() {
+        Row old = row(1, "MEAL", "PAY", JAN, LocalDate.of(2026, 3, 31));
+        Row off = new Row(2, "MEAL", "항목", "PAY", "TAXABLE", null, false, false, false, false,
+                LocalDate.of(2026, 4, 1), null);
+        when(store.lockCode(ENTER, "MEAL")).thenReturn(List.of(old, off));
+        assertThat(service.lockForSettlement(ENTER, "MEAL", YearMonth.of(2026, 4)).payItemId()).isEqualTo(2L);
+        assertThatThrownBy(() -> service.lockForSettlement(ENTER, "MEAL", YearMonth.of(2025, 12)))
+                .isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test
     void 비과세_한도는_종류에_등록된_legal_rate_항목을_기준일로_읽는다() {
         LocalDate day = LocalDate.of(2026, 5, 31);
         when(legalRates.getEffective("TEST_LIMIT", day)).thenReturn(new LegalRateRow("TEST_LIMIT", JAN, null,

@@ -15,6 +15,8 @@ public enum PayrollInputSource {
     /** 업로드 파일(후속). 근거 필수 */
     FILE;
 
+    public static final String FORM_REF_PREFIX = "FORM:";
+
     public boolean reasonRequired() {
         return this == MANUAL || this == FILE;
     }

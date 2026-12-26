@@ -150,8 +150,15 @@ public class PayCalcService {
         }
         YearMonth month = run.payMonth();
         LocalDate day = month.atEndOfMonth();
+        List<PayrollInputStore.Row> rows = inputs.list(enterCd, month, null, false);
+        // 사용 중지 항목은 신청서 취소 정산이 있는 사원의 해당 정산 행만 계산한다.
+        var settlements = rows.stream().filter(PayrollInputStore::isRequestSettlement)
+                .map(PayrollInputStore.Row::itemCode).collect(Collectors.toSet());
         List<PayItemStore.Row> versions = items.list(enterCd).stream()
-                .filter(r -> PayItemService.PAY.equals(r.itemKind()) && r.use() && r.covers(day)).toList();
+                .filter(r -> PayItemService.PAY.equals(r.itemKind()) && r.covers(day))
+                .filter(r -> r.use() || (r.usesLedgerAmount() && settlements.contains(r.itemCode()))).toList();
+        var disabled = versions.stream().filter(r -> !r.use()).map(PayItemStore.Row::itemCode)
+                .collect(Collectors.toSet());
         List<Item> calcItems = new ArrayList<>();
         boolean needRates = versions.stream().anyMatch(r -> r.premiumKind() != null);
         Optional<Rates> rates = needRates ? rates(enterCd, day) : Optional.empty();
@@ -183,10 +190,13 @@ public class PayCalcService {
         Map<Long, List<FixedItem>> fixed = empInfo.fixedItems(enterCd, null).stream()
                 .collect(Collectors.groupingBy(FixedItem::empId));
         Map<Long, Map<String, List<Ledger>>> ledger = new HashMap<>();
-        for (PayrollInputStore.Row r : inputs.list(enterCd, month, null, false)) {
+        for (PayrollInputStore.Row r : rows) {
+            if (disabled.contains(r.itemCode()) && !PayrollInputStore.isRequestSettlement(r)) {
+                continue;
+            }
             ledger.computeIfAbsent(r.empId(), k -> new HashMap<>())
                     .computeIfAbsent(r.itemCode(), k -> new ArrayList<>())
-                    .add(new Ledger(r.inputId(), r.amount(), r.quantity(), r.quantityDen()));
+                    .add(new Ledger(r.inputId(), r.amount(), r.quantity(), r.quantityDen(), PayrollInputStore.isCarryRequest(r)));
         }
         Map<Long, List<LeavePeriodView>> leaves = appointments.leavePeriods(enterCd, month.atDay(1), day).stream()
                 .collect(Collectors.groupingBy(LeavePeriodView::empId));
@@ -239,6 +249,8 @@ public class PayCalcService {
                     : new NontaxLimit(base.limitWon(), false,
                             used(enterCd, t.empId(), kind, runId, month, limitPeriods.get(kind)))));
             Map<String, List<Ledger>> empLedger = ledger.getOrDefault(t.empId(), Map.of());
+            List<Item> empItems = disabled.isEmpty() ? calcItems : calcItems.stream()
+                    .filter(i -> !disabled.contains(i.code()) || empLedger.containsKey(i.code())).toList();
             EmpInput in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
                     dailyStdMinutes, dailyWage, null);
             if (dailyWage == DailyWage.AVERAGE
@@ -246,7 +258,7 @@ public class PayCalcService {
                 PayCalcStore.WageResultRow current = null;
                 if (t.retireDate() != null && month.equals(YearMonth.from(t.retireDate()))) {
                     // 근로기준법 제2조 제1항 제6호: 연차수당을 보류한 채 퇴직월 산입 임금을 먼저 계산한다.
-                    var preliminary = PayCalcEngine.calculate(calcItems, in, rates.orElse(null), limits);
+                    var preliminary = PayCalcEngine.calculate(empItems, in, rates.orElse(null), limits);
                     long amount = preliminary.lines().stream()
                             .filter(line -> versions.stream().anyMatch(v -> v.averageWage()
                                     && v.itemCode().equals(line.code())))
@@ -257,7 +269,7 @@ public class PayCalcService {
                 in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
                         dailyStdMinutes, dailyWage, averageDaily(enterCd, t, month, current, inputsByEmp.get(t.empId())));
             }
-            PayCalcEngine.Result r = PayCalcEngine.calculate(calcItems, in, rates.orElse(null), limits, carry);
+            PayCalcEngine.Result r = PayCalcEngine.calculate(empItems, in, rates.orElse(null), limits, carry);
             if (!extra.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(extra);
                 all.addAll(r.warnings());

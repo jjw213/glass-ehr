@@ -25,6 +25,9 @@ public enum FormulaVariable {
 
     public static final String INPUT_PREFIX = "INPUT_";
     public static final String ITEM_PREFIX = "ITEM_";
+    /** 신청서 양식 급여 연계(#298) 계산식에서만 쓰는 양식 숫자·금액 칸 값. {@code FORM_<칸 키 대문자>}. */
+    public static final String FORM_PREFIX = "FORM_";
+    private static final Pattern FORM_KEY = Pattern.compile("[A-Z][A-Z0-9_]{0,29}");
     private static final Pattern ITEM_CODE = Pattern.compile("[A-Z0-9][A-Z0-9_]{0,49}");
 
     public enum Unit {
@@ -43,7 +46,8 @@ public enum FormulaVariable {
 
     /** 변수 값을 주는 곳. 출처마다 {@link FormulaVariableProvider} 하나가 값을 준다. */
     public enum Source {
-        PAYROLL, EMPLOYMENT_CONTRACT, WORK_PATTERN, ATTENDANCE_SUMMARY, TENURE, COMP_LEAVE, PAYROLL_INPUT, PAYROLL_ITEM
+        PAYROLL, EMPLOYMENT_CONTRACT, WORK_PATTERN, ATTENDANCE_SUMMARY, TENURE, COMP_LEAVE, PAYROLL_INPUT, PAYROLL_ITEM,
+        FORM_FIELD
     }
 
     /** 등록된 변수 하나(동적 변수 포함)의 단위·출처. */
@@ -77,6 +81,9 @@ public enum FormulaVariable {
         }
         if (name.startsWith(ITEM_PREFIX) && ITEM_CODE.matcher(name.substring(ITEM_PREFIX.length())).matches()) {
             return Optional.of(new Definition(name, Unit.WON, Source.PAYROLL_ITEM));
+        }
+        if (name.startsWith(FORM_PREFIX) && FORM_KEY.matcher(name.substring(FORM_PREFIX.length())).matches()) {
+            return Optional.of(new Definition(name, Unit.ITEM, Source.FORM_FIELD));
         }
         return Optional.empty();
     }

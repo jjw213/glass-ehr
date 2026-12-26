@@ -62,7 +62,7 @@ class FormServiceTest {
     final FormRequestApprovalHandler handler = new FormRequestApprovalHandler(store, events, CLOCK);
     final FormService service = new FormService(store, handler, approvals, mock(TargetEvaluator.class), groups,
             mock(CommonCodeRepository.class), mock(EmployeeRepository.class), new SettingUsageService(codeUsages),
-            CLOCK);
+            mock(FormPayrollLinkService.class), CLOCK);
     final AuthUser emp = new AuthUser("T001", "C001", "C001", "u5", 5L, Set.of("EMPLOYEE"), Set.of(), Set.of(), "ip");
     final AuthUser admin = new AuthUser("T001", "C001", "C001", "hr1", 1L, Set.of("HR"), Set.of(), Set.of(), "ip");
 
@@ -105,7 +105,8 @@ class FormServiceTest {
         List<Field> v2Fields = List.of(
                 new Field("amount", "금액", FieldType.MONEY, true, null, null, null, null, null, null, null));
         when(store.versions("C001", 1L)).thenReturn(List.of(V1));
-        when(store.insertVersion(eq("C001"), eq(1L), eq(2), anyString(), eq("NONE"), eq(TODAY), eq("hr1"), any()))
+        when(store.insertVersion(eq("C001"), eq(1L), eq(2), anyString(), eq("NONE"), any(), eq(TODAY), eq("hr1"),
+                any()))
                 .thenReturn(11L);
         when(store.version("C001", 11L)).thenAnswer(inv -> Optional.of(new FormStore.Version(11, 1, 2,
                 FormSchema.toJson(v2Fields), "NONE", TODAY, "hr1", NOW)));
@@ -172,7 +173,7 @@ class FormServiceTest {
                 new CreateVersionRequest(TODAY.plusDays(3), V1_FIELDS, null)))
                 .isInstanceOf(ApprovalException.class)
                 .satisfies(e -> assertThat(((ApprovalException) e).status()).isEqualTo(HttpStatus.CONFLICT));
-        verify(store, never()).insertVersion(any(), anyLong(), anyInt(), any(), any(), any(), any(), any());
+        verify(store, never()).insertVersion(any(), anyLong(), anyInt(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

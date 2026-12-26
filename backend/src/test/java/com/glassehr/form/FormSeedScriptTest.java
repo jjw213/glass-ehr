@@ -36,7 +36,7 @@ class FormSeedScriptTest {
     void 학자금_시드의_한도는_칸과_맞고_승인자_확인_칸이_있다() throws Exception {
         String sql = new ClassPathResource("db/oracle/seed/employee_demo_seed.sql")
                 .getContentAsString(StandardCharsets.UTF_8);
-        Matcher m = Pattern.compile("SELECT 'C001', form_id, 1, (TO_CLOB\\('\\[\\{\"key\":\"childName\".+?),\\s*'NONE'",
+        Matcher m = Pattern.compile("SELECT 'C001', form_id, 1, (TO_CLOB\\('\\[\\{\"key\":\"childName\".+?),\\s*'PAYROLL'",
                 Pattern.DOTALL).matcher(sql);
         assertThat(m.find()).isTrue();
         StringBuilder json = new StringBuilder();
@@ -53,5 +53,12 @@ class FormSeedScriptTest {
         FormLimit.validate(rule);
         FormLimit.checkFields(rule, fields);
         assertThat(sql).contains("VALUES ('C001', 'CUSTOM:SCHOOL_AID'");
+        // #298: 급여 연계 설정이 칸과 맞고, 가리키는 급여항목이 시드에 지급 항목으로 있다.
+        Matcher link = Pattern.compile("'PAYROLL', '(\\{\"direction\".+?\\})'").matcher(sql);
+        assertThat(link.find()).isTrue();
+        FormPayrollLink.Rule linkRule = FormPayrollLink.fromJson(link.group(1));
+        FormPayrollLink.validate(linkRule, fields);
+        assertThat(FormPayrollLink.itemCodes(linkRule)).containsExactly("SCHOOL_AID");
+        assertThat(sql).contains("VALUES ('C001', 'SCHOOL_AID', '자녀 학자금', 'PAY', 'TAXABLE'");
     }
 }

@@ -832,6 +832,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource(
                     "db/oracle/V124__pay_item.sql")).execute(dataSource);
         }
+        Integer formLink = jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns"
+                + " WHERE table_name = 'FORM_DEF_VERSION' AND column_name = 'LINK_RULE'", Integer.class);
+        if (formLink == null || formLink == 0) {
+            // #298: 신청서 양식 급여 연계 설정·승인 후 취소 상태
+            new ResourceDatabasePopulator(new ClassPathResource(
+                    "db/oracle/V125__form_payroll_link.sql")).execute(dataSource);
+        }
         Integer serviceBg = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM user_tables WHERE table_name = 'SERVICE_BACKGROUND'", Integer.class);
         if (serviceBg == null || serviceBg == 0) {

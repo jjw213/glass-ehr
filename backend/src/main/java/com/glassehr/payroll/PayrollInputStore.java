@@ -30,6 +30,17 @@ public class PayrollInputStore {
         this.jdbc = jdbc;
     }
 
+    static boolean isCarryRequest(Row row) {
+        return isRequestSettlement(row)
+                || (PayrollInputSource.REQUEST.name().equals(row.sourceType()) && row.amount() != null
+                        && row.amount() > 0 && row.sourceRef() != null
+                        && row.sourceRef().startsWith(PayrollInputSource.FORM_REF_PREFIX));
+    }
+
+    static boolean isRequestSettlement(PayrollInputStore.Row row) {
+        return PayrollInputSource.REQUEST.name().equals(row.sourceType()) && row.amount() != null && row.amount() < 0;
+    }
+
     /** quantityDen: 수량 분모(V141, 기본 1). 수량 = quantity / quantityDen(연차 일수 등 분수). 금액 행이면 1. */
     public record Row(long inputId, long empId, String payMonth, String itemCode, Long amount, Long quantity,
             long quantityDen, String unit, String sourceType, String sourceRef, String reason, String status,
@@ -59,6 +70,13 @@ public class PayrollInputStore {
         return jdbc.query("SELECT " + COLUMNS + " FROM payroll_input WHERE enter_cd = ? AND emp_id = ? AND pay_month = ?"
                 + " AND source_type = ? AND source_ref = ? AND item_code = ? AND status = 'ACTIVE'", PayrollInputStore::map,
                 enterCd, empId, month(payMonth), source.name(), sourceRef, itemCode).stream().findFirst();
+    }
+
+    /** 한 출처(종류 + 출처 ID)의 ACTIVE 행 전부(신청서 승인 후 취소, #298). */
+    public List<Row> activeBySource(String enterCd, PayrollInputSource source, String sourceRef) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM payroll_input WHERE enter_cd = ? AND source_type = ?"
+                + " AND source_ref = ? AND status = 'ACTIVE' ORDER BY input_id", PayrollInputStore::map,
+                enterCd, source.name(), sourceRef);
     }
 
     public Optional<Row> find(String enterCd, long inputId) {

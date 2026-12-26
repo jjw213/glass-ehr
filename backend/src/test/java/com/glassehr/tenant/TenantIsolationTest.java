@@ -1050,6 +1050,17 @@ class TenantIsolationTest {
         mvc.perform(csrf(put("/api/form-requests/" + requestId + "/checks")).cookie(t1)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"checks\":{\"taxFree\":true}}"))
                 .andExpect(status().isNotFound());
+        // #298: 다른 고객사 양식의 신청서 목록·승인 후 취소도 없는 양식(404)이고, 급여항목 목록에 그 법인 항목이 없다.
+        mvc.perform(get("/api/forms/" + formId + "/requests").cookie(t1)).andExpect(status().isNotFound());
+        jdbc.update("UPDATE form_request SET status = 'APPROVED', decided_at = SYSTIMESTAMP WHERE request_id = ?",
+                requestId);
+        mvc.perform(csrf(post("/api/forms/" + formId + "/requests/" + requestId + "/cancel")).cookie(t1)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"가로채기\"}"))
+                .andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("SELECT status FROM form_request WHERE request_id = ?", String.class,
+                requestId)).isEqualTo("APPROVED");
+        assertThat(body(mvc.perform(get("/api/forms/pay-items").cookie(t1)).andExpect(status().isOk())))
+                .doesNotContain("IT_OTHER_ITEM");
         assertThat(jdbc.queryForObject("SELECT form_name FROM form_def WHERE form_id = ?", String.class, formId))
                 .isEqualTo("IT 다른 고객사 양식");
     }

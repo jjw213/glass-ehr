@@ -68,6 +68,26 @@ class PayrollInputWriterTest {
     }
 
     @Test
+    void 승인_후_취소_정산은_신청서_출처로_음수_줄을_넣고_양수나_근거_없음은_거부한다() {
+        // #298: 마감된 달의 신청서 줄은 다음 열린 달에 반대 금액으로 정산한다(일반 put 은 음수를 MANUAL 에서만 받음).
+        when(store.insertAmount(ENTER, 1L, NOV, "SCHOOL_AID", -300000, PayrollInputSource.REQUEST, "FORM:9:CANCEL",
+                "정산", "hr1")).thenReturn(31L);
+        when(payItems.lockForSettlement(ENTER, "SCHOOL_AID", NOV)).thenReturn(settlementItem("INPUT"));
+        Result r = writer.settlePayItem(ENTER, 1L, NOV, "SCHOOL_AID", -300000, PayrollInputSource.REQUEST,
+                "FORM:9:CANCEL", "정산", "hr1");
+        assertThat(r).isEqualTo(new Result(Outcome.INSERTED, 31L));
+        verify(guard).requireOpen(ENTER, PAY, NOV);
+        verify(payItems).lockForSettlement(ENTER, "SCHOOL_AID", NOV);
+        verify(payItems, never()).lockForLedger(any(), any(), any());
+        assertThatThrownBy(() -> writer.settlePayItem(ENTER, 1L, NOV, "SCHOOL_AID", 1000, PayrollInputSource.REQUEST,
+                "FORM:9:CANCEL", "정산", "hr1")).isInstanceOf(PayrollInputException.class);
+        assertThatThrownBy(() -> writer.settlePayItem(ENTER, 1L, NOV, "SCHOOL_AID", -1000, PayrollInputSource.REQUEST,
+                "FORM:9:CANCEL", " ", "hr1")).isInstanceOf(PayrollInputException.class);
+        assertThatThrownBy(() -> writer.putPayItem(ENTER, 1L, NOV, "SCHOOL_AID", -1000, PayrollInputSource.REQUEST,
+                "FORM:9", null, "hr1")).isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test
     void 급여항목_관리에_없는_코드는_원장에_넣지_않는다() {
         when(payItems.lockForLedger(ENTER, "NO_SUCH", NOV)).thenThrow(PayrollInputException.badRequest("없음"));
         assertThatThrownBy(() -> writer.putPayItem(ENTER, 1L, NOV, "NO_SUCH", 1000, PayrollInputSource.MANUAL,
@@ -178,5 +198,21 @@ class PayrollInputWriterTest {
                 PayrollInputWriter.INVALIDATED, "hr1", null);
         // 정기 차수 단계도 함께 INPUT 으로(#416, 설계 3.3 D4)
         verify(payRuns).syncRegularStage(ENTER, NOV, "INPUT", "hr1");
+    }
+
+    private PayItemStore.Row settlementItem(String method) {
+        return new PayItemStore.Row(1, "SCHOOL_AID", "학자금", "PAY", "TAXABLE", null, false, false,
+                false, false, NOV.atDay(1), null, method, null, null, false);
+    }
+
+    @Test
+    void 정산월_버전이_원장_금액을_쓰지_않으면_환수를_거부한다() {
+        for (String method : new String[] {"FIXED", "WAGE"}) {
+            when(payItems.lockForSettlement(ENTER, "SCHOOL_AID", NOV)).thenReturn(settlementItem(method));
+            assertThatThrownBy(() -> writer.settlePayItem(ENTER, 1L, NOV, "SCHOOL_AID", -300000,
+                    PayrollInputSource.REQUEST, "FORM:9:CANCEL", "정산", "hr1"))
+                    .isInstanceOf(PayrollInputException.class).hasMessageContaining("INPUT");
+        }
+        org.mockito.Mockito.verifyNoInteractions(store);
     }
 }
