@@ -5,6 +5,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.form.FormPayrollLink.Rule;
 import com.glassehr.form.FormSchema.Field;
 import com.glassehr.form.FormSchema.InvalidException;
+import com.glassehr.payroll.PayRunStore;
 import com.glassehr.payroll.PayItemService;
 import com.glassehr.payroll.PayItemStore;
 import com.glassehr.payroll.PayrollInputSource;
@@ -72,20 +73,21 @@ public class FormPayrollLinkService {
     private final PayrollInputWriter writer;
     private final PayrollInputStore inputs;
     private final WorkPeriodGuard periods;
+    private final PayRunStore runs;
     private final EnterCompanyGate companies;
     private final TenantModuleResolver modules;
     private final Clock clock;
 
     @Autowired
     public FormPayrollLinkService(FormStore store, PayItemStore payItemStore, PayItemService payItems,
-            PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods,
+            PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods, PayRunStore runs,
             EnterCompanyGate companies, TenantModuleResolver modules) {
-        this(store, payItemStore, payItems, writer, inputs, periods, companies, modules,
+        this(store, payItemStore, payItems, writer, inputs, periods, runs, companies, modules,
                 Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     FormPayrollLinkService(FormStore store, PayItemStore payItemStore, PayItemService payItems,
-            PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods,
+            PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods, PayRunStore runs,
             EnterCompanyGate companies, TenantModuleResolver modules, Clock clock) {
         this.store = store;
         this.payItemStore = payItemStore;
@@ -93,6 +95,7 @@ public class FormPayrollLinkService {
         this.writer = writer;
         this.inputs = inputs;
         this.periods = periods;
+        this.runs = runs;
         this.companies = companies;
         this.modules = modules;
         this.clock = clock;
@@ -244,7 +247,8 @@ public class FormPayrollLinkService {
 
     /** month 부터 마감되지 않은 첫 급여 월. */
     private YearMonth firstOpen(String enterCd, YearMonth month) {
-        YearMonth m = month;
+        runs.lockEnter(enterCd);
+        YearMonth m = runs.startMonth(enterCd).filter(month::isBefore).orElse(month);
         for (int i = 0; i < OPEN_MONTH_SEARCH; i++) {
             if (!periods.isLocked(enterCd, WorkPeriodKind.PAYROLL_MONTH, m)) {
                 return m;

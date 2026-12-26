@@ -21,6 +21,7 @@ import com.glassehr.form.FormPayrollLinkService.CancelRequest;
 import com.glassehr.form.FormSchema.Field;
 import com.glassehr.form.FormSchema.FieldType;
 import com.glassehr.form.FormSchema.InvalidException;
+import com.glassehr.payroll.PayRunStore;
 import com.glassehr.payroll.PayItemService;
 import com.glassehr.payroll.PayItemStore;
 import com.glassehr.payroll.PayrollInputSource;
@@ -70,11 +71,12 @@ class FormPayrollLinkServiceTest {
     final PayItemService payItems = mock(PayItemService.class);
     final PayrollInputWriter writer = mock(PayrollInputWriter.class);
     final PayrollInputStore inputs = mock(PayrollInputStore.class);
+    final PayRunStore runs = mock(PayRunStore.class);
     final WorkPeriodGuard periods = mock(WorkPeriodGuard.class);
     final EnterCompanyGate companies = mock(EnterCompanyGate.class);
     final TenantModuleResolver modules = mock(TenantModuleResolver.class);
     final FormPayrollLinkService service = new FormPayrollLinkService(store, payItemStore, payItems, writer, inputs,
-            periods, companies, modules, CLOCK);
+            periods, runs, companies, modules, CLOCK);
     final AuthUser admin = new AuthUser("T001", A, A, "hr1", 1L, Set.of("HR"), Set.of(), Set.of(), "ip");
 
     static PayItemStore.Row item(String code, String kind, String tax) {
@@ -132,6 +134,20 @@ class FormPayrollLinkServiceTest {
                 Map.of("target", "SELF", "amount", 200000)));
         verify(writer).putPayItem(A, 6, DEC, "SCHOOL_AID_SELF", 200000, PayrollInputSource.REQUEST, "FORM:101", null,
                 FormPayrollLinkService.ACTOR);
+    }
+
+    @Test
+    void 입력한_날짜가_급여_시작월_전이면_시작월부터_열린_달을_찾는다() {
+        YearMonth start = YearMonth.of(2026, 11);
+        when(runs.startMonth(A)).thenReturn(Optional.of(start));
+        Rule rule = new Rule(Direction.PAY, "SCHOOL_AID_CHILD", null, null, AmountSource.FIELD, "amount",
+                null, null, MonthRule.FIELD, "date");
+        when(store.version(A, 10L)).thenReturn(Optional.of(new FormStore.Version(10, 1, 1, VERSION.fieldsJson(),
+                "PAYROLL", LocalDate.of(2026, 1, 1), "hr1", NOW, FormPayrollLink.toJson(rule))));
+        service.onApproved(new FormRequestApprovedEvent(A, 100, 1, "SCHOOL", 10, "PAYROLL", 5,
+                Map.of("date", "2026-10-31", "amount", 300000)));
+        verify(writer).putPayItem(A, 5, start, "SCHOOL_AID_CHILD", 300000, PayrollInputSource.REQUEST, "FORM:100",
+                null, FormPayrollLinkService.ACTOR);
     }
 
     @Test
