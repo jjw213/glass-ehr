@@ -10,6 +10,9 @@ import com.glassehr.payroll.PayItemStore;
 import com.glassehr.payroll.PayrollInputSource;
 import com.glassehr.payroll.PayrollInputStore;
 import com.glassehr.payroll.PayrollInputWriter;
+import com.glassehr.tenant.EnterCompanyGate;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
@@ -69,22 +72,29 @@ public class FormPayrollLinkService {
     private final PayrollInputWriter writer;
     private final PayrollInputStore inputs;
     private final WorkPeriodGuard periods;
+    private final EnterCompanyGate companies;
+    private final TenantModuleResolver modules;
     private final Clock clock;
 
     @Autowired
     public FormPayrollLinkService(FormStore store, PayItemStore payItemStore, PayItemService payItems,
-            PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods) {
-        this(store, payItemStore, payItems, writer, inputs, periods, Clock.system(ZoneId.of("Asia/Seoul")));
+            PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods,
+            EnterCompanyGate companies, TenantModuleResolver modules) {
+        this(store, payItemStore, payItems, writer, inputs, periods, companies, modules,
+                Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
     FormPayrollLinkService(FormStore store, PayItemStore payItemStore, PayItemService payItems,
-            PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods, Clock clock) {
+            PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods,
+            EnterCompanyGate companies, TenantModuleResolver modules, Clock clock) {
         this.store = store;
         this.payItemStore = payItemStore;
         this.payItems = payItems;
         this.writer = writer;
         this.inputs = inputs;
         this.periods = periods;
+        this.companies = companies;
+        this.modules = modules;
         this.clock = clock;
     }
 
@@ -159,6 +169,7 @@ public class FormPayrollLinkService {
         if (amount == 0) {
             return;
         }
+        requirePayrollEnabled(ev.enterCd());
         YearMonth target = firstOpen(ev.enterCd(), month);
         PayItemStore.Row item = payItems.lockForLedger(ev.enterCd(), code, target);
         if (!item.itemKind().equals(rule.direction().name())) {
@@ -200,11 +211,15 @@ public class FormPayrollLinkService {
         FormStore.Request r = store.lockRequest(enterCd, requestId).filter(x -> x.formId() == formId)
                 .orElseThrow(() -> new ApprovalException(HttpStatus.NOT_FOUND,
                         "신청서(" + requestId + ")를 찾을 수 없어요"));
+        String ref = REF_PREFIX + requestId;
+        List<PayrollInputStore.Row> rows = inputs.activeBySource(enterCd, PayrollInputSource.REQUEST, ref);
+        if (!rows.isEmpty()) {
+            requirePayrollEnabled(enterCd);
+        }
         if (store.cancel(enterCd, requestId, user.loginId(), reason, LocalDateTime.now(clock)) != 1) {
             throw new ApprovalException(HttpStatus.CONFLICT, "승인된 신청서만 취소할 수 있어요");
         }
-        String ref = REF_PREFIX + requestId;
-        for (PayrollInputStore.Row row : inputs.activeBySource(enterCd, PayrollInputSource.REQUEST, ref)) {
+        for (PayrollInputStore.Row row : rows) {
             YearMonth month = YearMonth.parse(row.payMonth().substring(0, 4) + "-" + row.payMonth().substring(4));
             if (!periods.isLocked(enterCd, WorkPeriodKind.PAYROLL_MONTH, month)) {
                 writer.cancel(enterCd, row.inputId(), "신청서 승인 후 취소: " + reason, user.loginId());
@@ -219,6 +234,13 @@ public class FormPayrollLinkService {
     }
 
     // ---------------------------------------------------------------- 내부
+
+    private void requirePayrollEnabled(String enterCd) {
+        String tenantId = companies.tenantOf(enterCd);
+        if (tenantId == null || !modules.enabledModules(tenantId).contains(TenantModules.PAYROLL)) {
+            throw new ApprovalException(HttpStatus.FORBIDDEN, "급여 모듈이 활성 상태여야 급여 원장을 변경할 수 있어요");
+        }
+    }
 
     /** month 부터 마감되지 않은 첫 급여 월. */
     private YearMonth firstOpen(String enterCd, YearMonth month) {

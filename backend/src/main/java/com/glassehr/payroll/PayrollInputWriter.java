@@ -101,8 +101,11 @@ public class PayrollInputWriter {
         if (reason == null || reason.isBlank()) {
             throw PayrollInputException.badRequest("정산 줄은 근거를 적어 주세요");
         }
-        // 사용 중지된 항목도 기존 지급분은 되돌릴 수 있어야 하므로 사용 여부는 보지 않는다(버전 존재 확인·잠금만).
-        payItems.lockForSettlement(enterCd, payItemCode, payMonth);
+        // 사용 중지된 항목도 기존 지급분은 되돌릴 수 있어야 하므로 사용 여부는 보지 않는다.
+        if (!payItems.lockForSettlement(enterCd, payItemCode, payMonth).usesLedgerAmount()) {
+            throw PayrollInputException.badRequest(payMonth + " 정산 대상 급여항목 " + payItemCode
+                    + "의 계산 방식은 원장 금액(INPUT)이어야 해요");
+        }
         return write(enterCd, empId, payMonth, null, payItemCode, amount, 1L, source, sourceRef, reason, actor, true);
     }
 

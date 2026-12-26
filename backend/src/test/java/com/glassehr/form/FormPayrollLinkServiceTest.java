@@ -26,6 +26,9 @@ import com.glassehr.payroll.PayItemStore;
 import com.glassehr.payroll.PayrollInputSource;
 import com.glassehr.payroll.PayrollInputStore;
 import com.glassehr.payroll.PayrollInputWriter;
+import com.glassehr.tenant.EnterCompanyGate;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.Clock;
@@ -68,8 +71,10 @@ class FormPayrollLinkServiceTest {
     final PayrollInputWriter writer = mock(PayrollInputWriter.class);
     final PayrollInputStore inputs = mock(PayrollInputStore.class);
     final WorkPeriodGuard periods = mock(WorkPeriodGuard.class);
+    final EnterCompanyGate companies = mock(EnterCompanyGate.class);
+    final TenantModuleResolver modules = mock(TenantModuleResolver.class);
     final FormPayrollLinkService service = new FormPayrollLinkService(store, payItemStore, payItems, writer, inputs,
-            periods, CLOCK);
+            periods, companies, modules, CLOCK);
     final AuthUser admin = new AuthUser("T001", A, A, "hr1", 1L, Set.of("HR"), Set.of(), Set.of(), "ip");
 
     static PayItemStore.Row item(String code, String kind, String tax) {
@@ -89,6 +94,8 @@ class FormPayrollLinkServiceTest {
 
     @BeforeEach
     void setUp() {
+        when(companies.tenantOf(A)).thenReturn("T001");
+        when(modules.enabledModules("T001")).thenReturn(Set.of(TenantModules.PAYROLL));
         when(store.version(A, 10L)).thenReturn(Optional.of(VERSION));
         when(store.form(A, 1L)).thenReturn(Optional.of(FORM));
         when(payItems.lockForLedger(eq(A), any(), any()))
@@ -245,5 +252,28 @@ class FormPayrollLinkServiceTest {
         assertThatThrownBy(() -> service.onApproved(approved("SELF", 100)))
                 .isInstanceOf(ApprovalException.class).hasMessageContaining("공제 연계");
         org.mockito.Mockito.verifyNoInteractions(writer);
+    }
+
+    @Test
+    void 급여가_꺼지면_승인과_원장_취소를_막는다() {
+        when(modules.enabledModules("T001")).thenReturn(Set.of());
+        when(inputs.activeBySource(A, PayrollInputSource.REQUEST, "FORM:100")).thenReturn(List.of(ledger("202612")));
+        assertThatThrownBy(() -> service.onApproved(approved("CHILD", 300000)))
+                .isInstanceOfSatisfying(ApprovalException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.FORBIDDEN));
+        assertThatThrownBy(() -> service.cancel(admin, 1, 100, new CancelRequest("환수")))
+                .isInstanceOfSatisfying(ApprovalException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.FORBIDDEN));
+        verify(store, never()).cancel(any(), anyLong(), any(), any(), any());
+        verifyNoInteractions(writer);
+    }
+
+    @Test
+    void 급여가_읽기_전용이면_마감_후_정산을_막는다() {
+        when(modules.enabledModules("T001")).thenReturn(Set.of());
+        when(modules.readOnlyModules("T001")).thenReturn(Map.of(TenantModules.PAYROLL, DEC.atEndOfMonth()));
+        when(inputs.activeBySource(A, PayrollInputSource.REQUEST, "FORM:100")).thenReturn(List.of(ledger("202612")));
+        when(periods.isLocked(A, PAY, DEC)).thenReturn(true);
+        assertThatThrownBy(() -> service.cancel(admin, 1, 100, new CancelRequest("환수")))
+                .isInstanceOfSatisfying(ApprovalException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.FORBIDDEN));
+        verifyNoInteractions(writer);
     }
 }
