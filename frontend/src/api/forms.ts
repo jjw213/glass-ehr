@@ -33,7 +33,7 @@ export interface FormField {
 export type LinkType = 'NONE' | 'PAYROLL';
 
 /**
- * 급여 연계 설정(#298, 서버 FormPayrollLink.Rule). 최종 승인되면 급여 입력 원장에 출처 = 신청서로 지급·공제 한 줄을 쌓는다.
+ * 급여 연계 설정(#298, 서버 FormPayrollLink.Rule). 최종 승인되면 급여 입력 원장에 출처 = 신청서로 지급 한 줄을 쌓는다.
  * 급여항목은 itemCode(고정) 또는 itemField + itemMap(칸 값 → 항목 코드) 중 하나. 과세 처리는 급여항목을 따른다.
  * 사내 복리후생 운영 설정이며 법정 기준값이 아니다.
  */
@@ -55,6 +55,7 @@ export const formVariable = (fieldKey: string) => `FORM_${fieldKey.toUpperCase()
 /** 비과세 항목으로 가는데 필수 결재자 확인 칸이 없으면 안내(서버도 같은 조건으로 게시를 막는다). */
 export function payrollLinkWarning(rule: PayrollLinkRule | null, fields: FormField[], items: PayItemOption[]): string | null {
   if (!rule) return null;
+  if (rule.direction === 'DEDUCT') return '급여 계산에서 공제 연계를 아직 지원하지 않아요';
   const codes = new Set([rule.itemCode, ...Object.values(rule.itemMap ?? {})].filter((c): c is string => !!c));
   const nonTax = items.filter((i) => codes.has(i.itemCode) && i.taxType === 'NONTAX');
   if (!nonTax.length || fields.some((f) => f.type === 'APPROVER_CHECK' && f.required)) return null;
@@ -298,7 +299,6 @@ export const MOCK_PAY_ITEMS: PayItemOption[] = [
   { itemCode: 'SCHOOL_AID', itemName: '자녀 학자금', itemKind: 'PAY', taxType: 'TAXABLE' },
   { itemCode: 'SELF_EDU', itemName: '본인 학자금', itemKind: 'PAY', taxType: 'TAXABLE' },
   { itemCode: 'NONTAX_SAMPLE', itemName: '비과세 예시 항목', itemKind: 'PAY', taxType: 'NONTAX' },
-  { itemCode: 'CLUB_FEE', itemName: '동호회비', itemKind: 'DEDUCT', taxType: 'TAXABLE' },
 ];
 
 export function createMockFormApi(opts: {

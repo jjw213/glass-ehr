@@ -441,4 +441,21 @@ class PayCalcServiceTest {
         assertThat(saved().warnings()).anyMatch(w -> w.message().contains("차수 9"));
         verify(averages, never()).calculate(anyString(), anyLong(), any(), any());
     }
+
+    @Test
+    void 지난달_퇴직자는_같은_항목의_신청서_정산만_환수한다() {
+        when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1),
+                MONTH.atDay(1).minusDays(1), false, false, false)));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                ledger(101L, "BONUS_X", -30_000L, null, "REQUEST"),
+                ledger(102L, "BONUS_X", 50_000L, null, "MANUAL"),
+                ledger(103L, "BONUS_X", 10_000L, null, "REQUEST")));
+        service.calculate(user, 1L);
+        var result = saved();
+        assertThat(result.gross()).isEqualTo(-30_000L);
+        assertThat(result.lines()).singleElement().satisfies(line -> {
+            assertThat(line.code()).isEqualTo("BONUS_X");
+            assertThat(line.inputIds()).containsExactly(101L);
+        });
+    }
 }

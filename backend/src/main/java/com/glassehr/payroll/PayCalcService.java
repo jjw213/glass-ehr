@@ -152,7 +152,7 @@ public class PayCalcService {
         LocalDate day = month.atEndOfMonth();
         List<PayrollInputStore.Row> rows = inputs.list(enterCd, month, null, false);
         // 사용 중지 항목은 신청서 취소 정산이 있는 사원의 해당 정산 행만 계산한다.
-        var settlements = rows.stream().filter(PayCalcService::isSettlement)
+        var settlements = rows.stream().filter(PayrollInputStore::isRequestSettlement)
                 .map(PayrollInputStore.Row::itemCode).collect(Collectors.toSet());
         List<PayItemStore.Row> versions = items.list(enterCd).stream()
                 .filter(r -> PayItemService.PAY.equals(r.itemKind()) && r.covers(day))
@@ -191,12 +191,12 @@ public class PayCalcService {
                 .collect(Collectors.groupingBy(FixedItem::empId));
         Map<Long, Map<String, List<Ledger>>> ledger = new HashMap<>();
         for (PayrollInputStore.Row r : rows) {
-            if (disabled.contains(r.itemCode()) && !isSettlement(r)) {
+            if (disabled.contains(r.itemCode()) && !PayrollInputStore.isRequestSettlement(r)) {
                 continue;
             }
             ledger.computeIfAbsent(r.empId(), k -> new HashMap<>())
                     .computeIfAbsent(r.itemCode(), k -> new ArrayList<>())
-                    .add(new Ledger(r.inputId(), r.amount(), r.quantity(), r.quantityDen()));
+                    .add(new Ledger(r.inputId(), r.amount(), r.quantity(), r.quantityDen(), PayrollInputStore.isRequestSettlement(r)));
         }
         Map<Long, List<LeavePeriodView>> leaves = appointments.leavePeriods(enterCd, month.atDay(1), day).stream()
                 .collect(Collectors.groupingBy(LeavePeriodView::empId));
@@ -513,9 +513,5 @@ public class PayCalcService {
         return new ResultView(run.runId(), run.stage(), head == null ? null : head.calcVersion(),
                 head == null ? null : head.calculatedAt(), head == null ? null : head.calculatedBy(), rows.size(),
                 warnCount, out);
-    }
-
-    private static boolean isSettlement(PayrollInputStore.Row row) {
-        return PayrollInputSource.REQUEST.name().equals(row.sourceType()) && row.amount() != null && row.amount() < 0;
     }
 }

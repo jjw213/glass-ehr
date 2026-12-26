@@ -30,6 +30,10 @@ public class PayrollInputStore {
         this.jdbc = jdbc;
     }
 
+    static boolean isRequestSettlement(PayrollInputStore.Row row) {
+        return PayrollInputSource.REQUEST.name().equals(row.sourceType()) && row.amount() != null && row.amount() < 0;
+    }
+
     /** quantityDen: 수량 분모(V141, 기본 1). 수량 = quantity / quantityDen(연차 일수 등 분수). 금액 행이면 1. */
     public record Row(long inputId, long empId, String payMonth, String itemCode, Long amount, Long quantity,
             long quantityDen, String unit, String sourceType, String sourceRef, String reason, String status,

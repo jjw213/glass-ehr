@@ -27,7 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 신청서 양식 급여 연계(#298, docs/common-parts-design.md 4.4). 연계 종류 PAYROLL 버전의 신청서가 최종 승인되면
- * 결재와 같은 트랜잭션에서 급여 입력 원장에 지급·공제 한 줄(출처 REQUEST, 출처 ID {@code FORM:<신청서 ID>})을 쌓는다.
+ * 결재와 같은 트랜잭션에서 급여 입력 원장에 지급 한 줄(출처 REQUEST, 출처 ID {@code FORM:<신청서 ID>})을 쌓는다.
  * 과세 처리는 급여항목 관리(pay_item)의 과세 구분을 따른다. 법인은 이벤트(결재 문서 법인)·세션에서만 꺼낸다.
  * <ul>
  *   <li>반영 월이 이미 마감됐으면 다음 열린 급여 월로 넘긴다.</li>
@@ -38,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FormPayrollLinkService {
 
+    private static final String DEDUCT_UNSUPPORTED = "급여 계산에서 공제 연계를 아직 지원하지 않아요";
     static final String REF_PREFIX = "FORM:";
     static final String CANCEL_SUFFIX = ":CANCEL";
     static final String ACTOR = "form-link";
@@ -95,6 +96,9 @@ public class FormPayrollLinkService {
      */
     public void check(String enterCd, Rule rule, List<Field> fields, LocalDate effectiveFrom) {
         FormPayrollLink.validate(rule, fields);
+        if (rule.direction() == FormPayrollLink.Direction.DEDUCT) {
+            throw new InvalidException(DEDUCT_UNSUPPORTED);
+        }
         List<PayItemStore.Row> all = payItemStore.list(enterCd);
         for (String code : FormPayrollLink.itemCodes(rule)) {
             List<PayItemStore.Row> rows = all.stream().filter(r -> r.itemCode().equals(code))
@@ -122,6 +126,7 @@ public class FormPayrollLinkService {
     public List<PayItemOption> payItems(AuthUser user) {
         LocalDate today = LocalDate.now(clock);
         return payItemStore.list(user.enterCd()).stream().filter(r -> r.use() && r.covers(today) && r.usesLedgerAmount())
+                .filter(r -> "PAY".equals(r.itemKind()))
                 .map(r -> new PayItemOption(r.itemCode(), r.itemName(), r.itemKind(), r.taxType())).toList();
     }
 
@@ -136,6 +141,9 @@ public class FormPayrollLinkService {
         FormStore.Version v = store.version(ev.enterCd(), ev.versionId())
                 .orElseThrow(() -> new IllegalStateException("신청서 버전이 없어요: " + ev.versionId()));
         Rule rule = FormPayrollLink.fromJson(v.linkRule());
+        if (rule.direction() == FormPayrollLink.Direction.DEDUCT) {
+            throw new ApprovalException(HttpStatus.BAD_REQUEST, DEDUCT_UNSUPPORTED);
+        }
         List<Field> fields = FormSchema.fieldsFromJson(v.fieldsJson());
         Map<String, Object> values = ev.values();
         String code;

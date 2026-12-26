@@ -347,9 +347,10 @@ public class PayRunService {
         YearMonth month = run.payMonth();
         LocalDate first = month.atDay(1);
         LocalDate last = month.atEndOfMonth();
-        // 정기 차수에는 마감 뒤 이월된 연차 미사용 수당이 있는 과거 퇴직자도 같은 대상자 조건으로 선별한다.
+        // 정기 차수에는 마감 뒤 이월된 연차 미사용 수당이나 신청서 취소 정산이 있는 과거 퇴직자도 같은 대상자 조건으로 선별한다.
         Set<Long> carry = REGULAR.equals(run.runKind()) ? inputs.list(enterCd, month, null, false).stream()
-                .filter(r -> PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY.name().equals(r.itemCode()))
+                .filter(r -> PayrollInputItem.ANNUAL_LEAVE_UNUSED_DAY.name().equals(r.itemCode())
+                        || PayrollInputStore.isRequestSettlement(r))
                 .map(PayrollInputStore.Row::empId).collect(Collectors.toSet()) : Set.of();
         Map<Long, Employee> inMonth = employees.findByEnterCdOrderByEmpNoAsc(enterCd).stream()
                 .filter(e -> e.getHireDate() != null && !e.getHireDate().isAfter(last)

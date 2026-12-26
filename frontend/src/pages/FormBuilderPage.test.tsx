@@ -213,6 +213,13 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     expect(host.textContent).toContain('급여 연계');
   });
 
+  it('급여 계산에서 지원하지 않는 공제 연계는 선택할 수 없다', async () => {
+    await render(createMockFormApi({ today: TODAY }));
+    await enableLink();
+    expect(host.querySelector<HTMLOptionElement>('option[value="DEDUCT"]')?.disabled).toBe(true);
+    expect(MOCK_PAY_ITEMS.some((i) => i.itemKind === 'DEDUCT')).toBe(false);
+  });
+
   it('급여 연계(#298): 비과세 항목으로 가는데 필수 결재자 확인 칸이 없으면 경고하고 게시하지 않는다', async () => {
     const api = createMockFormApi({ today: TODAY });
     const save = vi.spyOn(api, 'createVersion');

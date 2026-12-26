@@ -375,7 +375,7 @@ export function PayrollLinkEditor({ value, onChange, fields, items }: {
   value: PayrollLinkRule | null; onChange: (v: PayrollLinkRule | null) => void; fields: FormField[]; items: PayItemOption[];
 }) {
   const set = (p: Partial<PayrollLinkRule>) => value && onChange({ ...value, ...p });
-  const kindItems = value ? items.filter((i) => i.itemKind === value.direction) : [];
+  const kindItems = value?.direction === 'PAY' ? items.filter((i) => i.itemKind === value.direction) : [];
   const mapField = value?.itemField ? fields.find((f) => f.key === value.itemField) : undefined;
   const numberFields = fields.filter((f) => AMOUNT_FIELD_TYPES.includes(f.type));
   const itemSelect = (code: string | null, onPick: (c: string | null) => void, label: string) => (
@@ -396,7 +396,7 @@ export function PayrollLinkEditor({ value, onChange, fields, items }: {
         <div className="form-builder__pair">
           <label className="field"><span className="field__label">지급/공제</span>
             <select className="input" value={value.direction} onChange={(e) => set({ direction: e.target.value as PayDirection, itemCode: null, itemMap: value.itemField ? {} : null })}>
-              {(Object.keys(DIRECTION_LABEL) as PayDirection[]).map((d) => <option key={d} value={d}>{DIRECTION_LABEL[d]}</option>)}
+              {(Object.keys(DIRECTION_LABEL) as PayDirection[]).map((d) => <option key={d} value={d} disabled={d === 'DEDUCT'}>{DIRECTION_LABEL[d]}</option>)}
             </select>
           </label>
           <label className="field"><span className="field__label">급여항목 정하는 방법</span>

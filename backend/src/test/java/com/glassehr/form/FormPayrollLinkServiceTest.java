@@ -230,4 +230,20 @@ class FormPayrollLinkServiceTest {
         assertThatThrownBy(() -> service.check(A, RULE, withCheck, LocalDate.of(2027, 1, 1)))
                 .isInstanceOf(InvalidException.class).hasMessageContaining("지급/공제");
     }
+
+    @Test
+    void 공제_연계는_목록_게시_기존양식_승인에서_막는다() {
+        Rule rule = new Rule(Direction.DEDUCT, "CLUB_FEE", null, null, AmountSource.FIELD, "amount",
+                null, null, MonthRule.APPROVAL_MONTH, null);
+        when(payItemStore.list(A)).thenReturn(List.of(item("CLUB_FEE", "DEDUCT", "TAXABLE")));
+        assertThat(service.payItems(admin)).isEmpty();
+        assertThatThrownBy(() -> service.check(A, rule, FIELDS, LocalDate.of(2026, 1, 1)))
+                .isInstanceOf(InvalidException.class).hasMessageContaining("공제 연계");
+        when(store.version(A, 10L)).thenReturn(Optional.of(new FormStore.Version(10, 1, 1,
+                FormSchema.toJson(FIELDS), "PAYROLL", LocalDate.of(2026, 1, 1), "hr1", NOW,
+                FormPayrollLink.toJson(rule))));
+        assertThatThrownBy(() -> service.onApproved(approved("SELF", 100)))
+                .isInstanceOf(ApprovalException.class).hasMessageContaining("공제 연계");
+        org.mockito.Mockito.verifyNoInteractions(writer);
+    }
 }
