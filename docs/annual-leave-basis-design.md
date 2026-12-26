@@ -96,3 +96,11 @@ AnnualLeaveSettlement           // 퇴직 시 두 방식 비교 → 차이 일�
   - 회계연도 기준 퇴직자: 퇴직일 다음 날 이후 한 번 `SETTLEMENT`(부족분, 음수는 0, 비고에 두 방식 총일수·차이).
 - **값을 추정하지 않는다**(보류 = 원장에 쓰지 않고 로그): 근무유형 미배정일, 유급·무급 휴가일·반일 결근(`HALF_DAY_ABSENT`)의 출근율 처리, 소정근로일 제외 휴직(`EXCLUDED`)의 처리(제외 후 비례 부여 여부), 산정 방식 전환(§6), 일별 집계가 없는 날(409, 입사 회계연도의 입사 전 날 포함). 법령 정답 fixture가 오면 채운다.
 - 입력 미연결 표시(`input_note`): `USAGE_INPUT_UNLINKED`(연차 사용 #34 — `ApprovedLeaveProvider`가 기본 구현), `MATERNITY_INPUT_UNLINKED`(출산전후휴가 #36 — `LeavePeriodSource` 공급원 없음).
+
+## 10. 연차 자동 계산 시작일과 도입 시점 잔여 연차 (2026-12-26, 저장소 주인 결정)
+
+- **문제**: 원장 반영이 입사일부터 일별 집계로 출근율을 보는데, Glass HR 도입 전 기간은 집계가 없어 도입 전에 입사한 사원 전원이 "일별 근로시간 집계가 없는 날이 있어요"로 실패했다. 새 고객사도 처음엔 모두 같은 상태다.
+- **시작일**(`annual_leave_cutover`, V142): 법인 설정이 있으면 그 날, 없으면 고객사 근태 모듈 사용 시작일(`tenant_module.started_at`), 둘 다 없으면 없음(예전처럼 입사일부터). 화면: 휴가 부여 관리 › 연차 › 도입 전 연차.
+- **계산**(`AnnualLeaveLedgerService` + `AnnualLeaveCutover`): 시작일 전 입사자는 일별 판정을 시작일부터만 읽는다. 시작일 전 발생분은 만들지 않는다. 시작일을 걸친 출근율 판단 기간(비례분 포함)은 시작일 전 평일을 출근한 소정근로일로 본다 — 도입 전 결근 기록이 없어서이며, 공휴일을 따로 빼지 않는 단순화다. 시작일 전 발생일인 기존 원장 행과 `OPENING` 행은 재계산 불일치로 알리지 않는다.
+- **도입 시점 잔여 연차**(원장 `ACCRUAL`·발생 종류 `OPENING`): 이전 시스템·장부의 시작일 전날 기준 잔여를 담당자가 옮긴다(한 사람씩 또는 엑셀 붙여 넣기). 발생일 = 시작일 전날, 사용 기한은 입력(비우면 시작일부터 1년), 한 사람에 한 행. 사용 배정(`AnnualLeaveAllocator`)·소멸(제7항)·미사용 수당(#426)은 다른 발생분과 같다. 사용·소멸이 붙기 전에는 지울 수 있고, 잔여 연차가 있으면 시작일을 바꿀 수 없다.
+- API: `GET·PUT /api/attendance/annual-leave-ledger/cutover`, `GET·POST /openings`, `POST /openings/bulk`, `DELETE /openings/{empId}` (LEAVE_GRANT_MANAGE).

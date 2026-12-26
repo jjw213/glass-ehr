@@ -37,6 +37,8 @@ public class AnnualLeaveLedgerService {
     static final String FISCAL_YEAR = "FISCAL_YEAR";
     static final String USAGE_INPUT_UNLINKED = "USAGE_INPUT_UNLINKED";
     static final String BATCH_ACTOR = "annual-leave-batch";
+    /** 도입 시점 잔여 연차(#UI 2026-12-26). 자동 계산 시작일 전 몫을 담당자가 넣는 발생 종류. */
+    static final String OPENING = "OPENING";
     private static final String EXPIRE_BASIS = "근로기준법 제60조 제7항";
     private static final String SETTLEMENT_BASIS = "근로기준법 제60조, 고용노동부 근로기준과-5802(2009.12.31.)";
 
@@ -51,22 +53,31 @@ public class AnnualLeaveLedgerService {
     private final AnnualLeaveLegalRates rates;
     private final boolean usageLinked;
     private final Clock clock;
+    private final AnnualLeaveCutover cutover;
 
     @Autowired
     public AnnualLeaveLedgerService(AnnualLeaveLedgerMapper mapper, EmployeeRepository employees,
-            AnnualLeaveAttendanceSource attendance, AnnualLeaveLegalRates rates, ApprovedLeaveProvider leaves) {
-        this(mapper, employees, attendance, rates, leaves, Clock.system(ZoneId.of("Asia/Seoul")));
+            AnnualLeaveAttendanceSource attendance, AnnualLeaveLegalRates rates, ApprovedLeaveProvider leaves,
+            AnnualLeaveCutover cutover) {
+        this(mapper, employees, attendance, rates, leaves, Clock.system(ZoneId.of("Asia/Seoul")), cutover);
     }
 
     AnnualLeaveLedgerService(AnnualLeaveLedgerMapper mapper, EmployeeRepository employees,
             AnnualLeaveAttendanceSource attendance, AnnualLeaveLegalRates rates, ApprovedLeaveProvider leaves,
             Clock clock) {
+        this(mapper, employees, attendance, rates, leaves, clock, AnnualLeaveCutover.NONE);
+    }
+
+    AnnualLeaveLedgerService(AnnualLeaveLedgerMapper mapper, EmployeeRepository employees,
+            AnnualLeaveAttendanceSource attendance, AnnualLeaveLegalRates rates, ApprovedLeaveProvider leaves,
+            Clock clock, AnnualLeaveCutover cutover) {
         this.mapper = mapper;
         this.employees = employees;
         this.attendance = attendance;
         this.rates = rates;
         this.usageLinked = !(leaves instanceof NoApprovedLeaveProvider);
         this.clock = clock;
+        this.cutover = cutover;
     }
 
     /** 오늘(today) 기준으로 한 사원의 원장을 맞춘다. 사원마다 트랜잭션 하나. */
@@ -94,10 +105,17 @@ public class AnnualLeaveLedgerService {
         // 발생일은 판단 기간 끝 다음 날이라 어제까지의 자료면 된다. 회계연도 기준 비례분은 입사한 회계연도 처음부터 필요하다.
         LocalDate from = fyStart == null ? hire : hireFiscalYearStart(hire, fyStart);
         LocalDate to = min(today.minusDays(1), lastWork);
-        AnnualLeaveAttendanceSource.Input input = attendance.load(enterCd, empId, from, to);
+        // 연차 자동 계산 시작일(도입일) 전은 일별 집계가 없다 → 시작일부터만 읽고, 그 전 평일은 출근으로 본다(AnnualLeaveCutover).
+        LocalDate cut = cutover.resolve(enterCd);
+        boolean beforeCut = cut != null && cut.isAfter(from);
+        LocalDate loadFrom = beforeCut ? cut : from;
+        AnnualLeaveAttendanceSource.Input input = attendance.load(enterCd, empId, loadFrom, to);
         if (!input.unresolved().isEmpty()) {
             return new Outcome("UNRESOLVED", 0, 0, 0, List.of(), input.unresolved());
         }
+        AnnualLeaveRules.Attendance att = beforeCut
+                ? AnnualLeaveCutover.assumePresentBefore(input.attendance(), from, min(cut.minusDays(1), to))
+                : input.attendance();
         Set<String> notes = new TreeSet<>(input.inputNotes());
         if (!usageLinked) {
             notes.add(USAGE_INPUT_UNLINKED);
@@ -107,13 +125,13 @@ public class AnnualLeaveLedgerService {
 
         List<LedgerRow> computed = new ArrayList<>();
         if (fyStart == null) {
-            for (AnnualLeaveRules.Accrual a : AnnualLeaveRules.accruals(hire, today, lastWork, input.attendance(), rates::asOf)) {
+            for (AnnualLeaveRules.Accrual a : AnnualLeaveRules.accruals(hire, today, lastWork, att, rates::asOf)) {
                 computed.add(accrualRow(empId, basis, a.kind().name(), a.grantDate(), LeaveDays.of(a.days()), a.period(),
                         a.lastUsableDate(), a.legalBasis(), note, now));
             }
         } else {
             for (AnnualLeaveFiscalYear.Accrual a : AnnualLeaveFiscalYear.accruals(hire, fyStart, today, lastWork,
-                    input.attendance(), rates::asOf)) {
+                    att, rates::asOf)) {
                 computed.add(accrualRow(empId, basis, a.kind().name(), a.grantDate(), a.days(), a.period(),
                         a.lastUsableDate(), a.legalBasis(), note, now));
             }
@@ -133,12 +151,19 @@ public class AnnualLeaveLedgerService {
                 default -> throw new IllegalStateException("원장 종류를 알 수 없어요: " + r.entryType());
             }
         }
+        if (beforeCut) {
+            // 시작일 전 발생분은 자동으로 만들지 않는다(도입 시점 잔여 연차 OPENING 이 그 몫).
+            computed.removeIf(r -> r.grantDate().isBefore(cut));
+        }
         List<String> conflicts = new ArrayList<>();
         Map<String, LedgerRow> computedByKey = new HashMap<>();
         Map<LocalDate, List<LedgerRow>> accruedByGrantDate = new HashMap<>();
         computed.forEach(r -> computedByKey.put(key(r), r));
         accrued.values().forEach(r -> accruedByGrantDate.computeIfAbsent(r.grantDate(), ignored -> new ArrayList<>()).add(r));
         for (LedgerRow existing : accrued.values()) {
+            if (OPENING.equals(existing.accrualKind()) || (beforeCut && existing.grantDate().isBefore(cut))) {
+                continue;   // 손으로 넣은 도입 시점 잔여·시작일 전 발생은 재계산 대상이 아니다
+            }
             if (!computedByKey.containsKey(key(existing))) {
                 conflicts.add(existing.accrualKind() + " " + existing.grantDate()
                         + ": 원장에만 있고 재계산에서는 발생하지 않아요");
@@ -189,10 +214,11 @@ public class AnnualLeaveLedgerService {
         }
 
         int settlements = 0;
-        if (fyStart != null && lastWork != null && lastWork.isBefore(today) && !settled) {
+        if (fyStart != null && lastWork != null && lastWork.isBefore(today) && !settled
+                && (cut == null || !lastWork.isBefore(cut))) {
             // 퇴직 정산: 입사일 기준 − 회계연도 기준. 양수면 부족분, 음수는 차감하지 않는다(AnnualLeaveFiscalYear#settlement).
             AnnualLeaveFiscalYear.Settlement s = AnnualLeaveFiscalYear.settlement(hire, fyStart, lastWork, lastWork,
-                    input.attendance(), rates::asOf);
+                    att, rates::asOf);
             mapper.insert(enterCd, new LedgerRow(null, empId, "SETTLEMENT", basis, null, lastWork, lastWork,
                     s.additionalDays().numerator(), s.additionalDays().denominator(), hire, lastWork, null,
                     SETTLEMENT_BASIS, "입사일 기준 " + fmt(s.hireDateTotal()) + ", 회계연도 기준 " + fmt(s.fiscalYearTotal())
