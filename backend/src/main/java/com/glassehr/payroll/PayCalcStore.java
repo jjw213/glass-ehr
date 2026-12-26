@@ -1,5 +1,6 @@
 package com.glassehr.payroll;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
@@ -110,6 +111,32 @@ public class PayCalcStore {
                 (rs, n) -> new YearTotalRow(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5),
                         rs.getInt(6)), enterCd, empId, year + "01", year + "12");
     }
+
+    /** 평균임금 출처 한 행(#463): 확정·지급 차수의 사원 결과. gross = 과세 + 비과세 지급 합계. */
+    public record WageResultRow(long runId, String payMonth, String runKind, String calcMode, LocalDate payDate,
+            long gross) {
+    }
+
+    /** 귀속월 fromMonth~toMonth(YYYYMM) 의 상여 아닌(REGULAR·OTHER) 확정·지급 차수 결과. */
+    public List<WageResultRow> wageResults(String enterCd, long empId, String fromMonth, String toMonth) {
+        return jdbc.query(WAGE_RESULT_SQL + " AND r.run_kind <> 'BONUS' AND r.pay_month BETWEEN ? AND ?"
+                + " ORDER BY r.pay_month, r.run_id", WAGE_RESULT_MAPPER, enterCd, empId, fromMonth, toMonth);
+    }
+
+    /** 지급일이 from~to 인 상여(BONUS) 확정·지급 차수 결과. */
+    public List<WageResultRow> bonusResults(String enterCd, long empId, LocalDate from, LocalDate to) {
+        return jdbc.query(WAGE_RESULT_SQL + " AND r.run_kind = 'BONUS' AND r.pay_date BETWEEN ? AND ?"
+                + " ORDER BY r.pay_date, r.run_id", WAGE_RESULT_MAPPER, enterCd, empId, java.sql.Date.valueOf(from),
+                java.sql.Date.valueOf(to));
+    }
+
+    private static final String WAGE_RESULT_SQL = "SELECT r.run_id, r.pay_month, r.run_kind, r.calc_mode, r.pay_date,"
+            + " p.gross FROM pay_result p JOIN pay_run r ON r.enter_cd = p.enter_cd AND r.run_id = p.run_id"
+            + " WHERE p.enter_cd = ? AND p.emp_id = ? AND r.stage IN ('CONFIRMED', 'PAID')";
+
+    private static final org.springframework.jdbc.core.RowMapper<WageResultRow> WAGE_RESULT_MAPPER = (rs, n) ->
+            new WageResultRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                    rs.getDate(5).toLocalDate(), rs.getLong(6));
 
     public List<ItemRow> items(String enterCd, long runId) {
         return jdbc.query("SELECT emp_id, item_code, item_name, sort_seq, amount, quantity, taxable, nontax,"

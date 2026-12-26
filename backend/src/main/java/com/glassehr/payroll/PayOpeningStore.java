@@ -63,6 +63,14 @@ public class PayOpeningStore {
         return n != null && n > 0;
     }
 
+    /** 사원의 최근 임금 기간 중 [from, to]와 하루라도 겹치는 것(기간 순, 평균임금 #463). */
+    public List<Wage> wagesOverlapping(String enterCd, long empId, LocalDate from, LocalDate to) {
+        return jdbc.query("SELECT emp_id, period_from, period_to, days, wage_amount FROM pay_opening_wage"
+                + " WHERE enter_cd = ? AND emp_id = ? AND period_from <= ? AND period_to >= ? ORDER BY period_from",
+                (rs, n) -> new Wage(rs.getLong(1), rs.getDate(2).toLocalDate(), rs.getDate(3).toLocalDate(),
+                        rs.getInt(4), rs.getLong(5)), enterCd, empId, Date.valueOf(to), Date.valueOf(from));
+    }
+
     public long insertMonth(String enterCd, Month m, String actor) {
         GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update(con -> {
