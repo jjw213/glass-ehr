@@ -15,6 +15,20 @@ const data: AppData = {
 };
 const toast = vi.fn();
 vi.mock('../state/store', () => ({ useStore: () => ({ toast, go: vi.fn() }), useData: () => data }));
+/** #448: Leaflet 대신 호출만 기록하는 가짜(테스트에서 실제 타일 요청을 하지 않는다). */
+const leaflet = vi.hoisted(() => {
+  const layer = () => { const l = { addTo: () => l, bindTooltip: () => l }; return l; };
+  const latLng = (lat: number, lng: number) => ({ lat, lng, toBounds: () => ({}) });
+  return {
+    latLng: vi.fn(latLng),
+    latLngBounds: vi.fn(() => { const b = { extend: () => b }; return b; }),
+    map: vi.fn(() => ({ fitBounds: vi.fn(), remove: vi.fn() })),
+    tileLayer: vi.fn<(url: string, opts: { attribution: string }) => ReturnType<typeof layer>>(() => layer()),
+    circle: vi.fn<(c: unknown, o: unknown) => ReturnType<typeof layer>>(() => layer()),
+    circleMarker: vi.fn<(c: unknown, o: unknown) => ReturnType<typeof layer>>(() => layer()),
+  };
+});
+vi.mock('leaflet', () => ({ default: leaflet, ...leaflet }));
 
 const { AttendanceStatusPage } = await import('./AttendanceStatusPage');
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -26,6 +40,7 @@ describe('AttendanceStatusPage (#40)', () => {
   beforeEach(() => {
     host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host);
     data.me.permissions = []; toast.mockClear();
+    Object.values(leaflet).forEach((f) => f.mockClear());
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
@@ -224,6 +239,67 @@ describe('AttendanceStatusPage (#40)', () => {
     expect(dl.textContent).toContain('40m');
     // 외부 지도 링크는 없다
     expect(host.querySelector('[role=dialog] a, .modal a')).toBeNull();
+    // #448: 지도 설정이 꺼져 있으면(기본) 지도도, 외부 타일 요청(Leaflet)도 없다
+    await flush();
+    expect(host.querySelector('.att-punch-map')).toBeNull();
+    expect(leaflet.map).not.toHaveBeenCalled();
+    expect(leaflet.tileLayer).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain('카카오맵');
+  });
+
+  it('위치 보기: 지도 설정을 켠 법인은 사유 입력·열기 뒤에만 지도·반경 원·외부 지도 앱 버튼을 보인다 (#448)', async () => {
+    data.me.permissions = ['EMP_READ_ALL', 'PUNCH_LOCATION_VIEW'];
+    const api = createMockAttendanceStatusApi();
+    const orig = api.punches.bind(api);
+    vi.spyOn(api, 'punches').mockImplementation((q, p) => orig({ ...q, from: '2099-03-01', to: '2099-03-08' }, p));
+    vi.spyOn(api, 'punchLocation').mockResolvedValue({
+      punchId: 4, empId: 2, status: 'AVAILABLE', latitude: 1.234567, longitude: 2.345678, accuracyM: 30, measuredAt: '2099-03-02T08:40:00', distanceM: 120,
+      mapEnabled: true, site: { latitude: 1.2335, longitude: 2.3449, radiusM: 200 },
+    });
+    await act(async () => root.render(<AttendanceStatusPage api={api} />));
+    await act(async () => button(host, '타각 기록').click());
+    await flush();
+    const rows = [...host.querySelectorAll('table[aria-label="타각 기록"] tbody tr')];
+    await act(async () => [...rows[3].querySelectorAll('button')].find((b) => b.textContent === '위치 보기')!.click());
+    await flush();
+    // 다른 사람 타각: 사유 입력 전에는 지도·외부 요청 없음
+    expect(host.querySelector('.att-punch-map')).toBeNull();
+    expect(leaflet.map).not.toHaveBeenCalled();
+    const area = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="열람 사유"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, '반경 밖 이의 확인');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button(host, '위치 열기').click());
+    await flush();
+    await flush();
+    expect(host.querySelector('.att-punch-map')).not.toBeNull();
+    expect(leaflet.map).toHaveBeenCalledTimes(1);
+    // OSM 타일 + 저작권 문구
+    expect(leaflet.tileLayer).toHaveBeenCalledWith('https://tile.openstreetmap.org/{z}/{x}/{y}.png', expect.objectContaining({
+      attribution: expect.stringContaining('OpenStreetMap'),
+    }));
+    expect(leaflet.tileLayer.mock.calls[0][1].attribution).toContain('https://www.openstreetmap.org/copyright');
+    // 사업장 허용 반경 원(200m)과 정확도 원(30m), 사업장 기준점·타각 위치 점
+    expect(leaflet.circle).toHaveBeenCalledWith(expect.objectContaining({ lat: 1.2335, lng: 2.3449 }), expect.objectContaining({ radius: 200 }));
+    expect(leaflet.circle).toHaveBeenCalledWith(expect.objectContaining({ lat: 1.234567, lng: 2.345678 }), expect.objectContaining({ radius: 30 }));
+    expect(leaflet.circleMarker).toHaveBeenCalledTimes(2);
+    // 외부 지도 앱: 새 탭, 주소에 좌표
+    const links = [...host.querySelectorAll<HTMLAnchorElement>('a[target="_blank"]')];
+    const kakao = links.find((a) => a.textContent?.includes('카카오맵'))!;
+    const naver = links.find((a) => a.textContent?.includes('네이버 지도'))!;
+    expect(kakao.href).toContain('map.kakao.com');
+    expect(kakao.href).toContain('1.234567,2.345678');
+    expect(naver.href).toContain('map.naver.com');
+    // 네이버 지도 URL 중심 좌표는 EPSG:3857(m) — 되돌리면 타각 경위도가 나와야 한다
+    const [x, y] = new URL(naver.href).searchParams.get('c')!.split(',').map(Number);
+    expect(x).toBeCloseTo(261119.7, 0);
+    expect((x / 6378137) * (180 / Math.PI)).toBeCloseTo(2.345678, 5);
+    expect((2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * (180 / Math.PI)).toBeCloseTo(1.234567, 5);
+    expect(kakao.rel).toContain('noopener');
+    expect(host.textContent).toContain('누를 때만 그 서비스로 좌표가 전달돼요');
+    expect(button(host, '좌표 복사')).toBeDefined();
+    expect(css).toContain('.att-punch-map');
   });
 
   it('위치 보기: PUNCH_LOCATION_VIEW 가 있으면 다른 사원도 사유(2자 이상) 입력 뒤에만 열고, 지워진 좌표는 안내한다 (#395)', async () => {
@@ -233,6 +309,7 @@ describe('AttendanceStatusPage (#40)', () => {
     vi.spyOn(api, 'punches').mockImplementation((q, p) => orig({ ...q, from: '2099-03-01', to: '2099-03-08' }, p));
     const loc = vi.spyOn(api, 'punchLocation').mockResolvedValue({
       punchId: 4, empId: 2, status: 'PURGED', latitude: null, longitude: null, accuracyM: 300, measuredAt: '2099-03-02T08:40:00', distanceM: 120,
+      mapEnabled: true, site: null,
     });
     await act(async () => root.render(<AttendanceStatusPage api={api} />));
     await act(async () => button(host, '타각 기록').click());
@@ -255,6 +332,10 @@ describe('AttendanceStatusPage (#40)', () => {
     expect(loc).toHaveBeenCalledWith(4, '반경 밖 이의 확인');
     expect(host.textContent).toContain('보관 기간이 지나 지워졌어요');
     expect(button(host, '좌표 복사')).toBeUndefined();
+    // #448: 지워진 좌표는 지도 설정이 켜져 있어도 지도·외부 버튼 없음
+    expect(host.querySelector('.att-punch-map')).toBeNull();
+    expect(host.textContent).not.toContain('카카오맵');
+    expect(leaflet.map).not.toHaveBeenCalled();
   });
 
   it('위치 보기: 서버가 거절하면(403·범위 밖) 오류를 보여 준다 (#395)', async () => {

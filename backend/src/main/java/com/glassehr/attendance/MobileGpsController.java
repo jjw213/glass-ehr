@@ -41,7 +41,8 @@ public class MobileGpsController {
         this.service = service;
     }
 
-    public record ConsentRequest(Boolean agree) {
+    /** version: 사원이 화면에서 읽은 동의 문안 버전(#448). 동의(agree=true)일 때 서버의 현재 문안 버전과 같아야 기록한다. */
+    public record ConsentRequest(Boolean agree, String version) {
     }
 
     // 위치정보 동의는 출퇴근 위젯(오늘 근무·홈)에서 본인이 한다(#249).
@@ -59,7 +60,7 @@ public class MobileGpsController {
         if (req == null || req.agree() == null) {
             throw AttendanceException.badRequest("동의(true)인지 철회(false)인지 보내 주세요");
         }
-        return service.setConsent(user.enterCd(), user.empId(), req.agree(), http.getRemoteAddr());
+        return service.setConsent(user.enterCd(), user.empId(), req.agree(), req.version(), http.getRemoteAddr());
     }
 
     @RequiresPermission(Permission.ATTENDANCE_RECORD_POLICY_ADMIN)

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { LuChevronLeft, LuChevronRight, LuPencil, LuRefreshCw, LuSearch, LuShieldAlert } from 'react-icons/lu';
 import { Badge, Card, CardHead, DateField, Modal, PageHead } from '../components/ui';
 import {
-  enterSettingApi, validateSetting, WEEK_START_KEYS, type EnterSetting, type EnterSettingApi, type SettingChange,
+  enterSettingApi, validateSetting, PUNCH_MAP_KEY, WEEK_START_KEYS, type EnterSetting, type EnterSettingApi, type SettingChange,
   type WeekStartImpact,
 } from '../api/enterSettings';
 import {
@@ -181,6 +181,8 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [impact, setImpact] = useState<WeekStartImpact | null>(null);
+  /** #448: 타각 위치 지도를 켤 때 한 번 더 확인(좌표가 외부 지도 제공자로 전달됨). */
+  const [mapConfirm, setMapConfirm] = useState(false);
 
   const fail = useCallback((e: unknown) => toast(errText(e, '알 수 없는 오류가 발생했어요')), [toast]);
 
@@ -192,15 +194,20 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
   }, [api, reload, fail]);
 
   const openEdit = (s: EnterSetting) => {
-    setEditing(s); setEffectiveFrom(todayText()); setValue(s.value === null ? '' : String(s.value)); setFormError(null);
+    setEditing(s); setEffectiveFrom(todayText()); setValue(s.value === null ? '' : String(s.value)); setFormError(null); setMapConfirm(false);
   };
-  const close = useCallback(() => setEditing(null), []);
+  const close = useCallback(() => { setEditing(null); setMapConfirm(false); }, []);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submit = async (e: FormEvent | null, confirmed = false) => {
+    e?.preventDefault();
     if (!editing) return;
     const err = validateSetting(editing, effectiveFrom, value);
     if (err) { setFormError(err); return; }
+    if (editing.key === PUNCH_MAP_KEY && Number(value) === 1 && editing.value !== 1 && !confirmed) {
+      setMapConfirm(true);
+      return;
+    }
+    setMapConfirm(false);
     setSaving(true);
     try {
       await api.update(editing.key, { effectiveFrom, value: Number(value) });
@@ -356,6 +363,16 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
       )}
 
       <Modal open={editing !== null} onClose={close} title={editing ? `${editing.label} 수정` : '설정 수정'}>
+        {mapConfirm ? (
+          <div className="form" role="alertdialog" aria-label="타각 위치 지도 켜기 확인">
+            <p>지도를 켜면 관리자가 타각 위치 창에서 좌표를 연 뒤 지도를 볼 때, 그 좌표가 외부 지도 제공자(OpenStreetMap)로 전달돼요.</p>
+            <p className="muted sm">카카오맵·네이버 지도 열기 버튼은 누를 때만 그 서비스로 좌표가 전달돼요. 직원 위치정보 동의 안내에도 이 내용이 더해지고, 직원은 다음 휴대폰 출퇴근 때 위치정보 동의를 다시 해야 위치가 기록돼요.</p>
+            <div className="form__actions">
+              <button type="button" className="btn btn--ghost" onClick={() => setMapConfirm(false)}>취소</button>
+              <button type="button" className="btn btn--primary" disabled={saving} onClick={() => void submit(null, true)}>켜기</button>
+            </div>
+          </div>
+        ) : (
         <form className="form" onSubmit={(e) => void submit(e)}>
           <label className="field">
             <span className="field__label">적용 시작일 (이 날짜부터 새 값을 써요)</span>
@@ -379,6 +396,7 @@ export function EnterSettingManager({ api, toast, tenantApi, imageApi, photoApi,
             <button type="submit" className="btn btn--primary" disabled={saving}>{saving ? '저장 중…' : '저장'}</button>
           </div>
         </form>
+        )}
       </Modal>
     </>
   );

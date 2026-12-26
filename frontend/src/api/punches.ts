@@ -91,6 +91,12 @@ export interface LocationConsent {
   agreed: boolean;
   actedAt: string | null;
   history: { consentId: number; version: string; action: 'AGREE' | 'WITHDRAW'; actedAt: string }[];
+  /**
+   * 문안이 바뀐 날(#448). 회사 설정 '타각 위치 지도 표시'를 켠 법인은 서버가 문안 끝에 지도 제공자(OpenStreetMap) 전달
+   * 문장을 붙이고 그 날짜를 준다(문안 버전 v2, v1 동의자는 다시 동의 — 사람 답변 2026-12-25). 끈 법인은 null.
+   * 옛 서버 응답에는 없을 수 있다.
+   */
+  textChangedOn?: string | null;
 }
 
 export interface PunchApi {
@@ -99,7 +105,8 @@ export interface PunchApi {
   /** 휴대폰 GPS 출퇴근(#73). 없으면 휴대폰 GPS 버튼을 쓸 수 없다. */
   punchMobile?(req: MobilePunchRequest): Promise<Punch | PunchRetry>;
   consent?(): Promise<LocationConsent>;
-  setConsent?(agree: boolean): Promise<LocationConsent>;
+  /** version: 화면에 보여 준 동의 문안 버전(#448). 동의할 때 서버의 현재 버전과 다르면 409(저장하지 않음). */
+  setConsent?(agree: boolean, version?: string): Promise<LocationConsent>;
 }
 
 export const isRetry = (r: Punch | PunchRetry): r is PunchRetry => 'retry' in r && r.retry === true;
@@ -111,7 +118,7 @@ export const httpPunchApi: PunchApi = {
     ...req, source: 'MOBILE_WEB', mocked: false, clientTime: new Date().toISOString(),
   }),
   consent: () => call('GET', '/attendance/location-consent'),
-  setConsent: (agree) => call('POST', '/attendance/location-consent', { agree }),
+  setConsent: (agree, version) => call('POST', '/attendance/location-consent', { agree, version }),
 };
 
 /** 위치 결과: 받았으면 location, 못 받았으면 error(권한 거부·시간 초과 등). */
