@@ -5,6 +5,7 @@ import {
   deemedElapsed, elapsedMinutes, formatElapsed, getPunchLocation, isRetry, punchApi as defaultApi, seoulTime,
   type LocationConsent, type LocationResult, type Punch, type PunchApi, type PunchRetry, type PunchToday, type PunchType,
 } from '../api/punches';
+import { ApiError } from '../api/types';
 import { usePhoneScreen } from '../hooks/useMediaQuery';
 import { leavePromotionApi, type RefusalApi } from '../api/leavePromotion';
 import { LeavePromoRefusalNotice } from './LeavePromoRefusalNotice';
@@ -137,7 +138,8 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
     saving.current = true;
     setBusy(true);
     try {
-      const c = await api.setConsent(agree);
+      // 화면에 보여 준 문안 버전을 함께 보낸다. 그사이 문안이 바뀌었으면 서버가 저장하지 않고 409 로 돌려준다(#448).
+      const c = await api.setConsent(agree, currentConsent?.version);
       if (!alive.current) return;
       setConsent(c);
       setConsentFor(c.version);
@@ -148,7 +150,16 @@ export function PunchWidget({ api = defaultApi, now = Date.now, i = 0, onPunched
       setNotice(c.agreed ? '위치정보 수집에 동의했어요. 출퇴근 때만 위치를 한 번 확인해요' : '동의를 철회했어요. 이제 위치를 확인하지 않고 기록해요');
       await load();
     } catch (e) {
-      if (alive.current) setError(e instanceof Error ? e.message : '동의를 저장하지 못했어요');
+      if (!alive.current) return;
+      // 문안이 바뀌었으면 옛 문안을 내리고 오늘 상태(문안 버전)를 다시 읽어 새 문안을 불러온다.
+      // 다시 읽기가 오류 문구를 지우므로 안내는 그 뒤에 띄운다.
+      if (e instanceof ApiError && e.status === 409) {
+        setConsent(null);
+        setConsentFor(null);
+        await load();
+        if (!alive.current) return;
+      }
+      setError(e instanceof Error ? e.message : '동의를 저장하지 못했어요');
     } finally {
       saving.current = false;
       if (alive.current) setBusy(false);

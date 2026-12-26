@@ -105,7 +105,8 @@ export interface PunchApi {
   /** 휴대폰 GPS 출퇴근(#73). 없으면 휴대폰 GPS 버튼을 쓸 수 없다. */
   punchMobile?(req: MobilePunchRequest): Promise<Punch | PunchRetry>;
   consent?(): Promise<LocationConsent>;
-  setConsent?(agree: boolean): Promise<LocationConsent>;
+  /** version: 화면에 보여 준 동의 문안 버전(#448). 동의할 때 서버의 현재 버전과 다르면 409(저장하지 않음). */
+  setConsent?(agree: boolean, version?: string): Promise<LocationConsent>;
 }
 
 export const isRetry = (r: Punch | PunchRetry): r is PunchRetry => 'retry' in r && r.retry === true;
@@ -117,7 +118,7 @@ export const httpPunchApi: PunchApi = {
     ...req, source: 'MOBILE_WEB', mocked: false, clientTime: new Date().toISOString(),
   }),
   consent: () => call('GET', '/attendance/location-consent'),
-  setConsent: (agree) => call('POST', '/attendance/location-consent', { agree }),
+  setConsent: (agree, version) => call('POST', '/attendance/location-consent', { agree, version }),
 };
 
 /** 위치 결과: 받았으면 location, 못 받았으면 error(권한 거부·시간 초과 등). */

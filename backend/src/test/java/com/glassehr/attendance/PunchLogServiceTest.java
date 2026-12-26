@@ -342,6 +342,7 @@ class PunchLogServiceTest {
         when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
         when(gpsStore.geofenceOn(ENTER, "S01", MON)).thenReturn(Optional.of(new MobileGpsStore.GeofenceRow(1, "S01",
                 1.23, 2.34, 300, MON, null, "admin", MON.atStartOfDay())));
+        consentOf(2L, "AGREE", "v2");
         AuthUser hr = user(1L, Set.of(Permission.EMP_READ_ALL, Permission.PUNCH_LOCATION_VIEW), Set.of());
         PunchLogService.LocationView v = service.location(hr, 7L, "이의 신청 확인");
         assertThat(v.mapEnabled()).isTrue();
@@ -351,6 +352,32 @@ class PunchLogServiceTest {
         PunchLogService.LocationView noSite = service.location(hr, 7L, "이의 신청 확인");
         assertThat(noSite.mapEnabled()).isTrue();
         assertThat(noSite.site()).isNull();
+    }
+
+    @Test
+    void 지도를_켜도_대상_사원이_v2_문안에_다시_동의하지_않았으면_보관_좌표에_지도를_켜지_않는다() {
+        when(mapper.findLocation(ENTER, 7L)).thenReturn(loc(7, 2L, SUB, true));
+        when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
+        AuthUser hr = user(1L, Set.of(Permission.EMP_READ_ALL, Permission.PUNCH_LOCATION_VIEW), Set.of());
+        // v1 에만 동의 — 지도 제공자 전달 문장을 보지 않았다
+        consentOf(2L, "AGREE", "v1");
+        PunchLogService.LocationView v1 = service.location(hr, 7L, "이의 신청 확인");
+        assertThat(v1.status()).isEqualTo("AVAILABLE");
+        assertThat(v1.latitude()).isNotNull();
+        assertThat(v1.mapEnabled()).isFalse();
+        assertThat(v1.site()).isNull();
+        // v2 동의 뒤 철회
+        consentOf(2L, "WITHDRAW", "v2");
+        assertThat(service.location(hr, 7L, "이의 신청 확인").mapEnabled()).isFalse();
+        // 동의 이력 없음
+        when(gpsStore.latestConsent(ENTER, 2L)).thenReturn(Optional.empty());
+        assertThat(service.location(hr, 7L, "이의 신청 확인").mapEnabled()).isFalse();
+        verify(gpsStore, never()).geofenceOn(any(), any(), any());
+    }
+
+    private void consentOf(long empId, String action, String version) {
+        when(gpsStore.latestConsent(ENTER, empId)).thenReturn(Optional.of(
+                new MobileGpsStore.ConsentRow(1, version, action, MON.atStartOfDay())));
     }
 
     private static AuthUser user(Long empId, Set<Permission> ps, Set<Long> managed) {

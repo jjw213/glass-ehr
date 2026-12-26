@@ -297,9 +297,15 @@ public class MobileGpsService {
      * 버리면, 지도를 다시 껐을 때 옛 AGREE 가 되살아나 철회한 사원의 위치를 다시 받게 된다.
      */
     @Transactional
-    public ConsentView setConsent(String enterCd, Long empId, boolean agree, String ip) {
+    public ConsentView setConsent(String enterCd, Long empId, boolean agree, String shownVersion, String ip) {
         long id = requireEmployee(empId);
         String required = consentVersion(enterCd);
+        // #448: 동의는 사원이 실제로 본 문안 버전이 지금 요구 버전과 같을 때만 기록한다 — 화면에 v1 이 떠 있는 사이 지도가
+        // 켜져 v2 동의로 저장되는 것을 막는다. 철회는 어떤 문안에서든 받는다.
+        if (agree && !required.equals(shownVersion)) {
+            throw new AttendanceException(HttpStatus.CONFLICT,
+                    "동의 문안이 바뀌었어요. 새 문안을 읽고 다시 동의해 주세요", List.of());
+        }
         ConsentRow last = store.latestConsent(enterCd, id).orElse(null);
         boolean record = agree ? !agreedTo(last, required) : last != null && "AGREE".equals(last.action());
         if (record) {

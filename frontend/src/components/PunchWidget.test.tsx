@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPunchApi, deemedElapsed, elapsedMinutes, formatElapsed, seoulTime, type DeemedToday, type PunchApi } from '../api/punches';
 import { createMockRefusalApi } from '../api/leavePromotion';
+import { ApiError } from '../api/types';
 import { PunchWidget } from './PunchWidget';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -349,6 +350,28 @@ describe('대시보드 출퇴근 위젯', () => {
     expect(box()).toContain('(v2)');
     expect(box()).toContain('OpenStreetMap');
     expect(buttonByText(host, '동의').disabled).toBe(false);
+  });
+
+  it('동의할 때 보여 준 문안 버전을 보내고, 서버가 409(문안 바뀜)면 새 문안을 다시 불러온다 (#448)', async () => {
+    const gps = { ...GPS };
+    const api = createMockPunchApi(() => T0, gps);
+    const base = await api.consent!();
+    const save = vi.fn(async () => { throw new ApiError(409, '동의 문안이 바뀌었어요. 새 문안을 읽고 다시 동의해 주세요'); });
+    api.setConsent = save;
+    await act(async () => root.render(<PunchWidget api={api} now={() => T0} phone locate={vi.fn()} />));
+    await flush();
+    const box = () => host.querySelector('[aria-label="위치정보 수집 동의"]')?.textContent ?? '';
+    expect(box()).toContain('(v1)');
+
+    // 그사이 관리자가 지도를 켬 — 서버는 v2 를 요구한다
+    gps.consentVersion = 'v2';
+    api.consent = vi.fn(async () => ({ ...base, version: 'v2', text: `${base.text}\n5. 지도 제공자(OpenStreetMap)에 좌표가 전달돼요.` }));
+    await act(async () => buttonByText(host, '동의').click());
+    await flush();
+    expect(save).toHaveBeenCalledWith(true, 'v1');
+    expect(host.textContent).toContain('동의 문안이 바뀌었어요');
+    expect(box()).toContain('(v2)');
+    expect(box()).toContain('OpenStreetMap');
   });
 
   it('동의 전에는 위치를 요청하지 않고 위치 없이 기록한다 (#73)', async () => {

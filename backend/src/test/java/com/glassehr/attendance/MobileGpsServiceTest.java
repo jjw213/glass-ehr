@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 /** 휴대폰 GPS 출퇴근 판정·동의·사업장 기준점(#73). 좌표는 가짜 값(서울 근처 임의 지점). */
 class MobileGpsServiceTest {
@@ -152,14 +153,14 @@ class MobileGpsServiceTest {
     void 동의와_철회는_상태가_바뀔_때만_이력을_더한다() {
         when(store.latestConsent(ENTER, 5L)).thenReturn(Optional.empty());
         when(store.consentHistory(ENTER, 5L)).thenReturn(List.of());
-        service.setConsent(ENTER, 5L, false, "127.0.0.1");
+        service.setConsent(ENTER, 5L, false, null, "127.0.0.1");
         verify(store, never()).insertConsent(any(), anyLong(), any(), any(), any(), any());
-        service.setConsent(ENTER, 5L, true, "127.0.0.1");
+        service.setConsent(ENTER, 5L, true, "v1", "127.0.0.1");
         verify(store).insertConsent(ENTER, 5L, "v1", "AGREE", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
         consent("AGREE", "v1");
-        service.setConsent(ENTER, 5L, false, "127.0.0.1");
+        service.setConsent(ENTER, 5L, false, null, "127.0.0.1");
         verify(store).insertConsent(ENTER, 5L, "v1", "WITHDRAW", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
-        assertThatThrownBy(() -> service.setConsent(ENTER, null, true, null)).isInstanceOf(AttendanceException.class);
+        assertThatThrownBy(() -> service.setConsent(ENTER, null, true, "v1", null)).isInstanceOf(AttendanceException.class);
         assertThat(service.consent(ENTER, 5L).text()).contains("위도·경도·정확도·측정 시각").contains("거부");
     }
 
@@ -195,7 +196,15 @@ class MobileGpsServiceTest {
         assertThat(service.decide(ENTER, emp, TODAY, mobile(37.5, 127.0, 10.0, null)).geo().status())
                 .isEqualTo(GeoStatus.NO_CONSENT);
 
-        service.setConsent(ENTER, 5L, true, "127.0.0.1");
+        // 화면에 v1 문안이 떠 있는 사이 지도가 켜졌으면 동의를 기록하지 않고 409 로 새 문안을 받게 한다
+        assertThatThrownBy(() -> service.setConsent(ENTER, 5L, true, "v1", "127.0.0.1"))
+                .isInstanceOf(AttendanceException.class)
+                .satisfies(e -> assertThat(((AttendanceException) e).status()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> service.setConsent(ENTER, 5L, true, null, "127.0.0.1"))
+                .isInstanceOf(AttendanceException.class);
+        verify(store, never()).insertConsent(any(), anyLong(), any(), eq("AGREE"), any(), any());
+
+        service.setConsent(ENTER, 5L, true, "v2", "127.0.0.1");
         verify(store).insertConsent(ENTER, 5L, "v2", "AGREE", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
 
         // 지도를 다시 끄면 v2 동의(v1 문안을 포함)도 인정한다
@@ -209,7 +218,7 @@ class MobileGpsServiceTest {
         when(settings.valueToday(ENTER, EnterSettingKey.ATTENDANCE_PUNCH_MAP)).thenReturn(1);
         when(store.consentHistory(ENTER, 5L)).thenReturn(List.of());
         consent("AGREE", "v1");
-        service.setConsent(ENTER, 5L, false, "127.0.0.1");
+        service.setConsent(ENTER, 5L, false, "v1", "127.0.0.1");
         verify(store).insertConsent(ENTER, 5L, "v2", "WITHDRAW", LocalDateTime.of(2099, 3, 2, 9, 30), "127.0.0.1");
 
         // 지도를 다시 꺼도 마지막 이력이 철회라 위치를 받지 않는다

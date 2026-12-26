@@ -179,8 +179,13 @@ public class PunchLogService {
                 // 단말 정확도가 있으면 측정해 좌표를 받은 타각 — 좌표 행이 없으면 보관 기간 배치가 지운 것
                 : row.accuracyM() != null ? "PURGED" : "NONE";
         // #448: 지도는 좌표가 있을 때만. 끈 법인은 지금과 같이 숫자·복사만(사업장 좌표도 보내지 않는다).
+        // 대상 사원의 마지막 동의가 v2(지도 제공자 전달 문장 포함) AGREE 일 때만 지도를 켠다 — v1 에만 동의했거나 철회한 사원의
+        // 보관 좌표는 지도를 켠 뒤에도 외부 지도 제공자에게 보내지 않는다(사람 답변 2026-12-25: 지도를 켜면 다시 동의).
         boolean map = "AVAILABLE".equals(status)
-                && settings.valueToday(user.enterCd(), EnterSettingKey.ATTENDANCE_PUNCH_MAP) == 1;
+                && settings.valueToday(user.enterCd(), EnterSettingKey.ATTENDANCE_PUNCH_MAP) == 1
+                && gpsStore.latestConsent(user.enterCd(), row.empId())
+                        .map(c -> "AGREE".equals(c.action()) && MobileGpsService.CONSENT_VERSION_MAP.equals(c.version()))
+                        .orElse(false);
         SiteCircle site = null;
         if (map && row.siteCode() != null && row.workDate() != null) {
             site = gpsStore.geofenceOn(user.enterCd(), row.siteCode(), row.workDate())
