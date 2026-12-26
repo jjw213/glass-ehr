@@ -261,9 +261,9 @@ public final class SocialInsuranceCalculator {
         }
         BigDecimal stability = r.get(stabilityKey);
         // 고용산재보험료징수법 제13조·제14조·시행령 제12조: 월평균보수 × (근로자 실업급여 / 사업주 실업급여 + 고용안정).
-        // 끝수 단위 키가 없어 원 미만 버림(원 정수 저장, 설계 4.2) — 10원 단위 처리 여부는 PR 에 확인 요청.
-        long employee = trunc(base.multiply(empRate).divide(HUNDRED), BigDecimal.ONE).longValueExact();
-        long employer = trunc(base.multiply(erRate.add(stability)).divide(HUNDRED), BigDecimal.ONE).longValueExact();
+        BigDecimal unit = r.get("EMPLOYMENT_PREMIUM_TRUNC_UNIT");
+        long employee = trunc(base.multiply(empRate).divide(HUNDRED), unit).longValueExact();
+        long employer = trunc(base.multiply(erRate.add(stability)).divide(HUNDRED), unit).longValueExact();
         return new Premium(Kind.EMPLOYMENT, p.baseAmount(), employee, employer, false,
                 "월평균보수 " + p.baseAmount() + "원 × 근로자 " + empRate.stripTrailingZeros().toPlainString()
                         + "%·사업주 " + erRate.add(stability).stripTrailingZeros().toPlainString() + "%" + note);

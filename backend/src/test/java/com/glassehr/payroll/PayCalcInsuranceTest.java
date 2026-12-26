@@ -30,7 +30,32 @@ class PayCalcInsuranceTest {
     private static final Target TARGET = new Target(1L, LocalDate.of(2024, 1, 1), null, false, false, false);
 
     private static Function<String, Optional<BigDecimal>> rates() throws IOException {
-        return SocialInsuranceFixtureTest.lookup(SocialInsuranceFixtureTest.seedRates(), MONTH.atEndOfMonth());
+        return SocialInsuranceFixtureTest.withTestUnit(SocialInsuranceFixtureTest.seedRates(), MONTH.atEndOfMonth());
+    }
+
+    @Test
+    void 고용보험_끝수_단위가_없으면_저장하지_않고_경고한다() throws IOException {
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var rates = rates();
+        var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(3_000_123, MONTH.atDay(1)),
+                PROFILE, Map.of(), key -> "EMPLOYMENT_PREMIUM_TRUNC_UNIT".equals(key)
+                        ? Optional.empty() : rates.apply(key), STABILITY, warnings);
+        assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance)
+                .containsExactly("NATIONAL_PENSION", "HEALTH", "LONG_TERM_CARE");
+        assertThat(warnings).singleElement().satisfies(w -> {
+            assertThat(w.code()).isEqualTo("INSURANCE_RATE_MISSING");
+            assertThat(w.message()).contains("EMPLOYMENT_PREMIUM_TRUNC_UNIT");
+        });
+    }
+
+    @Test
+    void 다음달_장기요양_제외_신고는_이번달_건강보험_자격_대체에_영향이_없다() throws IOException {
+        var health = ins("HEALTH", "ACQUIRED", 3_000_000L, MONTH.atDay(1));
+        var future = ins("LONG_TERM_CARE", "EXEMPT", null, MONTH.plusMonths(1).atDay(1));
+        var rows = PayCalcService.insurances(TARGET, MONTH, List.of(health, future), PROFILE, Map.of(),
+                rates(), STABILITY, new ArrayList<>());
+        assertThat(rows).filteredOn(r -> r.insurance().equals("LONG_TERM_CARE"))
+                .singleElement().satisfies(r -> assertThat(r.premium()).isPositive());
     }
 
     @Test

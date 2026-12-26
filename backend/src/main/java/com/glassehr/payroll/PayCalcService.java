@@ -578,8 +578,9 @@ public class PayCalcService {
             long settle = ledger.getOrDefault(code + "_SETTLE", List.of()).stream().map(Ledger::amount)
                     .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
             List<Insurance> own = rows.stream().filter(i -> code.equals(i.insurance())).toList();
-            if (own.isEmpty() && kind == SocialInsuranceCalculator.Kind.LONG_TERM_CARE) {
-                // 노인장기요양보험법 제7조제3항: 장기요양보험 가입자는 건강보험 가입자다 — 따로 신고 행이 없으면 건강보험 자격을 쓴다.
+            if (kind == SocialInsuranceCalculator.Kind.LONG_TERM_CARE
+                    && own.stream().noneMatch(i -> !i.eventDate().isAfter(month.atEndOfMonth()))) {
+                // 노인장기요양보험법 제7조제3항: 장기요양보험 가입자는 건강보험 가입자다 — 귀속월 말까지 따로 신고 행이 없으면 건강보험 자격을 쓴다.
                 own = rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
             }
             InsuranceStatus s = insuranceStatus(own, month);

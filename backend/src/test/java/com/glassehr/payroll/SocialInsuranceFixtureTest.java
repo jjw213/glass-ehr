@@ -67,6 +67,13 @@ class SocialInsuranceFixtureTest {
         };
     }
 
+    // 끝수가 없는 기존 fixture에만 쓰는 임의의 테스트 단위다. 실제 법정 단위는 시드 확인 전까지 미정이다.
+    static Function<String, Optional<BigDecimal>> withTestUnit(List<Rate> rates, LocalDate day) {
+        var seeded = lookup(rates, day);
+        return key -> "EMPLOYMENT_PREMIUM_TRUNC_UNIT".equals(key)
+                ? seeded.apply(key).or(() -> Optional.of(BigDecimal.valueOf(5))) : seeded.apply(key);
+    }
+
     private static LocalDate date(String s) {
         return s.isBlank() ? null : LocalDate.parse(s);
     }
@@ -91,7 +98,7 @@ class SocialInsuranceFixtureTest {
             var person = new SocialInsuranceCalculator.Person(Long.parseLong(c[2]), date(c[3]), date(c[4]),
                     date(c[5]), Integer.valueOf(c[6]), null);
             var p = SocialInsuranceCalculator.calculate(kind, month, person,
-                    lookup(rates, month.atEndOfMonth()), STABILITY_30);
+                    withTestUnit(rates, month.atEndOfMonth()), STABILITY_30);
             String at = String.join(",", List.of(c).subList(0, 11));
             assertThat(p.baseApplied()).as("적용 기준 금액 " + at).isEqualTo(Long.parseLong(c[7]));
             assertThat(p.employee()).as("근로자 " + at).isEqualTo(Long.parseLong(c[8]));
