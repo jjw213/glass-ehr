@@ -106,6 +106,9 @@ public class FormPayrollLinkService {
                 throw new InvalidException("급여항목 " + code + "의 지급/공제 구분이 연계 설정("
                         + (rule.direction() == FormPayrollLink.Direction.PAY ? "지급" : "공제") + ")과 달라요");
             }
+            if (rows.stream().anyMatch(r -> !r.usesLedgerAmount())) {
+                throw new InvalidException("급여항목 " + code + "의 계산 방식은 원장 금액(INPUT)이어야 해요");
+            }
             if (rows.stream().anyMatch(r -> "NONTAX".equals(r.taxType()))
                     && !FormPayrollLink.hasRequiredApproverCheck(fields)) {
                 throw new InvalidException("비과세 급여항목(" + code + ")으로 가는 양식은 승인자가 비과세 요건을 확인하도록"
@@ -118,7 +121,7 @@ public class FormPayrollLinkService {
     @Transactional(readOnly = true)
     public List<PayItemOption> payItems(AuthUser user) {
         LocalDate today = LocalDate.now(clock);
-        return payItemStore.list(user.enterCd()).stream().filter(r -> r.use() && r.covers(today))
+        return payItemStore.list(user.enterCd()).stream().filter(r -> r.use() && r.covers(today) && r.usesLedgerAmount())
                 .map(r -> new PayItemOption(r.itemCode(), r.itemName(), r.itemKind(), r.taxType())).toList();
     }
 
@@ -153,6 +156,9 @@ public class FormPayrollLinkService {
         if (!item.itemKind().equals(rule.direction().name())) {
             throw new ApprovalException(HttpStatus.BAD_REQUEST, "급여항목 " + code + "의 지급/공제 구분이 양식 급여 연계"
                     + " 설정과 달라 원장에 넣지 못했어요. 양식 설정을 확인해 주세요");
+        }
+        if (!item.usesLedgerAmount()) {
+            throw new ApprovalException(HttpStatus.BAD_REQUEST, "급여항목 " + code + "의 계산 방식은 원장 금액(INPUT)이어야 해요");
         }
         // 게시 뒤 급여항목이 비과세로 바뀌었을 수 있으므로, 반영 월의 실제 항목 기준으로 확인 칸을 다시 본다.
         if ("NONTAX".equals(item.taxType()) && !FormPayrollLink.hasRequiredApproverCheck(fields)) {

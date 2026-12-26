@@ -100,6 +100,23 @@ class FormPayrollLinkServiceTest {
     }
 
     @Test
+    void 원장_금액을_쓰지_않는_항목은_목록과_게시와_승인에서_제외한다() {
+        for (String method : List.of("WAGE", "FIXED", "PREMIUM", "FORMULA")) {
+            var row = new PayItemStore.Row(2, "SCHOOL_AID_CHILD", "학자금", "PAY", "TAXABLE", null,
+                    false, false, false, true, LocalDate.of(2026, 1, 1), null, method, null, null, false);
+            when(payItemStore.list(A)).thenReturn(List.of(item("SCHOOL_AID_SELF", "PAY", "TAXABLE"), row));
+            assertThat(service.payItems(admin)).extracting(FormPayrollLinkService.PayItemOption::itemCode)
+                    .containsExactly("SCHOOL_AID_SELF");
+            assertThatThrownBy(() -> service.check(A, RULE, FIELDS, LocalDate.of(2027, 1, 1)))
+                    .isInstanceOf(InvalidException.class).hasMessageContaining("INPUT");
+            when(payItems.lockForLedger(eq(A), any(), any())).thenReturn(row);
+            assertThatThrownBy(() -> service.onApproved(approved("CHILD", 300000)))
+                    .isInstanceOf(ApprovalException.class).hasMessageContaining("INPUT");
+        }
+        verifyNoInteractions(writer);
+    }
+
+    @Test
     void 최종_승인되면_칸_값에_맞는_급여항목으로_원장에_한_줄_넣는다() {
         service.onApproved(approved("CHILD", 300000));
         verify(writer).putPayItem(A, 5, DEC, "SCHOOL_AID_CHILD", 300000, PayrollInputSource.REQUEST, "FORM:100", null,

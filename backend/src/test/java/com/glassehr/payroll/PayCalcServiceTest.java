@@ -111,6 +111,18 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 사용중지_항목은_신청서_취소_정산만_계산한다() {
+        when(items.list(ENTER)).thenReturn(List.of(item("BASE", "WAGE", null, true, true),
+                new PayItemStore.Row(2, "BONUS_X", "상여", "PAY", "TAXABLE", null, false, false,
+                        false, false, DAY, null)));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                ledger(101L, "BONUS_X", -30_000L, null, "REQUEST"),
+                ledger(102L, "BONUS_X", 50_000L, null, "MANUAL")));
+        service.calculate(user, 1L);
+        assertThat(amount(saved(), "BONUS_X")).isEqualTo(-30_000L);
+    }
+
+    @Test
     void 근태_미구독_고객사도_수기_엑셀_원장으로_계산하고_이전_결과를_바꾼다() {
         // 근태 마감 없이 엑셀(FILE)로 넣은 연장 분 60분, 수기(MANUAL)로 넣은 금액 행
         when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(

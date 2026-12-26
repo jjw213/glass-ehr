@@ -42,6 +42,10 @@ public class PayItemStore {
                     use, effectiveFrom, effectiveTo, "INPUT", null, null, false);
         }
 
+        public boolean usesLedgerAmount() {
+            return "INPUT".equals(calcMethod);
+        }
+
         public boolean covers(LocalDate day) {
             return !day.isBefore(effectiveFrom) && (effectiveTo == null || !day.isAfter(effectiveTo));
         }
