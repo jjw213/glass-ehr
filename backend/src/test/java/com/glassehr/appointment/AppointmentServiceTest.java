@@ -697,6 +697,25 @@ class AppointmentServiceTest {
     }
 
     @Test
+    void 퇴직_발령_뒤에_같은_날_확정한_휴직은_퇴직일까지만_휴직이다() {
+        emp(31, D);
+        AppointmentView ret = service.create("C001", 31, req("RETIREMENT", D, null, null, null));
+        service.confirm("C001", ret.apptId());
+        service.confirm("C001", service.create("C001", 31, leave(D, D, D.plusMonths(6))).apptId());
+        assertThat(service.assignmentOn("C001", 31, D.plusDays(1)).empStatus()).isEqualTo(EmpStatus.RETIRED);
+        var periods = service.leavePeriods("C001", 31, D, D.plusMonths(6));
+        assertThat(periods).hasSize(1);
+        assertThat(periods.get(0).endDate()).isEqualTo(D);
+        assertThat(periods.get(0).endedByApptId()).isEqualTo(ret.apptId());
+
+        // 퇴직일 다음 날 시작하는 휴직은 기간이 없다
+        emp(32, D);
+        service.confirm("C001", service.create("C001", 32, req("RETIREMENT", D, null, null, null)).apptId());
+        service.confirm("C001", service.create("C001", 32, leave(D, D.plusDays(1), D.plusMonths(6))).apptId());
+        assertThat(service.leavePeriods("C001", 32, D, D.plusMonths(6))).isEmpty();
+    }
+
+    @Test
     void 퇴직일이_발령일과_같으면_다음_날부터_퇴직이고_전날이면_발령일부터_퇴직이다() {
         // 근로자 명부 퇴직일(당일까지 재직)과 발령 이력의 재직상태가 하루도 어긋나지 않는다
         emp(20, D);

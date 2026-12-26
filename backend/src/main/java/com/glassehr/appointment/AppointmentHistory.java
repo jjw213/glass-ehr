@@ -163,6 +163,18 @@ final class AppointmentHistory {
                     break;
                 }
             }
+            // 퇴직 발령(발령일이 퇴직일)은 다음 날 반영되므로 같은 날 나중에 확정한 휴직보다 순서가 앞설 수 있다.
+            // 휴직 발령일 뒤에 반영되는 앞선 퇴직도 휴직을 끝낸다.
+            for (int j = 0; j < i; j++) {
+                HrAppointment prev = active.get(j);
+                if (typeOf(prev) == AppointmentType.RETIREMENT && applyDate(prev).isAfter(leave.getEffectiveDate())) {
+                    LocalDate dayBefore = applyDate(prev).minusDays(1);
+                    if (!dayBefore.isAfter(end)) {
+                        end = dayBefore;
+                        endedBy = prev.getApptId();
+                    }
+                }
+            }
             if (end.isBefore(leave.getLeaveStartDate())) {
                 continue;
             }
