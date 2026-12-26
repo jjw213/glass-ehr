@@ -182,7 +182,7 @@ export function EmployeeImportDialog({ api, open, onClose, onDone, onUndone, wor
       )}
 
       <div className="form__actions">
-        <button type="button" className="glass pill" onClick={close}>닫기</button>
+        <button type="button" className="btn btn--ghost" onClick={close}>닫기</button>
         {canImport && <button type="button" className="btn btn--primary" onClick={confirm} disabled={busy || !preview?.confirmable}>
           {preview?.confirmable ? `${preview.totalRows}${wording.unit} 등록` : '등록'}
         </button>}

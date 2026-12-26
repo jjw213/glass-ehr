@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuDownload, LuLink, LuRefreshCw, LuScale, LuSearch, LuUpload } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, DateField, Modal, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, Segmented, ToggleLine } from '../components/ui';
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import { ExternalAttendanceMaps } from '../components/ExternalAttendanceMaps';
 import { ExternalAttendanceRecon } from '../components/ExternalAttendanceRecon';
@@ -12,6 +12,7 @@ import {
   type Board, type BoardCell, type BoardQuery, type BulkResult, type BulkTarget, type DailySummaryApi, type EmpBoard, type SummaryCell, type SummaryDay,
 } from '../api/dailySummaries';
 import { canRecalculateWorkSummary } from '../nav';
+import { useRevealScroll } from '../hooks/useRevealScroll';
 
 const OVERRIDE_WORDING: ImportWording = {
   title: '근무 집계 수정 가져오기', unit: '칸', fileLabel: '근무 집계 수정 파일',
@@ -59,6 +60,8 @@ export function AttendanceSummaryTab({ api, toast, permissions, month, external 
   const [reload, setReload] = useState(0);
   const [pagination, setPagination] = useState<{ query: BoardQuery; page: number } | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  // '날짜 보기'로 아래에 날짜별 목록이 열리면 그쪽으로 화면을 옮긴다
+  const daysRef = useRevealScroll(open);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [target, setTarget] = useState<BulkTarget>('ALL');
   const [running, setRunning] = useState(false);
@@ -171,8 +174,8 @@ export function AttendanceSummaryTab({ api, toast, permissions, month, external 
             </label>
           </div>
           <div className="btn-row">
-            <label className="check"><input type="checkbox" checked={includeSub} onChange={(e) => setIncludeSub(e.target.checked)} /> 하위 부서 포함</label>
-            <label className="check"><input type="checkbox" checked={overriddenOnly} onChange={(e) => { setOverriddenOnly(e.target.checked); setOpen(null); }} /> 수정된 것만</label>
+            <ToggleLine checked={includeSub} onChange={setIncludeSub} label="하위 부서 포함" />
+            <ToggleLine checked={overriddenOnly} onChange={(v) => { setOverriddenOnly(v); setOpen(null); }} label="수정된 것만" />
             <button type="submit" className="btn btn--primary">찾기</button>
           </div>
         </form>
@@ -251,8 +254,10 @@ export function AttendanceSummaryTab({ api, toast, permissions, month, external 
       </Card>
 
       {open !== null && visibleEmployees.some((e) => e.empId === open) && (
-        <DaysCard emp={visibleEmployees.find((e) => e.empId === open)!} overriddenOnly={overriddenOnly} canEdit={canRecalc}
-          lockedMonths={locked} api={api} toast={toast} onChanged={() => setReload((n) => n + 1)} />
+        <div ref={daysRef} className="reveal-anchor">
+          <DaysCard emp={visibleEmployees.find((e) => e.empId === open)!} overriddenOnly={overriddenOnly} canEdit={canRecalc}
+            lockedMonths={locked} api={api} toast={toast} onChanged={() => setReload((n) => n + 1)} />
+        </div>
       )}
       {canRecalc && (
         <EmployeeImportDialog api={api.overrideImport} open={importOpen} wording={OVERRIDE_WORDING} canUndo={false}

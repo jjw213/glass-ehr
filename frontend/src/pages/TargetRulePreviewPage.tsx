@@ -4,7 +4,7 @@ import type { CodeApi } from '../api/codes';
 import type { OrgApi } from '../api/org';
 import { EMPTY_TARGET_RULE, type TargetRule, type TargetRuleApi } from '../api/targetRules';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
-import { Card, CardHead, PageHead } from '../components/ui';
+import { Card, CardHead, DateField, PageHead } from '../components/ui';
 import { seoulToday } from '../lib/orgTree';
 import { canPreviewTargets } from '../nav';
 import { useData } from '../state/store';
@@ -42,7 +42,7 @@ export function TargetRulePreview({ api, orgApi, codeApi, today = seoulToday() }
         <CardHead title="조건" sub="묶음끼리는 '또는', 묶음 안 조건끼리는 '그리고'로 계산해요" right={
           <label htmlFor={dateId} className="field">
             기준일{' '}
-            <input id={dateId} type="date" value={date} required onChange={(e) => { if (e.target.value) setDate(e.target.value); }} />
+            <DateField id={dateId} value={date} required onChange={(v) => { if (v) setDate(v); }} />
           </label>
         } />
         <TargetRuleEditor value={rule} onChange={setRule} date={date} api={api} orgApi={orgApi} codeApi={codeApi} />

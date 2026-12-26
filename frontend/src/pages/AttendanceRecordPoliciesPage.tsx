@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LuPencil, LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Badge, Card, CardHead, DateField, Modal, PageHead } from '../components/ui';
+import { Badge, Card, CardHead, DateField, Modal, PageHead, ToggleLine } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import {
   GPS_ACCURACY_DEFAULT_M, GPS_ACCURACY_MAX_M, GPS_ACCURACY_MIN_M,
@@ -371,7 +371,7 @@ export function RecordPolicyManager({ api, batchApi, toast }: { api: RecordPolic
 
       <Modal open={editing !== null} onClose={close} title={editing?.policy ? '정책 변경(새 적용 시작일)' : editing?.asDefault ? '기본 정책 만들기' : '새 정책'}>
         {f && (
-          <form className="form" onSubmit={(e) => void submit(e)} noValidate>
+          <form className="form form--grid" onSubmit={(e) => void submit(e)} noValidate>
             <label className="field">
               <span className="field__label">정책명</span>
               <input className="input" aria-label="정책명" value={f.name} onChange={(e) => set({ name: e.target.value })} />
@@ -383,11 +383,7 @@ export function RecordPolicyManager({ api, batchApi, toast }: { api: RecordPolic
                   <input className="input" inputMode="numeric" aria-label="우선순위" value={f.priority ?? ''}
                     onChange={(e) => set({ priority: e.target.value === '' ? null : Number(e.target.value) })} />
                 </label>
-                <label className="field">
-                  <input type="checkbox" aria-label="적용 대상 조건 사용" checked={f.target !== null}
-                    onChange={(e) => set({ target: e.target.checked ? EMPTY_TARGET_RULE : null })} />
-                  <span className="field__label">적용 대상 조건 (끄면 모든 재직 사원, 사업장은 조건 항목으로 골라요)</span>
-                </label>
+                <ToggleLine checked={f.target !== null} onChange={(v) => set({ target: v ? EMPTY_TARGET_RULE : null })} label="적용 대상 조건 사용">적용 대상 조건 (끄면 모든 재직 사원, 사업장은 조건 항목으로 골라요)</ToggleLine>
                 {f.target && <TargetRuleEditor value={f.target} onChange={(t) => set({ target: t })} date={f.effectiveFrom || todayText()} />}
               </>
             )}
@@ -407,40 +403,23 @@ export function RecordPolicyManager({ api, batchApi, toast }: { api: RecordPolic
                     {(Object.keys(MISSING_PUNCH_LABEL) as MissingPunch[]).map((m) => <option key={m} value={m}>{MISSING_PUNCH_LABEL[m]}</option>)}
                   </select>
                 </label>
-                <label className="field">
-                  <input type="checkbox" aria-label="지각 자동 판정" checked={f.lateAuto} onChange={(e) => set({ lateAuto: e.target.checked, lateGraceMinutes: 0 })} />
-                  <span className="field__label">지각 자동 판정</span>
-                </label>
+                <ToggleLine checked={f.lateAuto} onChange={(v) => set({ lateAuto: v, lateGraceMinutes: 0 })} label="지각 자동 판정" />
                 {f.lateAuto && (
                   <input className="input" inputMode="numeric" aria-label="지각 허용 분" value={f.lateGraceMinutes}
                     onChange={(e) => set({ lateGraceMinutes: Number(e.target.value) })} />
                 )}
-                <label className="field">
-                  <input type="checkbox" aria-label="조퇴 자동 판정" checked={f.earlyLeaveAuto} onChange={(e) => set({ earlyLeaveAuto: e.target.checked, earlyLeaveGraceMinutes: 0 })} />
-                  <span className="field__label">조퇴 자동 판정</span>
-                </label>
+                <ToggleLine checked={f.earlyLeaveAuto} onChange={(v) => set({ earlyLeaveAuto: v, earlyLeaveGraceMinutes: 0 })} label="조퇴 자동 판정" />
                 {f.earlyLeaveAuto && (
                   <input className="input" inputMode="numeric" aria-label="조퇴 허용 분" value={f.earlyLeaveGraceMinutes}
                     onChange={(e) => set({ earlyLeaveGraceMinutes: Number(e.target.value) })} />
                 )}
-                <label className="field">
-                  <input type="checkbox" aria-label="타각 시 바로 개인 집계" checked={f.aggregateOnPunch ?? false}
-                    onChange={(e) => set({ aggregateOnPunch: e.target.checked })} />
-                  <span className="field__label">타각 시 바로 개인 집계 (출근·퇴근을 찍으면 그 사원의 그날 근무 집계를 바로 다시 계산해요)</span>
-                </label>
+                <ToggleLine checked={f.aggregateOnPunch ?? false} onChange={(v) => set({ aggregateOnPunch: v })} label="타각 시 바로 개인 집계">타각 시 바로 개인 집계 (출근·퇴근을 찍으면 그 사원의 그날 근무 집계를 바로 다시 계산해요)</ToggleLine>
               </>
             )}
-            <label className="field">
-              <input type="checkbox" aria-label="휴대폰 GPS 타각 사용" checked={f.mobileGps} onChange={(e) => set({ mobileGps: e.target.checked })} />
-              <span className="field__label">휴대폰 브라우저 GPS 타각 사용 (웹(PC) GPS 는 쓰지 않아요)</span>
-            </label>
+            <ToggleLine checked={f.mobileGps} onChange={(v) => set({ mobileGps: v })} label="휴대폰 GPS 타각 사용">휴대폰 브라우저 GPS 타각 사용 (웹(PC) GPS 는 쓰지 않아요)</ToggleLine>
             {f.mobileGps && f.recordMode === 'PUNCH' && (
               <>
-                <label className="field">
-                  <input type="checkbox" aria-label="사업장 반경 밖 기록 허용" checked={f.gpsOutsideAllowed ?? true}
-                    onChange={(e) => set({ gpsOutsideAllowed: e.target.checked })} />
-                  <span className="field__label">사업장 반경 밖 기록 허용 (허용하면 기록하고 관리자 확인 대상으로 둬요)</span>
-                </label>
+                <ToggleLine checked={f.gpsOutsideAllowed ?? true} onChange={(v) => set({ gpsOutsideAllowed: v })} label="사업장 반경 밖 기록 허용">사업장 반경 밖 기록 허용 (허용하면 기록하고 관리자 확인 대상으로 둬요)</ToggleLine>
                 <label className="field">
                   <span className="field__label">위치 정확도 기준(m, {GPS_ACCURACY_MIN_M}~{GPS_ACCURACY_MAX_M}) — 이보다 나쁘면 다시 측정을 안내해요</span>
                   <input className="input" inputMode="numeric" aria-label="위치 정확도 기준" value={f.gpsAccuracyLimitM ?? GPS_ACCURACY_DEFAULT_M}
@@ -451,10 +430,7 @@ export function RecordPolicyManager({ api, batchApi, toast }: { api: RecordPolic
             )}
             {f.mobileGps && f.recordMode !== 'PUNCH' && <p className="muted sm">휴대폰 GPS 타각은 타각 정책에서만 쓰여요.</p>}
             {!isDefault && (
-              <label className="field">
-                <input type="checkbox" aria-label="사용" checked={f.active} onChange={(e) => set({ active: e.target.checked })} />
-                <span className="field__label">사용 (끄면 적용 시작일부터 이 정책을 쓰지 않아요)</span>
-              </label>
+              <ToggleLine checked={f.active} onChange={(v) => set({ active: v })} label="사용">사용 (끄면 적용 시작일부터 이 정책을 쓰지 않아요)</ToggleLine>
             )}
             <label className="field">
               <span className="field__label">적용 시작일{data?.minEffectiveFrom ? ` (${data.minEffectiveFrom} 이후)` : ''}</span>

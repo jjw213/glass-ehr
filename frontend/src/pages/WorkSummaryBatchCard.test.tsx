@@ -87,13 +87,13 @@ describe('근태 실적 기준 화면의 근무 집계 배치 (#313)', () => {
     await flush();
     const newBtn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('새 정책'))!;
     await act(async () => { newBtn.click(); });
-    const box = () => document.querySelector('[aria-label="타각 시 바로 개인 집계"]') as HTMLInputElement | null;
+    const box = () => document.querySelector<HTMLButtonElement>('[aria-label="타각 시 바로 개인 집계"]');
     expect(box()).toBeNull();
     const mode = document.querySelector('[aria-label="실적 방식"]') as HTMLSelectElement;
     await act(async () => { mode.value = 'PUNCH'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(box()).not.toBeNull();
     await act(async () => { box()!.click(); });
-    expect(box()!.checked).toBe(true);
+    expect(box()!.getAttribute('aria-checked')).toBe('true');
     // 간주로 돌리면 옵션이 꺼지고 숨는다
     await act(async () => { mode.value = 'SCHEDULE'; mode.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(box()).toBeNull();

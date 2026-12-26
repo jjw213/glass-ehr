@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LuArrowLeft, LuFileUp, LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, PageHead, Segmented } from '../components/ui';
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import {
   INSURANCE_LABEL, MISSING_LABEL, REASON_MAX, REASON_MIN, STATUS_LABEL, WAGE_LABEL, payEmpInfoApi, validateSave,
@@ -115,7 +115,7 @@ export function PayEmpInfoManager({ api, toast, canWrite = true, canDelete = tru
           <div className="toolbar btn-row" role="group" aria-label="필터">
             <label className="field">
               <span className="field__label">기준일</span>
-              <input className="input" type="date" value={asOf} onChange={(e) => e.target.value && setAsOf(e.target.value)} />
+              <DateField value={asOf} onChange={(v) => v && setAsOf(v)} />
             </label>
             <Segmented small options={FILTER} value={filter} onChange={setFilter} label="빠진 정보 필터" />
           </div>
@@ -369,7 +369,7 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
                     {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
                 </Field>
-                <Field label="취득·상실·변경일"><input className="input" type="date" value={f.eventDate as string} onChange={(e) => set({ eventDate: e.target.value })} /></Field>
+                <Field label="취득·상실·변경일"><DateField value={f.eventDate as string} onChange={(v) => set({ eventDate: v })} /></Field>
                 <Field label="신고 기준 금액(원)"><input className="input" inputMode="numeric" value={f.baseAmount == null ? '' : String(f.baseAmount)} onChange={(e) => set({ baseAmount: num(e.target.value) })} /></Field>
               </>
             )}
@@ -387,11 +387,11 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
                 <p className="muted sm">계좌번호는 암호화해 저장하고 화면에는 뒤 4자리만 보여요.</p>
               </>
             )}
-            <Field label="적용 시작일"><input className="input" type="date" value={f.effectiveFrom as string} onChange={(e) => set({ effectiveFrom: e.target.value })} /></Field>
-            <Field label="적용 종료일"><input className="input" type="date" value={(f.effectiveTo as string) ?? ''} onChange={(e) => set({ effectiveTo: e.target.value || null })} /></Field>
+            <Field label="적용 시작일"><DateField value={f.effectiveFrom as string} onChange={(v) => set({ effectiveFrom: v })} /></Field>
+            <Field label="적용 종료일"><DateField value={(f.effectiveTo as string) ?? ''} onChange={(v) => set({ effectiveTo: v || null })} /></Field>
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setEditing(null)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setEditing(null)}>닫기</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
             </div>
           </form>
@@ -402,11 +402,10 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
         {ending && (
           <form className="form" onSubmit={(e) => void confirmEnd(e)} noValidate aria-label="적용 종료일 저장">
             <p className="sm">{ending.label} 이력을 이 날짜(포함)까지 적용하고 끝내요. 다음 기간은 그다음 날부터 새 적용 기간으로 넣어 주세요.</p>
-            <Field label="적용 종료일"><input className="input" type="date" value={ending.to}
-              onChange={(e) => setEnding((x) => (x ? { ...x, to: e.target.value } : x))} /></Field>
+            <Field label="적용 종료일"><DateField value={ending.to} onChange={(v) => setEnding((x) => (x ? { ...x, to: v } : x))} /></Field>
             {endError && <p className="badge badge--red" role="alert">{endError}</p>}
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setEnding(null)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setEnding(null)}>닫기</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
             </div>
           </form>
@@ -418,7 +417,7 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
           <div className="form">
             <p className="sm">{deleting.label} 이력을 삭제할까요?</p>
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setDeleting(null)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setDeleting(null)}>닫기</button>
               <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void confirmDelete()}>삭제하기</button>
             </div>
           </div>

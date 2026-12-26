@@ -153,7 +153,7 @@ export function EnterCompanyManager({ api, toast, locked }: { api: EnterCompanyA
       </Card>
 
       <Modal open={open} onClose={close} title="법인 추가">
-        <form className="form" onSubmit={(e) => void submit(e)} noValidate>
+        <form className="form form--grid" onSubmit={(e) => void submit(e)} noValidate>
           <label className="field">
             <span className="field__label">법인 코드 (영문 대문자·숫자 2~10자, 나중에 바꿀 수 없어요)</span>
             <input className="input" aria-label="법인 코드" value={form.enterCd} onChange={set('enterCd')} />

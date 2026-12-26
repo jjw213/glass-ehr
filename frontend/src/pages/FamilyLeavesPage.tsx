@@ -114,7 +114,7 @@ function RequestCard({ api, patterns, today, onDone, employeeSearchApi }: {
   return (
     <Card i={1}>
       <CardHead title="신청 입력" sub="근로자가 낸 서면 신청을 입력해요. 기간·분할 횟수·주 근로시간 한도는 서버가 법령 기준값으로 확인해요" />
-      <form className="form" onSubmit={submit} noValidate aria-label="휴직 신청 입력">
+      <form className="form form--grid" onSubmit={submit} noValidate aria-label="휴직 신청 입력">
         {/* #393: 사원 ID 숫자 대신 이름·사번·부서로 서버에서 찾아 한 명을 고른다(퇴직자 포함). */}
         <fieldset className="field">
           <legend className="field__label">사원</legend>
@@ -144,14 +144,6 @@ function RequestCard({ api, patterns, today, onDone, employeeSearchApi }: {
             </label>
           </>
         )}
-        <label className="field">
-          <span className="field__label">시작일</span>
-          <DateField value={startDate} onChange={setStartDate} aria-label="시작일" />
-        </label>
-        <label className="field">
-          <span className="field__label">종료일</span>
-          <DateField value={endDate} onChange={setEndDate} aria-label="종료일" />
-        </label>
         {kind === 'CHILDCARE_REDUCED_HOURS' && (
           <label className="field">
             <span className="field__label">단축 기간 근무유형(제19조의2 제3항)</span>
@@ -163,13 +155,23 @@ function RequestCard({ api, patterns, today, onDone, employeeSearchApi }: {
             </select>
           </label>
         )}
+        <div className="form__row">
+          <label className="field">
+            <span className="field__label">시작일</span>
+            <DateField value={startDate} onChange={setStartDate} aria-label="시작일" />
+          </label>
+          <label className="field">
+            <span className="field__label">종료일</span>
+            <DateField value={endDate} onChange={setEndDate} aria-label="종료일" />
+          </label>
+        </div>
         {kind === 'PARENTAL_LEAVE' && (
-          <label>
+          <label className="check">
             <input type="checkbox" checked={extension} onChange={(e) => setExtension(e.target.checked)} />{' '}
             추가 육아휴직 요건 확인함(제19조 제2항)
           </label>
         )}
-        <label className="field">
+        <label className="field field--wide">
           <span className="field__label">신청 사유</span>
           <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} aria-label="신청 사유" />
         </label>

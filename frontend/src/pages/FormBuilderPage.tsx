@@ -12,7 +12,7 @@ import type { TargetRule, TargetRuleApi } from '../api/targetRules';
 import type { OrgApi } from '../api/org';
 import { FormFieldsInput } from '../components/FormFields';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
-import { Actions, Badge, Card, CardHead, DateField, PageHead } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, PageHead, ToggleLine } from '../components/ui';
 import { seoulToday } from '../lib/orgTree';
 import { canManageForms, canScreen } from '../nav';
 import { useData } from '../state/store';
@@ -215,7 +215,7 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
           <label className="field"><span className="field__label">양식 이름</span>
             <input className="input" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
           </label>
-          <label className="check"><input type="checkbox" checked={use} onChange={(e) => setUse(e.target.checked)} /> 사원에게 보이기(사용)</label>
+          <ToggleLine checked={use} onChange={setUse} label="사원에게 보이기(사용)" />
           <h4 className="subhead">사용 대상자(조건이 없으면 법인 전원, 신청일 기준)</h4>
           <TargetRuleEditor value={target} onChange={setTarget} date={today} api={targetApi} orgApi={orgApi} codeApi={codeApi} />
           <h4 className="subhead">신청 한도(진행 중·승인 건을 세고 반려·회수 건은 빼요)</h4>
@@ -323,8 +323,7 @@ function LimitEditor({ value, onChange, fields }: { value: FormLimitRule | null;
   const set = (p: Partial<FormLimitRule>) => value && onChange({ ...value, ...p });
   return (
     <>
-      <label className="check"><input type="checkbox" checked={!!value}
-        onChange={(e) => onChange(e.target.checked ? { period: 'YEAR', maxCount: 1, maxAmount: null, amountField: null, perField: null } : null)} /> 한도 두기</label>
+      <ToggleLine checked={!!value} onChange={(v) => onChange(v ? { period: 'YEAR', maxCount: 1, maxAmount: null, amountField: null, perField: null } : null)} label="한도 두기" />
       {value && (
         <div className="form-builder__pair">
           <label className="field"><span className="field__label">기간</span>
@@ -553,8 +552,7 @@ function FieldProps({ field, before, onChange }: { field: FormField; before: For
       <label className="field"><span className="field__label">칸 키(영문, 양식 안에서 하나)</span>
         <input className="input" maxLength={30} value={field.key} onChange={(e) => onChange({ key: e.target.value })} />
       </label>
-      <label className="check"><input type="checkbox" checked={field.required} onChange={(e) => onChange({ required: e.target.checked })} />{' '}
-        {field.type === 'APPROVER_CHECK' ? '필수(체크하지 않으면 최종 승인 불가)' : '필수'}</label>
+      <ToggleLine checked={field.required} onChange={(v) => onChange({ required: v })} label="필수">{field.type === 'APPROVER_CHECK' ? '필수(체크하지 않으면 최종 승인 불가)' : '필수'}</ToggleLine>
       {field.type === 'APPROVER_CHECK' && <p className="muted sm">신청자에게는 보이지 않고, 결재 차례인 결재자만 체크해요. 누가 언제 체크했는지 신청서에 남아요.</p>}
       {(field.type === 'NUMBER' || field.type === 'MONEY') && (
         <div className="form-builder__pair">
@@ -651,7 +649,7 @@ function ApprovalLine({ api, requestType, today, canWrite }: { api: FormApi; req
               {(Object.keys(APPROVER_KIND_LABEL) as ApproverKind[]).map((k) => <option key={k} value={k}>{APPROVER_KIND_LABEL[k]}</option>)}
             </select>
             {needsRef(s.approverKind) && <input className="input" aria-label={`${i + 1}단계 결재자 값`} value={s.approverRef ?? ''} onChange={(e) => setStep(i, { approverRef: e.target.value })} />}
-            <label className="check"><input type="checkbox" checked={s.skipIfSelf} onChange={(e) => setStep(i, { skipIfSelf: e.target.checked })} /> 신청자 본인이면 건너뛰기</label>
+            <ToggleLine checked={s.skipIfSelf} onChange={(v) => setStep(i, { skipIfSelf: v })} label="신청자 본인이면 건너뛰기" />
             {steps.length > 1 && <button type="button" className="btn btn--ghost" aria-label={`${i + 1}단계 삭제`} onClick={() => setSteps((l) => l.filter((_, j) => j !== i))}><LuTrash2 /></button>}
           </li>
         ))}

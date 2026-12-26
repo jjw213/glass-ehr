@@ -11,6 +11,7 @@ import { MenuChangeLogPanel } from './MenuChangeLogPanel';
 import { RoleScreenPermPanel } from './RoleScreenPermPanel';
 import { RoleUserSheet } from './RoleUserSheet';
 import { useData, useStore } from '../state/store';
+import { useRevealScroll } from '../hooks/useRevealScroll';
 
 /**
  * 시스템관리 > 역할·권한 (#180). 그룹 관리자가 고객사 역할을 만들고 이름·권한을 고른다.
@@ -51,6 +52,8 @@ export function TenantRoleManager({ api, toast, currentEnterCd, changeApi = menu
   const [usage, setUsage] = useState<{ role: TenantRole; members: RoleMember[] } | null>(null);
   const [newLogin, setNewLogin] = useState('');
   const [sheetRole, setSheetRole] = useState('');
+  // '사번 보기'를 누르면 아래 사원 목록으로 화면을 옮긴다
+  const sheetRef = useRevealScroll(sheetRole);
   const [tab, setTab] = useState<Tab>('역할·사번');
   const [screenRole, setScreenRole] = useState('');
 
@@ -200,8 +203,10 @@ export function TenantRoleManager({ api, toast, currentEnterCd, changeApi = menu
       </Card>
 
       {data !== null && (
-        <RoleUserSheet api={api} defs={data} role={sheetRole} onRoleChange={setSheetRole}
-          onChanged={() => setReload((n) => n + 1)} reloadKey={reload} toast={toast} />
+        <div ref={sheetRef} className="reveal-anchor">
+          <RoleUserSheet api={api} defs={data} role={sheetRole} onRoleChange={setSheetRole}
+            onChanged={() => setReload((n) => n + 1)} reloadKey={reload} toast={toast} />
+        </div>
       )}
       </>
       )}

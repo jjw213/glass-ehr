@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { LuPrinter } from 'react-icons/lu';
-import { Actions, Modal } from './ui';
+import { Actions, Modal, ToggleLine } from './ui';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
 import { HR_CARD_MAX_BATCH, type HrCardApi, type HrCardOutput } from '../api/hrCards';
 
@@ -45,7 +45,7 @@ export function HrCardPrintDialog({ api, empIds, canRevealRrn, open, onClose, to
           </fieldset>
         )}
         {canRevealRrn ? (
-          <label><input type="checkbox" checked={rrnFull} onChange={(e) => setRrnFull(e.target.checked)} /> 주민등록번호 전체 표시 (조회 기록이 남아요)</label>
+          <ToggleLine checked={rrnFull} onChange={setRrnFull} label="주민등록번호 전체 표시 (조회 기록이 남아요)" />
         ) : (
           <p className="muted sm">주민등록번호는 가려서 출력해요.</p>
         )}
@@ -56,7 +56,7 @@ export function HrCardPrintDialog({ api, empIds, canRevealRrn, open, onClose, to
             <LuPrinter /> {busy ? '만드는 중…' : 'PDF 출력'}
           </button>
         }>
-          <button type="button" className="glass pill" onClick={onClose}>취소</button>
+          <button type="button" className="btn btn--ghost" onClick={onClose}>취소</button>
         </Actions>
       </div>
     </Modal>

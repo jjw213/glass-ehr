@@ -214,7 +214,7 @@ export function AppUserManager({ api, resetPassword, toast, myLoginId, canWrite 
             )}
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <div className="form__actions">
-              <button type="button" className="glass pill" onClick={() => setCreating(null)}>닫기</button>
+              <button type="button" className="btn btn--ghost" onClick={() => setCreating(null)}>닫기</button>
               <button type="submit" className="btn btn--primary" disabled={busy}>만들기</button>
             </div>
           </form>
@@ -225,7 +225,7 @@ export function AppUserManager({ api, resetPassword, toast, myLoginId, canWrite 
         <div className="form">
           <p className="sm">{confirmReset} 계정의 비밀번호를 임시 비밀번호로 바꿀까요? 그 계정은 로그아웃되고 첫 로그인 때 비밀번호를 바꿔야 해요.</p>
           <div className="form__actions">
-            <button type="button" className="glass pill" onClick={() => setConfirmReset(null)}>닫기</button>
+            <button type="button" className="btn btn--ghost" onClick={() => setConfirmReset(null)}>닫기</button>
             <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void doReset()}>초기화</button>
           </div>
         </div>

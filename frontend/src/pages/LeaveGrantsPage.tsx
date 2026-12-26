@@ -11,7 +11,7 @@ import { seoulToday } from '../lib/orgTree';
 import { EMPTY_TARGET_RULE, type TargetRule, type TargetRuleApi } from '../api/targetRules';
 import { ApiError } from '../api/types';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
-import { Badge, Card, CardHead, Modal, PageHead, Toggle, cx } from '../components/ui';
+import { Badge, Card, CardHead, cx, DateField, Modal, PageHead, Toggle } from '../components/ui';
 import { Actions } from '../components/ui/Actions';
 import { canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
@@ -256,7 +256,7 @@ function GrantRulesTab({ api, codeApi, toast, canWrite = true, canDelete = true,
       </Card>
 
       <Modal open={editing !== null} onClose={close} title={editing?.mode === 'edit' ? '발생 규칙 수정' : '발생 규칙 추가'}>
-        <form className="form" onSubmit={submit} noValidate>
+        <form className="form form--grid" onSubmit={submit} noValidate>
           <label className="field">
             <span className="field__label">규칙 이름</span>
             <input className="input" aria-label="규칙 이름" value={draft.ruleName} maxLength={100} placeholder="예: 근속 리프레시 휴가"
@@ -366,11 +366,11 @@ function GrantRulesTab({ api, codeApi, toast, canWrite = true, canDelete = true,
           <div className="form__row">
             <label className="field">
               <span className="field__label">적용 시작일 (YYYY-MM-DD)</span>
-              <input className="input" type="date" aria-label="적용 시작일" value={draft.validFrom} onChange={(e) => set({ validFrom: e.target.value })} />
+              <DateField aria-label="적용 시작일" value={draft.validFrom} onChange={(v) => set({ validFrom: v })} />
             </label>
             <label className="field">
               <span className="field__label">적용 종료일 (비우면 계속)</span>
-              <input className="input" type="date" aria-label="적용 종료일" value={draft.validTo} onChange={(e) => set({ validTo: e.target.value })} />
+              <DateField aria-label="적용 종료일" value={draft.validTo} onChange={(v) => set({ validTo: v })} />
             </label>
             <div className="field">
               <span className="field__label">사용 여부</span>

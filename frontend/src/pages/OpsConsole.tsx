@@ -9,7 +9,7 @@ import {
   type SettableTenantStatus, type TenantStatus,
 } from '../api/ops';
 import { MODULES, MODULE_OPTIONS } from '../nav';
-import { Actions, DateField } from '../components/ui';
+import { Actions, DateField, ToggleLine } from '../components/ui';
 import { DefaultLoginBackgroundCard } from '../components/BackgroundPhoto';
 import { ModulePolicyTable } from './OpsModulePolicies';
 
@@ -403,11 +403,7 @@ function Termination({ api, tenantId, onChanged, onFail }: {
           </p>
           {!t.destroyedAt && (
             <div className="form">
-              <label className="field">
-                <input type="checkbox" aria-label="주민등록번호 포함" checked={includeRrn}
-                  onChange={(e) => setIncludeRrn(e.target.checked)} />
-                <span> 주민등록번호를 풀어서 넣기 (감사 기록에 남음)</span>
-              </label>
+              <ToggleLine checked={includeRrn} onChange={setIncludeRrn} label="주민등록번호 포함">주민등록번호를 풀어서 넣기 (감사 기록에 남음)</ToggleLine>
               <button className="btn" disabled={busy} onClick={createExport}>내보내기 파일 만들기</button>
             </div>
           )}

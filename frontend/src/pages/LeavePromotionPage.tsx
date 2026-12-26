@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Actions, Badge, Card, CardHead, DateField, PageHead, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, PageHead, Segmented, ToggleLine } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
 import { seoulToday } from '../api/agreements';
@@ -145,21 +145,11 @@ function PromoSettingsTab({ api, view, today, canWrite, onSaved }: {
     <>
       <Card i={2}>
         <CardHead title="촉진 설정" sub="법정 기한·일수는 법령 기준값을 그대로 써요. 바꾸면 적용 시작일부터 새 설정이 적용돼요" />
-        <div className="form">
-          <label className="field">
-            <input type="checkbox" aria-label="촉진 제도 사용" checked={f.enabled} disabled={disabled} onChange={(e) => set({ enabled: e.target.checked })} />
-            <span className="field__label">촉진 제도 사용</span>
-          </label>
+        <div className="form form--grid">
+          <ToggleLine checked={f.enabled} onChange={(v) => set({ enabled: v })} label="촉진 제도 사용" disabled={disabled} />
           {!f.enabled && <p className="badge badge--amber">끄면 촉진 대상 목록과 통지 버튼을 숨겨요. 미사용 연차 수당은 면제되지 않아요</p>}
-          <label className="field">
-            <input type="checkbox" aria-label="1년 미만 근로자 촉진" checked={f.underOneYear} disabled={disabled} onChange={(e) => set({ underOneYear: e.target.checked })} />
-            <span className="field__label">계속근로 1년 미만 근로자도 촉진 (근로기준법 제61조 제2항)</span>
-          </label>
-          <label className="field">
-            <input type="checkbox" aria-label="적용 대상 조건 사용" checked={f.targetRule !== null} disabled={disabled}
-              onChange={(e) => set({ targetRule: e.target.checked ? EMPTY_TARGET_RULE : null })} />
-            <span className="field__label">적용 대상 조건 (끄면 전체 사원)</span>
-          </label>
+          <ToggleLine checked={f.underOneYear} onChange={(v) => set({ underOneYear: v })} label="1년 미만 근로자 촉진" disabled={disabled}>계속근로 1년 미만 근로자도 촉진 (근로기준법 제61조 제2항)</ToggleLine>
+          <ToggleLine checked={f.targetRule !== null} onChange={(v) => set({ targetRule: v ? EMPTY_TARGET_RULE : null })} label="적용 대상 조건 사용" disabled={disabled}>적용 대상 조건 (끄면 전체 사원)</ToggleLine>
           {f.targetRule && <TargetRuleEditor value={f.targetRule} onChange={(t) => set({ targetRule: t })} date={f.effectiveFrom || today} disabled={disabled} />}
           <label className="field">
             <span className="field__label">발송 방식</span>
@@ -178,10 +168,7 @@ function PromoSettingsTab({ api, view, today, canWrite, onSaved }: {
             <input className="input" type="number" min={0} max={60} aria-label="사전 알림 일수" value={f.remindDays} disabled={disabled}
               onChange={(e) => set({ remindDays: Number(e.target.value) })} />
           </label>
-          <label className="field">
-            <input type="checkbox" aria-label="노무수령 거부 통지 사용" checked={f.refusalNotice} disabled={disabled} onChange={(e) => set({ refusalNotice: e.target.checked })} />
-            <span className="field__label">지정일 출근 시 노무수령 거부 통지</span>
-          </label>
+          <ToggleLine checked={f.refusalNotice} onChange={(v) => set({ refusalNotice: v })} label="노무수령 거부 통지 사용" disabled={disabled}>지정일 출근 시 노무수령 거부 통지</ToggleLine>
           <TemplateSelect label="1차 촉구 통지문 양식" options={view.firstTemplates} value={f.firstTemplateId} disabled={disabled}
             onChange={(v) => set({ firstTemplateId: v })} />
           <TemplateSelect label="2차 지정 통보 통지문 양식" options={view.secondTemplates} value={f.secondTemplateId} disabled={disabled}

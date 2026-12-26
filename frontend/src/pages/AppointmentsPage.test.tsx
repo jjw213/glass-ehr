@@ -245,7 +245,7 @@ describe('AppointmentWorkspace (발령 목록·등록·확정·취소·일괄 �
       type(fieldOf(form(), '휴직 시작일'), '2026-12-01');
       type(fieldOf(form(), '휴직 종료 예정일'), '2027-05-31');
       type(fieldOf(form(), `발령 사유 (${LAW})`), '육아휴직 신청');
-      byText(form(), 'label', '등록하면서 바로 확정').querySelector('input')!.click();
+      byText(form(), 'label', '등록하면서 바로 확정').querySelector<HTMLButtonElement>('[role="switch"]')!.click();
     });
     expect(byText(form(), 'button', '2명 일괄 발령')).toBeTruthy();
     await submit();

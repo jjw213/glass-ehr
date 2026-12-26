@@ -108,7 +108,7 @@ function RegisterCard({ api, reasons, today, onDone }: {
   return (
     <Card i={1}>
       <CardHead title="퇴직 처리 등록" sub="근로자 명부에 퇴직일·사유·보존기한을 기록하고 유형별 체크리스트를 만들어요" />
-      <form className="form" onSubmit={submit} aria-label="퇴직 처리 등록">
+      <form className="form form--grid" onSubmit={submit} aria-label="퇴직 처리 등록">
         <label className="field">
           <span className="field__label">사원 ID(empId)</span>
           <input className="input" inputMode="numeric" value={empId} onChange={(e) => setEmpId(e.target.value)} autoComplete="off" />
