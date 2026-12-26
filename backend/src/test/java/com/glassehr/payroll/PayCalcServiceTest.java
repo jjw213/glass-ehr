@@ -99,6 +99,10 @@ class PayCalcServiceTest {
         when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY", 2_508_000L,
                 LocalDate.of(2020, 1, 1), null, null, null)));
         when(appointments.leavePeriods(eq(ENTER), any(), any())).thenReturn(List.of());
+        // 4대보험(#418)은 PayCalcInsuranceTest 에서 본다. 여기서는 적용 제외 신고로 두어 지급·세액 경고만 보게 한다.
+        when(empInfo.insurances(ENTER, null)).thenReturn(java.util.stream.Stream.of("NATIONAL_PENSION", "HEALTH",
+                "LONG_TERM_CARE", "EMPLOYMENT").map(k -> new PayEmpInfoStore.Insurance(1L, 10L, k, "EXEMPT", null,
+                LocalDate.of(2020, 1, 1), LocalDate.of(2020, 1, 1), null, "테스트")).toList());
         rate(LegalRateItem.OVERTIME_PREMIUM_RATE, "50");
         rate(LegalRateItem.NIGHT_PREMIUM_RATE, "50");
         rate(LegalRateItem.HOLIDAY_PREMIUM_RATE, "50");

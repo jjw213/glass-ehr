@@ -235,7 +235,9 @@ public class PayCalcService {
         Function<String, Optional<BigDecimal>> insRates = key -> rateCache.computeIfAbsent(key,
                 k -> legalRates.findEffective(k, day).map(LegalRateRow::rateValue));
         Long tier = setting(enterCd, EnterSettingKey.PAY_EI_STABILITY_TIER, day);
-        String stabilityKey = tier == null ? null : STABILITY_KEYS.get(tier.intValue() - 1);
+        // 1~4 밖(미설정 포함)이면 구간을 정하지 않는다 → 고용보험은 경고로 남는다.
+        String stabilityKey = tier == null || tier < 1 || tier > STABILITY_KEYS.size() ? null
+                : STABILITY_KEYS.get(tier.intValue() - 1);
 
         // 버전은 이전 결과를 지우기 전에 구한다(지운 뒤에는 MAX 가 없어 늘 1). 차수 잠금을 쥔 상태라 사이에 끼어들지 않는다.
         long version = store.nextVersion(enterCd, runId);
