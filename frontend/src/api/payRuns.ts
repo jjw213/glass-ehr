@@ -144,8 +144,9 @@ export function createMockPayRunApi(): PayRunApi {
   const withChecks = (r: PayRunDetail): PayRunDetail => {
     const checks: RunCheck[] = [];
     if (!r.targetsLoadedAt || r.targets.length === 0) checks.push({ code: 'NO_TARGETS', level: 'BLOCK', message: '대상자 명단이 비어 있어요' });
-    const leave = r.targets.filter((t) => t.onLeave).length;
-    if (leave > 0) checks.push({ code: 'ON_LEAVE', level: 'WARN', message: `휴직 기간이 겹치는 대상자가 ${leave}명 있어요` });
+    const leave = r.targets.filter((t) => t.onLeave);
+    if (leave.length > 0) checks.push({ code: 'ON_LEAVE', level: 'WARN',
+      message: `휴직 기간이 겹치는 대상자가 ${leave.length}명 있어요: ${leave.map((t) => `${t.name ?? `사원 ${t.empId}`}(${t.empNo ?? ''})`).join(', ')}` });
     return structuredClone({ ...r, checks, editable: r.stage === 'INPUT', targetCount: r.targets.length });
   };
   const load = (r: PayRunDetail) => { r.targets = structuredClone(demoTargets); r.targetsLoadedAt = '2099-01-01T00:00:00'; };

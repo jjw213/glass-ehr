@@ -73,7 +73,7 @@ public class PayItemService {
             String limitItemCode, Long limitWon, boolean limitMissing) {
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
     public List<Row> list(AuthUser user) {
         return store.list(user.enterCd());
     }
@@ -161,7 +161,7 @@ public class PayItemService {
     }
 
     /** 비과세 종류 목록과 기준일의 한도(한도 값이 없는 종류도 limitMissing 으로 보인다). */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
     public List<NontaxLimit> nontaxKinds(LocalDate asOf) {
         List<NontaxLimit> out = new ArrayList<>();
         for (NontaxKind k : store.nontaxKinds()) {
@@ -179,7 +179,9 @@ public class PayItemService {
      * 비과세 종류의 기준일 한도. 한도가 없는 종류는 limitWon null. 한도 legal_rate 값이 없거나 단위가 WON 이 아니면
      * {@link LegalRateException}·{@link IllegalStateException}(기본값을 쓰지 않는다).
      */
-    @Transactional(readOnly = true)
+    // 읽기 전용 조회: 값 없음 예외를 호출한 쪽(급여 계산 등)이 잡아 경고로 바꾸므로 바깥 트랜잭션을 rollback-only 로 만들지 않는다
+    // (2026-12-27 급여 계산 UnexpectedRollbackException 500).
+    @Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
     public NontaxLimit nontaxLimit(String kindCode, LocalDate asOf) {
         NontaxKind k = store.nontaxKind(kindCode)
                 .orElseThrow(() -> PayrollInputException.notFound("비과세 종류를 찾을 수 없어요: " + kindCode));

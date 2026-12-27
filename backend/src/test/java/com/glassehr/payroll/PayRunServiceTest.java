@@ -318,6 +318,19 @@ class PayRunServiceTest {
         assertThat(v.checks()).extracting(Check::code).containsExactly("ATTENDANCE_OPEN", "ON_LEAVE");
     }
 
+    @Test
+    void 점검의_휴직_경고에_누가_언제부터_휴직인지_보인다() {
+        put(1L, "BONUS", "INPUT");
+        emp(1L, LocalDate.of(2020, 1, 1), null);
+        when(store.targets(ENTER, 1L)).thenReturn(List.of(new Target(1L, LocalDate.of(2020, 1, 1), null, false,
+                false, true)));
+        when(appointments.leavePeriods(ENTER, NOV.atDay(1), NOV.atEndOfMonth())).thenReturn(List.of(
+                new LeavePeriodView(1L, 77L, LocalDate.of(2026, 10, 1), LocalDate.of(2027, 9, 30), null, null, "가짜 사유", "LV")));
+        RunView v = service.detail(user, 1L);
+        assertThat(v.checks()).filteredOn(c -> c.code().equals("ON_LEAVE")).extracting(Check::message)
+                .containsExactly("휴직 기간이 겹치는 대상자가 1명 있어요: 가짜1(E1, 2026-10-01~2027-09-30)");
+    }
+
     @SuppressWarnings("unchecked")
     @Test
     void 정기급여는_연차_이월분이_있는_지난달_퇴직자만_추가한다() {
