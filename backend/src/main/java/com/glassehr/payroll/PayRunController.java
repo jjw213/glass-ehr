@@ -5,6 +5,11 @@ import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.PrivacyAccessLog;
 import com.glassehr.auth.PrivacyAccessLogger;
+import com.glassehr.auth.PrivacyAudit;
+import java.nio.charset.StandardCharsets;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
@@ -47,6 +52,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST   /api/pay-runs/{id}/advance {from}, /revert {from, reason}</li>
  *   <li>GET/PUT /api/pay-runs/setting — 급여 시작 귀속월</li>
  *   <li>POST   /api/pay-runs/{id}/calculate, GET /api/pay-runs/{id}/results — 지급 항목 계산·결과(#417)</li>
+ *   <li>GET    /api/pay-runs/{id}/ledger?deptId=&amp;empId=, /ledger/export — 급여대장·CSV(#420)</li>
  * </ul>
  */
 @RestController
@@ -60,8 +66,11 @@ public class PayRunController {
     private final PayRunService service;
     private final PayCalcService calc;
     private final PrivacyAccessLogger privacyLog;
+    private final PayLedgerService ledger;
 
-    public PayRunController(PayRunService service, PayCalcService calc, PrivacyAccessLogger privacyLog) {
+    public PayRunController(PayRunService service, PayCalcService calc, PrivacyAccessLogger privacyLog,
+            PayLedgerService ledger) {
+        this.ledger = ledger;
         this.service = service;
         this.calc = calc;
         this.privacyLog = privacyLog;
@@ -158,6 +167,40 @@ public class PayRunController {
     @GetMapping("/{id:[0-9]+}/results")
     public ResponseEntity<ResultView> results(@PathVariable long id, AuthUser user, HttpServletRequest http) {
         return logged(calc.results(user, id), user, http);
+    }
+
+    /**
+     * 급여대장(#420). 확정·지급 차수는 확정본, 그 전은 계산 결과. deptId·empId 로 거른다. 금액이 있어 보인 사원마다
+     * 개인정보 조회 로그를 남긴다(로그를 못 남기면 응답도 나가지 않는다).
+     */
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    @GetMapping("/{id:[0-9]+}/ledger")
+    public ResponseEntity<PayLedgerService.Ledger> ledger(@PathVariable long id,
+            @RequestParam(required = false) Long deptId, @RequestParam(required = false) Long empId, AuthUser user,
+            HttpServletRequest http) {
+        PayLedgerService.Ledger v = ledger.ledger(user, id, deptId, empId);
+        privacyLog.logEach(user, v.rows().stream().map(PayLedgerService.Row::empId).toList(),
+                PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, http.getRequestURI());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(v);
+    }
+
+    /**
+     * 급여대장 엑셀(CSV, UTF-8 BOM) 내려받기(#420). 급여 담당 권한 + 대상 사원마다 다운로드 로그(파일보다 먼저 남김).
+     */
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.DOWNLOAD)
+    @GetMapping("/{id:[0-9]+}/ledger/export")
+    public ResponseEntity<byte[]> exportLedger(@PathVariable long id, @RequestParam(required = false) Long deptId,
+            @RequestParam(required = false) Long empId, AuthUser user, HttpServletRequest http) {
+        PayLedgerService.Ledger v = ledger.ledger(user, id, deptId, empId);
+        privacyLog.logEach(user, v.rows().stream().map(PayLedgerService.Row::empId).toList(),
+                PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.DOWNLOAD, http.getRequestURI());
+        byte[] body = PayLedgerService.csv(v).getBytes(StandardCharsets.UTF_8);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename("pay-ledger-" + v.payMonth() + "-" + id + ".csv").build().toString())
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8)).body(body);
     }
 
     private ResponseEntity<ResultView> logged(ResultView v, AuthUser user, HttpServletRequest http) {

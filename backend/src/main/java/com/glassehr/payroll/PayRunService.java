@@ -62,10 +62,12 @@ public class PayRunService {
     private final AppointmentService appointments;
 
     private final PayrollInputStore inputs;
+    private final PayLedgerService ledger;
 
     public PayRunService(PayRunStore store, WorkPeriodService workPeriods, WorkPeriodGuard guard,
             TargetEvaluator targets, EmployeeRepository employees, AppointmentService appointments,
-            PayrollInputStore inputs) {
+            PayrollInputStore inputs, PayLedgerService ledger) {
+        this.ledger = ledger;
         this.store = store;
         this.workPeriods = workPeriods;
         this.guard = guard;
@@ -200,6 +202,10 @@ public class PayRunService {
     public void delete(AuthUser user, long runId) {
         String enterCd = user.enterCd();
         lockEditable(enterCd, runId);
+        if (ledger.everConfirmed(enterCd, runId)) {
+            // 확정본(급여대장, #420)은 지우지 않는다(설계 8.3 물리 삭제 없음).
+            throw PayrollInputException.conflict("한 번 확정한 차수라 급여대장 확정본을 남기기 위해 지울 수 없어요");
+        }
         store.delete(enterCd, runId);
     }
 
@@ -235,6 +241,10 @@ public class PayRunService {
                 throw PayrollInputException.conflict("이미 마지막 단계(" + locked.stage() + ")예요");
             }
             String next = STAGES.get(i + 1);
+            if ("CONFIRMED".equals(next)) {
+                // 급여대장 확정 전 점검·확정본 저장(#420). 정기 차수는 PayRunPeriodSync 가 같은 일을 한다.
+                ledger.confirm(enterCd, locked, user.loginId());
+            }
             store.setStage(enterCd, runId, next, user.loginId());
             store.addHist(enterCd, runId, "ADVANCE", locked.stage(), next, null, user.loginId(), user.empId());
         }
