@@ -978,6 +978,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V146__social_insurance_admin.sql"))
                     .execute(dataSource);
         }
+        Integer insuranceNotice = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INSURANCE_NOTICE'", Integer.class);
+        if (insuranceNotice == null || insuranceNotice == 0) {
+            // 공단 고지 금액 공제(2026-12-27)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V147__pay_insurance_notice.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

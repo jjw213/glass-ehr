@@ -81,7 +81,8 @@ class PayCalcServiceTest {
         accidentStore = mock(AccidentRateStore.class);
         incomeTaxes = mock(IncomeTaxStore.class);
         service = new PayCalcService(runs, store, items, itemService, empInfo, inputs, appointments, legalRates,
-                scope, settings, mock(WorkPeriodGuard.class), incomeTaxes, averages, accidentStore);
+                scope, settings, mock(WorkPeriodGuard.class), incomeTaxes, averages, accidentStore,
+                mock(InsuranceNoticeStore.class));
         // 간이세액표·소득세 legal_rate 는 시드 텍스트 그대로(IncomeTaxFixtureTest 가 정답 fixture 로 검증한 값)
         when(incomeTaxes.table(any())).thenAnswer(inv -> Optional.of(IncomeTaxFixtureTest.table(inv.getArgument(0))));
         when(incomeTaxes.ratioKeys()).thenReturn(IncomeTaxFixtureTest.ratioKeys());

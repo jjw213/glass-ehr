@@ -9,6 +9,7 @@ import com.glassehr.tenant.EnterSettingMissingException;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,6 +44,11 @@ public class SocialInsuranceAdminService {
     public record AccidentView(List<Site> sites, List<Row> rates) {
     }
 
+    /** 귀속월 공단 고지 금액(사원별·보험별 합계)과 회사 공제 방식(0 계산, 1 고지 금액). */
+    public record NoticeView(YearMonth month, int mode, List<InsuranceNoticeStore.Total> totals,
+            List<InsuranceNoticeStore.Notice> rows) {
+    }
+
     public record AccidentRequest(String siteCode, String industryCode, String industryName, BigDecimal industryRate,
             BigDecimal commuteRate, LocalDate effectiveFrom, LocalDate effectiveTo, String memo) {
     }
@@ -50,11 +56,34 @@ public class SocialInsuranceAdminService {
     private final JdbcTemplate jdbc;
     private final AccidentRateStore store;
     private final EnterSettingService settings;
+    private final InsuranceNoticeStore notices;
 
-    public SocialInsuranceAdminService(JdbcTemplate jdbc, AccidentRateStore store, EnterSettingService settings) {
+    public SocialInsuranceAdminService(JdbcTemplate jdbc, AccidentRateStore store, EnterSettingService settings,
+            InsuranceNoticeStore notices) {
         this.jdbc = jdbc;
         this.store = store;
         this.settings = settings;
+        this.notices = notices;
+    }
+
+    /** 회사 공제 방식(값이 없으면 0 = 계산). */
+    int noticeMode(String enterCd, LocalDate day) {
+        try {
+            return settings.value(enterCd, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, day);
+        } catch (EnterSettingMissingException e) {
+            return 0;
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public NoticeView notices(AuthUser user, YearMonth month) {
+        return new NoticeView(month, noticeMode(user.enterCd(), month.atEndOfMonth()), notices.totals(user.enterCd(), month),
+                notices.list(user.enterCd(), month));
+    }
+
+    @Transactional
+    public int deleteNoticeMonth(AuthUser user, YearMonth month) {
+        return notices.deleteMonth(user.enterCd(), month);
     }
 
     /** 기준일 4대보험 요율·기준값. 그날 값이 없는 항목도 value=null 로 보인다(계산하면 그 보험은 경고로 남는다). */

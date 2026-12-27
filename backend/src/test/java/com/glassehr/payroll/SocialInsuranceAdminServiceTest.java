@@ -29,7 +29,7 @@ class SocialInsuranceAdminServiceTest {
 
     private final AccidentRateStore store = mock(AccidentRateStore.class);
     private final SocialInsuranceAdminService service = new SocialInsuranceAdminService(mock(JdbcTemplate.class), store,
-            mock(EnterSettingService.class));
+            mock(EnterSettingService.class), mock(InsuranceNoticeStore.class));
     private final AuthUser user = new AuthUser("T001", "C001", "C001", "pay", null, Set.of("PAYROLL"),
             EnumSet.of(Permission.PAYROLL_CLOSE), Set.of(), "127.0.0.1");
 

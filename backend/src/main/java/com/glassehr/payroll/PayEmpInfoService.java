@@ -224,6 +224,39 @@ public class PayEmpInfoService {
         return store.insurance(enterCd, store.insertInsurance(enterCd, i, user.loginId())).orElseThrow();
     }
 
+    /** 보수월액 일괄 업로드 계획: 새 이력과, 시작이 앞선 같은 보험의 열린 이력이 있으면 새 시작일 전날로 닫은 모습. */
+    record InsurancePlan(Insurance row, Insurance close) {
+    }
+
+    /** 저장 전 검사(형식·같은 보험 겹침, 닫을 이력은 닫은 뒤 기준). 가져오기 미리보기도 쓴다. */
+    InsurancePlan planInsurance(String enterCd, long empId, InsuranceRequest req) {
+        Insurance i = validInsurance(0L, empId, req);
+        List<Insurance> same = store.insurances(enterCd, empId).stream()
+                .filter(x -> x.insurance().equals(i.insurance())).toList();
+        Insurance close = same.stream()
+                .filter(x -> x.effectiveTo() == null && x.effectiveFrom().isBefore(i.effectiveFrom())).findFirst()
+                .map(x -> new Insurance(x.id(), x.empId(), x.insurance(), x.status(), x.baseAmount(), x.eventDate(),
+                        x.effectiveFrom(), i.effectiveFrom().minusDays(1), x.reason()))
+                .orElse(null);
+        List<Insurance> after = close == null ? same : same.stream().map(x -> x.id() == close.id() ? close : x).toList();
+        noOverlap(i, after, x -> true, "같은 보험");
+        return new InsurancePlan(i, close);
+    }
+
+    /**
+     * 4대보험 관리 › 보수월액 일괄 업로드(2026-12-27). 같은 보험의 열린 이력이 앞서 있으면 새 시작일 전날로 닫고 새 이력을 넣는다
+     * (정기 결정·보수 변경처럼 금액만 바뀌는 신고를 한 번에 올리게). enterCd 는 세션 법인.
+     */
+    @Transactional
+    public Insurance applyInsurancePlan(String enterCd, String actor, long empId, InsuranceRequest req) {
+        lockEmp(enterCd, empId);
+        InsurancePlan p = planInsurance(enterCd, empId, req);
+        if (p.close() != null) {
+            store.updateInsurance(enterCd, p.close(), actor);
+        }
+        return store.insurance(enterCd, store.insertInsurance(enterCd, p.row(), actor)).orElseThrow();
+    }
+
     @Transactional
     public Insurance updateInsurance(AuthUser user, long id, InsuranceRequest req) {
         String enterCd = user.enterCd();
