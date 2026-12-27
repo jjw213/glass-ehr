@@ -286,7 +286,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             }
           />
           <div className="section-stack">
-            <ol className="btn-row" aria-label="단계">
+            <ol className="stage-flow" aria-label="단계">
               {s.stages.map((st) => (
                 <li key={st}><Badge tone={st === s.stage ? STAGE_TONE[st] ?? 'blue' : undefined}>{STAGE_LABEL[st]}{st === s.stage ? ' (현재)' : ''}</Badge></li>
               ))}
