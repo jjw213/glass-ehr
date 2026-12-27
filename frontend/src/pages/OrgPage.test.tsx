@@ -45,7 +45,7 @@ describe('OrgChart', () => {
   const deptButton = (name: string) => item(name)!.querySelector<HTMLButtonElement>('.org-node__main')!;
   const buttonByText = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!;
 
-  async function mount({ role = 'EMPLOYEE' as Role, mobile = false, api = createMockOrgApi() as OrgApi, screens = undefined as Record<string, string[]> | undefined } = {}) {
+  async function mount({ role = 'EMPLOYEE' as Role, mobile = false, api = createMockOrgApi(() => TODAY) as OrgApi, screens = undefined as Record<string, string[]> | undefined } = {}) {
     const toast = vi.fn();
     await act(async () => { root.render(<OrgChart api={api} codes={createMockCodeApi()} role={role} screens={screens} toast={toast} mobile={mobile} today={TODAY} />); });
     await flush();
@@ -209,6 +209,8 @@ describe('OrgChart', () => {
     expect(item('개발본부(예시)')!.querySelector('.org-node__refs')!.textContent).toBe('공장(예시) · 개발(예시)');
     const v = (await api.tree('2099-01-01')).roots.flatMap((r) => [r, ...r.children]).find((n) => n.deptId === 5)!;
     expect(v.costCenterCode).toBe('CC200');
+    const row = Array.from(host.querySelectorAll('tbody tr')).find((tr) => tr.textContent?.includes('CC200'));
+    expect(row?.querySelector('[data-label="지금 쓰는 부서"]')?.textContent).toBe('1개');
 
     await act(async () => { label('개발본부(예시) 하위 부서 추가')!.click(); });
     const sel = host.querySelectorAll<HTMLSelectElement>('.modal select');

@@ -1,5 +1,8 @@
 package com.glassehr.org;
 
+import java.sql.Date;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -21,13 +24,15 @@ public class CostCenterStore {
         this.jdbc = jdbc;
     }
 
-    /** deptCount: 지금(종료일 없는 이력 행) 이 코스트센터를 쓰는 부서 수. */
+    /** deptCount: 서울 기준 오늘 유효한 이력에서 이 코스트센터를 쓰는 부서 수. */
     public List<CostCenter> list(String enterCd) {
+        Date today = Date.valueOf(LocalDate.now(ZoneId.of("Asia/Seoul")));
         return jdbc.query("SELECT c.cc_code, c.cc_name, c.use_yn, c.sort_order, c.memo,"
                 + " (SELECT COUNT(*) FROM org_dept_hist h WHERE h.enter_cd = c.enter_cd AND h.cost_center_code = c.cc_code"
-                + " AND h.valid_to IS NULL) FROM cost_center c WHERE c.enter_cd = ? ORDER BY c.sort_order, c.cc_code",
+                + " AND h.valid_from <= ? AND (h.valid_to IS NULL OR ? < h.valid_to))"
+                + " FROM cost_center c WHERE c.enter_cd = ? ORDER BY c.sort_order, c.cc_code",
                 (rs, n) -> new CostCenter(rs.getString(1), rs.getString(2), "Y".equals(rs.getString(3)), rs.getInt(4),
-                        rs.getString(5), rs.getInt(6)), enterCd);
+                        rs.getString(5), rs.getInt(6)), today, today, enterCd);
     }
 
     public Optional<CostCenter> find(String enterCd, String code) {

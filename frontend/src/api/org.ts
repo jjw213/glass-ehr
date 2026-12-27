@@ -1,3 +1,4 @@
+import { seoulToday } from '../lib/orgTree';
 /**
  * 조직도 화면(#13)이 쓰는 API. 백엔드: backend/ OrgController(#12), EmployeeController(#14).
  * 응답 형식은 backend OrgDtos.OrgTree·DeptNode·DeptView, EmployeeDtos.EmployeeSummary 와 같다.
@@ -117,7 +118,7 @@ export const within = (d: string, from: string, to: string | null) => from <= d 
  * 백엔드 OrgDeptService 의 규칙을 줄여 옮긴 가짜 구현. 새로 고치면 시드로 돌아간다.
  * 순환 검사·적용일 검사는 백엔드와 같게 거부하고, 메시지는 화면 확인용이다.
  */
-export function createMockOrgApi(): OrgApi {
+export function createMockOrgApi(today = seoulToday): OrgApi {
   const depts: MockDept[] = structuredClone(DEMO_DEPTS);
   const employees = structuredClone(DEMO_EMPLOYEES);
   let nextId = Math.max(...depts.map((d) => d.deptId)) + 1;
@@ -159,7 +160,10 @@ export function createMockOrgApi(): OrgApi {
     { code: 'CC100', name: '경영지원(예시)', use: true, sortOrder: 10, memo: null, deptCount: 0 },
     { code: 'CC200', name: '개발(예시)', use: true, sortOrder: 20, memo: null, deptCount: 0 },
   ];
-  const counted = () => costCenters.map((c) => ({ ...c, deptCount: depts.filter((d) => d.validTo === null && d.hist[d.hist.length - 1].costCenterCode === c.code).length }));
+  const counted = () => {
+    const date = today();
+    return costCenters.map((c) => ({ ...c, deptCount: depts.filter((d) => histAt(d, date)?.costCenterCode === c.code).length }));
+  };
   const refsOf = (h: Pick<MockHist, 'siteCode' | 'costCenterCode'>, before?: MockHist) => {
     const site = h.siteCode || null;
     const cc = h.costCenterCode || null;

@@ -96,7 +96,7 @@ export function OrgChart({ api, codes, role, permissions = [], screens, toast, m
     let alive = true;
     api.refs().then((r) => { if (alive) setRefs(r); }, () => { if (alive) setRefs(null); });
     return () => { alive = false; };
-  }, [api, refsReload]);
+  }, [api, refsReload, reload]);
   const siteName = (code?: string | null) => (code ? refs?.sites.find((x) => x.siteCode === code)?.siteName ?? code : null);
   const ccName = (code?: string | null) => (code ? refs?.costCenters.find((x) => x.code === code)?.name ?? code : null);
 
