@@ -423,15 +423,21 @@ function LedgerTab({ api, toast, canWrite, today }: {
     api.ledger(month).then((d) => { if (alive) fill(d); }, (e) => { if (alive) setError(errText(e, '예수금을 불러오지 못했어요')); });
     return () => { alive = false; };
   }, [api, month]);
+  const rows = (Object.keys(INSURANCE_LABEL) as (keyof typeof INSURANCE_LABEL)[]).map((insurance) =>
+    data?.rows.find((r) => r.insurance === insurance) ?? {
+      insurance, employee: 0, employer: 0, total: 0, noticeTotal: null, uploadedNotice: null,
+      diff: null, carriedBefore: 0, balance: 0, memo: null,
+    });
+  const toSave = rows.filter((r) => r.noticeTotal != null || edit[r.insurance]?.total);
   const save = async () => {
-    if (!data) return;
-    const rows = data.rows.map((r) => {
+    if (busy || data?.month !== month || !toSave.length) return;
+    const changes = toSave.map((r) => {
       const t = (edit[r.insurance]?.total ?? '').replace(/[^0-9]/g, '');
-      return { insurance: r.insurance, noticeTotal: t === '' ? null : Number(t), memo: edit[r.insurance]?.memo.trim() || null };
+      return { insurance: r.insurance, noticeTotal: t === '' ? null : Number(t), memo: edit[r.insurance]?.memo?.trim() || null };
     });
     setBusy(true);
     try {
-      fill(await api.saveRemits(month, rows));
+      fill(await api.saveRemits(month, changes));
       toast(`${month} 공단 고지 총액을 저장했어요`);
     } catch (e) {
       setError(errText(e, '저장하지 못했어요'));
@@ -448,21 +454,25 @@ function LedgerTab({ api, toast, canWrite, today }: {
       </p>
       <div className="form__row">
         <label className="field"><span className="field__label">귀속월</span>
-          <MonthField value={month} onChange={(v) => v && setMonth(v)} aria-label="예수금 귀속월" /></label>
+          <MonthField value={month} disabled={busy} aria-label="예수금 귀속월" onChange={(v) => {
+            if (!v || v === month) return;
+            setData(null);
+            setEdit({});
+            setMonth(v);
+          }} /></label>
       </div>
       {error && <p className="badge badge--red" role="alert">{error}</p>}
-      {data && (
+      {data?.month === month && (
         <>
           <p className="sm" aria-label="포함 급여 차수">
             포함한 급여 차수: {data.runs.filter((r) => r.included).map((r) => r.runName).join(', ') || '없음'}
             {excluded.length > 0 && <span className="muted"> · 확정 전이라 뺀 차수 {excluded.map((r) => `${r.runName}(${STAGE_TEXT[r.stage] ?? r.stage})`).join(', ')}</span>}
           </p>
-          {data.rows.length === 0 ? <p className="muted code-empty">{month} 급여대장 보험 금액이 없어요</p> : (
             <div className="table-wrap">
               <table className="code-table table--scroll" aria-label="예수금">
                 <thead><tr><th>보험</th><th>근로자 공제</th><th>회사 부담</th><th>합계</th><th>공단 고지 총액</th><th>차액</th><th>이월</th><th>잔액</th><th>메모</th></tr></thead>
                 <tbody>
-                  {data.rows.map((r) => (
+                  {rows.map((r) => (
                     <tr key={r.insurance}>
                       <td className="table__main">{INSURANCE_LABEL[r.insurance]}</td>
                       <td className="num">{won(r.employee)}</td>
@@ -489,9 +499,8 @@ function LedgerTab({ api, toast, canWrite, today }: {
                 </tbody>
               </table>
             </div>
-          )}
-          {canWrite && data.rows.length > 0 && (
-            <Actions primary={<button type="button" className="btn btn--primary" disabled={busy} onClick={() => void save()}>고지 총액 저장</button>} />
+          {canWrite && (
+            <Actions primary={<button type="button" className="btn btn--primary" disabled={busy || !toSave.length} onClick={() => void save()}>고지 총액 저장</button>} />
           )}
           {data.costCenters.length > 0 && (
             <section aria-label="코스트센터별" className="section-stack">
