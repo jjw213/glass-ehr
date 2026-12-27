@@ -12,6 +12,7 @@ import { EXCEPTION_KIND_LABEL, fmtMin, type ExceptionCancelView, type ExceptionV
 import { periodOf, typeProofUrl, type TypeCancelView, type TypeRequestView } from '../api/attendanceTypeRequests';
 import { ApproverChecks, FormValuesView } from '../components/FormFields';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
+import { daysText } from '../api/leaveGrants';
 import { useData, useStore } from '../state/store';
 import { canScreen } from '../nav';
 
@@ -248,7 +249,7 @@ function DocModal({ api, formApi, approvalId, canWrite, onClose, onChanged }: {
               <h4>신청 내용</h4>
               <dl>
                 <dt>휴가 종류</dt><dd>{doc.requestDetail.leaveTypeName} ({UNIT_LABEL[doc.requestDetail.unit]}, {doc.requestDetail.paid ? '유급' : '무급'})</dd>
-                <dt>기간</dt><dd>{doc.requestDetail.startDate} ~ {doc.requestDetail.endDate} ({doc.requestDetail.days}일, 휴일 제외)</dd>
+                <dt>기간</dt><dd>{doc.requestDetail.startDate} ~ {doc.requestDetail.endDate} ({daysText(doc.requestDetail.days)}일, 휴일 제외)</dd>
                 <dt>신청 사유</dt><dd>{doc.requestDetail.reason ?? '-'}</dd>
                 {doc.requestDetail.hasProof && !doc.moduleOff && (
                   <><dt>증빙</dt><dd><a href={proofUrl(doc.requestDetail.requestId)}>{doc.requestDetail.proofFileName ?? '내려받기'}</a></dd></>

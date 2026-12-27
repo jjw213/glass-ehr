@@ -2,6 +2,7 @@ package com.glassehr.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.glassehr.approval.ApprovalController;
 import com.glassehr.menu.ScreenCatalog;
 import com.glassehr.ops.OpsApi;
 import java.lang.reflect.Method;
@@ -29,6 +30,17 @@ import org.springframework.web.bind.annotation.RestController;
  * </ul>
  */
 class ControllerScreenCoverageTest {
+
+    @Test
+    void 신청_유형은_양식_관리나_결재_화면에서_조회할_수_있다() throws Exception {
+        Method method = ApprovalController.class.getMethod("requestTypes", AuthUser.class);
+        for (String screen : List.of("forms", "approvals", "home")) {
+            AuthUser user = new AuthUser("T", "E", "E", "tester", null, Set.of(), Set.of(), Set.of(),
+                    "127.0.0.1", null, Map.of(screen, Set.of(ScreenAction.VIEW)));
+            assertThat(AuthInterceptor.screenAllowed(ApprovalController.class, method, "GET", user))
+                    .as(screen).isEqualTo(!screen.equals("home"));
+        }
+    }
 
     record Endpoint(Class<?> controller, Method method, String httpMethod) {
         String name() {

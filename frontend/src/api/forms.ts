@@ -131,6 +131,8 @@ export interface FormApi {
   cancelRequest(formId: number, requestId: number, reason: string): Promise<ManagedRequest>;
   templates(requestType: string): Promise<TemplateView[]>;
   createTemplate(input: { requestType: string; validFrom: string; steps: TemplateStep[] }): Promise<TemplateView>;
+  /** 결재선을 붙일 수 있는 신청 유형(휴가·연장근로·근태 정정 등 + 사용자 양식 CUSTOM:키). 끈 모듈의 유형은 서버가 뺀다. */
+  requestTypes?(): Promise<RequestTypeView[]>;
   available(): Promise<AvailableForm[]>;
   submit(formId: number, values: Record<string, unknown>): Promise<FormRequestDetail>;
   mine(): Promise<FormRequestSummary[]>;
@@ -138,6 +140,8 @@ export interface FormApi {
   /** 결재자 확인 칸 체크(#294). 지금 결재 차례인 결재자만 된다(서버 검사). */
   check(requestId: number, checks: Record<string, boolean>): Promise<FormRequestDetail>;
 }
+
+export interface RequestTypeView { requestType: string; label: string }
 
 export const httpFormApi: FormApi = {
   forms: () => call('GET', '/forms'),
@@ -150,6 +154,7 @@ export const httpFormApi: FormApi = {
   cancelRequest: (formId, requestId, reason) => call('POST', `/forms/${formId}/requests/${requestId}/cancel`, { reason }),
   templates: (requestType) => call('GET', `/approvals/templates?requestType=${encodeURIComponent(requestType)}`),
   createTemplate: (input) => call('POST', '/approvals/templates', input),
+  requestTypes: () => call('GET', '/approvals/request-types'),
   available: () => call('GET', '/form-requests/available'),
   submit: (formId, values) => call('POST', '/form-requests', { formId, values }),
   mine: () => call('GET', '/form-requests/mine'),
@@ -382,6 +387,11 @@ export function createMockFormApi(opts: {
       return { requestId, empId: r.empId, title: r.title, status: r.status, submittedAt: r.submittedAt, decidedAt: r.decidedAt, cancelledBy: 'demo', cancelledAt: stamp(), cancelReason: reason.trim() };
     },
     templates: async (requestType) => structuredClone(templates.filter((t) => t.requestType === requestType)),
+    requestTypes: async () => [
+      { requestType: 'LEAVE', label: '휴가' }, { requestType: 'OVERTIME', label: '연장·휴일근로' },
+      { requestType: 'ATTENDANCE_EXCEPTION', label: '근태 정정' },
+      ...forms.map((f) => ({ requestType: `CUSTOM:${f.formKey}`, label: f.name })),
+    ],
     createTemplate: async ({ requestType, validFrom, steps }) => {
       for (const t of templates) if (t.requestType === requestType && t.validTo === null && t.validFrom < validFrom) t.validTo = validFrom;
       const t = { templateId: ++seq, requestType, validFrom, validTo: null, createdBy: 'demo', steps: structuredClone(steps) };

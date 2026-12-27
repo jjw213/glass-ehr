@@ -1734,3 +1734,17 @@ fieldset.field > legend { margin-bottom: 7px; }
   .form-builder__palette { flex-direction: row; flex-wrap: wrap; }
   .form-builder__palette .pill { width: auto; }
 }
+/* 사번 자동 완성(EmpNoInput, 2026-12-27): 입력칸 바로 아래에 겹쳐 뜨는 후보 목록 */
+.empno-input { position: relative; }
+.empno-input__list {
+  position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; margin: 0; padding: 6px; list-style: none;
+  max-height: 280px; background: rgba(16, 20, 32, 0.96); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}
+.empno-input__opt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 10px 12px; border-radius: 10px; cursor: pointer; min-height: 44px; }
+.empno-input__opt:hover, .empno-input__opt.active { background: rgba(255, 255, 255, 0.12); }
+/* 가로 스크롤 표(좁은 화면에서 글자가 세로로 쪼개지지 않게): .table-wrap 안에 둔다 */
+.table--scroll { width: max-content; min-width: 100%; }
+.code-table.table--scroll { display: table; overflow: visible; }
+.table--scroll th, .table--scroll td { white-space: nowrap; }
+.table--scroll td.wrap { white-space: normal; min-width: 160px; max-width: 320px; }

@@ -8,6 +8,7 @@ import {
   type BalanceView, type BirthInput, type LeaveApi, type LeaveInput, type LeaveStatus, type LeaveUnit, type LeaveView,
   type SplitReason, type TeamView,
 } from '../api/leave';
+import { daysText } from '../api/leaveGrants';
 import { useData } from '../state/store';
 import { SupportBlockedNote, useSupportBlocked } from '../state/support';
 
@@ -125,7 +126,7 @@ function BalanceCard({ balance }: { balance: BalanceView | null }) {
   return (
     <Card i={1}>
       <CardHead title="잔여 휴가" sub={balance ? `${balance.asOf} 기준 · 결재 중인 신청도 미리 뺐어요` : '불러오는 중…'}
-        right={balance && <strong aria-label="오늘 쓸 수 있는 연차">연차 {balance.annualRemainingToday}일</strong>} />
+        right={balance && <strong aria-label="오늘 쓸 수 있는 연차">연차 {daysText(balance.annualRemainingToday)}일</strong>} />
       {balance && balance.grants.length > 0 && (
         <div className="table-wrap">
         <table className="emp-table table--cards" aria-label="연차 발생 내역">
@@ -134,8 +135,8 @@ function BalanceCard({ balance }: { balance: BalanceView | null }) {
             {balance.grants.map((g) => (
               <tr key={`${g.accrualKind}-${g.grantDate}`}>
                 <td className="table__main">{g.grantDate}</td><td data-label="사용 기한">{g.lastUsableDate}</td>
-                <td className="num" data-label="발생">{g.accrued}</td><td className="num" data-label="사용">{g.used}</td><td className="num" data-label="결재 중">{g.pending}</td>
-                <td className="num" data-label="잔여">{g.remaining}{!g.usableToday && <span className="muted"> (오늘 사용 불가)</span>}</td>
+                <td className="num" data-label="발생">{daysText(g.accrued)}</td><td className="num" data-label="사용">{daysText(g.used)}</td><td className="num" data-label="결재 중">{daysText(g.pending)}</td>
+                <td className="num" data-label="잔여">{daysText(g.remaining)}{!g.usableToday && <span className="muted"> (오늘 사용 불가)</span>}</td>
               </tr>
             ))}
           </tbody>
@@ -149,8 +150,8 @@ function BalanceCard({ balance }: { balance: BalanceView | null }) {
           <tbody>
             {balance.types.map((t) => (
               <tr key={t.leaveTypeCode}>
-                <td className="table__main">{t.leaveTypeName}</td><td data-label="연도">{t.year}</td><td className="num" data-label="사용">{t.used}</td>
-                <td className="num" data-label="한도">{t.limit ?? '없음'}</td><td className="num" data-label="잔여">{t.remaining ?? '-'}</td>
+                <td className="table__main">{t.leaveTypeName}</td><td data-label="연도">{t.year}</td><td className="num" data-label="사용">{daysText(t.used)}</td>
+                <td className="num" data-label="한도">{t.limit != null ? daysText(t.limit) : '없음'}</td><td className="num" data-label="잔여">{t.remaining != null ? daysText(t.remaining) : '-'}</td>
               </tr>
             ))}
           </tbody>
@@ -246,7 +247,7 @@ function RequestForm({ api, codes, onDone }: { api: LeaveApi; codes: AttendanceC
       setInput(EMPTY);
       setFile(null);
       setFileKey((k) => k + 1);
-      setNotice(`${r.days}일 신청했어요. 결재가 끝나면 상태가 바뀌어요`);
+      setNotice(`${daysText(r.days)}일 신청했어요. 결재가 끝나면 상태가 바뀌어요`);
       onDone();
     } catch (ex) {
       setError(errorOf(ex, '신청하지 못했어요'));
@@ -349,7 +350,7 @@ function MyList({ rows }: { rows: LeaveView[] | null }) {
           <tr key={r.requestId}>
             <td className="table__main">{r.leaveTypeName}{r.unit !== 'DAY' && ` (${UNIT_LABEL[r.unit]})`}</td>
             <td data-label="기간">{r.startDate === r.endDate ? r.startDate : `${r.startDate} ~ ${r.endDate}`}</td>
-            <td className="num" data-label="일수">{r.days}</td>
+            <td className="num" data-label="일수">{daysText(r.days)}</td>
             <td data-label="사유">{r.reason}{r.hasProof && <> · <a href={proofUrl(r.requestId)}>{r.proofFileName ?? '증빙'}</a></>}</td>
             <td data-label="상태">
               <Badge tone={LEAVE_STATUS_TONE[r.status]}>{LEAVE_STATUS_LABEL[r.status]}</Badge>

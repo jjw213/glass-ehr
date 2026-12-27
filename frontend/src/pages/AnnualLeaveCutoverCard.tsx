@@ -5,6 +5,8 @@ import {
   type AnnualCutover, type AnnualLeaveLedgerApi, type AnnualOpening, type AnnualOpeningResult,
 } from '../api/annualLeaveLedger';
 import { daysText } from '../api/leaveGrants';
+import type { EmployeeSearchApi } from '../api/employeeSearch';
+import { EmpNoInput } from '../components/EmpNoInput';
 import { Badge, Card, CardHead, DateField, Modal } from '../components/ui';
 import { Actions } from '../components/ui/Actions';
 
@@ -21,8 +23,10 @@ export const CUTOVER_GUIDE = 'Glass HR을 쓰기 전 기간은 근태 기록이 
  * 시작일은 회사가 정하거나 근태 모듈 사용 시작일을 쓴다. 잔여 연차는 한 사람씩 넣거나 엑셀에서 붙여 넣는다.
  * 잔여 연차가 있으면 시작일을 바꿀 수 없고(서버 409), 사용·소멸이 붙기 전 행만 지울 수 있다.
  */
-export function AnnualLeaveCutoverCard({ api, toast, canWrite = true, onChanged }: {
+export function AnnualLeaveCutoverCard({ api, toast, canWrite = true, onChanged, empSearch }: {
   api: AnnualLeaveLedgerApi; toast: (text: string) => void; canWrite?: boolean; onChanged?: () => void;
+  /** 사번 자동 완성 검색(테스트용으로 바꿔 끼운다). */
+  empSearch?: EmployeeSearchApi;
 }) {
   const [cut, setCut] = useState<AnnualCutover | null>(null);
   const [date, setDate] = useState('');
@@ -129,7 +133,7 @@ export function AnnualLeaveCutoverCard({ api, toast, canWrite = true, onChanged 
           {canWrite && cut.cutoverDate && (
             <form className="form form--filters" onSubmit={(e) => { void addOne(e); }} noValidate aria-label="잔여 연차 넣기">
               <label className="field"><span className="field__label">사번</span>
-                <input className="input" value={form.empNo} autoComplete="off" onChange={(e) => setForm({ ...form, empNo: e.target.value })} /></label>
+                <EmpNoInput value={form.empNo} api={empSearch} onChange={(v) => setForm((f) => ({ ...f, empNo: v }))} /></label>
               <label className="field"><span className="field__label">잔여 일수</span>
                 <input className="input" inputMode="decimal" placeholder="예: 7.5" value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value })} /></label>
               <label className="field"><span className="field__label">사용 기한 (선택)</span>
