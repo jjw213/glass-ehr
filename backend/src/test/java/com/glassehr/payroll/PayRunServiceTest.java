@@ -334,6 +334,21 @@ class PayRunServiceTest {
     }
 
     @Test
+    void 정기급여는_보험료_정산이_있는_지난달_퇴직자만_추가한다() {
+        LocalDate hire = LocalDate.of(2020, 1, 1);
+        LocalDate retire = NOV.atDay(1).minusDays(1);
+        emp(4L, hire, retire);
+        emp(5L, hire, retire);
+        var row = mock(PayrollInputStore.Row.class);
+        when(row.empId()).thenReturn(4L);
+        when(row.sourceType()).thenReturn("MANUAL");
+        when(row.itemCode()).thenReturn("HEALTH_SETTLE");
+        when(inputs.list(ENTER, NOV, null, false)).thenReturn(List.of(row));
+        service.create(user, req("REGULAR", "11월 정기"));
+        verify(store).replaceTargets(ENTER, 1L, List.of(new Target(4L, hire, retire, false, false, false)));
+    }
+
+    @Test
     void 명단은_귀속월_재직자로_고정하고_입사_퇴사_휴직을_표시한다() {
         emp(1L, LocalDate.of(2020, 1, 1), null); // 계속 재직
         emp(2L, LocalDate.of(2026, 11, 10), null); // 월 중 입사
