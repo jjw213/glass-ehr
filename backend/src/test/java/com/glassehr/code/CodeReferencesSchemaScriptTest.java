@@ -43,6 +43,8 @@ class CodeReferencesSchemaScriptTest {
             "pay_emp_fixed_item.item_code",
             // 사업장별 산재보험료율(V146): 사업장 코드(biz_site)와 근로복지공단 사업종류 코드(회사 입력 문자, 공통코드 아님)
             "pay_accident_rate.site_code", "pay_accident_rate.industry_code",
+            // 코스트센터(V148): 법인이 정하는 코스트센터 코드와 부서 이력의 사업장·코스트센터
+            "cost_center.cc_code", "org_dept_hist.site_code", "org_dept_hist.cost_center_code",
             // 급여 계산 결과(V135, #417): 급여항목 pay_item 코드와 계산 경고 종류(코드 상수)
             "pay_result_item.item_code", "pay_result_warning.item_code", "pay_result_warning.warn_code",
             // 계정 자동 차단 이유(V136, #445): 시스템 고정값 BEFORE_HIRE·RETIRED

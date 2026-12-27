@@ -20,6 +20,10 @@ public class OrgException extends RuntimeException {
         return new OrgException(HttpStatus.NOT_FOUND, "부서가 없어요: " + deptId);
     }
 
+    static OrgException notFound(String message) {
+        return new OrgException(HttpStatus.NOT_FOUND, message);
+    }
+
     static OrgException badRequest(String message) {
         return new OrgException(HttpStatus.BAD_REQUEST, message);
     }

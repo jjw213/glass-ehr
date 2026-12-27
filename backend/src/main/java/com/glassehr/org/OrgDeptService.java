@@ -112,7 +112,7 @@ public class OrgDeptService {
                 .toList();
         OrgDept d = deptById.get(h.getDeptId());
         return new DeptNode(h.getDeptId(), d.getDeptCode(), h.getDeptName(), h.getParentDeptId(), h.getHeadEmpId(),
-                h.getSortOrder(), h.getValidFrom(), h.getValidTo(), children);
+                h.getSortOrder(), h.getValidFrom(), h.getValidTo(), children, h.getSiteCode(), h.getCostCenterCode());
     }
 
     // ---------------------------------------------------------------- 신설
@@ -133,7 +133,9 @@ public class OrgDeptService {
         }
         LocalDateTime now = now();
         OrgDept dept = depts.saveAndFlush(new OrgDept(enterCd, req.deptCode(), d, now));
-        DeptAttrs attrs = new DeptAttrs(req.name().strip(), req.parentDeptId(), req.headEmpId(), req.sortOrder());
+        DeptAttrs attrs = new DeptAttrs(req.name().strip(), req.parentDeptId(), req.headEmpId(), req.sortOrder(),
+                code(req.siteCode()), code(req.costCenterCode()));
+        checkRefs(enterCd, null, attrs);
         OrgDeptHist h = hists.saveAndFlush(new OrgDeptHist(enterCd, dept.getDeptId(), d, attrs, DeptChangeType.CREATE,
                 blankToNull(req.reason()), now));
         SupportActionContext.change("DEPT", dept.getDeptId(), null, supportFields(attrs)); // #198 지원 전환 작업 기록
@@ -143,7 +145,7 @@ public class OrgDeptService {
     /** 지원 전환 작업 기록용 화면 표시명·값. */
     private static Map<String, Object> supportFields(DeptAttrs a) {
         return SupportActionContext.fields("부서명", a.name(), "상위부서", a.parentDeptId(), "부서장", a.headEmpId(),
-                "정렬순서", a.sortOrder());
+                "정렬순서", a.sortOrder(), "사업장", a.siteCode(), "코스트센터", a.costCenterCode());
     }
 
     // ---------------------------------------------------------------- 변경
@@ -161,7 +163,8 @@ public class OrgDeptService {
         requireAfterLatest(latest, d);
 
         DeptAttrs before = latest.attrs();
-        DeptAttrs after = new DeptAttrs(req.name().strip(), req.parentDeptId(), req.headEmpId(), req.sortOrder());
+        DeptAttrs after = new DeptAttrs(req.name().strip(), req.parentDeptId(), req.headEmpId(), req.sortOrder(),
+                code(req.siteCode()), code(req.costCenterCode()));
         if (before.equals(after)) {
             throw OrgException.badRequest("바뀐 내용이 없어요");
         }
@@ -173,6 +176,7 @@ public class OrgDeptService {
             requireNoCycle(enterCd, deptId, after.parentDeptId(), d);
         }
 
+        checkRefs(enterCd, before, after);
         LocalDateTime now = now();
         latest.closeAt(d);
         hists.saveAndFlush(latest);
@@ -181,6 +185,35 @@ public class OrgDeptService {
         // 지원 전환 중이면 변경 전후를 작업 기록에 남긴다(#198, 설계 4.2). 평소엔 아무것도 안 한다.
         SupportActionContext.change("DEPT", deptId, supportFields(before), supportFields(after));
         return DeptView.of(dept, h);
+    }
+
+    // ---------------------------------------------------------------- 사업장·코스트센터(V148)
+
+    private CostCenterStore refs;
+
+    /** 사업장·코스트센터 검사용(생성자 인자를 늘리지 않으려고 따로 받는다). 없으면 검사하지 않는다(DB FK 가 막는다). */
+    @Autowired(required = false)
+    void setRefs(CostCenterStore refs) {
+        this.refs = refs;
+    }
+
+    private static String code(String v) {
+        return v == null || v.isBlank() ? null : v.strip();
+    }
+
+    /** 새로 고른 사업장·코스트센터는 그 법인에서 사용 중이어야 한다. 바꾸지 않은 값은 사용 안 함이어도 그대로 둔다. */
+    private void checkRefs(String enterCd, DeptAttrs before, DeptAttrs after) {
+        if (refs == null) {
+            return;
+        }
+        String site = after.siteCode();
+        if (site != null && (before == null || !site.equals(before.siteCode())) && !refs.siteUsable(enterCd, site)) {
+            throw OrgException.badRequest("사용 중인 사업장을 골라 주세요");
+        }
+        String cc = after.costCenterCode();
+        if (cc != null && (before == null || !cc.equals(before.costCenterCode())) && !refs.usable(enterCd, cc)) {
+            throw OrgException.badRequest("사용 중인 코스트센터를 골라 주세요");
+        }
     }
 
     // ---------------------------------------------------------------- 폐지

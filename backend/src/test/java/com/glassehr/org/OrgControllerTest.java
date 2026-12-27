@@ -44,6 +44,9 @@ class OrgControllerTest {
     @MockitoBean
     private OrgDeptService service;
 
+    @MockitoBean
+    private CostCenterService costCenters;
+
     private static DeptView view(long id, String code, String name, DeptChangeType type) {
         return new DeptView(id, code, name, null, null, 0, D, null, type, D, null);
     }
@@ -169,5 +172,25 @@ class OrgControllerTest {
                         .content("{\"effectiveDate\":\"2026-09-01\"}"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error").value("부서가 없어요: 99"));
+    }
+
+    @Test
+    void 코스트센터_목록과_추가는_세션_법인으로_한다() throws Exception {
+        when(costCenters.refs(E)).thenReturn(new CostCenterService.RefsView(
+                List.of(new CostCenterStore.Site("S01", "본사")), List.of(new CostCenterStore.CostCenter("CC100", "본사 관리",
+                        true, 10, null, 2))));
+        mvc.perform(get("/api/org/refs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sites[0].siteCode").value("S01"))
+                .andExpect(jsonPath("$.costCenters[0].deptCount").value(2));
+        when(costCenters.create(org.mockito.ArgumentMatchers.eq(E), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(new CostCenterStore.CostCenter("CC200", "영업", true, 0, null, 0));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/org/cost-centers")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .header("X-Requested-With", "XMLHttpRequest")
+                        .content("{\"code\":\"CC200\",\"name\":\"영업\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.code").value("CC200"));
     }
 }
