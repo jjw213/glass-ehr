@@ -128,6 +128,25 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
+  it('기본 신청(휴가 등) 결재선: 유형을 골라 결재선을 저장한다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    const save = vi.spyOn(api, 'createTemplate');
+    await act(async () => {
+      root.render(<FormBuilder api={api} codeApi={createMockCodeApi()} orgApi={createMockOrgApi()} targetApi={createMockTargetRuleApi()} today={TODAY} />);
+    });
+    await flush();
+    const tabs = host.querySelector('[aria-label="신청 유형"]')!;
+    expect([...tabs.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['휴가', '연장·휴일근로', '근태 정정']);
+    await act(async () => { [...tabs.querySelectorAll('button')].find((b) => b.textContent === '연장·휴일근로')!.click(); });
+    await flush();
+    const cards = [...host.querySelectorAll('h3, h2')].map((h) => h.textContent);
+    expect(cards).toContain('연장·휴일근로 결재선');
+    const saveButtons = [...host.querySelectorAll('button')].filter((b) => b.textContent === '결재선 저장');
+    await act(async () => { saveButtons[saveButtons.length - 1].click(); });
+    await flush();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ requestType: 'OVERTIME' }));
+  });
+
   it('관리자가 칸을 놓아 게시하고 결재선을 연결하면 사원 신청서에 나타난다', async () => {
     const api = createMockFormApi({ today: TODAY });
     await act(async () => {

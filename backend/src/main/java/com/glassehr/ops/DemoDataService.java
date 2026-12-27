@@ -4,6 +4,10 @@ import com.glassehr.appointment.AppointmentDtos.AppointmentRequest;
 import com.glassehr.appointment.AppointmentDtos.AppointmentView;
 import com.glassehr.appointment.AppointmentDtos.NewHireRequest;
 import com.glassehr.appointment.AppointmentService;
+import com.glassehr.approval.ApprovalDtos;
+import com.glassehr.approval.ApprovalService;
+import com.glassehr.approval.ApprovalTemplateService;
+import com.glassehr.approval.ApproverKind;
 import com.glassehr.attendance.HolidayService;
 import com.glassehr.attendance.WorkHoursService;
 import com.glassehr.attendance.WorkPatternDtos.AssignRequest;
@@ -155,6 +159,16 @@ public class DemoDataService {
         this.accountAuto = accountAuto;
         this.demoPassword = demoPassword == null ? "" : demoPassword;
         this.clock = Clock.system(ZoneId.of("Asia/Seoul"));
+    }
+
+    private ApprovalService approvalService;
+    private ApprovalTemplateService approvalTemplates;
+
+    /** 기본 결재선 단계용(생성자 인자를 늘리지 않으려고 따로 받는다). */
+    @Autowired(required = false)
+    void setApprovals(ApprovalService approvalService, ApprovalTemplateService approvalTemplates) {
+        this.approvalService = approvalService;
+        this.approvalTemplates = approvalTemplates;
     }
 
     /** 데모 서버인지(데모 계정 비밀번호가 설정됨). */
@@ -359,6 +373,7 @@ public class DemoDataService {
                 }
             }
             step("신청서 양식", this::forms);
+            step("기본 결재선", this::approvalLines);
             step("데모 계정", this::accounts);
         }
 
@@ -719,6 +734,28 @@ public class DemoDataService {
             long id = forms.create(user, new CreateFormRequest(key, name, null)).formId();
             forms.createVersion(user, id, new CreateVersionRequest(today, fields, "NONE"));
             added.add(name);
+        }
+
+        /** 결재선이 없는 기본 신청 유형(휴가·연장근로 등)에 '소속 부서장(본인이면 건너뜀)' 1단계 결재선을 오늘부터 건다. 있으면 그대로. */
+        String approvalLines() {
+            if (approvalService == null || approvalTemplates == null) {
+                return "결재 모듈이 없어 건너뜀";
+            }
+            List<String> added = new ArrayList<>();
+            for (ApprovalDtos.RequestTypeView t : approvalService.requestTypes(tenantId, enterCd)) {
+                if (t.requestType().startsWith("CUSTOM:")) {
+                    continue;
+                }
+                boolean open = approvalTemplates.list(enterCd, t.requestType()).stream()
+                        .anyMatch(v -> v.validTo() == null || v.validTo().isAfter(today));
+                if (open) {
+                    continue;
+                }
+                approvalTemplates.create(new ApprovalDtos.TemplateRequest(t.requestType(), today,
+                        List.of(new ApprovalDtos.TemplateStepRequest(ApproverKind.DEPT_HEAD, null, true))), user);
+                added.add(t.label());
+            }
+            return added.isEmpty() ? "이미 모두 있어요" : "소속 부서장 1단계 " + added;
         }
 
         String accounts() {
