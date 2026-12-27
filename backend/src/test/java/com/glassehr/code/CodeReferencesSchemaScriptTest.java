@@ -49,6 +49,8 @@ class CodeReferencesSchemaScriptTest {
             "pay_bonus_rule.item_code",
             // 급여 계산 결과(V135, #417): 급여항목 pay_item 코드와 계산 경고 종류(코드 상수)
             "pay_result_item.item_code", "pay_result_warning.item_code", "pay_result_warning.warn_code",
+            // 급여 계산 공제 항목 결과(V151): 급여항목 pay_item 코드
+            "pay_result_deduct.item_code",
             // 계정 자동 차단 이유(V136, #445): 시스템 고정값 BEFORE_HIRE·RETIRED
             "app_user.auto_block_code",
             // 역할·권한(app_role·app_permission, 전 법인 공통)

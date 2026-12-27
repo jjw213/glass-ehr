@@ -343,7 +343,7 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
             )}
             {editing.kind === 'fixed-items' && (
               <>
-                <Field label="급여항목 코드"><input className="input" value={f.itemCode as string} placeholder="급여항목 관리의 지급 항목 코드"
+                <Field label="급여항목 코드"><input className="input" value={f.itemCode as string} placeholder="급여항목 관리의 지급·공제 항목 코드(공제는 매달 빼는 고정 공제)"
                   onChange={(e) => set({ itemCode: e.target.value.toUpperCase() })} /></Field>
                 <Field label="금액(원)"><input className="input" inputMode="numeric" value={String(f.amount ?? '')} onChange={(e) => set({ amount: num(e.target.value) })} /></Field>
               </>

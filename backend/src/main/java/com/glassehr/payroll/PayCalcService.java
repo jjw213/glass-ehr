@@ -44,11 +44,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -124,7 +126,12 @@ public class PayCalcService {
 
     /** incomeTax·localTax 가 null 이면 계산하지 못함(warnings 에 사유). */
     public record EmpResult(long empId, long gross, long taxable, long nontax, Long incomeTax, Long localTax,
-            String taxBasis, List<LineView> lines, List<WarningView> warnings, List<InsuranceView> insurances) {
+            String taxBasis, List<LineView> lines, List<WarningView> warnings, List<InsuranceView> insurances,
+            List<DeductView> deductions) {
+    }
+
+    /** 공제 항목 결과(V151, 2026-12-28). 실지급액에서 빼는 금액(원). */
+    public record DeductView(String itemCode, String itemName, long amount, String basis) {
     }
 
     /** 4대보험 결과(#418). employeeAmount = premium(근로자 보험료) + settleAmount(원장 정산 금액). */
@@ -177,7 +184,11 @@ public class PayCalcService {
         // 사용 중지 항목은 신청서 취소 정산이 있는 사원의 해당 정산 행만 계산한다.
         var settlements = rows.stream().filter(PayrollInputStore::isRequestSettlement)
                 .map(PayrollInputStore.Row::itemCode).collect(Collectors.toSet());
-        List<PayItemStore.Row> versions = items.list(enterCd).stream()
+        List<PayItemStore.Row> allVersions = items.list(enterCd);
+        // 공제 항목(2026-12-28): 귀속월 말일에 쓰는 사용 중인 공제(DEDUCT) 항목 — 원장 금액 + 사원 고정 공제
+        List<PayItemStore.Row> deductItems = allVersions.stream()
+                .filter(r -> PayItemService.DEDUCT.equals(r.itemKind()) && r.covers(day) && r.use()).toList();
+        List<PayItemStore.Row> versions = allVersions.stream()
                 .filter(r -> PayItemService.PAY.equals(r.itemKind()) && r.covers(day))
                 .filter(r -> r.use() || (r.usesLedgerAmount() && settlements.contains(r.itemCode()))).toList();
         var disabled = versions.stream().filter(r -> !r.use()).map(PayItemStore.Row::itemCode)
@@ -348,6 +359,8 @@ public class PayCalcService {
             }
             store.insert(enterCd, runId, r, lineKinds, tax, version, user.loginId());
             store.insertInsurances(enterCd, runId, insRows);
+            store.insertDeductions(enterCd, runId, deductions(t.empId(), deductItems, empLedger,
+                    carry ? Map.of() : fixedAmounts));
         }
         return view(enterCd, runs.find(enterCd, runId).orElseThrow());
     }
@@ -707,8 +720,14 @@ public class PayCalcService {
                 out.add(new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), p.employee(), settle,
                         p.employee() + settle, p.employer(), p.exempt(), p.basis() + note));
             } catch (SocialInsuranceCalculator.MissingRateException e) {
-                warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_RATE_MISSING",
-                        kind.label() + ": " + month + " 기준값(" + e.key() + ")이 없어 계산하지 않았어요"));
+                if (stabilityKey == null && e.key().startsWith("EMPLOYMENT_STABILITY_EMPLOYER_RATE")) {
+                    // 요율은 법령 데이터에 있고, 회사가 상시근로자 규모 구간(PAY_EI_STABILITY_TIER)을 골라야 그중 하나를 쓴다.
+                    warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_SETTING_MISSING", kind.label()
+                            + ": 회사 설정 › 급여 › '고용안정·직업능력개발 보험료 구간'(상시근로자 규모)을 골라야 계산돼요"));
+                } else {
+                    warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_RATE_MISSING",
+                            kind.label() + ": " + month + " 기준값(" + e.key() + ")이 없어 계산하지 않았어요"));
+                }
             }
         }
         if (!noInfo.isEmpty()) {
@@ -836,6 +855,38 @@ public class PayCalcService {
         }
     }
 
+    /**
+     * 사원 한 명의 공제 항목. 금액 = 그 달 원장 금액 합(수기·업로드·소급 조정, 음수 가능) + 사원 고정 공제(귀속월 말일 유효분, 일할 없음).
+     * 지난달 이전 퇴직자 정산(carry)에는 고정 공제를 넣지 않는다. 0원이면 줄을 만들지 않는다.
+     */
+    static List<PayCalcStore.DeductRow> deductions(long empId, List<PayItemStore.Row> deductItems,
+            Map<String, List<Ledger>> ledger, Map<String, Long> fixedAmounts) {
+        List<PayCalcStore.DeductRow> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (PayItemStore.Row item : deductItems) {
+            if (!seen.add(item.itemCode())) {
+                continue;
+            }
+            List<Ledger> rows = ledger.getOrDefault(item.itemCode(), List.of());
+            long fromLedger = rows.stream().map(Ledger::amount).filter(Objects::nonNull).mapToLong(Long::longValue).sum();
+            Long fixed = fixedAmounts.get(item.itemCode());
+            long amount = fromLedger + (fixed == null ? 0 : fixed);
+            if (amount == 0) {
+                continue;
+            }
+            List<String> basis = new ArrayList<>();
+            if (!rows.isEmpty()) {
+                basis.add("원장 " + rows.size() + "건 합계 " + fromLedger + "원");
+            }
+            if (fixed != null) {
+                basis.add("사원 고정 공제 " + fixed + "원");
+            }
+            out.add(new PayCalcStore.DeductRow(empId, item.itemCode(), item.itemName(), amount, String.join(" + ", basis),
+                    rows.stream().map(Ledger::inputId).toList()));
+        }
+        return out;
+    }
+
     private ResultView view(String enterCd, Run run) {
         List<ResultRow> rows = store.results(enterCd, run.runId());
         Map<Long, List<LineView>> lines = new LinkedHashMap<>();
@@ -854,6 +905,11 @@ public class PayCalcService {
                     i.baseApplied(), i.premium(), i.settleAmount(), i.employeeAmount(), i.employerAmount(), i.exempt(),
                     i.basisText()));
         }
+        Map<Long, List<DeductView>> deducts = new LinkedHashMap<>();
+        for (PayCalcStore.DeductRow d : store.deductions(enterCd, run.runId())) {
+            deducts.computeIfAbsent(d.empId(), k -> new ArrayList<>())
+                    .add(new DeductView(d.itemCode(), d.itemName(), d.amount(), d.basisText()));
+        }
         List<EmpResult> out = new ArrayList<>();
         int warnCount = 0;
         int noteCount = (int) warns.values().stream().flatMap(List::stream).filter(WarningView::note).count();
@@ -861,7 +917,7 @@ public class PayCalcService {
             warnCount += r.warningCount();
             out.add(new EmpResult(r.empId(), r.gross(), r.taxable(), r.nontax(), r.incomeTax(), r.localTax(),
                     r.taxBasis(), lines.getOrDefault(r.empId(), List.of()), warns.getOrDefault(r.empId(), List.of()),
-                    ins.getOrDefault(r.empId(), List.of())));
+                    ins.getOrDefault(r.empId(), List.of()), deducts.getOrDefault(r.empId(), List.of())));
         }
         ResultRow head = rows.isEmpty() ? null : rows.get(0);
         return new ResultView(run.runId(), run.stage(), head == null ? null : head.calcVersion(),

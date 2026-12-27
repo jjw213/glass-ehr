@@ -3,9 +3,10 @@ import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead, Segmented, ToggleLine } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { PayOpeningCard } from '../components/PayOpeningCard';
+import { PayResultList } from '../components/PayResultList';
 import { payOpeningApi } from '../api/payOpening';
 import {
-  CALCULABLE, CALC_MODE_LABEL, INSURANCE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
+  CALCULABLE, CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
   type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind,
 } from '../api/payRuns';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
@@ -46,7 +47,6 @@ export function PayRunsPage() {
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const TABS = ['대상자', '점검', '계산 결과', '단계 이력'] as const;
-const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 type Tab = typeof TABS[number];
 const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
@@ -334,57 +334,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
                     </button>
                   )}
                 </div>
-                {calc.results.map((r) => {
-                  const t = s.targets.find((x) => x.empId === r.empId);
-                  return (
-                    <div key={r.empId} className="table-wrap section-stack">
-                      <p className="sm"><strong>{t?.name ?? `사원 ${r.empId}`}</strong> <span className="muted">{t?.empNo ?? ''}</span>
-                        {' · '}지급 {won(r.gross)} · 과세 {won(r.taxable)} · 비과세 {won(r.nontax)}</p>
-                      {r.warnings.some((w) => !w.note) && (
-                        <ul aria-label="계산 경고">
-                          {r.warnings.filter((w) => !w.note).map((w, i) => <li key={i}><Badge tone="amber">경고</Badge> {w.itemCode ? `${w.itemCode}: ` : ''}{w.message}</li>)}
-                        </ul>
-                      )}
-                      {showNotes && r.warnings.some((w) => w.note) && (
-                        <ul aria-label="확인 사항" className="muted sm">
-                          {r.warnings.filter((w) => w.note).map((w, i) => <li key={i}><Badge tone="neutral">확인</Badge> {w.itemCode ? `${w.itemCode}: ` : ''}{w.message}</li>)}
-                        </ul>
-                      )}
-                      <table className="code-table table--cards" aria-label={`${t?.name ?? r.empId} 지급 항목`}>
-                        <thead><tr><th>항목</th><th>금액</th><th>과세</th><th>비과세</th><th>계산 근거</th></tr></thead>
-                        <tbody>
-                          {r.lines.map((l) => (
-                            <tr key={l.itemCode}>
-                              <td className="table__main">{l.itemName} <span className="muted sm">{l.itemCode}</span></td>
-                              <td data-label="금액">{won(l.amount)}</td>
-                              <td data-label="과세">{won(l.taxable)}</td>
-                              <td data-label="비과세">{won(l.nontax)}</td>
-                              <td data-label="계산 근거" className="sm">{l.basis}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                      {r.insurances.length > 0 && (
-                        <table className="code-table table--cards" aria-label={`${t?.name ?? r.empId} 4대보험`}>
-                          <thead><tr><th>보험</th><th>적용 기준</th><th>근로자 보험료</th><th>정산</th><th>근로자 공제</th><th>회사 부담</th><th>계산 근거</th></tr></thead>
-                          <tbody>
-                            {r.insurances.map((i) => (
-                              <tr key={i.insurance}>
-                                <td className="table__main">{INSURANCE_LABEL[i.insurance]} {i.exempt && <Badge tone="blue">적용 제외</Badge>}</td>
-                                <td data-label="적용 기준">{won(i.baseApplied)}</td>
-                                <td data-label="근로자 보험료">{won(i.premium)}</td>
-                                <td data-label="정산">{won(i.settleAmount)}</td>
-                                <td data-label="근로자 공제">{won(i.employeeAmount)}</td>
-                                <td data-label="회사 부담">{won(i.employerAmount)}</td>
-                                <td data-label="계산 근거" className="sm">{i.basis}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-                    </div>
-                  );
-                })}
+                <PayResultList results={calc.results} targets={s.targets} showNotes={showNotes} />
               </div>
             ))}
             {tab === '단계 이력' && (s.history.length === 0 ? <p className="muted code-empty">아직 단계를 바꾼 적이 없어요</p> : (

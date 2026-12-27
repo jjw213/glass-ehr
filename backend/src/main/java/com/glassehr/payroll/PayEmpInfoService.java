@@ -362,12 +362,12 @@ public class PayEmpInfoService {
         if (!CODE.matcher(code).matches()) {
             throw PayrollInputException.badRequest("고정 수당의 급여항목 코드를 골라 주세요");
         }
-        // 고정 수당은 급여항목 관리에 지급(PAY) 항목으로 등록된 코드만(급여 모듈 안 읽기).
-        // 코드의 버전을 잠가 읽어, 급여항목의 삭제·구분 변경(PayItemService)과 줄 세운다.
-        boolean pay = items.lockCode(enterCd, code).stream()
-                .anyMatch(v -> PayItemService.PAY.equals(v.itemKind()));
-        if (!pay) {
-            throw PayrollInputException.badRequest("급여항목 관리에 지급 항목으로 등록된 코드가 아니에요: " + code);
+        // 고정 수당·고정 공제는 급여항목 관리에 등록된 코드만(급여 모듈 안 읽기). 지급(PAY)은 고정 수당, 공제(DEDUCT)는 매달 같은 금액을
+        // 빼는 고정 공제(노조회비 등, 2026-12-28). 코드의 버전을 잠가 읽어, 급여항목의 삭제·구분 변경(PayItemService)과 줄 세운다.
+        boolean known = items.lockCode(enterCd, code).stream()
+                .anyMatch(v -> PayItemService.PAY.equals(v.itemKind()) || PayItemService.DEDUCT.equals(v.itemKind()));
+        if (!known) {
+            throw PayrollInputException.badRequest("급여항목 관리에 지급·공제 항목으로 등록된 코드가 아니에요: " + code);
         }
         long amt = amount(r.amount(), "고정 수당 금액");
         period(r.effectiveFrom(), r.effectiveTo());
