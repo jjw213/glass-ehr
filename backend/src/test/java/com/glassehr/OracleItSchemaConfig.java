@@ -985,6 +985,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V147__pay_insurance_notice.sql"))
                     .execute(dataSource);
         }
+        Integer costCenter = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'COST_CENTER'", Integer.class);
+        if (costCenter == null || costCenter == 0) {
+            // 코스트센터·부서 사업장/코스트센터(2026-12-27)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V148__cost_center.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

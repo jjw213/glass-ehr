@@ -75,6 +75,9 @@ class AuthBypassTest {
     private OrgDeptService org;
 
     @MockitoBean
+    private com.glassehr.org.CostCenterService costCenters;
+
+    @MockitoBean
     private CommonCodeService codes;
 
     @MockitoBean

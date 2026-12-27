@@ -1754,3 +1754,6 @@ fieldset.field > legend { margin-bottom: 7px; }
 .stage-flow > li + li::before { content: '›'; color: var(--text-2); font-weight: 700; }
 /* 점 없는 짧은 목록(4대보험 관리 사업장별 현재 요율 등) */
 .list-plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+/* 조직도 사업장·코스트센터(2026-12-27) */
+.org-node__refs { display: block; }
+.org-refs { align-items: center; justify-content: space-between; margin: 0 0 12px; }

@@ -78,7 +78,7 @@ class HrScreenPermissionTest {
 
     private static final EmployeeController EMP = new EmployeeController(null, null, null);
     private static final EmployeeImportController IMPORT = new EmployeeImportController(null, null);
-    private static final OrgController ORG = new OrgController(null);
+    private static final OrgController ORG = new OrgController(null, null);
     private static final AppointmentController APPT = new AppointmentController(null, null);
     private static final RetirementController RET = new RetirementController(null);
 
