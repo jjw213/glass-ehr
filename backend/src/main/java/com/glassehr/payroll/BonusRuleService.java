@@ -71,9 +71,6 @@ public class BonusRuleService {
         if (versions.isEmpty()) {
             throw PayrollInputException.badRequest("급여항목을 골라 주세요");
         }
-        if (versions.stream().anyMatch(v -> !PayItemService.PAY.equals(v.itemKind()) || !v.usesLedgerAmount())) {
-            throw PayrollInputException.badRequest("상여 규칙은 계산 방식이 '원장 금액'인 지급 항목에만 걸 수 있어요");
-        }
         String name = req.ruleName() == null ? "" : req.ruleName().strip();
         if (name.isEmpty() || name.length() > NAME_MAX) {
             throw PayrollInputException.badRequest("규칙 이름은 1~" + NAME_MAX + "자로 써 주세요");
@@ -99,6 +96,10 @@ public class BonusRuleService {
         }
         boolean use = req.use() == null || req.use();
         Row row = new Row(ruleId, code, name, rate, months, req.effectiveFrom(), req.effectiveTo(), use, memo);
+        if (versions.stream().filter(v -> appliesInPayMonth(row, v))
+                .anyMatch(v -> !PayItemService.PAY.equals(v.itemKind()) || !v.usesLedgerAmount())) {
+            throw PayrollInputException.badRequest("상여 규칙은 계산 방식이 '원장 금액'인 지급 항목에만 걸 수 있어요");
+        }
         if (use) {
             store.lockItem(enterCd, code);
             for (Row other : store.forItem(enterCd, code)) {
@@ -108,6 +109,20 @@ public class BonusRuleService {
             }
         }
         return row;
+    }
+
+    private static boolean appliesInPayMonth(Row rule, PayItemStore.Row item) {
+        // 규칙은 귀속월 일부만 겹쳐도 적용하고, 항목 버전은 귀속월 말일 기준으로 고른다.
+        YearMonth start = YearMonth.from(rule.effectiveFrom().isAfter(item.effectiveFrom())
+                ? rule.effectiveFrom() : item.effectiveFrom());
+        for (int payMonth : rule.payMonths()) {
+            YearMonth month = start.plusMonths(Math.floorMod(payMonth - start.getMonthValue(), 12));
+            if ((rule.effectiveTo() == null || !rule.effectiveTo().isBefore(month.atDay(1)))
+                    && item.covers(month.atEndOfMonth())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean overlaps(Row a, Row b) {

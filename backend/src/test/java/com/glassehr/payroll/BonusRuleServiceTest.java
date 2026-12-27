@@ -33,12 +33,13 @@ class BonusRuleServiceTest {
     private static final LocalDate JAN = LocalDate.of(2026, 1, 1);
 
     private BonusRuleStore store;
+    private PayItemStore items;
     private BonusRuleService service;
 
     @BeforeEach
     void setUp() {
         store = mock(BonusRuleStore.class);
-        PayItemStore items = mock(PayItemStore.class);
+        items = mock(PayItemStore.class);
         service = new BonusRuleService(store, items);
         when(items.list(ENTER)).thenReturn(List.of(
                 new PayItemStore.Row(1L, "BONUS", "상여", "PAY", "TAXABLE", null, true, false, false, true, JAN, null,
@@ -69,6 +70,23 @@ class BonusRuleServiceTest {
         assertThat(saved.getValue().memo()).isNull();
         assertThat(saved.getValue().use()).isTrue();
         assertThat(BonusRuleStore.monthsText(saved.getValue().payMonths())).isEqualTo("01,07");
+    }
+
+    @Test
+    void 지급월_말일에_적용되는_항목_버전만_검사한다() {
+        LocalDate change = LocalDate.of(2026, 7, 16);
+        when(items.list(ENTER)).thenReturn(List.of(
+                new PayItemStore.Row(1L, "BONUS", "상여", "PAY", "TAXABLE", null, true, false, false, true,
+                        JAN, change.minusDays(1), "FIXED", "1000", null, false),
+                new PayItemStore.Row(2L, "BONUS", "상여", "PAY", "TAXABLE", null, true, false, false, true,
+                        change, null)));
+
+        service.create(USER, req("BONUS", "100", List.of(1), change, null));
+        service.update(USER, 5L, req("BONUS", "100", List.of(7), JAN, change.minusDays(1)));
+        verify(store).insert(eq(ENTER), any(), eq("pay1"));
+        verify(store).update(eq(ENTER), any(), eq("pay1"));
+        assertThatThrownBy(() -> service.create(USER, req("BONUS", "100", List.of(6, 7), JAN, null)))
+                .hasMessageContaining("원장 금액");
     }
 
     @Test
