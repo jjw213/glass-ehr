@@ -46,6 +46,44 @@ class PayCalcInsuranceTest {
         });
     }
 
+    private static List<Insurance> healthHistory() {
+        LocalDate acquire = MONTH.minusMonths(2).atDay(1);
+        return List.of(new Insurance(1L, 1L, "HEALTH", "ACQUIRED", 3_000_000L,
+                acquire, acquire, MONTH.atDay(14), null),
+                ins("HEALTH", "LOST", null, MONTH.atDay(15)));
+    }
+
+    @Test
+    void 상실_전날까지_유효한_금액으로_건강보험과_장기요양을_계산한다() throws IOException {
+        var rows = PayCalcService.insurances(TARGET, MONTH, healthHistory(), PROFILE, Map.of(),
+                rates(), STABILITY, new ArrayList<>());
+        assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance).containsExactly("HEALTH", "LONG_TERM_CARE");
+        assertThat(rows).allSatisfy(r -> {
+            assertThat(r.premium()).isPositive();
+            assertThat(r.employerAmount()).isPositive();
+        });
+    }
+
+    @Test
+    void 상실_다음달은_기준금액과_요율_없이_환급액만_반영한다() {
+        var next = MONTH.plusMonths(1);
+        var retired = new Target(1L, TARGET.hireDate(), MONTH.atDay(14), false, true, false);
+        assertThat(PayCalcService.insuranceStatus(healthHistory(), next).base()).isNull();
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var rows = PayCalcService.insurances(retired, next, healthHistory(), PROFILE,
+                Map.of("HEALTH_SETTLE", List.of(new Ledger(1, -1000L, null))),
+                key -> { throw new AssertionError(key); }, STABILITY, warnings);
+        assertThat(rows).singleElement().satisfies(r -> {
+            assertThat(r.insurance()).isEqualTo("HEALTH");
+            assertThat(r.baseApplied()).isZero();
+            assertThat(r.premium()).isZero();
+            assertThat(r.employerAmount()).isZero();
+            assertThat(r.settleAmount()).isEqualTo(-1000L);
+            assertThat(r.employeeAmount()).isEqualTo(-1000L);
+        });
+        assertThat(warnings).noneMatch(w -> w.code().equals("INSURANCE_BASE_MISSING"));
+    }
+
     @Test
     void 월중_상실_후_재취득해도_이전_기간의_보험료와_정산을_보존한다() throws IOException {
         var history = new ArrayList<>(allAcquired(3_000_000, MONTH.minusMonths(2).atDay(1)));

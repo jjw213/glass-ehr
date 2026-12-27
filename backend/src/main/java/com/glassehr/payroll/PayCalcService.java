@@ -544,7 +544,7 @@ public class PayCalcService {
         LocalDate acquire = null;
         LocalDate loss = null;
         Long base = null;
-        LocalDate baseFrom = null;
+        List<Insurance> acquired = new ArrayList<>();
         String prev = null;
         for (Insurance i : sorted) {
             if ("ACQUIRED".equals(i.status())) {
@@ -555,15 +555,13 @@ public class PayCalcService {
                     acquire = i.eventDate();
                     loss = null;
                     base = null;
-                    baseFrom = null;
+                    acquired.clear();
                 }
-                // 자격은 사건일에 변하지만 신고 금액은 귀속월 말일에 유효한 행에서만 고른다.
-                if (i.covers(day) && (baseFrom == null || !i.effectiveFrom().isBefore(baseFrom))) {
-                    baseFrom = i.effectiveFrom();
-                    base = i.baseAmount();
-                }
+                acquired.add(i);
             } else if ("LOST".equals(i.status())) {
                 loss = i.eventDate();
+                // 월중 상실은 마지막 가입일에 유효했던 금액만 쓴다. 이후 월에는 이월하지 않는다.
+                base = loss.isAfter(month.atDay(1)) ? insuranceBase(acquired, loss.minusDays(1)) : null;
             }
             prev = i.status();
         }
@@ -571,9 +569,17 @@ public class PayCalcService {
             return List.of(new InsuranceStatus(null, null, null, true));
         }
         if (acquire != null) {
+            if (loss == null) {
+                base = insuranceBase(acquired, day);
+            }
             periods.add(new InsuranceStatus(acquire, loss, base, false));
         }
         return periods;
+    }
+
+    private static Long insuranceBase(List<Insurance> acquired, LocalDate day) {
+        return acquired.stream().filter(i -> i.covers(day))
+                .max(Comparator.comparing(Insurance::effectiveFrom)).map(Insurance::baseAmount).orElse(null);
     }
 
     /**
@@ -605,6 +611,14 @@ public class PayCalcService {
                 continue;
             }
             InsuranceStatus latest = periods.get(periods.size() - 1);
+            if (latest.loss() != null && latest.loss().isBefore(month.atDay(1))) {
+                // 상실 다음 달부터는 월 보험료 계산 없이 공단 고지 정산액만 반영한다.
+                if (settle != 0) {
+                    out.add(new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, false,
+                            "자격 상실 후 정산"));
+                }
+                continue;
+            }
             if (latest.exempt()) {
                 out.add(new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, true,
                         "적용 제외 신고(사원 급여 정보)"));
