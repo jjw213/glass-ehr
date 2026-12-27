@@ -540,10 +540,11 @@ public class PayCalcService {
         LocalDate day = month.atEndOfMonth();
         List<Insurance> sorted = rows.stream()
                 .filter(i -> !i.eventDate().isAfter(day))
-                .sorted(Comparator.comparing(Insurance::effectiveFrom)).toList();
+                .sorted(Comparator.comparing(Insurance::eventDate).thenComparing(Insurance::effectiveFrom)).toList();
         LocalDate acquire = null;
         LocalDate loss = null;
         Long base = null;
+        LocalDate baseFrom = null;
         String prev = null;
         for (Insurance i : sorted) {
             if ("ACQUIRED".equals(i.status())) {
@@ -554,9 +555,11 @@ public class PayCalcService {
                     acquire = i.eventDate();
                     loss = null;
                     base = null;
+                    baseFrom = null;
                 }
                 // 자격은 사건일에 변하지만 신고 금액은 적용 시작일부터 쓴다.
-                if (!i.effectiveFrom().isAfter(day)) {
+                if (!i.effectiveFrom().isAfter(day) && (baseFrom == null || !i.effectiveFrom().isBefore(baseFrom))) {
+                    baseFrom = i.effectiveFrom();
                     base = i.baseAmount();
                 }
             } else if ("LOST".equals(i.status())) {

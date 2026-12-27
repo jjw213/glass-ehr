@@ -205,4 +205,21 @@ class PayCalcInsuranceTest {
                 Map.of(), rates(), STABILITY, warnings);
         assertThat(warnings).extracting(PayCalcEngine.Warning::code).contains("INSURANCE_LOSS_MISSING");
     }
+
+    @Test
+    void 상실_뒤에_적용되는_금액_변경은_재취득이_아니다() {
+        LocalDate acquire = MONTH.minusMonths(2).atDay(1);
+        LocalDate loss = MONTH.atDay(15);
+        var change = new Insurance(2L, 1L, "HEALTH", "ACQUIRED", 300L,
+                MONTH.atDay(1), MONTH.plusMonths(1).atDay(1), null, null);
+        var history = List.of(ins("HEALTH", "LOST", null, loss), change,
+                ins("HEALTH", "ACQUIRED", 100L, acquire));
+        var status = PayCalcService.insuranceStatus(history, MONTH.plusMonths(1));
+        assertThat(status.acquire()).isEqualTo(acquire);
+        assertThat(status.loss()).isEqualTo(loss);
+
+        var earlier = ins("HEALTH", "ACQUIRED", 200L, MONTH.atDay(10));
+        assertThat(PayCalcService.insuranceStatus(List.of(change, earlier), MONTH.plusMonths(1)).base())
+                .isEqualTo(300L);
+    }
 }

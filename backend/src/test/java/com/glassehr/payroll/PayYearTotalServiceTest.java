@@ -28,8 +28,8 @@ class PayYearTotalServiceTest {
     @Test
     void 우리_계산과_외부_결과를_출처별로_나누고_합친다() {
         when(store.yearTotals("C001", 10L, 2026)).thenReturn(List.of(
-                new PayCalcStore.YearTotalRow("EXTERNAL", 1_000L, 100L, 30L, 3L, 2),
-                new PayCalcStore.YearTotalRow("INTERNAL", 2_000L, 200L, 50L, 5L, 3)));
+                new PayCalcStore.YearTotalRow("EXTERNAL", 1_000L, 100L, 30L, 3L, 0, 0, 0, 0, 2),
+                new PayCalcStore.YearTotalRow("INTERNAL", 2_000L, 200L, 50L, 5L, 0, 0, 0, 0, 3)));
 
         YearTotals t = new PayYearTotalService(store, opening).totals("C001", 10L, 2026);
 
@@ -48,7 +48,7 @@ class PayYearTotalServiceTest {
         when(opening.yearSum("C001", 10L, 2026))
                 .thenReturn(new PayOpeningStore.YearSum(9_000L, 600L, 270L, 27L, 11L, 12L, 13L, 14L, 3));
         when(store.yearTotals("C001", 10L, 2026)).thenReturn(List.of(
-                new PayCalcStore.YearTotalRow("INTERNAL", 12_000L, 800L, 360L, 36L, 4)));
+                new PayCalcStore.YearTotalRow("INTERNAL", 12_000L, 800L, 360L, 36L, 0, 0, 0, 0, 4)));
 
         YearTotals t = new PayYearTotalService(store, opening).totals("C001", 10L, 2026);
 
@@ -73,5 +73,16 @@ class PayYearTotalServiceTest {
         assertThat(t.bySource()).isEmpty();
         assertThat(t.sum().taxable()).isZero();
         assertThat(t.sum().incomeTax()).isZero();
+    }
+
+    @Test
+    void 정산을_포함한_근로자_보험료를_기초_누계에_더한다() {
+        when(opening.yearSum("C001", 10L, 2026))
+                .thenReturn(new PayOpeningStore.YearSum(0, 0, 0, 0, 10, 20, 30, 40, 1));
+        when(store.yearTotals("C001", 10L, 2026)).thenReturn(List.of(
+                new PayCalcStore.YearTotalRow("INTERNAL", 0, 0, 0, 0, 1, -2, 3, 4, 1)));
+
+        var total = new PayYearTotalService(store, opening).totals("C001", 10L, 2026).sum();
+        assertThat(total).isEqualTo(new PayYearTotalService.Total(null, 0, 0, 0, 0, 11, 18, 33, 44, 2));
     }
 }
