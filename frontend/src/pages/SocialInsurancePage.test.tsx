@@ -137,6 +137,24 @@ describe('4대보험 관리 화면', () => {
     checkHidden();
   });
 
+  it('예수금 탭: 합계·포함 차수·고지 총액 저장 후 차액과 코스트센터별', async () => {
+    const toast = vi.fn();
+    await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={toast} canWrite canDelete today="2026-12-15" />); });
+    await flush();
+    await act(async () => { button(host, '예수금').click(); });
+    await flush();
+    const table = () => host.querySelector('[aria-label="예수금"]')!;
+    expect(table().textContent).toContain('340,000원');
+    expect(host.querySelector('[aria-label="포함 급여 차수"]')!.textContent).toContain('2026-12 정기급여(예시)');
+    const input = host.querySelector<HTMLInputElement>('[aria-label="건강보험 고지 총액"]')!;
+    await act(async () => { setValue(input, '350000'); });
+    await act(async () => { button(host, '고지 총액 저장').click(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('2026-12 공단 고지 총액을 저장했어요');
+    expect(table().textContent).toContain('-10,000원');
+    expect(host.querySelector('[aria-label="코스트센터별 예수금"]')!.textContent).toContain('미지정');
+  });
+
   it('쓰기 권한이 없으면 추가·수정·삭제 버튼이 없다', async () => {
     await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={vi.fn()} canWrite={false} canDelete={false} today="2026-06-01" />); });
     await flush();

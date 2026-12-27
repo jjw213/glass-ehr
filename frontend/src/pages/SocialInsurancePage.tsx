@@ -4,7 +4,7 @@ import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead,
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import {
   GROUP_LABEL, INSURANCE_LABEL, UNIT_LABEL, socialInsuranceApi, totalRate, validateAccident,
-  type AccidentRate, type AccidentRates, type AccidentSave, type InsuranceRates, type Notices, type SocialInsuranceApi,
+  type AccidentRate, type AccidentRates, type AccidentSave, type InsuranceRates, type Ledger, type Notices, type SocialInsuranceApi,
 } from '../api/socialInsurance';
 import { seoulToday } from '../api/employees';
 import { canManagePayrollInputs, canScreen } from '../nav';
@@ -31,7 +31,7 @@ export function SocialInsurancePage() {
     canWrite={canScreen(me.screens, 'socialInsurance', 'WRITE')} canDelete={canScreen(me.screens, 'socialInsurance', 'DELETE')} />;
 }
 
-const TABS = ['요율', '산재보험료율', '보수월액·고지 금액'] as const;
+const TABS = ['요율', '산재보험료율', '보수월액·고지 금액', '예수금'] as const;
 type Tab = typeof TABS[number];
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const TIER_LABEL: Record<number, string> = { 1: '150명 미만', 2: '150명 이상 우선지원대상', 3: '150~999명', 4: '1천명 이상·국가/지자체' };
@@ -42,12 +42,13 @@ export function SocialInsuranceManager({ api, toast, canWrite, canDelete, today 
   const [tab, setTab] = useState<Tab>('요율');
   return (
     <>
-      <PageHead title="4대보험 관리" sub="급여 계산에 쓰는 4대보험 요율 확인, 사업장별 산재보험료율, 보수월액·공단 고지 금액을 관리해요" />
+      <PageHead title="4대보험 관리" sub="4대보험 요율 확인, 사업장별 산재보험료율, 보수월액·공단 고지 금액, 예수금을 관리해요" />
       <Card i={1}>
         <CardHead title={<Segmented small options={TABS} value={tab} onChange={setTab} label="4대보험 탭" />} />
         {tab === '요율' ? <RatesTab api={api} today={today} />
           : tab === '산재보험료율' ? <AccidentTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
-            : <NoticeTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />}
+            : tab === '보수월액·고지 금액' ? <NoticeTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
+              : <LedgerTab api={api} toast={toast} canWrite={canWrite} today={today} />}
       </Card>
     </>
   );
@@ -397,6 +398,126 @@ function NoticeTab({ api, toast, canWrite, canDelete, today }: {
           </div>
         </div>
       </Modal>
+    </div>
+  );
+}
+
+const STAGE_TEXT: Record<string, string> = { INPUT: '입력', CALCULATED: '계산', CONFIRMED: '확정', PAID: '지급' };
+const signed = (n: number) => `${n > 0 ? '+' : ''}${n.toLocaleString('ko-KR')}원`;
+
+function LedgerTab({ api, toast, canWrite, today }: {
+  api: SocialInsuranceApi; toast: (text: string) => void; canWrite: boolean; today: string;
+}) {
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [data, setData] = useState<Ledger | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [edit, setEdit] = useState<Record<string, { total: string; memo: string }>>({});
+  const [busy, setBusy] = useState(false);
+  const fill = (d: Ledger) => {
+    setData(d);
+    setEdit(Object.fromEntries(d.rows.map((r) => [r.insurance, { total: r.noticeTotal == null ? '' : String(r.noticeTotal), memo: r.memo ?? '' }])));
+  };
+  useEffect(() => {
+    let alive = true;
+    setError(null);
+    api.ledger(month).then((d) => { if (alive) fill(d); }, (e) => { if (alive) setError(errText(e, '예수금을 불러오지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, month]);
+  const save = async () => {
+    if (!data) return;
+    const rows = data.rows.map((r) => {
+      const t = (edit[r.insurance]?.total ?? '').replace(/[^0-9]/g, '');
+      return { insurance: r.insurance, noticeTotal: t === '' ? null : Number(t), memo: edit[r.insurance]?.memo.trim() || null };
+    });
+    setBusy(true);
+    try {
+      fill(await api.saveRemits(month, rows));
+      toast(`${month} 공단 고지 총액을 저장했어요`);
+    } catch (e) {
+      setError(errText(e, '저장하지 못했어요'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const excluded = data?.runs.filter((r) => !r.included) ?? [];
+  return (
+    <div className="section-stack">
+      <p className="muted sm" role="note">
+        귀속월 급여대장(확정·지급 단계 급여 차수)의 근로자 공제 + 회사 부담 합계에서 공단 고지 총액을 빼 차액을 봐요. 양수는 더 떼어 둔 돈,
+        음수는 모자란 돈이에요. 잔액은 고지 총액을 넣은 달들의 차액을 이 달까지 더한 값이에요(고지 총액을 넣지 않은 달은 더하지 않아요).
+      </p>
+      <div className="form__row">
+        <label className="field"><span className="field__label">귀속월</span>
+          <MonthField value={month} onChange={(v) => v && setMonth(v)} aria-label="예수금 귀속월" /></label>
+      </div>
+      {error && <p className="badge badge--red" role="alert">{error}</p>}
+      {data && (
+        <>
+          <p className="sm" aria-label="포함 급여 차수">
+            포함한 급여 차수: {data.runs.filter((r) => r.included).map((r) => r.runName).join(', ') || '없음'}
+            {excluded.length > 0 && <span className="muted"> · 확정 전이라 뺀 차수 {excluded.map((r) => `${r.runName}(${STAGE_TEXT[r.stage] ?? r.stage})`).join(', ')}</span>}
+          </p>
+          {data.rows.length === 0 ? <p className="muted code-empty">{month} 급여대장 보험 금액이 없어요</p> : (
+            <div className="table-wrap">
+              <table className="code-table table--scroll" aria-label="예수금">
+                <thead><tr><th>보험</th><th>근로자 공제</th><th>회사 부담</th><th>합계</th><th>공단 고지 총액</th><th>차액</th><th>이월</th><th>잔액</th><th>메모</th></tr></thead>
+                <tbody>
+                  {data.rows.map((r) => (
+                    <tr key={r.insurance}>
+                      <td className="table__main">{INSURANCE_LABEL[r.insurance]}</td>
+                      <td className="num">{won(r.employee)}</td>
+                      <td className="num">{won(r.employer)}</td>
+                      <td className="num"><b>{won(r.total)}</b></td>
+                      <td>
+                        {canWrite ? (
+                          <input className="input input--sm" inputMode="numeric" aria-label={`${INSURANCE_LABEL[r.insurance]} 고지 총액`}
+                            value={edit[r.insurance]?.total ?? ''} placeholder={r.uploadedNotice != null ? String(r.uploadedNotice) : '고지 총액'}
+                            onChange={(e) => setEdit({ ...edit, [r.insurance]: { ...edit[r.insurance], total: e.target.value.replace(/[^0-9]/g, '') } })} />
+                        ) : r.noticeTotal != null ? won(r.noticeTotal) : '—'}
+                        {r.uploadedNotice != null && <span className="muted sm"> 업로드 합계 {won(r.uploadedNotice)}</span>}
+                      </td>
+                      <td className="num">{r.diff == null ? '—' : <span className={r.diff < 0 ? 'text-danger' : undefined}>{signed(r.diff)}</span>}</td>
+                      <td className="num">{signed(r.carriedBefore)}</td>
+                      <td className="num"><b>{signed(r.balance)}</b></td>
+                      <td>
+                        {canWrite ? <input className="input input--sm" maxLength={200} aria-label={`${INSURANCE_LABEL[r.insurance]} 메모`}
+                          value={edit[r.insurance]?.memo ?? ''} onChange={(e) => setEdit({ ...edit, [r.insurance]: { ...edit[r.insurance], memo: e.target.value } })} />
+                          : r.memo ?? ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {canWrite && data.rows.length > 0 && (
+            <Actions primary={<button type="button" className="btn btn--primary" disabled={busy} onClick={() => void save()}>고지 총액 저장</button>} />
+          )}
+          {data.costCenters.length > 0 && (
+            <section aria-label="코스트센터별" className="section-stack">
+              <h3>코스트센터별</h3>
+              <p className="muted sm">사원의 귀속월 말일 소속 부서의 코스트센터로 나눴어요. 부서에 코스트센터가 없으면 미지정이에요(조직도에서 붙여요).</p>
+              <div className="table-wrap">
+                <table className="code-table table--scroll" aria-label="코스트센터별 예수금">
+                  <thead><tr><th>코스트센터</th><th>보험</th><th>인원</th><th>근로자 공제</th><th>회사 부담</th><th>합계</th></tr></thead>
+                  <tbody>
+                    {data.costCenters.map((c) => (
+                      <tr key={`${c.code ?? ''}|${c.insurance}`}>
+                        <td>{c.name}{c.code && <span className="muted sm"> {c.code}</span>}</td>
+                        <td>{INSURANCE_LABEL[c.insurance]}</td>
+                        <td>{c.empCount}명</td>
+                        <td className="num">{won(c.employee)}</td>
+                        <td className="num">{won(c.employer)}</td>
+                        <td className="num"><b>{won(c.employee + c.employer)}</b></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+        </>
+      )}
     </div>
   );
 }

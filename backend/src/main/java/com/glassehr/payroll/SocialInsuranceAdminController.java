@@ -57,6 +57,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>/api/social-insurance/bases/import/{template|preview|confirm|batches} — 보수월액(신고 기준 금액)·자격 일괄 업로드</li>
  *   <li>GET·DELETE /api/social-insurance/notices?month= — 귀속월 공단 고지 금액(합계·사원별)과 공제 방식, 귀속월째 지우기</li>
  *   <li>/api/social-insurance/notices/import/{template|preview|confirm|batches} — 공단 고지 금액 업로드</li>
+ *   <li>GET /api/social-insurance/ledger?month= — 예수금(급여대장 합계·고지 총액·차액·잔액, 코스트센터별) · PUT /ledger/remits?month= 고지 총액 저장</li>
  * </ul>
  */
 @RestController
@@ -74,10 +75,13 @@ public class SocialInsuranceAdminController {
 
     private final PrivacyAccessLogger privacyLog;
 
+    private final InsuranceLedgerService ledger;
+
     public SocialInsuranceAdminController(SocialInsuranceAdminService service, DataImportService imports,
             PayInsuranceBaseImportTarget baseImport, PayInsuranceNoticeImportTarget noticeImport,
-            PrivacyAccessLogger privacyLog) {
+            PrivacyAccessLogger privacyLog, InsuranceLedgerService ledger) {
         this.privacyLog = privacyLog;
+        this.ledger = ledger;
         this.service = service;
         this.imports = imports;
         this.baseImport = baseImport;
@@ -183,5 +187,20 @@ public class SocialInsuranceAdminController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable long id, AuthUser user) {
         service.deleteAccident(user, id);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/ledger")
+    public ResponseEntity<InsuranceLedgerService.LedgerView> ledger(
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month, AuthUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ledger.view(user, month));
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PutMapping("/ledger/remits")
+    public InsuranceLedgerService.LedgerView saveRemits(@RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
+            @RequestBody List<InsuranceLedgerService.RemitRequest> body, AuthUser user) {
+        return ledger.saveRemits(user, month, body);
     }
 }

@@ -39,7 +39,19 @@ export interface NoticeRow {
 export interface Notices { month: string; mode: number; totals: NoticeTotal[]; rows: NoticeRow[] }
 export { INSURANCE_LABEL };
 
+/** 예수금(2026-12-27). diff = 급여대장 합계 − 고지 총액(고지 총액이 없으면 null). balance = 이월 + 이번 달 차액. */
+export interface LedgerRow {
+  insurance: InsuranceKind; employee: number; employer: number; total: number; noticeTotal: number | null;
+  uploadedNotice: number | null; diff: number | null; carriedBefore: number; balance: number; memo: string | null;
+}
+export interface LedgerCc { code: string | null; name: string; insurance: InsuranceKind; empCount: number; employee: number; employer: number }
+export interface LedgerRun { runId: number; runName: string; stage: string; included: boolean }
+export interface Ledger { month: string; runs: LedgerRun[]; rows: LedgerRow[]; costCenters: LedgerCc[] }
+export interface RemitSave { insurance: InsuranceKind; noticeTotal: number | null; memo: string | null }
+
 export interface SocialInsuranceApi {
+  ledger(month: string): Promise<Ledger>;
+  saveRemits(month: string, rows: RemitSave[]): Promise<Ledger>;
   notices(month: string): Promise<Notices>;
   deleteNoticeMonth(month: string): Promise<{ deleted: number }>;
   /** 보수월액(신고 기준 금액)·자격 일괄 업로드 */
@@ -81,6 +93,8 @@ const body = (s: AccidentSave) => ({
 export const httpSocialInsuranceApi: SocialInsuranceApi = {
   notices: (month) => call('GET', `/social-insurance/notices?month=${encodeURIComponent(month)}`),
   deleteNoticeMonth: (month) => call('DELETE', `/social-insurance/notices?month=${encodeURIComponent(month)}`),
+  ledger: (month) => call('GET', `/social-insurance/ledger?month=${encodeURIComponent(month)}`),
+  saveRemits: (month, rows) => call('PUT', `/social-insurance/ledger/remits?month=${encodeURIComponent(month)}`, rows),
   baseImports: importApiAt('/social-insurance/bases/import', 'insurance-base-import-template.csv'),
   noticeImports: importApiAt('/social-insurance/notices/import', 'insurance-notice-import-template.csv'),
   rates: (date) => call('GET', `/social-insurance/rates?date=${encodeURIComponent(date)}`),
@@ -124,7 +138,34 @@ export function createMockSocialInsuranceApi(): SocialInsuranceApi {
     batches: async () => [],
     undo: async () => { throw new Error('되돌리지 않아요'); },
   });
+  let remits: (RemitSave & { month: string })[] = [];
+  const ledgerOf = (month: string): Ledger => {
+    const base: Record<string, [number, number]> = { NATIONAL_PENSION: [120_000, 120_000], HEALTH: [170_000, 170_000] };
+    const rows: LedgerRow[] = (Object.keys(base) as InsuranceKind[]).map((k) => {
+      const [employee, employer] = base[k];
+      const r = remits.find((x) => x.month === month && x.insurance === k);
+      const total = employee + employer;
+      const diff = r && r.noticeTotal != null ? total - r.noticeTotal : null;
+      return { insurance: k, employee, employer, total, noticeTotal: r?.noticeTotal ?? null, uploadedNotice: null, diff, carriedBefore: 0, balance: diff ?? 0, memo: r?.memo ?? null };
+    });
+    return {
+      month, rows,
+      runs: [{ runId: 1, runName: `${month} 정기급여(예시)`, stage: 'CONFIRMED', included: true }],
+      costCenters: [
+        { code: 'CC100', name: '경영지원(예시)', insurance: 'HEALTH', empCount: 1, employee: 90_000, employer: 90_000 },
+        { code: null, name: '미지정', insurance: 'HEALTH', empCount: 1, employee: 80_000, employer: 80_000 },
+      ],
+    };
+  };
   return {
+    ledger: async (month) => ledgerOf(month),
+    saveRemits: async (month, rows) => {
+      for (const r of rows) {
+        if (r.noticeTotal != null && (!Number.isInteger(r.noticeTotal) || r.noticeTotal < 0)) throw new Error('고지 총액은 0 이상 원 단위로 넣어 주세요');
+        remits = [...remits.filter((x) => !(x.month === month && x.insurance === r.insurance)), ...(r.noticeTotal == null ? [] : [{ ...r, month }])];
+      }
+      return ledgerOf(month);
+    },
     notices: async (month) => {
       const rows = notices.filter((n) => n.month === month).map((n) => ({ noticeId: n.noticeId, empId: n.empId, empNo: n.empNo, empName: n.empName, insurance: n.insurance, employeeAmount: n.employeeAmount, employerAmount: n.employerAmount }));
       const totals = new Map<InsuranceKind, NoticeTotal>();
