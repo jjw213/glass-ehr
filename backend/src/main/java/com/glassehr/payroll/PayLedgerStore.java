@@ -13,7 +13,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * 급여대장 확정본(V146 pay_ledger_confirm·pay_ledger_emp·pay_ledger_line)과 대장에 필요한 이름 조회(#420).
+ * 급여대장 확정본(V149 pay_ledger_confirm·pay_ledger_emp·pay_ledger_line)과 대장에 필요한 이름 조회(#420).
  * 확정본은 넣기와 읽기만 있다 — 고치거나 지우는 메서드를 두지 않는다(설계 8.3 "확정 뒤 행은 고치지 않는다").
  * 모든 조회에 법인 조건을 붙인다.
  */

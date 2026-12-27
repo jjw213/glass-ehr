@@ -3,6 +3,7 @@ import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead, Segmented, ToggleLine } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { PayOpeningCard } from '../components/PayOpeningCard';
+import { PayLedgerPanel } from '../components/PayLedgerPanel';
 import { payOpeningApi } from '../api/payOpening';
 import {
   CALCULABLE, CALC_MODE_LABEL, INSURANCE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
@@ -45,7 +46,7 @@ export function PayRunsPage() {
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-const TABS = ['대상자', '점검', '계산 결과', '단계 이력'] as const;
+const TABS = ['대상자', '점검', '계산 결과', '급여대장', '단계 이력'] as const;
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 type Tab = typeof TABS[number];
 const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
@@ -374,6 +375,8 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
                 })}
               </div>
             ))}
+            {/* #420: 급여대장(사원 × 항목, 합계·점검·확정본). 탭을 열 때만 불러온다(금액 조회 로그). */}
+            {tab === '급여대장' && <PayLedgerPanel api={api} runId={s.runId} reloadKey={calcReload} toast={toast} />}
             {tab === '단계 이력' && (s.history.length === 0 ? <p className="muted code-empty">아직 단계를 바꾼 적이 없어요</p> : (
               <div className="table-wrap">
                 <table className="code-table table--cards" aria-label="단계 이력">

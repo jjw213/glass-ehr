@@ -1748,3 +1748,6 @@ fieldset.field > legend { margin-bottom: 7px; }
 .code-table.table--scroll { display: table; overflow: visible; }
 .table--scroll th, .table--scroll td { white-space: nowrap; }
 .table--scroll td.wrap { white-space: normal; min-width: 160px; max-width: 320px; }
+/* 눌러서 상세를 여는 표 행(#420 급여대장) */
+tr.row-click { cursor: pointer; }
+tr.row-click:hover, tr.row-click:focus-visible { background: rgba(255, 255, 255, 0.06); outline: none; }

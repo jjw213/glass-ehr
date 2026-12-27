@@ -18,7 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Oracle 실DB에서 V146 급여대장 확정본 저장·읽기(#420)를 검증한다. 실행 조건: {@code ORACLE_IT=true}.
+ * Oracle 실DB에서 V149 급여대장 확정본 저장·읽기(#420)를 검증한다. 실행 조건: {@code ORACLE_IT=true}.
  * 가짜 법인·사원·귀속월(2099년)이며 각 테스트는 롤백한다. 금액은 시험용 가짜 값이다.
  */
 @SpringBootTest

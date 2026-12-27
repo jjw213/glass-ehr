@@ -63,6 +63,8 @@ CREATE TABLE pay_ledger_emp (
     employer_amount    NUMBER(15)         NOT NULL,
 
     CONSTRAINT pk_pay_ledger_emp PRIMARY KEY (enter_cd, run_id, confirm_no, emp_id),
+    CONSTRAINT ck_pay_ledger_emp_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_ledger_emp_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_ledger_emp_confirm FOREIGN KEY (enter_cd, run_id, confirm_no)
         REFERENCES pay_ledger_confirm (enter_cd, run_id, confirm_no),
     CONSTRAINT ck_pay_ledger_emp_sum CHECK (net = gross - deduction_total)
@@ -84,6 +86,8 @@ CREATE TABLE pay_ledger_line (
     basis_text  VARCHAR2(1000 CHAR),
 
     CONSTRAINT pk_pay_ledger_line PRIMARY KEY (enter_cd, run_id, confirm_no, emp_id, seq),
+    CONSTRAINT ck_pay_ledger_line_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_ledger_line_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_ledger_line_emp FOREIGN KEY (enter_cd, run_id, confirm_no, emp_id)
         REFERENCES pay_ledger_emp (enter_cd, run_id, confirm_no, emp_id)
 );
