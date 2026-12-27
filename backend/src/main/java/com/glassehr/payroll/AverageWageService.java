@@ -94,7 +94,7 @@ public class AverageWageService {
         this.codes = codes;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
     public Proposal propose(String enterCd, long empId, LocalDate occurrenceDate) {
         PayEmpInfoStore.Emp emp = employee(enterCd, empId);
         List<SuggestedExclusion> suggested = suggestExclusions(enterCd, emp, occurrenceDate);
@@ -114,7 +114,7 @@ public class AverageWageService {
         return new Proposal(p, wages, bonuses, suggested, List.copyOf(issues));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
     public Result calculate(String enterCd, long empId, Request req) {
         return calculate(enterCd, empId, req, null);
     }

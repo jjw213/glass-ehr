@@ -45,7 +45,7 @@ describe('OrgChart', () => {
   const deptButton = (name: string) => item(name)!.querySelector<HTMLButtonElement>('.org-node__main')!;
   const buttonByText = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(text))!;
 
-  async function mount({ role = 'EMPLOYEE' as Role, mobile = false, api = createMockOrgApi() as OrgApi, screens = undefined as Record<string, string[]> | undefined } = {}) {
+  async function mount({ role = 'EMPLOYEE' as Role, mobile = false, api = createMockOrgApi(() => TODAY) as OrgApi, screens = undefined as Record<string, string[]> | undefined } = {}) {
     const toast = vi.fn();
     await act(async () => { root.render(<OrgChart api={api} codes={createMockCodeApi()} role={role} screens={screens} toast={toast} mobile={mobile} today={TODAY} />); });
     await flush();
@@ -193,6 +193,45 @@ describe('OrgChart', () => {
     expect(childNames('개발본부(예시)')).toEqual(['개발1팀(예시)', '개발2팀(예시)', '개발3팀']);
     expect(count(10)).toBe('0명');
     expect((await api.tree(TODAY)).roots.find((r) => r.deptId === 5)!.children).toHaveLength(3);
+  });
+
+  it('부서에 사업장·코스트센터를 붙이면 트리와 부서원 패널에 보이고 하위 부서 추가는 상위 값을 기본으로 둔다', async () => {
+    const { api, toast } = await mount({ role: 'HR' });
+    await act(async () => { deptButton('개발본부(예시)').click(); });
+    expect($('[aria-label="사업장·코스트센터"]')!.textContent).toContain('사업장 없음');
+    await act(async () => { buttonByText('사업장·코스트센터 변경').click(); });
+    const selects = host.querySelectorAll<HTMLSelectElement>('.modal select');
+    await act(async () => { choose(selects[0], 'S02'); choose(selects[1], 'CC200'); });
+    await act(async () => { $<HTMLFormElement>('.modal form')!.requestSubmit(); });
+    await flush();
+    await flush();
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining('사업장·코스트센터를'));
+    expect(item('개발본부(예시)')!.querySelector('.org-node__refs')!.textContent).toBe('공장(예시) · 개발(예시)');
+    const v = (await api.tree('2099-01-01')).roots.flatMap((r) => [r, ...r.children]).find((n) => n.deptId === 5)!;
+    expect(v.costCenterCode).toBe('CC200');
+    const row = Array.from(host.querySelectorAll('tbody tr')).find((tr) => tr.textContent?.includes('CC200'));
+    expect(row?.querySelector('[data-label="지금 쓰는 부서"]')?.textContent).toBe('1개');
+
+    await act(async () => { label('개발본부(예시) 하위 부서 추가')!.click(); });
+    const sel = host.querySelectorAll<HTMLSelectElement>('.modal select');
+    expect(sel[1].value).toBe('S02');
+    expect(sel[2].value).toBe('CC200');
+  });
+
+  it('코스트센터를 추가하고, 부서가 쓰는 코스트센터는 지우지 못한다', async () => {
+    const { toast } = await mount({ role: 'HR' });
+    const table = () => $('[aria-label="코스트센터 목록"]')!;
+    expect(table().textContent).toContain('경영지원(예시)');
+    await act(async () => { buttonByText('코스트센터 추가').click(); });
+    const form = $<HTMLFormElement>('form[aria-label="코스트센터"]')!;
+    const inputs = form.querySelectorAll<HTMLInputElement>('input.input');
+    await act(async () => { type(inputs[0], 'cc-300'); type(inputs[1], '영업'); });
+    expect(inputs[0].value).toBe('CC-300');
+    await act(async () => { form.requestSubmit(); });
+    await flush();
+    await flush();
+    expect(toast).toHaveBeenCalledWith('영업 코스트센터를 저장했어요');
+    expect(table().textContent).toContain('CC-300');
   });
 
   it('잘못된 입력·서버 거부는 폼에 오류로 보인다', async () => {

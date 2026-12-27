@@ -15,8 +15,19 @@ import com.glassehr.tenant.TenantModules;
 import com.glassehr.workperiod.WorkPeriodKind;
 import com.glassehr.workperiod.WorkPeriodService;
 import com.glassehr.workperiod.WorkPeriodService.PeriodView;
+import com.glassehr.dataimport.DataImportService;
+import com.glassehr.dataimport.DataImportService.Confirmed;
+import com.glassehr.dataimport.DataImportService.Preview;
+import com.glassehr.dataimport.ImportBatchStore.BatchView;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 /**
  * 급여 입력 원장 API(#216, docs/common-parts-design.md 3장). 월은 YYYY-MM, 법인은 세션에서만. 급여 월 단계를 다루는
@@ -35,6 +47,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>POST /api/payroll-inputs/{id}/cancel — 취소(사유 필수, 마감된 귀속월이면 409)</li>
  *   <li>POST /api/payroll-inputs/{month}/comp-leave-expired — 보상휴가 기한 경과 미사용분 반영</li>
  *   <li>POST /api/payroll-inputs/{month}/annual-leave-unused — 연차 미사용 일수 반영(#426)</li>
+ *   <li>/api/payroll-inputs/import/{template|preview|confirm|batches|batches/{id}/undo} — 원장 일괄 업로드(2026-12-27, 출처 FILE)</li>
  * </ul>
  * 근태 연장·야간·휴일 분은 근태 월 마감(REVIEW → CLOSED) 때 자동으로 들어간다.
  * 화면 권한은 급여 입력 원장(payrollInputs, #250). 조회·수기 입력·보상휴가 반영은 HTTP 메서드대로, 취소는 기록을 무효로
@@ -48,10 +61,57 @@ public class PayrollInputController {
 
     private final PayrollInputService service;
     private final WorkPeriodService periods;
+    private final DataImportService imports;
+    private final PayrollInputImportTarget importTarget;
 
-    public PayrollInputController(PayrollInputService service, WorkPeriodService periods) {
+    public PayrollInputController(PayrollInputService service, WorkPeriodService periods, DataImportService imports,
+            PayrollInputImportTarget importTarget) {
         this.service = service;
         this.periods = periods;
+        this.imports = imports;
+        this.importTarget = importTarget;
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/import/template")
+    public ResponseEntity<byte[]> importTemplate() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(importTarget.templateFileName()).build().toString())
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(imports.template(importTarget));
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @Screen(value = "payrollInputs", action = ScreenAction.WRITE)
+    @PostMapping(value = "/import/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<Preview> importPreview(@RequestParam("file") MultipartFile file, AuthUser user)
+            throws IOException {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(imports.preview(importTarget, user.enterCd(), file.getBytes()));
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "payrollInputs", action = ScreenAction.WRITE)
+    @PostMapping(value = "/import/confirm", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public Confirmed importConfirm(@RequestParam("file") MultipartFile file, AuthUser user) throws IOException {
+        return imports.confirm(importTarget, user.enterCd(), file.getBytes(), file.getOriginalFilename(), user.toActor());
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/import/batches")
+    public List<BatchView> importBatches(AuthUser user) {
+        return imports.batches(importTarget, user.enterCd());
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "payrollInputs", action = ScreenAction.DELETE)
+    @PostMapping("/import/batches/{batchId:[0-9]+}/undo")
+    public BatchView importUndo(@PathVariable long batchId, AuthUser user) {
+        return imports.undo(importTarget, user.enterCd(), batchId, user.toActor());
     }
 
     /**

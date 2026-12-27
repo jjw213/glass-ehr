@@ -138,6 +138,8 @@ public final class ScreenCatalog {
             s("payEmpInfo", "사원 급여 정보", "급여정보", TenantModules.PAYROLL, false, r("", "PAYROLL_CLOSE", null)),
             // 급여 차수와 단계(#416). 행은 V131
             s("payRuns", "급여 차수", "급여차수", TenantModules.PAYROLL, false, r("", "PAYROLL_CLOSE", null)),
+            // 4대보험 관리(요율 조회·사업장 산재 요율, 2026-12-27). 행은 V146
+            s("socialInsurance", "4대보험 관리", "4대보험", TenantModules.PAYROLL, false, r("", "PAYROLL_CLOSE", null)),
             s("approvals", "전자결재", "결재", TenantModules.APPROVAL, false, OPEN),
             s("formRequests", "신청서", "신청서", TenantModules.APPROVAL, false, OPEN),
             s("forms", "신청서 양식 관리", "양식", TenantModules.APPROVAL, false, r("HR,ADMIN", "CODE_WRITE", Permission.CODE_WRITE)),

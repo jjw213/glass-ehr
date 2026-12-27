@@ -441,4 +441,41 @@ class OrgDeptServiceTest {
         assertThat(DeptChangeType.of(base, new OrgDeptHist.DeptAttrs("나", 1L, null, 0))).isEqualTo(DeptChangeType.RENAME);
         assertThat(DeptChangeType.of(base, new OrgDeptHist.DeptAttrs("가", 1L, 5L, 0))).isEqualTo(DeptChangeType.UPDATE);
     }
+
+    // ---------------------------------------------------------------- 사업장·코스트센터(V148)
+
+    @Test
+    void 부서에_사업장과_코스트센터를_붙이면_조직도에_보이고_그것만_바꾸면_UPDATE_이력이다() {
+        CostCenterStore refs = mock(CostCenterStore.class);
+        when(refs.siteUsable(E, "S01")).thenReturn(true);
+        when(refs.usable(E, "CC100")).thenReturn(true);
+        when(refs.usable(E, "CC200")).thenReturn(true);
+        service.setRefs(refs);
+        long id = service.create(E, new DeptCreateRequest("HQ", "본사", null, null, 0, D0, null, "S01", "CC100")).deptId();
+        DeptNode n = service.tree(E, D0).roots().get(0);
+        assertThat(n.siteCode()).isEqualTo("S01");
+        assertThat(n.costCenterCode()).isEqualTo("CC100");
+
+        DeptView v = service.change(E, id, new DeptChangeRequest("본사", null, null, 0, D0.plusMonths(1), null, "S01", " CC200 "));
+        assertThat(v.changeType()).isEqualTo(DeptChangeType.UPDATE);
+        assertThat(v.costCenterCode()).isEqualTo("CC200");
+        assertThat(service.tree(E, D0).roots().get(0).costCenterCode()).isEqualTo("CC100");
+    }
+
+    @Test
+    void 새로_고른_사업장_코스트센터는_사용_중이어야_하고_그대로_둔_값은_사용_안_함이어도_된다() {
+        CostCenterStore refs = mock(CostCenterStore.class);
+        when(refs.siteUsable(E, "S01")).thenReturn(true);
+        when(refs.usable(E, "CC100")).thenReturn(true);
+        service.setRefs(refs);
+        long id = service.create(E, new DeptCreateRequest("HQ", "본사", null, null, 0, D0, null, "S01", "CC100")).deptId();
+        expectStatus(() -> service.create(E, new DeptCreateRequest("X1", "가짜", null, null, 0, D0, null, "S09", null)),
+                HttpStatus.BAD_REQUEST, m -> assertThat(m).contains("사업장"));
+        expectStatus(() -> service.change(E, id, new DeptChangeRequest("본사", null, null, 0, D0.plusDays(1), null, "S01", "OFF")),
+                HttpStatus.BAD_REQUEST, m -> assertThat(m).contains("코스트센터"));
+        // CC100 을 사용 안 함으로 바꾼 뒤에도 이름만 바꾸는 변경은 된다
+        when(refs.usable(E, "CC100")).thenReturn(false);
+        assertThat(service.change(E, id, new DeptChangeRequest("본사2", null, null, 0, D0.plusDays(2), null, "S01", "CC100"))
+                .name()).isEqualTo("본사2");
+    }
 }

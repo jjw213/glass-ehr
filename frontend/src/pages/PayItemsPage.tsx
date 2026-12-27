@@ -8,6 +8,8 @@ import {
 import { seoulToday } from '../api/employees';
 import { canManagePayrollInputs, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
+import { bonusRuleApi, type BonusRuleApi } from '../api/bonusRules';
+import { BonusRuleTab } from './BonusRuleTab';
 
 /**
  * 급여관리 > 급여항목 관리 (#297). 서버 `/api/pay-items` 와 같은 PAYROLL_CLOSE 권한 + 화면 권한(payItems). 서버가 다시 막는다.
@@ -26,12 +28,12 @@ export function PayItemsPage() {
       </>
     );
   }
-  return <PayItemManager api={payItemApi} toast={toast}
+  return <PayItemManager api={payItemApi} bonusApi={bonusRuleApi} toast={toast}
     canWrite={canScreen(me.screens, 'payItems', 'WRITE')} canDelete={canScreen(me.screens, 'payItems', 'DELETE')} />;
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-const TABS = ['급여항목', '비과세 종류'] as const;
+const TABS = ['급여항목', '상여 규칙', '비과세 종류'] as const;
 type Tab = typeof TABS[number];
 const KIND_FILTER = ['전체', '지급', '공제'] as const;
 type KindFilter = typeof KIND_FILTER[number];
@@ -49,8 +51,8 @@ interface Editing { id: number | null; form: PayItemSave; newVersion: boolean }
 
 const flags = (i: PayItem) => [i.insurance && '4대보험', i.ordinaryWage && '통상임금', i.averageWage && '평균임금'].filter(Boolean).join(' · ') || '—';
 
-export function PayItemManager({ api, toast, canWrite = true, canDelete = true, asOf }: {
-  api: PayItemApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; asOf?: string;
+export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelete = true, asOf }: {
+  api: PayItemApi; bonusApi?: BonusRuleApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; asOf?: string;
 }) {
   const [items, setItems] = useState<PayItem[] | null>(null);
   const [kinds, setKinds] = useState<NontaxKind[]>([]);
@@ -141,7 +143,7 @@ export function PayItemManager({ api, toast, canWrite = true, canDelete = true, 
       <PageHead title="급여항목 관리" sub="지급·공제 항목과 과세 구분·4대보험·통상임금·평균임금 포함 여부를 적용 기간별로 관리해요" />
       <Card i={1}>
         <CardHead
-          title={<Segmented small options={TABS} value={tab} onChange={setTab} label="급여항목 탭" />}
+          title={<Segmented small options={bonusApi ? TABS : TABS.filter((t) => t !== '상여 규칙')} value={tab} onChange={setTab} label="급여항목 탭" />}
           right={
             <Actions primary={canWrite && tab === '급여항목' && <button type="button" className="btn btn--primary" disabled={busy} onClick={openNew}><LuPlus /> 신규 등록</button>}>
               <button type="button" className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로고침"><LuRefreshCw /></button>
@@ -188,6 +190,8 @@ export function PayItemManager({ api, toast, canWrite = true, canDelete = true, 
               </div>
             )}
           </div>
+        ) : tab === '상여 규칙' && bonusApi ? (
+          <BonusRuleTab api={bonusApi} items={items ?? []} toast={toast} canWrite={canWrite} canDelete={canDelete} reload={reload} />
         ) : (
           <div className="section-stack">
             <p className="muted sm" role="note">비과세 종류와 한도는 법령 기준값(기준일 {day})에서 읽어요. 급여항목은 이 중 하나를 명시적으로 고른 경우만 비과세예요.</p>
@@ -277,7 +281,7 @@ export function PayItemManager({ api, toast, canWrite = true, canDelete = true, 
                 {f.calcMethod !== 'INPUT' && f.calcMethod !== 'PREMIUM' && (
                   <ToggleLine checked={f.prorate} onChange={(v) => set({ prorate: v })} label="중도 입·퇴사·무급 휴직 일할" />
                 )}
-                <p className="muted sm">가산수당은 원장의 분 × 통상시급 × 법정 가산율로 계산해요. 원장 금액·가산수당은 그 달 원장에 입력이 없으면 경고를 띄워요.</p>
+                <p className="muted sm">가산수당은 원장의 분 × 통상시급 × 법정 가산율로 계산해요. 원장 금액·가산수당은 그 달 원장에 입력이 없으면 0으로 보고 계산 결과의 확인 사항에 남겨요. 원장 금액 항목은 상여 규칙 탭에서 지급월·지급률을 정할 수 있어요.</p>
               </>
             )}
             <label className="field">

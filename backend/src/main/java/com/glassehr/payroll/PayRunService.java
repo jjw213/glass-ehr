@@ -353,6 +353,8 @@ public class PayRunService {
      * 조건은 귀속월 말일에 보고, 월 중 퇴사자는 마지막 재직일(퇴사일 전날, 입사일보다 이르면 입사일)에 본다.
      * 입사·퇴사·휴직(귀속월과 겹치는 휴직 기간)은 표시만 한다(일할 계산은 계산 이슈, 설계 4.3 D5).
      */
+    static final int LEAVE_NAMES_MAX = 10;
+
     private void loadTargets(String enterCd, Run run) {
         YearMonth month = run.payMonth();
         LocalDate first = month.atDay(1);
@@ -415,7 +417,7 @@ public class PayRunService {
         TargetRule rule = run.targetRule() == null ? null : targets.fromJson(run.targetRule());
         return new RunView(run.runId(), run.payMonth(), run.runSeq(), run.runKind(), run.runName(), run.payDate(),
                 run.calcMode(), run.stage(), STAGES, INPUT.equals(run.stage()), rule, run.targetsLoadedAt(),
-                views.size(), views, checks(enterCd, run, rows), history(enterCd, run));
+                views.size(), views, checks(enterCd, run, rows, views), history(enterCd, run));
     }
 
     /** 단계 이력(최근 순). 정기 차수는 급여 월(work_period_hist) 이력, 상여·기타는 pay_run_hist. */
@@ -430,11 +432,28 @@ public class PayRunService {
         return out;
     }
 
+    /** 점검에 보일 휴직자: 이름(사번, 귀속월과 겹치는 휴직 기간). 많으면 앞 10명과 '외 N명'(2026-12-27 사용자 요청). */
+    private String leaveNames(String enterCd, YearMonth month, List<TargetView> onLeave) {
+        Map<Long, List<LeavePeriodView>> periods = appointments.leavePeriods(enterCd, month.atDay(1), month.atEndOfMonth())
+                .stream().collect(Collectors.groupingBy(LeavePeriodView::empId));
+        List<String> names = new ArrayList<>();
+        for (TargetView t : onLeave.subList(0, Math.min(LEAVE_NAMES_MAX, onLeave.size()))) {
+            String span = periods.getOrDefault(t.empId(), List.of()).stream().map(p -> {
+                LocalDate end = p.endDate() != null ? p.endDate() : p.plannedEndDate();
+                return p.startDate() + "~" + (end == null ? "" : end.toString());
+            }).collect(Collectors.joining(", "));
+            names.add((t.name() == null ? "사원 " + t.empId() : t.name()) + "(" + (t.empNo() == null ? "" : t.empNo() + ", ")
+                    + span + ")");
+        }
+        String text = String.join(", ", names);
+        return onLeave.size() > LEAVE_NAMES_MAX ? text + " 외 " + (onLeave.size() - LEAVE_NAMES_MAX) + "명" : text;
+    }
+
     /**
      * 빠진 정보 점검. 근태를 구독한 고객사는 그 귀속월 근태 월이 마감(CLOSED)되지 않았으면 경고한다(정기 차수 계산은
      * 급여 월 진행이 막는다). 사원 급여 정보·지급 계좌 점검은 그 테이블(설계 2장) 이슈 뒤에 더한다.
      */
-    private List<Check> checks(String enterCd, Run run, List<Target> rows) {
+    private List<Check> checks(String enterCd, Run run, List<Target> rows, List<TargetView> views) {
         List<Check> out = new ArrayList<>();
         if (run.targetsLoadedAt() == null || rows.isEmpty()) {
             out.add(new Check("NO_TARGETS", "BLOCK", "대상자 명단이 비어 있어요"));
@@ -446,8 +465,11 @@ public class PayRunService {
                         run.payMonth() + " 근태 월이 아직 마감되지 않았어요(" + att + ")"));
             }
         }
-        Optional<Long> leave = Optional.of(rows.stream().filter(Target::onLeave).count()).filter(n -> n > 0);
-        leave.ifPresent(n -> out.add(new Check("ON_LEAVE", "WARN", "휴직 기간이 겹치는 대상자가 " + n + "명 있어요")));
+        List<TargetView> onLeave = views.stream().filter(TargetView::onLeave).toList();
+        if (!onLeave.isEmpty()) {
+            out.add(new Check("ON_LEAVE", "WARN", "휴직 기간이 겹치는 대상자가 " + onLeave.size() + "명 있어요: "
+                    + leaveNames(enterCd, run.payMonth(), onLeave)));
+        }
         return out;
     }
 }

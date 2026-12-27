@@ -971,6 +971,45 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V145__pay_result_insurance.sql"))
                     .execute(dataSource);
         }
+        Integer accidentRate = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_ACCIDENT_RATE'", Integer.class);
+        if (accidentRate == null || accidentRate == 0) {
+            // 사업장 산재보험료율·4대보험 관리 화면(2026-12-27)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V146__social_insurance_admin.sql"))
+                    .execute(dataSource);
+        }
+        Integer insuranceNotice = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INSURANCE_NOTICE'", Integer.class);
+        if (insuranceNotice == null || insuranceNotice == 0) {
+            // 공단 고지 금액 공제(2026-12-27)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V147__pay_insurance_notice.sql"))
+                    .execute(dataSource);
+        }
+        Integer costCenter = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'COST_CENTER'", Integer.class);
+        if (costCenter == null || costCenter == 0) {
+            // 코스트센터·부서 사업장/코스트센터(2026-12-27)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V148__cost_center.sql")).execute(dataSource);
+        }
+        Integer remit = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INSURANCE_REMIT'", Integer.class);
+        if (remit == null || remit == 0) {
+            // 4대보험 예수금 관리(2026-12-27)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V149__pay_insurance_remit.sql")).execute(dataSource);
+        }
+        Integer bonusRule = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_BONUS_RULE'", Integer.class);
+        if (bonusRule == null || bonusRule == 0) {
+            // 상여 지급 규칙(2026-12-27)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V150__pay_bonus_rule.sql")).execute(dataSource);
+        }
+        Integer ledgerConfirm = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_LEDGER_CONFIRM'", Integer.class);
+        if (ledgerConfirm == null || ledgerConfirm == 0) {
+            // 급여대장 확정본(#420)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V152__pay_ledger_confirm.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

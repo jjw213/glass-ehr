@@ -29,7 +29,10 @@ import com.glassehr.payroll.PayRunStore.Run;
 import com.glassehr.payroll.PayRunStore.Target;
 import com.glassehr.tenant.EnterSettingKey;
 import com.glassehr.tenant.EnterSettingService;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -207,6 +210,53 @@ class PayLedgerServiceTest {
         when(runs.find(ENTER, 7L)).thenReturn(Optional.of(run("CALCULATED")));
         assertThat(service.ledger(user, 7L, null, null).checks()).extracting(Check::code)
                 .contains("MIN_WAGE_UNCHECKED");
+    }
+
+    /**
+     * 최저임금 시간급 정답은 tests/legal-fixtures/minimum-wage-hourly.csv(Codex 법령 데이터 PR #484, 사람 승인)만 쓴다.
+     * 기준값은 seed/legal_rate_minimum_wage.sql 을 읽어 고르고(시작일 포함·종료일 제외), 지급일을 다음 달 10일로 두어
+     * 12월분을 1월에 지급해도 귀속월(12월) 금액과 비교하는지 본다. 근거: 최저임금법 제10조제1항·제2항.
+     */
+    @Test
+    void 최저임금_점검은_fixture_시간급과_귀속월_말일_기준으로_비교한다() throws IOException {
+        String key = PayLedgerService.MINIMUM_WAGE_HOURLY;
+        List<SocialInsuranceFixtureTest.Rate> seed = SocialInsuranceFixtureTest
+                .seedRates("backend/src/main/resources/db/oracle/seed/legal_rate_minimum_wage.sql").stream()
+                .filter(r -> r.key().equals(key)).toList();
+        when(legalRates.findEffective(eq(key), any())).thenAnswer(inv -> {
+            LocalDate d = inv.getArgument(1);
+            return SocialInsuranceFixtureTest.lookup(seed, d).apply(key)
+                    .map(v -> new LegalRateRow(key, d, null, v, "WON", "시드", null));
+        });
+        when(items.list(ENTER)).thenReturn(List.of(new PayItemStore.Row(1L, "BASE", "BASE", PayItemService.PAY,
+                "TAXABLE", null, true, true, false, true, LocalDate.of(2000, 1, 1), null, "INPUT", null, null, false)));
+        List<String> rows = Files.readAllLines(
+                SocialInsuranceFixtureTest.repoFile("tests/legal-fixtures/minimum-wage-hourly.csv"),
+                StandardCharsets.UTF_8);
+        assertThat(rows).hasSizeGreaterThan(1);
+        for (String row : rows.subList(1, rows.size())) {
+            String[] f = row.substring(1).split("\",\"", -1);
+            LocalDate base = LocalDate.parse(f[0]);
+            long hourly = Long.parseLong(f[1]);
+            assertThat(SocialInsuranceFixtureTest.lookup(seed, base).apply(key).map(BigDecimal::longValueExact))
+                    .as("시드 " + base).contains(hourly);
+            LocalDate payDate = YearMonth.from(base).plusMonths(1).atDay(10);
+            when(runs.find(ENTER, 7L)).thenReturn(Optional.of(new Run(7L, YearMonth.from(base), 1, "REGULAR", "정기",
+                    payDate, "AUTO", "CALCULATED", null, null)));
+            when(settings.value(ENTER, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, payDate)).thenReturn(12_000);
+            when(settings.value(ENTER, EnterSettingKey.PAY_LEDGER_DIFF_PCT, payDate)).thenReturn(30);
+            // 월 기준시간 12,000분(200시간): 사원1은 시간급과 같은 금액(미달 아님), 사원2는 1원 낮은 시간급
+            long same = hourly * 200;
+            long low = (hourly - 1) * 200;
+            when(calc.results(ENTER, 7L)).thenReturn(List.of(result(1L, same, 0L, 0L), result(2L, low, 0L, 0L)));
+            when(calc.items(ENTER, 7L)).thenReturn(List.of(payItem(1L, "BASE", "기본급", same, "월 기본급"),
+                    payItem(2L, "BASE", "기본급", low, "월 기본급")));
+
+            Ledger l = service.ledger(user, 7L, null, null);
+
+            assertThat(l.checks()).extracting(Check::code).as(base.toString()).doesNotContain("MIN_WAGE_UNCHECKED");
+            assertThat(message(l, "MIN_WAGE")).as(base.toString()).contains("E002").doesNotContain("E001");
+        }
     }
 
     @SuppressWarnings("unchecked")

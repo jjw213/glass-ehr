@@ -3,6 +3,7 @@ package com.glassehr.ops;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.glassehr.auth.DemoAccountSeeder;
+import com.glassehr.employee.TenantKeyRepository;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
@@ -53,6 +54,9 @@ class DemoDataOracleTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private TenantKeyRepository tenantKeys;
 
     // SQL*Plus 명령과 COMMIT을 제외하고 기존 시드의 PL/SQL 블록만 테스트 트랜잭션에서 실행한다.
     private void seed(String name, String item) throws IOException {
@@ -109,6 +113,8 @@ class DemoDataOracleTest {
         int payItemStart = payroll.indexOf("INSERT INTO pay_item (");
         jdbc.execute(payroll.substring(payItemStart, payroll.indexOf(';', payItemStart)));
         String tenant = jdbc.queryForObject("SELECT tenant_id FROM enter_company WHERE enter_cd = 'C001'", String.class);
+        // 다른 컨텍스트의 마스터 키로 감싼 키를 쓰지 않도록 이 롤백 트랜잭션에서만 새 키를 발급받는다.
+        tenantKeys.retireActive(tenant);
         // 최근 평일 중 월요일 공휴일을 화요일로 대체한다.
         LocalDate monday = LocalDate.now(ZoneId.of("Asia/Seoul")).minusWeeks(2).with(DayOfWeek.MONDAY);
         jdbc.update("""

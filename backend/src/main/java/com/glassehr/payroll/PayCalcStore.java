@@ -63,7 +63,8 @@ public class PayCalcStore {
         jdbc.update("INSERT INTO pay_result (enter_cd, run_id, emp_id, gross, taxable, nontax, income_tax, local_tax,"
                 + " tax_basis, warning_count, calc_version, calculated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 enterCd, runId, r.empId(), r.gross(), r.taxable(), r.nontax(), tax == null ? null : tax.incomeTax(),
-                tax == null ? null : tax.localTax(), tax == null ? null : cut(tax.basis(), 500), r.warnings().size(),
+                tax == null ? null : tax.localTax(), tax == null ? null : cut(tax.basis(), 500),
+                (int) r.warnings().stream().filter(w -> !w.note()).count(),
                 version, actor);
         int seq = 0;
         for (PayCalcEngine.Line l : r.lines()) {

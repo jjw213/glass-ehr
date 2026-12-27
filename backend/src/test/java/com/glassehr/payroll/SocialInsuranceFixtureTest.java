@@ -39,7 +39,7 @@ class SocialInsuranceFixtureTest {
         }
     }
 
-    private static Path repoFile(String relative) {
+    static Path repoFile(String relative) {
         for (Path base : List.of(Path.of(".."), Path.of("."))) {
             Path p = base.resolve(relative).normalize();
             if (Files.isRegularFile(p)) {
@@ -50,7 +50,12 @@ class SocialInsuranceFixtureTest {
     }
 
     static List<Rate> seedRates() throws IOException {
-        Matcher m = RATE_ROW.matcher(Files.readString(repoFile(SEED), StandardCharsets.UTF_8));
+        return seedRates(SEED);
+    }
+
+    /** legal_rate 시드 SQL 의 insert_period 행을 읽는다(급여대장 최저임금 점검 #420 도 같이 씀). */
+    static List<Rate> seedRates(String seedPath) throws IOException {
+        Matcher m = RATE_ROW.matcher(Files.readString(repoFile(seedPath), StandardCharsets.UTF_8));
         List<Rate> rates = new ArrayList<>();
         while (m.find()) {
             LocalDate to = m.group(3).equals("NULL") ? null : LocalDate.parse(m.group(3).substring(6, 16));

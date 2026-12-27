@@ -186,9 +186,6 @@ public final class SocialInsuranceCalculator {
 
     // ---- 보험별 ----
 
-    public static final class PensionRoundingException extends RuntimeException {
-    }
-
     private static Premium pension(Person p, Rates r) {
         // 국민연금법 시행령 제5조제1항: 신고 소득월액의 천원 미만 버림 후 고시 하한·상한으로 제한한다.
         BigDecimal unit = r.get("NATIONAL_PENSION_BASE_TRUNC_UNIT");
@@ -197,15 +194,12 @@ public final class SocialInsuranceCalculator {
         BigDecimal emp = r.get("NATIONAL_PENSION_EMPLOYEE_RATE");
         BigDecimal er = r.get("NATIONAL_PENSION_EMPLOYER_RATE");
         BigDecimal premUnit = r.get("NATIONAL_PENSION_PREMIUM_TRUNC_UNIT");
-        // 국민연금법 제88조·제3조제1항제10호, 제117조·국고금관리법 제47조:
-        // 합계 절사와 개별 절사가 다르면 부담액별 끝수 처리 근거 확인까지 보류한다(#418).
-        BigDecimal employeeRaw = base.multiply(emp).divide(HUNDRED);
-        BigDecimal employerRaw = base.multiply(er).divide(HUNDRED);
-        long employee = trunc(employeeRaw, premUnit).longValueExact();
-        long employer = trunc(employerRaw, premUnit).longValueExact();
-        if (employee + employer != trunc(employeeRaw.add(employerRaw), premUnit).longValueExact()) {
-            throw new PensionRoundingException();
-        }
+        // 국민연금법 제88조: 연금보험료 = 기준소득월액 × 보험료율(근로자 + 사용자), 10원 미만(PREMIUM_TRUNC_UNIT) 절사
+        // (사용자 확인 2026-12-27, #418 보류 해소). 근로자 부담 = 기준소득월액 × 근로자 요율 절사, 사용자 부담 = 합계 − 근로자 부담 —
+        // 개별 절사 합이 합계보다 작아지는 끝수(예: 4.75% 에서 5원 단위)는 사용자 부담에 넣어 합계가 고지 금액과 같게 한다.
+        long total = trunc(base.multiply(emp.add(er)).divide(HUNDRED), premUnit).longValueExact();
+        long employee = trunc(base.multiply(emp).divide(HUNDRED), premUnit).longValueExact();
+        long employer = total - employee;
         return new Premium(Kind.NATIONAL_PENSION, base.longValueExact(), employee, employer, false,
                 "기준소득월액 " + base.toPlainString() + "원 × " + emp.stripTrailingZeros().toPlainString() + "%");
     }
@@ -276,6 +270,32 @@ public final class SocialInsuranceCalculator {
         return new Premium(Kind.EMPLOYMENT, p.baseAmount(), employee, employer, false,
                 "월평균보수 " + p.baseAmount() + "원 × 근로자 " + empRate.stripTrailingZeros().toPlainString()
                         + "%·사업주 " + erRate.add(stability).stripTrailingZeros().toPlainString() + "%" + note);
+    }
+
+    // ---- 산재보험(2026-12-27) ----
+
+    /** 산재보험 월 보험료(사업주만 부담). charged=false 면 그 달 부과하지 않음(사유는 basis). */
+    public record AccidentPremium(long baseApplied, long employer, boolean charged, String basis) {
+    }
+
+    /**
+     * 산재보험 월별보험료 = 월평균보수 × 산재보험료율(사업종류 + 출퇴근재해, 천분율). 사업주만 낸다(고용산재보험료징수법 제13조제1항제2호·
+     * 제14조제3항). 요율은 사업장마다 달라(사업종류별 고시 요율, 개별실적 증감 등) 회사가 넣은 pay_accident_rate 값을 받는다.
+     * 취득월·상실월 부과는 고용보험과 같은 조문(같은 법 제16조의4)이라 EMPLOYMENT_ 키를 쓰고, 끝수 단위는
+     * INDUSTRIAL_ACCIDENT_PREMIUM_TRUNC_UNIT(없으면 {@link MissingRateException}).
+     */
+    public static AccidentPremium accident(YearMonth month, Person p, BigDecimal ratePermille, String rateBasis,
+            Function<String, Optional<BigDecimal>> rates) {
+        Rates r = new Rates(rates);
+        String notCharged = notChargedReason(Kind.EMPLOYMENT, month, p, r);
+        if (notCharged != null) {
+            return new AccidentPremium(0, 0, false, notCharged);
+        }
+        BigDecimal unit = r.get("INDUSTRIAL_ACCIDENT_PREMIUM_TRUNC_UNIT");
+        long employer = trunc(BigDecimal.valueOf(p.baseAmount()).multiply(ratePermille)
+                .divide(BigDecimal.valueOf(1000), SCALE, RoundingMode.DOWN), unit).longValueExact();
+        return new AccidentPremium(p.baseAmount(), employer, true, "월평균보수 " + p.baseAmount() + "원 × 산재보험료율 "
+                + ratePermille.stripTrailingZeros().toPlainString() + "‰(" + rateBasis + ")");
     }
 
     // ---- 공통 ----

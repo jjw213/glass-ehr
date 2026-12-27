@@ -124,7 +124,9 @@ public class EnterSettingService {
     }
 
     /** 그 법인에 그 날짜에 적용되는 값. 법인 값이 없으면 기본값, 기본값이 없는 키면 {@link EnterSettingMissingException}. */
-    @Transactional(readOnly = true)
+    // 읽기 전용 조회: 값 없음 예외를 호출한 쪽(급여 계산 등)이 잡아 경고로 바꾸므로 바깥 트랜잭션을 rollback-only 로 만들지 않는다
+    // (2026-12-27 급여 계산 UnexpectedRollbackException 500).
+    @Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
     public int value(String enterCd, EnterSettingKey key, LocalDate date) {
         Objects.requireNonNull(enterCd, "enterCd");
         Objects.requireNonNull(date, "date");
@@ -149,7 +151,7 @@ public class EnterSettingService {
         return d;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
     public List<SettingView> list(String enterCd) {
         LocalDate today = today();
         Map<String, List<SettingEntry>> byKey = new HashMap<>();
@@ -171,7 +173,7 @@ public class EnterSettingService {
     }
 
     /** 그 법인의 한 키 이력(적용시작일 오름차순). 이력 전체로 경계를 정하는 계산(#355 주 시작 요일)용. */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
     public List<SettingEntry> entries(String enterCd, EnterSettingKey key) {
         Objects.requireNonNull(enterCd, "enterCd");
         return repo.findByEnterCd(enterCd).stream().filter(e -> e.key().equals(key.name()))
@@ -220,7 +222,7 @@ public class EnterSettingService {
         return list(enterCd).stream().filter(v -> v.key().equals(key.name())).findFirst().orElseThrow();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = RuntimeException.class)
     public List<SettingChange> history(String enterCd) {
         return repo.findChanges(enterCd).stream().map(c -> new SettingChange(c.histId(), c.key(),
                 EnterSettingKey.parse(c.key()).map(k -> k.label).orElse(c.key()), c.effectiveFrom(), c.oldValue(),

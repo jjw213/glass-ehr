@@ -102,6 +102,8 @@ export const NAV: NavItem[] = [
   { id: 'payEmpInfo', label: '사원 급여 정보', short: '급여정보', icon: LuIdCard, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 급여 차수와 단계(#416). 서버 `/api/pay-runs` 와 같은 PAYROLL_CLOSE(되돌리기는 PAYROLL_CLOSE_REVERT).
   { id: 'payRuns', label: '급여 차수', short: '급여차수', icon: LuCalendarCheck, module: 'payroll', permission: 'PAYROLL_CLOSE' },
+  // 4대보험 관리(요율 조회·사업장 산재 요율, 2026-12-27). 서버 `/api/social-insurance` 와 같은 PAYROLL_CLOSE.
+  { id: 'socialInsurance', label: '4대보험 관리', short: '4대보험', icon: LuShieldCheck, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 전자결재
   // 전자결재 = Spring 공통 결재함(#79). 옛 Node 결재 화면과 따로 있던 '결재함' 메뉴를 하나로 합쳤다.
   { id: 'approvals', label: '전자결재', short: '결재', icon: LuFileCheck, module: 'approval', top: true },

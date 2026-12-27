@@ -50,6 +50,14 @@ public class OrgDeptHist {
     @Column(name = "sort_order", nullable = false, updatable = false)
     private Integer sortOrder;
 
+    /** 사업장(biz_site, V148). 비어 있을 수 있다. */
+    @Column(name = "site_code", updatable = false)
+    private String siteCode;
+
+    /** 코스트센터(cost_center, V148). 비어 있을 수 있다. */
+    @Column(name = "cost_center_code", updatable = false)
+    private String costCenterCode;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "change_type", nullable = false, updatable = false)
     private DeptChangeType changeType;
@@ -72,6 +80,8 @@ public class OrgDeptHist {
         this.parentDeptId = attrs.parentDeptId();
         this.headEmpId = attrs.headEmpId();
         this.sortOrder = attrs.sortOrder();
+        this.siteCode = attrs.siteCode();
+        this.costCenterCode = attrs.costCenterCode();
         this.changeType = changeType;
         this.changeReason = changeReason;
         this.createdAt = now;
@@ -88,7 +98,7 @@ public class OrgDeptHist {
     }
 
     DeptAttrs attrs() {
-        return new DeptAttrs(deptName, parentDeptId, headEmpId, sortOrder);
+        return new DeptAttrs(deptName, parentDeptId, headEmpId, sortOrder, siteCode, costCenterCode);
     }
 
     public Long getHistId() {
@@ -127,6 +137,14 @@ public class OrgDeptHist {
         return sortOrder;
     }
 
+    public String getSiteCode() {
+        return siteCode;
+    }
+
+    public String getCostCenterCode() {
+        return costCenterCode;
+    }
+
     public DeptChangeType getChangeType() {
         return changeType;
     }
@@ -136,7 +154,13 @@ public class OrgDeptHist {
     }
 
     /** 시점별 속성 묶음. */
-    record DeptAttrs(String name, Long parentDeptId, Long headEmpId, int sortOrder) {
+    record DeptAttrs(String name, Long parentDeptId, Long headEmpId, int sortOrder, String siteCode,
+            String costCenterCode) {
+        /** 사업장·코스트센터 없이(V148 이전 호출). */
+        DeptAttrs(String name, Long parentDeptId, Long headEmpId, int sortOrder) {
+            this(name, parentDeptId, headEmpId, sortOrder, null, null);
+        }
+
         boolean sameParent(DeptAttrs o) {
             return Objects.equals(parentDeptId, o.parentDeptId);
         }

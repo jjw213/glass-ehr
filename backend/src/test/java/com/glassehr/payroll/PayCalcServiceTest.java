@@ -46,6 +46,8 @@ import static org.mockito.Mockito.when;
  */
 class PayCalcServiceTest {
 
+    private AccidentRateStore accidentStore;
+
     private static final String ENTER = "C001";
     private static final YearMonth MONTH = YearMonth.of(2026, 11);
     private static final LocalDate DAY = MONTH.atEndOfMonth();
@@ -76,9 +78,11 @@ class PayCalcServiceTest {
         scope = mock(LegalScope.class);
         settings = mock(EnterSettingService.class);
         PayItemService itemService = new PayItemService(items, legalRates);
+        accidentStore = mock(AccidentRateStore.class);
         incomeTaxes = mock(IncomeTaxStore.class);
         service = new PayCalcService(runs, store, items, itemService, empInfo, inputs, appointments, legalRates,
-                scope, settings, mock(WorkPeriodGuard.class), incomeTaxes, averages);
+                scope, settings, mock(WorkPeriodGuard.class), incomeTaxes, averages, accidentStore,
+                mock(InsuranceNoticeStore.class), mock(BonusRuleStore.class));
         // 간이세액표·소득세 legal_rate 는 시드 텍스트 그대로(IncomeTaxFixtureTest 가 정답 fixture 로 검증한 값)
         when(incomeTaxes.table(any())).thenAnswer(inv -> Optional.of(IncomeTaxFixtureTest.table(inv.getArgument(0))));
         when(incomeTaxes.ratioKeys()).thenReturn(IncomeTaxFixtureTest.ratioKeys());
@@ -217,15 +221,15 @@ class PayCalcServiceTest {
     }
 
     @Test
-    void 원장_입력이_없으면_0이_아니라_출처_없음_경고() {
+    void 원장_입력이_없으면_0으로_보고_경고가_아닌_확인_사항으로_남긴다() {
         when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
 
         service.calculate(user, 1L);
 
         PayCalcEngine.Result r = saved();
         assertThat(r.lines()).extracting(PayCalcEngine.Line::code).containsExactly("BASE");
-        assertThat(r.warnings()).extracting(PayCalcEngine.Warning::itemCode).contains("OT_PAY", "BONUS_X");
-        assertThat(r.warnings()).allMatch(w -> w.message().contains("출처가 없어요"));
+        assertThat(r.warnings()).filteredOn(PayCalcEngine.Warning::note)
+                .extracting(PayCalcEngine.Warning::itemCode).contains("OT_PAY", "BONUS_X");
     }
 
     @Test

@@ -385,13 +385,16 @@ public class PayLedgerService {
 
     /**
      * 최저임금 미달 의심(설계 4.1: 실패가 아니라 경고). 최저임금 산입 범위(최저임금법)는 원문 확인 뒤 별도 이슈라, 여기서는
-     * 통상임금 항목(pay_item.ordinary_wage) 지급액만으로 시간급을 내어 최저임금 시간급(legal_rate MINIMUM_WAGE_HOURLY,
-     * 지급일 기준)과 비교한다 — 산입 임금보다 작거나 같은 값이라 "의심"으로만 알린다.
+     * 통상임금 항목(pay_item.ordinary_wage) 지급액만으로 시간급을 내어 최저임금 시간급과 비교한다 — 산입 임금보다 작거나
+     * 같은 값이라 "의심"으로만 알린다.
+     * 최저임금법 제10조제1항·제2항: 고시된 최저임금은 다음 연도 1월 1일부터 효력이 생긴다. 지급일이 아니라 근로한 달(귀속월)
+     * 말일에 효력 있는 legal_rate MINIMUM_WAGE_HOURLY 를 쓴다(12월분을 1월에 지급해도 12월 금액과 비교).
      * 시간급 = 통상임금 항목 합계 × 60 ÷ 월 기준시간(분, 법인 설정 PAY_MONTHLY_STD_MINUTES, 근로기준법 시행령 제6조 제2항
      * 제4호). 월 중 입·퇴사·휴직자는 일할 금액이라 비교하지 않는다.
      */
     private Optional<Check> minimumWage(String enterCd, Run run, Snapshot s) {
-        Optional<BigDecimal> min = legalRates.findEffective(MINIMUM_WAGE_HOURLY, run.payDate())
+        LocalDate day = run.payMonth().atEndOfMonth();
+        Optional<BigDecimal> min = legalRates.findEffective(MINIMUM_WAGE_HOURLY, day)
                 .map(r -> r.rateValue());
         Integer std;
         try {
@@ -404,7 +407,6 @@ public class PayLedgerService {
                     ? "지급일의 최저임금 기준값이 없어 최저임금 미달을 점검하지 못했어요"
                     : "통상임금 산정 월 기준시간(회사 설정)이 없어 최저임금 미달을 점검하지 못했어요"));
         }
-        LocalDate day = run.payMonth().atEndOfMonth();
         Set<String> ordinary = items.list(enterCd).stream()
                 .filter(r -> PayItemService.PAY.equals(r.itemKind()) && r.covers(day) && r.ordinaryWage())
                 .map(PayItemStore.Row::itemCode).collect(Collectors.toSet());

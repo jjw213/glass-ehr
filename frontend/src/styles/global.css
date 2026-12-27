@@ -849,6 +849,8 @@ input[type='date'] { color-scheme: dark; }
 .settings-pager__top { display: flex; flex-direction: column; gap: 10px; margin-bottom: var(--gap-card); }
 .settings-pager__search { max-width: var(--search-max); }
 .settings-pager__chips { margin-bottom: 0; }
+/* 상여 규칙 지급월 고르기(2026-12-27) */
+.month-picks .pill[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .settings-pager__chips .btn--chip.on { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .settings-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: var(--gap-card); }
 .settings-pager .btn-row { margin-left: auto; display: flex; gap: var(--gap-btn); }
@@ -1751,3 +1753,15 @@ fieldset.field > legend { margin-bottom: 7px; }
 /* 눌러서 상세를 여는 표 행(#420 급여대장) */
 tr.row-click { cursor: pointer; }
 tr.row-click:hover, tr.row-click:focus-visible { background: rgba(255, 255, 255, 0.06); outline: none; }
+/* 급여 차수 단계 흐름(입력 › 계산 › 확정 › 지급, 2026-12-27): 목록 번호를 숨기고 단계 사이에 › */
+.stage-flow { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 6px; }
+.stage-flow > li { display: flex; align-items: center; gap: 6px; }
+.stage-flow > li + li::before { content: '›'; color: var(--text-2); font-weight: 700; }
+/* 점 없는 짧은 목록(4대보험 관리 사업장별 현재 요율 등) */
+.list-plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+/* 조직도 사업장·코스트센터(2026-12-27) */
+.org-node__refs { display: block; }
+.org-refs { align-items: center; justify-content: space-between; margin: 0 0 12px; }
+/* 표 안 작은 입력칸(4대보험 예수금 고지 총액 등)과 음수 금액 */
+.input.input--sm { height: 36px; min-width: 120px; padding: 0 10px; font-size: calc(13.5px * var(--fs, 1)); }
+.text-danger { color: #f87171; }
