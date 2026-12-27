@@ -47,7 +47,7 @@ export interface PaySetting { startMonth: string | null }
  */
 export interface CalcLine { itemCode: string; itemName: string; amount: number; quantity: number | null; taxable: number; nontax: number; nontaxKind: string | null; basis: string }
 /** note = 경고가 아닌 확인 사항(그 달 입력이 없어 0으로 본 항목 등, 2026-12-27). 옛 응답은 없음(= 경고). */
-export interface CalcWarning { itemCode: string | null; code: string; message: string; note?: boolean }
+export interface CalcWarning { itemCode: string | null; code: string; message: string; note?: boolean; itemName?: string | null }
 /** 4대보험 결과(#418). employeeAmount = premium + settleAmount(원장 정산 금액). */
 export interface CalcInsurance {
   insurance: 'NATIONAL_PENSION' | 'HEALTH' | 'LONG_TERM_CARE' | 'EMPLOYMENT' | 'INDUSTRIAL_ACCIDENT'; baseApplied: number; premium: number;

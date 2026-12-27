@@ -45,9 +45,11 @@ describe('급여항목 메뉴·검사', () => {
     expect(validatePayItem(save({ effectiveTo: '2098-12-31' }), true)).toContain('종료일');
     expect(validatePayItem(save({ itemName: ' ' }), true)).toContain('이름');
   });
-  it('계산 방식 검사(#417): 공제는 원장 금액만, 계산식·가산수당 필수 칸, 가산수당은 통상임금 제외·일할 안 함', () => {
+  it('계산 방식 검사(#417): 공제는 원장 금액·계산식만, 계산식·가산수당 필수 칸, 가산수당은 통상임금 제외·일할 안 함', () => {
     expect(validatePayItem(save({ calcMethod: 'WAGE', prorate: true }), true)).toBeNull();
     expect(validatePayItem(save({ itemKind: 'DEDUCT', calcMethod: 'FIXED' }), true)).toContain('공제 항목');
+    // 공제는 원장 금액 또는 계산식(비율 공제, 2026-12-28)
+    expect(validatePayItem(save({ itemKind: 'DEDUCT', calcMethod: 'FORMULA', formula: 'floor(ITEM_BASE_PAY * 0.01, 0)' }), true)).toBeNull();
     expect(validatePayItem(save({ calcMethod: 'FORMULA', formula: ' ' }), true)).toContain('계산식');
     expect(validatePayItem(save({ calcMethod: 'PREMIUM' }), true)).toContain('가산수당');
     expect(validatePayItem(save({ calcMethod: 'PREMIUM', premiumKind: 'OVERTIME_MIN', ordinaryWage: true }), true)).toContain('통상임금');
@@ -202,5 +204,27 @@ describe('상여 규칙 탭(2026-12-27)', () => {
     await act(async () => { button(dlg2, '저장').click(); });
     await flush();
     expect(dlg2.querySelector('[role="alert"]')?.textContent).toContain('겹치는');
+  });
+});
+
+describe('계산식 공제(2026-12-28)', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+  it('공제 항목도 계산식을 골라 저장한다', async () => {
+    const api = createMockPayItemApi();
+    act(() => root.render(<PayItemManager api={api} toast={vi.fn()} asOf="2099-03-01" />));
+    await flush();
+    act(() => button(host, '신규 등록').click());
+    const dlg = document.querySelector('[aria-label="급여항목 저장"]')!;
+    act(() => { setValue(field(dlg, '항목 코드'), 'UNION_PCT'); setValue(field(dlg, '항목 이름'), '노조회비'); setValue(field(dlg, '적용 시작일'), '2099-01-01'); });
+    act(() => setValue(field(dlg, '지급/공제') as unknown as HTMLSelectElement, 'DEDUCT'));
+    act(() => setValue(dlg.querySelector('[aria-label="공제 계산 방식"]') as HTMLSelectElement, 'FORMULA'));
+    act(() => setValue(field(dlg, '계산식'), 'floor(ITEM_BASE_PAY * 0.01, 0)'));
+    await act(async () => { button(dlg, '저장').click(); });
+    await flush();
+    expect((await api.list()).find((i) => i.itemCode === 'UNION_PCT')).toMatchObject({ itemKind: 'DEDUCT', calcMethod: 'FORMULA', formula: 'floor(ITEM_BASE_PAY * 0.01, 0)' });
   });
 });

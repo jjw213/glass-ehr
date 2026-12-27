@@ -259,10 +259,12 @@ public final class SocialInsuranceCalculator {
                 note = ", " + age + "세 이후 고용 — 실업급여 제외";
             }
         }
+        // 고용안정·직업능력개발 보험료는 사업주만 낸다(고용산재보험료징수법 제13조제4항제1호). 규모 구간(회사 설정)이 없어도
+        // 근로자 공제·사업주 실업급여분은 계산하고, 고용안정분만 빼 둔다(2026-12-28 사용자 지적 — 사원 지급액에 영향 없음).
+        BigDecimal stability = stabilityKey == null ? BigDecimal.ZERO : r.get(stabilityKey);
         if (stabilityKey == null) {
-            throw new MissingRateException("EMPLOYMENT_STABILITY_EMPLOYER_RATE(상시근로자 규모 설정)");
+            note += ", 고용안정·직업능력개발 미포함(규모 구간 미설정)";
         }
-        BigDecimal stability = r.get(stabilityKey);
         // 고용산재보험료징수법 제13조·제14조·시행령 제12조: 월평균보수 × (근로자 실업급여 / 사업주 실업급여 + 고용안정).
         BigDecimal unit = r.get("EMPLOYMENT_PREMIUM_TRUNC_UNIT");
         long employee = trunc(base.multiply(empRate).divide(HUNDRED), unit).longValueExact();

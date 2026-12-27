@@ -123,6 +123,15 @@ class PayItemServiceTest {
     }
 
     @Test
+    void 공제_항목은_원장_금액이나_계산식만() {
+        service.create(HR, new SaveRequest("UNION_PCT", "노조회비", "DEDUCT", null, null, false, false, false, null, JAN,
+                null, "FORMULA", "floor(ITEM_BASE_PAY * 0.01, 0)", null, null));
+        assertThat(inserted().calcMethod()).isEqualTo("FORMULA");
+        assertThatThrownBy(() -> service.create(HR, new SaveRequest("UNION_FIX", "노조회비", "DEDUCT", null, null, false,
+                false, false, null, JAN, null, "FIXED", null, null, null))).isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test
     void 같은_코드의_적용_기간은_겹칠_수_없고_이어_붙일_수_있다() {
         when(store.lockCode(ENTER, "MEAL")).thenReturn(List.of(row(1, "MEAL", "PAY", JAN, LocalDate.of(2026, 6, 30))));
         assertThatThrownBy(() -> service.create(HR, req("MEAL", null, null, LocalDate.of(2026, 6, 30), null)))

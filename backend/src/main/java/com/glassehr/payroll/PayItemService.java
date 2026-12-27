@@ -242,7 +242,7 @@ public class PayItemService {
         if (req.effectiveTo() != null && req.effectiveTo().isBefore(req.effectiveFrom())) {
             throw PayrollInputException.badRequest("적용 종료일은 시작일과 같거나 뒤여야 해요");
         }
-        // 계산 방식(#417, 설계 4.1). 비어 있으면 원장 금액(INPUT). 공제 항목은 다음 이슈에서 계산하므로 INPUT 만.
+        // 계산 방식(#417, 설계 4.1). 비어 있으면 원장 금액(INPUT).
         String method = req.calcMethod() == null || req.calcMethod().isBlank() ? "INPUT" : req.calcMethod();
         PayCalcEngine.CalcMethod cm;
         try {
@@ -250,8 +250,9 @@ public class PayItemService {
         } catch (IllegalArgumentException e) {
             throw PayrollInputException.badRequest("계산 방식은 임금·고정 수당·원장 금액·계산식·가산수당 중 하나예요");
         }
-        if (DEDUCT.equals(kind) && cm != PayCalcEngine.CalcMethod.INPUT) {
-            throw PayrollInputException.badRequest("공제 항목은 계산 방식을 정하지 않아요(원장 금액)");
+        // 공제 항목: 원장 금액(입력·고정 공제) 또는 계산식(비율 공제 등, 2026-12-28 — 지급 항목 금액 ITEM_·원장 INPUT_ 을 읽는다)
+        if (DEDUCT.equals(kind) && cm != PayCalcEngine.CalcMethod.INPUT && cm != PayCalcEngine.CalcMethod.FORMULA) {
+            throw PayrollInputException.badRequest("공제 항목의 계산 방식은 원장 금액·계산식 중 하나예요");
         }
         String formula = req.formula() == null || req.formula().isBlank() ? null : req.formula().strip();
         String premium = req.premiumKind() == null || req.premiumKind().isBlank() ? null : req.premiumKind();
