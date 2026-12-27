@@ -965,6 +965,12 @@ public class OracleItSchemaConfig {
             // 운영자 감사 동작 DEMO_DATA_REBUILD
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V144__ops_demo_data.sql")).execute(dataSource);
         }
+        Integer resultInsurance = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RESULT_INSURANCE'", Integer.class);
+        if (resultInsurance == null || resultInsurance == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V145__pay_result_insurance.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

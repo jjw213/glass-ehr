@@ -95,7 +95,8 @@ public class PayCalcStore {
     }
 
     /** 연간 누계 한 묶음: 차수 계산 방식(INTERNAL·EXTERNAL)별 합계. 세액 합계는 세액이 있는 행만 더한다. */
-    public record YearTotalRow(String calcMode, long taxable, long nontax, long incomeTax, long localTax, int runCount) {
+    public record YearTotalRow(String calcMode, long taxable, long nontax, long incomeTax, long localTax,
+            long npEmp, long hiEmp, long ltcEmp, long eiEmp, int runCount) {
     }
 
     /**
@@ -104,12 +105,22 @@ public class PayCalcStore {
      */
     public List<YearTotalRow> yearTotals(String enterCd, long empId, int year) {
         return jdbc.query("SELECT r.calc_mode, NVL(SUM(p.taxable), 0), NVL(SUM(p.nontax), 0),"
-                + " NVL(SUM(p.income_tax), 0), NVL(SUM(p.local_tax), 0), COUNT(*)"
+                + " NVL(SUM(p.income_tax), 0), NVL(SUM(p.local_tax), 0),"
+                + " NVL(SUM(i.np), 0), NVL(SUM(i.hi), 0), NVL(SUM(i.ltc), 0), NVL(SUM(i.ei), 0), COUNT(*)"
                 + " FROM pay_result p JOIN pay_run r ON r.enter_cd = p.enter_cd AND r.run_id = p.run_id"
+                // 보험별 행 때문에 차수 수와 급여·세액이 중복되지 않도록 먼저 합산한다.
+                + " LEFT JOIN (SELECT enter_cd, run_id, emp_id,"
+                + " SUM(CASE WHEN insurance = 'NATIONAL_PENSION' THEN employee_amount END) np,"
+                + " SUM(CASE WHEN insurance = 'HEALTH' THEN employee_amount END) hi,"
+                + " SUM(CASE WHEN insurance = 'LONG_TERM_CARE' THEN employee_amount END) ltc,"
+                + " SUM(CASE WHEN insurance = 'EMPLOYMENT' THEN employee_amount END) ei"
+                + " FROM pay_result_insurance GROUP BY enter_cd, run_id, emp_id) i"
+                + " ON i.enter_cd = p.enter_cd AND i.run_id = p.run_id AND i.emp_id = p.emp_id"
                 + " WHERE p.enter_cd = ? AND p.emp_id = ? AND r.pay_month BETWEEN ? AND ?"
                 + " AND r.stage IN ('CONFIRMED', 'PAID') GROUP BY r.calc_mode ORDER BY r.calc_mode",
                 (rs, n) -> new YearTotalRow(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5),
-                        rs.getInt(6)), enterCd, empId, year + "01", year + "12");
+                        rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getInt(10)),
+                enterCd, empId, year + "01", year + "12");
     }
 
     /**
@@ -177,6 +188,32 @@ public class PayCalcStore {
                     return new ItemRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getLong(5),
                             quantity, rs.getLong(7), rs.getLong(8), rs.getString(9), rs.getString(10));
                 }, enterCd, runId);
+    }
+
+    /** 4대보험 결과 한 행(V145, #418). employeeAmount = premium + settleAmount(원장 정산). */
+    public record InsuranceRow(long empId, String insurance, long baseApplied, long premium, long settleAmount,
+            long employeeAmount, long employerAmount, boolean exempt, String basisText) {
+    }
+
+    /** pay_result 행을 넣은 뒤 부른다(FK). */
+    public void insertInsurances(String enterCd, long runId, List<InsuranceRow> rows) {
+        for (InsuranceRow i : rows) {
+            jdbc.update("INSERT INTO pay_result_insurance (enter_cd, run_id, emp_id, insurance, base_applied, premium,"
+                    + " settle_amount, employee_amount, employer_amount, exempt_yn, basis_text)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, runId, i.empId(), i.insurance(),
+                    i.baseApplied(), i.premium(), i.settleAmount(), i.employeeAmount(), i.employerAmount(),
+                    i.exempt() ? "Y" : "N", cut(i.basisText(), 1000));
+        }
+    }
+
+    public List<InsuranceRow> insurances(String enterCd, long runId) {
+        return jdbc.query("SELECT emp_id, insurance, base_applied, premium, settle_amount, employee_amount,"
+                + " employer_amount, exempt_yn, basis_text FROM pay_result_insurance WHERE enter_cd = ? AND run_id = ?"
+                + " ORDER BY emp_id, CASE insurance WHEN 'NATIONAL_PENSION' THEN 1 WHEN 'HEALTH' THEN 2"
+                + " WHEN 'LONG_TERM_CARE' THEN 3 WHEN 'EMPLOYMENT' THEN 4 ELSE 5 END",
+                (rs, n) -> new InsuranceRow(rs.getLong(1), rs.getString(2), rs.getLong(3), rs.getLong(4),
+                        rs.getLong(5), rs.getLong(6), rs.getLong(7), "Y".equals(rs.getString(8)), rs.getString(9)),
+                enterCd, runId);
     }
 
     public List<WarningRow> warnings(String enterCd, long runId) {

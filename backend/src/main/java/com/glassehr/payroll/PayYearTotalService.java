@@ -13,8 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>{@link Source#CALC}: 우리 계산(calc_mode=INTERNAL) 확정 차수.</li>
  *   <li>{@link Source#EXTERNAL}: 외부 결과(calc_mode=EXTERNAL) 확정 차수. 확정 때 pay_result 로 옮긴다(설계 6.4).</li>
  * </ul>
- * 연도는 귀속 연도(pay_run.pay_month)다. 보험료(근로자분) 칸은 지금 기초 데이터만 채운다 — 우리 계산 결과의 보험료 칸은
- * 보험료 계산(#418)이 결과에 칸을 더한 뒤 붙인다. count 는 차수 결과 수(기초 데이터는 귀속월 수).
+ * 연도는 귀속 연도(pay_run.pay_month)다. 보험료는 정산액을 포함한 근로자 부담액이다.
+ * count 는 차수 결과 수(기초 데이터는 귀속월 수).
  * 법인은 호출자가 세션에서 꺼내 넘긴다(API 없음 — 다른 급여 서비스가 쓴다).
  */
 @Service
@@ -47,8 +47,8 @@ public class PayYearTotalService {
         }
         for (PayCalcStore.YearTotalRow r : store.yearTotals(enterCd, empId, year)) {
             Source s = "EXTERNAL".equals(r.calcMode()) ? Source.EXTERNAL : Source.CALC;
-            parts.add(new Total(s, r.taxable(), r.nontax(), r.incomeTax(), r.localTax(), 0L, 0L, 0L, 0L,
-                    r.runCount()));
+            parts.add(new Total(s, r.taxable(), r.nontax(), r.incomeTax(), r.localTax(), r.npEmp(), r.hiEmp(),
+                    r.ltcEmp(), r.eiEmp(), r.runCount()));
         }
         return new YearTotals(empId, year, List.copyOf(parts), sum(parts));
     }

@@ -22,7 +22,15 @@ public enum PayrollInputItem {
      * 연차 미사용 일수(#426): 사용 기간이 지나 소멸한 연차(근로기준법 제60조 제7항, 제61조 촉진 완료분 제외)와 퇴직으로
      * 쓰지 못한 연차. 분수 일수라 quantity / quantity_den 으로 넣는다(V141).
      */
-    ANNUAL_LEAVE_UNUSED_DAY("연차 미사용", "DAY");
+    ANNUAL_LEAVE_UNUSED_DAY("연차 미사용", "DAY"),
+    /**
+     * 4대보험 정산 금액(#418, 원): 건강보험 연말·퇴직 정산 등 공단이 고지한 근로자 부담 정산액을 담당자가 넣는다. 급여 계산이
+     * 그 보험의 근로자 공제에 더한다(자동 정산은 범위 밖). 환급은 음수로 넣는다.
+     */
+    NATIONAL_PENSION_SETTLE("국민연금 정산", null),
+    HEALTH_SETTLE("건강보험 정산", null),
+    LONG_TERM_CARE_SETTLE("장기요양보험 정산", null),
+    EMPLOYMENT_SETTLE("고용보험 정산", null);
 
     private final String label;
     private final String unit;
@@ -43,6 +51,11 @@ public enum PayrollInputItem {
 
     public boolean isAmount() {
         return unit == null;
+    }
+
+    /** 4대보험 정산 항목이면 그 보험 코드(pay_emp_insurance.insurance), 아니면 null. */
+    public String settledInsurance() {
+        return name().endsWith("_SETTLE") ? name().substring(0, name().length() - "_SETTLE".length()) : null;
     }
 
     public static Optional<PayrollInputItem> of(String code) {
