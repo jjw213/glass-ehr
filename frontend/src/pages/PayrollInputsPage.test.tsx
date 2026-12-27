@@ -300,3 +300,36 @@ describe('PayrollInputLedger', () => {
     expect(host.querySelector('[role=alert]')?.textContent).toBe('구독하지 않은 기능이에요');
   });
 });
+
+describe('급여 입력 일괄 업로드(2026-12-27)', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+  it('업로드 API 가 있으면 파일로 올리기 창을 열고, 서버 경로는 /payroll-inputs/import 아래', async () => {
+    const imports = {
+      template: vi.fn(), preview: vi.fn(), confirm: vi.fn(), batches: vi.fn(async () => []), undo: vi.fn(),
+    };
+    const api = { ...createMockPayrollInputApi(), imports };
+    const empSearch = createMockEmployeeSearchApi([], {});
+    await act(async () => root.render(<PayrollInputLedger api={api} toast={vi.fn()} initialMonth="2099-03" employeeSearchApi={empSearch} />));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    act(() => button(host, '파일로 올리기').click());
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(document.body.textContent).toContain('급여 입력 일괄 업로드');
+
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify([]), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await httpPayrollInputApi.imports!.batches();
+    expect((fetchMock.mock.calls as unknown as [string][])[0][0]).toBe('/api/payroll-inputs/import/batches');
+    vi.unstubAllGlobals();
+  });
+
+  it('데모(업로드 API 없음)에는 버튼이 없다', async () => {
+    const empSearch = createMockEmployeeSearchApi([], {});
+    await act(async () => root.render(<PayrollInputLedger api={createMockPayrollInputApi()} toast={vi.fn()} initialMonth="2099-03" employeeSearchApi={empSearch} />));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(button(host, '파일로 올리기')).toBeUndefined();
+  });
+});

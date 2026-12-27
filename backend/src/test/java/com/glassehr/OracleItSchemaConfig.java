@@ -997,6 +997,12 @@ public class OracleItSchemaConfig {
             // 4대보험 예수금 관리(2026-12-27)
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V149__pay_insurance_remit.sql")).execute(dataSource);
         }
+        Integer bonusRule = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_BONUS_RULE'", Integer.class);
+        if (bonusRule == null || bonusRule == 0) {
+            // 상여 지급 규칙(2026-12-27)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V150__pay_bonus_rule.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

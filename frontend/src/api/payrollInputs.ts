@@ -6,6 +6,7 @@
 import { call } from './http';
 import { ApiError } from './types';
 import { httpEmployeeApi, type EmployeeSummary } from './employees';
+import { importApiAt, type ImportApi } from './employeeImport';
 
 /** 원장 행 출처(서버 PayrollInputSource). 수기 행의 sourceRef 는 원래 귀속월(YYYYMM) — 귀속월과 다르면 소급 조정. */
 export type InputSource = 'ATTENDANCE' | 'COMP_LEAVE' | 'REQUEST' | 'WELFARE' | 'MANUAL' | 'FILE';
@@ -160,6 +161,8 @@ export interface PayrollInputApi {
   period(kind: PeriodKind, month: string): Promise<PeriodView>;
   /** 이름 표시·사원 고르기용. 사원 조회 권한이 없으면 실패할 수 있다(화면은 사원 ID 로 대신 보여 준다). */
   employees(): Promise<EmployeeSummary[]>;
+  /** 원장 일괄 업로드(2026-12-27, 출처 파일). 없으면 화면이 업로드 버튼을 숨긴다(데모). */
+  imports?: ImportApi;
 }
 
 export const httpPayrollInputApi: PayrollInputApi = {
@@ -171,6 +174,7 @@ export const httpPayrollInputApi: PayrollInputApi = {
   // 급여 월 단계는 급여 모듈 API(#287: 근태를 구독하지 않은 고객사도 403 없이), 근태 월은 작업 흐름 API(근태 모듈)
   period: (kind, month) => call('GET', kind === 'PAYROLL_MONTH' ? `/payroll-inputs/${month}/period` : `/work-periods/${kind}/${month}`),
   employees: () => httpEmployeeApi.list(true),
+  imports: importApiAt('/payroll-inputs/import', 'payroll-input-import-template.csv'),
 };
 
 /** 데모·테스트용. 가짜 사원(2099년)과 근태 마감 자동 행 두 건으로 시작한다. */

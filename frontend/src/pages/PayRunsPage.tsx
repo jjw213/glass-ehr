@@ -75,6 +75,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
   const [actionError, setActionError] = useState<string | null>(null);
   const [calc, setCalc] = useState<CalcResult | null>(null);
   const [calcReload, setCalcReload] = useState(0);
+  const [showNotes, setShowNotes] = useState(false);
   // 조회 기간(귀속월). 기본은 서버 기본과 같은 다음 달까지 최근 12개월. 범위 밖 차수도 기간을 바꿔 열 수 있다.
   const [range, setRange] = useState(() => {
     const to = addMonths(day.slice(0, 7), 1);
@@ -325,16 +326,28 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             ))}
             {tab === '계산 결과' && (!calc || calc.calcVersion == null ? <p className="muted code-empty">{calc ? '아직 계산하지 않았어요' : '불러오는 중이에요…'}</p> : (
               <div className="section-stack">
-                <p className="muted sm">{calc.empCount}명 · 경고 {calc.warningCount}건 · 계산 {calc.calculatedAt?.replace('T', ' ').slice(0, 16) ?? '—'} {calc.calculatedBy ?? ''}</p>
+                <div className="btn-row">
+                  <p className="muted sm">{calc.empCount}명 · 경고 {calc.warningCount}건 · 계산 {calc.calculatedAt?.replace('T', ' ').slice(0, 16) ?? '—'} {calc.calculatedBy ?? ''}</p>
+                  {(calc.noteCount ?? 0) > 0 && (
+                    <button type="button" className="btn btn--ghost" aria-pressed={showNotes} onClick={() => setShowNotes((v) => !v)}>
+                      {showNotes ? '확인 사항 숨기기' : `확인 사항 ${calc.noteCount}건 보기`}
+                    </button>
+                  )}
+                </div>
                 {calc.results.map((r) => {
                   const t = s.targets.find((x) => x.empId === r.empId);
                   return (
                     <div key={r.empId} className="table-wrap section-stack">
                       <p className="sm"><strong>{t?.name ?? `사원 ${r.empId}`}</strong> <span className="muted">{t?.empNo ?? ''}</span>
                         {' · '}지급 {won(r.gross)} · 과세 {won(r.taxable)} · 비과세 {won(r.nontax)}</p>
-                      {r.warnings.length > 0 && (
+                      {r.warnings.some((w) => !w.note) && (
                         <ul aria-label="계산 경고">
-                          {r.warnings.map((w, i) => <li key={i}><Badge tone="amber">경고</Badge> {w.itemCode ? `${w.itemCode}: ` : ''}{w.message}</li>)}
+                          {r.warnings.filter((w) => !w.note).map((w, i) => <li key={i}><Badge tone="amber">경고</Badge> {w.itemCode ? `${w.itemCode}: ` : ''}{w.message}</li>)}
+                        </ul>
+                      )}
+                      {showNotes && r.warnings.some((w) => w.note) && (
+                        <ul aria-label="확인 사항" className="muted sm">
+                          {r.warnings.filter((w) => w.note).map((w, i) => <li key={i}><Badge tone="neutral">확인</Badge> {w.itemCode ? `${w.itemCode}: ` : ''}{w.message}</li>)}
                         </ul>
                       )}
                       <table className="code-table table--cards" aria-label={`${t?.name ?? r.empId} 지급 항목`}>

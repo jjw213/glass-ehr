@@ -13,6 +13,12 @@ import { seoulToday } from '../api/employees';
 import { visibleModules } from '../api/bootstrap';
 import { canManagePayrollInputs, canScreen, moduleEnabled } from '../nav';
 import { useData, useStore } from '../state/store';
+import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
+
+const IMPORT_WORDING: ImportWording = {
+  title: '급여 입력 일괄 업로드', unit: '건', fileLabel: '급여 입력 파일',
+  undoNote: '되돌리면 그 파일로 넣은 값을 취소해요(마감된 귀속월은 되돌릴 수 없어요). 근태 마감·수기 입력 값은 그대로예요.',
+};
 
 /**
  * 급여관리 > 급여 입력 원장 (#302). 서버 `/api/payroll-inputs`(#216)와 같은 PAYROLL_CLOSE 권한. 서버가 다시 막는다(403).
@@ -104,6 +110,7 @@ export function PayrollInputLedger({
   const [busy, setBusy] = useState(false);
   const [collected, setCollected] = useState<{ title: string; r: CollectResult | AnnualLeaveCollectResult } | null>(null);
   const [masterItems, setMasterItems] = useState<PayItem[]>([]);
+  const [importing, setImporting] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -270,6 +277,7 @@ export function PayrollInputLedger({
               <button type="button" className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로고침"><LuRefreshCw /></button>
               {canWrite && <button type="button" className="glass pill" disabled={locked || busy} onClick={() => void collect()}>보상휴가 기한 경과분 반영</button>}
               {canWrite && <button type="button" className="glass pill" disabled={locked || busy} onClick={() => void collectAnnual()}>연차 미사용 일수 반영</button>}
+              {canWrite && api.imports && <button type="button" className="glass pill" disabled={busy} onClick={() => setImporting(true)}>파일로 올리기</button>}
             </Actions>
           }
         />
@@ -424,6 +432,11 @@ export function PayrollInputLedger({
           </form>
         )}
       </Modal>
+      {importing && api.imports && (
+        <EmployeeImportDialog api={api.imports} wording={IMPORT_WORDING} open canImport={canWrite} canUndo={canDelete}
+          onClose={() => setImporting(false)} onUndone={() => setReload((n) => n + 1)}
+          onDone={(r) => { toast(`${r.created}건을 올렸어요`); setImporting(false); setReload((n) => n + 1); }} />
+      )}
     </>
   );
 }

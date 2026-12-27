@@ -45,6 +45,8 @@ class CodeReferencesSchemaScriptTest {
             "pay_accident_rate.site_code", "pay_accident_rate.industry_code",
             // 코스트센터(V148): 법인이 정하는 코스트센터 코드와 부서 이력의 사업장·코스트센터
             "cost_center.cc_code", "org_dept_hist.site_code", "org_dept_hist.cost_center_code",
+            // 상여 지급 규칙(V150): 급여항목 pay_item 코드
+            "pay_bonus_rule.item_code",
             // 급여 계산 결과(V135, #417): 급여항목 pay_item 코드와 계산 경고 종류(코드 상수)
             "pay_result_item.item_code", "pay_result_warning.item_code", "pay_result_warning.warn_code",
             // 계정 자동 차단 이유(V136, #445): 시스템 고정값 BEFORE_HIRE·RETIRED
