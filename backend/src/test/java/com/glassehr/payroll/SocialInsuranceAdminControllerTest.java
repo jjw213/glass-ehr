@@ -20,7 +20,7 @@ class SocialInsuranceAdminControllerTest {
     void 고지_조회는_사원마다_한번씩_기록하고_거부_감사를_지정한다() throws Exception {
         var service = mock(SocialInsuranceAdminService.class);
         var logger = mock(PrivacyAccessLogger.class);
-        var controller = new SocialInsuranceAdminController(service, null, null, null, logger);
+        var controller = new SocialInsuranceAdminController(service, null, null, null, logger, null);
         var user = mock(AuthUser.class);
         var month = YearMonth.of(2026, 12);
         String uri = "/api/social-insurance/notices";

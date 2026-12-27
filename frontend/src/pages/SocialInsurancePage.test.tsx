@@ -137,6 +137,54 @@ describe('4대보험 관리 화면', () => {
     checkHidden();
   });
 
+  it('예수금 월 변경 후 조회 중이거나 실패하면 이전 입력과 저장 버튼을 숨긴다', async () => {
+    const api = createMockSocialInsuranceApi();
+    const saveRemits = vi.spyOn(api, 'saveRemits');
+    await act(async () => { root.render(<SocialInsuranceManager api={api} toast={vi.fn()} canWrite canDelete today="2026-12-15" />); });
+    await act(async () => { button(host, '예수금').click(); });
+    await act(async () => { setValue(field(host, '귀속월'), '2026-11'); });
+    let fail!: (error: Error) => void;
+    vi.spyOn(api, 'ledger').mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    await act(async () => { setValue(host.querySelector<HTMLInputElement>('[aria-label="건강보험 고지 총액"]')!, '500'); });
+    await act(async () => { setValue(field(host, '귀속월'), '2026-10'); });
+    expect(host.querySelector('[aria-label="건강보험 고지 총액"]')).toBeNull();
+    expect(button(host, '고지 총액 저장')).toBeUndefined();
+    await act(async () => { fail(new Error('조회 실패')); });
+    expect(host.querySelector('[role="alert"]')).toBeTruthy();
+    expect(button(host, '고지 총액 저장')).toBeUndefined();
+    expect(saveRemits).not.toHaveBeenCalled();
+  });
+
+  it('급여 집계가 전혀 없어도 보험별 고지 총액을 신규 저장한다', async () => {
+    const api = createMockSocialInsuranceApi();
+    vi.spyOn(api, 'ledger').mockResolvedValue({ month: '2026-12', rows: [], runs: [], costCenters: [] });
+    const saveRemits = vi.spyOn(api, 'saveRemits');
+    await act(async () => { root.render(<SocialInsuranceManager api={api} toast={vi.fn()} canWrite canDelete today="2026-12-15" />); });
+    await act(async () => { button(host, '예수금').click(); });
+    expect(host.querySelectorAll('[aria-label$=" 고지 총액"]')).toHaveLength(5);
+    await act(async () => { setValue(host.querySelector<HTMLInputElement>('[aria-label="건강보험 고지 총액"]')!, '500'); });
+    await act(async () => { button(host, '고지 총액 저장').click(); });
+    expect(saveRemits).toHaveBeenCalledWith('2026-12', [{ insurance: 'HEALTH', noticeTotal: 500, memo: null }]);
+  });
+
+  it('예수금 탭: 합계·포함 차수·고지 총액 저장 후 차액과 코스트센터별', async () => {
+    const toast = vi.fn();
+    await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={toast} canWrite canDelete today="2026-12-15" />); });
+    await flush();
+    await act(async () => { button(host, '예수금').click(); });
+    await flush();
+    const table = () => host.querySelector('[aria-label="예수금"]')!;
+    expect(table().textContent).toContain('340,000원');
+    expect(host.querySelector('[aria-label="포함 급여 차수"]')!.textContent).toContain('2026-12 정기급여(예시)');
+    const input = host.querySelector<HTMLInputElement>('[aria-label="건강보험 고지 총액"]')!;
+    await act(async () => { setValue(input, '350000'); });
+    await act(async () => { button(host, '고지 총액 저장').click(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('2026-12 공단 고지 총액을 저장했어요');
+    expect(table().textContent).toContain('-10,000원');
+    expect(host.querySelector('[aria-label="코스트센터별 예수금"]')!.textContent).toContain('미지정');
+  });
+
   it('쓰기 권한이 없으면 추가·수정·삭제 버튼이 없다', async () => {
     await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={vi.fn()} canWrite={false} canDelete={false} today="2026-06-01" />); });
     await flush();

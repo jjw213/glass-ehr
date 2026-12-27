@@ -31,6 +31,12 @@ class SocialInsuranceAdminOracleTest {
     private InsuranceNoticeStore notices;
 
     @Autowired
+    private InsuranceLedgerService ledger;
+
+    @Autowired
+    private InsuranceLedgerStore ledgerStore;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     private final AuthUser user = new AuthUser("T001", "C001", "C001", "it-pay", null, Set.of("PAYROLL"),
@@ -83,5 +89,19 @@ class SocialInsuranceAdminOracleTest {
         });
         assertThat(notices.byEmployee("C001", m).get(emp).get("HEALTH")).containsExactly(200L, 150L);
         assertThat(notices.deleteMonth("C001", m)).isEqualTo(1);
+    }
+
+    @Test
+    void 예수금_조회와_고지_총액_저장_SQL() {
+        java.time.YearMonth m = java.time.YearMonth.of(2090, 2);
+        var v = ledger.saveRemits(user, m, java.util.List.of(new InsuranceLedgerService.RemitRequest("HEALTH", 1000L, "it")));
+        assertThat(v.rows()).singleElement().satisfies(r -> {
+            assertThat(r.noticeTotal()).isEqualTo(1000L);
+            assertThat(r.diff()).isEqualTo(-1000L);
+        });
+        assertThat(ledgerStore.deptCostCenters("C001", m.atEndOfMonth())).isNotNull();
+        assertThat(ledgerStore.empSums("C001", m)).isEmpty();
+        ledger.saveRemits(user, m, java.util.List.of(new InsuranceLedgerService.RemitRequest("HEALTH", null, null)));
+        assertThat(ledgerStore.remitsUpTo("C001", m)).noneMatch(r -> r.month().equals("209002"));
     }
 }

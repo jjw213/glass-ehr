@@ -991,6 +991,12 @@ public class OracleItSchemaConfig {
             // 코스트센터·부서 사업장/코스트센터(2026-12-27)
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V148__cost_center.sql")).execute(dataSource);
         }
+        Integer remit = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INSURANCE_REMIT'", Integer.class);
+        if (remit == null || remit == 0) {
+            // 4대보험 예수금 관리(2026-12-27)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V149__pay_insurance_remit.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

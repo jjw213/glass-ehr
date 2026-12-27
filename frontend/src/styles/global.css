@@ -1757,3 +1757,6 @@ fieldset.field > legend { margin-bottom: 7px; }
 /* 조직도 사업장·코스트센터(2026-12-27) */
 .org-node__refs { display: block; }
 .org-refs { align-items: center; justify-content: space-between; margin: 0 0 12px; }
+/* 표 안 작은 입력칸(4대보험 예수금 고지 총액 등)과 음수 금액 */
+.input.input--sm { height: 36px; min-width: 120px; padding: 0 10px; font-size: calc(13.5px * var(--fs, 1)); }
+.text-danger { color: #f87171; }
