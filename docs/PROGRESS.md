@@ -430,3 +430,4 @@
 - 2026-12-27: Safari 화면 문제 — 역할 사번 보기 뒤 클릭 위치 어긋남(useRevealScroll 이 scrollIntoView 대신 스크롤 상자에 scrollTo), 설정 배경 장면 썸네일이 폭 0 으로 줄어 테두리만 보임(.scene-thumb__img 폭 지정, 버튼 padding 0), 가져오기 단계 목록(.import-steps) 번호가 상자 밖·버튼 정렬 어긋남(안쪽 여백·왼쪽 정렬). 프론트 전체 테스트·lint·build 통과.
 - 2026-12-27: #418 급여 계산 2: 4대보험 — SocialInsuranceCalculator(국민연금·건강·장기요양·고용, 귀속월 legal_rate, 상하한·절사·취득/상실월·나이·단시간 적용 제외, 기준값 없으면 경고), V145 pay_result_insurance, 원장 *_SETTLE 정산 금액을 근로자 공제에 더함, 법인 설정 PAY_EI_STABILITY_TIER(고용안정 구간, 기본값 없음), 급여 차수 결과 화면에 보험별 표시. legal-fixtures social-insurance-premium.csv 검증. 산재는 사업장 업종 요율 저장소가 없어 후속.
 - 2026-12-27: #418 리뷰 반영. 고용보험은 귀속월 EMPLOYMENT_PREMIUM_TRUNC_UNIT이 없으면 계산을 보류하고 경고한다. 장기요양은 귀속월 말까지 별도 자격 이력이 없으면 건강보험 자격을 쓴다.
+- 2026-12-27: #418 리뷰 반영. 같은 달 상실 후 재취득해도 이전 가입 기간의 4대보험료를 보존하고 월 정산을 한 번만 반영하도록 수정했다.

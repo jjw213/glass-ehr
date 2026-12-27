@@ -531,13 +531,16 @@ public class PayCalcService {
      * ACQUIRED 는 기준 금액 변경), LOST 사건일이 상실일, 마지막 행이 EXEMPT 면 적용 제외. 취득 이력이 없으면 null.
      */
     static InsuranceStatus insuranceStatus(List<Insurance> rows, YearMonth month) {
+        var periods = insurancePeriods(rows, month);
+        return periods.isEmpty() ? null : periods.get(periods.size() - 1);
+    }
+
+    private static List<InsuranceStatus> insurancePeriods(List<Insurance> rows, YearMonth month) {
+        List<InsuranceStatus> periods = new ArrayList<>();
         LocalDate day = month.atEndOfMonth();
         List<Insurance> sorted = rows.stream()
                 .filter(i -> !i.eventDate().isAfter(day))
                 .sorted(Comparator.comparing(Insurance::effectiveFrom)).toList();
-        if (sorted.isEmpty()) {
-            return null;
-        }
         LocalDate acquire = null;
         LocalDate loss = null;
         Long base = null;
@@ -545,6 +548,9 @@ public class PayCalcService {
         for (Insurance i : sorted) {
             if ("ACQUIRED".equals(i.status())) {
                 if (!"ACQUIRED".equals(prev)) {
+                    if (acquire != null && loss != null && !loss.isBefore(month.atDay(1))) {
+                        periods.add(new InsuranceStatus(acquire, loss, base, false));
+                    }
                     acquire = i.eventDate();
                     loss = null;
                     base = null;
@@ -559,9 +565,12 @@ public class PayCalcService {
             prev = i.status();
         }
         if ("EXEMPT".equals(prev)) {
-            return new InsuranceStatus(null, null, null, true);
+            return List.of(new InsuranceStatus(null, null, null, true));
         }
-        return acquire == null ? null : new InsuranceStatus(acquire, loss, base, false);
+        if (acquire != null) {
+            periods.add(new InsuranceStatus(acquire, loss, base, false));
+        }
+        return periods;
     }
 
     /**
@@ -583,8 +592,8 @@ public class PayCalcService {
                 // 노인장기요양보험법 제7조제3항: 장기요양보험 가입자는 건강보험 가입자다 — 귀속월 말까지 따로 신고 행이 없으면 건강보험 자격을 쓴다.
                 own = rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
             }
-            InsuranceStatus s = insuranceStatus(own, month);
-            if (s == null) {
+            var periods = insurancePeriods(own, month);
+            if (periods.isEmpty()) {
                 noInfo.add(kind.label());
                 if (settle != 0) {
                     warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_SETTLE_UNAPPLIED",
@@ -592,21 +601,33 @@ public class PayCalcService {
                 }
                 continue;
             }
-            if (s.exempt()) {
+            InsuranceStatus latest = periods.get(periods.size() - 1);
+            if (latest.exempt()) {
                 out.add(new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, true,
                         "적용 제외 신고(사원 급여 정보)"));
                 continue;
             }
-            if (s.base() == null) {
-                warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_BASE_MISSING",
-                        kind.label() + " 신고 기준 금액이 없어 계산하지 않았어요"));
-                continue;
-            }
-            var person = new SocialInsuranceCalculator.Person(s.base(), s.acquire(), s.loss(),
-                    profile == null ? null : profile.birthDate(), null,
-                    profile == null ? null : profile.weeklyContractMinutes());
             try {
-                var p = SocialInsuranceCalculator.calculate(kind, month, person, rates, stabilityKey);
+                // 같은 달 재취득 시 앞선 부과 대상 기간의 기준 금액을 보존하고 월 정산은 한 번만 반영한다.
+                SocialInsuranceCalculator.Premium p = null;
+                for (InsuranceStatus s : periods) {
+                    if (s.base() == null) {
+                        warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_BASE_MISSING",
+                                kind.label() + " 신고 기준 금액이 없어 계산하지 않았어요"));
+                        continue;
+                    }
+                    var person = new SocialInsuranceCalculator.Person(s.base(), s.acquire(), s.loss(),
+                            profile == null ? null : profile.birthDate(), null,
+                            profile == null ? null : profile.weeklyContractMinutes());
+                    var candidate = SocialInsuranceCalculator.calculate(kind, month, person, rates, stabilityKey);
+                    if (candidate.baseApplied() > 0 || s == latest) {
+                        p = candidate;
+                        break;
+                    }
+                }
+                if (p == null) {
+                    continue;
+                }
                 out.add(new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), p.employee(), settle,
                         p.employee() + settle, p.employer(), p.exempt(), p.basis()));
             } catch (SocialInsuranceCalculator.MissingRateException e) {

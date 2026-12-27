@@ -34,6 +34,28 @@ class PayCalcInsuranceTest {
     }
 
     @Test
+    void 월중_상실_후_재취득해도_이전_기간의_보험료와_정산을_보존한다() throws IOException {
+        var history = new ArrayList<>(allAcquired(3_000_000, MONTH.minusMonths(2).atDay(1)));
+        for (String kind : List.of("NATIONAL_PENSION", "HEALTH", "EMPLOYMENT")) {
+            history.add(ins(kind, "LOST", null, MONTH.atDay(10)));
+        }
+        var ledger = Map.of("HEALTH_SETTLE", List.of(new Ledger(1, 500L, null)));
+        // 시드에 없는 고용보험 상실월 키는 이력 연결 검증용 가상 값으로만 제공한다.
+        var seeded = rates();
+        Function<String, Optional<BigDecimal>> testRates = key -> "EMPLOYMENT_LOSS_LOOKBACK_DAYS".equals(key)
+                ? Optional.of(BigDecimal.ONE) : seeded.apply(key);
+        var before = PayCalcService.insurances(TARGET, MONTH, history, PROFILE, ledger, testRates, STABILITY,
+                new ArrayList<>());
+        assertThat(before).hasSize(4).allSatisfy(row -> {
+            assertThat(row.premium()).isPositive();
+            assertThat(row.employerAmount()).isPositive();
+        });
+        history.addAll(allAcquired(4_000_000, MONTH.atDay(20)));
+        assertThat(PayCalcService.insurances(TARGET, MONTH, history, PROFILE, ledger, testRates, STABILITY,
+                new ArrayList<>())).isEqualTo(before);
+    }
+
+    @Test
     void 고용보험_끝수_단위가_없으면_저장하지_않고_경고한다() throws IOException {
         var warnings = new ArrayList<PayCalcEngine.Warning>();
         var rates = rates();
