@@ -180,8 +180,11 @@ public class PayrollInputImportTarget implements ImportTarget<PayrollInputImport
         } catch (PayrollInputException e) {
             throw new DataImportException(HttpStatus.CONFLICT, e.getMessage());
         }
-        // 지운 행(0)은 되돌릴 것이 없다 — refId 0
-        long id = r.inputId() == null || r.outcome() == PayrollInputWriter.Outcome.CANCELLED ? 0L : r.inputId();
+        // 이번 업로드에서 새로 만든 활성 행만 되돌린다.
+        long id = switch (r.outcome()) {
+            case INSERTED, REPLACED -> r.inputId();
+            case UNCHANGED, CANCELLED, NOTHING -> 0L;
+        };
         return new Applied(id, item.month() + " " + item.empNo() + " " + item.itemCode(), item.empId());
     }
 

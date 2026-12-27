@@ -118,4 +118,18 @@ class PayrollInputImportTargetTest {
         target.undo(ENTER, 0L, "지운 행", ACTOR);
         verify(writer, org.mockito.Mockito.times(1)).cancel(eq(ENTER), anyLong(), any(), any());
     }
+
+    @Test
+    void 같은_값을_다시_올린_묶음을_되돌려도_기존_행은_유지한다() {
+        var item = new PayrollInputImportTarget.Item(DEC, 1L, "2026001", "BONUS", null, 7L, 1L, "상여");
+        when(writer.putPayItem(ENTER, 1L, DEC, "BONUS", 7L, PayrollInputSource.FILE, "202612", "상여", "pay1"))
+                .thenReturn(new PayrollInputWriter.Result(PayrollInputWriter.Outcome.INSERTED, 10L),
+                        new PayrollInputWriter.Result(PayrollInputWriter.Outcome.UNCHANGED, 10L));
+        assertThat(target.apply(ENTER, item, ACTOR).refId()).isEqualTo(10L);
+        var repeated = target.apply(ENTER, item, ACTOR);
+        assertThat(repeated.refId()).isZero();
+        target.undo(ENTER, repeated.refId(), repeated.label(), ACTOR);
+        verify(store, never()).find(eq(ENTER), anyLong());
+        verify(writer, never()).cancel(any(), anyLong(), any(), any());
+    }
 }

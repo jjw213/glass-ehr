@@ -110,4 +110,16 @@ class BonusRuleServiceTest {
         assertThat(r.appliesTo(YearMonth.of(2027, 1))).isFalse();
         assertThat(rule(1L, false, List.of(1), JAN, null).appliesTo(YearMonth.of(2026, 1))).isFalse();
     }
+
+    @Test
+    void 월중에_규칙이_바뀌어도_같은_귀속월에_지급하면_거부한다() {
+        LocalDate end = LocalDate.of(2026, 7, 15);
+        when(store.forItem(ENTER, "BONUS")).thenReturn(List.of(rule(1L, true, List.of(1, 7), JAN, end)));
+        assertThatThrownBy(() -> service.create(USER, req("BONUS", "50", List.of(7), end.plusDays(1), null)))
+                .hasMessageContaining("겹치는");
+        verify(store, never()).insert(any(), any(), any());
+        // 공통 지급월인 1월은 두 규칙이 함께 적용되는 기간에 없다.
+        service.create(USER, req("BONUS", "50", List.of(1), end.minusDays(1), null));
+        verify(store).insert(eq(ENTER), any(), eq("pay1"));
+    }
 }

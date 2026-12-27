@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.payroll.BonusRuleStore.Row;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
@@ -101,8 +102,7 @@ public class BonusRuleService {
         if (use) {
             store.lockItem(enterCd, code);
             for (Row other : store.forItem(enterCd, code)) {
-                if (other.ruleId() != ruleId && other.use() && overlaps(row, other)
-                        && other.payMonths().stream().anyMatch(months::contains)) {
+                if (other.ruleId() != ruleId && overlaps(row, other)) {
                     throw PayrollInputException.conflict("같은 항목에 기간·지급월이 겹치는 상여 규칙이 있어요: " + other.ruleName());
                 }
             }
@@ -111,8 +111,14 @@ public class BonusRuleService {
     }
 
     static boolean overlaps(Row a, Row b) {
-        LocalDate aTo = a.effectiveTo() == null ? LocalDate.MAX : a.effectiveTo();
-        LocalDate bTo = b.effectiveTo() == null ? LocalDate.MAX : b.effectiveTo();
-        return !a.effectiveFrom().isAfter(bTo) && !b.effectiveFrom().isAfter(aTo);
+        // 지급월은 매년 반복되므로 두 규칙이 모두 시작한 달부터 한 해만 확인한다.
+        YearMonth start = YearMonth.from(a.effectiveFrom().isAfter(b.effectiveFrom()) ? a.effectiveFrom() : b.effectiveFrom());
+        for (int i = 0; i < 12; i++) {
+            YearMonth month = start.plusMonths(i);
+            if (a.appliesTo(month) && b.appliesTo(month)) {
+                return true;
+            }
+        }
+        return false;
     }
 }
