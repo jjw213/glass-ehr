@@ -336,8 +336,10 @@ class PayCalcInsuranceTest {
         var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(3_000_000, LocalDate.of(2024, 1, 1)),
                 PROFILE, Map.of(), noHealth, null, warnings);
         assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance).containsExactly("NATIONAL_PENSION");
-        assertThat(warnings).extracting(PayCalcEngine.Warning::code).containsOnly("INSURANCE_RATE_MISSING")
-                .hasSize(3);
+        // 건강보험·장기요양은 그 달 기준값 없음, 고용보험은 회사 설정(규모 구간) 안내
+        assertThat(warnings).extracting(PayCalcEngine.Warning::code)
+                .containsExactly("INSURANCE_RATE_MISSING", "INSURANCE_RATE_MISSING", "INSURANCE_SETTING_MISSING");
+        assertThat(warnings.get(2).message()).contains("회사 설정", "고용안정·직업능력개발 보험료 구간");
     }
 
     @Test

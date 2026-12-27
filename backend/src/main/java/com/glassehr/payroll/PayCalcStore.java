@@ -207,6 +207,28 @@ public class PayCalcStore {
         }
     }
 
+    /** 공제 항목 결과 한 줄(V151). inputIds = 원장 행 번호(고정 공제만이면 빈 목록). */
+    public record DeductRow(long empId, String itemCode, String itemName, long amount, String basisText, List<Long> inputIds) {
+    }
+
+    public void insertDeductions(String enterCd, long runId, List<DeductRow> rows) {
+        int seq = 0;
+        for (DeductRow d : rows) {
+            String ids = d.inputIds().isEmpty() ? null
+                    : cut(String.join(",", d.inputIds().stream().map(String::valueOf).toList()), 4000);
+            jdbc.update("INSERT INTO pay_result_deduct (enter_cd, run_id, emp_id, item_code, item_name, sort_seq, amount,"
+                    + " basis_text, input_ids) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, runId, d.empId(), d.itemCode(),
+                    cut(d.itemName(), 100), ++seq, d.amount(), cut(d.basisText(), 1000), ids);
+        }
+    }
+
+    public List<DeductRow> deductions(String enterCd, long runId) {
+        return jdbc.query("SELECT emp_id, item_code, item_name, amount, basis_text FROM pay_result_deduct"
+                + " WHERE enter_cd = ? AND run_id = ? ORDER BY emp_id, sort_seq",
+                (rs, n) -> new DeductRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getLong(4), rs.getString(5),
+                        List.of()), enterCd, runId);
+    }
+
     public List<InsuranceRow> insurances(String enterCd, long runId) {
         return jdbc.query("SELECT emp_id, insurance, base_applied, premium, settle_amount, employee_amount,"
                 + " employer_amount, exempt_yn, basis_text FROM pay_result_insurance WHERE enter_cd = ? AND run_id = ?"

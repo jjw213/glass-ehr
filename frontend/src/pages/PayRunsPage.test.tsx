@@ -123,14 +123,29 @@ describe('PayRunManager', () => {
     await flush();
     expect(toast).toHaveBeenCalledWith('지급 항목을 계산했어요');
     expect(host.textContent).toContain('2명 · 경고 1건');
-    expect(host.textContent).toContain('이 항목 값의 출처가 없어요');
+    // 목록은 사원별 한 줄(지급·공제·실지급), 항목·근거·경고는 상세에서
+    const list = host.querySelector('[aria-label="계산 결과"]')!;
+    expect(list.querySelectorAll('tbody tr')).toHaveLength(2);
+    expect(list.textContent).toContain('3,000,000원');
+    expect(list.textContent).toContain('세액 미계산');
+    expect(list.textContent).toContain('경고 1');
+    expect(host.textContent).not.toContain('월 임금 2800000');
     // 입력 없음은 경고가 아니라 확인 사항: 기본으로 숨기고 버튼으로 본다
-    expect(host.textContent).not.toContain('야간근로 입력이 없어 0으로 봤어요');
     act(() => button(host, '확인 사항 2건 보기')!.click());
-    expect(host.querySelectorAll('[aria-label="확인 사항"] li')).toHaveLength(2);
-    act(() => button(host, '확인 사항 숨기기')!.click());
-    expect(host.querySelector('[aria-label="확인 사항"]')).toBeNull();
-    expect(host.textContent).toContain('월 임금 2800000');
+    expect(list.textContent).toContain('확인 1');
+    const warned = [...list.querySelectorAll('tbody tr')].find((tr) => tr.textContent?.includes('경고 1'))!;
+    // 상세는 그 줄 아래로 펼치고 다시 누르면 접는다
+    act(() => button(warned as HTMLElement, '상세')!.click());
+    const detail = list.querySelector('.pay-result__detail [aria-label$="급여 상세"]')!;
+    expect(detail.textContent).toContain('월 임금 2800000');
+    expect(detail.textContent).toContain('이 항목 값의 출처가 없어요');
+    expect(detail.textContent).toContain('야간근로 입력이 없어 0으로 봤어요');
+    // 공제 항목(노조회비 고정 공제)이 공제 합계·실지급액에 들어간다
+    expect(detail.textContent).toContain('노조회비');
+    expect(detail.textContent).toContain('실지급 2,990,000원');
+    expect(list.textContent).toContain('2,990,000원');
+    act(() => button(warned as HTMLElement, '접기')!.click());
+    expect(list.querySelector('.pay-result__detail')).toBeNull();
     expect(button(host, '다시 계산')).toBeDefined();
 
     await api.advance(run.runId, 'INPUT');
@@ -152,10 +167,10 @@ describe('PayRunManager', () => {
     await flush();
     await act(async () => button(host, '지급 항목 계산')!.click());
     await flush();
-    expect(host.textContent).toContain('월 임금 2800000');
+    expect(host.querySelector('[aria-label="계산 결과"]')).not.toBeNull();
     await act(async () => button(host, '명단 다시 불러오기')!.click());
     await flush();
-    expect(host.textContent).not.toContain('월 임금 2800000');
+    expect(host.querySelector('[aria-label="계산 결과"]')).toBeNull();
   });
 
   it('대상자 명단에 휴직 표시와 점검 경고가 보이고, 명단이 비면 진행할 수 없다', async () => {

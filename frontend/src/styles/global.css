@@ -849,6 +849,9 @@ input[type='date'] { color-scheme: dark; }
 .settings-pager__top { display: flex; flex-direction: column; gap: 10px; margin-bottom: var(--gap-card); }
 .settings-pager__search { max-width: var(--search-max); }
 .settings-pager__chips { margin-bottom: 0; }
+/* 급여 계산 결과 펼친 상세(2026-12-28) */
+.pay-result__detail > td { padding: 4px 8px 16px; background: rgba(255, 255, 255, 0.04); }
+.pay-result__body h4 { margin: 4px 0 0; }
 /* 상여 규칙 지급월 고르기(2026-12-27) */
 .month-picks .pill[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .settings-pager__chips .btn--chip.on { background: var(--accent); color: var(--on-accent); border-color: transparent; }
@@ -1576,6 +1579,12 @@ fieldset.field > legend { margin-bottom: 7px; }
   .table--cards td.table__main { order: -1; flex: 1 1 100%; }
   .table--cards td.btn-row { display: flex; flex: 1 0 100%; justify-content: flex-end; gap: var(--gap-btn); }
   .table--cards td.btn-row > * + * { margin-left: 0; }
+  /* 계산 결과 펼친 상세 줄(2026-12-28): 카드 한 장 전체 폭 */
+  .table--cards tr.pay-result__detail > td { flex: 1 1 100%; }
+  /* 합계 줄(tfoot, 급여 계산 결과 2026-12-28)도 카드처럼 */
+  .table--cards tfoot { display: block; }
+  .table--cards tfoot tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 4px; border-top: 2px solid rgba(255, 255, 255, 0.2); }
+  .table--cards tfoot td:empty { display: none; }
   /* 공통코드 카드(2026-12-25, .code-table--codes 로 공통코드 관리 화면만): 1줄 코드명 / 2줄 순서·코드값·처리방식·사유 규칙 / 맨 아래 줄 왼쪽 사용처, 오른쪽 사용 토글·수정·삭제.
      예전에는 사용처 버튼·토글·버튼이 칸 폭에 따라 제각각 줄바꿈돼 줄마다 모양이 달랐다 */
   .code-table--codes.table--cards tbody tr { row-gap: 6px; }

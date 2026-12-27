@@ -51,13 +51,32 @@ export interface CalcLine { itemCode: string; itemName: string; amount: number; 
 export interface CalcWarning { itemCode: string | null; code: string; message: string; note?: boolean }
 /** 4대보험 결과(#418). employeeAmount = premium + settleAmount(원장 정산 금액). */
 export interface CalcInsurance {
-  insurance: 'NATIONAL_PENSION' | 'HEALTH' | 'LONG_TERM_CARE' | 'EMPLOYMENT'; baseApplied: number; premium: number;
+  insurance: 'NATIONAL_PENSION' | 'HEALTH' | 'LONG_TERM_CARE' | 'EMPLOYMENT' | 'INDUSTRIAL_ACCIDENT'; baseApplied: number; premium: number;
   settleAmount: number; employeeAmount: number; employerAmount: number; exempt: boolean; basis: string;
 }
 export const INSURANCE_LABEL: Record<CalcInsurance['insurance'], string> = {
-  NATIONAL_PENSION: '국민연금', HEALTH: '건강보험', LONG_TERM_CARE: '장기요양보험', EMPLOYMENT: '고용보험',
+  NATIONAL_PENSION: '국민연금', HEALTH: '건강보험', LONG_TERM_CARE: '장기요양보험', EMPLOYMENT: '고용보험', INDUSTRIAL_ACCIDENT: '산재보험',
 };
-export interface CalcEmpResult { empId: number; gross: number; taxable: number; nontax: number; lines: CalcLine[]; warnings: CalcWarning[]; insurances: CalcInsurance[] }
+/** incomeTax·localTax 가 null 이면 세액을 계산하지 못함(경고에 사유). 옛 응답·데모는 없을 수 있다. */
+export interface CalcEmpResult {
+  empId: number; gross: number; taxable: number; nontax: number; lines: CalcLine[]; warnings: CalcWarning[]; insurances: CalcInsurance[];
+  incomeTax?: number | null; localTax?: number | null; taxBasis?: string | null;
+  /** 공제 항목(급여항목 관리의 공제: 원장 금액 + 사원 고정 공제, 2026-12-28). 옛 응답은 없음. */
+  deductions?: CalcDeduction[];
+}
+export interface CalcDeduction { itemCode: string; itemName: string; amount: number; basis: string }
+
+/**
+ * 공제 합계 = 소득세 + 지방소득세 + 4대보험 근로자 공제(정산 포함) + 공제 항목. 실지급액 = 지급 합계 − 공제 합계.
+ * taxMissing = 세액 미계산(0으로 셈).
+ */
+export function netPay(r: CalcEmpResult): { deduction: number; net: number; taxMissing: boolean } {
+  const insurance = r.insurances.reduce((n, i) => n + i.employeeAmount, 0);
+  const items = (r.deductions ?? []).reduce((n, d) => n + d.amount, 0);
+  const taxMissing = r.incomeTax == null || r.localTax == null;
+  const deduction = insurance + items + (r.incomeTax ?? 0) + (r.localTax ?? 0);
+  return { deduction, net: r.gross - deduction, taxMissing };
+}
 export interface CalcResult {
   runId: number; stage: RunStage; calcVersion: number | null; calculatedAt: string | null; calculatedBy: string | null;
   empCount: number; warningCount: number; results: CalcEmpResult[];
@@ -278,6 +297,9 @@ export function createMockPayRunApi(): PayRunApi {
         ],
         // 4대보험 보험료는 법령 기준값(legal_rate)으로만 계산한다 — 서버 없는 데모에서는 수치를 만들지 않는다.
         insurances: [],
+        // 세액도 법령 데이터(간이세액표)로만 계산한다 — 데모는 미계산으로 둔다.
+        incomeTax: null, localTax: null, taxBasis: null,
+        deductions: [{ itemCode: 'UNION_FEE', itemName: '노조회비', amount: 10_000, basis: '사원 고정 공제 10000원' }],
       }));
       calc.set(id, { runId: id, stage: r.stage, calcVersion: (calc.get(id)?.calcVersion ?? 0) + 1, calculatedAt: '2099-01-01T00:00:00',
         calculatedBy: 'demo', empCount: results.length,

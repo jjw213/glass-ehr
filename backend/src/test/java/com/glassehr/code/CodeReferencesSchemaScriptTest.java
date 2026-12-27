@@ -49,6 +49,8 @@ class CodeReferencesSchemaScriptTest {
             "pay_bonus_rule.item_code",
             // 급여 계산 결과(V135, #417): 급여항목 pay_item 코드와 계산 경고 종류(코드 상수)
             "pay_result_item.item_code", "pay_result_warning.item_code", "pay_result_warning.warn_code",
+            // 급여 계산 공제 항목 결과(V151): 급여항목 pay_item 코드
+            "pay_result_deduct.item_code",
             // 급여대장 확정본(V152, #420): 확정 순간 값을 복사한 사업장 코드·급여항목 코드(참조 아님, 마스터가 바뀌어도 그대로)
             "pay_ledger_emp.site_code", "pay_ledger_line.item_code",
             // 계정 자동 차단 이유(V136, #445): 시스템 고정값 BEFORE_HIRE·RETIRED
