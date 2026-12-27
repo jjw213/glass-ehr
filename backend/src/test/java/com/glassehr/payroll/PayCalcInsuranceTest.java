@@ -89,6 +89,32 @@ class PayCalcInsuranceTest {
         assertThat(rows.get(1).basisText()).contains("건강보험 신고 금액");
     }
 
+    @Test
+    void 재취득_전_장기요양은_상실_전_건강보험_금액을_쓴다() throws IOException {
+        var history = new ArrayList<>(healthHistory());
+        history.add(ins("HEALTH", "ACQUIRED", 4_000_000L, MONTH.atDay(20)));
+        history.add(ins("LONG_TERM_CARE", "ACQUIRED", null, history.get(0).eventDate()));
+        history.add(ins("LONG_TERM_CARE", "LOST", null, MONTH.atDay(15)));
+        history.add(ins("LONG_TERM_CARE", "ACQUIRED", null, MONTH.atDay(20)));
+        var rows = PayCalcService.insurances(TARGET, MONTH, history, PROFILE, Map.of(), rates(), STABILITY,
+                new ArrayList<>());
+        var expected = PayCalcService.insurances(TARGET, MONTH, healthHistory(), PROFILE, Map.of(), rates(),
+                STABILITY, new ArrayList<>());
+        assertThat(rows).filteredOn(r -> r.insurance().equals("LONG_TERM_CARE")).singleElement()
+                .satisfies(r -> assertThat(r.premium()).isEqualTo(expected.get(1).premium()).isPositive());
+    }
+
+    @Test
+    void 고용보험_기본_상실은_실제_상실_신고_누락을_가리지_않는다() throws IOException {
+        var retired = new Target(1L, TARGET.hireDate(), MONTH.atDay(14), false, true, false);
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var rows = PayCalcService.insurances(retired, MONTH,
+                List.of(ins("HEALTH", "ACQUIRED", 3_000_000L, TARGET.hireDate())), PROFILE, Map.of(),
+                testRates(), STABILITY, 2_500_000L, warnings);
+        assertThat(rows).anyMatch(r -> r.insurance().equals("EMPLOYMENT"));
+        assertThat(warnings).extracting(PayCalcEngine.Warning::code).contains("INSURANCE_LOSS_MISSING");
+    }
+
     /** 시드에 아직 없는 고용보험 끝수·상실월 키는 연결 검증용 가상 값으로만 준다. */
     private static Function<String, Optional<BigDecimal>> testRates() throws IOException {
         var seeded = rates();

@@ -625,18 +625,19 @@ public class PayCalcService {
     static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
             InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
             String stabilityKey, Long monthPay, List<PayCalcEngine.Warning> warnings) {
-        rows = withDefaultEmployment(t, rows, monthPay);
+        var calculationRows = withDefaultEmployment(t, rows, monthPay);
+        var healthRows = rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
         List<PayCalcStore.InsuranceRow> out = new ArrayList<>();
         List<String> noInfo = new ArrayList<>();
         for (SocialInsuranceCalculator.Kind kind : SocialInsuranceCalculator.Kind.values()) {
             String code = kind.name();
             long settle = ledger.getOrDefault(code + "_SETTLE", List.of()).stream().map(Ledger::amount)
                     .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
-            List<Insurance> own = rows.stream().filter(i -> code.equals(i.insurance())).toList();
+            List<Insurance> own = calculationRows.stream().filter(i -> code.equals(i.insurance())).toList();
             if (kind == SocialInsuranceCalculator.Kind.LONG_TERM_CARE
                     && own.stream().noneMatch(i -> !i.eventDate().isAfter(month.atEndOfMonth()))) {
                 // 노인장기요양보험법 제7조제3항: 장기요양보험 가입자는 건강보험 가입자다 — 귀속월 말까지 따로 신고 행이 없으면 건강보험 자격을 쓴다.
-                own = rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
+                own = healthRows;
             }
             var periods = insurancePeriods(own, month);
             if (periods.isEmpty()) {
@@ -668,9 +669,12 @@ public class PayCalcService {
                 for (InsuranceStatus s : periods) {
                     Long base = s.base();
                     if (base == null && kind == SocialInsuranceCalculator.Kind.LONG_TERM_CARE) {
-                        InsuranceStatus health = insuranceStatus(
-                                rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList(), month);
-                        base = health == null ? null : health.base();
+                        // 장기요양의 마지막 가입일에 유효한 건강보험 금액만 사용한다.
+                        LocalDate day = s.loss() == null ? month.atEndOfMonth() : s.loss().minusDays(1);
+                        base = insurancePeriods(healthRows, month).stream()
+                                .filter(h -> !h.exempt() && !h.acquire().isAfter(day)
+                                        && (h.loss() == null || day.isBefore(h.loss())))
+                                .findFirst().map(InsuranceStatus::base).orElse(null);
                         note = base == null ? "" : " (건강보험 신고 금액)";
                     }
                     if (base == null && kind == SocialInsuranceCalculator.Kind.EMPLOYMENT && monthPay != null
