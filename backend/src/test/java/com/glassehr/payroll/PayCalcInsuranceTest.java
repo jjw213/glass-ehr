@@ -107,6 +107,23 @@ class PayCalcInsuranceTest {
                 .isEqualTo(new PayCalcService.InsuranceStatus(MONTH.atDay(1), null, null, false));
     }
 
+    @Test
+    void 신고_종료일까지_금액을_쓰고_다음달에는_자격만_유지하고_경고한다() throws IOException {
+        LocalDate acquire = MONTH.minusMonths(2).atDay(1);
+        var history = List.of(new Insurance(1L, 1L, "HEALTH", "ACQUIRED", 3_000_000L,
+                acquire, acquire, MONTH.atEndOfMonth(), null));
+        assertThat(PayCalcService.insuranceStatus(history, MONTH).base()).isEqualTo(3_000_000L);
+        YearMonth next = MONTH.plusMonths(1);
+        assertThat(PayCalcService.insuranceStatus(history, next))
+                .isEqualTo(new PayCalcService.InsuranceStatus(acquire, null, null, false));
+
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        assertThat(PayCalcService.insurances(TARGET, next, history, PROFILE, Map.of(), rates(), STABILITY, warnings))
+                .isEmpty();
+        assertThat(warnings).anyMatch(w -> w.code().equals("INSURANCE_BASE_MISSING")
+                && w.message().contains("건강보험"));
+    }
+
     private static Insurance ins(String kind, String status, Long base, LocalDate event) {
         return new Insurance(1L, 1L, kind, status, base, event, event, null, null);
     }

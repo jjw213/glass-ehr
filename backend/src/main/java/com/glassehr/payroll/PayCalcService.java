@@ -557,8 +557,8 @@ public class PayCalcService {
                     base = null;
                     baseFrom = null;
                 }
-                // 자격은 사건일에 변하지만 신고 금액은 적용 시작일부터 쓴다.
-                if (!i.effectiveFrom().isAfter(day) && (baseFrom == null || !i.effectiveFrom().isBefore(baseFrom))) {
+                // 자격은 사건일에 변하지만 신고 금액은 귀속월 말일에 유효한 행에서만 고른다.
+                if (i.covers(day) && (baseFrom == null || !i.effectiveFrom().isBefore(baseFrom))) {
                     baseFrom = i.effectiveFrom();
                     base = i.baseAmount();
                 }
