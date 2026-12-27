@@ -89,12 +89,14 @@ public class PayCalcService {
     private final AverageWageService averageWages;
     private final AccidentRateStore accidentStore;
     private final InsuranceNoticeStore noticeStore;
+    private final BonusRuleStore bonusRules;
 
     public PayCalcService(PayRunStore runs, PayCalcStore store, PayItemStore items, PayItemService itemService,
             PayEmpInfoStore empInfo, PayrollInputStore inputs, AppointmentService appointments,
             LegalRateService legalRates, LegalScope scope, EnterSettingService settings, WorkPeriodGuard guard,
             IncomeTaxStore incomeTaxes, AverageWageService averageWages, AccidentRateStore accidentStore,
-            InsuranceNoticeStore noticeStore) {
+            InsuranceNoticeStore noticeStore, BonusRuleStore bonusRules) {
+        this.bonusRules = bonusRules;
         this.accidentStore = accidentStore;
         this.noticeStore = noticeStore;
         this.incomeTaxes = incomeTaxes;
@@ -116,7 +118,8 @@ public class PayCalcService {
             String nontaxKind, String basis) {
     }
 
-    public record WarningView(String itemCode, String code, String message) {
+    /** note = 경고가 아닌 확인 사항(INPUT_EMPTY 등, 경고 수에 넣지 않음 — 2026-12-27). */
+    public record WarningView(String itemCode, String code, String message, boolean note) {
     }
 
     /** incomeTax·localTax 가 null 이면 계산하지 못함(warnings 에 사유). */
@@ -135,7 +138,7 @@ public class PayCalcService {
             "EMPLOYMENT_STABILITY_EMPLOYER_RATE_GE1000_PUBLIC");
 
     public record ResultView(long runId, String stage, Long calcVersion, LocalDateTime calculatedAt,
-            String calculatedBy, int empCount, int warningCount, List<EmpResult> results) {
+            String calculatedBy, int empCount, int warningCount, List<EmpResult> results, int noteCount) {
     }
 
     /** 차수 대상자 전원을 계산해 결과를 바꾼다. */
@@ -201,6 +204,8 @@ public class PayCalcService {
                 }
             }
         }
+        // 상여 지급 규칙(V150): 그 달 원장 입력이 없는 원장 금액 항목에 월 임금 × 지급률
+        Map<String, PayCalcEngine.Bonus> bonuses = bonusRules.effective(enterCd, month);
         Long stdMinutes = setting(enterCd, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, day);
         Long method = setting(enterCd, EnterSettingKey.PAY_PRORATION_METHOD, day);
         Long dailyStdMinutes = setting(enterCd, EnterSettingKey.PAY_DAILY_STD_MINUTES, day);
@@ -298,7 +303,7 @@ public class PayCalcService {
                 PayCalcStore.WageResultRow current = null;
                 if (t.retireDate() != null && month.equals(YearMonth.from(t.retireDate()))) {
                     // 근로기준법 제2조 제1항 제6호: 연차수당을 보류한 채 퇴직월 산입 임금을 먼저 계산한다.
-                    var preliminary = PayCalcEngine.calculate(empItems, in, rates.orElse(null), limits);
+                    var preliminary = PayCalcEngine.calculate(empItems, in, rates.orElse(null), limits, false, bonuses);
                     long amount = preliminary.lines().stream()
                             .filter(line -> versions.stream().anyMatch(v -> v.averageWage()
                                     && v.itemCode().equals(line.code())))
@@ -309,7 +314,7 @@ public class PayCalcService {
                 in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
                         dailyStdMinutes, dailyWage, averageDaily(enterCd, t, month, current, inputsByEmp.get(t.empId())));
             }
-            PayCalcEngine.Result r = PayCalcEngine.calculate(empItems, in, rates.orElse(null), limits, carry);
+            PayCalcEngine.Result r = PayCalcEngine.calculate(empItems, in, rates.orElse(null), limits, carry, bonuses);
             if (!extra.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(extra);
                 all.addAll(r.warnings());
@@ -841,7 +846,7 @@ public class PayCalcService {
         Map<Long, List<WarningView>> warns = new LinkedHashMap<>();
         for (WarningRow w : store.warnings(enterCd, run.runId())) {
             warns.computeIfAbsent(w.empId(), k -> new ArrayList<>())
-                    .add(new WarningView(w.itemCode(), w.warnCode(), w.message()));
+                    .add(new WarningView(w.itemCode(), w.warnCode(), w.message(), PayCalcEngine.isNote(w.warnCode())));
         }
         Map<Long, List<InsuranceView>> ins = new LinkedHashMap<>();
         for (PayCalcStore.InsuranceRow i : store.insurances(enterCd, run.runId())) {
@@ -851,6 +856,7 @@ public class PayCalcService {
         }
         List<EmpResult> out = new ArrayList<>();
         int warnCount = 0;
+        int noteCount = (int) warns.values().stream().flatMap(List::stream).filter(WarningView::note).count();
         for (ResultRow r : rows) {
             warnCount += r.warningCount();
             out.add(new EmpResult(r.empId(), r.gross(), r.taxable(), r.nontax(), r.incomeTax(), r.localTax(),
@@ -860,6 +866,6 @@ public class PayCalcService {
         ResultRow head = rows.isEmpty() ? null : rows.get(0);
         return new ResultView(run.runId(), run.stage(), head == null ? null : head.calcVersion(),
                 head == null ? null : head.calculatedAt(), head == null ? null : head.calculatedBy(), rows.size(),
-                warnCount, out);
+                warnCount, out, noteCount);
     }
 }

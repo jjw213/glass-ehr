@@ -46,7 +46,8 @@ export interface PaySetting { startMonth: string | null }
  * 다른 사람 급여라 서버가 조회할 때마다 대상자별 조회 로그를 남긴다.
  */
 export interface CalcLine { itemCode: string; itemName: string; amount: number; quantity: number | null; taxable: number; nontax: number; nontaxKind: string | null; basis: string }
-export interface CalcWarning { itemCode: string | null; code: string; message: string }
+/** note = 경고가 아닌 확인 사항(그 달 입력이 없어 0으로 본 항목 등, 2026-12-27). 옛 응답은 없음(= 경고). */
+export interface CalcWarning { itemCode: string | null; code: string; message: string; note?: boolean }
 /** 4대보험 결과(#418). employeeAmount = premium + settleAmount(원장 정산 금액). */
 export interface CalcInsurance {
   insurance: 'NATIONAL_PENSION' | 'HEALTH' | 'LONG_TERM_CARE' | 'EMPLOYMENT'; baseApplied: number; premium: number;
@@ -59,6 +60,8 @@ export interface CalcEmpResult { empId: number; gross: number; taxable: number; 
 export interface CalcResult {
   runId: number; stage: RunStage; calcVersion: number | null; calculatedAt: string | null; calculatedBy: string | null;
   empCount: number; warningCount: number; results: CalcEmpResult[];
+  /** 확인 사항 수(경고 수에 넣지 않음). 옛 응답은 없음. */
+  noteCount?: number;
 }
 /** 지급 항목을 계산할 수 있는 단계(서버 PayCalcService.CALCULABLE). 확정 뒤에는 서버가 409 로 거부한다. */
 export const CALCULABLE: RunStage[] = ['INPUT', 'CALCULATED'];
@@ -234,12 +237,17 @@ export function createMockPayRunApi(): PayRunApi {
           { itemCode: 'BASE', itemName: '기본급', amount: 2_800_000, quantity: null, taxable: 2_800_000, nontax: 0, nontaxKind: null, basis: '월 임금 2800000' },
           { itemCode: 'MEAL', itemName: '식대', amount: 200_000, quantity: null, taxable: 0, nontax: 200_000, nontaxKind: 'MEAL', basis: '고정 200000' },
         ],
-        warnings: t.onLeave ? [{ itemCode: 'OT_PAY', code: 'NO_SOURCE', message: '이 항목 값의 출처가 없어요(그 달 원장 입력 없음)' }] : [],
+        warnings: [
+          ...(t.onLeave ? [{ itemCode: 'OT_PAY', code: 'NO_SOURCE', message: '이 항목 값의 출처가 없어요(그 달 원장 입력 없음)' }] : []),
+          { itemCode: 'NIGHT_PAY', code: 'INPUT_EMPTY', message: '그 달 야간근로 입력이 없어 0으로 봤어요', note: true },
+        ],
         // 4대보험 보험료는 법령 기준값(legal_rate)으로만 계산한다 — 서버 없는 데모에서는 수치를 만들지 않는다.
         insurances: [],
       }));
       calc.set(id, { runId: id, stage: r.stage, calcVersion: (calc.get(id)?.calcVersion ?? 0) + 1, calculatedAt: '2099-01-01T00:00:00',
-        calculatedBy: 'demo', empCount: results.length, warningCount: results.reduce((n, e) => n + e.warnings.length, 0), results });
+        calculatedBy: 'demo', empCount: results.length,
+        warningCount: results.reduce((n, e) => n + e.warnings.filter((w) => !w.note).length, 0), results,
+        noteCount: results.reduce((n, e) => n + e.warnings.filter((w) => w.note).length, 0) });
       return structuredClone(calc.get(id)!);
     },
     async results(id) {

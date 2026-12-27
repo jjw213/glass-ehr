@@ -124,6 +124,12 @@ describe('PayRunManager', () => {
     expect(toast).toHaveBeenCalledWith('지급 항목을 계산했어요');
     expect(host.textContent).toContain('2명 · 경고 1건');
     expect(host.textContent).toContain('이 항목 값의 출처가 없어요');
+    // 입력 없음은 경고가 아니라 확인 사항: 기본으로 숨기고 버튼으로 본다
+    expect(host.textContent).not.toContain('야간근로 입력이 없어 0으로 봤어요');
+    act(() => button(host, '확인 사항 2건 보기')!.click());
+    expect(host.querySelectorAll('[aria-label="확인 사항"] li')).toHaveLength(2);
+    act(() => button(host, '확인 사항 숨기기')!.click());
+    expect(host.querySelector('[aria-label="확인 사항"]')).toBeNull();
     expect(host.textContent).toContain('월 임금 2800000');
     expect(button(host, '다시 계산')).toBeDefined();
 

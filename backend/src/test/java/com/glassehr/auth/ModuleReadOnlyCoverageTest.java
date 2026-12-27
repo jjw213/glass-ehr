@@ -46,6 +46,8 @@ class ModuleReadOnlyCoverageTest {
             "PayOpeningController.preview",
             // 4대보험 관리 보수월액·고지 금액 업로드 미리보기(2026-12-27)
             "SocialInsuranceAdminController.importPreview",
+            // 급여 입력 원장 일괄 업로드 미리보기(2026-12-27)
+            "PayrollInputController.importPreview",
             // 급여 차수 계산(#417): 경로는 calculate 지만 계산 결과(pay_result)를 지우고 다시 저장하는 쓰기
             "PayRunController.calculate");
 
@@ -54,7 +56,9 @@ class ModuleReadOnlyCoverageTest {
             // 사원 급여 정보 가져오기 양식 내려받기·가져오기 이력 목록(#415) — 이름만 import 로 시작하는 조회
             "PayEmpInfoController.importTemplate", "PayEmpInfoController.importBatches",
             // 4대보험 관리 업로드 양식·이력(2026-12-27) — 같은 이유
-            "SocialInsuranceAdminController.importTemplate", "SocialInsuranceAdminController.importBatches");
+            "SocialInsuranceAdminController.importTemplate", "SocialInsuranceAdminController.importBatches",
+            // 급여 입력 원장 업로드 양식·이력(2026-12-27) — 같은 이유
+            "PayrollInputController.importTemplate", "PayrollInputController.importBatches");
 
     private static List<Class<?>> controllers() throws ClassNotFoundException {
         ClassPathScanningCandidateComponentProvider scan = new ClassPathScanningCandidateComponentProvider(false);

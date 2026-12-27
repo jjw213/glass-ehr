@@ -190,6 +190,29 @@ final class PayCalcEngine {
     }
 
     record Warning(String itemCode, String code, String message) {
+
+        /** 경고가 아닌 확인 사항(경고 수에 넣지 않고 화면에 따로 보인다). */
+        boolean note() {
+            return isNote(code);
+        }
+    }
+
+    /**
+     * 확인 사항 코드(2026-12-27 사용자 요청: 입력 없음은 경고로 띄우지 않고 나중에 따로 확인). INPUT_EMPTY = 그 달 원장 입력이 없어
+     * 0으로 본 항목. 근태 마감은 0분인 시간을 원장에 넣지 않으므로(PayrollInputWriter: 0 이면 행 없음) 입력 없음이 곧 0인 경우가 많다.
+     * 근태 월이 마감되지 않은 정기 차수는 점검(ATTENDANCE_OPEN)이 막는다.
+     */
+    static final Set<String> NOTE_CODES = Set.of("INPUT_EMPTY");
+
+    static boolean isNote(String code) {
+        return NOTE_CODES.contains(code);
+    }
+
+    /**
+     * 상여 지급 규칙(V150, 2026-12-27): 그 달 원장 입력이 없는 원장 금액(INPUT) 항목에 월 임금(WAGE 금액) × 지급률을 넣는다.
+     * 원장 입력(수기·업로드)이 있으면 규칙보다 입력이 먼저다.
+     */
+    record Bonus(String ruleName, BigDecimal ratePct) {
     }
 
     record Result(long empId, List<Line> lines, List<Warning> warnings, long gross, long taxable, long nontax) {
@@ -201,7 +224,12 @@ final class PayCalcEngine {
 
     static Result calculate(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits,
             boolean carry) {
-        return new Run(items, emp, rates, limits).run(carry);
+        return calculate(items, emp, rates, limits, carry, Map.of());
+    }
+
+    static Result calculate(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits,
+            boolean carry, Map<String, Bonus> bonuses) {
+        return new Run(items, emp, rates, limits, bonuses).run(carry);
     }
 
     private static final class Run {
@@ -213,14 +241,18 @@ final class PayCalcEngine {
         private final Map<String, Line> lines = new LinkedHashMap<>();
         private final List<Warning> warnings = new ArrayList<>();
         private final Set<String> failed = new HashSet<>();
+        /** 입력이 없어 0으로 본 항목(라인 없이 ITEM_ 참조는 0). */
+        private final Set<String> zeroed = new HashSet<>();
+        private final Map<String, Bonus> bonuses;
         private BigDecimal ordinaryMonthly;
         private BigDecimal ordinaryHourly;
 
-        Run(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits) {
+        Run(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits, Map<String, Bonus> bonuses) {
             this.items = items;
             this.emp = emp;
             this.rates = rates;
             this.limits = limits;
+            this.bonuses = bonuses == null ? Map.of() : bonuses;
         }
 
         Result run(boolean carry) {
@@ -370,11 +402,13 @@ final class PayCalcEngine {
                 }
                 case INPUT -> {
                     List<Ledger> rows = rows(it.code());
-                    if (rows.isEmpty()) {
-                        fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 그 달 원장 입력이 없어요");
-                        return;
+                    if (!rows.isEmpty()) {
+                        inputAmount(it, rows);
+                    } else if (bonuses.containsKey(it.code())) {
+                        bonus(it, bonuses.get(it.code()));
+                    } else {
+                        empty(it, "그 달 입력이 없어 0원으로 봤어요");
                     }
-                    inputAmount(it, rows);
                 }
                 case FORMULA -> formula(it, formula);
                 case PREMIUM -> premium(it);
@@ -387,16 +421,16 @@ final class PayCalcEngine {
                 annualLeave(it);
                 return;
             }
+            if (rows(p.input.name()).isEmpty()) {
+                empty(it, "그 달 " + p.input.label() + " 입력이 없어 0으로 봤어요");
+                return;
+            }
             if (rates == null) {
                 // 값을 지어내지 않는다: 가산율(legal_rate)·상시근로자 수(법인 설정)가 없으면 0 대신 이 항목만 보류한다.
                 fail(it, "RATE_MISSING", "가산수당 기준(가산율 legal_rate 또는 상시근로자 수 설정)이 없어 이 항목을 계산하지 않았어요");
                 return;
             }
             List<Ledger> rows = rows(p.input.name());
-            if (rows.isEmpty()) {
-                fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 그 달 원장에 " + p.input.name() + " 입력이 없어요");
-                return;
-            }
             if (ordinaryHourly == null) {
                 fail(it, "STD_HOURS_MISSING", "통상임금 산정 월 기준시간이 없어 통상시급을 낼 수 없어요");
                 return;
@@ -432,7 +466,7 @@ final class PayCalcEngine {
         private void annualLeave(Item it) {
             List<Ledger> rows = rows(it.premium().input.name());
             if (rows.isEmpty()) {
-                fail(it, "SOURCE_MISSING", "이 항목 값의 출처가 없어요: 그 달 원장에 연차 미사용 일수 입력이 없어요");
+                empty(it, "그 달 연차 미사용 일수 입력이 없어 0으로 봤어요");
                 return;
             }
             if (emp.dailyWage() == null) {
@@ -581,7 +615,7 @@ final class PayCalcEngine {
                 String ref = name.substring(FormulaVariable.ITEM_PREFIX.length());
                 Line l = lines.get(ref);
                 if (l == null) {
-                    return Optional.empty();
+                    return zeroed.contains(ref) ? Optional.of(BigDecimal.ZERO) : Optional.empty();
                 }
                 return full ? Optional.ofNullable(fullAmount.get(ref)) : Optional.of(BigDecimal.valueOf(l.amount()));
             });
@@ -666,6 +700,25 @@ final class PayCalcEngine {
                 ids.add(r.inputId());
             }
             return ids;
+        }
+
+        /** 입력이 없어 0으로 본다: 지급 라인은 만들지 않고 확인 사항만 남긴다(통상임금 합계·ITEM_ 참조는 0). */
+        private void empty(Item it, String message) {
+            zeroed.add(it.code());
+            fullAmount.put(it.code(), BigDecimal.ZERO);
+            warnings.add(new Warning(it.code(), "INPUT_EMPTY", message));
+        }
+
+        /** 상여 규칙: 월 임금 × 지급률, 원 미만 절사(회사 정함 — 법정 산식 없음). 일할하지 않는다. */
+        private void bonus(Item it, Bonus b) {
+            if (emp.monthlyWage() == null) {
+                fail(it, "SOURCE_MISSING", "상여 규칙 '" + b.ruleName() + "'의 기준인 월 임금 이력이 없어요");
+                return;
+            }
+            BigDecimal raw = BigDecimal.valueOf(emp.monthlyWage()).multiply(b.ratePct()).divide(HUNDRED, SCALE,
+                    RoundingMode.HALF_UP);
+            put(it, raw, null, "상여 규칙 '" + b.ruleName() + "': 월 임금 " + emp.monthlyWage() + "원 × "
+                    + plain(b.ratePct()) + "%(원 미만 절사)", List.of(), RoundingMode.DOWN);
         }
 
         private void fail(Item it, String code, String message) {

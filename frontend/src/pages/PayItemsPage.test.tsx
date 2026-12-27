@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPayItemApi, itemsForMonth, limitText, validatePayItem, type PayItemSave } from '../api/payItems';
 import { createMockPayrollInputApi } from '../api/payrollInputs';
+import { createMockBonusRuleApi, validateBonusRule } from '../api/bonusRules';
 import { createMockEmployeeSearchApi } from '../api/employeeSearch';
 import { navGroupsFor } from '../nav';
 import { PayItemManager } from './PayItemsPage';
@@ -153,5 +154,53 @@ describe('PayItemManager', () => {
     await act(async () => { button(dlg, '넣기').click(); });
     await flush();
     expect(manual).toHaveBeenCalledWith(expect.objectContaining({ itemCode: 'BASE_PAY', value: 100000 }));
+  });
+});
+
+describe('상여 규칙 탭(2026-12-27)', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+  it('검사: 항목·이름·지급률·지급월·기간', () => {
+    const ok = { itemCode: 'BONUS', ruleName: '정기상여', ratePct: 100, payMonths: [1, 7], effectiveFrom: '2099-01-01', effectiveTo: null, use: true, memo: null };
+    expect(validateBonusRule(ok)).toBeNull();
+    expect(validateBonusRule({ ...ok, itemCode: '' })).toContain('급여항목');
+    expect(validateBonusRule({ ...ok, ruleName: ' ' })).toContain('이름');
+    expect(validateBonusRule({ ...ok, ratePct: 0 })).toContain('지급률');
+    expect(validateBonusRule({ ...ok, ratePct: 1.00001 })).toContain('지급률');
+    expect(validateBonusRule({ ...ok, payMonths: [] })).toContain('지급월');
+    expect(validateBonusRule({ ...ok, effectiveTo: '2098-12-31' })).toContain('종료일');
+  });
+
+  it('원장 금액 지급 항목에 지급월·지급률을 정해 저장하고, 겹치는 규칙은 서버 오류를 보인다', async () => {
+    const api = createMockPayItemApi();
+    await api.create(save({ itemCode: 'BONUS', itemName: '상여' }));
+    const bonusApi = createMockBonusRuleApi();
+    const toast = vi.fn();
+    act(() => root.render(<PayItemManager api={api} bonusApi={bonusApi} toast={toast} asOf="2099-03-01" />));
+    await flush();
+    act(() => button(host, '상여 규칙').click());
+    await flush();
+    expect(host.textContent).toContain('등록된 상여 규칙이 없어요');
+    act(() => button(host, '규칙 추가').click());
+    const dlg = document.querySelector('[aria-label="상여 규칙 저장"]')!;
+    // 원장 금액 지급 항목만(기본급 WAGE·공제 제외)
+    expect([...(field(dlg, '급여항목') as unknown as HTMLSelectElement).options].map((o) => o.value)).toEqual(['BONUS']);
+    act(() => { setValue(field(dlg, '규칙 이름'), '정기상여'); setValue(field(dlg, '지급률'), '50'); });
+    act(() => { button(dlg, '7월').click(); button(dlg, '1월').click(); });
+    await act(async () => { button(dlg, '저장').click(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('상여 규칙을 저장했어요');
+    expect(host.querySelector('[aria-label="상여 규칙"]')!.textContent).toContain('1월, 7월');
+    expect((await bonusApi.list())[0]).toMatchObject({ itemCode: 'BONUS', ratePct: 50, payMonths: [1, 7] });
+
+    act(() => button(host, '규칙 추가').click());
+    const dlg2 = document.querySelector('[aria-label="상여 규칙 저장"]')!;
+    act(() => { setValue(field(dlg2, '규칙 이름'), '추가상여'); button(dlg2, '7월').click(); });
+    await act(async () => { button(dlg2, '저장').click(); });
+    await flush();
+    expect(dlg2.querySelector('[role="alert"]')?.textContent).toContain('겹치는');
   });
 });

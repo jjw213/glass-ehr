@@ -290,18 +290,55 @@ class PayCalcEngineTest {
     // --- 출처 없음 경고 ---
 
     @Test
-    void 근태_변수_원장이_없으면_0으로_계산하지_않고_경고() {
+    void 원장_입력이_없는_입력_가산_항목은_0으로_보고_확인_사항만_남기고_식_변수는_출처_없음() {
         Item f = new Item("NIGHTX", "야간 식", CalcMethod.FORMULA, "round(INPUT_NIGHT_MIN / 60 * ORDINARY_HOURLY_WAGE, 0)",
                 null, false, "TAXABLE", null, false);
         Item input = new Item("BONUS_X", "성과금", CalcMethod.INPUT, null, null, false, "TAXABLE", null, false);
         Result r = PayCalcEngine.calculate(List.of(wage(false), premium("OT", Premium.OVERTIME), f, input),
                 emp(2_090_000L, Map.of(), Proration.full(30), 12_540L), RATES, Map.of());
         assertThat(r.lines()).extracting(Line::code).containsExactly("BASE");
-        assertThat(r.warnings()).extracting(PayCalcEngine.Warning::itemCode).containsExactlyInAnyOrder("OT", "NIGHTX", "BONUS_X");
-        assertThat(r.warnings()).allSatisfy(w -> {
+        assertThat(r.warnings()).filteredOn(PayCalcEngine.Warning::note)
+                .extracting(PayCalcEngine.Warning::itemCode).containsExactlyInAnyOrder("OT", "BONUS_X");
+        assertThat(r.warnings()).filteredOn(PayCalcEngine.Warning::note)
+                .allSatisfy(w -> assertThat(w.code()).isEqualTo("INPUT_EMPTY"));
+        // 식의 INPUT_ 변수는 식을 만든 사람이 정한 값이라 그대로 출처 없음 경고
+        assertThat(r.warnings()).filteredOn(w -> !w.note()).singleElement().satisfies(w -> {
+            assertThat(w.itemCode()).isEqualTo("NIGHTX");
             assertThat(w.code()).isEqualTo("SOURCE_MISSING");
-            assertThat(w.message()).startsWith("이 항목 값의 출처가 없어요");
         });
+    }
+
+    @Test
+    void 입력이_없는_항목을_참조하는_식은_0으로_계산하고_통상임금_합계도_막지_않는다() {
+        Item input = new Item("SHIFT", "교대수당", CalcMethod.INPUT, null, null, true, "TAXABLE", null, false);
+        Item f = new Item("SHIFT2", "교대수당 가산", CalcMethod.FORMULA, "ITEM_SHIFT * 2", null, false, "TAXABLE", null,
+                false);
+        Map<String, List<Ledger>> ledger = Map.of("OVERTIME_MIN", List.of(new Ledger(1L, null, 60L)));
+        Result r = PayCalcEngine.calculate(List.of(wage(true), input, f, premium("OT", Premium.OVERTIME)),
+                emp(2_090_000L, ledger, Proration.full(30), 12_540L), RATES, Map.of());
+        assertThat(line(r, "SHIFT2").amount()).isZero();
+        // 통상임금 = 기본급 2,090,000(교대수당 0) ÷ 209시간 = 10,000 × 150%
+        assertThat(line(r, "OT").amount()).isEqualTo(15_000);
+        assertThat(r.warnings()).allMatch(PayCalcEngine.Warning::note);
+    }
+
+    @Test
+    void 상여_규칙은_원장_입력이_없을_때만_월_임금_곱하기_지급률() {
+        Item bonus = new Item("BONUS", "상여", CalcMethod.INPUT, null, null, false, "TAXABLE", null, false);
+        var rules = Map.of("BONUS", new PayCalcEngine.Bonus("정기상여", new BigDecimal("33.3333")));
+        Result r = PayCalcEngine.calculate(List.of(wage(false), bonus),
+                emp(3_000_001L, Map.of(), Proration.full(30), 12_540L), RATES, Map.of(), false, rules);
+        // 3,000,001 × 33.3333% = 999,999.33 → 원 미만 절사
+        assertThat(line(r, "BONUS").amount()).isEqualTo(999_999L);
+        assertThat(line(r, "BONUS").basis()).contains("정기상여", "33.3333%");
+        assertThat(r.warnings()).isEmpty();
+        Map<String, List<Ledger>> uploaded = Map.of("BONUS", List.of(new Ledger(5L, 500_000L, null)));
+        Result manual = PayCalcEngine.calculate(List.of(wage(false), bonus),
+                emp(3_000_001L, uploaded, Proration.full(30), 12_540L), RATES, Map.of(), false, rules);
+        assertThat(line(manual, "BONUS").amount()).isEqualTo(500_000L);
+        Result noWage = PayCalcEngine.calculate(List.of(bonus), emp(null, Map.of(), Proration.full(30), 12_540L), RATES,
+                Map.of(), false, rules);
+        assertThat(noWage.warnings()).singleElement().satisfies(w -> assertThat(w.code()).isEqualTo("SOURCE_MISSING"));
     }
 
     @Test
