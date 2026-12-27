@@ -3,6 +3,9 @@ package com.glassehr.payroll;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.PrivacyAccessLog;
+import com.glassehr.auth.PrivacyAccessLogger;
+import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
@@ -17,6 +20,7 @@ import com.glassehr.dataimport.DataImportService.Confirmed;
 import com.glassehr.dataimport.DataImportService.Preview;
 import com.glassehr.dataimport.ImportBatchStore.BatchView;
 import com.glassehr.dataimport.ImportTarget;
+import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.YearMonth;
@@ -68,8 +72,12 @@ public class SocialInsuranceAdminController {
     private final PayInsuranceBaseImportTarget baseImport;
     private final PayInsuranceNoticeImportTarget noticeImport;
 
+    private final PrivacyAccessLogger privacyLog;
+
     public SocialInsuranceAdminController(SocialInsuranceAdminService service, DataImportService imports,
-            PayInsuranceBaseImportTarget baseImport, PayInsuranceNoticeImportTarget noticeImport) {
+            PayInsuranceBaseImportTarget baseImport, PayInsuranceNoticeImportTarget noticeImport,
+            PrivacyAccessLogger privacyLog) {
+        this.privacyLog = privacyLog;
         this.service = service;
         this.imports = imports;
         this.baseImport = baseImport;
@@ -121,10 +129,14 @@ public class SocialInsuranceAdminController {
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
     @GetMapping("/notices")
     public ResponseEntity<NoticeView> notices(@RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
-            AuthUser user) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.notices(user, month));
+            AuthUser user, HttpServletRequest http) {
+        NoticeView view = service.notices(user, month);
+        privacyLog.logEach(user, view.rows().stream().map(InsuranceNoticeStore.Notice::empId).distinct().toList(),
+                PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, http.getRequestURI());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(view);
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)

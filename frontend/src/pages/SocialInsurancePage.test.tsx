@@ -117,6 +117,26 @@ describe('4대보험 관리 화면', () => {
     expect(host.textContent).toContain('2026-12 고지 금액이 없어요');
   });
 
+  it('귀속월을 바꾸면 조회 중과 실패 후에 이전 내역과 삭제 버튼을 숨긴다', async () => {
+    const api = createMockSocialInsuranceApi();
+    await act(async () => { root.render(<SocialInsuranceManager api={api} toast={vi.fn()} canWrite canDelete today="2026-12-15" />); });
+    await act(async () => { button(host, '보수월액·고지 금액').click(); });
+    expect(button(host, '이 달 지우기')).toBeDefined();
+    let fail!: (error: Error) => void;
+    vi.spyOn(api, 'notices').mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="월 목록 열기"]')!.click(); });
+    await act(async () => { button(document.body, '11월').click(); });
+    const checkHidden = () => {
+      expect(host.querySelector('[aria-label="고지 금액 합계"]')).toBeNull();
+      expect(host.querySelector('[aria-label="사원별 고지 금액"]')).toBeNull();
+      expect(button(host, '이 달 지우기')).toBeUndefined();
+    };
+    checkHidden();
+    await act(async () => { fail(new Error('조회 실패')); });
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    checkHidden();
+  });
+
   it('쓰기 권한이 없으면 추가·수정·삭제 버튼이 없다', async () => {
     await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={vi.fn()} canWrite={false} canDelete={false} today="2026-06-01" />); });
     await flush();

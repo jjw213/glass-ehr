@@ -64,10 +64,19 @@ class SocialInsuranceAdminOracleTest {
 
     @Test
     void 공단_고지_금액은_같은_귀속월_사원_보험이면_바꾸고_합계를_낸다() {
-        long emp = jdbc.queryForObject("SELECT MIN(emp_id) FROM employee WHERE enter_cd = 'C001'", Long.class);
+        jdbc.update("""
+                INSERT INTO employee (enter_cd, emp_no, site_code, emp_name, gender, birth_date, address,
+                    job_description, hire_date, employment_type_code)
+                VALUES ('C001', 'S01-1903-479', 'S01', '고지예시', 'M', DATE '1880-01-01', '가상시 예시구',
+                    '시험', DATE '1903-01-01', 'REGULAR')
+                """);
+        long emp = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd = 'C001' AND emp_no = 'S01-1903-479'",
+                Long.class);
         java.time.YearMonth m = java.time.YearMonth.of(2090, 1);
         long id = notices.upsert("C001", m, emp, "HEALTH", 100L, 100L, "it");
         assertThat(notices.upsert("C001", m, emp, "HEALTH", 200L, 150L, "it")).isEqualTo(id);
+        assertThat(notices.list("C001", m)).singleElement()
+                .isEqualTo(new InsuranceNoticeStore.Notice(id, emp, "S01-1903-479", "고지예시", "HEALTH", 200L, 150L));
         assertThat(notices.totals("C001", m)).singleElement().satisfies(t -> {
             assertThat(t.employeeAmount()).isEqualTo(200L);
             assertThat(t.employerAmount()).isEqualTo(150L);

@@ -32,7 +32,7 @@ public class InsuranceNoticeStore {
     }
 
     public List<Notice> list(String enterCd, YearMonth m) {
-        return jdbc.query("SELECT n.notice_id, n.emp_id, e.emp_no, e.name, n.insurance, n.employee_amount, n.employer_amount"
+        return jdbc.query("SELECT n.notice_id, n.emp_id, e.emp_no, e.emp_name, n.insurance, n.employee_amount, n.employer_amount"
                 + " FROM pay_insurance_notice n JOIN employee e ON e.enter_cd = n.enter_cd AND e.emp_id = n.emp_id"
                 + " WHERE n.enter_cd = ? AND n.pay_month = ? ORDER BY e.emp_no, n.insurance",
                 (rs, i) -> new Notice(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5),

@@ -301,9 +301,10 @@ function NoticeTab({ api, toast, canWrite, canDelete, today }: {
   }, [api, month, reload]);
   const sum = (k: 'employeeAmount' | 'employerAmount') => (data?.totals ?? []).reduce((a, t) => a + t[k], 0);
   const removeMonth = async () => {
+    if (!data?.rows.length || data.month !== month) return;
     setBusy(true);
     try {
-      const r = await api.deleteNoticeMonth(month);
+      const r = await api.deleteNoticeMonth(data.month);
       toast(`${month} 고지 금액 ${r.deleted}건을 지웠어요`);
       setDeleting(false);
       setReload((n) => n + 1);
@@ -327,13 +328,19 @@ function NoticeTab({ api, toast, canWrite, canDelete, today }: {
       <section aria-label="공단 고지 금액" className="section-stack">
         <h3>공단 고지 금액</h3>
         <p className="sm" aria-label="공제 방식">
-          지금 공제 방식: {data?.mode === 1 ? <b>공단 고지 금액을 그대로 공제</b> : <b>신고 기준 금액으로 계산</b>}
+          지금 공제 방식: {!data ? (error ? '확인 불가' : '조회 중') : data.mode === 1 ? <b>공단 고지 금액을 그대로 공제</b> : <b>신고 기준 금액으로 계산</b>}
           <span className="muted"> · 회사 설정 › 급여의 ‘4대보험 공제 방식’에서 바꿔요</span>
         </p>
         <p className="muted sm">고지 금액 방식이면 급여 계산이 보험료를 계산하지 않고, 귀속월에 올린 사원별 고지 금액을 근로자 공제·회사 부담으로 써요.</p>
         <div className="form__row">
           <label className="field"><span className="field__label">귀속월</span>
-            <MonthField value={month} onChange={(v) => v && setMonth(v)} aria-label="고지 귀속월" /></label>
+            <MonthField value={month} onChange={(v) => {
+              if (v && v !== month) {
+                setData(null);
+                setDeleting(false);
+                setMonth(v);
+              }
+            }} aria-label="고지 귀속월" /></label>
         </div>
         <Actions primary={canWrite && <button type="button" className="btn btn--primary" onClick={() => setImporting('notices')}>고지 금액 올리기</button>}>
           {canDelete && (data?.rows.length ?? 0) > 0 && <button type="button" className="glass pill" onClick={() => setDeleting(true)}>이 달 지우기</button>}
