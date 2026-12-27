@@ -87,11 +87,13 @@ public class PayCalcService {
     private final WorkPeriodGuard guard;
     private final IncomeTaxStore incomeTaxes;
     private final AverageWageService averageWages;
+    private final AccidentRateStore accidentStore;
 
     public PayCalcService(PayRunStore runs, PayCalcStore store, PayItemStore items, PayItemService itemService,
             PayEmpInfoStore empInfo, PayrollInputStore inputs, AppointmentService appointments,
             LegalRateService legalRates, LegalScope scope, EnterSettingService settings, WorkPeriodGuard guard,
-            IncomeTaxStore incomeTaxes, AverageWageService averageWages) {
+            IncomeTaxStore incomeTaxes, AverageWageService averageWages, AccidentRateStore accidentStore) {
+        this.accidentStore = accidentStore;
         this.incomeTaxes = incomeTaxes;
         this.averageWages = averageWages;
         this.runs = runs;
@@ -234,6 +236,9 @@ public class PayCalcService {
         Map<String, Optional<BigDecimal>> rateCache = new HashMap<>();
         Function<String, Optional<BigDecimal>> insRates = key -> rateCache.computeIfAbsent(key,
                 k -> legalRates.findEffective(k, day).map(LegalRateRow::rateValue));
+        // 산재보험(2026-12-27): 사원의 사업장 요율(귀속월 말일 기준, 4대보험 관리에서 회사가 넣은 값)
+        Map<String, AccidentRateStore.Row> accidentRates = accidentStore.effective(enterCd, day);
+        Map<Long, String> empSites = accidentStore.employeeSites(enterCd);
         Long tier = setting(enterCd, EnterSettingKey.PAY_EI_STABILITY_TIER, day);
         // 1~4 밖(미설정 포함)이면 구간을 정하지 않는다 → 고용보험은 경고로 남는다.
         String stabilityKey = tier == null || tier < 1 || tier > STABILITY_KEYS.size() ? null
@@ -312,6 +317,13 @@ public class PayCalcService {
             List<PayCalcStore.InsuranceRow> insRows = insurances(t, month,
                     insuranceRows.getOrDefault(t.empId(), List.of()), profiles.get(t.empId()), empLedger, insRates,
                     stabilityKey, taxWarnings);
+            String site = empSites.get(t.empId());
+            PayCalcStore.InsuranceRow acc = accident(t, month, insuranceRows.getOrDefault(t.empId(), List.of()),
+                    profiles.get(t.empId()), site == null ? null : accidentRates.get(site), empLedger, insRates, taxWarnings);
+            if (acc != null) {
+                insRows = new ArrayList<>(insRows);
+                insRows.add(acc);
+            }
             if (!taxWarnings.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(r.warnings());
                 all.addAll(taxWarnings);
@@ -665,6 +677,58 @@ public class PayCalcService {
                     "퇴직자인데 4대보험 상실 이력이 없어요. 상실을 넣은 뒤 다시 계산해 주세요"));
         }
         return out;
+    }
+
+    /**
+     * 산재보험 결과 행(사업주 부담만). 자격은 산재보험 신고 이력, 없으면 고용보험 취득·상실 이력(같은 근로복지공단 신고·같은 월평균보수)을
+     * 쓴다 — 고용보험 적용 제외는 산재에 옮기지 않는다. 자격 이력이 없으면 행·경고 없음(다른 보험 경고가 이미 알린다).
+     */
+    static PayCalcStore.InsuranceRow accident(Target t, YearMonth month, List<Insurance> rows, InsuranceProfile profile,
+            AccidentRateStore.Row rate, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
+            List<PayCalcEngine.Warning> warnings) {
+        final String code = "INDUSTRIAL_ACCIDENT";
+        long settle = ledger.getOrDefault(code + "_SETTLE", List.of()).stream().map(Ledger::amount)
+                .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
+        List<Insurance> own = rows.stream().filter(i -> code.equals(i.insurance())).toList();
+        if (own.isEmpty()) {
+            own = rows.stream().filter(i -> "EMPLOYMENT".equals(i.insurance()) && !"EXEMPT".equals(i.status())).toList();
+        }
+        var periods = insurancePeriods(own, month);
+        if (periods.isEmpty()) {
+            return null;
+        }
+        InsuranceStatus latest = periods.get(periods.size() - 1);
+        if (latest.exempt()) {
+            return new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, true, "적용 제외 신고(사원 급여 정보)");
+        }
+        if (latest.loss() != null && latest.loss().isBefore(month.atDay(1))) {
+            return settle == 0 ? null
+                    : new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, false, "자격 상실 후 정산");
+        }
+        if (rate == null) {
+            warnings.add(new PayCalcEngine.Warning(null, "ACCIDENT_RATE_MISSING",
+                    "산재보험: 사업장 산재보험료율이 없어 계산하지 않았어요(4대보험 관리 › 산재보험료율에서 넣어 주세요)"));
+            return null;
+        }
+        if (latest.base() == null) {
+            warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_BASE_MISSING", "산재보험 신고 기준 금액이 없어 계산하지 않았어요"));
+            return null;
+        }
+        try {
+            var person = new SocialInsuranceCalculator.Person(latest.base(), latest.acquire(), latest.loss(),
+                    profile == null ? null : profile.birthDate(), null, profile == null ? null : profile.weeklyContractMinutes());
+            var p = SocialInsuranceCalculator.accident(month, person, rate.totalRate(),
+                    rate.siteName() + " " + rate.industryName(), rates);
+            if (!p.charged() && settle == 0) {
+                return null;
+            }
+            return new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), 0, settle, settle, p.employer(), false,
+                    p.basis());
+        } catch (SocialInsuranceCalculator.MissingRateException e) {
+            warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_RATE_MISSING",
+                    "산재보험: " + month + " 기준값(" + e.key() + ")이 없어 계산하지 않았어요"));
+            return null;
+        }
     }
 
     private ResultView view(String enterCd, Run run) {

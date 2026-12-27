@@ -46,6 +46,8 @@ import static org.mockito.Mockito.when;
  */
 class PayCalcServiceTest {
 
+    private AccidentRateStore accidentStore;
+
     private static final String ENTER = "C001";
     private static final YearMonth MONTH = YearMonth.of(2026, 11);
     private static final LocalDate DAY = MONTH.atEndOfMonth();
@@ -76,9 +78,10 @@ class PayCalcServiceTest {
         scope = mock(LegalScope.class);
         settings = mock(EnterSettingService.class);
         PayItemService itemService = new PayItemService(items, legalRates);
+        accidentStore = mock(AccidentRateStore.class);
         incomeTaxes = mock(IncomeTaxStore.class);
         service = new PayCalcService(runs, store, items, itemService, empInfo, inputs, appointments, legalRates,
-                scope, settings, mock(WorkPeriodGuard.class), incomeTaxes, averages);
+                scope, settings, mock(WorkPeriodGuard.class), incomeTaxes, averages, accidentStore);
         // 간이세액표·소득세 legal_rate 는 시드 텍스트 그대로(IncomeTaxFixtureTest 가 정답 fixture 로 검증한 값)
         when(incomeTaxes.table(any())).thenAnswer(inv -> Optional.of(IncomeTaxFixtureTest.table(inv.getArgument(0))));
         when(incomeTaxes.ratioKeys()).thenReturn(IncomeTaxFixtureTest.ratioKeys());

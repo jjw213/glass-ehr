@@ -971,6 +971,13 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V145__pay_result_insurance.sql"))
                     .execute(dataSource);
         }
+        Integer accidentRate = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_ACCIDENT_RATE'", Integer.class);
+        if (accidentRate == null || accidentRate == 0) {
+            // 사업장 산재보험료율·4대보험 관리 화면(2026-12-27)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V146__social_insurance_admin.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

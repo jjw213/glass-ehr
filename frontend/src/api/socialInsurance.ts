@@ -1,0 +1,117 @@
+/**
+ * 급여관리 > 4대보험 관리 API(2026-12-27). 백엔드: SocialInsuranceAdminController(`/api/social-insurance`, PAYROLL_CLOSE + 화면 socialInsurance).
+ * 요율은 법령 데이터(읽기 전용). 산재보험료율은 사업장마다 회사가 근로복지공단이 알려 준 최종 요율(천분율 ‰)을 넣는다.
+ */
+import { call } from './http';
+
+export type InsuranceGroup = 'NATIONAL_PENSION' | 'HEALTH' | 'LONG_TERM_CARE' | 'EMPLOYMENT' | 'INDUSTRIAL_ACCIDENT' | 'OTHER';
+export const GROUP_LABEL: Record<InsuranceGroup, string> = {
+  NATIONAL_PENSION: '국민연금', HEALTH: '건강보험', LONG_TERM_CARE: '장기요양보험', EMPLOYMENT: '고용보험',
+  INDUSTRIAL_ACCIDENT: '산재보험', OTHER: '기타',
+};
+export const UNIT_LABEL: Record<string, string> = { PERCENT: '%', WON: '원', DAYS: '일', MONTHS: '개월', YEARS: '세', MINUTES: '분' };
+
+/** effectiveUntil: 마지막 적용일(포함). value=null 이면 그날 값이 없다. */
+export interface InsuranceRate {
+  group: InsuranceGroup; itemCode: string; itemName: string; value: number | null; unit: string | null;
+  effectiveFrom: string | null; effectiveUntil: string | null; legalBasis: string | null; sourceUrl: string | null;
+}
+export interface InsuranceRates { date: string; stabilityTier: number | null; rates: InsuranceRate[] }
+
+export interface Site { siteCode: string; siteName: string }
+export interface AccidentRate {
+  rateId: number; siteCode: string; siteName: string; industryCode: string | null; industryName: string;
+  industryRate: number; commuteRate: number; effectiveFrom: string; effectiveTo: string | null; memo: string | null;
+}
+export interface AccidentRates { sites: Site[]; rates: AccidentRate[] }
+export interface AccidentSave {
+  siteCode: string; industryCode: string; industryName: string; industryRate: string; commuteRate: string;
+  effectiveFrom: string; effectiveTo: string; memo: string;
+}
+
+export interface SocialInsuranceApi {
+  rates(date: string): Promise<InsuranceRates>;
+  accidentRates(): Promise<AccidentRates>;
+  createAccident(save: AccidentSave): Promise<AccidentRate>;
+  updateAccident(rateId: number, save: AccidentSave): Promise<AccidentRate>;
+  deleteAccident(rateId: number): Promise<void>;
+}
+
+/** 산재 요율 합계(‰). 소수 넷째 자리까지라 부동소수 끝자리를 정리한다. */
+export const totalRate = (r: Pick<AccidentRate, 'industryRate' | 'commuteRate'>) =>
+  Math.round((r.industryRate + r.commuteRate) * 10000) / 10000;
+
+const RATE = /^\d{1,3}(\.\d{1,4})?$/;
+/** 화면 검사(서버가 다시 검사한다). 문제가 없으면 null. */
+export function validateAccident(s: AccidentSave): string | null {
+  if (!s.siteCode) return '사업장을 골라 주세요';
+  if (!s.industryName.trim()) return '사업종류 이름을 넣어 주세요';
+  if (s.industryName.trim().length > 100) return '사업종류 이름은 100자까지예요';
+  if (s.industryCode.trim().length > 20) return '사업종류 코드는 20자까지예요';
+  if (!RATE.test(s.industryRate.trim())) return '사업종류 요율은 0 이상 1000 미만 천분율(‰)로, 소수 넷째 자리까지 써 주세요';
+  if (s.commuteRate.trim() && !RATE.test(s.commuteRate.trim())) return '출퇴근재해 요율은 0 이상 1000 미만 천분율(‰)로 써 주세요';
+  if (!s.effectiveFrom) return '적용 시작일을 넣어 주세요';
+  if (s.effectiveTo && s.effectiveTo < s.effectiveFrom) return '적용 종료일은 시작일과 같거나 뒤여야 해요';
+  if (s.memo.trim().length > 200) return '메모는 200자까지예요';
+  return null;
+}
+
+const body = (s: AccidentSave) => ({
+  siteCode: s.siteCode, industryCode: s.industryCode.trim() || null, industryName: s.industryName.trim(),
+  industryRate: Number(s.industryRate), commuteRate: s.commuteRate.trim() ? Number(s.commuteRate) : 0,
+  effectiveFrom: s.effectiveFrom, effectiveTo: s.effectiveTo || null, memo: s.memo.trim() || null,
+});
+
+export const httpSocialInsuranceApi: SocialInsuranceApi = {
+  rates: (date) => call('GET', `/social-insurance/rates?date=${encodeURIComponent(date)}`),
+  accidentRates: () => call('GET', '/social-insurance/accident-rates'),
+  createAccident: (s) => call('POST', '/social-insurance/accident-rates', body(s)),
+  updateAccident: (id, s) => call('PUT', `/social-insurance/accident-rates/${id}`, body(s)),
+  deleteAccident: (id) => call('DELETE', `/social-insurance/accident-rates/${id}`),
+};
+
+/** 목 API(VITE_API=mock·테스트). 요율 값은 화면 확인용 가상 값이다. */
+export function createMockSocialInsuranceApi(): SocialInsuranceApi {
+  const sites: Site[] = [{ siteCode: 'S01', siteName: '본사 사업장(예시)' }, { siteCode: 'S02', siteName: '공장(예시)' }];
+  let rates: AccidentRate[] = [{
+    rateId: 1, siteCode: 'S01', siteName: sites[0].siteName, industryCode: '00000', industryName: '가상 업종(예시)',
+    industryRate: 7, commuteRate: 0.6, effectiveFrom: '2026-01-01', effectiveTo: null, memo: null,
+  }];
+  let seq = 2;
+  const rateRow = (group: InsuranceGroup, itemCode: string, itemName: string, value: number | null, unit: string): InsuranceRate => ({
+    group, itemCode, itemName, value, unit, effectiveFrom: value == null ? null : '2026-01-01', effectiveUntil: null,
+    legalBasis: value == null ? null : '예시 근거', sourceUrl: null,
+  });
+  const overlap = (site: string, from: string, to: string | null, self: number) => rates.find((r) => r.siteCode === site && r.rateId !== self
+    && r.effectiveFrom <= (to ?? '9999-12-31') && from <= (r.effectiveTo ?? '9999-12-31'));
+  const save = (s: AccidentSave, self: number): AccidentRate => {
+    const err = validateAccident(s);
+    if (err) throw new Error(err);
+    const b = body(s);
+    if (overlap(b.siteCode, b.effectiveFrom, b.effectiveTo, self)) throw new Error('같은 사업장에 기간이 겹치는 요율이 있어요');
+    return { rateId: self, siteName: sites.find((x) => x.siteCode === b.siteCode)?.siteName ?? b.siteCode, ...b,
+      industryCode: b.industryCode, effectiveTo: b.effectiveTo, memo: b.memo };
+  };
+  return {
+    rates: async (date) => ({
+      date, stabilityTier: null, rates: [
+        rateRow('NATIONAL_PENSION', 'NATIONAL_PENSION_EMPLOYEE_RATE', '국민연금 근로자 요율', 4.75, 'PERCENT'),
+        rateRow('NATIONAL_PENSION', 'NATIONAL_PENSION_BASE_MAX', '국민연금 기준소득월액 상한', 6_370_000, 'WON'),
+        rateRow('HEALTH', 'HEALTH_EMPLOYEE_RATE', '건강보험 근로자 요율', 3.595, 'PERCENT'),
+        rateRow('LONG_TERM_CARE', 'LONG_TERM_CARE_INCOME_RATE', '장기요양보험 소득 대비 요율', 0.9448, 'PERCENT'),
+        rateRow('EMPLOYMENT', 'EMPLOYMENT_UNEMPLOYMENT_EMPLOYEE_RATE', '고용보험 실업급여 근로자 요율', 0.9, 'PERCENT'),
+        rateRow('EMPLOYMENT', 'EMPLOYMENT_PREMIUM_TRUNC_UNIT', '고용보험료 끝수 버림 단위', null, 'WON'),
+      ],
+    }),
+    accidentRates: async () => ({ sites: structuredClone(sites), rates: structuredClone(rates) }),
+    createAccident: async (s) => { const r = save(s, seq++); rates = [r, ...rates]; return structuredClone(r); },
+    updateAccident: async (id, s) => {
+      if (!rates.some((r) => r.rateId === id)) throw new Error('산재보험료율을 찾을 수 없어요');
+      const r = save(s, id); rates = rates.map((x) => (x.rateId === id ? r : x)); return structuredClone(r);
+    },
+    deleteAccident: async (id) => { rates = rates.filter((r) => r.rateId !== id); },
+  };
+}
+
+export const socialInsuranceApi: SocialInsuranceApi = import.meta.env.VITE_API === 'mock'
+  ? createMockSocialInsuranceApi() : httpSocialInsuranceApi;

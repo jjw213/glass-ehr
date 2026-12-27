@@ -1,0 +1,104 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMockSocialInsuranceApi, totalRate, validateAccident, type AccidentSave } from '../api/socialInsurance';
+import { navGroupsFor } from '../nav';
+import { SocialInsuranceManager } from './SocialInsurancePage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** 4대보험 관리(2026-12-27). 요율·업종은 모두 가상 값. */
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const button = (host: ParentNode, text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)!;
+function setValue(el: HTMLInputElement | HTMLSelectElement, value: string) {
+  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+  el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }));
+}
+const field = (root: ParentNode, label: string) =>
+  [...root.querySelectorAll('label.field')].find((l) => l.querySelector('.field__label')?.textContent?.startsWith(label))!
+    .querySelector('input, select') as HTMLInputElement;
+
+const save = (p: Partial<AccidentSave> = {}): AccidentSave => ({
+  siteCode: 'S02', industryCode: '', industryName: '가상 공장', industryRate: '12.5', commuteRate: '0.6',
+  effectiveFrom: '2026-01-01', effectiveTo: '', memo: '', ...p,
+});
+
+describe('4대보험 관리 메뉴·검사', () => {
+  it('PAYROLL_CLOSE 권한이 있을 때만 급여관리 아래에 보인다', () => {
+    const items = (perms: string[]) => navGroupsFor('ADMIN', perms).find((g) => g.module.id === 'payroll')?.items.map((n) => n.id) ?? [];
+    expect(items(['PAYROLL_CLOSE'])).toContain('socialInsurance');
+    expect(items(['EMP_WRITE'])).not.toContain('socialInsurance');
+  });
+  it('요율은 천분율 0~1000 미만·소수 넷째 자리, 기간 순서를 검사한다', () => {
+    expect(validateAccident(save())).toBeNull();
+    expect(validateAccident(save({ industryRate: '1000' }))).toContain('천분율');
+    expect(validateAccident(save({ industryRate: '1.23456' }))).toContain('천분율');
+    expect(validateAccident(save({ commuteRate: '-1' }))).toContain('출퇴근');
+    expect(validateAccident(save({ industryName: ' ' }))).toContain('사업종류 이름');
+    expect(validateAccident(save({ effectiveTo: '2025-12-31' }))).toContain('종료일');
+    expect(totalRate({ industryRate: 7.1, commuteRate: 0.2 })).toBe(7.3);
+  });
+});
+
+describe('4대보험 관리 화면', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+
+  it('요율 탭: 보험별 값과 그날 값 없는 항목, 고용안정 구간 미설정을 보여 준다', async () => {
+    await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={vi.fn()} canWrite canDelete today="2026-06-01" />); });
+    await flush();
+    const table = host.querySelector('[aria-label="4대보험 요율"]')!;
+    expect(table.textContent).toContain('국민연금');
+    expect(table.textContent).toContain('4.75%');
+    expect(table.textContent).toContain('6,370,000원');
+    expect(table.textContent).toContain('그날 값 없음');
+    expect(host.querySelector('[aria-label="고용안정 구간"]')!.textContent).toContain('아직 안 골랐어요');
+  });
+
+  it('산재보험료율 탭: 사업장별 현재 요율, 추가·겹침 거부·삭제', async () => {
+    const toast = vi.fn();
+    await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={toast} canWrite canDelete today="2026-06-01" />); });
+    await flush();
+    await act(async () => { button(host, '산재보험료율').click(); });
+    await flush();
+    const current = host.querySelector('[aria-label="사업장별 현재 요율"]')!;
+    expect(current.textContent).toContain('7.6‰');
+    expect(current.textContent).toContain('오늘 요율 없음');
+
+    await act(async () => { button(host, '요율 추가').click(); });
+    const form = document.querySelector('form[aria-label="산재보험료율"]')!;
+    await act(async () => {
+      setValue(field(form, '사업장') as unknown as HTMLSelectElement, 'S01');
+      setValue(field(form, '사업종류 이름'), '가상 업종 2');
+      setValue(field(form, '사업종류 요율'), '8');
+    });
+    await act(async () => { button(form, '저장').click(); });
+    await flush();
+    expect(form.textContent).toContain('기간이 겹치는');
+
+    await act(async () => { setValue(field(form, '사업장') as unknown as HTMLSelectElement, 'S02'); });
+    await act(async () => { button(form, '저장').click(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('산재보험료율을 저장했어요');
+    expect(host.querySelector('[aria-label="사업장별 현재 요율"]')!.textContent).not.toContain('오늘 요율 없음');
+    const rows = () => [...host.querySelectorAll('[aria-label="산재보험료율 목록"] tbody tr')];
+    expect(rows()).toHaveLength(2);
+
+    await act(async () => { button(rows()[0], '삭제').click(); });
+    await act(async () => { button(document.body, '삭제하기').click(); });
+    await flush();
+    expect(rows()).toHaveLength(1);
+  });
+
+  it('쓰기 권한이 없으면 추가·수정·삭제 버튼이 없다', async () => {
+    await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={vi.fn()} canWrite={false} canDelete={false} today="2026-06-01" />); });
+    await flush();
+    await act(async () => { button(host, '산재보험료율').click(); });
+    await flush();
+    expect(button(host, '요율 추가')).toBeUndefined();
+    expect(button(host, '수정')).toBeUndefined();
+  });
+});

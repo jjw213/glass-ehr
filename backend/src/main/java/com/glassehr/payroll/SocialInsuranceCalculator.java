@@ -278,6 +278,32 @@ public final class SocialInsuranceCalculator {
                         + "%·사업주 " + erRate.add(stability).stripTrailingZeros().toPlainString() + "%" + note);
     }
 
+    // ---- 산재보험(2026-12-27) ----
+
+    /** 산재보험 월 보험료(사업주만 부담). charged=false 면 그 달 부과하지 않음(사유는 basis). */
+    public record AccidentPremium(long baseApplied, long employer, boolean charged, String basis) {
+    }
+
+    /**
+     * 산재보험 월별보험료 = 월평균보수 × 산재보험료율(사업종류 + 출퇴근재해, 천분율). 사업주만 낸다(고용산재보험료징수법 제13조제1항제2호·
+     * 제14조제3항). 요율은 사업장마다 달라(사업종류별 고시 요율, 개별실적 증감 등) 회사가 넣은 pay_accident_rate 값을 받는다.
+     * 취득월·상실월 부과는 고용보험과 같은 조문(같은 법 제16조의4)이라 EMPLOYMENT_ 키를 쓰고, 끝수 단위는
+     * INDUSTRIAL_ACCIDENT_PREMIUM_TRUNC_UNIT(없으면 {@link MissingRateException}).
+     */
+    public static AccidentPremium accident(YearMonth month, Person p, BigDecimal ratePermille, String rateBasis,
+            Function<String, Optional<BigDecimal>> rates) {
+        Rates r = new Rates(rates);
+        String notCharged = notChargedReason(Kind.EMPLOYMENT, month, p, r);
+        if (notCharged != null) {
+            return new AccidentPremium(0, 0, false, notCharged);
+        }
+        BigDecimal unit = r.get("INDUSTRIAL_ACCIDENT_PREMIUM_TRUNC_UNIT");
+        long employer = trunc(BigDecimal.valueOf(p.baseAmount()).multiply(ratePermille)
+                .divide(BigDecimal.valueOf(1000), SCALE, RoundingMode.DOWN), unit).longValueExact();
+        return new AccidentPremium(p.baseAmount(), employer, true, "월평균보수 " + p.baseAmount() + "원 × 산재보험료율 "
+                + ratePermille.stripTrailingZeros().toPlainString() + "‰(" + rateBasis + ")");
+    }
+
     // ---- 공통 ----
 
     /** total × part ÷ whole 를 unit 미만 버림. */
