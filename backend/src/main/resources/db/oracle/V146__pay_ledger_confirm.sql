@@ -2,11 +2,12 @@
 --   차수를 확정(CALCULATED → CONFIRMED)하는 순간의 급여대장 값을 사원 이름·부서·사업장·항목 이름까지 그대로 복사해 둔다.
 --   이후 사원 마스터·조직·급여항목이 바뀌어도 확정본은 그대로다(행을 고치거나 지우는 코드 경로가 없다, 8.3 물리 삭제 없음).
 --   확정을 되돌렸다가 다시 확정하면 confirm_no 가 하나 늘어난 새 확정본을 만들고 앞 확정본도 남긴다.
---   임금대장 기재사항 근거: 근로기준법 제48조 제1항, 시행령 제27조 제1항 제1호~제10호(2026-12-27 law.go.kr 원문 확인).
+--   임금대장 기재사항 근거: 근로기준법 제48조 제1항(원문 미확인), 시행령 제27조 제1항 제1호~제10호(2026-12-27 law.go.kr 원문 확인,
+--   https://www.law.go.kr/LSW/lsLinkCommonInfo.do?chrClsCd=010202&lspttninfSeq=171511).
 --     1 성명(emp_name) 2 생년월일·사원번호(birth_date·emp_no) 3 고용 연월일(hire_date) 4 종사하는 업무(job_desc)
 --     5 계산기초(pay_ledger_line.basis_text) 6 근로일수(work_days) 7 근로시간수(work_minutes)
 --     8 연장·야간·휴일 시간수(overtime_min·night_min·holiday_min) 9 내역별 금액(pay_ledger_line PAY)
---     10 공제 금액(pay_ledger_line DEDUCT). 제48조 제1항 "각 사업장별로" → site_code·site_name.
+--     10 공제 금액(pay_ledger_line DEDUCT). 사업장별로 묶어 볼 수 있게 site_code·site_name 도 둔다.
 --   근로일수·근로시간수는 근태 월 마감 확정본에서 읽고, 근태를 쓰지 않으면 비워 둔다(null).
 -- 법정 수치 없음.
 
