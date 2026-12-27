@@ -130,7 +130,7 @@ public class SocialInsuranceAdminService {
             throw PayrollInputException.badRequest("내용이 없어요");
         }
         String site = req.siteCode() == null ? "" : req.siteCode().strip();
-        if (store.sites(enterCd).stream().noneMatch(s -> s.siteCode().equals(site))) {
+        if (!store.lockActiveSite(enterCd, site)) {
             throw PayrollInputException.badRequest("사용 중인 사업장을 골라 주세요");
         }
         String name = req.industryName() == null ? "" : req.industryName().strip();

@@ -74,6 +74,12 @@ public class AccidentRateStore {
                 (rs, n) -> new Site(rs.getString(1), rs.getString(2)), enterCd);
     }
 
+    /** 최초 등록도 직렬화하도록 기간 조회 전에 사업장 행을 잠근다. */
+    public boolean lockActiveSite(String enterCd, String siteCode) {
+        return !jdbc.queryForList("SELECT site_code FROM biz_site WHERE enter_cd = ? AND site_code = ?"
+                + " AND use_yn = 'Y' FOR UPDATE", String.class, enterCd, siteCode).isEmpty();
+    }
+
     /** 사원 → 사업장 코드. */
     public Map<Long, String> employeeSites(String enterCd) {
         Map<Long, String> out = new HashMap<>();

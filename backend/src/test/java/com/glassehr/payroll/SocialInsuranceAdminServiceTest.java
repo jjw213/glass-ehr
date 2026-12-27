@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -34,7 +35,7 @@ class SocialInsuranceAdminServiceTest {
 
     @BeforeEach
     void setUp() {
-        when(store.sites("C001")).thenReturn(List.of(new AccidentRateStore.Site("S01", "본사")));
+        when(store.lockActiveSite("C001", "S01")).thenReturn(true);
         when(store.insert(eq("C001"), any(), eq("pay"))).thenReturn(9L);
         when(store.find("C001", 9L)).thenReturn(Optional.of(row(9L, LocalDate.of(2026, 1, 1), null)));
     }
@@ -52,6 +53,9 @@ class SocialInsuranceAdminServiceTest {
     @Test
     void 사업장_요율을_넣고_빈_코드_메모는_비운다() {
         service.createAccident(user, req("S01", "7.5", LocalDate.of(2026, 1, 1), null));
+        var order = inOrder(store);
+        order.verify(store).lockActiveSite("C001", "S01");
+        order.verify(store).forSite("C001", "S01");
         verify(store).insert(eq("C001"), eq(new AccidentRateStore.Row(0L, "S01", null, null, "가상 업종",
                 new BigDecimal("7.5"), BigDecimal.ZERO, LocalDate.of(2026, 1, 1), null, null)), eq("pay"));
     }
@@ -86,6 +90,9 @@ class SocialInsuranceAdminServiceTest {
         when(store.find("C001", 1L)).thenReturn(Optional.of(row(1L, LocalDate.of(2025, 1, 1), null)));
         when(store.forSite("C001", "S01")).thenReturn(List.of(row(1L, LocalDate.of(2025, 1, 1), null)));
         service.updateAccident(user, 1L, req("S01", "8", LocalDate.of(2025, 1, 1), null));
+        var order = inOrder(store);
+        order.verify(store).lockActiveSite("C001", "S01");
+        order.verify(store).forSite("C001", "S01");
         verify(store).update(eq("C001"), any(), eq("pay"));
     }
 
