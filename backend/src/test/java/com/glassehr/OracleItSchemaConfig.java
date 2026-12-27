@@ -1003,6 +1003,12 @@ public class OracleItSchemaConfig {
             // 상여 지급 규칙(2026-12-27)
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V150__pay_bonus_rule.sql")).execute(dataSource);
         }
+        Integer resultDeduct = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RESULT_DEDUCT'", Integer.class);
+        if (resultDeduct == null || resultDeduct == 0) {
+            // 급여 계산 공제 항목 결과(2026-12-28)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V151__pay_result_deduct.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
