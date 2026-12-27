@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockAnnualLeaveLedgerApi, parseOpeningPaste } from '../api/annualLeaveLedger';
+import type { EmployeeSearchApi } from '../api/employeeSearch';
 import { AnnualLeaveCutoverCard } from './AnnualLeaveCutoverCard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,11 +47,20 @@ describe('도입 전 연차 카드', () => {
     { empId: 2, empNo: 'S02', empName: '예시사원02', hireDate: '2018-03-02' },
     { empId: 3, empNo: 'S03', empName: '새사원', hireDate: '2026-02-01' },
   ];
+  const empSearch: EmployeeSearchApi = {
+    search: vi.fn(async ({ q }: { q?: string }) => {
+      const items = employees.filter((e) => !q || e.empNo.includes(q) || e.empName.includes(q)).map((e) => ({
+        empId: e.empId, empNo: e.empNo, name: e.empName, deptId: null, deptName: '인사팀', jobGradeCode: null, hireDate: e.hireDate, retireDate: null,
+      }));
+      return { items, total: items.length, page: 0, size: 8 };
+    }),
+    byIds: vi.fn(async () => []),
+  };
   async function mount(opts: Parameters<typeof createMockAnnualLeaveLedgerApi>[0] = {}, canWrite = true) {
     const api = createMockAnnualLeaveLedgerApi({ employees, ...opts });
     const toast = vi.fn();
     const onChanged = vi.fn();
-    await act(async () => { root.render(<AnnualLeaveCutoverCard api={api} toast={toast} canWrite={canWrite} onChanged={onChanged} />); });
+    await act(async () => { root.render(<AnnualLeaveCutoverCard api={api} toast={toast} canWrite={canWrite} onChanged={onChanged} empSearch={empSearch} />); });
     await flush();
     return { api, toast, onChanged };
   }
@@ -86,6 +96,25 @@ describe('도입 전 연차 카드', () => {
     expect(host.querySelector<HTMLInputElement>('input[aria-label="연차 자동 계산 시작일"]')!.disabled).toBe(true);
     expect(host.textContent).toContain('시작일을 바꿀 수 없어요');
     await expect(api.saveCutover('2025-01-01')).rejects.toThrow('시작일을 바꿀 수 없어요');
+  });
+
+  it('사번 칸에 이름 일부를 치면 사원 후보가 뜨고 고르면 사번이 들어간다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await mount();
+      const form = host.querySelector('form[aria-label="잔여 연차 넣기"]')!;
+      const input = fieldOf(form, '사번');
+      await act(async () => { input.focus(); type(input, '예시'); });
+      await act(async () => { vi.advanceTimersByTime(300); });
+      await flush();
+      const opts = [...form.querySelectorAll('[role="option"]')];
+      expect(opts.map((o) => o.textContent)).toEqual([expect.stringContaining('예시사원01'), expect.stringContaining('예시사원02')]);
+      await act(async () => { opts[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); });
+      expect(input.value).toBe('S02');
+      expect(form.querySelector('[role="listbox"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('시작일 뒤 입사자는 넣지 못하고 사유를 보여 준다', async () => {
