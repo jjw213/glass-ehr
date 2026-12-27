@@ -41,6 +41,8 @@ class CodeReferencesSchemaScriptTest {
             "payroll_nontax_kind.kind_code", "payroll_nontax_kind.limit_item_code", "pay_item.item_code",
             // 사원별 고정 수당(V130, #415): 급여항목 pay_item 코드
             "pay_emp_fixed_item.item_code",
+            // 사업장별 산재보험료율(V146): 사업장 코드(biz_site)와 근로복지공단 사업종류 코드(회사 입력 문자, 공통코드 아님)
+            "pay_accident_rate.site_code", "pay_accident_rate.industry_code",
             // 급여 계산 결과(V135, #417): 급여항목 pay_item 코드와 계산 경고 종류(코드 상수)
             "pay_result_item.item_code", "pay_result_warning.item_code", "pay_result_warning.warn_code",
             // 계정 자동 차단 이유(V136, #445): 시스템 고정값 BEFORE_HIRE·RETIRED

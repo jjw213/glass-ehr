@@ -1,0 +1,106 @@
+package com.glassehr.payroll;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.Permission;
+import com.glassehr.tenant.EnterSettingService;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/** 4대보험 관리: 사업장 산재보험료율 입력 검사(사업장·요율 범위·기간 겹침)와 요율 항목 묶기. */
+class SocialInsuranceAdminServiceTest {
+
+    private final AccidentRateStore store = mock(AccidentRateStore.class);
+    private final SocialInsuranceAdminService service = new SocialInsuranceAdminService(mock(JdbcTemplate.class), store,
+            mock(EnterSettingService.class));
+    private final AuthUser user = new AuthUser("T001", "C001", "C001", "pay", null, Set.of("PAYROLL"),
+            EnumSet.of(Permission.PAYROLL_CLOSE), Set.of(), "127.0.0.1");
+
+    @BeforeEach
+    void setUp() {
+        when(store.lockActiveSite("C001", "S01")).thenReturn(true);
+        when(store.insert(eq("C001"), any(), eq("pay"))).thenReturn(9L);
+        when(store.find("C001", 9L)).thenReturn(Optional.of(row(9L, LocalDate.of(2026, 1, 1), null)));
+    }
+
+    private static AccidentRateStore.Row row(long id, LocalDate from, LocalDate to) {
+        return new AccidentRateStore.Row(id, "S01", "본사", null, "가상 업종", new BigDecimal("7.5"), BigDecimal.ZERO, from,
+                to, null);
+    }
+
+    private static SocialInsuranceAdminService.AccidentRequest req(String site, String rate, LocalDate from, LocalDate to) {
+        return new SocialInsuranceAdminService.AccidentRequest(site, "  ", " 가상 업종 ", rate == null ? null : new BigDecimal(rate),
+                null, from, to, " ");
+    }
+
+    @Test
+    void 사업장_요율을_넣고_빈_코드_메모는_비운다() {
+        service.createAccident(user, req("S01", "7.5", LocalDate.of(2026, 1, 1), null));
+        var order = inOrder(store);
+        order.verify(store).lockActiveSite("C001", "S01");
+        order.verify(store).forSite("C001", "S01");
+        verify(store).insert(eq("C001"), eq(new AccidentRateStore.Row(0L, "S01", null, null, "가상 업종",
+                new BigDecimal("7.5"), BigDecimal.ZERO, LocalDate.of(2026, 1, 1), null, null)), eq("pay"));
+    }
+
+    @Test
+    void 없는_사업장_범위_밖_요율_뒤집힌_기간은_거부한다() {
+        for (var bad : List.of(req("S09", "7.5", LocalDate.of(2026, 1, 1), null),
+                req("S01", "1000", LocalDate.of(2026, 1, 1), null), req("S01", "-1", LocalDate.of(2026, 1, 1), null),
+                req("S01", "1.23456", LocalDate.of(2026, 1, 1), null), req("S01", null, LocalDate.of(2026, 1, 1), null),
+                req("S01", "7.5", null, null), req("S01", "7.5", LocalDate.of(2026, 2, 1), LocalDate.of(2026, 1, 1)))) {
+            assertThatThrownBy(() -> service.createAccident(user, bad)).isInstanceOfSatisfying(PayrollInputException.class,
+                    e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        verify(store, never()).insert(any(), any(), any());
+    }
+
+    @Test
+    void 같은_사업장_기간이_겹치면_409_끝난_기간_뒤면_넣는다() {
+        when(store.forSite("C001", "S01")).thenReturn(List.of(row(1L, LocalDate.of(2025, 1, 1), null)));
+        assertThatThrownBy(() -> service.createAccident(user, req("S01", "7.5", LocalDate.of(2026, 1, 1), null)))
+                .isInstanceOfSatisfying(PayrollInputException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).contains("2025-01-01");
+                });
+        when(store.forSite("C001", "S01")).thenReturn(List.of(row(1L, LocalDate.of(2025, 1, 1), LocalDate.of(2025, 12, 31))));
+        service.createAccident(user, req("S01", "7.5", LocalDate.of(2026, 1, 1), null));
+        verify(store).insert(eq("C001"), any(), eq("pay"));
+    }
+
+    @Test
+    void 수정은_자기_자신과는_겹침으로_보지_않는다() {
+        when(store.find("C001", 1L)).thenReturn(Optional.of(row(1L, LocalDate.of(2025, 1, 1), null)));
+        when(store.forSite("C001", "S01")).thenReturn(List.of(row(1L, LocalDate.of(2025, 1, 1), null)));
+        service.updateAccident(user, 1L, req("S01", "8", LocalDate.of(2025, 1, 1), null));
+        var order = inOrder(store);
+        order.verify(store).lockActiveSite("C001", "S01");
+        order.verify(store).forSite("C001", "S01");
+        verify(store).update(eq("C001"), any(), eq("pay"));
+    }
+
+    @Test
+    void 요율_항목은_보험별로_묶는다() {
+        assertThat(SocialInsuranceAdminService.group("LONG_TERM_CARE_INCOME_RATE")).isEqualTo("LONG_TERM_CARE");
+        assertThat(SocialInsuranceAdminService.group("HEALTH_EMPLOYEE_RATE")).isEqualTo("HEALTH");
+        assertThat(SocialInsuranceAdminService.group("EMPLOYMENT_STABILITY_EMPLOYER_RATE_LT150")).isEqualTo("EMPLOYMENT");
+        assertThat(SocialInsuranceAdminService.group("INCOME_TAX_X")).isEqualTo("OTHER");
+    }
+}

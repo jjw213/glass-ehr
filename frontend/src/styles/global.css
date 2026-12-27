@@ -1752,3 +1752,5 @@ fieldset.field > legend { margin-bottom: 7px; }
 .stage-flow { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 6px; }
 .stage-flow > li { display: flex; align-items: center; gap: 6px; }
 .stage-flow > li + li::before { content: '›'; color: var(--text-2); font-weight: 700; }
+/* 점 없는 짧은 목록(4대보험 관리 사업장별 현재 요율 등) */
+.list-plain { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
