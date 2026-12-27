@@ -95,15 +95,24 @@ class PayCalcAccidentTest {
     }
 
     @Test
-    void 사업장_요율이_없거나_끝수_기준값이_없으면_경고만_남긴다() {
+    void 사업장_요율이나_끝수_기준값이_없으면_경고_없이_행을_만들지_않는다() {
         var history = List.of(ins("EMPLOYMENT", "ACQUIRED", 3_000_000L, LocalDate.of(2025, 1, 1)));
         var warnings = new ArrayList<PayCalcEngine.Warning>();
         assertThat(PayCalcService.accident(TARGET, MONTH, history, PROFILE, null, Map.of(), rates(true), warnings)).isNull();
         assertThat(PayCalcService.accident(TARGET, MONTH, history, PROFILE, RATE, Map.of(), rates(false), warnings)).isNull();
-        assertThat(warnings).extracting(PayCalcEngine.Warning::code)
-                .containsExactly("ACCIDENT_RATE_MISSING", "INSURANCE_RATE_MISSING");
-        assertThat(warnings.get(0).message()).contains("4대보험 관리");
-        assertThat(warnings.get(1).message()).contains("INDUSTRIAL_ACCIDENT_PREMIUM_TRUNC_UNIT");
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void 신고_금액이_없으면_그_달_과세_급여로_계산한다() {
+        var noBase = List.of(ins("EMPLOYMENT", "ACQUIRED", null, LocalDate.of(2025, 1, 1)));
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var row = PayCalcService.accident(TARGET, MONTH, noBase, PROFILE, RATE, Map.of(), rates(true), 3_000_000L, warnings);
+        var same = PayCalcService.accident(TARGET, MONTH, List.of(ins("EMPLOYMENT", "ACQUIRED", 3_000_000L,
+                LocalDate.of(2025, 1, 1))), PROFILE, RATE, Map.of(), rates(true), new ArrayList<>());
+        assertThat(row.employerAmount()).isEqualTo(same.employerAmount()).isPositive();
+        assertThat(PayCalcService.accident(TARGET, MONTH, noBase, PROFILE, RATE, Map.of(), rates(true), warnings)).isNull();
+        assertThat(warnings).isEmpty();
     }
 
     @Test

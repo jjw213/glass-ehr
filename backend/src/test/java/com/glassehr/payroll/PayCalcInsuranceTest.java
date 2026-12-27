@@ -34,16 +34,65 @@ class PayCalcInsuranceTest {
     }
 
     @Test
-    void 합계와_개별_절사_결과가_다르면_국민연금만_보류하고_경고한다() throws IOException {
+    void 국민연금은_합계를_절사하고_근로자_몫을_뺀_나머지를_사용자_부담으로_한다() throws IOException {
         var warnings = new ArrayList<PayCalcEngine.Warning>();
         var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(637_000, MONTH.atDay(1)),
                 PROFILE, Map.of(), rates(), STABILITY, warnings);
         assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance)
-                .containsExactly("HEALTH", "LONG_TERM_CARE", "EMPLOYMENT");
-        assertThat(warnings).singleElement().satisfies(w -> {
-            assertThat(w.code()).isEqualTo("PENSION_ROUNDING_PENDING");
-            assertThat(w.message()).contains("국민연금", "끝수", "보류");
+                .containsExactly("NATIONAL_PENSION", "HEALTH", "LONG_TERM_CARE", "EMPLOYMENT");
+        // 637,000 × 4.75% = 30,257.5 → 근로자 30,250, 합계 637,000 × 9.5% = 60,515 → 60,510, 사용자 = 60,510 − 30,250
+        assertThat(rows.get(0).premium()).isEqualTo(30_250L);
+        assertThat(rows.get(0).employerAmount()).isEqualTo(30_260L);
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void 고용보험_신고가_없으면_입사일_취득과_그_달_과세_급여로_계산한다() throws IOException {
+        var health = List.of(ins("NATIONAL_PENSION", "ACQUIRED", 3_000_000L, MONTH.minusMonths(1).atDay(1)),
+                ins("HEALTH", "ACQUIRED", 3_000_000L, MONTH.minusMonths(1).atDay(1)));
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var withPay = PayCalcService.insurances(TARGET, MONTH, health, PROFILE, Map.of(), testRates(), STABILITY,
+                2_500_000L, warnings);
+        var expected = PayCalcService.insurances(TARGET, MONTH,
+                List.of(health.get(0), health.get(1), ins("EMPLOYMENT", "ACQUIRED", 2_500_000L, TARGET.hireDate())),
+                PROFILE, Map.of(), testRates(), STABILITY, new ArrayList<>());
+        assertThat(withPay).filteredOn(r -> r.insurance().equals("EMPLOYMENT")).singleElement().satisfies(r -> {
+            var want = expected.stream().filter(e -> e.insurance().equals("EMPLOYMENT")).findFirst().orElseThrow();
+            assertThat(r.premium()).isEqualTo(want.premium()).isPositive();
+            assertThat(r.employerAmount()).isEqualTo(want.employerAmount());
+            assertThat(r.basisText()).contains("과세 급여");
         });
+        assertThat(warnings).isEmpty();
+        // 급여가 없는 달은 만들지 않는다
+        assertThat(PayCalcService.insurances(TARGET, MONTH, health, PROFILE, Map.of(), testRates(), STABILITY, 0L,
+                new ArrayList<>())).noneMatch(r -> r.insurance().equals("EMPLOYMENT"));
+    }
+
+    @Test
+    void 고용보험_적용_제외_신고가_있으면_입사일_취득으로_채우지_않는다() throws IOException {
+        var rows = PayCalcService.insurances(TARGET, MONTH, List.of(ins("EMPLOYMENT", "EXEMPT", null, MONTH.atDay(1))),
+                PROFILE, Map.of(), testRates(), STABILITY, 2_500_000L, new ArrayList<>());
+        assertThat(rows).singleElement().satisfies(r -> assertThat(r.exempt()).isTrue());
+    }
+
+    @Test
+    void 장기요양_신고에_금액이_없으면_건강보험_신고_금액으로_계산한다() throws IOException {
+        LocalDate acquire = MONTH.minusMonths(1).atDay(1);
+        var both = List.of(ins("HEALTH", "ACQUIRED", 3_000_000L, acquire), ins("LONG_TERM_CARE", "ACQUIRED", null, acquire));
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var rows = PayCalcService.insurances(TARGET, MONTH, both, PROFILE, Map.of(), rates(), STABILITY, warnings);
+        var healthOnly = PayCalcService.insurances(TARGET, MONTH, List.of(both.get(0)), PROFILE, Map.of(), rates(),
+                STABILITY, new ArrayList<>());
+        assertThat(warnings).noneMatch(w -> w.code().equals("INSURANCE_BASE_MISSING"));
+        assertThat(rows.get(1).insurance()).isEqualTo("LONG_TERM_CARE");
+        assertThat(rows.get(1).premium()).isEqualTo(healthOnly.get(1).premium()).isPositive();
+        assertThat(rows.get(1).basisText()).contains("건강보험 신고 금액");
+    }
+
+    /** 시드에 아직 없는 고용보험 끝수·상실월 키는 연결 검증용 가상 값으로만 준다. */
+    private static Function<String, Optional<BigDecimal>> testRates() throws IOException {
+        var seeded = rates();
+        return key -> "EMPLOYMENT_LOSS_LOOKBACK_DAYS".equals(key) ? Optional.of(BigDecimal.ONE) : seeded.apply(key);
     }
 
     private static List<Insurance> healthHistory() {

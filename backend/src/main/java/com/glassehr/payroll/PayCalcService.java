@@ -326,11 +326,11 @@ public class PayCalcService {
                 insRows = noticeRows(t, month, notices.getOrDefault(t.empId(), Map.of()), empLedger, taxWarnings);
             } else {
                 insRows = insurances(t, month, insuranceRows.getOrDefault(t.empId(), List.of()), profiles.get(t.empId()),
-                        empLedger, insRates, stabilityKey, taxWarnings);
+                        empLedger, insRates, stabilityKey, r.taxable(), taxWarnings);
                 String site = empSites.get(t.empId());
                 PayCalcStore.InsuranceRow acc = accident(t, month, insuranceRows.getOrDefault(t.empId(), List.of()),
                         profiles.get(t.empId()), site == null ? null : accidentRates.get(site), empLedger, insRates,
-                        taxWarnings);
+                        r.taxable(), taxWarnings);
                 if (acc != null) {
                     insRows = new ArrayList<>(insRows);
                     insRows.add(acc);
@@ -613,6 +613,19 @@ public class PayCalcService {
     static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
             InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
             String stabilityKey, List<PayCalcEngine.Warning> warnings) {
+        return insurances(t, month, rows, profile, ledger, rates, stabilityKey, null, warnings);
+    }
+
+    /**
+     * monthPay 는 그 달 과세 급여(비과세 제외 근로소득) 합계. 고용보험은 신고 기준 금액이 없으면 이 금액을 보수로 쓴다
+     * (고용산재보험료징수법 제2조제3호 "보수" = 소득세법 근로소득 − 비과세, 제16조의3 월별보험료 = 월평균보수 × 보험료율).
+     * 고용보험 신고 이력이 하나도 없으면 입사일 취득(퇴직자는 퇴직 다음 날 상실)으로 본다 — 사원마다 취득을 넣지 않아도 되게(2026-12-27).
+     * 장기요양은 건강보험료로 계산하므로 장기요양 신고 행에 금액이 없으면 건강보험 신고 금액을 쓴다.
+     */
+    static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
+            InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
+            String stabilityKey, Long monthPay, List<PayCalcEngine.Warning> warnings) {
+        rows = withDefaultEmployment(t, rows, monthPay);
         List<PayCalcStore.InsuranceRow> out = new ArrayList<>();
         List<String> noInfo = new ArrayList<>();
         for (SocialInsuranceCalculator.Kind kind : SocialInsuranceCalculator.Kind.values()) {
@@ -651,13 +664,26 @@ public class PayCalcService {
             try {
                 // 같은 달 재취득 시 앞선 부과 대상 기간의 기준 금액을 보존하고 월 정산은 한 번만 반영한다.
                 SocialInsuranceCalculator.Premium p = null;
+                String note = "";
                 for (InsuranceStatus s : periods) {
-                    if (s.base() == null) {
+                    Long base = s.base();
+                    if (base == null && kind == SocialInsuranceCalculator.Kind.LONG_TERM_CARE) {
+                        InsuranceStatus health = insuranceStatus(
+                                rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList(), month);
+                        base = health == null ? null : health.base();
+                        note = base == null ? "" : " (건강보험 신고 금액)";
+                    }
+                    if (base == null && kind == SocialInsuranceCalculator.Kind.EMPLOYMENT && monthPay != null
+                            && monthPay > 0) {
+                        base = monthPay;
+                        note = " (신고 금액 없어 이번 달 과세 급여)";
+                    }
+                    if (base == null) {
                         warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_BASE_MISSING",
                                 kind.label() + " 신고 기준 금액이 없어 계산하지 않았어요"));
                         continue;
                     }
-                    var person = new SocialInsuranceCalculator.Person(s.base(), s.acquire(), s.loss(),
+                    var person = new SocialInsuranceCalculator.Person(base, s.acquire(), s.loss(),
                             profile == null ? null : profile.birthDate(), null,
                             profile == null ? null : profile.weeklyContractMinutes());
                     var candidate = SocialInsuranceCalculator.calculate(kind, month, person, rates, stabilityKey);
@@ -670,10 +696,7 @@ public class PayCalcService {
                     continue;
                 }
                 out.add(new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), p.employee(), settle,
-                        p.employee() + settle, p.employer(), p.exempt(), p.basis()));
-            } catch (SocialInsuranceCalculator.PensionRoundingException e) {
-                warnings.add(new PayCalcEngine.Warning(null, "PENSION_ROUNDING_PENDING",
-                        kind.label() + ": " + month + " 합계와 개별 부담액의 끝수 처리 결과가 달라 계산을 보류했어요"));
+                        p.employee() + settle, p.employer(), p.exempt(), p.basis() + note));
             } catch (SocialInsuranceCalculator.MissingRateException e) {
                 warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_RATE_MISSING",
                         kind.label() + ": " + month + " 기준값(" + e.key() + ")이 없어 계산하지 않았어요"));
@@ -687,6 +710,24 @@ public class PayCalcService {
                 && rows.stream().noneMatch(i -> "LOST".equals(i.status()))) {
             warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_LOSS_MISSING",
                     "퇴직자인데 4대보험 상실 이력이 없어요. 상실을 넣은 뒤 다시 계산해 주세요"));
+        }
+        return out;
+    }
+
+    /**
+     * 고용보험 신고 이력이 없으면 입사일 취득(금액 없음 — 그 달 과세 급여를 쓴다)으로 채운 이력. 퇴직자는 퇴직 다음 날 상실.
+     * 적용 제외·상실을 포함해 고용보험 행이 하나라도 있으면 그대로 둔다. 연령·소정근로시간 적용 제외는 계산기가 판단한다.
+     */
+    static List<Insurance> withDefaultEmployment(Target t, List<Insurance> rows, Long monthPay) {
+        if (monthPay == null || monthPay <= 0 || t.hireDate() == null || rows.stream().anyMatch(i -> "EMPLOYMENT".equals(i.insurance()))) {
+            return rows;
+        }
+        List<Insurance> out = new ArrayList<>(rows);
+        out.add(new Insurance(0L, t.empId(), "EMPLOYMENT", "ACQUIRED", null, t.hireDate(), t.hireDate(), null,
+                "신고 이력 없음 — 입사일 취득으로 계산"));
+        if (t.retireDate() != null) {
+            LocalDate loss = t.retireDate().plusDays(1);
+            out.add(new Insurance(0L, t.empId(), "EMPLOYMENT", "LOST", null, loss, loss, null, "퇴직 다음 날 상실"));
         }
         return out;
     }
@@ -730,6 +771,17 @@ public class PayCalcService {
     static PayCalcStore.InsuranceRow accident(Target t, YearMonth month, List<Insurance> rows, InsuranceProfile profile,
             AccidentRateStore.Row rate, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
             List<PayCalcEngine.Warning> warnings) {
+        return accident(t, month, rows, profile, rate, ledger, rates, null, warnings);
+    }
+
+    /**
+     * 산재보험은 사업주만 부담해 사원 지급액에 영향이 없으므로 사업장 요율·기준값·보수가 없으면 경고 없이 행을 만들지 않는다
+     * (2026-12-27). 신고 금액이 없으면 그 달 과세 급여(monthPay)를 보수로 쓴다.
+     */
+    static PayCalcStore.InsuranceRow accident(Target t, YearMonth month, List<Insurance> rows, InsuranceProfile profile,
+            AccidentRateStore.Row rate, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
+            Long monthPay, List<PayCalcEngine.Warning> warnings) {
+        rows = withDefaultEmployment(t, rows, monthPay);
         final String code = "INDUSTRIAL_ACCIDENT";
         long settle = ledger.getOrDefault(code + "_SETTLE", List.of()).stream().map(Ledger::amount)
                 .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
@@ -750,19 +802,16 @@ public class PayCalcService {
                     : new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, false, "자격 상실 후 정산");
         }
         if (rate == null) {
-            warnings.add(new PayCalcEngine.Warning(null, "ACCIDENT_RATE_MISSING",
-                    "산재보험: 사업장 산재보험료율이 없어 계산하지 않았어요(4대보험 관리 › 산재보험료율에서 넣어 주세요)"));
             return null;
         }
         try {
             // 같은 달 재취득해도 첫 부과 대상 기간의 보수를 쓰고 월 정산은 한 번만 반영한다.
             for (InsuranceStatus period : periods) {
-                if (period.base() == null) {
-                    warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_BASE_MISSING",
-                            "산재보험 신고 기준 금액이 없어 계산하지 않았어요"));
+                Long base = period.base() != null ? period.base() : monthPay != null && monthPay > 0 ? monthPay : null;
+                if (base == null) {
                     continue;
                 }
-                var person = new SocialInsuranceCalculator.Person(period.base(), period.acquire(), period.loss(),
+                var person = new SocialInsuranceCalculator.Person(base, period.acquire(), period.loss(),
                         profile == null ? null : profile.birthDate(), null,
                         profile == null ? null : profile.weeklyContractMinutes());
                 var p = SocialInsuranceCalculator.accident(month, person, rate.totalRate(),
@@ -774,8 +823,6 @@ public class PayCalcService {
             }
             return null;
         } catch (SocialInsuranceCalculator.MissingRateException e) {
-            warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_RATE_MISSING",
-                    "산재보험: " + month + " 기준값(" + e.key() + ")이 없어 계산하지 않았어요"));
             return null;
         }
     }

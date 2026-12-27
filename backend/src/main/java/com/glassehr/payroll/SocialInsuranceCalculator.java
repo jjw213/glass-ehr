@@ -186,9 +186,6 @@ public final class SocialInsuranceCalculator {
 
     // ---- 보험별 ----
 
-    public static final class PensionRoundingException extends RuntimeException {
-    }
-
     private static Premium pension(Person p, Rates r) {
         // 국민연금법 시행령 제5조제1항: 신고 소득월액의 천원 미만 버림 후 고시 하한·상한으로 제한한다.
         BigDecimal unit = r.get("NATIONAL_PENSION_BASE_TRUNC_UNIT");
@@ -197,15 +194,12 @@ public final class SocialInsuranceCalculator {
         BigDecimal emp = r.get("NATIONAL_PENSION_EMPLOYEE_RATE");
         BigDecimal er = r.get("NATIONAL_PENSION_EMPLOYER_RATE");
         BigDecimal premUnit = r.get("NATIONAL_PENSION_PREMIUM_TRUNC_UNIT");
-        // 국민연금법 제88조·제3조제1항제10호, 제117조·국고금관리법 제47조:
-        // 합계 절사와 개별 절사가 다르면 부담액별 끝수 처리 근거 확인까지 보류한다(#418).
-        BigDecimal employeeRaw = base.multiply(emp).divide(HUNDRED);
-        BigDecimal employerRaw = base.multiply(er).divide(HUNDRED);
-        long employee = trunc(employeeRaw, premUnit).longValueExact();
-        long employer = trunc(employerRaw, premUnit).longValueExact();
-        if (employee + employer != trunc(employeeRaw.add(employerRaw), premUnit).longValueExact()) {
-            throw new PensionRoundingException();
-        }
+        // 국민연금법 제88조: 연금보험료 = 기준소득월액 × 보험료율(근로자 + 사용자), 10원 미만(PREMIUM_TRUNC_UNIT) 절사
+        // (사용자 확인 2026-12-27, #418 보류 해소). 근로자 부담 = 기준소득월액 × 근로자 요율 절사, 사용자 부담 = 합계 − 근로자 부담 —
+        // 개별 절사 합이 합계보다 작아지는 끝수(예: 4.75% 에서 5원 단위)는 사용자 부담에 넣어 합계가 고지 금액과 같게 한다.
+        long total = trunc(base.multiply(emp.add(er)).divide(HUNDRED), premUnit).longValueExact();
+        long employee = trunc(base.multiply(emp).divide(HUNDRED), premUnit).longValueExact();
+        long employer = total - employee;
         return new Premium(Kind.NATIONAL_PENSION, base.longValueExact(), employee, employer, false,
                 "기준소득월액 " + base.toPlainString() + "원 × " + emp.stripTrailingZeros().toPlainString() + "%");
     }
