@@ -44,6 +44,30 @@ class PayCalcAccidentTest {
     }
 
     @Test
+    void 월중_재취득해도_상실_전_보수로_부과하고_정산은_한번만_반영한다() {
+        var rows = List.of(ins("INDUSTRIAL_ACCIDENT", "ACQUIRED", 3_000_000L, MONTH.minusMonths(1).atDay(1)),
+                ins("INDUSTRIAL_ACCIDENT", "LOST", null, MONTH.atDay(10)),
+                ins("INDUSTRIAL_ACCIDENT", "ACQUIRED", 2_000_000L, MONTH.atDay(20)));
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var row = PayCalcService.accident(TARGET, MONTH, rows, PROFILE, RATE,
+                Map.of("INDUSTRIAL_ACCIDENT_SETTLE", List.of(new Ledger(1, 300L, null))), rates(true), warnings);
+        assertThat(row.baseApplied()).isEqualTo(3_000_000L);
+        assertThat(row.employerAmount()).isEqualTo(24_300L);
+        assertThat(row.employeeAmount()).isEqualTo(300L);
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void 다음달_산재_취득은_이번달_고용보험_이력_대체를_막지_않는다() {
+        var rows = List.of(ins("EMPLOYMENT", "ACQUIRED", 3_000_000L, MONTH.minusMonths(1).atDay(1)),
+                ins("INDUSTRIAL_ACCIDENT", "ACQUIRED", 2_000_000L, MONTH.plusMonths(1).atDay(1)));
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var row = PayCalcService.accident(TARGET, MONTH, rows, PROFILE, RATE, Map.of(), rates(true), warnings);
+        assertThat(row.employerAmount()).isEqualTo(24_300L);
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
     void 고용보험_이력의_월평균보수에_사업장_요율을_곱해_사업주만_부담한다() {
         var warnings = new ArrayList<PayCalcEngine.Warning>();
         var row = PayCalcService.accident(TARGET, MONTH, List.of(ins("EMPLOYMENT", "ACQUIRED", 3_012_345L,

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Oracle 실DB: 4대보험 요율 조회 SQL(LIKE ESCAPE·반개구간)과 사업장 산재보험료율 저장·기준일 조회. 실행 조건 ORACLE_IT=true. */
@@ -26,13 +27,23 @@ class SocialInsuranceAdminOracleTest {
     @Autowired
     private AccidentRateStore store;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
     private final AuthUser user = new AuthUser("T001", "C001", "C001", "it-pay", null, Set.of("PAYROLL"),
             EnumSet.of(Permission.PAYROLL_CLOSE), Set.of(), "127.0.0.1");
 
     @Test
     void 요율_조회는_보험_항목만_보험_순서로_돌려준다() {
+        // 보험 시드가 없는 CI에서도 정렬과 필터를 검증한다.
+        for (String code : java.util.List.of("HEALTH_IT_ADMIN", "NATIONAL_PENSION_IT_ADMIN", "OTHER_IT_ADMIN")) {
+            jdbc.update("INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis) VALUES (?, ?, ?, ?)",
+                    code, "IT 가상 항목", "PERCENT", "테스트용 근거");
+        }
         var v = service.rates(user, LocalDate.of(2026, 6, 1));
         assertThat(v.rates()).isNotEmpty();
+        assertThat(v.rates()).extracting(SocialInsuranceAdminService.RateView::itemCode)
+                .containsSubsequence("NATIONAL_PENSION_IT_ADMIN", "HEALTH_IT_ADMIN").doesNotContain("OTHER_IT_ADMIN");
         assertThat(v.rates()).extracting(SocialInsuranceAdminService.RateView::group)
                 .doesNotContain("OTHER").first().isEqualTo("NATIONAL_PENSION");
     }

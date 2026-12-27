@@ -690,7 +690,7 @@ public class PayCalcService {
         long settle = ledger.getOrDefault(code + "_SETTLE", List.of()).stream().map(Ledger::amount)
                 .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
         List<Insurance> own = rows.stream().filter(i -> code.equals(i.insurance())).toList();
-        if (own.isEmpty()) {
+        if (own.stream().noneMatch(i -> !i.eventDate().isAfter(month.atEndOfMonth()))) {
             own = rows.stream().filter(i -> "EMPLOYMENT".equals(i.insurance()) && !"EXEMPT".equals(i.status())).toList();
         }
         var periods = insurancePeriods(own, month);
@@ -710,20 +710,25 @@ public class PayCalcService {
                     "산재보험: 사업장 산재보험료율이 없어 계산하지 않았어요(4대보험 관리 › 산재보험료율에서 넣어 주세요)"));
             return null;
         }
-        if (latest.base() == null) {
-            warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_BASE_MISSING", "산재보험 신고 기준 금액이 없어 계산하지 않았어요"));
-            return null;
-        }
         try {
-            var person = new SocialInsuranceCalculator.Person(latest.base(), latest.acquire(), latest.loss(),
-                    profile == null ? null : profile.birthDate(), null, profile == null ? null : profile.weeklyContractMinutes());
-            var p = SocialInsuranceCalculator.accident(month, person, rate.totalRate(),
-                    rate.siteName() + " " + rate.industryName(), rates);
-            if (!p.charged() && settle == 0) {
-                return null;
+            // 같은 달 재취득해도 첫 부과 대상 기간의 보수를 쓰고 월 정산은 한 번만 반영한다.
+            for (InsuranceStatus period : periods) {
+                if (period.base() == null) {
+                    warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_BASE_MISSING",
+                            "산재보험 신고 기준 금액이 없어 계산하지 않았어요"));
+                    continue;
+                }
+                var person = new SocialInsuranceCalculator.Person(period.base(), period.acquire(), period.loss(),
+                        profile == null ? null : profile.birthDate(), null,
+                        profile == null ? null : profile.weeklyContractMinutes());
+                var p = SocialInsuranceCalculator.accident(month, person, rate.totalRate(),
+                        rate.siteName() + " " + rate.industryName(), rates);
+                if (p.charged() || (period == latest && settle != 0)) {
+                    return new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), 0, settle, settle,
+                            p.employer(), false, p.basis());
+                }
             }
-            return new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), 0, settle, settle, p.employer(), false,
-                    p.basis());
+            return null;
         } catch (SocialInsuranceCalculator.MissingRateException e) {
             warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_RATE_MISSING",
                     "산재보험: " + month + " 기준값(" + e.key() + ")이 없어 계산하지 않았어요"));
