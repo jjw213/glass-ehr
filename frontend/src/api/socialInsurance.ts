@@ -3,6 +3,8 @@
  * 요율은 법령 데이터(읽기 전용). 산재보험료율은 사업장마다 회사가 근로복지공단이 알려 준 최종 요율(천분율 ‰)을 넣는다.
  */
 import { call } from './http';
+import { importApiAt, type ImportApi } from './employeeImport';
+import { INSURANCE_LABEL, type InsuranceKind } from './payEmpInfo';
 
 export type InsuranceGroup = 'NATIONAL_PENSION' | 'HEALTH' | 'LONG_TERM_CARE' | 'EMPLOYMENT' | 'INDUSTRIAL_ACCIDENT' | 'OTHER';
 export const GROUP_LABEL: Record<InsuranceGroup, string> = {
@@ -29,7 +31,21 @@ export interface AccidentSave {
   effectiveFrom: string; effectiveTo: string; memo: string;
 }
 
+/** 귀속월 공단 고지 금액. mode: 회사 공제 방식(0 기준 금액으로 계산, 1 고지 금액). */
+export interface NoticeTotal { insurance: InsuranceKind; count: number; employeeAmount: number; employerAmount: number }
+export interface NoticeRow {
+  noticeId: number; empId: number; empNo: string; empName: string; insurance: InsuranceKind; employeeAmount: number; employerAmount: number;
+}
+export interface Notices { month: string; mode: number; totals: NoticeTotal[]; rows: NoticeRow[] }
+export { INSURANCE_LABEL };
+
 export interface SocialInsuranceApi {
+  notices(month: string): Promise<Notices>;
+  deleteNoticeMonth(month: string): Promise<{ deleted: number }>;
+  /** 보수월액(신고 기준 금액)·자격 일괄 업로드 */
+  baseImports: ImportApi;
+  /** 공단 고지 금액 업로드 */
+  noticeImports: ImportApi;
   rates(date: string): Promise<InsuranceRates>;
   accidentRates(): Promise<AccidentRates>;
   createAccident(save: AccidentSave): Promise<AccidentRate>;
@@ -63,6 +79,10 @@ const body = (s: AccidentSave) => ({
 });
 
 export const httpSocialInsuranceApi: SocialInsuranceApi = {
+  notices: (month) => call('GET', `/social-insurance/notices?month=${encodeURIComponent(month)}`),
+  deleteNoticeMonth: (month) => call('DELETE', `/social-insurance/notices?month=${encodeURIComponent(month)}`),
+  baseImports: importApiAt('/social-insurance/bases/import', 'insurance-base-import-template.csv'),
+  noticeImports: importApiAt('/social-insurance/notices/import', 'insurance-notice-import-template.csv'),
   rates: (date) => call('GET', `/social-insurance/rates?date=${encodeURIComponent(date)}`),
   accidentRates: () => call('GET', '/social-insurance/accident-rates'),
   createAccident: (s) => call('POST', '/social-insurance/accident-rates', body(s)),
@@ -92,7 +112,31 @@ export function createMockSocialInsuranceApi(): SocialInsuranceApi {
     return { rateId: self, siteName: sites.find((x) => x.siteCode === b.siteCode)?.siteName ?? b.siteCode, ...b,
       industryCode: b.industryCode, effectiveTo: b.effectiveTo, memo: b.memo };
   };
+  let notices: (NoticeRow & { month: string })[] = [
+    { month: '2026-12', noticeId: 1, empId: 1, empNo: '2015001', empName: '김예시', insurance: 'NATIONAL_PENSION', employeeAmount: 120_000, employerAmount: 120_000 },
+    { month: '2026-12', noticeId: 2, empId: 1, empNo: '2015001', empName: '김예시', insurance: 'HEALTH', employeeAmount: 90_000, employerAmount: 90_000 },
+    { month: '2026-12', noticeId: 3, empId: 2, empNo: '2015002', empName: '이예시', insurance: 'HEALTH', employeeAmount: 80_000, employerAmount: 80_000 },
+  ];
+  const noImport = (name: string): ImportApi => ({
+    template: async () => ({ blob: new Blob(['\uFEFF'], { type: 'text/csv' }), filename: name }),
+    preview: async () => ({ totalRows: 0, errorRows: 0, confirmable: false, fileErrors: ['데모에서는 가져오기를 쓸 수 없어요'], shownColumns: [], rows: [] }),
+    confirm: async () => { throw new Error('데모에서는 가져오기를 쓸 수 없어요'); },
+    batches: async () => [],
+    undo: async () => { throw new Error('되돌리지 않아요'); },
+  });
   return {
+    notices: async (month) => {
+      const rows = notices.filter((n) => n.month === month).map((n) => ({ noticeId: n.noticeId, empId: n.empId, empNo: n.empNo, empName: n.empName, insurance: n.insurance, employeeAmount: n.employeeAmount, employerAmount: n.employerAmount }));
+      const totals = new Map<InsuranceKind, NoticeTotal>();
+      for (const r of rows) {
+        const t = totals.get(r.insurance) ?? { insurance: r.insurance, count: 0, employeeAmount: 0, employerAmount: 0 };
+        totals.set(r.insurance, { ...t, count: t.count + 1, employeeAmount: t.employeeAmount + r.employeeAmount, employerAmount: t.employerAmount + r.employerAmount });
+      }
+      return { month, mode: 0, totals: [...totals.values()], rows };
+    },
+    deleteNoticeMonth: async (month) => { const before = notices.length; notices = notices.filter((n) => n.month !== month); return { deleted: before - notices.length }; },
+    baseImports: noImport('insurance-base-import-template.csv'),
+    noticeImports: noImport('insurance-notice-import-template.csv'),
     rates: async (date) => ({
       date, stabilityTier: null, rates: [
         rateRow('NATIONAL_PENSION', 'NATIONAL_PENSION_EMPLOYEE_RATE', '국민연금 근로자 요율', 4.75, 'PERCENT'),

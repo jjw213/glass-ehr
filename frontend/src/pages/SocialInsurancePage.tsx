@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, DateField, Modal, PageHead, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead, Segmented } from '../components/ui';
+import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import {
-  GROUP_LABEL, UNIT_LABEL, socialInsuranceApi, totalRate, validateAccident,
-  type AccidentRate, type AccidentRates, type AccidentSave, type InsuranceRates, type SocialInsuranceApi,
+  GROUP_LABEL, INSURANCE_LABEL, UNIT_LABEL, socialInsuranceApi, totalRate, validateAccident,
+  type AccidentRate, type AccidentRates, type AccidentSave, type InsuranceRates, type Notices, type SocialInsuranceApi,
 } from '../api/socialInsurance';
 import { seoulToday } from '../api/employees';
 import { canManagePayrollInputs, canScreen } from '../nav';
@@ -30,7 +31,7 @@ export function SocialInsurancePage() {
     canWrite={canScreen(me.screens, 'socialInsurance', 'WRITE')} canDelete={canScreen(me.screens, 'socialInsurance', 'DELETE')} />;
 }
 
-const TABS = ['요율', '산재보험료율'] as const;
+const TABS = ['요율', '산재보험료율', '보수월액·고지 금액'] as const;
 type Tab = typeof TABS[number];
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const TIER_LABEL: Record<number, string> = { 1: '150명 미만', 2: '150명 이상 우선지원대상', 3: '150~999명', 4: '1천명 이상·국가/지자체' };
@@ -41,11 +42,12 @@ export function SocialInsuranceManager({ api, toast, canWrite, canDelete, today 
   const [tab, setTab] = useState<Tab>('요율');
   return (
     <>
-      <PageHead title="4대보험 관리" sub="급여 계산에 쓰는 4대보험 요율을 확인하고, 사업장별 산재보험료율을 관리해요" />
+      <PageHead title="4대보험 관리" sub="급여 계산에 쓰는 4대보험 요율 확인, 사업장별 산재보험료율, 보수월액·공단 고지 금액을 관리해요" />
       <Card i={1}>
         <CardHead title={<Segmented small options={TABS} value={tab} onChange={setTab} label="4대보험 탭" />} />
         {tab === '요율' ? <RatesTab api={api} today={today} />
-          : <AccidentTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />}
+          : tab === '산재보험료율' ? <AccidentTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
+            : <NoticeTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />}
       </Card>
     </>
   );
@@ -266,6 +268,134 @@ function AccidentTab({ api, toast, canWrite, canDelete, today }: {
             </div>
           </div>
         )}
+      </Modal>
+    </div>
+  );
+}
+
+const BASE_WORDING: ImportWording = {
+  title: '보수월액 일괄 업로드', unit: '건', fileLabel: '보수월액 파일',
+  undoNote: '보수월액 일괄 업로드는 되돌리지 않아요(앞 이력을 함께 닫아요). 잘못 넣은 이력은 사원 급여 정보에서 고쳐 주세요.',
+};
+const NOTICE_WORDING: ImportWording = {
+  title: '공단 고지 금액 업로드', unit: '건', fileLabel: '고지 금액 파일',
+  undoNote: '고지 금액 업로드는 되돌리지 않아요. 잘못 올렸으면 귀속월째 지우고 다시 올려 주세요.',
+};
+const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
+
+function NoticeTab({ api, toast, canWrite, canDelete, today }: {
+  api: SocialInsuranceApi; toast: (text: string) => void; canWrite: boolean; canDelete: boolean; today: string;
+}) {
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [data, setData] = useState<Notices | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [importing, setImporting] = useState<'bases' | 'notices' | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setError(null);
+    api.notices(month).then((d) => { if (alive) setData(d); }, (e) => { if (alive) setError(errText(e, '고지 금액을 불러오지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, month, reload]);
+  const sum = (k: 'employeeAmount' | 'employerAmount') => (data?.totals ?? []).reduce((a, t) => a + t[k], 0);
+  const removeMonth = async () => {
+    if (!data?.rows.length || data.month !== month) return;
+    setBusy(true);
+    try {
+      const r = await api.deleteNoticeMonth(data.month);
+      toast(`${month} 고지 금액 ${r.deleted}건을 지웠어요`);
+      setDeleting(false);
+      setReload((n) => n + 1);
+    } catch (e) {
+      toast(errText(e, '지우지 못했어요'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="section-stack">
+      <section aria-label="보수월액 일괄 업로드" className="section-stack">
+        <h3>보수월액 일괄 업로드</h3>
+        <p className="muted sm">
+          국민연금 기준소득월액·건강보험 보수월액·고용·산재 월평균보수 같은 신고 기준 금액을 사원별로 한 번에 올려요. 정기 결정처럼 금액만
+          바뀌면 같은 보험의 앞 이력을 새 시작일 전날로 자동으로 닫아요. 취득·상실·적용 제외 신고도 같은 파일로 올릴 수 있어요.
+        </p>
+        {canWrite && <Actions primary={<button type="button" className="btn btn--primary" onClick={() => setImporting('bases')}>보수월액 파일 올리기</button>} />}
+      </section>
+
+      <section aria-label="공단 고지 금액" className="section-stack">
+        <h3>공단 고지 금액</h3>
+        <p className="sm" aria-label="공제 방식">
+          지금 공제 방식: {!data ? (error ? '확인 불가' : '조회 중') : data.mode === 1 ? <b>공단 고지 금액을 그대로 공제</b> : <b>신고 기준 금액으로 계산</b>}
+          <span className="muted"> · 회사 설정 › 급여의 ‘4대보험 공제 방식’에서 바꿔요</span>
+        </p>
+        <p className="muted sm">고지 금액 방식이면 급여 계산이 보험료를 계산하지 않고, 귀속월에 올린 사원별 고지 금액을 근로자 공제·회사 부담으로 써요.</p>
+        <div className="form__row">
+          <label className="field"><span className="field__label">귀속월</span>
+            <MonthField value={month} onChange={(v) => {
+              if (v && v !== month) {
+                setData(null);
+                setDeleting(false);
+                setMonth(v);
+              }
+            }} aria-label="고지 귀속월" /></label>
+        </div>
+        <Actions primary={canWrite && <button type="button" className="btn btn--primary" onClick={() => setImporting('notices')}>고지 금액 올리기</button>}>
+          {canDelete && (data?.rows.length ?? 0) > 0 && <button type="button" className="glass pill" onClick={() => setDeleting(true)}>이 달 지우기</button>}
+        </Actions>
+        {error && <p className="badge badge--red" role="alert">{error}</p>}
+        {data && (data.rows.length === 0 ? <p className="muted code-empty">{month} 고지 금액이 없어요</p> : (
+          <>
+            <div className="table-wrap">
+              <table className="code-table table--cards" aria-label="고지 금액 합계">
+                <thead><tr><th>보험</th><th>인원</th><th>근로자 부담</th><th>회사 부담</th></tr></thead>
+                <tbody>
+                  {data.totals.map((t) => (
+                    <tr key={t.insurance}>
+                      <td className="table__main">{INSURANCE_LABEL[t.insurance]}</td>
+                      <td data-label="인원">{t.count}명</td>
+                      <td data-label="근로자 부담" className="num">{won(t.employeeAmount)}</td>
+                      <td data-label="회사 부담" className="num">{won(t.employerAmount)}</td>
+                    </tr>
+                  ))}
+                  <tr><td className="table__main"><b>합계</b></td><td /><td className="num"><b>{won(sum('employeeAmount'))}</b></td><td className="num"><b>{won(sum('employerAmount'))}</b></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <details>
+              <summary className="sm">사원별 {data.rows.length}건 보기</summary>
+              <div className="table-wrap">
+                <table className="code-table table--scroll" aria-label="사원별 고지 금액">
+                  <thead><tr><th>사번</th><th>이름</th><th>보험</th><th>근로자 부담</th><th>회사 부담</th></tr></thead>
+                  <tbody>
+                    {data.rows.map((r) => (
+                      <tr key={r.noticeId}><td>{r.empNo}</td><td>{r.empName}</td><td>{INSURANCE_LABEL[r.insurance]}</td>
+                        <td className="num">{won(r.employeeAmount)}</td><td className="num">{won(r.employerAmount)}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </>
+        ))}
+      </section>
+
+      {importing && (
+        <EmployeeImportDialog api={importing === 'bases' ? api.baseImports : api.noticeImports}
+          wording={importing === 'bases' ? BASE_WORDING : NOTICE_WORDING} open canImport={canWrite} canUndo={false}
+          onClose={() => setImporting(null)}
+          onDone={(r) => { toast(`${r.created}건을 올렸어요`); setImporting(null); setReload((n) => n + 1); }} />
+      )}
+      <Modal open={deleting} onClose={() => setDeleting(false)} title="고지 금액 지우기">
+        <div className="form">
+          <p className="sm">{month} 공단 고지 금액 {data?.rows.length ?? 0}건을 모두 지울까요? 이미 계산한 급여 결과는 바뀌지 않아요.</p>
+          <div className="form__actions">
+            <button type="button" className="btn btn--ghost" onClick={() => setDeleting(false)}>닫기</button>
+            <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void removeMonth()}>지우기</button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

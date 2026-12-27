@@ -3,6 +3,9 @@ package com.glassehr.payroll;
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.PrivacyAccessLog;
+import com.glassehr.auth.PrivacyAccessLogger;
+import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
@@ -10,7 +13,25 @@ import com.glassehr.auth.ScreenAction;
 import com.glassehr.payroll.AccidentRateStore.Row;
 import com.glassehr.payroll.SocialInsuranceAdminService.AccidentRequest;
 import com.glassehr.payroll.SocialInsuranceAdminService.AccidentView;
+import com.glassehr.payroll.SocialInsuranceAdminService.NoticeView;
 import com.glassehr.payroll.SocialInsuranceAdminService.RatesView;
+import com.glassehr.dataimport.DataImportService;
+import com.glassehr.dataimport.DataImportService.Confirmed;
+import com.glassehr.dataimport.DataImportService.Preview;
+import com.glassehr.dataimport.ImportBatchStore.BatchView;
+import com.glassehr.dataimport.ImportTarget;
+import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.YearMonth;
+import java.util.List;
+import java.util.Map;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.multipart.MultipartFile;
 import com.glassehr.tenant.TenantModules;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -33,6 +54,9 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>GET /api/social-insurance/rates?date= — 기준일 4대보험 요율·기준값(읽기 전용, 법령 데이터)</li>
  *   <li>GET /api/social-insurance/accident-rates — 사업장 목록과 사업장별 산재보험료율</li>
  *   <li>POST /api/social-insurance/accident-rates · PUT·DELETE /{id} — 산재보험료율 기간 추가·수정·삭제</li>
+ *   <li>/api/social-insurance/bases/import/{template|preview|confirm|batches} — 보수월액(신고 기준 금액)·자격 일괄 업로드</li>
+ *   <li>GET·DELETE /api/social-insurance/notices?month= — 귀속월 공단 고지 금액(합계·사원별)과 공제 방식, 귀속월째 지우기</li>
+ *   <li>/api/social-insurance/notices/import/{template|preview|confirm|batches} — 공단 고지 금액 업로드</li>
  * </ul>
  */
 @RestController
@@ -44,9 +68,84 @@ public class SocialInsuranceAdminController {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
     private final SocialInsuranceAdminService service;
+    private final DataImportService imports;
+    private final PayInsuranceBaseImportTarget baseImport;
+    private final PayInsuranceNoticeImportTarget noticeImport;
 
-    public SocialInsuranceAdminController(SocialInsuranceAdminService service) {
+    private final PrivacyAccessLogger privacyLog;
+
+    public SocialInsuranceAdminController(SocialInsuranceAdminService service, DataImportService imports,
+            PayInsuranceBaseImportTarget baseImport, PayInsuranceNoticeImportTarget noticeImport,
+            PrivacyAccessLogger privacyLog) {
+        this.privacyLog = privacyLog;
         this.service = service;
+        this.imports = imports;
+        this.baseImport = baseImport;
+        this.noticeImport = noticeImport;
+    }
+
+    private ImportTarget<?> target(String kind) {
+        return switch (kind) {
+            case "bases" -> baseImport;
+            case "notices" -> noticeImport;
+            default -> throw PayrollInputException.notFound("가져오기 종류를 찾을 수 없어요");
+        };
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/{kind:bases|notices}/import/template")
+    public ResponseEntity<byte[]> importTemplate(@PathVariable String kind) {
+        ImportTarget<?> t = target(kind);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(t.templateFileName()).build().toString())
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(imports.template(t));
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
+    @PostMapping(value = "/{kind:bases|notices}/import/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<Preview> importPreview(@PathVariable String kind, @RequestParam("file") MultipartFile file,
+            AuthUser user) throws IOException {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(imports.preview(target(kind), user.enterCd(), file.getBytes()));
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
+    @PostMapping(value = "/{kind:bases|notices}/import/confirm", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public Confirmed importConfirm(@PathVariable String kind, @RequestParam("file") MultipartFile file, AuthUser user)
+            throws IOException {
+        return imports.confirm(target(kind), user.enterCd(), file.getBytes(), file.getOriginalFilename(), user.toActor());
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/{kind:bases|notices}/import/batches")
+    public List<BatchView> importBatches(@PathVariable String kind, AuthUser user) {
+        return imports.batches(target(kind), user.enterCd());
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    @GetMapping("/notices")
+    public ResponseEntity<NoticeView> notices(@RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
+            AuthUser user, HttpServletRequest http) {
+        NoticeView view = service.notices(user, month);
+        privacyLog.logEach(user, view.rows().stream().map(InsuranceNoticeStore.Notice::empId).distinct().toList(),
+                PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, http.getRequestURI());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(view);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "socialInsurance", action = ScreenAction.DELETE)
+    @DeleteMapping("/notices")
+    public Map<String, Integer> deleteNotices(@RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
+            AuthUser user) {
+        return Map.of("deleted", service.deleteNoticeMonth(user, month));
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)

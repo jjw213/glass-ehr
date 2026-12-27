@@ -44,13 +44,17 @@ class ModuleReadOnlyCoverageTest {
             "WorkSummaryOverrideController.preview", "PayEmpInfoController.importPreview",
             // 급여 기초 데이터 가져오기 미리보기(#422)
             "PayOpeningController.preview",
+            // 4대보험 관리 보수월액·고지 금액 업로드 미리보기(2026-12-27)
+            "SocialInsuranceAdminController.importPreview",
             // 급여 차수 계산(#417): 경로는 calculate 지만 계산 결과(pay_result)를 지우고 다시 저장하는 쓰기
             "PayRunController.calculate");
 
     /** GET 이고 이름은 바꾸는 말이지만 조회만 하는 API(사유). */
     private static final Set<String> GET_NOT_CHANGING = Set.of(
             // 사원 급여 정보 가져오기 양식 내려받기·가져오기 이력 목록(#415) — 이름만 import 로 시작하는 조회
-            "PayEmpInfoController.importTemplate", "PayEmpInfoController.importBatches");
+            "PayEmpInfoController.importTemplate", "PayEmpInfoController.importBatches",
+            // 4대보험 관리 업로드 양식·이력(2026-12-27) — 같은 이유
+            "SocialInsuranceAdminController.importTemplate", "SocialInsuranceAdminController.importBatches");
 
     private static List<Class<?>> controllers() throws ClassNotFoundException {
         ClassPathScanningCandidateComponentProvider scan = new ClassPathScanningCandidateComponentProvider(false);
