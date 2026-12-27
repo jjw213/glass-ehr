@@ -34,6 +34,19 @@ class PayCalcInsuranceTest {
     }
 
     @Test
+    void 합계와_개별_절사_결과가_다르면_국민연금만_보류하고_경고한다() throws IOException {
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(637_000, MONTH.atDay(1)),
+                PROFILE, Map.of(), rates(), STABILITY, warnings);
+        assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance)
+                .containsExactly("HEALTH", "LONG_TERM_CARE", "EMPLOYMENT");
+        assertThat(warnings).singleElement().satisfies(w -> {
+            assertThat(w.code()).isEqualTo("PENSION_ROUNDING_PENDING");
+            assertThat(w.message()).contains("국민연금", "끝수", "보류");
+        });
+    }
+
+    @Test
     void 월중_상실_후_재취득해도_이전_기간의_보험료와_정산을_보존한다() throws IOException {
         var history = new ArrayList<>(allAcquired(3_000_000, MONTH.minusMonths(2).atDay(1)));
         for (String kind : List.of("NATIONAL_PENSION", "HEALTH", "EMPLOYMENT")) {

@@ -186,6 +186,9 @@ public final class SocialInsuranceCalculator {
 
     // ---- 보험별 ----
 
+    public static final class PensionRoundingException extends RuntimeException {
+    }
+
     private static Premium pension(Person p, Rates r) {
         // 국민연금법 시행령 제5조제1항: 신고 소득월액의 천원 미만 버림 후 고시 하한·상한으로 제한한다.
         BigDecimal unit = r.get("NATIONAL_PENSION_BASE_TRUNC_UNIT");
@@ -194,9 +197,15 @@ public final class SocialInsuranceCalculator {
         BigDecimal emp = r.get("NATIONAL_PENSION_EMPLOYEE_RATE");
         BigDecimal er = r.get("NATIONAL_PENSION_EMPLOYER_RATE");
         BigDecimal premUnit = r.get("NATIONAL_PENSION_PREMIUM_TRUNC_UNIT");
-        // 국민연금법 제88조: 기준소득월액 × 부담률. 끝수는 PREMIUM_TRUNC_UNIT 미만 버림(제117조, 국고금관리법 제47조).
-        long employee = trunc(base.multiply(emp).divide(HUNDRED), premUnit).longValueExact();
-        long employer = trunc(base.multiply(er).divide(HUNDRED), premUnit).longValueExact();
+        // 국민연금법 제88조·제3조제1항제10호, 제117조·국고금관리법 제47조:
+        // 합계 절사와 개별 절사가 다르면 부담액별 끝수 처리 근거 확인까지 보류한다(#418).
+        BigDecimal employeeRaw = base.multiply(emp).divide(HUNDRED);
+        BigDecimal employerRaw = base.multiply(er).divide(HUNDRED);
+        long employee = trunc(employeeRaw, premUnit).longValueExact();
+        long employer = trunc(employerRaw, premUnit).longValueExact();
+        if (employee + employer != trunc(employeeRaw.add(employerRaw), premUnit).longValueExact()) {
+            throw new PensionRoundingException();
+        }
         return new Premium(Kind.NATIONAL_PENSION, base.longValueExact(), employee, employer, false,
                 "기준소득월액 " + base.toPlainString() + "원 × " + emp.stripTrailingZeros().toPlainString() + "%");
     }

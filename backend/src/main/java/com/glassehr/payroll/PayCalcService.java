@@ -633,6 +633,9 @@ public class PayCalcService {
                 }
                 out.add(new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), p.employee(), settle,
                         p.employee() + settle, p.employer(), p.exempt(), p.basis()));
+            } catch (SocialInsuranceCalculator.PensionRoundingException e) {
+                warnings.add(new PayCalcEngine.Warning(null, "PENSION_ROUNDING_PENDING",
+                        kind.label() + ": " + month + " 합계와 개별 부담액의 끝수 처리 결과가 달라 계산을 보류했어요"));
             } catch (SocialInsuranceCalculator.MissingRateException e) {
                 warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_RATE_MISSING",
                         kind.label() + ": " + month + " 기준값(" + e.key() + ")이 없어 계산하지 않았어요"));
