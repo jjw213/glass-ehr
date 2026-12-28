@@ -135,7 +135,7 @@ public class SocialInsuranceAdminController {
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
-    @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
+    @Screen(value = "socialInsurance", action = ScreenAction.DELETE)
     @PostMapping("/leaves/import/batches/{batchId:[0-9]+}/undo")
     public BatchView undoLeaveImport(@PathVariable long batchId, AuthUser user) {
         return imports.undo(leaveImport, user.enterCd(), batchId, user.toActor());

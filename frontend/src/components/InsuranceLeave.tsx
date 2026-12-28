@@ -142,8 +142,8 @@ const LEAVE_WORDING: ImportWording = {
 };
 
 /** 4대보험 관리 › 휴직 신고 탭: 신고일이 빈 휴직 처리 목록, 신고일 일괄 입력, 제안 적용, 엑셀 가져오기. */
-export function InsuranceLeaveReportTab({ api, today, toast, canWrite }: {
-  api: InsuranceLeaveApi; today: string; toast: (t: string) => void; canWrite: boolean;
+export function InsuranceLeaveReportTab({ api, today, toast, canWrite, canDelete }: {
+  api: InsuranceLeaveApi; today: string; toast: (t: string) => void; canWrite: boolean; canDelete: boolean;
 }) {
   const [rows, setRows] = useState<LeaveReportItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -221,7 +221,8 @@ export function InsuranceLeaveReportTab({ api, today, toast, canWrite }: {
         </div>
       ))}
       {importing && (
-        <EmployeeImportDialog api={api.imports} wording={LEAVE_WORDING} open canImport={canWrite} canUndo={canWrite}
+        <EmployeeImportDialog api={api.imports} wording={LEAVE_WORDING} open canImport={canWrite} canUndo={canDelete}
+          onUndone={() => setReload((n) => n + 1)}
           onClose={() => setImporting(false)}
           onDone={(r) => { toast(`${r.created}건을 올렸어요`); setImporting(false); setReload((n) => n + 1); }} />
       )}

@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.Screen;
+import com.glassehr.auth.ScreenAction;
 import com.glassehr.auth.PrivacyAccessLog;
 import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.PrivacyAudit;
@@ -17,6 +19,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 class SocialInsuranceAdminControllerTest {
+    @Test
+    void 휴직_가져오기_되돌리기는_삭제_권한을_요구한다() throws Exception {
+        var screen = SocialInsuranceAdminController.class.getMethod("undoLeaveImport", long.class, AuthUser.class)
+                .getAnnotation(Screen.class);
+        assertThat(screen.value()).containsExactly("socialInsurance");
+        assertThat(screen.action()).containsExactly(ScreenAction.DELETE);
+    }
+
     @Test
     void 고지_조회는_사원마다_한번씩_기록하고_거부_감사를_지정한다() throws Exception {
         var service = mock(SocialInsuranceAdminService.class);

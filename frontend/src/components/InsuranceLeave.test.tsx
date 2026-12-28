@@ -38,12 +38,41 @@ describe('휴직 처리 화면', () => {
     expect(button(host, '수정')).toBeUndefined();
   });
 
+  it.each([false, true])('삭제 권한(%s)에 따라 되돌리기를 제한하고 성공하면 목록과 선택을 갱신한다', async (canDelete) => {
+    const api = createMockInsuranceLeaveApi();
+    const items = await api.list(true);
+    const batch = {
+      batchId: 7, target: 'PAY_INSURANCE_LEAVE', fileName: 'leaves.csv', rowCount: 1, status: 'APPLIED' as const,
+      createdBy: 'hr1', createdAt: '2026-12-04T09:00:00', undoneBy: null, undoneAt: null,
+    };
+    api.imports.batches = async () => [batch];
+    api.imports.undo = async () => {
+      api.list = async () => items.slice(1);
+      return { ...batch, status: 'UNDONE' };
+    };
+    await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={vi.fn()} canWrite canDelete={canDelete} />); });
+    const table = 'table[aria-label="신고할 휴직 처리"]';
+    await act(async () => { host.querySelector<HTMLInputElement>(table + ' thead input')!.click(); });
+    await act(async () => { button(host, '엑셀 가져오기')!.click(); });
+    const undo = button(document.body, '되돌리기');
+    expect(Boolean(undo)).toBe(canDelete);
+    if (!canDelete) return;
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      await act(async () => { undo!.click(); });
+      expect(host.querySelectorAll(table + ' tbody tr')).toHaveLength(items.length - 1);
+      expect(host.querySelector(table + ' input:checked')).toBeNull();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it('휴직 신고 탭: 고른 행에 신고일을 넣으면 목록에서 빠지고 제안은 적용할 수 있다', async () => {
     const api = createMockInsuranceLeaveApi();
     const [{ leave: first }] = await api.list(true);
     const proposed = await api.create(2, { ...blankLeave('2026-11-01'), insurance: 'EMPLOYMENT' });
     const toast = vi.fn();
-    await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={toast} canWrite />); });
+    await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={toast} canWrite canDelete={false} />); });
     await flush();
     expect(host.querySelectorAll('tbody tr')).toHaveLength(5);
     const box = host.querySelector(`input[aria-label="김예시 국민연금 납부예외 고르기"]`) as HTMLInputElement;
@@ -63,7 +92,7 @@ describe('휴직 처리 화면', () => {
       endDate: null, plannedEndDate: null, reportDate: null, reduction: false, status: 'PROPOSED', memo: null, sourceApptId: 5,
       endedByApptId: null, edited: false,
     }]);
-    await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={vi.fn()} canWrite />); });
+    await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={vi.fn()} canWrite canDelete={false} />); });
     await flush();
     expect(host.textContent).toContain('제안(확인 전)');
     await act(async () => { button(host, '제안 적용')!.click(); });
@@ -80,7 +109,7 @@ describe('휴직 처리 화면', () => {
       list: async () => items.map((i, n) => (n === 0
         ? { ...i, reportDeadline: '2026-10-15', overdue: true } : { ...i, reportDeadline: null, overdue: false })),
     };
-    await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={vi.fn()} canWrite />); });
+    await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={vi.fn()} canWrite canDelete={false} />); });
     await flush();
     const rows = host.querySelectorAll('tbody tr');
     expect(rows[0].textContent).toContain('2026-10-15');

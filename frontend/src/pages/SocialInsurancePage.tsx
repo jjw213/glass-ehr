@@ -51,7 +51,7 @@ export function SocialInsuranceManager({ api, leaveApi = insuranceLeaveApi, toas
         {tab === '요율' ? <RatesTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
           : tab === '산재보험료율' ? <AccidentTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
             : tab === '보수월액·고지 금액' ? <NoticeTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
-              : tab === '휴직 신고' ? <InsuranceLeaveReportTab api={leaveApi} toast={toast} canWrite={canWrite} today={today} />
+              : tab === '휴직 신고' ? <InsuranceLeaveReportTab canDelete={canDelete} api={leaveApi} toast={toast} canWrite={canWrite} today={today} />
                 : <LedgerTab api={api} toast={toast} canWrite={canWrite} today={today} />}
       </Card>
     </>
