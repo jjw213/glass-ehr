@@ -76,11 +76,27 @@ public class InsuranceLeaveService {
     @Transactional
     public Row create(AuthUser user, long empId, LeaveRequest req) {
         String enterCd = user.enterCd();
+        return store.find(enterCd, insertManual(enterCd, empId, req, user.loginId())).orElseThrow();
+    }
+
+    /** 직접 등록(화면·엑셀 가져오기 공통). 검증·겹침 오류는 {@link PayrollInputException}. */
+    long insertManual(String enterCd, long empId, LeaveRequest req, String actor) {
         lockEmp(enterCd, empId);
         Row r = valid(new Row(0L, empId, null, null, null, null, null, null, null, null, false, "ACTIVE", null, null,
                 null, false), req);
         noOverlap(enterCd, r);
-        return store.find(enterCd, store.insert(enterCd, r, user.loginId())).orElseThrow();
+        return store.insert(enterCd, r, actor);
+    }
+
+    /** 가져오기 미리보기 검사(저장하지 않음). 오류 문구를 돌려주고 없으면 null. */
+    String checkManual(long empId, LeaveRequest req) {
+        try {
+            valid(new Row(0L, empId, null, null, null, null, null, null, null, null, false, "ACTIVE", null, null, null,
+                    false), req);
+            return null;
+        } catch (PayrollInputException e) {
+            return e.getMessage();
+        }
     }
 
     /** 담당자 수정. 발령에서 만든 행이면 고친 표시를 남겨 이후 발령이 덮어쓰지 않게 하고, 제안 행은 적용으로 바꾼다. */
@@ -94,6 +110,21 @@ public class InsuranceLeaveService {
                 "PROPOSED".equals(cur.status()) ? "ACTIVE" : cur.status(), cur.memo(), cur.sourceApptId(),
                 cur.endedByApptId(), cur.sourceApptId() != null);
         Row r = valid(base, req);
+        noOverlap(enterCd, r);
+        store.update(enterCd, r, user.loginId());
+        return store.find(enterCd, id).orElseThrow();
+    }
+
+    /** 발령에서 만든 제안(PROPOSED)을 그대로 적용한다. 고친 표시는 남기지 않는다(이후 복직·취소 연동 계속). */
+    @Transactional
+    public Row accept(AuthUser user, long id) {
+        String enterCd = user.enterCd();
+        Row cur = store.find(enterCd, id).orElseThrow(InsuranceLeaveService::notFound);
+        lockEmp(enterCd, cur.empId());
+        if (!"PROPOSED".equals(cur.status())) {
+            throw PayrollInputException.conflict("제안 상태인 휴직 처리만 적용할 수 있어요");
+        }
+        Row r = withStatus(cur, "ACTIVE");
         noOverlap(enterCd, r);
         store.update(enterCd, r, user.loginId());
         return store.find(enterCd, id).orElseThrow();

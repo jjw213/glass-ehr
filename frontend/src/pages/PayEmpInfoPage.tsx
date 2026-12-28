@@ -8,6 +8,8 @@ import {
   type Summary, type WageType,
 } from '../api/payEmpInfo';
 import { seoulToday } from '../api/employees';
+import { insuranceLeaveApi, type InsuranceLeaveApi } from '../api/insuranceLeave';
+import { InsuranceLeaveSection } from '../components/InsuranceLeave';
 import { canManagePayrollInputs, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 
@@ -156,8 +158,8 @@ export function PayEmpInfoManager({ api, toast, canWrite = true, canDelete = tru
   );
 }
 
-function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canDelete, onBack }: {
-  api: PayEmpInfoApi; empId: number; asOf: string; banks: Bank[]; bankName: (c: string | null) => string; toast: (t: string) => void;
+function PayEmpDetail({ api, leaveApi = insuranceLeaveApi, empId, asOf, banks, bankName, toast, canWrite, canDelete, onBack }: {
+  api: PayEmpInfoApi; leaveApi?: InsuranceLeaveApi; empId: number; asOf: string; banks: Bank[]; bankName: (c: string | null) => string; toast: (t: string) => void;
   canWrite: boolean; canDelete: boolean; onBack: () => void;
 }) {
   const [d, setD] = useState<Detail | null>(null);
@@ -298,6 +300,7 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
               </History>
             )}
             {tab === '보험' && (
+              <>
               <History label="보험 이력" head={['보험', '상태', '취득·상실일', '신고 기준 금액', '적용 기간']} empty={d.insurances.length === 0}>
                 {d.insurances.map((i) => (
                   <tr key={i.id}>
@@ -307,6 +310,8 @@ function PayEmpDetail({ api, empId, asOf, banks, bankName, toast, canWrite, canD
                   </tr>
                 ))}
               </History>
+              <InsuranceLeaveSection api={leaveApi} empId={empId} today={asOf} toast={toast} canWrite={canWrite} canDelete={canDelete} />
+              </>
             )}
             {tab === '계좌' && (
               <History label="지급 계좌 이력" head={['은행', '계좌번호', '예금주', '적용 기간']} empty={d.accounts.length === 0}>

@@ -1,0 +1,74 @@
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { blankLeave, createMockInsuranceLeaveApi, validateLeave } from '../api/insuranceLeave';
+import { InsuranceLeaveReportTab, InsuranceLeaveSection } from './InsuranceLeave';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** 4대보험 휴직 처리(#493). 예시 사원은 가상 인물. */
+const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+const button = (host: ParentNode, text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
+
+describe('휴직 처리 입력 검사', () => {
+  it('보험·기간·경감 대상을 검사한다', () => {
+    expect(validateLeave(blankLeave('2026-10-01'))).toBeNull();
+    expect(validateLeave({ ...blankLeave(''), insurance: 'HEALTH' })).toContain('시작일');
+    expect(validateLeave({ ...blankLeave('2026-10-01'), endDate: '2026-09-30' })).toContain('종료일');
+    expect(validateLeave({ ...blankLeave('2026-10-01'), insurance: 'EMPLOYMENT', reduction: true })).toContain('건강보험');
+    expect(validateLeave({ ...blankLeave('2026-10-01'), insurance: 'HEALTH', reduction: true })).toBeNull();
+  });
+});
+
+describe('휴직 처리 화면', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+  it('사원 보험 탭: 발령에서 생성 표시와 처리 이름, 권한이 없으면 버튼을 숨긴다', async () => {
+    const api = createMockInsuranceLeaveApi();
+    await act(async () => { root.render(<InsuranceLeaveSection api={api} empId={1} today="2026-12-28" toast={vi.fn()} canWrite={false} canDelete={false} />); });
+    await flush();
+    expect(host.textContent).toContain('국민연금 납부예외');
+    expect(host.textContent).toContain('건강보험 납입고지 유예');
+    expect(host.textContent).toContain('발령에서 생성');
+    expect(host.textContent).toContain('경감 대상');
+    expect(button(host, '휴직 처리 등록')).toBeUndefined();
+    expect(button(host, '수정')).toBeUndefined();
+  });
+
+  it('휴직 신고 탭: 고른 행에 신고일을 넣으면 목록에서 빠지고 제안은 적용할 수 있다', async () => {
+    const api = createMockInsuranceLeaveApi();
+    const [first] = await api.list(true);
+    const proposed = await api.create(2, { ...blankLeave('2026-11-01'), insurance: 'EMPLOYMENT' });
+    const toast = vi.fn();
+    await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={toast} canWrite />); });
+    await flush();
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(5);
+    const box = host.querySelector(`input[aria-label="김예시 국민연금 납부예외 고르기"]`) as HTMLInputElement;
+    await act(async () => { box.click(); });
+    await act(async () => { button(host, '고른 1건 신고일 넣기')!.click(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('1건에 신고일을 넣었어요');
+    expect(host.querySelectorAll('tbody tr')).toHaveLength(4);
+    expect((await api.byEmp(1)).find((r) => r.leaveId === first.leaveId)?.reportDate).toBe('2026-12-28');
+    expect(proposed.status).toBe('ACTIVE');
+    expect(button(host, '제안 적용')).toBeUndefined();
+  });
+
+  it('휴직 신고 탭: 제안 행은 제안 적용 버튼으로 적용한다', async () => {
+    const api = createMockInsuranceLeaveApi([{
+      leaveId: 9, empId: 3, empNo: '2015003', empName: '박예시', insurance: 'HEALTH', leaveKind: null, startDate: '2026-10-01',
+      endDate: null, plannedEndDate: null, reportDate: null, reduction: false, status: 'PROPOSED', memo: null, sourceApptId: 5,
+      endedByApptId: null, edited: false,
+    }]);
+    await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={vi.fn()} canWrite />); });
+    await flush();
+    expect(host.textContent).toContain('제안(확인 전)');
+    await act(async () => { button(host, '제안 적용')!.click(); });
+    await flush();
+    expect((await api.list(false))[0].status).toBe('ACTIVE');
+    expect(host.textContent).not.toContain('제안(확인 전)');
+  });
+});

@@ -77,10 +77,15 @@ public class SocialInsuranceAdminController {
     private final PrivacyAccessLogger privacyLog;
 
     private final InsuranceLedgerService ledger;
+    private final InsuranceLeaveService leaves;
+    private final PayInsuranceLeaveImportTarget leaveImport;
 
     public SocialInsuranceAdminController(SocialInsuranceAdminService service, DataImportService imports,
             PayInsuranceBaseImportTarget baseImport, PayInsuranceNoticeImportTarget noticeImport,
-            PrivacyAccessLogger privacyLog, InsuranceLedgerService ledger) {
+            PrivacyAccessLogger privacyLog, InsuranceLedgerService ledger, InsuranceLeaveService leaves,
+            PayInsuranceLeaveImportTarget leaveImport) {
+        this.leaves = leaves;
+        this.leaveImport = leaveImport;
         this.privacyLog = privacyLog;
         this.ledger = ledger;
         this.service = service;
@@ -93,12 +98,13 @@ public class SocialInsuranceAdminController {
         return switch (kind) {
             case "bases" -> baseImport;
             case "notices" -> noticeImport;
+            case "leaves" -> leaveImport;
             default -> throw PayrollInputException.notFound("가져오기 종류를 찾을 수 없어요");
         };
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
-    @GetMapping("/{kind:bases|notices}/import/template")
+    @GetMapping("/{kind:bases|notices|leaves}/import/template")
     public ResponseEntity<byte[]> importTemplate(@PathVariable String kind) {
         ImportTarget<?> t = target(kind);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -110,7 +116,7 @@ public class SocialInsuranceAdminController {
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
-    @PostMapping(value = "/{kind:bases|notices}/import/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(value = "/{kind:bases|notices|leaves}/import/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Preview> importPreview(@PathVariable String kind, @RequestParam("file") MultipartFile file,
             AuthUser user) throws IOException {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -120,7 +126,7 @@ public class SocialInsuranceAdminController {
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
     @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
-    @PostMapping(value = "/{kind:bases|notices}/import/confirm", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(value = "/{kind:bases|notices|leaves}/import/confirm", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public Confirmed importConfirm(@PathVariable String kind, @RequestParam("file") MultipartFile file, AuthUser user)
             throws IOException {
@@ -128,7 +134,7 @@ public class SocialInsuranceAdminController {
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
-    @GetMapping("/{kind:bases|notices}/import/batches")
+    @GetMapping("/{kind:bases|notices|leaves}/import/batches")
     public List<BatchView> importBatches(@PathVariable String kind, AuthUser user) {
         return imports.batches(target(kind), user.enterCd());
     }
@@ -221,5 +227,33 @@ public class SocialInsuranceAdminController {
     public InsuranceLedgerService.LedgerView saveRemits(@RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month,
             @RequestBody List<InsuranceLedgerService.RemitRequest> body, AuthUser user) {
         return ledger.saveRemits(user, month, body);
+    }
+
+    /**
+     * 4대보험 휴직 처리 목록(#493). 휴직 신고 탭은 pending=true(신고일이 비고 취소되지 않은 행). PUT /leaves/report 는 신고일
+     * 일괄 입력, POST /leaves/{id}/accept 는 발령 제안 적용, /leaves/import/* 는 엑셀 가져오기.
+     */
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/leaves")
+    public ResponseEntity<List<InsuranceLeaveStore.Row>> leaves(@RequestParam(defaultValue = "false") boolean pending,
+            AuthUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(leaves.list(user, null, pending));
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
+    @PutMapping("/leaves/report")
+    public List<InsuranceLeaveStore.Row> reportLeaves(@RequestBody InsuranceLeaveService.ReportRequest req,
+            AuthUser user) {
+        return leaves.report(user, req);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
+    @PostMapping("/leaves/{id:[0-9]+}/accept")
+    public InsuranceLeaveStore.Row acceptLeave(@PathVariable long id, AuthUser user) {
+        return leaves.accept(user, id);
     }
 }
