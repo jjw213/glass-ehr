@@ -15,6 +15,7 @@ CREATE TABLE pay_ext_item_map (
     CONSTRAINT pk_pay_ext_item_map PRIMARY KEY (enter_cd, ext_code),
     CONSTRAINT ck_pay_ext_map_target CHECK ((ignore_yn = 'Y' AND item_code IS NULL)
         OR (ignore_yn = 'N' AND item_code IS NOT NULL)),
+    CONSTRAINT ck_pay_ext_map_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_pay_ext_map_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd)
 );
 
@@ -31,6 +32,8 @@ CREATE TABLE pay_ext_batch (
     created_at  TIMESTAMP(6)        DEFAULT SYSTIMESTAMP NOT NULL,
 
     CONSTRAINT pk_pay_ext_batch PRIMARY KEY (enter_cd, batch_id),
+    CONSTRAINT ck_pay_ext_batch_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_ext_batch_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_ext_batch_run FOREIGN KEY (enter_cd, run_id) REFERENCES pay_run (enter_cd, run_id)
         ON DELETE CASCADE
 );
@@ -46,6 +49,8 @@ CREATE TABLE pay_ext_row (
     amount      NUMBER(15)          NOT NULL,
 
     CONSTRAINT pk_pay_ext_row PRIMARY KEY (enter_cd, batch_id, emp_id, item_code),
+    CONSTRAINT ck_pay_ext_row_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_ext_row_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_ext_row_batch FOREIGN KEY (enter_cd, batch_id) REFERENCES pay_ext_batch (enter_cd, batch_id)
         ON DELETE CASCADE,
     CONSTRAINT fk_pay_ext_row_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id)

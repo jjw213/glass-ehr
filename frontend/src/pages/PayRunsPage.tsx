@@ -5,6 +5,8 @@ import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { PayOpeningCard } from '../components/PayOpeningCard';
 import { PayLedgerPanel } from '../components/PayLedgerPanel';
 import { PayResultList } from '../components/PayResultList';
+import { PayExtReconPanel } from '../components/PayExtReconPanel';
+import { payExtResultApi, type PayExtResultApi } from '../api/payExtResults';
 import { payOpeningApi } from '../api/payOpening';
 import {
   CALC_MODE_LABEL, autoRunName, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
@@ -47,14 +49,16 @@ export function PayRunsPage() {
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-const TABS = ['대상자', '점검', '계산 결과', '급여대장', '단계 이력'] as const;
+const TABS = ['대상자', '점검', '계산 결과', '급여대장', '외부 대조', '단계 이력'] as const;
 type Tab = typeof TABS[number];
 const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
 interface Editing { id: number | null; form: PayRunSave; useRule: boolean }
 
-export function PayRunManager({ api, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
+export function PayRunManager({ api, extApi = payExtResultApi, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
   api: PayRunApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; canRevert?: boolean; today?: string;
+  /** 외부 결과 대조(#423) API. 테스트에서 바꿔 끼운다. */
+  extApi?: PayExtResultApi;
   /** 시작 귀속월 저장 성공 뒤 호출(#422: 같은 화면의 준비 순서 안내를 다시 조회). */
   onStartMonthSaved?: () => void;
 }) {
@@ -315,7 +319,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             </ol>
             {!s.editable && <p className="muted sm" role="note">입력 단계가 아니라 차수·대상자를 고칠 수 없어요. 고치려면 되돌리기 권한자가 사유를 적어 입력 단계로 되돌려야 해요.</p>}
             {actionError && <p className="badge badge--red" role="alert">{actionError}</p>}
-            <Segmented small options={TABS} value={tab} onChange={setTab} label="차수 상세 탭" />
+            <Segmented small scroll options={TABS} value={tab} onChange={setTab} label="차수 상세 탭" />
             {tab === '대상자' && (s.targets.length === 0 ? <p className="muted code-empty">대상자 명단이 비어 있어요</p> : (
               <div className="table-wrap">
                 <p className="muted sm">{s.targetCount}명 · 불러온 시각 {s.targetsLoadedAt?.replace('T', ' ').slice(0, 16) ?? '—'}</p>
@@ -360,6 +364,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             ))}
             {/* #420: 급여대장(사원 × 항목, 합계·점검·확정본). 탭을 열 때만 불러온다(금액 조회 로그). */}
             {tab === '급여대장' && <PayLedgerPanel api={api} runId={s.runId} reloadKey={calcReload} toast={toast} />}
+            {tab === '외부 대조' && <PayExtReconPanel api={extApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
             {tab === '단계 이력' && (s.history.length === 0 ? <p className="muted code-empty">아직 단계를 바꾼 적이 없어요</p> : (
               <div className="table-wrap">
                 <table className="code-table table--cards" aria-label="단계 이력">
