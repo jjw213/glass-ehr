@@ -109,6 +109,22 @@ class PayExtResultServiceTest {
     @Test
     void 머리글_밖에_금액이_나뉜_행은_저장하지_않는다() {
         String csv = "사번,기본급\r\nE002,2,000,000\r\n";
+        assertInvalidColumn(csv);
+    }
+
+    @Test
+    void 빈_머리글_열에_값이_있으면_저장하지_않는다() {
+        assertInvalidColumn("사번,기본급,\r\nE002,2,000\r\n");
+        assertInvalidColumn("사번,  ,기본급\r\nE002,0,100\r\n");
+    }
+
+    @Test
+    void 빈_머리글_열이_공백이면_허용한다() {
+        assertThat(upload("사번,,기본급\r\nE002, ,100\r\n"))
+                .containsExactly(new ExtRow(2L, "BASE", 100));
+    }
+
+    private void assertInvalidColumn(String csv) {
         Preview p = service.preview(user, 7L, bytes(csv));
         assertThat(p.confirmable()).isFalse();
         assertThat(p.errors()).extracting(PayExtResultService.RowError::rowNo).containsExactly(2);

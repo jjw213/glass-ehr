@@ -6,7 +6,7 @@
 CREATE TABLE pay_ext_item_map (
     enter_cd    VARCHAR2(10 CHAR)   NOT NULL,
     ext_code    VARCHAR2(100 CHAR)  NOT NULL,
-    item_code   VARCHAR2(40 CHAR),
+    item_code   VARCHAR2(50 CHAR),
     ignore_yn   CHAR(1 CHAR)        DEFAULT 'N' NOT NULL
         CONSTRAINT ck_pay_ext_map_ignore CHECK (ignore_yn IN ('Y', 'N')),
     updated_by  VARCHAR2(50 CHAR)   NOT NULL,
@@ -45,7 +45,7 @@ CREATE TABLE pay_ext_row (
     enter_cd    VARCHAR2(10 CHAR)   NOT NULL,
     batch_id    NUMBER(15)          NOT NULL,
     emp_id      NUMBER(10)          NOT NULL,
-    item_code   VARCHAR2(40 CHAR)   NOT NULL,
+    item_code   VARCHAR2(50 CHAR)   NOT NULL,
     amount      NUMBER(15)          NOT NULL,
 
     CONSTRAINT pk_pay_ext_row PRIMARY KEY (enter_cd, batch_id, emp_id, item_code),

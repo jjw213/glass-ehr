@@ -39,7 +39,14 @@ class PayExtStoreOracleTest {
                 + " VALUES ('C001', '190302', 9, 'OTHER', 'IT 외부 대조(예시)', DATE '1903-02-25', 'it')");
         long runId = jdbc.queryForObject("SELECT run_id FROM pay_run WHERE enter_cd = 'C001' AND pay_month = '190302'"
                 + " AND run_seq = 9", Long.class);
-        long empId = jdbc.queryForObject("SELECT MIN(emp_id) FROM employee WHERE enter_cd = 'C001'", Long.class);
+        jdbc.update("""
+                INSERT INTO employee (enter_cd, emp_no, site_code, emp_name, gender, birth_date, address,
+                        job_description, hire_date, employment_type_code)
+                VALUES ('C001', 'S01-1903-423', 'S01', '예시사원외부', 'M', DATE '1880-01-01', '가상시 예시구 샘플로 0',
+                        '시험', DATE '1903-01-01', 'REGULAR')
+                """);
+        long empId = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd = 'C001' AND emp_no = 'S01-1903-423'",
+                Long.class);
         long b1 = store.insertBatch("C001", runId, "it-1.csv", "사번\r\n".getBytes(StandardCharsets.UTF_8), 1, "it-pay");
         long b2 = store.insertBatch("C001", runId, "it-2.csv", "사번\r\n".getBytes(StandardCharsets.UTF_8), 1, "it-pay");
         store.insertEmployees("C001", b1, List.of(empId));
@@ -57,6 +64,13 @@ class PayExtStoreOracleTest {
         assertThat(store.rows("C002", b2)).isEmpty();
         assertThat(jdbc.queryForObject("SELECT DBMS_LOB.GETLENGTH(file_data) FROM pay_ext_batch WHERE batch_id = ?",
                 Integer.class, b1)).isPositive();
+        String maxCode = "A".repeat(50);
+        store.saveItemMap("C001", "IT긴코드", maxCode, false, "it-pay");
+        assertThat(store.itemMaps("C001")).filteredOn(m -> m.extCode().equals("IT긴코드"))
+                .singleElement().satisfies(m -> assertThat(m.itemCode()).isEqualTo(maxCode));
+        ExtRow longCodeRow = new ExtRow(empId, maxCode, 3);
+        store.insertRows("C001", b1, List.of(longCodeRow));
+        assertThat(store.rows("C001", b1)).containsExactly(longCodeRow);
         store.extEmpMaps("C001");
     }
 }

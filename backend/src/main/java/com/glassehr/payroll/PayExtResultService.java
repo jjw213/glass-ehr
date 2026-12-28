@@ -232,6 +232,7 @@ public class PayExtResultService {
         int empCol = -1;
         // 항목 열 위치 → 외부 항목 이름
         Map<Integer, String> itemCols = new LinkedHashMap<>();
+        List<Integer> blankCols = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (int c = 0; c < header.size(); c++) {
             String h = header.get(c);
@@ -240,7 +241,9 @@ public class PayExtResultService {
                     throw PayrollInputException.badRequest("'사번' 열이 두 번 있어요");
                 }
                 empCol = c;
-            } else if (!h.isEmpty() && !NAME_HEADERS.contains(h)) {
+            } else if (h.isEmpty()) {
+                blankCols.add(c);
+            } else if (!NAME_HEADERS.contains(h)) {
                 if (!seen.add(h)) {
                     throw PayrollInputException.badRequest("항목 열 이름이 겹쳐요: " + h);
                 }
@@ -278,6 +281,10 @@ public class PayExtResultService {
             List<String> r = lines.get(i);
             if (r.stream().skip(header.size()).anyMatch(value -> value != null && !value.isBlank())) {
                 error(errors, errorCount, rowNo, "머리글 범위를 벗어난 칸에 값이 있어요");
+                continue;
+            }
+            if (blankCols.stream().anyMatch(c -> !cell(r, c).isEmpty())) {
+                error(errors, errorCount, rowNo, "머리글이 빈 열에 값이 있어요");
                 continue;
             }
             String empNo = cell(r, empCol);
