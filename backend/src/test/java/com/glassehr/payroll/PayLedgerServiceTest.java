@@ -195,6 +195,10 @@ class PayLedgerServiceTest {
                 .containsExactlyInAnyOrder("NEGATIVE_NET", "NO_SOURCE");
 
         assertThatThrownBy(() -> service.confirm(ENTER, run, "pay1"))
+                .hasMessageContaining("실지급이 0 미만인 사원: 전체 차수 중 1명")
+                .hasMessageContaining("계산 근거가 없는 지급 항목이 있는 사원: 전체 차수 중 1명")
+                .hasMessageNotContaining("E001").hasMessageNotContaining("가짜김")
+                .hasMessageNotContaining("E002").hasMessageNotContaining("가짜이")
                 .isInstanceOfSatisfying(PayrollInputException.class,
                         e -> assertThat(e.status().value()).isEqualTo(409));
         verify(store, never()).insert(anyString(), any(), any(), any());

@@ -313,7 +313,8 @@ public class PayLedgerService {
                 .map(h -> store.emps(enterCd, h.runId(), h.confirmNo()).stream()
                         .collect(Collectors.toMap(Emp::empId, Function.identity(), (a, b) -> a)))
                 .orElse(Map.of());
-        return checks(enterCd, run, s, prev, false);
+        // 확정 거부 응답은 사원별 조회 로그가 남지 않으므로 인원수만 공개한다.
+        return checks(enterCd, run, s, prev, true);
     }
 
     /**
