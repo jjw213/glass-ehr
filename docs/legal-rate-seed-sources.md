@@ -9,6 +9,21 @@
 - **적용 종료** (2026-12-28 확인) — [법률 제21472호 제16조의4](https://www.law.go.kr/법령/고용보험및산업재해보상보험의보험료징수등에관한법률/(21472,20270101)/제16조의4)가 사유 발생일부터 산정하도록 바뀐다. `EMPLOYMENT_ACQUIRE_MONTH_DAY`와 `EMPLOYMENT_LOSS_LOOKBACK_DAYS`는 2024-01-01부터 2026-12-31까지 적용하며 2027-01-01은 제외한다.
 - **근로복지공단 실무 기준** (2026-12-28 확인) — 고용보험(`EMPLOYMENT_PREMIUM_TRUNC_UNIT`)과 산재보험(`INDUSTRIAL_ACCIDENT_PREMIUM_TRUNC_UNIT`)의 월보험료는 각각 10원 미만을 버린다. 근거는 근로복지공단 보수총액 신고 안내책자(2025)의 월보험료 원단위 절사 안내와 [정산보험료 산정방식 개선 공지](https://kawf.kr/aei/empNoticeView.do?selIdx=18596)다. [징수법 제16조의3제1항](https://www.law.go.kr/법령/고용보험및산업재해보상보험의보험료징수등에관한법률/제16조의3)은 월별보험료 산정 근거이며 10원 단위를 직접 규정하지 않는다. 시드 지원 시작일은 2024-01-01이며 최초 시행일과 사업주 부담분의 항목별 절사 여부는 미확인이다.
 
+- **미확인** — [고용산재보험료징수법 제16조의4 본문·단서 및 제1호~제3호](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1017485369)(2026-12-28 확인)는 신규 고용·전근·휴직 등 종료 시 산정 시작월을 정한다. [근로복지공단 안내](https://www.comwel.or.kr/comwel/paym/empl/noti/mont.jsp)에 나온 퇴직월 부과와 2024-01-01부터의 적용 근거를 법령 원문과 부칙에서 확인하지 못해 `EMPLOYMENT_LOSS_LOOKBACK_DAYS`를 시드에서 제외했다.
+
+<a id="employment-trunc"></a>
+### 고용보험 사업주 부담분 절사 순서 (2026-12-28)
+
+근로복지공단 [『2020 보험료 신고 및 납부 안내』](https://www.kawf.kr/aei/empNoticeView.do?selIdx=18596)의 “각 사업별로 원단위 이하 절사한 후 합산”은 2019년 귀속분부터 이어진 공단 실무다. 저장소 주인이 원문을 확인했다. 2024-01-01은 저장소의 시드 적용 시작일이며 법정 시행일을 뜻하지 않는다.
+
+`LEGAL_SEEDS`에 `legal_rate_employment_component.sql`을 추가하면 2024년 1월 귀속분부터 적용된다. 귀속월에 유효한 `EMPLOYMENT_TRUNC_BY_COMPONENT`(COUNT)가 1이면 항목별로 절사하고, 미등록 또는 0이면 합산 후 절사한다. 끝수 단위는 #489의 `EMPLOYMENT_PREMIUM_TRUNC_UNIT`을 사용한다.
+
+산재보험과 퇴직월 기준은 변경하지 않는다.
+
+150인 미만 사업장 월 보수 2,156,600원에서 실업급여 0.9%는 양측 각 19,400원,
+사업주 고용안정·직업능력개발 0.25%는 5,390원이다. 사업주 합계는 24,790원이다.
+같은 10원 단위로 합산 후 절사하면 사업주 부담액은 24,800원이다.
+
 ## #463 평균임금 (2026-12-26)
 
 `legal_rate_average_wage.sql`의 `AVG_WAGE_PERIOD_MONTHS`는 3 MONTHS다. [법률 제8372호 제2조제1항제6호](https://www.law.go.kr/법령/근로기준법/(08372,20070411)/제2조)의 전부개정 시행일 2007-04-11부터 지원한다. [현행 제2조제1항제6호·제2항](https://www.law.go.kr/법령/근로기준법/제2조)도 같은 기간을 사용한다. 이전 연혁은 미확인이다. 상여금·연차수당의 배분은 tests/legal-fixtures/README.md의 평균임금 CSV 비교 계약에 둔다.
