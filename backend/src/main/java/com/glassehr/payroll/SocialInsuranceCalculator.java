@@ -55,6 +55,10 @@ public final class SocialInsuranceCalculator {
             "EMPLOYMENT_LOSS_LOOKBACK_DAYS", "고용보험 상실월 부과 기준",
             "INDUSTRIAL_ACCIDENT_PREMIUM_TRUNC_UNIT", "산재보험료 끝수 처리 단위");
 
+    static java.util.Set<String> supplementaryRateCodes() {
+        return LABELS.keySet();
+    }
+
     public static String label(String key) {
         return LABELS.getOrDefault(key, "법령 기준값");
     }

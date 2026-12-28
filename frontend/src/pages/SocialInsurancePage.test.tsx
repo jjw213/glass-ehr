@@ -61,6 +61,8 @@ describe('4대보험 관리 화면', () => {
   it('회사 임시 기준값: 출처 메모 필수, 그날 값 없는 항목을 채우고 회사 임시로 표시, 겹침 거부·삭제', async () => {
     const ok = { itemCode: 'EMPLOYMENT_PREMIUM_TRUNC_UNIT', value: '10', effectiveFrom: '2026-01-01', effectiveTo: '', memo: '공단 안내' };
     expect(validateOverride(ok)).toBeNull();
+    expect(validateOverride({ ...ok, value: '0.00' })).toContain('0보다');
+    expect(validateOverride({ ...ok, itemCode: 'HEALTH_EMPLOYEE_RATE', value: '0' })).toBeNull();
     expect(validateOverride({ ...ok, memo: ' ' })).toContain('출처 메모');
     expect(validateOverride({ ...ok, itemCode: 'BASE_PAY' })).toContain('항목 코드');
     expect(validateOverride({ ...ok, value: '-1' })).toContain('0 이상');

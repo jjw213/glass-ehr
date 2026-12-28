@@ -139,6 +139,13 @@ public class SocialInsuranceAdminService {
                         o.effectiveTo(), "회사 임시 기준값: " + o.memo(), null, "COMPANY"));
             }
         }
+        // 법령 항목과 회사 임시 값이 모두 없어도 계산에 필요한 항목을 처음 등록할 수 있게 한다.
+        for (String code : SocialInsuranceCalculator.supplementaryRateCodes()) {
+            if (indexOf(out, code) < 0) {
+                out.add(new RateView(group(code), code, SocialInsuranceCalculator.label(code),
+                        null, null, null, null, null, null, null));
+            }
+        }
         out.sort((a, b) -> GROUPS.indexOf(a.group()) != GROUPS.indexOf(b.group())
                 ? GROUPS.indexOf(a.group()) - GROUPS.indexOf(b.group()) : a.itemCode().compareTo(b.itemCode()));
         Integer tier;
@@ -171,6 +178,9 @@ public class SocialInsuranceAdminService {
         }
         if (req.value() == null || req.value().signum() < 0 || req.value().stripTrailingZeros().scale() > 6) {
             throw PayrollInputException.badRequest("값은 0 이상, 소수 여섯째 자리까지 써 주세요");
+        }
+        if (code.endsWith("_TRUNC_UNIT") && req.value().signum() == 0) {
+            throw PayrollInputException.badRequest("끝수 처리 단위는 0보다 커야 해요");
         }
         if (req.effectiveFrom() == null) {
             throw PayrollInputException.badRequest("적용 시작일을 넣어 주세요");

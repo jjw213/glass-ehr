@@ -32,6 +32,7 @@ const OVERRIDE_CODE = /^(NATIONAL_PENSION|HEALTH|LONG_TERM_CARE|EMPLOYMENT|INDUS
 export function validateOverride(s: OverrideSave): string | null {
   if (!OVERRIDE_CODE.test(s.itemCode.trim().toUpperCase()) || s.itemCode.trim().length > 64) return '4대보험 기준값 항목 코드를 골라 주세요';
   if (!/^\d{1,13}(\.\d{1,6})?$/.test(s.value.trim())) return '값은 0 이상, 소수 여섯째 자리까지 넣어 주세요';
+  if (s.itemCode.trim().toUpperCase().endsWith('_TRUNC_UNIT') && Number(s.value) === 0) return '끝수 처리 단위는 0보다 커야 해요';
   if (!s.effectiveFrom) return '적용 시작일을 넣어 주세요';
   if (s.effectiveTo && s.effectiveTo < s.effectiveFrom) return '종료일은 시작일 이후여야 해요';
   if (!s.memo.trim()) return '출처 메모를 넣어 주세요(예: 고시 번호·공단 안내)';

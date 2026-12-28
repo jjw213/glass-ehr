@@ -97,6 +97,28 @@ class SocialInsuranceAdminServiceTest {
     }
 
     @Test
+    void 법령_항목과_임시_값이_없어도_계산에_필요한_항목을_선택할_수_있다() {
+        var rows = service.rates(user, LocalDate.of(2027, 1, 1)).rates();
+        assertThat(rows).extracting(SocialInsuranceAdminService.RateView::itemCode)
+                .containsOnlyOnce("EMPLOYMENT_PREMIUM_TRUNC_UNIT", "EMPLOYMENT_LOSS_LOOKBACK_DAYS",
+                        "INDUSTRIAL_ACCIDENT_PREMIUM_TRUNC_UNIT");
+        assertThat(rows).allSatisfy(row -> {
+            assertThat(row.value()).isNull();
+            assertThat(row.group()).isNotEqualTo("OTHER");
+        });
+    }
+
+    @Test
+    void 끝수_처리_단위는_0을_거부한다() {
+        for (String code : List.of("industrial_accident_premium_trunc_unit", "NATIONAL_PENSION_BASE_TRUNC_UNIT")) {
+            var request = new SocialInsuranceAdminService.OverrideRequest(code, new BigDecimal("0.00"),
+                    LocalDate.of(2027, 1, 1), null, "공단 안내");
+            assertThatThrownBy(() -> service.addOverride(user, request))
+                    .isInstanceOf(PayrollInputException.class).hasMessageContaining("0보다");
+        }
+    }
+
+    @Test
     void 요율_항목은_보험별로_묶는다() {
         assertThat(SocialInsuranceAdminService.group("LONG_TERM_CARE_INCOME_RATE")).isEqualTo("LONG_TERM_CARE");
         assertThat(SocialInsuranceAdminService.group("HEALTH_EMPLOYEE_RATE")).isEqualTo("HEALTH");
