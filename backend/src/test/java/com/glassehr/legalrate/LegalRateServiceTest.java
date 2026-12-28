@@ -33,6 +33,11 @@ class LegalRateServiceTest {
             return rows.stream().filter(r -> r.itemCode().equals(itemCode)).map(LegalRateRow::effectiveFrom)
                     .min(LocalDate::compareTo).orElse(null);
         }
+
+        @Override
+        public String findItemName(String itemCode) {
+            return ITEM.equals(itemCode) ? "테스트 항목" : null;
+        }
     }
 
     private AllRowsMapper mapper;
@@ -198,5 +203,11 @@ class LegalRateServiceTest {
     void 가장_이른_적용시작일을_돌려주고_행이_없으면_비어_있다() {
         assertThat(service.firstEffectiveFrom(ITEM)).contains(d("2026-01-01"));
         assertThat(service.firstEffectiveFrom("NO_SUCH_ITEM")).isEmpty();
+    }
+
+    @Test
+    void 항목_이름은_있으면_돌려주고_없으면_비어_있다() {
+        org.assertj.core.api.Assertions.assertThat(service.itemName(ITEM)).contains("테스트 항목");
+        org.assertj.core.api.Assertions.assertThat(service.itemName("NOPE")).isEmpty();
     }
 }

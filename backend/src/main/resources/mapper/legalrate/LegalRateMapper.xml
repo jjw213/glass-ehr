@@ -30,6 +30,12 @@
      ORDER BY effective_from
   </select>
 
+  <select id="findItemName" resultType="java.lang.String">
+    SELECT item_name
+      FROM legal_rate_item
+     WHERE item_code = #{itemCode}
+  </select>
+
   <select id="findFirstEffectiveFrom" resultType="java.time.LocalDate">
     SELECT MIN(effective_from)
       FROM legal_rate

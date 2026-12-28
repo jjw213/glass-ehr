@@ -200,9 +200,10 @@ final class PayCalcEngine {
     /**
      * 확인 사항 코드(2026-12-27 사용자 요청: 입력 없음은 경고로 띄우지 않고 나중에 따로 확인). INPUT_EMPTY = 그 달 원장 입력이 없어
      * 0으로 본 항목. 근태 마감은 0분인 시간을 원장에 넣지 않으므로(PayrollInputWriter: 0 이면 행 없음) 입력 없음이 곧 0인 경우가 많다.
-     * 근태 월이 마감되지 않은 정기 차수는 점검(ATTENDANCE_OPEN)이 막는다.
+     * 근태 월이 마감되지 않은 정기 차수는 점검(ATTENDANCE_OPEN)이 막는다. STABILITY_TIER_MISSING(2026-12-28) = 고용안정·직업능력개발
+     * 보험료 구간 미설정으로 고용보험 회사 부담에서 그 부분만 뺐다는 안내(사원 지급액과 무관).
      */
-    static final Set<String> NOTE_CODES = Set.of("INPUT_EMPTY");
+    static final Set<String> NOTE_CODES = Set.of("INPUT_EMPTY", "STABILITY_TIER_MISSING");
 
     static boolean isNote(String code) {
         return NOTE_CODES.contains(code);
@@ -427,7 +428,7 @@ final class PayCalcEngine {
             }
             if (rates == null) {
                 // 값을 지어내지 않는다: 가산율(legal_rate)·상시근로자 수(법인 설정)가 없으면 0 대신 이 항목만 보류한다.
-                fail(it, "RATE_MISSING", "가산수당 기준(가산율 legal_rate 또는 상시근로자 수 설정)이 없어 이 항목을 계산하지 않았어요");
+                fail(it, "RATE_MISSING", "가산수당 기준(법령 가산율 또는 회사 설정의 상시근로자 수)이 없어 이 항목을 계산하지 않았어요");
                 return;
             }
             List<Ledger> rows = rows(p.input.name());

@@ -57,7 +57,7 @@ export function validatePayItem(f: PayItemSave, isNew: boolean): string | null {
   if (f.itemKind === 'DEDUCT' && (f.taxType !== 'TAXABLE' || f.insurance || f.ordinaryWage || f.averageWage)) {
     return '공제 항목에는 과세 구분·4대보험·통상임금·평균임금을 정하지 않아요';
   }
-  if (f.itemKind === 'DEDUCT' && f.calcMethod !== 'INPUT') return '공제 항목은 계산 방식을 정하지 않아요(원장 금액)';
+  if (f.itemKind === 'DEDUCT' && f.calcMethod !== 'INPUT' && f.calcMethod !== 'FORMULA') return '공제 항목의 계산 방식은 원장 금액·계산식 중 하나예요';
   if (f.calcMethod === 'FORMULA' && (!f.formula?.trim() || f.formula.trim().length > 1000)) return '계산식을 1~1000자로 적어 주세요';
   if (f.calcMethod === 'PREMIUM' && !f.premiumKind) return '가산수당은 원장의 연장·야간·휴일·휴일 초과·보상휴가 소멸 분 중 하나를 골라 주세요';
   if (f.calcMethod === 'PREMIUM' && f.ordinaryWage) return '가산수당은 통상임금으로 계산하므로 통상임금 포함으로 둘 수 없어요';

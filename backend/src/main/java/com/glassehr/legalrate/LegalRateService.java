@@ -61,6 +61,12 @@ public class LegalRateService {
         return Optional.ofNullable(mapper.findFirstEffectiveFrom(itemCode));
     }
 
+    /** 법령 기준값 항목의 이름(사용자 문구용, 2026-12-28). 항목이 없으면 비어 있다. */
+    public Optional<String> itemName(String itemCode) {
+        Objects.requireNonNull(itemCode, "itemCode");
+        return Optional.ofNullable(mapper.findItemName(itemCode));
+    }
+
     private List<LegalRateRow> fetch(String itemCode, LocalDate asOfDate) {
         Objects.requireNonNull(itemCode, "itemCode");
         Objects.requireNonNull(asOfDate, "asOfDate");

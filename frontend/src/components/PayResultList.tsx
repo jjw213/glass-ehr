@@ -74,12 +74,12 @@ function PayResultDetail({ r, showNotes, name }: { r: CalcEmpResult; showNotes: 
         <span className="muted"> (과세 {won(r.taxable)} · 비과세 {won(r.nontax)})</span></p>
       {r.warnings.some((w) => !w.note) && (
         <ul aria-label="계산 경고">
-          {r.warnings.filter((w) => !w.note).map((w, i) => <li key={i}><Badge tone="amber">경고</Badge> {w.itemCode ? `${w.itemCode}: ` : ''}{w.message}</li>)}
+          {r.warnings.filter((w) => !w.note).map((w, i) => <li key={i}><Badge tone="amber">경고</Badge> {w.itemCode ? `${w.itemName ?? w.itemCode}: ` : ''}{w.message}</li>)}
         </ul>
       )}
       {showNotes && r.warnings.some((w) => w.note) && (
         <ul aria-label="확인 사항" className="muted sm">
-          {r.warnings.filter((w) => w.note).map((w, i) => <li key={i}><Badge>확인</Badge> {w.itemCode ? `${w.itemCode}: ` : ''}{w.message}</li>)}
+          {r.warnings.filter((w) => w.note).map((w, i) => <li key={i}><Badge>확인</Badge> {w.itemCode ? `${w.itemName ?? w.itemCode}: ` : ''}{w.message}</li>)}
         </ul>
       )}
       <h4 className="sm">지급</h4>
