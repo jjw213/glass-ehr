@@ -176,6 +176,8 @@ glassehr:
     proration-method: ${PAY_PRORATION_METHOD:1}
     # 급여대장 확정 전 점검(#420): 지난 정기 차수보다 지급 합계가 이 비율(%)을 넘게 다르면 경고(회사 운영 설정, 법정 수치 아님).
     ledger-diff-pct: ${PAY_LEDGER_DIFF_PCT:30}
+    # 외부 급여 결과 대조표 허용 오차(원, #423). 이 값 이하의 차이는 '허용'으로 표시(회사 운영 설정, 법정 수치 아님).
+    ext-recon-tolerance: ${PAY_EXT_RECON_TOLERANCE:0}
   # 연장·야간·휴일근로 보상 방식(#161). 회사 운영 설정이며 법인별 값은 회사 설정 화면에서 바꾼다.
   # comp-default-method: 0 = 가산수당(근로기준법 제56조), 1 = 보상휴가(제57조, 근로자대표 서면합의가 있어야 켤 수 있음).
   # comp-emp-choice: 1 이면 사원이 신청할 때 보상 방식을 고를 수 있다. comp-leave-valid-days: 보상휴가 사용기한(근로일부터 일수).

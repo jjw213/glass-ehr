@@ -1,0 +1,285 @@
+package com.glassehr.payroll;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.glassehr.auth.AuthUser;
+import com.glassehr.employee.Employee;
+import com.glassehr.employee.EmployeeRepository;
+import com.glassehr.legalrate.LegalRateService;
+import com.glassehr.payroll.PayCalcStore.InsuranceRow;
+import com.glassehr.payroll.PayCalcStore.ItemRow;
+import com.glassehr.payroll.PayCalcStore.ResultRow;
+import com.glassehr.payroll.PayExtResultService.Cell;
+import com.glassehr.payroll.PayExtResultService.Preview;
+import com.glassehr.payroll.PayExtResultService.Recon;
+import com.glassehr.payroll.PayExtStore.Batch;
+import com.glassehr.payroll.PayExtStore.ExtRow;
+import com.glassehr.payroll.PayExtStore.ItemMap;
+import com.glassehr.payroll.PayRunStore.Run;
+import com.glassehr.tenant.EnterSettingKey;
+import com.glassehr.tenant.EnterSettingService;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+/**
+ * 외부 급여 결과 가져오기·대조표(#423): 여러 외부 항목 합치기, 무시, 매핑 안 된 항목·사원 거부, 한쪽에만 있는 사원·항목,
+ * 허용 오차 경계, 우리 급여대장·계산 결과가 바뀌지 않음. 금액은 모두 시험용 가짜 값이다(법정 수치 아님).
+ */
+class PayExtResultServiceTest {
+
+    private static final String ENTER = "T001";
+    private static final LocalDate PAY_DATE = LocalDate.of(2099, 3, 25);
+
+    private final PayRunStore runs = mock(PayRunStore.class);
+    private final PayCalcStore calc = mock(PayCalcStore.class);
+    private final PayLedgerStore ledgerStore = mock(PayLedgerStore.class);
+    private final EmployeeRepository employees = mock(EmployeeRepository.class);
+    private final PayEmpInfoStore empInfo = mock(PayEmpInfoStore.class);
+    private final PayItemStore items = mock(PayItemStore.class);
+    private final EnterSettingService settings = mock(EnterSettingService.class);
+    private final PayExtStore store = mock(PayExtStore.class);
+    private final AuthUser user = mock(AuthUser.class);
+    private PayExtResultService service;
+
+    // 외부 파일: 식대 = 식대 + 자가운전(합치기), 비고금액은 무시. X01 은 외부 사번 매핑으로 사원 1.
+    private static final String CSV = String.join("\r\n",
+            "사번,이름,기본급,식대,자가운전,국민연금,소득세,지방소득세,비고금액",
+            "X01,가짜김,\"3,000,000\",60000,40000,150000,50010,5000,999",
+            "E002,가짜이,2000000,,,100000,20000,,",
+            "E003,가짜박,1000,,,,,,") + "\r\n";
+
+    @BeforeEach
+    void setUp() {
+        PayLedgerService ledger = new PayLedgerService(runs, calc, ledgerStore, employees, empInfo, items,
+                mock(LegalRateService.class), settings);
+        service = new PayExtResultService(runs, store, ledger, items, empInfo, settings);
+        when(user.enterCd()).thenReturn(ENTER);
+        when(user.loginId()).thenReturn("pay1");
+        when(runs.find(ENTER, 7L)).thenReturn(Optional.of(new Run(7L, YearMonth.of(2099, 3), 1, "REGULAR", "3월 정기",
+                PAY_DATE, "INTERNAL", "CALCULATED", null, null)));
+        when(items.list(ENTER)).thenReturn(List.of(item("BASE", "기본급"), item("MEAL", "식대")));
+        Employee kim = emp(1L, "E001", "가짜김");
+        Employee lee = emp(2L, "E002", "가짜이");
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(kim, lee));
+        when(store.extEmpMaps(ENTER)).thenReturn(Map.of("X01", 1L));
+        when(empInfo.empIdByNo(ENTER, "E002")).thenReturn(Optional.of(2L));
+        when(empInfo.empIdByNo(ENTER, "E003")).thenReturn(Optional.of(3L));
+        when(empInfo.empIdByNo(ENTER, "E009")).thenReturn(Optional.empty());
+        when(empInfo.employee(ENTER, 3L)).thenReturn(Optional.of(
+                new PayEmpInfoStore.Emp(3L, "E003", "가짜박", LocalDate.of(2090, 1, 2), null)));
+        when(store.itemMaps(ENTER)).thenReturn(List.of(map("기본급", "BASE"), map("식대", "MEAL"),
+                map("자가운전", "MEAL"), map("국민연금", "SYS.NATIONAL_PENSION"), map("소득세", "SYS.INCOME_TAX"),
+                map("지방소득세", "SYS.LOCAL_TAX"), new ItemMap("비고금액", null, true, "pay1", LocalDateTime.now())));
+        // 우리 계산: 사원1 기본급 3,000,000·식대 100,000·연금 150,000·소득세 50,000·지방세 5,000,
+        //           사원2 기본급 2,000,000·연금 100,000·소득세 20,000·지방세 2,000
+        when(calc.results(ENTER, 7L)).thenReturn(List.of(result(1L, 3_100_000, 50_000L, 5_000L),
+                result(2L, 2_000_000, 20_000L, 2_000L)));
+        when(calc.items(ENTER, 7L)).thenReturn(List.of(payItem(1L, "BASE", "기본급", 3_000_000),
+                payItem(1L, "MEAL", "식대", 100_000), payItem(2L, "BASE", "기본급", 2_000_000)));
+        when(calc.insurances(ENTER, 7L)).thenReturn(List.of(ins(1L, 150_000, 160_000), ins(2L, 100_000, 110_000)));
+        when(store.insertBatch(eq(ENTER), eq(7L), any(), any(), anyInt(), any())).thenReturn(55L);
+        when(store.batch(ENTER, 7L, 55L)).thenReturn(Optional.of(batch()));
+        when(store.batches(ENTER, 7L)).thenReturn(List.of(batch()));
+    }
+
+    @Test
+    void 여러_외부_항목을_합치고_무시_항목을_빼서_새_묶음으로_저장한다() {
+        Preview p = service.preview(user, 7L, bytes(CSV));
+        assertThat(p.confirmable()).isTrue();
+        assertThat(p.empCount()).isEqualTo(3);
+        assertThat(p.unmapped()).isEmpty();
+
+        List<ExtRow> rows = upload(CSV);
+        assertThat(rows).contains(new ExtRow(1L, "MEAL", 100_000), new ExtRow(1L, "BASE", 3_000_000),
+                new ExtRow(3L, "BASE", 1_000));
+        assertThat(rows).noneMatch(r -> r.amount() == 999);
+        assertThat(rows).filteredOn(r -> r.empId() == 2L).extracting(ExtRow::itemCode)
+                .containsExactlyInAnyOrder("BASE", "SYS.NATIONAL_PENSION", "SYS.INCOME_TAX");
+        verify(store).insertBatch(eq(ENTER), eq(7L), eq("ext.csv"), any(), eq(3), eq("pay1"));
+    }
+
+    @Test
+    void 매핑_안_된_항목이나_찾을_수_없는_사원이_있으면_저장하지_않는다() {
+        String unmapped = "사번,기본급,상여\r\nE002,2000000,500\r\n";
+        Preview p = service.preview(user, 7L, bytes(unmapped));
+        assertThat(p.confirmable()).isFalse();
+        assertThat(p.unmapped()).containsExactly("상여");
+        assertThatThrownBy(() -> service.upload(user, 7L, "ext.csv", bytes(unmapped)))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("상여");
+
+        String unknown = "사번,기본급\r\nE009,2000000\r\nE002,1x\r\n";
+        Preview q = service.preview(user, 7L, bytes(unknown));
+        assertThat(q.confirmable()).isFalse();
+        assertThat(q.errors()).extracting(PayExtResultService.RowError::rowNo).containsExactly(2, 3);
+        // 오류 문구에 금액·사번을 넣지 않는다.
+        assertThat(q.errors()).allSatisfy(e -> assertThat(e.message()).doesNotContain("E009", "2000000", "1x"));
+        assertThatThrownBy(() -> service.upload(user, 7L, "ext.csv", bytes(unknown)))
+                .isInstanceOf(PayrollInputException.class);
+        verify(store, never()).insertBatch(anyString(), anyLong(), any(), any(), anyInt(), any());
+    }
+
+    @Test
+    void 한쪽에만_있는_사원과_항목을_표시하고_항목별_차이를_합한다() {
+        List<ExtRow> saved = upload(CSV);
+        when(store.rows(ENTER, 55L)).thenReturn(saved);
+        tolerance(0);
+
+        Recon r = service.recon(user, 7L, null);
+        assertThat(r.batch().batchId()).isEqualTo(55L);
+        assertThat(r.emps()).extracting(PayExtResultService.EmpView::empNo, PayExtResultService.EmpView::side)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("E001", "BOTH"),
+                        org.assertj.core.groups.Tuple.tuple("E002", "BOTH"),
+                        org.assertj.core.groups.Tuple.tuple("E003", "EXT_ONLY"));
+        assertThat(r.summary().extOnlyEmps()).isEqualTo(1);
+        Cell local2 = cell(r, 2L, "SYS.LOCAL_TAX");
+        assertThat(local2.side()).isEqualTo("OURS_ONLY");
+        assertThat(local2.ext()).isNull();
+        assertThat(local2.diff()).isEqualTo(-2_000);
+        assertThat(cell(r, 1L, "MEAL").status()).isEqualTo("SAME");
+        assertThat(cell(r, 3L, "BASE").side()).isEqualTo("EXT_ONLY");
+
+        PayExtResultService.ItemTotal base = r.items().stream().filter(t -> t.itemCode().equals("BASE")).findFirst()
+                .orElseThrow();
+        assertThat(base.ext()).isEqualTo(5_001_000);
+        assertThat(base.ours()).isEqualTo(5_000_000);
+        assertThat(base.diff()).isEqualTo(1_000);
+        assertThat(base.diffCount()).isEqualTo(1);
+
+        // CSV: 차이만 보기(기본)는 같은 칸을 빼고, 전체는 넣는다. 항목별 합계를 함께 쓴다.
+        String diffOnly = PayExtResultService.csv(r, true);
+        assertThat(diffOnly).contains("우리 계산에만 있음", "외부에만 있음", "항목별 합계").contains("E002,가짜이,지방소득세,공제,,2000,-2000,차이,우리 계산에만 있음")
+                .doesNotContain("E001,가짜김,식대");
+        assertThat(PayExtResultService.csv(r, false)).contains("E001,가짜김,식대,지급,100000,100000,0,같음,");
+    }
+
+    @Test
+    void 허용_오차_이하는_허용으로_표시하고_숨기지_않는다() {
+        List<ExtRow> saved = upload(CSV);
+        when(store.rows(ENTER, 55L)).thenReturn(saved);
+        tolerance(10);
+        Cell tax = cell(service.recon(user, 7L, null), 1L, "SYS.INCOME_TAX");
+        assertThat(tax.diff()).isEqualTo(10);
+        assertThat(tax.status()).isEqualTo("ALLOWED");
+        assertThat(PayExtResultService.isDifferent(tax.status(), tax.side())).isTrue();
+
+        tolerance(9);
+        assertThat(cell(service.recon(user, 7L, null), 1L, "SYS.INCOME_TAX").status()).isEqualTo("DIFF");
+
+        tolerance(0);
+        Recon zero = service.recon(user, 7L, null);
+        assertThat(cell(zero, 1L, "SYS.INCOME_TAX").status()).isEqualTo("DIFF");
+        assertThat(zero.tolerance()).isZero();
+    }
+
+    @Test
+    void 가져오기와_대조는_우리_급여대장과_계산_결과를_바꾸지_않는다() {
+        List<ExtRow> saved = upload(CSV);
+        when(store.rows(ENTER, 55L)).thenReturn(saved);
+        tolerance(0);
+        service.recon(user, 7L, null);
+        service.export(user, 7L, 55L, true);
+
+        verify(ledgerStore, never()).insert(any(), any(), any(), any());
+        verify(calc, never()).insert(any(), anyLong(), any(), any(), any(), anyLong(), any());
+        verify(calc, never()).insertInsurances(any(), anyLong(), any());
+        verify(calc, never()).insertDeductions(any(), anyLong(), any());
+        verify(runs, never()).setStage(any(), anyLong(), any(), any());
+    }
+
+    @Test
+    void 다른_차수의_묶음은_찾을_수_없다() {
+        when(store.batch(ENTER, 7L, 99L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.recon(user, 7L, 99L)).isInstanceOf(PayrollInputException.class);
+        when(runs.find(ENTER, 8L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.preview(user, 8L, bytes(CSV))).isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test
+    void 매핑은_우리_항목이나_무시만_받는다() {
+        assertThatThrownBy(() -> service.saveItemMap(user, new PayExtResultService.MapRequest("상여", "NOPE", false)))
+                .isInstanceOf(PayrollInputException.class);
+        assertThatThrownBy(() -> service.saveItemMap(user, new PayExtResultService.MapRequest("사번", "BASE", false)))
+                .isInstanceOf(PayrollInputException.class);
+        service.saveItemMap(user, new PayExtResultService.MapRequest(" 상여 ", "SYS.INCOME_TAX", false));
+        verify(store).saveItemMap(ENTER, "상여", "SYS.INCOME_TAX", false, "pay1");
+        service.saveItemMap(user, new PayExtResultService.MapRequest("메모", "BASE", true));
+        verify(store).saveItemMap(ENTER, "메모", null, true, "pay1");
+    }
+
+    // ---- 도우미 ----
+
+    @SuppressWarnings("unchecked")
+    private List<ExtRow> upload(String csv) {
+        org.mockito.Mockito.clearInvocations(store);
+        service.upload(user, 7L, "ext.csv", bytes(csv));
+        ArgumentCaptor<List<ExtRow>> rows = ArgumentCaptor.forClass(List.class);
+        verify(store).insertRows(eq(ENTER), eq(55L), rows.capture());
+        return rows.getValue();
+    }
+
+    private void tolerance(int won) {
+        when(settings.value(ENTER, EnterSettingKey.PAY_EXT_RECON_TOLERANCE, PAY_DATE)).thenReturn(won);
+    }
+
+    private static Cell cell(Recon r, long empId, String code) {
+        return r.cells().stream().filter(c -> c.empId() == empId && c.itemCode().equals(code)).findFirst()
+                .orElseThrow();
+    }
+
+    private static byte[] bytes(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static Batch batch() {
+        return new Batch(55L, 7L, "ext.csv", 3, "pay1", LocalDateTime.of(2099, 3, 26, 9, 0));
+    }
+
+    private static ItemMap map(String ext, String code) {
+        return new ItemMap(ext, code, false, "pay1", LocalDateTime.of(2099, 3, 1, 9, 0));
+    }
+
+    private static Employee emp(long id, String no, String name) {
+        Employee e = mock(Employee.class);
+        when(e.getEmpId()).thenReturn(id);
+        when(e.getEmpNo()).thenReturn(no);
+        when(e.getName()).thenReturn(name);
+        return e;
+    }
+
+    private static PayItemStore.Row item(String code, String name) {
+        return new PayItemStore.Row(1L, code, name, PayItemService.PAY, "TAXABLE", null, true, true, false, true,
+                LocalDate.of(2090, 1, 1), null, "INPUT", null, null, false);
+    }
+
+    private static ResultRow result(long empId, long gross, Long incomeTax, Long localTax) {
+        return new ResultRow(empId, gross, gross, 0, 0, 3L, "pay1", LocalDateTime.of(2099, 3, 20, 9, 0), incomeTax,
+                localTax, "간이세액표");
+    }
+
+    private static ItemRow payItem(long empId, String code, String name, long amount) {
+        return new ItemRow(empId, code, name, 1, amount, null, amount, 0, null, "근거");
+    }
+
+    private static InsuranceRow ins(long empId, long employee, long employer) {
+        return new InsuranceRow(empId, "NATIONAL_PENSION", 1, employee + employer, 0, employee, employer, false,
+                "보험 근거");
+    }
+}
