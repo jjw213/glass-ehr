@@ -38,6 +38,25 @@ describe('휴직 처리 화면', () => {
     expect(button(host, '수정')).toBeUndefined();
   });
 
+  it.each([false, true])('사원 보험 탭에서 제안의 경감 대상 변경 여부(%s)에 따라 적용과 수정을 구분한다', async (changed) => {
+    const api = createMockInsuranceLeaveApi();
+    const health = (await api.byEmp(1)).find((r) => r.insurance === 'HEALTH')!;
+    vi.spyOn(api, 'byEmp').mockResolvedValueOnce([{ ...health, status: 'PROPOSED' }]);
+    const accept = vi.spyOn(api, 'accept').mockResolvedValue(health);
+    const update = vi.spyOn(api, 'update');
+    await act(async () => { root.render(<InsuranceLeaveSection api={api} empId={1} today="2026-12-28" toast={vi.fn()} canWrite canDelete={false} />); });
+    await act(async () => { button(host, '확인·적용')!.click(); });
+    if (changed) await act(async () => { document.querySelector<HTMLInputElement>('form input[type="checkbox"]')!.click(); });
+    await act(async () => { button(document.body, '저장')!.click(); });
+    if (changed) {
+      expect(update).toHaveBeenCalledWith(health.leaveId, expect.objectContaining({ reduction: !health.reduction }));
+      expect(accept).not.toHaveBeenCalled();
+    } else {
+      expect(accept).toHaveBeenCalledWith(health.leaveId);
+      expect(update).not.toHaveBeenCalled();
+    }
+  });
+
   it.each([false, true])('삭제 권한(%s)에 따라 되돌리기를 제한하고 성공하면 목록과 선택을 갱신한다', async (canDelete) => {
     const api = createMockInsuranceLeaveApi();
     const items = await api.list(true);

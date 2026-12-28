@@ -33,7 +33,7 @@ export function InsuranceLeaveSection({ api, empId, today, toast, canWrite, canD
   const [rows, setRows] = useState<InsuranceLeave[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
-  const [editing, setEditing] = useState<{ id: number | null; form: LeaveSave } | null>(null);
+  const [editing, setEditing] = useState<{ id: number | null; form: LeaveSave; proposal?: LeaveSave } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<InsuranceLeave | null>(null);
   const [busy, setBusy] = useState(false);
@@ -50,7 +50,15 @@ export function InsuranceLeaveSection({ api, empId, today, toast, canWrite, canD
     if (err) { setFormError(err); return; }
     setBusy(true);
     try {
-      if (editing.id == null) await api.create(empId, editing.form); else await api.update(editing.id, editing.form);
+      const { id, form, proposal } = editing;
+      if (id == null) {
+        await api.create(empId, form);
+      } else if (proposal && (Object.keys(proposal) as (keyof LeaveSave)[]).every((key) => proposal[key] === form[key])) {
+        // 그대로 적용한 제안은 이후 복직·취소 발령과 계속 연동한다.
+        await api.accept(id);
+      } else {
+        await api.update(id, form);
+      }
       setEditing(null);
       toast('저장했어요');
       setReload((n) => n + 1);
@@ -88,7 +96,11 @@ export function InsuranceLeaveSection({ api, empId, today, toast, canWrite, canD
                   <td data-label="메모">{r.memo ?? ''}</td>
                   <td className="btn-row code-table__actions">
                     {canWrite && <button type="button" className="glass pill" disabled={busy}
-                      onClick={() => { setEditing({ id: r.leaveId, form: toLeaveSave(r) }); setFormError(null); }}>{r.status === 'PROPOSED' ? '확인·적용' : '수정'}</button>}
+                      onClick={() => {
+                        const form = toLeaveSave(r);
+                        setEditing({ id: r.leaveId, form, proposal: r.status === 'PROPOSED' ? form : undefined });
+                        setFormError(null);
+                      }}>{r.status === 'PROPOSED' ? '확인·적용' : '수정'}</button>}
                     {canDelete && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting(r)}>삭제</button>}
                   </td>
                 </tr>
