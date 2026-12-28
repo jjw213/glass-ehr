@@ -173,8 +173,20 @@ class SocialInsuranceFixtureTest {
         assertThat(lookup(rates, month.atDay(1).minusDays(1)).apply("EMPLOYMENT_PREMIUM_TRUNC_UNIT")).isEmpty();
         var person = new SocialInsuranceCalculator.Person(2_156_600, LocalDate.of(2023, 1, 1), null,
                 LocalDate.of(1990, 1, 1), 9600, null);
-        var premium = SocialInsuranceCalculator.calculate(SocialInsuranceCalculator.Kind.EMPLOYMENT,
-                month, person, lookup(rates, month.atDay(1)), STABILITY_30);
+        var kind = SocialInsuranceCalculator.Kind.EMPLOYMENT;
+        // 끝수 단위만 등록한 환경은 12월에도 기존 방식을 유지한다.
+        assertThat(SocialInsuranceCalculator.calculate(kind, month, person,
+                lookup(rates, month.atEndOfMonth()), STABILITY_30).employer()).isEqualTo(24_800L);
+        rates.addAll(seedRates("backend/src/main/resources/db/oracle/seed/legal_rate_employment_component.sql"));
+        // 이미 10원 단위를 사용하던 환경에서 이전 귀속월을 재계산한다.
+        var prior = month.minusMonths(1);
+        rates.add(new Rate("EMPLOYMENT_PREMIUM_TRUNC_UNIT", prior.atDay(1), month.atDay(1), BigDecimal.TEN));
+        var old = SocialInsuranceCalculator.calculate(kind, prior, person,
+                lookup(rates, prior.atEndOfMonth()), STABILITY_30);
+        assertThat(old.employee()).isEqualTo(19_400L);
+        assertThat(old.employer()).isEqualTo(24_800L);
+        var premium = SocialInsuranceCalculator.calculate(kind, month, person,
+                lookup(rates, month.atDay(1)), STABILITY_30);
         // 합산 후 절사하면 24,800원. 항목별 절사는 19,400 + 5,390원이다.
         assertThat(premium.employee()).isEqualTo(19_400L);
         assertThat(premium.employer()).isEqualTo(24_790L);

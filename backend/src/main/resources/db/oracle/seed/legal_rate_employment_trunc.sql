@@ -8,7 +8,7 @@ BEGIN
     VALUES ('EMPLOYMENT_PREMIUM_TRUNC_UNIT', '고용보험료 끝수 버림 단위', 'WON',
             '사용자 지정 계산 기준(2026-12-28). 법정 절사 단위 및 시행일 미확인');
     legal_rate_api.insert_period('EMPLOYMENT_PREMIUM_TRUNC_UNIT', DATE '2026-12-01', NULL, 10, 'WON',
-        '사용자 지정 기준. 근로자 실업급여와 사업주 실업급여·고용안정 부담분을 각각 10원 미만 절사',
+        '사용자 지정 기준. 고용보험료 10원 미만 절사. 사업주 절사 순서는 별도 정책으로 선택',
         'https://github.com/jjw213/glass-ehr/blob/fix/employment-component-truncation/docs/legal-rate-seed-sources.md#employment-trunc',
         'payroll-policy-20261228');
 END;

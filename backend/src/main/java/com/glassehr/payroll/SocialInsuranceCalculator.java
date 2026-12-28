@@ -281,7 +281,16 @@ public final class SocialInsuranceCalculator {
         // 고용산재보험료징수법 제13조·제14조·시행령 제12조: 월평균보수 × (근로자 실업급여 / 사업주 실업급여 + 고용안정).
         BigDecimal unit = r.get("EMPLOYMENT_PREMIUM_TRUNC_UNIT");
         long employee = trunc(base.multiply(empRate).divide(HUNDRED), unit).longValueExact();
-        // 사용자 지정 절사 순서. 각 부담액에서 끝수를 버린 후 합산한다.
+        // 귀속월에 항목별 절사를 선택하지 않았다면 기존 합산 후 절사를 유지한다.
+        boolean separate = r.lookup().apply("EMPLOYMENT_TRUNC_BY_COMPONENT")
+                .map(value -> value.compareTo(BigDecimal.ONE) == 0).orElse(false);
+        if (!separate) {
+            BigDecimal combined = erRate.add(stability);
+            long employer = trunc(base.multiply(combined).divide(HUNDRED), unit).longValueExact();
+            return new Premium(Kind.EMPLOYMENT, p.baseAmount(), employee, employer, false,
+                    "월평균보수 " + p.baseAmount() + "원 × 근로자 " + empRate.stripTrailingZeros().toPlainString()
+                            + "%·사업주 " + combined.stripTrailingZeros().toPlainString() + "%" + note);
+        }
         long unemployment = trunc(base.multiply(erRate).divide(HUNDRED), unit).longValueExact();
         long development = trunc(base.multiply(stability).divide(HUNDRED), unit).longValueExact();
         long employer = Math.addExact(unemployment, development);
