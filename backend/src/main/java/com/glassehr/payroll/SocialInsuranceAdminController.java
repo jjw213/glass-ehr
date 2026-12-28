@@ -263,7 +263,7 @@ public class SocialInsuranceAdminController {
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
-    @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
+    @Screen(value = {"socialInsurance", "payEmpInfo"}, action = ScreenAction.WRITE)
     @PostMapping("/leaves/{id:[0-9]+}/accept")
     public InsuranceLeaveStore.Row acceptLeave(@PathVariable long id, AuthUser user) {
         return leaves.accept(user, id);
