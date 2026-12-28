@@ -359,6 +359,35 @@ class PayCalcServiceTest {
                 source, "ref-" + id, null, "ACTIVE", "hr", LocalDateTime.of(2026, 11, 30, 9, 0), null, null, null);
     }
 
+    @Test
+    void 법령_기준값이_없으면_회사_임시_기준값으로_계산하고_확인_사항을_남긴다() throws Exception {
+        var social = SocialInsuranceFixtureTest.seedRates();
+        when(legalRates.findEffective(anyString(), any())).thenAnswer(inv -> {
+            String key = inv.getArgument(0);
+            LocalDate day = inv.getArgument(1);
+            Optional<BigDecimal> v = IncomeTaxFixtureTest.rate(key, day);
+            if (v.isEmpty() && !key.equals("HEALTH_PREMIUM_TRUNC_UNIT")) {
+                v = SocialInsuranceFixtureTest.lookup(social, day).apply(key);
+            }
+            return v.map(x -> new LegalRateRow(key, LocalDate.of(2024, 1, 1), null, x, "WON", "시드", null));
+        });
+        when(empInfo.insurances(ENTER, null)).thenReturn(List.of(new PayEmpInfoStore.Insurance(1L, 10L, "HEALTH", "ACQUIRED",
+                2_508_000L, LocalDate.of(2020, 1, 1), LocalDate.of(2020, 1, 1), null, "테스트")));
+        RateOverrideStore overrides = mock(RateOverrideStore.class);
+        when(overrides.effective(ENTER, "HEALTH_PREMIUM_TRUNC_UNIT", DAY)).thenReturn(Optional.of(BigDecimal.TEN));
+        service.setRateOverrides(overrides);
+
+        service.calculate(user, 1L);
+
+        assertThat(saved().warnings()).anyMatch(w -> w.code().equals("RATE_OVERRIDE_USED") && w.note());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PayCalcStore.InsuranceRow>> rows = ArgumentCaptor.forClass(List.class);
+        verify(store).insertInsurances(eq(ENTER), eq(1L), rows.capture());
+        assertThat(rows.getValue()).extracting(PayCalcStore.InsuranceRow::insurance).contains("HEALTH");
+        // 법령 값이 있는 키는 회사 값을 찾지도 않는다
+        verify(overrides, never()).effective(ENTER, "HEALTH_EMPLOYEE_RATE", DAY);
+    }
+
     private PayCalcEngine.Result saved() {
         ArgumentCaptor<PayCalcEngine.Result> c = ArgumentCaptor.forClass(PayCalcEngine.Result.class);
         verify(store).insert(eq(ENTER), eq(1L), c.capture(), any(), any(), anyLong(), anyString());

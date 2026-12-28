@@ -33,13 +33,23 @@ public class SocialInsuranceAdminService {
     static final int MEMO_MAX = 200;
     static final BigDecimal RATE_LIMIT = BigDecimal.valueOf(1000);
 
+    /** source = LEGAL(법령 데이터) 또는 COMPANY(법령 값이 없어 회사 임시 기준값을 씀, 2026-12-28). 값이 없으면 null. */
     public record RateView(String group, String itemCode, String itemName, BigDecimal value, String unit,
-            LocalDate effectiveFrom, LocalDate effectiveUntil, String legalBasis, String sourceUrl) {
+            LocalDate effectiveFrom, LocalDate effectiveUntil, String legalBasis, String sourceUrl, String source) {
     }
 
-    /** stabilityTier: 회사 설정 고용안정 구간(1~4, 없으면 null). */
-    public record RatesView(LocalDate date, Integer stabilityTier, List<RateView> rates) {
+    /** stabilityTier: 회사 설정 고용안정 구간(1~4, 없으면 null). overrides = 회사 임시 기준값 전체. */
+    public record RatesView(LocalDate date, Integer stabilityTier, List<RateView> rates,
+            List<RateOverrideStore.Row> overrides) {
     }
+
+    /** 회사 임시 기준값 저장 요청. effectiveTo 는 마지막 적용일(포함), 없으면 계속. */
+    public record OverrideRequest(String itemCode, BigDecimal value, LocalDate effectiveFrom, LocalDate effectiveTo,
+            String memo) {
+    }
+
+    static final java.util.regex.Pattern OVERRIDE_CODE = java.util.regex.Pattern
+            .compile("^(NATIONAL_PENSION|HEALTH|LONG_TERM_CARE|EMPLOYMENT|INDUSTRIAL_ACCIDENT)_[A-Z0-9_]+$");
 
     public record AccidentView(List<Site> sites, List<Row> rates) {
     }
@@ -57,6 +67,7 @@ public class SocialInsuranceAdminService {
     private final AccidentRateStore store;
     private final EnterSettingService settings;
     private final InsuranceNoticeStore notices;
+    private RateOverrideStore overrides;
 
     public SocialInsuranceAdminService(JdbcTemplate jdbc, AccidentRateStore store, EnterSettingService settings,
             InsuranceNoticeStore notices) {
@@ -64,6 +75,11 @@ public class SocialInsuranceAdminService {
         this.store = store;
         this.settings = settings;
         this.notices = notices;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOverrides(RateOverrideStore overrides) {
+        this.overrides = overrides;
     }
 
     /** 회사 공제 방식(값이 없으면 0 = 계산). */
@@ -101,11 +117,35 @@ public class SocialInsuranceAdminService {
                     String code = rs.getString(1);
                     Date from = rs.getDate(5);
                     Date to = rs.getDate(6);
-                    return new RateView(group(code), code, rs.getString(2), rs.getBigDecimal(3), rs.getString(4),
+                    BigDecimal value = rs.getBigDecimal(3);
+                    return new RateView(group(code), code, rs.getString(2), value, rs.getString(4),
                             // legal_rate 는 [시작, 종료) 반개구간 — 화면에는 마지막 적용일(종료일 전날)을 보인다
                             from == null ? null : from.toLocalDate(), to == null ? null : to.toLocalDate().minusDays(1),
-                            rs.getString(7), rs.getString(8));
+                            rs.getString(7), rs.getString(8), value == null ? null : "LEGAL");
                 }, Date.valueOf(date), Date.valueOf(date)));
+        List<RateOverrideStore.Row> all = overrides == null ? List.of() : overrides.list(user.enterCd());
+        // 법령 값이 없는 날에만 회사 임시 기준값을 보인다(계산과 같은 순서). 법령 항목 자체가 없으면 줄을 더한다.
+        for (RateOverrideStore.Row o : all) {
+            if (!o.covers(date)) {
+                continue;
+            }
+            int i = indexOf(out, o.itemCode());
+            if (i < 0) {
+                out.add(new RateView(group(o.itemCode()), o.itemCode(), SocialInsuranceCalculator.label(o.itemCode()),
+                        o.value(), null, o.effectiveFrom(), o.effectiveTo(), "회사 임시 기준값: " + o.memo(), null, "COMPANY"));
+            } else if (out.get(i).value() == null) {
+                RateView v = out.get(i);
+                out.set(i, new RateView(v.group(), v.itemCode(), v.itemName(), o.value(), v.unit(), o.effectiveFrom(),
+                        o.effectiveTo(), "회사 임시 기준값: " + o.memo(), null, "COMPANY"));
+            }
+        }
+        // 법령 항목과 회사 임시 값이 모두 없어도 계산에 필요한 항목을 처음 등록할 수 있게 한다.
+        for (String code : SocialInsuranceCalculator.supplementaryRateCodes()) {
+            if (indexOf(out, code) < 0) {
+                out.add(new RateView(group(code), code, SocialInsuranceCalculator.label(code),
+                        null, null, null, null, null, null, null));
+            }
+        }
         out.sort((a, b) -> GROUPS.indexOf(a.group()) != GROUPS.indexOf(b.group())
                 ? GROUPS.indexOf(a.group()) - GROUPS.indexOf(b.group()) : a.itemCode().compareTo(b.itemCode()));
         Integer tier;
@@ -114,7 +154,72 @@ public class SocialInsuranceAdminService {
         } catch (EnterSettingMissingException e) {
             tier = null;
         }
-        return new RatesView(date, tier, out);
+        return new RatesView(date, tier, out, all);
+    }
+
+    private static int indexOf(List<RateView> rows, String code) {
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i).itemCode().equals(code)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 회사 임시 기준값 추가. 같은 항목의 기간이 겹치면 409. */
+    @Transactional
+    public RateOverrideStore.Row addOverride(AuthUser user, OverrideRequest req) {
+        if (req == null) {
+            throw PayrollInputException.badRequest("임시 기준값을 보내 주세요");
+        }
+        String code = req.itemCode() == null ? "" : req.itemCode().strip().toUpperCase(java.util.Locale.ROOT);
+        if (!OVERRIDE_CODE.matcher(code).matches() || code.length() > 64) {
+            throw PayrollInputException.badRequest("4대보험 기준값 항목 코드를 골라 주세요");
+        }
+        if (req.value() == null || req.value().signum() < 0 || req.value().stripTrailingZeros().scale() > 6) {
+            throw PayrollInputException.badRequest("값은 0 이상, 소수 여섯째 자리까지 써 주세요");
+        }
+        if ((code.equals("NATIONAL_PENSION_BASE_MIN") || code.equals("NATIONAL_PENSION_BASE_MAX"))
+                && req.value().stripTrailingZeros().scale() > 0) {
+            throw PayrollInputException.badRequest("국민연금 기준소득월액 상하한은 원 단위 정수로 넣어 주세요");
+        }
+        if ((code.endsWith("_LOSS_LOOKBACK_DAYS") || code.endsWith("_ACQUIRE_MONTH_DAY")
+                || code.endsWith("_AGE") || code.endsWith("_CONTINUOUS_MONTHS"))
+                && req.value().stripTrailingZeros().scale() > 0) {
+            throw PayrollInputException.badRequest("일수·취득일·나이·개월 수는 정수로 넣어 주세요");
+        }
+        if (code.endsWith("_TRUNC_UNIT") && req.value().signum() == 0) {
+            throw PayrollInputException.badRequest("끝수 처리 단위는 0보다 커야 해요");
+        }
+        if (req.effectiveFrom() == null) {
+            throw PayrollInputException.badRequest("적용 시작일을 넣어 주세요");
+        }
+        if (req.effectiveTo() != null && req.effectiveTo().isBefore(req.effectiveFrom())) {
+            throw PayrollInputException.badRequest("적용 종료일은 시작일보다 앞일 수 없어요");
+        }
+        String memo = req.memo() == null ? "" : req.memo().strip();
+        if (memo.isEmpty() || memo.length() > MEMO_MAX) {
+            throw PayrollInputException.badRequest("출처 메모를 1~" + MEMO_MAX + "자로 써 주세요(예: 2027년 장기요양위원회 의결)");
+        }
+        overrides.lockEnter(user.enterCd());
+        LocalDate to = req.effectiveTo() == null ? LocalDate.MAX : req.effectiveTo();
+        for (RateOverrideStore.Row o : overrides.forItem(user.enterCd(), code)) {
+            LocalDate oTo = o.effectiveTo() == null ? LocalDate.MAX : o.effectiveTo();
+            if (!o.effectiveFrom().isAfter(to) && !req.effectiveFrom().isAfter(oTo)) {
+                throw PayrollInputException.conflict("같은 항목의 임시 기준값 기간(" + o.effectiveFrom() + "~"
+                        + (o.effectiveTo() == null ? "" : o.effectiveTo()) + ")과 겹쳐요");
+            }
+        }
+        long id = overrides.insert(user.enterCd(), new RateOverrideStore.Row(0L, code, req.value(), req.effectiveFrom(),
+                req.effectiveTo(), memo, user.loginId()), user.loginId());
+        return overrides.find(user.enterCd(), id).orElseThrow();
+    }
+
+    @Transactional
+    public void deleteOverride(AuthUser user, long id) {
+        if (overrides.delete(user.enterCd(), id) == 0) {
+            throw PayrollInputException.notFound("임시 기준값을 찾을 수 없어요");
+        }
     }
 
     /** 항목 코드의 보험. LONG_TERM_CARE 가 HEALTH 보다 먼저 맞아야 하는 일은 없다(접두어가 겹치지 않음). */

@@ -203,7 +203,7 @@ final class PayCalcEngine {
      * 근태 월이 마감되지 않은 정기 차수는 점검(ATTENDANCE_OPEN)이 막는다. STABILITY_TIER_MISSING(2026-12-28) = 고용안정·직업능력개발
      * 보험료 구간 미설정으로 고용보험 회사 부담에서 그 부분만 뺐다는 안내(사원 지급액과 무관).
      */
-    static final Set<String> NOTE_CODES = Set.of("INPUT_EMPTY", "STABILITY_TIER_MISSING");
+    static final Set<String> NOTE_CODES = Set.of("INPUT_EMPTY", "STABILITY_TIER_MISSING", "RATE_OVERRIDE_USED");
 
     static boolean isNote(String code) {
         return NOTE_CODES.contains(code);

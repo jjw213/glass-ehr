@@ -57,6 +57,7 @@ import org.springframework.web.bind.annotation.RestController;
  *   <li>/api/social-insurance/bases/import/{template|preview|confirm|batches} — 보수월액(신고 기준 금액)·자격 일괄 업로드</li>
  *   <li>GET·DELETE /api/social-insurance/notices?month= — 귀속월 공단 고지 금액(합계·사원별)과 공제 방식, 귀속월째 지우기</li>
  *   <li>/api/social-insurance/notices/import/{template|preview|confirm|batches} — 공단 고지 금액 업로드</li>
+ *   <li>POST /api/social-insurance/overrides · DELETE /overrides/{id} — 회사 임시 기준값(법령 데이터가 없을 때만 계산에 씀)</li>
  *   <li>GET /api/social-insurance/ledger?month= — 예수금(급여대장 합계·고지 총액·차액·잔액, 코스트센터별) · PUT /ledger/remits?month= 고지 총액 저장</li>
  * </ul>
  */
@@ -187,6 +188,24 @@ public class SocialInsuranceAdminController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable long id, AuthUser user) {
         service.deleteAccident(user, id);
+    }
+
+    /** 회사 임시 기준값(2026-12-28): 법령 데이터가 없을 때만 급여 계산이 쓰는 회사 입력 값. */
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PostMapping("/overrides")
+    @ResponseStatus(HttpStatus.CREATED)
+    public RateOverrideStore.Row addOverride(@RequestBody SocialInsuranceAdminService.OverrideRequest req, AuthUser user) {
+        return service.addOverride(user, req);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "socialInsurance", action = ScreenAction.DELETE)
+    @DeleteMapping("/overrides/{id:[0-9]+}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteOverride(@PathVariable long id, AuthUser user) {
+        service.deleteOverride(user, id);
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
