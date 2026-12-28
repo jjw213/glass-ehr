@@ -128,13 +128,29 @@ class SocialInsuranceFixtureTest {
     }
 
     @Test
-    void 고용안정_규모_설정이_없으면_멈춘다() throws IOException {
+    void 고용보험_끝수_단위가_없으면_멈춘다() throws IOException {
         YearMonth month = YearMonth.of(2026, 1);
         var person = new SocialInsuranceCalculator.Person(2_000_000, LocalDate.of(2023, 1, 1), null,
                 LocalDate.of(1990, 1, 1), 9600, null);
+        var rates = lookup(seedRates(), month.atEndOfMonth());
         assertThatThrownBy(() -> SocialInsuranceCalculator.calculate(SocialInsuranceCalculator.Kind.EMPLOYMENT,
-                month, person, lookup(seedRates(), month.atEndOfMonth()), null))
-                .isInstanceOf(SocialInsuranceCalculator.MissingRateException.class);
+                month, person, key -> "EMPLOYMENT_PREMIUM_TRUNC_UNIT".equals(key)
+                        ? Optional.empty() : rates.apply(key), STABILITY_30))
+                .isInstanceOf(SocialInsuranceCalculator.MissingRateException.class)
+                .hasMessageContaining("EMPLOYMENT_PREMIUM_TRUNC_UNIT");
+    }
+
+    @Test
+    void 규모_구간이_없어도_양측_실업급여는_계산한다() throws IOException {
+        // #487 고용산재보험료징수법 제13조제4항제1호에 따라 고용안정분은 사업주만 부담한다.
+        YearMonth month = YearMonth.of(2026, 1);
+        var person = new SocialInsuranceCalculator.Person(2_000_000, LocalDate.of(2023, 1, 1), null,
+                LocalDate.of(1990, 1, 1), 9600, null);
+        var p = SocialInsuranceCalculator.calculate(SocialInsuranceCalculator.Kind.EMPLOYMENT, month, person,
+                withTestUnit(seedRates(), month.atEndOfMonth()), null);
+        assertThat(p.employee()).isEqualTo(18_000L);
+        assertThat(p.employer()).isEqualTo(18_000L);
+        assertThat(p.basis()).contains("고용안정·직업능력개발 미포함");
     }
 
     @Test
