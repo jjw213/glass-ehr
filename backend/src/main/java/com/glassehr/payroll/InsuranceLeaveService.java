@@ -126,8 +126,12 @@ public class InsuranceLeaveService {
     @Transactional
     public Row update(AuthUser user, long id, LeaveRequest req) {
         String enterCd = user.enterCd();
-        Row cur = store.find(enterCd, id).orElseThrow(InsuranceLeaveService::notFound);
-        lockEmp(enterCd, cur.empId());
+        Row before = store.find(enterCd, id).orElseThrow(InsuranceLeaveService::notFound);
+        Row cur = lockAndReload(enterCd, before);
+        // 수정 요청에는 이전 종료일도 들어 있으므로 대기 중 변경된 행을 덮어쓰지 않는다.
+        if (!before.equals(cur)) {
+            throw PayrollInputException.conflict("휴직 처리가 변경됐어요. 새로 고침 후 다시 수정해 주세요");
+        }
         Row base = new Row(cur.leaveId(), cur.empId(), cur.empNo(), cur.empName(), cur.insurance(), cur.leaveKind(),
                 cur.startDate(), cur.endDate(), cur.plannedEndDate(), cur.reportDate(), cur.reduction(),
                 "PROPOSED".equals(cur.status()) ? "ACTIVE" : cur.status(), cur.memo(), cur.sourceApptId(),
@@ -142,8 +146,8 @@ public class InsuranceLeaveService {
     @Transactional
     public Row accept(AuthUser user, long id) {
         String enterCd = user.enterCd();
-        Row cur = store.find(enterCd, id).orElseThrow(InsuranceLeaveService::notFound);
-        lockEmp(enterCd, cur.empId());
+        Row proposal = store.find(enterCd, id).orElseThrow(InsuranceLeaveService::notFound);
+        Row cur = lockAndReload(enterCd, proposal);
         if (!"PROPOSED".equals(cur.status())) {
             throw PayrollInputException.conflict("제안 상태인 휴직 처리만 적용할 수 있어요");
         }
@@ -326,6 +330,11 @@ public class InsuranceLeaveService {
         if (clash) {
             throw PayrollInputException.conflict("같은 보험의 휴직 처리 기간이 겹쳐요");
         }
+    }
+
+    private Row lockAndReload(String enterCd, Row row) {
+        lockEmp(enterCd, row.empId());
+        return store.find(enterCd, row.leaveId()).orElseThrow(InsuranceLeaveService::notFound);
     }
 
     private void requireEmp(String enterCd, long empId) {

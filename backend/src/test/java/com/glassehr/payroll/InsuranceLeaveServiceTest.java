@@ -203,15 +203,54 @@ class InsuranceLeaveServiceTest {
                 .containsExactly("HEALTH", "EMPLOYMENT", "INDUSTRIAL_ACCIDENT");
     }
 
+    private void returnDuringLock(LocalDate back) {
+        org.mockito.Mockito.doAnswer(call -> {
+            returnOn(200L, back);
+            return null;
+        }).when(empInfo).lockEmployee(ENTER, EMP);
+    }
+
+    @Test
+    void 잠금_대기_중_취소된_제안은_적용할_수_없다() {
+        mode(2);
+        leave(100L);
+        long id = row("HEALTH").leaveId();
+        returnDuringLock(START);
+        assertThatThrownBy(() -> service.accept(user, id)).isInstanceOf(PayrollInputException.class);
+        assertThat(row("HEALTH").status()).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void 제안_적용은_잠금_대기_중_확정된_복직을_보존한다() {
+        mode(2);
+        leave(100L);
+        LocalDate back = START.plusMonths(2);
+        returnDuringLock(back);
+        Row result = service.accept(user, row("HEALTH").leaveId());
+        assertThat(result.status()).isEqualTo("ACTIVE");
+        assertThat(result.endDate()).isEqualTo(back.minusDays(1));
+        assertThat(result.endedByApptId()).isEqualTo(200L);
+    }
+
+    @Test
+    void 잠금_대기_중_복직하면_이전_종료일로_수정할_수_없다() {
+        mode(2);
+        leave(100L);
+        Row old = row("HEALTH");
+        LocalDate back = START.plusMonths(2);
+        returnDuringLock(back);
+        LeaveRequest req = new LeaveRequest("HEALTH", old.leaveKind(), START, old.endDate(), null, true, "확인");
+        assertThatThrownBy(() -> service.update(user, old.leaveId(), req)).isInstanceOf(PayrollInputException.class);
+        assertThat(row("HEALTH").endDate()).isEqualTo(back.minusDays(1));
+        assertThat(row("HEALTH").status()).isEqualTo("PROPOSED");
+    }
+
     @Test
     void 신고일_입력은_잠금_대기_중_확정된_복직을_보존한다() {
         leave(100L);
         long id = row("HEALTH").leaveId();
         LocalDate back = START.plusMonths(2);
-        org.mockito.Mockito.doAnswer(call -> {
-            returnOn(200L, back);
-            return null;
-        }).when(empInfo).lockEmployee(ENTER, EMP);
+        returnDuringLock(back);
         Row result = service.report(user, new ReportRequest(List.of(id), START)).get(0);
         assertThat(result.reportDate()).isEqualTo(START);
         assertThat(result.endDate()).isEqualTo(back.minusDays(1));
