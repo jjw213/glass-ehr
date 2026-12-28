@@ -179,6 +179,11 @@ public class SocialInsuranceAdminService {
         if (req.value() == null || req.value().signum() < 0 || req.value().stripTrailingZeros().scale() > 6) {
             throw PayrollInputException.badRequest("값은 0 이상, 소수 여섯째 자리까지 써 주세요");
         }
+        if ((code.endsWith("_LOSS_LOOKBACK_DAYS") || code.endsWith("_ACQUIRE_MONTH_DAY")
+                || code.endsWith("_AGE") || code.endsWith("_CONTINUOUS_MONTHS"))
+                && req.value().stripTrailingZeros().scale() > 0) {
+            throw PayrollInputException.badRequest("일수·취득일·나이·개월 수는 정수로 넣어 주세요");
+        }
         if (code.endsWith("_TRUNC_UNIT") && req.value().signum() == 0) {
             throw PayrollInputException.badRequest("끝수 처리 단위는 0보다 커야 해요");
         }

@@ -109,6 +109,17 @@ class SocialInsuranceAdminServiceTest {
     }
 
     @Test
+    void 날짜와_나이_계산에_쓰는_임시_기준값은_소수를_거부한다() {
+        for (String code : List.of("employment_loss_lookback_days", "HEALTH_ACQUIRE_MONTH_DAY",
+                "NATIONAL_PENSION_MAX_AGE", "EMPLOYMENT_UNEMPLOYMENT_EXEMPT_AGE", "EMPLOYMENT_CONTINUOUS_MONTHS")) {
+            var request = new SocialInsuranceAdminService.OverrideRequest(code, new BigDecimal("0.5"),
+                    LocalDate.of(2027, 1, 1), null, "공단 안내");
+            assertThatThrownBy(() -> service.addOverride(user, request))
+                    .isInstanceOf(PayrollInputException.class).hasMessageContaining("정수");
+        }
+    }
+
+    @Test
     void 끝수_처리_단위는_0을_거부한다() {
         for (String code : List.of("industrial_accident_premium_trunc_unit", "NATIONAL_PENSION_BASE_TRUNC_UNIT")) {
             var request = new SocialInsuranceAdminService.OverrideRequest(code, new BigDecimal("0.00"),
