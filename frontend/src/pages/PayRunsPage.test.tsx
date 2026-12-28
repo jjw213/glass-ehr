@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addMonths, createMockPayRunApi, monthEnd, validatePayRun, type PayRunSave } from '../api/payRuns';
+import { addMonths, createMockPayRunApi, monthEnd, validatePayRun, autoRunName, type PayRunSave } from '../api/payRuns';
 import { navGroupsFor } from '../nav';
 import { PayRunManager } from './PayRunsPage';
 
@@ -35,6 +35,10 @@ describe('급여 차수 메뉴·검사', () => {
     expect(validatePayRun(save({ payMonth: '2099-02' }), '2099-03')).toContain('급여 시작 귀속월');
     expect(validatePayRun(save({ calcMode: 'EXTERNAL' }), null)).toContain('외부 결과 확정');
     expect(validatePayRun(save({ runName: '  ' }), null)).toContain('차수 이름');
+    // 새 차수는 이름을 비우면 귀속월·종류·순번으로 만든다
+    expect(validatePayRun(save({ runName: '  ' }), null, true)).toBeNull();
+    expect(autoRunName('2026-11', 'REGULAR')).toBe('11월 정기 급여 1차');
+    expect(autoRunName('2026-01', 'BONUS', 2)).toBe('1월 상여 2차');
     expect(validatePayRun(save({ payDate: '' }), null)).toContain('지급일');
   });
 });
@@ -82,6 +86,9 @@ describe('PayRunManager', () => {
     const api = createMockPayRunApi();
     await api.saveSetting({ startMonth: '2099-01' });
     const run = await api.create(save());
+    // 정기 차수는 계산 결과 없이 계산 단계로 넘어가지 않는다
+    await expect(api.advance(run.runId, 'INPUT')).rejects.toThrow('먼저 계산해 주세요');
+    await api.calculate(run.runId);
     await api.advance(run.runId, 'INPUT');
     await api.advance(run.runId, 'CALCULATED');
     await expect(api.update(run.runId, save({ runName: '바꿈' }))).rejects.toThrow('고칠 수 없어요');
@@ -119,9 +126,13 @@ describe('PayRunManager', () => {
     await flush();
     act(() => button(rows(host)[0], '열기')!.click());
     await flush();
-    await act(async () => button(host, '지급 항목 계산')!.click());
+    // 입력 단계: 계산과 단계 진행이 '계산하기' 하나
+    expect(button(host, '지급 항목 계산')).toBeUndefined();
+    expect(button(host, '계산(으)로 진행')).toBeUndefined();
+    await act(async () => button(host, '계산하기')!.click());
     await flush();
-    expect(toast).toHaveBeenCalledWith('지급 항목을 계산했어요');
+    expect(toast).toHaveBeenCalledWith('계산했어요');
+    expect(host.textContent).toContain('계산 (현재)');
     expect(host.textContent).toContain('2명 · 경고 1건');
     // 목록은 사원별 한 줄(지급·공제·실지급), 항목·근거·경고는 상세에서
     const list = host.querySelector('[aria-label="계산 결과"]')!;
@@ -147,8 +158,8 @@ describe('PayRunManager', () => {
     act(() => button(warned as HTMLElement, '접기')!.click());
     expect(list.querySelector('.pay-result__detail')).toBeNull();
     expect(button(host, '다시 계산')).toBeDefined();
+    expect(button(host, '확정(으)로 진행')).toBeDefined();
 
-    await api.advance(run.runId, 'INPUT');
     await api.advance(run.runId, 'CALCULATED');
     await expect(api.calculate(run.runId)).rejects.toThrow('다시 계산할 수 없어요');
     act(() => button(rows(host)[0], '열기')!.click());
@@ -160,12 +171,13 @@ describe('PayRunManager', () => {
   it('계산 결과 탭에서 명단을 다시 불러오면 지워진 이전 계산 결과를 계속 보이지 않는다', async () => {
     const api = createMockPayRunApi();
     await api.saveSetting({ startMonth: '2099-01' });
-    await api.create(save());
+    const run = await api.create(save());
+    await api.calculate(run.runId);
     act(() => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
     await flush();
     act(() => button(rows(host)[0], '열기')!.click());
     await flush();
-    await act(async () => button(host, '지급 항목 계산')!.click());
+    act(() => button(host, '계산 결과')!.click());
     await flush();
     expect(host.querySelector('[aria-label="계산 결과"]')).not.toBeNull();
     await act(async () => button(host, '명단 다시 불러오기')!.click());

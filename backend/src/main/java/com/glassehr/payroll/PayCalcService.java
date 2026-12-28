@@ -261,7 +261,7 @@ public class PayCalcService {
         Map<String, Optional<BigDecimal>> rateCache = new HashMap<>();
         Map<String, String> nameCache = new HashMap<>();
         Function<String, String> keyName = key -> nameCache.computeIfAbsent(key,
-                k -> legalRates.itemName(k).orElse("등록되지 않은 기준값"));
+                k -> legalRates.itemName(k).orElseGet(() -> SocialInsuranceCalculator.label(k) + " — 법령 데이터 미등록"));
         Function<String, Optional<BigDecimal>> insRates = key -> rateCache.computeIfAbsent(key,
                 k -> legalRates.findEffective(k, day).map(LegalRateRow::rateValue));
         // 산재보험(2026-12-27): 사원의 사업장 요율(귀속월 말일 기준, 4대보험 관리에서 회사가 넣은 값)
