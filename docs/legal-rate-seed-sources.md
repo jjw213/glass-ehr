@@ -3,7 +3,9 @@
 ## 고용·산재보험 끝수와 고용보험 상실월 (2026-12-28)
 
 - **확인** (2026-12-28) — [고용보험법 제14조제1항제3호](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1029337845)에 따라 근로자가 이직하면 이직일 다음 날 피보험자격을 상실한다. 이직에 따른 상실일에서 1일을 빼면 이직일이 된다.
-- **미확인** — [고용산재보험료징수법 제16조의4 본문·단서 및 제1호~제3호](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1017485369)(2026-12-28 확인)는 신규 고용·전근·휴직 등 종료 시 산정 시작월을 정한다. [근로복지공단 안내](https://www.comwel.or.kr/comwel/paym/empl/noti/mont.jsp)에 나온 퇴직월 부과와 2024-01-01부터의 적용 근거를 법령 원문과 부칙에서 확인하지 못해 `EMPLOYMENT_LOSS_LOOKBACK_DAYS`를 시드에서 제외했다.
+- **확인** (2026-12-28) — [고용산재보험료징수법 일부개정법률 제19209호 부칙 제1조제2호·제2조](https://law.go.kr/LSW/lsRvsDocListP.do?chrClsCd=010102&lsId=009589)에 따라 제16조의4 개정규정은 2024-01-01 시행되며 2024년 1월 보험료분부터 적용한다. 2023년 12월분은 적용 전이다. [제16조의4 본문·단서 및 제1호~제3호](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1017485369)는 신규 고용·전근·휴직 등 종료 시 산정 시작월을 정한다.
+- **상실일 역산 사례** (고용보험법 제14조제1항제3호, 위 링크, 2026-12-28 확인) — 이직에 따른 상실일이 2024-01-01이면 이직일은 2023-12-31, 2024-03-01이면 2024-02-29, 2024-03-02이면 2024-03-01이다.
+- **미확인** — [근로복지공단 안내](https://www.comwel.or.kr/comwel/paym/empl/noti/mont.jsp)에 나온 퇴직월까지 부과하는 기준을 위 조문과 부칙만으로는 확인할 수 없어 `EMPLOYMENT_LOSS_LOOKBACK_DAYS`를 시드에서 제외했다.
 
 - **미확인** — 고용보험과 산재보험의 끝수 단위(`EMPLOYMENT_PREMIUM_TRUNC_UNIT`, `INDUSTRIAL_ACCIDENT_PREMIUM_TRUNC_UNIT`)와 적용 기간은 국가법령정보센터·고용노동부 원문으로 확인하지 못해 시드에서 제외했다. 사업주 부담분의 항목별 절사 여부도 미확인이다.
 
