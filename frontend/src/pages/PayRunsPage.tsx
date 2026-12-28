@@ -3,6 +3,7 @@ import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead, Segmented, ToggleLine } from '../components/ui';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { PayOpeningCard } from '../components/PayOpeningCard';
+import { PayLedgerPanel } from '../components/PayLedgerPanel';
 import { PayResultList } from '../components/PayResultList';
 import { payOpeningApi } from '../api/payOpening';
 import {
@@ -46,7 +47,7 @@ export function PayRunsPage() {
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-const TABS = ['대상자', '점검', '계산 결과', '단계 이력'] as const;
+const TABS = ['대상자', '점검', '계산 결과', '급여대장', '단계 이력'] as const;
 type Tab = typeof TABS[number];
 const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
@@ -337,6 +338,8 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
                 <PayResultList results={calc.results} targets={s.targets} showNotes={showNotes} />
               </div>
             ))}
+            {/* #420: 급여대장(사원 × 항목, 합계·점검·확정본). 탭을 열 때만 불러온다(금액 조회 로그). */}
+            {tab === '급여대장' && <PayLedgerPanel api={api} runId={s.runId} reloadKey={calcReload} toast={toast} />}
             {tab === '단계 이력' && (s.history.length === 0 ? <p className="muted code-empty">아직 단계를 바꾼 적이 없어요</p> : (
               <div className="table-wrap">
                 <table className="code-table table--cards" aria-label="단계 이력">

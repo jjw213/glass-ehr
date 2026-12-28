@@ -169,6 +169,20 @@ class ApprovalScreenPermissionTest {
     }
 
     @Test
+    void 급여대장_조회와_내려받기는_PAYROLL_CLOSE_와_급여_차수_화면_권한이_있어야_한다() throws Exception {
+        // #420: 권한 없는 사용자는 급여대장·엑셀 내려받기를 못 한다.
+        com.glassehr.payroll.PayRunController c = new com.glassehr.payroll.PayRunController(null, null, null, null);
+        AuthUser ok = user(Map.of("payRuns", VIEW));
+        assertThat(call(ok, c, "ledger", "GET")).isEqualTo(200);
+        assertThat(call(ok, c, "exportLedger", "GET")).isEqualTo(200);
+        for (AuthUser denied : Set.of(user(Set.of(Permission.EMP_READ_ALL), Map.of("payRuns", ALL)),
+                user(Map.of("payrollInputs", ALL)), user(Set.of(), Map.of()))) {
+            assertThat(call(denied, c, "ledger", "GET")).isEqualTo(403);
+            assertThat(call(denied, c, "exportLedger", "GET")).isEqualTo(403);
+        }
+    }
+
+    @Test
     void 메시지는_조회로_대화를_보고_보내기_읽음은_저장_권한() throws Exception {
         MessageController c = new MessageController(null);
         AuthUser view = user(Set.of(), Map.of("messages", VIEW));

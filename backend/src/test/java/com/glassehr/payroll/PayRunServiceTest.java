@@ -50,6 +50,7 @@ class PayRunServiceTest {
     private WorkPeriodService workPeriods;
     private WorkPeriodGuard guard;
     private final PayrollInputStore inputs = mock(PayrollInputStore.class);
+    private final PayLedgerService ledger = mock(PayLedgerService.class);
     private TargetEvaluator targets;
     private EmployeeRepository employees;
     private AppointmentService appointments;
@@ -67,7 +68,7 @@ class PayRunServiceTest {
         targets = mock(TargetEvaluator.class);
         employees = mock(EmployeeRepository.class);
         appointments = mock(AppointmentService.class);
-        service = new PayRunService(store, workPeriods, guard, targets, employees, appointments, inputs);
+        service = new PayRunService(store, workPeriods, guard, targets, employees, appointments, inputs, ledger);
         user = mock(AuthUser.class);
         when(user.enterCd()).thenReturn(ENTER);
         when(user.loginId()).thenReturn("pay1");

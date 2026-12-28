@@ -6,6 +6,7 @@
 import { call } from './http';
 import type { TargetRule } from './targetRules';
 import { ApiError } from './types';
+import { download, type DownloadedFile } from './employeeImport';
 
 export type RunKind = 'REGULAR' | 'BONUS' | 'OTHER';
 export type CalcMode = 'INTERNAL' | 'EXTERNAL';
@@ -83,6 +84,35 @@ export interface CalcResult {
   noteCount?: number;
 }
 /** 지급 항목을 계산할 수 있는 단계(서버 PayCalcService.CALCULABLE). 확정 뒤에는 서버가 409 로 거부한다. */
+/** 급여대장(#420). 확정·지급 차수는 확정본(그때 이름·부서·항목 이름), 그 전은 계산 결과로 만든다. */
+export type LedgerKind = 'PAY' | 'DEDUCT' | 'EMPLOYER';
+export interface LedgerColumn { kind: LedgerKind; itemCode: string; itemName: string }
+export interface LedgerLine { kind: LedgerKind; itemCode: string; itemName: string; amount: number; quantity: number | null; basis: string | null }
+export interface LedgerRow {
+  empId: number; empNo: string; empName: string; siteName: string | null; deptId: number | null; deptName: string | null;
+  workDays: number | null; workMinutes: number | null; overtimeMin: number | null; nightMin: number | null; holidayMin: number | null;
+  gross: number; deductionTotal: number; net: number; employerAmount: number; prevGross: number | null; prevNet: number | null;
+  lines: LedgerLine[];
+}
+export interface LedgerTotals {
+  empCount: number; gross: number; deduction: number; net: number; employer: number; laborCost: number;
+  prevGross: number | null; prevNet: number | null; columns: (LedgerColumn & { amount: number })[];
+}
+export interface PayLedger {
+  runId: number; payMonth: string; runName: string; stage: RunStage; confirmed: boolean; confirmNo: number | null;
+  confirmedAt: string | null; confirmedBy: string | null; prevRunId: number | null; prevPayMonth: string | null;
+  columns: LedgerColumn[]; rows: LedgerRow[]; totals: LedgerTotals; checks: RunCheck[];
+}
+export interface LedgerFilter { deptId?: number; empId?: number }
+
+function ledgerQuery(f: LedgerFilter = {}) {
+  const q = new URLSearchParams();
+  if (f.deptId != null) q.set('deptId', String(f.deptId));
+  if (f.empId != null) q.set('empId', String(f.empId));
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
 export const CALCULABLE: RunStage[] = ['INPUT', 'CALCULATED'];
 
 /** 저장 전 검사(서버 PayRunService 와 같은 기준). 통과하면 null, 아니면 문구. */
@@ -123,6 +153,9 @@ export interface PayRunApi {
   saveSetting(s: PaySetting): Promise<PaySetting>;
   calculate(id: number): Promise<CalcResult>;
   results(id: number): Promise<CalcResult>;
+  ledger(id: number, f?: LedgerFilter): Promise<PayLedger>;
+  /** 급여대장 엑셀(CSV) 내려받기. 서버가 다운로드 기록을 남긴다. */
+  exportLedger(id: number, f?: LedgerFilter): Promise<DownloadedFile>;
 }
 
 export const httpPayRunApi: PayRunApi = {
@@ -144,6 +177,8 @@ export const httpPayRunApi: PayRunApi = {
   saveSetting: (s) => call('PUT', '/pay-runs/setting', s),
   calculate: (id) => call('POST', `/pay-runs/${id}/calculate`),
   results: (id) => call('GET', `/pay-runs/${id}/results`),
+  ledger: (id, f) => call('GET', `/pay-runs/${id}/ledger${ledgerQuery(f)}`),
+  exportLedger: (id, f) => download(`/pay-runs/${id}/ledger/export${ledgerQuery(f)}`, `pay-ledger-${id}.csv`),
 };
 
 const STAGES: RunStage[] = ['INPUT', 'CALCULATED', 'CONFIRMED', 'PAID'];
@@ -275,6 +310,30 @@ export function createMockPayRunApi(): PayRunApi {
     async results(id) {
       const r = find(id);
       return structuredClone(calc.get(id) ?? { runId: id, stage: r.stage, calcVersion: null, calculatedAt: null, calculatedBy: null, empCount: 0, warningCount: 0, results: [] });
+    },
+    async ledger(id, f = {}) {
+      // 데모: 계산 결과로만 만든다(확정본 보관·점검은 서버가 한다). 공제·회사 부담은 legal_rate 가 없어 만들지 않는다.
+      const r = find(id);
+      const c = calc.get(id);
+      const columns: LedgerColumn[] = [];
+      const rows: LedgerRow[] = (c?.results ?? []).filter((e) => f.empId == null || e.empId === f.empId).map((e) => {
+        const t = r.targets.find((x) => x.empId === e.empId);
+        const lines: LedgerLine[] = e.lines.map((l) => ({ kind: 'PAY', itemCode: l.itemCode, itemName: l.itemName, amount: l.amount, quantity: l.quantity, basis: l.basis }));
+        lines.forEach((l) => { if (!columns.some((x) => x.itemCode === l.itemCode)) columns.push({ kind: l.kind, itemCode: l.itemCode, itemName: l.itemName }); });
+        return { empId: e.empId, empNo: t?.empNo ?? String(e.empId), empName: t?.name ?? '—', siteName: null, deptId: null, deptName: null,
+          workDays: null, workMinutes: null, overtimeMin: null, nightMin: null, holidayMin: null,
+          gross: e.gross, deductionTotal: 0, net: e.gross, employerAmount: 0, prevGross: null, prevNet: null, lines };
+      });
+      const sum = (g: (x: LedgerRow) => number) => rows.reduce((n, x) => n + g(x), 0);
+      const gross = sum((x) => x.gross);
+      return { runId: id, payMonth: r.payMonth.replace('-', ''), runName: r.runName, stage: r.stage, confirmed: r.stage === 'CONFIRMED' || r.stage === 'PAID',
+        confirmNo: null, confirmedAt: null, confirmedBy: null, prevRunId: null, prevPayMonth: null, columns, rows,
+        totals: { empCount: rows.length, gross, deduction: 0, net: gross, employer: 0, laborCost: gross, prevGross: null, prevNet: null,
+          columns: columns.map((col) => ({ ...col, amount: sum((x) => x.lines.filter((l) => l.itemCode === col.itemCode).reduce((n, l) => n + l.amount, 0)) })) },
+        checks: rows.length === 0 ? [{ code: 'NO_RESULT', level: 'BLOCK', message: '계산 결과가 없어요. 먼저 계산해 주세요' }] : [] };
+    },
+    async exportLedger(id) {
+      return { blob: new Blob(['﻿사번,성명\r\n'], { type: 'text/csv' }), filename: `pay-ledger-${id}.csv` };
     },
   };
 }

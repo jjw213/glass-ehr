@@ -1759,6 +1759,9 @@ fieldset.field > legend { margin-bottom: 7px; }
 .code-table.table--scroll { display: table; overflow: visible; }
 .table--scroll th, .table--scroll td { white-space: nowrap; }
 .table--scroll td.wrap { white-space: normal; min-width: 160px; max-width: 320px; }
+/* 눌러서 상세를 여는 표 행(#420 급여대장) */
+tr.row-click { cursor: pointer; }
+tr.row-click:hover, tr.row-click:focus-visible { background: rgba(255, 255, 255, 0.06); outline: none; }
 /* 급여 차수 단계 흐름(입력 › 계산 › 확정 › 지급, 2026-12-27): 목록 번호를 숨기고 단계 사이에 › */
 .stage-flow { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 6px; }
 .stage-flow > li { display: flex; align-items: center; gap: 6px; }
