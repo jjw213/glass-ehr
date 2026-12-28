@@ -106,7 +106,7 @@ public class InsuranceLeaveService {
     long insertManual(String enterCd, long empId, LeaveRequest req, String actor) {
         lockEmp(enterCd, empId);
         Row r = valid(new Row(0L, empId, null, null, null, null, null, null, null, null, false, "ACTIVE", null, null,
-                null, false), req);
+                null, false, null), req);
         noOverlap(enterCd, r);
         return store.insert(enterCd, r, actor);
     }
@@ -115,7 +115,7 @@ public class InsuranceLeaveService {
     String checkManual(long empId, LeaveRequest req) {
         try {
             valid(new Row(0L, empId, null, null, null, null, null, null, null, null, false, "ACTIVE", null, null, null,
-                    false), req);
+                    false, null), req);
             return null;
         } catch (PayrollInputException e) {
             return e.getMessage();
@@ -135,7 +135,7 @@ public class InsuranceLeaveService {
         Row base = new Row(cur.leaveId(), cur.empId(), cur.empNo(), cur.empName(), cur.insurance(), cur.leaveKind(),
                 cur.startDate(), cur.endDate(), cur.plannedEndDate(), cur.reportDate(), cur.reduction(),
                 "PROPOSED".equals(cur.status()) ? "ACTIVE" : cur.status(), cur.memo(), cur.sourceApptId(),
-                cur.endedByApptId(), cur.sourceApptId() != null);
+                cur.endedByApptId(), cur.sourceApptId() != null, cur.preReturnStatus());
         Row r = valid(base, req);
         noOverlap(enterCd, r);
         store.update(enterCd, r, user.loginId());
@@ -218,7 +218,7 @@ public class InsuranceLeaveService {
                     if (!r.edited()) {
                         // 복직으로 줄였거나(종료일) 없앤(CANCELLED) 것을 발령의 휴직 종료 예정일로 되돌린다
                         Row restored = withEnd(r, r.plannedEndDate(), null,
-                                "CANCELLED".equals(r.status()) ? reopenStatus(ev, r) : r.status());
+                                r.preReturnStatus() != null ? r.preReturnStatus() : r.status());
                         noOverlap(ev.enterCd(), restored);
                         store.update(ev.enterCd(), restored, actor);
                     }
@@ -251,7 +251,7 @@ public class InsuranceLeaveService {
             }
             store.insert(ev.enterCd(), new Row(0L, ev.empId(), null, null, ins, ev.leaveKind(), ev.leaveStart(),
                     ev.leaveEnd(), ev.leaveEnd(), null, parental && "HEALTH".equals(ins), status, null, ev.apptId(), null,
-                    false), actor);
+                    false, null), actor);
         }
     }
 
@@ -275,11 +275,6 @@ public class InsuranceLeaveService {
                 store.update(ev.enterCd(), withEnd(r, lastDay, ev.apptId(), r.status()), actor);
             }
         }
-    }
-
-    /** 복직 취소로 되살릴 때 원래 상태(설정이 제안이면 PROPOSED, 아니면 ACTIVE). */
-    private String reopenStatus(AppointmentEvent ev, Row r) {
-        return mode(ev.enterCd(), r.startDate()) == MODE_PROPOSE ? "PROPOSED" : "ACTIVE";
     }
 
     private String processType(String enterCd, String code) {
@@ -317,7 +312,7 @@ public class InsuranceLeaveService {
         }
         return new Row(base.leaveId(), base.empId(), base.empNo(), base.empName(), r.insurance(), kind, r.startDate(),
                 r.endDate(), base.plannedEndDate(), r.reportDate(), reduction, base.status(), memo, base.sourceApptId(),
-                base.endedByApptId(), base.edited());
+                base.endedByApptId(), base.edited(), base.preReturnStatus());
     }
 
     private void noOverlap(String enterCd, Row r) {
@@ -349,19 +344,19 @@ public class InsuranceLeaveService {
     private static Row withStatus(Row r, String status) {
         return new Row(r.leaveId(), r.empId(), r.empNo(), r.empName(), r.insurance(), r.leaveKind(), r.startDate(),
                 r.endDate(), r.plannedEndDate(), r.reportDate(), r.reduction(), status, r.memo(), r.sourceApptId(),
-                r.endedByApptId(), r.edited());
+                r.endedByApptId(), r.edited(), r.preReturnStatus());
     }
 
     private static Row withEnd(Row r, LocalDate end, Long endedBy, String status) {
         return new Row(r.leaveId(), r.empId(), r.empNo(), r.empName(), r.insurance(), r.leaveKind(), r.startDate(), end,
                 r.plannedEndDate(), r.reportDate(), r.reduction(), status, r.memo(), r.sourceApptId(), endedBy,
-                r.edited());
+                r.edited(), endedBy != null && "CANCELLED".equals(status) ? r.status() : null);
     }
 
     private static Row withReport(Row r, LocalDate reportDate) {
         return new Row(r.leaveId(), r.empId(), r.empNo(), r.empName(), r.insurance(), r.leaveKind(), r.startDate(),
                 r.endDate(), r.plannedEndDate(), reportDate, r.reduction(), r.status(), r.memo(), r.sourceApptId(),
-                r.endedByApptId(), r.edited());
+                r.endedByApptId(), r.edited(), r.preReturnStatus());
     }
 
     private static String blankToNull(String s) {

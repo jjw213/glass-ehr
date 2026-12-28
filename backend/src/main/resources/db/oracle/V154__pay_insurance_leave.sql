@@ -26,6 +26,9 @@ CREATE TABLE pay_insurance_leave (
         CONSTRAINT ck_pay_ins_leave_reduction CHECK (reduction_yn IN ('Y', 'N')),
     status            VARCHAR2(10 CHAR)   DEFAULT 'ACTIVE' NOT NULL
         CONSTRAINT ck_pay_ins_leave_status CHECK (status IN ('ACTIVE', 'PROPOSED', 'CANCELLED')),
+    -- 복직으로 기간 전체가 취소될 때만 직전 상태를 보관한다.
+    pre_return_status VARCHAR2(10 CHAR)
+        CONSTRAINT ck_pay_ins_leave_pre_return CHECK (pre_return_status IN ('ACTIVE', 'PROPOSED')),
     memo              VARCHAR2(200 CHAR),
     source_appt_id    NUMBER(15),
     ended_by_appt_id  NUMBER(15),

@@ -98,7 +98,7 @@ class InsuranceLeaveServiceTest {
         private static Row copy(Row r, long id) {
             return new Row(id, r.empId(), "N" + r.empId(), "사원", r.insurance(), r.leaveKind(), r.startDate(),
                     r.endDate(), r.plannedEndDate(), r.reportDate(), r.reduction(), r.status(), r.memo(),
-                    r.sourceApptId(), r.endedByApptId(), r.edited());
+                    r.sourceApptId(), r.endedByApptId(), r.edited(), r.preReturnStatus());
         }
     }
 
@@ -295,6 +295,24 @@ class InsuranceLeaveServiceTest {
         service.onAppointmentConfirmed(new AppointmentEvent(ENTER, EMP, "RETURN", 201L, 200L, START, null, null, null),
                 "APPT");
         assertThat(store.list(ENTER, EMP, false)).allMatch(r -> "ACTIVE".equals(r.status()) && END.equals(r.endDate()));
+    }
+
+    @Test
+    void 복직_취소하면_보험별로_제안_적용_여부를_복원한다() {
+        mode(2);
+        leave(100L);
+        service.accept(user, row("HEALTH").leaveId());
+        for (LocalDate day : List.of(START, START.minusDays(1))) {
+            returnOn(200L, day);
+            assertThat(store.list(ENTER, EMP, false)).allMatch(r -> "CANCELLED".equals(r.status()));
+            service.onAppointmentConfirmed(
+                    new AppointmentEvent(ENTER, EMP, "RETURN", 201L, 200L, day, null, null, null), "APPT");
+            assertThat(store.list(ENTER, EMP, false)).hasSize(4).allSatisfy(r -> {
+                assertThat(r.status()).isEqualTo("HEALTH".equals(r.insurance()) ? "ACTIVE" : "PROPOSED");
+                assertThat(r.preReturnStatus()).isNull();
+                assertThat(r.endedByApptId()).isNull();
+            });
+        }
     }
 
     @Test
