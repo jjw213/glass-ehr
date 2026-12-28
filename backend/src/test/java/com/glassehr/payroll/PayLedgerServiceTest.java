@@ -82,7 +82,7 @@ class PayLedgerServiceTest {
         when(legalRates.findEffective(eq(PayLedgerService.MINIMUM_WAGE_HOURLY), any()))
                 .thenReturn(Optional.of(new LegalRateRow(PayLedgerService.MINIMUM_WAGE_HOURLY,
                         LocalDate.of(2099, 1, 1), null, BigDecimal.valueOf(5_000), "KRW", "시험용", null)));
-        when(settings.value(ENTER, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, PAY_DATE)).thenReturn(12_000);
+        when(settings.value(ENTER, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, YearMonth.from(PAY_DATE).atEndOfMonth())).thenReturn(12_000);
         when(settings.value(ENTER, EnterSettingKey.PAY_LEDGER_DIFF_PCT, PAY_DATE)).thenReturn(30);
         when(calc.warnings(anyString(), anyLong())).thenReturn(List.of());
         // 사원1: 지급 3,000,000 + 100,000(비과세), 공제 보험 150,000 + 소득세 50,000 + 지방세 5,000, 회사 부담 160,000
@@ -94,6 +94,25 @@ class PayLedgerServiceTest {
                 payItem(2L, "BASE", "기본급", 2_000_000, "월 기본급")));
         when(calc.insurances(ENTER, 7L)).thenReturn(List.of(
                 ins(1L, "NATIONAL_PENSION", 150_000, 160_000), ins(2L, "NATIONAL_PENSION", 100_000, 110_000)));
+    }
+
+    @Test
+    void 일반_공제를_사원별로_합산하고_음수_실지급이면_필터와_무관하게_확정을_막는다() {
+        Run run = run("CALCULATED");
+        when(runs.find(ENTER, 7L)).thenReturn(Optional.of(run));
+        when(calc.deductions(ENTER, 7L)).thenReturn(List.of(
+                new PayCalcStore.DeductRow(1L, "FEE", "회비", 3_000_000, "고정 공제", List.of())));
+
+        Ledger ledger = service.ledger(user, 7L, null, null);
+        assertThat(ledger.rows()).extracting(PayLedgerService.Row::net).containsExactly(-105_000L, 1_878_000L);
+        assertThat(ledger.totals().deduction()).isEqualTo(3_327_000);
+        assertThat(PayLedgerService.csv(ledger)).contains("회비", "-105000");
+        assertThat(message(ledger, "NEGATIVE_NET")).contains("E001");
+        for (Ledger filtered : List.of(service.ledger(user, 7L, 20L, null),
+                service.ledger(user, 7L, null, 99L))) {
+            assertThat(message(filtered, "NEGATIVE_NET")).contains("1명").doesNotContain("E001", "가짜김");
+        }
+        assertThatThrownBy(() -> service.confirm(ENTER, run, "pay1")).isInstanceOf(PayrollInputException.class);
     }
 
     @Test
@@ -243,7 +262,9 @@ class PayLedgerServiceTest {
             LocalDate payDate = YearMonth.from(base).plusMonths(1).atDay(10);
             when(runs.find(ENTER, 7L)).thenReturn(Optional.of(new Run(7L, YearMonth.from(base), 1, "REGULAR", "정기",
                     payDate, "AUTO", "CALCULATED", null, null)));
-            when(settings.value(ENTER, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, payDate)).thenReturn(12_000);
+            when(settings.value(ENTER, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, payDate)).thenReturn(10_000);
+            when(settings.value(ENTER, EnterSettingKey.PAY_MONTHLY_STD_MINUTES,
+                    YearMonth.from(base).atEndOfMonth())).thenReturn(12_000);
             when(settings.value(ENTER, EnterSettingKey.PAY_LEDGER_DIFF_PCT, payDate)).thenReturn(30);
             // 월 기준시간 12,000분(200시간): 사원1은 시간급과 같은 금액(미달 아님), 사원2는 1원 낮은 시간급
             long same = hourly * 200;

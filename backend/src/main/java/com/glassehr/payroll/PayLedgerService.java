@@ -204,7 +204,9 @@ public class PayLedgerService {
                 .mapToLong(Long::longValue).sum();
         Totals totals = new Totals(rows.size(), gross, deduction, gross - deduction, employer, gross + employer,
                 prevGross, prevNet, colTotals);
-        List<Check> checks = head.isPresent() ? List.of() : checks(enterCd, run, s, prev);
+        // 점검은 차수 전체에 적용하되 필터 조회에서는 조회 로그 밖의 사원을 식별할 수 없게 한다.
+        List<Check> checks = head.isPresent() ? List.of()
+                : checks(enterCd, run, s, prev, deptId != null || empId != null);
         return new Ledger(run.runId(), run.payMonth().format(PayRunStore.YYYYMM), run.runKind(), run.runName(),
                 run.payDate(), run.stage(), head.isPresent(), head.map(Head::confirmNo).orElse(null),
                 head.map(Head::confirmedAt).orElse(null), head.map(Head::confirmedBy).orElse(null),
@@ -226,6 +228,8 @@ public class PayLedgerService {
         List<ResultRow> results = calc.results(enterCd, run.runId());
         Map<Long, List<ItemRow>> itemRows = calc.items(enterCd, run.runId()).stream()
                 .collect(Collectors.groupingBy(ItemRow::empId, LinkedHashMap::new, Collectors.toList()));
+        Map<Long, List<PayCalcStore.DeductRow>> deductions = calc.deductions(enterCd, run.runId()).stream()
+                .collect(Collectors.groupingBy(PayCalcStore.DeductRow::empId));
         Map<Long, List<InsuranceRow>> insRows = calc.insurances(enterCd, run.runId()).stream()
                 .collect(Collectors.groupingBy(InsuranceRow::empId, LinkedHashMap::new, Collectors.toList()));
         Map<Long, Employee> emps = employees.findByEnterCdOrderByEmpNoAsc(enterCd).stream()
@@ -248,6 +252,9 @@ public class PayLedgerService {
             for (ItemRow i : itemRows.getOrDefault(r.empId(), List.of())) {
                 mine.add(new Line(r.empId(), PAY, i.itemCode(), i.itemName(), i.amount(), i.quantity(),
                         i.basisText()));
+            }
+            for (PayCalcStore.DeductRow d : deductions.getOrDefault(r.empId(), List.of())) {
+                mine.add(new Line(r.empId(), DEDUCT, d.itemCode(), d.itemName(), d.amount(), null, d.basisText()));
             }
             long employer = 0;
             List<InsuranceRow> ins = insRows.getOrDefault(r.empId(), List.of());
@@ -304,7 +311,7 @@ public class PayLedgerService {
                 .map(h -> store.emps(enterCd, h.runId(), h.confirmNo()).stream()
                         .collect(Collectors.toMap(Emp::empId, Function.identity(), (a, b) -> a)))
                 .orElse(Map.of());
-        return checks(enterCd, run, s, prev);
+        return checks(enterCd, run, s, prev, false);
     }
 
     /**
@@ -313,7 +320,7 @@ public class PayLedgerService {
      * 경고(WARN): 최저임금 미달 의심, 지급일에 유효한 계좌 없음(현금 지급도 있어 막지 않음), 지난 정기 차수보다 크게 다름
      * (법인 설정 PAY_LEDGER_DIFF_PCT), 계산 경고가 남은 사원.
      */
-    private List<Check> checks(String enterCd, Run run, Snapshot s, Map<Long, Emp> prev) {
+    private List<Check> checks(String enterCd, Run run, Snapshot s, Map<Long, Emp> prev, boolean countsOnly) {
         List<Check> out = new ArrayList<>();
         if (!"CALCULATED".equals(run.stage()) && !CONFIRMED_STAGES.contains(run.stage())) {
             out.add(new Check("NOT_CALCULATED", BLOCK, "차수가 아직 계산(CALCULATED) 단계가 아니에요"));
@@ -331,22 +338,22 @@ public class PayLedgerService {
         Map<Long, Emp> byId = s.emps.stream().collect(Collectors.toMap(Emp::empId, Function.identity()));
         List<Emp> negative = s.emps.stream().filter(e -> e.net() < 0).toList();
         if (!negative.isEmpty()) {
-            out.add(new Check("NEGATIVE_NET", BLOCK, "실지급이 0 미만인 사원: " + names(negative)));
+            out.add(new Check("NEGATIVE_NET", BLOCK, "실지급이 0 미만인 사원: " + names(negative, countsOnly)));
         }
         List<Emp> noSource = s.lines.stream()
                 .filter(l -> PAY.equals(l.kind()) && l.amount() != 0 && (l.basis() == null || l.basis().isBlank()))
                 .map(l -> byId.get(l.empId())).filter(Objects::nonNull).distinct().toList();
         if (!noSource.isEmpty()) {
-            out.add(new Check("NO_SOURCE", BLOCK, "계산 근거가 없는 지급 항목이 있는 사원: " + names(noSource)));
+            out.add(new Check("NO_SOURCE", BLOCK, "계산 근거가 없는 지급 항목이 있는 사원: " + names(noSource, countsOnly)));
         }
-        minimumWage(enterCd, run, s).ifPresent(out::add);
+        minimumWage(enterCd, run, s, countsOnly).ifPresent(out::add);
         Set<Long> withAccount = empInfo.accounts(enterCd, null).stream().filter(a -> a.covers(run.payDate()))
                 .map(PayEmpInfoStore.Account::empId).collect(Collectors.toSet());
         List<Emp> noAccount = s.emps.stream().filter(e -> !withAccount.contains(e.empId()) && e.net() > 0).toList();
         if (!noAccount.isEmpty()) {
-            out.add(new Check("NO_ACCOUNT", WARN, "지급일에 유효한 지급 계좌가 없는 사원: " + names(noAccount)));
+            out.add(new Check("NO_ACCOUNT", WARN, "지급일에 유효한 지급 계좌가 없는 사원: " + names(noAccount, countsOnly)));
         }
-        diff(enterCd, run, s, prev).ifPresent(out::add);
+        diff(enterCd, run, s, prev, countsOnly).ifPresent(out::add);
         int warned = (int) calc.warnings(enterCd, run.runId()).stream().map(PayCalcStore.WarningRow::empId)
                 .distinct().count();
         if (warned > 0) {
@@ -359,7 +366,7 @@ public class PayLedgerService {
      * 지난 정기 차수(확정본)와 지급 합계 차이가 법인 설정 비율(%)을 넘는 사원. 지난 차수에 없던 사원·지난 지급 0 은 비교하지
      * 않는다. 비율 = |이번 − 지난| × 100 ÷ 지난(BigDecimal, 비교만 하므로 원 단위 처리 없음).
      */
-    private Optional<Check> diff(String enterCd, Run run, Snapshot s, Map<Long, Emp> prev) {
+    private Optional<Check> diff(String enterCd, Run run, Snapshot s, Map<Long, Emp> prev, boolean countsOnly) {
         if (prev.isEmpty()) {
             return Optional.empty();
         }
@@ -380,7 +387,7 @@ public class PayLedgerService {
             return ratio.compareTo(limit) > 0;
         }).toList();
         return big.isEmpty() ? Optional.empty() : Optional.of(new Check("BIG_DIFF", WARN,
-                "지난 정기 차수보다 지급 합계가 " + pct + "% 넘게 다른 사원: " + names(big)));
+                "지난 정기 차수보다 지급 합계가 " + pct + "% 넘게 다른 사원: " + names(big, countsOnly)));
     }
 
     /**
@@ -392,19 +399,19 @@ public class PayLedgerService {
      * 시간급 = 통상임금 항목 합계 × 60 ÷ 월 기준시간(분, 법인 설정 PAY_MONTHLY_STD_MINUTES, 근로기준법 시행령 제6조 제2항
      * 제4호). 월 중 입·퇴사·휴직자는 일할 금액이라 비교하지 않는다.
      */
-    private Optional<Check> minimumWage(String enterCd, Run run, Snapshot s) {
+    private Optional<Check> minimumWage(String enterCd, Run run, Snapshot s, boolean countsOnly) {
         LocalDate day = run.payMonth().atEndOfMonth();
         Optional<BigDecimal> min = legalRates.findEffective(MINIMUM_WAGE_HOURLY, day)
                 .map(r -> r.rateValue());
         Integer std;
         try {
-            std = settings.value(enterCd, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, run.payDate());
+            std = settings.value(enterCd, EnterSettingKey.PAY_MONTHLY_STD_MINUTES, day);
         } catch (EnterSettingMissingException e) {
             std = null;
         }
         if (min.isEmpty() || std == null || std <= 0) {
             return Optional.of(new Check("MIN_WAGE_UNCHECKED", WARN, min.isEmpty()
-                    ? "지급일의 최저임금 기준값이 없어 최저임금 미달을 점검하지 못했어요"
+                    ? "귀속월 말일의 최저임금 기준값이 없어 최저임금 미달을 점검하지 못했어요"
                     : "통상임금 산정 월 기준시간(회사 설정)이 없어 최저임금 미달을 점검하지 못했어요"));
         }
         Set<String> ordinary = items.list(enterCd).stream()
@@ -424,10 +431,13 @@ public class PayLedgerService {
             return hourly.compareTo(min.get()) < 0;
         }).toList();
         return low.isEmpty() ? Optional.empty() : Optional.of(new Check("MIN_WAGE", WARN,
-                "최저임금 미달이 의심되는 사원(통상임금 항목 기준): " + names(low)));
+                "최저임금 미달이 의심되는 사원(통상임금 항목 기준): " + names(low, countsOnly)));
     }
 
-    private static String names(List<Emp> list) {
+    private static String names(List<Emp> list, boolean countsOnly) {
+        if (countsOnly) {
+            return "전체 차수 중 " + list.size() + "명";
+        }
         String head = list.stream().limit(MAX_LISTED).map(e -> e.empNo() + " " + e.empName())
                 .collect(Collectors.joining(", "));
         return list.size() > MAX_LISTED ? head + " 외 " + (list.size() - MAX_LISTED) + "명" : head;
