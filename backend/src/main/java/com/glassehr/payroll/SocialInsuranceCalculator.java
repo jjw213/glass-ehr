@@ -281,10 +281,7 @@ public final class SocialInsuranceCalculator {
         // 고용산재보험료징수법 제13조·제14조·시행령 제12조: 월평균보수 × (근로자 실업급여 / 사업주 실업급여 + 고용안정).
         BigDecimal unit = r.get("EMPLOYMENT_PREMIUM_TRUNC_UNIT");
         long employee = trunc(base.multiply(empRate).divide(HUNDRED), unit).longValueExact();
-        // 사업주 부담은 실업급여분과 고용안정·직업능력개발분을 따로 끝수 처리해 더한다(근로복지공단 보수총액 신고 안내 2025:
-        // 정산방식 개선으로 고용보험료 실업급여 220원·고안직능 110원 차이 — 항목별로 원단위 절사).
-        long employer = trunc(base.multiply(erRate).divide(HUNDRED), unit).longValueExact()
-                + trunc(base.multiply(stability).divide(HUNDRED), unit).longValueExact();
+        long employer = trunc(base.multiply(erRate.add(stability)).divide(HUNDRED), unit).longValueExact();
         return new Premium(Kind.EMPLOYMENT, p.baseAmount(), employee, employer, false,
                 "월평균보수 " + p.baseAmount() + "원 × 근로자 " + empRate.stripTrailingZeros().toPlainString()
                         + "%·사업주 " + erRate.add(stability).stripTrailingZeros().toPlainString() + "%" + note);
