@@ -66,6 +66,18 @@ class PayCalcDeductionTest {
     }
 
     @Test
+    void 공제_원장_입력이_누락되면_경고하고_입력된_0은_계산에_쓴다() {
+        var items = List.of(formula("A", "누락", "INPUT_MISSING * 10000"),
+                formula("B", "빈 목록", "INPUT_EMPTY * 10000"), formula("C", "영 입력", "INPUT_ZERO + 100"));
+        var warnings = new java.util.ArrayList<PayCalcEngine.Warning>();
+        var rows = PayCalcService.deductions(1L, items,
+                Map.of("EMPTY", List.of(), "ZERO", List.of(new Ledger(3L, null, 0L))), Map.of(), Map.of(), warnings);
+        assertThat(rows).extracting(PayCalcStore.DeductRow::amount).containsExactly(100L);
+        assertThat(warnings).extracting(PayCalcEngine.Warning::itemCode).containsExactly("A", "B");
+        assertThat(warnings).allSatisfy(w -> assertThat(w.code()).isEqualTo("DEDUCT_FORMULA_FAILED"));
+    }
+
+    @Test
     void 계산식이_원_단위가_아니거나_음수거나_계산할_수_없으면_그_항목만_빼고_경고() {
         var items = List.of(formula("A", "원 단위 아님", "ITEM_BASE_PAY * 0.015"), formula("B", "음수", "0 - ITEM_BASE_PAY"),
                 formula("C", "없는 변수", "ORDINARY_HOURLY_WAGE * 2"), formula("D", "정상", "1000"));

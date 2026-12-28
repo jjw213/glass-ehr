@@ -952,6 +952,9 @@ public class PayCalcService {
                         return Optional.empty();
                     }
                     List<Ledger> rows = ledger.getOrDefault(name.substring(FormulaVariable.INPUT_PREFIX.length()), List.of());
+                    if (rows.isEmpty()) {
+                        return Optional.empty();
+                    }
                     BigDecimal sum = BigDecimal.ZERO;
                     for (Ledger r : rows) {
                         if (r.amount() != null) {
