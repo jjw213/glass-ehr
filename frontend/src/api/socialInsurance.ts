@@ -17,8 +17,31 @@ export const UNIT_LABEL: Record<string, string> = { PERCENT: '%', WON: '원', DA
 export interface InsuranceRate {
   group: InsuranceGroup; itemCode: string; itemName: string; value: number | null; unit: string | null;
   effectiveFrom: string | null; effectiveUntil: string | null; legalBasis: string | null; sourceUrl: string | null;
+  /** LEGAL=법령 데이터, COMPANY=법령 데이터가 없어 회사 임시 기준값을 씀 */
+  source?: 'LEGAL' | 'COMPANY';
 }
-export interface InsuranceRates { date: string; stabilityTier: number | null; rates: InsuranceRate[] }
+/** 회사 임시 기준값(V152). 법령 데이터가 없을 때만 급여 계산이 쓴다. effectiveTo 는 마지막 적용일(포함). */
+export interface RateOverride {
+  overrideId: number; itemCode: string; value: number; effectiveFrom: string; effectiveTo: string | null; memo: string; createdBy: string | null;
+}
+export interface OverrideSave { itemCode: string; value: string; effectiveFrom: string; effectiveTo: string; memo: string }
+export interface InsuranceRates { date: string; stabilityTier: number | null; rates: InsuranceRate[]; overrides?: RateOverride[] }
+
+const OVERRIDE_CODE = /^(NATIONAL_PENSION|HEALTH|LONG_TERM_CARE|EMPLOYMENT|INDUSTRIAL_ACCIDENT)_[A-Z0-9_]+$/;
+/** 화면 검사(서버가 다시 검사한다). 문제가 없으면 null. */
+export function validateOverride(s: OverrideSave): string | null {
+  if (!OVERRIDE_CODE.test(s.itemCode.trim().toUpperCase()) || s.itemCode.trim().length > 64) return '4대보험 기준값 항목 코드를 골라 주세요';
+  if (!/^\d{1,13}(\.\d{1,6})?$/.test(s.value.trim())) return '값은 0 이상, 소수 여섯째 자리까지 넣어 주세요';
+  if (!s.effectiveFrom) return '적용 시작일을 넣어 주세요';
+  if (s.effectiveTo && s.effectiveTo < s.effectiveFrom) return '종료일은 시작일 이후여야 해요';
+  if (!s.memo.trim()) return '출처 메모를 넣어 주세요(예: 고시 번호·공단 안내)';
+  if (s.memo.trim().length > 200) return '메모는 200자까지예요';
+  return null;
+}
+const overrideBody = (s: OverrideSave) => ({
+  itemCode: s.itemCode.trim().toUpperCase(), value: s.value.trim(), effectiveFrom: s.effectiveFrom,
+  effectiveTo: s.effectiveTo || null, memo: s.memo.trim(),
+});
 
 export interface Site { siteCode: string; siteName: string }
 export interface AccidentRate {
@@ -63,6 +86,8 @@ export interface SocialInsuranceApi {
   createAccident(save: AccidentSave): Promise<AccidentRate>;
   updateAccident(rateId: number, save: AccidentSave): Promise<AccidentRate>;
   deleteAccident(rateId: number): Promise<void>;
+  addOverride(save: OverrideSave): Promise<RateOverride>;
+  deleteOverride(overrideId: number): Promise<void>;
 }
 
 /** 산재 요율 합계(‰). 소수 넷째 자리까지라 부동소수 끝자리를 정리한다. */
@@ -102,6 +127,8 @@ export const httpSocialInsuranceApi: SocialInsuranceApi = {
   createAccident: (s) => call('POST', '/social-insurance/accident-rates', body(s)),
   updateAccident: (id, s) => call('PUT', `/social-insurance/accident-rates/${id}`, body(s)),
   deleteAccident: (id) => call('DELETE', `/social-insurance/accident-rates/${id}`),
+  addOverride: (s) => call('POST', '/social-insurance/overrides', overrideBody(s)),
+  deleteOverride: (id) => call('DELETE', `/social-insurance/overrides/${id}`),
 };
 
 /** 목 API(VITE_API=mock·테스트). 요율 값은 화면 확인용 가상 값이다. */
@@ -112,6 +139,7 @@ export function createMockSocialInsuranceApi(): SocialInsuranceApi {
     industryRate: 7, commuteRate: 0.6, effectiveFrom: '2026-01-01', effectiveTo: null, memo: null,
   }];
   let seq = 2;
+  let overrides: RateOverride[] = [];
   const rateRow = (group: InsuranceGroup, itemCode: string, itemName: string, value: number | null, unit: string): InsuranceRate => ({
     group, itemCode, itemName, value, unit, effectiveFrom: value == null ? null : '2026-01-01', effectiveUntil: null,
     legalBasis: value == null ? null : '예시 근거', sourceUrl: null,
@@ -178,16 +206,34 @@ export function createMockSocialInsuranceApi(): SocialInsuranceApi {
     deleteNoticeMonth: async (month) => { const before = notices.length; notices = notices.filter((n) => n.month !== month); return { deleted: before - notices.length }; },
     baseImports: noImport('insurance-base-import-template.csv'),
     noticeImports: noImport('insurance-notice-import-template.csv'),
-    rates: async (date) => ({
-      date, stabilityTier: null, rates: [
+    rates: async (date) => {
+      const legal: InsuranceRate[] = [
         rateRow('NATIONAL_PENSION', 'NATIONAL_PENSION_EMPLOYEE_RATE', '국민연금 근로자 요율', 4.75, 'PERCENT'),
         rateRow('NATIONAL_PENSION', 'NATIONAL_PENSION_BASE_MAX', '국민연금 기준소득월액 상한', 6_370_000, 'WON'),
         rateRow('HEALTH', 'HEALTH_EMPLOYEE_RATE', '건강보험 근로자 요율', 3.595, 'PERCENT'),
         rateRow('LONG_TERM_CARE', 'LONG_TERM_CARE_INCOME_RATE', '장기요양보험 소득 대비 요율', 0.9448, 'PERCENT'),
         rateRow('EMPLOYMENT', 'EMPLOYMENT_UNEMPLOYMENT_EMPLOYEE_RATE', '고용보험 실업급여 근로자 요율', 0.9, 'PERCENT'),
         rateRow('EMPLOYMENT', 'EMPLOYMENT_PREMIUM_TRUNC_UNIT', '고용보험료 끝수 버림 단위', null, 'WON'),
-      ],
-    }),
+      ];
+      const rates = legal.map((r) => {
+        const o = r.value == null ? overrides.find((x) => x.itemCode === r.itemCode && x.effectiveFrom <= date && (x.effectiveTo == null || x.effectiveTo >= date)) : undefined;
+        return o ? { ...r, value: o.value, effectiveFrom: o.effectiveFrom, effectiveUntil: o.effectiveTo, legalBasis: `회사 임시 기준값: ${o.memo}`, source: 'COMPANY' as const }
+          : { ...r, source: 'LEGAL' as const };
+      });
+      return { date, stabilityTier: null, rates, overrides: structuredClone(overrides) };
+    },
+    addOverride: async (s) => {
+      const err = validateOverride(s);
+      if (err) throw new Error(err);
+      const b = overrideBody(s);
+      if (overrides.some((x) => x.itemCode === b.itemCode && x.effectiveFrom <= (b.effectiveTo ?? '9999-12-31') && b.effectiveFrom <= (x.effectiveTo ?? '9999-12-31'))) {
+        throw new Error('같은 항목에 기간이 겹치는 회사 임시 기준값이 있어요');
+      }
+      const r: RateOverride = { overrideId: seq++, ...b, value: Number(b.value), createdBy: 'demo' };
+      overrides = [r, ...overrides];
+      return structuredClone(r);
+    },
+    deleteOverride: async (id) => { overrides = overrides.filter((x) => x.overrideId !== id); },
     accidentRates: async () => ({ sites: structuredClone(sites), rates: structuredClone(rates) }),
     createAccident: async (s) => { const r = save(s, seq++); rates = [r, ...rates]; return structuredClone(r); },
     updateAccident: async (id, s) => {

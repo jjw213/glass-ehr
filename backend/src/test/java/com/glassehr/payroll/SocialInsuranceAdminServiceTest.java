@@ -103,4 +103,32 @@ class SocialInsuranceAdminServiceTest {
         assertThat(SocialInsuranceAdminService.group("EMPLOYMENT_STABILITY_EMPLOYER_RATE_LT150")).isEqualTo("EMPLOYMENT");
         assertThat(SocialInsuranceAdminService.group("INCOME_TAX_X")).isEqualTo("OTHER");
     }
+
+    @Test
+    void 회사_임시_기준값은_4대보험_항목_코드와_출처_메모가_있어야_하고_기간이_겹치면_409() {
+        RateOverrideStore overrides = mock(RateOverrideStore.class);
+        service.setOverrides(overrides);
+        LocalDate jan = LocalDate.of(2027, 1, 1);
+        when(overrides.forItem("C001", "LONG_TERM_CARE_INCOME_RATE")).thenReturn(List.of(
+                new RateOverrideStore.Row(1L, "LONG_TERM_CARE_INCOME_RATE", new BigDecimal("0.9994"), jan, null, "의결", "pay")));
+        when(overrides.insert(eq("C001"), any(), eq("pay"))).thenReturn(5L);
+        when(overrides.find("C001", 5L)).thenReturn(Optional.of(new RateOverrideStore.Row(5L, "HEALTH_PREMIUM_MAX",
+                BigDecimal.ONE, jan, null, "고시", "pay")));
+        var ok = new SocialInsuranceAdminService.OverrideRequest("health_premium_max", BigDecimal.ONE, jan, null, " 고시 ");
+        assertThat(service.addOverride(user, ok).overrideId()).isEqualTo(5L);
+        org.mockito.ArgumentCaptor<RateOverrideStore.Row> saved = org.mockito.ArgumentCaptor.forClass(RateOverrideStore.Row.class);
+        org.mockito.Mockito.verify(overrides).insert(eq("C001"), saved.capture(), eq("pay"));
+        assertThat(saved.getValue().itemCode()).isEqualTo("HEALTH_PREMIUM_MAX");
+        assertThat(saved.getValue().memo()).isEqualTo("고시");
+
+        assertThatThrownBy(() -> service.addOverride(user, new SocialInsuranceAdminService.OverrideRequest("BASE_PAY",
+                BigDecimal.ONE, jan, null, "x"))).hasMessageContaining("항목 코드");
+        assertThatThrownBy(() -> service.addOverride(user, new SocialInsuranceAdminService.OverrideRequest(
+                "HEALTH_PREMIUM_MAX", BigDecimal.ONE, jan, null, " "))).hasMessageContaining("출처 메모");
+        assertThatThrownBy(() -> service.addOverride(user, new SocialInsuranceAdminService.OverrideRequest(
+                "HEALTH_PREMIUM_MAX", BigDecimal.valueOf(-1), jan, null, "x"))).hasMessageContaining("0 이상");
+        assertThatThrownBy(() -> service.addOverride(user, new SocialInsuranceAdminService.OverrideRequest(
+                "LONG_TERM_CARE_INCOME_RATE", BigDecimal.ONE, LocalDate.of(2027, 6, 1), null, "x")))
+                .hasMessageContaining("겹쳐요");
+    }
 }

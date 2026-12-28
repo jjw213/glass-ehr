@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMockSocialInsuranceApi, totalRate, validateAccident, type AccidentSave } from '../api/socialInsurance';
+import { createMockSocialInsuranceApi, totalRate, validateAccident, validateOverride, type AccidentSave } from '../api/socialInsurance';
 import { navGroupsFor } from '../nav';
 import { SocialInsuranceManager } from './SocialInsurancePage';
 
@@ -56,6 +56,54 @@ describe('4대보험 관리 화면', () => {
     expect(table.textContent).toContain('6,370,000원');
     expect(table.textContent).toContain('그날 값 없음');
     expect(host.querySelector('[aria-label="고용안정 구간"]')!.textContent).toContain('아직 안 골랐어요');
+  });
+
+  it('회사 임시 기준값: 출처 메모 필수, 그날 값 없는 항목을 채우고 회사 임시로 표시, 겹침 거부·삭제', async () => {
+    const ok = { itemCode: 'EMPLOYMENT_PREMIUM_TRUNC_UNIT', value: '10', effectiveFrom: '2026-01-01', effectiveTo: '', memo: '공단 안내' };
+    expect(validateOverride(ok)).toBeNull();
+    expect(validateOverride({ ...ok, memo: ' ' })).toContain('출처 메모');
+    expect(validateOverride({ ...ok, itemCode: 'BASE_PAY' })).toContain('항목 코드');
+    expect(validateOverride({ ...ok, value: '-1' })).toContain('0 이상');
+    expect(validateOverride({ ...ok, effectiveTo: '2025-12-31' })).toContain('종료일');
+
+    const toast = vi.fn();
+    await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={toast} canWrite canDelete today="2026-06-01" />); });
+    await flush();
+    await act(async () => { button(host, '임시 기준값 추가').click(); });
+    const form = document.querySelector('form[aria-label="회사 임시 기준값"]')!;
+    expect((field(form, '항목') as unknown as HTMLSelectElement).value).toBe('EMPLOYMENT_PREMIUM_TRUNC_UNIT');
+    await act(async () => { setValue(field(form, '값'), '10'); });
+    await act(async () => { button(form, '저장').click(); });
+    await flush();
+    expect(form.textContent).toContain('출처 메모');
+    await act(async () => { setValue(field(form, '출처 메모'), '공단 안내(예시)'); });
+    await act(async () => { button(form, '저장').click(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('회사 임시 기준값을 저장했어요');
+    const table = host.querySelector('[aria-label="4대보험 요율"]')!;
+    expect(table.textContent).toContain('회사 임시');
+    expect(table.textContent).not.toContain('그날 값 없음');
+    const rows = () => [...host.querySelectorAll('[aria-label="회사 임시 기준값 목록"] tbody tr')];
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].textContent).toContain('고용보험료 끝수 버림 단위');
+
+    await act(async () => { button(host, '임시 기준값 추가').click(); });
+    const again = document.querySelector('form[aria-label="회사 임시 기준값"]')!;
+    await act(async () => {
+      setValue(field(again, '항목') as unknown as HTMLSelectElement, 'EMPLOYMENT_PREMIUM_TRUNC_UNIT');
+      setValue(field(again, '값'), '100');
+      setValue(field(again, '출처 메모'), '중복');
+    });
+    await act(async () => { button(again, '저장').click(); });
+    await flush();
+    expect(again.textContent).toContain('기간이 겹치는');
+    await act(async () => { button(again, '닫기').click(); });
+
+    await act(async () => { button(rows()[0], '삭제').click(); });
+    await act(async () => { button(document.body, '삭제하기').click(); });
+    await flush();
+    expect(rows()).toHaveLength(0);
+    expect(host.querySelector('[aria-label="4대보험 요율"]')!.textContent).toContain('그날 값 없음');
   });
 
   it('산재보험료율 탭: 사업장별 현재 요율, 추가·겹침 거부·삭제', async () => {

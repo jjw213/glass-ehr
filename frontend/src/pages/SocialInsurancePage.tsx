@@ -3,8 +3,9 @@ import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead, Segmented } from '../components/ui';
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import {
-  GROUP_LABEL, INSURANCE_LABEL, UNIT_LABEL, socialInsuranceApi, totalRate, validateAccident,
-  type AccidentRate, type AccidentRates, type AccidentSave, type InsuranceRates, type Ledger, type Notices, type SocialInsuranceApi,
+  GROUP_LABEL, INSURANCE_LABEL, UNIT_LABEL, socialInsuranceApi, totalRate, validateAccident, validateOverride,
+  type AccidentRate, type AccidentRates, type AccidentSave, type InsuranceRates, type Ledger, type Notices, type OverrideSave,
+  type RateOverride, type SocialInsuranceApi,
 } from '../api/socialInsurance';
 import { seoulToday } from '../api/employees';
 import { canManagePayrollInputs, canScreen } from '../nav';
@@ -45,7 +46,7 @@ export function SocialInsuranceManager({ api, toast, canWrite, canDelete, today 
       <PageHead title="4대보험 관리" sub="4대보험 요율 확인, 사업장별 산재보험료율, 보수월액·공단 고지 금액, 예수금을 관리해요" />
       <Card i={1}>
         <CardHead title={<Segmented small options={TABS} value={tab} onChange={setTab} label="4대보험 탭" />} />
-        {tab === '요율' ? <RatesTab api={api} today={today} />
+        {tab === '요율' ? <RatesTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
           : tab === '산재보험료율' ? <AccidentTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
             : tab === '보수월액·고지 금액' ? <NoticeTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
               : <LedgerTab api={api} toast={toast} canWrite={canWrite} today={today} />}
@@ -60,21 +61,25 @@ function fmt(v: number | null, unit: string | null) {
   return `${n}${unit ? UNIT_LABEL[unit] ?? '' : ''}`;
 }
 
-function RatesTab({ api, today }: { api: SocialInsuranceApi; today: string }) {
+function RatesTab({ api, toast, canWrite, canDelete, today }: {
+  api: SocialInsuranceApi; toast: (text: string) => void; canWrite: boolean; canDelete: boolean; today: string;
+}) {
   const [date, setDate] = useState(today);
   const [data, setData] = useState<InsuranceRates | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     let alive = true;
     setError(null);
     api.rates(date).then((d) => { if (alive) setData(d); }, (e) => { if (alive) setError(errText(e, '요율을 불러오지 못했어요')); });
     return () => { alive = false; };
-  }, [api, date]);
+  }, [api, date, reload]);
   const missing = data?.rates.filter((r) => r.value == null) ?? [];
   return (
     <div className="section-stack">
       <p className="muted sm" role="note">
-        요율·상하한·끝수 단위는 법령 데이터라 회사가 고치지 않아요. 기준일에 급여 계산이 쓰는 값을 보여 줘요. 고용안정·직업능력개발 구간은
+        요율·상하한·끝수 단위는 법령 데이터라 회사가 고치지 않아요. 기준일에 급여 계산이 쓰는 값을 보여 줘요. 법령 데이터가 아직 없는 값은
+        아래 회사 임시 기준값으로 잠시 채울 수 있어요. 고용안정·직업능력개발 구간은
         회사 설정 › 급여에서, 산재보험료율은 옆 탭에서 정해요.
       </p>
       <div className="form__row">
@@ -99,7 +104,8 @@ function RatesTab({ api, today }: { api: SocialInsuranceApi; today: string }) {
                   <tr key={r.itemCode}>
                     <td data-label="보험">{GROUP_LABEL[r.group]}</td>
                     <td className="table__main">{r.itemName} <span className="muted sm">{r.itemCode}</span></td>
-                    <td data-label="값">{fmt(r.value, r.unit) ?? <Badge tone="amber">그날 값 없음</Badge>}</td>
+                    <td data-label="값">{fmt(r.value, r.unit) ?? <Badge tone="amber">그날 값 없음</Badge>}
+                      {r.source === 'COMPANY' && <> <Badge tone="amber">회사 임시</Badge></>}</td>
                     <td data-label="적용 기간">{r.effectiveFrom ? `${r.effectiveFrom} ~ ${r.effectiveUntil ?? ''}` : '—'}</td>
                     <td data-label="근거" className="sm">
                       {r.sourceUrl ? <a href={r.sourceUrl} target="_blank" rel="noreferrer">{(r.legalBasis ?? '').split('|')[0].trim() || '원문'}</a>
@@ -110,9 +116,132 @@ function RatesTab({ api, today }: { api: SocialInsuranceApi; today: string }) {
               </tbody>
             </table>
           </div>
+          <OverrideCard api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} date={date} data={data}
+            onChanged={() => setReload((n) => n + 1)} />
         </>
       )}
     </div>
+  );
+}
+
+const blankOverride = (date: string, itemCode: string): OverrideSave => ({ itemCode, value: '', effectiveFrom: date, effectiveTo: '', memo: '' });
+
+/**
+ * 회사 임시 기준값(V152): 법령 데이터가 아직 반영되지 않았을 때 회사가 공단 안내·고시 값을 넣어 두는 곳.
+ * 법령 데이터가 있으면 그 값이 우선이고, 쓴 사원에게는 급여 결과 확인 사항으로 남긴다.
+ */
+function OverrideCard({ api, toast, canWrite, canDelete, date, data, onChanged }: {
+  api: SocialInsuranceApi; toast: (text: string) => void; canWrite: boolean; canDelete: boolean; date: string;
+  data: InsuranceRates; onChanged: () => void;
+}) {
+  const [editing, setEditing] = useState<OverrideSave | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<RateOverride | null>(null);
+  const [busy, setBusy] = useState(false);
+  const list = data.overrides ?? [];
+  const nameOf = (code: string) => data.rates.find((r) => r.itemCode === code)?.itemName ?? code;
+  const options = data.rates.filter((r) => r.group !== 'OTHER');
+  const firstMissing = data.rates.find((r) => r.value == null)?.itemCode ?? options[0]?.itemCode ?? '';
+  const set = (p: Partial<OverrideSave>) => setEditing((e) => (e ? { ...e, ...p } : e));
+  const submit = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!editing) return;
+    const err = validateOverride(editing);
+    if (err) { setFormError(err); return; }
+    setBusy(true);
+    try {
+      await api.addOverride(editing);
+      toast('회사 임시 기준값을 저장했어요');
+      setEditing(null);
+      onChanged();
+    } catch (e) {
+      setFormError(errText(e, '저장하지 못했어요'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const confirmDelete = async () => {
+    if (!deleting) return;
+    setBusy(true);
+    try {
+      await api.deleteOverride(deleting.overrideId);
+      toast('회사 임시 기준값을 삭제했어요');
+      setDeleting(null);
+      onChanged();
+    } catch (e) {
+      toast(errText(e, '삭제하지 못했어요'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="section-stack" aria-label="회사 임시 기준값">
+      <h3 className="sm"><b>회사 임시 기준값</b></h3>
+      <p className="muted sm" role="note">
+        새해 요율처럼 법령 데이터가 아직 반영되지 않은 값을 공단 안내·고시대로 잠시 넣어 두는 곳이에요. 법령 데이터가 들어오면 그 값이
+        먼저 쓰이고, 회사 값을 쓴 사원은 급여 결과에 확인 사항으로 남아요. 출처 메모는 꼭 넣어 주세요.
+      </p>
+      <Actions primary={canWrite && (
+        <button type="button" className="btn btn--primary" disabled={!firstMissing}
+          onClick={() => { setFormError(null); setEditing(blankOverride(date, firstMissing)); }}><LuPlus /> 임시 기준값 추가</button>
+      )} />
+      {list.length === 0 ? <p className="muted code-empty">등록된 회사 임시 기준값이 없어요</p> : (
+        <div className="table-wrap">
+          <table className="code-table table--cards" aria-label="회사 임시 기준값 목록">
+            <thead><tr><th>항목</th><th>값</th><th>적용 기간</th><th>출처 메모</th><th /></tr></thead>
+            <tbody>
+              {list.map((o) => (
+                <tr key={o.overrideId}>
+                  <td className="table__main">{nameOf(o.itemCode)} <span className="muted sm">{o.itemCode}</span></td>
+                  <td data-label="값">{o.value}</td>
+                  <td data-label="적용 기간">{o.effectiveFrom} ~ {o.effectiveTo ?? ''}</td>
+                  <td data-label="출처 메모" className="sm">{o.memo}</td>
+                  <td className="btn-row code-table__actions">
+                    {canDelete && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting(o)}>삭제</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <Modal open={editing !== null} onClose={() => setEditing(null)} title="회사 임시 기준값 추가">
+        {editing && (
+          <form className="form" onSubmit={(e) => void submit(e)} noValidate aria-label="회사 임시 기준값">
+            <label className="field"><span className="field__label">항목</span>
+              <select className="input" value={editing.itemCode} onChange={(e) => set({ itemCode: e.target.value })}>
+                {options.map((r) => <option key={r.itemCode} value={r.itemCode}>{r.itemName}{r.value == null ? ' (그날 값 없음)' : ''}</option>)}
+              </select></label>
+            <label className="field"><span className="field__label">값 (법령 데이터와 같은 단위: %는 숫자만, 원은 원 단위)</span>
+              <input className="input" inputMode="decimal" value={editing.value} onChange={(e) => set({ value: e.target.value })} /></label>
+            <div className="form__row">
+              <label className="field"><span className="field__label">적용 시작일</span>
+                <DateField value={editing.effectiveFrom} onChange={(v) => set({ effectiveFrom: v })} required /></label>
+              <label className="field"><span className="field__label">적용 종료일 (선택)</span>
+                <DateField value={editing.effectiveTo} min={editing.effectiveFrom || undefined} onChange={(v) => set({ effectiveTo: v })} /></label>
+            </div>
+            <label className="field"><span className="field__label">출처 메모</span>
+              <input className="input" maxLength={200} placeholder="예: 보건복지부 고시 제2026-○○호" value={editing.memo} onChange={(e) => set({ memo: e.target.value })} /></label>
+            {formError && <p className="badge badge--red" role="alert">{formError}</p>}
+            <div className="form__actions">
+              <button type="button" className="btn btn--ghost" onClick={() => setEditing(null)}>닫기</button>
+              <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
+            </div>
+          </form>
+        )}
+      </Modal>
+      <Modal open={deleting !== null} onClose={() => setDeleting(null)} title="회사 임시 기준값 삭제">
+        {deleting && (
+          <div className="form">
+            <p className="sm">{nameOf(deleting.itemCode)}의 {deleting.effectiveFrom} ~ {deleting.effectiveTo ?? ''} 값({deleting.value})을 삭제할까요? 이미 계산한 급여 결과는 바뀌지 않아요.</p>
+            <div className="form__actions">
+              <button type="button" className="btn btn--ghost" onClick={() => setDeleting(null)}>닫기</button>
+              <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void confirmDelete()}>삭제하기</button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </section>
   );
 }
 

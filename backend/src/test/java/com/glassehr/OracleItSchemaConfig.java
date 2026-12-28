@@ -1016,6 +1016,12 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V152__pay_ledger_confirm.sql"))
                     .execute(dataSource);
         }
+        Integer rateOverride = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RATE_OVERRIDE'", Integer.class);
+        if (rateOverride == null || rateOverride == 0) {
+            // 회사 임시 기준값(2026-12-28)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V152__pay_rate_override.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

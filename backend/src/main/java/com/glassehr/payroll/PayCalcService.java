@@ -98,6 +98,7 @@ public class PayCalcService {
     private final AccidentRateStore accidentStore;
     private final InsuranceNoticeStore noticeStore;
     private final BonusRuleStore bonusRules;
+    private RateOverrideStore rateOverrides;
 
     public PayCalcService(PayRunStore runs, PayCalcStore store, PayItemStore items, PayItemService itemService,
             PayEmpInfoStore empInfo, PayrollInputStore inputs, AppointmentService appointments,
@@ -134,6 +135,12 @@ public class PayCalcService {
     public record EmpResult(long empId, long gross, long taxable, long nontax, Long incomeTax, Long localTax,
             String taxBasis, List<LineView> lines, List<WarningView> warnings, List<InsuranceView> insurances,
             List<DeductView> deductions) {
+    }
+
+    /** 회사 임시 기준값(V152): 법령 데이터가 없을 때만 쓴다. 테스트·구버전 구성에서는 없을 수 있다. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRateOverrides(RateOverrideStore rateOverrides) {
+        this.rateOverrides = rateOverrides;
     }
 
     /** 공제 항목 결과(V151, 2026-12-28). 실지급액에서 빼는 금액(원). */
@@ -262,8 +269,21 @@ public class PayCalcService {
         Map<String, String> nameCache = new HashMap<>();
         Function<String, String> keyName = key -> nameCache.computeIfAbsent(key,
                 k -> legalRates.itemName(k).orElseGet(() -> SocialInsuranceCalculator.label(k) + " — 법령 데이터 미등록"));
-        Function<String, Optional<BigDecimal>> insRates = key -> rateCache.computeIfAbsent(key,
+        // 법령 데이터가 없을 때만 회사 임시 기준값(V152). 쓴 항목은 사원별 확인 사항으로 남긴다.
+        Map<String, Optional<BigDecimal>> overrideCache = new HashMap<>();
+        Set<String> usedOverrides = new java.util.LinkedHashSet<>();
+        Function<String, Optional<BigDecimal>> legalOnly = key -> rateCache.computeIfAbsent(key,
                 k -> legalRates.findEffective(k, day).map(LegalRateRow::rateValue));
+        Function<String, Optional<BigDecimal>> insRates = key -> {
+            Optional<BigDecimal> legal = legalOnly.apply(key);
+            if (legal.isPresent() || rateOverrides == null) {
+                return legal;
+            }
+            Optional<BigDecimal> company = overrideCache.computeIfAbsent(key,
+                    k -> rateOverrides.effective(enterCd, k, day));
+            company.ifPresent(v -> usedOverrides.add(key));
+            return company;
+        };
         // 산재보험(2026-12-27): 사원의 사업장 요율(귀속월 말일 기준, 4대보험 관리에서 회사가 넣은 값)
         Map<String, AccidentRateStore.Row> accidentRates = accidentStore.effective(enterCd, day);
         Map<Long, String> empSites = accidentStore.employeeSites(enterCd);
@@ -280,6 +300,7 @@ public class PayCalcService {
         long version = store.nextVersion(enterCd, runId);
         store.deleteRun(enterCd, runId);
         for (Target t : targets) {
+            usedOverrides.clear();
             boolean carry = t.retireDate() != null && t.retireDate().isBefore(month.atDay(1));
             LocalDate wageDay = carry ? t.retireDate() : day;
             List<PayCalcEngine.Warning> extra = new ArrayList<>();
@@ -360,6 +381,10 @@ public class PayCalcService {
                     insRows = new ArrayList<>(insRows);
                     insRows.add(acc);
                 }
+            }
+            if (!usedOverrides.isEmpty()) {
+                taxWarnings.add(new PayCalcEngine.Warning(null, "RATE_OVERRIDE_USED", "법령 데이터가 없어 회사 임시 기준값으로 계산했어요: "
+                        + String.join(", ", usedOverrides.stream().map(keyName).toList())));
             }
             Map<String, Long> payAmounts = new HashMap<>();
             r.lines().forEach(l -> payAmounts.put(l.code(), l.amount()));
