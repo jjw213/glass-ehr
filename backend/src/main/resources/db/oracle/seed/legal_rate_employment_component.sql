@@ -1,16 +1,16 @@
--- 사용자 지정 급여 정책. 2026년 12월 귀속분부터 선택 적용하며 법정 시행일을 뜻하지 않는다.
+-- 근로복지공단 실무(2019 귀속분부터). 이 시드의 적용 범위는 2024년 1월 귀속분부터다.
 -- 이미 같은 항목이 등록되어 있으면 덮어쓰지 않고 중단한다.
 SET DEFINE OFF
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 BEGIN
     INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis)
-    VALUES ('EMPLOYMENT_TRUNC_BY_COMPONENT', '고용보험 사업주 부담 항목별 절사 여부', 'FLAG',
-            '사용자 지정 계산 기준(2026-12-28). 법정 절사 순서 및 시행일 미확인');
-    legal_rate_api.insert_period('EMPLOYMENT_TRUNC_BY_COMPONENT', DATE '2026-12-01', NULL, 1, 'FLAG',
-        '사용자 지정 기준. 사업주 실업급여와 고용안정 부담분을 각각 절사 후 합산. 미등록 또는 0이면 합산 후 절사',
-        'https://github.com/jjw213/glass-ehr/blob/fix/employment-component-truncation/docs/legal-rate-seed-sources.md#employment-trunc',
-        'payroll-policy-20261228');
+    VALUES ('EMPLOYMENT_TRUNC_BY_COMPONENT', '고용보험 사업주 부담 항목별 절사 여부', 'COUNT',
+            '근로복지공단 2020 보험료 신고 및 납부 안내(공단 실무, 2026-12-28 확인)');
+    legal_rate_api.insert_period('EMPLOYMENT_TRUNC_BY_COMPONENT', DATE '2024-01-01', NULL, 1, 'COUNT',
+        '공단 실무: 각 사업별로 원단위 이하 절사한 후 합산',
+        'https://www.kawf.kr/aei/empNoticeView.do?selIdx=18596',
+        'comwel-2020-20261228');
 END;
 /
 COMMIT;

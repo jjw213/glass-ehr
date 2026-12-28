@@ -166,23 +166,27 @@ class SocialInsuranceFixtureTest {
     }
 
     @Test
-    void 사용자_지정_고용보험_항목별_절사() throws IOException {
+    void 귀속월별_고용보험_항목별_절사() throws IOException {
         var rates = seedRates();
-        rates.addAll(seedRates("backend/src/main/resources/db/oracle/seed/legal_rate_employment_trunc.sql"));
-        YearMonth month = YearMonth.of(2026, 12);
-        assertThat(lookup(rates, month.atDay(1).minusDays(1)).apply("EMPLOYMENT_PREMIUM_TRUNC_UNIT")).isEmpty();
+        YearMonth month = YearMonth.of(2024, 1);
+        // #489의 끝수 단위가 이미 등록된 환경을 재현한다.
+        rates.removeIf(rate -> rate.key().equals("EMPLOYMENT_PREMIUM_TRUNC_UNIT"));
+        rates.add(new Rate("EMPLOYMENT_PREMIUM_TRUNC_UNIT", month.minusMonths(1).atDay(1), null, BigDecimal.TEN));
         var person = new SocialInsuranceCalculator.Person(2_156_600, LocalDate.of(2023, 1, 1), null,
                 LocalDate.of(1990, 1, 1), 9600, null);
         var kind = SocialInsuranceCalculator.Kind.EMPLOYMENT;
-        // 끝수 단위만 등록한 환경은 12월에도 기존 방식을 유지한다.
+        // 끝수 단위만 등록한 환경은 적용 시작월에도 기존 방식을 유지한다.
         assertThat(SocialInsuranceCalculator.calculate(kind, month, person,
                 lookup(rates, month.atEndOfMonth()), STABILITY_30).employer()).isEqualTo(24_800L);
         rates.addAll(seedRates("backend/src/main/resources/db/oracle/seed/legal_rate_employment_component.sql"));
         // 이미 10원 단위를 사용하던 환경에서 이전 귀속월을 재계산한다.
         var prior = month.minusMonths(1);
-        rates.add(new Rate("EMPLOYMENT_PREMIUM_TRUNC_UNIT", prior.atDay(1), month.atDay(1), BigDecimal.TEN));
+        var previous = lookup(rates, prior.atEndOfMonth());
+        assertThat(previous.apply("EMPLOYMENT_TRUNC_BY_COMPONENT")).isEmpty();
+        // 2023년에는 일부 기준값이 없어 절사 순서 외의 조건은 시작월과 동일하게 둔다.
+        var current = lookup(rates, month.atDay(1));
         var old = SocialInsuranceCalculator.calculate(kind, prior, person,
-                lookup(rates, prior.atEndOfMonth()), STABILITY_30);
+                key -> "EMPLOYMENT_TRUNC_BY_COMPONENT".equals(key) ? previous.apply(key) : current.apply(key), STABILITY_30);
         assertThat(old.employee()).isEqualTo(19_400L);
         assertThat(old.employer()).isEqualTo(24_800L);
         var premium = SocialInsuranceCalculator.calculate(kind, month, person,
