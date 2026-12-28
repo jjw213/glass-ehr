@@ -129,11 +129,19 @@ export function monthEnd(ym: string): string {
   return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
 }
 
-export function validatePayRun(f: PayRunSave, startMonth: string | null): string | null {
+/** 이름을 비운 새 차수의 이름(서버 PayRunService.autoName 과 같은 규칙): 귀속월의 월 + 종류 + 순번. */
+export function autoRunName(payMonth: string, kind: RunKind, seq = 1): string {
+  const m = Number(payMonth.slice(5, 7));
+  const label = kind === 'REGULAR' ? '정기 급여' : kind === 'BONUS' ? '상여' : '기타 급여';
+  return `${Number.isFinite(m) && m > 0 ? m : ''}월 ${label} ${seq}차`;
+}
+
+/** isNew = 새 차수(이름을 비우면 서버가 만든다). */
+export function validatePayRun(f: PayRunSave, startMonth: string | null, isNew = false): string | null {
   if (!/^\d{4}-\d{2}$/.test(f.payMonth)) return '귀속월을 골라 주세요';
   if (startMonth && f.payMonth < startMonth) return `급여 시작 귀속월(${startMonth}) 전 달은 차수를 만들 수 없어요`;
   const name = f.runName.trim();
-  if (!name || name.length > 100) return '차수 이름은 1~100자로 적어 주세요';
+  if ((!name && !isNew) || name.length > 100) return '차수 이름은 1~100자로 적어 주세요';
   if (!f.payDate) return '지급일을 넣어 주세요';
   // 외부 결과 확정은 값만 두고 아직 고를 수 없다(후속 이슈에서 연다).
   if (f.calcMode !== 'INTERNAL') return '외부 결과 확정은 아직 고를 수 없어요';
@@ -223,13 +231,14 @@ export function createMockPayRunApi(): PayRunApi {
     async detail(id) { return withChecks(find(id)); },
     async create(req) {
       if (!setting.startMonth) throw new ApiError(409, '급여 시작 귀속월을 먼저 정해 주세요');
-      const err = validatePayRun(req, setting.startMonth);
+      const err = validatePayRun(req, setting.startMonth, true);
       if (err) throw new ApiError(400, err);
       if (req.runKind === 'REGULAR' && runs.some((r) => r.payMonth === req.payMonth && r.runKind === 'REGULAR')) {
         throw new ApiError(409, `${req.payMonth} 정기 차수가 이미 있어요`);
       }
       const r: PayRunDetail = {
-        ...structuredClone(req), runName: req.runName.trim(), runId: seq++,
+        ...structuredClone(req), runId: seq++,
+        runName: req.runName.trim() || autoRunName(req.payMonth, req.runKind, runs.filter((x) => x.payMonth === req.payMonth).length + 1),
         runSeq: runs.filter((x) => x.payMonth === req.payMonth).length + 1, stage: 'INPUT', stages: STAGES, editable: true,
         targetsLoadedAt: null, targetCount: 0, targets: [], checks: [], history: [],
       };
@@ -261,6 +270,7 @@ export function createMockPayRunApi(): PayRunApi {
       const i = STAGES.indexOf(r.stage);
       if (i === STAGES.length - 1) throw new ApiError(409, `이미 마지막 단계(${r.stage})예요`);
       if (r.stage === 'INPUT' && r.targets.length === 0) throw new ApiError(409, '대상자 명단이 비어 있어요');
+      if (r.stage === 'INPUT' && r.runKind === 'REGULAR' && !calc.get(id)?.calcVersion) throw new ApiError(409, '아직 계산하지 않았어요. 먼저 계산해 주세요');
       r.history.push({ action: 'ADVANCE', fromStage: r.stage, toStage: STAGES[i + 1], reason: null, actorLoginId: 'demo', actedAt: '2099-01-01T00:00:00' });
       r.stage = STAGES[i + 1];
       return withChecks(r);

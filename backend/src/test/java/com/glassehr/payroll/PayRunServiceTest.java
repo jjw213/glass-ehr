@@ -233,6 +233,10 @@ class PayRunServiceTest {
         put(1L, "REGULAR", "INPUT");
         when(store.targets(ENTER, 1L)).thenReturn(List.of(new Target(5L, LocalDate.of(2020, 1, 1), null, false,
                 false, false)));
+        // 계산 결과가 없으면 계산 단계로 넘어가지 않는다(2026-12-28)
+        assertThatThrownBy(() -> service.advance(user, 1L, "INPUT"))
+                .satisfies(t -> assertThat(status(t)).isEqualTo(HttpStatus.CONFLICT));
+        when(store.hasResults(ENTER, 1L)).thenReturn(true);
         service.advance(user, 1L, "INPUT");
         verify(workPeriods).advance(ENTER, PAY, NOV, "INPUT", "pay1", 9L);
         put(2L, "REGULAR", "CONFIRMED");
@@ -408,5 +412,14 @@ class PayRunServiceTest {
         when(inputs.list(ENTER, NOV, null, false)).thenReturn(List.of(row));
         service.create(user, req("REGULAR", "11월 정기"));
         verify(store).replaceTargets(ENTER, 1L, List.of(new Target(4L, hire, retire, false, false, false)));
+    }
+
+    @Test
+    void 새_차수_이름을_비우면_귀속월_종류_순번으로_만든다() {
+        assertThat(PayRunService.autoName(java.time.YearMonth.of(2026, 11), "REGULAR", 1)).isEqualTo("11월 정기 급여 1차");
+        assertThat(PayRunService.autoName(java.time.YearMonth.of(2026, 12), "BONUS", 2)).isEqualTo("12월 상여 2차");
+        assertThat(PayRunService.autoName(java.time.YearMonth.of(2026, 1), "OTHER", 3)).isEqualTo("1월 기타 급여 3차");
+        RunView made = service.create(user, req("BONUS", "  "));
+        assertThat(made.runName()).endsWith("월 상여 " + made.runSeq() + "차");
     }
 }

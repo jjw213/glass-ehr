@@ -203,4 +203,11 @@ public class PayRunStore {
     private static LocalDate toLocalDate(Date d) {
         return d == null ? null : d.toLocalDate();
     }
+
+    /** 이 차수에 계산 결과(pay_result)가 하나라도 있는지. */
+    public boolean hasResults(String enterCd, long runId) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_result WHERE enter_cd = ? AND run_id = ? AND ROWNUM = 1",
+                Integer.class, enterCd, runId);
+        return n != null && n > 0;
+    }
 }
