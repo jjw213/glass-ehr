@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.glassehr.approval.ApprovalController;
 import com.glassehr.menu.ScreenCatalog;
 import com.glassehr.ops.OpsApi;
+import com.glassehr.payroll.SocialInsuranceAdminController;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -39,6 +40,21 @@ class ControllerScreenCoverageTest {
                     "127.0.0.1", null, Map.of(screen, Set.of(ScreenAction.VIEW)));
             assertThat(AuthInterceptor.screenAllowed(ApprovalController.class, method, "GET", user))
                     .as(screen).isEqualTo(!screen.equals("home"));
+        }
+    }
+
+    @Test
+    void 휴직_제안은_사원_급여_정보나_사회보험_화면의_쓰기_권한으로_적용한다() throws Exception {
+        var controller = SocialInsuranceAdminController.class;
+        Method method = controller.getMethod("acceptLeave", long.class, AuthUser.class);
+        for (String screen : List.of("payEmpInfo", "socialInsurance", "home")) {
+            for (ScreenAction action : List.of(ScreenAction.WRITE, ScreenAction.VIEW)) {
+                AuthUser user = new AuthUser("T", "E", "E", "tester", null, Set.of(), Set.of(), Set.of(),
+                        "127.0.0.1", null, Map.of(screen, Set.of(action)));
+                assertThat(AuthInterceptor.screenAllowed(controller, method, "POST", user))
+                        .as("%s %s", screen, action)
+                        .isEqualTo(action == ScreenAction.WRITE && !screen.equals("home"));
+            }
         }
     }
 

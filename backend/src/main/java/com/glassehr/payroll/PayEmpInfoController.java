@@ -80,9 +80,12 @@ public class PayEmpInfoController {
     private final PrivacyAccessLogger privacyLog;
     private final PayEmpInfoImportTarget importTarget;
     private final DataImportService imports;
+    private final InsuranceLeaveService leaves;
 
     public PayEmpInfoController(PayEmpInfoService service, PayEmpAccountService accounts,
-            PrivacyAccessLogger privacyLog, PayEmpInfoImportTarget importTarget, DataImportService imports) {
+            PrivacyAccessLogger privacyLog, PayEmpInfoImportTarget importTarget, DataImportService imports,
+            InsuranceLeaveService leaves) {
+        this.leaves = leaves;
         this.service = service;
         this.accounts = accounts;
         this.privacyLog = privacyLog;
@@ -178,6 +181,50 @@ public class PayEmpInfoController {
     @PutMapping("/insurances/{id:[0-9]+}")
     public Insurance updateInsurance(@PathVariable long id, @RequestBody InsuranceRequest req, AuthUser user) {
         return service.updateInsurance(user, id, req);
+    }
+
+    /** 4대보험 휴직 처리 기간(#493): 국민연금 납부예외·건강보험 납입고지 유예·고용/산재 근로자 휴직 등 신고. */
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    @GetMapping("/{empId:[0-9]+}/insurance-leaves")
+    public ResponseEntity<List<InsuranceLeaveStore.Row>> insuranceLeaves(@PathVariable long empId, AuthUser user,
+            HttpServletRequest http) {
+        List<InsuranceLeaveStore.Row> rows;
+        try {
+            rows = leaves.list(user, empId, false);
+        } catch (PayrollInputException e) {
+            logNotFound(e, user, PrivacyAccessLog.Item.PAY_INFO, http);
+            throw e;
+        }
+        privacyLog.log(user, empId, PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW,
+                PrivacyAccessLog.Result.SUCCESS, http.getRequestURI());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(rows);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PostMapping("/{empId:[0-9]+}/insurance-leaves")
+    @ResponseStatus(HttpStatus.CREATED)
+    public InsuranceLeaveStore.Row createInsuranceLeave(@PathVariable long empId,
+            @RequestBody InsuranceLeaveService.LeaveRequest req, AuthUser user) {
+        return leaves.create(user, empId, req);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PutMapping("/insurance-leaves/{id:[0-9]+}")
+    public InsuranceLeaveStore.Row updateInsuranceLeave(@PathVariable long id,
+            @RequestBody InsuranceLeaveService.LeaveRequest req, AuthUser user) {
+        return leaves.update(user, id, req);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "payEmpInfo", action = ScreenAction.DELETE)
+    @DeleteMapping("/insurance-leaves/{id:[0-9]+}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteInsuranceLeave(@PathVariable long id, AuthUser user) {
+        leaves.delete(user, id);
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
