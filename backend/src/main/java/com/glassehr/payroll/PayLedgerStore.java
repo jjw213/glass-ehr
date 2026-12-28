@@ -132,12 +132,20 @@ public class PayLedgerStore {
 
     // ---- 대장에 쓸 이름·근태 (읽기만) ----
 
-    public Map<Long, String> deptNames(String enterCd) {
+    /**
+     * 부서 이름은 이력 테이블(V008 org_dept_hist)에만 있다(#492). 기준일에 유효한 이력의 이름,
+     * 그날 유효한 이력이 없으면(기준일 전 폐지·이후 신설) 가장 최근 이력의 이름을 쓴다.
+     */
+    public Map<Long, String> deptNames(String enterCd, LocalDate asOf) {
         Map<Long, String> out = new HashMap<>();
-        jdbc.query("SELECT dept_id, dept_name FROM org_dept WHERE enter_cd = ?",
+        Date day = Date.valueOf(asOf);
+        jdbc.query("SELECT dept_id, dept_name FROM (SELECT h.dept_id, h.dept_name, ROW_NUMBER() OVER ("
+                + "PARTITION BY h.dept_id ORDER BY CASE WHEN h.valid_from <= ? AND (h.valid_to IS NULL"
+                + " OR ? < h.valid_to) THEN 0 ELSE 1 END, h.valid_from DESC) rn"
+                + " FROM org_dept_hist h WHERE h.enter_cd = ?) WHERE rn = 1",
                 rs -> {
                     out.put(rs.getLong(1), rs.getString(2));
-                }, enterCd);
+                }, day, day, enterCd);
         return out;
     }
 
