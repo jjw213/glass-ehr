@@ -166,7 +166,7 @@ public class PayExtResultService {
     }
 
     /** 파일을 읽은 결과(사원·항목별 합친 금액). */
-    record Parsed(Preview preview, List<ExtRow> rows) {
+    record Parsed(Preview preview, List<Long> empIds, List<ExtRow> rows) {
     }
 
     @Transactional(readOnly = true)
@@ -193,6 +193,7 @@ public class PayExtResultService {
         }
         String name = fileName == null ? null : fileName.length() > 200 ? fileName.substring(0, 200) : fileName;
         long batchId = store.insertBatch(enterCd, run.runId(), name, file, v.empCount(), user.loginId());
+        store.insertEmployees(enterCd, batchId, p.empIds());
         store.insertRows(enterCd, batchId, p.rows());
         return store.batch(enterCd, run.runId(), batchId).orElseThrow();
     }
@@ -275,6 +276,10 @@ public class PayExtResultService {
         for (int i = 1; i < lines.size(); i++) {
             int rowNo = lineNos.get(i);
             List<String> r = lines.get(i);
+            if (r.stream().skip(header.size()).anyMatch(value -> value != null && !value.isBlank())) {
+                error(errors, errorCount, rowNo, "머리글 범위를 벗어난 칸에 값이 있어요");
+                continue;
+            }
             String empNo = cell(r, empCol);
             if (empNo.isEmpty()) {
                 error(errors, errorCount, rowNo, "사번이 비어 있어요");
@@ -291,16 +296,16 @@ public class PayExtResultService {
             }
             Map<String, Long> mine = sums.computeIfAbsent(empId.get(), k -> new LinkedHashMap<>());
             for (Map.Entry<Integer, String> col : itemCols.entrySet()) {
+                ItemMap m = maps.get(col.getValue());
+                if (m == null || m.ignore()) {
+                    continue;
+                }
                 String raw = cell(r, col.getKey()).replace(",", "").replace(" ", "");
                 if (raw.isEmpty()) {
                     continue;
                 }
                 if (!AMOUNT.matcher(raw).matches()) {
                     error(errors, errorCount, rowNo, "'" + col.getValue() + "' 열이 원 단위 정수가 아니에요");
-                    continue;
-                }
-                ItemMap m = maps.get(col.getValue());
-                if (m == null || m.ignore()) {
                     continue;
                 }
                 long amount = Long.parseLong(raw);
@@ -310,7 +315,8 @@ public class PayExtResultService {
         List<ExtRow> rows = new ArrayList<>();
         sums.forEach((emp, m) -> m.forEach((code, amount) -> rows.add(new ExtRow(emp, code, amount))));
         boolean confirmable = unmapped.isEmpty() && errorCount[0] == 0 && !emps.isEmpty();
-        return new Parsed(new Preview(emps.size(), columns, unmapped, errors, errorCount[0], confirmable), rows);
+        return new Parsed(new Preview(emps.size(), columns, unmapped, errors, errorCount[0], confirmable),
+                List.copyOf(sums.keySet()), rows);
     }
 
     private static String cell(List<String> r, int c) {
@@ -385,6 +391,9 @@ public class PayExtResultService {
         }
         Map<Long, Emp> ourEmps = s.emps().stream().collect(Collectors.toMap(Emp::empId, e -> e, (a, b) -> a));
         Map<Long, Map<String, Long>> ext = new HashMap<>();
+        for (long id : store.employeeIds(enterCd, batch.get().batchId())) {
+            ext.put(id, new HashMap<>());
+        }
         for (ExtRow r : store.rows(enterCd, batch.get().batchId())) {
             ext.computeIfAbsent(r.empId(), k -> new HashMap<>()).put(r.itemCode(), r.amount());
         }

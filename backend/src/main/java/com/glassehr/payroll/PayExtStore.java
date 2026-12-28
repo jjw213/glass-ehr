@@ -1,11 +1,13 @@
 package com.glassehr.payroll;
 
+import java.sql.Types;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
@@ -46,12 +48,13 @@ public class PayExtStore {
     }
 
     public void saveItemMap(String enterCd, String extCode, String itemCode, boolean ignore, String actor) {
+        var target = new SqlParameterValue(Types.VARCHAR, itemCode);
         jdbc.update("MERGE INTO pay_ext_item_map m USING (SELECT ? enter_cd, ? ext_code FROM dual) s"
                 + " ON (m.enter_cd = s.enter_cd AND m.ext_code = s.ext_code)"
                 + " WHEN MATCHED THEN UPDATE SET item_code = ?, ignore_yn = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
                 + " WHEN NOT MATCHED THEN INSERT (enter_cd, ext_code, item_code, ignore_yn, updated_by)"
                 + " VALUES (s.enter_cd, s.ext_code, ?, ?, ?)",
-                enterCd, extCode, itemCode, ignore ? "Y" : "N", actor, itemCode, ignore ? "Y" : "N", actor);
+                enterCd, extCode, target, ignore ? "Y" : "N", actor, target, ignore ? "Y" : "N", actor);
     }
 
     public int deleteItemMap(String enterCd, String extCode) {
@@ -84,6 +87,20 @@ public class PayExtStore {
             return ps;
         }, keys);
         return keys.getKey().longValue();
+    }
+
+    public void insertEmployees(String enterCd, long batchId, List<Long> empIds) {
+        jdbc.batchUpdate("INSERT INTO pay_ext_batch_emp (enter_cd, batch_id, emp_id) VALUES (?, ?, ?)",
+                empIds, 500, (ps, empId) -> {
+                    ps.setString(1, enterCd);
+                    ps.setLong(2, batchId);
+                    ps.setLong(3, empId);
+                });
+    }
+
+    public List<Long> employeeIds(String enterCd, long batchId) {
+        return jdbc.queryForList("SELECT emp_id FROM pay_ext_batch_emp WHERE enter_cd = ? AND batch_id = ?",
+                Long.class, enterCd, batchId);
     }
 
     public void insertRows(String enterCd, long batchId, List<ExtRow> rows) {

@@ -101,6 +101,36 @@ class PayExtResultServiceTest {
     }
 
     @Test
+    void 무시한_문자열과_머리글_밖_공백은_허용한다() {
+        assertThat(upload("사번,기본급,비고금액\r\nE002,100,확인 완료, ,\r\n"))
+                .containsExactly(new ExtRow(2L, "BASE", 100));
+    }
+
+    @Test
+    void 머리글_밖에_금액이_나뉜_행은_저장하지_않는다() {
+        String csv = "사번,기본급\r\nE002,2,000,000\r\n";
+        Preview p = service.preview(user, 7L, bytes(csv));
+        assertThat(p.confirmable()).isFalse();
+        assertThat(p.errors()).extracting(PayExtResultService.RowError::rowNo).containsExactly(2);
+        assertThatThrownBy(() -> service.upload(user, 7L, "ext.csv", bytes(csv)))
+                .isInstanceOf(PayrollInputException.class);
+        verify(store, never()).insertBatch(anyString(), anyLong(), any(), any(), anyInt(), any());
+    }
+
+    @Test
+    void 금액이_없는_사원도_묶음에_남고_빈칸은_0원이_되지_않는다() {
+        assertThat(upload("사번,기본급\r\nE002,\r\nE003,\r\n")).isEmpty();
+        List<Long> ids = List.of(2L, 3L);
+        verify(store).insertEmployees(ENTER, 55L, ids);
+        when(store.employeeIds(ENTER, 55L)).thenReturn(ids);
+        tolerance(0);
+        Recon r = service.recon(user, 7L, null);
+        assertThat(r.emps()).extracting(PayExtResultService.EmpView::side)
+                .containsExactly("OURS_ONLY", "BOTH", "EXT_ONLY");
+        assertThat(cell(r, 2L, "BASE").ext()).isNull();
+    }
+
+    @Test
     void 여러_외부_항목을_합치고_무시_항목을_빼서_새_묶음으로_저장한다() {
         Preview p = service.preview(user, 7L, bytes(CSV));
         assertThat(p.confirmable()).isTrue();

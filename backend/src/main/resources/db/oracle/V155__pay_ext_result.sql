@@ -55,3 +55,16 @@ CREATE TABLE pay_ext_row (
         ON DELETE CASCADE,
     CONSTRAINT fk_pay_ext_row_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id)
 );
+
+-- 금액이 모두 빈 사원도 원본 묶음에 포함된다.
+CREATE TABLE pay_ext_batch_emp (
+    enter_cd    VARCHAR2(10 CHAR) NOT NULL,
+    batch_id    NUMBER(15) NOT NULL,
+    emp_id      NUMBER(10) NOT NULL,
+    CONSTRAINT pk_pay_ext_batch_emp PRIMARY KEY (enter_cd, batch_id, emp_id),
+    CONSTRAINT ck_pay_ext_be_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_ext_be_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT fk_pay_ext_be_batch FOREIGN KEY (enter_cd, batch_id) REFERENCES pay_ext_batch (enter_cd, batch_id)
+        ON DELETE CASCADE,
+    CONSTRAINT fk_pay_ext_be_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id)
+);

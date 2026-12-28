@@ -42,6 +42,11 @@ class PayExtStoreOracleTest {
         long empId = jdbc.queryForObject("SELECT MIN(emp_id) FROM employee WHERE enter_cd = 'C001'", Long.class);
         long b1 = store.insertBatch("C001", runId, "it-1.csv", "사번\r\n".getBytes(StandardCharsets.UTF_8), 1, "it-pay");
         long b2 = store.insertBatch("C001", runId, "it-2.csv", "사번\r\n".getBytes(StandardCharsets.UTF_8), 1, "it-pay");
+        store.insertEmployees("C001", b1, List.of(empId));
+        store.insertEmployees("C001", b2, List.of(empId));
+        assertThat(store.employeeIds("C001", b1)).containsExactly(empId);
+        assertThat(store.employeeIds("C002", b1)).isEmpty();
+        assertThat(store.rows("C001", b1)).isEmpty();
         store.insertRows("C001", b2, List.of(new ExtRow(empId, "IT_BASE", 1), new ExtRow(empId, "SYS.INCOME_TAX", -2)));
 
         assertThat(store.batches("C001", runId)).extracting(PayExtStore.Batch::batchId).containsExactly(b2, b1);
