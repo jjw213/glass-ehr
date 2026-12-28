@@ -5,7 +5,9 @@ import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { PayOpeningCard } from '../components/PayOpeningCard';
 import { PayLedgerPanel } from '../components/PayLedgerPanel';
 import { PayResultList } from '../components/PayResultList';
+import { PaySlipPanel } from '../components/PaySlipPanel';
 import { payOpeningApi } from '../api/payOpening';
+import { payslipApi, type PayslipApi } from '../api/payslips';
 import {
   CALC_MODE_LABEL, autoRunName, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
   type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind, type RunStage,
@@ -47,14 +49,14 @@ export function PayRunsPage() {
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-const TABS = ['대상자', '점검', '계산 결과', '급여대장', '단계 이력'] as const;
+const TABS = ['대상자', '점검', '계산 결과', '급여대장', '명세서', '단계 이력'] as const;
 type Tab = typeof TABS[number];
 const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
 interface Editing { id: number | null; form: PayRunSave; useRule: boolean }
 
-export function PayRunManager({ api, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
-  api: PayRunApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; canRevert?: boolean; today?: string;
+export function PayRunManager({ api, slipApi = payslipApi, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
+  api: PayRunApi; slipApi?: PayslipApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; canRevert?: boolean; today?: string;
   /** 시작 귀속월 저장 성공 뒤 호출(#422: 같은 화면의 준비 순서 안내를 다시 조회). */
   onStartMonthSaved?: () => void;
 }) {
@@ -360,6 +362,8 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             ))}
             {/* #420: 급여대장(사원 × 항목, 합계·점검·확정본). 탭을 열 때만 불러온다(금액 조회 로그). */}
             {tab === '급여대장' && <PayLedgerPanel api={api} runId={s.runId} reloadKey={calcReload} toast={toast} />}
+            {/* #421: 임금명세서 공개·취소·기재사항 점검·열람 현황. 확정·지급 차수만 공개할 수 있다(서버가 막는다). */}
+            {tab === '명세서' && <PaySlipPanel api={slipApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
             {tab === '단계 이력' && (s.history.length === 0 ? <p className="muted code-empty">아직 단계를 바꾼 적이 없어요</p> : (
               <div className="table-wrap">
                 <table className="code-table table--cards" aria-label="단계 이력">

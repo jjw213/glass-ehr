@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppData, Payslip } from '../api';
+import type { MyPayslip, MyPayslipItem, PayslipApi } from '../api/payslips';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -17,7 +18,16 @@ const SLIP: Payslip = {
   deductions: [{ label: '공제(예시)', amount: 100_000 }],
 };
 
-const make = (payslips: Payslip[] | null): AppData => ({
+const MINE: MyPayslip = {
+  runId: 7, payMonth: '2099-03', runKind: 'REGULAR', runName: '정기', payDate: '2099-03-25',
+  empNo: 'E001', empName: '가짜사원', deptName: null,
+  workDays: 20, workMinutes: 9600, overtimeMin: 0, nightMin: 0, holidayMin: 0,
+  pays: [{ name: '기본급(예시)', amount: 1_000_000, quantity: null, basis: '월 기본급(예시)' }],
+  deducts: [{ name: '공제(예시)', amount: 100_000, quantity: null, basis: null }],
+  gross: 1_000_000, deductionTotal: 100_000, net: 900_000,
+};
+
+const make =(payslips: Payslip[] | null): AppData => ({
   me: { loginId: 'emp1', empId: 1, name: '가짜사원', dept: '', role: 'EMPLOYEE', roles: [], permissions: [], enterCd: 'C001', enterName: '가짜법인', homeEnterCd: 'C001' }, companies: [],
   depts: [], dashboard: null,
   payslips, threads: [],
@@ -29,13 +39,46 @@ describe('PayrollPage', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
-  it('급여 모듈 전에는 준비 중 안내만 보여 준다', () => {
+  const fakeApi = (items: MyPayslipItem[]): PayslipApi => ({
+    mine: vi.fn(async () => items),
+    get: vi.fn(async (runId: number) => ({ ...MINE, runId })),
+    pdf: vi.fn(async () => ({ blob: new Blob(['%PDF']), filename: 'payslip.pdf' })),
+    status: vi.fn(), publish: vi.fn(), cancel: vi.fn(),
+  });
+  const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
+
+  it('실데이터: 서버가 준 본인 명세서만 월 칩으로 보여 주고 항목·계산방법·공제를 보여 준다(#421)', async () => {
     data = make(null);
-    act(() => root.render(<PayrollPage />));
+    const api = fakeApi([{ runId: 7, payMonth: '2099-03', runKind: 'REGULAR', runName: '정기', payDate: '2099-03-25' }]);
+    act(() => root.render(<PayrollPage api={api} />));
+    await flush();
     const text = host.textContent ?? '';
-    expect(text).toContain('준비 중');
-    expect(text).not.toContain('지급 내역');
-    expect(host.querySelector('.chips')).toBeNull();
+    expect(text).not.toContain('준비 중');
+    expect(text).toContain('2099년 3월');
+    expect(text).toContain('기본급(예시)');
+    expect(text).toContain('월 기본급(예시)');
+    expect(text).toContain('공제(예시)');
+    expect(text).toContain('900,000');
+    expect(api.get).toHaveBeenCalledWith(7);
+  });
+
+  it('금액 숨기기를 누르면 금액이 가려진다', async () => {
+    data = make(null);
+    act(() => root.render(<PayrollPage api={fakeApi([{ runId: 7, payMonth: '2099-03', runKind: 'REGULAR', runName: '정기', payDate: '2099-03-25' }])} />));
+    await flush();
+    const btn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('금액 숨기기'))!;
+    act(() => btn.click());
+    expect(host.textContent).not.toContain('900,000');
+    expect(host.textContent).toContain('•••');
+  });
+
+  it('공개된 명세서가 없으면 빈 안내만 보이고 한 건 조회를 하지 않는다', async () => {
+    data = make(null);
+    const api = fakeApi([]);
+    act(() => root.render(<PayrollPage api={api} />));
+    await flush();
+    expect(host.textContent).toContain('아직 발급된 급여명세서가 없어요');
+    expect(api.get).not.toHaveBeenCalled();
   });
 
   it('데모 샘플이 있으면 지급·공제 내역을 보여 준다', () => {

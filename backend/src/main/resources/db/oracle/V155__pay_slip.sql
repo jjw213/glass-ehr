@@ -37,6 +37,7 @@ CREATE TABLE pay_slip_view (
 
     CONSTRAINT pk_pay_slip_view PRIMARY KEY (enter_cd, run_id, emp_id),
     CONSTRAINT ck_pay_slip_view_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_slip_view_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_slip_view_run FOREIGN KEY (enter_cd, run_id) REFERENCES pay_run (enter_cd, run_id),
     CONSTRAINT ck_pay_slip_view_count CHECK (view_count >= 1)
 );

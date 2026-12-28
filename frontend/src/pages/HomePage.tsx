@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { LuUsers, LuBriefcase, LuFileCheck, LuArrowUpRight, LuDownload } from 'react-icons/lu';
+import { useEffect, useState } from 'react';
+import { LuUsers, LuBriefcase, LuFileCheck, LuArrowUpRight, LuDownload, LuWallet } from 'react-icons/lu';
 import type { IconType } from 'react-icons';
 import { Card, CardHead, PageHead, Segmented, Sparkline, Badge, Avatar, vars, cx } from '../components/ui';
 import { PunchWidget } from '../components/PunchWidget';
@@ -11,6 +11,7 @@ import type { TrendPoint } from '../api';
 import { moduleEnabled } from '../nav';
 import { greetingName } from '../lib/avatarText';
 import { shortDateTime } from '../api/overtime';
+import { payslipApi, monthLabel, type PayslipApi } from '../api/payslips';
 
 const PERIODS = ['7개월', '1년(분기)'] as const;
 type Period = (typeof PERIODS)[number];
@@ -46,6 +47,8 @@ export function HomePage() {
   const rate = db?.headcount ? Math.round((db.presentToday / db.headcount) * 100) : 0;
   // 근태 모듈이 꺼진 고객사(#154·#287)는 출퇴근 위젯·'오늘 출근' 카드를 숨긴다.
   const attendanceEnabled = moduleEnabled('attendance', me.modules);
+  // 급여 모듈을 구독한 고객사만 급여명세서 카드를 마운트한다(#421). 미구독이면 급여 API 를 부르지도 않는다.
+  const payrollEnabled = moduleEnabled('payroll', me.modules);
 
   const stats: Stat[] = [
     ...(db ? [
@@ -96,6 +99,12 @@ export function HomePage() {
           <PunchWidget i={5} onPunched={() => setWeeklyHoursRefreshKey((key) => key + 1)} />
           {/* 주 52시간 위젯(#31): 내 이번 주 누적 근로시간 게이지, 부서장·인사는 부서별 표 */}
           <WeeklyHoursWidget i={6} refreshKey={weeklyHoursRefreshKey} />
+        </div>
+      )}
+
+      {payrollEnabled && (
+        <div className="grid grid--home">
+          <PayslipHomeCard i={7} onOpen={() => go('payroll')} />
         </div>
       )}
 
@@ -150,5 +159,32 @@ export function HomePage() {
         </Card>
       </div>
     </>
+  );
+}
+
+/**
+ * 홈 급여명세서 카드(#421). 회사가 공개한 내 최근 명세서의 귀속월만 보여 준다 — 금액은 홈에 두지 않는다.
+ * 데모 모드는 샘플 명세(useData().payslips)를 쓴다.
+ */
+export function PayslipHomeCard({ i, onOpen, api = payslipApi }: { i: number; onOpen: () => void; api?: PayslipApi }) {
+  const { payslips: demo } = useData();
+  const [latest, setLatest] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (demo != null) { setLatest(demo[0]?.month ?? null); return; }
+    let alive = true;
+    api.mine().then(
+      (l) => { if (alive) setLatest(l[0] ? `${monthLabel(l[0].payMonth)} ${l[0].runName}` : null); },
+      () => { if (alive) setLatest(null); },
+    );
+    return () => { alive = false; };
+  }, [api, demo]);
+  return (
+    <Card i={i} className="span-2">
+      <CardHead
+        title="급여명세서"
+        sub={latest === undefined ? '불러오는 중이에요' : latest ? `${latest} 명세서가 나왔어요` : '아직 발급된 급여명세서가 없어요'}
+        right={<button type="button" className="link" onClick={onOpen}><LuWallet /> 열어 보기 →</button>}
+      />
+    </Card>
   );
 }
