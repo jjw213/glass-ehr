@@ -281,10 +281,16 @@ public final class SocialInsuranceCalculator {
         // 고용산재보험료징수법 제13조·제14조·시행령 제12조: 월평균보수 × (근로자 실업급여 / 사업주 실업급여 + 고용안정).
         BigDecimal unit = r.get("EMPLOYMENT_PREMIUM_TRUNC_UNIT");
         long employee = trunc(base.multiply(empRate).divide(HUNDRED), unit).longValueExact();
-        long employer = trunc(base.multiply(erRate.add(stability)).divide(HUNDRED), unit).longValueExact();
+        // 사용자 지정 절사 순서. 각 부담액에서 끝수를 버린 후 합산한다.
+        long unemployment = trunc(base.multiply(erRate).divide(HUNDRED), unit).longValueExact();
+        long development = trunc(base.multiply(stability).divide(HUNDRED), unit).longValueExact();
+        long employer = Math.addExact(unemployment, development);
         return new Premium(Kind.EMPLOYMENT, p.baseAmount(), employee, employer, false,
                 "월평균보수 " + p.baseAmount() + "원 × 근로자 " + empRate.stripTrailingZeros().toPlainString()
-                        + "%·사업주 " + erRate.add(stability).stripTrailingZeros().toPlainString() + "%" + note);
+                        + "%·사업주 실업급여 " + erRate.stripTrailingZeros().toPlainString() + "% " + unemployment + "원"
+                        + (stabilityKey == null ? "" : " + 고용안정·직업능력개발 "
+                                + stability.stripTrailingZeros().toPlainString() + "% " + development + "원")
+                        + " (각각 " + unit.stripTrailingZeros().toPlainString() + "원 미만 절사)" + note);
     }
 
     // ---- 산재보험(2026-12-27) ----

@@ -164,4 +164,20 @@ class SocialInsuranceFixtureTest {
         assertThat(p.exempt()).isTrue();
         assertThat(p.employee() + p.employer()).isZero();
     }
+
+    @Test
+    void 사용자_지정_고용보험_항목별_절사() throws IOException {
+        var rates = seedRates();
+        rates.addAll(seedRates("backend/src/main/resources/db/oracle/seed/legal_rate_employment_trunc.sql"));
+        YearMonth month = YearMonth.of(2026, 12);
+        assertThat(lookup(rates, month.atDay(1).minusDays(1)).apply("EMPLOYMENT_PREMIUM_TRUNC_UNIT")).isEmpty();
+        var person = new SocialInsuranceCalculator.Person(2_156_600, LocalDate.of(2023, 1, 1), null,
+                LocalDate.of(1990, 1, 1), 9600, null);
+        var premium = SocialInsuranceCalculator.calculate(SocialInsuranceCalculator.Kind.EMPLOYMENT,
+                month, person, lookup(rates, month.atDay(1)), STABILITY_30);
+        // 합산 후 절사하면 24,800원. 항목별 절사는 19,400 + 5,390원이다.
+        assertThat(premium.employee()).isEqualTo(19_400L);
+        assertThat(premium.employer()).isEqualTo(24_790L);
+        assertThat(premium.basis()).contains("19400원", "5390원", "각각 10원 미만 절사");
+    }
 }
