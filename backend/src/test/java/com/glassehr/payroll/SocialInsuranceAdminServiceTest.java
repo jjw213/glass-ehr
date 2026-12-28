@@ -120,6 +120,16 @@ class SocialInsuranceAdminServiceTest {
     }
 
     @Test
+    void 국민연금_기준소득월액_상하한은_소수_금액을_거부한다() {
+        for (String code : List.of("national_pension_base_min", "NATIONAL_PENSION_BASE_MAX")) {
+            var request = new SocialInsuranceAdminService.OverrideRequest(code, new BigDecimal("410000.5"),
+                    LocalDate.of(2027, 7, 1), null, "공단 안내");
+            assertThatThrownBy(() -> service.addOverride(user, request))
+                    .isInstanceOf(PayrollInputException.class).hasMessageContaining("원 단위 정수");
+        }
+    }
+
+    @Test
     void 끝수_처리_단위는_0을_거부한다() {
         for (String code : List.of("industrial_accident_premium_trunc_unit", "NATIONAL_PENSION_BASE_TRUNC_UNIT")) {
             var request = new SocialInsuranceAdminService.OverrideRequest(code, new BigDecimal("0.00"),

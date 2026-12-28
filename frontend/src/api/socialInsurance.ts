@@ -33,6 +33,9 @@ export function validateOverride(s: OverrideSave): string | null {
   const code = s.itemCode.trim().toUpperCase();
   if (!OVERRIDE_CODE.test(code) || code.length > 64) return '4대보험 기준값 항목 코드를 골라 주세요';
   if (!/^\d{1,13}(\.\d{1,6})?$/.test(s.value.trim())) return '값은 0 이상, 소수 여섯째 자리까지 넣어 주세요';
+  if (/^NATIONAL_PENSION_BASE_(MIN|MAX)$/.test(code) && /\.\d*[1-9]/.test(s.value)) {
+    return '국민연금 기준소득월액 상하한은 원 단위 정수로 넣어 주세요';
+  }
   if (/_(LOSS_LOOKBACK_DAYS|ACQUIRE_MONTH_DAY|AGE|CONTINUOUS_MONTHS)$/.test(code) && /\.\d*[1-9]/.test(s.value)) {
     return '일수·취득일·나이·개월 수는 정수로 넣어 주세요';
   }

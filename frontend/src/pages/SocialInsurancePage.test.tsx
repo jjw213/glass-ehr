@@ -60,6 +60,10 @@ describe('4대보험 관리 화면', () => {
 
   it('회사 임시 기준값: 출처 메모 필수, 그날 값 없는 항목을 채우고 회사 임시로 표시, 겹침 거부·삭제', async () => {
     const ok = { itemCode: 'EMPLOYMENT_PREMIUM_TRUNC_UNIT', value: '10', effectiveFrom: '2026-01-01', effectiveTo: '', memo: '공단 안내' };
+    for (const itemCode of ['national_pension_base_min', 'NATIONAL_PENSION_BASE_MAX']) {
+      expect(validateOverride({ ...ok, itemCode, value: '410000.5' })).toContain('원 단위 정수');
+      expect(validateOverride({ ...ok, itemCode, value: '410000.00' })).toBeNull();
+    }
     expect(validateOverride(ok)).toBeNull();
     const days = { ...ok, itemCode: 'employment_loss_lookback_days' };
     expect(validateOverride({ ...days, value: '0.5' })).toContain('정수');

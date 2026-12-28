@@ -179,6 +179,10 @@ public class SocialInsuranceAdminService {
         if (req.value() == null || req.value().signum() < 0 || req.value().stripTrailingZeros().scale() > 6) {
             throw PayrollInputException.badRequest("값은 0 이상, 소수 여섯째 자리까지 써 주세요");
         }
+        if ((code.equals("NATIONAL_PENSION_BASE_MIN") || code.equals("NATIONAL_PENSION_BASE_MAX"))
+                && req.value().stripTrailingZeros().scale() > 0) {
+            throw PayrollInputException.badRequest("국민연금 기준소득월액 상하한은 원 단위 정수로 넣어 주세요");
+        }
         if ((code.endsWith("_LOSS_LOOKBACK_DAYS") || code.endsWith("_ACQUIRE_MONTH_DAY")
                 || code.endsWith("_AGE") || code.endsWith("_CONTINUOUS_MONTHS"))
                 && req.value().stripTrailingZeros().scale() > 0) {
