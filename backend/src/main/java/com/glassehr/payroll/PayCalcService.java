@@ -35,6 +35,12 @@ import com.glassehr.tenant.EnterSettingMissingException;
 import com.glassehr.tenant.EnterSettingService;
 import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
+import com.glassehr.formula.Formula;
+import com.glassehr.formula.FormulaException;
+import com.glassehr.formula.FormulaResult;
+import com.glassehr.formula.FormulaVariable;
+import com.glassehr.formula.FormulaVariableProvider;
+import com.glassehr.formula.FormulaVariables;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -121,7 +127,7 @@ public class PayCalcService {
     }
 
     /** note = 경고가 아닌 확인 사항(INPUT_EMPTY 등, 경고 수에 넣지 않음 — 2026-12-27). */
-    public record WarningView(String itemCode, String code, String message, boolean note) {
+    public record WarningView(String itemCode, String code, String message, boolean note, String itemName) {
     }
 
     /** incomeTax·localTax 가 null 이면 계산하지 못함(warnings 에 사유). */
@@ -253,6 +259,9 @@ public class PayCalcService {
         Map<Long, InsuranceProfile> profiles = empInfo.insuranceProfiles(enterCd).stream()
                 .collect(Collectors.toMap(InsuranceProfile::empId, p -> p));
         Map<String, Optional<BigDecimal>> rateCache = new HashMap<>();
+        Map<String, String> nameCache = new HashMap<>();
+        Function<String, String> keyName = key -> nameCache.computeIfAbsent(key,
+                k -> legalRates.itemName(k).orElse("등록되지 않은 기준값"));
         Function<String, Optional<BigDecimal>> insRates = key -> rateCache.computeIfAbsent(key,
                 k -> legalRates.findEffective(k, day).map(LegalRateRow::rateValue));
         // 산재보험(2026-12-27): 사원의 사업장 요율(귀속월 말일 기준, 4대보험 관리에서 회사가 넣은 값)
@@ -342,7 +351,7 @@ public class PayCalcService {
                 insRows = noticeRows(t, month, notices.getOrDefault(t.empId(), Map.of()), empLedger, taxWarnings);
             } else {
                 insRows = insurances(t, month, insuranceRows.getOrDefault(t.empId(), List.of()), profiles.get(t.empId()),
-                        empLedger, insRates, stabilityKey, r.taxable(), taxWarnings);
+                        empLedger, insRates, stabilityKey, r.taxable(), keyName, taxWarnings);
                 String site = empSites.get(t.empId());
                 PayCalcStore.InsuranceRow acc = accident(t, month, insuranceRows.getOrDefault(t.empId(), List.of()),
                         profiles.get(t.empId()), site == null ? null : accidentRates.get(site), empLedger, insRates,
@@ -352,6 +361,10 @@ public class PayCalcService {
                     insRows.add(acc);
                 }
             }
+            Map<String, Long> payAmounts = new HashMap<>();
+            r.lines().forEach(l -> payAmounts.put(l.code(), l.amount()));
+            List<PayCalcStore.DeductRow> deductRows = deductions(t.empId(), deductItems, empLedger,
+                    carry ? Map.of() : fixedAmounts, payAmounts, taxWarnings);
             if (!taxWarnings.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(r.warnings());
                 all.addAll(taxWarnings);
@@ -359,8 +372,7 @@ public class PayCalcService {
             }
             store.insert(enterCd, runId, r, lineKinds, tax, version, user.loginId());
             store.insertInsurances(enterCd, runId, insRows);
-            store.insertDeductions(enterCd, runId, deductions(t.empId(), deductItems, empLedger,
-                    carry ? Map.of() : fixedAmounts));
+            store.insertDeductions(enterCd, runId, deductRows);
         }
         return view(enterCd, runs.find(enterCd, runId).orElseThrow());
     }
@@ -643,6 +655,13 @@ public class PayCalcService {
     static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
             InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
             String stabilityKey, Long monthPay, List<PayCalcEngine.Warning> warnings) {
+        return insurances(t, month, rows, profile, ledger, rates, stabilityKey, monthPay, key -> key, warnings);
+    }
+
+    /** keyName = 법령 기준값 코드 → 사용자에게 보일 이름(legal_rate_item.item_name, 2026-12-28). 경고에 코드를 그대로 보이지 않는다. */
+    static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
+            InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
+            String stabilityKey, Long monthPay, Function<String, String> keyName, List<PayCalcEngine.Warning> warnings) {
         var calculationRows = withDefaultEmployment(t, rows, monthPay);
         var healthRows = rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
         List<PayCalcStore.InsuranceRow> out = new ArrayList<>();
@@ -719,15 +738,15 @@ public class PayCalcService {
                 }
                 out.add(new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), p.employee(), settle,
                         p.employee() + settle, p.employer(), p.exempt(), p.basis() + note));
-            } catch (SocialInsuranceCalculator.MissingRateException e) {
-                if (stabilityKey == null && e.key().startsWith("EMPLOYMENT_STABILITY_EMPLOYER_RATE")) {
-                    // 요율은 법령 데이터에 있고, 회사가 상시근로자 규모 구간(PAY_EI_STABILITY_TIER)을 골라야 그중 하나를 쓴다.
-                    warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_SETTING_MISSING", kind.label()
-                            + ": 회사 설정 › 급여 › '고용안정·직업능력개발 보험료 구간'(상시근로자 규모)을 골라야 계산돼요"));
-                } else {
-                    warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_RATE_MISSING",
-                            kind.label() + ": " + month + " 기준값(" + e.key() + ")이 없어 계산하지 않았어요"));
+                if (kind == SocialInsuranceCalculator.Kind.EMPLOYMENT && stabilityKey == null && !p.exempt()
+                        && p.baseApplied() > 0) {
+                    // 고용안정·직업능력개발 보험료는 사업주만 낸다: 구간이 없어도 근로자 공제는 맞으므로 경고가 아니라 확인 사항
+                    warnings.add(new PayCalcEngine.Warning(null, "STABILITY_TIER_MISSING", "고용보험 회사 부담에 고용안정·"
+                            + "직업능력개발 보험료가 빠졌어요(회사 설정 › 급여 › 고용안정·직업능력개발 보험료 구간을 고르면 더해져요)"));
                 }
+            } catch (SocialInsuranceCalculator.MissingRateException e) {
+                warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_RATE_MISSING", kind.label() + ": " + month
+                        + " 법령 기준값이 없어 계산하지 않았어요(" + keyName.apply(e.key()) + ")"));
             }
         }
         if (!noInfo.isEmpty()) {
@@ -861,10 +880,25 @@ public class PayCalcService {
      */
     static List<PayCalcStore.DeductRow> deductions(long empId, List<PayItemStore.Row> deductItems,
             Map<String, List<Ledger>> ledger, Map<String, Long> fixedAmounts) {
+        return deductions(empId, deductItems, ledger, fixedAmounts, Map.of(), new ArrayList<>());
+    }
+
+    /**
+     * 계산식 공제(2026-12-28, 비율 공제 등): 계산 방식이 계산식인 공제 항목은 식 값이 금액이다. 식은 지급 항목 금액(ITEM_코드, 이번 계산의
+     * 실제 지급액)과 그 달 원장 값(INPUT_코드)을 읽는다. 원 단위 처리는 식에 floor·round 로 적는다(지급 식과 같은 규칙). 식을 계산하지
+     * 못하거나 음수면 그 항목만 빼고 경고한다. 지급 항목이 없어 ITEM_ 값이 없으면 0으로 본다(그 달 지급하지 않은 항목).
+     */
+    static List<PayCalcStore.DeductRow> deductions(long empId, List<PayItemStore.Row> deductItems,
+            Map<String, List<Ledger>> ledger, Map<String, Long> fixedAmounts, Map<String, Long> payAmounts,
+            List<PayCalcEngine.Warning> warnings) {
         List<PayCalcStore.DeductRow> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (PayItemStore.Row item : deductItems) {
             if (!seen.add(item.itemCode())) {
+                continue;
+            }
+            if (PayCalcEngine.CalcMethod.FORMULA.name().equals(item.calcMethod())) {
+                formulaDeduction(empId, item, ledger, payAmounts, warnings).ifPresent(out::add);
                 continue;
             }
             List<Ledger> rows = ledger.getOrDefault(item.itemCode(), List.of());
@@ -887,8 +921,92 @@ public class PayCalcService {
         return out;
     }
 
+    private static Optional<PayCalcStore.DeductRow> formulaDeduction(long empId, PayItemStore.Row item,
+            Map<String, List<Ledger>> ledger, Map<String, Long> payAmounts, List<PayCalcEngine.Warning> warnings) {
+        try {
+            Formula f = Formula.compile(item.formula(), FormulaVariable.Unit.WON);
+            FormulaVariableProvider pay = new FormulaVariableProvider() {
+                @Override
+                public FormulaVariable.Source source() {
+                    return FormulaVariable.Source.PAYROLL_ITEM;
+                }
+
+                @Override
+                public Optional<BigDecimal> value(String name) {
+                    if (!name.startsWith(FormulaVariable.ITEM_PREFIX)) {
+                        return Optional.empty();
+                    }
+                    Long v = payAmounts.get(name.substring(FormulaVariable.ITEM_PREFIX.length()));
+                    return Optional.of(v == null ? BigDecimal.ZERO : BigDecimal.valueOf(v));
+                }
+            };
+            FormulaVariableProvider input = new FormulaVariableProvider() {
+                @Override
+                public FormulaVariable.Source source() {
+                    return FormulaVariable.Source.PAYROLL_INPUT;
+                }
+
+                @Override
+                public Optional<BigDecimal> value(String name) {
+                    if (!name.startsWith(FormulaVariable.INPUT_PREFIX)) {
+                        return Optional.empty();
+                    }
+                    List<Ledger> rows = ledger.getOrDefault(name.substring(FormulaVariable.INPUT_PREFIX.length()), List.of());
+                    if (rows.isEmpty()) {
+                        return Optional.empty();
+                    }
+                    BigDecimal sum = BigDecimal.ZERO;
+                    for (Ledger r : rows) {
+                        if (r.amount() != null) {
+                            sum = sum.add(BigDecimal.valueOf(r.amount()));
+                        } else if (r.quantity() != null) {
+                            sum = sum.add(r.quantityDen() <= 1 ? BigDecimal.valueOf(r.quantity())
+                                    : BigDecimal.valueOf(r.quantity()).divide(BigDecimal.valueOf(r.quantityDen()), 12,
+                                            RoundingMode.HALF_UP));
+                        }
+                    }
+                    return Optional.of(sum);
+                }
+            };
+            FormulaResult r = f.evaluate(FormulaVariables.of(List.of(pay, input)));
+            BigDecimal value = r.value();
+            if (value.stripTrailingZeros().scale() > 0) {
+                warnings.add(new PayCalcEngine.Warning(item.itemCode(), "DEDUCT_FORMULA_FAILED", "공제 '" + item.itemName()
+                        + "' 식 결과가 원 단위가 아니에요. 식에 floor(값, 0) 처럼 원 단위 처리를 적어 주세요"));
+                return Optional.empty();
+            }
+            long amount = value.longValueExact();
+            if (amount < 0) {
+                warnings.add(new PayCalcEngine.Warning(item.itemCode(), "DEDUCT_FORMULA_FAILED",
+                        "공제 '" + item.itemName() + "' 식 결과가 음수라 넣지 않았어요"));
+                return Optional.empty();
+            }
+            if (amount == 0) {
+                return Optional.empty();
+            }
+            StringBuilder basis = new StringBuilder(f.source());
+            if (!r.variables().isEmpty()) {
+                basis.append(" (");
+                r.variables().forEach((k, v) -> basis.append(k).append('=').append(v.stripTrailingZeros().toPlainString())
+                        .append(", "));
+                basis.setLength(basis.length() - 2);
+                basis.append(')');
+            }
+            return Optional.of(new PayCalcStore.DeductRow(empId, item.itemCode(), item.itemName(), amount, basis.toString(),
+                    List.of()));
+        } catch (FormulaException | ArithmeticException e) {
+            warnings.add(new PayCalcEngine.Warning(item.itemCode(), "DEDUCT_FORMULA_FAILED",
+                    "공제 '" + item.itemName() + "' 계산식을 계산하지 못했어요: " + e.getMessage()));
+            return Optional.empty();
+        }
+    }
+
     private ResultView view(String enterCd, Run run) {
         List<ResultRow> rows = store.results(enterCd, run.runId());
+        // 경고에 항목 코드 대신 이름을 보이려고(2026-12-28). 같은 코드의 버전이 여럿이면 적용 시작일이 가장 늦은 이름.
+        Map<String, String> itemNames = new HashMap<>();
+        items.list(enterCd).stream().sorted(Comparator.comparing(PayItemStore.Row::effectiveFrom))
+                .forEach(v -> itemNames.put(v.itemCode(), v.itemName()));
         Map<Long, List<LineView>> lines = new LinkedHashMap<>();
         for (ItemRow i : store.items(enterCd, run.runId())) {
             lines.computeIfAbsent(i.empId(), k -> new ArrayList<>()).add(new LineView(i.itemCode(), i.itemName(),
@@ -897,7 +1015,8 @@ public class PayCalcService {
         Map<Long, List<WarningView>> warns = new LinkedHashMap<>();
         for (WarningRow w : store.warnings(enterCd, run.runId())) {
             warns.computeIfAbsent(w.empId(), k -> new ArrayList<>())
-                    .add(new WarningView(w.itemCode(), w.warnCode(), w.message(), PayCalcEngine.isNote(w.warnCode())));
+                    .add(new WarningView(w.itemCode(), w.warnCode(), w.message(), PayCalcEngine.isNote(w.warnCode()),
+                            w.itemCode() == null ? null : itemNames.get(w.itemCode())));
         }
         Map<Long, List<InsuranceView>> ins = new LinkedHashMap<>();
         for (PayCalcStore.InsuranceRow i : store.insurances(enterCd, run.runId())) {

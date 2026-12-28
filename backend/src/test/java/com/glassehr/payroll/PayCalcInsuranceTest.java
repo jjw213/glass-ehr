@@ -328,18 +328,43 @@ class PayCalcInsuranceTest {
     }
 
     @Test
-    void 그_달_기준값이_없거나_규모_구간이_없으면_그_보험만_경고한다() throws IOException {
+    void 기준값이_없는_보험은_제외하고_규모_구간이_없는_고용보험은_계산한다() throws IOException {
         List<PayCalcEngine.Warning> warnings = new ArrayList<>();
         Function<String, Optional<BigDecimal>> base = rates();
         Function<String, Optional<BigDecimal>> noHealth = k -> k.startsWith("HEALTH_PREMIUM_MAX") ? Optional.empty()
                 : base.apply(k);
         var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(3_000_000, LocalDate.of(2024, 1, 1)),
                 PROFILE, Map.of(), noHealth, null, warnings);
-        assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance).containsExactly("NATIONAL_PENSION");
+        assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance).containsExactly("NATIONAL_PENSION", "EMPLOYMENT");
         // 건강보험·장기요양은 그 달 기준값 없음, 고용보험은 회사 설정(규모 구간) 안내
         assertThat(warnings).extracting(PayCalcEngine.Warning::code)
-                .containsExactly("INSURANCE_RATE_MISSING", "INSURANCE_RATE_MISSING", "INSURANCE_SETTING_MISSING");
+                .containsExactly("INSURANCE_RATE_MISSING", "INSURANCE_RATE_MISSING", "STABILITY_TIER_MISSING");
         assertThat(warnings.get(2).message()).contains("회사 설정", "고용안정·직업능력개발 보험료 구간");
+    }
+
+    @Test
+    void 그_달_기준값이_없으면_그_보험만_경고하고_규모_구간이_없으면_고용보험은_회사_부담_고용안정분만_뺀다() throws IOException {
+        List<PayCalcEngine.Warning> warnings = new ArrayList<>();
+        Function<String, Optional<BigDecimal>> base = rates();
+        Function<String, Optional<BigDecimal>> noHealth = k -> k.startsWith("HEALTH_PREMIUM_MAX") ? Optional.empty()
+                : base.apply(k);
+        var rows = PayCalcService.insurances(TARGET, MONTH, allAcquired(3_000_000, LocalDate.of(2024, 1, 1)),
+                PROFILE, Map.of(), noHealth, null, null, k -> "이름(" + k + ")", warnings);
+        assertThat(rows).extracting(PayCalcStore.InsuranceRow::insurance).containsExactly("NATIONAL_PENSION", "EMPLOYMENT");
+        // 건강보험·장기요양은 기준값 없음(코드 대신 이름), 고용보험은 확인 사항만
+        assertThat(warnings).extracting(PayCalcEngine.Warning::code)
+                .containsExactly("INSURANCE_RATE_MISSING", "INSURANCE_RATE_MISSING", "STABILITY_TIER_MISSING");
+        assertThat(warnings.get(0).message()).contains("법령 기준값이 없어", "이름(HEALTH_PREMIUM_MAX)");
+        assertThat(warnings.get(2).note()).isTrue();
+        assertThat(warnings.get(2).message()).contains("회사 설정", "고용안정·직업능력개발 보험료 구간");
+        // 근로자 공제는 구간과 무관, 회사 부담은 실업급여분만(구간을 고르면 고용안정분이 더해진다)
+        var withTier = PayCalcService.insurances(TARGET, MONTH, allAcquired(3_000_000, LocalDate.of(2024, 1, 1)),
+                PROFILE, Map.of(), base, STABILITY, new ArrayList<>());
+        var emp = rows.get(1);
+        var full = withTier.stream().filter(r -> r.insurance().equals("EMPLOYMENT")).findFirst().orElseThrow();
+        assertThat(emp.premium()).isEqualTo(full.premium()).isPositive();
+        assertThat(emp.employerAmount()).isPositive().isLessThan(full.employerAmount());
+        assertThat(emp.basisText()).contains("고용안정·직업능력개발 미포함");
     }
 
     @Test

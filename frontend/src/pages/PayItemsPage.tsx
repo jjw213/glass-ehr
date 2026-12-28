@@ -284,6 +284,26 @@ export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelet
                 <p className="muted sm">가산수당은 원장의 분 × 통상시급 × 법정 가산율로 계산해요. 원장 금액·가산수당은 그 달 원장에 입력이 없으면 0으로 보고 계산 결과의 확인 사항에 남겨요. 원장 금액 항목은 상여 규칙 탭에서 지급월·지급률을 정할 수 있어요.</p>
               </>
             )}
+            {deduct && (
+              <>
+                <label className="field">
+                  <span className="field__label">계산 방식</span>
+                  <select className="input" value={f.calcMethod} onChange={(e) => setMethod(e.target.value as CalcMethod)} aria-label="공제 계산 방식">
+                    <option value="INPUT">원장 금액(입력·고정 공제)</option>
+                    <option value="FORMULA">계산식(비율 공제 등)</option>
+                  </select>
+                </label>
+                {f.calcMethod === 'FORMULA' && (
+                  <label className="field">
+                    <span className="field__label">계산식</span>
+                    <textarea className="input" maxLength={1000} value={f.formula ?? ''} placeholder="floor(ITEM_BASE_PAY * 0.01, 0)"
+                      onChange={(e) => set({ formula: e.target.value })} />
+                  </label>
+                )}
+                <p className="muted sm">원장 금액은 그 달 급여 입력 금액과 사원 급여 정보의 고정 공제를 더해요. 계산식은 지급 항목 금액(ITEM_코드)과
+                  그 달 입력 값(INPUT_코드)을 읽어요 — 예: 기본급의 1%는 floor(ITEM_BASE_PAY * 0.01, 0)(원 미만 버림).</p>
+              </>
+            )}
             <label className="field">
               <span className="field__label">적용 시작일</span>
               <DateField value={f.effectiveFrom} onChange={(v) => set({ effectiveFrom: v })} required />
