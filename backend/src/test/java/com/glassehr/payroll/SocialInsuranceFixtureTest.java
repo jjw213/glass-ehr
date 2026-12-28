@@ -28,6 +28,9 @@ class SocialInsuranceFixtureTest {
 
     private static final String FIXTURE = "tests/legal-fixtures/social-insurance-premium.csv";
     private static final String SEED = "backend/src/main/resources/db/oracle/seed/legal_rate_social_insurance.sql";
+    /** 고용·산재 끝수와 고용보험 상실월(2026-12-28, 먼저 적용된 시드에 없던 항목이라 따로 둔 파일). */
+    private static final String SEED_EMPLOYMENT =
+            "backend/src/main/resources/db/oracle/seed/legal_rate_social_insurance_employment.sql";
     private static final String STABILITY_30 = "EMPLOYMENT_STABILITY_EMPLOYER_RATE_LT150";
     private static final Pattern RATE_ROW = Pattern.compile(
             "insert_period\\('([A-Z0-9_]+)', DATE '(\\d{4}-\\d{2}-\\d{2})', (NULL|DATE '\\d{4}-\\d{2}-\\d{2}'),"
@@ -50,7 +53,9 @@ class SocialInsuranceFixtureTest {
     }
 
     static List<Rate> seedRates() throws IOException {
-        return seedRates(SEED);
+        List<Rate> all = new ArrayList<>(seedRates(SEED));
+        all.addAll(seedRates(SEED_EMPLOYMENT));
+        return all;
     }
 
     /** legal_rate 시드 SQL 의 insert_period 행을 읽는다(급여대장 최저임금 점검 #420 도 같이 씀). */
@@ -72,7 +77,7 @@ class SocialInsuranceFixtureTest {
         };
     }
 
-    // 끝수가 없는 기존 fixture에만 쓰는 임의의 테스트 단위다. 실제 법정 단위는 시드 확인 전까지 미정이다.
+    // 시드에 고용보험 끝수 단위가 없을 때만 쓰는 임의의 테스트 단위(2026-12-28 시드 추가 뒤에는 시드 값 10원을 쓴다).
     static Function<String, Optional<BigDecimal>> withTestUnit(List<Rate> rates, LocalDate day) {
         var seeded = lookup(rates, day);
         return key -> "EMPLOYMENT_PREMIUM_TRUNC_UNIT".equals(key)
@@ -128,13 +133,28 @@ class SocialInsuranceFixtureTest {
     }
 
     @Test
-    void 고용안정_규모_설정이_없으면_멈춘다() throws IOException {
+    void 고용안정_규모_설정이_없으면_사업주_고용안정분만_빼고_계산한다() throws IOException {
         YearMonth month = YearMonth.of(2026, 1);
         var person = new SocialInsuranceCalculator.Person(2_000_000, LocalDate.of(2023, 1, 1), null,
                 LocalDate.of(1990, 1, 1), 9600, null);
-        assertThatThrownBy(() -> SocialInsuranceCalculator.calculate(SocialInsuranceCalculator.Kind.EMPLOYMENT,
-                month, person, lookup(seedRates(), month.atEndOfMonth()), null))
-                .isInstanceOf(SocialInsuranceCalculator.MissingRateException.class);
+        var p = SocialInsuranceCalculator.calculate(SocialInsuranceCalculator.Kind.EMPLOYMENT, month, person,
+                lookup(seedRates(), month.atEndOfMonth()), null);
+        // 실업급여 근로자·사업주 각 0.9%, 고용안정·직업능력개발(사업주만)은 구간이 없어 0
+        assertThat(p.employee()).isEqualTo(18_000L);
+        assertThat(p.employer()).isEqualTo(18_000L);
+        assertThat(p.basis()).contains("고용안정·직업능력개발 미포함");
+    }
+
+    @Test
+    void 고용보험은_근로자_사업주_실업급여_고용안정분을_각각_10원_미만_버린다() throws IOException {
+        YearMonth month = YearMonth.of(2026, 1);
+        var person = new SocialInsuranceCalculator.Person(2_345_500, LocalDate.of(2023, 1, 1), null,
+                LocalDate.of(1990, 1, 1), 9600, null);
+        var p = SocialInsuranceCalculator.calculate(SocialInsuranceCalculator.Kind.EMPLOYMENT, month, person,
+                lookup(seedRates(), month.atEndOfMonth()), STABILITY_30);
+        // 2,345,500 × 0.9% = 21,109.5 → 21,100 / 사업주 21,100 + 2,345,500 × 0.25% = 5,863.75 → 5,860 (합쳐 버리면 26,970)
+        assertThat(p.employee()).isEqualTo(21_100L);
+        assertThat(p.employer()).isEqualTo(26_960L);
     }
 
     @Test
