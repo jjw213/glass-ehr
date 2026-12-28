@@ -1,27 +1,141 @@
-import { useState } from 'react';
-import { LuEye, LuEyeOff, LuPrinter, LuInfo } from 'react-icons/lu';
+import { useEffect, useState } from 'react';
+import { LuEye, LuEyeOff, LuPrinter, LuInfo, LuDownload } from 'react-icons/lu';
 import { Card, CardHead, PageHead, vars, cx, sum, won } from '../components/ui';
 import { useData } from '../state/store';
+import type { Payslip } from '../api';
+import { payslipApi as defaultApi, monthLabel, hoursLabel, type MyPayslip, type MyPayslipItem, type PayslipApi } from '../api/payslips';
+import { saveFile } from '../api/employeeImport';
 
 /**
- * 급여명세서. 급여 모듈 전까지는 payslips=null 이라 '준비 중' 안내만 보여 준다(#81).
- * 데모 모드(api/mock.ts)는 샘플 명세를 그대로 보여 준다. 실제 명세 요구사항은 docs/SPEC.md 3장 메모.
+ * 급여명세서(#421). 직원 본인에게 공개된 임금명세서만 서버(/api/me/payslips)에서 받는다 — 다른 사람·공개 전 명세는 서버가 404.
+ * 월 선택 칩, 실지급액·지급일, 지급 내역(항목별 계산방법)·공제 내역, 근로일수·시간, 금액 가리기, PDF 내려받기.
+ * 데모 모드(useData().payslips 샘플)는 예전 샘플 화면을 그대로 보여 준다(#81).
  */
-export function PayrollPage() {
-  const { payslips: PAYSLIPS } = useData();
+export function PayrollPage({ api = defaultApi }: { api?: PayslipApi }) {
+  const { payslips } = useData();
+  if (payslips != null) return <DemoPayroll slips={payslips} />;
+  return <MyPayroll api={api} />;
+}
+
+function MyPayroll({ api }: { api: PayslipApi }) {
+  const [items, setItems] = useState<MyPayslipItem[] | null>(null);
+  const [sel, setSel] = useState<number | null>(null);
+  const [slip, setSlip] = useState<MyPayslip | null>(null);
+  const [hidden, setHidden] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api.mine().then(
+      (l) => { if (alive) { setItems(l); setSel(l[0]?.runId ?? null); } },
+      (e: unknown) => { if (alive) { setItems([]); setError(message(e)); } },
+    );
+    return () => { alive = false; };
+  }, [api]);
+
+  useEffect(() => {
+    if (sel == null) { setSlip(null); return; }
+    let alive = true;
+    setSlip(null);
+    api.get(sel).then((s) => { if (alive) setSlip(s); }, (e: unknown) => { if (alive) setError(message(e)); });
+    return () => { alive = false; };
+  }, [api, sel]);
+
+  const money = (n: number) => (hidden ? '•••••••원' : won(n));
+  const pdf = () => {
+    if (sel == null) return;
+    api.pdf(sel).then(saveFile, (e: unknown) => setError(message(e)));
+  };
+  // 같은 달에 차수가 여럿이면(상여 등) 칩에 차수 이름을 붙인다.
+  const label = (x: MyPayslipItem) =>
+    (items ?? []).filter((y) => y.payMonth === x.payMonth).length > 1 ? `${monthLabel(x.payMonth)} ${x.runName}` : monthLabel(x.payMonth);
+
+  const head = (
+    <PageHead
+      title="급여명세서"
+      sub="회사가 공개한 내 임금명세서를 월별로 확인하세요"
+      right={items?.length ? (
+        <>
+          <button className="glass pill" type="button" onClick={() => setHidden((v) => !v)}>{hidden ? <LuEye /> : <LuEyeOff />} {hidden ? '금액 보기' : '금액 숨기기'}</button>
+          <button className="glass pill" type="button" onClick={pdf} disabled={slip == null}><LuDownload /> PDF 내려받기</button>
+        </>
+      ) : undefined}
+    />
+  );
+  if (items == null) return <>{head}<Card i={1} className="empty">불러오는 중이에요</Card></>;
+  if (!items.length) {
+    return <>{head}<Card i={1} className="empty">{error ?? '아직 발급된 급여명세서가 없어요'}</Card></>;
+  }
+
+  return (
+    <>
+      {head}
+      <div className="chips rise" style={vars({ i: 1 })}>
+        {items.map((x) => (
+          <button key={x.runId} type="button" className={cx('glass pill', x.runId === sel && 'active')} onClick={() => setSel(x.runId)}>{label(x)}</button>
+        ))}
+      </div>
+      {error && <p className="error sm" role="alert">{error}</p>}
+      {slip && (
+        <div className="grid grid--pay" key={slip.runId}>
+          <Card i={2} className="net-card span-2">
+            <p className="muted sm">{monthLabel(slip.payMonth)} {slip.runName} 실지급액 · 지급일 {slip.payDate}</p>
+            <strong className="net-card__value">{money(slip.net)}</strong>
+            <div className="split">
+              <span className="split__a" style={{ flex: Math.max(slip.net, 0) }} />
+              <span className="split__b" style={{ flex: slip.deductionTotal }} />
+            </div>
+            <div className="net-card__legend">
+              <span><i className="lg-hire" />지급 총액 {money(slip.gross)}</span>
+              <span><i className="lg-leave" />공제 총액 {money(slip.deductionTotal)}</span>
+            </div>
+          </Card>
+
+          <Card i={3}>
+            <CardHead title="근로일수 · 시간" sub={`${slip.empName} · ${slip.empNo}`} />
+            {slip.workDays == null ? <p className="muted sm">이번 명세서에는 근태 확정 기록이 없어요</p> : (
+              <table className="lines"><tbody>
+                <tr><td>근로일수</td><td>{slip.workDays}일</td></tr>
+                <tr><td>근로시간</td><td>{hoursLabel(slip.workMinutes)}</td></tr>
+                <tr><td>연장근로</td><td>{hoursLabel(slip.overtimeMin)}</td></tr>
+                <tr><td>야간근로</td><td>{hoursLabel(slip.nightMin)}</td></tr>
+                <tr><td>휴일근로</td><td>{hoursLabel(slip.holidayMin)}</td></tr>
+              </tbody></table>
+            )}
+          </Card>
+
+          <Card i={4}>
+            <CardHead title="지급 내역" sub={money(slip.gross)} />
+            <table className="lines"><tbody>
+              {slip.pays.map((l, i) => (
+                <tr key={`${l.name}-${i}`}>
+                  <td>{l.name}{l.basis && <span className="muted sm payslip-basis">{l.basis}</span>}</td>
+                  <td>{money(l.amount)}</td>
+                </tr>
+              ))}
+            </tbody></table>
+          </Card>
+
+          <Card i={5}>
+            <CardHead title="공제 내역" sub={money(slip.deductionTotal)} />
+            <table className="lines"><tbody>
+              {slip.deducts.map((l, i) => <tr key={`${l.name}-${i}`}><td>{l.name}</td><td>-{money(l.amount)}</td></tr>)}
+            </tbody></table>
+          </Card>
+        </div>
+      )}
+    </>
+  );
+}
+
+function message(e: unknown) {
+  return e instanceof Error ? e.message : '급여명세서를 불러오지 못했어요';
+}
+
+/** 데모 모드 샘플 화면(#81). */
+function DemoPayroll({ slips: PAYSLIPS }: { slips: Payslip[] }) {
   const [idx, setIdx] = useState(0);
   const [hidden, setHidden] = useState(false);
-  if (PAYSLIPS == null) {
-    return (
-      <>
-        <PageHead title="급여명세서" sub="급여 기능을 준비하고 있어요" />
-        <Card i={1} className="note-card">
-          <LuInfo />
-          <p className="sm">급여명세서는 준비 중이에요. 급여 모듈이 열리면 이곳에서 월별 지급·공제 내역을 확인할 수 있어요.</p>
-        </Card>
-      </>
-    );
-  }
   if (!PAYSLIPS.length) return <><PageHead title="급여명세서" /><Card i={1} className="empty">아직 발급된 급여명세서가 없어요</Card></>;
   const p = PAYSLIPS[idx];
   const gross = sum(p.earnings), ded = sum(p.deductions), net = gross - ded;
