@@ -4,13 +4,13 @@ import { Actions, Badge, DateField, Modal } from './ui';
 import { EmployeeImportDialog, type ImportWording } from './EmployeeImport';
 import {
   LEAVE_HANDLING_LABEL, LEAVE_INSURANCE_LABEL, LEAVE_STATUS_LABEL, blankLeave, toLeaveSave, validateLeave,
-  type InsuranceLeave, type InsuranceLeaveApi, type LeaveInsurance, type LeaveSave,
+  type InsuranceLeave, type InsuranceLeaveApi, type LeaveInsurance, type LeaveReportItem, type LeaveSave,
 } from '../api/insuranceLeave';
 
 /**
  * 4대보험 휴직 처리(#493) 화면 부품. 사원 급여 정보 › 보험 탭의 {@link InsuranceLeaveSection}과
  * 4대보험 관리 › 휴직 신고 탭의 {@link InsuranceLeaveReportTab}.
- * 신고 기한 지남 표시는 법령 데이터(신고 기한)가 들어오면 붙인다. 지금은 신고일이 빈 행만 모아 보여 준다.
+ * 휴직 신고 탭은 신고일이 빈 행과 서버가 계산한 신고 기한·기한 지남 표시를 보여 준다.
  */
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const period = (r: InsuranceLeave) => `${r.startDate} ~ ${r.endDate ?? ''}`;
@@ -145,7 +145,7 @@ const LEAVE_WORDING: ImportWording = {
 export function InsuranceLeaveReportTab({ api, today, toast, canWrite }: {
   api: InsuranceLeaveApi; today: string; toast: (t: string) => void; canWrite: boolean;
 }) {
-  const [rows, setRows] = useState<InsuranceLeave[] | null>(null);
+  const [rows, setRows] = useState<LeaveReportItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [picked, setPicked] = useState<number[]>([]);
@@ -177,7 +177,7 @@ export function InsuranceLeaveReportTab({ api, today, toast, canWrite }: {
     <div className="section-stack">
       <p className="muted sm">
         국민연금 납부예외·건강보험 납입고지 유예·고용/산재보험 근로자 휴직 등 신고가 필요한(신고일이 빈) 휴직 처리예요. 공단에 신고한 뒤 신고일을 넣어요.
-        신고 기한은 법령 데이터가 들어오면 함께 보여 줘요.
+        신고 기한은 휴직 처리 시작일 기준이에요. 건강·고용·산재는 말일이 토요일·공휴일이면 다음 날로 넘기고, 국민연금은 다음 달 지정일이에요.
       </p>
       {canWrite && (
         <div className="form__row">
@@ -193,17 +193,23 @@ export function InsuranceLeaveReportTab({ api, today, toast, canWrite }: {
         <div className="table-wrap">
           <table className="code-table table--cards" aria-label="신고할 휴직 처리">
             <thead><tr>
-              <th>{canWrite && <input type="checkbox" aria-label="모두 고르기" checked={all} onChange={() => setPicked(all ? [] : rows.map((r) => r.leaveId))} />}</th>
-              <th>사번</th><th>이름</th><th>보험·처리</th><th>기간</th><th>상태</th><th />
+              <th>{canWrite && <input type="checkbox" aria-label="모두 고르기" checked={all} onChange={() => setPicked(all ? [] : rows.map((i) => i.leave.leaveId))} />}</th>
+              <th>사번</th><th>이름</th><th>보험·처리</th><th>기간</th><th>신고 기한</th><th>상태</th><th />
             </tr></thead>
             <tbody>
-              {rows.map((r) => (
+              {rows.map(({ leave: r, reportDeadline, overdue }) => (
                 <tr key={r.leaveId}>
                   <td>{canWrite && <input type="checkbox" aria-label={`${r.empName} ${label(r)} 고르기`} checked={picked.includes(r.leaveId)} onChange={() => toggle(r.leaveId)} />}</td>
                   <td data-label="사번">{r.empNo}</td>
                   <td className="table__main">{r.empName}</td>
                   <td data-label="보험·처리">{label(r)}</td>
                   <td data-label="기간">{period(r)}</td>
+                  <td data-label="신고 기한">
+                    <span className="btn-row">
+                      {reportDeadline ?? <span className="muted">법령 데이터 없음</span>}
+                      {overdue && <Badge tone="red">기한 지남</Badge>}
+                    </span>
+                  </td>
                   <td data-label="상태"><Tags r={r} /></td>
                   <td className="btn-row code-table__actions">
                     {canWrite && r.status === 'PROPOSED' && <button type="button" className="glass pill" disabled={busy} onClick={() => accept(r)}>제안 적용</button>}

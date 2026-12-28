@@ -22,7 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 휴직 발령 확정 → 보험별 행 생성(제안이면 PROPOSED), 복직 확정 → 종료일을 복직일 전날로, 휴직 취소 확정 → CANCELLED,
  * 복직 취소 확정 → 종료일을 발령의 휴직 종료 예정일로 되돌린다. 담당자가 고친 행(edited)은 발령이 바꾸지 않는다(고친 값 우선).
  *
- * <p>신고 기한·건강보험 육아휴직 경감률은 법정 수치라 여기서 정하지 않는다(legal_rate). 경감 대상은 표시만 한다.
+ * <p>신고 기한은 {@link InsuranceLeaveReportDeadline}(legal_rate)로 계산한다. 육아휴직 건강보험 경감은 고정 비율이 아니라
+ * 보수월액보험료 하한과의 차액이라(docs/legal-rate-seed-sources.md) 여기서는 경감 대상 표시만 한다.
  */
 @Service
 public class InsuranceLeaveService {
@@ -52,17 +53,26 @@ public class InsuranceLeaveService {
             LocalDate effectiveDate, String leaveKind, LocalDate leaveStart, LocalDate leaveEnd) {
     }
 
+    /**
+     * 휴직 신고 탭 한 줄. reportDeadline 은 휴직 처리 시작일(사유 발생일) 기준 신고 기한(포함), 법령 데이터가 없으면 null.
+     * overdue: 신고일이 비고 취소되지 않았는데 오늘이 기한을 지났다.
+     */
+    public record ReportItem(Row leave, LocalDate reportDeadline, boolean overdue) {
+    }
+
     private final InsuranceLeaveStore store;
     private final PayEmpInfoStore empInfo;
     private final EnterSettingService settings;
     private final CommonCodeRepository codes;
+    private final InsuranceLeaveReportDeadline deadlines;
 
     public InsuranceLeaveService(InsuranceLeaveStore store, PayEmpInfoStore empInfo, EnterSettingService settings,
-            CommonCodeRepository codes) {
+            CommonCodeRepository codes, InsuranceLeaveReportDeadline deadlines) {
         this.store = store;
         this.empInfo = empInfo;
         this.settings = settings;
         this.codes = codes;
+        this.deadlines = deadlines;
     }
 
     @Transactional(readOnly = true)
@@ -71,6 +81,19 @@ public class InsuranceLeaveService {
             requireEmp(user.enterCd(), empId);
         }
         return store.list(user.enterCd(), empId, pendingReport);
+    }
+
+    /** 휴직 신고 탭: 목록에 신고 기한과 기한 지남을 붙인다. */
+    @Transactional(readOnly = true)
+    public List<ReportItem> reportList(AuthUser user, boolean pendingReport) {
+        String enterCd = user.enterCd();
+        LocalDate today = deadlines.today();
+        return store.list(enterCd, null, pendingReport).stream().map(r -> {
+            LocalDate due = deadlines.deadline(enterCd, r.insurance(), r.startDate()).orElse(null);
+            boolean overdue = due != null && r.reportDate() == null && !"CANCELLED".equals(r.status())
+                    && today.isAfter(due);
+            return new ReportItem(r, due, overdue);
+        }).toList();
     }
 
     @Transactional

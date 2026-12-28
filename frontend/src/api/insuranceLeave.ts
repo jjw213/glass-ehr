@@ -3,7 +3,8 @@
  * (국민연금 납부예외, 건강보험 납입고지 유예, 고용·산재보험 근로자 휴직 등 신고). 적용 제외와 뜻이 다르다.
  * 백엔드: 사원별은 PayEmpInfoController(`/api/pay-emp-info/{empId}/insurance-leaves`), 휴직 신고 탭은
  * SocialInsuranceAdminController(`/api/social-insurance/leaves`).
- * 신고 기한·건강보험 육아휴직 경감률은 법령 데이터가 들어오면 보여 준다(지금은 경감 대상 표시만).
+ * 휴직 신고 탭은 서버가 legal_rate 로 계산한 신고 기한(reportDeadline)과 기한 지남(overdue)을 함께 준다.
+ * 육아휴직 건강보험 경감은 고정 비율이 아니라(보수월액보험료 하한과의 차액) 경감 대상 표시만 한다.
  */
 import { call } from './http';
 import { importApiAt, type ImportApi } from './employeeImport';
@@ -26,6 +27,8 @@ export interface InsuranceLeave {
   startDate: string; endDate: string | null; plannedEndDate: string | null; reportDate: string | null; reduction: boolean;
   status: LeaveStatus; memo: string | null; sourceApptId: number | null; endedByApptId: number | null; edited: boolean;
 }
+/** 휴직 신고 탭 한 줄. reportDeadline 은 그날까지(포함), 법령 데이터가 없으면 null. */
+export interface LeaveReportItem { leave: InsuranceLeave; reportDeadline: string | null; overdue: boolean }
 export interface LeaveSave {
   insurance: LeaveInsurance; leaveKind: string; startDate: string; endDate: string; reportDate: string; reduction: boolean; memo: string;
 }
@@ -59,7 +62,7 @@ export interface InsuranceLeaveApi {
   update(leaveId: number, s: LeaveSave): Promise<InsuranceLeave>;
   remove(leaveId: number): Promise<void>;
   /** 휴직 신고 탭: pending 이면 신고일이 비고 취소되지 않은 행만 */
-  list(pending: boolean): Promise<InsuranceLeave[]>;
+  list(pending: boolean): Promise<LeaveReportItem[]>;
   report(leaveIds: number[], reportDate: string): Promise<InsuranceLeave[]>;
   accept(leaveId: number): Promise<InsuranceLeave>;
   imports: ImportApi;
@@ -109,7 +112,9 @@ export function createMockInsuranceLeaveApi(seed?: InsuranceLeave[]): InsuranceL
       return put({ ...cur, ...check(s), status: cur.status === 'PROPOSED' ? 'ACTIVE' : cur.status, edited: cur.sourceApptId != null });
     },
     remove: async (id) => { find(id); rows = rows.filter((r) => r.leaveId !== id); },
-    list: async (pending) => structuredClone(rows.filter((r) => !pending || (r.reportDate == null && r.status !== 'CANCELLED'))),
+    // 목 API 는 기한을 계산하지 않는다(법령 계산은 서버). 데모에서는 기한 없음으로 보인다.
+    list: async (pending) => structuredClone(rows.filter((r) => !pending || (r.reportDate == null && r.status !== 'CANCELLED'))
+      .map((leave) => ({ leave, reportDeadline: null, overdue: false }))),
     report: async (ids, reportDate) => {
       if (!reportDate || ids.length === 0) throw new Error('신고일과 휴직 처리 행을 골라 주세요');
       ids.forEach(find);

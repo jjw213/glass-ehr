@@ -40,7 +40,7 @@ describe('휴직 처리 화면', () => {
 
   it('휴직 신고 탭: 고른 행에 신고일을 넣으면 목록에서 빠지고 제안은 적용할 수 있다', async () => {
     const api = createMockInsuranceLeaveApi();
-    const [first] = await api.list(true);
+    const [{ leave: first }] = await api.list(true);
     const proposed = await api.create(2, { ...blankLeave('2026-11-01'), insurance: 'EMPLOYMENT' });
     const toast = vi.fn();
     await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={toast} canWrite />); });
@@ -68,7 +68,24 @@ describe('휴직 처리 화면', () => {
     expect(host.textContent).toContain('제안(확인 전)');
     await act(async () => { button(host, '제안 적용')!.click(); });
     await flush();
-    expect((await api.list(false))[0].status).toBe('ACTIVE');
+    expect((await api.list(false))[0].leave.status).toBe('ACTIVE');
     expect(host.textContent).not.toContain('제안(확인 전)');
+  });
+
+  it('휴직 신고 탭: 서버가 준 신고 기한과 기한 지남을 보여 준다', async () => {
+    const base = createMockInsuranceLeaveApi();
+    const items = await base.list(true);
+    const api = {
+      ...base,
+      list: async () => items.map((i, n) => (n === 0
+        ? { ...i, reportDeadline: '2026-10-15', overdue: true } : { ...i, reportDeadline: null, overdue: false })),
+    };
+    await act(async () => { root.render(<InsuranceLeaveReportTab api={api} today="2026-12-28" toast={vi.fn()} canWrite />); });
+    await flush();
+    const rows = host.querySelectorAll('tbody tr');
+    expect(rows[0].textContent).toContain('2026-10-15');
+    expect(rows[0].textContent).toContain('기한 지남');
+    expect(rows[1].textContent).toContain('법령 데이터 없음');
+    expect(rows[1].textContent).not.toContain('기한 지남');
   });
 });

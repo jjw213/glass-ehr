@@ -125,8 +125,13 @@ class InsuranceLeaveServiceTest {
         when(user.loginId()).thenReturn("hr");
         when(otherUser.enterCd()).thenReturn(OTHER);
         when(otherUser.loginId()).thenReturn("other");
-        service = new InsuranceLeaveService(store, empInfo, settings, codes);
+        deadlines = mock(InsuranceLeaveReportDeadline.class);
+        when(deadlines.today()).thenReturn(LocalDate.of(2026, 11, 1));
+        when(deadlines.deadline(anyString(), anyString(), any())).thenReturn(Optional.empty());
+        service = new InsuranceLeaveService(store, empInfo, settings, codes, deadlines);
     }
+
+    private InsuranceLeaveReportDeadline deadlines;
 
     private void mode(int m) {
         when(settings.value(eq(ENTER), eq(EnterSettingKey.PAY_INSURANCE_LEAVE_MODE), any())).thenReturn(m);
@@ -285,6 +290,36 @@ class InsuranceLeaveServiceTest {
         assertThat(service.list(user, null, true)).hasSize(2);
         assertThatThrownBy(() -> service.report(user, new ReportRequest(ids, null)))
                 .isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test
+    void 신고_탭은_기한과_기한_지남을_붙인다() {
+        leave(100L);
+        // 기한 계산 자체는 InsuranceLeaveReportDeadlineFixtureTest 가 fixture 로 본다. 여기서는 연결만 본다.
+        when(deadlines.deadline(ENTER, "HEALTH", START)).thenReturn(Optional.of(START.plusDays(14)));
+        when(deadlines.deadline(ENTER, "NATIONAL_PENSION", START)).thenReturn(Optional.of(LocalDate.of(2026, 11, 15)));
+        long pension = row("NATIONAL_PENSION").leaveId();
+        List<InsuranceLeaveService.ReportItem> items = service.reportList(user, true);
+        assertThat(items).hasSize(4);
+        assertThat(items).filteredOn(i -> i.leave().insurance().equals("HEALTH")).singleElement()
+                .satisfies(i -> {
+                    assertThat(i.reportDeadline()).isEqualTo(START.plusDays(14));
+                    assertThat(i.overdue()).isTrue();
+                });
+        assertThat(items).filteredOn(i -> i.leave().insurance().equals("NATIONAL_PENSION")).singleElement()
+                .satisfies(i -> assertThat(i.overdue()).isFalse());
+        // 법령 데이터가 없으면 기한도 지남 표시도 없다
+        assertThat(items).filteredOn(i -> i.leave().insurance().equals("EMPLOYMENT")).singleElement()
+                .satisfies(i -> {
+                    assertThat(i.reportDeadline()).isNull();
+                    assertThat(i.overdue()).isFalse();
+                });
+        // 신고일을 넣으면 기한이 지났어도 지남 표시를 하지 않는다
+        long health = row("HEALTH").leaveId();
+        service.report(user, new ReportRequest(List.of(health, pension), LocalDate.of(2026, 10, 30)));
+        assertThat(service.reportList(user, false)).filteredOn(i -> i.leave().leaveId() == health).singleElement()
+                .satisfies(i -> assertThat(i.overdue()).isFalse());
+        assertThat(service.reportList(otherUser, false)).isEmpty();
     }
 
     @Test

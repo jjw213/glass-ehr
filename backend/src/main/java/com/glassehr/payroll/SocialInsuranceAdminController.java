@@ -235,9 +235,9 @@ public class SocialInsuranceAdminController {
      */
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @GetMapping("/leaves")
-    public ResponseEntity<List<InsuranceLeaveStore.Row>> leaves(@RequestParam(defaultValue = "false") boolean pending,
-            AuthUser user) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(leaves.list(user, null, pending));
+    public ResponseEntity<List<InsuranceLeaveService.ReportItem>> leaves(
+            @RequestParam(defaultValue = "false") boolean pending, AuthUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(leaves.reportList(user, pending));
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
