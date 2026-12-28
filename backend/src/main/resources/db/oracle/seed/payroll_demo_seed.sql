@@ -58,4 +58,14 @@ SELECT e.enter_cd, e.emp_id, k.insurance, 'ACQUIRED', e.hire_date, e.hire_date, 
    AND NOT EXISTS (SELECT 1 FROM pay_emp_insurance i WHERE i.enter_cd = e.enter_cd AND i.emp_id = e.emp_id
                    AND i.insurance = k.insurance);
 
+-- 외부 급여 결과 항목 매핑(#423): 외부 파일의 열 이름 예시 → 데모 급여항목·급여대장 시스템 공제. '수당합계'는 무시 예시.
+INSERT INTO pay_ext_item_map (enter_cd, ext_code, item_code, ignore_yn, updated_by)
+SELECT 'C001', v.ext_code, v.item_code, v.ignore_yn, 'demo-seed'
+  FROM (SELECT '기본급' AS ext_code, 'DEMO_BASE_PAY' AS item_code, 'N' AS ignore_yn FROM dual
+        UNION ALL SELECT '연장수당', 'DEMO_OT_PAY', 'N' FROM dual
+        UNION ALL SELECT '소득세', 'SYS.INCOME_TAX', 'N' FROM dual
+        UNION ALL SELECT '지방소득세', 'SYS.LOCAL_TAX', 'N' FROM dual
+        UNION ALL SELECT '수당합계', NULL, 'Y' FROM dual) v
+ WHERE NOT EXISTS (SELECT 1 FROM pay_ext_item_map m WHERE m.enter_cd = 'C001' AND m.ext_code = v.ext_code);
+
 COMMIT;
