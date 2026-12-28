@@ -185,9 +185,20 @@ public class PayEmpInfoController {
 
     /** 4대보험 휴직 처리 기간(#493): 국민연금 납부예외·건강보험 납입고지 유예·고용/산재 근로자 휴직 등 신고. */
     @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
     @GetMapping("/{empId:[0-9]+}/insurance-leaves")
-    public List<InsuranceLeaveStore.Row> insuranceLeaves(@PathVariable long empId, AuthUser user) {
-        return leaves.list(user, empId, false);
+    public ResponseEntity<List<InsuranceLeaveStore.Row>> insuranceLeaves(@PathVariable long empId, AuthUser user,
+            HttpServletRequest http) {
+        List<InsuranceLeaveStore.Row> rows;
+        try {
+            rows = leaves.list(user, empId, false);
+        } catch (PayrollInputException e) {
+            logNotFound(e, user, PrivacyAccessLog.Item.PAY_INFO, http);
+            throw e;
+        }
+        privacyLog.log(user, empId, PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW,
+                PrivacyAccessLog.Result.SUCCESS, http.getRequestURI());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(rows);
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)

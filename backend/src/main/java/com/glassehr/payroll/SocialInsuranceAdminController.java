@@ -134,6 +134,14 @@ public class SocialInsuranceAdminController {
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
+    @PostMapping("/leaves/import/batches/{batchId:[0-9]+}/undo")
+    public BatchView undoLeaveImport(@PathVariable long batchId, AuthUser user) {
+        return imports.undo(leaveImport, user.enterCd(), batchId, user.toActor());
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
     @GetMapping("/{kind:bases|notices|leaves}/import/batches")
     public List<BatchView> importBatches(@PathVariable String kind, AuthUser user) {
         return imports.batches(target(kind), user.enterCd());
@@ -234,10 +242,14 @@ public class SocialInsuranceAdminController {
      * 일괄 입력, POST /leaves/{id}/accept 는 발령 제안 적용, /leaves/import/* 는 엑셀 가져오기.
      */
     @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
     @GetMapping("/leaves")
     public ResponseEntity<List<InsuranceLeaveService.ReportItem>> leaves(
-            @RequestParam(defaultValue = "false") boolean pending, AuthUser user) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(leaves.reportList(user, pending));
+            @RequestParam(defaultValue = "false") boolean pending, AuthUser user, HttpServletRequest http) {
+        var rows = leaves.reportList(user, pending);
+        privacyLog.logEach(user, rows.stream().map(item -> item.leave().empId()).distinct().toList(),
+                PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, http.getRequestURI());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(rows);
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)

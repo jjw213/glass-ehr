@@ -170,8 +170,11 @@ public class InsuranceLeaveService {
         String enterCd = user.enterCd();
         List<Row> rows = req.leaveIds().stream().distinct()
                 .map(id -> store.find(enterCd, id).orElseThrow(InsuranceLeaveService::notFound)).toList();
-        for (Row r : rows) {
-            store.update(enterCd, withReport(r, req.reportDate()), user.loginId());
+        // 일괄 요청끼리 같은 순서로 잠그고, 대기 중 확정된 발령을 반영한 행을 다시 읽는다.
+        rows.stream().map(Row::empId).distinct().sorted().forEach(empId -> lockEmp(enterCd, empId));
+        for (Row row : rows) {
+            Row current = store.find(enterCd, row.leaveId()).orElseThrow(InsuranceLeaveService::notFound);
+            store.update(enterCd, withReport(current, req.reportDate()), user.loginId());
         }
         return rows.stream().map(r -> store.find(enterCd, r.leaveId()).orElseThrow()).toList();
     }
@@ -210,8 +213,10 @@ public class InsuranceLeaveService {
                 for (Row r : store.byEndedAppt(ev.enterCd(), ev.originalApptId())) {
                     if (!r.edited()) {
                         // 복직으로 줄였거나(종료일) 없앤(CANCELLED) 것을 발령의 휴직 종료 예정일로 되돌린다
-                        store.update(ev.enterCd(), withEnd(r, r.plannedEndDate(), null,
-                                "CANCELLED".equals(r.status()) ? reopenStatus(ev, r) : r.status()), actor);
+                        Row restored = withEnd(r, r.plannedEndDate(), null,
+                                "CANCELLED".equals(r.status()) ? reopenStatus(ev, r) : r.status());
+                        noOverlap(ev.enterCd(), restored);
+                        store.update(ev.enterCd(), restored, actor);
                     }
                 }
             }

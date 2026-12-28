@@ -204,6 +204,33 @@ class InsuranceLeaveServiceTest {
     }
 
     @Test
+    void 신고일_입력은_잠금_대기_중_확정된_복직을_보존한다() {
+        leave(100L);
+        long id = row("HEALTH").leaveId();
+        LocalDate back = START.plusMonths(2);
+        org.mockito.Mockito.doAnswer(call -> {
+            returnOn(200L, back);
+            return null;
+        }).when(empInfo).lockEmployee(ENTER, EMP);
+        Row result = service.report(user, new ReportRequest(List.of(id), START)).get(0);
+        assertThat(result.reportDate()).isEqualTo(START);
+        assertThat(result.endDate()).isEqualTo(back.minusDays(1));
+        assertThat(result.endedByApptId()).isEqualTo(200L);
+    }
+
+    @Test
+    void 복직_취소로_직접_등록한_기간과_겹치면_복원을_거부한다() {
+        leave(100L);
+        LocalDate back = START.plusMonths(2);
+        returnOn(200L, back);
+        service.create(user, EMP, new LeaveRequest("HEALTH", null, back, END, null, false, null));
+        var cancel = new AppointmentEvent(ENTER, EMP, "RETURN", 201L, 200L, back, null, null, null);
+        assertThatThrownBy(() -> service.onAppointmentConfirmed(cancel, "APPT"))
+                .isInstanceOf(PayrollInputException.class);
+        assertThat(store.byEndedAppt(ENTER, 200L)).extracting(Row::insurance).contains("HEALTH");
+    }
+
+    @Test
     void 일찍_복직하면_종료일을_복직일_전날로_맞추고_복직_취소면_예정_종료일로_되돌린다() {
         leave(100L);
         LocalDate back = LocalDate.of(2027, 3, 2);

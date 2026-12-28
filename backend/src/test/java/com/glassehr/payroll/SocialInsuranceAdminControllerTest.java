@@ -7,6 +7,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.PrivacyAccessLog;
 import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.PrivacyAudit;
+import com.glassehr.dataimport.DataImportService;
 import com.glassehr.payroll.InsuranceNoticeStore.Notice;
 import com.glassehr.payroll.SocialInsuranceAdminService.NoticeView;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,5 +36,44 @@ class SocialInsuranceAdminControllerTest {
                 HttpServletRequest.class).getAnnotation(PrivacyAudit.class);
         assertThat(audit.item()).isEqualTo(PrivacyAccessLog.Item.PAY_INFO);
         assertThat(audit.action()).isEqualTo(PrivacyAccessLog.Action.VIEW);
+    }
+
+    @Test
+    void 휴직_목록과_개인별_조회에_성공과_거부_감사를_적용한다() throws Exception {
+        var leaves = mock(InsuranceLeaveService.class);
+        var logger = mock(PrivacyAccessLogger.class);
+        var user = mock(AuthUser.class);
+        var row = mock(InsuranceLeaveStore.Row.class);
+        when(row.empId()).thenReturn(7L);
+        var item = new InsuranceLeaveService.ReportItem(row, null, false);
+        when(leaves.reportList(user, true)).thenReturn(List.of(item, item));
+        var admin = new SocialInsuranceAdminController(null, null, null, null, logger, null, leaves, null);
+        String uri = "/api/social-insurance/leaves";
+        admin.leaves(true, user, new MockHttpServletRequest("GET", uri));
+        verify(logger).logEach(user, List.of(7L), PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, uri);
+
+        var employee = new PayEmpInfoController(null, null, logger, null, null, leaves);
+        String detail = "/api/pay-emp-info/7/insurance-leaves";
+        employee.insuranceLeaves(7L, user, new MockHttpServletRequest("GET", detail));
+        verify(logger).log(user, 7L, PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW,
+                PrivacyAccessLog.Result.SUCCESS, detail);
+        for (var method : List.of(SocialInsuranceAdminController.class.getMethod("leaves", boolean.class,
+                AuthUser.class, HttpServletRequest.class), PayEmpInfoController.class.getMethod("insuranceLeaves",
+                long.class, AuthUser.class, HttpServletRequest.class))) {
+            var audit = method.getAnnotation(PrivacyAudit.class);
+            assertThat(audit.item()).isEqualTo(PrivacyAccessLog.Item.PAY_INFO);
+            assertThat(audit.action()).isEqualTo(PrivacyAccessLog.Action.VIEW);
+        }
+    }
+
+    @Test
+    void 휴직_가져오기_되돌리기는_현재_법인의_휴직_묶음에_위임한다() {
+        var imports = mock(DataImportService.class);
+        var target = mock(PayInsuranceLeaveImportTarget.class);
+        var user = mock(AuthUser.class);
+        when(user.enterCd()).thenReturn("C001");
+        var admin = new SocialInsuranceAdminController(null, imports, null, null, null, null, null, target);
+        admin.undoLeaveImport(12L, user);
+        verify(imports).undo(target, "C001", 12L, user.toActor());
     }
 }

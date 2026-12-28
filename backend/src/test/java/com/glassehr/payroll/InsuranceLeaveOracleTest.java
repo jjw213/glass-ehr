@@ -38,7 +38,14 @@ class InsuranceLeaveOracleTest {
 
     @Test
     void 등록_수정_신고일_입력과_신고_대기_조회() {
-        long empId = jdbc.queryForObject("SELECT MIN(emp_id) FROM employee WHERE enter_cd = 'C001'", Long.class);
+        jdbc.update("""
+                INSERT INTO employee (enter_cd, emp_no, site_code, emp_name, gender, birth_date, address,
+                    job_description, hire_date, employment_type_code)
+                VALUES ('C001', 'S01-1903-493', 'S01', '휴직예시', 'M', DATE '1880-01-01', '가상시 예시구',
+                    '시험', DATE '1903-01-01', 'REGULAR')
+                """);
+        long empId = jdbc.queryForObject(
+                "SELECT emp_id FROM employee WHERE enter_cd = 'C001' AND emp_no = 'S01-1903-493'", Long.class);
         LocalDate start = LocalDate.of(2090, 2, 28);
         var health = service.create(user, empId, new LeaveRequest("HEALTH", "PARENTAL_LEAVE", start,
                 LocalDate.of(2092, 2, 29), null, true, "IT 가상"));
