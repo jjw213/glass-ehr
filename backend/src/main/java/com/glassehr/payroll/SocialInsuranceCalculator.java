@@ -46,6 +46,19 @@ public final class SocialInsuranceCalculator {
     }
 
     /** 그 귀속월에 유효한 legal_rate 값이 없다. */
+    /**
+     * 법령 데이터(legal_rate_item)에 아직 항목이 없는 기준값의 화면 이름(2026-12-28: 경고에 코드 대신). 값이 아니라 이름만이다 —
+     * 값은 근거를 확인한 법령 데이터 작업으로만 넣는다.
+     */
+    private static final java.util.Map<String, String> LABELS = java.util.Map.of(
+            "EMPLOYMENT_PREMIUM_TRUNC_UNIT", "고용보험료 끝수 처리 단위",
+            "EMPLOYMENT_LOSS_LOOKBACK_DAYS", "고용보험 상실월 부과 기준",
+            "INDUSTRIAL_ACCIDENT_PREMIUM_TRUNC_UNIT", "산재보험료 끝수 처리 단위");
+
+    public static String label(String key) {
+        return LABELS.getOrDefault(key, "법령 기준값");
+    }
+
     public static final class MissingRateException extends RuntimeException {
         private final String key;
 

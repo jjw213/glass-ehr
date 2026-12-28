@@ -7,8 +7,8 @@ import { PayLedgerPanel } from '../components/PayLedgerPanel';
 import { PayResultList } from '../components/PayResultList';
 import { payOpeningApi } from '../api/payOpening';
 import {
-  CALCULABLE, CALC_MODE_LABEL, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
-  type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind,
+  CALC_MODE_LABEL, autoRunName, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
+  type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind, type RunStage,
 } from '../api/payRuns';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
 import { seoulToday } from '../api/employees';
@@ -114,6 +114,20 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
       setActionError(errText(e, '계산하지 못했어요'));
     } finally { setBusy(false); }
   };
+  // 정기 차수 입력 단계: 계산하고 계산 단계로 한 번에(2026-12-28 — '지급 항목 계산'과 '계산(으)로 진행'을 하나로)
+  const calculateAndAdvance = async (id: number, from: RunStage) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      setCalc(await api.calculate(id));
+      setSelected(await api.advance(id, from));
+      setTab('계산 결과');
+      toast('계산했어요');
+      refresh();
+    } catch (e) {
+      setActionError(errText(e, '계산하지 못했어요'));
+    } finally { setBusy(false); }
+  };
   const open = async (id: number) => {
     setActionError(null);
     setCalc(null);
@@ -156,7 +170,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
     e.preventDefault();
     if (!editing) return;
     const f: PayRunSave = { ...editing.form, runName: editing.form.runName.trim(), targetRule: editing.useRule ? editing.form.targetRule ?? EMPTY_TARGET_RULE : null };
-    const err = validatePayRun(f, startMonth);
+    const err = validatePayRun(f, startMonth, editing.id === null);
     if (err) { setFormError(err); return; }
     setBusy(true);
     try {
@@ -213,6 +227,8 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
   const s = selected;
   const idx = s ? s.stages.indexOf(s.stage) : -1;
   const next = s && idx >= 0 && idx < s.stages.length - 1 ? s.stages[idx + 1] : null;
+  // 정기 차수 입력 단계의 진행 버튼은 계산까지 한다(서버도 계산 결과 없이 계산 단계로 넘기지 않는다)
+  const calcFirst = !!s && s.runKind === 'REGULAR' && s.stage === 'INPUT' && next === 'CALCULATED';
   const prev = s && idx > 0 && s.stage !== 'PAID' ? s.stages[idx - 1] : null;
   const blocked = s?.stage === 'INPUT' && s.checks.some((c) => c.level === 'BLOCK');
   const f = editing?.form;
@@ -270,18 +286,22 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             title={`${s.payMonth} ${s.runSeq}차 ${s.runName}`}
             sub={`${RUN_KIND_LABEL[s.runKind]} · 지급일 ${s.payDate} · ${CALC_MODE_LABEL[s.calcMode]}${s.runKind === 'REGULAR' ? ' · 급여 월과 함께 진행' : ''}`}
             right={
-              <Actions primary={canWrite && next && (
+              <Actions primary={canWrite && next && (calcFirst ? (
+                <button type="button" className="btn btn--primary" disabled={busy || blocked} onClick={() => void calculateAndAdvance(s.runId, s.stage)}>
+                  계산하기
+                </button>
+              ) : (
                 <button type="button" className="btn btn--primary" disabled={busy || blocked}
                   onClick={() => void act(() => api.advance(s.runId, s.stage), `${STAGE_LABEL[next]} 단계로 진행했어요`)}>
                   {STAGE_LABEL[next]}(으)로 진행
                 </button>
-              )}>
+              ))}>
                 {canRevert && prev && <button type="button" className="glass pill" disabled={busy}
                   onClick={() => { setReason(''); setFormError(null); setReverting(true); }}>되돌리기</button>}
                 {canWrite && s.editable && <button type="button" className="glass pill" disabled={busy}
                   onClick={() => void act(() => api.reloadTargets(s.runId), '대상자 명단을 다시 불러왔어요')}>명단 다시 불러오기</button>}
-                {canWrite && s.runKind === 'REGULAR' && CALCULABLE.includes(s.stage) && <button type="button" className="glass pill" disabled={busy}
-                  onClick={() => void calculate(s.runId)}>{calc?.calcVersion ? '다시 계산' : '지급 항목 계산'}</button>}
+                {canWrite && s.runKind === 'REGULAR' && s.stage === 'CALCULATED' && <button type="button" className="glass pill" disabled={busy}
+                  onClick={() => void calculate(s.runId)}>다시 계산</button>}
                 {canWrite && s.editable && <button type="button" className="glass pill" disabled={busy} onClick={() => openEdit(s)}>수정</button>}
                 {canDelete && s.editable && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting(true)}>삭제</button>}
               </Actions>
@@ -319,7 +339,7 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
               </div>
             ))}
             {tab === '점검' && (s.checks.length === 0 ? <p className="muted code-empty">빠진 정보가 없어요</p> : (
-              <ul className="section-stack" aria-label="점검 결과">
+              <ul className="section-stack check-list" aria-label="점검 결과">
                 {s.checks.map((c) => (
                   <li key={c.code}><Badge tone={c.level === 'BLOCK' ? 'red' : 'amber'}>{c.level === 'BLOCK' ? '진행 막음' : '경고'}</Badge> {c.message}</li>
                 ))}
@@ -377,7 +397,8 @@ export function PayRunManager({ api, toast, canWrite = true, canDelete = true, c
             </label>
             <label className="field">
               <span className="field__label">차수 이름</span>
-              <input className="input" maxLength={100} value={f.runName} placeholder="예: 12월 정기 급여" onChange={(e) => set({ runName: e.target.value })} />
+              <input className="input" maxLength={100} value={f.runName} placeholder={editing.id === null ? `비우면 '${autoRunName(f.payMonth, f.runKind)}'처럼 만들어요` : ''}
+                onChange={(e) => set({ runName: e.target.value })} />
             </label>
             <label className="field">
               <span className="field__label">지급일</span>

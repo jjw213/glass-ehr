@@ -153,7 +153,9 @@ public class PayRunService {
         if (!INTERNAL.equals(mode)) {
             throw PayrollInputException.badRequest("계산 방식은 우리 계산(INTERNAL)만 고를 수 있어요");
         }
-        String name = name(req);
+        // 새 차수는 이름을 비우면 귀속월·종류·순번으로 만든다(2026-12-28, 예: 11월 정기 급여 1차)
+        String typed = req.runName() == null ? "" : req.runName().strip();
+        String name = typed.isEmpty() ? null : name(req);
         LocalDate payDate = payDate(req);
         String rule = ruleJson(enterCd, req.targetRule());
         YearMonth month = req.payMonth();
@@ -174,8 +176,9 @@ public class PayRunService {
         // 정기 차수는 급여 월 단계에서 시작한다(함께 움직임). 상여·기타는 INPUT.
         // 급여 월 행을 잠그고 읽어, 근태·급여 마감 화면의 급여 월 진행·되돌리기와 줄 세운다(잠금 순서: 법인 → work_period).
         String stage = REGULAR.equals(kind) ? guard.lockStage(enterCd, PAY, month) : INPUT;
-        long id = store.insert(enterCd, new Run(0L, month, store.nextSeq(enterCd, month), kind, name, payDate, mode,
-                stage, rule, null), user.loginId());
+        int seq = store.nextSeq(enterCd, month);
+        long id = store.insert(enterCd, new Run(0L, month, seq, kind, name == null ? autoName(month, kind, seq) : name,
+                payDate, mode, stage, rule, null), user.loginId());
         Run run = store.find(enterCd, id).orElseThrow();
         if (INPUT.equals(run.stage())) {
             loadTargets(enterCd, run);
@@ -231,6 +234,10 @@ public class PayRunService {
         if (INPUT.equals(locked.stage())
                 && (locked.targetsLoadedAt() == null || store.targets(enterCd, runId).isEmpty())) {
             throw PayrollInputException.conflict("대상자 명단이 비어 있어 진행할 수 없어요. 명단을 다시 불러와 주세요");
+        }
+        if (REGULAR.equals(locked.runKind()) && INPUT.equals(locked.stage()) && !store.hasResults(enterCd, runId)) {
+            // 계산 단계는 계산 결과가 있어야 한다(2026-12-28: 계산 없이 단계만 넘어가지 않게). 화면의 '계산하기'가 계산 후 진행한다.
+            throw PayrollInputException.conflict("아직 계산하지 않았어요. 먼저 계산해 주세요");
         }
         if (REGULAR.equals(locked.runKind())) {
             // 정기 차수 = 급여 월 단계(work_period 잠금·근태 마감 검사·이력). 리스너가 pay_run.stage 를 맞춘다.
@@ -327,6 +334,12 @@ public class PayRunService {
         if (!run.stage().equals(from)) {
             throw PayrollInputException.conflict("차수 단계가 이미 " + run.stage() + "(으)로 바뀌었어요. 새로 불러온 뒤 다시 시도해 주세요");
         }
+    }
+
+    /** 이름을 비운 새 차수의 이름: 귀속월의 월 + 종류 + 순번(예: 11월 정기 급여 1차). */
+    static String autoName(YearMonth month, String kind, int seq) {
+        String label = REGULAR.equals(kind) ? "정기 급여" : BONUS.equals(kind) ? "상여" : "기타 급여";
+        return month.getMonthValue() + "월 " + label + " " + seq + "차";
     }
 
     private static String name(SaveRequest req) {

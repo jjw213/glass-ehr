@@ -849,6 +849,9 @@ input[type='date'] { color-scheme: dark; }
 .settings-pager__top { display: flex; flex-direction: column; gap: 10px; margin-bottom: var(--gap-card); }
 .settings-pager__search { max-width: var(--search-max); }
 .settings-pager__chips { margin-bottom: 0; }
+/* 급여 차수 점검 목록(2026-12-28): 카드 가장자리에 붙지 않게 */
+.check-list { list-style: none; margin: 0; padding: 4px 8px; }
+.check-list > li { line-height: 1.6; }
 /* 급여 계산 결과 펼친 상세(2026-12-28) */
 .pay-result__detail > td { padding: 4px 8px 16px; background: rgba(255, 255, 255, 0.04); }
 .pay-result__body h4 { margin: 4px 0 0; }
