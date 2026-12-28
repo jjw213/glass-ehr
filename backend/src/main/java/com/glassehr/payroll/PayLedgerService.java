@@ -236,7 +236,9 @@ public class PayLedgerService {
                 .collect(Collectors.groupingBy(InsuranceRow::empId, LinkedHashMap::new, Collectors.toList()));
         Map<Long, Employee> emps = employees.findByEnterCdOrderByEmpNoAsc(enterCd).stream()
                 .collect(Collectors.toMap(Employee::getEmpId, Function.identity(), (a, b) -> a));
-        Map<Long, String> depts = results.isEmpty() ? Map.of() : store.deptNames(enterCd);
+        // 부서명 기준일: 귀속월 말일(귀속월이 없으면 지급일) — #492
+        LocalDate deptDay = run.payMonth() != null ? run.payMonth().atEndOfMonth() : run.payDate();
+        Map<Long, String> depts = results.isEmpty() ? Map.of() : store.deptNames(enterCd, deptDay);
         Map<String, String> sites = results.isEmpty() ? Map.of() : store.siteNames(enterCd);
         Map<Long, Work> work = results.isEmpty() ? Map.of()
                 : store.work(enterCd, run.payMonth().format(PayRunStore.YYYYMM));

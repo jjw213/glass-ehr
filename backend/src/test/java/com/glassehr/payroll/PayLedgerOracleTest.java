@@ -90,6 +90,46 @@ class PayLedgerOracleTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    /**
+     * #492: 대장 이름·근태 조회 SQL 을 실DB에서 실행해 열 이름 오류를 잡는다. 부서 이름은 org_dept_hist 에만 있고
+     * 기준일(귀속월 말일)에 유효한 이력의 이름, 그날 유효한 이력이 없으면 가장 최근 이력의 이름이다.
+     */
+    @Test
+    void 대장_부서명은_기준일_이력이고_사업장명과_근태_마감도_읽는다() {
+        long renamed = dept("ZZPL_A");
+        jdbc.update("INSERT INTO org_dept_hist (enter_cd, dept_id, valid_from, valid_to, dept_name, change_type)"
+                + " VALUES (?, ?, DATE '2099-01-01', DATE '2099-04-01', 'IT 옛부서', 'CREATE')", ENTER, renamed);
+        jdbc.update("INSERT INTO org_dept_hist (enter_cd, dept_id, valid_from, dept_name, change_type)"
+                + " VALUES (?, ?, DATE '2099-04-01', 'IT 새부서', 'RENAME')", ENTER, renamed);
+        long later = dept("ZZPL_B");
+        jdbc.update("INSERT INTO org_dept_hist (enter_cd, dept_id, valid_from, dept_name, change_type)"
+                + " VALUES (?, ?, DATE '2099-06-01', 'IT 나중부서', 'CREATE')", ENTER, later);
+        jdbc.update("UPDATE employee SET current_dept_id = ? WHERE enter_cd = ?", renamed, ENTER);
+
+        assertThat(store.deptNames(ENTER, LocalDate.of(2099, 3, 31)))
+                .containsEntry(renamed, "IT 옛부서").containsEntry(later, "IT 나중부서").hasSize(2);
+        assertThat(store.deptNames(ENTER, LocalDate.of(2099, 4, 30))).containsEntry(renamed, "IT 새부서");
+        assertThat(store.deptNames("ZZNONE", LocalDate.of(2099, 3, 31))).isEmpty();
+        assertThat(store.siteNames(ENTER)).containsExactly(java.util.Map.entry("S01", "IT 본사(예시)"));
+
+        jdbc.update("INSERT INTO attendance_month_close (enter_cd, period_month, close_seq, emp_count, closed_by)"
+                + " VALUES (?, '209903', 1, 1, 'it-pay')", ENTER);
+        jdbc.update("INSERT INTO attendance_month_close_emp (enter_cd, period_month, close_seq, emp_id, scheduled_days,"
+                + " worked_days, leave_minutes, recognized_minutes, regular_minutes, extra_minutes, overtime_minutes,"
+                + " night_minutes, holiday_minutes, holiday_excess_minutes)"
+                + " VALUES (?, '209903', 1, ?, 21, 20, 0, 9780, 9600, 0, 60, 30, 100, 20)", ENTER, empId);
+        PayLedgerStore.Work w = store.work(ENTER, "209903").get(empId);
+        assertThat(w).isEqualTo(new PayLedgerStore.Work(20, 9_780L, 60L, 30L, 120L));
+        assertThat(store.work(ENTER, "209904")).isEmpty();
+    }
+
+    private long dept(String code) {
+        jdbc.update("INSERT INTO org_dept (enter_cd, dept_code, valid_from) VALUES (?, ?, DATE '2099-01-01')",
+                ENTER, code);
+        return jdbc.queryForObject("SELECT dept_id FROM org_dept WHERE enter_cd = ? AND dept_code = ?", Long.class,
+                ENTER, code);
+    }
+
     @Test
     void 지난_정기_차수는_앞_귀속월의_확정본이_있는_정기_차수다() {
         jdbc.update("UPDATE pay_run SET stage = 'CONFIRMED' WHERE enter_cd = ? AND run_id = ?", ENTER, runId);
