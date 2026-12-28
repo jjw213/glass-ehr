@@ -97,6 +97,22 @@ class PayLedgerServiceTest {
     }
 
     @Test
+    void 사용자_공제와_코드가_같은_보험과_세금도_대장과_CSV에서_별도_열로_표시한다() {
+        when(runs.find(ENTER, 7L)).thenReturn(Optional.of(run("CALCULATED")));
+        when(calc.deductions(ENTER, 7L)).thenReturn(List.of(
+                new PayCalcStore.DeductRow(1L, "NATIONAL_PENSION", "회비", 100, "고정 공제", List.of()),
+                new PayCalcStore.DeductRow(1L, "INCOME_TAX", "식비", 200, "고정 공제", List.of()),
+                new PayCalcStore.DeductRow(1L, "LOCAL_TAX", "기타", 300, "고정 공제", List.of())));
+
+        Ledger ledger = service.ledger(user, 7L, null, null);
+        assertThat(ledger.columns()).filteredOn(c -> c.kind().equals("DEDUCT"))
+                .extracting(PayLedgerService.Column::itemCode).hasSize(6).doesNotHaveDuplicates();
+        String[] csv = PayLedgerService.csv(ledger).split("\r\n");
+        assertThat(csv[1]).contains(",100,200,300,150000,50000,5000,205600,");
+        assertThat(csv[3]).contains(",100,200,300,250000,70000,7000,327600,");
+    }
+
+    @Test
     void 일반_공제를_사원별로_합산하고_음수_실지급이면_필터와_무관하게_확정을_막는다() {
         Run run = run("CALCULATED");
         when(runs.find(ENTER, 7L)).thenReturn(Optional.of(run));

@@ -50,6 +50,8 @@ public class PayLedgerService {
 
     static final String PAY = "PAY";
     static final String DEDUCT = "DEDUCT";
+    // 사용자 급여항목 코드(PayItemService.CODE)에 허용되지 않는 점으로 시스템 공제를 구분한다.
+    private static final String SYSTEM_PREFIX = "SYS.";
     static final String EMPLOYER = "EMPLOYER";
     static final String BLOCK = "BLOCK";
     static final String WARN = "WARN";
@@ -259,15 +261,15 @@ public class PayLedgerService {
             long employer = 0;
             List<InsuranceRow> ins = insRows.getOrDefault(r.empId(), List.of());
             for (InsuranceRow i : ins) {
-                mine.add(new Line(r.empId(), DEDUCT, i.insurance(), insuranceLabel(i.insurance()),
+                mine.add(new Line(r.empId(), DEDUCT, SYSTEM_PREFIX + i.insurance(), insuranceLabel(i.insurance()),
                         i.employeeAmount(), null, i.basisText()));
             }
             if (r.incomeTax() != null) {
-                mine.add(new Line(r.empId(), DEDUCT, "INCOME_TAX", "소득세", r.incomeTax(), null, r.taxBasis()));
+                mine.add(new Line(r.empId(), DEDUCT, SYSTEM_PREFIX + "INCOME_TAX", "소득세", r.incomeTax(), null, r.taxBasis()));
             }
             if (r.localTax() != null) {
                 // 지방소득세 = 소득세 × 지방세법 요율(계산은 IncomeTaxCalculator, 근거는 tax_basis 문구).
-                mine.add(new Line(r.empId(), DEDUCT, "LOCAL_TAX", "지방소득세", r.localTax(), null, r.taxBasis()));
+                mine.add(new Line(r.empId(), DEDUCT, SYSTEM_PREFIX + "LOCAL_TAX", "지방소득세", r.localTax(), null, r.taxBasis()));
             }
             for (InsuranceRow i : ins) {
                 if (i.employerAmount() != 0) {
