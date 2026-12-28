@@ -157,6 +157,9 @@ public class DocumentService {
         if (kindOf(t) == DocKind.LEAVE_PROMO_FIRST || kindOf(t) == DocKind.LEAVE_PROMO_SECOND) {
             throw DocumentException.badRequest("연차 사용 촉진 통지문은 연차 사용 촉진 화면에서 통지를 보낼 때 만들어져요");
         }
+        if (kindOf(t) == DocKind.PAYSLIP) {
+            throw DocumentException.badRequest("임금명세서는 급여 차수에서 공개하면 직원이 급여명세서 화면에서 내려받아요");
+        }
         return issueWith(enterCd, t, req.empId(), req.purpose(), Map.of(), false, actor, now());
     }
 
@@ -386,6 +389,9 @@ public class DocumentService {
             }
             case HR_CARD -> {
                 // 발급하지 않는다(issue 에서 막음). 값은 인사기록카드 출력(HrCardService)이 채운다.
+            }
+            case PAYSLIP -> {
+                // 발급하지 않는다(issue 에서 막음). 값은 급여 확정본에서 PaySlipService 가 채운다(renderUnstored).
             }
         }
         return d;

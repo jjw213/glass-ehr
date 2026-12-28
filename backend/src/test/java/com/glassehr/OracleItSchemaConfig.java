@@ -1022,6 +1022,12 @@ public class OracleItSchemaConfig {
             // 회사 임시 기준값(2026-12-28)
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V153__pay_rate_override.sql")).execute(dataSource);
         }
+        Integer slipPublish = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_SLIP_PUBLISH'", Integer.class);
+        if (slipPublish == null || slipPublish == 0) {
+            // 임금명세서 공개·열람(#421)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V154__pay_slip.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
