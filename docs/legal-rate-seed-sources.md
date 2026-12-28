@@ -687,3 +687,24 @@ Maven·실제 Oracle 시드 실행 결과는 PR 및 #18 댓글에 커밋·실행
 | 2027 | 10,700 | [고용노동부고시 제2026-60호 1. 최저임금액](https://www.law.go.kr/LSW/flDownload.do?flSeq=167847381) | 2026-12-28 |
 
 `tests/legal-fixtures/minimum-wage-hourly.csv`는 매년 첫날과 마지막 날, 윤년을 포함한 2월 말일의 시간급을 검증한다.
+
+## 휴직 신청·신고 기한 (`legal_rate_insurance_leave.sql`, #493)
+
+검증일 2026-12-28. 사업장 근로자의 휴직 사유 발생일로 조회한다. 시작일은 확인한 조문을 적용할 수 있는 수록 하한이다. 이전 날짜에 소급하지 않는다.
+
+| 항목 | 수록 시작일과 연혁 | 값 | 현행 근거 |
+|---|---|---|---|
+| `NPS_PAYMENT_EXCEPTION_REPORT_NEXT_MONTH_DAY` 사업장가입자 납부예외 신청 기한(다음 달 첫날부터 센 순번) | [2007-12-31](https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=82470) | 15 COUNT | [보건복지부 국민연금법 제91조제1항제1호·시행령 제61조제1항·시행규칙 제41조제1항](https://www.law.go.kr/법령/국민연금법시행규칙/제41조) |
+| `NHI_LEAVE_DEFERMENT_REPORT_DAYS` 휴직자 보수월액보험료 납입고지 유예 신청 기한(사유 발생일부터) | [2022-07-01](https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=243717) | 14 DAYS | [보건복지부 국민건강보험법 제79조제5항·시행규칙 제50조제1항](https://www.law.go.kr/법령/국민건강보험법시행규칙/제50조) |
+| `EI_IA_LEAVE_REPORT_DAYS` 근로자 휴직 등 신고 기한(사유 발생일부터) | [2011-01-01](https://www.law.go.kr/lsInfoP.do?efYd=20110101&lsiSeq=103790) | 14 DAYS | [고용노동부 고용산재보험료징수법 제16조의10제5항·시행령 제19조의7제7항제1호~제3호·시행규칙 제16조의9제1항](https://www.law.go.kr/법령/고용보험및산업재해보상보험의보험료징수등에관한법률/제16조의10) |
+
+- 국민연금은 사용자가 납부예외를 신청하는 경우다. 다음 달 1일을 첫 번째로 세어 15일을 선택한다. V124의 단위 제약에 달력 일자 전용 단위가 없어 순번을 `COUNT`로 표시했다. 납부재개 신고는 제외한다.
+- 건강보험은 보수의 전부 또는 일부가 지급되지 않는 직장가입자에 대해 사용자가 고지 유예를 신청하는 경우다. [2012년 전부개정 부칙 제1조](https://www.law.go.kr/lsSideInfoP.do?lsiSeq=128331&urlMode=lsRvsDocInfoR)의 시행일과 구별하여 [2022년 시행본 제50조제1항](https://www.law.go.kr/LSW/lsPdfPrint.do?ancYnChk=0&bylChaChk=N&efGubun=Y&efYd=20220701&joAllCheck=Y&joEfOutPutYn=on&lsiSeq=243717&mokChaChk=N#page=19)부터 수록했다. 고지 유예 기간과 신청 기한은 별개다.
+- 고용·산재는 법률 제9989호 부칙 제1조 시행일부터 근로자 휴직 신고에 한정한다. [시행령 제19조의7제7항](https://www.law.go.kr/법령/고용산재보험료징수법시행령/제19조의7)과 [시행규칙 제16조의9제1항](https://www.law.go.kr/법령/고용산재보험료징수법시행규칙/제16조의9)은 현행 사유와 서식의 근거다.
+- `tests/legal-fixtures/payroll/insurance_leave_report_deadline.csv`의 14일 사례는 모두 서울 시각 오전 9시 발생이다. [행정기본법 제6조제1항](https://www.law.go.kr/법령/행정기본법/제6조), [민법 제157조](https://www.law.go.kr/법령/민법/제157조)·[제161조](https://www.law.go.kr/법령/민법/제161조)에 따라 초일을 빼고 달력일로 세며 말일이 토요일 또는 공휴일이면 다음 날로 넘긴다. 오전 0시부터 시작하는 기간은 초일을 포함한다. 국민연금의 지정일이 휴일인 경우는 수록하지 않았다.
+
+### 육아휴직자 건강보험료 경감 (보건복지부, 검증일 2026-12-28)
+
+[국민건강보험법 시행규칙 제46조제5호](https://www.law.go.kr/법령/국민건강보험법시행규칙/제46조)의 휴직기간 1개월 이상 직장가입자 중 육아휴직자에게 [보험료 경감고시 제8조 단서·제2조](https://www.law.go.kr/LSW/flDownload.do?flSeq=160161447)를 적용한다. [2019년 시행 고시 부칙 제1조·제2조](https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000175040)에 따라 납입고지 유예 사유가 2018-12-31에 소멸하면 개정 산식 적용 전이고, 2019-01-01에 소멸하면 적용 대상이다. 휴직 시작일로 구분하지 않는다.
+
+휴직 중 지급 보수와 관계없이 휴직 전월 정산 전 보수월액으로 산정한 보험료에서 [국민건강보험법 제69조제6항](https://www.law.go.kr/법령/국민건강보험법/제69조)의 직장가입자 **보수월액보험료 하한액**을 적용해 산정한 보험료를 뺀 차액을 경감한다. 하한은 보험료에 적용한다. 일반 휴직의 차액 50% 규칙을 육아휴직에 사용하지 않으며 `NHI_PARENTAL_LEAVE_REDUCTION_RATE`를 고정 PERCENT로 등록하지 않는다.
