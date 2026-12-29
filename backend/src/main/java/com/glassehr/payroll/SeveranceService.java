@@ -1,0 +1,105 @@
+package com.glassehr.payroll;
+
+import com.glassehr.legalrate.LegalRateRow;
+import com.glassehr.legalrate.LegalRateService;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+/** 퇴직급여 법정 하한 계산(#425). 입사일 포함, 마지막 근무일 다음 날(퇴직일) 제외. */
+@Service
+public class SeveranceService {
+    private final LegalRateService rates;
+
+    public SeveranceService(LegalRateService rates) {
+        this.rates = rates;
+    }
+
+    /** 전 직원 공통 취업규칙으로 제외가 확인된 사적 휴직만 받는다. 평균임금 제외 목록과 별개다. */
+    public record ExcludedPrivateLeave(LocalDate from, LocalDate to) {}
+
+    public record ServicePeriod(long days, boolean eligible) {}
+
+    /** 주당 시간이 전 기간 일정한 경우. 근로자퇴직급여 보장법 제4조제1항 단서. */
+    public ServicePeriod servicePeriod(LocalDate hire, LocalDate retirement, BigDecimal weeklyHours,
+            List<ExcludedPrivateLeave> excluded) {
+        if (hire == null || retirement == null || !hire.isBefore(retirement)
+                || weeklyHours == null || weeklyHours.signum() < 0 || excluded == null
+                || excluded.stream().anyMatch(p -> p == null || p.from() == null || p.to() == null)) {
+            throw PayrollInputException.badRequest("계속근로기간과 주 소정근로시간을 확인해 주세요.");
+        }
+        // 남녀고용평등법 제19조제4항: 육아휴직은 근속에 산입. 사적 휴직은 고용노동부 1350 답변 1000321566.
+        long days = ChronoUnit.DAYS.between(hire, retirement);
+        LocalDate next = hire;
+        for (var leave : excluded.stream().sorted(Comparator.comparing(ExcludedPrivateLeave::from)).toList()) {
+            if (leave.from().isBefore(next) || leave.to().isBefore(leave.from()) || !leave.to().isBefore(retirement)) {
+                throw PayrollInputException.badRequest("사적 휴직 기간이 겹치거나 재직 범위를 벗어났습니다.");
+            }
+            next = leave.to().plusDays(1);
+            days -= ChronoUnit.DAYS.between(leave.from(), next);
+        }
+        // 민법 제160조: 역년으로 판정한다. 마지막 달에 대응일이 없으면 그 달 말일까지 근로해야 한다.
+        int years = rate("SEVERANCE_MIN_SERVICE_YEARS", "YEARS", retirement).intValueExact();
+        LocalDate anniversary = hire.plusYears(years);
+        if (anniversary.getDayOfMonth() != hire.getDayOfMonth()) {
+            anniversary = anniversary.plusDays(1);
+        }
+        BigDecimal minimum = rate("SEVERANCE_MIN_WEEKLY_HOURS", "HOURS", retirement);
+        return new ServicePeriod(days, days >= ChronoUnit.DAYS.between(hire, anniversary)
+                && weeklyHours.compareTo(minimum) >= 0);
+    }
+
+    /** 근로기준법 제2조제1항제6호·제2항. 평균임금의 표시용 소수 일액으로 역산하지 않는다. */
+    public long severance(LocalDate retirement, ServicePeriod service, AverageWageCalculator.Result wage) {
+        if (!service.eligible()) {
+            return 0;
+        }
+        if (wage == null || wage.needsReview() || wage.totalDays() <= 0 || wage.ordinaryDaily() == null
+                || wage.ordinaryDaily().signum() < 0 || wage.wageTotal().signum() < 0) {
+            throw PayrollInputException.badRequest("평균임금 산정 내역을 확인해 주세요.");
+        }
+        BigDecimal days = BigDecimal.valueOf(wage.totalDays());
+        BigDecimal total = wage.wageTotal().max(wage.ordinaryDaily().multiply(days));
+        return prorate(retirement, service.days(), total, days);
+    }
+
+    // 근로자퇴직급여 보장법 제8조제1항, 고용노동부 퇴직금 계산 예제 다: 일액 × 법정일수 × 재직일수 / 일할 분모.
+    long prorate(LocalDate retirement, long serviceDays, BigDecimal total, BigDecimal wageDays) {
+        BigDecimal statutoryDays = rate("SEVERANCE_DAYS_PER_YEAR", "DAYS", retirement);
+        BigDecimal divisor = rate("SEVERANCE_PRORATION_DAYS", "DAYS", retirement);
+        return exactWon(total.multiply(statutoryDays).multiply(BigDecimal.valueOf(serviceDays)),
+                wageDays.multiply(divisor));
+    }
+
+    /** 근로자퇴직급여 보장법 제20조제1항(구 제13조제1호가목). 가입자의 퇴직연도 잔여기간도 기간 임금만 사용. */
+    public long contribution(LocalDate from, LocalDate to, long periodWages) {
+        if (from == null || to == null || to.isBefore(from) || periodWages < 0) {
+            throw PayrollInputException.badRequest("부담기간과 임금총액을 확인해 주세요.");
+        }
+        return exactWon(BigDecimal.valueOf(periodWages), rate("DC_CONTRIBUTION_DENOMINATOR", "COUNT", to));
+    }
+
+    private BigDecimal rate(String key, String unit, LocalDate day) {
+        return rates.findEffective(key, day).filter(row -> unit.equals(row.unit()))
+                .map(LegalRateRow::rateValue)
+                .filter(value -> value.signum() > 0 && value.stripTrailingZeros().scale() <= 0
+                        && value.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) <= 0)
+                .orElseThrow(() -> PayrollInputException.conflict("적용 가능한 퇴직급여 기준값이 없습니다. " + key));
+    }
+
+    // #519 두 fixture 모두 원 미만 처리 미확인. 임의 절사·반올림 없이 정수인 결과만 반환한다.
+    private static long exactWon(BigDecimal numerator, BigDecimal denominator) {
+        BigDecimal[] parts = numerator.divideAndRemainder(denominator);
+        if (parts[1].signum() != 0) {
+            throw PayrollInputException.conflict("퇴직급여 원 미만 처리 기준 확인이 필요합니다.");
+        }
+        try {
+            return parts[0].longValueExact();
+        } catch (ArithmeticException ex) {
+            throw PayrollInputException.badRequest("퇴직급여 계산 범위를 초과했습니다.");
+        }
+    }
+}

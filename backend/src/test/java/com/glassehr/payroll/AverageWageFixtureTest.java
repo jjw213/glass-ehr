@@ -87,7 +87,7 @@ class AverageWageFixtureTest {
         return new ArrayList<>(Arrays.stream(cell.split("\\|")).map(String::trim).map(parse).toList());
     }
 
-    private static WageSegment wage(String s) {
+    static WageSegment wage(String s) {
         String[] range = s.split(":")[0].split("~");
         return new WageSegment(LocalDate.parse(range[0]), LocalDate.parse(range[1]), Long.parseLong(s.split(":")[1]),
                 Source.MANUAL, null);
