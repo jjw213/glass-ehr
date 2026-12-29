@@ -71,8 +71,11 @@ public class PayLedgerService {
     private final LegalRateService legalRates;
     private final EnterSettingService settings;
 
+    private final PayExtStore external;
+
     public PayLedgerService(PayRunStore runs, PayCalcStore calc, PayLedgerStore store, EmployeeRepository employees,
-            PayEmpInfoStore empInfo, PayItemStore items, LegalRateService legalRates, EnterSettingService settings) {
+            PayEmpInfoStore empInfo, PayItemStore items, LegalRateService legalRates, EnterSettingService settings, PayExtStore external) {
+        this.external = external;
         this.runs = runs;
         this.calc = calc;
         this.store = store;
@@ -252,7 +255,11 @@ public class PayLedgerService {
         LocalDate deptDay = run.payMonth() != null ? run.payMonth().atEndOfMonth() : run.payDate();
         Map<Long, String> depts = results.isEmpty() ? Map.of() : store.deptNames(enterCd, deptDay);
         Map<String, String> sites = results.isEmpty() ? Map.of() : store.siteNames(enterCd);
-        Map<Long, Work> work = results.isEmpty() ? Map.of()
+        boolean imported = PayRunService.EXTERNAL.equals(run.calcMode());
+        Long batch = imported ? runs.externalBatch(enterCd, run.runId()) : null;
+        var statements = batch == null ? Map.<Long, PayExtStore.Statement>of()
+                : external.statements(enterCd, run.runId(), batch);
+        Map<Long, Work> work = results.isEmpty() || imported ? Map.of()
                 : store.work(enterCd, run.payMonth().format(PayRunStore.YYYYMM));
         List<Target> targetList = runs.targets(enterCd, run.runId());
         Map<Long, Target> targets = targetList.stream()
@@ -293,7 +300,12 @@ public class PayLedgerService {
                 }
             }
             long deduction = mine.stream().filter(l -> DEDUCT.equals(l.kind())).mapToLong(Line::amount).sum();
-            Work w = work.get(r.empId());
+            var data = statements.get(r.empId());
+            if (imported && (data == null || !data.matches(r.gross(), deduction))) {
+                throw PayrollInputException.conflict("외부 묶음과 급여대장 합계가 맞지 않아요");
+            }
+            Work w = data == null ? work.get(r.empId())
+                    : new Work(data.days(), data.minutes(), data.overtime(), data.night(), data.holiday());
             Long dept = e == null ? null : e.getCurrentDeptId();
             String site = e == null ? null : e.getSiteCode();
             out.add(new Emp(r.empId(), e == null ? String.valueOf(r.empId()) : e.getEmpNo(),
@@ -333,7 +345,7 @@ public class PayLedgerService {
 
     /**
      * 확정 전 점검. 막는 것(BLOCK): 계산 결과 없음·대상자 일부 누락, 실지급 0 미만, 계산 근거(출처) 없는 지급 항목 —
-     * 계산 방법은 임금대장(시행령 제27조 제1항 제5호)·임금명세서 기재사항이라 없으면 확정하지 않는다.
+     * 외부 묶음은 출처가 고정되므로 계산방법 누락은 명세서 공개 전까지 경고한다.
      * 경고(WARN): 최저임금 미달 의심, 지급일에 유효한 계좌 없음(현금 지급도 있어 막지 않음), 지난 정기 차수보다 크게 다름
      * (법인 설정 PAY_LEDGER_DIFF_PCT), 계산 경고가 남은 사원.
      */
@@ -361,7 +373,7 @@ public class PayLedgerService {
                 .filter(l -> PAY.equals(l.kind()) && l.amount() != 0 && (l.basis() == null || l.basis().isBlank()))
                 .map(l -> byId.get(l.empId())).filter(Objects::nonNull).distinct().toList();
         if (!noSource.isEmpty()) {
-            out.add(new Check("NO_SOURCE", BLOCK, "계산 근거가 없는 지급 항목이 있는 사원: " + names(noSource, countsOnly)));
+            out.add(new Check("NO_SOURCE", PayRunService.EXTERNAL.equals(run.calcMode()) ? WARN : BLOCK, "계산 근거가 없는 지급 항목이 있는 사원: " + names(noSource, countsOnly)));
         }
         minimumWage(enterCd, run, s, countsOnly).ifPresent(out::add);
         Set<Long> withAccount = empInfo.accounts(enterCd, null).stream().filter(a -> a.covers(run.payDate()))
