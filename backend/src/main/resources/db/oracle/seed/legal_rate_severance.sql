@@ -22,9 +22,14 @@ BEGIN
         '근로자퇴직급여 보장법 제4조제1항 단서 | 법률 제7379호 부칙 제1조 본문 | 확인 2026-12-29', 'https://www.law.go.kr/법령/근로자퇴직급여보장법/제4조', 'codex-source-check-20261229');
 
     -- 2005-12-01부터 구 제13조제1호가목, 2012-07-26부터 제20조제1항.
-    -- NUMBER(18,6)에 1/12을 넣으면 0.083333으로 하한 미달. 기간값 등록은 보류한다.
+    -- 비율은 항목 사전에만 둔다. 임금총액을 적용일의 분모로 나누어 하한을 계산한다.
     INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis)
     VALUES ('DC_CONTRIBUTION_RATIO', '확정기여형 사용자 부담금 하한 비율', 'RATIO', '근로자퇴직급여 보장법 구 제13조제1호가목·현 제20조제1항 | 연간 임금총액의 1/12 이상 | https://www.law.go.kr/법령/근로자퇴직급여보장법/제20조 | 확인 2026-12-29');
+
+    INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis)
+    VALUES ('DC_CONTRIBUTION_DENOMINATOR', '확정기여형 사용자 부담금 하한 비율의 분모', 'COUNT', '근로자퇴직급여 보장법 구 제13조제1호가목·현 제20조제1항 | 연간 임금총액의 1/12 이상 | https://www.law.go.kr/법령/근로자퇴직급여보장법/제20조 | 확인 2026-12-29');
+    legal_rate_api.insert_period('DC_CONTRIBUTION_DENOMINATOR', DATE '2005-12-01', NULL, 12, 'COUNT',
+        '근로자퇴직급여 보장법 구 제13조제1호가목·현 제20조제1항 | 법률 제7379호 부칙 제1조 본문 | 확인 2026-12-29', 'https://www.law.go.kr/법령/근로자퇴직급여보장법/제20조', 'codex-source-check-20261229');
 END;
 /
 COMMIT;

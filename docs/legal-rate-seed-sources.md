@@ -732,9 +732,9 @@ Maven·실제 Oracle 시드 실행 결과는 PR 및 #18 댓글에 커밋·실행
 |---|---|---|---|
 | 퇴직금 | 제8조제1항 | [제8조제1항](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1011637405) | 계속근로 1년당 평균임금 30일분 |
 | 계속근로기간·소정근로시간 | 제4조제1항 단서 | [제4조제1항 단서](https://www.law.go.kr/LSW/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033846229) | 1년 이상이며 4주 평균 주 15시간 이상 |
-| DC 사용자 부담금 | 제13조제1호가목 | [제20조제1항](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1034718455) | 가입자 연간 임금총액의 1/12 |
+| DC 사용자 부담금 | [제13조제1호가목](https://www.law.go.kr/LSW/lsInfoP.do?efYd=20080328&lsiSeq=86562) | [제20조제1항](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1034718455) | 가입자 연간 임금총액의 1/12 |
 
-세 퇴직금 기준은 값이 같아 종료일 없이 등록한다. **DC 기간값 보류** — V001의 `rate_value NUMBER(18,6)`에 1/12을 저장하면 0.083333이다. 연 36,000,000원에 곱하면 2,999,988원으로 하한보다 12원 적다. `DC_CONTRIBUTION_RATIO`는 항목 사전만 등록했다. CSV는 임금총액을 12로 직접 나눈다.
+세 퇴직금 기준과 DC 부담금 분모는 전부개정 전후 값이 같아 2005-12-01부터 종료일 없이 등록한다. `DC_CONTRIBUTION_RATIO`는 항목 사전에만 둔다. `NUMBER(18,6)`에 1/12을 저장하면 0.083333으로 법정 하한에 미달하므로, 적용일의 `DC_CONTRIBUTION_DENOMINATOR`(단위 `COUNT`, 값 12)를 조회해 기간임금총액을 이 값으로 나눈다. 예를 들어 `midyear_hire`의 부담금 하한은 36,000,000원 ÷ 12 = 3,000,000원이다.
 
 - **퇴직금** — [고용노동부 퇴직금 계산 입력 안내·예제 다](https://www.moel.go.kr/retirementpayCal.do)에 따라 입사일을 포함하고 마지막 근무일 다음 날인 퇴직일은 제외한다. 주당 시간은 전 기간 일정하다. [민법 제160조제1항·제2항](https://www.law.go.kr/법령/민법/제160조)에 따른 역년 경계와 일할 계산을 구분한다. 2023-03-01부터 2024-02-29까지는 1년이며 일할식은 109,500원 × 30 × 366/365 = 3,294,000원이다.
 - **휴직** — [남녀고용평등과 일·가정 양립 지원에 관한 법률 제19조제4항](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1000446266)에 따라 육아휴직은 산입한다. [고용노동부 1350 개인사유 휴직 답변](https://1350.moel.go.kr/rtmview.do?id=1000321566)에 따라 사적 휴직은 전 직원 공통 취업규칙에 제외 규정이 있을 때만 예시의 4월 30일간을 뺐다. 제외기간 양 끝은 포함한다. 산입한 기간은 출처에 표시하고 제외기간 열은 비운다.
