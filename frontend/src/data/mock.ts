@@ -17,15 +17,13 @@ function makePayslip(month: string, payMonth: string, payDate: string, overtime:
     { label: '식대 (비과세)', amount: 200_000 }, { label: '연장근로수당', amount: overtime },
   ];
   if (bonus) earnings.push({ label: '성과급', amount: bonus });
-  const taxable = earnings.filter((e) => !e.label.includes('비과세')).reduce((s, e) => s + e.amount, 0);
-  const r10 = (n: number) => Math.floor(n / 10) * 10;
-  const health = r10(taxable * 0.03545), tax = r10(taxable * 0.052);
+  // #421 시연용 가상 공제 내역. 법정 요율을 흉내 내 계산하지 않는다.
   return {
     month, payMonth, payDate, earnings,
     deductions: [
-      { label: '국민연금', amount: r10(taxable * 0.045) }, { label: '건강보험', amount: health },
-      { label: '장기요양보험', amount: r10(health * 0.1295) }, { label: '고용보험', amount: r10(taxable * 0.009) },
-      { label: '소득세', amount: tax }, { label: '지방소득세', amount: r10(tax * 0.1) },
+      { label: '국민연금', amount: 201_000 }, { label: '건강보험', amount: 152_000 },
+      { label: '장기요양보험', amount: 19_000 }, { label: '고용보험', amount: 41_000 },
+      { label: '소득세', amount: 223_000 }, { label: '지방소득세', amount: 22_300 },
     ],
   };
 }

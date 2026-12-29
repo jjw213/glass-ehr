@@ -963,6 +963,9 @@ input[type='date'] { color-scheme: dark; }
 .lines td { padding: 9px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
 .lines td:last-child { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .lines tr:last-child td { border-bottom: 0; }
+/* 임금명세서(#421) 지급 항목 아래 계산방법. 좁은 폭에서도 줄바꿈되게 한다. */
+.payslip-basis { display: block; margin-top: 2px; font-weight: 400; overflow-wrap: anywhere; }
+.lines td:last-child { white-space: nowrap; padding-left: 12px; vertical-align: top; }
 .note-card { align-self: start; display: flex; gap: 10px; align-items: flex-start; color: var(--text-2); line-height: 1.6; }
 .note-card svg { flex: none; margin-top: 3px; }
 

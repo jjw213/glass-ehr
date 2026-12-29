@@ -44,6 +44,8 @@ class ModuleReadOnlyCoverageTest {
             "WorkSummaryOverrideController.preview", "PayEmpInfoController.importPreview",
             // 급여 기초 데이터 가져오기 미리보기(#422)
             "PayOpeningController.preview",
+            // 외부 급여 결과 업로드 미리보기(#423): 다음 단계(저장)가 쓰기
+            "PayExtResultController.preview",
             // 4대보험 관리 보수월액·고지 금액 업로드 미리보기(2026-12-27)
             "SocialInsuranceAdminController.importPreview",
             // 급여 입력 원장 일괄 업로드 미리보기(2026-12-27)

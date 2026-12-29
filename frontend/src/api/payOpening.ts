@@ -6,7 +6,7 @@ import { call } from './http';
 import { importApiAt, type ImportApi } from './employeeImport';
 
 /** startMonth: 급여 시작 귀속월(YYYY-MM, 없으면 null). 나머지는 행 수. */
-export interface PayReadiness { startMonth: string | null; payItems: number; empWithWage: number; openingMonths: number; openingWages: number }
+export interface PayReadiness { gaps?: { from: string; to: string }[]; startMonth: string | null; payItems: number; empWithWage: number; openingMonths: number; openingWages: number }
 
 export type OpeningKind = 'months' | 'wages';
 

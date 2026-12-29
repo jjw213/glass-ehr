@@ -93,6 +93,14 @@ describe('대메뉴 → 중메뉴', () => {
     expect(moduleEnabled('attendance', undefined)).toBe(true);
   });
 
+  it('급여를 구독하지 않은 고객사는 급여 대메뉴(급여명세서 포함)가 안 보인다(#421)', () => {
+    const off = ['home', 'hr', 'attendance', 'approval', 'messages', 'system', 'settings'];
+    const groups = navGroupsFor('ADMIN', ['PAYROLL_CLOSE'], off);
+    expect(groups.map((g) => g.module.id)).not.toContain('payroll');
+    expect(groups.flatMap((g) => g.items.map((n) => n.id))).not.toContain('payroll');
+    expect(navGroupsFor('ADMIN', ['PAYROLL_CLOSE']).map((g) => g.module.id)).toContain('payroll');
+  });
+
   it('대메뉴 순서는 MODULES 순서를 따른다', () => {
     const order = MODULES.map((m) => m.id);
     const ids = navGroupsFor('ADMIN').map((g) => g.module.id);

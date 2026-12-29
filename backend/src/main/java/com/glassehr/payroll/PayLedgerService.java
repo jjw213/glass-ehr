@@ -121,10 +121,19 @@ public class PayLedgerService {
      */
     @Transactional(readOnly = true)
     public Ledger ledger(AuthUser user, long runId, Long deptId, Long empId) {
+        return ledger(user, runId, deptId, empId, false);
+    }
+
+    static boolean finalStage(Run run) {
+        return CONFIRMED_STAGES.contains(run.stage());
+    }
+
+    @Transactional(readOnly = true)
+    public Ledger ledger(AuthUser user, long runId, Long deptId, Long empId, boolean archiveOnly) {
         String enterCd = user.enterCd();
         Run run = runs.find(enterCd, runId)
                 .orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
-        return build(enterCd, run, deptId, empId);
+        return build(enterCd, run, deptId, empId, archiveOnly);
     }
 
     // ---- 확정 ----
@@ -161,9 +170,12 @@ public class PayLedgerService {
             int targetCount) {
     }
 
-    private Ledger build(String enterCd, Run run, Long deptId, Long empId) {
+    private Ledger build(String enterCd, Run run, Long deptId, Long empId, boolean archiveOnly) {
         Optional<Head> head = CONFIRMED_STAGES.contains(run.stage()) ? store.latest(enterCd, run.runId())
                 : Optional.empty();
+        if (archiveOnly && head.isEmpty()) {
+            throw PayrollInputException.notFound("확정 급여대장을 찾을 수 없어요");
+        }
         Snapshot s = head.map(h -> new Snapshot(h.calcVersion(), store.emps(enterCd, run.runId(), h.confirmNo()),
                 store.lines(enterCd, run.runId(), h.confirmNo()), Map.of(), h.empCount()))
                 .orElseGet(() -> live(enterCd, run));
@@ -255,7 +267,7 @@ public class PayLedgerService {
             List<Line> mine = new ArrayList<>();
             for (ItemRow i : itemRows.getOrDefault(r.empId(), List.of())) {
                 mine.add(new Line(r.empId(), PAY, i.itemCode(), i.itemName(), i.amount(), i.quantity(),
-                        i.basisText()));
+                        i.basisText(), i.nontax()));
             }
             for (PayCalcStore.DeductRow d : deductions.getOrDefault(r.empId(), List.of())) {
                 mine.add(new Line(r.empId(), DEDUCT, d.itemCode(), d.itemName(), d.amount(), null, d.basisText()));
@@ -457,6 +469,11 @@ public class PayLedgerService {
      */
     static String csv(Ledger l) {
         StringBuilder sb = new StringBuilder("﻿");
+        exportRows(l, row -> sb.append(String.join(",", row)).append("\r\n"), com.glassehr.employee.EmployeeCsv::cell);
+        return sb.toString();
+    }
+
+    static void exportRows(Ledger l, java.util.function.Consumer<List<String>> output, Function<String, String> cell) {
         List<Column> pay = l.columns().stream().filter(c -> PAY.equals(c.kind())).toList();
         List<Column> ded = l.columns().stream().filter(c -> DEDUCT.equals(c.kind())).toList();
         List<String> head = new ArrayList<>(List.of("사업장", "부서", "사번", "성명", "생년월일", "고용 연월일", "퇴직일",
@@ -465,21 +482,20 @@ public class PayLedgerService {
         head.add("지급 합계");
         ded.forEach(c -> head.add(c.itemName()));
         head.addAll(List.of("공제 합계", "실지급액", "회사 부담 4대보험", "계산기초(항목별 계산 방법)"));
-        sb.append(head.stream().map(com.glassehr.employee.EmployeeCsv::cell).collect(Collectors.joining(",")))
-                .append("\r\n");
+        output.accept(head.stream().map(cell).toList());
         List<Row> rows = new ArrayList<>(l.rows());
         rows.sort(java.util.Comparator.comparing((Row r) -> r.siteCode() == null ? "" : r.siteCode())
                 .thenComparing(Row::empNo));
         for (Row r : rows) {
             List<String> cells = new ArrayList<>();
-            cells.add(cell(r.siteName() != null ? r.siteName() : r.siteCode()));
-            cells.add(cell(r.deptName()));
-            cells.add(cell(r.empNo()));
-            cells.add(cell(r.empName()));
-            cells.add(cell(r.birthDate() == null ? null : r.birthDate().toString()));
-            cells.add(cell(r.hireDate() == null ? null : r.hireDate().toString()));
-            cells.add(cell(r.retireDate() == null ? null : r.retireDate().toString()));
-            cells.add(cell(r.jobDesc()));
+            cells.add(cell.apply(r.siteName() != null ? r.siteName() : r.siteCode()));
+            cells.add(cell.apply(r.deptName()));
+            cells.add(cell.apply(r.empNo()));
+            cells.add(cell.apply(r.empName()));
+            cells.add(cell.apply(r.birthDate() == null ? null : r.birthDate().toString()));
+            cells.add(cell.apply(r.hireDate() == null ? null : r.hireDate().toString()));
+            cells.add(cell.apply(r.retireDate() == null ? null : r.retireDate().toString()));
+            cells.add(cell.apply(r.jobDesc()));
             cells.add(r.workDays() == null ? "" : r.workDays().toString());
             cells.add(hours(r.workMinutes()));
             cells.add(hours(r.overtimeMin()));
@@ -495,13 +511,13 @@ public class PayLedgerService {
             cells.add(Long.toString(r.deductionTotal()));
             cells.add(Long.toString(r.net()));
             cells.add(Long.toString(r.employerAmount()));
-            cells.add(cell(r.lines().stream().filter(x -> !EMPLOYER.equals(x.kind()) && x.basis() != null
+            cells.add(cell.apply(r.lines().stream().filter(x -> !EMPLOYER.equals(x.kind()) && x.basis() != null
                     && !x.basis().isBlank()).map(x -> x.itemName() + ": " + x.basis())
                     .collect(Collectors.joining(" / "))));
-            sb.append(String.join(",", cells)).append("\r\n");
+            output.accept(cells);
         }
         Totals t = l.totals();
-        List<String> total = new ArrayList<>(List.of(cell("합계"), "", "", cell(t.empCount() + "명"), "", "", "", "",
+        List<String> total = new ArrayList<>(List.of(cell.apply("합계"), "", "", cell.apply(t.empCount() + "명"), "", "", "", "",
                 "", "", "", "", ""));
         for (Column c : pay) {
             total.add(Long.toString(colTotal(t, c)));
@@ -511,12 +527,7 @@ public class PayLedgerService {
             total.add(Long.toString(colTotal(t, c)));
         }
         total.addAll(List.of(Long.toString(t.deduction()), Long.toString(t.net()), Long.toString(t.employer()), ""));
-        sb.append(String.join(",", total)).append("\r\n");
-        return sb.toString();
-    }
-
-    private static String cell(String v) {
-        return com.glassehr.employee.EmployeeCsv.cell(v);
+        output.accept(total);
     }
 
     /** 분 → 시간(소수 둘째 자리, 표시용 — 금액 계산에 쓰지 않음). */

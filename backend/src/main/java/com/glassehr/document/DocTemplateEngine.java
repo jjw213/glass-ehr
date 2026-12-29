@@ -243,6 +243,8 @@ public final class DocTemplateEngine {
                     checkValuePath(v.path(), spec, inList);
                     if (inList == null) {
                         topLevel.add(v.path());
+                    } else if (v.path().startsWith("item.")) {
+                        topLevel.add(inList + "." + v.path());
                     }
                 }
                 case Sign s -> {
@@ -262,7 +264,8 @@ public final class DocTemplateEngine {
                     if (inList == null) {
                         topLevel.add(e.path()); // 반복 표도 필수로 둘 수 있다(사용증명서 cert.rows, #222)
                     }
-                    checkFields(e.children(), spec, e.path(), new LinkedHashSet<>());
+                    // 필수 반복 열은 해당 표에 직접 있어야 한다. 조건 블록 안의 열은 아래에서 제외한다.
+                    checkFields(e.children(), spec, e.path(), inList == null ? topLevel : new LinkedHashSet<>());
                 }
                 case If i -> {
                     checkValuePath(i.path(), spec, inList);

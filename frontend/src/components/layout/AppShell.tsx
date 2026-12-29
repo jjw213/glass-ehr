@@ -61,7 +61,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   attendance: AttendancePage,
   attendanceStatus: () => <AttendanceStatusPage />,
   flexWork: FlexWorkPage,
-  payroll: PayrollPage,
+  payroll: () => <PayrollPage />,
   approvals: ApprovalInboxPage,
   messages: MessagesPage,
   people: PeoplePage,

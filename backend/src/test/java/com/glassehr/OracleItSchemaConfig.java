@@ -1029,6 +1029,19 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V154__pay_insurance_leave.sql"))
                     .execute(dataSource);
         }
+        Integer extResult = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_EXT_BATCH'", Integer.class);
+        if (extResult == null || extResult == 0) {
+            // 외부 급여 결과 가져오기·대조표(#423)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V155__pay_ext_result.sql"))
+                    .execute(dataSource);
+        }
+        Integer slipPublish = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_SLIP_PUBLISH'", Integer.class);
+        if (slipPublish == null || slipPublish == 0) {
+            // 임금명세서 공개·열람(#421)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V156__pay_slip.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
