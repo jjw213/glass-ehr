@@ -41,11 +41,14 @@ public class PayLedgerStore {
 
     /** 항목 한 줄. kind = PAY·DEDUCT·EMPLOYER. */
     public record Line(long empId, String kind, String itemCode, String itemName, long amount, Long quantity,
-            String basis) {
+            String basis, Long nontax) {
+        public Line(long empId, String kind, String itemCode, String itemName, long amount, Long quantity, String basis) {
+            this(empId, kind, itemCode, itemName, amount, quantity, basis, null);
+        }
     }
 
     /** 근태 월 마감 확정본의 사원별 일수·분(시행령 제27조 제1항 제6호~제8호 원자료). */
-    public record Work(int workDays, long workMinutes, long overtimeMin, long nightMin, long holidayMin) {
+    public record Work(Integer workDays, Long workMinutes, Long overtimeMin, Long nightMin, Long holidayMin) {
     }
 
     // ---- 확정본 쓰기(넣기만) ----
@@ -59,9 +62,10 @@ public class PayLedgerStore {
     public void insert(String enterCd, Head h, List<Emp> emps, List<Line> lines) {
         jdbc.update("INSERT INTO pay_ledger_confirm (enter_cd, run_id, confirm_no, pay_month, run_kind, run_name,"
                 + " pay_date, calc_version, emp_count, gross_total, deduction_total, net_total, employer_total,"
-                + " confirmed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, h.runId(),
+                + " confirmed_by, ext_batch_id, ext_diff_count) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                + " ext_batch_id, ext_diff_count FROM pay_run WHERE enter_cd=? AND run_id=?", enterCd, h.runId(),
                 h.confirmNo(), h.payMonth(), h.runKind(), h.runName(), Date.valueOf(h.payDate()), h.calcVersion(),
-                h.empCount(), h.grossTotal(), h.deductionTotal(), h.netTotal(), h.employerTotal(), h.confirmedBy());
+                h.empCount(), h.grossTotal(), h.deductionTotal(), h.netTotal(), h.employerTotal(), h.confirmedBy(), enterCd, h.runId());
         for (Emp e : emps) {
             jdbc.update("INSERT INTO pay_ledger_emp (enter_cd, run_id, confirm_no, emp_id, emp_no, emp_name,"
                     + " birth_date, hire_date, retire_date, site_code, site_name, dept_id, dept_name, job_desc,"
@@ -78,9 +82,9 @@ public class PayLedgerStore {
         for (Line l : lines) {
             int s = seq.merge(l.empId(), 1, Integer::sum) - 1;
             jdbc.update("INSERT INTO pay_ledger_line (enter_cd, run_id, confirm_no, emp_id, seq, line_kind, item_code,"
-                    + " item_name, amount, quantity, basis_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd,
+                    + " item_name, amount, quantity, basis_text, nontax_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd,
                     h.runId(), h.confirmNo(), l.empId(), s, l.kind(), l.itemCode(), cut(l.itemName(), 100),
-                    l.amount(), l.quantity(), cut(l.basis(), 1000));
+                    l.amount(), l.quantity(), cut(l.basis(), 1000), l.nontax());
         }
     }
 
@@ -114,10 +118,10 @@ public class PayLedgerStore {
     }
 
     public List<Line> lines(String enterCd, long runId, int confirmNo) {
-        return jdbc.query("SELECT emp_id, line_kind, item_code, item_name, amount, quantity, basis_text"
+        return jdbc.query("SELECT emp_id, line_kind, item_code, item_name, amount, quantity, basis_text, nontax_amount"
                 + " FROM pay_ledger_line WHERE enter_cd = ? AND run_id = ? AND confirm_no = ? ORDER BY emp_id, seq",
                 (rs, n) -> new Line(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getLong(5),
-                        longOrNull(rs, 6), rs.getString(7)), enterCd, runId, confirmNo);
+                        longOrNull(rs, 6), rs.getString(7), longOrNull(rs, 8)), enterCd, runId, confirmNo);
     }
 
     /**

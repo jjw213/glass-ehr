@@ -370,4 +370,19 @@ class AttendanceMonthCloseServiceTest {
         verify(mapper, never()).closedEmps(any(), any(), anyInt(), any());
         verify(workHours, never()).recalculate(any(), anyLong(), any(), any(), any());
     }
+
+    @Test
+    void 급여_구독이_끝나도_근태_마감은_원장에_쓴다() {
+        var companies = mock(com.glassehr.tenant.EnterCompanyGate.class);
+        when(companies.tenantOf(ENTER)).thenReturn("T002");
+        service.setModuleWindow(new com.glassehr.tenant.ModuleWindow(companies,
+                tenant -> java.util.Set.of("hr", "attendance")));
+        Employee one = emp(1, "2020-01-01", null);
+        when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(one));
+        when(mapper.findMonthRows(ENTER, FROM, TO)).thenReturn(List.of(
+                MonthlyAttendanceTotalsTest.row(1, "2026-11-02", "WORKDAY", 0, 480, 0, 60, 0, 0, 0)));
+        service.beforeAdvance(ENTER, ATT, NOV, "REVIEW", "CLOSED", "hr1", 9L);
+        verify(payrollInputs).put(ENTER, 1L, NOV, PayrollInputItem.OVERTIME_MIN, 60, PayrollInputSource.ATTENDANCE,
+                "202611", "근태 월 마감 202611", "hr1");
+    }
 }

@@ -17,26 +17,31 @@ import net.lingala.zip4j.model.enums.EncryptionMethod;
  * CSV 는 UTF-8(BOM 포함, 엑셀에서 바로 열림)·RFC 4180 따옴표 규칙이고 값은 바꾸지 않는다(돌려주는 원본 데이터라
  * 수식 방지 접두어도 붙이지 않는다. README 에 적는다).
  */
-final class TenantExportZip implements AutoCloseable {
+public final class TenantExportZip implements AutoCloseable {
 
     /** 헷갈리는 글자(0·O·1·l·I)를 뺀 암호 글자. */
     private static final String PASSWORD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
     static final int PASSWORD_LENGTH = 20;
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    private final ByteArrayOutputStream bytes;
     private final ZipOutputStream zip;
     private boolean closed;
 
     TenantExportZip(String password) {
+        this(password, new ByteArrayOutputStream());
+    }
+
+    public TenantExportZip(String password, java.io.OutputStream out) {
+        bytes = out instanceof ByteArrayOutputStream buffer ? buffer : null;
         try {
-            this.zip = new ZipOutputStream(bytes, password.toCharArray());
+            this.zip = new ZipOutputStream(out, password.toCharArray());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
     }
 
-    static String newPassword() {
+    public static String newPassword() {
         StringBuilder sb = new StringBuilder(PASSWORD_LENGTH);
         for (int i = 0; i < PASSWORD_LENGTH; i++) {
             sb.append(PASSWORD_CHARS.charAt(RANDOM.nextInt(PASSWORD_CHARS.length())));
@@ -45,7 +50,7 @@ final class TenantExportZip implements AutoCloseable {
     }
 
     /** 항목 하나를 암호화해 넣는다. */
-    void put(String name, byte[] content) {
+    public void put(String name, byte[] content) {
         ZipParameters p = new ZipParameters();
         p.setFileNameInZip(name);
         p.setEncryptFiles(true);

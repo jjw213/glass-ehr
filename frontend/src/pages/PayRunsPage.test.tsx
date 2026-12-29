@@ -2,7 +2,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, createMockPayRunApi, monthEnd, validatePayRun, autoRunName, type PayRunSave } from '../api/payRuns';
+import { createMockPayExtResultApi } from '../api/payExtResults';
+import { payslipApi, type SlipStatus } from '../api/payslips';
 import { navGroupsFor } from '../nav';
+import { ReadOnlyCtx } from '../state/readOnly';
 import { PayRunManager } from './PayRunsPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,6 +52,25 @@ describe('PayRunManager', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
 
+  it('읽기 전용에서는 설정·차수 상세 없이 대장과 ZIP만 연다', async () => {
+    const api = createMockPayRunApi();
+    const setting = vi.spyOn(api, 'setting');
+    const ledger = vi.spyOn(api, 'ledger');
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    vi.spyOn(api, 'list').mockResolvedValue([{ ...run, targetRule: null, stage: 'PAID' }]);
+    act(() => root.render(<ReadOnlyCtx.Provider value={{ module: 'payroll', until: '2099-05-01' }}>
+      <PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />
+    </ReadOnlyCtx.Provider>));
+    await flush();
+    expect(setting).not.toHaveBeenCalled();
+    expect(button(host, '신규 차수')).toBeUndefined();
+    expect(button(host, '기간별 ZIP 내려받기')).toBeDefined();
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    expect(ledger).toHaveBeenCalledWith(run.runId, {});
+    expect(button(host, '계산하기')).toBeUndefined();
+  });
+
   it('시작 월을 정하기 전에는 차수를 만들 수 없고, 정하면 한 달에 두 차수를 만든다', async () => {
     const api = createMockPayRunApi();
     await expect(api.create(save())).rejects.toThrow('급여 시작 귀속월');
@@ -80,6 +102,65 @@ describe('PayRunManager', () => {
     }
     expect(rows(host)).toHaveLength(2);
     expect(rows(host).map((r) => r.textContent)).toEqual([expect.stringContaining('1차'), expect.stringContaining('2차')]);
+  });
+
+  it('명세서 탭에서 차수를 바꾸면 조회 중에는 공개할 수 없고 확인과 예약 시각은 초기화된다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    await api.create(save());
+    const second = await api.create(save({ runKind: 'BONUS', runName: '3월 상여' }));
+    const status = (runId: number): SlipStatus => ({
+      runId, stage: 'CONFIRMED', publishable: true, confirmNo: 1, publish: null,
+      checks: [{ code: 'NO_WORK', message: '근로시간 누락', count: 1 }], empCount: 1, viewedCount: 0, views: [],
+    });
+    let resolveSecond!: (value: SlipStatus) => void;
+    const pending = new Promise<SlipStatus>((resolve) => { resolveSecond = resolve; });
+    const slipApi = { ...payslipApi, status: async (id: number) => id === second.runId ? pending : status(id) };
+    act(() => root.render(<PayRunManager api={api} slipApi={slipApi} toast={vi.fn()} today="2099-03-10" />));
+    await flush();
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    await act(async () => button(host, '명세서')!.click());
+    const time = () => host.querySelector<HTMLInputElement>('[aria-label="공개 시각"]')!;
+    const check = () => host.querySelector<HTMLInputElement>('.check-list input[type="checkbox"]')!;
+    act(() => {
+      setValue(time(), '2099-03-25T09:00');
+      check().click();
+    });
+    expect(time().value).toBe('2099-03-25T09:00');
+    expect(button(host, '명세서 공개')!.disabled).toBe(false);
+
+    await act(async () => button(rows(host)[1], '열기')!.click());
+    expect(button(host, '명세서 공개')).toBeUndefined();
+    expect(button(host, '공개 취소')).toBeUndefined();
+    await act(async () => resolveSecond(status(second.runId)));
+    expect(time().value).toBe('');
+    expect(check().checked).toBe(false);
+    expect(button(host, '명세서 공개')!.disabled).toBe(true);
+  });
+
+  it('외부 묶음을 선택해 대장에 반영하고 확정한 뒤에는 계산 방식을 바꿀 수 없다', async () => {
+    const api = createMockPayRunApi();
+    const extApi = createMockPayExtResultApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    await extApi.saveMap({ extCode: '식대', itemCode: 'MEAL', ignore: false });
+    const first = await extApi.upload(run.runId, new File([], 'first.csv'));
+    await extApi.upload(run.runId, new File([], 'second.csv'));
+    act(() => root.render(<PayRunManager api={api} extApi={extApi} toast={vi.fn()} today="2099-03-10" />));
+    await flush();
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    await act(async () => button(host, '외부 대조')!.click());
+    await act(async () => setValue(host.querySelector<HTMLSelectElement>('[aria-label="묶음"]')!, String(first.batchId)));
+    act(() => setValue(field(host, '계산 방식'), 'EXTERNAL'));
+    await act(async () => button(host, '선택한 묶음 반영')!.click());
+    expect(host.textContent).toContain('출처 외부 묶음 #1');
+    expect(button(host, '다시 계산')).toBeUndefined();
+    await expect(api.calculate(run.runId)).rejects.toThrow('우리 계산');
+    await api.advance(run.runId, 'CALCULATED');
+    await expect(api.changeMode(run.runId, 'INTERNAL', null)).rejects.toThrow('확정 전');
+    await api.revert(run.runId, 'CONFIRMED', '재검토');
+    await api.changeMode(run.runId, 'INTERNAL', null);
+    expect((await api.results(run.runId)).calcVersion).toBeNull();
   });
 
   it('확정 뒤에는 수정·명단 다시 불러오기가 사라지고 서버도 거부하며, 되돌리기는 권한자만 사유를 적어 한다', async () => {

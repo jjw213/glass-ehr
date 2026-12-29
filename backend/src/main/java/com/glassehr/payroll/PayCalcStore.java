@@ -66,12 +66,17 @@ public class PayCalcStore {
     /** tax 가 null 이면 세액 칸을 비운다(계산하지 못함, 경고 행에 사유). */
     public void insert(String enterCd, long runId, PayCalcEngine.Result r, List<String> nontaxKinds,
             IncomeTaxCalculator.Tax tax, long version, String actor) {
+        insertResult(enterCd, runId, r, nontaxKinds, tax == null ? null : tax.incomeTax(),
+                tax == null ? null : tax.localTax(), tax == null ? null : tax.basis(), null, version, actor);
+    }
+
+    void insertResult(String enterCd, long runId, PayCalcEngine.Result r, List<String> nontaxKinds,
+            Long income, Long local, String basis, Long batch, long version, String actor) {
         jdbc.update("INSERT INTO pay_result (enter_cd, run_id, emp_id, gross, taxable, nontax, income_tax, local_tax,"
-                + " tax_basis, warning_count, calc_version, calculated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                enterCd, runId, r.empId(), r.gross(), r.taxable(), r.nontax(), tax == null ? null : tax.incomeTax(),
-                tax == null ? null : tax.localTax(), tax == null ? null : cut(tax.basis(), 500),
+                + " tax_basis, warning_count, calc_version, calculated_by, ext_batch_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                enterCd, runId, r.empId(), r.gross(), r.taxable(), r.nontax(), income, local, cut(basis, 500),
                 (int) r.warnings().stream().filter(w -> !w.note()).count(),
-                version, actor);
+                version, actor, new org.springframework.jdbc.core.SqlParameterValue(java.sql.Types.NUMERIC, batch));
         int seq = 0;
         for (PayCalcEngine.Line l : r.lines()) {
             String ids = l.inputIds().isEmpty() ? null

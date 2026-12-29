@@ -61,13 +61,14 @@ class PayLedgerServiceTest {
     private final LegalRateService legalRates = mock(LegalRateService.class);
     private final EnterSettingService settings = mock(EnterSettingService.class);
     private final AuthUser user = mock(AuthUser.class);
+    private final PayExtStore external = mock(PayExtStore.class);
     private PayLedgerService service;
     private Employee kim;
     private Employee lee;
 
     @BeforeEach
     void setUp() {
-        service = new PayLedgerService(runs, calc, store, employees, empInfo, items, legalRates, settings);
+        service = new PayLedgerService(runs, calc, store, employees, empInfo, items, legalRates, settings, external);
         when(user.enterCd()).thenReturn(ENTER);
         kim = emp(1L, "E001", "가짜김", 10L, "S1");
         lee = emp(2L, "E002", "가짜이", 20L, "S1");
@@ -95,6 +96,26 @@ class PayLedgerServiceTest {
                 payItem(2L, "BASE", "기본급", 2_000_000, "월 기본급")));
         when(calc.insurances(ENTER, 7L)).thenReturn(List.of(
                 ins(1L, "NATIONAL_PENSION", 150_000, 160_000), ins(2L, "NATIONAL_PENSION", 100_000, 110_000)));
+    }
+
+    @Test
+    void 외부_기재사항_누락은_확정_후_공개_전에_경고하고_합계_불일치는_확정을_막는다() {
+        Run imported = new Run(7, YearMonth.of(2099, 3), 1, "OTHER", "외부", PAY_DATE, "EXTERNAL",
+                "CALCULATED", null, null);
+        when(runs.externalBatch(ENTER, 7)).thenReturn(55L);
+        when(runs.targets(ENTER, 7)).thenReturn(List.of(target(1L)));
+        when(calc.results(ENTER, 7)).thenReturn(List.of(result(1, 100, 0L, 0L)));
+        when(calc.items(ENTER, 7)).thenReturn(List.of(payItem(1, "BASE", "기본급", 100, null)));
+        when(calc.insurances(ENTER, 7)).thenReturn(List.of());
+        when(external.statements(ENTER, 7, 55)).thenReturn(Map.of(1L,
+                new PayExtStore.Statement(1, 100L, 0L, 100L, null, null, null, null, null, null)));
+        service.confirm(ENTER, imported, "pay1");
+        var snapshot = service.live(ENTER, imported);
+        assertThat(PaySlipService.checks(snapshot.emps(), snapshot.lines())).extracting(PaySlipService.Check::code)
+                .contains("BASIS_MISSING", "WORK_TIME_MISSING");
+        when(external.statements(ENTER, 7, 55)).thenReturn(Map.of(1L,
+                new PayExtStore.Statement(1, 100L, 0L, 99L, null, null, null, null, null, null)));
+        assertThatThrownBy(() -> service.confirm(ENTER, imported, "pay1")).hasMessageContaining("합계");
     }
 
     @Test
@@ -417,5 +438,61 @@ class PayLedgerServiceTest {
     private static Emp snapEmp(long empId, String name, long gross, long deduction) {
         return new Emp(empId, "E00" + empId, name, null, null, null, "S1", "가짜사업장", 10L, "확정부서", null, null,
                 null, null, null, null, gross, gross, 0, deduction, gross - deduction, 0);
+    }
+
+    @Test
+    void 해지_뒤에는_진행중이거나_확정본이_없는_차수를_조회하지_않는다() {
+        for (String stage : List.of("INPUT", "CALCULATED", "CONFIRMED")) {
+            when(runs.find(ENTER, 7L)).thenReturn(Optional.of(run(stage)));
+            assertThatThrownBy(() -> service.ledger(user, 7L, null, null, true))
+                    .isInstanceOf(PayrollInputException.class);
+        }
+        verifyNoInteractions(calc);
+    }
+
+    @Test
+    void 기간별_암호_zip에는_확정대장과_공개_pdf만_있고_대상별_기록을_남긴다() throws Exception {
+        var runService = mock(PayRunService.class);
+        var audit = mock(com.glassehr.auth.PrivacyAccessLogger.class);
+        var published = mock(PaySlipStore.class);
+        var docs = mock(com.glassehr.document.DocumentService.class);
+        var slips = new PaySlipService(runs, store, published, docs, null, null);
+        var controller = new PayArchiveController(runService, service, slips, audit);
+        YearMonth month = YearMonth.from(PAY_DATE);
+        when(runService.list(user, month, month)).thenReturn(List.of(run("INPUT"), run("PAID")));
+        when(runs.find(ENTER, 7L)).thenReturn(Optional.of(run("PAID")));
+        when(store.latest(ENTER, 7L)).thenReturn(Optional.of(head(7L, 1)));
+        when(store.emps(ENTER, 7L, 1)).thenReturn(List.of(snapEmp(1, "=가짜&이름", 0, 0)));
+        var at = LocalDateTime.of(2000, 1, 1, 0, 0);
+        when(published.find(ENTER, 7L)).thenReturn(Optional.of(new PaySlipStore.Publish(7, 1, at, "pay1", at, null, null)));
+        byte[] pdf = "%PDF-test".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        when(docs.renderUnstored(eq(ENTER), eq(com.glassehr.document.DocKind.PAYSLIP), any(), any(), any()))
+                .thenReturn(pdf);
+        var response = controller.archive(month, month, user);
+        var bytes = new java.io.ByteArrayOutputStream();
+        response.getBody().writeTo(bytes);
+        try (var in = new net.lingala.zip4j.io.inputstream.ZipInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray()),
+                response.getHeaders().getFirst("X-Archive-Password").toCharArray())) {
+            var file = in.getNextEntry();
+            assertThat(file.isEncrypted()).isTrue();
+            assertThat(file.getFileName()).isEqualTo("2099-03/7/ledger.xlsx");
+            try (var xlsx = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(in.readAllBytes()))) {
+                String sheet = "";
+                for (var part = xlsx.getNextEntry(); part != null; part = xlsx.getNextEntry()) {
+                    if (part.getName().equals("xl/worksheets/sheet1.xml")) {
+                        sheet = new String(xlsx.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    }
+                }
+                assertThat(sheet).contains("사업장", "=가짜&amp;이름", "합계").doesNotContain("<f>");
+            }
+            assertThat(in.getNextEntry().getFileName()).isEqualTo("2099-03/7/payslip-1.pdf");
+            assertThat(in.readAllBytes()).isEqualTo(pdf);
+            assertThat(in.getNextEntry()).isNull();
+        }
+        verify(audit).logEach(user, List.of(1L), com.glassehr.auth.PrivacyAccessLog.Item.PAY_INFO,
+                com.glassehr.auth.PrivacyAccessLog.Action.DOWNLOAD, "/api/pay-runs/archive/7");
+        verify(published, never()).recordView(any(), anyLong(), org.mockito.ArgumentMatchers.anyInt(), anyLong(), any());
+        when(published.find(ENTER, 7L)).thenReturn(Optional.of(new PaySlipStore.Publish(7, 1, at, "pay1", at, "pay1", at)));
+        slips.exportPublished(user, 7, 1, (id, data) -> org.junit.jupiter.api.Assertions.fail("취소한 명세서"));
     }
 }

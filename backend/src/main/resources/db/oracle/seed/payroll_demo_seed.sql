@@ -65,6 +65,10 @@ SELECT 'C001', v.ext_code, v.item_code, v.ignore_yn, 'demo-seed'
         UNION ALL SELECT '연장수당', 'DEMO_OT_PAY', 'N' FROM dual
         UNION ALL SELECT '소득세', 'SYS.INCOME_TAX', 'N' FROM dual
         UNION ALL SELECT '지방소득세', 'SYS.LOCAL_TAX', 'N' FROM dual
+        UNION ALL SELECT '국민연금', 'SYS.NATIONAL_PENSION', 'N' FROM dual
+        UNION ALL SELECT '건강보험', 'SYS.HEALTH', 'N' FROM dual
+        UNION ALL SELECT '장기요양', 'SYS.LONG_TERM_CARE', 'N' FROM dual
+        UNION ALL SELECT '고용보험', 'SYS.EMPLOYMENT', 'N' FROM dual
         UNION ALL SELECT '수당합계', NULL, 'Y' FROM dual) v
  WHERE NOT EXISTS (SELECT 1 FROM pay_ext_item_map m WHERE m.enter_cd = 'C001' AND m.ext_code = v.ext_code);
 

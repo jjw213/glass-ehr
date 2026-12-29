@@ -33,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 급여 차수와 단계(#416, docs/payroll-design.md 3장·7.1). 법인은 세션에서만 꺼낸다. 금액·계좌 없음.
  * <ul>
  *   <li>차수 = 귀속월·순번·종류(정기·상여·기타)·지급일·계산 방식·대상자 조건(공통 target 부품). 정기는 귀속월당 하나.</li>
- *   <li>계산 방식 EXTERNAL(외부 결과 확정)은 값만 두고 고를 수 없다(후속 이슈에서 연다).</li>
+ *   <li>외부 결과 확정은 차수를 만든 뒤 해당 차수의 묶음과 함께 선택한다.</li>
  *   <li>단계 INPUT → CALCULATED → CONFIRMED → PAID(급여 월과 같은 목록). 정기 차수는 급여 월(work_period PAYROLL_MONTH)
  *       단계 진행·되돌리기를 그대로 써서 같이 움직이고({@link PayRunPeriodSync}), 상여·기타는 자기 단계와 이력만 갖는다(D4 1안).</li>
  *   <li>수정·명단 다시 불러오기·삭제는 INPUT 단계에서만. 진행은 PAYROLL_CLOSE, 되돌리기는 PAYROLL_CLOSE_REVERT + 사유.</li>
@@ -96,7 +96,7 @@ public class PayRunService {
     public record RunView(long runId, YearMonth payMonth, int runSeq, String runKind, String runName,
             LocalDate payDate, String calcMode, String stage, List<String> stages, boolean editable,
             TargetRule targetRule, LocalDateTime targetsLoadedAt, int targetCount, List<TargetView> targets,
-            List<Check> checks, List<Hist> history) {
+            List<Check> checks, List<Hist> history, Long externalBatchId) {
     }
 
     // ---- 급여 시작 귀속월 ----
@@ -147,8 +147,7 @@ public class PayRunService {
         }
         String mode = req.calcMode() == null || req.calcMode().isBlank() ? INTERNAL : req.calcMode();
         if (EXTERNAL.equals(mode)) {
-            // 외부 결과 확정(설계 6장)은 가져오기·대조표 이슈에서 연다. 그 전에는 값만 두고 고를 수 없다.
-            throw PayrollInputException.badRequest("외부 결과 확정 방식은 아직 고를 수 없어요");
+            throw PayrollInputException.badRequest("외부 결과 확정은 차수를 만든 뒤 외부 묶음과 함께 골라 주세요");
         }
         if (!INTERNAL.equals(mode)) {
             throw PayrollInputException.badRequest("계산 방식은 우리 계산(INTERNAL)만 고를 수 있어요");
@@ -235,9 +234,11 @@ public class PayRunService {
                 && (locked.targetsLoadedAt() == null || store.targets(enterCd, runId).isEmpty())) {
             throw PayrollInputException.conflict("대상자 명단이 비어 있어 진행할 수 없어요. 명단을 다시 불러와 주세요");
         }
-        if (REGULAR.equals(locked.runKind()) && INPUT.equals(locked.stage()) && !store.hasResults(enterCd, runId)) {
+        if ((REGULAR.equals(locked.runKind()) || EXTERNAL.equals(locked.calcMode()))
+                && INPUT.equals(locked.stage()) && !store.hasResults(enterCd, runId)) {
             // 계산 단계는 계산 결과가 있어야 한다(2026-12-28: 계산 없이 단계만 넘어가지 않게). 화면의 '계산하기'가 계산 후 진행한다.
-            throw PayrollInputException.conflict("아직 계산하지 않았어요. 먼저 계산해 주세요");
+            throw PayrollInputException.conflict(EXTERNAL.equals(locked.calcMode())
+                    ? "외부 대조 탭에서 묶음을 다시 반영해 주세요" : "아직 계산하지 않았어요. 먼저 계산해 주세요");
         }
         if (REGULAR.equals(locked.runKind())) {
             // 정기 차수 = 급여 월 단계(work_period 잠금·근태 마감 검사·이력). 리스너가 pay_run.stage 를 맞춘다.
@@ -318,7 +319,7 @@ public class PayRunService {
      * 차수 행을 잠근다. 정기 차수는 먼저 그 귀속월 급여 월(work_period) 행을 잠가 급여 월 단계 변경과도 줄 세운다
      * (잠금 순서 work_period → pay_run, {@link PayRunPeriodSync}와 같다). 종류·귀속월은 바뀌지 않으므로 먼저 읽어도 된다.
      */
-    private Run lockRun(String enterCd, long runId) {
+    Run lockRun(String enterCd, long runId) {
         Run run = find(enterCd, runId);
         if (REGULAR.equals(run.runKind())) {
             guard.lockStage(enterCd, PAY, run.payMonth());
@@ -430,7 +431,8 @@ public class PayRunService {
         TargetRule rule = run.targetRule() == null ? null : targets.fromJson(run.targetRule());
         return new RunView(run.runId(), run.payMonth(), run.runSeq(), run.runKind(), run.runName(), run.payDate(),
                 run.calcMode(), run.stage(), STAGES, INPUT.equals(run.stage()), rule, run.targetsLoadedAt(),
-                views.size(), views, checks(enterCd, run, rows, views), history(enterCd, run));
+                views.size(), views, checks(enterCd, run, rows, views), history(enterCd, run),
+                EXTERNAL.equals(run.calcMode()) ? store.externalBatch(enterCd, run.runId()) : null);
     }
 
     /** 단계 이력(최근 순). 정기 차수는 급여 월(work_period_hist) 이력, 상여·기타는 pay_run_hist. */

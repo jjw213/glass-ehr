@@ -126,7 +126,7 @@ class DocumentServiceTest {
 
     @Test
     void 등록되지_않은_문서_종류로_양식을_만들_수_없다() {
-        assertThatThrownBy(() -> service.createTemplate(A, new DocumentDtos.TemplateCreateRequest("PAYSLIP", "x"), "admin"))
+        assertThatThrownBy(() -> service.createTemplate(A, new DocumentDtos.TemplateCreateRequest("NO_SUCH_KIND", "x"), "admin"))
                 .isInstanceOfSatisfying(DocumentException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
     }
 }

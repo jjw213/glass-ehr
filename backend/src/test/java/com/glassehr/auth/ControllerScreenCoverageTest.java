@@ -125,7 +125,6 @@ class ControllerScreenCoverageTest {
      * API 가 생기면 여기서 뺀다(테스트가 알려 준다).
      */
     static final Map<String, String> SCREENS_WITHOUT_API = Map.of(
-            "payroll", "급여명세서 서버 API 가 아직 없다(#250)",
             "targetRules", "대상자 조건 API 는 양식 화면과 같이 쓰는 공통 조회라 @ScreenExempt(TargetRuleController, #247)");
 
     @Test

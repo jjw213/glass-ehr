@@ -52,6 +52,10 @@ export function PayOpeningCard({ api, canWrite = true, canDelete = true, reloadK
       />
       {error && <p className="badge badge--red" role="alert">{error}</p>}
       <div className="section-stack">
+        {!!ready?.gaps?.length && <p className="badge badge--amber">
+          재구독 전 공백 기간 {ready.gaps.map((g) => g.from + ' ~ ' + g.to).join(', ')} 중 차수가 없는 달은
+          다음 급여 확정 전에 기초 데이터로 채워 주세요. 올해 누계와 최근 임금을 각각 가져올 수 있어요.
+        </p>}
         <div className="table-wrap">
           <table className="code-table table--cards" aria-label="급여 준비 순서">
             <thead><tr><th>단계</th><th>안내</th><th>상태</th></tr></thead>

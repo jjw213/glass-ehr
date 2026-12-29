@@ -68,6 +68,16 @@ describe('HomePage', () => {
     expect(host.querySelector('[data-testid="weekly-hours-widget"]')).toBeNull();
   });
 
+  it('급여를 구독하지 않은 고객사는 홈에 급여명세서 카드가 없다(#421)', () => {
+    data = make(null);
+    data.me.modules = ['home', 'hr', 'attendance', 'approval', 'messages', 'system', 'settings'];
+    act(() => root.render(<HomePage />));
+    expect(host.textContent).not.toContain('급여명세서');
+    data.me.modules = ['home', 'hr', 'attendance', 'payroll', 'approval', 'messages', 'system', 'settings'];
+    act(() => root.render(<HomePage key="2" />));
+    expect(host.textContent).toContain('급여명세서');
+  });
+
   it('결재 대기는 Spring 결재함의 내 차례 문서를 보여 준다(#79)', () => {
     data = make(null);
     pending = [{

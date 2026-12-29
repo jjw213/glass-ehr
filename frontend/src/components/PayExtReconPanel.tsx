@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LuDownload, LuRefreshCw, LuUpload } from 'react-icons/lu';
+import { CALC_MODE_LABEL, type CalcMode } from '../api/payRuns';
 import { Actions, Badge, Segmented, ToggleLine } from './ui';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
 import {
@@ -9,7 +10,7 @@ import {
 
 /**
  * 급여 차수 › 외부 대조 탭(#423, 설계 6.1~6.3). 기존 급여시스템 결과(가로형 CSV: 사번 + 항목 열)를 올려 우리 계산과 대조한다.
- * 우리 급여대장은 바꾸지 않는다. 매핑 안 된 항목이 있으면 저장하지 못한다. 허용 오차(회사 설정, 기본 0원) 안의 차이는 '허용'으로
+ * 묶음을 명시적으로 적용할 때만 대장을 바꾼다. 매핑 안 된 항목이 있으면 저장하지 못한다. 허용 오차(회사 설정, 기본 0원) 안의 차이는 '허용'으로
  * 표시하고 숨기지 않는다. 금액을 콘솔·오류 문구에 남기지 않는다. 내려받기 기록은 서버가 남긴다.
  */
 const SUB_TABS = ['대조표', '항목 매핑', '가져온 기록'] as const;
@@ -29,11 +30,13 @@ function statusBadge(c: Pick<ReconCell, 'status' | 'side'>) {
   );
 }
 
-export function PayExtReconPanel({ api, runId, canWrite, toast, save = saveFile }: {
+export function PayExtReconPanel({ api, runId, canWrite, toast, mode = 'INTERNAL', onApply, save = saveFile }: {
+  mode?: CalcMode; onApply?: (mode: CalcMode, batchId: number | null) => Promise<void>;
   api: PayExtResultApi; runId: number; canWrite: boolean; toast: (text: string) => void;
   /** 파일 저장(테스트에서 바꿔 끼운다). */
   save?: (f: DownloadedFile) => void;
 }) {
+  const [choice, setChoice] = useState<CalcMode>(mode);
   const [tab, setTab] = useState<SubTab>('대조표');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ExtPreview | null>(null);
@@ -70,9 +73,9 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, save = saveFile 
   const pick = (f: File | null) => { setFile(f); setPreview(null); if (f) void check(f); };
   const uploadFile = () => run(async () => {
     if (!file) return;
-    await api.upload(runId, file);
+    const saved = await api.upload(runId, file);
     toast('외부 결과를 새 묶음으로 저장했어요');
-    setFile(null); setPreview(null); setBatchId(undefined); setTab('대조표'); setReload((n) => n + 1);
+    setFile(null); setPreview(null); setRecon(null); setBatchId(saved.batchId); setTab('대조표'); setReload((n) => n + 1);
   }, '외부 결과를 저장하지 못했어요');
 
   const saveMap = (extCode: string, target: string) => run(async () => {
@@ -94,6 +97,7 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, save = saveFile 
   }, '대조표를 내려받지 못했어요');
 
   const targetName = (code: string | null) => targets.find((t) => t.itemCode === code)?.itemName ?? code ?? '';
+  const currentLabel = mode === 'EXTERNAL' ? '반영된 대장' : '우리 계산';
   const r = recon;
   const cells = r ? r.cells.filter((c) => !diffOnly || isDifferent(c)) : [];
 
@@ -111,6 +115,7 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, save = saveFile 
         </div>
       )}
       {canWrite && <p className="muted sm" role="note">엑셀에서 CSV 로 저장한 파일. 첫 줄에 '사번'과 항목 열(사원 한 줄). '이름'·'성명' 열은 읽지 않고, 빈 칸은 값 없음으로 봐요. 외부 사번은 외부 근태 가져오기의 사번 매핑을 함께 써요.</p>}
+      {canWrite && <p className="muted sm">외부 확정용 CSV에는 지급합계, 공제합계, 실지급액 열이 필요해요. 계산방법, 근로일수, 근로분, 연장분, 야간분, 휴일분도 넣어 주세요. 이 열은 매핑 없이 읽으며 기재사항이 빠지면 명세서 공개 전에 알려 드려요.</p>}
       {error && <p className="badge badge--red" role="alert">{error}</p>}
       {preview && (
         <div className="section-stack" aria-label="파일 확인 결과">
@@ -147,7 +152,7 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, save = saveFile 
       {tab === '대조표' && (
         <div className="section-stack">
           <div className="btn-row" role="group" aria-label="대조표 필터와 동작">
-            <select className="input" aria-label="묶음" value={batchId ?? ''} onChange={(e) => setBatchId(e.target.value ? Number(e.target.value) : undefined)}>
+            <select className="input" aria-label="묶음" value={batchId ?? ''} onChange={(e) => { setRecon(null); setBatchId(e.target.value ? Number(e.target.value) : undefined); }}>
               <option value="">가장 최근 묶음</option>
               {batches.map((b) => <option key={b.batchId} value={b.batchId}>{at(b.createdAt)} {b.fileName ?? ''}</option>)}
             </select>
@@ -162,19 +167,37 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, save = saveFile 
               </button>
             </Actions>
           </div>
+          {onApply && (
+            <div className="section-stack">
+              <div className="btn-row">
+                <label className="field"><span className="field__label">계산 방식</span>
+                  <select className="input" value={choice} onChange={(e) => setChoice(e.target.value as CalcMode)}>
+                    <option value="INTERNAL">{CALC_MODE_LABEL.INTERNAL}</option>
+                    <option value="EXTERNAL">{CALC_MODE_LABEL.EXTERNAL}</option>
+                  </select>
+                </label>
+                <Actions primary={<button type="button" className="btn btn--primary"
+                  disabled={busy || (choice === 'EXTERNAL' ? !r?.batch || (batchId != null && r.batch.batchId !== batchId) : mode === choice)}
+                  onClick={() => void run(() => onApply(choice, choice === 'EXTERNAL' ? r?.batch?.batchId ?? null : null), '방식을 바꾸지 못했어요')}>
+                  {choice === 'EXTERNAL' ? '선택한 묶음 반영' : '우리 계산으로 변경'}
+                </button>} />
+              </div>
+              {(choice !== mode || choice === 'EXTERNAL') && <p className="muted sm">기존 계산 결과를 지워요. {choice === 'EXTERNAL' ? '선택한 묶음을 반영한 뒤 급여대장에서 확인하고 확정하세요.' : '변경 후 다시 계산하세요.'}</p>}
+            </div>
+          )}
           {!r ? (!error && <p className="muted code-empty">불러오는 중이에요…</p>) : !r.batch ? (
             <p className="muted code-empty">이 차수에 올린 외부 결과가 없어요</p>
           ) : (
             <>
               <p className="muted sm" role="note">
                 {`묶음: ${at(r.batch.createdAt)} ${r.batch.createdBy} · ${r.batch.fileName ?? ''} · 허용 오차 ${won(r.tolerance)}원(회사 설정)`}
-                {!r.calculated && ' · 우리 계산 결과가 없어요. 먼저 계산하면 대조할 수 있어요.'}
+                {!r.calculated && mode === 'INTERNAL' && ' · 우리 계산 결과가 없어요. 먼저 계산하면 대조할 수 있어요.'}
               </p>
               <div className="btn-row" aria-label="대조 요약">
                 <Badge tone={r.summary.diffCount > 0 ? 'red' : 'green'}>차이 {r.summary.diffCount}칸</Badge>
                 <Badge tone={r.summary.allowedCount > 0 ? 'amber' : undefined}>허용 {r.summary.allowedCount}칸</Badge>
                 <Badge tone={r.summary.extOnlyEmps > 0 ? 'blue' : undefined}>외부에만 있는 사원 {r.summary.extOnlyEmps}명</Badge>
-                <Badge tone={r.summary.oursOnlyEmps > 0 ? 'blue' : undefined}>우리 계산에만 있는 사원 {r.summary.oursOnlyEmps}명</Badge>
+                <Badge tone={r.summary.oursOnlyEmps > 0 ? 'blue' : undefined}>{currentLabel}에만 있는 사원 {r.summary.oursOnlyEmps}명</Badge>
               </div>
               {r.emps.some((e) => e.side !== 'BOTH') && (
                 <ul className="section-stack" aria-label="한쪽에만 있는 사원">
@@ -185,13 +208,13 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, save = saveFile 
               )}
               <div className="table-wrap">
                 <table className="code-table table--cards" aria-label="항목별 차이 합계">
-                  <thead><tr><th>항목</th><th className="num">외부</th><th className="num">우리 계산</th><th className="num">차이</th><th className="num">차이 칸</th></tr></thead>
+                  <thead><tr><th>항목</th><th className="num">외부</th><th className="num">{currentLabel}</th><th className="num">차이</th><th className="num">차이 칸</th></tr></thead>
                   <tbody>
                     {r.items.map((t) => (
                       <tr key={t.itemCode}>
                         <td className="table__main">{t.itemName} <span className="muted sm">{t.kind === 'PAY' ? '지급' : t.kind === 'DEDUCT' ? '공제' : ''}</span></td>
                         <td className="num" data-label="외부">{won(t.ext)}</td>
-                        <td className="num" data-label="우리 계산">{won(t.ours)}</td>
+                        <td className="num" data-label={currentLabel}>{won(t.ours)}</td>
                         <td className="num" data-label="차이">{signed(t.diff)}</td>
                         <td className="num" data-label="차이 칸">{t.diffCount}</td>
                       </tr>
@@ -202,14 +225,14 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, save = saveFile 
               {cells.length === 0 ? <p className="muted code-empty">{diffOnly ? '차이 나는 칸이 없어요' : '대조할 칸이 없어요'}</p> : (
                 <div className="table-wrap">
                   <table className="code-table table--cards" aria-label="사원·항목별 대조">
-                    <thead><tr><th>사원</th><th>항목</th><th className="num">외부</th><th className="num">우리 계산</th><th className="num">차이</th><th>판정</th></tr></thead>
+                    <thead><tr><th>사원</th><th>항목</th><th className="num">외부</th><th className="num">{currentLabel}</th><th className="num">차이</th><th>판정</th></tr></thead>
                     <tbody>
                       {cells.map((c) => (
                         <tr key={`${c.empId}-${c.itemCode}`}>
                           <td className="table__main">{c.empName} <span className="muted sm">{c.empNo}</span></td>
                           <td data-label="항목">{c.itemName}</td>
                           <td className="num" data-label="외부">{won(c.ext)}</td>
-                          <td className="num" data-label="우리 계산">{won(c.ours)}</td>
+                          <td className="num" data-label={currentLabel}>{won(c.ours)}</td>
                           <td className="num" data-label="차이">{signed(c.diff)}</td>
                           <td data-label="판정">{statusBadge(c)}</td>
                         </tr>

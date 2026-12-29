@@ -57,7 +57,18 @@ public class PayExtResultController {
     private final PayExtResultService service;
     private final PrivacyAccessLogger privacyLog;
 
-    public PayExtResultController(PayExtResultService service, PrivacyAccessLogger privacyLog) {
+    private final PayExternalModeService modes;
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PutMapping("/{id:[0-9]+}/calc-mode")
+    public PayRunService.RunView changeMode(@PathVariable long id, @RequestBody PayExternalModeService.Change change,
+            AuthUser user) {
+        return modes.change(user, id, change);
+    }
+
+    public PayExtResultController(PayExtResultService service, PrivacyAccessLogger privacyLog, PayExternalModeService modes) {
+        this.modes = modes;
         this.service = service;
         this.privacyLog = privacyLog;
     }

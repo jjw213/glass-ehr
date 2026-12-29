@@ -1036,6 +1036,16 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V155__pay_ext_result.sql"))
                     .execute(dataSource);
         }
+        Integer slipPublish = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_SLIP_PUBLISH'", Integer.class);
+        if (slipPublish == null || slipPublish == 0) {
+            // 임금명세서 공개·열람(#421)
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V156__pay_slip.sql")).execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'PAY_RUN'"
+                + " AND column_name = 'EXT_BATCH_ID'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V157__pay_ext_confirm.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

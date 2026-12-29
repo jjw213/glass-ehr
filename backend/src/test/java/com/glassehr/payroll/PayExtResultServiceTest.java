@@ -69,7 +69,7 @@ class PayExtResultServiceTest {
     @BeforeEach
     void setUp() {
         PayLedgerService ledger = new PayLedgerService(runs, calc, ledgerStore, employees, empInfo, items,
-                mock(LegalRateService.class), settings);
+                mock(LegalRateService.class), settings, store);
         service = new PayExtResultService(runs, store, ledger, items, empInfo, settings);
         when(user.enterCd()).thenReturn(ENTER);
         when(user.loginId()).thenReturn("pay1");
@@ -308,6 +308,106 @@ class PayExtResultServiceTest {
         when(e.getEmpNo()).thenReturn(no);
         when(e.getName()).thenReturn(name);
         return e;
+    }
+
+    @Test
+    void 외부_명세서_합계와_시간은_매핑하지_않고_항목과_구분한다() {
+        var parsed = service.parse(ENTER, bytes("사번,기본급,지급합계,공제합계,실지급액,계산방법,근로일수,근로분,연장분,야간분,휴일분\n"
+                + "E002,100,100,0,100,월 고정,20,9600,60,0,0"));
+        assertThat(parsed.preview().confirmable()).isTrue();
+        assertThat(parsed.rows()).containsExactly(new ExtRow(2, "BASE", 100));
+        assertThat(parsed.statements()).containsExactly(new PayExtStore.Statement(2, 100L, 0L, 100L, "월 고정",
+                20, 9600L, 60L, 0L, 0L));
+        assertInvalidColumn("사번,기본급,실지급액,근로분\nE002,100,100,1.5");
+    }
+
+    private final PayRunService runService = mock(PayRunService.class);
+    private PayExternalModeService modes(String stage) {
+        when(runService.lockRun(ENTER, 7)).thenReturn(new Run(7, YearMonth.of(2099, 3), 1, "OTHER", "예시",
+                PAY_DATE, "INTERNAL", stage, null, LocalDateTime.now()));
+        when(runs.targets(ENTER, 7)).thenReturn(List.of(new PayRunStore.Target(2, PAY_DATE, null, false, false, false)));
+        when(store.rows(ENTER, 55)).thenReturn(List.of(new ExtRow(2, "BASE", 100),
+                new ExtRow(2, "SYS.NATIONAL_PENSION", 5), new ExtRow(2, "SYS.INCOME_TAX", 3),
+                new ExtRow(2, "SYS.LOCAL_TAX", 1)));
+        return new PayExternalModeService(runService, runs, store, items, calc, service);
+    }
+
+    private static PayExtStore.Statement statement(long id, long net) {
+        return new PayExtStore.Statement(id, 100L, 9L, net, null, null, null, null, null, null);
+    }
+
+    @Test
+    void 외부_반영은_세액과_보험을_공통_결과에_넣고_계산_단계로_진행한다() {
+        var modes = modes("INPUT");
+        when(store.statements(ENTER, 7, 55)).thenReturn(Map.of(2L, statement(2, 91)));
+        modes.change(user, 7, new PayExternalModeService.Change("EXTERNAL", 55L));
+        var result = ArgumentCaptor.forClass(PayCalcEngine.Result.class);
+        verify(calc).insertResult(eq(ENTER), eq(7L), result.capture(), any(),
+                eq(3L), eq(1L), eq("외부"), eq(55L), anyLong(), eq("pay1"));
+        assertThat(result.getValue().lines().get(0).basis()).isNull();
+        verify(calc).insertInsurances(ENTER, 7, List.of(
+                new InsuranceRow(2, "NATIONAL_PENSION", 0, 5, 0, 5, 0, false, "외부")));
+        verify(runs).setMode(ENTER, 7, "EXTERNAL", 55L, null, "pay1");
+        verify(runService).advance(user, 7, "INPUT");
+    }
+
+    @Test
+    void 합계가_맞아도_한도가_있거나_종류를_확인할_수_없는_비과세는_반영하지_않는다() {
+        var modes = modes("CALCULATED");
+        when(store.statements(ENTER, 7, 55)).thenReturn(Map.of(2L, statement(2, 91)));
+        when(items.list(ENTER)).thenReturn(List.of(new PayItemStore.Row(1, "BASE", "시험 수당", "PAY",
+                "NONTAX", "TEST", false, false, false, true, PAY_DATE, null)));
+        var change = new PayExternalModeService.Change("EXTERNAL", 55L);
+        when(items.nontaxKinds()).thenReturn(List.of(
+                new PayItemStore.NontaxKind("TEST", "시험", "예시", "TEST_LIMIT", "MONTH")));
+        assertThatThrownBy(() -> modes.change(user, 7, change)).hasMessageContaining("과세·비과세");
+        when(items.nontaxKinds()).thenReturn(List.of());
+        assertThatThrownBy(() -> modes.change(user, 7, change)).hasMessageContaining("과세·비과세");
+        verify(calc, never()).deleteRun(ENTER, 7);
+
+        when(items.nontaxKinds()).thenReturn(List.of(
+                new PayItemStore.NontaxKind("TEST", "시험", "예시", null, null)));
+        modes.change(user, 7, change);
+        var result = ArgumentCaptor.forClass(PayCalcEngine.Result.class);
+        verify(calc).insertResult(eq(ENTER), eq(7L), result.capture(), any(),
+                eq(3L), eq(1L), eq("외부"), eq(55L), anyLong(), eq("pay1"));
+        assertThat(result.getValue().nontax()).isEqualTo(100);
+        assertThat(result.getValue().taxable()).isZero();
+    }
+
+    @Test
+    void 같은_묶음_재반영은_결과와_대조_건수를_덮어쓰지_않는다() {
+        var modes = modes("CALCULATED");
+        when(runService.lockRun(ENTER, 7)).thenReturn(new Run(7, YearMonth.of(2099, 3), 1, "OTHER", "예시",
+                PAY_DATE, "EXTERNAL", "CALCULATED", null, LocalDateTime.now()));
+        when(runs.externalBatch(ENTER, 7)).thenReturn(55L);
+        when(store.statements(ENTER, 7, 55)).thenReturn(Map.of(2L, statement(2, 91)));
+        modes.change(user, 7, new PayExternalModeService.Change("EXTERNAL", 55L));
+        verify(runService).detail(user, 7);
+
+        when(runService.lockRun(ENTER, 7)).thenReturn(new Run(7, YearMonth.of(2099, 3), 1, "OTHER", "예시",
+                PAY_DATE, "EXTERNAL", "INPUT", null, LocalDateTime.now()));
+        modes.change(user, 7, new PayExternalModeService.Change("EXTERNAL", 55L));
+        verify(runService).advance(user, 7, "INPUT");
+        verify(calc, never()).deleteRun(ENTER, 7);
+        verify(runs, never()).setMode(anyString(), anyLong(), anyString(), any(), any(), anyString());
+    }
+
+    @Test
+    void 대상자_누락_초과_합계_불일치_다른_묶음과_확정_후_변경을_거부한다() {
+        var modes = modes("CALCULATED");
+        var change = new PayExternalModeService.Change("EXTERNAL", 55L);
+        assertThatThrownBy(() -> modes.change(user, 7, change)).hasMessageContaining("대상자");
+        when(store.statements(ENTER, 7, 55)).thenReturn(Map.of(2L, statement(2, 91), 3L, statement(3, 91)));
+        assertThatThrownBy(() -> modes.change(user, 7, change)).hasMessageContaining("초과");
+        when(store.statements(ENTER, 7, 55)).thenReturn(Map.of(2L, statement(2, 90)));
+        assertThatThrownBy(() -> modes.change(user, 7, change)).hasMessageContaining("실지급액");
+        assertThatThrownBy(() -> modes.change(user, 7, new PayExternalModeService.Change("EXTERNAL", 56L)))
+                .hasMessageContaining("찾을 수 없어요");
+        assertThatThrownBy(() -> modes("CONFIRMED").change(user, 7, change)).hasMessageContaining("확정 전");
+        assertThatThrownBy(() -> modes("PAID").change(user, 7, new PayExternalModeService.Change("INTERNAL", null)))
+                .hasMessageContaining("확정 전");
+        verify(runs, never()).setMode(anyString(), anyLong(), anyString(), any(), any(), anyString());
     }
 
     private static PayItemStore.Row item(String code, String name) {
