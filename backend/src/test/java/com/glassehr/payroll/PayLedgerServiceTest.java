@@ -61,13 +61,14 @@ class PayLedgerServiceTest {
     private final LegalRateService legalRates = mock(LegalRateService.class);
     private final EnterSettingService settings = mock(EnterSettingService.class);
     private final AuthUser user = mock(AuthUser.class);
+    private final PayExtStore external = mock(PayExtStore.class);
     private PayLedgerService service;
     private Employee kim;
     private Employee lee;
 
     @BeforeEach
     void setUp() {
-        service = new PayLedgerService(runs, calc, store, employees, empInfo, items, legalRates, settings);
+        service = new PayLedgerService(runs, calc, store, employees, empInfo, items, legalRates, settings, external);
         when(user.enterCd()).thenReturn(ENTER);
         kim = emp(1L, "E001", "가짜김", 10L, "S1");
         lee = emp(2L, "E002", "가짜이", 20L, "S1");
@@ -95,6 +96,26 @@ class PayLedgerServiceTest {
                 payItem(2L, "BASE", "기본급", 2_000_000, "월 기본급")));
         when(calc.insurances(ENTER, 7L)).thenReturn(List.of(
                 ins(1L, "NATIONAL_PENSION", 150_000, 160_000), ins(2L, "NATIONAL_PENSION", 100_000, 110_000)));
+    }
+
+    @Test
+    void 외부_기재사항_누락은_확정_후_공개_전에_경고하고_합계_불일치는_확정을_막는다() {
+        Run imported = new Run(7, YearMonth.of(2099, 3), 1, "OTHER", "외부", PAY_DATE, "EXTERNAL",
+                "CALCULATED", null, null);
+        when(runs.externalBatch(ENTER, 7)).thenReturn(55L);
+        when(runs.targets(ENTER, 7)).thenReturn(List.of(target(1L)));
+        when(calc.results(ENTER, 7)).thenReturn(List.of(result(1, 100, 0L, 0L)));
+        when(calc.items(ENTER, 7)).thenReturn(List.of(payItem(1, "BASE", "기본급", 100, null)));
+        when(calc.insurances(ENTER, 7)).thenReturn(List.of());
+        when(external.statements(ENTER, 7, 55)).thenReturn(Map.of(1L,
+                new PayExtStore.Statement(1, 100L, 0L, 100L, null, null, null, null, null, null)));
+        service.confirm(ENTER, imported, "pay1");
+        var snapshot = service.live(ENTER, imported);
+        assertThat(PaySlipService.checks(snapshot.emps(), snapshot.lines())).extracting(PaySlipService.Check::code)
+                .contains("BASIS_MISSING", "WORK_TIME_MISSING");
+        when(external.statements(ENTER, 7, 55)).thenReturn(Map.of(1L,
+                new PayExtStore.Statement(1, 100L, 0L, 99L, null, null, null, null, null, null)));
+        assertThatThrownBy(() -> service.confirm(ENTER, imported, "pay1")).hasMessageContaining("합계");
     }
 
     @Test

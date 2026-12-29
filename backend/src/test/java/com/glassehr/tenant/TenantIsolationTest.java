@@ -1271,6 +1271,8 @@ class TenantIsolationTest {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_slip_publish WHERE enter_cd = ? AND run_id = ?",
                     Integer.class, other, id)).isZero();
             // #423: 다른 고객사 차수의 외부 결과 묶음·대조표·내려받기·가져오기도 404
+            mvc.perform(csrf(put("/api/pay-runs/" + id + "/calc-mode")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"calcMode\":\"EXTERNAL\",\"batchId\":1}")).andExpect(status().isNotFound());
             mvc.perform(get("/api/pay-runs/" + id + "/ext-results").cookie(t1)).andExpect(status().isNotFound());
             mvc.perform(get("/api/pay-runs/" + id + "/ext-results/reconciliation").cookie(t1))
                     .andExpect(status().isNotFound());

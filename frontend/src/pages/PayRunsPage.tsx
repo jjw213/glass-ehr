@@ -197,7 +197,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
     e.preventDefault();
     if (!editing) return;
     const f: PayRunSave = { ...editing.form, runName: editing.form.runName.trim(), targetRule: editing.useRule ? editing.form.targetRule ?? EMPTY_TARGET_RULE : null };
-    const err = validatePayRun(f, startMonth, editing.id === null);
+    const err = validatePayRun(f, startMonth, editing.id === null, editing.id === null ? 'INTERNAL' : selected?.calcMode);
     if (err) { setFormError(err); return; }
     setBusy(true);
     try {
@@ -255,7 +255,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
   const idx = s ? s.stages.indexOf(s.stage) : -1;
   const next = s && idx >= 0 && idx < s.stages.length - 1 ? s.stages[idx + 1] : null;
   // 정기 차수 입력 단계의 진행 버튼은 계산까지 한다(서버도 계산 결과 없이 계산 단계로 넘기지 않는다)
-  const calcFirst = !!s && s.runKind === 'REGULAR' && s.stage === 'INPUT' && next === 'CALCULATED';
+  const calcFirst = !!s && s.calcMode === 'INTERNAL' && s.runKind === 'REGULAR' && s.stage === 'INPUT' && next === 'CALCULATED';
   const prev = s && idx > 0 && s.stage !== 'PAID' ? s.stages[idx - 1] : null;
   const blocked = s?.stage === 'INPUT' && s.checks.some((c) => c.level === 'BLOCK');
   const f = editing?.form;
@@ -327,7 +327,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
         <Card i={2}>
           <CardHead
             title={`${s.payMonth} ${s.runSeq}차 ${s.runName}`}
-            sub={`${RUN_KIND_LABEL[s.runKind]} · 지급일 ${s.payDate} · ${CALC_MODE_LABEL[s.calcMode]}${s.runKind === 'REGULAR' ? ' · 급여 월과 함께 진행' : ''}`}
+            sub={`${RUN_KIND_LABEL[s.runKind]} · 지급일 ${s.payDate} · ${CALC_MODE_LABEL[s.calcMode]}${s.externalBatchId ? ` · 출처 외부 묶음 #${s.externalBatchId}` : ''}${s.runKind === 'REGULAR' ? ' · 급여 월과 함께 진행' : ''}`}
             right={
               <Actions primary={canWrite && next && (calcFirst ? (
                 <button type="button" className="btn btn--primary" disabled={busy || blocked} onClick={() => void calculateAndAdvance(s.runId, s.stage)}>
@@ -343,7 +343,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
                   onClick={() => { setReason(''); setFormError(null); setReverting(true); }}>되돌리기</button>}
                 {canWrite && s.editable && <button type="button" className="glass pill" disabled={busy}
                   onClick={() => void act(() => api.reloadTargets(s.runId), '대상자 명단을 다시 불러왔어요')}>명단 다시 불러오기</button>}
-                {canWrite && s.runKind === 'REGULAR' && s.stage === 'CALCULATED' && <button type="button" className="glass pill" disabled={busy}
+                {canWrite && s.calcMode === 'INTERNAL' && s.runKind === 'REGULAR' && s.stage === 'CALCULATED' && <button type="button" className="glass pill" disabled={busy}
                   onClick={() => void calculate(s.runId)}>다시 계산</button>}
                 {canWrite && s.editable && <button type="button" className="glass pill" disabled={busy} onClick={() => openEdit(s)}>수정</button>}
                 {canDelete && s.editable && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting(true)}>삭제</button>}
@@ -357,6 +357,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
               ))}
             </ol>
             {!s.editable && <p className="muted sm" role="note">입력 단계가 아니라 차수·대상자를 고칠 수 없어요. 고치려면 되돌리기 권한자가 사유를 적어 입력 단계로 되돌려야 해요.</p>}
+            {canWrite && (s.editable || s.stage === 'CALCULATED') && <p className="muted sm">계산 방식은 외부 대조 탭에서 묶음과 함께 바꿀 수 있어요.</p>}
             {actionError && <p className="badge badge--red" role="alert">{actionError}</p>}
             <Segmented small scroll options={TABS} value={tab} onChange={setTab} label="차수 상세 탭" />
             {tab === '대상자' && (s.targets.length === 0 ? <p className="muted code-empty">대상자 명단이 비어 있어요</p> : (
@@ -405,7 +406,12 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
             {tab === '급여대장' && <PayLedgerPanel api={api} runId={s.runId} reloadKey={calcReload} toast={toast} />}
             {/* #421: 임금명세서 공개·취소·기재사항 점검·열람 현황. 확정·지급 차수만 공개할 수 있다(서버가 막는다). */}
             {tab === '명세서' && <PaySlipPanel key={s.runId} api={slipApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
-            {tab === '외부 대조' && <PayExtReconPanel api={extApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
+            {tab === '외부 대조' && <PayExtReconPanel key={s.runId} api={extApi} runId={s.runId} canWrite={canWrite} toast={toast}
+              mode={s.calcMode} onApply={canWrite && (s.editable || s.stage === 'CALCULATED') ? async (mode, batch) => {
+                const ok = await act(() => api.changeMode(s.runId, mode, batch),
+                  mode === 'EXTERNAL' ? '외부 묶음을 급여대장에 반영했어요' : '우리 계산으로 바꿨어요. 다시 계산해 주세요');
+                if (ok) setTab(mode === 'EXTERNAL' ? '급여대장' : '계산 결과');
+              } : undefined} />}
             {tab === '단계 이력' && (s.history.length === 0 ? <p className="muted code-empty">아직 단계를 바꾼 적이 없어요</p> : (
               <div className="table-wrap">
                 <table className="code-table table--cards" aria-label="단계 이력">
@@ -452,10 +458,11 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
             </label>
             <label className="field">
               <span className="field__label">계산 방식</span>
-              <select className="input" value={f.calcMode} disabled={editing.id !== null} onChange={() => set({ calcMode: 'INTERNAL' })}>
+              <select className="input" value={f.calcMode} disabled>
                 <option value="INTERNAL">우리 계산</option>
-                <option value="EXTERNAL" disabled>외부 결과 확정 (준비 중)</option>
+                <option value="EXTERNAL" disabled>외부 결과 확정</option>
               </select>
+              <span className="muted sm">저장 후 외부 대조 탭에서 외부 결과 확정을 선택할 수 있어요.</span>
             </label>
             <ToggleLine checked={editing.useRule} onChange={(v) => setEditing({ ...editing, useRule: v, form: { ...f, targetRule: v ? f.targetRule ?? EMPTY_TARGET_RULE : null } })} label="대상자 조건 지정 (끄면 귀속월 재직자 전체)" className="sm" />
             {editing.useRule && (

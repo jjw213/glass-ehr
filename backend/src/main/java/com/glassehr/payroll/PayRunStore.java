@@ -119,6 +119,18 @@ public class PayRunStore {
                 targetRule, actor, enterCd, runId);
     }
 
+    public void setMode(String enterCd, long id, String mode, Long batch, Integer differences, String actor) {
+        jdbc.update("UPDATE pay_run SET calc_mode=?, ext_batch_id=?, ext_diff_count=?, updated_by=?, updated_at=SYSTIMESTAMP"
+                + " WHERE enter_cd=? AND run_id=?", mode, new org.springframework.jdbc.core.SqlParameterValue(
+                        java.sql.Types.NUMERIC, batch), new org.springframework.jdbc.core.SqlParameterValue(
+                        java.sql.Types.NUMERIC, differences), actor, enterCd, id);
+    }
+
+    public Long externalBatch(String enterCd, long id) {
+        return jdbc.queryForObject("SELECT ext_batch_id FROM pay_run WHERE enter_cd=? AND run_id=?",
+                Long.class, enterCd, id);
+    }
+
     public void delete(String enterCd, long runId) {
         jdbc.update("DELETE FROM pay_run WHERE enter_cd = ? AND run_id = ?", enterCd, runId);
     }
@@ -188,7 +200,8 @@ public class PayRunStore {
                     ps.setString(7, t.retired() ? "Y" : "N");
                     ps.setString(8, t.onLeave() ? "Y" : "N");
                 });
-        jdbc.update("UPDATE pay_run SET targets_loaded_at = SYSTIMESTAMP WHERE enter_cd = ? AND run_id = ?", enterCd,
+        jdbc.update("UPDATE pay_run SET targets_loaded_at = SYSTIMESTAMP, ext_batch_id = NULL, ext_diff_count = NULL"
+                + " WHERE enter_cd = ? AND run_id = ?", enterCd,
                 runId);
     }
 

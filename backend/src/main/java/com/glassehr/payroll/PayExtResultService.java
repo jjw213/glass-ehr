@@ -57,6 +57,8 @@ public class PayExtResultService {
     private static final int MAX_ERRORS = 100;
     private static final Set<String> EMP_NO_HEADERS = Set.of("사번");
     private static final Set<String> NAME_HEADERS = Set.of("이름", "성명");
+    private static final List<String> STATEMENT = List.of("지급합계", "공제합계", "실지급액", "계산방법",
+            "근로일수", "근로분", "연장분", "야간분", "휴일분");
     private static final Pattern AMOUNT = Pattern.compile("-?[0-9]{1,15}");
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     // 급여대장 시스템 공제 코드(PayLedgerService.live 의 SYS. 줄) — 외부 파일의 소득세·4대보험 열을 여기에 매핑한다.
@@ -125,8 +127,8 @@ public class PayExtResultService {
         if (ext.isEmpty() || ext.length() > 100) {
             throw PayrollInputException.badRequest("외부 항목 이름을 1~100자로 적어 주세요");
         }
-        if (EMP_NO_HEADERS.contains(ext) || NAME_HEADERS.contains(ext)) {
-            throw PayrollInputException.badRequest("사번·이름 열은 매핑하지 않아요");
+        if (EMP_NO_HEADERS.contains(ext) || NAME_HEADERS.contains(ext) || STATEMENT.contains(ext)) {
+            throw PayrollInputException.badRequest("사번·이름·명세서 열은 매핑하지 않아요");
         }
         boolean ignore = Boolean.TRUE.equals(req.ignore());
         String code = ignore || req.itemCode() == null ? null : req.itemCode().strip();
@@ -166,7 +168,7 @@ public class PayExtResultService {
     }
 
     /** 파일을 읽은 결과(사원·항목별 합친 금액). */
-    record Parsed(Preview preview, List<Long> empIds, List<ExtRow> rows) {
+    record Parsed(Preview preview, List<Long> empIds, List<ExtRow> rows, List<PayExtStore.Statement> statements) {
     }
 
     @Transactional(readOnly = true)
@@ -195,6 +197,9 @@ public class PayExtResultService {
         long batchId = store.insertBatch(enterCd, run.runId(), name, file, v.empCount(), user.loginId());
         store.insertEmployees(enterCd, batchId, p.empIds());
         store.insertRows(enterCd, batchId, p.rows());
+        if (!p.statements().isEmpty()) {
+            store.saveStatements(enterCd, batchId, p.statements());
+        }
         return store.batch(enterCd, run.runId(), batchId).orElseThrow();
     }
 
@@ -229,6 +234,8 @@ public class PayExtResultService {
             throw PayrollInputException.badRequest("한 번에 " + MAX_ROWS + "명까지 올릴 수 있어요");
         }
         List<String> header = lines.get(0).stream().map(h -> h == null ? "" : h.strip()).toList();
+        Map<String, Integer> fields = new LinkedHashMap<>();
+        List<PayExtStore.Statement> statements = new ArrayList<>();
         int empCol = -1;
         // 항목 열 위치 → 외부 항목 이름
         Map<Integer, String> itemCols = new LinkedHashMap<>();
@@ -247,7 +254,11 @@ public class PayExtResultService {
                 if (!seen.add(h)) {
                     throw PayrollInputException.badRequest("항목 열 이름이 겹쳐요: " + h);
                 }
-                itemCols.put(c, h);
+                if (STATEMENT.contains(h)) {
+                    fields.put(h, c);
+                } else {
+                    itemCols.put(c, h);
+                }
             }
         }
         if (empCol < 0) {
@@ -301,6 +312,26 @@ public class PayExtResultService {
                 error(errors, errorCount, rowNo, "같은 사원이 두 번 있어요");
                 continue;
             }
+            if (!fields.isEmpty()) {
+                String basis = cell(r, fields.getOrDefault("계산방법", r.size()));
+                if (basis.length() > 1000) {
+                    error(errors, errorCount, rowNo, "계산방법은 1000자까지 적어 주세요");
+                }
+                Map<String, Long> values = new LinkedHashMap<>();
+                fields.forEach((key, index) -> {
+                    if ("계산방법".equals(key)) return;
+                    String raw = cell(r, index).replace(",", "").replace(" ", "");
+                    if (raw.isEmpty()) return;
+                    boolean valid = key.equals("근로일수") ? raw.matches("[0-9]{1,5}")
+                            : key.endsWith("분") ? raw.matches("[0-9]{1,10}") : AMOUNT.matcher(raw).matches();
+                    if (valid) values.put(key, Long.parseLong(raw));
+                    else error(errors, errorCount, rowNo, key + " 열의 정수 형식을 확인해 주세요");
+                });
+                statements.add(new PayExtStore.Statement(empId.get(), values.get("지급합계"), values.get("공제합계"),
+                        values.get("실지급액"), basis.isBlank() ? null : basis,
+                        values.containsKey("근로일수") ? values.get("근로일수").intValue() : null,
+                        values.get("근로분"), values.get("연장분"), values.get("야간분"), values.get("휴일분")));
+            }
             Map<String, Long> mine = sums.computeIfAbsent(empId.get(), k -> new LinkedHashMap<>());
             for (Map.Entry<Integer, String> col : itemCols.entrySet()) {
                 ItemMap m = maps.get(col.getValue());
@@ -316,14 +347,19 @@ public class PayExtResultService {
                     continue;
                 }
                 long amount = Long.parseLong(raw);
-                mine.merge(m.itemCode(), amount, Math::addExact);
+                long combined = mine.getOrDefault(m.itemCode(), 0L) + amount;
+                if (Math.abs(combined) >= 1_000_000_000_000_000L) {
+                    error(errors, errorCount, rowNo, "합친 항목 금액이 저장 범위를 넘어요");
+                    continue;
+                }
+                mine.put(m.itemCode(), combined);
             }
         }
         List<ExtRow> rows = new ArrayList<>();
         sums.forEach((emp, m) -> m.forEach((code, amount) -> rows.add(new ExtRow(emp, code, amount))));
         boolean confirmable = unmapped.isEmpty() && errorCount[0] == 0 && !emps.isEmpty();
         return new Parsed(new Preview(emps.size(), columns, unmapped, errors, errorCount[0], confirmable),
-                List.copyOf(sums.keySet()), rows);
+                List.copyOf(sums.keySet()), rows, statements);
     }
 
     private static String cell(List<String> r, int c) {
