@@ -72,7 +72,8 @@ class PayLedgerServiceTest {
         kim = emp(1L, "E001", "가짜김", 10L, "S1");
         lee = emp(2L, "E002", "가짜이", 20L, "S1");
         when(employees.findByEnterCdOrderByEmpNoAsc(ENTER)).thenReturn(List.of(kim, lee));
-        when(store.deptNames(ENTER)).thenReturn(Map.of(10L, "가짜부서A", 20L, "가짜부서B"));
+        // 부서명 기준일은 귀속월(2099-03) 말일(#492). 다른 날로 부르면 이름이 비어 대장 검사가 깨진다.
+        when(store.deptNames(ENTER, LocalDate.of(2099, 3, 31))).thenReturn(Map.of(10L, "가짜부서A", 20L, "가짜부서B"));
         when(store.siteNames(ENTER)).thenReturn(Map.of("S1", "가짜사업장"));
         when(store.work(anyString(), anyString())).thenReturn(Map.of());
         when(store.previousRegular(anyString(), anyString())).thenReturn(Optional.empty());

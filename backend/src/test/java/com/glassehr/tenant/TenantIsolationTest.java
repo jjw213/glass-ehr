@@ -1263,6 +1263,16 @@ class TenantIsolationTest {
             mvc.perform(get("/api/me/payslips/" + id + "/pdf").cookie(t1)).andExpect(status().isNotFound());
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_slip_publish WHERE enter_cd = ? AND run_id = ?",
                     Integer.class, other, id)).isZero();
+            // #423: 다른 고객사 차수의 외부 결과 묶음·대조표·내려받기·가져오기도 404
+            mvc.perform(get("/api/pay-runs/" + id + "/ext-results").cookie(t1)).andExpect(status().isNotFound());
+            mvc.perform(get("/api/pay-runs/" + id + "/ext-results/reconciliation").cookie(t1))
+                    .andExpect(status().isNotFound());
+            mvc.perform(get("/api/pay-runs/" + id + "/ext-results/reconciliation/export").cookie(t1))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(multipart("/api/pay-runs/" + id + "/ext-results")
+                    .file(new org.springframework.mock.web.MockMultipartFile("file", "ext.csv", "text/csv",
+                            "사번\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)))).cookie(t1))
+                    .andExpect(status().isNotFound());
             mvc.perform(csrf(delete("/api/pay-runs/" + id)).cookie(t1)).andExpect(status().isNotFound());
             assertThat(jdbc.queryForObject("SELECT run_name FROM pay_run WHERE enter_cd = ? AND run_id = ?",
                     String.class, other, id)).isEqualTo("IT 다른 고객사 차수");

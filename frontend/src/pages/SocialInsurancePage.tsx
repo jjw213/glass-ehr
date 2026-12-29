@@ -8,6 +8,8 @@ import {
   type RateOverride, type SocialInsuranceApi,
 } from '../api/socialInsurance';
 import { seoulToday } from '../api/employees';
+import { insuranceLeaveApi, type InsuranceLeaveApi } from '../api/insuranceLeave';
+import { InsuranceLeaveReportTab } from '../components/InsuranceLeave';
 import { canManagePayrollInputs, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 
@@ -32,13 +34,13 @@ export function SocialInsurancePage() {
     canWrite={canScreen(me.screens, 'socialInsurance', 'WRITE')} canDelete={canScreen(me.screens, 'socialInsurance', 'DELETE')} />;
 }
 
-const TABS = ['요율', '산재보험료율', '보수월액·고지 금액', '예수금'] as const;
+const TABS = ['요율', '산재보험료율', '보수월액·고지 금액', '휴직 신고', '예수금'] as const;
 type Tab = typeof TABS[number];
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const TIER_LABEL: Record<number, string> = { 1: '150명 미만', 2: '150명 이상 우선지원대상', 3: '150~999명', 4: '1천명 이상·국가/지자체' };
 
-export function SocialInsuranceManager({ api, toast, canWrite, canDelete, today = seoulToday() }: {
-  api: SocialInsuranceApi; toast: (text: string) => void; canWrite: boolean; canDelete: boolean; today?: string;
+export function SocialInsuranceManager({ api, leaveApi = insuranceLeaveApi, toast, canWrite, canDelete, today = seoulToday() }: {
+  api: SocialInsuranceApi; leaveApi?: InsuranceLeaveApi; toast: (text: string) => void; canWrite: boolean; canDelete: boolean; today?: string;
 }) {
   const [tab, setTab] = useState<Tab>('요율');
   return (
@@ -49,7 +51,8 @@ export function SocialInsuranceManager({ api, toast, canWrite, canDelete, today 
         {tab === '요율' ? <RatesTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
           : tab === '산재보험료율' ? <AccidentTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
             : tab === '보수월액·고지 금액' ? <NoticeTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
-              : <LedgerTab api={api} toast={toast} canWrite={canWrite} today={today} />}
+              : tab === '휴직 신고' ? <InsuranceLeaveReportTab canDelete={canDelete} api={leaveApi} toast={toast} canWrite={canWrite} today={today} />
+                : <LedgerTab api={api} toast={toast} canWrite={canWrite} today={today} />}
       </Card>
     </>
   );

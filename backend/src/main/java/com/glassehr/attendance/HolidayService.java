@@ -105,6 +105,16 @@ public class HolidayService {
                 .map(Holiday::getHolidayDate).collect(Collectors.toSet());
     }
 
+    /**
+     * [from, to) 기간의 관공서 공휴일(법정공휴일·대체공휴일) 날짜. 회사휴일·휴일 대체와 관계없이 달력상 공휴일이다.
+     * 법정 기한의 말일이 공휴일이면 다음 날로 넘기는 계산(민법 제161조)이 쓴다(#493). 일요일은 달력에 없을 수 있어 호출 쪽에서 본다.
+     */
+    @Transactional(readOnly = true)
+    public Set<LocalDate> statutoryHolidayDates(String enterCd, LocalDate from, LocalDate to) {
+        return holidays.findInRange(enterCd, from, to).stream().filter(h -> h.getKind().isStatutory())
+                .map(Holiday::getHolidayDate).collect(Collectors.toSet());
+    }
+
     private Set<Long> replacedIds(String enterCd, List<Holiday> rows) {
         List<Long> ids = rows.stream().filter(h -> h.getKind().isStatutory()).map(Holiday::getHolidayId).toList();
         if (ids.isEmpty()) {

@@ -114,6 +114,14 @@ public class AppointmentService {
         this.accounts = accounts;
     }
 
+    /** 휴직·복직 발령 확정 때 4대보험 휴직 처리(#493). 기존 단위 테스트처럼 주입하지 않으면 건드리지 않는다. */
+    private com.glassehr.payroll.InsuranceLeaveService insuranceLeaves;
+
+    @Autowired(required = false)
+    void setInsuranceLeaves(com.glassehr.payroll.InsuranceLeaveService insuranceLeaves) {
+        this.insuranceLeaves = insuranceLeaves;
+    }
+
     @Autowired
     public AppointmentService(HrAppointmentRepository appointments, HrAppointmentCancelRepository cancels,
             EmployeeRepository employees, CommonCodeRepository codes, OrgDeptRepository depts,
@@ -393,6 +401,13 @@ public class AppointmentService {
                 accounts.onHired(enterCd, empId);
             }
             accounts.reconcile(enterCd, empId);
+        }
+        if (insuranceLeaves != null && (confirmedType == AppointmentType.LEAVE || confirmedType == AppointmentType.RETURN)) {
+            // #493: 휴직 발령이면 4대보험 휴직 처리 행(법인 설정: 자동 등록·제안·사용 안 함), 복직·취소면 종료일·취소를 맞춘다.
+            insuranceLeaves.onAppointmentConfirmed(new com.glassehr.payroll.InsuranceLeaveService.AppointmentEvent(enterCd,
+                    empId, confirmedType.name(), apptId, link.map(HrAppointmentCancel::getOriginalApptId).orElse(null),
+                    a.getEffectiveDate(), a.getLeaveTypeCode(), a.getLeaveStartDate(), a.getLeaveEndDate()),
+                    "APPT:" + a.getApptNo());
         }
         events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.APPOINTMENT_CONFIRMED, apptId, e.getEmpId()));
         return view(a);
