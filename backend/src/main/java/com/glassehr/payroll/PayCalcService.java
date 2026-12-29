@@ -295,7 +295,21 @@ public class PayCalcService {
         // 공제 방식(2026-12-27): 1 이면 보험료를 계산하지 않고 귀속월 공단 고지 금액을 공제한다(값이 없으면 계산)
         Long noticeModeValue = setting(enterCd, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, day);
         boolean noticeMode = noticeModeValue != null && noticeModeValue == 1L;
-        Map<Long, Map<String, long[]>> notices = noticeMode ? noticeStore.byEmployee(enterCd, month) : Map.of();
+        var balances = store.balances(enterCd, month).stream().collect(Collectors.groupingBy(LeaveSettlement.Prior::empId));
+        var active = store.insuranceLeaves(enterCd, month).stream()
+                .filter(l -> l.end() == null || !l.end().isBefore(month.atDay(1))
+                        || balances.getOrDefault(l.empId(), List.of()).stream().anyMatch(b -> b.id() == l.id()))
+                .collect(Collectors.groupingBy(LeaveSettlement.Leave::empId));
+        for (var entry : balances.entrySet()) {
+            var periods = active.getOrDefault(entry.getKey(), List.of());
+            if (entry.getValue().stream().anyMatch(b -> periods.stream().noneMatch(l -> l.id() == b.id()
+                    && "HEALTH".equals(l.insurance())))) {
+                throw PayrollInputException.conflict("잔액이 남은 건강보험 휴직 처리가 변경됐어요. 기존 정산 차수를 확인해 주세요");
+            }
+        }
+        Long installments = active.isEmpty() ? null : setting(enterCd, EnterSettingKey.PAY_LEAVE_INSTALLMENTS, day);
+        Map<Long, Map<String, long[]>> notices = noticeMode || !active.isEmpty() || !leaves.isEmpty()
+                ? noticeStore.byEmployee(enterCd, month) : Map.of();
         Long tier = setting(enterCd, EnterSettingKey.PAY_EI_STABILITY_TIER, day);
         // 1~4 밖(미설정 포함)이면 구간을 정하지 않는다 → 고용보험은 경고로 남는다.
         String stabilityKey = tier == null || tier < 1 || tier > STABILITY_KEYS.size() ? null
@@ -373,11 +387,14 @@ public class PayCalcService {
             List<PayCalcEngine.Warning> taxWarnings = new ArrayList<>();
             IncomeTaxCalculator.Tax tax = incomeTax(taxCtx, families.get(t.empId()), r.taxable(), taxWarnings);
             List<PayCalcStore.InsuranceRow> insRows;
-            if (noticeMode) {
+            var periods = active.getOrDefault(t.empId(), List.of());
+            boolean leaveCase = !periods.isEmpty() || leaves.containsKey(t.empId());
+            List<LeaveSettlement.Movement> movements = List.of();
+            if (noticeMode && !leaveCase) {
                 insRows = noticeRows(t, month, notices.getOrDefault(t.empId(), Map.of()), empLedger, taxWarnings);
             } else {
                 insRows = insurances(t, month, insuranceRows.getOrDefault(t.empId(), List.of()), profiles.get(t.empId()),
-                        empLedger, insRates, stabilityKey, r.taxable(), keyName, taxWarnings);
+                        empLedger, insRates, stabilityKey, r.taxable(), keyName, taxWarnings, leaveCase);
                 String site = empSites.get(t.empId());
                 PayCalcStore.InsuranceRow acc = accident(t, month, insuranceRows.getOrDefault(t.empId(), List.of()),
                         profiles.get(t.empId()), site == null ? null : accidentRates.get(site), empLedger, insRates,
@@ -386,6 +403,15 @@ public class PayCalcService {
                     insRows = new ArrayList<>(insRows);
                     insRows.add(acc);
                 }
+            }
+            if (leaveCase) {
+                var result = LeaveSettlement.calculate(t, month, r.taxable(), periods,
+                        balances.getOrDefault(t.empId(), List.of()), insuranceRows.getOrDefault(t.empId(), List.of()),
+                        insRows, notices.getOrDefault(t.empId(), Map.of()), installments == null ? 1 : installments,
+                        (key, at) -> at.equals(day) ? legalOnly.apply(key)
+                                : legalRates.findEffective(key, at).map(LegalRateRow::rateValue), taxWarnings);
+                insRows = result.rows();
+                movements = result.movements();
             }
             if (!usedOverrides.isEmpty()) {
                 taxWarnings.add(new PayCalcEngine.Warning(null, "RATE_OVERRIDE_USED", "법령 데이터가 없어 회사 임시 기준값으로 계산했어요: "
@@ -402,6 +428,7 @@ public class PayCalcService {
             }
             store.insert(enterCd, runId, r, lineKinds, tax, version, user.loginId());
             store.insertInsurances(enterCd, runId, insRows);
+            if (!movements.isEmpty()) store.insertMovements(enterCd, runId, movements);
             store.insertDeductions(enterCd, runId, deductRows);
         }
         return view(enterCd, runs.find(enterCd, runId).orElseThrow());
@@ -701,6 +728,13 @@ public class PayCalcService {
     static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
             InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
             String stabilityKey, Long monthPay, Function<String, String> keyName, List<PayCalcEngine.Warning> warnings) {
+        return insurances(t, month, rows, profile, ledger, rates, stabilityKey, monthPay, keyName, warnings, false);
+    }
+
+    private static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
+            InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
+            String stabilityKey, Long monthPay, Function<String, String> keyName, List<PayCalcEngine.Warning> warnings,
+            boolean leaveCase) {
         var calculationRows = withDefaultEmployment(t, rows, monthPay);
         var healthRows = rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
         List<PayCalcStore.InsuranceRow> out = new ArrayList<>();
@@ -752,6 +786,11 @@ public class PayCalcService {
                                         && (h.loss() == null || day.isBefore(h.loss())))
                                 .findFirst().map(InsuranceStatus::base).orElse(null);
                         note = base == null ? "" : " (건강보험 신고 금액)";
+                    }
+                    // 고용산재보험료징수법 제16조의9·제16조의10. 휴직 급여의 보수 기준 공제와 월별 고지를 구분한다.
+                    if (leaveCase && kind == SocialInsuranceCalculator.Kind.EMPLOYMENT && monthPay != null) {
+                        base = Math.max(0, monthPay);
+                        note = " (휴직 당월 과세 급여)";
                     }
                     if (base == null && kind == SocialInsuranceCalculator.Kind.EMPLOYMENT && monthPay != null
                             && monthPay > 0) {

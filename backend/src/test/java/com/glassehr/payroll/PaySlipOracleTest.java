@@ -97,6 +97,41 @@ class PaySlipOracleTest {
     @Autowired private PayYearTotalService totals;
 
     @Test
+    void 정산_재계산과_확정취소는_해당_차수_잔액만_되돌린다() {
+        var calc = new PayCalcStore(jdbc);
+        var runs = new PayRunStore(jdbc);
+        var month = java.time.YearMonth.of(2099, 4);
+        var leave = new LeaveSettlement.Leave(empId, 7, "HEALTH", month.minusMonths(1).atDay(1),
+                month.atDay(1).minusDays(1), true, null);
+        jdbc.update("INSERT INTO pay_run (enter_cd,pay_month,run_seq,run_kind,run_name,pay_date,created_by)"
+                + " VALUES (?, '209904',1,'REGULAR','IT 4월 정기',DATE '2099-04-25','it-pay')", ENTER);
+        long next = jdbc.queryForObject("SELECT run_id FROM pay_run WHERE enter_cd=? AND pay_month='209904'", Long.class, ENTER);
+        for (long id : List.of(runId, next)) {
+            jdbc.update("INSERT INTO pay_run_target (enter_cd,run_id,emp_id,hire_date) VALUES (?,?,?,DATE '1903-01-01')",
+                    ENTER, id, empId);
+        }
+        String result = "INSERT INTO pay_result (enter_cd,run_id,emp_id,gross,taxable,nontax,calc_version,calculated_by)"
+                + " VALUES (?,?,?,0,0,0,1,'it-pay')";
+        jdbc.update(result, ENTER, runId, empId);
+        calc.insertMovements(ENTER, runId, List.of(new LeaveSettlement.Movement(leave, "HEALTH", "EMPLOYEE",
+                100, 0, 0, 0, 0, 0, 0, 100)));
+        for (int i = 0; i < 2; i++) {
+            calc.deleteRun(ENTER, next);
+            jdbc.update(result, ENTER, next, empId);
+            calc.insertMovements(ENTER, next, List.of(new LeaveSettlement.Movement(leave, "HEALTH", "EMPLOYEE",
+                    0, 100, 100, 0, 1, 1, 100, 0)));
+        }
+        runs.checkSettlementOrder(ENTER, month, true);
+        runs.syncRegularStage(ENTER, month, "CONFIRMED", "it-pay");
+        assertThat(calc.balances(ENTER, month.plusMonths(1))).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_ins_installment_plan WHERE enter_cd=?", Integer.class, ENTER)).isOne();
+        assertThatThrownBy(() -> runs.checkSettlementOrder(ENTER, month.minusMonths(1), false))
+                .isInstanceOf(PayrollInputException.class);
+        runs.syncRegularStage(ENTER, month, "CALCULATED", "it-pay");
+        assertThat(calc.balances(ENTER, month.plusMonths(1))).extracting(LeaveSettlement.Prior::balance).containsExactly(100L);
+    }
+
+    @Test
     void 외부_확정과_명세서_본인조회_내부_달과_연간누계_되돌리기() {
         var admin = new AuthUser("T001", ENTER, ENTER, "it-payroll", null, Set.of(),
                 Set.of(com.glassehr.auth.Permission.PAYROLL_CLOSE, com.glassehr.auth.Permission.PAYROLL_CLOSE_REVERT),

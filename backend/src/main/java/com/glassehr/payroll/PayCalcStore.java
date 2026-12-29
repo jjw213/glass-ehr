@@ -27,6 +27,45 @@ public class PayCalcStore {
                 String.class, enterCd, CodeGroups.LEAVE_OF_ABSENCE_TYPE, InsuranceLeaveService.PARENTAL);
     }
 
+    List<LeaveSettlement.Leave> insuranceLeaves(String enterCd, YearMonth month) {
+        return jdbc.query("""
+                SELECT emp_id, leave_id, insurance, start_date, end_date, reduction_yn, installment_request_date
+                FROM pay_insurance_leave WHERE enter_cd=? AND status='ACTIVE' AND start_date<=?
+                  AND (end_date IS NULL OR end_date>=? OR insurance='HEALTH')
+                ORDER BY emp_id, start_date
+                """, (rs, i) -> new LeaveSettlement.Leave(rs.getLong(1), rs.getLong(2), rs.getString(3),
+                rs.getObject(4, LocalDate.class), rs.getObject(5, LocalDate.class), "Y".equals(rs.getString(6)),
+                rs.getObject(7, LocalDate.class)), enterCd, java.sql.Date.valueOf(month.atEndOfMonth()),
+                java.sql.Date.valueOf(month.atDay(1)));
+    }
+
+    List<LeaveSettlement.Prior> balances(String enterCd, YearMonth month) {
+        return jdbc.query("""
+                SELECT emp_id, source_id, insurance, payer, balance, installment_no, installment_count, scheduled
+                FROM (SELECT b.*, ROW_NUMBER() OVER (PARTITION BY emp_id,source_id,insurance,payer
+                          ORDER BY pay_month DESC, run_id DESC) rn
+                      FROM pay_ins_settlement_balance b
+                      WHERE enter_cd=? AND source_kind='LEAVE' AND pay_month<?)
+                WHERE rn=1 AND balance>0
+                """, (rs, i) -> new LeaveSettlement.Prior(rs.getLong(1), rs.getLong(2), rs.getString(3),
+                rs.getString(4), rs.getLong(5), rs.getInt(6), rs.getInt(7), rs.getLong(8)), enterCd, month.format(YYYYMM));
+    }
+
+    void insertMovements(String enterCd, long runId, List<LeaveSettlement.Movement> movements) {
+        for (var m : movements) {
+            var l = m.leave();
+            jdbc.update("""
+                    INSERT INTO pay_ins_settlement (enter_cd,run_id,emp_id,source_kind,source_id,insurance,payer,
+                        period_from,period_to,opening_balance,principal,applied,included_notice,included_input,
+                        installment_no,installment_count,scheduled)
+                    VALUES (?,?,?,'LEAVE',?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """, enterCd, runId, l.empId(), l.id(), m.insurance(), m.payer(), java.sql.Date.valueOf(l.start()),
+                    l.end() == null ? null : java.sql.Date.valueOf(l.end()), m.balance() + m.applied() - m.principal(),
+                    m.principal(), m.applied(), m.notice(),
+                    m.input(), m.number(), m.count(), m.scheduled());
+        }
+    }
+
     public record ResultRow(long empId, long gross, long taxable, long nontax, int warningCount, long calcVersion,
             String calculatedBy, LocalDateTime calculatedAt, Long incomeTax, Long localTax, String taxBasis) {
     }

@@ -478,6 +478,7 @@ public class PayRunService {
                         run.payMonth() + " 근태 월이 아직 마감되지 않았어요(" + att + ")"));
             }
         }
+        if (!INPUT.equals(run.stage())) out.addAll(store.settlementChecks(enterCd, run.runId()));
         List<TargetView> onLeave = views.stream().filter(TargetView::onLeave).toList();
         if (!onLeave.isEmpty()) {
             YearMonth month = run.payMonth();

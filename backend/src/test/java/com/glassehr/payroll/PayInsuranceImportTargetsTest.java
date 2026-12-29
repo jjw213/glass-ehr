@@ -123,6 +123,15 @@ class PayInsuranceImportTargetsTest {
     }
 
     @Test
+    void 고지에_포함한_정산액은_근로자부담_범위를_검사해_별도로_저장한다() {
+        String header = NOTICE_HEADER + ",고지포함정산액";
+        byte[] f = csv(header, "2026-12,2026002,건강보험,90000,90000,1000");
+        svc.confirm(noticeTarget, ENTER, f, "notice.csv", ACTOR);
+        verify(notices).upsert(ENTER, YearMonth.of(2026, 12), 2L, "HEALTH", 90000L, 90000L, 1000L, "pay1");
+        assertThat(svc.preview(noticeTarget, ENTER, csv(header, "2026-12,2026002,건강보험,1,1,2")).confirmable()).isFalse();
+    }
+
+    @Test
     void 고지_금액_행별_오류() {
         Preview p = svc.preview(noticeTarget, ENTER, csv(NOTICE_HEADER,
                 "2026/12,2026001,국민연금,1,1",

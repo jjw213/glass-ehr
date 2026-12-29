@@ -1,0 +1,180 @@
+package com.glassehr.payroll;
+
+import com.glassehr.payroll.PayCalcEngine.Warning;
+import com.glassehr.payroll.PayCalcStore.InsuranceRow;
+import com.glassehr.payroll.SocialInsuranceCalculator.Kind;
+import com.glassehr.payroll.SocialInsuranceCalculator.MissingRateException;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+
+/** #494 월별 발생과 반영을 구분한다. 이전 차수에서 확정한 잔액만 이월한다. */
+final class LeaveSettlement {
+    record Leave(long empId, long id, String insurance, LocalDate start, LocalDate end, boolean parental,
+            LocalDate requestDate) {
+        // 국민건강보험법 시행규칙 제50조제3·4항 및 국민연금법 제91조제1항제1호·시행령 제61조.
+        // 1일 현재 유예·예외 처리가 유효한 월. 종료일은 복직 전날이다.
+        boolean covers(YearMonth month) {
+            return !start.isAfter(month.atDay(1)) && (end == null || !end.isBefore(month.atDay(1)));
+        }
+    }
+
+    record Prior(long empId, long id, String insurance, String payer, long balance, int number, int count, long scheduled) {}
+    record Movement(Leave leave, String insurance, String payer, long principal, long applied, long notice,
+            long input, int number, int count, long scheduled, long balance) {}
+    record Result(List<InsuranceRow> rows, List<Movement> movements) {}
+
+    // 국민건강보험법 시행규칙 제50조제6·7항 및 보건복지부령 제1202호 부칙 제2조. 신청일 기준.
+    static int count(long balance, long monthly, long requested, Function<String, Optional<BigDecimal>> rates) {
+        if (requested <= 1 || monthly <= 0) return 1;
+        long multiple = rate(rates, "NHI_LEAVE_INSTALLMENT_MIN_MULTIPLE");
+        if (balance / monthly < multiple) return 1;
+        return Math.toIntExact(Math.min(Math.min(requested, balance / monthly),
+                rate(rates, "NHI_LEAVE_INSTALLMENT_MAX_COUNT")));
+    }
+
+    private static long rate(Function<String, Optional<BigDecimal>> rates, String key) {
+        return rates.apply(key).orElseThrow(() -> new MissingRateException(key)).longValueExact();
+    }
+
+    static Result calculate(PayRunStore.Target target, YearMonth month, long pay, List<Leave> leaves,
+            List<Prior> prior, List<PayEmpInfoStore.Insurance> history, List<InsuranceRow> rows,
+            Map<String, long[]> notices, long requested, BiFunction<String, LocalDate, Optional<BigDecimal>> rates,
+            List<Warning> warnings) {
+        Map<String, InsuranceRow> out = new LinkedHashMap<>();
+        rows.forEach(r -> out.put(r.insurance(), r));
+        List<Movement> movements = new ArrayList<>();
+        boolean retiring = target.retireDate() != null && !target.retireDate().isAfter(month.atEndOfMonth());
+        Map<String, Long> remainingNotice = new LinkedHashMap<>();
+        Map<String, Long> remainingInput = new LinkedHashMap<>();
+        notices.forEach((code, n) -> remainingNotice.put(code, n.length > 2 ? n[2] : 0L));
+        rows.forEach(r -> remainingInput.put(r.insurance(), Math.max(0, r.settleAmount())));
+        for (Leave leave : leaves) {
+            if ("NATIONAL_PENSION".equals(leave.insurance()) && leave.covers(month)) {
+                // 국민연금법 제91조제1항제1호. 승인된 납부예외는 정산 채무를 만들지 않는다.
+                out.put(leave.insurance(), zero(target.empId(), leave.insurance(), out.get(leave.insurance()), "납부예외"));
+            }
+            if (!"HEALTH".equals(leave.insurance())) continue;
+            boolean accrue = leave.covers(month);
+            boolean returned = leave.end() != null && leave.end().isBefore(month.atEndOfMonth());
+            var health = history.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
+            var before = PayCalcService.insuranceStatus(health, YearMonth.from(leave.start()).minusMonths(1));
+            var current = PayCalcService.insuranceStatus(health, month);
+            int installments = 1;
+            for (Kind kind : List.of(Kind.HEALTH, Kind.LONG_TERM_CARE)) {
+                String code = kind.name();
+                var old = prior.stream().filter(p -> p.id() == leave.id() && p.insurance().equals(code)).toList();
+                if (!accrue && old.isEmpty()) continue;
+                InsuranceRow row = out.get(code);
+                long employee = 0, employer = 0;
+                if (accrue) {
+                    row = zero(target.empId(), code, row, "납입고지 유예");
+                    out.put(code, row);
+                    if (before == null || before.base() == null) {
+                        warnings.add(new Warning(null, "LEAVE_BASE_MISSING", kind.label() + " 휴직 전월 보수월액 확인 필요"));
+                        continue;
+                    }
+                    try {
+                        var premium = SocialInsuranceCalculator.deferred(kind, before.base(), returned ? 0 : pay,
+                                leave.parental(), leave.start(), leave.end(), k -> rates.apply(k, month.atEndOfMonth()));
+                        employee = premium.employee();
+                        employer = premium.employer();
+                    } catch (MissingRateException e) {
+                        warnings.add(new Warning(null, "LEAVE_RATE_MISSING", e.getMessage()));
+                        continue;
+                    }
+                }
+                if (row == null) row = zero(target.empId(), code, null, "복직 정산");
+                long included = remainingNotice.getOrDefault(code, 0L);
+                long extra = 0, company = 0;
+                for (String payer : List.of("EMPLOYEE", "EMPLOYER")) {
+                    boolean worker = "EMPLOYEE".equals(payer);
+                    Prior prev = old.stream().filter(p -> p.payer().equals(payer)).findFirst()
+                            .orElse(new Prior(target.empId(), leave.id(), code, payer, 0, 0, 0, 0));
+                    long principal = worker ? employee : employer;
+                    long balance = prev.balance() + principal;
+                    if (balance == 0) continue;
+                    int number = prev.number();
+                    int count = prev.count();
+                    long scheduled = prev.scheduled();
+                    long applied = 0;
+                    // 시행규칙 제50조제6항. 퇴직월은 별도 근거 확인 전 잔액을 보존한다.
+                    if (returned && pay > 0 && !retiring) {
+                        if (count == 0 || scheduled == 0) {
+                            if (kind == Kind.HEALTH && worker && requested > 1 && leave.requestDate() != null
+                                    && !leave.requestDate().isAfter(month.atEndOfMonth())) {
+                                try {
+                                    if (current == null || current.base() == null) {
+                                        throw PayrollInputException.conflict("복직 보수월액을 확인해 주세요");
+                                    }
+                                    var normal = SocialInsuranceCalculator.calculate(Kind.HEALTH, month,
+                                            new SocialInsuranceCalculator.Person(current.base(), current.acquire(),
+                                                    current.loss(), null, null, null),
+                                            k -> rates.apply(k, month.atEndOfMonth()), null);
+                                    installments = count(balance, normal.employee(), requested, k -> rates.apply(k, leave.requestDate()));
+                                } catch (MissingRateException e) {
+                                    throw PayrollInputException.conflict(e.getMessage());
+                                }
+                            }
+                            count = installments;
+                            if (prev.count() > 0) count = prev.count();
+                            if (balance % count != 0) {
+                                if (worker) warnings.add(new Warning(null, "LEAVE_SPLIT_CHECK",
+                                        kind.label() + " 분납 끝수 처리 확인 필요. 유예 잔액 " + balance + "원"));
+                                movements.add(new Movement(leave, code, payer, principal, 0, 0, 0, 0, count, 0, balance));
+                                continue;
+                            }
+                            scheduled = balance / count;
+                        }
+                        applied = Math.min(balance, scheduled);
+                        number++;
+                    }
+                    long inNotice = worker ? Math.min(applied, included) : 0;
+                    long input = worker ? remainingInput.getOrDefault(code, 0L) : 0;
+                    long inInput = Math.min(applied - inNotice, Math.max(0, input - inNotice));
+                    if (worker) {
+                        remainingNotice.put(code, included - inNotice);
+                        remainingInput.put(code, Math.max(0, input - applied));
+                    }
+                    movements.add(new Movement(leave, code, payer, principal, applied, inNotice, inInput,
+                            number, count, scheduled, balance - applied));
+                    if (worker) {
+                        extra = applied - inNotice - inInput;
+                        if (principal > 0) warnings.add(new Warning(null, "LEAVE_ACCRUED", kind.label() + " 유예 적립 " + principal + "원"));
+                        if (balance > applied) warnings.add(new Warning(null, "LEAVE_BALANCE",
+                                kind.label() + (retiring ? " 퇴직 정산 확인 필요. " : " ") + "유예 잔액 " + (balance - applied) + "원"));
+                        if (applied > 0) warnings.add(new Warning(null, "LEAVE_SETTLE", kind.label() + " 복직 정산 예정 " + applied + "원"));
+                    } else company = applied;
+                }
+                out.put(code, new InsuranceRow(target.empId(), code, row.baseApplied(), row.premium(),
+                        row.settleAmount() + extra, row.employeeAmount() + extra, row.employerAmount() + company,
+                        row.exempt(), row.basisText() + (extra > 0 ? " · 복직 정산" : "")));
+            }
+        }
+        notices.forEach((code, notice) -> {
+            InsuranceRow row = out.get(code);
+            long included = notice.length > 2 ? notice[2] : 0;
+            long settle = row == null ? 0 : row.settleAmount();
+            InsuranceRow original = rows.stream().filter(r -> r.insurance().equals(code)).findFirst().orElse(null);
+            if (original != null) settle -= Math.min(Math.max(0, original.settleAmount()), included);
+            if (row == null || row.premium() != notice[0] - included || row.employerAmount() != notice[1]) {
+                warnings.add(new Warning(null, "LEAVE_NOTICE_DIFF", code + " 계산액과 고지액 차이. 공단 고지 금액을 적용했어요"));
+            }
+            out.put(code, new InsuranceRow(target.empId(), code, 0, notice[0], settle, notice[0] + settle,
+                    notice[1], false, "공단 고지 금액 우선"));
+        });
+        return new Result(List.copyOf(out.values()), movements);
+    }
+
+    private static InsuranceRow zero(long empId, String code, InsuranceRow row, String basis) {
+        long settle = row == null ? 0 : row.settleAmount();
+        return new InsuranceRow(empId, code, 0, 0, settle, settle, 0, false, basis);
+    }
+}

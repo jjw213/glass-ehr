@@ -78,6 +78,12 @@ public class PayLedgerStore {
                     e.nightMin(), e.holidayMin(), e.gross(), e.taxable(), e.nontax(), e.deductionTotal(), e.net(),
                     e.employerAmount());
         }
+        jdbc.update("""
+                UPDATE pay_ledger_emp e SET unpaid_leave_yn = 'Y'
+                 WHERE e.enter_cd = ? AND e.run_id = ? AND e.confirm_no = ? AND e.gross = 0
+                   AND EXISTS (SELECT 1 FROM pay_result_warning w WHERE w.enter_cd = e.enter_cd
+                       AND w.run_id = e.run_id AND w.emp_id = e.emp_id AND w.warn_code = 'UNPAID_LEAVE_MONTH')
+                """, enterCd, h.runId(), h.confirmNo());
         Map<Long, Integer> seq = new HashMap<>();
         for (Line l : lines) {
             int s = seq.merge(l.empId(), 1, Integer::sum) - 1;

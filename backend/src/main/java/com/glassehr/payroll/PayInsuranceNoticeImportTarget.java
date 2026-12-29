@@ -30,13 +30,14 @@ public class PayInsuranceNoticeImportTarget implements ImportTarget<PayInsurance
     static final ImportColumn EMPLOYEE = col("근로자부담", true, "원 단위 정수(공단 고지 근로자 부담분)", "1", false);
     static final ImportColumn EMPLOYER = col("사업주부담", true, "원 단위 정수(공단 고지 사업주 부담분)", "1", false);
 
-    static final List<ImportColumn> COLUMNS = List.of(MONTH, EMP_NO, INSURANCE, EMPLOYEE, EMPLOYER);
+    static final ImportColumn INCLUDED = new ImportColumn("고지포함정산액", false, "근로자부담에 이미 포함된 휴직 정산액", "0", false);
+    static final List<ImportColumn> COLUMNS = List.of(MONTH, EMP_NO, INSURANCE, EMPLOYEE, EMPLOYER, INCLUDED);
 
     private static ImportColumn col(String label, boolean required, String description, String example, boolean shown) {
         return new ImportColumn(label, required, "필수. " + description, example, shown);
     }
 
-    public record Item(YearMonth month, long empId, String empNo, String insurance, long employee, long employer) {
+    public record Item(YearMonth month, long empId, String empNo, String insurance, long employee, long employer, long included) {
     }
 
     private final PayEmpInfoStore empInfo;
@@ -91,6 +92,11 @@ public class PayInsuranceNoticeImportTarget implements ImportTarget<PayInsurance
             if (row.errors().isEmpty() && (employee == null || employer == null || employee < 0 || employer < 0)) {
                 row.error("근로자부담·사업주부담은 0 이상 원 단위 정수로 써 주세요(없으면 0)");
             }
+            Long included = row.longValue(INCLUDED);
+            if (included != null && (included < 0 || employee == null || included > employee
+                    || (included > 0 && !"HEALTH".equals(insurance) && !"LONG_TERM_CARE".equals(insurance)))) {
+                row.error("고지포함정산액은 건강보험·장기요양 근로자부담 범위에서 입력해 주세요");
+            }
             Long empId = empNo == null ? null : byNo.computeIfAbsent(empNo, no -> empInfo.empIdByNo(enterCd, no)).orElse(null);
             if (empNo != null && empId == null) {
                 row.error("없는 사번이에요: " + empNo);
@@ -105,13 +111,16 @@ public class PayInsuranceNoticeImportTarget implements ImportTarget<PayInsurance
             if (store.find(enterCd, month, empId, insurance).isPresent()) {
                 row.warn("이미 올린 고지 금액을 새 값으로 바꿔요");
             }
-            return new Item(month, empId, empNo, insurance, employee, employer);
+            return new Item(month, empId, empNo, insurance, employee, employer, included == null ? 0 : included);
         };
     }
 
     @Override
     public Applied apply(String enterCd, Item item, RequestActor actor) {
-        long id = store.upsert(enterCd, item.month(), item.empId(), item.insurance(), item.employee(), item.employer(),
+        long id = item.included() > 0
+                ? store.upsert(enterCd, item.month(), item.empId(), item.insurance(), item.employee(), item.employer(),
+                        item.included(), actor.actorId())
+                : store.upsert(enterCd, item.month(), item.empId(), item.insurance(), item.employee(), item.employer(),
                 actor.actorId());
         return new Applied(id, item.month() + " " + item.empNo() + " " + item.insurance(), item.empId());
     }

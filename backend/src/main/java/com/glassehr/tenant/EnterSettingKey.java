@@ -216,6 +216,8 @@ public enum EnterSettingKey {
      * 올린 귀속월 금액)을 그대로 공제. 회사가 고른다.
      */
     PAY_INSURANCE_NOTICE_MODE(null, "4대보험 공제 방식(0=기준 금액으로 계산, 1=공단 고지 금액)", "", 0, 1, "급여", 1, false),
+    /** 신청일의 법정 한도는 legal_rate로 제한한다. 회사 설정이 없으면 일괄 납부한다. */
+    PAY_LEAVE_INSTALLMENTS(null, "복직 보험료 정산 희망 회차(1=일괄)", "회", 1, Integer.MAX_VALUE, "급여", 1, false),
     /**
      * 휴직 발령 시 4대보험 휴직 처리(#493). 1 = 자동 등록(기본, 값이 없을 때도), 2 = 제안만(담당자가 확인해 적용), 0 = 사용 안 함.
      * 회사 운영 설정이다.

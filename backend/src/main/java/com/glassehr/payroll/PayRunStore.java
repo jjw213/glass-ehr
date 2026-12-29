@@ -147,6 +147,27 @@ public class PayRunStore {
                 month.format(YYYYMM));
     }
 
+    // 정산 차수의 확정·취소를 같은 법인 안에서 직렬화한다. 이미 확정한 후속 정산은 그 차수부터 되돌린다.
+    void checkSettlementOrder(String enterCd, YearMonth month, boolean confirming) {
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd=? FOR UPDATE", String.class, enterCd);
+        Integer invalid = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM pay_ins_settlement s
+                JOIN pay_run r ON r.enter_cd=s.enter_cd AND r.run_id=s.run_id
+                WHERE s.enter_cd=? AND r.pay_month=? AND r.run_kind='REGULAR' AND (
+                    EXISTS (SELECT 1 FROM pay_ins_settlement_balance b
+                         WHERE b.enter_cd=s.enter_cd AND b.emp_id=s.emp_id AND b.source_kind=s.source_kind
+                         AND b.source_id=s.source_id AND b.insurance=s.insurance AND b.payer=s.payer
+                         AND b.pay_month>r.pay_month)
+                    OR (?=1 AND s.opening_balance <> (SELECT NVL(SUM(b.principal-b.applied),0)
+                         FROM pay_ins_settlement_balance b WHERE b.enter_cd=s.enter_cd AND b.emp_id=s.emp_id
+                         AND b.source_kind=s.source_kind AND b.source_id=s.source_id AND b.insurance=s.insurance
+                         AND b.payer=s.payer AND b.pay_month<r.pay_month)))
+                """, Integer.class, enterCd, month.format(YYYYMM), confirming ? 1 : 0);
+        if (invalid != null && invalid > 0) {
+            throw PayrollInputException.conflict("보험 정산 잔액이 달라졌어요. 이후 확정 차수를 먼저 되돌리고 귀속월 순서로 다시 계산해 주세요");
+        }
+    }
+
     public boolean existsBefore(String enterCd, YearMonth month) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_run WHERE enter_cd = ? AND pay_month < ?",
                 Integer.class, enterCd, month.format(YYYYMM));
@@ -237,6 +258,14 @@ public class PayRunStore {
                 """, (rs, i) -> new LeaveCharge(rs.getLong(1), rs.getString(2), toLocalDate(rs.getDate(3)),
                 toLocalDate(rs.getDate(4))), Date.valueOf(month.atEndOfMonth()), Date.valueOf(month.atDay(1)),
                 enterCd, runId);
+    }
+
+    List<PayRunService.Check> settlementChecks(String enterCd, long runId) {
+        return jdbc.query("""
+                SELECT warn_code, message FROM pay_result_warning WHERE enter_cd=? AND run_id=?
+                  AND warn_code IN ('LEAVE_BALANCE','LEAVE_SETTLE','LEAVE_NOTICE_DIFF','LEAVE_BASE_MISSING','LEAVE_RATE_MISSING','LEAVE_SPLIT_CHECK')
+                GROUP BY warn_code,message ORDER BY warn_code,message
+                """, (rs, i) -> new PayRunService.Check(rs.getString(1) + "_" + i, "WARN", rs.getString(2)), enterCd, runId);
     }
 
     /** 이 차수에 계산 결과(pay_result)가 하나라도 있는지. */

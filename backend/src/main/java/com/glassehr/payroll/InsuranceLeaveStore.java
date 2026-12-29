@@ -21,7 +21,13 @@ public class InsuranceLeaveStore {
     public record Row(long leaveId, long empId, String empNo, String empName, String insurance, String leaveKind,
             LocalDate startDate, LocalDate endDate, LocalDate plannedEndDate, LocalDate reportDate, boolean reduction,
             String status, String memo, Long sourceApptId, Long endedByApptId, boolean edited,
-            @com.fasterxml.jackson.annotation.JsonIgnore String preReturnStatus) {
+            @com.fasterxml.jackson.annotation.JsonIgnore String preReturnStatus, LocalDate installmentRequestDate) {
+        public Row(long leaveId, long empId, String empNo, String empName, String insurance, String leaveKind,
+                LocalDate startDate, LocalDate endDate, LocalDate plannedEndDate, LocalDate reportDate, boolean reduction,
+                String status, String memo, Long sourceApptId, Long endedByApptId, boolean edited, String preReturnStatus) {
+            this(leaveId, empId, empNo, empName, insurance, leaveKind, startDate, endDate, plannedEndDate,
+                    reportDate, reduction, status, memo, sourceApptId, endedByApptId, edited, preReturnStatus, null);
+        }
 
         boolean overlaps(LocalDate from, LocalDate to) {
             return (to == null || !startDate.isAfter(to)) && (endDate == null || !endDate.isBefore(from));
@@ -30,7 +36,7 @@ public class InsuranceLeaveStore {
 
     private static final String SELECT = "SELECT l.leave_id, l.emp_id, e.emp_no, e.emp_name, l.insurance, l.leave_kind,"
             + " l.start_date, l.end_date, l.planned_end_date, l.report_date, l.reduction_yn, l.status, l.memo,"
-            + " l.source_appt_id, l.ended_by_appt_id, l.edited_yn, l.pre_return_status FROM pay_insurance_leave l JOIN employee e"
+            + " l.source_appt_id, l.ended_by_appt_id, l.edited_yn, l.pre_return_status, l.installment_request_date FROM pay_insurance_leave l JOIN employee e"
             + " ON e.enter_cd = l.enter_cd AND e.emp_id = l.emp_id WHERE l.enter_cd = ?";
 
     private final JdbcTemplate jdbc;
@@ -43,7 +49,7 @@ public class InsuranceLeaveStore {
         return new Row(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getString(4), rs.getString(5),
                 rs.getString(6), day(rs, 7), day(rs, 8), day(rs, 9), day(rs, 10), "Y".equals(rs.getString(11)),
                 rs.getString(12), rs.getString(13), rs.getObject(14) == null ? null : rs.getLong(14),
-                rs.getObject(15) == null ? null : rs.getLong(15), "Y".equals(rs.getString(16)), rs.getString(17));
+                rs.getObject(15) == null ? null : rs.getLong(15), "Y".equals(rs.getString(16)), rs.getString(17), day(rs, 18));
     }
 
     /** empId 가 null 이면 법인 전체. pendingReport 면 신고일이 비고 취소되지 않은 행만. */
@@ -108,6 +114,11 @@ public class InsuranceLeaveStore {
                 r.insurance(), r.leaveKind(), Date.valueOf(r.startDate()), sqlDay(r.endDate()),
                 sqlDay(r.plannedEndDate()), sqlDay(r.reportDate()), r.reduction() ? "Y" : "N", r.status(), r.memo(),
                 r.endedByApptId(), r.edited() ? "Y" : "N", r.preReturnStatus(), actor, enterCd, r.leaveId());
+    }
+
+    void requestDate(String enterCd, long id, LocalDate date) {
+        jdbc.update("UPDATE pay_insurance_leave SET installment_request_date=? WHERE enter_cd=? AND leave_id=?",
+                sqlDay(date), enterCd, id);
     }
 
     public int delete(String enterCd, long id) {

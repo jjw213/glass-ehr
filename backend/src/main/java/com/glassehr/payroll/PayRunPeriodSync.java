@@ -33,7 +33,10 @@ public class PayRunPeriodSync implements PeriodAdvanceListener {
         }
         if (CONFIRMED.equals(to)) {
             store.regular(enterCd, month).flatMap(r -> store.lock(enterCd, r.runId()))
-                    .ifPresent(run -> ledger.confirm(enterCd, run, actorLoginId));
+                    .ifPresent(run -> {
+                        store.checkSettlementOrder(enterCd, month, true);
+                        ledger.confirm(enterCd, run, actorLoginId);
+                    });
         }
         store.syncRegularStage(enterCd, month, to, actorLoginId);
     }
@@ -42,6 +45,7 @@ public class PayRunPeriodSync implements PeriodAdvanceListener {
     public void beforeRevert(String enterCd, WorkPeriodKind kind, YearMonth month, String from, String to,
             String actorLoginId, Long actorEmpId) {
         if (kind == WorkPeriodKind.PAYROLL_MONTH) {
+            if (CONFIRMED.equals(from)) store.checkSettlementOrder(enterCd, month, false);
             store.syncRegularStage(enterCd, month, to, actorLoginId);
         }
     }
