@@ -39,6 +39,16 @@ describe('PayOpeningCard', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
+  it('재구독 공백의 날짜와 가져오기 순서를 안내한다', async () => {
+    const api = {
+      readiness: async () => ({ ...EMPTY, gaps: [{ from: '2099-04-01', to: '2099-06-30' }] }),
+      imports: { months: fakeImport(), wages: fakeImport() },
+    };
+    await act(async () => { root.render(<PayOpeningCard api={api} />); });
+    expect(host.textContent).toContain('2099-04-01 ~ 2099-06-30');
+    expect(host.textContent).toContain('다음 급여 확정 전에 기초 데이터');
+  });
+
   it('필수 단계 개수를 보여 주고 가져오기 창을 대상별로 연다', async () => {
     const api: PayOpeningApi = {
       readiness: vi.fn(async () => ({ ...EMPTY, startMonth: '2099-07', payItems: 2 })),

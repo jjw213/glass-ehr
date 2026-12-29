@@ -273,4 +273,11 @@ class WorkPeriodServiceTest {
         service.revert(user(Permission.PAYROLL_CLOSE_REVERT), PAY, MONTH, "CONFIRMED", "공제 오류");
         verify(store).changeStage(ENTER, PAY, MONTH, "REVERT", "CONFIRMED", "CALCULATED", "공제 오류", "hr1", 100L);
     }
+
+    @Test
+    void 근태만_구독하면_급여_월을_되돌릴_수_없다() {
+        service.setModuleLookup(mock(com.glassehr.tenant.EnterCompanyGate.class), t -> Set.of("hr", "attendance"));
+        assertThatThrownBy(() -> service.revert(user(Permission.PAYROLL_CLOSE_REVERT), PAY, MONTH, "CONFIRMED", "사유"))
+                .satisfies(e -> assertThat(status(e)).isEqualTo(HttpStatus.FORBIDDEN));
+    }
 }

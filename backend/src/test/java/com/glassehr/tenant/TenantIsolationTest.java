@@ -1237,6 +1237,13 @@ class TenantIsolationTest {
             Cookie t1 = session("T001", A, adminId);
             assertThat(body(mvc.perform(get("/api/pay-runs?from=2097-01&to=2099-01").cookie(t1))
                     .andExpect(status().isOk()))).doesNotContain("IT 다른 고객사 차수");
+            jdbc.update("UPDATE pay_run SET stage = 'CONFIRMED' WHERE enter_cd = ? AND run_id = ?", other, id);
+            try {
+                mvc.perform(get("/api/pay-runs/archive?from=2098-01&to=2098-01").cookie(t1))
+                        .andExpect(status().isNotFound());
+            } finally {
+                jdbc.update("UPDATE pay_run SET stage = 'INPUT' WHERE enter_cd = ? AND run_id = ?", other, id);
+            }
             mvc.perform(get("/api/pay-runs/" + id).cookie(t1)).andExpect(status().isNotFound());
             mvc.perform(csrf(put("/api/pay-runs/" + id)).cookie(t1).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"runName\":\"가로채기\",\"payDate\":\"2098-01-25\"}")).andExpect(status().isNotFound());

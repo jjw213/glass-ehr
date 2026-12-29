@@ -84,13 +84,20 @@ public class AuthController {
     @ScreenExempt("로그인 직후 내 정보(모든 화면 공통)")
     @AllowedWhilePasswordMustChange
     public Me me(AuthUser user, jakarta.servlet.http.HttpServletRequest req) {
+        var readOnly = new java.util.LinkedHashMap<>(modules.readOnlyModules(user.tenantId()));
+        var visible = screens(user);
+        if (readOnly.containsKey(TenantModules.PAYROLL)) {
+            visible.keySet().removeIf(id -> !id.equals("payRuns") && !id.equals("payroll")
+                    && com.glassehr.menu.ScreenCatalog.find(id)
+                            .map(s -> TenantModules.PAYROLL.equals(s.module())).orElse(false));
+        }
         return new Me(user.tenantId(), user.enterCd(), user.homeEnterCd(), user.loginId(), user.empId(), List.copyOf(user.roles()),
                 user.permissions().stream().map(Enum::name).sorted().toList(), List.copyOf(user.managedDeptIds()),
                 List.copyOf(modules.enabledModules(user.tenantId())), List.copyOf(modules.enabledOptions(user.tenantId())),
                 trialEndsAt(user.tenantId()),
                 user.support() == null ? null : user.support().status(user.loginId(), LocalDateTime.now(SEOUL)),
-                screens(user), AuthInterceptor.passwordMustChange(req),
-                new java.util.LinkedHashMap<>(modules.readOnlyModules(user.tenantId())), sensitivePurges(user),
+                visible, AuthInterceptor.passwordMustChange(req),
+                readOnly, sensitivePurges(user),
                 moduleEndings(user));
     }
 

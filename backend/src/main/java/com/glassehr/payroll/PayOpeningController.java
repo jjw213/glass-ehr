@@ -13,6 +13,8 @@ import com.glassehr.dataimport.DataImportService.Preview;
 import com.glassehr.dataimport.ImportBatchStore.BatchView;
 import com.glassehr.dataimport.ImportTarget;
 import com.glassehr.tenant.TenantModules;
+import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.ModuleGap;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.YearMonth;
@@ -53,9 +55,11 @@ public class PayOpeningController {
     private final PayOpeningStore store;
     private final PayRunStore runs;
     private final DataImportService imports;
+    private final TenantModuleResolver modules;
 
     public PayOpeningController(PayOpeningMonthImportTarget months, PayOpeningWageImportTarget wages,
-            PayOpeningStore store, PayRunStore runs, DataImportService imports) {
+            PayOpeningStore store, PayRunStore runs, DataImportService imports, TenantModuleResolver modules) {
+        this.modules = modules;
         this.months = months;
         this.wages = wages;
         this.store = store;
@@ -64,7 +68,8 @@ public class PayOpeningController {
     }
 
     /** 준비 순서 안내. 각 단계 개수만 준다. */
-    public record Readiness(YearMonth startMonth, int payItems, int empWithWage, int openingMonths, int openingWages) {
+    public record Readiness(YearMonth startMonth, int payItems, int empWithWage, int openingMonths, int openingWages,
+            java.util.List<ModuleGap> gaps) {
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
@@ -73,7 +78,7 @@ public class PayOpeningController {
     public Readiness readiness(AuthUser user) {
         PayOpeningStore.Readiness r = store.readiness(user.enterCd());
         return new Readiness(runs.startMonth(user.enterCd()).orElse(null), r.payItems(), r.empWithWage(),
-                r.openingMonths(), r.openingWages());
+                r.openingMonths(), r.openingWages(), modules.gaps(user.tenantId(), TenantModules.PAYROLL));
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)

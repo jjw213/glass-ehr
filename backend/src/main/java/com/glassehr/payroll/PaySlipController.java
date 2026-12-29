@@ -68,6 +68,7 @@ public class PaySlipController {
 
     @RequiresPermission
     @BlockedDuringSupport
+    @RequiresModule(value = TenantModules.PAYROLL, payrollArchive = true)
     @Screen("payroll")
     @GetMapping("/api/me/payslips")
     public ResponseEntity<List<MyItem>> mine(AuthUser user) {
@@ -76,6 +77,7 @@ public class PaySlipController {
 
     @RequiresPermission
     @BlockedDuringSupport
+    @RequiresModule(value = TenantModules.PAYROLL, payrollArchive = true)
     @Screen("payroll")
     @GetMapping("/api/me/payslips/{runId:[0-9]+}")
     public ResponseEntity<Slip> mySlip(@PathVariable long runId, AuthUser user) {
@@ -84,6 +86,7 @@ public class PaySlipController {
 
     @RequiresPermission
     @BlockedDuringSupport
+    @RequiresModule(value = TenantModules.PAYROLL, payrollArchive = true)
     @Screen("payroll")
     @GetMapping("/api/me/payslips/{runId:[0-9]+}/pdf")
     public ResponseEntity<byte[]> myPdf(@PathVariable long runId, AuthUser user) {
