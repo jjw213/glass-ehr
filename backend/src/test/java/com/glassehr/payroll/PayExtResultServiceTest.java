@@ -352,6 +352,48 @@ class PayExtResultServiceTest {
     }
 
     @Test
+    void 합계가_맞아도_한도가_있거나_종류를_확인할_수_없는_비과세는_반영하지_않는다() {
+        var modes = modes("CALCULATED");
+        when(store.statements(ENTER, 7, 55)).thenReturn(Map.of(2L, statement(2, 91)));
+        when(items.list(ENTER)).thenReturn(List.of(new PayItemStore.Row(1, "BASE", "시험 수당", "PAY",
+                "NONTAX", "TEST", false, false, false, true, PAY_DATE, null)));
+        var change = new PayExternalModeService.Change("EXTERNAL", 55L);
+        when(items.nontaxKinds()).thenReturn(List.of(
+                new PayItemStore.NontaxKind("TEST", "시험", "예시", "TEST_LIMIT", "MONTH")));
+        assertThatThrownBy(() -> modes.change(user, 7, change)).hasMessageContaining("과세·비과세");
+        when(items.nontaxKinds()).thenReturn(List.of());
+        assertThatThrownBy(() -> modes.change(user, 7, change)).hasMessageContaining("과세·비과세");
+        verify(calc, never()).deleteRun(ENTER, 7);
+
+        when(items.nontaxKinds()).thenReturn(List.of(
+                new PayItemStore.NontaxKind("TEST", "시험", "예시", null, null)));
+        modes.change(user, 7, change);
+        var result = ArgumentCaptor.forClass(PayCalcEngine.Result.class);
+        verify(calc).insertResult(eq(ENTER), eq(7L), result.capture(), any(),
+                eq(3L), eq(1L), eq("외부"), eq(55L), anyLong(), eq("pay1"));
+        assertThat(result.getValue().nontax()).isEqualTo(100);
+        assertThat(result.getValue().taxable()).isZero();
+    }
+
+    @Test
+    void 같은_묶음_재반영은_결과와_대조_건수를_덮어쓰지_않는다() {
+        var modes = modes("CALCULATED");
+        when(runService.lockRun(ENTER, 7)).thenReturn(new Run(7, YearMonth.of(2099, 3), 1, "OTHER", "예시",
+                PAY_DATE, "EXTERNAL", "CALCULATED", null, LocalDateTime.now()));
+        when(runs.externalBatch(ENTER, 7)).thenReturn(55L);
+        when(store.statements(ENTER, 7, 55)).thenReturn(Map.of(2L, statement(2, 91)));
+        modes.change(user, 7, new PayExternalModeService.Change("EXTERNAL", 55L));
+        verify(runService).detail(user, 7);
+
+        when(runService.lockRun(ENTER, 7)).thenReturn(new Run(7, YearMonth.of(2099, 3), 1, "OTHER", "예시",
+                PAY_DATE, "EXTERNAL", "INPUT", null, LocalDateTime.now()));
+        modes.change(user, 7, new PayExternalModeService.Change("EXTERNAL", 55L));
+        verify(runService).advance(user, 7, "INPUT");
+        verify(calc, never()).deleteRun(ENTER, 7);
+        verify(runs, never()).setMode(anyString(), anyLong(), anyString(), any(), any(), anyString());
+    }
+
+    @Test
     void 대상자_누락_초과_합계_불일치_다른_묶음과_확정_후_변경을_거부한다() {
         var modes = modes("CALCULATED");
         var change = new PayExternalModeService.Change("EXTERNAL", 55L);

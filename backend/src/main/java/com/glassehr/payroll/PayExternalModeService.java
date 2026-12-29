@@ -53,14 +53,31 @@ public class PayExternalModeService {
             throw PayrollInputException.badRequest("계산 방식과 외부 결과 묶음을 확인해 주세요");
         }
         external.batch(enter, id, batch).orElseThrow(() -> PayrollInputException.notFound("외부 묶음을 찾을 수 없어요"));
+        // 같은 묶음은 다시 쓰지 않아 최초 내부 계산과의 대조 건수를 유지한다.
+        if ("EXTERNAL".equals(run.calcMode()) && batch.equals(runs.externalBatch(enter, id))) {
+            return "INPUT".equals(run.stage()) ? service.advance(user, id, "INPUT") : service.detail(user, id);
+        }
         Map<Long, Statement> statements = external.statements(enter, id, batch);
         var targets = runs.targets(enter, id).stream().map(PayRunStore.Target::empId).collect(Collectors.toSet());
         if (targets.isEmpty() || !targets.equals(statements.keySet())) {
             throw PayrollInputException.conflict("외부 묶음에 대상자가 누락되거나 초과했어요");
         }
-        var byEmp = external.rows(enter, batch).stream().collect(Collectors.groupingBy(ExtRow::empId));
+        var rows = external.rows(enter, batch);
+        var byEmp = rows.stream().collect(Collectors.groupingBy(ExtRow::empId));
         var codes = items.list(enter).stream().filter(i -> i.covers(run.payMonth().atEndOfMonth()))
                 .collect(Collectors.toMap(PayItemStore.Row::itemCode, Function.identity()));
+        // 외부 행에는 총액만 있다. 한도가 없는 종류만 전액 비과세로 확정할 수 있다.
+        var unlimited = items.nontaxKinds().stream()
+                .filter(k -> k.limitItemCode() == null && k.limitPeriod() == null)
+                .map(PayItemStore.NontaxKind::kindCode).collect(Collectors.toSet());
+        for (ExtRow row : rows) {
+            var item = codes.get(row.itemCode());
+            if (row.amount() != 0 && item != null && PayItemService.PAY.equals(item.itemKind())
+                    && PayItemService.NONTAX.equals(item.taxType()) && !unlimited.contains(item.nontaxKind())) {
+                throw PayrollInputException.conflict(item.itemName()
+                        + " 항목의 과세·비과세 금액을 확인할 수 없어 외부 결과를 반영할 수 없어요");
+            }
+        }
         // 기존 우리 계산이 있을 때만 교체 전에 대조한다. 차이 자체는 확정을 막지 않는다.
         Integer differences = "INTERNAL".equals(run.calcMode()) && runs.hasResults(enter, id)
                 ? comparison.recon(enter, id, batch).summary().diffCount() : null;
