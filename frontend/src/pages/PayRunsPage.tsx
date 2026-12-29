@@ -8,6 +8,8 @@ import { PayResultList } from '../components/PayResultList';
 import { PaySlipPanel } from '../components/PaySlipPanel';
 import { PayExtReconPanel } from '../components/PayExtReconPanel';
 import { payExtResultApi, type PayExtResultApi } from '../api/payExtResults';
+import { downloadArchive, saveFile } from '../api/employeeImport';
+import { useReadOnly } from '../state/readOnly';
 import { payOpeningApi } from '../api/payOpening';
 import { payslipApi, type PayslipApi } from '../api/payslips';
 import {
@@ -27,6 +29,7 @@ import { useData, useStore } from '../state/store';
 export function PayRunsPage() {
   const { me } = useData();
   const { toast } = useStore();
+  const readOnly = !!useReadOnly();
   const [openingReload, setOpeningReload] = useState(0);
   if (!canManagePayrollInputs(me.permissions) || !canScreen(me.screens, 'payRuns', 'VIEW')) {
     return (
@@ -38,14 +41,14 @@ export function PayRunsPage() {
       </>
     );
   }
-  const canWrite = canScreen(me.screens, 'payRuns', 'WRITE');
+  const canWrite = !readOnly && canScreen(me.screens, 'payRuns', 'WRITE');
   const canDelete = canScreen(me.screens, 'payRuns', 'DELETE');
   return (
     <>
       <PayRunManager api={payRunApi} toast={toast} canWrite={canWrite} canDelete={canDelete}
         canRevert={me.permissions.includes('PAYROLL_CLOSE_REVERT')} onStartMonthSaved={() => setOpeningReload((n) => n + 1)} />
       {/* #422: 급여 준비 순서 안내와 중간 구독 기초 데이터 가져오기. 시작 월을 저장하면 다시 조회한다. */}
-      <PayOpeningCard api={payOpeningApi} canWrite={canWrite} canDelete={canDelete} reloadKey={openingReload} />
+      {!readOnly && <PayOpeningCard api={payOpeningApi} canWrite={canWrite} canDelete={canDelete} reloadKey={openingReload} />}
     </>
   );
 }
@@ -65,6 +68,10 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
   /** 시작 귀속월 저장 성공 뒤 호출(#422: 같은 화면의 준비 순서 안내를 다시 조회). */
   onStartMonthSaved?: () => void;
 }) {
+  const archiveOnly = !!useReadOnly();
+  const [ledgerId, setLedgerId] = useState<number | null>(null);
+  const [password, setPassword] = useState('');
+  const [exporting, setExporting] = useState(false);
   const day = today ?? seoulToday();
   const [runs, setRuns] = useState<PayRun[] | null>(null);
   const [startMonth, setStartMonth] = useState<string | null>(null);
@@ -96,9 +103,22 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
     let alive = true;
     setLoadError(null);
     api.list(range.from, range.to).then((r) => { if (alive) setRuns(r); }, (e) => { if (alive) { setRuns([]); setLoadError(errText(e, '급여 차수를 불러오지 못했어요')); } });
-    api.setting().then((s) => { if (alive) setStartMonth(s.startMonth); }, () => { if (alive) setStartMonth(null); });
+    if (!archiveOnly) api.setting().then((s) => { if (alive) setStartMonth(s.startMonth); }, () => { if (alive) setStartMonth(null); });
     return () => { alive = false; };
-  }, [api, reload, range.from, range.to, rangeOk]);
+  }, [api, reload, range.from, range.to, rangeOk, archiveOnly]);
+
+  const exportPeriod = async () => {
+    setExporting(true);
+    try {
+      const file = await downloadArchive('/pay-runs/archive?' + new URLSearchParams(range));
+      saveFile(file);
+      setPassword(file.password);
+    } catch (e) {
+      toast(errText(e, '급여 자료를 내려받지 못했어요'));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   // 계산 결과는 탭을 열 때만 불러온다(금액 조회라 서버가 조회 로그를 남긴다).
   const selectedId = selected?.runId;
@@ -231,7 +251,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
     if (ok) setReverting(false);
   };
 
-  const s = selected;
+  const s = archiveOnly ? null : selected;
   const idx = s ? s.stages.indexOf(s.stage) : -1;
   const next = s && idx >= 0 && idx < s.stages.length - 1 ? s.stages[idx + 1] : null;
   // 정기 차수 입력 단계의 진행 버튼은 계산까지 한다(서버도 계산 결과 없이 계산 단계로 넘기지 않는다)
@@ -242,15 +262,19 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
 
   return (
     <>
-      <PageHead title="급여 차수" sub="급여를 지급하는 단위예요. 입력 → 계산 → 확정 → 지급 순서로 진행하고, 확정 뒤에는 고칠 수 없어요" />
+      <PageHead title="급여 차수" sub={archiveOnly ? '확정·지급한 급여대장만 열 수 있어요. 진행 중이던 차수는 그대로 보관해요.' : '급여를 지급하는 단위예요. 입력 → 계산 → 확정 → 지급 순서로 진행하고, 확정 뒤에는 고칠 수 없어요'} />
       <Card i={1}>
         <CardHead
           title="차수 목록"
-          sub={startMonth ? `급여 시작 귀속월 ${startMonth}` : '급여 시작 귀속월을 먼저 정해 주세요'}
+          sub={archiveOnly ? '조회 기간의 확정 대장과 공개한 명세서를 내려받을 수 있어요' : startMonth ? `급여 시작 귀속월 ${startMonth}` : '급여 시작 귀속월을 먼저 정해 주세요'}
           right={
-            <Actions primary={canWrite && <button type="button" className="btn btn--primary" disabled={busy || !startMonth} onClick={openNew}><LuPlus /> 신규 차수</button>}>
+            <Actions primary={!archiveOnly && canWrite && <button type="button" className="btn btn--primary" disabled={busy || !startMonth} onClick={openNew}><LuPlus /> 신규 차수</button>}>
               <button type="button" className="glass pill" onClick={refresh} aria-label="새로고침"><LuRefreshCw /></button>
-              {canWrite && <button type="button" className="glass pill" disabled={busy}
+              <button type="button" className="glass pill" disabled={!rangeOk || exporting}
+                title="조회 기간의 확정 급여대장 엑셀과 공개된 임금명세서 PDF" onClick={() => void exportPeriod()}>
+                {exporting ? '급여 자료 만드는 중…' : '기간별 ZIP 내려받기'}
+              </button>
+              {!archiveOnly && canWrite && <button type="button" className="glass pill" disabled={busy}
                 onClick={() => { setSettingMonth(startMonth ?? day.slice(0, 7)); setFormError(null); setSettingOpen(true); }}>시작 월 설정</button>}
             </Actions>
           }
@@ -276,7 +300,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
                       <td data-label="계산 방식">{CALC_MODE_LABEL[r.calcMode]}</td>
                       <td data-label="단계"><Badge tone={STAGE_TONE[r.stage]}>{STAGE_LABEL[r.stage]}</Badge></td>
                       <td className="btn-row code-table__actions">
-                        <button type="button" className="glass pill" onClick={() => void open(r.runId)}>열기</button>
+                        <button type="button" className="glass pill" onClick={() => archiveOnly ? setLedgerId(r.runId) : void open(r.runId)}>열기</button>
                       </td>
                     </tr>
                   ))}
@@ -287,6 +311,18 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
         </div>
       </Card>
 
+      <Modal open={!!password} onClose={() => setPassword('')} title="급여 자료 압축 암호">
+        <div className="section-stack">
+          <p>암호는 이 창에서만 볼 수 있어요. 닫기 전에 안전한 곳에 보관해 주세요.</p>
+          <strong>{password}</strong>
+        </div>
+      </Modal>
+      {archiveOnly && ledgerId != null && runs?.some((r) => r.runId === ledgerId) && (
+        <Card i={2}>
+          <CardHead title="급여대장" />
+          <PayLedgerPanel key={ledgerId} api={api} runId={ledgerId} toast={toast} />
+        </Card>
+      )}
       {s && (
         <Card i={2}>
           <CardHead

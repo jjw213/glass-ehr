@@ -80,13 +80,18 @@ public class PayRunController {
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @RequiresModule(value = TenantModules.PAYROLL, payrollArchive = true)
     @GetMapping
     public List<Run> list(@RequestParam(required = false) String from, @RequestParam(required = false) String to,
-            AuthUser user) {
+            AuthUser user, HttpServletRequest http) {
         YearMonth now = YearMonth.from(LocalDate.now(SEOUL));
         YearMonth end = to == null ? now.plusMonths(1) : month(to);
         YearMonth start = from == null ? end.minusMonths(12) : month(from);
-        return service.list(user, start, end);
+        List<Run> runs = service.list(user, start, end);
+        if (http.getAttribute(RequiresModule.ARCHIVE_ONLY) == null) return runs;
+        return runs.stream().filter(PayLedgerService::finalStage)
+                .map(r -> new Run(r.runId(), r.payMonth(), r.runSeq(), r.runKind(), r.runName(), r.payDate(),
+                        r.calcMode(), r.stage(), null, null)).toList();
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
@@ -175,11 +180,13 @@ public class PayRunController {
      */
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    @RequiresModule(value = TenantModules.PAYROLL, payrollArchive = true)
     @GetMapping("/{id:[0-9]+}/ledger")
     public ResponseEntity<PayLedgerService.Ledger> ledger(@PathVariable long id,
             @RequestParam(required = false) Long deptId, @RequestParam(required = false) Long empId, AuthUser user,
             HttpServletRequest http) {
-        PayLedgerService.Ledger v = ledger.ledger(user, id, deptId, empId);
+        PayLedgerService.Ledger v = ledger.ledger(user, id, deptId, empId,
+                http.getAttribute(RequiresModule.ARCHIVE_ONLY) != null);
         privacyLog.logEach(user, v.rows().stream().map(PayLedgerService.Row::empId).toList(),
                 PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, http.getRequestURI());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(v);
@@ -190,10 +197,12 @@ public class PayRunController {
      */
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.DOWNLOAD)
+    @RequiresModule(value = TenantModules.PAYROLL, payrollArchive = true)
     @GetMapping("/{id:[0-9]+}/ledger/export")
     public ResponseEntity<byte[]> exportLedger(@PathVariable long id, @RequestParam(required = false) Long deptId,
             @RequestParam(required = false) Long empId, AuthUser user, HttpServletRequest http) {
-        PayLedgerService.Ledger v = ledger.ledger(user, id, deptId, empId);
+        PayLedgerService.Ledger v = ledger.ledger(user, id, deptId, empId,
+                http.getAttribute(RequiresModule.ARCHIVE_ONLY) != null);
         privacyLog.logEach(user, v.rows().stream().map(PayLedgerService.Row::empId).toList(),
                 PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.DOWNLOAD, http.getRequestURI());
         byte[] body = PayLedgerService.csv(v).getBytes(StandardCharsets.UTF_8);

@@ -75,6 +75,15 @@ export function filenameOf(disposition: string | null, fallback: string) {
   return m ? decodeURIComponent(m[1]) : fallback;
 }
 
+export async function downloadArchive(path: string) {
+  const res = await send(path, { method: 'GET' });
+  if (!res.ok) return fail(res);
+  const password = res.headers.get('X-Archive-Password');
+  if (!password) throw new Error('압축 암호를 받지 못했어요. 다시 시도해 주세요');
+  const blob = await res.blob();
+  return { password, blob, filename: filenameOf(res.headers.get('Content-Disposition'), 'payroll.zip') };
+}
+
 export async function download(path: string, fallback: string): Promise<DownloadedFile> {
   const res = await send(path, { method: 'GET' });
   if (!res.ok) return fail(res);

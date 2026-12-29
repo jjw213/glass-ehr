@@ -11,11 +11,12 @@ import com.glassehr.menu.ScreenCatalog;
 import com.glassehr.ops.OpsApi;
 import com.glassehr.tenant.EnterCompany;
 import com.glassehr.tenant.TenantModuleResolver;
+import com.glassehr.tenant.TenantModules;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.method.HandlerMethod;
-import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 import org.springframework.util.ClassUtils;
 import org.springframework.web.servlet.HandlerMapping;
 
@@ -40,7 +41,18 @@ import org.springframework.web.servlet.HandlerMapping;
  * <p>CSRF: 세션 쿠키는 SameSite=Lax 이고, 상태를 바꾸는 요청은 사용자 지정 헤더를 요구한다. 다른 출처의 페이지는
  * CORS 사전 요청 없이 이 헤더를 붙일 수 없고, 이 서버는 CORS 를 열지 않는다.
  */
-public class AuthInterceptor implements HandlerInterceptor {
+public class AuthInterceptor implements AsyncHandlerInterceptor {
+
+    @Override
+    public void afterConcurrentHandlingStarted(HttpServletRequest req, HttpServletResponse res, Object handler) {
+        // 대량의 명세서 PDF를 만드는 비동기 다운로드만 기본 요청 제한 시간보다 길게 허용한다.
+        if (handler instanceof HandlerMethod hm && req.isAsyncStarted()) {
+            RequiresModule endpoint = hm.getMethodAnnotation(RequiresModule.class);
+            if (endpoint != null && endpoint.payrollArchive()) {
+                req.getAsyncContext().setTimeout(java.time.Duration.ofMinutes(30).toMillis());
+            }
+        }
+    }
 
     public static final String ACTOR_ID_HEADER = "X-Actor-Id";
     /** test 프로필에서 X-Actor-Id 와 함께 받는 법인 헤더. 없으면 C001(#119). */
@@ -310,6 +322,13 @@ public class AuthInterceptor implements HandlerInterceptor {
             boolean readOnly = modules.readOnlyModules(user.tenantId()).containsKey(module);
             if (!readOnly) {
                 moduleReject = MODULE_REJECT;
+            } else if (TenantModules.PAYROLL.equals(module)) {
+                RequiresModule endpoint = hm.getMethodAnnotation(RequiresModule.class);
+                if (endpoint == null || !endpoint.payrollArchive() || !isQuery(req, hm)) {
+                    moduleReject = MODULE_READ_ONLY_REJECT;
+                } else {
+                    req.setAttribute(RequiresModule.ARCHIVE_ONLY, true);
+                }
             } else if (!isQuery(req, hm) && !hm.hasMethodAnnotation(FinalCloseWrite.class)) {
                 // 마지막 달 마감(#430)은 읽기 전용 기간에도 허용 — 종료일이 속한 달까지인지는 서비스가 본다.
                 moduleReject = MODULE_READ_ONLY_REJECT;

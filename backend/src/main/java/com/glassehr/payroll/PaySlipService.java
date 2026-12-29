@@ -240,9 +240,35 @@ public class PaySlipService {
         Head h = ledger.latest(enterCd, runId).filter(x -> x.confirmNo() == confirmNo).orElseThrow(PaySlipService::notFound);
         Emp e = ledger.emps(enterCd, runId, confirmNo).stream().filter(x -> x.empId() == user.empId()).findFirst()
                 .orElseThrow(PaySlipService::notFound);
+        return new Issued(confirmNo, e, slipFrom(h, e, ledger.lines(enterCd, runId, confirmNo),
+                List.copyOf(recent(visible).values())));
+    }
+
+    // 발급한 확정본만 내보낸다. 담당자 다운로드는 직원 본인의 열람 기록에 넣지 않는다.
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    public void exportPublished(AuthUser user, long runId, int confirmNo, java.util.function.BiConsumer<Long, byte[]> write) {
+        String enter = user.enterCd();
+        LocalDateTime at = now();
+        if (store.find(enter, runId).filter(p -> p.active() && p.confirmNo() == confirmNo
+                && !p.publishAt().isAfter(at)).isEmpty()) return;
+        Head head = ledger.latest(enter, runId).filter(h -> h.confirmNo() == confirmNo)
+                .orElseThrow(PaySlipService::notFound);
+        String name = store.enterName(enter);
+        Map<Long, List<Line>> lines = new HashMap<>();
+        for (Line l : ledger.lines(enter, runId, confirmNo)) {
+            lines.computeIfAbsent(l.empId(), k -> new ArrayList<>()).add(l);
+        }
+        for (Emp e : ledger.emps(enter, runId, confirmNo)) {
+            Slip slip = slipFrom(head, e, lines.getOrDefault(e.empId(), List.of()), List.of());
+            write.accept(e.empId(), documents.renderUnstored(enter, DocKind.PAYSLIP,
+                    List.of(docData(slip, e, name, at.toLocalDate())), DocKind.PAYSLIP.label(), user.loginId()));
+        }
+    }
+
+    private static Slip slipFrom(Head h, Emp e, List<Line> lines, List<MonthNet> recent) {
         List<SlipLine> pays = new ArrayList<>();
         List<SlipLine> deducts = new ArrayList<>();
-        for (Line l : ledger.lines(enterCd, runId, confirmNo)) {
+        for (Line l : lines) {
             if (l.empId() != e.empId()) {
                 continue;
             }
@@ -255,9 +281,9 @@ public class PaySlipService {
                 deducts.add(new SlipLine(l.itemName(), l.amount(), l.quantity(), null));
             }
         }
-        return new Issued(confirmNo, e, new Slip(runId, YearMonth.from(h.payDate()).toString(), h.runKind(),
+        return new Slip(h.runId(), YearMonth.from(h.payDate()).toString(), h.runKind(),
                 h.runName(), h.payDate(), e.empNo(), e.empName(), e.deptName(), e.workDays(), e.workMinutes(),
-                e.overtimeMin(), e.nightMin(), e.holidayMin(), pays, deducts, e.gross(), e.deductionTotal(), e.net(), List.copyOf(recent(visible).values())));
+                e.overtimeMin(), e.nightMin(), e.holidayMin(), pays, deducts, e.gross(), e.deductionTotal(), e.net(), recent);
     }
 
     /** 지급일 내림차순으로 온 본인 공개분만 합산한다. 그래프를 그리려고 다른 차수를 열람 처리하지 않는다. */
