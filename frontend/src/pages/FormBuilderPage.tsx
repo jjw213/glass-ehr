@@ -319,6 +319,10 @@ function FormEditor({ payrollEnabled, form, api, codeApi, orgApi, targetApi, tod
           <PayrollLinkEditor value={link} onChange={setLink} fields={fields} items={payItems} />
           {linkWarning && <p className="badge badge--amber" role="alert">{linkWarning}</p>}
         </div>}
+        {!payrollEnabled && link && canWrite && <div className="form-stack">
+          <p className="muted">급여를 구독하지 않아 새 버전을 게시하려면 급여 연계를 해제해야 해요. 기존 버전의 연계는 유지돼요.</p>
+          <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={() => setLink(null)}>새 버전 급여 연계 해제</button>} />
+        </div>}
         <div className="toolbar">
           <label ref={startLabel} className="field"><span className="field__label">적용 시작일</span>
             <DateField required min={today} value={from} onChange={setFrom} />
