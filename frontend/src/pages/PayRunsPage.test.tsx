@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, createMockPayRunApi, monthEnd, validatePayRun, autoRunName, type PayRunSave } from '../api/payRuns';
+import { payslipApi, type SlipStatus } from '../api/payslips';
 import { navGroupsFor } from '../nav';
 import { PayRunManager } from './PayRunsPage';
 
@@ -80,6 +81,40 @@ describe('PayRunManager', () => {
     }
     expect(rows(host)).toHaveLength(2);
     expect(rows(host).map((r) => r.textContent)).toEqual([expect.stringContaining('1차'), expect.stringContaining('2차')]);
+  });
+
+  it('명세서 탭에서 차수를 바꾸면 조회 중에는 공개할 수 없고 확인과 예약 시각은 초기화된다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    await api.create(save());
+    const second = await api.create(save({ runKind: 'BONUS', runName: '3월 상여' }));
+    const status = (runId: number): SlipStatus => ({
+      runId, stage: 'CONFIRMED', publishable: true, confirmNo: 1, publish: null,
+      checks: [{ code: 'NO_WORK', message: '근로시간 누락', count: 1 }], empCount: 1, viewedCount: 0, views: [],
+    });
+    let resolveSecond!: (value: SlipStatus) => void;
+    const pending = new Promise<SlipStatus>((resolve) => { resolveSecond = resolve; });
+    const slipApi = { ...payslipApi, status: async (id: number) => id === second.runId ? pending : status(id) };
+    act(() => root.render(<PayRunManager api={api} slipApi={slipApi} toast={vi.fn()} today="2099-03-10" />));
+    await flush();
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    await act(async () => button(host, '명세서')!.click());
+    const time = () => host.querySelector<HTMLInputElement>('[aria-label="공개 시각"]')!;
+    const check = () => host.querySelector<HTMLInputElement>('.check-list input[type="checkbox"]')!;
+    act(() => {
+      setValue(time(), '2099-03-25T09:00');
+      check().click();
+    });
+    expect(time().value).toBe('2099-03-25T09:00');
+    expect(button(host, '명세서 공개')!.disabled).toBe(false);
+
+    await act(async () => button(rows(host)[1], '열기')!.click());
+    expect(button(host, '명세서 공개')).toBeUndefined();
+    expect(button(host, '공개 취소')).toBeUndefined();
+    await act(async () => resolveSecond(status(second.runId)));
+    expect(time().value).toBe('');
+    expect(check().checked).toBe(false);
+    expect(button(host, '명세서 공개')!.disabled).toBe(true);
   });
 
   it('확정 뒤에는 수정·명단 다시 불러오기가 사라지고 서버도 거부하며, 되돌리기는 권한자만 사유를 적어 한다', async () => {

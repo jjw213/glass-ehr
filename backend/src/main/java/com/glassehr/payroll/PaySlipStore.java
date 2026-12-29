@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -89,11 +90,21 @@ public class PaySlipStore {
 
     /** 열람 기록(처음이면 넣고, 있으면 마지막 시각·횟수를 올린다). */
     public void recordView(String enterCd, long runId, int confirmNo, long empId, LocalDateTime now) {
-        int n = jdbc.update("UPDATE pay_slip_view SET last_viewed_at = ?, view_count = view_count + 1"
-                + " WHERE enter_cd = ? AND run_id = ? AND confirm_no = ? AND emp_id = ?", Timestamp.valueOf(now), enterCd, runId, confirmNo, empId);
-        if (n == 0) {
+        Timestamp at = Timestamp.valueOf(now);
+        String update = "UPDATE pay_slip_view SET first_viewed_at = LEAST(first_viewed_at, ?),"
+                + " last_viewed_at = GREATEST(last_viewed_at, ?), view_count = view_count + 1"
+                + " WHERE enter_cd = ? AND run_id = ? AND confirm_no = ? AND emp_id = ?";
+        if (jdbc.update(update, at, at, enterCd, runId, confirmNo, empId) != 0) {
+            return;
+        }
+        try {
             jdbc.update("INSERT INTO pay_slip_view (enter_cd, run_id, confirm_no, emp_id, first_viewed_at, last_viewed_at)"
-                    + " VALUES (?, ?, ?, ?, ?, ?)", enterCd, runId, confirmNo, empId, Timestamp.valueOf(now), Timestamp.valueOf(now));
+                    + " VALUES (?, ?, ?, ?, ?, ?)", enterCd, runId, confirmNo, empId, at, at);
+        } catch (DuplicateKeyException conflict) {
+            // 동시 최초 열람에서 다른 요청이 먼저 넣은 행에 이번 열람을 더한다.
+            if (jdbc.update(update, at, at, enterCd, runId, confirmNo, empId) == 0) {
+                throw conflict;
+            }
         }
     }
 

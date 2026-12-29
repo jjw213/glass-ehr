@@ -256,7 +256,7 @@ public enum DocKind {
                     "slip.pays.item.name", "slip.pays.item.amount", "slip.pays.item.basis",
                     "slip.deducts", "slip.deducts.item.name", "slip.deducts.item.amount", "slip.deductionTotal", "slip.net"),
             Set.of()), false,
-            "<h1 style=\"text-align: center; letter-spacing: 6pt;\">임 금 명 세 서</h1>"
+            "<h1 style=\"text-align: center;\">임 금 명 세 서</h1>"
             + "<p style=\"text-align: center;\">{{slip.title}}</p>"
             + "<table border=\"1\" cellpadding=\"5\">"
             + "<tr><th>성명</th><td>{{employee.name}}</td><th>사원번호</th><td>{{employee.empNo}}</td></tr>"

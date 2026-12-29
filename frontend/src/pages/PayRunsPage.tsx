@@ -368,7 +368,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
             {/* #420: 급여대장(사원 × 항목, 합계·점검·확정본). 탭을 열 때만 불러온다(금액 조회 로그). */}
             {tab === '급여대장' && <PayLedgerPanel api={api} runId={s.runId} reloadKey={calcReload} toast={toast} />}
             {/* #421: 임금명세서 공개·취소·기재사항 점검·열람 현황. 확정·지급 차수만 공개할 수 있다(서버가 막는다). */}
-            {tab === '명세서' && <PaySlipPanel api={slipApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
+            {tab === '명세서' && <PaySlipPanel key={s.runId} api={slipApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
             {tab === '외부 대조' && <PayExtReconPanel api={extApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
             {tab === '단계 이력' && (s.history.length === 0 ? <p className="muted code-empty">아직 단계를 바꾼 적이 없어요</p> : (
               <div className="table-wrap">

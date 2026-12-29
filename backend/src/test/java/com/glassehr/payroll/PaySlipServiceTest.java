@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.glassehr.document.DocKind;
+import com.glassehr.document.DocPdfRenderer;
 import com.glassehr.document.DocTemplateEngine;
 import com.glassehr.payroll.PayLedgerStore.Emp;
 import com.glassehr.payroll.PayLedgerStore.Line;
@@ -13,6 +14,8 @@ import com.glassehr.payroll.PaySlipService.SlipLine;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
 
 /** 임금명세서 기재사항 점검과 PDF 양식 값(#421). 금액은 시험용 가짜 값. */
@@ -73,7 +76,7 @@ class PaySlipServiceTest {
     }
 
     @Test
-    void 명세서_양식에_항목별_금액_계산방법_공제_실지급액이_들어간다() {
+    void 명세서_양식에_항목별_금액_계산방법_공제_실지급액이_들어간다() throws java.io.IOException {
         Slip s = new Slip(7, "2099-03", "REGULAR", "IT 3월 정기", LocalDate.of(2099, 3, 25), "E1", "예시사원1",
                 "IT 부서", 20, 9_630L, 90L, 0L, null,
                 List.of(new SlipLine("기본급", 1_000, null, "월 기본급"), new SlipLine("연장근로수당", 1_234_567, 90L,
@@ -82,6 +85,9 @@ class PaySlipServiceTest {
         Map<String, Object> d = PaySlipService.docData(s, emp(1, "E1", 20, 9_630L), "예시 법인",
                 LocalDate.of(2099, 3, 26));
         String html = DocTemplateEngine.render(DocKind.PAYSLIP.defaultBody(), d, Map.of());
+        try (var pdf = Loader.loadPDF(new DocPdfRenderer("").render("임금명세서", html))) {
+            assertThat(new PDFTextStripper().getText(pdf)).contains("임 금 명 세 서");
+        }
         assertThat(html).contains("예시사원1", "E1", "1880-01-01", "2099-03-25", "기본급", "1,000원", "월 기본급",
                 "연장근로수당", "1,234,567원", "통상시급 × 가산율 × 90분", "소득세", "100원", "1,235,567원",
                 "공제 합계", "실지급액 1,235,467원", "160시간 30분", "1시간 30분", "예시 법인");
