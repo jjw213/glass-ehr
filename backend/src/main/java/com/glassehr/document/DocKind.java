@@ -240,9 +240,9 @@ public enum DocKind {
     /**
      * 임금명세서(#421). 급여 차수를 공개하면 직원이 급여명세서 화면에서 내려받는다(일반·셀프 발급 아님, 발급 기록 없음 —
      * 내용은 급여대장 확정본 그대로라 같은 확정본이면 언제 만들어도 같다). 근로기준법 제48조 제2항·시행령 제27조의2의
-     * 기재사항(원문 미확인, docs/payroll-design.md 8.2 후보)을 양식에서 뺄 수 없게 필수로 둔다: 근로자를 특정하는 정보
+     * 기재사항(제1호~제6호, 승인 자료 #499)을 양식에서 뺄 수 없게 필수로 둔다: 근로자를 특정하는 정보
      * (성명·사번), 임금지급일, 임금 총액, 항목별 금액과 계산방법(slip.pays), 공제 내역(slip.deducts·공제 합계), 실지급액.
-     * 연장·야간·휴일 시간 수는 근태 확정본이 있을 때만 값이 있어 필수로 두지 않는다(공개 전 점검이 알린다).
+     * 연장·야간·휴일 시간 수는 항목 계산식에도 포함한다(PayCalcEngine).
      * 금액 값은 부르는 쪽이 '1,234원' 형식 문자열로 넘긴다.
      */
     PAYSLIP("임금명세서", new DocTemplateEngine.FieldSpec(
@@ -253,14 +253,15 @@ public enum DocKind {
             Map.of("slip.pays", Set.of("name", "amount", "basis"),
                     "slip.deducts", Set.of("name", "amount")),
             Set.of("employee.name", "employee.empNo", "enter.name", "slip.payDate", "slip.gross", "slip.pays",
-                    "slip.deducts", "slip.deductionTotal", "slip.net"),
+                    "slip.pays.item.name", "slip.pays.item.amount", "slip.pays.item.basis",
+                    "slip.deducts", "slip.deducts.item.name", "slip.deducts.item.amount", "slip.deductionTotal", "slip.net"),
             Set.of()), false,
             "<h1 style=\"text-align: center; letter-spacing: 6pt;\">임 금 명 세 서</h1>"
             + "<p style=\"text-align: center;\">{{slip.title}}</p>"
             + "<table border=\"1\" cellpadding=\"5\">"
             + "<tr><th>성명</th><td>{{employee.name}}</td><th>사원번호</th><td>{{employee.empNo}}</td></tr>"
             + "<tr><th>생년월일</th><td>{{employee.birthDate}}</td><th>소속</th><td>{{employee.deptName}}</td></tr>"
-            + "<tr><th>귀속월</th><td>{{slip.payMonth}}</td><th>지급일</th><td>{{slip.payDate}}</td></tr>"
+            + "<tr><th>지급월</th><td>{{slip.payMonth}}</td><th>지급일</th><td>{{slip.payDate}}</td></tr>"
             + "</table>"
             + "{{#if slip.workDays}}<h3>근로일수·시간</h3><table border=\"1\" cellpadding=\"5\">"
             + "<tr><th>근로일수</th><th>근로시간</th><th>연장</th><th>야간</th><th>휴일</th></tr>"

@@ -6,7 +6,7 @@ import type { MyPayslip, MyPayslipItem, PayslipApi } from '../api/payslips';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** #81 급여명세서: 급여 모듈 전(payslips=null)은 '준비 중', 데모 샘플이 있으면 명세를 그대로 보여 준다. 모두 가짜 값. */
+/** #81 급여명세서: payslips=null이면 본인 공개분 조회, 데모 샘플이 있으면 명세를 그대로 보여 준다. 모두 가짜 값. */
 let data: AppData;
 vi.mock('../state/store', () => ({ useData: () => data }));
 
@@ -21,8 +21,9 @@ const SLIP: Payslip = {
 const MINE: MyPayslip = {
   runId: 7, payMonth: '2099-03', runKind: 'REGULAR', runName: '정기', payDate: '2099-03-25',
   empNo: 'E001', empName: '가짜사원', deptName: null,
+  trend: [{ payMonth: '2099-03', runId: 7, net: 900_000 }, { payMonth: '2099-02', runId: 6, net: 800_000 }],
   workDays: 20, workMinutes: 9600, overtimeMin: 0, nightMin: 0, holidayMin: 0,
-  pays: [{ name: '기본급(예시)', amount: 1_000_000, quantity: null, basis: '월 기본급(예시)' }],
+  pays: [{ name: '기본급(예시)', amount: 1_000_000, quantity: null, basis: '월 기본급(예시) 1000000원' }],
   deducts: [{ name: '공제(예시)', amount: 100_000, quantity: null, basis: null }],
   gross: 1_000_000, deductionTotal: 100_000, net: 900_000,
 };
@@ -55,11 +56,17 @@ describe('PayrollPage', () => {
     const text = host.textContent ?? '';
     expect(text).not.toContain('준비 중');
     expect(text).toContain('2099년 3월');
+    expect(text).toContain('가짜사원 · E001');
     expect(text).toContain('기본급(예시)');
     expect(text).toContain('월 기본급(예시)');
     expect(text).toContain('공제(예시)');
     expect(text).toContain('900,000');
     expect(api.get).toHaveBeenCalledWith(7);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    const feb = host.querySelector<HTMLButtonElement>('button[aria-label^="2099년 2월 실지급액"]')!;
+    act(() => feb.click());
+    await flush();
+    expect(api.get).toHaveBeenLastCalledWith(6);
   });
 
   it('금액 숨기기를 누르면 금액이 가려진다', async () => {
@@ -69,6 +76,9 @@ describe('PayrollPage', () => {
     const btn = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('금액 숨기기'))!;
     act(() => btn.click());
     expect(host.textContent).not.toContain('900,000');
+    expect(host.textContent).not.toContain('1000000원');
+    expect(host.querySelector('.split')).toBeNull();
+    expect(host.querySelector('.mini-bars')).toBeNull();
     expect(host.textContent).toContain('•••');
   });
 

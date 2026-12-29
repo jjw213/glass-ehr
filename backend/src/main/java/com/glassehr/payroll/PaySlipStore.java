@@ -12,7 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 /**
- * 임금명세서 공개(V154 pay_slip_publish)와 직원 열람 기록(pay_slip_view)(#421). 명세서 내용은 급여대장 확정본
+ * 임금명세서 공개(V156 pay_slip_publish)와 직원 열람 기록(pay_slip_view)(#421). 명세서 내용은 급여대장 확정본
  * ({@link PayLedgerStore})을 읽는다. 모든 조회에 법인 조건을 붙인다. 금액 칸 없음.
  */
 @Repository
@@ -36,9 +36,9 @@ public class PaySlipStore {
     public record View(long empId, LocalDateTime firstViewedAt, LocalDateTime lastViewedAt, int viewCount) {
     }
 
-    /** 직원에게 보이는 명세서 목록 한 줄(금액 없음). */
+    /** 직원 본인 공개분. 월별 그래프용 실지급액은 상세 조회에서만 반환한다. */
     public record Visible(long runId, YearMonth payMonth, String runKind, String runName, LocalDate payDate,
-            int confirmNo) {
+            int confirmNo, long net) {
     }
 
     public Optional<Publish> find(String enterCd, long runId) {
@@ -67,10 +67,10 @@ public class PaySlipStore {
 
     /**
      * 직원에게 지금 보이는 명세서: 공개(취소 안 함)·공개 시각이 지남·차수가 확정 또는 지급·공개한 확정본이 그 차수의
-     * 마지막 확정본·그 확정본에 본인이 있음. 귀속월 최신순.
+     * 마지막 확정본·그 확정본에 본인이 있음. 지급월 최신순.
      */
-    public List<Visible> visible(String enterCd, long empId, LocalDateTime now, int limit) {
-        return jdbc.query("SELECT p.run_id, c.pay_month, c.run_kind, c.run_name, c.pay_date, p.confirm_no"
+    public List<Visible> visible(String enterCd, long empId, LocalDateTime now) {
+        return jdbc.query("SELECT p.run_id, c.run_kind, c.run_name, c.pay_date, p.confirm_no, e.net"
                 + " FROM pay_slip_publish p"
                 + " JOIN pay_run r ON r.enter_cd = p.enter_cd AND r.run_id = p.run_id"
                 + " JOIN pay_ledger_confirm c ON c.enter_cd = p.enter_cd AND c.run_id = p.run_id"
@@ -81,27 +81,27 @@ public class PaySlipStore {
                 + " AND r.stage IN ('CONFIRMED', 'PAID')"
                 + " AND p.confirm_no = (SELECT MAX(x.confirm_no) FROM pay_ledger_confirm x"
                 + " WHERE x.enter_cd = p.enter_cd AND x.run_id = p.run_id)"
-                + " ORDER BY c.pay_month DESC, c.pay_date DESC, p.run_id DESC FETCH FIRST " + limit + " ROWS ONLY",
-                (rs, i) -> new Visible(rs.getLong(1), YearMonth.parse(rs.getString(2), PayRunStore.YYYYMM),
-                        rs.getString(3), rs.getString(4), rs.getDate(5).toLocalDate(), rs.getInt(6)),
+                + " ORDER BY c.pay_date DESC, p.run_id DESC",
+                (rs, i) -> new Visible(rs.getLong(1), YearMonth.from(rs.getDate(4).toLocalDate()),
+                        rs.getString(2), rs.getString(3), rs.getDate(4).toLocalDate(), rs.getInt(5), rs.getLong(6)),
                 empId, enterCd, Timestamp.valueOf(now));
     }
 
     /** 열람 기록(처음이면 넣고, 있으면 마지막 시각·횟수를 올린다). */
-    public void recordView(String enterCd, long runId, long empId, LocalDateTime now) {
+    public void recordView(String enterCd, long runId, int confirmNo, long empId, LocalDateTime now) {
         int n = jdbc.update("UPDATE pay_slip_view SET last_viewed_at = ?, view_count = view_count + 1"
-                + " WHERE enter_cd = ? AND run_id = ? AND emp_id = ?", Timestamp.valueOf(now), enterCd, runId, empId);
+                + " WHERE enter_cd = ? AND run_id = ? AND confirm_no = ? AND emp_id = ?", Timestamp.valueOf(now), enterCd, runId, confirmNo, empId);
         if (n == 0) {
-            jdbc.update("INSERT INTO pay_slip_view (enter_cd, run_id, emp_id, first_viewed_at, last_viewed_at)"
-                    + " VALUES (?, ?, ?, ?, ?)", enterCd, runId, empId, Timestamp.valueOf(now), Timestamp.valueOf(now));
+            jdbc.update("INSERT INTO pay_slip_view (enter_cd, run_id, confirm_no, emp_id, first_viewed_at, last_viewed_at)"
+                    + " VALUES (?, ?, ?, ?, ?, ?)", enterCd, runId, confirmNo, empId, Timestamp.valueOf(now), Timestamp.valueOf(now));
         }
     }
 
-    public List<View> views(String enterCd, long runId) {
+    public List<View> views(String enterCd, long runId, int confirmNo) {
         return jdbc.query("SELECT emp_id, first_viewed_at, last_viewed_at, view_count FROM pay_slip_view"
-                + " WHERE enter_cd = ? AND run_id = ?", (rs, i) -> new View(rs.getLong(1),
+                + " WHERE enter_cd = ? AND run_id = ? AND confirm_no = ?", (rs, i) -> new View(rs.getLong(1),
                         rs.getTimestamp(2).toLocalDateTime(), rs.getTimestamp(3).toLocalDateTime(), rs.getInt(4)),
-                enterCd, runId);
+                enterCd, runId, confirmNo);
     }
 
     /** 법인 이름(명세서 PDF 의 회사 이름). */

@@ -20,6 +20,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,8 +34,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 임금명세서 공개(교부)·직원 열람(#421, docs/payroll-design.md 8.1·8.4).
  * <ul>
- *   <li>근거: 근로기준법 제48조 제2항(임금 지급 시 임금명세서 교부), 기재사항은 같은 법 시행령 제27조의2. 두 조문의
- *       원문을 이 작업에서 확인하지 못해(law.go.kr 본문 열람 실패) 설계 8.2 후보 목록으로 점검한다(PR 에 적음).</li>
+ *   <li>근거: 근로기준법 제48조 제2항(임금 지급 시 임금명세서 교부), 기재사항은 같은 법 시행령 제27조의2 제1호~제6호
+ *       (tests/legal-fixtures/payroll/payslip_required_items.csv, #499).</li>
  *   <li>내용은 급여대장 확정본(pay_ledger_*) 그대로. 공개는 차수 단위, 공개 시각 지정(예약) 가능, 공개 취소 가능.</li>
  *   <li>직원에게 보이는 조건: 공개(취소 안 함)·공개 시각 지남·차수가 확정/지급·공개한 확정본이 마지막 확정본·본인 포함.
  *       그 밖은 모두 404(본인 것이 아님과 구별하지 않는다).</li>
@@ -46,10 +47,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class PaySlipService {
 
-    /** msg_message.msg_kind(V154). ref_id = run_id. */
+    /** msg_message.msg_kind(V156). ref_id = run_id. */
     public static final String MSG_KIND = "PAYSLIP_PUBLISH";
-    /** 직원 목록에 보여 줄 최대 개수(화면 운영 값, 법정 수치 아님). */
-    static final int MY_LIMIT = 24;
+    /** 직원 목록에 보여 줄 지급월 수(화면 운영 값, 법정 수치 아님). */
+    static final int MY_LIMIT = 5;
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final Set<String> PUBLISHABLE = Set.of("CONFIRMED", "PAID");
     private static final DateTimeFormatter AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
@@ -107,10 +108,13 @@ public class PaySlipService {
     public record SlipLine(String name, long amount, Long quantity, String basis) {
     }
 
+    public record MonthNet(String payMonth, long runId, long net) {
+    }
+
     /** 직원 명세서 한 건. 시간은 분. 근태 확정본이 없으면 일수·시간은 null. */
     public record Slip(long runId, String payMonth, String runKind, String runName, LocalDate payDate, String empNo,
             String empName, String deptName, Integer workDays, Long workMinutes, Long overtimeMin, Long nightMin,
-            Long holidayMin, List<SlipLine> pays, List<SlipLine> deducts, long gross, long deductionTotal, long net) {
+            Long holidayMin, List<SlipLine> pays, List<SlipLine> deducts, long gross, long deductionTotal, long net, List<MonthNet> trend) {
     }
 
     public record Pdf(String fileName, byte[] bytes) {
@@ -126,7 +130,7 @@ public class PaySlipService {
         List<Check> checks = head.map(h -> checks(emps, ledger.lines(enterCd, runId, h.confirmNo())))
                 .orElse(List.of());
         PublishView pv = store.find(enterCd, runId).map(p -> publishView(p, run, head.orElse(null))).orElse(null);
-        Map<Long, View> views = store.views(enterCd, runId).stream()
+        Map<Long, View> views = head.stream().flatMap(h -> store.views(enterCd, runId, h.confirmNo()).stream())
                 .collect(Collectors.toMap(View::empId, Function.identity()));
         List<ViewRow> rows = emps.stream().map(e -> {
             View v = views.get(e.empId());
@@ -187,12 +191,14 @@ public class PaySlipService {
 
     // ---------------------------------------------------------------- 직원 본인
 
-    /** 본인에게 지금 보이는 명세서 목록(귀속월 최신순, 금액 없음). 사원이 아닌 계정은 빈 목록. */
+    /** 본인에게 지금 보이는 명세서 목록(지급월 최신순, 금액 없음). 사원이 아닌 계정은 빈 목록. */
     public List<MyItem> mine(AuthUser user) {
         if (user.empId() == null) {
             return List.of();
         }
-        return store.visible(user.enterCd(), user.empId(), now(), MY_LIMIT).stream()
+        List<PaySlipStore.Visible> visible = store.visible(user.enterCd(), user.empId(), now());
+        Set<YearMonth> months = recent(visible).keySet();
+        return visible.stream().filter(v -> months.contains(v.payMonth()))
                 .map(v -> new MyItem(v.runId(), v.payMonth().toString(), v.runKind(), v.runName(), v.payDate()))
                 .toList();
     }
@@ -200,33 +206,38 @@ public class PaySlipService {
     /** 본인 명세서 한 건. 보이지 않으면(본인 것 아님·공개 전·취소·다른 법인) 404. 열람을 기록한다. */
     @Transactional
     public Slip mySlip(AuthUser user, long runId) {
-        Slip s = slip(user, runId);
-        store.recordView(user.enterCd(), runId, user.empId(), now());
-        return s;
+        Issued issued = slip(user, runId);
+        store.recordView(user.enterCd(), runId, issued.confirmNo(), user.empId(), now());
+        return issued.slip();
     }
 
     /** 본인 명세서 PDF(문서 양식 엔진, 보관하지 않음 — 같은 확정본이면 같은 내용). 열람을 기록한다. */
     @Transactional
     public Pdf myPdf(AuthUser user, long runId) {
-        Slip s = slip(user, runId);
+        Issued issued = slip(user, runId);
+        Slip s = issued.slip();
         String enterCd = user.enterCd();
-        Emp e = ledger.emps(enterCd, runId, confirmNoOf(enterCd, user.empId(), runId)).stream()
-                .filter(x -> x.empId() == user.empId()).findFirst().orElseThrow(PaySlipService::notFound);
+        Emp e = issued.employee();
         byte[] bytes = documents.renderUnstored(enterCd, DocKind.PAYSLIP, List.of(docData(s, e,
                 store.enterName(enterCd), now().toLocalDate())), DocKind.PAYSLIP.label(), user.loginId());
-        store.recordView(enterCd, runId, user.empId(), now());
+        store.recordView(enterCd, runId, issued.confirmNo(), user.empId(), now());
         return new Pdf("payslip-" + s.payMonth() + "-" + runId + ".pdf", bytes);
     }
 
     // ---------------------------------------------------------------- 내부
 
-    private Slip slip(AuthUser user, long runId) {
+    private record Issued(int confirmNo, Emp employee, Slip slip) {
+    }
+
+    private Issued slip(AuthUser user, long runId) {
         if (user.empId() == null) {
             throw notFound();
         }
         String enterCd = user.enterCd();
-        int confirmNo = confirmNoOf(enterCd, user.empId(), runId);
-        Head h = ledger.latest(enterCd, runId).orElseThrow(PaySlipService::notFound);
+        List<PaySlipStore.Visible> visible = store.visible(enterCd, user.empId(), now());
+        int confirmNo = visible.stream().filter(v -> v.runId() == runId).findFirst()
+                .orElseThrow(PaySlipService::notFound).confirmNo();
+        Head h = ledger.latest(enterCd, runId).filter(x -> x.confirmNo() == confirmNo).orElseThrow(PaySlipService::notFound);
         Emp e = ledger.emps(enterCd, runId, confirmNo).stream().filter(x -> x.empId() == user.empId()).findFirst()
                 .orElseThrow(PaySlipService::notFound);
         List<SlipLine> pays = new ArrayList<>();
@@ -237,26 +248,37 @@ public class PaySlipService {
             }
             // 회사 부담(EMPLOYER)은 근로자 임금이 아니라 명세서에 넣지 않는다.
             if ("PAY".equals(l.kind())) {
-                pays.add(new SlipLine(l.itemName(), l.amount(), l.quantity(), l.basis()));
+                String taxLabel = l.nontax() == null || l.nontax() == 0 ? ""
+                        : l.nontax() == l.amount() ? " (비과세)" : " (일부 비과세)";
+                pays.add(new SlipLine(l.itemName() + taxLabel, l.amount(), l.quantity(), l.basis()));
             } else if ("DEDUCT".equals(l.kind())) {
                 deducts.add(new SlipLine(l.itemName(), l.amount(), l.quantity(), null));
             }
         }
-        return new Slip(runId, YearMonth.parse(h.payMonth(), PayRunStore.YYYYMM).toString(), h.runKind(),
+        return new Issued(confirmNo, e, new Slip(runId, YearMonth.from(h.payDate()).toString(), h.runKind(),
                 h.runName(), h.payDate(), e.empNo(), e.empName(), e.deptName(), e.workDays(), e.workMinutes(),
-                e.overtimeMin(), e.nightMin(), e.holidayMin(), pays, deducts, e.gross(), e.deductionTotal(), e.net());
+                e.overtimeMin(), e.nightMin(), e.holidayMin(), pays, deducts, e.gross(), e.deductionTotal(), e.net(), List.copyOf(recent(visible).values())));
     }
 
-    /** 본인에게 지금 보이는 차수면 공개한 확정본 번호, 아니면 404. */
-    private int confirmNoOf(String enterCd, long empId, long runId) {
-        return store.visible(enterCd, empId, now(), Integer.MAX_VALUE / 2).stream().filter(v -> v.runId() == runId)
-                .findFirst().map(PaySlipStore.Visible::confirmNo).orElseThrow(PaySlipService::notFound);
+    /** 지급일 내림차순으로 온 본인 공개분만 합산한다. 그래프를 그리려고 다른 차수를 열람 처리하지 않는다. */
+    static Map<YearMonth, MonthNet> recent(List<PaySlipStore.Visible> visible) {
+        Map<YearMonth, MonthNet> months = new LinkedHashMap<>();
+        for (PaySlipStore.Visible v : visible) {
+            if (months.size() == MY_LIMIT && !months.containsKey(v.payMonth())) {
+                break;
+            }
+            months.merge(v.payMonth(), new MonthNet(v.payMonth().toString(), v.runId(), v.net()),
+                    (a, b) -> new MonthNet(a.payMonth(), a.runId(), Math.addExact(a.net(), b.net())));
+        }
+        return months;
     }
 
     /**
-     * 기재사항 점검(설계 8.2 후보: 근로자 특정 정보, 지급일, 임금 총액, 항목별 금액, 항목별 계산방법, 근로일수·근로시간·
-     * 연장·야간·휴일 시간, 공제 항목별 금액, 실지급액). 확정본 구조상 늘 있는 것(지급일·총액·실지급액·항목별 금액)은 빼고
-     * 비어 있을 수 있는 것만 사원 수로 알린다.
+     * 근로기준법 제48조 제2항·시행령 제27조의2 제1~4호: 성명·사번, 지급일, 임금 총액과 구성항목별 금액.
+     * 지급일·총액·개별 금액은 확정본에서 NOT NULL이며 현재 급여 엔진은 통화 지급만 지원한다.
+     * 제5호: 출근일수·시간 등에 따라 달라지는 항목의 계산방법과 연장·야간·휴일 시간 수.
+     * 확정본은 고정·변동 구분을 저장하지 않아 계산식 누락은 고정급도 확인 대상으로 안내한다.
+     * 제6호: 공제한 경우 공제 항목별 금액과 총액을 대조한다. 회사 부담분은 제외한다.
      */
     static List<Check> checks(List<Emp> emps, List<Line> lines) {
         Map<Long, List<Line>> byEmp = new HashMap<>();
@@ -267,27 +289,36 @@ public class PaySlipService {
         int noPay = 0;
         int noBasis = 0;
         int noWork = 0;
+        int badDeduction = 0;
         for (Emp e : emps) {
             List<Line> ls = byEmp.getOrDefault(e.empId(), List.of());
             if (blank(e.empName()) || blank(e.empNo())) {
                 noId++;
             }
             List<Line> pays = ls.stream().filter(l -> "PAY".equals(l.kind())).toList();
-            if (pays.isEmpty()) {
+            if (pays.isEmpty() || pays.stream().anyMatch(l -> blank(l.itemName()))
+                    || pays.stream().mapToLong(Line::amount).sum() != e.gross()) {
                 noPay++;
             }
             if (pays.stream().anyMatch(l -> l.amount() != 0 && blank(l.basis()))) {
                 noBasis++;
             }
-            if (e.workDays() == null || e.workMinutes() == null) {
+            List<Line> deductions = ls.stream().filter(l -> "DEDUCT".equals(l.kind())).toList();
+            if (deductions.stream().anyMatch(l -> blank(l.itemName()))
+                    || deductions.stream().mapToLong(Line::amount).sum() != e.deductionTotal()) {
+                badDeduction++;
+            }
+            if (e.workDays() == null || e.workMinutes() == null || e.overtimeMin() == null
+                    || e.nightMin() == null || e.holidayMin() == null) {
                 noWork++;
             }
         }
         List<Check> out = new ArrayList<>();
         add(out, "EMP_ID_MISSING", "성명 또는 사원번호가 없는 사원", noId);
-        add(out, "PAY_ITEMS_MISSING", "지급 항목이 하나도 없는 사원", noPay);
-        add(out, "BASIS_MISSING", "계산방법이 비어 있는 지급 항목이 있는 사원", noBasis);
-        add(out, "WORK_TIME_MISSING", "근로일수·근로시간(연장·야간·휴일 시간)이 없는 사원(근태 확정본 없음)", noWork);
+        add(out, "PAY_ITEMS_MISSING", "지급 항목이 누락되거나 합계가 임금 총액과 다른 사원", noPay);
+        add(out, "BASIS_MISSING", "계산방법이 비어 있어 출근일수·시간 등에 따른 변동 지급인지 확인할 사원", noBasis);
+        add(out, "WORK_TIME_MISSING", "근태 기록이 불완전해 연장·야간·휴일근로 시간 수를 확인할 사원", noWork);
+        add(out, "DEDUCTION_DETAILS", "공제 항목이 누락되거나 합계가 공제 총액과 다른 사원", badDeduction);
         return out;
     }
 
@@ -345,13 +376,16 @@ public class PaySlipService {
 
     private void notify(AuthUser user, Run run, List<Emp> emps, LocalDateTime at, LocalDateTime now) {
         String enterCd = user.enterCd();
-        Optional<Long> hr = directory.activeWithRole(enterCd, AuthUser.ROLE_HR).stream().sorted().findFirst();
+        List<Long> senders = java.util.stream.Stream.concat(
+                directory.activeWithRole(enterCd, AuthUser.ROLE_PAYROLL).stream().sorted(),
+                directory.activeWithRole(enterCd, AuthUser.ROLE_HR).stream().sorted()).distinct().limit(2).toList();
+        // 차수명은 자유 입력이라 금액이 섞일 수 있어 알림에 넣지 않는다.
         String when = at.isAfter(now) ? at.format(AT) + "부터 " : "";
-        String body = run.payMonth().getYear() + "년 " + run.payMonth().getMonthValue() + "월 " + run.runName()
-                + " 임금명세서가 공개됐어요. " + when + "급여명세서 화면에서 확인해 주세요.";
+        String body = run.payDate().getYear() + "년 " + run.payDate().getMonthValue()
+                + "월 임금명세서를 급여명세서 화면에서 " + when + "확인해 주세요.";
         for (Emp e : emps) {
             Long sender = user.empId() != null && user.empId() != e.empId() ? user.empId()
-                    : hr.filter(id -> id != e.empId()).orElse(null);
+                    : senders.stream().filter(id -> id != e.empId()).findFirst().orElse(null);
             if (sender == null) {
                 continue;
             }

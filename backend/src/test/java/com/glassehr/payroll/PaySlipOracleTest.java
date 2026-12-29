@@ -128,11 +128,21 @@ class PaySlipOracleTest {
     }
 
     @Test
+    void 공개_알림에는_금액과_자유입력_차수명이_없다() {
+        service.publish(user(otherEmp), runId, null);
+        String body = jdbc.queryForObject("SELECT body FROM msg_message WHERE enter_cd = ? AND msg_kind = ?"
+                + " AND ref_id = ? AND sender_emp_id = ?", String.class, ENTER, PaySlipService.MSG_KIND, runId, otherEmp);
+        assertThat(body).isEqualTo("2099년 3월 임금명세서를 급여명세서 화면에서 확인해 주세요.");
+    }
+
+    @Test
     void 예약_공개는_시각_전까지_안_보이고_취소하면_다시_안_보인다() {
         AuthUser me = user(empId);
         service.publish(user(null), runId, new PublishRequest(now().plusDays(1), false));
         assertThat(service.mine(me)).isEmpty();
         assertThat(service.status(user(null), runId).publish().visible()).isFalse();
+        assertThatThrownBy(() -> service.myPdf(me, runId)).hasMessageContaining("찾을 수 없어요");
+        assertThat(service.status(user(null), runId).viewedCount()).isZero();
 
         service.cancel(user(null), runId);
         store.publish(ENTER, runId, 1, now().minusMinutes(1), "it-payroll", now());
@@ -148,6 +158,8 @@ class PaySlipOracleTest {
         AuthUser me = user(empId);
         service.publish(user(null), runId, null);
         assertThat(service.mine(me)).hasSize(1);
+        service.mySlip(me, runId);
+        assertThat(service.status(user(null), runId).viewedCount()).isOne();
         jdbc.update("UPDATE pay_run SET stage = 'CALCULATED' WHERE enter_cd = ? AND run_id = ?", ENTER, runId);
         assertThat(service.mine(me)).isEmpty();
         assertThatThrownBy(() -> service.publish(user(null), runId, null)).hasMessageContaining("확정한 차수만");
@@ -157,6 +169,7 @@ class PaySlipOracleTest {
         assertThat(service.mine(me)).isEmpty();
         service.publish(user(null), runId, null);
         assertThat(service.mine(me)).hasSize(1);
+        assertThat(service.status(user(null), runId).viewedCount()).isZero();
         assertThatThrownBy(() -> service.publish(user(null), runId, null)).hasMessageContaining("이미 공개한");
     }
 

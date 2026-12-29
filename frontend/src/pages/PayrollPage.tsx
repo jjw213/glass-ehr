@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LuEye, LuEyeOff, LuPrinter, LuInfo, LuDownload } from 'react-icons/lu';
-import { Card, CardHead, PageHead, vars, cx, sum, won } from '../components/ui';
+import { Actions, Card, CardHead, PageHead, vars, cx, sum, won } from '../components/ui';
 import { useData } from '../state/store';
 import type { Payslip } from '../api';
 import { payslipApi as defaultApi, monthLabel, hoursLabel, type MyPayslip, type MyPayslipItem, type PayslipApi } from '../api/payslips';
@@ -42,6 +42,7 @@ function MyPayroll({ api }: { api: PayslipApi }) {
   }, [api, sel]);
 
   const money = (n: number) => (hidden ? '•••••••원' : won(n));
+  const maxNet = Math.max(1, ...(slip?.trend ?? []).map((m) => m.net));
   const pdf = () => {
     if (sel == null) return;
     api.pdf(sel).then(saveFile, (e: unknown) => setError(message(e)));
@@ -55,10 +56,10 @@ function MyPayroll({ api }: { api: PayslipApi }) {
       title="급여명세서"
       sub="회사가 공개한 내 임금명세서를 월별로 확인하세요"
       right={items?.length ? (
-        <>
+        <Actions primary={<button className="glass pill" type="button" onClick={pdf} disabled={slip == null}><LuDownload /> PDF 내려받기</button>}>
+          <button className="glass pill" type="button" disabled={!slip} onClick={() => window.print()}><LuPrinter /> 인쇄</button>
           <button className="glass pill" type="button" onClick={() => setHidden((v) => !v)}>{hidden ? <LuEye /> : <LuEyeOff />} {hidden ? '금액 보기' : '금액 숨기기'}</button>
-          <button className="glass pill" type="button" onClick={pdf} disabled={slip == null}><LuDownload /> PDF 내려받기</button>
-        </>
+        </Actions>
       ) : undefined}
     />
   );
@@ -81,16 +82,29 @@ function MyPayroll({ api }: { api: PayslipApi }) {
           <Card i={2} className="net-card span-2">
             <p className="muted sm">{monthLabel(slip.payMonth)} {slip.runName} 실지급액 · 지급일 {slip.payDate}</p>
             <strong className="net-card__value">{money(slip.net)}</strong>
-            <div className="split">
+            {!hidden && <div className="split">
               <span className="split__a" style={{ flex: Math.max(slip.net, 0) }} />
               <span className="split__b" style={{ flex: slip.deductionTotal }} />
-            </div>
+            </div>}
             <div className="net-card__legend">
               <span><i className="lg-hire" />지급 총액 {money(slip.gross)}</span>
               <span><i className="lg-leave" />공제 총액 {money(slip.deductionTotal)}</span>
             </div>
           </Card>
 
+          {!hidden && <Card i={3}>
+            <CardHead title="최근 5개월" sub="월별 실지급액" />
+            <div className="mini-bars">
+              {slip.trend.slice().reverse().map((m, i) => (
+                <button type="button" key={m.payMonth} className={cx('mini-bars__col', m.payMonth === slip.payMonth && 'now')}
+                  aria-label={monthLabel(m.payMonth) + ' 실지급액 ' + won(m.net)} onClick={() => setSel(m.runId)}
+                  style={vars({ i, h: `${(Math.max(0, m.net) / maxNet) * 100}%` })}>
+                  <span className="mini-bars__bar" />
+                  <span className="muted sm">{Number(m.payMonth.slice(-2))}월</span>
+                </button>
+              ))}
+            </div>
+          </Card>}
           <Card i={3}>
             <CardHead title="근로일수 · 시간" sub={`${slip.empName} · ${slip.empNo}`} />
             {slip.workDays == null ? <p className="muted sm">이번 명세서에는 근태 확정 기록이 없어요</p> : (
@@ -107,9 +121,9 @@ function MyPayroll({ api }: { api: PayslipApi }) {
           <Card i={4}>
             <CardHead title="지급 내역" sub={money(slip.gross)} />
             <table className="lines"><tbody>
-              {slip.pays.map((l, i) => (
+              {slip.pays.filter((l) => l.amount !== 0).map((l, i) => (
                 <tr key={`${l.name}-${i}`}>
-                  <td>{l.name}{l.basis && <span className="muted sm payslip-basis">{l.basis}</span>}</td>
+                  <td>{l.name}{!hidden && l.basis && <span className="muted sm payslip-basis">{l.basis}</span>}</td>
                   <td>{money(l.amount)}</td>
                 </tr>
               ))}
@@ -119,7 +133,7 @@ function MyPayroll({ api }: { api: PayslipApi }) {
           <Card i={5}>
             <CardHead title="공제 내역" sub={money(slip.deductionTotal)} />
             <table className="lines"><tbody>
-              {slip.deducts.map((l, i) => <tr key={`${l.name}-${i}`}><td>{l.name}</td><td>-{money(l.amount)}</td></tr>)}
+              {slip.deducts.filter((l) => l.amount !== 0).map((l, i) => <tr key={`${l.name}-${i}`}><td>{l.name}</td><td>-{money(l.amount)}</td></tr>)}
             </tbody></table>
           </Card>
         </div>

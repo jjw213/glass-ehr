@@ -1,6 +1,7 @@
 package com.glassehr.payroll;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.glassehr.document.DocKind;
 import com.glassehr.document.DocTemplateEngine;
@@ -20,7 +21,7 @@ class PaySlipServiceTest {
     private static Emp emp(long id, String no, Integer workDays, Long workMin) {
         return new Emp(id, no, "예시사원" + id, LocalDate.of(1880, 1, 1), LocalDate.of(1903, 1, 1), null, "S01",
                 "IT 본사(예시)", 1L, "IT 부서", "시험", workDays, workMin, workMin == null ? null : 90L, 0L, 0L,
-                1_000, 1_000, 0, 100, 900, 50);
+                1_000, 1_000, 0, id == 2 ? 100 : 0, id == 2 ? 900 : 1_000, 50);
     }
 
     @Test
@@ -45,18 +46,55 @@ class PaySlipServiceTest {
     }
 
     @Test
+    void 지급과_공제의_항목별_합계를_각각_확인하고_회사부담분은_빼고_본다() {
+        Emp e = emp(2, "E2", 20, 9600L);
+        Line pay = new Line(2, "PAY", "BASE", "기본급", e.gross(), null, "월 기본급");
+        Line company = new Line(2, "EMPLOYER", "NP", "회사 부담", e.deductionTotal(), null, null);
+        assertThat(PaySlipService.checks(List.of(e), List.of(pay, company))).extracting(Check::code)
+                .containsExactly("DEDUCTION_DETAILS");
+        Line deduct = new Line(2, "DEDUCT", "NP", "국민연금", e.deductionTotal(), null, null);
+        assertThat(PaySlipService.checks(List.of(e), List.of(pay, company, deduct))).isEmpty();
+        assertThat(PaySlipService.checks(List.of(e), List.of(pay, pay, deduct, deduct))).extracting(Check::code)
+                .containsExactly("PAY_ITEMS_MISSING", "DEDUCTION_DETAILS");
+    }
+
+    @Test
+    void 명세서_양식에서_지급과_공제_필수_열을_뺄_수_없다() {
+        DocKind kind = DocKind.PAYSLIP;
+        String body = kind.defaultBody();
+        DocTemplateEngine.validate(body, kind.spec());
+        for (String column : List.of("{{item.name}}", "{{item.amount}}", "{{item.basis}}")) {
+            for (int pos : List.of(body.indexOf(column), body.lastIndexOf(column))) {
+                String missing = body.substring(0, pos) + body.substring(pos + column.length());
+                assertThatThrownBy(() -> DocTemplateEngine.validate(missing, kind.spec()))
+                        .isInstanceOf(DocTemplateEngine.TemplateException.class).hasMessageContaining("필드");
+            }
+        }
+    }
+
+    @Test
     void 명세서_양식에_항목별_금액_계산방법_공제_실지급액이_들어간다() {
         Slip s = new Slip(7, "2099-03", "REGULAR", "IT 3월 정기", LocalDate.of(2099, 3, 25), "E1", "예시사원1",
                 "IT 부서", 20, 9_630L, 90L, 0L, null,
                 List.of(new SlipLine("기본급", 1_000, null, "월 기본급"), new SlipLine("연장근로수당", 1_234_567, 90L,
                         "통상시급 × 가산율 × 90분")),
-                List.of(new SlipLine("소득세", 100, null, null)), 1_235_567, 100, 1_235_467);
+                List.of(new SlipLine("소득세", 100, null, null)), 1_235_567, 100, 1_235_467, List.of());
         Map<String, Object> d = PaySlipService.docData(s, emp(1, "E1", 20, 9_630L), "예시 법인",
                 LocalDate.of(2099, 3, 26));
         String html = DocTemplateEngine.render(DocKind.PAYSLIP.defaultBody(), d, Map.of());
         assertThat(html).contains("예시사원1", "E1", "1880-01-01", "2099-03-25", "기본급", "1,000원", "월 기본급",
                 "연장근로수당", "1,234,567원", "통상시급 × 가산율 × 90분", "소득세", "100원", "1,235,567원",
-                "실지급액 1,235,467원", "160시간 30분", "1시간 30분", "예시 법인");
+                "공제 합계", "실지급액 1,235,467원", "160시간 30분", "1시간 30분", "예시 법인");
+    }
+
+    @Test
+    void 같은_지급월은_합산하고_최근_다섯_달만_남긴다() {
+        var runs = java.util.stream.IntStream.of(6, 6, 5, 4, 3, 2, 1).mapToObj(month -> {
+            LocalDate date = LocalDate.of(2099, month, 25);
+            return new PaySlipStore.Visible(month, java.time.YearMonth.from(date), "REGULAR", "시험", date, 1, 10);
+        }).toList();
+        assertThat(PaySlipService.recent(runs).values()).extracting(PaySlipService.MonthNet::net)
+                .containsExactly(20L, 10L, 10L, 10L, 10L);
     }
 
     @Test

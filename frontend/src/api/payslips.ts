@@ -14,6 +14,7 @@ export interface MyPayslip {
   runId: number; payMonth: string; runKind: RunKind; runName: string; payDate: string;
   empNo: string; empName: string; deptName: string | null;
   workDays: number | null; workMinutes: number | null; overtimeMin: number | null; nightMin: number | null; holidayMin: number | null;
+  trend: { payMonth: string; runId: number; net: number }[];
   pays: SlipLine[]; deducts: SlipLine[]; gross: number; deductionTotal: number; net: number;
 }
 

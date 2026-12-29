@@ -163,7 +163,7 @@ export function HomePage() {
 }
 
 /**
- * 홈 급여명세서 카드(#421). 회사가 공개한 내 최근 명세서의 귀속월만 보여 준다 — 금액은 홈에 두지 않는다.
+ * 홈 급여명세서 카드(#421). 회사가 공개한 내 최근 명세서의 지급월만 보여 준다 — 금액은 홈에 두지 않는다.
  * 데모 모드는 샘플 명세(useData().payslips)를 쓴다.
  */
 export function PayslipHomeCard({ i, onOpen, api = payslipApi }: { i: number; onOpen: () => void; api?: PayslipApi }) {

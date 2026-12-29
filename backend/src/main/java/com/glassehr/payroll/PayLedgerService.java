@@ -253,7 +253,7 @@ public class PayLedgerService {
             List<Line> mine = new ArrayList<>();
             for (ItemRow i : itemRows.getOrDefault(r.empId(), List.of())) {
                 mine.add(new Line(r.empId(), PAY, i.itemCode(), i.itemName(), i.amount(), i.quantity(),
-                        i.basisText()));
+                        i.basisText(), i.nontax()));
             }
             for (PayCalcStore.DeductRow d : deductions.getOrDefault(r.empId(), List.of())) {
                 mine.add(new Line(r.empId(), DEDUCT, d.itemCode(), d.itemName(), d.amount(), null, d.basisText()));

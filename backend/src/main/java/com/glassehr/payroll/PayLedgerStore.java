@@ -41,7 +41,10 @@ public class PayLedgerStore {
 
     /** 항목 한 줄. kind = PAY·DEDUCT·EMPLOYER. */
     public record Line(long empId, String kind, String itemCode, String itemName, long amount, Long quantity,
-            String basis) {
+            String basis, Long nontax) {
+        public Line(long empId, String kind, String itemCode, String itemName, long amount, Long quantity, String basis) {
+            this(empId, kind, itemCode, itemName, amount, quantity, basis, null);
+        }
     }
 
     /** 근태 월 마감 확정본의 사원별 일수·분(시행령 제27조 제1항 제6호~제8호 원자료). */
@@ -78,9 +81,9 @@ public class PayLedgerStore {
         for (Line l : lines) {
             int s = seq.merge(l.empId(), 1, Integer::sum) - 1;
             jdbc.update("INSERT INTO pay_ledger_line (enter_cd, run_id, confirm_no, emp_id, seq, line_kind, item_code,"
-                    + " item_name, amount, quantity, basis_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd,
+                    + " item_name, amount, quantity, basis_text, nontax_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd,
                     h.runId(), h.confirmNo(), l.empId(), s, l.kind(), l.itemCode(), cut(l.itemName(), 100),
-                    l.amount(), l.quantity(), cut(l.basis(), 1000));
+                    l.amount(), l.quantity(), cut(l.basis(), 1000), l.nontax());
         }
     }
 
@@ -114,10 +117,10 @@ public class PayLedgerStore {
     }
 
     public List<Line> lines(String enterCd, long runId, int confirmNo) {
-        return jdbc.query("SELECT emp_id, line_kind, item_code, item_name, amount, quantity, basis_text"
+        return jdbc.query("SELECT emp_id, line_kind, item_code, item_name, amount, quantity, basis_text, nontax_amount"
                 + " FROM pay_ledger_line WHERE enter_cd = ? AND run_id = ? AND confirm_no = ? ORDER BY emp_id, seq",
                 (rs, n) -> new Line(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getLong(5),
-                        longOrNull(rs, 6), rs.getString(7)), enterCd, runId, confirmNo);
+                        longOrNull(rs, 6), rs.getString(7), longOrNull(rs, 8)), enterCd, runId, confirmNo);
     }
 
     /**
