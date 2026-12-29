@@ -98,6 +98,48 @@ public class PayExtStore {
                 });
     }
 
+    public record Statement(long empId, Long gross, Long deduction, Long net, String basis,
+            Integer days, Long minutes, Long overtime, Long night, Long holiday) {
+        boolean matches(long pay, long deduct) {
+            return gross != null && deduction != null && net != null
+                    && gross == pay && deduction == deduct && net == pay - deduct;
+        }
+    }
+
+    public void saveStatements(String enterCd, long batchId, List<Statement> statements) {
+        jdbc.batchUpdate("UPDATE pay_ext_batch_emp SET gross=?, deduction_total=?, net=?, basis_text=?,"
+                + " work_days=?, work_minutes=?, overtime_min=?, night_min=?, holiday_min=?"
+                + " WHERE enter_cd=? AND batch_id=? AND emp_id=?", statements, 500, (ps, s) -> {
+            ps.setObject(1, s.gross(), Types.NUMERIC);
+            ps.setObject(2, s.deduction(), Types.NUMERIC);
+            ps.setObject(3, s.net(), Types.NUMERIC);
+            ps.setString(4, s.basis());
+            ps.setObject(5, s.days(), Types.NUMERIC);
+            ps.setObject(6, s.minutes(), Types.NUMERIC);
+            ps.setObject(7, s.overtime(), Types.NUMERIC);
+            ps.setObject(8, s.night(), Types.NUMERIC);
+            ps.setObject(9, s.holiday(), Types.NUMERIC);
+            ps.setString(10, enterCd);
+            ps.setLong(11, batchId);
+            ps.setLong(12, s.empId());
+        });
+    }
+
+    public Map<Long, Statement> statements(String enterCd, long runId, long batchId) {
+        Map<Long, Statement> out = new HashMap<>();
+        jdbc.query("SELECT e.emp_id, e.gross, e.deduction_total, e.net, e.basis_text, e.work_days,"
+                + " e.work_minutes, e.overtime_min, e.night_min, e.holiday_min FROM pay_ext_batch_emp e"
+                + " JOIN pay_ext_batch b ON b.enter_cd=e.enter_cd AND b.batch_id=e.batch_id"
+                + " WHERE b.enter_cd=? AND b.run_id=? AND b.batch_id=?", rs -> {
+            long id = rs.getLong(1);
+            out.put(id, new Statement(id, rs.getObject(2, Long.class), rs.getObject(3, Long.class),
+                    rs.getObject(4, Long.class), rs.getString(5), rs.getObject(6, Integer.class),
+                    rs.getObject(7, Long.class), rs.getObject(8, Long.class), rs.getObject(9, Long.class),
+                    rs.getObject(10, Long.class)));
+        }, enterCd, runId, batchId);
+        return out;
+    }
+
     public List<Long> employeeIds(String enterCd, long batchId) {
         return jdbc.queryForList("SELECT emp_id FROM pay_ext_batch_emp WHERE enter_cd = ? AND batch_id = ?",
                 Long.class, enterCd, batchId);

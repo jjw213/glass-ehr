@@ -187,6 +187,10 @@ public class WorkPeriodService {
         if (!user.has(kind.revertPermission())) {
             throw WorkPeriodException.forbidden(kind.label() + " 단계를 되돌릴 권한이 없어요");
         }
+        if (kind == WorkPeriodKind.PAYROLL_MONTH && modules != null
+                && !modules.enabledModules(user.tenantId()).contains(TenantModules.PAYROLL)) {
+            throw WorkPeriodException.forbidden("급여 구독 중에만 되돌릴 수 있어요");
+        }
         requireFinalCloseMonth(user.enterCd(), kind, month);
         revert(user.enterCd(), kind, month, from, reason, user.loginId(), user.empId());
         return view(user.enterCd(), kind, month);

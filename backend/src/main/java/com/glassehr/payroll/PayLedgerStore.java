@@ -48,7 +48,7 @@ public class PayLedgerStore {
     }
 
     /** 근태 월 마감 확정본의 사원별 일수·분(시행령 제27조 제1항 제6호~제8호 원자료). */
-    public record Work(int workDays, long workMinutes, long overtimeMin, long nightMin, long holidayMin) {
+    public record Work(Integer workDays, Long workMinutes, Long overtimeMin, Long nightMin, Long holidayMin) {
     }
 
     // ---- 확정본 쓰기(넣기만) ----
@@ -62,9 +62,10 @@ public class PayLedgerStore {
     public void insert(String enterCd, Head h, List<Emp> emps, List<Line> lines) {
         jdbc.update("INSERT INTO pay_ledger_confirm (enter_cd, run_id, confirm_no, pay_month, run_kind, run_name,"
                 + " pay_date, calc_version, emp_count, gross_total, deduction_total, net_total, employer_total,"
-                + " confirmed_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, h.runId(),
+                + " confirmed_by, ext_batch_id, ext_diff_count) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                + " ext_batch_id, ext_diff_count FROM pay_run WHERE enter_cd=? AND run_id=?", enterCd, h.runId(),
                 h.confirmNo(), h.payMonth(), h.runKind(), h.runName(), Date.valueOf(h.payDate()), h.calcVersion(),
-                h.empCount(), h.grossTotal(), h.deductionTotal(), h.netTotal(), h.employerTotal(), h.confirmedBy());
+                h.empCount(), h.grossTotal(), h.deductionTotal(), h.netTotal(), h.employerTotal(), h.confirmedBy(), enterCd, h.runId());
         for (Emp e : emps) {
             jdbc.update("INSERT INTO pay_ledger_emp (enter_cd, run_id, confirm_no, emp_id, emp_no, emp_name,"
                     + " birth_date, hire_date, retire_date, site_code, site_name, dept_id, dept_name, job_desc,"

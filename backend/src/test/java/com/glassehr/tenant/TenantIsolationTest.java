@@ -1237,6 +1237,13 @@ class TenantIsolationTest {
             Cookie t1 = session("T001", A, adminId);
             assertThat(body(mvc.perform(get("/api/pay-runs?from=2097-01&to=2099-01").cookie(t1))
                     .andExpect(status().isOk()))).doesNotContain("IT 다른 고객사 차수");
+            jdbc.update("UPDATE pay_run SET stage = 'CONFIRMED' WHERE enter_cd = ? AND run_id = ?", other, id);
+            try {
+                mvc.perform(get("/api/pay-runs/archive?from=2098-01&to=2098-01").cookie(t1))
+                        .andExpect(status().isNotFound());
+            } finally {
+                jdbc.update("UPDATE pay_run SET stage = 'INPUT' WHERE enter_cd = ? AND run_id = ?", other, id);
+            }
             mvc.perform(get("/api/pay-runs/" + id).cookie(t1)).andExpect(status().isNotFound());
             mvc.perform(csrf(put("/api/pay-runs/" + id)).cookie(t1).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"runName\":\"가로채기\",\"payDate\":\"2098-01-25\"}")).andExpect(status().isNotFound());
@@ -1264,6 +1271,8 @@ class TenantIsolationTest {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_slip_publish WHERE enter_cd = ? AND run_id = ?",
                     Integer.class, other, id)).isZero();
             // #423: 다른 고객사 차수의 외부 결과 묶음·대조표·내려받기·가져오기도 404
+            mvc.perform(csrf(put("/api/pay-runs/" + id + "/calc-mode")).cookie(t1).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"calcMode\":\"EXTERNAL\",\"batchId\":1}")).andExpect(status().isNotFound());
             mvc.perform(get("/api/pay-runs/" + id + "/ext-results").cookie(t1)).andExpect(status().isNotFound());
             mvc.perform(get("/api/pay-runs/" + id + "/ext-results/reconciliation").cookie(t1))
                     .andExpect(status().isNotFound());
