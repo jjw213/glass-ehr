@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, createMockPayRunApi, monthEnd, validatePayRun, autoRunName, type PayRunSave } from '../api/payRuns';
+import { createMockPayExtResultApi } from '../api/payExtResults';
 import { payslipApi, type SlipStatus } from '../api/payslips';
 import { navGroupsFor } from '../nav';
 import { PayRunManager } from './PayRunsPage';
@@ -115,6 +116,31 @@ describe('PayRunManager', () => {
     expect(time().value).toBe('');
     expect(check().checked).toBe(false);
     expect(button(host, '명세서 공개')!.disabled).toBe(true);
+  });
+
+  it('외부 묶음을 선택해 대장에 반영하고 확정한 뒤에는 계산 방식을 바꿀 수 없다', async () => {
+    const api = createMockPayRunApi();
+    const extApi = createMockPayExtResultApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    await extApi.saveMap({ extCode: '식대', itemCode: 'MEAL', ignore: false });
+    const first = await extApi.upload(run.runId, new File([], 'first.csv'));
+    await extApi.upload(run.runId, new File([], 'second.csv'));
+    act(() => root.render(<PayRunManager api={api} extApi={extApi} toast={vi.fn()} today="2099-03-10" />));
+    await flush();
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    await act(async () => button(host, '외부 대조')!.click());
+    await act(async () => setValue(host.querySelector<HTMLSelectElement>('[aria-label="묶음"]')!, String(first.batchId)));
+    act(() => setValue(field(host, '계산 방식'), 'EXTERNAL'));
+    await act(async () => button(host, '선택한 묶음 반영')!.click());
+    expect(host.textContent).toContain('출처 외부 묶음 #1');
+    expect(button(host, '다시 계산')).toBeUndefined();
+    await expect(api.calculate(run.runId)).rejects.toThrow('우리 계산');
+    await api.advance(run.runId, 'CALCULATED');
+    await expect(api.changeMode(run.runId, 'INTERNAL', null)).rejects.toThrow('확정 전');
+    await api.revert(run.runId, 'CONFIRMED', '재검토');
+    await api.changeMode(run.runId, 'INTERNAL', null);
+    expect((await api.results(run.runId)).calcVersion).toBeNull();
   });
 
   it('확정 뒤에는 수정·명단 다시 불러오기가 사라지고 서버도 거부하며, 되돌리기는 권한자만 사유를 적어 한다', async () => {

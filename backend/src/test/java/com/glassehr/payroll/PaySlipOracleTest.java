@@ -90,6 +90,56 @@ class PaySlipOracleTest {
                 Set.of(), Set.of(), Set.of(), "127.0.0.1");
     }
 
+    @Autowired private PayItemStore items;
+    @Autowired private PayExtResultService imports;
+    @Autowired private PayExternalModeService modes;
+    @Autowired private PayRunService runs;
+    @Autowired private PayYearTotalService totals;
+
+    @Test
+    void 외부_확정과_명세서_본인조회_내부_달과_연간누계_되돌리기() {
+        var admin = new AuthUser("T001", ENTER, ENTER, "it-payroll", null, Set.of(),
+                Set.of(com.glassehr.auth.Permission.PAYROLL_CLOSE, com.glassehr.auth.Permission.PAYROLL_CLOSE_REVERT),
+                Set.of(), "127.0.0.1");
+        items.insert(ENTER, new PayItemStore.Row(0, "BASE", "기본급", "PAY", "TAXABLE", null, true, true,
+                false, true, LocalDate.of(2099, 1, 1), null), "it-pay");
+        jdbc.update("INSERT INTO pay_run (enter_cd,pay_month,run_seq,run_kind,run_name,pay_date,created_by,targets_loaded_at)"
+                + " VALUES (?, '209904',1,'OTHER','예시 외부',DATE '2099-04-25','it-pay',SYSTIMESTAMP)", ENTER);
+        long id = jdbc.queryForObject("SELECT run_id FROM pay_run WHERE enter_cd=? AND pay_month='209904'", Long.class, ENTER);
+        for (long target : List.of(runId, id)) {
+            jdbc.update("INSERT INTO pay_run_target (enter_cd,run_id,emp_id,hire_date) VALUES (?,?,?,DATE '1903-01-01')",
+                    ENTER, target, empId);
+        }
+        jdbc.update("INSERT INTO pay_result (enter_cd,run_id,emp_id,gross,taxable,nontax,calc_version,calculated_by,"
+                + "income_tax,local_tax) VALUES (?,?,?,1000,1000,0,1,'it-pay',90,10)", ENTER, runId, empId);
+        jdbc.update("INSERT INTO pay_result_insurance (enter_cd,run_id,emp_id,insurance,base_applied,premium,"
+                + "employee_amount,employer_amount,basis_text) VALUES (?,?,?,'HEALTH',0,4,4,0,'예시')", ENTER, runId, empId);
+        for (String code : List.of("BASE", "SYS.INCOME_TAX", "SYS.LOCAL_TAX", "SYS.HEALTH")) {
+            imports.saveItemMap(admin, new PayExtResultService.MapRequest(code, code, false));
+        }
+        var batch = imports.upload(admin, id, "example.csv",
+                ("사번,BASE,SYS.INCOME_TAX,SYS.LOCAL_TAX,SYS.HEALTH,지급합계,공제합계,실지급액,계산방법,근로일수,근로분,연장분,야간분,휴일분\n"
+                + "S01-1903-421,100,3,1,5,100,9,91,월 고정,20,9600,60,0,0").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThat(modes.change(admin, id, new PayExternalModeService.Change("EXTERNAL", batch.batchId())).stage())
+                .isEqualTo("CALCULATED");
+        runs.advance(admin, id, "CALCULATED");
+        service.publish(admin, id, new PublishRequest(null, false));
+        var slip = service.mySlip(user(empId), id);
+        assertThat(slip.net()).isEqualTo(91);
+        assertThat(slip.pays().get(0).basis()).isEqualTo("월 고정");
+        assertThat(slip.overtimeMin()).isEqualTo(60);
+        assertThat(service.mine(user(otherEmp))).isEmpty();
+        var year = totals.totals(ENTER, empId, 2099);
+        assertThat(year.bySource()).extracting(PayYearTotalService.Total::source)
+                .containsExactlyInAnyOrder(PayYearTotalService.Source.CALC, PayYearTotalService.Source.EXTERNAL);
+        assertThat(year.sum().incomeTax()).isEqualTo(93);
+        assertThat(year.sum().localTax()).isEqualTo(11);
+        assertThat(year.sum().hiEmp()).isEqualTo(9);
+        runs.revert(admin, id, "CONFIRMED", "예시 재검토");
+        assertThat(service.mine(user(empId))).isEmpty();
+        assertThat(totals.totals(ENTER, empId, 2099).sum().count()).isOne();
+    }
+
     private static LocalDateTime now() {
         return LocalDateTime.now(ZoneId.of("Asia/Seoul"));
     }

@@ -176,6 +176,9 @@ public class PayCalcService {
     public ResultView calculate(AuthUser user, long runId, Map<Long, AverageInput> inputsByEmp) {
         String enterCd = user.enterCd();
         Run run = lock(enterCd, runId);
+        if (PayRunService.EXTERNAL.equals(run.calcMode())) {
+            throw PayrollInputException.conflict("외부 결과 확정 차수는 우리 계산으로 바꾼 뒤 계산해 주세요");
+        }
         if (!PayRunService.REGULAR.equals(run.runKind())) {
             throw PayrollInputException.conflict("상여·기타 차수의 지급 항목 계산은 아직 지원하지 않아요");
         }
