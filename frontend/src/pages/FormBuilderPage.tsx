@@ -15,7 +15,7 @@ import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { ApprovalLine } from '../components/ApprovalLine';
 import { Actions, Badge, Card, CardHead, DateField, PageHead, ToggleLine } from '../components/ui';
 import { seoulToday } from '../lib/orgTree';
-import { canManageForms, canScreen } from '../nav';
+import { canManageForms, canScreen, moduleEnabled } from '../nav';
 import { useData } from '../state/store';
 
 /**
@@ -35,7 +35,7 @@ export function FormBuilderPage() {
       </>
     );
   }
-  return <FormBuilder canWrite={canScreen(me.screens, 'forms', 'WRITE', fallback)} />;
+  return <FormBuilder payrollEnabled={moduleEnabled('payroll', me.modules) && !me.readOnlyModules?.payroll} canWrite={canScreen(me.screens, 'forms', 'WRITE', fallback)} />;
 }
 
 const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -96,8 +96,8 @@ export function checkFields(fields: FormField[]): string | null {
 }
 
 /** canWrite = 양식 만들기·설정 저장·버전 게시·결재선 저장(forms 화면 저장). 버튼 표시용이며 서버가 다시 막는다. */
-export function FormBuilder({ api = defaultFormApi, codeApi, orgApi, targetApi, today = seoulToday(), canWrite = true }: {
-  api?: FormApi; codeApi?: CodeApi; orgApi?: OrgApi; targetApi?: TargetRuleApi; today?: string; canWrite?: boolean;
+export function FormBuilder({ api = defaultFormApi, codeApi, orgApi, targetApi, today = seoulToday(), payrollEnabled = true, canWrite = true }: {
+  api?: FormApi; codeApi?: CodeApi; orgApi?: OrgApi; targetApi?: TargetRuleApi; today?: string; payrollEnabled?: boolean; canWrite?: boolean;
 }) {
   const [forms, setForms] = useState<FormView[] | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -149,14 +149,14 @@ export function FormBuilder({ api = defaultFormApi, codeApi, orgApi, targetApi, 
           <Actions primary={<button type="button" className="glass pill" disabled={!formKey.trim() || !name.trim()} onClick={() => void create()}>새 양식</button>} />
         </div>}
       </Card>
-      {form && <FormEditor key={form.formId} form={form} api={api} canWrite={canWrite} codeApi={codeApi} orgApi={orgApi} targetApi={targetApi} today={today} onSaved={() => setReload((n) => n + 1)} />}
+      {form && <FormEditor payrollEnabled={payrollEnabled} key={form.formId} form={form} api={api} canWrite={canWrite} codeApi={codeApi} orgApi={orgApi} targetApi={targetApi} today={today} onSaved={() => setReload((n) => n + 1)} />}
       <BuiltinApprovalLines api={api} today={today} canWrite={canWrite} />
     </>
   );
 }
 
-function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, canWrite }: {
-  form: FormView; api: FormApi; codeApi?: CodeApi; orgApi?: OrgApi; targetApi?: TargetRuleApi; today: string; onSaved: () => void; canWrite: boolean;
+function FormEditor({ payrollEnabled, form, api, codeApi, orgApi, targetApi, today, onSaved, canWrite }: {
+  payrollEnabled: boolean; form: FormView; api: FormApi; codeApi?: CodeApi; orgApi?: OrgApi; targetApi?: TargetRuleApi; today: string; onSaved: () => void; canWrite: boolean;
 }) {
   const [name, setName] = useState(form.name);
   const [use, setUse] = useState(form.use);
@@ -187,11 +187,12 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
   }, [api, form.formId, form.currentVersion]);
 
   useEffect(() => {
+    if (!payrollEnabled) return;
     let alive = true;
     api.payItems().then((l) => { if (alive) setPayItems(l); }, () => { if (alive) setPayItems([]); });
     return () => { alive = false; };
-  }, [api]);
-  const linkWarning = payrollLinkWarning(link, fields, payItems);
+  }, [api, payrollEnabled]);
+  const linkWarning = payrollEnabled ? payrollLinkWarning(link, fields, payItems) : null;
 
   const run = async (job: () => Promise<string>, fallback: string) => {
     setBusy(true); setMsg(null);
@@ -312,22 +313,22 @@ function FormEditor({ form, api, codeApi, orgApi, targetApi, today, onSaved, can
       </Card>
 
       <Card i={5}>
-        <CardHead title="게시" sub="게시한 버전은 고칠 수 없어요. 칸·급여 연계를 바꾸면 새 버전으로 게시하고, 지난 신청서는 그때 버전으로 보여요" />
-        <div className="form-stack">
+        <CardHead title="게시" sub="게시한 버전은 고칠 수 없어요. 지난 신청서는 그때 버전으로 보여요" />
+        {payrollEnabled && <div className="form-stack">
           <h4 className="subhead">승인 후 급여 연계(최종 승인되면 급여 입력 원장에 한 줄을 쌓아요. 과세 처리는 급여항목을 따라요)</h4>
           <PayrollLinkEditor value={link} onChange={setLink} fields={fields} items={payItems} />
           {linkWarning && <p className="badge badge--amber" role="alert">{linkWarning}</p>}
-        </div>
+        </div>}
         <div className="toolbar">
           <label ref={startLabel} className="field"><span className="field__label">적용 시작일</span>
             <DateField required min={today} value={from} onChange={setFrom} />
           </label>
-          {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={publish}>새 버전 게시</button>} />}
+          {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy || (!payrollEnabled && !!link)} onClick={publish}>새 버전 게시</button>} />}
         </div>
         {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
         <ul className="form-versions" aria-label="버전">
           {versions.map((v) => (
-            <li key={v.versionId}>{v.versionNo}번째 버전 · {v.effectiveFrom}부터 · 칸 {v.fields.length}개 · {v.linkType === 'PAYROLL' ? '급여 연계' : '연계 없음'}
+            <li key={v.versionId}>{v.versionNo}번째 버전 · {v.effectiveFrom}부터 · 칸 {v.fields.length}개{payrollEnabled && (v.linkType === 'PAYROLL' ? ' · 급여 연계' : ' · 연계 없음')}
               {form.currentVersion?.versionId === v.versionId && <> <Badge tone="green">지금 쓰는 버전</Badge></>}</li>
           ))}
         </ul>
@@ -542,7 +543,7 @@ function LinkedRequests({ api, formId, canWrite }: { api: FormApi; formId: numbe
   };
   return (
     <Card i={7} className="emp-list">
-      <CardHead title="신청서 · 승인 후 취소" sub="승인 건을 취소하면 급여 연계 줄도 함께 취소·정산돼요"
+      <CardHead title="신청서 · 승인 후 취소" sub="승인 건을 취소하면 연계된 내역도 함께 취소·정산돼요"
         right={<button type="button" className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="신청서 새로 고침"><LuRefreshCw /></button>} />
       {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
       {target !== null && canWrite && (

@@ -48,7 +48,7 @@ import { HrStatsPage } from '../../pages/HrStatsPage';
 import { CertificatesPage } from '../../pages/CertificatesPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { MenusPage } from '../../pages/MenusPage';
-import { offModuleOf } from '../../nav';
+import { offModuleOf, payrollArchiveBlocked } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
 import { trialDaysLeft } from '../../api/trial';
 import { seoulToday } from '../../lib/orgTree';
@@ -148,7 +148,9 @@ export function AppShell() {
       <main key={`${data?.me.enterCd ?? ''}:${page}`} className={readOnly ? 'page page--readonly' : 'page'}>
         <ReadOnlyBanner info={readOnly} />
         <ReadOnlyCtx.Provider value={readOnly}>
-          {offMod ? <ModuleOffPage module={offMod} /> : <Page />}
+          {offMod ? <ModuleOffPage module={offMod} /> : payrollArchiveBlocked(page, data?.me.readOnlyModules)
+            ? <p className="muted">읽기 전용 기간에는 급여명세서와 확정된 급여대장만 볼 수 있어요.</p>
+            : <Page />}
         </ReadOnlyCtx.Provider>
       </main>
       <Toasts />

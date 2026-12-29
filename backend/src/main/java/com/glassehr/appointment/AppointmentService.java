@@ -114,12 +114,12 @@ public class AppointmentService {
         this.accounts = accounts;
     }
 
-    /** 휴직·복직 발령 확정 때 4대보험 휴직 처리(#493). 기존 단위 테스트처럼 주입하지 않으면 건드리지 않는다. */
-    private com.glassehr.payroll.InsuranceLeaveService insuranceLeaves;
+    /** 발령 확정 한 건(AppointmentService 가 넘긴다). originalApptId 가 있으면 취소 발령. */
+    public record AppointmentEvent(String enterCd, long empId, String type, long apptId, Long originalApptId,
+            LocalDate effectiveDate, String leaveKind, LocalDate leaveStart, LocalDate leaveEnd) {
+    }
 
-    @Autowired(required = false)
-    void setInsuranceLeaves(com.glassehr.payroll.InsuranceLeaveService insuranceLeaves) {
-        this.insuranceLeaves = insuranceLeaves;
+    public record LeaveConfirmed(AppointmentEvent appointment, String actor) {
     }
 
     @Autowired
@@ -402,12 +402,12 @@ public class AppointmentService {
             }
             accounts.reconcile(enterCd, empId);
         }
-        if (insuranceLeaves != null && (confirmedType == AppointmentType.LEAVE || confirmedType == AppointmentType.RETURN)) {
+        if (confirmedType == AppointmentType.LEAVE || confirmedType == AppointmentType.RETURN) {
             // #493: 휴직 발령이면 4대보험 휴직 처리 행(법인 설정: 자동 등록·제안·사용 안 함), 복직·취소면 종료일·취소를 맞춘다.
-            insuranceLeaves.onAppointmentConfirmed(new com.glassehr.payroll.InsuranceLeaveService.AppointmentEvent(enterCd,
+            events.publishEvent(new LeaveConfirmed(new AppointmentEvent(enterCd,
                     empId, confirmedType.name(), apptId, link.map(HrAppointmentCancel::getOriginalApptId).orElse(null),
                     a.getEffectiveDate(), a.getLeaveTypeCode(), a.getLeaveStartDate(), a.getLeaveEndDate()),
-                    "APPT:" + a.getApptNo());
+                    "APPT:" + a.getApptNo()));
         }
         events.publishEvent(WebhookEvent.of(e.getEnterCd(), WebhookEventType.APPOINTMENT_CONFIRMED, apptId, e.getEmpId()));
         return view(a);

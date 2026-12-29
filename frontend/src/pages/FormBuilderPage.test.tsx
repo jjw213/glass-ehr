@@ -211,6 +211,18 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     (l!.querySelector('input') as HTMLInputElement).click();
   });
 
+  it('급여 설정을 쓸 수 없으면 양식을 열어도 항목을 조회하거나 연계 설정을 표시하지 않는다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    const items = vi.spyOn(api, 'payItems');
+    await act(async () => {
+      root.render(<FormBuilder payrollEnabled={false} api={api} codeApi={createMockCodeApi()} orgApi={createMockOrgApi()} targetApi={createMockTargetRuleApi()} today={TODAY} />);
+    });
+    await flush();
+    expect(host.textContent).toContain('새 버전 게시');
+    expect(host.textContent).not.toContain('급여 연계');
+    expect(items).not.toHaveBeenCalled();
+  });
+
   it('급여 연계(#298): 칸 값별 항목 매핑·고정 금액으로 PAYROLL 버전을 게시한다', async () => {
     const api = createMockFormApi({ today: TODAY });
     const save = vi.spyOn(api, 'createVersion');
