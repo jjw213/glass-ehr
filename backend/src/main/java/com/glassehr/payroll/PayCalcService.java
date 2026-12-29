@@ -48,6 +48,7 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -249,6 +250,7 @@ public class PayCalcService {
         }
         Map<Long, List<LeavePeriodView>> leaves = appointments.leavePeriods(enterCd, month.atDay(1), day).stream()
                 .collect(Collectors.groupingBy(LeavePeriodView::empId));
+        List<String> parentalCodes = leaves.isEmpty() ? List.of() : store.parentalLeaveCodes(enterCd);
         // 소득세 기준일은 지급일: 간이세액표 개정 부칙(2024.2.29. 제14조·2026.2.27. 제15조)이 "시행 이후 원천징수하는 경우부터"
         // 적용하고 원천징수는 지급할 때 한다(소득세법 제134조제1항). docs/DECISIONS.md #419.
         LocalDate payDate = run.payDate();
@@ -329,7 +331,7 @@ public class PayCalcService {
                 fixedAmounts.merge(f.itemCode(), f.amount(), Long::sum);
             }
             Proration pr = carry ? Proration.full(month.lengthOfMonth())
-                    : proration(month, t, leaves.getOrDefault(t.empId(), List.of()), method, extra);
+                    : proration(month, t, leaves.getOrDefault(t.empId(), List.of()), parentalCodes, method, extra);
             Map<String, NontaxLimit> limits = new HashMap<>();
             baseLimits.forEach((kind, base) -> limits.put(kind, base.missing() || base.limitWon() == null ? base
                     : new NontaxLimit(base.limitWon(), false,
@@ -559,14 +561,15 @@ public class PayCalcService {
         Premium premium = r.premiumKind() == null ? null : Arrays.stream(Premium.values())
                 .filter(p -> p.input.name().equals(r.premiumKind())).findFirst().orElse(null);
         return new Item(r.itemCode(), r.itemName(), CalcMethod.valueOf(r.calcMethod()), r.formula(), premium,
-                r.ordinaryWage(), r.taxType(), r.nontaxKind(), r.prorate());
+                r.ordinaryWage(), r.taxType(), r.nontaxKind(), r.prorate(), r.payDuringLeave());
     }
 
     /**
      * 일할(설계 4.3, 방식은 법인 설정 PAY_PRORATION_METHOD — 1 = 달력 일수만 있음). 무급 휴직 일수는 그 달 재직 구간과 겹치는
      * 휴직 발령 기간(종료일이 없으면 복귀 예정일, 둘 다 없으면 월말까지)이다.
      */
-    private static Proration proration(YearMonth month, Target t, List<LeavePeriodView> leaves, Long method,
+    private static Proration proration(YearMonth month, Target t, List<LeavePeriodView> leaves,
+            List<String> parentalCodes, Long method,
             List<PayCalcEngine.Warning> warnings) {
         if (method == null || method != 1L) {
             warnings.add(new PayCalcEngine.Warning(null, "PRORATION_METHOD_UNKNOWN",
@@ -577,20 +580,28 @@ public class PayCalcService {
         LocalDate last = month.atEndOfMonth();
         LocalDate from = t.hireDate() != null && t.hireDate().isAfter(first) ? t.hireDate() : first;
         LocalDate to = t.retireDate() != null && t.retireDate().isBefore(last) ? t.retireDate() : last;
-        boolean[] off = new boolean[month.lengthOfMonth() + 1];
+        // #494 육아휴직은 무급. 다른 처리방식은 유급 여부가 없어 기존 일할 대상만 종전대로 계산한다.
+        BitSet off = new BitSet();
+        BitSet unpaid = new BitSet();
         for (LeavePeriodView l : leaves) {
             LocalDate end = l.endDate() != null ? l.endDate() : l.plannedEndDate();
             LocalDate s = l.startDate().isAfter(from) ? l.startDate() : from;
             LocalDate e = end == null || end.isAfter(to) ? to : end;
-            for (LocalDate d = s; !d.isAfter(e); d = d.plusDays(1)) {
-                off[d.getDayOfMonth()] = true;
+            if (s.isAfter(e)) continue;
+            off.set(s.getDayOfMonth(), e.getDayOfMonth() + 1);
+            if (l.leaveTypeCode() != null && parentalCodes.contains(l.leaveTypeCode())) {
+                unpaid.set(s.getDayOfMonth(), e.getDayOfMonth() + 1);
             }
         }
-        int unpaid = 0;
-        for (boolean b : off) {
-            unpaid += b ? 1 : 0;
+        if (off.cardinality() != unpaid.cardinality()) {
+            warnings.add(new PayCalcEngine.Warning(null, "LEAVE_PAY_UNKNOWN",
+                    "휴직 유형의 유급 여부 확인 필요. 미확인 기간은 일할 대상 항목에서만 제외했어요"));
         }
-        return Proration.calendarDays(month, t.hireDate(), t.retireDate(), unpaid);
+        if (unpaid.cardinality() == month.lengthOfMonth()) {
+            warnings.add(new PayCalcEngine.Warning(null, "UNPAID_LEAVE_MONTH", "휴직(무급)"));
+        }
+        return Proration.calendarDays(month, t.hireDate(), t.retireDate(), unpaid.cardinality(),
+                off.cardinality() - unpaid.cardinality());
     }
 
     private long used(String enterCd, long empId, String kind, long runId, YearMonth month, String period) {

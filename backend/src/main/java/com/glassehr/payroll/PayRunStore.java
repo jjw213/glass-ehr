@@ -204,6 +204,28 @@ public class PayRunStore {
         return d == null ? null : d.toLocalDate();
     }
 
+    record LeaveCharge(long empId, String insurance, LocalDate start, LocalDate end) {
+        boolean covers(LocalDate day) {
+            return start != null && !day.isBefore(start) && (end == null || !day.isAfter(end));
+        }
+    }
+
+    /** 정산분만 있는 행은 제외한다. 장기요양은 건강보험 휴직 처리 기간을 공유한다(V154). */
+    List<LeaveCharge> leaveCharges(String enterCd, long runId, YearMonth month) {
+        return jdbc.query("""
+                SELECT i.emp_id, i.insurance, l.start_date, l.end_date
+                FROM pay_result_insurance i
+                JOIN pay_run_target t ON t.enter_cd = i.enter_cd AND t.run_id = i.run_id AND t.emp_id = i.emp_id
+                LEFT JOIN pay_insurance_leave l ON l.enter_cd = i.enter_cd AND l.emp_id = i.emp_id
+                    AND l.insurance = CASE WHEN i.insurance = 'LONG_TERM_CARE' THEN 'HEALTH' ELSE i.insurance END
+                    AND l.status = 'ACTIVE' AND l.start_date <= ? AND (l.end_date IS NULL OR l.end_date >= ?)
+                WHERE i.enter_cd = ? AND i.run_id = ? AND t.on_leave_yn = 'Y'
+                    AND i.premium > 0 AND i.employee_amount > 0 AND i.insurance <> 'INDUSTRIAL_ACCIDENT'
+                """, (rs, i) -> new LeaveCharge(rs.getLong(1), rs.getString(2), toLocalDate(rs.getDate(3)),
+                toLocalDate(rs.getDate(4))), Date.valueOf(month.atEndOfMonth()), Date.valueOf(month.atDay(1)),
+                enterCd, runId);
+    }
+
     /** 이 차수에 계산 결과(pay_result)가 하나라도 있는지. */
     public boolean hasResults(String enterCd, long runId) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_result WHERE enter_cd = ? AND run_id = ? AND ROWNUM = 1",

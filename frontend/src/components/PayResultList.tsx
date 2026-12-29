@@ -35,7 +35,9 @@ export function PayResultList({ results, targets, showNotes }: { results: CalcEm
               return (
                 <Fragment key={r.empId}>
                 <tr>
-                  <td className="table__main">{nameOf(r.empId)} <span className="muted sm">{who(r.empId)?.empNo ?? ''}</span></td>
+                  <td className="table__main">{nameOf(r.empId)} <span className="muted sm">{who(r.empId)?.empNo ?? ''}</span>
+                    {r.warnings.some((w) => w.code === 'UNPAID_LEAVE_MONTH') && <> <Badge>휴직(무급)</Badge></>}
+                  </td>
                   <td data-label="지급 합계">{won(r.gross)}</td>
                   <td data-label="공제 합계">{won(n.deduction)}{n.taxMissing && <> <Badge tone="amber">세액 미계산</Badge></>}</td>
                   <td data-label="실지급액"><strong>{won(n.net)}</strong></td>

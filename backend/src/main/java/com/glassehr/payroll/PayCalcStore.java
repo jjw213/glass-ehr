@@ -1,5 +1,6 @@
 package com.glassehr.payroll;
 
+import com.glassehr.code.CodeGroups;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -19,6 +20,11 @@ public class PayCalcStore {
 
     public PayCalcStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    public List<String> parentalLeaveCodes(String enterCd) {
+        return jdbc.queryForList("SELECT code FROM common_code WHERE enter_cd = ? AND group_code = ? AND process_type = ?",
+                String.class, enterCd, CodeGroups.LEAVE_OF_ABSENCE_TYPE, InsuranceLeaveService.PARENTAL);
     }
 
     public record ResultRow(long empId, long gross, long taxable, long nontax, int warningCount, long calcVersion,

@@ -268,7 +268,23 @@ class PayCalcServiceTest {
         service.calculate(user, 1L);
 
         // 2,508,000 × 20 / 30 = 1,672,000
-        assertThat(amount(saved(), "BASE")).isEqualTo(1_672_000L);
+        PayCalcEngine.Result result = saved();
+        assertThat(amount(result, "BASE")).isEqualTo(1_672_000L);
+        assertThat(result.warnings()).anyMatch(w -> w.code().equals("LEAVE_PAY_UNKNOWN"));
+    }
+
+    @Test
+    void 육아휴직_처리방식으로_월전체_무급을_표시하고_겹친_날은_한번만_뺀다() {
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
+        when(store.parentalLeaveCodes(ENTER)).thenReturn(List.of("CUSTOM"));
+        when(appointments.leavePeriods(eq(ENTER), any(), any())).thenReturn(List.of(
+                new LeavePeriodView(10L, 5L, LocalDate.of(2026, 10, 29), null, LocalDate.of(2026, 11, 15),
+                        null, null, "CUSTOM"),
+                new LeavePeriodView(10L, 6L, LocalDate.of(2026, 11, 15), null, null, null, null, "CUSTOM")));
+        service.calculate(user, 1L);
+        PayCalcEngine.Result result = saved();
+        assertThat(amount(result, "BASE")).isZero();
+        assertThat(result.warnings()).anyMatch(w -> w.code().equals("UNPAID_LEAVE_MONTH") && w.note());
     }
 
     @Test
