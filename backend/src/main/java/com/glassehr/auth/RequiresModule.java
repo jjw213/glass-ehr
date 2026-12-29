@@ -17,4 +17,9 @@ public @interface RequiresModule {
 
     /** 모듈 ID(TenantModules 상수). */
     String value();
+
+    /** 급여 해지 뒤에도 허용하는 확정 대장·본인 명세서 조회(#431). */
+    boolean payrollArchive() default false;
+
+    String ARCHIVE_ONLY = "glass.payrollArchiveOnly";
 }

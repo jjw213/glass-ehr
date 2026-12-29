@@ -418,4 +418,60 @@ class PayLedgerServiceTest {
         return new Emp(empId, "E00" + empId, name, null, null, null, "S1", "가짜사업장", 10L, "확정부서", null, null,
                 null, null, null, null, gross, gross, 0, deduction, gross - deduction, 0);
     }
+
+    @Test
+    void 해지_뒤에는_진행중이거나_확정본이_없는_차수를_조회하지_않는다() {
+        for (String stage : List.of("INPUT", "CALCULATED", "CONFIRMED")) {
+            when(runs.find(ENTER, 7L)).thenReturn(Optional.of(run(stage)));
+            assertThatThrownBy(() -> service.ledger(user, 7L, null, null, true))
+                    .isInstanceOf(PayrollInputException.class);
+        }
+        verifyNoInteractions(calc);
+    }
+
+    @Test
+    void 기간별_암호_zip에는_확정대장과_공개_pdf만_있고_대상별_기록을_남긴다() throws Exception {
+        var runService = mock(PayRunService.class);
+        var audit = mock(com.glassehr.auth.PrivacyAccessLogger.class);
+        var published = mock(PaySlipStore.class);
+        var docs = mock(com.glassehr.document.DocumentService.class);
+        var slips = new PaySlipService(runs, store, published, docs, null, null);
+        var controller = new PayArchiveController(runService, service, slips, audit);
+        YearMonth month = YearMonth.from(PAY_DATE);
+        when(runService.list(user, month, month)).thenReturn(List.of(run("INPUT"), run("PAID")));
+        when(runs.find(ENTER, 7L)).thenReturn(Optional.of(run("PAID")));
+        when(store.latest(ENTER, 7L)).thenReturn(Optional.of(head(7L, 1)));
+        when(store.emps(ENTER, 7L, 1)).thenReturn(List.of(snapEmp(1, "=가짜&이름", 0, 0)));
+        var at = LocalDateTime.of(2000, 1, 1, 0, 0);
+        when(published.find(ENTER, 7L)).thenReturn(Optional.of(new PaySlipStore.Publish(7, 1, at, "pay1", at, null, null)));
+        byte[] pdf = "%PDF-test".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        when(docs.renderUnstored(eq(ENTER), eq(com.glassehr.document.DocKind.PAYSLIP), any(), any(), any()))
+                .thenReturn(pdf);
+        var response = controller.archive(month, month, user);
+        var bytes = new java.io.ByteArrayOutputStream();
+        response.getBody().writeTo(bytes);
+        try (var in = new net.lingala.zip4j.io.inputstream.ZipInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray()),
+                response.getHeaders().getFirst("X-Archive-Password").toCharArray())) {
+            var file = in.getNextEntry();
+            assertThat(file.isEncrypted()).isTrue();
+            assertThat(file.getFileName()).isEqualTo("2099-03/7/ledger.xlsx");
+            try (var xlsx = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(in.readAllBytes()))) {
+                String sheet = "";
+                for (var part = xlsx.getNextEntry(); part != null; part = xlsx.getNextEntry()) {
+                    if (part.getName().equals("xl/worksheets/sheet1.xml")) {
+                        sheet = new String(xlsx.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    }
+                }
+                assertThat(sheet).contains("사업장", "=가짜&amp;이름", "합계").doesNotContain("<f>");
+            }
+            assertThat(in.getNextEntry().getFileName()).isEqualTo("2099-03/7/payslip-1.pdf");
+            assertThat(in.readAllBytes()).isEqualTo(pdf);
+            assertThat(in.getNextEntry()).isNull();
+        }
+        verify(audit).logEach(user, List.of(1L), com.glassehr.auth.PrivacyAccessLog.Item.PAY_INFO,
+                com.glassehr.auth.PrivacyAccessLog.Action.DOWNLOAD, "/api/pay-runs/archive/7");
+        verify(published, never()).recordView(any(), anyLong(), org.mockito.ArgumentMatchers.anyInt(), anyLong(), any());
+        when(published.find(ENTER, 7L)).thenReturn(Optional.of(new PaySlipStore.Publish(7, 1, at, "pay1", at, "pay1", at)));
+        slips.exportPublished(user, 7, 1, (id, data) -> org.junit.jupiter.api.Assertions.fail("취소한 명세서"));
+    }
 }

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, createMockPayRunApi, monthEnd, validatePayRun, autoRunName, type PayRunSave } from '../api/payRuns';
 import { payslipApi, type SlipStatus } from '../api/payslips';
 import { navGroupsFor } from '../nav';
+import { ReadOnlyCtx } from '../state/readOnly';
 import { PayRunManager } from './PayRunsPage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,6 +50,25 @@ describe('PayRunManager', () => {
   let root: Root;
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+
+  it('읽기 전용에서는 설정·차수 상세 없이 대장과 ZIP만 연다', async () => {
+    const api = createMockPayRunApi();
+    const setting = vi.spyOn(api, 'setting');
+    const ledger = vi.spyOn(api, 'ledger');
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    vi.spyOn(api, 'list').mockResolvedValue([{ ...run, targetRule: null, stage: 'PAID' }]);
+    act(() => root.render(<ReadOnlyCtx.Provider value={{ module: 'payroll', until: '2099-05-01' }}>
+      <PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />
+    </ReadOnlyCtx.Provider>));
+    await flush();
+    expect(setting).not.toHaveBeenCalled();
+    expect(button(host, '신규 차수')).toBeUndefined();
+    expect(button(host, '기간별 ZIP 내려받기')).toBeDefined();
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    expect(ledger).toHaveBeenCalledWith(run.runId, {});
+    expect(button(host, '계산하기')).toBeUndefined();
+  });
 
   it('시작 월을 정하기 전에는 차수를 만들 수 없고, 정하면 한 달에 두 차수를 만든다', async () => {
     const api = createMockPayRunApi();
