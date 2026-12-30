@@ -8,7 +8,7 @@ import java.util.List;
  * 학교·자격·은행 이름도 모두 지어낸 값이다(실존 인물·기관 아님). 주민등록번호 같은 고유식별정보는 넣지 않는다.
  * 금액은 시연용 값이며 법정 수치가 아니다(최저임금·보험 상하한 등은 계산할 때 legal_rate 로 검사된다).
  */
-final class DemoDataSet {
+public final class DemoDataSet {
 
     private DemoDataSet() {
     }
@@ -21,16 +21,23 @@ final class DemoDataSet {
      * 발령 이력 한 건. kind: PROMOTION(직급)·TRANSFER(전보)·TITLE(직책)·LEAVE(휴직)·RETIRE(퇴직).
      * value: 직급·부서 code·직책 code·휴직 유형·퇴직 사유. until: 휴직 종료 예정일.
      */
-    record Event(String kind, LocalDate date, String value, String reason, LocalDate until) {
+    public record Event(String kind, LocalDate date, String value, String reason, LocalDate until) {
     }
 
     /**
      * 사원. 입사 때 부서·직급·직책(hireTitle 은 비면 직책 없음)과 그 뒤 발령 이력. empType: REGULAR·FIXED_TERM·PART_TIME.
      * annual: 연봉(원, 0 이면 시급 hourly 사용). family/child: 공제대상 가족 수·자녀 수(본인 포함 가족 수).
      */
-    record Emp(String name, String gender, LocalDate birth, String job, String family, String empType, int weeklyMin,
+    public record Emp(String name, String gender, LocalDate birth, String job, String family, String empType, int weeklyMin,
             LocalDate hire, String dept, String hireGrade, String hireTitle, List<Event> events, long annual, long hourly,
             int familyCount, int childCount, String login, String role) {
+        public int index() {
+            return EMPS.indexOf(this);
+        }
+
+        public String bankCode() {
+            return BANKS.get(index() % BANKS.size())[0];
+        }
     }
 
     record Family(String relation, String name, LocalDate birth, boolean live, boolean support) {

@@ -31,16 +31,6 @@ import com.glassehr.form.FormService;
 import com.glassehr.ops.DemoDataSet.Dept;
 import com.glassehr.ops.DemoDataSet.Emp;
 import com.glassehr.ops.DemoDataSet.Event;
-import com.glassehr.payroll.PayEmpAccountService;
-import com.glassehr.payroll.PayEmpAccountService.AccountRequest;
-import com.glassehr.payroll.PayEmpInfoService;
-import com.glassehr.payroll.PayEmpInfoService.FixedItemRequest;
-import com.glassehr.payroll.PayEmpInfoService.InsuranceRequest;
-import com.glassehr.payroll.PayEmpInfoService.TaxFamilyRequest;
-import com.glassehr.payroll.PayEmpInfoService.WageRequest;
-import com.glassehr.payroll.PayItemService;
-import com.glassehr.payroll.PayItemService.SaveRequest;
-import com.glassehr.payroll.PayItemStore;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -120,14 +110,17 @@ public class DemoDataService {
         }
     }
 
+    public interface PayrollSeed {
+        String payItems(AuthUser user, LocalDate today);
+        String payInfo(AuthUser user, Emp employee, long empId);
+    }
+
     private final JdbcTemplate jdbc;
     private final TenantDataTables tables;
     private final TransactionTemplate tx;
     private final AppointmentService appointments;
     private final EmpNoRuleService empNoRules;
-    private final PayEmpInfoService payInfo;
-    private final PayEmpAccountService accounts;
-    private final PayItemService payItems;
+    private final PayrollSeed payroll;
     private final WorkPatternService patterns;
     private final HolidayService holidayService;
     private final WorkHoursService workHours;
@@ -139,8 +132,8 @@ public class DemoDataService {
 
     @Autowired
     public DemoDataService(JdbcTemplate jdbc, TenantDataTables tables, PlatformTransactionManager txm,
-            AppointmentService appointments, EmpNoRuleService empNoRules, PayEmpInfoService payInfo,
-            PayEmpAccountService accounts, PayItemService payItems, WorkPatternService patterns,
+            AppointmentService appointments, EmpNoRuleService empNoRules, PayrollSeed payroll,
+            WorkPatternService patterns,
             WorkHoursService workHours, HolidayService holidayService, FormService forms, OpsAudit audit, AccountAutoService accountAuto,
             @Value("${glassehr.auth.demo-password:}") String demoPassword) {
         this.jdbc = jdbc;
@@ -148,9 +141,7 @@ public class DemoDataService {
         this.tx = new TransactionTemplate(txm);
         this.appointments = appointments;
         this.empNoRules = empNoRules;
-        this.payInfo = payInfo;
-        this.accounts = accounts;
-        this.payItems = payItems;
+        this.payroll = payroll;
         this.patterns = patterns;
         this.workHours = workHours;
         this.holidayService = holidayService;
@@ -359,10 +350,10 @@ public class DemoDataService {
             });
             step("부서장", this::heads);
             step("가족·학력·자격", this::records);
-            step("급여항목", this::payItems);
+            step("급여항목", () -> payroll.payItems(user, today));
             for (Emp e : DemoDataSet.EMPS) {
                 if (empIds.containsKey(e.name())) {
-                    step("급여 정보 " + e.name(), () -> payInfo(e));
+                    step("급여 정보 " + e.name(), () -> payroll.payInfo(user, e, empIds.get(e.name())));
                 }
             }
             step("근무유형 배정", this::workPatterns);
@@ -419,7 +410,7 @@ public class DemoDataService {
         }
 
         String employee(Emp e) {
-            int idx = DemoDataSet.EMPS.indexOf(e);
+            int idx = e.index();
             String address = DemoDataSet.STREETS[idx % DemoDataSet.STREETS.length] + " " + (10 + idx * 7) + " "
                     + (101 + idx) + "호";
             LocalDate cStart = "FIXED_TERM".equals(e.empType()) ? e.hire() : null;
@@ -507,115 +498,6 @@ public class DemoDataService {
             return Date.valueOf(java.time.YearMonth.parse(s).atDay(1));
         }
 
-        boolean itemMissing(String code) {
-            Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM pay_item WHERE enter_cd = ? AND item_code = ?",
-                    Integer.class, enterCd, code);
-            return n == null || n == 0;
-        }
-
-        boolean sameCalculation(PayItemStore.Row row, SaveRequest request) {
-            if (!row.use() || !row.covers(today) || !"PAY".equals(row.itemKind())
-                    || !row.calcMethod().equals(request.calcMethod())) {
-                return false;
-            }
-            return "WAGE".equals(row.calcMethod())
-                    || ("PREMIUM".equals(row.calcMethod()) && row.premiumKind().equals(request.premiumKind()));
-        }
-
-        String payItems() {
-            LocalDate from = LocalDate.of(2015, 1, 1);
-            List<SaveRequest> items = List.of(
-                    new SaveRequest("BASE_PAY", "기본급", "PAY", "TAXABLE", null, true, true, true, true, from, null,
-                            "WAGE", null, null, true),
-                    new SaveRequest("TITLE_ALLOW", "직책수당", "PAY", "TAXABLE", null, true, true, true, true, from, null,
-                            "FIXED", null, null, true),
-                    new SaveRequest("MEAL_ALLOW", "식대", "PAY", "NONTAX", "MEAL", false, false, true, true, from, null,
-                            "FIXED", null, null, true),
-                    new SaveRequest("CAR_ALLOW", "자가운전보조금", "PAY", "NONTAX", "CAR_ALLOWANCE", false, false, true, true,
-                            from, null, "FIXED", null, null, true),
-                    new SaveRequest("OT_PAY", "연장근로수당", "PAY", "TAXABLE", null, true, false, true, true, from, null,
-                            "PREMIUM", null, "OVERTIME_MIN", false),
-                    new SaveRequest("NIGHT_PAY", "야간근로수당", "PAY", "TAXABLE", null, true, false, true, true, from, null,
-                            "PREMIUM", null, "NIGHT_MIN", false),
-                    new SaveRequest("HOLIDAY_PAY", "휴일근로수당", "PAY", "TAXABLE", null, true, false, true, true, from, null,
-                            "PREMIUM", null, "HOLIDAY_MIN", false),
-                    new SaveRequest("BONUS", "상여금", "PAY", "TAXABLE", null, true, false, true, true, from, null),
-                    new SaveRequest("UNION_FEE", "노동조합비", "DEDUCT", null, null, false, false, false, true, from, null),
-                    new SaveRequest("CLUB_FEE", "사내 동호회비", "DEDUCT", null, null, false, false, false, true, from, null));
-            List<String> added = new ArrayList<>();
-            List<String> failed = new ArrayList<>();
-            List<String> kinds = jdbc.queryForList("SELECT kind_code FROM payroll_nontax_kind", String.class);
-            List<String> missing = new ArrayList<>();
-            var existing = payItems.list(user);
-            for (SaveRequest r : items) {
-                // payroll_demo_seed.sql 등에서 다른 코드로 등록한 임금·가산수당도 한 번만 계산한다.
-                if (existing.stream().anyMatch(row -> row.itemCode().equals(r.itemCode()) || sameCalculation(row, r))) {
-                    continue;
-                }
-                if (r.nontaxKind() != null && !kinds.contains(r.nontaxKind())) {
-                    missing.add(r.itemName());
-                    continue;
-                }
-                try {
-                    payItems.create(user, r);
-                    added.add(r.itemName());
-                } catch (RuntimeException ex) {
-                    failed.add(r.itemName() + "(" + ex.getMessage() + ")");
-                }
-            }
-            return "추가 " + added + (missing.isEmpty() ? "" : " · 비과세 종류 미등록으로 제외 " + missing)
-                    + (failed.isEmpty() ? "" : " · 실패 " + failed);
-        }
-
-        String payInfo(Emp e) {
-            long empId = empIds.get(e.name());
-            LocalDate from = e.hire();
-            String status = jdbc.queryForObject("SELECT NVL(emp_status, 'ACTIVE') FROM employee WHERE enter_cd = ? AND emp_id = ?",
-                    String.class, enterCd, empId);
-            if (e.annual() > 0) {
-                payInfo.createWage(enterCd, ACTOR, empId, new WageRequest("ANNUAL", e.annual(), from, null, "입사 연봉 계약", null));
-            } else {
-                payInfo.createWage(enterCd, ACTOR, empId, new WageRequest("HOURLY", e.hourly(), from, null, "입사 시급 계약", null));
-            }
-            payInfo.createTaxFamily(enterCd, ACTOR, empId, new TaxFamilyRequest(e.familyCount(), e.childCount(), null, from, null));
-            int idx = DemoDataSet.EMPS.indexOf(e);
-            String[] bank = DemoDataSet.BANKS.get(idx % DemoDataSet.BANKS.size());
-            String no = String.format("%03d-%04d-%04d", 100 + idx * 13 % 900, 1000 + idx * 377 % 9000, 2000 + idx * 911 % 8000);
-            accounts.create(enterCd, ACTOR, empId, new AccountRequest(bank[0], no, e.name(), from, null));
-            long monthly = e.annual() > 0 ? e.annual() / 12 : e.hourly() * e.weeklyMin() / 60 * 4;
-            List<String> ins = new ArrayList<>(List.of("NATIONAL_PENSION", "HEALTH", "LONG_TERM_CARE", "EMPLOYMENT",
-                    "INDUSTRIAL_ACCIDENT"));
-            for (String k : ins) {
-                boolean base = "NATIONAL_PENSION".equals(k) || "HEALTH".equals(k);
-                payInfo.createInsurance(user, empId, new InsuranceRequest(k, "ACQUIRED", base ? monthly / 1000 * 1000 : null,
-                        from, from, null, "입사 취득"));
-            }
-            List<String> fixed = new ArrayList<>();
-            if (e.hireTitle() != null && !"MEMBER".equals(finalTitle(e))) {
-                fixed.add("TITLE_ALLOW");
-                payInfo.createFixedItem(user, empId, new FixedItemRequest("TITLE_ALLOW", 300_000L, from, null));
-            }
-            if (e.annual() > 0 && !itemMissing("MEAL_ALLOW")) {
-                payInfo.createFixedItem(user, empId, new FixedItemRequest("MEAL_ALLOW", 200_000L, from, null));
-                fixed.add("MEAL_ALLOW");
-            }
-            if ("SALES".equals(e.family()) && e.annual() > 0 && !itemMissing("CAR_ALLOW")) {
-                payInfo.createFixedItem(user, empId, new FixedItemRequest("CAR_ALLOW", 200_000L, from, null));
-                fixed.add("CAR_ALLOW");
-            }
-            return "임금·공제가족·계좌·보험 5종" + (fixed.isEmpty() ? "" : "·고정수당 " + fixed) + ("RETIRED".equals(status) ? " (퇴직자)" : "");
-        }
-
-        String finalTitle(Emp e) {
-            String t = e.hireTitle();
-            for (Event ev : e.events()) {
-                if ("TITLE".equals(ev.kind())) {
-                    t = ev.value();
-                }
-            }
-            return t;
-        }
-
         String workPatterns() {
             Map<Integer, WorkPatternView> byMinutes = new LinkedHashMap<>();
             Set<String> codes = new HashSet<>();
@@ -664,7 +546,7 @@ public class DemoDataService {
                 if (pattern == null || !punchable(e)) {
                     continue;
                 }
-                int idx = DemoDataSet.EMPS.indexOf(e);
+                int idx = e.index();
                 LocalDate leaveFrom = e.events().stream().filter(ev -> "LEAVE".equals(ev.kind())).map(Event::date)
                         .findFirst().orElse(null);
                 for (LocalDate day = today.minusDays(PUNCH_DAYS); day.isBefore(today); day = day.plusDays(1)) {
