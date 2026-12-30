@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -140,13 +141,16 @@ public class PayEmpInfoService {
     public Wage createWage(String enterCd, String actor, long empId, WageRequest req) {
         lockEmp(enterCd, empId);
         Wage w = checkWage(enterCd, empId, req);
+        for (Wage c : closeBefore(w, store.wages(enterCd, empId), x -> true, PayEmpInfoService::wageTo, "임금")) {
+            store.updateWage(enterCd, c, actor);
+        }
         return store.wage(enterCd, store.insertWage(enterCd, w, actor)).orElseThrow();
     }
 
-    /** 저장 전 검사(형식·겹침). 가져오기 미리보기도 쓴다. */
+    /** 저장 전 검사(형식·겹침, 앞 이력은 새 시작일 전날로 닫은 뒤 기준). 가져오기 미리보기도 쓴다. */
     Wage checkWage(String enterCd, long empId, WageRequest req) {
         Wage w = validWage(0L, empId, req);
-        noOverlap(w, store.wages(enterCd, empId), x -> true, "임금");
+        closeBefore(w, store.wages(enterCd, empId), x -> true, PayEmpInfoService::wageTo, "임금");
         return w;
     }
 
@@ -167,7 +171,10 @@ public class PayEmpInfoService {
     public FixedItem createFixedItem(AuthUser user, long empId, FixedItemRequest req) {
         String enterCd = lockEmp(user, empId);
         FixedItem f = validFixed(enterCd, 0L, empId, req);
-        noOverlap(f, store.fixedItems(enterCd, empId), x -> x.itemCode().equals(f.itemCode()), "같은 고정 수당");
+        for (FixedItem c : closeBefore(f, store.fixedItems(enterCd, empId), x -> x.itemCode().equals(f.itemCode()),
+                (x, to) -> new FixedItem(x.id(), x.empId(), x.itemCode(), x.amount(), x.effectiveFrom(), to), "같은 고정 수당")) {
+            store.updateFixedItem(enterCd, c, user.loginId());
+        }
         return store.fixedItem(enterCd, store.insertFixedItem(enterCd, f, user.loginId())).orElseThrow();
     }
 
@@ -194,12 +201,16 @@ public class PayEmpInfoService {
     public TaxFamily createTaxFamily(String enterCd, String actor, long empId, TaxFamilyRequest req) {
         lockEmp(enterCd, empId);
         TaxFamily t = checkTaxFamily(enterCd, empId, req);
+        for (TaxFamily c : closeBefore(t, store.taxFamilies(enterCd, empId), x -> true, PayEmpInfoService::taxTo,
+                "공제대상 가족 수")) {
+            store.updateTaxFamily(enterCd, c, actor);
+        }
         return store.taxFamily(enterCd, store.insertTaxFamily(enterCd, t, actor)).orElseThrow();
     }
 
     TaxFamily checkTaxFamily(String enterCd, long empId, TaxFamilyRequest req) {
         TaxFamily t = validTax(0L, empId, req);
-        noOverlap(t, store.taxFamilies(enterCd, empId), x -> true, "공제대상 가족 수");
+        closeBefore(t, store.taxFamilies(enterCd, empId), x -> true, PayEmpInfoService::taxTo, "공제대상 가족 수");
         return t;
     }
 
@@ -218,10 +229,7 @@ public class PayEmpInfoService {
 
     @Transactional
     public Insurance createInsurance(AuthUser user, long empId, InsuranceRequest req) {
-        String enterCd = lockEmp(user, empId);
-        Insurance i = validInsurance(0L, empId, req);
-        noOverlap(i, store.insurances(enterCd, empId), x -> x.insurance().equals(i.insurance()), "같은 보험");
-        return store.insurance(enterCd, store.insertInsurance(enterCd, i, user.loginId())).orElseThrow();
+        return applyInsurancePlan(user.enterCd(), user.loginId(), empId, req);   // 앞 이력은 새 시작일 전날로 닫는다(2026-12-30)
     }
 
     /** 보수월액 일괄 업로드 계획: 새 이력과, 시작이 앞선 같은 보험의 열린 이력이 있으면 새 시작일 전날로 닫은 모습. */
@@ -234,7 +242,8 @@ public class PayEmpInfoService {
         List<Insurance> same = store.insurances(enterCd, empId).stream()
                 .filter(x -> x.insurance().equals(i.insurance())).toList();
         Insurance close = same.stream()
-                .filter(x -> x.effectiveTo() == null && x.effectiveFrom().isBefore(i.effectiveFrom())).findFirst()
+                .filter(x -> x.effectiveFrom().isBefore(i.effectiveFrom())
+                        && (x.effectiveTo() == null || !x.effectiveTo().isBefore(i.effectiveFrom()))).findFirst()
                 .map(x -> new Insurance(x.id(), x.empId(), x.insurance(), x.status(), x.baseAmount(), x.eventDate(),
                         x.effectiveFrom(), i.effectiveFrom().minusDays(1), x.reason()))
                 .orElse(null);
@@ -318,6 +327,40 @@ public class PayEmpInfoService {
                         + (o.effectiveTo() == null ? "" : o.effectiveTo()) + ")과 겹쳐요");
             }
         }
+    }
+
+    /**
+     * 새 적용 기간을 넣을 때(2026-12-30 사용자 결정): 같은 종류 이력 중 시작이 앞서고 새 시작일까지 이어지는 것은
+     * 새 시작일 전날로 닫는다. 닫은 뒤 기준으로 겹침을 검사하고(시작이 같거나 뒤인 이력과 겹치면 409), 닫을 이력을 돌려준다.
+     */
+    static <T extends Period> List<T> closeBefore(T row, List<T> existing, Predicate<T> sameKind,
+            BiFunction<T, LocalDate, T> withTo, String label) {
+        LocalDate end = row.effectiveFrom().minusDays(1);
+        List<T> close = new ArrayList<>();
+        List<T> after = new ArrayList<>();
+        for (T o : existing) {
+            if (!sameKind.test(o)) {
+                continue;
+            }
+            boolean reaches = o.effectiveTo() == null || !o.effectiveTo().isBefore(row.effectiveFrom());
+            if (o.effectiveFrom().isBefore(row.effectiveFrom()) && reaches) {
+                T c = withTo.apply(o, end);
+                close.add(c);
+                after.add(c);
+            } else {
+                after.add(o);
+            }
+        }
+        noOverlap(row, after, x -> true, label);
+        return close;
+    }
+
+    static Wage wageTo(Wage x, LocalDate to) {
+        return new Wage(x.id(), x.empId(), x.wageType(), x.amount(), x.effectiveFrom(), to, x.reason(), x.sourceRef());
+    }
+
+    static TaxFamily taxTo(TaxFamily x, LocalDate to) {
+        return new TaxFamily(x.id(), x.empId(), x.familyCount(), x.childCount(), x.withholdingRatio(), x.effectiveFrom(), to);
     }
 
     static void period(LocalDate from, LocalDate to) {

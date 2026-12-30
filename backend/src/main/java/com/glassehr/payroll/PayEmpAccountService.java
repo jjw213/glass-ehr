@@ -71,6 +71,9 @@ public class PayEmpAccountService implements TenantKeyedData {
     public Account create(String enterCd, String actor, long empId, AccountRequest req) {
         info.lockEmp(enterCd, empId);
         Account a = check(enterCd, empId, req);
+        for (Account c : closeBefore(enterCd, empId, a)) {
+            store.updateAccount(enterCd, c, null, null, actor);   // 앞 계좌는 번호 그대로, 새 시작일 전날로 닫음(2026-12-30)
+        }
         String tenantId = keys.tenantOf(enterCd);
         keys.lockTenant(tenantId);
         TenantRrnKeys.DataKey key = keys.current(tenantId);
@@ -81,8 +84,14 @@ public class PayEmpAccountService implements TenantKeyedData {
     /** 저장 전 검사(형식·은행 코드·겹침). 가져오기 미리보기도 쓴다. */
     Account check(String enterCd, long empId, AccountRequest req) {
         Account a = valid(enterCd, 0L, empId, req, true);
-        PayEmpInfoService.noOverlap(a, store.accounts(enterCd, empId), x -> true, "지급 계좌");
+        closeBefore(enterCd, empId, a);
         return a;
+    }
+
+    private List<Account> closeBefore(String enterCd, long empId, Account a) {
+        return PayEmpInfoService.closeBefore(a, store.accounts(enterCd, empId), x -> true,
+                (x, to) -> new Account(x.id(), x.empId(), x.bankCode(), x.accountNoMasked(), x.holderName(),
+                        x.effectiveFrom(), to), "지급 계좌");
     }
 
     @Transactional
