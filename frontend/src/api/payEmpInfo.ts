@@ -124,6 +124,12 @@ export const httpPayEmpInfoApi: PayEmpInfoApi = {
 };
 
 const covers = (p: Period, day: string) => p.effectiveFrom <= day && (p.effectiveTo == null || day <= p.effectiveTo);
+const dayBefore = (day: string) => {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+};
+
 const overlaps = (a: Period, b: Period) =>
   !(a.effectiveTo != null && a.effectiveTo < b.effectiveFrom) && !(b.effectiveTo != null && b.effectiveTo < a.effectiveFrom);
 
@@ -169,8 +175,12 @@ export function createMockPayEmpInfoApi(): PayEmpInfoApi {
       if (err) throw new ApiError(400, err);
       const same = (r: Record<string, unknown>) => (kind === 'fixed-items' ? r.itemCode === (req as FixedItemSave).itemCode
         : kind === 'insurances' ? r.insurance === (req as InsuranceSave).insurance : true);
-      const clash = rows[kind].find((r) => r.empId === empId && same(r) && overlaps(r, req));
+      // 앞 이력이 새 시작일까지 이어지면 새 시작일 전날로 닫는다(서버와 같은 규칙, 2026-12-30)
+      const mine = rows[kind].filter((r) => r.empId === empId && same(r));
+      const reaches = (r: Period) => r.effectiveFrom < req.effectiveFrom && (r.effectiveTo == null || r.effectiveTo >= req.effectiveFrom);
+      const clash = mine.find((r) => !reaches(r) && overlaps(r, req));
       if (clash) throw new ApiError(409, `다른 적용 기간(${clash.effectiveFrom}~${clash.effectiveTo ?? ''})과 겹쳐요`);
+      mine.filter(reaches).forEach((r) => { r.effectiveTo = dayBefore(req.effectiveFrom); });
       const id = seq++;
       if (kind === 'accounts') {
         const { accountNo, ...rest } = req as AccountSave;

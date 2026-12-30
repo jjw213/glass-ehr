@@ -48,6 +48,8 @@ public class InsuranceReportService {
     }
 
     // 휴직은 #493의 모드·수정 우선·취소 처리가 끝난 행만 사용한다. 최초 임금 등록과 같은 금액 갱신은 변경이 아니다.
+    // 복직(RETURN)과 휴직 행 연결: 예정보다 일찍 복직하면 InsuranceLeaveService.endByReturn 이 ended_by_appt_id 를 남기고,
+    // 예정대로 복직하면 종료일을 바꾸지 않아 연결 ID가 없다. 그래서 연결 ID가 없으면 '종료일 다음 날 = 복직일'인 행을 같은 휴직으로 본다.
     private static final String SQL = """
             WITH people AS (
                 SELECT e.enter_cd, e.emp_id, e.emp_no, e.emp_name, e.site_code, b.site_name, e.retire_date,
@@ -95,11 +97,13 @@ public class InsuranceReportService {
                    CASE WHEN v.kind='BASE' THEN q.prev_base ELSE q.base_amount END base,
                    CASE WHEN v.kind='RETURN' AND EXISTS (SELECT 1 FROM pay_insurance_leave l
                        WHERE l.enter_cd=p.enter_cd AND l.emp_id=v.emp_id AND l.insurance=k.insurance
-                       AND l.ended_by_appt_id=v.source_id AND l.status='ACTIVE' AND l.report_date IS NOT NULL
+                       AND (l.ended_by_appt_id=v.source_id OR l.ended_by_appt_id IS NULL AND l.end_date=v.occurred-1)
+                       AND l.status='ACTIVE' AND l.report_date IS NOT NULL
                        AND l.edited_yn='N' AND l.planned_end_date=l.end_date) THEN 1 ELSE 0 END as_planned,
                    CASE WHEN v.kind='RETURN' AND EXISTS (SELECT 1 FROM pay_insurance_leave l
                        WHERE l.enter_cd=p.enter_cd AND l.emp_id=v.emp_id AND l.insurance=k.insurance
-                       AND l.ended_by_appt_id=v.source_id AND l.status='ACTIVE' AND l.report_date IS NOT NULL)
+                       AND (l.ended_by_appt_id=v.source_id OR l.ended_by_appt_id IS NULL AND l.end_date=v.occurred-1)
+                       AND l.status='ACTIVE' AND l.report_date IS NOT NULL)
                        THEN 1 ELSE 0 END reported_leave
             FROM events v JOIN people p ON p.emp_id=v.emp_id
             JOIN kinds k ON (v.ins IS NULL OR v.ins=k.insurance)

@@ -51,6 +51,11 @@ public class WorkPeriodStore {
      * 마감 월 행은 아직 없을 수도 있으므로 항상 존재하는 법인 행을 잠근다.
      */
     public void lockAttendancePolicyBoundary(String enterCd) {
+        lockPeriodBoundary(enterCd);
+    }
+
+    /** 월 행이 아직 없는 기간까지 포함해 법인별 마감 경계를 보호한다. */
+    void lockPeriodBoundary(String enterCd) {
         jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd = ? FOR UPDATE", String.class, enterCd);
     }
 

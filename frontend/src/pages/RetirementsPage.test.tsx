@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { employeeSearchApi } from '../api/employeeSearch';
 import {
   toRetirementBody, validateRetirement,
   type Certificate, type Retirement, type RetirementApi, type RetirementInput,
@@ -19,6 +20,22 @@ function type(el: HTMLInputElement, value: string) {
 function choose(el: HTMLSelectElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(el, value);
   el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+async function pickEmployee(form: HTMLFormElement) {
+  const empNo = 'S01-2024-001';
+  const search = vi.spyOn(employeeSearchApi, 'search').mockResolvedValue({
+    items: [{ empId: 1, empNo, name: '예시사원', deptId: null, deptName: null,
+      jobGradeCode: null, hireDate: '2024-01-02', retireDate: null }],
+    total: 1, page: 0, size: 50,
+  });
+  const input = form.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => type(input, empNo));
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  expect(search).toHaveBeenCalledWith(expect.objectContaining({ q: empNo, includeRetired: true }));
+  act(() => form.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
 }
 
 const base: RetirementInput = {
@@ -76,7 +93,7 @@ describe('퇴직 처리 입력 검사', () => {
   });
   it('해고가 아니면 예고 항목을 보내지 않는다', () => {
     expect(validateRetirement(base, false)).toBeNull();
-    expect(validateRetirement({ ...base, empId: Number.NaN }, false)).toMatch('사원 ID');
+    expect(validateRetirement({ ...base, empId: Number.NaN }, false)).toMatch('사원을 골라');
     const body = toRetirementBody({ ...base, reasonDetail: '  ', dismissalNoticeDate: '2026-11-01', noticeExempt: 'UNAVOIDABLE' }, false);
     expect(body.dismissalNoticeDate).toBeNull();
     expect(body.noticeExempt).toBeNull();
@@ -88,7 +105,7 @@ describe('퇴직 처리 화면', () => {
   let host: HTMLDivElement;
   let root: Root;
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
-  afterEach(() => { act(() => root.unmount()); host.remove(); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
   const reasons = [
     { code: 'VOLUNTARY', name: '자발적 퇴사', sysType: 'VOLUNTARY' }, { code: 'DISMISSAL', name: '해고', sysType: 'DISMISSAL' },
@@ -109,8 +126,8 @@ describe('퇴직 처리 화면', () => {
     await flush();
     const form = host.querySelector<HTMLFormElement>('form[aria-label="퇴직 처리 등록"]')!;
     const date = form.querySelector<HTMLInputElement>('.picker__input')!;
+    await pickEmployee(form);
     act(() => {
-      type(form.querySelector('input')!, '1');
       choose(form.querySelector('select')!, 'VOLUNTARY');
       type(date, '2026-12-0');
     });
@@ -144,7 +161,7 @@ describe('퇴직 처리 화면', () => {
     await flush();
     const form = host.querySelector('form[aria-label="퇴직 처리 등록"]') as HTMLFormElement;
     expect(form.querySelector('fieldset')).toBeNull();
-    act(() => type(form.querySelector('input') as HTMLInputElement, '1'));
+    await pickEmployee(form);
     act(() => choose(form.querySelector('select') as HTMLSelectElement, 'DISMISSAL'));
     await flush();
     expect(form.querySelector('fieldset[aria-label="해고 예고·서면통지"]')).not.toBeNull();
@@ -162,7 +179,7 @@ describe('퇴직 처리 화면', () => {
     act(() => root.render(<RetirementWorkspace api={api} reasons={reasons} today="2026-11-16" />));
     await flush();
     const form = host.querySelector('form[aria-label="퇴직 처리 등록"]') as HTMLFormElement;
-    act(() => type(form.querySelector('input') as HTMLInputElement, '1'));
+    await pickEmployee(form);
     act(() => choose(form.querySelector('select') as HTMLSelectElement, 'DISMISSAL'));
     await flush();
     const dates = form.querySelectorAll('fieldset input.picker__input');
@@ -174,6 +191,7 @@ describe('퇴직 처리 화면', () => {
     expect(api.register).toHaveBeenCalledWith(expect.objectContaining({
       empId: 1, reasonCode: 'DISMISSAL', dismissalNoticeDate: '2026-11-13', writtenNoticeDate: '2026-11-13', noticeExempt: null,
     }));
+    expect(host.textContent).not.toContain('퇴직급여 금액 확인');
     expect(host.textContent).toContain('예고 기간 미달');
     expect(host.textContent).toContain('7일 부족');
     expect(host.querySelector('[role="status"]')?.textContent).toContain('7일 모자라요');
@@ -201,7 +219,7 @@ describe('퇴직 처리 화면', () => {
     act(() => root.render(<RetirementWorkspace api={api} reasons={reasons} today="2026-11-16" />));
     await flush();
     const form = host.querySelector('form[aria-label="사용증명서 발급"]') as HTMLFormElement;
-    act(() => type(form.querySelector('input') as HTMLInputElement, '1'));
+    await pickEmployee(form);
     act(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     await flush();
     expect(api.issueCertificate).not.toHaveBeenCalled();
@@ -236,7 +254,7 @@ describe('퇴직 처리 화면', () => {
     act(() => root.render(<RetirementWorkspace api={api} reasons={reasons} today="2026-11-16" docs={docs} saveFile={saveFile} />));
     await flush();
     const form = host.querySelector('form[aria-label="사용증명서 발급"]') as HTMLFormElement;
-    act(() => type(form.querySelector('input') as HTMLInputElement, '1'));
+    await pickEmployee(form);
     act(() => (form.querySelector('fieldset input[type="checkbox"]') as HTMLInputElement).click());
     act(() => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     await flush();

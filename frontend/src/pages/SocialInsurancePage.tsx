@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, MoneyInput, MonthField, PageHead, Segmented } from '../components/ui';
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import {
   GROUP_LABEL, INSURANCE_LABEL, UNIT_LABEL, socialInsuranceApi, totalRate, validateAccident, validateOverride,
@@ -9,6 +9,7 @@ import {
 } from '../api/socialInsurance';
 import { seoulToday } from '../api/employees';
 import { insuranceLeaveApi, type InsuranceLeaveApi } from '../api/insuranceLeave';
+import { InsuranceOverview } from '../components/InsuranceOverview';
 import { InsuranceReports } from '../components/InsuranceReports';
 import { InsuranceLeaveReportTab } from '../components/InsuranceLeave';
 import { canManagePayrollInputs, canScreen } from '../nav';
@@ -35,7 +36,7 @@ export function SocialInsurancePage() {
     canWrite={canScreen(me.screens, 'socialInsurance', 'WRITE')} canDelete={canScreen(me.screens, 'socialInsurance', 'DELETE')} />;
 }
 
-const TABS = ['요율', '산재보험료율', '보수월액·고지 금액', '통합 신고', '휴직 신고', '예수금'] as const;
+const TABS = ['통합 현황', '요율', '산재보험료율', '보수월액·고지 금액', '통합 신고', '휴직 신고', '예수금'] as const;
 type Tab = typeof TABS[number];
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const TIER_LABEL: Record<number, string> = { 1: '150명 미만', 2: '150명 이상 우선지원대상', 3: '150~999명', 4: '1천명 이상·국가/지자체' };
@@ -48,8 +49,9 @@ export function SocialInsuranceManager({ api, leaveApi = insuranceLeaveApi, toas
     <>
       <PageHead title="4대보험 관리" sub="4대보험 요율 확인, 사업장별 산재보험료율, 보수월액·공단 고지 금액, 예수금을 관리해요" />
       <Card i={1}>
-        <CardHead title={<Segmented small options={TABS} value={tab} onChange={setTab} label="4대보험 탭" />} />
-        {tab === '요율' ? <RatesTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
+        <CardHead title={<Segmented small scroll options={TABS} value={tab} onChange={setTab} label="4대보험 탭" />} />
+        {tab === '통합 현황' ? <InsuranceOverview today={today} toast={toast} />
+          : tab === '요율' ? <RatesTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
           : tab === '산재보험료율' ? <AccidentTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
             : tab === '보수월액·고지 금액' ? <NoticeTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
               : tab === '통합 신고' ? <InsuranceReports canWrite={canWrite} toast={toast} today={today} />
@@ -614,9 +616,9 @@ function LedgerTab({ api, toast, canWrite, today }: {
                       <td className="num"><b>{won(r.total)}</b></td>
                       <td>
                         {canWrite ? (
-                          <input className="input input--sm" inputMode="numeric" aria-label={`${INSURANCE_LABEL[r.insurance]} 고지 총액`}
+                          <MoneyInput className="input input--sm num" aria-label={`${INSURANCE_LABEL[r.insurance]} 고지 총액`}
                             value={edit[r.insurance]?.total ?? ''} placeholder={r.uploadedNotice != null ? String(r.uploadedNotice) : '고지 총액'}
-                            onChange={(e) => setEdit({ ...edit, [r.insurance]: { ...edit[r.insurance], total: e.target.value.replace(/[^0-9]/g, '') } })} />
+                            onChange={(v) => setEdit({ ...edit, [r.insurance]: { ...edit[r.insurance], total: v } })} />
                         ) : r.noticeTotal != null ? won(r.noticeTotal) : '—'}
                         {r.uploadedNotice != null && <span className="muted sm"> 업로드 합계 {won(r.uploadedNotice)}</span>}
                       </td>

@@ -1308,6 +1308,12 @@ class TenantIsolationTest {
             assertThat(body(mvc.perform(get("/api/pay-emp-info").param("asOf", "2098-01-02").cookie(t1))
                     .andExpect(status().isOk()))).doesNotContain("IT 예금주");
             mvc.perform(get("/api/pay-emp-info/" + otherEmp).cookie(t1)).andExpect(status().isNotFound());
+            String severance = "/api/pay-emp-info/" + otherEmp + "/severance";
+            mvc.perform(get(severance).cookie(t1)).andExpect(status().isNotFound());
+            mvc.perform(csrf(put(severance)).cookie(t1).contentType("application/json").content("{}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(post(severance + "/calculate")).cookie(t1).contentType("application/json").content("{}"))
+                    .andExpect(status().isNotFound());
             mvc.perform(csrf(post("/api/pay-emp-info/" + otherEmp + "/wages")).cookie(t1)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("{\"wageType\":\"MONTHLY\",\"amount\":2,\"effectiveFrom\":\"2099-01-01\"}"))

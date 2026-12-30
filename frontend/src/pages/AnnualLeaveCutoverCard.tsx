@@ -183,7 +183,7 @@ export function AnnualLeaveCutoverCard({ api, toast, canWrite = true, onChanged,
               onChange={(e) => { setPaste(e.target.value); setPasteResult(null); setPasteErrors([]); }} /></label>
           {pasteErrors.length > 0 && <ul className="badge badge--red" role="alert">{pasteErrors.map((m) => <li key={m}>{m}</li>)}</ul>}
           {pasteResult && (
-            <ul className="sm" aria-label="붙여 넣기 결과">
+            <ul className="notice-list sm" aria-label="붙여 넣기 결과">
               {pasteResult.map((r, i) => (
                 <li key={i}><Badge tone={r.ok ? 'green' : 'red'}>{r.ok ? '넣음' : '실패'}</Badge> {r.empNo ?? r.empId}{r.message ? ` — ${r.message}` : ''}</li>
               ))}

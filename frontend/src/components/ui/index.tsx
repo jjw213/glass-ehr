@@ -6,6 +6,7 @@ import { avatarText } from '../../lib/avatarText';
 import { Actions } from './Actions';
 
 export { DateField, TimeField, MonthField } from './DateFields';
+export { MoneyInput, withCommas, moneyDigits } from './MoneyInput';
 export { Actions };
 
 /** CSS custom properties helper: vars({ i: 2 }) → { '--i': 2 } */

@@ -44,6 +44,11 @@ public class WorkPeriodGuard {
         store.lockAttendancePolicyBoundary(enterCd);
     }
 
+    /** 앞 급여 이력의 종료일 검사와 저장을 급여 월 확정과 직렬화한다. */
+    public void lockPayrollBoundary(String enterCd) {
+        store.lockPeriodBoundary(enterCd);
+    }
+
     /** 기간 행을 잠그고(없으면 첫 단계로 만든다) 현재 단계를 돌려준다. 트랜잭션이 끝날 때까지 단계 변경과 줄 선다. */
     public String lockStage(String enterCd, WorkPeriodKind kind, YearMonth month) {
         return store.lockStage(enterCd, kind, month, LOCK_ACTOR);
