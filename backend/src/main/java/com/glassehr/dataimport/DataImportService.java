@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -92,20 +93,57 @@ public class DataImportService {
         return parseAndCheck(target, enterCd, file).preview();
     }
 
+    /** 검사에 사용한 이력으로 응답을 꾸민다. 원본 항목은 응답에 포함하지 않는다. */
+    public <T> Preview preview(ImportTarget<T> target, String enterCd, byte[] file,
+            BiFunction<Preview, List<T>, Preview> decorate) {
+        Parsed<T> p = parseAndCheck(target, enterCd, file);
+        return decorate.apply(p.preview(), p.items());
+    }
+
     @Transactional
     public <T> Confirmed confirm(ImportTarget<T> target, String enterCd, byte[] file, String fileName,
             RequestActor actor) {
+        return confirm(target, enterCd, file, fileName, actor, null);
+    }
+
+    @Transactional
+    public <T> Confirmed confirm(ImportTarget<T> target, String enterCd, byte[] file, String fileName,
+            RequestActor actor, List<Integer> selectedRows) {
         target.beforeConfirm();
         Parsed<T> p = parseAndCheck(target, enterCd, file);
+        if (selectedRows != null && p.preview().fileErrors().isEmpty()) {
+            // 파일 전체의 중복 검사 결과와 원래 행 번호를 유지한다. 미선택 행 오류만 무시한다.
+            Set<Integer> wanted = new HashSet<>(selectedRows);
+            List<RowResult> selected = new ArrayList<>();
+            List<T> valid = new ArrayList<>();
+            for (int i = 0; i < p.items().size(); i++) {
+                RowResult row = p.preview().rows().get(i);
+                if (wanted.remove(row.rowNo())) {
+                    if (!row.errors().isEmpty() || p.items().get(i) == null) {
+                        throw new NotConfirmableException(p.preview());
+                    }
+                    selected.add(row);
+                    valid.add(p.items().get(i));
+                }
+            }
+            if (selected.isEmpty() || selected.size() != selectedRows.size()) {
+                throw new DataImportException(HttpStatus.BAD_REQUEST, "반영할 행 번호를 다시 확인해 주세요");
+            }
+            return save(target, enterCd, fileName, actor, selected, valid);
+        }
         if (!p.preview().confirmable()) {
             throw new NotConfirmableException(p.preview());
         }
-        List<RowResult> rows = p.preview().rows();
+        return save(target, enterCd, fileName, actor, p.preview().rows(), p.items());
+    }
+
+    private <T> Confirmed save(ImportTarget<T> target, String enterCd, String fileName, RequestActor actor,
+            List<RowResult> rows, List<T> checked) {
         List<Item> items = new ArrayList<>();
-        for (int i = 0; i < p.items().size(); i++) {
+        for (int i = 0; i < checked.size(); i++) {
             int rowNo = rows.get(i).rowNo();
             try {
-                ImportTarget.Applied a = target.apply(enterCd, p.items().get(i), actor);
+                ImportTarget.Applied a = target.apply(enterCd, checked.get(i), actor);
                 items.add(new Item(rowNo, a.refId(), a.label(), a.empId()));
             } catch (DataImportException e) {
                 // 검사 뒤 다른 변경과 엇갈린 경우. 예외가 트랜잭션 밖으로 나가므로 앞 행 저장도 모두 되돌린다.
@@ -116,7 +154,7 @@ public class DataImportService {
         long batchId = batches.create(enterCd, target.key(), fileName(fileName), items.size(), actor.actorId());
         batches.addItems(enterCd, batchId, items);
         try {
-            target.afterConfirm(enterCd, batchId, p.items(), rows.stream().map(RowResult::rowNo).toList(), actor);
+            target.afterConfirm(enterCd, batchId, checked, rows.stream().map(RowResult::rowNo).toList(), actor);
         } catch (DataImportException e) {
             throw new DataImportException(e.status(), e.getMessage() + " (아무 행도 등록하지 않았어요)");
         }
