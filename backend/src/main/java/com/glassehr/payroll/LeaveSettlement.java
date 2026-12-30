@@ -10,6 +10,7 @@ import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiFunction;
@@ -114,9 +115,17 @@ final class LeaveSettlement {
                     int count = prev.count();
                     long scheduled = prev.scheduled();
                     long applied = 0;
-                    // 시행규칙 제50조제6항. 퇴직월은 별도 근거 확인 전 잔액을 보존한다.
-                    if (returned && pay > 0 && !retiring) {
-                        if (count == 0 || scheduled == 0) {
+                    // #534 퇴직월 자동 정산은 미확인. 고지서에 명시된 근로자 휴직 정산분만 대사한다.
+                    if (retiring) {
+                        if (worker) applied = Math.min(balance, included);
+                        // 회차가 특정되지 않은 퇴직 고지를 직전 회차의 두 번째 납부로 연결하지 않는다.
+                        if (applied > 0) {
+                            number = 0;
+                            count = 0;
+                            scheduled = 0;
+                        }
+                    } else if (returned && pay > 0) {
+                        if (count == 0) {
                             if (kind == Kind.HEALTH && worker && requested > 1 && leave.requestDate() != null
                                     && !leave.requestDate().isAfter(month.atEndOfMonth())) {
                                 try {
@@ -133,7 +142,6 @@ final class LeaveSettlement {
                                 }
                             }
                             count = installments;
-                            if (prev.count() > 0) count = prev.count();
                             // 시행규칙 제50조제7항, 국민건강보험법 제107조·국고금 관리법 제47조.
                             // #529 승인 기준으로 부담별 절사 차액은 첫 회에만 합산한다.
                             scheduled = balance;
@@ -144,17 +152,21 @@ final class LeaveSettlement {
                                 } catch (MissingRateException e) {
                                     throw PayrollInputException.conflict(e.getMessage());
                                 }
-                                if (scheduled == 0 || (kind == Kind.LONG_TERM_CARE
-                                        && scheduled < (worker ? row.premium() : row.employerAmount()))) {
-                                    if (worker) warnings.add(new Warning(null, "LEAVE_SPLIT_CHECK",
-                                            kind.label() + " 분납 하한 확인 필요. 유예 잔액 " + balance + "원"));
-                                    movements.add(new Movement(leave, code, payer, principal, 0, 0, 0, 0, count, 0, balance));
-                                    continue;
+                                if (kind == Kind.LONG_TERM_CARE
+                                        && scheduled < (worker ? row.premium() : row.employerAmount())) {
+                                    // #534 분납 승인 여부가 불명확하면 다음 달에도 임의로 재개하지 않는다.
+                                    scheduled = 0;
                                 }
                             }
                         }
-                        applied = number == 0 ? balance - scheduled * (count - 1) : Math.min(balance, scheduled);
-                        number++;
+                        if (scheduled == 0) {
+                            if (worker) applied = Math.min(balance, included);
+                            warnings.add(new Warning(null, "LEAVE_SPLIT_CHECK", kind.label()
+                                    + (worker ? " 근로자" : " 사업주") + " 분납 승인·하한 확인 필요"));
+                        } else {
+                            applied = number == 0 ? balance - scheduled * (count - 1) : Math.min(balance, scheduled);
+                            number++;
+                        }
                     }
                     long inNotice = worker ? Math.min(applied, included) : 0;
                     long input = worker ? remainingInput.getOrDefault(code, 0L) : 0;
@@ -165,12 +177,16 @@ final class LeaveSettlement {
                     }
                     movements.add(new Movement(leave, code, payer, principal, applied, inNotice, inInput,
                             number, count, scheduled, balance - applied));
+                    if (balance > applied && (worker || retiring || (count > 0 && scheduled == 0))) {
+                        warnings.add(new Warning(null, "LEAVE_BALANCE", kind.label()
+                                + (worker ? " 근로자" : " 사업주") + (retiring ? " 퇴직 정산 확인 필요." : "")
+                                + " 미정산 유예액 " + won(balance - applied)));
+                    }
                     if (worker) {
                         extra = applied - inNotice - inInput;
-                        if (principal > 0) warnings.add(new Warning(null, "LEAVE_ACCRUED", kind.label() + " 유예 적립 " + principal + "원"));
-                        if (balance > applied) warnings.add(new Warning(null, "LEAVE_BALANCE",
-                                kind.label() + (retiring ? " 퇴직 정산 확인 필요. " : " ") + "유예 잔액 " + (balance - applied) + "원"));
-                        if (applied > 0) warnings.add(new Warning(null, "LEAVE_SETTLE", kind.label() + " 복직 정산 예정 " + applied + "원"));
+                        if (principal > 0) warnings.add(new Warning(null, "LEAVE_ACCRUED", kind.label() + " 유예 적립 " + won(principal)));
+                        if (applied > 0) warnings.add(new Warning(null, "LEAVE_SETTLE", kind.label()
+                                + (retiring ? " 퇴직 고지 포함 정산 " : " 복직 정산 예정 ") + won(applied)));
                     } else company = applied;
                 }
                 out.put(code, new InsuranceRow(target.empId(), code, row.baseApplied(), row.premium(),
@@ -193,6 +209,10 @@ final class LeaveSettlement {
                     notice[1], false, "공단 고지 금액 우선"));
         });
         return new Result(List.copyOf(out.values()), movements);
+    }
+
+    private static String won(long amount) {
+        return String.format(Locale.KOREA, "%,d원", amount);
     }
 
     private static InsuranceRow zero(long empId, String code, InsuranceRow row, String basis) {

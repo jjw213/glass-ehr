@@ -1048,10 +1048,10 @@ public class OracleItSchemaConfig {
         }
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'PAY_ITEM'"
                 + " AND column_name = 'PAY_DURING_LEAVE_YN'", Integer.class) == 0) {
-            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V159__pay_item_pay_during_leave.sql")).execute(dataSource);
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V162__pay_item_pay_during_leave.sql")).execute(dataSource);
         }
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INS_SETTLEMENT'", Integer.class) == 0) {
-            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V160__pay_insurance_settlement.sql")).execute(dataSource);
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V163__pay_insurance_settlement.sql")).execute(dataSource);
         }
         return new Applied();
     }
