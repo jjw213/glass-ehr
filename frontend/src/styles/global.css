@@ -1780,3 +1780,8 @@ tr.row-click:hover, tr.row-click:focus-visible { background: rgba(255, 255, 255,
 /* 표 안 작은 입력칸(4대보험 예수금 고지 총액 등)과 음수 금액 */
 .input.input--sm { height: 36px; min-width: 120px; padding: 0 10px; font-size: calc(13.5px * var(--fs, 1)); }
 .text-danger { color: #f87171; }
+
+.job-progress { overflow-wrap: anywhere; }
+.job-progress progress { width: 100%; min-width: 0; }
+.modal:has(.job-progress) { place-items: center; padding: var(--gap-card); }
+.modal__panel:has(.job-progress) { min-width: 0; border-radius: var(--radius); }
