@@ -114,6 +114,18 @@ class PayEmpAccountServiceTest {
     }
 
     @Test
+    void 기존_계좌를_닫기_전에_고객사를_잠근다() {
+        Account old = new Account(3L, 1L, "TEST_BANK", "****2222", "가짜사원", JAN.minusYears(1), null);
+        when(store.accounts(ENTER, 1L)).thenReturn(List.of(old));
+        saveAndCapture();
+        var order = org.mockito.Mockito.inOrder(keys, store);
+        order.verify(keys).lockTenant(TENANT);
+        order.verify(store).updateAccount(ENTER, new Account(3L, 1L, "TEST_BANK", "****2222", "가짜사원",
+                JAN.minusYears(1), JAN.minusDays(1)), null, null, "pay1");
+        order.verify(store).insertAccount(eq(ENTER), any(), any(), eq(1), eq("pay1"));
+    }
+
+    @Test
     void 수정에서_계좌번호를_비우면_암호문은_그대로() {
         Account cur = new Account(7L, 1L, "TEST_BANK", "****2222", "가짜사원", JAN, null);
         when(store.account(ENTER, 7L)).thenReturn(Optional.of(cur));

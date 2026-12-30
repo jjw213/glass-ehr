@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { LuDownload, LuRefreshCw } from 'react-icons/lu';
 import { Actions, Badge, Modal } from './ui';
+import { EmpFilter } from './EmpFilter';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
 import type { LedgerFilter, LedgerKind, LedgerRow, PayLedger, PayRunApi } from '../api/payRuns';
 
@@ -81,11 +82,8 @@ export function PayLedgerPanel({ api, runId, reloadKey = 0, toast, save = saveFi
           <option value="">부서 전체</option>
           {options.depts.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
-        <select className="input" value={filter.empId ?? ''} aria-label="사원 필터"
-          onChange={(e) => setFilter({ empId: e.target.value ? Number(e.target.value) : undefined })}>
-          <option value="">사원 전체</option>
-          {options.emps.map((r) => <option key={r.empId} value={r.empId}>{r.empNo} {r.empName}</option>)}
-        </select>
+        <EmpFilter emps={options.emps.map((r) => ({ empId: r.empId, empNo: r.empNo, name: r.empName }))} value={filter.empId}
+          onChange={(id) => setFilter({ empId: id })} />
         <Actions queryPrimary primary={
           <button type="button" className="btn btn--primary" disabled={busy || !l || l.rows.length === 0} onClick={() => void exportCsv()}>
             <LuDownload aria-hidden /> 엑셀 내려받기
