@@ -32,8 +32,25 @@ export function MoneyInput({ value, onChange, allowNegative, className, placehol
       placeholder={placeholder != null && /^-?\d+$/.test(placeholder) ? withCommas(placeholder) : placeholder}
       value={digits === null ? raw : withCommas(digits)}
       onChange={(e) => {
-        const next = moneyDigits(e.target.value, allowNegative);
-        if (next !== null) onChange(next);
+        const input = e.currentTarget;
+        const next = moneyDigits(input.value, allowNegative);
+        if (next === null) return;
+
+        const formatted = withCommas(next);
+        if (formatted !== input.value) {
+          // 앞자리 0이 생략되는 경우까지 반영해 같은 숫자 뒤에 커서를 둔다.
+          const before = input.value.slice(0, input.selectionStart ?? input.value.length);
+          const removedZeros = next.length - formatted.replace(/,/g, '').length;
+          let remaining = before.replace(/\D/g, '').length - removedZeros;
+          let caret = before.includes('-') ? 1 : 0;
+          while (remaining > 0 && caret < formatted.length) {
+            if (formatted[caret] !== ',') remaining--;
+            caret++;
+          }
+          input.value = formatted;
+          input.setSelectionRange(caret, caret);
+        }
+        onChange(next);
       }} />
   );
 }

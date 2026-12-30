@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import { MoneyInput, moneyDigits } from './MoneyInput';
@@ -6,6 +6,33 @@ import { MoneyInput, moneyDigits } from './MoneyInput';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('MoneyInput', () => {
+  it('쉼표 위치가 바뀌어도 금액 중간에 이어서 입력한다', () => {
+    function Field() {
+      const [value, setValue] = useState('123456');
+      return <MoneyInput value={value} onChange={setValue} />;
+    }
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    try {
+      act(() => root.render(<Field />));
+      const input = host.querySelector('input')!;
+      const insert = (digit: string) => act(() => {
+        input.setRangeText(digit, input.selectionStart!, input.selectionEnd!, 'end');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      input.setSelectionRange(2, 2);
+      insert('9');
+      expect(input.value).toBe('1,293,456');
+      expect(input.selectionStart).toBe(4);
+      expect(input.selectionEnd).toBe(4);
+      insert('0');
+      expect(input.value).toBe('12,903,456');
+      expect(input.selectionStart).toBe(5);
+    } finally {
+      act(() => root.unmount());
+    }
+  });
+
   it.each([
     ['1000.50', false], ['1,000.50', true], ['-5000', false],
     ['+5000', false], ['5-000', true], ['--5000', true], ['1e3', false],
