@@ -1,7 +1,9 @@
--- #503 일반 근로자 신고. 확인일 2026-12-30. 사람 승인 전 운영 적용 금지.
+-- #503 일반 근로자 신고. 확인일 2026-12-30. 보험 영역 승인. 원문 미확인 기한은 적용 제외.
 -- 수록 시작일·서식·조건은 docs/legal-rate-seed-sources.md #503 참조. 비대상과 선택 여부를 먼저 판정한다.
 -- NEXT_MONTH_DAY와 CURRENT_MONTH_DAY는 달력 일자다. DAYS는 초일과 말일을 별도로 판정한다.
 -- NHI_LOSS는 법 제10조의 자격 상실에 한정. EI·IA RETURN은 기존 휴직 종료일이 변경된 경우에만 사용한다.
+-- 이직 시 EI_LOSS는 이직일 기준. 서식 상실일은 그 다음 날이다. 고용노동부 1350 답변 1. 신고기한 https://1350.moel.go.kr/rtmview.do?id=1000141367
+-- IA_LOSS는 이직일과 상실일이 같은 달인 경우에 한정한다.
 SET DEFINE OFF
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
@@ -24,13 +26,13 @@ BEGIN
     legal_rate_api.insert_period('NPS_RETURN_REPORT_NEXT_MONTH_DAY', DATE '2026-02-13', NULL, 15, 'COUNT',
         '보건복지부 국민연금법 제21조제1항·제91조제1항제1호·시행규칙 제41조제2항 | 확인 2026-12-30',
         'https://www.law.go.kr/법령/국민연금법시행규칙/제41조', 'codex-source-check-20261230');
-    -- https://www.law.go.kr/법령/국민연금법시행령/제9조
+    -- 사업장가입자의 기준소득월액 변경신청 기준 고시 보건복지부고시 제2026-32호 본문·부칙 제1조 (발령일 시행)
     INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis)
     VALUES ('NPS_WAGE_CHANGE_MIN_PERCENT', '국민연금 보수 변경 신청 최소 소득 변동률(절댓값)', 'PERCENT',
-        '보건복지부 국민연금법 시행령 제9조제5항·시행규칙 제2조제1항제3호·국민연금공단 기준소득월액 변경 신청대상 | https://www.law.go.kr/법령/국민연금법시행령/제9조 | https://www.nps.or.kr/pnsinfo/ntpsklg/getOHAF0006M0.do?menuId=MN24001107&tab=tab7 | 확인 2026-12-30');
-    legal_rate_api.insert_period('NPS_WAGE_CHANGE_MIN_PERCENT', DATE '2026-12-29', NULL, 20, 'PERCENT',
-        '보건복지부 국민연금법 시행령 제9조제5항·시행규칙 제2조제1항제3호·국민연금공단 기준소득월액 변경 신청대상 | https://www.law.go.kr/법령/국민연금법시행령/제9조 | 확인 2026-12-30',
-        'https://www.nps.or.kr/pnsinfo/ntpsklg/getOHAF0006M0.do?menuId=MN24001107&tab=tab7', 'codex-source-check-20261230');
+        '보건복지부 국민연금법 시행령 제9조제5항·시행규칙 제2조제1항제3호·보건복지부고시 제2026-32호 본문·부칙 제1조 | https://www.law.go.kr/법령/국민연금법시행령/제9조 | https://www.law.go.kr/행정규칙/사업장가입자의%20기준소득월액%20변경신청%20기준%20고시 | 확인 2026-12-30');
+    legal_rate_api.insert_period('NPS_WAGE_CHANGE_MIN_PERCENT', DATE '2026-02-02', NULL, 20, 'PERCENT',
+        '보건복지부 국민연금법 시행령 제9조제5항·시행규칙 제2조제1항제3호·보건복지부고시 제2026-32호 본문·부칙 제1조 | https://www.law.go.kr/법령/국민연금법시행령/제9조 | 확인 2026-12-30',
+        'https://www.law.go.kr/행정규칙/사업장가입자의%20기준소득월액%20변경신청%20기준%20고시', 'codex-source-check-20261230');
     INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis)
     VALUES ('NHI_ACQUIRE_REPORT_DAYS', '건강보험 취득 기한(사유 발생일부터)', 'DAYS',
         '보건복지부 국민건강보험법 제9조제1항제1호·제2항제1호·시행규칙 제4조제2항제1호 | https://www.law.go.kr/법령/국민건강보험법/제9조 | 확인 2026-12-30');
