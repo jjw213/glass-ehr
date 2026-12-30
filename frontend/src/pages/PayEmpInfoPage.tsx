@@ -1,3 +1,4 @@
+import { Severance } from '../components/Severance';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LuArrowLeft, LuFileUp, LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, PageHead, Segmented } from '../components/ui';
@@ -40,9 +41,9 @@ const won = (n: number | null | undefined) => (n == null ? '—' : `${n.toLocale
 const period = (p: { effectiveFrom: string; effectiveTo: string | null }) => `${p.effectiveFrom} ~ ${p.effectiveTo ?? ''}`;
 const FILTER = ['전체', '정보가 빠진 사원만'] as const;
 type Filter = typeof FILTER[number];
-const TABS = ['임금', '고정 수당', '세금', '보험', '계좌'] as const;
+const TABS = ['임금', '고정 수당', '세금', '보험', '계좌', '퇴직급여'] as const;
 type Tab = typeof TABS[number];
-const TAB_KIND: Record<Tab, Kind> = { 임금: 'wages', '고정 수당': 'fixed-items', 세금: 'tax-families', 보험: 'insurances', 계좌: 'accounts' };
+const TAB_KIND: Record<Exclude<Tab, '퇴직급여'>, Kind> = { 임금: 'wages', '고정 수당': 'fixed-items', 세금: 'tax-families', 보험: 'insurances', 계좌: 'accounts' };
 /** 원문은 잠깐만 보이고 다시 가린다(주민등록번호 원문 보기와 같은 30초). */
 const REVEAL_MS = 30_000;
 const IMPORT_WORDING: ImportWording = {
@@ -236,7 +237,7 @@ function PayEmpDetail({ api, leaveApi = insuranceLeaveApi, empId, asOf, banks, b
       {canDelete && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting({ kind, id: row.id, label })}>삭제</button>}
     </td>
   );
-  const kind = TAB_KIND[tab];
+  const kind = tab === '퇴직급여' ? null : TAB_KIND[tab];
   const f = editing?.form as Record<string, unknown> | undefined;
   const num = (v: string) => (v.trim() === '' ? null : Number(v));
 
@@ -248,14 +249,15 @@ function PayEmpDetail({ api, leaveApi = insuranceLeaveApi, empId, asOf, banks, b
       {d && (
         <Card i={1}>
           <CardHead
-            title={<Segmented small options={TABS} value={tab} onChange={setTab} label="급여 정보 탭" />}
-            right={<Actions primary={canWrite && <button type="button" className="btn btn--primary" disabled={busy}
+            title={<Segmented small scroll options={TABS} value={tab} onChange={setTab} label="급여 정보 탭" />}
+            right={<Actions primary={kind && canWrite && <button type="button" className="btn btn--primary" disabled={busy}
               onClick={() => { setEditing({ kind, form: blank(kind, asOf) }); setFormError(null); }}><LuPlus /> 새 적용 기간</button>} />}
           />
           <div className="section-stack">
             {d.missing.length > 0 && (
               <p className="badge badge--amber" role="status">기준일에 빠진 정보: {d.missing.map((m) => MISSING_LABEL[m]).join(', ')}</p>
             )}
+            {tab === '퇴직급여' && <Severance key={empId} empId={empId} canWrite={canWrite} />}
             {tab === '임금' && (
               <>
                 <History label="임금 이력" head={['임금 형태', '금액', '적용 기간', '사유']} empty={d.wages.length === 0}>

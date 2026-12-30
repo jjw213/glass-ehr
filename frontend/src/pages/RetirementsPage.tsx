@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type ReactNode, type FormEvent } from 'react';
 import { LuDownload, LuPrinter, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, PageHead } from '../components/ui';
 import { seoulToday } from '../api/agreements';
@@ -20,7 +20,7 @@ import { useData } from '../state/store';
  * 사용증명서 발급·인쇄(제39조), 보존기한이 지난 퇴직자 서류 목록(제42조). 퇴직금 계산은 급여 모듈에서 한다.
  * 화면은 메뉴만 숨기고, 실제 차단은 서버(EMP_WRITE·EMP_READ_ALL)가 한다.
  */
-export function RetirementsPage() {
+export function RetirementsPage({ amountLink }: { amountLink?: (id: number) => ReactNode }) {
   const { me } = useData();
   const { codes } = useCodes(CODE_GROUP.RETIREMENT_REASON);
   // 화면 권한(#248): 진입은 조회, 등록·완료 표시·발급은 저장. 실제 차단은 서버가 한다.
@@ -35,7 +35,7 @@ export function RetirementsPage() {
       </>
     );
   }
-  return <RetirementWorkspace api={retirementApi} reasons={codes.map((c) => ({ code: c.code, name: c.name, sysType: c.sysType }))} today={seoulToday()}
+  return <RetirementWorkspace amountLink={amountLink} api={retirementApi} reasons={codes.map((c) => ({ code: c.code, name: c.name, sysType: c.sysType }))} today={seoulToday()}
     canWrite={canScreen(me.screens, 'retirements', 'WRITE', fallback)} />;
 }
 
@@ -46,8 +46,8 @@ const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
 
 /** 화면 본문. 스토어 없이 api 만 받아서 테스트할 수 있다. */
 /** canWrite = 퇴직 등록·체크리스트 완료 표시·사용증명서 발급(퇴직 처리 화면 저장 권한, 기본은 보임). */
-export function RetirementWorkspace({ api, reasons, today, docs = documentApi, saveFile = defaultSaveFile, canWrite = true }: {
-  api: RetirementApi; reasons: Reason[]; today: string; docs?: DocumentApi; saveFile?: (f: DownloadedFile) => void; canWrite?: boolean;
+export function RetirementWorkspace({ amountLink, api, reasons, today, docs = documentApi, saveFile = defaultSaveFile, canWrite = true }: {
+  amountLink?: (id: number) => ReactNode; api: RetirementApi; reasons: Reason[]; today: string; docs?: DocumentApi; saveFile?: (f: DownloadedFile) => void; canWrite?: boolean;
 }) {
   const [current, setCurrent] = useState<Retirement | null>(null);
   const reasonName = (code: string) => reasons.find((r) => r.code === code)?.name ?? code;
@@ -56,6 +56,7 @@ export function RetirementWorkspace({ api, reasons, today, docs = documentApi, s
       <PageHead title="퇴직 처리" sub="퇴직 기록·체크리스트·사용증명서·서류 보존기한을 관리해요." />
       {canWrite && <RegisterCard api={api} reasons={reasons} today={today} onDone={setCurrent} />}
       <CaseCard api={api} current={current} onChange={setCurrent} reasonName={reasonName} canWrite={canWrite} />
+      {current && amountLink?.(current.empId)}
       {canWrite && <CertificateCard api={api} today={today} docs={docs} saveFile={saveFile} />}
       <RetentionCard api={api} today={today} reasonName={reasonName} />
     </>

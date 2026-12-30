@@ -73,6 +73,14 @@ class SeveranceServiceTest {
         assertThatThrownBy(() -> service.prorate(end, period.days(), daily, BigDecimal.ONE))
                 .isInstanceOf(PayrollInputException.class).hasMessageContaining("SEVERANCE_PRORATION_DAYS");
         when(rates.findEffective(key, end)).thenReturn(Optional.of(divisor));
+        // #425 최종 올림은 하한 이상인 가장 작은 정수 원이어야 한다. 중간 일액을 절사하지 않는다.
+        BigDecimal numerator = daily.add(new BigDecimal("0.01"))
+                .multiply(rates.findEffective("SEVERANCE_DAYS_PER_YEAR", end).orElseThrow().rateValue())
+                .multiply(BigDecimal.valueOf(period.days()));
+        BigDecimal rounded = BigDecimal.valueOf(service.prorate(end, period.days(),
+                daily.add(new BigDecimal("0.01")), BigDecimal.ONE));
+        assertThat(rounded.multiply(divisor.rateValue())).isGreaterThanOrEqualTo(numerator);
+        assertThat(rounded.subtract(BigDecimal.ONE).multiply(divisor.rateValue())).isLessThan(numerator);
         long expected = Long.parseLong(f[9]);
         if (!period.eligible()) {
             assertThat(service.severance(end, period, null)).isEqualTo(expected);
@@ -136,8 +144,12 @@ class SeveranceServiceTest {
                 assertThat(actual.multiply(divisor)).isGreaterThanOrEqualTo(BigDecimal.valueOf(wages));
                 assertThat(actual.subtract(BigDecimal.ONE).multiply(divisor)).isLessThan(BigDecimal.valueOf(wages));
             } else {
-                // 연간 올림을 회차별 납입이나 퇴직연도 일부 기간으로 확대하지 않는다.
+                // 퇴직 정산으로 확정하지 않은 중간 납입은 별도 확인한다.
                 LocalDate partialStart = from.plusYears(1).equals(to.plusDays(1)) ? from.plusDays(1) : from;
+                BigDecimal factor = rates.findEffective("DC_CONTRIBUTION_DENOMINATOR", to).orElseThrow().rateValue();
+                BigDecimal settled = BigDecimal.valueOf(service.contribution(partialStart, to, wages + 1, true));
+                assertThat(settled.multiply(factor)).isGreaterThanOrEqualTo(BigDecimal.valueOf(wages + 1));
+                assertThat(settled.subtract(BigDecimal.ONE).multiply(factor)).isLessThan(BigDecimal.valueOf(wages + 1));
                 assertThatThrownBy(() -> service.contribution(partialStart, to, wages + 1))
                         .isInstanceOf(PayrollInputException.class).hasMessageContaining("원 미만");
             }

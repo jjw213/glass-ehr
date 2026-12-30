@@ -261,3 +261,15 @@ export const ymd = (d = new Date()) =>
 
 export const won = (n: number) => n.toLocaleString('ko-KR') + '원';
 export const sum = (l: { amount: number }[]) => l.reduce((s, x) => s + x.amount, 0);
+
+/** 원 단위 정수 입력. 빈 칸과 0원을 구분한다. */
+export function MoneyInput({ value, onChange, label, disabled }: {
+  value: number | null; onChange: (amount: number | null) => void; label: string; disabled?: boolean;
+}) {
+  return <input className="input" inputMode="numeric" aria-label={label} disabled={disabled}
+    value={value == null ? '' : value.toLocaleString('ko-KR')}
+    onChange={e => {
+      const digits = e.target.value.replaceAll(',', '');
+      if (/^\d{0,15}$/.test(digits)) onChange(digits ? Number(digits) : null);
+    }} />;
+}

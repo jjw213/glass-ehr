@@ -27,8 +27,14 @@ public class SeveranceService {
     /** 주당 시간이 전 기간 일정한 경우. 근로자퇴직급여 보장법 제4조제1항 단서. */
     public ServicePeriod servicePeriod(LocalDate hire, LocalDate retirement, BigDecimal weeklyHours,
             List<ExcludedPrivateLeave> excluded) {
+        return servicePeriodMinutes(hire, retirement, weeklyHours == null ? null
+                : weeklyHours.multiply(BigDecimal.valueOf(60)), excluded);
+    }
+
+    ServicePeriod servicePeriodMinutes(LocalDate hire, LocalDate retirement, BigDecimal weeklyMinutes,
+            List<ExcludedPrivateLeave> excluded) {
         if (hire == null || retirement == null || !hire.isBefore(retirement)
-                || weeklyHours == null || weeklyHours.signum() < 0 || excluded == null
+                || weeklyMinutes == null || weeklyMinutes.signum() < 0 || excluded == null
                 || excluded.stream().anyMatch(p -> p == null || p.from() == null || p.to() == null)) {
             throw PayrollInputException.badRequest("계속근로기간과 주 소정근로시간을 확인해 주세요.");
         }
@@ -50,7 +56,7 @@ public class SeveranceService {
         }
         BigDecimal minimum = rate("SEVERANCE_MIN_WEEKLY_HOURS", "HOURS", retirement);
         return new ServicePeriod(days, days >= ChronoUnit.DAYS.between(hire, anniversary)
-                && weeklyHours.compareTo(minimum) >= 0);
+                && weeklyMinutes.compareTo(minimum.multiply(BigDecimal.valueOf(60))) >= 0);
     }
 
     /** 근로기준법 제2조제1항제6호·제2항. 평균임금의 표시용 소수 일액으로 역산하지 않는다. */
@@ -71,20 +77,25 @@ public class SeveranceService {
     long prorate(LocalDate retirement, long serviceDays, BigDecimal total, BigDecimal wageDays) {
         BigDecimal statutoryDays = rate("SEVERANCE_DAYS_PER_YEAR", "DAYS", retirement);
         BigDecimal divisor = rate("SEVERANCE_PRORATION_DAYS", "DAYS", retirement);
-        return exactWon(total.multiply(statutoryDays).multiply(BigDecimal.valueOf(serviceDays)),
+        return minimumWon(total.multiply(statutoryDays).multiply(BigDecimal.valueOf(serviceDays)),
                 wageDays.multiply(divisor));
     }
 
     /** 근로자퇴직급여 보장법 제20조제1항(구 제13조제1호가목). 가입자의 퇴직연도 잔여기간도 기간 임금만 사용. */
     public long contribution(LocalDate from, LocalDate to, long periodWages) {
+        return contribution(from, to, periodWages, false);
+    }
+
+    /** 퇴직으로 확정된 잔여기간은 연간 부담금과 같이 최종 올림한다. 중간 납입액에는 적용하지 않는다. */
+    public long contribution(LocalDate from, LocalDate to, long periodWages, boolean finalSettlement) {
         if (from == null || to == null || to.isBefore(from) || periodWages < 0) {
             throw PayrollInputException.badRequest("부담기간과 임금총액을 확인해 주세요.");
         }
         BigDecimal wages = BigDecimal.valueOf(periodWages);
         BigDecimal denominator = rate("DC_CONTRIBUTION_DENOMINATOR", "COUNT", to);
         // 근로자퇴직급여 보장법 제20조제1항: 연간 하한을 만족하는 최소 정수 원으로 마지막에 한 번 올림(#524).
-        if (from.plusYears(1).equals(to.plusDays(1))) {
-            return wages.divide(denominator, 0, RoundingMode.CEILING).longValueExact();
+        if (finalSettlement || from.plusYears(1).equals(to.plusDays(1))) {
+            return minimumWon(wages, denominator);
         }
         return exactWon(wages, denominator);
     }
@@ -97,14 +108,19 @@ public class SeveranceService {
                 .orElseThrow(() -> PayrollInputException.conflict("적용 가능한 퇴직급여 기준값이 없습니다. " + key));
     }
 
-    // #524 퇴직금·DB형과 DC 연간 외 기간의 원 미만 처리 미확인. 임의 절사·반올림 없이 정수인 결과만 반환한다.
+    // 확정 전 중간 납입액의 끝수 처리는 별도 확인이 필요하다.
     private static long exactWon(BigDecimal numerator, BigDecimal denominator) {
         BigDecimal[] parts = numerator.divideAndRemainder(denominator);
         if (parts[1].signum() != 0) {
             throw PayrollInputException.conflict("퇴직급여 원 미만 처리 기준 확인이 필요합니다.");
         }
+        return parts[0].longValueExact();
+    }
+
+    // 근로자퇴직급여 보장법 제8조제1항·제15조·제20조제1항 하한 보장. #425 사람 결정으로 최종 원만 올림.
+    private static long minimumWon(BigDecimal numerator, BigDecimal denominator) {
         try {
-            return parts[0].longValueExact();
+            return numerator.divide(denominator, 0, RoundingMode.CEILING).longValueExact();
         } catch (ArithmeticException ex) {
             throw PayrollInputException.badRequest("퇴직급여 계산 범위를 초과했습니다.");
         }
