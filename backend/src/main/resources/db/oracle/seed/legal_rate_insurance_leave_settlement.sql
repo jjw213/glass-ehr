@@ -1,4 +1,4 @@
--- #494 건강보험 휴직 경감·분납 기준. 확인일 2026-12-29. 사람 승인 전 운영 적용 금지.
+-- #494 건강보험 휴직 경감·분납 기준. 확인일 2026-12-29·30. 사람 승인 전 운영 적용 금지.
 SET DEFINE OFF
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
@@ -31,6 +31,13 @@ BEGIN
     legal_rate_api.insert_period('NHI_LEAVE_INSTALLMENT_MAX_COUNT', DATE '2026-09-28', NULL, 12, 'COUNT',
         '보건복지부 국민건강보험법 시행규칙 제50조제7항 전단·보건복지부령 제1202호 부칙 제1조·제2조 | 확인 2026-12-29',
         'https://www.law.go.kr/lsInfoP.do?lsiSeq=290599&viewCls=lsRvsDocInfoR', 'codex-source-check-20261229');
+    -- 시행일이 속하는 달부터 적용. 비율의 소수 자릿수이며 분납 끝수와 별개다.
+    INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis)
+    VALUES ('LONG_TERM_CARE_RATIO_SCALE', '장기요양보험료율 대비율 반올림 후 소수 자릿수', 'COUNT',
+        '보건복지부 노인장기요양보험법 제9조제1항·법률 제21690호 부칙 제1조·제3조 | https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=286217&viewCls=lsRvsDocInfoR | 확인 2026-12-30');
+    legal_rate_api.insert_period('LONG_TERM_CARE_RATIO_SCALE', DATE '2026-11-01', NULL, 4, 'COUNT',
+        '보건복지부 노인장기요양보험법 제9조제1항·법률 제21690호 부칙 제1조·제3조 | 확인 2026-12-30',
+        'https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=286217&viewCls=lsRvsDocInfoR', 'codex-source-check-20261230');
 END;
 /
 COMMIT;
