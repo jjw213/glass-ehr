@@ -276,8 +276,12 @@ public final class SocialInsuranceCalculator {
 
     private static Premium longTermCare(Person p, Rates r, BigDecimal healthTotal) {
         BigDecimal unit = r.get("LONG_TERM_CARE_PREMIUM_TRUNC_UNIT");
-        BigDecimal total = trunc(healthTotal.multiply(r.get("LONG_TERM_CARE_INCOME_RATE"))
-                .divide(healthRate(r), SCALE, RoundingMode.DOWN), unit);
+        // 노인장기요양보험법 제9조제1항·법률 제21690호 부칙 제3조. 시행월부터 비율을 먼저 반올림한다.
+        BigDecimal incomeRate = r.get("LONG_TERM_CARE_INCOME_RATE");
+        BigDecimal premium = r.lookup().apply("LONG_TERM_CARE_RATIO_SCALE")
+                .map(scale -> healthTotal.multiply(incomeRate.divide(healthRate(r), scale.intValueExact(), RoundingMode.HALF_UP)))
+                .orElseGet(() -> healthTotal.multiply(incomeRate).divide(healthRate(r), SCALE, RoundingMode.DOWN));
+        BigDecimal total = trunc(premium, unit);
         // 제11조 → 국민건강보험법 제76조제1항제1호 준용: 근로자 부담 비율(LONG_TERM_CARE_EMPLOYEE_SHARE), 나머지 사업주.
         BigDecimal share = r.get("LONG_TERM_CARE_EMPLOYEE_SHARE");
         long employee = share(total, share, HUNDRED, unit);

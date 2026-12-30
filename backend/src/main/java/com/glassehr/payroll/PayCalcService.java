@@ -734,7 +734,7 @@ public class PayCalcService {
         return insurances(t, month, rows, profile, ledger, rates, stabilityKey, monthPay, keyName, warnings, false);
     }
 
-    private static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
+    static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
             InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
             String stabilityKey, Long monthPay, Function<String, String> keyName, List<PayCalcEngine.Warning> warnings,
             boolean leaveCase) {

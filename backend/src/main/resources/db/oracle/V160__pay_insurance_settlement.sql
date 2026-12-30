@@ -44,7 +44,7 @@ ALTER TABLE pay_insurance_leave ADD installment_request_date DATE;
 CREATE VIEW pay_ins_installment_plan AS
 SELECT b.enter_cd, b.emp_id, b.source_kind, b.source_id, b.insurance, b.payer,
        n.seq installment_no, ADD_MONTHS(TO_DATE(b.pay_month || '01','YYYYMMDD'), n.seq-1) due_month,
-       b.scheduled, a.run_id, a.pay_month applied_month, a.applied
+       CASE WHEN n.seq=1 THEN b.applied ELSE b.scheduled END scheduled, a.run_id, a.pay_month applied_month, a.applied
 FROM pay_ins_settlement_balance b
 CROSS APPLY (SELECT LEVEL seq FROM dual CONNECT BY LEVEL <= b.installment_count) n
 LEFT JOIN pay_ins_settlement_balance a ON a.enter_cd=b.enter_cd AND a.emp_id=b.emp_id

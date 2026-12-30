@@ -20,13 +20,17 @@ import org.junit.jupiter.api.Test;
 class LeaveSettlementTest {
     @Test
     void 휴직_경계와_복직_정산_회차를_귀속월_순서대로_검증한다() throws Exception {
-        var rates = seedRates();
-        rates.addAll(seedRates("backend/src/main/resources/db/oracle/seed/legal_rate_insurance_leave_settlement.sql"));
+        var seeded = seedRates();
+        seeded.addAll(seedRates("backend/src/main/resources/db/oracle/seed/legal_rate_social_insurance_employment.sql"));
+        seeded.addAll(seedRates("backend/src/main/resources/db/oracle/seed/legal_rate_insurance_leave_settlement.sql"));
+        // #529에서 CARE는 재검증 보류. #521의 종전 산식 회귀 검증을 유지한다.
+        var legacy = seeded.stream().filter(r -> !r.key().equals("LONG_TERM_CARE_RATIO_SCALE")).toList();
         var last = new HashMap<String, List<Prior>>();
         var lines = Files.readAllLines(repoFile("tests/legal-fixtures/payroll/insurance_leave_settlement.csv"));
         for (String line : lines.subList(1, lines.size())) {
             String[] f = line.replace("\"", "").split(",", 18);
             String id = f[0];
+            var rates = id.equals("CARE") ? legacy : seeded;
             String code = switch (f[7]) {
                 case "건강보험" -> "HEALTH";
                 case "장기요양보험" -> "LONG_TERM_CARE";
@@ -36,11 +40,11 @@ class LeaveSettlementTest {
             YearMonth month = YearMonth.parse(f[6]);
             LocalDate start = LocalDate.parse(f[2]), end = LocalDate.parse(f[3]);
             long base = Long.parseLong(f[8]), pay = Long.parseLong(f[9]);
-            long included = Long.parseLong(f[16]);
+            long included = f[16].isEmpty() ? 0 : Long.parseLong(f[16]);
             LocalDate request = switch (id) {
                 case "OLD" -> LocalDate.parse("2026-09-27");
                 case "NEW" -> LocalDate.parse("2026-09-28");
-                case "SPLIT_EXIT", "BELOW" -> LocalDate.parse("2026-10-01");
+                case "REMAINDER", "SPLIT_EXIT", "BELOW" -> LocalDate.parse("2026-10-01");
                 default -> null;
             };
             var leave = new Leave(1, 2, code.equals("LONG_TERM_CARE") ? "HEALTH" : code, start, end,
@@ -53,31 +57,54 @@ class LeaveSettlementTest {
             }
             var target = new PayRunStore.Target(1, hire, f[5].isEmpty() ? null : LocalDate.parse(f[5]), false, false, true);
             String key = id + code;
-            var prior = last.getOrDefault(key, List.of());
+            var prior = new ArrayList<>(last.getOrDefault(key, List.of()));
+            // 장기요양 회차는 같은 휴직의 건강보험 분납 신청을 따른다. 복직 직전 두 잔액을 함께 전달한다.
+            if (code.equals("LONG_TERM_CARE") && month.equals(YearMonth.from(end.plusDays(1)))) {
+                prior.addAll(last.getOrDefault(id + "HEALTH_BEFORE_RETURN", List.of()));
+            }
+            if (code.equals("HEALTH") && month.equals(YearMonth.from(end.plusDays(1)))) {
+                last.put(id + "HEALTH_BEFORE_RETURN", prior);
+            }
             // NPS_* 중 승인된 납부예외만 입력한다. 고용보험 fixture는 월별 부과액이며 급여 공제액이 아니다.
             if (code.equals("EMPLOYMENT")) {
                 assertThat(leave.covers(month)).isTrue();
+                history.add(new Insurance(2, 1, code, "ACQUIRED", base, hire, hire, null, null));
+                var calculated = PayCalcService.insurances(target, month, history, null, Map.of(),
+                        lookup(rates, month.atEndOfMonth()), null, pay, k -> k, new ArrayList<>(), true);
+                long withholding = Long.parseLong(f[17].split("급여원천공제액=")[1].split(",")[0]);
+                var billed = Map.of(code, new long[]{Long.parseLong(f[10]), Long.parseLong(f[11])});
+                for (var source : List.of(billed, Map.<String, long[]>of())) {
+                    var actual = LeaveSettlement.calculate(target, month, pay, List.of(leave), prior, history,
+                            calculated, source, 1, (k, d) -> lookup(rates, d).apply(k), new ArrayList<>());
+                    var employment = actual.rows().stream().filter(r -> code.equals(r.insurance())).findFirst().orElseThrow();
+                    assertThat(employment.employeeAmount()).as(id).isEqualTo(withholding);
+                    assertThat(employment.employerAmount()).as(id).isEqualTo(Long.parseLong(f[11]));
+                    assertThat(actual.movements()).isEmpty();
+                }
                 continue;
             }
             boolean approved = !id.equals("NPS_2000000") && !id.equals("NPS_2000001");
-            long regular = 0;
+            long regular = 0, employer = 0;
             if (!id.equals("LEAP")) {
-                regular = SocialInsuranceCalculator.calculate(SocialInsuranceCalculator.Kind.valueOf(code), month,
+                var premium = SocialInsuranceCalculator.calculate(SocialInsuranceCalculator.Kind.valueOf(code), month,
                         new SocialInsuranceCalculator.Person(base, hire, null, null, null, null),
-                        lookup(rates, month.atEndOfMonth()), null).employee();
+                        lookup(rates, month.atEndOfMonth()), null);
+                regular = premium.employee();
+                employer = premium.employer();
             }
-            var row = new InsuranceRow(1, code, base, regular, 0, regular, regular, false, "정기");
+            var row = new InsuranceRow(1, code, base, regular, 0, regular, employer, false, "정기");
             Map<String, long[]> notice = included == 0 ? Map.of() : Map.of(code, new long[]{regular + included, regular, included});
+            long requested = request == null ? 1 : id.equals("REMAINDER") ? 3 : 12;
             var result = LeaveSettlement.calculate(target, month, pay, approved ? List.of(leave) : List.of(),
-                    prior, history, List.of(row), notice, request == null ? 1 : 12,
+                    prior, history, List.of(row), notice, requested,
                     (k, d) -> lookup(rates, d).apply(k), new ArrayList<>());
             if (included > 0) {
                 var withLedger = new InsuranceRow(1, code, base, regular, included, regular + included, regular, false, "기존 원장");
                 for (var source : List.of(notice, Map.<String, long[]>of())) {
                     var repeated = LeaveSettlement.calculate(target, month, pay, List.of(leave), prior, history,
-                            List.of(withLedger), source, 1, (k, d) -> lookup(rates, d).apply(k), new ArrayList<>());
-                    assertThat(repeated.rows().getFirst().employeeAmount()).isEqualTo(regular + included);
-                    assertThat(repeated.movements().stream().filter(m -> m.payer().equals("EMPLOYEE"))
+                            List.of(withLedger), source, requested, (k, d) -> lookup(rates, d).apply(k), new ArrayList<>());
+                    assertThat(repeated.rows().stream().filter(r -> code.equals(r.insurance())).findFirst().orElseThrow().employeeAmount()).isEqualTo(regular + included);
+                    assertThat(repeated.movements().stream().filter(m -> code.equals(m.insurance()) && m.payer().equals("EMPLOYEE"))
                             .mapToLong(m -> m.input() + m.notice()).sum()).isEqualTo(included);
                 }
             }
@@ -86,9 +113,20 @@ class LeaveSettlementTest {
             var actual = result.rows().stream().filter(r -> r.insurance().equals(code)).findFirst().orElseThrow();
             String label = key + month;
             assertThat(workers.stream().mapToLong(LeaveSettlement.Movement::principal).sum()).as(label).isEqualTo(Long.parseLong(f[13]));
-            assertThat(workers.stream().mapToLong(LeaveSettlement.Movement::applied).sum()).as(label).isEqualTo(Long.parseLong(f[14]));
-            assertThat(workers.stream().mapToLong(LeaveSettlement.Movement::balance).sum()).as(label).isEqualTo(Long.parseLong(f[15]));
-            assertThat(actual.employeeAmount()).as(label).isEqualTo(Long.parseLong(f[10]) - Long.parseLong(f[13]) + Long.parseLong(f[14]));
+            // #529의 빈칸은 미확인이다. 퇴직월에도 확인된 양측 발생액은 검증한다.
+            if (!f[14].isEmpty()) {
+                assertThat(workers.stream().mapToLong(LeaveSettlement.Movement::applied).sum()).as(label).isEqualTo(Long.parseLong(f[14]));
+                assertThat(workers.stream().mapToLong(LeaveSettlement.Movement::balance).sum()).as(label).isEqualTo(Long.parseLong(f[15]));
+                assertThat(actual.employeeAmount()).as(label).isEqualTo(Long.parseLong(f[10]) - Long.parseLong(f[13]) + Long.parseLong(f[14]));
+                if (id.equals("REMAINDER")) {
+                    var company = movements.stream().filter(m -> m.payer().equals("EMPLOYER")).findFirst().orElseThrow();
+                    assertThat(company.applied()).as(label).isEqualTo(Long.parseLong(f[14]));
+                    assertThat(company.balance()).as(label).isEqualTo(Long.parseLong(f[15]));
+                }
+            } else if (Long.parseLong(f[13]) == 0) {
+                assertThat(actual.premium()).as(label).isEqualTo(Long.parseLong(f[10]));
+                assertThat(employer).as(label).isEqualTo(Long.parseLong(f[11]));
+            }
             if (Long.parseLong(f[13]) > 0) {
                 assertThat(movements.stream().filter(m -> m.payer().equals("EMPLOYER")).mapToLong(LeaveSettlement.Movement::principal).sum())
                         .as(label).isEqualTo(Long.parseLong(f[11]));

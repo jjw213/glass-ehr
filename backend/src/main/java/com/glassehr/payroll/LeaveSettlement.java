@@ -56,6 +56,15 @@ final class LeaveSettlement {
         Map<String, Long> remainingInput = new LinkedHashMap<>();
         notices.forEach((code, n) -> remainingNotice.put(code, n.length > 2 ? n[2] : 0L));
         rows.forEach(r -> remainingInput.put(r.insurance(), Math.max(0, r.settleAmount())));
+        boolean employmentReported = leaves.stream().anyMatch(l -> "EMPLOYMENT".equals(l.insurance())
+                && l.covers(month) && (l.end() == null || !l.end().isBefore(month.atEndOfMonth())));
+        // 고용산재보험료징수법 제16조제1항·제16조의4제3호, 시행령 제19조의4제1호.
+        // 한 달 전체 휴직 신고 시 월별 부과는 없지만 회사 지급 보수의 원천공제는 유지한다.
+        if (employmentReported) {
+            out.computeIfPresent("EMPLOYMENT", (code, r) -> new InsuranceRow(r.empId(), code, r.baseApplied(),
+                    r.premium(), r.settleAmount(), r.employeeAmount(), 0, r.exempt(),
+                    r.basisText() + " · 휴직 월별 부과 없음, 지급 보수 원천공제"));
+        }
         for (Leave leave : leaves) {
             if ("NATIONAL_PENSION".equals(leave.insurance()) && leave.covers(month)) {
                 // 국민연금법 제91조제1항제1호. 승인된 납부예외는 정산 채무를 만들지 않는다.
@@ -125,15 +134,26 @@ final class LeaveSettlement {
                             }
                             count = installments;
                             if (prev.count() > 0) count = prev.count();
-                            if (balance % count != 0) {
-                                if (worker) warnings.add(new Warning(null, "LEAVE_SPLIT_CHECK",
-                                        kind.label() + " 분납 끝수 처리 확인 필요. 유예 잔액 " + balance + "원"));
-                                movements.add(new Movement(leave, code, payer, principal, 0, 0, 0, 0, count, 0, balance));
-                                continue;
+                            // 시행규칙 제50조제7항, 국민건강보험법 제107조·국고금 관리법 제47조.
+                            // #529 승인 기준으로 부담별 절사 차액은 첫 회에만 합산한다.
+                            scheduled = balance;
+                            if (count > 1) {
+                                try {
+                                    long unit = rate(k -> rates.apply(k, month.atEndOfMonth()), code + "_PREMIUM_TRUNC_UNIT");
+                                    scheduled = balance / count / unit * unit;
+                                } catch (MissingRateException e) {
+                                    throw PayrollInputException.conflict(e.getMessage());
+                                }
+                                if (scheduled == 0 || (kind == Kind.LONG_TERM_CARE
+                                        && scheduled < (worker ? row.premium() : row.employerAmount()))) {
+                                    if (worker) warnings.add(new Warning(null, "LEAVE_SPLIT_CHECK",
+                                            kind.label() + " 분납 하한 확인 필요. 유예 잔액 " + balance + "원"));
+                                    movements.add(new Movement(leave, code, payer, principal, 0, 0, 0, 0, count, 0, balance));
+                                    continue;
+                                }
                             }
-                            scheduled = balance / count;
                         }
-                        applied = Math.min(balance, scheduled);
+                        applied = number == 0 ? balance - scheduled * (count - 1) : Math.min(balance, scheduled);
                         number++;
                     }
                     long inNotice = worker ? Math.min(applied, included) : 0;
@@ -160,6 +180,8 @@ final class LeaveSettlement {
         }
         notices.forEach((code, notice) -> {
             InsuranceRow row = out.get(code);
+            if (employmentReported && "EMPLOYMENT".equals(code) && row != null
+                    && notice[0] == 0 && notice[1] == 0) return;
             long included = notice.length > 2 ? notice[2] : 0;
             long settle = row == null ? 0 : row.settleAmount();
             InsuranceRow original = rows.stream().filter(r -> r.insurance().equals(code)).findFirst().orElse(null);
