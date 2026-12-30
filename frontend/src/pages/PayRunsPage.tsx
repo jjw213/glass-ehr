@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead, Segmented, ToggleLine } from '../components/ui';
+import { ProgressDialog } from '../components/ui/ProgressDialog';
+import { ApiError } from '../api/types';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { PayOpeningCard } from '../components/PayOpeningCard';
 import { PayLedgerPanel } from '../components/PayLedgerPanel';
@@ -14,7 +16,7 @@ import { payOpeningApi } from '../api/payOpening';
 import { payslipApi, type PayslipApi } from '../api/payslips';
 import {
   CALC_MODE_LABEL, autoRunName, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
-  type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind, type RunStage,
+  type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind, type PayJob, type PayOperation,
 } from '../api/payRuns';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
 import { seoulToday } from '../api/employees';
@@ -42,10 +44,11 @@ export function PayRunsPage() {
     );
   }
   const canWrite = !readOnly && canScreen(me.screens, 'payRuns', 'WRITE');
+  const jobKey = JSON.stringify(['payRuns.jobId', me.enterCd, me.homeEnterCd, me.loginId]);
   const canDelete = canScreen(me.screens, 'payRuns', 'DELETE');
   return (
     <>
-      <PayRunManager api={payRunApi} toast={toast} canWrite={canWrite} canDelete={canDelete}
+      <PayRunManager key={jobKey} jobKey={jobKey} api={payRunApi} toast={toast} canWrite={canWrite} canDelete={canDelete}
         canRevert={me.permissions.includes('PAYROLL_CLOSE_REVERT')} onStartMonthSaved={() => setOpeningReload((n) => n + 1)} />
       {/* #422: 급여 준비 순서 안내와 중간 구독 기초 데이터 가져오기. 시작 월을 저장하면 다시 조회한다. */}
       {!readOnly && <PayOpeningCard api={payOpeningApi} canWrite={canWrite} canDelete={canDelete} reloadKey={openingReload} />}
@@ -60,8 +63,8 @@ const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', P
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
 interface Editing { id: number | null; form: PayRunSave; useRule: boolean }
 
-export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResultApi, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
-  api: PayRunApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; canRevert?: boolean; today?: string;
+export function PayRunManager({ api, jobKey = 'payRuns.jobId', slipApi = payslipApi, extApi = payExtResultApi, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
+  jobKey?: string; api: PayRunApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; canRevert?: boolean; today?: string;
   slipApi?: PayslipApi;
   /** 외부 결과 대조(#423) API. 테스트에서 바꿔 끼운다. */
   extApi?: PayExtResultApi;
@@ -86,7 +89,9 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
   const [reverting, setReverting] = useState(false);
   const [reason, setReason] = useState('');
   const [deleting, setDeleting] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [saving, setBusy] = useState(false);
+  const [job, setJob] = useState<PayJob | null>(null);
+  const busy = saving || !!job;
   const [actionError, setActionError] = useState<string | null>(null);
   const [calc, setCalc] = useState<CalcResult | null>(null);
   const [calcReload, setCalcReload] = useState(0);
@@ -130,30 +135,73 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
   }, [api, tab, selectedId, calcReload]);
 
   const refresh = () => setReload((n) => n + 1);
-  const calculate = async (id: number) => {
+  // 새로 고침 도중 완료돼도 결과를 찾는다. 브라우저에는 작업 ID만 남긴다.
+  useEffect(() => {
+    if (archiveOnly || !canWrite) return;
+    let alive = true;
+    const resume = async () => {
+      const id = sessionStorage.getItem(jobKey);
+      if (id) {
+        try { return await api.job(id); }
+        catch (e) {
+          if (!(e instanceof ApiError && e.status === 404)) throw e;
+          if (alive) sessionStorage.removeItem(jobKey);
+        }
+      }
+      return (await api.runningJobs())[0];
+    };
+    resume().then((active) => {
+      if (alive && active) setJob((current) => current ?? active);
+    }, (e) => { if (alive) setActionError(errText(e, '진행 중인 작업을 찾지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, archiveOnly, canWrite, jobKey]);
+
+  useEffect(() => {
+    if (!job) return;
+    sessionStorage.setItem(jobKey, job.jobId);
+    if (job.status !== 'RUNNING') return;
+    let alive = true;
+    let timer: number;
+    const poll = async () => {
+      try {
+        const current = await api.job(job.jobId);
+        if (alive) setJob({ ...current });
+      } catch (e) {
+        if (!alive) return;
+        if (e instanceof ApiError && (!e.status || e.status >= 500)) {
+          timer = window.setTimeout(poll, 2000);
+        } else {
+          setJob({ ...job, status: 'FAILED', error: errText(e, '작업 상태를 확인하지 못했어요') });
+        }
+      }
+    };
+    timer = window.setTimeout(poll, 500);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [api, job, jobKey]);
+
+  const startJob = async (id: number, operation: PayOperation) => {
     setBusy(true);
     setActionError(null);
-    try {
-      setCalc(await api.calculate(id));
-      setTab('계산 결과');
-      toast('지급 항목을 계산했어요');
-    } catch (e) {
-      setActionError(errText(e, '계산하지 못했어요'));
-    } finally { setBusy(false); }
+    try { setJob(await api.startJob(id, operation)); }
+    catch (e) { setActionError(errText(e, '작업을 시작하지 못했어요')); }
+    finally { setBusy(false); }
   };
-  // 정기 차수 입력 단계: 계산하고 계산 단계로 한 번에(2026-12-28 — '지급 항목 계산'과 '계산(으)로 진행'을 하나로)
-  const calculateAndAdvance = async (id: number, from: RunStage) => {
+  const dismissJob = async (finished: PayJob) => {
+    sessionStorage.removeItem(jobKey);
+    setJob(null);
+    refresh();
+    if (finished.status !== 'DONE') return;
+    toast(finished.operation === 'CONFIRM' ? '확정 단계로 진행했어요' : '계산했어요');
+    if (selectedId != null && selectedId !== finished.runId) return;
     setBusy(true);
-    setActionError(null);
     try {
-      setCalc(await api.calculate(id));
-      setSelected(await api.advance(id, from));
-      setTab('계산 결과');
-      toast('계산했어요');
-      refresh();
-    } catch (e) {
-      setActionError(errText(e, '계산하지 못했어요'));
-    } finally { setBusy(false); }
+      const updated = await api.detail(finished.runId);
+      setSelected(updated);
+      setCalc(null);
+      setCalcReload((n) => n + 1);
+      if (finished.operation !== 'CONFIRM') setTab('계산 결과');
+    } catch (e) { toast(errText(e, '차수를 열지 못했어요')); }
+    finally { setBusy(false); }
   };
   const open = async (id: number) => {
     setActionError(null);
@@ -263,6 +311,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
   return (
     <>
       <PageHead title="급여 차수" sub={archiveOnly ? '확정·지급한 급여대장만 열 수 있어요. 진행 중이던 차수는 그대로 보관해요.' : '급여를 지급하는 단위예요. 입력 → 계산 → 확정 → 지급 순서로 진행하고, 확정 뒤에는 고칠 수 없어요'} />
+      {job && <ProgressDialog key={job.jobId} title={`급여 ${job.step}`} progress={job} onDismiss={() => void dismissJob(job)} />}
       <Card i={1}>
         <CardHead
           title="차수 목록"
@@ -330,12 +379,13 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
             sub={`${RUN_KIND_LABEL[s.runKind]} · 지급일 ${s.payDate} · ${CALC_MODE_LABEL[s.calcMode]}${s.externalBatchId ? ` · 출처 외부 묶음 #${s.externalBatchId}` : ''}${s.runKind === 'REGULAR' ? ' · 급여 월과 함께 진행' : ''}`}
             right={
               <Actions primary={canWrite && next && (calcFirst ? (
-                <button type="button" className="btn btn--primary" disabled={busy || blocked} onClick={() => void calculateAndAdvance(s.runId, s.stage)}>
+                <button type="button" className="btn btn--primary" disabled={busy || blocked} onClick={() => void startJob(s.runId, 'CALCULATE')}>
                   계산하기
                 </button>
               ) : (
                 <button type="button" className="btn btn--primary" disabled={busy || blocked}
-                  onClick={() => void act(() => api.advance(s.runId, s.stage), `${STAGE_LABEL[next]} 단계로 진행했어요`)}>
+                  onClick={() => next === 'CONFIRMED' ? void startJob(s.runId, 'CONFIRM')
+                    : void act(() => api.advance(s.runId, s.stage), `${STAGE_LABEL[next]} 단계로 진행했어요`)}>
                   {STAGE_LABEL[next]}(으)로 진행
                 </button>
               ))}>
@@ -344,7 +394,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
                 {canWrite && s.editable && <button type="button" className="glass pill" disabled={busy}
                   onClick={() => void act(() => api.reloadTargets(s.runId), '대상자 명단을 다시 불러왔어요')}>명단 다시 불러오기</button>}
                 {canWrite && s.calcMode === 'INTERNAL' && s.runKind === 'REGULAR' && s.stage === 'CALCULATED' && <button type="button" className="glass pill" disabled={busy}
-                  onClick={() => void calculate(s.runId)}>다시 계산</button>}
+                  onClick={() => void startJob(s.runId, 'RECALCULATE')}>다시 계산</button>}
                 {canWrite && s.editable && <button type="button" className="glass pill" disabled={busy} onClick={() => openEdit(s)}>수정</button>}
                 {canDelete && s.editable && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting(true)}>삭제</button>}
               </Actions>
@@ -383,7 +433,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
               </div>
             ))}
             {tab === '점검' && (s.checks.length === 0 ? <p className="muted code-empty">빠진 정보가 없어요</p> : (
-              <ul className="section-stack check-list" aria-label="점검 결과">
+              <ul className="section-stack check-list notice-list" aria-label="점검 결과">
                 {s.checks.map((c) => (
                   <li key={c.code}><Badge tone={c.level === 'BLOCK' ? 'red' : 'amber'}>{c.level === 'BLOCK' ? '진행 막음' : '경고'}</Badge> {c.message}</li>
                 ))}
