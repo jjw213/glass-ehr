@@ -11,11 +11,11 @@ export const withCommas = (digits: string) => {
   return (neg ? '-' : '') + body.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 };
 
-/** 입력값에서 숫자(와 맨 앞 '-')만 남긴다. */
+/** 표시용 쉼표만 제거한다. 잘못된 입력(null)은 지우기('')와 구분한다. */
 export const moneyDigits = (raw: string, allowNegative = false) => {
-  const neg = allowNegative && raw.trim().startsWith('-');
-  const d = raw.replace(/[^0-9]/g, '');
-  return neg ? `-${d}` : d;
+  const digits = raw.trim().replace(/,/g, '');
+  const pattern = allowNegative ? /^-?\d*$/ : /^\d*$/;
+  return pattern.test(digits) ? digits : null;
 };
 
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type' | 'inputMode'> & {
@@ -26,10 +26,14 @@ type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 
 
 export function MoneyInput({ value, onChange, allowNegative, className, placeholder, ...rest }: Props) {
   const raw = value == null ? '' : String(value);
+  const digits = moneyDigits(raw, allowNegative);
   return (
     <input {...rest} type="text" inputMode="numeric" autoComplete="off" className={className ?? 'input num'}
       placeholder={placeholder != null && /^-?\d+$/.test(placeholder) ? withCommas(placeholder) : placeholder}
-      value={raw === '' || raw === '-' ? raw : withCommas(moneyDigits(raw, allowNegative))}
-      onChange={(e) => onChange(moneyDigits(e.target.value, allowNegative))} />
+      value={digits === null ? raw : withCommas(digits)}
+      onChange={(e) => {
+        const next = moneyDigits(e.target.value, allowNegative);
+        if (next !== null) onChange(next);
+      }} />
   );
 }
