@@ -2,6 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockSocialInsuranceApi, totalRate, validateAccident, validateOverride, type AccidentSave } from '../api/socialInsurance';
+import { overviewApi, type OverviewRow } from '../api/insuranceOverview';
 import { navGroupsFor } from '../nav';
 import { SocialInsuranceManager } from './SocialInsurancePage';
 
@@ -46,6 +47,38 @@ describe('4대보험 관리 화면', () => {
   let root: Root;
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+
+  it('통합 현황 필터와 내려받기 대상, 상세의 같은 달 차수별 공제와 환급을 구분한다', async () => {
+    const row: OverviewRow = { member: { empId: 1, empNo: 'X01', empName: '예시갑', siteCode: 'A', siteName: '가상본사' },
+      deptId: 5, deptName: '가상팀', insurance: 'HEALTH', status: 'ACQUIRED', eventDate: '2026-01-01', leaveStatus: 'ACTIVE' };
+    const premium = { month: '2026-02', runId: 3, runSeq: 1, runName: '정기', stage: 'PAID', insurance: 'HEALTH',
+      employee: 1200, settlement: -300, employer: 1500 } as const;
+    vi.spyOn(overviewApi, 'list').mockResolvedValue([row, { ...row, insurance: 'EMPLOYMENT', status: 'LOST', leaveStatus: null }]);
+    vi.spyOn(overviewApi, 'detail').mockResolvedValue({ qualifications: [], leaves: [],
+      premiums: [premium, { ...premium, runId: 4, runSeq: 2, runName: '추가', stage: 'CONFIRMED', employee: 200, settlement: 0 }] });
+    const download = vi.spyOn(overviewApi, 'exportRows').mockResolvedValue();
+    try {
+      await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={vi.fn()}
+        canWrite={false} canDelete={false} today="2026-02-28" />); });
+      await act(async () => { button(host, '통합 현황').click(); });
+      const table = host.querySelector('[aria-label="보험 통합 현황"]')!;
+      expect(table.querySelectorAll('tbody tr')).toHaveLength(2);
+      for (const [name, value] of [['사업장', 'A'], ['부서', '5'], ['사원', 'x01'], ['상태', 'ACTIVE'], ['보험', 'HEALTH']]) {
+        await act(async () => setValue(field(host, name), value));
+      }
+      expect(table.querySelectorAll('tbody tr')).toHaveLength(1);
+      expect(table.textContent).toContain('납입고지 유예');
+      await act(async () => { button(host, '현황 내려받기').click(); });
+      expect(download).toHaveBeenCalledWith('2026-02-28', [row]);
+      await act(async () => { button(host, '상세').click(); });
+      await act(async () => { button(document, '월별 공제').click(); });
+      const rows = document.querySelectorAll('table[aria-label="월별 공제"] tbody tr');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('1차 정기 (지급)');
+      expect(rows[0].textContent).toContain('1,200원-300원1,500원');
+      expect(rows[1].textContent).toContain('2차 추가 (확정)');
+    } finally { vi.restoreAllMocks(); }
+  });
 
   it('요율 탭: 보험별 값과 그날 값 없는 항목, 고용안정 구간 미설정을 보여 준다', async () => {
     await act(async () => { root.render(<SocialInsuranceManager api={createMockSocialInsuranceApi()} toast={vi.fn()} canWrite canDelete today="2026-06-01" />); });
