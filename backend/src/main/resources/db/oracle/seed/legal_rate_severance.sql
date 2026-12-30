@@ -11,6 +11,13 @@ BEGIN
     legal_rate_api.insert_period('SEVERANCE_DAYS_PER_YEAR', DATE '2005-12-01', NULL, 30, 'DAYS',
         '근로자퇴직급여 보장법 제8조제1항 | 법률 제7379호 부칙 제1조 본문 | 확인 2026-12-29', 'https://www.law.go.kr/법령/근로자퇴직급여보장법/제8조', 'codex-source-check-20261229');
 
+    -- 2005-12-01은 이 시드의 법 적용 시작일. 제정 전에도 365로 일할한 사례가 있다.
+    -- 청주지법 2002나2110 이유 중 786/365 https://www.law.go.kr/LSW/precInfoP.do?mode=0&precSeq=69566
+    INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis)
+    VALUES ('SEVERANCE_PRORATION_DAYS', '퇴직금 재직일수 일할 분모', 'DAYS', '근로자퇴직급여 보장법 제8조제1항 | https://www.law.go.kr/법령/근로자퇴직급여보장법/제8조 | 고용노동부 퇴직금 계산 예제 다 | 확인 2026-12-29');
+    legal_rate_api.insert_period('SEVERANCE_PRORATION_DAYS', DATE '2005-12-01', NULL, 365, 'DAYS',
+        '근로자퇴직급여 보장법 제8조제1항 | 법률 제7379호 부칙 제1조 본문 | 고용노동부 퇴직금 계산 예제 다 | 확인 2026-12-29', 'https://www.moel.go.kr/retirementpayCal.do', 'codex-source-check-20261229');
+
     INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis)
     VALUES ('SEVERANCE_MIN_SERVICE_YEARS', '퇴직급여 최소 계속근로기간', 'YEARS', '근로자퇴직급여 보장법 제4조제1항 단서 | https://www.law.go.kr/법령/근로자퇴직급여보장법/제4조 | 확인 2026-12-29');
     legal_rate_api.insert_period('SEVERANCE_MIN_SERVICE_YEARS', DATE '2005-12-01', NULL, 1, 'YEARS',

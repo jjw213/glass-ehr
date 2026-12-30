@@ -1791,3 +1791,8 @@ tr.row-click:hover, tr.row-click:focus-visible { background: rgba(255, 255, 255,
   .code-table, .emp-table, .weekly-table { overflow-wrap: normal; }
   .code-table td.table__main, .emp-table td.table__main { white-space: nowrap; }
 }
+
+.job-progress { overflow-wrap: anywhere; }
+.job-progress progress { width: 100%; min-width: 0; }
+.modal:has(.job-progress) { place-items: center; padding: var(--gap-card); }
+.modal__panel:has(.job-progress) { min-width: 0; border-radius: var(--radius); }
