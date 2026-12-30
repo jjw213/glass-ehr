@@ -155,6 +155,9 @@ public class WorkPeriodService {
         if (kind == WorkPeriodKind.ATTENDANCE_MONTH) {
             // 마감일 제한을 검사하는 근태 정책 저장과 법인 단위로 직렬화한다.
             store.lockAttendancePolicyBoundary(enterCd);
+        } else if (kind == WorkPeriodKind.PAYROLL_MONTH && "CALCULATED".equals(from)) {
+            // 확정은 적용 기간 자동 종료와 직렬화한다. 신청 승인과 같이 법인 → 급여 월 순서로 잠근다.
+            store.lockPeriodBoundary(enterCd);
         }
         String current = store.lockStage(enterCd, kind, month, actorLoginId);
         requireCurrent(kind, current, from);
@@ -163,10 +166,6 @@ public class WorkPeriodService {
             throw WorkPeriodException.conflict(kind.label() + "은 이미 마지막 단계(" + current + ")예요");
         }
         String next = kind.stages().get(i + 1);
-        if (kind == WorkPeriodKind.PAYROLL_MONTH && kind.lockStage().equals(next)) {
-            // 적용 기간 자동 종료는 시작월 이후 어느 달의 확정과도 겹치면 안 된다.
-            store.lockPeriodBoundary(enterCd);
-        }
         // 근태를 구독하지 않은 고객사(#287)·근태 종료 뒤 달(#430)은 근태 연계 없음: 근태 월 마감 없이 급여를 계산한다.
         if (kind == WorkPeriodKind.PAYROLL_MONTH && "CALCULATED".equals(next) && attendanceLinked(enterCd, month)) {
             String attendance = store.stage(enterCd, WorkPeriodKind.ATTENDANCE_MONTH, month)
