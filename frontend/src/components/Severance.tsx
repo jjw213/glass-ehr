@@ -22,6 +22,11 @@ const won = (n: number | null) => n == null ? '—' : n.toLocaleString('ko-KR') 
 const empty = { from: '', to: '' };
 const tabs = ['근속·제외', '임금', '상여·연차'] as const;
 
+// NUMBER(15) 범위를 지키고 빈 칸과 0원을 구분한다.
+const changeAmount = (set: (amount: number | null) => void) => (digits: string) => {
+  if (digits.length <= 15) set(digits === '' ? null : Number(digits));
+};
+
 export function SeveranceLink({ empId, canWrite }: { empId: number; canWrite: boolean }) {
   const [open, setOpen] = useState(false);
   return <><Actions><button className="glass pill" onClick={() => setOpen(true)}>퇴직급여 금액 확인</button></Actions>
@@ -109,7 +114,7 @@ function Editor({ path, d, canWrite, saved }: { path: string; d: Detail; canWrit
     <label className="field">퇴직급여 유형<select className="input" disabled={!canWrite} value={plan}
       onChange={e => choose(e.target.value as Plan)}><option value="">선택</option>
       {Object.entries(plans).map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></label>
-    <label className="field">퇴직소득세 (직접 입력)<MoneyInput label="퇴직소득세" value={incomeTax} onChange={tax} disabled={!canWrite} /></label>
+    <label className="field">퇴직소득세 (직접 입력)<MoneyInput aria-label="퇴직소득세" value={incomeTax} onChange={changeAmount(tax)} disabled={!canWrite} /></label>
     {canWrite && <Actions primary={<button className="btn btn--primary" disabled={!plan || !dirty} onClick={() => run(true)}>급여 정보 저장</button>} />}
     {!d.lastDay ? <p>인사에서 퇴직일을 등록하면 계산할 수 있어요.</p> : dirty || !plan ? <p>퇴직급여 유형을 저장한 뒤 계산해 주세요.</p> : <>
       <p>입사일 {d.hireDate} · 마지막 근무일 {d.lastDay}</p>
@@ -120,7 +125,7 @@ function Editor({ path, d, canWrite, saved }: { path: string; d: Detail; canWrit
         <Rows label="취업규칙상 근속 제외 사적 휴직" items={privateLeaves} set={privateSet} blank={empty}>{dates}</Rows>
         {plan === 'DC' ? <>
           <label className="field">퇴직연도 부담기간 시작일<DateField value={dcFrom} onChange={start} /></label>
-          <label className="field">마지막 근무일까지 임금총액<MoneyInput label="기간 임금총액" value={dcWages} onChange={total} /></label>
+          <label className="field">마지막 근무일까지 임금총액<MoneyInput aria-label="기간 임금총액" value={dcWages} onChange={changeAmount(total)} /></label>
         </> : <>
           <p>인사·근태에서 제안한 기간을 확인하고 누락된 기간은 직접 추가하세요. 육아휴직은 근속에 포함돼요.</p>
           <Rows<Exclusion> label="평균임금 제외 기간" items={exclusions} set={exclude} blank={{ ...empty, reason: 'PROBATION' }}>
@@ -130,23 +135,23 @@ function Editor({ path, d, canWrite, saved }: { path: string; d: Detail; canWrit
         </>}
       </>}
       {tab === tabs[1] && <>
-        <label className="field">1일 통상임금<MoneyInput label="1일 통상임금" value={ordinaryDaily} onChange={ordinary} /></label>
+        <label className="field">1일 통상임금<MoneyInput aria-label="1일 통상임금" value={ordinaryDaily} onChange={changeAmount(ordinary)} /></label>
         {p?.period && <p>제안 산정기간 {p.period.from} ~ {p.period.to}</p>}
         <label><input type="checkbox" checked={manual} onChange={e => toggle(e.target.checked)} /> 기간 임금 전체 직접 입력</label>
         {manual ? <Rows<Wage> label="기간 임금" items={wages} set={edit} blank={{ ...empty, source: 'MANUAL', amount: null }}>
-          {(r, patch) => <>{dates(r, patch)}<MoneyInput label="기간 임금" value={r.amount} onChange={amount => patch({ amount })} /></>}
+          {(r, patch) => <>{dates(r, patch)}<MoneyInput aria-label="기간 임금" value={r.amount} onChange={changeAmount(amount => patch({ amount }))} /></>}
         </Rows> : p?.wages.map((w, i) => <p key={i}>{sources[w.source]} · {w.from} ~ {w.to} · {won(w.amount)}</p>)}
       </>}
       {tab === tabs[2] && <>
         <p>기간 임금과 중복되지 않도록 상여금 지급 대상 기간과 연차수당을 확인해 주세요. 퇴직으로 발생한 연차수당은 제외하세요.</p>
         <Rows<Bonus> label="상여금" items={bonuses} set={bonus} blank={{ payDate: '', amount: null, targetFrom: '', targetTo: '' }}>
           {(r, patch) => <><label className="field">지급일<DateField value={r.payDate} onChange={payDate => patch({ payDate })} /></label>
-            <MoneyInput label="상여금" value={r.amount} onChange={amount => patch({ amount })} />
+            <MoneyInput aria-label="상여금" value={r.amount} onChange={changeAmount(amount => patch({ amount }))} />
             {dates({ from: r.targetFrom ?? '', to: r.targetTo ?? '' }, v => patch({ targetFrom: v.from ?? r.targetFrom, targetTo: v.to ?? r.targetTo }))}</>}
         </Rows>
         <Rows<Leave> label="연차수당" items={leavePays} set={leave} blank={{ payDate: '', amount: null, fromSeparation: false }}>
           {(r, patch) => <><label className="field">지급일<DateField value={r.payDate} onChange={payDate => patch({ payDate })} /></label>
-            <MoneyInput label="연차수당" value={r.amount} onChange={amount => patch({ amount })} /></>}
+            <MoneyInput aria-label="연차수당" value={r.amount} onChange={changeAmount(amount => patch({ amount }))} /></>}
         </Rows>
       </>}
       <label><input type="checkbox" checked={confirmed} onChange={e => confirm(e.target.checked ? inputs : '')} /> 근속·제외 기간과 임금 내역을 확인했습니다</label>
