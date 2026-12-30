@@ -57,16 +57,19 @@ public class InsuranceLedgerStore {
 
     public record Member(long empId, String empNo, String empName, String siteCode, String siteName) {}
 
-    // 퇴직 뒤 상실·정산 이력도 찾을 수 있게 보험 이력이 있는 퇴직자를 포함한다.
+    // 외부 급여는 자격 등록 없이도 보험료 공제가 확정될 수 있어 퇴직 후 두 이력을 각각 확인한다.
     public List<Member> members(String enterCd, LocalDate date) {
         return jdbc.query("""
                 SELECT e.emp_id, e.emp_no, e.emp_name, e.site_code, s.site_name
                 FROM employee e LEFT JOIN biz_site s ON s.enter_cd = e.enter_cd AND s.site_code = e.site_code
                 WHERE e.enter_cd = ? AND e.hire_date <= ? AND (e.retire_date IS NULL OR e.retire_date >= ?
                     OR EXISTS (SELECT 1 FROM pay_emp_insurance q WHERE q.enter_cd = e.enter_cd
-                        AND q.emp_id = e.emp_id AND q.effective_from <= ?))
+                        AND q.emp_id = e.emp_id AND q.effective_from <= ?)
+                    OR EXISTS (SELECT 1 FROM pay_result_insurance i
+                        JOIN pay_run r ON r.enter_cd = i.enter_cd AND r.run_id = i.run_id
+                        WHERE i.enter_cd = e.enter_cd AND i.emp_id = e.emp_id AND r.stage IN %s))
                 ORDER BY e.emp_no
-                """, (rs, n) -> new Member(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
+                """.formatted(stagesIn()), (rs, n) -> new Member(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4),
                         rs.getString(5)), enterCd, Date.valueOf(date), Date.valueOf(date), Date.valueOf(date));
     }
 

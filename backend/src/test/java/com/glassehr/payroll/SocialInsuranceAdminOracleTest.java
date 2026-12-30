@@ -122,6 +122,16 @@ class SocialInsuranceAdminOracleTest {
         assertThat(rows).allMatch(p -> p.month().equals("2090-02") && p.employee() == 80
                 && p.employer() == 120 && p.settlement() == -20);
         assertThat(ledgerStore.premiums("C002", emp)).isEmpty();
+
+        // 자격 등록 없이 보험료 결과만 있는 퇴직자도 통합 현황에서 한 번만 보여야 한다.
+        jdbc.update("UPDATE employee SET retire_date = DATE '2090-02-28', retire_reason_code = 'VOLUNTARY',"
+                + " record_retention_until = DATE '2093-02-28' WHERE enter_cd = 'C001' AND emp_id = ?", emp);
+        LocalDate afterRetirement = LocalDate.of(2090, 3, 1);
+        assertThat(ledgerStore.members("C001", afterRetirement)).filteredOn(m -> m.empId() == emp).hasSize(1);
+        for (var row : rows) {
+            jdbc.update("UPDATE pay_run SET stage = 'CALCULATED' WHERE enter_cd = 'C001' AND run_id = ?", row.runId());
+        }
+        assertThat(ledgerStore.members("C001", afterRetirement)).noneMatch(m -> m.empId() == emp);
     }
 
     @Test
