@@ -135,6 +135,22 @@ class WorkPeriodServiceTest {
     }
 
     @Test
+    void 급여_이력_저장은_법인_행을_잠근다() {
+        guard.lockPayrollBoundary(ENTER);
+        verify(store).lockPeriodBoundary(ENTER);
+    }
+
+    @Test
+    void 급여_확정은_급여_월_전에_이력_저장과_같은_법인_행을_잠근다() {
+        when(store.lockStage(ENTER, PAY, MONTH, "sys")).thenReturn("CALCULATED");
+        service.advance(ENTER, PAY, MONTH, "CALCULATED", "sys", null);
+        InOrder order = inOrder(store);
+        order.verify(store).lockPeriodBoundary(ENTER);
+        order.verify(store).lockStage(ENTER, PAY, MONTH, "sys");
+        order.verify(store).changeStage(ENTER, PAY, MONTH, "ADVANCE", "CALCULATED", "CONFIRMED", null, "sys", null);
+    }
+
+    @Test
     void 급여_계산은_그_월_근태가_마감되어야_한다() {
         when(store.lockStage(ENTER, PAY, MONTH, "sys")).thenReturn("INPUT");
         when(store.stage(ENTER, ATT, MONTH)).thenReturn(Optional.of("REVIEW"));

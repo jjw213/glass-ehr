@@ -69,10 +69,15 @@ public class PayEmpAccountService implements TenantKeyedData {
     /** 가져오기(#415)도 쓰는 저장. enterCd 는 세션 법인. */
     @Transactional
     public Account create(String enterCd, String actor, long empId, AccountRequest req) {
-        info.lockEmp(enterCd, empId);
-        Account a = check(enterCd, empId, req);
+        info.lockForCreate(enterCd, empId);
+        Account a = valid(enterCd, 0L, empId, req, true);
+        List<Account> close = closeBefore(enterCd, empId, a);
         String tenantId = keys.tenantOf(enterCd);
         keys.lockTenant(tenantId);
+        // 키 교체와 같은 순서로 고객사를 잠근 뒤 계좌 행을 갱신한다.
+        for (Account c : close) {
+            store.updateAccount(enterCd, c, null, null, actor);
+        }
         TenantRrnKeys.DataKey key = keys.current(tenantId);
         byte[] sealed = crypto.sealData(key.dek(), context(enterCd, empId), digits(req.accountNo()));
         return store.account(enterCd, store.insertAccount(enterCd, a, sealed, key.version(), actor)).orElseThrow();
@@ -81,8 +86,14 @@ public class PayEmpAccountService implements TenantKeyedData {
     /** 저장 전 검사(형식·은행 코드·겹침). 가져오기 미리보기도 쓴다. */
     Account check(String enterCd, long empId, AccountRequest req) {
         Account a = valid(enterCd, 0L, empId, req, true);
-        PayEmpInfoService.noOverlap(a, store.accounts(enterCd, empId), x -> true, "지급 계좌");
+        closeBefore(enterCd, empId, a);
         return a;
+    }
+
+    private List<Account> closeBefore(String enterCd, long empId, Account a) {
+        return info.requireCloseOpen(enterCd, a, PayEmpInfoService.closeBefore(a, store.accounts(enterCd, empId),
+                x -> true, (x, to) -> new Account(x.id(), x.empId(), x.bankCode(), x.accountNoMasked(), x.holderName(),
+                        x.effectiveFrom(), to), "지급 계좌"));
     }
 
     @Transactional

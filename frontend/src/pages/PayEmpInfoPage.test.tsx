@@ -71,7 +71,7 @@ describe('사원 급여 정보 화면', () => {
     expect(r[0].textContent).toContain('임금');
   });
 
-  it('상세에서 새 임금 기간을 넣고, 겹치면 서버 문구를 보여 준다', async () => {
+  it('상세에서 새 임금 기간을 넣으면 앞 기간은 새 시작일 전날로 끝나고, 시작이 같으면 서버 문구를 보여 준다', async () => {
     await render();
     await act(async () => { button(rows(host, '사원 급여 정보 목록')[1] as HTMLElement, '상세').click(); });
     await flush();
@@ -88,7 +88,15 @@ describe('사원 급여 정보 화면', () => {
     await act(async () => { setValue(field(again, '금액'), '2'); setValue(field(again, '적용 시작일'), '2099-03-01'); });
     await act(async () => { (again as HTMLFormElement).requestSubmit(); });
     await flush();
-    expect(again.textContent).toContain('겹쳐요');
+    expect(rows(host, '임금 이력')).toHaveLength(2);
+    expect(host.textContent).toContain('2099-02-28');
+
+    await act(async () => { button(host, '새 적용 기간').click(); });
+    const same = document.querySelector('form[aria-label="급여 정보 저장"]')!;
+    await act(async () => { setValue(field(same, '금액'), '3'); setValue(field(same, '적용 시작일'), '2099-03-01'); });
+    await act(async () => { (same as HTMLFormElement).requestSubmit(); });
+    await flush();
+    expect(same.textContent).toContain('겹쳐요');
   });
 
   it('기존 임금 이력의 종료일을 넣어 끝낸 뒤 다음 기간을 넣을 수 있다', async () => {
