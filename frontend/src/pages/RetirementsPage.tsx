@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuDownload, LuPrinter, LuShieldAlert } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, PageHead } from '../components/ui';
+import { EmployeePicker } from '../components/EmployeePicker';
 import { seoulToday } from '../api/agreements';
 import { documentApi, type DocumentApi } from '../api/documents';
 import { saveFile as defaultSaveFile, type DownloadedFile } from '../api/employeeImport';
@@ -53,7 +54,7 @@ export function RetirementWorkspace({ api, reasons, today, docs = documentApi, s
   const reasonName = (code: string) => reasons.find((r) => r.code === code)?.name ?? code;
   return (
     <>
-      <PageHead title="퇴직 처리" sub="퇴직 기록·체크리스트·사용증명서·서류 보존기한을 관리해요. 퇴직금은 급여 모듈에서 계산해요" />
+      <PageHead title="퇴직 처리" sub="퇴직 기록·체크리스트·사용증명서·서류 보존기한을 관리해요." />
       {canWrite && <RegisterCard api={api} reasons={reasons} today={today} onDone={setCurrent} />}
       <CaseCard api={api} current={current} onChange={setCurrent} reasonName={reasonName} canWrite={canWrite} />
       {canWrite && <CertificateCard api={api} today={today} docs={docs} saveFile={saveFile} />}
@@ -109,10 +110,11 @@ function RegisterCard({ api, reasons, today, onDone }: {
     <Card i={1}>
       <CardHead title="퇴직 처리 등록" sub="근로자 명부에 퇴직일·사유·보존기한을 기록하고 유형별 체크리스트를 만들어요" />
       <form className="form form--grid" onSubmit={submit} aria-label="퇴직 처리 등록">
-        <label className="field">
-          <span className="field__label">사원 ID(empId)</span>
-          <input className="input" inputMode="numeric" value={empId} onChange={(e) => setEmpId(e.target.value)} autoComplete="off" />
-        </label>
+        <div className="field">
+          <span className="field__label">사원</span>
+          <EmployeePicker label="사원" multiple={false} includeRetired value={empId ? [Number(empId)] : []}
+            onChange={(ids) => setEmpId(ids[0] != null ? String(ids[0]) : '')} />
+        </div>
         <label className="field">
           <span className="field__label">퇴직일(해고일)</span>
           <DateField value={retireDate} onChange={setRetireDate} />
@@ -172,7 +174,7 @@ function CaseCard({ api, current, onChange, reasonName, canWrite }: {
   const load = async (e: FormEvent) => {
     e.preventDefault();
     const id = Number(empId.trim());
-    if (!Number.isInteger(id) || id <= 0) { setError('사원 ID(숫자)를 입력해 주세요'); return; }
+    if (!Number.isInteger(id) || id <= 0) { setError('사원을 골라 주세요'); return; }
     setError(null);
     try { onChange(await api.get(id)); } catch (ex) { setError(errorOf(ex, '퇴직 처리 기록을 불러오지 못했어요')); }
   };
@@ -188,10 +190,11 @@ function CaseCard({ api, current, onChange, reasonName, canWrite }: {
     <Card i={2}>
       <CardHead title="퇴직 처리 체크리스트" sub="등록한 퇴직 처리를 불러와 항목을 완료 표시해요" />
       <form className="form" onSubmit={load} noValidate aria-label="퇴직 처리 조회">
-        <label className="field">
-          <span className="field__label">사원 ID(empId)</span>
-          <input className="input" inputMode="numeric" value={empId} onChange={(e) => setEmpId(e.target.value)} autoComplete="off" />
-        </label>
+        <div className="field">
+          <span className="field__label">사원</span>
+          <EmployeePicker label="사원" multiple={false} includeRetired value={empId ? [Number(empId)] : []}
+            onChange={(ids) => setEmpId(ids[0] != null ? String(ids[0]) : '')} />
+        </div>
         <button className="btn" type="submit">불러오기</button>
       </form>
       {error && <p className="badge badge--red" role="alert">{error}</p>}
@@ -252,7 +255,7 @@ function CertificateCard({ api, today, docs, saveFile }: {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const id = Number(empId.trim());
-    if (!Number.isInteger(id) || id <= 0) { setError('사원 ID(숫자)를 입력해 주세요'); return; }
+    if (!Number.isInteger(id) || id <= 0) { setError('사원을 골라 주세요'); return; }
     if (items.length === 0) { setError('근로자가 요구한 기재 항목을 하나 이상 골라 주세요'); return; }
     setError(null);
     try {
@@ -266,10 +269,11 @@ function CertificateCard({ api, today, docs, saveFile }: {
     <Card i={3}>
       <CardHead title="사용증명서 발급" sub="근로자가 요구한 사항만 적어요(근로기준법 제39조 제2항)" />
       <form className="form" onSubmit={submit} aria-label="사용증명서 발급">
-        <label className="field">
-          <span className="field__label">사원 ID(empId)</span>
-          <input className="input" inputMode="numeric" value={empId} onChange={(e) => setEmpId(e.target.value)} autoComplete="off" />
-        </label>
+        <div className="field">
+          <span className="field__label">사원</span>
+          <EmployeePicker label="사원" multiple={false} includeRetired value={empId ? [Number(empId)] : []}
+            onChange={(ids) => setEmpId(ids[0] != null ? String(ids[0]) : '')} />
+        </div>
         <label className="field">
           <span className="field__label">청구일</span>
           <DateField value={requestedOn} onChange={setRequestedOn} />

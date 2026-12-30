@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { LuDownload, LuRefreshCw } from 'react-icons/lu';
 import { Actions, Badge, Modal } from './ui';
+import { EmpFilter } from './EmpFilter';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
 import type { LedgerFilter, LedgerKind, LedgerRow, PayLedger, PayRunApi } from '../api/payRuns';
 
@@ -81,11 +82,8 @@ export function PayLedgerPanel({ api, runId, reloadKey = 0, toast, save = saveFi
           <option value="">부서 전체</option>
           {options.depts.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </select>
-        <select className="input" value={filter.empId ?? ''} aria-label="사원 필터"
-          onChange={(e) => setFilter({ empId: e.target.value ? Number(e.target.value) : undefined })}>
-          <option value="">사원 전체</option>
-          {options.emps.map((r) => <option key={r.empId} value={r.empId}>{r.empNo} {r.empName}</option>)}
-        </select>
+        <EmpFilter emps={options.emps.map((r) => ({ empId: r.empId, empNo: r.empNo, name: r.empName }))} value={filter.empId}
+          onChange={(id) => setFilter({ empId: id })} />
         <Actions queryPrimary primary={
           <button type="button" className="btn btn--primary" disabled={busy || !l || l.rows.length === 0} onClick={() => void exportCsv()}>
             <LuDownload aria-hidden /> 엑셀 내려받기
@@ -106,7 +104,7 @@ export function PayLedgerPanel({ api, runId, reloadKey = 0, toast, save = saveFi
             {l.prevPayMonth ? ` 비교: ${l.prevPayMonth} 정기 차수 확정본.` : ' 비교할 지난 정기 차수 확정본이 없어요.'}
           </p>
           {!l.confirmed && (l.checks.length === 0 ? <p className="muted sm">확정 전 점검: 걸린 항목이 없어요</p> : (
-            <ul className="section-stack" aria-label="확정 전 점검">
+            <ul className="notice-list" aria-label="확정 전 점검">
               {blocks.map((c) => <li key={c.code}><Badge tone="red">확정 막음</Badge> {c.message}</li>)}
               {warns.map((c) => <li key={c.code}><Badge tone="amber">경고</Badge> {c.message}</li>)}
             </ul>

@@ -424,19 +424,21 @@ class AppointmentApplyCancelTest {
 
     @Test
     void 휴직_복직_취소_확정은_4대보험_휴직_처리에_발령을_넘긴다() {
-        var leaves = org.mockito.Mockito.mock(com.glassehr.payroll.InsuranceLeaveService.class);
-        service.setInsuranceLeaves(leaves);
+        var evs = new java.util.ArrayList<AppointmentService.AppointmentEvent>();
+        service.setEvents(event -> {
+            if (event instanceof AppointmentService.LeaveConfirmed confirmed) {
+                assertThat(confirmed.actor()).startsWith("APPT:");
+                evs.add(confirmed.appointment());
+            }
+        });
         LocalDate s = LocalDate.of(2026, 6, 1);
         LocalDate e = LocalDate.of(2027, 5, 31);
         long l = confirmed(leave(s, s, e));
         long r = confirmed(new AppointmentRequest("RETURN", LocalDate.of(2026, 9, 1), null, null, null, "조기 복직", null,
                 null));
         long rc = service.confirm("C001", service.cancel("C001", r, CANCEL).apptId()).apptId();
-        var captor = org.mockito.ArgumentCaptor.forClass(com.glassehr.payroll.InsuranceLeaveService.AppointmentEvent.class);
-        org.mockito.Mockito.verify(leaves, org.mockito.Mockito.times(3)).onAppointmentConfirmed(captor.capture(),
-                org.mockito.ArgumentMatchers.anyString());
-        var evs = captor.getAllValues();
-        assertThat(evs.get(0)).isEqualTo(new com.glassehr.payroll.InsuranceLeaveService.AppointmentEvent("C001", 1, "LEAVE",
+        assertThat(evs).hasSize(3);
+        assertThat(evs.get(0)).isEqualTo(new AppointmentService.AppointmentEvent("C001", 1, "LEAVE",
                 l, null, s, "PARENTAL_LEAVE", s, e));
         assertThat(evs.get(1).type()).isEqualTo("RETURN");
         assertThat(evs.get(1).effectiveDate()).isEqualTo(LocalDate.of(2026, 9, 1));

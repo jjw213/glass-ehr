@@ -66,6 +66,8 @@ public class PayLedgerStore {
                 + " ext_batch_id, ext_diff_count FROM pay_run WHERE enter_cd=? AND run_id=?", enterCd, h.runId(),
                 h.confirmNo(), h.payMonth(), h.runKind(), h.runName(), Date.valueOf(h.payDate()), h.calcVersion(),
                 h.empCount(), h.grossTotal(), h.deductionTotal(), h.netTotal(), h.employerTotal(), h.confirmedBy(), enterCd, h.runId());
+        int processed = 0;
+        PayRunJobs.progress(0, emps.size());
         for (Emp e : emps) {
             jdbc.update("INSERT INTO pay_ledger_emp (enter_cd, run_id, confirm_no, emp_id, emp_no, emp_name,"
                     + " birth_date, hire_date, retire_date, site_code, site_name, dept_id, dept_name, job_desc,"
@@ -77,6 +79,7 @@ public class PayLedgerStore {
                     cut(e.deptName(), 200), cut(e.jobDesc(), 500), e.workDays(), e.workMinutes(), e.overtimeMin(),
                     e.nightMin(), e.holidayMin(), e.gross(), e.taxable(), e.nontax(), e.deductionTotal(), e.net(),
                     e.employerAmount());
+            PayRunJobs.progress(++processed, emps.size());
         }
         jdbc.update("""
                 UPDATE pay_ledger_emp e SET unpaid_leave_yn = 'Y'

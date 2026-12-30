@@ -139,7 +139,7 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, mode = 'INTERNAL
             </div>
           )}
           {preview.errors.length > 0 && (
-            <ul className="section-stack" aria-label="행 오류">
+            <ul className="notice-list" aria-label="행 오류">
               {preview.errors.map((e, i) => <li key={`${e.rowNo}-${i}`}><Badge tone="red">{e.rowNo}행</Badge> {e.message}</li>)}
             </ul>
           )}
@@ -200,7 +200,7 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, mode = 'INTERNAL
                 <Badge tone={r.summary.oursOnlyEmps > 0 ? 'blue' : undefined}>{currentLabel}에만 있는 사원 {r.summary.oursOnlyEmps}명</Badge>
               </div>
               {r.emps.some((e) => e.side !== 'BOTH') && (
-                <ul className="section-stack" aria-label="한쪽에만 있는 사원">
+                <ul className="notice-list" aria-label="한쪽에만 있는 사원">
                   {r.emps.filter((e) => e.side !== 'BOTH').map((e) => (
                     <li key={e.empId}><Badge tone="blue">{SIDE_LABEL[e.side]}</Badge> {e.empName} <span className="muted sm">{e.empNo}</span></li>
                   ))}

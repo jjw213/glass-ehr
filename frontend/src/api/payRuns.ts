@@ -3,6 +3,7 @@
  * 법인은 세션의 현재 법인. 정기 차수 단계는 서버가 급여 월(work_period PAYROLL_MONTH)과 함께 움직인다(설계 3.3 D4).
  * 계좌는 이 API 에 없다. 금액은 지급 항목 계산 결과(calculate·results, #417)에만 있다.
  */
+import type { Progress } from '../components/ui/ProgressDialog';
 import { call } from './http';
 import type { TargetRule } from './targetRules';
 import { ApiError } from './types';
@@ -148,7 +149,13 @@ export function validatePayRun(f: PayRunSave, startMonth: string | null, isNew =
   return null;
 }
 
+export type PayOperation = 'CALCULATE' | 'RECALCULATE' | 'CONFIRM';
+export interface PayJob extends Progress { jobId: string; runId: number; operation: PayOperation }
+
 export interface PayRunApi {
+  startJob(id: number, operation: PayOperation): Promise<PayJob>;
+  runningJobs(): Promise<PayJob[]>;
+  job(jobId: string): Promise<PayJob>;
   list(from?: string, to?: string): Promise<PayRun[]>;
   detail(id: number): Promise<PayRunDetail>;
   create(req: PayRunSave): Promise<PayRunDetail>;
@@ -168,6 +175,9 @@ export interface PayRunApi {
 }
 
 export const httpPayRunApi: PayRunApi = {
+  startJob: (id, operation) => call('POST', `/pay-runs/${id}/jobs/${operation}`),
+  runningJobs: () => call('GET', '/pay-runs/jobs'),
+  job: (id) => call('GET', `/pay-runs/jobs/${encodeURIComponent(id)}`),
   list: (from, to) => {
     const q = new URLSearchParams();
     if (from) q.set('from', from);
@@ -223,7 +233,26 @@ export function createMockPayRunApi(): PayRunApi {
   const sameFrom = (r: PayRunDetail, from: RunStage) => {
     if (r.stage !== from) throw new ApiError(409, `차수 단계가 이미 ${r.stage}(으)로 바뀌었어요. 새로 불러온 뒤 다시 시도해 주세요`);
   };
+  let lastJob: PayJob | undefined;
   return {
+    async runningJobs() { return []; },
+    async job(id) {
+      if (lastJob?.jobId !== id) throw new ApiError(404, '급여 작업을 찾을 수 없어요');
+      return lastJob;
+    },
+    async startJob(id, operation) {
+      const total = find(id).targets.length;
+      const step = operation === 'CONFIRM' ? '확정' : '계산';
+      const job: PayJob = { jobId: String(id), runId: id, operation, step, processed: 0, total, status: 'RUNNING', error: null };
+      try {
+        if (operation !== 'CONFIRM') await this.calculate(id);
+        if (operation !== 'RECALCULATE') await this.advance(id, operation === 'CONFIRM' ? 'CALCULATED' : 'INPUT');
+        lastJob = { ...job, processed: total, status: 'DONE' };
+      } catch (e) {
+        lastJob = { ...job, status: 'FAILED', error: e instanceof Error ? e.message : '급여 작업에 실패했어요' };
+      }
+      return lastJob;
+    },
     async list(from, to) {
       return runs.filter((r) => (!from || r.payMonth >= from) && (!to || r.payMonth <= to))
         .sort((a, b) => b.payMonth.localeCompare(a.payMonth) || a.runSeq - b.runSeq)

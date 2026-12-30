@@ -96,7 +96,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** 퇴직 처리 입력 형식 검사. 문제가 없으면 null. 예고 기간 판정은 서버가 한다. */
 /** @param dismissal 고른 퇴직사유의 처리방식이 해고(DISMISSAL_SYS_TYPE)인지 */
 export function validateRetirement(i: RetirementInput, dismissal: boolean): string | null {
-  if (!Number.isInteger(i.empId) || i.empId <= 0) return '사원 ID(숫자)를 입력해 주세요';
+  if (!Number.isInteger(i.empId) || i.empId <= 0) return '사원을 골라 주세요';
   if (!DATE.test(i.retireDate)) return '퇴직일을 입력해 주세요';
   if (!i.reasonCode) return '퇴직 유형을 선택해 주세요';
   if (dismissal) {

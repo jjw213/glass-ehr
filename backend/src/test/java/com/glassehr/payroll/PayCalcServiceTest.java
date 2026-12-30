@@ -24,6 +24,8 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.mockito.ArgumentCaptor;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -116,6 +118,23 @@ class PayCalcServiceTest {
                 item("BASE", "WAGE", null, true, true),
                 item("OT_PAY", "PREMIUM", "OVERTIME_MIN", false, false),
                 item("BONUS_X", "INPUT", null, false, false)));
+    }
+
+    @Test
+    void 작업은_계산_결과를_저장한_인원만_센다() {
+        PayRunService stages = mock(PayRunService.class);
+        when(stages.lockRun(ENTER, 1L)).thenAnswer(inv -> runs.find(ENTER, 1L).orElseThrow());
+        PayRunJobs jobs = new PayRunJobs(runs, service, stages,
+                new TransactionTemplate(mock(PlatformTransactionManager.class)), Runnable::run);
+        var job = jobs.start(user, 1L, PayRunJobs.Operation.CALCULATE);
+        assertThat(job.status()).isEqualTo(PayRunJobs.Status.DONE);
+        assertThat(job.processed()).isEqualTo(1);
+        assertThat(job.total()).isEqualTo(1);
+        org.mockito.Mockito.doThrow(new IllegalStateException()).when(store).insertDeductions(eq(ENTER), eq(1L), any());
+        var failed = jobs.start(user, 1L, PayRunJobs.Operation.CALCULATE);
+        assertThat(failed.status()).isEqualTo(PayRunJobs.Status.FAILED);
+        assertThat(failed.processed()).isZero();
+        assertThat(failed.total()).isEqualTo(1);
     }
 
     @Test

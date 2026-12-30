@@ -188,6 +188,7 @@ public class PayCalcService {
                     + " 단계라 다시 계산할 수 없어요. 확정을 되돌린 뒤 계산해 주세요");
         }
         List<Target> targets = runs.targets(enterCd, runId);
+        PayRunJobs.progress(0, targets.size());
         if (run.targetsLoadedAt() == null || targets.isEmpty()) {
             throw PayrollInputException.conflict("대상자 명단이 비어 있어 계산할 수 없어요. 명단을 다시 불러와 주세요");
         }
@@ -318,6 +319,7 @@ public class PayCalcService {
         // 버전은 이전 결과를 지우기 전에 구한다(지운 뒤에는 MAX 가 없어 늘 1). 차수 잠금을 쥔 상태라 사이에 끼어들지 않는다.
         long version = store.nextVersion(enterCd, runId);
         store.deleteRun(enterCd, runId);
+        int processed = 0;
         for (Target t : targets) {
             usedOverrides.clear();
             boolean carry = t.retireDate() != null && t.retireDate().isBefore(month.atDay(1));
@@ -430,6 +432,7 @@ public class PayCalcService {
             store.insertInsurances(enterCd, runId, insRows);
             if (!movements.isEmpty()) store.insertMovements(enterCd, runId, movements);
             store.insertDeductions(enterCd, runId, deductRows);
+            PayRunJobs.progress(++processed, targets.size());
         }
         return view(enterCd, runs.find(enterCd, runId).orElseThrow());
     }
