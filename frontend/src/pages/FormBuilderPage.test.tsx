@@ -211,6 +211,45 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     (l!.querySelector('input') as HTMLInputElement).click();
   });
 
+  it('급여 설정을 쓸 수 없으면 양식을 열어도 항목을 조회하거나 연계 설정을 표시하지 않는다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    const items = vi.spyOn(api, 'payItems');
+    await act(async () => {
+      root.render(<FormBuilder payrollEnabled={false} api={api} codeApi={createMockCodeApi()} orgApi={createMockOrgApi()} targetApi={createMockTargetRuleApi()} today={TODAY} />);
+    });
+    await flush();
+    expect(host.textContent).toContain('새 버전 게시');
+    expect(host.textContent).not.toContain('급여 연계');
+    expect(items).not.toHaveBeenCalled();
+  });
+
+  it('급여 미구독 시 명시적으로 연계를 해제한 새 버전만 게시하고 기존 연계는 유지한다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    const linked = await api.createVersion(1, {
+      effectiveFrom: TODAY, fields: CONDOLENCE_FIELDS, linkType: 'PAYROLL',
+      payrollLink: { direction: 'PAY', itemCode: 'SELF_EDU', itemField: null, itemMap: null, amountSource: 'FIXED',
+        amountField: null, fixedAmount: 100000, formula: null, monthRule: 'NEXT_MONTH', monthField: null },
+    });
+    const save = vi.spyOn(api, 'createVersion');
+    const items = vi.spyOn(api, 'payItems');
+    const tomorrow = '2026-12-08';
+    await act(async () => {
+      root.render(<FormBuilder payrollEnabled={false} api={api} codeApi={createMockCodeApi()} orgApi={createMockOrgApi()} targetApi={createMockTargetRuleApi()} today={tomorrow} />);
+    });
+    await flush();
+    expect(button('새 버전 게시').disabled).toBe(true);
+    expect(host.textContent).not.toContain('급여 연계 사용');
+    await act(async () => { button('새 버전 급여 연계 해제').click(); });
+    expect(save).not.toHaveBeenCalled();
+    expect(button('새 버전 게시').disabled).toBe(false);
+    await act(async () => { button('새 버전 게시').click(); });
+    expect(save).toHaveBeenCalledWith(1, { effectiveFrom: tomorrow, fields: CONDOLENCE_FIELDS, linkType: 'NONE' });
+    const versions = await api.versions(1);
+    expect(versions[0].linkType).toBe('NONE');
+    expect(versions[1]).toEqual(linked);
+    expect(items).not.toHaveBeenCalled();
+  });
+
   it('급여 연계(#298): 칸 값별 항목 매핑·고정 금액으로 PAYROLL 버전을 게시한다', async () => {
     const api = createMockFormApi({ today: TODAY });
     const save = vi.spyOn(api, 'createVersion');
