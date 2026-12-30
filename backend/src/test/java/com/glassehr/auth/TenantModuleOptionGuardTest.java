@@ -56,6 +56,11 @@ public class TenantModuleOptionGuardTest {
     @MockitoBean
     private PrivacyLogService logs;
 
+    @org.junit.jupiter.api.BeforeEach
+    void 근태_시험용_옵션만_구독() {
+        modules.disableOption(TenantModuleOptions.BANK_TRANSFER);
+    }
+
     @AfterEach
     void reset() {
         modules.reset();
