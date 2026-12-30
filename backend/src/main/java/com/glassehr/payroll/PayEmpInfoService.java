@@ -269,7 +269,7 @@ public class PayEmpInfoService {
     }
 
     /** 보수월액 일괄 업로드 계획: 새 이력과, 시작이 앞선 같은 보험의 열린 이력이 있으면 새 시작일 전날로 닫은 모습. */
-    record InsurancePlan(Insurance row, Insurance close) {
+    record InsurancePlan(Insurance row, Insurance close, List<Insurance> history) {
     }
 
     /** 저장 전 검사(형식·같은 보험 겹침, 닫을 이력은 닫은 뒤 기준). 가져오기 미리보기도 쓴다. */
@@ -286,7 +286,7 @@ public class PayEmpInfoService {
         List<Insurance> after = close == null ? same : same.stream().map(x -> x.id() == close.id() ? close : x).toList();
         noOverlap(i, after, x -> true, "같은 보험");
         requireCloseOpen(enterCd, i, close == null ? List.of() : List.of(close));
-        return new InsurancePlan(i, close);
+        return new InsurancePlan(i, close, same);
     }
 
     /**

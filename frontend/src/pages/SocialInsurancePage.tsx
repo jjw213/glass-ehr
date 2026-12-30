@@ -411,7 +411,7 @@ function AccidentTab({ api, toast, canWrite, canDelete, today }: {
 }
 
 const BASE_WORDING: ImportWording = {
-  title: '보수월액 일괄 업로드', unit: '건', fileLabel: '보수월액 파일',
+  title: '보수월액 일괄 업로드', selectRows: true, unit: '건', fileLabel: '보수월액 파일',
   undoNote: '보수월액 일괄 업로드는 되돌리지 않아요(앞 이력을 함께 닫아요). 잘못 넣은 이력은 사원 급여 정보에서 고쳐 주세요.',
 };
 const NOTICE_WORDING: ImportWording = {

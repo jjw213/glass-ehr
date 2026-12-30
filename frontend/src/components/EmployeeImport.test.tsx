@@ -74,6 +74,24 @@ describe('EmployeeImportDialog (엑셀 일괄 등록)', () => {
 
   const confirmButton = () => [...host.querySelectorAll<HTMLButtonElement>('.form__actions button')].at(-1)!;
 
+  it.each(['day', 'night'])('390px %s 보수월액은 오류 행을 제외하고 선택한 원본 행 번호만 전송한다', async (theme) => {
+    host.className = 'theme ' + theme;
+    host.style.width = '390px';
+    const api = fakeApi({ preview: async () => ({ ...BAD, shownColumns: ['변경 전', '증감'],
+      rows: [{ ...BAD.rows[0], values: { '변경 전': '2000000', 증감: '-100000' } }, BAD.rows[1]] }) });
+    await act(async () => root.render(<EmployeeImportDialog api={api} open onClose={vi.fn()} onDone={vi.fn()}
+      wording={{ title: '보수월액', unit: '건', fileLabel: '파일', undoNote: '', selectRows: true }} />));
+    const file = await pick();
+    expect(host.querySelector('.table-wrap .table--cards td.num[data-label="변경 전"]')?.textContent).toContain('2,000,000원');
+    expect(host.textContent).toContain('-100,000원');
+    expect(host.querySelector<HTMLInputElement>('[aria-label="3행 반영"]')!.disabled).toBe(true);
+    expect(confirmButton().disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="2행 반영"]')!.click());
+    expect(confirmButton().textContent).toContain('1건 등록');
+    await act(async () => confirmButton().click());
+    expect(api.confirm).toHaveBeenCalledWith(file, [2]);
+  });
+
   it('양식을 내려받는다', async () => {
     const api = fakeApi();
     const { save } = await mount(api);
