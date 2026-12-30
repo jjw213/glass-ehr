@@ -198,6 +198,61 @@ describe('PayRunManager', () => {
     expect(host.textContent).toContain('근태 정정 반영');
   });
 
+  it('작업을 접고 새로 고침해도 이어 보며 완료 3초 뒤 차수와 결과를 갱신한다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    const active = { jobId: 'test', runId: run.runId, operation: 'CALCULATE' as const,
+      step: '계산', status: 'RUNNING' as const, processed: 12, total: 25, error: null };
+    api.runningJobs = vi.fn().mockResolvedValue([active]);
+    api.job = vi.fn().mockResolvedValue(active);
+    const detail = vi.spyOn(api, 'detail');
+    const render = (key: string) => root.render(<PayRunManager key={key} api={api} toast={vi.fn()} />);
+    vi.useFakeTimers();
+    try {
+      await act(async () => render('before'));
+      expect(host.querySelector('[role="dialog"]')?.textContent).toContain('25명 중 12명 계산 중 · 48%');
+      act(() => button(host, '접기')!.click());
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(button(host, '급여 계산 중 48%')).toBeDefined();
+      await act(async () => render('after'));
+      expect(api.job).toHaveBeenCalledWith('test');
+      expect(host.querySelector('progress')?.value).toBe(48);
+      vi.mocked(api.job).mockResolvedValue({ ...active, status: 'DONE', processed: 25 });
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      await act(async () => vi.advanceTimersByTimeAsync(2999));
+      expect(host.textContent).toContain('완료했어요');
+      expect(detail).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(detail).toHaveBeenCalledWith(run.runId);
+    } finally { vi.useRealTimers(); sessionStorage.clear(); }
+  });
+
+  it('다시 계산과 확정은 작업으로 요청하고 실패 문구는 직접 닫을 때까지 유지한다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    await api.calculate(run.runId);
+    await api.advance(run.runId, 'INPUT');
+    const start = vi.spyOn(api, 'startJob');
+    await act(async () => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    await act(async () => button(host, '다시 계산')!.click());
+    expect(start).toHaveBeenCalledWith(run.runId, 'RECALCULATE');
+    await act(async () => button(host, '바로 닫기')!.click());
+    start.mockResolvedValue({ jobId: 'failed', runId: run.runId, operation: 'CONFIRM', status: 'FAILED',
+      step: '확정', processed: 0, total: 2, error: '확정 점검 실패' });
+    vi.useFakeTimers();
+    try {
+      await act(async () => button(host, '확정(으)로 진행')!.click());
+      expect(start).toHaveBeenCalledWith(run.runId, 'CONFIRM');
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(host.querySelector('[role="dialog"]')?.textContent).toContain('확정 점검 실패');
+      await act(async () => button(host.querySelector('[role="dialog"]')!, '닫기')!.click());
+    } finally { vi.useRealTimers(); sessionStorage.clear(); }
+  });
+
   it('정기 차수는 지급 항목을 계산해 항목별 금액·근거·출처 없음 경고를 보이고, 확정 뒤에는 계산 버튼이 없고 서버도 거부한다', async () => {
     const api = createMockPayRunApi();
     await api.saveSetting({ startMonth: '2099-01' });
@@ -212,6 +267,8 @@ describe('PayRunManager', () => {
     expect(button(host, '계산(으)로 진행')).toBeUndefined();
     await act(async () => button(host, '계산하기')!.click());
     await flush();
+    expect(host.textContent).toContain('완료했어요');
+    await act(async () => button(host, '바로 닫기')!.click());
     expect(toast).toHaveBeenCalledWith('계산했어요');
     expect(host.textContent).toContain('계산 (현재)');
     expect(host.textContent).toContain('2명 · 경고 1건');
