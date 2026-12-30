@@ -106,7 +106,7 @@ export function PayLedgerPanel({ api, runId, reloadKey = 0, toast, save = saveFi
             {l.prevPayMonth ? ` 비교: ${l.prevPayMonth} 정기 차수 확정본.` : ' 비교할 지난 정기 차수 확정본이 없어요.'}
           </p>
           {!l.confirmed && (l.checks.length === 0 ? <p className="muted sm">확정 전 점검: 걸린 항목이 없어요</p> : (
-            <ul className="section-stack" aria-label="확정 전 점검">
+            <ul className="notice-list" aria-label="확정 전 점검">
               {blocks.map((c) => <li key={c.code}><Badge tone="red">확정 막음</Badge> {c.message}</li>)}
               {warns.map((c) => <li key={c.code}><Badge tone="amber">경고</Badge> {c.message}</li>)}
             </ul>

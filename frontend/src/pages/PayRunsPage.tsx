@@ -383,7 +383,7 @@ export function PayRunManager({ api, slipApi = payslipApi, extApi = payExtResult
               </div>
             ))}
             {tab === '점검' && (s.checks.length === 0 ? <p className="muted code-empty">빠진 정보가 없어요</p> : (
-              <ul className="section-stack check-list" aria-label="점검 결과">
+              <ul className="section-stack check-list notice-list" aria-label="점검 결과">
                 {s.checks.map((c) => (
                   <li key={c.code}><Badge tone={c.level === 'BLOCK' ? 'red' : 'amber'}>{c.level === 'BLOCK' ? '진행 막음' : '경고'}</Badge> {c.message}</li>
                 ))}

@@ -73,12 +73,12 @@ function PayResultDetail({ r, showNotes, name }: { r: CalcEmpResult; showNotes: 
       <p className="sm">지급 {won(r.gross)} · 공제 {won(n.deduction)} · <strong>실지급 {won(n.net)}</strong>
         <span className="muted"> (과세 {won(r.taxable)} · 비과세 {won(r.nontax)})</span></p>
       {r.warnings.some((w) => !w.note) && (
-        <ul aria-label="계산 경고">
+        <ul className="notice-list" aria-label="계산 경고">
           {r.warnings.filter((w) => !w.note).map((w, i) => <li key={i}><Badge tone="amber">경고</Badge> {w.itemCode ? `${w.itemName ?? w.itemCode}: ` : ''}{w.message}</li>)}
         </ul>
       )}
       {showNotes && r.warnings.some((w) => w.note) && (
-        <ul aria-label="확인 사항" className="muted sm">
+        <ul aria-label="확인 사항" className="notice-list muted sm">
           {r.warnings.filter((w) => w.note).map((w, i) => <li key={i}><Badge>확인</Badge> {w.itemCode ? `${w.itemName ?? w.itemCode}: ` : ''}{w.message}</li>)}
         </ul>
       )}

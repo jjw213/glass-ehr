@@ -76,7 +76,7 @@ export function PaySlipPanel({ api, runId, canWrite, toast }: {
         </label>
       )}
       {needAck && (
-        <ul className="section-stack check-list" aria-label="기재사항 점검">
+        <ul className="section-stack check-list notice-list" aria-label="기재사항 점검">
           {st.checks.map((c) => <li key={c.code}><Badge tone="amber">기재사항</Badge> {c.message} · {c.count}명</li>)}
           {canWrite && !live && (
             <li><label><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> 빠진 기재사항을 확인했어요</label></li>
