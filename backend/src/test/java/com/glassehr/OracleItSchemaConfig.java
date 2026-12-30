@@ -1051,6 +1051,10 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V158__pay_emp_severance.sql"))
                     .execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INSURANCE_REPORT'",
+                Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V159__pay_insurance_report.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

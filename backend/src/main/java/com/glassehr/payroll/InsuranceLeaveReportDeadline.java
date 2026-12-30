@@ -60,7 +60,11 @@ public class InsuranceLeaveReportDeadline {
         }
         requireUnit(row.get(), LegalRateUnit.DAYS);
         LocalDate end = occurred.plusDays(n);
-        return Optional.of(rollOver(end, holidays.statutoryHolidayDates(enterCd, end, end.plusDays(ROLL_WINDOW_DAYS))));
+        return Optional.of(adjust(enterCd, end));
+    }
+
+    LocalDate adjust(String enterCd, LocalDate end) {
+        return rollOver(end, holidays.statutoryHolidayDates(enterCd, end, end.plusDays(ROLL_WINDOW_DAYS)));
     }
 
     static String itemOf(String insurance) {
