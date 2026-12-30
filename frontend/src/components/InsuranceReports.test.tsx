@@ -42,6 +42,18 @@ describe('통합 신고', () => {
     expect(host.textContent).toContain('보험 자격 이력');
     expect(button('결과 기록')).toBeUndefined();
   });
+  it('필수 항목과 판정을 표시하고 담당자가 확인한 조건을 저장한다', async () => {
+    const item = { ...rows[0], target: '의무', required: '사업장관리번호·성명·주민등록번호',
+      choices: { NORMAL: '적용 근로자', EARLY: '조기 신고 요구' } };
+    api.list = async () => [item];
+    await act(async () => root.render(<InsuranceReports api={api} today="2026-12-30" canWrite toast={vi.fn()} />));
+    expect(host.textContent).toContain('의무');
+    expect(host.querySelector('details')?.textContent).toContain(item.required);
+    await act(async () => button('결과 기록').click());
+    await change(document.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')[1], 'EARLY');
+    await act(async () => button('저장').click());
+    expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ key: item.key, reportCase: 'EARLY' }));
+  });
   it('필터를 파일에 반영하고 선택한 후보의 상태만 저장한다', async () => {
     await act(async () => root.render(<InsuranceReports api={api} today="2026-12-30" canWrite toast={vi.fn()} />));
     const selects = host.querySelectorAll('select');

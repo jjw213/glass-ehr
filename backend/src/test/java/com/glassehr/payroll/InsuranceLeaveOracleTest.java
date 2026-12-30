@@ -119,6 +119,16 @@ class InsuranceLeaveOracleTest {
         for (String type : List.of("HIRE", "RETURN", "RETIREMENT", "WAGE")) {
             var items = reports.list(user, null, "S01", type).stream().filter(i -> i.key().empId() == empId).toList();
             assertThat(items).hasSize(4);
+            if ("WAGE".equals(type)) {
+                var health = items.stream().filter(i -> "HEALTH".equals(i.key().insurance())).findFirst().orElseThrow();
+                reports.save(user, new InsuranceReportService.Review(health.key(), "MISSING", null, null, "NORMAL", 50));
+                assertThat(reports.list(user, "HEALTH", "S01", type)).filteredOn(i -> i.key().equals(health.key()))
+                        .singleElement().satisfies(i -> {
+                            assertThat(i.reportCase()).isEqualTo("NORMAL");
+                            assertThat(i.employeeCount()).isEqualTo(50);
+                            assertThat(i.missing()).contains("주민등록번호 미등록");
+                        });
+            }
             var first = items.get(0);
             assertThat(first.deadline()).isNull();
             var review = new InsuranceReportService.Review(first.key(), "DONE", first.occurred(), "접수");

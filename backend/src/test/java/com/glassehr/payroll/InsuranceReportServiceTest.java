@@ -27,9 +27,20 @@ class InsuranceReportServiceTest {
     }
 
     @Test
+    void 다른_유형의_조건과_잘못된_인원을_거부한다() {
+        var wage = new Key(1, "WAGE", 3, "HEALTH");
+        InsuranceReportService.validate(new Review(wage, "PENDING", null, null, "NORMAL", 50));
+        for (var review : List.of(new Review(key, "PENDING", null, null, "DEATH", null),
+                new Review(key, "PENDING", null, null, null, 50),
+                new Review(wage, "PENDING", null, null, "NORMAL", 0))) {
+            assertThatThrownBy(() -> InsuranceReportService.validate(review)).isInstanceOf(PayrollInputException.class);
+        }
+    }
+
+    @Test
     void 내부_파일은_접수결과_수식을_차단하고_확인되지_않은_기한을_비운다() {
         var row = new Item(key, "가상01", "예시", "S01", "사업장", day, null, null, null, "보험 자격 이력",
-                null, "DONE", day, "=1,2");
+                null, "DONE", day, "=1,2", null, null, java.util.Map.of(), null, null, null);
         assertThat(InsuranceReportService.csv(List.of(row))).contains("복직", "보험 자격 이력,,완료,2026-12-30,\"'=1,2\"");
     }
 }

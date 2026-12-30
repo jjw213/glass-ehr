@@ -6,9 +6,11 @@ export const REPORT_TYPES = { HIRE: '취득', RETIREMENT: '상실', LEAVE: '휴�
 export const REPORT_STATES = { PENDING: '대기', MISSING: '정보 미비', DONE: '완료', EXCLUDED: '제외' };
 export interface Review {
   key: { empId: number; kind: keyof typeof REPORT_TYPES; sourceId: number; insurance: LeaveInsurance };
+  reportCase?: string | null; employeeCount?: number | null;
   status: keyof typeof REPORT_STATES; reportDate: string | null; receipt: string | null;
 }
 export interface ReportItem extends Review {
+  choices?: Record<string, string>; target?: string | null; required?: string | null; base?: number | null;
   empNo: string; empName: string; site: string; siteName: string | null; occurred: string;
   amount: number | null; unit: 'ANNUAL' | 'MONTHLY' | 'DAILY' | 'HOURLY' | 'BASE' | null;
   qualification: 'ACQUIRED' | 'LOST' | 'EXEMPT' | null; missing: string | null; deadline: string | null;
