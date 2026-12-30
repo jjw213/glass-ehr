@@ -3,6 +3,7 @@ package com.glassehr.payroll;
 import com.glassehr.legalrate.LegalRateRow;
 import com.glassehr.legalrate.LegalRateService;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
@@ -79,7 +80,13 @@ public class SeveranceService {
         if (from == null || to == null || to.isBefore(from) || periodWages < 0) {
             throw PayrollInputException.badRequest("부담기간과 임금총액을 확인해 주세요.");
         }
-        return exactWon(BigDecimal.valueOf(periodWages), rate("DC_CONTRIBUTION_DENOMINATOR", "COUNT", to));
+        BigDecimal wages = BigDecimal.valueOf(periodWages);
+        BigDecimal denominator = rate("DC_CONTRIBUTION_DENOMINATOR", "COUNT", to);
+        // 근로자퇴직급여 보장법 제20조제1항: 연간 하한을 만족하는 최소 정수 원으로 마지막에 한 번 올림(#524).
+        if (from.plusYears(1).equals(to.plusDays(1))) {
+            return wages.divide(denominator, 0, RoundingMode.CEILING).longValueExact();
+        }
+        return exactWon(wages, denominator);
     }
 
     private BigDecimal rate(String key, String unit, LocalDate day) {
@@ -90,7 +97,7 @@ public class SeveranceService {
                 .orElseThrow(() -> PayrollInputException.conflict("적용 가능한 퇴직급여 기준값이 없습니다. " + key));
     }
 
-    // #519 두 fixture 모두 원 미만 처리 미확인. 임의 절사·반올림 없이 정수인 결과만 반환한다.
+    // #524 퇴직금·DB형과 DC 연간 외 기간의 원 미만 처리 미확인. 임의 절사·반올림 없이 정수인 결과만 반환한다.
     private static long exactWon(BigDecimal numerator, BigDecimal denominator) {
         BigDecimal[] parts = numerator.divideAndRemainder(denominator);
         if (parts[1].signum() != 0) {

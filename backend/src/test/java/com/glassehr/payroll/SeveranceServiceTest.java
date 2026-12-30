@@ -64,14 +64,15 @@ class SeveranceServiceTest {
         var period = service.servicePeriod(hire, end, new BigDecimal(f[5]), leaves);
         assertThat(period.days()).as(f[0]).isEqualTo(Long.parseLong(f[7]));
         assertThat(period.eligible()).as(f[0]).isEqualTo(f[8].equals("Y"));
-        // #519: 일할 분모는 CSV에만 있다. 운영 시드가 없으면 지급액 산출 금지.
+        // 운영 시드와 정답 자료의 일할 분모가 일치해야 하며 시드 누락 시 지급액 산출 금지.
         BigDecimal daily = new BigDecimal(f[6]);
         String key = "SEVERANCE_PRORATION_DAYS";
+        var divisor = rates.findEffective(key, end).orElseThrow();
+        assertThat(divisor.rateValue()).isEqualByComparingTo(f[10].split("/")[1]);
         when(rates.findEffective(key, end)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.prorate(end, period.days(), daily, BigDecimal.ONE))
                 .isInstanceOf(PayrollInputException.class).hasMessageContaining("SEVERANCE_PRORATION_DAYS");
-        when(rates.findEffective(key, end)).thenReturn(Optional.of(new LegalRateRow(key, end, null,
-                new BigDecimal(f[10].split("/")[1]), "DAYS", f[10], null)));
+        when(rates.findEffective(key, end)).thenReturn(Optional.of(divisor));
         long expected = Long.parseLong(f[9]);
         if (!period.eligible()) {
             assertThat(service.severance(end, period, null)).isEqualTo(expected);
@@ -129,8 +130,17 @@ class SeveranceServiceTest {
             seed(to);
             long wages = Long.parseLong(f[3]);
             assertThat(service.contribution(from, to, wages)).as(f[0]).isEqualTo(Long.parseLong(f[4]));
-            assertThatThrownBy(() -> service.contribution(from, to, wages + 1))
-                    .isInstanceOf(PayrollInputException.class).hasMessageContaining("원 미만");
+            if ("올림".equals(f[5])) {
+                BigDecimal divisor = rates.findEffective("DC_CONTRIBUTION_DENOMINATOR", to).orElseThrow().rateValue();
+                BigDecimal actual = BigDecimal.valueOf(service.contribution(from, to, wages));
+                assertThat(actual.multiply(divisor)).isGreaterThanOrEqualTo(BigDecimal.valueOf(wages));
+                assertThat(actual.subtract(BigDecimal.ONE).multiply(divisor)).isLessThan(BigDecimal.valueOf(wages));
+            } else {
+                // 연간 올림을 회차별 납입이나 퇴직연도 일부 기간으로 확대하지 않는다.
+                LocalDate partialStart = from.plusYears(1).equals(to.plusDays(1)) ? from.plusDays(1) : from;
+                assertThatThrownBy(() -> service.contribution(partialStart, to, wages + 1))
+                        .isInstanceOf(PayrollInputException.class).hasMessageContaining("원 미만");
+            }
         }
     }
 
