@@ -89,9 +89,9 @@ public class PayEmpAccountService implements TenantKeyedData {
     }
 
     private List<Account> closeBefore(String enterCd, long empId, Account a) {
-        return PayEmpInfoService.closeBefore(a, store.accounts(enterCd, empId), x -> true,
-                (x, to) -> new Account(x.id(), x.empId(), x.bankCode(), x.accountNoMasked(), x.holderName(),
-                        x.effectiveFrom(), to), "지급 계좌");
+        return info.requireCloseOpen(enterCd, a, PayEmpInfoService.closeBefore(a, store.accounts(enterCd, empId),
+                x -> true, (x, to) -> new Account(x.id(), x.empId(), x.bankCode(), x.accountNoMasked(), x.holderName(),
+                        x.effectiveFrom(), to), "지급 계좌"));
     }
 
     @Transactional

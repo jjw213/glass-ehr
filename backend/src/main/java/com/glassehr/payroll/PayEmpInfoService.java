@@ -10,7 +10,10 @@ import com.glassehr.payroll.PayEmpInfoStore.Kind;
 import com.glassehr.payroll.PayEmpInfoStore.Period;
 import com.glassehr.payroll.PayEmpInfoStore.TaxFamily;
 import com.glassehr.payroll.PayEmpInfoStore.Wage;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +24,7 @@ import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,10 +56,37 @@ public class PayEmpInfoService {
 
     private final PayEmpInfoStore store;
     private final PayItemStore items;
+    /** 급여 월 마감 확인(앞 이력 자동 종료가 마감된 달로 들어가지 않게). 단위 테스트에서는 없을 수 있다. */
+    private final WorkPeriodGuard periods;
 
     public PayEmpInfoService(PayEmpInfoStore store, PayItemStore items) {
+        this(store, items, null);
+    }
+
+    @Autowired
+    public PayEmpInfoService(PayEmpInfoStore store, PayItemStore items, WorkPeriodGuard periods) {
         this.store = store;
         this.items = items;
+        this.periods = periods;
+    }
+
+    /**
+     * 앞 이력을 새 시작일 전날로 닫을 때, 새 시작일의 달이 이미 확정(마감)된 급여 월이면 409(2026-12-30 사용자 결정).
+     * 확정된 달의 급여 근거가 바뀌지 않게 한다. 닫을 이력이 없으면 검사하지 않는다.
+     */
+    <T extends Period> List<T> requireCloseOpen(String enterCd, T row, List<T> close) {
+        if (close.isEmpty() || periods == null) {
+            return close;
+        }
+        YearMonth start = YearMonth.from(row.effectiveFrom());
+        periods.latestLocked(enterCd, WorkPeriodKind.PAYROLL_MONTH)
+                .filter(last -> !start.isAfter(last))
+                .ifPresent(last -> {
+                    throw PayrollInputException.conflict("이전 적용 기간을 " + row.effectiveFrom().minusDays(1)
+                            + "로 끝내면 이미 확정된 급여 월(" + last + "까지)이 바뀌어요. 적용 시작일을 "
+                            + last.plusMonths(1).atDay(1) + " 이후로 넣거나, 마감 후 수정 요청을 내 주세요");
+                });
+        return close;
     }
 
     public record WageRequest(String wageType, Long amount, LocalDate effectiveFrom, LocalDate effectiveTo,
@@ -141,7 +172,8 @@ public class PayEmpInfoService {
     public Wage createWage(String enterCd, String actor, long empId, WageRequest req) {
         lockEmp(enterCd, empId);
         Wage w = checkWage(enterCd, empId, req);
-        for (Wage c : closeBefore(w, store.wages(enterCd, empId), x -> true, PayEmpInfoService::wageTo, "임금")) {
+        for (Wage c : requireCloseOpen(enterCd, w,
+                closeBefore(w, store.wages(enterCd, empId), x -> true, PayEmpInfoService::wageTo, "임금"))) {
             store.updateWage(enterCd, c, actor);
         }
         return store.wage(enterCd, store.insertWage(enterCd, w, actor)).orElseThrow();
@@ -150,7 +182,8 @@ public class PayEmpInfoService {
     /** 저장 전 검사(형식·겹침, 앞 이력은 새 시작일 전날로 닫은 뒤 기준). 가져오기 미리보기도 쓴다. */
     Wage checkWage(String enterCd, long empId, WageRequest req) {
         Wage w = validWage(0L, empId, req);
-        closeBefore(w, store.wages(enterCd, empId), x -> true, PayEmpInfoService::wageTo, "임금");
+        requireCloseOpen(enterCd, w,
+                closeBefore(w, store.wages(enterCd, empId), x -> true, PayEmpInfoService::wageTo, "임금"));
         return w;
     }
 
@@ -171,8 +204,9 @@ public class PayEmpInfoService {
     public FixedItem createFixedItem(AuthUser user, long empId, FixedItemRequest req) {
         String enterCd = lockEmp(user, empId);
         FixedItem f = validFixed(enterCd, 0L, empId, req);
-        for (FixedItem c : closeBefore(f, store.fixedItems(enterCd, empId), x -> x.itemCode().equals(f.itemCode()),
-                (x, to) -> new FixedItem(x.id(), x.empId(), x.itemCode(), x.amount(), x.effectiveFrom(), to), "같은 고정 수당")) {
+        for (FixedItem c : requireCloseOpen(enterCd, f, closeBefore(f, store.fixedItems(enterCd, empId),
+                x -> x.itemCode().equals(f.itemCode()),
+                (x, to) -> new FixedItem(x.id(), x.empId(), x.itemCode(), x.amount(), x.effectiveFrom(), to), "같은 고정 수당"))) {
             store.updateFixedItem(enterCd, c, user.loginId());
         }
         return store.fixedItem(enterCd, store.insertFixedItem(enterCd, f, user.loginId())).orElseThrow();
@@ -201,8 +235,8 @@ public class PayEmpInfoService {
     public TaxFamily createTaxFamily(String enterCd, String actor, long empId, TaxFamilyRequest req) {
         lockEmp(enterCd, empId);
         TaxFamily t = checkTaxFamily(enterCd, empId, req);
-        for (TaxFamily c : closeBefore(t, store.taxFamilies(enterCd, empId), x -> true, PayEmpInfoService::taxTo,
-                "공제대상 가족 수")) {
+        for (TaxFamily c : requireCloseOpen(enterCd, t, closeBefore(t, store.taxFamilies(enterCd, empId), x -> true,
+                PayEmpInfoService::taxTo, "공제대상 가족 수"))) {
             store.updateTaxFamily(enterCd, c, actor);
         }
         return store.taxFamily(enterCd, store.insertTaxFamily(enterCd, t, actor)).orElseThrow();
@@ -210,7 +244,8 @@ public class PayEmpInfoService {
 
     TaxFamily checkTaxFamily(String enterCd, long empId, TaxFamilyRequest req) {
         TaxFamily t = validTax(0L, empId, req);
-        closeBefore(t, store.taxFamilies(enterCd, empId), x -> true, PayEmpInfoService::taxTo, "공제대상 가족 수");
+        requireCloseOpen(enterCd, t,
+                closeBefore(t, store.taxFamilies(enterCd, empId), x -> true, PayEmpInfoService::taxTo, "공제대상 가족 수"));
         return t;
     }
 
@@ -249,6 +284,7 @@ public class PayEmpInfoService {
                 .orElse(null);
         List<Insurance> after = close == null ? same : same.stream().map(x -> x.id() == close.id() ? close : x).toList();
         noOverlap(i, after, x -> true, "같은 보험");
+        requireCloseOpen(enterCd, i, close == null ? List.of() : List.of(close));
         return new InsurancePlan(i, close);
     }
 
