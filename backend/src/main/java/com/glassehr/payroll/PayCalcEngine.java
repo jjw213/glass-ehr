@@ -203,7 +203,7 @@ final class PayCalcEngine {
      * 근태 월이 마감되지 않은 정기 차수는 점검(ATTENDANCE_OPEN)이 막는다. STABILITY_TIER_MISSING(2026-12-28) = 고용안정·직업능력개발
      * 보험료 구간 미설정으로 고용보험 회사 부담에서 그 부분만 뺐다는 안내(사원 지급액과 무관).
      */
-    static final Set<String> NOTE_CODES = Set.of("INPUT_EMPTY", "STABILITY_TIER_MISSING", "RATE_OVERRIDE_USED");
+    static final Set<String> NOTE_CODES = Set.of("ITEM_EXCLUDED", "INPUT_EMPTY", "STABILITY_TIER_MISSING", "RATE_OVERRIDE_USED");
 
     static boolean isNote(String code) {
         return NOTE_CODES.contains(code);
@@ -230,7 +230,30 @@ final class PayCalcEngine {
 
     static Result calculate(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits,
             boolean carry, Map<String, Bonus> bonuses) {
-        return new Run(items, emp, rates, limits, bonuses).run(carry);
+        return calculate(items, emp, rates, limits, carry, bonuses, Map.of());
+    }
+
+    static Result calculate(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits,
+            boolean carry, Map<String, Bonus> bonuses, Map<String, PayItemRules.Decision> decisions) {
+        return new Run(items, emp, rates, limits, bonuses, decisions).run(carry);
+    }
+
+    static boolean excluded(Map<String, PayItemRules.Decision> decisions, String code) {
+        var decision = decisions.get(code);
+        return decision != null && decision.excluded();
+    }
+
+    static void warnExcluded(String code, Formula formula, Map<String, PayItemRules.Decision> decisions,
+                             List<Warning> warnings) {
+        for (String variable : formula.variables()) {
+            String ref;
+            if (variable.startsWith(FormulaVariable.INPUT_PREFIX)) ref = variable.substring(FormulaVariable.INPUT_PREFIX.length());
+            else if (variable.startsWith(FormulaVariable.ITEM_PREFIX)) ref = variable.substring(FormulaVariable.ITEM_PREFIX.length());
+            else continue;
+            if (excluded(decisions, ref)) {
+                warnings.add(new Warning(code, "EXCLUDED_REFERENCE", "제외된 항목 " + variable + "을 0으로 계산했어요"));
+            }
+        }
     }
 
     private static final class Run {
@@ -248,7 +271,11 @@ final class PayCalcEngine {
         private BigDecimal ordinaryMonthly;
         private BigDecimal ordinaryHourly;
 
-        Run(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits, Map<String, Bonus> bonuses) {
+        private final Map<String, PayItemRules.Decision> decisions;
+
+        Run(List<Item> items, EmpInput emp, Rates rates, Map<String, NontaxLimit> limits, Map<String, Bonus> bonuses,
+                Map<String, PayItemRules.Decision> decisions) {
+            this.decisions = decisions;
             this.items = items;
             this.emp = emp;
             this.rates = rates;
@@ -261,7 +288,7 @@ final class PayCalcEngine {
             Map<String, Item> byCode = new LinkedHashMap<>();
             for (Item it : items) {
                 byCode.put(it.code(), it);
-                if (it.method() == CalcMethod.FORMULA) {
+                if (it.method() == CalcMethod.FORMULA && !decisions.containsKey(it.code())) {
                     try {
                         compiled.put(it.code(), Formula.compile(it.formula(), FormulaVariable.Unit.WON));
                     } catch (FormulaException e) {
@@ -308,7 +335,7 @@ final class PayCalcEngine {
                         && byCode.get(w.itemCode()).premium() != Premium.ANNUAL_LEAVE_UNUSED);
                 // 같은 항목의 수기 입력은 제외하고 양식 승인 지급과 취소 정산을 복원한다.
                 for (Item it : items) {
-                    if (it.method() == CalcMethod.INPUT) {
+                    if (it.method() == CalcMethod.INPUT && !decisions.containsKey(it.code())) {
                         List<Ledger> settlements = rows(it.code()).stream().filter(Ledger::carryRequest).toList();
                         if (!settlements.isEmpty()) {
                             inputAmount(it, settlements);
@@ -387,6 +414,16 @@ final class PayCalcEngine {
         }
 
         private void compute(Item it, Formula formula) {
+            var decision = decisions.get(it.code());
+            if (decision != null) {
+                if (decision.excluded()) {
+                    zeroed.add(it.code());
+                    warnings.add(new Warning(it.code(), "ITEM_EXCLUDED", it.name() + " · " + decision.basis()));
+                } else {
+                    put(it, BigDecimal.valueOf(decision.amount()), null, decision.basis(), List.of(), RoundingMode.UNNECESSARY);
+                }
+                return;
+            }
             switch (it.method()) {
                 case WAGE -> {
                     if (emp.monthlyWage() == null) {
@@ -536,6 +573,7 @@ final class PayCalcEngine {
          * 지급액을 낸다. 이미 일할된 지급액을 읽고 다시 일할하면 비율이 두 번 적용된다(이슈 #417 리뷰).
          */
         private void formula(Item it, Formula f) {
+            warnExcluded(it.code(), f, decisions, warnings);
             boolean partial = emp.proration().partial();
             FormulaResult full;
             FormulaResult r;
@@ -552,7 +590,8 @@ final class PayCalcEngine {
             List<Long> ids = new ArrayList<>();
             for (String v : f.variables()) {
                 if (v.startsWith(FormulaVariable.INPUT_PREFIX)) {
-                    ids.addAll(ids(rows(v.substring(FormulaVariable.INPUT_PREFIX.length()))));
+                    String ref = v.substring(FormulaVariable.INPUT_PREFIX.length());
+                    if (!excluded(decisions, ref)) ids.addAll(ids(rows(ref)));
                 }
             }
             StringBuilder basis = new StringBuilder(f.source());
@@ -588,7 +627,9 @@ final class PayCalcEngine {
                 if (!name.startsWith(FormulaVariable.INPUT_PREFIX)) {
                     return Optional.empty();
                 }
-                List<Ledger> rows = rows(name.substring(FormulaVariable.INPUT_PREFIX.length()));
+                String ref = name.substring(FormulaVariable.INPUT_PREFIX.length());
+                if (excluded(decisions, ref)) return Optional.of(BigDecimal.ZERO);
+                List<Ledger> rows = rows(ref);
                 if (rows.isEmpty()) {
                     return Optional.empty();
                 }

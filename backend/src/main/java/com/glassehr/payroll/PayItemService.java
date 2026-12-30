@@ -107,6 +107,10 @@ public class PayItemService {
         Row row = validated(id, current.itemCode(), req);
         List<Row> others = versions.stream().filter(v -> v.payItemId() != id).toList();
         checkSiblings(row, others);
+        boolean incompatible = !current.itemKind().equals(row.itemKind()) || row.premiumKind() != null;
+        if ((incompatible || row.ordinaryWage()) && store.hasRules(enterCd, id, true, !incompatible)) {
+            throw PayrollInputException.conflict("적용 중인 조건·예외를 먼저 취소해 주세요");
+        }
         if (!current.itemKind().equals(row.itemKind()) && !store.ledgerMonths(enterCd, current.itemCode()).isEmpty()) {
             throw PayrollInputException.conflict("급여 입력 원장이 쓰는 항목은 지급/공제 구분을 바꿀 수 없어요");
         }
@@ -130,6 +134,9 @@ public class PayItemService {
         requireLedgerCovered(enterCd, current.itemCode(), after);
         if (after.isEmpty() && store.fixedItemUsed(enterCd, current.itemCode())) {
             throw PayrollInputException.conflict("사원 고정 수당이 쓰는 항목은 마지막 버전을 삭제할 수 없어요");
+        }
+        if (store.hasRules(enterCd, id, false, false)) {
+            throw PayrollInputException.conflict("조건·예외 이력이 있는 항목은 삭제 대신 사용을 꺼 주세요");
         }
         store.delete(enterCd, id);
     }

@@ -38,7 +38,37 @@ class PayrollInputOracleTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private PayItemRules rules;
+    @Autowired
+    private PayItemStore items;
+
     private long empId;
+
+    @Test
+    void 항목_예외는_법인과_시작일_종료일을_지키고_취소해도_이력에_남는다() {
+        var user = org.mockito.Mockito.mock(com.glassehr.auth.AuthUser.class);
+        org.mockito.Mockito.when(user.enterCd()).thenReturn(ENTER);
+        org.mockito.Mockito.when(user.loginId()).thenReturn("IT_TEST");
+        var from = java.time.LocalDate.of(2096, 2, 29);
+        var to = from.plusMonths(1).withDayOfMonth(31);
+        long id = items.insert(ENTER, new PayItemStore.Row(0, "IT_ALLOW", "예시수당", "PAY", "TAXABLE", null,
+                false, false, false, true, from.minusYears(1), null), user.loginId());
+        var versions = items.list(ENTER);
+        rules.add(user, id, new PayItemRules.Rule(PayItemRules.Kind.AMOUNT, null, empId,
+                java.math.BigDecimal.valueOf(1250), from, to, "예시 사유"));
+        var entry = rules.history(user, id).get(0);
+        for (var date : java.util.List.of(from, to)) {
+            assertThat(PayItemRules.decide(rules.prepare(ENTER, date, versions), empId, false, false)
+                    .get("IT_ALLOW").amount()).isEqualTo(1250L);
+        }
+        assertThat(rules.prepare(ENTER, from.minusDays(1), versions)).isEmpty();
+        assertThat(rules.prepare(ENTER, to.plusDays(1), versions)).isEmpty();
+        assertThat(rules.prepare("C001", from, versions)).isEmpty();
+        rules.revoke(user, id, entry.id());
+        assertThat(rules.prepare(ENTER, from, versions)).isEmpty();
+        assertThat(rules.history(user, id).get(0).revokedBy()).isEqualTo(user.loginId());
+    }
 
     @BeforeEach
     void company() {
