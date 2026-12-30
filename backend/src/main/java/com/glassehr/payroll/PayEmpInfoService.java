@@ -170,8 +170,8 @@ public class PayEmpInfoService {
     /** 가져오기(#415)도 쓰는 저장. enterCd 는 세션 법인. */
     @Transactional
     public Wage createWage(String enterCd, String actor, long empId, WageRequest req) {
-        lockEmp(enterCd, empId);
-        Wage w = checkWage(enterCd, empId, req);
+        lockForCreate(enterCd, empId);
+        Wage w = validWage(0L, empId, req);
         for (Wage c : requireCloseOpen(enterCd, w,
                 closeBefore(w, store.wages(enterCd, empId), x -> true, PayEmpInfoService::wageTo, "임금"))) {
             store.updateWage(enterCd, c, actor);
@@ -202,7 +202,8 @@ public class PayEmpInfoService {
 
     @Transactional
     public FixedItem createFixedItem(AuthUser user, long empId, FixedItemRequest req) {
-        String enterCd = lockEmp(user, empId);
+        String enterCd = user.enterCd();
+        lockForCreate(enterCd, empId);
         FixedItem f = validFixed(enterCd, 0L, empId, req);
         for (FixedItem c : requireCloseOpen(enterCd, f, closeBefore(f, store.fixedItems(enterCd, empId),
                 x -> x.itemCode().equals(f.itemCode()),
@@ -233,8 +234,8 @@ public class PayEmpInfoService {
 
     @Transactional
     public TaxFamily createTaxFamily(String enterCd, String actor, long empId, TaxFamilyRequest req) {
-        lockEmp(enterCd, empId);
-        TaxFamily t = checkTaxFamily(enterCd, empId, req);
+        lockForCreate(enterCd, empId);
+        TaxFamily t = validTax(0L, empId, req);
         for (TaxFamily c : requireCloseOpen(enterCd, t, closeBefore(t, store.taxFamilies(enterCd, empId), x -> true,
                 PayEmpInfoService::taxTo, "공제대상 가족 수"))) {
             store.updateTaxFamily(enterCd, c, actor);
@@ -294,7 +295,7 @@ public class PayEmpInfoService {
      */
     @Transactional
     public Insurance applyInsurancePlan(String enterCd, String actor, long empId, InsuranceRequest req) {
-        lockEmp(enterCd, empId);
+        lockForCreate(enterCd, empId);
         InsurancePlan p = planInsurance(enterCd, empId, req);
         if (p.close() != null) {
             store.updateInsurance(enterCd, p.close(), actor);
@@ -336,7 +337,15 @@ public class PayEmpInfoService {
         return lockEmp(user.enterCd(), empId);
     }
 
-    String lockEmp(String enterCd, long empId) {
+    // 가져오기 미리보기는 잠그지 않는다. 저장은 첫 이력 조회 전에 법인 → 사원 순으로 잠근다.
+    void lockForCreate(String enterCd, long empId) {
+        if (periods != null) {
+            periods.lockPayrollBoundary(enterCd);
+        }
+        lockEmp(enterCd, empId);
+    }
+
+    private String lockEmp(String enterCd, long empId) {
         requireEmp(enterCd, empId);
         store.lockEmployee(enterCd, empId);
         return enterCd;

@@ -10,3 +10,5 @@ backend/target/
 .env
 .env.*
 !.env.example
+
+/error.log

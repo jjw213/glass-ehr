@@ -1,4 +1,0 @@
-[2026-11-17T15:29:38.036010+00:00] startup: base_url=https://chatgpt.com/backend-api path_style=wham
-[2026-11-17T15:29:38.036982+00:00] auth: mode=ChatGPT account_id=15d36724-8245-4cd3-89e7-0a6d1f95faaa
-[2026-11-17T15:29:38.037368+00:00] auth: set ChatGPT-Account-Id header: 15d36724-8245-4cd3-89e7-0a6d1f95faaa
-[2026-11-17T15:29:38.858589+00:00] http.list_tasks: env=<all> limit=5 cursor_in=<none> cursor_out=habitat:edge-id-page:ttl-v1:+RID:~G4U-AJOIzhk14hYDAPhZAw==#RT:1#TRC:5#RTD:FFMNeBmc06hP2994zep3KwV2dGZzLnVZT3N6ZVhETEo6U2dTdkpMY1A5Zmw6WwAFdnRmcy51WU9zemVYRExKOlNnU3ZKTGNQOWZsOlsABUJkZHB2b3VWdGZzVXBEdnNzZm91RHBlZlVidGxGeXVmc29ibQAD+szOzMjRzc3RzceqzsfEzcvEyc3QzMrOy8fF087OxM7O//qKnYuTn5mfyJ2YnJiZnZjLmsrOxsvMxsabzJvJxZnIyZiZyc3Fxs3/#ISV:2#IEO:65599#QCF:8#CID:2 items=5

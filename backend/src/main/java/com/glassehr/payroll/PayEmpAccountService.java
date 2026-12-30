@@ -69,13 +69,15 @@ public class PayEmpAccountService implements TenantKeyedData {
     /** 가져오기(#415)도 쓰는 저장. enterCd 는 세션 법인. */
     @Transactional
     public Account create(String enterCd, String actor, long empId, AccountRequest req) {
-        info.lockEmp(enterCd, empId);
-        Account a = check(enterCd, empId, req);
-        for (Account c : closeBefore(enterCd, empId, a)) {
-            store.updateAccount(enterCd, c, null, null, actor);   // 앞 계좌는 번호 그대로, 새 시작일 전날로 닫음(2026-12-30)
-        }
+        info.lockForCreate(enterCd, empId);
+        Account a = valid(enterCd, 0L, empId, req, true);
+        List<Account> close = closeBefore(enterCd, empId, a);
         String tenantId = keys.tenantOf(enterCd);
         keys.lockTenant(tenantId);
+        // 키 교체와 같은 순서로 고객사를 잠근 뒤 계좌 행을 갱신한다.
+        for (Account c : close) {
+            store.updateAccount(enterCd, c, null, null, actor);
+        }
         TenantRrnKeys.DataKey key = keys.current(tenantId);
         byte[] sealed = crypto.sealData(key.dek(), context(enterCd, empId), digits(req.accountNo()));
         return store.account(enterCd, store.insertAccount(enterCd, a, sealed, key.version(), actor)).orElseThrow();

@@ -97,6 +97,10 @@ class PayEmpInfoServiceTest {
                 });
         verify(store, never()).updateWage(anyString(), any(), anyString());
         verify(store, never()).insertWage(anyString(), any(), anyString());
+        var order = org.mockito.Mockito.inOrder(guard, store);
+        order.verify(guard).lockPayrollBoundary(ENTER);
+        order.verify(store).lockEmployee(ENTER, 1L);
+        order.verify(guard).latestLocked(ENTER, com.glassehr.workperiod.WorkPeriodKind.PAYROLL_MONTH);
         // 마감 다음 달부터는 닫고 넣는다
         when(store.insertWage(eq(ENTER), any(), eq("pay1"))).thenReturn(9L);
         when(store.wage(ENTER, 9L)).thenReturn(Optional.of(wage(9, "MONTHLY", 100, JUL.plusMonths(1), null)));
