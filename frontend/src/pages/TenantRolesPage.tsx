@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
 import { Badge, Card, CardHead, Modal, PageHead, Segmented } from '../components/ui';
 import {
   tenantRoleApi, validateRoleName, WORK_PERMS,
   type RoleMember, type TenantRole, type TenantRoleApi, type TenantRoles,
 } from '../api/tenantRoles';
-import { canManageRoles } from '../nav';
+import { canManageRoles, moduleEnabled, NAV } from '../nav';
 import { menuApi, type MenuApi } from '../api/menus';
 import { MenuChangeLogPanel } from './MenuChangeLogPanel';
 import { RoleScreenPermPanel } from './RoleScreenPermPanel';
@@ -31,7 +31,7 @@ export function TenantRolesPage() {
       </>
     );
   }
-  return <TenantRoleManager api={tenantRoleApi} toast={toast} currentEnterCd={me.enterCd} />;
+  return <TenantRoleManager payrollEnabled={moduleEnabled('payroll', me.modules)} api={tenantRoleApi} toast={toast} currentEnterCd={me.enterCd} />;
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -41,9 +41,36 @@ interface Editing { roleCode: string | null; roleName: string; permissions: stri
 const TABS = ['역할·사번', '화면 권한', '변경 기록'] as const;
 type Tab = (typeof TABS)[number];
 /** 화면 본문. 스토어 없이 api·toast 만 받아서 테스트할 수 있다. changeApi: 변경 기록 탭(#252). */
-export function TenantRoleManager({ api, toast, currentEnterCd, changeApi = menuApi }: {
-  api: TenantRoleApi; toast: (text: string) => void; currentEnterCd?: string; changeApi?: MenuApi;
+export function TenantRoleManager({ api: source, payrollEnabled = true, toast, currentEnterCd, changeApi = menuApi }: {
+  api: TenantRoleApi; payrollEnabled?: boolean; toast: (text: string) => void; currentEnterCd?: string; changeApi?: MenuApi;
 }) {
+  // 화면을 다른 대메뉴로 옮겨도 원래 모듈을 따른다. 저장용 역할·화면 권한 원본은 유지한다.
+  const api = useMemo<TenantRoleApi>(() => {
+    if (payrollEnabled) return source;
+    const screens = new Set<string>(NAV.filter((n) => n.module === 'payroll').map((n) => n.id));
+    const visibleScreen = (s: { screenId: string }) => !screens.has(s.screenId);
+    const visibleRole = (code: string) => code !== 'PAYROLL';
+    const visiblePerm = (p: { permCode: string }) => !p.permCode.startsWith('PAYROLL_');
+    return {
+      ...source,
+      list: async () => {
+        const d = await source.list();
+        return { roles: d.roles.filter((r) => visibleRole(r.roleCode)), permissions: d.permissions.filter(visiblePerm) };
+      },
+      screenPerms: async () => {
+        const t = await source.screenPerms();
+        return { ...t, groups: t.groups.map((g) => ({ ...g, screens: g.screens.filter(visibleScreen) }))
+          .filter((g) => g.screens.length > 0) };
+      },
+      users: async (query) => {
+        const d = await source.users(query);
+        return { ...d, rows: d.rows.map((u) => ({
+          ...u, roles: u.roles.filter(visibleRole), permissions: u.permissions.filter(visiblePerm),
+          screens: u.screens.filter(visibleScreen),
+        })) };
+      },
+    };
+  }, [source, payrollEnabled]);
   const [data, setData] = useState<TenantRoles | null>(null);
   const [reload, setReload] = useState(0);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -173,7 +200,7 @@ export function TenantRoleManager({ api, toast, currentEnterCd, changeApi = menu
                   <td className="table__main">
                     {r.roleName} {r.builtin && <Badge>기본</Badge>} {r.computed && <Badge tone="amber">자동</Badge>}
                   </td>
-                  <td className="hide-sm sm">{r.permissions.length === 0 ? '—' : r.permissions.map(permName).join(', ')}</td>
+                  <td className="hide-sm sm">{r.permissions.filter((code) => payrollEnabled || !code.startsWith('PAYROLL_')).map(permName).join(', ') || '—'}</td>
                   <td className="nowrap" data-label="사용">{r.userCount === null ? '자동' : `${r.userCount}명`}</td>
                   <td className="code-table__actions btn-row">
                     <button className="btn btn--ghost" onClick={() => setSheetRole(r.roleCode)} aria-label={`${r.roleName} 사번 보기`}

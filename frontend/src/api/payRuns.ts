@@ -30,6 +30,7 @@ export interface RunTarget {
 export interface RunHist { action: 'ADVANCE' | 'REVERT'; fromStage: RunStage; toStage: RunStage; reason: string | null; actorLoginId: string; actedAt: string }
 
 export interface PayRunDetail {
+  externalBatchId?: number | null;
   runId: number; payMonth: string; runSeq: number; runKind: RunKind; runName: string; payDate: string; calcMode: CalcMode;
   stage: RunStage; stages: RunStage[]; editable: boolean; targetRule: TargetRule | null; targetsLoadedAt: string | null;
   targetCount: number; targets: RunTarget[]; checks: RunCheck[]; history: RunHist[];
@@ -46,7 +47,7 @@ export interface PaySetting { startMonth: string | null }
  * 지급 항목 계산 결과(#417, PayCalcService.ResultView). 금액은 원 단위 정수. basis 는 식과 쓴 값(계산 근거).
  * 다른 사람 급여라 서버가 조회할 때마다 대상자별 조회 로그를 남긴다.
  */
-export interface CalcLine { itemCode: string; itemName: string; amount: number; quantity: number | null; taxable: number; nontax: number; nontaxKind: string | null; basis: string }
+export interface CalcLine { itemCode: string; itemName: string; amount: number; quantity: number | null; taxable: number; nontax: number; nontaxKind: string | null; basis: string | null }
 /** note = 경고가 아닌 확인 사항(그 달 입력이 없어 0으로 본 항목 등, 2026-12-27). 옛 응답은 없음(= 경고). */
 export interface CalcWarning { itemCode: string | null; code: string; message: string; note?: boolean; itemName?: string | null }
 /** 4대보험 결과(#418). employeeAmount = premium + settleAmount(원장 정산 금액). */
@@ -137,14 +138,13 @@ export function autoRunName(payMonth: string, kind: RunKind, seq = 1): string {
 }
 
 /** isNew = 새 차수(이름을 비우면 서버가 만든다). */
-export function validatePayRun(f: PayRunSave, startMonth: string | null, isNew = false): string | null {
+export function validatePayRun(f: PayRunSave, startMonth: string | null, isNew = false, currentMode: CalcMode = 'INTERNAL'): string | null {
   if (!/^\d{4}-\d{2}$/.test(f.payMonth)) return '귀속월을 골라 주세요';
   if (startMonth && f.payMonth < startMonth) return `급여 시작 귀속월(${startMonth}) 전 달은 차수를 만들 수 없어요`;
   const name = f.runName.trim();
   if ((!name && !isNew) || name.length > 100) return '차수 이름은 1~100자로 적어 주세요';
   if (!f.payDate) return '지급일을 넣어 주세요';
-  // 외부 결과 확정은 값만 두고 아직 고를 수 없다(후속 이슈에서 연다).
-  if (f.calcMode !== 'INTERNAL') return '외부 결과 확정은 아직 고를 수 없어요';
+  if (f.calcMode !== currentMode) return '외부 결과 확정은 차수의 외부 대조 탭에서 묶음과 함께 골라 주세요';
   return null;
 }
 
@@ -155,6 +155,7 @@ export interface PayRunApi {
   update(id: number, req: PayRunSave): Promise<PayRunDetail>;
   remove(id: number): Promise<void>;
   reloadTargets(id: number): Promise<PayRunDetail>;
+  changeMode(id: number, calcMode: CalcMode, batchId: number | null): Promise<PayRunDetail>;
   advance(id: number, from: RunStage): Promise<PayRunDetail>;
   revert(id: number, from: RunStage, reason: string): Promise<PayRunDetail>;
   setting(): Promise<PaySetting>;
@@ -179,6 +180,7 @@ export const httpPayRunApi: PayRunApi = {
   update: (id, req) => call('PUT', `/pay-runs/${id}`, req),
   remove: (id) => call('DELETE', `/pay-runs/${id}`),
   reloadTargets: (id) => call('POST', `/pay-runs/${id}/targets/reload`),
+  changeMode: (id, calcMode, batchId) => call('PUT', `/pay-runs/${id}/calc-mode`, { calcMode, batchId }),
   advance: (id, from) => call('POST', `/pay-runs/${id}/advance`, { from }),
   revert: (id, from, reason) => call('POST', `/pay-runs/${id}/revert`, { from, reason }),
   setting: () => call('GET', '/pay-runs/setting'),
@@ -264,6 +266,25 @@ export function createMockPayRunApi(): PayRunApi {
       calc.delete(id); // 서버처럼 대상자를 바꾸면 계산 결과도 지운다(결과 ON DELETE CASCADE)
       return withChecks(r);
     },
+    async changeMode(id, calcMode, batchId) {
+      const r = find(id);
+      if (!CALCULABLE.includes(r.stage)) throw new ApiError(409, '확정 전 차수에서만 계산 방식을 바꿀 수 있어요');
+      if (calcMode === 'EXTERNAL') {
+        if (!batchId) throw new ApiError(400, '외부 묶음을 골라 주세요');
+        const results = r.targets.map((t) => {
+          const gross = t.empId === 1 ? 2000 : 1000;
+          return { empId: t.empId, gross, taxable: gross, nontax: 0, warnings: [], deductions: [], insurances: [],
+            incomeTax: 0, localTax: 0, taxBasis: '외부',
+            lines: [{ itemCode: 'BASE', itemName: '기본급', amount: gross, quantity: null, taxable: gross, nontax: 0, nontaxKind: null, basis: null }] };
+        });
+        r.stage = 'CALCULATED';
+        calc.set(id, { runId: id, stage: r.stage, calcVersion: (calc.get(id)?.calcVersion ?? 0) + 1,
+          calculatedAt: '2099-01-01T00:00:00', calculatedBy: 'demo', empCount: results.length, warningCount: 0, results });
+      } else if (r.calcMode === 'EXTERNAL') calc.delete(id);
+      r.calcMode = calcMode;
+      r.externalBatchId = batchId;
+      return withChecks(r);
+    },
     async advance(id, from) {
       const r = find(id);
       sameFrom(r, from);
@@ -291,6 +312,7 @@ export function createMockPayRunApi(): PayRunApi {
     async saveSetting(s) { setting = { ...s }; return { ...setting }; },
     async calculate(id) {
       const r = find(id);
+      if (r.calcMode === 'EXTERNAL') throw new ApiError(409, '우리 계산으로 바꾼 뒤 계산해 주세요');
       if (r.runKind !== 'REGULAR') throw new ApiError(409, '상여·기타 차수의 지급 항목 계산은 아직 지원하지 않아요');
       if (!CALCULABLE.includes(r.stage)) throw new ApiError(409, `차수가 ${r.stage} 단계라 다시 계산할 수 없어요. 확정을 되돌린 뒤 계산해 주세요`);
       if (r.targets.length === 0) throw new ApiError(409, '대상자 명단이 비어 있어 계산할 수 없어요. 명단을 다시 불러와 주세요');
