@@ -1046,6 +1046,10 @@ public class OracleItSchemaConfig {
                 + " AND column_name = 'EXT_BATCH_ID'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V157__pay_ext_confirm.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INSURANCE_REPORT'",
+                Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V158__pay_insurance_report.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
