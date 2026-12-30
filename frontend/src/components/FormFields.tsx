@@ -3,7 +3,7 @@ import { codeApi as defaultCodeApi, type Code, type CodeApi } from '../api/codes
 import { normalizeFormValues, visibleFields, type CheckMark, type FormField } from '../api/forms';
 import type { EmployeeSearchApi } from '../api/employeeSearch';
 import { EmployeePicker } from './EmployeePicker';
-import { DateField, TimeField, won } from './ui';
+import { DateField, MoneyInput, TimeField, won } from './ui';
 
 /**
  * 신청서 칸 그리기(#218). 양식 칸 정의(docs/common-parts-design.md 4.1)에서 입력 화면을 자동으로 만든다.
@@ -86,10 +86,14 @@ function FieldInput({ field, required, value, onChange, choices, disabled, emplo
     case 'TEXTAREA':
       control = <textarea {...common} rows={3} maxLength={field.maxLength ?? 2000} value={str} onChange={(e) => onChange(e.target.value)} />;
       break;
-    case 'NUMBER':
     case 'MONEY':
-      // 금액·숫자는 정수만 보낸다(서버도 정수만 받는다, 부동소수점 금액 금지).
-      control = <input {...common} type="number" step={1} min={field.min ?? (field.type === 'MONEY' ? 0 : undefined)} max={field.max ?? undefined}
+      // 금액은 쉼표로 보여 주고 정수만 보낸다(2026-12-30). 음수는 최소값이 음수일 때만.
+      control = <MoneyInput {...common} allowNegative={field.min != null && field.min < 0}
+        value={str} onChange={(v) => onChange(intOrEmpty(v))} />;
+      break;
+    case 'NUMBER':
+      // 숫자는 정수만 보낸다(서버도 정수만 받는다, 부동소수점 금액 금지).
+      control = <input {...common} type="number" step={1} min={field.min ?? undefined} max={field.max ?? undefined}
         value={str} onChange={(e) => onChange(intOrEmpty(e.target.value))} />;
       break;
     case 'DATE':

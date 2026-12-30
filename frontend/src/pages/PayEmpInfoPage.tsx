@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LuArrowLeft, LuFileUp, LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, DateField, Modal, PageHead, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, MoneyInput, PageHead, Segmented } from '../components/ui';
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import {
   INSURANCE_LABEL, MISSING_LABEL, REASON_MAX, REASON_MIN, STATUS_LABEL, WAGE_LABEL, payEmpInfoApi, validateSave,
@@ -342,7 +342,7 @@ function PayEmpDetail({ api, leaveApi = insuranceLeaveApi, empId, asOf, banks, b
                     {Object.entries(WAGE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
                 </Field>
-                <Field label="금액(원)"><input className="input" inputMode="numeric" value={String(f.amount ?? '')} onChange={(e) => set({ amount: num(e.target.value) })} /></Field>
+                <Field label="금액(원)"><MoneyInput value={f.amount as number | null} onChange={(v) => set({ amount: num(v) })} /></Field>
                 <Field label="변경 사유"><input className="input" maxLength={200} value={(f.reason as string) ?? ''} onChange={(e) => set({ reason: e.target.value || null })} /></Field>
               </>
             )}
@@ -350,7 +350,7 @@ function PayEmpDetail({ api, leaveApi = insuranceLeaveApi, empId, asOf, banks, b
               <>
                 <Field label="급여항목 코드"><input className="input" value={f.itemCode as string} placeholder="급여항목 관리의 지급·공제 항목 코드(공제는 매달 빼는 고정 공제)"
                   onChange={(e) => set({ itemCode: e.target.value.toUpperCase() })} /></Field>
-                <Field label="금액(원)"><input className="input" inputMode="numeric" value={String(f.amount ?? '')} onChange={(e) => set({ amount: num(e.target.value) })} /></Field>
+                <Field label="금액(원)"><MoneyInput value={f.amount as number | null} onChange={(v) => set({ amount: num(v) })} /></Field>
               </>
             )}
             {editing.kind === 'tax-families' && (
@@ -375,7 +375,7 @@ function PayEmpDetail({ api, leaveApi = insuranceLeaveApi, empId, asOf, banks, b
                   </select>
                 </Field>
                 <Field label="취득·상실·변경일"><DateField value={f.eventDate as string} onChange={(v) => set({ eventDate: v })} /></Field>
-                <Field label="신고 기준 금액(원)"><input className="input" inputMode="numeric" value={f.baseAmount == null ? '' : String(f.baseAmount)} onChange={(e) => set({ baseAmount: num(e.target.value) })} /></Field>
+                <Field label="신고 기준 금액(원)"><MoneyInput value={f.baseAmount as number | null} onChange={(v) => set({ baseAmount: num(v) })} /></Field>
               </>
             )}
             {editing.kind === 'accounts' && (

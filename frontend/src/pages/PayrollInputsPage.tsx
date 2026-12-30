@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, Modal, MonthField, PageHead, Segmented, ToggleLine, cx } from '../components/ui';
+import { Actions, Badge, Card, CardHead, Modal, MoneyInput, MonthField, PageHead, Segmented, ToggleLine, cx } from '../components/ui';
+import { EmpFilter } from '../components/EmpFilter';
 import {
   INPUT_ITEMS, REASON_MAX, SOURCE_LABEL, STAGE_LABEL, UNIT_LABEL, dashMonth, itemLabel, payrollInputApi, sourceKind, validateManual, valueText,
   type AnnualLeaveCollectResult, type CollectResult, type InputItem, type ManualForm, type PayrollInputApi, type PayrollInputRow, type PeriodView, type SourceKind,
@@ -158,6 +159,10 @@ export function PayrollInputLedger({
     (!fEmp || String(r.empId) === fEmp) && (!fItem || r.itemCode === fItem) && (!fSource || sourceKind(r) === fSource)), [rows, fEmp, fItem, fSource]);
 
   const empOptions = useMemo(() => [...new Set((rows ?? []).map((r) => r.empId))].sort((a, b) => a - b), [rows]);
+  const empFilterItems = useMemo(() => empOptions.map((id) => {
+    const e = emps.find((x) => x.empId === id);
+    return { empId: id, empNo: e?.empNo ?? String(id), name: e?.name ?? empName(id) };
+  }), [empOptions, emps, empName]);
 
   /** 사원별·항목별 합계(유효 행만). 항목 단위가 같은 값끼리 더한다. */
   const totals = useMemo(() => {
@@ -299,10 +304,7 @@ export function PayrollInputLedger({
       <Card i={2}>
         <CardHead title="원장" sub={rows ? `${filtered.length}건` : '불러오는 중…'} right={<Segmented small options={VIEWS} value={view} onChange={setView} />} />
         <div className="toolbar btn-row" role="group" aria-label="필터">
-          <select className="input" aria-label="사원 필터" value={fEmp} onChange={(e) => setFEmp(e.target.value)}>
-            <option value="">사원 전체</option>
-            {empOptions.map((id) => <option key={id} value={String(id)}>{empName(id)}</option>)}
-          </select>
+          <EmpFilter emps={empFilterItems} value={fEmp ? Number(fEmp) : undefined} onChange={(id) => setFEmp(id == null ? '' : String(id))} />
           <select className="input" aria-label="항목 필터" value={fItem} onChange={(e) => setFItem(e.target.value)}>
             <option value="">항목 전체</option>
             {items.map((i) => <option key={i.code} value={i.code}>{i.label}</option>)}
@@ -393,7 +395,7 @@ export function PayrollInputLedger({
             <div className="form__row">
               <label className="field">
                 <span className="field__label">금액(원)</span>
-                <input className="input" inputMode="numeric" value={form.amount} onChange={(e) => set({ amount: e.target.value })} />
+                <MoneyInput allowNegative value={form.amount} onChange={(v) => set({ amount: v })} />
               </label>
               <label className="field">
                 <span className="field__label">수량{formItem?.unit ? `(${UNIT_LABEL[formItem.unit] ?? formItem.unit})` : ''}</span>
