@@ -92,6 +92,49 @@ class SocialInsuranceAdminOracleTest {
     }
 
     @Test
+    void 한달에_확정과_지급_차수를_각각_한번만_읽고_계산중은_제외한다() {
+        jdbc.update("""
+                INSERT INTO employee (enter_cd, emp_no, site_code, emp_name, gender, birth_date, address,
+                    job_description, hire_date, employment_type_code)
+                VALUES ('C001', 'S01-1903-502', 'S01', '자격예시', 'M', DATE '1880-01-01', '가상시 예시구',
+                    '시험', DATE '1903-01-01', 'REGULAR')
+                """);
+        long emp = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd='C001' AND emp_no='S01-1903-502'",
+                Long.class);
+        assertThat(ledgerStore.members("C001", LocalDate.of(2090, 2, 1)))
+                .anyMatch(m -> m.empId() == emp && "S01".equals(m.siteCode()));
+        int seq = 0;
+        for (var stage : java.util.List.of("PAID", "CONFIRMED", "CALCULATED")) {
+            jdbc.update("INSERT INTO pay_run (enter_cd,pay_month,run_seq,run_kind,run_name,pay_date,created_by,stage)"
+                    + " VALUES ('C001','209002',?,'OTHER','예시',DATE '2090-02-25','it-pay',?)", ++seq, stage);
+            long run = jdbc.queryForObject("SELECT run_id FROM pay_run WHERE enter_cd='C001' AND pay_month='209002'"
+                    + " AND run_seq=?", Long.class, seq);
+            jdbc.update("INSERT INTO pay_run_target (enter_cd,run_id,emp_id,hire_date)"
+                    + " VALUES ('C001',?,?,DATE '1903-01-01')", run, emp);
+            jdbc.update("INSERT INTO pay_result (enter_cd,run_id,emp_id,gross,taxable,nontax,calc_version,calculated_by,"
+                    + "income_tax,local_tax) VALUES ('C001',?,?,1000,1000,0,1,'it-pay',0,0)", run, emp);
+            jdbc.update("INSERT INTO pay_result_insurance (enter_cd,run_id,emp_id,insurance,base_applied,premium,"
+                    + "settle_amount,employee_amount,employer_amount,basis_text)"
+                    + " VALUES ('C001',?,?,'HEALTH',0,100,-20,80,120,'예시')", run, emp);
+        }
+        var rows = ledgerStore.premiums("C001", emp);
+        assertThat(rows).extracting(InsuranceLedgerStore.Premium::runSeq).containsExactly(1, 2);
+        assertThat(rows).allMatch(p -> p.month().equals("2090-02") && p.employee() == 80
+                && p.employer() == 120 && p.settlement() == -20);
+        assertThat(ledgerStore.premiums("C002", emp)).isEmpty();
+
+        // 자격 등록 없이 보험료 결과만 있는 퇴직자도 통합 현황에서 한 번만 보여야 한다.
+        jdbc.update("UPDATE employee SET retire_date = DATE '2090-02-28', retire_reason_code = 'VOLUNTARY',"
+                + " record_retention_until = DATE '2093-02-28' WHERE enter_cd = 'C001' AND emp_id = ?", emp);
+        LocalDate afterRetirement = LocalDate.of(2090, 3, 1);
+        assertThat(ledgerStore.members("C001", afterRetirement)).filteredOn(m -> m.empId() == emp).hasSize(1);
+        for (var row : rows) {
+            jdbc.update("UPDATE pay_run SET stage = 'CALCULATED' WHERE enter_cd = 'C001' AND run_id = ?", row.runId());
+        }
+        assertThat(ledgerStore.members("C001", afterRetirement)).noneMatch(m -> m.empId() == emp);
+    }
+
+    @Test
     void 예수금_조회와_고지_총액_저장_SQL() {
         java.time.YearMonth m = java.time.YearMonth.of(2090, 2);
         var v = ledger.saveRemits(user, m, java.util.List.of(new InsuranceLedgerService.RemitRequest("HEALTH", 1000L, "it")));
