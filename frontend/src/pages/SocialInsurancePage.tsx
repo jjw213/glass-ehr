@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, MoneyInput, MonthField, PageHead, Segmented } from '../components/ui';
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import {
   GROUP_LABEL, INSURANCE_LABEL, UNIT_LABEL, socialInsuranceApi, totalRate, validateAccident, validateOverride,
@@ -612,9 +612,9 @@ function LedgerTab({ api, toast, canWrite, today }: {
                       <td className="num"><b>{won(r.total)}</b></td>
                       <td>
                         {canWrite ? (
-                          <input className="input input--sm" inputMode="numeric" aria-label={`${INSURANCE_LABEL[r.insurance]} 고지 총액`}
+                          <MoneyInput className="input input--sm num" aria-label={`${INSURANCE_LABEL[r.insurance]} 고지 총액`}
                             value={edit[r.insurance]?.total ?? ''} placeholder={r.uploadedNotice != null ? String(r.uploadedNotice) : '고지 총액'}
-                            onChange={(e) => setEdit({ ...edit, [r.insurance]: { ...edit[r.insurance], total: e.target.value.replace(/[^0-9]/g, '') } })} />
+                            onChange={(v) => setEdit({ ...edit, [r.insurance]: { ...edit[r.insurance], total: v } })} />
                         ) : r.noticeTotal != null ? won(r.noticeTotal) : '—'}
                         {r.uploadedNotice != null && <span className="muted sm"> 업로드 합계 {won(r.uploadedNotice)}</span>}
                       </td>

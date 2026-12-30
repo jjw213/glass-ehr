@@ -121,12 +121,17 @@ describe('PayrollInputLedger', () => {
     expect(listRows(host)[0].textContent).toContain('180분');
     expect(listRows(host)[0].textContent).toContain('근태 마감 자동');
 
-    await act(async () => setValue(host.querySelector<HTMLSelectElement>('[aria-label="사원 필터"]')!, '2'));
+    // 사원 필터는 select 가 아니라 이름·사번 검색칸(2026-12-30)
+    const empFilter = host.querySelector<HTMLInputElement>('input[aria-label="사원 필터"]')!;
+    await act(async () => { empFilter.focus(); setValue(empFilter, 'E0002'); });
+    const opt = [...host.querySelectorAll('[aria-label="사원 후보"] [role="option"]')];
+    expect(opt).toHaveLength(1);
+    await act(async () => { opt[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
     expect(listRows(host)).toHaveLength(1);
     expect(listRows(host)[0].textContent).toContain('야간근로');
     await act(async () => setValue(host.querySelector<HTMLSelectElement>('[aria-label="항목 필터"]')!, 'OVERTIME_MIN'));
     expect(listRows(host)).toHaveLength(0);
-    await act(async () => setValue(host.querySelector<HTMLSelectElement>('[aria-label="사원 필터"]')!, ''));
+    await act(async () => setValue(host.querySelector<HTMLInputElement>('input[aria-label="사원 필터"]')!, ''));
     await act(async () => setValue(host.querySelector<HTMLSelectElement>('[aria-label="항목 필터"]')!, ''));
     await act(async () => setValue(host.querySelector<HTMLSelectElement>('[aria-label="출처 필터"]')!, 'MANUAL'));
     expect(listRows(host)).toHaveLength(0);

@@ -76,7 +76,7 @@ describe('퇴직 처리 입력 검사', () => {
   });
   it('해고가 아니면 예고 항목을 보내지 않는다', () => {
     expect(validateRetirement(base, false)).toBeNull();
-    expect(validateRetirement({ ...base, empId: Number.NaN }, false)).toMatch('사원 ID');
+    expect(validateRetirement({ ...base, empId: Number.NaN }, false)).toMatch('사원을 골라');
     const body = toRetirementBody({ ...base, reasonDetail: '  ', dismissalNoticeDate: '2026-11-01', noticeExempt: 'UNAVOIDABLE' }, false);
     expect(body.dismissalNoticeDate).toBeNull();
     expect(body.noticeExempt).toBeNull();
