@@ -309,6 +309,35 @@ describe('TenantRoleManager', () => {
       await flush();
     };
 
+    it('급여 미구독이면 역할·기능·옮긴 화면을 숨기고 저장할 때 기존 화면 권한을 보존한다', async () => {
+      const api = createMockTenantRoleApi();
+      const defs = await api.list();
+      defs.roles.push({ ...defs.roles[0], roleCode: 'PAYROLL', roleName: '급여담당' });
+      defs.permissions.push({ permCode: 'PAYROLL_CLOSE', permName: '급여 마감' });
+      defs.roles[0].permissions.push('PAYROLL_CLOSE');
+      vi.spyOn(api, 'list').mockResolvedValue(defs);
+      const table = await api.screenPerms();
+      table.groups.find((g) => g.name === '시스템관리')!.screens.push({
+        screenId: 'payRuns', label: '급여 차수', moduleEnabled: false, hidden: false,
+      });
+      const retained = { screenId: 'payRuns', view: true, write: true, delete: false };
+      table.roles.HR.push(retained);
+      vi.spyOn(api, 'screenPerms').mockResolvedValue(table);
+      const save = vi.spyOn(api, 'saveScreenPerms').mockResolvedValue({ roleCode: 'HR', perms: [], changed: 1, affectedUsers: 0 });
+      await act(async () => { root.render(<TenantRoleManager api={api} payrollEnabled={false} toast={vi.fn()} />); });
+      await flush();
+      expect(host.textContent).toContain('인사담당자');
+      expect(host.textContent).not.toMatch(/급여|PAYROLL/);
+      await tab('화면 권한');
+      await pickRole('HR');
+      await click(button('시스템관리 펼치기'));
+      expect(host.textContent).not.toContain('급여 차수');
+      await click(box('메뉴 관리 조회'));
+      await click(button('화면 권한 저장'));
+      await click(button('저장 확인'));
+      expect(save).toHaveBeenCalledWith('HR', expect.arrayContaining([retained]));
+    });
+
     it('체크 → 저장(바뀐 칸 요약) → 영향받는 사용자 수 → 그 역할 사용자의 화면·버튼 권한이 바뀐다', async () => {
       const { api, toast } = await mount();
       await tab('화면 권한');

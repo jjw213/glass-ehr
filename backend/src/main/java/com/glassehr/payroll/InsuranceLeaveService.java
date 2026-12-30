@@ -1,5 +1,7 @@
 package com.glassehr.payroll;
 
+import com.glassehr.appointment.AppointmentService.AppointmentEvent;
+
 import com.glassehr.auth.AuthUser;
 import com.glassehr.code.CodeGroups;
 import com.glassehr.code.CommonCode;
@@ -48,10 +50,6 @@ public class InsuranceLeaveService {
     public record ReportRequest(List<Long> leaveIds, LocalDate reportDate) {
     }
 
-    /** 발령 확정 한 건(AppointmentService 가 넘긴다). originalApptId 가 있으면 취소 발령. */
-    public record AppointmentEvent(String enterCd, long empId, String type, long apptId, Long originalApptId,
-            LocalDate effectiveDate, String leaveKind, LocalDate leaveStart, LocalDate leaveEnd) {
-    }
 
     /**
      * 휴직 신고 탭 한 줄. reportDeadline 은 휴직 처리 시작일(사유 발생일) 기준 신고 기한(포함), 법령 데이터가 없으면 null.

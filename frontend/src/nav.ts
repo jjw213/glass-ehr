@@ -264,16 +264,21 @@ const groupHead = (g: MyMenu['groups'][number]): NavGroupHead => {
  * forms·appointments·retirements는 화면 권한으로 전환되어 기존 작업 권한은 이전 서버·데모에서만 쓴다.
  * 나머지 화면은 별도 API 권한과 데이터 범위 검사를 유지한다.
  */
+// #431 읽기 전용 급여 API는 본인 명세서와 확정 대장만 제공한다.
+export const payrollArchiveBlocked = (id: PageId, readOnly?: Readonly<Record<string, string>>) =>
+  !!readOnly?.payroll && moduleOf(id) === 'payroll' && id !== 'payroll' && id !== 'payRuns';
+
 export const navGroupsFor = (
   role: Role, permissions: readonly string[] = [], modules?: readonly string[], menu?: MyMenu | null,
   screens?: Readonly<Record<string, readonly string[]>>,
+  readOnly?: Readonly<Record<string, string>>,
 ): NavGroup[] => {
-  const items = screens ? NAV.filter((n) => {
+  const items = (screens ? NAV.filter((n) => {
     if (!canScreen(screens, n.id, 'VIEW')) return false;
     if (n.id === 'forms' || n.id === 'appointments' || n.id === 'retirements') return true;
     if (n.id === 'targetRules') return canPreviewTargets(permissions);
     return canViewNavItem(n, role, permissions);
-  }) : navFor(role, permissions);
+  }) : navFor(role, permissions)).filter((n) => !payrollArchiveBlocked(n.id, readOnly));
   if (menu) {
     const allowed = new Map(items.map((n) => [n.id as string, n]));
     return menu.groups

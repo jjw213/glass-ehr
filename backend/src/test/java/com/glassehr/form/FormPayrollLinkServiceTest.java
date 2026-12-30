@@ -25,6 +25,7 @@ import com.glassehr.form.FormSchema.FieldType;
 import com.glassehr.form.FormSchema.InvalidException;
 import com.glassehr.payroll.PayRunStore;
 import com.glassehr.payroll.PayItemService;
+import com.glassehr.payroll.PayrollFormLink;
 import com.glassehr.payroll.PayItemStore;
 import com.glassehr.payroll.PayrollInputSource;
 import com.glassehr.payroll.PayrollInputStore;
@@ -79,7 +80,7 @@ class FormPayrollLinkServiceTest {
     final TenantModuleResolver modules = mock(TenantModuleResolver.class);
     final EmployeeRepository employees = mock(EmployeeRepository.class);
     final Employee applicant = mock(Employee.class);
-    final FormPayrollLinkService service = new FormPayrollLinkService(store, payItemStore, payItems, writer, inputs,
+    final PayrollFormLink service = new PayrollFormLink(store, payItemStore, payItems, writer, inputs,
             periods, runs, companies, modules, employees, CLOCK);
     final AuthUser admin = new AuthUser("T001", A, A, "hr1", 1L, Set.of("HR"), Set.of(), Set.of(), "ip");
 
@@ -135,11 +136,11 @@ class FormPayrollLinkServiceTest {
     void 최종_승인되면_칸_값에_맞는_급여항목으로_원장에_한_줄_넣는다() {
         service.onApproved(approved("CHILD", 300000));
         verify(writer).putPayItem(A, 5, DEC, "SCHOOL_AID_CHILD", 300000, PayrollInputSource.REQUEST, "FORM:100", null,
-                FormPayrollLinkService.ACTOR);
+                "form-link");
         service.onApproved(new FormRequestApprovedEvent(A, 101, 1, "SCHOOL", 10, "PAYROLL", 6,
                 Map.of("target", "SELF", "amount", 200000)));
         verify(writer).putPayItem(A, 6, DEC, "SCHOOL_AID_SELF", 200000, PayrollInputSource.REQUEST, "FORM:101", null,
-                FormPayrollLinkService.ACTOR);
+                "form-link");
     }
 
     private void useDateRule() {
@@ -162,7 +163,7 @@ class FormPayrollLinkServiceTest {
         service.onApproved(new FormRequestApprovedEvent(A, 101, 1, "SCHOOL", 10, "PAYROLL", 5,
                 Map.of("date", "2026-12-01", "amount", 300000)));
         verify(writer).putPayItem(A, 5, DEC, "SCHOOL_AID_CHILD", 300000, PayrollInputSource.REQUEST, "FORM:101",
-                null, FormPayrollLinkService.ACTOR);
+                null, "form-link");
     }
 
     @Test
@@ -173,7 +174,7 @@ class FormPayrollLinkServiceTest {
         service.onApproved(new FormRequestApprovedEvent(A, 100, 1, "SCHOOL", 10, "PAYROLL", 5,
                 Map.of("date", "2026-10-31", "amount", 300000)));
         verify(writer).putPayItem(A, 5, start, "SCHOOL_AID_CHILD", 300000, PayrollInputSource.REQUEST, "FORM:100",
-                null, FormPayrollLinkService.ACTOR);
+                null, "form-link");
     }
 
     @Test
@@ -181,7 +182,7 @@ class FormPayrollLinkServiceTest {
         when(periods.isLocked(A, PAY, DEC)).thenReturn(true);
         service.onApproved(approved("CHILD", 300000));
         verify(writer).putPayItem(A, 5, JAN, "SCHOOL_AID_CHILD", 300000, PayrollInputSource.REQUEST, "FORM:100", null,
-                FormPayrollLinkService.ACTOR);
+                "form-link");
     }
 
     @Test
@@ -297,11 +298,19 @@ class FormPayrollLinkServiceTest {
     }
 
     @Test
-    void 급여가_꺼지면_승인과_원장_취소를_막는다() {
+    void 급여가_꺼져도_기존_연계는_승인하고_원장에_쓴다() {
+        when(modules.enabledModules("T001")).thenReturn(Set.of());
+        service.onApproved(approved("CHILD", 300000));
+        verify(writer).putPayItem(A, 5, DEC, "SCHOOL_AID_CHILD", 300000, PayrollInputSource.REQUEST, "FORM:100", null,
+                "form-link");
+    }
+
+    @Test
+    void 급여가_꺼지면_설정과_원장_취소를_막는다() {
         when(modules.enabledModules("T001")).thenReturn(Set.of());
         when(inputs.activeBySource(A, PayrollInputSource.REQUEST, "FORM:100")).thenReturn(List.of(ledger("202612")));
-        assertThatThrownBy(() -> service.onApproved(approved("CHILD", 300000)))
-                .isInstanceOfSatisfying(ApprovalException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.FORBIDDEN));
+        assertThatThrownBy(() -> service.payItems(admin)).isInstanceOf(ApprovalException.class);
+        assertThatThrownBy(() -> service.check(A, RULE, List.of(), DEC.atDay(1))).isInstanceOf(ApprovalException.class);
         assertThatThrownBy(() -> service.cancel(admin, 1, 100, new CancelRequest("환수")))
                 .isInstanceOfSatisfying(ApprovalException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.FORBIDDEN));
         verify(store, never()).cancel(any(), anyLong(), any(), any(), any());
@@ -312,6 +321,8 @@ class FormPayrollLinkServiceTest {
     void 급여가_읽기_전용이면_마감_후_정산을_막는다() {
         when(modules.enabledModules("T001")).thenReturn(Set.of());
         when(modules.readOnlyModules("T001")).thenReturn(Map.of(TenantModules.PAYROLL, DEC.atEndOfMonth()));
+        assertThatThrownBy(() -> service.onApproved(approved("CHILD", 300000)))
+                .isInstanceOfSatisfying(ApprovalException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.FORBIDDEN));
         when(inputs.activeBySource(A, PayrollInputSource.REQUEST, "FORM:100")).thenReturn(List.of(ledger("202612")));
         when(periods.isLocked(A, PAY, DEC)).thenReturn(true);
         assertThatThrownBy(() -> service.cancel(admin, 1, 100, new CancelRequest("환수")))

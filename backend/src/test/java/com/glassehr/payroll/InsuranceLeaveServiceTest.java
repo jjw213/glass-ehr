@@ -11,7 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.code.CommonCodeRepository;
-import com.glassehr.payroll.InsuranceLeaveService.AppointmentEvent;
+import com.glassehr.appointment.AppointmentService.AppointmentEvent;
 import com.glassehr.payroll.InsuranceLeaveService.LeaveRequest;
 import com.glassehr.payroll.InsuranceLeaveService.ReportRequest;
 import com.glassehr.payroll.InsuranceLeaveStore.Row;
@@ -150,6 +150,19 @@ class InsuranceLeaveServiceTest {
     private Row row(String insurance) {
         return store.list(ENTER, EMP, false).stream().filter(r -> r.insurance().equals(insurance)).findFirst()
                 .orElseThrow();
+    }
+
+    @Test
+    void 발령은_급여가_켜진_법인만_보험에_반영한다() {
+        var companies = mock(com.glassehr.tenant.EnterCompanyGate.class);
+        when(companies.tenantOf(ENTER)).thenReturn("T001");
+        var leaves = mock(InsuranceLeaveService.class);
+        var appointment = new AppointmentEvent(ENTER, EMP, "RETURN", 201L, null, START, null, null, null);
+        var event = new com.glassehr.appointment.AppointmentService.LeaveConfirmed(appointment, "APPT");
+        new InsuranceLeaveListener(companies, tenant -> java.util.Set.of(), leaves).confirmed(event);
+        org.mockito.Mockito.verifyNoInteractions(leaves);
+        new InsuranceLeaveListener(companies, tenant -> java.util.Set.of("payroll"), leaves).confirmed(event);
+        org.mockito.Mockito.verify(leaves).onAppointmentConfirmed(appointment, "APPT");
     }
 
     @Test

@@ -32,4 +32,7 @@ import { Actions } from '../components/ui';
   - 화면에 이미 있는 사원 중에서 거르는 필터: `EmpFilter`(`components/EmpFilter`)
   - 회사 전체에서 한 명·여러 명 고르기: `EmployeePicker`(`multiple={false}`면 한 명), 사번 칸: `EmpNoInput`
   - 사원 ID(empId) 숫자를 직접 치게 하지 않는다.
+## 표 폭과 경고 문구 (2026-12-30)
+- 표가 카드 폭보다 넓으면 글자를 줄이거나 한 글자씩 세로로 꺾지 않는다. `.table-wrap` 안에 두고 **가로 스크롤**로 보여 준다. 이름·사번 같은 주 칸(`.table__main`)과 머리글·숫자는 한 줄로 둔다(공통 CSS가 처리).
+- 확정 막음·경고·점검 결과처럼 배지와 문구를 나열하는 목록은 `ul.notice-list`를 쓴다(점 없음, 카드 가장자리에서 띄움, 배지와 문구 사이 간격). 목록마다 따로 여백을 만들지 않는다.
 

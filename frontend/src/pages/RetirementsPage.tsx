@@ -54,7 +54,7 @@ export function RetirementWorkspace({ api, reasons, today, docs = documentApi, s
   const reasonName = (code: string) => reasons.find((r) => r.code === code)?.name ?? code;
   return (
     <>
-      <PageHead title="퇴직 처리" sub="퇴직 기록·체크리스트·사용증명서·서류 보존기한을 관리해요. 퇴직금은 급여 모듈에서 계산해요" />
+      <PageHead title="퇴직 처리" sub="퇴직 기록·체크리스트·사용증명서·서류 보존기한을 관리해요." />
       {canWrite && <RegisterCard api={api} reasons={reasons} today={today} onDone={setCurrent} />}
       <CaseCard api={api} current={current} onChange={setCurrent} reasonName={reasonName} canWrite={canWrite} />
       {canWrite && <CertificateCard api={api} today={today} docs={docs} saveFile={saveFile} />}
