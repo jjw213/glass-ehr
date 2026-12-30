@@ -32,7 +32,7 @@ export interface DownloadedFile { blob: Blob; filename: string }
 export interface ImportApi {
   template(): Promise<DownloadedFile>;
   preview(file: File): Promise<ImportPreview>;
-  confirm(file: File): Promise<ImportConfirmed>;
+  confirm(file: File, selectedRows?: number[]): Promise<ImportConfirmed>;
   batches(): Promise<ImportBatch[]>;
   undo(batchId: number): Promise<ImportBatch>;
 }
@@ -118,7 +118,8 @@ export function importApiAt(base: string, templateName: string): ImportApi {
   return {
     template: () => download(`${base}/template`, templateName),
     preview: (file) => upload(`${base}/preview`, file),
-    confirm: (file) => upload(`${base}/confirm`, file),
+    confirm: (file, selectedRows) => upload(`${base}/confirm`, file,
+      selectedRows ? { selectedRows: selectedRows.join(',') } : {}),
     batches: () => json<ImportBatch[]>(`${base}/batches`, 'GET'),
     undo: (batchId) => json<ImportBatch>(`${base}/batches/${batchId}/undo`, 'POST'),
   };
