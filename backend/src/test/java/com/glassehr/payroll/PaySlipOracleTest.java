@@ -110,6 +110,53 @@ class PaySlipOracleTest {
                 .containsExactly("S01-1903-421 예시사원명세 · 퇴직 정산 확인 필요", "S01-1903-422 예시사원다른 · 퇴직 정산 확인 필요");
     }
 
+    @Autowired private PayLedgerService ledgerService;
+
+    @Test
+    void 부족액_이월_확정_부분회수_재계산_취소() {
+        var calc = new PayCalcStore(jdbc);
+        var store = new PayRunStore(jdbc);
+        var month = java.time.YearMonth.of(2099, 4);
+        jdbc.update("INSERT INTO pay_run (enter_cd,pay_month,run_seq,run_kind,run_name,pay_date,created_by)"
+                + " VALUES (?, '209904',1,'REGULAR','IT 4월 정기',DATE '2099-04-25','it-pay')", ENTER);
+        long next = jdbc.queryForObject("SELECT run_id FROM pay_run WHERE enter_cd=? AND pay_month='209904'", Long.class, ENTER);
+        String result = "INSERT INTO pay_result (enter_cd,run_id,emp_id,gross,taxable,nontax,calc_version,calculated_by)"
+                + " VALUES (?,?,?,0,0,0,1,'it-pay')";
+        for (long id : List.of(runId, next)) {
+            jdbc.update("INSERT INTO pay_run_target (enter_cd,run_id,emp_id,hire_date) VALUES (?,?,?,DATE '1903-01-01')",
+                    ENTER, id, empId);
+            jdbc.update(result, ENTER, id, empId);
+        }
+        store.syncRegularStage(ENTER, month.minusMonths(1), "CALCULATED", "it-pay");
+        var run = store.find(ENTER, runId).orElseThrow();
+        calc.insertDeductions(ENTER, runId, List.of(new PayCalcStore.DeductRow(empId, "A", "일반", 101, "원장", List.of())));
+        assertThatThrownBy(() -> ledgerService.confirm(ENTER, run, "it-pay")).hasMessageContaining("실지급");
+        calc.defer(ENTER, runId, empId, month.atDay(1).minusDays(1), new DeductionCarry.Reduction("A", 101, 2));
+        assertThat(calc.deductions(ENTER, runId).get(0).amount()).isZero();
+        assertThat(calc.debts(ENTER, month)).isEmpty();
+        ledgerService.confirm(ENTER, run, "it-pay");
+        store.syncRegularStage(ENTER, month.minusMonths(1), "CONFIRMED", "it-pay");
+        assertThatThrownBy(() -> store.checkSettlementOrder(ENTER, month, true)).hasMessageContaining("다시 계산");
+        var debt = calc.debts(ENTER, month).get(0);
+        assertThat(debt.scheduled()).isEqualTo(50);
+        for (int i = 0; i < 2; i++) {
+            calc.deleteRun(ENTER, next);
+            jdbc.update(result, ENTER, next, empId);
+            calc.recover(ENTER, next, new DeductionCarry.Movement(debt, 0, 30, 1));
+        }
+        store.checkSettlementOrder(ENTER, month, true);
+        store.syncRegularStage(ENTER, month, "CONFIRMED", "it-pay");
+        assertThat(calc.debts(ENTER, month.plusMonths(1)).get(0).balance()).isEqualTo(71);
+        assertThat(calc.carryBalances(ENTER, next)).containsEntry(empId, 71L);
+        assertThat(calc.carryBalances("OTHER", next)).isEmpty();
+        assertThatThrownBy(() -> store.checkSettlementOrder(ENTER, month.minusMonths(1), false))
+                .isInstanceOf(PayrollInputException.class);
+        store.syncRegularStage(ENTER, month, "CALCULATED", "it-pay");
+        store.syncRegularStage(ENTER, month, "INPUT", "it-pay");
+        assertThat(calc.carryBalances(ENTER, next)).isEmpty();
+        assertThat(calc.debts(ENTER, month.plusMonths(1)).get(0).balance()).isEqualTo(101);
+    }
+
     @Test
     void 정산_재계산과_확정취소는_해당_차수_잔액만_되돌린다() {
         var calc = new PayCalcStore(jdbc);

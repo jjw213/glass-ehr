@@ -91,7 +91,7 @@ export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelet
 
   const set = (patch: Partial<PayItemSave>) => setEditing((e) => (e ? { ...e, form: { ...e.form, ...patch } } : e));
   const setKind = (k: ItemKind) => set(k === 'DEDUCT'
-    ? { itemKind: k, taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false, averageWage: false,
+    ? { itemKind: k, carryPriority: 1, carryCount: 1, taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false, averageWage: false,
       calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false, payDuringLeave: false }
     : { itemKind: k });
   // 계산 방식을 바꾸면 그 방식에 맞지 않는 칸을 비운다(서버 PayItemService 검사와 같은 기준).
@@ -171,6 +171,7 @@ export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelet
                         <td data-label="계산">
                           {CALC_METHOD_LABEL[i.calcMethod]}
                           {i.premiumKind && <span className="muted sm"> {PREMIUM_LABEL[i.premiumKind]}</span>}
+                          {i.itemKind === 'DEDUCT' && <span className="muted sm"> · {i.carryPriority === 0 ? '이월 불가' : `공제 ${i.carryPriority ?? 1}순위 · ${i.carryCount ?? 1}회 회수`}</span>}
                           {i.payDuringLeave && <span className="muted sm"> · 휴직 중 지급</span>}
                           {i.prorate && <span className="muted sm"> · 일할</span>}
                         </td>
@@ -296,6 +297,15 @@ export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelet
             )}
             {deduct && (
               <>
+                <ToggleLine label="부족액 이월 허용" checked={f.carryPriority !== 0}
+                  onChange={v => set({ carryPriority: v ? 1 : 0 })} />
+                {f.carryPriority !== 0 && <>
+                  <p className="muted sm">세금·보험료를 먼저 공제해요. 일반 공제는 순위 숫자가 작을수록 먼저 공제하고, 같으면 항목 코드순이에요.</p>
+                  <label className="field">공제 순위<input type="number" className="input" min={1} max={99999}
+                    value={f.carryPriority ?? 1} onChange={e => set({ carryPriority: Math.max(1, Number(e.target.value)) })} /></label>
+                  <label className="field">회수 횟수 (1회는 일시 회수)<input type="number" className="input" min={1} max={99999}
+                    value={f.carryCount ?? 1} onChange={e => set({ carryCount: Math.max(1, Number(e.target.value)) })} /></label>
+                </>}
                 <label className="field">
                   <span className="field__label">계산 방식</span>
                   <select className="input" value={f.calcMethod} onChange={(e) => setMethod(e.target.value as CalcMethod)} aria-label="공제 계산 방식">

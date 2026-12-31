@@ -453,7 +453,13 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
                     </button>
                   )}
                 </div>
-                <PayResultList results={calc.results} targets={s.targets} showNotes={showNotes} />
+                <PayResultList results={calc.results} targets={s.targets} showNotes={showNotes} busy={busy}
+                  onDefer={canWrite && api.defer && calc.runId === s.runId && s.runKind === 'REGULAR' && s.calcMode === 'INTERNAL'
+                    && (s.stage === 'INPUT' || s.stage === 'CALCULATED') ? empId => void act(async () => {
+                      const checks = await api.defer!(s.runId, empId, calc.calcVersion!);
+                      const detail = await api.detail(s.runId);
+                      return { ...detail, checks: [...detail.checks, ...checks] };
+                    }, '부족액을 이월하고 다시 점검했어요') : undefined} />
               </div>
             ))}
             {/* #420: 급여대장(사원 × 항목, 합계·점검·확정본). 탭을 열 때만 불러온다(금액 조회 로그). */}

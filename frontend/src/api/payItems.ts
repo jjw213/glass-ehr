@@ -15,6 +15,7 @@ export interface PayItem {
   payItemId: number; itemCode: string; itemName: string; itemKind: ItemKind; taxType: TaxType; nontaxKind: string | null;
   insurance: boolean; ordinaryWage: boolean; averageWage: boolean; use: boolean; effectiveFrom: string; effectiveTo: string | null;
   /** 지급 항목 계산 방식(#417, 서버 PayCalcEngine.CalcMethod). 공제는 INPUT 만. */
+  carryPriority?: number; carryCount?: number;
   calcMethod: CalcMethod; formula: string | null; premiumKind: PremiumKind | null; prorate: boolean; payDuringLeave: boolean;
 }
 
