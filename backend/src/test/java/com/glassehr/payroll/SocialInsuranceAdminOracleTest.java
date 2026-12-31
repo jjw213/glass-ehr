@@ -34,6 +34,9 @@ class SocialInsuranceAdminOracleTest {
     private InsuranceLedgerService ledger;
 
     @Autowired
+    private InsuranceReconciliation reconciliation;
+
+    @Autowired
     private InsuranceLedgerStore ledgerStore;
 
     @Autowired
@@ -117,6 +120,20 @@ class SocialInsuranceAdminOracleTest {
                     + "settle_amount,employee_amount,employer_amount,basis_text)"
                     + " VALUES ('C001',?,?,'HEALTH',0,100,-20,80,120,'예시')", run, emp);
         }
+        var month = java.time.YearMonth.of(2090, 2);
+        notices.upsert("C001", month, emp, "HEALTH", 200, 240, "it");
+        notices.upsert("C001", month, emp, "HEALTH", 180, 240, "it");
+        reconciliation.save(user, month, "HEALTH", new InsuranceReconciliation.Review(emp, "DONE", "확인"));
+        var detail = reconciliation.rows("C001", month, "HEALTH");
+        assertThat(detail).singleElement().satisfies(row -> {
+            assertThat(row.employee()).isEqualTo(160);
+            assertThat(row.settlement()).isEqualTo(-40);
+            assertThat(row.noticeEmployee()).isEqualTo(180);
+            assertThat(row.employeeDiff()).isEqualTo(-20);
+            assertThat(row.employerDiff()).isZero();
+            assertThat(row.status()).isEqualTo("DONE");
+        });
+        assertThat(reconciliation.rows("C002", month, "HEALTH")).isEmpty();
         var rows = ledgerStore.premiums("C001", emp);
         assertThat(rows).extracting(InsuranceLedgerStore.Premium::runSeq).containsExactly(1, 2);
         assertThat(rows).allMatch(p -> p.month().equals("2090-02") && p.employee() == 80
