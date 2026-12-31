@@ -72,4 +72,10 @@ SELECT 'C001', v.ext_code, v.item_code, v.ignore_yn, 'demo-seed'
         UNION ALL SELECT '수당합계', NULL, 'Y' FROM dual) v
  WHERE NOT EXISTS (SELECT 1 FROM pay_ext_item_map m WHERE m.enter_cd = 'C001' AND m.ext_code = v.ext_code);
 
+INSERT INTO pay_emp_severance (enter_cd, emp_id, plan_type)
+SELECT e.enter_cd, e.emp_id, CASE MOD(e.emp_id, 3) WHEN 0 THEN 'DC' WHEN 1 THEN 'DB' ELSE 'SEVERANCE' END
+  FROM employee e
+ WHERE e.enter_cd = 'C001' AND REGEXP_LIKE(e.emp_name, '^예시사원[0-9][0-9]$')
+   AND NOT EXISTS (SELECT 1 FROM pay_emp_severance s WHERE s.enter_cd = e.enter_cd AND s.emp_id = e.emp_id);
+
 COMMIT;

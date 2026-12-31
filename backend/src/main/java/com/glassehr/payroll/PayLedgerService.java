@@ -133,10 +133,31 @@ public class PayLedgerService {
 
     @Transactional(readOnly = true)
     public Ledger ledger(AuthUser user, long runId, Long deptId, Long empId, boolean archiveOnly) {
-        String enterCd = user.enterCd();
-        Run run = runs.find(enterCd, runId)
-                .orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
-        return build(enterCd, run, deptId, empId, archiveOnly);
+        return build(user.enterCd(), findRun(user.enterCd(), runId), deptId, empId, archiveOnly);
+    }
+
+    private Run findRun(String enterCd, long id) {
+        return runs.find(enterCd, id).orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
+    }
+
+    @Transactional(readOnly = true)
+    public List<PayLedgerStore.Choice> choices(AuthUser user, long id, boolean archiveOnly) {
+        String cd = user.enterCd();
+        Run run = findRun(cd, id);
+        if (archiveOnly) confirmedHead(cd, run, true);
+        return store.choices(cd, id);
+    }
+
+    @Transactional(readOnly = true)
+    public PayLedgerComparison compare(AuthUser user, long id, long baseId, boolean archiveOnly) {
+        String cd = user.enterCd();
+        Run run = findRun(cd, id);
+        if (id == baseId) throw PayrollInputException.badRequest("다른 비교 차수를 선택해 주세요");
+        Run base = findRun(cd, baseId);
+        Head baseHead = confirmedHead(cd, base, true).orElseThrow();
+        Optional<Head> current = confirmedHead(cd, run, archiveOnly || finalStage(run));
+        return PayLedgerComparison.compare(current.map(h -> snapshot(cd, h)).orElseGet(() -> live(cd, run)),
+                current.orElse(null), snapshot(cd, baseHead), baseHead);
     }
 
     // ---- 확정 ----
@@ -173,15 +194,23 @@ public class PayLedgerService {
             int targetCount) {
     }
 
-    private Ledger build(String enterCd, Run run, Long deptId, Long empId, boolean archiveOnly) {
+    private Optional<Head> confirmedHead(String enterCd, Run run, boolean required) {
         Optional<Head> head = CONFIRMED_STAGES.contains(run.stage()) ? store.latest(enterCd, run.runId())
                 : Optional.empty();
-        if (archiveOnly && head.isEmpty()) {
+        if (required && head.isEmpty()) {
             throw PayrollInputException.notFound("확정 급여대장을 찾을 수 없어요");
         }
-        Snapshot s = head.map(h -> new Snapshot(h.calcVersion(), store.emps(enterCd, run.runId(), h.confirmNo()),
-                store.lines(enterCd, run.runId(), h.confirmNo()), Map.of(), h.empCount()))
-                .orElseGet(() -> live(enterCd, run));
+        return head;
+    }
+
+    private Snapshot snapshot(String cd, Head h) {
+        return new Snapshot(h.calcVersion(), store.emps(cd, h.runId(), h.confirmNo()),
+                store.lines(cd, h.runId(), h.confirmNo()), Map.of(), h.empCount());
+    }
+
+    private Ledger build(String enterCd, Run run, Long deptId, Long empId, boolean archiveOnly) {
+        Optional<Head> head = confirmedHead(enterCd, run, archiveOnly);
+        Snapshot s = head.map(h -> snapshot(enterCd, h)).orElseGet(() -> live(enterCd, run));
         // 지난 정기 차수(확정본) — 사원별 지급 합계·실지급.
         Optional<Long> prevId = store.previousRegular(enterCd, run.payMonth().format(PayRunStore.YYYYMM));
         Optional<Head> prevHead = prevId.flatMap(id -> store.latest(enterCd, id));
@@ -383,7 +412,8 @@ public class PayLedgerService {
             out.add(new Check("NO_ACCOUNT", WARN, "지급일에 유효한 지급 계좌가 없는 사원: " + names(noAccount, countsOnly)));
         }
         diff(enterCd, run, s, prev, countsOnly).ifPresent(out::add);
-        int warned = (int) calc.warnings(enterCd, run.runId()).stream().map(PayCalcStore.WarningRow::empId)
+        int warned = (int) calc.warnings(enterCd, run.runId()).stream()
+                .filter(w -> !"ITEM_EXCLUDED".equals(w.warnCode())).map(PayCalcStore.WarningRow::empId)
                 .distinct().count();
         if (warned > 0) {
             out.add(new Check("CALC_WARNING", WARN, "계산 경고가 남은 사원이 " + warned + "명 있어요(계산 결과 탭)"));

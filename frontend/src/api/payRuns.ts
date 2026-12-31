@@ -105,6 +105,19 @@ export interface PayLedger {
   confirmedAt: string | null; confirmedBy: string | null; prevRunId: number | null; prevPayMonth: string | null;
   columns: LedgerColumn[]; rows: LedgerRow[]; totals: LedgerTotals; checks: RunCheck[];
 }
+export type LedgerChoice = Pick<PayRun, 'runId' | 'payMonth' | 'runSeq' | 'runName'>;
+export type LedgerAmounts = Pick<LedgerTotals, 'gross' | 'deduction' | 'net'>;
+export type LedgerPerson = Pick<LedgerRow, 'empNo' | 'empName' | 'deptName'> & { amounts: LedgerAmounts };
+export interface LedgerComparison {
+  current: LedgerAmounts; base: LedgerAmounts; delta: LedgerAmounts; reconciled: boolean;
+  rows: {
+    empId: number; current: LedgerPerson | null; base: LedgerPerson | null; delta: LedgerAmounts;
+    items: {
+      kind: 'PAY' | 'DEDUCT'; itemCode: string; currentName: string | null; baseName: string | null;
+      current: number | null; base: number | null; delta: number;
+    }[];
+  }[];
+}
 export interface LedgerFilter { deptId?: number; empId?: number }
 
 function ledgerQuery(f: LedgerFilter = {}) {
@@ -169,6 +182,9 @@ export interface PayRunApi {
   saveSetting(s: PaySetting): Promise<PaySetting>;
   calculate(id: number): Promise<CalcResult>;
   results(id: number): Promise<CalcResult>;
+  ledgerChoices(id: number): Promise<LedgerChoice[]>;
+  compareLedger(id: number, baseId: number): Promise<LedgerComparison>;
+  exportComparison(id: number, baseId: number): Promise<DownloadedFile>;
   ledger(id: number, f?: LedgerFilter): Promise<PayLedger>;
   /** 급여대장 엑셀(CSV) 내려받기. 서버가 다운로드 기록을 남긴다. */
   exportLedger(id: number, f?: LedgerFilter): Promise<DownloadedFile>;
@@ -197,6 +213,9 @@ export const httpPayRunApi: PayRunApi = {
   saveSetting: (s) => call('PUT', '/pay-runs/setting', s),
   calculate: (id) => call('POST', `/pay-runs/${id}/calculate`),
   results: (id) => call('GET', `/pay-runs/${id}/results`),
+  ledgerChoices: (id) => call('GET', `/pay-runs/${id}/ledger/choices`),
+  compareLedger: (id, baseId) => call('GET', `/pay-runs/${id}/ledger/compare?baseId=${baseId}`),
+  exportComparison: (id, baseId) => download(`/pay-runs/${id}/ledger/compare/export?baseId=${baseId}`, `pay-comparison-${id}-${baseId}.xlsx`),
   ledger: (id, f) => call('GET', `/pay-runs/${id}/ledger${ledgerQuery(f)}`),
   exportLedger: (id, f) => download(`/pay-runs/${id}/ledger/export${ledgerQuery(f)}`, `pay-ledger-${id}.csv`),
 };
@@ -372,6 +391,10 @@ export function createMockPayRunApi(): PayRunApi {
       const r = find(id);
       return structuredClone(calc.get(id) ?? { runId: id, stage: r.stage, calcVersion: null, calculatedAt: null, calculatedBy: null, empCount: 0, warningCount: 0, results: [] });
     },
+    // 데모에는 비교할 확정본이 보관되지 않는다.
+    async ledgerChoices() { return []; },
+    async compareLedger() { throw new ApiError(404, '확정 급여대장을 찾을 수 없어요'); },
+    async exportComparison() { throw new ApiError(404, '확정 급여대장을 찾을 수 없어요'); },
     async ledger(id, f = {}) {
       // 데모: 계산 결과로만 만든다(확정본 보관·점검은 서버가 한다). 공제·회사 부담은 legal_rate 가 없어 만들지 않는다.
       const r = find(id);

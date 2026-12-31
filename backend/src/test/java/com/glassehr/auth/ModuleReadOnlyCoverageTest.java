@@ -140,6 +140,8 @@ class ModuleReadOnlyCoverageTest {
                 "PunchLogController.location",
                 // 사원 급여 계좌 원문 열람 — 열람 기록만 남긴다(#415)
                 "PayEmpInfoController.reveal",
+                "PayTransferController.preview", // #506 계좌는 가리고 대사만 한다
+                "SeveranceController.calculate", // #425 계산 결과를 저장하지 않는 조회
                 // 근태 실적 기준 적용 인원·겹침 계산(저장 없음)
                 "AttendanceRecordPolicyController.coverage");
         assertThat(changesState).isEmpty();

@@ -48,6 +48,42 @@ describe('PayLedgerPanel', () => {
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
 
+  it.each(['day', 'night'])('390px %s 선택 차수의 제외 사원·항목과 대사 결과를 보고 엑셀로 저장한다', async (theme) => {
+    host.className = 'theme ' + theme;
+    host.style.width = '390px';
+    const save = vi.fn();
+    const zero = { gross: 0, deduction: 0, net: 0 };
+    const base = { gross: 12000, deduction: 0, net: 12000 };
+    const delta = { gross: -12000, deduction: 0, net: -12000 };
+    api.ledgerChoices = async () => [{ runId: 4, payMonth: '209902', runSeq: 2, runName: '가짜상여' }];
+    api.compareLedger = vi.fn(async () => ({
+      current: zero, base, delta, reconciled: true,
+      rows: [{ empId: 3, current: null, base: { empNo: 'E3', empName: '가짜삼', deptName: '옛부서', amounts: base },
+        delta, items: [{ kind: 'PAY' as const, itemCode: 'OLD', currentName: null, baseName: '옛상여',
+          current: null, base: 12000, delta: -12000 }] }],
+    }));
+    const file = { blob: new Blob(['x']), filename: 'pay-comparison-7-4.xlsx' };
+    api.exportComparison = vi.fn(async () => file);
+    act(() => root.render(<PayLedgerPanel api={api} runId={7} toast={vi.fn()} save={save} />));
+    await flush();
+    act(() => button(host, '차수 비교')!.click());
+    await flush();
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="비교 차수"]')!;
+    expect(select.textContent).toContain('가짜상여');
+    act(() => { select.value = '4'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await flush();
+    expect(api.compareLedger).toHaveBeenCalledWith(7, 4);
+    const table = host.querySelector('.table-wrap .table--scroll')!;
+    expect(table.textContent).toContain('가짜삼 · E3 · 옛부서');
+    expect(table.textContent).toContain('OLD · 제외');
+    expect(table.textContent).toContain('-12,000');
+    expect(host.textContent).toContain('대사 일치');
+    act(() => button(host, '비교표 엑셀 내려받기')!.click());
+    await flush();
+    expect(api.exportComparison).toHaveBeenCalledWith(7, 4);
+    expect(save).toHaveBeenCalledWith(file);
+  });
+
   it('사원 × 항목 표, 합계·인건비·지난 정기 대비, 막음·경고 점검을 보인다', async () => {
     act(() => root.render(<PayLedgerPanel api={api} runId={7} toast={() => {}} />));
     await flush();

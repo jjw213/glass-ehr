@@ -10,6 +10,7 @@ import {
 import { seoulToday } from '../api/employees';
 import { insuranceLeaveApi, type InsuranceLeaveApi } from '../api/insuranceLeave';
 import { InsuranceOverview } from '../components/InsuranceOverview';
+import { InsuranceReports } from '../components/InsuranceReports';
 import { InsuranceLeaveReportTab } from '../components/InsuranceLeave';
 import { canManagePayrollInputs, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
@@ -35,7 +36,7 @@ export function SocialInsurancePage() {
     canWrite={canScreen(me.screens, 'socialInsurance', 'WRITE')} canDelete={canScreen(me.screens, 'socialInsurance', 'DELETE')} />;
 }
 
-const TABS = ['통합 현황', '요율', '산재보험료율', '보수월액·고지 금액', '휴직 신고', '예수금'] as const;
+const TABS = ['통합 현황', '요율', '산재보험료율', '보수월액·고지 금액', '통합 신고', '휴직 신고', '예수금'] as const;
 type Tab = typeof TABS[number];
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const TIER_LABEL: Record<number, string> = { 1: '150명 미만', 2: '150명 이상 우선지원대상', 3: '150~999명', 4: '1천명 이상·국가/지자체' };
@@ -53,6 +54,7 @@ export function SocialInsuranceManager({ api, leaveApi = insuranceLeaveApi, toas
           : tab === '요율' ? <RatesTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
           : tab === '산재보험료율' ? <AccidentTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
             : tab === '보수월액·고지 금액' ? <NoticeTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
+              : tab === '통합 신고' ? <InsuranceReports canWrite={canWrite} toast={toast} today={today} />
               : tab === '휴직 신고' ? <InsuranceLeaveReportTab canDelete={canDelete} api={leaveApi} toast={toast} canWrite={canWrite} today={today} />
                 : <LedgerTab api={api} toast={toast} canWrite={canWrite} today={today} />}
       </Card>
@@ -409,7 +411,7 @@ function AccidentTab({ api, toast, canWrite, canDelete, today }: {
 }
 
 const BASE_WORDING: ImportWording = {
-  title: '보수월액 일괄 업로드', unit: '건', fileLabel: '보수월액 파일',
+  title: '보수월액 일괄 업로드', selectRows: true, unit: '건', fileLabel: '보수월액 파일',
   undoNote: '보수월액 일괄 업로드는 되돌리지 않아요(앞 이력을 함께 닫아요). 잘못 넣은 이력은 사원 급여 정보에서 고쳐 주세요.',
 };
 const NOTICE_WORDING: ImportWording = {

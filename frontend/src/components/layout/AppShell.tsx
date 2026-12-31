@@ -1,3 +1,6 @@
+import { SeveranceLink } from '../Severance';
+import { useData } from '../../state/store';
+import { moduleEnabled, canManagePayrollInputs, canScreen } from '../../nav';
 import { useIsMobile } from '../../hooks/useMediaQuery';
 import { useStore, type PageId } from '../../state/store';
 import { Toasts } from '../ui';
@@ -72,7 +75,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   holidays: HolidaysPage,
   agreements: AgreementsPage,
   familyLeaves: FamilyLeavesPage,
-  retirements: RetirementsPage,
+  retirements: RetirementWithPay,
   appointments: AppointmentsPage,
   privacyLogs: PrivacyLogsPage,
   overtime: OvertimePage,
@@ -157,4 +160,12 @@ export function AppShell() {
     </div>
     </SupportCtx.Provider>
   );
+}
+
+function RetirementWithPay() {
+  const { me } = useData();
+  const allowed = moduleEnabled('payroll', me.modules) && canManagePayrollInputs(me.permissions)
+    && canScreen(me.screens, 'payEmpInfo', 'VIEW');
+  return <RetirementsPage amountLink={allowed ? id => <SeveranceLink key={id} empId={id}
+    canWrite={!me.readOnlyModules?.payroll && canScreen(me.screens, 'payEmpInfo', 'WRITE')} /> : undefined} />;
 }

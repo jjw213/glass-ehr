@@ -228,7 +228,7 @@ public class PayRunService {
         }
         String enterCd = user.enterCd();
         // 명단 수정(update·다시 불러오기)과 같은 잠금(work_period → pay_run 행)을 잡은 뒤 대상자 유무를 본다.
-        Run locked = lockRun(enterCd, runId);
+        Run locked = lockRun(enterCd, runId, "CALCULATED".equals(from));
         requireFrom(locked, from);
         if (INPUT.equals(locked.stage())
                 && (locked.targetsLoadedAt() == null || store.targets(enterCd, runId).isEmpty())) {
@@ -320,8 +320,16 @@ public class PayRunService {
      * (잠금 순서 work_period → pay_run, {@link PayRunPeriodSync}와 같다). 종류·귀속월은 바뀌지 않으므로 먼저 읽어도 된다.
      */
     Run lockRun(String enterCd, long runId) {
+        return lockRun(enterCd, runId, false);
+    }
+
+    private Run lockRun(String enterCd, long runId, boolean confirming) {
         Run run = find(enterCd, runId);
         if (REGULAR.equals(run.runKind())) {
+            if (confirming) {
+                // WorkPeriodService.advance 호출 전에 이미 월을 잠그므로 여기서부터 법인 잠금이 먼저다.
+                guard.lockPayrollBoundary(enterCd);
+            }
             guard.lockStage(enterCd, PAY, run.payMonth());
         }
         return store.lock(enterCd, runId)

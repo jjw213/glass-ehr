@@ -247,6 +247,18 @@ class PayRunServiceTest {
     }
 
     @Test
+    void 정기_차수_확정은_법인_급여_월_차수_순서로_잠근다() {
+        put(1L, "REGULAR", "CALCULATED");
+        service.advance(user, 1L, "CALCULATED");
+
+        var order = org.mockito.Mockito.inOrder(guard, store, workPeriods);
+        order.verify(guard).lockPayrollBoundary(ENTER);
+        order.verify(guard).lockStage(ENTER, PAY, NOV);
+        order.verify(store).lock(ENTER, 1L);
+        order.verify(workPeriods).advance(ENTER, PAY, NOV, "CALCULATED", "pay1", 9L);
+    }
+
+    @Test
     void 상여_차수는_자기_단계만_진행하고_현재_단계가_다르면_거부한다() {
         put(1L, "BONUS", "CALCULATED");
         assertThatThrownBy(() -> service.advance(user, 1L, "INPUT"))

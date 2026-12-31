@@ -1259,6 +1259,10 @@ class TenantIsolationTest {
             // #420: 다른 고객사 차수 급여대장·엑셀 내려받기도 404
             mvc.perform(get("/api/pay-runs/" + id + "/ledger").cookie(t1)).andExpect(status().isNotFound());
             mvc.perform(get("/api/pay-runs/" + id + "/ledger/export").cookie(t1)).andExpect(status().isNotFound());
+            for (String path : List.of("choices", "compare", "compare/export")) {
+                mvc.perform(get("/api/pay-runs/" + id + "/ledger/" + path).param("baseId", "1").cookie(t1))
+                        .andExpect(status().isNotFound());
+            }
             // #421: 다른 고객사 차수 명세서 공개 상태·공개·공개 취소, 본인 명세서·PDF 로 열기도 404
             mvc.perform(get("/api/pay-runs/" + id + "/slips").cookie(t1)).andExpect(status().isNotFound());
             mvc.perform(csrf(post("/api/pay-runs/" + id + "/slips/publish")).cookie(t1)
@@ -1308,6 +1312,12 @@ class TenantIsolationTest {
             assertThat(body(mvc.perform(get("/api/pay-emp-info").param("asOf", "2098-01-02").cookie(t1))
                     .andExpect(status().isOk()))).doesNotContain("IT 예금주");
             mvc.perform(get("/api/pay-emp-info/" + otherEmp).cookie(t1)).andExpect(status().isNotFound());
+            String severance = "/api/pay-emp-info/" + otherEmp + "/severance";
+            mvc.perform(get(severance).cookie(t1)).andExpect(status().isNotFound());
+            mvc.perform(csrf(put(severance)).cookie(t1).contentType("application/json").content("{}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(post(severance + "/calculate")).cookie(t1).contentType("application/json").content("{}"))
+                    .andExpect(status().isNotFound());
             mvc.perform(csrf(post("/api/pay-emp-info/" + otherEmp + "/wages")).cookie(t1)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("{\"wageType\":\"MONTHLY\",\"amount\":2,\"effectiveFrom\":\"2099-01-01\"}"))

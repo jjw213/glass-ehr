@@ -34,6 +34,33 @@ class PayLedgerOracleTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private PayTransferStore transfers;
+
+    @Test
+    void 지급일_양끝과_재생성_당시_암호문_법인격리() {
+        store.insert(ENTER, head(1), List.of(emp()), List.of());
+        jdbc.update("""
+                INSERT INTO pay_emp_account (enter_cd,emp_id,bank_code,account_no_enc,key_version,account_no_masked,
+                    holder_name,effective_from,effective_to,created_by)
+                VALUES (?,?,'FAKE',HEXTORAW('AB'),1,'****','예시사원대장',DATE '2099-03-25',DATE '2099-03-25','it')
+                """, ENTER, empId);
+        var row = new PayTransferService.Row(empId, "001", "예시사원대장", "FAKE", "****", "예시사원대장", 900, null, List.of());
+        for (int i = 1; i <= 2; i++) {
+            var view = new PayTransferService.View(1, head(1).payDate(), "test", List.of(row), 900, 0, 900,
+                    java.util.Map.of(), transfers.history(ENTER, runId));
+            transfers.save(ENTER, "it", runId, view, "a".repeat(64), java.util.Map.of(empId, transfers.accounts(ENTER, head(1)).get(0)));
+            jdbc.update("UPDATE pay_emp_account SET account_no_enc=HEXTORAW('CD') WHERE enter_cd=?", ENTER);
+        }
+        assertThat(transfers.history(ENTER, runId)).extracting(PayTransferStore.History::generation).containsExactly(2, 1);
+        assertThat(jdbc.queryForList("SELECT RAWTOHEX(account_no_enc) FROM pay_transfer_account WHERE enter_cd=? ORDER BY generation",
+                String.class, ENTER)).containsExactly("AB", "CD");
+        assertThat(transfers.history("ZZNONE", runId)).isEmpty();
+        assertThat(transfers.accounts("ZZNONE", head(1))).isEmpty();
+        jdbc.update("UPDATE pay_emp_account SET effective_to=NULL,effective_from=DATE '2099-03-26' WHERE enter_cd=?", ENTER);
+        assertThat(transfers.accounts(ENTER, head(1))).isEmpty();
+    }
+
     private long runId;
     private long empId;
 
@@ -134,8 +161,14 @@ class PayLedgerOracleTest {
     void 지난_정기_차수는_앞_귀속월의_확정본이_있는_정기_차수다() {
         jdbc.update("UPDATE pay_run SET stage = 'CONFIRMED' WHERE enter_cd = ? AND run_id = ?", ENTER, runId);
         assertThat(store.previousRegular(ENTER, "209904")).isEmpty();
+        assertThat(store.choices(ENTER, 0)).isEmpty();
         store.insert(ENTER, head(1), List.of(emp()), List.of());
         assertThat(store.previousRegular(ENTER, "209904")).contains(runId);
         assertThat(store.previousRegular(ENTER, "209903")).isEmpty();
+        assertThat(store.choices(ENTER, 0)).containsExactly(new PayLedgerStore.Choice(runId, "209903", 1, "IT 3월 정기"));
+        assertThat(store.choices(ENTER, runId)).isEmpty();
+        assertThat(store.choices("ZZNONE", 0)).isEmpty();
+        jdbc.update("UPDATE pay_run SET stage = 'CALCULATED' WHERE enter_cd = ? AND run_id = ?", ENTER, runId);
+        assertThat(store.choices(ENTER, 0)).isEmpty();
     }
 }

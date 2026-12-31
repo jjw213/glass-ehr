@@ -22,7 +22,7 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * 모듈 하위 옵션 목록 일치(#283): 서버 {@link TenantModuleOptions}, 프론트 nav.ts {@code MODULE_OPTIONS}, V088 CHECK 가
+ * 모듈 하위 옵션 목록 일치(#283): 서버 {@link TenantModuleOptions}, 프론트 nav.ts {@code MODULE_OPTIONS}, V160 CHECK 가
  * 같은 값이다. 옵션은 부모 모듈이 꺼지면 꺼진 것으로 본다. 기간·DB 행 검사는 TenantModuleOptionOracleTest.
  */
 class TenantModuleOptionsTest {
@@ -53,8 +53,8 @@ class TenantModuleOptionsTest {
     }
 
     @Test
-    void 서버_목록은_V088_CHECK_와_같고_부모는_끌_수_있는_모듈이다() throws IOException {
-        String sql = new ClassPathResource("db/oracle/V088__tenant_module_option.sql").getContentAsString(StandardCharsets.UTF_8);
+    void 서버_목록은_V160_CHECK_와_같고_부모는_끌_수_있는_모듈이다() throws IOException {
+        String sql = new ClassPathResource("db/oracle/V160__pay_transfer.sql").getContentAsString(StandardCharsets.UTF_8);
         Matcher keys = Pattern.compile("ck_tenant_module_option_key CHECK \\(option_key IN\\s*\\(([^)]+)\\)").matcher(sql);
         assertThat(keys.find()).isTrue();
         assertThat(all(Pattern.compile("'([a-z_.]+)'"), keys.group(1))).containsExactlyElementsOf(TenantModuleOptions.ALL);

@@ -61,7 +61,12 @@ public class InsuranceLeaveStore {
             args.add(empId);
         }
         if (pendingReport) {
-            sql.append(" AND l.report_date IS NULL AND l.status <> 'CANCELLED'");
+            sql.append("""
+                     AND l.report_date IS NULL AND l.status <> 'CANCELLED'
+                     AND NOT EXISTS (SELECT 1 FROM pay_insurance_report r WHERE r.enter_cd=l.enter_cd
+                         AND r.emp_id=l.emp_id AND r.source_kind='LEAVE' AND r.source_id=l.leave_id
+                         AND r.insurance=l.insurance AND r.report_status='EXCLUDED' AND r.report_date IS NULL)
+                    """);
         }
         sql.append(" ORDER BY l.start_date, e.emp_no, l.insurance");
         return jdbc.query(sql.toString(), InsuranceLeaveStore::map, args.toArray());

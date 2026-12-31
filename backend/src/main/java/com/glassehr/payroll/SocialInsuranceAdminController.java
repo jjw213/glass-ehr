@@ -116,11 +116,26 @@ public class SocialInsuranceAdminController {
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
     @PostMapping(value = "/{kind:bases|notices|leaves}/import/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Preview> importPreview(@PathVariable String kind, @RequestParam("file") MultipartFile file,
-            AuthUser user) throws IOException {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(imports.preview(target(kind), user.enterCd(), file.getBytes()));
+            AuthUser user, HttpServletRequest http) throws IOException {
+        byte[] bytes = file.getBytes();
+        Preview preview;
+        if ("bases".equals(kind)) {
+            boolean amounts = user.has(Permission.PAYROLL_CLOSE) && user.can("payEmpInfo", ScreenAction.VIEW);
+            preview = imports.preview(baseImport, user.enterCd(), bytes, (checked, items) -> {
+                if (amounts) {
+                    privacyLog.logEach(user, items.stream().filter(java.util.Objects::nonNull)
+                            .map(PayInsuranceBaseImportTarget.Item::empId).distinct().toList(),
+                            PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, http.getRequestURI());
+                }
+                return baseImport.changes(user.enterCd(), checked, items, amounts, day -> service.rates(user, day));
+            });
+        } else {
+            preview = imports.preview(target(kind), user.enterCd(), bytes);
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(preview);
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
@@ -128,8 +143,13 @@ public class SocialInsuranceAdminController {
     @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
     @PostMapping(value = "/{kind:bases|notices|leaves}/import/confirm", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    public Confirmed importConfirm(@PathVariable String kind, @RequestParam("file") MultipartFile file, AuthUser user)
+    public Confirmed importConfirm(@PathVariable String kind, @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "selectedRows", required = false) List<Integer> selectedRows, AuthUser user)
             throws IOException {
+        if ("bases".equals(kind)) {
+            return imports.confirm(baseImport, user.enterCd(), file.getBytes(), file.getOriginalFilename(), user.toActor(),
+                    selectedRows == null ? List.of() : selectedRows);
+        }
         return imports.confirm(target(kind), user.enterCd(), file.getBytes(), file.getOriginalFilename(), user.toActor());
     }
 

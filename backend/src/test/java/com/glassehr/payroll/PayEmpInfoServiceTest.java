@@ -65,11 +65,60 @@ class PayEmpInfoServiceTest {
     }
 
     @Test
-    void 같은_사원_임금_기간이_겹치면_409() {
+    void 앞_임금이_새_시작일까지_이어지면_새_시작일_전날로_닫고_넣는다() {
         when(store.wages(ENTER, 1L)).thenReturn(List.of(wage(1, "ANNUAL", 1000, JAN, null)));
+        when(store.insertWage(eq(ENTER), any(), eq("pay1"))).thenReturn(9L);
+        when(store.wage(ENTER, 9L)).thenReturn(Optional.of(wage(9, "MONTHLY", 100, JUL, null)));
+        service.createWage(user, 1L, new WageRequest("MONTHLY", 100L, JUL, null, null, null));
+        verify(store).updateWage(ENTER, wage(1, "ANNUAL", 1000, JAN, JUL.minusDays(1)), "pay1");
+        verify(store).insertWage(eq(ENTER), any(), eq("pay1"));
+    }
+
+    @Test
+    void 종료일이_새_시작일_뒤인_앞_임금도_새_시작일_전날로_줄인다() {
+        when(store.wages(ENTER, 1L)).thenReturn(List.of(wage(1, "ANNUAL", 1000, JAN, LocalDate.of(2026, 12, 31))));
+        when(store.insertWage(eq(ENTER), any(), eq("pay1"))).thenReturn(9L);
+        when(store.wage(ENTER, 9L)).thenReturn(Optional.of(wage(9, "MONTHLY", 100, JUL, null)));
+        service.createWage(user, 1L, new WageRequest("MONTHLY", 100L, JUL, null, null, null));
+        verify(store).updateWage(ENTER, wage(1, "ANNUAL", 1000, JAN, JUL.minusDays(1)), "pay1");
+    }
+
+    @Test
+    void 새_시작일의_달이_확정된_급여_월이면_앞_임금을_닫지_않고_409() {
+        com.glassehr.workperiod.WorkPeriodGuard guard = mock(com.glassehr.workperiod.WorkPeriodGuard.class);
+        when(guard.latestLocked(ENTER, com.glassehr.workperiod.WorkPeriodKind.PAYROLL_MONTH))
+                .thenReturn(Optional.of(java.time.YearMonth.of(2026, 7)));
+        PayEmpInfoService guarded = new PayEmpInfoService(store, items, guard);
+        when(store.wages(ENTER, 1L)).thenReturn(List.of(wage(1, "ANNUAL", 1000, JAN, null)));
+        assertThatThrownBy(() -> guarded.createWage(user, 1L, new WageRequest("MONTHLY", 100L, JUL, null, null, null)))
+                .isInstanceOfSatisfying(PayrollInputException.class, e -> {
+                    assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(e.getMessage()).contains("2026-08-01");
+                });
+        verify(store, never()).updateWage(anyString(), any(), anyString());
+        verify(store, never()).insertWage(anyString(), any(), anyString());
+        var order = org.mockito.Mockito.inOrder(guard, store);
+        order.verify(guard).lockPayrollBoundary(ENTER);
+        order.verify(store).lockEmployee(ENTER, 1L);
+        order.verify(guard).latestLocked(ENTER, com.glassehr.workperiod.WorkPeriodKind.PAYROLL_MONTH);
+        // 마감 다음 달부터는 닫고 넣는다
+        when(store.insertWage(eq(ENTER), any(), eq("pay1"))).thenReturn(9L);
+        when(store.wage(ENTER, 9L)).thenReturn(Optional.of(wage(9, "MONTHLY", 100, JUL.plusMonths(1), null)));
+        guarded.createWage(user, 1L, new WageRequest("MONTHLY", 100L, JUL.plusMonths(1), null, null, null));
+        verify(store).updateWage(ENTER, wage(1, "ANNUAL", 1000, JAN, JUL.plusMonths(1).minusDays(1)), "pay1");
+    }
+
+    @Test
+    void 시작이_같거나_뒤인_임금과_겹치면_409이고_아무것도_바꾸지_않는다() {
+        when(store.wages(ENTER, 1L)).thenReturn(List.of(wage(1, "ANNUAL", 1000, JAN, null),
+                wage(2, "ANNUAL", 2000, JUL, null)));
         assertThatThrownBy(() -> service.createWage(user, 1L, new WageRequest("MONTHLY", 100L, JUL, null, null, null)))
                 .isInstanceOfSatisfying(PayrollInputException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> service.createWage(user, 1L,
+                new WageRequest("MONTHLY", 100L, JAN.minusMonths(1), null, null, null)))
+                .isInstanceOf(PayrollInputException.class);
+        verify(store, never()).updateWage(anyString(), any(), anyString());
         verify(store, never()).insertWage(anyString(), any(), anyString());
     }
 

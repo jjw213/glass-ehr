@@ -100,12 +100,14 @@ public class PayCalcService {
     private final InsuranceNoticeStore noticeStore;
     private final BonusRuleStore bonusRules;
     private RateOverrideStore rateOverrides;
+    private final PayItemRules itemRules;
 
     public PayCalcService(PayRunStore runs, PayCalcStore store, PayItemStore items, PayItemService itemService,
             PayEmpInfoStore empInfo, PayrollInputStore inputs, AppointmentService appointments,
             LegalRateService legalRates, LegalScope scope, EnterSettingService settings, WorkPeriodGuard guard,
             IncomeTaxStore incomeTaxes, AverageWageService averageWages, AccidentRateStore accidentStore,
-            InsuranceNoticeStore noticeStore, BonusRuleStore bonusRules) {
+            InsuranceNoticeStore noticeStore, BonusRuleStore bonusRules, PayItemRules itemRules) {
+        this.itemRules = itemRules;
         this.bonusRules = bonusRules;
         this.accidentStore = accidentStore;
         this.noticeStore = noticeStore;
@@ -320,9 +322,15 @@ public class PayCalcService {
         long version = store.nextVersion(enterCd, runId);
         store.deleteRun(enterCd, runId);
         int processed = 0;
+        var rules = itemRules.prepare(enterCd, day, allVersions);
+        boolean includeFirst = Long.valueOf(1).equals(setting(enterCd, EnterSettingKey.PAY_ITEM_INCLUDE_FIRST, day));
+        boolean conditionFirst = Long.valueOf(1).equals(setting(enterCd, EnterSettingKey.PAY_ITEM_CONDITION_FIRST, day));
         for (Target t : targets) {
             usedOverrides.clear();
             boolean carry = t.retireDate() != null && t.retireDate().isBefore(month.atDay(1));
+            // 이전 퇴직자의 양식 취소 정산은 기존 원장 근거대로 복원한다.
+            Map<String, PayItemRules.Decision> decisions = carry ? Map.of()
+                    : PayItemRules.decide(rules, t.empId(), includeFirst, conditionFirst);
             LocalDate wageDay = carry ? t.retireDate() : day;
             List<PayCalcEngine.Warning> extra = new ArrayList<>();
             Long wage = null;
@@ -365,7 +373,7 @@ public class PayCalcService {
                 PayCalcStore.WageResultRow current = null;
                 if (t.retireDate() != null && month.equals(YearMonth.from(t.retireDate()))) {
                     // 근로기준법 제2조 제1항 제6호: 연차수당을 보류한 채 퇴직월 산입 임금을 먼저 계산한다.
-                    var preliminary = PayCalcEngine.calculate(empItems, in, rates.orElse(null), limits, false, bonuses);
+                    var preliminary = PayCalcEngine.calculate(empItems, in, rates.orElse(null), limits, false, bonuses, decisions);
                     long amount = preliminary.lines().stream()
                             .filter(line -> versions.stream().anyMatch(v -> v.averageWage()
                                     && v.itemCode().equals(line.code())))
@@ -376,7 +384,7 @@ public class PayCalcService {
                 in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
                         dailyStdMinutes, dailyWage, averageDaily(enterCd, t, month, current, inputsByEmp.get(t.empId())));
             }
-            PayCalcEngine.Result r = PayCalcEngine.calculate(empItems, in, rates.orElse(null), limits, carry, bonuses);
+            PayCalcEngine.Result r = PayCalcEngine.calculate(empItems, in, rates.orElse(null), limits, carry, bonuses, decisions);
             if (!extra.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(extra);
                 all.addAll(r.warnings());
@@ -422,7 +430,7 @@ public class PayCalcService {
             Map<String, Long> payAmounts = new HashMap<>();
             r.lines().forEach(l -> payAmounts.put(l.code(), l.amount()));
             List<PayCalcStore.DeductRow> deductRows = deductions(t.empId(), deductItems, empLedger,
-                    carry ? Map.of() : fixedAmounts, payAmounts, taxWarnings);
+                    carry ? Map.of() : fixedAmounts, payAmounts, taxWarnings, decisions);
             if (!taxWarnings.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(r.warnings());
                 all.addAll(taxWarnings);
@@ -972,14 +980,30 @@ public class PayCalcService {
     static List<PayCalcStore.DeductRow> deductions(long empId, List<PayItemStore.Row> deductItems,
             Map<String, List<Ledger>> ledger, Map<String, Long> fixedAmounts, Map<String, Long> payAmounts,
             List<PayCalcEngine.Warning> warnings) {
+        return deductions(empId, deductItems, ledger, fixedAmounts, payAmounts, warnings, Map.of());
+    }
+
+    static List<PayCalcStore.DeductRow> deductions(long empId, List<PayItemStore.Row> deductItems,
+            Map<String, List<Ledger>> ledger, Map<String, Long> fixedAmounts, Map<String, Long> payAmounts,
+            List<PayCalcEngine.Warning> warnings, Map<String, PayItemRules.Decision> decisions) {
         List<PayCalcStore.DeductRow> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         for (PayItemStore.Row item : deductItems) {
             if (!seen.add(item.itemCode())) {
                 continue;
             }
+            var decision = decisions.get(item.itemCode());
+            if (decision != null) {
+                if (decision.excluded()) {
+                    warnings.add(new PayCalcEngine.Warning(item.itemCode(), "ITEM_EXCLUDED", item.itemName() + " · " + decision.basis()));
+                } else {
+                    out.add(new PayCalcStore.DeductRow(empId, item.itemCode(), item.itemName(), decision.amount(),
+                            decision.basis(), List.of()));
+                }
+                continue;
+            }
             if (PayCalcEngine.CalcMethod.FORMULA.name().equals(item.calcMethod())) {
-                formulaDeduction(empId, item, ledger, payAmounts, warnings).ifPresent(out::add);
+                formulaDeduction(empId, item, ledger, payAmounts, warnings, decisions).ifPresent(out::add);
                 continue;
             }
             List<Ledger> rows = ledger.getOrDefault(item.itemCode(), List.of());
@@ -1003,9 +1027,11 @@ public class PayCalcService {
     }
 
     private static Optional<PayCalcStore.DeductRow> formulaDeduction(long empId, PayItemStore.Row item,
-            Map<String, List<Ledger>> ledger, Map<String, Long> payAmounts, List<PayCalcEngine.Warning> warnings) {
+            Map<String, List<Ledger>> ledger, Map<String, Long> payAmounts, List<PayCalcEngine.Warning> warnings,
+            Map<String, PayItemRules.Decision> decisions) {
         try {
             Formula f = Formula.compile(item.formula(), FormulaVariable.Unit.WON);
+            PayCalcEngine.warnExcluded(item.itemCode(), f, decisions, warnings);
             FormulaVariableProvider pay = new FormulaVariableProvider() {
                 @Override
                 public FormulaVariable.Source source() {
@@ -1032,7 +1058,9 @@ public class PayCalcService {
                     if (!name.startsWith(FormulaVariable.INPUT_PREFIX)) {
                         return Optional.empty();
                     }
-                    List<Ledger> rows = ledger.getOrDefault(name.substring(FormulaVariable.INPUT_PREFIX.length()), List.of());
+                    String ref = name.substring(FormulaVariable.INPUT_PREFIX.length());
+                    if (PayCalcEngine.excluded(decisions, ref)) return Optional.of(BigDecimal.ZERO);
+                    List<Ledger> rows = ledger.getOrDefault(ref, List.of());
                     if (rows.isEmpty()) {
                         return Optional.empty();
                     }

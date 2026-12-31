@@ -55,7 +55,11 @@ class InsuranceLeaveReportDeadlineFixtureTest {
     }
 
     private static List<LegalRateRow> seedRows() throws IOException {
-        Matcher m = SEED_ROW.matcher(Files.readString(repoFile(SEED), StandardCharsets.UTF_8));
+        return seedRows(repoFile(SEED));
+    }
+
+    static List<LegalRateRow> seedRows(Path seed) throws IOException {
+        Matcher m = SEED_ROW.matcher(Files.readString(seed, StandardCharsets.UTF_8));
         List<LegalRateRow> rows = new ArrayList<>();
         while (m.find()) {
             LocalDate to = m.group(3).equals("NULL") ? null : LocalDate.parse(m.group(3).substring(6, 16));

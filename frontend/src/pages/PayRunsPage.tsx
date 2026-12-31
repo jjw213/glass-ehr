@@ -7,6 +7,7 @@ import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { PayOpeningCard } from '../components/PayOpeningCard';
 import { PayLedgerPanel } from '../components/PayLedgerPanel';
 import { PayResultList } from '../components/PayResultList';
+import { PayTransferPanel } from '../components/PayTransferPanel';
 import { PaySlipPanel } from '../components/PaySlipPanel';
 import { PayExtReconPanel } from '../components/PayExtReconPanel';
 import { payExtResultApi, type PayExtResultApi } from '../api/payExtResults';
@@ -20,13 +21,13 @@ import {
 } from '../api/payRuns';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
 import { seoulToday } from '../api/employees';
-import { canManagePayrollInputs, canScreen } from '../nav';
+import { canManagePayrollInputs, canScreen, optionEnabled } from '../nav';
 import { useData, useStore } from '../state/store';
 
 /**
  * 급여관리 > 급여 차수 (#416). 서버 `/api/pay-runs` 와 같은 PAYROLL_CLOSE + 화면 권한(payRuns). 되돌리기는
  * PAYROLL_CLOSE_REVERT. 정기 차수 단계는 급여 월과 함께 움직이고(설계 3.3 D4), 상여·기타 차수는 자기 단계만 가진다.
- * 계좌는 보이지 않는다. 금액은 '계산 결과' 탭(#417)에서만 보인다. 실제 차단은 서버가 한다.
+ * 은행이체 탭은 옵션을 켠 확정 이후 차수에서만 열고 계좌 끝 네 자리만 보인다. 실제 차단은 서버가 한다.
  */
 export function PayRunsPage() {
   const { me } = useData();
@@ -49,6 +50,7 @@ export function PayRunsPage() {
   return (
     <>
       <PayRunManager key={jobKey} jobKey={jobKey} api={payRunApi} toast={toast} canWrite={canWrite} canDelete={canDelete}
+        bankTransfer={optionEnabled('payroll.bank_transfer', me.options ?? [], me.modules)}
         canRevert={me.permissions.includes('PAYROLL_CLOSE_REVERT')} onStartMonthSaved={() => setOpeningReload((n) => n + 1)} />
       {/* #422: 급여 준비 순서 안내와 중간 구독 기초 데이터 가져오기. 시작 월을 저장하면 다시 조회한다. */}
       {!readOnly && <PayOpeningCard api={payOpeningApi} canWrite={canWrite} canDelete={canDelete} reloadKey={openingReload} />}
@@ -57,14 +59,14 @@ export function PayRunsPage() {
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-const TABS = ['대상자', '점검', '계산 결과', '급여대장', '명세서', '외부 대조', '단계 이력'] as const;
+const TABS = ['대상자', '점검', '계산 결과', '급여대장', '명세서', '은행이체', '외부 대조', '단계 이력'] as const;
 type Tab = typeof TABS[number];
 const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
 interface Editing { id: number | null; form: PayRunSave; useRule: boolean }
 
-export function PayRunManager({ api, jobKey = 'payRuns.jobId', slipApi = payslipApi, extApi = payExtResultApi, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
-  jobKey?: string; api: PayRunApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; canRevert?: boolean; today?: string;
+export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.jobId', slipApi = payslipApi, extApi = payExtResultApi, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
+  bankTransfer?: boolean; jobKey?: string; api: PayRunApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; canRevert?: boolean; today?: string;
   slipApi?: PayslipApi;
   /** 외부 결과 대조(#423) API. 테스트에서 바꿔 끼운다. */
   extApi?: PayExtResultApi;
@@ -81,7 +83,9 @@ export function PayRunManager({ api, jobKey = 'payRuns.jobId', slipApi = payslip
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [selected, setSelected] = useState<PayRunDetail | null>(null);
-  const [tab, setTab] = useState<Tab>('대상자');
+  const [selectedTab, setTab] = useState<Tab>('대상자');
+  const showTransfer = bankTransfer && (selected?.stage === 'CONFIRMED' || selected?.stage === 'PAID');
+  const tab = selectedTab === '은행이체' && !showTransfer ? '대상자' : selectedTab;
   const [editing, setEditing] = useState<Editing | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [settingOpen, setSettingOpen] = useState(false);
@@ -409,7 +413,7 @@ export function PayRunManager({ api, jobKey = 'payRuns.jobId', slipApi = payslip
             {!s.editable && <p className="muted sm" role="note">입력 단계가 아니라 차수·대상자를 고칠 수 없어요. 고치려면 되돌리기 권한자가 사유를 적어 입력 단계로 되돌려야 해요.</p>}
             {canWrite && (s.editable || s.stage === 'CALCULATED') && <p className="muted sm">계산 방식은 외부 대조 탭에서 묶음과 함께 바꿀 수 있어요.</p>}
             {actionError && <p className="badge badge--red" role="alert">{actionError}</p>}
-            <Segmented small scroll options={TABS} value={tab} onChange={setTab} label="차수 상세 탭" />
+            <Segmented small scroll options={TABS.filter((t) => t !== '은행이체' || showTransfer)} value={tab} onChange={setTab} label="차수 상세 탭" />
             {tab === '대상자' && (s.targets.length === 0 ? <p className="muted code-empty">대상자 명단이 비어 있어요</p> : (
               <div className="table-wrap">
                 <p className="muted sm">{s.targetCount}명 · 불러온 시각 {s.targetsLoadedAt?.replace('T', ' ').slice(0, 16) ?? '—'}</p>
@@ -455,6 +459,7 @@ export function PayRunManager({ api, jobKey = 'payRuns.jobId', slipApi = payslip
             {/* #420: 급여대장(사원 × 항목, 합계·점검·확정본). 탭을 열 때만 불러온다(금액 조회 로그). */}
             {tab === '급여대장' && <PayLedgerPanel api={api} runId={s.runId} reloadKey={calcReload} toast={toast} />}
             {/* #421: 임금명세서 공개·취소·기재사항 점검·열람 현황. 확정·지급 차수만 공개할 수 있다(서버가 막는다). */}
+            {showTransfer && tab === '은행이체' && <PayTransferPanel key={s.runId} runId={s.runId} canWrite={canWrite} toast={toast} />}
             {tab === '명세서' && <PaySlipPanel key={s.runId} api={slipApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
             {tab === '외부 대조' && <PayExtReconPanel key={s.runId} api={extApi} runId={s.runId} canWrite={canWrite} toast={toast}
               mode={s.calcMode} onApply={canWrite && (s.editable || s.stage === 'CALCULATED') ? async (mode, batch) => {

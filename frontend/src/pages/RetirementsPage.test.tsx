@@ -191,6 +191,7 @@ describe('퇴직 처리 화면', () => {
     expect(api.register).toHaveBeenCalledWith(expect.objectContaining({
       empId: 1, reasonCode: 'DISMISSAL', dismissalNoticeDate: '2026-11-13', writtenNoticeDate: '2026-11-13', noticeExempt: null,
     }));
+    expect(host.textContent).not.toContain('퇴직급여 금액 확인');
     expect(host.textContent).toContain('예고 기간 미달');
     expect(host.textContent).toContain('7일 부족');
     expect(host.querySelector('[role="status"]')?.textContent).toContain('7일 모자라요');

@@ -1046,6 +1046,23 @@ public class OracleItSchemaConfig {
                 + " AND column_name = 'EXT_BATCH_ID'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V157__pay_ext_confirm.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_EMP_SEVERANCE'",
+                Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V158__pay_emp_severance.sql"))
+                    .execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INSURANCE_REPORT'",
+                Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V159__pay_insurance_report.sql")).execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_TRANSFER'",
+                Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V160__pay_transfer.sql")).execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_ITEM_RULE'",
+                Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V161__pay_item_rule.sql")).execute(dataSource);
+        }
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'PAY_ITEM'"
                 + " AND column_name = 'PAY_DURING_LEAVE_YN'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V162__pay_item_pay_during_leave.sql")).execute(dataSource);

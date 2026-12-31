@@ -9,6 +9,7 @@ import { seoulToday } from '../api/employees';
 import { canManagePayrollInputs, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 import { bonusRuleApi, type BonusRuleApi } from '../api/bonusRules';
+import { PayItemRuleModal } from './PayItemRuleModal';
 import { BonusRuleTab } from './BonusRuleTab';
 
 /**
@@ -60,6 +61,7 @@ export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelet
   const [reload, setReload] = useState(0);
   const [tab, setTab] = useState<Tab>('급여항목');
   const [kindFilter, setKindFilter] = useState<KindFilter>('전체');
+  const [ruleItem, setRuleItem] = useState<PayItem | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<PayItem | null>(null);
@@ -181,6 +183,7 @@ export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelet
                         <td data-label="적용 기간">{i.effectiveFrom} ~ {i.effectiveTo ?? ''}</td>
                         <td data-label="사용">{i.use ? <Badge tone="green">사용</Badge> : <Badge>사용 안 함</Badge>}</td>
                         <td className="btn-row code-table__actions">
+                          <button type="button" className="glass pill" disabled={busy} onClick={() => setRuleItem(i)}>조건·예외</button>
                           {canWrite && <button type="button" className="glass pill" disabled={busy} onClick={() => openEdit(i)}>수정</button>}
                           {canWrite && <button type="button" className="glass pill" disabled={busy} onClick={() => openVersion(i)}>새 기간</button>}
                           {canDelete && <button type="button" className="glass pill" disabled={busy} onClick={() => setDeleting(i)}>삭제</button>}
@@ -217,6 +220,7 @@ export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelet
         )}
       </Card>
 
+      {ruleItem && <PayItemRuleModal item={ruleItem} api={api} canWrite={canWrite} canDelete={canDelete} close={() => setRuleItem(null)} />}
       <Modal open={editing !== null} onClose={() => setEditing(null)} title={editing?.id != null ? '급여항목 수정' : editing?.newVersion ? '새 적용 기간' : '급여항목 등록'}>
         {editing && f && (
           <form className="form form--grid" onSubmit={(e) => void submit(e)} noValidate aria-label="급여항목 저장">

@@ -228,7 +228,9 @@ public enum EnterSettingKey {
      * 외부 급여 결과 대조표의 허용 오차(원, #423). 외부 값과 우리 계산의 차이가 이 값 이하이면 '허용'으로 표시한다(숨기지 않음).
      * 법정 수치가 아닌 회사 운영 설정이다. 기본 0원.
      */
-    PAY_EXT_RECON_TOLERANCE("glassehr.payroll.ext-recon-tolerance", "외부 급여 대조 허용 오차", "원", 0, 1_000_000, "급여");
+    PAY_EXT_RECON_TOLERANCE("glassehr.payroll.ext-recon-tolerance", "외부 급여 대조 허용 오차", "원", 0, 1_000_000, "급여"),
+    PAY_ITEM_INCLUDE_FIRST(null, "급여항목 겹침(0=제외 우선, 1=포함·금액 우선)", "", 0, 1, "급여", 1, false),
+    PAY_ITEM_CONDITION_FIRST(null, "급여항목 대상(0=사원 예외 우선, 1=조건 제외 우선)", "", 0, 1, "급여", 1, false);
 
     /**
      * 화면 묶음 이름(#372 연장·휴일근로 신청). enum 상수 인자에서 쓸 수 있도록 중첩 클래스에 둔다
