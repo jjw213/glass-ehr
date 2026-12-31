@@ -1259,6 +1259,10 @@ class TenantIsolationTest {
             // #420: 다른 고객사 차수 급여대장·엑셀 내려받기도 404
             mvc.perform(get("/api/pay-runs/" + id + "/ledger").cookie(t1)).andExpect(status().isNotFound());
             mvc.perform(get("/api/pay-runs/" + id + "/ledger/export").cookie(t1)).andExpect(status().isNotFound());
+            for (String path : List.of("choices", "compare", "compare/export")) {
+                mvc.perform(get("/api/pay-runs/" + id + "/ledger/" + path).param("baseId", "1").cookie(t1))
+                        .andExpect(status().isNotFound());
+            }
             // #421: 다른 고객사 차수 명세서 공개 상태·공개·공개 취소, 본인 명세서·PDF 로 열기도 404
             mvc.perform(get("/api/pay-runs/" + id + "/slips").cookie(t1)).andExpect(status().isNotFound());
             mvc.perform(csrf(post("/api/pay-runs/" + id + "/slips/publish")).cookie(t1)

@@ -161,8 +161,14 @@ class PayLedgerOracleTest {
     void 지난_정기_차수는_앞_귀속월의_확정본이_있는_정기_차수다() {
         jdbc.update("UPDATE pay_run SET stage = 'CONFIRMED' WHERE enter_cd = ? AND run_id = ?", ENTER, runId);
         assertThat(store.previousRegular(ENTER, "209904")).isEmpty();
+        assertThat(store.choices(ENTER, 0)).isEmpty();
         store.insert(ENTER, head(1), List.of(emp()), List.of());
         assertThat(store.previousRegular(ENTER, "209904")).contains(runId);
         assertThat(store.previousRegular(ENTER, "209903")).isEmpty();
+        assertThat(store.choices(ENTER, 0)).containsExactly(new PayLedgerStore.Choice(runId, "209903", 1, "IT 3월 정기"));
+        assertThat(store.choices(ENTER, runId)).isEmpty();
+        assertThat(store.choices("ZZNONE", 0)).isEmpty();
+        jdbc.update("UPDATE pay_run SET stage = 'CALCULATED' WHERE enter_cd = ? AND run_id = ?", ENTER, runId);
+        assertThat(store.choices(ENTER, 0)).isEmpty();
     }
 }

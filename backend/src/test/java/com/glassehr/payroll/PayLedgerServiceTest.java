@@ -13,6 +13,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.auth.PrivacyAccessLog;
+import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.employee.Employee;
 import com.glassehr.employee.EmployeeRepository;
 import com.glassehr.legalrate.LegalRateRow;
@@ -398,6 +400,64 @@ class PayLedgerServiceTest {
         when(e.getSiteCode()).thenReturn(site);
         when(e.getHireDate()).thenReturn(LocalDate.of(2090, 1, 2));
         return e;
+    }
+
+    @Test
+    void 선택한_상여_확정본과_신규_제외_항목을_대사하고_양쪽_사원을_기록한다() throws IOException {
+        when(runs.find(ENTER, 7L)).thenReturn(Optional.of(run("CALCULATED")));
+        when(runs.find(ENTER, 4L)).thenReturn(Optional.of(new Run(4, YearMonth.of(2099, 2), 2, "BONUS",
+                "가짜상여", PAY_DATE, "AUTO", "PAID", null, null)));
+        when(store.latest(ENTER, 4L)).thenReturn(Optional.of(new Head(4, 2, "209902", "BONUS", "가짜상여",
+                PAY_DATE, 1, 2, 3000, 100, 2900, 0, "pay1", null)));
+        when(store.emps(ENTER, 4, 2)).thenReturn(List.of(snapEmp(1, "이전이름", 1000, 100),
+                snapEmp(3, "가짜제외", 2000, 0)));
+        when(store.lines(ENTER, 4, 2)).thenReturn(List.of(new Line(1, "PAY", "BASE", "이전기본", 1000, null, null),
+                new Line(1, "DEDUCT", "OLD", "이전공제", 100, null, null),
+                new Line(3, "PAY", "BONUS", "상여", 2000, null, null)));
+        var log = mock(PrivacyAccessLogger.class);
+        var controller = new PayRunController(null, null, log, service);
+        var http = new org.springframework.mock.web.MockHttpServletRequest("GET", "/ledger/compare");
+        var report = controller.compare(7, 4, user, http).getBody();
+        assertThat(report.reconciled()).isTrue();
+        assertThat(report.delta()).isEqualTo(new PayLedgerComparison.Amounts(5097000, 326900, 4770100));
+        var first = report.rows().get(0);
+        assertThat(first.current().empName()).isEqualTo("가짜김");
+        assertThat(first.base().empName()).isEqualTo("이전이름");
+        assertThat(first.current().deptName()).isEqualTo("가짜부서A");
+        assertThat(first.base().deptName()).isEqualTo("확정부서");
+        assertThat(first.items()).contains(new PayLedgerComparison.ItemDiff("PAY", "BASE", "기본급", "이전기본",
+                3000000L, 1000L, 2999000), new PayLedgerComparison.ItemDiff("DEDUCT", "OLD", null,
+                "이전공제", null, 100L, -100), new PayLedgerComparison.ItemDiff("PAY", "MEAL", "식대", null,
+                100000L, null, 100000));
+        assertThat(report.rows().get(1).base()).isNull();
+        assertThat(report.rows().get(2).current()).isNull();
+        assertThat(report.rows().get(2).delta().net()).isEqualTo(-2000);
+        verify(log).logEach(user, List.of(1L, 2L, 3L), PrivacyAccessLog.Item.PAY_INFO,
+                PrivacyAccessLog.Action.VIEW, "/ledger/compare");
+        http.setRequestURI("/ledger/compare/export");
+        var file = controller.exportComparison(7, 4, user, http);
+        verify(log).logEach(user, List.of(1L, 2L, 3L), PrivacyAccessLog.Item.PAY_INFO,
+                PrivacyAccessLog.Action.DOWNLOAD, "/ledger/compare/export");
+        assertThat(file.getHeaders().getContentDisposition().getFilename()).endsWith("7-4.xlsx");
+        try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(file.getBody()))) {
+            while (!zip.getNextEntry().getName().equals("xl/worksheets/sheet1.xml")) zip.closeEntry();
+            assertThat(new String(zip.readAllBytes(), StandardCharsets.UTF_8)).contains("대사 일치", "가짜제외",
+                    "이전기본", "신규", "제외", "<v>-100</v>", "<v>4770100</v>");
+        }
+        when(store.lines(ENTER, 4, 2)).thenReturn(List.of());
+        assertThat(service.compare(user, 7, 4, false).reconciled()).isFalse();
+    }
+
+    @Test
+    void 비교도_현재_법인과_확정_상태를_검증한다() {
+        when(runs.find(ENTER, 7)).thenReturn(Optional.of(run("CALCULATED")));
+        assertThatThrownBy(() -> service.compare(user, 7, 8, false)).isInstanceOf(PayrollInputException.class);
+        verify(runs).find(ENTER, 8);
+        when(runs.find(ENTER, 8)).thenReturn(Optional.of(run("INPUT")));
+        assertThatThrownBy(() -> service.compare(user, 7, 8, false)).isInstanceOf(PayrollInputException.class);
+        assertThatThrownBy(() -> service.compare(user, 7, 7, false)).isInstanceOf(PayrollInputException.class);
+        assertThatThrownBy(() -> service.choices(user, 7, true)).isInstanceOf(PayrollInputException.class);
+        verify(store, never()).latest(anyString(), anyLong());
     }
 
     private static Run run(String stage) {
