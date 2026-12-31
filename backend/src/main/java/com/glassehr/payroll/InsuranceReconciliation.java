@@ -70,8 +70,9 @@ public class InsuranceReconciliation {
             long settle = p == null ? 0 : p.settlement();
             int directRuns = p == null ? 0 : p.directRuns();
             boolean direct = directRuns > 0 || (directMode && (p == null || !p.charged()));
+            // 월중 상실 등으로 월말 자격이 없어도 별도 정산 외에 확정된 보험료가 있으면 고지가 필요하다.
             boolean missingNotice = n == null && (expected || directRuns > 0 ||
-                    (p != null && p.charged() && !p.noBilling() && status == null && (worker != settle || companyDiff != 0)));
+                    (p != null && p.charged() && !p.noBilling() && (worker != settle || companyDiff != 0)));
             boolean missingPay = (p == null || !p.charged()) && (expected || (n != null && (n[0] != 0 || n[1] != 0)));
             boolean changed = directRuns > 0 && n != null && (p.changed() || worker != settle || companyDiff != 0);
             out.add(new Row(c.member(), n == null ? null : n[0], n == null ? null : n[1],

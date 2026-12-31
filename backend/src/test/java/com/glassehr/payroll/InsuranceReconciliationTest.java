@@ -60,6 +60,20 @@ class InsuranceReconciliationTest {
     }
 
     @Test
+    void 월중_상실자는_별도_정산을_제외한_확정_보험료가_있으면_고지_누락으로_표시한다() {
+        var loss = MONTH.atDay(16);
+        when(store.candidates("C001", MONTH, KIND)).thenReturn(List.of(member(1), member(2)));
+        when(info.insurances("C001", null)).thenReturn(List.of(
+                new PayEmpInfoStore.Insurance(1, 1, KIND, "LOST", null, loss, loss, null, null),
+                new PayEmpInfoStore.Insurance(2, 2, KIND, "LOST", null, loss, loss, null, null)));
+        when(store.empSums("C001", MONTH)).thenReturn(List.of(
+                new EmpSum(1, KIND, 100, 100), new EmpSum(2, KIND, 20, 0, 20, true, 0, false, false)));
+
+        var rows = service.rows("C001", MONTH, KIND);
+        assertThat(rows).extracting(InsuranceReconciliation.Row::missingNotice).containsExactly(true, false);
+    }
+
+    @Test
     void 건강보험_자격을_따르는_요양도_휴직_유예와_명시적_제외에는_누락을_표시하지_않는다() {
         String care = "LONG_TERM_CARE";
         when(store.candidates("C001", MONTH, care)).thenReturn(List.of(member(1), member(2), member(3), member(4)));
