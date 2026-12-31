@@ -142,6 +142,7 @@ class ModuleReadOnlyCoverageTest {
                 "PayEmpInfoController.reveal",
                 "PayTransferController.preview", // #506 계좌는 가리고 대사만 한다
                 "SeveranceController.calculate", // #425 계산 결과를 저장하지 않는 조회
+                "PayRetroController.preview", // #511 확정본을 보존한 모의 재산정(저장 없음, 조회 로그만)
                 // 근태 실적 기준 적용 인원·겹침 계산(저장 없음)
                 "AttendanceRecordPolicyController.coverage");
         assertThat(changesState).isEmpty();

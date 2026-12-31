@@ -14,6 +14,7 @@ CREATE TABLE pay_retro_setting (
     updated_by         VARCHAR2(50 CHAR) NOT NULL,
     updated_at         TIMESTAMP(6) DEFAULT SYSTIMESTAMP NOT NULL,
     CONSTRAINT pk_pay_retro_setting PRIMARY KEY (enter_cd),
+    CONSTRAINT ck_pay_retro_setting_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_pay_retro_setting_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT ck_pay_retro_setting_items CHECK (taxable_item_code <> nontax_item_code)
 );
@@ -33,6 +34,8 @@ CREATE TABLE pay_retro_batch (
     cancelled_by    VARCHAR2(50 CHAR),
     cancelled_at    TIMESTAMP(6),
     CONSTRAINT pk_pay_retro_batch PRIMARY KEY (enter_cd, batch_id),
+    CONSTRAINT ck_pay_retro_batch_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_retro_batch_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_retro_batch_run FOREIGN KEY (enter_cd, run_id) REFERENCES pay_run (enter_cd, run_id)
 );
 CREATE INDEX ix_pay_retro_batch_run ON pay_retro_batch (enter_cd, run_id);
@@ -54,6 +57,8 @@ CREATE TABLE pay_retro_line (
     status           VARCHAR2(10 CHAR) DEFAULT 'ACTIVE' NOT NULL
         CONSTRAINT ck_pay_retro_line_status CHECK (status IN ('ACTIVE', 'REPLACED', 'CANCELLED')),
     CONSTRAINT pk_pay_retro_line PRIMARY KEY (enter_cd, batch_id, emp_id, orig_month),
+    CONSTRAINT ck_pay_retro_line_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_retro_line_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_retro_line_batch FOREIGN KEY (enter_cd, batch_id) REFERENCES pay_retro_batch (enter_cd, batch_id)
         ON DELETE CASCADE,
     CONSTRAINT fk_pay_retro_line_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),
@@ -76,6 +81,8 @@ CREATE TABLE pay_retro_item (
     diff_nontax   NUMBER(15) NOT NULL,
     nontax_kind   VARCHAR2(50 CHAR),
     CONSTRAINT pk_pay_retro_item PRIMARY KEY (enter_cd, batch_id, emp_id, orig_month, item_code),
+    CONSTRAINT ck_pay_retro_item_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_retro_item_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_retro_item_line FOREIGN KEY (enter_cd, batch_id, emp_id, orig_month)
         REFERENCES pay_retro_line (enter_cd, batch_id, emp_id, orig_month) ON DELETE CASCADE
 );
