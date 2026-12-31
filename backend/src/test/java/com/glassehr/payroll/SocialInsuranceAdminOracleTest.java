@@ -140,6 +140,15 @@ class SocialInsuranceAdminOracleTest {
                 && p.employer() == 120 && p.settlement() == -20);
         assertThat(ledgerStore.premiums("C002", emp)).isEmpty();
 
+        // 월말 자격이 있어도 취득월 미부과로 계산된 보험은 고지가 없어도 정상이다.
+        jdbc.update("INSERT INTO pay_emp_insurance (enter_cd,emp_id,insurance,status,event_date,effective_from,created_by)"
+                + " VALUES ('C001',?,'NATIONAL_PENSION','ACQUIRED',DATE '2090-02-10',DATE '2090-02-10','it')", emp);
+        jdbc.update("INSERT INTO pay_result_insurance (enter_cd,run_id,emp_id,insurance,base_applied,premium,"
+                + "settle_amount,employee_amount,employer_amount,exempt_yn,basis_text)"
+                + " VALUES ('C001',?,?,'NATIONAL_PENSION',0,0,0,0,0,'N','취득월 미부과(10일 취득)')", rows.get(0).runId(), emp);
+        assertThat(reconciliation.rows("C001", month, "NATIONAL_PENSION")).singleElement()
+                .satisfies(row -> assertThat(row.missingNotice()).isFalse());
+
         // 자격 등록 없이 보험료 결과만 있는 퇴직자도 통합 현황에서 한 번만 보여야 한다.
         jdbc.update("UPDATE employee SET retire_date = DATE '2090-02-28', retire_reason_code = 'VOLUNTARY',"
                 + " record_retention_until = DATE '2093-02-28' WHERE enter_cd = 'C001' AND emp_id = ?", emp);

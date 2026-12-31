@@ -102,6 +102,7 @@ public class InsuranceLedgerStore {
                     MAX(CASE WHEN i.basis_text LIKE '공단 고지 금액%%'
                         AND COALESCE(n.updated_at,n.created_at)>p.calculated_at THEN 1 ELSE 0 END),
                     MIN(CASE WHEN i.exempt_yn='Y' OR i.basis_text IN ('납부예외','납입고지 유예','자격 상실 후 정산')
+                        OR i.basis_text LIKE '취득월 미부과(%%'
                         OR i.basis_text LIKE '%%휴직 월별 부과 없음%%' THEN 1 ELSE 0 END)
                 FROM pay_result_insurance i JOIN pay_run r ON r.enter_cd=i.enter_cd AND r.run_id=i.run_id
                 JOIN pay_result p ON p.enter_cd=i.enter_cd AND p.run_id=i.run_id AND p.emp_id=i.emp_id
