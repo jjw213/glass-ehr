@@ -24,13 +24,13 @@ export const LEAVE_STATUS_LABEL: Record<LeaveStatus, string> = { ACTIVE: '적용
 /** endDate 는 마지막 날(포함), null 이면 계속. sourceApptId 가 있으면 휴직 발령에서 만든 행, edited 면 담당자가 고친 값(발령이 바꾸지 않음). */
 export interface InsuranceLeave {
   leaveId: number; empId: number; empNo: string; empName: string; insurance: LeaveInsurance; leaveKind: string | null;
-  startDate: string; endDate: string | null; plannedEndDate: string | null; reportDate: string | null; reduction: boolean;
+  startDate: string; endDate: string | null; plannedEndDate: string | null; installmentRequestDate?: string | null; reportDate: string | null; reduction: boolean;
   status: LeaveStatus; memo: string | null; sourceApptId: number | null; endedByApptId: number | null; edited: boolean;
 }
 /** 휴직 신고 탭 한 줄. reportDeadline 은 그날까지(포함), 법령 데이터가 없으면 null. */
 export interface LeaveReportItem { leave: InsuranceLeave; reportDeadline: string | null; overdue: boolean }
 export interface LeaveSave {
-  insurance: LeaveInsurance; leaveKind: string; startDate: string; endDate: string; reportDate: string; reduction: boolean; memo: string;
+  insurance: LeaveInsurance; leaveKind: string; startDate: string; endDate: string; reportDate: string; installmentRequestDate?: string; reduction: boolean; memo: string;
 }
 
 export const blankLeave = (startDate: string): LeaveSave => ({
@@ -38,7 +38,7 @@ export const blankLeave = (startDate: string): LeaveSave => ({
 });
 export const toLeaveSave = (r: InsuranceLeave): LeaveSave => ({
   insurance: r.insurance, leaveKind: r.leaveKind ?? '', startDate: r.startDate, endDate: r.endDate ?? '',
-  reportDate: r.reportDate ?? '', reduction: r.reduction, memo: r.memo ?? '',
+  reportDate: r.reportDate ?? '', installmentRequestDate: r.installmentRequestDate ?? '', reduction: r.reduction, memo: r.memo ?? '',
 });
 
 /** 화면 검사(서버가 다시 검사한다). 문제가 없으면 null. */
@@ -46,6 +46,9 @@ export function validateLeave(s: LeaveSave): string | null {
   if (!LEAVE_INSURANCE_LABEL[s.insurance]) return '보험을 골라 주세요';
   if (!s.startDate) return '휴직 처리 시작일을 넣어 주세요';
   if (s.endDate && s.endDate < s.startDate) return '종료일은 시작일과 같거나 뒤여야 해요';
+  if (s.insurance === 'HEALTH' && s.installmentRequestDate && (!s.endDate || s.installmentRequestDate <= s.endDate)) {
+    return '분납 신청일은 건강보험 휴직 종료 후 날짜로 입력해 주세요';
+  }
   if (s.reduction && s.insurance !== 'HEALTH') return '경감 대상 표시는 건강보험만 할 수 있어요';
   if (s.leaveKind.trim().length > 30) return '휴직 유형은 30자까지예요';
   if (s.memo.trim().length > 200) return '메모는 200자까지예요';
@@ -53,6 +56,7 @@ export function validateLeave(s: LeaveSave): string | null {
 }
 const leaveBody = (s: LeaveSave) => ({
   insurance: s.insurance, leaveKind: s.leaveKind.trim() || null, startDate: s.startDate, endDate: s.endDate || null,
+  installmentRequestDate: s.insurance === 'HEALTH' ? s.installmentRequestDate || null : null,
   reportDate: s.reportDate || null, reduction: s.insurance === 'HEALTH' && s.reduction, memo: s.memo.trim() || null,
 });
 

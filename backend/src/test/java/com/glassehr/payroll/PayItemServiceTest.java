@@ -70,9 +70,17 @@ class PayItemServiceTest {
     }
 
     @Test
+    void 휴직_중_지급은_입퇴사_일할과_별개로_저장한다() {
+        service.create(HR, new SaveRequest("MEAL", "식대", "PAY", null, null, false, false, false, true,
+                JAN, null, "FIXED", null, null, false, true));
+        assertThat(inserted().payDuringLeave()).isTrue();
+    }
+
+    @Test
     void 과세_구분을_비우면_과세로_저장한다() {
         service.create(HR, req("MEAL", null, null, JAN, null));
         Row r = inserted();
+        assertThat(r.payDuringLeave()).isFalse();
         assertThat(r.taxType()).isEqualTo("TAXABLE");
         assertThat(r.nontaxKind()).isNull();
         assertThat(r.use()).isTrue();

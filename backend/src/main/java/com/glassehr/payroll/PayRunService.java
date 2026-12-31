@@ -456,9 +456,7 @@ public class PayRunService {
     }
 
     /** 점검에 보일 휴직자: 이름(사번, 귀속월과 겹치는 휴직 기간). 많으면 앞 10명과 '외 N명'(2026-12-27 사용자 요청). */
-    private String leaveNames(String enterCd, YearMonth month, List<TargetView> onLeave) {
-        Map<Long, List<LeavePeriodView>> periods = appointments.leavePeriods(enterCd, month.atDay(1), month.atEndOfMonth())
-                .stream().collect(Collectors.groupingBy(LeavePeriodView::empId));
+    private String leaveNames(Map<Long, List<LeavePeriodView>> periods, List<TargetView> onLeave) {
         List<String> names = new ArrayList<>();
         for (TargetView t : onLeave.subList(0, Math.min(LEAVE_NAMES_MAX, onLeave.size()))) {
             String span = periods.getOrDefault(t.empId(), List.of()).stream().map(p -> {
@@ -488,11 +486,43 @@ public class PayRunService {
                         run.payMonth() + " 근태 월이 아직 마감되지 않았어요(" + att + ")"));
             }
         }
+        if (!INPUT.equals(run.stage())) out.addAll(store.settlementChecks(enterCd, run.runId()));
         List<TargetView> onLeave = views.stream().filter(TargetView::onLeave).toList();
         if (!onLeave.isEmpty()) {
+            YearMonth month = run.payMonth();
+            Map<Long, List<LeavePeriodView>> periods = appointments.leavePeriods(enterCd, month.atDay(1), month.atEndOfMonth())
+                    .stream().collect(Collectors.groupingBy(LeavePeriodView::empId));
             out.add(new Check("ON_LEAVE", "WARN", "휴직 기간이 겹치는 대상자가 " + onLeave.size() + "명 있어요: "
-                    + leaveNames(enterCd, run.payMonth(), onLeave)));
+                    + leaveNames(periods, onLeave)));
+            if (!INPUT.equals(run.stage())) {
+                var charges = store.leaveCharges(enterCd, run.runId(), month).stream()
+                        .collect(Collectors.groupingBy(PayRunStore.LeaveCharge::insurance,
+                                Collectors.groupingBy(PayRunStore.LeaveCharge::empId)));
+                charges.forEach((insurance, byEmp) -> {
+                    long count = byEmp.entrySet().stream().filter(entry -> missingLeaveCoverage(month,
+                            periods.getOrDefault(entry.getKey(), List.of()), entry.getValue())).count();
+                    if (count > 0) {
+                        out.add(new Check("LEAVE_CHARGED_" + insurance, "WARN",
+                                SocialInsuranceCalculator.Kind.valueOf(insurance).label() + " 휴직 처리가 없는 기간이 있는데 보험료가 공제된 대상자가 "
+                                        + count + "명 있어요"));
+                    }
+                });
+            }
         }
         return out;
+    }
+
+    private static boolean missingLeaveCoverage(YearMonth month, List<LeavePeriodView> periods,
+            List<PayRunStore.LeaveCharge> charges) {
+        for (LeavePeriodView period : periods) {
+            LocalDate end = period.endDate() != null ? period.endDate() : period.plannedEndDate();
+            LocalDate first = period.startDate().isBefore(month.atDay(1)) ? month.atDay(1) : period.startDate();
+            LocalDate last = end == null || end.isAfter(month.atEndOfMonth()) ? month.atEndOfMonth() : end;
+            if (!first.isAfter(last) && first.datesUntil(last.plusDays(1))
+                    .anyMatch(day -> charges.stream().noneMatch(row -> row.covers(day)))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

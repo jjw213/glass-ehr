@@ -45,13 +45,14 @@ public class InsuranceNoticeStore {
                 (rs, i) -> new Total(rs.getString(1), rs.getInt(2), rs.getLong(3), rs.getLong(4)), enterCd, month(m));
     }
 
-    /** 급여 계산용: 사원 → 보험 → [근로자, 사업주]. */
+    /** 급여 계산용: 사원 → 보험 → [근로자, 사업주, (있는 경우) 고지포함정산액]. */
     public Map<Long, Map<String, long[]>> byEmployee(String enterCd, YearMonth m) {
         Map<Long, Map<String, long[]>> out = new HashMap<>();
-        jdbc.query("SELECT emp_id, insurance, employee_amount, employer_amount FROM pay_insurance_notice"
+        jdbc.query("SELECT emp_id, insurance, employee_amount, employer_amount, included_settle FROM pay_insurance_notice"
                 + " WHERE enter_cd = ? AND pay_month = ?", rs -> {
                     out.computeIfAbsent(rs.getLong(1), k -> new HashMap<>())
-                            .put(rs.getString(2), new long[] {rs.getLong(3), rs.getLong(4)});
+                            .put(rs.getString(2), rs.getLong(5) == 0 ? new long[] {rs.getLong(3), rs.getLong(4)}
+                                    : new long[] {rs.getLong(3), rs.getLong(4), rs.getLong(5)});
                 }, enterCd, month(m));
         return out;
     }
@@ -63,16 +64,21 @@ public class InsuranceNoticeStore {
 
     /** 같은 귀속월·사원·보험이 있으면 새 값으로 바꾸고, 없으면 넣는다. 행 번호를 돌려준다. */
     public long upsert(String enterCd, YearMonth m, long empId, String insurance, long employee, long employer, String actor) {
+        return upsert(enterCd, m, empId, insurance, employee, employer, 0, actor);
+    }
+
+    long upsert(String enterCd, YearMonth m, long empId, String insurance, long employee, long employer,
+            long included, String actor) {
         Optional<Long> cur = find(enterCd, m, empId, insurance);
         if (cur.isPresent()) {
-            jdbc.update("UPDATE pay_insurance_notice SET employee_amount = ?, employer_amount = ?, updated_by = ?,"
-                    + " updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND notice_id = ?", employee, employer, actor, enterCd,
+            jdbc.update("UPDATE pay_insurance_notice SET employee_amount = ?, employer_amount = ?, included_settle = ?, updated_by = ?,"
+                    + " updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND notice_id = ?", employee, employer, included, actor, enterCd,
                     cur.get());
             return cur.get();
         }
         jdbc.update("INSERT INTO pay_insurance_notice (enter_cd, pay_month, emp_id, insurance, employee_amount,"
-                + " employer_amount, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)", enterCd, month(m), empId, insurance, employee,
-                employer, actor);
+                + " employer_amount, included_settle, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", enterCd, month(m), empId, insurance, employee,
+                employer, included, actor);
         return find(enterCd, m, empId, insurance).orElseThrow();
     }
 

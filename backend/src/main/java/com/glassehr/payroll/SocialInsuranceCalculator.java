@@ -229,13 +229,37 @@ public final class SocialInsuranceCalculator {
         return trunc(total, r.get("HEALTH_PREMIUM_TRUNC_UNIT"));
     }
 
+    // 국민건강보험법 제70조제2항, 시행규칙 제46조제5호, 보험료 경감고시 제8조.
+    // 휴직 전월 보수에 유예 귀속월 요율을 적용하고 경감한 뒤 부담별로 나눈다.
+    static Premium deferred(Kind kind, long before, long leavePay, boolean parental, LocalDate start,
+            LocalDate end, Function<String, Optional<BigDecimal>> lookup) {
+        Rates r = new Rates(lookup);
+        Person p = new Person(before, null, null, null, null, null);
+        BigDecimal total = healthTotal(p, r);
+        if (end == null || !end.plusDays(1).isBefore(start.plusMonths(r.get("NHI_LEAVE_REDUCTION_MIN_MONTHS").longValueExact()))) {
+            if (parental) {
+                total = r.get("HEALTH_PREMIUM_MIN");
+            } else {
+                BigDecimal paid = leavePay == 0 ? BigDecimal.ZERO
+                        : healthTotal(new Person(leavePay, null, null, null, null, null), r);
+                BigDecimal reduction = total.subtract(paid).max(BigDecimal.ZERO)
+                        .multiply(r.get("NHI_GENERAL_LEAVE_REDUCTION_RATE")).divide(HUNDRED);
+                total = total.subtract(reduction);
+            }
+        }
+        return kind == Kind.HEALTH ? health(p, r, total) : longTermCare(p, r, total);
+    }
+
     private static BigDecimal healthRate(Rates r) {
         return r.get("HEALTH_EMPLOYEE_RATE").add(r.get("HEALTH_EMPLOYER_RATE"));
     }
 
     private static Premium health(Person p, Rates r) {
         // 국민건강보험법 제69조제4항·제73조: 보수월액 × 보험료율, 제76조제1항제1호: 근로자·사업주가 부담률대로 나눈다.
-        BigDecimal total = healthTotal(p, r);
+        return health(p, r, healthTotal(p, r));
+    }
+
+    private static Premium health(Person p, Rates r, BigDecimal total) {
         BigDecimal unit = r.get("HEALTH_PREMIUM_TRUNC_UNIT");
         BigDecimal rate = healthRate(r);
         long employee = share(total, r.get("HEALTH_EMPLOYEE_RATE"), rate, unit);
@@ -247,10 +271,17 @@ public final class SocialInsuranceCalculator {
 
     private static Premium longTermCare(Person p, Rates r) {
         // 노인장기요양보험법 제9조제1항: 건강보험료 × 장기요양보험료율 ÷ 건강보험료율.
-        BigDecimal healthTotal = healthTotal(p, r);
+        return longTermCare(p, r, healthTotal(p, r));
+    }
+
+    private static Premium longTermCare(Person p, Rates r, BigDecimal healthTotal) {
         BigDecimal unit = r.get("LONG_TERM_CARE_PREMIUM_TRUNC_UNIT");
-        BigDecimal total = trunc(healthTotal.multiply(r.get("LONG_TERM_CARE_INCOME_RATE"))
-                .divide(healthRate(r), SCALE, RoundingMode.DOWN), unit);
+        // 노인장기요양보험법 제9조제1항·법률 제21690호 부칙 제3조. 시행월부터 비율을 먼저 반올림한다.
+        BigDecimal incomeRate = r.get("LONG_TERM_CARE_INCOME_RATE");
+        BigDecimal premium = r.lookup().apply("LONG_TERM_CARE_RATIO_SCALE")
+                .map(scale -> healthTotal.multiply(incomeRate.divide(healthRate(r), scale.intValueExact(), RoundingMode.HALF_UP)))
+                .orElseGet(() -> healthTotal.multiply(incomeRate).divide(healthRate(r), SCALE, RoundingMode.DOWN));
+        BigDecimal total = trunc(premium, unit);
         // 제11조 → 국민건강보험법 제76조제1항제1호 준용: 근로자 부담 비율(LONG_TERM_CARE_EMPLOYEE_SHARE), 나머지 사업주.
         BigDecimal share = r.get("LONG_TERM_CARE_EMPLOYEE_SHARE");
         long employee = share(total, share, HUNDRED, unit);

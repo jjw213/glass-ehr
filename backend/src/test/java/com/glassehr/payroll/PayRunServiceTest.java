@@ -336,6 +336,22 @@ class PayRunServiceTest {
     }
 
     @Test
+    void 보험료가_공제된_휴직일에_적용_기간이_빠진_보험만_경고한다() {
+        put(1L, "BONUS", "CALCULATED");
+        when(store.targets(ENTER, 1L)).thenReturn(List.of(new Target(1L, NOV.atDay(1), null, false, false, true)));
+        when(appointments.leavePeriods(ENTER, NOV.atDay(1), NOV.atEndOfMonth())).thenReturn(List.of(
+                new LeavePeriodView(1L, 77L, NOV.atDay(7), null, NOV.atDay(15), null, null, "LV")));
+        when(store.leaveCharges(ENTER, 1L, NOV)).thenReturn(List.of(
+                new PayRunStore.LeaveCharge(1L, "HEALTH", NOV.atDay(7), NOV.atDay(10)),
+                new PayRunStore.LeaveCharge(1L, "HEALTH", NOV.atDay(11), null),
+                new PayRunStore.LeaveCharge(1L, "NATIONAL_PENSION", null, null),
+                new PayRunStore.LeaveCharge(1L, "EMPLOYMENT", NOV.atDay(8), null)));
+        assertThat(service.detail(user, 1L).checks()).extracting(Check::code)
+                .contains("LEAVE_CHARGED_NATIONAL_PENSION", "LEAVE_CHARGED_EMPLOYMENT")
+                .doesNotContain("LEAVE_CHARGED_HEALTH");
+    }
+
+    @Test
     void 점검의_휴직_경고에_누가_언제부터_휴직인지_보인다() {
         put(1L, "BONUS", "INPUT");
         emp(1L, LocalDate.of(2020, 1, 1), null);

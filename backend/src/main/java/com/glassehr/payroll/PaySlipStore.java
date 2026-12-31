@@ -77,7 +77,7 @@ public class PaySlipStore {
                 + " JOIN pay_ledger_confirm c ON c.enter_cd = p.enter_cd AND c.run_id = p.run_id"
                 + " AND c.confirm_no = p.confirm_no"
                 + " JOIN pay_ledger_emp e ON e.enter_cd = p.enter_cd AND e.run_id = p.run_id"
-                + " AND e.confirm_no = p.confirm_no AND e.emp_id = ?"
+                + " AND e.confirm_no = p.confirm_no AND e.emp_id = ? AND e.unpaid_leave_yn = 'N'"
                 + " WHERE p.enter_cd = ? AND p.canceled_at IS NULL AND p.publish_at <= ?"
                 + " AND r.stage IN ('CONFIRMED', 'PAID')"
                 + " AND p.confirm_no = (SELECT MAX(x.confirm_no) FROM pay_ledger_confirm x"
@@ -86,6 +86,11 @@ public class PaySlipStore {
                 (rs, i) -> new Visible(rs.getLong(1), YearMonth.from(rs.getDate(4).toLocalDate()),
                         rs.getString(2), rs.getString(3), rs.getDate(4).toLocalDate(), rs.getInt(5), rs.getLong(6)),
                 empId, enterCd, Timestamp.valueOf(now));
+    }
+
+    java.util.Set<Long> excluded(String enterCd, long runId, int confirmNo) {
+        return java.util.Set.copyOf(jdbc.queryForList("SELECT emp_id FROM pay_ledger_emp WHERE enter_cd = ?"
+                + " AND run_id = ? AND confirm_no = ? AND unpaid_leave_yn = 'Y'", Long.class, enterCd, runId, confirmNo));
     }
 
     /** 열람 기록(처음이면 넣고, 있으면 마지막 시각·횟수를 올린다). */

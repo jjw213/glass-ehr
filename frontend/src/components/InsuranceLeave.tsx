@@ -127,6 +127,10 @@ export function InsuranceLeaveSection({ api, empId, today, toast, canWrite, canD
               <input className="input" value={f.leaveKind} maxLength={30} placeholder="예: PARENTAL_LEAVE" onChange={(e) => set({ leaveKind: e.target.value })} /></label>
             <label className="field"><span className="field__label">신고일</span><DateField value={f.reportDate} onChange={(v) => set({ reportDate: v })} /></label>
             {f.insurance === 'HEALTH' && (
+              <label className="field"><span className="field__label">복직 보험료 분납 신청일(미신청 시 일괄)</span>
+                <DateField value={f.installmentRequestDate ?? ''} onChange={(v) => set({ installmentRequestDate: v })} /></label>
+            )}
+            {f.insurance === 'HEALTH' && (
               <label className="sm"><input type="checkbox" checked={f.reduction} onChange={(e) => set({ reduction: e.target.checked })} /> 육아휴직 경감 대상</label>
             )}
             <label className="field"><span className="field__label">메모</span>

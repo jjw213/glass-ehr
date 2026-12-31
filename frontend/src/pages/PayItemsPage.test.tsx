@@ -27,7 +27,7 @@ const rows = (host: HTMLElement) => [...host.querySelectorAll('[aria-label="급�
 const save = (p: Partial<PayItemSave> = {}): PayItemSave => ({
   itemCode: 'MEAL_PAY', itemName: '식대', itemKind: 'PAY', taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false,
   averageWage: false, use: true, effectiveFrom: '2099-01-01', effectiveTo: null,
-  calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false, ...p,
+  calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false, payDuringLeave: false, ...p,
 });
 
 describe('급여항목 메뉴·검사', () => {
@@ -165,6 +165,26 @@ describe('PayItemManager', () => {
     await act(async () => { button(dlg, '저장').click(); });
     await flush();
     expect((await api.list()).find((i) => i.itemCode === 'TUITION')).toMatchObject({ taxType: 'NONTAX', nontaxKind: 'DEMO_NONTAX' });
+  });
+
+  it('고정 수당은 휴직 중 지급이 기본 꺼짐이고 켜면 저장된다', async () => {
+    const api = createMockPayItemApi();
+    act(() => root.render(<PayItemManager api={api} toast={vi.fn()} asOf="2099-03-01" />));
+    await flush();
+    act(() => button(host, '신규 등록').click());
+    const dlg = document.querySelector('[aria-label="급여항목 저장"]')!;
+    act(() => {
+      setValue(field(dlg, '항목 코드'), 'TEAM');
+      setValue(field(dlg, '항목 이름'), '직책수당');
+      setValue(field(dlg, '적용 시작일'), '2099-01-01');
+      setValue(field(dlg, '계산 방식'), 'FIXED');
+    });
+    const toggle = dlg.querySelector<HTMLButtonElement>('[aria-label="휴직 중 지급"]')!;
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    act(() => toggle.click());
+    await act(async () => { button(dlg, '저장').click(); });
+    await flush();
+    expect((await api.list()).find((i) => i.itemCode === 'TEAM')?.payDuringLeave).toBe(true);
   });
 
   it('권한이 없으면 신규·수정·삭제 버튼이 없다', async () => {

@@ -126,7 +126,7 @@ public class PaySlipService {
         String enterCd = user.enterCd();
         Run run = run(enterCd, runId);
         Optional<Head> head = ledger.latest(enterCd, runId);
-        List<Emp> emps = head.map(h -> ledger.emps(enterCd, runId, h.confirmNo())).orElse(List.of());
+        List<Emp> emps = head.map(h -> recipients(enterCd, runId, h.confirmNo())).orElse(List.of());
         List<Check> checks = head.map(h -> checks(emps, ledger.lines(enterCd, runId, h.confirmNo())))
                 .orElse(List.of());
         PublishView pv = store.find(enterCd, runId).map(p -> publishView(p, run, head.orElse(null))).orElse(null);
@@ -138,7 +138,7 @@ public class PaySlipService {
                     v == null ? null : v.lastViewedAt(), v == null ? 0 : v.viewCount());
         }).toList();
         int viewed = (int) rows.stream().filter(r -> r.firstViewedAt() != null).count();
-        boolean publishable = PUBLISHABLE.contains(run.stage()) && head.isPresent();
+        boolean publishable = PUBLISHABLE.contains(run.stage()) && head.isPresent() && !emps.isEmpty();
         return new Status(runId, run.stage(), publishable, head.map(Head::confirmNo).orElse(null), pv, checks,
                 emps.size(), viewed, rows);
     }
@@ -160,7 +160,7 @@ public class PaySlipService {
         if (cur.isPresent() && cur.get().active() && cur.get().confirmNo() == head.confirmNo()) {
             throw PayrollInputException.conflict("이미 공개한 차수예요. 공개 시각을 바꾸려면 공개를 취소하고 다시 공개해 주세요");
         }
-        List<Emp> emps = ledger.emps(enterCd, runId, head.confirmNo());
+        List<Emp> emps = recipients(enterCd, runId, head.confirmNo());
         if (emps.isEmpty()) {
             throw PayrollInputException.conflict("확정본에 사원이 없어 공개할 명세서가 없어요");
         }
@@ -238,7 +238,7 @@ public class PaySlipService {
         int confirmNo = visible.stream().filter(v -> v.runId() == runId).findFirst()
                 .orElseThrow(PaySlipService::notFound).confirmNo();
         Head h = ledger.latest(enterCd, runId).filter(x -> x.confirmNo() == confirmNo).orElseThrow(PaySlipService::notFound);
-        Emp e = ledger.emps(enterCd, runId, confirmNo).stream().filter(x -> x.empId() == user.empId()).findFirst()
+        Emp e = recipients(enterCd, runId, confirmNo).stream().filter(x -> x.empId() == user.empId()).findFirst()
                 .orElseThrow(PaySlipService::notFound);
         return new Issued(confirmNo, e, slipFrom(h, e, ledger.lines(enterCd, runId, confirmNo),
                 List.copyOf(recent(visible).values())));
@@ -258,11 +258,16 @@ public class PaySlipService {
         for (Line l : ledger.lines(enter, runId, confirmNo)) {
             lines.computeIfAbsent(l.empId(), k -> new ArrayList<>()).add(l);
         }
-        for (Emp e : ledger.emps(enter, runId, confirmNo)) {
+        for (Emp e : recipients(enter, runId, confirmNo)) {
             Slip slip = slipFrom(head, e, lines.getOrDefault(e.empId(), List.of()), List.of());
             write.accept(e.empId(), documents.renderUnstored(enter, DocKind.PAYSLIP,
                     List.of(docData(slip, e, name, at.toLocalDate())), DocKind.PAYSLIP.label(), user.loginId()));
         }
+    }
+
+    List<Emp> recipients(String enterCd, long runId, int confirmNo) {
+        var excluded = store.excluded(enterCd, runId, confirmNo);
+        return ledger.emps(enterCd, runId, confirmNo).stream().filter(e -> !excluded.contains(e.empId())).toList();
     }
 
     private static Slip slipFrom(Head h, Emp e, List<Line> lines, List<MonthNet> recent) {

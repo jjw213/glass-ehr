@@ -85,7 +85,11 @@ final class PayCalcEngine {
 
     /** 지급 항목 하나(그 귀속월에 적용되는 pay_item 버전). */
     record Item(String code, String name, CalcMethod method, String formula, Premium premium,
+                boolean ordinaryWage, String taxType, String nontaxKind, boolean prorate, boolean payDuringLeave) {
+        Item(String code, String name, CalcMethod method, String formula, Premium premium,
                 boolean ordinaryWage, String taxType, String nontaxKind, boolean prorate) {
+            this(code, name, method, formula, premium, ordinaryWage, taxType, nontaxKind, prorate, false);
+        }
     }
 
     /**
@@ -131,9 +135,19 @@ final class PayCalcEngine {
     }
 
     /** 일할 비율 = 지급 일수 ÷ 기준 일수(방식은 법인 설정, 설계 4.3). paidDays == baseDays 면 일할하지 않는다. */
-    record Proration(int paidDays, int baseDays, String basis) {
+    record Proration(int paidDays, int baseDays, String basis, int unpaidDays, int unknownDays) {
+        // 입퇴사와 휴직을 독립적으로 적용한다. 계산식도 같은 비율을 한 번만 적용한다.
+        Proration forItem(Item item) {
+            if (item.prorate() && !item.payDuringLeave()) return this;
+            if (item.prorate()) {
+                return new Proration(paidDays + unpaidDays + unknownDays, baseDays, basis, 0, 0);
+            }
+            if (item.payDuringLeave() || unpaidDays == 0) return full(baseDays);
+            return new Proration(baseDays - unpaidDays, baseDays, "달력 일수", unpaidDays, 0);
+        }
+
         static Proration full(int days) {
-            return new Proration(days, days, "");
+            return new Proration(days, days, "", 0, 0);
         }
 
         /**
@@ -142,12 +156,18 @@ final class PayCalcEngine {
          */
         static Proration calendarDays(java.time.YearMonth month, java.time.LocalDate hire, java.time.LocalDate retire,
                                       int unpaidLeaveDays) {
+            return calendarDays(month, hire, retire, unpaidLeaveDays, 0);
+        }
+
+        static Proration calendarDays(java.time.YearMonth month, java.time.LocalDate hire, java.time.LocalDate retire,
+                                      int unpaidLeaveDays, int unknownDays) {
             java.time.LocalDate first = month.atDay(1);
             java.time.LocalDate last = month.atEndOfMonth();
             java.time.LocalDate from = hire != null && hire.isAfter(first) ? hire : first;
             java.time.LocalDate to = retire != null && retire.isBefore(last) ? retire : last;
             int employed = from.isAfter(to) ? 0 : (int) java.time.temporal.ChronoUnit.DAYS.between(from, to) + 1;
-            int paid = Math.max(0, employed - Math.max(0, unpaidLeaveDays));
+            int unpaid = Math.min(employed, Math.max(0, unpaidLeaveDays));
+            int paid = employed - unpaid - unknownDays;
             StringBuilder basis = new StringBuilder("달력 일수");
             if (!from.equals(first)) {
                 basis.append(", 입사 ").append(from);
@@ -155,10 +175,13 @@ final class PayCalcEngine {
             if (!to.equals(last)) {
                 basis.append(", 퇴사 ").append(to);
             }
-            if (unpaidLeaveDays > 0) {
-                basis.append(", 무급 휴직 ").append(unpaidLeaveDays).append("일");
-            }
-            return new Proration(paid, month.lengthOfMonth(), basis.toString());
+
+            return new Proration(paid, month.lengthOfMonth(), basis.toString(), unpaid, unknownDays);
+        }
+
+        String description() {
+            return basis + (unpaidDays == 0 ? "" : ", 무급 휴직 " + unpaidDays + "일")
+                    + (unknownDays == 0 ? "" : ", 유급 여부 미확인 " + unknownDays + "일");
         }
 
         boolean partial() {
@@ -203,7 +226,7 @@ final class PayCalcEngine {
      * 근태 월이 마감되지 않은 정기 차수는 점검(ATTENDANCE_OPEN)이 막는다. STABILITY_TIER_MISSING(2026-12-28) = 고용안정·직업능력개발
      * 보험료 구간 미설정으로 고용보험 회사 부담에서 그 부분만 뺐다는 안내(사원 지급액과 무관).
      */
-    static final Set<String> NOTE_CODES = Set.of("ITEM_EXCLUDED", "INPUT_EMPTY", "STABILITY_TIER_MISSING", "RATE_OVERRIDE_USED");
+    static final Set<String> NOTE_CODES = Set.of("ITEM_EXCLUDED", "INPUT_EMPTY", "STABILITY_TIER_MISSING", "RATE_OVERRIDE_USED", "UNPAID_LEAVE_MONTH");
 
     static boolean isNote(String code) {
         return NOTE_CODES.contains(code);
@@ -569,7 +592,7 @@ final class PayCalcEngine {
 
         /**
          * 식 항목. ITEM_ 참조는 두 경로로 읽는다: 일할 전 월 금액(fullAmount)으로 낸 값이 이 항목의 월 금액(통상임금 합산용)이고,
-         * 일할 대상 항목이면 그 월 금액에 재직 비율을 한 번만 곱한다. 일할 대상이 아닌 항목은 참조 항목의 실제 지급액(Line)으로
+         * 입퇴사 일할 또는 무급 휴직이 있으면 월 금액에 항목별 비율을 한 번만 곱한다. 그 밖에는 참조 항목의 실제 지급액(Line)으로
          * 지급액을 낸다. 이미 일할된 지급액을 읽고 다시 일할하면 비율이 두 번 적용된다(이슈 #417 리뷰).
          */
         private void formula(Item it, Formula f) {
@@ -579,7 +602,7 @@ final class PayCalcEngine {
             FormulaResult r;
             try {
                 full = f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider(true))));
-                r = it.prorate() || !partial ? full
+                r = it.prorate() || emp.proration().unpaidDays() > 0 || !partial ? full
                         : f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider(false))));
             } catch (FormulaException e) {
                 String code = e.code() == FormulaException.Code.VARIABLE_UNAVAILABLE ? "SOURCE_MISSING" : "FORMULA_FAILED";
@@ -684,11 +707,11 @@ final class PayCalcEngine {
          */
         private void prorated(Item it, BigDecimal monthly, Long quantity, String basis, List<Long> inputIds) {
             fullAmount.put(it.code(), monthly);
-            Proration pr = emp.proration();
-            if (it.prorate() && pr.partial()) {
+            Proration pr = emp.proration().forItem(it);
+            if (pr.partial()) {
                 BigDecimal raw = monthly.multiply(BigDecimal.valueOf(pr.paidDays()))
                         .divide(BigDecimal.valueOf(pr.baseDays()), SCALE, RoundingMode.HALF_UP);
-                put(it, raw, quantity, basis + " × " + pr.paidDays() + "/" + pr.baseDays() + "일(" + pr.basis() + ")",
+                put(it, raw, quantity, basis + " × " + pr.paidDays() + "/" + pr.baseDays() + "일(" + pr.description() + ")",
                         inputIds, RoundingMode.DOWN);
             } else {
                 put(it, monthly, quantity, basis, inputIds, RoundingMode.DOWN);
