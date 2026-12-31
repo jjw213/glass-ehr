@@ -146,6 +146,14 @@ public class PayCalcService {
         this.rateOverrides = rateOverrides;
     }
 
+    /** 임금 인상 소급 내역(#511). 테스트·구버전 구성에서는 없을 수 있다. */
+    private PayRetroStore retroStore;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRetroStore(PayRetroStore retroStore) {
+        this.retroStore = retroStore;
+    }
+
     /** 공제 항목 결과(V151, 2026-12-28). 실지급액에서 빼는 금액(원). */
     public record DeductView(String itemCode, String itemName, long amount, String basis) {
     }
@@ -189,9 +197,38 @@ public class PayCalcService {
             throw PayrollInputException.conflict("차수가 " + run.stage()
                     + " 단계라 다시 계산할 수 없어요. 확정을 되돌린 뒤 계산해 주세요");
         }
+        compute(user, run, inputsByEmp, null);
+        return view(enterCd, runs.find(enterCd, runId).orElseThrow());
+    }
+
+    /** 소급 재산정(#511) 한 사원·한 귀속월의 다시 계산한 지급 항목과 세액. tax 가 null 이면 세액을 계산하지 못함. */
+    record Sim(PayCalcEngine.Result result, IncomeTaxCalculator.Tax tax) {
+    }
+
+    /**
+     * 임금 인상 소급 재산정(#511, 설계 10.1): 확정된 우리 계산 정기 차수를 **저장하지 않고** 다시 계산한다.
+     * 그 달 당시의 항목 버전·법령 데이터·사원 정보·원장을 그대로 쓰고, wages 에 있는 사원의 임금만 새 임금으로 바꾼다.
+     * 결과·공제 이월·진행률은 쓰지 않는다. 대상자 명단에 없는 사원은 결과에 없다.
+     */
+    @Transactional(readOnly = true)
+    Map<Long, Sim> simulate(AuthUser user, Run run, Map<Long, Wage> wages) {
+        return compute(user, run, Map.of(), wages);
+    }
+
+    /** retroWages 가 null 이면 차수 계산(저장), 아니면 소급 재산정용 모의 계산(저장 안 함, 그 사원만). */
+    private Map<Long, Sim> compute(AuthUser user, Run run, Map<Long, AverageInput> inputsByEmp,
+            Map<Long, Wage> retroWages) {
+        String enterCd = user.enterCd();
+        long runId = run.runId();
+        boolean dry = retroWages != null;
+        Map<Long, Sim> sims = new HashMap<>();
         List<Target> targets = runs.targets(enterCd, runId);
-        PayRunJobs.progress(0, targets.size());
-        if (run.targetsLoadedAt() == null || targets.isEmpty()) {
+        if (dry) {
+            targets = targets.stream().filter(t -> retroWages.containsKey(t.empId())).toList();
+        } else {
+            PayRunJobs.progress(0, targets.size());
+        }
+        if (!dry && (run.targetsLoadedAt() == null || targets.isEmpty())) {
             throw PayrollInputException.conflict("대상자 명단이 비어 있어 계산할 수 없어요. 명단을 다시 불러와 주세요");
         }
         if (!targets.stream().map(Target::empId).collect(Collectors.toSet()).containsAll(inputsByEmp.keySet())
@@ -320,9 +357,17 @@ public class PayCalcService {
         String stabilityKey = tier == null || tier < 1 || tier > STABILITY_KEYS.size() ? null
                 : STABILITY_KEYS.get(tier.intValue() - 1);
 
-        // 버전은 이전 결과를 지우기 전에 구한다(지운 뒤에는 MAX 가 없어 늘 1). 차수 잠금을 쥔 상태라 사이에 끼어들지 않는다.
-        long version = store.nextVersion(enterCd, runId);
-        store.deleteRun(enterCd, runId);
+        // 소급분(#511): 이 차수에 반영한 소급 내역. 소급분은 원래 귀속월의 근로소득이라(소득세 집행기준 134-0-2, 소득세법
+        // 시행령 제49조) 이 달 간이세액 과세 기준에서 빼고, 귀속월별로 다시 계산한 세액 차액을 더해 원천징수한다.
+        // 과거 4대보험료는 다시 산정하지 않으므로(설계 10.3) 이 달 보험료 기준에서도 뺀다.
+        Map<Long, PayRetroStore.RunRetro> retro = retroStore == null ? Map.of() : retroStore.forRun(enterCd, runId);
+        PayRetroStore.Setting retroItems = retro.isEmpty() || retroStore == null ? null : retroStore.setting(enterCd).orElse(null);
+        long version = 0;
+        if (!dry) {
+            // 버전은 이전 결과를 지우기 전에 구한다(지운 뒤에는 MAX 가 없어 늘 1). 차수 잠금을 쥔 상태라 사이에 끼어들지 않는다.
+            version = store.nextVersion(enterCd, runId);
+            store.deleteRun(enterCd, runId);
+        }
         int processed = 0;
         var rules = itemRules.prepare(enterCd, day, allVersions);
         boolean includeFirst = Long.valueOf(1).equals(setting(enterCd, EnterSettingKey.PAY_ITEM_INCLUDE_FIRST, day));
@@ -337,7 +382,8 @@ public class PayCalcService {
             List<PayCalcEngine.Warning> extra = new ArrayList<>();
             Long wage = null;
             String wageBasis = null;
-            Optional<Wage> w = empInfo.wages(enterCd, t.empId()).stream().filter(x -> x.covers(wageDay)).findFirst();
+            Optional<Wage> w = dry && retroWages.get(t.empId()).covers(wageDay) ? Optional.of(retroWages.get(t.empId()))
+                    : empInfo.wages(enterCd, t.empId()).stream().filter(x -> x.covers(wageDay)).findFirst();
             if (w.isPresent()) {
                 switch (w.get().wageType()) {
                     case "MONTHLY" -> {
@@ -392,12 +438,31 @@ public class PayCalcService {
                 all.addAll(r.warnings());
                 r = new PayCalcEngine.Result(r.empId(), r.lines(), all, r.gross(), r.taxable(), r.nontax());
             }
+            PayRetroStore.RunRetro empRetro = retro.get(t.empId());
+            if (empRetro != null && retroItems != null) {
+                r = retroLines(r, retroItems.nontaxItem());
+            }
+            final PayCalcEngine.Result calc = r;
             Map<String, String> kinds = new HashMap<>();
             versions.forEach(v -> kinds.put(v.itemCode(), v.nontaxKind()));
-            List<String> lineKinds = r.lines().stream().map(l -> l.nontax() > 0 ? kinds.get(l.code()) : null)
+            List<String> lineKinds = r.lines().stream().map(l -> l.nontax() > 0
+                    && (retroItems == null || !l.code().equals(retroItems.nontaxItem())) ? kinds.get(l.code()) : null)
                     .toList();
             List<PayCalcEngine.Warning> taxWarnings = new ArrayList<>();
-            IncomeTaxCalculator.Tax tax = incomeTax(taxCtx, families.get(t.empId()), r.taxable(), taxWarnings);
+            long retroTaxable = empRetro == null ? 0 : Math.min(empRetro.taxable(), calc.taxable());
+            long monthTaxable = r.taxable() - retroTaxable;
+            IncomeTaxCalculator.Tax tax = incomeTax(taxCtx, families.get(t.empId()), monthTaxable, taxWarnings);
+            if (tax != null && empRetro != null) {
+                tax = new IncomeTaxCalculator.Tax(tax.incomeTax() + empRetro.incomeTax(), tax.localTax() + empRetro.localTax(),
+                        Objects.toString(tax.basis(), "") + String.format(
+                                " · 소급분 %,d원은 귀속월별 재계산 세액 차액(소득세 %,d원·지방소득세 %,d원)",
+                                empRetro.taxable(), empRetro.incomeTax(), empRetro.localTax()));
+            }
+            if (dry) {
+                // 소급 재산정은 지급 항목·세액만 비교한다. 과거 4대보험료는 다시 산정하지 않는다(설계 10.3, 공단 정산).
+                sims.put(t.empId(), new Sim(r, tax));
+                continue;
+            }
             List<PayCalcStore.InsuranceRow> insRows;
             var periods = active.getOrDefault(t.empId(), List.of());
             boolean leaveCase = !periods.isEmpty() || leaves.containsKey(t.empId());
@@ -406,18 +471,18 @@ public class PayCalcService {
                 insRows = noticeRows(t, month, notices.getOrDefault(t.empId(), Map.of()), empLedger, taxWarnings);
             } else {
                 insRows = insurances(t, month, insuranceRows.getOrDefault(t.empId(), List.of()), profiles.get(t.empId()),
-                        empLedger, insRates, stabilityKey, r.taxable(), keyName, taxWarnings, leaveCase);
+                        empLedger, insRates, stabilityKey, monthTaxable, keyName, taxWarnings, leaveCase);
                 String site = empSites.get(t.empId());
                 PayCalcStore.InsuranceRow acc = accident(t, month, insuranceRows.getOrDefault(t.empId(), List.of()),
                         profiles.get(t.empId()), site == null ? null : accidentRates.get(site), empLedger, insRates,
-                        r.taxable(), taxWarnings);
+                        monthTaxable, taxWarnings);
                 if (acc != null) {
                     insRows = new ArrayList<>(insRows);
                     insRows.add(acc);
                 }
             }
             if (leaveCase) {
-                var result = LeaveSettlement.calculate(t, month, r.taxable(), periods,
+                var result = LeaveSettlement.calculate(t, month, monthTaxable, periods,
                         balances.getOrDefault(t.empId(), List.of()), insuranceRows.getOrDefault(t.empId(), List.of()),
                         insRows, notices.getOrDefault(t.empId(), Map.of()), installments == null ? 1 : installments,
                         (key, at) -> at.equals(day) ? legalOnly.apply(key)
@@ -453,7 +518,20 @@ public class PayCalcService {
             store.insertDeductions(enterCd, runId, deductRows);
             PayRunJobs.progress(++processed, targets.size());
         }
-        return view(enterCd, runs.find(enterCd, runId).orElseThrow());
+        return sims;
+    }
+
+    /** 법인 설정의 '소급분(비과세)' 항목 줄은 귀속월별로 이미 판정한 비과세 합계라 이 달 한도로 다시 나누지 않는다(#511). */
+    static PayCalcEngine.Result retroLines(PayCalcEngine.Result r, String nontaxItem) {
+        if (nontaxItem == null || r.lines().stream().noneMatch(l -> l.code().equals(nontaxItem))) {
+            return r;
+        }
+        List<PayCalcEngine.Line> lines = r.lines().stream().map(l -> !l.code().equals(nontaxItem) ? l
+                : new PayCalcEngine.Line(l.code(), l.name(), l.amount(), l.quantity(), l.basis(), l.inputIds(), 0,
+                        l.amount())).toList();
+        long taxable = lines.stream().mapToLong(PayCalcEngine.Line::taxable).sum();
+        long nontax = lines.stream().mapToLong(PayCalcEngine.Line::nontax).sum();
+        return new PayCalcEngine.Result(r.empId(), lines, r.warnings(), r.gross(), taxable, nontax);
     }
 
     @Transactional
