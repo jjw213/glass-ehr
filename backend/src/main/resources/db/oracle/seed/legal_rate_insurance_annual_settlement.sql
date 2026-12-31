@@ -1,6 +1,8 @@
 -- #504 민간 근로자 연말정산 일반 규정. 확인일 2026-12-31. 사람 승인 전 운영 적용 금지.
 -- 공단 재산정일 기준. 개정 전 재산정 후 개정일 이후 징수도 종전 기준을 적용한다.
 -- 법정 한도와 실제 승인 회차는 다르다. 정관 개정 시차와 특례는 docs/legal-rate-seed-sources.md 참조.
+-- 2026-12-31 사람 확인: 2024-05-07 이후 재산정분은 종전 5회나 법정 상한으로 기본 회차를 정하지 않는다.
+-- 공단 공식 근거 확보 전까지 기본 회차·끝수 배분 자동 계산을 보류하고 확정 고지 일정만 사용한다.
 SET DEFINE OFF
 WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
