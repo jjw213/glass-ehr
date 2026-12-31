@@ -3,7 +3,8 @@
  * 요율은 법령 데이터(읽기 전용). 산재보험료율은 사업장마다 회사가 근로복지공단이 알려 준 최종 요율(천분율 ‰)을 넣는다.
  */
 import { call } from './http';
-import { importApiAt, type ImportApi } from './employeeImport';
+import type { Member } from './insuranceOverview';
+import { downloadPost, saveFile, importApiAt, type ImportApi } from './employeeImport';
 import { INSURANCE_LABEL, type InsuranceKind } from './payEmpInfo';
 
 export type InsuranceGroup = 'NATIONAL_PENSION' | 'HEALTH' | 'LONG_TERM_CARE' | 'EMPLOYMENT' | 'INDUSTRIAL_ACCIDENT' | 'OTHER';
@@ -87,9 +88,23 @@ export interface AdjustmentHistory {
   installment: number; applied: number; included: number; balance: number;
 }
 
+export interface LedgerReview { empId: number; status: 'OPEN' | 'CHECKING' | 'DONE'; memo: string | null }
+export interface LedgerDetail {
+  member: Member; noticeEmployee: number | null; noticeEmployer: number | null; included: number;
+  employee: number | null; employer: number | null; settlement: number;
+  leave: { worker: number; company: number; inNotice: number; inInput: number; separateCompany: number } | null;
+  employeeDiff: number; employerDiff: number; direct: boolean; missingNotice: boolean; missingPay: boolean;
+  changed: boolean; directRuns: number; status: LedgerReview['status']; memo: string | null;
+}
+const detailsPath = (month: string, kind: InsuranceKind, suffix = '') =>
+  '/social-insurance/ledger/details' + suffix + '?month=' + encodeURIComponent(month) + '&insurance=' + kind;
+
 export interface SocialInsuranceApi {
   adjustments(month: string): Promise<AdjustmentHistory[]>;
   adjustmentImports: ImportApi;
+  details(month: string, kind: InsuranceKind): Promise<LedgerDetail[]>;
+  review(month: string, kind: InsuranceKind, review: LedgerReview): Promise<void>;
+  exportDetails(month: string, kind: InsuranceKind, ids: number[]): Promise<void>;
   ledger(month: string): Promise<Ledger>;
   saveRemits(month: string, rows: RemitSave[]): Promise<Ledger>;
   notices(month: string): Promise<Notices>;
@@ -133,6 +148,11 @@ const body = (s: AccidentSave) => ({
 });
 
 export const httpSocialInsuranceApi: SocialInsuranceApi = {
+  details: (month, kind) => call('GET', detailsPath(month, kind)),
+  review: (month, kind, review) => call('PUT', detailsPath(month, kind), review),
+  exportDetails: async (month, kind, ids) => {
+    saveFile(await downloadPost(detailsPath(month, kind, '/export'), ids, 'insurance-details.csv'));
+  },
   notices: (month) => call('GET', `/social-insurance/notices?month=${encodeURIComponent(month)}`),
   deleteNoticeMonth: (month) => call('DELETE', `/social-insurance/notices?month=${encodeURIComponent(month)}`),
   ledger: (month) => call('GET', `/social-insurance/ledger?month=${encodeURIComponent(month)}`),
@@ -204,7 +224,20 @@ export function createMockSocialInsuranceApi(): SocialInsuranceApi {
       ],
     };
   };
+  const reviews = new Map<string, LedgerReview>();
   return {
+    details: async (month, kind) => {
+      const row = ledgerOf(month).rows.find((r) => r.insurance === kind);
+      if (!row) return [];
+      const review = reviews.get(month + kind);
+      return [{ member: { empId: 1, empNo: 'TEST-01', empName: '예시사원', siteCode: 'S01', siteName: '예시 본사' },
+        noticeEmployee: null, noticeEmployer: null, employee: row.employee, employer: row.employer, included: 0,
+        employeeDiff: row.employee, employerDiff: row.employer, settlement: 0, leave: null, direct: false,
+        missingNotice: true, missingPay: false, changed: false, directRuns: 0,
+        status: review?.status ?? 'OPEN', memo: review?.memo ?? null }];
+    },
+    review: async (month, kind, review) => { reviews.set(month + kind, review); },
+    exportDetails: async () => { throw new Error('내려받기는 서버 연결이 필요해요'); },
     ledger: async (month) => ledgerOf(month),
     saveRemits: async (month, rows) => {
       for (const r of rows) {

@@ -107,7 +107,7 @@ public class InsuranceOverviewController {
         return "INDUSTRIAL_ACCIDENT".equals(kind) ? "산재보험" : SocialInsuranceCalculator.Kind.valueOf(kind).label();
     }
 
-    private static ResponseEntity<byte[]> file(String name, StringBuilder csv) {
+    static ResponseEntity<byte[]> file(String name, StringBuilder csv) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + name + ".csv")
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
