@@ -81,6 +81,28 @@ class FormAccountChangeTest {
     }
 
     @Test
+    void nextMonthPaymentShiftsAccountAndBlocksCancellationThroughPayDate() {
+        var key = new TenantRrnKeys.DataKey("T1", 1, new byte[32], new byte[32]);
+        when(keys.tenantOf("E01")).thenReturn("T1");
+        when(keys.find("T1", 1)).thenReturn(Optional.of(key));
+        byte[] sealed = crypto.sealData(key.dek(), "form_request:E01:5:7", PayEmpAccountService.digits("00011112222"));
+        var pending = new FormAccountStore.Row("E01", 5, 7, sealed, 1, null, null, null, null);
+        when(requests.lock("E01", 5, 7)).thenReturn(pending, APPLIED);
+        when(requests.latestConfirmed("E01")).thenReturn(YearMonth.from(FROM.minusMonths(1)));
+        when(requests.latestConfirmedPayDate("E01", 5)).thenReturn(FROM.plusDays(9), FROM);
+        LocalDate shifted = FROM.plusMonths(1);
+        var created = new Account(10, 5, "TEST", "*******2222", "가상사원", shifted, null);
+        var input = new AccountRequest("TEST", "00011112222", "가상사원", shifted, null);
+        when(accounts.create("E01", "form-link", 5, input)).thenReturn(created);
+        change.apply(new FormRequestApprovedEvent("E01", 7, 1, "BANK", 3, "PAY_ACCOUNT", 5,
+                Map.of("effectiveFrom", FROM.toString(), "bankCode", "TEST", "holderName", "가상사원")));
+        verify(requests).applied("E01", 7, created, null, true);
+        assertThatThrownBy(() -> change.cancel("E01", 5, 7, "hr"))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("확정");
+        verify(store, never()).delete(anyString(), any(), anyLong());
+    }
+
+    @Test
     void confirmedRunBlocksCancellation() {
         when(requests.lock("E01", 5, 7)).thenReturn(APPLIED);
         when(requests.latestConfirmed("E01")).thenReturn(YearMonth.from(FROM));

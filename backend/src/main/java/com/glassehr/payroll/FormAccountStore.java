@@ -48,6 +48,18 @@ class FormAccountStore {
         return month == null ? null : YearMonth.parse(month, DateTimeFormatter.ofPattern("uuuuMM"));
     }
 
+    // 이체와 같은 차수별 최신 확정본에서 해당 사원이 포함된 마지막 지급일만 본다.
+    LocalDate latestConfirmedPayDate(String enter, long emp) {
+        return jdbc.queryForObject("""
+                SELECT MAX(c.pay_date)
+                  FROM pay_run r JOIN pay_ledger_confirm c ON c.enter_cd = r.enter_cd AND c.run_id = r.run_id
+                  JOIN pay_ledger_emp e ON e.enter_cd = c.enter_cd AND e.run_id = c.run_id AND e.confirm_no = c.confirm_no
+                 WHERE r.enter_cd = ? AND e.emp_id = ? AND r.stage IN ('CONFIRMED','PAID')
+                   AND c.confirm_no = (SELECT MAX(h.confirm_no) FROM pay_ledger_confirm h
+                                        WHERE h.enter_cd = r.enter_cd AND h.run_id = r.run_id)
+                """, LocalDate.class, enter, emp);
+    }
+
     void applied(String enter, long id, Account account, Account prior, boolean shifted) {
         String notice = shifted ? " (급여 마감으로 " + account.effectiveFrom() + "부터 적용)" : null;
         if (jdbc.update("UPDATE form_request SET applied_account_id = ?, applied_from = ?, prior_account_id = ?,"

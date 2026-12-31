@@ -107,12 +107,26 @@ public class FormWithholdingChange {
         List<LocalDate> changes = requests.appliedFroms(enter, emp, self);
         LocalDate last = changes.stream().filter(d -> !d.isAfter(from)).max(LocalDate::compareTo).orElse(null);
         boolean later = changes.stream().anyMatch(d -> d.isAfter(from));
-        if (later || !changeAllowed(last, from)) {
+        List<TaxFamily> history = store.taxFamilies(enter, emp);
+        if (later || !changeAllowed(last, from) || ratioChangedInYear(history, from)) {
             throw PayrollInputException.conflict("같은 과세기간(" + from.getYear() + "년)에 이미 원천징수 비율을 바꿨어요."
                     + " 다음 해부터 다시 신청할 수 있어요");
         }
-        return PayEmpInfoService.on(store.taxFamilies(enter, emp), from).orElseThrow(
+        return PayEmpInfoService.on(history, from).orElseThrow(
                 () -> PayrollInputException.conflict("적용 시작일에 공제대상 가족 수 정보가 없어요. 급여 담당자에게 문의해 주세요"));
+    }
+
+    // 소득세법 시행령 제194조제3항: 급여 정보 직접 등록·가져오기도 포함한다. 조회 순서는 적용 시작일 오름차순이다.
+    private static boolean ratioChangedInYear(List<TaxFamily> history, LocalDate from) {
+        for (int i = 1; i < history.size(); i++) {
+            TaxFamily row = history.get(i);
+            if (!changeAllowed(row.effectiveFrom(), from)
+                    && IncomeTaxCalculator.effectiveRatioPct(row.withholdingRatio())
+                    != IncomeTaxCalculator.effectiveRatioPct(history.get(i - 1).withholdingRatio())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -58,6 +58,13 @@ public class FormAccountChange implements TenantKeyedData {
         return last != null && !month.isAfter(last) ? last.plusMonths(1).atDay(1) : day;
     }
 
+    // 신청 계좌는 종료일이 없으므로 마지막 확정 지급일이 적용 시작일 이상이면 이체 계좌가 바뀐다.
+    private LocalDate accountOpenDate(String enter, long emp, LocalDate requested) {
+        LocalDate from = openDate(enter, requested);
+        LocalDate payDate = requests.latestConfirmedPayDate(enter, emp);
+        return payDate != null && !payDate.isBefore(from) ? YearMonth.from(payDate).plusMonths(1).atDay(1) : from;
+    }
+
     void apply(FormRequestApprovedEvent event) {
         String enter = event.enterCd();
         long emp = event.empId();
@@ -66,7 +73,7 @@ public class FormAccountChange implements TenantKeyedData {
         if (row.appliedId() != null) return;
         info.lockForCreate(enter, emp);
         LocalDate requested = LocalDate.parse((String) event.values().get("effectiveFrom"));
-        LocalDate from = openDate(enter, requested);
+        LocalDate from = accountOpenDate(enter, emp, requested);
         Account prior = PayEmpInfoService.on(store.accounts(enter, emp), from).orElse(null);
         DataKey key = keys.find(keys.tenantOf(enter), row.version()).orElseThrow(
                 () -> PayrollInputException.conflict("신청 계좌의 암호화 키를 찾을 수 없어요"));
@@ -80,7 +87,7 @@ public class FormAccountChange implements TenantKeyedData {
     void cancel(String enter, long emp, long id, String actor) {
         var row = requests.lock(enter, emp, id);
         info.lockForCreate(enter, emp);
-        if (row.appliedId() == null || !row.from().equals(openDate(enter, row.from()))) {
+        if (row.appliedId() == null || !row.from().equals(accountOpenDate(enter, emp, row.from()))) {
             throw PayrollInputException.conflict("확정된 급여 차수에 적용된 지급 계좌는 취소할 수 없어요. 새 변경을 신청해 주세요");
         }
         List<Account> history = store.accounts(enter, emp);

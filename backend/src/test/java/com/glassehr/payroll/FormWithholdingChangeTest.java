@@ -165,6 +165,34 @@ class FormWithholdingChangeTest {
     }
 
     @Test
+    void payrollHistoryWithoutFormBlocksBothSubmissionAndApproval() throws IOException {
+        for (String[] c : rows()) {
+            if (!"N".equals(c[7])) continue;
+            LocalDate last = day(c[5]), from = day(c[1]);
+            int prior = Integer.parseInt(c[3]), requested = Integer.parseInt(c[4]);
+            when(store.taxFamilies("E01", 5L)).thenReturn(List.of(
+                    new TaxFamily(1, 5, 2, 1, requested, last.minusYears(1), last.minusDays(1)),
+                    new TaxFamily(2, 5, 2, 1, prior, last, last),
+                    new TaxFamily(3, 5, 3, 1, prior, last.plusDays(1), null)));
+            when(requests.lock("E01", 5, 7)).thenReturn(new FormWithholdingStore.Row(7, null));
+            assertThatThrownBy(() -> change.check("E01", 5, values(requested, from), day(c[0])))
+                    .isInstanceOf(PayrollInputException.class).hasMessageContaining("같은 과세기간");
+            assertThatThrownBy(() -> change.apply(event(requested, from)))
+                    .isInstanceOf(PayrollInputException.class).hasMessageContaining("같은 과세기간");
+        }
+        verify(info, never()).createTaxFamily(anyString(), anyString(), anyLong(), any());
+    }
+
+    @Test
+    void familyOnlyChangeKeepsStandardRatio() {
+        LocalDate start = LocalDate.of(2026, 1, 1);
+        when(store.taxFamilies("E01", 5L)).thenReturn(List.of(
+                new TaxFamily(1, 5, 2, 1, null, start, start),
+                new TaxFamily(2, 5, 3, 1, 100, start.plusDays(1), null)));
+        change.check("E01", 5, values(80, LocalDate.of(2026, 3, 1)), LocalDate.of(2026, 2, 28));
+    }
+
+    @Test
     void laterChangeInSameYearAlsoBlocks() {
         LocalDate today = LocalDate.of(2027, 1, 10);
         when(requests.appliedFroms("E01", 5L, null)).thenReturn(List.of(LocalDate.of(2027, 6, 1)));
