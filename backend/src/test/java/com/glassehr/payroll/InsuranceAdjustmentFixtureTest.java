@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -60,8 +61,8 @@ class InsuranceAdjustmentFixtureTest {
                     var source = new InsuranceAdjustment(1, 2, "ANNUAL", code, payer, total, schedule, applied, paid);
                     List<PayCalcStore.InsuranceRow> ins = new ArrayList<>();
                     List<PayCalcEngine.Warning> warnings = new ArrayList<>();
-                    var postings = InsuranceAdjustment.apply(List.of(source), month, retiring, noticeMode,
-                            noticeMode ? Map.of(code, new long[]{0, 0}) : Map.of(), ins, warnings);
+                    var postings = InsuranceAdjustment.apply(List.of(source), month, retiring,
+                            noticeMode ? Set.of(code) : Set.of(), ins, warnings);
                     long amount = Long.parseLong(r.get("회차별금액"));
                     String where = entry.getKey() + " " + month + (noticeMode ? " 고지" : " 계산");
                     assertEquals(1, postings.size(), where);

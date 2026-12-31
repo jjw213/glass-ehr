@@ -404,8 +404,11 @@ public class PayCalcService {
             var periods = active.getOrDefault(t.empId(), List.of());
             boolean leaveCase = !periods.isEmpty() || leaves.containsKey(t.empId());
             List<LeaveSettlement.Movement> movements = List.of();
+            var empNotices = notices.getOrDefault(t.empId(), Map.of());
+            Set<String> appliedNotices = Set.of();
             if (noticeMode && !leaveCase) {
-                insRows = noticeRows(t, month, notices.getOrDefault(t.empId(), Map.of()), empLedger, taxWarnings);
+                insRows = noticeRows(t, month, empNotices, empLedger, taxWarnings);
+                appliedNotices = NOTICE_KINDS.stream().filter(empNotices::containsKey).collect(Collectors.toSet());
             } else {
                 insRows = insurances(t, month, insuranceRows.getOrDefault(t.empId(), List.of()), profiles.get(t.empId()),
                         empLedger, insRates, stabilityKey, r.taxable(), keyName, taxWarnings, leaveCase);
@@ -421,18 +424,19 @@ public class PayCalcService {
             if (leaveCase) {
                 var result = LeaveSettlement.calculate(t, month, r.taxable(), periods,
                         balances.getOrDefault(t.empId(), List.of()), insuranceRows.getOrDefault(t.empId(), List.of()),
-                        insRows, notices.getOrDefault(t.empId(), Map.of()), installments == null ? 1 : installments,
+                        insRows, empNotices, installments == null ? 1 : installments,
                         (key, at) -> at.equals(day) ? legalOnly.apply(key)
                                 : legalRates.findEffective(key, at).map(LegalRateRow::rateValue), taxWarnings);
                 insRows = result.rows();
                 movements = result.movements();
+                appliedNotices = result.appliedNotices();
             }
             List<InsuranceAdjustment.Posting> postings = List.of();
             if (adjustments.containsKey(t.empId())) {
                 insRows = new ArrayList<>(insRows);
                 postings = InsuranceAdjustment.apply(adjustments.get(t.empId()), month,
                         t.retireDate() != null && !t.retireDate().isAfter(month.atEndOfMonth()),
-                        noticeMode && !leaveCase, notices.getOrDefault(t.empId(), Map.of()), insRows, taxWarnings);
+                        appliedNotices, insRows, taxWarnings);
             }
             if (!usedOverrides.isEmpty()) {
                 taxWarnings.add(new PayCalcEngine.Warning(null, "RATE_OVERRIDE_USED", "법령 데이터가 없어 회사 임시 기준값으로 계산했어요: "

@@ -165,7 +165,7 @@ public class PayRunStore {
                     JOIN pay_result t ON t.enter_cd=r.enter_cd AND t.run_id=r.run_id
                     JOIN pay_ins_installment_plan p ON p.enter_cd=t.enter_cd AND p.emp_id=t.emp_id
                          AND p.due_month=TO_DATE(r.pay_month||'01','YYYYMMDD') AND p.source_kind IN ('GENERAL','ANNUAL')
-                    WHERE r.enter_cd=? AND r.pay_month=? AND r.run_kind='REGULAR'
+                    WHERE r.enter_cd=? AND r.pay_month=? AND r.run_kind='REGULAR' AND r.calc_mode='INTERNAL'
                       AND NOT EXISTS (SELECT 1 FROM pay_ins_settlement s WHERE s.enter_cd=r.enter_cd AND s.run_id=r.run_id
                           AND s.source_kind=p.source_kind AND s.source_id=p.source_id AND s.installment_no=p.installment_no)
                     """, Integer.class, enterCd, month.format(YYYYMM));

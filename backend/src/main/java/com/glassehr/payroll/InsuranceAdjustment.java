@@ -5,7 +5,7 @@ import com.glassehr.payroll.PayCalcStore.InsuranceRow;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 
 /** 공단이 확정한 금액만 전기한다. 분납 자격·회차·끝수나 퇴직 시 일괄 징수액을 추정하지 않는다. */
 record InsuranceAdjustment(long id, long empId, String kind, String insurance, String payer,
@@ -32,7 +32,7 @@ record InsuranceAdjustment(long id, long empId, String kind, String insurance, S
     }
 
     static List<Posting> apply(List<InsuranceAdjustment> sources, YearMonth month, boolean retiring,
-            boolean noticeMode, Map<String, long[]> notices, List<InsuranceRow> rows, List<Warning> warnings) {
+            Set<String> appliedNotices, List<InsuranceRow> rows, List<Warning> warnings) {
         List<Posting> postings = new ArrayList<>();
         for (var source : sources) {
             var next = source.plan.get(source.paidCount);
@@ -40,8 +40,7 @@ record InsuranceAdjustment(long id, long empId, String kind, String insurance, S
             boolean employee = source.payer.equals("EMPLOYEE");
             long remaining = source.amount - source.applied;
             if (month.equals(next.month)) {
-                boolean inNotice = noticeMode && notices.containsKey(code);
-                if (next.included && !inNotice) {
+                if (next.included && !appliedNotices.contains(code)) {
                     throw PayrollInputException.conflict("고지 포함 정산의 공단 고지 적용 여부를 확인해 주세요. 원본 #" + source.id);
                 }
                 long add = next.included ? 0 : next.amount;

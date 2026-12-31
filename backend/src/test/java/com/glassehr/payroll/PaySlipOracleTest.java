@@ -99,6 +99,25 @@ class PaySlipOracleTest {
     @Autowired private InsuranceAdjustmentImport adjustmentImport;
 
     @Test
+    void 정산_일정_누락은_내부_계산_확정만_막는다() {
+        var month = java.time.YearMonth.of(2099, 3);
+        var store = new PayRunStore(jdbc);
+        store.syncRegularStage(ENTER, month, "CALCULATED", "it-pay");
+        adjustmentImport.apply(ENTER, new InsuranceAdjustmentImport.Item("IT-504", "ANNUAL", empId, "209903",
+                LocalDate.of(2098,1,1), LocalDate.of(2098,12,31), "HEALTH", "EMPLOYEE",
+                250, "2099-03:250"), user(null).toActor());
+        jdbc.update("INSERT INTO pay_run_target (enter_cd,run_id,emp_id,hire_date) VALUES (?,?,?,DATE '1903-01-01')",
+                ENTER, runId, empId);
+        jdbc.update("INSERT INTO pay_result (enter_cd,run_id,emp_id,gross,taxable,nontax,calc_version,calculated_by)"
+                + " VALUES (?,?,?,0,0,0,1,'it-pay')", ENTER, runId, empId);
+
+        assertThatThrownBy(() -> store.checkSettlementOrder(ENTER, month, true))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("반영되지 않은 보험 정산 일정");
+        jdbc.update("UPDATE pay_run SET calc_mode='EXTERNAL' WHERE enter_cd=? AND run_id=?", ENTER, runId);
+        store.checkSettlementOrder(ENTER, month, true);
+    }
+
+    @Test
     void 확정일정_재업로드와_부분반영_재계산_취소() {
         var month = java.time.YearMonth.of(2099, 3);
         var calc = new PayCalcStore(jdbc);
