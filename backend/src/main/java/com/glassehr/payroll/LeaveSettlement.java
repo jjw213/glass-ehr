@@ -124,7 +124,10 @@ final class LeaveSettlement {
                             count = 0;
                             scheduled = 0;
                         }
-                    } else if (returned && pay > 0) {
+                    } else if (returned && pay <= 0) {
+                        // 과세 급여가 없어도 고지로 실제 공제하는 근로자 정산분은 잔액에서 차감한다.
+                        if (worker) applied = Math.min(balance, included);
+                    } else if (returned) {
                         if (count == 0) {
                             if (kind == Kind.HEALTH && worker && requested > 1 && leave.requestDate() != null
                                     && !leave.requestDate().isAfter(month.atEndOfMonth())) {
