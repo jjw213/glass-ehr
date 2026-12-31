@@ -42,7 +42,7 @@ type KindFilter = typeof KIND_FILTER[number];
 const blank = (): PayItemSave => ({
   itemCode: '', itemName: '', itemKind: 'PAY', taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false,
   averageWage: false, use: true, effectiveFrom: seoulToday(), effectiveTo: null,
-  calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false,
+  calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false, payDuringLeave: false,
 });
 const METHODS = Object.keys(CALC_METHOD_LABEL) as CalcMethod[];
 const PREMIUMS = Object.keys(PREMIUM_LABEL) as PremiumKind[];
@@ -91,13 +91,14 @@ export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelet
 
   const set = (patch: Partial<PayItemSave>) => setEditing((e) => (e ? { ...e, form: { ...e.form, ...patch } } : e));
   const setKind = (k: ItemKind) => set(k === 'DEDUCT'
-    ? { itemKind: k, taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false, averageWage: false,
-      calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false }
+    ? { itemKind: k, carryPriority: 1, carryCount: 1, taxType: 'TAXABLE', nontaxKind: null, insurance: false, ordinaryWage: false, averageWage: false,
+      calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false, payDuringLeave: false }
     : { itemKind: k });
   // 계산 방식을 바꾸면 그 방식에 맞지 않는 칸을 비운다(서버 PayItemService 검사와 같은 기준).
   const setMethod = (m: CalcMethod) => set({
     calcMethod: m, formula: m === 'FORMULA' ? editing?.form.formula ?? '' : null,
     premiumKind: m === 'PREMIUM' ? editing?.form.premiumKind ?? null : null,
+    payDuringLeave: m === 'INPUT' || m === 'PREMIUM' ? false : editing?.form.payDuringLeave ?? false,
     prorate: m === 'INPUT' || m === 'PREMIUM' ? false : editing?.form.prorate ?? false,
     ...(m === 'PREMIUM' ? { ordinaryWage: false } : {}),
   });
@@ -170,6 +171,8 @@ export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelet
                         <td data-label="계산">
                           {CALC_METHOD_LABEL[i.calcMethod]}
                           {i.premiumKind && <span className="muted sm"> {PREMIUM_LABEL[i.premiumKind]}</span>}
+                          {i.itemKind === 'DEDUCT' && <span className="muted sm"> · {i.carryPriority === 0 ? '이월 불가' : `공제 ${i.carryPriority ?? 1}순위 · ${i.carryCount ?? 1}회 회수`}</span>}
+                          {i.payDuringLeave && <span className="muted sm"> · 휴직 중 지급</span>}
                           {i.prorate && <span className="muted sm"> · 일할</span>}
                         </td>
                         <td data-label="과세">
@@ -283,13 +286,26 @@ export function PayItemManager({ api, bonusApi, toast, canWrite = true, canDelet
                   </label>
                 )}
                 {f.calcMethod !== 'INPUT' && f.calcMethod !== 'PREMIUM' && (
-                  <ToggleLine checked={f.prorate} onChange={(v) => set({ prorate: v })} label="중도 입·퇴사·무급 휴직 일할" />
+                  <>
+                    <ToggleLine checked={f.prorate} onChange={(v) => set({ prorate: v })} label="중도 입·퇴사 일할" />
+                    <ToggleLine checked={f.payDuringLeave} onChange={(v) => set({ payDuringLeave: v })} label="휴직 중 지급" />
+                    <p className="muted sm">휴직 중 지급을 끄면 무급 휴직 일수만큼 월 지급액을 줄여요.</p>
+                  </>
                 )}
                 <p className="muted sm">가산수당은 원장의 분 × 통상시급 × 법정 가산율로 계산해요. 원장 금액·가산수당은 그 달 원장에 입력이 없으면 0으로 보고 계산 결과의 확인 사항에 남겨요. 원장 금액 항목은 상여 규칙 탭에서 지급월·지급률을 정할 수 있어요.</p>
               </>
             )}
             {deduct && (
               <>
+                <ToggleLine label="부족액 이월 허용" checked={f.carryPriority !== 0}
+                  onChange={v => set({ carryPriority: v ? 1 : 0 })} />
+                {f.carryPriority !== 0 && <>
+                  <p className="muted sm">세금·보험료를 먼저 공제해요. 일반 공제는 순위 숫자가 작을수록 먼저 공제하고, 같으면 항목 코드순이에요.</p>
+                  <label className="field">공제 순위<input type="number" className="input" min={1} max={99999}
+                    value={f.carryPriority ?? 1} onChange={e => set({ carryPriority: Math.max(1, Number(e.target.value)) })} /></label>
+                  <label className="field">회수 횟수 (1회는 일시 회수)<input type="number" className="input" min={1} max={99999}
+                    value={f.carryCount ?? 1} onChange={e => set({ carryCount: Math.max(1, Number(e.target.value)) })} /></label>
+                </>}
                 <label className="field">
                   <span className="field__label">계산 방식</span>
                   <select className="input" value={f.calcMethod} onChange={(e) => setMethod(e.target.value as CalcMethod)} aria-label="공제 계산 방식">

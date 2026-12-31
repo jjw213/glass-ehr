@@ -17,6 +17,9 @@ describe('휴직 처리 입력 검사', () => {
     expect(validateLeave({ ...blankLeave('2026-10-01'), endDate: '2026-09-30' })).toContain('종료일');
     expect(validateLeave({ ...blankLeave('2026-10-01'), insurance: 'EMPLOYMENT', reduction: true })).toContain('건강보험');
     expect(validateLeave({ ...blankLeave('2026-10-01'), insurance: 'HEALTH', reduction: true })).toBeNull();
+    const request = { ...blankLeave('2026-10-01'), insurance: 'HEALTH' as const, endDate: '2026-11-30' };
+    expect(validateLeave({ ...request, installmentRequestDate: '2026-11-30' })).toContain('분납 신청일');
+    expect(validateLeave({ ...request, installmentRequestDate: '2026-12-01' })).toBeNull();
   });
 });
 

@@ -152,6 +152,12 @@ public class PayEmpAccountService implements TenantKeyedData {
     public Batch reencrypt(String tenantId, TenantRrnKeys keyStore, TenantRrnKeys.DataKey current, long after,
             int limit) {
         List<Cipher> rows = store.lockAccountsNotOnForTenant(tenantId, current.version(), after, limit);
+        return rekey(rows, tenantId, keyStore, current, after, crypto, (c, bytes) ->
+                store.rekeyAccount(c.enterCd(), c.id(), bytes, current.version()));
+    }
+
+    static Batch rekey(List<Cipher> rows, String tenantId, TenantRrnKeys keyStore, TenantRrnKeys.DataKey current,
+            long after, RrnCrypto crypto, java.util.function.BiConsumer<Cipher, byte[]> update) {
         long last = after;
         int failed = 0;
         for (Cipher c : rows) {
@@ -161,7 +167,7 @@ public class PayEmpAccountService implements TenantKeyedData {
                         () -> new RrnCrypto.KeyNotConfiguredException("옛 키 없음"));
                 String ctx = context(c.enterCd(), c.empId());
                 byte[] plain = crypto.openData(old.dek(), ctx, c.sealed());
-                store.rekeyAccount(c.enterCd(), c.id(), crypto.sealData(current.dek(), ctx, plain), current.version());
+                update.accept(c, crypto.sealData(current.dek(), ctx, plain));
             } catch (RuntimeException e) {
                 // 옛 키로 계속 읽히도록 그대로 둔다(남은 행이 있으면 옛 키를 파기하지 않는다). 번호·키 값은 남기지 않는다.
                 failed++;

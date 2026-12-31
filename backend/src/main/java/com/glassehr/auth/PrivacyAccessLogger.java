@@ -50,6 +50,16 @@ public class PrivacyAccessLogger {
                 LocalDateTime.now(clock)).withReason(reason, targetPunchId));
     }
 
+    /** 지급 계좌 원문 파일은 다운로드 목적도 함께 기록한다. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void logTransfer(AuthUser user, List<Long> ids, String reason, String path) {
+        LocalDateTime now = LocalDateTime.now(clock);
+        for (Long id : ids) {
+            logs.save(row(user, id, PrivacyAccessLog.Item.PAY_ACCOUNT, PrivacyAccessLog.Action.DOWNLOAD,
+                    PrivacyAccessLog.Result.SUCCESS, path, now).withReason(reason, null));
+        }
+    }
+
     /** 다운로드처럼 대상이 여럿이면 대상마다 한 행(같은 시각). */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void logEach(AuthUser user, List<Long> targetEmpIds, PrivacyAccessLog.Item item,

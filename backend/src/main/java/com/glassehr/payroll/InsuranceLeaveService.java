@@ -43,7 +43,11 @@ public class InsuranceLeaveService {
 
     /** 등록·수정 요청. endDate 포함, 없으면 계속. reduction 은 건강보험만. */
     public record LeaveRequest(String insurance, String leaveKind, LocalDate startDate, LocalDate endDate,
-            LocalDate reportDate, Boolean reduction, String memo) {
+            LocalDate reportDate, Boolean reduction, String memo, LocalDate installmentRequestDate) {
+        public LeaveRequest(String insurance, String leaveKind, LocalDate startDate, LocalDate endDate,
+                LocalDate reportDate, Boolean reduction, String memo) {
+            this(insurance, leaveKind, startDate, endDate, reportDate, reduction, memo, null);
+        }
     }
 
     /** 신고일 일괄 입력. */
@@ -106,7 +110,9 @@ public class InsuranceLeaveService {
         Row r = valid(new Row(0L, empId, null, null, null, null, null, null, null, null, false, "ACTIVE", null, null,
                 null, false, null), req);
         noOverlap(enterCd, r);
-        return store.insert(enterCd, r, actor);
+        long id = store.insert(enterCd, r, actor);
+        if (req.installmentRequestDate() != null) store.requestDate(enterCd, id, req.installmentRequestDate());
+        return id;
     }
 
     /** 가져오기 미리보기 검사(저장하지 않음). 오류 문구를 돌려주고 없으면 null. */
@@ -137,6 +143,9 @@ public class InsuranceLeaveService {
         Row r = valid(base, req);
         noOverlap(enterCd, r);
         store.update(enterCd, r, user.loginId());
+        if (!java.util.Objects.equals(cur.installmentRequestDate(), req.installmentRequestDate())) {
+            store.requestDate(enterCd, id, req.installmentRequestDate());
+        }
         return store.find(enterCd, id).orElseThrow();
     }
 
@@ -307,6 +316,10 @@ public class InsuranceLeaveService {
         String kind = blankToNull(r.leaveKind());
         if (kind != null && kind.length() > KIND_MAX) {
             throw PayrollInputException.badRequest("휴직 유형은 " + KIND_MAX + "자까지 넣을 수 있어요");
+        }
+        if (r.installmentRequestDate() != null && (!"HEALTH".equals(r.insurance()) || r.endDate() == null
+                || !r.installmentRequestDate().isAfter(r.endDate()))) {
+            throw PayrollInputException.badRequest("분납 신청일은 건강보험 휴직 종료 후 날짜로 입력해 주세요");
         }
         return new Row(base.leaveId(), base.empId(), base.empNo(), base.empName(), r.insurance(), kind, r.startDate(),
                 r.endDate(), base.plannedEndDate(), r.reportDate(), reduction, base.status(), memo, base.sourceApptId(),

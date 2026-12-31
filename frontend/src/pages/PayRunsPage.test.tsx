@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, createMockPayRunApi, monthEnd, validatePayRun, autoRunName, type PayRunSave } from '../api/payRuns';
 import { createMockPayExtResultApi } from '../api/payExtResults';
 import { payslipApi, type SlipStatus } from '../api/payslips';
+import { payTransfers, type TransferView } from '../api/payTransfers';
 import { navGroupsFor } from '../nav';
 import { ReadOnlyCtx } from '../state/readOnly';
 import { PayRunManager } from './PayRunsPage';
@@ -51,6 +52,48 @@ describe('PayRunManager', () => {
   let root: Root;
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+
+  it.each(['day', 'night'])('390px %s 은행이체 옵션·담당자 제외·계좌 가림과 생성 이력', async (theme) => {
+    host.className = `theme ${theme}`;
+    host.style.width = '390px';
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save({ runKind: 'BONUS' }));
+    await api.advance(run.runId, 'INPUT');
+    await api.advance(run.runId, 'CALCULATED');
+    const preview = vi.spyOn(payTransfers, 'preview').mockImplementation(async (_, ids): Promise<TransferView> => ({
+      confirmNo: 1, payDate: '2099-03-25', revision: 'test', netTotal: 1200,
+      sentTotal: ids.length ? 0 : 1200, excludedTotal: ids.length ? 1200 : 0,
+      byReason: ids.length ? { '담당자 제외': 1200 } : {},
+      rows: [{ empId: 7, empNo: 'EX7', empName: '예시', bank: 'FAKE', masked: '****0000', holder: '예시',
+        net: 1200, reason: ids.length ? '담당자 제외' : null, warnings: ['같은 계좌 중복'] }],
+      history: [{ generation: 2, confirmNo: 1, createdAt: '2099-03-25T10:00:00', createdBy: 'tester',
+        fileHash: 'a'.repeat(64), sentCount: 1, excludedCount: 0, sentTotal: 1200, excludedTotal: 0, netTotal: 1200 }],
+    }));
+    const render = (enabled: boolean) => root.render(<PayRunManager api={api} bankTransfer={enabled} toast={vi.fn()} today="2099-03-10" />);
+    try {
+      await act(async () => render(false));
+      await act(async () => button(rows(host)[0], '열기')!.click());
+      expect(button(host, '은행이체')).toBeUndefined();
+      await act(async () => render(true));
+      await act(async () => button(host, '은행이체')!.click());
+      expect(host.querySelector('.table-wrap .table--cards[aria-label="은행이체 대상"]')?.textContent).toContain('****0000');
+      expect(host.textContent).toContain('같은 계좌 중복');
+      expect(button(host, '공통 엑셀 내려받기')!.disabled).toBe(true);
+      await act(async () => setValue(field(host, '다운로드 사유'), '시험 이체'));
+      expect(button(host, '공통 엑셀 내려받기')!.disabled).toBe(false);
+      await act(async () => host.querySelector<HTMLInputElement>('[aria-label="EX7 담당자 제외"]')!.click());
+      expect(preview).toHaveBeenLastCalledWith(run.runId, [7]);
+      expect(host.textContent).toContain('제외 1건 1,200원');
+      await act(async () => button(host, '생성 이력')!.click());
+      expect(host.textContent).toContain('2차 생성');
+      expect(host.textContent).toContain('SHA-256 ' + 'a'.repeat(64));
+      await act(async () => render(false));
+      expect(host.textContent).not.toContain('SHA-256');
+    } finally {
+      preview.mockRestore();
+    }
+  });
 
   it('읽기 전용에서는 설정·차수 상세 없이 대장과 ZIP만 연다', async () => {
     const api = createMockPayRunApi();
@@ -304,6 +347,36 @@ describe('PayRunManager', () => {
     await flush();
     expect(button(host, '다시 계산')).toBeUndefined();
     expect(button(host, '지급 항목 계산')).toBeUndefined();
+  });
+
+  it.each(['day', 'night'])('390px %s 부족액 이월 후 결과와 점검을 갱신한다', async theme => {
+    host.className = `theme ${theme}`;
+    host.style.width = '390px';
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    const calc = await api.calculate(run.runId);
+    const emp = calc.results[0];
+    Object.assign(emp, { gross: 0, incomeTax: 0, localTax: 0, insurances: [],
+      deductions: [{ itemCode: 'A', itemName: '공제', amount: 1200, basis: '원장' }] });
+    api.results = async () => structuredClone(calc);
+    api.defer = vi.fn(async () => {
+      emp.deductions = [];
+      emp.carryBalance = 1200;
+      return [{ code: 'NO_ACCOUNT', level: 'WARN' as const, message: '다시 점검한 결과' }];
+    });
+    const detail = vi.spyOn(api, 'detail');
+    await act(async () => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    await act(async () => button(host, '계산 결과')!.click());
+    detail.mockClear();
+    await act(async () => button(host, '부족액 이월')!.click());
+    expect(api.defer).toHaveBeenCalledWith(run.runId, emp.empId, calc.calcVersion);
+    expect(detail).toHaveBeenCalledWith(run.runId);
+    expect(host.textContent).toContain('공제 이월 잔액 1,200원');
+    expect(button(host, '부족액 이월')).toBeUndefined();
+    await act(async () => button(host, '점검')!.click());
+    expect(host.textContent).toContain('다시 점검한 결과');
   });
 
   it('계산 결과 탭에서 명단을 다시 불러오면 지워진 이전 계산 결과를 계속 보이지 않는다', async () => {

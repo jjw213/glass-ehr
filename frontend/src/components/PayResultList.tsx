@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { Badge } from './ui';
+import { Actions, Badge } from './ui';
 import { INSURANCE_LABEL, netPay, type CalcEmpResult } from '../api/payRuns';
 
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
@@ -10,7 +10,7 @@ interface Who { empId: number; name: string | null; empNo: string | null }
  * 4대보험·공제 항목)·회사 부담·경고를 보이고 다시 누르면 접는다. 여러 사원을 함께 펼칠 수 있다.
  * 공제 합계 = 소득세 + 지방소득세 + 4대보험 근로자 공제 + 공제 항목. 세액을 계산하지 못한 사원은 '세액 미계산'으로 표시하고 0으로 센다.
  */
-export function PayResultList({ results, targets, showNotes }: { results: CalcEmpResult[]; targets: Who[]; showNotes: boolean }) {
+export function PayResultList({ results, targets, showNotes, onDefer, busy }: { onDefer?: (empId: number) => void; busy?: boolean; results: CalcEmpResult[]; targets: Who[]; showNotes: boolean }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set());
   const toggle = (empId: number) => setOpen((cur) => {
     const next = new Set(cur);
@@ -23,6 +23,9 @@ export function PayResultList({ results, targets, showNotes }: { results: CalcEm
     { gross: 0, ded: 0, net: 0 });
   return (
     <>
+      {onDefer && results.some(r => netPay(r).net < 0) && <p className="muted sm">
+        근로기준법 제43조에 따라 법령 또는 단체협약에 공제 근거가 있는지 확인해 주세요. 이월액은 다음 정기 급여부터 자동 회수해요.
+      </p>}
       <div className="table-wrap">
         <table className="code-table table--cards" aria-label="계산 결과">
           <thead><tr><th>사원</th><th>지급 합계</th><th>공제 합계</th><th>실지급액</th><th>경고</th><th /></tr></thead>
@@ -35,15 +38,22 @@ export function PayResultList({ results, targets, showNotes }: { results: CalcEm
               return (
                 <Fragment key={r.empId}>
                 <tr>
-                  <td className="table__main">{nameOf(r.empId)} <span className="muted sm">{who(r.empId)?.empNo ?? ''}</span></td>
+                  <td className="table__main">{nameOf(r.empId)} <span className="muted sm">{who(r.empId)?.empNo ?? ''}</span>
+                    {r.warnings.some((w) => w.code === 'UNPAID_LEAVE_MONTH') && <> <Badge>휴직(무급)</Badge></>}
+                  </td>
                   <td data-label="지급 합계">{won(r.gross)}</td>
                   <td data-label="공제 합계">{won(n.deduction)}{n.taxMissing && <> <Badge tone="amber">세액 미계산</Badge></>}</td>
-                  <td data-label="실지급액"><strong>{won(n.net)}</strong></td>
+                  <td data-label="실지급액"><strong>{won(n.net)}</strong>
+                    {!!r.carryBalance && <div className="muted sm">공제 이월 잔액 {won(r.carryBalance)}</div>}
+                  </td>
                   <td data-label="경고">{warns > 0 ? <Badge tone="amber">경고 {warns}</Badge> : '—'}{showNotes && notes > 0 && <> <Badge>확인 {notes}</Badge></>}</td>
                   <td className="btn-row code-table__actions">
+                    <Actions primary={onDefer && n.net < 0 && <button type="button" className="btn btn--primary" disabled={busy}
+                      onClick={() => onDefer(r.empId)}>부족액 이월</button>}>
                     <button type="button" className="glass pill" aria-expanded={expanded} onClick={() => toggle(r.empId)}>
                       {expanded ? '접기' : '상세'}
                     </button>
+                    </Actions>
                   </td>
                 </tr>
                 {expanded && (

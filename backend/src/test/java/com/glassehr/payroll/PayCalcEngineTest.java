@@ -86,14 +86,28 @@ class PayCalcEngineTest {
     }
 
     @Test
-    void 무급휴직_일수를_빼고_일할_대상_아닌_항목은_전액() {
+    void 무급휴직_일수를_빼고_휴직중_지급_항목은_전액() {
         Proration pr = Proration.calendarDays(YearMonth.of(2026, 6), null, null, 10);
-        Item fixed = new Item("TEAM", "직책수당", CalcMethod.FIXED, null, null, false, "TAXABLE", null, false);
+        Item fixed = new Item("TEAM", "직책수당", CalcMethod.FIXED, null, null, false, "TAXABLE", null, false, true);
         EmpInput in = new EmpInput(1L, 3_000_000L, "월급", Map.of("TEAM", 200_000L), Map.of(), pr, null);
         Result r = PayCalcEngine.calculate(List.of(wage(true), fixed), in, RATES, Map.of());
         assertThat(line(r, "BASE").amount()).isEqualTo(2_000_000);
         assertThat(line(r, "TEAM").amount()).isEqualTo(200_000);
         assertThat(r.gross()).isEqualTo(2_200_000);
+    }
+
+    @Test
+    void 입사와_휴직을_구분하고_계산식은_한번만_일할한다() {
+        Proration pr = Proration.calendarDays(YearMonth.of(2026, 11), LocalDate.of(2026, 11, 6), null, 10);
+        Item fixed = new Item("TEAM", "직책수당", CalcMethod.FIXED, null, null, false, "TAXABLE", null, false);
+        Item formula = new Item("EXTRA", "추가", CalcMethod.FORMULA, "ITEM_TEAM", null, false, "TAXABLE", null, false);
+        Item paid = new Item("PAID", "유지", CalcMethod.WAGE, null, null, false, "TAXABLE", null, true, true);
+        EmpInput in = new EmpInput(1L, 3_000_000L, "월급", Map.of("TEAM", 300_000L), Map.of(), pr, null);
+        Result r = PayCalcEngine.calculate(List.of(wage(true), fixed, formula, paid), in, RATES, Map.of());
+        assertThat(line(r, "BASE").amount()).isEqualTo(1_500_000);
+        assertThat(line(r, "TEAM").amount()).isEqualTo(200_000);
+        assertThat(line(r, "EXTRA").amount()).isEqualTo(200_000);
+        assertThat(line(r, "PAID").amount()).isEqualTo(2_500_000);
     }
 
     @Test

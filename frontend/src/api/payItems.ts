@@ -15,7 +15,8 @@ export interface PayItem {
   payItemId: number; itemCode: string; itemName: string; itemKind: ItemKind; taxType: TaxType; nontaxKind: string | null;
   insurance: boolean; ordinaryWage: boolean; averageWage: boolean; use: boolean; effectiveFrom: string; effectiveTo: string | null;
   /** 지급 항목 계산 방식(#417, 서버 PayCalcEngine.CalcMethod). 공제는 INPUT 만. */
-  calcMethod: CalcMethod; formula: string | null; premiumKind: PremiumKind | null; prorate: boolean;
+  carryPriority?: number; carryCount?: number;
+  calcMethod: CalcMethod; formula: string | null; premiumKind: PremiumKind | null; prorate: boolean; payDuringLeave: boolean;
 }
 
 export type CalcMethod = 'WAGE' | 'FIXED' | 'INPUT' | 'FORMULA' | 'PREMIUM';
@@ -119,10 +120,10 @@ export function createMockPayItemApi(): PayItemApi {
   const items: PayItem[] = [
     { payItemId: 1, itemCode: 'BASE_PAY', itemName: '기본급', itemKind: 'PAY', taxType: 'TAXABLE', nontaxKind: null, insurance: true,
       ordinaryWage: true, averageWage: true, use: true, effectiveFrom: '2099-01-01', effectiveTo: null,
-      calcMethod: 'WAGE', formula: null, premiumKind: null, prorate: true },
+      calcMethod: 'WAGE', formula: null, premiumKind: null, prorate: true, payDuringLeave: false },
     { payItemId: 2, itemCode: 'UNION_FEE', itemName: '노조회비', itemKind: 'DEDUCT', taxType: 'TAXABLE', nontaxKind: null, insurance: false,
       ordinaryWage: false, averageWage: false, use: true, effectiveFrom: '2099-01-01', effectiveTo: null,
-      calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false },
+      calcMethod: 'INPUT', formula: null, premiumKind: null, prorate: false, payDuringLeave: false },
   ];
   const kinds: NontaxKind[] = [
     { kindCode: 'DEMO_NONTAX', kindName: '데모 비과세 종류', legalBasis: '데모(법령 데이터 시드 전)', limitPeriod: 'MONTH',

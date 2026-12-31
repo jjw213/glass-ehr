@@ -87,7 +87,7 @@ class SensitivePurgesPlanTest {
 
     @Test
     void 지우는_칸_목록은_급여_지급_계좌만이고_급여대장_임금_이력은_넣지_않는다() {
-        assertThat(SensitiveFields.ALL).extracting(SensitiveFields::table).containsExactly("pay_emp_account");
+        assertThat(SensitiveFields.ALL).extracting(SensitiveFields::table).containsExactly("pay_emp_account", "pay_transfer_account");
         assertThat(SensitiveFields.modules()).containsExactly(TenantModules.PAYROLL);
         assertThat(SensitiveFields.of(TenantModules.ATTENDANCE)).isEmpty();
         // 표 이름은 SQL 에 그대로 들어가므로 식별자 형식만

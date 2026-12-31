@@ -34,6 +34,9 @@ class SocialInsuranceAdminOracleTest {
     private InsuranceLedgerService ledger;
 
     @Autowired
+    private InsuranceReconciliation reconciliation;
+
+    @Autowired
     private InsuranceLedgerStore ledgerStore;
 
     @Autowired
@@ -117,11 +120,38 @@ class SocialInsuranceAdminOracleTest {
                     + "settle_amount,employee_amount,employer_amount,basis_text)"
                     + " VALUES ('C001',?,?,'HEALTH',0,100,-20,80,120,'예시')", run, emp);
         }
+        var month = java.time.YearMonth.of(2090, 2);
+        notices.upsert("C001", month, emp, "HEALTH", 200, 240, "it");
+        notices.upsert("C001", month, emp, "HEALTH", 180, 240, "it");
+        reconciliation.save(user, month, "HEALTH", new InsuranceReconciliation.Review(emp, "DONE", "확인"));
+        var detail = reconciliation.rows("C001", month, "HEALTH");
+        assertThat(detail).singleElement().satisfies(row -> {
+            assertThat(row.employee()).isEqualTo(160);
+            assertThat(row.settlement()).isEqualTo(-40);
+            assertThat(row.noticeEmployee()).isEqualTo(180);
+            assertThat(row.employeeDiff()).isEqualTo(-20);
+            assertThat(row.employerDiff()).isZero();
+            assertThat(row.status()).isEqualTo("DONE");
+        });
+        assertThat(reconciliation.rows("C002", month, "HEALTH")).isEmpty();
         var rows = ledgerStore.premiums("C001", emp);
         assertThat(rows).extracting(InsuranceLedgerStore.Premium::runSeq).containsExactly(1, 2);
         assertThat(rows).allMatch(p -> p.month().equals("2090-02") && p.employee() == 80
                 && p.employer() == 120 && p.settlement() == -20);
         assertThat(ledgerStore.premiums("C002", emp)).isEmpty();
+
+        // 월말 자격이 있어도 취득월 미부과로 계산된 보험은 고지가 없어도 정상이다.
+        jdbc.update("INSERT INTO pay_emp_insurance (enter_cd,emp_id,insurance,status,event_date,effective_from,created_by)"
+                + " VALUES ('C001',?,'NATIONAL_PENSION','ACQUIRED',DATE '2090-02-10',DATE '2090-02-10','it')", emp);
+        jdbc.update("INSERT INTO pay_result_insurance (enter_cd,run_id,emp_id,insurance,base_applied,premium,"
+                + "settle_amount,employee_amount,employer_amount,exempt_yn,basis_text)"
+                + " VALUES ('C001',?,?,'NATIONAL_PENSION',0,0,0,0,0,'N','취득월 미부과(10일 취득)')", rows.get(0).runId(), emp);
+        assertThat(reconciliation.rows("C001", month, "NATIONAL_PENSION")).singleElement()
+                .satisfies(row -> assertThat(row.missingNotice()).isFalse());
+
+        // 자격 이력만으로도 퇴직자가 조회되므로 앞선 미부과 검증용 자격 한 건을 정리한다.
+        assertThat(jdbc.update("DELETE FROM pay_emp_insurance WHERE enter_cd = 'C001' AND emp_id = ?"
+                + " AND insurance = 'NATIONAL_PENSION' AND effective_from = DATE '2090-02-10'", emp)).isEqualTo(1);
 
         // 자격 등록 없이 보험료 결과만 있는 퇴직자도 통합 현황에서 한 번만 보여야 한다.
         jdbc.update("UPDATE employee SET retire_date = DATE '2090-02-28', retire_reason_code = 'VOLUNTARY',"

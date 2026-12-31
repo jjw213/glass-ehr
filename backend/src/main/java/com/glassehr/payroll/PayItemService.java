@@ -57,7 +57,21 @@ public class PayItemService {
     /** 저장 요청. 과세 구분이 비어 있으면 과세. 수정에서는 itemCode 를 보지 않는다(코드는 바꿀 수 없다). */
     public record SaveRequest(String itemCode, String itemName, String itemKind, String taxType, String nontaxKind,
             Boolean insurance, Boolean ordinaryWage, Boolean averageWage, Boolean use, LocalDate effectiveFrom,
+            LocalDate effectiveTo, String calcMethod, String formula, String premiumKind, Boolean prorate, Boolean payDuringLeave,
+            Integer carryPriority, Integer carryCount) {
+        public SaveRequest(String itemCode, String itemName, String itemKind, String taxType, String nontaxKind,
+            Boolean insurance, Boolean ordinaryWage, Boolean averageWage, Boolean use, LocalDate effectiveFrom,
+            LocalDate effectiveTo, String calcMethod, String formula, String premiumKind, Boolean prorate, Boolean payDuringLeave) {
+            this(itemCode, itemName, itemKind, taxType, nontaxKind, insurance, ordinaryWage, averageWage, use,
+                    effectiveFrom, effectiveTo, calcMethod, formula, premiumKind, prorate, payDuringLeave, 1, 1);
+        }
+
+        public SaveRequest(String itemCode, String itemName, String itemKind, String taxType, String nontaxKind,
+            Boolean insurance, Boolean ordinaryWage, Boolean averageWage, Boolean use, LocalDate effectiveFrom,
             LocalDate effectiveTo, String calcMethod, String formula, String premiumKind, Boolean prorate) {
+            this(itemCode, itemName, itemKind, taxType, nontaxKind, insurance, ordinaryWage, averageWage, use,
+                    effectiveFrom, effectiveTo, calcMethod, formula, premiumKind, prorate, false);
+        }
 
         /** 계산 방식 없이 보내는 요청(원장 금액 INPUT). */
         public SaveRequest(String itemCode, String itemName, String itemKind, String taxType, String nontaxKind,
@@ -292,8 +306,18 @@ public class PayItemService {
         if (prorate && (cm == PayCalcEngine.CalcMethod.INPUT || cm == PayCalcEngine.CalcMethod.PREMIUM)) {
             throw PayrollInputException.badRequest("원장 금액·가산수당 항목은 일할하지 않아요(그 달 값 그대로)");
         }
+        boolean payDuringLeave = Boolean.TRUE.equals(req.payDuringLeave());
+        if (payDuringLeave && (DEDUCT.equals(kind) || cm == PayCalcEngine.CalcMethod.INPUT
+                || cm == PayCalcEngine.CalcMethod.PREMIUM)) {
+            throw PayrollInputException.badRequest("휴직 중 지급은 임금·고정 수당·지급 계산식에만 설정할 수 있어요");
+        }
+        int priority = !DEDUCT.equals(kind) ? 0 : req.carryPriority() == null ? 1 : req.carryPriority();
+        int count = req.carryCount() == null ? 1 : req.carryCount();
+        if (priority < 0 || priority > 99999 || count < 1 || count > 99999) {
+            throw PayrollInputException.badRequest("공제 순위는 0~99,999, 회수 횟수는 1~99,999로 입력해 주세요");
+        }
         return new Row(id, code, name, kind, tax, nontax, ins, ord, avg, req.use() == null || req.use(),
-                req.effectiveFrom(), req.effectiveTo(), cm.name(), formula, premium, prorate);
+                req.effectiveFrom(), req.effectiveTo(), cm.name(), formula, premium, prorate, payDuringLeave, priority, count);
     }
 
     private static void checkSiblings(Row row, List<Row> others) {

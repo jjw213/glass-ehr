@@ -1,5 +1,6 @@
 package com.glassehr.payroll;
 
+import com.glassehr.code.CodeGroups;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
@@ -19,6 +20,103 @@ public class PayCalcStore {
 
     public PayCalcStore(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    public List<String> parentalLeaveCodes(String enterCd) {
+        return jdbc.queryForList("SELECT code FROM common_code WHERE enter_cd = ? AND group_code = ? AND process_type = ?",
+                String.class, enterCd, CodeGroups.LEAVE_OF_ABSENCE_TYPE, InsuranceLeaveService.PARENTAL);
+    }
+
+    List<LeaveSettlement.Leave> insuranceLeaves(String enterCd, YearMonth month) {
+        return jdbc.query("""
+                SELECT emp_id, leave_id, insurance, start_date, end_date, reduction_yn, installment_request_date
+                FROM pay_insurance_leave WHERE enter_cd=? AND status='ACTIVE' AND start_date<=?
+                  AND (end_date IS NULL OR end_date>=? OR insurance='HEALTH')
+                ORDER BY emp_id, start_date
+                """, (rs, i) -> new LeaveSettlement.Leave(rs.getLong(1), rs.getLong(2), rs.getString(3),
+                rs.getObject(4, LocalDate.class), rs.getObject(5, LocalDate.class), "Y".equals(rs.getString(6)),
+                rs.getObject(7, LocalDate.class)), enterCd, java.sql.Date.valueOf(month.atEndOfMonth()),
+                java.sql.Date.valueOf(month.atDay(1)));
+    }
+
+    List<LeaveSettlement.Prior> balances(String enterCd, YearMonth month) {
+        return jdbc.query("""
+                SELECT emp_id, source_id, insurance, payer, balance, installment_no, installment_count, scheduled
+                FROM (SELECT b.*, ROW_NUMBER() OVER (PARTITION BY emp_id,source_id,insurance,payer
+                          ORDER BY pay_month DESC, run_id DESC) rn
+                      FROM pay_ins_settlement_balance b
+                      WHERE enter_cd=? AND source_kind='LEAVE' AND pay_month<?)
+                WHERE rn=1 AND balance>0
+                """, (rs, i) -> new LeaveSettlement.Prior(rs.getLong(1), rs.getLong(2), rs.getString(3),
+                rs.getString(4), rs.getLong(5), rs.getInt(6), rs.getInt(7), rs.getLong(8)), enterCd, month.format(YYYYMM));
+    }
+
+    List<DeductionCarry.Debt> debts(String enterCd, YearMonth month) {
+        return jdbc.query("""
+                SELECT b.emp_id,b.source_id,b.insurance,b.period_from,d.item_code,d.item_name,
+                       b.balance,b.installment_no,b.installment_count,b.scheduled
+                FROM (SELECT s.*,ROW_NUMBER() OVER (PARTITION BY emp_id,source_id,insurance
+                      ORDER BY pay_month DESC,run_id DESC) rn FROM pay_ins_settlement_balance s
+                      WHERE enter_cd=? AND source_kind='DEDUCT' AND pay_month<?) b
+                JOIN pay_result_deduct d ON d.enter_cd=b.enter_cd AND d.run_id=b.source_id
+                      AND d.emp_id=b.emp_id AND TO_CHAR(d.sort_seq)=b.insurance
+                WHERE b.rn=1 AND b.balance>0
+                """, (rs, n) -> new DeductionCarry.Debt(rs.getLong(1), rs.getLong(2), rs.getString(3),
+                rs.getDate(4).toLocalDate(), rs.getString(5), rs.getString(6), rs.getLong(7), rs.getInt(8),
+                rs.getInt(9), rs.getLong(10)), enterCd, month.format(YYYYMM));
+    }
+
+    java.util.Map<Long, Long> carryBalances(String enterCd, long runId) {
+        return jdbc.query("""
+                SELECT emp_id,SUM(opening_balance+principal-applied) FROM pay_ins_settlement
+                WHERE enter_cd=? AND run_id=? AND source_kind='DEDUCT' GROUP BY emp_id
+                """, rs -> {
+                    var balances = new java.util.HashMap<Long, Long>();
+                    while (rs.next()) balances.put(rs.getLong(1), rs.getLong(2));
+                    return balances;
+                }, enterCd, runId);
+    }
+
+    void defer(String enterCd, long runId, long empId, LocalDate day, DeductionCarry.Reduction reduction) {
+        long amount = reduction.amount();
+        int count = (int) Math.min(amount, reduction.count());
+        jdbc.update("""
+                INSERT INTO pay_ins_settlement (enter_cd,run_id,emp_id,source_kind,source_id,insurance,payer,
+                    period_from,opening_balance,principal,applied,installment_no,installment_count,scheduled)
+                SELECT enter_cd,run_id,emp_id,'DEDUCT',run_id,TO_CHAR(sort_seq),'EMPLOYEE',?,0,?,0,0,?,?
+                FROM pay_result_deduct WHERE enter_cd=? AND run_id=? AND emp_id=? AND item_code=?
+                """, java.sql.Date.valueOf(day), amount, count, amount / count, enterCd, runId, empId, reduction.code());
+        if (jdbc.update("""
+                UPDATE pay_result_deduct SET amount=amount-?,basis_text=SUBSTR(? || basis_text,1,1000)
+                WHERE enter_cd=? AND run_id=? AND emp_id=? AND item_code=? AND amount>=?
+                """, amount, String.format("공제 이월 %,d원 · ", amount), enterCd, runId, empId, reduction.code(), amount) != 1) {
+            throw PayrollInputException.conflict("공제 내역이 바뀌었어요. 다시 계산해 주세요");
+        }
+    }
+
+    void recover(String enterCd, long runId, DeductionCarry.Movement m) {
+        var d = m.debt();
+        jdbc.update("""
+                INSERT INTO pay_ins_settlement (enter_cd,run_id,emp_id,source_kind,source_id,insurance,payer,
+                    period_from,opening_balance,principal,applied,installment_no,installment_count,scheduled)
+                VALUES (?,?,?,'DEDUCT',?,?,'EMPLOYEE',?,?,?,?,?,?,?)
+                """, enterCd, runId, d.empId(), d.sourceRun(), d.seq(), java.sql.Date.valueOf(d.start()), d.balance(),
+                m.principal(), m.applied(), m.number(), d.count(), d.scheduled());
+    }
+
+    void insertMovements(String enterCd, long runId, List<LeaveSettlement.Movement> movements) {
+        for (var m : movements) {
+            var l = m.leave();
+            jdbc.update("""
+                    INSERT INTO pay_ins_settlement (enter_cd,run_id,emp_id,source_kind,source_id,insurance,payer,
+                        period_from,period_to,opening_balance,principal,applied,included_notice,included_input,
+                        installment_no,installment_count,scheduled)
+                    VALUES (?,?,?,'LEAVE',?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    """, enterCd, runId, l.empId(), l.id(), m.insurance(), m.payer(), java.sql.Date.valueOf(l.start()),
+                    l.end() == null ? null : java.sql.Date.valueOf(l.end()), m.balance() + m.applied() - m.principal(),
+                    m.principal(), m.applied(), m.notice(),
+                    m.input(), m.number(), m.count(), m.scheduled());
+        }
     }
 
     public record ResultRow(long empId, long gross, long taxable, long nontax, int warningCount, long calcVersion,

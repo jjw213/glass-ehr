@@ -10,7 +10,7 @@ const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 const message = (e: unknown) => e instanceof Error ? e.message : '보험 정보를 불러오지 못했어요';
 const tabs = ['자격·변동', '휴직 처리', '월별 공제'] as const;
 
-function Filter({ label, value, set, options }: {
+export function Filter({ label, value, set, options }: {
   label: string; value: string; set: (v: string) => void; options: Record<string, string>;
 }) {
   return <label className="field"><span className="field__label">{label}</span>

@@ -142,9 +142,54 @@ public class PayRunStore {
 
     /** 귀속월 정기 차수 단계를 급여 월 단계에 맞춘다(정기 차수가 없으면 아무것도 하지 않는다). */
     public void syncRegularStage(String enterCd, YearMonth month, String stage, String actor) {
+        if ("INPUT".equals(stage)) {
+            // 이월·회수가 들어간 계산을 취소하면 변경된 공제와 해당 원장 행을 함께 폐기한다.
+            jdbc.update("""
+                    DELETE FROM pay_result p WHERE p.enter_cd=? AND p.run_id IN (
+                        SELECT r.run_id FROM pay_run r JOIN pay_ins_settlement s
+                        ON s.enter_cd=r.enter_cd AND s.run_id=r.run_id
+                        WHERE r.enter_cd=? AND r.pay_month=? AND r.run_kind='REGULAR' AND s.source_kind='DEDUCT')
+                    """, enterCd, enterCd, month.format(YYYYMM));
+        }
         jdbc.update("UPDATE pay_run SET stage = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
                 + " WHERE enter_cd = ? AND pay_month = ? AND run_kind = 'REGULAR'", stage, actor, enterCd,
                 month.format(YYYYMM));
+    }
+
+    // 정산 차수의 확정·취소를 같은 법인 안에서 직렬화한다. 이미 확정한 후속 정산은 그 차수부터 되돌린다.
+    void checkSettlementOrder(String enterCd, YearMonth month, boolean confirming) {
+        jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd=? FOR UPDATE", String.class, enterCd);
+        Integer invalid = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM pay_ins_settlement s
+                JOIN pay_run r ON r.enter_cd=s.enter_cd AND r.run_id=s.run_id
+                WHERE s.enter_cd=? AND r.pay_month=? AND r.run_kind='REGULAR' AND (
+                    EXISTS (SELECT 1 FROM pay_ins_settlement_balance b
+                         WHERE b.enter_cd=s.enter_cd AND b.emp_id=s.emp_id AND b.source_kind=s.source_kind
+                         AND b.source_id=s.source_id AND b.insurance=s.insurance AND b.payer=s.payer
+                         AND b.pay_month>r.pay_month)
+                    OR (?=1 AND s.opening_balance <> (SELECT NVL(SUM(b.principal-b.applied),0)
+                         FROM pay_ins_settlement_balance b WHERE b.enter_cd=s.enter_cd AND b.emp_id=s.emp_id
+                         AND b.source_kind=s.source_kind AND b.source_id=s.source_id AND b.insurance=s.insurance
+                         AND b.payer=s.payer AND b.pay_month<r.pay_month)))
+                """, Integer.class, enterCd, month.format(YYYYMM), confirming ? 1 : 0);
+        // 다른 차수에서 이월을 확정하기 전에 미리 계산해 둔 결과도 다시 계산해야 한다.
+        if (confirming && Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM pay_run r JOIN pay_result p ON p.enter_cd=r.enter_cd AND p.run_id=r.run_id
+                    JOIN pay_ins_settlement_balance b ON b.enter_cd=p.enter_cd AND b.emp_id=p.emp_id
+                    WHERE r.enter_cd=? AND r.pay_month=? AND r.run_kind='REGULAR' AND r.calc_mode='INTERNAL'
+                      AND b.source_kind='DEDUCT' AND b.pay_month<r.pay_month
+                      AND NOT EXISTS (SELECT 1 FROM pay_ins_settlement s WHERE s.enter_cd=p.enter_cd
+                          AND s.run_id=p.run_id AND s.emp_id=p.emp_id AND s.source_kind=b.source_kind
+                          AND s.source_id=b.source_id AND s.insurance=b.insurance)
+                    GROUP BY b.emp_id,b.source_id,b.insurance HAVING SUM(b.principal-b.applied)>0
+                ) THEN 1 ELSE 0 END FROM dual
+                """, Boolean.class, enterCd, month.format(YYYYMM)))) {
+            throw PayrollInputException.conflict("새로 확정된 공제 이월 잔액이 있어요. 다시 계산해 주세요");
+        }
+        if (invalid != null && invalid > 0) {
+            throw PayrollInputException.conflict("정산 잔액이 달라졌어요. 이후 확정 차수를 먼저 되돌리고 귀속월 순서로 다시 계산해 주세요");
+        }
     }
 
     public boolean existsBefore(String enterCd, YearMonth month) {
@@ -215,6 +260,39 @@ public class PayRunStore {
 
     private static LocalDate toLocalDate(Date d) {
         return d == null ? null : d.toLocalDate();
+    }
+
+    record LeaveCharge(long empId, String insurance, LocalDate start, LocalDate end) {
+        boolean covers(LocalDate day) {
+            return start != null && !day.isBefore(start) && (end == null || !day.isAfter(end));
+        }
+    }
+
+    /** 정산분만 있는 행은 제외한다. 장기요양은 건강보험 휴직 처리 기간을 공유한다(V154). */
+    List<LeaveCharge> leaveCharges(String enterCd, long runId, YearMonth month) {
+        return jdbc.query("""
+                SELECT i.emp_id, i.insurance, l.start_date, l.end_date
+                FROM pay_result_insurance i
+                JOIN pay_run_target t ON t.enter_cd = i.enter_cd AND t.run_id = i.run_id AND t.emp_id = i.emp_id
+                LEFT JOIN pay_insurance_leave l ON l.enter_cd = i.enter_cd AND l.emp_id = i.emp_id
+                    AND l.insurance = CASE WHEN i.insurance = 'LONG_TERM_CARE' THEN 'HEALTH' ELSE i.insurance END
+                    AND l.status = 'ACTIVE' AND l.start_date <= ? AND (l.end_date IS NULL OR l.end_date >= ?)
+                WHERE i.enter_cd = ? AND i.run_id = ? AND t.on_leave_yn = 'Y'
+                    AND i.premium > 0 AND i.employee_amount > 0 AND i.insurance <> 'INDUSTRIAL_ACCIDENT'
+                """, (rs, i) -> new LeaveCharge(rs.getLong(1), rs.getString(2), toLocalDate(rs.getDate(3)),
+                toLocalDate(rs.getDate(4))), Date.valueOf(month.atEndOfMonth()), Date.valueOf(month.atDay(1)),
+                enterCd, runId);
+    }
+
+    List<PayRunService.Check> settlementChecks(String enterCd, long runId) {
+        return jdbc.query("""
+                SELECT w.warn_code, e.emp_no || ' ' || e.emp_name || ' · ' || w.message
+                  FROM pay_result_warning w JOIN employee e ON e.enter_cd=w.enter_cd AND e.emp_id=w.emp_id
+                 WHERE w.enter_cd=? AND w.run_id=?
+                   AND w.warn_code IN ('LEAVE_BALANCE','LEAVE_SETTLE','LEAVE_NOTICE_DIFF','LEAVE_BASE_MISSING',
+                                       'LEAVE_RATE_MISSING','LEAVE_SPLIT_CHECK','LEAVE_PAY_UNKNOWN')
+                 ORDER BY e.emp_no,w.seq
+                """, (rs, i) -> new PayRunService.Check(rs.getString(1) + "_" + i, "WARN", rs.getString(2)), enterCd, runId);
     }
 
     /** 이 차수에 계산 결과(pay_result)가 하나라도 있는지. */
