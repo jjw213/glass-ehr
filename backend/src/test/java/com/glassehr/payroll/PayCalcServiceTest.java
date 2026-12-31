@@ -475,6 +475,50 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 소급_재산정은_임금만_바꿔_다시_계산하고_저장하지_않는다() {
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
+        family(11, 0);
+        run("CONFIRMED");
+        Run confirmed = runs.find(ENTER, 1L).orElseThrow();
+
+        var sims = service.simulate(user, confirmed, Map.of(10L, new PayEmpInfoStore.Wage(0L, 10L, "MONTHLY",
+                3_140_000L, MONTH.atDay(1), null, null, null)));
+
+        // legal-fixtures payroll-income-tax.csv: 월 3,140,000원 가족 11명 → 소득세 3,200원·지방소득세 320원(2026-03-01 판)
+        assertThat(amount(sims.get(10L).result(), "BASE")).isEqualTo(3_140_000L);
+        assertThat(sims.get(10L).tax().incomeTax()).isEqualTo(3_200L);
+        assertThat(sims.get(10L).tax().localTax()).isEqualTo(320L);
+        verify(store, never()).deleteRun(anyString(), anyLong());
+        verify(store, never()).insert(anyString(), anyLong(), any(), any(), any(), anyLong(), anyString());
+    }
+
+    @Test
+    void 소급분은_이달_과세_기준에서_빼고_귀속월별_세액_차액을_더하며_비과세_소급분은_비과세로_둔다() {
+        when(items.list(ENTER)).thenReturn(List.of(item("BASE", "WAGE", null, true, true),
+                item("RETRO_T", "INPUT", null, false, false), item("RETRO_N", "INPUT", null, false, false)));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
+        service.calculate(user, 1L);
+        IncomeTaxCalculator.Tax plain = savedTax();
+
+        org.mockito.Mockito.clearInvocations(store);
+        PayRetroStore retro = mock(PayRetroStore.class);
+        service.setRetroStore(retro);
+        when(retro.forRun(ENTER, 1L)).thenReturn(Map.of(10L, new PayRetroStore.RunRetro(100_000L, 20_000L, 5_000L, 500L)));
+        when(retro.setting(ENTER)).thenReturn(Optional.of(new PayRetroStore.Setting("RETRO_T", "RETRO_N")));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                ledger(201L, "RETRO_T", 100_000L, null, "RETRO"), ledger(202L, "RETRO_N", 20_000L, null, "RETRO")));
+        service.calculate(user, 1L);
+
+        PayCalcEngine.Result r = saved();
+        assertThat(r.gross()).isEqualTo(2_508_000L + 120_000L);
+        assertThat(r.nontax()).isEqualTo(20_000L);
+        assertThat(r.taxable()).isEqualTo(2_508_000L + 100_000L);
+        IncomeTaxCalculator.Tax tax = savedTax();
+        assertThat(tax.incomeTax()).isEqualTo(plain.incomeTax() + 5_000L);
+        assertThat(tax.localTax()).isEqualTo(plain.localTax() + 500L);
+    }
+
+    @Test
     void 이전달_퇴직자는_퇴직시_임금으로_연차수당만_지급한다() {
         LocalDate retire = MONTH.atDay(1).minusDays(1);
         LocalDate hire = LocalDate.of(2020, 1, 1);
