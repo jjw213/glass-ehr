@@ -23,7 +23,8 @@ public record SensitiveFields(String moduleId, String kind, String table, String
     /** 지우는 칸 전체. 순서 = 지우는 순서(외래키가 생기면 자식 표를 먼저 적는다). */
     public static final List<SensitiveFields> ALL = List.of(
             // 급여 지급 계좌(#415 V130): 은행·계좌번호 암호문(account_no_enc)·가린 번호·예금주를 행째 지운다.
-            new SensitiveFields(TenantModules.PAYROLL, "PAY_ACCOUNT", "pay_emp_account", "급여 지급 계좌"));
+            new SensitiveFields(TenantModules.PAYROLL, "PAY_ACCOUNT", "pay_emp_account", "급여 지급 계좌"),
+            new SensitiveFields(TenantModules.PAYROLL, "PAY_ACCOUNT", "pay_transfer_account", "은행 이체 계좌"));
 
     /** 모듈의 지우는 칸. 없으면 빈 목록(그 모듈은 정책이 '삭제'여도 할 일이 없다). */
     public static List<SensitiveFields> of(String moduleId) {

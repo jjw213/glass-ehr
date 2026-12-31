@@ -25,10 +25,10 @@ export const MODULES: NavModule[] = [
 ];
 
 /**
- * 모듈(대메뉴) 아래 하위 옵션 키(#283). '부모모듈.옵션' 형식이고 서버 TenantModuleOptions·V088 CHECK 와 같다
+ * 모듈(대메뉴) 아래 하위 옵션 키(#283). '부모모듈.옵션' 형식이고 서버 TenantModuleOptions·V160 CHECK 와 같다
  * (TenantModuleOptionsTest). attendance.demo_option 은 구조 시험용이라 화면에 노출하지 않는다.
  */
-export type ModuleOptionKey = 'attendance.demo_option';
+export type ModuleOptionKey = 'attendance.demo_option' | 'payroll.bank_transfer';
 
 export interface NavModuleOption {
   key: ModuleOptionKey;
@@ -38,6 +38,7 @@ export interface NavModuleOption {
 
 export const MODULE_OPTIONS: NavModuleOption[] = [
   { key: 'attendance.demo_option', module: 'attendance', label: '시험용 옵션(화면 노출 없음)' },
+  { key: 'payroll.bank_transfer', module: 'payroll', label: '은행 대량이체' },
 ];
 
 export interface NavItem {

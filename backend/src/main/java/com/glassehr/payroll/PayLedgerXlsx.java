@@ -17,12 +17,16 @@ final class PayLedgerXlsx {
     private static final String SHEET = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
     static byte[] render(PayLedgerService.Ledger ledger) throws IOException {
-        return workbook(xml -> PayLedgerService.exportRows(ledger,
-                row -> append(xml, row, 8, row.size() - 1), v -> v == null ? "" : v));
+        return render("급여대장", 8, out -> PayLedgerService.exportRows(ledger, out::accept, v -> v == null ? "" : v));
+    }
+
+    static byte[] render(String title, int firstAmount,
+            java.util.function.Consumer<java.util.function.Consumer<List<String>>> rows) throws IOException {
+        return workbook(title, xml -> rows.accept(row -> append(xml, row, firstAmount, row.size() - 1)));
     }
 
     static byte[] comparison(PayLedgerComparison report, long id, long baseId) throws IOException {
-        return workbook(xml -> {
+        return workbook("급여대장", xml -> {
             append(xml, List.of("현재 사번", "현재 성명", "현재 부서", "비교 사번", "비교 성명", "비교 부서",
                     "사원 구분", "항목 구분", "코드", "현재 항목", "비교 항목", "상태",
                     "현재 차수 #" + id, "비교 차수 #" + baseId, "증감"), 12, 15);
@@ -67,7 +71,7 @@ final class PayLedgerXlsx {
         append(xml, cells, 12, 15);
     }
 
-    private static byte[] workbook(java.util.function.Consumer<StringBuilder> write) throws IOException {
+    private static byte[] workbook(String title, java.util.function.Consumer<StringBuilder> write) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var zip = new ZipOutputStream(bytes)) {
             part(zip, "[Content_Types].xml", """
@@ -80,8 +84,8 @@ final class PayLedgerXlsx {
             part(zip, "xl/_rels/workbook.xml.rels", relation("worksheet", "worksheets/sheet1.xml"));
             part(zip, "xl/workbook.xml", """
                     <workbook xmlns="%s" xmlns:r="%s"><sheets>
-                      <sheet name="급여대장" sheetId="1" r:id="rId1"/>
-                    </sheets></workbook>""".formatted(SHEET, REL));
+                      <sheet name="%s" sheetId="1" r:id="rId1"/>
+                    </sheets></workbook>""".formatted(SHEET, REL, title));
             var xml = new StringBuilder("<worksheet xmlns=\"" + SHEET + "\"><sheetData>");
             write.accept(xml);
             part(zip, "xl/worksheets/sheet1.xml", xml.append("</sheetData></worksheet>").toString());
