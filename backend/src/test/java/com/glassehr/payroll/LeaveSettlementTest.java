@@ -160,6 +160,31 @@ class LeaveSettlementTest {
     }
 
     @Test
+    void 과세급여가_있는_복직자의_분납_예정액을_넘는_고지분도_잔액까지_대사한다() {
+        var month = YearMonth.of(2026, 11);
+        var target = new PayRunStore.Target(1, month.minusYears(1).atDay(1), null, false, false, true);
+        var leave = new Leave(1, 2, "HEALTH", month.minusMonths(3).atDay(1), month.minusMonths(2).atEndOfMonth(), false, null);
+        var prior = new Prior(1, 2, "HEALTH", "EMPLOYEE", 200, 1, 3, 100);
+        long billed = 150;
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var result = LeaveSettlement.calculate(target, month, 1000, List.of(leave), List.of(prior), List.of(),
+                List.of(), Map.of("HEALTH", new long[]{billed, 0, billed}), 3, (k, d) -> java.util.Optional.empty(), warnings);
+        var movement = result.movements().getFirst();
+        assertThat(result.rows().getFirst().employeeAmount()).isEqualTo(billed);
+        assertThat(movement.applied()).isEqualTo(billed);
+        assertThat(movement.notice()).isEqualTo(billed);
+        assertThat(movement.balance()).isEqualTo(prior.balance() - billed);
+        assertThat(movement.number()).isEqualTo(2);
+        assertThat(warnings).extracting(PayCalcEngine.Warning::code).doesNotContain("LEAVE_NOTICE_DIFF");
+
+        var carry = new Prior(1, 2, "HEALTH", "EMPLOYEE", movement.balance(), movement.number(), movement.count(), movement.scheduled());
+        var next = LeaveSettlement.calculate(target, month.plusMonths(1), 1000, List.of(leave), List.of(carry),
+                List.of(), List.of(), Map.of(), 3, (k, d) -> java.util.Optional.empty(), new ArrayList<>());
+        assertThat(next.rows().getFirst().employeeAmount()).isEqualTo(prior.balance() - billed);
+        assertThat(next.movements().getFirst().balance()).isZero();
+    }
+
+    @Test
     void 복직후_과세급여가_없는_달의_고지_정산분은_다음달에_다시_공제하지_않는다() {
         var month = YearMonth.of(2026, 11);
         var target = new PayRunStore.Target(1, month.minusYears(1).atDay(1), null, false, false, true);

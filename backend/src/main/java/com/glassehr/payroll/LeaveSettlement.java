@@ -168,6 +168,8 @@ final class LeaveSettlement {
                                     + (worker ? " 근로자" : " 사업주") + " 분납 승인·하한 확인 필요"));
                         } else {
                             applied = number == 0 ? balance - scheduled * (count - 1) : Math.min(balance, scheduled);
+                            // 예정액을 초과해 고지로 공제한 근로자 정산분도 이월 잔액에서 차감한다.
+                            if (worker) applied = Math.max(applied, Math.min(balance, included));
                             number++;
                         }
                     }
