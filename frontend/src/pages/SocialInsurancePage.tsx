@@ -9,6 +9,7 @@ import {
 } from '../api/socialInsurance';
 import { seoulToday } from '../api/employees';
 import { insuranceLeaveApi, type InsuranceLeaveApi } from '../api/insuranceLeave';
+import { InsuranceReconciliation } from '../components/InsuranceReconciliation';
 import { InsuranceOverview } from '../components/InsuranceOverview';
 import { InsuranceReports } from '../components/InsuranceReports';
 import { InsuranceLeaveReportTab } from '../components/InsuranceLeave';
@@ -546,6 +547,7 @@ function LedgerTab({ api, toast, canWrite, today }: {
 }) {
   const [month, setMonth] = useState(today.slice(0, 7));
   const [data, setData] = useState<Ledger | null>(null);
+  const [kind, setKind] = useState<keyof typeof INSURANCE_LABEL | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<Record<string, { total: string; memo: string }>>({});
   const [busy, setBusy] = useState(false);
@@ -581,6 +583,10 @@ function LedgerTab({ api, toast, canWrite, today }: {
       setBusy(false);
     }
   };
+  if (kind && data?.month === month) {
+    return <InsuranceReconciliation api={api} month={month} kind={kind} canWrite={canWrite} toast={toast}
+      total={data.rows.find((r) => r.insurance === kind)?.noticeTotal ?? null} back={() => setKind(null)} />;
+  }
   const excluded = data?.runs.filter((r) => !r.included) ?? [];
   return (
     <div className="section-stack">
@@ -606,7 +612,7 @@ function LedgerTab({ api, toast, canWrite, today }: {
           </p>
             <div className="table-wrap">
               <table className="code-table table--scroll" aria-label="예수금">
-                <thead><tr><th>보험</th><th>근로자 공제</th><th>회사 부담</th><th>합계</th><th>공단 고지 총액</th><th>차액</th><th>이월</th><th>잔액</th><th>메모</th></tr></thead>
+                <thead><tr><th>보험</th><th>근로자 공제</th><th>회사 부담</th><th>합계</th><th>공단 고지 총액</th><th>차액</th><th>이월</th><th>잔액</th><th>메모</th><th>대사</th></tr></thead>
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.insurance}>
@@ -630,6 +636,8 @@ function LedgerTab({ api, toast, canWrite, today }: {
                           value={edit[r.insurance]?.memo ?? ''} onChange={(e) => setEdit({ ...edit, [r.insurance]: { ...edit[r.insurance], memo: e.target.value } })} />
                           : r.memo ?? ''}
                       </td>
+                      <td><Actions><button className="btn btn--ghost" disabled={busy} aria-label={INSURANCE_LABEL[r.insurance] + ' 사원별 상세'}
+                        onClick={() => setKind(r.insurance)}>사원별 상세</button></Actions></td>
                     </tr>
                   ))}
                 </tbody>

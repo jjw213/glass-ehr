@@ -228,6 +228,40 @@ describe('4대보험 관리 화면', () => {
     checkHidden();
   });
 
+  it.each(['day', 'night'])('390px %s 사원별 대사에서 사업장·누락 필터로 내려받고 처리 기록만 저장한다', async (theme) => {
+    host.className = 'theme ' + theme;
+    host.style.width = '390px';
+    const api = createMockSocialInsuranceApi();
+    const [row] = await api.details('2026-12', 'HEALTH');
+    const download = vi.spyOn(api, 'exportDetails').mockResolvedValue();
+    const saveReview = vi.spyOn(api, 'review');
+    api.details = async () => [row, { ...row, member: { ...row.member, empId: 2, siteCode: 'S02', siteName: '가상 지점' },
+      missingNotice: false, noticeEmployee: 0, noticeEmployer: 0, settlement: 1200, direct: true, changed: true }];
+    await act(async () => { root.render(<SocialInsuranceManager api={api} toast={vi.fn()} canWrite canDelete today="2026-12-15" />); });
+    await act(async () => { button(host, '예수금').click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[aria-label="건강보험 사원별 상세"]')!.click(); });
+    const table = host.querySelector('.table-wrap table.table--scroll')!;
+    expect(table.textContent).toContain('미등록');
+    expect(table.textContent).toContain('고지 변경 확인');
+    expect(table.querySelectorAll('tbody tr')[1].querySelectorAll('td')[4].textContent).toBe('0원');
+    await act(async () => setValue(field(host, '사업장'), 'S02'));
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(1);
+    await act(async () => { button(host, '정산 내역').click(); });
+    expect(host.textContent).toContain('1,200원');
+    await act(async () => setValue(field(host, '사업장'), ''));
+    await act(async () => setValue(field(host, '대사 결과'), 'notice'));
+    await act(async () => { button(host, '대사 내역 내려받기').click(); });
+    expect(download).toHaveBeenCalledWith('2026-12', 'HEALTH', [1]);
+    await act(async () => { button(host, '처리 기록').click(); });
+    await act(async () => setValue(field(document, '처리 상태'), 'DONE'));
+    await act(async () => setValue(field(document, '처리 메모'), '예시 확인'));
+    await act(async () => { button(document, '처리 기록 저장').click(); });
+    expect(saveReview).toHaveBeenCalledWith('2026-12', 'HEALTH', { empId: 1, status: 'DONE', memo: '예시 확인' });
+    expect(host.textContent).toContain('예시 확인');
+    await act(async () => { button(host, '예수금으로 돌아가기').click(); });
+    expect(host.querySelector('table[aria-label="예수금"]')).toBeTruthy();
+  });
+
   it('예수금 월 변경 후 조회 중이거나 실패하면 이전 입력과 저장 버튼을 숨긴다', async () => {
     const api = createMockSocialInsuranceApi();
     const saveRemits = vi.spyOn(api, 'saveRemits');
