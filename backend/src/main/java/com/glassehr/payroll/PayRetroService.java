@@ -159,11 +159,13 @@ public class PayRetroService {
         if (ledgerReason.length() > REASON_MAX) ledgerReason = ledgerReason.substring(0, REASON_MAX);
         for (EmpMonth m : p.rows()) {
             store.replaceActive(enterCd, runId, m.empId(), m.origMonth());
-            store.insertLine(enterCd, new PayRetroStore.Line(batchId, m.empId(), m.origMonth(), m.origRunId(),
-                    m.wageType(), m.wageAmount(), m.taxableDiff(), m.nontaxDiff(), m.incomeTaxDiff(), m.localTaxDiff(),
-                    "ACTIVE"), m.items().stream().map(i -> new PayRetroStore.Item(batchId, m.empId(), m.origMonth(),
-                    i.itemCode(), i.itemName(), i.paid(), i.recalculated(), i.diff(), i.diffTaxable(), i.diffNontax(),
-                    i.nontaxKind())).toList());
+            if (!m.items().isEmpty()) {
+                store.insertLine(enterCd, new PayRetroStore.Line(batchId, m.empId(), m.origMonth(), m.origRunId(),
+                        m.wageType(), m.wageAmount(), m.taxableDiff(), m.nontaxDiff(), m.incomeTaxDiff(), m.localTaxDiff(),
+                        "ACTIVE"), m.items().stream().map(i -> new PayRetroStore.Item(batchId, m.empId(), m.origMonth(),
+                        i.itemCode(), i.itemName(), i.paid(), i.recalculated(), i.diff(), i.diffTaxable(), i.diffNontax(),
+                        i.nontaxKind())).toList());
+            }
             // 원장에는 원래 귀속월별 합계만 넣는다(source_ref = 원래 귀속월). 0 이면 이전 반영 행을 취소한다.
             writer.putPayItem(enterCd, m.empId(), run.payMonth(), s.taxableItem(), m.taxableDiff(),
                     PayrollInputSource.RETRO, m.origMonth(), ledgerReason, user.loginId());
@@ -309,7 +311,15 @@ public class PayRetroService {
                 PayRetroStore.Prior prior = store.prior(enterCd, e.empId(), month, run.runId());
                 List<ItemDiff> diffs = diffs(paidItems.getOrDefault(e.empId(), List.of()), sim.result().lines(),
                         prior, retroItems);
-                if (diffs.isEmpty()) continue;
+                if (diffs.isEmpty()) {
+                    // 같은 차수의 기존 반영만 제거한다. 새 지급·세액 차액은 남기지 않는다.
+                    if (store.hasActiveLine(enterCd, run.runId(), e.empId(), month)) {
+                        long tax = before.incomeTax() == null ? 0 : before.incomeTax() + prior.incomeTax();
+                        rows.add(new EmpMonth(e.empId(), month, orig.runId(), e.wageType(), e.amount(), diffs,
+                                0, 0, tax, tax, 0, 0));
+                    }
+                    continue;
+                }
                 long taxable = diffs.stream().mapToLong(ItemDiff::diffTaxable).sum();
                 long nontax = diffs.stream().mapToLong(ItemDiff::diffNontax).sum();
                 String label = m + " 사원 " + e.empId();

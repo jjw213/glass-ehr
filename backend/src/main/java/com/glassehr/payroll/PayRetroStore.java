@@ -179,6 +179,15 @@ public class PayRetroStore {
         }
     }
 
+    public boolean hasActiveLine(String enterCd, long runId, long empId, String origMonth) {
+        return jdbc.queryForObject("""
+                SELECT COUNT(*) FROM pay_retro_line l
+                JOIN pay_retro_batch b ON b.enter_cd = l.enter_cd AND b.batch_id = l.batch_id
+                WHERE l.enter_cd = ? AND b.run_id = ? AND l.emp_id = ? AND l.orig_month = ?
+                  AND b.status = 'APPLIED' AND l.status = 'ACTIVE' AND ROWNUM = 1
+                """, Integer.class, enterCd, runId, empId, origMonth) > 0;
+    }
+
     /** 이 차수에서 같은 사원·귀속월을 반영 중인 이전 내역을 교체(REPLACED) 처리한다. */
     public int replaceActive(String enterCd, long runId, long empId, String origMonth) {
         return jdbc.update("""

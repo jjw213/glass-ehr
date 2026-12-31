@@ -95,8 +95,12 @@ class PayRetroStoreOracleTest {
         assertThat(store.openRunsWith(ENTER, empId, "209903", laterRun)).containsExactly(payRun);
         assertThat(store.openRunsWith(OTHER, empId, "209903", laterRun)).isEmpty();
 
+        assertThat(store.hasActiveLine(ENTER, payRun, empId, "209903")).isTrue();
+        assertThat(store.hasActiveLine(ENTER, laterRun, empId, "209903")).isFalse();
+        assertThat(store.hasActiveLine(OTHER, payRun, empId, "209903")).isFalse();
         assertThat(store.replaceActive(ENTER, payRun, empId, "209903")).isEqualTo(1);
         assertThat(store.forRun(ENTER, payRun)).isEmpty();
+        assertThat(store.hasActiveLine(ENTER, payRun, empId, "209903")).isFalse();
         assertThat(store.lines(ENTER, batch)).extracting(PayRetroStore.Line::status).containsExactly("REPLACED");
 
         long again = apply(payRun);

@@ -269,6 +269,31 @@ class PayRetroServiceTest {
     }
 
     @Test
+    void 차액이_없어진_월은_기존_반영이_있을_때만_원장과_세액을_제거한다() {
+        var req = request(oct.payMonth());
+        when(results.items(ENTER, oct.runId())).thenReturn(List.of(
+                new ItemRow(10L, "BASE", "기본급", 0, 3_300_000L, null, 3_300_000L, 0, null, null),
+                new ItemRow(10L, "MEAL", "식대", 1, 200_000L, null, 0, 200_000L, "MEAL", null)));
+        assertThat(service.preview(user, 9L, req).rows()).extracting(PayRetroService.EmpMonth::origMonth)
+                .containsExactly("202609");
+
+        when(store.hasActiveLine(ENTER, 9L, 10L, "202610")).thenReturn(true);
+        var preview = service.preview(user, 9L, req);
+        assertThat(preview.rows()).extracting(PayRetroService.EmpMonth::origMonth).containsExactly("202609", "202610");
+        assertThat(preview.totalPay()).isEqualTo(300_000L);
+        assertThat(preview.totalIncomeTax()).isEqualTo(12_000L);
+        assertThat(preview.totalLocalTax()).isEqualTo(1_200L);
+
+        service.apply(user, 9L, req);
+        verify(store).replaceActive(ENTER, 9L, 10L, "202610");
+        verify(store).insertLine(eq(ENTER), any(), anyList()); // 9월만 새로 반영
+        for (String code : List.of("RETRO_T", "RETRO_N")) {
+            verify(writer).putPayItem(eq(ENTER), eq(10L), eq(target.payMonth()), eq(code), eq(0L),
+                    eq(PayrollInputSource.RETRO), eq("202610"), anyString(), eq("hr"));
+        }
+    }
+
+    @Test
     void 반영_근거가_없으면_400() {
         assertThatThrownBy(() -> service.apply(user, 9L, new Request(RAISE, YearMonth.of(2026, 10),
                 List.of(new EmpWage(10L, "MONTHLY", 3_300_000L)), " ")))
