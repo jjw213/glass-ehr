@@ -63,19 +63,23 @@ public class PayrollFormLink implements FormPayrollLinkService {
     private final EmployeeRepository employees;
     private final Clock clock;
     private final FormAccountChange accounts;
+    private final FormWithholdingChange withholdings;
 
     @Autowired
     public PayrollFormLink(FormStore store, PayItemStore payItemStore, PayItemService payItems,
             PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods, PayRunStore runs,
-            EnterCompanyGate companies, TenantModuleResolver modules, EmployeeRepository employees, FormAccountChange accounts) {
+            EnterCompanyGate companies, TenantModuleResolver modules, EmployeeRepository employees, FormAccountChange accounts,
+            FormWithholdingChange withholdings) {
         this(store, payItemStore, payItems, writer, inputs, periods, runs, companies, modules, employees,
-                Clock.system(ZoneId.of("Asia/Seoul")), accounts);
+                Clock.system(ZoneId.of("Asia/Seoul")), accounts, withholdings);
     }
 
     public PayrollFormLink(FormStore store, PayItemStore payItemStore, PayItemService payItems,
             PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods, PayRunStore runs,
-            EnterCompanyGate companies, TenantModuleResolver modules, EmployeeRepository employees, Clock clock, FormAccountChange accounts) {
+            EnterCompanyGate companies, TenantModuleResolver modules, EmployeeRepository employees, Clock clock, FormAccountChange accounts,
+            FormWithholdingChange withholdings) {
         this.accounts = accounts;
+        this.withholdings = withholdings;
         this.store = store;
         this.payItemStore = payItemStore;
         this.payItems = payItems;
@@ -141,6 +145,11 @@ public class PayrollFormLink implements FormPayrollLinkService {
         if (FormPayrollLink.ACCOUNT.equals(ev.linkType())) {
             requirePayrollEnabled(ev.enterCd());
             accounts.apply(ev);
+            return;
+        }
+        if (FormPayrollLink.WITHHOLDING.equals(ev.linkType())) {
+            requirePayrollEnabled(ev.enterCd());
+            withholdings.apply(ev);
             return;
         }
         if (!FormPayrollLink.LINK_TYPE.equals(ev.linkType())) {
@@ -219,9 +228,12 @@ public class PayrollFormLink implements FormPayrollLinkService {
         FormStore.Request r = store.lockRequest(enterCd, requestId).filter(x -> x.formId() == formId)
                 .orElseThrow(() -> new ApprovalException(HttpStatus.NOT_FOUND,
                         "신청서(" + requestId + ")를 찾을 수 없어요"));
-        if (store.version(enterCd, r.versionId()).filter(v -> FormPayrollLink.ACCOUNT.equals(v.linkType())).isPresent()) {
+        String linkType = store.version(enterCd, r.versionId()).map(FormStore.Version::linkType).orElse(null);
+        if (FormPayrollLink.ACCOUNT.equals(linkType)) {
             requirePayrollEnabled(enterCd);
             accounts.cancel(enterCd, r.empId(), requestId, user.loginId());
+        } else if (FormPayrollLink.WITHHOLDING.equals(linkType)) {
+            withholdings.cancel();
         }
         String ref = REF_PREFIX + requestId;
         List<PayrollInputStore.Row> rows = inputs.activeBySource(enterCd, PayrollInputSource.REQUEST, ref);
@@ -246,6 +258,17 @@ public class PayrollFormLink implements FormPayrollLinkService {
     }
 
     // ---------------------------------------------------------------- 내부
+
+    @Override
+    public List<Field> withholdingFields(String enterCd, LocalDate effectiveFrom) {
+        requirePayrollEnabled(enterCd);
+        return withholdings.fields(effectiveFrom);
+    }
+
+    @Override
+    public void checkWithholding(String enterCd, long empId, Map<String, Object> values, LocalDate today) {
+        withholdings.check(enterCd, empId, values, today);
+    }
 
     @Override
     public String maskedAccount(String accountNo) {

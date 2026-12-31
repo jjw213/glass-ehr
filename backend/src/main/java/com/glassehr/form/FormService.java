@@ -53,7 +53,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FormService {
 
-    static final Set<String> LINK_TYPES = Set.of("NONE", FormPayrollLink.LINK_TYPE, FormPayrollLink.ACCOUNT);
+    static final Set<String> LINK_TYPES = Set.of("NONE", FormPayrollLink.LINK_TYPE, FormPayrollLink.ACCOUNT,
+            FormPayrollLink.WITHHOLDING);
     private static final Pattern FORM_KEY = Pattern.compile("^[A-Z][A-Z0-9_]{0,19}$");
 
     private final FormStore store;
@@ -197,10 +198,12 @@ public class FormService {
             throw bad("급여 연계 설정은 연계 종류가 급여(PAYROLL)일 때만 보낼 수 있어요");
         }
         boolean account = FormPayrollLink.ACCOUNT.equals(linkType);
-        List<Field> fields = account ? FormPayrollLink.ACCOUNT_FIELDS : req.fields();
+        boolean withholding = FormPayrollLink.WITHHOLDING.equals(linkType);
+        List<Field> fields = account ? FormPayrollLink.ACCOUNT_FIELDS
+                : withholding ? payrollLink.withholdingFields(enterCd, req.effectiveFrom()) : req.fields();
         String linkRule = null;
         try {
-            if (account) {
+            if (account || withholding) {
                 payrollLink.requirePayrollEnabled(enterCd);
             } else {
                 FormSchema.validateDefinition(fields, g -> codeGroups.existsByEnterCdAndGroupCode(enterCd, g));
@@ -282,6 +285,9 @@ public class FormService {
             accountNo = (String) values.get("accountNo");
             values = new java.util.LinkedHashMap<>(values);
             values.put("accountNo", payrollLink.maskedAccount(accountNo));
+        }
+        if (FormPayrollLink.WITHHOLDING.equals(v.linkType())) {
+            payrollLink.checkWithholding(enterCd, empId, values, today);
         }
         FormLimit.Rule limit = FormLimit.fromJson(f.limitRule());
         if (limit != null) {

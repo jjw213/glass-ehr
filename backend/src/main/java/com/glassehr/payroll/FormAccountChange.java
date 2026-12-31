@@ -49,7 +49,8 @@ public class FormAccountChange implements TenantKeyedData {
                 PayEmpAccountService.digits(number)), key.version());
     }
 
-    private LocalDate openDate(String enter, LocalDate day) {
+    /** 날짜의 달이 마감(잠금·확정 차수)됐으면 다음 열린 달 1일, 아니면 그대로. 원천징수 비율 신청도 같이 쓴다. */
+    LocalDate openDate(String enter, LocalDate day) {
         YearMonth month = YearMonth.from(day);
         YearMonth last = periods.latestLocked(enter, WorkPeriodKind.PAYROLL_MONTH).orElse(null);
         YearMonth run = requests.latestConfirmed(enter);

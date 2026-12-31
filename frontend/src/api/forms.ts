@@ -30,7 +30,7 @@ export interface FormField {
   showIf: FormCondition[] | null; requiredIf: FormCondition[] | null;
 }
 
-export type LinkType = 'NONE' | 'PAYROLL' | 'PAY_ACCOUNT';
+export type LinkType = 'NONE' | 'PAYROLL' | 'PAY_ACCOUNT' | 'PAY_WITHHOLDING';
 
 /**
  * 급여 연계 설정(#298, 서버 FormPayrollLink.Rule). 최종 승인되면 급여 입력 원장에 출처 = 신청서로 지급 한 줄을 쌓는다.
@@ -282,6 +282,14 @@ export const ACCOUNT_FIELDS: FormField[] = [
   { ...emptyField('SELECT', []), key: 'bankCode', label: '은행', required: true, options: null, codeGroup: 'PAY_BANK' },
   { ...emptyField('TEXT', []), key: 'accountNo', label: '계좌번호', required: true, maxLength: 60 },
   { ...emptyField('TEXT', []), key: 'holderName', label: '예금주', required: true, maxLength: 100 },
+  { ...emptyField('DATE', []), key: 'effectiveFrom', label: '적용 시작일', required: true },
+];
+
+/**
+ * 원천징수 비율 변경 양식(#512). 비율 선택지는 서버가 버전 적용 시작일의 법령 기준값(legal_rate)으로 붙이므로
+ * 화면은 적용 시작일 칸만 보낸다(비율 값을 화면에 적지 않음).
+ */
+export const WITHHOLDING_FIELDS: FormField[] = [
   { ...emptyField('DATE', []), key: 'effectiveFrom', label: '적용 시작일', required: true },
 ];
 

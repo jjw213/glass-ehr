@@ -33,6 +33,12 @@ public interface FormPayrollLinkService {
 
     void saveAccount(String enterCd, long empId, long requestId, String accountNo);
 
+    /** 원천징수 비율 변경 양식 칸(선택지는 버전 적용 시작일의 legal_rate). */
+    List<Field> withholdingFields(String enterCd, LocalDate effectiveFrom);
+
+    /** 원천징수 비율 변경 신청 제출 검사(신청일 = today). */
+    void checkWithholding(String enterCd, long empId, java.util.Map<String, Object> values, LocalDate today);
+
     void check(String enterCd, Rule rule, List<Field> fields, LocalDate effectiveFrom);
 
     List<PayItemOption> payItems(AuthUser user);

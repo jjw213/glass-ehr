@@ -33,6 +33,8 @@ public final class FormPayrollLink {
 
     public static final String LINK_TYPE = "PAYROLL";
     public static final String ACCOUNT = "PAY_ACCOUNT";
+    /** 원천징수 비율 변경(#512). 칸은 PayrollFormLink.withholdingFields 가 정한다. */
+    public static final String WITHHOLDING = "PAY_WITHHOLDING";
     // 일반 양식의 계좌 칸 금지는 유지한다. 전용 버전은 서버에서 칸 전체를 결정한다.
     static final List<Field> ACCOUNT_FIELDS = List.of(
             new Field("bankCode", "은행", FieldType.SELECT, true, null, null, null, null, "PAY_BANK", null, null),
