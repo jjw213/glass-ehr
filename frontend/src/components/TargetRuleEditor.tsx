@@ -30,6 +30,7 @@ export interface TargetRuleEditorProps {
   codeApi?: CodeApi;
   /** 개별 포함·제외 사원 검색(#393, 서버에서 50명씩). */
   searchApi?: EmployeeSearchApi;
+  groupsOnly?: boolean;
   disabled?: boolean;
 }
 
@@ -172,7 +173,7 @@ function EmpList({ title, ids, date, api, onChange, disabled }: {
 }
 
 export function TargetRuleEditor({
-  value, onChange, date, api = defaultTargetApi, orgApi = defaultOrgApi, codeApi = defaultCodeApi, searchApi = defaultSearchApi, disabled,
+  value, onChange, date, api = defaultTargetApi, orgApi = defaultOrgApi, codeApi = defaultCodeApi, searchApi = defaultSearchApi, disabled, groupsOnly,
 }: TargetRuleEditorProps) {
   const [depts, setDepts] = useState<FlatDept[]>([]);
   const [sites, setSites] = useState<SiteOption[]>([]);
@@ -280,11 +281,13 @@ export function TargetRuleEditor({
         {value.groups.length === 0 ? '조건 묶음 추가' : '또는 조건 묶음 추가'}
       </button>
 
+      {!groupsOnly && <>
       <EmpList title="항상 포함" ids={value.include} date={date} api={searchApi} disabled={disabled}
         onChange={(include) => onChange({ ...value, include, exclude: value.exclude.filter((x) => !include.includes(x)) })} />
       <EmpList title="항상 제외" ids={value.exclude} date={date} api={searchApi} disabled={disabled}
         onChange={(exclude) => onChange({ ...value, exclude, include: value.include.filter((x) => !exclude.includes(x)) })} />
 
+      </>}
       <div className="target-preview">
         <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { setPreviewQ(''); void runPreview(); }}>
           {busy && !preview ? '확인 중…' : `${date} 기준 대상자 미리보기`}
