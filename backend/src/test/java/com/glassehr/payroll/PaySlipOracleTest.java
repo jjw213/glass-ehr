@@ -99,6 +99,57 @@ class PaySlipOracleTest {
     @Autowired private InsuranceAdjustmentImport adjustmentImport;
 
     @Test
+    void 외부_4월_확정분이_내부_5월_분납으로_이어진다() {
+        var april = java.time.YearMonth.of(2099, 4);
+        var may = april.plusMonths(1);
+        var calc = new PayCalcStore(jdbc);
+        var store = new PayRunStore(jdbc);
+        var admin = user(null);
+        items.insert(ENTER, new PayItemStore.Row(0, "BASE", "기본급", "PAY", "TAXABLE", null, true, true,
+                false, true, april.atDay(1), null), "it-pay");
+        for (var month : List.of(april, may)) {
+            jdbc.update("""
+                    INSERT INTO pay_run (enter_cd,pay_month,run_seq,run_kind,run_name,pay_date,created_by,targets_loaded_at)
+                    VALUES (?,?,1,'REGULAR','예시 정기',?,'it-pay',SYSTIMESTAMP)
+                    """, ENTER, month.format(PayRunStore.YYYYMM), java.sql.Date.valueOf(month.atDay(25)));
+            store.syncRegularStage(ENTER, month, "CALCULATED", "it-pay");
+        }
+        jdbc.update("""
+                INSERT INTO pay_run_target (enter_cd,run_id,emp_id,hire_date)
+                SELECT enter_cd,run_id,?,DATE '1903-01-01' FROM pay_run WHERE enter_cd=? AND pay_month IN ('209904','209905')
+                """, empId, ENTER);
+        long external = jdbc.queryForObject("SELECT run_id FROM pay_run WHERE enter_cd=? AND pay_month='209904'", Long.class, ENTER);
+        long internal = jdbc.queryForObject("SELECT run_id FROM pay_run WHERE enter_cd=? AND pay_month='209905'", Long.class, ENTER);
+        adjustmentImport.apply(ENTER, new InsuranceAdjustmentImport.Item("IT-504", "ANNUAL", empId, "209904",
+                LocalDate.of(2098,1,1), LocalDate.of(2098,12,31), "HEALTH", "EMPLOYEE",
+                250, "2099-04:150|2099-05:100"), admin.toActor());
+        for (String code : List.of("BASE", "SYS.HEALTH")) {
+            imports.saveItemMap(admin, new PayExtResultService.MapRequest(code, code, false));
+        }
+        var batch = imports.upload(admin, external, "example.csv",
+                ("사번,BASE,SYS.HEALTH,지급합계,공제합계,실지급액\n"
+                + "S01-1903-421,1000,200,1000,200,800").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var due = imports.recon(admin, external, batch.batchId()).installments().getFirst();
+        assertThat(due.referenceNo()).isEqualTo("IT-504");
+        modes.change(admin, external, new PayExternalModeService.Change("EXTERNAL", batch.batchId(),
+                List.of(new PayExternalModeService.Decision(due.sourceId(), 1, 150, true))));
+        assertThat(calc.adjustments(ENTER, may).getFirst().paidCount()).isZero();
+        store.checkSettlementOrder(ENTER, april, true);
+        store.syncRegularStage(ENTER, april, "CONFIRMED", "it-pay");
+        var postings = InsuranceAdjustment.apply(calc.adjustments(ENTER, may), may, false, Set.of(),
+                new java.util.ArrayList<>(), new java.util.ArrayList<>());
+        assertThat(postings.getFirst().payment().amount()).isEqualTo(100);
+        jdbc.update("INSERT INTO pay_result (enter_cd,run_id,emp_id,gross,taxable,nontax,calc_version,calculated_by)"
+                + " VALUES (?,?,?,0,0,0,1,'it-pay')", ENTER, internal, empId);
+        calc.insertAdjustments(ENTER, internal, postings);
+        store.checkSettlementOrder(ENTER, may, true);
+        store.syncRegularStage(ENTER, may, "CONFIRMED", "it-pay");
+        assertThat(calc.adjustments(ENTER, may.plusMonths(1))).isEmpty();
+        assertThatThrownBy(() -> store.checkSettlementOrder(ENTER, april, false))
+                .isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test
     void 정산_일정_누락은_내부_계산_확정만_막는다() {
         var month = java.time.YearMonth.of(2099, 3);
         var store = new PayRunStore(jdbc);

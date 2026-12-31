@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { LuDownload, LuRefreshCw, LuUpload } from 'react-icons/lu';
+import { INSURANCE_LABEL } from '../api/payEmpInfo';
 import { CALC_MODE_LABEL, type CalcMode } from '../api/payRuns';
 import { Actions, Badge, Segmented, ToggleLine } from './ui';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
 import {
   isDifferent, SIDE_LABEL, STATUS_LABEL,
-  type ExtBatch, type ExtItemMap, type ExtPreview, type ExtRecon, type ExtTarget, type PayExtResultApi, type ReconCell,
+  type InstallmentDecision, type ExtBatch, type ExtItemMap, type ExtPreview, type ExtRecon, type ExtTarget, type PayExtResultApi, type ReconCell,
 } from '../api/payExtResults';
 
 /**
@@ -31,7 +32,7 @@ function statusBadge(c: Pick<ReconCell, 'status' | 'side'>) {
 }
 
 export function PayExtReconPanel({ api, runId, canWrite, toast, mode = 'INTERNAL', onApply, save = saveFile }: {
-  mode?: CalcMode; onApply?: (mode: CalcMode, batchId: number | null) => Promise<void>;
+  mode?: CalcMode; onApply?: (mode: CalcMode, batchId: number | null, decisions: InstallmentDecision[]) => Promise<void>;
   api: PayExtResultApi; runId: number; canWrite: boolean; toast: (text: string) => void;
   /** 파일 저장(테스트에서 바꿔 끼운다). */
   save?: (f: DownloadedFile) => void;
@@ -41,6 +42,7 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, mode = 'INTERNAL
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ExtPreview | null>(null);
   const [recon, setRecon] = useState<ExtRecon | null>(null);
+  const [answers, setAnswers] = useState<Record<number, string>>({});
   const [batches, setBatches] = useState<ExtBatch[]>([]);
   const [batchId, setBatchId] = useState<number | undefined>(undefined);
   const [maps, setMaps] = useState<ExtItemMap[]>([]);
@@ -58,7 +60,7 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, mode = 'INTERNAL
     setError(null);
     Promise.all([api.recon(runId, batchId), api.batches(runId), api.maps(), api.targets()]).then(([r, b, m, t]) => {
       if (!alive) return;
-      setRecon(r); setBatches(b); setMaps(m); setTargets(t);
+      setAnswers({}); setRecon(r); setBatches(b); setMaps(m); setTargets(t);
     }, (e) => { if (alive) { setRecon(null); setError(errText(e, '외부 대조를 불러오지 못했어요')); } });
     return () => { alive = false; };
   }, [api, runId, batchId, reload]);
@@ -99,6 +101,10 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, mode = 'INTERNAL
   const targetName = (code: string | null) => targets.find((t) => t.itemCode === code)?.itemName ?? code ?? '';
   const currentLabel = mode === 'EXTERNAL' ? '반영된 대장' : '우리 계산';
   const r = recon;
+  const installments = choice === 'EXTERNAL' ? r?.installments ?? [] : [];
+  const employees = new Map(r?.emps.map((e) => [e.empId, e]));
+  const decisions = installments.flatMap(({ sourceId, installmentNo, amount }) =>
+    answers[sourceId] ? [{ sourceId, installmentNo, amount, included: answers[sourceId] === 'yes' }] : []);
   const cells = r ? r.cells.filter((c) => !diffOnly || isDifferent(c)) : [];
 
   return (
@@ -176,9 +182,35 @@ export function PayExtReconPanel({ api, runId, canWrite, toast, mode = 'INTERNAL
                     <option value="EXTERNAL">{CALC_MODE_LABEL.EXTERNAL}</option>
                   </select>
                 </label>
+              </div>
+              {installments.length > 0 && <>
+                <p className="muted sm">이달 정산 금액이 외부 결과에 포함됐는지 회차별로 선택하세요. 미포함 회차는 미정산으로 남고, 이후 회차를 반영하려면 먼저 정산해야 해요.</p>
+                <div className="table-wrap">
+                  <table className="code-table table--cards" aria-label="외부 보험 정산 회차">
+                    <thead><tr><th>사원</th><th>원본번호</th><th>보험 · 부담</th><th>회차</th><th>정산 금액</th><th>외부 결과 포함 여부</th></tr></thead>
+                    <tbody>{installments.map((i) => {
+                      const emp = employees.get(i.empId);
+                      const label = INSURANCE_LABEL[i.insurance] + (i.payer === 'EMPLOYEE' ? ' 근로자' : ' 사업주');
+                      return <tr key={i.sourceId}>
+                        <td className="table__main nowrap">{emp?.empName} ({emp?.empNo})</td>
+                        <td data-label="원본번호">{i.referenceNo}</td>
+                        <td data-label="보험 · 부담">{label}</td>
+                        <td data-label="회차">{i.installmentNo}회</td>
+                        <td className="num" data-label="정산 금액">{won(i.amount)}원</td>
+                        <td data-label="외부 결과"><select className="input" disabled={busy}
+                          aria-label={`${emp?.empNo} ${i.referenceNo} ${label} ${i.installmentNo}회 포함 여부`}
+                          value={answers[i.sourceId] ?? ''} onChange={(e) => setAnswers({ ...answers, [i.sourceId]: e.target.value })}>
+                          <option value="">선택</option><option value="yes">포함</option><option value="no">미포함</option>
+                        </select></td>
+                      </tr>;
+                    })}</tbody>
+                  </table>
+                </div>
+              </>}
+              <div className="btn-row">
                 <Actions primary={<button type="button" className="btn btn--primary"
-                  disabled={busy || (choice === 'EXTERNAL' ? !r?.batch || (batchId != null && r.batch.batchId !== batchId) : mode === choice)}
-                  onClick={() => void run(() => onApply(choice, choice === 'EXTERNAL' ? r?.batch?.batchId ?? null : null), '방식을 바꾸지 못했어요')}>
+                  disabled={busy || decisions.length !== installments.length || (choice === 'EXTERNAL' ? !r?.batch || (batchId != null && r.batch.batchId !== batchId) : mode === choice)}
+                  onClick={() => void run(() => onApply(choice, choice === 'EXTERNAL' ? r?.batch?.batchId ?? null : null, decisions), '방식을 바꾸지 못했어요')}>
                   {choice === 'EXTERNAL' ? '선택한 묶음 반영' : '우리 계산으로 변경'}
                 </button>} />
               </div>

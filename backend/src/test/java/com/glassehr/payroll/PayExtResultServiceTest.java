@@ -26,6 +26,8 @@ import com.glassehr.payroll.PayExtStore.Batch;
 import com.glassehr.payroll.PayExtStore.ExtRow;
 import com.glassehr.payroll.PayExtStore.ItemMap;
 import com.glassehr.payroll.PayRunStore.Run;
+import com.glassehr.payroll.PayExternalModeService.Change;
+import com.glassehr.payroll.PayExternalModeService.Decision;
 import com.glassehr.tenant.EnterSettingKey;
 import com.glassehr.tenant.EnterSettingService;
 import java.nio.charset.StandardCharsets;
@@ -334,6 +336,40 @@ class PayExtResultServiceTest {
 
     private static PayExtStore.Statement statement(long id, long net) {
         return new PayExtStore.Statement(id, 100L, 9L, net, null, null, null, null, null, null);
+    }
+
+    @Test
+    void 외부_정산은_회차와_금액을_검증하고_포함된_건만_합계_변경_없이_기록한다() {
+        var modes = modes("CALCULATED");
+        var month = YearMonth.of(2099, 4);
+        when(runService.lockRun(ENTER, 7)).thenReturn(new Run(7, month, 1, "REGULAR", "정기",
+                month.atDay(25), "INTERNAL", "CALCULATED", null, LocalDateTime.now()));
+        when(store.statements(ENTER, 7, 55)).thenReturn(Map.of(2L, statement(2, 91)));
+        var plan = InsuranceAdjustment.parse("2099-04:3|2099-05:2", 5, month);
+        var worker = new InsuranceAdjustment(11, 2, "GENERAL", "NATIONAL_PENSION", "EMPLOYEE", 5, plan, 0, 0);
+        var company = new InsuranceAdjustment(12, 2, "GENERAL", "NATIONAL_PENSION", "EMPLOYER", 5, plan, 0, 0);
+        when(calc.adjustments(ENTER, month)).thenReturn(List.of(worker, company));
+        var yes = new Decision(11, 1, 3, true);
+        var no = new Decision(12, 1, 3, false);
+        for (var invalid : List.of(List.of(yes), List.of(yes, yes, no), List.of(new Decision(11, 1, 4, true), no),
+                List.of(new Decision(11, 2, 3, true), no), List.of(new Decision(11, 1, 3, null), no),
+                List.of(yes, no, new Decision(99, 1, 3, true)))) {
+            assertThatThrownBy(() -> modes.change(user, 7, new Change("EXTERNAL", 55L, invalid)))
+                    .isInstanceOf(PayrollInputException.class);
+        }
+        verify(calc, never()).deleteRun(ENTER, 7);
+        modes.change(user, 7, new Change("EXTERNAL", 55L, List.of(yes, no)));
+        verify(calc).insertAdjustments(ENTER, 7, List.of(new InsuranceAdjustment.Posting(worker, plan.getFirst())));
+        verify(calc).insertInsurances(ENTER, 7, List.of(
+                new InsuranceRow(2, "NATIONAL_PENSION", 0, 5, 0, 5, 0, false, "외부")));
+
+        when(runService.lockRun(ENTER, 7)).thenReturn(new Run(7, month, 1, "REGULAR", "정기",
+                month.atDay(25), "EXTERNAL", "CALCULATED", null, LocalDateTime.now()));
+        when(runs.externalBatch(ENTER, 7)).thenReturn(55L);
+        modes.change(user, 7, new Change("EXTERNAL", 55L, List.of(new Decision(11, 1, 3, false), no)));
+        verify(store).clearAdjustments(ENTER, 7);
+        verify(calc).insertAdjustments(ENTER, 7, List.of());
+        verify(calc).deleteRun(ENTER, 7);
     }
 
     @Test

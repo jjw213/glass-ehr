@@ -4,6 +4,7 @@
  * 계좌는 이 API 에 없다. 금액은 지급 항목 계산 결과(calculate·results, #417)에만 있다.
  */
 import type { Progress } from '../components/ui/ProgressDialog';
+import type { InstallmentDecision } from './payExtResults';
 import { call } from './http';
 import type { TargetRule } from './targetRules';
 import { ApiError } from './types';
@@ -176,7 +177,7 @@ export interface PayRunApi {
   update(id: number, req: PayRunSave): Promise<PayRunDetail>;
   remove(id: number): Promise<void>;
   reloadTargets(id: number): Promise<PayRunDetail>;
-  changeMode(id: number, calcMode: CalcMode, batchId: number | null): Promise<PayRunDetail>;
+  changeMode(id: number, calcMode: CalcMode, batchId: number | null, decisions?: InstallmentDecision[]): Promise<PayRunDetail>;
   advance(id: number, from: RunStage): Promise<PayRunDetail>;
   revert(id: number, from: RunStage, reason: string): Promise<PayRunDetail>;
   setting(): Promise<PaySetting>;
@@ -208,7 +209,7 @@ export const httpPayRunApi: PayRunApi = {
   update: (id, req) => call('PUT', `/pay-runs/${id}`, req),
   remove: (id) => call('DELETE', `/pay-runs/${id}`),
   reloadTargets: (id) => call('POST', `/pay-runs/${id}/targets/reload`),
-  changeMode: (id, calcMode, batchId) => call('PUT', `/pay-runs/${id}/calc-mode`, { calcMode, batchId }),
+  changeMode: (id, calcMode, batchId, decisions) => call('PUT', `/pay-runs/${id}/calc-mode`, { calcMode, batchId, decisions }),
   advance: (id, from) => call('POST', `/pay-runs/${id}/advance`, { from }),
   revert: (id, from, reason) => call('POST', `/pay-runs/${id}/revert`, { from, reason }),
   setting: () => call('GET', '/pay-runs/setting'),
