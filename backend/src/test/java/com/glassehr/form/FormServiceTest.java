@@ -60,9 +60,11 @@ class FormServiceTest {
     final CodeGroupRepository groups = mock(CodeGroupRepository.class);
     final CodeUsageRepository codeUsages = mock(CodeUsageRepository.class);
     final FormRequestApprovalHandler handler = new FormRequestApprovalHandler(store, events, CLOCK);
+    final FormPayrollLinkService payroll = mock(FormPayrollLinkService.class);
+    final CommonCodeRepository codes = mock(CommonCodeRepository.class);
     final FormService service = new FormService(store, handler, approvals, mock(TargetEvaluator.class), groups,
-            mock(CommonCodeRepository.class), mock(EmployeeRepository.class), new SettingUsageService(codeUsages),
-            mock(FormPayrollLinkService.class), CLOCK);
+            codes, mock(EmployeeRepository.class), new SettingUsageService(codeUsages),
+            payroll, CLOCK);
     final AuthUser emp = new AuthUser("T001", "C001", "C001", "u5", 5L, Set.of("EMPLOYEE"), Set.of(), Set.of(), "ip");
     final AuthUser admin = new AuthUser("T001", "C001", "C001", "hr1", 1L, Set.of("HR"), Set.of(), Set.of(), "ip");
 
@@ -133,6 +135,37 @@ class FormServiceTest {
                 .hasMessageContaining("사유");
         verify(store, never()).insertRequest(any(), anyLong(), anyLong(), anyLong(), any(), any(), any());
         verify(approvals, never()).submit(any(), any(), anyLong(), any(), anyLong());
+    }
+
+    @Test
+    @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)
+    void 계좌는_신청과_결재_상세와_이벤트와_로그에_원문을_남기지_않는다(
+            org.springframework.boot.test.system.CapturedOutput logs) throws Exception {
+        var version = new FormStore.Version(10, 1, 1, FormSchema.toJson(FormPayrollLink.ACCOUNT_FIELDS),
+                FormPayrollLink.ACCOUNT, TODAY, "hr1", NOW);
+        when(store.versionOn("C001", 1L, TODAY)).thenReturn(Optional.of(version));
+        when(store.version("C001", 10L)).thenReturn(Optional.of(version));
+        var bank = mock(com.glassehr.code.CommonCode.class);
+        when(bank.isActive()).thenReturn(true);
+        when(codes.findByEnterCdAndGroupCodeAndCode("C001", "PAY_BANK", "TEST")).thenReturn(Optional.of(bank));
+        when(payroll.maskedAccount("00011112222")).thenReturn("*******2222");
+        var input = new SubmitRequest(1L, values("""
+                {"bankCode":"TEST","accountNo":"00011112222","holderName":"가상사원","effectiveFrom":"2026-12-07"}
+                """));
+        var result = service.submit(emp, input);
+        verify(payroll).saveAccount("C001", 5L, 100L, "00011112222");
+        assertThat(saved.get().valuesJson()).contains("*******2222").doesNotContain("00011112222");
+        assertThat(result.values()).containsEntry("accountNo", "*******2222");
+        assertThat(handler.requestDetail("C001", 100L).values()).isEqualTo(result.values());
+        handler.onApproved("C001", 100L);
+        var ev = ArgumentCaptor.forClass(FormRequestApprovedEvent.class);
+        verify(events).publishEvent(ev.capture());
+        assertThat(input + " " + result + " " + ev.getValue()).doesNotContain("00011112222");
+        assertThat(handler.requestDetail("C002", 100L)).isNull();
+        input.values().remove("effectiveFrom");
+        assertThatThrownBy(() -> service.submit(emp, input)).isInstanceOf(ApprovalException.class)
+                .hasMessageNotContaining("00011112222");
+        assertThat(logs.getAll()).doesNotContain("00011112222");
     }
 
     @Test

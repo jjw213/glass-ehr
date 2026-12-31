@@ -32,6 +32,14 @@ public final class FormPayrollLink {
     }
 
     public static final String LINK_TYPE = "PAYROLL";
+    public static final String ACCOUNT = "PAY_ACCOUNT";
+    // 일반 양식의 계좌 칸 금지는 유지한다. 전용 버전은 서버에서 칸 전체를 결정한다.
+    static final List<Field> ACCOUNT_FIELDS = List.of(
+            new Field("bankCode", "은행", FieldType.SELECT, true, null, null, null, null, "PAY_BANK", null, null),
+            new Field("accountNo", "계좌번호", FieldType.TEXT, true, null, null, 60, null, null, null, null),
+            new Field("holderName", "예금주", FieldType.TEXT, true, null, null, 100, null, null, null, null),
+            new Field("effectiveFrom", "적용 시작일", FieldType.DATE, true, null, null, null, null, null, null, null));
+
     /** 계산식에서 양식 숫자·금액 칸을 부르는 변수 접두사. 칸 키를 대문자로 바꿔 붙인다(예: amount → FORM_AMOUNT). */
     public static final String FORMULA_PREFIX = FormulaVariable.FORM_PREFIX;
     static final int JSON_MAX = 2000;

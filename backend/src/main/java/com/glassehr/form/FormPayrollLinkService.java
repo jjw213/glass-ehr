@@ -27,6 +27,12 @@ public interface FormPayrollLinkService {
     record CancelRequest(String reason) {
     }
 
+    void requirePayrollEnabled(String enterCd);
+
+    String maskedAccount(String accountNo);
+
+    void saveAccount(String enterCd, long empId, long requestId, String accountNo);
+
     void check(String enterCd, Rule rule, List<Field> fields, LocalDate effectiveFrom);
 
     List<PayItemOption> payItems(AuthUser user);

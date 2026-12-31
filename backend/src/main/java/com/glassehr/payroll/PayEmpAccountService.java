@@ -55,6 +55,7 @@ public class PayEmpAccountService implements TenantKeyedData {
     /** 저장 요청. 수정에서 accountNo 가 비면 계좌번호는 그대로 둔다. */
     public record AccountRequest(String bankCode, String accountNo, String holderName, LocalDate effectiveFrom,
             LocalDate effectiveTo) {
+        @Override public String toString() { return "AccountRequest[effectiveFrom=" + effectiveFrom + "]"; }
     }
 
     /** 원문 보기 결과. logEmpId 는 조회 로그 대상 사원. */

@@ -62,18 +62,20 @@ public class PayrollFormLink implements FormPayrollLinkService {
     private final TenantModuleResolver modules;
     private final EmployeeRepository employees;
     private final Clock clock;
+    private final FormAccountChange accounts;
 
     @Autowired
     public PayrollFormLink(FormStore store, PayItemStore payItemStore, PayItemService payItems,
             PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods, PayRunStore runs,
-            EnterCompanyGate companies, TenantModuleResolver modules, EmployeeRepository employees) {
+            EnterCompanyGate companies, TenantModuleResolver modules, EmployeeRepository employees, FormAccountChange accounts) {
         this(store, payItemStore, payItems, writer, inputs, periods, runs, companies, modules, employees,
-                Clock.system(ZoneId.of("Asia/Seoul")));
+                Clock.system(ZoneId.of("Asia/Seoul")), accounts);
     }
 
     public PayrollFormLink(FormStore store, PayItemStore payItemStore, PayItemService payItems,
             PayrollInputWriter writer, PayrollInputStore inputs, WorkPeriodGuard periods, PayRunStore runs,
-            EnterCompanyGate companies, TenantModuleResolver modules, EmployeeRepository employees, Clock clock) {
+            EnterCompanyGate companies, TenantModuleResolver modules, EmployeeRepository employees, Clock clock, FormAccountChange accounts) {
+        this.accounts = accounts;
         this.store = store;
         this.payItemStore = payItemStore;
         this.payItems = payItems;
@@ -136,6 +138,11 @@ public class PayrollFormLink implements FormPayrollLinkService {
     /** 최종 승인(결재와 같은 트랜잭션). 실패하면 예외로 승인도 되돌린다. */
     @EventListener
     public void onApproved(FormRequestApprovedEvent ev) {
+        if (FormPayrollLink.ACCOUNT.equals(ev.linkType())) {
+            requirePayrollEnabled(ev.enterCd());
+            accounts.apply(ev);
+            return;
+        }
         if (!FormPayrollLink.LINK_TYPE.equals(ev.linkType())) {
             return;
         }
@@ -212,6 +219,10 @@ public class PayrollFormLink implements FormPayrollLinkService {
         FormStore.Request r = store.lockRequest(enterCd, requestId).filter(x -> x.formId() == formId)
                 .orElseThrow(() -> new ApprovalException(HttpStatus.NOT_FOUND,
                         "신청서(" + requestId + ")를 찾을 수 없어요"));
+        if (store.version(enterCd, r.versionId()).filter(v -> FormPayrollLink.ACCOUNT.equals(v.linkType())).isPresent()) {
+            requirePayrollEnabled(enterCd);
+            accounts.cancel(enterCd, r.empId(), requestId, user.loginId());
+        }
         String ref = REF_PREFIX + requestId;
         List<PayrollInputStore.Row> rows = inputs.activeBySource(enterCd, PayrollInputSource.REQUEST, ref);
         if (!rows.isEmpty()) {
@@ -236,7 +247,18 @@ public class PayrollFormLink implements FormPayrollLinkService {
 
     // ---------------------------------------------------------------- 내부
 
-    private void requirePayrollEnabled(String enterCd) {
+    @Override
+    public String maskedAccount(String accountNo) {
+        return PayEmpAccountService.mask(PayEmpAccountService.normalize(accountNo));
+    }
+
+    @Override
+    public void saveAccount(String enterCd, long empId, long requestId, String accountNo) {
+        accounts.save(enterCd, empId, requestId, accountNo);
+    }
+
+    @Override
+    public void requirePayrollEnabled(String enterCd) {
         String tenantId = companies.tenantOf(enterCd);
         if (tenantId == null || !modules.enabledModules(tenantId).contains(TenantModules.PAYROLL)) {
             throw new ApprovalException(HttpStatus.FORBIDDEN, "급여 모듈이 활성 상태여야 급여 원장을 변경할 수 있어요");

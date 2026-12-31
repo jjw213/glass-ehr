@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type DragEvent } from 'react';
 import { LuArrowDown, LuArrowUp, LuGripVertical, LuRefreshCw, LuShieldAlert, LuTrash2 } from 'react-icons/lu';
 import type { CodeApi } from '../api/codes';
 import {
-  AMOUNT_SOURCE_LABEL, emptyField, EMPTY_TARGET_RULE, FIELD_TYPE_LABEL, FIELD_TYPES, formApi as defaultFormApi, formVariable, LIMIT_PERIOD_LABEL, MONTH_RULE_LABEL, payrollLinkWarning,
+  ACCOUNT_FIELDS, AMOUNT_SOURCE_LABEL, emptyField, EMPTY_TARGET_RULE, FIELD_TYPE_LABEL, FIELD_TYPES, formApi as defaultFormApi, formVariable, LIMIT_PERIOD_LABEL, MONTH_RULE_LABEL, payrollLinkWarning,
   type AmountSource, type FieldType, type FormApi, type FormCondition, type FormField, type FormLimitRule, type FormView, type LimitPeriod, type ManagedRequest, type MonthRule,
   type PayDirection, type PayItemOption, type PayrollLinkRule, type RequestTypeView, type VersionView,
 } from '../api/forms';
@@ -162,7 +162,7 @@ function FormEditor({ payrollEnabled, form, api, codeApi, orgApi, targetApi, tod
   const [use, setUse] = useState(form.use);
   const [target, setTarget] = useState<TargetRule>(form.target ?? EMPTY_TARGET_RULE);
   const [limit, setLimit] = useState<FormLimitRule | null>(form.limit ?? null);
-  const [fields, setFields] = useState<FormField[]>(form.currentVersion?.fields ?? []);
+  const [fields, setFields] = useState<FormField[]>(form.currentVersion?.linkType === 'PAY_ACCOUNT' ? [] : form.currentVersion?.fields ?? []);
   const [picked, setPicked] = useState<number | null>(null);
   const [preview, setPreview] = useState<Record<string, unknown>>({});
   const startLabel = useRef<HTMLLabelElement>(null);
@@ -173,6 +173,7 @@ function FormEditor({ payrollEnabled, form, api, codeApi, orgApi, targetApi, tod
   /** 끌고 있는 동안 놓을 자리(칸 번호, 맨 끝은 fields.length). 표시만 하고 동작은 onDrop 이 정한다. */
   const [dropAt, setDropAt] = useState<number | null>(null);
   const [link, setLink] = useState<PayrollLinkRule | null>(form.currentVersion?.payrollLink ?? null);
+  const [account, setAccount] = useState(form.currentVersion?.linkType === 'PAY_ACCOUNT');
   const [payItems, setPayItems] = useState<PayItemOption[]>([]);
 
   useEffect(() => {
@@ -181,7 +182,7 @@ function FormEditor({ payrollEnabled, form, api, codeApi, orgApi, targetApi, tod
       if (!alive) return;
       setVersions(v);
       // 게시 전 양식은 가장 최근 버전(앞으로 적용될 것)을 편집 시작점으로 쓴다.
-      if (!form.currentVersion && v[0]) { setFields(v[0].fields); setLink(v[0].payrollLink ?? null); }
+      if (!form.currentVersion && v[0]) { setAccount(v[0].linkType === 'PAY_ACCOUNT'); setFields(v[0].linkType === 'PAY_ACCOUNT' ? [] : v[0].fields); setLink(v[0].payrollLink ?? null); }
     }, () => { if (alive) setVersions([]); });
     return () => { alive = false; };
   }, [api, form.formId, form.currentVersion]);
@@ -192,7 +193,7 @@ function FormEditor({ payrollEnabled, form, api, codeApi, orgApi, targetApi, tod
     api.payItems().then((l) => { if (alive) setPayItems(l); }, () => { if (alive) setPayItems([]); });
     return () => { alive = false; };
   }, [api, payrollEnabled]);
-  const linkWarning = payrollEnabled ? payrollLinkWarning(link, fields, payItems) : null;
+  const linkWarning = payrollEnabled && !account ? payrollLinkWarning(link, fields, payItems) : null;
 
   const run = async (job: () => Promise<string>, fallback: string) => {
     setBusy(true); setMsg(null);
@@ -205,11 +206,13 @@ function FormEditor({ payrollEnabled, form, api, codeApi, orgApi, targetApi, tod
   const publish = () => {
     const input = startLabel.current?.control;
     if (!(input instanceof HTMLInputElement) || !input.reportValidity() || !from) return;
-    const err = checkFields(fields);
+    const err = account ? null : checkFields(fields);
     if (err) { setMsg({ ok: false, text: err }); return; }
     if (linkWarning) { setMsg({ ok: false, text: linkWarning }); return; }
     void run(async () => {
-      const v = await api.createVersion(form.formId, link
+      const v = await api.createVersion(form.formId, account
+        ? { effectiveFrom: from, fields: ACCOUNT_FIELDS, linkType: 'PAY_ACCOUNT' }
+        : link
         ? { effectiveFrom: from, fields, linkType: 'PAYROLL', payrollLink: link }
         : { effectiveFrom: from, fields, linkType: 'NONE' });
       setVersions((l) => [v, ...l]);
@@ -263,7 +266,10 @@ function FormEditor({ payrollEnabled, form, api, codeApi, orgApi, targetApi, tod
       </Card>
 
       <Card i={3}>
-        <CardHead title="칸 구성" sub="왼쪽 칸 종류를 오른쪽 목록으로 끌어 놓거나 눌러서 추가해요. 칸을 끌어 순서를 바꿔요" />
+        <CardHead title="칸 구성" sub={account ? '은행·계좌번호·예금주·적용 시작일은 모두 필수예요' : '왼쪽 칸 종류를 오른쪽 목록으로 끌어 놓거나 눌러서 추가해요. 칸을 끌어 순서를 바꿔요'} />
+        {payrollEnabled && <ToggleLine checked={account} onChange={(next) => { setAccount(next); setPreview({}); }}
+          label="지급 계좌 변경 양식" />}
+        {account ? <p className="muted">최종 승인되면 사원 급여 정보에 반영해요. 계좌번호는 암호화하고 끝 네 자리만 보여요.</p> :
         <div className="form-builder">
           <ul className="form-builder__palette" aria-label="칸 종류">
             {FIELD_TYPES.map((t) => (
@@ -302,37 +308,37 @@ function FormEditor({ payrollEnabled, form, api, codeApi, orgApi, targetApi, tod
           {cur && picked !== null
             ? <FieldProps field={cur} before={fields.slice(0, picked)} onChange={(p) => update(picked, p)} />
             : <p className="form-builder__props muted">목록에서 칸을 고르면 여기서 설정해요</p>}
-        </div>
+        </div>}
       </Card>
 
       <Card i={4}>
         <CardHead title="미리보기" sub="사원 신청 화면에 이렇게 보여요(여기서 넣은 값은 저장하지 않아요)" />
         <section aria-label="미리보기">
-          {fields.length ? <FormFieldsInput fields={fields} values={preview} onChange={setPreview} codeApi={codeApi} /> : <p className="muted">칸이 없어요</p>}
+          {account || fields.length ? <FormFieldsInput fields={account ? ACCOUNT_FIELDS : fields} values={preview} onChange={setPreview} codeApi={codeApi} /> : <p className="muted">칸이 없어요</p>}
         </section>
       </Card>
 
       <Card i={5}>
         <CardHead title="게시" sub="게시한 버전은 고칠 수 없어요. 지난 신청서는 그때 버전으로 보여요" />
-        {payrollEnabled && <div className="form-stack">
+        {payrollEnabled && !account && <div className="form-stack">
           <h4 className="subhead">승인 후 급여 연계(최종 승인되면 급여 입력 원장에 한 줄을 쌓아요. 과세 처리는 급여항목을 따라요)</h4>
           <PayrollLinkEditor value={link} onChange={setLink} fields={fields} items={payItems} />
           {linkWarning && <p className="badge badge--amber" role="alert">{linkWarning}</p>}
         </div>}
-        {!payrollEnabled && link && canWrite && <div className="form-stack">
+        {!payrollEnabled && (link || account) && canWrite && <div className="form-stack">
           <p className="muted">급여를 구독하지 않아 새 버전을 게시하려면 급여 연계를 해제해야 해요. 기존 버전의 연계는 유지돼요.</p>
-          <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={() => setLink(null)}>새 버전 급여 연계 해제</button>} />
+          <Actions primary={<button type="button" className="glass pill" disabled={busy} onClick={() => { setLink(null); if (account) { setAccount(false); setFields([]); } }}>새 버전 급여 연계 해제</button>} />
         </div>}
         <div className="toolbar">
           <label ref={startLabel} className="field"><span className="field__label">적용 시작일</span>
             <DateField required min={today} value={from} onChange={setFrom} />
           </label>
-          {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy || (!payrollEnabled && !!link)} onClick={publish}>새 버전 게시</button>} />}
+          {canWrite && <Actions primary={<button type="button" className="glass pill" disabled={busy || (!payrollEnabled && (!!link || account))} onClick={publish}>새 버전 게시</button>} />}
         </div>
         {msg && <p className={msg.ok ? 'badge badge--green' : 'badge badge--red'} role={msg.ok ? 'status' : 'alert'}>{msg.text}</p>}
         <ul className="form-versions" aria-label="버전">
           {versions.map((v) => (
-            <li key={v.versionId}>{v.versionNo}번째 버전 · {v.effectiveFrom}부터 · 칸 {v.fields.length}개{payrollEnabled && (v.linkType === 'PAYROLL' ? ' · 급여 연계' : ' · 연계 없음')}
+            <li key={v.versionId}>{v.versionNo}번째 버전 · {v.effectiveFrom}부터 · 칸 {v.fields.length}개{payrollEnabled && (v.linkType === 'PAY_ACCOUNT' ? ' · 지급 계좌 변경' : v.linkType === 'PAYROLL' ? ' · 급여 연계' : ' · 연계 없음')}
               {form.currentVersion?.versionId === v.versionId && <> <Badge tone="green">지금 쓰는 버전</Badge></>}</li>
           ))}
         </ul>

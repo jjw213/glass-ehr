@@ -81,7 +81,7 @@ class FormPayrollLinkServiceTest {
     final EmployeeRepository employees = mock(EmployeeRepository.class);
     final Employee applicant = mock(Employee.class);
     final PayrollFormLink service = new PayrollFormLink(store, payItemStore, payItems, writer, inputs,
-            periods, runs, companies, modules, employees, CLOCK);
+            periods, runs, companies, modules, employees, CLOCK, mock(com.glassehr.payroll.FormAccountChange.class));
     final AuthUser admin = new AuthUser("T001", A, A, "hr1", 1L, Set.of("HR"), Set.of(), Set.of(), "ip");
 
     static PayItemStore.Row item(String code, String kind, String tax) {

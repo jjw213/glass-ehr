@@ -1,0 +1,124 @@
+package com.glassehr.payroll;
+
+import com.glassehr.employee.RrnCrypto;
+import com.glassehr.employee.TenantKeyedData;
+import com.glassehr.employee.TenantRrnKeys;
+import com.glassehr.employee.TenantRrnKeys.DataKey;
+import com.glassehr.form.FormRequestApprovedEvent;
+import com.glassehr.payroll.PayEmpAccountService.AccountRequest;
+import com.glassehr.payroll.PayEmpInfoStore.Account;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+/** 신청·결재·취소 트랜잭션에서 호출한다. 신청서 행 잠금 후 법인과 사원을 잠근다. */
+@Service
+public class FormAccountChange implements TenantKeyedData {
+    private final FormAccountStore requests;
+    private final PayEmpInfoStore store;
+    private final PayEmpInfoService info;
+    private final PayEmpAccountService accounts;
+    private final WorkPeriodGuard periods;
+    private final TenantRrnKeys keys;
+    private final RrnCrypto crypto;
+
+    FormAccountChange(FormAccountStore requests, PayEmpInfoStore store, PayEmpInfoService info,
+            PayEmpAccountService accounts, WorkPeriodGuard periods, TenantRrnKeys keys, RrnCrypto crypto) {
+        this.requests = requests;
+        this.store = store;
+        this.info = info;
+        this.accounts = accounts;
+        this.periods = periods;
+        this.keys = keys;
+        this.crypto = crypto;
+    }
+
+    private static String context(String enter, long emp, long id) {
+        return "form_request:" + enter + ":" + emp + ":" + id;
+    }
+
+    void save(String enter, long emp, long id, String number) {
+        String tenant = keys.tenantOf(enter);
+        keys.lockTenant(tenant);
+        DataKey key = keys.current(tenant);
+        requests.seal(enter, emp, id, crypto.sealData(key.dek(), context(enter, emp, id),
+                PayEmpAccountService.digits(number)), key.version());
+    }
+
+    private LocalDate openDate(String enter, LocalDate day) {
+        YearMonth month = YearMonth.from(day);
+        YearMonth last = periods.latestLocked(enter, WorkPeriodKind.PAYROLL_MONTH).orElse(null);
+        YearMonth run = requests.latestConfirmed(enter);
+        if (run != null && (last == null || run.isAfter(last))) last = run;
+        return last != null && !month.isAfter(last) ? last.plusMonths(1).atDay(1) : day;
+    }
+
+    void apply(FormRequestApprovedEvent event) {
+        String enter = event.enterCd();
+        long emp = event.empId();
+        long id = event.requestId();
+        var row = requests.lock(enter, emp, id);
+        if (row.appliedId() != null) return;
+        info.lockForCreate(enter, emp);
+        LocalDate requested = LocalDate.parse((String) event.values().get("effectiveFrom"));
+        LocalDate from = openDate(enter, requested);
+        Account prior = PayEmpInfoService.on(store.accounts(enter, emp), from).orElse(null);
+        DataKey key = keys.find(keys.tenantOf(enter), row.version()).orElseThrow(
+                () -> PayrollInputException.conflict("신청 계좌의 암호화 키를 찾을 수 없어요"));
+        byte[] plain = crypto.openData(key.dek(), context(enter, emp, id), row.sealed());
+        Account created = accounts.create(enter, PayrollFormLink.ACTOR, emp, new AccountRequest(
+                (String) event.values().get("bankCode"), new String(plain, StandardCharsets.US_ASCII),
+                (String) event.values().get("holderName"), from, null));
+        requests.applied(enter, id, created, prior, !from.equals(requested));
+    }
+
+    void cancel(String enter, long emp, long id, String actor) {
+        var row = requests.lock(enter, emp, id);
+        info.lockForCreate(enter, emp);
+        if (row.appliedId() == null || !row.from().equals(openDate(enter, row.from()))) {
+            throw PayrollInputException.conflict("확정된 급여 차수에 적용된 지급 계좌는 취소할 수 없어요. 새 변경을 신청해 주세요");
+        }
+        List<Account> history = store.accounts(enter, emp);
+        Account current = history.stream().filter(a -> row.appliedId().equals(a.id())
+                && a.effectiveFrom().equals(row.from()) && a.effectiveTo() == null)
+                .findFirst().orElseThrow(FormAccountChange::changed);
+        Account prior = row.priorId() == null ? null : history.stream().filter(a -> row.priorId().equals(a.id())
+                && row.from().minusDays(1).equals(a.effectiveTo())).findFirst().orElseThrow(FormAccountChange::changed);
+        if (store.delete(enter, PayEmpInfoStore.Kind.ACCOUNT, current.id()) != 1) throw changed();
+        if (prior != null) {
+            Account restored = new Account(prior.id(), emp, prior.bankCode(), prior.accountNoMasked(),
+                    prior.holderName(), prior.effectiveFrom(), row.priorTo());
+            PayEmpInfoService.noOverlap(restored, history, a -> a.id() != prior.id() && a.id() != current.id(), "지급 계좌");
+            if (store.updateAccount(enter, restored, null, null, actor) != 1) throw changed();
+        }
+    }
+
+    private static PayrollInputException changed() {
+        return PayrollInputException.conflict("이후 지급 계좌 이력이 바뀌었어요. 최근 변경부터 확인해 주세요");
+    }
+
+    @Override public long countForTenant(String tenant) { return requests.count(tenant, null); }
+    @Override public long countPendingForTenant(String tenant, int version) { return requests.count(tenant, version); }
+
+    @Override
+    public Batch reencrypt(String tenant, TenantRrnKeys keyStore, DataKey current, long after, int limit) {
+        var rows = requests.pending(tenant, current.version(), after, limit);
+        int failed = 0;
+        for (var row : rows) {
+            after = row.id();
+            try {
+                DataKey old = keyStore.find(tenant, row.version()).orElseThrow();
+                String ctx = context(row.enter(), row.emp(), row.id());
+                byte[] plain = crypto.openData(old.dek(), ctx, row.sealed());
+                requests.seal(row.enter(), row.emp(), row.id(), crypto.sealData(current.dek(), ctx, plain), current.version());
+            } catch (RuntimeException e) {
+                failed++;
+            }
+        }
+        return new Batch(after, rows.size(), failed);
+    }
+}

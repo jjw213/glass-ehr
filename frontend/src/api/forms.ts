@@ -30,7 +30,7 @@ export interface FormField {
   showIf: FormCondition[] | null; requiredIf: FormCondition[] | null;
 }
 
-export type LinkType = 'NONE' | 'PAYROLL';
+export type LinkType = 'NONE' | 'PAYROLL' | 'PAY_ACCOUNT';
 
 /**
  * 급여 연계 설정(#298, 서버 FormPayrollLink.Rule). 최종 승인되면 급여 입력 원장에 출처 = 신청서로 지급 한 줄을 쌓는다.
@@ -278,6 +278,13 @@ export const emptyField = (type: FieldType, taken: string[]): FormField => {
   };
 };
 
+export const ACCOUNT_FIELDS: FormField[] = [
+  { ...emptyField('SELECT', []), key: 'bankCode', label: '은행', required: true, options: null, codeGroup: 'PAY_BANK' },
+  { ...emptyField('TEXT', []), key: 'accountNo', label: '계좌번호', required: true, maxLength: 60 },
+  { ...emptyField('TEXT', []), key: 'holderName', label: '예금주', required: true, maxLength: 100 },
+  { ...emptyField('DATE', []), key: 'effectiveFrom', label: '적용 시작일', required: true },
+];
+
 /**
  * 첫 양식 시드 "경조사 신청"(#218). DB 데모 시드(`seed/employee_demo_seed.sql`)와 같은 칸이다.
  * 휴가는 근태 코드 연계, 경조금은 복리후생 연계로 나중에 붙인다(결정 필요 9 — 1차 연계는 '없음'). 일수·금액 같은 기준값은 넣지 않는다.
@@ -408,6 +415,11 @@ export function createMockFormApi(opts: {
       const v = current(formId);
       if (!v || !f.use) throw new Error('지금 쓸 수 없는 양식이에요');
       const checked = collectValues(v.fields, values);
+      if (v.linkType === 'PAY_ACCOUNT') {
+        const digits = String(checked.values.accountNo ?? '').replace(/[- ]/g, '');
+        if (!/^\d{1,30}$/.test(digits)) throw new Error('계좌번호를 확인해 주세요');
+        checked.values.accountNo = digits.length > 4 ? '*'.repeat(digits.length - 4) + digits.slice(-4) : '*'.repeat(digits.length);
+      }
       if (checked.error) throw new Error(checked.error);
       if (f.limit) {
         const rule = f.limit;
