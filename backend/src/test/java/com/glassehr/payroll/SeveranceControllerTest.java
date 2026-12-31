@@ -46,7 +46,8 @@ class SeveranceControllerTest {
         when(modules.enabledModules("T")).thenReturn(Set.of("payroll"), Set.of("payroll", "attendance"));
         assertThat(api.detail(1, user, request).getBody().attendance()).isEmpty();
         verify(jdbc, never()).query(contains("leave_request"), any(RowMapper.class), any(Object[].class));
-        api.detail(1, user, request);
+        when(jdbc.queryForObject(contains("pay_ins_settlement_balance"), eq(Long.class), eq("E"), eq(1L))).thenReturn(350L);
+        assertThat(api.detail(1, user, request).getBody().carryBalance()).isEqualTo(350L);
         verify(jdbc).query(contains("leave_request"), any(RowMapper.class), eq("E"), eq(1L), eq(last), eq(hire));
         verify(log, times(2)).log(user, 1L, PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW,
                 PrivacyAccessLog.Result.SUCCESS, null);

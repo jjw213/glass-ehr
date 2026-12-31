@@ -17,7 +17,7 @@ public class PayItemStore {
 
     private static final String COLUMNS = "pay_item_id, item_code, item_name, item_kind, tax_type, nontax_kind,"
             + " insurance_yn, ordinary_wage_yn, average_wage_yn, use_yn, effective_from, effective_to,"
-            + " calc_method, formula, premium_kind, prorate_yn, pay_during_leave_yn";
+            + " calc_method, formula, premium_kind, prorate_yn, pay_during_leave_yn, carry_priority, carry_count";
 
     private final JdbcTemplate jdbc;
 
@@ -32,7 +32,16 @@ public class PayItemStore {
     public record Row(long payItemId, String itemCode, String itemName, String itemKind, String taxType,
             String nontaxKind, boolean insurance, boolean ordinaryWage, boolean averageWage, boolean use,
             LocalDate effectiveFrom, LocalDate effectiveTo, String calcMethod, String formula, String premiumKind,
+            boolean prorate, boolean payDuringLeave,
+            int carryPriority, int carryCount) {
+        public Row(long payItemId, String itemCode, String itemName, String itemKind, String taxType,
+            String nontaxKind, boolean insurance, boolean ordinaryWage, boolean averageWage, boolean use,
+            LocalDate effectiveFrom, LocalDate effectiveTo, String calcMethod, String formula, String premiumKind,
             boolean prorate, boolean payDuringLeave) {
+            this(payItemId, itemCode, itemName, itemKind, taxType, nontaxKind, insurance, ordinaryWage, averageWage, use,
+                    effectiveFrom, effectiveTo, calcMethod, formula, premiumKind, prorate, payDuringLeave, 1, 1);
+        }
+
         public Row(long payItemId, String itemCode, String itemName, String itemKind, String taxType,
             String nontaxKind, boolean insurance, boolean ordinaryWage, boolean averageWage, boolean use,
             LocalDate effectiveFrom, LocalDate effectiveTo, String calcMethod, String formula, String premiumKind,
@@ -92,13 +101,13 @@ public class PayItemStore {
         jdbc.update(con -> {
             var ps = con.prepareStatement("INSERT INTO pay_item (enter_cd, item_code, item_name, item_kind, tax_type,"
                     + " nontax_kind, insurance_yn, ordinary_wage_yn, average_wage_yn, use_yn, effective_from,"
-                    + " effective_to, calc_method, formula, premium_kind, prorate_yn, pay_during_leave_yn, created_by)"
-                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    + " effective_to, calc_method, formula, premium_kind, prorate_yn, pay_during_leave_yn, carry_priority, carry_count, created_by)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     new String[] {"pay_item_id"});
             ps.setString(1, enterCd);
             ps.setString(2, r.itemCode());
             bindAttributes(ps, 3, r);
-            ps.setString(18, actor);
+            ps.setString(20, actor);
             return ps;
         }, keys);
         return keys.getKey().longValue();
@@ -108,12 +117,12 @@ public class PayItemStore {
         return jdbc.update(con -> {
             var ps = con.prepareStatement("UPDATE pay_item SET item_name = ?, item_kind = ?, tax_type = ?,"
                     + " nontax_kind = ?, insurance_yn = ?, ordinary_wage_yn = ?, average_wage_yn = ?, use_yn = ?,"
-                    + " effective_from = ?, effective_to = ?, calc_method = ?, formula = ?, premium_kind = ?, prorate_yn = ?, pay_during_leave_yn = ?,"
+                    + " effective_from = ?, effective_to = ?, calc_method = ?, formula = ?, premium_kind = ?, prorate_yn = ?, pay_during_leave_yn = ?, carry_priority = ?, carry_count = ?,"
                     + " updated_by = ?, updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND pay_item_id = ?");
             bindAttributes(ps, 1, r);
-            ps.setString(16, actor);
-            ps.setString(17, enterCd);
-            ps.setLong(18, r.payItemId());
+            ps.setString(18, actor);
+            ps.setString(19, enterCd);
+            ps.setLong(20, r.payItemId());
             return ps;
         });
     }
@@ -168,6 +177,8 @@ public class PayItemStore {
         ps.setString(start + 12, r.premiumKind());
         ps.setString(start + 13, yn(r.prorate()));
         ps.setString(start + 14, yn(r.payDuringLeave()));
+        ps.setInt(start + 15, r.carryPriority());
+        ps.setInt(start + 16, r.carryCount());
     }
 
     private static String yn(boolean b) {
@@ -182,6 +193,7 @@ public class PayItemStore {
                 "Y".equals(rs.getString("average_wage_yn")), "Y".equals(rs.getString("use_yn")),
                 rs.getDate("effective_from").toLocalDate(), to == null ? null : to.toLocalDate(),
                 rs.getString("calc_method"), rs.getString("formula"), rs.getString("premium_kind"),
-                "Y".equals(rs.getString("prorate_yn")), "Y".equals(rs.getString("pay_during_leave_yn")));
+                "Y".equals(rs.getString("prorate_yn")), "Y".equals(rs.getString("pay_during_leave_yn")),
+                rs.getInt("carry_priority"), rs.getInt("carry_count"));
     }
 }

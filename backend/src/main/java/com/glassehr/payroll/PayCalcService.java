@@ -137,7 +137,7 @@ public class PayCalcService {
     /** incomeTax·localTax 가 null 이면 계산하지 못함(warnings 에 사유). */
     public record EmpResult(long empId, long gross, long taxable, long nontax, Long incomeTax, Long localTax,
             String taxBasis, List<LineView> lines, List<WarningView> warnings, List<InsuranceView> insurances,
-            List<DeductView> deductions) {
+            List<DeductView> deductions, long carryBalance) {
     }
 
     /** 회사 임시 기준값(V152): 법령 데이터가 없을 때만 쓴다. 테스트·구버전 구성에서는 없을 수 있다. */
@@ -300,6 +300,8 @@ public class PayCalcService {
         boolean noticeMode = noticeModeValue != null && noticeModeValue == 1L;
         var adjustments = store.adjustments(enterCd, month).stream()
                 .collect(Collectors.groupingBy(InsuranceAdjustment::empId));
+        var debts = store.debts(enterCd, month).stream().collect(Collectors.groupingBy(DeductionCarry.Debt::empId));
+        var carryRules = deductItems.stream().collect(Collectors.toMap(PayItemStore.Row::itemCode, i -> i, (a, b) -> a));
         var balances = store.balances(enterCd, month).stream().collect(Collectors.groupingBy(LeaveSettlement.Prior::empId));
         var active = store.insuranceLeaves(enterCd, month).stream()
                 .filter(l -> l.end() == null || !l.end().isBefore(month.atDay(1))
@@ -449,10 +451,44 @@ public class PayCalcService {
             store.insertInsurances(enterCd, runId, insRows);
             if (!postings.isEmpty()) store.insertAdjustments(enterCd, runId, postings);
             if (!movements.isEmpty()) store.insertMovements(enterCd, runId, movements);
+            if (debts.containsKey(t.empId())) {
+                long available = r.gross() - (tax == null ? 0 : tax.incomeTax() + tax.localTax())
+                        - insRows.stream().mapToLong(PayCalcStore.InsuranceRow::employeeAmount).sum()
+                        - deductRows.stream().mapToLong(PayCalcStore.DeductRow::amount).sum();
+                var allowed = new HashMap<>(carryRules);
+                decisions.forEach((code, decision) -> { if (decision.excluded()) allowed.remove(code); });
+                deductRows = DeductionCarry.recover(carry ? 0 : available, deductRows, debts.get(t.empId()), allowed,
+                        m -> store.recover(enterCd, runId, m));
+            }
             store.insertDeductions(enterCd, runId, deductRows);
             PayRunJobs.progress(++processed, targets.size());
         }
         return view(enterCd, runs.find(enterCd, runId).orElseThrow());
+    }
+
+    @Transactional
+    public void defer(AuthUser user, long runId, long empId, long version) {
+        String enterCd = user.enterCd();
+        Run run = lock(enterCd, runId);
+        if (!PayRunService.REGULAR.equals(run.runKind()) || !"INTERNAL".equals(run.calcMode())
+                || !CALCULABLE.contains(run.stage())) {
+            throw PayrollInputException.conflict("확정 전 정기 내부 계산 결과에서만 이월할 수 있어요");
+        }
+        var before = view(enterCd, run);
+        if (before.calcVersion() == null || before.calcVersion() != version) {
+            throw PayrollInputException.conflict("계산 결과가 바뀌었어요. 다시 확인해 주세요");
+        }
+        var emp = before.results().stream().filter(e -> e.empId() == empId).findFirst()
+                .orElseThrow(() -> PayrollInputException.notFound("사원 계산 결과를 찾을 수 없어요"));
+        long shortage = (emp.incomeTax() == null ? 0 : emp.incomeTax()) + (emp.localTax() == null ? 0 : emp.localTax())
+                + emp.insurances().stream().mapToLong(InsuranceView::employeeAmount).sum()
+                + emp.deductions().stream().mapToLong(DeductView::amount).sum() - emp.gross();
+        LocalDate day = run.payMonth().atEndOfMonth();
+        var rules = items.list(enterCd).stream().filter(i -> i.use() && i.covers(day)
+                && PayItemService.DEDUCT.equals(i.itemKind())).collect(Collectors.toMap(PayItemStore.Row::itemCode, i -> i));
+        for (var reduction : DeductionCarry.defer(shortage, emp.deductions(), rules)) {
+            store.defer(enterCd, runId, empId, day, reduction);
+        }
     }
 
     /** 저장된 계산 결과(금액 포함). 컨트롤러가 대상자마다 개인정보 조회 로그를 남긴다. */
@@ -1148,6 +1184,7 @@ public class PayCalcService {
             deducts.computeIfAbsent(d.empId(), k -> new ArrayList<>())
                     .add(new DeductView(d.itemCode(), d.itemName(), d.amount(), d.basisText()));
         }
+        var carryBalances = store.carryBalances(enterCd, run.runId());
         List<EmpResult> out = new ArrayList<>();
         int warnCount = 0;
         int noteCount = (int) warns.values().stream().flatMap(List::stream).filter(WarningView::note).count();
@@ -1155,7 +1192,8 @@ public class PayCalcService {
             warnCount += r.warningCount();
             out.add(new EmpResult(r.empId(), r.gross(), r.taxable(), r.nontax(), r.incomeTax(), r.localTax(),
                     r.taxBasis(), lines.getOrDefault(r.empId(), List.of()), warns.getOrDefault(r.empId(), List.of()),
-                    ins.getOrDefault(r.empId(), List.of()), deducts.getOrDefault(r.empId(), List.of())));
+                    ins.getOrDefault(r.empId(), List.of()), deducts.getOrDefault(r.empId(), List.of()),
+                    carryBalances.getOrDefault(r.empId(), 0L)));
         }
         ResultRow head = rows.isEmpty() ? null : rows.get(0);
         return new ResultView(run.runId(), run.stage(), head == null ? null : head.calcVersion(),

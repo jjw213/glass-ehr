@@ -1070,8 +1070,12 @@ public class OracleItSchemaConfig {
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INS_SETTLEMENT'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V163__pay_insurance_settlement.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name='PAY_ITEM'"
+                + " AND column_name='CARRY_PRIORITY'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V165__pay_deduction_carry.sql")).execute(dataSource);
+        }
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INS_ADJUSTMENT'", Integer.class) == 0) {
-            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V165__insurance_adjustment.sql")).execute(dataSource);
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V166__insurance_adjustment.sql")).execute(dataSource);
         }
         return new Applied();
     }

@@ -38,7 +38,7 @@ public class SeveranceController {
     public enum Plan { SEVERANCE, DB, DC }
     public record Settings(Plan plan, Long incomeTax) {}
     public record Detail(Settings settings, LocalDate hireDate, LocalDate lastDay, Integer weeklyMinutes,
-            AverageWageService.Proposal proposal, List<AverageWageCalculator.Exclusion> attendance) {}
+            AverageWageService.Proposal proposal, List<AverageWageCalculator.Exclusion> attendance, Long carryBalance) {}
     public record Calculation(Plan plan, LocalDate lastDay, Integer weeklyMinutes,
             List<SeveranceService.ExcludedPrivateLeave> privateLeaves, boolean confirmed,
             List<AverageWageCalculator.Exclusion> exclusions, List<AverageWageCalculator.Bonus> bonuses,
@@ -84,8 +84,12 @@ public class SeveranceController {
                     rs.getDate(2).toLocalDate(), AverageWageCalculator.ExclusionReason.MATERNITY),
                     enter, empId, emp.retireDate(), emp.hireDate());
         }
+        Long balance = emp.retireDate() == null ? null : jdbc.queryForObject("""
+                SELECT NVL(SUM(principal-applied),0) FROM pay_ins_settlement_balance
+                WHERE enter_cd=? AND emp_id=? AND source_kind='DEDUCT'
+                """, Long.class, enter, empId);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(
-                new Detail(saved, emp.hireDate(), emp.retireDate(), minutes, proposal, attendance));
+                new Detail(saved, emp.hireDate(), emp.retireDate(), minutes, proposal, attendance, balance));
     }
 
     @PutMapping

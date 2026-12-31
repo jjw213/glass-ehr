@@ -167,6 +167,20 @@ public class PayRunController {
         return logged(inputs == null ? calc.calculate(user, id) : calc.calculate(user, id, inputs), user, http);
     }
 
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PostMapping("/{id:[0-9]+}/defer/{empId:[0-9]+}")
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<List<PayLedgerService.Check>> defer(@PathVariable long id, @PathVariable long empId,
+            @RequestParam long version, AuthUser user, HttpServletRequest http) {
+        calc.defer(user, id, empId, version);
+        var current = ledger.ledger(user, id, null, null);
+        privacyLog.logEach(user, current.rows().stream().map(PayLedgerService.Row::empId).toList(),
+                PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, http.getRequestURI());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(current.checks());
+    }
+
     /** 저장된 계산 결과(#417). 다른 사람 급여라 대상자마다 개인정보 조회 로그(docs/auth-design.md)를 남긴다. */
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @GetMapping("/{id:[0-9]+}/results")
