@@ -142,6 +142,15 @@ public class PayRunStore {
 
     /** 귀속월 정기 차수 단계를 급여 월 단계에 맞춘다(정기 차수가 없으면 아무것도 하지 않는다). */
     public void syncRegularStage(String enterCd, YearMonth month, String stage, String actor) {
+        if ("INPUT".equals(stage)) {
+            // 이월·회수가 들어간 계산을 취소하면 변경된 공제와 해당 원장 행을 함께 폐기한다.
+            jdbc.update("""
+                    DELETE FROM pay_result p WHERE p.enter_cd=? AND p.run_id IN (
+                        SELECT r.run_id FROM pay_run r JOIN pay_ins_settlement s
+                        ON s.enter_cd=r.enter_cd AND s.run_id=r.run_id
+                        WHERE r.enter_cd=? AND r.pay_month=? AND r.run_kind='REGULAR' AND s.source_kind='DEDUCT')
+                    """, enterCd, enterCd, month.format(YYYYMM));
+        }
         jdbc.update("UPDATE pay_run SET stage = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
                 + " WHERE enter_cd = ? AND pay_month = ? AND run_kind = 'REGULAR'", stage, actor, enterCd,
                 month.format(YYYYMM));
@@ -163,8 +172,23 @@ public class PayRunStore {
                          AND b.source_kind=s.source_kind AND b.source_id=s.source_id AND b.insurance=s.insurance
                          AND b.payer=s.payer AND b.pay_month<r.pay_month)))
                 """, Integer.class, enterCd, month.format(YYYYMM), confirming ? 1 : 0);
+        // 다른 차수에서 이월을 확정하기 전에 미리 계산해 둔 결과도 다시 계산해야 한다.
+        if (confirming && Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT CASE WHEN EXISTS (
+                    SELECT 1 FROM pay_run r JOIN pay_result p ON p.enter_cd=r.enter_cd AND p.run_id=r.run_id
+                    JOIN pay_ins_settlement_balance b ON b.enter_cd=p.enter_cd AND b.emp_id=p.emp_id
+                    WHERE r.enter_cd=? AND r.pay_month=? AND r.run_kind='REGULAR' AND r.calc_mode='INTERNAL'
+                      AND b.source_kind='DEDUCT' AND b.pay_month<r.pay_month
+                      AND NOT EXISTS (SELECT 1 FROM pay_ins_settlement s WHERE s.enter_cd=p.enter_cd
+                          AND s.run_id=p.run_id AND s.emp_id=p.emp_id AND s.source_kind=b.source_kind
+                          AND s.source_id=b.source_id AND s.insurance=b.insurance)
+                    GROUP BY b.emp_id,b.source_id,b.insurance HAVING SUM(b.principal-b.applied)>0
+                ) THEN 1 ELSE 0 END FROM dual
+                """, Boolean.class, enterCd, month.format(YYYYMM)))) {
+            throw PayrollInputException.conflict("새로 확정된 공제 이월 잔액이 있어요. 다시 계산해 주세요");
+        }
         if (invalid != null && invalid > 0) {
-            throw PayrollInputException.conflict("보험 정산 잔액이 달라졌어요. 이후 확정 차수를 먼저 되돌리고 귀속월 순서로 다시 계산해 주세요");
+            throw PayrollInputException.conflict("정산 잔액이 달라졌어요. 이후 확정 차수를 먼저 되돌리고 귀속월 순서로 다시 계산해 주세요");
         }
     }
 

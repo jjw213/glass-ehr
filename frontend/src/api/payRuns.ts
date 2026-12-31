@@ -65,6 +65,7 @@ export interface CalcEmpResult {
   incomeTax?: number | null; localTax?: number | null; taxBasis?: string | null;
   /** 공제 항목(급여항목 관리의 공제: 원장 금액 + 사원 고정 공제, 2026-12-28). 옛 응답은 없음. */
   deductions?: CalcDeduction[];
+  carryBalance?: number;
 }
 export interface CalcDeduction { itemCode: string; itemName: string; amount: number; basis: string }
 
@@ -181,6 +182,7 @@ export interface PayRunApi {
   setting(): Promise<PaySetting>;
   saveSetting(s: PaySetting): Promise<PaySetting>;
   calculate(id: number): Promise<CalcResult>;
+  defer?(id: number, empId: number, version: number): Promise<RunCheck[]>;
   results(id: number): Promise<CalcResult>;
   ledgerChoices(id: number): Promise<LedgerChoice[]>;
   compareLedger(id: number, baseId: number): Promise<LedgerComparison>;
@@ -212,6 +214,7 @@ export const httpPayRunApi: PayRunApi = {
   setting: () => call('GET', '/pay-runs/setting'),
   saveSetting: (s) => call('PUT', '/pay-runs/setting', s),
   calculate: (id) => call('POST', `/pay-runs/${id}/calculate`),
+  defer: (id, empId, version) => call('POST', `/pay-runs/${id}/defer/${empId}?version=${version}`),
   results: (id) => call('GET', `/pay-runs/${id}/results`),
   ledgerChoices: (id) => call('GET', `/pay-runs/${id}/ledger/choices`),
   compareLedger: (id, baseId) => call('GET', `/pay-runs/${id}/ledger/compare?baseId=${baseId}`),

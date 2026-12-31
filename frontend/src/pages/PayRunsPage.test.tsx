@@ -349,6 +349,36 @@ describe('PayRunManager', () => {
     expect(button(host, '지급 항목 계산')).toBeUndefined();
   });
 
+  it.each(['day', 'night'])('390px %s 부족액 이월 후 결과와 점검을 갱신한다', async theme => {
+    host.className = `theme ${theme}`;
+    host.style.width = '390px';
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    const calc = await api.calculate(run.runId);
+    const emp = calc.results[0];
+    Object.assign(emp, { gross: 0, incomeTax: 0, localTax: 0, insurances: [],
+      deductions: [{ itemCode: 'A', itemName: '공제', amount: 1200, basis: '원장' }] });
+    api.results = async () => structuredClone(calc);
+    api.defer = vi.fn(async () => {
+      emp.deductions = [];
+      emp.carryBalance = 1200;
+      return [{ code: 'NO_ACCOUNT', level: 'WARN' as const, message: '다시 점검한 결과' }];
+    });
+    const detail = vi.spyOn(api, 'detail');
+    await act(async () => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    await act(async () => button(host, '계산 결과')!.click());
+    detail.mockClear();
+    await act(async () => button(host, '부족액 이월')!.click());
+    expect(api.defer).toHaveBeenCalledWith(run.runId, emp.empId, calc.calcVersion);
+    expect(detail).toHaveBeenCalledWith(run.runId);
+    expect(host.textContent).toContain('공제 이월 잔액 1,200원');
+    expect(button(host, '부족액 이월')).toBeUndefined();
+    await act(async () => button(host, '점검')!.click());
+    expect(host.textContent).toContain('다시 점검한 결과');
+  });
+
   it('계산 결과 탭에서 명단을 다시 불러오면 지워진 이전 계산 결과를 계속 보이지 않는다', async () => {
     const api = createMockPayRunApi();
     await api.saveSetting({ startMonth: '2099-01' });
