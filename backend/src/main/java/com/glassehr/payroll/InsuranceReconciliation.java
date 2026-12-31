@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -48,9 +50,19 @@ public class InsuranceReconciliation {
             if (kind.equals(p.insurance())) pay.put(p.empId(), p);
         }
         Map<Long, String> qualifications = new HashMap<>();
-        for (var q : info.insurances(company, null)) {
+        var insurances = info.insurances(company, null);
+        // PayCalcService.accident와 같이 월말까지 산재 신고 이력이 한 건이라도 있으면 고용보험으로 대체하지 않는다.
+        boolean accident = "INDUSTRIAL_ACCIDENT".equals(kind);
+        Set<Long> reported = accident ? insurances.stream()
+                .filter(q -> kind.equals(q.insurance()) && !q.eventDate().isAfter(day))
+                .map(PayEmpInfoStore.Insurance::empId).collect(Collectors.toSet()) : Set.of();
+        for (var q : insurances) {
             if (!q.covers(day) || q.eventDate().isAfter(day)) continue;
             if (kind.equals(q.insurance())) qualifications.put(q.empId(), q.status());
+            if (accident && "EMPLOYMENT".equals(q.insurance()) && !"EXEMPT".equals(q.status())
+                    && !reported.contains(q.empId())) {
+                qualifications.put(q.empId(), q.status());
+            }
             // 노인장기요양보험법 제7조제3항, 급여 계산과 같이 별도 신고가 없으면 건강보험 자격을 따른다.
             if ("LONG_TERM_CARE".equals(kind) && "HEALTH".equals(q.insurance())) {
                 qualifications.putIfAbsent(q.empId(), q.status());

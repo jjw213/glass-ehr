@@ -88,6 +88,27 @@ class InsuranceReconciliationTest {
     }
 
     @Test
+    void 산재_신고가_없는_고용보험_취득자는_산재_고지와_급여가_모두_없어도_대사한다() {
+        String accident = "INDUSTRIAL_ACCIDENT";
+        var start = MONTH.atDay(1);
+        when(admin.noticeMode("C001", MONTH.atEndOfMonth())).thenReturn(1);
+        when(store.candidates("C001", MONTH, accident)).thenReturn(List.of(member(1), member(2), member(4)));
+        when(info.insurances("C001", null)).thenReturn(List.of(
+                new PayEmpInfoStore.Insurance(1, 1, "EMPLOYMENT", "ACQUIRED", null, start, start, null, null),
+                new PayEmpInfoStore.Insurance(2, 2, "EMPLOYMENT", "ACQUIRED", null, start, start, null, null),
+                new PayEmpInfoStore.Insurance(3, 2, accident, "EXEMPT", null, start, start, null, null),
+                new PayEmpInfoStore.Insurance(4, 4, accident, "LOST", null, start, start, start, null),
+                new PayEmpInfoStore.Insurance(5, 4, "EMPLOYMENT", "ACQUIRED", null, start, start, null, null)));
+
+        var rows = service.rows("C001", MONTH, accident);
+        assertThat(rows).extracting(r -> r.member().empId()).containsExactly(1L);
+        assertThat(rows.getFirst().direct()).isTrue();
+        assertThat(rows.getFirst().missingNotice()).isTrue();
+        assertThat(rows.getFirst().missingPay()).isTrue();
+        assertThat(InsuranceReconciliation.csv(MONTH, accident, rows).toString()).contains(",Y,Y,,0,");
+    }
+
+    @Test
     void 직접공제_중복과_변경을_표시하고_법인내_대상만_저장한다() {
         when(store.candidates("C001",MONTH,KIND)).thenReturn(List.of(member(1),member(2)));
         when(notices.byEmployee("C001",MONTH)).thenReturn(Map.of(1L,Map.of(KIND,new long[]{10,20}),
