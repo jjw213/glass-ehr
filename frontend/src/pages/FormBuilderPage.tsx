@@ -42,6 +42,10 @@ const errorOf = (e: unknown, fallback: string) => (e instanceof Error ? e.messag
 const FIELD_KEY = /^[a-z][A-Za-z0-9_]{0,29}$/;
 const DND_TYPE = 'application/x-glass-field-type';
 const DND_INDEX = 'application/x-glass-field-index';
+/** 서버가 칸을 고정하는 기준정보 변경형 양식(#512). */
+type FixedKind = 'PAY_ACCOUNT' | 'PAY_WITHHOLDING';
+const FIXED_FIELDS: Record<FixedKind, FormField[]> = { PAY_ACCOUNT: ACCOUNT_FIELDS, PAY_WITHHOLDING: WITHHOLDING_FIELDS };
+const fixedKind = (t: string | null | undefined): FixedKind | null => (t === 'PAY_ACCOUNT' || t === 'PAY_WITHHOLDING' ? t : null);
 
 /**
  * 기본 신청(휴가·연장근로·근태 정정 등)의 결재선(2026-12-27). 사용자 양식(CUSTOM:키)은 아래 양식 편집에서 정한다.

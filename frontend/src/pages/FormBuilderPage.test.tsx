@@ -266,6 +266,21 @@ describe('양식 빌더 → 사원 신청 화면', () => {
     expect(JSON.stringify(await api.get(doc.requestId))).not.toContain('00011112222');
   });
 
+  it('원천징수 비율 전용 양식은 적용 시작일만 보내고 비율 칸은 서버가 붙인다', async () => {
+    const api = createMockFormApi({ today: TODAY });
+    const save = vi.spyOn(api, 'createVersion');
+    await render(api);
+    const toggle = Array.from(host.querySelectorAll('label')).find(l => l.textContent?.includes('원천징수 비율 변경 양식'));
+    await act(async () => { toggle!.querySelector('button')!.click(); });
+    expect(host.textContent).toContain('같은 해에는 한 번만');
+    await act(async () => { button('새 버전 게시').click(); });
+    await flush();
+    const [, input] = save.mock.calls[0];
+    expect(input.linkType).toBe('PAY_WITHHOLDING');
+    expect(input.fields.map(f => f.key)).toEqual(['effectiveFrom']);
+    expect(input.payrollLink).toBeUndefined();
+  });
+
   it('급여 연계(#298): 칸 값별 항목 매핑·고정 금액으로 PAYROLL 버전을 게시한다', async () => {
     const api = createMockFormApi({ today: TODAY });
     const save = vi.spyOn(api, 'createVersion');
