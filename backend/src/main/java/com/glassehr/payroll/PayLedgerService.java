@@ -383,7 +383,8 @@ public class PayLedgerService {
             out.add(new Check("NO_ACCOUNT", WARN, "지급일에 유효한 지급 계좌가 없는 사원: " + names(noAccount, countsOnly)));
         }
         diff(enterCd, run, s, prev, countsOnly).ifPresent(out::add);
-        int warned = (int) calc.warnings(enterCd, run.runId()).stream().map(PayCalcStore.WarningRow::empId)
+        int warned = (int) calc.warnings(enterCd, run.runId()).stream()
+                .filter(w -> !"ITEM_EXCLUDED".equals(w.warnCode())).map(PayCalcStore.WarningRow::empId)
                 .distinct().count();
         if (warned > 0) {
             out.add(new Check("CALC_WARNING", WARN, "계산 경고가 남은 사원이 " + warned + "명 있어요(계산 결과 탭)"));

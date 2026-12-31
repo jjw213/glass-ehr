@@ -80,6 +80,50 @@ describe('PayItemManager', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
 
+  it('최저임금 점검 항목은 대상 조건만 저장하고 개별 명단과 사원 예외를 숨긴다', async () => {
+    const api = createMockPayItemApi();
+    act(() => root.render(<PayItemManager api={api} toast={vi.fn()} />));
+    await flush();
+    await act(async () => button(rows(host)[0], '조건·예외').click());
+    await flush();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(button(dialog, '사원 예외')).toBeUndefined();
+    act(() => button(dialog, '대상 조건').click());
+    expect(dialog.textContent).not.toContain('항상 제외');
+    act(() => {
+      setValue(field(dialog, '종료일'), '2099-12-31');
+      setValue(field(dialog, '사유'), '예시 조건');
+    });
+    await act(async () => button(dialog, '저장').click());
+    await flush();
+    expect(await api.history(1)).toMatchObject([{ rule: { kind: 'INCLUDE', reason: '예시 조건', end: '2099-12-31' } }]);
+  });
+
+  it.each(['day', 'night'])('390px %s 조건·예외 이력에 금액을 표시하고 취소 기록을 남긴다', async (theme) => {
+    host.className = 'theme ' + theme;
+    host.style.width = '390px';
+    const api = createMockPayItemApi();
+    await api.addRule(2, { kind: 'AMOUNT', empId: 1, target: null, amount: 12345,
+      start: '2099-01-01', end: '2099-01-31', reason: '예시 금액' });
+    act(() => root.render(<PayItemManager api={api} toast={vi.fn()} />));
+    await flush();
+    await act(async () => button(rows(host)[1], '조건·예외').click());
+    await flush();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('12,345원');
+    expect(dialog.textContent).toContain('예시 금액');
+    act(() => button(dialog, '등록 취소').click());
+    await act(async () => button(dialog, '등록 취소 확정').click());
+    await flush();
+    expect(dialog.textContent).toContain('취소 2099-01-01');
+    expect(button(dialog, '등록 취소')).toBeUndefined();
+    act(() => button(dialog, '사원 예외').click());
+    act(() => setValue(field(dialog, '적용 방식'), 'AMOUNT'));
+    expect(field(dialog, '지정 금액').type).not.toBe('number');
+    await act(async () => button(dialog, '저장').click());
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('사유');
+  });
+
   it('새 항목은 과세로 등록되고, 같은 코드의 겹치는 기간은 서버 오류를 보여 준다', async () => {
     const api = createMockPayItemApi();
     const toast = vi.fn();

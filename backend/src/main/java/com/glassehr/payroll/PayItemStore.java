@@ -111,6 +111,12 @@ public class PayItemStore {
         });
     }
 
+    public boolean hasRules(String enterCd, long id, boolean activeOnly, boolean personalOnly) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM pay_item_rule WHERE enter_cd=? AND pay_item_id=?"
+                + (activeOnly ? " AND revoked_at IS NULL" : "") + (personalOnly ? " AND emp_id IS NOT NULL" : ""),
+                Integer.class, enterCd, id) > 0;
+    }
+
     public int delete(String enterCd, long id) {
         return jdbc.update("DELETE FROM pay_item WHERE enter_cd = ? AND pay_item_id = ?", enterCd, id);
     }

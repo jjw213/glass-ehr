@@ -3,6 +3,7 @@
  * 법인은 세션의 현재 법인(요청에 넣지 않는다). 비과세 종류·한도는 서버의 법령 데이터(payroll_nontax_kind·legal_rate)에서 읽고
  * 화면은 값을 들고 있지 않는다. 과세 구분 기본값은 과세 — 비과세는 관리자가 종류를 고른 경우만.
  */
+import type { TargetRule } from './targetRules';
 import { call } from './http';
 import { ApiError } from './types';
 
@@ -74,7 +75,19 @@ export function itemsForMonth(items: PayItem[], month: string): PayItem[] {
   return items.filter((i) => i.use && i.effectiveFrom <= last && (i.effectiveTo == null || i.effectiveTo >= last));
 }
 
+export interface ItemRule {
+  kind: 'INCLUDE' | 'EXCLUDE' | 'OMIT' | 'AMOUNT';
+  target: TargetRule | null; empId: number | null; amount: number | null;
+  start: string; end: string; reason: string;
+}
+export interface RuleEntry {
+  id: number; itemId: number; rule: ItemRule; employee: string | null;
+  createdBy: string; createdAt: string; revokedBy: string | null; revokedAt: string | null;
+}
 export interface PayItemApi {
+  history(id: number): Promise<RuleEntry[]>;
+  addRule(id: number, rule: ItemRule): Promise<void>;
+  revokeRule(id: number, ruleId: number): Promise<void>;
   list(): Promise<PayItem[]>;
   nontaxKinds(asOf: string): Promise<NontaxKind[]>;
   create(req: PayItemSave): Promise<PayItem>;
@@ -83,6 +96,9 @@ export interface PayItemApi {
 }
 
 export const httpPayItemApi: PayItemApi = {
+  history: (id) => call('GET', `/pay-items/${id}/rules`),
+  addRule: (id, rule) => call('POST', `/pay-items/${id}/rules`, rule),
+  revokeRule: (id, ruleId) => call('DELETE', `/pay-items/${id}/rules/${ruleId}`),
   list: () => call('GET', '/pay-items'),
   nontaxKinds: (asOf) => call('GET', `/pay-items/nontax-kinds?asOf=${asOf}`),
   create: (req) => call('POST', '/pay-items', req),
@@ -99,6 +115,7 @@ const overlaps = (a: Pick<PayItem, 'effectiveFrom' | 'effectiveTo'>, b: Pick<Pay
  */
 export function createMockPayItemApi(): PayItemApi {
   let seq = 3;
+  const history: RuleEntry[] = [];
   const items: PayItem[] = [
     { payItemId: 1, itemCode: 'BASE_PAY', itemName: '기본급', itemKind: 'PAY', taxType: 'TAXABLE', nontaxKind: null, insurance: true,
       ordinaryWage: true, averageWage: true, use: true, effectiveFrom: '2099-01-01', effectiveTo: null,
@@ -118,6 +135,15 @@ export function createMockPayItemApi(): PayItemApi {
     }
   };
   return {
+    async history(id) { return structuredClone(history.filter((r) => r.itemId === id)); },
+    async addRule(itemId, rule) {
+      history.push({ itemId, id: history.length + 1, rule, employee: rule.empId ? '데모 사원' : null,
+        createdBy: 'DEMO', createdAt: '2099-01-01', revokedAt: null, revokedBy: null });
+    },
+    async revokeRule(id, ruleId) {
+      const r = history.find((x) => x.itemId === id && x.id === ruleId);
+      if (r) { r.revokedAt = '2099-01-01'; r.revokedBy = 'DEMO'; }
+    },
     async list() { return structuredClone([...items].sort((a, b) => a.itemCode.localeCompare(b.itemCode) || a.effectiveFrom.localeCompare(b.effectiveFrom))); },
     async nontaxKinds() { return structuredClone(kinds); },
     async create(req) {
