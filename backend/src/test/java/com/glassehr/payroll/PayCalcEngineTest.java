@@ -403,6 +403,26 @@ class PayCalcEngineTest {
     }
 
     @Test
+    void 소급_비과세가_먼저_계산돼도_당월_한도를_쓰지_않는다() {
+        Item retro = new Item("NT1", "소급", CalcMethod.INPUT, null, null, false, "NONTAX", "K", false);
+        Item monthly = new Item("NT2", "당월", CalcMethod.INPUT, null, null, false, "NONTAX", "K", false);
+        EmpInput in = emp(null, Map.of("NT1", List.of(new Ledger(1, 30L, null, 1, false, true)),
+                "NT2", List.of(new Ledger(2, 110L, null))), Proration.full(30), null);
+        Result result = PayCalcEngine.calculate(List.of(retro, monthly), in, RATES,
+                Map.of("K", new NontaxLimit(100L, false, 0)));
+        assertThat(line(result, "NT2").nontax()).isEqualTo(100L);
+        Result out = PayCalcService.retroLines(result, "NT1", 30L);
+        assertThat(out.nontax()).isEqualTo(130L);
+        assertThat(out.taxable()).isEqualTo(10L);
+
+        EmpInput mixed = emp(null, Map.of("NT1", List.of(new Ledger(1, 30L, null, 1, false, true),
+                new Ledger(3, 120L, null))), Proration.full(30), null);
+        Result combined = PayCalcEngine.calculate(List.of(retro), mixed, RATES,
+                Map.of("K", new NontaxLimit(100L, false, 0)));
+        assertThat(PayCalcService.retroLines(combined, "NT1", 30L).taxable()).isEqualTo(20L);
+    }
+
+    @Test
     void 이미_쓴_한도와_한도값_없음() {
         Item a = new Item("NT1", "비과세1", CalcMethod.FIXED, null, null, false, "NONTAX", "K", false);
         EmpInput in = new EmpInput(1L, null, null, Map.of("NT1", 100L), Map.of(), Proration.full(30), null);

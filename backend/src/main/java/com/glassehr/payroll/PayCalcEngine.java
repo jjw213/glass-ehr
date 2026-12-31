@@ -114,9 +114,9 @@ final class PayCalcEngine {
     }
 
     /** 원장 행 하나. 금액 행은 amount, 수량 행은 quantity / quantityDen(분·건은 분모 1, 연차 일수는 분수 — V141). */
-    record Ledger(long inputId, Long amount, Long quantity, long quantityDen, boolean carryRequest) {
+    record Ledger(long inputId, Long amount, Long quantity, long quantityDen, boolean carryRequest, boolean retro) {
         Ledger(long inputId, Long amount, Long quantity, long quantityDen) {
-            this(inputId, amount, quantity, quantityDen, false);
+            this(inputId, amount, quantity, quantityDen, false, false);
         }
 
         Ledger(long inputId, Long amount, Long quantity) {
@@ -735,6 +735,13 @@ final class PayCalcEngine {
                 if (!"NONTAX".equals(it.taxType()) || it.nontaxKind() == null) {
                     continue;
                 }
+                // 소급 원장 금액은 원래 귀속월에서 판정했다. 같은 코드의 당월 입력만 한도를 쓴다(#511).
+                long current = l.amount();
+                if (it.method() == CalcMethod.INPUT && !l.inputIds().isEmpty()) {
+                    long retro = rows(it.code()).stream().filter(Ledger::retro).mapToLong(Ledger::amount).sum();
+                    current -= retro;
+                    if (retro != 0 && current == 0) continue;
+                }
                 NontaxLimit lim = limits.get(it.nontaxKind());
                 if (lim == null || lim.missing()) {
                     warnings.add(new Warning(it.code(), "NONTAX_LIMIT_MISSING",
@@ -743,10 +750,10 @@ final class PayCalcEngine {
                 }
                 long nontax;
                 if (lim.limitWon() == null) {
-                    nontax = l.amount();
+                    nontax = current;
                 } else {
                     long left = remain.computeIfAbsent(it.nontaxKind(), k -> Math.max(0, lim.limitWon() - lim.used()));
-                    nontax = Math.min(left, Math.max(0, l.amount()));
+                    nontax = Math.min(left, Math.max(0, current));
                     remain.put(it.nontaxKind(), left - nontax);
                 }
                 lines.put(l.code(), new Line(l.code(), l.name(), l.amount(), l.quantity(), l.basis(), l.inputIds(),

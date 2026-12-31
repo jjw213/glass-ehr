@@ -66,6 +66,8 @@ class PayRetroServiceTest {
         when(user.loginId()).thenReturn("hr");
         when(runs.find(ENTER, 9L)).thenReturn(Optional.of(target));
         when(runs.lock(ENTER, 9L)).thenReturn(Optional.of(target));
+        when(runs.targets(ENTER, 9L)).thenReturn(List.of(new PayRunStore.Target(10L, RAISE, null, false, false, false)));
+        when(store.lockSetting(ENTER)).thenReturn(Optional.of(new PayRetroStore.Setting("RETRO_T", "RETRO_N")));
         when(store.setting(ENTER)).thenReturn(Optional.of(new PayRetroStore.Setting("RETRO_T", "RETRO_N")));
         when(store.prior(eq(ENTER), anyLong(), anyString(), anyLong()))
                 .thenReturn(new PayRetroStore.Prior(Map.of(), 0, 0));
@@ -87,6 +89,39 @@ class PayRetroServiceTest {
                             line("MEAL", 200_000L, 0, 200_000L)), List.of(), 3_500_000L, 3_300_000L, 200_000L),
                     new IncomeTaxCalculator.Tax(62_000L, 6_200L, "간이세액표"))));
         }
+    }
+
+    @Test
+    void 반영_중인_내역이_있으면_항목_변경만_막는다() {
+        when(payItems.list(ENTER)).thenReturn(List.of(
+                new PayItemStore.Row(1L, "RETRO_T", "과세", "PAY", "TAXABLE", null, true, false, false, true, RAISE, null),
+                new PayItemStore.Row(2L, "RETRO_N", "비과세", "PAY", "TAXABLE", null, true, false, false, true, RAISE, null)));
+        when(store.hasActiveLines(ENTER)).thenReturn(true);
+        var changed = new PayRetroService.SettingView("RETRO_N", "RETRO_T");
+        assertThatThrownBy(() -> service.saveSetting(user, changed))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("반영 중인 소급");
+        verify(store, never()).saveSetting(any(), any(), any());
+        var same = new PayRetroService.SettingView("RETRO_T", "RETRO_N");
+        assertThat(service.saveSetting(user, same)).isEqualTo(same);
+        when(store.hasActiveLines(ENTER)).thenReturn(false);
+        assertThat(service.saveSetting(user, changed)).isEqualTo(changed);
+    }
+
+    @Test
+    void 지급_대상에서_빠졌거나_다른_정산으로_포함된_과거_퇴직자는_반영을_막는다() {
+        var req = request(YearMonth.of(2026, 9));
+        when(runs.targets(ENTER, 9L)).thenReturn(List.of());
+        assertThat(service.preview(user, 9L, req).blockers()).anyMatch(b -> b.contains("지급 차수 대상자"));
+        assertThatThrownBy(() -> service.apply(user, 9L, req)).hasMessageContaining("지급 차수 대상자");
+        LocalDate first = target.payMonth().atDay(1);
+        when(runs.targets(ENTER, 9L)).thenReturn(List.of(
+                new PayRunStore.Target(10L, RAISE, first.minusDays(1), false, false, false)));
+        assertThatThrownBy(() -> service.apply(user, 9L, req)).hasMessageContaining("퇴직");
+        verify(store, never()).insertBatch(any(), anyLong(), any(), any(), any(), any());
+        verify(writer, never()).putPayItem(any(), anyLong(), any(), any(), anyLong(), any(), any(), any(), any());
+        when(runs.targets(ENTER, 9L)).thenReturn(List.of(
+                new PayRunStore.Target(10L, RAISE, first, false, true, false)));
+        assertThat(service.preview(user, 9L, req).blockers()).isEmpty();
     }
 
     @Test
@@ -292,7 +327,7 @@ class PayRetroServiceTest {
     void 계산_서비스는_소급_비과세_항목_줄을_비과세로_바꾼다() {
         var r = new PayCalcEngine.Result(10L, List.of(line("BASE", 100L, 100L, 0), line("RETRO_N", 30L, 30L, 0)),
                 List.of(), 130L, 130L, 0L);
-        var out = PayCalcService.retroLines(r, "RETRO_N");
+        var out = PayCalcService.retroLines(r, "RETRO_N", 30L);
         assertThat(out.taxable()).isEqualTo(100L);
         assertThat(out.nontax()).isEqualTo(30L);
         assertThat(out.gross()).isEqualTo(130L);

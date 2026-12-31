@@ -40,7 +40,8 @@ class PayRetroStoreOracleTest {
     void company() {
         for (String e : List.of(ENTER, OTHER)) {
             jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
-                    + " VALUES (?, 'IT 소급 법인(예시)', '0000000511', 'Y', 0, 'T001')", e);
+                    + " VALUES (?, 'IT 소급 법인(예시)', ?, 'Y', 0, 'T001')", e,
+                    ENTER.equals(e) ? "0000000511" : "0000000512");
             jdbc.update("INSERT INTO biz_site (enter_cd, site_code, site_name) VALUES (?, 'S01', 'IT 본사(예시)')", e);
         }
         jdbc.update("INSERT INTO employee (enter_cd, emp_no, site_code, emp_name, gender, birth_date, address,"
@@ -81,6 +82,8 @@ class PayRetroStoreOracleTest {
     void 차수별_합계_이미_반영한_소급분_다른_미확정_차수와_교체_취소() {
         long batch = apply(payRun);
 
+        assertThat(store.hasActiveLines(ENTER)).isTrue();
+        assertThat(store.hasActiveLines(OTHER)).isFalse();
         assertThat(store.forRun(ENTER, payRun)).containsEntry(empId, new PayRetroStore.RunRetro(300_000L, 20_000L,
                 12_000L, 1_200L));
         assertThat(store.forRun(OTHER, payRun)).isEmpty();
@@ -98,6 +101,7 @@ class PayRetroStoreOracleTest {
 
         long again = apply(payRun);
         store.cancelBatch(ENTER, again, "it-pay");
+        assertThat(store.hasActiveLines(ENTER)).isFalse();
         assertThat(store.lockBatch(ENTER, again)).get().extracting(PayRetroStore.Batch::status).isEqualTo("CANCELLED");
         assertThat(store.lines(ENTER, again)).extracting(PayRetroStore.Line::status).containsExactly("CANCELLED");
         assertThat(store.batches(ENTER, payRun)).hasSize(2);

@@ -53,6 +53,16 @@ public class PayRetroStore {
                 (rs, n) -> new Setting(rs.getString(1), rs.getString(2)), enterCd).stream().findFirst();
     }
 
+    public Optional<Setting> lockSetting(String enterCd) {
+        return jdbc.query("SELECT taxable_item_code, nontax_item_code FROM pay_retro_setting WHERE enter_cd = ? FOR UPDATE",
+                (rs, n) -> new Setting(rs.getString(1), rs.getString(2)), enterCd).stream().findFirst();
+    }
+
+    public boolean hasActiveLines(String enterCd) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM pay_retro_line WHERE enter_cd = ? AND status = 'ACTIVE'"
+                + " AND ROWNUM = 1", Integer.class, enterCd) > 0;
+    }
+
     public void saveSetting(String enterCd, Setting s, String actor) {
         jdbc.update("""
                 MERGE INTO pay_retro_setting t USING (SELECT ? enter_cd FROM dual) s ON (t.enter_cd = s.enter_cd)

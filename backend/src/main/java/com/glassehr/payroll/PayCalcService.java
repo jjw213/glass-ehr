@@ -289,7 +289,8 @@ public class PayCalcService {
             }
             ledger.computeIfAbsent(r.empId(), k -> new HashMap<>())
                     .computeIfAbsent(r.itemCode(), k -> new ArrayList<>())
-                    .add(new Ledger(r.inputId(), r.amount(), r.quantity(), r.quantityDen(), PayrollInputStore.isCarryRequest(r)));
+                    .add(new Ledger(r.inputId(), r.amount(), r.quantity(), r.quantityDen(), PayrollInputStore.isCarryRequest(r),
+                            PayrollInputSource.RETRO.name().equals(r.sourceType())));
         }
         Map<Long, List<LeavePeriodView>> leaves = appointments.leavePeriods(enterCd, month.atDay(1), day).stream()
                 .collect(Collectors.groupingBy(LeavePeriodView::empId));
@@ -440,13 +441,14 @@ public class PayCalcService {
             }
             PayRetroStore.RunRetro empRetro = retro.get(t.empId());
             if (empRetro != null && retroItems != null) {
-                r = retroLines(r, retroItems.nontaxItem());
+                r = retroLines(r, retroItems.nontaxItem(), empRetro.nontax());
             }
             final PayCalcEngine.Result calc = r;
             Map<String, String> kinds = new HashMap<>();
             versions.forEach(v -> kinds.put(v.itemCode(), v.nontaxKind()));
             List<String> lineKinds = r.lines().stream().map(l -> l.nontax() > 0
-                    && (retroItems == null || !l.code().equals(retroItems.nontaxItem())) ? kinds.get(l.code()) : null)
+                    && (empRetro == null || retroItems == null || !l.code().equals(retroItems.nontaxItem())
+                            || l.nontax() > empRetro.nontax()) ? kinds.get(l.code()) : null)
                     .toList();
             List<PayCalcEngine.Warning> taxWarnings = new ArrayList<>();
             long retroTaxable = empRetro == null ? 0 : Math.min(empRetro.taxable(), calc.taxable());
@@ -522,13 +524,13 @@ public class PayCalcService {
     }
 
     /** 법인 설정의 '소급분(비과세)' 항목 줄은 귀속월별로 이미 판정한 비과세 합계라 이 달 한도로 다시 나누지 않는다(#511). */
-    static PayCalcEngine.Result retroLines(PayCalcEngine.Result r, String nontaxItem) {
-        if (nontaxItem == null || r.lines().stream().noneMatch(l -> l.code().equals(nontaxItem))) {
+    static PayCalcEngine.Result retroLines(PayCalcEngine.Result r, String nontaxItem, long retroNontax) {
+        if (retroNontax == 0 || nontaxItem == null || r.lines().stream().noneMatch(l -> l.code().equals(nontaxItem))) {
             return r;
         }
         List<PayCalcEngine.Line> lines = r.lines().stream().map(l -> !l.code().equals(nontaxItem) ? l
-                : new PayCalcEngine.Line(l.code(), l.name(), l.amount(), l.quantity(), l.basis(), l.inputIds(), 0,
-                        l.amount())).toList();
+                : new PayCalcEngine.Line(l.code(), l.name(), l.amount(), l.quantity(), l.basis(), l.inputIds(),
+                        l.taxable() - retroNontax, l.nontax() + retroNontax)).toList();
         long taxable = lines.stream().mapToLong(PayCalcEngine.Line::taxable).sum();
         long nontax = lines.stream().mapToLong(PayCalcEngine.Line::nontax).sum();
         return new PayCalcEngine.Result(r.empId(), lines, r.warnings(), r.gross(), taxable, nontax);

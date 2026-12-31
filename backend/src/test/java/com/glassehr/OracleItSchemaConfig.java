@@ -1077,6 +1077,9 @@ public class OracleItSchemaConfig {
                 + " AND column_name='CARRY_PRIORITY'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V165__pay_deduction_carry.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RETRO_BATCH'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V167__pay_retro.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

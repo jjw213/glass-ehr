@@ -120,7 +120,11 @@ public class PayRetroService {
                 throw PayrollInputException.badRequest(code + " 는 지급 항목이고 계산 방식이 원장 금액이어야 해요");
             }
         }
-        store.saveSetting(enterCd, new PayRetroStore.Setting(taxable, nontax), user.loginId());
+        var next = new PayRetroStore.Setting(taxable, nontax);
+        if (store.lockSetting(enterCd).filter(next::equals).isEmpty() && store.hasActiveLines(enterCd)) {
+            throw PayrollInputException.conflict("반영 중인 소급 내역이 있어 소급분 항목을 변경할 수 없어요");
+        }
+        store.saveSetting(enterCd, next, user.loginId());
         return new SettingView(taxable, nontax);
     }
 
@@ -128,7 +132,7 @@ public class PayRetroService {
     @Transactional(readOnly = true)
     public Preview preview(AuthUser user, long runId, Request req) {
         Run run = runs.find(user.enterCd(), runId).orElseThrow(() -> PayrollInputException.notFound("차수를 찾을 수 없어요"));
-        return compute(user, run, req);
+        return compute(user, run, req, store.setting(user.enterCd()));
     }
 
     /** 소급 차수에 반영한다. 막힘이 있으면 409. 같은 차수에 반영 중인 같은 사원·귀속월은 교체한다. */
@@ -140,14 +144,16 @@ public class PayRetroService {
         if (reason.isEmpty() || reason.length() > REASON_MAX) {
             throw PayrollInputException.badRequest("반영 근거를 1~" + REASON_MAX + "자로 적어 주세요");
         }
-        Preview p = compute(user, run, req);
+        // 설정 변경과 반영을 직렬화해 차액 비교와 원장 기록에 같은 코드를 쓴다.
+        var setting = store.lockSetting(enterCd);
+        Preview p = compute(user, run, req, setting);
         if (!p.blockers().isEmpty()) {
             throw PayrollInputException.conflict("소급 반영을 막는 항목이 있어요: " + String.join(" / ", p.blockers()));
         }
         if (p.rows().isEmpty()) {
             throw PayrollInputException.conflict("반영할 소급 차액이 없어요");
         }
-        PayRetroStore.Setting s = store.setting(enterCd).orElseThrow();
+        PayRetroStore.Setting s = setting.orElseThrow();
         long batchId = store.insertBatch(enterCd, runId, req.effectiveFrom(), req.toMonth(), reason, user.loginId());
         String ledgerReason = "임금 인상 소급 #" + batchId + " · " + reason;
         if (ledgerReason.length() > REASON_MAX) ledgerReason = ledgerReason.substring(0, REASON_MAX);
@@ -218,7 +224,7 @@ public class PayRetroService {
                 b.createdAt(), rows);
     }
 
-    private Preview compute(AuthUser user, Run run, Request req) {
+    private Preview compute(AuthUser user, Run run, Request req, java.util.Optional<PayRetroStore.Setting> setting) {
         String enterCd = user.enterCd();
         if (req == null || req.effectiveFrom() == null || req.toMonth() == null || req.employees() == null
                 || req.employees().isEmpty()) {
@@ -257,11 +263,19 @@ public class PayRetroService {
             throw PayrollInputException.conflict("귀속연도가 다른 소급은 재연말정산·지급명세서 수정 제출이 필요해 아직 반영할 수 없어요."
                     + " 같은 해 귀속월만 골라 주세요");
         }
-        PayRetroStore.Setting s = store.setting(enterCd).orElseThrow(() -> PayrollInputException.conflict(
+        PayRetroStore.Setting s = setting.orElseThrow(() -> PayrollInputException.conflict(
                 "급여 설정에서 소급분(과세)·소급분(비과세) 원장 항목을 먼저 지정해 주세요"));
         Set<String> retroItems = Set.of(s.taxableItem(), s.nontaxItem());
 
         List<String> blockers = new ArrayList<>();
+        Set<Long> payable = runs.targets(enterCd, run.runId()).stream()
+                .filter(t -> t.retireDate() == null || !t.retireDate().isBefore(run.payMonth().atDay(1)))
+                .map(PayRunStore.Target::empId).collect(Collectors.toSet());
+        for (EmpWage e : req.employees()) {
+            if (run.targetsLoadedAt() == null || !payable.contains(e.empId())) {
+                blockers.add("사원 " + e.empId() + " 은 지급 차수 대상자가 아니거나 지급월 전에 퇴직해 소급분을 지급할 수 없어요");
+            }
+        }
         List<String> notes = new ArrayList<>();
         Map<YearMonth, Run> closed = new HashMap<>();
         for (Run r : runs.list(enterCd, from, to)) {
