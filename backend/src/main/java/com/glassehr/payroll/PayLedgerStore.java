@@ -137,6 +137,17 @@ public class PayLedgerStore {
                 + " ORDER BY r.pay_month DESC", Long.class, enterCd, payMonth).stream().findFirst();
     }
 
+    public record Choice(long runId, String payMonth, int runSeq, String runName) {}
+
+    public List<Choice> choices(String enterCd, long runId) {
+        return jdbc.query("""
+                SELECT r.run_id, r.pay_month, r.run_seq, r.run_name FROM pay_run r
+                WHERE r.enter_cd = ? AND r.run_id <> ? AND r.stage IN ('CONFIRMED', 'PAID')
+                  AND EXISTS (SELECT 1 FROM pay_ledger_confirm c WHERE c.enter_cd = r.enter_cd AND c.run_id = r.run_id)
+                ORDER BY r.pay_month DESC, r.run_seq DESC
+                """, (rs, n) -> new Choice(rs.getLong(1), rs.getString(2), rs.getInt(3), rs.getString(4)), enterCd, runId);
+    }
+
     // ---- 대장에 쓸 이름·근태 (읽기만) ----
 
     /**
