@@ -1055,6 +1055,10 @@ public class OracleItSchemaConfig {
                 Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V159__pay_insurance_report.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_TRANSFER'",
+                Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V160__pay_transfer.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
