@@ -202,7 +202,9 @@ final class LeaveSettlement {
             long settle = row == null ? 0 : row.settleAmount();
             InsuranceRow original = rows.stream().filter(r -> r.insurance().equals(code)).findFirst().orElse(null);
             if (original != null) settle -= Math.min(Math.max(0, original.settleAmount()), included);
-            if (row == null || row.premium() != notice[0] - included || row.employerAmount() != notice[1]) {
+            // 정기분이 일치해도 대사할 수 없는 고지 정산분이 있으면 담당자에게 알린다.
+            if (row == null || row.premium() != notice[0] - included || row.employerAmount() != notice[1]
+                    || remainingNotice.getOrDefault(code, 0L) > 0) {
                 warnings.add(new Warning(null, "LEAVE_NOTICE_DIFF", code + " 계산액과 고지액 차이. 공단 고지 금액을 적용했어요"));
             }
             out.put(code, new InsuranceRow(target.empId(), code, 0, notice[0], settle, notice[0] + settle,

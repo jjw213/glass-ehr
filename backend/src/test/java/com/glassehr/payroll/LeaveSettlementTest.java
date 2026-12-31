@@ -127,7 +127,20 @@ class LeaveSettlementTest {
                     assertThat(company.balance()).as(label).isEqualTo(Long.parseLong(f[15]));
                 }
             } else {
-                // #534 미확인 값은 법정 정답으로 추정하지 않고 양측 확인 경고를 검증한다.
+                // #539 미확인 칸은 법정 잔액으로 단정하지 않고 양측 원장의 보존 관계를 검산한다.
+                assertThat(f[15]).as(label).isEmpty();
+                assertThat(f[16]).as(label).isEmpty();
+                assertThat(movements).extracting(LeaveSettlement.Movement::payer)
+                        .containsExactlyInAnyOrder("EMPLOYEE", "EMPLOYER");
+                for (var movement : movements) {
+                    long opening = prior.stream().filter(p -> code.equals(p.insurance()) && p.payer().equals(movement.payer()))
+                            .mapToLong(Prior::balance).sum();
+                    assertThat(movement.applied() + movement.balance()).as(label).isEqualTo(opening + movement.principal());
+                    assertThat(movement.number()).as(label).isEqualTo(prior.stream()
+                            .filter(p -> code.equals(p.insurance()) && p.payer().equals(movement.payer()))
+                            .mapToInt(Prior::number).findFirst().orElse(0));
+                }
+                if (id.equals("EXIT")) assertThat(actual.employeeAmount()).as(label).isEqualTo(pay);
                 String check = month.equals(YearMonth.from(target.retireDate())) ? "LEAVE_BALANCE" : "LEAVE_SPLIT_CHECK";
                 var messages = warnings.stream().filter(w -> check.equals(w.code()))
                         .map(PayCalcEngine.Warning::message).filter(m -> m.startsWith(SocialInsuranceCalculator.Kind.valueOf(code).label())).toList();
@@ -169,6 +182,20 @@ class LeaveSettlementTest {
             assertThat(m.input()).isZero();
             assertThat(m.balance()).isEqualTo(opening - matched);
         });
+    }
+
+    @Test
+    void 퇴직_고지액이_원장보다_크면_고지를_한번만_적용하고_차이를_알린다() {
+        var month = YearMonth.of(2026, 11);
+        var target = new PayRunStore.Target(1, month.minusYears(1).atDay(1), month.atEndOfMonth(), false, false, true);
+        var leave = new Leave(1, 2, "HEALTH", month.minusMonths(2).atDay(1), month.minusMonths(1).atEndOfMonth(), false, null);
+        var prior = new Prior(1, 2, "HEALTH", "EMPLOYEE", 100, 0, 0, 0);
+        var warnings = new ArrayList<PayCalcEngine.Warning>();
+        var result = LeaveSettlement.calculate(target, month, 0, List.of(leave), List.of(prior), List.of(),
+                List.of(), Map.of("HEALTH", new long[]{150, 0, 150}), 1, (k, d) -> java.util.Optional.empty(), warnings);
+        assertThat(result.rows().getFirst().employeeAmount()).isEqualTo(150);
+        assertThat(result.movements().getFirst().notice()).isEqualTo(prior.balance());
+        assertThat(warnings).extracting(PayCalcEngine.Warning::code).contains("LEAVE_NOTICE_DIFF");
     }
 
     @Test

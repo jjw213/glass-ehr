@@ -262,9 +262,12 @@ public class PayRunStore {
 
     List<PayRunService.Check> settlementChecks(String enterCd, long runId) {
         return jdbc.query("""
-                SELECT warn_code, message FROM pay_result_warning WHERE enter_cd=? AND run_id=?
-                  AND warn_code IN ('LEAVE_BALANCE','LEAVE_SETTLE','LEAVE_NOTICE_DIFF','LEAVE_BASE_MISSING','LEAVE_RATE_MISSING','LEAVE_SPLIT_CHECK')
-                GROUP BY warn_code,message ORDER BY warn_code,message
+                SELECT w.warn_code, e.emp_no || ' ' || e.emp_name || ' · ' || w.message
+                  FROM pay_result_warning w JOIN employee e ON e.enter_cd=w.enter_cd AND e.emp_id=w.emp_id
+                 WHERE w.enter_cd=? AND w.run_id=?
+                   AND w.warn_code IN ('LEAVE_BALANCE','LEAVE_SETTLE','LEAVE_NOTICE_DIFF','LEAVE_BASE_MISSING',
+                                       'LEAVE_RATE_MISSING','LEAVE_SPLIT_CHECK','LEAVE_PAY_UNKNOWN')
+                 ORDER BY e.emp_no,w.seq
                 """, (rs, i) -> new PayRunService.Check(rs.getString(1) + "_" + i, "WARN", rs.getString(2)), enterCd, runId);
     }
 

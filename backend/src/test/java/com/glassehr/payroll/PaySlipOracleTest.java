@@ -97,6 +97,20 @@ class PaySlipOracleTest {
     @Autowired private PayYearTotalService totals;
 
     @Test
+    void 같은_정산_경고도_사원별로_점검한다() {
+        for (long id : List.of(empId, otherEmp)) {
+            jdbc.update("INSERT INTO pay_run_target (enter_cd,run_id,emp_id,hire_date) VALUES (?,?,?,DATE '1903-01-01')",
+                    ENTER, runId, id);
+            jdbc.update("INSERT INTO pay_result (enter_cd,run_id,emp_id,gross,taxable,nontax,calc_version,calculated_by)"
+                    + " VALUES (?,?,?,0,0,0,1,'it-pay')", ENTER, runId, id);
+            jdbc.update("INSERT INTO pay_result_warning (enter_cd,run_id,emp_id,seq,warn_code,message)"
+                    + " VALUES (?,?,?,1,'LEAVE_BALANCE','퇴직 정산 확인 필요')", ENTER, runId, id);
+        }
+        assertThat(new PayRunStore(jdbc).settlementChecks(ENTER, runId)).extracting(PayRunService.Check::message)
+                .containsExactly("S01-1903-421 예시사원명세 · 퇴직 정산 확인 필요", "S01-1903-422 예시사원다른 · 퇴직 정산 확인 필요");
+    }
+
+    @Test
     void 정산_재계산과_확정취소는_해당_차수_잔액만_되돌린다() {
         var calc = new PayCalcStore(jdbc);
         var runs = new PayRunStore(jdbc);
