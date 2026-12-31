@@ -298,6 +298,8 @@ public class PayCalcService {
         // 공제 방식(2026-12-27): 1 이면 보험료를 계산하지 않고 귀속월 공단 고지 금액을 공제한다(값이 없으면 계산)
         Long noticeModeValue = setting(enterCd, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, day);
         boolean noticeMode = noticeModeValue != null && noticeModeValue == 1L;
+        var adjustments = store.adjustments(enterCd, month).stream()
+                .collect(Collectors.groupingBy(InsuranceAdjustment::empId));
         var balances = store.balances(enterCd, month).stream().collect(Collectors.groupingBy(LeaveSettlement.Prior::empId));
         var active = store.insuranceLeaves(enterCd, month).stream()
                 .filter(l -> l.end() == null || !l.end().isBefore(month.atDay(1))
@@ -423,6 +425,13 @@ public class PayCalcService {
                 insRows = result.rows();
                 movements = result.movements();
             }
+            List<InsuranceAdjustment.Posting> postings = List.of();
+            if (adjustments.containsKey(t.empId())) {
+                insRows = new ArrayList<>(insRows);
+                postings = InsuranceAdjustment.apply(adjustments.get(t.empId()), month,
+                        t.retireDate() != null && !t.retireDate().isAfter(month.atEndOfMonth()),
+                        noticeMode && !leaveCase, notices.getOrDefault(t.empId(), Map.of()), insRows, taxWarnings);
+            }
             if (!usedOverrides.isEmpty()) {
                 taxWarnings.add(new PayCalcEngine.Warning(null, "RATE_OVERRIDE_USED", "법령 데이터가 없어 회사 임시 기준값으로 계산했어요: "
                         + String.join(", ", usedOverrides.stream().map(keyName).toList())));
@@ -438,6 +447,7 @@ public class PayCalcService {
             }
             store.insert(enterCd, runId, r, lineKinds, tax, version, user.loginId());
             store.insertInsurances(enterCd, runId, insRows);
+            if (!postings.isEmpty()) store.insertAdjustments(enterCd, runId, postings);
             if (!movements.isEmpty()) store.insertMovements(enterCd, runId, movements);
             store.insertDeductions(enterCd, runId, deductRows);
             PayRunJobs.progress(++processed, targets.size());

@@ -4,7 +4,7 @@ import { Actions, Badge, Card, CardHead, DateField, Modal, MoneyInput, MonthFiel
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import {
   GROUP_LABEL, INSURANCE_LABEL, UNIT_LABEL, socialInsuranceApi, totalRate, validateAccident, validateOverride,
-  type AccidentRate, type AccidentRates, type AccidentSave, type InsuranceRates, type Ledger, type Notices, type OverrideSave,
+  type AdjustmentHistory, type AccidentRate, type AccidentRates, type AccidentSave, type InsuranceRates, type Ledger, type Notices, type OverrideSave,
   type RateOverride, type SocialInsuranceApi,
 } from '../api/socialInsurance';
 import { seoulToday } from '../api/employees';
@@ -36,7 +36,7 @@ export function SocialInsurancePage() {
     canWrite={canScreen(me.screens, 'socialInsurance', 'WRITE')} canDelete={canScreen(me.screens, 'socialInsurance', 'DELETE')} />;
 }
 
-const TABS = ['통합 현황', '요율', '산재보험료율', '보수월액·고지 금액', '통합 신고', '휴직 신고', '예수금'] as const;
+const TABS = ['통합 현황', '요율', '산재보험료율', '보수월액·고지 금액', '통합 신고', '휴직 신고', '추징·환급', '예수금'] as const;
 type Tab = typeof TABS[number];
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const TIER_LABEL: Record<number, string> = { 1: '150명 미만', 2: '150명 이상 우선지원대상', 3: '150~999명', 4: '1천명 이상·국가/지자체' };
@@ -55,6 +55,7 @@ export function SocialInsuranceManager({ api, leaveApi = insuranceLeaveApi, toas
           : tab === '산재보험료율' ? <AccidentTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
             : tab === '보수월액·고지 금액' ? <NoticeTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
               : tab === '통합 신고' ? <InsuranceReports canWrite={canWrite} toast={toast} today={today} />
+              : tab === '추징·환급' ? <AdjustmentTab canDelete={canDelete} api={api} toast={toast} canWrite={canWrite} today={today} />
               : tab === '휴직 신고' ? <InsuranceLeaveReportTab canDelete={canDelete} api={leaveApi} toast={toast} canWrite={canWrite} today={today} />
                 : <LedgerTab api={api} toast={toast} canWrite={canWrite} today={today} />}
       </Card>
@@ -665,4 +666,65 @@ function LedgerTab({ api, toast, canWrite, today }: {
       )}
     </div>
   );
+}
+
+function AdjustmentTab({ api, toast, canWrite, canDelete, today }: {
+  canDelete: boolean;
+  api: SocialInsuranceApi; toast: (text: string) => void; canWrite: boolean; today: string;
+}) {
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [rows, setRows] = useState<AdjustmentHistory[] | null>(null);
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    api.adjustments(month).then((data) => { if (alive) setRows(data); },
+      (e) => { if (alive) setError(errText(e, '정산 이력을 불러오지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, month, reload]);
+  return <section className="form">
+    <CardHead title="보험료 추징·환급과 건강보험 연말정산" sub="발생월별 원본과 확정·지급 차수의 반영 이력을 조회해요" />
+    <div className="form__row"><label className="field"><span className="field__label">발생월</span>
+      <MonthField value={month} aria-label="정산 발생월" onChange={(v) => {
+        if (v && v !== month) { setMonth(v); setRows(null); setError(''); }
+      }} /></label></div>
+    {canWrite && <>
+      <p className="sm muted">일반 추징은 양수, 환급은 음수로 등록해요. 연말정산은 공단이 확정한 월별 금액만 입력하세요.
+        고지 금액에 이미 포함된 회차는 금액 앞에 N을 붙이고 급여 입력 원장에 중복 등록하지 마세요.</p>
+      <Actions primary={<button type="button" className="btn btn--primary" onClick={() => setOpen(true)}>정산 파일 올리기</button>} />
+    </>}
+    {error ? <p role="alert" className="badge badge--red">{error}</p> : !rows ? <p>조회 중</p>
+      : !rows.length ? <p className="muted code-empty">{month} 발생한 정산이 없어요</p>
+      : <div className="table-wrap"><table className="code-table table--cards" aria-label="보험 정산 반영 이력">
+        <thead><tr>{['사원', '원본', '대상 기간', '보험·부담', '정산액', '확정 일정', '반영 차수', '회차', '반영액', '고지 포함', '반영 후 잔액']
+          .map((label) => <th key={label}>{label}</th>)}</tr></thead>
+        <tbody>{rows.map((r) => {
+          const plan = r.plan.split('|');
+          return <tr key={`${r.id}-${r.runId}`}>
+            <td className="table__main">{r.name} · {r.empNo}</td>
+            <td data-label="원본">{r.kind === 'ANNUAL' ? '연말정산' : '일반'} {r.ref} (#{r.id})</td>
+            <td data-label="대상">{r.start} ~ {r.end}</td>
+            <td data-label="보험">{INSURANCE_LABEL[r.insurance]} · {r.payer === 'EMPLOYEE' ? '근로자' : '사업주'}</td>
+            <td data-label="정산액">{won(r.amount)}</td>
+            <td><details><summary>일정 {plan.length}회</summary>{plan.map((part) => {
+              const [due, value] = part.split(':');
+              return <div key={due}>{due} {value.startsWith('N') && '고지 '}{won(Number(value.replace('N', '')))}</div>;
+            })}</details></td>
+            <td data-label="반영 차수">{r.month ? `${r.month.slice(0, 4)}-${r.month.slice(4)} #${r.runId}` : '미반영'}</td>
+            <td data-label="회차">{r.installment}/{plan.length}</td>
+            <td data-label="반영액">{won(r.applied)}</td>
+            <td data-label="고지 포함">{won(r.included)}</td>
+            <td data-label="반영 후 잔액">{won(r.balance)}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>}
+    {open && <EmployeeImportDialog open api={api.adjustmentImports} canImport={canWrite} canUndo={canDelete}
+      onUndone={() => { setRows(null); setError(''); setReload((v) => v + 1); }}
+      wording={{ title: '보험 정산 등록', unit: '건', fileLabel: '정산 파일',
+        undoNote: '보험과 부담 주체별로 한 행씩 입력하세요. 계산에 사용되지 않은 파일만 되돌린 뒤 다시 올릴 수 있어요.' }}
+      onClose={() => setOpen(false)} onDone={(result) => {
+        toast(`${result.created}건을 등록했어요`); setOpen(false); setRows(null); setError(''); setReload((v) => v + 1);
+      }} />}
+  </section>;
 }

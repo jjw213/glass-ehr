@@ -51,6 +51,42 @@ public class PayCalcStore {
                 rs.getString(4), rs.getLong(5), rs.getInt(6), rs.getInt(7), rs.getLong(8)), enterCd, month.format(YYYYMM));
     }
 
+    List<InsuranceAdjustment> adjustments(String enterCd, YearMonth month) {
+        return jdbc.query("""
+                SELECT a.adjustment_id,a.emp_id,a.source_kind,a.insurance,a.payer,a.amount,a.payment_plan,
+                       a.origin_month,NVL(b.applied,0),NVL(b.paid_count,0)
+                FROM pay_ins_adjustment a LEFT JOIN (
+                    SELECT enter_cd,source_kind,source_id,SUM(applied) applied,COUNT(*) paid_count
+                    FROM pay_ins_settlement_balance WHERE enter_cd=? AND pay_month<? AND source_kind IN ('GENERAL','ANNUAL')
+                    GROUP BY enter_cd,source_kind,source_id
+                ) b ON b.enter_cd=a.enter_cd AND b.source_kind=a.source_kind AND b.source_id=a.adjustment_id
+                WHERE a.enter_cd=? AND a.origin_month<=? AND a.amount<>NVL(b.applied,0)
+                """, (r,i) -> new InsuranceAdjustment(r.getLong(1),r.getLong(2),r.getString(3),r.getString(4),
+                r.getString(5),r.getLong(6),InsuranceAdjustment.parse(r.getString(7),r.getLong(6),
+                YearMonth.parse(r.getString(8),YYYYMM)),r.getLong(9),r.getInt(10)),
+                enterCd,month.format(YYYYMM),enterCd,month.format(YYYYMM));
+    }
+
+    void insertAdjustments(String enterCd, long runId, List<InsuranceAdjustment.Posting> postings) {
+        for (var posting : postings) {
+            var source = posting.source();
+            var payment = posting.payment();
+            boolean first = source.paidCount() == 0;
+            // 파일 되돌리기와 계산 결과 저장을 직렬화한다.
+            jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd=? FOR UPDATE", String.class, enterCd);
+            int inserted = jdbc.update("""
+                    INSERT INTO pay_ins_settlement (enter_cd,run_id,emp_id,source_kind,source_id,insurance,payer,
+                        period_from,period_to,opening_balance,principal,applied,included_notice,
+                        installment_no,installment_count,scheduled)
+                    SELECT enter_cd,?,emp_id,source_kind,adjustment_id,insurance,payer,period_from,period_to,
+                           ?,?,?,?,?,?,? FROM pay_ins_adjustment WHERE enter_cd=? AND adjustment_id=?
+                    """, runId, first ? 0 : source.amount()-source.applied(), first ? source.amount() : 0,
+                    payment.amount(), payment.included() ? payment.amount() : 0,
+                    source.paidCount()+1,source.plan().size(),payment.amount(),enterCd,source.id());
+            if (inserted != 1) throw PayrollInputException.conflict("보험 정산 원본이 변경됐어요. 다시 계산해 주세요");
+        }
+    }
+
     void insertMovements(String enterCd, long runId, List<LeaveSettlement.Movement> movements) {
         for (var m : movements) {
             var l = m.leave();

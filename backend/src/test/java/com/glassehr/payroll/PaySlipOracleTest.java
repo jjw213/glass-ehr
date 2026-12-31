@@ -96,6 +96,40 @@ class PaySlipOracleTest {
     @Autowired private PayRunService runs;
     @Autowired private PayYearTotalService totals;
 
+    @Autowired private InsuranceAdjustmentImport adjustmentImport;
+
+    @Test
+    void 확정일정_재업로드와_부분반영_재계산_취소() {
+        var month = java.time.YearMonth.of(2099, 3);
+        var calc = new PayCalcStore(jdbc);
+        var item = new InsuranceAdjustmentImport.Item("IT-504", "ANNUAL", empId, "209903",
+                LocalDate.of(2098,1,1), LocalDate.of(2098,12,31), "HEALTH", "EMPLOYEE",
+                250, "2099-03:N150|2099-05:100");
+        adjustmentImport.apply(ENTER, item, user(null).toActor());
+        assertThatThrownBy(() -> adjustmentImport.apply(ENTER, item, user(null).toActor()))
+                .isInstanceOf(PayrollInputException.class);
+        jdbc.update("INSERT INTO pay_run_target (enter_cd,run_id,emp_id,hire_date) VALUES (?,?,?,DATE '1903-01-01')",
+                ENTER, runId, empId);
+        for (int i=0; i<2; i++) {
+            calc.deleteRun(ENTER, runId);
+            jdbc.update("INSERT INTO pay_result (enter_cd,run_id,emp_id,gross,taxable,nontax,calc_version,calculated_by)"
+                    + " VALUES (?,?,?,0,0,0,1,'it-pay')", ENTER, runId, empId);
+            var source = calc.adjustments(ENTER, month).get(0);
+            calc.insertAdjustments(ENTER, runId, List.of(new InsuranceAdjustment.Posting(source, source.plan().get(0))));
+            assertThat(adjustmentImport.history(ENTER, month)).extracting(InsuranceAdjustmentImport.History::balance)
+                    .containsExactly(100L);
+            assertThat(calc.adjustments(ENTER, month.plusMonths(1))).extracting(InsuranceAdjustment::paidCount)
+                    .containsExactly(1);
+        }
+        assertThat(jdbc.queryForObject("SELECT scheduled FROM pay_ins_installment_plan WHERE enter_cd=? AND installment_no=2",
+                Long.class, ENTER)).isEqualTo(100L);
+        new PayRunStore(jdbc).syncRegularStage(ENTER, month, "CALCULATED", "it-pay");
+        assertThat(adjustmentImport.history(ENTER, month)).extracting(InsuranceAdjustmentImport.History::balance)
+                .containsExactly(250L);
+        assertThat(calc.adjustments(ENTER, month.plusMonths(1))).extracting(InsuranceAdjustment::paidCount)
+                .containsExactly(0);
+    }
+
     @Test
     void 같은_정산_경고도_사원별로_점검한다() {
         for (long id : List.of(empId, otherEmp)) {

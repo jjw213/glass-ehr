@@ -80,7 +80,16 @@ export interface LedgerRun { runId: number; runName: string; stage: string; incl
 export interface Ledger { month: string; runs: LedgerRun[]; rows: LedgerRow[]; costCenters: LedgerCc[] }
 export interface RemitSave { insurance: InsuranceKind; noticeTotal: number | null; memo: string | null }
 
+export interface AdjustmentHistory {
+  id: number; ref: string; kind: 'ANNUAL' | 'GENERAL'; empId: number; empNo: string; name: string;
+  insurance: InsuranceKind; payer: 'EMPLOYEE' | 'EMPLOYER'; start: string; end: string;
+  amount: number; plan: string; runId: number | null; month: string | null;
+  installment: number; applied: number; included: number; balance: number;
+}
+
 export interface SocialInsuranceApi {
+  adjustments(month: string): Promise<AdjustmentHistory[]>;
+  adjustmentImports: ImportApi;
   ledger(month: string): Promise<Ledger>;
   saveRemits(month: string, rows: RemitSave[]): Promise<Ledger>;
   notices(month: string): Promise<Notices>;
@@ -129,6 +138,8 @@ export const httpSocialInsuranceApi: SocialInsuranceApi = {
   ledger: (month) => call('GET', `/social-insurance/ledger?month=${encodeURIComponent(month)}`),
   saveRemits: (month, rows) => call('PUT', `/social-insurance/ledger/remits?month=${encodeURIComponent(month)}`, rows),
   baseImports: importApiAt('/social-insurance/bases/import', 'insurance-base-import-template.csv'),
+  adjustments: (month) => call('GET', `/social-insurance/adjustments?month=${encodeURIComponent(month)}`),
+  adjustmentImports: importApiAt('/social-insurance/adjustments/import', 'insurance-adjustment.csv'),
   noticeImports: importApiAt('/social-insurance/notices/import', 'insurance-notice-import-template.csv'),
   rates: (date) => call('GET', `/social-insurance/rates?date=${encodeURIComponent(date)}`),
   accidentRates: () => call('GET', '/social-insurance/accident-rates'),
@@ -213,6 +224,8 @@ export function createMockSocialInsuranceApi(): SocialInsuranceApi {
     },
     deleteNoticeMonth: async (month) => { const before = notices.length; notices = notices.filter((n) => n.month !== month); return { deleted: before - notices.length }; },
     baseImports: noImport('insurance-base-import-template.csv'),
+    adjustments: async () => [],
+    adjustmentImports: noImport('insurance-adjustment.csv'),
     noticeImports: noImport('insurance-notice-import-template.csv'),
     rates: async (date) => {
       const legal: InsuranceRate[] = [

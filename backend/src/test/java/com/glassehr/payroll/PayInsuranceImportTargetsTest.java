@@ -67,6 +67,22 @@ class PayInsuranceImportTargetsTest {
         return ("\uFEFF" + header + "\r\n" + String.join("\r\n", rows) + "\r\n").getBytes(StandardCharsets.UTF_8);
     }
 
+    @Test
+    void 정산_원본은_보험과_부담별로_나누고_미리보기에서_금액을_숨긴다() {
+        var target = new InsuranceAdjustmentImport(mock(org.springframework.jdbc.core.JdbcTemplate.class), store);
+        String header = "원본번호,구분,사번,발생월,대상시작일,대상종료일,보험,부담,정산액,확정일정";
+        String prefix = "TEST-504,연말정산,2026001,2026-04,2025-01-01,2025-12-31,";
+        String health = prefix + "건강보험,근로자,123456,2026-04:N123456";
+        var preview = svc.preview(target, ENTER, csv(header, health,
+                prefix + "장기요양,근로자,-12345,2026-04:-12345",
+                prefix + "건강보험,사업주,123456,2026-04:123456",
+                "TEST-505,일반,2026002,2026-04,2026-02-01,2026-02-28,고용보험,사업주,-321,2026-05:-321"));
+        assertThat(preview.confirmable()).isTrue();
+        assertThat(preview.toString()).doesNotContain("123456", "-12345");
+        assertThat(svc.preview(target, ENTER, csv(header, health, health,
+                prefix + "고용보험,근로자,100,2026-04:100")).errorRows()).isEqualTo(2);
+    }
+
     private static final String BASE_HEADER = "사번,보험,상태,신고기준금액,신고일,적용시작일,사유";
 
     @Test
@@ -79,7 +95,7 @@ class PayInsuranceImportTargetsTest {
         when(user.has(Permission.PAYROLL_CLOSE)).thenReturn(true);
         var service = mock(SocialInsuranceAdminService.class);
         var controller = new SocialInsuranceAdminController(service, svc, bases, noticeTarget,
-                mock(PrivacyAccessLogger.class), null, null, null);
+                mock(PrivacyAccessLogger.class), null, null, null, null);
         var http = new MockHttpServletRequest();
         var masked = controller.importPreview("bases", file, user, http).getBody();
         assertThat(masked.rows().get(0).values()).containsEntry("변경 여부", "변경");
