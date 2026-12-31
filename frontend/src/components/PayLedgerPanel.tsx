@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { LuDownload, LuRefreshCw } from 'react-icons/lu';
-import { Actions, Badge, Modal } from './ui';
+import { Actions, Badge, Modal, Segmented } from './ui';
 import { EmpFilter } from './EmpFilter';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
-import type { LedgerFilter, LedgerKind, LedgerRow, PayLedger, PayRunApi } from '../api/payRuns';
+import type { LedgerAmounts, LedgerChoice, LedgerComparison, LedgerPerson, LedgerFilter, LedgerKind, LedgerRow, PayLedger, PayRunApi } from '../api/payRuns';
 
 /**
  * 급여대장 탭(#420, 설계 4.5·8장): 사원 × 항목 표, 부서·사원 필터, 합계, 회사 부담 포함 인건비, 지난 정기 차수와 차이,
@@ -20,11 +20,22 @@ function diff(now: number, prev: number | null) {
   return d === 0 ? '0' : `${d > 0 ? '+' : ''}${won(d)}`;
 }
 
-export function PayLedgerPanel({ api, runId, reloadKey = 0, toast, save = saveFile }: {
+const VIEWS = ['대장 내역', '차수 비교'] as const;
+interface PanelProps {
   api: PayRunApi; runId: number; reloadKey?: number; toast: (text: string) => void;
   /** 파일 저장(테스트에서 바꿔 끼운다). */
   save?: (f: DownloadedFile) => void;
-}) {
+}
+
+export function PayLedgerPanel(props: PanelProps) {
+  const [view, setView] = useState<typeof VIEWS[number]>('대장 내역');
+  return <div className="section-stack">
+    <Segmented small options={VIEWS} value={view} onChange={setView} label="급여대장 보기" />
+    {view === '차수 비교' ? <Comparison key={props.runId} {...props} /> : <LedgerDetails {...props} />}
+  </div>;
+}
+
+function LedgerDetails({ api, runId, reloadKey = 0, toast, save = saveFile }: PanelProps) {
   const [ledger, setLedger] = useState<PayLedger | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<LedgerFilter>({});
@@ -189,4 +200,108 @@ export function PayLedgerPanel({ api, runId, reloadKey = 0, toast, save = saveFi
       </Modal>
     </div>
   );
+}
+
+const amountLabels = { gross: '지급 합계', deduction: '공제 합계', net: '실지급' } as const;
+const status = (current: unknown, base: unknown) => current == null ? '제외' : base == null ? '신규' : '공통';
+const identity = (p: LedgerPerson | null) => p ? `${p.empName} · ${p.empNo} · ${p.deptName ?? '—'}` : '—';
+
+function AmountCells({ current, base, delta }: { current?: number | null; base?: number | null; delta: number }) {
+  return <>
+    <td className="num">{current == null ? '—' : won(current)}</td>
+    <td className="num">{base == null ? '—' : won(base)}</td>
+    <td className="num">{diff(delta, 0)}</td>
+  </>;
+}
+
+function SummaryRows({ current, base, delta }: { current?: LedgerAmounts; base?: LedgerAmounts; delta: LedgerAmounts }) {
+  return (Object.keys(amountLabels) as (keyof LedgerAmounts)[]).map((key) => (
+    <tr key={key}>
+      <th colSpan={3} scope="row">{amountLabels[key]}</th>
+      <AmountCells current={current?.[key]} base={base?.[key]} delta={delta[key]} />
+    </tr>
+  ));
+}
+
+function Comparison({ api, runId, reloadKey, toast, save = saveFile }: PanelProps) {
+  const [choices, setChoices] = useState<LedgerChoice[] | null>(null);
+  const [baseId, setBaseId] = useState<number>();
+  const [report, setReport] = useState<LedgerComparison | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setError(null);
+    setReport(null);
+    setChoices(null);
+    api.ledgerChoices(runId).then((list) => {
+      if (!alive) return;
+      setChoices(list);
+      setBaseId((id) => list.some((x) => x.runId === id) ? id : undefined);
+    }, (e) => { if (alive) { setChoices([]); setError(errText(e, '차수를 불러오지 못했어요')); } });
+    return () => { alive = false; };
+  }, [api, runId, reloadKey, reload]);
+
+  useEffect(() => {
+    if (!baseId || !choices?.some((x) => x.runId === baseId)) return;
+    let alive = true;
+    api.compareLedger(runId, baseId).then((data) => { if (alive) setReport(data); },
+      (e) => { if (alive) setError(errText(e, '급여대장을 비교하지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, runId, choices, baseId]);
+
+  const download = async () => {
+    if (!baseId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      save(await api.exportComparison(runId, baseId));
+      toast('차수 비교표를 내려받았어요');
+    } catch (e) {
+      setError(errText(e, '비교표를 내려받지 못했어요'));
+    } finally { setBusy(false); }
+  };
+
+  return <div className="section-stack">
+    <div className="btn-row">
+      <select aria-label="비교 차수" className="input" value={baseId ?? ''} disabled={busy}
+        onChange={(e) => { setError(null); setReport(null); setBaseId(Number(e.target.value) || undefined); }}>
+        <option value="">비교 차수 선택</option>
+        {choices?.map((c) => <option key={c.runId} value={c.runId}>{c.payMonth} · {c.runSeq}차 · {c.runName}</option>)}
+      </select>
+      <Actions queryPrimary primary={<button type="button" className="btn btn--primary" disabled={!report || busy} onClick={() => void download()}>
+        <LuDownload aria-hidden /> 비교표 엑셀 내려받기
+      </button>}>
+        <button type="button" className="glass pill" disabled={busy} onClick={() => setReload((n) => n + 1)}>
+          <LuRefreshCw aria-hidden /> 새로 고침
+        </button>
+      </Actions>
+    </div>
+    {error && <p role="alert" className="badge badge--red">{error}</p>}
+    {!error && !choices?.length && <p className="muted sm">{choices ? '비교할 다른 확정 차수가 없어요.' : '불러오는 중이에요…'}</p>}
+    {!error && choices && baseId && !report && <p className="muted sm">비교하는 중이에요…</p>}
+    {report && <>
+      <p role="status" className="muted sm">
+        <Badge tone={report.reconciled ? 'green' : 'red'}>{report.reconciled ? '대사 일치' : '대사 불일치'}</Badge>
+        {' '}현재 차수에서 비교 차수를 뺀 금액이에요. 신규·제외 사원도 전체 합계에 포함해요.
+      </p>
+      <div className="table-wrap">
+        <table className="code-table table--scroll" aria-label="차수별 증감">
+          <thead><tr><th>구분 · 코드</th><th>현재 항목</th><th>비교 항목</th><th>현재 금액</th><th>비교 금액</th><th>증감</th></tr></thead>
+          <tbody><tr><th colSpan={6}>전체 합계</th></tr><SummaryRows {...report} /></tbody>
+          {report.rows.map((r) => <tbody key={r.empId}>
+            <tr><th colSpan={6}>{status(r.current, r.base)} · 현재 {identity(r.current)} / 비교 {identity(r.base)}</th></tr>
+            <SummaryRows current={r.current?.amounts} base={r.base?.amounts} delta={r.delta} />
+            {r.items.map((i) => <tr key={`${i.kind}:${i.itemCode}`}>
+              <td>{KIND_LABEL[i.kind]} · {i.itemCode} · {status(i.current, i.base)}</td>
+              <td>{i.currentName ?? '—'}</td><td>{i.baseName ?? '—'}</td>
+              <AmountCells {...i} />
+            </tr>)}
+          </tbody>)}
+        </table>
+      </div>
+    </>}
+  </div>;
 }
