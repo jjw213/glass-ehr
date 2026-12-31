@@ -45,6 +45,7 @@ class PayRetroServiceTest {
     private PayrollInputWriter writer;
     private PayrollInputStore inputs;
     private PayRetroService service;
+    private PayItemStore payItems;
     private AuthUser user;
     private final Run target = run(9L, YearMonth.of(2026, 11), "REGULAR", "INTERNAL", "INPUT");
     private final Run sep = run(1L, YearMonth.of(2026, 9), "REGULAR", "INTERNAL", "PAID");
@@ -58,7 +59,8 @@ class PayRetroServiceTest {
         store = mock(PayRetroStore.class);
         writer = mock(PayrollInputWriter.class);
         inputs = mock(PayrollInputStore.class);
-        service = new PayRetroService(runs, results, calc, store, mock(PayItemStore.class), writer, inputs);
+        payItems = mock(PayItemStore.class);
+        service = new PayRetroService(runs, results, calc, store, payItems, writer, inputs);
         user = mock(AuthUser.class);
         when(user.enterCd()).thenReturn(ENTER);
         when(user.loginId()).thenReturn("hr");
@@ -85,6 +87,21 @@ class PayRetroServiceTest {
                             line("MEAL", 200_000L, 0, 200_000L)), List.of(), 3_500_000L, 3_300_000L, 200_000L),
                     new IncomeTaxCalculator.Tax(62_000L, 6_200L, "간이세액표"))));
         }
+    }
+
+    @Test
+    void 소급분_항목_후보는_지급_원장금액_항목만_코드별_하나() {
+        java.time.LocalDate d = java.time.LocalDate.of(2026, 1, 1);
+        when(payItems.list(ENTER)).thenReturn(List.of(
+                new PayItemStore.Row(1L, "RETRO_T", "소급분", "PAY", "TAXABLE", null, true, false, false, true, d, null),
+                new PayItemStore.Row(2L, "RETRO_T", "소급분(과세)", "PAY", "TAXABLE", null, true, false, false, true,
+                        d.plusMonths(6), null),
+                new PayItemStore.Row(3L, "BASE", "기본급", "PAY", "TAXABLE", null, true, true, true, true, d, null,
+                        "WAGE", null, null, true),
+                new PayItemStore.Row(4L, "UNION", "조합비", "DEDUCT", "TAXABLE", null, false, false, false, true, d, null)));
+
+        assertThat(service.settingItems(user)).extracting(PayRetroService.ItemOption::itemName)
+                .containsExactly("소급분(과세)");
     }
 
     @Test

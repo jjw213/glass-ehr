@@ -59,6 +59,12 @@ public class PayRetroController {
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/retro-setting/items")
+    public List<PayRetroService.ItemOption> settingItems(AuthUser user) {
+        return service.settingItems(user);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
     @PutMapping("/retro-setting")
     public SettingView saveSetting(@RequestBody SettingView req, AuthUser user) {

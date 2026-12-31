@@ -11,6 +11,8 @@ import { PayTransferPanel } from '../components/PayTransferPanel';
 import { PaySlipPanel } from '../components/PaySlipPanel';
 import { PayExtReconPanel } from '../components/PayExtReconPanel';
 import { payExtResultApi, type PayExtResultApi } from '../api/payExtResults';
+import { PayRetroPanel } from '../components/PayRetroPanel';
+import { payRetroApi, type PayRetroApi } from '../api/payRetro';
 import { downloadArchive, saveFile } from '../api/employeeImport';
 import { useReadOnly } from '../state/readOnly';
 import { payOpeningApi } from '../api/payOpening';
@@ -59,17 +61,19 @@ export function PayRunsPage() {
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-const TABS = ['대상자', '점검', '계산 결과', '급여대장', '명세서', '은행이체', '외부 대조', '단계 이력'] as const;
+const TABS = ['대상자', '점검', '계산 결과', '급여대장', '명세서', '은행이체', '외부 대조', '임금 소급', '단계 이력'] as const;
 type Tab = typeof TABS[number];
 const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
 interface Editing { id: number | null; form: PayRunSave; useRule: boolean }
 
-export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.jobId', slipApi = payslipApi, extApi = payExtResultApi, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
+export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.jobId', slipApi = payslipApi, extApi = payExtResultApi, retroApi = payRetroApi, toast, canWrite = true, canDelete = true, canRevert = false, today, onStartMonthSaved }: {
   bankTransfer?: boolean; jobKey?: string; api: PayRunApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean; canRevert?: boolean; today?: string;
   slipApi?: PayslipApi;
   /** 외부 결과 대조(#423) API. 테스트에서 바꿔 끼운다. */
   extApi?: PayExtResultApi;
+  /** 임금 인상 소급(#511) API. 테스트에서 바꿔 끼운다. */
+  retroApi?: PayRetroApi;
   /** 시작 귀속월 저장 성공 뒤 호출(#422: 같은 화면의 준비 순서 안내를 다시 조회). */
   onStartMonthSaved?: () => void;
 }) {
@@ -85,7 +89,9 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
   const [selected, setSelected] = useState<PayRunDetail | null>(null);
   const [selectedTab, setTab] = useState<Tab>('대상자');
   const showTransfer = bankTransfer && (selected?.stage === 'CONFIRMED' || selected?.stage === 'PAID');
-  const tab = selectedTab === '은행이체' && !showTransfer ? '대상자' : selectedTab;
+  // #511: 임금 소급은 우리 계산 정기 차수에만 반영한다(기타 차수 반영은 후속).
+  const showRetro = selected?.runKind === 'REGULAR' && selected?.calcMode === 'INTERNAL';
+  const tab = (selectedTab === '은행이체' && !showTransfer) || (selectedTab === '임금 소급' && !showRetro) ? '대상자' : selectedTab;
   const [editing, setEditing] = useState<Editing | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [settingOpen, setSettingOpen] = useState(false);
@@ -413,7 +419,7 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
             {!s.editable && <p className="muted sm" role="note">입력 단계가 아니라 차수·대상자를 고칠 수 없어요. 고치려면 되돌리기 권한자가 사유를 적어 입력 단계로 되돌려야 해요.</p>}
             {canWrite && (s.editable || s.stage === 'CALCULATED') && <p className="muted sm">계산 방식은 외부 대조 탭에서 묶음과 함께 바꿀 수 있어요.</p>}
             {actionError && <p className="badge badge--red" role="alert">{actionError}</p>}
-            <Segmented small scroll options={TABS.filter((t) => t !== '은행이체' || showTransfer)} value={tab} onChange={setTab} label="차수 상세 탭" />
+            <Segmented small scroll options={TABS.filter((t) => (t !== '은행이체' || showTransfer) && (t !== '임금 소급' || showRetro))} value={tab} onChange={setTab} label="차수 상세 탭" />
             {tab === '대상자' && (s.targets.length === 0 ? <p className="muted code-empty">대상자 명단이 비어 있어요</p> : (
               <div className="table-wrap">
                 <p className="muted sm">{s.targetCount}명 · 불러온 시각 {s.targetsLoadedAt?.replace('T', ' ').slice(0, 16) ?? '—'}</p>
@@ -473,6 +479,8 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
                   mode === 'EXTERNAL' ? '외부 묶음을 급여대장에 반영했어요' : '우리 계산으로 바꿨어요. 다시 계산해 주세요');
                 if (ok) setTab(mode === 'EXTERNAL' ? '급여대장' : '계산 결과');
               } : undefined} />}
+            {showRetro && tab === '임금 소급' && <PayRetroPanel key={s.runId} api={retroApi} runId={s.runId} canWrite={canWrite} toast={toast}
+              onApplied={() => setCalcReload((n) => n + 1)} />}
             {tab === '단계 이력' && (s.history.length === 0 ? <p className="muted code-empty">아직 단계를 바꾼 적이 없어요</p> : (
               <div className="table-wrap">
                 <table className="code-table table--cards" aria-label="단계 이력">

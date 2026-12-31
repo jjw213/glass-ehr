@@ -84,6 +84,20 @@ public class PayRetroService {
             String createdBy, java.time.LocalDateTime createdAt, List<EmpMonth> rows) {
     }
 
+    public record ItemOption(String itemCode, String itemName, String taxType) {
+    }
+
+    /** 소급분 항목으로 고를 수 있는 것: 지급·원장 금액(INPUT) 항목. 같은 코드의 여러 버전은 마지막 버전 이름으로 하나. */
+    public List<ItemOption> settingItems(AuthUser user) {
+        java.util.Map<String, ItemOption> byCode = new java.util.TreeMap<>();
+        for (PayItemStore.Row r : items.list(user.enterCd())) {
+            if (PayItemService.PAY.equals(r.itemKind()) && r.usesLedgerAmount()) {
+                byCode.put(r.itemCode(), new ItemOption(r.itemCode(), r.itemName(), r.taxType()));
+            }
+        }
+        return List.copyOf(byCode.values());
+    }
+
     public SettingView setting(AuthUser user) {
         return store.setting(user.enterCd()).map(s -> new SettingView(s.taxableItem(), s.nontaxItem()))
                 .orElse(new SettingView(null, null));
