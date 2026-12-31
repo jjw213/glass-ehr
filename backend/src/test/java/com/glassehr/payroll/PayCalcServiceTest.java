@@ -356,6 +356,46 @@ class PayCalcServiceTest {
         verify(store, never()).insertInsurances(anyString(), anyLong(), any());
     }
 
+    @Test
+    void recalculationReplacesRecoveryWithoutRepeatingTheCharge() {
+        var debt = new DeductionCarry.Debt(10, 9, "1", DAY.minusMonths(1), "A", "일반", 101, 0, 2, 50);
+        when(store.debts(ENTER, MONTH)).thenReturn(List.of(debt));
+        when(items.list(ENTER)).thenReturn(List.of(item("BASE", "WAGE", null, true, true),
+                new PayItemStore.Row(2, "A", "일반", "DEDUCT", "TAXABLE", null,
+                        false, false, false, true, DAY, null)));
+        service.calculate(user, 1);
+        run("CALCULATED");
+        service.calculate(user, 1);
+        var order = inOrder(store);
+        for (int i = 0; i < 2; i++) {
+            order.verify(store).deleteRun(ENTER, 1);
+            order.verify(store).recover(ENTER, 1, new DeductionCarry.Movement(debt, 0, 50, 1));
+            order.verify(store).insertDeductions(eq(ENTER), eq(1L), org.mockito.ArgumentMatchers.argThat(rows ->
+                    rows.size() == 1 && rows.get(0).itemCode().equals("A") && rows.get(0).amount() == 50));
+        }
+    }
+
+    @Test
+    void deferUsesSessionCompanyAndCurrentVersionOnly() {
+        run("CALCULATED");
+        when(store.results(ENTER, 1L)).thenReturn(List.of(new PayCalcStore.ResultRow(10, 80, 80, 0, 0, 2,
+                "hr", LocalDateTime.now(), 10L, 5L, "세금")));
+        when(store.deductions(ENTER, 1L)).thenReturn(List.of(
+                new PayCalcStore.DeductRow(10, "A", "일반", 90, "근거", List.of())));
+        when(items.list(ENTER)).thenReturn(List.of(new PayItemStore.Row(1, "A", "일반", "DEDUCT", "TAXABLE",
+                null, false, false, false, true, DAY, null)));
+        assertThatThrownBy(() -> service.defer(user, 1, 11, 2)).isInstanceOf(PayrollInputException.class);
+        assertThatThrownBy(() -> service.defer(user, 1, 10, 1)).hasMessageContaining("바뀌었어요");
+        when(user.enterCd()).thenReturn("OTHER");
+        assertThatThrownBy(() -> service.defer(user, 1, 10, 2)).hasMessageContaining("차수를 찾을 수 없어요");
+        verify(store, never()).defer(anyString(), anyLong(), anyLong(), any(), any());
+        when(user.enterCd()).thenReturn(ENTER);
+        service.defer(user, 1, 10, 2);
+        verify(store).defer(ENTER, 1, 10, DAY, new DeductionCarry.Reduction("A", 25, 1));
+        run("CONFIRMED");
+        assertThatThrownBy(() -> service.defer(user, 1, 10, 2)).hasMessageContaining("확정 전");
+    }
+
     private void run(String stage) {
         run(stage, MONTH, LocalDate.of(2026, 12, 10));
     }

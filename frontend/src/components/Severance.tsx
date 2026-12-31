@@ -13,7 +13,7 @@ type Wage = Range & { amount: number | null; source: keyof typeof sources };
 type Bonus = { payDate: string; amount: number | null; targetFrom: string; targetTo: string };
 type Leave = { payDate: string; amount: number | null; fromSeparation: boolean };
 type Issue = { message: string };
-type Detail = { settings: { plan: Plan | null; incomeTax: number | null }; hireDate: string; lastDay: string | null;
+type Detail = { carryBalance?: number | null; settings: { plan: Plan | null; incomeTax: number | null }; hireDate: string; lastDay: string | null;
   weeklyMinutes: number | null; attendance: Exclusion[]; proposal: null | { wages: Wage[]; bonusCandidates: Bonus[];
     exclusions: { exclusion: Exclusion }[]; issues: Issue[]; period: Range | null } };
 type Result = { period: { days: number; eligible: boolean }; amount: number | null;
@@ -111,6 +111,7 @@ function Editor({ path, d, canWrite, saved }: { path: string; d: Detail; canWrit
   const issues = confirmed && result ? result.wage?.issues ?? [] : p?.issues ?? [];
   return <fieldset className="form-stack" disabled={busy}
     onChangeCapture={() => { show(undefined); fail(''); }}>
+    {d.carryBalance != null && <p>확정 급여의 공제 이월 잔액 {won(d.carryBalance)} · 퇴직급여에서 자동 공제하지 않아요.</p>}
     <label className="field">퇴직급여 유형<select className="input" disabled={!canWrite} value={plan}
       onChange={e => choose(e.target.value as Plan)}><option value="">선택</option>
       {Object.entries(plans).map(([k, name]) => <option key={k} value={k}>{name}</option>)}</select></label>
