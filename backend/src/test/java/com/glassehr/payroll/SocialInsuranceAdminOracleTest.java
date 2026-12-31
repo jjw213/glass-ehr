@@ -149,6 +149,10 @@ class SocialInsuranceAdminOracleTest {
         assertThat(reconciliation.rows("C001", month, "NATIONAL_PENSION")).singleElement()
                 .satisfies(row -> assertThat(row.missingNotice()).isFalse());
 
+        // 자격 이력만으로도 퇴직자가 조회되므로 앞선 미부과 검증용 자격 한 건을 정리한다.
+        assertThat(jdbc.update("DELETE FROM pay_emp_insurance WHERE enter_cd = 'C001' AND emp_id = ?"
+                + " AND insurance = 'NATIONAL_PENSION' AND effective_from = DATE '2090-02-10'", emp)).isEqualTo(1);
+
         // 자격 등록 없이 보험료 결과만 있는 퇴직자도 통합 현황에서 한 번만 보여야 한다.
         jdbc.update("UPDATE employee SET retire_date = DATE '2090-02-28', retire_reason_code = 'VOLUNTARY',"
                 + " record_retention_until = DATE '2093-02-28' WHERE enter_cd = 'C001' AND emp_id = ?", emp);
