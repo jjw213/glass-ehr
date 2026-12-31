@@ -59,6 +59,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.LongFunction;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -213,6 +214,30 @@ public class PayCalcService {
     @Transactional(readOnly = true)
     Map<Long, Sim> simulate(AuthUser user, Run run, Map<Long, Wage> wages) {
         return compute(user, run, Map.of(), wages);
+    }
+
+    LongFunction<Map<String, PayItemRules.Decision>> itemDecisions(String enterCd, LocalDate day,
+            List<PayItemStore.Row> allVersions) {
+        var rules = itemRules.prepare(enterCd, day, allVersions);
+        boolean includeFirst = Long.valueOf(1).equals(setting(enterCd, EnterSettingKey.PAY_ITEM_INCLUDE_FIRST, day));
+        boolean conditionFirst = Long.valueOf(1).equals(setting(enterCd, EnterSettingKey.PAY_ITEM_CONDITION_FIRST, day));
+        return empId -> PayItemRules.decide(rules, empId, includeFirst, conditionFirst);
+    }
+
+    static List<String> retroBlockers(long empId, LocalDate day, List<PayItemStore.Row> versions,
+            Map<String, PayItemRules.Decision> decisions, PayRetroStore.Setting setting, long taxable, long nontax) {
+        List<String> blockers = new ArrayList<>();
+        for (String code : List.of(setting.taxableItem(), setting.nontaxItem())) {
+            if ((code.equals(setting.taxableItem()) ? taxable : nontax) <= 0) continue;
+            String label = YearMonth.from(day) + " 사원 " + empId + " 소급분 " + code + ": ";
+            if (versions.stream().noneMatch(r -> r.itemCode().equals(code) && r.covers(day) && r.use()
+                    && PayItemService.PAY.equals(r.itemKind()) && r.usesLedgerAmount())) {
+                blockers.add(label + "지급월에 사용 중인 원장 금액 지급 항목이 아니에요");
+            } else if (decisions.containsKey(code)) {
+                blockers.add(label + decisions.get(code).basis() + " 때문에 원장 금액을 지급할 수 없어요");
+            }
+        }
+        return blockers;
     }
 
     /** retroWages 가 null 이면 차수 계산(저장), 아니면 소급 재산정용 모의 계산(저장 안 함, 그 사원만). */
@@ -370,15 +395,20 @@ public class PayCalcService {
             store.deleteRun(enterCd, runId);
         }
         int processed = 0;
-        var rules = itemRules.prepare(enterCd, day, allVersions);
-        boolean includeFirst = Long.valueOf(1).equals(setting(enterCd, EnterSettingKey.PAY_ITEM_INCLUDE_FIRST, day));
-        boolean conditionFirst = Long.valueOf(1).equals(setting(enterCd, EnterSettingKey.PAY_ITEM_CONDITION_FIRST, day));
+        var decisionsFor = itemDecisions(enterCd, day, allVersions);
         for (Target t : targets) {
             usedOverrides.clear();
             boolean carry = t.retireDate() != null && t.retireDate().isBefore(month.atDay(1));
             // 이전 퇴직자의 양식 취소 정산은 기존 원장 근거대로 복원한다.
             Map<String, PayItemRules.Decision> decisions = carry ? Map.of()
-                    : PayItemRules.decide(rules, t.empId(), includeFirst, conditionFirst);
+                    : decisionsFor.apply(t.empId());
+            PayRetroStore.RunRetro empRetro = retro.get(t.empId());
+            // 반영 뒤 지급 조건이나 사원 예외가 바뀌어도 원장과 다른 금액으로 과세하지 않는다.
+            if (empRetro != null && retroItems != null) {
+                var blockers = retroBlockers(t.empId(), day, allVersions, decisions, retroItems,
+                        empRetro.taxable(), empRetro.nontax());
+                if (!blockers.isEmpty()) throw PayrollInputException.conflict(String.join(" / ", blockers));
+            }
             LocalDate wageDay = carry ? t.retireDate() : day;
             List<PayCalcEngine.Warning> extra = new ArrayList<>();
             Long wage = null;
@@ -439,7 +469,6 @@ public class PayCalcService {
                 all.addAll(r.warnings());
                 r = new PayCalcEngine.Result(r.empId(), r.lines(), all, r.gross(), r.taxable(), r.nontax());
             }
-            PayRetroStore.RunRetro empRetro = retro.get(t.empId());
             if (empRetro != null && retroItems != null) {
                 r = retroLines(r, retroItems.nontaxItem(), empRetro.nontax());
             }

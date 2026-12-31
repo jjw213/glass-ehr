@@ -308,6 +308,15 @@ public class PayRetroService {
                     notes.add(m + " 사원 " + e.empId() + " 은 그 달 확정 결과가 없어 건너뛰어요");
                     continue;
                 }
+                String label = m + " 사원 " + e.empId();
+                // 추가 입력을 복원하지 못해 보류된 항목을 0원으로 비교하면 기존 수당이 감액된다.
+                var failures = sim.result().warnings().stream().filter(w -> !w.note()).toList();
+                if (!failures.isEmpty()) {
+                    for (var w : failures) {
+                        blockers.add(label + " 재산정 실패: " + (w.itemCode() == null ? "" : w.itemCode() + " ") + w.message());
+                    }
+                    continue;
+                }
                 PayRetroStore.Prior prior = store.prior(enterCd, e.empId(), month, run.runId());
                 List<ItemDiff> diffs = diffs(paidItems.getOrDefault(e.empId(), List.of()), sim.result().lines(),
                         prior, retroItems);
@@ -322,7 +331,6 @@ public class PayRetroService {
                 }
                 long taxable = diffs.stream().mapToLong(ItemDiff::diffTaxable).sum();
                 long nontax = diffs.stream().mapToLong(ItemDiff::diffNontax).sum();
-                String label = m + " 사원 " + e.empId();
                 if (before.incomeTax() == null || before.localTax() == null || sim.tax() == null) {
                     blockers.add(label + ": 확정본이나 재산정의 세액을 계산하지 못해 차액을 낼 수 없어요");
                     continue;
@@ -345,6 +353,15 @@ public class PayRetroService {
                 rows.add(new EmpMonth(e.empId(), month, orig.runId(), e.wageType(), e.amount(), diffs, taxable, nontax,
                         before.incomeTax() + prior.incomeTax(), sim.tax().incomeTax(), incomeDiff, localDiff));
             }
+        }
+        LocalDate day = run.payMonth().atEndOfMonth();
+        var versions = items.list(enterCd);
+        var decisionsFor = calc.itemDecisions(enterCd, day, versions);
+        for (var entry : rows.stream().collect(Collectors.groupingBy(EmpMonth::empId)).entrySet()) {
+            long empId = entry.getKey();
+            long taxable = entry.getValue().stream().mapToLong(EmpMonth::taxableDiff).sum();
+            long nontax = entry.getValue().stream().mapToLong(EmpMonth::nontaxDiff).sum();
+            blockers.addAll(PayCalcService.retroBlockers(empId, day, versions, decisionsFor.apply(empId), s, taxable, nontax));
         }
         long totalPay = rows.stream().mapToLong(r -> r.taxableDiff() + r.nontaxDiff()).sum();
         return new Preview(run.runId(), rows, blockers, notes, totalPay,

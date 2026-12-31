@@ -60,6 +60,11 @@ class PayRetroServiceTest {
         writer = mock(PayrollInputWriter.class);
         inputs = mock(PayrollInputStore.class);
         payItems = mock(PayItemStore.class);
+        when(payItems.list(ENTER)).thenReturn(List.of(
+                new PayItemStore.Row(1L, "RETRO_T", "과세", "PAY", "TAXABLE", null, true, false, false, true, RAISE, null),
+                new PayItemStore.Row(2L, "RETRO_N", "비과세", "PAY", "TAXABLE", null, true, false, false, true, RAISE, null)));
+        when(calc.itemDecisions(eq(ENTER), eq(target.payMonth().atEndOfMonth()), anyList()))
+                .thenReturn(empId -> Map.of());
         service = new PayRetroService(runs, results, calc, store, payItems, writer, inputs);
         user = mock(AuthUser.class);
         when(user.enterCd()).thenReturn(ENTER);
@@ -92,10 +97,40 @@ class PayRetroServiceTest {
     }
 
     @Test
+    void 수당_재산정_실패는_합계가_양수여도_차액에서_빼고_반영을_막는다() {
+        var paid = new java.util.ArrayList<>(results.items(ENTER, sep.runId()));
+        paid.add(new ItemRow(10L, "LEAVE", "연차수당", 2, 100_000L, null, 100_000L, 0, null, null));
+        when(results.items(ENTER, sep.runId())).thenReturn(paid);
+        var failure = new PayCalcEngine.Warning("LEAVE", "AVERAGE_WAGE_UNAVAILABLE", "평균임금 계산 실패");
+        when(calc.simulate(eq(user), eq(sep), any())).thenReturn(Map.of(10L, new PayCalcService.Sim(
+                new PayCalcEngine.Result(10L, List.of(line("BASE", 3_300_000L, 3_300_000L, 0),
+                        line("MEAL", 200_000L, 0, 200_000L)), List.of(failure), 3_500_000L, 3_300_000L, 200_000L),
+                new IncomeTaxCalculator.Tax(62_000L, 6_200L, "간이세액표"))));
+        var req = request(oct.payMonth());
+        var preview = service.preview(user, 9L, req);
+        assertThat(preview.rows()).extracting(PayRetroService.EmpMonth::origMonth).containsExactly("202610");
+        assertThat(preview.blockers()).singleElement().asString().contains("2026-09", "사원 10", "LEAVE", "평균임금");
+        assertThatThrownBy(() -> service.apply(user, 9L, req)).hasMessageContaining("재산정 실패");
+        verify(store, never()).insertBatch(any(), anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 지급월_제외와_사원_금액_예외는_원장_기록_전에_막는다() {
+        var req = request(oct.payMonth());
+        for (var decision : List.of(new PayItemRules.Decision(null, "포함 조건 미충족"),
+                new PayItemRules.Decision(100L, "사원 예외 금액 지정"))) {
+            when(calc.itemDecisions(eq(ENTER), eq(target.payMonth().atEndOfMonth()), anyList()))
+                    .thenReturn(empId -> empId == 10L ? Map.of("RETRO_T", decision) : Map.of());
+            assertThat(service.preview(user, 9L, req).blockers()).singleElement().asString()
+                    .contains("2026-11", "사원 10", "RETRO_T", decision.basis());
+            assertThatThrownBy(() -> service.apply(user, 9L, req)).hasMessageContaining(decision.basis());
+        }
+        verify(store, never()).insertBatch(any(), anyLong(), any(), any(), any(), any());
+        verify(writer, never()).putPayItem(any(), anyLong(), any(), any(), anyLong(), any(), any(), any(), any());
+    }
+
+    @Test
     void 반영_중인_내역이_있으면_항목_변경만_막는다() {
-        when(payItems.list(ENTER)).thenReturn(List.of(
-                new PayItemStore.Row(1L, "RETRO_T", "과세", "PAY", "TAXABLE", null, true, false, false, true, RAISE, null),
-                new PayItemStore.Row(2L, "RETRO_N", "비과세", "PAY", "TAXABLE", null, true, false, false, true, RAISE, null)));
         when(store.hasActiveLines(ENTER)).thenReturn(true);
         var changed = new PayRetroService.SettingView("RETRO_N", "RETRO_T");
         assertThatThrownBy(() -> service.saveSetting(user, changed))

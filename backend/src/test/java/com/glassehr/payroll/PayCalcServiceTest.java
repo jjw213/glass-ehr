@@ -64,6 +64,7 @@ class PayCalcServiceTest {
     private LegalScope scope;
     private EnterSettingService settings;
     private PayCalcService service;
+    private final PayItemRules itemRules = mock(PayItemRules.class);
     private final AverageWageService averages = mock(AverageWageService.class);
     private IncomeTaxStore incomeTaxes;
     private AuthUser user;
@@ -84,7 +85,7 @@ class PayCalcServiceTest {
         incomeTaxes = mock(IncomeTaxStore.class);
         service = new PayCalcService(runs, store, items, itemService, empInfo, inputs, appointments, legalRates,
                 scope, settings, mock(WorkPeriodGuard.class), incomeTaxes, averages, accidentStore,
-                mock(InsuranceNoticeStore.class), mock(BonusRuleStore.class), mock(PayItemRules.class));
+                mock(InsuranceNoticeStore.class), mock(BonusRuleStore.class), itemRules);
         // 간이세액표·소득세 legal_rate 는 시드 텍스트 그대로(IncomeTaxFixtureTest 가 정답 fixture 로 검증한 값)
         when(incomeTaxes.table(any())).thenAnswer(inv -> Optional.of(IncomeTaxFixtureTest.table(inv.getArgument(0))));
         when(incomeTaxes.ratioKeys()).thenReturn(IncomeTaxFixtureTest.ratioKeys());
@@ -490,6 +491,22 @@ class PayCalcServiceTest {
         assertThat(sims.get(10L).tax().localTax()).isEqualTo(320L);
         verify(store, never()).deleteRun(anyString(), anyLong());
         verify(store, never()).insert(anyString(), anyLong(), any(), any(), any(), anyLong(), anyString());
+    }
+
+    @Test
+    void 반영_후_비과세_소급분이_제외되면_지급_계산도_막는다() {
+        var versions = List.of(item("RETRO_N", "INPUT", null, false, false));
+        when(items.list(ENTER)).thenReturn(versions);
+        PayRetroStore retro = mock(PayRetroStore.class);
+        service.setRetroStore(retro);
+        when(retro.forRun(ENTER, 1L)).thenReturn(Map.of(10L, new PayRetroStore.RunRetro(0, 20_000L, 0, 0)));
+        when(retro.setting(ENTER)).thenReturn(Optional.of(new PayRetroStore.Setting("RETRO_T", "RETRO_N")));
+        var rule = new PayItemRules.Rule(PayItemRules.Kind.OMIT, null, 10L, null, DAY, DAY, "제외");
+        var entry = new PayItemRules.Entry(1L, 1L, rule, null, "hr", null, null, null);
+        when(itemRules.prepare(ENTER, DAY, versions)).thenReturn(Map.of("RETRO_N",
+                List.of(new PayItemRules.Match(entry, java.util.Set.of(10L)))));
+        assertThatThrownBy(() -> service.calculate(user, 1L)).isInstanceOf(PayrollInputException.class)
+                .hasMessageContaining("RETRO_N").hasMessageContaining("사원 예외");
     }
 
     @Test
