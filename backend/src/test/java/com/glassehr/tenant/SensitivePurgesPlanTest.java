@@ -1,6 +1,10 @@
 package com.glassehr.tenant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.glassehr.ops.OpsAudit;
 import com.glassehr.tenant.SensitivePurges.Kind;
@@ -15,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * 민감정보 삭제 판단(#432, {@link SensitivePurges#plan}). 읽기 전용 마지막 날 3월 10일 → 지우는 날 3월 11일, 안내는 3월 4일부터.
@@ -92,6 +97,22 @@ class SensitivePurgesPlanTest {
         assertThat(SensitiveFields.of(TenantModules.ATTENDANCE)).isEmpty();
         // 표 이름은 SQL 에 그대로 들어가므로 식별자 형식만
         assertThat(SensitiveFields.ALL).allMatch(f -> f.table().matches("[a-z_]+"));
+    }
+
+    @Test
+    void 급여_삭제만_고객사_신청서의_계좌_두_칸을_비우고_건수를_합산한다() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        SensitivePurges purges = new SensitivePurges(jdbc);
+        String scope = " WHERE enter_cd IN (SELECT enter_cd FROM enter_company WHERE tenant_id = ?)";
+        String clear = "UPDATE form_request SET account_no_enc = NULL, account_key_version = NULL"
+                + scope + " AND account_no_enc IS NOT NULL";
+        when(jdbc.update("DELETE FROM pay_emp_account" + scope, "A")).thenReturn(1);
+        when(jdbc.update(clear, "A")).thenReturn(2);
+
+        purges.purge("A", TenantModules.ATTENDANCE, END, "ops");
+        verify(jdbc, never()).update(clear, "A");
+        assertThat(purges.purge("A", TenantModules.PAYROLL, END, "ops")).isEqualTo(Map.of("PAY_ACCOUNT", 3));
+        verify(jdbc).update(clear, "A");
     }
 
     @Test
