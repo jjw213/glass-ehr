@@ -15,7 +15,7 @@ import java.time.YearMonth;
 import java.util.List;
 import org.springframework.stereotype.Service;
 
-/** 신청·결재·취소 트랜잭션에서 호출한다. 신청서 행 잠금 후 법인과 사원을 잠근다. */
+/** 신청·결재·취소 트랜잭션에서 호출한다. 기존 신청서는 법인 → 사원 → 고객사 → 신청서 순으로 잠근다. */
 @Service
 public class FormAccountChange implements TenantKeyedData {
     private final FormAccountStore requests;
@@ -41,9 +41,16 @@ public class FormAccountChange implements TenantKeyedData {
         return "form_request:" + enter + ":" + emp + ":" + id;
     }
 
-    void save(String enter, long emp, long id, String number) {
+    String lockForChange(String enter, long emp) {
+        info.lockForCreate(enter, emp);
         String tenant = keys.tenantOf(enter);
         keys.lockTenant(tenant);
+        return tenant;
+    }
+
+    void save(String enter, long emp, long id, String number) {
+        // 신규 행은 아직 다른 트랜잭션에서 보이지 않는다. 즉시 승인도 같은 잠금 순서를 따른다.
+        String tenant = lockForChange(enter, emp);
         DataKey key = keys.current(tenant);
         requests.seal(enter, emp, id, crypto.sealData(key.dek(), context(enter, emp, id),
                 PayEmpAccountService.digits(number)), key.version());
@@ -71,7 +78,6 @@ public class FormAccountChange implements TenantKeyedData {
         long id = event.requestId();
         var row = requests.lock(enter, emp, id);
         if (row.appliedId() != null) return;
-        info.lockForCreate(enter, emp);
         LocalDate requested = LocalDate.parse((String) event.values().get("effectiveFrom"));
         LocalDate from = accountOpenDate(enter, emp, requested);
         Account prior = PayEmpInfoService.on(store.accounts(enter, emp), from).orElse(null);
@@ -86,7 +92,6 @@ public class FormAccountChange implements TenantKeyedData {
 
     void cancel(String enter, long emp, long id, String actor) {
         var row = requests.lock(enter, emp, id);
-        info.lockForCreate(enter, emp);
         if (row.appliedId() == null || !row.from().equals(accountOpenDate(enter, emp, row.from()))) {
             throw PayrollInputException.conflict("확정된 급여 차수에 적용된 지급 계좌는 취소할 수 없어요. 새 변경을 신청해 주세요");
         }

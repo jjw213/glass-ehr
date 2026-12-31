@@ -47,8 +47,11 @@ class FormAccountChangeTest {
         when(keys.current("T1")).thenReturn(key);
         when(keys.find("T1", 1)).thenReturn(Optional.of(key));
         change.save("E01", 5, 7, "000-1111-2222");
+        var order = inOrder(info, keys, requests);
+        order.verify(info).lockForCreate("E01", 5L);
+        order.verify(keys).lockTenant("T1");
         var bytes = ArgumentCaptor.forClass(byte[].class);
-        verify(requests).seal(eq("E01"), eq(5L), eq(7L), bytes.capture(), eq(1));
+        order.verify(requests).seal(eq("E01"), eq(5L), eq(7L), bytes.capture(), eq(1));
         byte[] sealed = bytes.getValue();
         assertThat(sealed).isNotEqualTo(PayEmpAccountService.digits("00011112222"));
         for (String ctx : List.of("form_request:E02:5:7", "form_request:E01:6:7", "form_request:E01:5:8")) {

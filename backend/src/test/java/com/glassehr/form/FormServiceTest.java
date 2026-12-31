@@ -59,8 +59,8 @@ class FormServiceTest {
     final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     final CodeGroupRepository groups = mock(CodeGroupRepository.class);
     final CodeUsageRepository codeUsages = mock(CodeUsageRepository.class);
-    final FormRequestApprovalHandler handler = new FormRequestApprovalHandler(store, events, CLOCK);
     final FormPayrollLinkService payroll = mock(FormPayrollLinkService.class);
+    final FormRequestApprovalHandler handler = new FormRequestApprovalHandler(store, events, payroll, CLOCK);
     final CommonCodeRepository codes = mock(CommonCodeRepository.class);
     final FormService service = new FormService(store, handler, approvals, mock(TargetEvaluator.class), groups,
             codes, mock(EmployeeRepository.class), new SettingUsageService(codeUsages),
@@ -158,6 +158,9 @@ class FormServiceTest {
         assertThat(result.values()).containsEntry("accountNo", "*******2222");
         assertThat(handler.requestDetail("C001", 100L).values()).isEqualTo(result.values());
         handler.onApproved("C001", 100L);
+        var order = org.mockito.Mockito.inOrder(payroll, store);
+        order.verify(payroll).lockAccountChange("C001", 5L);
+        order.verify(store).lockRequest("C001", 100L);
         var ev = ArgumentCaptor.forClass(FormRequestApprovedEvent.class);
         verify(events).publishEvent(ev.capture());
         assertThat(input + " " + result + " " + ev.getValue()).doesNotContain("00011112222");
@@ -172,6 +175,7 @@ class FormServiceTest {
     void 승인되면_신청서_버전의_연계_설정으로_이벤트를_낸다() throws Exception {
         service.submit(emp, new SubmitRequest(1L, values("{\"reason\":\"결혼\"}")));
         handler.onApproved("C001", 100L);
+        verify(payroll, never()).lockAccountChange(anyString(), anyLong());
         verify(store).decide(eq("C001"), eq(100L), eq("APPROVED"), any());
         ArgumentCaptor<FormRequestApprovedEvent> ev = ArgumentCaptor.forClass(FormRequestApprovedEvent.class);
         verify(events).publishEvent(ev.capture());

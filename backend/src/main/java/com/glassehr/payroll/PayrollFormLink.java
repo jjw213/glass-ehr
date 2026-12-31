@@ -225,10 +225,16 @@ public class PayrollFormLink implements FormPayrollLinkService {
         if (reason.isEmpty() || reason.length() > REASON_MAX) {
             throw new ApprovalException(HttpStatus.BAD_REQUEST, "취소 사유를 " + REASON_MAX + "자 이내로 적어 주세요");
         }
+        FormStore.Request submitted = store.request(enterCd, requestId).filter(x -> x.formId() == formId)
+                .orElseThrow(() -> new ApprovalException(HttpStatus.NOT_FOUND,
+                        "신청서(" + requestId + ")를 찾을 수 없어요"));
+        String linkType = store.version(enterCd, submitted.versionId()).map(FormStore.Version::linkType).orElse(null);
+        if (FormPayrollLink.ACCOUNT.equals(linkType)) {
+            lockAccountChange(enterCd, submitted.empId());
+        }
         FormStore.Request r = store.lockRequest(enterCd, requestId).filter(x -> x.formId() == formId)
                 .orElseThrow(() -> new ApprovalException(HttpStatus.NOT_FOUND,
                         "신청서(" + requestId + ")를 찾을 수 없어요"));
-        String linkType = store.version(enterCd, r.versionId()).map(FormStore.Version::linkType).orElse(null);
         if (FormPayrollLink.ACCOUNT.equals(linkType)) {
             requirePayrollEnabled(enterCd);
             accounts.cancel(enterCd, r.empId(), requestId, user.loginId());
@@ -273,6 +279,11 @@ public class PayrollFormLink implements FormPayrollLinkService {
     @Override
     public String maskedAccount(String accountNo) {
         return PayEmpAccountService.mask(PayEmpAccountService.normalize(accountNo));
+    }
+
+    @Override
+    public void lockAccountChange(String enterCd, long empId) {
+        accounts.lockForChange(enterCd, empId);
     }
 
     @Override

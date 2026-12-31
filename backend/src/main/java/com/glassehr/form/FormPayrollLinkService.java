@@ -31,6 +31,8 @@ public interface FormPayrollLinkService {
 
     String maskedAccount(String accountNo);
 
+    void lockAccountChange(String enterCd, long empId);
+
     void saveAccount(String enterCd, long empId, long requestId, String accountNo);
 
     /** 원천징수 비율 변경 양식 칸(선택지는 버전 적용 시작일의 legal_rate). */

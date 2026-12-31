@@ -2,6 +2,8 @@ package com.glassehr.ops;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.glassehr.form.FormPayrollLink;
+import com.glassehr.form.FormStore;
 import com.glassehr.tenant.ModulePolicies;
 import com.glassehr.tenant.SensitivePurges;
 import com.glassehr.tenant.TenantModules;
@@ -43,6 +45,9 @@ class SensitivePurgeJobOracleTest {
 
     @Autowired
     private SensitivePurges purges;
+
+    @Autowired
+    private FormStore forms;
 
     private String tenantA;
     private String tenantB;
@@ -141,6 +146,27 @@ class SensitivePurgeJobOracleTest {
         assertThat(wages(enterB)).isEqualTo(1);
         assertThat(status(tenantB)).isNull();
         assertThat(audits(tenantB)).isEmpty();
+    }
+
+    @Test
+    void 신청서_이력은_남기고_계좌_암호문과_키_버전을_함께_지운다() {
+        tx.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            var now = d(1).atStartOfDay();
+            long emp = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd = ?", Long.class, enterA);
+            long form = forms.insertForm(enterA, "BANK", "예시 계좌 변경", null, null, "it", now);
+            long version = forms.insertVersion(enterA, form, 1, "[]", FormPayrollLink.ACCOUNT, null, d(1), "it", now);
+            long id = forms.insertRequest(enterA, form, version, emp, "예시 계좌 변경", "{}", now);
+            assertThat(jdbc.update("UPDATE form_request SET account_no_enc = HEXTORAW('00112233'),"
+                    + " account_key_version = 1 WHERE enter_cd = ? AND request_id = ?", enterA, id)).isOne();
+
+            job.process(tenantA, d(4));
+            job.process(tenantA, d(11));
+
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM form_request WHERE enter_cd = ? AND request_id = ?"
+                    + " AND account_no_enc IS NULL AND account_key_version IS NULL", Integer.class, enterA, id)).isOne();
+            assertThat(audits(tenantA)).last().asString().contains("PAY_ACCOUNT=2");
+        });
     }
 
     @Test
