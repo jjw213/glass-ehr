@@ -1077,6 +1077,10 @@ public class OracleItSchemaConfig {
                 + " AND column_name='CARRY_PRIORITY'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V165__pay_deduction_carry.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name='FORM_REQUEST'"
+                + " AND column_name='ACCOUNT_NO_ENC'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V168__form_pay_account.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

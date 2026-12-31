@@ -54,6 +54,7 @@ public final class FormDtos {
     }
 
     public record SubmitRequest(Long formId, Map<String, JsonNode> values) {
+        @Override public String toString() { return "SubmitRequest[formId=" + formId + "]"; }
     }
 
     public record VersionView(long versionId, int versionNo, LocalDate effectiveFrom, List<Field> fields,

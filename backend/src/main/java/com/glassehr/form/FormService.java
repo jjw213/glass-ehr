@@ -53,7 +53,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class FormService {
 
-    static final Set<String> LINK_TYPES = Set.of("NONE", FormPayrollLink.LINK_TYPE);
+    static final Set<String> LINK_TYPES = Set.of("NONE", FormPayrollLink.LINK_TYPE, FormPayrollLink.ACCOUNT,
+            FormPayrollLink.WITHHOLDING);
     private static final Pattern FORM_KEY = Pattern.compile("^[A-Z][A-Z0-9_]{0,19}$");
 
     private final FormStore store;
@@ -193,13 +194,20 @@ public class FormService {
         if (!LINK_TYPES.contains(linkType)) {
             throw bad("지원하지 않는 연계 종류예요: " + linkType);
         }
-        if ("NONE".equals(linkType) && req.payrollLink() != null) {
+        if (!FormPayrollLink.LINK_TYPE.equals(linkType) && req.payrollLink() != null) {
             throw bad("급여 연계 설정은 연계 종류가 급여(PAYROLL)일 때만 보낼 수 있어요");
         }
-        List<Field> fields = req.fields();
+        boolean account = FormPayrollLink.ACCOUNT.equals(linkType);
+        boolean withholding = FormPayrollLink.WITHHOLDING.equals(linkType);
+        List<Field> fields = account ? FormPayrollLink.ACCOUNT_FIELDS
+                : withholding ? payrollLink.withholdingFields(enterCd, req.effectiveFrom()) : req.fields();
         String linkRule = null;
         try {
-            FormSchema.validateDefinition(fields, g -> codeGroups.existsByEnterCdAndGroupCode(enterCd, g));
+            if (account || withholding) {
+                payrollLink.requirePayrollEnabled(enterCd);
+            } else {
+                FormSchema.validateDefinition(fields, g -> codeGroups.existsByEnterCdAndGroupCode(enterCd, g));
+            }
             FormStore.FormDef f = store.form(enterCd, formId).orElseThrow(() -> notFound(formId));
             FormLimit.checkFields(FormLimit.fromJson(f.limitRule()), fields);
             if (FormPayrollLink.LINK_TYPE.equals(linkType)) {
@@ -269,7 +277,17 @@ public class FormService {
         try {
             values = FormSchema.validateValues(fields, req.values(), lookup(enterCd));
         } catch (InvalidException e) {
-            throw bad(e.getMessage());
+            throw bad(FormPayrollLink.ACCOUNT.equals(v.linkType()) ? "은행·계좌번호·예금주·적용 시작일을 확인해 주세요" : e.getMessage());
+        }
+        String accountNo = null;
+        if (FormPayrollLink.ACCOUNT.equals(v.linkType())) {
+            payrollLink.requirePayrollEnabled(enterCd);
+            accountNo = (String) values.get("accountNo");
+            values = new java.util.LinkedHashMap<>(values);
+            values.put("accountNo", payrollLink.maskedAccount(accountNo));
+        }
+        if (FormPayrollLink.WITHHOLDING.equals(v.linkType())) {
+            payrollLink.checkWithholding(enterCd, empId, values, today);
         }
         FormLimit.Rule limit = FormLimit.fromJson(f.limitRule());
         if (limit != null) {
@@ -278,6 +296,9 @@ public class FormService {
         LocalDateTime now = LocalDateTime.now(clock);
         long id = store.insertRequest(enterCd, f.formId(), v.versionId(), empId, f.name(), FormSchema.toJson(values),
                 now);
+        if (accountNo != null) {
+            payrollLink.saveAccount(enterCd, empId, id, accountNo);
+        }
         approvals.submit(enterCd, FormDtos.CUSTOM_PREFIX + f.formKey(), id, f.name(), empId);
         return detail(enterCd, id);
     }
