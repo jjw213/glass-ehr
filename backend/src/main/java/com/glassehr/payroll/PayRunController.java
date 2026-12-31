@@ -212,6 +212,45 @@ public class PayRunController {
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8)).body(body);
     }
 
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @RequiresModule(value = TenantModules.PAYROLL, payrollArchive = true)
+    @GetMapping("/{id:[0-9]+}/ledger/choices")
+    public List<PayLedgerStore.Choice> choices(@PathVariable long id, AuthUser user, HttpServletRequest http) {
+        return ledger.choices(user, id, http.getAttribute(RequiresModule.ARCHIVE_ONLY) != null);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    @RequiresModule(value = TenantModules.PAYROLL, payrollArchive = true)
+    @GetMapping("/{id:[0-9]+}/ledger/compare")
+    public ResponseEntity<PayLedgerComparison> compare(@PathVariable long id, @RequestParam long baseId,
+            AuthUser user, HttpServletRequest http) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(comparison(id, baseId, user, http, PrivacyAccessLog.Action.VIEW));
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.DOWNLOAD)
+    @RequiresModule(value = TenantModules.PAYROLL, payrollArchive = true)
+    @GetMapping("/{id:[0-9]+}/ledger/compare/export")
+    public ResponseEntity<byte[]> exportComparison(@PathVariable long id, @RequestParam long baseId,
+            AuthUser user, HttpServletRequest http) throws java.io.IOException {
+        var report = comparison(id, baseId, user, http, PrivacyAccessLog.Action.DOWNLOAD);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename("pay-comparison-" + id + "-" + baseId + ".xlsx").build().toString())
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(PayLedgerXlsx.comparison(report, id, baseId));
+    }
+
+    private PayLedgerComparison comparison(long id, long baseId, AuthUser user, HttpServletRequest http,
+            PrivacyAccessLog.Action action) {
+        var report = ledger.compare(user, id, baseId, http.getAttribute(RequiresModule.ARCHIVE_ONLY) != null);
+        privacyLog.logEach(user, report.rows().stream().map(PayLedgerComparison.EmployeeDiff::empId).toList(),
+                PrivacyAccessLog.Item.PAY_INFO, action, http.getRequestURI());
+        return report;
+    }
+
     private ResponseEntity<ResultView> logged(ResultView v, AuthUser user, HttpServletRequest http) {
         privacyLog.logEach(user, v.results().stream().map(EmpResult::empId).toList(), PrivacyAccessLog.Item.PAY_INFO,
                 PrivacyAccessLog.Action.VIEW, http.getRequestURI());
