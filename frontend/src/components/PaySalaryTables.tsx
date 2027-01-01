@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LuPlus, LuRefreshCw, LuTrash2 } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, MoneyInput, Segmented } from './ui';
 import {
@@ -31,6 +31,7 @@ export function PaySalaryTables({ api, today, toast, canWrite, canDelete, tabs }
   const [sel, setSel] = useState<VersionDetail | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const formRevision = useRef(0);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [deleting, setDeleting] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,7 +61,11 @@ export function PaySalaryTables({ api, today, toast, canWrite, canDelete, tabs }
     setPreview(null);
     setFormError(null);
   };
-  const patch = (p: Partial<Form>) => { setForm((f) => (f ? { ...f, ...p } : f)); setPreview(null); };
+  const patch = (p: Partial<Form>) => {
+    formRevision.current += 1;
+    setForm((f) => (f ? { ...f, ...p } : f));
+    setPreview(null);
+  };
   const setCell = (i: number, p: Partial<SalaryCell>) => form && patch({ cells: form.cells.map((c, j) => (j === i ? { ...c, ...p } : c)) });
 
   const request = (f: Form): VersionRequest => (f.mode === '일괄 인상'
@@ -79,10 +84,16 @@ export function PaySalaryTables({ api, today, toast, canWrite, canDelete, tabs }
     if (err) { setFormError(err); return; }
     setBusy(true);
     setFormError(null);
-    try { setPreview(await api.preview(req)); } catch (ex) { setFormError(errText(ex, '미리보기를 만들지 못했어요')); } finally { setBusy(false); }
+    const revision = formRevision.current;
+    try {
+      const result = await api.preview(req);
+      if (revision === formRevision.current) setPreview(result);
+    } catch (ex) {
+      if (revision === formRevision.current) setFormError(errText(ex, '미리보기를 만들지 못했어요'));
+    } finally { setBusy(false); }
   };
   const save = async () => {
-    if (!form) return;
+    if (!form || !preview) return;
     setBusy(true);
     try {
       const d = await api.create(request(form));

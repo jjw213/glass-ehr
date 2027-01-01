@@ -83,6 +83,31 @@ describe('급여표 화면', () => {
     expect(list).toContain('2099-03-01 ~');
   });
 
+  it('미리보기 중 인상률을 바꾸면 새 인상률로 다시 확인해야 저장할 수 있다', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const preview = api.preview.bind(api);
+    vi.spyOn(api, 'preview').mockImplementationOnce(async (req) => {
+      await pending;
+      return preview(req);
+    });
+    await act(async () => { root.render(<PaySalaryTables api={api} today="2099-03-01" toast={toast} canWrite canDelete tabs="급여표" />); });
+    await flush();
+    await act(async () => { button(host, '새 버전').click(); });
+    const form = document.querySelector('form[aria-label="급여표 버전 저장"]')!;
+    await act(async () => { setValue(field(form, '인상률'), '5'); });
+    await act(async () => { button(form, '미리보기').click(); });
+    await act(async () => { setValue(field(form, '인상률'), '10'); });
+    await act(async () => { release(); });
+    expect(button(form, '미리보기').disabled).toBe(false);
+    expect(form.querySelector('[aria-label="칸 변경 전후"]')).toBeNull();
+    expect(button(form, '저장').disabled).toBe(true);
+
+    await act(async () => { button(form, '미리보기').click(); });
+    expect(form.querySelector('[aria-label="칸 변경 전후"]')?.textContent).toContain('2,200,000원');
+    expect(button(form, '저장').disabled).toBe(false);
+  });
+
   it('같은 시작일 버전은 서버 문구로 막는다', async () => {
     await act(async () => { root.render(<PaySalaryTables api={api} today="2099-01-01" toast={toast} canWrite canDelete tabs="급여표" />); });
     await flush();
