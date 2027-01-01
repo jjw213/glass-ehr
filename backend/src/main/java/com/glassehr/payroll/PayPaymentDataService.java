@@ -92,9 +92,26 @@ public class PayPaymentDataService {
         if (site != null && !SITE.matcher(site).matches()) {
             throw PayrollInputException.badRequest("사업장 코드가 올바르지 않아요.");
         }
-        String enterCd = user.enterCd();
         String f = fromMonth.format(YM);
         String t = toMonth.format(YM);
+        Collected c = collect(user.enterCd(), basis, f, t, site);
+        List<Row> rows = c.rows();
+        privacy.logEach(user, rows.stream().map(Row::empId).distinct().toList(), PrivacyAccessLog.Item.PAY_INFO,
+                PrivacyAccessLog.Action.VIEW, path);
+        return new View(basis.name(), f, t, site, rows, total(null, null, rows), siteTotals(rows), c.errors(),
+                c.reviews(), c.blocked());
+    }
+
+    /** 판정한 지급 건과 차수 단위 문제. 원천징수이행상황신고서(#555)도 같은 판정을 쓴다. 조회 로그는 호출한 쪽이 남긴다. */
+    record Collected(List<Row> rows, List<Issue> errors, List<Issue> reviews) {
+        boolean blocked() {
+            return !errors.isEmpty() || !reviews.isEmpty()
+                    || rows.stream().anyMatch(r -> r.error() != null || !r.reviews().isEmpty());
+        }
+    }
+
+    /** fromMonth·toMonth 는 YYYYMM. siteCode 가 null 이면 전체 사업장. 법인은 호출한 쪽이 세션에서 얻은 값. */
+    Collected collect(String enterCd, Basis basis, String f, String t, String site) {
         List<Payment> payments = store.payments(enterCd, basis, f, t, site);
         List<PayerMap> maps = store.maps(enterCd);
         LocalDate today = LocalDate.now(clock);
@@ -111,13 +128,7 @@ public class PayPaymentDataService {
         for (RunRef r : store.unpaidUpTo(enterCd, t)) {
             reviews.add(issue("UNPAID", r, "확정했지만 지급 단계가 아니에요. 실제 지급 여부와 지급의제 여부를 확인해 주세요."));
         }
-        boolean blocked = !errors.isEmpty() || !reviews.isEmpty()
-                || rows.stream().anyMatch(r -> r.error() != null || !r.reviews().isEmpty());
-
-        privacy.logEach(user, rows.stream().map(Row::empId).distinct().toList(), PrivacyAccessLog.Item.PAY_INFO,
-                PrivacyAccessLog.Action.VIEW, path);
-        return new View(basis.name(), f, t, site, rows, total(null, null, rows), siteTotals(rows), errors, reviews,
-                blocked);
+        return new Collected(List.copyOf(rows), List.copyOf(errors), List.copyOf(reviews));
     }
 
     private Row row(Payment p, List<PayerMap> maps, LocalDate today) {
