@@ -149,6 +149,33 @@ public class PayCalcService {
         this.adjusts = adjusts;
     }
 
+    /** 급여표(#513): '급여표 따름' 임금 이력의 그 달 유효 버전 금액. 테스트·구버전 구성에서는 없을 수 있다. */
+    private PaySalaryTableStore salaryTables;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSalaryTables(PaySalaryTableStore salaryTables) {
+        this.salaryTables = salaryTables;
+    }
+
+    /**
+     * 임금 이력 우선순위(#513). '급여표 따름'이 아니면 개인 임금 이력 금액 그대로(기본). 따름이면 그 날 유효한 급여표 버전의
+     * 직급·호봉 금액으로 바꾸고, 버전·칸이 없으면 비워서(임금 없음) 경고를 남긴다.
+     */
+    static Optional<Wage> applySalaryTable(Optional<Wage> w, LocalDate day,
+            java.util.function.BiFunction<Wage, LocalDate, Optional<Long>> tableAmount,
+            List<PayCalcEngine.Warning> warnings) {
+        if (w.isEmpty() || !w.get().followTable()) {
+            return w;
+        }
+        Optional<Long> amt = tableAmount.apply(w.get(), day);
+        if (amt.isEmpty()) {
+            warnings.add(new PayCalcEngine.Warning(null, "SALARY_TABLE_MISSING", day + "에 유효한 급여표에 "
+                    + w.get().jobGradeCode() + " " + w.get().step() + "호봉 금액이 없어 임금을 넣지 못했어요"));
+            return Optional.empty();
+        }
+        return Optional.of(w.get().withAmount(amt.get()));
+    }
+
     /** 보험 공제 조정을 정산 금액(원장 *_SETTLE)으로 넣을 때 쓴다. 테스트·구버전 구성에서는 없을 수 있다. */
     private PayrollInputWriter inputWriter;
 
@@ -749,6 +776,8 @@ public class PayCalcService {
             String wageBasis = null;
             Optional<Wage> w = dry && retroWages.get(t.empId()).covers(wageDay) ? Optional.of(retroWages.get(t.empId()))
                     : empInfo.wages(enterCd, t.empId()).stream().filter(x -> x.covers(wageDay)).findFirst();
+            w = applySalaryTable(w, wageDay, (x, d) -> salaryTables == null ? Optional.empty()
+                    : salaryTables.amountOn(enterCd, x.jobGradeCode(), x.step(), d), extra);
             if (w.isPresent()) {
                 switch (w.get().wageType()) {
                     case "MONTHLY" -> {

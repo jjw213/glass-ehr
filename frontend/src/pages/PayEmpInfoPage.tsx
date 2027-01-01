@@ -1,7 +1,7 @@
 import { Severance } from '../components/Severance';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LuArrowLeft, LuFileUp, LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, DateField, Modal, MoneyInput, PageHead, Segmented } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, MoneyInput, PageHead, Segmented, Toggle } from '../components/ui';
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
 import {
   INSURANCE_LABEL, MISSING_LABEL, REASON_MAX, REASON_MIN, STATUS_LABEL, WAGE_LABEL, payEmpInfoApi, validateSave,
@@ -11,6 +11,8 @@ import {
 import { seoulToday } from '../api/employees';
 import { insuranceLeaveApi, type InsuranceLeaveApi } from '../api/insuranceLeave';
 import { InsuranceLeaveSection } from '../components/InsuranceLeave';
+import { PaySalaryTables } from '../components/PaySalaryTables';
+import { paySalaryTableApi, type JobGrade, type PaySalaryTableApi } from '../api/paySalaryTables';
 import { canManagePayrollInputs, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 
@@ -39,6 +41,8 @@ export function PayEmpInfoPage() {
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const won = (n: number | null | undefined) => (n == null ? '—' : `${n.toLocaleString('ko-KR')}원`);
 const period = (p: { effectiveFrom: string; effectiveTo: string | null }) => `${p.effectiveFrom} ~ ${p.effectiveTo ?? ''}`;
+const VIEWS = ['사원 목록', '급여표'] as const;
+type View = typeof VIEWS[number];
 const FILTER = ['전체', '정보가 빠진 사원만'] as const;
 type Filter = typeof FILTER[number];
 const TABS = ['임금', '고정 수당', '세금', '보험', '계좌', '퇴직급여'] as const;
@@ -54,7 +58,7 @@ const IMPORT_WORDING: ImportWording = {
 const blank = (kind: Kind, day: string): SaveMap[Kind] => {
   const p = { effectiveFrom: day, effectiveTo: null };
   switch (kind) {
-    case 'wages': return { ...p, wageType: 'MONTHLY', amount: 0, reason: null, sourceRef: null };
+    case 'wages': return { ...p, wageType: 'MONTHLY', amount: 0, reason: null, sourceRef: null, followTable: false, jobGradeCode: null, step: null };
     case 'fixed-items': return { ...p, itemCode: '', amount: 0 };
     case 'tax-families': return { ...p, familyCount: 1, childCount: 0, withholdingRatio: null };
     case 'insurances': return { ...p, insurance: 'NATIONAL_PENSION', status: 'ACQUIRED', baseAmount: null, eventDate: day, reason: null };
@@ -75,9 +79,10 @@ const toSave = (kind: Kind, row: HistoryRow): SaveMap[Kind] => {
   return { bankCode: a.bankCode, accountNo: '', holderName: a.holderName, effectiveFrom: a.effectiveFrom, effectiveTo: a.effectiveTo };
 };
 
-export function PayEmpInfoManager({ api, toast, canWrite = true, canDelete = true }: {
-  api: PayEmpInfoApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean;
+export function PayEmpInfoManager({ api, salaryApi = paySalaryTableApi, toast, canWrite = true, canDelete = true }: {
+  api: PayEmpInfoApi; salaryApi?: PaySalaryTableApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean;
 }) {
+  const [view, setView] = useState<View>('사원 목록');
   const [asOf, setAsOf] = useState(seoulToday());
   const [filter, setFilter] = useState<Filter>('전체');
   const [list, setList] = useState<Summary[] | null>(null);
@@ -98,16 +103,22 @@ export function PayEmpInfoManager({ api, toast, canWrite = true, canDelete = tru
   const bankName = (code: string | null) => (code == null ? '—' : banks.find((b) => b.code === code)?.name ?? code);
 
   if (sel != null) {
-    return <PayEmpDetail api={api} empId={sel} asOf={asOf} banks={banks} bankName={bankName} toast={toast}
+    return <PayEmpDetail api={api} salaryApi={salaryApi} empId={sel} asOf={asOf} banks={banks} bankName={bankName} toast={toast}
       canWrite={canWrite} canDelete={canDelete} onBack={() => { setSel(null); setReload((n) => n + 1); }} />;
+  }
+
+  const head = <PageHead title="사원 급여 정보" sub="급여 계산에 쓰는 임금·고정 수당·세금·보험·지급 계좌를 적용 시작일별 이력으로 관리해요" />;
+  const viewTabs = <Segmented small options={VIEWS} value={view} onChange={setView} label="사원 급여 정보 보기" />;
+  if (view === '급여표') {
+    return <>{head}<PaySalaryTables api={salaryApi} today={asOf} toast={toast} canWrite={canWrite} canDelete={canDelete} tabs={viewTabs} /></>;
   }
 
   return (
     <>
-      <PageHead title="사원 급여 정보" sub="급여 계산에 쓰는 임금·고정 수당·세금·보험·지급 계좌를 적용 시작일별 이력으로 관리해요" />
+      {head}
       <Card i={1}>
         <CardHead
-          title="사원 목록"
+          title={viewTabs}
           right={
             <Actions primary={canWrite && <button type="button" className="btn btn--primary" onClick={() => setImporting(true)}><LuFileUp /> 엑셀 가져오기</button>}>
               <button type="button" className="glass pill" onClick={() => setReload((n) => n + 1)} aria-label="새로고침"><LuRefreshCw /></button>
@@ -159,8 +170,8 @@ export function PayEmpInfoManager({ api, toast, canWrite = true, canDelete = tru
   );
 }
 
-function PayEmpDetail({ api, leaveApi = insuranceLeaveApi, empId, asOf, banks, bankName, toast, canWrite, canDelete, onBack }: {
-  api: PayEmpInfoApi; leaveApi?: InsuranceLeaveApi; empId: number; asOf: string; banks: Bank[]; bankName: (c: string | null) => string; toast: (t: string) => void;
+function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asOf, banks, bankName, toast, canWrite, canDelete, onBack }: {
+  api: PayEmpInfoApi; salaryApi: PaySalaryTableApi; leaveApi?: InsuranceLeaveApi; empId: number; asOf: string; banks: Bank[]; bankName: (c: string | null) => string; toast: (t: string) => void;
   canWrite: boolean; canDelete: boolean; onBack: () => void;
 }) {
   const [d, setD] = useState<Detail | null>(null);
@@ -175,7 +186,11 @@ function PayEmpDetail({ api, leaveApi = insuranceLeaveApi, empId, asOf, banks, b
   const [revealing, setRevealing] = useState<Account | null>(null);
   const [shown, setShown] = useState<{ id: number; no: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [grades, setGrades] = useState<JobGrade[]>([]);
   const hide = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => { salaryApi.list().then((r) => setGrades(r.grades), () => setGrades([])); }, [salaryApi]);
+  const gradeName = (code: string | null | undefined) => (code ? grades.find((g) => g.code === code)?.name ?? code : '');
 
   useEffect(() => {
     let alive = true;
@@ -263,7 +278,10 @@ function PayEmpDetail({ api, leaveApi = insuranceLeaveApi, empId, asOf, banks, b
                 <History label="임금 이력" head={['임금 형태', '금액', '적용 기간', '사유']} empty={d.wages.length === 0}>
                   {d.wages.map((w) => (
                     <tr key={w.id}>
-                      <td className="table__main">{WAGE_LABEL[w.wageType]}</td><td data-label="금액">{won(w.amount)}</td>
+                      <td className="table__main">{WAGE_LABEL[w.wageType]}</td>
+                      <td data-label="금액">
+                        {w.followTable ? <><Badge tone="blue">급여표 {gradeName(w.jobGradeCode)} {w.step}호봉</Badge> <span className="muted sm">저장 당시 {won(w.amount)}</span></> : won(w.amount)}
+                      </td>
                       <td data-label="적용 기간">{period(w)}</td><td data-label="사유">{w.reason ?? ''}</td>
                       {rowActions('wages', w, `${WAGE_LABEL[w.wageType]} ${period(w)}`)}
                     </tr>
@@ -344,7 +362,24 @@ function PayEmpDetail({ api, leaveApi = insuranceLeaveApi, empId, asOf, banks, b
                     {Object.entries(WAGE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </select>
                 </Field>
-                <Field label="금액(원)"><MoneyInput value={f.amount as number | null} onChange={(v) => set({ amount: num(v) })} /></Field>
+                <Field label="급여표 따름(끄면 개인 금액이 우선)">
+                  <Toggle checked={Boolean(f.followTable)} label="급여표 따름"
+                    onChange={(on) => set(on ? { followTable: true, jobGradeCode: grades[0]?.code ?? null, step: 1 } : { followTable: false, jobGradeCode: null, step: null })} />
+                </Field>
+                {f.followTable ? (
+                  <>
+                    <Field label="직급">
+                      <select className="input" value={(f.jobGradeCode as string) ?? ''} onChange={(e) => set({ jobGradeCode: e.target.value || null })}>
+                        <option value="">직급 고르기</option>
+                        {grades.map((g) => <option key={g.code} value={g.code}>{g.name}</option>)}
+                      </select>
+                    </Field>
+                    <Field label="호봉"><input className="input num" inputMode="numeric" value={f.step == null ? '' : String(f.step)} onChange={(e) => set({ step: num(e.target.value) })} /></Field>
+                    <p className="muted sm">금액은 적용 시작일에 유효한 급여표에서 읽고, 급여 계산은 그 달 말일에 유효한 급여표 금액을 써요.</p>
+                  </>
+                ) : (
+                  <Field label="금액(원)"><MoneyInput value={f.amount as number | null} onChange={(v) => set({ amount: num(v) })} /></Field>
+                )}
                 <Field label="변경 사유"><input className="input" maxLength={200} value={(f.reason as string) ?? ''} onChange={(e) => set({ reason: e.target.value || null })} /></Field>
               </>
             )}

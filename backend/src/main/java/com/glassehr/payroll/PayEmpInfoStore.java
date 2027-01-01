@@ -36,8 +36,28 @@ public class PayEmpInfoStore {
         }
     }
 
+    /**
+     * followTable 이면(#513) 급여 계산이 그 달 기준일에 유효한 급여표 버전의 jobGradeCode·step 금액을 쓰고, amount 는 저장 당시
+     * 급여표 금액(참고)이다. 아니면 amount(개인 임금 이력)가 우선이다.
+     */
     public record Wage(long id, long empId, String wageType, long amount, LocalDate effectiveFrom,
-            LocalDate effectiveTo, String reason, String sourceRef) implements Period {
+            LocalDate effectiveTo, String reason, String sourceRef, boolean followTable, String jobGradeCode,
+            Integer step) implements Period {
+        public Wage(long id, long empId, String wageType, long amount, LocalDate effectiveFrom,
+                LocalDate effectiveTo, String reason, String sourceRef) {
+            this(id, empId, wageType, amount, effectiveFrom, effectiveTo, reason, sourceRef, false, null, null);
+        }
+
+        /** 같은 이력에 금액만 바꾼 것(급여표 금액 적용). */
+        public Wage withAmount(long value) {
+            return new Wage(id, empId, wageType, value, effectiveFrom, effectiveTo, reason, sourceRef, followTable,
+                    jobGradeCode, step);
+        }
+
+        public Wage withTo(LocalDate to) {
+            return new Wage(id, empId, wageType, amount, effectiveFrom, to, reason, sourceRef, followTable,
+                    jobGradeCode, step);
+        }
     }
 
     public record FixedItem(long id, long empId, String itemCode, long amount, LocalDate effectiveFrom,
@@ -71,7 +91,7 @@ public class PayEmpInfoStore {
     }
 
     private static final String WAGE = "SELECT wage_id, emp_id, wage_type, amount, effective_from, effective_to,"
-            + " reason, source_ref FROM pay_emp_wage WHERE enter_cd = ?";
+            + " reason, source_ref, follow_table_yn, job_grade_code, step FROM pay_emp_wage WHERE enter_cd = ?";
     private static final String FIXED = "SELECT fixed_id, emp_id, item_code, amount, effective_from, effective_to"
             + " FROM pay_emp_fixed_item WHERE enter_cd = ?";
     private static final String TAX = "SELECT tax_family_id, emp_id, family_count, child_count, withholding_ratio,"
@@ -82,7 +102,8 @@ public class PayEmpInfoStore {
             + " effective_from, effective_to FROM pay_emp_account WHERE enter_cd = ?";
 
     private static final RowMapper<Wage> WAGE_MAP = (rs, n) -> new Wage(rs.getLong(1), rs.getLong(2),
-            rs.getString(3), rs.getLong(4), day(rs, 5), day(rs, 6), rs.getString(7), rs.getString(8));
+            rs.getString(3), rs.getLong(4), day(rs, 5), day(rs, 6), rs.getString(7), rs.getString(8),
+            "Y".equals(rs.getString(9)), rs.getString(10), rs.getObject(11) == null ? null : rs.getInt(11));
     private static final RowMapper<FixedItem> FIXED_MAP = (rs, n) -> new FixedItem(rs.getLong(1), rs.getLong(2),
             rs.getString(3), rs.getLong(4), day(rs, 5), day(rs, 6));
     private static final RowMapper<TaxFamily> TAX_MAP = (rs, n) -> new TaxFamily(rs.getLong(1), rs.getLong(2),
@@ -212,7 +233,8 @@ public class PayEmpInfoStore {
 
     public long insertWage(String enterCd, Wage w, String actor) {
         return insert("INSERT INTO pay_emp_wage (enter_cd, emp_id, wage_type, amount, effective_from, effective_to,"
-                + " reason, source_ref, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", "wage_id", ps -> {
+                + " reason, source_ref, created_by, follow_table_yn, job_grade_code, step)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", "wage_id", ps -> {
                     ps.setString(1, enterCd);
                     ps.setLong(2, w.empId());
                     ps.setString(3, w.wageType());
@@ -221,14 +243,22 @@ public class PayEmpInfoStore {
                     ps.setString(7, w.reason());
                     ps.setString(8, w.sourceRef());
                     ps.setString(9, actor);
+                    ps.setString(10, w.followTable() ? "Y" : "N");
+                    ps.setString(11, w.jobGradeCode());
+                    if (w.step() == null) {
+                        ps.setNull(12, Types.NUMERIC);
+                    } else {
+                        ps.setInt(12, w.step());
+                    }
                 });
     }
 
     public int updateWage(String enterCd, Wage w, String actor) {
         return jdbc.update("UPDATE pay_emp_wage SET wage_type = ?, amount = ?, effective_from = ?, effective_to = ?,"
-                + " reason = ?, source_ref = ?, updated_by = ?, updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND wage_id = ?",
+                + " reason = ?, source_ref = ?, follow_table_yn = ?, job_grade_code = ?, step = ?, updated_by = ?,"
+                + " updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND wage_id = ?",
                 w.wageType(), w.amount(), Date.valueOf(w.effectiveFrom()), sqlDay(w.effectiveTo()), w.reason(),
-                w.sourceRef(), actor, enterCd, w.id());
+                w.sourceRef(), w.followTable() ? "Y" : "N", w.jobGradeCode(), w.step(), actor, enterCd, w.id());
     }
 
     public long insertFixedItem(String enterCd, FixedItem f, String actor) {
