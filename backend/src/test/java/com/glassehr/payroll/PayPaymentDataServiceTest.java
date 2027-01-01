@@ -82,7 +82,7 @@ class PayPaymentDataServiceTest {
         when(store.maps("C001")).thenReturn(List.of(map(1, "S01", LocalDate.of(2020, 1, 1), null)));
         when(store.missingConfirm("C001", Basis.PAY_DATE, "202703", "202704"))
                 .thenReturn(List.of(new RunRef(5, "상여", "202703", LocalDate.of(2027, 3, 30), "PAID")));
-        when(store.unpaidUpTo("C001", "202704"))
+        when(store.unpaidUpTo("C001", "202704", "S01"))
                 .thenReturn(List.of(new RunRef(1, "정기", "202703", LocalDate.of(2027, 3, 25), "CONFIRMED")));
 
         var view = service.payments(user, "PAY_DATE", "2027-03", "2027-04", "S01", "/p");

@@ -57,6 +57,8 @@ class CodeReferencesSchemaScriptTest {
             "pay_run_adjust.item_code",
             // 지급자 매핑(V171, #554): biz_site 사업장 코드(외래키, 공통코드 아님)
             "pay_payer_map.site_code",
+            // 원천징수이행상황신고서·반기 승인(V173, #555): biz_site 사업장 코드(외래키, 공통코드 아님)
+            "pay_wht_cycle.site_code", "pay_wht_report.site_code",
             // 급여대장 확정본(V152, #420): 확정 순간 값을 복사한 사업장 코드·급여항목 코드(참조 아님, 마스터가 바뀌어도 그대로)
             "pay_ledger_emp.site_code", "pay_ledger_line.item_code",
             // 외부 급여 결과(V155, #423): 외부 파일의 항목 열 이름과 급여항목·급여대장 시스템 공제 코드(SYS.*)

@@ -11,6 +11,10 @@ import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
 import com.glassehr.payroll.PayPaymentDataService.MapSave;
 import com.glassehr.payroll.PayPaymentDataStore.PayerMap;
+import com.glassehr.payroll.WithholdingReportService.Detail;
+import com.glassehr.payroll.WithholdingReportService.GrantSave;
+import com.glassehr.payroll.WithholdingReportService.LockReq;
+import com.glassehr.payroll.WithholdingReportStore.CycleGrant;
 import com.glassehr.tenant.TenantModuleOptions;
 import com.glassehr.tenant.TenantModules;
 import jakarta.servlet.http.HttpServletRequest;
@@ -31,9 +35,11 @@ import org.springframework.web.bind.annotation.*;
 @Screen("withholdingTax")
 public class WithholdingTaxController {
     private final PayPaymentDataService service;
+    private final WithholdingReportService reports;
 
-    public WithholdingTaxController(PayPaymentDataService service) {
+    public WithholdingTaxController(PayPaymentDataService service, WithholdingReportService reports) {
         this.service = service;
+        this.reports = reports;
     }
 
     @GetMapping("/payments")
@@ -77,5 +83,108 @@ public class WithholdingTaxController {
     @BlockedDuringSupport
     public List<PayerMap> delete(@PathVariable long mapId, AuthUser user) {
         return service.deleteMap(user, mapId);
+    }
+
+    // ---- 원천징수이행상황신고서(#555). 내부 검토용이며 제출 파일·공식 서식은 만들지 않는다. ----
+
+    @GetMapping("/reports")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    public List<WithholdingReportService.Item> reports(@RequestParam String from, @RequestParam String to,
+            AuthUser user) {
+        return reports.list(user, from, to);
+    }
+
+    @GetMapping("/reports/{reportId:[0-9]+}")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    public ResponseEntity<Detail> report(@PathVariable long reportId, AuthUser user, HttpServletRequest http) {
+        return noStore(reports.detail(user, reportId, http.getRequestURI()));
+    }
+
+    @PostMapping("/reports")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    public ResponseEntity<Detail> createReport(@RequestBody WithholdingReportService.CreateReq req, AuthUser user,
+            HttpServletRequest http) {
+        return noStore(reports.create(user, req, http.getRequestURI()));
+    }
+
+    @PostMapping("/reports/{reportId:[0-9]+}/refresh")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    public ResponseEntity<Detail> refresh(@PathVariable long reportId, @RequestBody LockReq req, AuthUser user,
+            HttpServletRequest http) {
+        return noStore(reports.refresh(user, reportId, req, http.getRequestURI()));
+    }
+
+    @PostMapping("/reports/{reportId:[0-9]+}/adjustments")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    public ResponseEntity<Detail> addAdjustment(@PathVariable long reportId,
+            @RequestBody WithholdingReportService.AdjReq req, AuthUser user, HttpServletRequest http) {
+        return noStore(reports.addAdjustment(user, reportId, req, http.getRequestURI()));
+    }
+
+    @DeleteMapping("/reports/{reportId:[0-9]+}/adjustments/{adjId:[0-9]+}")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    public ResponseEntity<Detail> deleteAdjustment(@PathVariable long reportId, @PathVariable long adjId,
+            @RequestParam Long lockNo, AuthUser user, HttpServletRequest http) {
+        return noStore(reports.deleteAdjustment(user, reportId, adjId, lockNo, http.getRequestURI()));
+    }
+
+    @PostMapping("/reports/{reportId:[0-9]+}/verify")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    public ResponseEntity<Detail> verify(@PathVariable long reportId, @RequestBody LockReq req, AuthUser user,
+            HttpServletRequest http) {
+        return noStore(reports.verify(user, reportId, req, http.getRequestURI()));
+    }
+
+    @PostMapping("/reports/{reportId:[0-9]+}/close")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    public ResponseEntity<Detail> close(@PathVariable long reportId, @RequestBody LockReq req, AuthUser user,
+            HttpServletRequest http) {
+        return noStore(reports.close(user, reportId, req, http.getRequestURI()));
+    }
+
+    // ---- 반기 납부 승인·지정(법인 설정) ----
+
+    @GetMapping("/cycle-grants")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    public List<CycleGrant> grants(AuthUser user) {
+        return reports.grants(user);
+    }
+
+    @PostMapping("/cycle-grants")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    public List<CycleGrant> createGrant(@RequestBody GrantSave req, AuthUser user) {
+        return reports.saveGrant(user, req.withId(null));
+    }
+
+    @PutMapping("/cycle-grants/{cycleId:[0-9]+}")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    public List<CycleGrant> updateGrant(@PathVariable long cycleId, @RequestBody GrantSave req, AuthUser user) {
+        return reports.saveGrant(user, req.withId(cycleId));
+    }
+
+    @DeleteMapping("/cycle-grants/{cycleId:[0-9]+}")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    public List<CycleGrant> deleteGrant(@PathVariable long cycleId, AuthUser user) {
+        return reports.deleteGrant(user, cycleId);
+    }
+
+    private static <T> ResponseEntity<T> noStore(T body) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 }
