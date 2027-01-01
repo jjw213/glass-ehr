@@ -34,8 +34,11 @@ class ForeignFlatTaxFixtureTest {
             + "nontax_pay_won,expected_applicable_yn,expected_income_tax_won,expected_local_tax_won,사례설명,출처,검증일";
     private static final LocalDate COMMON_SEED_FROM = LocalDate.of(2024, 3, 1);
 
+    /** 시드 INCOME_TAX_FOREIGN_FLAT_MAX_YEARS 의 가장 이른 적용시작일(법률 제12173호 시행일) — 아래 테스트가 시드와 맞는지 확인한다. */
+    static final LocalDate PERIOD_FROM = LocalDate.of(2014, 1, 1);
+
     static FlatRule rule(LocalDate day) {
-        return IncomeTaxCalculator.flatRule(key -> IncomeTaxFixtureTest.rate(key, day));
+        return IncomeTaxCalculator.flatRule(key -> IncomeTaxFixtureTest.rate(key, day), PERIOD_FROM);
     }
 
     static Stream<Arguments> cases() throws IOException {
@@ -57,7 +60,7 @@ class ForeignFlatTaxFixtureTest {
         if (applied) {
             // 정답 CSV 의 신청 행은 모두 정기 급여(상여 신청은 국세청 해석 확인 전 보류 — 구현도 정기만 받는다).
             assertThat(payKind).isEqualTo(PayRunService.REGULAR);
-            assertThat(IncomeTaxCalculator.flatIneligible(rule(payDate), firstWork, payDate)).isNull();
+            assertThat(IncomeTaxCalculator.flatIneligible(rule(payDate), firstWork, null, payDate)).isNull();
             assertThat(expectedApplicable).isTrue();
             if (payDate.isBefore(COMMON_SEED_FROM)) {
                 return;
@@ -84,14 +87,44 @@ class ForeignFlatTaxFixtureTest {
     @Test
     void 적용_기간_만료와_개시_시한_다음날은_특례_요건을_벗어난다() {
         // 정답 CSV 의 만료·시한 다음 날 미신청 행과 같은 날짜: 신청했다면 구현은 간이세액표로 바꾸지 않고 보류한다.
-        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2022, 1, 1)), LocalDate.of(2017, 6, 15),
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2022, 1, 1)), LocalDate.of(2017, 6, 15), null,
                 LocalDate.of(2022, 1, 1))).contains("5년");
-        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2034, 1, 1)), LocalDate.of(2014, 6, 15),
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2034, 1, 1)), LocalDate.of(2014, 6, 15), null,
                 LocalDate.of(2034, 1, 1))).contains("20년");
-        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2030, 1, 1)), LocalDate.of(2030, 1, 1),
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2030, 1, 1)), LocalDate.of(2030, 1, 1), null,
                 LocalDate.of(2030, 1, 1))).contains("개시 시한(2029-12-31)");
-        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2026, 5, 31)), LocalDate.of(2026, 6, 1),
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2026, 5, 31)), LocalDate.of(2026, 6, 1), null,
                 LocalDate.of(2026, 5, 31))).contains("뒤예요");
+    }
+
+    @Test
+    void 기간_요건_시행일_전_근무자는_경과조치_기산일부터_센다() {
+        // PERIOD_FROM 이 시드의 적용 기간 첫 적용시작일과 같은지
+        assertThat(IncomeTaxFixtureTest.rate(IncomeTaxCalculator.FLAT_MAX_YEARS_KEY, PERIOD_FROM)).isPresent();
+        assertThat(IncomeTaxFixtureTest.rate(IncomeTaxCalculator.FLAT_MAX_YEARS_KEY, PERIOD_FROM.minusDays(1))).isEmpty();
+        LocalDate since2000 = LocalDate.of(2000, 1, 1);
+        // 법률 제12173호 부칙 제59조·국세청 문답 4·5: 2014-01-01 당시 계속 근무 중이면 그날이 기산일 → 20년째 과세기간 2033년까지
+        assertThat(IncomeTaxCalculator.flatPeriodStart(rule(LocalDate.of(2026, 1, 31)), since2000, null)).isEqualTo(PERIOD_FROM);
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2026, 1, 31)), since2000, null,
+                LocalDate.of(2026, 1, 31))).isNull();
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2033, 12, 31)), since2000, null,
+                LocalDate.of(2033, 12, 31))).isNull();
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2034, 1, 31)), since2000, null,
+                LocalDate.of(2034, 1, 31))).contains("기산일(2014-01-01)");
+        // 구법 5년: 2014-01-01 기산이면 2018년까지, 2019년은 벗어난다
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2018, 12, 31)), since2000, null,
+                LocalDate.of(2018, 12, 31))).isNull();
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2019, 1, 31)), since2000, null,
+                LocalDate.of(2019, 1, 31))).contains("5년");
+        // 2013년 이전 출국 후 재입국: 시행일 이후 최초 재입국 근무일이 기산일
+        LocalDate reentry = LocalDate.of(2015, 3, 1);
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2034, 1, 31)), since2000, reentry,
+                LocalDate.of(2034, 1, 31))).isNull();
+        assertThat(IncomeTaxCalculator.flatIneligible(rule(LocalDate.of(2035, 1, 31)), since2000, reentry,
+                LocalDate.of(2035, 1, 31))).contains("기산일(2015-03-01)");
+        // 시행일 이후 최초 근로자는 재입국일과 관계없이 최초 근로일이 기산일
+        assertThat(IncomeTaxCalculator.flatPeriodStart(rule(LocalDate.of(2026, 1, 31)), LocalDate.of(2014, 6, 15), reentry))
+                .isEqualTo(LocalDate.of(2014, 6, 15));
     }
 
     @Test
@@ -100,7 +133,7 @@ class ForeignFlatTaxFixtureTest {
         assertThatThrownBy(() -> rule(LocalDate.of(2016, 12, 31)))
                 .isInstanceOf(TaxInputException.class).extracting("code").isEqualTo("TAX_RATE_MISSING");
         assertThatThrownBy(() -> IncomeTaxCalculator.flatRule(k -> k.equals(IncomeTaxCalculator.FLAT_DEADLINE_KEY)
-                ? Optional.of(new BigDecimal("20291331")) : Optional.of(BigDecimal.TEN)))
+                ? Optional.of(new BigDecimal("20291331")) : Optional.of(BigDecimal.TEN), PERIOD_FROM))
                 .isInstanceOf(TaxInputException.class).extracting("code").isEqualTo("TAX_RATE_INVALID");
     }
 }

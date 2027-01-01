@@ -11,6 +11,9 @@ CREATE TABLE pay_emp_foreign_flat (
         CONSTRAINT ck_pay_emp_ff_kind CHECK (pay_kind IN ('REGULAR', 'BONUS', 'OTHER')),
     -- 국내에서 최초로 근로를 제공한 날(적용 기간·개시 시한 판단 기산일).
     first_work_date   DATE              NOT NULL,
+    -- 적용 기간 기산일 경과조치(법률 제12173호 부칙 제59조, 국세청 외국인 연말정산 문답 4·5): 2014-01-01 전에 출국했다가
+    -- 그 뒤 다시 근무한 경우의 최초 재입국 근무일. 2014-01-01 당시 계속 근무 중이면 비워 두고 그날을 기산일로 쓴다.
+    reentry_work_date DATE,
     -- 근로자가 적용신청서를 낸 날(기록용).
     applied_on        DATE              NOT NULL,
     effective_from    DATE              NOT NULL,
@@ -26,5 +29,7 @@ CREATE TABLE pay_emp_foreign_flat (
     CONSTRAINT fk_pay_emp_ff_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_emp_ff_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),
     CONSTRAINT ck_pay_emp_ff_period CHECK (effective_to IS NULL OR effective_to >= effective_from),
-    CONSTRAINT ck_pay_emp_ff_first CHECK (first_work_date <= effective_from)
+    CONSTRAINT ck_pay_emp_ff_first CHECK (first_work_date <= effective_from),
+    CONSTRAINT ck_pay_emp_ff_reentry CHECK (reentry_work_date IS NULL
+        OR (reentry_work_date > first_work_date AND reentry_work_date <= effective_from))
 );

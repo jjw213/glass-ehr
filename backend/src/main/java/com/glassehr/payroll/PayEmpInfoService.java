@@ -132,8 +132,8 @@ public class PayEmpInfoService {
     }
 
     /** 외국인근로자 단일세율 신청 등록(#570). payKind 가 비면 정기(REGULAR). */
-    public record ForeignFlatRequest(String payKind, LocalDate firstWorkDate, LocalDate appliedOn,
-            LocalDate effectiveFrom, LocalDate effectiveTo) {
+    public record ForeignFlatRequest(String payKind, LocalDate firstWorkDate, LocalDate reentryWorkDate,
+            LocalDate appliedOn, LocalDate effectiveFrom, LocalDate effectiveTo) {
     }
 
     /**
@@ -404,16 +404,30 @@ public class PayEmpInfoService {
         IncomeTaxCalculator.FlatRule rule;
         try {
             rule = IncomeTaxCalculator.flatRule(
-                    key -> legalRates.findEffective(key, r.effectiveFrom()).map(LegalRateRow::rateValue));
+                    key -> legalRates.findEffective(key, r.effectiveFrom()).map(LegalRateRow::rateValue),
+                    legalRates.firstEffectiveFrom(IncomeTaxCalculator.FLAT_MAX_YEARS_KEY).orElse(null));
         } catch (IncomeTaxCalculator.TaxInputException | LegalRateException e) {
             throw PayrollInputException.conflict("적용 시작일(" + r.effectiveFrom()
                     + ")에 유효한 외국인근로자 단일세율 기준값이 없어 등록할 수 없어요");
         }
-        String reason = IncomeTaxCalculator.flatIneligible(rule, r.firstWorkDate(), r.effectiveFrom());
+        if (r.reentryWorkDate() != null) {
+            // 법률 제12173호 부칙 제59조 경과조치(국세청 문답 4·5): 기간 요건 시행일 전에 최초 근로하고 출국했다가 시행일 이후
+            // 다시 근무한 경우에만 재입국 근무일을 기산일로 쓴다.
+            if (rule.periodFrom() == null || !r.firstWorkDate().isBefore(rule.periodFrom())
+                    || r.reentryWorkDate().isBefore(rule.periodFrom())) {
+                throw PayrollInputException.badRequest("재입국 근무일은 국내 최초 근로일이 " + rule.periodFrom()
+                        + " 전이고 그날 이후 다시 근무한 경우에만 넣어요");
+            }
+            if (r.reentryWorkDate().isAfter(r.effectiveFrom())) {
+                throw PayrollInputException.badRequest("적용 시작일은 재입국 근무일과 같거나 뒤여야 해요");
+            }
+        }
+        String reason = IncomeTaxCalculator.flatIneligible(rule, r.firstWorkDate(), r.reentryWorkDate(), r.effectiveFrom());
         if (reason != null) {
             throw PayrollInputException.conflict("단일세율 특례 요건(조세특례제한법 제18조의2제2항)에 맞지 않아요: " + reason);
         }
-        return new ForeignFlat(id, empId, kind, r.firstWorkDate(), r.appliedOn(), r.effectiveFrom(), r.effectiveTo());
+        return new ForeignFlat(id, empId, kind, r.firstWorkDate(), r.reentryWorkDate(), r.appliedOn(), r.effectiveFrom(),
+                r.effectiveTo());
     }
 
     /** 이력 한 버전 삭제(계좌 포함). 다른 법인·없는 id 는 404. */

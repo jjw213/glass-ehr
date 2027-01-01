@@ -186,11 +186,15 @@ public final class IncomeTaxCalculator {
     public static final String FLAT_DEADLINE_KEY = "INCOME_TAX_FOREIGN_FLAT_START_DEADLINE";
 
     /** 소득이 속한 날에 유효한 단일세율 기준값(부칙 제43조 등: 시행 전 발생 소득은 종전 규정이라 지급일이 아니라 귀속일로 읽는다). */
-    public record FlatRule(BigDecimal ratePct, int maxYears, LocalDate startDeadline) {
+    /**
+     * periodFrom 은 적용 기간 요건의 시행일(INCOME_TAX_FOREIGN_FLAT_MAX_YEARS 의 가장 이른 적용시작일, 법률 제12173호 부칙 제1조
+     * 2014-01-01). 모르면 null(경과조치 판단 없이 최초 근로일을 기산일로 쓴다).
+     */
+    public record FlatRule(BigDecimal ratePct, int maxYears, LocalDate startDeadline, LocalDate periodFrom) {
     }
 
     /** legal_rate 에서 단일세율 기준값을 읽는다. 하나라도 없으면 TAX_RATE_MISSING(그 날짜의 특례 근거가 확인되지 않음). */
-    public static FlatRule flatRule(Function<String, Optional<BigDecimal>> rate) {
+    public static FlatRule flatRule(Function<String, Optional<BigDecimal>> rate, LocalDate periodFrom) {
         BigDecimal deadline = need(rate, FLAT_DEADLINE_KEY);
         LocalDate day;
         try {
@@ -198,25 +202,43 @@ public final class IncomeTaxCalculator {
         } catch (ArithmeticException | DateTimeParseException e) {
             throw new TaxInputException("TAX_RATE_INVALID", "소득세 기준값(" + FLAT_DEADLINE_KEY + ")이 날짜(YYYYMMDD)가 아니에요");
         }
-        return new FlatRule(need(rate, FLAT_RATE_KEY), need(rate, FLAT_MAX_YEARS_KEY).intValueExact(), day);
+        return new FlatRule(need(rate, FLAT_RATE_KEY), need(rate, FLAT_MAX_YEARS_KEY).intValueExact(), day, periodFrom);
     }
 
     /**
-     * 조세특례제한법 제18조의2제2항 본문: 국내 최초 근로일이 개시 시한(그날 포함) 이전이고, 소득이 속한 과세기간이 최초 근로일부터
-     * 적용 기간(년) 이내에 끝나야 한다. 과세기간은 소득세법 제5조제1항의 1월 1일~12월 31일. 적용 가능하면 null, 아니면 사유.
-     * 요건을 넘긴 신청의 처리는 국세청 해석 확인 전까지 보류(2027-01-01 저장소 주인 답) — 호출자가 간이세액표로 바꾸지 않는다.
+     * 적용 기간 기산일. 기본은 국내 최초 근로일. 최초 근로일이 기간 요건 시행일(periodFrom) 전이면 법률 제12173호 부칙 제59조
+     * 경과조치에 따라 국세청 「외국인 근로자 연말정산」 문답 4·5(기획재정부 소득세제과-135, 2023-02-21)대로 시행일 당시 계속
+     * 근무 중이면 시행일, 그 전에 출국했다가 시행일 이후 다시 근무했으면 시행일 이후 최초 재입국 근무일(reentryWorkDate).
      */
-    public static String flatIneligible(FlatRule rule, LocalDate firstWorkDate, LocalDate incomeDay) {
+    public static LocalDate flatPeriodStart(FlatRule rule, LocalDate firstWorkDate, LocalDate reentryWorkDate) {
+        if (rule.periodFrom() == null || !firstWorkDate.isBefore(rule.periodFrom())) {
+            return firstWorkDate;
+        }
+        return reentryWorkDate != null ? reentryWorkDate : rule.periodFrom();
+    }
+
+    /**
+     * 조세특례제한법 제18조의2제2항 본문: 국내 최초 근로일이 개시 시한(그날 포함) 이전이고, 소득이 속한 과세기간이 적용 기간
+     * 기산일(flatPeriodStart)부터 적용 기간(년) 이내에 끝나야 한다. 과세기간은 소득세법 제5조제1항의 1월 1일~12월 31일.
+     * 적용 가능하면 null, 아니면 사유. 요건을 넘긴 신청의 처리는 국세청 해석 확인 전까지 보류(2027-01-01 저장소 주인 답) —
+     * 호출자가 간이세액표로 바꾸지 않는다.
+     */
+    public static String flatIneligible(FlatRule rule, LocalDate firstWorkDate, LocalDate reentryWorkDate,
+            LocalDate incomeDay) {
         if (firstWorkDate.isAfter(incomeDay)) {
             return "국내 최초 근로일(" + firstWorkDate + ")이 소득 귀속일(" + incomeDay + ") 뒤예요";
         }
         if (firstWorkDate.isAfter(rule.startDeadline())) {
             return "국내 최초 근로일(" + firstWorkDate + ")이 근로 개시 시한(" + rule.startDeadline() + ")을 지났어요";
         }
+        LocalDate start = flatPeriodStart(rule, firstWorkDate, reentryWorkDate);
+        if (start.isAfter(incomeDay)) {
+            return "재입국 근무일(" + start + ")이 소득 귀속일(" + incomeDay + ") 뒤예요";
+        }
         LocalDate periodEnd = LocalDate.of(incomeDay.getYear(), 12, 31);
-        LocalDate lastDay = firstWorkDate.plusYears(rule.maxYears()).minusDays(1);
+        LocalDate lastDay = start.plusYears(rule.maxYears()).minusDays(1);
         if (periodEnd.isAfter(lastDay)) {
-            return incomeDay.getYear() + "년 과세기간이 최초 근로일부터 " + rule.maxYears() + "년(" + lastDay
+            return incomeDay.getYear() + "년 과세기간이 기산일(" + start + ")부터 " + rule.maxYears() + "년(" + lastDay
                     + "까지) 안에 끝나지 않아요";
         }
         return null;

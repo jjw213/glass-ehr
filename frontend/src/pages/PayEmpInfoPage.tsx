@@ -65,7 +65,7 @@ const blank = (kind: Kind, day: string): SaveMap[Kind] => {
     case 'tax-families': return { ...p, familyCount: 1, childCount: 0, withholdingRatio: null };
     case 'insurances': return { ...p, insurance: 'NATIONAL_PENSION', status: 'ACQUIRED', baseAmount: null, eventDate: day, reason: null };
     case 'accounts': return { ...p, bankCode: '', accountNo: '', holderName: '' };
-    case 'foreign-flats': return { ...p, payKind: 'REGULAR', firstWorkDate: '', appliedOn: day };
+    case 'foreign-flats': return { ...p, payKind: 'REGULAR', firstWorkDate: '', reentryWorkDate: null, appliedOn: day };
   }
 };
 
@@ -331,7 +331,7 @@ function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asO
                 <History label="단일세율 신청 이력" head={['급여 구분', '국내 최초 근로일', '신청서 제출일', '적용 기간']} empty={d.foreignFlats.length === 0}>
                   {d.foreignFlats.map((x) => (
                     <tr key={x.id}>
-                      <td className="table__main">정기 급여</td><td data-label="국내 최초 근로일">{x.firstWorkDate}</td>
+                      <td className="table__main">정기 급여</td><td data-label="국내 최초 근로일">{x.firstWorkDate}{x.reentryWorkDate ? ` (재입국 ${x.reentryWorkDate})` : ''}</td>
                       <td data-label="신청서 제출일">{x.appliedOn}</td><td data-label="적용 기간">{period(x)}</td>
                       {rowActions('foreign-flats', x, `단일세율 ${period(x)}`)}
                     </tr>
@@ -453,6 +453,8 @@ function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asO
               <>
                 <Field label="급여 구분"><input className="input" value="정기 급여" readOnly /></Field>
                 <Field label="국내 최초 근로일"><DateField value={f.firstWorkDate as string} onChange={(v) => set({ firstWorkDate: v })} /></Field>
+                <Field label="재입국 근무일(해당자만)"><DateField value={(f.reentryWorkDate as string) ?? ''} onChange={(v) => set({ reentryWorkDate: v || null })} /></Field>
+                <p className="muted sm">최초 근로일이 2014-01-01 전이면 그날부터 적용 기간을 세요. 2013년 이전에 출국했다가 2014년 이후 다시 근무했다면 그 첫 근무일을 넣어요.</p>
                 <Field label="적용신청서 제출일"><DateField value={f.appliedOn as string} onChange={(v) => set({ appliedOn: v })} /></Field>
                 <p className="muted sm">같은 급여 구분의 앞 신청은 새 적용 시작일 전날로 끝나요.</p>
               </>

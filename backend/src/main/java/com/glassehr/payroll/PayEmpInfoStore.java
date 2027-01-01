@@ -72,11 +72,14 @@ public class PayEmpInfoStore {
             LocalDate eventDate, LocalDate effectiveFrom, LocalDate effectiveTo, String reason) implements Period {
     }
 
-    /** 외국인근로자 단일세율 신청 등록(V174, #570). payKind 는 급여 구분(정기만 받는다), firstWorkDate 는 국내 최초 근로일. */
-    public record ForeignFlat(long id, long empId, String payKind, LocalDate firstWorkDate, LocalDate appliedOn,
-            LocalDate effectiveFrom, LocalDate effectiveTo) implements Period {
+    /**
+     * 외국인근로자 단일세율 신청 등록(V174, #570). payKind 는 급여 구분(정기만 받는다), firstWorkDate 는 국내 최초 근로일,
+     * reentryWorkDate 는 2014-01-01 전에 출국했다가 그 뒤 다시 근무한 경우의 최초 재입국 근무일(없으면 null).
+     */
+    public record ForeignFlat(long id, long empId, String payKind, LocalDate firstWorkDate, LocalDate reentryWorkDate,
+            LocalDate appliedOn, LocalDate effectiveFrom, LocalDate effectiveTo) implements Period {
         public ForeignFlat withTo(LocalDate to) {
-            return new ForeignFlat(id, empId, payKind, firstWorkDate, appliedOn, effectiveFrom, to);
+            return new ForeignFlat(id, empId, payKind, firstWorkDate, reentryWorkDate, appliedOn, effectiveFrom, to);
         }
     }
 
@@ -109,9 +112,9 @@ public class PayEmpInfoStore {
     private static final String ACCT = "SELECT account_id, emp_id, bank_code, account_no_masked, holder_name,"
             + " effective_from, effective_to FROM pay_emp_account WHERE enter_cd = ?";
     private static final String FLAT = "SELECT foreign_flat_id, emp_id, pay_kind, first_work_date, applied_on,"
-            + " effective_from, effective_to FROM pay_emp_foreign_flat WHERE enter_cd = ?";
+            + " effective_from, effective_to, reentry_work_date FROM pay_emp_foreign_flat WHERE enter_cd = ?";
     private static final RowMapper<ForeignFlat> FLAT_MAP = (rs, n) -> new ForeignFlat(rs.getLong(1), rs.getLong(2),
-            rs.getString(3), day(rs, 4), day(rs, 5), day(rs, 6), day(rs, 7));
+            rs.getString(3), day(rs, 4), day(rs, 8), day(rs, 5), day(rs, 6), day(rs, 7));
 
     private static final RowMapper<Wage> WAGE_MAP = (rs, n) -> new Wage(rs.getLong(1), rs.getLong(2),
             rs.getString(3), rs.getLong(4), day(rs, 5), day(rs, 6), rs.getString(7), rs.getString(8),
@@ -219,7 +222,8 @@ public class PayEmpInfoStore {
 
     public long insertForeignFlat(String enterCd, ForeignFlat f, String actor) {
         return insert("INSERT INTO pay_emp_foreign_flat (enter_cd, emp_id, pay_kind, first_work_date, applied_on,"
-                + " effective_from, effective_to, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", "foreign_flat_id", ps -> {
+                + " effective_from, effective_to, created_by, reentry_work_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "foreign_flat_id", ps -> {
                     ps.setString(1, enterCd);
                     ps.setLong(2, f.empId());
                     ps.setString(3, f.payKind());
@@ -227,15 +231,16 @@ public class PayEmpInfoStore {
                     ps.setDate(5, Date.valueOf(f.appliedOn()));
                     period(ps, 6, f);
                     ps.setString(8, actor);
+                    ps.setDate(9, sqlDay(f.reentryWorkDate()));
                 });
     }
 
     public int updateForeignFlat(String enterCd, ForeignFlat f, String actor) {
-        return jdbc.update("UPDATE pay_emp_foreign_flat SET pay_kind = ?, first_work_date = ?, applied_on = ?,"
-                + " effective_from = ?, effective_to = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
+        return jdbc.update("UPDATE pay_emp_foreign_flat SET pay_kind = ?, first_work_date = ?, reentry_work_date = ?,"
+                + " applied_on = ?, effective_from = ?, effective_to = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
                 + " WHERE enter_cd = ? AND foreign_flat_id = ?", f.payKind(), Date.valueOf(f.firstWorkDate()),
-                Date.valueOf(f.appliedOn()), Date.valueOf(f.effectiveFrom()), sqlDay(f.effectiveTo()), actor, enterCd,
-                f.id());
+                sqlDay(f.reentryWorkDate()), Date.valueOf(f.appliedOn()), Date.valueOf(f.effectiveFrom()),
+                sqlDay(f.effectiveTo()), actor, enterCd, f.id());
     }
 
     private <T> List<T> query(String base, RowMapper<T> map, String enterCd, Long empId) {

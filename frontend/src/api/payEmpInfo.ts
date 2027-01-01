@@ -42,7 +42,7 @@ export interface Account extends Period { id: number; empId: number; bankCode: s
  * 외국인근로자 단일세율 신청(#570, 조세특례제한법 제18조의2제2항). 정기 급여만 받는다(상여·기타는 국세청 해석 확인 전 보류).
  * 적용 요건(개시 시한·적용 기간)과 세율은 서버가 legal_rate 로 확인한다.
  */
-export interface ForeignFlat extends Period { id: number; empId: number; payKind: 'REGULAR'; firstWorkDate: string; appliedOn: string }
+export interface ForeignFlat extends Period { id: number; empId: number; payKind: 'REGULAR'; firstWorkDate: string; reentryWorkDate: string | null; appliedOn: string }
 /** 근로계약 임금(참고만, 자동 반영하지 않음). */
 export interface ContractWage { contractId: number; startDate: string; endDate: string | null; wageAmount: number | null; wageUnit: string | null }
 
@@ -133,6 +133,8 @@ export function validateSave<K extends Kind>(kind: K, r: SaveMap[K]): string | n
       if (!x.firstWorkDate) return '국내 최초 근로일을 넣어 주세요';
       if (!x.appliedOn) return '적용신청서 제출일을 넣어 주세요';
       if (x.effectiveFrom && x.firstWorkDate > x.effectiveFrom) return '적용 시작일은 국내 최초 근로일과 같거나 뒤여야 해요';
+      if (x.reentryWorkDate && x.reentryWorkDate <= x.firstWorkDate) return '재입국 근무일은 국내 최초 근로일 뒤여야 해요';
+      if (x.reentryWorkDate && x.effectiveFrom && x.reentryWorkDate > x.effectiveFrom) return '적용 시작일은 재입국 근무일과 같거나 뒤여야 해요';
       break;
     }
   }

@@ -46,6 +46,8 @@ class ForeignFlatServiceTest {
     void setUp() {
         store = mock(PayEmpInfoStore.class);
         LegalRateService rates = mock(LegalRateService.class);
+        when(rates.firstEffectiveFrom(IncomeTaxCalculator.FLAT_MAX_YEARS_KEY))
+                .thenReturn(java.util.Optional.of(ForeignFlatTaxFixtureTest.PERIOD_FROM));
         when(rates.findEffective(anyString(), any())).thenAnswer(inv -> {
             String key = inv.getArgument(0);
             LocalDate day = inv.getArgument(1);
@@ -59,7 +61,7 @@ class ForeignFlatServiceTest {
     }
 
     private static ForeignFlat flat(long id, String kind, LocalDate from, LocalDate to) {
-        return new ForeignFlat(id, 1L, kind, FIRST, FIRST, from, to);
+        return new ForeignFlat(id, 1L, kind, FIRST, null, FIRST, from, to);
     }
 
     @Test
@@ -67,7 +69,7 @@ class ForeignFlatServiceTest {
         when(store.foreignFlats(ENTER, 1L)).thenReturn(List.of(flat(1, "REGULAR", JAN, null)));
         when(store.insertForeignFlat(eq(ENTER), any(), eq("pay1"))).thenReturn(9L);
         when(store.foreignFlat(ENTER, 9L)).thenReturn(java.util.Optional.of(flat(9, "REGULAR", JUL, null)));
-        service.createForeignFlat(user, 1L, new ForeignFlatRequest(null, FIRST, FIRST, JUL, null));
+        service.createForeignFlat(user, 1L, new ForeignFlatRequest(null, FIRST, null, FIRST, JUL, null));
         verify(store).updateForeignFlat(ENTER, flat(1, "REGULAR", JAN, JUL.minusDays(1)), "pay1");
         verify(store).insertForeignFlat(ENTER, flat(0, "REGULAR", JUL, null), "pay1");
     }
@@ -75,7 +77,7 @@ class ForeignFlatServiceTest {
     @Test
     void 상여_기타_급여_구분은_국세청_해석_확인_전이라_받지_않는다() {
         for (String kind : List.of("BONUS", "OTHER", "ETC")) {
-            assertThatThrownBy(() -> service.createForeignFlat(user, 1L, new ForeignFlatRequest(kind, FIRST, FIRST, JUL, null)))
+            assertThatThrownBy(() -> service.createForeignFlat(user, 1L, new ForeignFlatRequest(kind, FIRST, null, FIRST, JUL, null)))
                     .isInstanceOfSatisfying(PayrollInputException.class,
                             e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
         }
@@ -86,11 +88,13 @@ class ForeignFlatServiceTest {
     void 특례_요건에_맞지_않거나_기준값이_없으면_근거_없는_특례라_막는다() {
         List<ForeignFlatRequest> bad = List.of(
                 // 개시 시한(2029-12-31, 현행 시드) 다음 날 최초 근로
-                new ForeignFlatRequest("REGULAR", LocalDate.of(2030, 1, 1), JAN, LocalDate.of(2030, 1, 1), null),
+                new ForeignFlatRequest("REGULAR", LocalDate.of(2030, 1, 1), null, JAN, LocalDate.of(2030, 1, 1), null),
                 // 구법 5년: 2017-06-15 최초 근로는 2022 과세기간이 적용 기간 안에 끝나지 않는다
-                new ForeignFlatRequest("REGULAR", LocalDate.of(2017, 6, 15), JAN, LocalDate.of(2022, 1, 1), null),
+                new ForeignFlatRequest("REGULAR", LocalDate.of(2017, 6, 15), null, JAN, LocalDate.of(2022, 1, 1), null),
                 // 개시 시한 기준값이 수록되기 전(2016-12-31) — 근거 미확인
-                new ForeignFlatRequest("REGULAR", LocalDate.of(2016, 1, 1), JAN, LocalDate.of(2016, 12, 31), null));
+                new ForeignFlatRequest("REGULAR", LocalDate.of(2016, 1, 1), null, JAN, LocalDate.of(2016, 12, 31), null),
+                // 2000년부터 계속 근무(기산일 2014-01-01)라도 20년째 과세기간(2033년)을 넘기면 막는다
+                new ForeignFlatRequest("REGULAR", LocalDate.of(2000, 1, 1), null, JAN, LocalDate.of(2034, 1, 1), null));
         for (ForeignFlatRequest r : bad) {
             assertThatThrownBy(() -> service.createForeignFlat(user, 1L, r))
                     .isInstanceOfSatisfying(PayrollInputException.class,
@@ -100,27 +104,62 @@ class ForeignFlatServiceTest {
         when(store.insertForeignFlat(eq(ENTER), any(), eq("pay1"))).thenReturn(9L);
         when(store.foreignFlat(ENTER, 9L)).thenReturn(java.util.Optional.of(flat(9, "REGULAR", JAN, null)));
         service.createForeignFlat(user, 1L,
-                new ForeignFlatRequest("REGULAR", LocalDate.of(2017, 6, 15), JAN, LocalDate.of(2021, 12, 31), null));
+                new ForeignFlatRequest("REGULAR", LocalDate.of(2017, 6, 15), null, JAN, LocalDate.of(2021, 12, 31), null));
         // 최초 근로일이 적용 시작일 뒤이거나 필수값이 없으면 400
-        assertThatThrownBy(() -> service.createForeignFlat(user, 1L, new ForeignFlatRequest(null, JUL, JUL, JAN, null)))
+        assertThatThrownBy(() -> service.createForeignFlat(user, 1L, new ForeignFlatRequest(null, JUL, null, JUL, JAN, null)))
                 .isInstanceOfSatisfying(PayrollInputException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
-        assertThatThrownBy(() -> service.createForeignFlat(user, 1L, new ForeignFlatRequest(null, null, JAN, JAN, null)))
+        assertThatThrownBy(() -> service.createForeignFlat(user, 1L, new ForeignFlatRequest(null, null, null, JAN, JAN, null)))
                 .isInstanceOf(PayrollInputException.class);
         // 기준값 조회가 없는 구성에서는 등록하지 않는다
         PayEmpInfoService noRates = new PayEmpInfoService(store, mock(PayItemStore.class), null, null, null);
-        assertThatThrownBy(() -> noRates.createForeignFlat(user, 1L, new ForeignFlatRequest(null, FIRST, FIRST, JUL, null)))
+        assertThatThrownBy(() -> noRates.createForeignFlat(user, 1L, new ForeignFlatRequest(null, FIRST, null, FIRST, JUL, null)))
                 .isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test
+    void 경과조치_대상은_2014년_전_최초_근로일로_등록하고_재입국_근무일을_받는다() {
+        when(store.insertForeignFlat(eq(ENTER), any(), eq("pay1"))).thenReturn(9L);
+        when(store.foreignFlat(ENTER, 9L)).thenReturn(java.util.Optional.of(flat(9, "REGULAR", JAN, null)));
+        LocalDate since2000 = LocalDate.of(2000, 1, 1);
+        LocalDate reentry = LocalDate.of(2015, 3, 1);
+        // 2014-01-01 당시 계속 근무: 기산일 2014-01-01 → 2026년 등록 가능(리뷰 지적 사례)
+        service.createForeignFlat(user, 1L, new ForeignFlatRequest(null, since2000, null, JAN, JAN, null));
+        verify(store).insertForeignFlat(ENTER, new ForeignFlat(0, 1L, "REGULAR", since2000, null, JAN, JAN, null), "pay1");
+        // 재입국 근무일을 기산일로 → 2034년 등록 가능
+        LocalDate y2034 = LocalDate.of(2034, 1, 1);
+        service.createForeignFlat(user, 1L, new ForeignFlatRequest(null, since2000, reentry, JAN, y2034, null));
+        verify(store).insertForeignFlat(ENTER, new ForeignFlat(0, 1L, "REGULAR", since2000, reentry, JAN, y2034, null), "pay1");
+        // 재입국 근무일은 최초 근로가 2014년 전이고 재입국이 2014-01-01 이후·적용 시작일 이전일 때만
+        for (ForeignFlatRequest r : List.of(
+                new ForeignFlatRequest(null, FIRST, reentry, JAN, JAN, null),
+                new ForeignFlatRequest(null, since2000, LocalDate.of(2013, 12, 31), JAN, JAN, null),
+                new ForeignFlatRequest(null, since2000, JUL, JAN, JAN, null))) {
+            assertThatThrownBy(() -> service.createForeignFlat(user, 1L, r))
+                    .isInstanceOfSatisfying(PayrollInputException.class,
+                            e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+    }
+
+    @Test
+    void 단일세율_과세표준에는_사용자_부담_건강_고용보험료만_더한다() {
+        List<PayCalcStore.InsuranceRow> rows = List.of(
+                new PayCalcStore.InsuranceRow(1L, "NATIONAL_PENSION", 0, 0, 0, 100, 100, false, ""),
+                new PayCalcStore.InsuranceRow(1L, "HEALTH", 0, 0, 0, 200, 210, false, ""),
+                new PayCalcStore.InsuranceRow(1L, "LONG_TERM_CARE", 0, 0, 0, 30, 30, false, ""),
+                new PayCalcStore.InsuranceRow(1L, "EMPLOYMENT", 0, 0, 0, 40, 65, false, ""),
+                new PayCalcStore.InsuranceRow(1L, "INDUSTRIAL_ACCIDENT", 0, 0, 0, 0, 50, false, ""));
+        assertThat(PayCalcService.flatEmployerPremium(rows)).isEqualTo(275L);
     }
 
     @Test
     void 다른_법인_사원이나_신청은_404() {
         when(store.employee(ENTER, 99L)).thenReturn(java.util.Optional.empty());
-        assertThatThrownBy(() -> service.createForeignFlat(user, 99L, new ForeignFlatRequest(null, FIRST, FIRST, JUL, null)))
+        assertThatThrownBy(() -> service.createForeignFlat(user, 99L, new ForeignFlatRequest(null, FIRST, null, FIRST, JUL, null)))
                 .isInstanceOfSatisfying(PayrollInputException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
         when(store.foreignFlat(ENTER, 77L)).thenReturn(java.util.Optional.empty());
-        assertThatThrownBy(() -> service.updateForeignFlat(user, 77L, new ForeignFlatRequest(null, FIRST, FIRST, JUL, null)))
+        assertThatThrownBy(() -> service.updateForeignFlat(user, 77L, new ForeignFlatRequest(null, FIRST, null, FIRST, JUL, null)))
                 .isInstanceOfSatisfying(PayrollInputException.class,
                         e -> assertThat(e.status()).isEqualTo(HttpStatus.NOT_FOUND));
         assertThatThrownBy(() -> service.delete(user, Kind.FOREIGN_FLAT, 77L)).isInstanceOf(PayrollInputException.class);
@@ -151,7 +190,7 @@ class ForeignFlatServiceTest {
         assertThat(tax.basis()).contains("조세특례제한법 제18조의2제2항");
         assertThat(warnings).isEmpty();
 
-        var old = new ForeignFlat(2, 1L, "REGULAR", LocalDate.of(2017, 6, 15), FIRST, JAN, null);
+        var old = new ForeignFlat(2, 1L, "REGULAR", LocalDate.of(2017, 6, 15), null, FIRST, JAN, null);
         LocalDate y2022 = LocalDate.of(2022, 1, 31);
         var oldCtx = new PayCalcService.FlatContext(ForeignFlatTaxFixtureTest.rule(y2022), null, null);
         assertThat(PayCalcService.foreignFlatTax(taxCtx, oldCtx, old, y2022, 3_000_000L, warnings)).isNull();

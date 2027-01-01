@@ -126,10 +126,14 @@ describe('사원 급여 정보 화면', () => {
   });
 
   it('외국인 단일세율 탭에서 정기 급여 신청을 넣으면 앞 신청은 새 시작일 전날로 끝난다(#570)', async () => {
-    expect(validateSave('foreign-flats', { effectiveFrom: '2099-01-01', effectiveTo: null, payKind: 'REGULAR', firstWorkDate: '', appliedOn: '2099-01-01' }))
+    expect(validateSave('foreign-flats', { effectiveFrom: '2099-01-01', effectiveTo: null, payKind: 'REGULAR', firstWorkDate: '', reentryWorkDate: null, appliedOn: '2099-01-01' }))
       .toContain('최초 근로일');
-    expect(validateSave('foreign-flats', { effectiveFrom: '2099-01-01', effectiveTo: null, payKind: 'REGULAR', firstWorkDate: '2099-02-01', appliedOn: '2099-01-01' }))
+    expect(validateSave('foreign-flats', { effectiveFrom: '2099-01-01', effectiveTo: null, payKind: 'REGULAR', firstWorkDate: '2099-02-01', reentryWorkDate: null, appliedOn: '2099-01-01' }))
       .toContain('같거나 뒤');
+    expect(validateSave('foreign-flats', { effectiveFrom: '2026-01-01', effectiveTo: null, payKind: 'REGULAR', firstWorkDate: '2000-01-01', reentryWorkDate: '2026-07-01', appliedOn: '2026-01-01' }))
+      .toContain('재입국 근무일');
+    expect(validateSave('foreign-flats', { effectiveFrom: '2026-01-01', effectiveTo: null, payKind: 'REGULAR', firstWorkDate: '2000-01-01', reentryWorkDate: '2015-03-01', appliedOn: '2026-01-01' }))
+      .toBeNull();
     await render();
     await act(async () => { button(rows(host, '사원 급여 정보 목록')[0] as HTMLElement, '상세').click(); });
     await flush();
