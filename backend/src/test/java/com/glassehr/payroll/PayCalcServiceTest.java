@@ -197,6 +197,23 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 보험_공제_조정은_보험료를_덮지_않고_차액만큼_수기_정산_금액을_더해_넣는다() {
+        PayrollInputWriter writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        when(store.insurances(ENTER, 1L)).thenReturn(List.of(new PayCalcStore.InsuranceRow(10L, "HEALTH", 3_000_000L,
+                100_000L, 5_000L, 105_000L, 100_000L, false, "기준")));
+        // 같은 달 수기 정산 5,000원이 이미 있다 → 원하는 공제 90,000원이면 5,000 + (90,000 − 105,000) = −10,000원으로 바꾼다
+        when(inputs.list(ENTER, MONTH, 10L, false)).thenReturn(List.of(
+                new PayrollInputStore.Row(7L, 10L, PayrollInputStore.month(MONTH), "HEALTH_SETTLE", 5_000L, null, null,
+                        "MANUAL", PayrollInputStore.month(MONTH), "이전 정산", "ACTIVE", "hr", null, null, null, null)));
+        var view = service.saveAdjustment(user, 1L, new PayCalcService.AdjustRequest(10L, "HEALTH", 90_000L, "고지서와 맞춤"));
+        assertThat(view.itemName()).isEqualTo("건강보험");
+        org.mockito.Mockito.verify(writer).put(eq(ENTER), eq(10L), eq(MONTH), eq(PayrollInputItem.HEALTH_SETTLE),
+                eq(-10_000L), eq(PayrollInputSource.MANUAL), eq(PayrollInputStore.month(MONTH)),
+                org.mockito.ArgumentMatchers.contains("고지서와 맞춤"), eq("hr"));
+    }
+
+    @Test
     void 과세_금액과_공제대상_가족_수로_소득세와_지방소득세를_저장한다() {
         when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
         when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY", 3_140_000L,

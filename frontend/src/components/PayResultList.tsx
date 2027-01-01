@@ -162,7 +162,7 @@ function PayResultDetail({ r, showNotes, name, busy, adjustments = [], onAdjust,
                 <td className="table__main">{INSURANCE_LABEL[i.insurance] ?? i.insurance} {i.exempt && <Badge tone="blue">적용 제외</Badge>}</td>
                 <td data-label="금액">{won(i.employeeAmount)}{i.settleAmount !== 0 && <span className="muted sm"> (정산 {won(i.settleAmount)} 포함)</span>}</td>
                 <td data-label="계산 근거" className="sm">{i.basis}</td>
-                {extraTh && <td />}
+                {onAdjust ? adjustCell(i.insurance, INSURANCE_LABEL[i.insurance] ?? i.insurance, i.employeeAmount) : extraTh && <td />}
               </tr>
             ))}
             {(r.deductions ?? []).map((d) => (

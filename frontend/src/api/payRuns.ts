@@ -73,6 +73,8 @@ export interface CalcAdjustment { empId: number; itemCode: string; itemName: str
 export interface AdjustSave { empId: number; itemCode: string; amount: number; reason: string }
 export const TAX_ADJUST_CODES = { income: 'INCOME_TAX', local: 'LOCAL_TAX' } as const;
 export const ADJUST_REASON_MAX = 200;
+/** 보험 줄 조정은 차액만큼 그 보험 정산 금액(급여 입력 원장)을 넣는다(서버 PayCalcService.adjustInsurance). */
+export const isInsuranceAdjust = (code: string) => ['NATIONAL_PENSION', 'HEALTH', 'LONG_TERM_CARE', 'EMPLOYMENT'].includes(code);
 
 /** 조정 입력 검사(서버와 같은 규칙). 통과하면 null. */
 export function validateAdjust(a: { amount: string; reason: string }): string | null {

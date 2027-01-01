@@ -69,6 +69,26 @@ class PayCalcInsuranceTest {
     }
 
     @Test
+    void 회사_설정이_과세_급여_기준이면_신고_금액_대신_그_달_과세_급여로_공제한다() throws IOException {
+        var declared = allAcquired(3_000_000, MONTH.minusMonths(1).atDay(1));
+        Function<String, String> same = k -> k;
+        var payBased = PayCalcService.insurances(TARGET, MONTH, declared, PROFILE, Map.of(), rates(), STABILITY,
+                2_500_000L, same, new ArrayList<>(), false, java.util.Set.of("HEALTH", "LONG_TERM_CARE", "EMPLOYMENT"));
+        var asIfDeclared = PayCalcService.insurances(TARGET, MONTH, allAcquired(2_500_000, MONTH.minusMonths(1).atDay(1)),
+                PROFILE, Map.of(), rates(), STABILITY, new ArrayList<>());
+        var declaredOnly = PayCalcService.insurances(TARGET, MONTH, declared, PROFILE, Map.of(), rates(), STABILITY,
+                2_500_000L, new ArrayList<>());
+        for (String k : List.of("HEALTH", "LONG_TERM_CARE", "EMPLOYMENT")) {
+            var got = payBased.stream().filter(r -> r.insurance().equals(k)).findFirst().orElseThrow();
+            var want = asIfDeclared.stream().filter(r -> r.insurance().equals(k)).findFirst().orElseThrow();
+            assertThat(got.premium()).as(k).isEqualTo(want.premium()).isPositive();
+            assertThat(got.basisText()).as(k).contains("과세 급여 기준");
+        }
+        // 국민연금은 설정하지 않았으니 신고 기준 그대로
+        assertThat(payBased.get(0).premium()).isEqualTo(declaredOnly.get(0).premium());
+    }
+
+    @Test
     void 고용보험_적용_제외_신고가_있으면_입사일_취득으로_채우지_않는다() throws IOException {
         var rows = PayCalcService.insurances(TARGET, MONTH, List.of(ins("EMPLOYMENT", "EXEMPT", null, MONTH.atDay(1))),
                 PROFILE, Map.of(), testRates(), STABILITY, 2_500_000L, new ArrayList<>());

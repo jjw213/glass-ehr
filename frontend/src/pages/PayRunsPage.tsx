@@ -17,7 +17,7 @@ import { payOpeningApi } from '../api/payOpening';
 import { payslipApi, type PayslipApi } from '../api/payslips';
 import {
   ADJUST_REASON_MAX, CALC_MODE_LABEL, autoRunName, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validateAdjust, validatePayRun,
-  type CalcAdjustment,
+  type CalcAdjustment, isInsuranceAdjust,
   type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind, type PayJob, type PayOperation,
 } from '../api/payRuns';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
@@ -156,7 +156,10 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
       setAdjusting(null);
     } catch (ex) { setFormError(errText(ex, '조정을 저장하지 못했어요')); return; }
     finally { setBusy(false); }
-    await startJob(selected.runId, 'RECALCULATE');
+    // 보험 조정은 원장(정산 금액)을 써서 급여 월이 입력 단계로 돌아간다 → 그때는 '계산하기'로 다시 계산한다.
+    const now = await api.detail(selected.runId).catch(() => selected);
+    setSelected(now);
+    await startJob(selected.runId, now.stage === 'INPUT' ? 'CALCULATE' : 'RECALCULATE');
   };
   const removeAdjust = async (empId: number, itemCode: string) => {
     if (!selected || !api.removeAdjustment) return;
@@ -611,7 +614,11 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
               <textarea className="input" maxLength={ADJUST_REASON_MAX} value={adjusting.reason}
                 onChange={(e) => setAdjusting({ ...adjusting, reason: e.target.value })} />
             </label>
-            <p className="muted sm">저장하면 이 차수를 바로 다시 계산해요. 확정하기 전까지는 '조정 취소'로 계산값으로 되돌릴 수 있어요.</p>
+            {isInsuranceAdjust(adjusting.itemCode) ? (
+              <p className="muted sm">보험료는 덮어쓰지 않고, 지금 공제액과의 차액만큼 {adjusting.itemName} 정산 금액을 급여 입력 원장에 넣어요(휴직 분납·정산 기록과 맞게). 되돌리려면 급여 입력 원장에서 그 정산 행을 취소하세요. 저장하면 바로 다시 계산해요.</p>
+            ) : (
+              <p className="muted sm">저장하면 이 차수를 바로 다시 계산해요. 확정하기 전까지는 '조정 취소'로 계산값으로 되돌릴 수 있어요.</p>
+            )}
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <Actions primary={<button type="submit" className="btn btn--primary" disabled={busy}>저장하고 다시 계산</button>} />
           </form>
