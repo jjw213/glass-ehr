@@ -1019,7 +1019,15 @@ CSV의 날짜·월보험료·정산액·승인 일정·고지포함액은 가상
 - 법 제3항에 따라 비과세·공제·감면·세액공제를 배제한다. 국세청 문답 4의 사용자 부담 건강·고용보험료는 합산한다. 영 제5항이 가리키는 [소득세법 시행령 제17조의4제1호](https://www.law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1033159377)의 적격 사택 이익은 비과세다. CSV의 `nontax_pay_won`은 일반 과세 방식에서 비과세인 총액이다. 사례설명으로 성격을 구별하며 실제 급여에서는 합계만으로 예외를 구분할 수 없다.
 - [국고금 관리법 제47조제1항](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1031067671)의 기존 `INCOME_TAX_TRUNCATE_UNIT`(10원)을 쓴다. 3,000,052 × 19 ÷ 100에서 10원 미만을 버려 570,000원이다. [지방세법 제103조의13제1항](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1031061107)에 따라 특례 적용 후 원천징수 소득세에 `LOCAL_INCOME_TAX_RATE`(10%)를 곱해 동시에 57,000원을 특별징수한다. [지방회계법 제55조](https://www.law.go.kr/lsLinkCommonInfo.do?lsJoLnkSeq=1033382405)는 10원 미만 버림을 허용한다. 개인별 강제 절사는 미확인으로 지방세 끝수가 없는 사례만 수록했다.
 - 미신청은 본인 1명·자녀 없음·100%다. [소득세법 시행령 제194조제1항](https://www.law.go.kr/LSW/lsLinkCommonInfo.do?lsJoLnkSeq=1032472721) 및 별표 2 제6호 [2021년 개정표](https://www.law.go.kr/LSW/flDownload.do?bylClsCd=110201&flSeq=127964141&gubun=)·[2026년 개정표](https://www.law.go.kr/LSW/flDownload.do?bylClsCd=110201&flSeq=164357181)의 1,165천원 이상 1,170천원 미만은 2,500원이다. 미신청 상여는 1개월분, 기납부액 0원으로 같은 결과다.
-- **미확인** — [소득세법 제20조제1항제1호](https://www.law.go.kr/LSW/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1035654217)상 상여도 근로소득이다. 다만 법 제18조의2제4항은 제134조제1항만 명시한다. [제136조제1항~제3항](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033243607)·[영 제195조](https://www.law.go.kr/LSW/lsLinkCommonInfo.do?chrClsCd=010202&lspttninfSeq=126794)의 별도 상여 산식까지 대체하는지 확인되지 않아 신청한 BONUS 기대세액은 보류했다. 제2항의 기간·시한을 넘겨도 제4항 신청만으로 월별 특례가 가능한지도 미확인이다. 경계 다음 날 N은 미신청 사례이며 신청 거절의 근거로 쓰지 않는다.
+
+### 국세청 공식 해석 확인 전까지 보류 (2027-01-01)
+
+다음 두 경우는 특례 적용 여부와 소득세·지방소득세 기대값을 CSV에 넣지 않고 원천징수 처리 구현도 보류한다. 간이세액표 적용이나 신청 거절로 확정하지 않는다.
+
+- **특례를 신청한 상여** — [소득세법 제20조제1항제1호](https://www.law.go.kr/LSW/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1035654217)상 상여도 근로소득이다. 다만 조세특례제한법 제18조의2제4항은 소득세법 제134조제1항만 명시한다. [제136조제1항~제3항](https://www.law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lsJoLnkSeq=1033243607)·[영 제195조](https://www.law.go.kr/LSW/lsLinkCommonInfo.do?chrClsCd=010202&lspttninfSeq=126794)의 별도 상여 산식까지 대체하는지 미확인이다.
+- **적용 기간 또는 개시 시한을 넘긴 신청** — 조세특례제한법 제18조의2제2항의 기간·시한 요건을 충족하지 않아도 같은 조 제4항에 따라 월별 단일세율을 적용할 수 있는지 미확인이다.
+
+CSV의 상여와 기간 만료·최종 개시 시한 다음 날 사례는 모두 미신청(`apply_requested_yn=N`)이다. 이 행의 기대값은 신청한 경우에 사용하지 않는다.
 
 ### 그 밖의 사원별 고정 세율·세액
 
