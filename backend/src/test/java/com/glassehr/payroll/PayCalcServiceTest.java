@@ -248,6 +248,22 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 복직_분납과_별도_정산이_겹치면_별도_전기액을_빼고_원장을_역산한다() {
+        PayrollInputWriter writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        when(store.insurances(ENTER, 1L)).thenReturn(List.of(new PayCalcStore.InsuranceRow(10L, "HEALTH", 3_000_000L,
+                100_000L, 30_000L, 130_000L, 100_000L, false, "기준 · 복직 정산")));
+        when(store.leaveEmployeeMovements(ENTER, 1L, 10L, "HEALTH")).thenReturn(List.of(new long[] {10_000L, 0L, 0L}));
+        when(store.employeeAdjustmentPosted(ENTER, 1L, 10L, "HEALTH")).thenReturn(20_000L);
+
+        service.saveAdjustment(user, 1L, new PayCalcService.AdjustRequest(10L, "HEALTH", 115_000L, "공제 조정"));
+
+        // 정기 100,000 + 원장 (−15,000) + 자동 분납 10,000 + 별도 정산 20,000 = 115,000
+        verify(writer).put(eq(ENTER), eq(10L), eq(MONTH), eq(PayrollInputItem.HEALTH_SETTLE),
+                eq(-15_000L), eq(PayrollInputSource.MANUAL), eq(PayrollInputStore.month(MONTH)), any(), eq("hr"));
+    }
+
+    @Test
     void 분납_대사_후_정산_금액이_목표가_되는_원장_정산액() {
         List<long[]> moves = List.<long[]>of(new long[] {10_000L, 0L, 0L});
         assertThat(PayCalcService.settleForTarget(15_000L, moves)).isEqualTo(15_000L);

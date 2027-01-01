@@ -99,6 +99,29 @@ class PaySlipOracleTest {
     @Autowired private InsuranceAdjustmentImport adjustmentImport;
 
     @Test
+    void 명단_교체는_잔존_사원의_조정만_보존하고_계산_결과를_지운다() {
+        var targets = new PayRunStore(jdbc);
+        var adjusts = new PayRunAdjustStore(jdbc);
+        var hire = LocalDate.of(1903, 1, 1);
+        jdbc.update("UPDATE pay_run SET stage='INPUT' WHERE enter_cd=? AND run_id=?", ENTER, runId);
+        targets.replaceTargets(ENTER, runId, List.of(
+                new PayRunStore.Target(empId, hire, null, false, false, false),
+                new PayRunStore.Target(otherEmp, hire, null, false, false, false)));
+        adjusts.upsert(ENTER, runId, empId, "BASE", 1000, "유지", "it-pay");
+        var retained = adjusts.list(ENTER, runId);
+        adjusts.upsert(ENTER, runId, otherEmp, "BASE", 2000, "제외", "it-pay");
+        jdbc.update("INSERT INTO pay_result (enter_cd,run_id,emp_id,gross,taxable,nontax,calc_version,calculated_by)"
+                + " VALUES (?,?,?,0,0,0,1,'it-pay')", ENTER, runId, empId);
+
+        var updated = new PayRunStore.Target(empId, hire, null, false, false, true);
+        targets.replaceTargets(ENTER, runId, List.of(updated));
+
+        assertThat(targets.targets(ENTER, runId)).containsExactly(updated);
+        assertThat(adjusts.list(ENTER, runId)).isEqualTo(retained);
+        assertThat(targets.hasResults(ENTER, runId)).isFalse();
+    }
+
+    @Test
     void 외부_4월_확정분이_내부_5월_분납으로_이어진다() {
         var april = java.time.YearMonth.of(2099, 4);
         var may = april.plusMonths(1);
@@ -142,6 +165,7 @@ class PaySlipOracleTest {
         jdbc.update("INSERT INTO pay_result (enter_cd,run_id,emp_id,gross,taxable,nontax,calc_version,calculated_by)"
                 + " VALUES (?,?,?,0,0,0,1,'it-pay')", ENTER, internal, empId);
         calc.insertAdjustments(ENTER, internal, postings);
+        assertThat(calc.employeeAdjustmentPosted(ENTER, internal, empId, "HEALTH")).isEqualTo(100L);
         store.checkSettlementOrder(ENTER, may, true);
         store.syncRegularStage(ENTER, may, "CONFIRMED", "it-pay");
         assertThat(calc.adjustments(ENTER, may.plusMonths(1))).isEmpty();

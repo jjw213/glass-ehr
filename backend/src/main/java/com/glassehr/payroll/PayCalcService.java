@@ -265,8 +265,10 @@ public class PayCalcService {
         // 복직 분납 자동 정산분(extra)은 양수 원장 정산액을 먼저 기반영분으로 소비하므로, 차액을 그대로 더하지 않고
         // 분납 대사 후 최종 공제액이 요청액이 되는 원장 정산 합계를 구한다.
         long autoNow = moves.stream().mapToLong(m -> m[0] - m[1] - m[2]).sum();
-        long settleNow = current.settleAmount() - autoNow;
-        long settleNew = settleForTarget(req.amount() - current.employeeAmount() + current.settleAmount(), moves);
+        // 분납 대사 뒤에 더한 별도 정산은 현재 원장액과 대사 목표 양쪽에서 제외한다.
+        long leaveAndLedger = current.settleAmount() - store.employeeAdjustmentPosted(enterCd, run.runId(), req.empId(), code);
+        long settleNow = leaveAndLedger - autoNow;
+        long settleNew = settleForTarget(req.amount() - current.employeeAmount() + leaveAndLedger, moves);
         inputWriter.put(enterCd, req.empId(), month, item, manual + settleNew - settleNow, PayrollInputSource.MANUAL, ref,
                 "급여 차수 결과에서 " + INSURANCE_NAMES.get(code) + " 공제를 " + req.amount() + "원으로 조정: " + reason,
                 user.loginId());

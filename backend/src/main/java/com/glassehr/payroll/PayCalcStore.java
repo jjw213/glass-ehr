@@ -140,6 +140,15 @@ public class PayCalcStore {
                 m.principal(), m.applied(), m.number(), d.count(), d.scheduled());
     }
 
+    /** InsuranceAdjustment.apply가 공제에 더한 근로자 정산액만 합산한다(고지 포함분 제외). */
+    long employeeAdjustmentPosted(String enterCd, long runId, long empId, String insurance) {
+        return jdbc.queryForObject("""
+                SELECT NVL(SUM(applied - included_notice), 0) FROM pay_ins_settlement
+                WHERE enter_cd=? AND run_id=? AND emp_id=? AND insurance=? AND payer='EMPLOYEE'
+                  AND source_kind IN ('GENERAL','ANNUAL')
+                """, Long.class, enterCd, runId, empId, insurance);
+    }
+
     /** 이 차수 계산에서 사원·보험의 근로자 휴직 정산 이동(적용액, 고지 포함분, 원장 포함분). 계산이 소비한 순서(휴직 시작일)대로. */
     List<long[]> leaveEmployeeMovements(String enterCd, long runId, long empId, String insurance) {
         return jdbc.query("""
