@@ -66,6 +66,23 @@ class PayrollInputServiceTest {
     }
 
     @Test
+    void 소급_원장_개별_취소는_막고_일반_행은_취소한다() {
+        Row row = mock(Row.class);
+        when(store.find(ENTER, 21L)).thenReturn(Optional.of(row));
+        when(row.sourceType()).thenReturn("RETRO");
+        var req = new PayrollInputService.CancelRequest("정정");
+        assertThatThrownBy(() -> service.cancel(HR, 21L, req))
+                .isInstanceOfSatisfying(PayrollInputException.class, ex ->
+                        assertThat(ex.status()).isEqualTo(HttpStatus.CONFLICT))
+                .hasMessageContaining("소급 반영 내역");
+        verify(writer, never()).cancel(any(), anyLong(), any(), any());
+
+        when(row.sourceType()).thenReturn("MANUAL");
+        service.cancel(HR, 21L, req);
+        verify(writer).cancel(ENTER, 21L, "정정", "hr1");
+    }
+
+    @Test
     void 마감_뒤_차이는_다음_귀속월에_원래_월을_출처로_한_조정_행으로_넣는다() {
         when(writer.put(ENTER, 7L, DEC, PayrollInputItem.OVERTIME_MIN, -30, PayrollInputSource.MANUAL, "202611",
                 "11월 연장 과다 입력 소급", "hr1")).thenReturn(new Result(Outcome.INSERTED, 20L));

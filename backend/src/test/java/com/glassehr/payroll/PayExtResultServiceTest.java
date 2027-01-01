@@ -324,6 +324,17 @@ class PayExtResultServiceTest {
     }
 
     private final PayRunService runService = mock(PayRunService.class);
+    private final PayRetroStore retro = mock(PayRetroStore.class);
+
+    @Test
+    void 소급_반영을_취소하기_전에는_외부_계산으로_바꿀_수_없다() {
+        var modes = modes("CALCULATED");
+        when(retro.forRun(ENTER, 7)).thenReturn(Map.of(1L, new PayRetroStore.RunRetro(100, 0, 0, 0)));
+        assertThatThrownBy(() -> modes.change(user, 7, new Change("EXTERNAL", 55L)))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("소급 반영을 먼저 취소");
+        verify(calc, never()).deleteRun(ENTER, 7);
+    }
+
     private PayExternalModeService modes(String stage) {
         when(runService.lockRun(ENTER, 7)).thenReturn(new Run(7, YearMonth.of(2099, 3), 1, "OTHER", "예시",
                 PAY_DATE, "INTERNAL", stage, null, LocalDateTime.now()));
@@ -331,7 +342,7 @@ class PayExtResultServiceTest {
         when(store.rows(ENTER, 55)).thenReturn(List.of(new ExtRow(2, "BASE", 100),
                 new ExtRow(2, "SYS.NATIONAL_PENSION", 5), new ExtRow(2, "SYS.INCOME_TAX", 3),
                 new ExtRow(2, "SYS.LOCAL_TAX", 1)));
-        return new PayExternalModeService(runService, runs, store, items, calc, service);
+        return new PayExternalModeService(runService, runs, store, items, calc, service, retro);
     }
 
     private static PayExtStore.Statement statement(long id, long net) {

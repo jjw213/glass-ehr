@@ -276,6 +276,18 @@ class PayCalcEngineTest {
     }
 
     @Test
+    void 통상임금_포함_원장에서도_소급분만_제외하고_지급액은_유지한다() {
+        Item item = new Item("TEAM", "직책수당", CalcMethod.INPUT, null, null, true, "TAXABLE", null, false);
+        EmpInput in = emp(1_881_000L, Map.of("TEAM", List.of(new Ledger(1, 209_000L, null),
+                new Ledger(2, 418_000L, null, 1, false, true)),
+                "OVERTIME_MIN", List.of(new Ledger(3, null, 60L))), Proration.full(30), 12_540L);
+        Result r = PayCalcEngine.calculate(List.of(wage(true), item, premium("OT", Premium.OVERTIME)), in, RATES,
+                Map.of());
+        assertThat(line(r, "TEAM").amount()).isEqualTo(627_000L);
+        assertThat(line(r, "OT").amount()).isEqualTo(15_000L);
+    }
+
+    @Test
     void 통상임금은_일할_전_월_금액과_통상임금_포함_항목만_합산() {
         Item meal = new Item("MEAL", "식대", CalcMethod.FIXED, null, null, false, "NONTAX", "MEAL", false);
         Item team = new Item("TEAM", "직책수당", CalcMethod.FIXED, null, null, true, "TAXABLE", null, true);
@@ -400,6 +412,26 @@ class PayCalcEngineTest {
         assertThat(over.nontax()).isEqualTo(limit);
         assertThat(over.taxable()).isEqualTo(1);
         assertThat(line(over, "NT2").taxable()).isEqualTo(1);
+    }
+
+    @Test
+    void 소급_비과세가_먼저_계산돼도_당월_한도를_쓰지_않는다() {
+        Item retro = new Item("NT1", "소급", CalcMethod.INPUT, null, null, false, "NONTAX", "K", false);
+        Item monthly = new Item("NT2", "당월", CalcMethod.INPUT, null, null, false, "NONTAX", "K", false);
+        EmpInput in = emp(null, Map.of("NT1", List.of(new Ledger(1, 30L, null, 1, false, true)),
+                "NT2", List.of(new Ledger(2, 110L, null))), Proration.full(30), null);
+        Result result = PayCalcEngine.calculate(List.of(retro, monthly), in, RATES,
+                Map.of("K", new NontaxLimit(100L, false, 0)));
+        assertThat(line(result, "NT2").nontax()).isEqualTo(100L);
+        Result out = PayCalcService.retroLines(result, "NT1", 30L);
+        assertThat(out.nontax()).isEqualTo(130L);
+        assertThat(out.taxable()).isEqualTo(10L);
+
+        EmpInput mixed = emp(null, Map.of("NT1", List.of(new Ledger(1, 30L, null, 1, false, true),
+                new Ledger(3, 120L, null))), Proration.full(30), null);
+        Result combined = PayCalcEngine.calculate(List.of(retro), mixed, RATES,
+                Map.of("K", new NontaxLimit(100L, false, 0)));
+        assertThat(PayCalcService.retroLines(combined, "NT1", 30L).taxable()).isEqualTo(20L);
     }
 
     @Test

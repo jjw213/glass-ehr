@@ -183,12 +183,33 @@ public class PayCalcStore {
      * 이 차수의 결과는 다시 계산하며 지우므로 빼고 센다.
      */
     public long usedNontax(String enterCd, long empId, String kind, long exceptRunId, YearMonth from, YearMonth to) {
-        Long v = jdbc.queryForObject("SELECT NVL(SUM(i.nontax), 0) FROM pay_result_item i"
-                + " JOIN pay_run r ON r.enter_cd = i.enter_cd AND r.run_id = i.run_id"
-                + " WHERE i.enter_cd = ? AND i.emp_id = ? AND i.nontax_kind = ? AND i.run_id <> ?"
-                + " AND r.pay_month BETWEEN ? AND ?", Long.class, enterCd, empId, kind, exceptRunId,
-                from.format(YYYYMM), to.format(YYYYMM));
-        return v == null ? 0L : v;
+        // 당월 입력과 소급분이 한 결과 행에 섞인 경우 당월분만 그 행의 종류로 집계한다.
+        Long current = jdbc.queryForObject("""
+                SELECT NVL(SUM(i.nontax - NVL((
+                    SELECT SUM(l.nontax_diff)
+                    FROM pay_retro_batch b
+                    JOIN pay_retro_line l ON l.enter_cd = b.enter_cd AND l.batch_id = b.batch_id
+                    JOIN pay_retro_setting s ON s.enter_cd = b.enter_cd
+                    WHERE b.enter_cd = i.enter_cd AND b.run_id = i.run_id AND l.emp_id = i.emp_id
+                      AND s.nontax_item_code = i.item_code AND b.status = 'APPLIED' AND l.status = 'ACTIVE'
+                ), 0)), 0)
+                FROM pay_result_item i JOIN pay_run r ON r.enter_cd = i.enter_cd AND r.run_id = i.run_id
+                WHERE i.enter_cd = ? AND i.emp_id = ? AND i.nontax_kind = ? AND i.run_id <> ?
+                  AND r.pay_month BETWEEN ? AND ?
+                """, Long.class, enterCd, empId, kind, exceptRunId, from.format(YYYYMM), to.format(YYYYMM));
+        if (from.equals(to)) return current;
+        // 연간 한도는 원래 항목의 종류별로 소급 차액을 포함한다(종류별 근거는 payroll_nontax_kind.legal_basis).
+        // 지급 차수 자체의 소급액도 포함하되, 원래 차수를 다시 계산할 때는 그 달 전체를 재판정하므로 제외한다.
+        Long retro = jdbc.queryForObject("""
+                SELECT NVL(SUM(i.diff_nontax), 0)
+                FROM pay_retro_item i
+                JOIN pay_retro_line l ON l.enter_cd = i.enter_cd AND l.batch_id = i.batch_id
+                    AND l.emp_id = i.emp_id AND l.orig_month = i.orig_month
+                JOIN pay_retro_batch b ON b.enter_cd = l.enter_cd AND b.batch_id = l.batch_id
+                WHERE i.enter_cd = ? AND i.emp_id = ? AND i.nontax_kind = ? AND l.orig_run_id <> ?
+                  AND i.orig_month BETWEEN ? AND ? AND b.status = 'APPLIED' AND l.status = 'ACTIVE'
+                """, Long.class, enterCd, empId, kind, exceptRunId, from.format(YYYYMM), to.format(YYYYMM));
+        return current + retro;
     }
 
     /** tax 가 null 이면 세액 칸을 비운다(계산하지 못함, 경고 행에 사유). */

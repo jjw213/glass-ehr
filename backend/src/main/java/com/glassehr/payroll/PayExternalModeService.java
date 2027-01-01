@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 외부 묶음을 계산 결과로 고정한다. 이후 확정·되돌리기·공개·누계는 공통 경로를 쓴다. */
 @Service
 public class PayExternalModeService {
+    private final PayRetroStore retro;
     private final PayRunService service;
     private final PayRunStore runs;
     private final PayExtStore external;
@@ -25,7 +26,8 @@ public class PayExternalModeService {
     private final PayExtResultService comparison;
 
     public PayExternalModeService(PayRunService service, PayRunStore runs, PayExtStore external,
-            PayItemStore items, PayCalcStore calc, PayExtResultService comparison) {
+            PayItemStore items, PayCalcStore calc, PayExtResultService comparison, PayRetroStore retro) {
+        this.retro = retro;
         this.comparison = comparison;
         this.service = service;
         this.runs = runs;
@@ -91,6 +93,9 @@ public class PayExternalModeService {
         Long batch = change.batchId();
         if (!"EXTERNAL".equals(change.calcMode()) || batch == null) {
             throw PayrollInputException.badRequest("계산 방식과 외부 결과 묶음을 확인해 주세요");
+        }
+        if (!retro.forRun(enter, id).isEmpty()) {
+            throw PayrollInputException.conflict("소급 반영을 먼저 취소한 뒤 외부 계산으로 전환해 주세요");
         }
         external.batch(enter, id, batch).orElseThrow(() -> PayrollInputException.notFound("외부 묶음을 찾을 수 없어요"));
         var targets = runs.targets(enter, id).stream().map(PayRunStore.Target::empId).collect(Collectors.toSet());
