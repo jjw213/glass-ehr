@@ -556,9 +556,9 @@ public class PayCalcService {
     }
 
     /** 소급 재산정(#511) 한 사원·한 귀속월의 다시 계산한 지급 항목과 세액. tax 가 null 이면 세액을 계산하지 못함. */
-    record Sim(PayCalcEngine.Result result, IncomeTaxCalculator.Tax tax, Map<String, String> kinds) {
+    record Sim(PayCalcEngine.Result result, IncomeTaxCalculator.Tax tax, Map<String, String> kinds, boolean flatApplied) {
         Sim(PayCalcEngine.Result result, IncomeTaxCalculator.Tax tax) {
-            this(result, tax, Map.of());
+            this(result, tax, Map.of(), false);
         }
     }
 
@@ -875,17 +875,19 @@ public class PayCalcService {
             long retroNontax = empRetro == null || retroItems == null ? 0 : Math.min(empRetro.nontax(), r.nontax());
             long flatPay = flat == null ? 0 : monthTaxable + r.nontax() - retroNontax;
             IncomeTaxCalculator.Tax tax = null;
+            boolean flatApplied = false;
             if (flat == null) {
                 tax = finishTax(incomeTax(taxCtx, families.get(t.empId()), monthTaxable, taxWarnings), empRetro, adj, taxWarnings);
             } else if (dry) {
                 // 소급 재산정은 과거 4대보험료를 다시 산정하지 않으므로 원 차수에 저장된 사용자 부담분을 더한다.
                 long employer = flatEmployerPremium(pastInsurances.stream().filter(i -> i.empId() == t.empId()).toList());
-                tax = finishTax(foreignFlatTax(taxCtx, flatCtx, flat, day, flatPay + employer, taxWarnings), empRetro, adj,
-                        taxWarnings);
+                var flatTax = foreignFlatTax(taxCtx, flatCtx, flat, day, flatPay + employer, taxWarnings);
+                flatApplied = flatTax != null;
+                tax = finishTax(flatTax, empRetro, adj, taxWarnings);
             }
             if (dry) {
                 // 소급 재산정은 지급 항목·세액만 비교한다. 과거 4대보험료는 다시 산정하지 않는다(설계 10.3, 공단 정산).
-                sims.put(t.empId(), new Sim(r, tax, kinds));
+                sims.put(t.empId(), new Sim(r, tax, kinds, flatApplied));
                 continue;
             }
             List<PayCalcStore.InsuranceRow> insRows;
@@ -926,13 +928,18 @@ public class PayCalcService {
                         t.retireDate() != null && !t.retireDate().isAfter(month.atEndOfMonth()),
                         appliedNotices, insRows, taxWarnings);
             }
-            Long reportTaxable = null;
+            // 조세특례제한법 제18조의2제3항: 소급분은 지급월과 독립적으로 원 귀속월 특례분만 신고 시 과세로 옮긴다.
+            long flatRetro = empRetro == null ? 0 : Math.min(empRetro.flatNontax(), retroNontax);
+            Long reportTaxable = flatRetro == 0 ? null : r.taxable() + flatRetro;
+            long reportNontax = r.nontax() - flatRetro;
             if (flat != null) {
                 long base = flatPay + flatEmployerPremium(insRows);
                 var flatTax = foreignFlatTax(taxCtx, flatCtx, flat, day, base, taxWarnings);
-                // 조세특례제한법 제18조의2제3항: 당월 특례 과세표준에 소급분은 원래 과세 구분대로 합산한다.
                 // 세액 수기 조정만으로 보류된 특례를 적용하지 않는다.
-                if (flatTax != null) reportTaxable = base + retroTaxable;
+                if (flatTax != null) {
+                    reportTaxable = base + retroTaxable + flatRetro;
+                    reportNontax = retroNontax - flatRetro;
+                }
                 tax = finishTax(flatTax, empRetro, adj, taxWarnings);
             }
             if (!usedOverrides.isEmpty()) {
@@ -957,7 +964,7 @@ public class PayCalcService {
             }
             store.insert(enterCd, runId, r, lineKinds, tax, version, user.loginId());
             if (reportTaxable != null) {
-                store.saveReportAmounts(enterCd, runId, r.empId(), reportTaxable, retroNontax);
+                store.saveReportAmounts(enterCd, runId, r.empId(), reportTaxable, reportNontax);
             }
             store.insertInsurances(enterCd, runId, insRows);
             if (!postings.isEmpty()) store.insertAdjustments(enterCd, runId, postings);

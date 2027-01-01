@@ -1112,6 +1112,10 @@ public class OracleItSchemaConfig {
                 + " AND column_name = 'REPORT_TAXABLE'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V176__pay_report_amounts.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'PAY_RETRO_LINE'"
+                + " AND column_name = 'FLAT_NONTAX_DIFF'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V177__pay_retro_flat.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

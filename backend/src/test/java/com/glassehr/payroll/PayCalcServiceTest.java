@@ -126,6 +126,36 @@ class PayCalcServiceTest {
 
     @Test
     void 단일세율은_당월_비과세와_사용자부담분을_신고에만_더하고_소급분은_구분을_유지한다() {
+        단일세율_소급_준비(0);
+        service.calculate(user, 1L);
+
+        var result = saved();
+        assertThat(result.taxable()).isEqualTo(2_508_000L + 30_000);
+        assertThat(result.nontax()).isEqualTo(120_000);
+        assertThat(result.gross()).isEqualTo(2_658_000);
+        verify(store).saveReportAmounts(ENTER, 1L, 10L, 2_508_000L + 100_000 + 410 + 230 + 30_000, 20_000);
+    }
+
+    @Test
+    void 지급월과_귀속월_모두_단일세율이면_비과세_소급분도_과세로_신고한다() {
+        단일세율_소급_준비(20_000);
+        service.calculate(user, 1L);
+
+        assertThat(saved().nontax()).isEqualTo(120_000);
+        verify(store).saveReportAmounts(ENTER, 1L, 10L, 2_658_000L + 410 + 230, 0);
+    }
+
+    @Test
+    void 지급월이_일반이면_특례_귀속월의_소급분만_과세로_옮긴다() {
+        단일세율_소급_준비(12_000);
+        when(empInfo.foreignFlats(ENTER, null)).thenReturn(List.of());
+        service.calculate(user, 1L);
+
+        assertThat(saved().nontax()).isEqualTo(120_000);
+        verify(store).saveReportAmounts(ENTER, 1L, 10L, 2_508_000L + 30_000 + 12_000, 108_000);
+    }
+
+    private void 단일세율_소급_준비(long flatRetro) {
         var first = LocalDate.of(2024, 1, 1);
         when(empInfo.foreignFlats(ENTER, null)).thenReturn(List.of(
                 new PayEmpInfoStore.ForeignFlat(1, 10L, "REGULAR", first, null, first, first, null)));
@@ -142,19 +172,11 @@ class PayCalcServiceTest {
                 new PayItemStore.NontaxKind("K", "수당", "테스트", null, null)));
         PayRetroStore retro = mock(PayRetroStore.class);
         service.setRetroStore(retro);
-        when(retro.forRun(ENTER, 1L)).thenReturn(Map.of(10L, new PayRetroStore.RunRetro(30_000, 20_000, 0, 0)));
+        when(retro.forRun(ENTER, 1L)).thenReturn(Map.of(10L, new PayRetroStore.RunRetro(30_000, 20_000, 0, 0, flatRetro)));
         when(retro.setting(ENTER)).thenReturn(Optional.of(new PayRetroStore.Setting("RT", "RN")));
         when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
                 ledger(200L, "A", 100_000L, null, "MANUAL"),
                 ledger(201L, "RT", 30_000L, null, "RETRO"), ledger(202L, "RN", 20_000L, null, "RETRO")));
-
-        service.calculate(user, 1L);
-
-        var result = saved();
-        assertThat(result.taxable()).isEqualTo(2_508_000L + 30_000);
-        assertThat(result.nontax()).isEqualTo(120_000);
-        assertThat(result.gross()).isEqualTo(2_658_000);
-        verify(store).saveReportAmounts(ENTER, 1L, 10L, 2_508_000L + 100_000 + 410 + 230 + 30_000, 20_000);
     }
 
     @Test
