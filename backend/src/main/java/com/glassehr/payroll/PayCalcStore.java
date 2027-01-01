@@ -104,6 +104,15 @@ public class PayCalcStore {
                 m.principal(), m.applied(), m.number(), d.count(), d.scheduled());
     }
 
+    /** 이 차수 계산에서 사원·보험의 근로자 휴직 정산 이동(적용액, 고지 포함분, 원장 포함분). 계산이 소비한 순서(휴직 시작일)대로. */
+    List<long[]> leaveEmployeeMovements(String enterCd, long runId, long empId, String insurance) {
+        return jdbc.query("""
+                SELECT applied, included_notice, included_input FROM pay_ins_settlement
+                WHERE enter_cd=? AND run_id=? AND emp_id=? AND insurance=? AND source_kind='LEAVE' AND payer='EMPLOYEE'
+                ORDER BY period_from, source_id
+                """, (rs, i) -> new long[] {rs.getLong(1), rs.getLong(2), rs.getLong(3)}, enterCd, runId, empId, insurance);
+    }
+
     void insertMovements(String enterCd, long runId, List<LeaveSettlement.Movement> movements) {
         for (var m : movements) {
             var l = m.leave();
