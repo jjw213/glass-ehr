@@ -397,7 +397,7 @@ public class PayExtResultService {
 
     /** batch 가 null 이면 이 차수에 가져온 외부 결과가 없다. calculated = 우리 계산 결과가 있는가. */
     public record Recon(long runId, Batch batch, long tolerance, boolean calculated, Summary summary,
-            List<ItemTotal> items, List<EmpView> emps, List<Cell> cells) {
+            List<ItemTotal> items, List<EmpView> emps, List<Cell> cells, List<PayExtStore.Installment> installments) {
     }
 
     /** 대조표. batchId 가 없으면 이 차수의 가장 최근 묶음. 저장하지 않고 볼 때 계산한다. */
@@ -416,7 +416,7 @@ public class PayExtResultService {
         long tolerance = settings.value(enterCd, EnterSettingKey.PAY_EXT_RECON_TOLERANCE, day);
         if (batch.isEmpty()) {
             return new Recon(runId, null, tolerance, false, new Summary(0, 0, 0, 0, 0), List.of(), List.of(),
-                    List.of());
+                    List.of(), List.of());
         }
 
         // 우리 값: 급여대장과 같은 계산 결과(읽기만).
@@ -504,7 +504,8 @@ public class PayExtResultService {
         int extOnly = (int) emps.stream().filter(v -> EXT_ONLY.equals(v.side())).count();
         int oursOnly = (int) emps.stream().filter(v -> OURS_ONLY.equals(v.side())).count();
         return new Recon(runId, batch.get(), tolerance, !s.emps().isEmpty(),
-                new Summary(emps.size(), diffCount, allowed, extOnly, oursOnly), itemTotals, emps, cells);
+                new Summary(emps.size(), diffCount, allowed, extOnly, oursOnly), itemTotals, emps, cells,
+                store.installments(enterCd, runId).stream().filter(i -> ext.containsKey(i.empId())).toList());
     }
 
     /** '차이 있는 것만 보기'에 들어가는 칸: 금액이 다르거나(허용 포함) 한쪽에만 있다. */

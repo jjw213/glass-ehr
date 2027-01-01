@@ -31,7 +31,7 @@ class SocialInsuranceAdminControllerTest {
     void 고지_조회는_사원마다_한번씩_기록하고_거부_감사를_지정한다() throws Exception {
         var service = mock(SocialInsuranceAdminService.class);
         var logger = mock(PrivacyAccessLogger.class);
-        var controller = new SocialInsuranceAdminController(service, null, null, null, logger, null, null, null);
+        var controller = new SocialInsuranceAdminController(service, null, null, null, logger, null, null, null, null);
         var user = mock(AuthUser.class);
         var month = YearMonth.of(2026, 12);
         String uri = "/api/social-insurance/notices";
@@ -57,7 +57,7 @@ class SocialInsuranceAdminControllerTest {
         when(row.empId()).thenReturn(7L);
         var item = new InsuranceLeaveService.ReportItem(row, null, false);
         when(leaves.reportList(user, true)).thenReturn(List.of(item, item));
-        var admin = new SocialInsuranceAdminController(null, null, null, null, logger, null, leaves, null);
+        var admin = new SocialInsuranceAdminController(null, null, null, null, logger, null, leaves, null, null);
         String uri = "/api/social-insurance/leaves";
         admin.leaves(true, user, new MockHttpServletRequest("GET", uri));
         verify(logger).logEach(user, List.of(7L), PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, uri);
@@ -82,7 +82,7 @@ class SocialInsuranceAdminControllerTest {
         var target = mock(PayInsuranceLeaveImportTarget.class);
         var user = mock(AuthUser.class);
         when(user.enterCd()).thenReturn("C001");
-        var admin = new SocialInsuranceAdminController(null, imports, null, null, null, null, null, target);
+        var admin = new SocialInsuranceAdminController(null, imports, null, null, null, null, null, target, null);
         admin.undoLeaveImport(12L, user);
         verify(imports).undo(target, "C001", 12L, user.toActor());
     }

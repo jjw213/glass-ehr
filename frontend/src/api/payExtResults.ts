@@ -3,6 +3,7 @@
  * 기존 급여시스템이 계산한 결과(가로형 CSV: 사번 + 항목 열)를 올려 우리 계산과 대조만 한다. 우리 급여대장은 바꾸지 않는다.
  * 금액은 대조표에만 있고 서버가 보인 사원마다 조회 로그를 남긴다.
  */
+import type { InsuranceKind } from './payEmpInfo';
 import { call } from './http';
 import { ApiError } from './types';
 import { download, upload, type DownloadedFile } from './employeeImport';
@@ -25,7 +26,13 @@ export interface ReconCell {
 }
 export interface ReconEmp { empId: number; empNo: string; empName: string; side: Side; diffCount: number }
 export interface ReconItemTotal { itemCode: string; itemName: string; kind: ItemKind | null; ext: number; ours: number; diff: number; diffCount: number }
+export interface ExtInstallment {
+  sourceId: number; referenceNo: string; empId: number; insurance: InsuranceKind; payer: 'EMPLOYEE' | 'EMPLOYER';
+  installmentNo: number; amount: number;
+}
+export type InstallmentDecision = Pick<ExtInstallment, 'sourceId' | 'installmentNo' | 'amount'> & { included: boolean };
 export interface ExtRecon {
+  installments?: ExtInstallment[];
   runId: number; batch: ExtBatch | null; tolerance: number; calculated: boolean;
   summary: { empCount: number; diffCount: number; allowedCount: number; extOnlyEmps: number; oursOnlyEmps: number };
   items: ReconItemTotal[]; emps: ReconEmp[]; cells: ReconCell[];

@@ -8,11 +8,13 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -30,7 +32,7 @@ final class LeaveSettlement {
     record Prior(long empId, long id, String insurance, String payer, long balance, int number, int count, long scheduled) {}
     record Movement(Leave leave, String insurance, String payer, long principal, long applied, long notice,
             long input, int number, int count, long scheduled, long balance) {}
-    record Result(List<InsuranceRow> rows, List<Movement> movements) {}
+    record Result(List<InsuranceRow> rows, List<Movement> movements, Set<String> appliedNotices) {}
 
     // 국민건강보험법 시행규칙 제50조제6·7항 및 보건복지부령 제1202호 부칙 제2조. 신청일 기준.
     static int count(long balance, long monthly, long requested, Function<String, Optional<BigDecimal>> rates) {
@@ -199,10 +201,12 @@ final class LeaveSettlement {
                         row.exempt(), row.basisText() + (extra > 0 ? " · 복직 정산" : "")));
             }
         }
+        Set<String> appliedNotices = new HashSet<>();
         notices.forEach((code, notice) -> {
             InsuranceRow row = out.get(code);
             if (employmentReported && "EMPLOYMENT".equals(code) && row != null
                     && notice[0] == 0 && notice[1] == 0) return;
+            appliedNotices.add(code);
             long included = notice.length > 2 ? notice[2] : 0;
             long settle = row == null ? 0 : row.settleAmount();
             InsuranceRow original = rows.stream().filter(r -> r.insurance().equals(code)).findFirst().orElse(null);
@@ -215,7 +219,7 @@ final class LeaveSettlement {
             out.put(code, new InsuranceRow(target.empId(), code, 0, notice[0], settle, notice[0] + settle,
                     notice[1], false, "공단 고지 금액 우선"));
         });
-        return new Result(List.copyOf(out.values()), movements);
+        return new Result(List.copyOf(out.values()), movements, Set.copyOf(appliedNotices));
     }
 
     private static String won(long amount) {
