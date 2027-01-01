@@ -156,10 +156,7 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
       setAdjusting(null);
     } catch (ex) { setFormError(errText(ex, '조정을 저장하지 못했어요')); return; }
     finally { setBusy(false); }
-    // 보험 조정은 원장(정산 금액)을 써서 급여 월이 입력 단계로 돌아간다 → 그때는 '계산하기'로 다시 계산한다.
-    const now = await api.detail(selected.runId).catch(() => selected);
-    setSelected(now);
-    await startJob(selected.runId, now.stage === 'INPUT' ? 'CALCULATE' : 'RECALCULATE');
+    await recalcAfterAdjust(selected);
   };
   const removeAdjust = async (empId: number, itemCode: string) => {
     if (!selected || !api.removeAdjustment) return;
@@ -167,7 +164,13 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
     try { await api.removeAdjustment(selected.runId, empId, itemCode); }
     catch (ex) { setActionError(errText(ex, '조정을 취소하지 못했어요')); return; }
     finally { setBusy(false); }
-    await startJob(selected.runId, 'RECALCULATE');
+    await recalcAfterAdjust(selected);
+  };
+  /** 조정 저장·취소는 계산 결과를 지우고 차수를 입력 단계로 돌릴 수 있다 → 현재 단계를 다시 읽어 맞는 작업을 요청한다. */
+  const recalcAfterAdjust = async (run: PayRunDetail) => {
+    const now = await api.detail(run.runId).catch(() => run);
+    setSelected(now);
+    await startJob(run.runId, now.stage === 'INPUT' ? 'CALCULATE' : 'RECALCULATE');
   };
 
   const refresh = () => setReload((n) => n + 1);

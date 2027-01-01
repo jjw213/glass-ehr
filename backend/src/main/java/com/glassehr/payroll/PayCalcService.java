@@ -219,6 +219,7 @@ public class PayCalcService {
             throw PayrollInputException.conflict("금액 조정을 쓸 수 없는 구성이에요");
         }
         adjusts.upsert(enterCd, runId, req.empId(), code, req.amount(), reason, user.loginId());
+        invalidateResults(enterCd, run, user.loginId());
         return new AdjustView(req.empId(), code, names.get(code), req.amount(), reason, user.loginId(), LocalDateTime.now());
     }
 
@@ -251,13 +252,24 @@ public class PayCalcService {
                 .filter(r -> item.name().equals(r.itemCode()) && PayrollInputSource.MANUAL.name().equals(r.sourceType())
                         && ref.equals(r.sourceRef()) && r.amount() != null)
                 .mapToLong(PayrollInputStore.Row::amount).sum();
-        long delta = req.amount() - current.employeeAmount();
-        if (delta == 0) {
+        if (req.amount() == current.employeeAmount()) {
             throw PayrollInputException.badRequest("지금 공제액과 같아요");
         }
-        inputWriter.put(enterCd, req.empId(), month, item, manual + delta, PayrollInputSource.MANUAL, ref,
+        List<long[]> moves = store.leaveEmployeeMovements(enterCd, run.runId(), req.empId(), code);
+        if (!moves.isEmpty() && current.basisText() != null && current.basisText().startsWith("공단 고지 금액 우선")) {
+            // 고지 정산분 대사(LeaveSettlement 고지 단계)가 원장 정산액을 다시 빼므로 결과에서 역산하지 않는다.
+            throw PayrollInputException.conflict(INSURANCE_NAMES.get(code)
+                    + "는 휴직 정산과 공단 고지가 함께 있어 결과에서 조정할 수 없어요. 급여 입력 원장에서 정산 금액을 고쳐 주세요");
+        }
+        // 복직 분납 자동 정산분(extra)은 양수 원장 정산액을 먼저 기반영분으로 소비하므로, 차액을 그대로 더하지 않고
+        // 분납 대사 후 최종 공제액이 요청액이 되는 원장 정산 합계를 구한다.
+        long autoNow = moves.stream().mapToLong(m -> m[0] - m[1] - m[2]).sum();
+        long settleNow = current.settleAmount() - autoNow;
+        long settleNew = settleForTarget(req.amount() - current.employeeAmount() + current.settleAmount(), moves);
+        inputWriter.put(enterCd, req.empId(), month, item, manual + settleNew - settleNow, PayrollInputSource.MANUAL, ref,
                 "급여 차수 결과에서 " + INSURANCE_NAMES.get(code) + " 공제를 " + req.amount() + "원으로 조정: " + reason,
                 user.loginId());
+        invalidateResults(enterCd, run, user.loginId());
         return new AdjustView(req.empId(), code, INSURANCE_NAMES.get(code), req.amount(), reason, user.loginId(),
                 LocalDateTime.now());
     }
@@ -265,10 +277,53 @@ public class PayCalcService {
     @Transactional
     public void deleteAdjustment(AuthUser user, long runId, long empId, String itemCode) {
         String enterCd = user.enterCd();
-        adjustableRun(enterCd, runId);
+        Run run = adjustableRun(enterCd, runId);
         if (adjusts == null || adjusts.delete(enterCd, runId, empId, itemCode) == 0) {
             throw PayrollInputException.notFound("조정 기록을 찾을 수 없어요");
         }
+        invalidateResults(enterCd, run, user.loginId());
+    }
+
+    /**
+     * 조정이 바뀌면 같은 트랜잭션에서 이 차수 계산 결과를 지우고(휴직 정산 이동은 FK CASCADE), CALCULATED 면 급여 월·정기 차수를
+     * INPUT 으로 되돌린다(설계 5.1 계산 무효화). 결과가 없으면 진행 검사(hasResults)가 다시 계산하기 전 확정을 막는다.
+     * 마지막 계산 버전은 pay_run.calc_version 에 남아(nextVersion) 다음 계산이 버전을 1로 되돌리지 않는다.
+     */
+    private void invalidateResults(String enterCd, Run run, String actor) {
+        if ("CALCULATED".equals(run.stage())) {
+            if (inputWriter == null) {
+                throw PayrollInputException.conflict("계산 결과를 무효화할 수 없는 구성이에요");
+            }
+            inputWriter.invalidate(enterCd, run.payMonth(), actor);
+        }
+        store.deleteRun(enterCd, run.runId());
+    }
+
+    /**
+     * 휴직 정산 이동(적용액, 고지 포함분, 원장 포함분)이 있을 때 정산 금액(원장 정산 + 자동 분납)이 target 이 되는 원장 정산 합계.
+     * LeaveSettlement.calculate 와 같은 소비 규칙: 양수 원장 정산액이 각 이동의 (적용 − 고지 포함) 까지 기반영분으로 먼저 쓰이고
+     * 나머지만 자동 가산된다. 정산 금액은 원장 정산액에 대해 기울기 0 또는 1로 늘므로 [target − 자동 합계, target] 안에서 찾는다.
+     */
+    static long settleForTarget(long target, List<long[]> moves) {
+        long auto = moves.stream().mapToLong(m -> m[0] - m[1]).sum();
+        long lo = target - auto, hi = target;
+        while (lo < hi) {
+            long mid = Math.floorDiv(lo + hi, 2);
+            if (settleWithAuto(mid, moves) >= target) hi = mid;
+            else lo = mid + 1;
+        }
+        return lo;
+    }
+
+    private static long settleWithAuto(long ledgerSettle, List<long[]> moves) {
+        long input = Math.max(0, ledgerSettle), extra = 0;
+        for (long[] m : moves) {
+            long applied = m[0], inNotice = m[1];
+            long inInput = Math.min(applied - inNotice, Math.max(0, input - inNotice));
+            input = Math.max(0, input - applied);
+            extra += applied - inNotice - inInput;
+        }
+        return ledgerSettle + extra;
     }
 
     private Run adjustableRun(String enterCd, long runId) {
@@ -682,8 +737,11 @@ public class PayCalcService {
                         - deductRows.stream().mapToLong(PayCalcStore.DeductRow::amount).sum();
                 var allowed = new HashMap<>(carryRules);
                 decisions.forEach((code, decision) -> { if (decision.excluded()) allowed.remove(code); });
+                // 조정한 공제는 최종 공제액이 조정액이 되도록 이월 회수분을 조정액 안에서 센다.
+                Set<String> adjusted = adj.keySet().stream().filter(code -> !TAX_NAMES.containsKey(code))
+                        .collect(Collectors.toSet());
                 deductRows = DeductionCarry.recover(carry ? 0 : available, deductRows, debts.get(t.empId()), allowed,
-                        m -> store.recover(enterCd, runId, m));
+                        adjusted, m -> store.recover(enterCd, runId, m));
             }
             store.insertDeductions(enterCd, runId, deductRows);
             PayRunJobs.progress(++processed, targets.size());
