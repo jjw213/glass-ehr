@@ -179,6 +179,23 @@ public class PayRetroStore {
         }
     }
 
+    record ActiveNontax(long origRunId, long empId, String kind, long amount) {}
+
+    /** 연간 사용액에 이미 포함되어 있는 이 지급 차수의 교체 전 차액. */
+    List<ActiveNontax> activeNontax(String enterCd, long runId) {
+        return jdbc.query("""
+                SELECT l.orig_run_id, l.emp_id, i.nontax_kind, SUM(i.diff_nontax)
+                FROM pay_retro_batch b
+                JOIN pay_retro_line l ON l.enter_cd = b.enter_cd AND l.batch_id = b.batch_id
+                JOIN pay_retro_item i ON i.enter_cd = l.enter_cd AND i.batch_id = l.batch_id
+                    AND i.emp_id = l.emp_id AND i.orig_month = l.orig_month
+                WHERE b.enter_cd = ? AND b.run_id = ? AND b.status = 'APPLIED' AND l.status = 'ACTIVE'
+                  AND i.nontax_kind IS NOT NULL AND i.diff_nontax <> 0
+                GROUP BY l.orig_run_id, l.emp_id, i.nontax_kind
+                """, (rs, n) -> new ActiveNontax(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getLong(4)),
+                enterCd, runId);
+    }
+
     public boolean hasActiveLine(String enterCd, long runId, long empId, String origMonth) {
         return jdbc.queryForObject("""
                 SELECT COUNT(*) FROM pay_retro_line l

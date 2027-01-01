@@ -93,7 +93,11 @@ class PayRetroStoreOracleTest {
         assertThat(calc.usedNontax(ENTER, empId, "K", payRun, jan, dec)).isEqualTo(20);
         assertThat(calc.usedNontax(ENTER, empId, "K", origRun, jan, dec)).isEqualTo(5);
         assertThat(calc.usedNontax(OTHER, empId, "K", laterRun, jan, dec)).isZero();
+        assertThat(store.activeNontax(ENTER, payRun)).containsExactlyInAnyOrder(
+                new PayRetroStore.ActiveNontax(origRun, empId, "K", 20),
+                new PayRetroStore.ActiveNontax(origRun, empId, "J", 10));
         store.cancelBatch(ENTER, batch, "it-pay");
+        assertThat(store.activeNontax(ENTER, payRun)).isEmpty();
         assertThat(calc.usedNontax(ENTER, empId, "J", laterRun, jan, dec)).isZero();
     }
 

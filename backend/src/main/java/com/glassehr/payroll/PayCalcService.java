@@ -198,7 +198,7 @@ public class PayCalcService {
             throw PayrollInputException.conflict("차수가 " + run.stage()
                     + " 단계라 다시 계산할 수 없어요. 확정을 되돌린 뒤 계산해 주세요");
         }
-        compute(user, run, inputsByEmp, null);
+        compute(user, run, inputsByEmp, null, Map.of());
         return view(enterCd, runs.find(enterCd, runId).orElseThrow());
     }
 
@@ -215,8 +215,9 @@ public class PayCalcService {
      * 결과·공제 이월·진행률은 쓰지 않는다. 대상자 명단에 없는 사원은 결과에 없다.
      */
     @Transactional(readOnly = true)
-    Map<Long, Sim> simulate(AuthUser user, Run run, Map<Long, Wage> wages) {
-        return compute(user, run, Map.of(), wages);
+    Map<Long, Sim> simulate(AuthUser user, Run run, Map<Long, Wage> wages,
+            Map<Long, Map<String, Long>> annualAdjustments) {
+        return compute(user, run, Map.of(), wages, annualAdjustments);
     }
 
     LongFunction<Map<String, PayItemRules.Decision>> itemDecisions(String enterCd, LocalDate day,
@@ -245,7 +246,7 @@ public class PayCalcService {
 
     /** retroWages 가 null 이면 차수 계산(저장), 아니면 소급 재산정용 모의 계산(저장 안 함, 그 사원만). */
     private Map<Long, Sim> compute(AuthUser user, Run run, Map<Long, AverageInput> inputsByEmp,
-            Map<Long, Wage> retroWages) {
+            Map<Long, Wage> retroWages, Map<Long, Map<String, Long>> annualAdjustments) {
         String enterCd = user.enterCd();
         long runId = run.runId();
         boolean dry = retroWages != null;
@@ -446,7 +447,8 @@ public class PayCalcService {
             Map<String, NontaxLimit> limits = new HashMap<>();
             baseLimits.forEach((kind, base) -> limits.put(kind, base.missing() || base.limitWon() == null ? base
                     : new NontaxLimit(base.limitWon(), false,
-                            used(enterCd, t.empId(), kind, runId, month, limitPeriods.get(kind)))));
+                            used(enterCd, t.empId(), kind, runId, month, limitPeriods.get(kind),
+                                    annualAdjustments.getOrDefault(t.empId(), Map.of())))));
             Map<String, List<Ledger>> empLedger = ledger.getOrDefault(t.empId(), Map.of());
             List<Item> empItems = disabled.isEmpty() ? calcItems : calcItems.stream()
                     .filter(i -> !disabled.contains(i.code()) || empLedger.containsKey(i.code())).toList();
@@ -807,10 +809,11 @@ public class PayCalcService {
                 off.cardinality() - unpaid.cardinality());
     }
 
-    private long used(String enterCd, long empId, String kind, long runId, YearMonth month, String period) {
+    private long used(String enterCd, long empId, String kind, long runId, YearMonth month, String period,
+            Map<String, Long> adjustments) {
         if ("YEAR".equals(period)) {
             return store.usedNontax(enterCd, empId, kind, runId, YearMonth.of(month.getYear(), 1),
-                    YearMonth.of(month.getYear(), 12));
+                    YearMonth.of(month.getYear(), 12)) + adjustments.getOrDefault(kind, 0L);
         }
         return store.usedNontax(enterCd, empId, kind, runId, month, month);
     }

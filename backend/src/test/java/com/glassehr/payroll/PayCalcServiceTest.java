@@ -493,6 +493,62 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 소급_두달의_연간_잔여한도를_순서대로_배분하고_재반영해도_중복하지_않는다() {
+        family(11, 0);
+        var retro = mock(PayRetroStore.class);
+        var preview = new PayRetroService(runs, store, service, retro, items, null, inputs, null);
+        var start = MONTH.minusMonths(2);
+        var req = new PayRetroService.Request(start.atDay(1), MONTH.minusMonths(1),
+                List.of(new PayRetroService.EmpWage(10L, "MONTHLY", 600_000L)), "인상");
+        when(retro.setting(ENTER)).thenReturn(Optional.of(new PayRetroStore.Setting("RT", "RN")));
+        when(retro.prior(eq(ENTER), eq(10L), anyString(), eq(1L)))
+                .thenReturn(new PayRetroStore.Prior(Map.of(), 0, 0));
+        when(items.list(ENTER)).thenReturn(List.of(
+                new PayItemStore.Row(1, "A", "수당", "PAY", "NONTAX", "K", false, false, false, true,
+                        start.atDay(1), null, "WAGE", null, null, false),
+                item("BASE", "INPUT", null, false, false),
+                item("RT", "INPUT", null, false, false), item("RN", "INPUT", null, false, false)));
+        // 한도 배분 검증용 가상 종류와 기준값
+        when(items.nontaxKind("K")).thenReturn(Optional.of(
+                new PayItemStore.NontaxKind("K", "수당", "테스트", "LIMIT", "YEAR")));
+        when(legalRates.getEffective(eq("LIMIT"), any())).thenReturn(new LegalRateRow("LIMIT", start.atDay(1),
+                null, BigDecimal.valueOf(1_000_000), "WON", "테스트", null));
+        var originals = new java.util.ArrayList<Run>();
+        var jan = YearMonth.of(2026, 1);
+        var dec = YearMonth.of(2026, 12);
+        for (long id : List.of(2L, 3L)) {
+            var month = start.plusMonths(id - 2);
+            originals.add(new Run(id, month, 1, "REGULAR", "정기", month.atEndOfMonth(), "INTERNAL", "PAID",
+                    null, month.atDay(1).atStartOfDay()));
+            var targets = runs.targets(ENTER, 1L);
+            when(runs.targets(ENTER, id)).thenReturn(targets);
+            // 과세 기본급을 간이세액표 범위에 둔다(payroll-income-tax.csv 가족 11명 사례).
+            when(inputs.list(ENTER, month, null, false)).thenReturn(List.of(
+                    ledger(id, "BASE", 3_140_000L, null, "MANUAL")));
+            when(store.items(ENTER, id)).thenReturn(List.of(
+                    new PayCalcStore.ItemRow(10L, "BASE", "기본급", 1, 3_140_000, null, 3_140_000, 0, null, null),
+                    new PayCalcStore.ItemRow(10L, "A", "수당", 0, 300_000, null, 0, 300_000, "K", null)));
+            when(store.results(ENTER, id)).thenReturn(List.of(new PayCalcStore.ResultRow(
+                    10L, 3_440_000, 3_140_000, 300_000, 0, 1, "hr", month.atEndOfMonth().atStartOfDay(),
+                    3_200L, 320L, "테스트")));
+            when(store.usedNontax(ENTER, 10L, "K", id, jan, dec)).thenReturn(300_000L);
+        }
+        when(runs.list(ENTER, start, req.toMonth())).thenReturn(originals);
+        var first = preview.preview(user, 1L, req);
+        assertThat(first.blockers()).isEmpty();
+        assertThat(first.rows()).extracting(PayRetroService.EmpMonth::nontaxDiff).containsExactly(300_000L, 100_000L);
+        assertThat(first.rows()).extracting(PayRetroService.EmpMonth::taxableDiff).containsExactly(0L, 200_000L);
+
+        assertThat(first.rows().get(1).incomeTaxDiff()).isPositive();
+        when(retro.activeNontax(ENTER, 1L)).thenReturn(List.of(
+                new PayRetroStore.ActiveNontax(2L, 10L, "K", 300_000L),
+                new PayRetroStore.ActiveNontax(3L, 10L, "K", 100_000L)));
+        when(store.usedNontax(ENTER, 10L, "K", 2L, jan, dec)).thenReturn(400_000L);
+        when(store.usedNontax(ENTER, 10L, "K", 3L, jan, dec)).thenReturn(600_000L);
+        assertThat(preview.preview(user, 1L, req)).isEqualTo(first);
+    }
+
+    @Test
     void 소급_재산정은_임금만_바꿔_다시_계산하고_저장하지_않는다() {
         when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
         family(11, 0);
@@ -500,7 +556,7 @@ class PayCalcServiceTest {
         Run confirmed = runs.find(ENTER, 1L).orElseThrow();
 
         var sims = service.simulate(user, confirmed, Map.of(10L, new PayEmpInfoStore.Wage(0L, 10L, "MONTHLY",
-                3_140_000L, MONTH.atDay(1), null, null, null)));
+                3_140_000L, MONTH.atDay(1), null, null, null)), Map.of());
 
         // legal-fixtures payroll-income-tax.csv: 월 3,140,000원 가족 11명 → 소득세 3,200원·지방소득세 320원(2026-03-01 판)
         assertThat(amount(sims.get(10L).result(), "BASE")).isEqualTo(3_140_000L);

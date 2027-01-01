@@ -93,7 +93,7 @@ class PayRetroServiceTest {
             when(results.results(ENTER, r.runId())).thenReturn(List.of(new ResultRow(10L, 3_200_000L, 3_000_000L,
                     200_000L, 0, 1L, "hr", LocalDateTime.of(2026, 10, 25, 9, 0), 50_000L, 5_000L, "간이세액표")));
             // 재산정: 기본급 3,300,000 → 통상임금 연동 수당 없음, 식대는 한도 그대로(비과세 차액 0), 소득세 62,000·지방 6,200
-            when(calc.simulate(eq(user), eq(r), any())).thenReturn(Map.of(10L, new PayCalcService.Sim(
+            when(calc.simulate(eq(user), eq(r), any(), any())).thenReturn(Map.of(10L, new PayCalcService.Sim(
                     new PayCalcEngine.Result(10L, List.of(line("BASE", 3_300_000L, 3_300_000L, 0),
                             line("MEAL", 200_000L, 0, 200_000L)), List.of(), 3_500_000L, 3_300_000L, 200_000L),
                     new IncomeTaxCalculator.Tax(62_000L, 6_200L, "간이세액표"))));
@@ -106,7 +106,7 @@ class PayRetroServiceTest {
         paid.add(new ItemRow(10L, "LEAVE", "연차수당", 2, 100_000L, null, 100_000L, 0, null, null));
         when(results.items(ENTER, sep.runId())).thenReturn(paid);
         var failure = new PayCalcEngine.Warning("LEAVE", "AVERAGE_WAGE_UNAVAILABLE", "평균임금 계산 실패");
-        when(calc.simulate(eq(user), eq(sep), any())).thenReturn(Map.of(10L, new PayCalcService.Sim(
+        when(calc.simulate(eq(user), eq(sep), any(), any())).thenReturn(Map.of(10L, new PayCalcService.Sim(
                 new PayCalcEngine.Result(10L, List.of(line("BASE", 3_300_000L, 3_300_000L, 0),
                         line("MEAL", 200_000L, 0, 200_000L)), List.of(failure), 3_500_000L, 3_300_000L, 200_000L),
                 new IncomeTaxCalculator.Tax(62_000L, 6_200L, "간이세액표"))));
@@ -227,7 +227,7 @@ class PayRetroServiceTest {
     @Test
     void 비과세는_원래_귀속월_한도로_다시_판정한_차액을_쓴다() {
         // 식대 한도가 남아 있던 달: 재산정 후 비과세가 늘고 과세는 줄었다(엔진이 귀속월 한도로 나눈 결과)
-        when(calc.simulate(eq(user), eq(sep), any())).thenReturn(Map.of(10L, new PayCalcService.Sim(
+        when(calc.simulate(eq(user), eq(sep), any(), any())).thenReturn(Map.of(10L, new PayCalcService.Sim(
                 new PayCalcEngine.Result(10L, List.of(line("BASE", 3_300_000L, 3_300_000L, 0),
                         line("MEAL", 250_000L, 30_000L, 220_000L)), List.of(), 3_550_000L, 3_330_000L, 220_000L),
                 new IncomeTaxCalculator.Tax(63_000L, 6_300L, "간이세액표"))));
@@ -248,7 +248,7 @@ class PayRetroServiceTest {
 
         assertThat(p.rows()).extracting(PayRetroService.EmpMonth::origMonth).containsExactly("202609");
         assertThat(p.notes()).anyMatch(n -> n.contains("외부 결과") && n.contains("수기"));
-        verify(calc, never()).simulate(any(), eq(ext), any());
+        verify(calc, never()).simulate(any(), eq(ext), any(), any());
     }
 
     @Test

@@ -291,6 +291,10 @@ public class PayRetroService {
             }
         }
         List<EmpMonth> rows = new ArrayList<>();
+        // 같은 연도만 재산정한다. 앞선 귀속월에서 DB 사용액 대비 달라진 금액만 다음 달 한도에 반영한다.
+        Map<Long, Map<String, Long>> annualAdjustments = new HashMap<>();
+        var active = store.activeNontax(enterCd, run.runId()).stream().collect(Collectors.groupingBy(
+                PayRetroStore.ActiveNontax::origRunId, Collectors.groupingBy(PayRetroStore.ActiveNontax::empId)));
         for (YearMonth m = from; !m.isAfter(to); m = m.plusMonths(1)) {
             Run orig = closed.get(m);
             if (orig == null) {
@@ -298,7 +302,7 @@ public class PayRetroService {
                 continue;
             }
             String month = m.format(PayRetroStore.YYYYMM);
-            Map<Long, PayCalcService.Sim> sims = calc.simulate(user, orig, wages);
+            Map<Long, PayCalcService.Sim> sims = calc.simulate(user, orig, wages, annualAdjustments);
             Map<Long, List<ItemRow>> paidItems = results.items(enterCd, orig.runId()).stream()
                     .collect(Collectors.groupingBy(ItemRow::empId));
             Map<Long, ResultRow> paid = results.results(enterCd, orig.runId()).stream()
@@ -322,6 +326,16 @@ public class PayRetroService {
                 PayRetroStore.Prior prior = store.prior(enterCd, e.empId(), month, run.runId());
                 List<ItemDiff> diffs = diffs(paidItems.getOrDefault(e.empId(), List.of()), sim.result().lines(),
                         prior, retroItems, sim.kinds());
+                // 교체 시 기존 차액은 이미 DB에 있다. 새 차액이 0이라 취소되는 경우도 빼 준다.
+                var changes = annualAdjustments.computeIfAbsent(e.empId(), id -> new HashMap<>());
+                for (var old : active.getOrDefault(orig.runId(), Map.of()).getOrDefault(e.empId(), List.of())) {
+                    changes.merge(old.kind(), -old.amount(), Long::sum);
+                }
+                for (ItemDiff diff : diffs) {
+                    if (diff.nontaxKind() != null && diff.diffNontax() != 0) {
+                        changes.merge(diff.nontaxKind(), diff.diffNontax(), Long::sum);
+                    }
+                }
                 if (diffs.isEmpty()) {
                     // 같은 차수의 기존 반영만 제거한다. 새 지급·세액 차액은 남기지 않는다.
                     if (store.hasActiveLine(enterCd, run.runId(), e.empId(), month)) {
