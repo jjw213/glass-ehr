@@ -245,6 +245,14 @@ public class PayCalcService {
                 .filter(i -> i.empId() == req.empId() && code.equals(i.insurance())).findFirst()
                 .orElseThrow(() -> PayrollInputException.conflict(INSURANCE_NAMES.get(code)
                         + " 계산 결과가 없어 조정할 수 없어요(자격 이력을 확인한 뒤 다시 계산해 주세요)"));
+        if (req.amount() == current.employeeAmount()) {
+            throw PayrollInputException.badRequest("지금 공제액과 같아요");
+        }
+        // LeaveSettlement는 휴직 정산 이동이 없어도 양수 원장 정산액에서 고지 포함분을 차감한다.
+        if (current.basisText() != null && current.basisText().startsWith("공단 고지 금액 우선")) {
+            throw PayrollInputException.conflict(INSURANCE_NAMES.get(code)
+                    + "는 공단 고지 금액을 우선 적용해 결과에서 조정할 수 없어요. 급여 입력 원장에서 정산 금액을 고쳐 주세요");
+        }
         YearMonth month = run.payMonth();
         String ref = PayrollInputStore.month(month);
         PayrollInputItem item = PayrollInputItem.valueOf(code + "_SETTLE");
@@ -252,15 +260,7 @@ public class PayCalcService {
                 .filter(r -> item.name().equals(r.itemCode()) && PayrollInputSource.MANUAL.name().equals(r.sourceType())
                         && ref.equals(r.sourceRef()) && r.amount() != null)
                 .mapToLong(PayrollInputStore.Row::amount).sum();
-        if (req.amount() == current.employeeAmount()) {
-            throw PayrollInputException.badRequest("지금 공제액과 같아요");
-        }
         List<long[]> moves = store.leaveEmployeeMovements(enterCd, run.runId(), req.empId(), code);
-        if (!moves.isEmpty() && current.basisText() != null && current.basisText().startsWith("공단 고지 금액 우선")) {
-            // 고지 정산분 대사(LeaveSettlement 고지 단계)가 원장 정산액을 다시 빼므로 결과에서 역산하지 않는다.
-            throw PayrollInputException.conflict(INSURANCE_NAMES.get(code)
-                    + "는 휴직 정산과 공단 고지가 함께 있어 결과에서 조정할 수 없어요. 급여 입력 원장에서 정산 금액을 고쳐 주세요");
-        }
         // 복직 분납 자동 정산분(extra)은 양수 원장 정산액을 먼저 기반영분으로 소비하므로, 차액을 그대로 더하지 않고
         // 분납 대사 후 최종 공제액이 요청액이 되는 원장 정산 합계를 구한다.
         long autoNow = moves.stream().mapToLong(m -> m[0] - m[1] - m[2]).sum();

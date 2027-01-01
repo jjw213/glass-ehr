@@ -215,6 +215,22 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 공단_고지_우선이면_휴직_정산_이동이_없어도_보험_공제_조정을_막는다() {
+        PayrollInputWriter writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        // 고지에 정산분 10,000원이 포함된 경우 수기 5,000원을 더해도 대사 후 공제액은 그대로다.
+        when(store.insurances(ENTER, 1L)).thenReturn(List.of(new PayCalcStore.InsuranceRow(10L, "HEALTH", 0L,
+                100_000L, 0L, 100_000L, 100_000L, false, "공단 고지 금액 우선")));
+        when(store.leaveEmployeeMovements(ENTER, 1L, 10L, "HEALTH")).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.saveAdjustment(user, 1L,
+                new PayCalcService.AdjustRequest(10L, "HEALTH", 105_000L, "추가 정산")))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("급여 입력 원장");
+        org.mockito.Mockito.verifyNoInteractions(writer);
+        verify(store, never()).deleteRun(ENTER, 1L);
+    }
+
+    @Test
     void 보험_조정은_복직_분납_자동_정산분이_원장_정산으로_소비되는_것까지_고려해_넣는다() {
         PayrollInputWriter writer = mock(PayrollInputWriter.class);
         service.setInputWriter(writer);
