@@ -50,6 +50,10 @@ class ModuleReadOnlyCoverageTest {
             "SocialInsuranceAdminController.importPreview",
             // 급여 입력 원장 일괄 업로드 미리보기(2026-12-27)
             "PayrollInputController.importPreview",
+            // 원천징수이행상황신고서 검증(#555): 검사 결과를 저장하고 상태를 검증 완료로 바꾸며 lock_no 를 올리는 쓰기
+            "WithholdingTaxController.verify",
+            // 근로소득 간이지급명세서 검증(#556): 상태를 검증 완료로 바꾸고 lock_no 를 올리는 쓰기
+            "SimplePayStmtController.verify",
             // 급여 차수 계산(#417): 경로는 calculate 지만 계산 결과(pay_result)를 지우고 다시 저장하는 쓰기
             "PayRunController.calculate");
 
