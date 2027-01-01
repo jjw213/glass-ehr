@@ -27,6 +27,15 @@ class InsuranceReportServiceTest {
     }
 
     @Test
+    void 음수_버전_ID는_보수_변경에만_허용한다() {
+        InsuranceReportService.validate(new Review(new Key(1, "WAGE", -2, "HEALTH"), "PENDING", null, null));
+        for (var invalid : List.of(new Key(1, "WAGE", 0, "HEALTH"), new Key(1, "RETURN", -2, "HEALTH"))) {
+            assertThatThrownBy(() -> InsuranceReportService.validate(new Review(invalid, "PENDING", null, null)))
+                    .isInstanceOf(PayrollInputException.class);
+        }
+    }
+
+    @Test
     void 다른_유형의_조건과_잘못된_인원을_거부한다() {
         var wage = new Key(1, "WAGE", 3, "HEALTH");
         InsuranceReportService.validate(new Review(wage, "PENDING", null, null, "NORMAL", 50));

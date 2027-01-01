@@ -59,15 +59,24 @@ public class PayEmpInfoService {
     /** 급여 월 마감 확인(앞 이력 자동 종료가 마감된 달로 들어가지 않게). 단위 테스트에서는 없을 수 있다. */
     private final WorkPeriodGuard periods;
 
+    /** 급여표(#513): '급여표 따름' 임금 이력의 직급 코드·금액 확인. 단위 테스트에서는 없을 수 있다. */
+    private final PaySalaryTableStore salaryTables;
+
     public PayEmpInfoService(PayEmpInfoStore store, PayItemStore items) {
-        this(store, items, null);
+        this(store, items, null, null);
+    }
+
+    public PayEmpInfoService(PayEmpInfoStore store, PayItemStore items, WorkPeriodGuard periods) {
+        this(store, items, periods, null);
     }
 
     @Autowired
-    public PayEmpInfoService(PayEmpInfoStore store, PayItemStore items, WorkPeriodGuard periods) {
+    public PayEmpInfoService(PayEmpInfoStore store, PayItemStore items, WorkPeriodGuard periods,
+            PaySalaryTableStore salaryTables) {
         this.store = store;
         this.items = items;
         this.periods = periods;
+        this.salaryTables = salaryTables;
     }
 
     /**
@@ -89,8 +98,13 @@ public class PayEmpInfoService {
         return close;
     }
 
+    /** followTable 이면(#513) amount 대신 jobGradeCode·step 의 급여표 금액을 쓴다(기본은 개인 임금 이력 우선). */
     public record WageRequest(String wageType, Long amount, LocalDate effectiveFrom, LocalDate effectiveTo,
-            String reason, String sourceRef) {
+            String reason, String sourceRef, Boolean followTable, String jobGradeCode, Integer step) {
+        public WageRequest(String wageType, Long amount, LocalDate effectiveFrom, LocalDate effectiveTo,
+                String reason, String sourceRef) {
+            this(wageType, amount, effectiveFrom, effectiveTo, reason, sourceRef, null, null, null);
+        }
     }
 
     public record FixedItemRequest(String itemCode, Long amount, LocalDate effectiveFrom, LocalDate effectiveTo) {
@@ -171,7 +185,7 @@ public class PayEmpInfoService {
     @Transactional
     public Wage createWage(String enterCd, String actor, long empId, WageRequest req) {
         lockForCreate(enterCd, empId);
-        Wage w = validWage(0L, empId, req);
+        Wage w = validWage(enterCd, 0L, empId, req);
         for (Wage c : requireCloseOpen(enterCd, w,
                 closeBefore(w, store.wages(enterCd, empId), x -> true, PayEmpInfoService::wageTo, "임금"))) {
             store.updateWage(enterCd, c, actor);
@@ -181,7 +195,7 @@ public class PayEmpInfoService {
 
     /** 저장 전 검사(형식·겹침, 앞 이력은 새 시작일 전날로 닫은 뒤 기준). 가져오기 미리보기도 쓴다. */
     Wage checkWage(String enterCd, long empId, WageRequest req) {
-        Wage w = validWage(0L, empId, req);
+        Wage w = validWage(enterCd, 0L, empId, req);
         requireCloseOpen(enterCd, w,
                 closeBefore(w, store.wages(enterCd, empId), x -> true, PayEmpInfoService::wageTo, "임금"));
         return w;
@@ -192,7 +206,7 @@ public class PayEmpInfoService {
         String enterCd = user.enterCd();
         Wage cur = store.wage(enterCd, id).orElseThrow(PayEmpInfoService::notFound);
         lockEmp(user, cur.empId());
-        Wage w = validWage(id, cur.empId(), req);
+        Wage w = validWage(enterCd, id, cur.empId(), req);
         noOverlap(w, store.wages(enterCd, cur.empId()), x -> x.id() != id, "임금");
         store.updateWage(enterCd, w, user.loginId());
         return store.wage(enterCd, id).orElseThrow();
@@ -401,7 +415,7 @@ public class PayEmpInfoService {
     }
 
     static Wage wageTo(Wage x, LocalDate to) {
-        return new Wage(x.id(), x.empId(), x.wageType(), x.amount(), x.effectiveFrom(), to, x.reason(), x.sourceRef());
+        return x.withTo(to);
     }
 
     static TaxFamily taxTo(TaxFamily x, LocalDate to) {
@@ -435,14 +449,35 @@ public class PayEmpInfoService {
         return s;
     }
 
-    private Wage validWage(long id, long empId, WageRequest r) {
+    private Wage validWage(String enterCd, long id, long empId, WageRequest r) {
         if (r == null || r.wageType() == null || !WAGE_TYPES.contains(r.wageType())) {
             throw PayrollInputException.badRequest("임금 형태는 연봉·월급·일급·시급 중 하나예요");
         }
-        long amt = amount(r.amount(), "임금 금액");
         period(r.effectiveFrom(), r.effectiveTo());
-        return new Wage(id, empId, r.wageType(), amt, r.effectiveFrom(), r.effectiveTo(),
-                text(r.reason(), TEXT_MAX, "변경 사유"), text(r.sourceRef(), REF_MAX, "근거 번호"));
+        String reason = text(r.reason(), TEXT_MAX, "변경 사유");
+        String ref = text(r.sourceRef(), REF_MAX, "근거 번호");
+        if (!Boolean.TRUE.equals(r.followTable())) {
+            // 개인 임금 이력 우선(기본, #513)
+            return new Wage(id, empId, r.wageType(), amount(r.amount(), "임금 금액"), r.effectiveFrom(),
+                    r.effectiveTo(), reason, ref);
+        }
+        // 급여표 따름(#513): 직급은 인사 공통코드(JOB_GRADE), 금액은 적용 시작일에 유효한 급여표 칸. 저장 금액은 참고용이고
+        // 급여 계산은 그 달 기준일에 유효한 버전 금액을 다시 읽는다.
+        if (salaryTables == null) {
+            throw PayrollInputException.badRequest("급여표를 쓸 수 없어요");
+        }
+        String grade = r.jobGradeCode() == null ? "" : r.jobGradeCode().strip();
+        if (salaryTables.grades(enterCd).stream().noneMatch(g -> g.code().equals(grade))) {
+            throw PayrollInputException.badRequest("급여표 따름은 공통코드 직급(JOB_GRADE)에 있는 직급을 골라 주세요");
+        }
+        if (r.step() == null || r.step() < 1 || r.step() > COUNT_MAX) {
+            throw PayrollInputException.badRequest("호봉은 1~" + COUNT_MAX + " 사이 정수로 넣어 주세요");
+        }
+        long amt = salaryTables.amountOn(enterCd, grade, r.step(), r.effectiveFrom())
+                .orElseThrow(() -> PayrollInputException.conflict("적용 시작일(" + r.effectiveFrom()
+                        + ")에 유효한 급여표에 " + grade + " " + r.step() + "호봉 금액이 없어요"));
+        return new Wage(id, empId, r.wageType(), amt, r.effectiveFrom(), r.effectiveTo(), reason, ref, true, grade,
+                r.step());
     }
 
     private FixedItem validFixed(String enterCd, long id, long empId, FixedItemRequest r) {
