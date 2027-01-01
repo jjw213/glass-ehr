@@ -426,6 +426,37 @@ describe('PayRunManager', () => {
     expect(first().textContent).not.toContain('조정');
   });
 
+  it('조정 취소로 차수가 입력 단계로 돌아가면 다시 계산이 아니라 계산하기를 요청한다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    await api.calculate(run.runId);
+    await api.advance(run.runId, 'INPUT');
+    const empId = (await api.detail(run.runId)).targets[0].empId;
+    await api.saveAdjustment!(run.runId, { empId, itemCode: 'BASE', amount: 3_000_000, reason: '연봉 변경 소급' });
+    await api.calculate(run.runId);
+    const start = vi.spyOn(api, 'startJob');
+    await act(async () => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    await act(async () => button(host, '계산 결과')!.click());
+    await flush();
+    const list = () => host.querySelector('[aria-label="계산 결과"]')!;
+    await act(async () => button(list().querySelector('tbody tr') as HTMLElement, '상세')!.click());
+    // 서버는 조정 삭제 때 계산 결과를 지우고 차수를 INPUT으로 돌린다
+    const realDetail = api.detail.bind(api);
+    const realRemove = api.removeAdjustment!.bind(api);
+    api.removeAdjustment = async (id, emp, code) => {
+      await realRemove(id, emp, code);
+      vi.spyOn(api, 'detail').mockImplementation(async (rid) => ({ ...(await realDetail(rid)), stage: 'INPUT' }));
+    };
+    start.mockClear();
+    const detail = list().querySelector('.pay-result__detail')!;
+    await act(async () => button(detail as HTMLElement, '조정 취소')!.click());
+    await flush();
+    expect(start).toHaveBeenCalledWith(run.runId, 'CALCULATE');
+    expect(start).not.toHaveBeenCalledWith(run.runId, 'RECALCULATE');
+  });
+
   it('계산 결과 탭에서 명단을 다시 불러오면 지워진 이전 계산 결과를 계속 보이지 않는다', async () => {
     const api = createMockPayRunApi();
     await api.saveSetting({ startMonth: '2099-01' });
