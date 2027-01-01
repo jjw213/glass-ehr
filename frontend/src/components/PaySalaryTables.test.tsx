@@ -27,6 +27,14 @@ describe('급여표 검사·인상', () => {
     expect(raiseCells(base, { baseTableId: 1, mode: 'RATE', value: 3.5, unit: 1, rounding: 'DOWN' })[0].amount).toBe(2_427_776);
     expect(raiseCells(base, { baseTableId: 1, mode: 'AMOUNT', value: 50_000, unit: 1, rounding: 'DOWN' })[0].amount).toBe(2_395_678);
   });
+  it('인상률은 소수 둘째 자리까지 허용한다', () => {
+    const check = (value: number) => validateVersion({
+      effectiveFrom: '2099-03-01', note: null, cells: null,
+      raise: { baseTableId: 1, mode: 'RATE', value, unit: 1, rounding: 'DOWN' },
+    });
+    for (const rate of [1.1, 2.3, 4.1, 1.15, -99.99, 1000]) expect(check(rate)).toBeNull();
+    for (const rate of [1.111, -0.001, 1e-7, 1000.01]) expect(check(rate)).toContain('인상률');
+  });
   it('버전·임금 형식 검사', () => {
     const v = { effectiveFrom: '2099-03-01', note: null, raise: null };
     expect(validateVersion({ ...v, cells: [] })).toContain('하나 이상');

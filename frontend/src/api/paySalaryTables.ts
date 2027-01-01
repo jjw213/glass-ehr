@@ -39,7 +39,7 @@ export function validateVersion(r: VersionRequest): string | null {
   if (r.raise) {
     if (!Number.isFinite(r.raise.value)) return '인상률이나 인상 금액을 넣어 주세요';
     if (r.raise.mode === 'AMOUNT' && !Number.isInteger(r.raise.value)) return '인상 금액은 원 단위 정수로 넣어 주세요';
-    if (r.raise.mode === 'RATE' && (r.raise.value <= -100 || r.raise.value > 1000 || Math.round(r.raise.value * 100) !== r.raise.value * 100)) {
+    if (r.raise.mode === 'RATE' && (r.raise.value <= -100 || r.raise.value > 1000 || Number(r.raise.value.toFixed(2)) !== r.raise.value)) {
       return '인상률(%)은 -100 초과 1000 이하, 소수 둘째 자리까지 넣어 주세요';
     }
     return null;

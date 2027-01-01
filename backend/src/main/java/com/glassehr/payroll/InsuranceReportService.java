@@ -57,10 +57,24 @@ public class InsuranceReportService {
                             THEN 1 ELSE 0 END has_rrn
                 FROM employee e LEFT JOIN biz_site b ON b.enter_cd=e.enter_cd AND b.site_code=e.site_code
                 WHERE e.enter_cd=? AND (?=0 OR e.emp_id=?)
+            ), employee_wages AS (
+                SELECT w.* FROM pay_emp_wage w JOIN people p ON p.enter_cd=w.enter_cd AND p.emp_id=w.emp_id
+            ), applied_wages AS (
+                SELECT emp_id,wage_id,effective_from,amount,wage_type FROM employee_wages WHERE follow_table_yn='N'
+                UNION ALL
+                -- 임금 시작일에는 기존 검토 키를 유지하고, 이후 버전 변경은 음수 버전 ID로 구분한다.
+                SELECT w.emp_id, CASE WHEN t.effective_from>w.effective_from THEN -t.table_id ELSE w.wage_id END,
+                       GREATEST(w.effective_from,t.effective_from),a.amount,w.wage_type
+                FROM employee_wages w JOIN pay_salary_table t ON t.enter_cd=w.enter_cd
+                    AND (w.effective_to IS NULL OR t.effective_from<=w.effective_to)
+                    AND (t.effective_to IS NULL OR w.effective_from<=t.effective_to)
+                JOIN pay_salary_table_amount a ON a.enter_cd=t.enter_cd AND a.table_id=t.table_id
+                    AND a.job_grade_code=w.job_grade_code AND a.step=w.step
+                WHERE w.follow_table_yn='Y'
             ), wages AS (
                 SELECT w.*, LAG(w.amount) OVER (PARTITION BY w.emp_id ORDER BY w.effective_from) prev_amount,
                        LAG(w.wage_type) OVER (PARTITION BY w.emp_id ORDER BY w.effective_from) prev_unit
-                FROM pay_emp_wage w JOIN people p ON p.enter_cd=w.enter_cd AND p.emp_id=w.emp_id
+                FROM applied_wages w
             ), quals AS (
                 SELECT q.*, LAG(q.base_amount) OVER (PARTITION BY q.emp_id,q.insurance ORDER BY q.effective_from) prev_base,
                        LAG(q.status) OVER (PARTITION BY q.emp_id,q.insurance ORDER BY q.effective_from) prev_status
@@ -193,7 +207,8 @@ public class InsuranceReportService {
     }
 
     static void validate(Review r) {
-        if (r == null || r.key() == null || r.key().empId() <= 0 || r.key().sourceId() <= 0
+        if (r == null || r.key() == null || r.key().empId() <= 0 || r.key().sourceId() == 0
+                || (r.key().sourceId() < 0 && !"WAGE".equals(r.key().kind()))
                 || r.key().kind() == null || !TYPES.containsKey(r.key().kind()) || r.key().insurance() == null
                 || !InsuranceLeaveService.INSURANCES.contains(r.key().insurance())
                 || r.status() == null || !STATES.containsKey(r.status())) {
