@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPayItemApi, itemsForMonth, limitText, validatePayItem, type PayItemSave } from '../api/payItems';
 import { createMockPayrollInputApi } from '../api/payrollInputs';
 import { createMockBonusRuleApi, validateBonusRule } from '../api/bonusRules';
+import { createMockLeaveRateApi, validateLeaveRate } from '../api/leaveRates';
 import { createMockEmployeeSearchApi } from '../api/employeeSearch';
 import { navGroupsFor } from '../nav';
 import { PayItemManager } from './PayItemsPage';
@@ -268,6 +269,71 @@ describe('상여 규칙 탭(2026-12-27)', () => {
     await act(async () => { button(dlg2, '저장').click(); });
     await flush();
     expect(dlg2.querySelector('[role="alert"]')?.textContent).toContain('겹치는');
+  });
+});
+
+describe('휴직 지급률 탭(#571)', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+  it('검사: 유형·항목·지급률 0~100 소수 둘째 자리·기간', () => {
+    const ok = { leaveTypeCode: 'SICK', itemCode: 'BASE_PAY', ratePct: 50, effectiveFrom: '2099-01-01', effectiveTo: null, memo: null };
+    expect(validateLeaveRate(ok)).toBeNull();
+    expect(validateLeaveRate({ ...ok, ratePct: 0 })).toBeNull();
+    expect(validateLeaveRate({ ...ok, ratePct: 100 })).toBeNull();
+    expect(validateLeaveRate({ ...ok, leaveTypeCode: '' })).toContain('휴직 유형');
+    expect(validateLeaveRate({ ...ok, itemCode: '' })).toContain('급여항목');
+    expect(validateLeaveRate({ ...ok, ratePct: 100.01 })).toContain('지급률');
+    expect(validateLeaveRate({ ...ok, ratePct: -1 })).toContain('지급률');
+    expect(validateLeaveRate({ ...ok, ratePct: 12.345 })).toContain('지급률');
+    expect(validateLeaveRate({ ...ok, effectiveTo: '2098-12-31' })).toContain('종료일');
+  });
+
+  it('월 금액 지급 항목만 골라 저장하고, 같은 유형·항목의 겹치는 기간은 서버 오류를 보인다', async () => {
+    const api = createMockPayItemApi();
+    await api.create(save({ itemCode: 'BONUS', itemName: '상여' }));
+    const leaveApi = createMockLeaveRateApi();
+    const toast = vi.fn();
+    act(() => root.render(<PayItemManager api={api} leaveRateApi={leaveApi} toast={toast} asOf="2099-03-01" />));
+    await flush();
+    act(() => button(host, '휴직 지급률').click());
+    await flush();
+    expect(host.textContent).toContain('등록된 휴직 지급률이 없어요');
+    act(() => button(host, '지급률 추가').click());
+    const dlg = document.querySelector('[aria-label="휴직 지급률 저장"]')!;
+    const codes = [...(field(dlg, '급여항목') as unknown as HTMLSelectElement).options].map((o) => o.value);
+    expect(codes.length).toBeGreaterThan(0);
+    expect(codes).not.toContain('BONUS'); // 원장 금액(INPUT) 제외
+    act(() => { setValue(field(dlg, '지급률'), '50'); setValue(field(dlg, '적용 시작일'), '2099-01-01'); });
+    await act(async () => { button(dlg, '저장').click(); });
+    await flush();
+    expect(toast).toHaveBeenCalledWith('휴직 지급률을 저장했어요');
+    expect(host.querySelector('[aria-label="휴직 지급률"]')!.textContent).toContain('질병휴직');
+    expect((await leaveApi.list()).rules[0]).toMatchObject({ leaveTypeCode: 'SICK', itemCode: codes[0], ratePct: 50 });
+
+    act(() => button(host, '지급률 추가').click());
+    const dlg2 = document.querySelector('[aria-label="휴직 지급률 저장"]')!;
+    act(() => { setValue(field(dlg2, '지급률'), '101'); });
+    await act(async () => { button(dlg2, '저장').click(); });
+    expect(dlg2.querySelector('[role="alert"]')?.textContent).toContain('0~100%');
+    act(() => { setValue(field(dlg2, '지급률'), '30'); setValue(field(dlg2, '적용 시작일'), '2099-06-01'); });
+    await act(async () => { button(dlg2, '저장').click(); });
+    await flush();
+    expect(dlg2.querySelector('[role="alert"]')?.textContent).toContain('겹치는');
+    // 육아휴직은 법정 휴직 안내
+    act(() => setValue(field(dlg2, '휴직 유형') as unknown as HTMLSelectElement, 'PARENTAL'));
+    expect(dlg2.textContent).toContain('회사가 추가로 주는');
+  });
+
+  it('쓰기 권한이 없으면 추가 버튼이 없다', async () => {
+    act(() => root.render(<PayItemManager api={createMockPayItemApi()} leaveRateApi={createMockLeaveRateApi()} toast={vi.fn()}
+      canWrite={false} canDelete={false} asOf="2099-03-01" />));
+    await flush();
+    act(() => button(host, '휴직 지급률').click());
+    await flush();
+    expect(button(host, '지급률 추가')).toBeUndefined();
   });
 });
 
