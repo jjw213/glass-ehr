@@ -426,6 +426,19 @@ public class PayEmpInfoService {
         if (reason != null) {
             throw PayrollInputException.conflict("단일세율 특례 요건(조세특례제한법 제18조의2제2항)에 맞지 않아요: " + reason);
         }
+        // 조세특례제한법 시행령 제16조의2제6항: 최초 적용할 근로 제공월의 다음 달 신청 기한 당일까지 허용한다.
+        LocalDate deadline;
+        try {
+            int day = legalRates.findEffective("INCOME_TAX_FOREIGN_FLAT_FILE_DAY", r.effectiveFrom())
+                    .orElseThrow(() -> PayrollInputException.conflict("단일세율 신청 기한 기준값이 없어요"))
+                    .rateValue().intValueExact();
+            deadline = YearMonth.from(r.effectiveFrom()).plusMonths(1).atDay(day);
+        } catch (LegalRateException | ArithmeticException | java.time.DateTimeException e) {
+            throw PayrollInputException.conflict("단일세율 신청 기한 기준값을 확인할 수 없어요");
+        }
+        if (r.appliedOn().isAfter(deadline)) {
+            throw PayrollInputException.badRequest("적용 시작월의 단일세율 신청서 제출 기한(" + deadline + ")을 넘겼어요");
+        }
         return new ForeignFlat(id, empId, kind, r.firstWorkDate(), r.reentryWorkDate(), r.appliedOn(), r.effectiveFrom(),
                 r.effectiveTo());
     }
