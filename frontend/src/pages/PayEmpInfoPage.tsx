@@ -45,9 +45,11 @@ const VIEWS = ['사원 목록', '급여표'] as const;
 type View = typeof VIEWS[number];
 const FILTER = ['전체', '정보가 빠진 사원만'] as const;
 type Filter = typeof FILTER[number];
-const TABS = ['임금', '고정 수당', '세금', '보험', '계좌', '퇴직급여'] as const;
+const TABS = ['임금', '고정 수당', '세금', '외국인 단일세율', '보험', '계좌', '퇴직급여'] as const;
 type Tab = typeof TABS[number];
-const TAB_KIND: Record<Exclude<Tab, '퇴직급여'>, Kind> = { 임금: 'wages', '고정 수당': 'fixed-items', 세금: 'tax-families', 보험: 'insurances', 계좌: 'accounts' };
+const TAB_KIND: Record<Exclude<Tab, '퇴직급여'>, Kind> = {
+  임금: 'wages', '고정 수당': 'fixed-items', 세금: 'tax-families', '외국인 단일세율': 'foreign-flats', 보험: 'insurances', 계좌: 'accounts',
+};
 /** 원문은 잠깐만 보이고 다시 가린다(주민등록번호 원문 보기와 같은 30초). */
 const REVEAL_MS = 30_000;
 const IMPORT_WORDING: ImportWording = {
@@ -63,6 +65,7 @@ const blank = (kind: Kind, day: string): SaveMap[Kind] => {
     case 'tax-families': return { ...p, familyCount: 1, childCount: 0, withholdingRatio: null };
     case 'insurances': return { ...p, insurance: 'NATIONAL_PENSION', status: 'ACQUIRED', baseAmount: null, eventDate: day, reason: null };
     case 'accounts': return { ...p, bankCode: '', accountNo: '', holderName: '' };
+    case 'foreign-flats': return { ...p, payKind: 'REGULAR', firstWorkDate: '', appliedOn: day };
   }
 };
 
@@ -319,6 +322,23 @@ function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asO
                 ))}
               </History>
             )}
+            {tab === '외국인 단일세율' && (
+              <>
+                <p className="muted sm" role="note">
+                  조세특례제한법 제18조의2의 외국인근로자 단일세율 적용신청서를 받은 정기 급여에만 써요. 세율과 적용 요건(근로 개시 시한·적용 기간)은
+                  법령 기준값으로 확인하고, 요건을 넘긴 달은 소득세를 계산하지 않고 경고로 알려요. 상여·기타 급여는 국세청 해석 확인 전이라 받지 않아요.
+                </p>
+                <History label="단일세율 신청 이력" head={['급여 구분', '국내 최초 근로일', '신청서 제출일', '적용 기간']} empty={d.foreignFlats.length === 0}>
+                  {d.foreignFlats.map((x) => (
+                    <tr key={x.id}>
+                      <td className="table__main">정기 급여</td><td data-label="국내 최초 근로일">{x.firstWorkDate}</td>
+                      <td data-label="신청서 제출일">{x.appliedOn}</td><td data-label="적용 기간">{period(x)}</td>
+                      {rowActions('foreign-flats', x, `단일세율 ${period(x)}`)}
+                    </tr>
+                  ))}
+                </History>
+              </>
+            )}
             {tab === '보험' && (
               <>
               <History label="보험 이력" head={['보험', '상태', '취득·상실일', '신고 기준 금액', '적용 기간']} empty={d.insurances.length === 0}>
@@ -427,6 +447,14 @@ function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asO
                 <Field label="계좌번호"><input className="input" autoComplete="off" inputMode="numeric" value={f.accountNo as string} onChange={(e) => set({ accountNo: e.target.value })} /></Field>
                 <Field label="예금주"><input className="input" maxLength={100} value={f.holderName as string} onChange={(e) => set({ holderName: e.target.value })} /></Field>
                 <p className="muted sm">계좌번호는 암호화해 저장하고 화면에는 뒤 4자리만 보여요.</p>
+              </>
+            )}
+            {editing.kind === 'foreign-flats' && (
+              <>
+                <Field label="급여 구분"><input className="input" value="정기 급여" readOnly /></Field>
+                <Field label="국내 최초 근로일"><DateField value={f.firstWorkDate as string} onChange={(v) => set({ firstWorkDate: v })} /></Field>
+                <Field label="적용신청서 제출일"><DateField value={f.appliedOn as string} onChange={(v) => set({ appliedOn: v })} /></Field>
+                <p className="muted sm">같은 급여 구분의 앞 신청은 새 적용 시작일 전날로 끝나요.</p>
               </>
             )}
             <Field label="적용 시작일"><DateField value={f.effectiveFrom as string} onChange={(v) => set({ effectiveFrom: v })} /></Field>

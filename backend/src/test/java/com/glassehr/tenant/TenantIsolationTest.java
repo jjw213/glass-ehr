@@ -1307,8 +1307,26 @@ class TenantIsolationTest {
                 Long.class, other, otherEmp);
         Long acctId = jdbc.queryForObject("SELECT account_id FROM pay_emp_account WHERE enter_cd = ? AND emp_id = ?",
                 Long.class, other, otherEmp);
+        // #570: 외국인근로자 단일세율 신청도 다른 고객사 것은 고치거나 지울 수 없다.
+        jdbc.update("INSERT INTO pay_emp_foreign_flat (enter_cd, emp_id, pay_kind, first_work_date, applied_on,"
+                + " effective_from, created_by) VALUES (?, ?, 'REGULAR', DATE '2098-01-01', DATE '2098-01-01',"
+                + " DATE '2098-01-01', ?)", other, otherEmp, otherId);
+        Long flatId = jdbc.queryForObject("SELECT foreign_flat_id FROM pay_emp_foreign_flat WHERE enter_cd = ?"
+                + " AND emp_id = ?", Long.class, other, otherEmp);
         try {
             Cookie t1 = session("T001", A, adminId);
+            mvc.perform(csrf(post("/api/pay-emp-info/" + otherEmp + "/foreign-flats")).cookie(t1)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"firstWorkDate\":\"2098-01-01\",\"appliedOn\":\"2098-01-01\",\"effectiveFrom\":\"2099-01-01\"}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(put("/api/pay-emp-info/foreign-flats/" + flatId)).cookie(t1)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"firstWorkDate\":\"2098-01-01\",\"appliedOn\":\"2098-01-01\",\"effectiveFrom\":\"2098-06-01\"}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(csrf(delete("/api/pay-emp-info/foreign-flats/" + flatId)).cookie(t1))
+                    .andExpect(status().isNotFound());
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_foreign_flat WHERE foreign_flat_id = ?"
+                    + " AND effective_from = DATE '2098-01-01'", Integer.class, flatId)).isEqualTo(1);
             assertThat(body(mvc.perform(get("/api/pay-emp-info").param("asOf", "2098-01-02").cookie(t1))
                     .andExpect(status().isOk()))).doesNotContain("IT 예금주");
             mvc.perform(get("/api/pay-emp-info/" + otherEmp).cookie(t1)).andExpect(status().isNotFound());
@@ -1338,6 +1356,7 @@ class TenantIsolationTest {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_account WHERE account_id = ?",
                     Integer.class, acctId)).isEqualTo(1);
         } finally {
+            jdbc.update("DELETE FROM pay_emp_foreign_flat WHERE enter_cd = ? AND emp_id = ?", other, otherEmp);
             jdbc.update("DELETE FROM pay_emp_account WHERE enter_cd = ? AND emp_id = ?", other, otherEmp);
             jdbc.update("DELETE FROM pay_emp_wage WHERE enter_cd = ? AND emp_id = ?", other, otherEmp);
         }
