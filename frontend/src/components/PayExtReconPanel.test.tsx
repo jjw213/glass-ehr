@@ -32,6 +32,37 @@ describe('PayExtReconPanel', () => {
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
+  it.each(['day', 'night'])('390px %s 부담별로 포함 여부를 모두 선택해야 회차와 금액을 전송한다', async (theme) => {
+    host.className = `theme ${theme}`;
+    host.style.width = '390px';
+    const api = createMockPayExtResultApi();
+    api.recon = async () => ({ ...recon, installments: [
+      { sourceId: 11, referenceNo: 'TEST', empId: 1, insurance: 'HEALTH', payer: 'EMPLOYEE', installmentNo: 1, amount: -1200 },
+      { sourceId: 12, referenceNo: 'TEST', empId: 1, insurance: 'HEALTH', payer: 'EMPLOYER', installmentNo: 1, amount: -1300 },
+    ] });
+    const onApply = vi.fn();
+    await act(async () => { root.render(<PayExtReconPanel api={api} runId={7} canWrite toast={() => {}} mode="EXTERNAL" onApply={onApply} />); });
+    await flush();
+    const apply = button(host, '선택한 묶음 반영')!;
+    const selects = host.querySelectorAll<HTMLSelectElement>('select[aria-label$="포함 여부"]');
+    expect(host.querySelector('.table-wrap .table--cards[aria-label="외부 보험 정산 회차"] .num')?.textContent).toBe('-1,200원');
+    expect(apply.disabled).toBe(true);
+    const choose = (index: number, value: string) => act(() => {
+      selects[index].value = value;
+      selects[index].dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    choose(0, 'yes');
+    expect(apply.disabled).toBe(true);
+    choose(1, 'no');
+    await act(async () => { apply.click(); });
+    expect(onApply).toHaveBeenCalledWith('EXTERNAL', 3, [
+      { sourceId: 11, installmentNo: 1, amount: -1200, included: true },
+      { sourceId: 12, installmentNo: 1, amount: -1300, included: false },
+    ]);
+    await act(async () => { button(host, '새로 고침')!.click(); });
+    expect(apply.disabled).toBe(true);
+  });
+
   it('차이 있는 것만 보기가 기본이고 허용 칸은 숨기지 않으며 한쪽에만 있는 사원을 표시한다', async () => {
     const api: PayExtResultApi = { ...createMockPayExtResultApi(), recon: async () => structuredClone(recon) };
     await act(async () => { root.render(<PayExtReconPanel api={api} runId={7} canWrite toast={() => {}} />); });

@@ -77,6 +77,7 @@ class LeaveSettlementTest {
                     var actual = LeaveSettlement.calculate(target, month, pay, List.of(leave), prior, history,
                             calculated, source, 1, (k, d) -> lookup(rates, d).apply(k), new ArrayList<>());
                     var employment = actual.rows().stream().filter(r -> code.equals(r.insurance())).findFirst().orElseThrow();
+                    assertThat(actual.appliedNotices()).as(id).doesNotContain(code);
                     assertThat(employment.employeeAmount()).as(id).isEqualTo(withholding);
                     assertThat(employment.employerAmount()).as(id).isEqualTo(Long.parseLong(f[11]));
                     assertThat(actual.movements()).isEmpty();

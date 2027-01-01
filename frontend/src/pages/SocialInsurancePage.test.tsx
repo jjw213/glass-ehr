@@ -208,6 +208,21 @@ describe('4대보험 관리 화면', () => {
     expect(host.textContent).toContain('2026-12 고지 금액이 없어요');
   });
 
+  it('발생월별 정산 회차와 잔액을 조회하고 읽기 전용 계정에 업로드를 숨긴다', async () => {
+    const api = createMockSocialInsuranceApi();
+    vi.spyOn(api, 'adjustments').mockResolvedValue([{ id: 1, ref: 'TEST-1', kind: 'ANNUAL',
+      empId: 2, name: '가상사원', empNo: 'TEST', insurance: 'HEALTH', payer: 'EMPLOYEE',
+      start: '2025-01-01', end: '2025-12-31', amount: 3200, plan: '2026-04:N2000|2026-05:1200',
+      month: '202604', runId: 5, installment: 1, applied: 2000, included: 2000, balance: 1200 }]);
+    await act(async () => { root.render(<SocialInsuranceManager api={api} toast={vi.fn()} canWrite={false} canDelete={false} today="2026-04-15" />); });
+    await act(async () => { button(host, '추징·환급').click(); });
+    expect(api.adjustments).toHaveBeenCalledWith('2026-04');
+    expect(host.textContent).toContain('2026-04 #5');
+    expect(host.textContent).toContain('1/2');
+    expect(host.querySelector('[data-label="반영 후 잔액"]')?.textContent).toBe('1,200원');
+    expect(button(host, '정산 파일 올리기')).toBeUndefined();
+  });
+
   it('귀속월을 바꾸면 조회 중과 실패 후에 이전 내역과 삭제 버튼을 숨긴다', async () => {
     const api = createMockSocialInsuranceApi();
     await act(async () => { root.render(<SocialInsuranceManager api={api} toast={vi.fn()} canWrite canDelete today="2026-12-15" />); });
