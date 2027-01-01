@@ -59,4 +59,22 @@ class DeductionCarryTest {
         assertThat(rows).extracting(PayCalcStore.DeductRow::amount).containsExactly(50L, 20L);
         assertThat(moves).extracting(DeductionCarry.Movement::applied).containsExactly(0L, 50L, 20L);
     }
+
+    @Test
+    void adjustedDeductionRecoversWithinAdjustedAmount() {
+        // 담당자가 최종 공제액을 12,000원으로 조정: 이월 회수 5,000원은 그 안에서 세고 더하지 않는다.
+        var current = List.of(new PayCalcStore.DeductRow(7, "A", "A", 12_000, "담당자 조정", List.of()));
+        var rules = Map.of("A", rule("A", 1));
+        var moves = new ArrayList<DeductionCarry.Movement>();
+        var debt = new DeductionCarry.Debt(7, 1, "1", day, "A", "A", 5_000, 0, 1, 5_000);
+        var rows = DeductionCarry.recover(100_000, current, List.of(debt), rules, java.util.Set.of("A"), moves::add);
+        assertThat(rows.get(0).amount()).isEqualTo(12_000);
+        assertThat(moves.get(0).applied()).isEqualTo(5_000);
+
+        // 조정액이 이월 잔액보다 작으면 조정액까지만 회수하고 나머지는 남긴다.
+        var small = List.of(new PayCalcStore.DeductRow(7, "A", "A", 3_000, "담당자 조정", List.of()));
+        rows = DeductionCarry.recover(100_000, small, List.of(debt), rules, java.util.Set.of("A"), moves::add);
+        assertThat(rows.get(0).amount()).isEqualTo(3_000);
+        assertThat(moves.get(1).applied()).isEqualTo(3_000);
+    }
 }

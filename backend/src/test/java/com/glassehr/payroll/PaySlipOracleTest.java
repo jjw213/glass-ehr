@@ -155,6 +155,11 @@ class PaySlipOracleTest {
         store.syncRegularStage(ENTER, month, "INPUT", "it-pay");
         assertThat(calc.carryBalances(ENTER, next)).isEmpty();
         assertThat(calc.debts(ENTER, month.plusMonths(1)).get(0).balance()).isEqualTo(101);
+
+        // 결과를 지워도(조정 무효화) 계산 버전은 pay_run 에 남아 다음 계산이 1로 돌아가지 않는다.
+        long v = calc.nextVersion(ENTER, next);
+        calc.deleteRun(ENTER, next);
+        assertThat(calc.nextVersion(ENTER, next)).isEqualTo(v + 1);
     }
 
     @Test

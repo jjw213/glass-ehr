@@ -139,11 +139,17 @@ public class PayCalcStore {
     public record WarningRow(long empId, int seq, String itemCode, String warnCode, String message) {
     }
 
-    /** 다음 계산 버전(차수 안에서 1, 2, …). */
+    /**
+     * 다음 계산 버전(차수 안에서 1, 2, …)을 정하고 pay_run.calc_version 에 남긴다. 조정으로 결과를 지워도(무효화) 버전이
+     * 1로 돌아가지 않아, 오래된 화면의 버전 검사(공제 이월 등)가 새 결과에 통과하지 않는다. 호출자는 차수 잠금을 쥐고 있다.
+     */
     public long nextVersion(String enterCd, long runId) {
-        Long v = jdbc.queryForObject("SELECT NVL(MAX(calc_version), 0) + 1 FROM pay_result WHERE enter_cd = ?"
-                + " AND run_id = ?", Long.class, enterCd, runId);
-        return v == null ? 1L : v;
+        Long v = jdbc.queryForObject("SELECT GREATEST(NVL((SELECT MAX(calc_version) FROM pay_result WHERE enter_cd = ?"
+                + " AND run_id = ?), 0), NVL((SELECT calc_version FROM pay_run WHERE enter_cd = ? AND run_id = ?), 0)) + 1"
+                + " FROM dual", Long.class, enterCd, runId, enterCd, runId);
+        long next = v == null ? 1L : v;
+        jdbc.update("UPDATE pay_run SET calc_version = ? WHERE enter_cd = ? AND run_id = ?", next, enterCd, runId);
+        return next;
     }
 
     /** 이전 결과를 지운다(항목·경고는 ON DELETE CASCADE). */

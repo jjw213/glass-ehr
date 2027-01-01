@@ -287,6 +287,7 @@ public class PayCalcService {
     /**
      * 조정이 바뀌면 같은 트랜잭션에서 이 차수 계산 결과를 지우고(휴직 정산 이동은 FK CASCADE), CALCULATED 면 급여 월·정기 차수를
      * INPUT 으로 되돌린다(설계 5.1 계산 무효화). 결과가 없으면 진행 검사(hasResults)가 다시 계산하기 전 확정을 막는다.
+     * 마지막 계산 버전은 pay_run.calc_version 에 남아(nextVersion) 다음 계산이 버전을 1로 되돌리지 않는다.
      */
     private void invalidateResults(String enterCd, Run run, String actor) {
         if ("CALCULATED".equals(run.stage())) {
@@ -722,8 +723,11 @@ public class PayCalcService {
                         - deductRows.stream().mapToLong(PayCalcStore.DeductRow::amount).sum();
                 var allowed = new HashMap<>(carryRules);
                 decisions.forEach((code, decision) -> { if (decision.excluded()) allowed.remove(code); });
+                // 조정한 공제는 최종 공제액이 조정액이 되도록 이월 회수분을 조정액 안에서 센다.
+                Set<String> adjusted = adj.keySet().stream().filter(code -> !TAX_NAMES.containsKey(code))
+                        .collect(Collectors.toSet());
                 deductRows = DeductionCarry.recover(carry ? 0 : available, deductRows, debts.get(t.empId()), allowed,
-                        m -> store.recover(enterCd, runId, m));
+                        adjusted, m -> store.recover(enterCd, runId, m));
             }
             store.insertDeductions(enterCd, runId, deductRows);
             PayRunJobs.progress(++processed, targets.size());
