@@ -872,8 +872,8 @@ public class PayCalcService {
             // 조세특례제한법 제18조의2제3항: 비과세를 배제해 이 달 비과세(소급분 제외)를 과세표준에 더한다. 시행령 제16조의2제5항의
             // 비과세 유지분(소득세법 시행령 제17조의4제1호 사택 제공 이익)은 비과세 종류 사전에 없어 급여 줄에 나오지 않는다.
             // 사용자 부담 건강·고용보험료(소득세법 제12조제3호 비과세, 국세청 외국인 연말정산 문답 4)는 보험료 계산 뒤에 더한다.
-            long flatPay = flat == null ? 0
-                    : monthTaxable + r.nontax() - (empRetro == null || retroItems == null ? 0 : Math.min(empRetro.nontax(), r.nontax()));
+            long retroNontax = empRetro == null || retroItems == null ? 0 : Math.min(empRetro.nontax(), r.nontax());
+            long flatPay = flat == null ? 0 : monthTaxable + r.nontax() - retroNontax;
             IncomeTaxCalculator.Tax tax = null;
             if (flat == null) {
                 tax = finishTax(incomeTax(taxCtx, families.get(t.empId()), monthTaxable, taxWarnings), empRetro, adj, taxWarnings);
@@ -926,9 +926,14 @@ public class PayCalcService {
                         t.retireDate() != null && !t.retireDate().isAfter(month.atEndOfMonth()),
                         appliedNotices, insRows, taxWarnings);
             }
+            Long reportTaxable = null;
             if (flat != null) {
-                tax = finishTax(foreignFlatTax(taxCtx, flatCtx, flat, day, flatPay + flatEmployerPremium(insRows), taxWarnings),
-                        empRetro, adj, taxWarnings);
+                long base = flatPay + flatEmployerPremium(insRows);
+                var flatTax = foreignFlatTax(taxCtx, flatCtx, flat, day, base, taxWarnings);
+                // 조세특례제한법 제18조의2제3항: 당월 특례 과세표준에 소급분은 원래 과세 구분대로 합산한다.
+                // 세액 수기 조정만으로 보류된 특례를 적용하지 않는다.
+                if (flatTax != null) reportTaxable = base + retroTaxable;
+                tax = finishTax(flatTax, empRetro, adj, taxWarnings);
             }
             if (!usedOverrides.isEmpty()) {
                 taxWarnings.add(new PayCalcEngine.Warning(null, "RATE_OVERRIDE_USED", "법령 데이터가 없어 회사 임시 기준값으로 계산했어요: "
@@ -951,6 +956,9 @@ public class PayCalcService {
                 r = new PayCalcEngine.Result(r.empId(), r.lines(), all, r.gross(), r.taxable(), r.nontax());
             }
             store.insert(enterCd, runId, r, lineKinds, tax, version, user.loginId());
+            if (reportTaxable != null) {
+                store.saveReportAmounts(enterCd, runId, r.empId(), reportTaxable, retroNontax);
+            }
             store.insertInsurances(enterCd, runId, insRows);
             if (!postings.isEmpty()) store.insertAdjustments(enterCd, runId, postings);
             if (!movements.isEmpty()) store.insertMovements(enterCd, runId, movements);

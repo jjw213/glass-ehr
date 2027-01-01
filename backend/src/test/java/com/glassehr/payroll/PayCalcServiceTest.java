@@ -125,6 +125,39 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 단일세율은_당월_비과세와_사용자부담분을_신고에만_더하고_소급분은_구분을_유지한다() {
+        var first = LocalDate.of(2024, 1, 1);
+        when(empInfo.foreignFlats(ENTER, null)).thenReturn(List.of(
+                new PayEmpInfoStore.ForeignFlat(1, 10L, "REGULAR", first, null, first, first, null)));
+        when(legalRates.firstEffectiveFrom(IncomeTaxCalculator.FLAT_MAX_YEARS_KEY))
+                .thenReturn(Optional.of(ForeignFlatTaxFixtureTest.PERIOD_FROM));
+        when(settings.value(ENTER, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, DAY)).thenReturn(1);
+        when(notices.byEmployee(ENTER, MONTH)).thenReturn(Map.of(10L, Map.of(
+                "HEALTH", new long[]{400, 410}, "EMPLOYMENT", new long[]{200, 230})));
+        when(items.list(ENTER)).thenReturn(List.of(item("BASE", "WAGE", null, true, true),
+                new PayItemStore.Row(2, "A", "수당", "PAY", "NONTAX", "K", false, false, false, true,
+                        first, null, "INPUT", null, null, false),
+                item("RT", "INPUT", null, false, false), item("RN", "INPUT", null, false, false)));
+        when(items.nontaxKind("K")).thenReturn(Optional.of(
+                new PayItemStore.NontaxKind("K", "수당", "테스트", null, null)));
+        PayRetroStore retro = mock(PayRetroStore.class);
+        service.setRetroStore(retro);
+        when(retro.forRun(ENTER, 1L)).thenReturn(Map.of(10L, new PayRetroStore.RunRetro(30_000, 20_000, 0, 0)));
+        when(retro.setting(ENTER)).thenReturn(Optional.of(new PayRetroStore.Setting("RT", "RN")));
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of(
+                ledger(200L, "A", 100_000L, null, "MANUAL"),
+                ledger(201L, "RT", 30_000L, null, "RETRO"), ledger(202L, "RN", 20_000L, null, "RETRO")));
+
+        service.calculate(user, 1L);
+
+        var result = saved();
+        assertThat(result.taxable()).isEqualTo(2_508_000L + 30_000);
+        assertThat(result.nontax()).isEqualTo(120_000);
+        assertThat(result.gross()).isEqualTo(2_658_000);
+        verify(store).saveReportAmounts(ENTER, 1L, 10L, 2_508_000L + 100_000 + 410 + 230 + 30_000, 20_000);
+    }
+
+    @Test
     void 작업은_계산_결과를_저장한_인원만_센다() {
         PayRunService stages = mock(PayRunService.class);
         when(stages.lockRun(ENTER, 1L)).thenAnswer(inv -> runs.find(ENTER, 1L).orElseThrow());

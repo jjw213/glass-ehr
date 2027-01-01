@@ -1108,6 +1108,10 @@ public class OracleItSchemaConfig {
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_SPS_STMT'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V175__pay_sps_stmt.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'PAY_RESULT'"
+                + " AND column_name = 'REPORT_TAXABLE'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V176__pay_report_amounts.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

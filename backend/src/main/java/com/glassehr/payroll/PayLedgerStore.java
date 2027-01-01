@@ -87,6 +87,14 @@ public class PayLedgerStore {
                    AND EXISTS (SELECT 1 FROM pay_result_warning w WHERE w.enter_cd = e.enter_cd
                        AND w.run_id = e.run_id AND w.emp_id = e.emp_id AND w.warn_code = 'UNPAID_LEAVE_MONTH')
                 """, enterCd, h.runId(), h.confirmNo());
+        // 재계산·신청 변경 뒤에도 각 확정본의 신고 금액을 그대로 재현한다.
+        jdbc.update("""
+                MERGE INTO pay_ledger_emp e
+                USING (SELECT enter_cd, run_id, emp_id, report_taxable, report_nontax FROM pay_result
+                        WHERE enter_cd = ? AND run_id = ? AND report_taxable IS NOT NULL) p
+                   ON (e.enter_cd = p.enter_cd AND e.run_id = p.run_id AND e.emp_id = p.emp_id AND e.confirm_no = ?)
+                WHEN MATCHED THEN UPDATE SET e.report_taxable = p.report_taxable, e.report_nontax = p.report_nontax
+                """, enterCd, h.runId(), h.confirmNo());
         Map<Long, Integer> seq = new HashMap<>();
         for (Line l : lines) {
             int s = seq.merge(l.empId(), 1, Integer::sum) - 1;

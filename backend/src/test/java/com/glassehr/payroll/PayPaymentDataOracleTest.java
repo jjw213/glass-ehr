@@ -70,6 +70,27 @@ class PayPaymentDataOracleTest {
     }
 
     @Test
+    void 신고는_확정_당시_특례_금액을_읽고_재확정하면_새_금액을_쓴다() {
+        long id = run(ENTER, 1, "REGULAR", "CONFIRMED", "INTERNAL", "2099-03-25");
+        jdbc.update("INSERT INTO pay_run_target (enter_cd, run_id, emp_id, hire_date)"
+                + " VALUES (?, ?, ?, DATE '1903-01-01')", ENTER, id, empId);
+        var calc = new PayCalcStore(jdbc);
+        calc.insert(ENTER, id, new PayCalcEngine.Result(empId, List.of(), List.of(), 1000, 900, 100),
+                List.of(), null, 1, "it");
+        calc.saveReportAmounts(ENTER, id, empId, 1050, 0);
+        confirm(ENTER, id, 1, 1000, 30, "2099-03-25");
+        calc.saveReportAmounts(ENTER, id, empId, 1080, 0);
+
+        Payment p = store.payments(ENTER, Basis.PAY_MONTH, "209903", "209903", null).get(0);
+        assertThat(p.gross()).isEqualTo(1050);
+        assertThat(p.taxable()).isEqualTo(1050);
+        assertThat(p.nontax()).isZero();
+        confirm(ENTER, id, 2, 1000, 30, "2099-03-25");
+        assertThat(store.payments(ENTER, Basis.PAY_MONTH, "209903", "209903", null))
+                .extracting(Payment::taxable).containsExactly(1080L);
+    }
+
+    @Test
     void 확정본_한_벌만_복수_차수에서_중복_누락없이() {
         long regular = run(ENTER, 1, "REGULAR", "PAID", "INTERNAL", "2099-03-25");
         confirm(ENTER, regular, 1, 1_000, 30, "2099-03-25");
