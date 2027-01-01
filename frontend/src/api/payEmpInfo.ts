@@ -24,7 +24,14 @@ export const MISSING_LABEL: Record<Missing, string> = { WAGE: '임금', ACCOUNT:
 
 /** 적용 기간. effectiveTo 는 마지막 날(포함), null 이면 계속. 날짜는 YYYY-MM-DD. */
 interface Period { effectiveFrom: string; effectiveTo: string | null }
-export interface Wage extends Period { id: number; empId: number; wageType: WageType; amount: number; reason: string | null; sourceRef: string | null }
+/**
+ * followTable(#513)이면 급여 계산이 그 달 유효한 급여표 버전의 jobGradeCode·step 금액을 쓰고 amount 는 저장 당시 급여표 금액(참고)이다.
+ * 아니면(기본) 개인 임금 이력 amount 가 우선이다.
+ */
+export interface Wage extends Period {
+  id: number; empId: number; wageType: WageType; amount: number; reason: string | null; sourceRef: string | null;
+  followTable?: boolean; jobGradeCode?: string | null; step?: number | null;
+}
 export interface FixedItem extends Period { id: number; empId: number; itemCode: string; amount: number }
 export interface TaxFamily extends Period { id: number; empId: number; familyCount: number; childCount: number; withholdingRatio: number | null }
 export interface Insurance extends Period {
@@ -78,7 +85,11 @@ export function validateSave<K extends Kind>(kind: K, r: SaveMap[K]): string | n
   switch (kind) {
     case 'wages': {
       const w = r as WageSave;
-      if (!amountOk(w.amount)) return '임금 금액은 0 이상 원 단위 정수로 넣어 주세요';
+      if (w.followTable) {
+        // 급여표 따름(#513): 금액은 서버가 적용 시작일의 급여표에서 읽는다
+        if (!w.jobGradeCode) return '급여표 따름은 직급을 골라 주세요';
+        if (w.step == null || !Number.isInteger(w.step) || w.step < 1 || w.step > 999) return '호봉은 1~999 사이 정수로 넣어 주세요';
+      } else if (!amountOk(w.amount)) return '임금 금액은 0 이상 원 단위 정수로 넣어 주세요';
       break;
     }
     case 'fixed-items': {
