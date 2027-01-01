@@ -4,7 +4,7 @@ import java.util.List;
 
 /**
  * 모듈(대메뉴) 아래 하위 옵션 목록(#283). 키는 {@code 부모모듈.옵션} 형식이고 부모 모듈은 점 앞부분이다.
- * 값은 프론트 {@code frontend/src/nav.ts} 의 {@code MODULE_OPTIONS} 와 V160 {@code ck_tenant_module_option_key} 와 같다
+ * 값은 프론트 {@code frontend/src/nav.ts} 의 {@code MODULE_OPTIONS} 와 V171 {@code ck_tenant_module_option_key} 와 같다
  * (TenantModuleOptionsTest 가 셋이 같은지 본다). 부모 모듈이 꺼지면 옵션도 꺼진 것으로 본다(DbTenantModuleResolver).
  */
 public final class TenantModuleOptions {
@@ -14,8 +14,15 @@ public final class TenantModuleOptions {
 
     public static final String BANK_TRANSFER = "payroll.bank_transfer";
 
+    /** 원천세 신고(#554). 간이지급명세서와 따로 켠다(docs/withholding-design.md 4장). */
+    public static final String WITHHOLDING_TAX = "payroll.withholding_tax";
+
+    /** 근로소득 간이지급명세서(#554). */
+    public static final String SIMPLE_PAY_STMT = "payroll.simple_pay_stmt";
+
     /** 모든 옵션. */
-    public static final List<String> ALL = List.of(ATTENDANCE_DEMO_OPTION, BANK_TRANSFER);
+    public static final List<String> ALL = List.of(ATTENDANCE_DEMO_OPTION, BANK_TRANSFER, WITHHOLDING_TAX,
+            SIMPLE_PAY_STMT);
 
     private TenantModuleOptions() {
     }

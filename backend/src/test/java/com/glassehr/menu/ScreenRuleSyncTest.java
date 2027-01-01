@@ -27,7 +27,7 @@ class ScreenRuleSyncTest {
     private static final String ATTENDANCE_CLOSING_MENU = "ATTENDANCE_CLOSE,ATTENDANCE_CLOSE_REVERT,EMP_READ_ALL";
     /** V098 다음에 코드에 더한 화면. 기존 법인 행은 그 화면의 마이그레이션이 넣는다(leaveGrants = V111). */
     private static final List<String> ADDED_AFTER_V098 = List.of("leaveGrants", "payItems", "payEmpInfo", "payRuns", "socialInsurance",
-            "appUsers");
+            "withholdingTax", "simplePayStmt", "appUsers");
 
     private static String sorted(String csv) {
         return String.join(",", new TreeSet<>(Arrays.stream(csv.split(",")).map(String::strip)
@@ -137,6 +137,21 @@ class ScreenRuleSyncTest {
         String sql = new ClassPathResource("db/oracle/V133__app_user_admin.sql").getContentAsString(StandardCharsets.UTF_8);
         assertThat(sql).contains("p.perm_code = 'ROLE_MANAGE'").contains("'appUsers', 'Y', 'Y', 'Y'")
                 .contains("g.icon_key = 'system'").contains("'APP_USER'");
+    }
+
+    /** V171(#554): 원천세·간이지급명세서 화면 권한은 PAYROLL_CLOSE 역할에만, 급여관리 대메뉴 끝. */
+    @Test
+    void V171_원천세_간이지급_화면_권한은_카탈로그_규칙과_같다() throws IOException {
+        String sql = new ClassPathResource("db/oracle/V171__pay_payment_data.sql").getContentAsString(StandardCharsets.UTF_8);
+        for (String id : List.of("withholdingTax", "simplePayStmt")) {
+            ScreenDef s = ScreenCatalog.find(id).orElseThrow();
+            assertThat(s.rule().rolesCsv()).isEmpty();
+            assertThat(s.rule().permsCsv()).isEqualTo("PAYROLL_CLOSE");
+            assertThat(s.rule().writePerm()).isNull();
+            assertThat(sql).contains("'" + id + "'");
+        }
+        assertThat(sql).contains("p.perm_code = 'PAYROLL_CLOSE'").contains("s.screen_id, 'Y', 'Y', 'Y'")
+                .contains("g.icon_key = 'payroll'");
     }
 
     private static String dash(String v) {

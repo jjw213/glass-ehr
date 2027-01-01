@@ -53,8 +53,8 @@ class TenantModuleOptionsTest {
     }
 
     @Test
-    void 서버_목록은_V160_CHECK_와_같고_부모는_끌_수_있는_모듈이다() throws IOException {
-        String sql = new ClassPathResource("db/oracle/V160__pay_transfer.sql").getContentAsString(StandardCharsets.UTF_8);
+    void 서버_목록은_V171_CHECK_와_같고_부모는_끌_수_있는_모듈이다() throws IOException {
+        String sql = new ClassPathResource("db/oracle/V171__pay_payment_data.sql").getContentAsString(StandardCharsets.UTF_8);
         Matcher keys = Pattern.compile("ck_tenant_module_option_key CHECK \\(option_key IN\\s*\\(([^)]+)\\)").matcher(sql);
         assertThat(keys.find()).isTrue();
         assertThat(all(Pattern.compile("'([a-z_.]+)'"), keys.group(1))).containsExactlyElementsOf(TenantModuleOptions.ALL);
