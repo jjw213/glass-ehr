@@ -84,13 +84,17 @@ public class PayPaymentDataStore {
     }
 
     /** 조회 끝 월까지의 귀속분 가운데 아직 지급 단계(PAID)가 아닌 확정 차수. 기간 밖 미지급 귀속분 점검용. */
-    public List<RunRef> unpaidUpTo(String enterCd, String toMonth) {
+    public List<RunRef> unpaidUpTo(String enterCd, String toMonth, String siteCode) {
+        Object[] args = siteCode == null ? new Object[] {enterCd, toMonth} : new Object[] {enterCd, toMonth, siteCode};
         return jdbc.query("SELECT r.run_id, c.run_name, c.pay_month, c.pay_date, r.stage FROM pay_run r"
                 + " JOIN pay_ledger_confirm c ON c.enter_cd = r.enter_cd AND c.run_id = r.run_id"
                 + "  AND c.confirm_no = (SELECT MAX(x.confirm_no) FROM pay_ledger_confirm x"
                 + "   WHERE x.enter_cd = r.enter_cd AND x.run_id = r.run_id)"
                 + " WHERE r.enter_cd = ? AND r.stage = 'CONFIRMED' AND c.pay_month <= ?"
-                + " ORDER BY c.pay_month, r.run_id", PayPaymentDataStore::runRef, enterCd, toMonth);
+                + (siteCode == null ? "" : " AND EXISTS (SELECT 1 FROM pay_ledger_emp e"
+                        + " WHERE e.enter_cd = c.enter_cd AND e.run_id = c.run_id"
+                        + " AND e.confirm_no = c.confirm_no AND e.site_code = ?)")
+                + " ORDER BY c.pay_month, r.run_id", PayPaymentDataStore::runRef, args);
     }
 
     // ---- 지급자 매핑 ----

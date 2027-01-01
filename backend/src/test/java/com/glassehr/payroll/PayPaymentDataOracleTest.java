@@ -102,9 +102,22 @@ class PayPaymentDataOracleTest {
         assertThat(store.payments(ENTER, Basis.PAY_MONTH, "209903", "209903", "S02")).isEmpty();
         assertThat(store.missingConfirm(ENTER, Basis.PAY_MONTH, "209903", "209903"))
                 .extracting(PayPaymentDataStore.RunRef::runId).containsExactly(missing);
-        assertThat(store.unpaidUpTo(ENTER, "209903")).extracting(PayPaymentDataStore.RunRef::runId)
+        assertThat(store.unpaidUpTo(ENTER, "209903", null)).extracting(PayPaymentDataStore.RunRef::runId)
                 .containsExactly(external);
         assertThat(store.payments("ZZNONE", Basis.PAY_MONTH, "209903", "209903", null)).isEmpty();
+    }
+
+    @Test
+    void 미지급은_지급일이_기간_밖이어도_최신_확정본의_사업장만_검토한다() {
+        long id = run(ENTER, 1, "REGULAR", "CONFIRMED", "INTERNAL", "2099-04-05");
+        confirm(ENTER, id, 1, 1_000, 30, "2099-04-05");
+        confirm(ENTER, id, 2, 1_200, 40, "2099-04-05");
+        jdbc.update("UPDATE pay_ledger_emp SET site_code = 'S02' WHERE enter_cd = ? AND run_id = ? AND confirm_no = 2",
+                ENTER, id);
+
+        assertThat(store.unpaidUpTo(ENTER, "209903", "S01")).isEmpty();
+        assertThat(store.unpaidUpTo(ENTER, "209903", "S02")).extracting(PayPaymentDataStore.RunRef::runId)
+                .containsExactly(id);
     }
 
     private PayerMap map(String site, LocalDate from, LocalDate to) {

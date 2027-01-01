@@ -6,18 +6,23 @@ import {
   type PayPaymentDataApi, type PayerMap, type PayerMapSave, type PaymentBasis, type PaymentView, type Site,
 } from '../api/payPaymentData';
 import { seoulToday } from '../api/employees';
+import { withholdingReportApi, type WithholdingReportApi } from '../api/withholdingReport';
+import { CycleGrantsTab, ReportsTab } from './WithholdingReportTabs';
+import { simplePayStmtApi, type SimplePayStmtApi } from '../api/simplePayStmt';
+import { StatementsTab } from './SimplePayStmtTabs';
 import { canManagePayrollInputs, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 
 /**
  * 급여관리 > 원천세 신고 / 간이지급명세서 (#554). 두 메뉴가 같은 확정 급여 지급 자료와 사업장 ↔ 지급자(원천징수의무자)·제출자·납세지
  * 매핑을 본다. 각각 다른 급여 하위 옵션(payroll.withholding_tax / payroll.simple_pay_stmt)과 화면 권한으로 열리고, 서버가 다시 막는다.
- * 신고서 작성·마감·제출 파일은 후속 이슈(docs/withholding-design.md 5장 3·4번)라 여기에는 없다.
+ * 원천세 신고 메뉴에는 원천징수이행상황신고서(작성·검증·마감·수정 신고)와 반기 승인 탭이 더 붙는다(#555). 간이지급명세서 메뉴에는 근로소득 명세서(검증·마감·재생성) 탭이 붙는다(#556).
+ * 공식 서식·제출 파일은 후속 이슈.
  */
 export type PaymentScreen = 'withholdingTax' | 'simplePayStmt';
-const SCREEN: Record<PaymentScreen, { title: string; api: PayPaymentDataApi }> = {
-  withholdingTax: { title: '원천세 신고', api: payPaymentDataApiAt('/withholding-tax') },
-  simplePayStmt: { title: '간이지급명세서', api: payPaymentDataApiAt('/simple-pay-stmt') },
+const SCREEN: Record<PaymentScreen, { title: string; api: PayPaymentDataApi; report?: WithholdingReportApi; stmt?: SimplePayStmtApi }> = {
+  withholdingTax: { title: '원천세 신고', api: payPaymentDataApiAt('/withholding-tax'), report: withholdingReportApi },
+  simplePayStmt: { title: '간이지급명세서', api: payPaymentDataApiAt('/simple-pay-stmt'), stmt: simplePayStmtApi },
 };
 
 export function PayPaymentDataPage({ screen }: { screen: PaymentScreen }) {
@@ -35,26 +40,33 @@ export function PayPaymentDataPage({ screen }: { screen: PaymentScreen }) {
       </>
     );
   }
-  return <PayPaymentDataManager title={s.title} api={s.api} toast={toast} onLedger={() => go('payRuns')}
+  return <PayPaymentDataManager title={s.title} api={s.api} report={s.report} stmt={s.stmt} toast={toast} onLedger={() => go('payRuns')}
     canWrite={canScreen(me.screens, screen, 'WRITE')} canDelete={canScreen(me.screens, screen, 'DELETE')} />;
 }
 
 const TABS = ['지급 자료', '지급자 매핑'] as const;
-type Tab = typeof TABS[number];
+const REPORT_TABS = ['지급 자료', '지급자 매핑', '신고서', '반기 승인'] as const;
+const STMT_TABS = ['지급 자료', '지급자 매핑', '명세서'] as const;
+type Tab = typeof REPORT_TABS[number] | typeof STMT_TABS[number];
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const tax = (n: number | null) => (n == null ? '확인 필요' : won(n));
 
-export function PayPaymentDataManager({ title, api, toast, onLedger, canWrite, canDelete, today = seoulToday() }: {
-  title: string; api: PayPaymentDataApi; toast: (text: string) => void; onLedger: () => void; canWrite: boolean; canDelete: boolean; today?: string;
+export function PayPaymentDataManager({ title, api, report, stmt, toast, onLedger, canWrite, canDelete, today = seoulToday() }: {
+  title: string; api: PayPaymentDataApi; report?: WithholdingReportApi; stmt?: SimplePayStmtApi; toast: (text: string) => void; onLedger: () => void;
+  canWrite: boolean; canDelete: boolean; today?: string;
 }) {
   const [tab, setTab] = useState<Tab>('지급 자료');
+  const options: readonly Tab[] = report ? REPORT_TABS : stmt ? STMT_TABS : TABS;
   return (
     <>
       <PageHead title={title} sub="확정된 급여대장의 지급 건과 사업장별 지급자(원천징수의무자)·제출자 매핑을 확인해요" />
       <Card i={1}>
-        <CardHead title={<Segmented small options={TABS} value={tab} onChange={setTab} label={`${title} 탭`} />} />
+        <CardHead title={<Segmented<Tab> small scroll={!!report || !!stmt} options={options} value={tab} onChange={setTab} label={`${title} 탭`} />} />
         {tab === '지급 자료' ? <PaymentsTab api={api} onLedger={onLedger} today={today} />
-          : <MapsTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />}
+          : tab === '지급자 매핑' ? <MapsTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
+            : stmt && tab === '명세서' ? <StatementsTab api={stmt} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
+            : report && tab === '신고서' ? <ReportsTab api={report} sites={api.sites} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
+              : report ? <CycleGrantsTab api={report} sites={api.sites} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} /> : null}
       </Card>
     </>
   );
