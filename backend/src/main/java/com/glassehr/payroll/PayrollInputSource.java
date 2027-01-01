@@ -13,7 +13,9 @@ public enum PayrollInputSource {
     /** 수기 입력(source_ref = 원래 귀속월 YYYYMM, 그 달 값이면 귀속월과 같고 마감 뒤 소급 조정이면 앞 달). 근거 필수 */
     MANUAL,
     /** 업로드 파일(후속). 근거 필수 */
-    FILE;
+    FILE,
+    /** 임금 인상 소급 재산정 반영(#511, V167, source_ref = 원래 귀속월 YYYYMM). 항목별 내역은 pay_retro_item */
+    RETRO;
 
     public static final String FORM_REF_PREFIX = "FORM:";
 

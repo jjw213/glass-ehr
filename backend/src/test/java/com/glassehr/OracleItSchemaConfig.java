@@ -1080,6 +1080,9 @@ public class OracleItSchemaConfig {
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_INS_ADJUSTMENT'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V166__insurance_adjustment.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RETRO_BATCH'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V167__pay_retro.sql")).execute(dataSource);
+        }
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name='FORM_REQUEST'"
                 + " AND column_name='ACCOUNT_NO_ENC'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V168__form_pay_account.sql")).execute(dataSource);

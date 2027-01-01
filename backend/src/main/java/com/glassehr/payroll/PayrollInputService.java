@@ -124,6 +124,11 @@ public class PayrollInputService {
 
     @Transactional
     public Row cancel(AuthUser user, long inputId, CancelRequest req) {
+        Row row = store.find(user.enterCd(), inputId)
+                .orElseThrow(() -> PayrollInputException.notFound("급여 입력 행을 찾을 수 없어요"));
+        if (PayrollInputSource.RETRO.name().equals(row.sourceType())) {
+            throw PayrollInputException.conflict("소급 원장 행은 개별 취소할 수 없어요. 소급 반영 내역에서 해당 반영 건을 취소해 주세요");
+        }
         return writer.cancel(user.enterCd(), inputId, req == null ? null : req.reason(), user.loginId());
     }
 

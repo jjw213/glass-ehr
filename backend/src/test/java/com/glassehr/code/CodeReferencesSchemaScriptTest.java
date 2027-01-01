@@ -59,6 +59,8 @@ class CodeReferencesSchemaScriptTest {
             "pay_ledger_emp.site_code", "pay_ledger_line.item_code",
             // 외부 급여 결과(V155, #423): 외부 파일의 항목 열 이름과 급여항목·급여대장 시스템 공제 코드(SYS.*)
             "pay_ext_item_map.ext_code", "pay_ext_item_map.item_code", "pay_ext_row.item_code",
+            // 임금 인상 소급(V167, #511): 소급분 원장 항목과 원래 지급 항목 — 급여항목 pay_item 코드
+            "pay_retro_setting.taxable_item_code", "pay_retro_setting.nontax_item_code", "pay_retro_item.item_code",
             // 계정 자동 차단 이유(V136, #445): 시스템 고정값 BEFORE_HIRE·RETIRED
             "app_user.auto_block_code",
             // 역할·권한(app_role·app_permission, 전 법인 공통)

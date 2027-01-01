@@ -132,6 +132,13 @@ public class PayRunStore {
     }
 
     public void delete(String enterCd, long runId) {
+        // 재반영으로 전부 교체된 건도 APPLIED로 남는다. 활성 내역이 없는 건만 지우면 상세는 V167 외래 키로 함께 지워진다.
+        jdbc.update("""
+                DELETE FROM pay_retro_batch b
+                WHERE b.enter_cd = ? AND b.run_id = ?
+                  AND NOT EXISTS (SELECT 1 FROM pay_retro_line l
+                                  WHERE l.enter_cd = b.enter_cd AND l.batch_id = b.batch_id AND l.status = 'ACTIVE')
+                """, enterCd, runId);
         jdbc.update("DELETE FROM pay_run WHERE enter_cd = ? AND run_id = ?", enterCd, runId);
     }
 
