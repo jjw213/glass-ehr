@@ -71,6 +71,28 @@ class PayRetroStoreOracleTest {
     }
 
     @Test
+    void 미확정_차수_삭제는_해당_차수의_교체와_취소_내역만_정리한다() {
+        var runs = new PayRunStore(jdbc);
+        long replaced = apply(payRun);
+        store.replaceActive(ENTER, payRun, empId, "209903");
+        long cancelled = apply(payRun);
+        store.cancelBatch(ENTER, cancelled, "it-pay");
+        long later = apply(laterRun);
+        store.cancelBatch(ENTER, later, "it-pay");
+
+        runs.delete(ENTER, payRun);
+
+        assertThat(runs.find(ENTER, payRun)).isEmpty();
+        assertThat(store.batches(ENTER, payRun)).isEmpty();
+        for (long batch : List.of(replaced, cancelled)) {
+            assertThat(store.lines(ENTER, batch)).isEmpty();
+            assertThat(store.items(ENTER, batch)).isEmpty();
+        }
+        assertThat(runs.find(ENTER, origRun)).isPresent();
+        assertThat(store.items(ENTER, later)).hasSize(1);
+    }
+
+    @Test
     void 연간_사용액은_원래_종류별로_소급분을_한번만_포함한다() {
         var calc = new PayCalcStore(jdbc);
         var jan = YearMonth.of(2099, 1);
