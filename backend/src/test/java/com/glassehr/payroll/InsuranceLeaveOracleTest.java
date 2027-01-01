@@ -90,16 +90,49 @@ class InsuranceLeaveOracleTest {
         assertThat(store.find("C001", health.leaveId())).isEmpty();
     }
 
-    @Test
-    void 확정_발령과_실제_임금변경만_보험별로_조회하고_재처리해도_결과를_유지한다() {
+    private long insertReportEmployee() {
         jdbc.update("""
                 INSERT INTO employee (enter_cd, emp_no, site_code, emp_name, gender, birth_date, address,
                     job_description, hire_date, employment_type_code)
                 VALUES ('C001', 'S01-1903-503', 'S01', '신고예시', 'M', DATE '1880-01-01', '가상시 예시구',
                     '시험', DATE '1903-01-01', 'REGULAR')
                 """);
-        long empId = jdbc.queryForObject(
+        return jdbc.queryForObject(
                 "SELECT emp_id FROM employee WHERE enter_cd = 'C001' AND emp_no = 'S01-1903-503'", Long.class);
+    }
+
+    @Test
+    void 급여표_인상별로_신고하고_같은_금액의_개인_임금으로_전환하면_후보가_늘지_않는다(
+            @Autowired PaySalaryTableStore tables, @Autowired PayEmpInfoStore wages) {
+        long empId = insertReportEmployee();
+        String grade = tables.grades("C001").get(0).code();
+        LocalDate jan = LocalDate.of(2031, 1, 1);
+        LocalDate may = jan.plusMonths(4);
+        long previous = 0;
+        for (int month = 0; month <= 4; month++) {
+            LocalDate from = jan.plusMonths(month);
+            if (month > 0) tables.updateTo("C001", previous, from.minusDays(1), "it-pay");
+            previous = tables.insertVersion("C001", from, null, "it-pay");
+            long amount = month < 2 ? 2_000_000L : 2_100_000L + (month - 2) * 100_000L;
+            tables.insertCells("C001", previous, from, List.of(new PaySalaryTableStore.Cell(grade, 1, amount)));
+        }
+        wages.insertWage("C001", new PayEmpInfoStore.Wage(0, empId, "MONTHLY", 2_000_000L, jan,
+                may.minusDays(1), null, null, true, grade, 1), "it-pay");
+        wages.insertWage("C001", new PayEmpInfoStore.Wage(0, empId, "MONTHLY", 2_200_000L, may,
+                null, null, null), "it-pay");
+
+        var items = reports.list(user, "HEALTH", "S01", "WAGE").stream()
+                .filter(i -> i.key().empId() == empId).toList();
+        assertThat(items).extracting(InsuranceReportService.Item::occurred).containsExactly(jan.plusMonths(3), jan.plusMonths(2));
+        assertThat(items).extracting(InsuranceReportService.Item::amount).containsExactly(2_200_000L, 2_100_000L);
+        reports.save(user, new InsuranceReportService.Review(items.get(1).key(), "DONE", jan.plusMonths(2), "접수"));
+        assertThat(reports.list(user, "HEALTH", "S01", "WAGE")).filteredOn(i -> i.key().empId() == empId)
+                .extracting(InsuranceReportService.Item::receipt).containsExactly(null, "접수");
+    }
+
+    @Test
+    void 확정_발령과_실제_임금변경만_보험별로_조회하고_재처리해도_결과를_유지한다() {
+        long empId = insertReportEmployee();
         int seq = 0;
         for (String type : List.of("HIRE", "RETURN", "RETIREMENT")) {
             jdbc.update("""
