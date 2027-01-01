@@ -5,8 +5,10 @@ import com.glassehr.payroll.PayExtStore.ExtRow;
 import com.glassehr.payroll.PayExtStore.Statement;
 import com.glassehr.payroll.PayRunStore.Run;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -32,7 +34,45 @@ public class PayExternalModeService {
         this.calc = calc;
     }
 
-    public record Change(String calcMode, Long batchId) {}
+    public record Decision(long sourceId, int installmentNo, long amount, Boolean included) {}
+
+    public record Change(String calcMode, Long batchId, List<Decision> decisions) {
+        public Change(String calcMode, Long batchId) {
+            this(calcMode, batchId, List.of());
+        }
+    }
+
+    private List<InsuranceAdjustment.Posting> reconcile(String enter, Run run, Set<Long> targets, List<Decision> decisions) {
+        var pending = new HashMap<Long, Decision>();
+        for (var d : decisions) {
+            if (d == null || d.included() == null || pending.put(d.sourceId(), d) != null) {
+                throw PayrollInputException.badRequest("정산 회차마다 포함 여부를 한 번씩 선택해 주세요");
+            }
+        }
+        var postings = new ArrayList<InsuranceAdjustment.Posting>();
+        if (PayRunService.REGULAR.equals(run.runKind())) {
+            runs.lockEnter(enter);
+            for (var source : calc.adjustments(enter, run.payMonth())) {
+                if (!targets.contains(source.empId())) continue;
+                for (int i = 0; i < source.plan().size(); i++) {
+                    var payment = source.plan().get(i);
+                    if (!payment.month().equals(run.payMonth())) continue;
+                    var d = pending.remove(source.id());
+                    if (d == null || d.installmentNo() != i + 1 || d.amount() != payment.amount()) {
+                        throw PayrollInputException.conflict("보험 정산 회차와 금액을 새로 확인하고 포함 여부를 선택해 주세요");
+                    }
+                    if (d.included()) {
+                        if (source.paidCount() != i) {
+                            throw PayrollInputException.conflict("이전 보험 정산 회차부터 반영하고 확정해 주세요");
+                        }
+                        postings.add(new InsuranceAdjustment.Posting(source, payment));
+                    }
+                }
+            }
+        }
+        if (!pending.isEmpty()) throw PayrollInputException.conflict("이 차수의 보험 정산 일정이 아니에요. 새로 확인해 주세요");
+        return postings;
+    }
 
     @Transactional
     public PayRunService.RunView change(AuthUser user, long id, Change change) {
@@ -53,12 +93,18 @@ public class PayExternalModeService {
             throw PayrollInputException.badRequest("계산 방식과 외부 결과 묶음을 확인해 주세요");
         }
         external.batch(enter, id, batch).orElseThrow(() -> PayrollInputException.notFound("외부 묶음을 찾을 수 없어요"));
+        var targets = runs.targets(enter, id).stream().map(PayRunStore.Target::empId).collect(Collectors.toSet());
+        var decisions = change.decisions() == null ? List.<Decision>of() : change.decisions();
+        var postings = reconcile(enter, run, targets, decisions);
         // 같은 묶음은 다시 쓰지 않아 최초 내부 계산과의 대조 건수를 유지한다.
         if ("EXTERNAL".equals(run.calcMode()) && batch.equals(runs.externalBatch(enter, id))) {
+            if (!decisions.isEmpty()) {
+                external.clearAdjustments(enter, id);
+                calc.insertAdjustments(enter, id, postings);
+            }
             return "INPUT".equals(run.stage()) ? service.advance(user, id, "INPUT") : service.detail(user, id);
         }
         Map<Long, Statement> statements = external.statements(enter, id, batch);
-        var targets = runs.targets(enter, id).stream().map(PayRunStore.Target::empId).collect(Collectors.toSet());
         if (targets.isEmpty() || !targets.equals(statements.keySet())) {
             throw PayrollInputException.conflict("외부 묶음에 대상자가 누락되거나 초과했어요");
         }
@@ -86,6 +132,8 @@ public class PayExternalModeService {
         for (Statement s : statements.values()) {
             write(enter, id, batch, version, user.loginId(), s, byEmp.getOrDefault(s.empId(), List.of()), codes);
         }
+        // 외부 보험료 합계는 그대로 두고 확인한 회차만 확정 잔액에 연결한다.
+        calc.insertAdjustments(enter, id, postings);
         runs.setMode(enter, id, "EXTERNAL", batch, differences, user.loginId());
         return "INPUT".equals(run.stage()) ? service.advance(user, id, "INPUT") : service.detail(user, id);
     }

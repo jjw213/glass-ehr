@@ -66,6 +66,7 @@ class PayCalcServiceTest {
     private PayCalcService service;
     private final PayItemRules itemRules = mock(PayItemRules.class);
     private final AverageWageService averages = mock(AverageWageService.class);
+    private final InsuranceNoticeStore notices = mock(InsuranceNoticeStore.class);
     private IncomeTaxStore incomeTaxes;
     private AuthUser user;
 
@@ -85,7 +86,7 @@ class PayCalcServiceTest {
         incomeTaxes = mock(IncomeTaxStore.class);
         service = new PayCalcService(runs, store, items, itemService, empInfo, inputs, appointments, legalRates,
                 scope, settings, mock(WorkPeriodGuard.class), incomeTaxes, averages, accidentStore,
-                mock(InsuranceNoticeStore.class), mock(BonusRuleStore.class), itemRules);
+                notices, mock(BonusRuleStore.class), itemRules);
         // 간이세액표·소득세 legal_rate 는 시드 텍스트 그대로(IncomeTaxFixtureTest 가 정답 fixture 로 검증한 값)
         when(incomeTaxes.table(any())).thenAnswer(inv -> Optional.of(IncomeTaxFixtureTest.table(inv.getArgument(0))));
         when(incomeTaxes.ratioKeys()).thenReturn(IncomeTaxFixtureTest.ratioKeys());
@@ -276,6 +277,22 @@ class PayCalcServiceTest {
         PayCalcEngine.Result r = saved();
         assertThat(r.lines()).extracting(PayCalcEngine.Line::code).doesNotContain("OT_PAY");
         assertThat(r.warnings()).anyMatch(w -> "OT_PAY".equals(w.itemCode()) && w.code().equals("RATE_MISSING"));
+    }
+
+    @Test
+    void 휴직_고지에_포함된_정산은_전기하되_다시_공제하지_않는다() {
+        when(store.insuranceLeaves(ENTER, MONTH)).thenReturn(List.of(
+                new LeaveSettlement.Leave(10L, 5L, "NATIONAL_PENSION", MONTH.atDay(1), null, false, null)));
+        when(notices.byEmployee(ENTER, MONTH)).thenReturn(Map.of(10L, Map.of("HEALTH", new long[]{410, 0})));
+        var payment = new InsuranceAdjustment.Payment(MONTH, 110, true);
+        var source = new InsuranceAdjustment(1, 10L, "ANNUAL", "HEALTH", "EMPLOYEE", 110, List.of(payment), 0, 0);
+        when(store.adjustments(ENTER, MONTH)).thenReturn(List.of(source));
+
+        service.calculate(user, 1L);
+
+        verify(store).insertAdjustments(ENTER, 1L, List.of(new InsuranceAdjustment.Posting(source, payment)));
+        verify(store).insertInsurances(eq(ENTER), eq(1L), org.mockito.ArgumentMatchers.argThat(rows ->
+                rows.stream().anyMatch(row -> row.insurance().equals("HEALTH") && row.employeeAmount() == 410)));
     }
 
     @Test

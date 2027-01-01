@@ -474,8 +474,8 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
             {showTransfer && tab === '은행이체' && <PayTransferPanel key={s.runId} runId={s.runId} canWrite={canWrite} toast={toast} />}
             {tab === '명세서' && <PaySlipPanel key={s.runId} api={slipApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
             {tab === '외부 대조' && <PayExtReconPanel key={s.runId} api={extApi} runId={s.runId} canWrite={canWrite} toast={toast}
-              mode={s.calcMode} onApply={canWrite && (s.editable || s.stage === 'CALCULATED') ? async (mode, batch) => {
-                const ok = await act(() => api.changeMode(s.runId, mode, batch),
+              mode={s.calcMode} onApply={canWrite && (s.editable || s.stage === 'CALCULATED') ? async (mode, batch, decisions) => {
+                const ok = await act(() => api.changeMode(s.runId, mode, batch, decisions),
                   mode === 'EXTERNAL' ? '외부 묶음을 급여대장에 반영했어요' : '우리 계산으로 바꿨어요. 다시 계산해 주세요');
                 if (ok) setTab(mode === 'EXTERNAL' ? '급여대장' : '계산 결과');
               } : undefined} />}

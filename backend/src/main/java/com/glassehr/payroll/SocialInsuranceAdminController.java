@@ -79,11 +79,13 @@ public class SocialInsuranceAdminController {
     private final InsuranceLedgerService ledger;
     private final InsuranceLeaveService leaves;
     private final PayInsuranceLeaveImportTarget leaveImport;
+    private final InsuranceAdjustmentImport adjustments;
 
     public SocialInsuranceAdminController(SocialInsuranceAdminService service, DataImportService imports,
             PayInsuranceBaseImportTarget baseImport, PayInsuranceNoticeImportTarget noticeImport,
             PrivacyAccessLogger privacyLog, InsuranceLedgerService ledger, InsuranceLeaveService leaves,
-            PayInsuranceLeaveImportTarget leaveImport) {
+            PayInsuranceLeaveImportTarget leaveImport, InsuranceAdjustmentImport adjustments) {
+        this.adjustments = adjustments;
         this.leaves = leaves;
         this.leaveImport = leaveImport;
         this.privacyLog = privacyLog;
@@ -96,6 +98,7 @@ public class SocialInsuranceAdminController {
 
     private ImportTarget<?> target(String kind) {
         return switch (kind) {
+            case "adjustments" -> adjustments;
             case "bases" -> baseImport;
             case "notices" -> noticeImport;
             case "leaves" -> leaveImport;
@@ -104,7 +107,7 @@ public class SocialInsuranceAdminController {
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
-    @GetMapping("/{kind:bases|notices|leaves}/import/template")
+    @GetMapping("/{kind:bases|notices|leaves|adjustments}/import/template")
     public ResponseEntity<byte[]> importTemplate(@PathVariable String kind) {
         ImportTarget<?> t = target(kind);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -117,7 +120,7 @@ public class SocialInsuranceAdminController {
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
     @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
-    @PostMapping(value = "/{kind:bases|notices|leaves}/import/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(value = "/{kind:bases|notices|leaves|adjustments}/import/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Preview> importPreview(@PathVariable String kind, @RequestParam("file") MultipartFile file,
             AuthUser user, HttpServletRequest http) throws IOException {
         byte[] bytes = file.getBytes();
@@ -141,7 +144,7 @@ public class SocialInsuranceAdminController {
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
     @Screen(value = "socialInsurance", action = ScreenAction.WRITE)
-    @PostMapping(value = "/{kind:bases|notices|leaves}/import/confirm", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PostMapping(value = "/{kind:bases|notices|leaves|adjustments}/import/confirm", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public Confirmed importConfirm(@PathVariable String kind, @RequestParam("file") MultipartFile file,
             @RequestParam(value = "selectedRows", required = false) List<Integer> selectedRows, AuthUser user)
@@ -156,15 +159,34 @@ public class SocialInsuranceAdminController {
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
     @Screen(value = "socialInsurance", action = ScreenAction.DELETE)
+    @PostMapping("/adjustments/import/batches/{batchId:[0-9]+}/undo")
+    public BatchView undoAdjustmentImport(@PathVariable long batchId, AuthUser user) {
+        return imports.undo(adjustments, user.enterCd(), batchId, user.toActor());
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @Screen(value = "socialInsurance", action = ScreenAction.DELETE)
     @PostMapping("/leaves/import/batches/{batchId:[0-9]+}/undo")
     public BatchView undoLeaveImport(@PathVariable long batchId, AuthUser user) {
         return imports.undo(leaveImport, user.enterCd(), batchId, user.toActor());
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
-    @GetMapping("/{kind:bases|notices|leaves}/import/batches")
+    @GetMapping("/{kind:bases|notices|leaves|adjustments}/import/batches")
     public List<BatchView> importBatches(@PathVariable String kind, AuthUser user) {
         return imports.batches(target(kind), user.enterCd());
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    @GetMapping("/adjustments")
+    public ResponseEntity<List<InsuranceAdjustmentImport.History>> adjustments(
+            @RequestParam @DateTimeFormat(pattern = "yyyy-MM") YearMonth month, AuthUser user, HttpServletRequest http) {
+        var rows = adjustments.history(user.enterCd(), month);
+        privacyLog.logEach(user, rows.stream().map(InsuranceAdjustmentImport.History::empId).distinct().toList(),
+                PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, http.getRequestURI());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(rows);
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)

@@ -38,6 +38,29 @@ public class PayExtStore {
     public record ExtRow(long empId, String itemCode, long amount) {
     }
 
+    public record Installment(long sourceId, String referenceNo, long empId, String insurance, String payer,
+            int installmentNo, long amount) {}
+
+    List<Installment> installments(String enter, long runId) {
+        return jdbc.query("""
+                SELECT p.source_id,a.reference_no,p.emp_id,p.insurance,p.payer,p.installment_no,p.scheduled
+                FROM pay_run r JOIN pay_run_target t ON t.enter_cd=r.enter_cd AND t.run_id=r.run_id
+                JOIN pay_ins_installment_plan p ON p.enter_cd=t.enter_cd AND p.emp_id=t.emp_id
+                    AND p.due_month=TO_DATE(r.pay_month||'01','YYYYMMDD')
+                JOIN pay_ins_adjustment a ON a.enter_cd=p.enter_cd AND a.adjustment_id=p.source_id
+                    AND a.source_kind=p.source_kind
+                WHERE r.enter_cd=? AND r.run_id=? AND r.run_kind='REGULAR'
+                ORDER BY p.emp_id,p.source_id
+                """, (rs, i) -> new Installment(rs.getLong(1), rs.getString(2), rs.getLong(3),
+                rs.getString(4), rs.getString(5), rs.getInt(6), rs.getLong(7)), enter, runId);
+    }
+
+    void clearAdjustments(String enter, long runId) {
+        jdbc.update("""
+                DELETE FROM pay_ins_settlement WHERE enter_cd=? AND run_id=? AND source_kind IN ('GENERAL','ANNUAL')
+                """, enter, runId);
+    }
+
     // ---- 매핑 ----
 
     public List<ItemMap> itemMaps(String enterCd) {

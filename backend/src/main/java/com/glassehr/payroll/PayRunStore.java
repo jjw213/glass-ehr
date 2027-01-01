@@ -159,6 +159,19 @@ public class PayRunStore {
     // 정산 차수의 확정·취소를 같은 법인 안에서 직렬화한다. 이미 확정한 후속 정산은 그 차수부터 되돌린다.
     void checkSettlementOrder(String enterCd, YearMonth month, boolean confirming) {
         jdbc.queryForObject("SELECT enter_cd FROM enter_company WHERE enter_cd=? FOR UPDATE", String.class, enterCd);
+        if (confirming) {
+            Integer missing = jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM pay_run r
+                    JOIN pay_result t ON t.enter_cd=r.enter_cd AND t.run_id=r.run_id
+                    JOIN pay_ins_installment_plan p ON p.enter_cd=t.enter_cd AND p.emp_id=t.emp_id
+                         AND p.due_month=TO_DATE(r.pay_month||'01','YYYYMMDD') AND p.source_kind IN ('GENERAL','ANNUAL')
+                    WHERE r.enter_cd=? AND r.pay_month=? AND r.run_kind='REGULAR' AND r.calc_mode='INTERNAL'
+                      AND NOT EXISTS (SELECT 1 FROM pay_ins_settlement s WHERE s.enter_cd=r.enter_cd AND s.run_id=r.run_id
+                          AND s.source_kind=p.source_kind AND s.source_id=p.source_id AND s.installment_no=p.installment_no)
+                    """, Integer.class, enterCd, month.format(YYYYMM));
+            if (missing != null && missing > 0)
+                throw PayrollInputException.conflict("반영되지 않은 보험 정산 일정이 있어요. 이전 회차부터 다시 계산해 주세요");
+        }
         Integer invalid = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM pay_ins_settlement s
                 JOIN pay_run r ON r.enter_cd=s.enter_cd AND r.run_id=s.run_id
@@ -289,7 +302,7 @@ public class PayRunStore {
                 SELECT w.warn_code, e.emp_no || ' ' || e.emp_name || ' · ' || w.message
                   FROM pay_result_warning w JOIN employee e ON e.enter_cd=w.enter_cd AND e.emp_id=w.emp_id
                  WHERE w.enter_cd=? AND w.run_id=?
-                   AND w.warn_code IN ('LEAVE_BALANCE','LEAVE_SETTLE','LEAVE_NOTICE_DIFF','LEAVE_BASE_MISSING',
+                   AND w.warn_code IN ('ADJUST_BALANCE','LEAVE_BALANCE','LEAVE_SETTLE','LEAVE_NOTICE_DIFF','LEAVE_BASE_MISSING',
                                        'LEAVE_RATE_MISSING','LEAVE_SPLIT_CHECK','LEAVE_PAY_UNKNOWN')
                  ORDER BY e.emp_no,w.seq
                 """, (rs, i) -> new PayRunService.Check(rs.getString(1) + "_" + i, "WARN", rs.getString(2)), enterCd, runId);
