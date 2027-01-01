@@ -68,6 +68,20 @@ class WithholdingReportOracleTest {
     }
 
     @Test
+    void 조정_편집으로_초안에_돌아가도_기존_차이_메모를_유지한다() {
+        long id = store.insertReport(ENTER, "S01", "MONTHLY", "209903", "209903", 1, null, null, null, "it");
+        assertThat(store.touchDraft(ENTER, id, 0, "추가 1건", "it")).isEqualTo(1);
+        assertThat(store.markVerified(ENTER, id, 1, "it")).isEqualTo(1);
+        assertThat(store.touchDraft(ENTER, id, 2, null, "it")).isEqualTo(1);
+        Header h = store.header(ENTER, id);
+        assertThat(h.diffNote()).isEqualTo("추가 1건");
+        assertThat(h.status()).isEqualTo("DRAFT");
+        assertThat(h.lockNo()).isEqualTo(3);
+        assertThat(h.verifiedBy()).isNull();
+        assertThat(h.verifiedAt()).isNull();
+    }
+
+    @Test
     void 수정_신고는_부모와_사유가_필요하고_조정을_잇는다() {
         long v1 = store.insertReport(ENTER, "S01", "MONTHLY", "209903", "209903", 1, null, null, null, "it");
         store.insertAdj(ENTER, v1, new Adj(0, "REFUND", -100, -10, "환급(예시)", "근거(예시)", null, null, null), "it");

@@ -20,8 +20,8 @@ const LEVEL: Record<ReportCheck['level'], { tone: 'red' | 'amber' | 'blue'; text
 const signed = (n: number) => (n > 0 ? `+${won(n)}` : won(n));
 const tax = (n: number | null) => (n == null ? '확인 필요' : won(n));
 
-export function ReportsTab({ api, sites, toast, canWrite, today }: {
-  api: WithholdingReportApi; sites: () => Promise<Site[]>; toast: (text: string) => void; canWrite: boolean; today: string;
+export function ReportsTab({ api, sites, toast, canWrite, canDelete, today }: {
+  api: WithholdingReportApi; sites: () => Promise<Site[]>; toast: (text: string) => void; canWrite: boolean; canDelete: boolean; today: string;
 }) {
   const [from, setFrom] = useState(`${today.slice(0, 4)}-01`);
   const [to, setTo] = useState(today.slice(0, 7));
@@ -64,7 +64,7 @@ export function ReportsTab({ api, sites, toast, canWrite, today }: {
   };
 
   if (openId != null) {
-    return <ReportDetailView api={api} id={openId} toast={toast} canWrite={canWrite}
+    return <ReportDetailView api={api} id={openId} toast={toast} canWrite={canWrite} canDelete={canDelete}
       onBack={() => { setOpenId(null); setReload((n) => n + 1); }}
       onRevise={(h) => { setOpenId(null); startCreate({ siteCode: h.siteCode, cycle: h.cycle, period: ymLabel(h.periodFrom) }); }} />;
   }
@@ -164,8 +164,8 @@ function SumCells({ s }: { s: ReportSum }) {
 }
 const SUM_HEAD = <><th>건수</th><th>실인원</th><th>무세액자</th><th>지급액</th><th>비과세</th><th>과세</th><th>소득세</th><th>지방소득세</th></>;
 
-export function ReportDetailView({ api, id, toast, canWrite, onBack, onRevise }: {
-  api: WithholdingReportApi; id: number; toast: (text: string) => void; canWrite: boolean; onBack: () => void;
+export function ReportDetailView({ api, id, toast, canWrite, canDelete, onBack, onRevise }: {
+  api: WithholdingReportApi; id: number; toast: (text: string) => void; canWrite: boolean; canDelete: boolean; onBack: () => void;
   onRevise: (h: ReportDetail['report']) => void;
 }) {
   const [d, setD] = useState<ReportDetail | null>(null);
@@ -325,7 +325,7 @@ export function ReportDetailView({ api, id, toast, canWrite, onBack, onRevise }:
                       <td data-label="근거">{a.basis ?? <Badge tone="red">근거 없음 · 차액</Badge>}</td>
                       <td data-label="반기 제외">{a.excludedClause ?? '—'}</td>
                       <td className="btn-row code-table__actions">
-                        {editable && <button type="button" className="glass pill" disabled={busy}
+                        {canDelete && !closed && <button type="button" className="glass pill" disabled={busy}
                           onClick={() => void run((l) => api.deleteAdjustment(id, a.adjId, l), () => '조정을 지웠어요. 다시 검증해 주세요')}>삭제</button>}
                       </td>
                     </tr>

@@ -59,7 +59,7 @@ export function PayPaymentDataManager({ title, api, report, toast, onLedger, can
         <CardHead title={<Segmented<Tab> small scroll={!!report} options={report ? REPORT_TABS : TABS} value={tab} onChange={setTab} label={`${title} 탭`} />} />
         {tab === '지급 자료' ? <PaymentsTab api={api} onLedger={onLedger} today={today} />
           : tab === '지급자 매핑' ? <MapsTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
-            : report && tab === '신고서' ? <ReportsTab api={report} sites={api.sites} toast={toast} canWrite={canWrite} today={today} />
+            : report && tab === '신고서' ? <ReportsTab api={report} sites={api.sites} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
               : report ? <CycleGrantsTab api={report} sites={api.sites} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} /> : null}
       </Card>
     </>

@@ -125,7 +125,7 @@ public class PayPaymentDataService {
             errors.add(issue("MISSING_CONFIRM", r, "확정 단계인데 확정본(급여대장)이 없어요. 급여 차수에서 다시 확정해 주세요."));
         }
         List<Issue> reviews = new ArrayList<>();
-        for (RunRef r : store.unpaidUpTo(enterCd, t)) {
+        for (RunRef r : store.unpaidUpTo(enterCd, t, site)) {
             reviews.add(issue("UNPAID", r, "확정했지만 지급 단계가 아니에요. 실제 지급 여부와 지급의제 여부를 확인해 주세요."));
         }
         return new Collected(List.copyOf(rows), List.copyOf(errors), List.copyOf(reviews));

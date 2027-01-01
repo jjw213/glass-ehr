@@ -9,6 +9,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
@@ -154,8 +155,8 @@ public class WithholdingReportStore {
     public int touchDraft(String enterCd, long reportId, long lockNo, String diffNote, String actor) {
         return jdbc.update("UPDATE pay_wht_report SET status = 'DRAFT', verified_by = NULL, verified_at = NULL,"
                 + " diff_note = NVL(?, diff_note), lock_no = lock_no + 1, updated_by = ?, updated_at = SYSTIMESTAMP"
-                + " WHERE enter_cd = ? AND report_id = ? AND lock_no = ? AND status <> 'CLOSED'", diffNote, actor,
-                enterCd, reportId, lockNo);
+                + " WHERE enter_cd = ? AND report_id = ? AND lock_no = ? AND status <> 'CLOSED'",
+                new SqlParameterValue(java.sql.Types.VARCHAR, diffNote), actor, enterCd, reportId, lockNo);
     }
 
     public int markVerified(String enterCd, long reportId, long lockNo, String actor) {
