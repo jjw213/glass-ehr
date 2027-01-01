@@ -335,7 +335,8 @@
 ## 11. 휴직·징계 지급률과 임금피크 (#571, 초안 — 분할 결정 대기)
 
 ### 11.1 현재 코드에서 확인한 것
-- #494 휴직 반영: `PayCalcService.proration`이 휴직 유형의 처리방식 `PARENTAL`(육아휴직) 일수만 무급으로 보고, 다른 휴직 유형은 '유급 여부 미확인'(`LEAVE_PAY_UNKNOWN` 경고)으로 일할 대상 항목에서만 뺀다. 항목별 처리는 `PayCalcEngine.Proration.forItem`(`pay_item.prorate_yn`·`pay_during_leave_yn`).
+- #494 휴직 반영: `PayCalcService.proration`이 휴직 유형(`LEAVE_OF_ABSENCE_TYPE`)의 처리방식 `PARENTAL_LEAVE`(육아휴직) 일수만 무급으로 보고, 다른 휴직 유형은 '유급 여부 미확인'(`LEAVE_PAY_UNKNOWN` 경고)으로 일할 대상 항목에서만 뺀다. 항목별 처리는 `PayCalcEngine.Proration.forItem`(`pay_item.prorate_yn`·`pay_during_leave_yn`).
+- 급여 항목 그룹 개념은 없다(`pay_item.item_kind` 지급·공제뿐). 지급률 규칙은 항목 코드별로 두고, 그룹은 필요하면 후속.
 - 징계: 인사 모듈에 징계 기록(종류·기간) 테이블·코드가 없다. 급여는 다른 모듈을 읽기만 하므로 징계 지급률은 원천 데이터가 생긴 뒤에 붙인다.
 
 ### 11.2 적용 순서 (제안)
