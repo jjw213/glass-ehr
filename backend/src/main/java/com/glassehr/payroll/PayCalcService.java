@@ -695,11 +695,15 @@ public class PayCalcService {
                 families.putIfAbsent(f.empId(), f);
             }
         }
-        // 외국인근로자 단일세율(#570): 정기 급여 구분 등록 중 귀속월 말일을 덮는 것. 기준값도 소득이 속한 귀속월 말일로 읽는다
+        // 외국인근로자 단일세율(#570): 정기 급여 신청은 퇴직월에는 퇴직일, 그 외에는 귀속월 말일 기준으로 선택한다.
+        // 기준값은 소득이 속한 귀속월 말일로 읽는다
         // (법률 제22152호 부칙 제43조 등 — 시행 전 발생 소득은 종전 규정).
+        Map<Long, LocalDate> retireDates = targets.stream()
+                .filter(t -> t.retireDate() != null && month.equals(YearMonth.from(t.retireDate())))
+                .collect(Collectors.toMap(Target::empId, Target::retireDate));
         Map<Long, PayEmpInfoStore.ForeignFlat> flats = new HashMap<>();
         for (PayEmpInfoStore.ForeignFlat f : empInfo.foreignFlats(enterCd, null)) {
-            if (PayRunService.REGULAR.equals(f.payKind()) && f.covers(day)) {
+            if (PayRunService.REGULAR.equals(f.payKind()) && f.covers(retireDates.getOrDefault(f.empId(), day))) {
                 flats.putIfAbsent(f.empId(), f);
             }
         }

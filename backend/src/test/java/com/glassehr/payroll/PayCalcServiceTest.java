@@ -137,6 +137,23 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 월중_퇴직일까지_유효한_단일세율을_마지막_급여와_신고에_적용한다() {
+        LocalDate retire = MONTH.atDay(15);
+        when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1), retire,
+                false, false, false)));
+        단일세율_소급_준비(0, retire);
+        service.calculate(user, 1L);
+
+        long base = 2_508_000L / 2 + 100_000 + 410 + 230;
+        var expected = IncomeTaxCalculator.foreignFlat(IncomeTaxFixtureTest.params(LocalDate.of(2026, 12, 10)),
+                ForeignFlatTaxFixtureTest.rule(DAY), base);
+        var tax = savedTax();
+        assertThat(tax.incomeTax()).isEqualTo(expected.incomeTax());
+        assertThat(tax.localTax()).isEqualTo(expected.localTax());
+        verify(store).saveReportAmounts(ENTER, 1L, 10L, base + 30_000, 20_000);
+    }
+
+    @Test
     void 지급월과_귀속월_모두_단일세율이면_비과세_소급분도_과세로_신고한다() {
         단일세율_소급_준비(20_000);
         service.calculate(user, 1L);
@@ -156,9 +173,13 @@ class PayCalcServiceTest {
     }
 
     private void 단일세율_소급_준비(long flatRetro) {
+        단일세율_소급_준비(flatRetro, null);
+    }
+
+    private void 단일세율_소급_준비(long flatRetro, LocalDate end) {
         var first = LocalDate.of(2024, 1, 1);
         when(empInfo.foreignFlats(ENTER, null)).thenReturn(List.of(
-                new PayEmpInfoStore.ForeignFlat(1, 10L, "REGULAR", first, null, first, first, null)));
+                new PayEmpInfoStore.ForeignFlat(1, 10L, "REGULAR", first, null, first, first, end)));
         when(legalRates.firstEffectiveFrom(IncomeTaxCalculator.FLAT_MAX_YEARS_KEY))
                 .thenReturn(Optional.of(ForeignFlatTaxFixtureTest.PERIOD_FROM));
         when(settings.value(ENTER, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, DAY)).thenReturn(1);
