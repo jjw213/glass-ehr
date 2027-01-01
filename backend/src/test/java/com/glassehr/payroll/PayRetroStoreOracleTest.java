@@ -65,7 +65,7 @@ class PayRetroStoreOracleTest {
     private long apply(long runId) {
         long batch = store.insertBatch(ENTER, runId, LocalDate.of(2099, 3, 1), YearMonth.of(2099, 3), "IT 인상", "it-pay");
         store.insertLine(ENTER, new PayRetroStore.Line(batch, empId, "209903", origRun, "MONTHLY", 3_300_000L, 300_000L,
-                20_000L, 12_000L, 1_200L, "ACTIVE"), List.of(new PayRetroStore.Item(batch, empId, "209903", "BASE", "기본급",
+                20_000L, 12_000L, 1_200L, "ACTIVE", 0), List.of(new PayRetroStore.Item(batch, empId, "209903", "BASE", "기본급",
                 3_000_000L, 3_300_000L, 300_000L, 300_000L, 0L, null)));
         return batch;
     }
@@ -101,9 +101,11 @@ class PayRetroStoreOracleTest {
         store.saveSetting(ENTER, new PayRetroStore.Setting("RETRO_T", "RETRO_N"), "it-pay");
         long batch = store.insertBatch(ENTER, payRun, jan.plusMonths(2).atDay(1), jan.plusMonths(2), "인상", "it-pay");
         store.insertLine(ENTER, new PayRetroStore.Line(batch, empId, "209903", origRun, "MONTHLY", 1000,
-                0, 30, 0, 0, "ACTIVE"), List.of(
+                0, 30, 0, 0, "ACTIVE", 30), List.of(
                 new PayRetroStore.Item(batch, empId, "209903", "OT", "연장", 0, 20, 20, 0, 20, "K"),
                 new PayRetroStore.Item(batch, empId, "209903", "OTHER", "기타", 0, 10, 10, 0, 10, "J")));
+        assertThat(store.lines(ENTER, batch).get(0).flatNontaxDiff()).isEqualTo(30);
+        assertThat(store.forRun(ENTER, payRun).get(empId).flatNontax()).isEqualTo(30);
         jdbc.update("INSERT INTO pay_run_target (enter_cd,run_id,emp_id,hire_date) VALUES (?,?,?,DATE '1903-01-01')",
                 ENTER, payRun, empId);
         var mixed = new PayCalcEngine.Line("RETRO_N", "혼합", 35, null, "당월과 소급", List.of(), 0, 35);
