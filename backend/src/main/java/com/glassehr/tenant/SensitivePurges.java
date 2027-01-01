@@ -125,14 +125,20 @@ public class SensitivePurges {
 
     /**
      * 칸을 지우고 기록한다. 고객사의 모든 법인 행. 돌려주는 값 = 칸 종류 → 지운 건수({@link SensitiveFields} 순서).
-     * 표 이름은 {@link SensitiveFields#ALL} 상수에서만 온다(입력값이 아니다).
+     * 행째 지울 표 이름은 {@link SensitiveFields#ALL} 상수에서만 온다(입력값이 아니다).
      */
     public Map<String, Integer> purge(String tenantId, String moduleId, LocalDate end, String policySetBy) {
         Map<String, Integer> counts = new LinkedHashMap<>();
+        String companies = "(SELECT enter_cd FROM enter_company WHERE tenant_id = ?)";
         for (SensitiveFields f : SensitiveFields.of(moduleId)) {
-            int n = jdbc.update("DELETE FROM " + f.table()
-                    + " WHERE enter_cd IN (SELECT enter_cd FROM enter_company WHERE tenant_id = ?)", tenantId);
+            int n = jdbc.update("DELETE FROM " + f.table() + " WHERE enter_cd IN " + companies, tenantId);
             counts.merge(f.kind(), n, Integer::sum);
+        }
+        if (TenantModules.PAYROLL.equals(moduleId)) {
+            // #512 공통 신청서 이력은 남기고 V168의 암호문과 키 버전을 함께 비운다.
+            int n = jdbc.update("UPDATE form_request SET account_no_enc = NULL, account_key_version = NULL"
+                    + " WHERE enter_cd IN " + companies + " AND account_no_enc IS NOT NULL", tenantId);
+            counts.merge("PAY_ACCOUNT", n, Integer::sum);
         }
         jdbc.update("UPDATE sensitive_purge SET status = 'PURGED', policy_set_by = ?, counts = ?, done_at = SYSTIMESTAMP,"
                 + " updated_at = SYSTIMESTAMP WHERE tenant_id = ? AND module_id = ? AND readonly_end = ?",

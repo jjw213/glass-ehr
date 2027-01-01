@@ -186,6 +186,11 @@ public final class IncomeTaxCalculator {
         return new Tax(income, 0, "");
     }
 
+    // 소득세법 시행령 제194조제1항 본문: 미선택은 간이세액표 세액 그대로이므로 명시한 동일 비율과 구분하지 않는다.
+    static int effectiveRatioPct(Integer ratioPct) {
+        return ratioPct == null ? HUNDRED.intValueExact() : ratioPct;
+    }
+
     /**
      * 소득세법 시행령 제194조제1항: 본문은 간이세액표 세액 그대로, 근로자가 신청한 경우에만 선택 비율을 곱한다.
      * 신청 비율은 지급일의 legal_rate 선택지에 있어야 한다.

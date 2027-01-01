@@ -60,7 +60,7 @@ class FormLimitServiceTest {
     final ApprovalService approvals = mock(ApprovalService.class);
     final TargetEvaluator targets = mock(TargetEvaluator.class);
     final FormRequestApprovalHandler handler = new FormRequestApprovalHandler(store,
-            mock(org.springframework.context.ApplicationEventPublisher.class), CLOCK);
+            mock(org.springframework.context.ApplicationEventPublisher.class), mock(FormPayrollLinkService.class), CLOCK);
     final FormService service = new FormService(store, handler, approvals, targets, mock(CodeGroupRepository.class),
             mock(CommonCodeRepository.class), mock(EmployeeRepository.class),
             new SettingUsageService(mock(CodeUsageRepository.class)), mock(FormPayrollLinkService.class), CLOCK);
