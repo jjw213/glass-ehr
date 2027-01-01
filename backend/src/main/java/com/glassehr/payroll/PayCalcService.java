@@ -328,7 +328,7 @@ public class PayCalcService {
                 .collect(Collectors.groupingBy(LeaveSettlement.Leave::empId));
     }
 
-    private static List<InsuranceStatus> coveragePeriods(String code, YearMonth month, List<Insurance> calculationRows,
+    static List<InsuranceStatus> coveragePeriods(String code, YearMonth month, List<Insurance> calculationRows,
             List<Insurance> healthRows) {
         List<Insurance> own = calculationRows.stream().filter(i -> code.equals(i.insurance())).toList();
         if ("LONG_TERM_CARE".equals(code)
@@ -796,8 +796,7 @@ public class PayCalcService {
                     }
                     case "ANNUAL" -> {
                         // 설계 D3 ① 추천안: 연봉 ÷ 12, 원 미만 절사(법정 산식 없음 — 회사 임금 정함). D3 결정 시 바뀔 수 있다.
-                        wage = BigDecimal.valueOf(w.get().amount()).divide(MONTHS_PER_YEAR, 0, RoundingMode.DOWN)
-                                .longValueExact();
+                        wage = annualToMonthly(w.get().amount());
                         wageBasis = "연봉 " + w.get().amount() + "원 ÷ 12(원 미만 절사)";
                     }
                     default -> extra.add(new PayCalcEngine.Warning(null, "WAGE_TYPE_UNSUPPORTED",
@@ -1234,6 +1233,11 @@ public class PayCalcService {
 
     /** 귀속월 기준 자격 상태. exempt 면 적용 제외 신고(EXEMPT). */
     record InsuranceStatus(LocalDate acquire, LocalDate loss, Long base, boolean exempt) {
+    }
+
+    /** 설계 D3 ① 추천안: 연봉 ÷ 12, 원 미만 절사(법정 산식 없음 — 회사 임금 정함). 급여 계산과 연봉 구성·인상 시뮬레이션(#514)이 같이 쓴다. */
+    static long annualToMonthly(long annual) {
+        return BigDecimal.valueOf(annual).divide(MONTHS_PER_YEAR, 0, RoundingMode.DOWN).longValueExact();
     }
 
     /**

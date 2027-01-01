@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockPayEmpInfoApi, validateSave, type PayEmpInfoApi } from '../api/payEmpInfo';
 import { createMockPaySalaryTableApi } from '../api/paySalaryTables';
+import { createMockPaySalaryRaiseApi } from '../api/paySalaryRaise';
 import { navGroupsFor } from '../nav';
 import { PayEmpInfoManager } from './PayEmpInfoPage';
 
@@ -53,7 +54,7 @@ describe('사원 급여 정보 화면', () => {
   afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; toast.mockReset(); vi.useRealTimers(); });
 
   async function render() {
-    await act(async () => { root.render(<PayEmpInfoManager api={api} salaryApi={createMockPaySalaryTableApi()} toast={toast} />); });
+    await act(async () => { root.render(<PayEmpInfoManager api={api} salaryApi={createMockPaySalaryTableApi()} raiseApi={createMockPaySalaryRaiseApi()} toast={toast} />); });
     await flush();
     await act(async () => { setValue(field(host, '기준일'), '2099-06-01'); });
     await flush();

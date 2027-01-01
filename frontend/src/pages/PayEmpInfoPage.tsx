@@ -13,6 +13,8 @@ import { insuranceLeaveApi, type InsuranceLeaveApi } from '../api/insuranceLeave
 import { InsuranceLeaveSection } from '../components/InsuranceLeave';
 import { PaySalaryTables } from '../components/PaySalaryTables';
 import { paySalaryTableApi, type JobGrade, type PaySalaryTableApi } from '../api/paySalaryTables';
+import { PaySalaryRaise } from '../components/PaySalaryRaise';
+import { paySalaryRaiseApi, type Composition, type PaySalaryRaiseApi } from '../api/paySalaryRaise';
 import { canManagePayrollInputs, canScreen } from '../nav';
 import { useData, useStore } from '../state/store';
 
@@ -41,7 +43,7 @@ export function PayEmpInfoPage() {
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const won = (n: number | null | undefined) => (n == null ? '—' : `${n.toLocaleString('ko-KR')}원`);
 const period = (p: { effectiveFrom: string; effectiveTo: string | null }) => `${p.effectiveFrom} ~ ${p.effectiveTo ?? ''}`;
-const VIEWS = ['사원 목록', '급여표'] as const;
+const VIEWS = ['사원 목록', '급여표', '인상 시뮬레이션'] as const;
 type View = typeof VIEWS[number];
 const FILTER = ['전체', '정보가 빠진 사원만'] as const;
 type Filter = typeof FILTER[number];
@@ -79,8 +81,8 @@ const toSave = (kind: Kind, row: HistoryRow): SaveMap[Kind] => {
   return { bankCode: a.bankCode, accountNo: '', holderName: a.holderName, effectiveFrom: a.effectiveFrom, effectiveTo: a.effectiveTo };
 };
 
-export function PayEmpInfoManager({ api, salaryApi = paySalaryTableApi, toast, canWrite = true, canDelete = true }: {
-  api: PayEmpInfoApi; salaryApi?: PaySalaryTableApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean;
+export function PayEmpInfoManager({ api, salaryApi = paySalaryTableApi, raiseApi = paySalaryRaiseApi, toast, canWrite = true, canDelete = true }: {
+  api: PayEmpInfoApi; salaryApi?: PaySalaryTableApi; raiseApi?: PaySalaryRaiseApi; toast: (text: string) => void; canWrite?: boolean; canDelete?: boolean;
 }) {
   const [view, setView] = useState<View>('사원 목록');
   const [asOf, setAsOf] = useState(seoulToday());
@@ -103,7 +105,7 @@ export function PayEmpInfoManager({ api, salaryApi = paySalaryTableApi, toast, c
   const bankName = (code: string | null) => (code == null ? '—' : banks.find((b) => b.code === code)?.name ?? code);
 
   if (sel != null) {
-    return <PayEmpDetail api={api} salaryApi={salaryApi} empId={sel} asOf={asOf} banks={banks} bankName={bankName} toast={toast}
+    return <PayEmpDetail api={api} salaryApi={salaryApi} raiseApi={raiseApi} empId={sel} asOf={asOf} banks={banks} bankName={bankName} toast={toast}
       canWrite={canWrite} canDelete={canDelete} onBack={() => { setSel(null); setReload((n) => n + 1); }} />;
   }
 
@@ -111,6 +113,9 @@ export function PayEmpInfoManager({ api, salaryApi = paySalaryTableApi, toast, c
   const viewTabs = <Segmented small options={VIEWS} value={view} onChange={setView} label="사원 급여 정보 보기" />;
   if (view === '급여표') {
     return <>{head}<PaySalaryTables api={salaryApi} today={asOf} toast={toast} canWrite={canWrite} canDelete={canDelete} tabs={viewTabs} /></>;
+  }
+  if (view === '인상 시뮬레이션') {
+    return <>{head}<PaySalaryRaise api={raiseApi} today={asOf} toast={toast} canWrite={canWrite} tabs={viewTabs} /></>;
   }
 
   return (
@@ -170,8 +175,8 @@ export function PayEmpInfoManager({ api, salaryApi = paySalaryTableApi, toast, c
   );
 }
 
-function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asOf, banks, bankName, toast, canWrite, canDelete, onBack }: {
-  api: PayEmpInfoApi; salaryApi: PaySalaryTableApi; leaveApi?: InsuranceLeaveApi; empId: number; asOf: string; banks: Bank[]; bankName: (c: string | null) => string; toast: (t: string) => void;
+function PayEmpDetail({ api, salaryApi, raiseApi, leaveApi = insuranceLeaveApi, empId, asOf, banks, bankName, toast, canWrite, canDelete, onBack }: {
+  api: PayEmpInfoApi; salaryApi: PaySalaryTableApi; raiseApi: PaySalaryRaiseApi; leaveApi?: InsuranceLeaveApi; empId: number; asOf: string; banks: Bank[]; bankName: (c: string | null) => string; toast: (t: string) => void;
   canWrite: boolean; canDelete: boolean; onBack: () => void;
 }) {
   const [d, setD] = useState<Detail | null>(null);
@@ -190,6 +195,13 @@ function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asO
   const hide = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { salaryApi.list().then((r) => setGrades(r.grades), () => setGrades([])); }, [salaryApi]);
+  const [comp, setComp] = useState<Composition | null>(null);
+  useEffect(() => {
+    if (tab !== '임금') return;
+    let alive = true;
+    raiseApi.composition(empId).then((r) => { if (alive) setComp(r); }, () => { if (alive) setComp(null); });
+    return () => { alive = false; };
+  }, [raiseApi, empId, tab, reload]);
   const gradeName = (code: string | null | undefined) => (code ? grades.find((g) => g.code === code)?.name ?? code : '');
 
   useEffect(() => {
@@ -287,6 +299,18 @@ function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asO
                     </tr>
                   ))}
                 </History>
+                <History label="연봉 구성 이력" head={['적용 기간', '기본 임금', '고정 수당(월)', '월 합계', '연 환산 합계']} empty={!comp || comp.history.length === 0} noActions>
+                  {comp?.history.map((h) => (
+                    <tr key={h.from}>
+                      <td className="table__main nowrap">{h.from} ~ {h.to ?? ''}</td>
+                      <td data-label="기본 임금" className="num nowrap">{h.wageType === 'ANNUAL' ? `연 ${won(h.baseAnnual)}` : won(h.baseMonthly)}</td>
+                      <td data-label="고정 수당(월)" className="num nowrap">{won(h.fixedMonthly)}</td>
+                      <td data-label="월 합계" className="num nowrap">{won(h.monthlyTotal)}</td>
+                      <td data-label="연 환산 합계" className="num nowrap">{won(h.annualTotal)}</td>
+                    </tr>
+                  ))}
+                </History>
+                <p className="muted sm" role="note">연봉의 월 금액은 연봉 ÷ 12(원 미만 버림), 연 환산은 월급 × 12 + 고정 수당 × 12예요. 일급·시급은 환산하지 않아요.</p>
                 <p className="muted sm" role="note">근로계약의 임금은 참고로만 보여 줘요. 급여 계산에는 위 임금 이력만 써요.</p>
                 <History label="근로계약 임금(참고)" head={['계약 기간', '임금', '단위']} empty={d.contractWages.length === 0} noActions>
                   {d.contractWages.map((c) => (
