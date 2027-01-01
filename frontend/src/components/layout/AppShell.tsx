@@ -51,7 +51,8 @@ import { HrStatsPage } from '../../pages/HrStatsPage';
 import { CertificatesPage } from '../../pages/CertificatesPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { MenusPage } from '../../pages/MenusPage';
-import { offModuleOf, payrollArchiveBlocked } from '../../nav';
+import { PayPaymentDataPage } from '../../pages/PayPaymentDataPage';
+import { offModuleOf, optionOff, payrollArchiveBlocked } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
 import { trialDaysLeft } from '../../api/trial';
 import { seoulToday } from '../../lib/orgTree';
@@ -98,6 +99,8 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   payrollInputs: PayrollInputsPage,
   payItems: PayItemsPage,
   payEmpInfo: PayEmpInfoPage,
+  withholdingTax: () => <PayPaymentDataPage screen="withholdingTax" />,
+  simplePayStmt: () => <PayPaymentDataPage screen="simplePayStmt" />,
   payRuns: PayRunsPage,
   socialInsurance: SocialInsurancePage,
   attendanceClosing: AttendanceClosingPage,
@@ -153,6 +156,8 @@ export function AppShell() {
         <ReadOnlyCtx.Provider value={readOnly}>
           {offMod ? <ModuleOffPage module={offMod} /> : payrollArchiveBlocked(page, data?.me.readOnlyModules)
             ? <p className="muted">읽기 전용 기간에는 급여명세서와 확정된 급여대장만 볼 수 있어요.</p>
+            // 꺼진 하위 옵션의 화면(#554)은 주소로 들어와도 그리지 않는다(데이터를 부르지 않게). 차단은 서버 403.
+            : optionOff(page, data?.me.options, data?.me.modules) ? <p className="muted">이 메뉴는 사용하지 않도록 설정되어 있어요.</p>
             : <Page />}
         </ReadOnlyCtx.Provider>
       </main>
