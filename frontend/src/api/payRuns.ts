@@ -69,6 +69,21 @@ export interface CalcEmpResult {
   carryBalance?: number;
 }
 export interface CalcDeduction { itemCode: string; itemName: string; amount: number; basis: string }
+/** 차수 금액 조정(2026-12-30): 담당자가 정한 금액으로 고정. 다시 계산해도 유지된다. 소득세·지방소득세는 INCOME_TAX·LOCAL_TAX. */
+export interface CalcAdjustment { empId: number; itemCode: string; itemName: string; amount: number; reason: string; createdBy: string; createdAt: string | null }
+export interface AdjustSave { empId: number; itemCode: string; amount: number; reason: string }
+export const TAX_ADJUST_CODES = { income: 'INCOME_TAX', local: 'LOCAL_TAX' } as const;
+export const ADJUST_REASON_MAX = 200;
+/** 보험 줄 조정은 차액만큼 그 보험 정산 금액(급여 입력 원장)을 넣는다(서버 PayCalcService.adjustInsurance). */
+export const isInsuranceAdjust = (code: string) => ['NATIONAL_PENSION', 'HEALTH', 'LONG_TERM_CARE', 'EMPLOYMENT'].includes(code);
+
+/** 조정 입력 검사(서버와 같은 규칙). 통과하면 null. */
+export function validateAdjust(a: { amount: string; reason: string }): string | null {
+  if (!/^\d+$/.test(a.amount)) return '금액은 0 이상 원 단위 정수로 넣어 주세요';
+  const r = a.reason.trim();
+  if (!r || r.length > ADJUST_REASON_MAX) return `조정 사유를 ${ADJUST_REASON_MAX}자 이내로 넣어 주세요`;
+  return null;
+}
 
 /**
  * 공제 합계 = 소득세 + 지방소득세 + 4대보험 근로자 공제(정산 포함) + 공제 항목. 실지급액 = 지급 합계 − 공제 합계.
@@ -184,6 +199,10 @@ export interface PayRunApi {
   saveSetting(s: PaySetting): Promise<PaySetting>;
   calculate(id: number): Promise<CalcResult>;
   defer?(id: number, empId: number, version: number): Promise<RunCheck[]>;
+  /** 차수 금액 조정(저장만, 반영은 다시 계산). */
+  adjustments?(id: number): Promise<CalcAdjustment[]>;
+  saveAdjustment?(id: number, req: AdjustSave): Promise<CalcAdjustment>;
+  removeAdjustment?(id: number, empId: number, itemCode: string): Promise<void>;
   results(id: number): Promise<CalcResult>;
   ledgerChoices(id: number): Promise<LedgerChoice[]>;
   compareLedger(id: number, baseId: number): Promise<LedgerComparison>;
@@ -216,6 +235,9 @@ export const httpPayRunApi: PayRunApi = {
   saveSetting: (s) => call('PUT', '/pay-runs/setting', s),
   calculate: (id) => call('POST', `/pay-runs/${id}/calculate`),
   defer: (id, empId, version) => call('POST', `/pay-runs/${id}/defer/${empId}?version=${version}`),
+  adjustments: (id) => call('GET', `/pay-runs/${id}/adjustments`),
+  saveAdjustment: (id, req) => call('PUT', `/pay-runs/${id}/adjustments`, req),
+  removeAdjustment: (id, empId, itemCode) => call('DELETE', `/pay-runs/${id}/adjustments/${empId}/${encodeURIComponent(itemCode)}`),
   results: (id) => call('GET', `/pay-runs/${id}/results`),
   ledgerChoices: (id) => call('GET', `/pay-runs/${id}/ledger/choices`),
   compareLedger: (id, baseId) => call('GET', `/pay-runs/${id}/ledger/compare?baseId=${baseId}`),
@@ -232,6 +254,7 @@ export function createMockPayRunApi(): PayRunApi {
   let setting: PaySetting = { startMonth: null };
   const runs: PayRunDetail[] = [];
   const calc = new Map<number, CalcResult>();
+  const adjusts = new Map<number, CalcAdjustment[]>();
   const demoTargets: RunTarget[] = [
     { empId: 1, empNo: 'D0001', name: '가나다', hireDate: '2099-01-01', retireDate: null, joined: false, retired: false, onLeave: false },
     { empId: 2, empNo: 'D0002', name: '라마바', hireDate: '2099-01-01', retireDate: null, joined: false, retired: false, onLeave: true },
@@ -385,11 +408,48 @@ export function createMockPayRunApi(): PayRunApi {
         incomeTax: null, localTax: null, taxBasis: null,
         deductions: [{ itemCode: 'UNION_FEE', itemName: '노조회비', amount: 10_000, basis: '사원 고정 공제 10000원' }],
       }));
+      // 차수 금액 조정(데모): 계산값 대신 정한 금액. 지급 합계·과세는 다시 맞춘다.
+      for (const e of results) {
+        for (const a of adjusts.get(id) ?? []) {
+          if (a.empId !== e.empId) continue;
+          const note = { itemCode: a.itemCode, code: 'ITEM_ADJUSTED', message: `담당자가 ${a.itemName}을(를) ${a.amount}원으로 조정했어요 · ${a.reason}`, note: true };
+          const line = e.lines.find((l) => l.itemCode === a.itemCode);
+          const ded = e.deductions?.find((d) => d.itemCode === a.itemCode);
+          if (line) Object.assign(line, { amount: a.amount, taxable: line.nontax > 0 ? 0 : a.amount, nontax: line.nontax > 0 ? a.amount : 0, basis: `담당자 조정: ${a.reason}` });
+          else if (ded) Object.assign(ded, { amount: a.amount, basis: `담당자 조정: ${a.reason}` });
+          else if (a.itemCode === TAX_ADJUST_CODES.income) e.incomeTax = a.amount;
+          else if (a.itemCode === TAX_ADJUST_CODES.local) e.localTax = a.amount;
+          else { e.warnings.push({ itemCode: a.itemCode, code: 'ADJUST_UNUSED', message: `${a.itemName} 조정은 이 사원 계산에 그 항목이 없어 반영하지 못했어요` }); continue; }
+          e.warnings.push(note);
+        }
+        e.gross = e.lines.reduce((n, l) => n + l.amount, 0);
+        e.nontax = e.lines.reduce((n, l) => n + l.nontax, 0);
+        e.taxable = e.gross - e.nontax;
+      }
       calc.set(id, { runId: id, stage: r.stage, calcVersion: (calc.get(id)?.calcVersion ?? 0) + 1, calculatedAt: '2099-01-01T00:00:00',
         calculatedBy: 'demo', empCount: results.length,
         warningCount: results.reduce((n, e) => n + e.warnings.filter((w) => !w.note).length, 0), results,
         noteCount: results.reduce((n, e) => n + e.warnings.filter((w) => w.note).length, 0) });
       return structuredClone(calc.get(id)!);
+    },
+    async adjustments(id) { find(id); return structuredClone(adjusts.get(id) ?? []); },
+    async saveAdjustment(id, req) {
+      const r = find(id);
+      if (r.calcMode !== 'INTERNAL' || r.runKind !== 'REGULAR' || !CALCULABLE.includes(r.stage)) {
+        throw new ApiError(409, '확정 전 정기 내부 계산 차수에서만 금액을 조정할 수 있어요');
+      }
+      if (!r.targets.some((t) => t.empId === req.empId)) throw new ApiError(400, '이 차수 대상자가 아니에요');
+      const err = validateAdjust({ amount: String(req.amount), reason: req.reason });
+      if (err) throw new ApiError(400, err);
+      const names: Record<string, string> = { BASE: '기본급', MEAL: '식대', UNION_FEE: '노조회비', INCOME_TAX: '소득세', LOCAL_TAX: '지방소득세' };
+      const row: CalcAdjustment = { ...req, reason: req.reason.trim(), itemName: names[req.itemCode] ?? req.itemCode, createdBy: 'demo', createdAt: '2099-01-01T00:00:00' };
+      adjusts.set(id, [...(adjusts.get(id) ?? []).filter((a) => !(a.empId === req.empId && a.itemCode === req.itemCode)), row]);
+      return structuredClone(row);
+    },
+    async removeAdjustment(id, empId, itemCode) {
+      const list = adjusts.get(id) ?? [];
+      if (!list.some((a) => a.empId === empId && a.itemCode === itemCode)) throw new ApiError(404, '조정 기록을 찾을 수 없어요');
+      adjusts.set(id, list.filter((a) => !(a.empId === empId && a.itemCode === itemCode)));
     },
     async results(id) {
       const r = find(id);

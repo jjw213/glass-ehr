@@ -1087,6 +1087,9 @@ public class OracleItSchemaConfig {
                 + " AND column_name='ACCOUNT_NO_ENC'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V168__form_pay_account.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_RUN_ADJUST'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V169__pay_run_adjust.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

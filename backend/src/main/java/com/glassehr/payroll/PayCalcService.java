@@ -141,6 +141,324 @@ public class PayCalcService {
             List<DeductView> deductions, long carryBalance) {
     }
 
+    /** 차수 사원별 항목 금액 조정(V169). 테스트·구버전 구성에서는 없을 수 있다. */
+    private PayRunAdjustStore adjusts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAdjusts(PayRunAdjustStore adjusts) {
+        this.adjusts = adjusts;
+    }
+
+    /** 보험 공제 조정을 정산 금액(원장 *_SETTLE)으로 넣을 때 쓴다. 테스트·구버전 구성에서는 없을 수 있다. */
+    private PayrollInputWriter inputWriter;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setInputWriter(PayrollInputWriter inputWriter) {
+        this.inputWriter = inputWriter;
+    }
+
+    /** 보험 코드 → 이름(결과 화면 보험 줄 조정). */
+    private static final Map<String, String> INSURANCE_NAMES = java.util.Arrays.stream(SocialInsuranceCalculator.Kind.values())
+            .collect(Collectors.toMap(SocialInsuranceCalculator.Kind::name, SocialInsuranceCalculator.Kind::label));
+
+    /** 조정할 수 있는 법정 공제(급여항목이 아님): 소득세·지방소득세. */
+    static final String INCOME_TAX = "INCOME_TAX";
+    static final String LOCAL_TAX = "LOCAL_TAX";
+    private static final Map<String, String> TAX_NAMES = Map.of(INCOME_TAX, "소득세", LOCAL_TAX, "지방소득세");
+    private static final int ADJUST_REASON_MAX = 200;
+
+    public record AdjustRequest(long empId, String itemCode, Long amount, String reason) {
+    }
+
+    public record AdjustView(long empId, String itemCode, String itemName, long amount, String reason, String createdBy,
+            LocalDateTime createdAt) {
+    }
+
+    /** 차수의 금액 조정 목록. */
+    public List<AdjustView> adjustments(AuthUser user, long runId) {
+        String enterCd = user.enterCd();
+        runs.find(enterCd, runId).orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
+        if (adjusts == null) {
+            return List.of();
+        }
+        Map<String, String> names = itemNames(enterCd);
+        return adjusts.list(enterCd, runId).stream().map(a -> new AdjustView(a.empId(), a.itemCode(),
+                names.getOrDefault(a.itemCode(), a.itemCode()), a.amount(), a.reason(), a.createdBy(), a.createdAt())).toList();
+    }
+
+    /**
+     * 사원 한 명의 항목 금액을 담당자가 정한 금액으로 고정한다(2026-12-30). 다시 계산해도 계산값 대신 이 금액을 쓰고,
+     * 이 금액을 참조하는 식·과세 합계·소득세는 이 금액 기준으로 다시 계산된다. 확정 전 정기 내부 계산 차수만.
+     * 저장만 하고 계산은 하지 않는다(화면이 저장 뒤 다시 계산한다).
+     */
+    @Transactional
+    public AdjustView saveAdjustment(AuthUser user, long runId, AdjustRequest req) {
+        String enterCd = user.enterCd();
+        Run run = adjustableRun(enterCd, runId);
+        if (req == null || req.itemCode() == null) {
+            throw PayrollInputException.badRequest("조정할 항목을 골라 주세요");
+        }
+        Target target = runs.targets(enterCd, run.runId()).stream().filter(t -> t.empId() == req.empId())
+                .findFirst().orElseThrow(() -> PayrollInputException.badRequest("이 차수 대상자가 아니에요"));
+        String code = req.itemCode().strip();
+        if (INSURANCE_NAMES.containsKey(code)) {
+            return adjustInsurance(user, run, target, req, code);
+        }
+        Map<String, String> names = itemNames(enterCd);
+        if (!names.containsKey(code)) {
+            throw PayrollInputException.badRequest("없는 급여항목이에요: " + code);
+        }
+        if (req.amount() == null || req.amount() < 0 || req.amount() > PayEmpInfoService.AMOUNT_MAX) {
+            throw PayrollInputException.badRequest("금액은 0 이상 원 단위 정수로 넣어 주세요");
+        }
+        String reason = req.reason() == null ? "" : req.reason().strip();
+        if (reason.isEmpty() || reason.length() > ADJUST_REASON_MAX) {
+            throw PayrollInputException.badRequest("조정 사유를 " + ADJUST_REASON_MAX + "자 이내로 넣어 주세요");
+        }
+        if (adjusts == null) {
+            throw PayrollInputException.conflict("금액 조정을 쓸 수 없는 구성이에요");
+        }
+        var retro = retroStore == null ? null : retroStore.forRun(enterCd, runId).get(req.empId());
+        if (retro != null && retroStore.setting(enterCd)
+                .map(setting -> retroItems(setting, retro.taxable(), retro.nontax()).contains(code)).orElse(false)) {
+            throw PayrollInputException.conflict("소급분이 반영된 지급 항목은 조정할 수 없어요: " + code);
+        }
+        adjusts.upsert(enterCd, runId, req.empId(), code, req.amount(), reason, user.loginId());
+        invalidateResults(enterCd, run, user.loginId());
+        return new AdjustView(req.empId(), code, names.get(code), req.amount(), reason, user.loginId(), LocalDateTime.now());
+    }
+
+    /**
+     * 4대보험 근로자 공제 조정(2026-12-30): 보험료 자체는 덮어쓰지 않고, 원하는 공제액과 지금 결과의 차액만큼 그 보험 정산 금액
+     * (원장 *_SETTLE, 수기)을 넣는다 — 휴직 분납·정산 기록과 공제액이 어긋나지 않게. 같은 달 수기 정산이 이미 있으면 그 값에 차액을 더해
+     * 바꾼다(원장은 사원·항목·월당 수기 한 행). 원장을 쓰면 급여 월이 입력 단계로 돌아가므로 화면이 '계산하기'로 다시 계산한다.
+     * 되돌리려면 급여 입력 원장에서 그 정산 행을 취소한다.
+     */
+    private AdjustView adjustInsurance(AuthUser user, Run run, Target target, AdjustRequest req, String code) {
+        String enterCd = user.enterCd();
+        if (inputWriter == null) {
+            throw PayrollInputException.conflict("보험 공제 조정을 쓸 수 없는 구성이에요");
+        }
+        if (req.amount() == null || req.amount() < 0 || req.amount() > PayEmpInfoService.AMOUNT_MAX) {
+            throw PayrollInputException.badRequest("금액은 0 이상 원 단위 정수로 넣어 주세요");
+        }
+        String reason = req.reason() == null ? "" : req.reason().strip();
+        if (reason.isEmpty() || reason.length() > ADJUST_REASON_MAX) {
+            throw PayrollInputException.badRequest("조정 사유를 " + ADJUST_REASON_MAX + "자 이내로 넣어 주세요");
+        }
+        PayCalcStore.InsuranceRow current = store.insurances(enterCd, run.runId()).stream()
+                .filter(i -> i.empId() == req.empId() && code.equals(i.insurance())).findFirst()
+                .orElseThrow(() -> PayrollInputException.conflict(INSURANCE_NAMES.get(code)
+                        + " 계산 결과가 없어 조정할 수 없어요(자격 이력을 확인한 뒤 다시 계산해 주세요)"));
+        if (req.amount() == current.employeeAmount()) {
+            throw PayrollInputException.badRequest("지금 공제액과 같아요");
+        }
+        // LeaveSettlement는 휴직 정산 이동이 없어도 양수 원장 정산액에서 고지 포함분을 차감한다.
+        if (current.basisText() != null && current.basisText().startsWith("공단 고지 금액 우선")) {
+            throw PayrollInputException.conflict(INSURANCE_NAMES.get(code)
+                    + "는 공단 고지 금액을 우선 적용해 결과에서 조정할 수 없어요. 급여 입력 원장에서 정산 금액을 고쳐 주세요");
+        }
+        YearMonth month = run.payMonth();
+        if (!canApplySettlement(enterCd, run, target, current)) {
+            throw PayrollInputException.conflict(INSURANCE_NAMES.get(code)
+                    + " 원장 정산을 반영할 수 없어요. 자격 이력과 보험료 계산 결과를 확인해 주세요");
+        }
+        String ref = PayrollInputStore.month(month);
+        PayrollInputItem item = PayrollInputItem.valueOf(code + "_SETTLE");
+        long manual = inputs.list(enterCd, month, req.empId(), false).stream()
+                .filter(r -> item.name().equals(r.itemCode()) && PayrollInputSource.MANUAL.name().equals(r.sourceType())
+                        && ref.equals(r.sourceRef()) && r.amount() != null)
+                .mapToLong(PayrollInputStore.Row::amount).sum();
+        List<long[]> moves = store.leaveEmployeeMovements(enterCd, run.runId(), req.empId(), code);
+        // 복직 분납 자동 정산분(extra)은 양수 원장 정산액을 먼저 기반영분으로 소비하므로, 차액을 그대로 더하지 않고
+        // 분납 대사 후 최종 공제액이 요청액이 되는 원장 정산 합계를 구한다.
+        long autoNow = moves.stream().mapToLong(m -> m[0] - m[1] - m[2]).sum();
+        // 분납 대사 뒤에 더한 별도 정산은 현재 원장액과 대사 목표 양쪽에서 제외한다.
+        long leaveAndLedger = current.settleAmount() - store.employeeAdjustmentPosted(enterCd, run.runId(), req.empId(), code);
+        long settleNow = leaveAndLedger - autoNow;
+        long settleNew = settleForTarget(req.amount() - current.employeeAmount() + leaveAndLedger, moves);
+        inputWriter.put(enterCd, req.empId(), month, item, manual + settleNew - settleNow, PayrollInputSource.MANUAL, ref,
+                "급여 차수 결과에서 " + INSURANCE_NAMES.get(code) + " 공제를 " + req.amount() + "원으로 조정: " + reason,
+                user.loginId());
+        invalidateResults(enterCd, run, user.loginId());
+        return new AdjustView(req.empId(), code, INSURANCE_NAMES.get(code), req.amount(), reason, user.loginId(),
+                LocalDateTime.now());
+    }
+
+    private Map<Long, List<LeaveSettlement.Leave>> activeInsuranceLeaves(String enterCd, YearMonth month,
+            Map<Long, List<LeaveSettlement.Prior>> balances) {
+        return store.insuranceLeaves(enterCd, month).stream()
+                .filter(l -> l.end() == null || !l.end().isBefore(month.atDay(1))
+                        || balances.getOrDefault(l.empId(), List.of()).stream().anyMatch(b -> b.id() == l.id()))
+                .collect(Collectors.groupingBy(LeaveSettlement.Leave::empId));
+    }
+
+    private static List<InsuranceStatus> coveragePeriods(String code, YearMonth month, List<Insurance> calculationRows,
+            List<Insurance> healthRows) {
+        List<Insurance> own = calculationRows.stream().filter(i -> code.equals(i.insurance())).toList();
+        if ("LONG_TERM_CARE".equals(code)
+                && own.stream().noneMatch(i -> !i.eventDate().isAfter(month.atEndOfMonth()))) {
+            // 노인장기요양보험법 제7조제3항: 장기요양보험 가입자는 건강보험 가입자다 — 귀속월 말까지 따로 신고 행이 없으면 건강보험 자격을 쓴다.
+            own = healthRows;
+        }
+        return insurancePeriods(own, month);
+    }
+
+    private boolean canApplySettlement(String enterCd, Run run, Target target, PayCalcStore.InsuranceRow current) {
+        String code = current.insurance();
+        YearMonth month = run.payMonth();
+        // 고지 방식은 휴직 처리가 없는 경우 자격 이력 없이도 원장 정산을 더한다(noticeRows).
+        if (Long.valueOf(1).equals(setting(enterCd, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, month.atEndOfMonth()))) {
+            var balances = store.balances(enterCd, month).stream().collect(Collectors.groupingBy(LeaveSettlement.Prior::empId));
+            if (!activeInsuranceLeaves(enterCd, month, balances).containsKey(target.empId())
+                    && appointments.leavePeriods(enterCd, month.atDay(1), month.atEndOfMonth()).stream()
+                            .noneMatch(l -> l.empId() == target.empId())) {
+                return true;
+            }
+        }
+        var rows = empInfo.insurances(enterCd, target.empId());
+        if ("EMPLOYMENT".equals(code) && rows.stream().noneMatch(i -> code.equals(i.insurance()))) {
+            long taxable = store.results(enterCd, run.runId()).stream().filter(r -> r.empId() == target.empId())
+                    .mapToLong(PayCalcStore.ResultRow::taxable).findFirst().orElse(0);
+            var retro = retroStore == null ? null : retroStore.forRun(enterCd, run.runId()).get(target.empId());
+            rows = withDefaultEmployment(target, rows, retro == null ? taxable : taxable - retro.taxable());
+        }
+        var healthRows = rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
+        var periods = coveragePeriods(code, month, rows, healthRows);
+        if (periods.isEmpty()) return false;
+        // 기준 금액·요율 누락으로 계산을 건너뛰어 별도 정산만 남은 경우도 막는다.
+        // 단, 이전 달에 이미 상실했다면 원장 정산이 생길 때만 계산 행을 만든다.
+        var latest = periods.get(periods.size() - 1);
+        return !InsuranceAdjustment.SETTLEMENT_ONLY.equals(current.basisText())
+                || (latest.loss() != null && latest.loss().isBefore(month.atDay(1)));
+    }
+
+    @Transactional
+    public void deleteAdjustment(AuthUser user, long runId, long empId, String itemCode) {
+        String enterCd = user.enterCd();
+        Run run = adjustableRun(enterCd, runId);
+        if (adjusts == null || adjusts.delete(enterCd, runId, empId, itemCode) == 0) {
+            throw PayrollInputException.notFound("조정 기록을 찾을 수 없어요");
+        }
+        invalidateResults(enterCd, run, user.loginId());
+    }
+
+    /**
+     * 조정이 바뀌면 같은 트랜잭션에서 이 차수 계산 결과를 지우고(휴직 정산 이동은 FK CASCADE), CALCULATED 면 급여 월·정기 차수를
+     * INPUT 으로 되돌린다(설계 5.1 계산 무효화). 결과가 없으면 진행 검사(hasResults)가 다시 계산하기 전 확정을 막는다.
+     * 마지막 계산 버전은 pay_run.calc_version 에 남아(nextVersion) 다음 계산이 버전을 1로 되돌리지 않는다.
+     */
+    private void invalidateResults(String enterCd, Run run, String actor) {
+        if ("CALCULATED".equals(run.stage())) {
+            if (inputWriter == null) {
+                throw PayrollInputException.conflict("계산 결과를 무효화할 수 없는 구성이에요");
+            }
+            inputWriter.invalidate(enterCd, run.payMonth(), actor);
+        }
+        store.deleteRun(enterCd, run.runId());
+    }
+
+    /**
+     * 휴직 정산 이동(적용액, 고지 포함분, 원장 포함분)이 있을 때 정산 금액(원장 정산 + 자동 분납)이 target 이 되는 원장 정산 합계.
+     * LeaveSettlement.calculate 와 같은 소비 규칙: 양수 원장 정산액이 각 이동의 (적용 − 고지 포함) 까지 기반영분으로 먼저 쓰이고
+     * 나머지만 자동 가산된다. 정산 금액은 원장 정산액에 대해 기울기 0 또는 1로 늘므로 [target − 자동 합계, target] 안에서 찾는다.
+     */
+    static long settleForTarget(long target, List<long[]> moves) {
+        long auto = moves.stream().mapToLong(m -> m[0] - m[1]).sum();
+        long lo = target - auto, hi = target;
+        while (lo < hi) {
+            long mid = Math.floorDiv(lo + hi, 2);
+            if (settleWithAuto(mid, moves) >= target) hi = mid;
+            else lo = mid + 1;
+        }
+        return lo;
+    }
+
+    private static long settleWithAuto(long ledgerSettle, List<long[]> moves) {
+        long input = Math.max(0, ledgerSettle), extra = 0;
+        for (long[] m : moves) {
+            long applied = m[0], inNotice = m[1];
+            long inInput = Math.min(applied - inNotice, Math.max(0, input - inNotice));
+            input = Math.max(0, input - applied);
+            extra += applied - inNotice - inInput;
+        }
+        return ledgerSettle + extra;
+    }
+
+    private Run adjustableRun(String enterCd, long runId) {
+        if (adjusts == null && inputWriter == null) {
+            throw PayrollInputException.conflict("금액 조정을 쓸 수 없는 구성이에요");
+        }
+        Run run = lock(enterCd, runId);
+        if (!PayRunService.REGULAR.equals(run.runKind()) || !"INTERNAL".equals(run.calcMode())
+                || !CALCULABLE.contains(run.stage())) {
+            throw PayrollInputException.conflict("확정 전 정기 내부 계산 차수에서만 금액을 조정할 수 있어요");
+        }
+        return run;
+    }
+
+    /** 조정할 수 있는 코드 → 이름: 지급·공제 급여항목(최근 버전 이름)과 소득세·지방소득세. */
+    private Map<String, String> itemNames(String enterCd) {
+        Map<String, String> names = new LinkedHashMap<>();
+        for (PayItemStore.Row r : items.list(enterCd)) {
+            if (PayItemService.PAY.equals(r.itemKind()) || PayItemService.DEDUCT.equals(r.itemKind())) {
+                names.put(r.itemCode(), r.itemName());
+            }
+        }
+        names.putAll(TAX_NAMES);
+        return names;
+    }
+
+    /** 급여항목 결정(조건·사원 예외)에 차수 조정을 덮어쓴다. 조정이 가장 우선. */
+    static Map<String, PayItemRules.Decision> withAdjustments(Map<String, PayItemRules.Decision> decisions,
+            Map<String, PayRunAdjustStore.Row> adj) {
+        if (adj.isEmpty()) {
+            return decisions;
+        }
+        Map<String, PayItemRules.Decision> out = new HashMap<>(decisions);
+        adj.forEach((code, a) -> {
+            if (!TAX_NAMES.containsKey(code)) {
+                out.put(code, new PayItemRules.Decision(a.amount(), "담당자 조정: " + a.reason()));
+            }
+        });
+        return out;
+    }
+
+    /** 소득세·지방소득세 조정. 하나만 조정하면 나머지는 계산값(계산 못 했으면 0)으로 두고 확인하라고 남긴다. */
+    static IncomeTaxCalculator.Tax adjustTax(IncomeTaxCalculator.Tax tax, Map<String, PayRunAdjustStore.Row> adj,
+            List<PayCalcEngine.Warning> warnings) {
+        PayRunAdjustStore.Row inc = adj.get(INCOME_TAX);
+        PayRunAdjustStore.Row loc = adj.get(LOCAL_TAX);
+        if (inc == null && loc == null) {
+            return tax;
+        }
+        if (inc == null || loc == null) {
+            warnings.add(new PayCalcEngine.Warning(inc == null ? INCOME_TAX : LOCAL_TAX, "ADJUST_PARTIAL",
+                    (inc == null ? "지방소득세만" : "소득세만") + " 조정했어요. " + (inc == null ? "소득세" : "지방소득세")
+                            + "는 계산값 그대로니 함께 확인해 주세요"));
+        }
+        long income = inc != null ? inc.amount() : tax == null ? 0 : tax.incomeTax();
+        long local = loc != null ? loc.amount() : tax == null ? 0 : tax.localTax();
+        String basis = "담당자 조정: " + (inc != null ? inc.reason() : loc.reason())
+                + (tax == null ? "" : " (계산값 소득세 " + tax.incomeTax() + "원·지방소득세 " + tax.localTax() + "원)");
+        return new IncomeTaxCalculator.Tax(income, local, basis);
+    }
+
+    /** 반영된 조정은 확인 사항으로, 이 사원 계산에 없는 항목의 조정은 경고로 남긴다. */
+    static void adjustNotes(Map<String, PayRunAdjustStore.Row> adj, Set<String> applied, Map<String, String> names,
+            List<PayCalcEngine.Warning> warnings) {
+        adj.forEach((code, a) -> {
+            String name = names.getOrDefault(code, code);
+            if (applied.contains(code)) {
+                warnings.add(new PayCalcEngine.Warning(code, "ITEM_ADJUSTED",
+                        "담당자가 " + name + "을(를) " + a.amount() + "원으로 조정했어요 · " + a.reason() + " (" + a.createdBy() + ")"));
+            } else {
+                warnings.add(new PayCalcEngine.Warning(code, "ADJUST_UNUSED",
+                        name + " 조정(" + a.amount() + "원)은 이 사원 계산에 그 항목이 없어 반영하지 못했어요"));
+            }
+        });
+    }
+
     /** 회사 임시 기준값(V152): 법령 데이터가 없을 때만 쓴다. 테스트·구버전 구성에서는 없을 수 있다. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setRateOverrides(RateOverrideStore rateOverrides) {
@@ -228,11 +546,17 @@ public class PayCalcService {
         return empId -> PayItemRules.decide(rules, empId, includeFirst, conditionFirst);
     }
 
+    private static List<String> retroItems(PayRetroStore.Setting setting, long taxable, long nontax) {
+        List<String> codes = new ArrayList<>();
+        if (taxable > 0) codes.add(setting.taxableItem());
+        if (nontax > 0) codes.add(setting.nontaxItem());
+        return codes;
+    }
+
     static List<String> retroBlockers(long empId, LocalDate day, List<PayItemStore.Row> versions,
             Map<String, PayItemRules.Decision> decisions, PayRetroStore.Setting setting, long taxable, long nontax) {
         List<String> blockers = new ArrayList<>();
-        for (String code : List.of(setting.taxableItem(), setting.nontaxItem())) {
-            if ((code.equals(setting.taxableItem()) ? taxable : nontax) <= 0) continue;
+        for (String code : retroItems(setting, taxable, nontax)) {
             String label = YearMonth.from(day) + " 사원 " + empId + " 소급분 " + code + ": ";
             if (versions.stream().noneMatch(r -> r.itemCode().equals(code) && r.covers(day) && r.use()
                     && PayItemService.PAY.equals(r.itemKind()) && r.usesLedgerAmount())) {
@@ -365,15 +689,13 @@ public class PayCalcService {
         // 공제 방식(2026-12-27): 1 이면 보험료를 계산하지 않고 귀속월 공단 고지 금액을 공제한다(값이 없으면 계산)
         Long noticeModeValue = setting(enterCd, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, day);
         boolean noticeMode = noticeModeValue != null && noticeModeValue == 1L;
+        Set<String> payBased = payBasedInsurances(enterCd, day);
         var adjustments = store.adjustments(enterCd, month).stream()
                 .collect(Collectors.groupingBy(InsuranceAdjustment::empId));
         var debts = store.debts(enterCd, month).stream().collect(Collectors.groupingBy(DeductionCarry.Debt::empId));
         var carryRules = deductItems.stream().collect(Collectors.toMap(PayItemStore.Row::itemCode, i -> i, (a, b) -> a));
         var balances = store.balances(enterCd, month).stream().collect(Collectors.groupingBy(LeaveSettlement.Prior::empId));
-        var active = store.insuranceLeaves(enterCd, month).stream()
-                .filter(l -> l.end() == null || !l.end().isBefore(month.atDay(1))
-                        || balances.getOrDefault(l.empId(), List.of()).stream().anyMatch(b -> b.id() == l.id()))
-                .collect(Collectors.groupingBy(LeaveSettlement.Leave::empId));
+        var active = activeInsuranceLeaves(enterCd, month, balances);
         for (var entry : balances.entrySet()) {
             var periods = active.getOrDefault(entry.getKey(), List.of());
             if (entry.getValue().stream().anyMatch(b -> periods.stream().noneMatch(l -> l.id() == b.id()
@@ -389,6 +711,10 @@ public class PayCalcService {
         String stabilityKey = tier == null || tier < 1 || tier > STABILITY_KEYS.size() ? null
                 : STABILITY_KEYS.get(tier.intValue() - 1);
 
+        Map<Long, Map<String, PayRunAdjustStore.Row>> adjustByEmp = adjusts == null ? Map.of()
+                : adjusts.list(enterCd, runId).stream().collect(Collectors.groupingBy(PayRunAdjustStore.Row::empId,
+                        Collectors.toMap(PayRunAdjustStore.Row::itemCode, a -> a, (a, b) -> b)));
+        Map<String, String> adjustNames = adjustByEmp.isEmpty() ? Map.of() : itemNames(enterCd);
         // 소급분(#511): 이 차수에 반영한 소급 내역. 소급분은 원래 귀속월의 근로소득이라(소득세 집행기준 134-0-2, 소득세법
         // 시행령 제49조) 이 달 간이세액 과세 기준에서 빼고, 귀속월별로 다시 계산한 세액 차액을 더해 원천징수한다.
         // 과거 4대보험료는 다시 산정하지 않으므로(설계 10.3) 이 달 보험료 기준에서도 뺀다.
@@ -406,8 +732,10 @@ public class PayCalcService {
             usedOverrides.clear();
             boolean carry = t.retireDate() != null && t.retireDate().isBefore(month.atDay(1));
             // 이전 퇴직자의 양식 취소 정산은 기존 원장 근거대로 복원한다.
+            // 차수 금액 조정(V169)은 조건·사원 예외보다 먼저다. 이전 퇴직자 정산(carry)에는 쓰지 않는다.
+            Map<String, PayRunAdjustStore.Row> adj = carry ? Map.of() : adjustByEmp.getOrDefault(t.empId(), Map.of());
             Map<String, PayItemRules.Decision> decisions = carry ? Map.of()
-                    : decisionsFor.apply(t.empId());
+                    : withAdjustments(decisionsFor.apply(t.empId()), adj);
             PayRetroStore.RunRetro empRetro = retro.get(t.empId());
             // 반영 뒤 지급 조건이나 사원 예외가 바뀌어도 원장과 다른 금액으로 과세하지 않는다.
             if (empRetro != null && retroItems != null) {
@@ -451,7 +779,8 @@ public class PayCalcService {
                                     annualAdjustments.getOrDefault(t.empId(), Map.of())))));
             Map<String, List<Ledger>> empLedger = ledger.getOrDefault(t.empId(), Map.of());
             List<Item> empItems = disabled.isEmpty() ? calcItems : calcItems.stream()
-                    .filter(i -> !disabled.contains(i.code()) || empLedger.containsKey(i.code())).toList();
+                    .filter(i -> !disabled.contains(i.code()) || empLedger.containsKey(i.code()) || adj.containsKey(i.code()))
+                    .toList();
             EmpInput in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
                     dailyStdMinutes, dailyWage, null);
             if (dailyWage == DailyWage.AVERAGE
@@ -496,6 +825,7 @@ public class PayCalcService {
                                 " · 소급분 %,d원은 귀속월별 재계산 세액 차액(소득세 %,d원·지방소득세 %,d원)",
                                 empRetro.taxable(), empRetro.incomeTax(), empRetro.localTax()));
             }
+            tax = adjustTax(tax, adj, taxWarnings);
             if (dry) {
                 // 소급 재산정은 지급 항목·세액만 비교한다. 과거 4대보험료는 다시 산정하지 않는다(설계 10.3, 공단 정산).
                 sims.put(t.empId(), new Sim(r, tax, kinds));
@@ -512,7 +842,7 @@ public class PayCalcService {
                 appliedNotices = NOTICE_KINDS.stream().filter(empNotices::containsKey).collect(Collectors.toSet());
             } else {
                 insRows = insurances(t, month, insuranceRows.getOrDefault(t.empId(), List.of()), profiles.get(t.empId()),
-                        empLedger, insRates, stabilityKey, monthTaxable, keyName, taxWarnings, leaveCase);
+                        empLedger, insRates, stabilityKey, monthTaxable, keyName, taxWarnings, leaveCase, payBased);
                 String site = empSites.get(t.empId());
                 PayCalcStore.InsuranceRow acc = accident(t, month, insuranceRows.getOrDefault(t.empId(), List.of()),
                         profiles.get(t.empId()), site == null ? null : accidentRates.get(site), empLedger, insRates,
@@ -547,6 +877,13 @@ public class PayCalcService {
             r.lines().forEach(l -> payAmounts.put(l.code(), l.amount()));
             List<PayCalcStore.DeductRow> deductRows = deductions(t.empId(), deductItems, empLedger,
                     carry ? Map.of() : fixedAmounts, payAmounts, taxWarnings, decisions);
+            if (!adj.isEmpty()) {
+                Set<String> applied = new HashSet<>();
+                r.lines().forEach(l -> applied.add(l.code()));
+                deductRows.forEach(d -> applied.add(d.itemCode()));
+                adj.keySet().stream().filter(TAX_NAMES::containsKey).forEach(applied::add);
+                adjustNotes(adj, applied, adjustNames, taxWarnings);
+            }
             if (!taxWarnings.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(r.warnings());
                 all.addAll(taxWarnings);
@@ -562,8 +899,11 @@ public class PayCalcService {
                         - deductRows.stream().mapToLong(PayCalcStore.DeductRow::amount).sum();
                 var allowed = new HashMap<>(carryRules);
                 decisions.forEach((code, decision) -> { if (decision.excluded()) allowed.remove(code); });
+                // 조정한 공제는 최종 공제액이 조정액이 되도록 이월 회수분을 조정액 안에서 센다.
+                Set<String> adjusted = adj.keySet().stream().filter(code -> !TAX_NAMES.containsKey(code))
+                        .collect(Collectors.toSet());
                 deductRows = DeductionCarry.recover(carry ? 0 : available, deductRows, debts.get(t.empId()), allowed,
-                        m -> store.recover(enterCd, runId, m));
+                        adjusted, m -> store.recover(enterCd, runId, m));
             }
             store.insertDeductions(enterCd, runId, deductRows);
             PayRunJobs.progress(++processed, targets.size());
@@ -911,6 +1251,33 @@ public class PayCalcService {
             InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
             String stabilityKey, Long monthPay, Function<String, String> keyName, List<PayCalcEngine.Warning> warnings,
             boolean leaveCase) {
+        return insurances(t, month, rows, profile, ledger, rates, stabilityKey, monthPay, keyName, warnings, leaveCase, Set.of());
+    }
+
+    /** 회사 설정(PAY_INS_BASIS_*)이 '그 달 과세 급여'인 보험 코드. 장기요양은 건강보험 설정을 따른다. */
+    private Set<String> payBasedInsurances(String enterCd, LocalDate day) {
+        Set<String> out = new HashSet<>();
+        if (Long.valueOf(2).equals(setting(enterCd, EnterSettingKey.PAY_INS_BASIS_PENSION, day))) {
+            out.add(SocialInsuranceCalculator.Kind.NATIONAL_PENSION.name());
+        }
+        if (Long.valueOf(2).equals(setting(enterCd, EnterSettingKey.PAY_INS_BASIS_HEALTH, day))) {
+            out.add(SocialInsuranceCalculator.Kind.HEALTH.name());
+            out.add(SocialInsuranceCalculator.Kind.LONG_TERM_CARE.name());
+        }
+        if (Long.valueOf(2).equals(setting(enterCd, EnterSettingKey.PAY_INS_BASIS_EMPLOYMENT, day))) {
+            out.add(SocialInsuranceCalculator.Kind.EMPLOYMENT.name());
+        }
+        return out;
+    }
+
+    /**
+     * payBased 에 든 보험은 신고 기준 금액 대신 그 달 과세 급여(monthPay)로 보험료를 낸다(회사 설정, 요율 공제 방식).
+     * 상·하한은 계산기가 법령 기준값으로 적용한다. 자격(취득·상실·적용 제외)은 신고 이력 그대로 본다.
+     */
+    static List<PayCalcStore.InsuranceRow> insurances(Target t, YearMonth month, List<Insurance> rows,
+            InsuranceProfile profile, Map<String, List<Ledger>> ledger, Function<String, Optional<BigDecimal>> rates,
+            String stabilityKey, Long monthPay, Function<String, String> keyName, List<PayCalcEngine.Warning> warnings,
+            boolean leaveCase, Set<String> payBased) {
         var calculationRows = withDefaultEmployment(t, rows, monthPay);
         var healthRows = rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
         List<PayCalcStore.InsuranceRow> out = new ArrayList<>();
@@ -919,13 +1286,7 @@ public class PayCalcService {
             String code = kind.name();
             long settle = ledger.getOrDefault(code + "_SETTLE", List.of()).stream().map(Ledger::amount)
                     .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
-            List<Insurance> own = calculationRows.stream().filter(i -> code.equals(i.insurance())).toList();
-            if (kind == SocialInsuranceCalculator.Kind.LONG_TERM_CARE
-                    && own.stream().noneMatch(i -> !i.eventDate().isAfter(month.atEndOfMonth()))) {
-                // 노인장기요양보험법 제7조제3항: 장기요양보험 가입자는 건강보험 가입자다 — 귀속월 말까지 따로 신고 행이 없으면 건강보험 자격을 쓴다.
-                own = healthRows;
-            }
-            var periods = insurancePeriods(own, month);
+            var periods = coveragePeriods(code, month, calculationRows, healthRows);
             if (periods.isEmpty()) {
                 noInfo.add(kind.label());
                 if (settle != 0) {
@@ -967,6 +1328,11 @@ public class PayCalcService {
                     if (leaveCase && kind == SocialInsuranceCalculator.Kind.EMPLOYMENT && monthPay != null) {
                         base = Math.max(0, monthPay);
                         note = " (휴직 당월 과세 급여)";
+                    }
+                    if (payBased.contains(code) && monthPay != null) {
+                        // 회사 설정: 그 달 과세 급여 기준 공제(요율 공제). 장기요양은 건강보험과 같은 기준으로 건강보험료에서 낸다.
+                        base = Math.max(0, monthPay);
+                        note = " (회사 설정: 이번 달 과세 급여 기준)";
                     }
                     if (base == null && kind == SocialInsuranceCalculator.Kind.EMPLOYMENT && monthPay != null
                             && monthPay > 0) {

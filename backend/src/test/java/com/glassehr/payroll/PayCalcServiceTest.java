@@ -108,9 +108,11 @@ class PayCalcServiceTest {
                 LocalDate.of(2020, 1, 1), null, null, null)));
         when(appointments.leavePeriods(eq(ENTER), any(), any())).thenReturn(List.of());
         // 4대보험(#418)은 PayCalcInsuranceTest 에서 본다. 여기서는 적용 제외 신고로 두어 지급·세액 경고만 보게 한다.
-        when(empInfo.insurances(ENTER, null)).thenReturn(java.util.stream.Stream.of("NATIONAL_PENSION", "HEALTH",
+        var insuranceRows = java.util.stream.Stream.of("NATIONAL_PENSION", "HEALTH",
                 "LONG_TERM_CARE", "EMPLOYMENT").map(k -> new PayEmpInfoStore.Insurance(1L, 10L, k, "EXEMPT", null,
-                LocalDate.of(2020, 1, 1), LocalDate.of(2020, 1, 1), null, "테스트")).toList());
+                LocalDate.of(2020, 1, 1), LocalDate.of(2020, 1, 1), null, "테스트")).toList();
+        when(empInfo.insurances(ENTER, null)).thenReturn(insuranceRows);
+        when(empInfo.insurances(ENTER, 10L)).thenReturn(insuranceRows);
         rate(LegalRateItem.OVERTIME_PREMIUM_RATE, "50");
         rate(LegalRateItem.NIGHT_PREMIUM_RATE, "50");
         rate(LegalRateItem.HOLIDAY_PREMIUM_RATE, "50");
@@ -171,6 +173,184 @@ class PayCalcServiceTest {
         order.verify(store).nextVersion(ENTER, 1L);
         order.verify(store).deleteRun(ENTER, 1L);
         order.verify(store).insert(eq(ENTER), eq(1L), any(), any(), any(), eq(2L), eq("hr"));
+    }
+
+    @Test
+    void 차수_금액_조정은_다시_계산해도_계산값_대신_쓰이고_세액은_조정_금액_기준() {
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
+        when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY", 2_000_000L,
+                LocalDate.of(2020, 1, 1), null, null, null)));
+        family(11, 0);
+        PayRunAdjustStore adjusts = mock(PayRunAdjustStore.class);
+        when(adjusts.list(ENTER, 1L)).thenReturn(List.of(
+                new PayRunAdjustStore.Row(10L, "BASE", 3_140_000L, "계약 연봉 변경 소급", "hr", null),
+                new PayRunAdjustStore.Row(10L, "BONUS_X", 0L, "이번 달 지급 안 함", "hr", null)));
+        service.setAdjusts(adjusts);
+
+        service.calculate(user, 1L);
+
+        PayCalcEngine.Result r = saved();
+        assertThat(amount(r, "BASE")).isEqualTo(3_140_000L);
+        assertThat(r.lines()).filteredOn(l -> l.code().equals("BASE")).singleElement()
+                .satisfies(l -> assertThat(l.basis()).contains("담당자 조정"));
+        assertThat(amount(r, "BONUS_X")).isZero();
+        // 과세 합계가 조정 금액 기준 → 월 3,140,000원 가족 11명 세액(fixture 3,200원)
+        assertThat(savedTax().incomeTax()).isEqualTo(3_200L);
+        assertThat(r.warnings()).filteredOn(w -> w.code().equals("ITEM_ADJUSTED")).hasSize(2)
+                .allSatisfy(w -> assertThat(w.note()).isTrue());
+    }
+
+    @Test
+    void 소급분이_반영된_지급_항목은_저장과_결과_삭제_전에_거부한다() {
+        run("CALCULATED");
+        var writer = mock(PayrollInputWriter.class);
+        var adjusts = mock(PayRunAdjustStore.class);
+        var retro = mock(PayRetroStore.class);
+        service.setInputWriter(writer);
+        service.setAdjusts(adjusts);
+        service.setRetroStore(retro);
+        when(retro.forRun(ENTER, 1L)).thenReturn(Map.of(10L, new PayRetroStore.RunRetro(20_000, 0, 0, 0)));
+        when(retro.setting(ENTER)).thenReturn(Optional.of(new PayRetroStore.Setting("BASE", "BONUS_X")));
+
+        assertThatThrownBy(() -> service.saveAdjustment(user, 1L,
+                new PayCalcService.AdjustRequest(10L, "BASE", 15_000L, "정정")))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("소급분");
+        org.mockito.Mockito.verifyNoInteractions(adjusts, writer);
+        verify(store, never()).deleteRun(ENTER, 1L);
+
+        // 비과세 소급분이 없으면 설정에 등록된 항목도 조정할 수 있다.
+        service.saveAdjustment(user, 1L, new PayCalcService.AdjustRequest(10L, "BONUS_X", 15_000L, "정정"));
+        verify(adjusts).upsert(ENTER, 1L, 10L, "BONUS_X", 15_000L, "정정", "hr");
+    }
+
+    @Test
+    void 자격_없이_별도_정산만_있는_보험은_원장_저장과_결과_삭제_전에_거부한다() {
+        run("CALCULATED");
+        var writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        var rows = new ArrayList<PayCalcStore.InsuranceRow>();
+        var source = new InsuranceAdjustment(1L, 10L, "GENERAL", "HEALTH", "EMPLOYEE", 20_000L,
+                List.of(new InsuranceAdjustment.Payment(MONTH, 20_000L, false)), 0, 0);
+        InsuranceAdjustment.apply(List.of(source), MONTH, false, java.util.Set.of(), rows, new ArrayList<>());
+        when(store.insurances(ENTER, 1L)).thenReturn(rows);
+        when(empInfo.insurances(ENTER, 10L)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.saveAdjustment(user, 1L,
+                new PayCalcService.AdjustRequest(10L, "HEALTH", 15_000L, "정정")))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("자격 이력");
+        org.mockito.Mockito.verifyNoInteractions(writer);
+        verify(store, never()).deleteRun(ENTER, 1L);
+    }
+
+    @Test
+    void 휴직이_없는_공단_고지_방식은_자격_이력_없이도_원장_정산을_반영한다() {
+        run("CALCULATED");
+        var writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        when(settings.value(ENTER, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, DAY)).thenReturn(1);
+        when(empInfo.insurances(ENTER, 10L)).thenReturn(List.of());
+        when(store.insurances(ENTER, 1L)).thenReturn(List.of(new PayCalcStore.InsuranceRow(10L, "HEALTH",
+                0, 0, 20_000, 20_000, 0, false, InsuranceAdjustment.SETTLEMENT_ONLY)));
+        when(store.employeeAdjustmentPosted(ENTER, 1L, 10L, "HEALTH")).thenReturn(20_000L);
+
+        service.saveAdjustment(user, 1L, new PayCalcService.AdjustRequest(10L, "HEALTH", 15_000L, "정정"));
+        verify(writer).put(eq(ENTER), eq(10L), eq(MONTH), eq(PayrollInputItem.HEALTH_SETTLE),
+                eq(-5_000L), eq(PayrollInputSource.MANUAL), eq(PayrollInputStore.month(MONTH)), any(), eq("hr"));
+    }
+
+    @Test
+    void 보험_공제_조정은_보험료를_덮지_않고_차액만큼_수기_정산_금액을_더해_넣는다() {
+        PayrollInputWriter writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        when(store.insurances(ENTER, 1L)).thenReturn(List.of(new PayCalcStore.InsuranceRow(10L, "HEALTH", 3_000_000L,
+                100_000L, 5_000L, 105_000L, 100_000L, false, "기준")));
+        // 같은 달 수기 정산 5,000원이 이미 있다 → 원하는 공제 90,000원이면 5,000 + (90,000 − 105,000) = −10,000원으로 바꾼다
+        when(inputs.list(ENTER, MONTH, 10L, false)).thenReturn(List.of(
+                new PayrollInputStore.Row(7L, 10L, PayrollInputStore.month(MONTH), "HEALTH_SETTLE", 5_000L, null, null,
+                        "MANUAL", PayrollInputStore.month(MONTH), "이전 정산", "ACTIVE", "hr", null, null, null, null)));
+        var view = service.saveAdjustment(user, 1L, new PayCalcService.AdjustRequest(10L, "HEALTH", 90_000L, "고지서와 맞춤"));
+        assertThat(view.itemName()).isEqualTo("건강보험");
+        org.mockito.Mockito.verify(writer).put(eq(ENTER), eq(10L), eq(MONTH), eq(PayrollInputItem.HEALTH_SETTLE),
+                eq(-10_000L), eq(PayrollInputSource.MANUAL), eq(PayrollInputStore.month(MONTH)),
+                org.mockito.ArgumentMatchers.contains("고지서와 맞춤"), eq("hr"));
+    }
+
+    @Test
+    void 공단_고지_우선이면_휴직_정산_이동이_없어도_보험_공제_조정을_막는다() {
+        PayrollInputWriter writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        // 고지에 정산분 10,000원이 포함된 경우 수기 5,000원을 더해도 대사 후 공제액은 그대로다.
+        when(store.insurances(ENTER, 1L)).thenReturn(List.of(new PayCalcStore.InsuranceRow(10L, "HEALTH", 0L,
+                100_000L, 0L, 100_000L, 100_000L, false, "공단 고지 금액 우선")));
+        when(store.leaveEmployeeMovements(ENTER, 1L, 10L, "HEALTH")).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.saveAdjustment(user, 1L,
+                new PayCalcService.AdjustRequest(10L, "HEALTH", 105_000L, "추가 정산")))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("급여 입력 원장");
+        org.mockito.Mockito.verifyNoInteractions(writer);
+        verify(store, never()).deleteRun(ENTER, 1L);
+    }
+
+    @Test
+    void 보험_조정은_복직_분납_자동_정산분이_원장_정산으로_소비되는_것까지_고려해_넣는다() {
+        PayrollInputWriter writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        // 정기 보험료 100,000원 + 자동 분납 10,000원(원장 정산 0) = 공제 110,000원
+        when(store.insurances(ENTER, 1L)).thenReturn(List.of(new PayCalcStore.InsuranceRow(10L, "HEALTH", 3_000_000L,
+                100_000L, 10_000L, 110_000L, 100_000L, false, "기준 · 복직 정산")));
+        when(store.leaveEmployeeMovements(ENTER, 1L, 10L, "HEALTH")).thenReturn(List.of(new long[] {10_000L, 0L, 0L}));
+        when(inputs.list(ENTER, MONTH, 10L, false)).thenReturn(List.of());
+        service.saveAdjustment(user, 1L, new PayCalcService.AdjustRequest(10L, "HEALTH", 115_000L, "고지서와 맞춤"));
+        // 원장 15,000원이면 분납 10,000원을 기반영분으로 소비하고 자동 가산 0 → 최종 115,000원
+        org.mockito.Mockito.verify(writer).put(eq(ENTER), eq(10L), eq(MONTH), eq(PayrollInputItem.HEALTH_SETTLE),
+                eq(15_000L), eq(PayrollInputSource.MANUAL), eq(PayrollInputStore.month(MONTH)), any(), eq("hr"));
+        org.mockito.Mockito.verify(store).deleteRun(ENTER, 1L);
+    }
+
+    @Test
+    void 복직_분납과_별도_정산이_겹치면_별도_전기액을_빼고_원장을_역산한다() {
+        PayrollInputWriter writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        when(store.insurances(ENTER, 1L)).thenReturn(List.of(new PayCalcStore.InsuranceRow(10L, "HEALTH", 3_000_000L,
+                100_000L, 30_000L, 130_000L, 100_000L, false, "기준 · 복직 정산")));
+        when(store.leaveEmployeeMovements(ENTER, 1L, 10L, "HEALTH")).thenReturn(List.of(new long[] {10_000L, 0L, 0L}));
+        when(store.employeeAdjustmentPosted(ENTER, 1L, 10L, "HEALTH")).thenReturn(20_000L);
+
+        service.saveAdjustment(user, 1L, new PayCalcService.AdjustRequest(10L, "HEALTH", 115_000L, "공제 조정"));
+
+        // 정기 100,000 + 원장 (−15,000) + 자동 분납 10,000 + 별도 정산 20,000 = 115,000
+        verify(writer).put(eq(ENTER), eq(10L), eq(MONTH), eq(PayrollInputItem.HEALTH_SETTLE),
+                eq(-15_000L), eq(PayrollInputSource.MANUAL), eq(PayrollInputStore.month(MONTH)), any(), eq("hr"));
+    }
+
+    @Test
+    void 분납_대사_후_정산_금액이_목표가_되는_원장_정산액() {
+        List<long[]> moves = List.<long[]>of(new long[] {10_000L, 0L, 0L});
+        assertThat(PayCalcService.settleForTarget(15_000L, moves)).isEqualTo(15_000L);
+        // 줄이는 조정: 원장 −5,000원 + 자동 10,000원 = 5,000원
+        assertThat(PayCalcService.settleForTarget(5_000L, moves)).isEqualTo(-5_000L);
+        assertThat(PayCalcService.settleForTarget(10_000L, moves)).isEqualTo(0L);
+        // 고지 포함 3,000원: 원장 중 3,000원 초과분만 기반영분(최대 7,000원)으로 소비된다
+        List<long[]> withNotice = List.<long[]>of(new long[] {10_000L, 3_000L, 0L});
+        assertThat(PayCalcService.settleForTarget(9_000L, withNotice)).isEqualTo(2_000L);
+        assertThat(PayCalcService.settleForTarget(11_000L, withNotice)).isEqualTo(11_000L);
+        assertThat(PayCalcService.settleForTarget(8_000L, List.of())).isEqualTo(8_000L);
+    }
+
+    @Test
+    void 계산된_차수의_금액_조정_저장과_삭제는_같은_트랜잭션에서_계산을_무효화한다() {
+        run("CALCULATED");
+        PayrollInputWriter writer = mock(PayrollInputWriter.class);
+        PayRunAdjustStore adjusts = mock(PayRunAdjustStore.class);
+        service.setInputWriter(writer);
+        service.setAdjusts(adjusts);
+        when(adjusts.delete(ENTER, 1L, 10L, "BASE")).thenReturn(1);
+
+        service.saveAdjustment(user, 1L, new PayCalcService.AdjustRequest(10L, "BASE", 3_000_000L, "소급"));
+        service.deleteAdjustment(user, 1L, 10L, "BASE");
+
+        org.mockito.Mockito.verify(writer, org.mockito.Mockito.times(2)).invalidate(ENTER, MONTH, "hr");
+        org.mockito.Mockito.verify(store, org.mockito.Mockito.times(2)).deleteRun(ENTER, 1L);
     }
 
     @Test

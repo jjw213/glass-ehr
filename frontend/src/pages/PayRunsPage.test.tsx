@@ -379,6 +379,84 @@ describe('PayRunManager', () => {
     expect(host.textContent).toContain('다시 점검한 결과');
   });
 
+  it('계산 결과에서 항목 금액을 조정하면 바로 다시 계산해 고정 금액과 조정 표시를 보이고, 조정 취소로 계산값으로 돌아간다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    await api.calculate(run.runId);
+    await api.advance(run.runId, 'INPUT');
+    const save1 = vi.spyOn(api, 'saveAdjustment');
+    const start = vi.spyOn(api, 'startJob');
+    await act(async () => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    await act(async () => button(host, '계산 결과')!.click());
+    await flush();
+    const list = () => host.querySelector('[aria-label="계산 결과"]')!;
+    const first = () => list().querySelector('tbody tr') as HTMLElement;
+    await act(async () => button(first(), '상세')!.click());
+    const adjust = list().querySelector<HTMLButtonElement>('button[aria-label="기본급 금액 조정"]')!;
+    await act(async () => adjust.click());
+    const form = document.querySelector<HTMLFormElement>('form[aria-label="항목 금액 조정"]')!;
+    expect(form.textContent).toContain('계산값 2,800,000원');
+    const amount = form.querySelector<HTMLInputElement>('input[aria-label="고정할 금액"]')!;
+    expect(amount.value).toBe('2,800,000');
+    // 사유 없이는 저장하지 않는다
+    await act(async () => { setValue(amount, '3000000'); });
+    await act(async () => { form.requestSubmit(); });
+    expect(form.textContent).toContain('조정 사유');
+    expect(save1).not.toHaveBeenCalled();
+    await act(async () => { setValue(form.querySelector('textarea')!, '연봉 변경 소급'); });
+    await act(async () => { form.requestSubmit(); });
+    await flush();
+    expect(save1).toHaveBeenCalledWith(run.runId, expect.objectContaining({ itemCode: 'BASE', amount: 3_000_000, reason: '연봉 변경 소급' }));
+    expect(start).toHaveBeenCalledWith(run.runId, 'RECALCULATE');
+    await act(async () => button(host, '바로 닫기')!.click());
+    await flush();
+    expect(first().textContent).toContain('조정');
+    expect(first().textContent).toContain('3,200,000원');   // 지급 합계 = 조정 기본급 + 식대
+    await act(async () => button(first(), '상세')!.click());
+    const detail = list().querySelector('.pay-result__detail')!;
+    expect(detail.textContent).toContain('조정됨');
+    expect(detail.textContent).toContain('담당자 조정: 연봉 변경 소급');
+    await act(async () => button(detail as HTMLElement, '조정 취소')!.click());
+    await flush();
+    await act(async () => button(host, '바로 닫기')!.click());
+    await flush();
+    expect(first().textContent).toContain('3,000,000원');
+    expect(first().textContent).not.toContain('조정');
+  });
+
+  it('조정 취소로 차수가 입력 단계로 돌아가면 다시 계산이 아니라 계산하기를 요청한다', async () => {
+    const api = createMockPayRunApi();
+    await api.saveSetting({ startMonth: '2099-01' });
+    const run = await api.create(save());
+    await api.calculate(run.runId);
+    await api.advance(run.runId, 'INPUT');
+    const empId = (await api.detail(run.runId)).targets[0].empId;
+    await api.saveAdjustment!(run.runId, { empId, itemCode: 'BASE', amount: 3_000_000, reason: '연봉 변경 소급' });
+    await api.calculate(run.runId);
+    const start = vi.spyOn(api, 'startJob');
+    await act(async () => root.render(<PayRunManager api={api} toast={vi.fn()} today="2099-03-10" />));
+    await act(async () => button(rows(host)[0], '열기')!.click());
+    await act(async () => button(host, '계산 결과')!.click());
+    await flush();
+    const list = () => host.querySelector('[aria-label="계산 결과"]')!;
+    await act(async () => button(list().querySelector('tbody tr') as HTMLElement, '상세')!.click());
+    // 서버는 조정 삭제 때 계산 결과를 지우고 차수를 INPUT으로 돌린다
+    const realDetail = api.detail.bind(api);
+    const realRemove = api.removeAdjustment!.bind(api);
+    api.removeAdjustment = async (id, emp, code) => {
+      await realRemove(id, emp, code);
+      vi.spyOn(api, 'detail').mockImplementation(async (rid) => ({ ...(await realDetail(rid)), stage: 'INPUT' }));
+    };
+    start.mockClear();
+    const detail = list().querySelector('.pay-result__detail')!;
+    await act(async () => button(detail as HTMLElement, '조정 취소')!.click());
+    await flush();
+    expect(start).toHaveBeenCalledWith(run.runId, 'CALCULATE');
+    expect(start).not.toHaveBeenCalledWith(run.runId, 'RECALCULATE');
+  });
+
   it('계산 결과 탭에서 명단을 다시 불러오면 지워진 이전 계산 결과를 계속 보이지 않는다', async () => {
     const api = createMockPayRunApi();
     await api.saveSetting({ startMonth: '2099-01' });

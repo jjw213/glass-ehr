@@ -8,6 +8,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -251,11 +252,29 @@ public class PayRunStore {
                 enterCd, runId);
     }
 
-    /** 명단을 지우고 다시 넣는다(다시 불러오기). */
+    /** 계산 결과는 무효화하되, 계속 포함되는 사원의 조정 기록은 대상자 FK로 삭제되지 않게 한다. */
     public void replaceTargets(String enterCd, long runId, List<Target> targets) {
-        jdbc.update("DELETE FROM pay_run_target WHERE enter_cd = ? AND run_id = ?", enterCd, runId);
-        jdbc.batchUpdate("INSERT INTO pay_run_target (enter_cd, run_id, emp_id, hire_date, retire_date, joined_yn,"
-                + " retired_yn, on_leave_yn) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", targets, 500, (ps, t) -> {
+        jdbc.update("DELETE FROM pay_result WHERE enter_cd = ? AND run_id = ?", enterCd, runId);
+        var removed = new HashSet<>(jdbc.queryForList(
+                "SELECT emp_id FROM pay_run_target WHERE enter_cd = ? AND run_id = ?", Long.class, enterCd, runId));
+        targets.forEach(t -> removed.remove(t.empId()));
+        jdbc.batchUpdate("DELETE FROM pay_run_target WHERE enter_cd = ? AND run_id = ? AND emp_id = ?",
+                removed, 500, (ps, empId) -> {
+                    ps.setString(1, enterCd);
+                    ps.setLong(2, runId);
+                    ps.setLong(3, empId);
+                });
+        jdbc.batchUpdate("""
+                MERGE INTO pay_run_target t
+                USING (SELECT ? enter_cd, ? run_id, ? emp_id, ? hire_date, ? retire_date,
+                              ? joined_yn, ? retired_yn, ? on_leave_yn FROM dual) s
+                ON (t.enter_cd = s.enter_cd AND t.run_id = s.run_id AND t.emp_id = s.emp_id)
+                WHEN MATCHED THEN UPDATE SET t.hire_date = s.hire_date, t.retire_date = s.retire_date,
+                    t.joined_yn = s.joined_yn, t.retired_yn = s.retired_yn, t.on_leave_yn = s.on_leave_yn
+                WHEN NOT MATCHED THEN INSERT (enter_cd, run_id, emp_id, hire_date, retire_date, joined_yn,
+                    retired_yn, on_leave_yn) VALUES (s.enter_cd, s.run_id, s.emp_id, s.hire_date, s.retire_date,
+                    s.joined_yn, s.retired_yn, s.on_leave_yn)
+                """, targets, 500, (ps, t) -> {
                     ps.setString(1, enterCd);
                     ps.setLong(2, runId);
                     ps.setLong(3, t.empId());

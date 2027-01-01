@@ -172,6 +172,11 @@ public class PayrollInputWriter {
         return store.find(enterCd, inputId).orElseThrow();
     }
 
+    /** 원장 밖의 계산 입력(차수 금액 조정 등)이 바뀌었을 때도 같은 규칙으로 계산을 무효화한다. 호출자의 트랜잭션에서 실행된다. */
+    void invalidate(String enterCd, YearMonth month, String actor) {
+        invalidateCalculation(enterCd, month, actor);
+    }
+
     /** 설계 5.1: CALCULATED 단계에서 원장이 바뀌면 INPUT 으로 되돌린다(계산 결과는 확정·지급에 쓸 수 없게). */
     private void invalidateCalculation(String enterCd, YearMonth month, String actor) {
         String stage = periodStore.lockStage(enterCd, WorkPeriodKind.PAYROLL_MONTH, month, actor);

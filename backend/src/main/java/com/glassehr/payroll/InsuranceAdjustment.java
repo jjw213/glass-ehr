@@ -10,6 +10,8 @@ import java.util.Set;
 /** 공단이 확정한 금액만 전기한다. 분납 자격·회차·끝수나 퇴직 시 일괄 징수액을 추정하지 않는다. */
 record InsuranceAdjustment(long id, long empId, String kind, String insurance, String payer,
         long amount, List<Payment> plan, long applied, int paidCount) {
+    static final String SETTLEMENT_ONLY = "보험 정산";
+
     record Payment(YearMonth month, long amount, boolean included) {}
     record Posting(InsuranceAdjustment source, Payment payment) {}
 
@@ -47,7 +49,7 @@ record InsuranceAdjustment(long id, long empId, String kind, String insurance, S
                 int index = 0;
                 while (index < rows.size() && !rows.get(index).insurance().equals(code)) index++;
                 var row = index < rows.size() ? rows.get(index)
-                        : new InsuranceRow(source.empId, code, 0, 0, 0, 0, 0, false, "보험 정산");
+                        : new InsuranceRow(source.empId, code, 0, 0, 0, 0, 0, false, SETTLEMENT_ONLY);
                 long deduction = employee ? add : 0;
                 var updated = new InsuranceRow(source.empId, code, row.baseApplied(), row.premium(),
                         row.settleAmount() + deduction, row.employeeAmount() + deduction,
