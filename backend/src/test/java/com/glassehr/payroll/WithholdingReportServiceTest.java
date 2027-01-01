@@ -134,14 +134,16 @@ class WithholdingReportServiceTest {
     @Test
     void 반기_자격이_없으면_오류_있으면_통과_불명확하거나_부분이면_보류() {
         payments(march());
-        Detail none = service.create(user, new CreateReq("S01", "SEMIANNUAL", "2027-03", null), PATH);
-        assertThat(none.report().periodFrom()).isEqualTo("202701");
-        assertThat(none.report().periodTo()).isEqualTo("202706");
-        assertThat(codes(none)).contains("CYCLE_NOT_ELIGIBLE");
-        assertThat(none.closable()).isFalse();
+        // 근거가 없으면 반기 초안을 만들지 않아 같은 기간 월별 작성이 막히지 않는다.
+        assertThatThrownBy(() -> service.create(user, new CreateReq("S01", "SEMIANNUAL", "2027-03", null), PATH))
+                .hasMessageContaining("반기 승인·지정 근거가 없어");
+        assertThat(store.overlappingReports("C001", "S01", "202701", "202706")).isEmpty();
 
         store.grants.add(new CycleGrant(1, "S01", "본사(예시)", "APPROVED", "승인 통지서(예시)", LocalDate.of(2027, 1, 1),
                 null, true));
+        Detail none = service.create(user, new CreateReq("S01", "SEMIANNUAL", "2027-03", null), PATH);
+        assertThat(none.report().periodFrom()).isEqualTo("202701");
+        assertThat(none.report().periodTo()).isEqualTo("202706");
         Detail ok = service.detail(user, none.report().reportId(), PATH);
         assertThat(codes(ok)).doesNotContain("CYCLE_NOT_ELIGIBLE", "CYCLE_UNCLEAR", "CYCLE_PARTIAL");
         assertThat(ok.closable()).isTrue();
@@ -157,6 +159,12 @@ class WithholdingReportServiceTest {
         Detail partial = service.detail(user, none.report().reportId(), PATH);
         assertThat(codes(partial)).contains("CYCLE_PARTIAL");
         assertThat(partial.closable()).isFalse();
+
+        // 작성 뒤 근거가 지워지면 검증에서 오류로 마감을 막는다.
+        store.grants.clear();
+        Detail gone = service.detail(user, none.report().reportId(), PATH);
+        assertThat(codes(gone)).contains("CYCLE_NOT_ELIGIBLE");
+        assertThat(gone.closable()).isFalse();
     }
 
     @Test

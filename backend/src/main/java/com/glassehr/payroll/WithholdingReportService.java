@@ -181,6 +181,13 @@ public class WithholdingReportService {
             }
         }
         Header parent = existing.stream().max(Comparator.comparingInt(Header::versionNo)).orElse(null);
+        // 소득세법 제128조 제2항·시행령 제186조: 반기 납부는 관할 세무서장의 승인·지정을 받은 경우만.
+        // 근거가 전혀 없는 반기 초안은 폐기 경로가 없어 같은 기간 월별 작성을 막으므로 처음 작성할 때 거부한다.
+        // (불명확·부분 근거는 만들 수 있고 검증에서 마감을 보류한다. 마감본의 수정 신고는 막지 않는다.)
+        if (parent == null && SEMIANNUAL.equals(cycle) && store.grants(enterCd).stream()
+                .noneMatch(g -> g.siteCode().equals(site) && overlaps(g, start.atDay(1), end.atEndOfMonth()))) {
+            throw PayrollInputException.badRequest("반기 승인·지정 근거가 없어 반기로 작성할 수 없어요. 월별로 작성하거나 반기 승인·지정을 먼저 등록해 주세요.");
+        }
         String reason = parent == null ? null : text(req.reason(), "수정 사유", 500);
         List<Src> snap = snapshot(live(enterCd, site, f, t).rows());
         String note = parent == null ? null : note(diff(store.sources(enterCd, parent.reportId()), toRows(snap)));
