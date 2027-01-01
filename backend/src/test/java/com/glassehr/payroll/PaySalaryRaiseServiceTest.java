@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.legalrate.LegalRateRow;
 import com.glassehr.legalrate.LegalRateService;
 import com.glassehr.payroll.PayEmpInfoStore.Emp;
 import com.glassehr.payroll.PayEmpInfoStore.FixedItem;
@@ -24,6 +25,7 @@ import com.glassehr.payroll.PaySalaryRaiseService.SimRequest;
 import com.glassehr.payroll.PaySalaryRaiseService.Simulation;
 import com.glassehr.payroll.PaySalaryRaiseService.Target;
 import com.glassehr.tenant.EnterSettingService;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.EnumSet;
@@ -45,8 +47,9 @@ class PaySalaryRaiseServiceTest {
     private final PayEmpInfoService empInfo = mock(PayEmpInfoService.class);
     private final PayItemStore items = mock(PayItemStore.class);
     private final PaySalaryTableStore tables = mock(PaySalaryTableStore.class);
+    private final LegalRateService legalRates = mock(LegalRateService.class);
     private final PaySalaryRaiseService service = new PaySalaryRaiseService(store, empInfo,
-            mock(LegalRateService.class), mock(EnterSettingService.class), items, tables);
+            legalRates, mock(EnterSettingService.class), items, tables);
 
     private static Wage wage(long id, long empId, String type, long amount, LocalDate from, LocalDate to) {
         return new Wage(id, empId, type, amount, from, to, null, null);
@@ -193,6 +196,26 @@ class PaySalaryRaiseServiceTest {
         assertThat(t.laborBefore()).isEqualTo(187);
         assertThat(t.laborAfter()).isEqualTo(213);
         assertThat(t.laborIncrease()).isEqualTo(26);
+    }
+
+    @Test
+    void 월중_재취득해도_상실_전_회사_부담과_연간_인건비_증감을_보존한다() throws IOException {
+        twoEmployees();
+        var rates = SocialInsuranceFixtureTest.withTestUnit(SocialInsuranceFixtureTest.seedRates(), MAR);
+        when(legalRates.findEffective(anyString(), eq(MAR))).thenAnswer(invocation -> {
+            String key = invocation.getArgument(0);
+            return rates.apply(key).map(value -> new LegalRateRow(key, MAR, null, value, null, null, null));
+        });
+        var acquired = new Insurance(1, 1L, "HEALTH", "ACQUIRED", 3_000_000L, JAN, JAN, null, null);
+        var lost = new Insurance(2, 1L, "HEALTH", "LOST", null, MAR.withDayOfMonth(10), MAR.withDayOfMonth(10), null, null);
+        var reacquired = new Insurance(3, 1L, "HEALTH", "ACQUIRED", 4_000_000L,
+                MAR.withDayOfMonth(20), MAR.withDayOfMonth(20), null, null);
+        when(store.insurances("C001", null)).thenReturn(List.of(acquired, lost), List.of(acquired, lost, reacquired));
+
+        var before = service.simulate(user, request(null)).totals();
+        assertThat(before.employerBefore()).isPositive();
+        assertThat(before.employerAfter()).isGreaterThan(before.employerBefore());
+        assertThat(service.simulate(user, request(null)).totals()).isEqualTo(before);
     }
 
     @Test

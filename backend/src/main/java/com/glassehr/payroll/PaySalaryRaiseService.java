@@ -392,14 +392,12 @@ public class PaySalaryRaiseService {
             for (SocialInsuranceCalculator.Kind kind : SocialInsuranceCalculator.Kind.values()) {
                 List<InsuranceStatus> periods = PayCalcService.coveragePeriods(kind.name(), month, own, health);
                 if (periods.isEmpty()) continue;
-                InsuranceStatus s = periods.get(periods.size() - 1);
-                if (s.exempt() || (s.loss() != null && s.loss().isBefore(month.atDay(1)))) continue;
-                var person = new SocialInsuranceCalculator.Person(monthlyPay, s.acquire(), s.loss(),
-                        profile == null ? null : profile.birthDate(), null,
-                        profile == null ? null : profile.weeklyContractMinutes());
+                InsuranceStatus latest = periods.get(periods.size() - 1);
+                if (latest.exempt() || (latest.loss() != null && latest.loss().isBefore(month.atDay(1)))) continue;
                 try {
-                    sum = Math.addExact(sum,
-                            SocialInsuranceCalculator.calculate(kind, month, person, rates, stabilityKey).employer());
+                    var premium = PayCalcService.monthlyPremium(kind, month, periods, profile, rates, stabilityKey,
+                            period -> new PayCalcService.InsuranceBase(monthlyPay, ""));
+                    sum = Math.addExact(sum, premium.employer());
                 } catch (SocialInsuranceCalculator.MissingRateException e) {
                     warnings.add(kind.label() + " 법령 기준값(" + e.key() + ")이 없어 회사 부담에서 빠졌어요");
                 }
