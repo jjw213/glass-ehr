@@ -6,6 +6,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -264,6 +266,32 @@ class PaySalaryRaiseServiceTest {
     }
 
     // ---- 승인 반영 ----
+
+    @Test
+    void 전사_승인에서_잠금을_기다리는_동안_기준_임금이_바뀌면_저장하지_않는다() {
+        twoEmployees();
+        when(store.employeesOn("C001", MAR)).thenReturn(List.of(
+                new Emp(2L, "E002", "라마바", JAN, null), new Emp(1L, "E001", "가나다", JAN, null)));
+        var preview = service.simulate(user, new SimRequest(MAR, List.of(), "RATE", BigDecimal.TEN,
+                1L, "DOWN", null, null, null));
+        verify(empInfo, never()).lockForCreate(anyString(), anyLong());
+        doAnswer(invocation -> {
+            when(store.wages("C001", null)).thenReturn(List.of(
+                    wage(11, 1L, "ANNUAL", 36_000_000L, JAN, null),
+                    wage(12, 2L, "MONTHLY", 4_000_000L, JAN, null)));
+            return null;
+        }).when(empInfo).lockForCreate("C001", 2L);
+        var approval = new SimRequest(MAR, List.of(), "RATE", BigDecimal.TEN, 1L, "DOWN", null,
+                preview.totals().afterAnnual(), preview.previewToken());
+
+        assertThatThrownBy(() -> service.apply(user, approval)).isInstanceOfSatisfying(PayrollInputException.class,
+                e -> assertThat(e.status().value()).isEqualTo(409));
+        var order = inOrder(empInfo, store);
+        order.verify(empInfo).lockForCreate("C001", 1L);
+        order.verify(empInfo).lockForCreate("C001", 2L);
+        order.verify(store).wages("C001", null);
+        verify(empInfo, never()).createWage(anyString(), anyString(), anyLong(), any());
+    }
 
     @Test
     void 합계가_같아도_사원별_금액이_달라지면_승인하지_않는다() {

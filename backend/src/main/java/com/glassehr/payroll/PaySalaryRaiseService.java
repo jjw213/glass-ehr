@@ -216,7 +216,7 @@ public class PaySalaryRaiseService {
     // ---- 시뮬레이션 ----
 
     public Simulation simulate(AuthUser user, SimRequest req) {
-        return plan(user.enterCd(), req);
+        return plan(user.enterCd(), req, false);
     }
 
     /** 승인한 안만 임금 이력에 넣는다. 사원별 결과나 합계가 바뀌면 409. */
@@ -226,7 +226,7 @@ public class PaySalaryRaiseService {
         if (req.expectedAfterTotal() == null) {
             throw PayrollInputException.badRequest("미리보기를 먼저 확인해 주세요");
         }
-        Simulation plan = plan(user.enterCd(), req);
+        Simulation plan = plan(user.enterCd(), req, true);
         if (plan.totals().afterAnnual() != req.expectedAfterTotal() || !plan.previewToken().equals(req.previewToken())) {
             throw PayrollInputException.conflict("미리보기 뒤에 임금 이력이 바뀌었어요. 다시 미리보기 해 주세요");
         }
@@ -253,7 +253,7 @@ public class PaySalaryRaiseService {
         return r;
     }
 
-    private Simulation plan(String enterCd, SimRequest req) {
+    private Simulation plan(String enterCd, SimRequest req, boolean forApproval) {
         if (req == null || req.effectiveFrom() == null) {
             throw PayrollInputException.badRequest("적용 시작일을 넣어 주세요");
         }
@@ -276,6 +276,10 @@ public class PaySalaryRaiseService {
         LongUnaryOperator base = req.value() == null ? null
                 : PaySalaryTableService.raiser(req.mode(), req.value(), req.unit(), req.rounding());
 
+        if (forApproval) {
+            // 법인 → 사원 ID 순으로 모두 잠근 뒤 기준 임금을 읽고, 승인 트랜잭션이 끝날 때까지 유지한다.
+            emps.keySet().stream().sorted().forEach(id -> empInfo.lockForCreate(enterCd, id));
+        }
         Map<Long, List<Wage>> wages = store.wages(enterCd, null).stream().collect(Collectors.groupingBy(Wage::empId));
         Map<Long, List<FixedItem>> fixed = fixedPayments(enterCd, null).stream()
                 .collect(Collectors.groupingBy(FixedItem::empId));
