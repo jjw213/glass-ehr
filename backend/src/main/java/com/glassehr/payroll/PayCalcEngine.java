@@ -135,7 +135,21 @@ final class PayCalcEngine {
     }
 
     /** 일할 비율 = 지급 일수 ÷ 기준 일수(방식은 법인 설정, 설계 4.3). paidDays == baseDays 면 일할하지 않는다. */
-    record Proration(int paidDays, int baseDays, String basis, int unpaidDays, int unknownDays) {
+    record Proration(int paidDays, int baseDays, String basis, int unpaidDays, int unknownDays,
+                     List<LeaveRate> leaveRates) {
+
+        Proration(int paidDays, int baseDays, String basis, int unpaidDays, int unknownDays) {
+            this(paidDays, baseDays, basis, unpaidDays, unknownDays, List.of());
+        }
+
+        Proration withLeaveRates(List<LeaveRate> rates) {
+            return new Proration(paidDays, baseDays, basis, unpaidDays, unknownDays, List.copyOf(rates));
+        }
+
+        List<LeaveRate> ratesFor(String itemCode) {
+            return leaveRates.stream().filter(r -> r.itemCode().equals(itemCode)).toList();
+        }
+
         // 입퇴사와 휴직을 독립적으로 적용한다. 계산식도 같은 비율을 한 번만 적용한다.
         Proration forItem(Item item) {
             if (item.prorate() && !item.payDuringLeave()) return this;
@@ -186,6 +200,19 @@ final class PayCalcEngine {
 
         boolean partial() {
             return paidDays != baseDays;
+        }
+    }
+
+    /**
+     * 휴직 종류별 지급률(#571, 법인 설정 pay_leave_rate — 법정 수치가 아닌 회사 정책). 그 달 leaveTypeCode 휴직 일수 중 이 규칙이
+     * 적용되는 days 일은 itemCode 항목을 월 금액 × ratePct% 로 지급한다. unpaid = #494 에서 무급(육아휴직)으로 본 날.
+     */
+    record LeaveRate(String itemCode, String leaveTypeCode, String leaveTypeName, BigDecimal ratePct, int days,
+                     boolean unpaid) {
+
+        /** #494 처리(Proration.forItem)에서 이 날들이 이미 전액 지급 일수에 들어 있었는지. */
+        boolean countedAsPaid(Item item) {
+            return item.payDuringLeave() || (!item.prorate() && !unpaid);
         }
     }
 
@@ -598,17 +625,18 @@ final class PayCalcEngine {
 
         /**
          * 식 항목. ITEM_ 참조는 두 경로로 읽는다: 일할 전 월 금액(fullAmount)으로 낸 값이 이 항목의 월 금액(통상임금 합산용)이고,
-         * 입퇴사 일할 또는 무급 휴직이 있으면 월 금액에 항목별 비율을 한 번만 곱한다. 그 밖에는 참조 항목의 실제 지급액(Line)으로
+         * 입퇴사 일할, 무급 휴직 또는 해당 항목의 휴직 지급률이 있으면 월 금액에 항목별 비율을 한 번만 곱한다. 그 밖에는 참조 항목의 실제 지급액(Line)으로
          * 지급액을 낸다. 이미 일할된 지급액을 읽고 다시 일할하면 비율이 두 번 적용된다(이슈 #417 리뷰).
          */
         private void formula(Item it, Formula f) {
             warnExcluded(it.code(), f, decisions, warnings);
-            boolean partial = emp.proration().partial();
+            Proration pr = emp.proration();
+            boolean useMonthly = it.prorate() || pr.unpaidDays() > 0 || !pr.partial() || !pr.ratesFor(it.code()).isEmpty();
             FormulaResult full;
             FormulaResult r;
             try {
                 full = f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider(true))));
-                r = it.prorate() || emp.proration().unpaidDays() > 0 || !partial ? full
+                r = useMonthly ? full
                         : f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider(false))));
             } catch (FormulaException e) {
                 String code = e.code() == FormulaException.Code.VARIABLE_UNAVAILABLE ? "SOURCE_MISSING" : "FORMULA_FAILED";
@@ -631,7 +659,7 @@ final class PayCalcEngine {
                 basis.append(')');
             }
             // 식 결과는 원 정수로 검사됨(Formula: 원 단위 처리는 식에 floor·round 로 명시, 공통 2.3).
-            if (r == full) {
+            if (useMonthly) {
                 prorated(it, full.value(), null, basis.toString(), ids);
             } else {
                 fullAmount.put(it.code(), full.value());
@@ -714,6 +742,26 @@ final class PayCalcEngine {
         private void prorated(Item it, BigDecimal monthly, Long quantity, String basis, List<Long> inputIds) {
             fullAmount.put(it.code(), monthly);
             Proration pr = emp.proration().forItem(it);
+            List<LeaveRate> rates = emp.proration().ratesFor(it.code());
+            if (!rates.isEmpty()) {
+                // 설계 11.2 3단계(#571): 입퇴사 일할·#494 휴직 처리 뒤, 규칙이 있는 휴직 일수만 지급률로 바꾼다.
+                // 지급 일수 = #494 지급 일수 − (그 휴직 일수가 전액으로 들어 있었으면 그 일수) + 휴직 일수 × 지급률.
+                // 통상임금 합산(fullAmount)은 월 금액 그대로다(일할과 같은 지급 일수 처리). 원 미만은 곱셈·나눗셈을 마친 뒤 한 번만 버린다.
+                BigDecimal days = BigDecimal.valueOf(pr.paidDays());
+                StringBuilder text = new StringBuilder();
+                for (LeaveRate r : rates) {
+                    BigDecimal d = BigDecimal.valueOf(r.days());
+                    if (r.countedAsPaid(it)) days = days.subtract(d);
+                    days = days.add(d.multiply(r.ratePct()).divide(HUNDRED));
+                    text.append(", 휴직 지급률 ").append(r.leaveTypeName()).append(' ').append(r.days()).append("일 × ")
+                            .append(plain(r.ratePct())).append('%');
+                }
+                BigDecimal raw = monthly.multiply(days).divide(BigDecimal.valueOf(pr.baseDays()), SCALE, RoundingMode.HALF_UP);
+                String desc = pr.description().isEmpty() ? text.substring(2) : pr.description() + text;
+                put(it, raw, quantity, basis + " × " + plain(days) + "/" + pr.baseDays() + "일(" + desc + ")",
+                        inputIds, RoundingMode.DOWN);
+                return;
+            }
             if (pr.partial()) {
                 BigDecimal raw = monthly.multiply(BigDecimal.valueOf(pr.paidDays()))
                         .divide(BigDecimal.valueOf(pr.baseDays()), SCALE, RoundingMode.HALF_UP);

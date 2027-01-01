@@ -157,6 +157,14 @@ public class PayCalcService {
         this.salaryTables = salaryTables;
     }
 
+    /** 휴직 종류별 지급률(#571). 테스트·구버전 구성에서는 없을 수 있다. */
+    private PayLeaveRateStore leaveRateStore;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setLeaveRateStore(PayLeaveRateStore leaveRateStore) {
+        this.leaveRateStore = leaveRateStore;
+    }
+
     /**
      * 임금 이력 우선순위(#513). '급여표 따름'이 아니면 개인 임금 이력 금액 그대로(기본). 따름이면 그 날 유효한 급여표 버전의
      * 직급·호봉 금액으로 바꾸고, 버전·칸이 없으면 비워서(임금 없음) 경고를 남긴다.
@@ -675,6 +683,8 @@ public class PayCalcService {
         Map<Long, List<LeavePeriodView>> leaves = appointments.leavePeriods(enterCd, month.atDay(1), day).stream()
                 .collect(Collectors.groupingBy(LeavePeriodView::empId));
         List<String> parentalCodes = leaves.isEmpty() ? List.of() : store.parentalLeaveCodes(enterCd);
+        List<PayLeaveRateStore.Rule> leaveRules = leaves.isEmpty() || leaveRateStore == null ? List.of()
+                : leaveRateStore.rulesOverlapping(enterCd, month.atDay(1), day);
         // 소득세 기준일은 지급일: 간이세액표 개정 부칙(2024.2.29. 제14조·2026.2.27. 제15조)이 "시행 이후 원천징수하는 경우부터"
         // 적용하고 원천징수는 지급할 때 한다(소득세법 제134조제1항). docs/DECISIONS.md #419.
         LocalDate payDate = run.payDate();
@@ -810,7 +820,8 @@ public class PayCalcService {
                 fixedAmounts.merge(f.itemCode(), f.amount(), Long::sum);
             }
             Proration pr = carry ? Proration.full(month.lengthOfMonth())
-                    : proration(month, t, leaves.getOrDefault(t.empId(), List.of()), parentalCodes, method, extra);
+                    : proration(month, t, leaves.getOrDefault(t.empId(), List.of()), parentalCodes, method,
+                            leaveRules, extra);
             Map<String, NontaxLimit> limits = new HashMap<>();
             baseLimits.forEach((kind, base) -> limits.put(kind, base.missing() || base.limitWon() == null ? base
                     : new NontaxLimit(base.limitWon(), false,
@@ -1226,7 +1237,7 @@ public class PayCalcService {
      * 휴직 발령 기간(종료일이 없으면 복귀 예정일, 둘 다 없으면 월말까지)이다.
      */
     private static Proration proration(YearMonth month, Target t, List<LeavePeriodView> leaves,
-            List<String> parentalCodes, Long method,
+            List<String> parentalCodes, Long method, List<PayLeaveRateStore.Rule> leaveRules,
             List<PayCalcEngine.Warning> warnings) {
         if (method == null || method != 1L) {
             warnings.add(new PayCalcEngine.Warning(null, "PRORATION_METHOD_UNKNOWN",
@@ -1258,7 +1269,41 @@ public class PayCalcService {
             warnings.add(new PayCalcEngine.Warning(null, "UNPAID_LEAVE_MONTH", "휴직(무급)"));
         }
         return Proration.calendarDays(month, t.hireDate(), t.retireDate(), unpaid.cardinality(),
-                off.cardinality() - unpaid.cardinality());
+                off.cardinality() - unpaid.cardinality())
+                .withLeaveRates(leaveRates(leaves, from, to, unpaid, leaveRules));
+    }
+
+    /**
+     * 휴직 종류별 지급률(#571, 설계 11.2 3단계). 휴직 날마다 그날 유효한 규칙(적용 시작일~종료일)을 찾아 (항목, 휴직 유형, 지급률)별
+     * 일수를 센다. 기간이 겹친 휴직은 먼저 나온 발령의 유형으로 하루만 센다. 규칙이 없는 날은 #494 처리 그대로다.
+     */
+    static List<PayCalcEngine.LeaveRate> leaveRates(List<LeavePeriodView> leaves, LocalDate from, LocalDate to,
+            BitSet unpaid, List<PayLeaveRateStore.Rule> rules) {
+        if (rules.isEmpty()) return List.of();
+        record Key(String item, String type, String typeName, BigDecimal pct, boolean unpaid) {}
+        Map<Key, Integer> days = new LinkedHashMap<>();
+        BitSet seen = new BitSet();
+        for (LeavePeriodView l : leaves) {
+            if (l.leaveTypeCode() == null) continue;
+            LocalDate end = l.endDate() != null ? l.endDate() : l.plannedEndDate();
+            LocalDate s = l.startDate().isAfter(from) ? l.startDate() : from;
+            LocalDate e = end == null || end.isAfter(to) ? to : end;
+            for (LocalDate d = s; !d.isAfter(e); d = d.plusDays(1)) {
+                int dom = d.getDayOfMonth();
+                if (seen.get(dom)) continue;
+                seen.set(dom);
+                for (PayLeaveRateStore.Rule r : rules) {
+                    if (r.leaveTypeCode().equals(l.leaveTypeCode()) && r.covers(d)) {
+                        days.merge(new Key(r.itemCode(), r.leaveTypeCode(), r.leaveTypeName(), r.ratePct(),
+                                unpaid.get(dom)), 1, Integer::sum);
+                    }
+                }
+            }
+        }
+        List<PayCalcEngine.LeaveRate> out = new ArrayList<>();
+        days.forEach((k, n) -> out.add(new PayCalcEngine.LeaveRate(k.item(), k.type(), k.typeName(), k.pct(), n,
+                k.unpaid())));
+        return out;
     }
 
     private long used(String enterCd, long empId, String kind, long runId, YearMonth month, String period,
