@@ -71,6 +71,33 @@ class PayRetroStoreOracleTest {
     }
 
     @Test
+    void 연간_사용액은_원래_종류별로_소급분을_한번만_포함한다() {
+        var calc = new PayCalcStore(jdbc);
+        var jan = YearMonth.of(2099, 1);
+        var dec = YearMonth.of(2099, 12);
+        var may = YearMonth.of(2099, 5);
+        store.saveSetting(ENTER, new PayRetroStore.Setting("RETRO_T", "RETRO_N"), "it-pay");
+        long batch = store.insertBatch(ENTER, payRun, jan.plusMonths(2).atDay(1), jan.plusMonths(2), "인상", "it-pay");
+        store.insertLine(ENTER, new PayRetroStore.Line(batch, empId, "209903", origRun, "MONTHLY", 1000,
+                0, 30, 0, 0, "ACTIVE"), List.of(
+                new PayRetroStore.Item(batch, empId, "209903", "OT", "연장", 0, 20, 20, 0, 20, "K"),
+                new PayRetroStore.Item(batch, empId, "209903", "OTHER", "기타", 0, 10, 10, 0, 10, "J")));
+        jdbc.update("INSERT INTO pay_run_target (enter_cd,run_id,emp_id,hire_date) VALUES (?,?,?,DATE '1903-01-01')",
+                ENTER, payRun, empId);
+        var mixed = new PayCalcEngine.Line("RETRO_N", "혼합", 35, null, "당월과 소급", List.of(), 0, 35);
+        calc.insert(ENTER, payRun, new PayCalcEngine.Result(empId, List.of(mixed), List.of(), 35, 0, 35),
+                List.of("K"), null, 1, "it-pay");
+        assertThat(calc.usedNontax(ENTER, empId, "K", laterRun, jan, dec)).isEqualTo(25);
+        assertThat(calc.usedNontax(ENTER, empId, "J", laterRun, jan, dec)).isEqualTo(10);
+        assertThat(calc.usedNontax(ENTER, empId, "K", laterRun, may, may)).isEqualTo(5);
+        assertThat(calc.usedNontax(ENTER, empId, "K", payRun, jan, dec)).isEqualTo(20);
+        assertThat(calc.usedNontax(ENTER, empId, "K", origRun, jan, dec)).isEqualTo(5);
+        assertThat(calc.usedNontax(OTHER, empId, "K", laterRun, jan, dec)).isZero();
+        store.cancelBatch(ENTER, batch, "it-pay");
+        assertThat(calc.usedNontax(ENTER, empId, "J", laterRun, jan, dec)).isZero();
+    }
+
+    @Test
     void 설정_저장과_법인_격리() {
         store.saveSetting(ENTER, new PayRetroStore.Setting("RETRO_T", "RETRO_N"), "it-pay");
         store.saveSetting(ENTER, new PayRetroStore.Setting("RETRO_T2", "RETRO_N"), "it-pay");

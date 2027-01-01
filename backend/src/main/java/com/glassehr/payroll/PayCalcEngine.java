@@ -429,9 +429,14 @@ final class PayCalcEngine {
 
         private void inputAmount(Item it, List<Ledger> rows) {
             long sum = 0;
+            long current = 0;
             for (Ledger r : rows) {
-                sum += r.amount() == null ? 0 : r.amount();
+                long amount = r.amount() == null ? 0 : r.amount();
+                sum += amount;
+                if (!r.retro()) current += amount;
             }
+            // 근로기준법 시행령 제6조: 지급월 통상임금과 이를 참조하는 식에는 당월분만 넣는다.
+            fullAmount.put(it.code(), BigDecimal.valueOf(current));
             // 원장 금액은 이미 원 단위로 입력된 값이라 일할하지 않는다(입력한 사람이 그 달 금액으로 넣음).
             put(it, BigDecimal.valueOf(sum), null, "원장 " + rows.size() + "건 합계", ids(rows), RoundingMode.UNNECESSARY);
         }

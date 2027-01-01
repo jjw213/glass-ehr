@@ -37,6 +37,7 @@ public class PayRetroService {
     private static final Set<String> OPEN = Set.of("INPUT", "CALCULATED");
     private static final int REASON_MAX = 500;
 
+    private final PayRunService runService;
     private final PayRunStore runs;
     private final PayCalcStore results;
     private final PayCalcService calc;
@@ -46,7 +47,8 @@ public class PayRetroService {
     private final PayrollInputStore inputs;
 
     public PayRetroService(PayRunStore runs, PayCalcStore results, PayCalcService calc, PayRetroStore store,
-            PayItemStore items, PayrollInputWriter writer, PayrollInputStore inputs) {
+            PayItemStore items, PayrollInputWriter writer, PayrollInputStore inputs, PayRunService runService) {
+        this.runService = runService;
         this.runs = runs;
         this.results = results;
         this.calc = calc;
@@ -139,7 +141,7 @@ public class PayRetroService {
     @Transactional
     public BatchView apply(AuthUser user, long runId, Request req) {
         String enterCd = user.enterCd();
-        Run run = runs.lock(enterCd, runId).orElseThrow(() -> PayrollInputException.notFound("차수를 찾을 수 없어요"));
+        Run run = runService.lockRun(enterCd, runId);
         String reason = req.reason() == null ? "" : req.reason().strip();
         if (reason.isEmpty() || reason.length() > REASON_MAX) {
             throw PayrollInputException.badRequest("반영 근거를 1~" + REASON_MAX + "자로 적어 주세요");
@@ -183,7 +185,7 @@ public class PayRetroService {
         if (why.isEmpty() || why.length() > REASON_MAX) {
             throw PayrollInputException.badRequest("취소 사유를 1~" + REASON_MAX + "자로 적어 주세요");
         }
-        Run run = runs.lock(enterCd, runId).orElseThrow(() -> PayrollInputException.notFound("차수를 찾을 수 없어요"));
+        Run run = runService.lockRun(enterCd, runId);
         PayRetroStore.Batch b = store.lockBatch(enterCd, batchId).filter(x -> x.runId() == runId)
                 .orElseThrow(() -> PayrollInputException.notFound("소급 반영 건을 찾을 수 없어요"));
         if (!"APPLIED".equals(b.status())) {
@@ -319,7 +321,7 @@ public class PayRetroService {
                 }
                 PayRetroStore.Prior prior = store.prior(enterCd, e.empId(), month, run.runId());
                 List<ItemDiff> diffs = diffs(paidItems.getOrDefault(e.empId(), List.of()), sim.result().lines(),
-                        prior, retroItems);
+                        prior, retroItems, sim.kinds());
                 if (diffs.isEmpty()) {
                     // 같은 차수의 기존 반영만 제거한다. 새 지급·세액 차액은 남기지 않는다.
                     if (store.hasActiveLine(enterCd, run.runId(), e.empId(), month)) {
@@ -370,7 +372,7 @@ public class PayRetroService {
 
     /** 항목별 차액. 소급분 항목 줄(이전 소급 반영)은 양쪽이 같아 비교하지 않는다. 차액이 모두 0인 항목은 뺀다. */
     static List<ItemDiff> diffs(List<ItemRow> paid, List<PayCalcEngine.Line> recalculated, PayRetroStore.Prior prior,
-            Set<String> retroItems) {
+            Set<String> retroItems, Map<String, String> kinds) {
         Map<String, ItemRow> before = new HashMap<>();
         paid.forEach(i -> before.put(i.itemCode(), i));
         Map<String, PayCalcEngine.Line> after = new HashMap<>();
@@ -392,7 +394,7 @@ public class PayRetroService {
             if (recalc - paidAmount == 0 && diffTaxable == 0 && diffNontax == 0) continue;
             String name = a != null ? a.name() : b != null ? b.itemName() : code;
             out.add(new ItemDiff(code, name, paidAmount, recalc, recalc - paidAmount, diffTaxable, diffNontax,
-                    b != null ? b.nontaxKind() : null));
+                    b != null && b.nontaxKind() != null ? b.nontaxKind() : kinds.get(code)));
         }
         return out;
     }

@@ -203,7 +203,10 @@ public class PayCalcService {
     }
 
     /** 소급 재산정(#511) 한 사원·한 귀속월의 다시 계산한 지급 항목과 세액. tax 가 null 이면 세액을 계산하지 못함. */
-    record Sim(PayCalcEngine.Result result, IncomeTaxCalculator.Tax tax) {
+    record Sim(PayCalcEngine.Result result, IncomeTaxCalculator.Tax tax, Map<String, String> kinds) {
+        Sim(PayCalcEngine.Result result, IncomeTaxCalculator.Tax tax) {
+            this(result, tax, Map.of());
+        }
     }
 
     /**
@@ -493,7 +496,7 @@ public class PayCalcService {
             }
             if (dry) {
                 // 소급 재산정은 지급 항목·세액만 비교한다. 과거 4대보험료는 다시 산정하지 않는다(설계 10.3, 공단 정산).
-                sims.put(t.empId(), new Sim(r, tax));
+                sims.put(t.empId(), new Sim(r, tax, kinds));
                 continue;
             }
             List<PayCalcStore.InsuranceRow> insRows;

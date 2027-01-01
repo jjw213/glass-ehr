@@ -1,6 +1,8 @@
 package com.glassehr.payroll;
 
 import com.glassehr.auth.AuthUser;
+import com.glassehr.workperiod.WorkPeriodGuard;
+import com.glassehr.workperiod.WorkPeriodKind;
 import com.glassehr.payroll.PayCalcStore.ItemRow;
 import com.glassehr.payroll.PayCalcStore.ResultRow;
 import com.glassehr.payroll.PayRetroService.EmpWage;
@@ -38,6 +40,7 @@ class PayRetroServiceTest {
     private static final String ENTER = "C001";
     private static final LocalDate RAISE = LocalDate.of(2026, 9, 1);
 
+    private final WorkPeriodGuard guard = mock(WorkPeriodGuard.class);
     private PayRunStore runs;
     private PayCalcStore results;
     private PayCalcService calc;
@@ -65,7 +68,8 @@ class PayRetroServiceTest {
                 new PayItemStore.Row(2L, "RETRO_N", "비과세", "PAY", "TAXABLE", null, true, false, false, true, RAISE, null)));
         when(calc.itemDecisions(eq(ENTER), eq(target.payMonth().atEndOfMonth()), anyList()))
                 .thenReturn(empId -> Map.of());
-        service = new PayRetroService(runs, results, calc, store, payItems, writer, inputs);
+        service = new PayRetroService(runs, results, calc, store, payItems, writer, inputs,
+                new PayRunService(runs, null, guard, null, null, null, inputs, null));
         user = mock(AuthUser.class);
         when(user.enterCd()).thenReturn(ENTER);
         when(user.loginId()).thenReturn("hr");
@@ -213,6 +217,14 @@ class PayRetroServiceTest {
     }
 
     @Test
+    void 확정본에_비과세가_없던_항목은_재산정_종류를_기록한다() {
+        var diffs = PayRetroService.diffs(List.of(new ItemRow(10L, "OT", "연장", 0, 0, null, 0, 0, null, null)),
+                List.of(line("OT", 20, 0, 20)), new PayRetroStore.Prior(Map.of(), 0, 0),
+                java.util.Set.of("RETRO_T", "RETRO_N"), Map.of("OT", "K"));
+        assertThat(diffs).extracting(PayRetroService.ItemDiff::nontaxKind).containsExactly("K");
+    }
+
+    @Test
     void 비과세는_원래_귀속월_한도로_다시_판정한_차액을_쓴다() {
         // 식대 한도가 남아 있던 달: 재산정 후 비과세가 늘고 과세는 줄었다(엔진이 귀속월 한도로 나눈 결과)
         when(calc.simulate(eq(user), eq(sep), any())).thenReturn(Map.of(10L, new PayCalcService.Sim(
@@ -293,7 +305,9 @@ class PayRetroServiceTest {
     void 반영은_같은_건의_이전_반영을_교체하고_귀속월별_합계를_RETRO_원장에_넣는다() {
         service.apply(user, 9L, request(YearMonth.of(2026, 10)));
 
-        var order = inOrder(store, writer);
+        var order = inOrder(guard, runs, store, writer);
+        order.verify(guard).lockStage(ENTER, WorkPeriodKind.PAYROLL_MONTH, target.payMonth());
+        order.verify(runs).lock(ENTER, 9L);
         order.verify(store).replaceActive(ENTER, 9L, 10L, "202609");
         order.verify(store).insertLine(eq(ENTER), any(), anyList());
         order.verify(writer).putPayItem(eq(ENTER), eq(10L), eq(YearMonth.of(2026, 11)), eq("RETRO_T"), eq(300_000L),
@@ -348,6 +362,9 @@ class PayRetroServiceTest {
                 .thenReturn(Optional.of(row));
 
         service.cancel(user, 9L, 77L, "인상률 정정");
+        var order = inOrder(guard, runs);
+        order.verify(guard).lockStage(ENTER, WorkPeriodKind.PAYROLL_MONTH, target.payMonth());
+        order.verify(runs).lock(ENTER, 9L);
 
         verify(writer).cancel(eq(ENTER), eq(501L), anyString(), eq("hr"));
         verify(inputs, never()).findActive(any(), anyLong(), any(), any(), eq("202610"), any());
