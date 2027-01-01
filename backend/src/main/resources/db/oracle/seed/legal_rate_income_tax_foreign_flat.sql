@@ -4,6 +4,10 @@ WHENEVER OSERROR EXIT FAILURE ROLLBACK
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 BEGIN
     INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis)
+    VALUES ('INCOME_TAX_FOREIGN_FLAT_FILE_DAY', '외국인 단일세율 원천징수 신청 기한(근로 제공월 다음 달 일자)', 'COUNT', '조세특례제한법 시행령 제16조의2제6항 | 확인 2027-01-02');
+    legal_rate_api.insert_period('INCOME_TAX_FOREIGN_FLAT_FILE_DAY', DATE '2011-04-01', NULL, 10, 'COUNT',
+        '조세특례제한법 시행령 제16조의2제6항(신설 당시 제2항) | 법률 제10406호 부칙 제1조 단서·제10조 | 확인 2027-01-02', 'https://www.law.go.kr/LSW/lsLinkProc.do?joNo=001602&lsClsCd=L&lsNm=조세특례제한법시행령&mode=11', 'codex-source-check-20270102');
+    INSERT INTO legal_rate_item (item_code, item_name, unit, legal_basis)
     VALUES ('INCOME_TAX_FOREIGN_FLAT_MAX_YEARS', '외국인근로자 단일세율 적용기간', 'YEARS', '조세특례제한법 제18조의2제2항 | https://www.law.go.kr/lsLawLinkInfo.do?chrClsCd=010202&lsJoLnkSeq=1001022467 | 확인 2027-01-01');
     legal_rate_api.insert_period('INCOME_TAX_FOREIGN_FLAT_MAX_YEARS', DATE '2014-01-01', DATE '2023-01-01', 5, 'YEARS',
         '조세특례제한법 제18조의2제2항 | 법률 제12173호 부칙 제1조·제59조 | 확인 2027-01-01', 'https://www.law.go.kr/LSW/lsRvsDocListP.do?chrClsCd=010102&lsId=001584', 'codex-source-check-20270101');

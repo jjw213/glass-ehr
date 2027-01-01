@@ -28,8 +28,11 @@ public class PayRetroStore {
     public record Setting(String taxableItem, String nontaxItem) {
     }
 
-    /** 지급 차수에 반영 중인 사원별 소급 합계(과세 소급분, 세액 차액). */
-    public record RunRetro(long taxable, long nontax, long incomeTax, long localTax) {
+    /** 지급 차수에 반영 중인 사원별 소급 합계(일반 산정액, 세액 차액, 신고 시 과세 전환액). */
+    public record RunRetro(long taxable, long nontax, long incomeTax, long localTax, long flatNontax) {
+        RunRetro(long taxable, long nontax, long incomeTax, long localTax) {
+            this(taxable, nontax, incomeTax, localTax, 0);
+        }
     }
 
     public record Batch(long batchId, long runId, LocalDate effectiveFrom, String toMonth, String reason, String status,
@@ -37,7 +40,7 @@ public class PayRetroStore {
     }
 
     public record Line(long batchId, long empId, String origMonth, long origRunId, String wageType, long wageAmount,
-            long taxableDiff, long nontaxDiff, long incomeTaxDiff, long localTaxDiff, String status) {
+            long taxableDiff, long nontaxDiff, long incomeTaxDiff, long localTaxDiff, String status, long flatNontaxDiff) {
     }
 
     public record Item(long batchId, long empId, String origMonth, String itemCode, String itemName, long paidAmount,
@@ -75,14 +78,15 @@ public class PayRetroStore {
 
     public Map<Long, RunRetro> forRun(String enterCd, long runId) {
         return jdbc.query("""
-                SELECT l.emp_id, SUM(l.taxable_diff), SUM(l.nontax_diff), SUM(l.income_tax_diff), SUM(l.local_tax_diff)
+                SELECT l.emp_id, SUM(l.taxable_diff), SUM(l.nontax_diff), SUM(l.income_tax_diff), SUM(l.local_tax_diff),
+                       SUM(l.flat_nontax_diff)
                 FROM pay_retro_line l JOIN pay_retro_batch b ON b.enter_cd = l.enter_cd AND b.batch_id = l.batch_id
                 WHERE l.enter_cd = ? AND b.run_id = ? AND b.status = 'APPLIED' AND l.status = 'ACTIVE'
                 GROUP BY l.emp_id
                 """, rs -> {
                     Map<Long, RunRetro> m = new HashMap<>();
                     while (rs.next()) {
-                        m.put(rs.getLong(1), new RunRetro(rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5)));
+                        m.put(rs.getLong(1), new RunRetro(rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5), rs.getLong(6)));
                     }
                     return m;
                 }, enterCd, runId);
@@ -166,9 +170,10 @@ public class PayRetroStore {
     public void insertLine(String enterCd, Line l, List<Item> items) {
         jdbc.update("""
                 INSERT INTO pay_retro_line (enter_cd, batch_id, emp_id, orig_month, orig_run_id, wage_type, wage_amount,
-                    taxable_diff, nontax_diff, income_tax_diff, local_tax_diff) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    taxable_diff, nontax_diff, income_tax_diff, local_tax_diff, flat_nontax_diff)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, enterCd, l.batchId(), l.empId(), l.origMonth(), l.origRunId(), l.wageType(), l.wageAmount(),
-                l.taxableDiff(), l.nontaxDiff(), l.incomeTaxDiff(), l.localTaxDiff());
+                l.taxableDiff(), l.nontaxDiff(), l.incomeTaxDiff(), l.localTaxDiff(), l.flatNontaxDiff());
         for (Item i : items) {
             jdbc.update("""
                     INSERT INTO pay_retro_item (enter_cd, batch_id, emp_id, orig_month, item_code, item_name, paid_amount,
@@ -233,10 +238,10 @@ public class PayRetroStore {
     public List<Line> lines(String enterCd, long batchId) {
         return jdbc.query("""
                 SELECT batch_id, emp_id, orig_month, orig_run_id, wage_type, wage_amount, taxable_diff, nontax_diff,
-                       income_tax_diff, local_tax_diff, status
+                       income_tax_diff, local_tax_diff, status, flat_nontax_diff
                 FROM pay_retro_line WHERE enter_cd = ? AND batch_id = ? ORDER BY emp_id, orig_month
                 """, (rs, n) -> new Line(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getLong(4), rs.getString(5),
-                rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getLong(10), rs.getString(11)),
+                rs.getLong(6), rs.getLong(7), rs.getLong(8), rs.getLong(9), rs.getLong(10), rs.getString(11), rs.getLong(12)),
                 enterCd, batchId);
     }
 

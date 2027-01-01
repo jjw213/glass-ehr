@@ -45,9 +45,11 @@ const VIEWS = ['사원 목록', '급여표'] as const;
 type View = typeof VIEWS[number];
 const FILTER = ['전체', '정보가 빠진 사원만'] as const;
 type Filter = typeof FILTER[number];
-const TABS = ['임금', '고정 수당', '세금', '보험', '계좌', '퇴직급여'] as const;
+const TABS = ['임금', '고정 수당', '세금', '외국인 단일세율', '보험', '계좌', '퇴직급여'] as const;
 type Tab = typeof TABS[number];
-const TAB_KIND: Record<Exclude<Tab, '퇴직급여'>, Kind> = { 임금: 'wages', '고정 수당': 'fixed-items', 세금: 'tax-families', 보험: 'insurances', 계좌: 'accounts' };
+const TAB_KIND: Record<Exclude<Tab, '퇴직급여'>, Kind> = {
+  임금: 'wages', '고정 수당': 'fixed-items', 세금: 'tax-families', '외국인 단일세율': 'foreign-flats', 보험: 'insurances', 계좌: 'accounts',
+};
 /** 원문은 잠깐만 보이고 다시 가린다(주민등록번호 원문 보기와 같은 30초). */
 const REVEAL_MS = 30_000;
 const IMPORT_WORDING: ImportWording = {
@@ -63,6 +65,7 @@ const blank = (kind: Kind, day: string): SaveMap[Kind] => {
     case 'tax-families': return { ...p, familyCount: 1, childCount: 0, withholdingRatio: null };
     case 'insurances': return { ...p, insurance: 'NATIONAL_PENSION', status: 'ACQUIRED', baseAmount: null, eventDate: day, reason: null };
     case 'accounts': return { ...p, bankCode: '', accountNo: '', holderName: '' };
+    case 'foreign-flats': return { ...p, payKind: 'REGULAR', firstWorkDate: '', reentryWorkDate: null, appliedOn: day };
   }
 };
 
@@ -319,6 +322,24 @@ function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asO
                 ))}
               </History>
             )}
+            {tab === '외국인 단일세율' && (
+              <>
+                <p className="muted sm" role="note">
+                  조세특례제한법 제18조의2의 외국인근로자 단일세율 적용신청서를 받은 정기 급여에만 써요. 세율과 적용 요건(근로 개시 시한·적용 기간)은
+                  법령 기준값으로 확인하고, 요건을 넘긴 달은 소득세를 계산하지 않고 경고로 알려요. 상여·기타 급여는 국세청 해석 확인 전이라 받지 않아요.
+                </p>
+                <History label="단일세율 신청 이력" head={['급여 구분', '국내 최초 근로일', '신청서 제출일', '포기신청서 제출일', '적용 기간']} empty={d.foreignFlats.length === 0}>
+                  {d.foreignFlats.map((x) => (
+                    <tr key={x.id}>
+                      <td className="table__main">정기 급여</td><td data-label="국내 최초 근로일">{x.firstWorkDate}{x.reentryWorkDate ? ` (재입국 ${x.reentryWorkDate})` : ''}</td>
+                      <td data-label="신청서 제출일">{x.appliedOn}</td>
+                      <td data-label="포기신청서 제출일">{x.withdrawnOn ?? '—'}</td><td data-label="적용 기간">{period(x)}</td>
+                      {rowActions('foreign-flats', x, `단일세율 ${period(x)}`)}
+                    </tr>
+                  ))}
+                </History>
+              </>
+            )}
             {tab === '보험' && (
               <>
               <History label="보험 이력" head={['보험', '상태', '취득·상실일', '신고 기준 금액', '적용 기간']} empty={d.insurances.length === 0}>
@@ -429,8 +450,20 @@ function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asO
                 <p className="muted sm">계좌번호는 암호화해 저장하고 화면에는 뒤 4자리만 보여요.</p>
               </>
             )}
+            {editing.kind === 'foreign-flats' && (
+              <>
+                <Field label="급여 구분"><input className="input" value="정기 급여" readOnly /></Field>
+                <Field label="국내 최초 근로일"><DateField value={f.firstWorkDate as string} onChange={(v) => set({ firstWorkDate: v })} /></Field>
+                <Field label="재입국 근무일(해당자만)"><DateField value={(f.reentryWorkDate as string) ?? ''} onChange={(v) => set({ reentryWorkDate: v || null })} /></Field>
+                <p className="muted sm">최초 근로일이 2014-01-01 전이면 그날부터 적용 기간을 세요. 2013년 이전에 출국했다가 2014년 이후 다시 근무했다면 그 첫 근무일을 넣어요.</p>
+                <Field label="적용신청서 제출일"><DateField value={f.appliedOn as string} onChange={(v) => set({ appliedOn: v })} /></Field>
+                <p className="muted sm">같은 급여 구분의 앞 신청은 새 적용 시작일 전날로 끝나요.</p>
+              </>
+            )}
             <Field label="적용 시작일"><DateField value={f.effectiveFrom as string} onChange={(v) => set({ effectiveFrom: v })} /></Field>
-            <Field label="적용 종료일"><DateField value={(f.effectiveTo as string) ?? ''} onChange={(v) => set({ effectiveTo: v || null })} /></Field>
+            {editing.kind === 'foreign-flats'
+              ? <FlatEndFields value={editing.form as SaveMap['foreign-flats']} onChange={set} />
+              : <Field label="적용 종료일"><DateField value={(f.effectiveTo as string) ?? ''} onChange={(v) => set({ effectiveTo: v || null })} /></Field>}
             {formError && <p className="badge badge--red" role="alert">{formError}</p>}
             <div className="form__actions">
               <button type="button" className="btn btn--ghost" onClick={() => setEditing(null)}>닫기</button>
@@ -443,8 +476,15 @@ function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asO
       <Modal open={ending !== null} onClose={() => setEnding(null)} title="적용 종료일">
         {ending && (
           <form className="form" onSubmit={(e) => void confirmEnd(e)} noValidate aria-label="적용 종료일 저장">
-            <p className="sm">{ending.label} 이력을 이 날짜(포함)까지 적용하고 끝내요. 다음 기간은 그다음 날부터 새 적용 기간으로 넣어 주세요.</p>
-            <Field label="적용 종료일"><DateField value={ending.to} onChange={(v) => setEnding((x) => (x ? { ...x, to: v } : x))} /></Field>
+            {ending.kind === 'foreign-flats' ? (
+              <FlatEndFields value={{ ...ending.req as SaveMap['foreign-flats'], effectiveTo: ending.to }}
+                onChange={(patch) => setEnding({ ...ending, req: { ...ending.req, ...patch }, to: patch.effectiveTo ?? '' })} />
+            ) : (
+              <>
+                <p className="sm">{ending.label} 이력을 이 날짜(포함)까지 적용하고 끝내요. 다음 기간은 그다음 날부터 새 적용 기간으로 넣어 주세요.</p>
+                <Field label="적용 종료일"><DateField value={ending.to} onChange={(v) => setEnding((x) => (x ? { ...x, to: v } : x))} /></Field>
+              </>
+            )}
             {endError && <p className="badge badge--red" role="alert">{endError}</p>}
             <div className="form__actions">
               <button type="button" className="btn btn--ghost" onClick={() => setEnding(null)}>닫기</button>
@@ -467,6 +507,27 @@ function PayEmpDetail({ api, salaryApi, leaveApi = insuranceLeaveApi, empId, asO
       </Modal>
 
       {revealing && <RevealDialog api={api} account={revealing} onClose={() => setRevealing(null)} onRevealed={revealed} />}
+    </>
+  );
+}
+
+function FlatEndFields({ value, onChange }: {
+  value: SaveMap['foreign-flats'];
+  onChange: (patch: { withdrawnOn: string | null; effectiveTo: string | null }) => void;
+}) {
+  return (
+    <>
+      <p className="muted sm">포기신청서를 제출하면 그해 말까지 단일세율을 적용해요. 연도 중 종료일은 퇴직일만 입력할 수 있어요.</p>
+      <Field label="포기신청서 제출일">
+        {/* 조세특례제한법 시행령 제16조의2제7항, 소득세법 제5조제1항 */}
+        <DateField value={value.withdrawnOn ?? ''} onChange={(v) => onChange({
+          withdrawnOn: v || null, effectiveTo: v ? `${v.slice(0, 4)}-12-31` : null,
+        })} />
+      </Field>
+      <Field label="적용 종료일">
+        <DateField value={value.effectiveTo ?? ''} disabled={!!value.withdrawnOn}
+          onChange={(v) => onChange({ withdrawnOn: null, effectiveTo: v || null })} />
+      </Field>
     </>
   );
 }

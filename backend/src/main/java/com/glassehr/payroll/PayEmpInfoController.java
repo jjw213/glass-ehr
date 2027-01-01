@@ -19,6 +19,8 @@ import com.glassehr.payroll.PayEmpAccountService.AccountRequest;
 import com.glassehr.payroll.PayEmpAccountService.Reveal;
 import com.glassehr.payroll.PayEmpInfoService.Detail;
 import com.glassehr.payroll.PayEmpInfoService.FixedItemRequest;
+import com.glassehr.payroll.PayEmpInfoService.ForeignFlatRequest;
+import com.glassehr.payroll.PayEmpInfoStore.ForeignFlat;
 import com.glassehr.payroll.PayEmpInfoService.InsuranceRequest;
 import com.glassehr.payroll.PayEmpInfoService.Summary;
 import com.glassehr.payroll.PayEmpInfoService.TaxFamilyRequest;
@@ -61,7 +63,7 @@ import org.springframework.web.multipart.MultipartFile;
  * <ul>
  *   <li>GET  /api/pay-emp-info?asOf=&amp;missingOnly= — 기준일 재직 사원 목록(금액 없음, 계좌는 가린 값)</li>
  *   <li>GET  /api/pay-emp-info/{empId}?asOf= — 상세(모든 이력·근로계약 임금 참고). 사원마다 조회 로그 PAY_INFO</li>
- *   <li>POST /api/pay-emp-info/{empId}/{wages|fixed-items|tax-families|insurances|accounts} — 새 적용 기간</li>
+ *   <li>POST /api/pay-emp-info/{empId}/{wages|fixed-items|tax-families|insurances|accounts|foreign-flats} — 새 적용 기간</li>
  *   <li>PUT·DELETE /api/pay-emp-info/{kind}/{id} — 버전 수정·삭제</li>
  *   <li>POST /api/pay-emp-info/accounts/{id}/reveal {reason} — 계좌번호 원문(사유 필수, 조회 로그 PAY_ACCOUNT, no-store)</li>
  *   <li>GET /api/pay-emp-info/import/template · POST preview · POST confirm · GET batches — 엑셀(CSV) 일괄 가져오기</li>
@@ -183,6 +185,22 @@ public class PayEmpInfoController {
         return service.updateInsurance(user, id, req);
     }
 
+    /** 외국인근로자 단일세율 신청 등록(#570). 정기 급여만, 특례 요건은 legal_rate 로 확인한다. */
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PostMapping("/{empId:[0-9]+}/foreign-flats")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ForeignFlat createForeignFlat(@PathVariable long empId, @RequestBody ForeignFlatRequest req, AuthUser user) {
+        return service.createForeignFlat(user, empId, req);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PutMapping("/foreign-flats/{id:[0-9]+}")
+    public ForeignFlat updateForeignFlat(@PathVariable long id, @RequestBody ForeignFlatRequest req, AuthUser user) {
+        return service.updateForeignFlat(user, id, req);
+    }
+
     /** 4대보험 휴직 처리 기간(#493): 국민연금 납부예외·건강보험 납입고지 유예·고용/산재 근로자 휴직 등 신고. */
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
@@ -268,7 +286,7 @@ public class PayEmpInfoController {
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
     @Screen(value = "payEmpInfo", action = ScreenAction.DELETE)
-    @DeleteMapping("/{kind:wages|fixed-items|tax-families|insurances|accounts}/{id:[0-9]+}")
+    @DeleteMapping("/{kind:wages|fixed-items|tax-families|insurances|accounts|foreign-flats}/{id:[0-9]+}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable String kind, @PathVariable long id, AuthUser user) {
         service.delete(user, kindOf(kind), id);
@@ -319,6 +337,7 @@ public class PayEmpInfoController {
             case "tax-families" -> Kind.TAX_FAMILY;
             case "insurances" -> Kind.INSURANCE;
             case "accounts" -> Kind.ACCOUNT;
+            case "foreign-flats" -> Kind.FOREIGN_FLAT;
             default -> throw PayrollInputException.notFound("급여 정보 종류를 찾을 수 없어요");
         };
     }

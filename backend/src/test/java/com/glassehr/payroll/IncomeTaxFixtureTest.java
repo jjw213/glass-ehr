@@ -72,7 +72,9 @@ class IncomeTaxFixtureTest {
             while (v.find()) {
                 VERSIONS.add(new Period(LocalDate.parse(v.group(1)), v.group(3) == null ? null : LocalDate.parse(v.group(3))));
             }
-            String rates = Files.readString(SEED_DIR.resolve("legal_rate_income_tax.sql"), StandardCharsets.UTF_8);
+            // 외국인근로자 단일세율(#570) 기준값도 같은 조회로 쓴다.
+            String rates = Files.readString(SEED_DIR.resolve("legal_rate_income_tax.sql"), StandardCharsets.UTF_8)
+                    + Files.readString(SEED_DIR.resolve("legal_rate_income_tax_foreign_flat.sql"), StandardCharsets.UTF_8);
             Matcher r = RATE.matcher(rates);
             while (r.find()) {
                 RATES.add(new Rate(r.group(1), new Period(LocalDate.parse(r.group(2)),

@@ -125,6 +125,46 @@ describe('사원 급여 정보 화면', () => {
     expect(rows(host, '임금 이력')).toHaveLength(2);
   });
 
+  it('외국인 단일세율 탭에서 정기 급여 신청을 넣으면 앞 신청은 새 시작일 전날로 끝난다(#570)', async () => {
+    expect(validateSave('foreign-flats', { effectiveFrom: '2099-01-01', effectiveTo: null, payKind: 'REGULAR', firstWorkDate: '', reentryWorkDate: null, appliedOn: '2099-01-01' }))
+      .toContain('최초 근로일');
+    expect(validateSave('foreign-flats', { effectiveFrom: '2099-01-01', effectiveTo: null, payKind: 'REGULAR', firstWorkDate: '2099-02-01', reentryWorkDate: null, appliedOn: '2099-01-01' }))
+      .toContain('같거나 뒤');
+    expect(validateSave('foreign-flats', { effectiveFrom: '2026-01-01', effectiveTo: null, payKind: 'REGULAR', firstWorkDate: '2000-01-01', reentryWorkDate: '2026-07-01', appliedOn: '2026-01-01' }))
+      .toContain('재입국 근무일');
+    expect(validateSave('foreign-flats', { effectiveFrom: '2026-01-01', effectiveTo: null, payKind: 'REGULAR', firstWorkDate: '2000-01-01', reentryWorkDate: '2015-03-01', appliedOn: '2026-01-01' }))
+      .toBeNull();
+    await render();
+    await act(async () => { button(rows(host, '사원 급여 정보 목록')[0] as HTMLElement, '상세').click(); });
+    await flush();
+    await act(async () => { button(host, '외국인 단일세율').click(); });
+    expect(host.textContent).toContain('조세특례제한법 제18조의2');
+    for (const from of ['2099-01-01', '2099-04-01']) {
+      await act(async () => { button(host, '새 적용 기간').click(); });
+      const form = document.querySelector('form[aria-label="급여 정보 저장"]') as HTMLFormElement;
+      await act(async () => {
+        setValue(field(form, '국내 최초 근로일'), '2099-01-01'); setValue(field(form, '적용 시작일'), from);
+      });
+      await act(async () => { form.requestSubmit(); });
+      await flush();
+    }
+    const r = rows(host, '단일세율 신청 이력');
+    expect(r).toHaveLength(2);
+    expect(r[0].textContent).toContain('2099-01-01 ~ 2099-03-31');
+    expect(r[1].textContent).toContain('정기 급여');
+
+    await act(async () => { button(r[1] as HTMLElement, '종료일').click(); });
+    const end = document.querySelector('form[aria-label="적용 종료일 저장"]') as HTMLFormElement;
+    await act(async () => { setValue(field(end, '포기신청서 제출일'), '2099-06-15'); });
+    expect(field(end, '적용 종료일').value).toBe('2099-12-31');
+    expect(field(end, '적용 종료일').disabled).toBe(true);
+    await act(async () => { end.requestSubmit(); });
+    await flush();
+    const updated = rows(host, '단일세율 신청 이력')[1];
+    expect(updated.textContent).toContain('2099-06-15');
+    expect(updated.textContent).toContain('2099-04-01 ~ 2099-12-31');
+  });
+
   it('계좌 종료일 수정은 계좌번호를 다시 받지 않고 그대로 둔다', async () => {
     await api.update('accounts', 4, { bankCode: 'BANK_A', accountNo: '', holderName: '예시사원01', effectiveFrom: '2099-01-01', effectiveTo: '2099-05-31' });
     const d = await api.detail(1, '2099-06-01');

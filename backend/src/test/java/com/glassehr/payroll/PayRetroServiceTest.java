@@ -240,6 +240,19 @@ class PayRetroServiceTest {
     }
 
     @Test
+    void 귀속월_단일세율은_일반_비과세_차액과_신고_전환액을_함께_저장한다() {
+        when(calc.simulate(eq(user), eq(sep), any(), any())).thenReturn(Map.of(10L, new PayCalcService.Sim(
+                new PayCalcEngine.Result(10L, List.of(line("BASE", 3_000_000L, 3_000_000L, 0),
+                        line("MEAL", 220_000L, 0, 220_000L)), List.of(), 3_220_000L, 3_000_000L, 220_000L),
+                new IncomeTaxCalculator.Tax(63_000L, 6_300L, "단일세율"), Map.of(), true)));
+
+        service.apply(user, 9L, request(sep.payMonth()));
+
+        verify(store).insertLine(eq(ENTER), org.mockito.ArgumentMatchers.argThat(l ->
+                l.taxableDiff() == 0 && l.nontaxDiff() == 20_000 && l.flatNontaxDiff() == 20_000), anyList());
+    }
+
+    @Test
     void 외부_결과_달은_자동_재산정하지_않고_수기_처리를_안내한다() {
         Run ext = run(3L, YearMonth.of(2026, 10), "REGULAR", "EXTERNAL", "CONFIRMED");
         when(runs.list(ENTER, YearMonth.of(2026, 9), YearMonth.of(2026, 10))).thenReturn(List.of(sep, ext));
@@ -353,9 +366,9 @@ class PayRetroServiceTest {
     void 취소는_이_건이_넣고_교체되지_않은_원장_행만_되돌린다() {
         when(store.lines(ENTER, 77L)).thenReturn(List.of(
                 new PayRetroStore.Line(77L, 10L, "202609", 1L, "MONTHLY", 3_300_000L, 300_000L, 0, 12_000L, 1_200L,
-                        "ACTIVE"),
+                        "ACTIVE", 0),
                 new PayRetroStore.Line(77L, 10L, "202610", 2L, "MONTHLY", 3_300_000L, 300_000L, 0, 12_000L, 1_200L,
-                        "REPLACED")));
+                        "REPLACED", 0)));
         var row = mock(PayrollInputStore.Row.class);
         when(row.inputId()).thenReturn(501L);
         when(inputs.findActive(ENTER, 10L, YearMonth.of(2026, 11), PayrollInputSource.RETRO, "202609", "RETRO_T"))

@@ -236,6 +236,11 @@ public class PayCalcStore {
         return current + retro;
     }
 
+    void saveReportAmounts(String enterCd, long runId, long empId, long taxable, long nontax) {
+        jdbc.update("UPDATE pay_result SET report_taxable = ?, report_nontax = ?"
+                + " WHERE enter_cd = ? AND run_id = ? AND emp_id = ?", taxable, nontax, enterCd, runId, empId);
+    }
+
     /** tax 가 null 이면 세액 칸을 비운다(계산하지 못함, 경고 행에 사유). */
     public void insert(String enterCd, long runId, PayCalcEngine.Result r, List<String> nontaxKinds,
             IncomeTaxCalculator.Tax tax, long version, String actor) {
