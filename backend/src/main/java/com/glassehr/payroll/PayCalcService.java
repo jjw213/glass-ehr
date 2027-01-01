@@ -710,6 +710,10 @@ public class PayCalcService {
         FlatContext flatCtx = flats.isEmpty() ? null : flatContext(day);
         List<PayCalcStore.InsuranceRow> pastInsurances = dry && !flats.isEmpty() ? store.insurances(enterCd, runId) : List.of();
 
+        Set<Long> pastMissingTier = dry && !flats.isEmpty() ? store.warnings(enterCd, runId).stream()
+                .filter(w -> "STABILITY_TIER_MISSING".equals(w.warnCode())).map(WarningRow::empId).collect(Collectors.toSet())
+                : Set.of();
+
         // 4대보험(#418): 기준일은 귀속월 말일. 그 달 legal_rate 가 없으면 그 보험만 경고로 남긴다(지난 값으로 대신하지 않음).
         Map<Long, List<Insurance>> insuranceRows = empInfo.insurances(enterCd, null).stream()
                 .collect(Collectors.groupingBy(Insurance::empId));
@@ -884,8 +888,9 @@ public class PayCalcService {
                 tax = finishTax(incomeTax(taxCtx, families.get(t.empId()), monthTaxable, taxWarnings), empRetro, adj, taxWarnings);
             } else if (dry) {
                 // 소급 재산정은 과거 4대보험료를 다시 산정하지 않으므로 원 차수에 저장된 사용자 부담분을 더한다.
-                long employer = flatEmployerPremium(pastInsurances.stream().filter(i -> i.empId() == t.empId()).toList());
-                var flatTax = foreignFlatTax(taxCtx, flatCtx, flat, day, flatPay + employer, taxWarnings);
+                Long base = flatBase(flatPay, pastInsurances.stream().filter(i -> i.empId() == t.empId()).toList(),
+                        insuranceRows.getOrDefault(t.empId(), List.of()), month, pastMissingTier.contains(t.empId()), taxWarnings);
+                var flatTax = base == null ? null : foreignFlatTax(taxCtx, flatCtx, flat, day, base, taxWarnings);
                 flatApplied = flatTax != null;
                 tax = finishTax(flatTax, empRetro, adj, taxWarnings);
             }
@@ -937,8 +942,10 @@ public class PayCalcService {
             Long reportTaxable = flatRetro == 0 ? null : r.taxable() + flatRetro;
             long reportNontax = r.nontax() - flatRetro;
             if (flat != null) {
-                long base = flatPay + flatEmployerPremium(insRows);
-                var flatTax = foreignFlatTax(taxCtx, flatCtx, flat, day, base, taxWarnings);
+                Long base = flatBase(flatPay, insRows, insuranceRows.getOrDefault(t.empId(), List.of()), month,
+                        taxWarnings.stream().anyMatch(warning -> "STABILITY_TIER_MISSING".equals(warning.code())), taxWarnings);
+                var flatTax = base == null ? null : foreignFlatTax(taxCtx, flatCtx, flat, day, base, taxWarnings);
+                if (base == null) reportTaxable = null;
                 // 세액 수기 조정만으로 보류된 특례를 적용하지 않는다.
                 if (flatTax != null) {
                     reportTaxable = base + retroTaxable + flatRetro;
@@ -1104,12 +1111,37 @@ public class PayCalcService {
         return adjustTax(tax, adj, warnings);
     }
 
+    private static final String LEDGER_ONLY = "원장 정산 금액만";
+    private static final List<String> FLAT_INSURANCES = List.of("HEALTH", "EMPLOYMENT");
+
+    // 조세특례제한법 제18조의2제3항: 정산만 있는 행은 당월 사용자 부담분이 산정됐다는 근거가 아니다.
+    private static Long flatBase(long pay, List<PayCalcStore.InsuranceRow> rows, List<Insurance> history,
+            YearMonth month, boolean missingTier, List<PayCalcEngine.Warning> warnings) {
+        for (String code : FLAT_INSURANCES) {
+            var row = rows.stream().filter(i -> code.equals(i.insurance())).findFirst().orElse(null);
+            if (row == null || LEDGER_ONLY.equals(row.basisText())
+                    || InsuranceAdjustment.SETTLEMENT_ONLY.equals(row.basisText())) {
+                var status = insuranceStatus(history.stream().filter(i -> code.equals(i.insurance())).toList(), month);
+                if (status != null && (status.exempt()
+                        || (status.loss() != null && status.loss().isBefore(month.atDay(1))))) continue;
+            } else if (!"EMPLOYMENT".equals(code) || !missingTier
+                    || Objects.toString(row.basisText(), "").contains("휴직 월별 부과 없음")
+                    || "공단 고지 금액 우선".equals(row.basisText())) {
+                continue;
+            }
+            warnings.add(new PayCalcEngine.Warning(null, "FOREIGN_FLAT_HELD", INSURANCE_NAMES.get(code)
+                    + " 사용자 부담액이 확인되지 않아 외국인근로자 단일세율 세액과 신고금액 계산을 보류했어요"));
+            return null;
+        }
+        return pay + flatEmployerPremium(rows);
+    }
+
     /**
      * 단일세율 과세표준에 더할 사용자 부담 건강·고용보험료(조세특례제한법 제18조의2제3항이 배제하는 소득세법 제12조제3호 비과세,
      * 국세청 「외국인 근로자 연말정산」 문답 4 — docs/legal-rate-seed-sources.md #570 절). 장기요양보험료는 근거 문서에 없어 넣지 않는다.
      */
     static long flatEmployerPremium(List<PayCalcStore.InsuranceRow> rows) {
-        return rows.stream().filter(i -> "HEALTH".equals(i.insurance()) || "EMPLOYMENT".equals(i.insurance()))
+        return rows.stream().filter(i -> FLAT_INSURANCES.contains(i.insurance()))
                 .mapToLong(PayCalcStore.InsuranceRow::employerAmount).sum();
     }
 
@@ -1593,7 +1625,7 @@ public class PayCalcService {
             long[] n = notice.get(code);
             if (n == null) {
                 if (settle != 0) {
-                    out.add(new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, false, "원장 정산 금액만"));
+                    out.add(new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, false, LEDGER_ONLY));
                 }
                 continue;
             }

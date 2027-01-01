@@ -137,6 +137,63 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 단일세율은_건강보험_기준금액이_없으면_세액과_소급분을_포함한_신고금액을_보류한다() {
+        단일세율_소급_준비(20_000);
+        when(settings.value(ENTER, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, DAY)).thenReturn(0);
+        when(empInfo.insurances(ENTER, null)).thenReturn(List.of(new PayEmpInfoStore.Insurance(
+                1L, 10L, "HEALTH", "ACQUIRED", null, MONTH.atDay(1), MONTH.atDay(1), null, "테스트")));
+
+        service.calculate(user, 1L);
+
+        assertThat(saved().warnings()).extracting(PayCalcEngine.Warning::code)
+                .contains("INSURANCE_BASE_MISSING", "FOREIGN_FLAT_HELD");
+        assertThat(savedTax()).isNull();
+        verify(store, never()).saveReportAmounts(anyString(), anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void 단일세율은_고용보험_요율이_없으면_세액과_신고금액을_보류한다() {
+        단일세율_소급_준비(0);
+        when(settings.value(ENTER, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, DAY)).thenReturn(0);
+        when(empInfo.insurances(ENTER, null)).thenReturn(List.of(new PayEmpInfoStore.Insurance(
+                1L, 10L, "HEALTH", "EXEMPT", null, MONTH.atDay(1), MONTH.atDay(1), null, "테스트")));
+
+        service.calculate(user, 1L);
+
+        assertThat(saved().warnings()).extracting(PayCalcEngine.Warning::code)
+                .contains("INSURANCE_RATE_MISSING", "FOREIGN_FLAT_HELD");
+        assertThat(savedTax()).isNull();
+        verify(store, never()).saveReportAmounts(anyString(), anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void 단일세율은_고용보험_고지만_누락돼도_세액과_신고금액을_보류한다() {
+        단일세율_소급_준비(0);
+        when(empInfo.insurances(ENTER, null)).thenReturn(List.of(new PayEmpInfoStore.Insurance(
+                1L, 10L, "EMPLOYMENT", "ACQUIRED", 2_508_000L, MONTH.atDay(1), MONTH.atDay(1), null, "테스트")));
+        when(notices.byEmployee(ENTER, MONTH)).thenReturn(Map.of(10L, Map.of("HEALTH", new long[]{400, 410})));
+
+        service.calculate(user, 1L);
+
+        assertThat(saved().warnings()).extracting(PayCalcEngine.Warning::code).contains("FOREIGN_FLAT_HELD");
+        assertThat(savedTax()).isNull();
+        verify(store, never()).saveReportAmounts(anyString(), anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    void 단일세율은_건강보험_고지_0원과_고용보험_적용제외를_미산정으로_보지_않는다() {
+        단일세율_소급_준비(0);
+        when(empInfo.insurances(ENTER, null)).thenReturn(List.of(new PayEmpInfoStore.Insurance(
+                1L, 10L, "EMPLOYMENT", "EXEMPT", null, MONTH.atDay(1), MONTH.atDay(1), null, "테스트")));
+        when(notices.byEmployee(ENTER, MONTH)).thenReturn(Map.of(10L, Map.of("HEALTH", new long[]{0, 0})));
+
+        service.calculate(user, 1L);
+
+        assertThat(savedTax()).isNotNull();
+        verify(store).saveReportAmounts(ENTER, 1L, 10L, 2_638_000L, 20_000);
+    }
+
+    @Test
     void 월중_퇴직일까지_유효한_단일세율을_마지막_급여와_신고에_적용한다() {
         LocalDate retire = MONTH.atDay(15);
         when(runs.targets(ENTER, 1L)).thenReturn(List.of(new Target(10L, LocalDate.of(2020, 1, 1), retire,
