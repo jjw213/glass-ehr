@@ -198,12 +198,11 @@ public class PayCalcService {
         if (req == null || req.itemCode() == null) {
             throw PayrollInputException.badRequest("조정할 항목을 골라 주세요");
         }
-        if (runs.targets(enterCd, run.runId()).stream().noneMatch(t -> t.empId() == req.empId())) {
-            throw PayrollInputException.badRequest("이 차수 대상자가 아니에요");
-        }
+        Target target = runs.targets(enterCd, run.runId()).stream().filter(t -> t.empId() == req.empId())
+                .findFirst().orElseThrow(() -> PayrollInputException.badRequest("이 차수 대상자가 아니에요"));
         String code = req.itemCode().strip();
         if (INSURANCE_NAMES.containsKey(code)) {
-            return adjustInsurance(user, run, req, code);
+            return adjustInsurance(user, run, target, req, code);
         }
         Map<String, String> names = itemNames(enterCd);
         if (!names.containsKey(code)) {
@@ -219,6 +218,11 @@ public class PayCalcService {
         if (adjusts == null) {
             throw PayrollInputException.conflict("금액 조정을 쓸 수 없는 구성이에요");
         }
+        var retro = retroStore == null ? null : retroStore.forRun(enterCd, runId).get(req.empId());
+        if (retro != null && retroStore.setting(enterCd)
+                .map(setting -> retroItems(setting, retro.taxable(), retro.nontax()).contains(code)).orElse(false)) {
+            throw PayrollInputException.conflict("소급분이 반영된 지급 항목은 조정할 수 없어요: " + code);
+        }
         adjusts.upsert(enterCd, runId, req.empId(), code, req.amount(), reason, user.loginId());
         invalidateResults(enterCd, run, user.loginId());
         return new AdjustView(req.empId(), code, names.get(code), req.amount(), reason, user.loginId(), LocalDateTime.now());
@@ -230,7 +234,7 @@ public class PayCalcService {
      * 바꾼다(원장은 사원·항목·월당 수기 한 행). 원장을 쓰면 급여 월이 입력 단계로 돌아가므로 화면이 '계산하기'로 다시 계산한다.
      * 되돌리려면 급여 입력 원장에서 그 정산 행을 취소한다.
      */
-    private AdjustView adjustInsurance(AuthUser user, Run run, AdjustRequest req, String code) {
+    private AdjustView adjustInsurance(AuthUser user, Run run, Target target, AdjustRequest req, String code) {
         String enterCd = user.enterCd();
         if (inputWriter == null) {
             throw PayrollInputException.conflict("보험 공제 조정을 쓸 수 없는 구성이에요");
@@ -255,6 +259,10 @@ public class PayCalcService {
                     + "는 공단 고지 금액을 우선 적용해 결과에서 조정할 수 없어요. 급여 입력 원장에서 정산 금액을 고쳐 주세요");
         }
         YearMonth month = run.payMonth();
+        if (!canApplySettlement(enterCd, run, target, current)) {
+            throw PayrollInputException.conflict(INSURANCE_NAMES.get(code)
+                    + " 원장 정산을 반영할 수 없어요. 자격 이력과 보험료 계산 결과를 확인해 주세요");
+        }
         String ref = PayrollInputStore.month(month);
         PayrollInputItem item = PayrollInputItem.valueOf(code + "_SETTLE");
         long manual = inputs.list(enterCd, month, req.empId(), false).stream()
@@ -275,6 +283,54 @@ public class PayCalcService {
         invalidateResults(enterCd, run, user.loginId());
         return new AdjustView(req.empId(), code, INSURANCE_NAMES.get(code), req.amount(), reason, user.loginId(),
                 LocalDateTime.now());
+    }
+
+    private Map<Long, List<LeaveSettlement.Leave>> activeInsuranceLeaves(String enterCd, YearMonth month,
+            Map<Long, List<LeaveSettlement.Prior>> balances) {
+        return store.insuranceLeaves(enterCd, month).stream()
+                .filter(l -> l.end() == null || !l.end().isBefore(month.atDay(1))
+                        || balances.getOrDefault(l.empId(), List.of()).stream().anyMatch(b -> b.id() == l.id()))
+                .collect(Collectors.groupingBy(LeaveSettlement.Leave::empId));
+    }
+
+    private static List<InsuranceStatus> coveragePeriods(String code, YearMonth month, List<Insurance> calculationRows,
+            List<Insurance> healthRows) {
+        List<Insurance> own = calculationRows.stream().filter(i -> code.equals(i.insurance())).toList();
+        if ("LONG_TERM_CARE".equals(code)
+                && own.stream().noneMatch(i -> !i.eventDate().isAfter(month.atEndOfMonth()))) {
+            // 노인장기요양보험법 제7조제3항: 장기요양보험 가입자는 건강보험 가입자다 — 귀속월 말까지 따로 신고 행이 없으면 건강보험 자격을 쓴다.
+            own = healthRows;
+        }
+        return insurancePeriods(own, month);
+    }
+
+    private boolean canApplySettlement(String enterCd, Run run, Target target, PayCalcStore.InsuranceRow current) {
+        String code = current.insurance();
+        YearMonth month = run.payMonth();
+        // 고지 방식은 휴직 처리가 없는 경우 자격 이력 없이도 원장 정산을 더한다(noticeRows).
+        if (Long.valueOf(1).equals(setting(enterCd, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, month.atEndOfMonth()))) {
+            var balances = store.balances(enterCd, month).stream().collect(Collectors.groupingBy(LeaveSettlement.Prior::empId));
+            if (!activeInsuranceLeaves(enterCd, month, balances).containsKey(target.empId())
+                    && appointments.leavePeriods(enterCd, month.atDay(1), month.atEndOfMonth()).stream()
+                            .noneMatch(l -> l.empId() == target.empId())) {
+                return true;
+            }
+        }
+        var rows = empInfo.insurances(enterCd, target.empId());
+        if ("EMPLOYMENT".equals(code) && rows.stream().noneMatch(i -> code.equals(i.insurance()))) {
+            long taxable = store.results(enterCd, run.runId()).stream().filter(r -> r.empId() == target.empId())
+                    .mapToLong(PayCalcStore.ResultRow::taxable).findFirst().orElse(0);
+            var retro = retroStore == null ? null : retroStore.forRun(enterCd, run.runId()).get(target.empId());
+            rows = withDefaultEmployment(target, rows, retro == null ? taxable : taxable - retro.taxable());
+        }
+        var healthRows = rows.stream().filter(i -> "HEALTH".equals(i.insurance())).toList();
+        var periods = coveragePeriods(code, month, rows, healthRows);
+        if (periods.isEmpty()) return false;
+        // 기준 금액·요율 누락으로 계산을 건너뛰어 별도 정산만 남은 경우도 막는다.
+        // 단, 이전 달에 이미 상실했다면 원장 정산이 생길 때만 계산 행을 만든다.
+        var latest = periods.get(periods.size() - 1);
+        return !InsuranceAdjustment.SETTLEMENT_ONLY.equals(current.basisText())
+                || (latest.loss() != null && latest.loss().isBefore(month.atDay(1)));
     }
 
     @Transactional
@@ -490,11 +546,17 @@ public class PayCalcService {
         return empId -> PayItemRules.decide(rules, empId, includeFirst, conditionFirst);
     }
 
+    private static List<String> retroItems(PayRetroStore.Setting setting, long taxable, long nontax) {
+        List<String> codes = new ArrayList<>();
+        if (taxable > 0) codes.add(setting.taxableItem());
+        if (nontax > 0) codes.add(setting.nontaxItem());
+        return codes;
+    }
+
     static List<String> retroBlockers(long empId, LocalDate day, List<PayItemStore.Row> versions,
             Map<String, PayItemRules.Decision> decisions, PayRetroStore.Setting setting, long taxable, long nontax) {
         List<String> blockers = new ArrayList<>();
-        for (String code : List.of(setting.taxableItem(), setting.nontaxItem())) {
-            if ((code.equals(setting.taxableItem()) ? taxable : nontax) <= 0) continue;
+        for (String code : retroItems(setting, taxable, nontax)) {
             String label = YearMonth.from(day) + " 사원 " + empId + " 소급분 " + code + ": ";
             if (versions.stream().noneMatch(r -> r.itemCode().equals(code) && r.covers(day) && r.use()
                     && PayItemService.PAY.equals(r.itemKind()) && r.usesLedgerAmount())) {
@@ -633,10 +695,7 @@ public class PayCalcService {
         var debts = store.debts(enterCd, month).stream().collect(Collectors.groupingBy(DeductionCarry.Debt::empId));
         var carryRules = deductItems.stream().collect(Collectors.toMap(PayItemStore.Row::itemCode, i -> i, (a, b) -> a));
         var balances = store.balances(enterCd, month).stream().collect(Collectors.groupingBy(LeaveSettlement.Prior::empId));
-        var active = store.insuranceLeaves(enterCd, month).stream()
-                .filter(l -> l.end() == null || !l.end().isBefore(month.atDay(1))
-                        || balances.getOrDefault(l.empId(), List.of()).stream().anyMatch(b -> b.id() == l.id()))
-                .collect(Collectors.groupingBy(LeaveSettlement.Leave::empId));
+        var active = activeInsuranceLeaves(enterCd, month, balances);
         for (var entry : balances.entrySet()) {
             var periods = active.getOrDefault(entry.getKey(), List.of());
             if (entry.getValue().stream().anyMatch(b -> periods.stream().noneMatch(l -> l.id() == b.id()
@@ -1227,13 +1286,7 @@ public class PayCalcService {
             String code = kind.name();
             long settle = ledger.getOrDefault(code + "_SETTLE", List.of()).stream().map(Ledger::amount)
                     .filter(Objects::nonNull).mapToLong(Long::longValue).sum();
-            List<Insurance> own = calculationRows.stream().filter(i -> code.equals(i.insurance())).toList();
-            if (kind == SocialInsuranceCalculator.Kind.LONG_TERM_CARE
-                    && own.stream().noneMatch(i -> !i.eventDate().isAfter(month.atEndOfMonth()))) {
-                // 노인장기요양보험법 제7조제3항: 장기요양보험 가입자는 건강보험 가입자다 — 귀속월 말까지 따로 신고 행이 없으면 건강보험 자격을 쓴다.
-                own = healthRows;
-            }
-            var periods = insurancePeriods(own, month);
+            var periods = coveragePeriods(code, month, calculationRows, healthRows);
             if (periods.isEmpty()) {
                 noInfo.add(kind.label());
                 if (settle != 0) {

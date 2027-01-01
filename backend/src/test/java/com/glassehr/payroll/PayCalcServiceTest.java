@@ -108,9 +108,11 @@ class PayCalcServiceTest {
                 LocalDate.of(2020, 1, 1), null, null, null)));
         when(appointments.leavePeriods(eq(ENTER), any(), any())).thenReturn(List.of());
         // 4대보험(#418)은 PayCalcInsuranceTest 에서 본다. 여기서는 적용 제외 신고로 두어 지급·세액 경고만 보게 한다.
-        when(empInfo.insurances(ENTER, null)).thenReturn(java.util.stream.Stream.of("NATIONAL_PENSION", "HEALTH",
+        var insuranceRows = java.util.stream.Stream.of("NATIONAL_PENSION", "HEALTH",
                 "LONG_TERM_CARE", "EMPLOYMENT").map(k -> new PayEmpInfoStore.Insurance(1L, 10L, k, "EXEMPT", null,
-                LocalDate.of(2020, 1, 1), LocalDate.of(2020, 1, 1), null, "테스트")).toList());
+                LocalDate.of(2020, 1, 1), LocalDate.of(2020, 1, 1), null, "테스트")).toList();
+        when(empInfo.insurances(ENTER, null)).thenReturn(insuranceRows);
+        when(empInfo.insurances(ENTER, 10L)).thenReturn(insuranceRows);
         rate(LegalRateItem.OVERTIME_PREMIUM_RATE, "50");
         rate(LegalRateItem.NIGHT_PREMIUM_RATE, "50");
         rate(LegalRateItem.HOLIDAY_PREMIUM_RATE, "50");
@@ -196,6 +198,64 @@ class PayCalcServiceTest {
         assertThat(savedTax().incomeTax()).isEqualTo(3_200L);
         assertThat(r.warnings()).filteredOn(w -> w.code().equals("ITEM_ADJUSTED")).hasSize(2)
                 .allSatisfy(w -> assertThat(w.note()).isTrue());
+    }
+
+    @Test
+    void 소급분이_반영된_지급_항목은_저장과_결과_삭제_전에_거부한다() {
+        run("CALCULATED");
+        var writer = mock(PayrollInputWriter.class);
+        var adjusts = mock(PayRunAdjustStore.class);
+        var retro = mock(PayRetroStore.class);
+        service.setInputWriter(writer);
+        service.setAdjusts(adjusts);
+        service.setRetroStore(retro);
+        when(retro.forRun(ENTER, 1L)).thenReturn(Map.of(10L, new PayRetroStore.RunRetro(20_000, 0, 0, 0)));
+        when(retro.setting(ENTER)).thenReturn(Optional.of(new PayRetroStore.Setting("BASE", "BONUS_X")));
+
+        assertThatThrownBy(() -> service.saveAdjustment(user, 1L,
+                new PayCalcService.AdjustRequest(10L, "BASE", 15_000L, "정정")))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("소급분");
+        org.mockito.Mockito.verifyNoInteractions(adjusts, writer);
+        verify(store, never()).deleteRun(ENTER, 1L);
+
+        // 비과세 소급분이 없으면 설정에 등록된 항목도 조정할 수 있다.
+        service.saveAdjustment(user, 1L, new PayCalcService.AdjustRequest(10L, "BONUS_X", 15_000L, "정정"));
+        verify(adjusts).upsert(ENTER, 1L, 10L, "BONUS_X", 15_000L, "정정", "hr");
+    }
+
+    @Test
+    void 자격_없이_별도_정산만_있는_보험은_원장_저장과_결과_삭제_전에_거부한다() {
+        run("CALCULATED");
+        var writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        var rows = new ArrayList<PayCalcStore.InsuranceRow>();
+        var source = new InsuranceAdjustment(1L, 10L, "GENERAL", "HEALTH", "EMPLOYEE", 20_000L,
+                List.of(new InsuranceAdjustment.Payment(MONTH, 20_000L, false)), 0, 0);
+        InsuranceAdjustment.apply(List.of(source), MONTH, false, java.util.Set.of(), rows, new ArrayList<>());
+        when(store.insurances(ENTER, 1L)).thenReturn(rows);
+        when(empInfo.insurances(ENTER, 10L)).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.saveAdjustment(user, 1L,
+                new PayCalcService.AdjustRequest(10L, "HEALTH", 15_000L, "정정")))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("자격 이력");
+        org.mockito.Mockito.verifyNoInteractions(writer);
+        verify(store, never()).deleteRun(ENTER, 1L);
+    }
+
+    @Test
+    void 휴직이_없는_공단_고지_방식은_자격_이력_없이도_원장_정산을_반영한다() {
+        run("CALCULATED");
+        var writer = mock(PayrollInputWriter.class);
+        service.setInputWriter(writer);
+        when(settings.value(ENTER, EnterSettingKey.PAY_INSURANCE_NOTICE_MODE, DAY)).thenReturn(1);
+        when(empInfo.insurances(ENTER, 10L)).thenReturn(List.of());
+        when(store.insurances(ENTER, 1L)).thenReturn(List.of(new PayCalcStore.InsuranceRow(10L, "HEALTH",
+                0, 0, 20_000, 20_000, 0, false, InsuranceAdjustment.SETTLEMENT_ONLY)));
+        when(store.employeeAdjustmentPosted(ENTER, 1L, 10L, "HEALTH")).thenReturn(20_000L);
+
+        service.saveAdjustment(user, 1L, new PayCalcService.AdjustRequest(10L, "HEALTH", 15_000L, "정정"));
+        verify(writer).put(eq(ENTER), eq(10L), eq(MONTH), eq(PayrollInputItem.HEALTH_SETTLE),
+                eq(-5_000L), eq(PayrollInputSource.MANUAL), eq(PayrollInputStore.month(MONTH)), any(), eq("hr"));
     }
 
     @Test
