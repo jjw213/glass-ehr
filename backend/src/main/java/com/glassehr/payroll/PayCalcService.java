@@ -685,6 +685,15 @@ public class PayCalcService {
                 families.putIfAbsent(f.empId(), f);
             }
         }
+        // 외국인근로자 단일세율(#570): 정기 급여 구분 등록 중 귀속월 말일을 덮는 것. 기준값도 소득이 속한 귀속월 말일로 읽는다
+        // (법률 제22152호 부칙 제43조 등 — 시행 전 발생 소득은 종전 규정).
+        Map<Long, PayEmpInfoStore.ForeignFlat> flats = new HashMap<>();
+        for (PayEmpInfoStore.ForeignFlat f : empInfo.foreignFlats(enterCd, null)) {
+            if (PayRunService.REGULAR.equals(f.payKind()) && f.covers(day)) {
+                flats.putIfAbsent(f.empId(), f);
+            }
+        }
+        FlatContext flatCtx = flats.isEmpty() ? null : flatContext(day);
 
         // 4대보험(#418): 기준일은 귀속월 말일. 그 달 legal_rate 가 없으면 그 보험만 경고로 남긴다(지난 값으로 대신하지 않음).
         Map<Long, List<Insurance>> insuranceRows = empInfo.insurances(enterCd, null).stream()
@@ -847,7 +856,16 @@ public class PayCalcService {
             List<PayCalcEngine.Warning> taxWarnings = new ArrayList<>();
             long retroTaxable = empRetro == null ? 0 : Math.min(empRetro.taxable(), calc.taxable());
             long monthTaxable = r.taxable() - retroTaxable;
-            IncomeTaxCalculator.Tax tax = incomeTax(taxCtx, families.get(t.empId()), monthTaxable, taxWarnings);
+            PayEmpInfoStore.ForeignFlat flat = flats.get(t.empId());
+            IncomeTaxCalculator.Tax tax;
+            if (flat == null) {
+                tax = incomeTax(taxCtx, families.get(t.empId()), monthTaxable, taxWarnings);
+            } else {
+                // 조세특례제한법 제18조의2제3항: 비과세를 배제해 이 달 비과세(소급분 제외)를 과세표준에 더한다. 시행령 제16조의2제5항의
+                // 비과세 유지분(소득세법 시행령 제17조의4제1호 사택 제공 이익)은 비과세 종류 사전에 없어 급여 줄에 나오지 않는다.
+                long retroNontax = empRetro == null || retroItems == null ? 0 : Math.min(empRetro.nontax(), r.nontax());
+                tax = foreignFlatTax(taxCtx, flatCtx, flat, day, monthTaxable + r.nontax() - retroNontax, taxWarnings);
+            }
             if (tax != null && empRetro != null) {
                 tax = new IncomeTaxCalculator.Tax(tax.incomeTax() + empRetro.incomeTax(), tax.localTax() + empRetro.localTax(),
                         Objects.toString(tax.basis(), "") + String.format(
@@ -1039,6 +1057,45 @@ public class PayCalcService {
         } catch (LegalRateException e) {
             return new TaxContext(null, null, "TAX_RATE_MISSING", "소득세 기준값을 읽지 못했어요");
         }
+    }
+
+    /** 귀속월 말일의 외국인근로자 단일세율 기준값. 없으면 failure(사원마다 같은 경고). */
+    record FlatContext(IncomeTaxCalculator.FlatRule rule, String failureCode, String failure) {
+    }
+
+    private FlatContext flatContext(LocalDate day) {
+        try {
+            return new FlatContext(IncomeTaxCalculator.flatRule(
+                    key -> legalRates.findEffective(key, day).map(LegalRateRow::rateValue)), null, null);
+        } catch (IncomeTaxCalculator.TaxInputException e) {
+            return new FlatContext(null, e.code(), e.getMessage());
+        } catch (LegalRateException e) {
+            return new FlatContext(null, "TAX_RATE_MISSING", "외국인근로자 단일세율 기준값을 읽지 못했어요");
+        }
+    }
+
+    /**
+     * 외국인근로자 단일세율 신청 사원의 정기 급여 소득세(조세특례제한법 제18조의2제2항~제4항, #570). 기준값이 없거나 요건(개시 시한·
+     * 적용 기간)을 넘기면 간이세액표로 바꾸지 않고 null + 경고(FOREIGN_FLAT_HELD) — 요건을 넘긴 신청의 원천징수 방법은 국세청 해석
+     * 확인 전까지 보류한다(2027-01-01 저장소 주인 답). 끝수·소액부징수·지방소득세 요율은 지급일 기준값(taxCtx)을 쓴다.
+     */
+    static IncomeTaxCalculator.Tax foreignFlatTax(TaxContext taxCtx, FlatContext flatCtx, PayEmpInfoStore.ForeignFlat flat,
+            LocalDate incomeDay, long base, List<PayCalcEngine.Warning> warnings) {
+        if (taxCtx.params() == null) {
+            warnings.add(new PayCalcEngine.Warning(null, taxCtx.failureCode(), taxCtx.failure()));
+            return null;
+        }
+        if (flatCtx.rule() == null) {
+            warnings.add(new PayCalcEngine.Warning(null, flatCtx.failureCode(), flatCtx.failure()));
+            return null;
+        }
+        String reason = IncomeTaxCalculator.flatIneligible(flatCtx.rule(), flat.firstWorkDate(), incomeDay);
+        if (reason != null) {
+            warnings.add(new PayCalcEngine.Warning(null, "FOREIGN_FLAT_HELD", "외국인근로자 단일세율 신청이 있지만 " + reason
+                    + ". 국세청 해석 확인 전이라 소득세를 계산하지 않았어요"));
+            return null;
+        }
+        return IncomeTaxCalculator.foreignFlat(taxCtx.params(), flatCtx.rule(), base);
     }
 
     /**

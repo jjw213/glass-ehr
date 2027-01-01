@@ -2,6 +2,9 @@ package com.glassehr.payroll;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -173,6 +176,67 @@ public final class IncomeTaxCalculator {
         BigDecimal monthly = BigDecimal.valueOf(regularTaxableMonthly)
                 .add(BigDecimal.valueOf(bonus).divide(BigDecimal.valueOf(periodMonths), 10, RoundingMode.DOWN));
         return monthly(table, p, monthly, familyCount, childCount, ratioPct);
+    }
+
+    // ---- 외국인근로자 단일세율(#570, docs/legal-rate-seed-sources.md #570 절) ----
+
+    public static final String FLAT_RATE_KEY = "INCOME_TAX_FOREIGN_FLAT_RATE";
+    public static final String FLAT_MAX_YEARS_KEY = "INCOME_TAX_FOREIGN_FLAT_MAX_YEARS";
+    /** 값은 달력일 YYYYMMDD 정수(COUNT 단위, 그날 포함). */
+    public static final String FLAT_DEADLINE_KEY = "INCOME_TAX_FOREIGN_FLAT_START_DEADLINE";
+
+    /** 소득이 속한 날에 유효한 단일세율 기준값(부칙 제43조 등: 시행 전 발생 소득은 종전 규정이라 지급일이 아니라 귀속일로 읽는다). */
+    public record FlatRule(BigDecimal ratePct, int maxYears, LocalDate startDeadline) {
+    }
+
+    /** legal_rate 에서 단일세율 기준값을 읽는다. 하나라도 없으면 TAX_RATE_MISSING(그 날짜의 특례 근거가 확인되지 않음). */
+    public static FlatRule flatRule(Function<String, Optional<BigDecimal>> rate) {
+        BigDecimal deadline = need(rate, FLAT_DEADLINE_KEY);
+        LocalDate day;
+        try {
+            day = LocalDate.parse(deadline.toBigIntegerExact().toString(), DateTimeFormatter.BASIC_ISO_DATE);
+        } catch (ArithmeticException | DateTimeParseException e) {
+            throw new TaxInputException("TAX_RATE_INVALID", "소득세 기준값(" + FLAT_DEADLINE_KEY + ")이 날짜(YYYYMMDD)가 아니에요");
+        }
+        return new FlatRule(need(rate, FLAT_RATE_KEY), need(rate, FLAT_MAX_YEARS_KEY).intValueExact(), day);
+    }
+
+    /**
+     * 조세특례제한법 제18조의2제2항 본문: 국내 최초 근로일이 개시 시한(그날 포함) 이전이고, 소득이 속한 과세기간이 최초 근로일부터
+     * 적용 기간(년) 이내에 끝나야 한다. 과세기간은 소득세법 제5조제1항의 1월 1일~12월 31일. 적용 가능하면 null, 아니면 사유.
+     * 요건을 넘긴 신청의 처리는 국세청 해석 확인 전까지 보류(2027-01-01 저장소 주인 답) — 호출자가 간이세액표로 바꾸지 않는다.
+     */
+    public static String flatIneligible(FlatRule rule, LocalDate firstWorkDate, LocalDate incomeDay) {
+        if (firstWorkDate.isAfter(incomeDay)) {
+            return "국내 최초 근로일(" + firstWorkDate + ")이 소득 귀속일(" + incomeDay + ") 뒤예요";
+        }
+        if (firstWorkDate.isAfter(rule.startDeadline())) {
+            return "국내 최초 근로일(" + firstWorkDate + ")이 근로 개시 시한(" + rule.startDeadline() + ")을 지났어요";
+        }
+        LocalDate periodEnd = LocalDate.of(incomeDay.getYear(), 12, 31);
+        LocalDate lastDay = firstWorkDate.plusYears(rule.maxYears()).minusDays(1);
+        if (periodEnd.isAfter(lastDay)) {
+            return incomeDay.getYear() + "년 과세기간이 최초 근로일부터 " + rule.maxYears() + "년(" + lastDay
+                    + "까지) 안에 끝나지 않아요";
+        }
+        return null;
+    }
+
+    /**
+     * 단일세율 원천징수(조세특례제한법 제18조의2제2항·제4항). 과세표준은 같은 조 제3항에 따라 비과세를 배제한 근로소득
+     * (시행령 제16조의2제5항의 비과세 유지분은 호출자가 뺀다). 세율을 곱한 뒤 국고금 관리법 제47조제1항 10원 미만 버림
+     * (INCOME_TAX_TRUNCATE_UNIT), 소득세법 제86조제1호 소액부징수, 지방세법 제103조의13제1항 지방소득세(특례 적용 후 소득세 × 요율).
+     */
+    public static Tax foreignFlat(Params p, FlatRule rule, long base) {
+        long income = truncate(BigDecimal.valueOf(base).multiply(rule.ratePct()).divide(HUNDRED), p.truncateUnit());
+        boolean exempt = income < p.smallAmountExempt();
+        if (exempt) {
+            income = 0; // 소득세법 제86조제1호: 소액부징수
+        }
+        String basis = String.format("외국인근로자 단일세율 특례(조세특례제한법 제18조의2제2항) 과세표준 %,d원(비과세 배제) × %s%%",
+                base, rule.ratePct().stripTrailingZeros().toPlainString()) + (exempt ? ", 소액부징수" : "")
+                + ", 지방소득세 " + p.localRatePct().stripTrailingZeros().toPlainString() + "%";
+        return new Tax(income, local(p, income), basis);
     }
 
     // ---- 내부 ----

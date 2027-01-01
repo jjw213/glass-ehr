@@ -72,6 +72,14 @@ public class PayEmpInfoStore {
             LocalDate eventDate, LocalDate effectiveFrom, LocalDate effectiveTo, String reason) implements Period {
     }
 
+    /** 외국인근로자 단일세율 신청 등록(V174, #570). payKind 는 급여 구분(정기만 받는다), firstWorkDate 는 국내 최초 근로일. */
+    public record ForeignFlat(long id, long empId, String payKind, LocalDate firstWorkDate, LocalDate appliedOn,
+            LocalDate effectiveFrom, LocalDate effectiveTo) implements Period {
+        public ForeignFlat withTo(LocalDate to) {
+            return new ForeignFlat(id, empId, payKind, firstWorkDate, appliedOn, effectiveFrom, to);
+        }
+    }
+
     /** 지급 계좌(가린 번호만). */
     public record Account(long id, long empId, String bankCode, String accountNoMasked, String holderName,
             LocalDate effectiveFrom, LocalDate effectiveTo) implements Period {
@@ -100,6 +108,10 @@ public class PayEmpInfoStore {
             + " effective_from, effective_to, reason FROM pay_emp_insurance WHERE enter_cd = ?";
     private static final String ACCT = "SELECT account_id, emp_id, bank_code, account_no_masked, holder_name,"
             + " effective_from, effective_to FROM pay_emp_account WHERE enter_cd = ?";
+    private static final String FLAT = "SELECT foreign_flat_id, emp_id, pay_kind, first_work_date, applied_on,"
+            + " effective_from, effective_to FROM pay_emp_foreign_flat WHERE enter_cd = ?";
+    private static final RowMapper<ForeignFlat> FLAT_MAP = (rs, n) -> new ForeignFlat(rs.getLong(1), rs.getLong(2),
+            rs.getString(3), day(rs, 4), day(rs, 5), day(rs, 6), day(rs, 7));
 
     private static final RowMapper<Wage> WAGE_MAP = (rs, n) -> new Wage(rs.getLong(1), rs.getLong(2),
             rs.getString(3), rs.getLong(4), day(rs, 5), day(rs, 6), rs.getString(7), rs.getString(8),
@@ -195,6 +207,35 @@ public class PayEmpInfoStore {
 
     public List<Account> accounts(String enterCd, Long empId) {
         return query(ACCT, ACCT_MAP, enterCd, empId);
+    }
+
+    public List<ForeignFlat> foreignFlats(String enterCd, Long empId) {
+        return query(FLAT, FLAT_MAP, enterCd, empId);
+    }
+
+    public Optional<ForeignFlat> foreignFlat(String enterCd, long id) {
+        return jdbc.query(FLAT + " AND foreign_flat_id = ?", FLAT_MAP, enterCd, id).stream().findFirst();
+    }
+
+    public long insertForeignFlat(String enterCd, ForeignFlat f, String actor) {
+        return insert("INSERT INTO pay_emp_foreign_flat (enter_cd, emp_id, pay_kind, first_work_date, applied_on,"
+                + " effective_from, effective_to, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", "foreign_flat_id", ps -> {
+                    ps.setString(1, enterCd);
+                    ps.setLong(2, f.empId());
+                    ps.setString(3, f.payKind());
+                    ps.setDate(4, Date.valueOf(f.firstWorkDate()));
+                    ps.setDate(5, Date.valueOf(f.appliedOn()));
+                    period(ps, 6, f);
+                    ps.setString(8, actor);
+                });
+    }
+
+    public int updateForeignFlat(String enterCd, ForeignFlat f, String actor) {
+        return jdbc.update("UPDATE pay_emp_foreign_flat SET pay_kind = ?, first_work_date = ?, applied_on = ?,"
+                + " effective_from = ?, effective_to = ?, updated_by = ?, updated_at = SYSTIMESTAMP"
+                + " WHERE enter_cd = ? AND foreign_flat_id = ?", f.payKind(), Date.valueOf(f.firstWorkDate()),
+                Date.valueOf(f.appliedOn()), Date.valueOf(f.effectiveFrom()), sqlDay(f.effectiveTo()), actor, enterCd,
+                f.id());
     }
 
     private <T> List<T> query(String base, RowMapper<T> map, String enterCd, Long empId) {
@@ -409,7 +450,8 @@ public class PayEmpInfoStore {
         FIXED_ITEM("pay_emp_fixed_item", "fixed_id"),
         TAX_FAMILY("pay_emp_tax_family", "tax_family_id"),
         INSURANCE("pay_emp_insurance", "insurance_id"),
-        ACCOUNT("pay_emp_account", "account_id");
+        ACCOUNT("pay_emp_account", "account_id"),
+        FOREIGN_FLAT("pay_emp_foreign_flat", "foreign_flat_id");
 
         final String table;
         final String idColumn;
