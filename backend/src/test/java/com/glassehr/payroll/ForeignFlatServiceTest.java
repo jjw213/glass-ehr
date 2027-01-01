@@ -65,6 +65,48 @@ class ForeignFlatServiceTest {
     }
 
     @Test
+    void 포기한_해의_연말까지_적용하고_다음_과세기간부터_중단한다() {
+        LocalDate end = LocalDate.of(2026, 12, 31);
+        LocalDate june = JUL.minusDays(1);
+        ForeignFlat saved = new ForeignFlat(9, 1L, "REGULAR", FIRST, null, JAN, JAN, end, june);
+        when(store.foreignFlat(ENTER, 9L)).thenReturn(java.util.Optional.of(flat(9, "REGULAR", JAN, null)),
+                java.util.Optional.of(saved));
+        ForeignFlat result = service.updateForeignFlat(user, 9L,
+                new ForeignFlatRequest(null, FIRST, null, JAN, JAN, null, june));
+        verify(store).updateForeignFlat(ENTER, saved, "pay1");
+        assertThat(result.covers(JUL)).isTrue();
+        assertThat(result.covers(end)).isTrue();
+        assertThat(result.covers(end.plusDays(1))).isFalse();
+
+        when(store.foreignFlats(ENTER, 1L)).thenReturn(List.of(saved));
+        assertThatThrownBy(() -> service.createForeignFlat(user, 1L,
+                new ForeignFlatRequest(null, FIRST, null, JAN, JUL, null)))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("포기신청서");
+    }
+
+    @Test
+    void 포기서_누락으로_중도_종료하거나_제출_연도와_다른_종료일을_지정할_수_없다() {
+        when(store.foreignFlat(ENTER, 9L)).thenReturn(java.util.Optional.of(flat(9, "REGULAR", JAN, null)));
+        LocalDate june = JUL.minusDays(1);
+        for (ForeignFlatRequest request : List.of(
+                new ForeignFlatRequest(null, FIRST, null, JAN, JAN, june),
+                new ForeignFlatRequest(null, FIRST, null, JAN, JAN, june, june),
+                new ForeignFlatRequest(null, FIRST, null, JAN, JAN, LocalDate.of(2027, 12, 31), june),
+                new ForeignFlatRequest(null, FIRST, null, JAN, JAN, null, JAN.minusDays(1)))) {
+            assertThatThrownBy(() -> service.createForeignFlat(user, 1L, request))
+                    .isInstanceOfSatisfying(PayrollInputException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+            assertThatThrownBy(() -> service.updateForeignFlat(user, 9L, request))
+                    .isInstanceOfSatisfying(PayrollInputException.class, e -> assertThat(e.status()).isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        verify(store, never()).insertForeignFlat(anyString(), any(), anyString());
+        verify(store, never()).updateForeignFlat(anyString(), any(), anyString());
+
+        when(store.employee(ENTER, 1L)).thenReturn(java.util.Optional.of(new Emp(1L, "A001", "가짜사원", JAN, june)));
+        service.updateForeignFlat(user, 9L, new ForeignFlatRequest(null, FIRST, null, FIRST, JAN, june));
+        verify(store).updateForeignFlat(ENTER, flat(9, "REGULAR", JAN, june), "pay1");
+    }
+
+    @Test
     void 같은_급여_구분의_앞_신청은_새_시작일_전날로_닫는다() {
         when(store.foreignFlats(ENTER, 1L)).thenReturn(List.of(flat(1, "REGULAR", JAN, null)));
         when(store.insertForeignFlat(eq(ENTER), any(), eq("pay1"))).thenReturn(9L);

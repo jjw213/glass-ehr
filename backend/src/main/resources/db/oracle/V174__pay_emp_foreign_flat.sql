@@ -16,6 +16,8 @@ CREATE TABLE pay_emp_foreign_flat (
     reentry_work_date DATE,
     -- 근로자가 적용신청서를 낸 날(기록용).
     applied_on        DATE              NOT NULL,
+    -- 조세특례제한법 시행령 제16조의2제7항: 포기신청서 제출일과 적용 마지막 날을 구분한다.
+    withdrawn_on      DATE,
     effective_from    DATE              NOT NULL,
     effective_to      DATE,
     created_by        VARCHAR2(50 CHAR) NOT NULL,

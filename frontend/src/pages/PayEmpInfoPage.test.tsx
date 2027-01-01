@@ -152,6 +152,17 @@ describe('사원 급여 정보 화면', () => {
     expect(r).toHaveLength(2);
     expect(r[0].textContent).toContain('2099-01-01 ~ 2099-03-31');
     expect(r[1].textContent).toContain('정기 급여');
+
+    await act(async () => { button(r[1] as HTMLElement, '종료일').click(); });
+    const end = document.querySelector('form[aria-label="적용 종료일 저장"]') as HTMLFormElement;
+    await act(async () => { setValue(field(end, '포기신청서 제출일'), '2099-06-15'); });
+    expect(field(end, '적용 종료일').value).toBe('2099-12-31');
+    expect(field(end, '적용 종료일').disabled).toBe(true);
+    await act(async () => { end.requestSubmit(); });
+    await flush();
+    const updated = rows(host, '단일세율 신청 이력')[1];
+    expect(updated.textContent).toContain('2099-06-15');
+    expect(updated.textContent).toContain('2099-04-01 ~ 2099-12-31');
   });
 
   it('계좌 종료일 수정은 계좌번호를 다시 받지 않고 그대로 둔다', async () => {

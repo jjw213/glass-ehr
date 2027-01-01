@@ -18,6 +18,7 @@ import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -133,7 +134,11 @@ public class PayEmpInfoService {
 
     /** 외국인근로자 단일세율 신청 등록(#570). payKind 가 비면 정기(REGULAR). */
     public record ForeignFlatRequest(String payKind, LocalDate firstWorkDate, LocalDate reentryWorkDate,
-            LocalDate appliedOn, LocalDate effectiveFrom, LocalDate effectiveTo) {
+            LocalDate appliedOn, LocalDate effectiveFrom, LocalDate effectiveTo, LocalDate withdrawnOn) {
+        public ForeignFlatRequest(String payKind, LocalDate firstWorkDate, LocalDate reentryWorkDate,
+                LocalDate appliedOn, LocalDate effectiveFrom, LocalDate effectiveTo) {
+            this(payKind, firstWorkDate, reentryWorkDate, appliedOn, effectiveFrom, effectiveTo, null);
+        }
     }
 
     /**
@@ -355,9 +360,12 @@ public class PayEmpInfoService {
     public ForeignFlat createForeignFlat(AuthUser user, long empId, ForeignFlatRequest req) {
         String enterCd = user.enterCd();
         lockForCreate(enterCd, empId);
-        ForeignFlat f = validForeignFlat(0L, empId, req);
+        ForeignFlat f = validForeignFlat(enterCd, 0L, empId, req);
         for (ForeignFlat c : requireCloseOpen(enterCd, f, closeBefore(f, store.foreignFlats(enterCd, empId),
                 x -> x.payKind().equals(f.payKind()), ForeignFlat::withTo, "같은 급여 구분의 단일세율 신청"))) {
+            if (c.withdrawnOn() != null) {
+                throw PayrollInputException.conflict("포기신청서를 제출한 과세기간이 끝난 뒤에 새 신청을 등록해 주세요");
+            }
             store.updateForeignFlat(enterCd, c, user.loginId());
         }
         return store.foreignFlat(enterCd, store.insertForeignFlat(enterCd, f, user.loginId())).orElseThrow();
@@ -368,7 +376,7 @@ public class PayEmpInfoService {
         String enterCd = user.enterCd();
         ForeignFlat cur = store.foreignFlat(enterCd, id).orElseThrow(PayEmpInfoService::notFound);
         lockEmp(user, cur.empId());
-        ForeignFlat f = validForeignFlat(id, cur.empId(), req);
+        ForeignFlat f = validForeignFlat(enterCd, id, cur.empId(), req);
         noOverlap(f, store.foreignFlats(enterCd, cur.empId()),
                 x -> x.id() != id && x.payKind().equals(f.payKind()), "같은 급여 구분의 단일세율 신청");
         store.updateForeignFlat(enterCd, f, user.loginId());
@@ -380,7 +388,7 @@ public class PayEmpInfoService {
      * 최초 근로일부터 적용 기간 안)을 적용 시작일에 유효한 legal_rate 로 확인한다. 상여·기타 급여 구분은 제4항이 소득세법
      * 제134조제1항만 명시해 제136조 상여 산식과의 관계가 미확인이라 국세청 해석 확인 전까지 받지 않는다(2027-01-01 저장소 주인 답).
      */
-    private ForeignFlat validForeignFlat(long id, long empId, ForeignFlatRequest r) {
+    private ForeignFlat validForeignFlat(String enterCd, long id, long empId, ForeignFlatRequest r) {
         String kind = r == null || r.payKind() == null || r.payKind().isBlank() ? PayRunService.REGULAR : r.payKind().strip();
         if (PayRunService.BONUS.equals(kind) || PayRunService.OTHER.equals(kind)) {
             throw PayrollInputException.badRequest("상여·기타 급여의 단일세율 원천징수는 국세청 해석 확인 전까지 등록할 수 없어요");
@@ -439,8 +447,23 @@ public class PayEmpInfoService {
         if (r.appliedOn().isAfter(deadline)) {
             throw PayrollInputException.badRequest("적용 시작월의 단일세율 신청서 제출 기한(" + deadline + ")을 넘겼어요");
         }
+        LocalDate end = r.effectiveTo();
+        // 조세특례제한법 시행령 제16조의2제7항, 소득세법 제5조제1항: 포기서 제출 연도 말일까지 적용한다.
+        if (r.withdrawnOn() != null) {
+            if (r.withdrawnOn().isBefore(r.appliedOn())) {
+                throw PayrollInputException.badRequest("포기신청서 제출일은 적용신청서 제출일보다 빠를 수 없어요");
+            }
+            LocalDate yearEnd = r.withdrawnOn().with(TemporalAdjusters.lastDayOfYear());
+            if (yearEnd.isBefore(r.effectiveFrom()) || (end != null && !end.equals(yearEnd))) {
+                throw PayrollInputException.badRequest("포기한 경우 적용 종료일은 제출한 해의 마지막 날(" + yearEnd + ")이어야 해요");
+            }
+            end = yearEnd;
+        } else if (end != null && !end.equals(end.with(TemporalAdjusters.lastDayOfYear()))
+                && !end.equals(requireEmp(enterCd, empId).retireDate())) {
+            throw PayrollInputException.badRequest("퇴직일 외에는 연도 중에 적용을 끝낼 수 없어요. 포기신청서 제출일을 넣어 주세요");
+        }
         return new ForeignFlat(id, empId, kind, r.firstWorkDate(), r.reentryWorkDate(), r.appliedOn(), r.effectiveFrom(),
-                r.effectiveTo());
+                end, r.withdrawnOn());
     }
 
     /** 이력 한 버전 삭제(계좌 포함). 다른 법인·없는 id 는 404. */
