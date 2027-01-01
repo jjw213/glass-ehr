@@ -63,6 +63,8 @@ class CodeReferencesSchemaScriptTest {
             "pay_wht_cycle.site_code", "pay_wht_report.site_code",
             // 간이지급명세서 지급 건 사본(V175, #556): 확정본에서 복사한 사업장 코드(참조 아님)
             "pay_sps_stmt_src.site_code",
+            // 서식 출력 이력(V178, #557): 서식 판본 코드(코드 상수 FormEdition, 공통코드 아님)
+            "pay_form_print.edition_code", "pay_form_print_log.edition_code",
             // 급여대장 확정본(V152, #420): 확정 순간 값을 복사한 사업장 코드·급여항목 코드(참조 아님, 마스터가 바뀌어도 그대로)
             "pay_ledger_emp.site_code", "pay_ledger_line.item_code",
             // 외부 급여 결과(V155, #423): 외부 파일의 항목 열 이름과 급여항목·급여대장 시스템 공제 코드(SYS.*)

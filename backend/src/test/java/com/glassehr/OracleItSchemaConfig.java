@@ -1116,6 +1116,9 @@ public class OracleItSchemaConfig {
                 + " AND column_name = 'FLAT_NONTAX_DIFF'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V177__pay_retro_flat.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_FORM_PRINT'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V178__pay_form_print.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 
