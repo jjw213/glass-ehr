@@ -150,7 +150,7 @@ class CodeReferencesSchemaScriptTest {
         groups.add(CodeGroups.PAY_BANK);
         assertThat(CodeReferences.BY_GROUP.keySet()).containsExactlyInAnyOrderElementsOf(groups);
         assertThat(CodeReferences.of(CodeGroups.JOB_GRADE)).extracting(CodeReferences.Ref::table)
-                .containsExactly("employee", "hr_appointment");
+                .containsExactly("employee", "hr_appointment", "pay_salary_table_amount", "pay_emp_wage");
         assertThat(CodeReferences.of("USER_MADE")).isEmpty();
     }
 }

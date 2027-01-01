@@ -51,7 +51,12 @@ public final class CodeReferences {
     /** 그룹별 참조. 화면에서 만든 사용자 그룹은 참조하는 테이블이 없다. */
     static final Map<String, List<Ref>> BY_GROUP = Map.ofEntries(
             Map.entry(CodeGroups.JOB_GRADE, List.of(employee("job_grade_code"),
-                    appointment("before_job_grade_code", "after_job_grade_code"))),
+                    appointment("before_job_grade_code", "after_job_grade_code"),
+                    // 급여표(V170, #513): 직급×호봉 금액과 '급여표 따름' 임금 이력
+                    new Ref("pay_salary_table_amount", "급여표", List.of("job_grade_code"), "effective_from",
+                            "적용 시작일", false),
+                    new Ref("pay_emp_wage", "임금 이력(급여표 따름)", List.of("job_grade_code"), "effective_from",
+                            "적용 시작일"))),
             Map.entry(CodeGroups.JOB_TITLE, List.of(employee("job_title_code"),
                     appointment("before_job_title_code", "after_job_title_code"))),
             Map.entry(CodeGroups.JOB_FAMILY, List.of(employee("job_family_code"))),
