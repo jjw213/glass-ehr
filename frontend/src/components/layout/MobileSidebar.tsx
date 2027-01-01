@@ -24,7 +24,7 @@ export function MobileSidebar() {
   const { me } = useData();
   const ME = me;
   // 서버 메뉴(#246) 배치·이름. 받기 전·실패면 nav.ts 기본값
-  const groups = useMemo(() => navGroupsFor(me.role, me.permissions, me.modules, menu, me.screens, me.readOnlyModules), [me.role, me.permissions, me.modules, menu, me.screens, me.readOnlyModules]);
+  const groups = useMemo(() => navGroupsFor(me.role, me.permissions, me.modules, menu, me.screens, me.readOnlyModules, me.options), [me.role, me.permissions, me.modules, menu, me.screens, me.readOnlyModules, me.options]);
   const [open, setOpen] = useState(false);
   const password = useMyPassword();
   const [q, setQ] = useState('');

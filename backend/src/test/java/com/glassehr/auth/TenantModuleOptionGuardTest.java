@@ -59,6 +59,8 @@ public class TenantModuleOptionGuardTest {
     @org.junit.jupiter.api.BeforeEach
     void 근태_시험용_옵션만_구독() {
         modules.disableOption(TenantModuleOptions.BANK_TRANSFER);
+        modules.disableOption(TenantModuleOptions.WITHHOLDING_TAX);
+        modules.disableOption(TenantModuleOptions.SIMPLE_PAY_STMT);
     }
 
     @AfterEach
