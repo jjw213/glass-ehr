@@ -123,6 +123,7 @@ class PayPaymentDataOracleTest {
         assertThat(store.overlapping(ENTER, "S01", LocalDate.of(2098, 1, 1), LocalDate.of(2098, 12, 31), null)).isEmpty();
         assertThat(store.overlapping(ENTER, "S01", LocalDate.of(2099, 2, 1), null, id)).isEmpty();
         assertThat(store.maps(OTHER)).isEmpty();
+        assertThat(store.sites(ENTER)).extracting(PayPaymentDataStore.Site::siteCode).contains("S01").doesNotContain("S09");
         assertThat(store.find(OTHER, id)).isNull();
         assertThat(store.delete(OTHER, id)).isZero();
         assertThatThrownBy(() -> store.insert(ENTER, map("S01", LocalDate.of(2099, 1, 1), null), "it"))

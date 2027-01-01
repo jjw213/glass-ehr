@@ -52,6 +52,12 @@ public class WithholdingTaxController {
         return service.maps(user);
     }
 
+    @GetMapping("/payer-maps/sites")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    public List<PayPaymentDataStore.Site> sites(AuthUser user) {
+        return service.sites(user);
+    }
+
     @PostMapping("/payer-maps")
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport

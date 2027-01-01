@@ -104,6 +104,15 @@ public class PayPaymentDataStore {
                 PayPaymentDataStore::payerMap, enterCd);
     }
 
+    /** 매핑 화면의 사업장 선택지. */
+    public record Site(String siteCode, String siteName) {
+    }
+
+    public List<Site> sites(String enterCd) {
+        return jdbc.query("SELECT site_code, site_name FROM biz_site WHERE enter_cd = ? ORDER BY site_code",
+                (rs, i) -> new Site(rs.getString(1), rs.getString(2)), enterCd);
+    }
+
     /** 사업장 행을 잠근다(같은 사업장 기간 겹침 검사를 직렬화). 그 법인에 없는 사업장이면 false. */
     public boolean lockSite(String enterCd, String siteCode) {
         return !jdbc.queryForList("SELECT site_code FROM biz_site WHERE enter_cd = ? AND site_code = ? FOR UPDATE",

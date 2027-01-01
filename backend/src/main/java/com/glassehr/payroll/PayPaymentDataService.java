@@ -232,6 +232,11 @@ public class PayPaymentDataService {
         return store.maps(user.enterCd());
     }
 
+    @Transactional(readOnly = true)
+    public List<PayPaymentDataStore.Site> sites(AuthUser user) {
+        return store.sites(user.enterCd());
+    }
+
     @Transactional
     public List<PayerMap> saveMap(AuthUser user, MapSave req) {
         String enterCd = user.enterCd();

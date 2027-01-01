@@ -45,8 +45,20 @@ class PayPaymentDataGuardTest {
                     .header(AuthInterceptor.ACTOR_ID_HEADER, "emp1")).andExpect(status().isForbidden());
             mvc.perform(get(base + "/payer-maps").header(AuthInterceptor.ACTOR_ID_HEADER, "emp1"))
                     .andExpect(status().isForbidden());
+            mvc.perform(get(base + "/payer-maps/sites").header(AuthInterceptor.ACTOR_ID_HEADER, "emp1"))
+                    .andExpect(status().isForbidden());
         }
         verifyNoInteractions(service);
+    }
+
+    @Test void 사업장_선택지도_옵션과_세션_법인을_따른다() throws Exception {
+        modules.disableOption(TenantModuleOptions.WITHHOLDING_TAX);
+        mvc.perform(get("/api/withholding-tax/payer-maps/sites").header(AuthInterceptor.ACTOR_ID_HEADER, "payclose1"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+        mvc.perform(get("/api/simple-pay-stmt/payer-maps/sites").param("enterCd", "OTHER")
+                .header(AuthInterceptor.ACTOR_ID_HEADER, "payclose1")).andExpect(status().isOk());
+        verify(service).sites(argThat(u -> "C001".equals(u.enterCd())));
     }
 
     @Test void 옵션을_끄면_그_업무의_경로만_막힌다() throws Exception {
