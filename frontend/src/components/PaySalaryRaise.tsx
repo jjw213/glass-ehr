@@ -26,10 +26,11 @@ export function PaySalaryRaise({ api, today, toast, canWrite, tabs }: {
   const revision = useRef(0);
 
   const patch = (p: Partial<Form>) => { revision.current += 1; setForm((f) => ({ ...f, ...p })); setSim(null); };
-  const request = (expected: number | null): SimRequest => ({
+  const request = (expected: Simulation | null): SimRequest => ({
     effectiveFrom: form.effectiveFrom, targets: form.empIds.map((empId) => ({ empId })),
     mode: form.kind === '율(%)' ? 'RATE' : 'AMOUNT', value: form.value.trim() === '' ? NaN : Number(form.value.replace(/,/g, '')),
-    unit: form.unit, rounding: form.rounding, reason: form.reason.trim() || null, expectedAfterTotal: expected,
+    unit: form.unit, rounding: form.rounding, reason: form.reason.trim() || null,
+    expectedAfterTotal: expected?.totals.afterAnnual ?? null, previewToken: expected?.previewToken ?? null,
   });
 
   const preview = async (ev: FormEvent) => {
@@ -51,7 +52,7 @@ export function PaySalaryRaise({ api, today, toast, canWrite, tabs }: {
     if (!sim) return;
     setBusy(true);
     try {
-      const r = await api.apply(request(sim.totals.afterAnnual));
+      const r = await api.apply(request(sim));
       toast(`${r.count}명의 임금 이력에 반영했어요`);
       setSim(null);
     } catch (ex) { setError(errText(ex, '반영하지 못했어요')); } finally { setBusy(false); }

@@ -15,11 +15,15 @@ import com.glassehr.tenant.EnterSettingMissingException;
 import com.glassehr.tenant.EnterSettingService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -34,13 +38,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 연봉 구성·계약 이력과 인상 시뮬레이션(#514). 급여표(#513) 없이 개인 임금 이력(pay_emp_wage)만으로 쓴다.
+ * 연봉 구성·계약 이력과 인상 시뮬레이션(#514). 급여표 따름 이력은 구간별 급여표 금액을 쓴다.
  * <ul>
  *   <li>연봉 구성: 임금 이력과 사원별 고정 수당 이력이 바뀐 날마다 기본연봉·고정수당(월)·연 환산 합계를 보여 준다. 월 환산은 설계 D3 ①
  *       (연봉 ÷ 12, 원 미만 절사, {@link PayCalcService#annualToMonthly}) — 급여 계산과 같은 식.</li>
  *   <li>근로계약은 연결만: 계약 임금은 참고로 읽어 보여 주고(PayEmpInfoStore.contractWages) 급여 쪽에 따로 저장하지 않는다.</li>
  *   <li>시뮬레이션은 저장하지 않는다. 대상·인상률·금액으로 적용일 전날 임금 대비 인상액과 인건비(회사 부담 4대보험 포함) 증감을 계산한다.
- *       승인(apply)하면 같은 요청을 다시 계산해 미리보기 합계와 같을 때만 사원 임금 이력에 새 행으로 넣는다(앞 이력 자동 닫기는
+ *       승인(apply)하면 같은 요청을 다시 계산해 미리보기의 사원별 결과와 합계가 같을 때만 사원 임금 이력에 새 행으로 넣는다(앞 이력 자동 닫기는
  *       PayEmpInfoService 규칙 그대로).</li>
  *   <li>회사 부담 보험료는 추정치다: 인상 전후 월 환산 임금(기본 + 고정수당)을 기준 금액으로, 적용일이 속한 달의 법령 기준값(legal_rate)과
  *       사원의 자격 이력으로 {@link SocialInsuranceCalculator}가 계산한다. 산재보험(사업장별 요율)과 퇴직급여는 넣지 않는다.</li>
@@ -63,9 +67,9 @@ public class PaySalaryRaiseService {
     public record Target(long empId, String mode, BigDecimal value) {
     }
 
-    /** expectedAfterTotal: 승인 때 화면에서 본 인상 후 연 환산 임금 합계(다르면 409). */
+    /** 승인 때 미리보기의 인상 후 합계와 사원별 결과 토큰을 함께 확인한다. */
     public record SimRequest(LocalDate effectiveFrom, List<Target> targets, String mode, BigDecimal value, Long unit,
-            String rounding, String reason, Long expectedAfterTotal) {
+            String rounding, String reason, Long expectedAfterTotal, String previewToken) {
     }
 
     /** 금액은 모두 원. *Annual 은 연 환산(기본 + 고정수당×12), employer*·labor* 는 연 환산 회사 부담·인건비. */
@@ -82,7 +86,7 @@ public class PaySalaryRaiseService {
     }
 
     public record Simulation(LocalDate effectiveFrom, List<Row> rows, Totals totals, List<Skipped> skipped,
-            List<String> warnings) {
+            List<String> warnings, String previewToken) {
     }
 
     public record Applied(int count, List<Long> wageIds) {
@@ -102,12 +106,16 @@ public class PaySalaryRaiseService {
     }
 
     private final PayEmpInfoStore store;
+    private final PayItemStore items;
+    private final PaySalaryTableStore salaryTables;
     private final PayEmpInfoService empInfo;
     private final LegalRateService legalRates;
     private final EnterSettingService settings;
 
     public PaySalaryRaiseService(PayEmpInfoStore store, PayEmpInfoService empInfo, LegalRateService legalRates,
-            EnterSettingService settings) {
+            EnterSettingService settings, PayItemStore items, PaySalaryTableStore salaryTables) {
+        this.items = items;
+        this.salaryTables = salaryTables;
         this.store = store;
         this.empInfo = empInfo;
         this.legalRates = legalRates;
@@ -120,17 +128,44 @@ public class PaySalaryRaiseService {
         String enterCd = user.enterCd();
         Emp emp = store.employee(enterCd, empId).orElseThrow(() -> PayrollInputException.notFound("사원이 없어요"));
         List<Wage> wages = store.wages(enterCd, empId);
-        List<FixedItem> fixed = store.fixedItems(enterCd, empId);
-        return new Composition(empId, emp.empNo(), emp.empName(), history(wages, fixed),
+        List<FixedItem> fixed = fixedPayments(enterCd, empId);
+        return new Composition(empId, emp.empNo(), emp.empName(), history(enterCd, wages, fixed),
                 store.contractWages(enterCd, empId));
     }
 
-    /** 임금·고정 수당 시작일과 끝 다음 날마다 나눈 구간(최근이 앞). 아무 이력도 없는 구간은 뺀다. */
-    static List<CompositionPoint> history(List<Wage> wages, List<FixedItem> fixed) {
+    /** 고정 등록과 사용 중인 지급 항목 버전의 공통 기간만 남긴다. 공제는 구성 구간도 나누지 않는다. */
+    private List<FixedItem> fixedPayments(String enterCd, Long empId) {
+        var payments = items.list(enterCd).stream().filter(r -> r.use() && PayItemService.PAY.equals(r.itemKind()))
+                .collect(Collectors.groupingBy(PayItemStore.Row::itemCode));
+        List<FixedItem> result = new ArrayList<>();
+        for (FixedItem f : store.fixedItems(enterCd, empId)) {
+            for (var item : payments.getOrDefault(f.itemCode(), List.of())) {
+                LocalDate start = f.effectiveFrom().isAfter(item.effectiveFrom()) ? f.effectiveFrom() : item.effectiveFrom();
+                LocalDate end = f.effectiveTo();
+                if (end == null || (item.effectiveTo() != null && item.effectiveTo().isBefore(end))) end = item.effectiveTo();
+                if (end == null || !end.isBefore(start)) {
+                    result.add(new FixedItem(f.id(), f.empId(), f.itemCode(), f.amount(), start, end));
+                }
+            }
+        }
+        return result;
+    }
+
+    /** 임금·급여표·고정 수당 시작일과 끝 다음 날마다 나눈 구간(최근이 앞). 아무 이력도 없는 구간은 뺀다. */
+    private List<CompositionPoint> history(String enterCd, List<Wage> wages, List<FixedItem> fixed) {
         TreeSet<LocalDate> cuts = new TreeSet<>();
         for (Wage w : wages) {
             cuts.add(w.effectiveFrom());
             if (w.effectiveTo() != null) cuts.add(w.effectiveTo().plusDays(1));
+        }
+        List<Wage> followers = wages.stream().filter(Wage::followTable).toList();
+        if (!followers.isEmpty()) {
+            for (var version : salaryTables.versions(enterCd)) {
+                if (followers.stream().anyMatch(w -> w.covers(version.effectiveFrom()))) cuts.add(version.effectiveFrom());
+                if (version.effectiveTo() != null && followers.stream().anyMatch(w -> w.covers(version.effectiveTo()))) {
+                    cuts.add(version.effectiveTo().plusDays(1));
+                }
+            }
         }
         for (FixedItem f : fixed) {
             cuts.add(f.effectiveFrom());
@@ -142,6 +177,8 @@ public class PaySalaryRaiseService {
             LocalDate from = days.get(i);
             LocalDate to = i + 1 < days.size() ? days.get(i + 1).minusDays(1) : null;
             Optional<Wage> w = wages.stream().filter(x -> x.covers(from)).findFirst();
+            w = PayCalcService.applySalaryTable(w, from,
+                    (x, day) -> salaryTables.amountOn(enterCd, x.jobGradeCode(), x.step(), day), new ArrayList<>());
             List<FixedPart> parts = fixed.stream().filter(x -> x.covers(from))
                     .sorted(Comparator.comparing(FixedItem::itemCode))
                     .map(x -> new FixedPart(x.itemCode(), x.amount())).toList();
@@ -182,7 +219,7 @@ public class PaySalaryRaiseService {
         return plan(user.enterCd(), req);
     }
 
-    /** 승인한 안만 임금 이력에 넣는다. 다시 계산한 합계가 화면에서 본 합계와 다르면(그 사이 이력 변경) 409. */
+    /** 승인한 안만 임금 이력에 넣는다. 사원별 결과나 합계가 바뀌면 409. */
     @Transactional
     public Applied apply(AuthUser user, SimRequest req) {
         String reason = reason(req.reason());
@@ -190,11 +227,11 @@ public class PaySalaryRaiseService {
             throw PayrollInputException.badRequest("미리보기를 먼저 확인해 주세요");
         }
         Simulation plan = plan(user.enterCd(), req);
+        if (plan.totals().afterAnnual() != req.expectedAfterTotal() || !plan.previewToken().equals(req.previewToken())) {
+            throw PayrollInputException.conflict("미리보기 뒤에 임금 이력이 바뀌었어요. 다시 미리보기 해 주세요");
+        }
         if (plan.rows().isEmpty()) {
             throw PayrollInputException.badRequest("반영할 대상 사원이 없어요");
-        }
-        if (plan.totals().afterAnnual() != req.expectedAfterTotal()) {
-            throw PayrollInputException.conflict("미리보기 뒤에 임금 이력이 바뀌었어요. 다시 미리보기 해 주세요");
         }
         List<Long> ids = new ArrayList<>();
         for (Row r : plan.rows()) {
@@ -240,12 +277,13 @@ public class PaySalaryRaiseService {
                 : PaySalaryTableService.raiser(req.mode(), req.value(), req.unit(), req.rounding());
 
         Map<Long, List<Wage>> wages = store.wages(enterCd, null).stream().collect(Collectors.groupingBy(Wage::empId));
-        Map<Long, List<FixedItem>> fixed = store.fixedItems(enterCd, null).stream()
+        Map<Long, List<FixedItem>> fixed = fixedPayments(enterCd, null).stream()
                 .collect(Collectors.groupingBy(FixedItem::empId));
         Employer employer = new Employer(enterCd, from);
 
         List<Row> rows = new ArrayList<>();
         List<Skipped> skipped = new ArrayList<>();
+        StringBuilder preview = new StringBuilder(enterCd).append('|').append(from);
         for (Emp e : emps.values()) {
             List<Wage> own = wages.getOrDefault(e.empId(), List.of());
             Optional<Wage> cur = own.stream().filter(w -> w.covers(prev)).findFirst();
@@ -285,11 +323,22 @@ public class PaySalaryRaiseService {
             BigDecimal rate = beforeAnnual == 0 ? null
                     : BigDecimal.valueOf(increase).multiply(BigDecimal.valueOf(100))
                             .divide(BigDecimal.valueOf(beforeAnnual), 2, RoundingMode.HALF_UP);
+            // 사원별 원본 이력과 결과를 함께 비교한다. 합계가 같은 인상안도 구분한다.
+            preview.append('|').append(e.empId()).append(':').append(before.id()).append(':').append(before.wageType())
+                    .append(':').append(before.amount()).append(':').append(after.amount()).append(':').append(fixedMonthly)
+                    .append(':').append(erBefore).append(':').append(erAfter);
             rows.add(new Row(e.empId(), e.empNo(), e.empName(), before.wageType(), before.amount(), after.amount(),
                     fixedMonthly, beforeAnnual, afterAnnual, increase, rate, erBefore, erAfter,
                     Math.addExact(beforeAnnual, erBefore), Math.addExact(afterAnnual, erAfter)));
         }
-        return new Simulation(from, rows, totals(rows), skipped, new ArrayList<>(employer.warnings));
+        for (Skipped s : skipped) preview.append("|skip:").append(s.empId()).append(':').append(s.reason());
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(preview.toString().getBytes(StandardCharsets.UTF_8));
+            return new Simulation(from, rows, totals(rows), skipped, new ArrayList<>(employer.warnings),
+                    HexFormat.of().formatHex(digest));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     static Totals totals(List<Row> rows) {

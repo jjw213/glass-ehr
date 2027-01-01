@@ -20,7 +20,7 @@ const cells = (host: HTMLElement, label: string) =>
   [...host.querySelectorAll(`[aria-label="${label}"] tbody tr`)].map((r) => [...r.querySelectorAll('td')].map((td) => td.textContent?.trim()));
 
 describe('인상 시뮬레이션 검사', () => {
-  const base: SimRequest = { effectiveFrom: '2099-03-01', targets: [], mode: 'RATE', value: 5, unit: 1, rounding: 'DOWN', reason: null, expectedAfterTotal: null };
+  const base: SimRequest = { effectiveFrom: '2099-03-01', targets: [], mode: 'RATE', value: 5, unit: 1, rounding: 'DOWN', reason: null, expectedAfterTotal: null, previewToken: null };
   it('서버와 같은 형식 검사', () => {
     expect(validateSim(base)).toBeNull();
     expect(validateSim({ ...base, value: 3.123 })).toContain('소수 둘째');
@@ -54,6 +54,7 @@ describe('인상 시뮬레이션 화면', () => {
   afterEach(() => { act(() => root.unmount()); host.remove(); toast.mockReset(); });
 
   it('미리보기 합계를 보여 주고, 승인하면 미리본 합계로 반영한다', async () => {
+    const simulate = vi.spyOn(api, 'simulate');
     const apply = vi.spyOn(api, 'apply');
     await act(async () => { root.render(<PaySalaryRaise api={api} today="2099-03-01" toast={toast} canWrite tabs="인상" />); });
     expect(button(host, '승인·반영').disabled).toBe(true);
@@ -69,6 +70,9 @@ describe('인상 시뮬레이션 화면', () => {
     await act(async () => { button(host, '승인·반영').click(); });
     await flush();
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ mode: 'RATE', value: 5, expectedAfterTotal: 78_000_000 }));
+    const preview = await simulate.mock.results[0].value;
+    expect(preview.previewToken).toBeTruthy();
+    expect(apply.mock.calls[0][0].previewToken).toBe(preview.previewToken);
     expect(toast).toHaveBeenCalledWith('2명의 임금 이력에 반영했어요');
   });
 

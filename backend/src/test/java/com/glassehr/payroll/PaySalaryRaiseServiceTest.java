@@ -43,14 +43,21 @@ class PaySalaryRaiseServiceTest {
             EnumSet.of(Permission.PAYROLL_CLOSE), Set.of(), "127.0.0.1");
     private final PayEmpInfoStore store = mock(PayEmpInfoStore.class);
     private final PayEmpInfoService empInfo = mock(PayEmpInfoService.class);
+    private final PayItemStore items = mock(PayItemStore.class);
+    private final PaySalaryTableStore tables = mock(PaySalaryTableStore.class);
     private final PaySalaryRaiseService service = new PaySalaryRaiseService(store, empInfo,
-            mock(LegalRateService.class), mock(EnterSettingService.class));
+            mock(LegalRateService.class), mock(EnterSettingService.class), items, tables);
 
     private static Wage wage(long id, long empId, String type, long amount, LocalDate from, LocalDate to) {
         return new Wage(id, empId, type, amount, from, to, null, null);
     }
 
+    private static PayItemStore.Row item(String code, String kind, boolean use, LocalDate from, LocalDate to) {
+        return new PayItemStore.Row(1, code, code, kind, null, null, false, false, false, use, from, to);
+    }
+
     private void twoEmployees() {
+        when(items.list("C001")).thenReturn(List.of(item("POS_ALLOW", "PAY", true, JAN, null)));
         when(store.employee("C001", 1L)).thenReturn(Optional.of(new Emp(1L, "E001", "가나다", JAN, null)));
         when(store.employee("C001", 2L)).thenReturn(Optional.of(new Emp(2L, "E002", "라마바", JAN, null)));
         when(store.employee("C001", 3L)).thenReturn(Optional.of(new Emp(3L, "E003", "사아자", JAN, null)));
@@ -63,8 +70,12 @@ class PaySalaryRaiseServiceTest {
     }
 
     private SimRequest request(Long expected) {
+        return request(expected, null);
+    }
+
+    private SimRequest request(Long expected, String token) {
         return new SimRequest(MAR, List.of(new Target(1L, null, null), new Target(2L, "AMOUNT", new BigDecimal("100000")),
-                new Target(3L, null, null)), "RATE", new BigDecimal("5"), 10_000L, "DOWN", null, expected);
+                new Target(3L, null, null)), "RATE", new BigDecimal("5"), 10_000L, "DOWN", null, expected, token);
     }
 
     // ---- 월 환산·연봉 구성 ----
@@ -84,7 +95,10 @@ class PaySalaryRaiseServiceTest {
                 wage(2, 1, "ANNUAL", 37_800_000L, LocalDate.of(2027, 1, 1), null));
         List<FixedItem> fixed = List.of(new FixedItem(3, 1, "POS_ALLOW", 200_000L, LocalDate.of(2026, 7, 1), null));
 
-        List<CompositionPoint> h = PaySalaryRaiseService.history(wages, fixed);
+        twoEmployees();
+        when(store.wages("C001", 1L)).thenReturn(wages);
+        when(store.fixedItems("C001", 1L)).thenReturn(fixed);
+        List<CompositionPoint> h = service.composition(user, 1L).history();
 
         assertThat(h).extracting(CompositionPoint::from).containsExactly(LocalDate.of(2027, 1, 1),
                 LocalDate.of(2026, 7, 1), JAN);
@@ -98,6 +112,45 @@ class PaySalaryRaiseServiceTest {
         assertThat(h.get(1).annualTotal()).isEqualTo(38_400_000L);
         assertThat(h.get(2).fixedMonthly()).isZero();
         assertThat(h.get(2).annualTotal()).isEqualTo(36_000_000L);
+    }
+
+    @Test
+    void 고정_공제와_사용중지_항목은_구성과_인건비에서_제외한다() {
+        twoEmployees();
+        when(items.list("C001")).thenReturn(List.of(item("DUES", "DEDUCT", true, JAN, null),
+                item("A", "PAY", false, JAN, MAR.minusDays(1)), item("A", "PAY", true, MAR, null)));
+        var fixed = List.of(new FixedItem(1, 1, "DUES", 50_000, JAN.plusMonths(1), null),
+                new FixedItem(2, 1, "A", 100_000, JAN, null));
+        when(store.fixedItems("C001", null)).thenReturn(fixed);
+        when(store.fixedItems("C001", 1L)).thenReturn(fixed);
+        when(store.wages("C001", 1L)).thenReturn(List.of(wage(11, 1, "ANNUAL", 36_000_000, JAN, null)));
+        var history = service.composition(user, 1).history();
+        assertThat(history).extracting(CompositionPoint::from).containsExactly(MAR, JAN);
+        assertThat(history.get(1).fixed()).isEmpty();
+        assertThat(history.get(0).fixedMonthly()).isEqualTo(100_000);
+        var row = service.simulate(user, request(null)).rows().get(0);
+        assertThat(row.fixedMonthly()).isEqualTo(100_000);
+        assertThat(row.laborBefore()).isEqualTo(37_200_000);
+        assertThat(row.laborAfter()).isEqualTo(39_000_000);
+    }
+
+    @Test
+    void 급여표_변경일에_구간을_나누고_금액이_없으면_저장된_참고값을_쓰지_않는다() {
+        twoEmployees();
+        when(store.wages("C001", 3L)).thenReturn(List.of(
+                new Wage(13, 3, "MONTHLY", 1, JAN, null, null, null, true, "G1", 1)));
+        when(tables.versions("C001")).thenReturn(List.of(
+                new PaySalaryTableStore.Version(1, JAN, MAR.minusDays(1), null, 1),
+                new PaySalaryTableStore.Version(2, MAR, MAR.plusDays(30), null, 1)));
+        when(tables.amountOn("C001", "G1", 1, JAN)).thenReturn(Optional.of(3_000_000L));
+        when(tables.amountOn("C001", "G1", 1, MAR)).thenReturn(Optional.of(3_200_000L));
+        var history = service.composition(user, 3).history();
+        assertThat(history).extracting(CompositionPoint::from).containsExactly(MAR, JAN);
+        assertThat(history.get(0).to()).isEqualTo(MAR.plusDays(30));
+        assertThat(history.get(0).baseMonthly()).isEqualTo(3_200_000);
+        assertThat(history.get(0).annualTotal()).isEqualTo(38_400_000);
+        assertThat(history.get(1).wageAmount()).isEqualTo(3_000_000);
+        assertThat(history.get(1).to()).isEqualTo(MAR.minusDays(1));
     }
 
     // ---- 시뮬레이션 ----
@@ -162,7 +215,7 @@ class PaySalaryRaiseServiceTest {
         when(store.wages("C001", null)).thenReturn(List.of(wage(11, 1L, "ANNUAL", 36_000_000L, MAR, null)));
 
         Simulation s = service.simulate(user, new SimRequest(MAR, List.of(new Target(1L, null, null),
-                new Target(2L, null, null)), "RATE", new BigDecimal("3"), null, null, null, null));
+                new Target(2L, null, null)), "RATE", new BigDecimal("3"), null, null, null, null, null));
 
         assertThat(s.rows()).isEmpty();
         assertThat(s.skipped()).extracting(PaySalaryRaiseService.Skipped::reason).containsExactly(
@@ -173,16 +226,16 @@ class PaySalaryRaiseServiceTest {
     void 인상률_형식이_틀리면_400() {
         twoEmployees();
         assertThatThrownBy(() -> service.simulate(user, new SimRequest(MAR, List.of(), "RATE",
-                new BigDecimal("3.123"), null, null, null, null))).isInstanceOf(PayrollInputException.class);
+                new BigDecimal("3.123"), null, null, null, null, null))).isInstanceOf(PayrollInputException.class);
         assertThatThrownBy(() -> service.simulate(user, new SimRequest(null, List.of(), "RATE",
-                new BigDecimal("3"), null, null, null, null))).isInstanceOf(PayrollInputException.class);
+                new BigDecimal("3"), null, null, null, null, null))).isInstanceOf(PayrollInputException.class);
     }
 
     @Test
     void 다른_법인_사원은_404() {
         when(store.employee("C001", 9L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.simulate(user, new SimRequest(MAR, List.of(new Target(9L, null, null)),
-                "RATE", new BigDecimal("3"), null, null, null, null)))
+                "RATE", new BigDecimal("3"), null, null, null, null, null)))
                 .isInstanceOfSatisfying(PayrollInputException.class, e -> assertThat(e.getMessage()).contains("사원"));
         assertThatThrownBy(() -> service.composition(user, 9L)).isInstanceOf(PayrollInputException.class);
     }
@@ -190,12 +243,29 @@ class PaySalaryRaiseServiceTest {
     // ---- 승인 반영 ----
 
     @Test
+    void 합계가_같아도_사원별_금액이_달라지면_승인하지_않는다() {
+        twoEmployees();
+        var targets = List.of(new Target(1, null, null), new Target(2, null, null));
+        when(store.wages("C001", null)).thenReturn(List.of(wage(11, 1, "MONTHLY", 3_000_000, JAN, null),
+                wage(12, 2, "MONTHLY", 3_000_000, JAN, null)));
+        var preview = service.simulate(user, new SimRequest(MAR, targets, "RATE", BigDecimal.TEN, 1L, "DOWN", null, null, null));
+        var approval = new SimRequest(MAR, targets, "RATE", BigDecimal.TEN, 1L, "DOWN", null,
+                preview.totals().afterAnnual(), preview.previewToken());
+        when(store.wages("C001", null)).thenReturn(List.of(wage(11, 1, "MONTHLY", 3_100_000, JAN, null),
+                wage(12, 2, "MONTHLY", 2_900_000, JAN, null)));
+        assertThat(service.simulate(user, approval).totals()).isEqualTo(preview.totals());
+        assertThatThrownBy(() -> service.apply(user, approval)).isInstanceOfSatisfying(PayrollInputException.class,
+                e -> assertThat(e.status().value()).isEqualTo(409));
+        verify(empInfo, never()).createWage(anyString(), anyString(), anyLong(), any());
+    }
+
+    @Test
     void 승인하면_미리보기와_같은_금액으로_임금_이력을_넣는다() {
         twoEmployees();
         when(empInfo.createWage(eq("C001"), eq("pay"), anyLong(), any()))
                 .thenAnswer(i -> wage(100 + i.getArgument(2, Long.class), i.getArgument(2), "ANNUAL", 1, MAR, null));
 
-        var applied = service.apply(user, request(40_200_000L + 37_200_000L));
+        var applied = service.apply(user, request(40_200_000L + 37_200_000L, service.simulate(user, request(null)).previewToken()));
 
         assertThat(applied.count()).isEqualTo(2);
         ArgumentCaptor<PayEmpInfoService.WageRequest> req = ArgumentCaptor.forClass(PayEmpInfoService.WageRequest.class);

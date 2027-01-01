@@ -10,7 +10,7 @@ import { raiseCells, type RaiseMode, type Rounding } from './paySalaryTables';
 export interface RaiseTarget { empId: number; mode?: RaiseMode | null; value?: number | null }
 export interface SimRequest {
   effectiveFrom: string; targets: RaiseTarget[]; mode: RaiseMode; value: number; unit: number; rounding: Rounding;
-  reason: string | null; expectedAfterTotal: number | null;
+  reason: string | null; expectedAfterTotal: number | null; previewToken: string | null;
 }
 export interface SimRow {
   empId: number; empNo: string; empName: string; wageType: 'ANNUAL' | 'MONTHLY'; beforeAmount: number; afterAmount: number;
@@ -22,7 +22,7 @@ export interface SimTotals {
   laborBefore: number; laborAfter: number; laborIncrease: number;
 }
 export interface Skipped { empId: number; empNo: string; empName: string; reason: string }
-export interface Simulation { effectiveFrom: string; rows: SimRow[]; totals: SimTotals; skipped: Skipped[]; warnings: string[] }
+export interface Simulation { previewToken: string; effectiveFrom: string; rows: SimRow[]; totals: SimTotals; skipped: Skipped[]; warnings: string[] }
 export interface Applied { count: number; wageIds: number[] }
 export interface FixedPart { itemCode: string; amount: number }
 export interface CompositionPoint {
@@ -80,7 +80,7 @@ export function createMockPaySalaryRaiseApi(): PaySalaryRaiseApi {
     });
     const sum = (f: (r: SimRow) => number) => rows.reduce((a, r) => a + f(r), 0);
     return {
-      effectiveFrom: req.effectiveFrom, rows, skipped: [], warnings: [],
+      previewToken: JSON.stringify([req.effectiveFrom, rows]), effectiveFrom: req.effectiveFrom, rows, skipped: [], warnings: [],
       totals: {
         count: rows.length, beforeAnnual: sum((r) => r.beforeAnnual), afterAnnual: sum((r) => r.afterAnnual),
         annualIncrease: sum((r) => r.annualIncrease), employerBefore: 0, employerAfter: 0,
@@ -106,7 +106,9 @@ export function createMockPaySalaryRaiseApi(): PaySalaryRaiseApi {
     async simulate(req) { return simulate(req); },
     async apply(req) {
       const s = simulate(req);
-      if (req.expectedAfterTotal !== s.totals.afterAnnual) throw new ApiError(409, '미리보기 뒤에 임금 이력이 바뀌었어요. 다시 미리보기 해 주세요');
+      if (req.expectedAfterTotal !== s.totals.afterAnnual || req.previewToken !== s.previewToken) {
+        throw new ApiError(409, '미리보기 뒤에 임금 이력이 바뀌었어요. 다시 미리보기 해 주세요');
+      }
       s.rows.forEach((r) => { const w = wages.find((x) => x.empId === r.empId); if (w) w.amount = r.afterAmount; });
       return { count: s.rows.length, wageIds: s.rows.map((r) => r.empId + 100) };
     },
