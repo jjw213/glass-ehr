@@ -140,6 +140,153 @@ public class PayCalcService {
             List<DeductView> deductions, long carryBalance) {
     }
 
+    /** 차수 사원별 항목 금액 조정(V169). 테스트·구버전 구성에서는 없을 수 있다. */
+    private PayRunAdjustStore adjusts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setAdjusts(PayRunAdjustStore adjusts) {
+        this.adjusts = adjusts;
+    }
+
+    /** 조정할 수 있는 법정 공제(급여항목이 아님): 소득세·지방소득세. */
+    static final String INCOME_TAX = "INCOME_TAX";
+    static final String LOCAL_TAX = "LOCAL_TAX";
+    private static final Map<String, String> TAX_NAMES = Map.of(INCOME_TAX, "소득세", LOCAL_TAX, "지방소득세");
+    private static final int ADJUST_REASON_MAX = 200;
+
+    public record AdjustRequest(long empId, String itemCode, Long amount, String reason) {
+    }
+
+    public record AdjustView(long empId, String itemCode, String itemName, long amount, String reason, String createdBy,
+            LocalDateTime createdAt) {
+    }
+
+    /** 차수의 금액 조정 목록. */
+    public List<AdjustView> adjustments(AuthUser user, long runId) {
+        String enterCd = user.enterCd();
+        runs.find(enterCd, runId).orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
+        if (adjusts == null) {
+            return List.of();
+        }
+        Map<String, String> names = itemNames(enterCd);
+        return adjusts.list(enterCd, runId).stream().map(a -> new AdjustView(a.empId(), a.itemCode(),
+                names.getOrDefault(a.itemCode(), a.itemCode()), a.amount(), a.reason(), a.createdBy(), a.createdAt())).toList();
+    }
+
+    /**
+     * 사원 한 명의 항목 금액을 담당자가 정한 금액으로 고정한다(2026-12-30). 다시 계산해도 계산값 대신 이 금액을 쓰고,
+     * 이 금액을 참조하는 식·과세 합계·소득세는 이 금액 기준으로 다시 계산된다. 확정 전 정기 내부 계산 차수만.
+     * 저장만 하고 계산은 하지 않는다(화면이 저장 뒤 다시 계산한다).
+     */
+    @Transactional
+    public AdjustView saveAdjustment(AuthUser user, long runId, AdjustRequest req) {
+        String enterCd = user.enterCd();
+        Run run = adjustableRun(enterCd, runId);
+        if (req == null || req.itemCode() == null) {
+            throw PayrollInputException.badRequest("조정할 항목을 골라 주세요");
+        }
+        if (runs.targets(enterCd, run.runId()).stream().noneMatch(t -> t.empId() == req.empId())) {
+            throw PayrollInputException.badRequest("이 차수 대상자가 아니에요");
+        }
+        Map<String, String> names = itemNames(enterCd);
+        String code = req.itemCode().strip();
+        if (!names.containsKey(code)) {
+            throw PayrollInputException.badRequest("없는 급여항목이에요: " + code);
+        }
+        if (req.amount() == null || req.amount() < 0 || req.amount() > PayEmpInfoService.AMOUNT_MAX) {
+            throw PayrollInputException.badRequest("금액은 0 이상 원 단위 정수로 넣어 주세요");
+        }
+        String reason = req.reason() == null ? "" : req.reason().strip();
+        if (reason.isEmpty() || reason.length() > ADJUST_REASON_MAX) {
+            throw PayrollInputException.badRequest("조정 사유를 " + ADJUST_REASON_MAX + "자 이내로 넣어 주세요");
+        }
+        adjusts.upsert(enterCd, runId, req.empId(), code, req.amount(), reason, user.loginId());
+        return new AdjustView(req.empId(), code, names.get(code), req.amount(), reason, user.loginId(), LocalDateTime.now());
+    }
+
+    @Transactional
+    public void deleteAdjustment(AuthUser user, long runId, long empId, String itemCode) {
+        String enterCd = user.enterCd();
+        adjustableRun(enterCd, runId);
+        if (adjusts.delete(enterCd, runId, empId, itemCode) == 0) {
+            throw PayrollInputException.notFound("조정 기록을 찾을 수 없어요");
+        }
+    }
+
+    private Run adjustableRun(String enterCd, long runId) {
+        if (adjusts == null) {
+            throw PayrollInputException.conflict("금액 조정을 쓸 수 없는 구성이에요");
+        }
+        Run run = lock(enterCd, runId);
+        if (!PayRunService.REGULAR.equals(run.runKind()) || !"INTERNAL".equals(run.calcMode())
+                || !CALCULABLE.contains(run.stage())) {
+            throw PayrollInputException.conflict("확정 전 정기 내부 계산 차수에서만 금액을 조정할 수 있어요");
+        }
+        return run;
+    }
+
+    /** 조정할 수 있는 코드 → 이름: 지급·공제 급여항목(최근 버전 이름)과 소득세·지방소득세. */
+    private Map<String, String> itemNames(String enterCd) {
+        Map<String, String> names = new LinkedHashMap<>();
+        for (PayItemStore.Row r : items.list(enterCd)) {
+            if (PayItemService.PAY.equals(r.itemKind()) || PayItemService.DEDUCT.equals(r.itemKind())) {
+                names.put(r.itemCode(), r.itemName());
+            }
+        }
+        names.putAll(TAX_NAMES);
+        return names;
+    }
+
+    /** 급여항목 결정(조건·사원 예외)에 차수 조정을 덮어쓴다. 조정이 가장 우선. */
+    static Map<String, PayItemRules.Decision> withAdjustments(Map<String, PayItemRules.Decision> decisions,
+            Map<String, PayRunAdjustStore.Row> adj) {
+        if (adj.isEmpty()) {
+            return decisions;
+        }
+        Map<String, PayItemRules.Decision> out = new HashMap<>(decisions);
+        adj.forEach((code, a) -> {
+            if (!TAX_NAMES.containsKey(code)) {
+                out.put(code, new PayItemRules.Decision(a.amount(), "담당자 조정: " + a.reason()));
+            }
+        });
+        return out;
+    }
+
+    /** 소득세·지방소득세 조정. 하나만 조정하면 나머지는 계산값(계산 못 했으면 0)으로 두고 확인하라고 남긴다. */
+    static IncomeTaxCalculator.Tax adjustTax(IncomeTaxCalculator.Tax tax, Map<String, PayRunAdjustStore.Row> adj,
+            List<PayCalcEngine.Warning> warnings) {
+        PayRunAdjustStore.Row inc = adj.get(INCOME_TAX);
+        PayRunAdjustStore.Row loc = adj.get(LOCAL_TAX);
+        if (inc == null && loc == null) {
+            return tax;
+        }
+        if (inc == null || loc == null) {
+            warnings.add(new PayCalcEngine.Warning(inc == null ? INCOME_TAX : LOCAL_TAX, "ADJUST_PARTIAL",
+                    (inc == null ? "지방소득세만" : "소득세만") + " 조정했어요. " + (inc == null ? "소득세" : "지방소득세")
+                            + "는 계산값 그대로니 함께 확인해 주세요"));
+        }
+        long income = inc != null ? inc.amount() : tax == null ? 0 : tax.incomeTax();
+        long local = loc != null ? loc.amount() : tax == null ? 0 : tax.localTax();
+        String basis = "담당자 조정: " + (inc != null ? inc.reason() : loc.reason())
+                + (tax == null ? "" : " (계산값 소득세 " + tax.incomeTax() + "원·지방소득세 " + tax.localTax() + "원)");
+        return new IncomeTaxCalculator.Tax(income, local, basis);
+    }
+
+    /** 반영된 조정은 확인 사항으로, 이 사원 계산에 없는 항목의 조정은 경고로 남긴다. */
+    static void adjustNotes(Map<String, PayRunAdjustStore.Row> adj, Set<String> applied, Map<String, String> names,
+            List<PayCalcEngine.Warning> warnings) {
+        adj.forEach((code, a) -> {
+            String name = names.getOrDefault(code, code);
+            if (applied.contains(code)) {
+                warnings.add(new PayCalcEngine.Warning(code, "ITEM_ADJUSTED",
+                        "담당자가 " + name + "을(를) " + a.amount() + "원으로 조정했어요 · " + a.reason() + " (" + a.createdBy() + ")"));
+            } else {
+                warnings.add(new PayCalcEngine.Warning(code, "ADJUST_UNUSED",
+                        name + " 조정(" + a.amount() + "원)은 이 사원 계산에 그 항목이 없어 반영하지 못했어요"));
+            }
+        });
+    }
+
     /** 회사 임시 기준값(V152): 법령 데이터가 없을 때만 쓴다. 테스트·구버전 구성에서는 없을 수 있다. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setRateOverrides(RateOverrideStore rateOverrides) {
@@ -322,6 +469,10 @@ public class PayCalcService {
 
         // 버전은 이전 결과를 지우기 전에 구한다(지운 뒤에는 MAX 가 없어 늘 1). 차수 잠금을 쥔 상태라 사이에 끼어들지 않는다.
         long version = store.nextVersion(enterCd, runId);
+        Map<Long, Map<String, PayRunAdjustStore.Row>> adjustByEmp = adjusts == null ? Map.of()
+                : adjusts.list(enterCd, runId).stream().collect(Collectors.groupingBy(PayRunAdjustStore.Row::empId,
+                        Collectors.toMap(PayRunAdjustStore.Row::itemCode, a -> a, (a, b) -> b)));
+        Map<String, String> adjustNames = adjustByEmp.isEmpty() ? Map.of() : itemNames(enterCd);
         store.deleteRun(enterCd, runId);
         int processed = 0;
         var rules = itemRules.prepare(enterCd, day, allVersions);
@@ -331,8 +482,10 @@ public class PayCalcService {
             usedOverrides.clear();
             boolean carry = t.retireDate() != null && t.retireDate().isBefore(month.atDay(1));
             // 이전 퇴직자의 양식 취소 정산은 기존 원장 근거대로 복원한다.
+            // 차수 금액 조정(V169)은 조건·사원 예외보다 먼저다. 이전 퇴직자 정산(carry)에는 쓰지 않는다.
+            Map<String, PayRunAdjustStore.Row> adj = carry ? Map.of() : adjustByEmp.getOrDefault(t.empId(), Map.of());
             Map<String, PayItemRules.Decision> decisions = carry ? Map.of()
-                    : PayItemRules.decide(rules, t.empId(), includeFirst, conditionFirst);
+                    : withAdjustments(PayItemRules.decide(rules, t.empId(), includeFirst, conditionFirst), adj);
             LocalDate wageDay = carry ? t.retireDate() : day;
             List<PayCalcEngine.Warning> extra = new ArrayList<>();
             Long wage = null;
@@ -367,7 +520,8 @@ public class PayCalcService {
                             used(enterCd, t.empId(), kind, runId, month, limitPeriods.get(kind)))));
             Map<String, List<Ledger>> empLedger = ledger.getOrDefault(t.empId(), Map.of());
             List<Item> empItems = disabled.isEmpty() ? calcItems : calcItems.stream()
-                    .filter(i -> !disabled.contains(i.code()) || empLedger.containsKey(i.code())).toList();
+                    .filter(i -> !disabled.contains(i.code()) || empLedger.containsKey(i.code()) || adj.containsKey(i.code()))
+                    .toList();
             EmpInput in = new EmpInput(t.empId(), wage, wageBasis, fixedAmounts, empLedger, pr, stdMinutes,
                     dailyStdMinutes, dailyWage, null);
             if (dailyWage == DailyWage.AVERAGE
@@ -397,7 +551,8 @@ public class PayCalcService {
             List<String> lineKinds = r.lines().stream().map(l -> l.nontax() > 0 ? kinds.get(l.code()) : null)
                     .toList();
             List<PayCalcEngine.Warning> taxWarnings = new ArrayList<>();
-            IncomeTaxCalculator.Tax tax = incomeTax(taxCtx, families.get(t.empId()), r.taxable(), taxWarnings);
+            IncomeTaxCalculator.Tax tax = adjustTax(incomeTax(taxCtx, families.get(t.empId()), r.taxable(), taxWarnings),
+                    adj, taxWarnings);
             List<PayCalcStore.InsuranceRow> insRows;
             var periods = active.getOrDefault(t.empId(), List.of());
             boolean leaveCase = !periods.isEmpty() || leaves.containsKey(t.empId());
@@ -433,6 +588,13 @@ public class PayCalcService {
             r.lines().forEach(l -> payAmounts.put(l.code(), l.amount()));
             List<PayCalcStore.DeductRow> deductRows = deductions(t.empId(), deductItems, empLedger,
                     carry ? Map.of() : fixedAmounts, payAmounts, taxWarnings, decisions);
+            if (!adj.isEmpty()) {
+                Set<String> applied = new HashSet<>();
+                r.lines().forEach(l -> applied.add(l.code()));
+                deductRows.forEach(d -> applied.add(d.itemCode()));
+                adj.keySet().stream().filter(TAX_NAMES::containsKey).forEach(applied::add);
+                adjustNotes(adj, applied, adjustNames, taxWarnings);
+            }
             if (!taxWarnings.isEmpty()) {
                 List<PayCalcEngine.Warning> all = new ArrayList<>(r.warnings());
                 all.addAll(taxWarnings);

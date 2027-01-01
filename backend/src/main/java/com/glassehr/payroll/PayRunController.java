@@ -181,6 +181,35 @@ public class PayRunController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(current.checks());
     }
 
+    /** 차수 금액 조정 목록(2026-12-30). 금액이 있어 조정된 사원마다 조회 로그를 남긴다. */
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @GetMapping("/{id:[0-9]+}/adjustments")
+    public ResponseEntity<List<PayCalcService.AdjustView>> adjustments(@PathVariable long id, AuthUser user,
+            HttpServletRequest http) {
+        List<PayCalcService.AdjustView> list = calc.adjustments(user, id);
+        privacyLog.logEach(user, list.stream().map(PayCalcService.AdjustView::empId).distinct().toList(),
+                PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, http.getRequestURI());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(list);
+    }
+
+    /** 사원 한 명의 항목 금액을 정한 금액으로 고정(다시 계산해도 유지). 저장만 하고, 화면이 이어서 다시 계산한다. */
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PutMapping("/{id:[0-9]+}/adjustments")
+    public PayCalcService.AdjustView saveAdjustment(@PathVariable long id, AuthUser user,
+            @RequestBody PayCalcService.AdjustRequest req) {
+        return calc.saveAdjustment(user, id, req);
+    }
+
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @DeleteMapping("/{id:[0-9]+}/adjustments/{empId:[0-9]+}/{itemCode}")
+    public ResponseEntity<Void> deleteAdjustment(@PathVariable long id, @PathVariable long empId,
+            @PathVariable String itemCode, AuthUser user) {
+        calc.deleteAdjustment(user, id, empId, itemCode);
+        return ResponseEntity.noContent().build();
+    }
+
     /** 저장된 계산 결과(#417). 다른 사람 급여라 대상자마다 개인정보 조회 로그(docs/auth-design.md)를 남긴다. */
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @GetMapping("/{id:[0-9]+}/results")

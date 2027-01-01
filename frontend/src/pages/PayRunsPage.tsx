@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert } from 'react-icons/lu';
-import { Actions, Badge, Card, CardHead, DateField, Modal, MonthField, PageHead, Segmented, ToggleLine } from '../components/ui';
+import { Actions, Badge, Card, CardHead, DateField, Modal, MoneyInput, MonthField, PageHead, Segmented, ToggleLine } from '../components/ui';
 import { ProgressDialog } from '../components/ui/ProgressDialog';
 import { ApiError } from '../api/types';
 import { TargetRuleEditor } from '../components/TargetRuleEditor';
 import { PayOpeningCard } from '../components/PayOpeningCard';
 import { PayLedgerPanel } from '../components/PayLedgerPanel';
-import { PayResultList } from '../components/PayResultList';
+import { PayResultList, type AdjustTarget } from '../components/PayResultList';
 import { PayTransferPanel } from '../components/PayTransferPanel';
 import { PaySlipPanel } from '../components/PaySlipPanel';
 import { PayExtReconPanel } from '../components/PayExtReconPanel';
@@ -16,7 +16,8 @@ import { useReadOnly } from '../state/readOnly';
 import { payOpeningApi } from '../api/payOpening';
 import { payslipApi, type PayslipApi } from '../api/payslips';
 import {
-  CALC_MODE_LABEL, autoRunName, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validatePayRun,
+  ADJUST_REASON_MAX, CALC_MODE_LABEL, autoRunName, RUN_KIND_LABEL, STAGE_LABEL, addMonths, monthEnd, payRunApi, validateAdjust, validatePayRun,
+  type CalcAdjustment,
   type CalcResult, type PayRun, type PayRunApi, type PayRunDetail, type PayRunSave, type RunKind, type PayJob, type PayOperation,
 } from '../api/payRuns';
 import { EMPTY_TARGET_RULE } from '../api/targetRules';
@@ -100,6 +101,9 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
   const [calc, setCalc] = useState<CalcResult | null>(null);
   const [calcReload, setCalcReload] = useState(0);
   const [showNotes, setShowNotes] = useState(false);
+  // 차수 금액 조정(2026-12-30): 계산 결과의 항목 금액을 담당자가 고정. 저장 뒤 다시 계산해 반영한다.
+  const [adjusts, setAdjusts] = useState<CalcAdjustment[]>([]);
+  const [adjusting, setAdjusting] = useState<(AdjustTarget & { value: string; reason: string }) | null>(null);
   // 조회 기간(귀속월). 기본은 서버 기본과 같은 다음 달까지 최근 12개월. 범위 밖 차수도 기간을 바꿔 열 수 있다.
   const [range, setRange] = useState(() => {
     const to = addMonths(day.slice(0, 7), 1);
@@ -135,8 +139,33 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
     if (tab !== '계산 결과' || selectedId == null) return undefined;
     let alive = true;
     api.results(selectedId).then((r) => { if (alive) setCalc(r); }, (e) => { if (alive) { setCalc(null); setActionError(errText(e, '계산 결과를 불러오지 못했어요')); } });
+    setAdjusts([]);
+    api.adjustments?.(selectedId).then((a) => { if (alive) setAdjusts(a); }, () => { if (alive) setAdjusts([]); });
     return () => { alive = false; };
   }, [api, tab, selectedId, calcReload]);
+
+  /** 조정 저장(또는 취소) 뒤 바로 다시 계산해 결과에 반영한다. */
+  const saveAdjust = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!adjusting || !selected || !api.saveAdjustment) return;
+    const err = validateAdjust({ amount: adjusting.value, reason: adjusting.reason });
+    if (err) { setFormError(err); return; }
+    setBusy(true);
+    try {
+      await api.saveAdjustment(selected.runId, { empId: adjusting.empId, itemCode: adjusting.itemCode, amount: Number(adjusting.value), reason: adjusting.reason.trim() });
+      setAdjusting(null);
+    } catch (ex) { setFormError(errText(ex, '조정을 저장하지 못했어요')); return; }
+    finally { setBusy(false); }
+    await startJob(selected.runId, 'RECALCULATE');
+  };
+  const removeAdjust = async (empId: number, itemCode: string) => {
+    if (!selected || !api.removeAdjustment) return;
+    setBusy(true);
+    try { await api.removeAdjustment(selected.runId, empId, itemCode); }
+    catch (ex) { setActionError(errText(ex, '조정을 취소하지 못했어요')); return; }
+    finally { setBusy(false); }
+    await startJob(selected.runId, 'RECALCULATE');
+  };
 
   const refresh = () => setReload((n) => n + 1);
   // 새로 고침 도중 완료돼도 결과를 찾는다. 브라우저에는 작업 ID만 남긴다.
@@ -453,7 +482,18 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
                     </button>
                   )}
                 </div>
+                {canWrite && api.saveAdjustment && s.stage === 'CALCULATED' && s.calcMode === 'INTERNAL' && s.runKind === 'REGULAR' && (
+                  <p className="muted sm">항목 금액이 계산과 달라야 하면 사원 상세에서 '조정'으로 고정하세요. 다시 계산해도 그 금액이 유지되고, 그 금액을 쓰는 식·과세 합계·세액은 바뀐 금액으로 다시 계산돼요.</p>
+                )}
                 <PayResultList results={calc.results} targets={s.targets} showNotes={showNotes} busy={busy}
+                  adjustments={calc.runId === s.runId ? adjusts : []}
+                  onAdjust={canWrite && api.saveAdjustment && calc.runId === s.runId && s.stage === 'CALCULATED' && s.calcMode === 'INTERNAL' && s.runKind === 'REGULAR'
+                    ? (t) => {
+                      const cur = adjusts.find((a) => a.empId === t.empId && a.itemCode === t.itemCode);
+                      setFormError(null);
+                      setAdjusting({ ...t, value: String(cur?.amount ?? t.amount ?? ''), reason: cur?.reason ?? '' });
+                    } : undefined}
+                  onUnadjust={canWrite && api.removeAdjustment && calc.runId === s.runId && s.stage === 'CALCULATED' ? (empId, code) => void removeAdjust(empId, code) : undefined}
                   onDefer={canWrite && api.defer && calc.runId === s.runId && s.runKind === 'REGULAR' && s.calcMode === 'INTERNAL'
                     && (s.stage === 'INPUT' || s.stage === 'CALCULATED') ? empId => void act(async () => {
                       const checks = await api.defer!(s.runId, empId, calc.calcVersion!);
@@ -555,6 +595,27 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
             <button type="submit" className="btn btn--primary" disabled={busy}>저장</button>
           </div>
         </form>
+      </Modal>
+
+      <Modal open={adjusting !== null} onClose={() => setAdjusting(null)} title="항목 금액 조정">
+        {adjusting && (
+          <form className="form" onSubmit={(e) => void saveAdjust(e)} noValidate aria-label="항목 금액 조정">
+            <p className="sm">{s?.targets.find((t) => t.empId === adjusting.empId)?.name ?? `사원 ${adjusting.empId}`} · <strong>{adjusting.itemName}</strong>
+              <span className="muted"> (계산값 {adjusting.amount == null ? '미계산' : `${adjusting.amount.toLocaleString('ko-KR')}원`})</span></p>
+            <label className="field">
+              <span className="field__label">고정할 금액(원)</span>
+              <MoneyInput aria-label="고정할 금액" value={adjusting.value} onChange={(v) => setAdjusting({ ...adjusting, value: v })} />
+            </label>
+            <label className="field">
+              <span className="field__label">조정 사유</span>
+              <textarea className="input" maxLength={ADJUST_REASON_MAX} value={adjusting.reason}
+                onChange={(e) => setAdjusting({ ...adjusting, reason: e.target.value })} />
+            </label>
+            <p className="muted sm">저장하면 이 차수를 바로 다시 계산해요. 확정하기 전까지는 '조정 취소'로 계산값으로 되돌릴 수 있어요.</p>
+            {formError && <p className="badge badge--red" role="alert">{formError}</p>}
+            <Actions primary={<button type="submit" className="btn btn--primary" disabled={busy}>저장하고 다시 계산</button>} />
+          </form>
+        )}
       </Modal>
 
       <Modal open={reverting} onClose={() => setReverting(false)} title="한 단계 되돌리기">

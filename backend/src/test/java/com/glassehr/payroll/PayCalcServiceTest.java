@@ -172,6 +172,31 @@ class PayCalcServiceTest {
     }
 
     @Test
+    void 차수_금액_조정은_다시_계산해도_계산값_대신_쓰이고_세액은_조정_금액_기준() {
+        when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
+        when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY", 2_000_000L,
+                LocalDate.of(2020, 1, 1), null, null, null)));
+        family(11, 0);
+        PayRunAdjustStore adjusts = mock(PayRunAdjustStore.class);
+        when(adjusts.list(ENTER, 1L)).thenReturn(List.of(
+                new PayRunAdjustStore.Row(10L, "BASE", 3_140_000L, "계약 연봉 변경 소급", "hr", null),
+                new PayRunAdjustStore.Row(10L, "BONUS_X", 0L, "이번 달 지급 안 함", "hr", null)));
+        service.setAdjusts(adjusts);
+
+        service.calculate(user, 1L);
+
+        PayCalcEngine.Result r = saved();
+        assertThat(amount(r, "BASE")).isEqualTo(3_140_000L);
+        assertThat(r.lines()).filteredOn(l -> l.code().equals("BASE")).singleElement()
+                .satisfies(l -> assertThat(l.basis()).contains("담당자 조정"));
+        assertThat(amount(r, "BONUS_X")).isZero();
+        // 과세 합계가 조정 금액 기준 → 월 3,140,000원 가족 11명 세액(fixture 3,200원)
+        assertThat(savedTax().incomeTax()).isEqualTo(3_200L);
+        assertThat(r.warnings()).filteredOn(w -> w.code().equals("ITEM_ADJUSTED")).hasSize(2)
+                .allSatisfy(w -> assertThat(w.note()).isTrue());
+    }
+
+    @Test
     void 과세_금액과_공제대상_가족_수로_소득세와_지방소득세를_저장한다() {
         when(inputs.list(ENTER, MONTH, null, false)).thenReturn(List.of());
         when(empInfo.wages(ENTER, 10L)).thenReturn(List.of(new PayEmpInfoStore.Wage(1L, 10L, "MONTHLY", 3_140_000L,

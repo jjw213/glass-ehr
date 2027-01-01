@@ -1,16 +1,25 @@
 import { Fragment, useState } from 'react';
 import { Actions, Badge } from './ui';
-import { INSURANCE_LABEL, netPay, type CalcEmpResult } from '../api/payRuns';
+import { INSURANCE_LABEL, netPay, TAX_ADJUST_CODES, type CalcAdjustment, type CalcEmpResult } from '../api/payRuns';
 
 const won = (n: number) => `${n.toLocaleString('ko-KR')}원`;
 interface Who { empId: number; name: string | null; empNo: string | null }
+/** 금액 조정(2026-12-30): 항목 줄의 '조정'으로 연다. amount 는 지금 계산값(미계산이면 null). */
+export interface AdjustTarget { empId: number; itemCode: string; itemName: string; amount: number | null }
+interface AdjustProps {
+  adjustments?: CalcAdjustment[];
+  onAdjust?: (t: AdjustTarget) => void;
+  onUnadjust?: (empId: number, itemCode: string) => void;
+}
 
 /**
  * 급여 차수 › 계산 결과 목록(2026-12-28). 사원별 지급·공제·실지급액 한 줄, '상세'를 누르면 그 줄 아래로 펼쳐 지급 항목·공제(소득세·
  * 4대보험·공제 항목)·회사 부담·경고를 보이고 다시 누르면 접는다. 여러 사원을 함께 펼칠 수 있다.
  * 공제 합계 = 소득세 + 지방소득세 + 4대보험 근로자 공제 + 공제 항목. 세액을 계산하지 못한 사원은 '세액 미계산'으로 표시하고 0으로 센다.
  */
-export function PayResultList({ results, targets, showNotes, onDefer, busy }: { onDefer?: (empId: number) => void; busy?: boolean; results: CalcEmpResult[]; targets: Who[]; showNotes: boolean }) {
+export function PayResultList({ results, targets, showNotes, onDefer, busy, adjustments, onAdjust, onUnadjust }: AdjustProps & {
+  onDefer?: (empId: number) => void; busy?: boolean; results: CalcEmpResult[]; targets: Who[]; showNotes: boolean;
+}) {
   const [open, setOpen] = useState<Set<number>>(() => new Set());
   const toggle = (empId: number) => setOpen((cur) => {
     const next = new Set(cur);
@@ -40,6 +49,7 @@ export function PayResultList({ results, targets, showNotes, onDefer, busy }: { 
                 <tr>
                   <td className="table__main">{nameOf(r.empId)} <span className="muted sm">{who(r.empId)?.empNo ?? ''}</span>
                     {r.warnings.some((w) => w.code === 'UNPAID_LEAVE_MONTH') && <> <Badge>휴직(무급)</Badge></>}
+                    {(adjustments ?? []).some((a) => a.empId === r.empId) && <> <Badge tone="blue">조정</Badge></>}
                   </td>
                   <td data-label="지급 합계">{won(r.gross)}</td>
                   <td data-label="공제 합계">{won(n.deduction)}{n.taxMissing && <> <Badge tone="amber">세액 미계산</Badge></>}</td>
@@ -58,7 +68,8 @@ export function PayResultList({ results, targets, showNotes, onDefer, busy }: { 
                 </tr>
                 {expanded && (
                   <tr className="pay-result__detail">
-                    <td colSpan={6}><PayResultDetail r={r} showNotes={showNotes} name={nameOf(r.empId)} /></td>
+                    <td colSpan={6}><PayResultDetail r={r} showNotes={showNotes} name={nameOf(r.empId)} busy={busy}
+                      adjustments={(adjustments ?? []).filter((a) => a.empId === r.empId)} onAdjust={onAdjust} onUnadjust={onUnadjust} /></td>
                   </tr>
                 )}
                 </Fragment>
@@ -75,8 +86,28 @@ export function PayResultList({ results, targets, showNotes, onDefer, busy }: { 
   );
 }
 
-function PayResultDetail({ r, showNotes, name }: { r: CalcEmpResult; showNotes: boolean; name: string }) {
+function PayResultDetail({ r, showNotes, name, busy, adjustments = [], onAdjust, onUnadjust }: AdjustProps & {
+  r: CalcEmpResult; showNotes: boolean; name: string; busy?: boolean;
+}) {
   const n = netPay(r);
+  const adjusted = (code: string) => adjustments.find((a) => a.itemCode === code);
+  /** 줄 끝 조정 칸: 조정됐으면 배지·취소, 아니면 '조정'. 조정 권한이 없으면 배지만. */
+  const adjustCell = (itemCode: string, itemName: string, amount: number | null) => {
+    const a = adjusted(itemCode);
+    if (!onAdjust) return a ? <td data-label="조정"><Badge tone="blue">조정됨</Badge></td> : null;
+    return (
+      <td className="btn-row code-table__actions">
+        <Actions>
+          {a && <Badge tone="blue">조정됨</Badge>}
+          {a && onUnadjust && <button type="button" className="btn btn--ghost btn--chip" disabled={busy}
+            onClick={() => onUnadjust(r.empId, itemCode)}>조정 취소</button>}
+          <button type="button" className="btn btn--ghost btn--chip" disabled={busy} aria-label={`${itemName} 금액 조정`}
+            onClick={() => onAdjust({ empId: r.empId, itemCode, itemName, amount })}>조정</button>
+        </Actions>
+      </td>
+    );
+  };
+  const extraTh = onAdjust || adjustments.length > 0 ? <th /> : null;
   const insured = r.insurances.filter((i) => i.employeeAmount !== 0 || i.insurance !== 'INDUSTRIAL_ACCIDENT');
   return (
     <div className="section-stack pay-result__body" aria-label={`${name} 급여 상세`}>
@@ -95,7 +126,7 @@ function PayResultDetail({ r, showNotes, name }: { r: CalcEmpResult; showNotes: 
       <h4 className="sm">지급</h4>
       <div className="table-wrap">
         <table className="code-table table--cards" aria-label="지급 항목">
-          <thead><tr><th>항목</th><th>금액</th><th>비과세</th><th>계산 근거</th></tr></thead>
+          <thead><tr><th>항목</th><th>금액</th><th>비과세</th><th>계산 근거</th>{extraTh}</tr></thead>
           <tbody>
             {r.lines.map((l) => (
               <tr key={l.itemCode}>
@@ -103,6 +134,7 @@ function PayResultDetail({ r, showNotes, name }: { r: CalcEmpResult; showNotes: 
                 <td data-label="금액">{won(l.amount)}</td>
                 <td data-label="비과세">{won(l.nontax)}</td>
                 <td data-label="계산 근거" className="sm">{l.basis}</td>
+                {adjustCell(l.itemCode, l.itemName, l.amount)}
               </tr>
             ))}
           </tbody>
@@ -111,23 +143,26 @@ function PayResultDetail({ r, showNotes, name }: { r: CalcEmpResult; showNotes: 
       <h4 className="sm">공제</h4>
       <div className="table-wrap">
         <table className="code-table table--cards" aria-label="공제 항목">
-          <thead><tr><th>항목</th><th>금액</th><th>계산 근거</th></tr></thead>
+          <thead><tr><th>항목</th><th>금액</th><th>계산 근거</th>{extraTh}</tr></thead>
           <tbody>
             <tr>
               <td className="table__main">소득세</td>
               <td data-label="금액">{r.incomeTax == null ? <Badge tone="amber">미계산</Badge> : won(r.incomeTax)}</td>
               <td data-label="계산 근거" className="sm">{r.taxBasis ?? ''}</td>
+              {adjustCell(TAX_ADJUST_CODES.income, '소득세', r.incomeTax ?? null)}
             </tr>
             <tr>
               <td className="table__main">지방소득세</td>
               <td data-label="금액">{r.localTax == null ? <Badge tone="amber">미계산</Badge> : won(r.localTax)}</td>
               <td data-label="계산 근거" className="sm">소득세 계산 근거에 함께 적었어요</td>
+              {adjustCell(TAX_ADJUST_CODES.local, '지방소득세', r.localTax ?? null)}
             </tr>
             {insured.map((i) => (
               <tr key={i.insurance}>
                 <td className="table__main">{INSURANCE_LABEL[i.insurance] ?? i.insurance} {i.exempt && <Badge tone="blue">적용 제외</Badge>}</td>
                 <td data-label="금액">{won(i.employeeAmount)}{i.settleAmount !== 0 && <span className="muted sm"> (정산 {won(i.settleAmount)} 포함)</span>}</td>
                 <td data-label="계산 근거" className="sm">{i.basis}</td>
+                {extraTh && <td />}
               </tr>
             ))}
             {(r.deductions ?? []).map((d) => (
@@ -135,10 +170,11 @@ function PayResultDetail({ r, showNotes, name }: { r: CalcEmpResult; showNotes: 
                 <td className="table__main">{d.itemName} <span className="muted sm">{d.itemCode}</span></td>
                 <td data-label="금액">{won(d.amount)}</td>
                 <td data-label="계산 근거" className="sm">{d.basis}</td>
+                {adjustCell(d.itemCode, d.itemName, d.amount)}
               </tr>
             ))}
           </tbody>
-          <tfoot><tr><td className="table__main"><strong>공제 합계</strong></td><td data-label="금액"><strong>{won(n.deduction)}</strong></td><td /></tr></tfoot>
+          <tfoot><tr><td className="table__main"><strong>공제 합계</strong></td><td data-label="금액"><strong>{won(n.deduction)}</strong></td><td />{extraTh && <td />}</tr></tfoot>
         </table>
       </div>
       {r.insurances.some((i) => i.employerAmount > 0) && (
