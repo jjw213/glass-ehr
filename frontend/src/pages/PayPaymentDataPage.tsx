@@ -16,8 +16,8 @@ import { useData, useStore } from '../state/store';
  */
 export type PaymentScreen = 'withholdingTax' | 'simplePayStmt';
 const SCREEN: Record<PaymentScreen, { title: string; api: PayPaymentDataApi }> = {
-  withholdingTax: { title: '원천세 신고', api: payPaymentDataApiAt('/api/withholding-tax') },
-  simplePayStmt: { title: '간이지급명세서', api: payPaymentDataApiAt('/api/simple-pay-stmt') },
+  withholdingTax: { title: '원천세 신고', api: payPaymentDataApiAt('/withholding-tax') },
+  simplePayStmt: { title: '간이지급명세서', api: payPaymentDataApiAt('/simple-pay-stmt') },
 };
 
 export function PayPaymentDataPage({ screen }: { screen: PaymentScreen }) {

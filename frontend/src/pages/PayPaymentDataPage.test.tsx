@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { validateMap, type PayPaymentDataApi, type PayerMap, type PayerMapSave, type PaymentView } from '../api/payPaymentData';
+import { payPaymentDataApiAt, validateMap, type PayPaymentDataApi, type PayerMap, type PayerMapSave, type PaymentView } from '../api/payPaymentData';
 import { navGroupsFor, optionOff } from '../nav';
 import { PayPaymentDataManager } from './PayPaymentDataPage';
 
@@ -44,6 +44,31 @@ function mockApi(): PayPaymentDataApi {
     deleteMap: vi.fn(async () => []),
   };
 }
+
+describe('원천세·간이지급 HTTP 경로', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(['/withholding-tax', '/simple-pay-stmt'] as const)('%s 요청에 /api를 한 번만 붙인다', async (base) => {
+    const request = vi.fn<typeof fetch>(async () => new Response('[]'));
+    vi.stubGlobal('fetch', request);
+    const api = payPaymentDataApiAt(base);
+    await api.payments({ basis: 'PAY_MONTH', from: '2026-12', to: '2026-12' });
+    await api.maps();
+    await api.sites();
+    await api.createMap(save());
+    await api.updateMap(1, save());
+    await api.deleteMap(1);
+
+    expect(request.mock.calls.map(([url, init]) => [init?.method, url])).toEqual([
+      ['GET', `/api${base}/payments?basis=PAY_MONTH&from=2026-12&to=2026-12`],
+      ['GET', `/api${base}/payer-maps`],
+      ['GET', `/api${base}/payer-maps/sites`],
+      ['POST', `/api${base}/payer-maps`],
+      ['PUT', `/api${base}/payer-maps/1`],
+      ['DELETE', `/api${base}/payer-maps/1`],
+    ]);
+  });
+});
 
 describe('원천세·간이지급 메뉴·검사', () => {
   it('각각 다른 하위 옵션과 PAYROLL_CLOSE 가 있어야 급여관리 아래에 보인다', () => {

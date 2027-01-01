@@ -47,7 +47,7 @@ export interface PayPaymentDataApi {
 
 const body = (m: PayerMapSave) => ({ ...m, payerBizNo: m.payerBizNo.replace(/-/g, ''), submitterBizNo: m.submitterBizNo.replace(/-/g, ''), effectiveTo: m.effectiveTo || null });
 
-export const payPaymentDataApiAt = (base: '/api/withholding-tax' | '/api/simple-pay-stmt'): PayPaymentDataApi => ({
+export const payPaymentDataApiAt = (base: '/withholding-tax' | '/simple-pay-stmt'): PayPaymentDataApi => ({
   payments: ({ basis, from, to, siteCode }) => {
     const p = new URLSearchParams({ basis, from, to });
     if (siteCode) p.set('siteCode', siteCode);
