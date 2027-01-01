@@ -212,7 +212,8 @@ class WithholdingManualServiceTest {
                     .toList();
         }
 
-        @Override public List<Entry> approved(String enterCd, LocalDate from, LocalDate to, String siteCode) {
+        /** 유효한 승인본(공통 지급 자료 변환 대상) 확인용. 실제 변환은 PayPaymentDataStore.manualPayments. */
+        List<Entry> approved(String enterCd, LocalDate from, LocalDate to, String siteCode) {
             return of(enterCd).stream().filter(e -> "APPROVED".equals(e.status()))
                     .filter(e -> !e.payDate().isBefore(from) && !e.payDate().isAfter(to))
                     .filter(e -> siteCode == null || siteCode.equals(e.siteCode())).toList();

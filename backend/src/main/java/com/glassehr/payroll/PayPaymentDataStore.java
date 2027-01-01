@@ -24,6 +24,12 @@ public class PayPaymentDataStore {
             String siteName, long gross, long nontax, long taxable, Long incomeTax, Long localTax) {
     }
 
+    /** 수기 지급 원장(#561)의 유효한 승인본 한 건. incomeKind = DAILY·BUSINESS·OTHER. 금액·세액은 증빙대로 적은 원 단위 정수. */
+    public record Manual(long entryId, long entryNo, int revNo, String incomeKind, String payMonth, LocalDate payDate,
+            LocalDate withholdDate, long empId, String empNo, String empName, String siteCode, String siteName,
+            long gross, long nontax, long taxable, long incomeTax, long localTax) {
+    }
+
     /** 차수 단위 점검 대상(확정본 누락·미지급). */
     public record RunRef(long runId, String runName, String payMonth, LocalDate payDate, String stage) {
     }
@@ -73,6 +79,24 @@ public class PayPaymentDataStore {
                 rs.getString(5), rs.getString(6), rs.getString(7), date(rs, 8), rs.getLong(9), rs.getString(10),
                 rs.getString(11), rs.getString(12), rs.getString(13), rs.getLong(14), rs.getLong(15), rs.getLong(16),
                 longOrNull(rs, 17), longOrNull(rs, 18)), args);
+    }
+
+    /** 수기 지급 원장의 유효한 승인본(APPROVED)만. 작성 중·취소·이전 개정(SUPERSEDED)은 읽지 않는다. */
+    public List<Manual> manualPayments(String enterCd, Basis basis, String fromMonth, String toMonth, String siteCode) {
+        String sql = "SELECT m.entry_id, m.entry_no, m.rev_no, m.income_kind, m.pay_month, m.pay_date, m.withhold_date,"
+                + " m.emp_id, e.emp_no, e.emp_name, m.site_code, s.site_name, m.gross, m.nontax, m.taxable,"
+                + " m.income_tax, m.local_tax FROM pay_wht_manual m"
+                + " JOIN employee e ON e.enter_cd = m.enter_cd AND e.emp_id = m.emp_id"
+                + " LEFT JOIN biz_site s ON s.enter_cd = m.enter_cd AND s.site_code = m.site_code"
+                + " WHERE m.enter_cd = ? AND m.status = 'APPROVED'" + period(basis, "m")
+                + (siteCode == null ? "" : " AND m.site_code = ?")
+                + " ORDER BY m.pay_date, m.pay_month, m.entry_no";
+        Object[] args = siteCode == null ? new Object[] {enterCd, fromMonth, toMonth}
+                : new Object[] {enterCd, fromMonth, toMonth, siteCode};
+        return jdbc.query(sql, (rs, n) -> new Manual(rs.getLong(1), rs.getLong(2), rs.getInt(3), rs.getString(4),
+                rs.getString(5), date(rs, 6), date(rs, 7), rs.getLong(8), rs.getString(9), rs.getString(10),
+                rs.getString(11), rs.getString(12), rs.getLong(13), rs.getLong(14), rs.getLong(15), rs.getLong(16),
+                rs.getLong(17)), args);
     }
 
     /** CONFIRMED·PAID 인데 확정본이 한 벌도 없는 차수(오류로 남긴다). */

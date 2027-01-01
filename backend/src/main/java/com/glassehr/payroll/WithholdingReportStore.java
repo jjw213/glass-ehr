@@ -31,10 +31,13 @@ public class WithholdingReportStore {
             LocalDateTime closedAt) {
     }
 
-    /** 집계에 쓴 지급 건 사본. 세액 null = 확정본에 줄이 없음(미확인). */
+    /**
+     * 집계에 쓴 지급 건 사본. 세액 null = 확정본에 줄이 없음(미확인). incomeKind = EARNED(급여) 또는 수기 원장의
+     * DAILY·BUSINESS·OTHER(#561). 수기 원장 건은 runId = -entryId, confirmNo = 개정번호.
+     */
     public record Src(long runId, int confirmNo, long empId, String empNo, String empName, String payMonth,
             LocalDate payDate, LocalDate paidDate, long gross, long nontax, long taxable, Long incomeTax,
-            Long localTax) {
+            Long localTax, String incomeKind) {
     }
 
     public record Adj(long adjId, String adjKind, long incomeTax, long localTax, String reason, String basis,
@@ -172,23 +175,27 @@ public class WithholdingReportStore {
     }
 
     public List<Src> sources(String enterCd, long reportId) {
-        return jdbc.query("SELECT x.run_id, x.confirm_no, x.emp_id, e.emp_no, e.emp_name, x.pay_month, x.pay_date,"
-                + " x.paid_date, x.gross, x.nontax, x.taxable, x.income_tax, x.local_tax FROM pay_wht_report_src x"
+        // 급여 건은 확정본 당시 이름·사번, 수기 원장 건(run_id < 0)은 사원 원본 이름·사번을 보인다.
+        return jdbc.query("SELECT x.run_id, x.confirm_no, x.emp_id, COALESCE(e.emp_no, p.emp_no),"
+                + " COALESCE(e.emp_name, p.emp_name), x.pay_month, x.pay_date, x.paid_date, x.gross, x.nontax, x.taxable,"
+                + " x.income_tax, x.local_tax, x.income_kind FROM pay_wht_report_src x"
                 + " LEFT JOIN pay_ledger_emp e ON e.enter_cd = x.enter_cd AND e.run_id = x.run_id"
                 + "  AND e.confirm_no = x.confirm_no AND e.emp_id = x.emp_id"
-                + " WHERE x.enter_cd = ? AND x.report_id = ? ORDER BY x.paid_date, x.run_id, e.emp_no",
+                + " LEFT JOIN employee p ON x.run_id < 0 AND p.enter_cd = x.enter_cd AND p.emp_id = x.emp_id"
+                + " WHERE x.enter_cd = ? AND x.report_id = ? ORDER BY x.paid_date, x.run_id, 4",
                 (rs, n) -> new Src(rs.getLong(1), rs.getInt(2), rs.getLong(3), rs.getString(4), rs.getString(5),
                         rs.getString(6), date(rs, 7), date(rs, 8), rs.getLong(9), rs.getLong(10), rs.getLong(11),
-                        longOrNull(rs, 12), longOrNull(rs, 13)), enterCd, reportId);
+                        longOrNull(rs, 12), longOrNull(rs, 13), rs.getString(14)), enterCd, reportId);
     }
 
     public void replaceSources(String enterCd, long reportId, List<Src> rows) {
         jdbc.update("DELETE FROM pay_wht_report_src WHERE enter_cd = ? AND report_id = ?", enterCd, reportId);
         jdbc.batchUpdate("INSERT INTO pay_wht_report_src (enter_cd, report_id, run_id, confirm_no, emp_id, pay_month,"
-                + " pay_date, paid_date, gross, nontax, taxable, income_tax, local_tax)"
-                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows.stream().map(s -> new Object[] {enterCd,
+                + " pay_date, paid_date, gross, nontax, taxable, income_tax, local_tax, income_kind)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows.stream().map(s -> new Object[] {enterCd,
                         reportId, s.runId(), s.confirmNo(), s.empId(), s.payMonth(), date(s.payDate()),
-                        date(s.paidDate()), s.gross(), s.nontax(), s.taxable(), s.incomeTax(), s.localTax()})
+                        date(s.paidDate()), s.gross(), s.nontax(), s.taxable(), s.incomeTax(), s.localTax(),
+                        s.incomeKind() == null ? PayPaymentDataService.INCOME_KIND : s.incomeKind()})
                 .toList());
     }
 

@@ -4,6 +4,7 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.PrivacyAccessLog;
 import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.payroll.PayPaymentDataStore.Basis;
+import com.glassehr.payroll.PayPaymentDataStore.Manual;
 import com.glassehr.payroll.PayPaymentDataStore.PayerMap;
 import com.glassehr.payroll.PayPaymentDataStore.Payment;
 import com.glassehr.payroll.PayPaymentDataStore.RunRef;
@@ -31,6 +32,8 @@ public class PayPaymentDataService {
 
     /** 1단계 대상 소득 구분(설계 1장): 일용이 아닌 근로소득. */
     static final String INCOME_KIND = "EARNED";
+    /** 수기 지급 원장(#561)에서 온 지급 건의 차수 종류. runId 는 -entryId(음수), confirmNo 는 개정번호. */
+    static final String MANUAL_RUN_KIND = "MANUAL";
     /** 한 번에 조회할 수 있는 최대 개월 수(조회 범위 제한). */
     static final int MAX_MONTHS = 24;
     private static final Pattern BIZ_NO = Pattern.compile("^[0-9]{10}$");
@@ -120,6 +123,10 @@ public class PayPaymentDataService {
         for (Payment p : payments) {
             rows.add(row(p, maps, today));
         }
+        // 급여 밖 소득(#561): 수기 지급 원장은 유효한 승인본만 같은 지급 자료로 바꾼다.
+        for (Manual m : store.manualPayments(enterCd, basis, f, t, site)) {
+            rows.add(manualRow(m, maps, today));
+        }
         List<Issue> errors = new ArrayList<>();
         for (RunRef r : store.missingConfirm(enterCd, basis, f, t)) {
             errors.add(issue("MISSING_CONFIRM", r, "확정 단계인데 확정본(급여대장)이 없어요. 급여 차수에서 다시 확정해 주세요."));
@@ -147,25 +154,53 @@ public class PayPaymentDataService {
             reviews.add("확정본에 소득세·지방소득세 줄이 없어 세액을 확인해야 해요.");
         }
         // 지급자는 확정 당시 사업장과 지급일로 찾는다(현재 소속으로 다시 배정하지 않는다).
-        List<PayerMap> hit = maps.stream().filter(m -> m.siteCode().equals(p.siteCode()) && covers(m, p.payDate()))
-                .toList();
-        String error = null;
-        PayerMap m = null;
-        if (p.siteCode() == null) {
-            error = "확정본에 사업장이 없어요.";
-        } else if (hit.isEmpty()) {
-            error = "지급일에 맞는 지급자 매핑이 없어요(" + p.siteCode() + ").";
-        } else if (hit.size() > 1) {
-            error = "지급일에 지급자 매핑이 둘 이상이에요(" + p.siteCode() + ").";
-        } else {
-            m = hit.get(0);
-        }
+        List<PayerMap> hit = payers(maps, p.siteCode(), p.payDate());
+        String error = payerError(hit, p.siteCode(), "확정본에 사업장이 없어요.");
+        PayerMap m = error == null ? hit.get(0) : null;
         return new Row(p.runId(), p.confirmNo(), p.runKind(), p.runName(), p.calcMode(), p.stage(), p.empId(),
                 p.empNo(), p.empName(), p.siteCode(), p.siteName(), p.payMonth(), p.payDate(), paidDate, withholdDate,
                 null, INCOME_KIND, p.gross(), p.nontax(), p.taxable(), p.incomeTax(), p.localTax(),
                 m == null ? null : m.mapId(), m == null ? null : m.payerName(), m == null ? null : m.payerBizNo(),
                 m == null ? null : m.submitterName(), m == null ? null : m.submitterBizNo(),
                 m == null ? null : m.taxPlace(), List.copyOf(reviews), error);
+    }
+
+    /**
+     * 수기 원장 승인본 → 지급 자료(#561). 승인본은 지급 증빙을 보고 적은 것이라 지급일을 실제 지급일로 보고, 징수일은 승인본에
+     * 적은 값을 그대로 쓴다. 세액도 증빙대로 적은 값이라 미확인이 없다. 급여 차수와 섞이지 않게 runId = -entryId,
+     * confirmNo = 개정번호. 지급자는 급여와 같이 사업장 + 지급일로 찾는다.
+     */
+    private static Row manualRow(Manual x, List<PayerMap> maps, LocalDate today) {
+        List<String> reviews = new ArrayList<>();
+        if (x.payDate().isAfter(today)) {
+            reviews.add("지급일이 아직 오지 않은 승인본이에요. 실제 지급 여부를 확인해 주세요.");
+        }
+        List<PayerMap> hit = payers(maps, x.siteCode(), x.payDate());
+        String error = payerError(hit, x.siteCode(), "원장 건에 사업장이 없어요.");
+        PayerMap m = error == null ? hit.get(0) : null;
+        return new Row(-x.entryId(), x.revNo(), MANUAL_RUN_KIND, "수기 원장 " + x.entryNo(), null, "APPROVED",
+                x.empId(), x.empNo(), x.empName(), x.siteCode(), x.siteName(), x.payMonth(), x.payDate(), x.payDate(),
+                x.withholdDate(), null, x.incomeKind(), x.gross(), x.nontax(), x.taxable(), x.incomeTax(),
+                x.localTax(), m == null ? null : m.mapId(), m == null ? null : m.payerName(),
+                m == null ? null : m.payerBizNo(), m == null ? null : m.submitterName(),
+                m == null ? null : m.submitterBizNo(), m == null ? null : m.taxPlace(), List.copyOf(reviews), error);
+    }
+
+    private static List<PayerMap> payers(List<PayerMap> maps, String siteCode, LocalDate payDate) {
+        return maps.stream().filter(m -> m.siteCode().equals(siteCode) && covers(m, payDate)).toList();
+    }
+
+    private static String payerError(List<PayerMap> hit, String siteCode, String noSite) {
+        if (siteCode == null) {
+            return noSite;
+        }
+        if (hit.isEmpty()) {
+            return "지급일에 맞는 지급자 매핑이 없어요(" + siteCode + ").";
+        }
+        if (hit.size() > 1) {
+            return "지급일에 지급자 매핑이 둘 이상이에요(" + siteCode + ").";
+        }
+        return null;
     }
 
     private static boolean covers(PayerMap m, LocalDate d) {

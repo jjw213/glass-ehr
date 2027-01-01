@@ -91,6 +91,54 @@ class WithholdingReportServiceTest {
         return d.checks().stream().map(Check::code).toList();
     }
 
+    private static PayPaymentDataStore.Manual manual(long entryId, int rev, String kind, long emp, long gross,
+            long tax) {
+        return new PayPaymentDataStore.Manual(entryId, entryId, rev, kind, "202703", LocalDate.of(2027, 3, 28),
+                LocalDate.of(2027, 3, 28), emp, "E" + emp, "예시" + emp, "S01", "본사(예시)", gross, 0, gross, tax,
+                tax / 10);
+    }
+
+    private void manuals(List<PayPaymentDataStore.Manual> rows) {
+        when(payStore.manualPayments(eq("C001"), eq(Basis.PAY_DATE), anyString(), anyString(), eq("S01")))
+                .thenReturn(rows);
+    }
+
+    @Test
+    void 수기_원장_승인본은_소득_구분별_줄로_집계에_들어간다() {
+        manuals(List.of(manual(31, 1, "BUSINESS", 20, 1_000_000, 30_000), manual(32, 2, "DAILY", 21, 200_000, 0),
+                manual(33, 1, "BUSINESS", 8, 500_000, 15_000)));
+        Detail d = createMarch();
+
+        assertThat(d.lines()).extracting(WithholdingReportService.Line::incomeKind)
+                .containsExactly("BUSINESS", "DAILY", "EARNED");
+        WithholdingReportService.Line biz = d.lines().get(0);
+        assertThat(biz.sum().count()).isEqualTo(2);
+        assertThat(biz.sum().empCount()).isEqualTo(2);
+        assertThat(biz.sum().incomeTax()).isEqualTo(45_000);
+        assertThat(d.lines().get(2).sum().count()).isEqualTo(3); // 급여 줄은 그대로
+        assertThat(d.total().count()).isEqualTo(6);
+        assertThat(d.total().incomeTax()).isEqualTo(125_000);
+        assertThat(d.sources()).filteredOn(s -> s.runId() < 0).extracting(Src::incomeKind)
+                .containsExactlyInAnyOrder("BUSINESS", "DAILY", "BUSINESS");
+        assertThat(d.closable()).isTrue();
+        // 수기 원장 소득자도 조회 로그에 남긴다.
+        verify(logger).logEach(eq(user), eq(List.of(7L, 8L, 20L, 21L)), eq(PrivacyAccessLog.Item.PAY_INFO),
+                eq(PrivacyAccessLog.Action.VIEW), eq(PATH));
+    }
+
+    @Test
+    void 사본을_만든_뒤_수기_원장을_취소하거나_정정하면_차이로_잡는다() {
+        manuals(List.of(manual(31, 1, "BUSINESS", 20, 1_000_000, 30_000), manual(32, 1, "OTHER", 21, 300_000, 0)));
+        long id = createMarch().report().reportId();
+
+        // 31 취소(승인본 없음), 32 는 정정 승인으로 새 개정(entry 34)이 유효.
+        manuals(List.of(manual(34, 2, "OTHER", 21, 350_000, 0)));
+        Detail d = service.detail(user, id, PATH);
+        assertThat(d.diffs()).extracting(WithholdingReportService.Diff::kind)
+                .containsExactlyInAnyOrder("ADDED", "REMOVED", "REMOVED");
+        assertThat(d.closable()).isFalse();
+    }
+
     @Test
     void 무세액자를_포함하고_복수_차수는_건수와_실인원을_나눈다() {
         Detail d = createMarch();

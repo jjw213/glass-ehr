@@ -470,13 +470,14 @@ public class WithholdingReportService {
     private static List<Src> snapshot(List<Row> rows) {
         return rows.stream().map(r -> new Src(r.runId(), r.confirmNo(), r.empId(), r.empNo(), r.empName(),
                 r.payMonth(), r.payDate(), r.paidDate(), r.gross(), r.nontax(), r.taxable(), r.incomeTax(),
-                r.localTax())).toList();
+                r.localTax(), r.incomeKind())).toList();
     }
 
     /** 비교용으로 사본을 Row 모양으로(판정 정보 없이). */
     private static List<Row> toRows(List<Src> snap) {
         return snap.stream().map(s -> new Row(s.runId(), s.confirmNo(), null, null, null, null, s.empId(), s.empNo(),
-                s.empName(), null, null, s.payMonth(), s.payDate(), s.paidDate(), s.paidDate(), null, null, s.gross(),
+                s.empName(), null, null, s.payMonth(), s.payDate(), s.paidDate(), s.paidDate(), null, s.incomeKind(),
+                s.gross(),
                 s.nontax(), s.taxable(), s.incomeTax(), s.localTax(), null, null, null, null, null, null, List.of(),
                 null)).toList();
     }
@@ -497,7 +498,8 @@ public class WithholdingReportService {
             } else if (s.confirmNo() != r.confirmNo() || !Objects.equals(s.paidDate(), r.paidDate())
                     || !Objects.equals(s.payDate(), r.payDate()) || !Objects.equals(s.payMonth(), r.payMonth())
                     || s.gross() != r.gross() || s.nontax() != r.nontax() || s.taxable() != r.taxable()
-                    || !Objects.equals(s.incomeTax(), r.incomeTax()) || !Objects.equals(s.localTax(), r.localTax())) {
+                    || !Objects.equals(s.incomeTax(), r.incomeTax()) || !Objects.equals(s.localTax(), r.localTax())
+                    || !Objects.equals(s.incomeKind(), r.incomeKind())) {
                 out.add(new Diff("CHANGED", r.runId(), r.empId(), r.empNo(), r.empName(), s.confirmNo(), r.confirmNo(),
                         r.gross() - s.gross(), n(r.incomeTax()) - n(s.incomeTax()), n(r.localTax()) - n(s.localTax())));
             }
@@ -528,16 +530,18 @@ public class WithholdingReportService {
         return (v > 0 ? "+" : "") + String.format("%,d", v);
     }
 
+    /** 귀속월·지급월·소득 구분(급여 EARNED, 수기 원장 DAILY·BUSINESS·OTHER)별 줄. 소득 구분끼리 섞어 더하지 않는다. */
     static List<Line> lines(List<Src> snap) {
         Map<List<String>, List<Src>> groups = new TreeMap<>(Comparator.comparing((List<String> k) -> k.get(0))
-                .thenComparing(k -> k.get(1)));
+                .thenComparing(k -> k.get(1)).thenComparing(k -> k.get(2)));
         for (Src s : snap) {
             LocalDate d = s.paidDate() != null ? s.paidDate() : s.payDate();
             String paidMonth = d == null ? "" : YearMonth.from(d).format(YM);
-            groups.computeIfAbsent(List.of(s.payMonth(), paidMonth), k -> new ArrayList<>()).add(s);
+            String kind = s.incomeKind() == null ? PayPaymentDataService.INCOME_KIND : s.incomeKind();
+            groups.computeIfAbsent(List.of(s.payMonth(), paidMonth, kind), k -> new ArrayList<>()).add(s);
         }
-        return groups.entrySet().stream().map(e -> new Line(e.getKey().get(0), e.getKey().get(1),
-                PayPaymentDataService.INCOME_KIND, sum(e.getValue()))).toList();
+        return groups.entrySet().stream().map(e -> new Line(e.getKey().get(0), e.getKey().get(1), e.getKey().get(2),
+                sum(e.getValue()))).toList();
     }
 
     static Sum sum(List<Src> rows) {

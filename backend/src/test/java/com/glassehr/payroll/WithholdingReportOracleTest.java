@@ -46,9 +46,10 @@ class WithholdingReportOracleTest {
     void 조건부_갱신으로_오래된_화면과_동시_마감을_거부한다() {
         long id = store.insertReport(ENTER, "S01", "MONTHLY", "209903", "209903", 1, null, null, null, "it");
         store.replaceSources(ENTER, id, List.of(new Src(10, 1, 20, null, null, "209903", LocalDate.of(2099, 3, 25),
-                LocalDate.of(2099, 3, 25), 1_000, 0, 1_000, 0L, 0L), new Src(11, 1, 20, null, null, "209903",
-                LocalDate.of(2099, 3, 31), null, 500, 0, 500, null, null)));
+                LocalDate.of(2099, 3, 25), 1_000, 0, 1_000, 0L, 0L, "EARNED"), new Src(11, 1, 20, null, null, "209903",
+                LocalDate.of(2099, 3, 31), null, 500, 0, 500, null, null, "EARNED")));
         assertThat(store.sources(ENTER, id)).extracting(Src::incomeTax).containsExactly(0L, null);
+        assertThat(store.sources(ENTER, id)).extracting(Src::incomeKind).containsOnly("EARNED");
         assertThat(store.sources(OTHER, id)).isEmpty();
 
         assertThat(store.markClosed(ENTER, id, 0, "it")).isZero(); // 검증 전 마감 불가

@@ -45,14 +45,6 @@ public class WithholdingManualStore {
                 this::map, enterCd, Date.valueOf(from), Date.valueOf(to));
     }
 
-    /** 유효한 승인본(APPROVED)만. 공통 지급 자료로 변환할 대상. siteCode 가 null 이면 전체 사업장. */
-    public List<Entry> approved(String enterCd, LocalDate from, LocalDate to, String siteCode) {
-        String sql = "SELECT " + COLS + " WHERE m.enter_cd = ? AND m.status = 'APPROVED' AND m.pay_date BETWEEN ? AND ?"
-                + (siteCode == null ? "" : " AND m.site_code = ?") + " ORDER BY m.pay_date, m.entry_no";
-        return siteCode == null ? jdbc.query(sql, this::map, enterCd, Date.valueOf(from), Date.valueOf(to))
-                : jdbc.query(sql, this::map, enterCd, Date.valueOf(from), Date.valueOf(to), siteCode);
-    }
-
     public Entry find(String enterCd, long entryId) {
         List<Entry> l = jdbc.query("SELECT " + COLS + " WHERE m.enter_cd = ? AND m.entry_id = ?", this::map, enterCd,
                 entryId);

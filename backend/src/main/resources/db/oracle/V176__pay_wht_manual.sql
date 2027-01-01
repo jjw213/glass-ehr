@@ -63,3 +63,10 @@ CREATE TABLE pay_wht_manual (
 
 CREATE INDEX ix_pay_wht_manual_evidence ON pay_wht_manual (enter_cd, evidence_key);
 CREATE INDEX ix_pay_wht_manual_pay ON pay_wht_manual (enter_cd, pay_date);
+
+-- 원천세 신고서 사본(#555)에 소득 구분을 남긴다. 기존 사본은 모두 급여(EARNED)였다.
+-- 수기 원장 승인본은 run_id = -entry_id(음수), confirm_no = 개정번호로 사본에 넣어 급여 차수와 섞이지 않는다.
+ALTER TABLE pay_wht_report_src ADD (income_kind VARCHAR2(10 CHAR) DEFAULT 'EARNED' NOT NULL);
+ALTER TABLE pay_wht_report_src ADD CONSTRAINT ck_pay_wht_report_src_kind
+    CHECK (income_kind IN ('EARNED', 'DAILY', 'BUSINESS', 'OTHER')
+        AND ((income_kind = 'EARNED' AND run_id > 0) OR (income_kind <> 'EARNED' AND run_id < 0)));
