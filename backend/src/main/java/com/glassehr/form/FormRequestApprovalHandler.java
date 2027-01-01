@@ -24,14 +24,17 @@ public class FormRequestApprovalHandler implements ApprovalCompletionHandler {
 
     private final FormStore store;
     private final ApplicationEventPublisher events;
+    private final FormPayrollLinkService payroll;
     private final Clock clock;
 
     @Autowired
-    public FormRequestApprovalHandler(FormStore store, ApplicationEventPublisher events) {
-        this(store, events, Clock.system(ZoneId.of("Asia/Seoul")));
+    public FormRequestApprovalHandler(FormStore store, ApplicationEventPublisher events,
+            FormPayrollLinkService payroll) {
+        this(store, events, payroll, Clock.system(ZoneId.of("Asia/Seoul")));
     }
 
-    FormRequestApprovalHandler(FormStore store, ApplicationEventPublisher events, Clock clock) {
+    FormRequestApprovalHandler(FormStore store, ApplicationEventPublisher events, FormPayrollLinkService payroll, Clock clock) {
+        this.payroll = payroll;
         this.store = store;
         this.events = events;
         this.clock = clock;
@@ -70,9 +73,14 @@ public class FormRequestApprovalHandler implements ApprovalCompletionHandler {
 
     @Override
     public void onApproved(String enterCd, long requestRef) {
-        requireApproverChecks(enterCd, requestRef);
-        FormStore.Request r = decide(enterCd, requestRef, "APPROVED");
-        FormStore.Version v = version(enterCd, r);
+        // 제출 당시 버전과 신청자는 불변이다. 재암호화와 같이 고객사를 먼저 잠그고 확인 칸은 잠금 후 읽는다.
+        FormStore.Request submitted = store.request(enterCd, requestRef)
+                .orElseThrow(() -> new IllegalStateException("신청서가 없어요: " + requestRef));
+        FormStore.Version v = version(enterCd, submitted);
+        if (FormPayrollLink.ACCOUNT.equals(v.linkType())) {
+            payroll.lockAccountChange(enterCd, submitted.empId());
+        }
+        FormStore.Request r = decide(enterCd, requestRef, "APPROVED", v);
         FormStore.FormDef f = form(enterCd, r);
         events.publishEvent(new FormRequestApprovedEvent(enterCd, r.requestId(), f.formId(), f.formKey(),
                 v.versionId(), v.linkType(), r.empId(), FormSchema.valuesFromJson(r.valuesJson())));
@@ -80,22 +88,20 @@ public class FormRequestApprovalHandler implements ApprovalCompletionHandler {
 
     @Override
     public void onRejected(String enterCd, long requestRef) {
-        decide(enterCd, requestRef, "REJECTED");
+        decide(enterCd, requestRef, "REJECTED", null);
     }
 
     @Override
     public void onWithdrawn(String enterCd, long requestRef) {
-        decide(enterCd, requestRef, "WITHDRAWN");
+        decide(enterCd, requestRef, "WITHDRAWN", null);
     }
 
     /**
      * 필수 결재자 확인 칸(#294)이 체크되지 않았으면 최종 승인을 막는다(결재와 같은 트랜잭션이라 승인도 되돌려진다).
      */
-    private void requireApproverChecks(String enterCd, long requestRef) {
-        FormStore.Request r = store.lockRequest(enterCd, requestRef)
-                .orElseThrow(() -> new IllegalStateException("신청서가 없어요: " + requestRef));
+    private void requireApproverChecks(FormStore.Request r, FormStore.Version version) {
         Map<String, FormDtos.CheckMark> marks = FormDtos.checksFromJson(r.checksJson());
-        for (FormSchema.Field f : FormSchema.fieldsFromJson(version(enterCd, r).fieldsJson())) {
+        for (FormSchema.Field f : FormSchema.fieldsFromJson(version.fieldsJson())) {
             FormDtos.CheckMark m = marks.get(f.key());
             if (f.type() == FormSchema.FieldType.APPROVER_CHECK && f.required() && (m == null || !m.checked())) {
                 throw new ApprovalException(HttpStatus.BAD_REQUEST,
@@ -108,9 +114,12 @@ public class FormRequestApprovalHandler implements ApprovalCompletionHandler {
         return RequestDetail.of(form(enterCd, r), version(enterCd, r), r);
     }
 
-    private FormStore.Request decide(String enterCd, long id, String status) {
+    private FormStore.Request decide(String enterCd, long id, String status, FormStore.Version approvalVersion) {
         FormStore.Request r = store.lockRequest(enterCd, id)
                 .orElseThrow(() -> new IllegalStateException("신청서가 없어요: " + id));
+        if (approvalVersion != null) {
+            requireApproverChecks(r, approvalVersion);
+        }
         if (store.decide(enterCd, id, status, LocalDateTime.now(clock)) != 1) {
             throw new IllegalStateException("진행 중인 신청서가 아니에요: " + id);
         }

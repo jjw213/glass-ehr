@@ -108,7 +108,8 @@ function FieldInput({ field, required, value, onChange, choices, disabled, emplo
       );
       break;
     default:
-      control = <input {...common} type="text" maxLength={field.maxLength ?? 200} value={str} onChange={(e) => onChange(e.target.value)} />;
+      control = <input {...common} type="text" autoComplete={field.key === 'accountNo' ? 'off' : undefined}
+        inputMode={field.key === 'accountNo' ? 'numeric' : undefined} maxLength={field.maxLength ?? 200} value={str} onChange={(e) => onChange(e.target.value)} />;
   }
   return <label className="field" htmlFor={id}>{label}{control}</label>;
 }
