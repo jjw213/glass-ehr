@@ -5,6 +5,7 @@ import com.glassehr.auth.BlockedDuringSupport;
 import com.glassehr.auth.Permission;
 import com.glassehr.auth.PrivacyAccessLog;
 import com.glassehr.auth.PrivacyAccessLogger;
+import com.glassehr.auth.ReadOnlyQuery;
 import com.glassehr.auth.RequiresModule;
 import com.glassehr.auth.RequiresPermission;
 import com.glassehr.auth.Screen;
@@ -65,7 +66,7 @@ public class PaySalaryTableController {
     }
 
     @RequiresPermission(Permission.PAYROLL_CLOSE)
-    @Screen(value = "payEmpInfo", action = ScreenAction.WRITE)
+    @ReadOnlyQuery
     @PostMapping("/preview")
     public ResponseEntity<Preview> preview(@RequestBody VersionRequest req, AuthUser user, HttpServletRequest http) {
         Preview p = service.preview(user, req);

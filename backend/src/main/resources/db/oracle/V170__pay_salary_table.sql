@@ -39,6 +39,8 @@ CREATE TABLE pay_salary_table_amount (
         CONSTRAINT ck_pay_salary_amt_amount CHECK (amount >= 0),
 
     CONSTRAINT pk_pay_salary_table_amount PRIMARY KEY (enter_cd, table_id, job_grade_code, step),
+    CONSTRAINT ck_pay_salary_amt_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_salary_amt_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_salary_amt_table FOREIGN KEY (enter_cd, table_id)
         REFERENCES pay_salary_table (enter_cd, table_id) ON DELETE CASCADE
 );
