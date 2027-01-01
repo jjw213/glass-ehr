@@ -93,6 +93,19 @@ class PayLeaveRateTest {
     }
 
     @Test
+    void 일할하지_않는_계산식도_해당_항목의_휴직_지급률을_월_금액에_한번만_적용한다() {
+        Item extra = new Item("EXTRA", "추가수당", CalcMethod.FORMULA, "300000", null, false, "TAXABLE", null, false);
+        Item linked = new Item("LINKED", "연동수당", CalcMethod.FORMULA, "ITEM_BASE", null, false, "TAXABLE", null, false);
+        Proration pr = Proration.calendarDays(JUNE, null, null, 0, 10)
+                .withLeaveRates(List.of(rate("EXTRA", "50", 10, false), rate("LINKED", "50", 10, false)));
+
+        Result result = calc(pr, BASE, extra, linked);
+        assertThat(line(result, "EXTRA").amount()).isEqualTo(250_000);
+        assertThat(line(result, "EXTRA").basis()).contains("25/30일", "휴직 지급률 병가휴직 10일 × 50%");
+        assertThat(line(result, "LINKED").amount()).isEqualTo(2_500_000);
+    }
+
+    @Test
     void 무급_육아휴직일은_0에서_지급률만큼만_더한다() {
         // #494: 육아휴직 10일 무급 → 20/30. 회사 정책 30% → 20 + 3 = 23일. 200,000 × 23/30 = 153,333.33… → 153,333
         Proration pr = Proration.calendarDays(JUNE, null, null, 10, 0)

@@ -625,17 +625,18 @@ final class PayCalcEngine {
 
         /**
          * 식 항목. ITEM_ 참조는 두 경로로 읽는다: 일할 전 월 금액(fullAmount)으로 낸 값이 이 항목의 월 금액(통상임금 합산용)이고,
-         * 입퇴사 일할 또는 무급 휴직이 있으면 월 금액에 항목별 비율을 한 번만 곱한다. 그 밖에는 참조 항목의 실제 지급액(Line)으로
+         * 입퇴사 일할, 무급 휴직 또는 해당 항목의 휴직 지급률이 있으면 월 금액에 항목별 비율을 한 번만 곱한다. 그 밖에는 참조 항목의 실제 지급액(Line)으로
          * 지급액을 낸다. 이미 일할된 지급액을 읽고 다시 일할하면 비율이 두 번 적용된다(이슈 #417 리뷰).
          */
         private void formula(Item it, Formula f) {
             warnExcluded(it.code(), f, decisions, warnings);
-            boolean partial = emp.proration().partial();
+            Proration pr = emp.proration();
+            boolean useMonthly = it.prorate() || pr.unpaidDays() > 0 || !pr.partial() || !pr.ratesFor(it.code()).isEmpty();
             FormulaResult full;
             FormulaResult r;
             try {
                 full = f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider(true))));
-                r = it.prorate() || emp.proration().unpaidDays() > 0 || !partial ? full
+                r = useMonthly ? full
                         : f.evaluate(FormulaVariables.of(List.of(payrollProvider(), inputProvider(), itemProvider(false))));
             } catch (FormulaException e) {
                 String code = e.code() == FormulaException.Code.VARIABLE_UNAVAILABLE ? "SOURCE_MISSING" : "FORMULA_FAILED";
@@ -658,7 +659,7 @@ final class PayCalcEngine {
                 basis.append(')');
             }
             // 식 결과는 원 정수로 검사됨(Formula: 원 단위 처리는 식에 floor·round 로 명시, 공통 2.3).
-            if (r == full) {
+            if (useMonthly) {
                 prorated(it, full.value(), null, basis.toString(), ids);
             } else {
                 fullAmount.put(it.code(), full.value());
