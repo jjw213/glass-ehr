@@ -49,6 +49,8 @@ class CodeReferencesSchemaScriptTest {
             "cost_center.cc_code", "org_dept_hist.site_code", "org_dept_hist.cost_center_code",
             // 상여 지급 규칙(V150): 급여항목 pay_item 코드
             "pay_bonus_rule.item_code",
+            // 휴직 종류별 급여 지급률(V172, #571): 급여항목 pay_item 코드
+            "pay_leave_rate.item_code",
             // 급여 계산 결과(V135, #417): 급여항목 pay_item 코드와 계산 경고 종류(코드 상수)
             "pay_result_item.item_code", "pay_result_warning.item_code", "pay_result_warning.warn_code",
             // 급여 계산 공제 항목 결과(V151): 급여항목 pay_item 코드
