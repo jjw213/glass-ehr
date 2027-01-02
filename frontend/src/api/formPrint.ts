@@ -1,7 +1,7 @@
 /**
  * 원천세·간이지급명세서 서식 출력·출력 이력·접수 근거 API (#557). 백엔드: FormPrintService
  * (`/api/withholding-tax/reports/{id}/forms|print|receipt`, `/api/simple-pay-stmt/statements/{id}/forms|print|receipt`).
- * 내부 검토본(REVIEW)은 가림·제출 불가 표시. 공식 인쇄본(OFFICIAL)은 승인된 판본 + 마감본에서만(지금은 승인 판본 없음).
+ * 내부 검토본(REVIEW)은 가림·제출 불가 표시. 공식 인쇄본(OFFICIAL)은 승인된 판본 + 마감본에서만.
  * 출력물은 응답으로만 받고 서버에 파일로 남지 않는다. 홈택스 접수번호·접수일은 사람이 입력한다. 법인은 세션에서만.
  */
 import { call } from './http';
@@ -39,7 +39,7 @@ export const formPrintApi = (kind: FormDocKind): FormPrintApi => {
   const b = BASE[kind];
   return {
     forms: (id) => call('GET', `${b}/${id}/forms`),
-    print: (id, purpose) => downloadPost(`${b}/${id}/print`, { purpose }, `${kind.toLowerCase()}-${id}-review.pdf`),
+    print: (id, purpose) => downloadPost(`${b}/${id}/print`, { purpose }, `${kind.toLowerCase()}-${id}-${purpose.toLowerCase()}.pdf`),
     saveReceipt: (id, r) => call('PUT', `${b}/${id}/receipt`, { receiptNo: r.receiptNo.trim(), receiptDate: r.receiptDate, note: r.note.trim() || null }),
     deleteReceipt: (id) => call('DELETE', `${b}/${id}/receipt`),
   };

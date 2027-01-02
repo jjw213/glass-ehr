@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Actions, Badge, DateField } from '../components/ui';
 import { saveFile, type DownloadedFile } from '../api/employeeImport';
-import { PURPOSE_LABEL, validateReceipt, type FormPrintApi, type Forms, type ReceiptSave } from '../api/formPrint';
+import { PURPOSE_LABEL, validateReceipt, type FormPrintApi, type PrintPurpose, type Forms, type ReceiptSave } from '../api/formPrint';
 
 /**
  * 원천세 신고서·간이지급명세서 상세의 '출력' 탭 (#557, docs/withholding-design.md 3장 버전과 출력).
- * 내부 검토본(이름 가림·제출 불가)은 언제든, 공식 인쇄본은 승인된 판본 + 마감본에서만 — 지금은 승인 판본이 없어 이유를 보이고 막는다.
+ * 내부 검토본(이름 가림·제출 불가)은 언제든, 공식 인쇄본은 승인된 판본 + 마감본에서만 — 필수 자료가 없으면 이유를 보이고 막는다.
  * 출력·재출력 이력(버전·용도·판본·작업자·시각·성공)과 사람이 입력하는 홈택스 접수 근거를 함께 보인다.
  */
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -28,11 +28,11 @@ export function FormPrintPanel({ api, id, closed, canWrite, canDelete, toast, sa
     return () => { alive = false; };
   }, [api, id, reload]);
 
-  const printReview = async () => {
+  const print = async (purpose: PrintPurpose) => {
     setBusy(true);
     try {
-      save(await api.print(id, 'REVIEW'));
-      toast('내부 검토본을 내려받았어요');
+      save(await api.print(id, purpose));
+      toast(`${PURPOSE_LABEL[purpose]}을 내려받았어요`);
     } catch (e) {
       toast(errText(e, '출력하지 못했어요'));
     } finally {
@@ -73,8 +73,8 @@ export function FormPrintPanel({ api, id, closed, canWrite, canDelete, toast, sa
   return (
     <div className="section-stack">
       <Actions primary={<button type="button" className="btn btn--primary" disabled={busy || !f.officialAllowed}
-        title={f.officialBlockReason ?? undefined}>공식 인쇄본</button>}>
-        <button type="button" className="glass pill" disabled={busy} onClick={() => void printReview()}>내부 검토본 내려받기</button>
+        onClick={() => void print('OFFICIAL')} title={f.officialBlockReason ?? undefined}>공식 인쇄본</button>}>
+        <button type="button" className="glass pill" disabled={busy} onClick={() => void print('REVIEW')}>내부 검토본 내려받기</button>
       </Actions>
       <ul className="notice-list" aria-label="출력 판본">
         {f.editions.map((e) => (

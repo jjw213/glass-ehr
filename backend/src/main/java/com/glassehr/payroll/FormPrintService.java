@@ -10,11 +10,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,7 +50,13 @@ public class FormPrintService {
     private final DocPdfRenderer pdf;
     private final Clock clock;
 
+    @Autowired
     public FormPrintService(FormPrintStore store, WithholdingReportService whtService, WithholdingReportStore whtStore,
+            SimplePayStmtService spsService, SimplePayStmtStore spsStore, DocPdfRenderer pdf) {
+        this(store, whtService, whtStore, spsService, spsStore, pdf, Clock.system(ZoneId.of("Asia/Seoul")));
+    }
+
+    FormPrintService(FormPrintStore store, WithholdingReportService whtService, WithholdingReportStore whtStore,
             SimplePayStmtService spsService, SimplePayStmtStore spsStore, DocPdfRenderer pdf, Clock clock) {
         this.store = store;
         this.whtService = whtService;
@@ -78,7 +86,8 @@ public class FormPrintService {
     public record Printed(String fileName, byte[] content, boolean reprint) {
     }
 
-    private record Doc(String kind, long id, int versionNo, String status, String periodFrom, String periodTo) {
+    private record Doc(String kind, long id, int versionNo, String status, String periodFrom, String periodTo,
+            FormPrintStore.Withholder withholder) {
         FormEdition official() {
             return FormEdition.officialFor(kind, periodFrom, periodTo);
         }
@@ -221,24 +230,57 @@ public class FormPrintService {
             // 사원 원본에 내·외국인·거주자 구분이 없고, 제출용 복호화 절차(docs/rrn-design.md)가 없어 지어내지 않는다.
             return SPS_DATA_MISSING;
         }
+        if (d.withholder() == null) {
+            return "원천징수의무자 기본사항(H1~H8)이 확인되지 않아 공식 인쇄본을 만들 수 없어요.";
+        }
+        return null;
+    }
+
+    private Long receiptedAncestor(String enterCd, WithholdingReportStore.Header report) {
+        Set<Long> seen = new HashSet<>();
+        seen.add(report.reportId());
+        Long id = report.parentId();
+        while (id != null) {
+            if (!seen.add(id)) {
+                throw new OfficialBlocked("신고서 이전 버전 연결이 순환해요.");
+            }
+            if (store.receipt(enterCd, WHT, id).isPresent()) {
+                return id;
+            }
+            var parent = whtStore.header(enterCd, id);
+            if (parent == null) {
+                throw new OfficialBlocked("신고서 이전 버전을 확인할 수 없어요.");
+            }
+            id = parent.parentId();
+        }
         return null;
     }
 
     /**
      * 원천세 공식 인쇄본 본문(별지 제21호서식 칸 값). 원본은 정기 급여(근로소득 간이세액 A01)뿐이라,
      * 서식 칸으로 가를 근거가 없는 자료가 있으면 지어내지 않고 막는다.
-     * 수정신고: 이전 버전이 접수 근거(홈택스 접수)가 있는 마감본이면 이 버전은 수정신고서다 — 수정 전(상단 빨강)·수정 후(하단 검정).
+     * 수정신고: 가장 가까운 홈택스 접수본을 수정 전 기준으로 쓴다 — 수정 전(상단 빨강)·수정 후(하단 검정).
      */
     private String whtOfficialBody(AuthUser user, Doc d, FormEdition edition, String path) {
         WithholdingReportService.Detail x = whtService.detail(user, d.id(), path);
-        Long parentId = x.report().parentId();
-        boolean correction = parentId != null && store.receipt(user.enterCd(), WHT, parentId).isPresent();
+        Long parentId = receiptedAncestor(user.enterCd(), x.report());
+        boolean correction = parentId != null;
         Map<String, String> after = Form21Cells.cells(whtInput(user.enterCd(), x, correction));
         StringBuilder b = new StringBuilder();
         var h = x.report();
         b.append("<h3>").append(esc(edition.title)).append(" · ").append(esc(edition.revision)).append("</h3><p>사업장 ")
                 .append(esc(h.siteName())).append(" · ").append(period(h.periodFrom(), h.periodTo())).append(" · ")
                 .append(h.versionNo()).append("번째 버전</p>");
+        var w = d.withholder();
+        // 소득세법 시행규칙 별지 제21호서식 본표 H1~H8 (승인 자료 form21_20260522_fields.csv).
+        b.append("<table border=\"1\"><tr><th>법인명(상호)</th><td>").append(esc(w.company()))
+                .append("</td><th>대표자(성명)</th><td>").append(esc(w.representative()))
+                .append("</td></tr><tr><th>일괄납부여부</th><td>").append(w.collective() ? "여" : "부")
+                .append("</td><th>사업자단위과세여부</th><td>").append(w.businessUnit() ? "여" : "부")
+                .append("</td></tr><tr><th>사업자(주민)등록번호</th><td>").append(esc(w.businessNo()))
+                .append("</td><th>사업장소재지</th><td>").append(esc(w.address()))
+                .append("</td></tr><tr><th>전화번호</th><td>").append(esc(w.phone()))
+                .append("</td><th>전자우편주소</th><td>").append(esc(w.email())).append("</td></tr></table>");
         if (correction) {
             Map<String, String> before = Form21Cells.cells(
                     whtInput(user.enterCd(), whtService.detail(user, parentId, path), true));
@@ -299,14 +341,32 @@ public class FormPrintService {
         if (caption != null) {
             b.append("<h4 style=\"color:").append(color).append("\">").append(caption).append("</h4>");
         }
-        b.append("<table border=\"1\" style=\"color:").append(color).append("\"><tr><th>칸</th><th>항목</th><th>값</th></tr>");
-        cells.forEach((code, v) -> {
-            if (!v.isEmpty()) {
-                b.append("<tr><td>").append(esc(code)).append("</td><td>").append(esc(Form21Cells.label(code)))
-                        .append("</td><td style=\"text-align:right\">").append(esc(v)).append("</td></tr>");
+        b.append("<table border='1' style='color:").append(color).append(";font-size:8pt'><tr>");
+        for (String code : List.of("01.1", "01.2", "01.3", "01.4", "02", "03")) {
+            if (cells.containsKey(code)) {
+                b.append("<th colspan='3'>").append(Form21Cells.label(code)).append(" ").append(esc(cells.get(code)))
+                        .append("</th>");
             }
-        });
+        }
+        b.append("</tr><tr><th>소득 구분</th>");
+        var columns = Form21Cells.COL_NAMES.keySet().stream().sorted().toList();
+        for (String col : columns) {
+            b.append("<th>").append(Form21Cells.COL_NAMES.get(col)).append("</th>");
+        }
+        b.append("</tr>");
+        for (String row : Form21Cells.ROW_NAMES.keySet().stream().sorted().toList()) {
+            b.append("<tr><th>").append(Form21Cells.ROW_NAMES.get(row)).append(" ").append(row).append("</th>");
+            for (String col : columns) {
+                String code = row + "." + col;
+                b.append("<td title='").append(Form21Cells.label(code)).append("' style='text-align:right'>")
+                        .append(esc(cells.get(code))).append("</td>");
+            }
+            b.append("</tr>");
+        }
         b.append("</table>");
+        if (cells.containsKey("15")) {
+            b.append("<p>⑮ 일반환급 ").append(esc(cells.get("15"))).append("</p>");
+        }
     }
 
     private static EditionView view(FormEdition e, String purpose) {
@@ -319,14 +379,15 @@ public class FormPrintService {
             if (h == null) {
                 throw PayrollInputException.notFound("신고서를 찾을 수 없어요.");
             }
-            return new Doc(kind, docId, h.versionNo(), h.status(), h.periodFrom(), h.periodTo());
+            return new Doc(kind, docId, h.versionNo(), h.status(), h.periodFrom(), h.periodTo(),
+                    CLOSED.equals(h.status()) ? store.withholder(enterCd, h.siteCode()).orElse(null) : null);
         }
         if (SPS.equals(kind)) {
             SimplePayStmtStore.Header h = spsStore.header(enterCd, docId);
             if (h == null) {
                 throw PayrollInputException.notFound("명세서를 찾을 수 없어요.");
             }
-            return new Doc(kind, docId, h.versionNo(), h.status(), h.periodFrom(), h.periodTo());
+            return new Doc(kind, docId, h.versionNo(), h.status(), h.periodFrom(), h.periodTo(), null);
         }
         throw new IllegalArgumentException(kind);
     }
@@ -369,7 +430,7 @@ public class FormPrintService {
                     .append(td(r.source().incomeTax())).append(td(r.source().localTax()))
                     .append("</tr><tr><td>원본 밖 조정</td><td></td>").append(td(r.adjIncomeTax()))
                     .append(td(r.adjLocalTax())).append("</tr></table>");
-            checks(b, x.checks().stream().map(c -> c.level() + " " + c.message()).toList());
+            checks(b, x.checks().stream().map(c -> c.level() + " " + c.reviewMessage()).toList());
         } else {
             SimplePayStmtService.Detail x = spsService.detail(user, d.id(), path);
             var h = x.stmt();
@@ -388,7 +449,7 @@ public class FormPrintService {
             b.append("<tr><th colspan=\"3\">합계(").append(t.empCount()).append("명)</th><td>").append(t.count())
                     .append("</td>").append(td(t.gross())).append(td(t.nontax())).append(td(t.taxable()))
                     .append("</tr></table>");
-            checks(b, x.checks().stream().map(c -> c.level() + " " + c.message()).toList());
+            checks(b, x.checks().stream().map(c -> c.level() + " " + c.reviewMessage()).toList());
         }
         return b.toString();
     }

@@ -84,6 +84,73 @@ class FormPrintServiceTest {
         when(spsService.detail(any(), eq(h.stmtId()), anyString())).thenReturn(spsDetail(h, gross));
     }
 
+    @Test void 스프링은_별도_Clock_빈_없이_출력_서비스를_생성한다() {
+        try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+            context.registerBean(FormPrintStore.class, () -> store);
+            context.registerBean(WithholdingReportService.class, () -> whtService);
+            context.registerBean(WithholdingReportStore.class, () -> whtStore);
+            context.registerBean(SimplePayStmtService.class, () -> spsService);
+            context.registerBean(SimplePayStmtStore.class, () -> spsStore);
+            context.registerBean(DocPdfRenderer.class, () -> pdf);
+            context.register(FormPrintService.class);
+            context.refresh();
+            assertThat(context.getBean(FormPrintService.class)).isNotNull();
+        }
+    }
+
+    @Test void 원천세_사원_오류는_화면_응답을_유지하고_검토본에서만_이름을_가린다() {
+        var check = new WithholdingReportService.Check("ERROR", "ROW_ERROR", "(E0007) 지급일 누락", 1L, 7L, "가상인");
+        com.fasterxml.jackson.databind.JsonNode json = new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(check);
+        assertThat(json.get("message").asText()).isEqualTo("가상인(E0007) 지급일 누락");
+        assertThat(json.has("empName")).isFalse();
+        assertThat(check.reviewMessage()).isEqualTo("가**(E0007) 지급일 누락");
+    }
+
+    @Test void 검토본의_검증_결과는_소득자_목록에_없는_이름도_가린다() {
+        var h = sps(1, "202701", "202701", "DRAFT");
+        var d = spsDetail(h, 1);
+        var checks = List.of(
+                new SimplePayStmtService.Check("ERROR", "ID_MISSING", "(E0007) 식별정보 누락", null, 7L, "홍길동"),
+                new SimplePayStmtService.Check("ERROR", "WHT_GAP", "(E0008) 차이 <확인>", 2L, 8L, "가상인"));
+        assertThat(checks.get(0).message()).startsWith("홍길동(E0007)");
+        when(spsStore.header("C001", 1L)).thenReturn(h);
+        when(spsService.detail(user, 1L, PATH)).thenReturn(new SimplePayStmtService.Detail(h, d.submitterName(),
+                d.deadline(), d.earners(), d.total(), d.sources(), d.gaps(), d.linked(), d.parentDiffs(),
+                d.liveDiffs(), d.acks(), checks, false, true, false));
+        service.print(user, "SPS", 1, new FormPrintService.PrintReq("REVIEW"), PATH);
+        var body = ArgumentCaptor.forClass(String.class);
+        verify(pdf).render(anyString(), body.capture());
+        assertThat(body.getValue()).contains("홍**(E0007) 식별정보 누락", "가**(E0008) 차이 &lt;확인&gt;")
+                .doesNotContain("홍길동", "가상인");
+    }
+
+    @Test void 원천징수의무자_기본사항이_없으면_공식본을_차단하고_실패를_기록한다() {
+        store.withholder = new FormPrintStore(null).withholder("C001", "S01");
+        when(whtStore.header("C001", 5L)).thenReturn(wht(5, "CLOSED"));
+        assertThat(service.forms(user, "WHT", 5).officialAllowed()).isFalse();
+        assertThatThrownBy(() -> service.print(user, "WHT", 5, new FormPrintService.PrintReq("OFFICIAL"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("H1~H8");
+        verify(pdf, never()).render(anyString(), anyString());
+        assertThat(store.logs).singleElement().satisfies(log -> assertThat(log.success()).isFalse());
+    }
+
+    @Test void 미접수_마감본을_건너뛰어_가장_가까운_접수본과_비교한다() {
+        var third = new WithholdingReportStore.Header(3, "S01", "본사", "MONTHLY", "202612", "202612", 3, 2L,
+                "CLOSED", "정정", null, 0, "pay1", LocalDateTime.now(), null, null, "pay1", LocalDateTime.now());
+        var second = new WithholdingReportStore.Header(2, "S01", "본사", "MONTHLY", "202612", "202612", 2, 1L,
+                "CLOSED", "정정", null, 0, "pay1", LocalDateTime.now(), null, null, "pay1", LocalDateTime.now());
+        when(whtStore.header("C001", 3L)).thenReturn(third);
+        when(whtStore.header("C001", 2L)).thenReturn(second);
+        when(whtService.detail(user, 3L, PATH)).thenReturn(whtOfficialDetail(third, 125_000));
+        when(whtService.detail(user, 1L, PATH)).thenReturn(whtOfficialDetail(wht(1, "CLOSED"), 120_000));
+        store.saveReceipt("C001", "WHT", 1L, "R-1", LocalDate.now(CLOCK), null, "pay1");
+        service.print(user, "WHT", 3, new FormPrintService.PrintReq("OFFICIAL"), PATH);
+        var body = ArgumentCaptor.forClass(String.class);
+        verify(pdf).render(anyString(), body.capture());
+        assertThat(body.getValue()).containsSubsequence("수정 전", "① 수정", "120000", "수정 후", "125000");
+        verify(whtService, never()).detail(user, 2L, PATH);
+    }
+
     @Test void 내부_검토본은_이름을_가리고_제출_불가를_찍으며_조회_로그가_남는_상세를_거친다() {
         givenSps(sps(1, "202701", "202701", "DRAFT"), 3_000_000);
         var p = service.print(user, "SPS", 1, new FormPrintService.PrintReq("REVIEW"), PATH);
@@ -160,6 +227,8 @@ class FormPrintServiceTest {
         assertThat(body.getValue()).contains("별지 제21호서식", "2026.5.22. 개정본", "① 매월", "2026-12",
                 "간이세액 ④ 인원", "5000000", "120000", "총합계 ⑩ 납부 소득세 등(가산세 포함)")
                 .doesNotContain("홍길동", "내부 검토용");
+        assertThat(body.getValue()).contains("가상법인", "가상대표", "일괄납부여부", "사업자단위과세여부", "0000000000",
+                "가상주소", "가상전화", "test@example.invalid").doesNotContain("<th>칸</th>");
         verify(whtService, times(2)).detail(user, 5L, PATH); // 조회 로그는 상세 조회가 남긴다
         assertThat(p1.fileName()).isEqualTo("withholding-report-5-v1-official.pdf");
         assertThat(p1.reprint()).isFalse();
@@ -340,6 +409,13 @@ class FormPrintServiceTest {
         final List<Print> prints = new ArrayList<>();
         final List<Log> logs = new ArrayList<>();
         final Map<String, Receipt> receipts = new java.util.HashMap<>();
+
+        Optional<Withholder> withholder = Optional.of(new Withholder("가상법인", "가상대표", false, true,
+                "0000000000", "가상주소", "가상전화", "test@example.invalid"));
+
+        @Override public Optional<Withholder> withholder(String enterCd, String siteCode) {
+            return withholder;
+        }
 
         FakeStore() {
             super(null);

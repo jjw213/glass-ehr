@@ -40,9 +40,9 @@ describe('FormPrintPanel (#557)', () => {
   let root: Root;
   beforeEach(() => { host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
-  const show = async (api: FormPrintApi, p: { closed?: boolean; canWrite?: boolean; canDelete?: boolean; save?: () => void } = {}) => {
+  const show = async (api: FormPrintApi, p: { closed?: boolean; canWrite?: boolean; canDelete?: boolean; toast?: (text: string) => void; save?: () => void } = {}) => {
     act(() => root.render(<FormPrintPanel api={api} id={1} closed={p.closed ?? true} canWrite={p.canWrite ?? true}
-      canDelete={p.canDelete ?? true} toast={() => {}} save={p.save} today="2027-01-02" />));
+      canDelete={p.canDelete ?? true} toast={p.toast ?? (() => {})} save={p.save} today="2027-01-02" />));
     await flush();
   };
 
@@ -55,6 +55,24 @@ describe('FormPrintPanel (#557)', () => {
     expect(log.textContent).toContain('실패');
     expect(log.textContent).toContain('판본 미확보');
     expect(log.textContent).toContain('2027-01-02 10:00');
+  });
+
+  it('공식본은 성공 시 파일을 저장하고 실패 시 오류를 알리며 매번 이력을 다시 읽는다', async () => {
+    const api = mkApi(forms({ docKind: 'WHT', officialAllowed: true, officialBlockReason: null }));
+    const save = vi.fn();
+    const toast = vi.fn();
+    const file = { blob: new Blob(['x']), filename: 'withholding-report-1-v2-official.pdf' };
+    api.print.mockResolvedValueOnce(file).mockRejectedValueOnce(new Error('기본사항 누락'));
+    await show(api, { save, toast });
+    await act(async () => { button(host, '공식 인쇄본')!.click(); });
+    expect(api.print).toHaveBeenCalledWith(1, 'OFFICIAL');
+    expect(save).toHaveBeenCalledWith(file);
+    expect(toast).toHaveBeenCalledWith('공식 인쇄본을 내려받았어요');
+    expect(api.forms).toHaveBeenCalledTimes(2);
+    await act(async () => { button(host, '공식 인쇄본')!.click(); });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith('기본사항 누락');
+    expect(api.forms).toHaveBeenCalledTimes(3);
   });
 
   it('내부 검토본을 내려받으면 파일을 저장하고 이력을 다시 읽는다', async () => {

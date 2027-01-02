@@ -106,10 +106,10 @@ final class Form21Cells {
         return c;
     }
 
-    private static final Map<String, String> ROW_NAMES = Map.of("A01", "간이세액", "A02", "중도퇴사", "A03", "일용근로",
+    static final Map<String, String> ROW_NAMES = Map.of("A01", "간이세액", "A02", "중도퇴사", "A03", "일용근로",
             "A04", "연말정산 합계", "A05", "연말정산 분납신청", "A06", "연말정산 납부금액", "A10", "근로소득 가감계",
             "A90", "수정신고(세액)", "A99", "총합계");
-    private static final Map<String, String> COL_NAMES = Map.of("04", "④ 인원", "05", "⑤ 총지급액", "06", "⑥ 소득세 등",
+    static final Map<String, String> COL_NAMES = Map.of("04", "④ 인원", "05", "⑤ 총지급액", "06", "⑥ 소득세 등",
             "07", "⑦ 농어촌특별세", "08", "⑧ 가산세", "09", "⑨ 당월조정환급세액", "10", "⑩ 납부 소득세 등(가산세 포함)",
             "11", "⑪ 납부 농어촌특별세");
     private static final Map<String, String> NAMES = Map.of("01.1", "① 매월", "01.2", "① 반기", "01.3", "① 수정",

@@ -26,6 +26,16 @@ public class FormPrintStore {
             LocalDateTime createdAt, String updatedBy, LocalDateTime updatedAt) {
     }
 
+    /** 별지 제21호서식 H1~H8. 사업장별로 확인된 기본사항 한 벌만 사용한다. */
+    public record Withholder(String company, String representative, boolean collective, boolean businessUnit,
+            String businessNo, String address, String phone, String email) {
+    }
+
+    public Optional<Withholder> withholder(String enterCd, String siteCode) {
+        // V031 enter_company의 법인명·사업자번호만으로는 사업장 대표자, 납부·과세 구분, 소재지와 연락처를 알 수 없다.
+        return Optional.empty();
+    }
+
     /** 같은 입력으로 만든 작성본 번호(없으면 빈 값). */
     public Optional<Long> findPrint(String enterCd, String docKind, long docId, String purpose, String edition,
             String inputHash) {
