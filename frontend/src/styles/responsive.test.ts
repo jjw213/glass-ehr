@@ -42,6 +42,17 @@ describe('휴대폰 반응형 틀 (#260)', () => {
     expect(phone).toContain('.seg { max-width: 100%; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }');
   });
 
+  it('일반 탭은 가장 긴 이름에 맞춘 균등 열을 스크롤하고 scroll 탭은 내용 폭을 쓴다', () => {
+    expect(phone).toMatch(/\.seg:not\(\.seg--scroll\) > \.seg__options \{\s*display: grid; grid-template-columns: inherit; gap: inherit; flex: 1 0 max-content;/);
+  });
+
+  it('탭은 줄바꿈·말줄임 없이, 남으면 나눠 채우고 모자라면 좌우로 끌어서 본다(2027-01-02)', () => {
+    expect(css).toContain('.seg button { white-space: nowrap; }');
+    expect(phone).toMatch(/\.seg \{ display: inline-flex; max-width: 100%; overflow-x: auto;/);
+    expect(phone).toContain('.seg button, .seg--sm button { flex: 1 0 auto;');
+    expect(phone).not.toMatch(/\.seg[^{]*\{[^}]*text-overflow: ellipsis/);
+  });
+
   it('카드·화면 머리: 넘치면 오른쪽 버튼을 아래 줄로', () => {
     expect(phone).toContain('.card-head { flex-wrap: wrap; }');
     expect(phone).toContain('.page-head > div:first-child { flex: 1 1 100%; min-width: 0; }');
