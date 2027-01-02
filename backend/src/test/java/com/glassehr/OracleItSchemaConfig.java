@@ -1119,6 +1119,9 @@ public class OracleItSchemaConfig {
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'YE_TARGET'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V178__ye_settlement_base.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'YE_DEDUCTION'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V180__ye_deduction_data.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

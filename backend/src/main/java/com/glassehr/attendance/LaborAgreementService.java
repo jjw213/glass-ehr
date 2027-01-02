@@ -35,12 +35,12 @@ public class LaborAgreementService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
     /** 받는 첨부 형식. 올린 쪽이 보낸 Content-Type 은 믿지 않고 파일 앞부분(매직 바이트)으로 판정한다. */
-    enum FileKind {
+    public enum FileKind {
         PDF("application/pdf", new byte[] {'%', 'P', 'D', 'F', '-'}),
         PNG("image/png", new byte[] {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}),
         JPEG("image/jpeg", new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF});
 
-        final String contentType;
+        public final String contentType;
         private final byte[] magic;
 
         FileKind(String contentType, byte[] magic) {
@@ -48,7 +48,7 @@ public class LaborAgreementService {
             this.magic = magic;
         }
 
-        static Optional<FileKind> detect(byte[] b) {
+        public static Optional<FileKind> detect(byte[] b) {
             for (FileKind k : values()) {
                 if (b.length >= k.magic.length && java.util.Arrays.equals(b, 0, k.magic.length, k.magic, 0, k.magic.length)) {
                     return Optional.of(k);
@@ -222,7 +222,7 @@ public class LaborAgreementService {
     }
 
     /** 경로 구분자·제어문자를 지운 파일 이름(최대 255자). 비면 형식에 맞는 기본 이름. */
-    static String cleanName(String name, FileKind kind) {
+    public static String cleanName(String name, FileKind kind) {
         String base = name == null ? "" : name.replaceAll(".*[/\\\\]", "").replaceAll("\\p{Cntrl}", "").trim();
         if (base.isEmpty()) {
             base = "agreement." + (kind == FileKind.JPEG ? "jpg" : kind.name().toLowerCase(java.util.Locale.ROOT));
@@ -230,7 +230,7 @@ public class LaborAgreementService {
         return base.length() > 255 ? base.substring(base.length() - 255) : base;
     }
 
-    static String sha256(byte[] content) {
+    public static String sha256(byte[] content) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
         } catch (NoSuchAlgorithmException e) {
