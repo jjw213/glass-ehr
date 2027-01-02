@@ -104,8 +104,19 @@ export function Segmented<T extends string>({ options, value, onChange, small, s
   scroll?: boolean;
   label?: string;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // 좁은 화면에서 탭이 가로로 넘칠 때 고른 탭이 가려지지 않게 그 탭까지 가로로만 옮긴다(세로 화면은 움직이지 않음).
+  useEffect(() => {
+    const box = ref.current;
+    const on = box?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!box || !on || box.scrollWidth <= box.clientWidth) return;
+    const left = on.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft;
+    if (left < box.scrollLeft || left + on.offsetWidth > box.scrollLeft + box.clientWidth) {
+      box.scrollLeft = Math.max(0, left - (box.clientWidth - on.offsetWidth) / 2);
+    }
+  }, [value]);
   return (
-    <div className={cx('seg', small && 'seg--sm', scroll && 'seg--scroll')} style={vars({ n: options.length })} role="tablist" aria-label={label}>
+    <div ref={ref} className={cx('seg', small && 'seg--sm', scroll && 'seg--scroll')} style={vars({ n: options.length })} role="tablist" aria-label={label}>
       {options.map((o) => (
         <button key={o} type="button" role="tab" aria-selected={o === value} className={cx(o === value && 'on')} onClick={() => onChange(o)}>
           {o}

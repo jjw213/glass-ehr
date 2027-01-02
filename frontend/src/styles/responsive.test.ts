@@ -37,9 +37,11 @@ describe('휴대폰 반응형 틀 (#260)', () => {
     expect(phone).toContain('.table--cards td.btn-row { display: flex; flex: 1 0 100%;');
   });
 
-  it('탭은 줄바꿈 없이 칸 폭 안에서 같은 너비', () => {
+  it('탭은 줄바꿈·말줄임 없이, 남으면 나눠 채우고 모자라면 좌우로 끌어서 본다(2027-01-02)', () => {
     expect(css).toContain('.seg button { white-space: nowrap; }');
-    expect(phone).toContain('.seg { max-width: 100%; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); }');
+    expect(phone).toMatch(/\.seg \{ display: inline-flex; max-width: 100%; overflow-x: auto;/);
+    expect(phone).toContain('.seg button, .seg--sm button { flex: 1 0 auto;');
+    expect(phone).not.toMatch(/\.seg[^{]*\{[^}]*text-overflow: ellipsis/);
   });
 
   it('카드·화면 머리: 넘치면 오른쪽 버튼을 아래 줄로', () => {
