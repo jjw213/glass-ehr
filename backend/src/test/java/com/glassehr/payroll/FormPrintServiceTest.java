@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -120,11 +121,10 @@ class FormPrintServiceTest {
         assertThat(store.prints).hasSize(2);
     }
 
-    @Test void 원천세_공식_인쇄본은_판본이_승인되지_않아_마감본이라도_막고_실패를_남긴다() {
-        when(whtStore.header("C001", 5L)).thenReturn(wht(5, "CLOSED"));
+    @Test void 원천세_공식_인쇄본은_마감본에서만_나오고_작성_중이면_막고_실패를_남긴다() {
+        when(whtStore.header("C001", 5L)).thenReturn(wht(5, "DRAFT"));
         assertThatThrownBy(() -> service.print(user, "WHT", 5, new FormPrintService.PrintReq("OFFICIAL"), PATH))
-                .isInstanceOf(PayrollInputException.class).hasMessageContaining("별지 제21호서식")
-                .hasMessageContaining("2026.5.22.");
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("마감본에서만");
         verify(pdf, never()).render(anyString(), anyString());
         verify(whtService, never()).detail(any(), anyLong(), anyString());
         assertThat(store.prints).isEmpty();
@@ -132,41 +132,126 @@ class FormPrintServiceTest {
             assertThat(l.success()).isFalse();
             assertThat(l.purpose()).isEqualTo("OFFICIAL");
             assertThat(l.editionCode()).isEqualTo("WHT_21_20260522");
-            assertThat(l.failReason()).contains("작성요령");
         });
     }
 
-    @Test void 간이지급_월별은_판본_미확보_반기는_반기_판본으로_가르고_둘_다_공식본을_막는다() {
-        var monthly = sps(1, "202701", "202701", "CLOSED");
-        var half = sps(2, "202601", "202606", "CLOSED");
-        when(spsStore.header("C001", 1L)).thenReturn(monthly);
-        when(spsStore.header("C001", 2L)).thenReturn(half);
-
-        var m = service.forms(user, "SPS", 1);
-        assertThat(m.officialAllowed()).isFalse();
-        assertThat(m.editions()).extracting(FormPrintService.EditionView::code)
-                .containsExactly("INTERNAL_REVIEW", "SPS_MONTHLY_UNAVAILABLE");
-        assertThat(m.officialBlockReason()).contains("미확보");
-        var hf = service.forms(user, "SPS", 2);
-        assertThat(hf.editions()).extracting(FormPrintService.EditionView::code)
-                .containsExactly("INTERNAL_REVIEW", "SPS_24_4_1_HALF_20230320");
-
-        assertThatThrownBy(() -> service.print(user, "SPS", 1, new FormPrintService.PrintReq("OFFICIAL"), PATH))
-                .isInstanceOf(PayrollInputException.class).hasMessageContaining("반기 서식을 바꿔 쓰지 않아요");
-        assertThatThrownBy(() -> service.print(user, "SPS", 2, new FormPrintService.PrintReq("OFFICIAL"), PATH))
-                .isInstanceOf(PayrollInputException.class).hasMessageContaining("별지 제24호의4서식(1)");
-        assertThat(store.logs).extracting(FakeStore.Log::editionCode)
-                .containsExactly("SPS_MONTHLY_UNAVAILABLE", "SPS_24_4_1_HALF_20230320");
-        assertThat(store.prints).isEmpty();
+    private static WithholdingReportService.Detail whtOfficialDetail(WithholdingReportStore.Header h, long tax) {
+        var sum = new WithholdingReportService.Sum(2, 2, 0, 5_000_000, 0, 5_000_000, tax, tax / 10, 0);
+        return new WithholdingReportService.Detail(h, LocalDate.of(2027, 1, 10),
+                List.of(new WithholdingReportService.Line("202612", "202612", "EARNED", sum)), sum,
+                new WithholdingReportService.Reconcile(sum, sum, 0, 0, 0, 0, 0, 0), List.of(),
+                List.of(src(7L), src(8L)), List.of(), List.of(), true, true, false);
     }
 
-    @Test void 승인_판본이_없는_지금은_모든_공식_판본이_미승인이다() {
+    private static WithholdingReportStore.Src src(long empId) {
+        return new WithholdingReportStore.Src(1L, 1, empId, "E000" + empId, "홍길동", "202612",
+                LocalDate.of(2026, 12, 25), LocalDate.of(2026, 12, 25), 2_500_000, 0, 2_500_000, 60_000L, 6_000L);
+    }
+
+    @Test void 원천세_공식_인쇄본은_별지_제21호서식_칸으로_찍고_같은_입력은_재출력이다() {
+        var h = wht(5, "CLOSED");
+        when(whtStore.header("C001", 5L)).thenReturn(h);
+        when(whtService.detail(any(), eq(5L), anyString())).thenReturn(whtOfficialDetail(h, 120_000));
+        var p1 = service.print(user, "WHT", 5, new FormPrintService.PrintReq("OFFICIAL"), PATH);
+        var p2 = service.print(user, "WHT", 5, new FormPrintService.PrintReq("OFFICIAL"), PATH);
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(pdf, times(2)).render(anyString(), body.capture());
+        assertThat(body.getValue()).contains("별지 제21호서식", "2026.5.22. 개정본", "① 매월", "2026-12",
+                "간이세액 ④ 인원", "5000000", "120000", "총합계 ⑩ 납부 소득세 등(가산세 포함)")
+                .doesNotContain("홍길동", "내부 검토용");
+        verify(whtService, times(2)).detail(user, 5L, PATH); // 조회 로그는 상세 조회가 남긴다
+        assertThat(p1.fileName()).isEqualTo("withholding-report-5-v1-official.pdf");
+        assertThat(p1.reprint()).isFalse();
+        assertThat(p2.reprint()).isTrue();
+        assertThat(store.prints).hasSize(1);
+        assertThat(store.logs).extracting(FakeStore.Log::editionCode).containsOnly("WHT_21_20260522");
+        assertThat(store.logs).allMatch(FakeStore.Log::success);
+    }
+
+    @Test void 원천세_공식_인쇄본은_칸을_가를_근거가_없는_자료면_지어내지_않고_막는다() {
+        var h = wht(5, "CLOSED");
+        when(whtStore.header("C001", 5L)).thenReturn(h);
+        when(whtService.detail(any(), eq(5L), anyString())).thenReturn(whtDetail(h)); // 비과세 200,000 포함
+        assertThatThrownBy(() -> service.print(user, "WHT", 5, new FormPrintService.PrintReq("OFFICIAL"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("제214조");
+
+        when(whtService.detail(any(), eq(5L), anyString())).thenReturn(whtOfficialDetail(h, 120_000));
+        when(spsStore.empInfos(eq("C001"), any())).thenReturn(List.of(
+                new SimplePayStmtStore.EmpInfo(7L, "OK", LocalDate.of(2020, 1, 1), LocalDate.of(2026, 12, 31))));
+        assertThatThrownBy(() -> service.print(user, "WHT", 5, new FormPrintService.PrintReq("OFFICIAL"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("중도퇴사");
+        verify(pdf, never()).render(anyString(), anyString());
+        assertThat(store.prints).isEmpty();
+        assertThat(store.logs).hasSize(2).noneMatch(FakeStore.Log::success);
+    }
+
+    @Test void 원천세_수정신고서는_접수된_이전_버전을_수정_전으로_함께_찍는다() {
+        var parent = wht(4, "CLOSED");
+        var h = new WithholdingReportStore.Header(5, "S01", "본사", "MONTHLY", "202612", "202612", 2, 4L, "CLOSED",
+                "정정", null, 0, "pay1", LocalDateTime.now(), null, null, "pay1", LocalDateTime.now());
+        when(whtStore.header("C001", 5L)).thenReturn(h);
+        when(whtService.detail(any(), eq(5L), anyString())).thenReturn(whtOfficialDetail(h, 125_000));
+        when(whtService.detail(any(), eq(4L), anyString())).thenReturn(whtOfficialDetail(parent, 120_000));
+        store.saveReceipt("C001", "WHT", 4L, "R-1", LocalDate.of(2027, 1, 2), null, "pay1");
+
+        service.print(user, "WHT", 5, new FormPrintService.PrintReq("OFFICIAL"), PATH);
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(pdf).render(anyString(), body.capture());
+        String b = body.getValue();
+        assertThat(b).contains("수정 전", "수정 후", "① 수정").doesNotContain("① 매월");
+        assertThat(b.indexOf("120000")).isLessThan(b.indexOf("수정 후"));
+        assertThat(b.indexOf("125000")).isGreaterThan(b.indexOf("수정 후"));
+    }
+
+    @Test void 원천세_판본은_신고일_2026_5_22_전이면_종전_서식_미확보로_막는다() {
+        var before = new FormPrintService(store, whtService, whtStore, spsService, spsStore, pdf,
+                Clock.fixed(Instant.parse("2026-05-21T03:00:00Z"), ZoneId.of("Asia/Seoul")));
+        when(whtStore.header("C001", 5L)).thenReturn(wht(5, "CLOSED"));
+        assertThat(before.forms(user, "WHT", 5).officialBlockReason()).contains("종전 서식", "미확보");
+        assertThatThrownBy(() -> before.print(user, "WHT", 5, new FormPrintService.PrintReq("OFFICIAL"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("미확보");
+        assertThat(service.forms(user, "WHT", 5).officialAllowed()).isTrue();
+    }
+
+    @Test void 간이지급은_2026년_반기_2027년부터_월별_판본으로_가르고_그_밖은_미확보로_막는다() {
+        when(spsStore.header("C001", 1L)).thenReturn(sps(1, "202701", "202701", "CLOSED"));
+        when(spsStore.header("C001", 2L)).thenReturn(sps(2, "202601", "202606", "CLOSED"));
+        when(spsStore.header("C001", 3L)).thenReturn(sps(3, "202612", "202612", "CLOSED"));
+        when(spsStore.header("C001", 4L)).thenReturn(sps(4, "202701", "202706", "CLOSED"));
+
+        assertThat(service.forms(user, "SPS", 1).editions()).extracting(FormPrintService.EditionView::code)
+                .containsExactly("INTERNAL_REVIEW", "SPS_24_4_1_MONTHLY_20230320");
+        assertThat(service.forms(user, "SPS", 2).editions()).extracting(FormPrintService.EditionView::code)
+                .containsExactly("INTERNAL_REVIEW", "SPS_24_4_1_HALF_20230320");
+        for (long id : new long[] {3, 4}) {
+            var f = service.forms(user, "SPS", id);
+            assertThat(f.editions().get(1).code()).isEqualTo("SPS_UNAVAILABLE");
+            assertThat(f.officialBlockReason()).contains("미확보", "반기 서식을 바꿔 쓰지 않아요");
+        }
+    }
+
+    @Test void 간이지급_공식본은_승인_판본이라도_내외국인_거주자_자료와_주민번호_열람_절차가_없어_막는다() {
+        when(spsStore.header("C001", 1L)).thenReturn(sps(1, "202701", "202701", "CLOSED"));
+        when(spsStore.header("C001", 2L)).thenReturn(sps(2, "202601", "202606", "CLOSED"));
+        for (long id : new long[] {1, 2}) {
+            assertThat(service.forms(user, "SPS", id).officialAllowed()).isFalse();
+            assertThatThrownBy(() -> service.print(user, "SPS", id, new FormPrintService.PrintReq("OFFICIAL"), PATH))
+                    .isInstanceOf(PayrollInputException.class).hasMessageContaining("주민등록번호 열람 절차");
+        }
+        verify(spsService, never()).detail(any(), anyLong(), anyString());
+        assertThat(store.prints).isEmpty();
+        assertThat(store.logs).extracting(FakeStore.Log::editionCode)
+                .containsExactly("SPS_24_4_1_MONTHLY_20230320", "SPS_24_4_1_HALF_20230320");
+    }
+
+    @Test void 미승인_판본은_차단_사유가_있다() {
         for (FormEdition e : FormEdition.values()) {
-            if (e != FormEdition.INTERNAL_REVIEW) {
-                assertThat(e.approved).as(e.name()).isFalse();
+            if (!e.approved) {
                 assertThat(e.blockReason).as(e.name()).isNotBlank();
             }
         }
+        assertThat(FormEdition.SPS_UNAVAILABLE.approved).isFalse();
     }
 
     @Test void 원천세_내부_검토본은_작성_중에도_대사표와_검증_결과를_출력한다() {

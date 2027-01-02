@@ -10,8 +10,11 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -20,7 +23,9 @@ import org.springframework.transaction.annotation.Transactional;
  * 원천세·간이지급명세서 서식 출력과 출력 이력·접수 근거(#557, docs/withholding-design.md 3장 버전과 출력·4장·5장 5번).
  * <ul>
  *   <li>내부 검토본: 이름을 가린 대사표·오류 목록에 '내부 검토용 · 제출 불가'를 찍는다. 작성 중인 본도 출력할 수 있다.</li>
- *   <li>공식 인쇄본: 승인된 판본({@link FormEdition#approved}) + 마감본에서만. 지금은 승인된 판본이 없어 모두 막는다.</li>
+ *   <li>공식 인쇄본: 승인된 판본({@link FormEdition#approved}) + 적용 시기 + 마감본에서만. 칸 값은 정답 자료로 대조한
+ *       {@link Form21Cells}·{@link Form24_4Cells} 로 만든다. 원천세는 칸을 가를 근거가 없는 자료(비과세 세부 구분, 중도퇴사,
+ *       원본 밖 조정, 세액 미확인)가 있으면 막는다. 간이지급은 내·외국인·거주자 자료와 주민번호 제출용 열람 절차가 없어 막는다.</li>
  *   <li>출력·재출력마다 버전·용도·판본·작업자·시각·성공 여부를 남긴다(실패도). 같은 입력(내용 해시)이면 작성본을 새로
  *       만들지 않고 재출력으로 적는다. 출력물은 메모리에서 만들어 응답으로만 보내고 서버에 파일로 남기지 않는다.</li>
  *   <li>실제 제출(홈택스 접수번호·접수일)은 사람이 마감본에 입력하는 접수 근거로 따로 둔다. 출력·마감으로 자동 기록하지 않는다.</li>
@@ -83,7 +88,7 @@ public class FormPrintService {
         Doc d = doc(user.enterCd(), kind, docId);
         FormEdition official = d.official();
         List<EditionView> editions = List.of(view(FormEdition.INTERNAL_REVIEW, REVIEW), view(official, OFFICIAL));
-        String block = officialBlock(d, official);
+        String block = officialBlock(d, official, LocalDate.now(clock));
         return new Forms(kind, docId, d.versionNo(), d.status(), editions, block == null, block,
                 store.logs(user.enterCd(), kind, docId), store.receipt(user.enterCd(), kind, docId).orElse(null));
     }
@@ -98,22 +103,25 @@ public class FormPrintService {
         }
         String enterCd = user.enterCd();
         Doc d = doc(enterCd, kind, docId);
-        FormEdition edition = REVIEW.equals(purpose) ? FormEdition.INTERNAL_REVIEW : d.official();
-        if (OFFICIAL.equals(purpose)) {
-            String block = officialBlock(d, edition);
+        boolean official = OFFICIAL.equals(purpose);
+        FormEdition edition = official ? d.official() : FormEdition.INTERNAL_REVIEW;
+        if (official) {
+            String block = officialBlock(d, edition, LocalDate.now(clock));
             if (block != null) {
                 store.insertLog(enterCd, null, kind, docId, d.versionNo(), purpose, edition.name(), false, false, block,
                         user.loginId());
                 throw PayrollInputException.conflict(block);
             }
-            // 승인된 판본이 생기면 여기서 판본별 칸 배치로 출력한다(현재 승인 판본 없음, FormEdition 참고).
-            throw new IllegalStateException("승인된 공식 판본의 출력 양식이 없어요: " + edition.name());
         }
         String body;
         byte[] content;
         try {
-            body = reviewBody(user, d, path);
-            content = pdf.render(title(d) + " 내부 검토본", body + footer(user));
+            body = official ? whtOfficialBody(user, d, edition, path) : reviewBody(user, d, path);
+            content = pdf.render(title(d) + (official ? " " + edition.revision : " 내부 검토본"), body + footer(user));
+        } catch (OfficialBlocked e) {
+            store.insertLog(enterCd, null, kind, docId, d.versionNo(), purpose, edition.name(), false, false,
+                    e.getMessage(), user.loginId());
+            throw PayrollInputException.conflict(e.getMessage());
         } catch (PayrollInputException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -137,7 +145,7 @@ public class FormPrintService {
         store.insertLog(enterCd, printId, kind, docId, d.versionNo(), purpose, edition.name(), reprint, true, null,
                 user.loginId());
         String fileName = (WHT.equals(kind) ? "withholding-report-" : "simple-pay-stmt-") + docId + "-v" + d.versionNo()
-                + "-review.pdf";
+                + (official ? "-official.pdf" : "-review.pdf");
         return new Printed(fileName, content, reprint);
     }
 
@@ -187,14 +195,118 @@ public class FormPrintService {
 
     // ---- 내부 ----
 
-    private static String officialBlock(Doc d, FormEdition edition) {
+    /** 공식본을 막는 자료 부족(출력 이력에 실패로 남긴다). */
+    private static final class OfficialBlocked extends RuntimeException {
+        OfficialBlocked(String message) {
+            super(message);
+        }
+    }
+
+    static final String SPS_DATA_MISSING = "소득자 내·외국인·거주자 구분 자료와 제출용 주민등록번호 열람 절차가 없어 "
+            + "공식 인쇄본을 만들 수 없어요(미확보). 칸 정의와 출력 대조는 승인됐어요.";
+
+    private static String officialBlock(Doc d, FormEdition edition, LocalDate today) {
         if (!edition.approved) {
             return edition.title + " " + edition.revision + ": " + edition.blockReason;
+        }
+        if (!edition.appliesOn(today)) {
+            return edition.title + " " + edition.revision + "은 " + edition.filedFrom
+                    + " 이후 신고분부터 써요. 그 전 신고용 종전 서식 판본은 미확보예요.";
         }
         if (!CLOSED.equals(d.status())) {
             return "공식 인쇄본은 마감본에서만 출력할 수 있어요.";
         }
+        if (SPS.equals(d.kind())) {
+            // 별지 제24호의4서식(1) ⑭⑮(반기)·⑩⑪(월별) 내·외국인·거주자 칸과 ⑫/⑨ 주민등록번호는 필수 칸이다.
+            // 사원 원본에 내·외국인·거주자 구분이 없고, 제출용 복호화 절차(docs/rrn-design.md)가 없어 지어내지 않는다.
+            return SPS_DATA_MISSING;
+        }
         return null;
+    }
+
+    /**
+     * 원천세 공식 인쇄본 본문(별지 제21호서식 칸 값). 원본은 정기 급여(근로소득 간이세액 A01)뿐이라,
+     * 서식 칸으로 가를 근거가 없는 자료가 있으면 지어내지 않고 막는다.
+     * 수정신고: 이전 버전이 접수 근거(홈택스 접수)가 있는 마감본이면 이 버전은 수정신고서다 — 수정 전(상단 빨강)·수정 후(하단 검정).
+     */
+    private String whtOfficialBody(AuthUser user, Doc d, FormEdition edition, String path) {
+        WithholdingReportService.Detail x = whtService.detail(user, d.id(), path);
+        Long parentId = x.report().parentId();
+        boolean correction = parentId != null && store.receipt(user.enterCd(), WHT, parentId).isPresent();
+        Map<String, String> after = Form21Cells.cells(whtInput(user.enterCd(), x, correction));
+        StringBuilder b = new StringBuilder();
+        var h = x.report();
+        b.append("<h3>").append(esc(edition.title)).append(" · ").append(esc(edition.revision)).append("</h3><p>사업장 ")
+                .append(esc(h.siteName())).append(" · ").append(period(h.periodFrom(), h.periodTo())).append(" · ")
+                .append(h.versionNo()).append("번째 버전</p>");
+        if (correction) {
+            Map<String, String> before = Form21Cells.cells(
+                    whtInput(user.enterCd(), whtService.detail(user, parentId, path), true));
+            cellTable(b, "수정 전", before, "#c00");
+            cellTable(b, "수정 후", after, "#000");
+        } else {
+            cellTable(b, null, after, "#000");
+        }
+        return b.toString();
+    }
+
+    private Form21Cells.Input whtInput(String enterCd, WithholdingReportService.Detail x, boolean correction) {
+        var h = x.report();
+        var t = x.total();
+        if (t.taxUnknown() > 0) {
+            throw new OfficialBlocked("세액이 확인되지 않은 지급 건이 있어 공식 인쇄본을 만들 수 없어요.");
+        }
+        if (!x.adjustments().isEmpty()) {
+            throw new OfficialBlocked("원본 밖 조정은 서식의 어느 칸에 적을지 근거가 없어 공식 인쇄본에 넣지 않아요.");
+        }
+        if (t.nontax() > 0) {
+            // 작성방법: ⑤ 총지급액은 비과세 포함, 다만 시행령 제214조 제1항 제2호의2·제2호의3 해당분은 제외.
+            throw new OfficialBlocked("비과세 중 소득세법 시행령 제214조 제1항 제2호의2·제2호의3 해당분을 가를 자료가 없어 "
+                    + "⑤ 총지급액을 확정할 수 없어요.");
+        }
+        boolean half = WithholdingReportService.SEMIANNUAL.equals(h.cycle());
+        var lines = x.lines();
+        if (!half && lines.stream().map(l -> l.payMonth() + "/" + l.paidMonth()).distinct().count() > 1) {
+            throw new OfficialBlocked("귀속연월·지급연월이 다른 지급 건이 섞여 있어 한 장의 ②·③ 칸에 적을 수 없어요.");
+        }
+        Set<Long> empIds = new HashSet<>();
+        x.sources().forEach(s -> empIds.add(s.empId()));
+        LocalDate from = LocalDate.parse(h.periodFrom() + "01", YMD);
+        LocalDate to = LocalDate.parse(h.periodTo() + "01", YMD).plusMonths(1).minusDays(1);
+        if (!empIds.isEmpty() && spsStore.empInfos(enterCd, empIds).stream().anyMatch(e -> e.retireDate() != null
+                && !e.retireDate().isBefore(from) && !e.retireDate().isAfter(to))) {
+            throw new OfficialBlocked("기간 중 퇴사자가 있어요. 중도퇴사 연말정산(A02)을 간이세액(A01)과 가를 자료가 없어 "
+                    + "공식 인쇄본을 만들 수 없어요.");
+        }
+        // ④ 인원: 매월은 소득자 수, 반기는 마지막 달 인원(작성방법 2).
+        int count = half
+                ? (int) x.sources().stream().filter(s -> h.periodTo().equals(s.payMonth())).map(s -> s.empId())
+                        .distinct().count()
+                : empIds.size();
+        String payMonth = ym(half ? h.periodFrom() : lines.isEmpty() ? h.periodFrom() : lines.get(0).payMonth());
+        String paidMonth = ym(half ? h.periodTo() : lines.isEmpty() ? h.periodTo() : lines.get(0).paidMonth());
+        return new Form21Cells.Input(half, false, correction, payMonth, paidMonth,
+                Map.of("A01", new Form21Cells.Row(count, t.gross(), t.incomeTax(), 0, 0)), null);
+    }
+
+    private static final java.time.format.DateTimeFormatter YMD = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd");
+
+    private static String ym(String yyyymm) {
+        return yyyymm.length() == 6 ? yyyymm.substring(0, 4) + "-" + yyyymm.substring(4) : yyyymm;
+    }
+
+    private static void cellTable(StringBuilder b, String caption, Map<String, String> cells, String color) {
+        if (caption != null) {
+            b.append("<h4 style=\"color:").append(color).append("\">").append(caption).append("</h4>");
+        }
+        b.append("<table border=\"1\" style=\"color:").append(color).append("\"><tr><th>칸</th><th>항목</th><th>값</th></tr>");
+        cells.forEach((code, v) -> {
+            if (!v.isEmpty()) {
+                b.append("<tr><td>").append(esc(code)).append("</td><td>").append(esc(Form21Cells.label(code)))
+                        .append("</td><td style=\"text-align:right\">").append(esc(v)).append("</td></tr>");
+            }
+        });
+        b.append("</table>");
     }
 
     private static EditionView view(FormEdition e, String purpose) {

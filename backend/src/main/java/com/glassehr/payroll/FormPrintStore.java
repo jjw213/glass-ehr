@@ -9,7 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
-/** 서식 출력 작성본·출력 이력·접수 근거(V178, #557). 모든 조회·변경은 법인 조건을 붙인다. */
+/** 서식 출력 작성본·출력 이력·접수 근거(V179, #557). 모든 조회·변경은 법인 조건을 붙인다. */
 @Repository
 public class FormPrintStore {
     private final JdbcTemplate jdbc;
