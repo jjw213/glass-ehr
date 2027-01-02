@@ -26,6 +26,7 @@ CREATE TABLE ye_dependent (
     updated_at       TIMESTAMP(6),
 
     CONSTRAINT pk_ye_dependent PRIMARY KEY (enter_cd, dep_id),
+    CONSTRAINT fk_ye_dependent_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT uq_ye_dependent_person UNIQUE (enter_cd, target_id, name, birth_date),
     CONSTRAINT fk_ye_dependent_target FOREIGN KEY (enter_cd, target_id) REFERENCES ye_target (enter_cd, target_id),
     CONSTRAINT ck_ye_dependent_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
@@ -55,6 +56,7 @@ CREATE TABLE ye_evidence (
     created_at     TIMESTAMP(6)        DEFAULT SYSTIMESTAMP NOT NULL,
 
     CONSTRAINT pk_ye_evidence PRIMARY KEY (enter_cd, evidence_id),
+    CONSTRAINT fk_ye_evidence_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT uq_ye_evidence_file UNIQUE (enter_cd, target_id, sha256),
     CONSTRAINT fk_ye_evidence_target FOREIGN KEY (enter_cd, target_id) REFERENCES ye_target (enter_cd, target_id),
     CONSTRAINT ck_ye_evidence_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
@@ -88,6 +90,7 @@ CREATE TABLE ye_deduction (
     updated_at       TIMESTAMP(6),
 
     CONSTRAINT pk_ye_deduction PRIMARY KEY (enter_cd, ded_id),
+    CONSTRAINT fk_ye_deduction_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_ye_deduction_target FOREIGN KEY (enter_cd, target_id) REFERENCES ye_target (enter_cd, target_id),
     CONSTRAINT fk_ye_deduction_dep FOREIGN KEY (enter_cd, dep_id) REFERENCES ye_dependent (enter_cd, dep_id),
     CONSTRAINT fk_ye_deduction_evidence FOREIGN KEY (enter_cd, evidence_id)
@@ -123,6 +126,7 @@ CREATE TABLE ye_data_hist (
     acted_at     TIMESTAMP(6)         DEFAULT SYSTIMESTAMP NOT NULL,
 
     CONSTRAINT pk_ye_data_hist PRIMARY KEY (enter_cd, hist_id),
+    CONSTRAINT fk_ye_data_hist_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_ye_data_hist_target FOREIGN KEY (enter_cd, target_id) REFERENCES ye_target (enter_cd, target_id),
     CONSTRAINT ck_ye_data_hist_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_ye_data_hist_entity CHECK (entity IN ('DEPENDENT', 'DEDUCTION', 'EVIDENCE')),

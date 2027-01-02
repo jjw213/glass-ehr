@@ -52,6 +52,8 @@ class ModuleReadOnlyCoverageTest {
             "PayrollInputController.importPreview",
             // 연말정산 종(전)근무지 일괄 등록 미리보기(#563): 다음 단계(확정)가 쓰기
             "YearEndSettlementController.importPreview",
+            // 연말정산 공제 자료 일괄 등록 미리보기(#564): 다음 단계(확정)가 쓰기
+            "YeDeductionController.importPreview",
             // 원천징수이행상황신고서 검증(#555): 검사 결과를 저장하고 상태를 검증 완료로 바꾸며 lock_no 를 올리는 쓰기
             "WithholdingTaxController.verify",
             // 근로소득 간이지급명세서 검증(#556): 상태를 검증 완료로 바꾸고 lock_no 를 올리는 쓰기
@@ -68,7 +70,9 @@ class ModuleReadOnlyCoverageTest {
             // 급여 입력 원장 업로드 양식·이력(2026-12-27) — 같은 이유
             "PayrollInputController.importTemplate", "PayrollInputController.importBatches",
             // 연말정산 종(전)근무지 일괄 등록 양식·이력(#563) — 같은 이유
-            "YearEndSettlementController.importTemplate", "YearEndSettlementController.importBatches");
+            "YearEndSettlementController.importTemplate", "YearEndSettlementController.importBatches",
+            // 연말정산 공제 자료 일괄 등록 양식·이력(#564) — 같은 이유
+            "YeDeductionController.importTemplate", "YeDeductionController.importBatches");
 
     private static List<Class<?>> controllers() throws ClassNotFoundException {
         ClassPathScanningCandidateComponentProvider scan = new ClassPathScanningCandidateComponentProvider(false);
