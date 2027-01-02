@@ -53,6 +53,7 @@ import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { MenusPage } from '../../pages/MenusPage';
 import { PayPaymentDataPage } from '../../pages/PayPaymentDataPage';
 import { YearEndSettlementPage } from '../../pages/YearEndSettlementPage';
+import { PayLaborCostPage } from '../../pages/PayLaborCostPage';
 import { offModuleOf, optionOff, payrollArchiveBlocked } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
 import { trialDaysLeft } from '../../api/trial';
@@ -103,6 +104,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   withholdingTax: () => <PayPaymentDataPage screen="withholdingTax" />,
   simplePayStmt: () => <PayPaymentDataPage screen="simplePayStmt" />,
   yearEndSettlement: YearEndSettlementPage,
+  payLaborCost: PayLaborCostPage,
   payRuns: PayRunsPage,
   socialInsurance: SocialInsurancePage,
   attendanceClosing: AttendanceClosingPage,

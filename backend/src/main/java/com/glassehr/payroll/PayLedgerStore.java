@@ -81,6 +81,16 @@ public class PayLedgerStore {
                     e.employerAmount());
             PayRunJobs.progress(++processed, emps.size());
         }
+        // 귀속월 당시 직급(#516 인건비 통계). 확정하는 순간의 인사 정보 직급 코드·이름을 복사해 둔다.
+        jdbc.update("""
+                MERGE INTO pay_ledger_emp e
+                USING (SELECT m.emp_id, m.job_grade_code, c.code_name FROM employee m
+                         LEFT JOIN common_code c ON c.enter_cd = m.enter_cd AND c.group_code = 'JOB_GRADE'
+                              AND c.code = m.job_grade_code
+                        WHERE m.enter_cd = ? AND m.job_grade_code IS NOT NULL) g
+                   ON (e.enter_cd = ? AND e.run_id = ? AND e.confirm_no = ? AND e.emp_id = g.emp_id)
+                WHEN MATCHED THEN UPDATE SET e.job_grade_code = g.job_grade_code, e.job_grade_name = g.code_name
+                """, enterCd, enterCd, h.runId(), h.confirmNo());
         jdbc.update("""
                 UPDATE pay_ledger_emp e SET unpaid_leave_yn = 'Y'
                  WHERE e.enter_cd = ? AND e.run_id = ? AND e.confirm_no = ? AND e.gross = 0

@@ -1,0 +1,89 @@
+package com.glassehr.payroll;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.glassehr.payroll.PayLedgerStore.Emp;
+import com.glassehr.payroll.PayLedgerStore.Head;
+import java.time.LocalDate;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * Oracle 실DB에서 인건비 통계 조회(#516)를 검증한다. 실행 조건: {@code ORACLE_IT=true}.
+ * 가짜 법인·사원·귀속월(2099년)이며 각 테스트는 롤백한다. 금액은 시험용 가짜 값이다.
+ */
+@SpringBootTest
+@Transactional
+@EnabledIfEnvironmentVariable(named = "ORACLE_IT", matches = "true")
+class PayLaborCostOracleTest {
+
+    private static final String ENTER = "ZZLC1";
+
+    @Autowired
+    private PayLedgerStore ledger;
+
+    @Autowired
+    private PayLaborCostStore store;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    private long empId;
+    private long runId;
+
+    @BeforeEach
+    void company() {
+        jdbc.update("INSERT INTO enter_company (enter_cd, enter_name, biz_reg_no, use_yn, sort_order, tenant_id)"
+                + " VALUES (?, 'IT 인건비 법인(예시)', '0000000516', 'Y', 0, 'T001')", ENTER);
+        jdbc.update("INSERT INTO biz_site (enter_cd, site_code, site_name) VALUES (?, 'S01', 'IT 본사(예시)')", ENTER);
+        jdbc.update("INSERT INTO employee (enter_cd, emp_no, site_code, emp_name, gender, birth_date, address,"
+                + " job_description, hire_date, employment_type_code) VALUES (?, 'S01-1903-516', 'S01', '예시사원인건비', 'M',"
+                + " DATE '1880-01-01', '가상시 예시구 샘플로 0', '시험', DATE '1903-01-01', 'REGULAR')", ENTER);
+        empId = jdbc.queryForObject("SELECT emp_id FROM employee WHERE enter_cd = ?", Long.class, ENTER);
+        jdbc.update("INSERT INTO pay_run (enter_cd, pay_month, run_seq, run_kind, run_name, pay_date, created_by)"
+                + " VALUES (?, '209903', 1, 'REGULAR', 'IT 3월 정기', DATE '2099-03-25', 'it-pay')", ENTER);
+        runId = jdbc.queryForObject("SELECT run_id FROM pay_run WHERE enter_cd = ?", Long.class, ENTER);
+    }
+
+    private Head head(int no, long gross) {
+        return new Head(runId, no, "209903", "REGULAR", "IT 3월 정기", LocalDate.of(2099, 3, 25), 1L, 1, gross,
+                100, gross - 100, 50, "it-pay", null);
+    }
+
+    private Emp emp(long gross) {
+        return new Emp(empId, "S01-1903-516", "예시사원인건비", LocalDate.of(1880, 1, 1), LocalDate.of(1903, 1, 1), null,
+                "S01", "IT 본사(예시)", null, "IT 부서", "시험", null, null, null, null, null, gross, gross, 0, 100,
+                gross - 100, 50);
+    }
+
+    @Test
+    void 확정_이후_차수의_마지막_확정본만_읽고_다른_법인에는_보이지_않는다() {
+        ledger.insert(ENTER, head(1, 1_000), List.of(emp(1_000)), List.of());
+        assertThat(store.ledgerRows(ENTER, "209901", "209912")).as("계산 단계 차수는 제외").isEmpty();
+
+        jdbc.update("UPDATE pay_run SET stage = 'CONFIRMED' WHERE enter_cd = ? AND run_id = ?", ENTER, runId);
+        ledger.insert(ENTER, head(2, 2_000), List.of(emp(2_000)), List.of());
+        assertThat(store.ledgerRows(ENTER, "209901", "209912")).singleElement()
+                .satisfies(r -> {
+                    assertThat(r.confirmNo()).isEqualTo(2);
+                    assertThat(r.gross()).isEqualTo(2_000);
+                    assertThat(r.employer()).isEqualTo(50);
+                    assertThat(r.deptName()).isEqualTo("IT 부서");
+                });
+        assertThat(store.heads(ENTER, "209901", "209912")).singleElement()
+                .satisfies(h -> assertThat(h.gross()).isEqualTo(2_000));
+        assertThat(store.ledgerRows(ENTER, "209904", "209912")).as("기간 밖").isEmpty();
+
+        assertThat(store.ledgerRows("ZZNONE", "209901", "209912")).isEmpty();
+        assertThat(store.heads("ZZNONE", "209901", "209912")).isEmpty();
+        assertThat(store.openingRows("ZZNONE", "209901", "209912")).isEmpty();
+        assertThat(store.currentOrg("ZZNONE")).isEmpty();
+        assertThat(store.currentOrg(ENTER)).containsKey(empId);
+    }
+}
