@@ -35,6 +35,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
 /** 연봉 구성·인상 시뮬레이션(#514): 월 환산, 시뮬레이션 합계, 승인 반영. */
@@ -58,7 +60,8 @@ class PaySalaryRaiseServiceTest {
     }
 
     private static PayItemStore.Row item(String code, String kind, boolean use, LocalDate from, LocalDate to) {
-        return new PayItemStore.Row(1, code, code, kind, null, null, false, false, false, use, from, to);
+        return new PayItemStore.Row(1, code, code, kind, null, null, false, false, false, use, from, to,
+                "FIXED", null, null, false);
     }
 
     private void twoEmployees() {
@@ -117,6 +120,27 @@ class PaySalaryRaiseServiceTest {
         assertThat(h.get(1).annualTotal()).isEqualTo(38_400_000L);
         assertThat(h.get(2).fixedMonthly()).isZero();
         assertThat(h.get(2).annualTotal()).isEqualTo(36_000_000L);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INPUT", "FORMULA"})
+    void 계산_방식이_바뀐_날부터_등록된_고정수당을_구성과_인건비에서_제외한다(String method) {
+        twoEmployees();
+        when(items.list("C001")).thenReturn(List.of(
+                item("POS_ALLOW", "PAY", true, JAN, MAR.minusDays(1)),
+                new PayItemStore.Row(2, "POS_ALLOW", "POS_ALLOW", "PAY", null, null, false, false, false,
+                        true, MAR, null, method, "FORMULA".equals(method) ? "1000" : null, null, false)));
+        when(store.wages("C001", 1L)).thenReturn(List.of(wage(11, 1, "ANNUAL", 36_000_000, JAN, null)));
+        when(store.fixedItems("C001", 1L)).thenReturn(List.of(new FixedItem(21, 1, "POS_ALLOW", 200_000, JAN, null)));
+
+        var history = service.composition(user, 1).history();
+        assertThat(history).extracting(CompositionPoint::from).containsExactly(MAR, JAN);
+        assertThat(history).extracting(CompositionPoint::annualTotal).containsExactly(36_000_000L, 38_400_000L);
+        assertThat(history.get(0).fixed()).isEmpty();
+        var row = service.simulate(user, request(null)).rows().get(0);
+        assertThat(row.fixedMonthly()).isZero();
+        assertThat(row.laborBefore()).isEqualTo(36_000_000);
+        assertThat(row.laborAfter()).isEqualTo(37_800_000);
     }
 
     @Test

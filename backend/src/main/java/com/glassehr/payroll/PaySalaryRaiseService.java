@@ -133,9 +133,11 @@ public class PaySalaryRaiseService {
                 store.contractWages(enterCd, empId));
     }
 
-    /** 고정 등록과 사용 중인 지급 항목 버전의 공통 기간만 남긴다. 공제는 구성 구간도 나누지 않는다. */
+    /** 고정 등록과 사용 중인 FIXED 지급 항목 버전의 공통 기간만 남긴다. 공제는 구성 구간도 나누지 않는다. */
     private List<FixedItem> fixedPayments(String enterCd, Long empId) {
-        var payments = items.list(enterCd).stream().filter(r -> r.use() && PayItemService.PAY.equals(r.itemKind()))
+        var payments = items.list(enterCd).stream()
+                .filter(r -> r.use() && PayItemService.PAY.equals(r.itemKind())
+                        && PayCalcEngine.CalcMethod.FIXED.name().equals(r.calcMethod()))
                 .collect(Collectors.groupingBy(PayItemStore.Row::itemCode));
         List<FixedItem> result = new ArrayList<>();
         for (FixedItem f : store.fixedItems(enterCd, empId)) {
