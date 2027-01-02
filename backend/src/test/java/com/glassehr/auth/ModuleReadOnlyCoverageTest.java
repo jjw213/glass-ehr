@@ -50,6 +50,8 @@ class ModuleReadOnlyCoverageTest {
             "SocialInsuranceAdminController.importPreview",
             // 급여 입력 원장 일괄 업로드 미리보기(2026-12-27)
             "PayrollInputController.importPreview",
+            // 연말정산 종(전)근무지 일괄 등록 미리보기(#563): 다음 단계(확정)가 쓰기
+            "YearEndSettlementController.importPreview",
             // 원천징수이행상황신고서 검증(#555): 검사 결과를 저장하고 상태를 검증 완료로 바꾸며 lock_no 를 올리는 쓰기
             "WithholdingTaxController.verify",
             // 근로소득 간이지급명세서 검증(#556): 상태를 검증 완료로 바꾸고 lock_no 를 올리는 쓰기
@@ -64,7 +66,9 @@ class ModuleReadOnlyCoverageTest {
             // 4대보험 관리 업로드 양식·이력(2026-12-27) — 같은 이유
             "SocialInsuranceAdminController.importTemplate", "SocialInsuranceAdminController.importBatches",
             // 급여 입력 원장 업로드 양식·이력(2026-12-27) — 같은 이유
-            "PayrollInputController.importTemplate", "PayrollInputController.importBatches");
+            "PayrollInputController.importTemplate", "PayrollInputController.importBatches",
+            // 연말정산 종(전)근무지 일괄 등록 양식·이력(#563) — 같은 이유
+            "YearEndSettlementController.importTemplate", "YearEndSettlementController.importBatches");
 
     private static List<Class<?>> controllers() throws ClassNotFoundException {
         ClassPathScanningCandidateComponentProvider scan = new ClassPathScanningCandidateComponentProvider(false);
@@ -148,6 +152,7 @@ class ModuleReadOnlyCoverageTest {
                 "SeveranceController.calculate", // #425 계산 결과를 저장하지 않는 조회
                 "PayRetroController.preview", // #511 확정본을 보존한 모의 재산정(저장 없음, 조회 로그만)
                 "PaySalaryTableController.preview", // #513 급여표 새 버전 변경 전후 비교(저장 없음, 조회 로그만)
+                "PaySalaryRaiseController.simulate", // #514 연봉 인상 시뮬레이션(저장 없음, 조회 로그만)
                 // 근태 실적 기준 적용 인원·겹침 계산(저장 없음)
                 "AttendanceRecordPolicyController.coverage");
         assertThat(changesState).isEmpty();

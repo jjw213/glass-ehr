@@ -228,54 +228,66 @@ public class PaySalaryTableService {
         if (base.isEmpty()) {
             throw PayrollInputException.badRequest("인상 기준 급여표에 금액이 없어요");
         }
-        if (r.value() == null) {
+        java.util.function.LongUnaryOperator f = raiser(r.mode(), r.value(), r.unit(), r.rounding());
+        List<Cell> out = new ArrayList<>();
+        for (Cell c : base) {
+            out.add(new Cell(c.jobGradeCode(), c.step(), f.applyAsLong(c.amount())));
+        }
+        return out;
+    }
+
+    /**
+     * 금액 하나에 적용할 인상 함수(형식 검사 포함). 급여표 일괄 인상과 연봉 인상 시뮬레이션(#514)이 같이 쓴다.
+     * 율: 기준 × (100 + 율) ÷ 100 을 단위·방식으로 맺음, 금액: 기준 + 금액(원). 0원 미만이 되면 400.
+     */
+    static java.util.function.LongUnaryOperator raiser(String raiseMode, BigDecimal value, Long unitValue,
+            String rounding) {
+        if (value == null) {
             throw PayrollInputException.badRequest("인상률이나 인상 금액을 넣어 주세요");
         }
-        long unit = r.unit() == null ? 1L : r.unit();
+        long unit = unitValue == null ? 1L : unitValue;
         if (!UNITS.contains(unit)) {
             throw PayrollInputException.badRequest("맺음 단위는 1·10·100·1,000·10,000원 중 하나예요");
         }
-        RoundingMode mode = ROUNDINGS.get(r.rounding() == null ? "DOWN" : r.rounding());
+        RoundingMode mode = ROUNDINGS.get(rounding == null ? "DOWN" : rounding);
         if (mode == null) {
             throw PayrollInputException.badRequest("맺음 방식은 버림·반올림·올림 중 하나예요");
         }
-        List<Cell> out = new ArrayList<>();
-        switch (r.mode() == null ? "" : r.mode()) {
+        switch (raiseMode == null ? "" : raiseMode) {
             case "RATE" -> {
-                if (r.value().scale() > 2 || r.value().compareTo(RATE_MIN) <= 0 || r.value().compareTo(RATE_MAX) > 0) {
+                if (value.scale() > 2 || value.compareTo(RATE_MIN) <= 0 || value.compareTo(RATE_MAX) > 0) {
                     throw PayrollInputException.badRequest("인상률(%)은 -100 초과 1000 이하, 소수 둘째 자리까지 넣어 주세요");
                 }
-                BigDecimal factor = HUNDRED.add(r.value());
+                BigDecimal factor = HUNDRED.add(value);
                 BigDecimal u = BigDecimal.valueOf(unit);
-                for (Cell c : base) {
-                    BigDecimal raw = BigDecimal.valueOf(c.amount()).multiply(factor).divide(HUNDRED);
+                return base -> {
+                    BigDecimal raw = BigDecimal.valueOf(base).multiply(factor).divide(HUNDRED);
                     long amt = raw.divide(u, 0, mode).multiply(u).longValueExact();
-                    out.add(new Cell(c.jobGradeCode(), c.step(), PayEmpInfoService.amount(amt, "인상 후 금액")));
-                }
+                    return PayEmpInfoService.amount(amt, "인상 후 금액");
+                };
             }
             case "AMOUNT" -> {
                 long add;
                 try {
-                    add = r.value().longValueExact();
+                    add = value.longValueExact();
                 } catch (ArithmeticException e) {
                     throw PayrollInputException.badRequest("인상 금액은 원 단위 정수로 넣어 주세요");
                 }
-                for (Cell c : base) {
+                return base -> {
                     long amt;
                     try {
-                        amt = Math.addExact(c.amount(), add);
+                        amt = Math.addExact(base, add);
                     } catch (ArithmeticException e) {
                         throw PayrollInputException.badRequest("인상 후 금액이 너무 커요");
                     }
                     if (amt < 0) {
                         throw PayrollInputException.badRequest("인상 후 금액이 0원보다 작아지는 칸이 있어요");
                     }
-                    out.add(new Cell(c.jobGradeCode(), c.step(), PayEmpInfoService.amount(amt, "인상 후 금액")));
-                }
+                    return PayEmpInfoService.amount(amt, "인상 후 금액");
+                };
             }
             default -> throw PayrollInputException.badRequest("인상 방식은 율(%) 또는 금액(원)이에요");
         }
-        return out;
     }
 
     static List<Cell> validCells(List<Cell> cells, Set<String> grades) {
