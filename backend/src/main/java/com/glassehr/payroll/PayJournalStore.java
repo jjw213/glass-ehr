@@ -31,8 +31,18 @@ public class PayJournalStore {
         }
     }
 
-    /** 법인 설정 칸(고객사 입력, 비워 둘 수 있음). */
-    public record Setting(String accountingUnit, String vendorCode) {
+    /**
+     * 법인 설정 칸(고객사 입력, 비워 둘 수 있음). employerMode = INCLUDE(회사 부담분을 급여 전표에 함께 잡음, 기본)·
+     * EXCLUDE(회사 부담분은 공단 고지·납부 때 따로 처리해 급여 전표에서 뺌).
+     */
+    public record Setting(String accountingUnit, String vendorCode, String employerMode) {
+        public Setting(String accountingUnit, String vendorCode) {
+            this(accountingUnit, vendorCode, "INCLUDE");
+        }
+
+        public boolean includeEmployer() {
+            return !"EXCLUDE".equals(employerMode);
+        }
     }
 
     /** 매핑할 수 있는 항목(확정 대장에 나온 항목). */
@@ -139,18 +149,20 @@ public class PayJournalStore {
     }
 
     public Setting setting(String enterCd) {
-        return jdbc.query("SELECT accounting_unit, vendor_code FROM pay_journal_setting WHERE enter_cd = ?",
-                (rs, n) -> new Setting(rs.getString(1), rs.getString(2)), enterCd).stream().findFirst()
+        return jdbc.query("SELECT accounting_unit, vendor_code, employer_mode FROM pay_journal_setting WHERE enter_cd = ?",
+                (rs, n) -> new Setting(rs.getString(1), rs.getString(2), rs.getString(3)), enterCd).stream().findFirst()
                 .orElse(new Setting(null, null));
     }
 
     public void saveSetting(String enterCd, Setting s, String actor) {
         var unit = varchar(s.accountingUnit());
         var vendor = varchar(s.vendorCode());
+        String mode = s.includeEmployer() ? "INCLUDE" : "EXCLUDE";
         jdbc.update("MERGE INTO pay_journal_setting t USING (SELECT ? enter_cd FROM dual) s ON (t.enter_cd = s.enter_cd)"
-                + " WHEN MATCHED THEN UPDATE SET accounting_unit = ?, vendor_code = ?, updated_by = ?,"
+                + " WHEN MATCHED THEN UPDATE SET accounting_unit = ?, vendor_code = ?, employer_mode = ?, updated_by = ?,"
                 + " updated_at = SYSTIMESTAMP WHEN NOT MATCHED THEN INSERT (enter_cd, accounting_unit, vendor_code,"
-                + " updated_by) VALUES (?, ?, ?, ?)", enterCd, unit, vendor, actor, enterCd, unit, vendor, actor);
+                + " employer_mode, updated_by) VALUES (?, ?, ?, ?, ?)", enterCd, unit, vendor, mode, actor, enterCd, unit,
+                vendor, mode, actor);
     }
 
     // ---- 생성 이력 ----

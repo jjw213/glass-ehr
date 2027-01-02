@@ -1133,6 +1133,11 @@ public class OracleItSchemaConfig {
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'YE_DEDUCTION'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V182__ye_deduction_data.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'PAY_JOURNAL_SETTING'"
+                + " AND column_name = 'EMPLOYER_MODE'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V183__pay_journal_employer_mode.sql"))
+                    .execute(dataSource);
+        }
         return new Applied();
     }
 

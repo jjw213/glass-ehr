@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { LuPlus } from 'react-icons/lu';
 import { Actions, Badge, DateField, Modal } from '../components/ui';
-import { KIND_LABEL, UNIT_LABEL, type JournalKind, type JournalOverview, type JournalRule, type JournalRuleSave,
+import { ANY_ITEM, KIND_LABEL, UNIT_LABEL, type EmployerMode, type JournalKind, type JournalOverview, type JournalRule, type JournalRuleSave,
   type JournalUnit, type PayJournalApi } from '../api/payJournals';
 import { seoulToday } from '../api/employees';
 
@@ -25,7 +25,8 @@ export function PayJournalRuleTab({ api, toast, canWrite, canDelete, reload }: {
   const [editing, setEditing] = useState<{ id: number | null; form: JournalRuleSave } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<JournalRule | null>(null);
-  const [setting, setSetting] = useState({ accountingUnit: '', vendorCode: '' });
+  const [setting, setSetting] = useState<{ accountingUnit: string; vendorCode: string; employerMode: EmployerMode }>(
+    { accountingUnit: '', vendorCode: '', employerMode: 'INCLUDE' });
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -33,25 +34,26 @@ export function PayJournalRuleTab({ api, toast, canWrite, canDelete, reload }: {
     api.overview().then((d) => {
       if (!alive) return;
       setData(d);
-      setSetting({ accountingUnit: d.setting.accountingUnit ?? '', vendorCode: d.setting.vendorCode ?? '' });
+      setSetting({ accountingUnit: d.setting.accountingUnit ?? '', vendorCode: d.setting.vendorCode ?? '',
+        employerMode: d.setting.employerMode === 'EXCLUDE' ? 'EXCLUDE' : 'INCLUDE' });
       setError(null);
     }, (e) => { if (alive) { setData(null); setError(errText(e, '전표 기준을 불러오지 못했어요')); } });
     return () => { alive = false; };
   }, [api, reload, mine]);
 
-  const nameOf = (kind: JournalKind, code: string) =>
-    data?.candidates.find((c) => c.kind === kind && c.itemCode === code)?.itemName ?? '';
+  const nameOf = (kind: JournalKind, code: string) => code === ANY_ITEM ? `${KIND_LABEL[kind]} 전체(기본)`
+    : data?.candidates.find((c) => c.kind === kind && c.itemCode === code)?.itemName ?? '';
+  const kinds = setting.employerMode === 'EXCLUDE' ? KINDS.filter((k) => k !== 'EMPLOYER') : KINDS;
   const f = editing?.form;
   const set = (patch: Partial<JournalRuleSave>) => setEditing((e) => (e ? { ...e, form: { ...e.form, ...patch } } : e));
   const choices = (kind: JournalKind) => data?.candidates.filter((c) => c.kind === kind) ?? [];
 
   const openNew = () => {
     setFormError(null);
-    const first = choices('PAY')[0]?.itemCode ?? '';
-    setEditing({ id: null, form: { kind: 'PAY', itemCode: first, debitAccount: '', debitName: '', creditAccount: null,
+    setEditing({ id: null, form: { kind: 'PAY', itemCode: ANY_ITEM, debitAccount: '', debitName: '', creditAccount: null,
       creditName: null, unit: 'ENTER', effectiveFrom: seoulToday(), effectiveTo: null } });
   };
-  const changeKind = (kind: JournalKind) => set({ kind, itemCode: kind === 'NET' ? 'NET' : choices(kind)[0]?.itemCode ?? '',
+  const changeKind = (kind: JournalKind) => set({ kind, itemCode: kind === 'NET' ? 'NET' : ANY_ITEM,
     debitAccount: usesDebit(kind) ? f?.debitAccount ?? '' : null, debitName: usesDebit(kind) ? f?.debitName ?? '' : null,
     creditAccount: usesCredit(kind) ? f?.creditAccount ?? '' : null, creditName: usesCredit(kind) ? f?.creditName ?? '' : null });
 
@@ -96,8 +98,9 @@ export function PayJournalRuleTab({ api, toast, canWrite, canDelete, reload }: {
   async function saveSetting() {
     setBusy(true);
     try {
-      await api.saveSetting({ accountingUnit: setting.accountingUnit.trim() || null, vendorCode: setting.vendorCode.trim() || null });
-      toast('회계단위·거래처 코드를 저장했어요');
+      await api.saveSetting({ accountingUnit: setting.accountingUnit.trim() || null, vendorCode: setting.vendorCode.trim() || null,
+        employerMode: setting.employerMode });
+      toast('전표 설정을 저장했어요');
       setMine((n) => n + 1);
     } catch (e) {
       toast(errText(e, '저장하지 못했어요'));
@@ -110,8 +113,9 @@ export function PayJournalRuleTab({ api, toast, canWrite, canDelete, reload }: {
 
   return (
     <div className="section-stack">
-      <p className="muted sm" role="note">확정한 급여대장의 항목마다 계정과목과 차변·대변, 집계 단위를 정해요(회사 회계 정책). 지급은 차변, 공제·실지급액은 대변,
-        회사 부담은 차변(비용)·대변(미지급) 둘 다 써요. 적용 기간은 차수 지급일로 찾고, 기준이 없는 항목이 있으면 전표를 만들 수 없어요.</p>
+      <p className="muted sm" role="note">구분(지급·공제·회사 부담)마다 '전체(기본)' 계정을 한 번 정하고, 다른 계정을 쓰는 항목만 따로 추가해요(회사 회계 정책).
+        지급은 차변, 공제·실지급액은 대변, 회사 부담은 차변(비용)·대변(미지급) 둘 다 써요. 같은 계정은 전표에서 한 줄로 합쳐져요.
+        적용 기간은 차수 지급일로 찾고, 기준이 없는 항목이 있으면 전표를 만들 수 없어요.</p>
       <div className="form-grid">
         <label className="field"><span className="field__label">회계단위 코드</span>
           <input className="input" value={setting.accountingUnit} maxLength={30} disabled={!canWrite}
@@ -119,6 +123,12 @@ export function PayJournalRuleTab({ api, toast, canWrite, canDelete, reload }: {
         <label className="field"><span className="field__label">거래처 코드</span>
           <input className="input" value={setting.vendorCode} maxLength={30} disabled={!canWrite}
             onChange={(e) => setSetting((s) => ({ ...s, vendorCode: e.target.value }))} aria-label="거래처 코드" /></label>
+        <label className="field"><span className="field__label">회사 부담분(4대보험 회사분 등)</span>
+          <select className="input" value={setting.employerMode} disabled={!canWrite} aria-label="회사 부담분"
+            onChange={(e) => setSetting((s) => ({ ...s, employerMode: e.target.value as EmployerMode }))}>
+            <option value="INCLUDE">급여 전표에 함께 잡기</option>
+            <option value="EXCLUDE">빼기(공단 납부 때 따로 처리)</option>
+          </select></label>
       </div>
       {canWrite && (
         <Actions primary={<button type="button" className="btn btn--primary" disabled={busy || !data} onClick={openNew}><LuPlus /> 기준 추가</button>}>
@@ -133,7 +143,7 @@ export function PayJournalRuleTab({ api, toast, canWrite, canDelete, reload }: {
             <tbody>
               {data.rules.map((r) => (
                 <tr key={r.ruleId}>
-                  <td className="table__main"><Badge>{KIND_LABEL[r.kind]}</Badge> {nameOf(r.kind, r.itemCode)} <span className="muted sm">{r.itemCode}</span></td>
+                  <td className="table__main"><Badge>{KIND_LABEL[r.kind]}</Badge> {nameOf(r.kind, r.itemCode)} {r.itemCode !== ANY_ITEM && <span className="muted sm">{r.itemCode}</span>}</td>
                   <td data-label="차변">{account(r.debitAccount, r.debitName)}</td>
                   <td data-label="대변">{account(r.creditAccount, r.creditName)}</td>
                   <td data-label="집계 단위">{UNIT_LABEL[r.unit]}</td>
@@ -154,12 +164,13 @@ export function PayJournalRuleTab({ api, toast, canWrite, canDelete, reload }: {
           <form className="form" onSubmit={(e) => void save(e)} noValidate aria-label="전표 기준 저장">
             <label className="field"><span className="field__label">항목 구분</span>
               <select className="input" value={f.kind} onChange={(e) => changeKind(e.target.value as JournalKind)} aria-label="항목 구분">
-                {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                {kinds.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
               </select></label>
             {f.kind !== 'NET' && <label className="field"><span className="field__label">급여항목</span>
-              {choices(f.kind).length > 0 ? (
+              {choices(f.kind).length > 0 || f.itemCode === ANY_ITEM ? (
                 <select className="input" value={f.itemCode} onChange={(e) => set({ itemCode: e.target.value })} aria-label="전표 급여항목">
-                  {!choices(f.kind).some((c) => c.itemCode === f.itemCode) && <option value={f.itemCode}>{f.itemCode || '선택'}</option>}
+                  <option value={ANY_ITEM}>{KIND_LABEL[f.kind]} 전체(기본) — 따로 정하지 않은 항목 모두</option>
+                  {f.itemCode !== ANY_ITEM && !choices(f.kind).some((c) => c.itemCode === f.itemCode) && <option value={f.itemCode}>{f.itemCode || '선택'}</option>}
                   {choices(f.kind).map((c) => <option key={c.itemCode} value={c.itemCode}>{c.itemName} ({c.itemCode})</option>)}
                 </select>
               ) : (
@@ -198,7 +209,7 @@ export function PayJournalRuleTab({ api, toast, canWrite, canDelete, reload }: {
       <Modal open={deleting !== null} onClose={() => setDeleting(null)} title="전표 기준 삭제">
         {deleting && (
           <div className="form">
-            <p className="sm">{KIND_LABEL[deleting.kind]} {deleting.itemCode} 기준을 삭제할까요? 이미 만든 전표는 바뀌지 않아요.</p>
+            <p className="sm">{KIND_LABEL[deleting.kind]} {deleting.itemCode === ANY_ITEM ? '전체(기본)' : deleting.itemCode} 기준을 삭제할까요? 이미 만든 전표는 바뀌지 않아요.</p>
             <div className="form__actions">
               <button type="button" className="btn btn--ghost" onClick={() => setDeleting(null)}>닫기</button>
               <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void confirmDelete()}>삭제하기</button>

@@ -54,6 +54,9 @@ class PayJournalStoreOracleTest {
         assertThat(store.setting("C001")).isEqualTo(new Setting(null, null));
         store.saveSetting("C001", new Setting("AU02", "V001"), "it-pay");
         assertThat(store.setting("C001")).isEqualTo(new Setting("AU02", "V001"));
+        store.saveSetting("C001", new Setting("AU02", "V001", "EXCLUDE"), "it-pay");
+        assertThat(store.setting("C001")).isEqualTo(new Setting("AU02", "V001", "EXCLUDE"));
+        assertThat(store.setting("C001").includeEmployer()).isFalse();
 
         jdbc.update("INSERT INTO pay_run (enter_cd, pay_month, run_seq, run_kind, run_name, pay_date, created_by)"
                 + " VALUES ('C001', '190302', 9, 'OTHER', 'IT 전표(예시)', DATE '1903-02-25', 'it')");

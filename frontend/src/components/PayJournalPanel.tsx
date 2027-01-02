@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Actions, Badge, Modal, Segmented } from './ui';
-import { KIND_LABEL, UNIT_LABEL, type JournalHead, type JournalLine, type JournalView, type PayJournalApi } from '../api/payJournals';
+import { LINE_KIND_LABEL, UNIT_LABEL, type JournalHead, type JournalLine, type JournalView, type PayJournalApi } from '../api/payJournals';
 import { saveFile } from '../api/employeeImport';
 
 const won = (amount: number) => amount.toLocaleString('ko-KR');
@@ -16,7 +16,7 @@ function LineTable({ lines, label }: { lines: JournalLine[]; label: string }) {
           <td data-label="번호">{l.lineNo}</td>
           <td className="table__main">{l.accountCode}{l.accountName && <span className="muted sm"> {l.accountName}</span>}</td>
           <td data-label="집계 단위">{UNIT_LABEL[l.unitType]}{l.unitCode && ` · ${l.unitName ?? ''} ${l.unitCode}`}</td>
-          <td data-label="항목"><Badge>{KIND_LABEL[l.kind]}</Badge> {l.itemName ?? l.itemCode}</td>
+          <td data-label="항목"><Badge>{LINE_KIND_LABEL[l.kind]}</Badge> {l.itemName ?? l.itemCode}</td>
           <td data-label="차변" className="num">{l.side === 'D' ? `${won(l.amount)}원` : ''}</td>
           <td data-label="대변" className="num">{l.side === 'C' ? `${won(l.amount)}원` : ''}</td>
         </tr>)}</tbody>
