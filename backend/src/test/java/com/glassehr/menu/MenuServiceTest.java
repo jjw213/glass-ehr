@@ -126,7 +126,8 @@ class MenuServiceTest {
                 new ItemRow("socialInsurance", payroll, null, null, 60, true),
                 new ItemRow("withholdingTax", payroll, null, null, 70, true),
                 new ItemRow("simplePayStmt", payroll, null, null, 80, true),
-                new ItemRow("yearEndSettlement", payroll, null, null, 90, true));
+                new ItemRow("yearEndSettlement", payroll, null, null, 90, true),
+                new ItemRow("payLaborCost", payroll, null, null, 100, true));
         Set<String> noAttendance = new HashSet<>(ALL_MODULES);
         noAttendance.remove(TenantModules.ATTENDANCE);
         MyMenu menu = MenuService.toMyMenu(MenuService.arrange(gs, items), noAttendance);

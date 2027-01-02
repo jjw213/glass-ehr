@@ -67,6 +67,8 @@ class CodeReferencesSchemaScriptTest {
             "pay_form_print.edition_code", "pay_form_print_log.edition_code",
             // 급여대장 확정본(V152, #420): 확정 순간 값을 복사한 사업장 코드·급여항목 코드(참조 아님, 마스터가 바뀌어도 그대로)
             "pay_ledger_emp.site_code", "pay_ledger_line.item_code",
+            // 급여대장 확정본 직급(V181, #516): 확정 순간 직급 코드·이름을 복사(인건비 통계의 귀속월 당시 직급, 참조 아님)
+            "pay_ledger_emp.job_grade_code",
             // 외부 급여 결과(V155, #423): 외부 파일의 항목 열 이름과 급여항목·급여대장 시스템 공제 코드(SYS.*)
             "pay_ext_item_map.ext_code", "pay_ext_item_map.item_code", "pay_ext_row.item_code",
             // 임금 인상 소급(V167, #511): 소급분 원장 항목과 원래 지급 항목 — 급여항목 pay_item 코드

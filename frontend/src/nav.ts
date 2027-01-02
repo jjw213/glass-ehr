@@ -115,6 +115,8 @@ export const NAV: NavItem[] = [
   { id: 'simplePayStmt', label: '간이지급명세서', short: '간이지급', icon: LuFileSpreadsheet, module: 'payroll', permission: 'PAYROLL_CLOSE', option: 'payroll.simple_pay_stmt' },
   // 연말정산 기준 관리·소득 대사(#563). 연말정산 하위 옵션을 켠 고객사만. 서버 `/api/year-end-settlement` 와 같은 PAYROLL_CLOSE.
   { id: 'yearEndSettlement', label: '연말정산', short: '연말정산', icon: LuCalculator, module: 'payroll', permission: 'PAYROLL_CLOSE', option: 'payroll.year_end_settlement' },
+  // 인건비 통계(#516). 서버 `/api/pay-labor-cost` 와 같은 PAYROLL_CLOSE.
+  { id: 'payLaborCost', label: '인건비 통계', short: '인건비', icon: LuChartColumn, module: 'payroll', permission: 'PAYROLL_CLOSE' },
   // 전자결재
   // 전자결재 = Spring 공통 결재함(#79). 옛 Node 결재 화면과 따로 있던 '결재함' 메뉴를 하나로 합쳤다.
   { id: 'approvals', label: '전자결재', short: '결재', icon: LuFileCheck, module: 'approval', top: true },
