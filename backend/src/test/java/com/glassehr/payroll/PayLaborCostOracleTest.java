@@ -57,9 +57,47 @@ class PayLaborCostOracleTest {
     }
 
     private Emp emp(long gross) {
+        return emp(gross, null, "IT 부서");
+    }
+
+    private Emp emp(long gross, Long deptId, String deptName) {
         return new Emp(empId, "S01-1903-516", "예시사원인건비", LocalDate.of(1880, 1, 1), LocalDate.of(1903, 1, 1), null,
-                "S01", "IT 본사(예시)", null, "IT 부서", "시험", null, null, null, null, null, gross, gross, 0, 100,
+                "S01", "IT 본사(예시)", deptId, deptName, "시험", null, null, null, null, null, gross, gross, 0, 100,
                 gross - 100, 50);
+    }
+
+    private long dept(String code) {
+        jdbc.update("INSERT INTO org_dept (enter_cd, dept_code, valid_from) VALUES (?, ?, DATE '2099-01-01')", ENTER, code);
+        return jdbc.queryForObject("SELECT dept_id FROM org_dept WHERE enter_cd = ? AND dept_code = ?", Long.class, ENTER, code);
+    }
+
+    @Test
+    void 다음달_전보와_부서명_변경_후에도_귀속월_부서로_확정하고_재확정한다() {
+        long before = dept("ZZLC_A");
+        long after = dept("ZZLC_B");
+        jdbc.update("INSERT INTO org_dept_hist (enter_cd, dept_id, valid_from, valid_to, dept_name, change_type)"
+                + " VALUES (?, ?, DATE '2099-01-01', DATE '2099-04-01', '예시 원부서', 'CREATE')", ENTER, before);
+        jdbc.update("INSERT INTO org_dept_hist (enter_cd, dept_id, valid_from, dept_name, change_type)"
+                + " VALUES (?, ?, DATE '2099-04-01', '예시 변경명', 'RENAME')", ENTER, before);
+        jdbc.update("INSERT INTO org_dept_hist (enter_cd, dept_id, valid_from, dept_name, change_type)"
+                + " VALUES (?, ?, DATE '2099-01-01', '예시 전보처', 'CREATE')", ENTER, after);
+        jdbc.update("UPDATE employee SET current_dept_id = ? WHERE enter_cd = ? AND emp_id = ?", after, ENTER, empId);
+        jdbc.update("""
+                INSERT INTO hr_appointment (enter_cd, appt_no, appt_type_code, emp_id, effective_date,
+                    before_dept_id, before_emp_status, after_dept_id, after_emp_status, reason, confirmed_yn, confirmed_at)
+                VALUES (?, 'AP-2099-000517', 'TRANSFER', ?, DATE '2099-04-01',
+                    ?, 'ACTIVE', ?, 'ACTIVE', '예시 전보', 'Y', SYSTIMESTAMP)
+                """, ENTER, empId, before, after);
+        jdbc.update("UPDATE pay_run SET stage = 'CONFIRMED' WHERE enter_cd = ? AND run_id = ?", ENTER, runId);
+        Emp current = emp(1_000, after, "예시 전보처");
+        for (int no = 1; no <= 2; no++) {
+            ledger.insert(ENTER, head(no, 1_000), List.of(current), List.of());
+            var row = store.ledgerRows(ENTER, "209903", "209903").getFirst();
+            assertThat(row.confirmNo()).isEqualTo(no);
+            assertThat(row.deptId()).isEqualTo(before);
+            assertThat(row.deptName()).isEqualTo("예시 원부서");
+        }
+        assertThat(store.currentOrg(ENTER).get(empId).deptId()).isEqualTo(after);
     }
 
     @Test

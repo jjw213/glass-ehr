@@ -76,7 +76,7 @@ class PayRunJobsTest {
             when(head.payMonth()).thenReturn("209901");
             when(head.payDate()).thenReturn(LocalDate.of(2099, 1, 25));
             var emp = mock(PayLedgerStore.Emp.class);
-            new PayLedgerStore(mock(JdbcTemplate.class), mock(AppointmentService.class))
+            new PayLedgerStore(mock(JdbcTemplate.class), mock(AppointmentService.class), mock(PaySalaryTableStore.class))
                     .insert("TEST", head, List.of(emp, emp), List.of());
             throw PayrollInputException.conflict("확정 실패");
         });
