@@ -1,13 +1,16 @@
 package com.glassehr.payroll;
 
+import com.glassehr.appointment.AppointmentService;
 import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -21,8 +24,12 @@ import org.springframework.stereotype.Repository;
 public class PayLedgerStore {
 
     private final JdbcTemplate jdbc;
+    private final AppointmentService appointments;
+    private final PaySalaryTableStore salaryTables;
 
-    public PayLedgerStore(JdbcTemplate jdbc) {
+    public PayLedgerStore(JdbcTemplate jdbc, AppointmentService appointments, PaySalaryTableStore salaryTables) {
+        this.salaryTables = salaryTables;
+        this.appointments = appointments;
         this.jdbc = jdbc;
     }
 
@@ -66,19 +73,35 @@ public class PayLedgerStore {
                 + " ext_batch_id, ext_diff_count FROM pay_run WHERE enter_cd=? AND run_id=?", enterCd, h.runId(),
                 h.confirmNo(), h.payMonth(), h.runKind(), h.runName(), Date.valueOf(h.payDate()), h.calcVersion(),
                 h.empCount(), h.grossTotal(), h.deductionTotal(), h.netTotal(), h.employerTotal(), h.confirmedBy(), enterCd, h.runId());
+        LocalDate monthEnd = YearMonth.parse(h.payMonth(), PayRunStore.YYYYMM).atEndOfMonth();
+        var assignments = appointments.assignmentsOn(enterCd, monthEnd);
+        Map<String, String> gradeNames = new HashMap<>();
+        salaryTables.grades(enterCd).forEach(g -> gradeNames.put(g.code(), g.name()));
+        Map<Long, String> historicalNames = null;
         int processed = 0;
         PayRunJobs.progress(0, emps.size());
         for (Emp e : emps) {
+            var assignment = assignments.get(e.empId());
+            String grade = assignment == null ? null : assignment.jobGradeCode();
+            Long deptId = assignment == null ? null : assignment.deptId();
+            // live에서 이미 귀속월 말일 이름을 읽었다. 전보 등으로 부서가 다를 때만 이력을 다시 조회한다.
+            String deptName = null;
+            if (Objects.equals(deptId, e.deptId())) {
+                deptName = e.deptName();
+            } else if (deptId != null) {
+                if (historicalNames == null) historicalNames = deptNames(enterCd, monthEnd);
+                deptName = historicalNames.get(deptId);
+            }
             jdbc.update("INSERT INTO pay_ledger_emp (enter_cd, run_id, confirm_no, emp_id, emp_no, emp_name,"
                     + " birth_date, hire_date, retire_date, site_code, site_name, dept_id, dept_name, job_desc,"
                     + " work_days, work_minutes, overtime_min, night_min, holiday_min, gross, taxable, nontax,"
-                    + " deduction_total, net, employer_amount)"
-                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    + " deduction_total, net, employer_amount, job_grade_code, job_grade_name)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     enterCd, h.runId(), h.confirmNo(), e.empId(), e.empNo(), e.empName(), date(e.birthDate()),
-                    date(e.hireDate()), date(e.retireDate()), e.siteCode(), cut(e.siteName(), 100), e.deptId(),
-                    cut(e.deptName(), 200), cut(e.jobDesc(), 500), e.workDays(), e.workMinutes(), e.overtimeMin(),
+                    date(e.hireDate()), date(e.retireDate()), e.siteCode(), cut(e.siteName(), 100), deptId,
+                    cut(deptName, 200), cut(e.jobDesc(), 500), e.workDays(), e.workMinutes(), e.overtimeMin(),
                     e.nightMin(), e.holidayMin(), e.gross(), e.taxable(), e.nontax(), e.deductionTotal(), e.net(),
-                    e.employerAmount());
+                    e.employerAmount(), grade, gradeNames.get(grade));
             PayRunJobs.progress(++processed, emps.size());
         }
         jdbc.update("""

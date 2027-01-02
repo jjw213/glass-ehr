@@ -5,6 +5,7 @@ import static com.glassehr.payroll.PayRunJobs.Status.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.glassehr.appointment.AppointmentService;
 import com.glassehr.auth.AuthUser;
 import java.time.LocalDate;
 import java.util.ArrayDeque;
@@ -72,9 +73,11 @@ class PayRunJobsTest {
         var job = jobs.start(user, 1, CONFIRM);
         when(runs.advance(user, 1, "CALCULATED")).thenAnswer(inv -> {
             var head = mock(PayLedgerStore.Head.class);
+            when(head.payMonth()).thenReturn("209901");
             when(head.payDate()).thenReturn(LocalDate.of(2099, 1, 25));
             var emp = mock(PayLedgerStore.Emp.class);
-            new PayLedgerStore(mock(JdbcTemplate.class)).insert("TEST", head, List.of(emp, emp), List.of());
+            new PayLedgerStore(mock(JdbcTemplate.class), mock(AppointmentService.class), mock(PaySalaryTableStore.class))
+                    .insert("TEST", head, List.of(emp, emp), List.of());
             throw PayrollInputException.conflict("확정 실패");
         });
         queue.remove().run();
