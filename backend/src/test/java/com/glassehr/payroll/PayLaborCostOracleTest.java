@@ -63,6 +63,30 @@ class PayLaborCostOracleTest {
     }
 
     @Test
+    void 다음달_승진_후에도_귀속월_말일의_직급으로_확정하고_재확정한다() {
+        jdbc.update("INSERT INTO common_code_group (enter_cd, group_code, group_name) VALUES (?, 'JOB_GRADE', '직급')", ENTER);
+        jdbc.update("INSERT INTO common_code (enter_cd, group_code, code, code_name) VALUES (?, 'JOB_GRADE', 'G1', '예시사원')", ENTER);
+        jdbc.update("UPDATE employee SET job_grade_code = 'G2' WHERE enter_cd = ? AND emp_id = ?", ENTER, empId);
+        jdbc.update("""
+                INSERT INTO hr_appointment (enter_cd, appt_no, appt_type_code, emp_id, effective_date,
+                    before_job_grade_code, before_emp_status, after_job_grade_code, after_emp_status,
+                    reason, confirmed_yn, confirmed_at)
+                VALUES (?, 'AP-2099-000516', 'PROMOTION', ?, DATE '2099-04-01',
+                    'G1', 'ACTIVE', 'G2', 'ACTIVE', '예시 승진', 'Y', SYSTIMESTAMP)
+                """, ENTER, empId);
+        jdbc.update("UPDATE pay_run SET stage = 'CONFIRMED' WHERE enter_cd = ? AND run_id = ?", ENTER, runId);
+        for (int no = 1; no <= 2; no++) {
+            ledger.insert(ENTER, head(no, 1_000), List.of(emp(1_000)), List.of());
+            var rows = store.ledgerRows(ENTER, "209903", "209903");
+            assertThat(rows).hasSize(1);
+            assertThat(rows.getFirst().confirmNo()).isEqualTo(no);
+            assertThat(rows.getFirst().gradeCode()).isEqualTo("G1");
+            assertThat(rows.getFirst().gradeName()).isEqualTo("예시사원");
+        }
+        assertThat(store.currentOrg(ENTER).get(empId).gradeCode()).isEqualTo("G2");
+    }
+
+    @Test
     void 확정_이후_차수의_마지막_확정본만_읽고_다른_법인에는_보이지_않는다() {
         ledger.insert(ENTER, head(1, 1_000), List.of(emp(1_000)), List.of());
         assertThat(store.ledgerRows(ENTER, "209901", "209912")).as("계산 단계 차수는 제외").isEmpty();

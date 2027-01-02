@@ -44,6 +44,22 @@ class PayLaborCostServiceTest {
     }
 
     @Test
+    void 부서명과_직급명이_바뀌어도_같은_식별자는_한_행에_모아_최근_이름으로_표시한다() {
+        var march = new LedgerRow(1, 1, "202603", "INTERNAL", 1, 10L, "영업팀", "G2", "선임",
+                3_000_000, 300_000, 2_700_000, 280_000);
+        for (GroupBy group : GroupBy.values()) {
+            Report report = PayLaborCostService.build("202603", "202604", Basis.PERIOD, group,
+                    List.of(march, LEDGER.get(2)), List.of(), List.of(), Map.of(), Map.of());
+            assertThat(report.rows()).singleElement().satisfies(row -> {
+                assertThat(row.deptName()).isEqualTo(group == GroupBy.GRADE ? null : "영업1팀");
+                assertThat(row.gradeName()).isEqualTo(group == GroupBy.DEPT ? null : "대리");
+                assertThat(row.amounts().empCount()).isEqualTo(1);
+                assertThat(row.amounts().laborCost()).isEqualTo(6_670_000);
+            });
+        }
+    }
+
+    @Test
     void 귀속월_당시_부서별로_지급_공제_회사부담_인건비를_모은다() {
         Report r = build(Basis.PERIOD, GroupBy.DEPT, List.of(), HEADS);
         assertThat(r.rows()).extracting(Row::deptName).containsExactly("개발팀", "영업1팀");

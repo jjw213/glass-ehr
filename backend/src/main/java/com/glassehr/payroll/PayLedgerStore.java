@@ -1,10 +1,12 @@
 package com.glassehr.payroll;
 
+import com.glassehr.appointment.AppointmentService;
 import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,8 +23,10 @@ import org.springframework.stereotype.Repository;
 public class PayLedgerStore {
 
     private final JdbcTemplate jdbc;
+    private final AppointmentService appointments;
 
-    public PayLedgerStore(JdbcTemplate jdbc) {
+    public PayLedgerStore(JdbcTemplate jdbc, AppointmentService appointments) {
+        this.appointments = appointments;
         this.jdbc = jdbc;
     }
 
@@ -66,31 +70,26 @@ public class PayLedgerStore {
                 + " ext_batch_id, ext_diff_count FROM pay_run WHERE enter_cd=? AND run_id=?", enterCd, h.runId(),
                 h.confirmNo(), h.payMonth(), h.runKind(), h.runName(), Date.valueOf(h.payDate()), h.calcVersion(),
                 h.empCount(), h.grossTotal(), h.deductionTotal(), h.netTotal(), h.employerTotal(), h.confirmedBy(), enterCd, h.runId());
+        // 부서명과 같은 귀속월 말일 기준으로 확정·미취소 발령을 한 번에 조회한다.
+        var assignments = appointments.assignmentsOn(enterCd, YearMonth.parse(h.payMonth(), PayRunStore.YYYYMM).atEndOfMonth());
         int processed = 0;
         PayRunJobs.progress(0, emps.size());
         for (Emp e : emps) {
+            var assignment = assignments.get(e.empId());
+            String grade = assignment == null ? null : assignment.jobGradeCode();
             jdbc.update("INSERT INTO pay_ledger_emp (enter_cd, run_id, confirm_no, emp_id, emp_no, emp_name,"
                     + " birth_date, hire_date, retire_date, site_code, site_name, dept_id, dept_name, job_desc,"
                     + " work_days, work_minutes, overtime_min, night_min, holiday_min, gross, taxable, nontax,"
-                    + " deduction_total, net, employer_amount)"
-                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    + " deduction_total, net, employer_amount, job_grade_code, job_grade_name)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
+                    + " (SELECT code_name FROM common_code WHERE enter_cd = ? AND group_code = 'JOB_GRADE' AND code = ?))",
                     enterCd, h.runId(), h.confirmNo(), e.empId(), e.empNo(), e.empName(), date(e.birthDate()),
                     date(e.hireDate()), date(e.retireDate()), e.siteCode(), cut(e.siteName(), 100), e.deptId(),
                     cut(e.deptName(), 200), cut(e.jobDesc(), 500), e.workDays(), e.workMinutes(), e.overtimeMin(),
                     e.nightMin(), e.holidayMin(), e.gross(), e.taxable(), e.nontax(), e.deductionTotal(), e.net(),
-                    e.employerAmount());
+                    e.employerAmount(), grade, enterCd, grade);
             PayRunJobs.progress(++processed, emps.size());
         }
-        // 귀속월 당시 직급(#516 인건비 통계). 확정하는 순간의 인사 정보 직급 코드·이름을 복사해 둔다.
-        jdbc.update("""
-                MERGE INTO pay_ledger_emp e
-                USING (SELECT m.emp_id, m.job_grade_code, c.code_name FROM employee m
-                         LEFT JOIN common_code c ON c.enter_cd = m.enter_cd AND c.group_code = 'JOB_GRADE'
-                              AND c.code = m.job_grade_code
-                        WHERE m.enter_cd = ? AND m.job_grade_code IS NOT NULL) g
-                   ON (e.enter_cd = ? AND e.run_id = ? AND e.confirm_no = ? AND e.emp_id = g.emp_id)
-                WHEN MATCHED THEN UPDATE SET e.job_grade_code = g.job_grade_code, e.job_grade_name = g.code_name
-                """, enterCd, enterCd, h.runId(), h.confirmNo());
         jdbc.update("""
                 UPDATE pay_ledger_emp e SET unpaid_leave_yn = 'Y'
                  WHERE e.enter_cd = ? AND e.run_id = ? AND e.confirm_no = ? AND e.gross = 0

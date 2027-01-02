@@ -118,7 +118,11 @@ public class PayLaborCostService {
                     o.gross() - o.deduction(), 0));
         }
 
-        Map<List<Object>, Acc> groups = new LinkedHashMap<>();
+        record Group(Long deptId, String gradeCode) {}
+        Map<Group, Acc> groups = new LinkedHashMap<>();
+        Map<Long, String> deptLabels = new HashMap<>();
+        Map<String, String> gradeLabels = new HashMap<>();
+        boolean dept = groupBy != GroupBy.GRADE, grade = groupBy != GroupBy.DEPT;
         Map<Source, Acc> sources = new LinkedHashMap<>();
         Map<Long, Acc> runs = new HashMap<>();
         Acc total = new Acc();
@@ -132,9 +136,14 @@ public class PayLaborCostService {
                 gradeCode = c == null ? null : c.gradeCode();
                 gradeName = c == null ? null : c.gradeName();
             }
-            boolean dept = groupBy != GroupBy.GRADE, grade = groupBy != GroupBy.DEPT;
-            List<Object> key = java.util.Arrays.asList(dept ? deptId : null, dept ? label(deptName, deptId) : null,
-                    grade ? gradeCode : null, grade ? label(gradeName, gradeCode) : null);
+            // ledgerRows는 귀속월·차수 순이다. 같은 식별자는 마지막으로 기록된 이름을 표시한다.
+            if (dept && deptId != null && deptName != null && !deptName.isBlank()) {
+                deptLabels.put(deptId, deptName);
+            }
+            if (grade && gradeCode != null && gradeName != null && !gradeName.isBlank()) {
+                gradeLabels.put(gradeCode, gradeName);
+            }
+            Group key = new Group(dept ? deptId : null, grade ? gradeCode : null);
             groups.computeIfAbsent(key, k -> new Acc()).add(x);
             sources.computeIfAbsent(x.source, k -> new Acc()).add(x);
             total.add(x);
@@ -144,8 +153,9 @@ public class PayLaborCostService {
         }
 
         List<Row> rows = new ArrayList<>();
-        groups.forEach((k, a) -> rows.add(new Row((Long) k.get(0), (String) k.get(1), (String) k.get(2),
-                (String) k.get(3), a.amounts())));
+        groups.forEach((k, a) -> rows.add(new Row(k.deptId(),
+                dept ? label(deptLabels.get(k.deptId()), k.deptId()) : null, k.gradeCode(),
+                grade ? label(gradeLabels.get(k.gradeCode()), k.gradeCode()) : null, a.amounts())));
         rows.sort(Comparator.comparing((Row r) -> Objects.toString(r.deptName(), ""))
                 .thenComparing(r -> Objects.toString(r.gradeName(), "")));
         List<SourceTotal> bySource = new ArrayList<>();
