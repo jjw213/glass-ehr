@@ -148,6 +148,7 @@ class ModuleReadOnlyCoverageTest {
                 "SeveranceController.calculate", // #425 계산 결과를 저장하지 않는 조회
                 "PayRetroController.preview", // #511 확정본을 보존한 모의 재산정(저장 없음, 조회 로그만)
                 "PaySalaryTableController.preview", // #513 급여표 새 버전 변경 전후 비교(저장 없음, 조회 로그만)
+                "PaySalaryRaiseController.simulate", // #514 연봉 인상 시뮬레이션(저장 없음, 조회 로그만)
                 // 근태 실적 기준 적용 인원·겹침 계산(저장 없음)
                 "AttendanceRecordPolicyController.coverage");
         assertThat(changesState).isEmpty();
