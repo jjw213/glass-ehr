@@ -1,10 +1,16 @@
-import { useEffect, useState } from 'react';
+import { SettlementYearField } from '../components/SettlementYearField';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { LuEye, LuEyeOff, LuPrinter, LuInfo, LuDownload } from 'react-icons/lu';
-import { Actions, Card, CardHead, PageHead, vars, cx, sum, won } from '../components/ui';
-import { useData } from '../state/store';
+import { Actions, Card, CardHead, PageHead, Segmented, vars, cx, sum, won } from '../components/ui';
+import { useData, useStore } from '../state/store';
 import type { Payslip } from '../api';
 import { payslipApi as defaultApi, monthLabel, hoursLabel, type MyPayslip, type MyPayslipItem, type PayslipApi } from '../api/payslips';
 import { saveFile } from '../api/employeeImport';
+import { seoulToday } from '../api/employees';
+import { defaultYear } from '../api/yearEndSettlement';
+import { myYeDeductionApi } from '../api/yeDeductions';
+import { YeDeductionSheet } from '../components/YeDeductionSheet';
+import { optionEnabled } from '../nav';
 
 /**
  * 급여명세서(#421). 직원 본인에게 공개된 임금명세서만 서버(/api/me/payslips)에서 받는다 — 다른 사람·공개 전 명세는 서버가 404.
@@ -12,12 +18,39 @@ import { saveFile } from '../api/employeeImport';
  * 데모 모드(useData().payslips 샘플)는 예전 샘플 화면을 그대로 보여 준다(#81).
  */
 export function PayrollPage({ api = defaultApi }: { api?: PayslipApi }) {
-  const { payslips } = useData();
+  const { payslips, me } = useData();
+  const [view, setView] = useState<View>('급여명세서');
   if (payslips != null) return <DemoPayroll slips={payslips} />;
-  return <MyPayroll api={api} />;
+  // 연말정산 하위 옵션을 켠 고객사의 사원 계정만 본인 연말정산 탭을 보인다(서버가 다시 막음, #564).
+  if (me?.empId == null || !optionEnabled('payroll.year_end_settlement', me.options, me.modules)) return <MyPayroll api={api} />;
+  const tabs = <Segmented<View> small options={VIEWS} value={view} onChange={setView} label="급여 화면" />;
+  return view === '급여명세서' ? <MyPayroll api={api} tabs={tabs} /> : <MyYearEnd tabs={tabs} />;
 }
 
-function MyPayroll({ api }: { api: PayslipApi }) {
+const VIEWS = ['급여명세서', '연말정산'] as const;
+type View = typeof VIEWS[number];
+
+/** 본인 연말정산 공제 자료(#564). 세션 사원의 정산만 서버가 돌려준다. 연초(1~2월)에는 작년 귀속. */
+function MyYearEnd({ tabs }: { tabs: ReactNode }) {
+  const { toast } = useStore();
+  const today = seoulToday();
+  const [year, setYear] = useState(() => defaultYear(today));
+  const api = useMemo(() => myYeDeductionApi(year), [year]);
+  return (
+    <>
+      <PageHead title="연말정산" sub={`${year}년 귀속 공제 자료와 증빙을 입력해요`} />
+      {tabs}
+      <Card i={1}>
+        <div className="section-stack">
+          <SettlementYearField year={year} onChange={setYear} thisYear={Number(today.slice(0, 4))} firstYear={2000} />
+          <YeDeductionSheet key={year} api={api} toast={toast} self />
+        </div>
+      </Card>
+    </>
+  );
+}
+
+function MyPayroll({ api, tabs }: { api: PayslipApi; tabs?: ReactNode }) {
   const [items, setItems] = useState<MyPayslipItem[] | null>(null);
   const [sel, setSel] = useState<number | null>(null);
   const [slip, setSlip] = useState<MyPayslip | null>(null);
@@ -51,7 +84,7 @@ function MyPayroll({ api }: { api: PayslipApi }) {
   const label = (x: MyPayslipItem) =>
     (items ?? []).filter((y) => y.payMonth === x.payMonth).length > 1 ? `${monthLabel(x.payMonth)} ${x.runName}` : monthLabel(x.payMonth);
 
-  const head = (
+  const head = (<>
     <PageHead
       title="급여명세서"
       sub="회사가 공개한 내 임금명세서를 월별로 확인하세요"
@@ -62,7 +95,8 @@ function MyPayroll({ api }: { api: PayslipApi }) {
         </Actions>
       ) : undefined}
     />
-  );
+    {tabs}
+  </>);
   if (items == null) return <>{head}<Card i={1} className="empty">불러오는 중이에요</Card></>;
   if (!items.length) {
     return <>{head}<Card i={1} className="empty">{error ?? '아직 발급된 급여명세서가 없어요'}</Card></>;

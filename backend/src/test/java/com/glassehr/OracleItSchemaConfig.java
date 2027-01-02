@@ -1130,6 +1130,9 @@ public class OracleItSchemaConfig {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V181__pay_labor_cost_stats.sql"))
                     .execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'YE_DEDUCTION'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V182__ye_deduction_data.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

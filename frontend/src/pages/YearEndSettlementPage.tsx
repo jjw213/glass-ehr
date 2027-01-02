@@ -1,10 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { SettlementYearField } from '../components/SettlementYearField';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert, LuUpload } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, MoneyInput, PageHead, Segmented, won } from '../components/ui';
 import { EmpNoInput } from '../components/EmpNoInput';
 import { EmployeeImportDialog, type ImportWording } from '../components/EmployeeImport';
+import { EmpFilter } from '../components/EmpFilter';
+import { YeDeductionSheet } from '../components/YeDeductionSheet';
+import { adminYeDeductionApi, yeDeductionImportApi } from '../api/yeDeductions';
 import {
-  DEPENDENT_LABEL, KIND_LABEL, PERIOD_LABEL, STAGE_LABEL, grossOf, yearEndSettlementApi,
+  DEPENDENT_LABEL, KIND_LABEL, PERIOD_LABEL, STAGE_LABEL, defaultYear, grossOf, yearEndSettlementApi,
   type DependentSource, type IncomeDetail, type IncomeList, type PeriodBasis, type PrevWork, type PrevWorkSave,
   type SettingView, type TargetList, type YearEndSettlementApi,
 } from '../api/yearEndSettlement';
@@ -35,14 +39,9 @@ export function YearEndSettlementPage() {
     canWrite={canScreen(me.screens, 'yearEndSettlement', 'WRITE')} canDelete={canScreen(me.screens, 'yearEndSettlement', 'DELETE')} />;
 }
 
-const TABS = ['기준 설정', '대상자', '소득 대사', '종(전)근무지'] as const;
+const TABS = ['기준 설정', '대상자', '소득 대사', '종(전)근무지', '공제 자료'] as const;
 type Tab = typeof TABS[number];
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-/** 귀속연도 기본값: 연초(1~2월)에는 작년 귀속을 정산한다. */
-export const defaultYear = (today: string) => {
-  const y = Number(today.slice(0, 4));
-  return Number(today.slice(5, 7)) <= 2 ? y - 1 : y;
-};
 
 interface TabProps { api: YearEndSettlementApi; year: number; toast: (text: string) => void; canWrite: boolean; canDelete: boolean }
 
@@ -53,24 +52,19 @@ export function YearEndSettlementManager({ api, toast, canWrite, canDelete, toda
   const [year, setYear] = useState(defaultYear(today));
   // 서버는 올해까지만 받는다(미래 귀속 없음).
   const thisYear = Number(today.slice(0, 4));
-  const years = [thisYear, thisYear - 1, thisYear - 2];
   const p: TabProps = { api, year, toast, canWrite, canDelete };
   return (
     <>
-      <PageHead title="연말정산" sub="귀속연도 기준판과 운영 설정, 대상자, 확정 급여 소득 대사, 종(전)근무지를 관리해요" />
+      <PageHead title="연말정산" sub="귀속연도 기준판과 운영 설정, 대상자, 확정 급여 소득 대사, 종(전)근무지, 공제 자료를 관리해요" />
       <Card i={1}>
         <CardHead title={<Segmented<Tab> small scroll options={TABS} value={tab} onChange={setTab} label="연말정산 탭" />} />
         <div className="section-stack">
-          <div className="form__row">
-            <label className="field"><span className="field__label">귀속연도</span>
-              <select className="input" value={year} onChange={(e) => setYear(Number(e.target.value))} aria-label="귀속연도">
-                {years.map((y) => <option key={y} value={y}>{y}년 귀속</option>)}
-              </select></label>
-          </div>
+          <SettlementYearField year={year} onChange={setYear} thisYear={thisYear} firstYear={thisYear - 2} />
           {tab === '기준 설정' ? <SettingTab key={year} {...p} />
             : tab === '대상자' ? <TargetsTab key={year} {...p} />
               : tab === '소득 대사' ? <IncomeTab key={year} {...p} />
-                : <PrevWorksTab key={year} {...p} />}
+                : tab === '종(전)근무지' ? <PrevWorksTab key={year} {...p} />
+                  : <DeductionsTab key={year} {...p} />}
         </div>
       </Card>
     </>
@@ -321,6 +315,48 @@ function IncomeDetailView({ d }: { d: IncomeDetail }) {
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+const DEDUCTION_WORDING: ImportWording = {
+  title: '공제 자료 일괄 등록', unit: '건', fileLabel: '공제 자료 파일',
+  undoNote: '가져온 공제 자료를 묶음째 지워요. 담당자 마감이 지난 사원이 있으면 되돌릴 수 없어요.',
+};
+
+/** 공제 자료 대리 등록·항목별 일괄 등록(#564). 사원을 찾아 고르면 그 사원의 공제 자료 화면을 연다. */
+function DeductionsTab({ api, year, toast, canWrite, canDelete }: TabProps) {
+  const [data, setData] = useState<TargetList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [empId, setEmpId] = useState<number | undefined>();
+  const [importOpen, setImportOpen] = useState(false);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    api.targets(year).then((d) => { if (alive) setData(d); }, (e) => { if (alive) setError(errText(e, '대상자를 불러오지 못했어요')); });
+    return () => { alive = false; };
+  }, [api, year]);
+  const active = (data?.targets ?? []).filter((t) => !t.excluded);
+  const targetId = active.find((t) => t.empId === empId)?.targetId;
+  const sheetApi = useMemo(() => (targetId == null ? null : adminYeDeductionApi(targetId)), [targetId]);
+  const bump = () => setReload((n) => n + 1);
+  return (
+    <div className="section-stack">
+      <p className="muted sm" role="note">직원이 입력한 공제 자료를 보고 대신 등록해요(담당자 마감 전까지). 항목별 파일로 여러 사원을 한 번에 등록할 수도 있어요.</p>
+      <div className="form__row">
+        <EmpFilter emps={active.map((t) => ({ empId: t.empId, empNo: t.empNo, name: t.empName }))} value={empId} onChange={setEmpId} ariaLabel="정산 사원" />
+      </div>
+      {(canWrite || canDelete) && (
+        <Actions><button type="button" className="glass pill" onClick={() => setImportOpen(true)}><LuUpload /> 일괄 등록</button></Actions>
+      )}
+      {error && <p className="badge badge--red" role="alert">{error}</p>}
+      {!data && !error && <p className="muted">불러오는 중…</p>}
+      {data && sheetApi == null && <p className="muted code-empty">사원 이름·사번으로 정산 사원을 찾아 주세요</p>}
+      {sheetApi && <YeDeductionSheet key={`${targetId}-${reload}`} api={sheetApi} toast={toast} canWrite={canWrite} canDelete={canDelete} self={false} />}
+      {importOpen && (
+        <EmployeeImportDialog api={yeDeductionImportApi} wording={DEDUCTION_WORDING} open canImport={canWrite} canUndo={canDelete}
+          onClose={() => setImportOpen(false)} onDone={bump} onUndone={bump} />
+      )}
     </div>
   );
 }

@@ -6,6 +6,12 @@
 import { call } from './http';
 import { importApiAt, type ImportApi } from './employeeImport';
 
+/** 귀속연도 기본값: 연초(1~2월)에는 작년 귀속을 정산한다. */
+export const defaultYear = (today: string) => {
+  const y = Number(today.slice(0, 4));
+  return Number(today.slice(5, 7)) <= 2 ? y - 1 : y;
+};
+
 export type DependentSource = 'LAST_YEAR' | 'HR_FAMILY';
 export type PeriodBasis = 'HIRE_DATE';
 export type SettleKind = 'CONTINUING' | 'RETIRED';
