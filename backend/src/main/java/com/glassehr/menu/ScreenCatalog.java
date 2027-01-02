@@ -143,6 +143,8 @@ public final class ScreenCatalog {
             // 원천세 신고·간이지급명세서(#554). 각 하위 옵션을 켠 고객사만. 행은 V171
             s("withholdingTax", "원천세 신고", "원천세", TenantModules.PAYROLL, false, r("", "PAYROLL_CLOSE", null)),
             s("simplePayStmt", "간이지급명세서", "간이지급", TenantModules.PAYROLL, false, r("", "PAYROLL_CLOSE", null)),
+            // 연말정산 기준 관리·소득 대사(#563). 연말정산 하위 옵션을 켠 고객사만. 행은 V178
+            s("yearEndSettlement", "연말정산", "연말정산", TenantModules.PAYROLL, false, r("", "PAYROLL_CLOSE", null)),
             s("approvals", "전자결재", "결재", TenantModules.APPROVAL, false, OPEN),
             s("formRequests", "신청서", "신청서", TenantModules.APPROVAL, false, OPEN),
             s("forms", "신청서 양식 관리", "양식", TenantModules.APPROVAL, false, r("HR,ADMIN", "CODE_WRITE", Permission.CODE_WRITE)),
