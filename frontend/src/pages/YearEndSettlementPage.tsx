@@ -249,6 +249,16 @@ function IncomeTab({ api, year }: TabProps) {
   );
 }
 
+const INSURANCE_FIELDS = [
+  ['npEmp', '국민연금 근로자분'], ['hiEmp', '건강보험 근로자분'], ['ltcEmp', '장기요양 근로자분'], ['eiEmp', '고용보험 근로자분'],
+] as const;
+const RECON_FIELDS = [
+  ['taxable', '과세'], ['nontax', '비과세'], ['incomeTax', '소득세'], ['localTax', '지방소득세'],
+  ...INSURANCE_FIELDS, ['count', '건수'],
+] as const;
+const reconValue = (key: typeof RECON_FIELDS[number][0], value: number) =>
+  key === 'count' ? `${value.toLocaleString('ko-KR')}건` : won(value);
+
 function IncomeDetailView({ d }: { d: IncomeDetail }) {
   return (
     <div className="section-stack">
@@ -259,20 +269,52 @@ function IncomeDetailView({ d }: { d: IncomeDetail }) {
       )}
       <ul className="notice-list" aria-label="누계 대조">
         <li><Badge tone={d.reconciled ? 'green' : 'red'}>{d.reconciled ? '일치' : '차이'}</Badge> 월별 합계 과세 {won(d.current.taxable)} · 급여 연간 누계 과세 {won(d.yearTotal.taxable)}</li>
-        {d.checks.map((c) => <li key={c.source}><Badge tone={c.match ? 'green' : 'red'}>{SOURCE_LABEL[c.source] ?? c.source}</Badge> 월별 {won(grossOf(c.monthly))} · 연간 누계 {won(grossOf(c.yearTotal))}</li>)}
       </ul>
+      {d.checks.map((c) => {
+        const source = SOURCE_LABEL[c.source] ?? c.source;
+        return (
+          <details key={c.source} open={!c.match}>
+            <summary>
+              {source} <Badge tone={c.match ? 'green' : 'red'}>{c.match ? '일치' : '차이'}</Badge>
+              {' '}지급총액 월별 {won(grossOf(c.monthly))} · 연간 누계 {won(grossOf(c.yearTotal))}
+            </summary>
+            <div className="section-stack">
+              <p className="muted sm">차액은 월별 합계에서 연간 누계를 뺀 값이에요.</p>
+              <div className="table-wrap">
+                <table className="code-table table--cards" aria-label={`${source} 누계 대조`}>
+                  <thead><tr><th>항목</th><th>월별 합계</th><th>연간 누계</th><th>차액</th></tr></thead>
+                  <tbody>
+                    {RECON_FIELDS.map(([key, label]) => {
+                      const diff = c.monthly[key] - c.yearTotal[key];
+                      return (
+                        <tr key={key}>
+                          <td className="table__main nowrap">{label} {diff !== 0 && <Badge tone="red">차이</Badge>}</td>
+                          <td data-label="월별 합계" className="num">{reconValue(key, c.monthly[key])}</td>
+                          <td data-label="연간 누계" className="num">{reconValue(key, c.yearTotal[key])}</td>
+                          <td data-label="차액" className="num">{reconValue(key, diff)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        );
+      })}
+      <h4>월별 원본</h4>
       <div className="table-wrap">
         <table className="code-table table--cards" aria-label="월별 원본">
-          <thead><tr><th>귀속월</th><th>원본</th><th>단계</th><th>과세</th><th>비과세</th><th>소득세</th><th>반영</th></tr></thead>
+          <thead><tr><th>귀속월</th><th>원본</th><th>단계</th>{RECON_FIELDS.map(([key, label]) => <th key={key}>{label}</th>)}<th>반영</th></tr></thead>
           <tbody>
             {d.months.flatMap((m) => m.lines.map((l, n) => (
               <tr key={`${m.month}-${n}`}>
                 <td className="table__main nowrap">{m.month}</td>
                 <td data-label="원본">{SOURCE_LABEL[l.source] ?? l.source}{l.runSeq != null && ` ${l.runSeq}차`}</td>
                 <td data-label="단계">{l.stage ?? '-'}</td>
-                <td data-label="과세" className="num">{won(l.amounts.taxable)}</td>
-                <td data-label="비과세" className="num">{won(l.amounts.nontax)}</td>
-                <td data-label="소득세" className="num">{won(l.amounts.incomeTax)}</td>
+                {RECON_FIELDS.map(([key, label]) => (
+                  <td key={key} data-label={label} className="num">{reconValue(key, l.amounts[key])}</td>
+                ))}
                 <td data-label="반영">{l.included ? <Badge tone="green">반영</Badge> : <Badge tone="amber">미확정</Badge>}</td>
               </tr>
             )))}
@@ -288,10 +330,10 @@ const PREV_WORDING: ImportWording = {
   undoNote: '가져온 종(전)근무지 소득을 묶음째 지워요. 담당자 마감이 지난 사원이 있으면 되돌릴 수 없어요.',
 };
 
-const AMOUNT_FIELDS = [
+const REQUIRED_AMOUNTS = [
   ['totalPay', '지급총액'], ['taxable', '과세급여'], ['nontax', '비과세급여'], ['incomeTax', '결정세액 소득세'], ['localTax', '결정세액 지방소득세'],
-  ['npEmp', '국민연금 근로자분'], ['hiEmp', '건강보험 근로자분'], ['ltcEmp', '장기요양 근로자분'], ['eiEmp', '고용보험 근로자분'],
 ] as const;
+const AMOUNT_FIELDS = [...REQUIRED_AMOUNTS, ...INSURANCE_FIELDS] as const;
 type AmountKey = typeof AMOUNT_FIELDS[number][0];
 
 function PrevWorksTab({ api, year, toast, canWrite, canDelete }: TabProps) {
@@ -359,6 +401,8 @@ function PrevWorkForm({ api, year, toast, onSaved }: { api: YearEndSettlementApi
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    const missing = REQUIRED_AMOUNTS.find(([key]) => amt[key] === '');
+    if (missing) { toast(`${missing[1]} 항목을 입력해 주세요`); return; }
     const amounts = Object.fromEntries(AMOUNT_FIELDS.map(([k]) => [k, Number(amt[k] || '0')])) as Record<AmountKey, number>;
     const body: PrevWorkSave = { ...f, year, ...amounts };
     setBusy(true);
@@ -383,10 +427,11 @@ function PrevWorkForm({ api, year, toast, onSaved }: { api: YearEndSettlementApi
         <label className="field"><span className="field__label">근무종료일</span>
           <DateField value={f.periodTo} min={f.periodFrom} max={`${year}-12-31`} onChange={(v) => v && setF({ ...f, periodTo: v })} aria-label="근무종료일" /></label>
       </div>
+      <p className="muted sm">지급총액·과세급여·비과세급여와 두 결정세액은 0원이어도 입력해 주세요. 보험료는 비워 두면 0원으로 등록돼요.</p>
       <div className="form__row">
         {AMOUNT_FIELDS.map(([k, label]) => (
           <label key={k} className="field"><span className="field__label">{label}</span>
-            <MoneyInput value={amt[k]} onChange={(v) => setAmt({ ...amt, [k]: v })} aria-label={label} /></label>
+            <MoneyInput required={REQUIRED_AMOUNTS.some(([key]) => key === k)} value={amt[k]} onChange={(v) => setAmt({ ...amt, [k]: v })} aria-label={label} /></label>
         ))}
       </div>
       <Actions primary={<button type="submit" className="btn btn--primary" disabled={busy || !f.empNo}>등록</button>} />

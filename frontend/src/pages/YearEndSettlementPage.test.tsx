@@ -182,6 +182,65 @@ describe('YearEndSettlementManager', () => {
     expect(document.body.textContent).toContain('미확정');
   });
 
+  it('소득 합계가 같아도 세액·보험료·건수 차이와 월별 원본을 표시한다', async () => {
+    const api = mockApi();
+    const monthly = amt(2_000_000, { incomeTax: 30_000, localTax: 3_000, npEmp: 90_000, hiEmp: 71_000, ltcEmp: 9_000, eiEmp: 18_000 });
+    const yearTotal = { ...monthly, localTax: 4_000, hiEmp: 70_000, count: 2 };
+    vi.mocked(api.incomeDetail).mockResolvedValue({
+      ...detail, current: monthly, yearTotal, reconciled: false, issues: [],
+      checks: [{ source: 'CALC', monthly, yearTotal, match: false }],
+      months: [{ month: '2026-03', included: monthly, lines: [{ ...detail.months[0].lines[0], amounts: monthly }] }],
+    });
+    await render(api);
+    await act(async () => { tab(host, '소득 대사').click(); });
+    await flush();
+    await act(async () => { button(host, '상세').click(); });
+    await flush();
+    const table = document.querySelector<HTMLTableElement>('table[aria-label="급여 계산 누계 대조"]')!;
+    expect(table.closest('details')?.open).toBe(true);
+    const values = (name: string) => {
+      const row = [...table.tBodies[0].rows].find((r) => r.cells[0].textContent?.startsWith(name))!;
+      return [...row.cells].slice(1).map((cell) => cell.textContent);
+    };
+    expect(values('지방소득세')).toEqual(['3,000원', '4,000원', '-1,000원']);
+    expect(values('건강보험')).toEqual(['71,000원', '70,000원', '1,000원']);
+    expect(values('건수')).toEqual(['1건', '2건', '-1건']);
+    const original = document.querySelector('table[aria-label="월별 원본"]')!;
+    expect([...original.querySelectorAll('td.num')].map((cell) => cell.textContent)).toEqual([
+      '2,000,000원', '0원', '30,000원', '3,000원', '90,000원', '71,000원', '9,000원', '18,000원', '1건',
+    ]);
+  });
+
+  it('개별 등록에서 필수 금액의 빈칸은 막고 명시한 0원과 비운 보험료는 저장한다', async () => {
+    const api = mockApi();
+    await render(api);
+    await act(async () => { tab(host, '종(전)근무지').click(); });
+    await flush();
+    await act(async () => { button(host, '개별 등록').click(); });
+    const input = (label: string) => document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    const fill = (label: string, value: string) => act(() => {
+      const el = input(label);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    fill('사번', prev.empNo);
+    fill('회사명', prev.companyName);
+    fill('사업자등록번호', prev.bizNo);
+    fill('증빙번호', prev.evidenceNo);
+    const submit = input('회사명').form!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    for (const label of ['지급총액', '과세급여', '비과세급여', '결정세액 소득세', '결정세액 지방소득세']) {
+      expect(input(label).validity.valueMissing).toBe(true);
+      act(() => submit.click());
+      expect(api.addPrevWork).not.toHaveBeenCalled();
+      fill(label, label === '지급총액' || label === '과세급여' ? '5000000' : '0');
+    }
+    await act(async () => { submit.click(); });
+    expect(api.addPrevWork).toHaveBeenCalledWith(expect.objectContaining({
+      totalPay: 5_000_000, taxable: 5_000_000, nontax: 0, incomeTax: 0, localTax: 0,
+      npEmp: 0, hiEmp: 0, ltcEmp: 0, eiEmp: 0,
+    }));
+  });
+
   it('종(전)근무지 목록과 일괄 등록 창을 연다', async () => {
     const api = mockApi();
     await render(api);
