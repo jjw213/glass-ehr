@@ -69,6 +69,10 @@ class CodeReferencesSchemaScriptTest {
             "pay_ext_item_map.ext_code", "pay_ext_item_map.item_code", "pay_ext_row.item_code",
             // 임금 인상 소급(V167, #511): 소급분 원장 항목과 원래 지급 항목 — 급여항목 pay_item 코드
             "pay_retro_setting.taxable_item_code", "pay_retro_setting.nontax_item_code", "pay_retro_item.item_code",
+            // 급·상여 전표(V180, #515): 급여대장 항목 코드(SYS.* 포함), 고객사가 입력하는 계정과목·거래처 코드,
+            // 생성 당시 복사한 사업장·코스트센터 코드(참조 아님)
+            "pay_journal_rule.item_code", "pay_journal_setting.vendor_code", "pay_journal.vendor_code",
+            "pay_journal_line.account_code", "pay_journal_line.item_code", "pay_journal_line.unit_code",
             // 계정 자동 차단 이유(V136, #445): 시스템 고정값 BEFORE_HIRE·RETIRED
             "app_user.auto_block_code",
             // 역할·권한(app_role·app_permission, 전 법인 공통)

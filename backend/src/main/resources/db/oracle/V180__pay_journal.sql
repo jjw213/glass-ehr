@@ -96,6 +96,7 @@ CREATE TABLE pay_journal_line (
     amount        NUMBER(15)          NOT NULL,
     CONSTRAINT pk_pay_journal_line PRIMARY KEY (enter_cd, run_id, generation, line_no),
     CONSTRAINT ck_pay_journal_line_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
+    CONSTRAINT fk_pay_journal_line_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
     CONSTRAINT fk_pay_journal_line_head FOREIGN KEY (enter_cd, run_id, generation)
         REFERENCES pay_journal (enter_cd, run_id, generation),
     CONSTRAINT ck_pay_journal_line_side CHECK (side IN ('D', 'C'))
