@@ -1,3 +1,4 @@
+import { SettlementYearField } from '../components/SettlementYearField';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LuPlus, LuRefreshCw, LuShieldAlert, LuUpload } from 'react-icons/lu';
 import { Actions, Badge, Card, CardHead, DateField, Modal, MoneyInput, PageHead, Segmented, won } from '../components/ui';
@@ -7,7 +8,7 @@ import { EmpFilter } from '../components/EmpFilter';
 import { YeDeductionSheet } from '../components/YeDeductionSheet';
 import { adminYeDeductionApi, yeDeductionImportApi } from '../api/yeDeductions';
 import {
-  DEPENDENT_LABEL, KIND_LABEL, PERIOD_LABEL, STAGE_LABEL, grossOf, yearEndSettlementApi,
+  DEPENDENT_LABEL, KIND_LABEL, PERIOD_LABEL, STAGE_LABEL, defaultYear, grossOf, yearEndSettlementApi,
   type DependentSource, type IncomeDetail, type IncomeList, type PeriodBasis, type PrevWork, type PrevWorkSave,
   type SettingView, type TargetList, type YearEndSettlementApi,
 } from '../api/yearEndSettlement';
@@ -41,11 +42,6 @@ export function YearEndSettlementPage() {
 const TABS = ['기준 설정', '대상자', '소득 대사', '종(전)근무지', '공제 자료'] as const;
 type Tab = typeof TABS[number];
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-/** 귀속연도 기본값: 연초(1~2월)에는 작년 귀속을 정산한다. */
-export const defaultYear = (today: string) => {
-  const y = Number(today.slice(0, 4));
-  return Number(today.slice(5, 7)) <= 2 ? y - 1 : y;
-};
 
 interface TabProps { api: YearEndSettlementApi; year: number; toast: (text: string) => void; canWrite: boolean; canDelete: boolean }
 
@@ -56,7 +52,6 @@ export function YearEndSettlementManager({ api, toast, canWrite, canDelete, toda
   const [year, setYear] = useState(defaultYear(today));
   // 서버는 올해까지만 받는다(미래 귀속 없음).
   const thisYear = Number(today.slice(0, 4));
-  const years = [thisYear, thisYear - 1, thisYear - 2];
   const p: TabProps = { api, year, toast, canWrite, canDelete };
   return (
     <>
@@ -64,12 +59,7 @@ export function YearEndSettlementManager({ api, toast, canWrite, canDelete, toda
       <Card i={1}>
         <CardHead title={<Segmented<Tab> small scroll options={TABS} value={tab} onChange={setTab} label="연말정산 탭" />} />
         <div className="section-stack">
-          <div className="form__row">
-            <label className="field"><span className="field__label">귀속연도</span>
-              <select className="input" value={year} onChange={(e) => setYear(Number(e.target.value))} aria-label="귀속연도">
-                {years.map((y) => <option key={y} value={y}>{y}년 귀속</option>)}
-              </select></label>
-          </div>
+          <SettlementYearField year={year} onChange={setYear} thisYear={thisYear} firstYear={thisYear - 2} />
           {tab === '기준 설정' ? <SettingTab key={year} {...p} />
             : tab === '대상자' ? <TargetsTab key={year} {...p} />
               : tab === '소득 대사' ? <IncomeTab key={year} {...p} />

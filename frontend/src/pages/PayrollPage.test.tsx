@@ -8,7 +8,10 @@ import type { MyPayslip, MyPayslipItem, PayslipApi } from '../api/payslips';
 
 /** #81 급여명세서: payslips=null이면 본인 공개분 조회, 데모 샘플이 있으면 명세를 그대로 보여 준다. 모두 가짜 값. */
 let data: AppData;
-vi.mock('../state/store', () => ({ useData: () => data }));
+vi.mock('../state/store', () => ({ useData: () => data, useStore: () => ({ toast: vi.fn() }) }));
+
+const call = vi.hoisted(() => vi.fn());
+vi.mock('../api/http', async (original) => ({ ...await original<typeof import('../api/http')>(), call }));
 
 const { PayrollPage } = await import('./PayrollPage');
 
@@ -47,6 +50,37 @@ describe('PayrollPage', () => {
     status: vi.fn(), publish: vi.fn(), cancel: vi.fn(),
   });
   const flush = async () => { await act(async () => { await Promise.resolve(); await Promise.resolve(); }); };
+
+  it('3월에 올해 정산 대상이 아니어도 전년도 공제 자료를 열고 연도 변경 시 이전 자료를 지운다', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2027-03-01T00:00:00+09:00'));
+      data = make(null);
+      call.mockRejectedValueOnce(new Error('정산 대상이 아니에요'))
+        .mockResolvedValueOnce({ year: 2026, empName: '가짜사원', editable: true, warnings: [], dependents: [], deductions: [], evidences: [] })
+        .mockRejectedValueOnce(new Error('정산 대상이 아니에요'));
+      await act(async () => root.render(<PayrollPage api={fakeApi([])} />));
+      await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === '연말정산')!.click());
+      const select = host.querySelector<HTMLSelectElement>('select[aria-label="귀속연도"]')!;
+      expect(select.value).toBe('2027');
+      expect(host.textContent).toContain('정산 대상이 아니에요');
+      const choose = async (year: string) => {
+        await act(async () => {
+          select.value = year;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(call).toHaveBeenLastCalledWith('GET', `/me/year-end-settlement/${year}`);
+      };
+      await choose('2026');
+      expect(host.textContent).toContain('2026년 귀속 · 가짜사원');
+      expect(host.textContent).toContain('작성할 수 있어요');
+      await choose('2023');
+      expect(host.textContent).not.toContain('가짜사원');
+      expect(host.textContent).toContain('정산 대상이 아니에요');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('실데이터: 서버가 준 본인 명세서만 월 칩으로 보여 주고 항목·계산방법·공제를 보여 준다(#421)', async () => {
     data = make(null);

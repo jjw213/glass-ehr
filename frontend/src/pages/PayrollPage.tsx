@@ -1,3 +1,4 @@
+import { SettlementYearField } from '../components/SettlementYearField';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { LuEye, LuEyeOff, LuPrinter, LuInfo, LuDownload } from 'react-icons/lu';
 import { Actions, Card, CardHead, PageHead, Segmented, vars, cx, sum, won } from '../components/ui';
@@ -6,6 +7,7 @@ import type { Payslip } from '../api';
 import { payslipApi as defaultApi, monthLabel, hoursLabel, type MyPayslip, type MyPayslipItem, type PayslipApi } from '../api/payslips';
 import { saveFile } from '../api/employeeImport';
 import { seoulToday } from '../api/employees';
+import { defaultYear } from '../api/yearEndSettlement';
 import { myYeDeductionApi } from '../api/yeDeductions';
 import { YeDeductionSheet } from '../components/YeDeductionSheet';
 import { optionEnabled } from '../nav';
@@ -32,14 +34,17 @@ type View = typeof VIEWS[number];
 function MyYearEnd({ tabs }: { tabs: ReactNode }) {
   const { toast } = useStore();
   const today = seoulToday();
-  const year = Number(today.slice(5, 7)) <= 2 ? Number(today.slice(0, 4)) - 1 : Number(today.slice(0, 4));
+  const [year, setYear] = useState(() => defaultYear(today));
   const api = useMemo(() => myYeDeductionApi(year), [year]);
   return (
     <>
       <PageHead title="연말정산" sub={`${year}년 귀속 공제 자료와 증빙을 입력해요`} />
       {tabs}
       <Card i={1}>
-        <YeDeductionSheet api={api} toast={toast} self />
+        <div className="section-stack">
+          <SettlementYearField year={year} onChange={setYear} thisYear={Number(today.slice(0, 4))} firstYear={2000} />
+          <YeDeductionSheet key={year} api={api} toast={toast} self />
+        </div>
       </Card>
     </>
   );
