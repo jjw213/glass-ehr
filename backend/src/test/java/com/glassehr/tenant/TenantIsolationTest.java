@@ -1349,6 +1349,15 @@ class TenantIsolationTest {
             mvc.perform(csrf(post("/api/pay-emp-info/accounts/" + acctId + "/reveal")).cookie(t1)
                     .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"가로채기 시도\"}"))
                     .andExpect(status().isNotFound());
+            // #514: 연봉 구성·인상 시뮬레이션·승인 반영도 다른 법인 사원은 404, 임금 이력 불변.
+            mvc.perform(get("/api/pay-salary-raise/" + otherEmp + "/composition").cookie(t1))
+                    .andExpect(status().isNotFound());
+            String raise = "{\"effectiveFrom\":\"2099-01-01\",\"targets\":[{\"empId\":" + otherEmp
+                    + "}],\"mode\":\"RATE\",\"value\":5,\"expectedAfterTotal\":12}";
+            mvc.perform(csrf(post("/api/pay-salary-raise/simulate")).cookie(t1)
+                    .contentType(MediaType.APPLICATION_JSON).content(raise)).andExpect(status().isNotFound());
+            mvc.perform(csrf(post("/api/pay-salary-raise/apply")).cookie(t1)
+                    .contentType(MediaType.APPLICATION_JSON).content(raise)).andExpect(status().isNotFound());
             assertThat(jdbc.queryForObject("SELECT wage_type FROM pay_emp_wage WHERE wage_id = ?", String.class,
                     wageId)).isEqualTo("MONTHLY");
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pay_emp_wage WHERE emp_id = ?", Integer.class,

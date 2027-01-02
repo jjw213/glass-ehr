@@ -328,7 +328,7 @@ public class PayCalcService {
                 .collect(Collectors.groupingBy(LeaveSettlement.Leave::empId));
     }
 
-    private static List<InsuranceStatus> coveragePeriods(String code, YearMonth month, List<Insurance> calculationRows,
+    static List<InsuranceStatus> coveragePeriods(String code, YearMonth month, List<Insurance> calculationRows,
             List<Insurance> healthRows) {
         List<Insurance> own = calculationRows.stream().filter(i -> code.equals(i.insurance())).toList();
         if ("LONG_TERM_CARE".equals(code)
@@ -337,6 +337,27 @@ public class PayCalcService {
             own = healthRows;
         }
         return insurancePeriods(own, month);
+    }
+
+    record InsuranceBase(long amount, String note) {}
+
+    // 같은 달 재취득 시 첫 부과 대상 기간을 선택한다. 모두 미부과이면 마지막 기간의 사유를 남긴다.
+    static SocialInsuranceCalculator.Premium monthlyPremium(SocialInsuranceCalculator.Kind kind, YearMonth month,
+            List<InsuranceStatus> periods, InsuranceProfile profile, Function<String, Optional<BigDecimal>> rates,
+            String stabilityKey, Function<InsuranceStatus, InsuranceBase> baseFor) {
+        for (InsuranceStatus s : periods) {
+            InsuranceBase base = baseFor.apply(s);
+            if (base == null) continue;
+            var person = new SocialInsuranceCalculator.Person(base.amount(), s.acquire(), s.loss(),
+                    profile == null ? null : profile.birthDate(), null,
+                    profile == null ? null : profile.weeklyContractMinutes());
+            var p = SocialInsuranceCalculator.calculate(kind, month, person, rates, stabilityKey);
+            if (p.baseApplied() > 0 || s == periods.get(periods.size() - 1)) {
+                return base.note().isEmpty() ? p : new SocialInsuranceCalculator.Premium(p.kind(), p.baseApplied(),
+                        p.employee(), p.employer(), p.exempt(), p.basis() + base.note());
+            }
+        }
+        return null;
     }
 
     private boolean canApplySettlement(String enterCd, Run run, Target target, PayCalcStore.InsuranceRow current) {
@@ -814,8 +835,7 @@ public class PayCalcService {
                     }
                     case "ANNUAL" -> {
                         // 설계 D3 ① 추천안: 연봉 ÷ 12, 원 미만 절사(법정 산식 없음 — 회사 임금 정함). D3 결정 시 바뀔 수 있다.
-                        wage = BigDecimal.valueOf(w.get().amount()).divide(MONTHS_PER_YEAR, 0, RoundingMode.DOWN)
-                                .longValueExact();
+                        wage = annualToMonthly(w.get().amount());
                         wageBasis = "연봉 " + w.get().amount() + "원 ÷ 12(원 미만 절사)";
                     }
                     default -> extra.add(new PayCalcEngine.Warning(null, "WAGE_TYPE_UNSUPPORTED",
@@ -1370,6 +1390,11 @@ public class PayCalcService {
     record InsuranceStatus(LocalDate acquire, LocalDate loss, Long base, boolean exempt) {
     }
 
+    /** 설계 D3 ① 추천안: 연봉 ÷ 12, 원 미만 절사(법정 산식 없음 — 회사 임금 정함). 급여 계산과 연봉 구성·인상 시뮬레이션(#514)이 같이 쓴다. */
+    static long annualToMonthly(long annual) {
+        return BigDecimal.valueOf(annual).divide(MONTHS_PER_YEAR, 0, RoundingMode.DOWN).longValueExact();
+    }
+
     /**
      * 신고 이력(pay_emp_insurance)에서 귀속월 말일까지의 자격 상태를 만든다. 이어진 ACQUIRED 의 첫 사건일이 취득일(뒤
      * ACQUIRED 는 기준 금액 변경), LOST 사건일이 상실일, 마지막 행이 EXEMPT 면 적용 제외. 취득 이력이 없으면 null.
@@ -1518,10 +1543,8 @@ public class PayCalcService {
                 continue;
             }
             try {
-                // 같은 달 재취득 시 앞선 부과 대상 기간의 기준 금액을 보존하고 월 정산은 한 번만 반영한다.
-                SocialInsuranceCalculator.Premium p = null;
-                String note = "";
-                for (InsuranceStatus s : periods) {
+                var p = monthlyPremium(kind, month, periods, profile, rates, stabilityKey, s -> {
+                    String note = "";
                     Long base = s.base();
                     if (base == null && kind == SocialInsuranceCalculator.Kind.LONG_TERM_CARE) {
                         // 장기요양의 마지막 가입일에 유효한 건강보험 금액만 사용한다.
@@ -1550,22 +1573,15 @@ public class PayCalcService {
                     if (base == null) {
                         warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_BASE_MISSING",
                                 kind.label() + " 신고 기준 금액이 없어 계산하지 않았어요"));
-                        continue;
+                        return null;
                     }
-                    var person = new SocialInsuranceCalculator.Person(base, s.acquire(), s.loss(),
-                            profile == null ? null : profile.birthDate(), null,
-                            profile == null ? null : profile.weeklyContractMinutes());
-                    var candidate = SocialInsuranceCalculator.calculate(kind, month, person, rates, stabilityKey);
-                    if (candidate.baseApplied() > 0 || s == latest) {
-                        p = candidate;
-                        break;
-                    }
-                }
+                    return new InsuranceBase(base, note);
+                });
                 if (p == null) {
                     continue;
                 }
                 out.add(new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), p.employee(), settle,
-                        p.employee() + settle, p.employer(), p.exempt(), p.basis() + note));
+                        p.employee() + settle, p.employer(), p.exempt(), p.basis()));
                 if (kind == SocialInsuranceCalculator.Kind.EMPLOYMENT && stabilityKey == null && !p.exempt()
                         && p.baseApplied() > 0) {
                     // 고용안정·직업능력개발 보험료는 사업주만 낸다: 구간이 없어도 근로자 공제는 맞으므로 경고가 아니라 확인 사항
