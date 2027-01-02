@@ -109,15 +109,20 @@ class PayJournalTest {
         assertThat(d.debitTotal()).isEqualTo(6_150_000L).isEqualTo(d.creditTotal());
         assertThat(sum(d, "D")).isEqualTo(d.debitTotal());
         assertThat(sum(d, "C")).isEqualTo(d.creditTotal());
-        assertThat(d.lines()).filteredOn(l -> l.kind().equals("PAY")).extracting(JLine::amount).containsExactly(5_700_000L - 200_000L, 200_000L);
+        // 2027-01-03: 같은 계정(801)의 기본급·직책수당은 한 줄로 합치고 합친 항목 이름을 남긴다
+        assertThat(d.lines()).filteredOn(l -> l.kind().equals("PAY")).singleElement().satisfies(l -> {
+            assertThat(l.amount()).isEqualTo(5_700_000L);
+            assertThat(l.itemCode()).isEqualTo("*");
+            assertThat(l.itemName()).isEqualTo("기본급·직책수당");
+        });
+        // 같은 계정(254)의 소득세·국민연금 공제도 한 줄
+        assertThat(d.lines()).filteredOn(l -> l.accountCode().equals("254")).singleElement()
+                .satisfies(l -> assertThat(l.amount()).isEqualTo(700_000L));
         assertThat(d.lines()).filteredOn(l -> l.kind().equals("NET")).singleElement()
                 .satisfies(l -> assertThat(l.amount()).isEqualTo(HEAD.netTotal()));
-        // 차변 먼저, 번호는 1부터 차례로
+        // 차변 먼저, 번호는 1부터 차례로 (차변 801·811, 대변 253·254·262)
         assertThat(d.lines().get(0).side()).isEqualTo("D");
-        assertThat(d.lines()).extracting(JLine::lineNo).containsExactly(1, 2, 3, 4, 5, 6, 7);
-        // 0원 줄(사원 2 직책수당)은 분개 금액에 들어가지 않는다
-        assertThat(d.lines()).filteredOn(l -> l.itemCode().equals("TEAM")).singleElement()
-                .satisfies(l -> assertThat(l.amount()).isEqualTo(200_000L));
+        assertThat(d.lines()).extracting(JLine::lineNo).containsExactly(1, 2, 3, 4, 5);
     }
 
     @Test
@@ -170,8 +175,8 @@ class PayJournalTest {
     void 사업장_코스트센터별로_나누고_코스트센터가_없으면_막는다() {
         Draft site = PayJournalService.build(HEAD, EMPS, LINES, fullRules("SITE"), Map.of());
         assertThat(site.issues()).isEmpty();
-        assertThat(site.lines()).filteredOn(l -> l.itemCode().equals("BASE")).extracting(JLine::unitCode, JLine::amount)
-                .containsExactly(org.assertj.core.groups.Tuple.tuple("S1", 3_000_000L),
+        assertThat(site.lines()).filteredOn(l -> l.kind().equals("PAY")).extracting(JLine::unitCode, JLine::amount)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("S1", 3_200_000L),
                         org.assertj.core.groups.Tuple.tuple("S2", 2_500_000L));
 
         Map<Long, DeptCc> cc = Map.of(10L, new DeptCc("CC10", "관리"), 20L, new DeptCc("CC20", "제조"));
@@ -195,8 +200,69 @@ class PayJournalTest {
                 450_000L, "pay", null);
         Draft d = PayJournalService.build(head, emps, lines, fullRules("ENTER"), Map.of());
         assertThat(d.issues()).isEmpty();
-        assertThat(d.lines()).filteredOn(l -> l.itemCode().equals("TEAM")).singleElement()
-                .satisfies(l -> assertThat(l.amount()).isEqualTo(150_000L));
+        assertThat(d.lines()).filteredOn(l -> l.kind().equals("PAY")).singleElement()
+                .satisfies(l -> assertThat(l.amount()).isEqualTo(5_650_000L));
+    }
+
+    @Test
+    void 구분_기본_기준으로_항목마다_등록하지_않아도_되고_항목별_기준이_우선한다() {
+        List<Rule> rules = new ArrayList<>(List.of(rule("PAY", "*", "801", null, "ENTER"),
+                rule("PAY", "TEAM", "805", null, "ENTER"), rule("DEDUCT", "*", null, "254", "ENTER"),
+                rule("EMPLOYER", "*", "811", "262", "ENTER"), rule("NET", "NET", null, "253", "ENTER")));
+        Draft d = PayJournalService.build(HEAD, EMPS, LINES, rules, Map.of());
+
+        assertThat(d.issues()).isEmpty();
+        assertThat(d.debitTotal()).isEqualTo(6_150_000L).isEqualTo(d.creditTotal());
+        assertThat(d.lines()).filteredOn(l -> l.accountCode().equals("801")).singleElement().satisfies(l -> {
+            assertThat(l.amount()).isEqualTo(5_500_000L);
+            assertThat(l.itemCode()).isEqualTo("BASE");
+            assertThat(l.itemName()).isEqualTo("기본급");
+        });
+        assertThat(d.lines()).filteredOn(l -> l.accountCode().equals("805")).singleElement()
+                .satisfies(l -> assertThat(l.amount()).isEqualTo(200_000L));
+    }
+
+    @Test
+    void 구분이_달라도_같은_계정이면_한_줄이고_구분은_MIX() {
+        // 회사 부담 대변(미지급)과 실지급액을 같은 253 계정으로 잡는 회사
+        List<Rule> rules = new ArrayList<>(List.of(rule("PAY", "*", "801", null, "ENTER"), rule("DEDUCT", "*", null, "254", "ENTER"),
+                rule("EMPLOYER", "*", "811", "253", "ENTER"), rule("NET", "NET", null, "253", "ENTER")));
+        Draft d = PayJournalService.build(HEAD, EMPS, LINES, rules, Map.of());
+
+        assertThat(d.issues()).isEmpty();
+        assertThat(d.lines()).filteredOn(l -> l.side().equals("C") && l.accountCode().equals("253")).singleElement()
+                .satisfies(l -> {
+                    assertThat(l.amount()).isEqualTo(5_000_000L + 450_000L);
+                    assertThat(l.kind()).isEqualTo("MIX");
+                    assertThat(l.itemCode()).isEqualTo("*");
+                    assertThat(l.itemName()).isEqualTo("국민연금·실지급액");
+                });
+    }
+
+    @Test
+    void 회사_부담을_빼는_법인은_회사_부담_기준_없이도_차대가_맞는다() {
+        List<Rule> rules = fullRules("ENTER");
+        rules.removeIf(r -> r.kind().equals("EMPLOYER"));
+        assertThat(PayJournalService.build(HEAD, EMPS, LINES, rules, Map.of()).issues()).extracting(Issue::code)
+                .contains("UNMAPPED");
+
+        Draft d = PayJournalService.build(HEAD, EMPS, LINES, rules, Map.of(), false);
+        assertThat(d.issues()).isEmpty();
+        assertThat(d.debitTotal()).isEqualTo(5_700_000L).isEqualTo(d.creditTotal());
+        assertThat(d.lines()).noneMatch(l -> l.kind().equals("EMPLOYER"));
+        // 회사 부담 기준이 남아 있어도 빼는 설정이면 쓰지 않는다
+        assertThat(PayJournalService.build(HEAD, EMPS, LINES, fullRules("ENTER"), Map.of(), false).debitTotal())
+                .isEqualTo(5_700_000L);
+    }
+
+    @Test
+    void 합친_항목_이름이_길면_외_N건으로_줄인다() {
+        assertThat(PayJournalService.itemNames(List.of("기본급", "직책수당", "기본급"))).isEqualTo("기본급·직책수당");
+        List<String> many = new ArrayList<>();
+        for (int i = 0; i < 40; i++) many.add("수당이름" + i);
+        String name = PayJournalService.itemNames(many);
+        assertThat(name.length()).isLessThanOrEqualTo(PayJournalService.ITEM_NAME_MAX);
+        assertThat(name).startsWith("수당이름0·수당이름1").matches(".* 외 \\d+건");
     }
 
     @Test
@@ -378,6 +444,29 @@ class PayJournalTest {
                 .hasMessageContaining("집계 단위");
         assertThatThrownBy(() -> service.validate("C001", 0L, req("PAY", "BASE", "80 1", null, "ENTER")))
                 .hasMessageContaining("영문");
+    }
+
+    @Test
+    void 구분_기본_기준은_별표로_등록하고_실지급액은_별표를_쓸_수_없다() {
+        when(store.rules("C001")).thenReturn(List.of(new Rule(9L, "PAY", "*", "801", "급여", null, null, "ENTER", FROM, null)));
+        assertThat(service.validate("C001", 0L, req("DEDUCT", "*", null, "254", "ENTER")).itemCode()).isEqualTo("*");
+        assertThat(service.validate("C001", 0L, req("PAY", "BASE", "805", null, "ENTER")).itemCode()).isEqualTo("BASE");
+        assertThatThrownBy(() -> service.validate("C001", 0L, req("NET", "*", null, "253", "ENTER")))
+                .hasMessageContaining("급여항목");
+        assertThatThrownBy(() -> service.validate("C001", 0L, req("PAY", "*", "802", null, "ENTER")))
+                .hasMessageContaining("구분 기본 기준");
+    }
+
+    @Test
+    void 회사_부담_포함_설정은_포함_또는_빼기만_저장한다() {
+        when(store.setting("C001")).thenReturn(new Setting(null, null, "EXCLUDE"));
+        assertThat(service.saveSetting(user, new Setting(null, null, "EXCLUDE")).includeEmployer()).isFalse();
+        verify(store).saveSetting("C001", new Setting(null, null, "EXCLUDE"), "pay");
+        assertThatThrownBy(() -> service.saveSetting(user, new Setting(null, null, "SOMETIMES")))
+                .hasMessageContaining("회사 부담분");
+        // 값을 안 보내면 기존처럼 포함
+        service.saveSetting(user, new Setting("AU01", null, null));
+        verify(store).saveSetting("C001", new Setting("AU01", null, "INCLUDE"), "pay");
     }
 
     @Test

@@ -33,8 +33,12 @@ import org.springframework.transaction.annotation.Transactional;
  *   <li>기준: 확정 대장 항목(PAY 지급·DEDUCT 공제·EMPLOYER 회사 부담, 실지급액은 NET/NET) → 차변·대변 계정과목과 집계 단위
  *       (법인 전체·사업장·코스트센터), 적용 기간. PAY 는 차변만, DEDUCT·NET 은 대변만, EMPLOYER 는 차변(비용)·대변(미지급) 둘 다.
  *       같은 항목 기준끼리 기간이 겹치면 409. 기준을 바꿔도 이미 생성한 전표는 생성 당시 값 그대로다.</li>
- *   <li>생성: 확정 이후 차수의 마지막 확정본만. 기준일은 차수 지급일. 분개 라인은 (차대, 계정, 집계 단위, 항목)별 합계이고 금액 부호는
- *       대장 그대로 둔다(음수 지급은 음수 차변). 원 정수 합산만 한다.</li>
+ *   <li>구분 기본 기준(2027-01-03): 항목 코드 '*' 기준은 그 구분(지급·공제·회사 부담)의 모든 항목에 쓰고, 항목별 기준이 있으면 그것이
+ *       우선한다. 항목마다 따로 등록하지 않아도 되고 새 항목이 생겨도 미매핑이 나지 않는다.</li>
+ *   <li>회사 부담 포함 여부(법인 설정, V183): EXCLUDE 면 회사 부담 항목은 분개·기준 요구·합계 대사에서 뺀다(공단 납부 때 따로 처리).</li>
+ *   <li>생성: 확정 이후 차수의 마지막 확정본만. 기준일은 차수 지급일. 분개 라인은 (차대, 계정, 집계 단위)별 합계다(2027-01-03: 같은 계정은
+ *       항목·구분이 달라도 한 줄, 합친 항목 이름은 항목 이름 칸에 남김). 금액 부호는 대장 그대로 둔다(음수 지급은 음수 차변). 원 정수
+ *       합산만 한다.</li>
  *   <li>검증(하나라도 있으면 생성 거부): 미매핑 항목, 코스트센터 없는 부서, 항목 구분별 합계 ≠ 확정 대장 합계(지급·공제·실지급·회사 부담),
  *       차변 합계 ≠ 대변 합계.</li>
  *   <li>이력: 차수마다 생성 순번. 생성된 전표가 있으면 사유를 적어야 재생성(앞 전표는 '재생성' 사유로 취소 처리, 지우지 않음). 취소도 사유
@@ -49,6 +53,11 @@ public class PayJournalService {
     static final String DEDUCT = PayLedgerService.DEDUCT;
     static final String EMPLOYER = PayLedgerService.EMPLOYER;
     static final String NET = "NET";
+    /** 구분 기본 기준의 항목 코드: 그 구분에 따로 정한 기준이 없는 항목은 이 기준을 쓴다(2027-01-03). */
+    static final String ANY = "*";
+    /** 여러 구분이 한 계정으로 합쳐진 전표 줄의 구분. */
+    static final String MIX = "MIX";
+    static final int ITEM_NAME_MAX = 100;
     static final Set<String> KINDS = Set.of(PAY, DEDUCT, EMPLOYER, NET);
     static final Set<String> UNITS = Set.of("ENTER", "SITE", "COST");
     static final String GENERATED = "GENERATED";
@@ -138,8 +147,12 @@ public class PayJournalService {
 
     @Transactional
     public Setting saveSetting(AuthUser user, Setting req) {
+        String mode = req == null || req.employerMode() == null ? "INCLUDE" : req.employerMode().strip();
+        if (!"INCLUDE".equals(mode) && !"EXCLUDE".equals(mode)) {
+            throw PayrollInputException.badRequest("회사 부담분은 '급여 전표에 포함' 또는 '빼기' 중에서 골라 주세요");
+        }
         Setting s = new Setting(code(req == null ? null : req.accountingUnit(), "회계단위 코드", false),
-                code(req == null ? null : req.vendorCode(), "거래처 코드", false));
+                code(req == null ? null : req.vendorCode(), "거래처 코드", false), mode);
         store.saveSetting(user.enterCd(), s, user.loginId());
         return store.setting(user.enterCd());
     }
@@ -149,7 +162,7 @@ public class PayJournalService {
         String kind = req.kind() == null ? "" : req.kind().strip();
         if (!KINDS.contains(kind)) throw PayrollInputException.badRequest("항목 구분은 지급·공제·회사 부담·실지급액 중에서 골라 주세요");
         String item = req.itemCode() == null ? "" : req.itemCode().strip();
-        if (NET.equals(kind) ? !NET.equals(item) : item.length() > 50 || !ITEM.matcher(item).matches()) {
+        if (NET.equals(kind) ? !NET.equals(item) : !ANY.equals(item) && (item.length() > 50 || !ITEM.matcher(item).matches())) {
             throw PayrollInputException.badRequest("급여항목 코드를 골라 주세요");
         }
         String debit = code(req.debitAccount(), "차변 계정과목", false);
@@ -174,7 +187,8 @@ public class PayJournalService {
         for (Rule other : store.rules(cd)) {
             if (other.ruleId() != ruleId && other.kind().equals(kind) && other.itemCode().equals(item)
                     && other.overlaps(row.effectiveFrom(), row.effectiveTo())) {
-                throw PayrollInputException.conflict("같은 항목에 기간이 겹치는 전표 기준이 있어요 (" + other.effectiveFrom() + "부터)");
+                throw PayrollInputException.conflict((ANY.equals(item) ? "같은 구분 기본 기준" : "같은 항목")
+                        + "에 기간이 겹치는 전표 기준이 있어요 (" + other.effectiveFrom() + "부터)");
             }
         }
         return row;
@@ -202,22 +216,57 @@ public class PayJournalService {
 
     // ---- 분개 만들기 (순수 계산) ----
 
+    private record Key(String side, String account, String unitType, String unitCode) {}
+
+    /** 합친 줄: 계정 이름은 먼저 나온 이름, kinds·items 는 합쳐진 구분·항목(코드 → 이름, 나온 순서). */
+    private record Acc(String accountName, String unitName, Set<String> kinds, Map<String, String> items, long amount) {}
+
+    private static void add(Map<Key, Acc> acc, Key key, String accountName, String unitName, Line l) {
+        Acc a = acc.get(key);
+        Set<String> kinds = a == null ? new java.util.LinkedHashSet<>() : a.kinds();
+        Map<String, String> items = a == null ? new LinkedHashMap<>() : a.items();
+        kinds.add(l.kind());
+        items.putIfAbsent(l.kind() + "/" + l.itemCode(), l.itemName() == null ? l.itemCode() : l.itemName());
+        acc.put(key, new Acc(a == null || a.accountName() == null ? accountName : a.accountName(), a == null ? unitName : a.unitName(),
+                kinds, items, a == null ? l.amount() : Math.addExact(a.amount(), l.amount())));
+    }
+
+    /** 합친 항목 이름: '기본급·직책수당' 처럼 잇고 칸 길이를 넘으면 '… 외 N건'. */
+    static String itemNames(java.util.Collection<String> names) {
+        List<String> list = List.copyOf(new java.util.LinkedHashSet<>(names));
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            String next = (i == 0 ? "" : "·") + list.get(i);
+            String rest = " 외 " + (list.size() - i) + "건";
+            if (sb.length() + next.length() + (i == list.size() - 1 ? 0 : rest.length()) > ITEM_NAME_MAX) {
+                return sb + rest;
+            }
+            sb.append(next);
+        }
+        return sb.toString();
+    }
+
     /**
      * 확정본으로 분개 초안을 만든다. rules 는 지급일에 유효한 기준, costCenters 는 지급일 기준 부서 → 코스트센터.
      * 0원 줄은 분개하지 않는다.
      */
     static Draft build(Head head, List<Emp> emps, List<Line> lines, List<Rule> rules, Map<Long, DeptCc> costCenters) {
+        return build(head, emps, lines, rules, costCenters, true);
+    }
+
+    /** includeEmployer=false 면 회사 부담 항목을 분개·미매핑·합계 대사에서 뺀다(법인 설정 EXCLUDE). */
+    static Draft build(Head head, List<Emp> emps, List<Line> lines, List<Rule> rules, Map<Long, DeptCc> costCenters,
+            boolean includeEmployer) {
         Map<String, Rule> byItem = new LinkedHashMap<>();
         for (Rule r : rules) {
             if (r.covers(head.payDate())) byItem.put(r.kind() + "/" + r.itemCode(), r);
         }
         Map<Long, Emp> empById = new LinkedHashMap<>();
         emps.forEach(e -> empById.put(e.empId(), e));
-        List<Line> sources = new ArrayList<>(lines);
+        List<Line> sources = new ArrayList<>(includeEmployer ? lines
+                : lines.stream().filter(l -> !EMPLOYER.equals(l.kind())).toList());
         for (Emp e : emps) sources.add(new Line(e.empId(), NET, NET, "실지급액", e.net(), null, null));
 
-        record Key(String side, String account, String unitType, String unitCode, String kind, String item) {}
-        record Acc(String accountName, String unitName, String itemName, long amount) {}
         Map<Key, Acc> acc = new LinkedHashMap<>();
         Map<String, Long> kindTotals = new LinkedHashMap<>();
         Map<String, Long> unmapped = new LinkedHashMap<>();
@@ -227,7 +276,7 @@ public class PayJournalService {
             kindTotals.merge(l.kind(), l.amount(), Math::addExact);
             if (l.amount() == 0) continue;
             String itemKey = l.kind() + "/" + l.itemCode();
-            Rule r = byItem.get(itemKey);
+            Rule r = byItem.getOrDefault(itemKey, byItem.get(l.kind() + "/" + ANY));
             if (r == null) {
                 unmapped.merge(itemKey, l.amount(), Math::addExact);
                 unmappedNames.putIfAbsent(itemKey, l.itemName());
@@ -257,14 +306,10 @@ public class PayJournalService {
                 }
             }
             if (r.debitAccount() != null) {
-                acc.merge(new Key("D", r.debitAccount(), r.unit(), unitCode, l.kind(), l.itemCode()),
-                        new Acc(r.debitName(), unitName, l.itemName(), l.amount()),
-                        (a, b) -> new Acc(a.accountName(), a.unitName(), a.itemName(), Math.addExact(a.amount(), b.amount())));
+                add(acc, new Key("D", r.debitAccount(), r.unit(), unitCode), r.debitName(), unitName, l);
             }
             if (r.creditAccount() != null) {
-                acc.merge(new Key("C", r.creditAccount(), r.unit(), unitCode, l.kind(), l.itemCode()),
-                        new Acc(r.creditName(), unitName, l.itemName(), l.amount()),
-                        (a, b) -> new Acc(a.accountName(), a.unitName(), a.itemName(), Math.addExact(a.amount(), b.amount())));
+                add(acc, new Key("C", r.creditAccount(), r.unit(), unitCode), r.creditName(), unitName, l);
             }
         }
 
@@ -272,23 +317,23 @@ public class PayJournalService {
         long debit = 0;
         long credit = 0;
         int no = 1;
-        // 차변 먼저, 그다음 대변. 같은 쪽 안에서는 계정·단위·항목 순.
+        // 차변 먼저, 그다음 대변. 같은 쪽 안에서는 계정·단위 순.
         List<Map.Entry<Key, Acc>> sorted = acc.entrySet().stream().sorted((x, y) -> {
             Key a = x.getKey();
             Key b = y.getKey();
             int c = b.side().compareTo(a.side()); // D > C 이므로 역순
             if (c == 0) c = a.account().compareTo(b.account());
             if (c == 0) c = String.valueOf(a.unitCode()).compareTo(String.valueOf(b.unitCode()));
-            if (c == 0) c = a.kind().compareTo(b.kind());
-            if (c == 0) c = a.item().compareTo(b.item());
             return c;
         }).toList();
         for (var en : sorted) {
             Key k = en.getKey();
             Acc a = en.getValue();
             if (a.amount() == 0) continue;
+            String kind = a.kinds().size() == 1 ? a.kinds().iterator().next() : MIX;
+            String item = a.items().size() == 1 ? a.items().keySet().iterator().next().split("/", 2)[1] : ANY;
             out.add(new JLine(no++, k.side(), k.account(), a.accountName(), k.unitType(), k.unitCode(), a.unitName(),
-                    k.kind(), k.item(), a.itemName(), a.amount()));
+                    kind, item, itemNames(a.items().values()), a.amount()));
             if ("D".equals(k.side())) debit = Math.addExact(debit, a.amount());
             else credit = Math.addExact(credit, a.amount());
         }
@@ -301,7 +346,9 @@ public class PayJournalService {
         checkTotal(issues, "지급", kindTotals.getOrDefault(PAY, 0L), head.grossTotal());
         checkTotal(issues, "공제", kindTotals.getOrDefault(DEDUCT, 0L), head.deductionTotal());
         checkTotal(issues, "실지급", kindTotals.getOrDefault(NET, 0L), head.netTotal());
-        checkTotal(issues, "회사 부담", kindTotals.getOrDefault(EMPLOYER, 0L), head.employerTotal());
+        if (includeEmployer) {
+            checkTotal(issues, "회사 부담", kindTotals.getOrDefault(EMPLOYER, 0L), head.employerTotal());
+        }
         if (emps.size() != head.empCount()) {
             issues.add(new Issue("LEDGER_MISMATCH", "대장 인원이 확정본 머리와 달라요"));
         }
@@ -337,7 +384,7 @@ public class PayJournalService {
         Head head = ledger.latest(cd, runId).orElseThrow(() -> PayrollInputException.conflict("확정본이 없어요"));
         List<Emp> emps = ledger.emps(cd, runId, head.confirmNo());
         Draft draft = build(head, emps, ledger.lines(cd, runId, head.confirmNo()), store.rulesOn(cd, head.payDate()),
-                org.deptCostCenters(cd, head.payDate()));
+                org.deptCostCenters(cd, head.payDate()), store.setting(cd).includeEmployer());
         return new Loaded(head, emps, draft);
     }
 

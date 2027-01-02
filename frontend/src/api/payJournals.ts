@@ -12,6 +12,13 @@ export type JournalKind = 'PAY' | 'DEDUCT' | 'EMPLOYER' | 'NET';
 export type JournalUnit = 'ENTER' | 'SITE' | 'COST';
 
 export const KIND_LABEL: Record<JournalKind, string> = { PAY: '지급', DEDUCT: '공제', EMPLOYER: '회사 부담', NET: '실지급액' };
+/** 전표 줄 구분: 같은 계정으로 여러 구분이 합쳐지면 MIX. */
+export type JournalLineKind = JournalKind | 'MIX';
+export const LINE_KIND_LABEL: Record<JournalLineKind, string> = { ...KIND_LABEL, MIX: '여러 구분' };
+/** 구분 기본 기준의 항목 코드: 따로 정한 기준이 없는 그 구분의 모든 항목에 쓴다. */
+export const ANY_ITEM = '*';
+/** INCLUDE 회사 부담분을 급여 전표에 함께 잡음(기본), EXCLUDE 공단 납부 때 따로 처리해 급여 전표에서 뺌. */
+export type EmployerMode = 'INCLUDE' | 'EXCLUDE';
 export const UNIT_LABEL: Record<JournalUnit, string> = { ENTER: '법인 전체', SITE: '사업장', COST: '코스트센터' };
 
 export interface JournalRule {
@@ -19,14 +26,14 @@ export interface JournalRule {
   creditAccount: string | null; creditName: string | null; unit: JournalUnit; effectiveFrom: string; effectiveTo: string | null;
 }
 export type JournalRuleSave = Omit<JournalRule, 'ruleId'>;
-export interface JournalSetting { accountingUnit: string | null; vendorCode: string | null }
+export interface JournalSetting { accountingUnit: string | null; vendorCode: string | null; employerMode?: EmployerMode | null }
 export interface JournalOverview {
   rules: JournalRule[]; candidates: { kind: JournalKind; itemCode: string; itemName: string }[]; setting: JournalSetting;
 }
 
 export interface JournalLine {
   lineNo: number; side: 'D' | 'C'; accountCode: string; accountName: string | null; unitType: JournalUnit;
-  unitCode: string | null; unitName: string | null; kind: JournalKind; itemCode: string; itemName: string | null; amount: number;
+  unitCode: string | null; unitName: string | null; kind: JournalLineKind; itemCode: string; itemName: string | null; amount: number;
 }
 export interface JournalHead {
   runId: number; generation: number; confirmNo: number; status: 'GENERATED' | 'CANCELLED'; journalDate: string;
