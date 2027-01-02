@@ -59,7 +59,7 @@ class CodeReferencesSchemaScriptTest {
             "pay_payer_map.site_code",
             // 원천징수이행상황신고서·반기 승인(V173, #555): biz_site 사업장 코드(외래키, 공통코드 아님)
             "pay_wht_cycle.site_code", "pay_wht_report.site_code",
-            // 수기 지급 원장(V176, #561): biz_site 사업장 코드(외래키, 공통코드 아님)
+            // 수기 지급 원장(V178, #561): biz_site 사업장 코드(외래키, 공통코드 아님)
             "pay_wht_manual.site_code",
             // 급여대장 확정본(V152, #420): 확정 순간 값을 복사한 사업장 코드·급여항목 코드(참조 아님, 마스터가 바뀌어도 그대로)
             "pay_ledger_emp.site_code", "pay_ledger_line.item_code",
