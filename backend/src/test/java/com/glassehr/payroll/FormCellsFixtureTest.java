@@ -199,7 +199,8 @@ class FormCellsFixtureTest {
         return out;
     }
 
-    private static List<String> split(String line) {
+    /** CSV 한 줄(따옴표 안 쉼표 포함). WhtEfileWriterFixtureTest 도 쓴다. */
+    static List<String> split(String line) {
         List<String> out = new ArrayList<>();
         StringBuilder b = new StringBuilder();
         boolean q = false;
