@@ -36,10 +36,13 @@ import org.springframework.web.bind.annotation.*;
 public class WithholdingTaxController {
     private final PayPaymentDataService service;
     private final WithholdingReportService reports;
+    private final FormPrintService prints;
 
-    public WithholdingTaxController(PayPaymentDataService service, WithholdingReportService reports) {
+    public WithholdingTaxController(PayPaymentDataService service, WithholdingReportService reports,
+            FormPrintService prints) {
         this.service = service;
         this.reports = reports;
+        this.prints = prints;
     }
 
     @GetMapping("/payments")
@@ -182,6 +185,38 @@ public class WithholdingTaxController {
     @BlockedDuringSupport
     public List<CycleGrant> deleteGrant(@PathVariable long cycleId, AuthUser user) {
         return reports.deleteGrant(user, cycleId);
+    }
+
+    // ---- 서식 출력·출력 이력·접수 근거(#557). 공식 인쇄본은 승인 판본 + 마감본만(FormEdition). ----
+
+    @GetMapping("/reports/{reportId:[0-9]+}/forms")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    public ResponseEntity<FormPrintService.Forms> forms(@PathVariable long reportId, AuthUser user) {
+        return noStore(prints.forms(user, FormPrintService.WHT, reportId));
+    }
+
+    @PostMapping("/reports/{reportId:[0-9]+}/print")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    public ResponseEntity<byte[]> print(@PathVariable long reportId, @RequestBody FormPrintService.PrintReq req,
+            AuthUser user, HttpServletRequest http) {
+        return FormPrintService.download(prints.print(user, FormPrintService.WHT, reportId, req, http.getRequestURI()));
+    }
+
+    @PutMapping("/reports/{reportId:[0-9]+}/receipt")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    public ResponseEntity<FormPrintService.Forms> saveReceipt(@PathVariable long reportId,
+            @RequestBody FormPrintService.ReceiptReq req, AuthUser user) {
+        return noStore(prints.saveReceipt(user, FormPrintService.WHT, reportId, req));
+    }
+
+    @DeleteMapping("/reports/{reportId:[0-9]+}/receipt")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @BlockedDuringSupport
+    public ResponseEntity<FormPrintService.Forms> deleteReceipt(@PathVariable long reportId, AuthUser user) {
+        return noStore(prints.deleteReceipt(user, FormPrintService.WHT, reportId));
     }
 
     private static <T> ResponseEntity<T> noStore(T body) {

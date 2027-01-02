@@ -80,7 +80,20 @@ public class WithholdingReportService {
     }
 
     /** level: ERROR·REVIEW(둘 다 마감을 막는다), WARN(안내). runId·empId 는 원본 추적용. */
-    public record Check(String level, String code, String message, Long runId, Long empId) {
+    public record Check(String level, String code, String message, Long runId, Long empId,
+            @com.fasterxml.jackson.annotation.JsonIgnore String empName) {
+        public Check(String level, String code, String message, Long runId, Long empId) {
+            this(level, code, message, runId, empId, null);
+        }
+
+        // 화면용 메시지에만 실명을 붙인다. 출력 시에는 소득자 목록 밖의 사원도 가린다.
+        public String message() {
+            return empName == null ? message : empName + message;
+        }
+
+        String reviewMessage() {
+            return empName == null ? (empId == null ? message : code) : FormPrintService.maskName(empName) + message;
+        }
     }
 
     /** 사본과 현재 원본의 차이. kind = ADDED·REMOVED·CHANGED. */
@@ -388,12 +401,12 @@ public class WithholdingReportService {
             out.add(new Check("REVIEW", i.kind(), i.runName() + " (" + i.payMonth() + ") — " + i.message(), i.runId(), null));
         }
         for (Row r : live.rows()) {
-            String who = r.empName() + "(" + r.empNo() + ") " + r.runName() + ": ";
+            String who = "(" + r.empNo() + ") " + r.runName() + ": ";
             if (r.error() != null) {
-                out.add(new Check("ERROR", "ROW_ERROR", who + r.error(), r.runId(), r.empId()));
+                out.add(new Check("ERROR", "ROW_ERROR", who + r.error(), r.runId(), r.empId(), r.empName()));
             }
             for (String v : r.reviews()) {
-                out.add(new Check("REVIEW", "ROW_REVIEW", who + v, r.runId(), r.empId()));
+                out.add(new Check("REVIEW", "ROW_REVIEW", who + v, r.runId(), r.empId(), r.empName()));
             }
         }
         if (!diffs.isEmpty()) {
