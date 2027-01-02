@@ -8,6 +8,8 @@ import {
 import { seoulToday } from '../api/employees';
 import { withholdingReportApi, type WithholdingReportApi } from '../api/withholdingReport';
 import { CycleGrantsTab, ReportsTab } from './WithholdingReportTabs';
+import { withholdingManualApi, type WithholdingManualApi } from '../api/withholdingManual';
+import { ManualLedgerTab } from './WithholdingManualTab';
 import { simplePayStmtApi, type SimplePayStmtApi } from '../api/simplePayStmt';
 import { StatementsTab } from './SimplePayStmtTabs';
 import { canManagePayrollInputs, canScreen } from '../nav';
@@ -20,8 +22,8 @@ import { useData, useStore } from '../state/store';
  * 공식 서식·제출 파일은 후속 이슈.
  */
 export type PaymentScreen = 'withholdingTax' | 'simplePayStmt';
-const SCREEN: Record<PaymentScreen, { title: string; api: PayPaymentDataApi; report?: WithholdingReportApi; stmt?: SimplePayStmtApi }> = {
-  withholdingTax: { title: '원천세 신고', api: payPaymentDataApiAt('/withholding-tax'), report: withholdingReportApi },
+const SCREEN: Record<PaymentScreen, { title: string; api: PayPaymentDataApi; report?: WithholdingReportApi; manual?: WithholdingManualApi; stmt?: SimplePayStmtApi }> = {
+  withholdingTax: { title: '원천세 신고', api: payPaymentDataApiAt('/withholding-tax'), report: withholdingReportApi, manual: withholdingManualApi },
   simplePayStmt: { title: '간이지급명세서', api: payPaymentDataApiAt('/simple-pay-stmt'), stmt: simplePayStmtApi },
 };
 
@@ -40,23 +42,24 @@ export function PayPaymentDataPage({ screen }: { screen: PaymentScreen }) {
       </>
     );
   }
-  return <PayPaymentDataManager title={s.title} api={s.api} report={s.report} stmt={s.stmt} toast={toast} onLedger={() => go('payRuns')}
+  return <PayPaymentDataManager title={s.title} api={s.api} report={s.report} manual={s.manual} stmt={s.stmt} toast={toast} onLedger={() => go('payRuns')}
     canWrite={canScreen(me.screens, screen, 'WRITE')} canDelete={canScreen(me.screens, screen, 'DELETE')} />;
 }
 
 const TABS = ['지급 자료', '지급자 매핑'] as const;
-const REPORT_TABS = ['지급 자료', '지급자 매핑', '신고서', '반기 승인'] as const;
+const REPORT_TABS = ['지급 자료', '지급자 매핑', '수기 원장', '신고서', '반기 승인'] as const;
 const STMT_TABS = ['지급 자료', '지급자 매핑', '명세서'] as const;
 type Tab = typeof REPORT_TABS[number] | typeof STMT_TABS[number];
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const tax = (n: number | null) => (n == null ? '확인 필요' : won(n));
 
-export function PayPaymentDataManager({ title, api, report, stmt, toast, onLedger, canWrite, canDelete, today = seoulToday() }: {
-  title: string; api: PayPaymentDataApi; report?: WithholdingReportApi; stmt?: SimplePayStmtApi; toast: (text: string) => void; onLedger: () => void;
-  canWrite: boolean; canDelete: boolean; today?: string;
+export function PayPaymentDataManager({ title, api, report, manual, stmt, toast, onLedger, canWrite, canDelete, today = seoulToday() }: {
+  title: string; api: PayPaymentDataApi; report?: WithholdingReportApi; manual?: WithholdingManualApi; stmt?: SimplePayStmtApi;
+  toast: (text: string) => void; onLedger: () => void; canWrite: boolean; canDelete: boolean; today?: string;
 }) {
   const [tab, setTab] = useState<Tab>('지급 자료');
-  const options: readonly Tab[] = report ? REPORT_TABS : stmt ? STMT_TABS : TABS;
+  // 수기 원장(#561)은 원천세 메뉴에만 붙는다.
+  const options: readonly Tab[] = report ? REPORT_TABS.filter((t) => manual || t !== '수기 원장') : stmt ? STMT_TABS : TABS;
   return (
     <>
       <PageHead title={title} sub="확정된 급여대장의 지급 건과 사업장별 지급자(원천징수의무자)·제출자 매핑을 확인해요" />
@@ -64,6 +67,7 @@ export function PayPaymentDataManager({ title, api, report, stmt, toast, onLedge
         <CardHead title={<Segmented<Tab> small scroll={!!report || !!stmt} options={options} value={tab} onChange={setTab} label={`${title} 탭`} />} />
         {tab === '지급 자료' ? <PaymentsTab api={api} onLedger={onLedger} today={today} />
           : tab === '지급자 매핑' ? <MapsTab api={api} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
+            : manual && tab === '수기 원장' ? <ManualLedgerTab api={manual} sites={api.sites} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
             : stmt && tab === '명세서' ? <StatementsTab api={stmt} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
             : report && tab === '신고서' ? <ReportsTab api={report} sites={api.sites} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} />
               : report ? <CycleGrantsTab api={report} sites={api.sites} toast={toast} canWrite={canWrite} canDelete={canDelete} today={today} /> : null}
