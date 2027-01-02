@@ -73,7 +73,49 @@ class WithholdingReportGuardTest {
                         .header(AuthInterceptor.ACTOR_ID_HEADER, actor),
                 put(BASE + "/reports/1/receipt").contentType(MediaType.APPLICATION_JSON).content("{}")
                         .header(AuthInterceptor.ACTOR_ID_HEADER, actor),
-                delete(BASE + "/reports/1/receipt").header(AuthInterceptor.ACTOR_ID_HEADER, actor));
+                delete(BASE + "/reports/1/receipt").header(AuthInterceptor.ACTOR_ID_HEADER, actor),
+                efile(1, actor));
+    }
+
+    private static RequestBuilder efile(long id, String actor) {
+        return post(BASE + "/reports/" + id + "/efile").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"filingType\":\"REGULAR\",\"hometaxUserId\":\"fakeuser1\"}")
+                .header(AuthInterceptor.ACTOR_ID_HEADER, actor);
+    }
+
+    @Test void 전자신고_파일은_신고_파일_옵션과_원천세_옵션이_모두_있어야_한다() throws Exception {
+        modules.disableOption(TenantModuleOptions.FILING_FILE);
+        mvc.perform(efile(5, "payclose1")).andExpect(status().isForbidden());
+        // 원천세 신고서 다른 경로는 그대로 열린다.
+        mvc.perform(get(BASE + "/cycle-grants").header(AuthInterceptor.ACTOR_ID_HEADER, "payclose1"))
+                .andExpect(status().isOk());
+        modules.reset();
+        modules.disableOption(TenantModuleOptions.WITHHOLDING_TAX);
+        mvc.perform(efile(5, "payclose1")).andExpect(status().isForbidden());
+        modules.reset();
+        mvc.perform(efile(5, "emp1")).andExpect(status().isForbidden());
+        verifyNoInteractions(prints);
+    }
+
+    @Test void 전자신고_파일은_세션_법인으로_만들고_해시를_붙여_캐시하지_않는다() throws Exception {
+        when(prints.efile(any(), anyLong(), any(), any()))
+                .thenReturn(new FormPrintService.Efile("20270102C103900.01", new byte[] {0x32, 0x31}, false, "ab12"));
+        mvc.perform(post(BASE + "/reports/5/efile").param("enterCd", "OTHER").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"filingType\":\"REGULAR\",\"hometaxUserId\":\"fakeuser1\",\"enterCd\":\"OTHER\"}")
+                .header(AuthInterceptor.ACTOR_ID_HEADER, "payclose1"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Content-Type", "application/octet-stream"))
+                .andExpect(header().string("X-File-Sha256", "ab12"))
+                .andExpect(header().string("X-Reprint", "false"))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("20270102C103900.01")));
+        verify(prints).efile(argThat(u -> "C001".equals(u.enterCd())), eq(5L),
+                argThat(r -> "REGULAR".equals(r.filingType()) && "fakeuser1".equals(r.hometaxUserId())),
+                eq(BASE + "/reports/5/efile"));
+        PrivacyAudit a = WithholdingTaxController.class.getMethod("efile", long.class, FormPrintService.EfileReq.class,
+                AuthUser.class, jakarta.servlet.http.HttpServletRequest.class).getAnnotation(PrivacyAudit.class);
+        assertThat(a).isNotNull();
+        assertThat(a.item()).isEqualTo(PrivacyAccessLog.Item.PAY_INFO);
     }
 
     @Test void 급여마감_권한이_없거나_원천세_옵션을_끄면_출력_경로도_서비스에_닿지_않는다() throws Exception {

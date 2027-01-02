@@ -390,6 +390,162 @@ class FormPrintServiceTest {
         assertThat(service.deleteReceipt(user, "WHT", 5).receipt()).isNull();
     }
 
+    // ---- #559 홈택스 전자신고 파일 ----
+
+    private static FormPrintService.EfileReq efileReq(String type) {
+        return new FormPrintService.EfileReq(type, "fakeuser1");
+    }
+
+    /** CR/LF 로 나눈 레코드(EUC-KR 바이트). */
+    private static List<byte[]> records(byte[] content) {
+        List<byte[]> out = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i + 1 < content.length; i++) {
+            if (content[i] == '\r' && content[i + 1] == '\n') {
+                out.add(java.util.Arrays.copyOfRange(content, start, i));
+                start = i + 2;
+                i++;
+            }
+        }
+        assertThat(start).as("마지막 레코드도 CR/LF 로 끝난다").isEqualTo(content.length);
+        return out;
+    }
+
+    private static String ascii(byte[] r, int start, int length) {
+        return new String(java.util.Arrays.copyOfRange(r, start - 1, start - 1 + length),
+                java.nio.charset.StandardCharsets.US_ASCII);
+    }
+
+    @Test void 전자신고_파일은_마감본으로_정기_파일을_만들고_해시와_이력을_남기며_같은_파일은_재생성이다() {
+        var h = wht(5, "CLOSED");
+        when(whtStore.header("C001", 5L)).thenReturn(h);
+        when(whtService.detail(any(), eq(5L), anyString())).thenReturn(whtOfficialDetail(h, 120_000));
+
+        var f1 = service.efile(user, 5, efileReq("REGULAR"), PATH);
+        var f2 = service.efile(user, 5, efileReq("REGULAR"), PATH);
+
+        assertThat(f1.fileName()).isEqualTo("20270102C103900.01");
+        List<byte[]> recs = records(f1.content());
+        assertThat(recs.get(0)).hasSize(400);
+        assertThat(ascii(recs.get(0), 1, 9)).isEqualTo("21C103900");
+        assertThat(ascii(recs.get(0), 10, 13)).isEqualTo("0000000000   "); // 사업자등록번호 숫자만
+        assertThat(ascii(recs.get(0), 27, 2)).isEqualTo("01");
+        assertThat(ascii(recs.get(0), 32, 18)).isEqualTo("202612202612202701"); // 귀속·지급·제출연월
+        assertThat(ascii(recs.get(0), 50, 20).trim()).isEqualTo("fakeuser1");
+        assertThat(ascii(recs.get(0), 329, 2)).isEqualTo("01"); // 매월
+        assertThat(ascii(recs.get(0), 362, 8)).isEqualTo("20270102");
+        assertThat(recs.get(1)).hasSize(200);
+        assertThat(ascii(recs.get(1), 1, 2)).isEqualTo("22");
+        var details = recs.subList(2, recs.size());
+        assertThat(details).allSatisfy(r -> assertThat(r).hasSize(150));
+        assertThat(details).extracting(r -> ascii(r, 10, 3)).contains("A01").doesNotContain("A02", "A90");
+        var a01 = details.stream().filter(r -> ascii(r, 10, 3).equals("A01")).findFirst().orElseThrow();
+        assertThat(ascii(a01, 13, 15)).isEqualTo("000000000000002");
+        assertThat(ascii(a01, 28, 15)).isEqualTo("000000005000000");
+        assertThat(ascii(a01, 43, 15)).isEqualTo("000000000120000");
+
+        assertThat(f1.sha256()).hasSize(64).isEqualTo(FormPrintService.sha256(f1.content()));
+        assertThat(f1.reprint()).isFalse();
+        assertThat(f2.reprint()).isTrue();
+        assertThat(f2.sha256()).isEqualTo(f1.sha256());
+        assertThat(store.prints).singleElement().satisfies(p -> {
+            assertThat(p.purpose()).isEqualTo("EFILE");
+            assertThat(p.edition()).isEqualTo("WHT_EFILE_C103900_20260516");
+            assertThat(p.hash()).isEqualTo(f1.sha256());
+        });
+        assertThat(store.logs).hasSize(2).allMatch(FakeStore.Log::success)
+                .extracting(FakeStore.Log::purpose).containsOnly("EFILE");
+        verify(whtService, times(2)).detail(user, 5L, PATH); // 금액 상세는 조회 로그가 남는 상세 조회를 거친다
+    }
+
+    @Test void 전자신고_파일은_접수된_이전_버전이_있으면_수정_파일이고_기한후는_고를_수_있다() {
+        var parent = wht(4, "CLOSED");
+        var h = new WithholdingReportStore.Header(5, "S01", "본사", "MONTHLY", "202612", "202612", 2, 4L, "CLOSED",
+                "정정", null, 0, "pay1", LocalDateTime.now(), null, null, "pay1", LocalDateTime.now());
+        when(whtStore.header("C001", 4L)).thenReturn(parent);
+        when(whtStore.header("C001", 5L)).thenReturn(h);
+        when(whtService.detail(any(), eq(4L), anyString())).thenReturn(whtOfficialDetail(parent, 120_000));
+        when(whtService.detail(any(), eq(5L), anyString())).thenReturn(whtOfficialDetail(h, 125_000));
+
+        // 이전 버전이 접수되기 전: 정기·기한후
+        assertThat(service.efile(user, 5, efileReq("REGULAR"), PATH).fileName()).isEqualTo("20270102C103900.01");
+        var late = service.efile(user, 5, efileReq("LATE"), PATH);
+        assertThat(late.fileName()).isEqualTo("20270102C103900.03");
+        assertThat(ascii(records(late.content()).get(0), 70, 5)).isEqualTo("FF001");
+
+        store.saveReceipt("C001", "WHT", 4L, "R-1", LocalDate.of(2027, 1, 2), null, "pay1");
+        var fix = service.efile(user, 5, efileReq("REGULAR"), PATH);
+        assertThat(fix.fileName()).isEqualTo("20270102C103900.02");
+        List<byte[]> recs = records(fix.content());
+        assertThat(ascii(recs.get(0), 27, 2)).isEqualTo("02");
+        assertThat(ascii(recs.get(0), 70, 5)).isEqualTo("FF101"); // 수정 민원종류코드
+        // 수정 파일은 변경 후 전체만 적는다.
+        var a01 = recs.stream().filter(r -> r.length == 150 && ascii(r, 10, 3).equals("A01")).findFirst().orElseThrow();
+        assertThat(ascii(a01, 43, 15)).isEqualTo("000000000125000");
+
+        assertThatThrownBy(() -> service.efile(user, 5, efileReq("LATE"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("수정신고(02)");
+        assertThat(store.logs).last().satisfies(l -> {
+            assertThat(l.success()).isFalse();
+            assertThat(l.purpose()).isEqualTo("EFILE");
+        });
+        assertThat(store.prints).extracting(FakeStore.Print::hash).doesNotHaveDuplicates().hasSize(3);
+    }
+
+    @Test void 전자신고_파일은_작성_중이거나_기본사항이_없거나_판본_적용일_전이면_막고_실패를_남긴다() {
+        when(whtStore.header("C001", 6L)).thenReturn(wht(6, "VERIFIED"));
+        assertThatThrownBy(() -> service.efile(user, 6, efileReq("REGULAR"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("마감본에서만");
+
+        when(whtStore.header("C001", 5L)).thenReturn(wht(5, "CLOSED"));
+        store.withholder = Optional.empty();
+        assertThatThrownBy(() -> service.efile(user, 5, efileReq("REGULAR"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("H1~H8");
+
+        var before = new FormPrintService(store, whtService, whtStore, spsService, spsStore, pdf,
+                Clock.fixed(Instant.parse("2026-05-15T03:00:00Z"), ZoneId.of("Asia/Seoul")));
+        assertThatThrownBy(() -> before.efile(user, 5, efileReq("REGULAR"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("미확보");
+        verify(whtService, never()).detail(any(), anyLong(), anyString());
+        assertThat(store.prints).isEmpty();
+        assertThat(store.logs).hasSize(3).noneMatch(FakeStore.Log::success)
+                .allSatisfy(l -> {
+                    assertThat(l.purpose()).isEqualTo("EFILE");
+                    assertThat(l.editionCode()).isEqualTo("WHT_EFILE_C103900_20260516");
+                });
+    }
+
+    @Test void 전자신고_파일은_칸을_가를_근거가_없거나_규격에_맞지_않으면_막고_사용자ID는_기록하지_않는다() {
+        var h = wht(5, "CLOSED");
+        when(whtStore.header("C001", 5L)).thenReturn(h);
+        when(whtService.detail(any(), eq(5L), anyString())).thenReturn(whtDetail(h)); // 비과세 포함
+        assertThatThrownBy(() -> service.efile(user, 5, efileReq("REGULAR"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("제214조");
+
+        when(whtService.detail(any(), eq(5L), anyString())).thenReturn(whtOfficialDetail(h, 120_000));
+        store.withholder = Optional.of(new FormPrintStore.Withholder("가".repeat(16), "가상대표", false, true,
+                "000-00-00000", "가상주소", "가상전화", "test@example.invalid"));
+        assertThatThrownBy(() -> service.efile(user, 5, efileReq("REGULAR"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("30바이트");
+        assertThat(store.logs).hasSize(2).noneMatch(FakeStore.Log::success)
+                .noneMatch(l -> l.failReason().contains("fakeuser1"));
+        assertThat(store.prints).isEmpty();
+
+        for (var bad : List.of(new FormPrintService.EfileReq("FIX", "fakeuser1"),
+                new FormPrintService.EfileReq("REGULAR", " "), new FormPrintService.EfileReq("REGULAR", "가나다"),
+                new FormPrintService.EfileReq("REGULAR", "a".repeat(21)))) {
+            assertThatThrownBy(() -> service.efile(user, 5, bad, PATH)).isInstanceOf(PayrollInputException.class);
+        }
+        assertThatThrownBy(() -> service.efile(user, 5, null, PATH)).isInstanceOf(PayrollInputException.class);
+    }
+
+    @Test void 전자신고_파일은_다른_법인의_신고서를_찾지_못한다() {
+        when(whtStore.header("C001", 5L)).thenReturn(wht(5, "CLOSED"));
+        assertThatThrownBy(() -> service.efile(other, 5, efileReq("REGULAR"), PATH))
+                .isInstanceOf(PayrollInputException.class).hasMessageContaining("찾을 수 없어요");
+        assertThat(store.logs).isEmpty();
+    }
+
     @Test void 해시는_내용만으로_정한다() {
         assertThat(FormPrintService.sha256("a")).hasSize(64).isEqualTo(FormPrintService.sha256("a"));
         assertThat(FormPrintService.maskName("김")).isEqualTo("김*");

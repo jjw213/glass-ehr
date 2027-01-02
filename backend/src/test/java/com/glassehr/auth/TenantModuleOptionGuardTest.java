@@ -62,6 +62,7 @@ public class TenantModuleOptionGuardTest {
         modules.disableOption(TenantModuleOptions.WITHHOLDING_TAX);
         modules.disableOption(TenantModuleOptions.SIMPLE_PAY_STMT);
         modules.disableOption(TenantModuleOptions.YEAR_END_SETTLEMENT);
+        modules.disableOption(TenantModuleOptions.FILING_FILE);
     }
 
     @AfterEach

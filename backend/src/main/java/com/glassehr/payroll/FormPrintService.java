@@ -139,23 +139,128 @@ public class FormPrintService {
             throw e;
         }
         String hash = sha256(edition.name() + "\n" + body);
-        Long printId = store.findPrint(enterCd, kind, docId, purpose, edition.name(), hash).orElse(null);
-        boolean reprint = printId != null;
-        if (!reprint) {
-            try {
-                printId = store.insertPrint(enterCd, kind, docId, d.versionNo(), purpose, edition.name(), hash,
-                        user.loginId());
-            } catch (DuplicateKeyException race) {
-                // 같은 입력을 동시에 출력한 경우: 먼저 만든 작성본을 쓴다.
-                printId = store.findPrint(enterCd, kind, docId, purpose, edition.name(), hash).orElseThrow();
-                reprint = true;
-            }
-        }
-        store.insertLog(enterCd, printId, kind, docId, d.versionNo(), purpose, edition.name(), reprint, true, null,
-                user.loginId());
+        boolean reprint = recordSuccess(user, d, purpose, edition.name(), hash);
         String fileName = (WHT.equals(kind) ? "withholding-report-" : "simple-pay-stmt-") + docId + "-v" + d.versionNo()
                 + (official ? "-official.pdf" : "-review.pdf");
         return new Printed(fileName, content, reprint);
+    }
+
+    /** 성공 이력: 같은 입력(해시)이면 작성본을 새로 만들지 않고 재출력으로 적는다. 재출력이면 true. */
+    private boolean recordSuccess(AuthUser user, Doc d, String purpose, String edition, String hash) {
+        String enterCd = user.enterCd();
+        Long printId = store.findPrint(enterCd, d.kind(), d.id(), purpose, edition, hash).orElse(null);
+        boolean reprint = printId != null;
+        if (!reprint) {
+            try {
+                printId = store.insertPrint(enterCd, d.kind(), d.id(), d.versionNo(), purpose, edition, hash,
+                        user.loginId());
+            } catch (DuplicateKeyException race) {
+                // 같은 입력을 동시에 출력한 경우: 먼저 만든 작성본을 쓴다.
+                printId = store.findPrint(enterCd, d.kind(), d.id(), purpose, edition, hash).orElseThrow();
+                reprint = true;
+            }
+        }
+        store.insertLog(enterCd, printId, d.kind(), d.id(), d.versionNo(), purpose, edition, reprint, true, null,
+                user.loginId());
+        return reprint;
+    }
+
+    // ---- 홈택스 전자신고 파일(#559) ----
+
+    static final String EFILE = "EFILE";
+    static final String LATE = "LATE";
+    static final String REGULAR = "REGULAR";
+
+    /**
+     * @param filingType    REGULAR(정기) 또는 LATE(기한후). 접수된 이전 버전이 있으면 수정신고(02)로 만든다.
+     * @param hometaxUserId 홈택스 사용자ID(Header 항목 11). 파일에만 쓰고 저장·기록하지 않는다.
+     */
+    public record EfileReq(String filingType, String hometaxUserId) {
+    }
+
+    /** 내려받을 전자신고 파일. sha256 은 내려받는 바이트 그대로의 해시(출력 이력 input_hash 와 같다). */
+    public record Efile(String fileName, byte[] content, boolean reprint, String sha256) {
+    }
+
+    /**
+     * 원천세 홈택스 전자신고 파일(docs/withholding-design.md 5장 7번). 공식 인쇄본과 같은 조건(승인 판본·적용 시기·마감본·
+     * 원천징수의무자 기본사항·칸을 가를 근거)을 지나야 하고, 파일 규격은 {@link WhtEfileWriter} 판본(2026.5.16. 적용) 안에서만 만든다.
+     * 생성·재생성·실패마다 출력 이력(purpose EFILE)을 남기고 파일 해시를 적는다. 금액 상세는 상세 조회를 거쳐 조회 로그가 남는다.
+     * 트랜잭션으로 묶지 않는다(실패 기록이 예외와 함께 되돌려지지 않게).
+     */
+    public Efile efile(AuthUser user, long docId, EfileReq req, String path) {
+        if (req == null || (!REGULAR.equals(req.filingType()) && !LATE.equals(req.filingType()))) {
+            throw PayrollInputException.badRequest("신고 구분은 REGULAR(정기) 또는 LATE(기한후)예요.");
+        }
+        String userId = req.hometaxUserId() == null ? "" : req.hometaxUserId().trim();
+        // Header 항목 11 사용자ID: 문자 20바이트. 영문·숫자만 받는다(값은 메시지·로그에 넣지 않는다).
+        if (!userId.matches("[A-Za-z0-9]{1,20}")) {
+            throw PayrollInputException.badRequest("홈택스 사용자ID는 영문·숫자 20자 안으로 입력해 주세요.");
+        }
+        String enterCd = user.enterCd();
+        Doc d = doc(enterCd, WHT, docId);
+        String edition = WhtEfileWriter.EDITION;
+        LocalDate today = LocalDate.now(clock);
+        String block = officialBlock(d, d.official(), today);
+        if (block == null && !WhtEfileWriter.appliesOn(today)) {
+            block = WhtEfileWriter.EDITION_LABEL + "은 " + WhtEfileWriter.APPLIES_FROM
+                    + " 작성분부터 써요. 그 전 판본은 미확인이라 파일을 만들지 않아요.";
+        }
+        if (block != null) {
+            store.insertLog(enterCd, null, WHT, docId, d.versionNo(), EFILE, edition, false, false, block,
+                    user.loginId());
+            throw PayrollInputException.conflict(block);
+        }
+        WhtEfileWriter.Efile file;
+        try {
+            WithholdingReportService.Detail x = whtService.detail(user, docId, path);
+            boolean correction = receiptedAncestor(enterCd, x.report()) != null;
+            if (correction && LATE.equals(req.filingType())) {
+                throw new OfficialBlocked("접수된 이전 버전이 있어 수정신고(02) 파일로 만들어요. 기한후(03)로 고를 수 없어요.");
+            }
+            String detailCode = correction ? WhtEfileWriter.CORRECTION
+                    : LATE.equals(req.filingType()) ? WhtEfileWriter.LATE : WhtEfileWriter.REGULAR;
+            Map<String, String> cells = new java.util.LinkedHashMap<>(Form21Cells.cells(whtInput(enterCd, x, correction)));
+            var w = d.withholder();
+            // 별지 제21호서식 본표 H1~H8 → Header 항목 17~21·26·27, 납세자ID 는 사업자등록번호 숫자만(수록요령).
+            cells.put("H1", w.company());
+            cells.put("H2", w.representative());
+            cells.put("H3", w.collective() ? "Y" : "N");
+            cells.put("H4", w.businessUnit() ? "Y" : "N");
+            cells.put("H5", w.businessNo() == null ? null : w.businessNo().replaceAll("[^0-9]", ""));
+            cells.put("H6", w.address());
+            cells.put("H7", w.phone());
+            cells.put("H8", w.email());
+            cells.put("사용자ID", userId);
+            cells.put("제출연월", today.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM")));
+            String cycle = WithholdingReportService.SEMIANNUAL.equals(x.report().cycle()) ? "02" : "01";
+            file = WhtEfileWriter.write(new WhtEfileWriter.Input(detailCode, cycle, today, cells));
+        } catch (OfficialBlocked | WhtEfileWriter.Rejected e) {
+            store.insertLog(enterCd, null, WHT, docId, d.versionNo(), EFILE, edition, false, false, e.getMessage(),
+                    user.loginId());
+            throw PayrollInputException.conflict(e.getMessage());
+        } catch (PayrollInputException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            store.insertLog(enterCd, null, WHT, docId, d.versionNo(), EFILE, edition, false, false,
+                    "전자신고 파일을 만들지 못했어요.", user.loginId());
+            throw e;
+        }
+        String hash = sha256(file.content());
+        boolean reprint = recordSuccess(user, d, EFILE, edition, hash);
+        return new Efile(file.fileName(), file.content(), reprint, hash);
+    }
+
+    /** 전자신고 파일 내려받기(캐시 금지). 파일명은 규격대로 작성일자+C103900.신고구분상세코드(개인정보 없음). */
+    public static org.springframework.http.ResponseEntity<byte[]> download(Efile f) {
+        return org.springframework.http.ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .contentType(org.springframework.http.MediaType.APPLICATION_OCTET_STREAM)
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION,
+                        org.springframework.http.ContentDisposition.attachment().filename(f.fileName()).build().toString())
+                .header("X-Reprint", String.valueOf(f.reprint()))
+                .header("X-File-Sha256", f.sha256())
+                .body(f.content());
     }
 
     /** 내려받기 응답(캐시 금지, 파일명에 개인정보 없음). X-Reprint: 같은 입력의 재출력이면 true. */

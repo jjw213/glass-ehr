@@ -28,7 +28,7 @@ export const MODULES: NavModule[] = [
  * 모듈(대메뉴) 아래 하위 옵션 키(#283). '부모모듈.옵션' 형식이고 서버 TenantModuleOptions·V160 CHECK 와 같다
  * (TenantModuleOptionsTest). attendance.demo_option 은 구조 시험용이라 화면에 노출하지 않는다.
  */
-export type ModuleOptionKey = 'attendance.demo_option' | 'payroll.bank_transfer' | 'payroll.withholding_tax' | 'payroll.simple_pay_stmt' | 'payroll.year_end_settlement';
+export type ModuleOptionKey = 'attendance.demo_option' | 'payroll.bank_transfer' | 'payroll.withholding_tax' | 'payroll.simple_pay_stmt' | 'payroll.year_end_settlement' | 'payroll.filing_file';
 
 export interface NavModuleOption {
   key: ModuleOptionKey;
@@ -42,6 +42,7 @@ export const MODULE_OPTIONS: NavModuleOption[] = [
   { key: 'payroll.withholding_tax', module: 'payroll', label: '원천세 신고' },
   { key: 'payroll.simple_pay_stmt', module: 'payroll', label: '간이지급명세서' },
   { key: 'payroll.year_end_settlement', module: 'payroll', label: '연말정산' },
+  { key: 'payroll.filing_file', module: 'payroll', label: '신고 파일(홈택스 전자신고)' },
 ];
 
 export interface NavItem {

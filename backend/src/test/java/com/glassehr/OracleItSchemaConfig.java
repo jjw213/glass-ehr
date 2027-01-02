@@ -1133,6 +1133,10 @@ public class OracleItSchemaConfig {
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'YE_DEDUCTION'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V182__ye_deduction_data.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_constraints WHERE constraint_name = 'CK_PAY_FORM_PRINT_PURPOSE'"
+                + " AND search_condition_vc LIKE '%EFILE%'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V183__wht_efile.sql")).execute(dataSource);
+        }
         return new Applied();
     }
 

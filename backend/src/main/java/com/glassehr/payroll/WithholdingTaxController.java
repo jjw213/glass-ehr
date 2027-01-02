@@ -16,11 +16,14 @@ import com.glassehr.payroll.WithholdingReportService.GrantSave;
 import com.glassehr.payroll.WithholdingReportService.LockReq;
 import com.glassehr.payroll.WithholdingReportStore.CycleGrant;
 import com.glassehr.tenant.TenantModuleOptions;
+import com.glassehr.tenant.TenantModuleResolver;
 import com.glassehr.tenant.TenantModules;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -37,12 +40,14 @@ public class WithholdingTaxController {
     private final PayPaymentDataService service;
     private final WithholdingReportService reports;
     private final FormPrintService prints;
+    private final TenantModuleResolver modules;
 
     public WithholdingTaxController(PayPaymentDataService service, WithholdingReportService reports,
-            FormPrintService prints) {
+            FormPrintService prints, TenantModuleResolver modules) {
         this.service = service;
         this.reports = reports;
         this.prints = prints;
+        this.modules = modules;
     }
 
     @GetMapping("/payments")
@@ -202,6 +207,23 @@ public class WithholdingTaxController {
     public ResponseEntity<byte[]> print(@PathVariable long reportId, @RequestBody FormPrintService.PrintReq req,
             AuthUser user, HttpServletRequest http) {
         return FormPrintService.download(prints.print(user, FormPrintService.WHT, reportId, req, http.getRequestURI()));
+    }
+
+    /**
+     * 홈택스 전자신고 파일(#559). 메서드의 옵션 표시가 클래스 것을 대신하므로 신고 파일 옵션은 표시로, 원천세 옵션은 여기서 다시 본다
+     * (설계 4장: 파일은 업무 옵션과 신고 파일 옵션을 모두 요구). 생성·다운로드마다 출력 이력과 조회 로그를 남긴다.
+     */
+    @PostMapping("/reports/{reportId:[0-9]+}/efile")
+    @RequiresPermission(Permission.PAYROLL_CLOSE)
+    @RequiresModuleOption(TenantModuleOptions.FILING_FILE)
+    @BlockedDuringSupport
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
+    public ResponseEntity<byte[]> efile(@PathVariable long reportId, @RequestBody FormPrintService.EfileReq req,
+            AuthUser user, HttpServletRequest http) {
+        if (!modules.enabledOptions(user.tenantId()).contains(TenantModuleOptions.WITHHOLDING_TAX)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "원천세 옵션이 꺼져 있어요.");
+        }
+        return FormPrintService.download(prints.efile(user, reportId, req, http.getRequestURI()));
     }
 
     @PutMapping("/reports/{reportId:[0-9]+}/receipt")
