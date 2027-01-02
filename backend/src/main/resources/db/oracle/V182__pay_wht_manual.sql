@@ -5,7 +5,9 @@
 --     evidence_key(증빙 참조를 공백 제거·대문자로 맞춘 값)가 같은 살아 있는 다른 건은 서비스가 법인 행을 잠그고 막는다.
 --   소득자는 이번 단계에서 사원(employee)만 참조한다. 주민번호는 emp_rrn 에만 있고 이 테이블에는 두지 않는다.
 --   지급자·제출자는 공통 지급 자료와 같이 사업장 + 지급일로 pay_payer_map 에서 찾는다.
--- 법정 수치 없음(소득별 원천징수 세율은 legal_rate 로 후속 검증).
+--   taxable = gross - nontax. income_tax·local_tax 는 서비스가 legal_rate(WHT_*)로 지급일 기준 계산한 값이다
+--   (WithholdingManualTax). necessary_expense 는 기타소득에 실제로 뺀 필요경비(의제 대상이면 의제액과 실제 경비 중 큰 값).
+-- 법정 수치 없음(세율·공제액·기준값은 seed/legal_rate_withholding_manual_income.sql).
 
 CREATE TABLE pay_wht_manual (
     enter_cd        VARCHAR2(10 CHAR)   NOT NULL,
@@ -26,6 +28,9 @@ CREATE TABLE pay_wht_manual (
     taxable         NUMBER(15)          NOT NULL,
     income_tax      NUMBER(15)          NOT NULL,
     local_tax       NUMBER(15)          NOT NULL,
+    work_days       NUMBER(5),
+    necessary_expense NUMBER(15)        DEFAULT 0 NOT NULL,
+    expense_deemed  CHAR(1 CHAR)        DEFAULT 'N' NOT NULL,
     evidence_ref    VARCHAR2(100 CHAR)  NOT NULL,
     evidence_key    VARCHAR2(100 CHAR)  NOT NULL,
     reason          VARCHAR2(500 CHAR),
@@ -51,7 +56,12 @@ CREATE TABLE pay_wht_manual (
     CONSTRAINT ck_pay_wht_manual_kind CHECK (income_kind IN ('DAILY', 'BUSINESS', 'OTHER')),
     CONSTRAINT ck_pay_wht_manual_month CHECK (REGEXP_LIKE(pay_month, '^[0-9]{4}(0[1-9]|1[0-2])$')),
     CONSTRAINT ck_pay_wht_manual_amount CHECK (gross >= 0 AND nontax >= 0 AND taxable >= 0 AND income_tax >= 0
-        AND local_tax >= 0 AND nontax + taxable <= gross),
+        AND local_tax >= 0 AND nontax + taxable = gross),
+    -- 일용은 근로일수(1일 공제 한도×일수), 기타소득만 필요경비·의제 여부를 쓴다.
+    CONSTRAINT ck_pay_wht_manual_days CHECK ((income_kind = 'DAILY' AND work_days BETWEEN 1 AND 366)
+        OR (income_kind <> 'DAILY' AND work_days IS NULL)),
+    CONSTRAINT ck_pay_wht_manual_expense CHECK (expense_deemed IN ('Y', 'N') AND necessary_expense >= 0
+        AND necessary_expense <= taxable AND (income_kind = 'OTHER' OR (necessary_expense = 0 AND expense_deemed = 'N'))),
     CONSTRAINT ck_pay_wht_manual_evidence CHECK (LENGTH(TRIM(evidence_ref)) > 0 AND LENGTH(evidence_key) > 0),
     CONSTRAINT ck_pay_wht_manual_rev CHECK ((rev_no = 1 AND parent_id IS NULL)
         OR (rev_no > 1 AND parent_id IS NOT NULL AND reason IS NOT NULL)),

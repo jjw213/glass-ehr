@@ -33,6 +33,8 @@ class PayPaymentDataGuardTest {
     @MockitoBean PrivacyLogService logs;
     @MockitoBean PayPaymentDataService service;
     @MockitoBean com.glassehr.payroll.WithholdingReportService reports;
+    @MockitoBean com.glassehr.payroll.SimplePayStmtService statements;
+    @MockitoBean com.glassehr.payroll.FormPrintService prints;
 
     private static final Map<String, String> OPTION = Map.of(
             "/api/withholding-tax", TenantModuleOptions.WITHHOLDING_TAX,

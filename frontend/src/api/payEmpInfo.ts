@@ -13,7 +13,7 @@ export type WageType = 'ANNUAL' | 'MONTHLY' | 'DAILY' | 'HOURLY';
 export type InsuranceKind = 'NATIONAL_PENSION' | 'HEALTH' | 'LONG_TERM_CARE' | 'EMPLOYMENT' | 'INDUSTRIAL_ACCIDENT';
 export type InsuranceStatus = 'ACQUIRED' | 'LOST' | 'EXEMPT';
 export type Missing = 'WAGE' | 'ACCOUNT' | 'TAX_FAMILY' | 'INSURANCE';
-export type Kind = 'wages' | 'fixed-items' | 'tax-families' | 'insurances' | 'accounts';
+export type Kind = 'wages' | 'fixed-items' | 'tax-families' | 'insurances' | 'accounts' | 'foreign-flats';
 
 export const WAGE_LABEL: Record<WageType, string> = { ANNUAL: '연봉', MONTHLY: '월급', DAILY: '일급', HOURLY: '시급' };
 export const INSURANCE_LABEL: Record<InsuranceKind, string> = {
@@ -38,6 +38,11 @@ export interface Insurance extends Period {
   id: number; empId: number; insurance: InsuranceKind; status: InsuranceStatus; baseAmount: number | null; eventDate: string; reason: string | null;
 }
 export interface Account extends Period { id: number; empId: number; bankCode: string; accountNoMasked: string; holderName: string }
+/**
+ * 외국인근로자 단일세율 신청(#570, 조세특례제한법 제18조의2제2항). 정기 급여만 받는다(상여·기타는 국세청 해석 확인 전 보류).
+ * 적용 요건(개시 시한·적용 기간)과 세율은 서버가 legal_rate 로 확인한다.
+ */
+export interface ForeignFlat extends Period { id: number; empId: number; payKind: 'REGULAR'; firstWorkDate: string; reentryWorkDate: string | null; appliedOn: string; withdrawnOn?: string | null }
 /** 근로계약 임금(참고만, 자동 반영하지 않음). */
 export interface ContractWage { contractId: number; startDate: string; endDate: string | null; wageAmount: number | null; wageUnit: string | null }
 
@@ -47,7 +52,7 @@ export interface Summary {
 }
 export interface Detail {
   empId: number; empNo: string; empName: string; asOf: string; wages: Wage[]; fixedItems: FixedItem[]; taxFamilies: TaxFamily[];
-  insurances: Insurance[]; accounts: Account[]; contractWages: ContractWage[]; missing: Missing[];
+  insurances: Insurance[]; accounts: Account[]; contractWages: ContractWage[]; missing: Missing[]; foreignFlats: ForeignFlat[];
 }
 
 export type WageSave = Omit<Wage, 'id' | 'empId'>;
@@ -55,7 +60,11 @@ export type FixedItemSave = Omit<FixedItem, 'id' | 'empId'>;
 export type TaxFamilySave = Omit<TaxFamily, 'id' | 'empId'>;
 export type InsuranceSave = Omit<Insurance, 'id' | 'empId'>;
 export interface AccountSave extends Period { bankCode: string; accountNo: string; holderName: string }
-export interface SaveMap { wages: WageSave; 'fixed-items': FixedItemSave; 'tax-families': TaxFamilySave; insurances: InsuranceSave; accounts: AccountSave }
+export type ForeignFlatSave = Omit<ForeignFlat, 'id' | 'empId'>;
+export interface SaveMap {
+  wages: WageSave; 'fixed-items': FixedItemSave; 'tax-families': TaxFamilySave; insurances: InsuranceSave; accounts: AccountSave;
+  'foreign-flats': ForeignFlatSave;
+}
 
 export interface Bank { code: string; name: string }
 
@@ -119,6 +128,16 @@ export function validateSave<K extends Kind>(kind: K, r: SaveMap[K]): string | n
       if (!a.holderName.trim()) return '예금주를 적어 주세요';
       break;
     }
+    case 'foreign-flats': {
+      const x = r as ForeignFlatSave;
+      if (!x.firstWorkDate) return '국내 최초 근로일을 넣어 주세요';
+      if (!x.appliedOn) return '적용신청서 제출일을 넣어 주세요';
+      if (x.withdrawnOn && x.withdrawnOn < x.appliedOn) return '포기신청서 제출일은 적용신청서 제출일보다 빠를 수 없어요';
+      if (x.effectiveFrom && x.firstWorkDate > x.effectiveFrom) return '적용 시작일은 국내 최초 근로일과 같거나 뒤여야 해요';
+      if (x.reentryWorkDate && x.reentryWorkDate <= x.firstWorkDate) return '재입국 근무일은 국내 최초 근로일 뒤여야 해요';
+      if (x.reentryWorkDate && x.effectiveFrom && x.reentryWorkDate > x.effectiveFrom) return '적용 시작일은 재입국 근무일과 같거나 뒤여야 해요';
+      break;
+    }
   }
   return periodErr(r);
 }
@@ -154,6 +173,7 @@ export function createMockPayEmpInfoApi(): PayEmpInfoApi {
     'tax-families': [{ id: 2, empId: 1, familyCount: 1, childCount: 0, withholdingRatio: null, effectiveFrom: '2099-01-01', effectiveTo: null }],
     insurances: [{ id: 3, empId: 1, insurance: 'HEALTH', status: 'ACQUIRED', baseAmount: null, eventDate: '2099-01-01', effectiveFrom: '2099-01-01', effectiveTo: null, reason: null }],
     accounts: [{ id: 4, empId: 1, bankCode: 'BANK_A', accountNoMasked: '*******0000', holderName: '예시사원01', effectiveFrom: '2099-01-01', effectiveTo: null }],
+    'foreign-flats': [],
   };
   const plain = new Map<number, string>([[4, '00000000000']]);
   const of = <T>(kind: Kind, empId: number) => structuredClone(rows[kind].filter((r) => r.empId === empId)) as unknown as T[];
@@ -179,7 +199,8 @@ export function createMockPayEmpInfoApi(): PayEmpInfoApi {
       const e = emps.find((x) => x.empId === empId);
       if (!e) throw new ApiError(404, '사원을 찾을 수 없어요');
       return { ...e, asOf, wages: of('wages', empId), fixedItems: of('fixed-items', empId), taxFamilies: of('tax-families', empId),
-        insurances: of('insurances', empId), accounts: of('accounts', empId), contractWages: [], missing: missingOf(empId, asOf) };
+        insurances: of('insurances', empId), accounts: of('accounts', empId), contractWages: [], missing: missingOf(empId, asOf),
+        foreignFlats: of('foreign-flats', empId) };
     },
     async create(empId, kind, req) {
       const err = validateSave(kind, req);
@@ -189,7 +210,7 @@ export function createMockPayEmpInfoApi(): PayEmpInfoApi {
       // 앞 이력이 새 시작일까지 이어지면 새 시작일 전날로 닫는다(서버와 같은 규칙, 2026-12-30)
       const mine = rows[kind].filter((r) => r.empId === empId && same(r));
       const reaches = (r: Period) => r.effectiveFrom < req.effectiveFrom && (r.effectiveTo == null || r.effectiveTo >= req.effectiveFrom);
-      const clash = mine.find((r) => !reaches(r) && overlaps(r, req));
+      const clash = mine.find((r) => (!reaches(r) || (kind === 'foreign-flats' && r.withdrawnOn)) && overlaps(r, req));
       if (clash) throw new ApiError(409, `다른 적용 기간(${clash.effectiveFrom}~${clash.effectiveTo ?? ''})과 겹쳐요`);
       mine.filter(reaches).forEach((r) => { r.effectiveTo = dayBefore(req.effectiveFrom); });
       const id = seq++;

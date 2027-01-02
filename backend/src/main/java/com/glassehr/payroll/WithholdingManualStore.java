@@ -22,13 +22,15 @@ public class WithholdingManualStore {
             long empId, String empNo, String empName, String incomeKind, String incomeDetail, String payMonth,
             LocalDate payDate, LocalDate withholdDate, long gross, long nontax, long taxable, long incomeTax,
             long localTax, String evidenceRef, String evidenceKey, String reason, long lockNo, String createdBy,
-            String approvedBy, String canceledBy, String cancelReason) {
+            String approvedBy, String canceledBy, String cancelReason, Integer workDays, long necessaryExpense,
+            boolean expenseDeemed) {
     }
 
     private static final String COLS = "m.entry_id, m.entry_no, m.rev_no, m.parent_id, m.status, m.site_code, m.emp_id,"
             + " e.emp_no, e.emp_name, m.income_kind, m.income_detail, m.pay_month, m.pay_date, m.withhold_date, m.gross,"
             + " m.nontax, m.taxable, m.income_tax, m.local_tax, m.evidence_ref, m.evidence_key, m.reason, m.lock_no,"
-            + " m.created_by, m.approved_by, m.canceled_by, m.cancel_reason"
+            + " m.created_by, m.approved_by, m.canceled_by, m.cancel_reason, m.work_days, m.necessary_expense,"
+            + " m.expense_deemed"
             + " FROM pay_wht_manual m JOIN employee e ON e.enter_cd = m.enter_cd AND e.emp_id = m.emp_id";
 
     private final JdbcTemplate jdbc;
@@ -89,8 +91,9 @@ public class WithholdingManualStore {
         jdbc.update(con -> {
             var ps = con.prepareStatement("INSERT INTO pay_wht_manual (enter_cd, entry_no, rev_no, parent_id, status,"
                     + " site_code, emp_id, income_kind, income_detail, pay_month, pay_date, withhold_date, gross, nontax,"
-                    + " taxable, income_tax, local_tax, evidence_ref, evidence_key, reason, created_by)"
-                    + " VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    + " taxable, income_tax, local_tax, work_days, necessary_expense, expense_deemed, evidence_ref,"
+                    + " evidence_key, reason, created_by)"
+                    + " VALUES (?, ?, ?, ?, 'DRAFT', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     new String[] {"entry_id"});
             int i = 1;
             ps.setString(i++, enterCd);
@@ -110,7 +113,8 @@ public class WithholdingManualStore {
         return jdbc.update(con -> {
             var ps = con.prepareStatement("UPDATE pay_wht_manual SET site_code = ?, emp_id = ?, income_kind = ?,"
                     + " income_detail = ?, pay_month = ?, pay_date = ?, withhold_date = ?, gross = ?, nontax = ?,"
-                    + " taxable = ?, income_tax = ?, local_tax = ?, evidence_ref = ?, evidence_key = ?, reason = ?,"
+                    + " taxable = ?, income_tax = ?, local_tax = ?, work_days = ?, necessary_expense = ?,"
+                    + " expense_deemed = ?, evidence_ref = ?, evidence_key = ?, reason = ?,"
                     + " lock_no = lock_no + 1, updated_by = ?, updated_at = SYSTIMESTAMP"
                     + " WHERE enter_cd = ? AND entry_id = ? AND status = 'DRAFT' AND lock_no = ?");
             int i = fill(ps, 1, e);
@@ -155,6 +159,9 @@ public class WithholdingManualStore {
         ps.setLong(i++, e.taxable());
         ps.setLong(i++, e.incomeTax());
         ps.setLong(i++, e.localTax());
+        ps.setObject(i++, e.workDays());
+        ps.setLong(i++, e.necessaryExpense());
+        ps.setString(i++, e.expenseDeemed() ? "Y" : "N");
         ps.setString(i++, e.evidenceRef());
         ps.setString(i++, e.evidenceKey());
         return i;
@@ -163,10 +170,13 @@ public class WithholdingManualStore {
     private Entry map(ResultSet rs, int n) throws SQLException {
         long parent = rs.getLong(4);
         Long parentId = rs.wasNull() ? null : parent;
+        int days = rs.getInt(28);
+        Integer workDays = rs.wasNull() ? null : days;
         return new Entry(rs.getLong(1), rs.getLong(2), rs.getInt(3), parentId, rs.getString(5), rs.getString(6),
                 rs.getLong(7), rs.getString(8), rs.getString(9), rs.getString(10), rs.getString(11), rs.getString(12),
                 rs.getDate(13).toLocalDate(), rs.getDate(14).toLocalDate(), rs.getLong(15), rs.getLong(16),
                 rs.getLong(17), rs.getLong(18), rs.getLong(19), rs.getString(20), rs.getString(21), rs.getString(22),
-                rs.getLong(23), rs.getString(24), rs.getString(25), rs.getString(26), rs.getString(27));
+                rs.getLong(23), rs.getString(24), rs.getString(25), rs.getString(26), rs.getString(27), workDays,
+                rs.getLong(29), "Y".equals(rs.getString(30)));
     }
 }

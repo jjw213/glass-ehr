@@ -8,6 +8,8 @@ import { PayOpeningCard } from '../components/PayOpeningCard';
 import { PayLedgerPanel } from '../components/PayLedgerPanel';
 import { PayResultList, type AdjustTarget } from '../components/PayResultList';
 import { PayTransferPanel } from '../components/PayTransferPanel';
+import { PayJournalPanel } from '../components/PayJournalPanel';
+import { payJournalApi } from '../api/payJournals';
 import { PaySlipPanel } from '../components/PaySlipPanel';
 import { PayExtReconPanel } from '../components/PayExtReconPanel';
 import { payExtResultApi, type PayExtResultApi } from '../api/payExtResults';
@@ -62,7 +64,7 @@ export function PayRunsPage() {
 }
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
-const TABS = ['대상자', '점검', '계산 결과', '급여대장', '명세서', '은행이체', '외부 대조', '임금 소급', '단계 이력'] as const;
+const TABS = ['대상자', '점검', '계산 결과', '급여대장', '명세서', '은행이체', '전표', '외부 대조', '임금 소급', '단계 이력'] as const;
 type Tab = typeof TABS[number];
 const STAGE_TONE = { INPUT: undefined, CALCULATED: 'blue', CONFIRMED: 'amber', PAID: 'green' } as const;
 /** 편집 창. id 가 null 이면 새 차수. useRule 이 꺼져 있으면 대상자 조건 없음(귀속월 재직자 전체). */
@@ -92,7 +94,9 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
   const showTransfer = bankTransfer && (selected?.stage === 'CONFIRMED' || selected?.stage === 'PAID');
   // #511: 임금 소급은 우리 계산 정기 차수에만 반영한다(기타 차수 반영은 후속).
   const showRetro = selected?.runKind === 'REGULAR' && selected?.calcMode === 'INTERNAL';
-  const tab = (selectedTab === '은행이체' && !showTransfer) || (selectedTab === '임금 소급' && !showRetro) ? '대상자' : selectedTab;
+  // #515: 전표는 확정·지급 차수만(서버도 막는다).
+  const showJournal = selected?.stage === 'CONFIRMED' || selected?.stage === 'PAID';
+  const tab = (selectedTab === '은행이체' && !showTransfer) || (selectedTab === '전표' && !showJournal) || (selectedTab === '임금 소급' && !showRetro) ? '대상자' : selectedTab;
   const [editing, setEditing] = useState<Editing | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [settingOpen, setSettingOpen] = useState(false);
@@ -454,7 +458,7 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
             {!s.editable && <p className="muted sm" role="note">입력 단계가 아니라 차수·대상자를 고칠 수 없어요. 고치려면 되돌리기 권한자가 사유를 적어 입력 단계로 되돌려야 해요.</p>}
             {canWrite && (s.editable || s.stage === 'CALCULATED') && <p className="muted sm">계산 방식은 외부 대조 탭에서 묶음과 함께 바꿀 수 있어요.</p>}
             {actionError && <p className="badge badge--red" role="alert">{actionError}</p>}
-            <Segmented small scroll options={TABS.filter((t) => (t !== '은행이체' || showTransfer) && (t !== '임금 소급' || showRetro))} value={tab} onChange={setTab} label="차수 상세 탭" />
+            <Segmented small scroll options={TABS.filter((t) => (t !== '은행이체' || showTransfer) && (t !== '전표' || showJournal) && (t !== '임금 소급' || showRetro))} value={tab} onChange={setTab} label="차수 상세 탭" />
             {tab === '대상자' && (s.targets.length === 0 ? <p className="muted code-empty">대상자 명단이 비어 있어요</p> : (
               <div className="table-wrap">
                 <p className="muted sm">{s.targetCount}명 · 불러온 시각 {s.targetsLoadedAt?.replace('T', ' ').slice(0, 16) ?? '—'}</p>
@@ -518,6 +522,7 @@ export function PayRunManager({ api, bankTransfer = false, jobKey = 'payRuns.job
             {tab === '급여대장' && <PayLedgerPanel api={api} runId={s.runId} reloadKey={calcReload} toast={toast} />}
             {/* #421: 임금명세서 공개·취소·기재사항 점검·열람 현황. 확정·지급 차수만 공개할 수 있다(서버가 막는다). */}
             {showTransfer && tab === '은행이체' && <PayTransferPanel key={s.runId} runId={s.runId} canWrite={canWrite} toast={toast} />}
+            {showJournal && tab === '전표' && <PayJournalPanel key={s.runId} api={payJournalApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
             {tab === '명세서' && <PaySlipPanel key={s.runId} api={slipApi} runId={s.runId} canWrite={canWrite} toast={toast} />}
             {tab === '외부 대조' && <PayExtReconPanel key={s.runId} api={extApi} runId={s.runId} canWrite={canWrite} toast={toast}
               mode={s.calcMode} onApply={canWrite && (s.editable || s.stage === 'CALCULATED') ? async (mode, batch, decisions) => {

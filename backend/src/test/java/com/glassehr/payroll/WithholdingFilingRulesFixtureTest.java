@@ -36,7 +36,8 @@ class WithholdingFilingRulesFixtureTest {
         return InsuranceLeaveReportDeadlineFixtureTest.seedRows(SocialInsuranceFixtureTest.repoFile(SEED));
     }
 
-    private static WithholdingFilingRules rules() throws IOException {
+    /** 시드 legal_rate 로 만든 부품. 간이지급명세서 마감 테스트(#556)도 같은 기준값을 쓴다. */
+    static WithholdingFilingRules rules() throws IOException {
         List<LegalRateRow> rows = seedRows();
         LegalRateService rates = mock(LegalRateService.class);
         when(rates.findEffective(anyString(), any())).thenAnswer(inv -> {

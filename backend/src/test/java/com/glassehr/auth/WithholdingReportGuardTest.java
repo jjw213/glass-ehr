@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -12,6 +15,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.glassehr.payroll.FormPrintService;
 import com.glassehr.payroll.PayPaymentDataService;
 import com.glassehr.payroll.WithholdingReportService;
 import com.glassehr.payroll.WithholdingTaxController;
@@ -37,6 +41,7 @@ class WithholdingReportGuardTest {
     @MockitoBean PrivacyLogService logs;
     @MockitoBean PayPaymentDataService payments;
     @MockitoBean WithholdingReportService service;
+    @MockitoBean FormPrintService prints;
 
     private static final String BASE = "/api/withholding-tax";
 
@@ -62,7 +67,48 @@ class WithholdingReportGuardTest {
                 get(BASE + "/cycle-grants").header(AuthInterceptor.ACTOR_ID_HEADER, actor),
                 post(BASE + "/cycle-grants").contentType(MediaType.APPLICATION_JSON).content("{}")
                         .header(AuthInterceptor.ACTOR_ID_HEADER, actor),
-                delete(BASE + "/cycle-grants/1").header(AuthInterceptor.ACTOR_ID_HEADER, actor));
+                delete(BASE + "/cycle-grants/1").header(AuthInterceptor.ACTOR_ID_HEADER, actor),
+                get(BASE + "/reports/1/forms").header(AuthInterceptor.ACTOR_ID_HEADER, actor),
+                post(BASE + "/reports/1/print").contentType(MediaType.APPLICATION_JSON).content("{\"purpose\":\"REVIEW\"}")
+                        .header(AuthInterceptor.ACTOR_ID_HEADER, actor),
+                put(BASE + "/reports/1/receipt").contentType(MediaType.APPLICATION_JSON).content("{}")
+                        .header(AuthInterceptor.ACTOR_ID_HEADER, actor),
+                delete(BASE + "/reports/1/receipt").header(AuthInterceptor.ACTOR_ID_HEADER, actor));
+    }
+
+    @Test void 급여마감_권한이_없거나_원천세_옵션을_끄면_출력_경로도_서비스에_닿지_않는다() throws Exception {
+        for (RequestBuilder r : all("emp1")) {
+            mvc.perform(r).andExpect(status().isForbidden());
+        }
+        modules.disableOption(TenantModuleOptions.WITHHOLDING_TAX);
+        for (RequestBuilder r : all("payclose1")) {
+            mvc.perform(r).andExpect(status().isForbidden());
+        }
+        verifyNoInteractions(prints);
+    }
+
+    @Test void 출력은_세션_법인으로_PDF를_내려주고_캐시하지_않는다() throws Exception {
+        when(prints.print(any(), any(), anyLong(), any(), any()))
+                .thenReturn(new FormPrintService.Printed("withholding-report-5-v1-review.pdf", new byte[] {1}, true));
+        mvc.perform(post(BASE + "/reports/5/print").param("enterCd", "OTHER").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"purpose\":\"REVIEW\"}").header(AuthInterceptor.ACTOR_ID_HEADER, "payclose1"))
+                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("X-Reprint", "true"))
+                .andExpect(header().string("Content-Type", "application/pdf"))
+                .andExpect(header().string("Content-Disposition",
+                        org.hamcrest.Matchers.containsString("withholding-report-5-v1-review.pdf")));
+        verify(prints).print(argThat(u -> "C001".equals(u.enterCd())), eq("WHT"), eq(5L),
+                argThat(r -> "REVIEW".equals(r.purpose())), eq(BASE + "/reports/5/print"));
+        mvc.perform(get(BASE + "/reports/5/forms").header(AuthInterceptor.ACTOR_ID_HEADER, "payclose1"))
+                .andExpect(status().isOk());
+        verify(prints).forms(argThat(u -> "C001".equals(u.enterCd())), eq("WHT"), eq(5L));
+    }
+
+    @Test void 금액을_읽는_출력_API는_개인정보_조회_로그_대상() throws Exception {
+        PrivacyAudit a = WithholdingTaxController.class.getMethod("print", long.class, FormPrintService.PrintReq.class,
+                AuthUser.class, jakarta.servlet.http.HttpServletRequest.class).getAnnotation(PrivacyAudit.class);
+        assertThat(a).isNotNull();
+        assertThat(a.item()).isEqualTo(PrivacyAccessLog.Item.PAY_INFO);
     }
 
     @Test void 급여마감_권한이_없으면_403() throws Exception {

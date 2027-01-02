@@ -65,7 +65,10 @@ public final class CodeReferences {
             Map.entry(CodeGroups.RETIREMENT_REASON, List.of(employee("retire_reason_code"), RETIREMENT,
                     appointment("retire_reason_code"))),
             Map.entry(CodeGroups.APPOINTMENT_TYPE, List.of(appointment("appt_type_code"))),
-            Map.entry(CodeGroups.LEAVE_OF_ABSENCE_TYPE, List.of(appointment("leave_type_code"))),
+            Map.entry(CodeGroups.LEAVE_OF_ABSENCE_TYPE, List.of(appointment("leave_type_code"),
+                    // 휴직 종류별 급여 지급률(V172, #571): 법인 설정
+                    new Ref("pay_leave_rate", "휴직 지급률", List.of("leave_type_code"), "effective_from",
+                            "적용 시작일", false))),
             Map.entry(CodeGroups.LEAVE_TYPE, List.of(new Ref("leave_request", "휴가 신청", List.of("leave_type_code"),
                     "start_date", "휴가 시작일"),
                     new Ref("leave_ledger", "휴가 원장", List.of("leave_type_code"), "entry_date", "원장 일자"),

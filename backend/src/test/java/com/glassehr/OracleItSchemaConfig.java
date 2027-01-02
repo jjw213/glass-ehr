@@ -1096,8 +1096,34 @@ public class OracleItSchemaConfig {
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_PAYER_MAP'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V171__pay_payment_data.sql")).execute(dataSource);
         }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_LEAVE_RATE'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V172__pay_leave_rate.sql")).execute(dataSource);
+        }
         if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_WHT_REPORT'", Integer.class) == 0) {
             new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V173__pay_wht_report.sql")).execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_EMP_FOREIGN_FLAT'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V174__pay_emp_foreign_flat.sql")).execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_SPS_STMT'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V175__pay_sps_stmt.sql")).execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'PAY_RESULT'"
+                + " AND column_name = 'REPORT_TAXABLE'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V176__pay_report_amounts.sql")).execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tab_columns WHERE table_name = 'PAY_RETRO_LINE'"
+                + " AND column_name = 'FLAT_NONTAX_DIFF'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V177__pay_retro_flat.sql")).execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'YE_TARGET'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V178__ye_settlement_base.sql")).execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_FORM_PRINT'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V179__pay_form_print.sql")).execute(dataSource);
+        }
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM user_tables WHERE table_name = 'PAY_JOURNAL'", Integer.class) == 0) {
+            new ResourceDatabasePopulator(new ClassPathResource("db/oracle/V180__pay_journal.sql")).execute(dataSource);
         }
         return new Applied();
     }

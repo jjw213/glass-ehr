@@ -7,10 +7,12 @@ import {
   type AdjSave, type CycleGrant, type GrantSave, type ReportCheck, type ReportCreate, type ReportCycle, type ReportDetail,
   type ReportItem, type ReportStatus, type ReportSum, type WithholdingReportApi,
 } from '../api/withholdingReport';
+import { formPrintApi, type FormPrintApi } from '../api/formPrint';
+import { FormPrintPanel } from './FormPrintPanel';
 
 /**
  * 급여관리 > 원천세 신고 > 신고서·반기 승인 탭 (#555). 기간·사업장 목록 → 신고서 미리보기(내부 검토용, 제출 불가) → 검증·마감.
- * 마감 후 원본이 바뀌면 알림을 보이고 이전 본을 잇는 수정 신고(새 버전)를 만든다. 공식 서식 출력은 후속 이슈.
+ * 마감 후 원본이 바뀌면 알림을 보이고 이전 본을 잇는 수정 신고(새 버전)를 만든다. 서식 출력·출력 이력·접수 근거는 '출력' 탭(#557).
  */
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 const STATUS_TONE: Record<ReportStatus, 'neutral' | 'blue' | 'green'> = { DRAFT: 'neutral', VERIFIED: 'blue', CLOSED: 'green' };
@@ -148,7 +150,8 @@ export function ReportsTab({ api, sites, toast, canWrite, canDelete, today }: {
   );
 }
 
-const DETAIL_TABS = ['집계·대사', '지급 건', '원본 밖 조정', '차이'] as const;
+const DETAIL_TABS = ['집계·대사', '지급 건', '원본 밖 조정', '차이', '출력'] as const;
+const WHT_FORMS = formPrintApi('WHT');
 type DetailTab = typeof DETAIL_TABS[number];
 const blankAdj = (): AdjSave => ({ adjKind: 'REFUND', incomeTax: '', localTax: '', reason: '', basis: '', excludedClause: '' });
 
@@ -164,9 +167,9 @@ function SumCells({ s }: { s: ReportSum }) {
 }
 const SUM_HEAD = <><th>건수</th><th>실인원</th><th>무세액자</th><th>지급액</th><th>비과세</th><th>과세</th><th>소득세</th><th>지방소득세</th></>;
 
-export function ReportDetailView({ api, id, toast, canWrite, canDelete, onBack, onRevise }: {
+export function ReportDetailView({ api, id, toast, canWrite, canDelete, onBack, onRevise, formApi = WHT_FORMS }: {
   api: WithholdingReportApi; id: number; toast: (text: string) => void; canWrite: boolean; canDelete: boolean; onBack: () => void;
-  onRevise: (h: ReportDetail['report']) => void;
+  onRevise: (h: ReportDetail['report']) => void; formApi?: FormPrintApi;
 }) {
   const [d, setD] = useState<ReportDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -252,7 +255,8 @@ export function ReportDetailView({ api, id, toast, canWrite, canDelete, onBack, 
         </ul>
       )}
       {!closed && d.checks.every((c) => c.level === 'WARN') && <p className="badge badge--green" role="status">막는 항목이 없어요</p>}
-      <Segmented small options={DETAIL_TABS} value={tab} onChange={setTab} label="신고서 보기" />
+      <Segmented small scroll options={DETAIL_TABS} value={tab} onChange={setTab} label="신고서 보기" />
+      {tab === '출력' && <FormPrintPanel api={formApi} id={id} closed={closed} canWrite={canWrite} canDelete={canDelete} toast={toast} />}
       {tab === '집계·대사' && (
         <>
           <div className="table-wrap">

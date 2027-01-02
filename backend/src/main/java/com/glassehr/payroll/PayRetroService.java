@@ -71,7 +71,7 @@ public class PayRetroService {
 
     public record EmpMonth(long empId, String origMonth, long origRunId, String wageType, long wageAmount,
             List<ItemDiff> items, long taxableDiff, long nontaxDiff, long incomeTaxBefore, long incomeTaxAfter,
-            long incomeTaxDiff, long localTaxDiff) {
+            long incomeTaxDiff, long localTaxDiff, long flatNontaxDiff) {
     }
 
     /** blockers 가 있으면 반영할 수 없다. notes 는 수기 처리 안내(외부 결과 달 등). */
@@ -164,7 +164,7 @@ public class PayRetroService {
             if (!m.items().isEmpty()) {
                 store.insertLine(enterCd, new PayRetroStore.Line(batchId, m.empId(), m.origMonth(), m.origRunId(),
                         m.wageType(), m.wageAmount(), m.taxableDiff(), m.nontaxDiff(), m.incomeTaxDiff(), m.localTaxDiff(),
-                        "ACTIVE"), m.items().stream().map(i -> new PayRetroStore.Item(batchId, m.empId(), m.origMonth(),
+                        "ACTIVE", m.flatNontaxDiff()), m.items().stream().map(i -> new PayRetroStore.Item(batchId, m.empId(), m.origMonth(),
                         i.itemCode(), i.itemName(), i.paid(), i.recalculated(), i.diff(), i.diffTaxable(), i.diffNontax(),
                         i.nontaxKind())).toList());
             }
@@ -223,7 +223,7 @@ public class PayRetroService {
                 l.origRunId(), l.wageType(), l.wageAmount(), byLine.getOrDefault(l.empId() + ":" + l.origMonth(),
                         List.of()).stream().map(i -> new ItemDiff(i.itemCode(), i.itemName(), i.paidAmount(),
                         i.recalcAmount(), i.diffAmount(), i.diffTaxable(), i.diffNontax(), i.nontaxKind())).toList(),
-                l.taxableDiff(), l.nontaxDiff(), 0, 0, l.incomeTaxDiff(), l.localTaxDiff())).toList();
+                l.taxableDiff(), l.nontaxDiff(), 0, 0, l.incomeTaxDiff(), l.localTaxDiff(), l.flatNontaxDiff())).toList();
         return new BatchView(b.batchId(), b.effectiveFrom(), b.toMonth(), b.reason(), b.status(), b.createdBy(),
                 b.createdAt(), rows);
     }
@@ -341,7 +341,7 @@ public class PayRetroService {
                     if (store.hasActiveLine(enterCd, run.runId(), e.empId(), month)) {
                         long tax = before.incomeTax() == null ? 0 : before.incomeTax() + prior.incomeTax();
                         rows.add(new EmpMonth(e.empId(), month, orig.runId(), e.wageType(), e.amount(), diffs,
-                                0, 0, tax, tax, 0, 0));
+                                0, 0, tax, tax, 0, 0, 0));
                     }
                     continue;
                 }
@@ -367,7 +367,8 @@ public class PayRetroService {
                             .collect(Collectors.joining(", ")) + ")에 이미 반영 중이에요. 그 차수에서 취소한 뒤 반영해 주세요");
                 }
                 rows.add(new EmpMonth(e.empId(), month, orig.runId(), e.wageType(), e.amount(), diffs, taxable, nontax,
-                        before.incomeTax() + prior.incomeTax(), sim.tax().incomeTax(), incomeDiff, localDiff));
+                        before.incomeTax() + prior.incomeTax(), sim.tax().incomeTax(), incomeDiff, localDiff,
+                        sim.flatApplied() ? nontax : 0));
             }
         }
         LocalDate day = run.payMonth().atEndOfMonth();

@@ -19,28 +19,36 @@ import org.springframework.transaction.annotation.Transactional;
  * 일용·사업·기타소득 수기 지급 원장(#561, docs/withholding-design.md 1장 '향후 수기 원장'·5장 9번).
  * 작성(DRAFT) → 승인(APPROVED) → 취소(CANCELED). 승인본 정정은 이전 개정을 잇는 새 개정으로 만들고, 새 개정을 승인할 때
  * 이전 승인본을 닫는다(SUPERSEDED). 같은 증빙을 쓰는 살아 있는 다른 건은 막는다. 급여 계산·대장·누계·사원 원본은 바꾸지 않는다.
- * 금액·세액은 지급 근거(증빙)에 적힌 원 단위 정수를 그대로 기록한다. 소득별 원천징수 세율 검증은 legal_rate 확보 후 후속.
+ * 지급액·비과세액은 지급 근거(증빙)에 적힌 원 단위 정수를 기록하고, 소득세·지방소득세는 {@link WithholdingManualTax}가
+ * legal_rate 로 지급일 기준 계산한다(화면이 보낸 세액은 받지 않는다).
  */
 @Service
 public class WithholdingManualService {
 
     static final Set<String> KINDS = Set.of("DAILY", "BUSINESS", "OTHER");
     static final int MAX_MONTHS = 24;
+    static final int MAX_WORK_DAYS = 366;
     private static final Pattern SITE = Pattern.compile("^S[0-9]{2}$");
     private static final DateTimeFormatter YM = DateTimeFormatter.ofPattern("yyyyMM");
 
     private final WithholdingManualStore store;
     private final PrivacyAccessLogger privacy;
+    private final WithholdingManualTax tax;
 
-    public WithholdingManualService(WithholdingManualStore store, PrivacyAccessLogger privacy) {
+    public WithholdingManualService(WithholdingManualStore store, PrivacyAccessLogger privacy,
+            WithholdingManualTax tax) {
         this.store = store;
         this.privacy = privacy;
+        this.tax = tax;
     }
 
-    /** 저장 요청. lockNo 는 작성 중 개정을 고칠 때 화면이 읽은 값. reason 은 정정 사유(정정 때 필수). */
+    /**
+     * 저장 요청. lockNo 는 작성 중 개정을 고칠 때 화면이 읽은 값. reason 은 정정 사유(정정 때 필수).
+     * workDays 는 일용(근로일수), actualExpense·expenseDeemed 는 기타소득(실제 필요경비·시행령 제87조 의제 대상)만 쓴다.
+     */
     public record Save(String siteCode, Long empId, String incomeKind, String incomeDetail, String payMonth,
-            LocalDate payDate, LocalDate withholdDate, Long gross, Long nontax, Long taxable, Long incomeTax,
-            Long localTax, String evidenceRef, String reason, Long lockNo) {
+            LocalDate payDate, LocalDate withholdDate, Long gross, Long nontax, Integer workDays, Long actualExpense,
+            Boolean expenseDeemed, String evidenceRef, String reason, Long lockNo) {
     }
 
     public record LockReq(Long lockNo) {
@@ -225,23 +233,37 @@ public class WithholdingManualService {
         }
         long gross = amount(r.gross(), "지급액");
         long nontax = amount(r.nontax(), "비과세액");
-        long taxable = amount(r.taxable(), "과세 대상액");
-        if (Math.addExact(nontax, taxable) > gross) {
-            throw PayrollInputException.badRequest("비과세액과 과세 대상액의 합이 지급액보다 커요.");
+        if (nontax > gross) {
+            throw PayrollInputException.badRequest("비과세액이 지급액보다 커요.");
         }
-        long incomeTax = amount(r.incomeTax(), "소득세");
-        long localTax = amount(r.localTax(), "지방소득세");
+        long taxable = gross - nontax;
+        Integer days = r.workDays();
+        if ("DAILY".equals(kind)) {
+            if (days == null || days < 1 || days > MAX_WORK_DAYS) {
+                throw PayrollInputException.badRequest("일용 근로일수는 1~" + MAX_WORK_DAYS + "일이에요.");
+            }
+        } else if (days != null) {
+            throw PayrollInputException.badRequest("근로일수는 일용 소득에만 적어요.");
+        }
+        long actual = r.actualExpense() == null ? 0 : amount(r.actualExpense(), "필요경비");
+        boolean deemed = Boolean.TRUE.equals(r.expenseDeemed());
+        if (!"OTHER".equals(kind) && (actual > 0 || deemed)) {
+            throw PayrollInputException.badRequest("필요경비는 기타소득에만 적어요.");
+        }
+        WithholdingManualTax.Out t = tax.compute(
+                new WithholdingManualTax.In(kind, r.payDate(), taxable, days, actual, deemed));
         String evidence = text(r.evidenceRef(), "증빙 참조", 100);
         return new Entry(entryId, entryNo, revNo, parentId, "DRAFT", site, r.empId(), null, null, kind, detail,
-                payMonth, r.payDate(), r.withholdDate(), gross, nontax, taxable, incomeTax, localTax, evidence,
-                evidenceKey(evidence), reason, 0, null, null, null, null);
+                payMonth, r.payDate(), r.withholdDate(), gross, nontax, taxable, t.incomeTax(), t.localTax(), evidence,
+                evidenceKey(evidence), reason, 0, null, null, null, null, days, t.necessaryExpense(), deemed);
     }
 
     private static Entry withNo(Entry e, long entryNo) {
         return new Entry(e.entryId(), entryNo, e.revNo(), e.parentId(), e.status(), e.siteCode(), e.empId(), e.empNo(),
                 e.empName(), e.incomeKind(), e.incomeDetail(), e.payMonth(), e.payDate(), e.withholdDate(), e.gross(),
                 e.nontax(), e.taxable(), e.incomeTax(), e.localTax(), e.evidenceRef(), e.evidenceKey(), e.reason(),
-                e.lockNo(), e.createdBy(), e.approvedBy(), e.canceledBy(), e.cancelReason());
+                e.lockNo(), e.createdBy(), e.approvedBy(), e.canceledBy(), e.cancelReason(), e.workDays(),
+                e.necessaryExpense(), e.expenseDeemed());
     }
 
     private static long lockNo(Long v) {

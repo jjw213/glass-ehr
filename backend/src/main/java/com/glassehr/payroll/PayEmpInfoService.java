@@ -4,7 +4,11 @@ import com.glassehr.auth.AuthUser;
 import com.glassehr.payroll.PayEmpInfoStore.Account;
 import com.glassehr.payroll.PayEmpInfoStore.ContractWage;
 import com.glassehr.payroll.PayEmpInfoStore.Emp;
+import com.glassehr.legalrate.LegalRateException;
+import com.glassehr.legalrate.LegalRateRow;
+import com.glassehr.legalrate.LegalRateService;
 import com.glassehr.payroll.PayEmpInfoStore.FixedItem;
+import com.glassehr.payroll.PayEmpInfoStore.ForeignFlat;
 import com.glassehr.payroll.PayEmpInfoStore.Insurance;
 import com.glassehr.payroll.PayEmpInfoStore.Kind;
 import com.glassehr.payroll.PayEmpInfoStore.Period;
@@ -14,6 +18,7 @@ import com.glassehr.workperiod.WorkPeriodGuard;
 import com.glassehr.workperiod.WorkPeriodKind;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -70,13 +75,22 @@ public class PayEmpInfoService {
         this(store, items, periods, null);
     }
 
-    @Autowired
+    /** 외국인근로자 단일세율 등록(#570) 때 특례 기준값 확인. 단위 테스트에서는 없을 수 있다(없으면 등록을 막는다). */
+    private final LegalRateService legalRates;
+
     public PayEmpInfoService(PayEmpInfoStore store, PayItemStore items, WorkPeriodGuard periods,
             PaySalaryTableStore salaryTables) {
+        this(store, items, periods, salaryTables, null);
+    }
+
+    @Autowired
+    public PayEmpInfoService(PayEmpInfoStore store, PayItemStore items, WorkPeriodGuard periods,
+            PaySalaryTableStore salaryTables, LegalRateService legalRates) {
         this.store = store;
         this.items = items;
         this.periods = periods;
         this.salaryTables = salaryTables;
+        this.legalRates = legalRates;
     }
 
     /**
@@ -118,6 +132,15 @@ public class PayEmpInfoService {
             LocalDate effectiveFrom, LocalDate effectiveTo, String reason) {
     }
 
+    /** 외국인근로자 단일세율 신청 등록(#570). payKind 가 비면 정기(REGULAR). */
+    public record ForeignFlatRequest(String payKind, LocalDate firstWorkDate, LocalDate reentryWorkDate,
+            LocalDate appliedOn, LocalDate effectiveFrom, LocalDate effectiveTo, LocalDate withdrawnOn) {
+        public ForeignFlatRequest(String payKind, LocalDate firstWorkDate, LocalDate reentryWorkDate,
+                LocalDate appliedOn, LocalDate effectiveFrom, LocalDate effectiveTo) {
+            this(payKind, firstWorkDate, reentryWorkDate, appliedOn, effectiveFrom, effectiveTo, null);
+        }
+    }
+
     /**
      * 목록 한 행(기준일 값). missing = 기준일에 덮는 버전이 없는 종류(WAGE·ACCOUNT·TAX_FAMILY·INSURANCE).
      * 금액은 목록에 싣지 않는다 — 금액은 사원마다 조회 로그를 남기는 상세에서만 보인다.
@@ -130,7 +153,8 @@ public class PayEmpInfoService {
     /** 상세: 모든 이력과 기준일 값, 근로계약 임금(참고). */
     public record Detail(long empId, String empNo, String empName, LocalDate asOf, List<Wage> wages,
             List<FixedItem> fixedItems, List<TaxFamily> taxFamilies, List<Insurance> insurances,
-            List<Account> accounts, List<ContractWage> contractWages, List<String> missing) {
+            List<Account> accounts, List<ContractWage> contractWages, List<String> missing,
+            List<ForeignFlat> foreignFlats) {
     }
 
     @Transactional(readOnly = true)
@@ -171,7 +195,7 @@ public class PayEmpInfoService {
         List<String> missing = missing(on(w, asOf).isPresent(), on(a, asOf).isPresent(), on(t, asOf).isPresent(),
                 !allOn(i, asOf).isEmpty());
         return new Detail(e.empId(), e.empNo(), e.empName(), asOf, w, store.fixedItems(enterCd, empId), t, i, a,
-                store.contractWages(enterCd, empId), missing);
+                store.contractWages(enterCd, empId), missing, store.foreignFlats(enterCd, empId));
     }
 
     // ---- 임금 ----
@@ -329,6 +353,119 @@ public class PayEmpInfoService {
         return store.insurance(enterCd, id).orElseThrow();
     }
 
+    // ---- 외국인근로자 단일세율(#570) ----
+
+    /** 새 적용 기간. 같은 급여 구분의 앞 이력은 새 시작일 전날로 닫는다(확정된 급여 월이면 409). */
+    @Transactional
+    public ForeignFlat createForeignFlat(AuthUser user, long empId, ForeignFlatRequest req) {
+        String enterCd = user.enterCd();
+        lockForCreate(enterCd, empId);
+        ForeignFlat f = validForeignFlat(enterCd, 0L, empId, req);
+        for (ForeignFlat c : requireCloseOpen(enterCd, f, closeBefore(f, store.foreignFlats(enterCd, empId),
+                x -> x.payKind().equals(f.payKind()), ForeignFlat::withTo, "같은 급여 구분의 단일세율 신청"))) {
+            if (c.withdrawnOn() != null) {
+                throw PayrollInputException.conflict("포기신청서를 제출한 과세기간이 끝난 뒤에 새 신청을 등록해 주세요");
+            }
+            store.updateForeignFlat(enterCd, c, user.loginId());
+        }
+        return store.foreignFlat(enterCd, store.insertForeignFlat(enterCd, f, user.loginId())).orElseThrow();
+    }
+
+    @Transactional
+    public ForeignFlat updateForeignFlat(AuthUser user, long id, ForeignFlatRequest req) {
+        String enterCd = user.enterCd();
+        ForeignFlat cur = store.foreignFlat(enterCd, id).orElseThrow(PayEmpInfoService::notFound);
+        lockEmp(user, cur.empId());
+        ForeignFlat f = validForeignFlat(enterCd, id, cur.empId(), req);
+        noOverlap(f, store.foreignFlats(enterCd, cur.empId()),
+                x -> x.id() != id && x.payKind().equals(f.payKind()), "같은 급여 구분의 단일세율 신청");
+        store.updateForeignFlat(enterCd, f, user.loginId());
+        return store.foreignFlat(enterCd, id).orElseThrow();
+    }
+
+    /**
+     * 근거 없는 특례를 막는다: 조세특례제한법 제18조의2제2항의 요건(국내 최초 근로일이 개시 시한 이전, 적용 시작일의 과세기간이
+     * 최초 근로일부터 적용 기간 안)을 적용 시작일에 유효한 legal_rate 로 확인한다. 상여·기타 급여 구분은 제4항이 소득세법
+     * 제134조제1항만 명시해 제136조 상여 산식과의 관계가 미확인이라 국세청 해석 확인 전까지 받지 않는다(2027-01-01 저장소 주인 답).
+     */
+    private ForeignFlat validForeignFlat(String enterCd, long id, long empId, ForeignFlatRequest r) {
+        String kind = r == null || r.payKind() == null || r.payKind().isBlank() ? PayRunService.REGULAR : r.payKind().strip();
+        if (PayRunService.BONUS.equals(kind) || PayRunService.OTHER.equals(kind)) {
+            throw PayrollInputException.badRequest("상여·기타 급여의 단일세율 원천징수는 국세청 해석 확인 전까지 등록할 수 없어요");
+        }
+        if (!PayRunService.REGULAR.equals(kind)) {
+            throw PayrollInputException.badRequest("급여 구분은 정기(REGULAR)만 고를 수 있어요");
+        }
+        if (r.firstWorkDate() == null) {
+            throw PayrollInputException.badRequest("국내 최초 근로일을 넣어 주세요");
+        }
+        if (r.appliedOn() == null) {
+            throw PayrollInputException.badRequest("적용신청서 제출일을 넣어 주세요");
+        }
+        period(r.effectiveFrom(), r.effectiveTo());
+        if (r.firstWorkDate().isAfter(r.effectiveFrom())) {
+            throw PayrollInputException.badRequest("적용 시작일은 국내 최초 근로일과 같거나 뒤여야 해요");
+        }
+        if (legalRates == null) {
+            throw PayrollInputException.conflict("외국인근로자 단일세율 기준값을 확인할 수 없어요");
+        }
+        IncomeTaxCalculator.FlatRule rule;
+        try {
+            rule = IncomeTaxCalculator.flatRule(
+                    key -> legalRates.findEffective(key, r.effectiveFrom()).map(LegalRateRow::rateValue),
+                    legalRates.firstEffectiveFrom(IncomeTaxCalculator.FLAT_MAX_YEARS_KEY).orElse(null));
+        } catch (IncomeTaxCalculator.TaxInputException | LegalRateException e) {
+            throw PayrollInputException.conflict("적용 시작일(" + r.effectiveFrom()
+                    + ")에 유효한 외국인근로자 단일세율 기준값이 없어 등록할 수 없어요");
+        }
+        if (r.reentryWorkDate() != null) {
+            // 법률 제12173호 부칙 제59조 경과조치(국세청 문답 4·5): 기간 요건 시행일 전에 최초 근로하고 출국했다가 시행일 이후
+            // 다시 근무한 경우에만 재입국 근무일을 기산일로 쓴다.
+            if (rule.periodFrom() == null || !r.firstWorkDate().isBefore(rule.periodFrom())
+                    || r.reentryWorkDate().isBefore(rule.periodFrom())) {
+                throw PayrollInputException.badRequest("재입국 근무일은 국내 최초 근로일이 " + rule.periodFrom()
+                        + " 전이고 그날 이후 다시 근무한 경우에만 넣어요");
+            }
+            if (r.reentryWorkDate().isAfter(r.effectiveFrom())) {
+                throw PayrollInputException.badRequest("적용 시작일은 재입국 근무일과 같거나 뒤여야 해요");
+            }
+        }
+        String reason = IncomeTaxCalculator.flatIneligible(rule, r.firstWorkDate(), r.reentryWorkDate(), r.effectiveFrom());
+        if (reason != null) {
+            throw PayrollInputException.conflict("단일세율 특례 요건(조세특례제한법 제18조의2제2항)에 맞지 않아요: " + reason);
+        }
+        // 조세특례제한법 시행령 제16조의2제6항: 최초 적용할 근로 제공월의 다음 달 신청 기한 당일까지 허용한다.
+        LocalDate deadline;
+        try {
+            int day = legalRates.findEffective("INCOME_TAX_FOREIGN_FLAT_FILE_DAY", r.effectiveFrom())
+                    .orElseThrow(() -> PayrollInputException.conflict("단일세율 신청 기한 기준값이 없어요"))
+                    .rateValue().intValueExact();
+            deadline = YearMonth.from(r.effectiveFrom()).plusMonths(1).atDay(day);
+        } catch (LegalRateException | ArithmeticException | java.time.DateTimeException e) {
+            throw PayrollInputException.conflict("단일세율 신청 기한 기준값을 확인할 수 없어요");
+        }
+        if (r.appliedOn().isAfter(deadline)) {
+            throw PayrollInputException.badRequest("적용 시작월의 단일세율 신청서 제출 기한(" + deadline + ")을 넘겼어요");
+        }
+        LocalDate end = r.effectiveTo();
+        // 조세특례제한법 시행령 제16조의2제7항, 소득세법 제5조제1항: 포기서 제출 연도 말일까지 적용한다.
+        if (r.withdrawnOn() != null) {
+            if (r.withdrawnOn().isBefore(r.appliedOn())) {
+                throw PayrollInputException.badRequest("포기신청서 제출일은 적용신청서 제출일보다 빠를 수 없어요");
+            }
+            LocalDate yearEnd = r.withdrawnOn().with(TemporalAdjusters.lastDayOfYear());
+            if (yearEnd.isBefore(r.effectiveFrom()) || (end != null && !end.equals(yearEnd))) {
+                throw PayrollInputException.badRequest("포기한 경우 적용 종료일은 제출한 해의 마지막 날(" + yearEnd + ")이어야 해요");
+            }
+            end = yearEnd;
+        } else if (end != null && !end.equals(end.with(TemporalAdjusters.lastDayOfYear()))
+                && !end.equals(requireEmp(enterCd, empId).retireDate())) {
+            throw PayrollInputException.badRequest("퇴직일 외에는 연도 중에 적용을 끝낼 수 없어요. 포기신청서 제출일을 넣어 주세요");
+        }
+        return new ForeignFlat(id, empId, kind, r.firstWorkDate(), r.reentryWorkDate(), r.appliedOn(), r.effectiveFrom(),
+                end, r.withdrawnOn());
+    }
+
     /** 이력 한 버전 삭제(계좌 포함). 다른 법인·없는 id 는 404. */
     @Transactional
     public void delete(AuthUser user, Kind kind, long id) {
@@ -339,6 +476,7 @@ public class PayEmpInfoService {
             case TAX_FAMILY -> store.taxFamily(enterCd, id);
             case INSURANCE -> store.insurance(enterCd, id);
             case ACCOUNT -> store.account(enterCd, id);
+            case FOREIGN_FLAT -> store.foreignFlat(enterCd, id);
         };
         Period p = cur.orElseThrow(PayEmpInfoService::notFound);
         lockEmp(user, p.empId());

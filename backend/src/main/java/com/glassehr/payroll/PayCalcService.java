@@ -157,6 +157,14 @@ public class PayCalcService {
         this.salaryTables = salaryTables;
     }
 
+    /** 휴직 종류별 지급률(#571). 테스트·구버전 구성에서는 없을 수 있다. */
+    private PayLeaveRateStore leaveRateStore;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setLeaveRateStore(PayLeaveRateStore leaveRateStore) {
+        this.leaveRateStore = leaveRateStore;
+    }
+
     /**
      * 임금 이력 우선순위(#513). '급여표 따름'이 아니면 개인 임금 이력 금액 그대로(기본). 따름이면 그 날 유효한 급여표 버전의
      * 직급·호봉 금액으로 바꾸고, 버전·칸이 없으면 비워서(임금 없음) 경고를 남긴다.
@@ -320,7 +328,7 @@ public class PayCalcService {
                 .collect(Collectors.groupingBy(LeaveSettlement.Leave::empId));
     }
 
-    private static List<InsuranceStatus> coveragePeriods(String code, YearMonth month, List<Insurance> calculationRows,
+    static List<InsuranceStatus> coveragePeriods(String code, YearMonth month, List<Insurance> calculationRows,
             List<Insurance> healthRows) {
         List<Insurance> own = calculationRows.stream().filter(i -> code.equals(i.insurance())).toList();
         if ("LONG_TERM_CARE".equals(code)
@@ -329,6 +337,27 @@ public class PayCalcService {
             own = healthRows;
         }
         return insurancePeriods(own, month);
+    }
+
+    record InsuranceBase(long amount, String note) {}
+
+    // 같은 달 재취득 시 첫 부과 대상 기간을 선택한다. 모두 미부과이면 마지막 기간의 사유를 남긴다.
+    static SocialInsuranceCalculator.Premium monthlyPremium(SocialInsuranceCalculator.Kind kind, YearMonth month,
+            List<InsuranceStatus> periods, InsuranceProfile profile, Function<String, Optional<BigDecimal>> rates,
+            String stabilityKey, Function<InsuranceStatus, InsuranceBase> baseFor) {
+        for (InsuranceStatus s : periods) {
+            InsuranceBase base = baseFor.apply(s);
+            if (base == null) continue;
+            var person = new SocialInsuranceCalculator.Person(base.amount(), s.acquire(), s.loss(),
+                    profile == null ? null : profile.birthDate(), null,
+                    profile == null ? null : profile.weeklyContractMinutes());
+            var p = SocialInsuranceCalculator.calculate(kind, month, person, rates, stabilityKey);
+            if (p.baseApplied() > 0 || s == periods.get(periods.size() - 1)) {
+                return base.note().isEmpty() ? p : new SocialInsuranceCalculator.Premium(p.kind(), p.baseApplied(),
+                        p.employee(), p.employer(), p.exempt(), p.basis() + base.note());
+            }
+        }
+        return null;
     }
 
     private boolean canApplySettlement(String enterCd, Run run, Target target, PayCalcStore.InsuranceRow current) {
@@ -548,9 +577,9 @@ public class PayCalcService {
     }
 
     /** 소급 재산정(#511) 한 사원·한 귀속월의 다시 계산한 지급 항목과 세액. tax 가 null 이면 세액을 계산하지 못함. */
-    record Sim(PayCalcEngine.Result result, IncomeTaxCalculator.Tax tax, Map<String, String> kinds) {
+    record Sim(PayCalcEngine.Result result, IncomeTaxCalculator.Tax tax, Map<String, String> kinds, boolean flatApplied) {
         Sim(PayCalcEngine.Result result, IncomeTaxCalculator.Tax tax) {
-            this(result, tax, Map.of());
+            this(result, tax, Map.of(), false);
         }
     }
 
@@ -675,6 +704,8 @@ public class PayCalcService {
         Map<Long, List<LeavePeriodView>> leaves = appointments.leavePeriods(enterCd, month.atDay(1), day).stream()
                 .collect(Collectors.groupingBy(LeavePeriodView::empId));
         List<String> parentalCodes = leaves.isEmpty() ? List.of() : store.parentalLeaveCodes(enterCd);
+        List<PayLeaveRateStore.Rule> leaveRules = leaves.isEmpty() || leaveRateStore == null ? List.of()
+                : leaveRateStore.rulesOverlapping(enterCd, month.atDay(1), day);
         // 소득세 기준일은 지급일: 간이세액표 개정 부칙(2024.2.29. 제14조·2026.2.27. 제15조)이 "시행 이후 원천징수하는 경우부터"
         // 적용하고 원천징수는 지급할 때 한다(소득세법 제134조제1항). docs/DECISIONS.md #419.
         LocalDate payDate = run.payDate();
@@ -685,6 +716,24 @@ public class PayCalcService {
                 families.putIfAbsent(f.empId(), f);
             }
         }
+        // 외국인근로자 단일세율(#570): 정기 급여 신청은 퇴직월에는 퇴직일, 그 외에는 귀속월 말일 기준으로 선택한다.
+        // 기준값은 소득이 속한 귀속월 말일로 읽는다
+        // (법률 제22152호 부칙 제43조 등 — 시행 전 발생 소득은 종전 규정).
+        Map<Long, LocalDate> retireDates = targets.stream()
+                .filter(t -> t.retireDate() != null && month.equals(YearMonth.from(t.retireDate())))
+                .collect(Collectors.toMap(Target::empId, Target::retireDate));
+        Map<Long, PayEmpInfoStore.ForeignFlat> flats = new HashMap<>();
+        for (PayEmpInfoStore.ForeignFlat f : empInfo.foreignFlats(enterCd, null)) {
+            if (PayRunService.REGULAR.equals(f.payKind()) && f.covers(retireDates.getOrDefault(f.empId(), day))) {
+                flats.putIfAbsent(f.empId(), f);
+            }
+        }
+        FlatContext flatCtx = flats.isEmpty() ? null : flatContext(day);
+        List<PayCalcStore.InsuranceRow> pastInsurances = dry && !flats.isEmpty() ? store.insurances(enterCd, runId) : List.of();
+
+        Set<Long> pastMissingTier = dry && !flats.isEmpty() ? store.warnings(enterCd, runId).stream()
+                .filter(w -> "STABILITY_TIER_MISSING".equals(w.warnCode())).map(WarningRow::empId).collect(Collectors.toSet())
+                : Set.of();
 
         // 4대보험(#418): 기준일은 귀속월 말일. 그 달 legal_rate 가 없으면 그 보험만 경고로 남긴다(지난 값으로 대신하지 않음).
         Map<Long, List<Insurance>> insuranceRows = empInfo.insurances(enterCd, null).stream()
@@ -786,8 +835,7 @@ public class PayCalcService {
                     }
                     case "ANNUAL" -> {
                         // 설계 D3 ① 추천안: 연봉 ÷ 12, 원 미만 절사(법정 산식 없음 — 회사 임금 정함). D3 결정 시 바뀔 수 있다.
-                        wage = BigDecimal.valueOf(w.get().amount()).divide(MONTHS_PER_YEAR, 0, RoundingMode.DOWN)
-                                .longValueExact();
+                        wage = annualToMonthly(w.get().amount());
                         wageBasis = "연봉 " + w.get().amount() + "원 ÷ 12(원 미만 절사)";
                     }
                     default -> extra.add(new PayCalcEngine.Warning(null, "WAGE_TYPE_UNSUPPORTED",
@@ -800,7 +848,8 @@ public class PayCalcService {
                 fixedAmounts.merge(f.itemCode(), f.amount(), Long::sum);
             }
             Proration pr = carry ? Proration.full(month.lengthOfMonth())
-                    : proration(month, t, leaves.getOrDefault(t.empId(), List.of()), parentalCodes, method, extra);
+                    : proration(month, t, leaves.getOrDefault(t.empId(), List.of()), parentalCodes, method,
+                            leaveRules, extra);
             Map<String, NontaxLimit> limits = new HashMap<>();
             baseLimits.forEach((kind, base) -> limits.put(kind, base.missing() || base.limitWon() == null ? base
                     : new NontaxLimit(base.limitWon(), false,
@@ -847,17 +896,27 @@ public class PayCalcService {
             List<PayCalcEngine.Warning> taxWarnings = new ArrayList<>();
             long retroTaxable = empRetro == null ? 0 : Math.min(empRetro.taxable(), calc.taxable());
             long monthTaxable = r.taxable() - retroTaxable;
-            IncomeTaxCalculator.Tax tax = incomeTax(taxCtx, families.get(t.empId()), monthTaxable, taxWarnings);
-            if (tax != null && empRetro != null) {
-                tax = new IncomeTaxCalculator.Tax(tax.incomeTax() + empRetro.incomeTax(), tax.localTax() + empRetro.localTax(),
-                        Objects.toString(tax.basis(), "") + String.format(
-                                " · 소급분 %,d원은 귀속월별 재계산 세액 차액(소득세 %,d원·지방소득세 %,d원)",
-                                empRetro.taxable(), empRetro.incomeTax(), empRetro.localTax()));
+            PayEmpInfoStore.ForeignFlat flat = flats.get(t.empId());
+            // 조세특례제한법 제18조의2제3항: 비과세를 배제해 이 달 비과세(소급분 제외)를 과세표준에 더한다. 시행령 제16조의2제5항의
+            // 비과세 유지분(소득세법 시행령 제17조의4제1호 사택 제공 이익)은 비과세 종류 사전에 없어 급여 줄에 나오지 않는다.
+            // 사용자 부담 건강·고용보험료(소득세법 제12조제3호 비과세, 국세청 외국인 연말정산 문답 4)는 보험료 계산 뒤에 더한다.
+            long retroNontax = empRetro == null || retroItems == null ? 0 : Math.min(empRetro.nontax(), r.nontax());
+            long flatPay = flat == null ? 0 : monthTaxable + r.nontax() - retroNontax;
+            IncomeTaxCalculator.Tax tax = null;
+            boolean flatApplied = false;
+            if (flat == null) {
+                tax = finishTax(incomeTax(taxCtx, families.get(t.empId()), monthTaxable, taxWarnings), empRetro, adj, taxWarnings);
+            } else if (dry) {
+                // 소급 재산정은 과거 4대보험료를 다시 산정하지 않으므로 원 차수에 저장된 사용자 부담분을 더한다.
+                Long base = flatBase(flatPay, pastInsurances.stream().filter(i -> i.empId() == t.empId()).toList(),
+                        insuranceRows.getOrDefault(t.empId(), List.of()), month, pastMissingTier.contains(t.empId()), taxWarnings);
+                var flatTax = base == null ? null : foreignFlatTax(taxCtx, flatCtx, flat, day, base, taxWarnings);
+                flatApplied = flatTax != null;
+                tax = finishTax(flatTax, empRetro, adj, taxWarnings);
             }
-            tax = adjustTax(tax, adj, taxWarnings);
             if (dry) {
                 // 소급 재산정은 지급 항목·세액만 비교한다. 과거 4대보험료는 다시 산정하지 않는다(설계 10.3, 공단 정산).
-                sims.put(t.empId(), new Sim(r, tax, kinds));
+                sims.put(t.empId(), new Sim(r, tax, kinds, flatApplied));
                 continue;
             }
             List<PayCalcStore.InsuranceRow> insRows;
@@ -898,6 +957,22 @@ public class PayCalcService {
                         t.retireDate() != null && !t.retireDate().isAfter(month.atEndOfMonth()),
                         appliedNotices, insRows, taxWarnings);
             }
+            // 조세특례제한법 제18조의2제3항: 소급분은 지급월과 독립적으로 원 귀속월 특례분만 신고 시 과세로 옮긴다.
+            long flatRetro = empRetro == null ? 0 : Math.min(empRetro.flatNontax(), retroNontax);
+            Long reportTaxable = flatRetro == 0 ? null : r.taxable() + flatRetro;
+            long reportNontax = r.nontax() - flatRetro;
+            if (flat != null) {
+                Long base = flatBase(flatPay, insRows, insuranceRows.getOrDefault(t.empId(), List.of()), month,
+                        taxWarnings.stream().anyMatch(warning -> "STABILITY_TIER_MISSING".equals(warning.code())), taxWarnings);
+                var flatTax = base == null ? null : foreignFlatTax(taxCtx, flatCtx, flat, day, base, taxWarnings);
+                if (base == null) reportTaxable = null;
+                // 세액 수기 조정만으로 보류된 특례를 적용하지 않는다.
+                if (flatTax != null) {
+                    reportTaxable = base + retroTaxable + flatRetro;
+                    reportNontax = retroNontax - flatRetro;
+                }
+                tax = finishTax(flatTax, empRetro, adj, taxWarnings);
+            }
             if (!usedOverrides.isEmpty()) {
                 taxWarnings.add(new PayCalcEngine.Warning(null, "RATE_OVERRIDE_USED", "법령 데이터가 없어 회사 임시 기준값으로 계산했어요: "
                         + String.join(", ", usedOverrides.stream().map(keyName).toList())));
@@ -919,6 +994,9 @@ public class PayCalcService {
                 r = new PayCalcEngine.Result(r.empId(), r.lines(), all, r.gross(), r.taxable(), r.nontax());
             }
             store.insert(enterCd, runId, r, lineKinds, tax, version, user.loginId());
+            if (reportTaxable != null) {
+                store.saveReportAmounts(enterCd, runId, r.empId(), reportTaxable, reportNontax);
+            }
             store.insertInsurances(enterCd, runId, insRows);
             if (!postings.isEmpty()) store.insertAdjustments(enterCd, runId, postings);
             if (!movements.isEmpty()) store.insertMovements(enterCd, runId, movements);
@@ -1041,6 +1119,93 @@ public class PayCalcService {
         }
     }
 
+    /** 소급분 세액 차액을 더하고 조정을 반영한다. */
+    private static IncomeTaxCalculator.Tax finishTax(IncomeTaxCalculator.Tax tax, PayRetroStore.RunRetro empRetro,
+            Map<String, PayRunAdjustStore.Row> adj, List<PayCalcEngine.Warning> warnings) {
+        if (tax != null && empRetro != null) {
+            tax = new IncomeTaxCalculator.Tax(tax.incomeTax() + empRetro.incomeTax(), tax.localTax() + empRetro.localTax(),
+                    Objects.toString(tax.basis(), "") + String.format(
+                            " · 소급분 %,d원은 귀속월별 재계산 세액 차액(소득세 %,d원·지방소득세 %,d원)",
+                            empRetro.taxable(), empRetro.incomeTax(), empRetro.localTax()));
+        }
+        return adjustTax(tax, adj, warnings);
+    }
+
+    private static final String LEDGER_ONLY = "원장 정산 금액만";
+    private static final List<String> FLAT_INSURANCES = List.of("HEALTH", "EMPLOYMENT");
+
+    // 조세특례제한법 제18조의2제3항: 정산만 있는 행은 당월 사용자 부담분이 산정됐다는 근거가 아니다.
+    private static Long flatBase(long pay, List<PayCalcStore.InsuranceRow> rows, List<Insurance> history,
+            YearMonth month, boolean missingTier, List<PayCalcEngine.Warning> warnings) {
+        for (String code : FLAT_INSURANCES) {
+            var row = rows.stream().filter(i -> code.equals(i.insurance())).findFirst().orElse(null);
+            if (row == null || LEDGER_ONLY.equals(row.basisText())
+                    || InsuranceAdjustment.SETTLEMENT_ONLY.equals(row.basisText())) {
+                var status = insuranceStatus(history.stream().filter(i -> code.equals(i.insurance())).toList(), month);
+                if (status != null && (status.exempt()
+                        || (status.loss() != null && status.loss().isBefore(month.atDay(1))))) continue;
+            } else if (!"EMPLOYMENT".equals(code) || !missingTier
+                    || Objects.toString(row.basisText(), "").contains("휴직 월별 부과 없음")
+                    || "공단 고지 금액 우선".equals(row.basisText())) {
+                continue;
+            }
+            warnings.add(new PayCalcEngine.Warning(null, "FOREIGN_FLAT_HELD", INSURANCE_NAMES.get(code)
+                    + " 사용자 부담액이 확인되지 않아 외국인근로자 단일세율 세액과 신고금액 계산을 보류했어요"));
+            return null;
+        }
+        return pay + flatEmployerPremium(rows);
+    }
+
+    /**
+     * 단일세율 과세표준에 더할 사용자 부담 건강·고용보험료(조세특례제한법 제18조의2제3항이 배제하는 소득세법 제12조제3호 비과세,
+     * 국세청 「외국인 근로자 연말정산」 문답 4 — docs/legal-rate-seed-sources.md #570 절). 장기요양보험료는 근거 문서에 없어 넣지 않는다.
+     */
+    static long flatEmployerPremium(List<PayCalcStore.InsuranceRow> rows) {
+        return rows.stream().filter(i -> FLAT_INSURANCES.contains(i.insurance()))
+                .mapToLong(PayCalcStore.InsuranceRow::employerAmount).sum();
+    }
+
+    /** 귀속월 말일의 외국인근로자 단일세율 기준값. 없으면 failure(사원마다 같은 경고). */
+    record FlatContext(IncomeTaxCalculator.FlatRule rule, String failureCode, String failure) {
+    }
+
+    private FlatContext flatContext(LocalDate day) {
+        try {
+            return new FlatContext(IncomeTaxCalculator.flatRule(
+                    key -> legalRates.findEffective(key, day).map(LegalRateRow::rateValue),
+                    legalRates.firstEffectiveFrom(IncomeTaxCalculator.FLAT_MAX_YEARS_KEY).orElse(null)), null, null);
+        } catch (IncomeTaxCalculator.TaxInputException e) {
+            return new FlatContext(null, e.code(), e.getMessage());
+        } catch (LegalRateException e) {
+            return new FlatContext(null, "TAX_RATE_MISSING", "외국인근로자 단일세율 기준값을 읽지 못했어요");
+        }
+    }
+
+    /**
+     * 외국인근로자 단일세율 신청 사원의 정기 급여 소득세(조세특례제한법 제18조의2제2항~제4항, #570). 기준값이 없거나 요건(개시 시한·
+     * 적용 기간)을 넘기면 간이세액표로 바꾸지 않고 null + 경고(FOREIGN_FLAT_HELD) — 요건을 넘긴 신청의 원천징수 방법은 국세청 해석
+     * 확인 전까지 보류한다(2027-01-01 저장소 주인 답). 끝수·소액부징수·지방소득세 요율은 지급일 기준값(taxCtx)을 쓴다.
+     */
+    static IncomeTaxCalculator.Tax foreignFlatTax(TaxContext taxCtx, FlatContext flatCtx, PayEmpInfoStore.ForeignFlat flat,
+            LocalDate incomeDay, long base, List<PayCalcEngine.Warning> warnings) {
+        if (taxCtx.params() == null) {
+            warnings.add(new PayCalcEngine.Warning(null, taxCtx.failureCode(), taxCtx.failure()));
+            return null;
+        }
+        if (flatCtx.rule() == null) {
+            warnings.add(new PayCalcEngine.Warning(null, flatCtx.failureCode(), flatCtx.failure()));
+            return null;
+        }
+        String reason = IncomeTaxCalculator.flatIneligible(flatCtx.rule(), flat.firstWorkDate(), flat.reentryWorkDate(),
+                incomeDay);
+        if (reason != null) {
+            warnings.add(new PayCalcEngine.Warning(null, "FOREIGN_FLAT_HELD", "외국인근로자 단일세율 신청이 있지만 " + reason
+                    + ". 국세청 해석 확인 전이라 소득세를 계산하지 않았어요"));
+            return null;
+        }
+        return IncomeTaxCalculator.foreignFlat(taxCtx.params(), flatCtx.rule(), base);
+    }
+
     /**
      * 매월분 근로소득세·지방소득세(설계 4.1의 7·8). 과세 금액은 비과세를 뺀 월급여액(별표 2 제6호 "월급여액")이다.
      * 공제대상 가족 정보가 없거나 계산할 수 없으면 0 으로 두지 않고 null + 경고(조용히 0 원천징수 금지).
@@ -1143,7 +1308,7 @@ public class PayCalcService {
      * 휴직 발령 기간(종료일이 없으면 복귀 예정일, 둘 다 없으면 월말까지)이다.
      */
     private static Proration proration(YearMonth month, Target t, List<LeavePeriodView> leaves,
-            List<String> parentalCodes, Long method,
+            List<String> parentalCodes, Long method, List<PayLeaveRateStore.Rule> leaveRules,
             List<PayCalcEngine.Warning> warnings) {
         if (method == null || method != 1L) {
             warnings.add(new PayCalcEngine.Warning(null, "PRORATION_METHOD_UNKNOWN",
@@ -1175,7 +1340,41 @@ public class PayCalcService {
             warnings.add(new PayCalcEngine.Warning(null, "UNPAID_LEAVE_MONTH", "휴직(무급)"));
         }
         return Proration.calendarDays(month, t.hireDate(), t.retireDate(), unpaid.cardinality(),
-                off.cardinality() - unpaid.cardinality());
+                off.cardinality() - unpaid.cardinality())
+                .withLeaveRates(leaveRates(leaves, from, to, unpaid, leaveRules));
+    }
+
+    /**
+     * 휴직 종류별 지급률(#571, 설계 11.2 3단계). 휴직 날마다 그날 유효한 규칙(적용 시작일~종료일)을 찾아 (항목, 휴직 유형, 지급률)별
+     * 일수를 센다. 기간이 겹친 휴직은 먼저 나온 발령의 유형으로 하루만 센다. 규칙이 없는 날은 #494 처리 그대로다.
+     */
+    static List<PayCalcEngine.LeaveRate> leaveRates(List<LeavePeriodView> leaves, LocalDate from, LocalDate to,
+            BitSet unpaid, List<PayLeaveRateStore.Rule> rules) {
+        if (rules.isEmpty()) return List.of();
+        record Key(String item, String type, String typeName, BigDecimal pct, boolean unpaid) {}
+        Map<Key, Integer> days = new LinkedHashMap<>();
+        BitSet seen = new BitSet();
+        for (LeavePeriodView l : leaves) {
+            if (l.leaveTypeCode() == null) continue;
+            LocalDate end = l.endDate() != null ? l.endDate() : l.plannedEndDate();
+            LocalDate s = l.startDate().isAfter(from) ? l.startDate() : from;
+            LocalDate e = end == null || end.isAfter(to) ? to : end;
+            for (LocalDate d = s; !d.isAfter(e); d = d.plusDays(1)) {
+                int dom = d.getDayOfMonth();
+                if (seen.get(dom)) continue;
+                seen.set(dom);
+                for (PayLeaveRateStore.Rule r : rules) {
+                    if (r.leaveTypeCode().equals(l.leaveTypeCode()) && r.covers(d)) {
+                        days.merge(new Key(r.itemCode(), r.leaveTypeCode(), r.leaveTypeName(), r.ratePct(),
+                                unpaid.get(dom)), 1, Integer::sum);
+                    }
+                }
+            }
+        }
+        List<PayCalcEngine.LeaveRate> out = new ArrayList<>();
+        days.forEach((k, n) -> out.add(new PayCalcEngine.LeaveRate(k.item(), k.type(), k.typeName(), k.pct(), n,
+                k.unpaid())));
+        return out;
     }
 
     private long used(String enterCd, long empId, String kind, long runId, YearMonth month, String period,
@@ -1189,6 +1388,11 @@ public class PayCalcService {
 
     /** 귀속월 기준 자격 상태. exempt 면 적용 제외 신고(EXEMPT). */
     record InsuranceStatus(LocalDate acquire, LocalDate loss, Long base, boolean exempt) {
+    }
+
+    /** 설계 D3 ① 추천안: 연봉 ÷ 12, 원 미만 절사(법정 산식 없음 — 회사 임금 정함). 급여 계산과 연봉 구성·인상 시뮬레이션(#514)이 같이 쓴다. */
+    static long annualToMonthly(long annual) {
+        return BigDecimal.valueOf(annual).divide(MONTHS_PER_YEAR, 0, RoundingMode.DOWN).longValueExact();
     }
 
     /**
@@ -1339,10 +1543,8 @@ public class PayCalcService {
                 continue;
             }
             try {
-                // 같은 달 재취득 시 앞선 부과 대상 기간의 기준 금액을 보존하고 월 정산은 한 번만 반영한다.
-                SocialInsuranceCalculator.Premium p = null;
-                String note = "";
-                for (InsuranceStatus s : periods) {
+                var p = monthlyPremium(kind, month, periods, profile, rates, stabilityKey, s -> {
+                    String note = "";
                     Long base = s.base();
                     if (base == null && kind == SocialInsuranceCalculator.Kind.LONG_TERM_CARE) {
                         // 장기요양의 마지막 가입일에 유효한 건강보험 금액만 사용한다.
@@ -1371,22 +1573,15 @@ public class PayCalcService {
                     if (base == null) {
                         warnings.add(new PayCalcEngine.Warning(null, "INSURANCE_BASE_MISSING",
                                 kind.label() + " 신고 기준 금액이 없어 계산하지 않았어요"));
-                        continue;
+                        return null;
                     }
-                    var person = new SocialInsuranceCalculator.Person(base, s.acquire(), s.loss(),
-                            profile == null ? null : profile.birthDate(), null,
-                            profile == null ? null : profile.weeklyContractMinutes());
-                    var candidate = SocialInsuranceCalculator.calculate(kind, month, person, rates, stabilityKey);
-                    if (candidate.baseApplied() > 0 || s == latest) {
-                        p = candidate;
-                        break;
-                    }
-                }
+                    return new InsuranceBase(base, note);
+                });
                 if (p == null) {
                     continue;
                 }
                 out.add(new PayCalcStore.InsuranceRow(t.empId(), code, p.baseApplied(), p.employee(), settle,
-                        p.employee() + settle, p.employer(), p.exempt(), p.basis() + note));
+                        p.employee() + settle, p.employer(), p.exempt(), p.basis()));
                 if (kind == SocialInsuranceCalculator.Kind.EMPLOYMENT && stabilityKey == null && !p.exempt()
                         && p.baseApplied() > 0) {
                     // 고용안정·직업능력개발 보험료는 사업주만 낸다: 구간이 없어도 근로자 공제는 맞으므로 경고가 아니라 확인 사항
@@ -1446,7 +1641,7 @@ public class PayCalcService {
             long[] n = notice.get(code);
             if (n == null) {
                 if (settle != 0) {
-                    out.add(new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, false, "원장 정산 금액만"));
+                    out.add(new PayCalcStore.InsuranceRow(t.empId(), code, 0, 0, settle, settle, 0, false, LEDGER_ONLY));
                 }
                 continue;
             }

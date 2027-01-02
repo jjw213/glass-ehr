@@ -58,7 +58,10 @@ public class PayPaymentDataStore {
      */
     public List<Payment> payments(String enterCd, Basis basis, String fromMonth, String toMonth, String siteCode) {
         String sql = "SELECT r.run_id, c.confirm_no, r.run_kind, c.run_name, r.calc_mode, r.stage, c.pay_month, c.pay_date,"
-                + " e.emp_id, e.emp_no, e.emp_name, e.site_code, e.site_name, e.gross, e.nontax, e.taxable,"
+                + " e.emp_id, e.emp_no, e.emp_name, e.site_code, e.site_name,"
+                // 신고용 총액에는 단일세율 과세표준에 포함된 사용자 부담분도 들어간다. 실제 지급 총액은 그대로 둔다.
+                + " NVL(e.report_taxable + e.report_nontax, e.gross),"
+                + " NVL(e.report_nontax, e.nontax), NVL(e.report_taxable, e.taxable),"
                 + " (SELECT SUM(l.amount) FROM pay_ledger_line l WHERE l.enter_cd = e.enter_cd AND l.run_id = e.run_id"
                 + "   AND l.confirm_no = e.confirm_no AND l.emp_id = e.emp_id AND l.line_kind = 'DEDUCT'"
                 + "   AND l.item_code = 'SYS.INCOME_TAX'),"

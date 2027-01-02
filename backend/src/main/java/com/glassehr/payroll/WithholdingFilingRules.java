@@ -88,6 +88,16 @@ public class WithholdingFilingRules {
      * 2027-01-01 이후 지급분 월별 — legal_rate). 적용할 법령 데이터가 없으면 비어 있다.
      */
     public Optional<LocalDate> statementDeadline(YearMonth payMonth) {
+        return statementPeriod(payMonth)
+                .map(p -> p[1].plusMonths(1).atEndOfMonth());
+    }
+
+    /**
+     * 지급월이 속하는 근로소득 간이지급명세서 제출 단위 [첫 달, 마지막 달]. 소득세법 제164조의3제1항제1호·법률 제19196호 부칙
+     * (법률 제21221호 개정): 1월부터 N개월씩(2026년 지급분 N=6 반기, 2027-01-01 이후 지급분 N=1 월별 — legal_rate).
+     * 적용할 법령 데이터가 없으면 비어 있다.
+     */
+    public Optional<YearMonth[]> statementPeriod(YearMonth payMonth) {
         Optional<Integer> months = count(STMT_PERIOD_MONTHS_ITEM, payMonth.atDay(1));
         if (months.isEmpty()) {
             return Optional.empty();
@@ -97,7 +107,8 @@ public class WithholdingFilingRules {
             throw new IllegalStateException("간이지급명세서 제출 단위가 1년을 나누지 않아요: " + n);
         }
         int lastMonth = ((payMonth.getMonthValue() - 1) / n + 1) * n;
-        return Optional.of(YearMonth.of(payMonth.getYear(), lastMonth).plusMonths(1).atEndOfMonth());
+        YearMonth last = YearMonth.of(payMonth.getYear(), lastMonth);
+        return Optional.of(new YearMonth[] {last.minusMonths(n - 1L), last});
     }
 
     /**
