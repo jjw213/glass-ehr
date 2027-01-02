@@ -66,7 +66,9 @@ class ModuleReadOnlyCoverageTest {
             // 4대보험 관리 업로드 양식·이력(2026-12-27) — 같은 이유
             "SocialInsuranceAdminController.importTemplate", "SocialInsuranceAdminController.importBatches",
             // 급여 입력 원장 업로드 양식·이력(2026-12-27) — 같은 이유
-            "PayrollInputController.importTemplate", "PayrollInputController.importBatches");
+            "PayrollInputController.importTemplate", "PayrollInputController.importBatches",
+            // 연말정산 종(전)근무지 일괄 등록 양식·이력(#563) — 같은 이유
+            "YearEndSettlementController.importTemplate", "YearEndSettlementController.importBatches");
 
     private static List<Class<?>> controllers() throws ClassNotFoundException {
         ClassPathScanningCandidateComponentProvider scan = new ClassPathScanningCandidateComponentProvider(false);
