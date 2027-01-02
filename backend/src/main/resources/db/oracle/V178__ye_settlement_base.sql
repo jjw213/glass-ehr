@@ -25,6 +25,7 @@ CREATE TABLE ye_corp_setting (
 
     CONSTRAINT pk_ye_corp_setting PRIMARY KEY (enter_cd, attr_year),
     CONSTRAINT fk_ye_corp_setting_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_ye_corp_setting_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT ck_ye_corp_setting_year CHECK (attr_year BETWEEN 2000 AND 2999 AND edition_year = attr_year),
     CONSTRAINT ck_ye_corp_setting_dep CHECK (dependent_source IN ('LAST_YEAR', 'HR_FAMILY')),
     CONSTRAINT ck_ye_corp_setting_period CHECK (period_basis IN ('HIRE_DATE'))
@@ -48,6 +49,8 @@ CREATE TABLE ye_target (
 
     CONSTRAINT pk_ye_target PRIMARY KEY (enter_cd, target_id),
     CONSTRAINT uq_ye_target_emp UNIQUE (enter_cd, attr_year, emp_id),
+    CONSTRAINT fk_ye_target_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_ye_target_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_ye_target_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),
     CONSTRAINT ck_ye_target_kind CHECK (settle_kind IN ('CONTINUING', 'RETIRED')),
     CONSTRAINT ck_ye_target_stage CHECK (stage IN ('DRAFT', 'EMP_CLOSED', 'MGR_CLOSED', 'CALCULATED', 'CONFIRMED')),
@@ -82,6 +85,8 @@ CREATE TABLE ye_prev_work (
 
     CONSTRAINT pk_ye_prev_work PRIMARY KEY (enter_cd, prev_id),
     CONSTRAINT uq_ye_prev_work UNIQUE (enter_cd, attr_year, emp_id, biz_no, evidence_no),
+    CONSTRAINT fk_ye_prev_work_enter FOREIGN KEY (enter_cd) REFERENCES enter_company (enter_cd),
+    CONSTRAINT ck_ye_prev_work_enter CHECK (REGEXP_LIKE(enter_cd, '^[A-Z0-9]+$', 'c') AND LENGTH(enter_cd) >= 2),
     CONSTRAINT fk_ye_prev_work_emp FOREIGN KEY (enter_cd, emp_id) REFERENCES employee (enter_cd, emp_id),
     CONSTRAINT ck_ye_prev_work_biz CHECK (REGEXP_LIKE(biz_no, '^[0-9]{10}$')),
     CONSTRAINT ck_ye_prev_work_text CHECK (LENGTH(TRIM(company_name)) > 0 AND LENGTH(TRIM(evidence_no)) > 0),

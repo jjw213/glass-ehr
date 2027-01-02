@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons';
-import { LuIdCard, LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuMapPin, LuChartColumn, LuFileText, LuPanelsTopLeft, LuFolder, LuGift, LuReceipt, LuFileSpreadsheet } from 'react-icons/lu';
+import { LuIdCard, LuHouse, LuClock, LuWallet, LuFileCheck, LuMessageCircle, LuUsers, LuNetwork, LuSettings, LuListTree, LuCalendarClock, LuCalendarDays, LuShieldCheck, LuSignature, LuDoorOpen, LuArrowLeftRight, LuTimer, LuPlane, LuBellRing, LuBaby, LuCalendarCheck, LuCalendarRange, LuBriefcase, LuWrench, LuSlidersHorizontal, LuBuilding2, LuKeyRound, LuLogIn, LuFilter, LuFilePen, LuLayoutList, LuClipboardCheck, LuNotebookPen, LuLock, LuMapPin, LuChartColumn, LuFileText, LuPanelsTopLeft, LuFolder, LuGift, LuReceipt, LuFileSpreadsheet, LuCalculator } from 'react-icons/lu';
 import type { MyMenu } from './api/menus';
 import type { Role } from './api/types';
 import type { PageId } from './state/store';
@@ -28,7 +28,7 @@ export const MODULES: NavModule[] = [
  * 모듈(대메뉴) 아래 하위 옵션 키(#283). '부모모듈.옵션' 형식이고 서버 TenantModuleOptions·V160 CHECK 와 같다
  * (TenantModuleOptionsTest). attendance.demo_option 은 구조 시험용이라 화면에 노출하지 않는다.
  */
-export type ModuleOptionKey = 'attendance.demo_option' | 'payroll.bank_transfer' | 'payroll.withholding_tax' | 'payroll.simple_pay_stmt';
+export type ModuleOptionKey = 'attendance.demo_option' | 'payroll.bank_transfer' | 'payroll.withholding_tax' | 'payroll.simple_pay_stmt' | 'payroll.year_end_settlement';
 
 export interface NavModuleOption {
   key: ModuleOptionKey;
@@ -41,6 +41,7 @@ export const MODULE_OPTIONS: NavModuleOption[] = [
   { key: 'payroll.bank_transfer', module: 'payroll', label: '은행 대량이체' },
   { key: 'payroll.withholding_tax', module: 'payroll', label: '원천세 신고' },
   { key: 'payroll.simple_pay_stmt', module: 'payroll', label: '간이지급명세서' },
+  { key: 'payroll.year_end_settlement', module: 'payroll', label: '연말정산' },
 ];
 
 export interface NavItem {
@@ -112,6 +113,8 @@ export const NAV: NavItem[] = [
   // 원천세 신고·간이지급명세서(#554). 각 하위 옵션을 켠 고객사만. 서버 `/api/withholding-tax`·`/api/simple-pay-stmt` 와 같은 PAYROLL_CLOSE.
   { id: 'withholdingTax', label: '원천세 신고', short: '원천세', icon: LuReceipt, module: 'payroll', permission: 'PAYROLL_CLOSE', option: 'payroll.withholding_tax' },
   { id: 'simplePayStmt', label: '간이지급명세서', short: '간이지급', icon: LuFileSpreadsheet, module: 'payroll', permission: 'PAYROLL_CLOSE', option: 'payroll.simple_pay_stmt' },
+  // 연말정산 기준 관리·소득 대사(#563). 연말정산 하위 옵션을 켠 고객사만. 서버 `/api/year-end-settlement` 와 같은 PAYROLL_CLOSE.
+  { id: 'yearEndSettlement', label: '연말정산', short: '연말정산', icon: LuCalculator, module: 'payroll', permission: 'PAYROLL_CLOSE', option: 'payroll.year_end_settlement' },
   // 전자결재
   // 전자결재 = Spring 공통 결재함(#79). 옛 Node 결재 화면과 따로 있던 '결재함' 메뉴를 하나로 합쳤다.
   { id: 'approvals', label: '전자결재', short: '결재', icon: LuFileCheck, module: 'approval', top: true },
