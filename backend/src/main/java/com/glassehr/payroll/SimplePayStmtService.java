@@ -86,7 +86,20 @@ public class SimplePayStmtService {
     }
 
     /** level: ERROR·REVIEW(마감을 막는다), WARN(안내). */
-    public record Check(String level, String code, String message, Long runId, Long empId) {
+    public record Check(String level, String code, String message, Long runId, Long empId,
+            @com.fasterxml.jackson.annotation.JsonIgnore String empName) {
+        public Check(String level, String code, String message, Long runId, Long empId) {
+            this(level, code, message, runId, empId, null);
+        }
+
+        // 화면용 메시지에만 실명을 붙인다. 출력 시에는 소득자 목록 밖의 사원도 가린다.
+        public String message() {
+            return empName == null ? message : empName + message;
+        }
+
+        String reviewMessage() {
+            return empName == null ? (empId == null ? message : code) : FormPrintService.maskName(empName) + message;
+        }
     }
 
     /**
@@ -446,38 +459,38 @@ public class SimplePayStmtService {
             if (r.submitterBizNo() == null && (r.siteCode() == null || mySites.contains(r.siteCode())
                     || !mappedSites.contains(r.siteCode()))) {
                 out.add(new Check("ERROR", "UNASSIGNED", who(r) + "제출자를 정할 수 없어요 — " + r.error(), r.runId(),
-                        r.empId()));
+                        r.empId(), r.empName()));
             }
         }
         for (Cand c : mine) {
             Row r = c.row();
             if (r.error() != null) {
-                out.add(new Check("ERROR", "ROW_ERROR", who(r) + r.error(), r.runId(), r.empId()));
+                out.add(new Check("ERROR", "ROW_ERROR", who(r) + r.error(), r.runId(), r.empId(), r.empName()));
             }
             for (String v : c.reviews()) {
-                out.add(new Check("REVIEW", "ROW_REVIEW", who(r) + v, r.runId(), r.empId()));
+                out.add(new Check("REVIEW", "ROW_REVIEW", who(r) + v, r.runId(), r.empId(), r.empName()));
             }
             if (r.payDate() == null && r.paidDate() == null && !c.deemed()) {
-                out.add(new Check("ERROR", "NO_PAY_DATE", who(r) + "지급일이 없어요.", r.runId(), r.empId()));
+                out.add(new Check("ERROR", "NO_PAY_DATE", who(r) + "지급일이 없어요.", r.runId(), r.empId(), r.empName()));
             }
         }
         for (Src s : snap) {
-            String who = s.empName() + "(" + s.empNo() + ") ";
+            String who = "(" + s.empNo() + ") ";
             // 급여·비과세 분류: 지급액 = 비과세 + 과세 대상이어야 하고 음수가 없어야 한다.
             if (s.gross() < 0 || s.nontax() < 0 || s.taxable() < 0 || s.gross() != s.nontax() + s.taxable()) {
                 out.add(new Check("ERROR", "AMOUNT_SPLIT", who + "지급액(" + s.gross() + ")이 비과세(" + s.nontax()
-                        + ")와 과세 대상(" + s.taxable() + ")의 합과 맞지 않아요.", s.runId(), s.empId()));
+                        + ")와 과세 대상(" + s.taxable() + ")의 합과 맞지 않아요.", s.runId(), s.empId(), s.empName()));
             }
         }
         for (Long empId : snap.stream().map(Src::empId).distinct().toList()) {
             Src s = snap.stream().filter(x -> x.empId() == empId).findFirst().orElseThrow();
-            String who = s.empName() + "(" + s.empNo() + ") ";
+            String who = "(" + s.empNo() + ") ";
             EmpInfo info = infos.get(empId);
             // 소득자 식별정보(필수값): 주민등록번호가 없거나 형식이 맞지 않으면 그 묶음을 막는다.
             if (info == null || "MISSING".equals(info.idStatus())) {
-                out.add(new Check("ERROR", "ID_MISSING", who + "소득자 주민등록번호가 등록되지 않았어요.", null, empId));
+                out.add(new Check("ERROR", "ID_MISSING", who + "소득자 주민등록번호가 등록되지 않았어요.", null, empId, s.empName()));
             } else if ("INVALID".equals(info.idStatus())) {
-                out.add(new Check("ERROR", "ID_INVALID", who + "소득자 주민등록번호 형식이 올바르지 않아요.", null, empId));
+                out.add(new Check("ERROR", "ID_INVALID", who + "소득자 주민등록번호 형식이 올바르지 않아요.", null, empId, s.empName()));
             }
             // 근무기간: 귀속월이 입사~퇴사 달 밖이면 확인.
             if (info != null) {
@@ -488,7 +501,7 @@ public class SimplePayStmtService {
                     if (before || after) {
                         out.add(new Check("REVIEW", "WORK_PERIOD", who + "귀속월 " + x.payMonth() + "이(가) 근무기간("
                                 + info.hireDate() + "~" + (info.retireDate() == null ? "" : info.retireDate())
-                                + ") 밖이에요.", x.runId(), empId));
+                                + ") 밖이에요.", x.runId(), empId, s.empName()));
                     }
                 }
             }
@@ -508,7 +521,7 @@ public class SimplePayStmtService {
                     if (!acked) {
                         out.add(new Check("REVIEW", "DUPLICATE", who(r) + "같은 귀속월(" + r.payMonth()
                                 + ")에 같은 종류의 다른 차수 지급 건이 있어요. 중복이 아니면 확인 사유를 남겨 주세요.", r.runId(),
-                                r.empId()));
+                                r.empId(), r.empName()));
                     }
                 }
             }
@@ -519,9 +532,9 @@ public class SimplePayStmtService {
         }
         for (Gap g : gaps) {
             if (g.unresolved()) {
-                out.add(new Check("ERROR", "WHT_GAP", g.empName() + "(" + g.empNo() + ") " + g.reason()
+                out.add(new Check("ERROR", "WHT_GAP", "(" + g.empNo() + ") " + g.reason()
                         + " — 차이 " + String.format("%,d", g.amount()) + "원. 원인을 고치거나 확인 사유를 남겨 주세요.",
-                        g.runId(), g.empId()));
+                        g.runId(), g.empId(), g.empName()));
             }
         }
         if (snap.isEmpty()) {
@@ -745,7 +758,7 @@ public class SimplePayStmtService {
     }
 
     private static String who(Row r) {
-        return r.empName() + "(" + r.empNo() + ") " + r.runName() + ": ";
+        return "(" + r.empNo() + ") " + r.runName() + ": ";
     }
 
     private static String key(long runId, long empId) {

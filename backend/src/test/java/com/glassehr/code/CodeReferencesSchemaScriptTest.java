@@ -63,12 +63,18 @@ class CodeReferencesSchemaScriptTest {
             "pay_wht_cycle.site_code", "pay_wht_report.site_code",
             // 간이지급명세서 지급 건 사본(V175, #556): 확정본에서 복사한 사업장 코드(참조 아님)
             "pay_sps_stmt_src.site_code",
+            // 서식 출력 이력(V179, #557): 서식 판본 코드(코드 상수 FormEdition, 공통코드 아님)
+            "pay_form_print.edition_code", "pay_form_print_log.edition_code",
             // 급여대장 확정본(V152, #420): 확정 순간 값을 복사한 사업장 코드·급여항목 코드(참조 아님, 마스터가 바뀌어도 그대로)
             "pay_ledger_emp.site_code", "pay_ledger_line.item_code",
             // 외부 급여 결과(V155, #423): 외부 파일의 항목 열 이름과 급여항목·급여대장 시스템 공제 코드(SYS.*)
             "pay_ext_item_map.ext_code", "pay_ext_item_map.item_code", "pay_ext_row.item_code",
             // 임금 인상 소급(V167, #511): 소급분 원장 항목과 원래 지급 항목 — 급여항목 pay_item 코드
             "pay_retro_setting.taxable_item_code", "pay_retro_setting.nontax_item_code", "pay_retro_item.item_code",
+            // 급·상여 전표(V180, #515): 급여대장 항목 코드(SYS.* 포함), 고객사가 입력하는 계정과목·거래처 코드,
+            // 생성 당시 복사한 사업장·코스트센터 코드(참조 아님)
+            "pay_journal_rule.item_code", "pay_journal_setting.vendor_code", "pay_journal.vendor_code",
+            "pay_journal_line.account_code", "pay_journal_line.item_code", "pay_journal_line.unit_code",
             // 계정 자동 차단 이유(V136, #445): 시스템 고정값 BEFORE_HIRE·RETIRED
             "app_user.auto_block_code",
             // 역할·권한(app_role·app_permission, 전 법인 공통)

@@ -7,6 +7,8 @@ import {
   type StmtStatus, type StmtUnit,
 } from '../api/simplePayStmt';
 import { ymLabel } from '../api/withholdingReport';
+import { formPrintApi, type FormPrintApi } from '../api/formPrint';
+import { FormPrintPanel } from './FormPrintPanel';
 
 /**
  * 급여관리 > 간이지급명세서 > 명세서 탭 (#556). 제출자·기간 목록 → 소득자별 명세(주민번호 원문 없이 식별정보 상태만) → 오류·차이 → 검증·마감.
@@ -140,7 +142,8 @@ export function StatementsTab({ api, toast, canWrite, canDelete, today }: {
   );
 }
 
-const DETAIL_TABS = ['소득자별 명세', '오류·차이', '지급 건', '이력'] as const;
+const DETAIL_TABS = ['소득자별 명세', '오류·차이', '지급 건', '이력', '출력'] as const;
+const SPS_FORMS = formPrintApi('SPS');
 type DetailTab = typeof DETAIL_TABS[number];
 type AckTarget = { diffKind: AckKind; runId: number; empId: number; label: string };
 
@@ -164,9 +167,9 @@ function DiffTable({ rows, label }: { rows: EarnerDiff[]; label: string }) {
   );
 }
 
-export function StatementDetailView({ api, id, toast, canWrite, canDelete, onBack, onRevise }: {
+export function StatementDetailView({ api, id, toast, canWrite, canDelete, onBack, onRevise, formApi = SPS_FORMS }: {
   api: SimplePayStmtApi; id: number; toast: (text: string) => void; canWrite: boolean; canDelete: boolean; onBack: () => void;
-  onRevise: (h: StmtHeader) => void;
+  onRevise: (h: StmtHeader) => void; formApi?: FormPrintApi;
 }) {
   const [d, setD] = useState<StmtDetail | null>(null);
   const [history, setHistory] = useState<StmtHeader[]>([]);
@@ -234,7 +237,7 @@ export function StatementDetailView({ api, id, toast, canWrite, canDelete, onBac
           onClick={() => void run((l) => api.refresh(id, l), () => '지급 건을 다시 읽었어요')}>다시 읽기</button>}
         {canWrite && closed && d.latest && <button type="button" className="glass pill" onClick={() => onRevise(h)}>재생성</button>}
       </Actions>
-      <p className="badge badge--red" role="status">내부 검토용 · 제출 파일·공식 서식 미확보</p>
+      <p className="badge badge--red" role="status">내부 검토용 · 제출 파일 미확보 · 공식 서식은 '출력' 탭</p>
       <dl className="kv" aria-label="명세서 정보">
         <div><dt>제출자</dt><dd>{d.submitterName ?? '—'} ({h.submitterBizNo})</dd></div>
         <div><dt>대상 기간</dt><dd>근로소득(일용 제외) {stmtPeriodLabel(h)}</dd></div>
@@ -376,6 +379,7 @@ export function StatementDetailView({ api, id, toast, canWrite, canDelete, onBac
           {d.parentDiffs.length > 0 && <><h3 className="sm">이전 본 대비 소득자 차이</h3><DiffTable rows={d.parentDiffs} label="이전 본 대비 차이" /></>}
         </>
       )}
+      {tab === '출력' && <FormPrintPanel api={formApi} id={id} closed={closed} canWrite={canWrite} canDelete={canDelete} toast={toast} />}
       <Modal open={ack !== null} onClose={() => setAck(null)} title="확인 사유 남기기">
         {ack && (
           <form className="form" onSubmit={(e) => void submitAck(e)} noValidate aria-label="확인 사유">
