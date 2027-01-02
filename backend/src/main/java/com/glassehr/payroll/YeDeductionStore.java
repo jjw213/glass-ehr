@@ -1,5 +1,9 @@
 package com.glassehr.payroll;
 
+import com.glassehr.employee.RrnCrypto;
+import com.glassehr.employee.TenantKeyedData;
+import com.glassehr.employee.TenantRrnKeys;
+import com.glassehr.employee.TenantRrnKeys.DataKey;
 import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -14,11 +18,11 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
 /**
- * 연말정산 직원 공제 자료·증빙·수정 이력 저장소(#564, V180). 모든 SQL 은 세션 법인(enter_cd) 조건을 붙인다.
+ * 연말정산 직원 공제 자료·증빙·수정 이력 저장소(#564, V182). 모든 SQL 은 세션 법인(enter_cd) 조건을 붙인다.
  * 정산 대상(ye_target) 행 잠금으로 같은 정산의 동시 변경을 한 줄로 세운다.
  */
 @Repository
-public class YeDeductionStore {
+public class YeDeductionStore implements TenantKeyedData {
 
     public record Dependent(long depId, long targetId, String relation, String name, LocalDate birthDate,
             boolean basic, boolean disabled, boolean woman, boolean singleParent, String inputSource) {
@@ -51,7 +55,12 @@ public class YeDeductionStore {
 
     private final JdbcTemplate jdbc;
 
-    public YeDeductionStore(JdbcTemplate jdbc) {
+    private final TenantRrnKeys tenantKeys;
+    private final RrnCrypto crypto;
+
+    public YeDeductionStore(JdbcTemplate jdbc, TenantRrnKeys tenantKeys, RrnCrypto crypto) {
+        this.tenantKeys = tenantKeys;
+        this.crypto = crypto;
         this.jdbc = jdbc;
     }
 
@@ -117,7 +126,7 @@ public class YeDeductionStore {
 
     /** 같은 법인·귀속연도의 다른 정산(제외 건 빼고)에서 같은 사람을 기본공제로 둔 행. */
     public List<DependentClash> dependentClashes(String enterCd, long targetId) {
-        return jdbc.query("SELECT d.dep_id, o.target_id, e.emp_no, e.name"
+        return jdbc.query("SELECT d.dep_id, o.target_id, e.emp_no, e.emp_name"
                 + " FROM ye_dependent d JOIN ye_target t ON t.enter_cd = d.enter_cd AND t.target_id = d.target_id"
                 + " JOIN ye_target ot ON ot.enter_cd = t.enter_cd AND ot.attr_year = t.attr_year"
                 + "  AND ot.target_id <> t.target_id AND ot.excluded_yn = 'N'"
@@ -146,10 +155,20 @@ public class YeDeductionStore {
                 YeDeductionStore::evidence, enterCd, evidenceId).stream().findFirst();
     }
 
+    // 같은 정산에서 원본 SHA-256은 유일하다. INSERT 전에도 증빙별로 암호문을 묶을 수 있다.
+    private static String context(String enterCd, long targetId, String sha256) {
+        return "ye_evidence:" + enterCd + ":" + targetId + ":" + sha256;
+    }
+
     public Optional<EvidenceFile> evidenceFile(String enterCd, long evidenceId) {
-        return jdbc.query("SELECT file_name, content_type, content FROM ye_evidence WHERE enter_cd = ?"
-                + " AND evidence_id = ?", (rs, i) -> new EvidenceFile(rs.getString(1), rs.getString(2),
-                        rs.getBytes(3)), enterCd, evidenceId).stream().findFirst();
+        return jdbc.query("SELECT file_name, content_type, content, key_version, target_id, sha256"
+                + " FROM ye_evidence WHERE enter_cd = ? AND evidence_id = ?", (rs, i) -> {
+                    DataKey key = tenantKeys.find(tenantKeys.tenantOf(enterCd), rs.getInt(4)).orElseThrow(
+                            () -> PayrollInputException.conflict("증빙의 암호화 키를 찾을 수 없어요"));
+                    String ctx = context(enterCd, rs.getLong(5), rs.getString(6));
+                    return new EvidenceFile(rs.getString(1), rs.getString(2),
+                            crypto.openData(key.dek(), ctx, rs.getBytes(3)));
+                }, enterCd, evidenceId).stream().findFirst();
     }
 
     /** 같은 정산에 같은 파일 또는 같은 발급처+문서번호 증빙이 있으면 그 ID. */
@@ -162,7 +181,7 @@ public class YeDeductionStore {
 
     /** 같은 법인·귀속연도의 다른 정산에 같은 파일이 올라간 증빙. */
     public List<EvidenceClash> evidenceClashes(String enterCd, long targetId) {
-        return jdbc.query("SELECT v.evidence_id, ot.target_id, e.emp_no, e.name"
+        return jdbc.query("SELECT v.evidence_id, ot.target_id, e.emp_no, e.emp_name"
                 + " FROM ye_evidence v JOIN ye_target t ON t.enter_cd = v.enter_cd AND t.target_id = v.target_id"
                 + " JOIN ye_evidence o ON o.enter_cd = v.enter_cd AND o.sha256 = v.sha256 AND o.target_id <> v.target_id"
                 + " JOIN ye_target ot ON ot.enter_cd = o.enter_cd AND ot.target_id = o.target_id"
@@ -175,11 +194,15 @@ public class YeDeductionStore {
 
     public long insertEvidence(String enterCd, long targetId, String issuer, String docNo, long totalAmount,
             String fileName, String contentType, byte[] content, String sha256, String actor) {
+        String tenant = tenantKeys.tenantOf(enterCd);
+        tenantKeys.lockTenant(tenant);
+        DataKey key = tenantKeys.current(tenant);
+        byte[] sealed = crypto.sealData(key.dek(), context(enterCd, targetId, sha256), content);
         GeneratedKeyHolder keys = new GeneratedKeyHolder();
         jdbc.update(con -> {
             PreparedStatement ps = con.prepareStatement("INSERT INTO ye_evidence (enter_cd, target_id, issuer_name,"
-                    + " doc_no, total_amount, file_name, content_type, content, sha256, created_by)"
-                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", new String[] {"evidence_id"});
+                    + " doc_no, total_amount, file_name, content_type, content, sha256, created_by, key_version)"
+                    + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", new String[] {"evidence_id"});
             ps.setString(1, enterCd);
             ps.setLong(2, targetId);
             ps.setString(3, issuer);
@@ -187,12 +210,53 @@ public class YeDeductionStore {
             ps.setLong(5, totalAmount);
             ps.setString(6, fileName);
             ps.setString(7, contentType);
-            ps.setBytes(8, content);
+            ps.setBytes(8, sealed);
             ps.setString(9, sha256);
             ps.setString(10, actor);
+            ps.setInt(11, key.version());
             return ps;
         }, keys);
         return keys.getKey().longValue();
+    }
+
+    private static final String TENANT_FILES = " FROM ye_evidence WHERE enter_cd IN"
+            + " (SELECT enter_cd FROM enter_company WHERE tenant_id = ?)";
+
+    @Override
+    public long countForTenant(String tenantId) {
+        return jdbc.queryForObject("SELECT COUNT(*)" + TENANT_FILES, Long.class, tenantId);
+    }
+
+    @Override
+    public long countPendingForTenant(String tenantId, int activeVersion) {
+        return jdbc.queryForObject("SELECT COUNT(*)" + TENANT_FILES + " AND key_version <> ?",
+                Long.class, tenantId, activeVersion);
+    }
+
+    @Override
+    public Batch reencrypt(String tenantId, TenantRrnKeys keys, DataKey current, long after, int limit) {
+        // 묶음 전체의 BLOB을 메모리에 올리지 않고 한 파일씩 처리한다. 호출자가 고객사를 잠근다.
+        record FileKey(String enter, long id, long target, String sha, int version) {}
+        var files = jdbc.query("SELECT enter_cd, evidence_id, target_id, sha256, key_version" + TENANT_FILES
+                + " AND key_version <> ? AND evidence_id > ? ORDER BY evidence_id FETCH FIRST ? ROWS ONLY",
+                (rs, i) -> new FileKey(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getString(4), rs.getInt(5)),
+                tenantId, current.version(), after, limit);
+        int failed = 0;
+        for (var file : files) {
+            after = file.id();
+            try {
+                DataKey old = keys.find(tenantId, file.version()).orElseThrow();
+                String ctx = context(file.enter(), file.target(), file.sha());
+                byte[] sealed = jdbc.queryForObject("SELECT content FROM ye_evidence WHERE enter_cd = ?"
+                        + " AND evidence_id = ? FOR UPDATE", byte[].class, file.enter(), file.id());
+                byte[] plain = crypto.openData(old.dek(), ctx, sealed);
+                jdbc.update("UPDATE ye_evidence SET content = ?, key_version = ? WHERE enter_cd = ? AND evidence_id = ?",
+                        crypto.sealData(current.dek(), ctx, plain), current.version(), file.enter(), file.id());
+            } catch (RuntimeException e) {
+                failed++;
+            }
+        }
+        return new Batch(after, files.size(), failed);
     }
 
     public int deleteEvidence(String enterCd, long evidenceId) {

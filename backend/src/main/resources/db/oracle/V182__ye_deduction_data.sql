@@ -50,7 +50,8 @@ CREATE TABLE ye_evidence (
     total_amount   NUMBER(15)          NOT NULL,
     file_name      VARCHAR2(255 CHAR)  NOT NULL,
     content_type   VARCHAR2(50 CHAR)   NOT NULL,
-    content        BLOB                NOT NULL,
+    content        BLOB                NOT NULL, -- 고객사 DEK 암호문(IV 포함)
+    key_version    NUMBER(10)          NOT NULL,
     sha256         VARCHAR2(64 CHAR)   NOT NULL,
     created_by     VARCHAR2(50 CHAR)   NOT NULL,
     created_at     TIMESTAMP(6)        DEFAULT SYSTIMESTAMP NOT NULL,

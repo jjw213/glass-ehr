@@ -502,9 +502,10 @@ public class YeDeductionService {
                     PrivacyAccessLog.Result.DENIED, path);
             throw PayrollInputException.notFound("증빙을 찾을 수 없어요");
         }
+        EvidenceFile file = store.evidenceFile(enterCd, evidenceId).orElseThrow();
         privacy.log(user, t.empId(), PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.DOWNLOAD,
                 PrivacyAccessLog.Result.SUCCESS, path);
-        return store.evidenceFile(enterCd, evidenceId).orElseThrow();
+        return file;
     }
 
     // ---- 도움 ----
