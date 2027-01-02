@@ -52,6 +52,7 @@ import { CertificatesPage } from '../../pages/CertificatesPage';
 import { ModuleOffPage } from '../../pages/ModuleOffPage';
 import { MenusPage } from '../../pages/MenusPage';
 import { PayPaymentDataPage } from '../../pages/PayPaymentDataPage';
+import { YearEndSettlementPage } from '../../pages/YearEndSettlementPage';
 import { offModuleOf, optionOff, payrollArchiveBlocked } from '../../nav';
 import { useEffect, useState, type JSX } from 'react';
 import { trialDaysLeft } from '../../api/trial';
@@ -101,6 +102,7 @@ const PAGES: Record<PageId, () => JSX.Element> = {
   payEmpInfo: PayEmpInfoPage,
   withholdingTax: () => <PayPaymentDataPage screen="withholdingTax" />,
   simplePayStmt: () => <PayPaymentDataPage screen="simplePayStmt" />,
+  yearEndSettlement: YearEndSettlementPage,
   payRuns: PayRunsPage,
   socialInsurance: SocialInsurancePage,
   attendanceClosing: AttendanceClosingPage,

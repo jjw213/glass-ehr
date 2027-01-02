@@ -19,7 +19,7 @@ class MenuSchemaScriptTest {
 
     /** V097 다음 이슈에서 코드에 더한 화면(마이그레이션 행 없음). 메뉴 관리(#246). */
     private static final List<String> ADDED_AFTER_V097 = List.of("menus", "leaveGrants", "payItems", "payEmpInfo", "payRuns", "socialInsurance",
-            "withholdingTax", "simplePayStmt", "appUsers");
+            "withholdingTax", "simplePayStmt", "yearEndSettlement", "appUsers");
 
     private static String sql() throws IOException {
         return new ClassPathResource("db/oracle/V097__menu_config.sql").getContentAsString(StandardCharsets.UTF_8);
