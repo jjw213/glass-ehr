@@ -76,6 +76,21 @@ describe('인상 시뮬레이션 화면', () => {
     expect(toast).toHaveBeenCalledWith('2명의 임금 이력에 반영했어요');
   });
 
+  it('금액 방식에서 마이너스 기호 뒤에 숫자를 이어 입력하면 감액을 정수로 요청한다', async () => {
+    const simulate = vi.spyOn(api, 'simulate');
+    await act(async () => { root.render(<PaySalaryRaise api={api} today="2099-03-01" toast={toast} canWrite tabs="인상" />); });
+    await act(async () => { button(host, '금액(원)').click(); });
+    const amount = field(host, '인상 금액');
+    await act(async () => { setValue(amount, '-'); });
+    expect(amount.value).toBe('-');
+    for (const digit of '50000') {
+      await act(async () => { setValue(amount, amount.value + digit); });
+    }
+    expect(amount.value).toBe('-50,000');
+    await act(async () => { button(host, '미리보기').click(); });
+    expect(simulate).toHaveBeenCalledWith(expect.objectContaining({ mode: 'AMOUNT', value: -50_000 }));
+  });
+
   it('형식이 틀리면 서버에 보내지 않는다', async () => {
     const simulate = vi.spyOn(api, 'simulate');
     await act(async () => { root.render(<PaySalaryRaise api={api} today="2099-03-01" toast={toast} canWrite tabs="인상" />); });

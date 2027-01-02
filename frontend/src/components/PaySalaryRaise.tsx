@@ -84,7 +84,7 @@ export function PaySalaryRaise({ api, today, toast, canWrite, tabs }: {
             </>
           ) : (
             <Field label="인상 금액(원, 연봉은 연 금액·월급은 월 금액에 더함)">
-              <MoneyInput allowNegative value={form.value === '' ? null : Number(form.value)} onChange={(v) => patch({ value: v })} />
+              <MoneyInput allowNegative value={form.value} onChange={(v) => patch({ value: v })} />
             </Field>
           )}
           <Field label="변경 사유"><input className="input" maxLength={200} placeholder="연봉 인상" value={form.reason} onChange={(e) => patch({ reason: e.target.value })} /></Field>
