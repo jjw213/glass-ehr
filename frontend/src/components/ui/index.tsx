@@ -117,11 +117,13 @@ export function Segmented<T extends string>({ options, value, onChange, small, s
   }, [value]);
   return (
     <div ref={ref} className={cx('seg', small && 'seg--sm', scroll && 'seg--scroll')} style={vars({ n: options.length })} role="tablist" aria-label={label}>
-      {options.map((o) => (
-        <button key={o} type="button" role="tab" aria-selected={o === value} className={cx(o === value && 'on')} onClick={() => onChange(o)}>
-          {o}
-        </button>
-      ))}
+      <div className="seg__options">
+        {options.map((o) => (
+          <button key={o} type="button" role="tab" aria-selected={o === value} className={cx(o === value && 'on')} onClick={() => onChange(o)}>
+            {o}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
