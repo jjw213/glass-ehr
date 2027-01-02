@@ -109,18 +109,22 @@ public class PayJournalController {
     @Screen("payRuns")
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
     @PostMapping(RUN)
     @ResponseStatus(HttpStatus.CREATED)
-    public Journal generate(@PathVariable long id, @RequestBody(required = false) ReasonRequest req, AuthUser user) {
-        return service.generate(user, id, req);
+    public Journal generate(@PathVariable long id, @RequestBody(required = false) ReasonRequest req, AuthUser user,
+            HttpServletRequest http) {
+        return service.generate(user, id, req, http.getRequestURI());
     }
 
     @Screen("payRuns")
     @RequiresPermission(Permission.PAYROLL_CLOSE)
     @BlockedDuringSupport
+    @PrivacyAudit(item = PrivacyAccessLog.Item.PAY_INFO, action = PrivacyAccessLog.Action.VIEW)
     @PostMapping(RUN + "/{gen:[0-9]+}/cancel")
-    public Journal cancel(@PathVariable long id, @PathVariable int gen, @RequestBody ReasonRequest req, AuthUser user) {
-        return service.cancel(user, id, gen, req);
+    public Journal cancel(@PathVariable long id, @PathVariable int gen, @RequestBody ReasonRequest req, AuthUser user,
+            HttpServletRequest http) {
+        return service.cancel(user, id, gen, req, http.getRequestURI());
     }
 
     @Screen("payRuns")

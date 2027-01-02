@@ -49,6 +49,9 @@ class PayJournalStoreOracleTest {
         store.candidates("C001");
 
         store.saveSetting("C001", new Setting("AU01", null), "it-pay");
+        assertThat(store.setting("C001")).isEqualTo(new Setting("AU01", null));
+        store.saveSetting("C001", new Setting(null, null), "it-pay");
+        assertThat(store.setting("C001")).isEqualTo(new Setting(null, null));
         store.saveSetting("C001", new Setting("AU02", "V001"), "it-pay");
         assertThat(store.setting("C001")).isEqualTo(new Setting("AU02", "V001"));
 

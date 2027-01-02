@@ -4,11 +4,13 @@ import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.sql.Types;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.SqlParameterValue;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
@@ -105,12 +107,18 @@ public class PayJournalStore {
         return key.longValue();
     }
 
+    // Oracle이 null 바인드의 타입을 추론하지 않도록 선택 문자열에도 타입을 지정한다.
+    private static SqlParameterValue varchar(String value) {
+        return new SqlParameterValue(Types.VARCHAR, value);
+    }
+
     public void updateRule(String enterCd, Rule r, String actor) {
         jdbc.update("UPDATE pay_journal_rule SET line_kind = ?, item_code = ?, debit_account = ?, debit_name = ?,"
                 + " credit_account = ?, credit_name = ?, group_unit = ?, effective_from = ?, effective_to = ?,"
                 + " updated_by = ?, updated_at = SYSTIMESTAMP WHERE enter_cd = ? AND rule_id = ?", r.kind(), r.itemCode(),
-                r.debitAccount(), r.debitName(), r.creditAccount(), r.creditName(), r.unit(),
-                Date.valueOf(r.effectiveFrom()), r.effectiveTo() == null ? null : Date.valueOf(r.effectiveTo()), actor,
+                varchar(r.debitAccount()), varchar(r.debitName()), varchar(r.creditAccount()), varchar(r.creditName()),
+                r.unit(), Date.valueOf(r.effectiveFrom()),
+                new SqlParameterValue(Types.DATE, r.effectiveTo() == null ? null : Date.valueOf(r.effectiveTo())), actor,
                 enterCd, r.ruleId());
     }
 
@@ -137,11 +145,12 @@ public class PayJournalStore {
     }
 
     public void saveSetting(String enterCd, Setting s, String actor) {
+        var unit = varchar(s.accountingUnit());
+        var vendor = varchar(s.vendorCode());
         jdbc.update("MERGE INTO pay_journal_setting t USING (SELECT ? enter_cd FROM dual) s ON (t.enter_cd = s.enter_cd)"
                 + " WHEN MATCHED THEN UPDATE SET accounting_unit = ?, vendor_code = ?, updated_by = ?,"
                 + " updated_at = SYSTIMESTAMP WHEN NOT MATCHED THEN INSERT (enter_cd, accounting_unit, vendor_code,"
-                + " updated_by) VALUES (?, ?, ?, ?)", enterCd, s.accountingUnit(), s.vendorCode(), actor, enterCd,
-                s.accountingUnit(), s.vendorCode(), actor);
+                + " updated_by) VALUES (?, ?, ?, ?)", enterCd, unit, vendor, actor, enterCd, unit, vendor, actor);
     }
 
     // ---- 생성 이력 ----
@@ -169,8 +178,8 @@ public class PayJournalStore {
         jdbc.update("INSERT INTO pay_journal (enter_cd, run_id, generation, confirm_no, status, journal_date,"
                 + " accounting_unit, vendor_code, debit_total, credit_total, line_count, reason, created_by)"
                 + " VALUES (?, ?, ?, ?, 'GENERATED', ?, ?, ?, ?, ?, ?, ?, ?)", enterCd, j.runId(), j.generation(),
-                j.confirmNo(), Date.valueOf(j.journalDate()), j.accountingUnit(), j.vendorCode(), j.debitTotal(),
-                j.creditTotal(), lines.size(), j.reason(), j.createdBy());
+                j.confirmNo(), Date.valueOf(j.journalDate()), varchar(j.accountingUnit()), varchar(j.vendorCode()),
+                j.debitTotal(), j.creditTotal(), lines.size(), varchar(j.reason()), j.createdBy());
         jdbc.batchUpdate("INSERT INTO pay_journal_line (enter_cd, run_id, generation, line_no, side, account_code,"
                 + " account_name, unit_type, unit_code, unit_name, line_kind, item_code, item_name, amount)"
                 + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", lines, 200, (ps, l) -> {

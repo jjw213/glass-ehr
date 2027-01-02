@@ -350,13 +350,17 @@ public class PayJournalService {
         View v = new View(l.head().confirmNo(), l.head().payDate(), store.setting(cd), l.draft(), history,
                 active.map(j -> store.lines(cd, runId, j.generation())).orElse(List.of()),
                 active.map(j -> j.confirmNo() != l.head().confirmNo()).orElse(false));
-        logPay(user, l.emps(), PrivacyAccessLog.Action.VIEW, path);
+        // 취소 이력도 금액을 반환하므로 초안과 다른 확정본은 각각 한 번씩 포함한다.
+        List<Emp> viewed = new ArrayList<>(l.emps());
+        history.stream().map(Journal::confirmNo).distinct().filter(no -> no != l.head().confirmNo())
+                .forEach(no -> viewed.addAll(ledger.emps(cd, runId, no)));
+        logPay(user, viewed, PrivacyAccessLog.Action.VIEW, path);
         return v;
     }
 
     /** 생성(생성된 전표가 있으면 사유를 적어야 재생성). 검증 문제가 있으면 409. */
     @Transactional
-    public Journal generate(AuthUser user, long runId, ReasonRequest req) {
+    public Journal generate(AuthUser user, long runId, ReasonRequest req, String path) {
         String cd = user.enterCd();
         Loaded l = load(cd, runId, true);
         String reason = req == null || req.reason() == null || req.reason().isBlank() ? null : req.reason().strip();
@@ -381,11 +385,13 @@ public class PayJournalService {
                 s.accountingUnit(), s.vendorCode(), l.draft().debitTotal(), l.draft().creditTotal(),
                 l.draft().lines().size(), reason, user.loginId(), null, null, null, null);
         store.insert(cd, j, l.draft().lines());
-        return store.journal(cd, runId, generation).orElseThrow();
+        Journal generated = store.journal(cd, runId, generation).orElseThrow();
+        logPay(user, l.emps(), PrivacyAccessLog.Action.VIEW, path);
+        return generated;
     }
 
     @Transactional
-    public Journal cancel(AuthUser user, long runId, int generation, ReasonRequest req) {
+    public Journal cancel(AuthUser user, long runId, int generation, ReasonRequest req, String path) {
         String cd = user.enterCd();
         runs.lock(cd, runId).orElseThrow(() -> PayrollInputException.notFound("급여 차수를 찾을 수 없어요"));
         String reason = req == null || req.reason() == null ? "" : req.reason().strip();
@@ -397,7 +403,9 @@ public class PayJournalService {
         if (!GENERATED.equals(j.status()) || store.cancel(cd, runId, generation, user.loginId(), reason) == 0) {
             throw PayrollInputException.conflict("이미 취소된 전표예요");
         }
-        return store.journal(cd, runId, generation).orElseThrow();
+        Journal cancelled = store.journal(cd, runId, generation).orElseThrow();
+        logPay(user, ledger.emps(cd, runId, cancelled.confirmNo()), PrivacyAccessLog.Action.VIEW, path);
+        return cancelled;
     }
 
     /** 생성한 전표(취소된 것 포함)의 공통 엑셀. */
@@ -450,6 +458,6 @@ public class PayJournalService {
     }
 
     private void logPay(AuthUser user, List<Emp> emps, PrivacyAccessLog.Action action, String path) {
-        logs.logEach(user, emps.stream().map(Emp::empId).toList(), PrivacyAccessLog.Item.PAY_INFO, action, path);
+        logs.logEach(user, emps.stream().map(Emp::empId).distinct().toList(), PrivacyAccessLog.Item.PAY_INFO, action, path);
     }
 }

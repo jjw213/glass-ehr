@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 
 import com.glassehr.auth.AuthUser;
 import com.glassehr.auth.Permission;
+import com.glassehr.auth.PrivacyAccessLog;
 import com.glassehr.auth.PrivacyAccessLogger;
 import com.glassehr.auth.PrivacyAudit;
 import com.glassehr.auth.RequiresModule;
@@ -44,6 +45,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -207,6 +210,8 @@ class PayJournalTest {
 
     // ---- 생성·재생성·취소 ----
 
+    private static final String JOURNALS = "/api/pay-runs/7/journals";
+    private static final String CANCEL = JOURNALS + "/1/cancel";
     private final AuthUser user = new AuthUser("T001", "C001", "C001", "pay", null, Set.of("PAYROLL"),
             EnumSet.of(Permission.PAYROLL_CLOSE), Set.of(), "127.0.0.1");
     private final PayRunStore runs = mock(PayRunStore.class);
@@ -241,7 +246,8 @@ class PayJournalTest {
     @Test
     void 처음_생성은_1번이고_회계단위를_복사한다() {
         confirmed(fullRules("ENTER"), List.of());
-        service.generate(user, 7L, null);
+        service.generate(user, 7L, null, JOURNALS);
+        verify(logs).logEach(user, List.of(1L, 2L), PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, JOURNALS);
         ArgumentCaptor<Journal> j = ArgumentCaptor.forClass(Journal.class);
         verify(store).insert(eq("C001"), j.capture(), anyList());
         assertThat(j.getValue().generation()).isEqualTo(1);
@@ -256,7 +262,7 @@ class PayJournalTest {
         List<Rule> rules = fullRules("ENTER");
         rules.removeIf(r -> r.kind().equals("EMPLOYER"));
         confirmed(rules, List.of());
-        assertThatThrownBy(() -> service.generate(user, 7L, null)).isInstanceOf(PayrollInputException.class)
+        assertThatThrownBy(() -> service.generate(user, 7L, null, JOURNALS)).isInstanceOf(PayrollInputException.class)
                 .hasMessageContaining("전표 기준이 없는 항목");
         verify(store, never()).insert(anyString(), any(), anyList());
     }
@@ -264,12 +270,13 @@ class PayJournalTest {
     @Test
     void 재생성은_사유가_있어야_하고_앞_전표를_취소해_이력으로_남긴다() {
         confirmed(fullRules("ENTER"), List.of(journal(2, "GENERATED"), journal(1, "CANCELLED")));
-        assertThatThrownBy(() -> service.generate(user, 7L, new ReasonRequest(" "))).isInstanceOf(PayrollInputException.class)
+        assertThatThrownBy(() -> service.generate(user, 7L, new ReasonRequest(" "), JOURNALS)).isInstanceOf(PayrollInputException.class)
                 .hasMessageContaining("재생성 사유");
         verify(store, never()).insert(anyString(), any(), anyList());
 
-        service.generate(user, 7L, new ReasonRequest("계정 변경"));
+        service.generate(user, 7L, new ReasonRequest("계정 변경"), JOURNALS);
         verify(store).cancel("C001", 7L, 2, "pay", "재생성: 계정 변경");
+        verify(logs).logEach(user, List.of(1L, 2L), PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, JOURNALS);
         ArgumentCaptor<Journal> j = ArgumentCaptor.forClass(Journal.class);
         verify(store).insert(eq("C001"), j.capture(), anyList());
         assertThat(j.getValue().generation()).isEqualTo(3);
@@ -279,10 +286,10 @@ class PayJournalTest {
     @Test
     void 확정_전_차수와_다른_법인_차수는_만들_수_없다() {
         when(runs.lock("C001", 7L)).thenReturn(Optional.of(run("CALCULATED")));
-        assertThatThrownBy(() -> service.generate(user, 7L, null)).isInstanceOf(PayrollInputException.class)
+        assertThatThrownBy(() -> service.generate(user, 7L, null, JOURNALS)).isInstanceOf(PayrollInputException.class)
                 .hasMessageContaining("확정 이후");
         when(runs.lock("C001", 8L)).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.generate(user, 8L, null)).isInstanceOf(PayrollInputException.class)
+        assertThatThrownBy(() -> service.generate(user, 8L, null, JOURNALS)).isInstanceOf(PayrollInputException.class)
                 .hasMessageContaining("찾을 수 없어요");
         when(runs.find("C001", 8L)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.view(user, 8L, "/x")).hasMessageContaining("찾을 수 없어요");
@@ -293,13 +300,13 @@ class PayJournalTest {
     @Test
     void 취소는_사유가_필요하고_이미_취소된_전표는_다시_취소하지_않는다() {
         confirmed(fullRules("ENTER"), List.of());
-        assertThatThrownBy(() -> service.cancel(user, 7L, 1, new ReasonRequest("x"))).hasMessageContaining("취소 사유");
+        assertThatThrownBy(() -> service.cancel(user, 7L, 1, new ReasonRequest("x"), CANCEL)).hasMessageContaining("취소 사유");
         when(store.cancel("C001", 7L, 1, "pay", "오류 수정")).thenReturn(1);
-        service.cancel(user, 7L, 1, new ReasonRequest("오류 수정"));
+        service.cancel(user, 7L, 1, new ReasonRequest("오류 수정"), CANCEL);
         verify(store).cancel("C001", 7L, 1, "pay", "오류 수정");
 
         when(store.journal("C001", 7L, 1)).thenReturn(Optional.of(journal(1, "CANCELLED")));
-        assertThatThrownBy(() -> service.cancel(user, 7L, 1, new ReasonRequest("오류 수정")))
+        assertThatThrownBy(() -> service.cancel(user, 7L, 1, new ReasonRequest("오류 수정"), CANCEL))
                 .hasMessageContaining("이미 취소");
     }
 
@@ -317,6 +324,34 @@ class PayJournalTest {
         service.export(user, 7L, 1, "/e");
         verify(logs).logEach(eq(user), eq(List.of(1L, 2L)), any(),
                 eq(com.glassehr.auth.PrivacyAccessLog.Action.DOWNLOAD), eq("/e"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void 조회는_초안과_이전_활성_및_취소_전표의_사원을_중복_없이_기록한다(boolean active) {
+        Journal old = new Journal(7L, 2, 1, "GENERATED", PAY_DATE, null, null, 1, 1, 1, null, "pay", null, null, null, null);
+        Journal cancelled = new Journal(7L, 1, 1, "CANCELLED", PAY_DATE, null, null, 1, 1, 1, null, "pay", null,
+                "pay", LocalDateTime.now(), "정정");
+        confirmed(fullRules("ENTER"), active ? List.of(old, cancelled) : List.of(cancelled));
+        when(ledger.emps("C001", 7L, 1)).thenReturn(List.of(EMPS.get(0), emp(3L, "S3", "지점", 30L, "팀", 1, 0, 0)));
+
+        service.view(user, 7L, JOURNALS);
+
+        verify(ledger).emps("C001", 7L, 1);
+        verify(logs).logEach(user, List.of(1L, 2L, 3L), PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, JOURNALS);
+    }
+
+    @Test
+    void 취소는_최신_초안과_무관하게_취소한_전표의_확정본만_기록한다() {
+        confirmed(fullRules("ENTER"), List.of());
+        Journal old = new Journal(7L, 1, 1, "GENERATED", PAY_DATE, null, null, 1, 1, 1, null, "pay", null, null, null, null);
+        when(store.journal("C001", 7L, 1)).thenReturn(Optional.of(old));
+        when(store.cancel("C001", 7L, 1, "pay", "오류 수정")).thenReturn(1);
+        when(ledger.emps("C001", 7L, 1)).thenReturn(List.of(emp(3L, "S3", "지점", 30L, "팀", 1, 0, 0)));
+
+        service.cancel(user, 7L, 1, new ReasonRequest("오류 수정"), CANCEL);
+
+        verify(logs).logEach(user, List.of(3L), PrivacyAccessLog.Item.PAY_INFO, PrivacyAccessLog.Action.VIEW, CANCEL);
     }
 
     // ---- 기준 검증 ----
@@ -366,6 +401,11 @@ class PayJournalTest {
             boolean api = m.isAnnotationPresent(GetMapping.class) || m.isAnnotationPresent(PostMapping.class)
                     || m.isAnnotationPresent(PutMapping.class) || m.isAnnotationPresent(DeleteMapping.class);
             if (!api) continue;
+            if (m.getReturnType() == Journal.class) {
+                PrivacyAudit audit = m.getAnnotation(PrivacyAudit.class);
+                assertThat(audit.item()).isEqualTo(PrivacyAccessLog.Item.PAY_INFO);
+                assertThat(audit.action()).isEqualTo(PrivacyAccessLog.Action.VIEW);
+            }
             assertThat(m.getAnnotation(RequiresPermission.class).value()).as(m.getName()).contains(Permission.PAYROLL_CLOSE);
         }
         assertThat(PayJournalController.class.getMethod("view", long.class, AuthUser.class,
